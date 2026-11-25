@@ -6,7 +6,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
-const Timing = struct { group: []const u8, label: []const u8, ms: f64 };
+const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0 };
 const Check = struct { label: []const u8, pacman: u64, malta: u64 };
 
 const Row = struct {
@@ -43,13 +43,15 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    var as_json = false;
+    var mode: enum { text, json, md } = .text;
     var inside = false;
     var runs: usize = 15;
     var malta: []const u8 = "zig-out/bin/malta";
     for (args[1..]) |a| {
         if (eql(u8, a, "--json")) {
-            as_json = true;
+            mode = .json;
+        } else if (eql(u8, a, "--md")) {
+            mode = .md;
         } else if (eql(u8, a, "--inside")) {
             inside = true;
         } else if (std.mem.startsWith(u8, a, "--runs=")) {
@@ -80,7 +82,11 @@ pub fn main(init: std.process.Init) !u8 {
 
     var buf: [8192]u8 = undefined;
     var out = Io.File.stdout().writer(io, &buf);
-    if (as_json) try out.interface.print("{f}\n", .{std.json.fmt(row, .{})}) else try table(&out.interface, row);
+    switch (mode) {
+        .json => try out.interface.print("{f}\n", .{std.json.fmt(row, .{})}),
+        .text => try table(&out.interface, row),
+        .md => try markdown(io, arena, &out.interface, row),
+    }
     try out.interface.flush();
 
     try Io.Dir.cwd().createDirPath(io, "bench");
@@ -96,13 +102,41 @@ fn table(w: *Io.Writer, row: Row) !void {
     for (row.timings) |t| {
         if (!eql(u8, group, t.group)) try w.print("## {s}\n", .{t.group});
         group = t.group;
-        try w.print("{s:<34} {d:>8.1} ms\n", .{ t.label, t.ms });
+        try w.print("{s:<34} {d:>8.1} ms {d:>7.1} MB {d:>8.1} ms cpu\n", .{ t.label, t.ms, t.rssKb / 1024, t.cpuMs });
     }
     try w.print("\n", .{});
     for (row.checks) |c| try w.print("sanity: {s:<20} pacman={d} malta={d}\n", .{ c.label, c.pacman, c.malta });
     try w.print("vercmp: {d} pairs, {d} differ from pacman, {d:.1} ns/op\n", .{ row.vercmpPairs, row.vercmpMismatches, row.vercmpNs });
     try w.print("index load: p50 {d:.0}us  p99 {d:.0}us\n", .{ row.indexLoadP50Us, row.indexLoadP99Us });
     try w.print("malta total: {d:.1} ms\n", .{maltaMs(row)});
+}
+
+fn markdown(io: Io, arena: Allocator, w: *Io.Writer, row: Row) !void {
+    var info = std.mem.tokenizeScalar(u8, proc(io, arena, "/proc/cpuinfo"), '\n');
+    const model = while (info.next()) |l| {
+        if (std.mem.startsWith(u8, l, "model name")) break std.mem.trim(u8, l[std.mem.findScalar(u8, l, ':').? + 1 ..], " ");
+    } else "unknown CPU";
+    try w.print("### malta vs pacman\n\nLinux {s} · {s} × {d} · {d} installed · {d:.1} MB extra.db · median of {d} runs\n\n", .{ std.mem.trim(u8, proc(io, arena, "/proc/sys/kernel/osrelease"), "\n"), model, std.Thread.getCpuCount() catch 0, row.installed, @as(f64, @floatFromInt(row.extraDbBytes)) / 1e6, row.runs });
+    try w.print("| Test | Command | Wall | Peak RAM | CPU | Faster |\n|:--|:--|--:|--:|--:|--:|\n", .{});
+    var group: []const u8 = "";
+    var base: f64 = 0;
+    for (row.timings) |t| {
+        const pac = std.mem.startsWith(u8, t.label, "pacman");
+        if (pac) base = t.ms;
+        try w.print("| {s} | {s} | {d:.1} ms | {d:.1} MB | {d:.1} ms | ", .{ if (eql(u8, group, t.group)) "" else t.group, t.label, t.ms, t.rssKb / 1024, t.cpuMs });
+        if (pac) try w.print("|\n", .{}) else try w.print("{d:.1}x |\n", .{base / t.ms});
+        group = t.group;
+    }
+    try w.print("\n| Sanity check | pacman | malta | |\n|:--|--:|--:|:-:|\n", .{});
+    for (row.checks) |c| try w.print("| {s} | {d} | {d} | {s} |\n", .{ c.label, c.pacman, c.malta, if (c.pacman == c.malta) "ok" else "**differs**" });
+    try w.print("\n- vercmp: {d} pairs, {d} differ from pacman, {d:.1} ns/op\n- index load: p50 {d:.0} us, p99 {d:.0} us\n- malta total: {d:.1} ms\n", .{ row.vercmpPairs, row.vercmpMismatches, row.vercmpNs, row.indexLoadP50Us, row.indexLoadP99Us, maltaMs(row) });
+}
+
+fn proc(io: Io, arena: Allocator, path: []const u8) []const u8 {
+    const f = Io.Dir.cwd().openFile(io, path, .{}) catch return "";
+    defer f.close(io);
+    var r = f.readerStreaming(io, &.{});
+    return r.interface.allocRemaining(arena, .unlimited) catch "";
 }
 
 fn gate(io: Io, arena: Allocator, row: Row) !u8 {
@@ -167,17 +201,20 @@ fn measure(io: Io, arena: Allocator, runs: usize) !u8 {
         .{ "pending updates (no network)", "malta update --check", false, &.{ "/malta", "update", "--check" } },
     };
     var timings: [cases.len]Timing = undefined;
-    const samples = try arena.alloc(f64, runs);
+    const ms = try arena.alloc(f64, runs);
+    const kb = try arena.alloc(f64, runs);
+    const cpu = try arena.alloc(f64, runs);
     for (cases, &timings) |c, *t| {
-        try quiet(io, c[3]);
-        for (samples) |*s| {
+        _ = try quiet(io, c[3]);
+        for (ms, kb, cpu) |*m, *k, *u| {
             if (c[2]) Io.Dir.cwd().deleteTree(io, "/tmp/mcache") catch {};
             const start = Io.Timestamp.now(io, .awake);
-            try quiet(io, c[3]);
-            s.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e6;
+            const ru = try quiet(io, c[3]);
+            m.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e6;
+            k.* = @floatFromInt(ru.maxrss);
+            u.* = @as(f64, @floatFromInt(ru.utime.sec + ru.stime.sec)) * 1e3 + @as(f64, @floatFromInt(ru.utime.usec + ru.stime.usec)) / 1e3;
         }
-        std.mem.sort(f64, samples, {}, std.sort.asc(f64));
-        t.* = .{ .group = c[0], .label = c[1], .ms = samples[(runs - 1) / 2] };
+        t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu) };
     }
 
     const checks = [_]Check{
@@ -257,9 +294,15 @@ fn measure(io: Io, arena: Allocator, runs: usize) !u8 {
     return 0;
 }
 
-fn quiet(io: Io, argv: []const []const u8) !void {
-    var child = try std.process.spawn(io, .{ .argv = argv, .stdout = .ignore, .stderr = .ignore });
+fn median(s: []f64) f64 {
+    std.mem.sort(f64, s, {}, std.sort.asc(f64));
+    return s[(s.len - 1) / 2];
+}
+
+fn quiet(io: Io, argv: []const []const u8) !std.posix.rusage {
+    var child = try std.process.spawn(io, .{ .argv = argv, .stdout = .ignore, .stderr = .ignore, .request_resource_usage_statistics = true });
     _ = try child.wait(io);
+    return child.resource_usage_statistics.rusage.?;
 }
 
 fn count(io: Io, arena: Allocator, argv: []const []const u8, comptime keep: enum { any, arrow, unindented, repo_line }) !u64 {
