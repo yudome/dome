@@ -73,10 +73,18 @@ PATH) become pacman install scripts, run at the same moments dpkg would run them
   checks only the lines that hit.
 - **Native version comparison**, written for malta and checked against pacman's
   `vercmp` on thousands of pairs, so update checks don't spawn a process per package.
-- **AUR:** one RPC request per dependency level (up to 100 packages each),
-  all snapshots downloaded in one parallel `curl`, and finished builds reused.
-- **Search runs AUR and Flathub queries in the background** while it scans
-  the local index.
+- **AUR and Flathub search are local too.** The AUR's daily metadata dump and
+  Flathub's appstream data are turned into the same kind of index, so a search
+  never waits on the network. The AUR index refreshes itself in the background
+  at most once an hour, using `If-Modified-Since` so an unchanged dump is not
+  downloaded again.
+- **Repo installs skip pacman's database load.** malta already knows each
+  package's file name, so it hands pacman the cached file or the mirror URL with
+  `pacman -U` instead of `pacman -S`, and falls back to `-S` if that fails.
+- **AUR installs overlap everything they can:** snapshots download while the
+  RPC lookup runs, repo dependencies install while sources download, all
+  snapshots come in one parallel `curl`, packages are built uncompressed and
+  without debug packages, and finished builds are reused.
 - Static ~1.4 MB binary, buffered output, no runtime dependencies.
 
 ## Benchmarks
@@ -108,21 +116,29 @@ When malta runs the sync itself (`mt update`) it rebuilds the index there.
 `zig build bench -- --net` adds real searches and installs against the real
 repos, the AUR and Flathub, compared with pacman, paru, yay and flatpak. It needs
 internet and a privileged container, so only the GitHub benchmark runs it. AUR
-installs start from an empty build cache every time. On GitHub's runner,
-2026-11-25 (searches median of 5, installs of 3):
+installs are timed twice: once with every download cache emptied (download +
+install) and once with the files already downloaded (install only). On GitHub's
+runner, 2026-11-25 (searches median of 5, installs of 3):
 
 | Task                          | others | mt |
 |-------------------------------|-------:|---:|
-| search the repos `firefox`    | pacman 206 ms | **13 ms** |
-| search the AUR                | paru 1.70 s, yay 1.54 s | **1.50 s** |
-| search Flathub                | flatpak 977 ms | 991 ms |
-| search everything             | paru 1.81 s, yay 1.72 s | **1.59 s** (repos, AUR and Flathub) |
-| install `tree` from the repos | pacman 393 ms, paru 641 ms, yay 727 ms | **388 ms** |
-| install `aurutils` from the AUR | paru 9.0 s, yay 8.6 s | **6.6 s** |
-| install Flatseal from Flathub | flatpak 474 ms | **447 ms** |
+| search the repos `firefox`    | pacman 197 ms | **10 ms** |
+| search the AUR                | paru 1.69 s, yay 1.53 s | **12 ms** |
+| search Flathub                | flatpak 972 ms (312 MB) | **11 ms** (8 MB) |
+| search everything             | paru 1.70 s, yay 1.79 s | **12 ms** (repos, AUR and Flathub) |
 
-AUR searches are mostly waiting on the AUR. Flathub searches and installs are
-flatpak's own work, so mt matches it there.
+| Install                       | tool | download + install | install only |
+|-------------------------------|------|-------:|-------:|
+| `tree` from the repos         | pacman | 537 ms | 370 ms |
+|                               | paru / yay | 735 / 971 ms | 596 / 641 ms |
+|                               | **mt** | **126 ms** | **79 ms** |
+| `aurutils` from the AUR       | paru / yay | 9.75 / 9.16 s | 4.19 / 5.84 s |
+|                               | **mt** | **4.78 s** | **2.20 s** |
+| Flatseal from Flathub         | flatpak | 1.24 s | 1.14 s |
+|                               | **mt** | **672 ms** | **735 ms** |
+
+Flathub installs are flatpak's own work once malta has found the app, so the
+gain there is the name lookup flatpak does first.
 
 ## Build and test
 
