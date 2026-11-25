@@ -574,14 +574,29 @@ pub fn review(ctx: *const Ctx, b: *const Build, skip_review: bool) !bool {
 fn makepkgConf(ctx: *const Ctx) ![]const u8 {
     const base = ctx.env.get("MAKEPKG_CONF") orelse "/etc/makepkg.conf";
     const path = try ctx.path("{s}/makepkg.conf", .{ctx.cache_dir});
+    const wait = try ctx.path("{s}/dlwait", .{ctx.cache_dir});
     try Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir);
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = wait, .flags = .{ .permissions = .executable_file }, .data =
+        \\#!/bin/sh
+        \\for a; do [ "$p" = -o ] && o=$a; p=$a; done
+        \\f=${o%.part}; n=0; s=
+        \\while [ -e "$f.malta.part" ] && [ $n -lt 100 ]; do
+        \\  t=$(stat -c %s "$f.malta.part" 2>/dev/null); [ "$t" = "$s" ] && n=$((n+1)) || n=0; s=$t; sleep 0.05
+        \\done
+        \\[ -n "$o" ] && [ -s "$f" ] && mv -f "$f" "$o" && exit 0
+        \\exec "$@"
+        \\
+    });
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = try ctx.path(
         \\source '{0s}'
         \\for f in '{0s}'.d/*.conf; do [[ -r $f ]] && source "$f"; done
         \\PKGEXT='.pkg.tar'
         \\OPTIONS+=(!debug)
+        \\DLAGENTS=("${{DLAGENTS[@]/#http::/http::{1s} }}")
+        \\DLAGENTS=("${{DLAGENTS[@]/#https::/https::{1s} }}")
+        \\DLAGENTS=("${{DLAGENTS[@]/#ftp::/ftp::{1s} }}")
         \\
-    , .{base}) });
+    , .{ base, wait }) });
     return ctx.path("MAKEPKG_CONF={s}", .{path});
 }
 
