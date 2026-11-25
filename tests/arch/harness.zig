@@ -566,6 +566,7 @@ fn debs() !void {
     for (logs) |l| warned = warned or hasi(l, "\nwarning");
     check("pacman had no warnings", !warned);
     check("obsidian installed", code(&.{ "pacman", "-Q", "obsidian" }) == 0);
+    if (code(&.{ "pacman", "-Q", "obsidian" }) != 0) print("{s}\n", .{logs[3]});
     check("files under /opt/Obsidian", code(&.{ "test", "-x", "/opt/Obsidian/obsidian" }) == 0);
     check("no missing shared libraries", code(&.{ "ldd", "/opt/Obsidian/obsidian" }) == 0 and !has(out(&.{ "ldd", "/opt/Obsidian/obsidian" }), "not found"));
     const qi = out(&.{ "pacman", "-Qi", "obsidian" });
