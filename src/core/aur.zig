@@ -184,11 +184,28 @@ pub fn refreshInBackground(ctx: *const Ctx) void {
 pub const Srcinfo = struct {
     version: []const u8,
     pkgs: []Pkg,
+    sources: []const []const u8 = &.{},
 };
+
+pub const Download = struct { file: []const u8, url: []const u8 };
+
+pub fn download(source: []const u8) ?Download {
+    const sep = std.mem.find(u8, source, "::");
+    const url = if (sep) |i| source[i + 2 ..] else source;
+    const scheme = std.mem.find(u8, url, "://") orelse return null;
+    const proto = url[0..scheme];
+    if (!std.mem.eql(u8, proto, "https") and !std.mem.eql(u8, proto, "http") and !std.mem.eql(u8, proto, "ftp")) return null;
+    const name = if (sep) |i| source[0..i] else source;
+    const file = name[if (std.mem.findScalarLast(u8, name, '/')) |i| i + 1 else 0..];
+    if (file.len == 0) return null;
+    return .{ .file = file, .url = url[0 .. std.mem.findScalar(u8, url, '#') orelse url.len] };
+}
 
 pub fn parseSrcinfo(arena: Allocator, text: []const u8) !Srcinfo {
     const arch_dep = "depends_" ++ @tagName(builtin.cpu.arch);
     const arch_make = "makedepends_" ++ @tagName(builtin.cpu.arch);
+    const arch_src = "source_" ++ @tagName(builtin.cpu.arch);
+    var sources: std.ArrayList([]const u8) = .empty;
     var base: []const u8 = "";
     var ver: [3][]const u8 = .{ "", "", "" };
     var base_deps: std.ArrayList([]const u8) = .empty;
@@ -222,6 +239,7 @@ pub fn parseSrcinfo(arena: Allocator, text: []const u8) !Srcinfo {
         if (std.mem.eql(u8, key, "pkgver")) ver[1] = val;
         if (std.mem.eql(u8, key, "pkgrel")) ver[2] = val;
         if (std.mem.eql(u8, key, "makedepends") or std.mem.eql(u8, key, arch_make)) try make.append(arena, val);
+        if (std.mem.eql(u8, key, "source") or std.mem.eql(u8, key, arch_src)) try sources.append(arena, val);
         if (std.mem.eql(u8, key, "depends") or std.mem.eql(u8, key, arch_dep)) {
             if (!in_pkg) try base_deps.append(arena, val) else {
                 if (deps == null) deps = .empty;
@@ -241,7 +259,7 @@ pub fn parseSrcinfo(arena: Allocator, text: []const u8) !Srcinfo {
     else
         try std.fmt.allocPrint(arena, "{s}-{s}", .{ ver[1], ver[2] });
     for (pkgs.items) |*p| p.Version = version;
-    return .{ .version = version, .pkgs = pkgs.items };
+    return .{ .version = version, .pkgs = pkgs.items, .sources = sources.items };
 }
 
 var extracted: std.StringHashMapUnmanaged(Srcinfo) = .empty;
@@ -623,15 +641,25 @@ fn isBuilt(ctx: *const Ctx, b: *const Build) !bool {
 
 const Sources = struct {
     ctx: *const Ctx,
-    conf: []const u8,
     todo: []const *Build,
 
     fn work(self: *Sources) void {
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
+        const gpa = arena.allocator();
+        const io = self.ctx.io;
         for (self.todo) |b| {
-            const dir = std.fmt.allocPrint(arena.allocator(), "{s}/aur/{s}", .{ self.ctx.cache_dir, b.base }) catch return;
-            _ = runCapture(self.ctx.io, arena.allocator(), &.{ "env", self.conf, "makepkg", "--verifysource", "--noconfirm" }, dir, 1 << 20) catch {};
+            const si = extracted.get(b.base) orelse continue;
+            const dir = std.fmt.allocPrint(gpa, "{s}/aur/{s}", .{ self.ctx.cache_dir, b.base }) catch return;
+            for (si.sources) |src| {
+                const d = download(src) orelse continue;
+                if (std.mem.findScalar(u8, d.file, '/') != null) continue;
+                const dest = std.fmt.allocPrint(gpa, "{s}/{s}", .{ dir, d.file }) catch return;
+                if (Io.Dir.cwd().access(io, dest, .{})) continue else |_| {}
+                const part = std.fmt.allocPrint(gpa, "{s}.malta.part", .{dest}) catch return;
+                const r = runCapture(io, gpa, &.{ "curl", "-fsSL", "--retry", "2", "-A", "malta/0.1", "-o", part, d.url }, null, 1 << 16) catch continue;
+                if (r.code == 0) Io.Dir.rename(Io.Dir.cwd(), part, Io.Dir.cwd(), dest, io) catch {} else Io.Dir.cwd().deleteFile(io, part) catch {};
+            }
         }
     }
 };
@@ -661,8 +689,10 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !voi
     const conf = try makepkgConf(ctx);
     var unbuilt: std.ArrayList(*Build) = .empty;
     for (todo.items) |b| if (!try isBuilt(ctx, b)) try unbuilt.append(ctx.arena, b);
-    var sources: Sources = .{ .ctx = ctx, .conf = conf, .todo = unbuilt.items };
-    const fetcher = if (ctx.dry_run or unbuilt.items.len == 0 or plan.repo_deps.len == 0) null else std.Thread.spawn(.{}, Sources.work, .{&sources}) catch null;
+    for (unbuilt.items) |b| if (!extracted.contains(b.base)) if (readSrcinfo(ctx, b.base)) |si| if (std.mem.eql(u8, si.version, b.version)) try extracted.put(ctx.arena, b.base, si);
+    var sources: Sources = .{ .ctx = ctx, .todo = unbuilt.items };
+    const fetcher = if (ctx.dry_run or unbuilt.items.len == 0) null else std.Thread.spawn(.{}, Sources.work, .{&sources}) catch null;
+    defer if (fetcher) |t| t.join();
     var p = tui.Progress.begin(ctx, "malta · building AUR packages", todo.items.len);
     defer p.end();
     if (plan.repo_deps.len > 0) {
@@ -671,12 +701,10 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !voi
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm", "--asdeps" });
         try argv.appendSlice(ctx.arena, plan.repo_deps);
         p.run(try ctx.rootArgv(argv.items), null) catch |e| {
-            if (fetcher) |t| t.join();
             p.fail();
             return e;
         };
     }
-    if (fetcher) |t| t.join();
     for (todo.items) |b| {
         buildAndInstall(ctx, &p, b, conf) catch |e| {
             p.fail();
@@ -781,6 +809,15 @@ test "parseSrcinfo reads versions, split packages and their own depends" {
     try std.testing.expectEqualStrings("tools-docs", si.pkgs[1].Name);
     try std.testing.expectEqual(@as(usize, 0), si.pkgs[1].Depends.len);
     try std.testing.expectEqualStrings("1:1.2-3", si.pkgs[1].Version);
+}
+
+test "download names sources the way makepkg does" {
+    const a = download("aurutils-23.tar.gz::https://github.com/AladW/aurutils/archive/23.tar.gz").?;
+    try std.testing.expectEqualStrings("aurutils-23.tar.gz", a.file);
+    try std.testing.expectEqualStrings("https://github.com/AladW/aurutils/archive/23.tar.gz", a.url);
+    try std.testing.expectEqualStrings("foo-1.0.tar.xz", download("https://example.org/foo-1.0.tar.xz").?.file);
+    try std.testing.expect(download("git+https://example.org/foo.git") == null);
+    try std.testing.expect(download("local.patch") == null);
 }
 
 test "pkgFileIsFor tells foo from foo-git" {
