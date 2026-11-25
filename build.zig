@@ -55,4 +55,14 @@ pub fn build(b: *std.Build) void {
         r.has_side_effects = true;
         b.step(s[0], s[1]).dependOn(&r.step);
     }
+
+    const bench_mod = b.createModule(.{ .root_source_file = b.path("bench/bench.zig"), .target = musl, .optimize = .ReleaseFast });
+    bench_mod.addImport("vercmp", b.createModule(.{ .root_source_file = b.path("src/core/vercmp.zig") }));
+    bench_mod.addImport("alpmdb", b.createModule(.{ .root_source_file = b.path("src/core/alpmdb.zig") }));
+    const bench = b.addRunArtifact(b.addExecutable(.{ .name = "bench", .root_module = bench_mod }));
+    bench.addArtifactArg(musl_malta);
+    bench.addPassthruArgs();
+    bench.setCwd(b.path("."));
+    bench.has_side_effects = true;
+    b.step("bench", "Benchmark malta against pacman in an archlinux container").dependOn(&bench.step);
 }

@@ -1,0 +1,111 @@
+{
+  "at": 1795609982940,
+  "installed": 1400,
+  "extraDbBytes": 11756478,
+  "runs": 15,
+  "timings": [
+    {
+      "group": "search (two terms)",
+      "label": "pacman -Ss audio codec",
+      "ms": 263.526965
+    },
+    {
+      "group": "search (two terms)",
+      "label": "malta search --repo (first run)",
+      "ms": 200.160417
+    },
+    {
+      "group": "search (two terms)",
+      "label": "malta search --repo",
+      "ms": 13.731741
+    },
+    {
+      "group": "search (one common term)",
+      "label": "pacman -Ss python",
+      "ms": 253.142658
+    },
+    {
+      "group": "search (one common term)",
+      "label": "malta search --repo python",
+      "ms": 9.26822
+    },
+    {
+      "group": "info",
+      "label": "pacman -Si audio-1569",
+      "ms": 224.636439
+    },
+    {
+      "group": "info",
+      "label": "malta info (first run)",
+      "ms": 197.232392
+    },
+    {
+      "group": "info",
+      "label": "malta info",
+      "ms": 6.127954
+    },
+    {
+      "group": "list explicitly installed",
+      "label": "pacman -Qe",
+      "ms": 22.697986
+    },
+    {
+      "group": "list explicitly installed",
+      "label": "malta list (first run)",
+      "ms": 191.526394
+    },
+    {
+      "group": "list explicitly installed",
+      "label": "malta list",
+      "ms": 6.513654
+    },
+    {
+      "group": "list everything",
+      "label": "pacman -Q",
+      "ms": 12.009518
+    },
+    {
+      "group": "list everything",
+      "label": "malta list --all",
+      "ms": 6.575404
+    },
+    {
+      "group": "pending updates (no network)",
+      "label": "pacman -Qu",
+      "ms": 255.827495
+    },
+    {
+      "group": "pending updates (no network)",
+      "label": "malta update --check (first run)",
+      "ms": 208.55451
+    },
+    {
+      "group": "pending updates (no network)",
+      "label": "malta update --check",
+      "ms": 9.243045
+    }
+  ],
+  "checks": [
+    {
+      "label": "pending updates",
+      "pacman": 70,
+      "malta": 70
+    },
+    {
+      "label": "explicit installs",
+      "pacman": 467,
+      "malta": 467
+    },
+    {
+      "label": "search audio codec",
+      "pacman": 1149,
+      "malta": 1149
+    }
+  ],
+  "vercmpPairs": 3086,
+  "vercmpMismatches": 0,
+  "vercmpNs": 32.881081263955615,
+  "indexLoadP50Us": 121.549,
+  "indexLoadP99Us": 675.835,
+  "accuracy": true
+}
