@@ -90,7 +90,8 @@ Median of 15 runs, 2026-11-25, warm page cache:
 
 Each run also checks that pacman and malta give the same counts and the same
 version order, appends a line to `bench/results.jsonl`, and fails if malta's
-total time drops under 80% of `bench/baseline.json`. `--runs=N` and `--json`
+total time drops under 80% of `bench/baseline.json`, which the first run on
+each machine writes. The `bench/` folder is gitignored. `--runs=N` and `--json`
 work after `--`, `MALTA_BENCH_DB` picks the database folder, and
 `MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate.
 
