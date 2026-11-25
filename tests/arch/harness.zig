@@ -546,7 +546,11 @@ fn e2e() !void {
 }
 
 fn debs() !void {
-    try must(null, &.{ "pacman", "-Sy" });
+    say("the real Arch repos, for Obsidian's dependencies");
+    try edit("/etc/pacman.conf", "\n[core]\nInclude = /etc/pacman.d/mirrorlist\n\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n");
+    try must(null, &.{ "pacman-key", "--init" });
+    try must(null, &.{ "pacman-key", "--populate" });
+    try must(null, &.{ "pacman", "-Syu", "--noconfirm" });
     inline for (real_debs) |d| try must(null, &.{ "install", "-m", "644", "-o", user, "/debs/" ++ d[0], home });
 
     say("command-line tools (no dependencies)");
