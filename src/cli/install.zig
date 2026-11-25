@@ -71,11 +71,8 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
     var aur_targets: std.ArrayList(aur.Pkg) = .empty;
     if (aur_q.items.len > 0) {
-        var prefetch: aur.Prefetch = .{ .ctx = ctx, .names = aur_q.items };
-        try prefetch.start();
-        const info = aur.info(ctx, aur_q.items);
-        try prefetch.finish();
-        const found = info catch |e| {
+        aur.refreshInBackground(ctx);
+        const found = aur.lookup(ctx, aur_q.items) catch |e| {
             ui.err("couldn't reach the AUR to look up: {s}", .{try std.mem.join(ctx.arena, ", ", aur_q.items)});
             return e;
         };

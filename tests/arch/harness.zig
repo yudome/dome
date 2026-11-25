@@ -41,7 +41,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (eql(u8, name, "testapp") or std.mem.endsWith(u8, name, ".AppImage")) return appimage(args[1..]);
     if (eql(u8, name, "m")) {
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/mt" });
+        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), fmt("MALTA_AUR_MIRROR={s}/mirror/", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/mt" });
         try argv.appendSlice(gpa, args[1..]);
         return exec(argv.items);
     }
@@ -334,6 +334,7 @@ fn route(target: []const u8) !?[]const u8 {
         return gz.written();
     }
     if (startsWith(u8, path, "/cgit/aur.git/snapshot/") and std.mem.endsWith(u8, path, ".tar.gz")) return snapshot(path["/cgit/aur.git/snapshot/".len .. path.len - ".tar.gz".len]);
+    if (startsWith(u8, path, "/mirror/")) return snapshot(path["/mirror/".len..]);
     if (eql(u8, path, "/_set")) {
         const p = find(param(query, "name") orelse "") orelse return null;
         (p.object.getPtr("Version") orelse return null).* = .{ .string = param(query, "version") orelse return null };
@@ -360,6 +361,12 @@ fn snapshot(base: []const u8) !?[]const u8 {
     var tar: std.tar.Writer = .{ .underlying_writer = &gz.writer };
     try tar.writeDir(base, .{ .mode = 0o755 });
     try tar.writeFileBytes(fmt("{s}/PKGBUILD", .{base}), setVar(setVar(text, "pkgver", v[0..dash]), "pkgrel", v[dash + 1 ..]), .{ .mode = 0o644 });
+    var si: std.ArrayList(u8) = .empty;
+    try si.print(gpa, "pkgbase = {s}\n\tpkgver = {s}\n\tpkgrel = {s}\n", .{ base, v[0..dash], v[dash + 1 ..] });
+    for ([_][]const u8{ "Depends", "MakeDepends" }) |k| for ((p.object.get(k) orelse continue).array.items) |d| try si.print(gpa, "\t{s} = {s}\n", .{ if (eql(u8, k, "Depends")) "depends" else "makedepends", d.string });
+    try si.print(gpa, "\npkgname = {s}\n", .{str(p, "Name")});
+    for ((p.object.get("Provides") orelse std.json.Value{ .array = .init(gpa) }).array.items) |d| try si.print(gpa, "\tprovides = {s}\n", .{d.string});
+    try tar.writeFileBytes(fmt("{s}/.SRCINFO", .{base}), si.items, .{ .mode = 0o644 });
     try gz.finish();
     return tgz.written();
 }
@@ -494,7 +501,7 @@ fn e2e() !void {
     check("deps built before the app", has(line(aur, "building", true), "malta-aur-app"));
     check("app runs", has(out(&.{"malta-aur-app"}), "aur app 1.0"));
     check("list --source aur shows the app", has(out(&.{ "m", "list", "--source", "aur" }), "\nmalta-aur-app"));
-    check("second install reuses the build", has(out(&.{ "m", "-y", "install", "malta-aur-lib" }), "already built"));
+    check("second install reuses the build without the network", has(out(&.{ "env", "MALTA_AUR_URL=http://127.0.0.1:1", "m", "-y", "install", "malta-aur-lib" }), "already built"));
     check("AUR typo explains and suggests", has(out(&.{ "m", "-y", "install", "hello-maltaa" }), "isn't in the repos or the AUR"));
     check("root can't build AUR packages", has(out(&.{ "env", "HOME=/root", "/usr/local/bin/mt", "-y", "install", "--aur", "malta-aur-prov" }), "as root"));
 
