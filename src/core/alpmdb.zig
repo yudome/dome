@@ -98,85 +98,26 @@ pub fn decompress(gpa: Allocator, raw: []const u8) ![]u8 {
     return gpa.dupe(u8, raw);
 }
 
-pub fn walkTar(data: []const u8, ctx: anytype, comptime cb: anytype) !void {
-    var off: usize = 0;
-    var long_name: ?[]const u8 = null;
-    while (off + 512 <= data.len) {
-        const h = data[off .. off + 512];
-        if (h[0] == 0) break;
-        const size = parseOctal(h[124..136]) orelse return error.BadDatabase;
-        const body_start = off + 512;
-        if (body_start + size > data.len) return error.BadDatabase;
-        const body = data[body_start .. body_start + size];
-        const typeflag = h[156];
-        off = body_start + std.mem.alignForward(usize, size, 512);
-
-        switch (typeflag) {
-            'x' => long_name = paxPath(body) orelse long_name,
-            'L' => long_name = std.mem.sliceTo(body, 0),
-            'g' => {},
-            '0', 0 => {
-                var name_buf: [256]u8 = undefined;
-                const name = long_name orelse ustarName(h, &name_buf);
-                long_name = null;
-                try cb(ctx, name, body);
-            },
-            else => long_name = null,
-        }
-    }
-}
-
-fn ustarName(h: []const u8, buf: *[256]u8) []const u8 {
-    const name = std.mem.sliceTo(h[0..100], 0);
-    if (!std.mem.eql(u8, h[257..262], "ustar")) return name;
-    const prefix = std.mem.sliceTo(h[345..500], 0);
-    if (prefix.len == 0) return name;
-    return std.fmt.bufPrint(buf, "{s}/{s}", .{ prefix, name }) catch name;
-}
-
-fn paxPath(body: []const u8) ?[]const u8 {
-    var rest = body;
-    while (rest.len > 0) {
-        const sp = std.mem.findScalar(u8, rest, ' ') orelse return null;
-        const len = std.fmt.parseInt(usize, rest[0..sp], 10) catch return null;
-        if (len > rest.len or len < sp + 2) return null;
-        const rec = rest[sp + 1 .. len - 1];
-        if (std.mem.startsWith(u8, rec, "path=")) return rec[5..];
-        rest = rest[len..];
-    }
-    return null;
-}
-
-fn parseOctal(field: []const u8) ?usize {
-    const t = std.mem.trim(u8, field, " \x00");
-    if (t.len == 0) return 0;
-    return std.fmt.parseInt(usize, t, 8) catch null;
-}
-
-const SyncCtx = struct {
-    gpa: Allocator,
-    repo: []const u8,
-    out: *std.ArrayList(u8),
-    provides: *std.ArrayList(u8),
-};
-
-fn onSyncEntry(ctx: *SyncCtx, name: []const u8, body: []const u8) !void {
-    if (!std.mem.endsWith(u8, name, "/desc")) return;
-    ctx.provides.clearRetainingCapacity();
-    var pkg = try parseDesc(body, ctx.provides, ctx.gpa);
-    if (pkg.name.len == 0) return;
-    pkg.repo = ctx.repo;
-    pkg.provides = ctx.provides.items;
-    try appendLine(ctx.out, ctx.gpa, pkg);
-}
-
 pub fn indexSyncDb(gpa: Allocator, raw: []const u8, repo: []const u8, out: *std.ArrayList(u8)) !void {
     const tar = try decompress(gpa, raw);
     defer gpa.free(tar);
     var provides: std.ArrayList(u8) = .empty;
     defer provides.deinit(gpa);
-    var ctx: SyncCtx = .{ .gpa = gpa, .repo = repo, .out = out, .provides = &provides };
-    try walkTar(tar, &ctx, onSyncEntry);
+    var in: Io.Reader = .fixed(tar);
+    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var it: std.tar.Iterator = .init(&in, .{ .file_name_buffer = &name_buf, .link_name_buffer = &link_buf });
+    while (it.next() catch return error.BadDatabase) |file| {
+        if (file.kind != .file or !std.mem.endsWith(u8, file.name, "/desc")) continue;
+        const body = in.take(@intCast(file.size)) catch return error.BadDatabase;
+        it.unread_file_bytes = 0;
+        provides.clearRetainingCapacity();
+        var pkg = try parseDesc(body, &provides, gpa);
+        if (pkg.name.len == 0) continue;
+        pkg.repo = repo;
+        pkg.provides = provides.items;
+        try appendLine(out, gpa, pkg);
+    }
 }
 
 pub const Index = struct {
@@ -186,35 +127,6 @@ pub const Index = struct {
         const nl = std.mem.findScalar(u8, self.data, '\n') orelse self.data.len;
         const body = if (nl < self.data.len) self.data[nl + 1 ..] else "";
         return std.mem.splitScalar(u8, body, '\n');
-    }
-
-    pub fn find(self: Index, name: []const u8) ?Pkg {
-        var it = self.lines();
-        while (it.next()) |line| {
-            const p = parseLine(line) orelse continue;
-            if (std.mem.eql(u8, p.name, name)) return p;
-        }
-        return null;
-    }
-
-    pub fn satisfies(self: Index, name: []const u8) bool {
-        var it = self.lines();
-        while (it.next()) |line| {
-            const p = parseLine(line) orelse continue;
-            if (std.mem.eql(u8, p.name, name)) return true;
-            var pit = std.mem.tokenizeScalar(u8, p.provides, ' ');
-            while (pit.next()) |pv| if (std.mem.eql(u8, pv, name)) return true;
-        }
-        return false;
-    }
-
-    pub fn count(self: Index) usize {
-        var n: usize = 0;
-        var it = self.lines();
-        while (it.next()) |line| {
-            if (line.len > 0) n += 1;
-        }
-        return n;
     }
 };
 
@@ -389,47 +301,4 @@ test "matches is case-insensitive and needs every term" {
     try std.testing.expect(matches(p, &.{"grep"}));
     try std.testing.expect(matches(p, &.{ "RIP", "search" }));
     try std.testing.expect(!matches(p, &.{ "rip", "python" }));
-}
-
-fn tarHeader(buf: *[512]u8, name: []const u8, size: usize, kind: u8) void {
-    @memset(buf, 0);
-    @memcpy(buf[0..name.len], name);
-    _ = std.fmt.bufPrint(buf[124..135], "{o:0>11}", .{size}) catch unreachable;
-    buf[156] = kind;
-    @memcpy(buf[257..262], "ustar");
-}
-
-test "walkTar reads regular files and pax long names" {
-    const gpa = std.testing.allocator;
-    var tar: std.ArrayList(u8) = .empty;
-    defer tar.deinit(gpa);
-    var h: [512]u8 = undefined;
-    const body = "%NAME%\nfoo\n";
-    tarHeader(&h, "foo-1-1/desc", body.len, '0');
-    try tar.appendSlice(gpa, &h);
-    try tar.appendSlice(gpa, body);
-    try tar.appendNTimes(gpa, 0, 512 - body.len);
-    const pax = "28 path=very/long/name/desc\n";
-    tarHeader(&h, "PaxHeader", pax.len, 'x');
-    try tar.appendSlice(gpa, &h);
-    try tar.appendSlice(gpa, pax);
-    try tar.appendNTimes(gpa, 0, 512 - pax.len);
-    tarHeader(&h, "short", 1, '0');
-    try tar.appendSlice(gpa, &h);
-    try tar.append(gpa, 'x');
-    try tar.appendNTimes(gpa, 0, 511 + 1024);
-
-    const Seen = struct {
-        names: [4][]const u8 = undefined,
-        n: usize = 0,
-        fn cb(self: *@This(), name: []const u8, _: []const u8) !void {
-            self.names[self.n] = name;
-            self.n += 1;
-        }
-    };
-    var seen: Seen = .{};
-    try walkTar(tar.items, &seen, Seen.cb);
-    try std.testing.expectEqual(@as(usize, 2), seen.n);
-    try std.testing.expectEqualStrings("foo-1-1/desc", seen.names[0]);
-    try std.testing.expectEqualStrings("very/long/name/desc", seen.names[1]);
 }
