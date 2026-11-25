@@ -106,21 +106,106 @@ pub fn indexSyncDb(gpa: Allocator, raw: *Io.Reader, repo: []const u8, out: *std.
     defer provides.deinit(gpa);
     var body: Io.Writer.Allocating = .init(gpa);
     defer body.deinit();
-    var name_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var it: std.tar.Iterator = .init(in, .{ .file_name_buffer = &name_buf, .link_name_buffer = &link_buf });
-    while (it.next() catch return error.BadDatabase) |file| {
-        if (file.kind != .file or !std.mem.endsWith(u8, file.name, "/desc")) continue;
-        body.clearRetainingCapacity();
-        it.streamRemaining(file, &body.writer) catch return error.BadDatabase;
-        provides.clearRetainingCapacity();
-        var pkg = try parseDesc(body.written(), &provides, gpa);
-        if (pkg.name.len == 0) continue;
-        pkg.repo = repo;
-        pkg.provides = provides.items;
-        try appendLine(out, gpa, pkg);
+    var long: std.ArrayList(u8) = .empty;
+    defer long.deinit(gpa);
+    var has_long = false;
+    while (true) {
+        const h = in.takeArray(512) catch |e| switch (e) {
+            error.EndOfStream => break,
+            error.ReadFailed => return error.BadDatabase,
+        };
+        if (h[0] == 0) break;
+        if (!tarChecksumOk(h)) return error.BadDatabase;
+        const size = octal(h[124..136]) orelse return error.BadDatabase;
+        const pad = std.mem.alignForward(u64, size, 512) - size;
+        const flag = h[156];
+        const keep = switch (flag) {
+            'L', 'x' => true,
+            '0', 0 => blk: {
+                const name = std.mem.sliceTo(h[0..100], 0);
+                const ustar_prefix = std.mem.eql(u8, h[257..262], "ustar") and h[345] != 0;
+                const tail = if (has_long) long.items else name;
+                break :blk std.mem.endsWith(u8, tail, "/desc") or (!has_long and ustar_prefix and std.mem.eql(u8, name, "desc"));
+            },
+            else => false,
+        };
+        if (flag != 'L' and flag != 'x') has_long = false;
+        if (!keep) {
+            in.discardAll64(size + pad) catch return error.BadDatabase;
+            continue;
+        }
+        const data = if (size <= in.buffer.len / 2) in.take(size) catch return error.BadDatabase else blk: {
+            body.clearRetainingCapacity();
+            in.streamExact64(&body.writer, size) catch return error.BadDatabase;
+            break :blk body.written();
+        };
+        switch (flag) {
+            'L' => {
+                long.clearRetainingCapacity();
+                try long.appendSlice(gpa, std.mem.sliceTo(data, 0));
+                has_long = true;
+            },
+            'x' => if (paxPath(data)) |path| {
+                long.clearRetainingCapacity();
+                try long.appendSlice(gpa, path);
+                has_long = true;
+            },
+            else => {
+                provides.clearRetainingCapacity();
+                var pkg = try parseDesc(data, &provides, gpa);
+                if (pkg.name.len > 0) {
+                    pkg.repo = repo;
+                    pkg.provides = provides.items;
+                    try appendLine(out, gpa, pkg);
+                }
+            },
+        }
+        in.discardAll64(pad) catch return error.BadDatabase;
     }
     _ = in.discardRemaining() catch return error.BadDatabase;
+}
+
+fn tarChecksumOk(h: *const [512]u8) bool {
+    var unsigned: u32 = 0;
+    var signed: i32 = 0;
+    inline for (0..8) |i| {
+        const chunk: @Vector(64, u8) = h[i * 64 ..][0..64].*;
+        unsigned += @reduce(.Add, @as(@Vector(64, u32), chunk));
+        signed += @reduce(.Add, @as(@Vector(64, i32), @as(@Vector(64, i8), @bitCast(chunk))));
+    }
+    for (h[148..156]) |b| {
+        unsigned = unsigned - b + ' ';
+        signed = signed - @as(i8, @bitCast(b)) + ' ';
+    }
+    const want = octal(h[148..156]) orelse return false;
+    return want == unsigned or want == signed;
+}
+
+fn octal(field: []const u8) ?u64 {
+    var i: usize = 0;
+    while (i < field.len and field[i] == ' ') i += 1;
+    var v: u64 = 0;
+    var digits: usize = 0;
+    while (i < field.len and field[i] >= '0' and field[i] <= '7') : (i += 1) {
+        v = v * 8 + (field[i] - '0');
+        digits += 1;
+    }
+    if (digits == 0 or (i < field.len and field[i] != 0 and field[i] != ' ')) return null;
+    return v;
+}
+
+fn paxPath(data: []const u8) ?[]const u8 {
+    var rest = data;
+    var path: ?[]const u8 = null;
+    while (rest.len > 0) {
+        const sp = std.mem.findScalar(u8, rest, ' ') orelse return path;
+        const len = std.fmt.parseInt(usize, rest[0..sp], 10) catch return path;
+        if (len <= sp + 1 or len > rest.len) return path;
+        const rec = rest[sp + 1 .. len - 1];
+        if (std.mem.startsWith(u8, rec, "path=")) path = rec[5..];
+        rest = rest[len..];
+    }
+    return path;
 }
 
 fn indexRepo(io: Io, gpa: Allocator, dbpath: []const u8, repo: []const u8, out: *std.ArrayList(u8)) void {
