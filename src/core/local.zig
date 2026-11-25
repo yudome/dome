@@ -70,7 +70,7 @@ pub fn install(ctx: *const Ctx, origins: *Origins, file: []const u8, name_overri
 const PkgMeta = struct { name: []const u8, version: []const u8 };
 
 fn queryPkgFile(ctx: *const Ctx, file: []const u8) !PkgMeta {
-    const r = try ctx.capture(&.{ ctx.pacman, "-Qp", file });
+    const r = try ctx.capture(&.{ ctx.pacman, "-Qp", file }, null);
     if (r.code != 0) return error.BadPackage;
     var it = std.mem.tokenizeAny(u8, r.stdout, " \n");
     const name = it.next() orelse return error.BadPackage;
@@ -134,7 +134,7 @@ const AppMeta = struct { desk: DesktopInfo = .{}, icon_file: ?[]const u8 = null 
 
 fn extractMeta(ctx: *const Ctx, appimage: []const u8, work: []const u8) !AppMeta {
     var res: AppMeta = .{};
-    const r = ctx.captureIn(&.{ appimage, "--appimage-extract", "*.desktop" }, work) catch return res;
+    const r = ctx.capture(&.{ appimage, "--appimage-extract", "*.desktop" }, work) catch return res;
     if (r.code != 0) return res;
     const root = try ctx.path("{s}/squashfs-root", .{work});
     var dir = Io.Dir.cwd().openDir(ctx.io, root, .{ .iterate = true }) catch return res;
@@ -149,7 +149,7 @@ fn extractMeta(ctx: *const Ctx, appimage: []const u8, work: []const u8) !AppMeta
     if (res.desk.icon) |icon| {
         for ([_][]const u8{ "png", "svg" }) |ext| {
             const pattern = try ctx.path("{s}.{s}", .{ icon, ext });
-            _ = ctx.captureIn(&.{ appimage, "--appimage-extract", pattern }, work) catch continue;
+            _ = ctx.capture(&.{ appimage, "--appimage-extract", pattern }, work) catch continue;
             const f = try ctx.path("{s}/{s}", .{ root, pattern });
             Io.Dir.cwd().access(ctx.io, f, .{}) catch continue;
             res.icon_file = f;

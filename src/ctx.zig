@@ -1,8 +1,35 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const proc = @import("run.zig");
 const ui = @import("ui.zig");
+
+pub const Report = struct {
+    code: u8,
+    stdout: []u8,
+    stderr: []u8,
+};
+
+pub fn exitCode(term: std.process.Child.Term) u8 {
+    return switch (term) {
+        .exited => |c| c,
+        .signal, .stopped => |s| 128 +| @as(u8, @truncate(@backingInt(s))),
+        .unknown => 255,
+    };
+}
+
+pub fn runCapture(io: Io, gpa: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8, limit: usize) !Report {
+    const r = std.process.run(gpa, io, .{
+        .argv = argv,
+        .cwd = if (cwd) |d| .{ .path = d } else .inherit,
+        .stdout_limit = .limited(limit),
+        .stderr_limit = .limited(limit),
+    }) catch |e| switch (e) {
+        error.FileNotFound => return .{ .code = 127, .stdout = &.{}, .stderr = try gpa.dupe(u8, "command not found") },
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.SpawnFailed,
+    };
+    return .{ .code = exitCode(r.term), .stdout = r.stdout, .stderr = r.stderr };
+}
 
 pub const Ctx = struct {
     io: Io,
@@ -68,15 +95,7 @@ pub const Ctx = struct {
     }
 
     fn echo(self: *const Ctx, argv: []const []const u8) void {
-        _ = self;
-        var buf: [4096]u8 = undefined;
-        var w: Io.Writer = .fixed(&buf);
-        w.writeAll("$ ") catch {};
-        for (argv, 0..) |a, i| {
-            if (i > 0) w.writeAll(" ") catch {};
-            w.writeAll(a) catch {};
-        }
-        ui.dim("{s}", .{w.buffered()});
+        ui.dim("$ {s}", .{std.mem.join(self.arena, " ", argv) catch return});
     }
 
     pub fn run(self: *const Ctx, argv: []const []const u8) !void {
@@ -91,7 +110,7 @@ pub const Ctx = struct {
             .cwd = if (cwd) |d| .{ .path = d } else .inherit,
         }) catch return error.SpawnFailed;
         const term = c.wait(self.io) catch return error.WaitFailed;
-        if (proc.exitCode(term) != 0) return error.CommandFailed;
+        if (exitCode(term) != 0) return error.CommandFailed;
     }
 
     pub fn rootArgv(self: *const Ctx, argv: []const []const u8) ![]const []const u8 {
@@ -112,14 +131,9 @@ pub const Ctx = struct {
         try self.run(&.{ s, "-v" });
     }
 
-    pub fn capture(self: *const Ctx, argv: []const []const u8) !proc.Report {
+    pub fn capture(self: *const Ctx, argv: []const []const u8, cwd: ?[]const u8) !Report {
         if (self.verbose) self.echo(argv);
-        return proc.capture(self.io, self.arena, argv, null, 64 * 1024 * 1024);
-    }
-
-    pub fn captureIn(self: *const Ctx, argv: []const []const u8, cwd: []const u8) !proc.Report {
-        if (self.verbose) self.echo(argv);
-        return proc.capture(self.io, self.arena, argv, cwd, 64 * 1024 * 1024);
+        return runCapture(self.io, self.arena, argv, cwd, 64 * 1024 * 1024);
     }
 
     pub fn confirm(self: *const Ctx, comptime fmt: []const u8, args: anytype, default_yes: bool) bool {

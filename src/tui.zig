@@ -1,9 +1,9 @@
 const std = @import("std");
 const Io = std.Io;
 const vaxis = @import("vaxis");
-const Ctx = @import("ctx.zig").Ctx;
+const ctxmod = @import("ctx.zig");
+const Ctx = ctxmod.Ctx;
 const ui = @import("ui.zig");
-const proc = @import("run.zig");
 
 const Event = union(enum) {
     key_press: vaxis.Key,
@@ -291,7 +291,7 @@ const Waiter = struct {
     finished: std.atomic.Value(bool) = .init(false),
 
     fn work(self: *Waiter) void {
-        if (self.child.wait(self.io)) |term| self.code = proc.exitCode(term) else |_| {}
+        if (self.child.wait(self.io)) |term| self.code = ctxmod.exitCode(term) else |_| {}
         self.finished.store(true, .release);
     }
 };

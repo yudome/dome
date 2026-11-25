@@ -1,11 +1,11 @@
 const std = @import("std");
-const Ctx = @import("../ctx.zig").Ctx;
-const Out = @import("../ctx.zig").Out;
+const proc = @import("../ctx.zig");
+const Ctx = proc.Ctx;
+const Out = proc.Out;
 const World = @import("world.zig").World;
 const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const flatpak = @import("../core/flatpak.zig");
-const proc = @import("../run.zig");
 const ui = @import("../ui.zig");
 const tui = @import("../tui.zig");
 const install = @import("install.zig");
@@ -18,7 +18,7 @@ const Bg = struct {
     thread: ?std.Thread = null,
 
     fn work(self: *Bg) void {
-        self.result = proc.capture(self.io, self.gpa, self.argv, null, 32 * 1024 * 1024) catch null;
+        self.result = proc.runCapture(self.io, self.gpa, self.argv, null, 32 * 1024 * 1024) catch null;
     }
 
     fn start(self: *Bg) void {

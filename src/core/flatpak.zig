@@ -41,7 +41,7 @@ pub fn parseColumns(gpa: std.mem.Allocator, text: []const u8, with_desc: bool) !
 
 pub fn list(ctx: *const Ctx) ![]App {
     if (!available(ctx)) return &.{};
-    const r = ctx.capture(&.{ "flatpak", "list", "--app", "--columns=application,version,name" }) catch return &.{};
+    const r = ctx.capture(&.{ "flatpak", "list", "--app", "--columns=application,version,name" }, null) catch return &.{};
     if (r.code != 0) return &.{};
     return parseColumns(ctx.arena, r.stdout, false);
 }

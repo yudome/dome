@@ -75,7 +75,7 @@ pub fn curlArgv(gpa: Allocator, url: []const u8) ![]const []const u8 {
 }
 
 pub fn fetch(ctx: *const Ctx, url: []const u8) ![]u8 {
-    const r = ctx.capture(try curlArgv(ctx.arena, url)) catch return error.NetworkFailed;
+    const r = ctx.capture(try curlArgv(ctx.arena, url), null) catch return error.NetworkFailed;
     if (r.code != 0) {
         if (r.stderr.len > 0) ui.dim("{s}", .{std.mem.trimEnd(u8, r.stderr, "\n")});
         return error.NetworkFailed;
@@ -250,14 +250,14 @@ pub fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
         try ctx.run(argv.items);
         return;
     }
-    const r = try ctx.capture(argv.items);
+    const r = try ctx.capture(argv.items, null);
     if (r.code != 0) {
         ui.err("could not download AUR snapshots: {s}", .{std.mem.trimEnd(u8, r.stderr, "\n")});
         return error.NetworkFailed;
     }
     for (order) |b| {
         const tarball = try ctx.path("{s}/{s}.tar.gz", .{ dir, b.base });
-        const x = try ctx.capture(&.{ "tar", "-xzf", tarball, "-C", dir });
+        const x = try ctx.capture(&.{ "tar", "-xzf", tarball, "-C", dir }, null);
         if (x.code != 0) {
             ui.err("could not unpack {s}: {s}", .{ b.base, x.stderr });
             return error.ExtractFailed;
@@ -292,7 +292,7 @@ pub fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build, asdep
 
     var files: std.ArrayList([]const u8) = .empty;
     if (!ctx.dry_run) {
-        const list = try ctx.captureIn(&.{ "makepkg", "--packagelist" }, dir);
+        const list = try ctx.capture(&.{ "makepkg", "--packagelist" }, dir);
         var it = std.mem.tokenizeScalar(u8, list.stdout, '\n');
         while (it.next()) |f| {
             const base = std.fs.path.basename(f);
