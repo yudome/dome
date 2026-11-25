@@ -6,7 +6,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
-const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0 };
+const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0, ok: bool = true };
 const Check = struct { label: []const u8, pacman: u64, malta: u64 };
 
 const Row = struct {
@@ -15,6 +15,7 @@ const Row = struct {
     extraDbBytes: u64 = 0,
     runs: u64 = 0,
     timings: []const Timing = &.{},
+    net: []const Timing = &.{},
     checks: []const Check = &.{},
     vercmpPairs: u64 = 0,
     vercmpMismatches: u64 = 0,
@@ -45,6 +46,7 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(arena);
     var mode: enum { text, json, md } = .text;
     var inside = false;
+    var net = false;
     var runs: usize = 15;
     var malta: []const u8 = "zig-out/bin/mt";
     for (args[1..]) |a| {
@@ -54,17 +56,20 @@ pub fn main(init: std.process.Init) !u8 {
             mode = .md;
         } else if (eql(u8, a, "--inside")) {
             inside = true;
+        } else if (eql(u8, a, "--net")) {
+            net = true;
         } else if (std.mem.startsWith(u8, a, "--runs=")) {
             runs = try std.fmt.parseInt(usize, a["--runs=".len..], 10);
-        } else malta = a;
+        } else if (!eql(u8, a, "--offline")) malta = a;
     }
-    if (inside) return measure(io, arena, runs);
+    if (inside) return measure(io, arena, runs, net);
 
     const db = init.environ_map.get("MALTA_BENCH_DB") orelse "bench/db";
     Io.Dir.cwd().access(io, try std.fmt.allocPrint(arena, "{s}/sync/extra.db", .{db}), .{}) catch try fixture(io, arena, db);
 
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(arena, &.{ "docker", "run", "--rm" });
+    if (net) try argv.append(arena, "--privileged");
     for (env) |e| try argv.appendSlice(arena, &.{ "-e", e });
     const mounts = [_][2][]const u8{
         .{ try std.process.executablePathAlloc(io, arena), "/bench" },
@@ -72,12 +77,10 @@ pub fn main(init: std.process.Init) !u8 {
         .{ try Io.Dir.cwd().realPathFileAlloc(io, malta, arena), "/malta" },
     };
     for (mounts) |m| try argv.appendSlice(arena, &.{ "-v", try std.fmt.allocPrint(arena, "{s}:{s}:ro", .{ m[0], m[1] }) });
-    try argv.appendSlice(arena, &.{ "archlinux:latest", "/bench", "--inside", try std.fmt.allocPrint(arena, "--runs={d}", .{runs}) });
+    try argv.appendSlice(arena, &.{ "archlinux:latest", "/bench", "--inside", try std.fmt.allocPrint(arena, "--runs={d}", .{runs}), if (net) "--net" else "--offline" });
     const res = try std.process.run(arena, io, .{ .argv = argv.items });
-    if (res.term != .exited or res.term.exited != 0) {
-        std.debug.print("{s}", .{res.stderr});
-        return 1;
-    }
+    std.debug.print("{s}", .{res.stderr});
+    if (res.term != .exited or res.term.exited != 0) return 1;
     const row = try std.json.parseFromSliceLeaky(Row, arena, res.stdout, .{});
 
     var buf: [8192]u8 = undefined;
@@ -99,11 +102,11 @@ pub fn main(init: std.process.Init) !u8 {
 fn table(w: *Io.Writer, row: Row) !void {
     try w.print("db: {d} installed, {d:.1}MB extra.db, median of {d} runs\n", .{ row.installed, @as(f64, @floatFromInt(row.extraDbBytes)) / 1e6, row.runs });
     var group: []const u8 = "";
-    for (row.timings) |t| {
+    for ([_][]const Timing{ row.timings, row.net }) |ts| for (ts) |t| {
         if (!eql(u8, group, t.group)) try w.print("## {s}\n", .{t.group});
         group = t.group;
-        try w.print("{s:<34} {d:>8.1} ms {d:>7.1} MB {d:>8.1} ms cpu\n", .{ t.label, t.ms, t.rssKb / 1024, t.cpuMs });
-    }
+        try w.print("{s:<48} {d:>9.1} ms {d:>7.1} MB {d:>9.1} ms cpu{s}\n", .{ t.label, t.ms, t.rssKb / 1024, t.cpuMs, if (t.ok) "" else "  FAILED" });
+    };
     try w.print("\n", .{});
     for (row.checks) |c| try w.print("sanity: {s:<20} pacman={d} malta={d}\n", .{ c.label, c.pacman, c.malta });
     try w.print("vercmp: {d} pairs, {d} differ from pacman, {d:.1} ns/op\n", .{ row.vercmpPairs, row.vercmpMismatches, row.vercmpNs });
@@ -117,19 +120,27 @@ fn markdown(io: Io, arena: Allocator, w: *Io.Writer, row: Row) !void {
         if (std.mem.startsWith(u8, l, "model name")) break std.mem.trim(u8, l[std.mem.findScalar(u8, l, ':').? + 1 ..], " ");
     } else "unknown CPU";
     try w.print("### malta vs pacman\n\nLinux {s} · {s} × {d} · {d} installed · {d:.1} MB extra.db · median of {d} runs\n\n", .{ std.mem.trim(u8, proc(io, arena, "/proc/sys/kernel/osrelease"), "\n"), model, std.Thread.getCpuCount() catch 0, row.installed, @as(f64, @floatFromInt(row.extraDbBytes)) / 1e6, row.runs });
-    try w.print("| Test | Command | Wall | Peak RAM | CPU | Faster |\n|:--|:--|--:|--:|--:|--:|\n", .{});
-    var group: []const u8 = "";
-    var base: f64 = 0;
-    for (row.timings) |t| {
-        const pac = std.mem.startsWith(u8, t.label, "pacman");
-        if (pac) base = t.ms;
-        try w.print("| {s} | {s} | {d:.1} ms | {d:.1} MB | {d:.1} ms | ", .{ if (eql(u8, group, t.group)) "" else t.group, t.label, t.ms, t.rssKb / 1024, t.cpuMs });
-        if (pac) try w.print("|\n", .{}) else try w.print("{d:.1}x |\n", .{base / t.ms});
-        group = t.group;
+    try timingTable(w, row.timings);
+    if (row.net.len > 0) {
+        try w.print("\n### With the network: real repos, AUR and Flathub\n\nSearches are the median of 5 runs, installs of 3. AUR installs start from an empty build cache each time. Faster is against the first command in each group.\n\n", .{});
+        try timingTable(w, row.net);
     }
     try w.print("\n| Sanity check | pacman | malta | |\n|:--|--:|--:|:-:|\n", .{});
     for (row.checks) |c| try w.print("| {s} | {d} | {d} | {s} |\n", .{ c.label, c.pacman, c.malta, if (c.pacman == c.malta) "ok" else "**differs**" });
     try w.print("\n- vercmp: {d} pairs, {d} differ from pacman, {d:.1} ns/op\n- index load: p50 {d:.0} us, p99 {d:.0} us\n- malta total: {d:.1} ms\n", .{ row.vercmpPairs, row.vercmpMismatches, row.vercmpNs, row.indexLoadP50Us, row.indexLoadP99Us, maltaMs(row) });
+}
+
+fn timingTable(w: *Io.Writer, ts: []const Timing) !void {
+    try w.print("| Test | Command | Wall | Peak RAM | CPU | Faster |\n|:--|:--|--:|--:|--:|--:|\n", .{});
+    var group: []const u8 = "";
+    var base: f64 = 0;
+    for (ts) |t| {
+        const first = !eql(u8, group, t.group);
+        if (first) base = t.ms;
+        try w.print("| {s} | {s} | {d:.1} ms | {d:.1} MB | {d:.1} ms | ", .{ if (first) t.group else "", t.label, t.ms, t.rssKb / 1024, t.cpuMs });
+        if (!t.ok) try w.print("failed |\n", .{}) else if (first) try w.print("|\n", .{}) else try w.print("{d:.1}x |\n", .{base / t.ms});
+        group = t.group;
+    }
 }
 
 fn proc(io: Io, arena: Allocator, path: []const u8) []const u8 {
@@ -164,7 +175,7 @@ fn maltaMs(row: Row) f64 {
     return sum;
 }
 
-fn measure(io: Io, arena: Allocator, runs: usize) !u8 {
+fn measure(io: Io, arena: Allocator, runs: usize, net: bool) !u8 {
     _ = try std.process.run(arena, io, .{ .argv = &.{ "cp", "-r", "/db", "/tmp/db" } });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = "/tmp/bench.conf", .data = conf });
 
@@ -208,11 +219,7 @@ fn measure(io: Io, arena: Allocator, runs: usize) !u8 {
         _ = try quiet(io, c[3]);
         for (ms, kb, cpu) |*m, *k, *u| {
             if (c[2]) Io.Dir.cwd().deleteTree(io, "/tmp/mcache") catch {};
-            const start = Io.Timestamp.now(io, .awake);
-            const ru = try quiet(io, c[3]);
-            m.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e6;
-            k.* = @floatFromInt(ru.maxrss);
-            u.* = @as(f64, @floatFromInt(ru.utime.sec + ru.stime.sec)) * 1e3 + @as(f64, @floatFromInt(ru.utime.usec + ru.stime.usec)) / 1e3;
+            _ = try timed(io, c[3], m, k, u);
         }
         t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu) };
     }
@@ -286,12 +293,105 @@ fn measure(io: Io, arena: Allocator, runs: usize) !u8 {
         .indexLoadP50Us = loads[loads.len / 2],
         .indexLoadP99Us = loads[loads.len * 99 / 100],
         .accuracy = accurate,
+        .net = if (net) try measureNet(io, arena) else &.{},
     };
     var buf: [8192]u8 = undefined;
     var out = Io.File.stdout().writer(io, &buf);
     try out.interface.print("{f}\n", .{std.json.fmt(row, .{})});
     try out.interface.flush();
     return 0;
+}
+
+fn timed(io: Io, argv: []const []const u8, m: *f64, k: *f64, u: *f64) !bool {
+    const start = Io.Timestamp.now(io, .awake);
+    var child = try std.process.spawn(io, .{ .argv = argv, .stdout = .ignore, .stderr = .ignore, .request_resource_usage_statistics = true });
+    const term = try child.wait(io);
+    m.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e6;
+    const ru = child.resource_usage_statistics.rusage.?;
+    k.* = @floatFromInt(ru.maxrss);
+    u.* = @as(f64, @floatFromInt(ru.utime.sec + ru.stime.sec)) * 1e3 + @as(f64, @floatFromInt(ru.utime.usec + ru.stime.usec)) / 1e3;
+    return term == .exited and term.exited == 0;
+}
+
+const as_user = [_][]const u8{ "runuser", "-u", "b", "--", "env", "-i", "HOME=/home/b", "USER=b", "PATH=/usr/local/bin:/usr/bin", "MALTA_FLATPAK_USER=1", "MALTA_NO_TUI=1", "NO_COLOR=1" };
+const aur_pkg = "aurutils";
+const flatpak_app = "com.github.tchx84.Flatseal";
+
+fn setup(io: Io, arena: Allocator, cwd: ?[]const u8, argv: []const []const u8) !void {
+    const res = try std.process.run(arena, io, .{ .argv = argv, .cwd = if (cwd) |c| .{ .path = c } else .inherit });
+    if (res.term == .exited and res.term.exited == 0) return;
+    std.debug.print("bench: {s} failed\n{s}{s}", .{ try std.mem.join(arena, " ", argv), res.stdout, res.stderr });
+    return error.SetupFailed;
+}
+
+fn installed(io: Io, arena: Allocator, p: []const u8) !bool {
+    const res = try std.process.run(arena, io, .{ .argv = if (eql(u8, p, flatpak_app)) &(as_user ++ .{ "flatpak", "info", "--user", p }) else &.{ "pacman", "-Q", p } });
+    return res.term == .exited and res.term.exited == 0;
+}
+
+fn measureNet(io: Io, arena: Allocator) ![]const Timing {
+    const U = as_user;
+    try setup(io, arena, null, &.{ "pacman-key", "--init" });
+    try setup(io, arena, null, &.{ "pacman-key", "--populate" });
+    try setup(io, arena, null, &.{ "pacman", "-Syu", "--noconfirm", "--needed", "base-devel", "git", "sudo", "flatpak" });
+    try setup(io, arena, null, &.{ "useradd", "-m", "b" });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = "/etc/sudoers.d/b", .data = "b ALL=(ALL) NOPASSWD: ALL\n" });
+    try setup(io, arena, null, &.{ "ln", "-s", "/malta", "/usr/local/bin/mt" });
+    for ([_][]const u8{ "paru-bin", "yay-bin" }) |p| {
+        try setup(io, arena, "/home/b", &(U ++ .{ "git", "clone", "-q", try std.fmt.allocPrint(arena, "https://aur.archlinux.org/{s}.git", .{p}) }));
+        try setup(io, arena, try std.fmt.allocPrint(arena, "/home/b/{s}", .{p}), &(U ++ .{ "makepkg", "-si", "--noconfirm" }));
+    }
+    try setup(io, arena, null, &(U ++ .{ "flatpak", "remote-add", "--user", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo" }));
+    try setup(io, arena, null, &(U ++ .{ "flatpak", "update", "--user", "--appstream" }));
+    try setup(io, arena, null, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }));
+    try setup(io, arena, null, &(U ++ .{ "flatpak", "uninstall", "--user", "-y", flatpak_app }));
+
+    const Case = struct { []const u8, []const u8, ?[]const u8, bool, []const []const u8 };
+    const repo = "install from the repos (tree)";
+    const aur = "install from the AUR (" ++ aur_pkg ++ ")";
+    const fp = "install from Flathub (Flatseal)";
+    const cases = [_]Case{
+        .{ "search the repos", "pacman -Ss firefox", null, false, &(U ++ .{ "pacman", "-Ss", "firefox" }) },
+        .{ "search the repos", "mt search --repo firefox", null, false, &(U ++ .{ "mt", "search", "--repo", "firefox" }) },
+        .{ "search the AUR", "paru -Ssa firefox", null, false, &(U ++ .{ "paru", "-Ssa", "firefox" }) },
+        .{ "search the AUR", "yay -Ssa firefox", null, false, &(U ++ .{ "yay", "-Ssa", "firefox" }) },
+        .{ "search the AUR", "mt search --aur firefox", null, false, &(U ++ .{ "mt", "search", "--aur", "firefox" }) },
+        .{ "search Flathub", "flatpak search firefox", null, false, &(U ++ .{ "flatpak", "search", "firefox" }) },
+        .{ "search Flathub", "mt search --flatpak firefox", null, false, &(U ++ .{ "mt", "search", "--flatpak", "firefox" }) },
+        .{ "search everything", "paru -Ss firefox", null, false, &(U ++ .{ "paru", "-Ss", "firefox" }) },
+        .{ "search everything", "yay -Ss firefox", null, false, &(U ++ .{ "yay", "-Ss", "firefox" }) },
+        .{ "search everything", "mt search firefox (repos, AUR and Flathub)", null, false, &(U ++ .{ "mt", "search", "firefox" }) },
+        .{ repo, "sudo pacman -S tree", "tree", false, &(U ++ .{ "sudo", "pacman", "-S", "--noconfirm", "tree" }) },
+        .{ repo, "paru -S tree", "tree", false, &(U ++ .{ "paru", "-S", "--noconfirm", "tree" }) },
+        .{ repo, "yay -S tree", "tree", false, &(U ++ .{ "yay", "-S", "--noconfirm", "tree" }) },
+        .{ repo, "mt install tree", "tree", false, &(U ++ .{ "mt", "-y", "install", "tree" }) },
+        .{ aur, "paru -Sa " ++ aur_pkg, aur_pkg, true, &(U ++ .{ "paru", "-Sa", "--noconfirm", "--skipreview", aur_pkg }) },
+        .{ aur, "yay -Sa " ++ aur_pkg, aur_pkg, true, &(U ++ .{ "yay", "-Sa", "--noconfirm", "--answerdiff", "None", "--answerclean", "None", aur_pkg }) },
+        .{ aur, "mt install " ++ aur_pkg, aur_pkg, true, &(U ++ .{ "mt", "-y", "install", "--aur", "--skip-review", aur_pkg }) },
+        .{ fp, "flatpak install Flatseal", flatpak_app, false, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }) },
+        .{ fp, "mt install Flatseal", flatpak_app, false, &(U ++ .{ "mt", "-y", "install", "--flatpak", flatpak_app }) },
+    };
+    const out = try arena.alloc(Timing, cases.len);
+    for (cases, out) |c, *t| {
+        const n: usize = if (c[2] == null) 5 else 3;
+        const ms = try arena.alloc(f64, n);
+        const kb = try arena.alloc(f64, n);
+        const cpu = try arena.alloc(f64, n);
+        var ok = true;
+        if (c[2] == null) _ = try quiet(io, c[4]);
+        for (ms, kb, cpu) |*m, *k, *u| {
+            if (c[2]) |p| _ = try quiet(io, &(U ++ .{ "mt", "-y", "uninstall", p }));
+            if (c[3]) for ([_][]const u8{ "/home/b/.cache/paru", "/home/b/.cache/yay", "/home/b/.cache/malta" }) |d| Io.Dir.cwd().deleteTree(io, d) catch {};
+            ok = try timed(io, c[4], m, k, u) and ok;
+            if (c[2]) |p| ok = ok and try installed(io, arena, p);
+        }
+        t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu), .ok = ok };
+        if (ok) continue;
+        if (c[2]) |p| _ = try quiet(io, &(U ++ .{ "mt", "-y", "uninstall", p }));
+        const res = try std.process.run(arena, io, .{ .argv = c[4] });
+        std.debug.print("bench: {s} failed\n{s}{s}\n", .{ c[1], res.stdout, res.stderr });
+    }
+    return out;
 }
 
 fn median(s: []f64) f64 {

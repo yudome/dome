@@ -28,7 +28,7 @@ jobs:
         with:
           path: bench/db
           key: bench-db-${{ hashFiles('src/bench.zig') }}
-      - run: zig build bench -- --md --runs="$RUNS" > bench.md
+      - run: zig build bench -- --md --net --runs="$RUNS" | tee bench.md
         env:
           MALTA_BENCH_NO_SPEED_GATE: 1
           RUNS: ${{ inputs.runs || 15 }}
