@@ -101,12 +101,12 @@ Median of 9 runs, 2026-11-25, warm page cache; peak RAM in brackets:
 
 | Task                        | pacman | mt, first run after a sync | mt |
 |-----------------------------|-------:|------:|------:|
-| search `audio codec`        | 301 ms (45 MB) | 196 ms (6.2 MB) | **2.2 ms** (3.1 MB) |
+| search `audio codec`        | 301 ms (45 MB) | 96 ms (7.2 MB) | **2.2 ms** (3.1 MB) |
 | search `python`             | 299 ms (45 MB) | – | **3.2 ms** (4.8 MB) |
-| info one package            | 278 ms (44 MB) | 193 ms (5.8 MB) | **0.4 ms** (1.4 MB) |
-| list explicit (`-Qe`)       |  31 ms (14 MB) | 192 ms (5.8 MB) | **1.3 ms** (2.7 MB) |
+| info one package            | 278 ms (44 MB) | 92 ms (6.8 MB) | **0.4 ms** (1.4 MB) |
+| list explicit (`-Qe`)       |  31 ms (14 MB) | 96 ms (6.9 MB) | **1.3 ms** (2.7 MB) |
 | list all (`-Q`)             |  18 ms (14 MB) | – | **1.2 ms** (2.8 MB) |
-| pending updates (`-Qu`)     | 278 ms (45 MB) | 189 ms (5.8 MB) | **1.0 ms** (2.5 MB) |
+| pending updates (`-Qu`)     | 278 ms (45 MB) | 94 ms (6.9 MB) | **1.0 ms** (2.5 MB) |
 
 Each run also checks that pacman and malta give the same counts and the same
 version order, appends a line to `bench/results.jsonl`, and fails if malta's
@@ -116,7 +116,8 @@ and `--md` (a markdown table with wall time, peak RAM and CPU time) work after `
 `MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate.
 
 The "first run" column is the one-off cost of building the index after the
-databases change, which is about the time it takes just to gunzip extra.db.
+databases change. malta unpacks extra.db with its own gzip reader and reads
+the tar entries in place, so this takes about half as long as gunzip alone.
 When malta runs the sync itself (`mt update`) it rebuilds the index there.
 `zig build bench -- --net` adds real searches and installs against the real
 repos, the AUR and Flathub, compared with pacman, paru, yay and flatpak. It needs
