@@ -122,9 +122,9 @@ Settings are environment variables: `MALTA_AUR_URL`, `MALTA_FLATPAK_REMOTE`
 
 ## Credits
 
-malta started as a fork of [malt](https://github.com/indaco/malt) by indaco,
-a fast Homebrew client written in Zig. The Homebrew parts and malt's own
-terminal code are gone now; the general approach comes from malt. The menus
-and progress screen use [libvaxis](https://github.com/rockorager/libvaxis)
-(MIT), which Zig fetches at build time and compiles in; it isn't copied into
-this repo. MIT licensed, see [LICENSE](LICENSE).
+The menus and progress screen use
+[libvaxis](https://github.com/rockorager/libvaxis) and
+[uucode](https://github.com/jacobsandlund/uucode), both MIT, which Zig fetches
+at build time and compiles in; they aren't copied into this repo.
+
+MIT licensed, see [LICENSE](LICENSE).
