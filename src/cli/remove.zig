@@ -1,0 +1,88 @@
+const std = @import("std");
+const Ctx = @import("../ctx.zig").Ctx;
+const World = @import("world.zig").World;
+const flatpak = @import("../core/flatpak.zig");
+const local = @import("../core/local.zig");
+const ui = @import("../ui.zig");
+const tui = @import("../tui.zig");
+const list = @import("list.zig");
+
+pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
+    var names: std.ArrayList([]const u8) = .empty;
+    var keep_deps = false;
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "--keep-deps")) {
+            keep_deps = true;
+        } else if (a.len > 0 and a[0] == '-') {
+            ui.err("unknown option for remove: {s}", .{a});
+            return error.BadArgs;
+        } else try names.append(ctx.arena, a);
+    }
+    var w = try World.load(ctx);
+    if (names.items.len == 0) {
+        if (!tui.available(ctx)) {
+            ui.err("what should I remove?  e.g.  malta remove firefox", .{});
+            return error.BadArgs;
+        }
+        const rows = try list.collect(ctx, &w, false, true);
+        const items = try ctx.arena.alloc(tui.Item, rows.len);
+        for (rows, items) |r, *it| it.* = .{ .label = r.name, .tag = r.source, .tag_color = list.sourceColor(r.source), .detail = r.version };
+        if (try tui.pick(ctx, "malta · remove", "remove", items) == .cancelled) return;
+        for (items) |it| if (it.on) try names.append(ctx.arena, it.label);
+        if (names.items.len == 0) {
+            ui.skip("nothing removed", .{});
+            return;
+        }
+    }
+    var pac: std.ArrayList([]const u8) = .empty;
+    var fps: std.ArrayList([]const u8) = .empty;
+    var apps: std.ArrayList([]const u8) = .empty;
+    const installed_fp = if (flatpak.available(ctx)) try flatpak.list(ctx) else &.{};
+
+    var missing = false;
+    for (names.items) |n| {
+        if (w.origins.get(n)) |e| if (e.source == .appimage) {
+            try apps.append(ctx.arena, n);
+            continue;
+        };
+        if (w.local_names.contains(n)) {
+            try pac.append(ctx.arena, n);
+            continue;
+        }
+        var is_fp = false;
+        for (installed_fp) |a| if (std.mem.eql(u8, a.id, n)) {
+            is_fp = true;
+        };
+        if (is_fp) {
+            try fps.append(ctx.arena, n);
+            continue;
+        }
+        ui.err("'{s}' isn't installed", .{n});
+        missing = true;
+    }
+    if (missing) {
+        ui.plain("    see what is installed with:  malta list", .{});
+        return error.NotInstalled;
+    }
+
+    if (pac.items.len > 0) ui.info("pacman packages: {s}{s}", .{ try std.mem.join(ctx.arena, ", ", pac.items), if (keep_deps) "" else " (and dependencies nothing else needs)" });
+    if (fps.items.len > 0) ui.info("Flatpak apps:    {s}", .{try std.mem.join(ctx.arena, ", ", fps.items)});
+    if (apps.items.len > 0) ui.info("AppImages:       {s}", .{try std.mem.join(ctx.arena, ", ", apps.items)});
+    const count = pac.items.len + fps.items.len + apps.items.len;
+    if (!ctx.confirm("Remove {d} package{s}?", .{ count, if (count == 1) "" else "s" }, true)) {
+        ui.skip("nothing removed", .{});
+        return;
+    }
+
+    if (pac.items.len > 0) {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, if (keep_deps) "-R" else "-Rns", "--noconfirm" });
+        try argv.appendSlice(ctx.arena, pac.items);
+        try ctx.runRoot(argv.items);
+        for (pac.items) |n| w.origins.remove(n);
+    }
+    if (fps.items.len > 0) try flatpak.remove(ctx, fps.items);
+    for (apps.items) |n| try local.removeAppImage(ctx, &w.origins, n);
+    w.saveOrigins();
+    if (!ctx.dry_run) ui.success("done", .{});
+}
