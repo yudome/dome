@@ -95,7 +95,7 @@ pub fn info(ctx: *const Ctx, names: []const []const u8) ![]Pkg {
     return all.toOwnedSlice(ctx.arena);
 }
 
-pub const index_magic = "#malta-aur 1 ";
+pub const index_magic = "#malta-aur 2 ";
 
 pub fn indexPath(ctx: *const Ctx) ![]const u8 {
     return ctx.path("{s}/aur.idx", .{ctx.cache_dir});
@@ -107,6 +107,7 @@ pub fn loadIndex(ctx: *const Ctx) ?alpmdb.Index {
 
 const Meta = struct {
     Name: []const u8,
+    PackageBase: []const u8 = "",
     Version: []const u8 = "",
     Description: ?[]const u8 = null,
     NumVotes: u32 = 0,
@@ -135,7 +136,7 @@ pub fn buildIndex(io: Io, gpa: Allocator, raw: *Io.Reader, out_path: []const u8)
     try text.print(arena, "{s}{d}\n", .{ index_magic, all.items.len });
     for (all.items) |m| {
         const extra = try std.fmt.allocPrint(arena, "(+{d} {d:.2}){s}", .{ m.NumVotes, m.Popularity, if (m.OutOfDate != null) " [out of date]" else "" });
-        try alpmdb.appendLine(&text, arena, .{ .repo = "aur", .name = m.Name, .version = m.Version, .provides = extra, .desc = m.Description orelse "" });
+        try alpmdb.appendLine(&text, arena, .{ .repo = "aur", .name = m.Name, .version = m.Version, .provides = extra, .file = m.PackageBase, .desc = m.Description orelse "" });
     }
     _ = try alpmdb.finish(io, arena, &text, out_path);
 }
