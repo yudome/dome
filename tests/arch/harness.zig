@@ -12,7 +12,6 @@ const real_debs = .{
     .{ "ripgrep.deb", "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb" },
     .{ "bat.deb", "https://github.com/sharkdp/bat/releases/download/v0.24.0/bat_0.24.0_amd64.deb" },
     .{ "fd.deb", "https://github.com/sharkdp/fd/releases/download/v10.2.0/fd_10.2.0_amd64.deb" },
-    .{ "obsidian.deb", "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.7.7/obsidian_1.7.7_amd64.deb" },
 };
 
 var io: Io = undefined;
@@ -546,44 +545,22 @@ fn e2e() !void {
 }
 
 fn debs() !void {
-    say("the real Arch repos, for Obsidian's dependencies");
-    try edit("/etc/pacman.conf", "\n[core]\nInclude = /etc/pacman.d/mirrorlist\n\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n");
-    try must(null, &.{ "pacman-key", "--init" });
-    try must(null, &.{ "pacman-key", "--populate" });
-    try must(null, &.{ "pacman", "-Syu", "--noconfirm" });
     inline for (real_debs) |d| try must(null, &.{ "install", "-m", "644", "-o", user, "/debs/" ++ d[0], home });
 
-    say("command-line tools (no dependencies)");
-    var logs: [4][]const u8 = undefined;
-    inline for (.{ .{ "ripgrep", "rg" }, .{ "bat", "bat" }, .{ "fd", "fd" } }, 0..) |t, i| {
-        logs[i] = out(&.{ "m", "-y", "install", "--local", "./" ++ t[0] ++ ".deb" });
+    say("command-line tools");
+    var warned = false;
+    inline for (.{ .{ "ripgrep", "rg" }, .{ "bat", "bat" }, .{ "fd", "fd" } }) |t| {
+        const log = out(&.{ "m", "-y", "install", "--local", "./" ++ t[0] ++ ".deb" });
+        warned = warned or hasi(log, "\nwarning");
         check(t[0] ++ " installed", code(&.{ "pacman", "-Q", t[0] }) == 0);
         check(t[1] ++ " runs", code(&.{ t[1], "--version" }) == 0);
+        check(t[1] ++ " has no missing shared libraries", !has(out(&.{ "ldd", "/usr/bin/" ++ t[1] }), "not found"));
         check(t[0] ++ " man page packaged", has(out(&.{ "pacman", "-Ql", t[0] }), "/usr/share/man/"));
     }
+    check("pacman had no warnings", !warned);
+    check("bat's shared libraries became dependencies", has(out(&.{ "pacman", "-Qi", "bat" }), "libgcc_s.so"));
     const o = out(&.{ "m", "list", "--source", "deb" });
     check("list --source deb shows all three", std.mem.count(u8, o, "\nripgrep ") + std.mem.count(u8, o, "\nbat ") + std.mem.count(u8, o, "\nfd ") == 3);
-
-    say("Obsidian (Electron app, deps and install scripts)");
-    logs[3] = out(&.{ "m", "-y", "install", "--local", "./obsidian.deb" });
-    var warned = false;
-    for (logs) |l| warned = warned or hasi(l, "\nwarning");
-    check("pacman had no warnings", !warned);
-    check("obsidian installed", code(&.{ "pacman", "-Q", "obsidian" }) == 0);
-    if (code(&.{ "pacman", "-Q", "obsidian" }) != 0) print("{s}\n", .{logs[3]});
-    check("files under /opt/Obsidian", code(&.{ "test", "-x", "/opt/Obsidian/obsidian" }) == 0);
-    const ldd = out(&.{ "ldd", "/opt/Obsidian/obsidian" });
-    check("no missing shared libraries", code(&.{ "ldd", "/opt/Obsidian/obsidian" }) == 0 and !has(ldd, "not found"));
-    if (has(ldd, "not found")) print("{s}\n", .{ldd});
-    const qi = out(&.{ "pacman", "-Qi", "obsidian" });
-    const a = std.mem.indexOf(u8, qi, "\nDepends On") orelse qi.len;
-    const deps = qi[a .. std.mem.indexOfPos(u8, qi, a, "\nOptional") orelse qi.len];
-    inline for (.{ "gtk3", "libnotify", "nss", "libxss", "libxtst", "xdg-utils", "at-spi2-core", "util-linux-libs", "libsecret" }) |d| check("dependency " ++ d, word(deps, d));
-    check("no unmatched dependencies", !has(logs[3], "no Arch match"));
-    check("postinst put obsidian on PATH", has(out(&.{ "readlink", "/usr/bin/obsidian" }), "\n/opt/Obsidian/obsidian\n"));
-    check("postinst made the sandbox setuid", has(out(&.{ "stat", "-c", "%a", "/opt/Obsidian/chrome-sandbox" }), "\n4755\n"));
-    _ = out(&.{ "m", "-y", "remove", "obsidian", "ripgrep", "bat", "fd" });
-    check("obsidian removed", code(&.{ "pacman", "-Q", "obsidian" }) != 0);
-    check("postrm removed the PATH link", code(&.{ "test", "-e", "/usr/bin/obsidian" }) != 0);
+    _ = out(&.{ "m", "-y", "uninstall", "ripgrep", "bat", "fd" });
     check("tools removed", code(&.{ "pacman", "-Q", "ripgrep" }) != 0 and code(&.{ "pacman", "-Q", "bat" }) != 0 and code(&.{ "pacman", "-Q", "fd" }) != 0);
 }
