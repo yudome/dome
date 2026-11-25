@@ -2,6 +2,7 @@ const std = @import("std");
 const Ctx = @import("../ctx.zig").Ctx;
 const Out = @import("../ctx.zig").Out;
 const World = @import("world.zig").World;
+const Sources = @import("world.zig").Sources;
 const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const vercmp = @import("../core/vercmp.zig").vercmp;
@@ -13,39 +14,34 @@ const Upgrade = struct { name: []const u8, from: []const u8, to: []const u8, sou
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var check = false;
-    var do_repo = true;
-    var do_aur = true;
-    var do_fp = true;
-    var only = false;
     var skip_review = false;
+    var want: Sources = .{};
     for (args) |a| {
-        if (std.mem.eql(u8, a, "--check") or std.mem.eql(u8, a, "-c")) {
+        if (want.parse(a)) {} else if (std.mem.eql(u8, a, "--check") or std.mem.eql(u8, a, "-c")) {
             check = true;
         } else if (std.mem.eql(u8, a, "--skip-review")) {
             skip_review = true;
-        } else if (std.mem.eql(u8, a, "--repo") or std.mem.eql(u8, a, "--aur") or std.mem.eql(u8, a, "--flatpak")) {
-            if (!only) {
-                do_repo = false;
-                do_aur = false;
-                do_fp = false;
-                only = true;
-            }
-            if (std.mem.eql(u8, a, "--repo")) do_repo = true;
-            if (std.mem.eql(u8, a, "--aur")) do_aur = true;
-            if (std.mem.eql(u8, a, "--flatpak")) do_fp = true;
         } else {
             ui.err("unknown option for update: {s}", .{a});
             return error.BadArgs;
         }
     }
-    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) do_fp = false;
+    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
 
     var w = try World.load(ctx);
+    if (want.repo and !check) {
+        ui.info("syncing package lists", .{});
+        try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
+        try w.reloadSync();
+    }
+
+    var ups: std.ArrayList(Upgrade) = .empty;
+    var targets: std.ArrayList(aur.Pkg) = .empty;
+    if (want.repo) try repoUpgrades(&w, &ups);
+    const n_repo = ups.items.len;
+    if (want.aur) try aurUpgrades(ctx, &w, &ups, &targets);
 
     if (check) {
-        var ups: std.ArrayList(Upgrade) = .empty;
-        if (do_repo) try repoUpgrades(&w, &ups);
-        if (do_aur) try aurUpgrades(ctx, &w, &ups, null);
         var out = Out.init(ctx.arena);
         for (ups.items) |u| {
             out.styled(.bold, u.name);
@@ -61,58 +57,6 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         return;
     }
 
-    var skipped: usize = 0;
-    if (tui.available(ctx) and (do_repo or do_aur)) {
-        skipped = try withMenu(ctx, &w, do_repo, do_aur, skip_review);
-    } else if (do_repo) {
-        ui.info("updating repo packages", .{});
-        var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Syu" });
-        if (ctx.yes) try argv.append(ctx.arena, "--noconfirm");
-        try ctx.runRoot(argv.items);
-        try w.reloadSync();
-        try w.reloadLocal();
-    }
-
-    if (do_aur and !tui.available(ctx)) {
-        var ups: std.ArrayList(Upgrade) = .empty;
-        var targets: std.ArrayList(aur.Pkg) = .empty;
-        try aurUpgrades(ctx, &w, &ups, &targets);
-        if (targets.items.len == 0) {
-            ui.skip("AUR packages are up to date", .{});
-        } else {
-            for (ups.items) |u| ui.info("{s}  {s} -> {s}", .{ u.name, u.from, u.to });
-            if (ctx.confirm("Update {d} AUR package{s}?", .{ targets.items.len, if (targets.items.len == 1) "" else "s" }, true)) {
-                const plan = try aur.resolve(ctx, &w, targets.items);
-                try aur.buildAll(ctx, &w, plan.order, skip_review);
-            }
-        }
-    }
-
-    if (do_fp) {
-        ui.info("updating Flatpak apps", .{});
-        try flatpak.update(ctx);
-    }
-    if (ctx.dry_run) return;
-    if (skipped > 0) ui.success("done, {d} update{s} skipped", .{ skipped, if (skipped == 1) "" else "s" }) else ui.success("system is up to date", .{});
-}
-
-fn withMenu(ctx: *const Ctx, w: *World, do_repo: bool, do_aur: bool, skip_review: bool) !usize {
-    if (do_repo) {
-        ui.info("syncing package lists", .{});
-        try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
-        try w.reloadSync();
-    }
-    var ups: std.ArrayList(Upgrade) = .empty;
-    var targets: std.ArrayList(aur.Pkg) = .empty;
-    if (do_repo) try repoUpgrades(w, &ups);
-    const n_repo = ups.items.len;
-    if (do_aur) try aurUpgrades(ctx, w, &ups, &targets);
-    if (ups.items.len == 0) {
-        ui.skip("repo and AUR packages are up to date", .{});
-        return 0;
-    }
-
     const items = try ctx.arena.alloc(tui.Item, ups.items.len);
     for (ups.items, items) |u, *it| it.* = .{
         .label = u.name,
@@ -120,16 +64,24 @@ fn withMenu(ctx: *const Ctx, w: *World, do_repo: bool, do_aur: bool, skip_review
         .detail = try std.fmt.allocPrint(ctx.arena, "{s} -> {s}", .{ u.from, u.to }),
         .on = true,
     };
-    if (try tui.pick(ctx, "malta · updates", "update", items) == .cancelled) return items.len;
+    if (items.len == 0) {
+        ui.skip("repo and AUR packages are up to date", .{});
+    } else if (tui.available(ctx)) {
+        if (try tui.pick(ctx, "malta · updates", "update", items) == .cancelled) for (items) |*it| {
+            it.on = false;
+        };
+    } else {
+        for (items) |it| ui.info("{s}  {s}", .{ it.label, it.detail });
+        if (!ctx.confirm("Update {d} package{s}?", .{ items.len, if (items.len == 1) "" else "s" }, true)) for (items) |*it| {
+            it.on = false;
+        };
+    }
     var skipped: usize = 0;
     for (items) |it| skipped += @intFromBool(!it.on);
 
     var held: std.ArrayList([]const u8) = .empty;
-    var any_repo = false;
-    for (items[0..n_repo]) |it| {
-        if (it.on) any_repo = true else try held.append(ctx.arena, it.label);
-    }
-    if (any_repo) {
+    for (items[0..n_repo]) |it| if (!it.on) try held.append(ctx.arena, it.label);
+    if (want.repo and held.items.len < n_repo) {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Su", "--noconfirm" });
         if (held.items.len > 0) try argv.appendSlice(ctx.arena, &.{ "--ignore", try std.mem.join(ctx.arena, ",", held.items) });
@@ -139,10 +91,14 @@ fn withMenu(ctx: *const Ctx, w: *World, do_repo: bool, do_aur: bool, skip_review
 
     var chosen: std.ArrayList(aur.Pkg) = .empty;
     for (items[n_repo..], targets.items) |it, t| if (it.on) try chosen.append(ctx.arena, t);
-    if (chosen.items.len == 0) return skipped;
-    const plan = try aur.resolve(ctx, w, chosen.items);
-    try aur.buildAll(ctx, w, plan.order, skip_review);
-    return skipped;
+    if (chosen.items.len > 0) try aur.buildAll(ctx, &w, (try aur.resolve(ctx, &w, chosen.items)).order, skip_review);
+
+    if (want.flatpak) {
+        ui.info("updating Flatpak apps", .{});
+        try flatpak.update(ctx);
+    }
+    if (ctx.dry_run) return;
+    if (skipped > 0) ui.success("done, {d} update{s} skipped", .{ skipped, if (skipped == 1) "" else "s" }) else ui.success("system is up to date", .{});
 }
 
 fn repoUpgrades(w: *World, ups: *std.ArrayList(Upgrade)) !void {
@@ -154,7 +110,7 @@ fn repoUpgrades(w: *World, ups: *std.ArrayList(Upgrade)) !void {
     }
 }
 
-fn aurUpgrades(ctx: *const Ctx, w: *World, ups: *std.ArrayList(Upgrade), targets: ?*std.ArrayList(aur.Pkg)) !void {
+fn aurUpgrades(ctx: *const Ctx, w: *World, ups: *std.ArrayList(Upgrade), targets: *std.ArrayList(aur.Pkg)) !void {
     var foreign: std.ArrayList([]const u8) = .empty;
     var it = w.local.lines();
     while (it.next()) |line| {
@@ -172,6 +128,6 @@ fn aurUpgrades(ctx: *const Ctx, w: *World, ups: *std.ArrayList(Upgrade), targets
         const l = w.local_names.get(a.Name) orelse continue;
         if (vercmp(a.Version, l.version) <= 0) continue;
         try ups.append(ctx.arena, .{ .name = a.Name, .from = l.version, .to = a.Version, .source = "aur" });
-        if (targets) |t| try t.append(ctx.arena, a);
+        try targets.append(ctx.arena, a);
     }
 }
