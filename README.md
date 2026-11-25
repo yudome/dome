@@ -2,25 +2,26 @@
 
 One fast, friendly command for installing software on Arch Linux, whatever it
 comes from: the pacman repos, the AUR, Flathub, or a file you downloaded.
+The command is `mt`; `malta` works too.
 
 ```sh
-malta install firefox            # from the repos
-malta install paru-bin           # from the AUR (shows the PKGBUILD first)
-malta install org.gimp.GIMP      # from Flathub
-malta install --local ./LM_Studio-0.3.5-x86_64.AppImage
-malta install --local ./discord-0.0.70.deb        # turned into a pacman package
-malta install --local ./mypkg-1.0-1-x86_64.pkg.tar.zst
+mt install firefox          # from the repos
+mt install paru-bin         # from the AUR (shows the PKGBUILD first)
+mt install org.gimp.GIMP    # from Flathub
+mt install --local ./LM_Studio-0.3.5-x86_64.AppImage
+mt install --local ./discord-0.0.70.deb      # turned into a pacman package
+mt install --local ./mypkg-1.0-1-x86_64.pkg.tar.zst
 
-malta search obs studio          # repos, AUR and Flathub at once; tick to install
-malta info neovim
-malta list                       # what you installed, with where it came from
-malta update                     # pick what to update, then pacman -Syu, AUR rebuilds, flatpak update
-malta update --check             # just show what would change
-malta remove discord
-malta remove                     # pick from everything you installed
+mt search obs studio        # repos, AUR and Flathub at once; tick to install
+mt info neovim
+mt list                     # what you installed, with where it came from
+mt update                   # pick what to update, then pacman -Syu, AUR rebuilds, flatpak update
+mt update --check           # just show what would change
+mt uninstall discord        # remove and rm do the same
+mt uninstall                # pick from everything you installed
 ```
 
-In a terminal, `search`, `update` and `remove` open a full-screen menu: arrow
+In a terminal, `search`, `update` and `uninstall` open a full-screen menu: arrow
 keys or j/k to move, space to tick, `a` for all, enter to go, q to cancel. AUR
 builds show a progress screen with a bar and the build log. `-y`, `--dry-run`,
 `search --plain`, `MALTA_NO_TUI=1` or a pipe give plain text instead.
@@ -59,11 +60,16 @@ the same moments dpkg would run them.
 
 ## Why it's fast
 
-- **Reads pacman's databases itself.** The sync databases are decompressed
-  (gzip/zstd) and parsed in-process once, then kept as a small index in
-  `~/.cache/malta/`. The index is rebuilt only when a database file changes
-  (after a sync), so the usual search, info, list and update check never touch
-  the 37 MB of tar data pacman re-reads on every call.
+- **Reads pacman's databases itself.** The sync databases are streamed
+  through gzip/zstd and parsed in-process once, then kept as a small index in
+  `~/.cache/malta/`, one repo per thread. The index is rebuilt only when a
+  database file changes (after a sync), so the usual search, info, list and
+  update check never touch the 37 MB of tar data pacman re-reads on every call.
+- **No startup work.** The index file carries its own hash table, so it is
+  memory-mapped and used as is: nothing is parsed or copied, and a command reads
+  only the pages it needs.
+- **SIMD search** scans the whole index once for the rarest-looking term and
+  checks only the lines that hit.
 - **Native version comparison**, written for malta and checked against pacman's
   `vercmp` on thousands of pairs, so update checks don't spawn a process per package.
 - **AUR:** one RPC request per dependency level (up to 100 packages each),
@@ -77,32 +83,32 @@ the same moments dpkg would run them.
 `zig build bench` builds malta and times it against pacman in an
 `archlinux:latest` container, on a generated database the size of a real
 install (core + extra: 14,780 packages, 12 MB extra.db; 1,400 installed).
-Median of 15 runs, 2026-11-25, warm page cache:
+Median of 9 runs, 2026-11-25, warm page cache; peak RAM in brackets:
 
-| Task                        | pacman | malta, first run after a sync | malta |
+| Task                        | pacman | mt, first run after a sync | mt |
 |-----------------------------|-------:|------:|------:|
-| search `audio codec`        | 242 ms | 181 ms | **11.2 ms** |
-| search `python`             | 246 ms | – | **11.5 ms** |
-| info one package            | 237 ms | 181 ms | **6.8 ms** |
-| list explicit (`-Qe`)       |  25 ms | 183 ms | **8.2 ms** |
-| list all (`-Q`)             |  17 ms | – | **8.6 ms** |
-| pending updates (`-Qu`)     | 233 ms | 189 ms | **6.9 ms** |
+| search `audio codec`        | 301 ms (45 MB) | 196 ms (6.2 MB) | **2.2 ms** (3.1 MB) |
+| search `python`             | 299 ms (45 MB) | – | **3.2 ms** (4.8 MB) |
+| info one package            | 278 ms (44 MB) | 193 ms (5.8 MB) | **0.4 ms** (1.4 MB) |
+| list explicit (`-Qe`)       |  31 ms (14 MB) | 192 ms (5.8 MB) | **1.3 ms** (2.7 MB) |
+| list all (`-Q`)             |  18 ms (14 MB) | – | **1.2 ms** (2.8 MB) |
+| pending updates (`-Qu`)     | 278 ms (45 MB) | 189 ms (5.8 MB) | **1.0 ms** (2.5 MB) |
 
 Each run also checks that pacman and malta give the same counts and the same
 version order, appends a line to `bench/results.jsonl`, and fails if malta's
 total time drops under 80% of `bench/baseline.json`, which the first run on
-each machine writes. The `bench/` folder is gitignored. `--runs=N` and `--json`
-work after `--`, `MALTA_BENCH_DB` picks the database folder, and
+each machine writes. The `bench/` folder is gitignored. `--runs=N`, `--json`
+and `--md` (a markdown table with wall time, peak RAM and CPU time) work after `--`, `MALTA_BENCH_DB` picks the database folder, and
 `MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate.
 
 The "first run" column is the one-off cost of building the index after the
 databases change, which is about the time it takes just to gunzip extra.db.
-When malta runs the sync itself (`malta update`) it rebuilds the index there.
+When malta runs the sync itself (`mt update`) it rebuilds the index there.
 AUR and Flathub results depend on the network, so they're not in the table.
 To compare with paru or yay on your own machine:
 
 ```sh
-hyperfine -w3 'malta search --repo python' 'pacman -Ss python' 'paru -Ss python' 'yay -Ss python'
+hyperfine -w3 'mt search --repo python' 'pacman -Ss python' 'paru -Ss python' 'yay -Ss python'
 ```
 
 ## Build and test
@@ -110,20 +116,24 @@ hyperfine -w3 'malta search --repo python' 'pacman -Ss python' 'paru -Ss python'
 Needs Zig 0.17.
 
 ```sh
-zig build -Drelease=true                         # zig-out/bin/malta
+zig build -Drelease=true                         # zig-out/bin/mt and zig-out/bin/malta
 zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
-zig build e2e                                    # 68 end-to-end checks in an Arch container
-zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd, Obsidian)
+zig build e2e                                    # 69 end-to-end checks in an Arch container
+zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd, Obsidian), needs internet
 zig build try                                    # an Arch container to try the menus by hand
 zig build bench                                  # benchmarks
 ```
 
-The end-to-end tests need Docker but no internet: they use a local pacman
-repo, a mock AUR server, and a stand-in for flatpak, all in
-`tests/arch/harness.zig`. GitHub Actions (`.github/workflows/ci.yml`) runs the
-unit tests, both end-to-end suites and the benchmark on every push, with the
-benchmark table in the run summary.
+`zig build e2e` needs Docker but no internet: it uses a local pacman repo, a
+mock AUR server, and a stand-in for flatpak, all in `tests/arch/harness.zig`.
+`zig build e2e-debs` installs the real .debs with their real Arch dependencies,
+runs `rg`, `bat` and `fd --version`, checks that Obsidian has no missing shared
+libraries (`ldd`), then uninstalls them all.
+
+GitHub Actions runs `.github/workflows/ci.yml` (unit tests and both end-to-end
+suites) on every push, and `.github/workflows/bench.yml` on every push, every
+Monday and by hand, posting the markdown table to the run summary.
 
 Settings are environment variables: `MALTA_AUR_URL`, `MALTA_FLATPAK_REMOTE`
 (default `flathub`), `MALTA_FLATPAK_USER=1` (per-user installs),
