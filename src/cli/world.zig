@@ -5,6 +5,24 @@ const pacmanconf = @import("../core/pacmanconf.zig");
 const origins_mod = @import("../core/origins.zig");
 const ui = @import("../ui.zig");
 
+pub const Sources = struct {
+    repo: bool = true,
+    aur: bool = true,
+    flatpak: bool = true,
+    only: bool = false,
+
+    pub fn parse(s: *Sources, a: []const u8) bool {
+        const which = std.meta.stringToEnum(enum { @"--repo", @"--aur", @"--flatpak" }, a) orelse return false;
+        if (!s.only) s.* = .{ .repo = false, .aur = false, .flatpak = false, .only = true };
+        switch (which) {
+            .@"--repo" => s.repo = true,
+            .@"--aur" => s.aur = true,
+            .@"--flatpak" => s.flatpak = true,
+        }
+        return true;
+    }
+};
+
 pub const World = struct {
     ctx: *const Ctx,
     repos: []const []const u8,
@@ -15,21 +33,18 @@ pub const World = struct {
     local_names: std.StringHashMapUnmanaged(alpmdb.Pkg) = .empty,
 
     pub fn load(ctx: *const Ctx) !World {
-        const repos = try pacmanconf.repos(ctx.io, ctx.arena, ctx.pacman_conf, ctx.dbpath);
-        const sync = try alpmdb.loadSyncIndex(ctx.io, ctx.arena, ctx.dbpath, repos, try ctx.syncIndexPath());
-        const local = alpmdb.loadLocalIndex(ctx.io, ctx.arena, ctx.dbpath, try ctx.localIndexPath()) catch |e| {
+        var w: World = .{
+            .ctx = ctx,
+            .repos = try pacmanconf.repos(ctx.io, ctx.arena, ctx.pacman_conf, ctx.dbpath),
+            .sync = .{ .data = "" },
+            .local = .{ .data = "" },
+            .origins = try origins_mod.Origins.load(ctx.io, ctx.arena, ctx.state_dir),
+        };
+        try w.reloadSync();
+        w.reloadLocal() catch |e| {
             ui.err("can't read the pacman database at {s}/local ({s})", .{ ctx.dbpath, @errorName(e) });
             return e;
         };
-        var w: World = .{
-            .ctx = ctx,
-            .repos = repos,
-            .sync = sync,
-            .local = local,
-            .origins = try origins_mod.Origins.load(ctx.io, ctx.arena, ctx.state_dir),
-        };
-        try w.indexNames(w.sync, &w.sync_names);
-        try w.indexNames(w.local, &w.local_names);
         return w;
     }
 

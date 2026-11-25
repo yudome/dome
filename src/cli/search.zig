@@ -3,6 +3,7 @@ const proc = @import("../ctx.zig");
 const Ctx = proc.Ctx;
 const Out = proc.Out;
 const World = @import("world.zig").World;
+const Sources = @import("world.zig").Sources;
 const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const flatpak = @import("../core/flatpak.zig");
@@ -38,26 +39,13 @@ const Bg = struct {
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var terms: std.ArrayList([]const u8) = .empty;
-    var want_repo = true;
-    var want_aur = true;
-    var want_flatpak = true;
-    var only = false;
+    var want: Sources = .{};
     var menu = true;
     for (args) |a| {
-        if (std.mem.eql(u8, a, "--repo") or std.mem.eql(u8, a, "--aur") or std.mem.eql(u8, a, "--flatpak")) {
-            if (!only) {
-                want_repo = false;
-                want_aur = false;
-                want_flatpak = false;
-                only = true;
-            }
-            if (std.mem.eql(u8, a, "--repo")) want_repo = true;
-            if (std.mem.eql(u8, a, "--aur")) want_aur = true;
-            if (std.mem.eql(u8, a, "--flatpak")) want_flatpak = true;
-        } else if (std.mem.eql(u8, a, "--no-aur")) {
-            want_aur = false;
+        if (want.parse(a)) {} else if (std.mem.eql(u8, a, "--no-aur")) {
+            want.aur = false;
         } else if (std.mem.eql(u8, a, "--no-flatpak")) {
-            want_flatpak = false;
+            want.flatpak = false;
         } else if (std.mem.eql(u8, a, "--plain") or std.mem.eql(u8, a, "--no-menu")) {
             menu = false;
         } else if (a.len > 0 and a[0] == '-') {
@@ -69,7 +57,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         ui.err("what should I search for?  e.g.  malta search firefox", .{});
         return error.BadArgs;
     }
-    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want_flatpak = false;
+    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
 
     var longest = terms.items[0];
     for (terms.items) |t| if (t.len > longest.len) {
@@ -77,12 +65,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     };
 
     var aur_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
-    if (want_aur and longest.len >= 2) {
+    if (want.aur and longest.len >= 2) {
         aur_bg.argv = try aur.curlArgv(ctx.gpa, try aur.searchUrl(ctx.gpa, ctx.aur_url, longest, "name-desc"));
         aur_bg.start();
-    } else want_aur = false;
+    } else want.aur = false;
     var fp_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
-    if (want_flatpak) {
+    if (want.flatpak) {
         const a = flatpak.searchArgv(terms.items[0]);
         fp_bg.argv = try ctx.gpa.dupe([]const u8, &a);
         fp_bg.start();
@@ -94,7 +82,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var n_aur: usize = 0;
     var n_fp: usize = 0;
 
-    if (want_repo) {
+    if (want.repo) {
         var it = w.sync.lines();
         while (it.next()) |line| {
             const p = alpmdb.parseLine(line) orelse continue;
@@ -104,7 +92,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         }
     }
 
-    if (want_aur) {
+    if (want.aur) {
         if (aur_bg.join()) |body| {
             const results: []aur.Pkg = aur.parseResponse(ctx.arena, body) catch &[_]aur.Pkg{};
             std.mem.sort(aur.Pkg, results, {}, struct {
@@ -122,7 +110,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         } else ui.warn("couldn't reach the AUR, showing repo results only", .{});
     }
 
-    if (want_flatpak) {
+    if (want.flatpak) {
         if (fp_bg.join()) |body| {
             const apps = flatpak.parseColumns(ctx.arena, body, true) catch &.{};
             for (apps) |a| {
