@@ -5,6 +5,7 @@ const Ctx = @import("../ctx.zig").Ctx;
 const alpmdb = @import("alpmdb.zig");
 const ui = @import("../ui.zig");
 const tui = @import("../tui.zig");
+const runCapture = @import("../ctx.zig").runCapture;
 
 pub const Pkg = struct {
     Name: []const u8,
@@ -92,6 +93,90 @@ pub fn info(ctx: *const Ctx, names: []const []const u8) ![]Pkg {
         try all.appendSlice(ctx.arena, try parseResponse(ctx.arena, body));
     }
     return all.toOwnedSlice(ctx.arena);
+}
+
+pub const index_magic = "#malta-aur 1 ";
+
+pub fn indexPath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/aur.idx", .{ctx.cache_dir});
+}
+
+pub fn loadIndex(ctx: *const Ctx) ?alpmdb.Index {
+    return alpmdb.openCache(ctx.io, indexPath(ctx) catch return null, index_magic, null);
+}
+
+const Meta = struct {
+    Name: []const u8,
+    Version: []const u8 = "",
+    Description: ?[]const u8 = null,
+    NumVotes: u32 = 0,
+    Popularity: f64 = 0,
+    OutOfDate: ?i64 = null,
+};
+
+pub fn buildIndex(io: Io, gpa: Allocator, raw: *Io.Reader, out_path: []const u8) !void {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const window = try arena.alloc(u8, 1 << 20);
+    var gz: std.compress.flate.Decompress = .init(raw, .gzip, window);
+    var jr = std.json.Reader.init(arena, &gz.reader);
+    if (try jr.next() != .array_begin) return error.BadAurDump;
+    var all: std.ArrayList(Meta) = .empty;
+    while (try jr.peekNextTokenType() != .array_end) {
+        try all.append(arena, try std.json.innerParse(Meta, arena, &jr, .{ .ignore_unknown_fields = true, .allocate = .alloc_always, .max_value_len = 1 << 20 }));
+    }
+    std.mem.sort(Meta, all.items, {}, struct {
+        fn gt(_: void, a: Meta, b: Meta) bool {
+            return a.Popularity > b.Popularity;
+        }
+    }.gt);
+    var text: std.ArrayList(u8) = .empty;
+    try text.print(arena, "{s}{d}\n", .{ index_magic, all.items.len });
+    for (all.items) |m| {
+        const extra = try std.fmt.allocPrint(arena, "(+{d} {d:.2}){s}", .{ m.NumVotes, m.Popularity, if (m.OutOfDate != null) " [out of date]" else "" });
+        try alpmdb.appendLine(&text, arena, .{ .repo = "aur", .name = m.Name, .version = m.Version, .provides = extra, .desc = m.Description orelse "" });
+    }
+    _ = try alpmdb.finish(io, arena, &text, out_path);
+}
+
+pub fn refreshIndex(ctx: *const Ctx) !void {
+    const gz = try ctx.path("{s}/aur-meta.json.gz", .{ctx.cache_dir});
+    const tmp = try ctx.path("{s}.{d}.part", .{ gz, std.os.linux.getpid() });
+    try Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir);
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try stampPath(ctx), .data = "" });
+    Io.Dir.cwd().deleteFile(ctx.io, tmp) catch {};
+    const had = if (Io.Dir.cwd().access(ctx.io, gz, .{})) true else |_| false;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.arena, &.{ "curl", "-fsS", "-L", "-R", "-A", "malta/0.1", "-o", tmp });
+    if (had) try argv.appendSlice(ctx.arena, &.{ "-z", gz });
+    try argv.append(ctx.arena, try ctx.path("{s}/packages-meta-v1.json.gz", .{ctx.aur_url}));
+    const r = try ctx.capture(argv.items, null);
+    if (r.code != 0) return error.NetworkFailed;
+    const fresh = if (Io.Dir.cwd().access(ctx.io, tmp, .{})) true else |_| false;
+    if (fresh) try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), gz, ctx.io);
+    if (!fresh and loadIndex(ctx) != null) return;
+    const f = try Io.Dir.cwd().openFile(ctx.io, gz, .{});
+    defer f.close(ctx.io);
+    var buf: [64 * 1024]u8 = undefined;
+    var fr = f.reader(ctx.io, &buf);
+    try buildIndex(ctx.io, ctx.gpa, &fr.interface, try indexPath(ctx));
+}
+
+fn stampPath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/aur.idx.checked", .{ctx.cache_dir});
+}
+
+pub fn refreshInBackground(ctx: *const Ctx) void {
+    const stamp = stampPath(ctx) catch return;
+    if (Io.Dir.cwd().statFile(ctx.io, stamp, .{})) |st| {
+        const age = Io.Timestamp.now(ctx.io, .real).toNanoseconds() - st.mtime.toNanoseconds();
+        if (age >= 0 and age < 3600 * std.time.ns_per_s) return;
+    } else |_| {}
+    Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir) catch return;
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = stamp, .data = "" }) catch return;
+    const exe = std.process.executablePathAlloc(ctx.io, ctx.arena) catch return;
+    _ = std.process.spawn(ctx.io, .{ .argv = &.{ exe, "refresh-aur-index" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore, .pgid = 0 }) catch {};
 }
 
 pub const Provided = struct {
@@ -238,25 +323,66 @@ fn visit(gpa: Allocator, b: *Build, all: []const *Build, seen: *std.StringHashMa
     try out.append(gpa, b);
 }
 
-fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
+var prefetched: std.StringHashMapUnmanaged(void) = .empty;
+
+fn snapshotArgv(ctx: *const Ctx, bases: []const []const u8) ![]const []const u8 {
     const dir = try ctx.path("{s}/aur", .{ctx.cache_dir});
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.arena, &.{ "curl", "-fsS", "-L", "--parallel", "--parallel-max", "8", "-A", "malta/0.1" });
-    for (order) |b| {
-        try argv.append(ctx.arena, "-o");
-        try argv.append(ctx.arena, try ctx.path("{s}/{s}.tar.gz", .{ dir, b.base }));
-        try argv.append(ctx.arena, try ctx.path("{s}/cgit/aur.git/snapshot/{s}.tar.gz", .{ ctx.aur_url, b.base }));
+    for (bases) |b| {
+        const tarball = try ctx.path("{s}/{s}.tar.gz", .{ dir, b });
+        Io.Dir.cwd().deleteFile(ctx.io, tarball) catch {};
+        try argv.appendSlice(ctx.arena, &.{ "-o", tarball, try ctx.path("{s}/cgit/aur.git/snapshot/{s}.tar.gz", .{ ctx.aur_url, b }) });
     }
-    if (ctx.dry_run) {
-        try ctx.run(argv.items);
-        return;
+    return argv.items;
+}
+
+pub const Prefetch = struct {
+    ctx: *const Ctx,
+    names: []const []const u8,
+    argv: []const []const u8 = &.{},
+    thread: ?std.Thread = null,
+
+    pub fn start(self: *Prefetch) !void {
+        if (self.ctx.dry_run or self.names.len == 0) return;
+        self.argv = try snapshotArgv(self.ctx, self.names);
+        self.thread = std.Thread.spawn(.{}, work, .{self}) catch null;
     }
-    const r = try ctx.capture(argv.items, null);
-    if (r.code != 0) {
-        ui.err("could not download AUR snapshots: {s}", .{std.mem.trimEnd(u8, r.stderr, "\n")});
-        return error.NetworkFailed;
+
+    fn work(self: *Prefetch) void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        _ = runCapture(self.ctx.io, arena.allocator(), self.argv, null, 1 << 20) catch {};
     }
+
+    pub fn finish(self: *Prefetch) !void {
+        const t = self.thread orelse return;
+        t.join();
+        for (self.names) |n| {
+            const st = Io.Dir.cwd().statFile(self.ctx.io, try self.ctx.path("{s}/aur/{s}.tar.gz", .{ self.ctx.cache_dir, n }), .{}) catch continue;
+            if (st.size > 0) try prefetched.put(self.ctx.arena, n, {});
+        }
+    }
+};
+
+fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
+    const dir = try ctx.path("{s}/aur", .{ctx.cache_dir});
+    var missing: std.ArrayList([]const u8) = .empty;
+    for (order) |b| if (!prefetched.contains(b.base)) try missing.append(ctx.arena, b.base);
+    if (missing.items.len > 0) {
+        const argv = try snapshotArgv(ctx, missing.items);
+        if (ctx.dry_run) {
+            try ctx.run(argv);
+            return;
+        }
+        const r = try ctx.capture(argv, null);
+        if (r.code != 0) {
+            ui.err("could not download AUR snapshots: {s}", .{std.mem.trimEnd(u8, r.stderr, "\n")});
+            return error.NetworkFailed;
+        }
+    }
+    if (ctx.dry_run) return;
     for (order) |b| {
         const tarball = try ctx.path("{s}/{s}.tar.gz", .{ dir, b.base });
         const x = try ctx.capture(&.{ "tar", "-xzf", tarball, "-C", dir }, null);
@@ -285,51 +411,84 @@ pub fn review(ctx: *const Ctx, b: *const Build, skip_review: bool) !bool {
     return ctx.confirm("Build and install {s} {s}?", .{ b.base, b.version }, true);
 }
 
-fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build) !void {
+fn makepkgConf(ctx: *const Ctx) ![]const u8 {
+    const base = ctx.env.get("MAKEPKG_CONF") orelse "/etc/makepkg.conf";
+    const path = try ctx.path("{s}/makepkg.conf", .{ctx.cache_dir});
+    try Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir);
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = path, .data = try ctx.path(
+        \\source '{0s}'
+        \\for f in '{0s}'.d/*.conf; do [[ -r $f ]] && source "$f"; done
+        \\PKGEXT='.pkg.tar'
+        \\OPTIONS+=(!debug)
+        \\
+    , .{base}) });
+    return ctx.path("MAKEPKG_CONF={s}", .{path});
+}
+
+fn built(ctx: *const Ctx, dir: []const u8, name: []const u8, version: ?[]const u8) !?[]const u8 {
+    var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch return null;
+    defer d.close(ctx.io);
+    var best: ?[]const u8 = null;
+    var best_t: i96 = 0;
+    var it = d.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (e.kind != .file or !pkgFileIsFor(e.name, name) or std.mem.endsWith(u8, e.name, ".sig")) continue;
+        const rest = e.name[name.len + 1 ..];
+        if (version) |v| if (rest.len <= v.len or !std.mem.startsWith(u8, rest, v) or rest[v.len] != '-') continue;
+        const t = (d.statFile(ctx.io, e.name, .{}) catch continue).mtime.toNanoseconds();
+        if (best != null and t <= best_t) continue;
+        best = try ctx.path("{s}/{s}", .{ dir, e.name });
+        best_t = t;
+    }
+    return best;
+}
+
+fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build, conf: []const u8) !void {
     if (ctx.is_root) {
         ui.err("AUR packages can't be built as root. Run mt as your normal user (it asks for sudo when it needs it).", .{});
         return error.RunningAsRoot;
     }
     const dir = try buildDir(ctx, b.base);
-
-    var files: std.ArrayList([]const u8) = .empty;
-    if (!ctx.dry_run) {
-        const list = try ctx.capture(&.{ "makepkg", "--packagelist" }, dir);
-        var it = std.mem.tokenizeScalar(u8, list.stdout, '\n');
-        while (it.next()) |f| {
-            const base = std.fs.path.basename(f);
-            for (b.names.items) |n| if (pkgFileIsFor(base, n)) {
-                try files.append(ctx.arena, f);
-                break;
-            };
-        }
+    var cached = !ctx.dry_run;
+    for (b.names.items) |n| {
+        if (try built(ctx, dir, n, b.version) == null) cached = false;
     }
-    var cached = files.items.len > 0;
-    for (files.items) |f| Io.Dir.cwd().access(ctx.io, f, .{}) catch {
-        cached = false;
-    };
     if (cached) {
         p.step("{s} {s} is already built, reusing it", .{ b.base, b.version });
     } else {
         p.step("building {s} {s}", .{ b.base, b.version });
-        try p.run(&.{ "makepkg", "-sf", "--noconfirm", "--needed" }, dir);
+        try p.run(&.{ "env", conf, "makepkg", "-sf", "--noconfirm", "--needed" }, dir);
     }
     if (ctx.dry_run) return;
 
     var explicit_files: std.ArrayList([]const u8) = .empty;
     var dep_files: std.ArrayList([]const u8) = .empty;
-    for (files.items) |f| {
-        const base = std.fs.path.basename(f);
-        var is_explicit = false;
-        for (b.explicit.items) |n| if (pkgFileIsFor(base, n)) {
-            is_explicit = true;
+    for (b.names.items) |n| {
+        const f = (try built(ctx, dir, n, if (cached) b.version else null)) orelse {
+            ui.err("makepkg didn't produce a package for {s}", .{n});
+            return error.CommandFailed;
         };
-        if (is_explicit) try explicit_files.append(ctx.arena, f) else try dep_files.append(ctx.arena, f);
+        if (contains(b.explicit.items, n)) try explicit_files.append(ctx.arena, f) else try dep_files.append(ctx.arena, f);
     }
     p.note("installing {s} {s}", .{ b.base, b.version });
     if (explicit_files.items.len > 0) try pacmanU(ctx, p, explicit_files.items, false);
     if (dep_files.items.len > 0) try pacmanU(ctx, p, dep_files.items, true);
 }
+
+const Sources = struct {
+    ctx: *const Ctx,
+    conf: []const u8,
+    todo: []const *Build,
+
+    fn work(self: *Sources) void {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        for (self.todo) |b| {
+            const dir = std.fmt.allocPrint(arena.allocator(), "{s}/aur/{s}", .{ self.ctx.cache_dir, b.base }) catch return;
+            _ = runCapture(self.ctx.io, arena.allocator(), &.{ "env", self.conf, "makepkg", "--verifysource", "--noconfirm" }, dir, 1 << 20) catch {};
+        }
+    }
+};
 
 fn pacmanU(ctx: *const Ctx, p: *tui.Progress, files: []const []const u8, asdeps: bool) !void {
     var argv: std.ArrayList([]const u8) = .empty;
@@ -339,7 +498,8 @@ fn pacmanU(ctx: *const Ctx, p: *tui.Progress, files: []const []const u8, asdeps:
     try p.run(try ctx.rootArgv(argv.items), null);
 }
 
-pub fn buildAll(ctx: *const Ctx, w: anytype, order: []const *Build, skip_review: bool) !void {
+pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !void {
+    const order = plan.order;
     try fetchSnapshots(ctx, order);
     var todo: std.ArrayList(*Build) = .empty;
     for (order) |b| {
@@ -352,10 +512,25 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, order: []const *Build, skip_review:
     }
     if (todo.items.len == 0) return;
     if (tui.available(ctx)) try ctx.cacheSudo();
+    const conf = try makepkgConf(ctx);
+    var sources: Sources = .{ .ctx = ctx, .conf = conf, .todo = todo.items };
+    const fetcher = if (ctx.dry_run) null else std.Thread.spawn(.{}, Sources.work, .{&sources}) catch null;
     var p = tui.Progress.begin(ctx, "malta · building AUR packages", todo.items.len);
     defer p.end();
+    if (plan.repo_deps.len > 0) {
+        p.note("installing build dependencies: {s}", .{try std.mem.join(ctx.arena, ", ", plan.repo_deps)});
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm", "--asdeps" });
+        try argv.appendSlice(ctx.arena, plan.repo_deps);
+        p.run(try ctx.rootArgv(argv.items), null) catch |e| {
+            if (fetcher) |t| t.join();
+            p.fail();
+            return e;
+        };
+    }
+    if (fetcher) |t| t.join();
     for (todo.items) |b| {
-        buildAndInstall(ctx, &p, b) catch |e| {
+        buildAndInstall(ctx, &p, b, conf) catch |e| {
             p.fail();
             return e;
         };
@@ -397,6 +572,35 @@ test "infoUrl batches names and encodes plus signs" {
     defer arena.deinit();
     const u = try infoUrl(arena.allocator(), "https://aur.archlinux.org", &.{ "paru", "libc++" });
     try std.testing.expectEqualStrings("https://aur.archlinux.org/rpc/v5/info?arg[]=paru&arg[]=libc%2B%2B", u);
+}
+
+test "buildIndex keeps the dump's packages, most popular first" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const json =
+        \\[
+        \\{"ID":1,"Name":"rare","PackageBase":"rare","Version":"1-1","Description":null,"NumVotes":0,"Popularity":0.0,"OutOfDate":null,"Maintainer":null,"Keywords":["x"]},
+        \\{"ID":2,"Name":"paru","PackageBase":"paru","Version":"2.0.4-1","Description":"Feature packed AUR helper","NumVotes":2000,"Popularity":21.5,"OutOfDate":1700000000,"Maintainer":"Morganamilo"}
+        \\]
+    ;
+    var gz: Io.Writer.Allocating = try .initCapacity(gpa, 4096);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var z = try std.compress.flate.Compress.init(&gz.writer, &window, .gzip, .default);
+    try z.writer.writeAll(json);
+    try z.finish();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/aur.idx", .{tmp.sub_path});
+    var in: Io.Reader = .fixed(gz.written());
+    try buildIndex(std.testing.io, std.testing.allocator, &in, path);
+    const idx = alpmdb.openCache(std.testing.io, path, index_magic, null).?;
+    var it = idx.lines();
+    const first = alpmdb.parseLine(it.next().?).?;
+    try std.testing.expectEqualStrings("paru", first.name);
+    try std.testing.expectEqualStrings("(+2000 21.50) [out of date]", first.provides);
+    try std.testing.expectEqualStrings("Feature packed AUR helper", first.desc);
+    try std.testing.expectEqualStrings("rare", idx.get("rare").?.name);
 }
 
 test "pkgFileIsFor tells foo from foo-git" {

@@ -29,6 +29,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
 
     var w = try World.load(ctx);
+    if (want.aur) aur.refreshInBackground(ctx);
     if (want.repo and !check) {
         ui.info("syncing package lists", .{});
         try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
@@ -91,7 +92,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
     var chosen: std.ArrayList(aur.Pkg) = .empty;
     for (items[n_repo..], targets.items) |it, t| if (it.on) try chosen.append(ctx.arena, t);
-    if (chosen.items.len > 0) try aur.buildAll(ctx, &w, (try aur.resolve(ctx, &w, chosen.items)).order, skip_review);
+    if (chosen.items.len > 0) try aur.buildAll(ctx, &w, try aur.resolve(ctx, &w, chosen.items), skip_review);
 
     if (want.flatpak) {
         ui.info("updating Flatpak apps", .{});
