@@ -42,7 +42,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (eql(u8, name, "testapp") or std.mem.endsWith(u8, name, ".AppImage")) return appimage(args[1..]);
     if (eql(u8, name, "m")) {
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/malta" });
+        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/mt" });
         try argv.appendSlice(gpa, args[1..]);
         return exec(argv.items);
     }
@@ -220,7 +220,7 @@ fn host(mode: []const u8, malta: []const u8, dir: []const u8, extra: []const []c
     const cwd = Io.Dir.cwd();
     const src = try cwd.realPathFileAlloc(io, dir, gpa);
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(gpa, &.{ "docker", "run", "--rm", "--init", "-v", fmt("{s}:/src:ro", .{src}), "-v", fmt("{s}:/out/harness:ro", .{try std.process.executablePathAlloc(io, gpa)}), "-v", fmt("{s}:/out/malta:ro", .{try cwd.realPathFileAlloc(io, malta, gpa)}) });
+    try argv.appendSlice(gpa, &.{ "docker", "run", "--rm", "--init", "-v", fmt("{s}:/src:ro", .{src}), "-v", fmt("{s}:/out/harness:ro", .{try std.process.executablePathAlloc(io, gpa)}), "-v", fmt("{s}:/out/mt:ro", .{try cwd.realPathFileAlloc(io, malta, gpa)}) });
     if (eql(u8, mode, "e2e-debs")) {
         const dl = env.get("MALTA_REAL_DEBS") orelse "/tmp/malta-real-debs";
         try cwd.createDirPath(io, dl);
@@ -391,7 +391,8 @@ fn setup() !void {
     const root = Io.Dir.cwd();
     try must(null, &.{ "useradd", "-m", user });
     try must(null, &.{ "install", "-m", "4755", "/out/harness", "/usr/local/bin/rootrun" });
-    try must(null, &.{ "install", "-m", "755", "/out/harness", "/out/malta", "/usr/local/bin/" });
+    try must(null, &.{ "install", "-m", "755", "/out/harness", "/out/mt", "/usr/local/bin/" });
+    try must(null, &.{ "ln", "-s", "mt", "/usr/local/bin/malta" });
     try must(null, &.{ "install", "-m", "755", "-o", user, "/out/harness", home ++ "/TestApp-2.3.1-x86_64.AppImage" });
     try root.createDirPath(io, "/opt/stubs");
     inline for (.{ "/usr/local/bin/m", "/usr/local/bin/fakeroot", "/opt/stubs/flatpak" }) |l| try Io.Dir.symLinkAbsolute(io, "/usr/local/bin/harness", l, .{});
@@ -433,10 +434,11 @@ fn setup() !void {
 
 fn e2e() !void {
     say("basics");
-    check("version prints", has(out(&.{ "m", "--version" }), "\nmalta "));
-    check("help lists install", has(out(&.{ "m", "help" }), "malta install"));
+    check("version prints", has(out(&.{ "m", "--version" }), "\nmt "));
+    check("malta is an alias of mt", has(out(&.{ "malta", "--version" }), "\nmt "));
+    check("help lists install", has(out(&.{ "m", "help" }), "mt install"));
     check("unknown command exits 2", code(&.{ "m", "frobnicate" }) == 2);
-    check("unknown command suggests install", has(out(&.{ "m", "firefoxx" }), "malta install firefoxx"));
+    check("unknown command suggests install", has(out(&.{ "m", "firefoxx" }), "mt install firefoxx"));
 
     say("search and info");
     check("search finds the repo package", has(out(&.{ "m", "search", "hello" }), "maltatest/hello-malta 1.0-1"));
@@ -480,7 +482,7 @@ fn e2e() !void {
     check("list --source aur shows the app", has(out(&.{ "m", "list", "--source", "aur" }), "\nmalta-aur-app"));
     check("second install reuses the build", has(out(&.{ "m", "-y", "install", "malta-aur-lib" }), "already built"));
     check("AUR typo explains and suggests", has(out(&.{ "m", "-y", "install", "hello-maltaa" }), "isn't in the repos or the AUR"));
-    check("root can't build AUR packages", has(out(&.{ "env", "HOME=/root", "/usr/local/bin/malta", "-y", "install", "--aur", "malta-aur-prov" }), "as root"));
+    check("root can't build AUR packages", has(out(&.{ "env", "HOME=/root", "/usr/local/bin/mt", "-y", "install", "--aur", "malta-aur-prov" }), "as root"));
 
     say("install local files");
     _ = out(&.{ "m", "-y", "install", "./TestApp-2.3.1-x86_64.AppImage" });
@@ -501,7 +503,7 @@ fn e2e() !void {
     check("unmatched .deb dep is warned", has(deb, "libweird9"));
     check(".deb postinst ran on install", has(read("/tmp/postinst-ran"), "postinst ran") and has(deb, "install scripts"));
     try must(null, &.{ "install", "-m", "644", "-o", user, "/srv/debpkg/deb-hello-1.0-1-any.pkg.tar.zst", home });
-    _ = out(&.{ "m", "-y", "remove", "deb-hello" });
+    _ = out(&.{ "m", "-y", "rm", "deb-hello" });
     check(".deb postrm ran on remove", has(fmt("\n{s}", .{read("/tmp/postrm-ran")}), "\nremove\n"));
     _ = out(&.{ "m", "-y", "install", "./deb-hello-1.0-1-any.pkg.tar.zst" });
     check("pacman package file installed", code(&.{ "pacman", "-Q", "deb-hello" }) == 0);
@@ -533,7 +535,7 @@ fn e2e() !void {
 
     say("remove from every source");
     check("removing something absent explains", has(out(&.{ "m", "-y", "remove", "not-installed-thing" }), "isn't installed"));
-    _ = out(&.{ "m", "-y", "remove", "testapp", "org.gimp.GIMP", "malta-aur-app", "deb-hello", "hello-malta" });
+    _ = out(&.{ "m", "-y", "uninstall", "testapp", "org.gimp.GIMP", "malta-aur-app", "deb-hello", "hello-malta" });
     check("AppImage files gone", code(&.{ "test", "-e", home ++ "/.local/bin/testapp" }) != 0 and code(&.{ "test", "-e", home ++ "/.local/share/applications/malta-testapp.desktop" }) != 0);
     check("Flatpak removed", !has(read(home ++ "/.flatpak-stub/apps"), "gimp"));
     check("AUR app removed", code(&.{ "pacman", "-Q", "malta-aur-app" }) != 0);
@@ -544,13 +546,6 @@ fn e2e() !void {
 }
 
 fn debs() !void {
-    say("stand-ins for Obsidian's Arch dependencies");
-    var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(gpa, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz" });
-    inline for (.{ "gtk3", "libnotify", "nss", "libxss", "libxtst", "xdg-utils", "at-spi2-core", "libsecret" }) |p| {
-        try argv.append(gpa, try buildPkg(p, "pkgname=" ++ p ++ "\npkgver=1\npkgrel=1\narch=(any)\npackage() { :; }\n", "/srv/repo"));
-    }
-    try must(null, argv.items);
     try must(null, &.{ "pacman", "-Sy" });
     inline for (real_debs) |d| try must(null, &.{ "install", "-m", "644", "-o", user, "/debs/" ++ d[0], home });
 
@@ -572,6 +567,7 @@ fn debs() !void {
     check("pacman had no warnings", !warned);
     check("obsidian installed", code(&.{ "pacman", "-Q", "obsidian" }) == 0);
     check("files under /opt/Obsidian", code(&.{ "test", "-x", "/opt/Obsidian/obsidian" }) == 0);
+    check("no missing shared libraries", code(&.{ "ldd", "/opt/Obsidian/obsidian" }) == 0 and !has(out(&.{ "ldd", "/opt/Obsidian/obsidian" }), "not found"));
     const qi = out(&.{ "pacman", "-Qi", "obsidian" });
     const a = std.mem.indexOf(u8, qi, "\nDepends On") orelse qi.len;
     const deps = qi[a .. std.mem.indexOfPos(u8, qi, a, "\nOptional") orelse qi.len];
