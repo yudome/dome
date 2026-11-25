@@ -83,12 +83,15 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var n_fp: usize = 0;
 
     if (want.repo) {
-        var it = w.sync.lines();
-        while (it.next()) |line| {
-            const p = alpmdb.parseLine(line) orelse continue;
+        const body = w.sync.lines().rest();
+        var pos: usize = 0;
+        while (alpmdb.findFold(body, pos, longest)) |at| {
+            const b = alpmdb.lineBounds(body, at);
+            pos = b[1] + 1;
+            const p = alpmdb.parseLine(body[b[0]..b[1]]) orelse continue;
             if (!alpmdb.matches(p, terms.items)) continue;
             n_repo += 1;
-            try hits.append(ctx.arena, .{ .source = p.repo, .name = p.name, .version = p.version, .desc = p.desc, .installed = w.local_names.get(p.name) });
+            try hits.append(ctx.arena, .{ .source = p.repo, .name = p.name, .version = p.version, .desc = p.desc, .installed = w.local.get(p.name) });
         }
     }
 
@@ -105,7 +108,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
                 if (!alpmdb.matches(ap, terms.items)) continue;
                 n_aur += 1;
                 const extra = try std.fmt.allocPrint(ctx.arena, "(+{d} {d:.2}){s}", .{ p.NumVotes, p.Popularity, if (p.OutOfDate != null) " [out of date]" else "" });
-                try hits.append(ctx.arena, .{ .source = "aur", .name = p.Name, .version = p.Version, .desc = p.Description orelse "", .installed = w.local_names.get(p.Name), .extra = extra });
+                try hits.append(ctx.arena, .{ .source = "aur", .name = p.Name, .version = p.Version, .desc = p.Description orelse "", .installed = w.local.get(p.Name), .extra = extra });
             }
         } else ui.warn("couldn't reach the AUR, showing repo results only", .{});
     }

@@ -29,8 +29,6 @@ pub const World = struct {
     sync: alpmdb.Index,
     local: alpmdb.Index,
     origins: origins_mod.Origins,
-    sync_names: std.StringHashMapUnmanaged(alpmdb.Pkg) = .empty,
-    local_names: std.StringHashMapUnmanaged(alpmdb.Pkg) = .empty,
 
     pub fn load(ctx: *const Ctx) !World {
         var w: World = .{
@@ -48,30 +46,17 @@ pub const World = struct {
         return w;
     }
 
-    fn indexNames(w: *World, idx: alpmdb.Index, map: *std.StringHashMapUnmanaged(alpmdb.Pkg)) !void {
-        var it = idx.lines();
-        while (it.next()) |line| {
-            const p = alpmdb.parseLine(line) orelse continue;
-            const gop = try map.getOrPut(w.ctx.arena, p.name);
-            if (!gop.found_existing) gop.value_ptr.* = p;
-        }
-    }
-
     pub fn reloadLocal(w: *World) !void {
         w.local = try alpmdb.loadLocalIndex(w.ctx.io, w.ctx.arena, w.ctx.dbpath, try w.ctx.localIndexPath());
-        w.local_names = .empty;
-        try w.indexNames(w.local, &w.local_names);
     }
 
     pub fn reloadSync(w: *World) !void {
         w.sync = try alpmdb.loadSyncIndex(w.ctx.io, w.ctx.arena, w.ctx.dbpath, w.repos, try w.ctx.syncIndexPath());
-        w.sync_names = .empty;
-        try w.indexNames(w.sync, &w.sync_names);
     }
 
     pub fn sourceOf(w: *const World, name: []const u8) []const u8 {
         if (w.origins.get(name)) |e| return e.source.label();
-        if (w.sync_names.get(name)) |p| return p.repo;
+        if (w.sync.get(name)) |p| return p.repo;
         return "foreign";
     }
 

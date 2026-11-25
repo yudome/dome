@@ -2,8 +2,8 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-pub const index_magic = "#malta-sync 2 ";
-pub const local_magic = "#malta-local 2 ";
+pub const index_magic = "#malta-sync 3 ";
+pub const local_magic = "#malta-local 3 ";
 
 pub const Pkg = struct {
     repo: []const u8 = "",
@@ -82,59 +82,119 @@ pub fn parseLine(line: []const u8) ?Pkg {
     };
 }
 
-pub fn decompress(gpa: Allocator, raw: []const u8) ![]u8 {
-    var in: Io.Reader = .fixed(raw);
-    if (raw.len >= 2 and raw[0] == 0x1f and raw[1] == 0x8b) {
-        var window: [std.compress.flate.max_window_len]u8 = undefined;
-        var d = std.compress.flate.Decompress.init(&in, .gzip, &window);
-        return d.reader.allocRemaining(gpa, .unlimited) catch return error.BadDatabase;
-    }
-    if (raw.len >= 4 and std.mem.eql(u8, raw[0..4], &.{ 0x28, 0xb5, 0x2f, 0xfd })) {
-        const buf = try gpa.alloc(u8, std.compress.zstd.default_window_len + std.compress.zstd.block_size_max);
-        defer gpa.free(buf);
-        var d = std.compress.zstd.Decompress.init(&in, buf, .{});
-        return d.reader.allocRemaining(gpa, .unlimited) catch return error.BadDatabase;
-    }
-    return gpa.dupe(u8, raw);
-}
-
-pub fn indexSyncDb(gpa: Allocator, raw: []const u8, repo: []const u8, out: *std.ArrayList(u8)) !void {
-    const tar = try decompress(gpa, raw);
-    defer gpa.free(tar);
+pub fn indexSyncDb(gpa: Allocator, raw: *Io.Reader, repo: []const u8, out: *std.ArrayList(u8)) !void {
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var gz: std.compress.flate.Decompress = undefined;
+    var zs: std.compress.zstd.Decompress = undefined;
+    var zbuf: []u8 = &.{};
+    defer gpa.free(zbuf);
+    const head = raw.peek(4) catch raw.buffered();
+    const in: *Io.Reader = if (std.mem.startsWith(u8, head, &.{ 0x1f, 0x8b })) blk: {
+        gz = .init(raw, .gzip, &window);
+        break :blk &gz.reader;
+    } else if (std.mem.startsWith(u8, head, &.{ 0x28, 0xb5, 0x2f, 0xfd })) blk: {
+        zbuf = try gpa.alloc(u8, std.compress.zstd.default_window_len + std.compress.zstd.block_size_max);
+        zs = .init(raw, zbuf, .{});
+        break :blk &zs.reader;
+    } else raw;
     var provides: std.ArrayList(u8) = .empty;
     defer provides.deinit(gpa);
-    var in: Io.Reader = .fixed(tar);
+    var body: Io.Writer.Allocating = .init(gpa);
+    defer body.deinit();
     var name_buf: [std.fs.max_path_bytes]u8 = undefined;
     var link_buf: [std.fs.max_path_bytes]u8 = undefined;
-    var it: std.tar.Iterator = .init(&in, .{ .file_name_buffer = &name_buf, .link_name_buffer = &link_buf });
+    var it: std.tar.Iterator = .init(in, .{ .file_name_buffer = &name_buf, .link_name_buffer = &link_buf });
     while (it.next() catch return error.BadDatabase) |file| {
         if (file.kind != .file or !std.mem.endsWith(u8, file.name, "/desc")) continue;
-        const body = in.take(@intCast(file.size)) catch return error.BadDatabase;
-        it.unread_file_bytes = 0;
+        body.clearRetainingCapacity();
+        it.streamRemaining(file, &body.writer) catch return error.BadDatabase;
         provides.clearRetainingCapacity();
-        var pkg = try parseDesc(body, &provides, gpa);
+        var pkg = try parseDesc(body.written(), &provides, gpa);
         if (pkg.name.len == 0) continue;
         pkg.repo = repo;
         pkg.provides = provides.items;
         try appendLine(out, gpa, pkg);
     }
+    _ = in.discardRemaining() catch return error.BadDatabase;
+}
+
+fn indexRepo(io: Io, gpa: Allocator, dbpath: []const u8, repo: []const u8, out: *std.ArrayList(u8)) void {
+    var pbuf: [Io.Dir.max_path_bytes]u8 = undefined;
+    const p = std.fmt.bufPrint(&pbuf, "{s}/sync/{s}.db", .{ dbpath, repo }) catch return;
+    const f = Io.Dir.cwd().openFile(io, p, .{}) catch return;
+    defer f.close(io);
+    var buf: [64 * 1024]u8 = undefined;
+    var r = f.reader(io, &buf);
+    indexSyncDb(gpa, &r.interface, repo, out) catch out.clearRetainingCapacity();
 }
 
 pub const Index = struct {
     data: []const u8,
+    slots: []const u32 = &.{},
 
     pub fn lines(self: Index) std.mem.SplitIterator(u8, .scalar) {
         const nl = std.mem.findScalar(u8, self.data, '\n') orelse self.data.len;
         const body = if (nl < self.data.len) self.data[nl + 1 ..] else "";
         return std.mem.splitScalar(u8, body, '\n');
     }
+
+    pub fn get(self: Index, name: []const u8) ?Pkg {
+        const off = self.slots[self.find(name) orelse return null];
+        if (off == empty) return null;
+        const b = lineBounds(self.data, @min(off, self.data.len));
+        return parseLine(self.data[b[0]..b[1]]);
+    }
+
+    fn find(self: Index, name: []const u8) ?usize {
+        const mask = self.slots.len -% 1;
+        var i = std.hash.Fnv1a_32.hash(name) & mask;
+        for (self.slots) |_| {
+            const off = self.slots[i];
+            if (off == empty) return i;
+            const rest = self.data[@min(off, self.data.len)..];
+            if (rest.len > name.len and rest[name.len] == '\t' and std.mem.eql(u8, rest[0..name.len], name)) return i;
+            i = (i + 1) & mask;
+        }
+        return null;
+    }
+
+    const empty = std.math.maxInt(u32);
 };
+
+pub fn lineBounds(data: []const u8, at: usize) [2]usize {
+    const start = if (std.mem.findScalarLast(u8, data[0..at], '\n')) |nl| nl + 1 else 0;
+    return .{ start, std.mem.findScalarPos(u8, data, at, '\n') orelse data.len };
+}
 
 pub fn matches(p: Pkg, terms: []const []const u8) bool {
     for (terms) |t| {
-        if (std.ascii.findIgnoreCase(p.name, t) == null and std.ascii.findIgnoreCase(p.desc, t) == null) return false;
+        if (findFold(p.name, 0, t) == null and findFold(p.desc, 0, t) == null) return false;
     }
     return true;
+}
+
+pub fn findFold(hay: []const u8, start: usize, needle: []const u8) ?usize {
+    if (needle.len == 0) return if (start <= hay.len) start else null;
+    const n = comptime std.simd.suggestVectorLength(u8) orelse 16;
+    const V = @Vector(n, u8);
+    const M = @Int(.unsigned, n);
+    const fold: V = @splat(0x20);
+    const first: V = @splat(needle[0] | 0x20);
+    const last: V = @splat(needle[needle.len - 1] | 0x20);
+    var i = start;
+    while (i + needle.len - 1 + n <= hay.len) : (i += n) {
+        const a: V = hay[i..][0..n].* | fold;
+        const b: V = hay[i + needle.len - 1 ..][0..n].* | fold;
+        var mask = @as(M, @bitCast(a == first)) & @as(M, @bitCast(b == last));
+        while (mask != 0) : (mask &= mask - 1) {
+            const j = i + @ctz(mask);
+            if (std.ascii.eqlIgnoreCase(hay[j..][0..needle.len], needle)) return j;
+        }
+    }
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(hay[i..][0..needle.len], needle)) return i;
+    }
+    return null;
 }
 
 pub fn loadSyncIndex(
@@ -156,23 +216,21 @@ pub fn loadSyncIndex(
         try sig.print(gpa, "{s}:{d}:{d};", .{ repo, st.size, st.mtime.toNanoseconds() });
     }
 
-    if (Io.Dir.cwd().readFileAlloc(io, cache_path, gpa, .unlimited)) |cached| {
-        if (headerMatches(cached, index_magic, sig.items)) return .{ .data = cached };
-        gpa.free(cached);
-    } else |_| {}
+    if (openCache(io, cache_path, index_magic, sig.items)) |idx| return idx;
+
+    const parts = try gpa.alloc(std.ArrayList(u8), repos.len);
+    defer gpa.free(parts);
+    @memset(parts, .empty);
+    defer for (parts) |*p| p.deinit(gpa);
+    var group: Io.Group = .init;
+    for (repos, parts) |repo, *part| group.async(io, indexRepo, .{ io, gpa, dbpath, repo, part });
+    try group.await(io);
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     try out.print(gpa, "{s}{s}\n", .{ index_magic, sig.items });
-    for (repos) |repo| {
-        var pbuf: [Io.Dir.max_path_bytes]u8 = undefined;
-        const p = try std.fmt.bufPrint(&pbuf, "{s}/sync/{s}.db", .{ dbpath, repo });
-        const raw = Io.Dir.cwd().readFileAlloc(io, p, gpa, .unlimited) catch continue;
-        defer gpa.free(raw);
-        indexSyncDb(gpa, raw, repo, &out) catch continue;
-    }
-    writeCache(io, cache_path, out.items);
-    return .{ .data = try out.toOwnedSlice(gpa) };
+    for (parts) |p| try out.appendSlice(gpa, p.items);
+    return finish(io, gpa, &out, cache_path);
 }
 
 pub fn loadLocalIndex(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []const u8) !Index {
@@ -182,10 +240,7 @@ pub fn loadLocalIndex(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []
     var sig_buf: [96]u8 = undefined;
     const sig = try std.fmt.bufPrint(&sig_buf, "{d}:{d}", .{ st.inode, st.mtime.toNanoseconds() });
 
-    if (Io.Dir.cwd().readFileAlloc(io, cache_path, gpa, .unlimited)) |cached| {
-        if (headerMatches(cached, local_magic, sig)) return .{ .data = cached };
-        gpa.free(cached);
-    } else |_| {}
+    if (openCache(io, cache_path, local_magic, sig)) |idx| return idx;
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -217,7 +272,7 @@ pub fn loadLocalIndex(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []
         const p = try std.fmt.bufPrint(&pbuf, "{s}/desc", .{n});
         const f = dir.openFile(io, p, .{}) catch continue;
         defer f.close(io);
-        const len = f.readPositionalAll(io, &fbuf, 0) catch continue;
+        const len = f.readPositional(io, &.{&fbuf}, 0) catch continue;
         provides.clearRetainingCapacity();
         var pkg = parseDesc(fbuf[0..len], &provides, gpa) catch continue;
         if (pkg.name.len == 0) continue;
@@ -225,8 +280,44 @@ pub fn loadLocalIndex(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []
         pkg.provides = provides.items;
         try appendLine(&out, gpa, pkg);
     }
+    return finish(io, gpa, &out, cache_path);
+}
+
+fn finish(io: Io, gpa: Allocator, out: *std.ArrayList(u8), cache_path: []const u8) !Index {
+    const text_len = out.items.len;
+    const slots = try gpa.alloc(u32, try std.math.ceilPowerOfTwo(usize, std.mem.countScalar(u8, out.items, '\n') * 2 + 1));
+    @memset(slots, Index.empty);
+    const idx: Index = .{ .data = out.items, .slots = slots };
+    var pos = (std.mem.findScalar(u8, out.items, '\n') orelse text_len) + 1;
+    while (pos < text_len) {
+        const end = std.mem.findScalarPos(u8, out.items, pos, '\n') orelse text_len;
+        if (parseLine(out.items[pos..end])) |p| {
+            const i = idx.find(p.name).?;
+            if (slots[i] == Index.empty) slots[i] = @intCast(pos + p.repo.len + 1);
+        }
+        pos = end + 1;
+    }
+    try out.appendNTimes(gpa, 0, std.mem.alignForward(usize, text_len, 4) - text_len);
+    try out.appendSlice(gpa, std.mem.sliceAsBytes(slots));
+    try out.appendSlice(gpa, std.mem.asBytes(&@as(u32, @intCast(slots.len))));
     writeCache(io, cache_path, out.items);
-    return .{ .data = try out.toOwnedSlice(gpa) };
+    return .{ .data = (try out.toOwnedSlice(gpa))[0..text_len], .slots = slots };
+}
+
+fn openCache(io: Io, path: []const u8, magic: []const u8, sig: []const u8) ?Index {
+    const f = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
+    defer f.close(io);
+    const len: usize = @intCast(f.length(io) catch return null);
+    if (len < 8 or len % 4 != 0) return null;
+    var mm = Io.File.MemoryMap.create(io, f, .{ .len = len, .protection = .{ .read = true }, .populate = false }) catch return null;
+    const n: usize = std.mem.readInt(u32, mm.memory[len - 4 ..][0..4], .native);
+    const table = len - 4 -| n * 4;
+    const data = std.mem.trimEnd(u8, mm.memory[0..table], "\x00");
+    if (n > (len - 4) / 4 or !std.math.isPowerOfTwo(n) or !headerMatches(data, magic, sig)) {
+        mm.destroy(io);
+        return null;
+    }
+    return .{ .data = data, .slots = @alignCast(std.mem.bytesAsSlice(u32, mm.memory[table .. len - 4])) };
 }
 
 fn headerMatches(data: []const u8, magic: []const u8, sig: []const u8) bool {
@@ -294,6 +385,45 @@ test "index lines round-trip and sanitize tabs" {
     try std.testing.expectEqualStrings("fast grep", p.desc);
     try std.testing.expectEqualStrings("rg", p.provides);
     try std.testing.expect(!p.as_dep);
+}
+
+test "findFold agrees with std.ascii.findIgnoreCasePos" {
+    var prng = std.Random.DefaultPrng.init(7);
+    const r = prng.random();
+    const chars = "aAbB-@`[{\x00\x20zZ";
+    var hay: [300]u8 = undefined;
+    var needle: [6]u8 = undefined;
+    for (0..20000) |_| {
+        const hl = r.uintAtMost(usize, hay.len);
+        const nl = r.intRangeAtMost(usize, 1, needle.len);
+        for (hay[0..hl]) |*c| c.* = chars[r.uintLessThan(usize, chars.len)];
+        for (needle[0..nl]) |*c| c.* = chars[r.uintLessThan(usize, chars.len)];
+        const start = r.uintAtMost(usize, hl);
+        try std.testing.expectEqual(std.ascii.findIgnoreCasePos(hay[0..hl], start, needle[0..nl]), findFold(hay[0..hl], start, needle[0..nl]));
+    }
+    try std.testing.expectEqual(@as(?usize, 3), findFold("abc", 3, ""));
+}
+
+test "index lookups find the first package of a name, built or cached" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/s.idx", .{tmp.sub_path});
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(gpa, "{s}sig\n", .{index_magic});
+    for ([_][2][]const u8{ .{ "core", "foo-bar" }, .{ "core", "foo" }, .{ "extra", "foo" }, .{ "extra", "a" }, .{ "extra", "foo+" } }) |e| try appendLine(&out, gpa, .{ .repo = e[0], .name = e[1], .version = "1" });
+    const built = try finish(std.testing.io, gpa, &out, path);
+    const cached = openCache(std.testing.io, path, index_magic, "sig").?;
+    try std.testing.expect(openCache(std.testing.io, path, index_magic, "other") == null);
+    for ([_]Index{ built, cached }) |idx| {
+        try std.testing.expectEqualStrings("core", idx.get("foo").?.repo);
+        try std.testing.expectEqualStrings("foo+", idx.get("foo+").?.name);
+        try std.testing.expectEqualStrings("a", idx.get("a").?.name);
+        try std.testing.expect(idx.get("fo") == null and idx.get("zz") == null and idx.get("") == null);
+        try std.testing.expectEqualStrings(built.data, idx.data);
+    }
 }
 
 test "matches is case-insensitive and needs every term" {

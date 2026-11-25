@@ -23,9 +23,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             };
             continue;
         }
-        const inst = w.local_names.get(name);
+        const inst = w.local.get(name);
         const origin = w.origins.get(name);
-        if (w.sync_names.get(name)) |p| {
+        if (w.sync.get(name)) |p| {
             field(&out, "Name", p.name);
             field(&out, "Version", p.version);
             field(&out, "Source", try ctx.path("repo ({s})", .{p.repo}));

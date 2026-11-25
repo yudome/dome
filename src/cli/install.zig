@@ -57,7 +57,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             .aur => try aur_q.append(ctx.arena, n),
             .flatpak => try fp_t.append(ctx.arena, n),
             .auto => {
-                if (w.sync_names.contains(n)) {
+                if (w.sync.get(n) != null) {
                     try repo_t.append(ctx.arena, n);
                 } else if (flatpak.looksLikeAppId(n)) {
                     try fp_t.append(ctx.arena, n);

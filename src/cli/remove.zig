@@ -45,7 +45,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             try apps.append(ctx.arena, n);
             continue;
         };
-        if (w.local_names.contains(n)) {
+        if (w.local.get(n) != null) {
             try pac.append(ctx.arena, n);
             continue;
         }

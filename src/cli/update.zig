@@ -105,7 +105,7 @@ fn repoUpgrades(w: *World, ups: *std.ArrayList(Upgrade)) !void {
     var it = w.local.lines();
     while (it.next()) |line| {
         const p = alpmdb.parseLine(line) orelse continue;
-        const s = w.sync_names.get(p.name) orelse continue;
+        const s = w.sync.get(p.name) orelse continue;
         if (vercmp(s.version, p.version) > 0) try ups.append(w.ctx.arena, .{ .name = p.name, .from = p.version, .to = s.version, .source = s.repo });
     }
 }
@@ -115,7 +115,7 @@ fn aurUpgrades(ctx: *const Ctx, w: *World, ups: *std.ArrayList(Upgrade), targets
     var it = w.local.lines();
     while (it.next()) |line| {
         const p = alpmdb.parseLine(line) orelse continue;
-        if (w.sync_names.contains(p.name)) continue;
+        if (w.sync.get(p.name) != null) continue;
         if (w.origins.get(p.name)) |e| if (e.source != .aur) continue;
         try foreign.append(ctx.arena, p.name);
     }
@@ -125,7 +125,7 @@ fn aurUpgrades(ctx: *const Ctx, w: *World, ups: *std.ArrayList(Upgrade), targets
         return;
     };
     for (found) |a| {
-        const l = w.local_names.get(a.Name) orelse continue;
+        const l = w.local.get(a.Name) orelse continue;
         if (vercmp(a.Version, l.version) <= 0) continue;
         try ups.append(ctx.arena, .{ .name = a.Name, .from = l.version, .to = a.Version, .source = "aur" });
         try targets.append(ctx.arena, a);
