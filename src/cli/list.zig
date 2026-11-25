@@ -41,11 +41,6 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     for (rows) |r| if (keep(r, filter)) {
         width = @max(width, r.name.len);
     };
-    std.mem.sort(Row, rows, {}, struct {
-        fn lt(_: void, a: Row, b: Row) bool {
-            return std.mem.order(u8, a.name, b.name) == .lt;
-        }
-    }.lt);
     for (rows) |r| {
         if (!keep(r, filter)) continue;
         shown += 1;
@@ -54,11 +49,10 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             continue;
         }
         out.styled(.bold, r.name);
-        var pad = width - r.name.len + 2;
-        while (pad > 0) : (pad -= 1) out.print(" ", .{});
+        out.print("{s:[1]}", .{ "", width - r.name.len + 2 });
         out.styled(.green, if (r.version.len > 0) r.version else "-");
         out.print("  ", .{});
-        out.styled(sourceStyle(r.source), r.source);
+        out.styled(ui.sourceStyle(r.source), r.source);
         out.print("\n", .{});
     }
     out.flush();
@@ -87,15 +81,6 @@ pub fn collect(ctx: *const Ctx, w: *const World, all: bool, with_flatpak: bool) 
     return rows.items;
 }
 
-pub fn sourceColor(s: []const u8) u8 {
-    return switch (sourceStyle(s)) {
-        .yellow => 3,
-        .blue => 4,
-        .red => 1,
-        else => 6,
-    };
-}
-
 fn keep(r: Row, filter: ?[]const u8) bool {
     const f = filter orelse return true;
     if (std.mem.eql(u8, f, "repo")) return !isNonRepo(r.source);
@@ -106,11 +91,4 @@ fn isNonRepo(s: []const u8) bool {
     const non = [_][]const u8{ "aur", "flatpak", "appimage", "deb", "pkg", "foreign" };
     for (non) |n| if (std.mem.eql(u8, s, n)) return true;
     return false;
-}
-
-fn sourceStyle(s: []const u8) ui.Style {
-    if (std.mem.eql(u8, s, "aur") or std.mem.eql(u8, s, "foreign")) return .yellow;
-    if (std.mem.eql(u8, s, "flatpak")) return .blue;
-    if (std.mem.eql(u8, s, "appimage") or std.mem.eql(u8, s, "deb") or std.mem.eql(u8, s, "pkg")) return .red;
-    return .cyan;
 }

@@ -144,7 +144,6 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         for (hits.items, items) |h, *it| it.* = .{
             .label = h.name,
             .tag = h.source,
-            .tag_color = if (std.mem.eql(u8, h.source, "aur")) 3 else if (std.mem.eql(u8, h.source, "flatpak")) 4 else 6,
             .detail = try std.fmt.allocPrint(ctx.arena, "{s}{s}  {s}", .{ h.version, if (h.installed != null) " [installed]" else "", h.desc }),
         };
         const title = try std.fmt.allocPrint(ctx.arena, "malta · search \"{s}\"", .{try std.mem.join(ctx.arena, " ", terms.items)});
@@ -171,8 +170,7 @@ const Hit = struct {
 };
 
 fn printEntry(out: *Out, source: []const u8, name: []const u8, version: []const u8, desc: []const u8, installed: ?alpmdb.Pkg, extra: ?[]const u8) void {
-    const src_style: ui.Style = if (std.mem.eql(u8, source, "aur")) .yellow else if (std.mem.eql(u8, source, "flatpak")) .blue else .cyan;
-    out.styled(src_style, source);
+    out.styled(ui.sourceStyle(source), source);
     out.print("/", .{});
     out.styled(.bold, name);
     out.print(" ", .{});

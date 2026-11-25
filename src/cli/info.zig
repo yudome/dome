@@ -71,9 +71,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
 fn field(out: *Out, key: []const u8, val: []const u8) void {
     out.styled(.bold, key);
-    var pad: usize = 12 -| key.len;
-    while (pad > 0) : (pad -= 1) out.print(" ", .{});
-    out.print(": {s}\n", .{val});
+    out.print("{[s]s:[w]}: {[v]s}\n", .{ .s = "", .w = 12 -| key.len, .v = val });
 }
 
 fn installedField(out: *Out, ctx: *const Ctx, inst: anytype) void {

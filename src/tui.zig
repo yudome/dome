@@ -60,7 +60,6 @@ fn text(win: vaxis.Window, row: u16, col: u16, s: []const u8, style: vaxis.Style
 pub const Item = struct {
     label: []const u8,
     tag: []const u8 = "",
-    tag_color: u8 = 6,
     detail: []const u8 = "",
     on: bool = false,
 };
@@ -110,7 +109,7 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
             var col = text(win, row, 1, if (it.on) "[x] " else "[ ] ", base);
             if (it.tag.len > 0) {
                 var st = base;
-                st.fg = .{ .index = it.tag_color };
+                st.fg = .{ .index = ui.sourceStyle(it.tag).ansi() };
                 col = text(win, row, col, it.tag, st);
                 col = text(win, row, col, " ", base);
             }

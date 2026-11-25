@@ -52,7 +52,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             out.print(" {s} -> ", .{u.from});
             out.styled(.green, u.to);
             out.print("  ", .{});
-            out.styled(if (std.mem.eql(u8, u.source, "aur")) .yellow else .cyan, u.source);
+            out.styled(ui.sourceStyle(u.source), u.source);
             out.print("\n", .{});
         }
         out.flush();
@@ -122,7 +122,6 @@ fn withMenu(ctx: *const Ctx, w: *World, do_repo: bool, do_aur: bool, skip_review
     for (ups.items, items) |u, *it| it.* = .{
         .label = u.name,
         .tag = u.source,
-        .tag_color = if (std.mem.eql(u8, u.source, "aur")) 3 else 6,
         .detail = try std.fmt.allocPrint(ctx.arena, "{s} -> {s}", .{ u.from, u.to }),
         .on = true,
     };

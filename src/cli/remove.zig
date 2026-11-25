@@ -26,7 +26,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         }
         const rows = try list.collect(ctx, &w, false, true);
         const items = try ctx.arena.alloc(tui.Item, rows.len);
-        for (rows, items) |r, *it| it.* = .{ .label = r.name, .tag = r.source, .tag_color = list.sourceColor(r.source), .detail = r.version };
+        for (rows, items) |r, *it| it.* = .{ .label = r.name, .tag = r.source, .detail = r.version };
         if (try tui.pick(ctx, "malta · remove", "remove", items) == .cancelled) return;
         for (items) |it| if (it.on) try names.append(ctx.arena, it.label);
         if (names.items.len == 0) {

@@ -52,7 +52,24 @@ pub const Style = enum {
             .cyan => "\x1b[36m",
         };
     }
+
+    pub fn ansi(s: Style) u8 {
+        return switch (s) {
+            .red => 1,
+            .green => 2,
+            .yellow => 3,
+            .blue => 4,
+            else => 6,
+        };
+    }
 };
+
+pub fn sourceStyle(s: []const u8) Style {
+    if (std.mem.eql(u8, s, "aur") or std.mem.eql(u8, s, "foreign")) return .yellow;
+    if (std.mem.eql(u8, s, "flatpak")) return .blue;
+    if (std.mem.eql(u8, s, "appimage") or std.mem.eql(u8, s, "deb") or std.mem.eql(u8, s, "pkg")) return .red;
+    return .cyan;
+}
 
 pub fn writeStdoutAll(bytes: []const u8) void {
     Io.File.stdout().writeStreamingAll(io, bytes) catch {};
