@@ -1,0 +1,586 @@
+const std = @import("std");
+const Io = std.Io;
+const eql = std.mem.eql;
+const startsWith = std.mem.startsWith;
+const print = std.debug.print;
+
+const user = "gabe";
+const home = "/home/" ++ user;
+const port = 8099;
+const catalog = "org.gimp.GIMP\t2.10.38\tGIMP\tGNU Image Manipulation Program\ncom.spotify.Client\t1.2.42\tSpotify\tOnline music streaming service\norg.mozilla.firefox\t133.0\tFirefox\tFast, Private & Safe Web Browser";
+const real_debs = .{
+    .{ "ripgrep.deb", "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb" },
+    .{ "bat.deb", "https://github.com/sharkdp/bat/releases/download/v0.24.0/bat_0.24.0_amd64.deb" },
+    .{ "fd.deb", "https://github.com/sharkdp/fd/releases/download/v10.2.0/fd_10.2.0_amd64.deb" },
+    .{ "obsidian.deb", "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.7.7/obsidian_1.7.7_amd64.deb" },
+};
+
+var io: Io = undefined;
+var gpa: std.mem.Allocator = undefined;
+var env: *std.process.Environ.Map = undefined;
+var pkgs: []std.json.Value = &.{};
+var aur_dir: []const u8 = "";
+var passed: u32 = 0;
+var failed: u32 = 0;
+
+pub fn main(init: std.process.Init) !u8 {
+    io = init.io;
+    gpa = init.arena.allocator();
+    env = init.environ_map;
+    const args = try init.minimal.args.toSlice(gpa);
+    const name = std.fs.path.basename(args[0]);
+    if (eql(u8, name, "rootrun")) {
+        if (std.os.linux.setgid(0) != 0 or std.os.linux.setuid(0) != 0) return 1;
+        return exec(args[1..]);
+    }
+    if (eql(u8, name, "fakeroot")) {
+        if (args.len > 1 and eql(u8, args[1], "-v")) return say0("fakeroot shim 1.0\n");
+        try env.put("FAKEROOTKEY", "malta-test-shim");
+        return exec(args[if (args.len > 1 and eql(u8, args[1], "--")) 2 else 1..]);
+    }
+    if (eql(u8, name, "flatpak")) return flatpak(args[1..]);
+    if (eql(u8, name, "testapp") or std.mem.endsWith(u8, name, ".AppImage")) return appimage(args[1..]);
+    if (eql(u8, name, "m")) {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/malta" });
+        try argv.appendSlice(gpa, args[1..]);
+        return exec(argv.items);
+    }
+    const mode = args[1];
+    if (!eql(u8, mode, "run") and !eql(u8, mode, "debs") and !eql(u8, mode, "tui")) return host(mode, args[2], args[3], args[4..]);
+    try setup();
+    if (eql(u8, mode, "tui")) return exec(if (args.len > 2) args[2..] else &.{"bash"});
+    if (eql(u8, mode, "run")) try e2e() else try debs();
+    print("\n\x1b[1m{d} passed, {d} failed\x1b[0m\n", .{ passed, failed });
+    return @intFromBool(failed > 0);
+}
+
+fn fmt(comptime f: []const u8, args: anytype) []const u8 {
+    return std.fmt.allocPrint(gpa, f, args) catch @panic("out of memory");
+}
+
+fn read(path: []const u8) []const u8 {
+    return Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited) catch "";
+}
+
+fn write(path: []const u8, data: []const u8) !void {
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = data });
+}
+
+fn say0(text: []const u8) u8 {
+    Io.File.stdout().writeStreamingAll(io, text) catch return 1;
+    return 0;
+}
+
+fn exec(argv: []const []const u8) u8 {
+    const err = std.process.replace(io, .{ .argv = argv, .environ_map = env });
+    print("{s}: {s}\n", .{ argv[0], @errorName(err) });
+    return 127;
+}
+
+const Res = struct { code: u8, out: []const u8 };
+
+fn run(cwd: ?[]const u8, argv: []const []const u8) Res {
+    const path = fmt("/tmp/harness-{d}.out", .{std.os.linux.getpid()});
+    const f = Io.Dir.cwd().createFile(io, path, .{}) catch return .{ .code = 127, .out = "" };
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer f.close(io);
+    var c = std.process.spawn(io, .{
+        .argv = argv,
+        .cwd = if (cwd) |d| .{ .path = d } else .inherit,
+        .stdin = .ignore,
+        .stdout = .{ .file = f },
+        .stderr = .{ .file = f },
+    }) catch return .{ .code = 127, .out = "" };
+    const term = c.wait(io) catch return .{ .code = 255, .out = "" };
+    return .{ .code = switch (term) {
+        .exited => |x| x,
+        else => 255,
+    }, .out = fmt("\n{s}\n", .{read(path)}) };
+}
+
+fn out(argv: []const []const u8) []const u8 {
+    return run(null, argv).out;
+}
+
+fn code(argv: []const []const u8) u8 {
+    return run(null, argv).code;
+}
+
+fn must(cwd: ?[]const u8, argv: []const []const u8) !void {
+    const r = run(cwd, argv);
+    if (r.code == 0) return;
+    print("{s} failed:{s}", .{ argv[0], r.out });
+    return error.SetupFailed;
+}
+
+fn has(text: []const u8, needle: []const u8) bool {
+    return std.mem.indexOf(u8, text, needle) != null;
+}
+
+fn hasi(text: []const u8, needle: []const u8) bool {
+    return has(std.ascii.allocLowerString(gpa, text) catch @panic("out of memory"), std.ascii.allocLowerString(gpa, needle) catch @panic("out of memory"));
+}
+
+fn line(text: []const u8, needle: []const u8, last: bool) []const u8 {
+    const i = (if (last) std.mem.lastIndexOf(u8, text, needle) else std.mem.indexOf(u8, text, needle)) orelse return "";
+    const a = if (std.mem.lastIndexOfScalar(u8, text[0 .. i + 1], '\n')) |n| n + 1 else 0;
+    return text[a .. std.mem.indexOfScalarPos(u8, text, a, '\n') orelse text.len];
+}
+
+fn word(text: []const u8, w: []const u8) bool {
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, text, i, w)) |j| : (i = j + 1) {
+        const before = j == 0 or !isWord(text[j - 1]);
+        const after = j + w.len == text.len or !isWord(text[j + w.len]);
+        if (before and after) return true;
+    }
+    return false;
+}
+
+fn isWord(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '_';
+}
+
+fn span(text: []const u8, comptime key: []const u8) [2]usize {
+    const at = (std.mem.indexOf(u8, text, "\n" ++ key ++ "=") orelse 0) + key.len + 2;
+    return .{ at, std.mem.indexOfScalarPos(u8, text, at, '\n') orelse text.len };
+}
+
+fn setVar(text: []const u8, comptime key: []const u8, val: []const u8) []const u8 {
+    const s = span(text, key);
+    return fmt("{s}{s}{s}", .{ text[0..s[0]], val, text[s[1]..] });
+}
+
+fn say(title: []const u8) void {
+    print("\n\x1b[1m== {s}\x1b[0m\n", .{title});
+}
+
+fn check(name: []const u8, good: bool) void {
+    if (good) passed += 1 else failed += 1;
+    print("  {s} {s}\n", .{ if (good) "\x1b[32mok\x1b[0m  " else "\x1b[31mFAIL\x1b[0m", name });
+}
+
+fn flatpak(args: []const []const u8) !u8 {
+    const state = env.get("FLATPAK_STUB_STATE") orelse "/tmp/flatpak-stub";
+    try Io.Dir.cwd().createDirPath(io, state);
+    const apps_path = fmt("{s}/apps", .{state});
+    const log_path = fmt("{s}/log", .{state});
+    var apps = read(apps_path);
+    try write(log_path, fmt("{s}flatpak {s}\n", .{ read(log_path), try std.mem.join(gpa, " ", args) }));
+    var pos: std.ArrayList([]const u8) = .empty;
+    for (args[1..]) |a| if (!startsWith(u8, a, "-")) try pos.append(gpa, a);
+    const p = pos.items;
+    const cmd = args[0];
+    if (eql(u8, cmd, "list")) return say0(apps);
+    if (eql(u8, cmd, "search")) {
+        var it = std.mem.splitScalar(u8, catalog, '\n');
+        var hits: std.ArrayList(u8) = .empty;
+        while (it.next()) |l| if (hasi(l, p[0])) try hits.print(gpa, "{s}\n", .{l});
+        return say0(hits.items);
+    }
+    if (eql(u8, cmd, "install")) {
+        for (p[1..]) |id| {
+            const l = line(catalog, fmt("{s}\t", .{id}), false);
+            if (!startsWith(u8, l, id)) return say0(fmt("error: {s} not found\n", .{id})) + 1;
+            apps = fmt("{s}{s}\n", .{ apps, l[0..std.mem.lastIndexOfScalar(u8, l, '\t').?] });
+            try write(apps_path, apps);
+            _ = say0(fmt("Installing {s}... done\n", .{id}));
+        }
+        return 0;
+    }
+    if (eql(u8, cmd, "uninstall")) {
+        for (p) |id| {
+            var kept: std.ArrayList(u8) = .empty;
+            var it = std.mem.tokenizeScalar(u8, apps, '\n');
+            while (it.next()) |l| if (!startsWith(u8, l, fmt("{s}\t", .{id}))) try kept.print(gpa, "{s}\n", .{l});
+            apps = kept.items;
+            try write(apps_path, apps);
+        }
+        return 0;
+    }
+    if (eql(u8, cmd, "update")) return say0("Nothing to do.\n");
+    if (eql(u8, cmd, "info") or eql(u8, cmd, "remote-info")) return say0(fmt("Ref: app/{s}/x86_64/stable\n", .{p[p.len - 1]}));
+    return say0(fmt("stub: unsupported {s}\n", .{cmd})) + 1;
+}
+
+fn appimage(args: []const []const u8) !u8 {
+    if (args.len == 0 or !eql(u8, args[0], "--appimage-extract")) return say0("testapp running\n");
+    try Io.Dir.cwd().createDirPath(io, "squashfs-root");
+    const what = if (args.len > 1) args[1] else "";
+    if (eql(u8, what, "*.desktop")) {
+        try write("squashfs-root/testapp.desktop", "[Desktop Entry]\nName=Test App\nComment=A fake AppImage\nIcon=testapp\nCategories=Utility;Development;\n");
+    } else if (eql(u8, what, "testapp.png")) {
+        try write("squashfs-root/testapp.png", "\x89PNG\r\n\x1a\n");
+    } else return 1;
+    return 0;
+}
+
+fn host(mode: []const u8, malta: []const u8, dir: []const u8, extra: []const []const u8) !u8 {
+    const cwd = Io.Dir.cwd();
+    const src = try cwd.realPathFileAlloc(io, dir, gpa);
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(gpa, &.{ "docker", "run", "--rm", "--init", "-v", fmt("{s}:/src:ro", .{src}), "-v", fmt("{s}:/out/harness:ro", .{try std.process.executablePathAlloc(io, gpa)}), "-v", fmt("{s}:/out/malta:ro", .{try cwd.realPathFileAlloc(io, malta, gpa)}) });
+    if (eql(u8, mode, "e2e-debs")) {
+        const dl = env.get("MALTA_REAL_DEBS") orelse "/tmp/malta-real-debs";
+        try cwd.createDirPath(io, dl);
+        inline for (real_debs) |d| {
+            const path = fmt("{s}/{s}", .{ dl, d[0] });
+            cwd.access(io, path, .{}) catch try must(null, &.{ "curl", "-sSfL", "-o", path, d[1] });
+        }
+        try argv.appendSlice(gpa, &.{ "-v", fmt("{s}:/debs:ro", .{dl}), "-e", "MALTA_AUR_URL=http://127.0.0.1:1", "archlinux:latest", "/out/harness", "debs" });
+    } else {
+        aur_dir = fmt("{s}/aur", .{src});
+        pkgs = (try std.json.parseFromSliceLeaky(std.json.Value, gpa, read(fmt("{s}/index.json", .{aur_dir})), .{})).array.items;
+        const addr = try Io.net.IpAddress.parse("0.0.0.0", port);
+        const server = try gpa.create(Io.net.Server);
+        server.* = try addr.listen(io, .{ .reuse_address = true });
+        (try std.Thread.spawn(.{}, serve, .{server})).detach();
+        const ip = std.mem.trim(u8, out(&.{ "docker", "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}" }), "\n");
+        if (eql(u8, mode, "try")) try argv.appendSlice(gpa, &.{ "-it", "-e", fmt("TERM={s}", .{env.get("TERM") orelse "xterm-256color"}) });
+        try argv.appendSlice(gpa, &.{ "-e", fmt("MALTA_AUR_URL=http://{s}:{d}", .{ ip, port }), "archlinux:latest", "/out/harness", if (eql(u8, mode, "try")) "tui" else "run" });
+        try argv.appendSlice(gpa, extra);
+    }
+    var c = try std.process.spawn(io, .{ .argv = argv.items });
+    return switch (try c.wait(io)) {
+        .exited => |x| x,
+        else => 1,
+    };
+}
+
+fn serve(server: *Io.net.Server) void {
+    while (true) {
+        const s = server.accept(io) catch continue;
+        const t = std.Thread.spawn(.{}, handle, .{s}) catch {
+            s.close(io);
+            continue;
+        };
+        t.detach();
+    }
+}
+
+fn handle(s: Io.net.Stream) void {
+    defer s.close(io);
+    var rb: [16384]u8 = undefined;
+    var wb: [16384]u8 = undefined;
+    var r = s.reader(io, &rb);
+    var w = s.writer(io, &wb);
+    var http = std.http.Server.init(&r.interface, &w.interface);
+    while (true) {
+        var req = http.receiveHead() catch return;
+        const body = route(req.head.target) catch null;
+        req.respond(body orelse "not found", .{ .status = if (body == null) .not_found else .ok }) catch return;
+    }
+}
+
+fn decode(s: []const u8) []const u8 {
+    return std.Uri.percentDecodeInPlace(gpa.dupe(u8, s) catch @panic("out of memory"));
+}
+
+fn param(query: []const u8, key: []const u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, query, '&');
+    while (it.next()) |kv| {
+        const e = std.mem.indexOfScalar(u8, kv, '=') orelse continue;
+        if (eql(u8, decode(kv[0..e]), key)) return decode(kv[e + 1 ..]);
+    }
+    return null;
+}
+
+fn str(p: std.json.Value, key: []const u8) []const u8 {
+    return switch (p.object.get(key) orelse .null) {
+        .string => |s| s,
+        else => "",
+    };
+}
+
+fn find(name: []const u8) ?*std.json.Value {
+    for (pkgs) |*p| if (eql(u8, str(p.*, "Name"), name)) return p;
+    return null;
+}
+
+fn route(target: []const u8) !?[]const u8 {
+    const q = std.mem.indexOfScalar(u8, target, '?') orelse target.len;
+    const path = target[0..q];
+    const query = target[@min(q + 1, target.len)..];
+    var hits: std.ArrayList(std.json.Value) = .empty;
+    if (eql(u8, path, "/rpc/v5/info")) {
+        var it = std.mem.splitScalar(u8, query, '&');
+        while (it.next()) |kv| {
+            const e = std.mem.indexOfScalar(u8, kv, '=') orelse continue;
+            if (eql(u8, decode(kv[0..e]), "arg[]")) if (find(decode(kv[e + 1 ..]))) |p| try hits.append(gpa, p.*);
+        }
+        return rpc(hits.items, "multiinfo");
+    }
+    if (startsWith(u8, path, "/rpc/v5/search/")) {
+        const term = try std.ascii.allocLowerString(gpa, decode(path["/rpc/v5/search/".len..]));
+        const by_provides = eql(u8, param(query, "by") orelse "name-desc", "provides");
+        for (pkgs) |p| {
+            var hit = false;
+            if (by_provides) {
+                hit = eql(u8, str(p, "Name"), term);
+                if (p.object.get("Provides")) |pv| for (pv.array.items) |x| {
+                    hit = hit or eql(u8, x.string[0 .. std.mem.indexOfScalar(u8, x.string, '=') orelse x.string.len], term);
+                };
+            } else hit = hasi(str(p, "Name"), term) or hasi(str(p, "Description"), term);
+            if (hit) try hits.append(gpa, p);
+        }
+        return rpc(hits.items, "search");
+    }
+    if (startsWith(u8, path, "/cgit/aur.git/snapshot/") and std.mem.endsWith(u8, path, ".tar.gz")) return snapshot(path["/cgit/aur.git/snapshot/".len .. path.len - ".tar.gz".len]);
+    if (eql(u8, path, "/_set")) {
+        const p = find(param(query, "name") orelse "") orelse return null;
+        (p.object.getPtr("Version") orelse return null).* = .{ .string = param(query, "version") orelse return null };
+        return "ok";
+    }
+    return null;
+}
+
+fn rpc(results: []const std.json.Value, kind: []const u8) []const u8 {
+    return fmt("{{\"version\":5,\"type\":\"{s}\",\"resultcount\":{d},\"results\":{f}}}", .{ kind, results.len, std.json.fmt(results, .{}) });
+}
+
+fn snapshot(base: []const u8) !?[]const u8 {
+    const p = for (pkgs) |p| {
+        if (eql(u8, str(p, "PackageBase"), base)) break p;
+    } else return null;
+    const text = read(fmt("{s}/{s}/PKGBUILD", .{ aur_dir, base }));
+    if (text.len == 0) return null;
+    const v = str(p, "Version");
+    const dash = std.mem.lastIndexOfScalar(u8, v, '-') orelse return null;
+    var tgz: Io.Writer.Allocating = try .initCapacity(gpa, 4096);
+    var buf: [std.compress.flate.max_window_len]u8 = undefined;
+    var gz = try std.compress.flate.Compress.Raw.init(&tgz.writer, &buf, .gzip);
+    var tar: std.tar.Writer = .{ .underlying_writer = &gz.writer };
+    try tar.writeDir(base, .{ .mode = 0o755 });
+    try tar.writeFileBytes(fmt("{s}/PKGBUILD", .{base}), setVar(setVar(text, "pkgver", v[0..dash]), "pkgrel", v[dash + 1 ..]), .{ .mode = 0o644 });
+    try gz.finish();
+    return tgz.written();
+}
+
+fn edit(path: []const u8, extra: []const u8) !void {
+    var text: std.ArrayList(u8) = .empty;
+    var skip = false;
+    var it = std.mem.splitScalar(u8, read(path), '\n');
+    while (it.next()) |l| {
+        if (eql(u8, l, "[core]") or eql(u8, l, "[extra]")) skip = true;
+        if (!skip) try text.print(gpa, "{s}\n", .{if (startsWith(u8, l, "OPTIONS=(")) "OPTIONS=(!strip docs !libtool !staticlibs emptydirs zipman purge !debug !lto)" else l});
+        if (startsWith(u8, l, "Include")) skip = false;
+    }
+    try text.appendSlice(gpa, extra);
+    try write(path, text.items);
+}
+
+fn recipe(name: []const u8) []const u8 {
+    return read(fmt("/src/repo/{s}/PKGBUILD", .{name}));
+}
+
+fn buildPkg(name: []const u8, pkgbuild: []const u8, dest: []const u8) ![]const u8 {
+    const d = fmt("/tmp/build/{s}", .{name});
+    try Io.Dir.cwd().createDirPath(io, d);
+    try write(fmt("{s}/PKGBUILD", .{d}), pkgbuild);
+    try must(null, &.{ "chown", "-R", user, "/tmp/build" });
+    try must(d, &.{ "runuser", "-u", user, "--", "makepkg", "-fd" });
+    const s = span(pkgbuild, "pkgver");
+    const file = fmt("{s}-{s}-1-any.pkg.tar.zst", .{ name, pkgbuild[s[0]..s[1]] });
+    try must(d, &.{ "cp", file, dest });
+    return fmt("{s}/{s}", .{ dest, file });
+}
+
+fn setup() !void {
+    say("setting up the container");
+    const root = Io.Dir.cwd();
+    try must(null, &.{ "useradd", "-m", user });
+    try must(null, &.{ "install", "-m", "4755", "/out/harness", "/usr/local/bin/rootrun" });
+    try must(null, &.{ "install", "-m", "755", "/out/harness", "/out/malta", "/usr/local/bin/" });
+    try must(null, &.{ "install", "-m", "755", "-o", user, "/out/harness", home ++ "/TestApp-2.3.1-x86_64.AppImage" });
+    try root.createDirPath(io, "/opt/stubs");
+    inline for (.{ "/usr/local/bin/m", "/usr/local/bin/fakeroot", "/opt/stubs/flatpak" }) |l| try Io.Dir.symLinkAbsolute(io, "/usr/local/bin/harness", l, .{});
+    try edit("/etc/makepkg.conf", "PACMAN_AUTH=(rootrun)\n");
+    try root.createDirPath(io, "/srv/repo");
+    try root.createDirPath(io, "/srv/debpkg");
+    const lib = try buildPkg("libdep-malta", recipe("libdep-malta"), "/srv/repo");
+    const hello = try buildPkg("hello-malta", recipe("hello-malta"), "/srv/repo");
+    _ = try buildPkg("deb-hello", recipe("deb-hello"), "/srv/debpkg");
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", lib, hello });
+    try edit("/etc/pacman.conf", "\n[maltatest]\nSigLevel = Optional TrustAll\nServer = file:///srv/repo\n");
+    try must(null, &.{ "pacman", "-Sy", "--noconfirm" });
+    const d = "/tmp/debsrc";
+    inline for (.{
+        .{ "control/control", "Package: deb-hello\nVersion: 1.0-1\nArchitecture: amd64\nMaintainer: Test <test@example.invalid>\nInstalled-Size: 4\nDepends: libc6 (>= 2.34), libdep-malta (>= 1.0), libweird9\nDescription: hello from a .deb\n A tiny test package.\n" },
+        .{ "control/postinst", "#!/bin/sh\necho postinst ran > /tmp/postinst-ran\n" },
+        .{ "control/postrm", "#!/bin/sh\necho \"$1\" > /tmp/postrm-ran\n" },
+        .{ "data/bin/deb-hello", "#!/bin/sh\necho deb-hello\n" },
+        .{ "data/usr/share/doc/deb-hello/README", "readme\n" },
+        .{ "debian-binary", "2.0\n" },
+    }) |f| {
+        try root.createDirPath(io, std.fs.path.dirname(d ++ "/" ++ f[0]).?);
+        try write(d ++ "/" ++ f[0], f[1]);
+    }
+    try must(null, &.{ "chmod", "755", d ++ "/data/bin/deb-hello", d ++ "/control/postinst", d ++ "/control/postrm" });
+    try must(null, &.{ "tar", "-C", d ++ "/control", "--owner=0", "--group=0", "-czf", d ++ "/control.tar.gz", "./control", "./postinst", "./postrm" });
+    try must(null, &.{ "tar", "-C", d ++ "/data", "--owner=0", "--group=0", "-cJf", d ++ "/data.tar.xz", "." });
+    var ar: std.ArrayList(u8) = .empty;
+    try ar.appendSlice(gpa, "!<arch>\n");
+    inline for (.{ "debian-binary", "control.tar.gz", "data.tar.xz" }) |n| {
+        const data = read(d ++ "/" ++ n);
+        try ar.print(gpa, "{s:<16}{s:<12}{s:<6}{s:<6}{s:<8}{d:<10}`\n{s}", .{ n, "0", "0", "0", "100644", data.len, data });
+        if (data.len % 2 == 1) try ar.append(gpa, '\n');
+    }
+    try write(home ++ "/hello_1.0_amd64.deb", ar.items);
+    try must(null, &.{ "chown", user, home ++ "/hello_1.0_amd64.deb" });
+    try std.process.setCurrentPath(io, home);
+}
+
+fn e2e() !void {
+    say("basics");
+    check("version prints", has(out(&.{ "m", "--version" }), "\nmalta "));
+    check("help lists install", has(out(&.{ "m", "help" }), "malta install"));
+    check("unknown command exits 2", code(&.{ "m", "frobnicate" }) == 2);
+    check("unknown command suggests install", has(out(&.{ "m", "firefoxx" }), "malta install firefoxx"));
+
+    say("search and info");
+    check("search finds the repo package", has(out(&.{ "m", "search", "hello" }), "maltatest/hello-malta 1.0-1"));
+    var o = out(&.{ "m", "search", "malta-aur" });
+    check("search finds AUR packages", has(o, "aur/malta-aur-lib 1.0-1"));
+    check("AUR results sorted by popularity", has(line(o, "\naur/", false), "malta-aur-lib"));
+    check("search finds Flatpak apps", has(out(&.{ "m", "search", "gimp" }), "flatpak/org.gimp.GIMP"));
+    check("search for nothing exits 1", code(&.{ "m", "search", "zzzznothinghere", "--no-aur", "--no-flatpak" }) == 1);
+    o = out(&.{ "m", "info", "hello-malta" });
+    check("info shows repo source", has(o, "repo (maltatest)"));
+    check("info shows provides", has(o, "hello-virtual"));
+    check("info for AUR shows orphaned", has(out(&.{ "m", "info", "malta-aur-prov" }), "orphaned"));
+
+    say("dry run changes nothing");
+    check("dry run shows the pacman command", has(out(&.{ "m", "--dry-run", "install", "hello-malta" }), "rootrun pacman -S --needed --noconfirm hello-malta"));
+    check("dry run installed nothing", code(&.{ "pacman", "-Q", "hello-malta" }) != 0);
+
+    say("install from the repo");
+    _ = out(&.{ "m", "-y", "install", "hello-malta" });
+    check("hello-malta installed", code(&.{ "pacman", "-Q", "hello-malta" }) == 0);
+    check("its dependency came along", code(&.{ "pacman", "-Q", "libdep-malta" }) == 0);
+    check("dependency marked as dependency", has(out(&.{ "pacman", "-Qi", "libdep-malta" }), "Installed as a dependency"));
+    check("hello-malta runs", has(out(&.{"hello-malta"}), "v1.0"));
+    o = out(&.{ "m", "list" });
+    var cols = std.mem.tokenizeScalar(u8, line(o, "\nhello-malta ", false), ' ');
+    _ = cols.next();
+    check("list shows it, tagged maltatest", eql(u8, cols.next() orelse "", "1.0-1") and startsWith(u8, cols.next() orelse "", "maltatest"));
+    check("list hides dependencies", !has(o, "\nlibdep-malta"));
+    check("list --all shows dependencies", has(out(&.{ "m", "list", "--all" }), "\nlibdep-malta"));
+    check("install by provides name works", has(out(&.{ "m", "-y", "--dry-run", "install", "hello-virtual" }), "pacman -S --needed --noconfirm hello-virtual"));
+
+    say("install from the AUR (with AUR deps and a provides)");
+    const aur = out(&.{ "m", "-y", "install", "malta-aur-app" });
+    check("malta-aur-app installed", code(&.{ "pacman", "-Q", "malta-aur-app" }) == 0);
+    check("AUR dep malta-aur-lib installed", code(&.{ "pacman", "-Q", "malta-aur-lib" }) == 0);
+    check("libthing came from malta-aur-prov", code(&.{ "pacman", "-Q", "malta-aur-prov" }) == 0);
+    check("app is explicit", has(out(&.{ "pacman", "-Qi", "malta-aur-app" }), "Explicitly installed"));
+    check("AUR deps are dependencies", has(out(&.{ "pacman", "-Qi", "malta-aur-lib" }), "Installed as a dependency"));
+    check("deps built before the app", has(line(aur, "building", true), "malta-aur-app"));
+    check("app runs", has(out(&.{"malta-aur-app"}), "aur app 1.0"));
+    check("list --source aur shows the app", has(out(&.{ "m", "list", "--source", "aur" }), "\nmalta-aur-app"));
+    check("second install reuses the build", has(out(&.{ "m", "-y", "install", "malta-aur-lib" }), "already built"));
+    check("AUR typo explains and suggests", has(out(&.{ "m", "-y", "install", "hello-maltaa" }), "isn't in the repos or the AUR"));
+    check("root can't build AUR packages", has(out(&.{ "env", "HOME=/root", "/usr/local/bin/malta", "-y", "install", "--aur", "malta-aur-prov" }), "as root"));
+
+    say("install local files");
+    _ = out(&.{ "m", "-y", "install", "./TestApp-2.3.1-x86_64.AppImage" });
+    check("AppImage copied", code(&.{ "test", "-x", home ++ "/.local/share/malta/appimages/testapp.AppImage" }) == 0);
+    check("AppImage linked on PATH", code(&.{ "test", "-L", home ++ "/.local/bin/testapp" }) == 0);
+    check("AppImage runs by name", has(out(&.{ "runuser", "-u", user, "--", home ++ "/.local/bin/testapp" }), "testapp running"));
+    const desktop = fmt("\n{s}", .{read(home ++ "/.local/share/applications/malta-testapp.desktop")});
+    check("desktop entry uses embedded name", has(desktop, "\nName=Test App\n"));
+    check("desktop entry uses embedded icon", has(desktop, "\nIcon=" ++ home ++ "/.local/share/malta/icons/testapp.png\n"));
+    const deb = out(&.{ "m", "-y", "install", "--local", "./hello_1.0_amd64.deb" });
+    check(".deb converted and installed", code(&.{ "pacman", "-Q", "deb-hello" }) == 0);
+    check("list --source deb shows it", has(out(&.{ "m", "list", "--source", "deb" }), "\ndeb-hello"));
+    check(".deb binary moved to /usr/bin", has(out(&.{"deb-hello"}), "deb-hello") and code(&.{ "pacman", "-Qo", "/usr/bin/deb-hello" }) == 0);
+    check(".deb docs kept in the package", has(out(&.{ "pacman", "-Ql", "deb-hello" }), "/usr/share/doc/deb-hello/README"));
+    const depends = line(out(&.{ "pacman", "-Qi", "deb-hello" }), "\nDepends On", false);
+    check(".deb deps mapped (libdep-malta)", has(depends, "libdep-malta"));
+    check(".deb libc6 mapped to glibc", has(depends, "glibc"));
+    check("unmatched .deb dep is warned", has(deb, "libweird9"));
+    check(".deb postinst ran on install", has(read("/tmp/postinst-ran"), "postinst ran") and has(deb, "install scripts"));
+    try must(null, &.{ "install", "-m", "644", "-o", user, "/srv/debpkg/deb-hello-1.0-1-any.pkg.tar.zst", home });
+    _ = out(&.{ "m", "-y", "remove", "deb-hello" });
+    check(".deb postrm ran on remove", has(fmt("\n{s}", .{read("/tmp/postrm-ran")}), "\nremove\n"));
+    _ = out(&.{ "m", "-y", "install", "./deb-hello-1.0-1-any.pkg.tar.zst" });
+    check("pacman package file installed", code(&.{ "pacman", "-Q", "deb-hello" }) == 0);
+    check("recorded as a pkg file", has(out(&.{ "m", "list", "--source", "pkg" }), "\ndeb-hello"));
+    try write("/tmp/x.txt", "hi\n");
+    check("not-a-package file is refused", has(out(&.{ "m", "-y", "install", "--local", "/tmp/x.txt" }), "not a .deb"));
+
+    say("install from Flathub");
+    _ = out(&.{ "m", "-y", "install", "org.gimp.GIMP" });
+    check("flatpak install called with remote", has(read(home ++ "/.flatpak-stub/log"), "flatpak install -y --noninteractive flathub org.gimp.GIMP"));
+    check("list shows the Flatpak app", has(out(&.{ "m", "list", "--source", "flatpak" }), "\norg.gimp.GIMP"));
+    o = out(&.{ "m", "list" });
+    check("list shows every source at once", has(o, " maltatest\n") and has(o, " aur\n") and has(o, " appimage\n") and has(o, " pkg\n") and has(o, " flatpak\n"));
+
+    say("updates across sources");
+    check("nothing to update at first", has(out(&.{ "m", "update", "--check" }), "up to date"));
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.1"), "/srv/repo") });
+    try must(null, &.{ "pacman", "-Sy" });
+    try must(null, &.{ "curl", "-fsS", fmt("{s}/_set?name=malta-aur-lib&version=1.1-1", .{env.get("MALTA_AUR_URL").?}) });
+    o = out(&.{ "m", "update", "--check" });
+    check("check sees the repo update", has(o, "hello-malta 1.0-1 -> 1.1-1"));
+    check("check sees the AUR update", has(o, "malta-aur-lib 1.0-1 -> 1.1-1"));
+    _ = out(&.{ "m", "-y", "update" });
+    check("repo package updated", has(out(&.{ "pacman", "-Q", "hello-malta" }), "1.1-1"));
+    check("AUR package rebuilt and updated", has(out(&.{ "pacman", "-Q", "malta-aur-lib" }), "1.1-1"));
+    check("update kept it a dependency", has(out(&.{ "pacman", "-Qi", "malta-aur-lib" }), "Installed as a dependency"));
+    check("flatpak update ran", has(read(home ++ "/.flatpak-stub/log"), "flatpak update -y"));
+    check("all up to date afterwards", has(out(&.{ "m", "update", "--check" }), "up to date"));
+
+    say("remove from every source");
+    check("removing something absent explains", has(out(&.{ "m", "-y", "remove", "not-installed-thing" }), "isn't installed"));
+    _ = out(&.{ "m", "-y", "remove", "testapp", "org.gimp.GIMP", "malta-aur-app", "deb-hello", "hello-malta" });
+    check("AppImage files gone", code(&.{ "test", "-e", home ++ "/.local/bin/testapp" }) != 0 and code(&.{ "test", "-e", home ++ "/.local/share/applications/malta-testapp.desktop" }) != 0);
+    check("Flatpak removed", !has(read(home ++ "/.flatpak-stub/apps"), "gimp"));
+    check("AUR app removed", code(&.{ "pacman", "-Q", "malta-aur-app" }) != 0);
+    check("unused AUR deps removed too", code(&.{ "pacman", "-Q", "malta-aur-lib" }) != 0 and code(&.{ "pacman", "-Q", "malta-aur-prov" }) != 0);
+    check("repo package and its dep removed", code(&.{ "pacman", "-Q", "hello-malta" }) != 0 and code(&.{ "pacman", "-Q", "libdep-malta" }) != 0);
+    const origins = read(home ++ "/.local/state/malta/origins.tsv");
+    check("origins record cleaned up", !has(origins, "testapp") and !has(origins, "malta-aur-app") and !has(origins, "deb-hello"));
+}
+
+fn debs() !void {
+    say("stand-ins for Obsidian's Arch dependencies");
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(gpa, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz" });
+    inline for (.{ "gtk3", "libnotify", "nss", "libxss", "libxtst", "xdg-utils", "at-spi2-core", "libsecret" }) |p| {
+        try argv.append(gpa, try buildPkg(p, "pkgname=" ++ p ++ "\npkgver=1\npkgrel=1\narch=(any)\npackage() { :; }\n", "/srv/repo"));
+    }
+    try must(null, argv.items);
+    try must(null, &.{ "pacman", "-Sy" });
+    inline for (real_debs) |d| try must(null, &.{ "install", "-m", "644", "-o", user, "/debs/" ++ d[0], home });
+
+    say("command-line tools (no dependencies)");
+    var logs: [4][]const u8 = undefined;
+    inline for (.{ .{ "ripgrep", "rg" }, .{ "bat", "bat" }, .{ "fd", "fd" } }, 0..) |t, i| {
+        logs[i] = out(&.{ "m", "-y", "install", "--local", "./" ++ t[0] ++ ".deb" });
+        check(t[0] ++ " installed", code(&.{ "pacman", "-Q", t[0] }) == 0);
+        check(t[1] ++ " runs", code(&.{ t[1], "--version" }) == 0);
+        check(t[0] ++ " man page packaged", has(out(&.{ "pacman", "-Ql", t[0] }), "/usr/share/man/"));
+    }
+    const o = out(&.{ "m", "list", "--source", "deb" });
+    check("list --source deb shows all three", std.mem.count(u8, o, "\nripgrep ") + std.mem.count(u8, o, "\nbat ") + std.mem.count(u8, o, "\nfd ") == 3);
+
+    say("Obsidian (Electron app, deps and install scripts)");
+    logs[3] = out(&.{ "m", "-y", "install", "--local", "./obsidian.deb" });
+    var warned = false;
+    for (logs) |l| warned = warned or hasi(l, "\nwarning");
+    check("pacman had no warnings", !warned);
+    check("obsidian installed", code(&.{ "pacman", "-Q", "obsidian" }) == 0);
+    check("files under /opt/Obsidian", code(&.{ "test", "-x", "/opt/Obsidian/obsidian" }) == 0);
+    const qi = out(&.{ "pacman", "-Qi", "obsidian" });
+    const a = std.mem.indexOf(u8, qi, "\nDepends On") orelse qi.len;
+    const deps = qi[a .. std.mem.indexOfPos(u8, qi, a, "\nOptional") orelse qi.len];
+    inline for (.{ "gtk3", "libnotify", "nss", "libxss", "libxtst", "xdg-utils", "at-spi2-core", "util-linux-libs", "libsecret" }) |d| check("dependency " ++ d, word(deps, d));
+    check("no unmatched dependencies", !has(logs[3], "no Arch match"));
+    check("postinst put obsidian on PATH", has(out(&.{ "readlink", "/usr/bin/obsidian" }), "\n/opt/Obsidian/obsidian\n"));
+    check("postinst made the sandbox setuid", has(out(&.{ "stat", "-c", "%a", "/opt/Obsidian/chrome-sandbox" }), "\n4755\n"));
+    _ = out(&.{ "m", "-y", "remove", "obsidian", "ripgrep", "bat", "fd" });
+    check("obsidian removed", code(&.{ "pacman", "-Q", "obsidian" }) != 0);
+    check("postrm removed the PATH link", code(&.{ "test", "-e", "/usr/bin/obsidian" }) != 0);
+    check("tools removed", code(&.{ "pacman", "-Q", "ripgrep" }) != 0 and code(&.{ "pacman", "-Q", "bat" }) != 0 and code(&.{ "pacman", "-Q", "fd" }) != 0);
+}

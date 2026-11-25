@@ -38,4 +38,21 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = test_mod });
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
+
+    const musl = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl });
+    const musl_mod = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = musl, .optimize = .ReleaseFast, .strip = true, .link_libc = true });
+    musl_mod.addOptions("build_options", opts);
+    musl_mod.addImport("vaxis", b.dependency("vaxis", .{ .target = musl, .optimize = .ReleaseFast }).module("vaxis"));
+    const musl_malta = b.addExecutable(.{ .name = "malta", .root_module = musl_mod });
+
+    const harness = b.addExecutable(.{ .name = "harness", .root_module = b.createModule(.{ .root_source_file = b.path("tests/arch/harness.zig"), .target = musl, .optimize = .ReleaseSafe }) });
+    for ([_][2][]const u8{ .{ "e2e", "Run the end-to-end checks in an Arch container" }, .{ "e2e-debs", "Install real .deb files from GitHub in an Arch container" }, .{ "try", "Open an Arch container to try malta by hand" } }) |s| {
+        const r = b.addRunArtifact(harness);
+        r.addArg(s[0]);
+        r.addArtifactArg(musl_malta);
+        r.addDirectoryArg(b.path("tests/arch"));
+        r.addPassthruArgs();
+        r.has_side_effects = true;
+        b.step(s[0], s[1]).dependOn(&r.step);
+    }
 }
