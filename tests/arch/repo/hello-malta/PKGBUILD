@@ -1,0 +1,12 @@
+pkgname=hello-malta
+pkgver=1.0
+pkgrel=1
+pkgdesc="Test repo package for malta integration tests"
+arch=(any)
+license=(MIT)
+depends=(libdep-malta)
+provides=(hello-virtual)
+package() {
+  install -Dm755 /dev/stdin "$pkgdir/usr/bin/hello-malta" <<<'#!/bin/sh
+echo "hello from malta test v'"$pkgver"'"'
+}

@@ -1,0 +1,10 @@
+pkgname=deb-hello
+pkgver=1.0
+pkgrel=1
+pkgdesc="A plain pacman package file (test fixture)"
+arch=(any)
+license=(MIT)
+package() {
+  install -Dm755 /dev/stdin "$pkgdir/usr/bin/deb-hello" <<<'#!/bin/sh
+echo deb-hello'
+}
