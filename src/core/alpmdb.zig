@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const inflate = @import("inflate.zig");
 
 pub const index_magic = "#malta-sync 4 ";
 pub const local_magic = "#malta-local 4 ";
@@ -87,14 +88,14 @@ pub fn parseLine(line: []const u8) ?Pkg {
 }
 
 pub fn indexSyncDb(gpa: Allocator, raw: *Io.Reader, repo: []const u8, out: *std.ArrayList(u8)) !void {
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var gz: std.compress.flate.Decompress = undefined;
+    var gz: inflate.Gzip = undefined;
     var zs: std.compress.zstd.Decompress = undefined;
     var zbuf: []u8 = &.{};
     defer gpa.free(zbuf);
     const head = raw.peek(4) catch raw.buffered();
     const in: *Io.Reader = if (std.mem.startsWith(u8, head, &.{ 0x1f, 0x8b })) blk: {
-        gz = .init(raw, .gzip, &window);
+        zbuf = try gpa.alloc(u8, inflate.buffer_len);
+        gz.init(raw, zbuf);
         break :blk &gz.reader;
     } else if (std.mem.startsWith(u8, head, &.{ 0x28, 0xb5, 0x2f, 0xfd })) blk: {
         zbuf = try gpa.alloc(u8, std.compress.zstd.default_window_len + std.compress.zstd.block_size_max);
