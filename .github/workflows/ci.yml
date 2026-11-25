@@ -18,7 +18,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - run: zig fmt --check build.zig src bench tests
+      - run: zig fmt --check build.zig src tests
       - run: zig build
       - run: zig build test
 
@@ -45,8 +45,8 @@ jobs:
           version: 0.17.1
       - uses: actions/cache@v4
         with:
-          path: bench/results/db
-          key: bench-db-${{ hashFiles('bench/bench.zig') }}
+          path: bench/db
+          key: bench-db-${{ hashFiles('src/bench.zig') }}
       - run: zig build bench > bench.txt
         env:
           MALTA_BENCH_NO_SPEED_GATE: 1

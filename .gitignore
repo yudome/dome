@@ -1,5 +1,4 @@
 .zig-cache/
 zig-out/
 zig-pkg/
-bench/results/
-bench/results.jsonl
+bench/
