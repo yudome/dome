@@ -203,7 +203,7 @@ pub fn convert(io: Io, gpa: Allocator, deb_path: []const u8, out_dir: []const u8
                 .url = c.homepage,
                 .size = c.installed_kib * 1024,
                 .depends = deps.mapped,
-            }, try installScript(gpa, scripts));
+            }, try installScript(gpa, scripts), known);
             result = .{ .path = out_path, .name = pkgname, .version = pkgver, .unmatched = deps.unmatched, .had_scripts = scripts.any() };
         }
         _ = member.interface.discardRemaining() catch {};
@@ -325,38 +325,70 @@ pub fn installScript(gpa: Allocator, sc: Scripts) ![]const u8 {
     return b.items;
 }
 
-fn writePackage(io: Io, gpa: Allocator, out_path: []const u8, data: *Io.Reader, member_name: []const u8, info: Info, install: []const u8) !void {
+fn writePackage(io: Io, gpa: Allocator, out_path: []const u8, data: *Io.Reader, member_name: []const u8, info_in: Info, install: []const u8, known: anytype) !void {
     const now = Io.Clock.real.now(io).toSeconds();
     var st: Decomp = .none;
     const rd = try decompressor(gpa, data, member_name, &st);
 
-    const out = try Io.Dir.cwd().createFile(io, out_path, .{});
+    const out = try Io.Dir.cwd().createFile(io, out_path, .{ .read = true });
     defer out.close(io);
     var wbuf: [64 * 1024]u8 = undefined;
     var fw = out.writer(io, &wbuf);
     var tw: std.tar.Writer = .{ .underlying_writer = &fw.interface };
     const mtime: u64 = @intCast(now);
 
-    try tw.writeFileBytes(".PKGINFO", try pkgInfo(gpa, info, now), .{ .mode = 0o644, .mtime = mtime });
-    if (install.len > 0) try tw.writeFileBytes(".INSTALL", install, .{ .mode = 0o644, .mtime = mtime });
-
     var name_buf: [std.fs.max_path_bytes]u8 = undefined;
     var link_buf: [std.fs.max_path_bytes]u8 = undefined;
     var it: std.tar.Iterator = .init(rd, .{ .file_name_buffer = &name_buf, .link_name_buffer = &link_buf });
+    var shipped: std.StringHashMapUnmanaged(void) = .empty;
+    var elfs: std.ArrayList(u64) = .empty;
     while (try it.next()) |file| {
         const p = try archPath(gpa, file.name) orelse continue;
+        try shipped.put(gpa, try gpa.dupe(u8, std.fs.path.basename(p)), {});
         const opts: std.tar.Writer.Options = .{ .mode = file.mode, .mtime = mtime };
         switch (file.kind) {
             .directory => try tw.writeDir(if (std.mem.endsWith(u8, p, "/")) p else try std.fmt.allocPrint(gpa, "{s}/", .{p}), opts),
             .sym_link => try tw.writeLink(p, file.link_name, opts),
             .file => {
+                const elf = file.size > 64 and std.mem.eql(u8, rd.peek(4) catch "", "\x7fELF");
                 try tw.writeFileStream(p, file.size, rd, opts);
                 it.unread_file_bytes = 0;
+                if (elf) try elfs.append(gpa, fw.logicalPos() - file.size - (512 - file.size % 512) % 512);
             },
         }
     }
+    try fw.interface.flush();
+    var info = info_in;
+    var depends: std.ArrayList([]const u8) = .fromOwnedSlice(try gpa.dupe([]const u8, info.depends));
+    for (elfs.items) |base| for (try needed(io, gpa, out, base)) |soname| {
+        const key = soname[0 .. (std.mem.find(u8, soname, ".so") orelse continue) + 3];
+        if (shipped.contains(soname) or !known.has(key)) continue;
+        for (depends.items) |d| {
+            if (std.mem.eql(u8, d, key)) break;
+        } else try depends.append(gpa, key);
+    };
+    info.depends = depends.items;
+    try tw.writeFileBytes(".PKGINFO", try pkgInfo(gpa, info, now), .{ .mode = 0o644, .mtime = mtime });
+    if (install.len > 0) try tw.writeFileBytes(".INSTALL", install, .{ .mode = 0o644, .mtime = mtime });
     try tw.finishPedantically();
     try fw.interface.flush();
+}
+
+fn needed(io: Io, gpa: Allocator, f: Io.File, base: u64) ![]const []const u8 {
+    var eh: [64]u8 = undefined;
+    if (try f.readPositionalAll(io, &eh, base) != eh.len or eh[std.elf.EI.CLASS] != std.elf.ELFCLASS64 or eh[std.elf.EI.DATA] != std.elf.ELFDATA2LSB) return &.{};
+    const shdrs = try gpa.alloc(std.elf.Elf64_Shdr, std.mem.readInt(u16, eh[0x3c..0x3e], .little));
+    _ = try f.readPositionalAll(io, std.mem.sliceAsBytes(shdrs), base + std.mem.readInt(u64, eh[0x28..0x30], .little));
+    var out: std.ArrayList([]const u8) = .empty;
+    for (shdrs) |sh| {
+        if (sh.sh_type != std.elf.SHT_DYNAMIC or sh.sh_link >= shdrs.len or sh.sh_size > 1 << 20 or shdrs[sh.sh_link].sh_size > 1 << 24) continue;
+        const dyn = try gpa.alloc(std.elf.Elf64_Dyn, sh.sh_size / @sizeOf(std.elf.Elf64_Dyn));
+        _ = try f.readPositionalAll(io, std.mem.sliceAsBytes(dyn), base + sh.sh_offset);
+        const strs = try gpa.alloc(u8, shdrs[sh.sh_link].sh_size);
+        _ = try f.readPositionalAll(io, strs, base + shdrs[sh.sh_link].sh_offset);
+        for (dyn) |d| if (d.d_tag == std.elf.DT_NEEDED and d.d_val < strs.len) try out.append(gpa, std.mem.sliceTo(strs[d.d_val..], 0));
+    }
+    return out.items;
 }
 
 const Known = struct {
