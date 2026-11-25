@@ -18,7 +18,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         const a = args[i];
         if (std.mem.eql(u8, a, "--local") or std.mem.eql(u8, a, "-l")) {
             if (i + 1 >= args.len) {
-                ui.err("--local needs a file, e.g.  malta install --local ~/Downloads/app.deb", .{});
+                ui.err("--local needs a file, e.g.  mt install --local ~/Downloads/app.deb", .{});
                 return error.BadArgs;
             }
             i += 1;
@@ -42,7 +42,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         } else try names.append(ctx.arena, a);
     }
     if (names.items.len == 0 and files.items.len == 0) {
-        ui.err("what should I install?  e.g.  malta install firefox", .{});
+        ui.err("what should I install?  e.g.  mt install firefox", .{});
         return error.BadArgs;
     }
 
@@ -88,7 +88,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
                 var sbuf: [3][]const u8 = undefined;
                 const s = w.suggest(n, &sbuf);
                 if (s.len > 0) ui.plain("    did you mean: {s}?", .{try std.mem.join(ctx.arena, ", ", s)});
-                ui.plain("    try:  malta search {s}", .{n});
+                ui.plain("    try:  mt search {s}", .{n});
             }
         }
         if (missing) return error.NotFound;
@@ -99,7 +99,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
     if (fp_t.items.len > 0 and !flatpak.available(ctx)) {
         ui.err("{s} looks like a Flatpak app, but flatpak isn't installed", .{fp_t.items[0]});
-        ui.plain("    get it with:  malta install flatpak", .{});
+        ui.plain("    get it with:  mt install flatpak", .{});
         return error.MissingFlatpak;
     }
 

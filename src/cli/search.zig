@@ -54,7 +54,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         } else try terms.append(ctx.arena, a);
     }
     if (terms.items.len == 0) {
-        ui.err("what should I search for?  e.g.  malta search firefox", .{});
+        ui.err("what should I search for?  e.g.  mt search firefox", .{});
         return error.BadArgs;
     }
     if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
@@ -148,7 +148,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var out = Out.init(ctx.arena);
     for (hits.items) |h| printEntry(&out, h.source, h.name, h.version, h.desc, h.installed, h.extra);
     out.flush();
-    ui.dim("{d} found (repos {d}, AUR {d}, Flathub {d}). Install with: malta install <name>", .{ total, n_repo, n_aur, n_fp });
+    ui.dim("{d} found (repos {d}, AUR {d}, Flathub {d}). Install with: mt install <name>", .{ total, n_repo, n_aur, n_fp });
 }
 
 const Hit = struct {

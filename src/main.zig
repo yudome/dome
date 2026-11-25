@@ -10,44 +10,44 @@ const update = @import("cli/update.zig");
 const list = @import("cli/list.zig");
 const info = @import("cli/info.zig");
 
-const Command = enum { install, remove, search, update, list, info, help, version };
+const Command = enum { install, uninstall, search, update, list, info, help, version };
 
 const command_map = std.StaticStringMap(Command).initComptime(.{
-    .{ "install", .install }, .{ "i", .install },       .{ "add", .install },
-    .{ "remove", .remove },   .{ "rm", .remove },       .{ "uninstall", .remove },
-    .{ "search", .search },   .{ "s", .search },        .{ "find", .search },
-    .{ "update", .update },   .{ "up", .update },       .{ "upgrade", .update },
-    .{ "list", .list },       .{ "ls", .list },         .{ "info", .info },
-    .{ "show", .info },       .{ "help", .help },       .{ "--help", .help },
-    .{ "-h", .help },         .{ "version", .version }, .{ "--version", .version },
+    .{ "install", .install },     .{ "i", .install },        .{ "add", .install },
+    .{ "uninstall", .uninstall }, .{ "remove", .uninstall }, .{ "rm", .uninstall },
+    .{ "search", .search },       .{ "s", .search },         .{ "find", .search },
+    .{ "update", .update },       .{ "up", .update },        .{ "upgrade", .update },
+    .{ "list", .list },           .{ "ls", .list },          .{ "info", .info },
+    .{ "show", .info },           .{ "help", .help },        .{ "--help", .help },
+    .{ "-h", .help },             .{ "version", .version },  .{ "--version", .version },
 });
 
 const help_text =
-    \\malta - install anything on Arch with one command
+    \\mt - install anything on Arch with one command (malta works too)
     \\
-    \\  malta install <name...>       install from the repos, the AUR or Flathub
-    \\  malta install <file>          install a .deb, AppImage or .pkg.tar.zst file
-    \\  malta install --local <file>  same, spelled out
-    \\  malta remove <name...>        remove it, wherever it came from
-    \\  malta search <words...>       search the repos, the AUR and Flathub at once
-    \\  malta update                  update everything (repos, AUR, Flatpak)
-    \\  malta update --check          just show what has updates
-    \\  malta list                    what you installed (--all, --source aur|flatpak|appimage|deb)
-    \\  malta info <name>             details about a package
+    \\  mt install <name...>        install from the repos, the AUR or Flathub
+    \\  mt install <file>           install a .deb, AppImage or .pkg.tar.zst file
+    \\  mt install --local <file>   same, spelled out
+    \\  mt uninstall <name...>      remove it, wherever it came from (or: remove, rm)
+    \\  mt search <words...>        search the repos, the AUR and Flathub at once
+    \\  mt update                   update everything (repos, AUR, Flatpak)
+    \\  mt update --check           just show what has updates
+    \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb)
+    \\  mt info <name>              details about a package
     \\
     \\Options:
     \\  -y, --yes        don't ask, assume yes
     \\  --dry-run        show what would run, change nothing
-    \\  -v, --verbose    print every command malta runs
+    \\  -v, --verbose    print every command mt runs
     \\  --repo / --aur / --flatpak   only use that source
     \\  --skip-review    don't offer to show AUR PKGBUILDs
     \\
     \\Examples:
-    \\  malta install firefox            (repo)
-    \\  malta install paru               (AUR, built for you)
-    \\  malta install org.gimp.GIMP      (Flathub)
-    \\  malta install ~/Downloads/Obsidian-1.5.3.AppImage
-    \\  malta install --local ~/Downloads/code_1.95_amd64.deb
+    \\  mt install firefox          (repo)
+    \\  mt install paru             (AUR, built for you)
+    \\  mt install org.gimp.GIMP    (Flathub)
+    \\  mt install ~/Downloads/Obsidian-1.5.3.AppImage
+    \\  mt install --local ~/Downloads/code_1.95_amd64.deb
     \\
 ;
 
@@ -77,9 +77,9 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     if (unknown_cmd) |u| {
-        ui.err("'{s}' isn't a malta command", .{u});
-        if (u.len > 0 and u[0] != '-') ui.plain("    to install it:  malta install {s}\n    to search:      malta search {s}", .{ u, u });
-        ui.plain("    all commands:   malta help", .{});
+        ui.err("'{s}' isn't an mt command", .{u});
+        if (u.len > 0 and u[0] != '-') ui.plain("    to install it:  mt install {s}\n    to search:      mt search {s}", .{ u, u });
+        ui.plain("    all commands:   mt help", .{});
         return 2;
     }
 
@@ -90,11 +90,11 @@ pub fn main(init: std.process.Init) !u8 {
             return 0;
         },
         .version => {
-            ui.writeStdoutAll("malta " ++ build_options.version ++ "\n");
+            ui.writeStdoutAll("mt " ++ build_options.version ++ "\n");
             return 0;
         },
         .install => install.run(&ctx, rest.items),
-        .remove => remove.run(&ctx, rest.items),
+        .uninstall => remove.run(&ctx, rest.items),
         .search => search.run(&ctx, rest.items),
         .update => update.run(&ctx, rest.items),
         .list => list.run(&ctx, rest.items),

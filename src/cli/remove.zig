@@ -21,7 +21,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var w = try World.load(ctx);
     if (names.items.len == 0) {
         if (!tui.available(ctx)) {
-            ui.err("what should I remove?  e.g.  malta remove firefox", .{});
+            ui.err("what should I uninstall?  e.g.  mt uninstall firefox", .{});
             return error.BadArgs;
         }
         const rows = try list.collect(ctx, &w, false, true);
@@ -61,7 +61,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         missing = true;
     }
     if (missing) {
-        ui.plain("    see what is installed with:  malta list", .{});
+        ui.plain("    see what is installed with:  mt list", .{});
         return error.NotInstalled;
     }
 

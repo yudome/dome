@@ -46,7 +46,7 @@ pub fn main(init: std.process.Init) !u8 {
     var mode: enum { text, json, md } = .text;
     var inside = false;
     var runs: usize = 15;
-    var malta: []const u8 = "zig-out/bin/malta";
+    var malta: []const u8 = "zig-out/bin/mt";
     for (args[1..]) |a| {
         if (eql(u8, a, "--json")) {
             mode = .json;
@@ -160,7 +160,7 @@ fn gate(io: Io, arena: Allocator, row: Row) !u8 {
 
 fn maltaMs(row: Row) f64 {
     var sum: f64 = 0;
-    for (row.timings) |t| sum += if (std.mem.startsWith(u8, t.label, "malta")) t.ms else 0;
+    for (row.timings) |t| sum += if (std.mem.startsWith(u8, t.label, "mt ")) t.ms else 0;
     return sum;
 }
 
@@ -184,21 +184,21 @@ fn measure(io: Io, arena: Allocator, runs: usize) !u8 {
     const Case = struct { []const u8, []const u8, bool, []const []const u8 };
     const cases = [_]Case{
         .{ "search (two terms)", "pacman -Ss audio codec", false, &(P ++ .{ "-Ss", "audio", "codec" }) },
-        .{ "search (two terms)", "malta search --repo (first run)", true, &.{ "/malta", "search", "--repo", "audio", "codec" } },
-        .{ "search (two terms)", "malta search --repo", false, &.{ "/malta", "search", "--repo", "audio", "codec" } },
+        .{ "search (two terms)", "mt search --repo (first run)", true, &.{ "/malta", "search", "--repo", "audio", "codec" } },
+        .{ "search (two terms)", "mt search --repo", false, &.{ "/malta", "search", "--repo", "audio", "codec" } },
         .{ "search (one common term)", "pacman -Ss python", false, &(P ++ .{ "-Ss", "python" }) },
-        .{ "search (one common term)", "malta search --repo python", false, &.{ "/malta", "search", "--repo", "python" } },
+        .{ "search (one common term)", "mt search --repo python", false, &.{ "/malta", "search", "--repo", "python" } },
         .{ "info", try std.fmt.allocPrint(arena, "pacman -Si {s}", .{pkg}), false, &(P ++ .{ "-Si", pkg }) },
-        .{ "info", "malta info (first run)", true, &.{ "/malta", "info", pkg } },
-        .{ "info", "malta info", false, &.{ "/malta", "info", pkg } },
+        .{ "info", "mt info (first run)", true, &.{ "/malta", "info", pkg } },
+        .{ "info", "mt info", false, &.{ "/malta", "info", pkg } },
         .{ "list explicitly installed", "pacman -Qe", false, &(P ++ .{"-Qe"}) },
-        .{ "list explicitly installed", "malta list (first run)", true, &.{ "/malta", "list" } },
-        .{ "list explicitly installed", "malta list", false, &.{ "/malta", "list" } },
+        .{ "list explicitly installed", "mt list (first run)", true, &.{ "/malta", "list" } },
+        .{ "list explicitly installed", "mt list", false, &.{ "/malta", "list" } },
         .{ "list everything", "pacman -Q", false, &(P ++ .{"-Q"}) },
-        .{ "list everything", "malta list --all", false, &.{ "/malta", "list", "--all" } },
+        .{ "list everything", "mt list --all", false, &.{ "/malta", "list", "--all" } },
         .{ "pending updates (no network)", "pacman -Qu", false, &(P ++ .{"-Qu"}) },
-        .{ "pending updates (no network)", "malta update --check (first run)", true, &.{ "/malta", "update", "--check" } },
-        .{ "pending updates (no network)", "malta update --check", false, &.{ "/malta", "update", "--check" } },
+        .{ "pending updates (no network)", "mt update --check (first run)", true, &.{ "/malta", "update", "--check" } },
+        .{ "pending updates (no network)", "mt update --check", false, &.{ "/malta", "update", "--check" } },
     };
     var timings: [cases.len]Timing = undefined;
     const ms = try arena.alloc(f64, runs);

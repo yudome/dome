@@ -287,7 +287,7 @@ pub fn review(ctx: *const Ctx, b: *const Build, skip_review: bool) !bool {
 
 fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build) !void {
     if (ctx.is_root) {
-        ui.err("AUR packages can't be built as root. Run malta as your normal user (it asks for sudo when it needs it).", .{});
+        ui.err("AUR packages can't be built as root. Run mt as your normal user (it asks for sudo when it needs it).", .{});
         return error.RunningAsRoot;
     }
     const dir = try buildDir(ctx, b.base);

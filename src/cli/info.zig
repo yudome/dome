@@ -8,7 +8,7 @@ const ui = @import("../ui.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len == 0) {
-        ui.err("which package?  e.g.  malta info firefox", .{});
+        ui.err("which package?  e.g.  mt info firefox", .{});
         return error.BadArgs;
     }
     const w = try World.load(ctx);

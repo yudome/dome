@@ -19,13 +19,14 @@ pub fn build(b: *std.Build) void {
     const vaxis = b.dependency("vaxis", .{ .target = target, .optimize = optimize });
     root.addImport("vaxis", vaxis.module("vaxis"));
 
-    const exe = b.addExecutable(.{ .name = "malta", .root_module = root });
+    const exe = b.addExecutable(.{ .name = "mt", .root_module = root });
     b.installArtifact(exe);
+    b.getInstallStep().dependOn(&b.addInstallArtifact(exe, .{ .dest_sub_path = "malta" }).step);
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     run_cmd.addPassthruArgs();
-    b.step("run", "Run malta").dependOn(&run_cmd.step);
+    b.step("run", "Run mt").dependOn(&run_cmd.step);
 
     const test_mod = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
@@ -43,7 +44,7 @@ pub fn build(b: *std.Build) void {
     const musl_mod = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = musl, .optimize = .ReleaseFast, .strip = true, .link_libc = true });
     musl_mod.addOptions("build_options", opts);
     musl_mod.addImport("vaxis", b.dependency("vaxis", .{ .target = musl, .optimize = .ReleaseFast }).module("vaxis"));
-    const musl_malta = b.addExecutable(.{ .name = "malta", .root_module = musl_mod });
+    const musl_malta = b.addExecutable(.{ .name = "mt", .root_module = musl_mod });
 
     const harness = b.addExecutable(.{ .name = "harness", .root_module = b.createModule(.{ .root_source_file = b.path("tests/arch/harness.zig"), .target = musl, .optimize = .ReleaseSafe }) });
     for ([_][2][]const u8{ .{ "e2e", "Run the end-to-end checks in an Arch container" }, .{ "e2e-debs", "Install real .deb files from GitHub in an Arch container" }, .{ "try", "Open an Arch container to try malta by hand" } }) |s| {
