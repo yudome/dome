@@ -45,8 +45,9 @@ src/cli/           one file per command: install remove search update list info,
 src/core/          alpmdb (pacman db reader), aur, flatpak, local (files), deb (.deb to pacman), origins, vercmp, pacmanconf
 src/ui.zig         plain colored output; src/tui.zig full-screen pickers and the progress screen (libvaxis)
 src/ctx.zig        shared context, running commands, root via sudo
-tests/arch/        end-to-end tests in a throwaway archlinux container, no internet needed
-bench/             benchmarks against pacman on a generated Arch-sized database
+tests/arch/        harness.zig: end-to-end tests in a throwaway archlinux container (zig build e2e, e2e-debs, try)
+bench/             bench.zig: pacman vs malta in a container (zig build bench), history in results.jsonl, gate in baseline.json
+.github/workflows/ ci.yml: unit tests, e2e and bench on every push
 ```
 
 libvaxis is a build.zig.zon dependency, fetched at build time and never vendored.

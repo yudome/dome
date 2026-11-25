@@ -64,8 +64,8 @@ the same moments dpkg would run them.
   `~/.cache/malta/`. The index is rebuilt only when a database file changes
   (after a sync), so the usual search, info, list and update check never touch
   the 37 MB of tar data pacman re-reads on every call.
-- **Native version comparison** (a port of libalpm's `vercmp`), so update checks
-  don't spawn a process per package.
+- **Native version comparison**, written for malta and checked against pacman's
+  `vercmp` on thousands of pairs, so update checks don't spawn a process per package.
 - **AUR:** one RPC request per dependency level (up to 100 packages each),
   all snapshots downloaded in one parallel `curl`, and finished builds reused.
 - **Search runs AUR and Flathub queries in the background** while it scans
@@ -74,19 +74,25 @@ the same moments dpkg would run them.
 
 ## Benchmarks
 
-`bench/bench.sh` builds malta and times it against pacman in an
+`zig build bench` builds malta and times it against pacman in an
 `archlinux:latest` container, on a generated database the size of a real
 install (core + extra: 14,780 packages, 12 MB extra.db; 1,400 installed).
 Median of 15 runs, 2026-11-25, warm page cache:
 
 | Task                        | pacman | malta, first run after a sync | malta |
 |-----------------------------|-------:|------:|------:|
-| search `audio codec`        | 226 ms | 176 ms | **11.2 ms** |
-| search `python`             | 232 ms | – | **10.0 ms** |
-| info one package            | 206 ms | 177 ms | **6.8 ms** |
-| list explicit (`-Qe`)       |  21 ms | 171 ms | **7.0 ms** |
-| list all (`-Q`)             |  12 ms | – | **7.5 ms** |
-| pending updates (`-Qu`)     | 211 ms | 168 ms | **8.8 ms** |
+| search `audio codec`        | 242 ms | 181 ms | **11.2 ms** |
+| search `python`             | 246 ms | – | **11.5 ms** |
+| info one package            | 237 ms | 181 ms | **6.8 ms** |
+| list explicit (`-Qe`)       |  25 ms | 183 ms | **8.2 ms** |
+| list all (`-Q`)             |  17 ms | – | **8.6 ms** |
+| pending updates (`-Qu`)     | 233 ms | 189 ms | **6.9 ms** |
+
+Each run also checks that pacman and malta give the same counts and the same
+version order, appends a line to `bench/results.jsonl`, and fails if malta's
+total time drops under 80% of `bench/baseline.json`. `--runs=N` and `--json`
+work after `--`, `MALTA_BENCH_DB` picks the database folder, and
+`MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate.
 
 The "first run" column is the one-off cost of building the index after the
 databases change, which is about the time it takes just to gunzip extra.db.
@@ -106,14 +112,17 @@ Needs Zig 0.17.
 zig build -Drelease=true                         # zig-out/bin/malta
 zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
-tests/arch/test.sh                               # 68 end-to-end checks in an Arch container
-tests/arch/real-debs.sh                          # real .deb files from GitHub (ripgrep, bat, fd, Obsidian)
-tests/arch/try.sh                                # an Arch container to try the menus by hand
-bench/bench.sh                                   # benchmarks
+zig build e2e                                    # 68 end-to-end checks in an Arch container
+zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd, Obsidian)
+zig build try                                    # an Arch container to try the menus by hand
+zig build bench                                  # benchmarks
 ```
 
-The end-to-end tests need Docker and Python but no internet: they use a local
-pacman repo, a mock AUR server, and a stand-in for flatpak.
+The end-to-end tests need Docker but no internet: they use a local pacman
+repo, a mock AUR server, and a stand-in for flatpak, all in
+`tests/arch/harness.zig`. GitHub Actions (`.github/workflows/ci.yml`) runs the
+unit tests, both end-to-end suites and the benchmark on every push, with the
+benchmark table in the run summary.
 
 Settings are environment variables: `MALTA_AUR_URL`, `MALTA_FLATPAK_REMOTE`
 (default `flathub`), `MALTA_FLATPAK_USER=1` (per-user installs),
