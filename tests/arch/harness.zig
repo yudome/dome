@@ -572,7 +572,9 @@ fn debs() !void {
     check("obsidian installed", code(&.{ "pacman", "-Q", "obsidian" }) == 0);
     if (code(&.{ "pacman", "-Q", "obsidian" }) != 0) print("{s}\n", .{logs[3]});
     check("files under /opt/Obsidian", code(&.{ "test", "-x", "/opt/Obsidian/obsidian" }) == 0);
-    check("no missing shared libraries", code(&.{ "ldd", "/opt/Obsidian/obsidian" }) == 0 and !has(out(&.{ "ldd", "/opt/Obsidian/obsidian" }), "not found"));
+    const ldd = out(&.{ "ldd", "/opt/Obsidian/obsidian" });
+    check("no missing shared libraries", code(&.{ "ldd", "/opt/Obsidian/obsidian" }) == 0 and !has(ldd, "not found"));
+    if (has(ldd, "not found")) print("{s}\n", .{ldd});
     const qi = out(&.{ "pacman", "-Qi", "obsidian" });
     const a = std.mem.indexOf(u8, qi, "\nDepends On") orelse qi.len;
     const deps = qi[a .. std.mem.indexOfPos(u8, qi, a, "\nOptional") orelse qi.len];
