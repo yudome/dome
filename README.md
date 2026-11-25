@@ -54,7 +54,9 @@ moves files to Arch's layout (`/bin` and `/usr/sbin` → `/usr/bin`, `/lib` and
 `pacman -U`. Each Debian dependency is matched to an Arch package: a short
 table for the usual renames (`libc6` → `glibc`, `libgtk-3-0` → `gtk3`, …),
 then the repos and installed packages. Dependencies with no match are left out
-and named in a warning. The .deb's install scripts (which, for example, put
+and named in a warning. malta also reads the package's ELF files and adds every
+shared library they need that an Arch package provides, since .debs often leave
+some out (Obsidian's leaves out `libasound.so`). The .deb's install scripts (which, for example, put
 Electron apps like Obsidian on your PATH) become pacman install scripts, run at
 the same moments dpkg would run them.
 
