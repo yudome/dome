@@ -95,13 +95,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
 
     var plan: ?aur.Plan = null;
-    if (aur_targets.items.len > 0) {
-        var installed: aur.Provided = .{};
-        try installed.addIndex(ctx.arena, w.local);
-        var repo: aur.Provided = .{};
-        try repo.addIndex(ctx.arena, w.sync);
-        plan = try aur.resolve(ctx, aur_targets.items, &installed, &repo);
-    }
+    if (aur_targets.items.len > 0) plan = try aur.resolve(ctx, &w, aur_targets.items);
 
     if (fp_t.items.len > 0 and !flatpak.available(ctx)) {
         ui.err("{s} looks like a Flatpak app, but flatpak isn't installed", .{fp_t.items[0]});
@@ -131,10 +125,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         try argv.appendSlice(ctx.arena, repo_t.items);
         try ctx.runRoot(argv.items);
     }
-    if (plan) |p| {
-        try aur.fetchSnapshots(ctx, p.order);
-        try aur.buildAll(ctx, &w, p.order, skip_review);
-    }
+    if (plan) |p| try aur.buildAll(ctx, &w, p.order, skip_review);
     if (fp_t.items.len > 0) try flatpak.install(ctx, fp_t.items);
     var known: aur.Provided = .{};
     if (files.items.len > 0) {

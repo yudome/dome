@@ -125,8 +125,12 @@ pub const Plan = struct {
     repo_deps: []const []const u8,
 };
 
-pub fn resolve(ctx: *const Ctx, targets: []const Pkg, installed: *const Provided, repo: *const Provided) !Plan {
+pub fn resolve(ctx: *const Ctx, w: anytype, targets: []const Pkg) !Plan {
     const gpa = ctx.arena;
+    var installed: Provided = .{};
+    try installed.addIndex(gpa, w.local);
+    var repo: Provided = .{};
+    try repo.addIndex(gpa, w.sync);
     var by_name: std.StringHashMapUnmanaged(Pkg) = .empty;
     var builds: std.StringArrayHashMapUnmanaged(*Build) = .empty;
     var repo_deps: std.StringArrayHashMapUnmanaged(void) = .empty;
@@ -221,22 +225,20 @@ fn contains(list: []const []const u8, s: []const u8) bool {
 
 pub fn topoSort(gpa: Allocator, builds: []const *Build) ![]*Build {
     var out: std.ArrayList(*Build) = .empty;
-    var state: std.StringHashMapUnmanaged(u2) = .empty;
-    for (builds) |b| try visit(gpa, b, builds, &state, &out);
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (builds) |b| try visit(gpa, b, builds, &seen, &out);
     return out.toOwnedSlice(gpa);
 }
 
-fn visit(gpa: Allocator, b: *Build, all: []const *Build, state: *std.StringHashMapUnmanaged(u2), out: *std.ArrayList(*Build)) !void {
-    if (state.get(b.base)) |_| return;
-    try state.put(gpa, b.base, 1);
+fn visit(gpa: Allocator, b: *Build, all: []const *Build, seen: *std.StringHashMapUnmanaged(void), out: *std.ArrayList(*Build)) !void {
+    if ((try seen.getOrPut(gpa, b.base)).found_existing) return;
     for (b.deps.items) |d| {
-        for (all) |x| if (std.mem.eql(u8, x.base, d)) try visit(gpa, x, all, state, out);
+        for (all) |x| if (std.mem.eql(u8, x.base, d)) try visit(gpa, x, all, seen, out);
     }
-    try state.put(gpa, b.base, 2);
     try out.append(gpa, b);
 }
 
-pub fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
+fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
     const dir = try ctx.path("{s}/aur", .{ctx.cache_dir});
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
     var argv: std.ArrayList([]const u8) = .empty;
@@ -283,7 +285,7 @@ pub fn review(ctx: *const Ctx, b: *const Build, skip_review: bool) !bool {
     return ctx.confirm("Build and install {s} {s}?", .{ b.base, b.version }, true);
 }
 
-pub fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build, asdeps_all: bool) ![]const []const u8 {
+fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build) !void {
     if (ctx.is_root) {
         ui.err("AUR packages can't be built as root. Run malta as your normal user (it asks for sudo when it needs it).", .{});
         return error.RunningAsRoot;
@@ -312,7 +314,7 @@ pub fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build, asdep
         p.step("building {s} {s}", .{ b.base, b.version });
         try p.run(&.{ "makepkg", "-sf", "--noconfirm", "--needed" }, dir);
     }
-    if (ctx.dry_run) return &.{};
+    if (ctx.dry_run) return;
 
     var explicit_files: std.ArrayList([]const u8) = .empty;
     var dep_files: std.ArrayList([]const u8) = .empty;
@@ -322,12 +324,11 @@ pub fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build, asdep
         for (b.explicit.items) |n| if (pkgFileIsFor(base, n)) {
             is_explicit = true;
         };
-        if (is_explicit and !asdeps_all) try explicit_files.append(ctx.arena, f) else try dep_files.append(ctx.arena, f);
+        if (is_explicit) try explicit_files.append(ctx.arena, f) else try dep_files.append(ctx.arena, f);
     }
     p.note("installing {s} {s}", .{ b.base, b.version });
     if (explicit_files.items.len > 0) try pacmanU(ctx, p, explicit_files.items, false);
     if (dep_files.items.len > 0) try pacmanU(ctx, p, dep_files.items, true);
-    return files.items;
 }
 
 fn pacmanU(ctx: *const Ctx, p: *tui.Progress, files: []const []const u8, asdeps: bool) !void {
@@ -339,6 +340,7 @@ fn pacmanU(ctx: *const Ctx, p: *tui.Progress, files: []const []const u8, asdeps:
 }
 
 pub fn buildAll(ctx: *const Ctx, w: anytype, order: []const *Build, skip_review: bool) !void {
+    try fetchSnapshots(ctx, order);
     var todo: std.ArrayList(*Build) = .empty;
     for (order) |b| {
         if (!try review(ctx, b, skip_review)) {
@@ -353,7 +355,7 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, order: []const *Build, skip_review:
     var p = tui.Progress.begin(ctx, "malta · building AUR packages", todo.items.len);
     defer p.end();
     for (todo.items) |b| {
-        _ = buildAndInstall(ctx, &p, b, false) catch |e| {
+        buildAndInstall(ctx, &p, b) catch |e| {
             p.fail();
             return e;
         };

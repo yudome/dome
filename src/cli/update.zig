@@ -83,12 +83,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         } else {
             for (ups.items) |u| ui.info("{s}  {s} -> {s}", .{ u.name, u.from, u.to });
             if (ctx.confirm("Update {d} AUR package{s}?", .{ targets.items.len, if (targets.items.len == 1) "" else "s" }, true)) {
-                var installed: aur.Provided = .{};
-                try installed.addIndex(ctx.arena, w.local);
-                var repo: aur.Provided = .{};
-                try repo.addIndex(ctx.arena, w.sync);
-                const plan = try aur.resolve(ctx, targets.items, &installed, &repo);
-                try aur.fetchSnapshots(ctx, plan.order);
+                const plan = try aur.resolve(ctx, &w, targets.items);
                 try aur.buildAll(ctx, &w, plan.order, skip_review);
             }
         }
@@ -145,12 +140,7 @@ fn withMenu(ctx: *const Ctx, w: *World, do_repo: bool, do_aur: bool, skip_review
     var chosen: std.ArrayList(aur.Pkg) = .empty;
     for (items[n_repo..], targets.items) |it, t| if (it.on) try chosen.append(ctx.arena, t);
     if (chosen.items.len == 0) return skipped;
-    var installed: aur.Provided = .{};
-    try installed.addIndex(ctx.arena, w.local);
-    var repo: aur.Provided = .{};
-    try repo.addIndex(ctx.arena, w.sync);
-    const plan = try aur.resolve(ctx, chosen.items, &installed, &repo);
-    try aur.fetchSnapshots(ctx, plan.order);
+    const plan = try aur.resolve(ctx, w, chosen.items);
     try aur.buildAll(ctx, w, plan.order, skip_review);
     return skipped;
 }
