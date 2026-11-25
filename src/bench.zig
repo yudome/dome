@@ -6,7 +6,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
-const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0, ok: bool = true };
+const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0, ok: bool = true, cachedMs: f64 = 0 };
 const Check = struct { label: []const u8, pacman: u64, malta: u64 };
 
 const Row = struct {
@@ -105,7 +105,9 @@ fn table(w: *Io.Writer, row: Row) !void {
     for ([_][]const Timing{ row.timings, row.net }) |ts| for (ts) |t| {
         if (!eql(u8, group, t.group)) try w.print("## {s}\n", .{t.group});
         group = t.group;
-        try w.print("{s:<48} {d:>9.1} ms {d:>7.1} MB {d:>9.1} ms cpu{s}\n", .{ t.label, t.ms, t.rssKb / 1024, t.cpuMs, if (t.ok) "" else "  FAILED" });
+        try w.print("{s:<48} {d:>9.1} ms {d:>7.1} MB {d:>9.1} ms cpu", .{ t.label, t.ms, t.rssKb / 1024, t.cpuMs });
+        if (t.cachedMs > 0) try w.print(" {d:>9.1} ms cached", .{t.cachedMs});
+        try w.print("{s}\n", .{if (t.ok) "" else "  FAILED"});
     };
     try w.print("\n", .{});
     for (row.checks) |c| try w.print("sanity: {s:<20} pacman={d} malta={d}\n", .{ c.label, c.pacman, c.malta });
@@ -122,8 +124,20 @@ fn markdown(io: Io, arena: Allocator, w: *Io.Writer, row: Row) !void {
     try w.print("### malta vs pacman\n\nLinux {s} · {s} × {d} · {d} installed · {d:.1} MB extra.db · median of {d} runs\n\n", .{ std.mem.trim(u8, proc(io, arena, "/proc/sys/kernel/osrelease"), "\n"), model, std.Thread.getCpuCount() catch 0, row.installed, @as(f64, @floatFromInt(row.extraDbBytes)) / 1e6, row.runs });
     try timingTable(w, row.timings);
     if (row.net.len > 0) {
-        try w.print("\n### With the network: real repos, AUR and Flathub\n\nSearches are the median of 5 runs, installs of 3. AUR installs start from an empty build cache each time. Faster is against the first command in each group.\n\n", .{});
-        try timingTable(w, row.net);
+        var n: usize = 0;
+        while (n < row.net.len and row.net[n].cachedMs == 0) n += 1;
+        try w.print("\n### With the network: real repos, AUR and Flathub\n\nMedian of 5 runs. mt searches its local AUR and Flathub indexes, which it refreshes in the background at most once an hour. Faster is against the first command in each group.\n\n", .{});
+        try timingTable(w, row.net[0..n]);
+        try w.print("\n### Installs: download and install time\n\nMedian of 3 runs each. Download + install starts with nothing cached; install only runs again with the package already downloaded (and, for the AUR, already built). Download is the difference. Faster compares download + install.\n\n| Test | Command | Download + install | Install only | Download | Peak RAM | Faster |\n|:--|:--|--:|--:|--:|--:|--:|\n", .{});
+        var group: []const u8 = "";
+        var base: f64 = 0;
+        for (row.net[n..]) |t| {
+            const first = !eql(u8, group, t.group);
+            if (first) base = t.ms;
+            group = t.group;
+            try w.print("| {s} | {s} | {d:.0} ms | {d:.0} ms | {d:.0} ms | {d:.1} MB | ", .{ if (first) t.group else "", t.label, t.ms, t.cachedMs, @max(0, t.ms - t.cachedMs), t.rssKb / 1024 });
+            if (!t.ok) try w.print("failed |\n", .{}) else if (first) try w.print("|\n", .{}) else try w.print("{d:.1}x |\n", .{base / t.ms});
+        }
     }
     try w.print("\n| Sanity check | pacman | malta | |\n|:--|--:|--:|:-:|\n", .{});
     for (row.checks) |c| try w.print("| {s} | {d} | {d} | {s} |\n", .{ c.label, c.pacman, c.malta, if (c.pacman == c.malta) "ok" else "**differs**" });
@@ -345,31 +359,32 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
     try setup(io, arena, null, &(U ++ .{ "flatpak", "update", "--user", "--appstream" }));
     try setup(io, arena, null, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }));
     try setup(io, arena, null, &(U ++ .{ "flatpak", "uninstall", "--user", "-y", flatpak_app }));
+    try setup(io, arena, null, &(U ++ .{ "mt", "refresh-aur-index" }));
 
-    const Case = struct { []const u8, []const u8, ?[]const u8, bool, []const []const u8 };
+    const Case = struct { []const u8, []const u8, ?[]const u8, Wipe, []const []const u8 };
     const repo = "install from the repos (tree)";
     const aur = "install from the AUR (" ++ aur_pkg ++ ")";
     const fp = "install from Flathub (Flatseal)";
     const cases = [_]Case{
-        .{ "search the repos", "pacman -Ss firefox", null, false, &(U ++ .{ "pacman", "-Ss", "firefox" }) },
-        .{ "search the repos", "mt search --repo firefox", null, false, &(U ++ .{ "mt", "search", "--repo", "firefox" }) },
-        .{ "search the AUR", "paru -Ssa firefox", null, false, &(U ++ .{ "paru", "-Ssa", "firefox" }) },
-        .{ "search the AUR", "yay -Ssa firefox", null, false, &(U ++ .{ "yay", "-Ssa", "firefox" }) },
-        .{ "search the AUR", "mt search --aur firefox", null, false, &(U ++ .{ "mt", "search", "--aur", "firefox" }) },
-        .{ "search Flathub", "flatpak search firefox", null, false, &(U ++ .{ "flatpak", "search", "firefox" }) },
-        .{ "search Flathub", "mt search --flatpak firefox", null, false, &(U ++ .{ "mt", "search", "--flatpak", "firefox" }) },
-        .{ "search everything", "paru -Ss firefox", null, false, &(U ++ .{ "paru", "-Ss", "firefox" }) },
-        .{ "search everything", "yay -Ss firefox", null, false, &(U ++ .{ "yay", "-Ss", "firefox" }) },
-        .{ "search everything", "mt search firefox (repos, AUR and Flathub)", null, false, &(U ++ .{ "mt", "search", "firefox" }) },
-        .{ repo, "sudo pacman -S tree", "tree", false, &(U ++ .{ "sudo", "pacman", "-S", "--noconfirm", "tree" }) },
-        .{ repo, "paru -S tree", "tree", false, &(U ++ .{ "paru", "-S", "--noconfirm", "tree" }) },
-        .{ repo, "yay -S tree", "tree", false, &(U ++ .{ "yay", "-S", "--noconfirm", "tree" }) },
-        .{ repo, "mt install tree", "tree", false, &(U ++ .{ "mt", "-y", "install", "tree" }) },
-        .{ aur, "paru -Sa " ++ aur_pkg, aur_pkg, true, &(U ++ .{ "paru", "-Sa", "--noconfirm", "--skipreview", aur_pkg }) },
-        .{ aur, "yay -Sa " ++ aur_pkg, aur_pkg, true, &(U ++ .{ "yay", "-Sa", "--noconfirm", "--answerdiff", "None", "--answerclean", "None", aur_pkg }) },
-        .{ aur, "mt install " ++ aur_pkg, aur_pkg, true, &(U ++ .{ "mt", "-y", "install", "--aur", "--skip-review", aur_pkg }) },
-        .{ fp, "flatpak install Flatseal", flatpak_app, false, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }) },
-        .{ fp, "mt install Flatseal", flatpak_app, false, &(U ++ .{ "mt", "-y", "install", "--flatpak", flatpak_app }) },
+        .{ "search the repos", "pacman -Ss firefox", null, .none, &(U ++ .{ "pacman", "-Ss", "firefox" }) },
+        .{ "search the repos", "mt search --repo firefox", null, .none, &(U ++ .{ "mt", "search", "--repo", "firefox" }) },
+        .{ "search the AUR", "paru -Ssa firefox", null, .none, &(U ++ .{ "paru", "-Ssa", "firefox" }) },
+        .{ "search the AUR", "yay -Ssa firefox", null, .none, &(U ++ .{ "yay", "-Ssa", "firefox" }) },
+        .{ "search the AUR", "mt search --aur firefox", null, .none, &(U ++ .{ "mt", "search", "--aur", "firefox" }) },
+        .{ "search Flathub", "flatpak search firefox", null, .none, &(U ++ .{ "flatpak", "search", "firefox" }) },
+        .{ "search Flathub", "mt search --flatpak firefox", null, .none, &(U ++ .{ "mt", "search", "--flatpak", "firefox" }) },
+        .{ "search everything", "paru -Ss firefox", null, .none, &(U ++ .{ "paru", "-Ss", "firefox" }) },
+        .{ "search everything", "yay -Ss firefox", null, .none, &(U ++ .{ "yay", "-Ss", "firefox" }) },
+        .{ "search everything", "mt search firefox (repos, AUR and Flathub)", null, .none, &(U ++ .{ "mt", "search", "firefox" }) },
+        .{ repo, "sudo pacman -S tree", "tree", .repo, &(U ++ .{ "sudo", "pacman", "-S", "--noconfirm", "tree" }) },
+        .{ repo, "paru -S tree", "tree", .repo, &(U ++ .{ "paru", "-S", "--noconfirm", "tree" }) },
+        .{ repo, "yay -S tree", "tree", .repo, &(U ++ .{ "yay", "-S", "--noconfirm", "tree" }) },
+        .{ repo, "mt install tree", "tree", .repo, &(U ++ .{ "mt", "-y", "install", "tree" }) },
+        .{ aur, "paru -Sa " ++ aur_pkg, aur_pkg, .aur, &(U ++ .{ "paru", "-Sa", "--noconfirm", "--skipreview", aur_pkg }) },
+        .{ aur, "yay -Sa " ++ aur_pkg, aur_pkg, .aur, &(U ++ .{ "yay", "-Sa", "--noconfirm", "--answerdiff", "None", "--answerclean", "None", aur_pkg }) },
+        .{ aur, "mt install " ++ aur_pkg, aur_pkg, .aur, &(U ++ .{ "mt", "-y", "install", "--aur", "--skip-review", aur_pkg }) },
+        .{ fp, "flatpak install Flatseal", flatpak_app, .flatpak, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }) },
+        .{ fp, "mt install Flatseal", flatpak_app, .flatpak, &(U ++ .{ "mt", "-y", "install", "--flatpak", flatpak_app }) },
     };
     const out = try arena.alloc(Timing, cases.len);
     for (cases, out) |c, *t| {
@@ -379,19 +394,43 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
         const cpu = try arena.alloc(f64, n);
         var ok = true;
         if (c[2] == null) _ = try quiet(io, c[4]);
-        for (ms, kb, cpu) |*m, *k, *u| {
-            if (c[2]) |p| _ = try quiet(io, &(U ++ .{ "mt", "-y", "uninstall", p }));
-            if (c[3]) for ([_][]const u8{ "/home/b/.cache/paru", "/home/b/.cache/yay", "/home/b/.cache/malta" }) |d| Io.Dir.cwd().deleteTree(io, d) catch {};
-            ok = try timed(io, c[4], m, k, u) and ok;
-            if (c[2]) |p| ok = ok and try installed(io, arena, p);
+        for ([_]bool{ true, false }) |cold| {
+            for (ms, kb, cpu) |*m, *k, *u| {
+                if (c[2]) |p| _ = try quiet(io, &(U ++ .{ "mt", "-y", "uninstall", p }));
+                if (cold) try wipe(io, c[3]);
+                ok = try timed(io, c[4], m, k, u) and ok;
+                if (c[2]) |p| ok = ok and try installed(io, arena, p);
+            }
+            if (cold) {
+                t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu) };
+            } else t.cachedMs = median(ms);
+            if (c[2] == null) break;
         }
-        t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu), .ok = ok };
+        t.ok = ok;
         if (ok) continue;
         if (c[2]) |p| _ = try quiet(io, &(U ++ .{ "mt", "-y", "uninstall", p }));
         const res = try std.process.run(arena, io, .{ .argv = c[4] });
         std.debug.print("bench: {s} failed\n{s}{s}\n", .{ c[1], res.stdout, res.stderr });
     }
     return out;
+}
+
+const Wipe = enum { none, repo, aur, flatpak };
+
+fn wipe(io: Io, what: Wipe) !void {
+    switch (what) {
+        .none => {},
+        .repo => _ = try quiet(io, &.{ "sh", "-c", "rm -f /var/cache/pacman/pkg/tree-*" }),
+        .aur => {
+            for ([_][]const u8{ "/home/b/.cache/paru", "/home/b/.cache/yay", "/home/b/.cache/malta/aur", "/home/b/.cache/malta/pkg" }) |d| Io.Dir.cwd().deleteTree(io, d) catch {};
+            _ = try quiet(io, &.{ "sh", "-c", "rm -f /var/cache/pacman/pkg/*" });
+        },
+        .flatpak => {
+            const repo = "/home/b/.local/share/flatpak/repo";
+            for ([_][]const u8{ "flathub:app/" ++ flatpak_app ++ "/x86_64/stable", "app/" ++ flatpak_app ++ "/x86_64/stable" }) |ref| _ = quiet(io, &(as_user ++ .{ "ostree", "--repo=" ++ repo, "refs", "--delete", ref })) catch {};
+            _ = quiet(io, &(as_user ++ .{ "ostree", "--repo=" ++ repo, "prune", "--refs-only" })) catch {};
+        },
+    }
 }
 
 fn median(s: []f64) f64 {

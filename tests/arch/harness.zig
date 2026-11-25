@@ -325,6 +325,14 @@ fn route(target: []const u8) !?[]const u8 {
         }
         return rpc(hits.items, "search");
     }
+    if (eql(u8, path, "/packages-meta-v1.json.gz")) {
+        var gz: Io.Writer.Allocating = try .initCapacity(gpa, 4096);
+        var buf: [std.compress.flate.max_window_len]u8 = undefined;
+        var z = try std.compress.flate.Compress.init(&gz.writer, &buf, .gzip, .default);
+        try z.writer.print("{f}", .{std.json.fmt(pkgs, .{})});
+        try z.finish();
+        return gz.written();
+    }
     if (startsWith(u8, path, "/cgit/aur.git/snapshot/") and std.mem.endsWith(u8, path, ".tar.gz")) return snapshot(path["/cgit/aur.git/snapshot/".len .. path.len - ".tar.gz".len]);
     if (eql(u8, path, "/_set")) {
         const p = find(param(query, "name") orelse "") orelse return null;
@@ -446,13 +454,20 @@ fn e2e() !void {
     check("AUR results sorted by popularity", has(line(o, "\naur/", false), "malta-aur-lib"));
     check("search finds Flatpak apps", has(out(&.{ "m", "search", "gimp" }), "flatpak/org.gimp.GIMP"));
     check("search for nothing exits 1", code(&.{ "m", "search", "zzzznothinghere", "--no-aur", "--no-flatpak" }) == 1);
+    check("AUR index refreshes from the metadata dump", code(&.{ "m", "refresh-aur-index" }) == 0);
+    check("AUR search works offline from the index", has(out(&.{ "env", "MALTA_AUR_URL=http://127.0.0.1:1", "m", "search", "--aur", "malta-aur" }), "aur/malta-aur-lib 1.0-1"));
+    const appstream = home ++ "/.local/share/flatpak/appstream/flathub/x86_64/active";
+    try must(null, &.{ "runuser", "-u", user, "--", "mkdir", "-p", appstream });
+    try write(appstream ++ "/appstream.xml", "<components><component type=\"desktop-application\"><id>org.example.Appstreamy</id><name>Appstreamy</name><summary>Reads &amp; writes</summary><releases><release version=\"3.1\"/></releases></component></components>\n");
+    check("Flathub search reads the appstream data", has(out(&.{ "m", "search", "--flatpak", "appstreamy" }), "flatpak/org.example.Appstreamy 3.1\n    Appstreamy - Reads & writes"));
+    try Io.Dir.cwd().deleteTree(io, home ++ "/.local/share/flatpak");
     o = out(&.{ "m", "info", "hello-malta" });
     check("info shows repo source", has(o, "repo (maltatest)"));
     check("info shows provides", has(o, "hello-virtual"));
     check("info for AUR shows orphaned", has(out(&.{ "m", "info", "malta-aur-prov" }), "orphaned"));
 
     say("dry run changes nothing");
-    check("dry run shows the pacman command", has(out(&.{ "m", "--dry-run", "install", "hello-malta" }), "rootrun pacman -S --needed --noconfirm hello-malta"));
+    check("dry run shows the pacman command", has(out(&.{ "m", "--dry-run", "install", "hello-malta" }), "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
     check("dry run installed nothing", code(&.{ "pacman", "-Q", "hello-malta" }) != 0);
 
     say("install from the repo");

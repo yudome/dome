@@ -2,8 +2,8 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-pub const index_magic = "#malta-sync 3 ";
-pub const local_magic = "#malta-local 3 ";
+pub const index_magic = "#malta-sync 4 ";
+pub const local_magic = "#malta-local 4 ";
 
 pub const Pkg = struct {
     repo: []const u8 = "",
@@ -11,11 +11,12 @@ pub const Pkg = struct {
     version: []const u8 = "",
     desc: []const u8 = "",
     provides: []const u8 = "",
+    file: []const u8 = "",
     as_dep: bool = false,
 };
 
-const Section = enum { none, name, version, desc, provides, reason, other };
-const sections: std.StaticStringMap(Section) = .initComptime(.{ .{ "NAME", .name }, .{ "VERSION", .version }, .{ "DESC", .desc }, .{ "PROVIDES", .provides }, .{ "REASON", .reason } });
+const Section = enum { none, name, version, desc, provides, reason, file, other };
+const sections: std.StaticStringMap(Section) = .initComptime(.{ .{ "NAME", .name }, .{ "VERSION", .version }, .{ "DESC", .desc }, .{ "PROVIDES", .provides }, .{ "REASON", .reason }, .{ "FILENAME", .file } });
 
 pub fn parseDesc(text: []const u8, provides_out: *std.ArrayList(u8), gpa: Allocator) !Pkg {
     var pkg: Pkg = .{};
@@ -35,6 +36,7 @@ pub fn parseDesc(text: []const u8, provides_out: *std.ArrayList(u8), gpa: Alloca
             .name => pkg.name = line,
             .version => pkg.version = line,
             .desc => pkg.desc = line,
+            .file => pkg.file = line,
             .reason => pkg.as_dep = std.mem.eql(u8, line, "1"),
             .provides => {
                 if (provides_out.items.len > 0) try provides_out.append(gpa, ' ');
@@ -51,8 +53,8 @@ pub fn depName(dep: []const u8) []const u8 {
     return dep[0..end];
 }
 
-fn appendLine(out: *std.ArrayList(u8), gpa: Allocator, p: Pkg) !void {
-    const fields = [_][]const u8{ p.repo, p.name, p.version, if (p.as_dep) "d" else "e", p.provides, p.desc };
+pub fn appendLine(out: *std.ArrayList(u8), gpa: Allocator, p: Pkg) !void {
+    const fields = [_][]const u8{ p.repo, p.name, p.version, if (p.as_dep) "d" else "e", p.provides, p.file, p.desc };
     for (fields, 0..) |f, i| {
         if (i > 0) try out.append(gpa, '\t');
         const start = out.items.len;
@@ -71,6 +73,7 @@ pub fn parseLine(line: []const u8) ?Pkg {
     const version = it.next() orelse return null;
     const reason = it.next() orelse return null;
     const provides = it.next() orelse return null;
+    const file = it.next() orelse return null;
     const desc = it.rest();
     return .{
         .repo = repo,
@@ -78,6 +81,7 @@ pub fn parseLine(line: []const u8) ?Pkg {
         .version = version,
         .as_dep = std.mem.eql(u8, reason, "d"),
         .provides = provides,
+        .file = file,
         .desc = desc,
     };
 }
@@ -283,7 +287,7 @@ pub fn loadLocalIndex(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []
     return finish(io, gpa, &out, cache_path);
 }
 
-fn finish(io: Io, gpa: Allocator, out: *std.ArrayList(u8), cache_path: []const u8) !Index {
+pub fn finish(io: Io, gpa: Allocator, out: *std.ArrayList(u8), cache_path: []const u8) !Index {
     const text_len = out.items.len;
     const slots = try gpa.alloc(u32, try std.math.ceilPowerOfTwo(usize, std.mem.countScalar(u8, out.items, '\n') * 2 + 1));
     @memset(slots, Index.empty);
@@ -304,7 +308,7 @@ fn finish(io: Io, gpa: Allocator, out: *std.ArrayList(u8), cache_path: []const u
     return .{ .data = (try out.toOwnedSlice(gpa))[0..text_len], .slots = slots };
 }
 
-fn openCache(io: Io, path: []const u8, magic: []const u8, sig: []const u8) ?Index {
+pub fn openCache(io: Io, path: []const u8, magic: []const u8, sig: ?[]const u8) ?Index {
     const f = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
     defer f.close(io);
     const len: usize = @intCast(f.length(io) catch return null);
@@ -320,16 +324,16 @@ fn openCache(io: Io, path: []const u8, magic: []const u8, sig: []const u8) ?Inde
     return .{ .data = data, .slots = @alignCast(std.mem.bytesAsSlice(u32, mm.memory[table .. len - 4])) };
 }
 
-fn headerMatches(data: []const u8, magic: []const u8, sig: []const u8) bool {
+fn headerMatches(data: []const u8, magic: []const u8, sig: ?[]const u8) bool {
     const nl = std.mem.findScalar(u8, data, '\n') orelse return false;
     const header = data[0..nl];
-    return std.mem.startsWith(u8, header, magic) and std.mem.eql(u8, header[magic.len..], sig);
+    return std.mem.startsWith(u8, header, magic) and (sig == null or std.mem.eql(u8, header[magic.len..], sig.?));
 }
 
 fn writeCache(io: Io, path: []const u8, data: []const u8) void {
     if (std.fs.path.dirname(path)) |d| Io.Dir.cwd().createDirPath(io, d) catch return;
     var tmp_buf: [Io.Dir.max_path_bytes]u8 = undefined;
-    const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.tmp", .{path}) catch return;
+    const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.{d}.tmp", .{ path, std.os.linux.getpid() }) catch return;
     Io.Dir.cwd().writeFile(io, .{ .sub_path = tmp, .data = data }) catch return;
     Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), path, io) catch {};
 }
@@ -378,12 +382,13 @@ test "index lines round-trip and sanitize tabs" {
     const gpa = std.testing.allocator;
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
-    try appendLine(&out, gpa, .{ .repo = "extra", .name = "ripgrep", .version = "14.1.1-1", .desc = "fast\tgrep", .provides = "rg" });
+    try appendLine(&out, gpa, .{ .repo = "extra", .name = "ripgrep", .version = "14.1.1-1", .desc = "fast\tgrep", .provides = "rg", .file = "ripgrep-14.1.1-1-x86_64.pkg.tar.zst" });
     const p = parseLine(std.mem.trimEnd(u8, out.items, "\n")).?;
     try std.testing.expectEqualStrings("extra", p.repo);
     try std.testing.expectEqualStrings("ripgrep", p.name);
     try std.testing.expectEqualStrings("fast grep", p.desc);
     try std.testing.expectEqualStrings("rg", p.provides);
+    try std.testing.expectEqualStrings("ripgrep-14.1.1-1-x86_64.pkg.tar.zst", p.file);
     try std.testing.expect(!p.as_dep);
 }
 
