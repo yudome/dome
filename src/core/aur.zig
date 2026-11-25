@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
@@ -180,6 +181,137 @@ pub fn refreshInBackground(ctx: *const Ctx) void {
     _ = std.process.spawn(ctx.io, .{ .argv = &.{ exe, "refresh-aur-index" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore, .pgid = 0 }) catch {};
 }
 
+pub const Srcinfo = struct {
+    version: []const u8,
+    pkgs: []Pkg,
+};
+
+pub fn parseSrcinfo(arena: Allocator, text: []const u8) !Srcinfo {
+    const arch_dep = "depends_" ++ @tagName(builtin.cpu.arch);
+    const arch_make = "makedepends_" ++ @tagName(builtin.cpu.arch);
+    var base: []const u8 = "";
+    var ver: [3][]const u8 = .{ "", "", "" };
+    var base_deps: std.ArrayList([]const u8) = .empty;
+    var make: std.ArrayList([]const u8) = .empty;
+    var base_prov: std.ArrayList([]const u8) = .empty;
+    var pkgs: std.ArrayList(Pkg) = .empty;
+    var deps: ?std.ArrayList([]const u8) = null;
+    var prov: ?std.ArrayList([]const u8) = null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (true) {
+        const raw = lines.next();
+        const line = std.mem.trim(u8, raw orelse "", " \t\r");
+        const eq = std.mem.find(u8, line, " =");
+        const key = if (eq) |e| line[0..e] else "";
+        const val = if (eq) |e| std.mem.trimStart(u8, line[e + 2 ..], " ") else "";
+        if (raw == null or std.mem.eql(u8, key, "pkgname")) {
+            if (pkgs.items.len > 0) {
+                const last = &pkgs.items[pkgs.items.len - 1];
+                last.Depends = (deps orelse base_deps).items;
+                last.Provides = (prov orelse base_prov).items;
+            }
+            if (raw == null) break;
+            try pkgs.append(arena, .{ .Name = val, .PackageBase = base, .MakeDepends = make.items });
+            deps = null;
+            prov = null;
+            continue;
+        }
+        if (std.mem.eql(u8, key, "pkgbase")) base = val;
+        const in_pkg = pkgs.items.len > 0;
+        if (std.mem.eql(u8, key, "epoch")) ver[0] = val;
+        if (std.mem.eql(u8, key, "pkgver")) ver[1] = val;
+        if (std.mem.eql(u8, key, "pkgrel")) ver[2] = val;
+        if (std.mem.eql(u8, key, "makedepends") or std.mem.eql(u8, key, arch_make)) try make.append(arena, val);
+        if (std.mem.eql(u8, key, "depends") or std.mem.eql(u8, key, arch_dep)) {
+            if (!in_pkg) try base_deps.append(arena, val) else {
+                if (deps == null) deps = .empty;
+                if (val.len > 0) try deps.?.append(arena, val);
+            }
+        }
+        if (std.mem.eql(u8, key, "provides")) {
+            if (!in_pkg) try base_prov.append(arena, val) else {
+                if (prov == null) prov = .empty;
+                if (val.len > 0) try prov.?.append(arena, val);
+            }
+        }
+    }
+    if (base.len == 0 or ver[1].len == 0 or ver[2].len == 0 or pkgs.items.len == 0) return error.BadSrcinfo;
+    const version = if (ver[0].len > 0)
+        try std.fmt.allocPrint(arena, "{s}:{s}-{s}", .{ ver[0], ver[1], ver[2] })
+    else
+        try std.fmt.allocPrint(arena, "{s}-{s}", .{ ver[1], ver[2] });
+    for (pkgs.items) |*p| p.Version = version;
+    return .{ .version = version, .pkgs = pkgs.items };
+}
+
+var extracted: std.StringHashMapUnmanaged(Srcinfo) = .empty;
+
+fn mirrorUrl(ctx: *const Ctx) ?[]const u8 {
+    if (ctx.env.get("MALTA_AUR_MIRROR")) |m| return if (m.len > 0) m else null;
+    if (ctx.env.get("MALTA_AUR_URL") != null) return null;
+    return "https://codeload.github.com/archlinux/aur/tar.gz/refs/heads/";
+}
+
+fn readSrcinfo(ctx: *const Ctx, base: []const u8) ?Srcinfo {
+    const text = Io.Dir.cwd().readFileAlloc(ctx.io, ctx.path("{s}/.SRCINFO", .{buildDir(ctx, base) catch return null}) catch return null, ctx.arena, .limited(1 << 20)) catch return null;
+    return parseSrcinfo(ctx.arena, text) catch null;
+}
+
+fn fromMirror(ctx: *const Ctx, want: *const std.StringArrayHashMapUnmanaged([]const u8)) !void {
+    if (ctx.dry_run) return;
+    const mirror = mirrorUrl(ctx) orelse return;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.arena, &.{ "curl", "-fsS", "-L", "--parallel", "--parallel-max", "8", "-A", "malta/0.1" });
+    var fetch_list: std.ArrayList([]const u8) = .empty;
+    for (want.keys(), want.values()) |base, ver| {
+        if (extracted.contains(base)) continue;
+        if (readSrcinfo(ctx, base)) |si| if (std.mem.eql(u8, si.version, ver)) {
+            try extracted.put(ctx.arena, base, si);
+            continue;
+        };
+        try Io.Dir.cwd().createDirPath(ctx.io, try buildDir(ctx, base));
+        try argv.appendSlice(ctx.arena, &.{ "-o", try ctx.path("{s}/aur/{s}.mirror.tar.gz", .{ ctx.cache_dir, base }), try ctx.path("{s}{s}", .{ mirror, base }) });
+        try fetch_list.append(ctx.arena, base);
+    }
+    if (fetch_list.items.len == 0) return;
+    _ = ctx.capture(argv.items, null) catch return;
+    for (fetch_list.items) |base| {
+        const tarball = try ctx.path("{s}/aur/{s}.mirror.tar.gz", .{ ctx.cache_dir, base });
+        defer Io.Dir.cwd().deleteFile(ctx.io, tarball) catch {};
+        const x = ctx.capture(&.{ "tar", "-xzf", tarball, "--strip-components=1", "-C", try buildDir(ctx, base) }, null) catch continue;
+        if (x.code != 0) continue;
+        const si = readSrcinfo(ctx, base) orelse continue;
+        if (std.mem.eql(u8, si.version, want.get(base).?)) try extracted.put(ctx.arena, base, si);
+    }
+}
+
+fn fast(ctx: *const Ctx, names: []const []const u8) !?[]Pkg {
+    if (ctx.dry_run or mirrorUrl(ctx) == null) return null;
+    const idx = loadIndex(ctx) orelse return null;
+    var want: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    for (names) |n| {
+        const line = idx.get(n) orelse return null;
+        if (line.file.len == 0) return null;
+        try want.put(ctx.arena, line.file, line.version);
+    }
+    try fromMirror(ctx, &want);
+    var out: std.ArrayList(Pkg) = .empty;
+    for (names) |n| {
+        const si = extracted.get(idx.get(n).?.file) orelse return null;
+        for (si.pkgs) |p| if (std.mem.eql(u8, p.Name, n)) try out.append(ctx.arena, p);
+    }
+    return out.items;
+}
+
+pub fn lookup(ctx: *const Ctx, names: []const []const u8) ![]Pkg {
+    if (try fast(ctx, names)) |r| if (r.len == names.len) return r;
+    var prefetch: Prefetch = .{ .ctx = ctx, .names = names };
+    try prefetch.start();
+    const r = info(ctx, names);
+    try prefetch.finish();
+    return r;
+}
+
 pub const Provided = struct {
     set: std.StringHashMapUnmanaged(void) = .empty,
 
@@ -252,7 +384,7 @@ pub fn resolve(ctx: *const Ctx, w: anytype, targets: []const Pkg) !Plan {
         first_level = false;
         if (wanted.count() == 0) break;
 
-        const found = try info(ctx, wanted.keys());
+        const found = try lookup(ctx, wanted.keys());
         for (found) |p| {
             try by_name.put(gpa, p.Name, p);
             try queue.append(gpa, p);
@@ -369,8 +501,16 @@ pub const Prefetch = struct {
 
 fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
     const dir = try ctx.path("{s}/aur", .{ctx.cache_dir});
+    var want: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    for (order) |b| {
+        if (extracted.get(b.base)) |si| {
+            if (!std.mem.eql(u8, si.version, b.version)) _ = extracted.remove(b.base);
+        }
+        if (!prefetched.contains(b.base)) try want.put(ctx.arena, b.base, b.version);
+    }
+    try fromMirror(ctx, &want);
     var missing: std.ArrayList([]const u8) = .empty;
-    for (order) |b| if (!prefetched.contains(b.base)) try missing.append(ctx.arena, b.base);
+    for (order) |b| if (!prefetched.contains(b.base) and !extracted.contains(b.base)) try missing.append(ctx.arena, b.base);
     if (missing.items.len > 0) {
         const argv = try snapshotArgv(ctx, missing.items);
         if (ctx.dry_run) {
@@ -385,6 +525,7 @@ fn fetchSnapshots(ctx: *const Ctx, order: []const *Build) !void {
     }
     if (ctx.dry_run) return;
     for (order) |b| {
+        if (extracted.contains(b.base)) continue;
         const tarball = try ctx.path("{s}/{s}.tar.gz", .{ dir, b.base });
         const x = try ctx.capture(&.{ "tar", "-xzf", tarball, "-C", dir }, null);
         if (x.code != 0) {
@@ -602,6 +743,38 @@ test "buildIndex keeps the dump's packages, most popular first" {
     try std.testing.expectEqualStrings("(+2000 21.50) [out of date]", first.provides);
     try std.testing.expectEqualStrings("Feature packed AUR helper", first.desc);
     try std.testing.expectEqualStrings("rare", idx.get("rare").?.name);
+}
+
+test "parseSrcinfo reads versions, split packages and their own depends" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\pkgbase = tools
+        \\    pkgver = 1.2
+        \\    pkgrel = 3
+        \\    epoch = 1
+        \\    makedepends = cargo
+        \\    depends = glibc
+        \\    depends_x86_64 = lib32-glibc
+        \\    depends_aarch64 = lib32-glibc
+        \\
+        \\pkgname = tools
+        \\    provides = tool
+        \\
+        \\pkgname = tools-docs
+        \\    depends =
+        \\
+    ;
+    const si = try parseSrcinfo(arena.allocator(), text);
+    try std.testing.expectEqualStrings("1:1.2-3", si.version);
+    try std.testing.expectEqual(@as(usize, 2), si.pkgs.len);
+    try std.testing.expectEqualStrings("tools", si.pkgs[0].PackageBase);
+    try std.testing.expectEqual(@as(usize, 2), si.pkgs[0].Depends.len);
+    try std.testing.expectEqualStrings("cargo", si.pkgs[0].MakeDepends[0]);
+    try std.testing.expectEqualStrings("tool", si.pkgs[0].Provides[0]);
+    try std.testing.expectEqualStrings("tools-docs", si.pkgs[1].Name);
+    try std.testing.expectEqual(@as(usize, 0), si.pkgs[1].Depends.len);
+    try std.testing.expectEqualStrings("1:1.2-3", si.pkgs[1].Version);
 }
 
 test "pkgFileIsFor tells foo from foo-git" {
