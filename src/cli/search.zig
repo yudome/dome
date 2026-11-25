@@ -64,13 +64,16 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         longest = t;
     };
 
+    const aur_idx = if (want.aur) aur.loadIndex(ctx) else null;
+    if (want.aur) aur.refreshInBackground(ctx);
     var aur_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
-    if (want.aur and longest.len >= 2) {
+    if (want.aur and aur_idx == null and longest.len >= 2) {
         aur_bg.argv = try aur.curlArgv(ctx.gpa, try aur.searchUrl(ctx.gpa, ctx.aur_url, longest, "name-desc"));
         aur_bg.start();
-    } else want.aur = false;
+    } else if (aur_idx == null) want.aur = false;
+    const fp_idx = if (want.flatpak) flatpak.loadIndex(ctx) else null;
     var fp_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
-    if (want.flatpak) {
+    if (want.flatpak and fp_idx == null) {
         const a = flatpak.searchArgv(terms.items[0]);
         fp_bg.argv = try ctx.gpa.dupe([]const u8, &a);
         fp_bg.start();
@@ -78,24 +81,13 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
     const w = try World.load(ctx);
     var hits: std.ArrayList(Hit) = .empty;
-    var n_repo: usize = 0;
+    const n_repo = if (want.repo) try scan(ctx, &hits, w.sync, terms.items, longest, &w) else 0;
     var n_aur: usize = 0;
     var n_fp: usize = 0;
 
-    if (want.repo) {
-        const body = w.sync.lines().rest();
-        var pos: usize = 0;
-        while (alpmdb.findFold(body, pos, longest)) |at| {
-            const b = alpmdb.lineBounds(body, at);
-            pos = b[1] + 1;
-            const p = alpmdb.parseLine(body[b[0]..b[1]]) orelse continue;
-            if (!alpmdb.matches(p, terms.items)) continue;
-            n_repo += 1;
-            try hits.append(ctx.arena, .{ .source = p.repo, .name = p.name, .version = p.version, .desc = p.desc, .installed = w.local.get(p.name) });
-        }
-    }
-
-    if (want.aur) {
+    if (aur_idx) |idx| {
+        n_aur = try scan(ctx, &hits, idx, terms.items, longest, &w);
+    } else if (want.aur) {
         if (aur_bg.join()) |body| {
             const results: []aur.Pkg = aur.parseResponse(ctx.arena, body) catch &[_]aur.Pkg{};
             std.mem.sort(aur.Pkg, results, {}, struct {
@@ -113,7 +105,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         } else ui.warn("couldn't reach the AUR, showing repo results only", .{});
     }
 
-    if (want.flatpak) {
+    if (fp_idx) |idx| {
+        n_fp = try scan(ctx, &hits, idx, terms.items, longest, &w);
+    } else if (want.flatpak) {
         if (fp_bg.join()) |body| {
             const apps = flatpak.parseColumns(ctx.arena, body, true) catch &.{};
             for (apps) |a| {
@@ -149,6 +143,23 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     for (hits.items) |h| printEntry(&out, h.source, h.name, h.version, h.desc, h.installed, h.extra);
     out.flush();
     ui.dim("{d} found (repos {d}, AUR {d}, Flathub {d}). Install with: mt install <name>", .{ total, n_repo, n_aur, n_fp });
+}
+
+fn scan(ctx: *const Ctx, hits: *std.ArrayList(Hit), idx: alpmdb.Index, terms: []const []const u8, longest: []const u8, w: *const World) !usize {
+    const body = idx.lines().rest();
+    const is_aur = std.mem.startsWith(u8, body, "aur\t");
+    const is_fp = std.mem.startsWith(u8, body, "flatpak\t");
+    var n: usize = 0;
+    var pos: usize = 0;
+    while (alpmdb.findFold(body, pos, longest)) |at| {
+        const b = alpmdb.lineBounds(body, at);
+        pos = b[1] + 1;
+        const p = alpmdb.parseLine(body[b[0]..b[1]]) orelse continue;
+        if (!alpmdb.matches(p, terms)) continue;
+        n += 1;
+        try hits.append(ctx.arena, .{ .source = p.repo, .name = p.name, .version = p.version, .desc = p.desc, .installed = if (is_fp) null else w.local.get(p.name), .extra = if (is_aur) p.provides else null });
+    }
+    return n;
 }
 
 const Hit = struct {
