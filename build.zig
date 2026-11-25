@@ -56,10 +56,7 @@ pub fn build(b: *std.Build) void {
         b.step(s[0], s[1]).dependOn(&r.step);
     }
 
-    const bench_mod = b.createModule(.{ .root_source_file = b.path("bench/bench.zig"), .target = musl, .optimize = .ReleaseFast });
-    bench_mod.addImport("vercmp", b.createModule(.{ .root_source_file = b.path("src/core/vercmp.zig") }));
-    bench_mod.addImport("alpmdb", b.createModule(.{ .root_source_file = b.path("src/core/alpmdb.zig") }));
-    const bench = b.addRunArtifact(b.addExecutable(.{ .name = "bench", .root_module = bench_mod }));
+    const bench = b.addRunArtifact(b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = musl, .optimize = .ReleaseFast }) }));
     bench.addArtifactArg(musl_malta);
     bench.addPassthruArgs();
     bench.setCwd(b.path("."));

@@ -1,6 +1,6 @@
 const std = @import("std");
-const vercmp = @import("vercmp");
-const alpmdb = @import("alpmdb");
+const vercmp = @import("core/vercmp.zig");
+const alpmdb = @import("core/alpmdb.zig");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -58,7 +58,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (inside) return measure(io, arena, runs);
 
-    const db = init.environ_map.get("MALTA_BENCH_DB") orelse "bench/results/db";
+    const db = init.environ_map.get("MALTA_BENCH_DB") orelse "bench/db";
     Io.Dir.cwd().access(io, try std.fmt.allocPrint(arena, "{s}/sync/extra.db", .{db}), .{}) catch try fixture(io, arena, db);
 
     var argv: std.ArrayList([]const u8) = .empty;
@@ -83,6 +83,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (as_json) try out.interface.print("{f}\n", .{std.json.fmt(row, .{})}) else try table(&out.interface, row);
     try out.interface.flush();
 
+    try Io.Dir.cwd().createDirPath(io, "bench");
     const history = Io.Dir.cwd().readFileAlloc(io, "bench/results.jsonl", arena, .unlimited) catch "";
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = "bench/results.jsonl", .data = try std.fmt.allocPrint(arena, "{s}{f}\n", .{ history, std.json.fmt(row, .{}) }) });
     if (row.accuracy and init.environ_map.get("MALTA_BENCH_NO_SPEED_GATE") != null) return 0;
