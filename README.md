@@ -81,10 +81,15 @@ PATH) become pacman install scripts, run at the same moments dpkg would run them
 - **Repo installs skip pacman's database load.** malta already knows each
   package's file name, so it hands pacman the cached file or the mirror URL with
   `pacman -U` instead of `pacman -S`, and falls back to `-S` if that fails.
-- **AUR installs overlap everything they can:** snapshots download while the
-  RPC lookup runs, repo dependencies install while sources download, all
-  snapshots come in one parallel `curl`, packages are built uncompressed and
-  without debug packages, and finished builds are reused.
+- **AUR installs skip the slow AUR server.** Versions come from the local AUR
+  index and PKGBUILDs from Arch's official GitHub mirror of the AUR, checked
+  against the index's version (malta falls back to the AUR itself when they
+  differ). Dependencies are read from `.SRCINFO`, so a reinstall of something
+  already built needs no network at all.
+- **AUR builds overlap everything they can:** sources download while repo
+  dependencies install and while makepkg starts up, makepkg runs once per
+  package, packages are built uncompressed and without debug packages, and
+  finished builds are reused.
 - Static ~1.4 MB binary, buffered output, no runtime dependencies.
 
 ## Benchmarks
@@ -122,20 +127,20 @@ runner, 2026-11-25 (searches median of 5, installs of 3):
 
 | Task                          | others | mt |
 |-------------------------------|-------:|---:|
-| search the repos `firefox`    | pacman 197 ms | **10 ms** |
-| search the AUR                | paru 1.69 s, yay 1.53 s | **12 ms** |
-| search Flathub                | flatpak 972 ms (312 MB) | **11 ms** (8 MB) |
-| search everything             | paru 1.70 s, yay 1.79 s | **12 ms** (repos, AUR and Flathub) |
+| search the repos `firefox`    | pacman 179 ms | **8.5 ms** |
+| search the AUR                | paru 1.64 s, yay 1.62 s | **10 ms** |
+| search Flathub                | flatpak 944 ms (312 MB) | **7.8 ms** (8 MB) |
+| search everything             | paru 1.77 s, yay 1.74 s | **9.7 ms** (repos, AUR and Flathub) |
 
 | Install                       | tool | download + install | install only |
 |-------------------------------|------|-------:|-------:|
-| `tree` from the repos         | pacman | 537 ms | 370 ms |
-|                               | paru / yay | 735 / 971 ms | 596 / 641 ms |
-|                               | **mt** | **126 ms** | **79 ms** |
-| `aurutils` from the AUR       | paru / yay | 9.75 / 9.16 s | 4.19 / 5.84 s |
-|                               | **mt** | **4.78 s** | **2.20 s** |
-| Flatseal from Flathub         | flatpak | 1.24 s | 1.14 s |
-|                               | **mt** | **672 ms** | **735 ms** |
+| `tree` from the repos         | pacman | 496 ms | 309 ms |
+|                               | paru / yay | 653 / 720 ms | 489 / 545 ms |
+|                               | **mt** | **146 ms** | **56 ms** |
+| `aurutils` from the AUR       | paru / yay | 8.56 / 7.92 s | 3.50 / 4.54 s |
+|                               | **mt** | **2.29 s** | **437 ms** |
+| Flatseal from Flathub         | flatpak | 1.12 s | 788 ms |
+|                               | **mt** | **677 ms** | **711 ms** |
 
 Flathub installs are flatpak's own work once malta has found the app, so the
 gain there is the name lookup flatpak does first.
