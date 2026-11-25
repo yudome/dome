@@ -56,9 +56,8 @@ table for the usual renames (`libc6` → `glibc`, `libgtk-3-0` → `gtk3`, …),
 then the repos and installed packages. Dependencies with no match are left out
 and named in a warning. malta also reads the package's ELF files and adds every
 shared library they need that an Arch package provides, since .debs often leave
-some out (Obsidian's leaves out `libasound.so`). The .deb's install scripts (which, for example, put
-Electron apps like Obsidian on your PATH) become pacman install scripts, run at
-the same moments dpkg would run them.
+some out. The .deb's install scripts (which, for example, put an app on your
+PATH) become pacman install scripts, run at the same moments dpkg would run them.
 
 ## Why it's fast
 
@@ -106,12 +105,24 @@ and `--md` (a markdown table with wall time, peak RAM and CPU time) work after `
 The "first run" column is the one-off cost of building the index after the
 databases change, which is about the time it takes just to gunzip extra.db.
 When malta runs the sync itself (`mt update`) it rebuilds the index there.
-AUR and Flathub results depend on the network, so they're not in the table.
-To compare with paru or yay on your own machine:
+`zig build bench -- --net` adds real searches and installs against the real
+repos, the AUR and Flathub, compared with pacman, paru, yay and flatpak. It needs
+internet and a privileged container, so only the GitHub benchmark runs it. AUR
+installs start from an empty build cache every time. On GitHub's runner,
+2026-11-25 (searches median of 5, installs of 3):
 
-```sh
-hyperfine -w3 'mt search --repo python' 'pacman -Ss python' 'paru -Ss python' 'yay -Ss python'
-```
+| Task                          | others | mt |
+|-------------------------------|-------:|---:|
+| search the repos `firefox`    | pacman 206 ms | **13 ms** |
+| search the AUR                | paru 1.70 s, yay 1.54 s | **1.50 s** |
+| search Flathub                | flatpak 977 ms | 991 ms |
+| search everything             | paru 1.81 s, yay 1.72 s | **1.59 s** (repos, AUR and Flathub) |
+| install `tree` from the repos | pacman 393 ms, paru 641 ms, yay 727 ms | **388 ms** |
+| install `aurutils` from the AUR | paru 9.0 s, yay 8.6 s | **6.6 s** |
+| install Flatseal from Flathub | flatpak 474 ms | **447 ms** |
+
+AUR searches are mostly waiting on the AUR. Flathub searches and installs are
+flatpak's own work, so mt matches it there.
 
 ## Build and test
 
@@ -122,20 +133,21 @@ zig build -Drelease=true                         # zig-out/bin/mt and zig-out/bi
 zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
 zig build e2e                                    # 69 end-to-end checks in an Arch container
-zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd, Obsidian), needs internet
+zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd)
 zig build try                                    # an Arch container to try the menus by hand
-zig build bench                                  # benchmarks
+zig build bench                                  # benchmarks (add -- --net for real installs)
 ```
 
 `zig build e2e` needs Docker but no internet: it uses a local pacman repo, a
 mock AUR server, and a stand-in for flatpak, all in `tests/arch/harness.zig`.
-`zig build e2e-debs` installs the real .debs with their real Arch dependencies,
-runs `rg`, `bat` and `fd --version`, checks that Obsidian has no missing shared
-libraries (`ldd`), then uninstalls them all.
+`zig build e2e-debs` downloads the real .debs, installs them, runs `rg`, `bat`
+and `fd --version`, checks with `ldd` that no shared library is missing and that
+bat's libraries became dependencies, then uninstalls them all.
 
 GitHub Actions runs `.github/workflows/ci.yml` (unit tests and both end-to-end
 suites) on every push, and `.github/workflows/bench.yml` on every push, every
-Monday and by hand, posting the markdown table to the run summary.
+Monday and by hand, with `--net`, posting both markdown tables to the run
+summary and the log.
 
 Settings are environment variables: `MALTA_AUR_URL`, `MALTA_FLATPAK_REMOTE`
 (default `flathub`), `MALTA_FLATPAK_USER=1` (per-user installs),
