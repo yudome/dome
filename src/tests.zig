@@ -19,4 +19,5 @@ test {
     _ = @import("cli/install.zig");
     _ = @import("sudo.zig");
     _ = @import("translate/db.zig");
+    _ = @import("translate/needs.zig");
 }
