@@ -35,4 +35,4 @@ jobs:
           key: real-debs-${{ hashFiles('tests/arch/harness.zig') }}
       - run: zig build e2e
       - run: zig build e2e-debs
-      - run: zig build e2e-flatpak
+      - run: MALTA_FLATPAK_IMAGE=ubuntu:26.04 zig build e2e-flatpak
