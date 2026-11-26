@@ -209,7 +209,21 @@ fn digest(s: Sig, parts: []const []const u8, out: *[64]u8) Error![]const u8 {
                 else => sha2.Sha512,
             };
             var h = H.init(.{});
-            for (parts) |p| h.update(p);
+            if (s.typ == 1) {
+                var prev: u8 = 0;
+                for (parts) |p| {
+                    var i: usize = 0;
+                    for (p, 0..) |ch, j| {
+                        if (ch == '\n' and (if (j > 0) p[j - 1] else prev) != '\r') {
+                            h.update(p[i..j]);
+                            h.update("\r\n");
+                            i = j + 1;
+                        }
+                    }
+                    h.update(p[i..]);
+                    if (p.len > 0) prev = p[p.len - 1];
+                }
+            } else for (parts) |p| h.update(p);
             h.update(s.hashed);
             h.update(&t);
             h.final(out[0..H.digest_length]);
@@ -408,7 +422,7 @@ fn tryKey(block: []const u8, sig: Sig, d: []const u8, now: i64) Error!void {
 
 fn verifyOne(keyring: []const u8, body: []const u8, data: []const u8, now: i64) Error!void {
     const sig = try parseSig(body);
-    if (sig.typ != 0) return error.BadSignature;
+    if (sig.typ != 0 and sig.typ != 1) return error.BadSignature;
     if (sig.hash < 8 or sig.hash > 10) return error.Unsupported;
     var out: [64]u8 = undefined;
     const d = try digest(sig, &.{data}, &out);
@@ -440,6 +454,89 @@ pub fn verify(keyring: []const u8, sigs: []const u8, data: []const u8, now: i64)
         }
     }
     return err;
+}
+
+fn line(text: []const u8, pos: *usize) ?[]const u8 {
+    if (pos.* >= text.len) return null;
+    const end = mem.findScalarPos(u8, text, pos.*, '\n') orelse text.len;
+    const l = mem.trimEnd(u8, text[pos.*..end], "\r");
+    pos.* = @min(end + 1, text.len + 1);
+    return l;
+}
+
+fn armorBody(out: []u8, text: []const u8, pos: *usize, end_marker: []const u8) Error![]u8 {
+    while (line(text, pos)) |l| if (mem.trim(u8, l, " \t").len == 0) break;
+    var n: usize = 0;
+    const dec = std.base64.standard.Decoder;
+    while (line(text, pos)) |raw| {
+        const l = mem.trim(u8, raw, " \t");
+        if (mem.startsWith(u8, l, "-----END ")) {
+            if (!mem.eql(u8, l, end_marker)) return error.Malformed;
+            return out[0..n];
+        }
+        if (l.len > 0 and l[0] == '=') continue;
+        const len = dec.calcSizeForSlice(l) catch return error.Malformed;
+        if (n + len > out.len) return error.Malformed;
+        dec.decode(out[n..][0..len], l) catch return error.Malformed;
+        n += len;
+    }
+    return error.Malformed;
+}
+
+pub fn dearmor(out: []u8, text: []const u8) Error![]u8 {
+    var pos: usize = 0;
+    var n: usize = 0;
+    var any = false;
+    while (line(text, &pos)) |raw| {
+        const l = mem.trim(u8, raw, " \t");
+        if (!mem.startsWith(u8, l, "-----BEGIN PGP ") or !mem.endsWith(u8, l, "-----")) continue;
+        var marker: [64]u8 = undefined;
+        if (l.len > marker.len) return error.Malformed;
+        const end = std.fmt.bufPrint(&marker, "-----END {s}", .{l["-----BEGIN ".len..]}) catch return error.Malformed;
+        n += (try armorBody(out[n..], text, &pos, end)).len;
+        any = true;
+    }
+    if (!any) return error.Malformed;
+    return out[0..n];
+}
+
+pub fn armored(data: []const u8) bool {
+    return mem.find(u8, data[0..@min(data.len, 1024)], "-----BEGIN PGP ") != null;
+}
+
+pub const Clear = struct { text: []const u8, sig: []const u8 };
+
+pub fn cleartext(out: []u8, input: []const u8) Error!Clear {
+    var pos: usize = 0;
+    const first = while (line(input, &pos)) |l| {
+        if (mem.trim(u8, l, " \t").len > 0) break l;
+    } else return error.Malformed;
+    if (!mem.eql(u8, mem.trimEnd(u8, first, " \t"), "-----BEGIN PGP SIGNED MESSAGE-----")) return error.Malformed;
+    while (line(input, &pos)) |l| {
+        if (mem.trim(u8, l, " \t").len == 0) break;
+        if (!mem.startsWith(u8, l, "Hash: ")) return error.Malformed;
+    }
+    var n: usize = 0;
+    var started = false;
+    while (line(input, &pos)) |raw| {
+        if (mem.eql(u8, mem.trimEnd(u8, raw, " \t"), "-----BEGIN PGP SIGNATURE-----")) {
+            const text = out[0..n];
+            const sig = try armorBody(out[n..], input, &pos, "-----END PGP SIGNATURE-----");
+            while (line(input, &pos)) |l| if (mem.trim(u8, l, " \t").len > 0) return error.Malformed;
+            return .{ .text = text, .sig = sig };
+        }
+        var l = mem.trimEnd(u8, raw, " \t");
+        if (mem.startsWith(u8, l, "- ")) l = l[2..] else if (mem.startsWith(u8, l, "-")) return error.Malformed;
+        if (n + l.len + 1 > out.len) return error.Malformed;
+        if (started) {
+            out[n] = '\n';
+            n += 1;
+        }
+        started = true;
+        @memcpy(out[n..][0..l.len], l);
+        n += l.len;
+    }
+    return error.Malformed;
 }
 
 const td = "testdata/pgp/";
@@ -486,4 +583,47 @@ test "rejected signatures" {
     try x(error.Revoked, verify(@embedFile(td ++ "rev.gpg"), @embedFile(td ++ "rev.sig"), msg, t0));
     try x(error.Revoked, verify(@embedFile(td ++ "subrev.gpg"), @embedFile(td ++ "sub.sig"), msg, t0));
     try x(error.Unsupported, verify(@embedFile(td ++ "rsa.gpg"), @embedFile(td ++ "rsa-sha1.sig"), msg, t0));
+}
+
+test "armored keys, text signatures and cleartext messages" {
+    var kb: [4096]u8 = undefined;
+    const key = try dearmor(&kb, @embedFile(td ++ "clear.asc"));
+    const data = @embedFile(td ++ "clear-data");
+    try verify(key, @embedFile(td ++ "text.sig"), data, t0);
+    const crlf = try mem.replaceOwned(u8, std.testing.allocator, data, "\n", "\r\n");
+    defer std.testing.allocator.free(crlf);
+    try verify(key, @embedFile(td ++ "text.sig"), crlf, t0);
+    var cb: [4096]u8 = undefined;
+    const c = try cleartext(&cb, @embedFile(td ++ "clear.txt"));
+    try std.testing.expect(mem.find(u8, c.text, "Label: Test\nSuite") != null);
+    try std.testing.expect(mem.find(u8, c.text, "\n- dashed line\n") != null);
+    try verify(key, c.sig, c.text, t0);
+    const x = std.testing.expectError;
+    var tb: [4096]u8 = undefined;
+    const tampered = try mem.replaceOwned(u8, std.testing.allocator, @embedFile(td ++ "clear.txt"), "Suite: stable", "Suite: stabla");
+    defer std.testing.allocator.free(tampered);
+    const t = try cleartext(&tb, tampered);
+    try x(error.BadSignature, verify(key, t.sig, t.text, t0));
+    const extra = "Suite: evil\n" ++ @embedFile(td ++ "clear.txt");
+    try x(error.Malformed, cleartext(&tb, extra));
+    try x(error.Malformed, cleartext(&tb, @embedFile(td ++ "clear.txt") ++ "Suite: evil\n"));
+    try x(error.NoKey, verify(@embedFile(td ++ "ed.gpg"), c.sig, c.text, t0));
+    try x(error.Malformed, dearmor(&kb, "no armor here"));
+    try std.testing.expect(armored(@embedFile(td ++ "clear.asc")) and !armored(@embedFile(td ++ "ed.gpg")));
+}
+
+test "real microsoft repository signatures" {
+    const now = 1795680000;
+    var kb: [4096]u8 = undefined;
+    const key = try dearmor(&kb, @embedFile(td ++ "ms.asc"));
+    var sb: [2048]u8 = undefined;
+    const repomd = @embedFile(td ++ "ms-repomd.xml");
+    try verify(key, try dearmor(&sb, @embedFile(td ++ "ms-repomd.xml.asc")), repomd, now);
+    var bad = repomd.*;
+    bad[100] ^= 1;
+    try std.testing.expectError(error.BadSignature, verify(key, try dearmor(&sb, @embedFile(td ++ "ms-repomd.xml.asc")), &bad, now));
+    var cb: [8192]u8 = undefined;
+    const c = try cleartext(&cb, @embedFile(td ++ "ms-InRelease"));
+    try verify(key, c.sig, c.text, now);
+    try std.testing.expect(mem.startsWith(u8, c.text, "Origin: microsoft-ubuntu-noble-prod noble\n"));
 }
