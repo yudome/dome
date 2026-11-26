@@ -49,10 +49,10 @@ pub fn main(init: std.process.Init) !u8 {
         return exec(argv.items);
     }
     const mode = args[1];
-    if (!eql(u8, mode, "run") and !eql(u8, mode, "debs") and !eql(u8, mode, "tui")) return host(mode, args[2], args[3], args[4..]);
-    try setup();
+    if (!eql(u8, mode, "run") and !eql(u8, mode, "debs") and !eql(u8, mode, "tui") and !eql(u8, mode, "repos")) return host(mode, args[2], args[3], args[4..]);
+    if (eql(u8, mode, "repos")) try repos() else try setup();
     if (eql(u8, mode, "tui")) return exec(if (args.len > 2) args[2..] else &.{"bash"});
-    if (eql(u8, mode, "run")) try e2e() else try debs();
+    if (eql(u8, mode, "run")) try e2e() else if (eql(u8, mode, "debs")) try debs();
     print("\n\x1b[1m{d} passed, {d} failed\x1b[0m\n", .{ passed, failed });
     return @intFromBool(failed > 0);
 }
@@ -223,7 +223,11 @@ fn host(mode: []const u8, malta: []const u8, dir: []const u8, extra: []const []c
     const src = try cwd.realPathFileAlloc(io, dir, gpa);
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(gpa, &.{ "docker", "run", "--rm", "--init", "-v", fmt("{s}:/src:ro", .{src}), "-v", fmt("{s}:/out/harness:ro", .{try std.process.executablePathAlloc(io, gpa)}), "-v", fmt("{s}:/out/mt:ro", .{try cwd.realPathFileAlloc(io, malta, gpa)}) });
-    if (eql(u8, mode, "e2e-debs")) {
+    if (eql(u8, mode, "e2e-repos")) {
+        var it = std.mem.tokenizeScalar(u8, env.get("MALTA_E2E_DOCKER_ARGS") orelse "", ' ');
+        while (it.next()) |a| try argv.append(gpa, a);
+        try argv.appendSlice(gpa, &.{ "-e", fmt("MALTA_E2E_REPOS={s}", .{env.get("MALTA_E2E_REPOS") orelse "own msrpm ms ubuntu debian fedora"}), "-e", "MALTA_AUR_URL=http://127.0.0.1:1", "archlinux:latest", "/out/harness", "repos" });
+    } else if (eql(u8, mode, "e2e-debs")) {
         const dl = env.get("MALTA_REAL_DEBS") orelse "/tmp/malta-real-debs";
         try cwd.createDirPath(io, dl);
         inline for (real_debs) |d| {
@@ -636,4 +640,314 @@ fn debs() !void {
     check("list --source rpm shows all three", has(ro, "gh ") and has(ro, "jcd ") and has(ro, "libmsquic "));
     _ = out(&.{ "m", "-y", "uninstall", "gh", "jcd", "libmsquic" });
     check("rpm packages removed", code(&.{ "pacman", "-Q", "gh" }) != 0 and code(&.{ "pacman", "-Q", "jcd" }) != 0 and code(&.{ "pacman", "-Q", "libmsquic" }) != 0);
+}
+
+const Deb = struct { name: []const u8, ver: []const u8, arch: []const u8, deps: []const u8 = "", provides: []const u8 = "", files: []const [2][]const u8 };
+
+const chain = [_]Deb{
+    .{ .name = "maltachain", .ver = "1.0-1", .arch = "amd64", .deps = "maltachain-virtual, libc6 (>= 2.34)", .files = &.{.{ "data/usr/bin/maltachain", "#!/bin/sh\nexec /usr/lib/maltachain/greet\n" }} },
+    .{ .name = "maltachain-lib", .ver = "1.4-1", .arch = "amd64", .deps = "maltachain-data (>= 2)", .provides = "maltachain-virtual", .files = &.{.{ "data/usr/lib/maltachain/greet", "#!/bin/sh\ncat /usr/share/maltachain/words\n" }} },
+    .{ .name = "maltachain-data", .ver = "2.1", .arch = "all", .files = &.{.{ "data/usr/share/maltachain/words", "hello from the chain\n" }} },
+};
+
+const far = "Valid-Until: Fri, 01 Jan 2100 00:00:00 UTC\n";
+const ms_key = "https://packages.microsoft.com/keys/microsoft.asc";
+
+fn sha(data: []const u8) []const u8 {
+    var d: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &d, .{});
+    return fmt("{s}", .{std.fmt.bytesToHex(d, .lower)});
+}
+
+fn gpg(dir: []const u8, args: []const []const u8) !void {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(gpa, &.{ "env", fmt("GNUPGHOME={s}", .{dir}), "gpg", "--batch", "--yes", "--quiet", "--pinentry-mode", "loopback", "--passphrase", "" });
+    try argv.appendSlice(gpa, args);
+    try must(null, argv.items);
+}
+
+fn gpgKey(dir: []const u8, name: []const u8, dest: []const u8) !void {
+    try Io.Dir.cwd().createDirPath(io, dir);
+    try must(null, &.{ "chmod", "700", dir });
+    try gpg(dir, &.{ "--quick-gen-key", fmt("{s} <test@example.invalid>", .{name}), "ed25519", "sign", "never" });
+    try gpg(dir, &.{ "--armor", "--export", "-o", dest });
+}
+
+fn aptRepo(dir: []const u8, key: []const u8, valid: []const u8) !void {
+    const root = Io.Dir.cwd();
+    root.deleteTree(io, dir) catch {};
+    try root.createDirPath(io, fmt("{s}/pool", .{dir}));
+    var list: std.ArrayList(u8) = .empty;
+    for (chain) |d| {
+        var files: std.ArrayList([2][]const u8) = .empty;
+        const deps = if (d.deps.len > 0) fmt("Depends: {s}\n", .{d.deps}) else "";
+        const provides = if (d.provides.len > 0) fmt("Provides: {s}\n", .{d.provides}) else "";
+        try files.append(gpa, .{ "control/control", fmt("Package: {s}\nVersion: {s}\nArchitecture: {s}\nMaintainer: Test <test@example.invalid>\n{s}{s}Description: {s} for the chain test\n", .{ d.name, d.ver, d.arch, deps, provides, d.name }) });
+        try files.appendSlice(gpa, d.files);
+        const rel = fmt("pool/{s}_{s}_{s}.deb", .{ d.name, d.ver, d.arch });
+        try mkdeb(fmt("/tmp/mkdeb-{s}", .{d.name}), files.items, fmt("{s}/{s}", .{ dir, rel }));
+        const data = read(fmt("{s}/{s}", .{ dir, rel }));
+        try list.print(gpa, "Package: {s}\nVersion: {s}\nArchitecture: {s}\n", .{ d.name, d.ver, d.arch });
+        if (d.deps.len > 0) try list.print(gpa, "Depends: {s}\n", .{d.deps});
+        if (d.provides.len > 0) try list.print(gpa, "Provides: {s}\n", .{d.provides});
+        try list.print(gpa, "Filename: {s}\nSize: {d}\nSHA256: {s}\nDescription: {s} for the chain test\n\n", .{ rel, data.len, sha(data), d.name });
+    }
+    var sums: std.ArrayList(u8) = .empty;
+    const p = "main/binary-amd64/Packages";
+    const full = fmt("{s}/dists/stable/{s}", .{ dir, p });
+    try root.createDirPath(io, std.fs.path.dirname(full).?);
+    try write(full, list.items);
+    try must(null, &.{ "gzip", "-nkf", full });
+    for ([_][]const u8{ "", ".gz" }) |ext| {
+        const data = read(fmt("{s}{s}", .{ full, ext }));
+        try sums.print(gpa, " {s} {d} {s}{s}\n", .{ sha(data), data.len, p, ext });
+    }
+    try sign(dir, key, fmt("Origin: malta\nSuite: stable\nCodename: stable\nDate: Thu, 26 Nov 2026 00:00:00 UTC\n{s}Architectures: amd64\nComponents: main\nSHA256:\n{s}", .{ valid, sums.items }));
+}
+
+fn sign(dir: []const u8, key: []const u8, release: []const u8) !void {
+    const r = fmt("{s}/dists/stable/Release", .{dir});
+    try write(r, release);
+    try gpg(key, &.{ "--clearsign", "-o", fmt("{s}/dists/stable/InRelease", .{dir}), r });
+    try gpg(key, &.{ "--detach-sign", "-o", fmt("{s}/dists/stable/Release.gpg", .{dir}), r });
+}
+
+fn replace(path: []const u8, old: []const u8, new: []const u8) !void {
+    const data = read(path);
+    if (std.mem.indexOf(u8, data, old) == null) return error.SetupFailed;
+    try write(path, try std.mem.replaceOwned(u8, gpa, data, old, new));
+}
+
+fn copy(from: []const u8, to: []const u8) !void {
+    Io.Dir.cwd().deleteTree(io, to) catch {};
+    try must(null, &.{ "cp", "-a", from, to });
+}
+
+fn added(name: []const u8) bool {
+    return has(out(&.{ "m", "repo", "list" }), fmt("\n{s}  ", .{name}));
+}
+
+fn refused(name: []const u8, url: []const u8, key: []const u8, args: []const []const u8, why: []const u8) bool {
+    var argv: std.ArrayList([]const u8) = .empty;
+    argv.appendSlice(gpa, &.{ "m", "-y", "repo", "add", name, url }) catch return false;
+    argv.appendSlice(gpa, args) catch return false;
+    argv.appendSlice(gpa, &.{ "--key", key }) catch return false;
+    const r = run(null, argv.items);
+    return r.code != 0 and has(r.out, why) and !added(name) and code(&.{ "test", "-e", fmt(home ++ "/.local/state/malta/repos/{s}.key", .{name}) }) != 0;
+}
+
+fn none(names: []const []const u8) bool {
+    for (names) |n| if (code(&.{ "pacman", "-Q", n }) == 0) return false;
+    return true;
+}
+
+fn all(names: []const []const u8) bool {
+    for (names) |n| if (code(&.{ "pacman", "-Q", n }) != 0) return false;
+    return true;
+}
+
+fn repos() !void {
+    try prepare();
+    try std.process.setCurrentPath(io, home);
+    const want = env.get("MALTA_E2E_REPOS") orelse "own msrpm ms ubuntu debian fedora";
+    _ = code(&.{ "pacman-key", "--init" });
+    _ = code(&.{ "pacman-key", "--populate", "archlinux" });
+    print("  Arch sync databases: {s}\n", .{if (code(&.{ "pacman", "-Sy", "--noconfirm" }) == 0) "yes" else "unavailable, only the installed system counts"});
+    if (word(want, "own")) try ownApt();
+    if (word(want, "msrpm")) try msRpm();
+    if (word(want, "ms")) msApt();
+    if (word(want, "ubuntu")) distro("ubuntu", "http://archive.ubuntu.com/ubuntu", &.{ "noble", "main", "universe" }, "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF6ECB3762474EDA9D21B7022871920D1991BC93C", "/usr/games/", "fortunes-min");
+    if (word(want, "debian")) distro("debian", "https://deb.debian.org/debian", &.{ "bookworm", "main" }, "https://ftp-master.debian.org/keys/archive-key-12.asc", "/usr/games/", "fortunes-min");
+    if (word(want, "fedora")) distro("fedora", "https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os", &.{}, "https://src.fedoraproject.org/rpms/fedora-repos/raw/rawhide/f/RPM-GPG-KEY-fedora-44-primary", "/usr/bin/", "recode");
+}
+
+fn ownApt() !void {
+    say("a signed apt repo of our own");
+    try gpgKey("/tmp/gpg-a", "malta test", "/srv/a.asc");
+    try gpgKey("/tmp/gpg-b", "someone else", "/srv/b.asc");
+    try aptRepo("/srv/apt", "/tmp/gpg-a", far);
+    var o = out(&.{ "m", "-y", "repo", "add", "own", "file:///srv/apt", "stable", "main", "--key", "/srv/a.asc" });
+    check("repo added with its 3 packages after the signature check", has(o, "3 packages, signature checked"));
+    check("the key's fingerprint is shown before trusting it", has(o, "fingerprint") and has(o, "malta test"));
+    check("repo list shows it", has(out(&.{ "m", "repo", "list" }), "own  deb  file:///srv/apt stable main  (3 packages)"));
+    o = out(&.{ "m", "search", "maltachain", "--no-aur", "--no-flatpak" });
+    check("search finds all three packages", has(o, "maltachain ") and has(o, "maltachain-lib") and has(o, "maltachain-data"));
+    o = out(&.{ "m", "-y", "install", "maltachain" });
+    check("the plan holds the whole chain", has(o, "3 packages") and has(o, "(deb repo)"));
+    check("app, library and data installed", all(&.{ "maltachain", "maltachain-lib", "maltachain-data" }));
+    check("the app runs through its chain", has(out(&.{"maltachain"}), "hello from the chain"));
+    check("the virtual package went to the library that provides it", has(out(&.{ "pacman", "-Qi", "maltachain" }), "maltachain-"));
+    check("the chain is installed as dependencies", has(out(&.{ "pacman", "-Qi", "maltachain-lib" }), "Installed as a dependency") and has(out(&.{ "pacman", "-Qi", "maltachain-data" }), "Installed as a dependency"));
+    check("the app is installed explicitly", has(out(&.{ "pacman", "-Qi", "maltachain" }), "Explicitly installed"));
+    check("list shows the app came from a .deb", has(out(&.{ "m", "list", "--source", "deb" }), "maltachain"));
+    check("installing again skips it", has(out(&.{ "m", "-y", "install", "maltachain" }), "already installed"));
+    _ = out(&.{ "m", "-y", "uninstall", "maltachain" });
+    check("uninstall removes the chain", none(&.{ "maltachain", "maltachain-lib", "maltachain-data" }));
+
+    say("tampered apt repos are refused");
+    try copy("/srv/apt", "/srv/t1");
+    try write("/srv/t1/dists/stable/main/binary-amd64/Packages", fmt("{s}Package: evil\nVersion: 9\nArchitecture: amd64\nFilename: pool/evil.deb\nSize: 1\nSHA256: 00\n\n", .{read("/srv/t1/dists/stable/main/binary-amd64/Packages")}));
+    try must(null, &.{ "gzip", "-nkf", "/srv/t1/dists/stable/main/binary-amd64/Packages" });
+    check("a package list changed after signing", refused("t1", "file:///srv/t1", "/srv/a.asc", &.{ "stable", "main" }, "doesn't match the checksum"));
+    try copy("/srv/apt", "/srv/t2");
+    try replace("/srv/t2/dists/stable/InRelease", "Origin: malta", "Origin: evil!");
+    check("a changed InRelease", refused("t2", "file:///srv/t2", "/srv/a.asc", &.{ "stable", "main" }, "signature doesn't match"));
+    check("a repo signed by another key", refused("t3", "file:///srv/apt", "/srv/b.asc", &.{ "stable", "main" }, "signature doesn't match"));
+    try copy("/srv/apt", "/srv/t4");
+    try Io.Dir.cwd().deleteFile(io, "/srv/t4/dists/stable/InRelease");
+    try replace("/srv/t4/dists/stable/Release", "Origin: malta", "Origin: evil!");
+    check("a changed Release with a detached signature", refused("t4", "file:///srv/t4", "/srv/a.asc", &.{ "stable", "main" }, "signature doesn't match"));
+    try aptRepo("/srv/t5", "/tmp/gpg-a", "Valid-Until: Sat, 01 Jan 2000 00:00:00 UTC\n");
+    check("an expired index", refused("t5", "file:///srv/t5", "/srv/a.asc", &.{ "stable", "main" }, "has expired"));
+    try copy("/srv/apt", "/srv/t6");
+    try write("/srv/t6/dists/stable/InRelease", fmt("{s}Package: evil\n", .{read("/srv/t6/dists/stable/InRelease")}));
+    check("text added after the signed block", refused("t6", "file:///srv/t6", "/srv/a.asc", &.{ "stable", "main" }, "signature doesn't match"));
+    check("a key that isn't a key", refused("t7", "file:///srv/apt", "/srv/apt/dists/stable/Release", &.{ "stable", "main" }, "isn't an OpenPGP public key"));
+    try copy("/srv/apt", "/srv/detached");
+    try Io.Dir.cwd().deleteFile(io, "/srv/detached/dists/stable/InRelease");
+    check("Release with Release.gpg works without InRelease", has(out(&.{ "m", "-y", "repo", "add", "detached", "file:///srv/detached", "stable", "main", "--key", "/srv/a.asc" }), "3 packages, signature checked"));
+    _ = out(&.{ "m", "-y", "repo", "remove", "detached" });
+    check("repo remove forgets it", !added("detached"));
+
+    say("a tampered sync or package changes nothing");
+    try write("/srv/apt/dists/stable/main/binary-amd64/Packages", fmt("{s}Package: evil\n", .{read("/srv/apt/dists/stable/main/binary-amd64/Packages")}));
+    try must(null, &.{ "gzip", "-nkf", "/srv/apt/dists/stable/main/binary-amd64/Packages" });
+    check("sync keeps the copy that matches the signed index", code(&.{ "m", "repo", "sync", "own" }) == 0);
+    try must(null, &.{ "rm", home ++ "/.cache/malta/repos/own/main_binary-amd64_Packages.gz" });
+    const sync = run(null, &.{ "m", "repo", "sync", "own" });
+    check("sync refuses the changed package list", sync.code != 0 and has(sync.out, "doesn't match the checksum"));
+    check("the old index still works after a refused sync", has(out(&.{ "m", "search", "maltachain-lib", "--no-aur", "--no-flatpak" }), "maltachain-lib"));
+    try aptRepo("/srv/apt", "/tmp/gpg-a", far);
+    check("sync takes the newly signed index", code(&.{ "m", "repo", "sync", "own" }) == 0);
+    try must(null, &.{ "cp", "/srv/apt/pool/maltachain-lib_1.4-1_amd64.deb", "/srv/apt/pool/maltachain-data_2.1_all.deb" });
+    try must(null, &.{ "rm", "-rf", home ++ "/.cache/malta/repos/own/pkgs" });
+    const swap = run(null, &.{ "m", "-y", "install", "maltachain" });
+    check("a swapped .deb stops the install", swap.code != 0 and has(swap.out, "maltachain-data doesn't match the checksum"));
+    check("nothing from the chain was installed", none(&.{ "maltachain", "maltachain-lib", "maltachain-data" }));
+}
+
+fn fetchTo(url: []const u8, dest: []const u8) !void {
+    try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(dest).?);
+    try must(null, &.{ "curl", "-fsSL", "--retry", "3", "-o", dest, url });
+}
+
+fn rpmTamper(dir: []const u8, rpms: []const []const u8, header: bool) !void {
+    try copy("/srv/msrpm", dir);
+    try Io.Dir.cwd().deleteFile(io, fmt("{s}/repodata/repomd.xml.asc", .{dir}));
+    const md_path = fmt("{s}/repodata/repomd.xml", .{dir});
+    const md = read(md_path);
+    const at = std.mem.indexOf(u8, md, "type=\"primary\"").?;
+    const h = std.mem.indexOfPos(u8, md, at, "href=\"").? + 6;
+    const primary = fmt("{s}/{s}", .{ dir, md[h..std.mem.indexOfScalarPos(u8, md, h, '"').?] });
+    var xml = out(&.{ "gzip", "-dc", primary });
+    xml = xml[1 .. xml.len - 1];
+    for (rpms) |rel| {
+        const p = fmt("{s}/{s}", .{ dir, rel });
+        var data = try gpa.dupe(u8, read(p));
+        const old = sha(data);
+        const n1 = std.mem.readInt(u32, data[96 + 8 ..][0..4], .big);
+        const s1 = std.mem.readInt(u32, data[96 + 12 ..][0..4], .big);
+        const main_at = 96 + std.mem.alignForward(usize, 16 + 16 * n1 + s1, 8);
+        const n2 = std.mem.readInt(u32, data[main_at + 8 ..][0..4], .big);
+        const at_byte = if (header) main_at + 16 + 16 * n2 + 40 else data.len - 64;
+        data[at_byte] ^= 0x20;
+        try write(p, data);
+        xml = try std.mem.replaceOwned(u8, gpa, xml, old, sha(data));
+    }
+    const plain = fmt("{s}/primary.xml", .{dir});
+    try write(plain, xml);
+    try must(null, &.{ "gzip", "-nf", plain });
+    try must(null, &.{ "mv", fmt("{s}.gz", .{plain}), primary });
+    const gz = read(primary);
+    const sum_at = std.mem.indexOfPos(u8, md, at, "<checksum type=\"sha256\">").? + 24;
+    const size_at = std.mem.indexOfPos(u8, md, at, "<size>").? + 6;
+    const size_end = std.mem.indexOfScalarPos(u8, md, size_at, '<').?;
+    try write(md_path, fmt("{s}{s}{s}{d}{s}", .{ md[0..sum_at], sha(gz), md[sum_at + 64 .. size_at], gz.len, md[size_end..] }));
+}
+
+fn msRpm() !void {
+    say("an rpm repo copied from Microsoft");
+    const src = "https://packages.microsoft.com/fedora/42/prod";
+    try fetchTo(src ++ "/repodata/repomd.xml", "/srv/msrpm/repodata/repomd.xml");
+    try fetchTo(src ++ "/repodata/repomd.xml.asc", "/srv/msrpm/repodata/repomd.xml.asc");
+    try fetchTo(ms_key, "/srv/ms.asc");
+    const md = read("/srv/msrpm/repodata/repomd.xml");
+    const at = std.mem.indexOf(u8, md, "type=\"primary\"").?;
+    const h = std.mem.indexOfPos(u8, md, at, "href=\"").? + 6;
+    const primary = md[h..std.mem.indexOfScalarPos(u8, md, h, '"').?];
+    try fetchTo(fmt("{s}/{s}", .{ src, primary }), fmt("/srv/msrpm/{s}", .{primary}));
+    const xml = out(&.{ "gzip", "-dc", fmt("/srv/msrpm/{s}", .{primary}) });
+    var rpms: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, xml, i, "href=\"Packages/j/jcd-")) |j| : (i = j + 1) {
+        const rel = xml[j + 6 .. std.mem.indexOfScalarPos(u8, xml, j + 6, '"').?];
+        try rpms.append(gpa, rel);
+        try fetchTo(fmt("{s}/{s}", .{ src, rel }), fmt("/srv/msrpm/{s}", .{rel}));
+    }
+    var o = out(&.{ "m", "-y", "repo", "add", "msrpm", "file:///srv/msrpm", "--key", "/srv/ms.asc" });
+    check("Microsoft's signed rpm index is accepted", has(o, "rpm repo") and has(o, "signature checked"));
+    o = out(&.{ "m", "-y", "install", "msrpm/jcd" });
+    check("jcd installed from the rpm repo", code(&.{ "pacman", "-Q", "jcd" }) == 0 and has(o, "(rpm repo)"));
+    check("jcd's files are in place", has(out(&.{ "pacman", "-Ql", "jcd" }), "/usr/"));
+    check("list shows it came from an .rpm", has(out(&.{ "m", "list", "--source", "rpm" }), "jcd"));
+    _ = out(&.{ "m", "-y", "uninstall", "jcd" });
+    check("jcd removed", code(&.{ "pacman", "-Q", "jcd" }) != 0);
+
+    say("tampered rpm repos are refused");
+    try copy("/srv/msrpm", "/srv/r1");
+    try replace("/srv/r1/repodata/repomd.xml", "<revision>", "<revision>9");
+    check("a changed repomd.xml", refused("r1", "file:///srv/r1", "/srv/ms.asc", &.{}, "signature doesn't match"));
+    check("an rpm repo signed by another key", refused("r2", "file:///srv/msrpm", "/srv/a.asc", &.{}, "signature doesn't match"));
+    try copy("/srv/msrpm", "/srv/r3");
+    const p3 = fmt("/srv/r3/{s}", .{primary});
+    try write(p3, fmt("{s}x", .{read(p3)}));
+    check("a changed primary.xml", refused("r3", "file:///srv/r3", "/srv/ms.asc", &.{}, "doesn't match the checksum"));
+    try rpmTamper("/srv/r4", rpms.items, true);
+    o = out(&.{ "m", "-y", "repo", "add", "r4", "file:///srv/r4", "--key", "/srv/ms.asc" });
+    check("an unsigned index is allowed with a notice", has(o, "doesn't sign its index") and added("r4"));
+    var r = run(null, &.{ "m", "-y", "install", "r4/jcd" });
+    check("an rpm with a changed header fails its signature", r.code != 0 and has(r.out, "package signature didn't check out") and code(&.{ "pacman", "-Q", "jcd" }) != 0);
+    try rpmTamper("/srv/r5", rpms.items, false);
+    _ = out(&.{ "m", "-y", "repo", "add", "r5", "file:///srv/r5", "--key", "/srv/ms.asc" });
+    r = run(null, &.{ "m", "-y", "install", "r5/jcd" });
+    check("an rpm with a changed payload is refused", r.code != 0 and has(r.out, "jcd") and code(&.{ "pacman", "-Q", "jcd" }) != 0);
+}
+
+fn msApt() void {
+    say("Microsoft's apt repo");
+    var o = out(&.{ "m", "-y", "repo", "add", "ms", "https://packages.microsoft.com/ubuntu/24.04/prod", "noble", "main", "--key", ms_key });
+    check("added after the signature check", has(o, "signature checked"));
+    check("search shows moby-engine from it", has(out(&.{ "m", "search", "moby-engine", "--no-aur", "--no-flatpak" }), "moby-engine"));
+    o = out(&.{ "m", "-y", "install", "moby-engine" });
+    const moby = [_][]const u8{ "moby-engine", "moby-containerd", "moby-runc", "moby-tini" };
+    check("moby-engine pulls its chain of four from the repo", all(&moby));
+    check("dockerd runs", has(out(&.{ "dockerd", "--version" }), "Docker version"));
+    check("containerd's binaries are in place", code(&.{ "test", "-x", "/usr/bin/containerd" }) == 0 and code(&.{ "test", "-x", "/usr/bin/ctr" }) == 0);
+    check("runc runs", has(out(&.{ "runc", "--version" }), "runc version"));
+    check("no binary misses a shared library", !has(out(&.{ "sh", "-c", "ldd /usr/bin/dockerd /usr/bin/containerd /usr/bin/runc" }), "not found"));
+    _ = out(&.{ "m", "-y", "uninstall", "moby-engine" });
+    check("uninstall removes the chain", none(&moby));
+}
+
+fn distro(name: []const u8, url: []const u8, suite: []const []const u8, key: []const u8, games: []const u8, data: []const u8) void {
+    say(fmt("{s}'s own repo", .{name}));
+    var argv: std.ArrayList([]const u8) = .empty;
+    argv.appendSlice(gpa, &.{ "m", "-y", "repo", "add", name, url }) catch return;
+    argv.appendSlice(gpa, suite) catch return;
+    argv.appendSlice(gpa, &.{ "--key", key }) catch return;
+    var o = out(argv.items);
+    check(fmt("{s} added after the signature check", .{name}), has(o, "signature checked"));
+    print("{s}\n", .{line(o, "added ", true)});
+    o = out(&.{ "m", "-y", "install", fmt("{s}/fortune-mod", .{name}), fmt("{s}/{s}", .{ name, data }) });
+    check(fmt("{s} fortune-mod installed with its chain", .{name}), all(&.{ "fortune-mod", data }) and has(o, " packages"));
+    const fortune = fmt("{s}fortune", .{games});
+    const f = run(null, &.{fortune});
+    check(fmt("{s}'s fortune runs and prints a fortune", .{name}), f.code == 0 and std.mem.trim(u8, f.out, " \n").len > 0);
+    check(fmt("{s}'s fortune misses no shared library", .{name}), !has(out(&.{ "ldd", fortune }), "not found"));
+    o = out(&.{ "m", "-y", "install", fmt("{s}/sl", .{name}) });
+    check(fmt("{s} sl installed", .{name}), code(&.{ "pacman", "-Q", "sl" }) == 0);
+    check(fmt("{s}'s sl misses no shared library", .{name}), !has(out(&.{ "ldd", fmt("{s}sl", .{games}) }), "not found"));
+    _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
+    check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
+    _ = out(&.{ "m", "-y", "repo", "remove", name });
 }

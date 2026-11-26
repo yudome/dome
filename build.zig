@@ -48,7 +48,7 @@ pub fn build(b: *std.Build) void {
     const musl_malta = b.addExecutable(.{ .name = "mt", .root_module = musl_mod });
 
     const harness = b.addExecutable(.{ .name = "harness", .root_module = b.createModule(.{ .root_source_file = b.path("tests/arch/harness.zig"), .target = musl, .optimize = .ReleaseSafe }) });
-    for ([_][2][]const u8{ .{ "e2e", "Run the end-to-end checks in an Arch container" }, .{ "e2e-debs", "Install real .deb and .rpm files in an Arch container" }, .{ "try", "Open an Arch container to try malta by hand" } }) |s| {
+    for ([_][2][]const u8{ .{ "e2e", "Run the end-to-end checks in an Arch container" }, .{ "e2e-debs", "Install real .deb and .rpm files in an Arch container" }, .{ "e2e-repos", "Add signed apt and dnf repos, tampered ones too, and install dependency chains in an Arch container" }, .{ "try", "Open an Arch container to try malta by hand" } }) |s| {
         const r = b.addRunArtifact(harness);
         r.addArg(s[0]);
         r.addArtifactArg(musl_malta);
