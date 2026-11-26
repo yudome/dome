@@ -497,6 +497,9 @@ pub const Progress = struct {
     log_off: u64 = 0,
     pkgs: []const u8 = "",
     pending: []const u8 = "",
+    g_est: eta.Estimator = .{},
+    g_got: u64 = 0,
+    g_total: u64 = 0,
 
     pub fn begin(ctx: *const Ctx, title: []const u8, total: usize) Progress {
         var p: Progress = .{ .ctx = ctx, .title = title, .total = total };
@@ -547,6 +550,13 @@ pub const Progress = struct {
 
     pub fn downloading(self: *Progress, dls: []Dl, fetching: usize) void {
         if (!self.live) return;
+        self.g_est = .{};
+        self.g_got = 0;
+        self.g_total = 0;
+        for (dls) |d| {
+            self.g_total += d.size;
+            self.g_got += @min(fileSize(self.ctx, d.path), d.size);
+        }
         if (fetching > 0)
             self.say("\x1b[34m▸\x1b[0m", "Downloading {d} package{s}...", .{ fetching, if (fetching == 1) "" else "s" })
         else
@@ -563,6 +573,9 @@ pub const Progress = struct {
             self.area = 0;
         } else self.clearArea();
         self.dls = &.{};
+        self.g_est = .{};
+        self.g_got = 0;
+        self.g_total = 0;
         self.frame = 0;
     }
 
@@ -642,18 +655,39 @@ pub const Progress = struct {
         if (self.area > 0) try w.print("\x1b[{d}A", .{self.area});
         var rows: usize = 0;
         if (self.dls.len > 0) {
+            const now = Io.Timestamp.now(self.ctx.io, .awake).toMilliseconds();
             var pad: usize = 0;
             for (self.dls) |d| pad = @max(pad, d.name.len);
             pad = @min(pad, width / 3);
             const bw = std.math.clamp(width -| (pad + 45), 4, 30);
-            const now = Io.Timestamp.now(self.ctx.io, .awake).toMilliseconds();
+            if (!finished and self.g_total > 0) {
+                var tb: [32]u8 = undefined;
+                var eb: [16]u8 = undefined;
+                const pct = @min(self.g_got * 100 / self.g_total, 100);
+                try w.print("\r\x1b[2K  {s}\x1b[0m {d} package{s} \x1b[2m· {d}% · {s} · ETA ", .{
+                    glyph, self.dls.len, if (self.dls.len == 1) "" else "s", pct, ui.size(&tb, self.g_total),
+                });
+                if (self.g_est.remaining(self.g_got, self.g_total)) |ms| {
+                    try w.writeAll(eta.format(&eb, ms));
+                } else if (self.g_got >= self.g_total) {
+                    try w.writeAll("finishing");
+                } else if (!self.g_est.moving) {
+                    try w.print("~{s}", .{eta.format(&eb, eta.guess(self.g_total - self.g_got))});
+                } else try w.writeAll("--");
+                try w.writeAll("\x1b[0m\n");
+                rows += 1;
+            }
+            var got_sum: u64 = 0;
             for (self.dls) |*d| {
                 const got = if (finished) d.size else @min(fileSize(self.ctx, d.path), d.size);
+                got_sum += got;
                 const done = finished or (d.size > 0 and got >= d.size);
-                if (!done and got > 0) {
-                    if (d.start == 0) d.start = now;
-                    const ms = now - d.start;
-                    if (ms > 0) d.rate = got * 1000 / @as(u64, @intCast(ms));
+                if (!done) {
+                    if (got > 0) {
+                        if (d.start == 0) d.start = now;
+                        const ms = now - d.start;
+                        if (ms > 0) d.rate = got * 1000 / @as(u64, @intCast(ms));
+                    }
                     d.est.sample(got, now);
                 }
                 const name = d.name[0..@min(d.name.len, pad)];
@@ -675,6 +709,8 @@ pub const Progress = struct {
                 try w.writeAll(")\x1b[0m\n");
                 rows += 1;
             }
+            self.g_got = got_sum;
+            self.g_est.sample(got_sum, now);
         }
         if (self.label.len > 0 and (self.dls.len == 0 or self.auto)) {
             const l = self.label[0..@min(self.label.len, width -| 8)];
