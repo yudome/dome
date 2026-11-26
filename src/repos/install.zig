@@ -128,8 +128,10 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
         const work = try ctx.path("{s}/repos/{s}/out/{s}", .{ ctx.cache_dir, r.repo, r.name });
         Io.Dir.cwd().deleteTree(ctx.io, work) catch {};
         try Io.Dir.cwd().createDirPath(ctx.io, work);
+        var layout = chain.layout();
+        layout.skip_present = chain.items.items[i].dep;
         const res = switch (r.kind) {
-            .deb => deb.convert(ctx.io, ctx.arena, file, work, chain.layout(), &chain),
+            .deb => deb.convert(ctx.io, ctx.arena, file, work, layout, &chain),
             .rpm => blk: {
                 const gop = try keys.getOrPut(ctx.arena, r.repo);
                 if (!gop.found_existing) gop.value_ptr.* = try repo.keyring(ctx.arena, try repo.readKey(ctx, r.repo));
@@ -138,7 +140,7 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
                     ui.err("{s}'s package signature didn't check out with {s}'s key ({s}), not installing it", .{ r.name, r.repo, @errorName(e) });
                     return error.BadSignature;
                 };
-                break :blk rpm.convert(ctx.io, ctx.arena, file, work, chain.layout(), &chain);
+                break :blk rpm.convert(ctx.io, ctx.arena, file, work, layout, &chain);
             },
         } catch |e| {
             ui.err("could not convert {s} ({s})", .{ r.name, @errorName(e) });
@@ -147,6 +149,7 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
         chain.items.items[i].path = res.path;
         chain.items.items[i].result = res;
         if (res.unmatched.len > 0) ui.warn("{s}: no match for {s}", .{ res.name, try mem.join(ctx.arena, ", ", res.unmatched) });
+        if (res.present > 0) ui.dim("{s}: left out {d} file{s} your system already has", .{ res.name, res.present, if (res.present == 1) "" else "s" });
         if (res.skipped_scripts.len > 0) ui.warn("{s}: skipped scripts that need an interpreter Arch can't run: {s}", .{ res.name, try mem.join(ctx.arena, ", ", res.skipped_scripts) });
     }
 

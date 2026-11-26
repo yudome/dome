@@ -59,10 +59,12 @@ pub const Result = struct {
     unmatched: []const []const u8,
     had_scripts: bool,
     skipped_scripts: []const []const u8,
+    present: usize = 0,
 };
 
 pub const Layout = struct {
     python: ?[]const u8 = null,
+    skip_present: bool = false,
 };
 
 fn isTriplet(c: []const u8) bool {
@@ -171,8 +173,17 @@ pub fn write(io: Io, gpa: Allocator, out_dir: []const u8, src: anytype, meta: Me
     var elfs: std.ArrayList([2]u64) = .empty;
     var interps: std.ArrayList([]const u8) = .empty;
     var dirs: std.StringHashMapUnmanaged(void) = .empty;
+    var present: usize = 0;
     while (try src.next()) |e| {
         const p = try archPath(gpa, e.path, layout) orelse continue;
+        if (layout.skip_present and e.kind != .dir) if (Io.Dir.cwd().statFile(io, try std.fmt.allocPrint(gpa, "/{s}", .{p}), .{ .follow_symlinks = false })) |_| {
+            if (e.kind == .file) {
+                try src.reader().discardAll(e.size);
+                src.done();
+            }
+            present += 1;
+            continue;
+        } else |_| {};
         const base = std.fs.path.basename(p);
         try shipped.put(gpa, try gpa.dupe(u8, base), {});
         try shipped.put(gpa, try std.fmt.allocPrint(gpa, "/{s}", .{p}), {});
@@ -247,7 +258,7 @@ pub fn write(io: Io, gpa: Allocator, out_dir: []const u8, src: anytype, meta: Me
     if (install.len > 0) try tw.writeFileBytes(".INSTALL", install, .{ .mode = 0o644, .mtime = mtime });
     try tw.finishPedantically();
     try fw.interface.flush();
-    return .{ .path = out_path, .name = meta.name, .version = meta.version, .depends = depends.items, .unmatched = unmatched.items, .had_scripts = install.len > 0, .skipped_scripts = skipped.items };
+    return .{ .path = out_path, .name = meta.name, .version = meta.version, .depends = depends.items, .unmatched = unmatched.items, .had_scripts = install.len > 0, .skipped_scripts = skipped.items, .present = present };
 }
 
 fn add(gpa: Allocator, depends: *std.ArrayList([]const u8), unmatched: *std.ArrayList([]const u8), self_name: []const u8, raw: []const u8, r: ?[]const u8) !void {
