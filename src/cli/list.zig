@@ -88,7 +88,7 @@ fn keep(r: Row, filter: ?[]const u8) bool {
 }
 
 fn isNonRepo(s: []const u8) bool {
-    const non = [_][]const u8{ "aur", "flatpak", "appimage", "deb", "pkg", "foreign" };
+    const non = [_][]const u8{ "aur", "flatpak", "appimage", "deb", "rpm", "pkg", "foreign" };
     for (non) |n| if (std.mem.eql(u8, s, n)) return true;
     return false;
 }

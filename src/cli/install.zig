@@ -515,6 +515,7 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
 fn looksLikeFile(ctx: *const Ctx, a: []const u8) bool {
     const pathy = std.mem.findScalar(u8, a, '/') != null or
         std.ascii.endsWithIgnoreCase(a, ".deb") or
+        std.ascii.endsWithIgnoreCase(a, ".rpm") or
         std.ascii.endsWithIgnoreCase(a, ".appimage") or
         std.mem.find(u8, a, ".pkg.tar") != null;
     if (!pathy) return false;

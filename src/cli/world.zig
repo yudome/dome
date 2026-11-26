@@ -75,7 +75,7 @@ pub const World = struct {
             .aur => .aur,
             .flatpak => .flatpak,
             .appimage => .appimage,
-            .deb, .pkg => .file,
+            .deb, .rpm, .pkg => .file,
         };
         return if (w.sync.get(name) == null) .aur else .repo;
     }

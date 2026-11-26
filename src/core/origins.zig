@@ -7,6 +7,7 @@ pub const Source = enum {
     aur,
     flatpak,
     deb,
+    rpm,
     appimage,
     pkg,
 

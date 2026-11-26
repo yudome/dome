@@ -67,7 +67,7 @@ pub const Style = enum {
 pub fn sourceStyle(s: []const u8) Style {
     if (std.mem.eql(u8, s, "aur") or std.mem.eql(u8, s, "foreign")) return .yellow;
     if (std.mem.eql(u8, s, "flatpak")) return .blue;
-    if (std.mem.eql(u8, s, "appimage") or std.mem.eql(u8, s, "deb") or std.mem.eql(u8, s, "pkg")) return .red;
+    if (std.mem.eql(u8, s, "appimage") or std.mem.eql(u8, s, "deb") or std.mem.eql(u8, s, "rpm") or std.mem.eql(u8, s, "pkg")) return .red;
     return .cyan;
 }
 

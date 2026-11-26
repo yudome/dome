@@ -5,13 +5,16 @@ const origins_mod = @import("origins.zig");
 const Origins = origins_mod.Origins;
 const ui = @import("../ui.zig");
 const deb = @import("deb.zig");
+const rpm = @import("rpm.zig");
 
-pub const Kind = enum { deb, appimage, pkg };
+pub const Kind = enum { deb, rpm, appimage, pkg };
 
 pub fn detect(file_name: []const u8, head: []const u8) ?Kind {
     if (std.mem.find(u8, file_name, ".pkg.tar") != null) return .pkg;
     if (std.ascii.endsWithIgnoreCase(file_name, ".deb")) return .deb;
+    if (std.ascii.endsWithIgnoreCase(file_name, ".rpm")) return .rpm;
     if (std.ascii.endsWithIgnoreCase(file_name, ".appimage")) return .appimage;
+    if (std.mem.startsWith(u8, head, rpm.lead_magic)) return .rpm;
     if (head.len >= 11 and std.mem.eql(u8, head[0..4], "\x7fELF") and head[8] == 'A' and head[9] == 'I') return .appimage;
     if (head.len >= 8 and std.mem.eql(u8, head[0..8], "!<arch>\n")) return .deb;
     return null;
@@ -57,12 +60,13 @@ pub fn install(ctx: *const Ctx, origins: *Origins, file: []const u8, name_overri
     var head_buf: [16]u8 = undefined;
     const head = readHead(ctx, abs, &head_buf);
     const kind = detect(abs, head) orelse {
-        ui.err("{s}: not a .deb, AppImage or pacman package", .{file});
+        ui.err("{s}: not a .deb, .rpm, AppImage or pacman package", .{file});
         return error.UnknownFileType;
     };
     switch (kind) {
         .pkg => try installPkgFile(ctx, origins, abs, .pkg, abs),
         .deb => try installDeb(ctx, origins, abs, known),
+        .rpm => try installRpm(ctx, origins, abs, known),
         .appimage => try installAppImage(ctx, origins, abs, name_override),
     }
 }
@@ -97,6 +101,20 @@ fn installDeb(ctx: *const Ctx, origins: *Origins, file: []const u8, known: anyty
     };
     report(ctx, r, "deb");
     try installPkgFile(ctx, origins, r.path, .deb, file);
+}
+
+fn installRpm(ctx: *const Ctx, origins: *Origins, file: []const u8, known: anytype) !void {
+    const work = try ctx.path("{s}/rpm/{s}", .{ ctx.cache_dir, std.fs.path.stem(file) });
+    Io.Dir.cwd().deleteTree(ctx.io, work) catch {};
+    try Io.Dir.cwd().createDirPath(ctx.io, work);
+
+    ui.info("converting {s} to a pacman package", .{std.fs.path.basename(file)});
+    const r = rpm.convert(ctx.io, ctx.arena, file, work, known.layout(), known) catch |e| {
+        ui.err("could not convert {s} ({s})", .{ file, @errorName(e) });
+        return error.BadPackage;
+    };
+    report(ctx, r, "rpm");
+    try installPkgFile(ctx, origins, r.path, .rpm, file);
 }
 
 pub fn report(ctx: *const Ctx, r: anytype, from: []const u8) void {
@@ -252,6 +270,8 @@ test "detect file kinds by name and magic" {
     try std.testing.expectEqual(Kind.appimage, detect("Obsidian-1.5.3.AppImage", "").?);
     try std.testing.expectEqual(Kind.appimage, detect("tool", "\x7fELF\x02\x01\x01\x00AI\x02").?);
     try std.testing.expectEqual(Kind.deb, detect("weird", "!<arch>\ndebian").?);
+    try std.testing.expectEqual(Kind.rpm, detect("htop-3.3.0-5.fc43.x86_64.rpm", "").?);
+    try std.testing.expectEqual(Kind.rpm, detect("download", "\xed\xab\xee\xdb\x03\x00").?);
     try std.testing.expect(detect("notes.txt", "hello world") == null);
 }
 

@@ -29,7 +29,7 @@ const help_text =
     \\mt - install anything on Arch with one command (malta works too)
     \\
     \\  mt install <name...>        install from the repos, the AUR or Flathub
-    \\  mt install <file>           install a .deb, AppImage or .pkg.tar.zst file
+    \\  mt install <file>           install a .deb, .rpm, AppImage or .pkg.tar.zst file
     \\  mt install --local <file>   same, spelled out
     \\  mt uninstall <name...>      remove it, wherever it came from (or: remove, rm)
     \\  mt search <words...>        search the repos, the AUR and Flathub at once
