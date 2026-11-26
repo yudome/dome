@@ -423,6 +423,7 @@ const Plan = struct {
         return true;
     }
 };
+
 pub fn installArgv(ctx: *const Ctx, ids: []const []const u8) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.arena, &.{ "flatpak", "install", "-y", "--noninteractive" });

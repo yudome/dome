@@ -263,9 +263,9 @@ pub fn showPlan(ctx: *const Ctx, verb: []const u8, rows: []const Planned) !void 
     var tb: [32]u8 = undefined;
     const from = try std.mem.join(ctx.arena, ", ", provs.items);
     const tail = if (total > 0) try ctx.path(", {s}", .{ui.size(&tb, total)}) else "";
-    var gb: [16]u8 = undefined;
-    const guess = if (install and total > 0)
-        try ctx.path(", download ~{s}", .{eta.format(&gb, eta.guess(total))})
+    var eb: [16]u8 = undefined;
+    const guess = if (verb.len == 0 and total > 0)
+        try ctx.path(", download ~{s}", .{eta.format(&eb, eta.guess(total))})
     else
         "";
     if (verb.len > 0) {
