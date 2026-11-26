@@ -157,10 +157,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     for (aur_targets.items) |p| try asked.append(ctx.arena, p.Name);
     try asked.appendSlice(ctx.arena, fp_t.items);
     for (files.items) |f| try asked.append(ctx.arena, std.fs.path.basename(f));
-    if (!ctx.confirm("Install {s}?", .{try std.mem.join(ctx.arena, ", ", asked.items)}, true)) {
-        ui.skip("nothing installed", .{});
-        return;
-    }
+    if (!ctx.confirm("Install {s}?", .{try std.mem.join(ctx.arena, ", ", asked.items)}, true)) return;
 
     var side: Side = .{ .ctx = ctx, .ids = fp_t.items, .argv = if (fp_t.items.len > 0) try flatpak.installArgv(ctx, fp_t.items) else &.{} };
     var group: Io.Group = .init;

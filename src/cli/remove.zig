@@ -75,10 +75,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
     if (fps.items.len > 0) ui.info("Flatpak apps:    {s}", .{try std.mem.join(ctx.arena, ", ", fps.items)});
     if (apps.items.len > 0) ui.info("AppImages:       {s}", .{try std.mem.join(ctx.arena, ", ", apps.items)});
-    if (!ctx.confirm("Uninstall {s}?", .{try std.mem.join(ctx.arena, ", ", names.items)}, true)) {
-        ui.skip("nothing removed", .{});
-        return;
-    }
+    if (!ctx.confirm("Uninstall {s}?", .{try std.mem.join(ctx.arena, ", ", names.items)}, true)) return;
 
     if (pac.items.len > 0) {
         if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
