@@ -10,4 +10,5 @@ test {
     _ = @import("core/deb.zig");
     _ = @import("core/inflate.zig");
     _ = @import("core/mirrors.zig");
+    _ = @import("core/pgp.zig");
 }
