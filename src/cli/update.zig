@@ -28,8 +28,14 @@ pub fn only(ctx: *const Ctx, names: []const []const u8) !void {
     var want: Sources = .{};
     if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
     var w = try World.load(ctx);
-    ui.info("syncing package lists", .{});
-    try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
+    if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
+    var sp = tui.Progress.begin(ctx, "malta · syncing package lists", 1);
+    defer sp.end();
+    sp.runPacman(&.{ ctx.pacman, "-Sy" }) catch |e| {
+        if (e == error.CommandFailed) sp.fail();
+        return e;
+    };
+    sp.end();
     try w.reloadSync();
     const p = try pending(ctx, &w, want);
     const items = try toItems(ctx, p.ups);
@@ -69,18 +75,14 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var w = try World.load(ctx);
     if (want.aur) aur.refreshInBackground(ctx);
     if (want.repo and !check) {
-        ui.info("syncing package lists", .{});
-        try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
-        try w.reloadSync();
+        repocli.refreshLatest(ctx);
         repocli.syncQuiet(ctx);
     }
 
-    const p = try pending(ctx, &w, want);
-    const ups = p.ups;
-
     if (check) {
+        const p = try pending(ctx, &w, want);
         var out = Out.init(ctx.arena);
-        for (ups) |u| {
+        for (p.ups) |u| {
             out.styled(.bold, u.name);
             out.print(" {s} -> ", .{u.from});
             out.styled(.green, u.to);
@@ -89,25 +91,36 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             out.print("\n", .{});
         }
         out.flush();
-        if (ups.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
-        ui.dim("    {d} updates. Run: mt update", .{ups.len});
+        if (p.ups.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
+        ui.dim("    {d} updates. Run: mt update", .{p.ups.len});
         return;
     }
 
-    const items = try toItems(ctx, ups);
-    if (items.len == 0) {
-        ui.skip("repo and AUR packages are up to date", .{});
-    } else if (tui.available(ctx)) {
-        if (try tui.pick(ctx, "malta · updates", "update", items) == .cancelled) for (items) |*it| {
-            it.on = false;
+    if (want.repo) {
+        if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
+        var up = tui.Progress.begin(ctx, "malta · updating packages", 1);
+        up.runPacman(&.{ ctx.pacman, "-Syu", "--noconfirm" }) catch |e| {
+            if (e == error.CommandFailed) up.fail();
+            return e;
         };
-    } else {
-        for (items) |it| ui.info("{s}  {s}", .{ it.label, it.detail });
-        if (!ctx.confirm("Update {d} package{s}?", .{ items.len, if (items.len == 1) "" else "s" }, true)) for (items) |*it| {
-            it.on = false;
-        };
+        up.end();
+        try w.reloadLocal();
+        try w.reloadSync();
     }
-    try apply(ctx, &w, want, p, items, skip_review);
+
+    if (want.aur) {
+        var ups: std.ArrayList(Upgrade) = .empty;
+        var targets: std.ArrayList(aur.Pkg) = .empty;
+        try aurUpgrades(ctx, &w, &ups, &targets);
+        if (targets.items.len > 0) try aur.buildAll(ctx, &w, try aur.resolve(ctx, &w, targets.items), skip_review);
+    }
+
+    if (want.flatpak) {
+        ui.info("updating Flatpak apps", .{});
+        try flatpak.update(ctx);
+    }
+    if (ctx.dry_run) return;
+    ui.success("system is up to date", .{});
 }
 
 fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const tui.Item, skip_review: bool) !void {
@@ -121,7 +134,13 @@ fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const t
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Su", "--noconfirm" });
         if (held.items.len > 0) try argv.appendSlice(ctx.arena, &.{ "--ignore", try std.mem.join(ctx.arena, ",", held.items) });
-        try ctx.runRoot(argv.items);
+        if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
+        var up = tui.Progress.begin(ctx, "malta · updating packages", n_repo - held.items.len);
+        up.runPacman(argv.items) catch |e| {
+            if (e == error.CommandFailed) up.fail();
+            return e;
+        };
+        up.end();
         try w.reloadLocal();
     }
 

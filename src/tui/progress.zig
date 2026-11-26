@@ -109,11 +109,11 @@ pub const Progress = struct {
     }
 
     pub fn runPacman(self: *Progress, argv: []const []const u8) !void {
-        if (!self.live) return self.ctx.runIn(try self.ctx.rootArgv(argv), null);
         const a = try self.ctx.arena.alloc([]const u8, argv.len + 1);
         a[0] = argv[0];
         a[1] = "--noprogressbar";
         @memcpy(a[2..], argv[1..]);
+        if (!self.live) return self.ctx.runIn(try self.ctx.rootArgv(a), null);
         self.auto = true;
         defer self.auto = false;
         self.log_off = 0;
