@@ -12,6 +12,7 @@ const mirrors = @import("../core/mirrors.zig");
 const provider = @import("../core/provider.zig");
 const tui = @import("../tui.zig");
 const ui = @import("../ui.zig");
+const translate = @import("../translate/arch.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var names: std.ArrayList([]const u8) = .empty;
@@ -192,10 +193,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (alongside) {
         try side.wait(&group);
     } else if (prepping) try prep.install(side.argv);
-    var known: aur.Provided = .{};
+    var installed: aur.Provided = .{};
+    var known: translate.Arch = undefined;
     if (files.items.len > 0) {
-        try known.addIndex(ctx.arena, w.sync);
-        try known.addIndex(ctx.arena, w.local);
+        try installed.addIndex(ctx.arena, w.local);
+        known = try translate.Arch.load(.{ .io = ctx.io, .gpa = ctx.arena, .dbpath = ctx.dbpath, .repos = w.repos, .cache_dir = ctx.cache_dir, .pacman_conf = ctx.pacman_conf });
+        known.local = &installed.set;
     }
     for (files.items) |f| {
         local.install(ctx, &w.origins, f, app_name, &known) catch |e| {

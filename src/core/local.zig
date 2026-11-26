@@ -91,14 +91,20 @@ fn installDeb(ctx: *const Ctx, origins: *Origins, file: []const u8, known: anyty
     try Io.Dir.cwd().createDirPath(ctx.io, work);
 
     ui.info("converting {s} to a pacman package", .{std.fs.path.basename(file)});
-    const r = deb.convert(ctx.io, ctx.arena, file, work, known) catch |e| {
+    const r = deb.convert(ctx.io, ctx.arena, file, work, known.layout(), known) catch |e| {
         ui.err("could not convert {s} ({s})", .{ file, @errorName(e) });
         return error.BadPackage;
     };
-    if (r.unmatched.len > 0)
-        ui.warn("no Arch match for: {s} (left out, the app may need them)", .{try std.mem.join(ctx.arena, ", ", r.unmatched)});
-    if (r.had_scripts) ui.notice("the .deb's install scripts will run as pacman install scripts", .{});
+    report(ctx, r, "deb");
     try installPkgFile(ctx, origins, r.path, .deb, file);
+}
+
+pub fn report(ctx: *const Ctx, r: anytype, from: []const u8) void {
+    if (r.depends.len > 0) ui.dim("{s} needs from Arch: {s}", .{ r.name, std.mem.join(ctx.arena, ", ", r.depends) catch "" });
+    if (r.unmatched.len > 0)
+        ui.warn("no Arch match for: {s} (left out, the app may need them)", .{std.mem.join(ctx.arena, ", ", r.unmatched) catch ""});
+    if (r.skipped_scripts.len > 0) ui.warn("skipped {s} scripts that need an interpreter Arch can't run: {s}", .{ from, std.mem.join(ctx.arena, ", ", r.skipped_scripts) catch "" });
+    if (r.had_scripts) ui.notice("the .{s}'s install scripts will run as pacman install scripts", .{from});
 }
 
 const DesktopInfo = struct {

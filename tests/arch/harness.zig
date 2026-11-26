@@ -588,7 +588,9 @@ fn debs() !void {
         check(t[0] ++ " man page packaged", has(out(&.{ "pacman", "-Ql", t[0] }), "/usr/share/man/"));
     }
     check("pacman had no warnings", !warned);
-    check("bat's shared libraries became dependencies", has(out(&.{ "pacman", "-Qi", "bat" }), "libgcc_s.so"));
+    const bat = out(&.{ "pacman", "-Qi", "bat" });
+    const owner = std.mem.trim(u8, out(&.{ "pacman", "-Qoq", "/usr/lib/libgcc_s.so.1" }), " \n");
+    check("bat's shared libraries became the Arch packages that ship them", owner.len > 0 and has(bat, owner) and has(bat, "glibc"));
     const o = out(&.{ "m", "list", "--source", "deb" });
     check("list --source deb shows all three", std.mem.count(u8, o, "\nripgrep ") + std.mem.count(u8, o, "\nbat ") + std.mem.count(u8, o, "\nfd ") == 3);
     _ = out(&.{ "m", "-y", "uninstall", "ripgrep", "bat", "fd" });
