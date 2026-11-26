@@ -3,8 +3,16 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
+const runCapture = @import("../ctx.zig").runCapture;
 const alpmdb = @import("alpmdb.zig");
 const unpack = @import("unpack.zig");
+const ostree = @import("ostree.zig");
+const fpdeploy = @import("fpdeploy.zig");
+const gv = @import("gvariant.zig");
+const ui = @import("../ui.zig");
+const Kf = fpdeploy.Kf;
+const eql = std.mem.eql;
+const startsWith = std.mem.startsWith;
 
 pub const App = struct {
     id: []const u8,
@@ -58,7 +66,7 @@ pub fn searchArgv(term: []const u8) [4][]const u8 {
 pub const index_magic = "#malta-flathub 1 ";
 
 pub fn loadIndex(ctx: *const Ctx) ?alpmdb.Index {
-    const user = ctx.env.get("FLATPAK_USER_DIR") orelse (ctx.path("{s}/flatpak", .{std.fs.path.dirname(ctx.data_dir) orelse "."}) catch return null);
+    const user = userDir(ctx, ctx.arena) catch return null;
     const system = ctx.env.get("FLATPAK_SYSTEM_DIR") orelse "/var/lib/flatpak";
     var files: std.ArrayList([]const u8) = .empty;
     var sig: std.ArrayList(u8) = .empty;
@@ -168,6 +176,253 @@ fn decode(gpa: Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
     }
     try out.appendSlice(gpa, rest);
 }
+
+pub fn userDir(ctx: *const Ctx, a: Allocator) ![]const u8 {
+    return ctx.env.get("FLATPAK_USER_DIR") orelse std.fmt.allocPrint(a, "{s}/flatpak", .{std.fs.path.dirname(ctx.data_dir) orelse "."});
+}
+
+pub const Native = enum { done, fallback };
+
+pub fn install(ctx: *const Ctx, ids: []const []const u8, argv: []const []const u8) !void {
+    if (try installNative(ctx, ids) == .fallback) try ctx.run(argv);
+}
+
+pub fn installNative(ctx: *const Ctx, ids: []const []const u8) !Native {
+    var arena: std.heap.ArenaAllocator = .init(ctx.gpa);
+    defer arena.deinit();
+    var p: Plan = .{ .ctx = ctx, .a = arena.allocator() };
+    p.go(ids) catch |e| {
+        const fatal = switch (e) {
+            error.BadSignature, error.BadChecksum, error.BadDelta, error.RefMismatch, error.BadObject, error.BadCommit => true,
+            else => p.started,
+        };
+        if (!fatal) {
+            if (ctx.verbose or ctx.dry_run) ui.dim("handing {s} to flatpak: {s}", .{ std.mem.join(p.a, ", ", ids) catch ids[0], if (e == error.Fallback) p.why else @errorName(e) });
+            return .fallback;
+        }
+        ui.err("couldn't install {s} from {s}: {s}", .{ std.mem.join(p.a, ", ", ids) catch ids[0], remote(ctx), switch (e) {
+            error.BadSignature => "a signature doesn't match the remote's key, nothing was installed",
+            error.BadChecksum, error.BadDelta, error.BadObject, error.BadCommit => "downloaded data doesn't match its checksum, nothing was installed",
+            error.RefMismatch => "the remote served a commit for another app, nothing was installed",
+            else => @errorName(e),
+        } });
+        return error.FlatpakFailed;
+    };
+    return .done;
+}
+
+const Step = struct { ref: []const u8, commit: ostree.Csum, subpaths: []const []const u8 = &.{}, err: ?anyerror = null };
+
+const Plan = struct {
+    ctx: *const Ctx,
+    a: Allocator,
+    F: Io.Dir = undefined,
+    arch: []const u8 = "",
+    cfg: Kf = .{},
+    summary: ostree.Summary = undefined,
+    names: []const []const u8 = &.{},
+    steps: std.ArrayList(Step) = .empty,
+    why: []const u8 = "",
+    started: bool = false,
+
+    fn no(p: *Plan, why: []const u8) error{Fallback} {
+        p.why = why;
+        return error.Fallback;
+    }
+
+    fn go(p: *Plan, ids: []const []const u8) !void {
+        const ctx = p.ctx;
+        const io = ctx.io;
+        if (ctx.env.get("MALTA_FLATPAK_USER") == null) return p.no("system installations go through flatpak");
+        p.arch = switch (builtin.cpu.arch) {
+            .x86_64 => "x86_64",
+            .aarch64 => "aarch64",
+            .x86 => "i386",
+            .arm => "arm",
+            else => return p.no("unknown architecture"),
+        };
+        const fdir = try userDir(ctx, p.a);
+        p.F = Io.Dir.cwd().openDir(io, fdir, .{}) catch return p.no("no user installation yet");
+        defer p.F.close(io);
+        const rname = remote(ctx);
+        p.cfg = try Kf.parse(p.a, try p.F.readFileAlloc(io, "repo/config", p.a, .limited(1 << 20)));
+        const group = try std.fmt.allocPrint(p.a, "remote \"{s}\"", .{rname});
+        const url = p.cfg.get(group, "url") orelse return p.no("the remote isn't configured");
+        if (!startsWith(u8, url, "http://") and !startsWith(u8, url, "https://")) return p.no("the remote isn't plain http");
+        for ([_][]const u8{ "xa.filter", "xa.authenticator-name", "xa.nodeps", "xa.disable" }) |k| if (p.cfg.get(group, k)) |v| if (v.len > 0 and !eql(u8, v, "false")) return p.no("the remote has settings mt doesn't handle");
+        var repo = try ostree.Repo.open(io, ctx.gpa, p.a, ctx.env, try std.fmt.allocPrint(p.a, "{s}/repo", .{fdir}), rname);
+        defer repo.deinit();
+        if (!repo.verify or !repo.verify_summary or repo.keyring.len == 0) return p.no("the remote isn't signature-checked");
+        repo.read_only = ctx.dry_run;
+        p.summary = try ostree.Summary.load(&repo, p.a, p.arch);
+        p.names = try p.summary.names(p.a);
+        for (ids) |id| try p.app(id);
+        if (ctx.dry_run) {
+            for (p.steps.items) |s| ui.dim("would pull and deploy {s} {s}", .{ s.ref, try std.mem.join(p.a, ",", s.subpaths) });
+            return;
+        }
+        var g: Io.Group = .init;
+        for (p.steps.items) |*s| g.async(io, pull, .{ &repo, s });
+        try g.await(io);
+        for (p.steps.items) |s| if (s.err) |e| return e;
+        p.started = true;
+        for (p.steps.items, 0..) |s, i| fpdeploy.deploy(io, ctx.gpa, fdir, s.ref, &ostree.hex(s.commit), rname, s.subpaths) catch |e| {
+            var j = if (e == error.AlreadyDeployed) i else i + 1;
+            while (j > 0) : (j -= 1) fpdeploy.undeploy(io, fdir, p.steps.items[j - 1].ref);
+            return e;
+        };
+        try fpdeploy.triggers(io, ctx.gpa, fdir, ctx.env.get("FLATPAK_TRIGGERSDIR") orelse "/usr/share/flatpak/triggers");
+        if (ctx.env.get("XDG_CACHE_HOME") orelse if (ctx.env.get("HOME")) |h| try std.fmt.allocPrint(p.a, "{s}/.cache", .{h}) else null) |c| Io.Dir.cwd().createDir(io, c, .fromMode(0o700)) catch {};
+        if (ctx.verbose) for (p.steps.items) |s| ui.dim("installed {s} without the flatpak CLI", .{s.ref});
+    }
+
+    fn pull(r: *ostree.Repo, s: *Step) void {
+        ostree.pull(r, s.ref, s.commit, s.subpaths) catch |e| {
+            s.err = e;
+        };
+    }
+
+    fn exists(p: *Plan, path: []const u8) bool {
+        p.F.access(p.ctx.io, path, .{ .follow_symlinks = false }) catch return false;
+        return true;
+    }
+
+    fn app(p: *Plan, id: []const u8) !void {
+        const prefix = try std.fmt.allocPrint(p.a, "app/{s}/{s}/", .{ id, p.arch });
+        var found: ?[]const u8 = null;
+        for (p.names) |n| if (startsWith(u8, n, prefix)) {
+            if (found != null) return p.no("the app has several branches");
+            found = n;
+        };
+        const ref = found orelse return p.no("the app isn't on the remote");
+        const r = try fpdeploy.Ref.parse(ref);
+        for (p.steps.items) |s| if (eql(u8, s.ref, ref)) return p.no("the app is named twice");
+        if (p.exists(try std.fmt.allocPrint(p.a, "app/{s}", .{id}))) return p.no("the app is already installed");
+        const info = (try p.summary.lookup(ref)).?;
+        if (info.other > 0) return p.no("the app has summary data mt doesn't handle");
+        const meta = Kf.parse(p.a, info.metadata) catch return p.no("the app's metadata can't be read");
+        if (meta.find("Extra Data") != null or meta.get("Application", "required-flatpak") != null) return p.no("the app needs flatpak itself");
+        const rt = try std.fmt.allocPrint(p.a, "runtime/{s}", .{meta.get("Application", "runtime") orelse return p.no("the app names no runtime")});
+        const rinfo = try p.summary.lookup(rt) orelse return p.no("the runtime isn't on the remote");
+        if (!try p.deployedAt(rt, rinfo.commit, &.{})) return p.no("the runtime isn't installed or isn't up to date");
+        const rmeta = Kf.parse(p.a, p.F.readFileAlloc(p.ctx.io, try std.fmt.allocPrint(p.a, "{s}/active/metadata", .{rt}), p.a, .limited(1 << 20)) catch "") catch return p.no("the runtime's metadata can't be read");
+        try p.extensions(rmeta, try fpdeploy.Ref.parse(rt), null);
+        try p.extensions(meta, r, id);
+        try p.steps.append(p.a, .{ .ref = ref, .commit = info.commit });
+    }
+
+    fn extensions(p: *Plan, meta: Kf, r: fpdeploy.Ref, app_id: ?[]const u8) !void {
+        for (meta.groups.items) |*g| {
+            if (!startsWith(u8, g.name, "Extension ")) continue;
+            const name = g.name["Extension ".len..];
+            const versions = g.get("versions") orelse g.get("version") orelse r.branch;
+            const subdirs = eql(u8, g.get("subdirectories") orelse "", "true");
+            for (p.names) |n| {
+                const x = fpdeploy.Ref.parse(n) catch continue;
+                if (!eql(u8, x.kind, "runtime") or !eql(u8, x.arch, p.arch)) continue;
+                if (!eql(u8, x.id, name) and !(subdirs and x.id.len > name.len and startsWith(u8, x.id, name) and x.id[name.len] == '.')) continue;
+                var vit = std.mem.tokenizeAny(u8, versions, "; ");
+                while (vit.next()) |v| {
+                    if (eql(u8, v, x.branch)) break;
+                } else continue;
+                try p.extension(g, n, x.id, name, app_id);
+            }
+        }
+    }
+
+    fn extension(p: *Plan, g: *const Kf.Group, ref: []const u8, id: []const u8, name: []const u8, app_id: ?[]const u8) !void {
+        const info = (try p.summary.lookup(ref)).?;
+        const locale = eql(u8, g.get("locale-subset") orelse "", "true") or std.mem.endsWith(u8, name, ".Locale");
+        const sub = if (locale) try p.languages() else &.{};
+        if (try p.deployedAt(ref, info.commit, sub)) return;
+        if (g.get("download-if")) |c| {
+            if (try p.condition(c, id, name)) return p.no(try std.fmt.allocPrint(p.a, "{s} might be installed too", .{ref}));
+            return;
+        }
+        if (eql(u8, g.get("no-autodownload") orelse "", "true") or eql(u8, g.get("autodownload") orelse "", "false")) return;
+        const own = if (app_id) |a| locale and info.other == 0 and eql(u8, id, name) and eql(u8, name, try std.fmt.allocPrint(p.a, "{s}.Locale", .{a})) and !p.exists(ref) else false;
+        if (!own) return p.no(try std.fmt.allocPrint(p.a, "{s} would be installed or updated too", .{ref}));
+        try p.steps.append(p.a, .{ .ref = ref, .commit = info.commit, .subpaths = sub });
+    }
+
+    fn condition(p: *Plan, c: []const u8, id: []const u8, name: []const u8) !bool {
+        var it = std.mem.tokenizeAny(u8, c, "; ");
+        while (it.next()) |one| if (try p.cond(one, id, name)) return true;
+        return false;
+    }
+
+    fn cond(p: *Plan, c: []const u8, id: []const u8, name: []const u8) !bool {
+        if (eql(u8, c, "active-gl-driver")) return p.glDriver(id, name);
+        if (eql(u8, c, "have-intel-gpu")) return p.module("i915") or p.module("xe");
+        if (startsWith(u8, c, "have-kernel-module-")) return p.module(c["have-kernel-module-".len..]);
+        if (eql(u8, c, "active-gtk-theme")) return p.gtkTheme(id, name);
+        return true;
+    }
+
+    fn module(p: *Plan, m: []const u8) bool {
+        var buf: [256]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "/sys/module/{s}", .{m}) catch return true;
+        Io.Dir.cwd().access(p.ctx.io, path, .{}) catch |e| return e != error.FileNotFound;
+        return true;
+    }
+
+    fn glDriver(p: *Plan, id: []const u8, name: []const u8) !bool {
+        if (p.ctx.env.get("FLATPAK_GL_DRIVERS") != null or id.len <= name.len) return true;
+        const drv = id[name.len + 1 ..];
+        if (eql(u8, drv, "default") or startsWith(u8, drv, "host")) return true;
+        var buf: [64]u8 = undefined;
+        const v = Io.Dir.cwd().readFile(p.ctx.io, "/sys/module/nvidia/version", &buf) catch |e| return e != error.FileNotFound;
+        const want = try std.fmt.allocPrint(p.a, "nvidia-{s}", .{std.mem.trim(u8, v, " \n")});
+        std.mem.replaceScalar(u8, want, '.', '-');
+        return eql(u8, drv, want);
+    }
+
+    fn gtkTheme(p: *Plan, id: []const u8, name: []const u8) !bool {
+        if (p.ctx.env.get("GTK_THEME") != null or id.len <= name.len) return true;
+        Io.Dir.cwd().access(p.ctx.io, "/usr/share/glib-2.0/schemas/org.gnome.desktop.interface.gschema.xml", .{}) catch |e| return e != error.FileNotFound;
+        const r = runCapture(p.ctx.io, p.a, &.{ "gsettings", "get", "org.gnome.desktop.interface", "gtk-theme" }, null, 4096) catch return true;
+        if (r.code != 0) return true;
+        const theme = std.mem.trim(u8, r.stdout, " \n'");
+        return eql(u8, id[name.len + 1 ..], theme);
+    }
+
+    fn languages(p: *Plan) ![]const []const u8 {
+        var set: std.ArrayList([]const u8) = .empty;
+        if (p.cfg.get("core", "xa.languages")) |l| try p.langs(&set, l, ';') else {
+            try p.langs(&set, p.ctx.env.get("LANGUAGE") orelse "", ':');
+            for ([_][]const u8{ "LC_ALL", "LC_MESSAGES", "LANG" }) |k| if (p.ctx.env.get(k)) |v| if (v.len > 0) {
+                try p.langs(&set, v, ':');
+                break;
+            };
+        }
+        if (p.cfg.get("core", "xa.extra-languages")) |l| try p.langs(&set, l, ';');
+        if (set.items.len != 1) return p.no("can't tell which languages flatpak would pick");
+        return p.a.dupe([]const u8, &.{try std.fmt.allocPrint(p.a, "/{s}", .{set.items[0]})});
+    }
+
+    fn langs(p: *Plan, set: *std.ArrayList([]const u8), text: []const u8, sep: u8) !void {
+        var it = std.mem.tokenizeScalar(u8, text, sep);
+        while (it.next()) |l| {
+            if (eql(u8, l, "C") or eql(u8, l, "POSIX") or startsWith(u8, l, "C.")) continue;
+            const code = l[0 .. std.mem.indexOfAny(u8, l, "_.@") orelse l.len];
+            for (code) |ch| if (!std.ascii.isLower(ch)) return p.no("can't tell which languages flatpak would pick");
+            if (code.len < 2 or code.len > 3 or (sep == ';' and code.len != l.len)) return p.no("can't tell which languages flatpak would pick");
+            for (set.items) |s| {
+                if (eql(u8, s, code)) break;
+            } else try set.append(p.a, code);
+        }
+    }
+
+    fn deployedAt(p: *Plan, ref: []const u8, commit: ostree.Csum, sub: []const []const u8) !bool {
+        const data = p.F.readFileAlloc(p.ctx.io, try std.fmt.allocPrint(p.a, "{s}/active/deploy", .{ref}), p.a, .limited(1 << 20)) catch return false;
+        const d: gv.Value = .{ .type = "(ssasta{sv})", .data = data };
+        if (!eql(u8, try (try d.child(0)).get([]const u8), remote(p.ctx)) or !eql(u8, try (try d.child(1)).get([]const u8), &ostree.hex(commit))) return false;
+        const s = try d.child(2);
+        if (try s.len() != sub.len) return false;
+        for (sub, 0..) |x, i| if (!eql(u8, try (try s.child(i)).get([]const u8), x)) return false;
+        return true;
+    }
+};
 
 pub fn installArgv(ctx: *const Ctx, ids: []const []const u8) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;

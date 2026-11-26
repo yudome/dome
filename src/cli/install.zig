@@ -123,7 +123,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         return;
     }
 
-    var side: Side = .{ .io = ctx.io, .argv = if (fp_t.items.len > 0) try flatpak.installArgv(ctx, fp_t.items) else &.{} };
+    var side: Side = .{ .ctx = ctx, .ids = fp_t.items, .argv = if (fp_t.items.len > 0) try flatpak.installArgv(ctx, fp_t.items) else &.{} };
     var group: Io.Group = .init;
     const alongside = fp_t.items.len > 0 and !ctx.dry_run and (repo_t.items.len > 0 or plan != null);
     if (alongside) group.async(ctx.io, Side.run, .{&side});
@@ -137,7 +137,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (plan) |p| try aur.buildAll(ctx, &w, p, skip_review);
     if (alongside) {
         try side.wait(&group);
-    } else if (fp_t.items.len > 0) try ctx.run(side.argv);
+    } else if (fp_t.items.len > 0) try flatpak.install(ctx, side.ids, side.argv);
     var known: aur.Provided = .{};
     if (files.items.len > 0) {
         try known.addIndex(ctx.arena, w.sync);
@@ -154,19 +154,23 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 }
 
 const Side = struct {
-    io: Io,
+    ctx: *const Ctx,
+    ids: []const []const u8,
     argv: []const []const u8,
+    native: anyerror!flatpak.Native = .fallback,
     report: ?ctxmod.Report = null,
     done: bool = false,
 
     fn run(self: *Side) void {
-        self.report = ctxmod.runCapture(self.io, std.heap.smp_allocator, self.argv, null, 64 * 1024 * 1024) catch null;
+        self.native = flatpak.installNative(self.ctx, self.ids);
+        if (self.native catch .done == .fallback) self.report = ctxmod.runCapture(self.ctx.io, std.heap.smp_allocator, self.argv, null, 64 * 1024 * 1024) catch null;
     }
 
     fn wait(self: *Side, group: *Io.Group) !void {
         if (self.done) return;
         self.done = true;
-        group.await(self.io) catch {};
+        group.await(self.ctx.io) catch {};
+        if (try self.native == .done) return;
         const r = self.report orelse return error.SpawnFailed;
         defer std.heap.smp_allocator.free(r.stdout);
         defer std.heap.smp_allocator.free(r.stderr);
