@@ -165,7 +165,9 @@ fn check(name: []const u8, good: bool) void {
 
 fn checkLog(name: []const u8, good: bool, log: []const u8) void {
     check(name, good);
-    if (!good) print("{s}\n", .{log[if (log.len > 3000) log.len - 3000 else 0..]});
+    if (good) return;
+    if (log.len <= 4000) return print("{s}\n", .{log});
+    print("{s}\n...\n{s}\n", .{ log[0..2000], log[log.len - 2000 ..] });
 }
 
 fn flatpak(args: []const []const u8) !u8 {
