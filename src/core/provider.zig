@@ -6,6 +6,8 @@ pub const Provider = enum {
     aur,
     flatpak,
     appimage,
+    deb,
+    rpm,
     file,
 
     pub fn label(self: Provider) []const u8 {
@@ -14,6 +16,8 @@ pub const Provider = enum {
             .aur => "AUR",
             .flatpak => "Flathub",
             .appimage => "AppImage",
+            .deb => "deb",
+            .rpm => "rpm",
             .file => "local file",
         };
     }

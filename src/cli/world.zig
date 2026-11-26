@@ -63,7 +63,10 @@ pub const World = struct {
     }
 
     pub fn sourceOf(w: *const World, name: []const u8) []const u8 {
-        if (w.origins.get(name)) |e| return e.source.label();
+        if (w.origins.get(name)) |e| {
+            if (e.source == .deb or e.source == .rpm) if (repoOfPath(e.path)) |repo| return repo;
+            return e.source.label();
+        }
         if (w.sync.get(name)) |p| return p.repo;
         if (w.aur) |idx| if (idx.get(name) != null) return "aur";
         return "foreign";
@@ -79,7 +82,9 @@ pub const World = struct {
             .aur => .aur,
             .flatpak => .flatpak,
             .appimage => .appimage,
-            .deb, .rpm, .pkg => .file,
+            .deb => .deb,
+            .rpm => .rpm,
+            .pkg => .file,
         };
         return if (w.sync.get(name) == null) .aur else .repo;
     }
@@ -99,6 +104,12 @@ pub const World = struct {
         w.origins.save(w.ctx.io) catch |e| ui.warn("could not save {s}: {s}", .{ w.origins.file, @errorName(e) });
     }
 
+    fn repoOfPath(path: []const u8) ?[]const u8 {
+        if (path.len == 0 or path[0] == '/') return null;
+        const i = std.mem.findScalar(u8, path, '/') orelse return null;
+        return path[0..i];
+    }
+
     pub fn suggest(w: *const World, term: []const u8, out: [][]const u8) []const []const u8 {
         var n: usize = 0;
         var it = w.sync.lines();
@@ -113,3 +124,9 @@ pub const World = struct {
         return out[0..n];
     }
 };
+
+test "repoOfPath" {
+    try std.testing.expectEqualStrings("fedora", World.repoOfPath("fedora/fastfetch").?);
+    try std.testing.expect(World.repoOfPath("/home/u/fastfetch.rpm") == null);
+    try std.testing.expect(World.repoOfPath("fastfetch.rpm") == null);
+}

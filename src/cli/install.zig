@@ -61,15 +61,36 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var fp_t: std.ArrayList([]const u8) = .empty;
     var aur_q: std.ArrayList([]const u8) = .empty;
     var skipped: std.ArrayList([]const u8) = .empty;
+    var named: std.ArrayList([]const u8) = .empty;
+    var aur_explicit: std.ArrayList([]const u8) = .empty;
+    const configured = repos.load(ctx) catch &[_]repos.Repo{};
     for (names.items) |n| {
         if (w.local.get(n) != null) {
             try skipped.append(ctx.arena, n);
             continue;
         }
+        if (std.mem.findScalar(u8, n, '/')) |slash| {
+            const prefix = n[0..slash];
+            const rest = n[slash + 1 ..];
+            if (std.mem.eql(u8, prefix, "aur")) {
+                try aur_q.append(ctx.arena, rest);
+                try aur_explicit.append(ctx.arena, rest);
+                continue;
+            }
+            if (std.mem.eql(u8, prefix, "flatpak") or std.mem.eql(u8, prefix, "flathub")) {
+                try fp_t.append(ctx.arena, rest);
+                continue;
+            }
+            if (hasRepo(configured, prefix)) {
+                try named.append(ctx.arena, n);
+                continue;
+            }
+        }
         switch (force orelse w.detect(n)) {
             .repo, .file, .appimage => try repo_t.append(ctx.arena, n),
             .aur => try aur_q.append(ctx.arena, n),
             .flatpak => try fp_t.append(ctx.arena, n),
+            .deb, .rpm => try repo_t.append(ctx.arena, n),
         }
     }
 
@@ -83,10 +104,40 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
     var added: std.ArrayList(repos.Rec) = .empty;
     var opened: []const repos.Opened = &.{};
+    if (named.items.len > 0 or (aur_q.items.len > 0 and force != .aur)) opened = try repos.openAll(ctx);
+    for (named.items) |n| {
+        const slash = std.mem.findScalar(u8, n, '/').?;
+        var hit = repos.find(opened, n);
+        if (hit == null) {
+            for (configured) |r| if (std.mem.eql(u8, r.name, n[0..slash])) {
+                ui.info("syncing {s}", .{r.name});
+                _ = repos.sync(ctx, r) catch 0;
+                opened = try repos.openAll(ctx);
+                hit = repos.find(opened, n);
+                break;
+            };
+        }
+        if (hit) |r| {
+            try added.append(ctx.arena, r);
+        } else {
+            ui.err("no package {s} in repo {s}", .{ n[slash + 1 ..], n[0..slash] });
+            return error.NotFound;
+        }
+    }
     if (aur_q.items.len > 0 and force != .aur) {
-        opened = try repos.openAll(ctx);
         var keep: std.ArrayList([]const u8) = .empty;
-        for (aur_q.items) |n| if (repos.find(opened, n)) |r| try added.append(ctx.arena, r) else try keep.append(ctx.arena, n);
+        for (aur_q.items) |n| {
+            var explicit = false;
+            for (aur_explicit.items) |x| if (std.mem.eql(u8, x, n)) {
+                explicit = true;
+                break;
+            };
+            if (!explicit) if (repos.find(opened, n)) |r| {
+                try added.append(ctx.arena, r);
+                continue;
+            };
+            try keep.append(ctx.arena, n);
+        }
         aur_q = keep;
     }
     if (repo_t.items.len == 0 and aur_q.items.len == 0 and fp_t.items.len == 0 and files.items.len == 0) {
@@ -316,6 +367,11 @@ pub fn showPlan(ctx: *const Ctx, verb: []const u8, rows: []const Planned) !void 
 fn addProvider(arena: std.mem.Allocator, list: *std.ArrayList([]const u8), label: []const u8) !void {
     for (list.items) |x| if (std.mem.eql(u8, x, label)) return;
     try list.append(arena, label);
+}
+
+fn hasRepo(list: []const repos.Repo, name: []const u8) bool {
+    for (list) |r| if (std.mem.eql(u8, r.name, name)) return true;
+    return false;
 }
 
 fn hasRow(rows: []const Planned, name: []const u8) bool {

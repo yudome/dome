@@ -25,6 +25,15 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         }
         const inst = w.local.get(name);
         const origin = w.origins.get(name);
+        if (origin) |o| if (o.source == .deb or o.source == .rpm) {
+            field(&out, "Name", name);
+            field(&out, "Version", o.version);
+            field(&out, "Source", try ctx.path("{s} ({s} repo)", .{ w.sourceOf(name), o.source.label() }));
+            installedField(&out, ctx, inst);
+            if (inst) |i| if (i.desc.len > 0) field(&out, "Description", i.desc);
+            out.print("\n", .{});
+            continue;
+        };
         if (w.sync.get(name)) |p| {
             field(&out, "Name", p.name);
             field(&out, "Version", p.version);
