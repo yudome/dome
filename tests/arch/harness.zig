@@ -12,6 +12,9 @@ const real_debs = .{
     .{ "ripgrep.deb", "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep_14.1.1-1_amd64.deb" },
     .{ "bat.deb", "https://github.com/sharkdp/bat/releases/download/v0.24.0/bat_0.24.0_amd64.deb" },
     .{ "fd.deb", "https://github.com/sharkdp/fd/releases/download/v10.2.0/fd_10.2.0_amd64.deb" },
+    .{ "gh.rpm", "https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.rpm" },
+    .{ "jcd.rpm", "https://packages.microsoft.com/fedora/42/prod/Packages/j/jcd-1.0.2-0.el8.x86_64.rpm" },
+    .{ "libmsquic.rpm", "https://packages.microsoft.com/fedora/42/prod/Packages/l/libmsquic-2.5.12-1.x86_64.rpm" },
 };
 
 var io: Io = undefined;
@@ -595,4 +598,28 @@ fn debs() !void {
     check("list --source deb shows all three", std.mem.count(u8, o, "\nripgrep ") + std.mem.count(u8, o, "\nbat ") + std.mem.count(u8, o, "\nfd ") == 3);
     _ = out(&.{ "m", "-y", "uninstall", "ripgrep", "bat", "fd" });
     check("tools removed", code(&.{ "pacman", "-Q", "ripgrep" }) != 0 and code(&.{ "pacman", "-Q", "bat" }) != 0 and code(&.{ "pacman", "-Q", "fd" }) != 0);
+
+    say("rpm files");
+    _ = out(&.{ "m", "-y", "install", "--local", "./gh.rpm" });
+    check("gh rpm installed", code(&.{ "pacman", "-Q", "gh" }) == 0);
+    check("gh from the rpm runs", has(out(&.{ "gh", "--version" }), "2.63.2"));
+    _ = out(&.{ "m", "-y", "install", "--local", "./jcd.rpm" });
+    check("jcd rpm installed with its files", code(&.{ "pacman", "-Q", "jcd" }) == 0 and has(out(&.{ "pacman", "-Ql", "jcd" }), "/usr/"));
+    const quic = out(&.{ "m", "-y", "install", "--local", "./libmsquic.rpm" });
+    check("libmsquic rpm installed", code(&.{ "pacman", "-Q", "libmsquic" }) == 0);
+    const lib = std.mem.trim(u8, out(&.{ "sh", "-c", "pacman -Qlq libmsquic | grep -m1 'libmsquic.so'" }), " \n");
+    const ldd = out(&.{ "ldd", lib });
+    var named = lib.len > 0;
+    var lines = std.mem.tokenizeScalar(u8, ldd, '\n');
+    while (lines.next()) |l| if (has(l, "not found")) {
+        named = named and has(quic, std.mem.trim(u8, l[0 .. std.mem.find(u8, l, " =>") orelse l.len], " \t"));
+    };
+    check("every library libmsquic lacks is named in the warning", named);
+    const quic_info = out(&.{ "pacman", "-Qi", "libmsquic" });
+    check("libmsquic depends on glibc through its sonames", has(quic_info, "glibc"));
+    check("rpm conversion reports what it could not match", has(quic, "needs from Arch") or has(quic, "no Arch match"));
+    const ro = out(&.{ "m", "list", "--source", "rpm" });
+    check("list --source rpm shows all three", has(ro, "gh ") and has(ro, "jcd ") and has(ro, "libmsquic "));
+    _ = out(&.{ "m", "-y", "uninstall", "gh", "jcd", "libmsquic" });
+    check("rpm packages removed", code(&.{ "pacman", "-Q", "gh" }) != 0 and code(&.{ "pacman", "-Q", "jcd" }) != 0 and code(&.{ "pacman", "-Q", "libmsquic" }) != 0);
 }
