@@ -710,6 +710,7 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !voi
     const fetcher = if (ctx.dry_run or unbuilt.items.len == 0) null else std.Thread.spawn(.{}, Sources.work, .{&sources}) catch null;
     defer if (fetcher) |t| t.join();
     var p = tui.Progress.begin(ctx, "malta · building AUR packages", todo.items.len);
+    p.manual_steps = true;
     defer p.end();
     if (plan.repo_deps.len > 0) {
         p.note("installing build dependencies: {s}", .{try std.mem.join(ctx.arena, ", ", plan.repo_deps)});

@@ -4,6 +4,7 @@ const ctxmod = @import("../ctx.zig");
 const Ctx = ctxmod.Ctx;
 const ui = @import("../ui/mod.zig");
 const eta = @import("../core/eta.zig");
+const mirrors = @import("../core/mirrors.zig");
 const screen = @import("screen.zig");
 const bar = @import("primitives/bar.zig");
 const spinner = @import("primitives/spinner.zig");
@@ -26,6 +27,8 @@ pub const Progress = struct {
     g_est: eta.Estimator = .{},
     g_got: u64 = 0,
     g_total: u64 = 0,
+    anim: f64 = 0,
+    manual_steps: bool = false,
 
     pub fn begin(ctx: *const Ctx, title: []const u8, total: usize) Progress {
         var p: Progress = .{ .ctx = ctx, .title = title, .total = total };
@@ -81,7 +84,7 @@ pub const Progress = struct {
         self.g_total = 0;
         for (dls) |d| {
             self.g_total += d.size;
-            self.g_got += @min(fileSize(self.ctx, d.path), d.size);
+            self.g_got += @min(mirrors.bytesOnDisk(self.ctx.io, d.path), d.size);
         }
         if (fetching > 0)
             self.say("\x1b[34m▸\x1b[0m", "Downloading {d} package{s}...", .{ fetching, if (fetching == 1) "" else "s" })
@@ -147,7 +150,7 @@ pub const Progress = struct {
         };
         while (!waiter.finished.load(.acquire)) {
             self.draw() catch {};
-            Io.sleep(io, .fromMilliseconds(80), .awake) catch {};
+            Io.sleep(io, .fromMilliseconds(50), .awake) catch {};
         }
         t.join();
         if (waiter.code != 0) return error.CommandFailed;
@@ -185,7 +188,7 @@ pub const Progress = struct {
             var pad: usize = 0;
             for (self.dls) |d| pad = @max(pad, d.name.len);
             pad = @min(pad, width / 3);
-            const bw = std.math.clamp(width -| (pad + 45), 4, 30);
+            const bw = std.math.clamp(width -| (pad + 45), 4, 36);
             if (!finished and self.g_total > 0) {
                 var tb: [32]u8 = undefined;
                 var eb: [16]u8 = undefined;
@@ -205,7 +208,7 @@ pub const Progress = struct {
             }
             var got_sum: u64 = 0;
             for (self.dls) |*d| {
-                const got = if (finished) d.size else @min(fileSize(self.ctx, d.path), d.size);
+                const got = if (finished) d.size else @min(mirrors.bytesOnDisk(self.ctx.io, d.path), d.size);
                 got_sum += got;
                 const done = finished or (d.size > 0 and got >= d.size);
                 if (!done) {
@@ -219,8 +222,9 @@ pub const Progress = struct {
                 const name = d.name[0..@min(d.name.len, pad)];
                 try w.print("\r\x1b[2K  {s}{s}\x1b[0m {s}", .{ if (done) "\x1b[32m" else "\x1b[34m", if (done) "✓" else glyph, name });
                 try w.splatByteAll(' ', pad - name.len + 1);
-                const ratio = if (d.size == 0) 0 else @as(f64, @floatFromInt(got)) / @as(f64, @floatFromInt(d.size));
-                try bar.draw(w, .{ .width = bw, .ratio = ratio, .phase = self.frame });
+                const target = if (d.size == 0) 0 else @as(f64, @floatFromInt(got)) / @as(f64, @floatFromInt(d.size));
+                const ratio = if (finished) 1 else approach(&d.shown, target);
+                try bar.draw(w, .{ .width = bw, .ratio = ratio });
                 var a: [32]u8 = undefined;
                 var b: [32]u8 = undefined;
                 var r: [32]u8 = undefined;
@@ -236,8 +240,21 @@ pub const Progress = struct {
             self.g_est.sample(got_sum, now);
         }
         if (self.label.len > 0 and (self.dls.len == 0 or self.auto)) {
-            const l = self.label[0..@min(self.label.len, width -| 8)];
-            try w.print("\r\x1b[2K  \x1b[94m{s}\x1b[0m {c}{s}...\n", .{ glyph, std.ascii.toUpper(l[0]), l[1..] });
+            var sb: [24]u8 = undefined;
+            const shown = @min(self.done, self.total);
+            const count = if (self.total > 0) std.fmt.bufPrint(&sb, " {d}/{d}", .{ shown, self.total }) catch "" else "";
+            const room = width -| (4 + count.len);
+            const bar_w = if (self.total > 0 and room >= 16) std.math.clamp(room / 2, 6, 32) else 0;
+            const label_room = @max(room -| (if (bar_w > 0) bar_w + 1 else 0), 1);
+            const l = self.label[0..@min(self.label.len, label_room)];
+            try w.print("\r\x1b[2K  \x1b[94m{s}\x1b[0m {c}{s}", .{ glyph, std.ascii.toUpper(l[0]), l[1..] });
+            if (bar_w > 0) {
+                try w.writeAll(" ");
+                const target = @as(f64, @floatFromInt(shown)) / @as(f64, @floatFromInt(self.total));
+                try bar.draw(w, .{ .width = bar_w, .ratio = approach(&self.anim, target) });
+                try w.writeAll(count);
+            } else try w.writeAll("...");
+            try w.writeAll("\n");
             rows += 1;
         }
         try w.writeAll("\r\x1b[J");
@@ -266,10 +283,17 @@ pub const Progress = struct {
     }
 
     fn parseLine(self: *Progress, raw: []const u8) void {
-        const l = std.mem.trimEnd(u8, if (std.mem.findScalarLast(u8, raw, '\r')) |i| raw[i + 1 ..] else raw, " \r");
-        if (std.mem.startsWith(u8, l, "Packages (")) {
+        var l = std.mem.trimEnd(u8, if (std.mem.findScalarLast(u8, raw, '\r')) |i| raw[i + 1 ..] else raw, " \r");
+        if (std.mem.startsWith(u8, l, "Packages (") or std.mem.startsWith(u8, l, "Package (")) {
             self.pkgs = self.ctx.arena.dupe(u8, l) catch "";
             return;
+        }
+        if (counterOf(l)) |c| {
+            l = c.rest;
+            if (verbOf(l) == null) {
+                if (l.len > 0) self.label = self.ctx.arena.dupe(u8, std.mem.trimEnd(u8, l, ". ")) catch l;
+                return;
+            }
         }
         if (std.mem.startsWith(u8, l, ":: Running post-transaction hooks")) {
             self.flush();
@@ -288,11 +312,32 @@ pub const Progress = struct {
         const v = verbOf(self.pending) orelse return;
         const name = self.pending[v.pacman.len..];
         const ver = if (std.mem.eql(u8, v.past, "uninstalled")) "" else versionOf(self.pkgs, name);
+        if (!self.manual_steps) self.done += 1;
         self.say("\x1b[32m✓\x1b[0m", "{s}{s}{s} {s}", .{ name, if (ver.len > 0) " " else "", ver, v.past });
     }
 };
 
-pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0, est: eta.Estimator = .{} };
+pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0, est: eta.Estimator = .{}, shown: f64 = 0 };
+
+fn approach(shown: *f64, target: f64) f64 {
+    const d = target - shown.*;
+    if (@abs(d) < 0.004) {
+        shown.* = target;
+        return target;
+    }
+    shown.* += d * 0.5;
+    return shown.*;
+}
+
+test approach {
+    var v: f64 = 0;
+    try std.testing.expect(approach(&v, 1) > 0 and v < 1);
+    var i: usize = 0;
+    while (i < 20) : (i += 1) _ = approach(&v, 1);
+    try std.testing.expectEqual(@as(f64, 1), v);
+    try std.testing.expectEqual(@as(f64, 1), approach(&v, 1));
+    try std.testing.expect(approach(&v, 0) < 1);
+}
 
 const Verb = struct { pacman: []const u8, shown: []const u8, past: []const u8 };
 
@@ -303,6 +348,18 @@ const verbs = [_]Verb{
     .{ .pacman = "downgrading ", .shown = "downgrading", .past = "downgraded" },
     .{ .pacman = "removing ", .shown = "uninstalling", .past = "uninstalled" },
 };
+
+const Counter = struct { current: usize, total: usize, rest: []const u8 };
+
+fn counterOf(l: []const u8) ?Counter {
+    if (l.len < 5 or l[0] != '(') return null;
+    const close = std.mem.findScalar(u8, l, ')') orelse return null;
+    const body = l[1..close];
+    const slash = std.mem.findScalar(u8, body, '/') orelse return null;
+    const current = std.fmt.parseInt(usize, std.mem.trim(u8, body[0..slash], " "), 10) catch return null;
+    const total = std.fmt.parseInt(usize, std.mem.trim(u8, body[slash + 1 ..], " "), 10) catch return null;
+    return .{ .current = current, .total = total, .rest = std.mem.trimStart(u8, l[close + 1 ..], " ") };
+}
 
 fn verbOf(l: []const u8) ?Verb {
     for (verbs) |v| if (std.mem.startsWith(u8, l, v.pacman) and l.len > v.pacman.len) return v;
@@ -327,14 +384,9 @@ test versionOf {
     try std.testing.expectEqualStrings("1.0-1", versionOf(pkgs, "libfoo-bar"));
     try std.testing.expectEqualStrings("", versionOf(pkgs, "nope"));
     try std.testing.expectEqualStrings("", versionOf("", "hello"));
+    try std.testing.expectEqualStrings("2.0-1", versionOf("Package (1) hello-2.0-1", "hello"));
     try std.testing.expectEqualStrings("uninstalled", verbOf("removing hello...").?.past);
     try std.testing.expect(verbOf("checking dependencies...") == null);
-}
-
-fn fileSize(ctx: *const Ctx, path: []const u8) u64 {
-    const f = Io.Dir.cwd().openFile(ctx.io, path, .{}) catch return 0;
-    defer f.close(ctx.io);
-    return (f.stat(ctx.io) catch return 0).size;
 }
 
 const Waiter = struct {
@@ -365,6 +417,17 @@ pub fn tail(s: []const u8, n: usize) []const u8 {
     }
     t = t[i..];
     return t;
+}
+
+test counterOf {
+    const c = counterOf("(3/7) installing firefox") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 3), c.current);
+    try std.testing.expectEqual(@as(usize, 7), c.total);
+    try std.testing.expectEqualStrings("installing firefox", c.rest);
+    try std.testing.expectEqualStrings("installed", verbOf(c.rest).?.past);
+    try std.testing.expectEqual(@as(usize, 2), counterOf("(2/133)  removing foo").?.current);
+    try std.testing.expect(counterOf("checking dependencies...") == null);
+    try std.testing.expect(counterOf("(1/2)") != null);
 }
 
 test tail {

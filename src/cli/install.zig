@@ -191,7 +191,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     errdefer if (alongside) side.wait(&group) catch {};
     if (repo_t.items.len > 0) {
         if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
-        var p = tui.Progress.begin(ctx, "malta · installing packages", 0);
+        var p = tui.Progress.begin(ctx, "malta · installing packages", resolved.len);
         defer p.end();
         if (!try installFromFiles(ctx, &w, repo_t.items, resolved, &p)) {
             var argv: std.ArrayList([]const u8) = .empty;
@@ -508,7 +508,7 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
             }
             if (finished) break;
             p.tick();
-            Io.sleep(ctx.io, .fromMilliseconds(80), .awake) catch {};
+            Io.sleep(ctx.io, .fromMilliseconds(50), .awake) catch {};
         }
         if (downloading) group.await(ctx.io) catch {};
         var ok = true;

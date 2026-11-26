@@ -95,7 +95,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, if (keep_deps) "-R" else "-Rns", "--noconfirm" });
         try argv.appendSlice(ctx.arena, pac.items);
-        var p = tui.Progress.begin(ctx, "malta · removing packages", 0);
+        var p = tui.Progress.begin(ctx, "malta · removing packages", pac.items.len);
         defer p.end();
         p.runPacman(argv.items) catch |e| {
             if (e == error.CommandFailed) p.fail();
