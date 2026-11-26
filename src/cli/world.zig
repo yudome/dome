@@ -38,8 +38,12 @@ pub const World = struct {
             .local = .{ .data = "" },
             .origins = try origins_mod.Origins.load(ctx.io, ctx.arena, ctx.state_dir),
         };
-        try w.reloadSync();
-        w.reloadLocal() catch |e| {
+        var local = ctx.io.async(alpmdb.loadLocalIndex, .{ ctx.io, ctx.arena, ctx.dbpath, try ctx.localIndexPath() });
+        w.reloadSync() catch |e| {
+            _ = local.cancel(ctx.io) catch {};
+            return e;
+        };
+        w.local = local.await(ctx.io) catch |e| {
             ui.err("can't read the pacman database at {s}/local ({s})", .{ ctx.dbpath, @errorName(e) });
             return e;
         };
