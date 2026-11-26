@@ -5,6 +5,7 @@ Talk in an TLDR mode and explain in an simple TLDR with the less amount of words
 NEVER commit or run any git write command until the user explicitly says commit or anything similar, no commits on your own ever
 When the user asks to commit, commit in small coherent blocks, never one big commit: stage whatever files each change touches
 When the user asks to commit, commit messages are one line only, no description and no footer, matching the style of the existing commits
+When the user asks to commit, commit ONLY the work this agent did in this session. Never stage or commit changes made by other agents, other tools, or the user. If a file contains mixed changes, stage only this agent's hunks (git add -p, or git apply --cached of the specific hunks); if that can't be isolated cleanly, leave it unstaged and say why
 NEVER install ANYTHING without telling the user first — packages, skills, MCP servers, plugins, everything. Say what is missing and why it is needed, then let the user choose exactly: (1) give root and install it now, (2) do not install, try another way, (3) do not install, I will do it myself. No install happens unless the user picks option 1.
 
 # Ponytail, lazy senior dev mode
