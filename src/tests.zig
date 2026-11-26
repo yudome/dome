@@ -20,4 +20,5 @@ test {
     _ = @import("sudo.zig");
     _ = @import("translate/db.zig");
     _ = @import("translate/needs.zig");
+    _ = @import("translate/arch.zig");
 }
