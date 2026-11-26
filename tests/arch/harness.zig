@@ -654,7 +654,7 @@ const Deb = struct { name: []const u8, ver: []const u8, arch: []const u8, deps: 
 const chain = [_]Deb{
     .{ .name = "maltachain", .ver = "1.0-1", .arch = "amd64", .deps = "maltachain-virtual, libc6 (>= 2.34)", .files = &.{.{ "data/usr/bin/maltachain", "#!/bin/sh\nexec /usr/lib/maltachain/greet\n" }} },
     .{ .name = "maltachain-lib", .ver = "1.4-1", .arch = "amd64", .deps = "maltachain-data (>= 2)", .provides = "maltachain-virtual", .files = &.{.{ "data/usr/lib/maltachain/greet", "#!/bin/sh\ncat /usr/share/maltachain/words\n" }} },
-    .{ .name = "maltachain-data", .ver = "2.1", .arch = "all", .files = &.{.{ "data/usr/share/maltachain/words", "hello from the chain\n" }} },
+    .{ .name = "maltachain-data", .ver = "2.1", .arch = "all", .files = &.{ .{ "data/usr/share/maltachain/words", "hello from the chain\n" }, .{ "data/usr/share/terminfo/x/xterm", "not a terminfo entry\n" } } },
 };
 
 const far = "Valid-Until: Fri, 01 Jan 2100 00:00:00 UTC\n";
@@ -781,7 +781,8 @@ fn ownApt() !void {
     check("search finds all three packages", has(o, "maltachain ") and has(o, "maltachain-lib") and has(o, "maltachain-data"));
     o = out(&.{ "m", "-y", "install", "maltachain" });
     check("the plan holds the whole chain", has(o, "3 packages") and has(o, "(deb repo)"));
-    check("app, library and data installed", all(&.{ "maltachain", "maltachain-lib", "maltachain-data" }));
+    checkLog("app, library and data installed", all(&.{ "maltachain", "maltachain-lib", "maltachain-data" }), o);
+    check("a dependency leaves out a file the system already has", has(o, "maltachain-data: left out 1 file") and has(out(&.{ "pacman", "-Qoq", "/usr/share/terminfo/x/xterm" }), "\nncurses\n"));
     check("the app runs through its chain", has(out(&.{"maltachain"}), "hello from the chain"));
     check("the virtual package went to the library that provides it", has(out(&.{ "pacman", "-Qi", "maltachain" }), "maltachain-"));
     check("the chain is installed as dependencies", has(out(&.{ "pacman", "-Qi", "maltachain-lib" }), "Installed as a dependency") and has(out(&.{ "pacman", "-Qi", "maltachain-data" }), "Installed as a dependency"));
