@@ -6,7 +6,8 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
-const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0, ok: bool = true, cachedMs: f64 = 0 };
+const Kind = enum { cmd, install, uninstall };
+const Timing = struct { group: []const u8, label: []const u8, ms: f64, rssKb: f64 = 0, cpuMs: f64 = 0, ok: bool = true, cachedMs: f64 = 0, kind: Kind = .cmd };
 const Check = struct { label: []const u8, pacman: u64, malta: u64 };
 
 const Row = struct {
@@ -124,19 +125,25 @@ fn markdown(io: Io, arena: Allocator, w: *Io.Writer, row: Row) !void {
     try w.print("### malta vs pacman\n\nLinux {s} · {s} × {d} · {d} installed · {d:.1} MB extra.db · median of {d} runs\n\n", .{ std.mem.trim(u8, proc(io, arena, "/proc/sys/kernel/osrelease"), "\n"), model, std.Thread.getCpuCount() catch 0, row.installed, @as(f64, @floatFromInt(row.extraDbBytes)) / 1e6, row.runs });
     try timingTable(w, row.timings);
     if (row.net.len > 0) {
-        var n: usize = 0;
-        while (n < row.net.len and row.net[n].cachedMs == 0) n += 1;
+        var ni: usize = 0;
+        while (ni < row.net.len and row.net[ni].kind == .cmd) ni += 1;
+        var nu = ni;
+        while (nu < row.net.len and row.net[nu].kind == .install) nu += 1;
         try w.print("\n### With the network: real repos, AUR and Flathub\n\nMedian of 5 runs. mt searches its local AUR and Flathub indexes, which it refreshes in the background at most once an hour. Faster is against the first command in each group.\n\n", .{});
-        try timingTable(w, row.net[0..n]);
+        try timingTable(w, row.net[0..ni]);
         try w.print("\n### Installs: download and install time\n\nMedian of 3 runs each. Download + install starts with nothing cached; install only runs again with the package already downloaded (and, for the AUR, already built). Download is the difference. Faster compares download + install.\n\n| Test | Command | Download + install | Install only | Download | Peak RAM | Faster |\n|:--|:--|--:|--:|--:|--:|--:|\n", .{});
         var group: []const u8 = "";
         var base: f64 = 0;
-        for (row.net[n..]) |t| {
+        for (row.net[ni..nu]) |t| {
             const first = !eql(u8, group, t.group);
             if (first) base = t.ms;
             group = t.group;
             try w.print("| {s} | {s} | {d:.0} ms | {d:.0} ms | {d:.0} ms | {d:.1} MB | ", .{ if (first) t.group else "", t.label, t.ms, t.cachedMs, @max(0, t.ms - t.cachedMs), t.rssKb / 1024 });
             if (!t.ok) try w.print("failed |\n", .{}) else if (first) try w.print("|\n", .{}) else try w.print("{d:.1}x |\n", .{base / t.ms});
+        }
+        if (nu < row.net.len) {
+            try w.print("\n### Uninstalls\n\nMedian of 3 runs each. Every run installs the package again with the stock tool first, then times the uninstall. Faster is against the first command in each group.\n\n", .{});
+            try timingTable(w, row.net[nu..]);
         }
     }
     try w.print("\n| Sanity check | pacman | malta | |\n|:--|--:|--:|:-:|\n", .{});
@@ -386,8 +393,17 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
         .{ fp, "flatpak install Flatseal", flatpak_app, .flatpak, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }) },
         .{ fp, "mt install Flatseal", flatpak_app, .flatpak, &(U ++ .{ "mt", "-y", "install", "--flatpak", flatpak_app }) },
     };
-    const out = try arena.alloc(Timing, cases.len);
-    for (cases, out) |c, *t| {
+    const Un = struct { []const u8, []const u8, []const u8, []const []const u8, []const []const u8 };
+    const uninstalls = [_]Un{
+        .{ "uninstall from the repos (tree)", "sudo pacman -R tree", "tree", &(U ++ .{ "sudo", "pacman", "-S", "--noconfirm", "tree" }), &(U ++ .{ "sudo", "pacman", "-R", "--noconfirm", "tree" }) },
+        .{ "uninstall from the repos (tree)", "paru -R tree", "tree", &(U ++ .{ "sudo", "pacman", "-S", "--noconfirm", "tree" }), &(U ++ .{ "paru", "-R", "--noconfirm", "tree" }) },
+        .{ "uninstall from the repos (tree)", "mt uninstall tree", "tree", &(U ++ .{ "sudo", "pacman", "-S", "--noconfirm", "tree" }), &(U ++ .{ "mt", "-y", "uninstall", "tree" }) },
+        .{ "uninstall from Flathub (Flatseal)", "flatpak uninstall Flatseal", flatpak_app, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }), &(U ++ .{ "flatpak", "uninstall", "--user", "-y", flatpak_app }) },
+        .{ "uninstall from Flathub (Flatseal)", "mt uninstall Flatseal", flatpak_app, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }), &(U ++ .{ "mt", "-y", "uninstall", flatpak_app }) },
+    };
+    const out = try arena.alloc(Timing, cases.len + uninstalls.len);
+    const installs = out[0..cases.len];
+    for (cases, installs) |c, *t| {
         const n: usize = if (c[2] == null) 5 else 3;
         const ms = try arena.alloc(f64, n);
         const kb = try arena.alloc(f64, n);
@@ -402,7 +418,7 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
                 if (c[2]) |p| ok = ok and try installed(io, arena, p);
             }
             if (cold) {
-                t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu) };
+                t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu), .kind = if (c[2] == null) .cmd else .install };
             } else t.cachedMs = median(ms);
             if (c[2] == null) break;
         }
@@ -411,6 +427,21 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
         if (c[2]) |p| _ = try quiet(io, &(U ++ .{ "mt", "-y", "uninstall", p }));
         const res = try std.process.run(arena, io, .{ .argv = c[4] });
         std.debug.print("bench: {s} failed\n{s}{s}\n", .{ c[1], res.stdout, res.stderr });
+    }
+    for (uninstalls, out[cases.len..]) |c, *t| {
+        const n = 3;
+        const ms = try arena.alloc(f64, n);
+        const kb = try arena.alloc(f64, n);
+        const cpu = try arena.alloc(f64, n);
+        var ok = true;
+        for (ms, kb, cpu) |*m, *k, *u| {
+            _ = try quiet(io, c[3]);
+            ok = try timed(io, c[4], m, k, u) and ok;
+            ok = ok and !(try installed(io, arena, c[2]));
+        }
+        t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu), .kind = .uninstall };
+        t.ok = ok;
+        if (!ok) std.debug.print("bench: {s} failed\n", .{c[1]});
     }
     return out;
 }
