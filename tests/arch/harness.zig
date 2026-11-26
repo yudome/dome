@@ -163,6 +163,11 @@ fn check(name: []const u8, good: bool) void {
     print("  {s} {s}\n", .{ if (good) "\x1b[32mok\x1b[0m  " else "\x1b[31mFAIL\x1b[0m", name });
 }
 
+fn checkLog(name: []const u8, good: bool, log: []const u8) void {
+    check(name, good);
+    if (!good) print("{s}\n", .{log[if (log.len > 3000) log.len - 3000 else 0..]});
+}
+
 fn flatpak(args: []const []const u8) !u8 {
     const state = env.get("FLATPAK_STUB_STATE") orelse "/tmp/flatpak-stub";
     try Io.Dir.cwd().createDirPath(io, state);
@@ -920,7 +925,7 @@ fn msApt() void {
     check("search shows moby-engine from it", has(out(&.{ "m", "search", "moby-engine", "--no-aur", "--no-flatpak" }), "moby-engine"));
     o = out(&.{ "m", "-y", "install", "moby-engine" });
     const moby = [_][]const u8{ "moby-engine", "moby-containerd", "moby-runc", "moby-tini" };
-    check("moby-engine pulls its chain of four from the repo", all(&moby));
+    checkLog("moby-engine pulls its chain of four from the repo", all(&moby), o);
     check("dockerd runs", has(out(&.{ "dockerd", "--version" }), "Docker version"));
     check("containerd's binaries are in place", code(&.{ "test", "-x", "/usr/bin/containerd" }) == 0 and code(&.{ "test", "-x", "/usr/bin/ctr" }) == 0);
     check("runc runs", has(out(&.{ "runc", "--version" }), "runc version"));
@@ -939,13 +944,13 @@ fn distro(name: []const u8, url: []const u8, suite: []const []const u8, key: []c
     check(fmt("{s} added after the signature check", .{name}), has(o, "signature checked"));
     print("{s}\n", .{line(o, "added ", true)});
     o = out(&.{ "m", "-y", "install", fmt("{s}/fortune-mod", .{name}), fmt("{s}/{s}", .{ name, data }) });
-    check(fmt("{s} fortune-mod installed with its chain", .{name}), all(&.{ "fortune-mod", data }) and has(o, " packages"));
+    checkLog(fmt("{s} fortune-mod installed with its chain", .{name}), all(&.{ "fortune-mod", data }) and has(o, " packages"), o);
     const fortune = fmt("{s}fortune", .{games});
     const f = run(null, &.{fortune});
     check(fmt("{s}'s fortune runs and prints a fortune", .{name}), f.code == 0 and std.mem.trim(u8, f.out, " \n").len > 0);
     check(fmt("{s}'s fortune misses no shared library", .{name}), !has(out(&.{ "ldd", fortune }), "not found"));
     o = out(&.{ "m", "-y", "install", fmt("{s}/sl", .{name}) });
-    check(fmt("{s} sl installed", .{name}), code(&.{ "pacman", "-Q", "sl" }) == 0);
+    checkLog(fmt("{s} sl installed", .{name}), code(&.{ "pacman", "-Q", "sl" }) == 0, o);
     check(fmt("{s}'s sl misses no shared library", .{name}), !has(out(&.{ "ldd", fmt("{s}sl", .{games}) }), "not found"));
     _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
     check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
