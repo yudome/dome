@@ -84,13 +84,13 @@ const Kind = enum { info, warn, success, err, notice, dim, skip, plain };
 fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: bool) void {
     if (quiet and kind != .err and kind != .warn) return;
     const prefix: []const u8, const style: ?Style = switch (kind) {
-        .info => .{ "==> ", .blue },
-        .warn => .{ "warning: ", .yellow },
-        .success => .{ "✓ ", .green },
-        .err => .{ "error: ", .red },
-        .notice => .{ "note: ", .cyan },
-        .dim => .{ "  ", .dim },
-        .skip => .{ "- ", .dim },
+        .info => .{ "  ▸ ", .blue },
+        .warn => .{ "  ! ", .yellow },
+        .success => .{ "  ✓ ", .green },
+        .err => .{ "  ✗ ", .red },
+        .notice => .{ "  ▸ ", .cyan },
+        .dim => .{ "    ", .dim },
+        .skip => .{ "  - ", .dim },
         .plain => .{ "", null },
     };
     var buf: [8192]u8 = undefined;
@@ -135,5 +135,18 @@ pub fn question(comptime fmt: []const u8, args: anytype) void {
     const q = quiet;
     quiet = false;
     defer quiet = q;
-    emit(.plain, "? " ++ fmt, args, false);
+    emit(.plain, "  ? " ++ fmt, args, false);
+}
+
+pub fn size(buf: []u8, bytes: u64) []const u8 {
+    const b: f64 = @floatFromInt(bytes);
+    if (bytes >= 1 << 30) return std.fmt.bufPrint(buf, "{d:.1} GB", .{b / (1 << 30)}) catch "";
+    if (bytes >= 1 << 20) return std.fmt.bufPrint(buf, "{d:.1} MB", .{b / (1 << 20)}) catch "";
+    return std.fmt.bufPrint(buf, "{d:.0} KB", .{b / 1024}) catch "";
+}
+
+test size {
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("4.6 MB", size(&buf, 4823449));
+    try std.testing.expectEqualStrings("12 KB", size(&buf, 12 * 1024));
 }
