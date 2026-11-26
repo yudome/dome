@@ -23,4 +23,6 @@ test {
     _ = @import("translate/arch.zig");
     _ = @import("translate/pkg.zig");
     _ = @import("core/rpm.zig");
+    _ = @import("repos/apt.zig");
+    _ = @import("repos/dnf.zig");
 }
