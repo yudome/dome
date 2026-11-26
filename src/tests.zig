@@ -22,4 +22,5 @@ test {
     _ = @import("translate/needs.zig");
     _ = @import("translate/arch.zig");
     _ = @import("translate/pkg.zig");
+    _ = @import("core/rpm.zig");
 }
