@@ -10,6 +10,7 @@ mt install paru-bin         # from the AUR (shows the PKGBUILD first)
 mt install org.gimp.GIMP    # from Flathub
 mt install --local ./LM_Studio-0.3.5-x86_64.AppImage
 mt install --local ./discord-0.0.70.deb      # turned into a pacman package
+mt install --local ./gh_2.63.2_linux_amd64.rpm
 mt install --local ./mypkg-1.0-1-x86_64.pkg.tar.zst
 
 mt search obs studio        # repos, AUR and Flathub at once; tick to install
@@ -20,6 +21,12 @@ mt update --check           # just show what would change
 mt uninstall discord        # remove and rm do the same
 mt uninstall                # pick from everything you installed
 mt tui                      # tabs: Updates, Installed, Search
+
+mt repo add ms https://packages.microsoft.com/ubuntu/24.04/prod noble main --key https://packages.microsoft.com/keys/microsoft.asc
+mt repo add fedora https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os --key ./RPM-GPG-KEY-fedora-44-primary
+mt install moby-engine      # from the added repo, with its whole dependency chain
+mt install fedora/fortune-mod   # pick the repo when Arch has the same name
+mt repo list | sync | remove ms
 ```
 
 In a terminal, `search`, `update` and `uninstall` open a full-screen menu: arrow
@@ -43,7 +50,8 @@ with `--repo`, `--aur` or `--flatpak`. Global flags: `-y` (don't ask),
 | repo     | `pacman -S --needed`                                                 | `pacman -Rns`     |
 | AUR      | snapshot → review → `makepkg` → `pacman -U` (deps marked `--asdeps`) | `pacman -Rns`     |
 | Flatpak  | malta itself for per-user Flathub apps, otherwise `flatpak install flathub …` (see below) | `flatpak uninstall` |
-| .deb     | converted by malta → `pacman -U` (see below)                        | `pacman -Rns`     |
+| .deb, .rpm | converted by malta → `pacman -U` (see below)                      | `pacman -Rns`     |
+| apt or dnf repo | signed index checked, package downloaded and checked, converted → `pacman -U` | `pacman -Rns` |
 | AppImage | copied to `~/.local/share/malta/appimages`, linked in `~/.local/bin`, desktop entry and icon extracted from the AppImage | malta deletes the files |
 | .pkg.tar.* | `pacman -U`                                                        | `pacman -Rns`     |
 
@@ -51,18 +59,55 @@ Everything that goes through pacman stays a normal pacman package, so pacman,
 paru and yay all keep working alongside malta. malta only remembers where
 non-repo packages came from, in `~/.local/state/malta/origins.tsv`.
 
-### .deb files
+### .deb and .rpm files
 
-malta converts a .deb itself, in Zig, with no debtap. It unpacks the .deb,
-moves files to Arch's layout (`/bin` and `/usr/sbin` → `/usr/bin`, `/lib` and
-`/lib64` → `/usr/lib`), writes a `.PKGINFO`, and hands the package to
-`pacman -U`. Each Debian dependency is matched to an Arch package: a short
-table for the usual renames (`libc6` → `glibc`, `libgtk-3-0` → `gtk3`, …),
-then the repos and installed packages. Dependencies with no match are left out
-and named in a warning. malta also reads the package's ELF files and adds every
-shared library they need that an Arch package provides, since .debs often leave
-some out. The .deb's install scripts (which, for example, put an app on your
-PATH) become pacman install scripts, run at the same moments dpkg would run them.
+malta converts both itself, in Zig, with no debtap, dpkg or rpm. It unpacks the
+package, moves files to Arch's layout (`/bin` and `/usr/sbin` → `/usr/bin`,
+`/lib`, `/lib64` and `/usr/lib/x86_64-linux-gnu` → `/usr/lib`), writes a
+`.PKGINFO`, and hands the package to `pacman -U`. An .rpm's payload is checked
+against the SHA-256 in its header while it unpacks.
+
+Dependencies go through one translator, not a hand-written list. It keeps a
+small memory-mapped database of keys, built from what you have installed and
+from Arch's own package lists: shared libraries (`so:libssl.so.3`), library
+package names (`libssl3`, `libssl3t64` and `libssl.so.3` all become
+`sn:libssl3`), programs
+(`bin:python3`), Python, Perl and pkg-config modules, and paths. A Debian
+`Depends` line and an rpm `Requires` line are both turned into those keys, and
+the first key that hits names the Arch package. When Arch has nothing, the
+repos you added are asked next. Dependencies with no match are left out and
+named in a warning. malta also reads the package's ELF files and adds every
+shared library they need, since packages often leave some out. Install scripts
+become pacman install scripts, run at the same moments dpkg or rpm would run
+them; ones that need an interpreter Arch can't run are skipped with a warning.
+Recommends and weak dependencies are not installed, like optional dependencies
+on Arch.
+
+### apt and dnf repos
+
+`mt repo add` takes an apt repo (url, suite, components) or a dnf repo (url)
+and its signing key, shows the key's fingerprint and asks before trusting it.
+Every sync checks the OpenPGP signature on `InRelease` (or `Release` with
+`Release.gpg`) or `repomd.xml.asc`, refuses an apt index past its
+`Valid-Until`, and checks each package list against the SHA-256 in the signed
+index. A dnf repo without a signed index is allowed with a notice, and then
+every package's own header signature is checked with the key before install.
+Each download is checked against the signed size and SHA-256 before it is
+converted. The package lists become one translator database per repo, newest
+version per name, so the full Ubuntu noble main and universe (70,853 packages)
+re-syncs in about a second.
+
+`mt install` looks in the Arch repos first, then your added repos, then the
+AUR, and `repo/name` picks one repo. A repo install plans the whole chain from
+the index before anything downloads: each dependency goes to Arch when Arch
+has it, otherwise to the added repos, and the plan is shown before you confirm.
+The packages you asked for are installed explicitly and the rest as
+dependencies, so `mt uninstall` removes the chain again. A dependency that
+ships files your system already has (Fedora's `ncurses-libs` next to Arch's
+`ncurses`, say) leaves those files out, so pacman sees no conflict and the
+missing libraries still arrive. `mt search` shows
+added repos too. The OpenPGP, cleartext, apt and dnf parsers were written from
+the RFCs and file formats, not from GPL code.
 
 ## Why it's fast
 
@@ -199,7 +244,8 @@ zig build -Drelease=true                         # zig-out/bin/mt and zig-out/bi
 zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
 zig build e2e                                    # 74 end-to-end checks in an Arch container
-zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd)
+zig build e2e-debs                               # real .deb and .rpm files (ripgrep, bat, fd, gh, jcd, libmsquic)
+zig build e2e-repos                              # signed, tampered and real apt and dnf repos
 zig build e2e-flatpak                            # 49 checks comparing mt and flatpak installs
 zig build try                                    # an Arch container to try the menus by hand
 zig build bench                                  # benchmarks (add -- --net for real installs)
@@ -214,6 +260,16 @@ flatpak.
 `zig build e2e-debs` downloads the real .debs, installs them, runs `rg`, `bat`
 and `fd --version`, checks with `ldd` that no shared library is missing and that
 bat's libraries became dependencies, then uninstalls them all.
+`zig build e2e-repos` builds a signed apt repo with a three-package chain,
+installs and removes it, and checks that 13 tampered repos and packages are
+refused: a changed package list, InRelease, Release, repomd.xml or
+primary.xml, a wrong key for either kind, an expired index, text added after
+the signature, a changed list on re-sync, a swapped .deb, and an .rpm with a
+changed header or payload. Then it installs real chains from
+Microsoft's apt and rpm repos, Ubuntu, Debian and Fedora, runs the programs and
+checks with `ldd` that no library is missing. It needs internet;
+`MALTA_E2E_REPOS` picks the parts and `MALTA_E2E_DOCKER_ARGS` adds docker
+flags such as a proxy.
 
 GitHub Actions runs `.github/workflows/ci.yml` (unit tests and the end-to-end
 suites) on every push, and `.github/workflows/bench.yml` on every push, every
