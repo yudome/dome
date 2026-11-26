@@ -4,6 +4,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
 const alpmdb = @import("alpmdb.zig");
+const unpack = @import("unpack.zig");
 
 pub const App = struct {
     id: []const u8,
@@ -74,20 +75,28 @@ pub fn loadIndex(ctx: *const Ctx) ?alpmdb.Index {
     var text: std.ArrayList(u8) = .empty;
     text.print(ctx.arena, "{s}{s}\n", .{ index_magic, sig.items }) catch return null;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
-    const buf = ctx.arena.alloc(u8, 1 << 20) catch return null;
-    for (files.items) |p| {
-        const f = Io.Dir.cwd().openFile(ctx.io, p, .{}) catch return null;
-        defer f.close(ctx.io);
-        var fr = f.reader(ctx.io, if (std.mem.endsWith(u8, p, ".gz")) buf[0 .. 64 * 1024] else buf);
-        var gz: std.compress.flate.Decompress = undefined;
-        const in = if (std.mem.endsWith(u8, p, ".gz")) blk: {
-            gz = .init(&fr.interface, .gzip, buf[64 * 1024 ..]);
-            break :blk &gz.reader;
-        } else &fr.interface;
-        indexAppstream(ctx.arena, in, &text, &seen) catch return null;
-    }
+    for (files.items) |p| unpack.readFile(ctx.io, ctx.gpa, p, Appstream{ .gpa = ctx.arena, .out = &text, .seen = &seen, .mark = text.items.len }) catch return null;
     return alpmdb.finish(ctx.io, ctx.arena, &text, path) catch null;
 }
+
+const Appstream = struct {
+    gpa: Allocator,
+    out: *std.ArrayList(u8),
+    seen: *std.StringHashMapUnmanaged(void),
+    mark: usize,
+
+    pub fn take(self: Appstream, in: *Io.Reader) !void {
+        return indexAppstream(self.gpa, in, self.out, self.seen);
+    }
+
+    pub fn reset(self: Appstream) void {
+        var it = std.mem.splitScalar(u8, self.out.items[self.mark..], '\n');
+        while (it.next()) |line| if (alpmdb.parseLine(line)) |p| {
+            _ = self.seen.remove(p.name);
+        };
+        self.out.items.len = self.mark;
+    }
+};
 
 const Field = enum { none, id, name, summary, bundle };
 
