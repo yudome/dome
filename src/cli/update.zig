@@ -90,7 +90,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         }
         out.flush();
         if (ups.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
-        ui.dim("{d} updates. Run: mt update", .{ups.len});
+        ui.dim("    {d} updates. Run: mt update", .{ups.len});
         return;
     }
 

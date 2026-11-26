@@ -89,7 +89,7 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
         .success => .{ "  ✓ ", .green },
         .err => .{ "  ✗ ", .red },
         .notice => .{ "  ▸ ", .cyan },
-        .dim => .{ "    ", .dim },
+        .dim => .{ "", .dim },
         .skip => .{ "  - ", .dim },
         .plain => .{ "", null },
         .top => .{ "  ┌─ ", .blue },

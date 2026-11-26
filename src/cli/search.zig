@@ -89,7 +89,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var out = Out.init(ctx.arena);
     for (hits) |h| printEntry(&out, h.source, h.name, h.version, h.desc, h.installed, h.extra);
     out.flush();
-    ui.dim("{d} found (repos {d}, AUR {d}, Flathub {d}). Install with: mt install <name>", .{ total, n_repo, n_aur, n_fp });
+    ui.dim("    {d} found (repos {d}, AUR {d}, Flathub {d}). Install with: mt install <name>", .{ total, n_repo, n_aur, n_fp });
 }
 
 pub const Found = struct { hits: []Hit, n_repo: usize, n_aur: usize, n_fp: usize, aur_failed: bool };
