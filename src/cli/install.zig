@@ -64,7 +64,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             continue;
         }
         switch (force orelse w.detect(n)) {
-            .repo, .file => try repo_t.append(ctx.arena, n),
+            .repo, .file, .appimage => try repo_t.append(ctx.arena, n),
             .aur => try aur_q.append(ctx.arena, n),
             .flatpak => try fp_t.append(ctx.arena, n),
         }
@@ -238,12 +238,10 @@ pub fn showPlan(ctx: *const Ctx, verb: []const u8, rows: []const Planned) !void 
     var total: u64 = 0;
     var np: usize = 0;
     var vp: usize = 0;
-    var mixed = false;
     var provs: std.ArrayList([]const u8) = .empty;
-    for (rows, 0..) |r, i| {
+    for (rows) |r| {
         total += r.size;
         try addProvider(ctx.arena, &provs, r.provider.label());
-        if (i > 0 and r.provider != rows[0].provider) mixed = true;
         np = @max(np, r.name.len);
         vp = @max(vp, r.version.len);
     }
@@ -260,22 +258,12 @@ pub fn showPlan(ctx: *const Ctx, verb: []const u8, rows: []const Planned) !void 
             break :blk std.fmt.bufPrint(&eb, "~{s}", .{eta.format(&gb, eta.guess(r.size))}) catch "";
         } else "";
         const pos: ui.Row = if (i == 0) .top else if (i + 1 == ordered.items.len) .end else .mid;
-        if (mixed) {
-            if (install) {
-                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .e = est, .p = r.provider.label() };
-                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}  {[p]s}", args);
-            } else {
-                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .p = r.provider.label() };
-                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args);
-            }
+        if (install) {
+            const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .e = est, .p = r.provider.label() };
+            if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}  {[p]s}", args);
         } else {
-            if (install) {
-                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .e = est };
-                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}", args);
-            } else {
-                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size };
-                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}", args);
-            }
+            const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .p = r.provider.label() };
+            if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args);
         }
     }
     var tb: [32]u8 = undefined;
