@@ -261,6 +261,20 @@ task("bench")
 		import("daemon_bench").run(path.directory(dir), dir, out)
 	end)
 
+task("dead-code")
+	set_category("action")
+	set_menu {
+		usage = "xmake dead-code [--strict]",
+		description = "list Zig declarations nothing references",
+		options = {
+			{ nil, "strict", "k", nil, "fail when anything is unused" },
+		}
+	}
+	on_run(function ()
+		import("core.base.option")
+		import("dead_code").run(path.directory(dir), dir, option.get("strict"))
+	end)
+
 target("fsd")
 	set_kind("phony")
 	set_default(false)

@@ -64,6 +64,7 @@ xmake orchestrates, it does not replace the real builders.
 | `xmake lockscreen` | the lock screen preview app |
 | `xmake test` | daemon parsers/protocol tests, plugin conformance, QML lint, the kit and face checks, and every app plus the shell loaded in a headless cage |
 | `xmake bench` | headless daemon cold build, size, start, idle RSS and spawns, then `yudaemond bench` against `bench/baseline.json` |
+| `xmake dead-code` | list Zig declarations in `daemon/src` that nothing references; `--strict` fails on findings |
 | `xmake vm ...` | VM images and the image build bench; running VMs are `yudae vm` |
 | `xmake doctor` | host and VM checks, `--json` for machines |
 
