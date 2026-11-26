@@ -37,7 +37,12 @@ pub const Stanzas = struct {
     pub fn next(it: *Stanzas) ?Stanza {
         while (it.pos < it.text.len and (it.text[it.pos] == '\n' or it.text[it.pos] == '\r')) it.pos += 1;
         if (it.pos >= it.text.len) return null;
-        const end = mem.findPos(u8, it.text, it.pos, "\n\n") orelse it.text.len;
+        var end = it.pos;
+        while (mem.findScalarPos(u8, it.text, end, '\n')) |nl| {
+            end = nl;
+            if (nl + 1 >= it.text.len or it.text[nl + 1] == '\n') break;
+            end = nl + 1;
+        } else end = it.text.len;
         const s: Stanza = .{ .text = it.text[it.pos..end] };
         it.pos = end;
         return s;
@@ -114,22 +119,31 @@ pub const Pkg = struct {
     provides: []const u8,
 };
 
+const pkg_fields = [_][]const u8{ "Package", "Version", "Architecture", "Filename", "SHA256", "Size", "Description", "Depends", "Pre-Depends", "Provides" };
+
 pub fn pkg(s: Stanza) ?Pkg {
-    const name = s.get("Package");
-    const file = s.get("Filename");
-    const sum = s.get("SHA256");
-    if (name.len == 0 or file.len == 0 or sum.len != 64 or mem.find(u8, file, "..") != null) return null;
+    var v: [pkg_fields.len][]const u8 = @splat("");
+    var lines = mem.splitScalar(u8, s.text, '\n');
+    while (lines.next()) |l| {
+        if (l.len == 0 or l[0] == ' ' or l[0] == '\t') continue;
+        const colon = mem.findScalar(u8, l, ':') orelse continue;
+        for (pkg_fields, &v) |f, *slot| if (slot.len == 0 and std.ascii.eqlIgnoreCase(l[0..colon], f)) {
+            slot.* = mem.trim(u8, l[colon + 1 ..], " \t\r");
+            break;
+        };
+    }
+    if (v[0].len == 0 or v[3].len == 0 or v[4].len != 64 or mem.find(u8, v[3], "..") != null) return null;
     return .{
-        .name = name,
-        .version = s.get("Version"),
-        .arch = s.get("Architecture"),
-        .filename = file,
-        .sha256 = sum,
-        .size = std.fmt.parseInt(u64, s.get("Size"), 10) catch 0,
-        .desc = s.get("Description"),
-        .depends = s.get("Depends"),
-        .pre_depends = s.get("Pre-Depends"),
-        .provides = s.get("Provides"),
+        .name = v[0],
+        .version = v[1],
+        .arch = v[2],
+        .filename = v[3],
+        .sha256 = v[4],
+        .size = std.fmt.parseInt(u64, v[5], 10) catch 0,
+        .desc = v[6],
+        .depends = v[7],
+        .pre_depends = v[8],
+        .provides = v[9],
     };
 }
 
