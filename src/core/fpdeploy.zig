@@ -803,7 +803,8 @@ fn appdata(a: Allocator, xml: []const u8, id: []const u8, d: *Dict) !void {
     var rtype: []const u8 = "";
     var aid: ?[]const u8 = null;
     var rattrs: std.ArrayList([2][]const u8) = .empty;
-    while (try x.next()) |t| switch (t) {
+    var shut = false;
+    while (if (shut) @as(?Xml.Tok, .{ .close = "" }) else try x.next()) |t| switch (t) {
         .open => |e| {
             const as = try Xml.attrs(a, e.attrs);
             if (comp == null) {
@@ -835,12 +836,12 @@ fn appdata(a: Allocator, xml: []const u8, id: []const u8, d: *Dict) !void {
                 aid = if (eql(u8, child, "content_rating") and eql(u8, e.name, "content_attribute")) Xml.attr(as, "id") else null;
                 text.clearRetainingCapacity();
             }
-            if (e.empty) {
-                if (comp != null and depth == comp.? + 1 and aid != null) try rattrs.append(a, .{ aid.?, "" });
-            } else depth += 1;
+            depth += 1;
+            shut = e.empty;
         },
         .text, .cdata => |s| if (comp) |c| if (depth == c + 1 or (depth == c + 2 and aid != null)) try text.appendSlice(a, if (t == .text) try decode(a, s) else s),
         .close => {
+            shut = false;
             if (depth == 0) return error.BadXml;
             depth -= 1;
             const c = comp orelse continue;
@@ -966,4 +967,20 @@ test "deploy file matches flatpak" {
         }
     }
     try std.testing.expectEqual(@as(?i64, 1793491200), date("2026-11-01"));
+}
+
+test "empty appstream elements count like flatpak" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d: Dict = .empty;
+    try appdata(a, "<components><component><id>org.x.A</id><name>A</name><content_rating type=\"oars-1.1\"/></component></components>", "org.x.A", &d);
+    const r = d.get("appdata-content-rating") orelse return error.MissingKey;
+    try std.testing.expectEqualStrings("oars-1.1", try (try r.child(0)).get([]const u8));
+    try std.testing.expectEqual(@as(usize, 0), try (try r.child(1)).len());
+    d = .empty;
+    try appdata(a, "<components><component><id>org.x.A</id><content_rating type=\"oars-1.1\"><content_attribute id=\"violence-cartoon\"/></content_rating></component></components>", "org.x.A", &d);
+    const e = try (try d.get("appdata-content-rating").?.child(1)).child(0);
+    try std.testing.expectEqualStrings("violence-cartoon", try (try e.child(0)).get([]const u8));
+    try std.testing.expectEqualStrings("", try (try e.child(1)).get([]const u8));
 }
