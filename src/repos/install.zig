@@ -8,6 +8,7 @@ const deb = @import("../core/deb.zig");
 const rpm = @import("../core/rpm.zig");
 const translate = @import("../translate/arch.zig");
 const pkg = @import("../translate/pkg.zig");
+const tui = @import("../tui/mod.zig");
 const repo = @import("repo.zig");
 
 pub const Item = struct { rec: repo.Rec, arch_name: []const u8, dep: bool, path: []const u8 = "", result: ?pkg.Result = null };
@@ -112,6 +113,10 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
     for (targets) |t| try names.append(ctx.arena, t.name);
     if (!ctx.confirm("Install {s}?", .{try mem.join(ctx.arena, ", ", names.items)}, true)) return;
 
+    if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
+    var p = tui.Progress.begin(ctx, "malta · installing packages", chain.items.items.len);
+    defer p.end();
+
     var keys: std.StringHashMapUnmanaged([]const u8) = .empty;
     const planned = chain.items.items.len;
     var i: usize = 0;
@@ -121,7 +126,7 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
         const dir = try ctx.path("{s}/repos/{s}/pkgs", .{ ctx.cache_dir, r.repo });
         const file = try ctx.path("{s}/{s}", .{ dir, std.fs.path.basename(r.url) });
         if (repo.checkFile(ctx.io, file, r.sha256, r.size)) |_| {} else |_| {
-            ui.info("downloading {s} from {s}", .{ r.name, r.repo });
+            p.step("downloading {s} from {s}", .{ r.name, r.repo });
             repo.fetch(ctx, r.url, file) catch {
                 ui.err("couldn't download {s}", .{r.url});
                 return error.NetworkFailed;
@@ -164,16 +169,24 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
         if (res.unmatched.len > 0) ui.warn("{s}: no match for {s}", .{ res.name, try mem.join(ctx.arena, ", ", res.unmatched) });
         if (res.present > 0) ui.dim("{s}: left out {d} file{s} your system already has", .{ res.name, res.present, if (res.present == 1) "" else "s" });
         if (res.skipped_scripts.len > 0) ui.warn("{s}: skipped scripts that need an interpreter Arch can't run: {s}", .{ res.name, try mem.join(ctx.arena, ", ", res.skipped_scripts) });
+        p.finishStep();
     }
 
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-U", "--noconfirm" });
     for (chain.items.items) |it| try argv.append(ctx.arena, it.path);
-    try ctx.runRoot(argv.items);
+    p.runPacman(argv.items) catch |e| {
+        if (e == error.CommandFailed) p.fail();
+        return e;
+    };
     var deps: std.ArrayList([]const u8) = .empty;
     try deps.appendSlice(ctx.arena, &.{ ctx.pacman, "-D", "--asdeps" });
     for (chain.items.items) |it| if (it.dep) try deps.append(ctx.arena, it.result.?.name);
-    if (deps.items.len > 3) ctx.runRoot(deps.items) catch {};
+    if (deps.items.len > 3) {
+        p.label = "";
+        p.run(try ctx.rootArgv(deps.items), null) catch {};
+    }
+    p.end();
     if (ctx.dry_run) return;
     for (chain.items.items) |it| {
         const res = it.result.?;
