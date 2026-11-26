@@ -8,6 +8,7 @@ const aur = @import("../core/aur.zig");
 const vercmp = @import("../core/vercmp.zig").vercmp;
 const flatpak = @import("../core/flatpak.zig");
 const ui = @import("../ui.zig");
+const repocli = @import("repo.zig");
 const tui = @import("../tui.zig");
 
 pub const Upgrade = struct { name: []const u8, from: []const u8, to: []const u8, source: []const u8 };
@@ -71,6 +72,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         ui.info("syncing package lists", .{});
         try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
         try w.reloadSync();
+        repocli.syncQuiet(ctx);
     }
 
     const p = try pending(ctx, &w, want);
