@@ -5,8 +5,8 @@ const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
 const alpmdb = @import("alpmdb.zig");
 const unpack = @import("unpack.zig");
-const ui = @import("../ui.zig");
-const tui = @import("../tui.zig");
+const ui = @import("../ui/mod.zig");
+const tui = @import("../tui/mod.zig");
 const runCapture = @import("../ctx.zig").runCapture;
 
 pub const Pkg = struct {

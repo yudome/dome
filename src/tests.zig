@@ -6,7 +6,7 @@ test {
     _ = @import("core/aur.zig");
     _ = @import("core/flatpak.zig");
     _ = @import("core/local.zig");
-    _ = @import("tui.zig");
+    _ = @import("tui/mod.zig");
     _ = @import("core/eta.zig");
     _ = @import("core/deb.zig");
     _ = @import("core/inflate.zig");
@@ -15,7 +15,7 @@ test {
     _ = @import("core/gvariant.zig");
     _ = @import("core/ostree.zig");
     _ = @import("core/fpdeploy.zig");
-    _ = @import("ui.zig");
+    _ = @import("ui/mod.zig");
     _ = @import("cli/install.zig");
     _ = @import("sudo.zig");
     _ = @import("translate/db.zig");

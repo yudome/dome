@@ -4,7 +4,7 @@ const Out = @import("../ctx.zig").Out;
 const World = @import("world.zig").World;
 const aur = @import("../core/aur.zig");
 const flatpak = @import("../core/flatpak.zig");
-const ui = @import("../ui.zig");
+const ui = @import("../ui/mod.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len == 0) {

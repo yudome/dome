@@ -7,8 +7,8 @@ const Sources = @import("world.zig").Sources;
 const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const flatpak = @import("../core/flatpak.zig");
-const ui = @import("../ui.zig");
-const tui = @import("../tui.zig");
+const ui = @import("../ui/mod.zig");
+const tui = @import("../tui/mod.zig");
 const install = @import("install.zig");
 const repos = @import("../repos/repo.zig");
 

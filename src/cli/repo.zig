@@ -2,7 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 const mem = std.mem;
 const Ctx = @import("../ctx.zig").Ctx;
-const ui = @import("../ui.zig");
+const ui = @import("../ui/mod.zig");
 const pgp = @import("../core/pgp.zig");
 const repo = @import("../repos/repo.zig");
 

@@ -44,7 +44,8 @@ Not lazy about: understanding the problem (read it fully and trace the real flow
 src/main.zig       command dispatch, help, exit codes (the binary is mt, malta is a copy)
 src/cli/           one file per command: install remove (uninstall, rm) search update list info, world.zig loads the databases
 src/core/          alpmdb (pacman db reader), aur, flatpak, local (files), deb (.deb to pacman), origins, vercmp, pacmanconf
-src/ui.zig         plain colored output; src/tui.zig full-screen pickers and the progress screen (libvaxis)
+src/ui/mod.zig     plain colored output; src/tui/mod.zig full-screen pickers (screen.zig) and the progress
+                   screen (progress.zig); src/tui/primitives/ has bar.zig and spinner.zig
 src/ctx.zig        shared context, running commands, root via sudo
 tests/arch/        harness.zig: end-to-end tests in a throwaway archlinux container (zig build e2e, e2e-debs, try)
 src/bench.zig      zig build bench (--md for markdown): pacman vs malta in a container; db, results.jsonl and baseline.json go in the gitignored bench/

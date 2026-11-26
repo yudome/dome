@@ -3,7 +3,7 @@ const Io = std.Io;
 const Ctx = @import("../ctx.zig").Ctx;
 const origins_mod = @import("origins.zig");
 const Origins = origins_mod.Origins;
-const ui = @import("../ui.zig");
+const ui = @import("../ui/mod.zig");
 const deb = @import("deb.zig");
 const rpm = @import("rpm.zig");
 

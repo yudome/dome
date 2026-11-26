@@ -1,7 +1,7 @@
 const std = @import("std");
 const build_options = @import("build_options");
 const Ctx = @import("ctx.zig").Ctx;
-const ui = @import("ui.zig");
+const ui = @import("ui/mod.zig");
 const sudo = @import("sudo.zig");
 
 const install = @import("cli/install.zig");

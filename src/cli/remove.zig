@@ -3,8 +3,8 @@ const Ctx = @import("../ctx.zig").Ctx;
 const World = @import("world.zig").World;
 const flatpak = @import("../core/flatpak.zig");
 const local = @import("../core/local.zig");
-const ui = @import("../ui.zig");
-const tui = @import("../tui.zig");
+const ui = @import("../ui/mod.zig");
+const tui = @import("../tui/mod.zig");
 const list = @import("list.zig");
 const install = @import("install.zig");
 

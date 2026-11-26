@@ -1,7 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
-const ui = @import("ui.zig");
+const ui = @import("ui/mod.zig");
 
 pub const Report = struct {
     code: u8,

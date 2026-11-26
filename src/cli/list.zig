@@ -4,7 +4,7 @@ const Out = @import("../ctx.zig").Out;
 const World = @import("world.zig").World;
 const alpmdb = @import("../core/alpmdb.zig");
 const flatpak = @import("../core/flatpak.zig");
-const ui = @import("../ui.zig");
+const ui = @import("../ui/mod.zig");
 
 pub const Row = struct { name: []const u8, version: []const u8, source: []const u8 };
 

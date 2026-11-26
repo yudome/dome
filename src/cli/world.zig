@@ -5,7 +5,7 @@ const pacmanconf = @import("../core/pacmanconf.zig");
 const origins_mod = @import("../core/origins.zig");
 const aur = @import("../core/aur.zig");
 const provider = @import("../core/provider.zig");
-const ui = @import("../ui.zig");
+const ui = @import("../ui/mod.zig");
 
 pub const Sources = struct {
     repo: bool = true,

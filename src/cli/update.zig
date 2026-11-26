@@ -7,9 +7,9 @@ const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const vercmp = @import("../core/vercmp.zig").vercmp;
 const flatpak = @import("../core/flatpak.zig");
-const ui = @import("../ui.zig");
+const ui = @import("../ui/mod.zig");
+const tui = @import("../tui/mod.zig");
 const repocli = @import("repo.zig");
-const tui = @import("../tui.zig");
 
 pub const Upgrade = struct { name: []const u8, from: []const u8, to: []const u8, source: []const u8 };
 
