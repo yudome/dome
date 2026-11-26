@@ -79,7 +79,7 @@ pub fn writeStderrAll(bytes: []const u8) void {
     Io.File.stderr().writeStreamingAll(io, bytes) catch {};
 }
 
-const Kind = enum { info, warn, success, err, notice, dim, skip, plain };
+const Kind = enum { info, warn, success, err, notice, dim, skip, plain, top, branch };
 
 fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: bool) void {
     if (quiet and kind != .err and kind != .warn) return;
@@ -92,6 +92,8 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
         .dim => .{ "    ", .dim },
         .skip => .{ "  - ", .dim },
         .plain => .{ "", null },
+        .top => .{ "  ┌─ ", .blue },
+        .branch => .{ "  ├─ ", .blue },
     };
     var buf: [8192]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
@@ -127,6 +129,9 @@ pub fn skip(comptime fmt: []const u8, args: anytype) void {
 }
 pub fn plain(comptime fmt: []const u8, args: anytype) void {
     emit(.plain, fmt, args, true);
+}
+pub fn branch(first: bool, comptime fmt: []const u8, args: anytype) void {
+    if (first) emit(.top, fmt, args, true) else emit(.branch, fmt, args, true);
 }
 pub fn blankLine() void {
     if (!quiet) writeStderrAll("\n");

@@ -544,9 +544,12 @@ pub const Progress = struct {
         if (self.live) self.draw() catch {};
     }
 
-    pub fn downloading(self: *Progress, dls: []Dl) void {
+    pub fn downloading(self: *Progress, dls: []Dl, fetching: usize) void {
         if (!self.live) return;
-        self.say("\x1b[34m▸\x1b[0m", "Downloading {d} package{s}...", .{ dls.len, if (dls.len == 1) "" else "s" });
+        if (fetching > 0)
+            self.say("\x1b[34m▸\x1b[0m", "Downloading {d} package{s}...", .{ fetching, if (fetching == 1) "" else "s" })
+        else
+            self.say("\x1b[34m▸\x1b[0m", "{d} package{s} already downloaded", .{ dls.len, if (dls.len == 1) "" else "s" });
         self.dls = dls;
         self.draw() catch {};
     }
@@ -573,7 +576,10 @@ pub const Progress = struct {
         self.log_off = 0;
         self.pkgs = "";
         self.pending = "";
-        self.label = "checking dependencies";
+        self.label = "preparing";
+        for (argv) |x| if (std.mem.eql(u8, x, "-U") or std.mem.eql(u8, x, "-S")) {
+            self.label = "verifying packages";
+        };
         try self.run(try self.ctx.rootArgv(a), null);
         self.scan();
         self.flush();
@@ -651,10 +657,10 @@ pub const Progress = struct {
                 try w.print("\r\x1b[2K  {s}{s}\x1b[0m {s}", .{ if (done) "\x1b[32m" else "\x1b[34m", if (done) "✓" else glyph, name });
                 try w.splatByteAll(' ', pad - name.len + 1);
                 const filled = if (d.size == 0) 0 else bw * got / d.size;
-                try w.writeAll("\x1b[34m");
+                try w.writeAll("\x1b[94m");
                 for (0..filled) |_| try w.writeAll("━");
-                try w.writeAll("\x1b[0m\x1b[2m");
-                for (filled..bw) |_| try w.writeAll("─");
+                try w.writeAll("\x1b[0m\x1b[37m");
+                for (filled..bw) |_| try w.writeAll("━");
                 var a: [32]u8 = undefined;
                 var b: [32]u8 = undefined;
                 var r: [32]u8 = undefined;
