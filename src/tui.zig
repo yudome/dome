@@ -33,12 +33,15 @@ const Screen = struct {
         errdefer self.tty.deinit();
         self.vx = try vaxis.init(ctx.io, ctx.gpa, @constCast(ctx.env), .{});
         self.loop = .init(ctx.io, &self.tty, &self.vx);
+        try self.loop.installResizeHandler();
+        errdefer self.loop.uninstallResizeHandler();
         try self.loop.start();
         try self.vx.enterAltScreen(self.tty.writer());
         try self.vx.queryTerminal(self.tty.writer(), .fromMilliseconds(250));
     }
 
     fn close(self: *Screen) void {
+        self.loop.uninstallResizeHandler();
         self.loop.stop();
         self.vx.deinit(self.gpa, self.tty.writer());
         self.tty.deinit();
