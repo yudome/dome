@@ -75,10 +75,16 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
 
     if (pac.items.len > 0) {
+        if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, if (keep_deps) "-R" else "-Rns", "--noconfirm" });
         try argv.appendSlice(ctx.arena, pac.items);
-        try ctx.runRoot(argv.items);
+        var p = tui.Progress.begin(ctx, "malta · removing packages", 0);
+        defer p.end();
+        p.runPacman(argv.items) catch |e| {
+            if (e == error.CommandFailed) p.fail();
+            return e;
+        };
         for (pac.items) |n| w.origins.remove(n);
     }
     if (fps.items.len > 0) try flatpak.remove(ctx, fps.items);

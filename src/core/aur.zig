@@ -701,7 +701,7 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !voi
         try todo.append(ctx.arena, b);
     }
     if (todo.items.len == 0) return;
-    if (tui.available(ctx)) try ctx.cacheSudo();
+    if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
     const conf = try makepkgConf(ctx);
     var unbuilt: std.ArrayList(*Build) = .empty;
     for (todo.items) |b| if (!try isBuilt(ctx, b)) try unbuilt.append(ctx.arena, b);

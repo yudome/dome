@@ -11,7 +11,11 @@ const Event = union(enum) {
 };
 
 pub fn available(ctx: *const Ctx) bool {
-    if (ctx.yes or ctx.dry_run or ctx.env.get("MALTA_NO_TUI") != null) return false;
+    return !ctx.yes and screenAvailable(ctx);
+}
+
+pub fn screenAvailable(ctx: *const Ctx) bool {
+    if (ctx.dry_run or ctx.env.get("MALTA_NO_TUI") != null) return false;
     if (std.mem.eql(u8, ctx.env.get("TERM") orelse "dumb", "dumb")) return false;
     return ui.stdinIsInteractive() and ui.stdoutIsInteractive();
 }
@@ -81,7 +85,7 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
             try s.render();
             const ev = try s.loop.nextEvent();
             try s.handle(ev);
-            if (ev == .key_press and (ev.key_press.matches('c', .{ .ctrl = true }) or ev.key_press.matches('q', .{}))) return .cancelled;
+            if (ev == .key_press and (ev.key_press.matches('c', .{ .ctrl = true }) or ev.key_press.matches('q', .{}))) return null;
             continue;
         }
         const h: usize = win.height;
@@ -89,12 +93,14 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
         if (cursor < top) top = cursor;
         if (cursor >= top + list_h) top = cursor + 1 - list_h;
 
-        var chosen: usize = 0;
-        for (items) |it| chosen += @intFromBool(it.on);
-        var head_buf: [128]u8 = undefined;
-        const head = std.fmt.bufPrint(&head_buf, "  {d} of {d} selected", .{ chosen, items.len }) catch "";
         const c = text(win, 0, 1, title, accent);
-        _ = text(win, 0, c, head, faint);
+        if (multi) {
+            var chosen: usize = 0;
+            for (items) |it| chosen += @intFromBool(it.on);
+            var head_buf: [128]u8 = undefined;
+            const head = std.fmt.bufPrint(&head_buf, "  {d} of {d} selected", .{ chosen, items.len }) catch "";
+            _ = text(win, 0, c, head, faint);
+        }
 
         var row: u16 = 2;
         var i = top;
@@ -106,7 +112,7 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
             const sel = i == cursor;
             const base: vaxis.Style = if (sel) .{ .reverse = true } else .{};
             if (sel) win.child(.{ .y_off = row, .height = 1 }).fill(.{ .style = base });
-            var col = text(win, row, 1, if (it.on) "[x] " else "[ ] ", base);
+            var col = text(win, row, 1, if (multi) (if (it.on) "[x] " else "[ ] ") else "", base);
             if (it.tag.len > 0) {
                 var st = base;
                 st.fg = .{ .index = ui.sourceStyle(it.tag).ansi() };
@@ -124,7 +130,10 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
             }
         }
         var help_buf: [160]u8 = undefined;
-        const help = std.fmt.bufPrint(&help_buf, "space select · a all · enter {s} · q cancel", .{action}) catch "";
+        const help = if (multi)
+            std.fmt.bufPrint(&help_buf, "space select · a all · enter {s} · q cancel", .{action}) catch ""
+        else
+            "j/k move · enter open · q quit";
         _ = text(win, @intCast(h - 1), 1, help, faint);
         try s.render();
 
@@ -134,9 +143,9 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
         const k = ev.key_press;
         const page = @max(list_h, 1);
         if (k.matches('c', .{ .ctrl = true }) or k.matches('q', .{}) or k.matches(vaxis.Key.escape, .{})) {
-            return .cancelled;
+            return null;
         } else if (k.matches(vaxis.Key.enter, .{})) {
-            return .confirmed;
+            return cursor;
         } else if (k.matches(vaxis.Key.down, .{}) or k.matches('j', .{})) {
             if (cursor + 1 < items.len) cursor += 1;
         } else if (k.matches(vaxis.Key.up, .{}) or k.matches('k', .{})) {
@@ -149,10 +158,10 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
             cursor = 0;
         } else if (k.matches(vaxis.Key.end, .{}) or k.matches('G', .{})) {
             cursor = items.len -| 1;
-        } else if (k.matches(vaxis.Key.space, .{})) {
+        } else if (multi and k.matches(vaxis.Key.space, .{})) {
             if (items.len > 0) items[cursor].on = !items[cursor].on;
             if (cursor + 1 < items.len) cursor += 1;
-        } else if (k.matches('a', .{})) {
+        } else if (multi and k.matches('a', .{})) {
             var all = true;
             for (items) |it| all = all and it.on;
             for (items) |*it| it.on = !all;
@@ -168,10 +177,11 @@ pub const Progress = struct {
     label: []const u8 = "",
     log_path: []const u8 = "",
     screen: ?*Screen = null,
+    auto: bool = false,
 
     pub fn begin(ctx: *const Ctx, title: []const u8, total: usize) Progress {
         var p: Progress = .{ .ctx = ctx, .title = title, .total = total };
-        if (!available(ctx)) return p;
+        if (!screenAvailable(ctx)) return p;
         const s = ctx.arena.create(Screen) catch return p;
         s.* = .{};
         s.open(ctx) catch return p;
@@ -215,6 +225,23 @@ pub const Progress = struct {
         ui.writeStderrAll(tail(log, 25));
     }
 
+    pub fn tick(self: *Progress) void {
+        if (self.screen != null) self.draw() catch {};
+    }
+
+    pub fn runPacman(self: *Progress, argv: []const []const u8) !void {
+        if (self.screen == null) return self.ctx.runIn(try self.ctx.rootArgv(argv), null);
+        const a = try self.ctx.arena.alloc([]const u8, argv.len + 1);
+        a[0] = argv[0];
+        a[1] = "--noprogressbar";
+        @memcpy(a[2..], argv[1..]);
+        self.done = 0;
+        self.total = 0;
+        self.auto = true;
+        defer self.auto = false;
+        try self.run(try self.ctx.rootArgv(a), null);
+    }
+
     pub fn run(self: *Progress, argv: []const []const u8, cwd: ?[]const u8) !void {
         const s = self.screen orelse return self.ctx.runIn(argv, cwd);
         const io = self.ctx.io;
@@ -251,6 +278,7 @@ pub const Progress = struct {
 
     fn draw(self: *Progress) !void {
         const s = self.screen orelse return;
+        if (self.auto) self.scan();
         const win = s.vx.window();
         win.clear();
         win.hideCursor();
@@ -258,30 +286,100 @@ pub const Progress = struct {
         _ = text(win, 0, 1, self.title, accent);
 
         const w: usize = if (win.width > 30) @min(win.width - 20, 60) else 10;
-        const filled = if (self.total == 0) w else w * self.done / self.total;
+        const filled = if (self.total == 0) 0 else w * @min(self.done, self.total) / self.total;
         var bar: std.ArrayList(u8) = .empty;
         for (0..w) |i| bar.appendSlice(self.ctx.arena, if (i < filled) "█" else "░") catch {};
         const col = text(win, 2, 1, bar.items, .{ .fg = .{ .index = 2 } });
-        var cnt_buf: [64]u8 = undefined;
-        _ = text(win, 2, col + 1, std.fmt.bufPrint(&cnt_buf, "{d} of {d}", .{ self.done, self.total }) catch "", .{});
+        if (self.total > 0) {
+            var cnt_buf: [64]u8 = undefined;
+            _ = text(win, 2, col + 1, std.fmt.bufPrint(&cnt_buf, "{d} of {d}", .{ @min(self.done, self.total), self.total }) catch "", .{});
+        }
         _ = text(win, 3, 1, "▸ ", accent);
         _ = text(win, 3, 3, self.label, .{ .bold = true });
 
         if (win.height > 7) {
             const room: usize = win.height - 7;
-            const log = readTail(self.ctx, self.log_path, 16 * 1024);
+            var log_buf: [16 * 1024]u8 = undefined;
+            const log = readTail(self.ctx, self.log_path, &log_buf);
             const lines = tail(log, room);
             var it = std.mem.splitScalar(u8, lines, '\n');
             var row: u16 = 5;
+            var clean_buf: [16 * 1024]u8 = undefined;
+            var used: usize = 0;
             while (it.next()) |l| : (row += 1) {
                 if (row >= win.height - 1) break;
-                _ = text(win, row, 3, clean(self.ctx.arena, l), faint);
+                const c = clean(clean_buf[used..], l);
+                used += c.len;
+                _ = text(win, row, 3, c, faint);
             }
         }
         _ = text(win, win.height - 1, 1, "ctrl-c stop", faint);
         try s.render();
     }
+
+    fn scan(self: *Progress) void {
+        var buf: [16 * 1024]u8 = undefined;
+        const r = parsePacman(readTail(self.ctx, self.log_path, &buf));
+        if (r.total > 0) self.total = r.total;
+        self.done = if (self.total > 0) @min(r.done, self.total) else r.done;
+        if (r.label.len > 0 and !std.mem.eql(u8, r.label, self.label)) self.label = self.ctx.arena.dupe(u8, r.label) catch self.label;
+    }
 };
+
+const Parsed = struct { total: usize = 0, done: usize = 0, label: []const u8 = "" };
+
+fn parsePacman(log: []const u8) Parsed {
+    var r: Parsed = .{};
+    var it = std.mem.splitScalar(u8, log, '\n');
+    while (it.next()) |raw| {
+        const l = std.mem.trimEnd(u8, if (std.mem.findScalarLast(u8, raw, '\r')) |i| raw[i + 1 ..] else raw, " \r");
+        if (std.mem.startsWith(u8, l, "Packages (")) {
+            if (std.mem.findScalar(u8, l, ')')) |close| r.total = std.fmt.parseInt(usize, l["Packages (".len..close], 10) catch r.total;
+            continue;
+        }
+        if (!isPkgLine(l)) continue;
+        r.done += 1;
+        r.label = std.mem.trimEnd(u8, if (std.mem.endsWith(u8, l, "...")) l[0 .. l.len - 3] else l, " ");
+    }
+    return r;
+}
+
+test parsePacman {
+    const install_log =
+        \\$ sudo pacman -U --noprogressbar --needed --noconfirm hello.pkg.tar.zst
+        \\checking dependencies...
+        \\resolving dependencies...
+        \\looking for conflicting packages...
+        \\
+        \\Packages (2) libdep-1.0-1  hello-2.0-1
+        \\
+        \\Total Installed Size:  0.20 MiB
+        \\
+        \\:: Proceed with installation? [Y/n]
+        \\:: Processing package changes...
+        \\installing libdep...
+        \\installing hello...
+        \\:: Running post-transaction hooks...
+        \\(1/2) Arming ConditionNeedsUpdate...
+        \\(2/2) Reloading system bus configuration...
+    ;
+    const r = parsePacman(install_log);
+    try std.testing.expectEqual(@as(usize, 2), r.total);
+    try std.testing.expectEqual(@as(usize, 2), r.done);
+    try std.testing.expectEqualStrings("installing hello", r.label);
+
+    const remove_log =
+        \\Packages (1) hello-2.0-1
+        \\
+        \\:: Processing package changes...
+        \\removing hello...
+    ;
+    const q = parsePacman(remove_log);
+    try std.testing.expectEqual(@as(usize, 1), q.total);
+    try std.testing.expectEqual(@as(usize, 1), q.done);
+    try std.testing.expectEqualStrings("removing hello", q.label);
+    try std.testing.expectEqual(@as(usize, 0), parsePacman("").done);
+}
 
 const Waiter = struct {
     io: Io,
@@ -295,20 +393,24 @@ const Waiter = struct {
     }
 };
 
-fn readTail(ctx: *const Ctx, path: []const u8, max: usize) []const u8 {
+fn readTail(ctx: *const Ctx, path: []const u8, buf: []u8) []const u8 {
     const io = ctx.io;
     const f = Io.Dir.cwd().openFile(io, path, .{}) catch return "";
     defer f.close(io);
     const size = (f.stat(io) catch return "").size;
-    const start = size -| max;
-    const buf = ctx.arena.alloc(u8, @intCast(size - start)) catch return "";
-    const n = f.readPositionalAll(io, buf, start) catch return "";
+    const start = size -| buf.len;
+    const n = f.readPositionalAll(io, buf[0..@intCast(size - start)], start) catch return "";
     return buf[0..n];
 }
 
-fn clean(arena: std.mem.Allocator, line: []const u8) []const u8 {
+fn isPkgLine(l: []const u8) bool {
+    const verbs = [_][]const u8{ "installing ", "upgrading ", "reinstalling ", "downgrading ", "removing " };
+    for (verbs) |v| if (std.mem.startsWith(u8, l, v)) return true;
+    return false;
+}
+
+fn clean(buf: []u8, line: []const u8) []const u8 {
     const l = if (std.mem.findScalarLast(u8, std.mem.trimEnd(u8, line, "\r"), '\r')) |i| line[i + 1 ..] else line;
-    var out = arena.alloc(u8, l.len) catch return "";
     var n: usize = 0;
     var i: usize = 0;
     while (i < l.len) : (i += 1) {
@@ -322,17 +424,17 @@ fn clean(arena: std.mem.Allocator, line: []const u8) []const u8 {
             continue;
         }
         if (c < 0x20 and c != '\t') continue;
-        out[n] = c;
+        if (n == buf.len) break;
+        buf[n] = c;
         n += 1;
     }
-    return out[0..n];
+    return buf[0..n];
 }
 
 test clean {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("ok done", clean(arena.allocator(), "\x1b[1;32mok\x1b[0m done"));
-    try std.testing.expectEqualStrings("100%", clean(arena.allocator(), " 10%\r 50%\r100%"));
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("ok done", clean(&buf, "\x1b[1;32mok\x1b[0m done"));
+    try std.testing.expectEqualStrings("100%", clean(&buf, " 10%\r 50%\r100%"));
 }
 
 pub fn tail(s: []const u8, n: usize) []const u8 {
