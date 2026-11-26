@@ -685,7 +685,7 @@ fn pacmanU(ctx: *const Ctx, p: *tui.Progress, files: []const []const u8, asdeps:
     try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-U", "--noconfirm", "--needed" });
     if (asdeps) try argv.append(ctx.arena, "--asdeps");
     try argv.appendSlice(ctx.arena, files);
-    try p.run(try ctx.rootArgv(argv.items), null);
+    try p.runPacman(argv.items);
 }
 
 pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !void {
@@ -716,7 +716,7 @@ pub fn buildAll(ctx: *const Ctx, w: anytype, plan: Plan, skip_review: bool) !voi
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm", "--asdeps" });
         try argv.appendSlice(ctx.arena, plan.repo_deps);
-        p.run(try ctx.rootArgv(argv.items), null) catch |e| {
+        p.runPacman(argv.items) catch |e| {
             p.fail();
             return e;
         };

@@ -490,6 +490,12 @@ pub const Progress = struct {
     log_path: []const u8 = "",
     live: bool = false,
     auto: bool = false,
+    area: usize = 0,
+    frame: usize = 0,
+    dls: []Dl = &.{},
+    log_off: u64 = 0,
+    pkgs: []const u8 = "",
+    pending: []const u8 = "",
 
     pub fn begin(ctx: *const Ctx, title: []const u8, total: usize) Progress {
         var p: Progress = .{ .ctx = ctx, .title = title, .total = total };
@@ -502,7 +508,7 @@ pub const Progress = struct {
     }
 
     pub fn end(self: *Progress) void {
-        if (self.live) ui.writeStderrAll("\r\x1b[2K");
+        if (self.live) self.clearArea();
         self.live = false;
     }
 
@@ -538,17 +544,39 @@ pub const Progress = struct {
         if (self.live) self.draw() catch {};
     }
 
+    pub fn downloading(self: *Progress, dls: []Dl) void {
+        if (!self.live) return;
+        self.say("\x1b[34m▸\x1b[0m", "Downloading {d} package{s}...", .{ dls.len, if (dls.len == 1) "" else "s" });
+        self.dls = dls;
+        self.draw() catch {};
+    }
+
+    pub fn downloaded(self: *Progress, ok: bool) void {
+        if (!self.live) return;
+        if (ok) {
+            self.frame = std.math.maxInt(usize);
+            self.draw() catch {};
+            self.area = 0;
+        } else self.clearArea();
+        self.dls = &.{};
+        self.frame = 0;
+    }
+
     pub fn runPacman(self: *Progress, argv: []const []const u8) !void {
         if (!self.live) return self.ctx.runIn(try self.ctx.rootArgv(argv), null);
         const a = try self.ctx.arena.alloc([]const u8, argv.len + 1);
         a[0] = argv[0];
         a[1] = "--noprogressbar";
         @memcpy(a[2..], argv[1..]);
-        self.done = 0;
-        self.total = 0;
         self.auto = true;
         defer self.auto = false;
+        self.log_off = 0;
+        self.pkgs = "";
+        self.pending = "";
+        self.label = "checking dependencies";
         try self.run(try self.ctx.rootArgv(a), null);
+        self.scan();
+        self.flush();
     }
 
     pub fn run(self: *Progress, argv: []const []const u8, cwd: ?[]const u8) !void {
@@ -579,92 +607,171 @@ pub const Progress = struct {
         if (waiter.code != 0) return error.CommandFailed;
     }
 
+    fn clearArea(self: *Progress) void {
+        if (self.area == 0) return;
+        var b: [32]u8 = undefined;
+        ui.writeStderrAll(std.fmt.bufPrint(&b, "\x1b[{d}A\r\x1b[J", .{self.area}) catch "");
+        self.area = 0;
+    }
+
+    fn say(self: *Progress, glyph: []const u8, comptime fmt: []const u8, args: anytype) void {
+        self.clearArea();
+        var buf: [512]u8 = undefined;
+        const s = std.fmt.bufPrint(&buf, fmt, args) catch return;
+        var line: [600]u8 = undefined;
+        ui.writeStderrAll(std.fmt.bufPrint(&line, "  {s} {s}\n", .{ glyph, s[0..@min(s.len, termWidth() -| 5)] }) catch return);
+    }
+
     fn draw(self: *Progress) !void {
         if (!self.live) return;
         if (self.auto) self.scan();
-        var buf: [1024]u8 = undefined;
-        var w: std.Io.Writer = .fixed(&buf);
-        const bar_w = 20;
-        const filled = if (self.total == 0) 0 else bar_w * @min(self.done, self.total) / self.total;
-        try w.writeAll("\r\x1b[2K\x1b[32m");
-        for (0..bar_w) |i| {
-            if (i == filled) try w.writeAll("\x1b[2m");
-            try w.writeAll("━");
+        const finished = self.frame == std.math.maxInt(usize);
+        if (!finished) self.frame += 1;
+        const glyph = if (finished) "\x1b[32m✓\x1b[0m" else spinner[self.frame % spinner.len];
+        const width = termWidth() -| 1;
+        var buf: [16 * 1024]u8 = undefined;
+        var w: Io.Writer = .fixed(&buf);
+        if (self.area > 0) try w.print("\x1b[{d}A", .{self.area});
+        var rows: usize = 0;
+        if (self.dls.len > 0) {
+            var pad: usize = 0;
+            for (self.dls) |d| pad = @max(pad, d.name.len);
+            pad = @min(pad, width / 3);
+            const bw = std.math.clamp(width -| (pad + 45), 4, 30);
+            const now = Io.Timestamp.now(self.ctx.io, .awake).toMilliseconds();
+            for (self.dls) |*d| {
+                const got = if (finished) d.size else @min(fileSize(self.ctx, d.path), d.size);
+                const done = finished or (d.size > 0 and got >= d.size);
+                if (!done and got > 0) {
+                    if (d.start == 0) d.start = now;
+                    const ms = now - d.start;
+                    if (ms > 0) d.rate = got * 1000 / @as(u64, @intCast(ms));
+                }
+                const name = d.name[0..@min(d.name.len, pad)];
+                try w.print("\r\x1b[2K  {s}{s}\x1b[0m {s}", .{ if (done) "\x1b[32m" else "\x1b[34m", if (done) "✓" else glyph, name });
+                try w.splatByteAll(' ', pad - name.len + 1);
+                const filled = if (d.size == 0) 0 else bw * got / d.size;
+                try w.writeAll("\x1b[34m");
+                for (0..filled) |_| try w.writeAll("━");
+                try w.writeAll("\x1b[0m\x1b[2m");
+                for (filled..bw) |_| try w.writeAll("─");
+                var a: [32]u8 = undefined;
+                var b: [32]u8 = undefined;
+                var r: [32]u8 = undefined;
+                try w.print("\x1b[0m {d: >3}% \x1b[2m({s}/{s}", .{ if (d.size == 0) 0 else got * 100 / d.size, sizeIn(&a, got, d.size), ui.size(&b, d.size) });
+                if (d.rate > 0) try w.print(" | {s}/s", .{ui.size(&r, d.rate)});
+                try w.writeAll(")\x1b[0m\n");
+                rows += 1;
+            }
+        } else if (self.label.len > 0) {
+            const l = self.label[0..@min(self.label.len, width -| 8)];
+            try w.print("\r\x1b[2K  \x1b[34m{s}\x1b[0m {c}{s}...\n", .{ glyph, std.ascii.toUpper(l[0]), l[1..] });
+            rows = 1;
         }
-        try w.writeAll("\x1b[0m ");
-        var used: usize = bar_w + 1;
-        if (self.total > 0) {
-            const before = w.end;
-            try w.print("{d}/{d} ", .{ @min(self.done, self.total), self.total });
-            used += w.end - before;
-        }
-        const room = termWidth() -| used -| 1;
-        try w.writeAll(self.label[0..@min(self.label.len, room)]);
+        try w.writeAll("\r\x1b[J");
+        self.area = rows;
         ui.writeStderrAll(w.buffered());
     }
 
     fn scan(self: *Progress) void {
         var buf: [16 * 1024]u8 = undefined;
-        const r = parsePacman(readTail(self.ctx, self.log_path, &buf));
-        if (r.total > 0) self.total = r.total;
-        self.done = if (self.total > 0) @min(r.done, self.total) else r.done;
-        if (r.label.len > 0 and !std.mem.eql(u8, r.label, self.label)) self.label = self.ctx.arena.dupe(u8, r.label) catch self.label;
+        const io = self.ctx.io;
+        const f = Io.Dir.cwd().openFile(io, self.log_path, .{}) catch return;
+        defer f.close(io);
+        while (true) {
+            const n = f.readPositionalAll(io, &buf, self.log_off) catch return;
+            const chunk = buf[0..n];
+            const last = std.mem.findScalarLast(u8, chunk, '\n') orelse {
+                if (n < buf.len) return;
+                self.log_off += n;
+                continue;
+            };
+            var it = std.mem.splitScalar(u8, chunk[0..last], '\n');
+            while (it.next()) |raw| self.parseLine(raw);
+            self.log_off += last + 1;
+            if (n < buf.len) return;
+        }
+    }
+
+    fn parseLine(self: *Progress, raw: []const u8) void {
+        const l = std.mem.trimEnd(u8, if (std.mem.findScalarLast(u8, raw, '\r')) |i| raw[i + 1 ..] else raw, " \r");
+        if (std.mem.startsWith(u8, l, "Packages (")) {
+            self.pkgs = self.ctx.arena.dupe(u8, l) catch "";
+            return;
+        }
+        if (std.mem.startsWith(u8, l, ":: Running post-transaction hooks")) {
+            self.flush();
+            self.label = "running hooks";
+            return;
+        }
+        const v = verbOf(l) orelse return;
+        self.flush();
+        self.pending = self.ctx.arena.dupe(u8, std.mem.trimEnd(u8, l, ". ")) catch return;
+        self.label = std.fmt.allocPrint(self.ctx.arena, "{s} {s}", .{ v.shown, self.pending[v.pacman.len..] }) catch self.pending;
+    }
+
+    fn flush(self: *Progress) void {
+        if (self.pending.len == 0) return;
+        defer self.pending = "";
+        const v = verbOf(self.pending) orelse return;
+        const name = self.pending[v.pacman.len..];
+        const ver = if (std.mem.eql(u8, v.past, "uninstalled")) "" else versionOf(self.pkgs, name);
+        self.say("\x1b[32m✓\x1b[0m", "{s}{s}{s} {s}", .{ name, if (ver.len > 0) " " else "", ver, v.past });
     }
 };
 
-const Parsed = struct { total: usize = 0, done: usize = 0, label: []const u8 = "" };
+pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0 };
 
-fn parsePacman(log: []const u8) Parsed {
-    var r: Parsed = .{};
-    var it = std.mem.splitScalar(u8, log, '\n');
-    while (it.next()) |raw| {
-        const l = std.mem.trimEnd(u8, if (std.mem.findScalarLast(u8, raw, '\r')) |i| raw[i + 1 ..] else raw, " \r");
-        if (std.mem.startsWith(u8, l, "Packages (")) {
-            if (std.mem.findScalar(u8, l, ')')) |close| r.total = std.fmt.parseInt(usize, l["Packages (".len..close], 10) catch r.total;
-            continue;
-        }
-        if (!isPkgLine(l)) continue;
-        r.done += 1;
-        r.label = std.mem.trimEnd(u8, if (std.mem.endsWith(u8, l, "...")) l[0 .. l.len - 3] else l, " ");
-    }
-    return r;
+fn sizeIn(buf: []u8, bytes: u64, total: u64) []const u8 {
+    const b: f64 = @floatFromInt(bytes);
+    if (total >= 1 << 30) return std.fmt.bufPrint(buf, "{d:.1}", .{b / (1 << 30)}) catch "";
+    if (total >= 1 << 20) return std.fmt.bufPrint(buf, "{d:.1}", .{b / (1 << 20)}) catch "";
+    return std.fmt.bufPrint(buf, "{d:.0}", .{b / 1024}) catch "";
 }
 
-test parsePacman {
-    const install_log =
-        \\$ sudo pacman -U --noprogressbar --needed --noconfirm hello.pkg.tar.zst
-        \\checking dependencies...
-        \\resolving dependencies...
-        \\looking for conflicting packages...
-        \\
-        \\Packages (2) libdep-1.0-1  hello-2.0-1
-        \\
-        \\Total Installed Size:  0.20 MiB
-        \\
-        \\:: Proceed with installation? [Y/n]
-        \\:: Processing package changes...
-        \\installing libdep...
-        \\installing hello...
-        \\:: Running post-transaction hooks...
-        \\(1/2) Arming ConditionNeedsUpdate...
-        \\(2/2) Reloading system bus configuration...
-    ;
-    const r = parsePacman(install_log);
-    try std.testing.expectEqual(@as(usize, 2), r.total);
-    try std.testing.expectEqual(@as(usize, 2), r.done);
-    try std.testing.expectEqualStrings("installing hello", r.label);
+const spinner = [_][]const u8{ "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" };
 
-    const remove_log =
-        \\Packages (1) hello-2.0-1
-        \\
-        \\:: Processing package changes...
-        \\removing hello...
-    ;
-    const q = parsePacman(remove_log);
-    try std.testing.expectEqual(@as(usize, 1), q.total);
-    try std.testing.expectEqual(@as(usize, 1), q.done);
-    try std.testing.expectEqualStrings("removing hello", q.label);
-    try std.testing.expectEqual(@as(usize, 0), parsePacman("").done);
+const Verb = struct { pacman: []const u8, shown: []const u8, past: []const u8 };
+
+const verbs = [_]Verb{
+    .{ .pacman = "installing ", .shown = "installing", .past = "installed" },
+    .{ .pacman = "upgrading ", .shown = "upgrading", .past = "upgraded" },
+    .{ .pacman = "reinstalling ", .shown = "reinstalling", .past = "reinstalled" },
+    .{ .pacman = "downgrading ", .shown = "downgrading", .past = "downgraded" },
+    .{ .pacman = "removing ", .shown = "uninstalling", .past = "uninstalled" },
+};
+
+fn verbOf(l: []const u8) ?Verb {
+    for (verbs) |v| if (std.mem.startsWith(u8, l, v.pacman) and l.len > v.pacman.len) return v;
+    return null;
+}
+
+fn versionOf(pkgs: []const u8, name: []const u8) []const u8 {
+    const close = std.mem.findScalar(u8, pkgs, ')') orelse return "";
+    var it = std.mem.tokenizeScalar(u8, pkgs[close + 1 ..], ' ');
+    while (it.next()) |t| {
+        if (t.len <= name.len + 1 or !std.mem.startsWith(u8, t, name) or t[name.len] != '-') continue;
+        const ver = t[name.len + 1 ..];
+        if (std.mem.countScalar(u8, ver, '-') == 1) return ver;
+    }
+    return "";
+}
+
+test versionOf {
+    const pkgs = "Packages (3) libfoo-bar-1.0-1  libfoo-2:3.1-2  hello-2.0-1";
+    try std.testing.expectEqualStrings("2.0-1", versionOf(pkgs, "hello"));
+    try std.testing.expectEqualStrings("2:3.1-2", versionOf(pkgs, "libfoo"));
+    try std.testing.expectEqualStrings("1.0-1", versionOf(pkgs, "libfoo-bar"));
+    try std.testing.expectEqualStrings("", versionOf(pkgs, "nope"));
+    try std.testing.expectEqualStrings("", versionOf("", "hello"));
+    try std.testing.expectEqualStrings("uninstalled", verbOf("removing hello...").?.past);
+    try std.testing.expect(verbOf("checking dependencies...") == null);
+}
+
+fn fileSize(ctx: *const Ctx, path: []const u8) u64 {
+    const f = Io.Dir.cwd().openFile(ctx.io, path, .{}) catch return 0;
+    defer f.close(ctx.io);
+    return (f.stat(ctx.io) catch return 0).size;
 }
 
 const Waiter = struct {
@@ -683,22 +790,6 @@ fn termWidth() usize {
     var ws: std.posix.winsize = undefined;
     if (std.posix.system.ioctl(std.posix.STDERR_FILENO, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return 80;
     return ws.col;
-}
-
-fn readTail(ctx: *const Ctx, path: []const u8, buf: []u8) []const u8 {
-    const io = ctx.io;
-    const f = Io.Dir.cwd().openFile(io, path, .{}) catch return "";
-    defer f.close(io);
-    const size = (f.stat(io) catch return "").size;
-    const start = size -| buf.len;
-    const n = f.readPositionalAll(io, buf[0..@intCast(size - start)], start) catch return "";
-    return buf[0..n];
-}
-
-fn isPkgLine(l: []const u8) bool {
-    const verbs = [_][]const u8{ "installing ", "upgrading ", "reinstalling ", "downgrading ", "removing " };
-    for (verbs) |v| if (std.mem.startsWith(u8, l, v)) return true;
-    return false;
 }
 
 pub fn tail(s: []const u8, n: usize) []const u8 {
