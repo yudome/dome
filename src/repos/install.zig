@@ -27,8 +27,14 @@ pub const Chain = struct {
         return n;
     }
 
+    fn fromArch(self: *Chain, w: pkg.Want) !?[]const u8 {
+        const v = (try self.arch.resolve(w)) orelse return null;
+        for (self.items.items) |it| if (mem.eql(u8, it.arch_name, v)) return null;
+        return v;
+    }
+
     pub fn resolve(self: *Chain, w: pkg.Want) !?[]const u8 {
-        if (try self.arch.resolve(w)) |v| return v;
+        if (try self.fromArch(w)) |v| return v;
         for (w.keys) |k| for (self.opened) |o| {
             const name = o.db.get(k) orelse continue;
             const r = o.get(name) orelse continue;
@@ -54,7 +60,7 @@ pub const Chain = struct {
                 var hit: ?[]const u8 = null;
                 var from_arch = false;
                 for (c.alts) |w| {
-                    if (try self.arch.resolve(w)) |v| {
+                    if (try self.fromArch(w)) |v| {
                         hit = v;
                         from_arch = true;
                         break;
