@@ -403,16 +403,20 @@ fn buildPkg(name: []const u8, pkgbuild: []const u8, dest: []const u8) ![]const u
     return fmt("{s}/{s}", .{ dest, file });
 }
 
-fn setup() !void {
+fn prepare() !void {
     say("setting up the container");
-    const root = Io.Dir.cwd();
     try must(null, &.{ "useradd", "-m", user });
     try must(null, &.{ "install", "-m", "4755", "/out/harness", "/usr/local/bin/rootrun" });
     try must(null, &.{ "install", "-m", "755", "/out/harness", "/out/mt", "/usr/local/bin/" });
     try must(null, &.{ "ln", "-s", "mt", "/usr/local/bin/malta" });
     try must(null, &.{ "install", "-m", "755", "-o", user, "/out/harness", home ++ "/TestApp-2.3.1-x86_64.AppImage" });
-    try root.createDirPath(io, "/opt/stubs");
+    try Io.Dir.cwd().createDirPath(io, "/opt/stubs");
     inline for (.{ "/usr/local/bin/m", "/usr/local/bin/fakeroot", "/opt/stubs/flatpak" }) |l| try Io.Dir.symLinkAbsolute(io, "/usr/local/bin/harness", l, .{});
+}
+
+fn setup() !void {
+    try prepare();
+    const root = Io.Dir.cwd();
     try edit("/etc/makepkg.conf", "PACMAN_AUTH=(rootrun)\n");
     try root.createDirPath(io, "/srv/repo");
     try root.createDirPath(io, "/srv/debpkg");
@@ -422,31 +426,41 @@ fn setup() !void {
     try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", lib, hello });
     try edit("/etc/pacman.conf", "\n[maltatest]\nSigLevel = Optional TrustAll\nServer = file:///srv/repo\n");
     try must(null, &.{ "pacman", "-Sy", "--noconfirm" });
-    const d = "/tmp/debsrc";
-    inline for (.{
+    try mkdeb("/tmp/debsrc", &.{
         .{ "control/control", "Package: deb-hello\nVersion: 1.0-1\nArchitecture: amd64\nMaintainer: Test <test@example.invalid>\nInstalled-Size: 4\nDepends: libc6 (>= 2.34), libdep-malta (>= 1.0), libweird9\nDescription: hello from a .deb\n A tiny test package.\n" },
         .{ "control/postinst", "#!/bin/sh\necho postinst ran > /tmp/postinst-ran\n" },
         .{ "control/postrm", "#!/bin/sh\necho \"$1\" > /tmp/postrm-ran\n" },
         .{ "data/bin/deb-hello", "#!/bin/sh\necho deb-hello\n" },
         .{ "data/usr/share/doc/deb-hello/README", "readme\n" },
-        .{ "debian-binary", "2.0\n" },
-    }) |f| {
-        try root.createDirPath(io, std.fs.path.dirname(d ++ "/" ++ f[0]).?);
-        try write(d ++ "/" ++ f[0], f[1]);
+    }, home ++ "/hello_1.0_amd64.deb");
+    try must(null, &.{ "chown", user, home ++ "/hello_1.0_amd64.deb" });
+    try std.process.setCurrentPath(io, home);
+}
+
+fn mkdeb(d: []const u8, files: []const [2][]const u8, dest: []const u8) !void {
+    const root = Io.Dir.cwd();
+    root.deleteTree(io, d) catch {};
+    var control: std.ArrayList([]const u8) = .empty;
+    try control.appendSlice(gpa, &.{ "tar", "-C", fmt("{s}/control", .{d}), "--owner=0", "--group=0", "-czf", fmt("{s}/control.tar.gz", .{d}) });
+    try root.createDirPath(io, fmt("{s}/data", .{d}));
+    for (files) |f| {
+        const p = fmt("{s}/{s}", .{ d, f[0] });
+        try root.createDirPath(io, std.fs.path.dirname(p).?);
+        try write(p, f[1]);
+        if (startsWith(u8, f[1], "#!")) try must(null, &.{ "chmod", "755", p });
+        if (startsWith(u8, f[0], "control/")) try control.append(gpa, fmt("./{s}", .{f[0]["control/".len..]}));
     }
-    try must(null, &.{ "chmod", "755", d ++ "/data/bin/deb-hello", d ++ "/control/postinst", d ++ "/control/postrm" });
-    try must(null, &.{ "tar", "-C", d ++ "/control", "--owner=0", "--group=0", "-czf", d ++ "/control.tar.gz", "./control", "./postinst", "./postrm" });
-    try must(null, &.{ "tar", "-C", d ++ "/data", "--owner=0", "--group=0", "-cJf", d ++ "/data.tar.xz", "." });
+    try write(fmt("{s}/debian-binary", .{d}), "2.0\n");
+    try must(null, control.items);
+    try must(null, &.{ "tar", "-C", fmt("{s}/data", .{d}), "--owner=0", "--group=0", "-cJf", fmt("{s}/data.tar.xz", .{d}), "." });
     var ar: std.ArrayList(u8) = .empty;
     try ar.appendSlice(gpa, "!<arch>\n");
     inline for (.{ "debian-binary", "control.tar.gz", "data.tar.xz" }) |n| {
-        const data = read(d ++ "/" ++ n);
+        const data = read(fmt("{s}/{s}", .{ d, n }));
         try ar.print(gpa, "{s:<16}{s:<12}{s:<6}{s:<6}{s:<8}{d:<10}`\n{s}", .{ n, "0", "0", "0", "100644", data.len, data });
         if (data.len % 2 == 1) try ar.append(gpa, '\n');
     }
-    try write(home ++ "/hello_1.0_amd64.deb", ar.items);
-    try must(null, &.{ "chown", user, home ++ "/hello_1.0_amd64.deb" });
-    try std.process.setCurrentPath(io, home);
+    try write(dest, ar.items);
 }
 
 fn e2e() !void {
