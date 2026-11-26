@@ -15,7 +15,7 @@ U b mt -y install --flatpak $A >/tmp/out 2>&1; tail -2 /tmp/out
 snap() { cd /home/$1/.local/share/flatpak && find app/$A exports -printf '%P\t%y\t%m\t%s\t%l\n' | sed "s/[0-9a-f]\{64\}/C/g" | sort; find app/$A exports -type f ! -name deploy -exec sha256sum {} + | sed "s/[0-9a-f]\{64\}\//C\//g" | sort -k2; cd - >/dev/null; }
 snap b > /tmp/sb; snap c > /tmp/sc
 echo "== manifest diff (b=mt, c=flatpak)"; diff /tmp/sc /tmp/sb && echo SAME
-for u in c b; do echo "== deploy $u"; od -An -c /home/$u/.local/share/flatpak/app/$A/x86_64/stable/active/deploy | tr -s " " | tr -d "\n" | fold -w 200; echo; done
+/d/dcmp /home/c/.local/share/flatpak/app/$A/x86_64/stable/active/deploy /home/b/.local/share/flatpak/app/$A/x86_64/stable/active/deploy
 echo "== flatpak sees it"; U b flatpak info --user $A | head -8; U b flatpak list --user --app
 U b flatpak run --command=true $A && echo RUNS
 U b flatpak update --user -y --noninteractive | tail -2

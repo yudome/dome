@@ -10,5 +10,5 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-      - run: zig build -Drelease=true -Dtarget=x86_64-linux-musl && cp zig-out/bin/mt mt
+      - run: zig build -Drelease=true -Dtarget=x86_64-linux-musl && cp zig-out/bin/mt mt && zig build-exe dcmp.zig -target x86_64-linux-musl -OReleaseSafe
       - run: docker run --rm --privileged -v "$PWD:/d" archlinux:latest bash /d/diag.sh
