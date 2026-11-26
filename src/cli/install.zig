@@ -8,6 +8,7 @@ const flatpak = @import("../core/flatpak.zig");
 const local = @import("../core/local.zig");
 const pacmanconf = @import("../core/pacmanconf.zig");
 const mirrors = @import("../core/mirrors.zig");
+const tui = @import("../tui.zig");
 const ui = @import("../ui.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
@@ -128,11 +129,19 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     const alongside = fp_t.items.len > 0 and !ctx.dry_run and (repo_t.items.len > 0 or plan != null);
     if (alongside) group.async(ctx.io, Side.run, .{&side});
     errdefer if (alongside) side.wait(&group) catch {};
-    if (repo_t.items.len > 0 and !try installFromFiles(ctx, &w, repo_t.items)) {
-        var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm" });
-        try argv.appendSlice(ctx.arena, repo_t.items);
-        try ctx.runRoot(argv.items);
+    if (repo_t.items.len > 0) {
+        if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
+        var p = tui.Progress.begin(ctx, "malta · installing packages", 0);
+        defer p.end();
+        if (!try installFromFiles(ctx, &w, repo_t.items, &p)) {
+            var argv: std.ArrayList([]const u8) = .empty;
+            try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm" });
+            try argv.appendSlice(ctx.arena, repo_t.items);
+            p.runPacman(argv.items) catch |e| {
+                if (e == error.CommandFailed) p.fail();
+                return e;
+            };
+        }
     }
     if (plan) |p| try aur.buildAll(ctx, &w, p, skip_review);
     if (alongside) {
@@ -182,12 +191,12 @@ const Side = struct {
 
 const Group = struct { repo: []const u8, servers: []const []const u8, jobs: std.ArrayList(mirrors.Job) = .empty, ok: bool = false };
 
-fn fetchGroup(ctx: *const Ctx, g: *Group) void {
+fn fetchGroup(ctx: *const Ctx, g: *Group, track: *mirrors.Tracker) void {
     const scores = ctx.path("{s}/mirrors-{s}", .{ ctx.state_dir, g.repo }) catch return;
-    g.ok = mirrors.fetch(ctx.io, std.heap.smp_allocator, scores, g.servers, g.jobs.items) catch false;
+    g.ok = mirrors.fetch(ctx.io, std.heap.smp_allocator, scores, g.servers, g.jobs.items, track) catch false;
 }
 
-fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8) !bool {
+fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8, p: *tui.Progress) !bool {
     const dir = try ctx.path("{s}/pkg", .{ctx.cache_dir});
     var targets: std.ArrayList([]const u8) = .empty;
     var fetched: std.ArrayList([]const u8) = .empty;
@@ -195,23 +204,23 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8)
     var groups: std.ArrayList(Group) = .empty;
     var cache_dir: []const u8 = "";
     for (names) |n| {
-        const p = w.sync.get(n) orelse return false;
-        if (p.file.len == 0 or std.mem.findScalar(u8, p.file, '/') != null) return false;
-        if (w.local.get(n)) |l| if (std.mem.eql(u8, l.version, p.version)) return false;
-        const m = pacmanconf.mirror(ctx.io, ctx.arena, ctx.pacman_conf, p.repo) orelse return false;
-        const cached = try ctx.path("{s}/{s}", .{ m.cache_dir, p.file });
+        const pkg = w.sync.get(n) orelse return false;
+        if (pkg.file.len == 0 or std.mem.findScalar(u8, pkg.file, '/') != null) return false;
+        if (w.local.get(n)) |l| if (std.mem.eql(u8, l.version, pkg.version)) return false;
+        const m = pacmanconf.mirror(ctx.io, ctx.arena, ctx.pacman_conf, pkg.repo) orelse return false;
+        const cached = try ctx.path("{s}/{s}", .{ m.cache_dir, pkg.file });
         if (Io.Dir.cwd().access(ctx.io, try ctx.path("{s}{s}", .{ cached, if (m.sig_required) ".sig" else "" }), .{})) {
             try targets.append(ctx.arena, cached);
             continue;
         } else |_| {}
         const g = for (groups.items) |*g| {
-            if (std.mem.eql(u8, g.repo, p.repo)) break g;
+            if (std.mem.eql(u8, g.repo, pkg.repo)) break g;
         } else blk: {
-            try groups.append(ctx.arena, .{ .repo = p.repo, .servers = m.servers });
+            try groups.append(ctx.arena, .{ .repo = pkg.repo, .servers = m.servers });
             break :blk &groups.items[groups.items.len - 1];
         };
-        const f = try ctx.path("{s}/{s}", .{ dir, p.file });
-        try g.jobs.append(ctx.arena, .{ .path = p.file, .out = f, .sig = m.sig_required });
+        const f = try ctx.path("{s}/{s}", .{ dir, pkg.file });
+        try g.jobs.append(ctx.arena, .{ .path = pkg.file, .out = f, .sig = m.sig_required });
         try fetched.append(ctx.arena, f);
         try targets.append(ctx.arena, f);
         if (m.sig_required) {
@@ -222,13 +231,23 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8)
         }
     }
     defer for (fetched.items) |f| Io.Dir.cwd().deleteFile(ctx.io, f) catch {};
-    if (groups.items.len > 0) {
+    var job_total: usize = 0;
+    for (groups.items) |g| job_total += g.jobs.items.len;
+    if (job_total > 0) {
         try Io.Dir.cwd().createDirPath(ctx.io, dir);
         if (ctx.dry_run) {
             for (groups.items) |g| try ctx.run(try mirrors.argv(ctx.arena, g.servers[0], g.jobs.items));
         } else {
+            var track: mirrors.Tracker = .{};
             var group: Io.Group = .init;
-            for (groups.items) |*g| group.async(ctx.io, fetchGroup, .{ ctx, g });
+            for (groups.items) |*g| group.async(ctx.io, fetchGroup, .{ ctx, g, &track });
+            p.total = job_total;
+            p.label = "downloading packages";
+            while (p.screen != null and track.done.load(.acquire) < job_total) {
+                p.done = track.done.load(.acquire);
+                p.tick();
+                Io.sleep(ctx.io, .fromMilliseconds(80), .awake) catch {};
+            }
             try group.await(ctx.io);
             for (groups.items) |g| if (!g.ok) return false;
         }
@@ -236,7 +255,7 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8)
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-U", "--needed", "--noconfirm" });
     try argv.appendSlice(ctx.arena, targets.items);
-    ctx.runRoot(argv.items) catch |e| switch (e) {
+    p.runPacman(argv.items) catch |e| switch (e) {
         error.CommandFailed => return false,
         else => return e,
     };
