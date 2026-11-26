@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
+const runCapture = @import("../ctx.zig").runCapture;
 const alpmdb = @import("alpmdb.zig");
 const unpack = @import("unpack.zig");
 const ostree = @import("ostree.zig");
@@ -335,7 +336,7 @@ const Plan = struct {
         const sub = if (locale) try p.languages() else &.{};
         if (try p.deployedAt(ref, info.commit, sub)) return;
         if (g.get("download-if")) |c| {
-            if (try p.condition(c, id, name)) return p.no(try std.fmt.allocPrint(p.a, "{s} would be installed too", .{ref}));
+            if (try p.condition(c, id, name)) return p.no(try std.fmt.allocPrint(p.a, "{s} might be installed too", .{ref}));
             return;
         }
         if (eql(u8, g.get("no-autodownload") orelse "", "true") or eql(u8, g.get("autodownload") orelse "", "false")) return;
@@ -345,15 +346,44 @@ const Plan = struct {
     }
 
     fn condition(p: *Plan, c: []const u8, id: []const u8, name: []const u8) !bool {
-        if (!eql(u8, std.mem.trim(u8, c, " ;"), "active-gl-driver") or p.ctx.env.get("FLATPAK_GL_DRIVERS") != null or id.len <= name.len) return p.no("can't tell whether flatpak would download an extension");
+        var it = std.mem.tokenizeAny(u8, c, "; ");
+        while (it.next()) |one| if (try p.cond(one, id, name)) return true;
+        return false;
+    }
+
+    fn cond(p: *Plan, c: []const u8, id: []const u8, name: []const u8) !bool {
+        if (eql(u8, c, "active-gl-driver")) return p.glDriver(id, name);
+        if (eql(u8, c, "have-intel-gpu")) return p.module("i915") or p.module("xe");
+        if (startsWith(u8, c, "have-kernel-module-")) return p.module(c["have-kernel-module-".len..]);
+        if (eql(u8, c, "active-gtk-theme")) return p.gtkTheme(id, name);
+        return true;
+    }
+
+    fn module(p: *Plan, m: []const u8) bool {
+        var buf: [256]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "/sys/module/{s}", .{m}) catch return true;
+        Io.Dir.cwd().access(p.ctx.io, path, .{}) catch |e| return e != error.FileNotFound;
+        return true;
+    }
+
+    fn glDriver(p: *Plan, id: []const u8, name: []const u8) !bool {
+        if (p.ctx.env.get("FLATPAK_GL_DRIVERS") != null or id.len <= name.len) return true;
         const drv = id[name.len + 1 ..];
-        if (eql(u8, drv, "default")) return true;
-        if (startsWith(u8, drv, "host")) return p.no("can't tell whether flatpak would download a GL driver");
+        if (eql(u8, drv, "default") or startsWith(u8, drv, "host")) return true;
         var buf: [64]u8 = undefined;
-        const v = Io.Dir.cwd().readFile(p.ctx.io, "/sys/module/nvidia/version", &buf) catch |e| return if (e == error.FileNotFound) false else p.no("can't read the nvidia driver version");
+        const v = Io.Dir.cwd().readFile(p.ctx.io, "/sys/module/nvidia/version", &buf) catch |e| return e != error.FileNotFound;
         const want = try std.fmt.allocPrint(p.a, "nvidia-{s}", .{std.mem.trim(u8, v, " \n")});
         std.mem.replaceScalar(u8, want, '.', '-');
         return eql(u8, drv, want);
+    }
+
+    fn gtkTheme(p: *Plan, id: []const u8, name: []const u8) !bool {
+        if (p.ctx.env.get("GTK_THEME") != null or id.len <= name.len) return true;
+        Io.Dir.cwd().access(p.ctx.io, "/usr/share/glib-2.0/schemas/org.gnome.desktop.interface.gschema.xml", .{}) catch |e| return e != error.FileNotFound;
+        const r = runCapture(p.ctx.io, p.a, &.{ "gsettings", "get", "org.gnome.desktop.interface", "gtk-theme" }, null, 4096) catch return true;
+        if (r.code != 0) return true;
+        const theme = std.mem.trim(u8, r.stdout, " \n'");
+        return eql(u8, id[name.len + 1 ..], theme);
     }
 
     fn languages(p: *Plan) ![]const []const u8 {
