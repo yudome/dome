@@ -4,6 +4,7 @@ const vaxis = @import("vaxis");
 const ctxmod = @import("ctx.zig");
 const Ctx = ctxmod.Ctx;
 const ui = @import("ui.zig");
+const eta = @import("core/eta.zig");
 
 const Event = union(enum) {
     key_press: vaxis.Key,
@@ -635,8 +636,9 @@ pub const Progress = struct {
         if (!finished) self.frame += 1;
         const glyph = if (finished) "\x1b[32m✓\x1b[0m" else spinner[self.frame % spinner.len];
         const width = termWidth() -| 1;
-        var buf: [16 * 1024]u8 = undefined;
-        var w: Io.Writer = .fixed(&buf);
+        var out: Io.Writer.Allocating = .init(self.ctx.gpa);
+        defer out.deinit();
+        const w = &out.writer;
         if (self.area > 0) try w.print("\x1b[{d}A", .{self.area});
         var rows: usize = 0;
         if (self.dls.len > 0) {
@@ -652,6 +654,7 @@ pub const Progress = struct {
                     if (d.start == 0) d.start = now;
                     const ms = now - d.start;
                     if (ms > 0) d.rate = got * 1000 / @as(u64, @intCast(ms));
+                    d.est.sample(got, now);
                 }
                 const name = d.name[0..@min(d.name.len, pad)];
                 try w.print("\r\x1b[2K  {s}{s}\x1b[0m {s}", .{ if (done) "\x1b[32m" else "\x1b[34m", if (done) "✓" else glyph, name });
@@ -664,19 +667,23 @@ pub const Progress = struct {
                 var a: [32]u8 = undefined;
                 var b: [32]u8 = undefined;
                 var r: [32]u8 = undefined;
-                try w.print("\x1b[0m {d: >3}% \x1b[2m({s}/{s}", .{ if (d.size == 0) 0 else got * 100 / d.size, sizeIn(&a, got, d.size), ui.size(&b, d.size) });
+                try w.print("\x1b[0m {d: >3}% \x1b[2m({s}/{s}", .{ if (d.size == 0) 0 else got * 100 / d.size, ui.size(&a, got), ui.size(&b, d.size) });
                 if (d.rate > 0) try w.print(" | {s}/s", .{ui.size(&r, d.rate)});
+                var e: [16]u8 = undefined;
+                if (!done) if (d.est.remaining(got, d.size)) |ms|
+                    try w.print(" | ETA {s}", .{eta.format(&e, ms)});
                 try w.writeAll(")\x1b[0m\n");
                 rows += 1;
             }
-        } else if (self.label.len > 0) {
+        }
+        if (self.label.len > 0 and (self.dls.len == 0 or self.auto)) {
             const l = self.label[0..@min(self.label.len, width -| 8)];
-            try w.print("\r\x1b[2K  \x1b[34m{s}\x1b[0m {c}{s}...\n", .{ glyph, std.ascii.toUpper(l[0]), l[1..] });
-            rows = 1;
+            try w.print("\r\x1b[2K  \x1b[94m{s}\x1b[0m {c}{s}...\n", .{ glyph, std.ascii.toUpper(l[0]), l[1..] });
+            rows += 1;
         }
         try w.writeAll("\r\x1b[J");
         self.area = rows;
-        ui.writeStderrAll(w.buffered());
+        ui.writeStderrAll(out.written());
     }
 
     fn scan(self: *Progress) void {
@@ -726,14 +733,7 @@ pub const Progress = struct {
     }
 };
 
-pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0 };
-
-fn sizeIn(buf: []u8, bytes: u64, total: u64) []const u8 {
-    const b: f64 = @floatFromInt(bytes);
-    if (total >= 1 << 30) return std.fmt.bufPrint(buf, "{d:.1}", .{b / (1 << 30)}) catch "";
-    if (total >= 1 << 20) return std.fmt.bufPrint(buf, "{d:.1}", .{b / (1 << 20)}) catch "";
-    return std.fmt.bufPrint(buf, "{d:.0}", .{b / 1024}) catch "";
-}
+pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0, est: eta.Estimator = .{} };
 
 const spinner = [_][]const u8{ "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" };
 
