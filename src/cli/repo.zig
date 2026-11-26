@@ -10,6 +10,8 @@ const usage =
     \\  mt repo add <name> <url> <suite> <components...> --key <file|url>   an apt repo
     \\  mt repo add <name> <url> --key <file|url>                           a dnf repo
     \\  mt repo list | sync [name] | remove <name>
+    \\  or list repos in ~/.config/malta/repos, one per line:  name apt <url> <suite> <components...> key=<file>
+    \\  Debian, Ubuntu and Fedora come built in; turn them off with  default_repos = no  in ~/.config/malta/settings
 ;
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
@@ -61,7 +63,7 @@ fn add(ctx: *const Ctx, args: []const []const u8) !void {
     }
     const existing = try repo.load(ctx);
     for (existing) |r| if (mem.eql(u8, r.name, name)) {
-        ui.err("there's already a repo called {s} (remove it first with: mt repo remove {s})", .{ name, name });
+        ui.err("there's already a repo called {s}; {s}", .{ name, try whereFrom(ctx, r) });
         return error.BadArgs;
     };
 
@@ -119,6 +121,25 @@ fn explain(r: repo.Repo, e: anyerror) void {
     }
 }
 
+fn whereFrom(ctx: *const Ctx, r: repo.Repo) ![]const u8 {
+    return switch (r.from) {
+        .added => ctx.path("remove it first with: mt repo remove {s}", .{r.name}),
+        .file => ctx.path("{s} comes from {s}, edit or delete its line there", .{ r.name, try repo.listPath(ctx) }),
+        .default => ctx.path("{s} comes built in, turn the built-in repos off with  default_repos = no  in {s}/settings", .{ r.name, ctx.config_dir }),
+    };
+}
+
+pub fn syncQuiet(ctx: *const Ctx) void {
+    for (repo.load(ctx) catch return) |r| {
+        ui.info("syncing {s}", .{r.name});
+        const n = repo.sync(ctx, r) catch |e| {
+            explain(r, e);
+            continue;
+        };
+        ui.success("{s}: {d} packages, signature checked", .{ r.name, n });
+    }
+}
+
 fn list(ctx: *const Ctx) !void {
     const repos = try repo.load(ctx);
     if (repos.len == 0) {
@@ -133,7 +154,11 @@ fn list(ctx: *const Ctx) !void {
             var it: usize = 0;
             while (repo.names(o, &it)) |_| count += 1;
         };
-        ui.plain("{s}  {s}  {s} {s} {s}  ({d} packages)", .{ r.name, @tagName(r.kind), r.url, r.suite, r.components, count });
+        ui.plain("{s}  {s}  {s} {s} {s}  ({d} packages{s})", .{ r.name, @tagName(r.kind), r.url, r.suite, r.components, count, switch (r.from) {
+            .added => "",
+            .file => ", from your repos file",
+            .default => ", built in",
+        } });
     }
 }
 
@@ -166,7 +191,12 @@ fn remove(ctx: *const Ctx, args: []const []const u8) !void {
     var keep: std.ArrayList(repo.Repo) = .empty;
     var found = false;
     for (try repo.load(ctx)) |r| {
-        if (mem.eql(u8, r.name, args[0])) found = true else try keep.append(ctx.arena, r);
+        if (!mem.eql(u8, r.name, args[0])) {
+            try keep.append(ctx.arena, r);
+        } else if (r.from != .added) {
+            ui.err("{s}", .{try whereFrom(ctx, r)});
+            return error.BadArgs;
+        } else found = true;
     }
     if (!found) {
         ui.err("no repo called {s}", .{args[0]});

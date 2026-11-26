@@ -4,6 +4,7 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 const builtin = @import("builtin");
 const Ctx = @import("../ctx.zig").Ctx;
+const isNo = @import("../ctx.zig").isNo;
 const ui = @import("../ui.zig");
 const pgp = @import("../core/pgp.zig");
 const unpack = @import("../core/unpack.zig");
@@ -24,7 +25,20 @@ pub const Repo = struct {
     url: []const u8,
     suite: []const u8 = "",
     components: []const u8 = "",
+    key: []const u8 = "",
+    keydata: []const u8 = "",
+    from: From = .added,
 };
+
+pub const From = enum { added, file, default };
+
+const default_list = @embedFile("defaults/repos");
+const default_keys = .{ .{ "debian.asc", @embedFile("defaults/debian.asc") }, .{ "ubuntu.asc", @embedFile("defaults/ubuntu.asc") }, .{ "fedora.asc", @embedFile("defaults/fedora.asc") } };
+
+fn defaultKey(name: []const u8) ?[]const u8 {
+    inline for (default_keys) |k| if (mem.eql(u8, k[0], name)) return k[1];
+    return null;
+}
 
 const db_sig = "repo1";
 const sep = "\x1f";
@@ -41,6 +55,35 @@ pub fn parseConfig(gpa: Allocator, text: []const u8) ![]Repo {
         const kind = std.meta.stringToEnum(Kind, f.next() orelse continue) orelse continue;
         const url = f.next() orelse continue;
         try out.append(gpa, .{ .name = name, .kind = kind, .url = url, .suite = f.next() orelse "", .components = f.next() orelse "" });
+    }
+    return out.items;
+}
+
+pub fn parseList(gpa: Allocator, text: []const u8, from: From, dir: []const u8) ![]Repo {
+    var out: std.ArrayList(Repo) = .empty;
+    var lines = mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = mem.trim(u8, raw, " \t\r");
+        if (l.len == 0 or l[0] == '#') continue;
+        var f = mem.tokenizeAny(u8, l, " \t");
+        var words: std.ArrayList([]const u8) = .empty;
+        var key: []const u8 = "";
+        while (f.next()) |w| if (mem.startsWith(u8, w, "key=")) {
+            key = w[4..];
+        } else try words.append(gpa, w);
+        if (words.items.len < 3 or key.len == 0 or !validName(words.items[0])) return error.BadRepoLine;
+        const t = words.items[1];
+        const kind: Kind = if (mem.eql(u8, t, "apt") or mem.eql(u8, t, "deb")) .deb else if (mem.eql(u8, t, "dnf") or mem.eql(u8, t, "rpm")) .rpm else return error.BadRepoLine;
+        if (kind == .deb and words.items.len < 5) return error.BadRepoLine;
+        var r: Repo = .{ .name = words.items[0], .kind = kind, .url = mem.trimEnd(u8, words.items[2], "/"), .from = from };
+        if (kind == .deb) {
+            r.suite = words.items[3];
+            r.components = try mem.join(gpa, " ", words.items[4..]);
+        }
+        if (from == .default) {
+            r.keydata = defaultKey(key) orelse return error.BadRepoLine;
+        } else r.key = if (std.fs.path.isAbsolute(key)) key else try std.fs.path.join(gpa, &.{ dir, key });
+        try out.append(gpa, r);
     }
     return out.items;
 }
@@ -69,18 +112,51 @@ fn dbPath(ctx: *const Ctx, name: []const u8) ![]const u8 {
     return ctx.path("{s}/repos/{s}.tdb", .{ ctx.cache_dir, name });
 }
 
+pub fn listPath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/repos", .{ctx.config_dir});
+}
+
+pub fn defaultsOn(ctx: *const Ctx) bool {
+    return if (ctx.setting("default_repos")) |v| !isNo(v) else true;
+}
+
 pub fn load(ctx: *const Ctx) ![]Repo {
-    const text = Io.Dir.cwd().readFileAlloc(ctx.io, try configPath(ctx), ctx.arena, .limited(1 << 20)) catch return &.{};
-    return parseConfig(ctx.arena, text);
+    var out: std.ArrayList(Repo) = .empty;
+    if (defaultsOn(ctx)) try merge(ctx.arena, &out, try parseList(ctx.arena, default_list, .default, ""));
+    if (Io.Dir.cwd().readFileAlloc(ctx.io, try listPath(ctx), ctx.arena, .limited(1 << 20))) |text| {
+        const list = parseList(ctx.arena, text, .file, ctx.config_dir) catch {
+            ui.err("{s} has a line malta can't read, e.g.  name apt <url> <suite> <components...> key=<file>", .{try listPath(ctx)});
+            return error.BadArgs;
+        };
+        try merge(ctx.arena, &out, list);
+    } else |_| {}
+    if (Io.Dir.cwd().readFileAlloc(ctx.io, try configPath(ctx), ctx.arena, .limited(1 << 20))) |text| {
+        try merge(ctx.arena, &out, try parseConfig(ctx.arena, text));
+    } else |_| {}
+    return out.items;
+}
+
+fn merge(gpa: Allocator, out: *std.ArrayList(Repo), more: []const Repo) !void {
+    for (more) |r| {
+        for (out.items) |*o| {
+            if (mem.eql(u8, o.name, r.name)) {
+                o.* = r;
+                break;
+            }
+        } else try out.append(gpa, r);
+    }
 }
 
 pub fn save(ctx: *const Ctx, repos: []const Repo) !void {
+    var added: std.ArrayList(Repo) = .empty;
+    for (repos) |r| if (r.from == .added) try added.append(ctx.arena, r);
     try Io.Dir.cwd().createDirPath(ctx.io, ctx.state_dir);
-    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try configPath(ctx), .data = try formatConfig(ctx.arena, repos) });
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try configPath(ctx), .data = try formatConfig(ctx.arena, added.items) });
 }
 
-pub fn readKey(ctx: *const Ctx, name: []const u8) ![]const u8 {
-    return Io.Dir.cwd().readFileAlloc(ctx.io, try keyPath(ctx, name), ctx.arena, .limited(1 << 20));
+pub fn readKey(ctx: *const Ctx, r: Repo) ![]const u8 {
+    if (r.keydata.len > 0) return r.keydata;
+    return Io.Dir.cwd().readFileAlloc(ctx.io, if (r.key.len > 0) r.key else try keyPath(ctx, r.name), ctx.arena, .limited(1 << 20));
 }
 
 pub fn keyring(gpa: Allocator, data: []const u8) ![]const u8 {
@@ -231,7 +307,7 @@ pub fn joinUrl(gpa: Allocator, base: []const u8, rel: []const u8) ![]const u8 {
 }
 
 pub fn sync(ctx: *const Ctx, r: Repo) !usize {
-    const ring = try keyring(ctx.arena, try readKey(ctx, r.name));
+    const ring = try keyring(ctx.arena, try readKey(ctx, r));
     const now = Io.Clock.real.now(ctx.io).toSeconds();
     const work = try ctx.path("{s}/repos/{s}", .{ ctx.cache_dir, r.name });
     var col: Collect = .{ .gpa = ctx.arena };
@@ -333,13 +409,15 @@ pub const Opened = struct {
 
 pub fn openAll(ctx: *const Ctx) ![]Opened {
     var out: std.ArrayList(Opened) = .empty;
+    var unsynced: std.ArrayList([]const u8) = .empty;
     for (try load(ctx)) |r| {
         const db = dbmod.Db.open(ctx.io, try dbPath(ctx, r.name), db_sig) orelse {
-            ui.warn("{s} hasn't been synced yet, run: mt repo sync {s}", .{ r.name, r.name });
+            try unsynced.append(ctx.arena, r.name);
             continue;
         };
         try out.append(ctx.arena, .{ .repo = r, .db = db });
     }
+    if (unsynced.items.len > 0) ui.warn("not synced yet: {s} (run: mt repo sync)", .{try mem.join(ctx.arena, ", ", unsynced.items)});
     return out.items;
 }
 
@@ -402,6 +480,34 @@ test "config round trip and records" {
     try std.testing.expectEqualStrings("https://x/a/pool/f.deb", try joinUrl(a, "https://x/a/", "/pool/f.deb"));
     try std.testing.expectError(error.ExpiredRelease, checkFresh(.{ .suite = "", .codename = "", .date = "", .valid_until = "Fri, 02 May 2025 00:00:00 UTC", .files = &.{} }, 1800000000));
     try checkFresh(.{ .suite = "", .codename = "", .date = "", .valid_until = "", .files = &.{} }, 1800000000);
+}
+
+test "default repos and the repos file" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const defs = try parseList(a, default_list, .default, "");
+    try std.testing.expectEqual(@as(usize, 3), defs.len);
+    const fprs = [_][]const u8{ "04B54C3CDCA79751B16BC6B5225629DF75B188BD", "F6ECB3762474EDA9D21B7022871920D1991BC93C", "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6" };
+    for (defs, fprs) |d, f| {
+        const sum = try pgp.summary(try keyring(a, d.keydata));
+        try std.testing.expectEqualStrings(f, &std.fmt.bytesToHex(sum.fpr, .upper));
+    }
+    try std.testing.expectEqualStrings("main universe", defs[1].components);
+    try std.testing.expectEqual(Kind.rpm, defs[2].kind);
+    const mine = try parseList(a, "# mine\nms apt https://packages.microsoft.com/ubuntu/24.04/prod/ noble main key=ms.asc\nrpmfusion dnf https://x.invalid/os key=/etc/k.asc\n", .file, "/home/u/.config/malta");
+    try std.testing.expectEqualStrings("/home/u/.config/malta/ms.asc", mine[0].key);
+    try std.testing.expectEqualStrings("https://packages.microsoft.com/ubuntu/24.04/prod", mine[0].url);
+    try std.testing.expectEqualStrings("/etc/k.asc", mine[1].key);
+    try std.testing.expectError(error.BadRepoLine, parseList(a, "ms apt https://x noble main\n", .file, "/"));
+    try std.testing.expectError(error.BadRepoLine, parseList(a, "ms apt https://x noble key=k\n", .file, "/"));
+    try std.testing.expectError(error.BadRepoLine, parseList(a, "ms zip https://x key=k\n", .file, "/"));
+    var all: std.ArrayList(Repo) = .empty;
+    try merge(a, &all, defs);
+    try merge(a, &all, try parseList(a, "debian apt https://deb.debian.org/debian bookworm main key=d.asc\n", .file, "/c"));
+    try std.testing.expectEqual(@as(usize, 3), all.items.len);
+    try std.testing.expectEqualStrings("bookworm", all.items[0].suite);
+    try std.testing.expectEqual(From.file, all.items[0].from);
 }
 
 test "signed releases from the real Microsoft repo" {

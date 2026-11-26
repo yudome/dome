@@ -134,7 +134,12 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
             .deb => deb.convert(ctx.io, ctx.arena, file, work, layout, &chain),
             .rpm => blk: {
                 const gop = try keys.getOrPut(ctx.arena, r.repo);
-                if (!gop.found_existing) gop.value_ptr.* = try repo.keyring(ctx.arena, try repo.readKey(ctx, r.repo));
+                if (!gop.found_existing) {
+                    const from = for (opened) |o| {
+                        if (mem.eql(u8, o.repo.name, r.repo)) break o.repo;
+                    } else return error.NotFound;
+                    gop.value_ptr.* = try repo.keyring(ctx.arena, try repo.readKey(ctx, from));
+                }
                 const o = try rpm.open(ctx.io, ctx.arena, file);
                 rpm.verifySignature(o, gop.value_ptr.*, Io.Clock.real.now(ctx.io).toSeconds()) catch |e| {
                     ui.err("{s}'s package signature didn't check out with {s}'s key ({s}), not installing it", .{ r.name, r.repo, @errorName(e) });
