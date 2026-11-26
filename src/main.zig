@@ -2,6 +2,7 @@ const std = @import("std");
 const build_options = @import("build_options");
 const Ctx = @import("ctx.zig").Ctx;
 const ui = @import("ui.zig");
+const sudo = @import("sudo.zig");
 
 const install = @import("cli/install.zig");
 const remove = @import("cli/remove.zig");
@@ -61,6 +62,7 @@ pub fn main(init: std.process.Init) !u8 {
     ui.init(io, init.environ_map);
 
     const argv = try init.minimal.args.toSlice(arena);
+    if (try sudo.drop(io, arena, init.environ_map)) _ = std.Thread.spawn(.{}, sudo.keepAlive, .{io}) catch null;
     var ctx = try Ctx.init(io, arena, init.gpa, init.environ_map);
 
     var rest: std.ArrayList([]const u8) = .empty;
