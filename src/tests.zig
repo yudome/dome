@@ -14,4 +14,7 @@ test {
     _ = @import("core/gvariant.zig");
     _ = @import("core/ostree.zig");
     _ = @import("core/fpdeploy.zig");
+    _ = @import("ui.zig");
+    _ = @import("cli/install.zig");
+    _ = @import("sudo.zig");
 }
