@@ -11,18 +11,20 @@ const update = @import("cli/update.zig");
 const list = @import("cli/list.zig");
 const info = @import("cli/info.zig");
 const tui = @import("cli/tui.zig");
+const repo = @import("cli/repo.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, tui, help, version, refresh_aur_index };
+const Command = enum { install, uninstall, search, update, list, info, tui, repo, help, version, refresh_aur_index };
 
 const command_map = std.StaticStringMap(Command).initComptime(.{
-    .{ "install", .install },     .{ "i", .install },         .{ "add", .install },
-    .{ "uninstall", .uninstall }, .{ "remove", .uninstall },  .{ "rm", .uninstall },
-    .{ "search", .search },       .{ "s", .search },          .{ "find", .search },
-    .{ "update", .update },       .{ "up", .update },         .{ "upgrade", .update },
-    .{ "list", .list },           .{ "ls", .list },           .{ "info", .info },
-    .{ "show", .info },           .{ "tui", .tui },           .{ "menu", .tui },
-    .{ "help", .help },           .{ "--help", .help },       .{ "-h", .help },
-    .{ "version", .version },     .{ "--version", .version }, .{ "refresh-aur-index", .refresh_aur_index },
+    .{ "install", .install },     .{ "i", .install },                           .{ "add", .install },
+    .{ "uninstall", .uninstall }, .{ "remove", .uninstall },                    .{ "rm", .uninstall },
+    .{ "search", .search },       .{ "s", .search },                            .{ "find", .search },
+    .{ "update", .update },       .{ "up", .update },                           .{ "upgrade", .update },
+    .{ "list", .list },           .{ "ls", .list },                             .{ "info", .info },
+    .{ "show", .info },           .{ "tui", .tui },                             .{ "menu", .tui },
+    .{ "repo", .repo },           .{ "repos", .repo },                          .{ "help", .help },
+    .{ "--help", .help },         .{ "-h", .help },                             .{ "version", .version },
+    .{ "--version", .version },   .{ "refresh-aur-index", .refresh_aur_index },
 });
 
 const help_text =
@@ -35,9 +37,10 @@ const help_text =
     \\  mt search <words...>        search the repos, the AUR and Flathub at once
     \\  mt update                   update everything (repos, AUR, Flatpak)
     \\  mt update --check           just show what has updates
-    \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb)
+    \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb|rpm)
     \\  mt info <name>              details about a package
     \\  mt tui                      tabs: updates, installed, search
+    \\  mt repo add <name> <url> ...  add an apt or dnf repo (mt repo for details)
     \\
     \\Options:
     \\  -y, --yes        don't ask, assume yes
@@ -105,11 +108,12 @@ pub fn main(init: std.process.Init) !u8 {
         .list => list.run(&ctx, rest.items),
         .info => info.run(&ctx, rest.items),
         .tui => tui.run(&ctx, rest.items),
+        .repo => repo.run(&ctx, rest.items),
         .refresh_aur_index => @import("core/aur.zig").refreshIndex(&ctx),
     };
     result catch |e| switch (e) {
         error.BadArgs => return 2,
-        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType, error.FlatpakFailed => return 1,
+        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType, error.FlatpakFailed, error.BadSignature, error.BadChecksum, error.ExpiredRelease, error.EmptyRepo, error.BadPackage => return 1,
         error.CommandFailed => {
             ui.err("a command failed (see its output above)", .{});
             return 1;
