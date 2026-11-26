@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const unpack = @import("unpack.zig");
 
 pub const Control = struct {
     package: []const u8 = "",
@@ -213,36 +214,18 @@ pub fn convert(io: Io, gpa: Allocator, deb_path: []const u8, out_dir: []const u8
     return result;
 }
 
-fn decompressor(gpa: Allocator, in: *Io.Reader, name: []const u8, state: *Decomp) !*Io.Reader {
-    if (std.mem.endsWith(u8, name, ".gz")) {
-        state.* = .{ .gz = .init(in, .gzip, &state_window) };
-        return &state.gz.reader;
-    }
-    if (std.mem.endsWith(u8, name, ".xz")) {
-        state.* = .{ .xz = try .init(in, gpa, try gpa.alloc(u8, 1 << 16)) };
-        return &state.xz.reader;
-    }
-    if (std.mem.endsWith(u8, name, ".zst")) {
-        const buf = try gpa.alloc(u8, std.compress.zstd.default_window_len + std.compress.zstd.block_size_max);
-        state.* = .{ .zst = .init(in, buf, .{}) };
-        return &state.zst.reader;
-    }
-    if (std.mem.endsWith(u8, name, ".tar")) return in;
+fn decompressor(gpa: Allocator, in: *Io.Reader, name: []const u8, state: *unpack.Stream) !*Io.Reader {
+    for ([_][]const u8{ ".gz", ".xz", ".zst", ".tar" }) |ext| if (std.mem.endsWith(u8, name, ext)) {
+        try state.init(gpa, in);
+        return state.reader;
+    };
     return error.UnsupportedCompression;
 }
 
-var state_window: [std.compress.flate.max_window_len]u8 = undefined;
-
-const Decomp = union(enum) {
-    none,
-    gz: std.compress.flate.Decompress,
-    xz: std.compress.xz.Decompress,
-    zst: std.compress.zstd.Decompress,
-};
-
 fn decompressAll(gpa: Allocator, in: *Io.Reader, name: []const u8) ![]u8 {
-    var st: Decomp = .none;
+    var st: unpack.Stream = undefined;
     const rd = try decompressor(gpa, in, name, &st);
+    defer st.deinit();
     return rd.allocRemaining(gpa, .limited(64 << 20));
 }
 
@@ -327,8 +310,9 @@ pub fn installScript(gpa: Allocator, sc: Scripts) ![]const u8 {
 
 fn writePackage(io: Io, gpa: Allocator, out_path: []const u8, data: *Io.Reader, member_name: []const u8, info_in: Info, install: []const u8, known: anytype) !void {
     const now = Io.Clock.real.now(io).toSeconds();
-    var st: Decomp = .none;
+    var st: unpack.Stream = undefined;
     const rd = try decompressor(gpa, data, member_name, &st);
+    defer st.deinit();
 
     const out = try Io.Dir.cwd().createFile(io, out_path, .{ .read = true });
     defer out.close(io);
