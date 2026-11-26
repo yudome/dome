@@ -169,13 +169,13 @@ fn decode(gpa: Allocator, out: *std.ArrayList(u8), text: []const u8) !void {
     try out.appendSlice(gpa, rest);
 }
 
-pub fn install(ctx: *const Ctx, ids: []const []const u8) !void {
+pub fn installArgv(ctx: *const Ctx, ids: []const []const u8) ![]const []const u8 {
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.arena, &.{ "flatpak", "install", "-y", "--noninteractive" });
     if (ctx.env.get("MALTA_FLATPAK_USER") != null) try argv.append(ctx.arena, "--user");
     try argv.append(ctx.arena, remote(ctx));
     try argv.appendSlice(ctx.arena, ids);
-    try ctx.run(argv.items);
+    return argv.items;
 }
 
 pub fn remove(ctx: *const Ctx, ids: []const []const u8) !void {
