@@ -15,15 +15,14 @@ const tui = @import("cli/tui.zig");
 const Command = enum { install, uninstall, search, update, list, info, tui, help, version, refresh_aur_index };
 
 const command_map = std.StaticStringMap(Command).initComptime(.{
-    .{ "install", .install },                     .{ "i", .install },        .{ "add", .install },
-    .{ "uninstall", .uninstall },                 .{ "remove", .uninstall }, .{ "rm", .uninstall },
-    .{ "search", .search },                       .{ "s", .search },         .{ "find", .search },
-    .{ "update", .update },                       .{ "up", .update },        .{ "upgrade", .update },
-    .{ "list", .list },                           .{ "ls", .list },          .{ "info", .info },
-    .{ "show", .info },                           .{ "tui", .tui },          .{ "menu", .tui },
-    .{ "help", .help },                           .{ "--help", .help },
-    .{ "-h", .help },                             .{ "version", .version },  .{ "--version", .version },
-    .{ "refresh-aur-index", .refresh_aur_index },
+    .{ "install", .install },     .{ "i", .install },         .{ "add", .install },
+    .{ "uninstall", .uninstall }, .{ "remove", .uninstall },  .{ "rm", .uninstall },
+    .{ "search", .search },       .{ "s", .search },          .{ "find", .search },
+    .{ "update", .update },       .{ "up", .update },         .{ "upgrade", .update },
+    .{ "list", .list },           .{ "ls", .list },           .{ "info", .info },
+    .{ "show", .info },           .{ "tui", .tui },           .{ "menu", .tui },
+    .{ "help", .help },           .{ "--help", .help },       .{ "-h", .help },
+    .{ "version", .version },     .{ "--version", .version }, .{ "refresh-aur-index", .refresh_aur_index },
 });
 
 const help_text =
