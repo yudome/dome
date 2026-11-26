@@ -19,6 +19,7 @@ pub const Chain = struct {
     items: std.ArrayList(Item) = .empty,
     unmatched: std.ArrayList([]const u8) = .empty,
     from_arch: std.ArrayList([]const u8) = .empty,
+    scope: []const u8 = "",
 
     pub fn add(self: *Chain, r: repo.Rec, dep: bool) ![]const u8 {
         for (self.items.items) |it| if (mem.eql(u8, it.rec.name, r.name) and mem.eql(u8, it.rec.repo, r.repo)) return it.arch_name;
@@ -35,7 +36,12 @@ pub const Chain = struct {
 
     pub fn resolve(self: *Chain, w: pkg.Want) !?[]const u8 {
         if (try self.fromArch(w)) |v| return v;
-        for (w.keys) |k| for (self.opened) |o| {
+        var kind: ?repo.Kind = null;
+        for (self.opened) |o| if (mem.eql(u8, o.repo.name, self.scope)) {
+            kind = o.repo.kind;
+        };
+        for ([_]bool{ true, false }) |own| for (w.keys) |k| for (self.opened) |o| {
+            if (mem.eql(u8, o.repo.name, self.scope) != own or (!own and o.repo.kind != kind)) continue;
             const name = o.db.get(k) orelse continue;
             const r = o.get(name) orelse continue;
             return try self.add(r, true);
@@ -56,6 +62,7 @@ pub const Chain = struct {
         var i: usize = 0;
         while (i < self.items.items.len) : (i += 1) {
             const r = self.items.items[i].rec;
+            self.scope = r.repo;
             for (try repo.clausesOf(self.gpa, r)) |c| {
                 var hit: ?[]const u8 = null;
                 var from_arch = false;
@@ -128,6 +135,7 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
         const work = try ctx.path("{s}/repos/{s}/out/{s}", .{ ctx.cache_dir, r.repo, r.name });
         Io.Dir.cwd().deleteTree(ctx.io, work) catch {};
         try Io.Dir.cwd().createDirPath(ctx.io, work);
+        chain.scope = r.repo;
         var layout = chain.layout();
         layout.skip_present = chain.items.items[i].dep;
         const res = switch (r.kind) {
