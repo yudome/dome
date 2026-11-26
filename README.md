@@ -16,7 +16,7 @@ mt install --local ./mypkg-1.0-1-x86_64.pkg.tar.zst
 mt search obs studio        # repos, AUR and Flathub at once; tick to install
 mt info neovim
 mt list                     # what you installed, with where it came from
-mt update                   # pick what to update, then pacman -Syu, AUR rebuilds, flatpak update
+mt update                   # pacman -Syu, then AUR rebuilds and flatpak update, no picker
 mt update --check           # just show what would change
 mt uninstall discord        # remove and rm do the same
 mt uninstall                # pick from everything you installed
@@ -29,19 +29,21 @@ mt install moby-engine      # from the added repo, with its whole dependency cha
 mt repo list | sync | remove ms
 ```
 
-In a terminal, `search`, `update` and `uninstall` open a full-screen menu: arrow
-keys or j/k to move, space to tick, `a` for all, enter to go, q to cancel. AUR
-builds, repo installs and removals show a progress screen with a bar and the
-live log. `mt tui` (also `mt menu`) has three tabs, switched with tab, 1-3 or
+In a terminal, `search` and `uninstall` open a full-screen menu: arrow keys or
+j/k to move, space to tick, `a` for all, enter to go, q to cancel. `mt update`
+has no picker: it runs `pacman -Syu`, then AUR rebuilds and Flatpak updates.
+AUR builds, repo installs, removals and updates show a progress screen with a
+bar and the live log. `mt tui` (also `mt menu`) has three tabs, switched with tab, 1-3 or
 h/l: Updates (tick and update), Installed (tick and remove) and Search (repos,
 AUR and Flathub, tick and install). `/` opens the search bar, which filters the
 list in Updates and Installed. The layout fits the window and follows resizes. `-y`, `--dry-run`,
 `search --plain`, `MALTA_NO_TUI=1` or a pipe give plain text instead.
 
 You don't have to say where something lives: malta looks in the repos first,
-then Flathub for app ids like `org.gimp.GIMP`, then the AUR. Force a source
-with `--repo`, `--aur` or `--flatpak`. Global flags: `-y` (don't ask),
-`--dry-run` (print the commands, change nothing), `-v`, `-q`.
+then Flathub for app ids like `org.gimp.GIMP`, then the AUR. Name the source
+when you want to: `aur/fastfetch`, `flatpak/org.gimp.GIMP`, `fedora/fastfetch`.
+The old `--repo`, `--aur` and `--flatpak` flags still work. Global flags: `-y`
+(don't ask), `--dry-run` (print the commands, change nothing), `-v`, `-q`.
 
 ## Where things go
 
@@ -89,18 +91,22 @@ on Arch.
 and its signing key, shows the key's fingerprint and asks before trusting it.
 Every sync checks the OpenPGP signature on `InRelease` (or `Release` with
 `Release.gpg`) or `repomd.xml.asc`, refuses an apt index past its
-`Valid-Until`, and checks each package list against the SHA-256 in the signed
-index. A dnf repo without a signed index is allowed with a notice, and then
+`Valid-Until`, and checks each package list against the SHA-256 or SHA-512 in
+the signed index. A dnf repo without a signed index is allowed with a notice, and then
 every package's own header signature is checked with the key before install.
-Each download is checked against the signed size and SHA-256 before it is
-converted. The package lists become one translator database per repo, newest
-version per name. A sync whose signed index hasn't changed keeps the database
-as is, so re-syncing Ubuntu noble main and universe (70,853 packages) takes
-under a second, most of it fetching `InRelease`.
+Each download is checked against the signed size and SHA-256 or SHA-512 before
+it is converted. The package lists become one translator database per repo,
+newest version per name. A sync whose signed index hasn't changed keeps the
+database as is, so re-syncing Ubuntu stonking main and universe (75,074
+packages) takes under a second, most of it fetching `InRelease`.
 
-Debian (stable main), Ubuntu (noble main universe) and Fedora 44 come built in,
-with their signing keys in the binary (`src/repos/defaults/`), and `mt update`
-syncs them with the rest. Turn them off in `~/.config/malta/settings`:
+Debian (stable main), Ubuntu and Fedora come built in, with their signing keys
+in the binary (`src/repos/defaults/`), and `mt update` syncs them with the rest.
+Debian follows `stable`; before each update malta asks Ubuntu and Fedora which
+release is current and writes `~/.config/malta/latest.tsv`, which is loaded
+over the built-ins (a same-named line in `~/.config/malta/repos` still wins).
+So a new Ubuntu or Fedora release is picked up by `mt update`, without
+rebuilding. Turn the built-ins off in `~/.config/malta/settings`:
 
 ```
 default_repos = no
@@ -121,7 +127,9 @@ its own repo first, then in repos of the same format, so a Fedora package never
 pulls a .deb.
 
 `mt install` looks in the Arch repos first, then your added repos, then the
-AUR, and `repo/name` picks one repo. A repo install plans the whole chain from
+AUR, and `repo/name` picks one repo; `aur/name` and `flatpak/id` do the same for
+those sources. `mt list --fedora` (or any repo name) shows only what came from
+it, and `mt uninstall` names the real origin. A repo install plans the whole chain from
 the index before anything downloads: each dependency goes to Arch when Arch
 has it, otherwise to its own repo, and the plan is shown before you confirm.
 The packages you asked for are installed explicitly and the rest as
