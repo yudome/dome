@@ -243,7 +243,7 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
             for (groups.items) |*g| group.async(ctx.io, fetchGroup, .{ ctx, g, &track });
             p.total = job_total;
             p.label = "downloading packages";
-            while (p.screen != null and track.done.load(.acquire) < job_total) {
+            while (p.live and track.done.load(.acquire) < job_total) {
                 p.done = track.done.load(.acquire);
                 p.tick();
                 Io.sleep(ctx.io, .fromMilliseconds(80), .awake) catch {};

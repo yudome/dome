@@ -488,16 +488,13 @@ pub const Progress = struct {
     done: usize = 0,
     label: []const u8 = "",
     log_path: []const u8 = "",
-    screen: ?*Screen = null,
+    live: bool = false,
     auto: bool = false,
 
     pub fn begin(ctx: *const Ctx, title: []const u8, total: usize) Progress {
         var p: Progress = .{ .ctx = ctx, .title = title, .total = total };
         if (!screenAvailable(ctx)) return p;
-        const s = ctx.arena.create(Screen) catch return p;
-        s.* = .{};
-        s.open(ctx) catch return p;
-        p.screen = s;
+        p.live = true;
         p.log_path = ctx.path("{s}/build.log", .{ctx.cache_dir}) catch "";
         Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir) catch {};
         Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = p.log_path, .data = "" }) catch {};
@@ -505,13 +502,13 @@ pub const Progress = struct {
     }
 
     pub fn end(self: *Progress) void {
-        if (self.screen) |s| s.close();
-        self.screen = null;
+        if (self.live) ui.writeStderrAll("\r\x1b[2K");
+        self.live = false;
     }
 
     pub fn step(self: *Progress, comptime fmt: []const u8, args: anytype) void {
         self.label = std.fmt.allocPrint(self.ctx.arena, fmt, args) catch "";
-        if (self.screen == null) {
+        if (!self.live) {
             ui.info("[{d}/{d}] {s}", .{ self.done + 1, self.total, self.label });
             return;
         }
@@ -519,18 +516,18 @@ pub const Progress = struct {
     }
 
     pub fn note(self: *Progress, comptime fmt: []const u8, args: anytype) void {
-        if (self.screen == null) return;
+        if (!self.live) return;
         self.label = std.fmt.allocPrint(self.ctx.arena, fmt, args) catch "";
         self.draw() catch {};
     }
 
     pub fn finishStep(self: *Progress) void {
         self.done += 1;
-        if (self.screen != null) self.draw() catch {};
+        if (self.live) self.draw() catch {};
     }
 
     pub fn fail(self: *Progress) void {
-        if (self.screen == null) return;
+        if (!self.live) return;
         self.end();
         ui.err("{s} failed. Last lines of {s}:", .{ self.label, self.log_path });
         const log = Io.Dir.cwd().readFileAlloc(self.ctx.io, self.log_path, self.ctx.arena, .limited(64 << 20)) catch return;
@@ -538,11 +535,11 @@ pub const Progress = struct {
     }
 
     pub fn tick(self: *Progress) void {
-        if (self.screen != null) self.draw() catch {};
+        if (self.live) self.draw() catch {};
     }
 
     pub fn runPacman(self: *Progress, argv: []const []const u8) !void {
-        if (self.screen == null) return self.ctx.runIn(try self.ctx.rootArgv(argv), null);
+        if (!self.live) return self.ctx.runIn(try self.ctx.rootArgv(argv), null);
         const a = try self.ctx.arena.alloc([]const u8, argv.len + 1);
         a[0] = argv[0];
         a[1] = "--noprogressbar";
@@ -555,7 +552,7 @@ pub const Progress = struct {
     }
 
     pub fn run(self: *Progress, argv: []const []const u8, cwd: ?[]const u8) !void {
-        const s = self.screen orelse return self.ctx.runIn(argv, cwd);
+        if (!self.live) return self.ctx.runIn(argv, cwd);
         const io = self.ctx.io;
         const log = try Io.Dir.cwd().createFile(io, self.log_path, .{});
         defer log.close(io);
@@ -575,12 +572,6 @@ pub const Progress = struct {
             return if (waiter.code == 0) {} else error.CommandFailed;
         };
         while (!waiter.finished.load(.acquire)) {
-            while (try s.loop.tryEvent()) |ev| {
-                try s.handle(ev);
-                if (ev == .key_press and ev.key_press.matches('c', .{ .ctrl = true })) {
-                    if (child.id) |pid| std.posix.kill(pid, std.posix.SIG.INT) catch {};
-                }
-            }
             self.draw() catch {};
             Io.sleep(io, .fromMilliseconds(80), .awake) catch {};
         }
@@ -589,44 +580,27 @@ pub const Progress = struct {
     }
 
     fn draw(self: *Progress) !void {
-        const s = self.screen orelse return;
+        if (!self.live) return;
         if (self.auto) self.scan();
-        const win = s.vx.window();
-        win.clear();
-        win.hideCursor();
-        if (win.height < 6 or win.width < 20) return s.render();
-        _ = text(win, 0, 1, self.title, accent);
-
-        const w: usize = if (win.width > 30) @min(win.width - 20, 60) else 10;
-        const filled = if (self.total == 0) 0 else w * @min(self.done, self.total) / self.total;
-        var bar: std.ArrayList(u8) = .empty;
-        for (0..w) |i| bar.appendSlice(self.ctx.arena, if (i < filled) "█" else "░") catch {};
-        const col = text(win, 2, 1, bar.items, .{ .fg = .{ .index = 2 } });
+        var buf: [1024]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        const bar_w = 20;
+        const filled = if (self.total == 0) 0 else bar_w * @min(self.done, self.total) / self.total;
+        try w.writeAll("\r\x1b[2K\x1b[32m");
+        for (0..bar_w) |i| {
+            if (i == filled) try w.writeAll("\x1b[2m");
+            try w.writeAll("━");
+        }
+        try w.writeAll("\x1b[0m ");
+        var used: usize = bar_w + 1;
         if (self.total > 0) {
-            var cnt_buf: [64]u8 = undefined;
-            _ = text(win, 2, col + 1, std.fmt.bufPrint(&cnt_buf, "{d} of {d}", .{ @min(self.done, self.total), self.total }) catch "", .{});
+            const before = w.end;
+            try w.print("{d}/{d} ", .{ @min(self.done, self.total), self.total });
+            used += w.end - before;
         }
-        _ = text(win, 3, 1, "▸ ", accent);
-        _ = text(win, 3, 3, self.label, .{ .bold = true });
-
-        if (win.height > 7) {
-            const room: usize = win.height - 7;
-            var log_buf: [16 * 1024]u8 = undefined;
-            const log = readTail(self.ctx, self.log_path, &log_buf);
-            const lines = tail(log, room);
-            var it = std.mem.splitScalar(u8, lines, '\n');
-            var row: u16 = 5;
-            var clean_buf: [16 * 1024]u8 = undefined;
-            var used: usize = 0;
-            while (it.next()) |l| : (row += 1) {
-                if (row >= win.height - 1) break;
-                const c = clean(clean_buf[used..], l);
-                used += c.len;
-                _ = text(win, row, 3, c, faint);
-            }
-        }
-        _ = text(win, win.height - 1, 1, "ctrl-c stop", faint);
-        try s.render();
+        const room = termWidth() -| used -| 1;
+        try w.writeAll(self.label[0..@min(self.label.len, room)]);
+        ui.writeStderrAll(w.buffered());
     }
 
     fn scan(self: *Progress) void {
@@ -705,6 +679,12 @@ const Waiter = struct {
     }
 };
 
+fn termWidth() usize {
+    var ws: std.posix.winsize = undefined;
+    if (std.posix.system.ioctl(std.posix.STDERR_FILENO, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return 80;
+    return ws.col;
+}
+
 fn readTail(ctx: *const Ctx, path: []const u8, buf: []u8) []const u8 {
     const io = ctx.io;
     const f = Io.Dir.cwd().openFile(io, path, .{}) catch return "";
@@ -719,34 +699,6 @@ fn isPkgLine(l: []const u8) bool {
     const verbs = [_][]const u8{ "installing ", "upgrading ", "reinstalling ", "downgrading ", "removing " };
     for (verbs) |v| if (std.mem.startsWith(u8, l, v)) return true;
     return false;
-}
-
-fn clean(buf: []u8, line: []const u8) []const u8 {
-    const l = if (std.mem.findScalarLast(u8, std.mem.trimEnd(u8, line, "\r"), '\r')) |i| line[i + 1 ..] else line;
-    var n: usize = 0;
-    var i: usize = 0;
-    while (i < l.len) : (i += 1) {
-        const c = l[i];
-        if (c == 0x1b) {
-            i += 1;
-            if (i < l.len and l[i] == '[') {
-                i += 1;
-                while (i < l.len and (l[i] < 0x40 or l[i] > 0x7e)) i += 1;
-            }
-            continue;
-        }
-        if (c < 0x20 and c != '\t') continue;
-        if (n == buf.len) break;
-        buf[n] = c;
-        n += 1;
-    }
-    return buf[0..n];
-}
-
-test clean {
-    var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("ok done", clean(&buf, "\x1b[1;32mok\x1b[0m done"));
-    try std.testing.expectEqualStrings("100%", clean(&buf, " 10%\r 50%\r100%"));
 }
 
 pub fn tail(s: []const u8, n: usize) []const u8 {
