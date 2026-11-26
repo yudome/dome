@@ -423,6 +423,12 @@ fn prepare() !void {
     try must(null, &.{ "install", "-m", "755", "-o", user, "/out/harness", home ++ "/TestApp-2.3.1-x86_64.AppImage" });
     try Io.Dir.cwd().createDirPath(io, "/opt/stubs");
     inline for (.{ "/usr/local/bin/m", "/usr/local/bin/fakeroot", "/opt/stubs/flatpak" }) |l| try Io.Dir.symLinkAbsolute(io, "/usr/local/bin/harness", l, .{});
+    try must(null, &.{ "install", "-d", "-o", user, home ++ "/.config", home ++ "/.config/malta" });
+    try settings("default_repos = no\n");
+}
+
+fn settings(text: []const u8) !void {
+    try write(home ++ "/.config/malta/settings", text);
 }
 
 fn setup() !void {
@@ -763,9 +769,50 @@ fn repos() !void {
     if (word(want, "own")) try ownApt();
     if (word(want, "msrpm")) try msRpm();
     if (word(want, "ms")) msApt();
-    if (word(want, "ubuntu")) distro("ubuntu", "http://archive.ubuntu.com/ubuntu", &.{ "noble", "main", "universe" }, "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF6ECB3762474EDA9D21B7022871920D1991BC93C", "/usr/games/", "fortunes-min");
-    if (word(want, "debian")) distro("debian", "https://deb.debian.org/debian", &.{ "bookworm", "main" }, "https://ftp-master.debian.org/keys/archive-key-12.asc", "/usr/games/", "fortunes-min");
-    if (word(want, "fedora")) distro("fedora", "https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os", &.{}, "https://src.fedoraproject.org/rpms/fedora-repos/raw/rawhide/f/RPM-GPG-KEY-fedora-44-primary", "/usr/bin/", "recode");
+    if (word(want, "own")) try fileRepos();
+    try builtIn();
+    if (word(want, "ubuntu")) distro("ubuntu", "/usr/games/", "fortunes-min");
+    if (word(want, "debian")) distro("debian", "/usr/games/", "fortunes-min");
+    if (word(want, "fedora")) distro("fedora", "/usr/bin/", "recode");
+}
+
+fn fileRepos() !void {
+    say("repos listed in ~/.config/malta/repos");
+    const list = home ++ "/.config/malta/repos";
+    try must(null, &.{ "cp", "/srv/a.asc", home ++ "/.config/malta/a.asc" });
+    try write(list, "# my repos\nfiled  apt  file:///srv/apt/  stable main  key=a.asc\n");
+    var o = out(&.{ "m", "repo", "list" });
+    check("repo list shows a repo from the repos file", has(o, "filed  deb  file:///srv/apt stable main") and has(o, "from your repos file"));
+    o = out(&.{ "m", "repo", "sync", "filed" });
+    check("it syncs with the key the file names", has(o, "filed: 3 packages, signature checked"));
+    check("search finds its packages", has(out(&.{ "m", "search", "maltachain-lib", "--no-aur", "--no-flatpak" }), "filed/maltachain-lib"));
+    const st = fmt(home ++ "/.cache/malta/repos/filed.tdb", .{});
+    const before = out(&.{ "stat", "-c", "%Y %i", st });
+    o = out(&.{ "m", "repo", "sync", "filed" });
+    check("an unchanged signed index skips the rebuild", has(o, "3 packages, signature checked") and std.mem.eql(u8, before, out(&.{ "stat", "-c", "%Y %i", st })));
+    o = out(&.{ "m", "repo", "remove", "filed" });
+    check("remove points to the repos file instead", has(o, "edit or delete its line there") and added("filed"));
+    check("add refuses a name the repos file uses", has(out(&.{ "m", "-y", "repo", "add", "filed", "file:///srv/apt", "stable", "main", "--key", "/srv/a.asc" }), "comes from"));
+    try write(list, "filed  apt  file:///srv/apt  stable main  key=b.asc\n");
+    try must(null, &.{ "cp", "/srv/b.asc", home ++ "/.config/malta/b.asc" });
+    try must(null, &.{ "rm", "-f", home ++ "/.cache/malta/repos/filed/stamp" });
+    check("the wrong key in the repos file is refused", has(out(&.{ "m", "repo", "sync", "filed" }), "doesn't match its key"));
+    try write(list, "filed apt file:///srv/apt\n");
+    o = out(&.{ "m", "repo", "list" });
+    check("a broken line in the repos file is reported", has(o, "has a line malta can't read"));
+    try must(null, &.{ "rm", "-f", list });
+    check("deleting the line forgets the repo", !added("filed"));
+}
+
+fn builtIn() !void {
+    say("Debian, Ubuntu and Fedora built in");
+    check("built-in repos are off with default_repos = no", !has(out(&.{ "m", "repo", "list" }), "built in"));
+    try settings("# malta\ndefault_repos = yes\n");
+    const o = out(&.{ "m", "repo", "list" });
+    check("default_repos = yes lists debian, ubuntu and fedora", has(o, "debian  deb  https://deb.debian.org/debian stable main") and has(o, "ubuntu  deb  http://archive.ubuntu.com/ubuntu noble main universe") and has(o, "fedora  rpm") and has(o, "built in"));
+    check("they say they need a sync first", has(o, "not synced yet: debian, ubuntu, fedora"));
+    check("remove explains how to turn them off", has(out(&.{ "m", "repo", "remove", "debian" }), "default_repos = no"));
+    check("add refuses a built-in name", has(out(&.{ "m", "-y", "repo", "add", "ubuntu", "http://x.invalid", "noble", "main", "--key", "/srv/a.asc" }), "comes built in"));
 }
 
 fn ownApt() !void {
@@ -821,7 +868,7 @@ fn ownApt() !void {
     try write("/srv/apt/dists/stable/main/binary-amd64/Packages", fmt("{s}Package: evil\n", .{read("/srv/apt/dists/stable/main/binary-amd64/Packages")}));
     try must(null, &.{ "gzip", "-nkf", "/srv/apt/dists/stable/main/binary-amd64/Packages" });
     check("sync keeps the copy that matches the signed index", code(&.{ "m", "repo", "sync", "own" }) == 0);
-    try must(null, &.{ "rm", home ++ "/.cache/malta/repos/own/main_binary-amd64_Packages.gz" });
+    try must(null, &.{ "rm", home ++ "/.cache/malta/repos/own/main_binary-amd64_Packages.gz", home ++ "/.cache/malta/repos/own/stamp" });
     const sync = run(null, &.{ "m", "repo", "sync", "own" });
     check("sync refuses the changed package list", sync.code != 0 and has(sync.out, "doesn't match the checksum"));
     check("the old index still works after a refused sync", has(out(&.{ "m", "search", "maltachain-lib", "--no-aur", "--no-flatpak" }), "maltachain-lib"));
@@ -937,15 +984,11 @@ fn msApt() void {
     check("uninstall removes the chain", none(&moby));
 }
 
-fn distro(name: []const u8, url: []const u8, suite: []const []const u8, key: []const u8, games: []const u8, data: []const u8) void {
-    say(fmt("{s}'s own repo", .{name}));
-    var argv: std.ArrayList([]const u8) = .empty;
-    argv.appendSlice(gpa, &.{ "m", "-y", "repo", "add", name, url }) catch return;
-    argv.appendSlice(gpa, suite) catch return;
-    argv.appendSlice(gpa, &.{ "--key", key }) catch return;
-    var o = out(argv.items);
-    check(fmt("{s} added after the signature check", .{name}), has(o, "signature checked"));
-    print("{s}\n", .{line(o, "added ", true)});
+fn distro(name: []const u8, games: []const u8, data: []const u8) void {
+    say(fmt("{s}'s own repo, built in", .{name}));
+    var o = out(&.{ "m", "repo", "sync", name });
+    check(fmt("{s} synced with its built-in key", .{name}), has(o, "signature checked"));
+    print("{s}\n", .{line(o, fmt("{s}: ", .{name}), true)});
     o = out(&.{ "m", "-y", "install", fmt("{s}/fortune-mod", .{name}), fmt("{s}/{s}", .{ name, data }) });
     checkLog(fmt("{s} fortune-mod installed with its chain", .{name}), all(&.{ "fortune-mod", data }) and has(o, " packages"), o);
     const fortune = fmt("{s}fortune", .{games});
@@ -954,8 +997,10 @@ fn distro(name: []const u8, url: []const u8, suite: []const []const u8, key: []c
     check(fmt("{s}'s fortune misses no shared library", .{name}), !has(out(&.{ "ldd", fortune }), "not found"));
     o = out(&.{ "m", "-y", "install", fmt("{s}/sl", .{name}) });
     checkLog(fmt("{s} sl installed", .{name}), code(&.{ "pacman", "-Q", "sl" }) == 0, o);
+    var mixed = false;
+    for ([_][]const u8{ "debian", "ubuntu", "fedora" }) |other| mixed = mixed or (!std.mem.eql(u8, other, name) and (has(o, fmt("{s} (deb repo)", .{other})) or has(o, fmt("{s} (rpm repo)", .{other}))));
+    check(fmt("{s}'s chain takes nothing from the other distros", .{name}), !mixed);
     check(fmt("{s}'s sl misses no shared library", .{name}), !has(out(&.{ "ldd", fmt("{s}sl", .{games}) }), "not found"));
     _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
     check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
-    _ = out(&.{ "m", "-y", "repo", "remove", name });
 }
