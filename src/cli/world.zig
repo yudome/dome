@@ -3,6 +3,7 @@ const Ctx = @import("../ctx.zig").Ctx;
 const alpmdb = @import("../core/alpmdb.zig");
 const pacmanconf = @import("../core/pacmanconf.zig");
 const origins_mod = @import("../core/origins.zig");
+const provider = @import("../core/provider.zig");
 const ui = @import("../ui.zig");
 
 pub const Sources = struct {
@@ -62,6 +63,20 @@ pub const World = struct {
         if (w.origins.get(name)) |e| return e.source.label();
         if (w.sync.get(name)) |p| return p.repo;
         return "foreign";
+    }
+
+    pub fn detect(w: *const World, name: []const u8) provider.Provider {
+        return provider.detect(name, w.sync.get(name) != null, w.provides(name));
+    }
+
+    fn provides(w: *const World, name: []const u8) bool {
+        var it = w.sync.lines();
+        while (it.next()) |line| {
+            const p = alpmdb.parseLine(line) orelse continue;
+            var pit = std.mem.tokenizeScalar(u8, p.provides, ' ');
+            while (pit.next()) |pv| if (std.mem.eql(u8, pv, name)) return true;
+        }
+        return false;
     }
 
     pub fn saveOrigins(w: *const World) void {
