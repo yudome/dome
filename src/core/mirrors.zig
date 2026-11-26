@@ -188,6 +188,23 @@ fn expand(gpa: Allocator, jobs: []const Job, servers: usize, queue: *std.ArrayLi
     }
 }
 
+pub fn bytesOnDisk(io: Io, path: []const u8) u64 {
+    var n = fileBytes(io, path) orelse 0;
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    for (0..max_parts) |i| {
+        const p = std.fmt.bufPrint(&buf, "{s}.part{d}", .{ path, i }) catch break;
+        n += fileBytes(io, p) orelse break;
+    }
+    return n;
+}
+
+fn fileBytes(io: Io, path: []const u8) ?u64 {
+    const f = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
+    defer f.close(io);
+    const st = f.stat(io) catch return null;
+    return st.size;
+}
+
 fn concat(io: Io, gpa: Allocator, out: []const u8, parts: []const []const u8) !void {
     const dst = try Io.Dir.cwd().createFile(io, out, .{});
     defer dst.close(io);
@@ -451,6 +468,26 @@ test "concat joins parts in order" {
     const out = try std.fmt.allocPrint(gpa, "{s}/out", .{dir});
     try concat(io, gpa, out, parts.items);
     try std.testing.expectEqualStrings("abcdef", try Io.Dir.cwd().readFileAlloc(io, out, gpa, .limited(16)));
+}
+
+test "bytesOnDisk counts finished files and pending split parts" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const io = std.testing.io;
+    const gpa = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/tmp/{s}", .{ try std.process.currentPathAlloc(io, gpa), tmp.sub_path });
+    try Io.Dir.cwd().createDirPath(io, dir);
+    const out = try std.fmt.allocPrint(gpa, "{s}/pkg", .{dir});
+    try std.testing.expectEqual(@as(u64, 0), bytesOnDisk(io, out));
+    for ([_][]const u8{ "ab", "cde" }, 0..) |data, i| {
+        const p = try std.fmt.allocPrint(gpa, "{s}.part{d}", .{ out, i });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = p, .data = data });
+    }
+    try std.testing.expectEqual(@as(u64, 5), bytesOnDisk(io, out));
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = out, .data = "abcdefgh" });
+    try std.testing.expectEqual(@as(u64, 13), bytesOnDisk(io, out));
 }
 
 test "fetch reassembles a big file split across mirrors" {
