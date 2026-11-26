@@ -198,9 +198,9 @@ Needs Zig 0.17.
 zig build -Drelease=true                         # zig-out/bin/mt and zig-out/bin/malta
 zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
-zig build e2e                                    # 73 end-to-end checks in an Arch container
+zig build e2e                                    # 74 end-to-end checks in an Arch container
 zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd)
-zig build e2e-flatpak                            # 44 checks comparing mt and flatpak installs
+zig build e2e-flatpak                            # 49 checks comparing mt and flatpak installs
 zig build try                                    # an Arch container to try the menus by hand
 zig build bench                                  # benchmarks (add -- --net for real installs)
 ```
