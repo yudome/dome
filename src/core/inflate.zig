@@ -5,15 +5,14 @@ pub const history = 32 * 1024;
 pub const buffer_len = history + 256 * 1024 + max_match + 16;
 
 const max_match = 258;
-const lit_root = 12;
-const dist_root = 10;
+const lit_root = 10;
+const dist_root = 8;
 const lit_mask = (1 << lit_root) - 1;
 const dist_mask = (1 << dist_root) - 1;
 
 const lit_flag = 0x20;
 const link_flag = 0x40;
 const special_flag = 0x80;
-const pair_flag = 0x2000;
 const Kind = enum { invalid, literal, match, end, link };
 const Mode = enum { lit, dist, clen };
 
@@ -328,8 +327,7 @@ pub const Gzip = struct {
                 bits >>= @intCast(e & 31);
                 nbits -= e & 31;
                 buf[pos] = @intCast(e >> 16 & 0xff);
-                buf[pos + 1] = @intCast(e >> 24);
-                pos += 1 + (e >> 13 & 1);
+                pos += 1;
                 n += 1;
                 if (n == 3) break;
                 e = lookup(lit, lit_root, bits);
@@ -899,18 +897,6 @@ fn build(table: []u32, lens: []const u8, comptime root: u5, comptime mode: Mode,
         const off = table[slot] >> 16;
         var i = rev >> root;
         while (i < @as(u32, 1) << sub_bits) : (i += @as(u32, 1) << @intCast(l - root)) table[off + i] = e;
-    }
-    if (mode == .lit) {
-        var i: u32 = root_n;
-        while (i > 0) {
-            i -= 1;
-            const e = table[i];
-            if (e & (lit_flag | link_flag) != lit_flag) continue;
-            const l1: u5 = @intCast(e & 31);
-            const e2 = table[i >> l1];
-            if (e2 & (lit_flag | link_flag | pair_flag) != lit_flag or (e2 & 31) + l1 > root) continue;
-            table[i] = (l1 + (e2 & 31)) | lit_flag | pair_flag | (e & 0xff0000) | (e2 & 0xff0000) << 8;
-        }
     }
 }
 
