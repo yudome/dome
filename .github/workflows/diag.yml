@@ -1,0 +1,10 @@
+name: diag
+on:
+  push:
+    branches: [diag]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker run --rm --privileged -v "$PWD:/d" archlinux:latest bash /d/diag.sh
