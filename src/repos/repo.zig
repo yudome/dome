@@ -286,7 +286,7 @@ fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u
             var it: apt.Stanzas = .{ .text = plain };
             while (it.next()) |s| {
                 const p = apt.pkg(s) orelse continue;
-                if (!mem.eql(u8, p.arch, a)) continue;
+                if (!mem.eql(u8, p.arch, a) and !mem.eql(u8, p.arch, "all")) continue;
                 const deps = if (p.pre_depends.len > 0 and p.depends.len > 0) try ctx.path("{s}, {s}", .{ p.pre_depends, p.depends }) else if (p.pre_depends.len > 0) p.pre_depends else p.depends;
                 try col.add(.{ .rec = .{ .repo = r.name, .kind = .deb, .name = p.name, .version = p.version, .arch = p.arch, .url = try joinUrl(ctx.arena, r.url, p.filename), .sha256 = p.sha256, .size = p.size, .desc = p.desc, .deps = deps }, .keys = try debProvides(ctx.arena, p) });
             }
