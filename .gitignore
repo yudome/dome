@@ -6,7 +6,6 @@ plugins/**/*.o
 trashrc
 .xmake/
 /vm/runs/
-/daemon/.zig-cache/
 vm/hostbin
 vm/hostwall
 vm/hoststate

@@ -230,7 +230,7 @@ target("daemon-tests")
 	set_kind("phony")
 	set_default(false)
 	add_deps("daemon-deps")
-	set_rundir(dir)
+	set_rundir(build)
 	add_tests("zig")
 	on_test(function ()
 		local argv = { "test", optimize(), "--cache-dir", cache }
@@ -239,7 +239,8 @@ target("daemon-tests")
 		end
 		table.insert(argv, path.join(dir, "src", "tests.zig"))
 		add_c(argv)
-		os.execv("zig", argv, { curdir = dir })
+		os.mkdir(build)
+		os.execv("zig", argv, { curdir = build })
 		return true
 	end)
 
