@@ -304,10 +304,6 @@ pub const Icons = struct {
 		return null;
 	}
 
-	pub fn resolvePid(self: *Icons, pid: i64) []const u8 {
-		return self.lookupPid(pid).path;
-	}
-
 	pub fn lookupPid(self: *Icons, pid: i64) Found {
 		if (pid <= 0) return .{};
 

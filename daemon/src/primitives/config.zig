@@ -109,13 +109,6 @@ pub const Config = struct {
 		allocator.free(list);
 	}
 
-	pub fn loadPath(io: Io, allocator: Allocator, path: []const u8) !Config {
-		const body = proc.readFile(io, allocator, path) catch "";
-		defer if (body.len > 0) allocator.free(body);
-
-		return parse(allocator, body);
-	}
-
 	pub fn parse(allocator: Allocator, text: []const u8) !Config {
 		const arena = try allocator.create(std.heap.ArenaAllocator);
 		errdefer allocator.destroy(arena);

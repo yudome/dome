@@ -94,7 +94,6 @@ fn tune(fd: i32) void {
 }
 
 pub const VMADDR_CID_ANY: u32 = 0xffffffff;
-pub const VMADDR_CID_HOST: u32 = 2;
 
 pub const VsockServer = struct {
 	fd: i32,

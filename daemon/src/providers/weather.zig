@@ -16,7 +16,6 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const max_places = 4;
-const max_stations = 3;
 const retry_floor_ms: u64 = 10_000;
 const connect_timeout_s = "5";
 const request_timeout_s = "15";

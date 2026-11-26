@@ -320,10 +320,6 @@ pub const Launcher = struct {
 		self.refreshClips();
 	}
 
-	fn stateDir(self: *Launcher, allocator: Allocator) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/launcher", .{proc.home(self.io, self.allocator)});
-	}
-
 	fn cacheFile(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
 		if (proc.env(self.io, allocator, "XDG_CACHE_HOME")) |cache| return std.fmt.allocPrint(allocator, "{s}/yudae/{s}", .{ cache, name });
 		return std.fmt.allocPrint(allocator, "{s}/.cache/yudae/{s}", .{ proc.home(self.io, allocator), name });

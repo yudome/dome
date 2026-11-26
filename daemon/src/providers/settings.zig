@@ -162,20 +162,6 @@ fn startsWithKey(line: []const u8, key: []const u8) bool {
 	return std.mem.startsWith(u8, line, key);
 }
 
-fn numberAfter(line: []const u8) i64 {
-	const eq = std.mem.indexOfScalar(u8, line, '=') orelse return 0;
-	const rest = std.mem.trim(u8, line[eq + 1 ..], " \t,");
-
-	return std.fmt.parseInt(i64, rest[0..digitLength(rest)], 10) catch 0;
-}
-
-fn digitLength(text: []const u8) usize {
-	var index: usize = 0;
-	while (index < text.len and (std.ascii.isDigit(text[index]) or text[index] == '-')) : (index += 1) {}
-
-	return index;
-}
-
 fn quoted(text: []const u8) ?[]const u8 {
 	const open = std.mem.indexOfScalar(u8, text, '"') orelse return null;
 	const close = std.mem.indexOfScalarPos(u8, text, open + 1, '"') orelse return null;

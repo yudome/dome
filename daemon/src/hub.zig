@@ -72,16 +72,6 @@ pub const Hub = struct {
 		}
 	}
 
-	pub fn publishNow(self: *Hub) void {
-		self.dirty.store(true, .release);
-
-		self.publish_mutex.lockUncancelable(self.io);
-		defer self.publish_mutex.unlock(self.io);
-
-		_ = self.dirty.swap(false, .acq_rel);
-		self.publishOnce();
-	}
-
 	fn waitGap(self: *Hub) void {
 		const now = fmt.nowMs(self.io);
 		const last = self.last_publish_ms.load(.monotonic);
