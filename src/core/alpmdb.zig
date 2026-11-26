@@ -102,6 +102,10 @@ pub fn indexSyncDb(gpa: Allocator, raw: *Io.Reader, repo: []const u8, out: *std.
         zs = .init(raw, zbuf, .{});
         break :blk &zs.reader;
     } else raw;
+    return indexTar(gpa, in, repo, out);
+}
+
+fn indexTar(gpa: Allocator, in: *Io.Reader, repo: []const u8, out: *std.ArrayList(u8)) !void {
     var provides: std.ArrayList(u8) = .empty;
     defer provides.deinit(gpa);
     var body: Io.Writer.Allocating = .init(gpa);
@@ -213,9 +217,30 @@ fn indexRepo(io: Io, gpa: Allocator, dbpath: []const u8, repo: []const u8, out: 
     const p = std.fmt.bufPrint(&pbuf, "{s}/sync/{s}.db", .{ dbpath, repo }) catch return;
     const f = Io.Dir.cwd().openFile(io, p, .{}) catch return;
     defer f.close(io);
-    var buf: [64 * 1024]u8 = undefined;
-    var r = f.reader(io, &buf);
-    indexSyncDb(gpa, &r.interface, repo, out) catch out.clearRetainingCapacity();
+    const len: usize = @intCast(f.length(io) catch return);
+    if (len == 0) return;
+    var mm = Io.File.MemoryMap.create(io, f, .{ .len = len, .protection = .{ .read = true }, .populate = true }) catch {
+        var buf: [64 * 1024]u8 = undefined;
+        var r = f.reader(io, &buf);
+        indexSyncDb(gpa, &r.interface, repo, out) catch out.clearRetainingCapacity();
+        return;
+    };
+    defer mm.destroy(io);
+    const data = mm.memory[0..len];
+    if (std.mem.startsWith(u8, data, &.{ 0x1f, 0x8b })) parallel: {
+        const buf = gpa.alloc(u8, 256 * 1024) catch break :parallel;
+        defer gpa.free(buf);
+        var par: inflate.Parallel = undefined;
+        if (!(par.init(std.heap.smp_allocator, io, data, buf) catch false)) break :parallel;
+        defer par.deinit();
+        indexTar(gpa, &par.reader, repo, out) catch {
+            out.clearRetainingCapacity();
+            break :parallel;
+        };
+        return;
+    }
+    var r: Io.Reader = .fixed(data);
+    indexSyncDb(gpa, &r, repo, out) catch out.clearRetainingCapacity();
 }
 
 pub const Index = struct {
