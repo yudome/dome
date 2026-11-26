@@ -547,9 +547,12 @@ fn inside() !u8 {
             const before = try snapshot(c);
             const dr = run(as(c, &.{ "mt", "--dry-run", "-y", "install", "--flatpak", app }));
             check("mt --dry-run says what it would deploy for " ++ app ++ " and writes nothing", dr.code == 0 and has(u8, dr.out, 1, "would pull and deploy app/" ++ app) and diff(before, try snapshot(c)));
+            check("mt's plan shows " ++ app ++ "'s download size from the summary", has(u8, dr.out, 1, app ++ "  ") and (has(u8, dr.out, 1, " KB") or has(u8, dr.out, 1, " MB")) and has(u8, dr.out, 1, "Flathub"));
             const mr = step("mt install --flatpak " ++ app, c, &(mt ++ .{app}));
             check("mt installs " ++ app ++ " without the flatpak CLI", mr.code == 0 and has(u8, mr.out, 1, "without the flatpak CLI") and !has(u8, mr.out, 1, "$ flatpak"));
             if (mr.code != 0 or has(u8, mr.out, 1, "$ flatpak")) print("{s}\n", .{mr.out});
+            const again = run(as(c, &(mt ++ .{app})));
+            check("mt skips " ++ app ++ " once it's installed", again.code == 0 and has(u8, again.out, 1, "already installed") and !has(u8, again.out, 1, "$ flatpak"));
             print("  diff flatpak -> mt (deploy files compared below):\n", .{});
             check("mt leaves the same files as flatpak for " ++ app, diff(noDeploy(try snapshot(d)), noDeploy(try snapshot(c))));
             times[i] = .{ mr.ms, fr.ms };
@@ -576,6 +579,8 @@ fn inside() !u8 {
         const h = "/home/" ++ u ++ "/.local/share/flatpak";
         try must(&.{ "useradd", "-m", u });
         try must(as(u, &add));
+        r = run(as(u, &.{ "mt", "--dry-run", "-y", "install", "--flatpak", "org.malta.Hello" }));
+        check("mt's plan lists the missing runtime with its size", has(u8, r.out, 1, "org.malta.Platform  1") and (has(u8, r.out, 1, " KB") or has(u8, r.out, 1, " MB")));
         r = step("mt install --flatpak org.malta.Hello", u, &(mt ++ .{"org.malta.Hello"}));
         check("mt hands the install to flatpak", r.code == 0 and has(u8, r.out, 1, "$ flatpak install"));
         check("flatpak installed Hello and its runtime", exists(h ++ "/app/org.malta.Hello/current/active/files/bin/hello") and exists(h ++ "/runtime/org.malta.Platform/x86_64/1/active/files/bin/busybox"));
