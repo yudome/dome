@@ -35,3 +35,4 @@ jobs:
           key: real-debs-${{ hashFiles('tests/arch/harness.zig') }}
       - run: zig build e2e
       - run: zig build e2e-debs
+      - run: zig build e2e-flatpak
