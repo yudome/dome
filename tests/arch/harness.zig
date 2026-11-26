@@ -474,7 +474,8 @@ fn e2e() !void {
     check("info for AUR shows orphaned", has(out(&.{ "m", "info", "malta-aur-prov" }), "orphaned"));
 
     say("dry run changes nothing");
-    check("dry run shows the pacman command", has(out(&.{ "m", "-y", "--dry-run", "install", "hello-malta" }), "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
+    const dry = out(&.{ "m", "-y", "--dry-run", "install", "hello-malta" });
+    check("dry run shows the pacman command", has(dry, "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/libdep-malta-1.0-1-any.pkg.tar.zst " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
     check("dry run installed nothing", code(&.{ "pacman", "-Q", "hello-malta" }) != 0);
 
     say("install from the repo");
@@ -501,9 +502,12 @@ fn e2e() !void {
     check("deps built before the app", has(line(aur, "building", true), "malta-aur-app"));
     check("app runs", has(out(&.{"malta-aur-app"}), "aur app 1.0"));
     check("list --source aur shows the app", has(out(&.{ "m", "list", "--source", "aur" }), "\nmalta-aur-app"));
+    check("installed packages are skipped", has(out(&.{ "m", "-y", "install", "malta-aur-lib" }), "already installed"));
+    _ = out(&.{ "pacman", "-Rdd", "--noconfirm", "malta-aur-lib" });
+    check("root can't build AUR packages", has(out(&.{ "env", "HOME=/root", "/usr/local/bin/mt", "-y", "install", "--aur", "malta-aur-lib" }), "as root"));
     check("second install reuses the build without the network", has(out(&.{ "env", "MALTA_AUR_URL=http://127.0.0.1:1", "m", "-y", "install", "malta-aur-lib" }), "already built"));
+    _ = out(&.{ "pacman", "-D", "--asdeps", "malta-aur-lib" });
     check("AUR typo explains and suggests", has(out(&.{ "m", "-y", "install", "hello-maltaa" }), "isn't in the repos or the AUR"));
-    check("root can't build AUR packages", has(out(&.{ "env", "HOME=/root", "/usr/local/bin/mt", "-y", "install", "--aur", "malta-aur-prov" }), "as root"));
 
     say("install local files");
     _ = out(&.{ "m", "-y", "install", "./TestApp-2.3.1-x86_64.AppImage" });
@@ -537,6 +541,7 @@ fn e2e() !void {
     check("flatpak install called with remote", has(read(home ++ "/.flatpak-stub/log"), "flatpak install -y --noninteractive flathub org.gimp.GIMP"));
     check("list shows the Flatpak app", has(out(&.{ "m", "list", "--source", "flatpak" }), "\norg.gimp.GIMP"));
     o = out(&.{ "m", "list" });
+    _ = out(&.{ "pacman", "-R", "--noconfirm", "hello-malta" });
     const both = out(&.{ "m", "-y", "install", "hello-malta", "com.spotify.Client" });
     check("repo and Flathub install together", has(both, "Installing com.spotify.Client... done") and has(read(home ++ "/.flatpak-stub/apps"), "com.spotify.Client"));
     _ = out(&.{ "m", "-y", "rm", "com.spotify.Client" });
