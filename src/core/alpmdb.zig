@@ -17,20 +17,50 @@ pub const Pkg = struct {
 };
 
 const Section = enum { none, name, version, desc, provides, reason, file, other };
-const sections: std.StaticStringMap(Section) = .initComptime(.{ .{ "NAME", .name }, .{ "VERSION", .version }, .{ "DESC", .desc }, .{ "PROVIDES", .provides }, .{ "REASON", .reason }, .{ "FILENAME", .file } });
+
+fn sectionOf(key: []const u8) Section {
+    const eql = std.mem.eql;
+    return switch (key.len) {
+        4 => if (eql(u8, key, "NAME")) .name else if (eql(u8, key, "DESC")) .desc else .other,
+        6 => if (eql(u8, key, "REASON")) .reason else .other,
+        7 => if (eql(u8, key, "VERSION")) .version else .other,
+        8 => if (eql(u8, key, "PROVIDES")) .provides else if (eql(u8, key, "FILENAME")) .file else .other,
+        else => .other,
+    };
+}
+
+fn skipLines(text: []const u8, from: usize) usize {
+    const V = @Vector(32, u8);
+    const yes: @Vector(32, bool) = @splat(true);
+    const no: @Vector(32, bool) = @splat(false);
+    var j = from;
+    while (j + 33 <= text.len) : (j += 32) {
+        const a: V = text[j..][0..32].*;
+        const b: V = text[j + 1 ..][0..32].*;
+        const next = @select(bool, b == @as(V, @splat('\n')), yes, b == @as(V, @splat('%')));
+        const bits: u32 = @bitCast(@select(bool, a == @as(V, @splat('\n')), next, no));
+        if (bits != 0) return j + @ctz(bits) + 1;
+    }
+    while (j < text.len) : (j += 1) {
+        if (text[j] == '\n' and (j + 1 == text.len or text[j + 1] == '\n' or text[j + 1] == '%')) return j + 1;
+    }
+    return text.len + 1;
+}
 
 pub fn parseDesc(text: []const u8, provides_out: *std.ArrayList(u8), gpa: Allocator) !Pkg {
     var pkg: Pkg = .{};
-    var it = std.mem.splitScalar(u8, text, '\n');
     var section: Section = .none;
-    while (it.next()) |line| {
+    var pos: usize = 0;
+    while (pos <= text.len) {
+        const end = std.mem.findScalarPos(u8, text, pos, '\n') orelse text.len;
+        const line = text[pos..end];
+        pos = end + 1;
         if (line.len == 0) {
             section = .none;
             continue;
         }
         if (line.len > 2 and line[0] == '%' and line[line.len - 1] == '%') {
-            const key = line[1 .. line.len - 1];
-            section = sections.get(key) orelse .other;
+            section = sectionOf(line[1 .. line.len - 1]);
             continue;
         }
         switch (section) {
@@ -43,7 +73,7 @@ pub fn parseDesc(text: []const u8, provides_out: *std.ArrayList(u8), gpa: Alloca
                 if (provides_out.items.len > 0) try provides_out.append(gpa, ' ');
                 try provides_out.appendSlice(gpa, depName(line));
             },
-            .none, .other => {},
+            .none, .other => pos = skipLines(text, end),
         }
     }
     return pkg;
@@ -60,8 +90,10 @@ pub fn appendLine(out: *std.ArrayList(u8), gpa: Allocator, p: Pkg) !void {
         if (i > 0) try out.append(gpa, '\t');
         const start = out.items.len;
         try out.appendSlice(gpa, f);
-        for (out.items[start..]) |*c| {
-            if (c.* == '\t' or c.* == '\n') c.* = ' ';
+        if (std.mem.findScalar(u8, f, '\t') != null or std.mem.findScalar(u8, f, '\n') != null) {
+            for (out.items[start..]) |*c| {
+                if (c.* == '\t' or c.* == '\n') c.* = ' ';
+            }
         }
     }
     try out.append(gpa, '\n');
