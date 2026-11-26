@@ -108,18 +108,26 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         return error.MissingFlatpak;
     }
 
-    var count: usize = files.items.len + repo_t.items.len + fp_t.items.len;
-    if (repo_t.items.len > 0) ui.info("from the repos:  {s}", .{try std.mem.join(ctx.arena, ", ", repo_t.items)});
+    var resolved: []const Planned = &.{};
+    if (repo_t.items.len > 0) {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Sp", "--needed", "--print-format", "%n %v %s %r %f" });
+        try argv.appendSlice(ctx.arena, repo_t.items);
+        resolved = resolve(ctx, argv.items, repo_t.items) catch &.{};
+        if (resolved.len > 0) try showPlan(ctx, "Resolved", resolved) else ui.info("from the repos:  {s}", .{try std.mem.join(ctx.arena, ", ", repo_t.items)});
+    }
     if (plan) |p| {
         var bases: std.ArrayList([]const u8) = .empty;
         for (p.order) |b| try bases.append(ctx.arena, b.base);
-        count += aur_targets.items.len;
         ui.info("from the AUR:    {s}  (builds: {s})", .{ try joinNames(ctx, aur_targets.items), try std.mem.join(ctx.arena, ", ", bases.items) });
         if (p.repo_deps.len > 0) ui.dim("build needs from the repos: {s}", .{try std.mem.join(ctx.arena, ", ", p.repo_deps)});
     }
     if (fp_t.items.len > 0) ui.info("from Flathub:    {s}", .{try std.mem.join(ctx.arena, ", ", fp_t.items)});
     for (files.items) |f| ui.info("local file:      {s}", .{f});
-    if (!ctx.confirm("Install {d} package{s}?", .{ count, if (count == 1) "" else "s" }, true)) {
+    var asked: std.ArrayList([]const u8) = .empty;
+    try asked.appendSlice(ctx.arena, names.items);
+    for (files.items) |f| try asked.append(ctx.arena, std.fs.path.basename(f));
+    if (!ctx.confirm("Install {s}?", .{try std.mem.join(ctx.arena, ", ", asked.items)}, false)) {
         ui.skip("nothing installed", .{});
         return;
     }
@@ -133,7 +141,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
         var p = tui.Progress.begin(ctx, "malta · installing packages", 0);
         defer p.end();
-        if (!try installFromFiles(ctx, &w, repo_t.items, &p)) {
+        if (!try installFromFiles(ctx, &w, repo_t.items, resolved, &p)) {
             var argv: std.ArrayList([]const u8) = .empty;
             try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm" });
             try argv.appendSlice(ctx.arena, repo_t.items);
@@ -159,7 +167,60 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         };
     }
     w.saveOrigins();
-    if (!ctx.dry_run) ui.success("done", .{});
+}
+
+pub const Planned = struct { name: []const u8, version: []const u8, size: u64, repo: []const u8 = "", file: []const u8 = "", dep: bool };
+
+pub fn resolve(ctx: *const Ctx, argv: []const []const u8, targets: []const []const u8) ![]const Planned {
+    const r = try ctx.capture(argv, null);
+    if (r.code != 0) return error.CommandFailed;
+    return parsePlan(ctx.arena, r.stdout, targets);
+}
+
+fn parsePlan(arena: std.mem.Allocator, text: []const u8, targets: []const []const u8) ![]const Planned {
+    var out: std.ArrayList(Planned) = .empty;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        var it = std.mem.tokenizeScalar(u8, l, ' ');
+        const name = it.next() orelse continue;
+        const version = it.next() orelse continue;
+        const size = std.fmt.parseInt(u64, it.next() orelse continue, 10) catch continue;
+        var dep = true;
+        for (targets) |t| dep = dep and !std.mem.eql(u8, t, name);
+        try out.append(arena, .{ .name = name, .version = version, .size = size, .repo = it.next() orelse "", .file = it.next() orelse "", .dep = dep });
+    }
+    return out.items;
+}
+
+pub fn showPlan(ctx: *const Ctx, verb: []const u8, rows: []const Planned) !void {
+    var total: u64 = 0;
+    var np: usize = 0;
+    var vp: usize = 0;
+    var heads: std.ArrayList([]const u8) = .empty;
+    for (rows) |r| {
+        total += r.size;
+        np = @max(np, r.name.len);
+        vp = @max(vp, r.version.len);
+        if (!r.dep) try heads.append(ctx.arena, try ctx.path("{s} {s}", .{ r.name, r.version }));
+    }
+    var tb: [32]u8 = undefined;
+    ui.info("{s} {s} ({d} package{s}, {s})", .{ verb, try std.mem.join(ctx.arena, ", ", heads.items), rows.len, if (rows.len == 1) "" else "s", ui.size(&tb, total) });
+    if (rows.len < 2) return;
+    for (rows) |r| {
+        var sb: [32]u8 = undefined;
+        ui.dim("{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}{[d]s}", .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = ui.size(&sb, r.size), .d = if (r.dep) "  dependency" else "" });
+    }
+}
+
+test parsePlan {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const rows = try parsePlan(arena.allocator(), "nss 3.1-1 1200 extra nss-3.1-1-x86_64.pkg.tar.zst\nbad line\nfirefox 161.0-1 159600\n", &.{"firefox"});
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
+    try std.testing.expect(rows[0].dep and !rows[1].dep);
+    try std.testing.expectEqual(@as(u64, 1200), rows[0].size);
+    try std.testing.expectEqualStrings("extra", rows[0].repo);
+    try std.testing.expectEqualStrings("", rows[1].repo);
 }
 
 const Side = struct {
@@ -196,17 +257,20 @@ fn fetchGroup(ctx: *const Ctx, g: *Group, track: *mirrors.Tracker) void {
     g.ok = mirrors.fetch(ctx.io, std.heap.smp_allocator, scores, g.servers, g.jobs.items, track) catch false;
 }
 
-fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8, p: *tui.Progress) !bool {
+fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8, plan: []const Planned, p: *tui.Progress) !bool {
+    if (plan.len == 0) return false;
+    for (names) |n| _ = w.sync.get(n) orelse return false;
     const dir = try ctx.path("{s}/pkg", .{ctx.cache_dir});
     var targets: std.ArrayList([]const u8) = .empty;
     var fetched: std.ArrayList([]const u8) = .empty;
     var keep: std.ArrayList([]const u8) = .empty;
     var groups: std.ArrayList(Group) = .empty;
+    var dls: std.ArrayList(tui.Dl) = .empty;
+    var deps: std.ArrayList([]const u8) = .empty;
     var cache_dir: []const u8 = "";
-    for (names) |n| {
-        const pkg = w.sync.get(n) orelse return false;
+    for (plan) |pkg| {
         if (pkg.file.len == 0 or std.mem.findScalar(u8, pkg.file, '/') != null) return false;
-        if (w.local.get(n)) |l| if (std.mem.eql(u8, l.version, pkg.version)) return false;
+        if (pkg.dep) try deps.append(ctx.arena, pkg.name);
         const m = pacmanconf.mirror(ctx.io, ctx.arena, ctx.pacman_conf, pkg.repo) orelse return false;
         const cached = try ctx.path("{s}/{s}", .{ m.cache_dir, pkg.file });
         if (Io.Dir.cwd().access(ctx.io, try ctx.path("{s}{s}", .{ cached, if (m.sig_required) ".sig" else "" }), .{})) {
@@ -221,6 +285,7 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
         };
         const f = try ctx.path("{s}/{s}", .{ dir, pkg.file });
         try g.jobs.append(ctx.arena, .{ .path = pkg.file, .out = f, .sig = m.sig_required });
+        try dls.append(ctx.arena, .{ .name = pkg.name, .path = f, .size = pkg.size });
         try fetched.append(ctx.arena, f);
         try targets.append(ctx.arena, f);
         if (m.sig_required) {
@@ -241,15 +306,16 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
             var track: mirrors.Tracker = .{};
             var group: Io.Group = .init;
             for (groups.items) |*g| group.async(ctx.io, fetchGroup, .{ ctx, g, &track });
-            p.total = job_total;
-            p.label = "downloading packages";
+            p.downloading(dls.items);
             while (p.live and track.done.load(.acquire) < job_total) {
-                p.done = track.done.load(.acquire);
                 p.tick();
                 Io.sleep(ctx.io, .fromMilliseconds(80), .awake) catch {};
             }
             try group.await(ctx.io);
-            for (groups.items) |g| if (!g.ok) return false;
+            var ok = true;
+            for (groups.items) |g| ok = ok and g.ok;
+            p.downloaded(ok);
+            if (!ok) return false;
         }
     }
     var argv: std.ArrayList([]const u8) = .empty;
@@ -259,6 +325,13 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
         error.CommandFailed => return false,
         else => return e,
     };
+    if (deps.items.len > 0) {
+        var d: std.ArrayList([]const u8) = .empty;
+        try d.appendSlice(ctx.arena, &.{ ctx.pacman, "-D", "--asdeps" });
+        try d.appendSlice(ctx.arena, deps.items);
+        p.label = "";
+        p.run(try ctx.rootArgv(d.items), null) catch {};
+    }
     if (keep.items.len > 0) {
         var cp: std.ArrayList([]const u8) = .empty;
         try cp.appendSlice(ctx.arena, &.{ "cp", "-f", "--" });

@@ -6,6 +6,7 @@ const local = @import("../core/local.zig");
 const ui = @import("../ui.zig");
 const tui = @import("../tui.zig");
 const list = @import("list.zig");
+const install = @import("install.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var names: std.ArrayList([]const u8) = .empty;
@@ -65,11 +66,16 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         return error.NotInstalled;
     }
 
-    if (pac.items.len > 0) ui.info("pacman packages: {s}{s}", .{ try std.mem.join(ctx.arena, ", ", pac.items), if (keep_deps) "" else " (and dependencies nothing else needs)" });
+    if (pac.items.len > 0) {
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, if (keep_deps) "-Rp" else "-Rsp", "--print-format", "%n %v %s" });
+        try argv.appendSlice(ctx.arena, pac.items);
+        const rows = install.resolve(ctx, argv.items, pac.items) catch &.{};
+        if (rows.len > 0) try install.showPlan(ctx, "Removing", rows) else ui.info("pacman packages: {s}", .{try std.mem.join(ctx.arena, ", ", pac.items)});
+    }
     if (fps.items.len > 0) ui.info("Flatpak apps:    {s}", .{try std.mem.join(ctx.arena, ", ", fps.items)});
     if (apps.items.len > 0) ui.info("AppImages:       {s}", .{try std.mem.join(ctx.arena, ", ", apps.items)});
-    const count = pac.items.len + fps.items.len + apps.items.len;
-    if (!ctx.confirm("Remove {d} package{s}?", .{ count, if (count == 1) "" else "s" }, true)) {
+    if (!ctx.confirm("Uninstall {s}?", .{try std.mem.join(ctx.arena, ", ", names.items)}, false)) {
         ui.skip("nothing removed", .{});
         return;
     }
@@ -90,5 +96,4 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (fps.items.len > 0) try flatpak.remove(ctx, fps.items);
     for (apps.items) |n| try local.removeAppImage(ctx, &w.origins, n);
     w.saveOrigins();
-    if (!ctx.dry_run) ui.success("done", .{});
 }

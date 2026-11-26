@@ -474,7 +474,7 @@ fn e2e() !void {
     check("info for AUR shows orphaned", has(out(&.{ "m", "info", "malta-aur-prov" }), "orphaned"));
 
     say("dry run changes nothing");
-    check("dry run shows the pacman command", has(out(&.{ "m", "--dry-run", "install", "hello-malta" }), "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
+    check("dry run shows the pacman command", has(out(&.{ "m", "-y", "--dry-run", "install", "hello-malta" }), "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
     check("dry run installed nothing", code(&.{ "pacman", "-Q", "hello-malta" }) != 0);
 
     say("install from the repo");
