@@ -1,0 +1,422 @@
+const std = @import("std");
+const Io = std.Io;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const builtin = @import("builtin");
+const Ctx = @import("../ctx.zig").Ctx;
+const ui = @import("../ui.zig");
+const pgp = @import("../core/pgp.zig");
+const unpack = @import("../core/unpack.zig");
+const vercmp = @import("../core/vercmp.zig").vercmp;
+const deb = @import("../core/deb.zig");
+const rpm = @import("../core/rpm.zig");
+const needs = @import("../translate/needs.zig");
+const pkg = @import("../translate/pkg.zig");
+const dbmod = @import("../translate/db.zig");
+const apt = @import("apt.zig");
+const dnf = @import("dnf.zig");
+
+pub const Kind = enum { deb, rpm };
+
+pub const Repo = struct {
+    name: []const u8,
+    kind: Kind,
+    url: []const u8,
+    suite: []const u8 = "",
+    components: []const u8 = "",
+};
+
+const db_sig = "repo1";
+const sep = "\x1f";
+const list_sep = '\x1e';
+const machine = @tagName(builtin.cpu.arch);
+
+pub fn parseConfig(gpa: Allocator, text: []const u8) ![]Repo {
+    var out: std.ArrayList(Repo) = .empty;
+    var lines = mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        if (l[0] == '#') continue;
+        var f = mem.splitScalar(u8, l, '\t');
+        const name = f.next() orelse continue;
+        const kind = std.meta.stringToEnum(Kind, f.next() orelse continue) orelse continue;
+        const url = f.next() orelse continue;
+        try out.append(gpa, .{ .name = name, .kind = kind, .url = url, .suite = f.next() orelse "", .components = f.next() orelse "" });
+    }
+    return out.items;
+}
+
+pub fn formatConfig(gpa: Allocator, repos: []const Repo) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (repos) |r| try out.print(gpa, "{s}\t{s}\t{s}\t{s}\t{s}\n", .{ r.name, @tagName(r.kind), r.url, r.suite, r.components });
+    return out.items;
+}
+
+pub fn validName(n: []const u8) bool {
+    if (n.len == 0 or n.len > 64) return false;
+    for (n) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_' and c != '.') return false;
+    return n[0] != '.';
+}
+
+fn configPath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/repos.tsv", .{ctx.state_dir});
+}
+
+pub fn keyPath(ctx: *const Ctx, name: []const u8) ![]const u8 {
+    return ctx.path("{s}/repos/{s}.key", .{ ctx.state_dir, name });
+}
+
+fn dbPath(ctx: *const Ctx, name: []const u8) ![]const u8 {
+    return ctx.path("{s}/repos/{s}.tdb", .{ ctx.cache_dir, name });
+}
+
+pub fn load(ctx: *const Ctx) ![]Repo {
+    const text = Io.Dir.cwd().readFileAlloc(ctx.io, try configPath(ctx), ctx.arena, .limited(1 << 20)) catch return &.{};
+    return parseConfig(ctx.arena, text);
+}
+
+pub fn save(ctx: *const Ctx, repos: []const Repo) !void {
+    try Io.Dir.cwd().createDirPath(ctx.io, ctx.state_dir);
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try configPath(ctx), .data = try formatConfig(ctx.arena, repos) });
+}
+
+pub fn readKey(ctx: *const Ctx, name: []const u8) ![]const u8 {
+    return Io.Dir.cwd().readFileAlloc(ctx.io, try keyPath(ctx, name), ctx.arena, .limited(1 << 20));
+}
+
+pub fn keyring(gpa: Allocator, data: []const u8) ![]const u8 {
+    if (!pgp.armored(data)) return data;
+    const out = try gpa.alloc(u8, data.len);
+    return pgp.dearmor(out, data);
+}
+
+pub fn fetch(ctx: *const Ctx, url: []const u8, dest: []const u8) !void {
+    try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(dest).?);
+    const tmp = try ctx.path("{s}.part", .{dest});
+    const r = ctx.capture(&.{ "curl", "-fsSL", "--proto", "=https,http,file", "--proto-redir", "=https,http", "-A", "malta/0.1", "-o", tmp, url }, null) catch return error.NetworkFailed;
+    if (r.code != 0) {
+        Io.Dir.cwd().deleteFile(ctx.io, tmp) catch {};
+        return error.NetworkFailed;
+    }
+    try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), dest, ctx.io);
+}
+
+fn fetchMem(ctx: *const Ctx, url: []const u8, dest: []const u8, limit: usize) ![]const u8 {
+    try fetch(ctx, url, dest);
+    return Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(limit));
+}
+
+fn sha256File(io: Io, path: []const u8) ![64]u8 {
+    const f = try Io.Dir.cwd().openFile(io, path, .{});
+    defer f.close(io);
+    var buf: [64 * 1024]u8 = undefined;
+    var r = f.reader(io, &.{});
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    while (true) {
+        const n = r.interface.readSliceShort(&buf) catch return error.ReadFailed;
+        if (n == 0) break;
+        h.update(buf[0..n]);
+    }
+    var d: [32]u8 = undefined;
+    h.final(&d);
+    return std.fmt.bytesToHex(d, .lower);
+}
+
+pub fn checkFile(io: Io, path: []const u8, sha256: []const u8, size: u64) !void {
+    if (size > 0) {
+        const st = try Io.Dir.cwd().statFile(io, path, .{});
+        if (st.size != size) return error.BadChecksum;
+    }
+    const got = try sha256File(io, path);
+    if (!std.ascii.eqlIgnoreCase(&got, sha256)) return error.BadChecksum;
+}
+
+pub fn fetchChecked(ctx: *const Ctx, url: []const u8, dest: []const u8, sha256: []const u8, size: u64) !void {
+    if (checkFile(ctx.io, dest, sha256, size)) |_| return else |_| {}
+    try fetch(ctx, url, dest);
+    checkFile(ctx.io, dest, sha256, size) catch |e| {
+        Io.Dir.cwd().deleteFile(ctx.io, dest) catch {};
+        return e;
+    };
+}
+
+fn decompress(gpa: Allocator, data: []const u8) ![]u8 {
+    var in: Io.Reader = .fixed(data);
+    var st: unpack.Stream = undefined;
+    try st.init(gpa, &in);
+    defer st.deinit();
+    return st.reader.allocRemaining(gpa, .limited(1 << 30));
+}
+
+pub const Rec = struct {
+    repo: []const u8,
+    kind: Kind,
+    name: []const u8,
+    version: []const u8,
+    arch: []const u8,
+    url: []const u8,
+    sha256: []const u8,
+    size: u64,
+    desc: []const u8,
+    deps: []const u8,
+};
+
+pub fn encode(gpa: Allocator, r: Rec) ![]const u8 {
+    const desc = try gpa.dupe(u8, r.desc);
+    for (desc) |*c| if (c.* == '\t' or c.* == '\n' or c.* == '\x1f') {
+        c.* = ' ';
+    };
+    const deps = try gpa.dupe(u8, r.deps);
+    for (deps) |*c| if (c.* == '\t' or c.* == '\n' or c.* == '\x1f') {
+        c.* = ' ';
+    };
+    return std.fmt.allocPrint(gpa, "{s}" ++ sep ++ "{s}" ++ sep ++ "{s}" ++ sep ++ "{s}" ++ sep ++ "{d}" ++ sep ++ "{s}" ++ sep ++ "{s}", .{ r.version, r.arch, r.url, r.sha256, r.size, desc, deps });
+}
+
+pub fn decode(repo: Repo, name: []const u8, v: []const u8) ?Rec {
+    var f = mem.splitSequence(u8, v, sep);
+    const version = f.next() orelse return null;
+    const arch = f.next() orelse return null;
+    const url = f.next() orelse return null;
+    const sum = f.next() orelse return null;
+    const size = std.fmt.parseInt(u64, f.next() orelse return null, 10) catch return null;
+    return .{ .repo = repo.name, .kind = repo.kind, .name = name, .version = version, .arch = arch, .url = url, .sha256 = sum, .size = size, .desc = f.next() orelse "", .deps = f.next() orelse "" };
+}
+
+const Candidate = struct { rec: Rec, keys: []const []const u8 };
+
+const Collect = struct {
+    gpa: Allocator,
+    best: std.StringArrayHashMapUnmanaged(Candidate) = .empty,
+
+    fn add(self: *Collect, c: Candidate) !void {
+        const gop = try self.best.getOrPut(self.gpa, c.rec.name);
+        if (gop.found_existing and vercmp(gop.value_ptr.rec.version, c.rec.version) >= 0) return;
+        gop.value_ptr.* = c;
+    }
+
+    fn build(self: *Collect, io: Io, path: []const u8) !dbmod.Db {
+        var b: dbmod.Builder = .init(self.gpa);
+        for (self.best.values()) |c| {
+            try b.add(try std.fmt.allocPrint(self.gpa, "name:{s}", .{c.rec.name}), try encode(self.gpa, c.rec));
+            for (c.keys) |k| try b.add(k, c.rec.name);
+        }
+        try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
+        return b.finish(io, self.gpa, path, db_sig);
+    }
+};
+
+fn debProvides(gpa: Allocator, p: apt.Pkg) ![]const []const u8 {
+    var keys: std.ArrayList([]const u8) = .empty;
+    try keys.append(gpa, try std.fmt.allocPrint(gpa, "pkg:{s}", .{p.name}));
+    if (mem.startsWith(u8, p.name, "lib") and !mem.endsWith(u8, p.name, "-dev")) try keys.append(gpa, try needs.normLib(gpa, p.name));
+    var it = mem.splitScalar(u8, p.provides, ',');
+    while (it.next()) |raw| {
+        var n = mem.trim(u8, raw, " \t");
+        if (mem.findAny(u8, n, " (")) |i| n = n[0..i];
+        if (n.len > 0) try keys.append(gpa, try std.fmt.allocPrint(gpa, "pkg:{s}", .{n}));
+    }
+    return keys.items;
+}
+
+fn rpmProvides(gpa: Allocator, p: dnf.Pkg) ![]const []const u8 {
+    var keys: std.ArrayList([]const u8) = .empty;
+    try keys.append(gpa, try std.fmt.allocPrint(gpa, "pkg:{s}", .{p.name}));
+    for (p.provides) |prov| if (try needs.rpmKeys(gpa, prov)) |ks| try keys.appendSlice(gpa, ks);
+    for (p.files) |f| if (try needs.rpmKeys(gpa, f)) |ks| try keys.appendSlice(gpa, ks);
+    return keys.items;
+}
+
+pub fn joinUrl(gpa: Allocator, base: []const u8, rel: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(gpa, "{s}/{s}", .{ mem.trimEnd(u8, base, "/"), mem.trimStart(u8, rel, "/") });
+}
+
+pub fn sync(ctx: *const Ctx, r: Repo) !usize {
+    const ring = try keyring(ctx.arena, try readKey(ctx, r.name));
+    const now = Io.Clock.real.now(ctx.io).toSeconds();
+    const work = try ctx.path("{s}/repos/{s}", .{ ctx.cache_dir, r.name });
+    var col: Collect = .{ .gpa = ctx.arena };
+    switch (r.kind) {
+        .deb => try syncDeb(ctx, r, ring, now, work, &col),
+        .rpm => try syncRpm(ctx, r, ring, now, work, &col),
+    }
+    if (col.best.count() == 0) return error.EmptyRepo;
+    _ = try col.build(ctx.io, try dbPath(ctx, r.name));
+    return col.best.count();
+}
+
+pub fn verifyRelease(gpa: Allocator, ring: []const u8, inrelease: []const u8, now: i64) ![]const u8 {
+    const buf = try gpa.alloc(u8, inrelease.len);
+    const c = pgp.cleartext(buf, inrelease) catch return error.BadSignature;
+    pgp.verify(ring, c.sig, c.text, now) catch return error.BadSignature;
+    return c.text;
+}
+
+pub fn checkFresh(rel: apt.Release, now: i64) !void {
+    if (rel.valid_until.len == 0) return;
+    const until = apt.parseDate(rel.valid_until) orelse return error.BadRelease;
+    if (until < now) return error.ExpiredRelease;
+}
+
+fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect) !void {
+    const base = try ctx.path("{s}/dists/{s}", .{ mem.trimEnd(u8, r.url, "/"), r.suite });
+    const text = blk: {
+        if (fetchMem(ctx, try ctx.path("{s}/InRelease", .{base}), try ctx.path("{s}/InRelease", .{work}), 64 << 20)) |data| {
+            break :blk try verifyRelease(ctx.arena, ring, data, now);
+        } else |_| {}
+        const rel = try fetchMem(ctx, try ctx.path("{s}/Release", .{base}), try ctx.path("{s}/Release", .{work}), 64 << 20);
+        const sig = try keyring(ctx.arena, try fetchMem(ctx, try ctx.path("{s}/Release.gpg", .{base}), try ctx.path("{s}/Release.gpg", .{work}), 1 << 20));
+        pgp.verify(ring, sig, rel, now) catch return error.BadSignature;
+        break :blk rel;
+    };
+    const rel = try apt.parseRelease(ctx.arena, text);
+    try checkFresh(rel, now);
+    const arches = [_][]const u8{ apt.archOf(machine), "all" };
+    var comps = mem.tokenizeScalar(u8, r.components, ' ');
+    while (comps.next()) |comp| {
+        var found = false;
+        for (arches) |a| {
+            const idx = for ([_][]const u8{ ".gz", ".xz", "" }) |ext| {
+                if (rel.find(try ctx.path("{s}/binary-{s}/Packages{s}", .{ comp, a, ext }))) |i| break i;
+            } else continue;
+            found = true;
+            const dest = try ctx.path("{s}/{s}", .{ work, try mem.replaceOwned(u8, ctx.arena, idx.path, "/", "_") });
+            try fetchChecked(ctx, try ctx.path("{s}/{s}", .{ base, idx.path }), dest, idx.sha256, idx.size);
+            const raw = try Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(1 << 30));
+            const plain = try decompress(ctx.arena, raw);
+            var it: apt.Stanzas = .{ .text = plain };
+            while (it.next()) |s| {
+                const p = apt.pkg(s) orelse continue;
+                if (!mem.eql(u8, p.arch, a)) continue;
+                const deps = if (p.pre_depends.len > 0 and p.depends.len > 0) try ctx.path("{s}, {s}", .{ p.pre_depends, p.depends }) else if (p.pre_depends.len > 0) p.pre_depends else p.depends;
+                try col.add(.{ .rec = .{ .repo = r.name, .kind = .deb, .name = p.name, .version = p.version, .arch = p.arch, .url = try joinUrl(ctx.arena, r.url, p.filename), .sha256 = p.sha256, .size = p.size, .desc = p.desc, .deps = deps }, .keys = try debProvides(ctx.arena, p) });
+            }
+        }
+        if (!found) {
+            ui.err("{s}: the signed index lists no packages for {s} on {s}", .{ r.name, comp, apt.archOf(machine) });
+            return error.MissingIndex;
+        }
+    }
+}
+
+fn syncRpm(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect) !void {
+    const md = try fetchMem(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml"), try ctx.path("{s}/repomd.xml", .{work}), 16 << 20);
+    if (fetchMem(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml.asc"), try ctx.path("{s}/repomd.xml.asc", .{work}), 1 << 20)) |asc| {
+        pgp.verify(ring, try keyring(ctx.arena, asc), md, now) catch return error.BadSignature;
+    } else |_| ui.notice("{s} doesn't sign its index, so every package's own signature is checked before install", .{r.name});
+    const primary = try dnf.parseRepomd(md, "primary");
+    const dest = try ctx.path("{s}/primary.xml", .{work});
+    try fetchChecked(ctx, try joinUrl(ctx.arena, r.url, primary.href), dest, primary.sha256, primary.size);
+    const xml = try decompress(ctx.arena, try Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(1 << 30)));
+    var it: dnf.Packages = .{ .xml = xml };
+    while (try it.next(ctx.arena)) |p| {
+        if (!dnf.archOk(machine, p.arch) or mem.endsWith(u8, p.name, "-debuginfo") or mem.endsWith(u8, p.name, "-debugsource")) continue;
+        const version = if (!mem.eql(u8, p.epoch, "0") and p.epoch.len > 0) try ctx.path("{s}:{s}-{s}", .{ p.epoch, p.ver, p.rel }) else try ctx.path("{s}-{s}", .{ p.ver, p.rel });
+        var deps: std.ArrayList(u8) = .empty;
+        for (p.requires, 0..) |q, i| {
+            if (i > 0) try deps.append(ctx.arena, list_sep);
+            try deps.appendSlice(ctx.arena, q);
+        }
+        try col.add(.{ .rec = .{ .repo = r.name, .kind = .rpm, .name = p.name, .version = version, .arch = p.arch, .url = try joinUrl(ctx.arena, r.url, p.href), .sha256 = p.sha256, .size = p.size, .desc = p.summary, .deps = deps.items }, .keys = try rpmProvides(ctx.arena, p) });
+    }
+}
+
+pub const Opened = struct {
+    repo: Repo,
+    db: dbmod.Db,
+
+    pub fn get(o: Opened, name: []const u8) ?Rec {
+        var buf: [512]u8 = undefined;
+        const k = std.fmt.bufPrint(&buf, "name:{s}", .{name}) catch return null;
+        return decode(o.repo, name, o.db.get(k) orelse return null);
+    }
+};
+
+pub fn openAll(ctx: *const Ctx) ![]Opened {
+    var out: std.ArrayList(Opened) = .empty;
+    for (try load(ctx)) |r| {
+        const db = dbmod.Db.open(ctx.io, try dbPath(ctx, r.name), db_sig) orelse {
+            ui.warn("{s} hasn't been synced yet, run: mt repo sync {s}", .{ r.name, r.name });
+            continue;
+        };
+        try out.append(ctx.arena, .{ .repo = r, .db = db });
+    }
+    return out.items;
+}
+
+pub fn find(opened: []const Opened, target: []const u8) ?Rec {
+    if (mem.findScalar(u8, target, '/')) |slash| {
+        for (opened) |o| if (mem.eql(u8, o.repo.name, target[0..slash])) return o.get(target[slash + 1 ..]);
+        return null;
+    }
+    for (opened) |o| if (o.get(target)) |r| return r;
+    return null;
+}
+
+pub fn names(o: Opened, i: *usize) ?Rec {
+    if (i.* == 0) i.* = o.db.lower("name:");
+    while (i.* < o.db.len()) {
+        const k = o.db.key(i.*);
+        if (!mem.startsWith(u8, k, "name:")) return null;
+        defer i.* += 1;
+        return decode(o.repo, k["name:".len..], o.db.value(i.*)) orelse continue;
+    }
+    return null;
+}
+
+pub fn clausesOf(gpa: Allocator, r: Rec) ![]const pkg.Clause {
+    return switch (r.kind) {
+        .deb => deb.clauses(gpa, r.deps),
+        .rpm => blk: {
+            var list: std.ArrayList([]const u8) = .empty;
+            var it = mem.tokenizeScalar(u8, r.deps, list_sep);
+            while (it.next()) |d| try list.append(gpa, d);
+            break :blk rpm.clausesOf(gpa, list.items, &.{});
+        },
+    };
+}
+
+pub fn archNameOf(gpa: Allocator, r: Rec) ![]const u8 {
+    return pkg.archName(gpa, r.name);
+}
+
+test "config round trip and records" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const repos = try parseConfig(a, "microsoft\tdeb\thttps://packages.microsoft.com/ubuntu/24.04/prod\tnoble\tmain\n# note\nfedora\trpm\thttps://example.invalid/43\t\t\nbad\tzip\tx\n");
+    try std.testing.expectEqual(@as(usize, 2), repos.len);
+    try std.testing.expectEqual(Kind.rpm, repos[1].kind);
+    try std.testing.expectEqualStrings("main", repos[0].components);
+    try std.testing.expectEqualStrings(try formatConfig(a, repos), "microsoft\tdeb\thttps://packages.microsoft.com/ubuntu/24.04/prod\tnoble\tmain\nfedora\trpm\thttps://example.invalid/43\t\t\n");
+    try std.testing.expect(validName("docker-ce") and !validName("../x") and !validName("") and !validName(".hidden"));
+
+    const rec: Rec = .{ .repo = "fedora", .kind = .rpm, .name = "htop", .version = "3.3.0-5.fc43", .arch = "x86_64", .url = "https://example.invalid/43/Packages/h/htop.rpm", .sha256 = "ab", .size = 10, .desc = "viewer\twith\ttabs", .deps = "libc.so.6()(64bit)\x1elibncursesw.so.6()(64bit)" };
+    const back = decode(repos[1], "htop", try encode(a, rec)).?;
+    try std.testing.expectEqualStrings("viewer with tabs", back.desc);
+    try std.testing.expectEqual(@as(u64, 10), back.size);
+    const cl = try clausesOf(a, back);
+    try std.testing.expectEqual(@as(usize, 2), cl.len);
+    try std.testing.expectEqualStrings("so:libncursesw.so.6", cl[1].alts[0].keys[0]);
+    const dr: Rec = .{ .repo = "microsoft", .kind = .deb, .name = "dotnet-sdk-8.0", .version = "8.0.404-1", .arch = "amd64", .url = "", .sha256 = "", .size = 0, .desc = "", .deps = "dotnet-runtime-8.0 (>= 8.0.11), dotnet-targeting-pack-8.0" };
+    try std.testing.expectEqual(@as(usize, 2), (try clausesOf(a, dr)).len);
+    try std.testing.expectEqualStrings("https://x/a/pool/f.deb", try joinUrl(a, "https://x/a/", "/pool/f.deb"));
+    try std.testing.expectError(error.ExpiredRelease, checkFresh(.{ .suite = "", .codename = "", .date = "", .valid_until = "Fri, 02 May 2025 00:00:00 UTC", .files = &.{} }, 1800000000));
+    try checkFresh(.{ .suite = "", .codename = "", .date = "", .valid_until = "", .files = &.{} }, 1800000000);
+}
+
+test "signed releases from the real Microsoft repo" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ring = try keyring(a, @embedFile("../core/testdata/pgp/ms.asc"));
+    const text = try verifyRelease(a, ring, @embedFile("../core/testdata/pgp/ms-InRelease"), 1795680000);
+    const rel = try apt.parseRelease(a, text);
+    try std.testing.expect(rel.find("main/binary-amd64/Packages.gz") != null);
+    const tampered = try mem.replaceOwned(u8, a, @embedFile("../core/testdata/pgp/ms-InRelease"), "879751", "879752");
+    try std.testing.expectError(error.BadSignature, verifyRelease(a, ring, tampered, 1795680000));
+    try std.testing.expectError(error.BadSignature, verifyRelease(a, try keyring(a, @embedFile("../core/testdata/pgp/clear.asc")), @embedFile("../core/testdata/pgp/ms-InRelease"), 1795680000));
+}
+
+test {
+    std.testing.refAllDecls(@This());
+}

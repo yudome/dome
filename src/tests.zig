@@ -25,4 +25,5 @@ test {
     _ = @import("core/rpm.zig");
     _ = @import("repos/apt.zig");
     _ = @import("repos/dnf.zig");
+    _ = @import("repos/repo.zig");
 }
