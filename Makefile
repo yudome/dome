@@ -10,8 +10,8 @@ BINDIR := $(DESTDIR)$(PREFIX)/bin
 build:
 	$(ZIG) build -Drelease=true
 
-run: build
-	./zig-out/bin/mt $(ARGS)
+run:
+	$(ZIG) build run -- $(ARGS)
 
 install:
 	$(ZIG) build -Drelease=true --prefix $(DESTDIR)$(PREFIX)

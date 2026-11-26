@@ -4,6 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .fast });
     const strip = b.option(bool, "strip", "Strip debug info (default: true outside Debug)") orelse (optimize != .debug);
+    const use_llvm = b.option(bool, "llvm", "Use the LLVM backend (default: off in Debug)") orelse (optimize != .debug);
 
     const opts = b.addOptions();
     opts.addOption([]const u8, "version", "0.1.0");
@@ -19,7 +20,7 @@ pub fn build(b: *std.Build) void {
     const vaxis = b.dependency("vaxis", .{ .target = target, .optimize = optimize });
     root.addImport("vaxis", vaxis.module("vaxis"));
 
-    const exe = b.addExecutable(.{ .name = "mt", .root_module = root });
+    const exe = b.addExecutable(.{ .name = "mt", .root_module = root, .use_llvm = use_llvm });
     b.installArtifact(exe);
     b.getInstallStep().dependOn(&b.addInstallArtifact(exe, .{ .dest_sub_path = "malta" }).step);
 
@@ -36,7 +37,7 @@ pub fn build(b: *std.Build) void {
     });
     test_mod.addOptions("build_options", opts);
     test_mod.addImport("vaxis", vaxis.module("vaxis"));
-    const tests = b.addTest(.{ .root_module = test_mod });
+    const tests = b.addTest(.{ .root_module = test_mod, .use_llvm = use_llvm });
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
 
