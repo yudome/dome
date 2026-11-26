@@ -70,16 +70,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         }
     }
 
-    if (fp_t.items.len > 0 and flatpak.available(ctx)) {
-        const apps = try flatpak.list(ctx);
+    if (fp_t.items.len > 0) {
         var keep: std.ArrayList([]const u8) = .empty;
-        for (fp_t.items) |n| {
-            var found = false;
-            for (apps) |a| if (std.mem.eql(u8, a.id, n)) {
-                found = true;
-            };
-            if (found) try skipped.append(ctx.arena, n) else try keep.append(ctx.arena, n);
-        }
+        for (fp_t.items) |n| try (if (flatpak.installed(ctx, n)) &skipped else &keep).append(ctx.arena, n);
         fp_t = keep;
     }
     if (skipped.items.len > 0)
