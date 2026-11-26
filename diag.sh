@@ -1,4 +1,4 @@
-pacman -Syu --noconfirm --needed flatpak sudo >/dev/null 2>&1
+pacman -Syu --noconfirm --needed flatpak sudo diffutils >/dev/null 2>&1
 install -m755 /d/mt /usr/local/bin/mt
 A=com.github.tchx84.Flatseal
 for u in b c; do useradd -m $u; done

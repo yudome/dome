@@ -331,7 +331,7 @@ const Plan = struct {
 
     fn extension(p: *Plan, g: *const Kf.Group, ref: []const u8, id: []const u8, name: []const u8, app_id: ?[]const u8) !void {
         const info = (try p.summary.lookup(ref)).?;
-        const locale = eql(u8, g.get("locale-subset") orelse "", "true");
+        const locale = eql(u8, g.get("locale-subset") orelse "", "true") or std.mem.endsWith(u8, name, ".Locale");
         const sub = if (locale) try p.languages() else &.{};
         if (try p.deployedAt(ref, info.commit, sub)) return;
         if (g.get("download-if")) |c| {
