@@ -6,6 +6,8 @@ const ui = @import("../ui/mod.zig");
 const pgp = @import("../core/pgp.zig");
 const repo = @import("../repos/repo.zig");
 
+pub const refreshLatest = repo.refreshLatest;
+
 const usage =
     \\  mt repo add <name> <url> <suite> <components...> --key <file|url>   an apt repo
     \\  mt repo add <name> <url> --key <file|url>                           a dnf repo
@@ -126,6 +128,7 @@ fn whereFrom(ctx: *const Ctx, r: repo.Repo) ![]const u8 {
         .added => ctx.path("remove it first with: mt repo remove {s}", .{r.name}),
         .file => ctx.path("{s} comes from {s}, edit or delete its line there", .{ r.name, try repo.listPath(ctx) }),
         .default => ctx.path("{s} comes built in, turn the built-in repos off with  default_repos = no  in {s}/settings", .{ r.name, ctx.config_dir }),
+        .auto => ctx.path("{s} follows the newest release; mt update refreshes it", .{r.name}),
     };
 }
 
@@ -158,11 +161,13 @@ fn list(ctx: *const Ctx) !void {
             .added => "",
             .file => ", from your repos file",
             .default => ", built in",
+            .auto => ", latest",
         } });
     }
 }
 
 fn syncAll(ctx: *const Ctx, args: []const []const u8) !void {
+    repo.refreshLatest(ctx);
     var failed = false;
     var any = false;
     for (try repo.load(ctx)) |r| {

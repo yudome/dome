@@ -30,7 +30,7 @@ pub const Repo = struct {
     from: From = .added,
 };
 
-pub const From = enum { added, file, default };
+pub const From = enum { added, file, default, auto };
 
 const default_list = @embedFile("defaults/repos");
 const default_keys = .{ .{ "debian.asc", @embedFile("defaults/debian.asc") }, .{ "ubuntu.asc", @embedFile("defaults/ubuntu.asc") }, .{ "fedora.asc", @embedFile("defaults/fedora.asc") } };
@@ -40,21 +40,32 @@ fn defaultKey(name: []const u8) ?[]const u8 {
     return null;
 }
 
+fn autoKey(repo_name: []const u8) ?[]const u8 {
+    inline for ([_][]const u8{ "debian", "ubuntu", "fedora" }) |name| {
+        if (mem.eql(u8, repo_name, name)) return defaultKey(name ++ ".asc");
+    }
+    return null;
+}
+
 const db_sig = "repo1";
 const sep = "\x1f";
 const list_sep = '\x1e';
 const machine = @tagName(builtin.cpu.arch);
 
 pub fn parseConfig(gpa: Allocator, text: []const u8) ![]Repo {
+    return parseConfigFrom(gpa, text, .added);
+}
+
+pub fn parseConfigFrom(gpa: Allocator, text: []const u8, from: From) ![]Repo {
     var out: std.ArrayList(Repo) = .empty;
     var lines = mem.tokenizeScalar(u8, text, '\n');
     while (lines.next()) |l| {
-        if (l[0] == '#') continue;
+        if (l.len == 0 or l[0] == '#') continue;
         var f = mem.splitScalar(u8, l, '\t');
         const name = f.next() orelse continue;
         const kind = std.meta.stringToEnum(Kind, f.next() orelse continue) orelse continue;
         const url = f.next() orelse continue;
-        try out.append(gpa, .{ .name = name, .kind = kind, .url = url, .suite = f.next() orelse "", .components = f.next() orelse "" });
+        try out.append(gpa, .{ .name = name, .kind = kind, .url = url, .suite = f.next() orelse "", .components = f.next() orelse "", .from = from });
     }
     return out.items;
 }
@@ -116,13 +127,22 @@ pub fn listPath(ctx: *const Ctx) ![]const u8 {
     return ctx.path("{s}/repos", .{ctx.config_dir});
 }
 
+fn latestPath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/latest.tsv", .{ctx.config_dir});
+}
+
 pub fn defaultsOn(ctx: *const Ctx) bool {
     return if (ctx.setting("default_repos")) |v| !isNo(v) else true;
 }
 
 pub fn load(ctx: *const Ctx) ![]Repo {
     var out: std.ArrayList(Repo) = .empty;
-    if (defaultsOn(ctx)) try merge(ctx.arena, &out, try parseList(ctx.arena, default_list, .default, ""));
+    if (defaultsOn(ctx)) {
+        try merge(ctx.arena, &out, try parseList(ctx.arena, default_list, .default, ""));
+        if (Io.Dir.cwd().readFileAlloc(ctx.io, try latestPath(ctx), ctx.arena, .limited(1 << 20))) |text| {
+            try merge(ctx.arena, &out, parseConfigFrom(ctx.arena, text, .auto) catch &[_]Repo{});
+        } else |_| {}
+    }
     if (Io.Dir.cwd().readFileAlloc(ctx.io, try listPath(ctx), ctx.arena, .limited(1 << 20))) |text| {
         const list = parseList(ctx.arena, text, .file, ctx.config_dir) catch {
             ui.err("{s} has a line malta can't read, e.g.  name apt <url> <suite> <components...> key=<file>", .{try listPath(ctx)});
@@ -156,7 +176,106 @@ pub fn save(ctx: *const Ctx, repos: []const Repo) !void {
 
 pub fn readKey(ctx: *const Ctx, r: Repo) ![]const u8 {
     if (r.keydata.len > 0) return r.keydata;
+    if (r.key.len == 0 and r.from == .auto) if (autoKey(r.name)) |k| return k;
     return Io.Dir.cwd().readFileAlloc(ctx.io, if (r.key.len > 0) r.key else try keyPath(ctx, r.name), ctx.arena, .limited(1 << 20));
+}
+
+const ubuntu_meta = "https://changelogs.ubuntu.com/meta-release-development";
+const ubuntu_meta_old = "https://changelogs.ubuntu.com/meta-release";
+const fedora_meta = "https://fedoraproject.org/releases.json";
+
+pub fn refreshLatest(ctx: *const Ctx) void {
+    if (ctx.dry_run or !defaultsOn(ctx)) return;
+    var list: std.ArrayList(Repo) = .empty;
+    const path = latestPath(ctx) catch return;
+    if (Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.arena, .limited(1 << 20))) |text| {
+        const parsed = parseConfigFrom(ctx.arena, text, .auto) catch &[_]Repo{};
+        list.appendSlice(ctx.arena, parsed) catch return;
+    } else |_| {}
+
+    if (ubuntuLatest(ctx)) |suite| setLatest(ctx.arena, &list, .{ .name = "ubuntu", .kind = .deb, .url = "http://archive.ubuntu.com/ubuntu", .suite = suite, .components = "main universe", .from = .auto });
+    if (fedoraLatest(ctx)) |ver| {
+        const url = std.fmt.allocPrint(ctx.arena, "https://dl.fedoraproject.org/pub/fedora/linux/releases/{d}/Everything/x86_64/os", .{ver}) catch null;
+        if (url) |u| setLatest(ctx.arena, &list, .{ .name = "fedora", .kind = .rpm, .url = u, .from = .auto });
+    }
+    if (list.items.len == 0) return;
+    const text = formatConfig(ctx.arena, list.items) catch return;
+    const tmp = ctx.path("{s}.tmp", .{path}) catch return;
+    if (std.fs.path.dirname(path)) |d| Io.Dir.cwd().createDirPath(ctx.io, d) catch {};
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = tmp, .data = text }) catch return;
+    Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), path, ctx.io) catch {};
+}
+
+fn setLatest(gpa: Allocator, list: *std.ArrayList(Repo), r: Repo) void {
+    for (list.items) |*x| if (mem.eql(u8, x.name, r.name)) {
+        x.* = r;
+        return;
+    };
+    list.append(gpa, r) catch {};
+}
+
+fn ubuntuLatest(ctx: *const Ctx) ?[]const u8 {
+    for ([_][]const u8{ ubuntu_meta, ubuntu_meta_old }) |url| {
+        const tmp = ctx.path("{s}/ubuntu-meta", .{ctx.cache_dir}) catch return null;
+        const text = fetchMem(ctx, url, tmp, 4 << 20) catch continue;
+        if (ubuntuSuite(text)) |s| return s;
+    }
+    return null;
+}
+
+pub fn ubuntuSuite(text: []const u8) ?[]const u8 {
+    var best: u32 = 0;
+    var best_dist: []const u8 = "";
+    var it = mem.splitSequence(u8, text, "\n\n");
+    while (it.next()) |block| {
+        const dist = metaField(block, "Dist") orelse continue;
+        const ver = metaField(block, "Version") orelse continue;
+        if (!mem.eql(u8, metaField(block, "Supported") orelse "", "1")) continue;
+        const n = versionNum(ver) orelse continue;
+        if (n > best) {
+            best = n;
+            best_dist = dist;
+        }
+    }
+    return if (best_dist.len > 0) best_dist else null;
+}
+
+fn metaField(block: []const u8, name: []const u8) ?[]const u8 {
+    var lines = mem.splitScalar(u8, block, '\n');
+    while (lines.next()) |l| {
+        if (!mem.startsWith(u8, l, name) or l.len <= name.len or l[name.len] != ':') continue;
+        return mem.trim(u8, l[name.len + 1 ..], " \t\r");
+    }
+    return null;
+}
+
+fn versionNum(text: []const u8) ?u32 {
+    var it = mem.splitScalar(u8, text, '.');
+    const major = std.fmt.parseInt(u32, mem.trim(u8, it.next() orelse return null, " \t\r"), 10) catch return null;
+    const rest = it.next() orelse return major * 100;
+    var tok = mem.tokenizeScalar(u8, rest, ' ');
+    const minor = std.fmt.parseInt(u32, tok.next() orelse "0", 10) catch 0;
+    return major * 100 + minor;
+}
+
+fn fedoraLatest(ctx: *const Ctx) ?u32 {
+    const tmp = ctx.path("{s}/fedora-releases.json", .{ctx.cache_dir}) catch return null;
+    const text = fetchMem(ctx, fedora_meta, tmp, 16 << 20) catch return null;
+    return fedoraNumber(text);
+}
+
+pub fn fedoraNumber(text: []const u8) ?u32 {
+    const needle = "/releases/";
+    var best: u32 = 0;
+    var pos: usize = 0;
+    while (mem.findPos(u8, text, pos, needle)) |at| {
+        pos = at + needle.len;
+        var i = pos;
+        var n: u32 = 0;
+        while (i < text.len and std.ascii.isDigit(text[i])) : (i += 1) n = n * 10 + (text[i] - '0');
+        if (i > pos and i < text.len and text[i] == '/') best = @max(best, n);
+    }
+    return if (best > 0) best else null;
 }
 
 pub fn keyring(gpa: Allocator, data: []const u8) ![]const u8 {
@@ -554,6 +673,28 @@ test "signed releases from the real Microsoft repo" {
     const tampered = try mem.replaceOwned(u8, a, @embedFile("../core/testdata/pgp/ms-InRelease"), "879751", "879752");
     try std.testing.expectError(error.BadSignature, verifyRelease(a, ring, tampered, 1795680000));
     try std.testing.expectError(error.BadSignature, verifyRelease(a, try keyring(a, @embedFile("../core/testdata/pgp/clear.asc")), @embedFile("../core/testdata/pgp/ms-InRelease"), 1795680000));
+}
+
+test "latest release discovery" {
+    const meta =
+        \\Dist: resolute
+        \\Version: 26.04.1 LTS
+        \\Supported: 1
+        \\
+        \\Dist: stonking
+        \\Version: 26.10
+        \\Supported: 1
+        \\
+        \\Dist: tenacious
+        \\Version: 27.04
+        \\Supported: 0
+        \\
+    ;
+    try std.testing.expectEqualStrings("stonking", ubuntuSuite(meta).?);
+    try std.testing.expect(ubuntuSuite("Dist: x\nVersion: 1\nSupported: 0\n") == null);
+    const fedora = "[{\"link\":\".../releases/44/Everything/x86_64/os\"},{\"link\":\".../releases/test/45_Beta/x\"},{\"link\":\".../releases/45/Everything/x86_64/os\"}]";
+    try std.testing.expectEqual(@as(u32, 45), fedoraNumber(fedora).?);
+    try std.testing.expect(fedoraNumber("no release links") == null);
 }
 
 test {
