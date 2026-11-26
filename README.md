@@ -22,10 +22,10 @@ mt uninstall discord        # remove and rm do the same
 mt uninstall                # pick from everything you installed
 mt tui                      # tabs: Updates, Installed, Search
 
-mt repo add ms https://packages.microsoft.com/ubuntu/24.04/prod noble main --key https://packages.microsoft.com/keys/microsoft.asc
-mt repo add fedora https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os --key ./RPM-GPG-KEY-fedora-44-primary
-mt install moby-engine      # from the added repo, with its whole dependency chain
+mt repo sync                # Debian, Ubuntu and Fedora come built in; mt update syncs them too
 mt install fedora/fortune-mod   # pick the repo when Arch has the same name
+mt repo add ms https://packages.microsoft.com/ubuntu/24.04/prod noble main --key https://packages.microsoft.com/keys/microsoft.asc
+mt install moby-engine      # from the added repo, with its whole dependency chain
 mt repo list | sync | remove ms
 ```
 
@@ -94,13 +94,36 @@ index. A dnf repo without a signed index is allowed with a notice, and then
 every package's own header signature is checked with the key before install.
 Each download is checked against the signed size and SHA-256 before it is
 converted. The package lists become one translator database per repo, newest
-version per name, so the full Ubuntu noble main and universe (70,853 packages)
-re-syncs in about a second.
+version per name. A sync whose signed index hasn't changed keeps the database
+as is, so re-syncing Ubuntu noble main and universe (70,853 packages) takes
+under a second, most of it fetching `InRelease`.
+
+Debian (stable main), Ubuntu (noble main universe) and Fedora 44 come built in,
+with their signing keys in the binary (`src/repos/defaults/`), and `mt update`
+syncs them with the rest. Turn them off in `~/.config/malta/settings`:
+
+```
+default_repos = no
+```
+
+Repos can also be listed in `~/.config/malta/repos`, one per line, with a key
+file next to it or anywhere (`key=` takes a path, relative to that folder):
+
+```
+ms      apt  https://packages.microsoft.com/ubuntu/24.04/prod  noble main  key=microsoft.asc
+msrpm   dnf  https://packages.microsoft.com/fedora/42/prod                key=microsoft.asc
+```
+
+A name in the repos file replaces the built-in one (say `debian` pinned to
+`bookworm`), and `mt repo add` keeps its own list in `~/.local/state/malta/`.
+`mt repo list` says where each repo comes from. A dependency is looked up in
+its own repo first, then in repos of the same format, so a Fedora package never
+pulls a .deb.
 
 `mt install` looks in the Arch repos first, then your added repos, then the
 AUR, and `repo/name` picks one repo. A repo install plans the whole chain from
 the index before anything downloads: each dependency goes to Arch when Arch
-has it, otherwise to the added repos, and the plan is shown before you confirm.
+has it, otherwise to its own repo, and the plan is shown before you confirm.
 The packages you asked for are installed explicitly and the rest as
 dependencies, so `mt uninstall` removes the chain again. A dependency that
 ships files your system already has (Fedora's `ncurses-libs` next to Arch's
@@ -265,8 +288,10 @@ installs and removes it, and checks that 13 tampered repos and packages are
 refused: a changed package list, InRelease, Release, repomd.xml or
 primary.xml, a wrong key for either kind, an expired index, text added after
 the signature, a changed list on re-sync, a swapped .deb, and an .rpm with a
-changed header or payload. Then it installs real chains from
-Microsoft's apt and rpm repos, Ubuntu, Debian and Fedora, runs the programs and
+changed header or payload. It reads a repo from `~/.config/malta/repos`,
+turns the built-in repos off and on in the settings file, then installs real
+chains from Microsoft's apt and rpm repos and the built-in Ubuntu, Debian and
+Fedora, checks no chain mixes distros, runs the programs and
 checks with `ldd` that no library is missing. It needs internet;
 `MALTA_E2E_REPOS` picks the parts and `MALTA_E2E_DOCKER_ARGS` adds docker
 flags such as a proxy.
