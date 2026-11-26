@@ -12,4 +12,5 @@ test {
     _ = @import("core/mirrors.zig");
     _ = @import("core/pgp.zig");
     _ = @import("core/gvariant.zig");
+    _ = @import("core/ostree.zig");
 }
