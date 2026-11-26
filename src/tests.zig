@@ -21,4 +21,5 @@ test {
     _ = @import("translate/db.zig");
     _ = @import("translate/needs.zig");
     _ = @import("translate/arch.zig");
+    _ = @import("translate/pkg.zig");
 }
