@@ -8,4 +8,6 @@ test {
     _ = @import("core/local.zig");
     _ = @import("tui.zig");
     _ = @import("core/deb.zig");
+    _ = @import("core/inflate.zig");
+    _ = @import("core/mirrors.zig");
 }
