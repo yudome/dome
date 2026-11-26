@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/plain">
+    <glob pattern="*.txt" weight="5"/>
+  </mime-type>
+  <mime-type type="application/x-test-ok"><glob pattern="*.ok" weight="5"/></mime-type>
+</mime-info>

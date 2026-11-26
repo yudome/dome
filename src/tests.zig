@@ -13,4 +13,5 @@ test {
     _ = @import("core/pgp.zig");
     _ = @import("core/gvariant.zig");
     _ = @import("core/ostree.zig");
+    _ = @import("core/fpdeploy.zig");
 }

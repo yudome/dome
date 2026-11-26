@@ -1,0 +1,5 @@
+[Runtime]
+name=org.malta.Two.Locale
+
+[ExtensionOf]
+ref=app/org.malta.Two/x86_64/stable

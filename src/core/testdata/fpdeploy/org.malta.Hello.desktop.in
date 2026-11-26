@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Hello
+Name[de]=Hallo
+Comment=Says hello
+Exec=hello --flag %U
+TryExec=hello
+Icon=org.malta.Hello
+Categories=Utility;
+MimeType=application/x-malta-hello;
+Actions=new;
+DBusActivatable=false
+X-Custom-Key=kept
+
+[Desktop Action new]
+Name=New Hello
+Exec=/app/bin/hello --new

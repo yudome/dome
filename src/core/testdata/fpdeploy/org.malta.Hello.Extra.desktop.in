@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Hello Extra
+Exec=hello --extra
+Icon=org.malta.Hello
