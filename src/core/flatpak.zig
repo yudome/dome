@@ -335,12 +335,12 @@ const Plan = struct {
         const sub = if (locale) try p.languages() else &.{};
         if (try p.deployedAt(ref, info.commit, sub)) return;
         if (g.get("download-if")) |c| {
-            if (try p.condition(c, id, name)) return p.no("an extension would be installed too");
+            if (try p.condition(c, id, name)) return p.no(try std.fmt.allocPrint(p.a, "{s} would be installed too", .{ref}));
             return;
         }
         if (eql(u8, g.get("no-autodownload") orelse "", "true") or eql(u8, g.get("autodownload") orelse "", "false")) return;
         const own = if (app_id) |a| locale and info.other == 0 and eql(u8, id, name) and eql(u8, name, try std.fmt.allocPrint(p.a, "{s}.Locale", .{a})) and !p.exists(ref) else false;
-        if (!own) return p.no("an extension would be installed or updated too");
+        if (!own) return p.no(try std.fmt.allocPrint(p.a, "{s} would be installed or updated too", .{ref}));
         try p.steps.append(p.a, .{ .ref = ref, .commit = info.commit, .subpaths = sub });
     }
 

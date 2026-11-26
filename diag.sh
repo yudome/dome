@@ -5,7 +5,7 @@ for u in b c; do useradd -m $u; done
 U() { local u=$1; shift; runuser -u $u -- env -i HOME=/home/$u USER=$u PATH=/usr/local/bin:/usr/bin LANG=en_US.UTF-8 MALTA_FLATPAK_USER=1 MALTA_NO_TUI=1 NO_COLOR=1 "$@"; }
 for u in b c; do U $u flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; U $u flatpak install --user -y --noninteractive flathub $A >/dev/null 2>&1; U $u flatpak uninstall --user -y --noninteractive $A >/dev/null 2>&1; done
 t() { local s=$(date +%s%N); "$@" >/tmp/out 2>&1; local c=$?; echo "$(( ($(date +%s%N)-s)/1000000 )) ms exit $c"; }
-echo "== dry run"; U b mt -v --dry-run install --flatpak $A
+echo "== dry run"; U b mt -v --dry-run install --flatpak $A; for d in /home/b/.local/share/flatpak/runtime/*/x86_64/*; do echo "$d $(readlink $d/active) $(cat $d/active/deploy 2>/dev/null | strings | grep -m1 "^/")"; done; cat /home/b/.local/share/flatpak/runtime/org.gnome.Platform/x86_64/*/active/metadata; U b flatpak remote-ls --user flathub --runtime --columns=ref,commit 2>/dev/null | grep -E "GL\.default|codecs|gnome.Platform|freedesktop.Platform/"
 for i in 1 2 3 4 5; do
   echo "== flatpak"; t U c flatpak install --user -y --noninteractive flathub $A; U c flatpak uninstall --user -y --noninteractive $A >/dev/null 2>&1
   echo "== mt"; t U b mt -v -y install --flatpak $A; tail -3 /tmp/out; U b flatpak uninstall --user -y --noninteractive $A >/dev/null 2>&1
