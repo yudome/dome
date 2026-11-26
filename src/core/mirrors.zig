@@ -153,6 +153,110 @@ pub fn fetch(io: Io, gpa: Allocator, scores_file: []const u8, servers: []const [
     return f.queue.items.len == 0;
 }
 
+pub const Http = struct {
+    client: std.http.Client,
+    base: []const u8,
+    requests: std.atomic.Value(u32) = .init(0),
+    bytes: std.atomic.Value(u64) = .init(0),
+
+    pub fn init(io: Io, gpa: Allocator, arena: Allocator, env: ?*const std.process.Environ.Map, base: []const u8) !Http {
+        var h: Http = .{ .client = .{ .allocator = gpa, .io = io, .read_buffer_size = 64 * 1024 }, .base = std.mem.trimEnd(u8, base, "/") };
+        if (env) |e| try h.client.initDefaultProxies(arena, e);
+        return h;
+    }
+
+    pub fn deinit(self: *Http) void {
+        self.client.deinit();
+    }
+
+    pub fn get(self: *Http, path: []const u8, consumer: anytype) !void {
+        const io = self.client.io;
+        const gpa = self.client.allocator;
+        _ = self.requests.fetchAdd(1, .monotonic);
+        const url = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ self.base, path });
+        defer gpa.free(url);
+        const buf = try gpa.alloc(u8, 64 * 1024);
+        defer gpa.free(buf);
+        if (std.mem.startsWith(u8, url, "file://")) {
+            const f = Io.Dir.cwd().openFile(io, url[7..], .{}) catch |e| return if (e == error.FileNotFound) error.NotFound else e;
+            defer f.close(io);
+            var r = f.reader(io, buf);
+            _ = self.bytes.fetchAdd(r.getSize() catch 0, .monotonic);
+            return consumer.take(&r.interface);
+        }
+        var req = try self.client.request(.GET, try std.Uri.parse(url), .{ .headers = .{ .user_agent = .{ .override = "malta/0.1" }, .accept_encoding = .omit } });
+        defer req.deinit();
+        try req.sendBodiless();
+        var resp = try req.receiveHead(buf[0 .. 8 * 1024]);
+        if (resp.head.status == .not_found) return error.NotFound;
+        if (resp.head.status != .ok) return error.NetworkFailed;
+        _ = self.bytes.fetchAdd(resp.head.content_length orelse 0, .monotonic);
+        return consumer.take(resp.reader(buf));
+    }
+
+    pub fn getAlloc(self: *Http, gpa: Allocator, path: []const u8, limit: usize) ![]u8 {
+        var c: struct {
+            gpa: Allocator,
+            limit: usize,
+            out: []u8 = &.{},
+            pub fn take(s: *@This(), r: *Io.Reader) !void {
+                s.out = try r.allocRemaining(s.gpa, .limited(s.limit));
+            }
+        } = .{ .gpa = gpa, .limit = limit };
+        try self.get(path, &c);
+        return c.out;
+    }
+};
+
+pub fn Queue(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        io: Io,
+        gpa: Allocator,
+        items: std.ArrayList(T) = .empty,
+        busy: usize = 0,
+        err: ?anyerror = null,
+        mutex: Io.Mutex = .init,
+        cond: Io.Condition = .init,
+
+        pub fn push(q: *Self, item: T) !void {
+            q.mutex.lockUncancelable(q.io);
+            defer q.mutex.unlock(q.io);
+            try q.items.append(q.gpa, item);
+            q.cond.signal(q.io);
+        }
+
+        pub fn run(q: *Self, workers: usize) !void {
+            var group: Io.Group = .init;
+            for (0..workers) |_| group.concurrent(q.io, work, .{q}) catch break;
+            work(q);
+            group.await(q.io) catch {};
+            q.items.deinit(q.gpa);
+            if (q.err) |e| return e;
+        }
+
+        fn work(q: *Self) void {
+            q.mutex.lockUncancelable(q.io);
+            defer q.mutex.unlock(q.io);
+            while (true) {
+                while (q.items.items.len == 0 and q.busy > 0 and q.err == null) q.cond.waitUncancelable(q.io, &q.mutex);
+                if (q.items.items.len == 0 or q.err != null) break;
+                const job = q.items.pop().?;
+                q.busy += 1;
+                q.mutex.unlock(q.io);
+                const r = job.work(q);
+                q.mutex.lockUncancelable(q.io);
+                q.busy -= 1;
+                if (r) |_| {} else |e| {
+                    if (q.err == null) q.err = e;
+                }
+                q.cond.broadcast(q.io);
+            }
+            q.cond.broadcast(q.io);
+        }
+    };
+}
+
 test "order puts the fastest known server first and tries one new server second" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -195,4 +299,37 @@ test "fetch switches away from a server that fails and keeps the files" {
     const s = Scores.load(io, gpa, scores);
     try std.testing.expect(s.map.contains(good));
     try std.testing.expect(!s.map.contains(bad));
+}
+
+test "queue runs jobs that push more jobs and reports the first error" {
+    const T = struct {
+        n: u32,
+        sum: *std.atomic.Value(u32),
+        pub fn work(j: @This(), q: *Queue(@This())) !void {
+            _ = j.sum.fetchAdd(j.n, .monotonic);
+            if (j.n == 99) return error.Boom;
+            if (j.n < 4) try q.push(.{ .n = j.n + 1, .sum = j.sum });
+        }
+    };
+    var sum: std.atomic.Value(u32) = .init(0);
+    var q: Queue(T) = .{ .io = std.testing.io, .gpa = std.testing.allocator };
+    for (0..3) |_| try q.push(.{ .n = 1, .sum = &sum });
+    try q.run(4);
+    try std.testing.expectEqual(30, sum.load(.monotonic));
+    q = .{ .io = std.testing.io, .gpa = std.testing.allocator };
+    try q.push(.{ .n = 99, .sum = &sum });
+    try std.testing.expectError(error.Boom, q.run(2));
+}
+
+test "http reads file urls and reports missing files" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const io = std.testing.io;
+    var h = try Http.init(io, std.testing.allocator, gpa, null, try std.fmt.allocPrint(gpa, "file://{s}/src/core/", .{try std.process.currentPathAlloc(io, gpa)}));
+    defer h.deinit();
+    try std.testing.expectEqualStrings(@embedFile("mirrors.zig"), try h.getAlloc(gpa, "mirrors.zig", 1 << 20));
+    try std.testing.expectError(error.NotFound, h.getAlloc(gpa, "missing", 10));
+    try std.testing.expectError(error.StreamTooLong, h.getAlloc(gpa, "mirrors.zig", 10));
+    try std.testing.expectEqual(3, h.requests.load(.monotonic));
 }
