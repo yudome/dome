@@ -311,14 +311,40 @@ pub fn sync(ctx: *const Ctx, r: Repo) !usize {
     const now = Io.Clock.real.now(ctx.io).toSeconds();
     const work = try ctx.path("{s}/repos/{s}", .{ ctx.cache_dir, r.name });
     var col: Collect = .{ .gpa = ctx.arena };
-    switch (r.kind) {
-        .deb => try syncDeb(ctx, r, ring, now, work, &col),
-        .rpm => try syncRpm(ctx, r, ring, now, work, &col),
-    }
+    var st: Stamp = .{ .ctx = ctx, .r = r, .work = work };
+    (switch (r.kind) {
+        .deb => syncDeb(ctx, r, ring, now, work, &col, &st),
+        .rpm => syncRpm(ctx, r, ring, now, work, &col, &st),
+    }) catch |e| return if (e == error.Unchanged) st.count else e;
     if (col.best.count() == 0) return error.EmptyRepo;
     _ = try col.build(ctx.io, try dbPath(ctx, r.name));
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try ctx.path("{s}/stamp", .{work}), .data = try ctx.path("{s} {d}", .{ &st.hash, col.best.count() }) });
     return col.best.count();
 }
+
+const Stamp = struct {
+    ctx: *const Ctx,
+    r: Repo,
+    work: []const u8,
+    hash: [64]u8 = undefined,
+    count: usize = 0,
+
+    fn check(self: *Stamp, signed: []const u8) !void {
+        var h = std.crypto.hash.sha2.Sha256.init(.{});
+        for ([_][]const u8{ db_sig, @tagName(self.r.kind), self.r.url, self.r.suite, self.r.components, signed }) |part| {
+            h.update(part);
+            h.update(sep);
+        }
+        var d: [32]u8 = undefined;
+        h.final(&d);
+        self.hash = std.fmt.bytesToHex(d, .lower);
+        const old = Io.Dir.cwd().readFileAlloc(self.ctx.io, try self.ctx.path("{s}/stamp", .{self.work}), self.ctx.arena, .limited(256)) catch return;
+        if (!mem.startsWith(u8, old, &self.hash) or old.len < 66) return;
+        if (dbmod.Db.open(self.ctx.io, try dbPath(self.ctx, self.r.name), db_sig) == null) return;
+        self.count = std.fmt.parseInt(usize, old[65..], 10) catch return;
+        return error.Unchanged;
+    }
+};
 
 pub fn verifyRelease(gpa: Allocator, ring: []const u8, inrelease: []const u8, now: i64) ![]const u8 {
     const buf = try gpa.alloc(u8, inrelease.len);
@@ -333,7 +359,7 @@ pub fn checkFresh(rel: apt.Release, now: i64) !void {
     if (until < now) return error.ExpiredRelease;
 }
 
-fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect) !void {
+fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect, st: *Stamp) !void {
     const base = try ctx.path("{s}/dists/{s}", .{ mem.trimEnd(u8, r.url, "/"), r.suite });
     const text = blk: {
         if (fetchMem(ctx, try ctx.path("{s}/InRelease", .{base}), try ctx.path("{s}/InRelease", .{work}), 64 << 20)) |data| {
@@ -346,6 +372,7 @@ fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u
     };
     const rel = try apt.parseRelease(ctx.arena, text);
     try checkFresh(rel, now);
+    try st.check(text);
     const arches = [_][]const u8{ apt.archOf(machine), "all" };
     var comps = mem.tokenizeScalar(u8, r.components, ' ');
     while (comps.next()) |comp| {
@@ -374,11 +401,12 @@ fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u
     }
 }
 
-fn syncRpm(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect) !void {
+fn syncRpm(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect, st: *Stamp) !void {
     const md = try fetchMem(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml"), try ctx.path("{s}/repomd.xml", .{work}), 16 << 20);
     if (fetchMem(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml.asc"), try ctx.path("{s}/repomd.xml.asc", .{work}), 1 << 20)) |asc| {
         pgp.verify(ring, try keyring(ctx.arena, asc), md, now) catch return error.BadSignature;
     } else |_| ui.notice("{s} doesn't sign its index, so every package's own signature is checked before install", .{r.name});
+    try st.check(md);
     const primary = try dnf.parseRepomd(md, "primary");
     const dest = try ctx.path("{s}/primary.xml", .{work});
     try fetchChecked(ctx, try joinUrl(ctx.arena, r.url, primary.href), dest, primary.sha256, primary.size);
