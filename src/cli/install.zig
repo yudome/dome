@@ -4,6 +4,7 @@ const ctxmod = @import("../ctx.zig");
 const Ctx = ctxmod.Ctx;
 const World = @import("world.zig").World;
 const aur = @import("../core/aur.zig");
+const eta = @import("../core/eta.zig");
 const flatpak = @import("../core/flatpak.zig");
 const local = @import("../core/local.zig");
 const pacmanconf = @import("../core/pacmanconf.zig");
@@ -249,25 +250,46 @@ pub fn showPlan(ctx: *const Ctx, verb: []const u8, rows: []const Planned) !void 
     var ordered: std.ArrayList(Planned) = .empty;
     for (rows) |r| if (r.dep) try ordered.append(ctx.arena, r);
     for (rows) |r| if (!r.dep) try ordered.append(ctx.arena, r);
+    const install = verb.len == 0;
     for (ordered.items, 0..) |r, i| {
         var sb: [32]u8 = undefined;
+        var eb: [24]u8 = undefined;
         const size = if (r.size > 0) ui.size(&sb, r.size) else if (r.provider == .aur) "build" else "";
+        const est = if (install and r.size > 0) blk: {
+            var gb: [16]u8 = undefined;
+            break :blk std.fmt.bufPrint(&eb, "~{s}", .{eta.format(&gb, eta.guess(r.size))}) catch "";
+        } else "";
         const pos: ui.Row = if (i == 0) .top else if (i + 1 == ordered.items.len) .end else .mid;
         if (mixed) {
-            const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .p = r.provider.label() };
-            if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args);
+            if (install) {
+                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .e = est, .p = r.provider.label() };
+                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}  {[p]s}", args);
+            } else {
+                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .p = r.provider.label() };
+                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[p]s}", args);
+            }
         } else {
-            const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size };
-            if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}", args);
+            if (install) {
+                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size, .e = est };
+                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}  {[e]s: >8}", args);
+            } else {
+                const args = .{ .n = r.name, .np = np, .v = r.version, .vp = vp, .s = size };
+                if (r.dep) ui.row(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}", args) else ui.rowAccent(pos, "{[n]s: <[np]}  {[v]s: <[vp]}  {[s]s: >9}", args);
+            }
         }
     }
     var tb: [32]u8 = undefined;
     const from = try std.mem.join(ctx.arena, ", ", provs.items);
     const tail = if (total > 0) try ctx.path(", {s}", .{ui.size(&tb, total)}) else "";
+    var gb: [16]u8 = undefined;
+    const guess = if (install and total > 0)
+        try ctx.path(", download ~{s}", .{eta.format(&gb, eta.guess(total))})
+    else
+        "";
     if (verb.len > 0) {
         ui.info("{s} {d} package{s}{s} from {s}", .{ verb, ordered.items.len, if (ordered.items.len == 1) "" else "s", tail, from });
     } else {
-        ui.info("{d} package{s}{s} from {s}", .{ ordered.items.len, if (ordered.items.len == 1) "" else "s", tail, from });
+        ui.info("{d} package{s}{s} from {s}{s}", .{ ordered.items.len, if (ordered.items.len == 1) "" else "s", tail, from, guess });
     }
 }
 
