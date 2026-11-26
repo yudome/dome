@@ -10,7 +10,44 @@ const flatpak = @import("../core/flatpak.zig");
 const ui = @import("../ui.zig");
 const tui = @import("../tui.zig");
 
-const Upgrade = struct { name: []const u8, from: []const u8, to: []const u8, source: []const u8 };
+pub const Upgrade = struct { name: []const u8, from: []const u8, to: []const u8, source: []const u8 };
+
+pub const Pending = struct { ups: []Upgrade, n_repo: usize, targets: []aur.Pkg };
+
+pub fn pending(ctx: *const Ctx, w: *World, want: Sources) !Pending {
+    var ups: std.ArrayList(Upgrade) = .empty;
+    var targets: std.ArrayList(aur.Pkg) = .empty;
+    if (want.repo) try repoUpgrades(w, &ups);
+    const n_repo = ups.items.len;
+    if (want.aur) try aurUpgrades(ctx, w, &ups, &targets);
+    return .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items };
+}
+
+pub fn only(ctx: *const Ctx, names: []const []const u8) !void {
+    var want: Sources = .{};
+    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
+    var w = try World.load(ctx);
+    ui.info("syncing package lists", .{});
+    try ctx.runRoot(&.{ ctx.pacman, "-Sy" });
+    try w.reloadSync();
+    const p = try pending(ctx, &w, want);
+    const items = try toItems(ctx, p.ups);
+    for (items) |*it| it.on = for (names) |n| {
+        if (std.mem.eql(u8, n, it.label)) break true;
+    } else false;
+    try apply(ctx, &w, want, p, items, false);
+}
+
+pub fn toItems(ctx: *const Ctx, ups: []const Upgrade) ![]tui.Item {
+    const items = try ctx.arena.alloc(tui.Item, ups.len);
+    for (ups, items) |u, *it| it.* = .{
+        .label = u.name,
+        .tag = u.source,
+        .detail = try std.fmt.allocPrint(ctx.arena, "{s} -> {s}", .{ u.from, u.to }),
+        .on = true,
+    };
+    return items;
+}
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var check = false;
@@ -36,15 +73,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         try w.reloadSync();
     }
 
-    var ups: std.ArrayList(Upgrade) = .empty;
-    var targets: std.ArrayList(aur.Pkg) = .empty;
-    if (want.repo) try repoUpgrades(&w, &ups);
-    const n_repo = ups.items.len;
-    if (want.aur) try aurUpgrades(ctx, &w, &ups, &targets);
+    const p = try pending(ctx, &w, want);
+    const ups = p.ups;
 
     if (check) {
         var out = Out.init(ctx.arena);
-        for (ups.items) |u| {
+        for (ups) |u| {
             out.styled(.bold, u.name);
             out.print(" {s} -> ", .{u.from});
             out.styled(.green, u.to);
@@ -53,18 +87,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             out.print("\n", .{});
         }
         out.flush();
-        if (ups.items.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
-        ui.dim("{d} updates. Run: mt update", .{ups.items.len});
+        if (ups.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
+        ui.dim("{d} updates. Run: mt update", .{ups.len});
         return;
     }
 
-    const items = try ctx.arena.alloc(tui.Item, ups.items.len);
-    for (ups.items, items) |u, *it| it.* = .{
-        .label = u.name,
-        .tag = u.source,
-        .detail = try std.fmt.allocPrint(ctx.arena, "{s} -> {s}", .{ u.from, u.to }),
-        .on = true,
-    };
+    const items = try toItems(ctx, ups);
     if (items.len == 0) {
         ui.skip("repo and AUR packages are up to date", .{});
     } else if (tui.available(ctx)) {
@@ -77,6 +105,11 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             it.on = false;
         };
     }
+    try apply(ctx, &w, want, p, items, skip_review);
+}
+
+fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const tui.Item, skip_review: bool) !void {
+    const n_repo = p.n_repo;
     var skipped: usize = 0;
     for (items) |it| skipped += @intFromBool(!it.on);
 
@@ -91,8 +124,8 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
 
     var chosen: std.ArrayList(aur.Pkg) = .empty;
-    for (items[n_repo..], targets.items) |it, t| if (it.on) try chosen.append(ctx.arena, t);
-    if (chosen.items.len > 0) try aur.buildAll(ctx, &w, try aur.resolve(ctx, &w, chosen.items), skip_review);
+    for (items[n_repo..], p.targets) |it, t| if (it.on) try chosen.append(ctx.arena, t);
+    if (chosen.items.len > 0) try aur.buildAll(ctx, w, try aur.resolve(ctx, w, chosen.items), skip_review);
 
     if (want.flatpak) {
         ui.info("updating Flatpak apps", .{});

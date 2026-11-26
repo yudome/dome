@@ -57,66 +57,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         ui.err("what should I search for?  e.g.  mt search firefox", .{});
         return error.BadArgs;
     }
-    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
-
-    var longest = terms.items[0];
-    for (terms.items) |t| if (t.len > longest.len) {
-        longest = t;
-    };
-
-    const aur_idx = if (want.aur) aur.loadIndex(ctx) else null;
-    if (want.aur) aur.refreshInBackground(ctx);
-    var aur_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
-    if (want.aur and aur_idx == null and longest.len >= 2) {
-        aur_bg.argv = try aur.curlArgv(ctx.gpa, try aur.searchUrl(ctx.gpa, ctx.aur_url, longest, "name-desc"));
-        aur_bg.start();
-    } else if (aur_idx == null) want.aur = false;
-    const fp_idx = if (want.flatpak) flatpak.loadIndex(ctx) else null;
-    var fp_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
-    if (want.flatpak and fp_idx == null) {
-        const a = flatpak.searchArgv(terms.items[0]);
-        fp_bg.argv = try ctx.gpa.dupe([]const u8, &a);
-        fp_bg.start();
-    }
-
-    const w = try World.load(ctx);
-    var hits: std.ArrayList(Hit) = .empty;
-    const n_repo = if (want.repo) try scan(ctx, &hits, w.sync, terms.items, longest, &w) else 0;
-    var n_aur: usize = 0;
-    var n_fp: usize = 0;
-
-    if (aur_idx) |idx| {
-        n_aur = try scan(ctx, &hits, idx, terms.items, longest, &w);
-    } else if (want.aur) {
-        if (aur_bg.join()) |body| {
-            const results: []aur.Pkg = aur.parseResponse(ctx.arena, body) catch &[_]aur.Pkg{};
-            std.mem.sort(aur.Pkg, results, {}, struct {
-                fn gt(_: void, a: aur.Pkg, b: aur.Pkg) bool {
-                    return a.Popularity > b.Popularity;
-                }
-            }.gt);
-            for (results) |p| {
-                const ap: alpmdb.Pkg = .{ .name = p.Name, .desc = p.Description orelse "" };
-                if (!alpmdb.matches(ap, terms.items)) continue;
-                n_aur += 1;
-                const extra = try std.fmt.allocPrint(ctx.arena, "(+{d} {d:.2}){s}", .{ p.NumVotes, p.Popularity, if (p.OutOfDate != null) " [out of date]" else "" });
-                try hits.append(ctx.arena, .{ .source = "aur", .name = p.Name, .version = p.Version, .desc = p.Description orelse "", .installed = w.local.get(p.Name), .extra = extra });
-            }
-        } else ui.warn("couldn't reach the AUR, showing repo results only", .{});
-    }
-
-    if (fp_idx) |idx| {
-        n_fp = try scan(ctx, &hits, idx, terms.items, longest, &w);
-    } else if (want.flatpak) {
-        if (fp_bg.join()) |body| {
-            const apps = flatpak.parseColumns(ctx.arena, body, true) catch &.{};
-            for (apps) |a| {
-                n_fp += 1;
-                const desc = try std.fmt.allocPrint(ctx.arena, "{s}{s}{s}", .{ a.name, if (a.desc.len > 0) " - " else "", a.desc });
-                try hits.append(ctx.arena, .{ .source = "flatpak", .name = a.id, .version = a.version, .desc = desc });
-            }
-        }
-    }
+    const f = try find(ctx, terms.items, want);
+    if (f.aur_failed) ui.warn("couldn't reach the AUR, showing repo results only", .{});
+    const hits = f.hits;
+    const n_repo = f.n_repo;
+    const n_aur = f.n_aur;
+    const n_fp = f.n_fp;
 
     const total = n_repo + n_aur + n_fp;
     if (total == 0) {
@@ -125,8 +71,8 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
 
     if (menu and tui.available(ctx)) {
-        const items = try ctx.arena.alloc(tui.Item, hits.items.len);
-        for (hits.items, items) |h, *it| it.* = .{
+        const items = try ctx.arena.alloc(tui.Item, hits.len);
+        for (hits, items) |h, *it| it.* = .{
             .label = h.name,
             .tag = h.source,
             .detail = try std.fmt.allocPrint(ctx.arena, "{s}{s}  {s}", .{ h.version, if (h.installed != null) " [installed]" else "", h.desc }),
@@ -140,9 +86,78 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
 
     var out = Out.init(ctx.arena);
-    for (hits.items) |h| printEntry(&out, h.source, h.name, h.version, h.desc, h.installed, h.extra);
+    for (hits) |h| printEntry(&out, h.source, h.name, h.version, h.desc, h.installed, h.extra);
     out.flush();
     ui.dim("{d} found (repos {d}, AUR {d}, Flathub {d}). Install with: mt install <name>", .{ total, n_repo, n_aur, n_fp });
+}
+
+pub const Found = struct { hits: []Hit, n_repo: usize, n_aur: usize, n_fp: usize, aur_failed: bool };
+
+pub fn find(ctx: *const Ctx, terms: []const []const u8, want_in: Sources) !Found {
+    var want = want_in;
+    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
+
+    var longest = terms[0];
+    for (terms) |t| if (t.len > longest.len) {
+        longest = t;
+    };
+
+    const aur_idx = if (want.aur) aur.loadIndex(ctx) else null;
+    if (want.aur) aur.refreshInBackground(ctx);
+    var aur_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
+    if (want.aur and aur_idx == null and longest.len >= 2) {
+        aur_bg.argv = try aur.curlArgv(ctx.gpa, try aur.searchUrl(ctx.gpa, ctx.aur_url, longest, "name-desc"));
+        aur_bg.start();
+    } else if (aur_idx == null) want.aur = false;
+    const fp_idx = if (want.flatpak) flatpak.loadIndex(ctx) else null;
+    var fp_bg: Bg = .{ .io = ctx.io, .gpa = ctx.gpa, .argv = &.{} };
+    if (want.flatpak and fp_idx == null) {
+        const a = flatpak.searchArgv(terms[0]);
+        fp_bg.argv = try ctx.gpa.dupe([]const u8, &a);
+        fp_bg.start();
+    }
+
+    const w = try World.load(ctx);
+    var hits: std.ArrayList(Hit) = .empty;
+    const n_repo = if (want.repo) try scan(ctx, &hits, w.sync, terms, longest, &w) else 0;
+    var n_aur: usize = 0;
+    var n_fp: usize = 0;
+    var aur_failed = false;
+
+    if (aur_idx) |idx| {
+        n_aur = try scan(ctx, &hits, idx, terms, longest, &w);
+    } else if (want.aur) {
+        if (aur_bg.join()) |body| {
+            const results: []aur.Pkg = aur.parseResponse(ctx.arena, body) catch &[_]aur.Pkg{};
+            std.mem.sort(aur.Pkg, results, {}, struct {
+                fn gt(_: void, a: aur.Pkg, b: aur.Pkg) bool {
+                    return a.Popularity > b.Popularity;
+                }
+            }.gt);
+            for (results) |p| {
+                const ap: alpmdb.Pkg = .{ .name = p.Name, .desc = p.Description orelse "" };
+                if (!alpmdb.matches(ap, terms)) continue;
+                n_aur += 1;
+                const extra = try std.fmt.allocPrint(ctx.arena, "(+{d} {d:.2}){s}", .{ p.NumVotes, p.Popularity, if (p.OutOfDate != null) " [out of date]" else "" });
+                try hits.append(ctx.arena, .{ .source = "aur", .name = p.Name, .version = p.Version, .desc = p.Description orelse "", .installed = w.local.get(p.Name), .extra = extra });
+            }
+        } else aur_failed = true;
+    }
+
+    if (fp_idx) |idx| {
+        n_fp = try scan(ctx, &hits, idx, terms, longest, &w);
+    } else if (want.flatpak) {
+        if (fp_bg.join()) |body| {
+            const apps = flatpak.parseColumns(ctx.arena, body, true) catch &.{};
+            for (apps) |a| {
+                n_fp += 1;
+                const desc = try std.fmt.allocPrint(ctx.arena, "{s}{s}{s}", .{ a.name, if (a.desc.len > 0) " - " else "", a.desc });
+                try hits.append(ctx.arena, .{ .source = "flatpak", .name = a.id, .version = a.version, .desc = desc });
+            }
+        }
+    }
+
+    return .{ .hits = hits.items, .n_repo = n_repo, .n_aur = n_aur, .n_fp = n_fp, .aur_failed = aur_failed };
 }
 
 fn scan(ctx: *const Ctx, hits: *std.ArrayList(Hit), idx: alpmdb.Index, terms: []const []const u8, longest: []const u8, w: *const World) !usize {
@@ -162,7 +177,7 @@ fn scan(ctx: *const Ctx, hits: *std.ArrayList(Hit), idx: alpmdb.Index, terms: []
     return n;
 }
 
-const Hit = struct {
+pub const Hit = struct {
     source: []const u8,
     name: []const u8,
     version: []const u8,
