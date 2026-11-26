@@ -30,6 +30,12 @@ pub fn stdoutIsInteractive() bool {
     return Io.File.stdout().isTty(io) catch false;
 }
 
+pub fn termWidth() usize {
+    var ws: std.posix.winsize = undefined;
+    if (std.posix.system.ioctl(std.posix.STDOUT_FILENO, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return 80;
+    return ws.col;
+}
+
 pub const Style = enum {
     reset,
     bold,

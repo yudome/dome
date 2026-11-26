@@ -41,6 +41,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     for (rows) |r| if (keep(r, filter)) {
         width = @max(width, r.name.len);
     };
+    const fixed = ui.termWidth() >= 64;
+    const ver_col: usize = 40;
+    const src_col: usize = 56;
     for (rows) |r| {
         if (!keep(r, filter)) continue;
         shown += 1;
@@ -49,9 +52,16 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             continue;
         }
         out.styled(.bold, r.name);
-        out.print("{s:[1]}", .{ "", width - r.name.len + 2 });
-        out.styled(.green, if (r.version.len > 0) r.version else "-");
-        out.print("  ", .{});
+        const name_pad = if (fixed) (if (r.name.len + 2 >= ver_col) 2 else ver_col - r.name.len) else width - r.name.len + 2;
+        out.print("{s:[1]}", .{ "", name_pad });
+        const version = if (r.version.len > 0) r.version else "-";
+        out.styled(.green, version);
+        if (fixed) {
+            const col = @max(r.name.len + name_pad, ver_col) + version.len;
+            out.print("{s:[1]}", .{ "", if (col + 2 >= src_col) 2 else src_col - col });
+        } else {
+            out.print("  ", .{});
+        }
         out.styled(ui.sourceStyle(r.source), r.source);
         out.print("\n", .{});
     }

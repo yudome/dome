@@ -829,9 +829,7 @@ const Waiter = struct {
 };
 
 fn termWidth() usize {
-    var ws: std.posix.winsize = undefined;
-    if (std.posix.system.ioctl(std.posix.STDERR_FILENO, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return 80;
-    return ws.col;
+    return ui.termWidth();
 }
 
 pub fn tail(s: []const u8, n: usize) []const u8 {
