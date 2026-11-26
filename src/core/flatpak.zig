@@ -194,32 +194,75 @@ pub fn installed(ctx: *const Ctx, id: []const u8) bool {
     return false;
 }
 
-pub fn install(ctx: *const Ctx, ids: []const []const u8, argv: []const []const u8) !void {
-    if (try installNative(ctx, ids) == .fallback) try ctx.run(argv);
+pub const Size = struct { ref: []const u8, download: u64, dep: bool };
+
+pub const Prepared = struct {
+    arena: std.heap.ArenaAllocator,
+    plan: Plan,
+    ids: []const []const u8,
+    err: ?anyerror = null,
+
+    pub fn init(self: *Prepared, ctx: *const Ctx, ids: []const []const u8) void {
+        self.* = .{ .arena = .init(ctx.gpa), .plan = .{ .ctx = ctx, .a = undefined }, .ids = ids };
+        self.plan.a = self.arena.allocator();
+    }
+
+    pub fn load(self: *Prepared) void {
+        self.plan.prepare(self.ids) catch |e| {
+            self.err = e;
+        };
+    }
+
+    pub fn sizes(self: *const Prepared) []const Size {
+        return self.plan.sizes.items;
+    }
+
+    pub fn finish(self: *Prepared) !Native {
+        if (self.err) |e| return self.plan.outcome(self.ids, e);
+        self.plan.finish() catch |e| return self.plan.outcome(self.ids, e);
+        return .done;
+    }
+
+    pub fn install(self: *Prepared, argv: []const []const u8) !void {
+        if (try self.finish() == .fallback) try self.plan.ctx.run(argv);
+    }
+
+    pub fn deinit(self: *Prepared) void {
+        self.plan.close();
+        self.arena.deinit();
+    }
+};
+
+pub const Row = struct { id: []const u8, version: []const u8 = "", size: u64 = 0, dep: bool = false };
+
+pub fn planRows(ctx: *const Ctx, prep: *const Prepared, ids: []const []const u8) ![]Row {
+    const idx = loadIndex(ctx);
+    var out: std.ArrayList(Row) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (prep.sizes()) |s| if (s.dep and !seen.contains(s.ref)) {
+        try seen.put(ctx.arena, s.ref, {});
+        const r = fpdeploy.Ref.parse(s.ref) catch continue;
+        try out.append(ctx.arena, .{ .id = try ctx.arena.dupe(u8, r.id), .version = try ctx.arena.dupe(u8, r.branch), .size = s.download, .dep = true });
+    };
+    for (ids) |id| {
+        var row: Row = .{ .id = id };
+        if (idx) |x| if (x.get(id)) |p| {
+            row.version = p.version;
+        };
+        for (prep.sizes()) |s| if (!s.dep) if (fpdeploy.Ref.parse(s.ref)) |r| {
+            if (eql(u8, r.id, id)) row.size = s.download;
+        } else |_| {};
+        try out.append(ctx.arena, row);
+    }
+    return out.items;
 }
 
 pub fn installNative(ctx: *const Ctx, ids: []const []const u8) !Native {
-    var arena: std.heap.ArenaAllocator = .init(ctx.gpa);
-    defer arena.deinit();
-    var p: Plan = .{ .ctx = ctx, .a = arena.allocator() };
-    p.go(ids) catch |e| {
-        const fatal = switch (e) {
-            error.BadSignature, error.BadChecksum, error.BadDelta, error.RefMismatch, error.BadObject, error.BadCommit => true,
-            else => p.started,
-        };
-        if (!fatal) {
-            if (ctx.verbose or ctx.dry_run) ui.dim("handing {s} to flatpak: {s}", .{ std.mem.join(p.a, ", ", ids) catch ids[0], if (e == error.Fallback) p.why else @errorName(e) });
-            return .fallback;
-        }
-        ui.err("couldn't install {s} from {s}: {s}", .{ std.mem.join(p.a, ", ", ids) catch ids[0], remote(ctx), switch (e) {
-            error.BadSignature => "a signature doesn't match the remote's key, nothing was installed",
-            error.BadChecksum, error.BadDelta, error.BadObject, error.BadCommit => "downloaded data doesn't match its checksum, nothing was installed",
-            error.RefMismatch => "the remote served a commit for another app, nothing was installed",
-            else => @errorName(e),
-        } });
-        return error.FlatpakFailed;
-    };
-    return .done;
+    var p: Prepared = undefined;
+    p.init(ctx, ids);
+    defer p.deinit();
+    p.load();
+    return p.finish();
 }
 
 const Step = struct { ref: []const u8, commit: ostree.Csum, subpaths: []const []const u8 = &.{}, err: ?anyerror = null };
@@ -235,13 +278,37 @@ const Plan = struct {
     steps: std.ArrayList(Step) = .empty,
     why: []const u8 = "",
     started: bool = false,
+    fdir: []const u8 = "",
+    repo: ostree.Repo = undefined,
+    open_dir: bool = false,
+    open_repo: bool = false,
+    sizes: std.ArrayList(Size) = .empty,
 
     fn no(p: *Plan, why: []const u8) error{Fallback} {
         p.why = why;
         return error.Fallback;
     }
 
-    fn go(p: *Plan, ids: []const []const u8) !void {
+    fn outcome(p: *Plan, ids: []const []const u8, e: anyerror) !Native {
+        const ctx = p.ctx;
+        const fatal = switch (e) {
+            error.BadSignature, error.BadChecksum, error.BadDelta, error.RefMismatch, error.BadObject, error.BadCommit => true,
+            else => p.started,
+        };
+        if (!fatal) {
+            if (ctx.verbose or ctx.dry_run) ui.dim("handing {s} to flatpak: {s}", .{ std.mem.join(p.a, ", ", ids) catch ids[0], if (e == error.Fallback) p.why else @errorName(e) });
+            return .fallback;
+        }
+        ui.err("couldn't install {s} from {s}: {s}", .{ std.mem.join(p.a, ", ", ids) catch ids[0], remote(ctx), switch (e) {
+            error.BadSignature => "a signature doesn't match the remote's key, nothing was installed",
+            error.BadChecksum, error.BadDelta, error.BadObject, error.BadCommit => "downloaded data doesn't match its checksum, nothing was installed",
+            error.RefMismatch => "the remote served a commit for another app, nothing was installed",
+            else => @errorName(e),
+        } });
+        return error.FlatpakFailed;
+    }
+
+    fn prepare(p: *Plan, ids: []const []const u8) !void {
         const ctx = p.ctx;
         const io = ctx.io;
         if (ctx.env.get("MALTA_FLATPAK_USER") == null) return p.no("system installations go through flatpak");
@@ -252,28 +319,35 @@ const Plan = struct {
             .arm => "arm",
             else => return p.no("unknown architecture"),
         };
-        const fdir = try userDir(ctx, p.a);
-        p.F = Io.Dir.cwd().openDir(io, fdir, .{}) catch return p.no("no user installation yet");
-        defer p.F.close(io);
+        p.fdir = try userDir(ctx, p.a);
+        p.F = Io.Dir.cwd().openDir(io, p.fdir, .{}) catch return p.no("no user installation yet");
+        p.open_dir = true;
         const rname = remote(ctx);
         p.cfg = try Kf.parse(p.a, try p.F.readFileAlloc(io, "repo/config", p.a, .limited(1 << 20)));
         const group = try std.fmt.allocPrint(p.a, "remote \"{s}\"", .{rname});
         const url = p.cfg.get(group, "url") orelse return p.no("the remote isn't configured");
         if (!startsWith(u8, url, "http://") and !startsWith(u8, url, "https://")) return p.no("the remote isn't plain http");
         for ([_][]const u8{ "xa.filter", "xa.authenticator-name", "xa.nodeps", "xa.disable" }) |k| if (p.cfg.get(group, k)) |v| if (v.len > 0 and !eql(u8, v, "false")) return p.no("the remote has settings mt doesn't handle");
-        var repo = try ostree.Repo.open(io, ctx.gpa, p.a, ctx.env, try std.fmt.allocPrint(p.a, "{s}/repo", .{fdir}), rname);
-        defer repo.deinit();
-        if (!repo.verify or !repo.verify_summary or repo.keyring.len == 0) return p.no("the remote isn't signature-checked");
-        repo.read_only = ctx.dry_run;
-        p.summary = try ostree.Summary.load(&repo, p.a, p.arch);
+        p.repo = try ostree.Repo.open(io, ctx.gpa, p.a, ctx.env, try std.fmt.allocPrint(p.a, "{s}/repo", .{p.fdir}), rname);
+        p.open_repo = true;
+        if (!p.repo.verify or !p.repo.verify_summary or p.repo.keyring.len == 0) return p.no("the remote isn't signature-checked");
+        p.repo.read_only = ctx.dry_run;
+        p.summary = try ostree.Summary.load(&p.repo, p.a, p.arch);
         p.names = try p.summary.names(p.a);
         for (ids) |id| try p.app(id);
+    }
+
+    fn finish(p: *Plan) !void {
+        const ctx = p.ctx;
+        const io = ctx.io;
+        const rname = remote(ctx);
+        const fdir = p.fdir;
         if (ctx.dry_run) {
             for (p.steps.items) |s| ui.dim("would pull and deploy {s} {s}", .{ s.ref, try std.mem.join(p.a, ",", s.subpaths) });
             return;
         }
         var g: Io.Group = .init;
-        for (p.steps.items) |*s| g.async(io, pull, .{ &repo, s });
+        for (p.steps.items) |*s| g.async(io, pull, .{ &p.repo, s });
         try g.await(io);
         for (p.steps.items) |s| if (s.err) |e| return e;
         p.started = true;
@@ -285,6 +359,13 @@ const Plan = struct {
         try fpdeploy.triggers(io, ctx.gpa, fdir, ctx.env.get("FLATPAK_TRIGGERSDIR") orelse "/usr/share/flatpak/triggers");
         if (ctx.env.get("XDG_CACHE_HOME") orelse if (ctx.env.get("HOME")) |h| try std.fmt.allocPrint(p.a, "{s}/.cache", .{h}) else null) |c| Io.Dir.cwd().createDir(io, c, .fromMode(0o700)) catch {};
         if (ctx.verbose) for (p.steps.items) |s| ui.dim("installed {s} without the flatpak CLI", .{s.ref});
+    }
+
+    fn close(p: *Plan) void {
+        if (p.open_repo) p.repo.deinit();
+        if (p.open_dir) p.F.close(p.ctx.io);
+        p.open_repo = false;
+        p.open_dir = false;
     }
 
     fn pull(r: *ostree.Repo, s: *Step) void {
@@ -310,12 +391,16 @@ const Plan = struct {
         for (p.steps.items) |s| if (eql(u8, s.ref, ref)) return p.no("the app is named twice");
         if (p.exists(try std.fmt.allocPrint(p.a, "app/{s}", .{id}))) return p.no("the app is already installed");
         const info = (try p.summary.lookup(ref)).?;
+        try p.sizes.append(p.a, .{ .ref = ref, .download = info.download, .dep = false });
         if (info.other > 0) return p.no("the app has summary data mt doesn't handle");
         const meta = Kf.parse(p.a, info.metadata) catch return p.no("the app's metadata can't be read");
         if (meta.find("Extra Data") != null or meta.get("Application", "required-flatpak") != null) return p.no("the app needs flatpak itself");
         const rt = try std.fmt.allocPrint(p.a, "runtime/{s}", .{meta.get("Application", "runtime") orelse return p.no("the app names no runtime")});
         const rinfo = try p.summary.lookup(rt) orelse return p.no("the runtime isn't on the remote");
-        if (!try p.deployedAt(rt, rinfo.commit, &.{})) return p.no("the runtime isn't installed or isn't up to date");
+        if (!try p.deployedAt(rt, rinfo.commit, &.{})) {
+            try p.sizes.append(p.a, .{ .ref = rt, .download = rinfo.download, .dep = true });
+            return p.no("the runtime isn't installed or isn't up to date");
+        }
         const rmeta = Kf.parse(p.a, p.F.readFileAlloc(p.ctx.io, try std.fmt.allocPrint(p.a, "{s}/active/metadata", .{rt}), p.a, .limited(1 << 20)) catch "") catch return p.no("the runtime's metadata can't be read");
         try p.extensions(rmeta, try fpdeploy.Ref.parse(rt), null);
         try p.extensions(meta, r, id);
