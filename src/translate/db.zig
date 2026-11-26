@@ -123,15 +123,12 @@ pub const Builder = struct {
         try out.appendSlice(gpa, header);
         var offs: std.ArrayList(u32) = .empty;
         defer offs.deinit(gpa);
-        var group: usize = 0;
-        for (self.recs.items, 0..) |r, i| {
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        defer seen.deinit(gpa);
+        for (self.recs.items) |r| {
             const line = text[r.start .. std.mem.findScalarPos(u8, text, r.start, '\n').? + 1];
-            const prev = self.recs.items[group];
-            if (!std.mem.eql(u8, text[prev.start..][0..prev.klen], text[r.start..][0..r.klen])) group = i;
-            const dup = for (self.recs.items[group..i]) |q| {
-                if (std.mem.startsWith(u8, text[q.start..], line)) break true;
-            } else false;
-            if (dup) continue;
+            const gop = try seen.getOrPut(gpa, line);
+            if (gop.found_existing) continue;
             try offs.append(gpa, @intCast(out.items.len));
             try out.appendSlice(gpa, line);
         }

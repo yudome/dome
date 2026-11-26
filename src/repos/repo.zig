@@ -168,7 +168,7 @@ pub fn keyring(gpa: Allocator, data: []const u8) ![]const u8 {
 pub fn fetch(ctx: *const Ctx, url: []const u8, dest: []const u8) !void {
     try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(dest).?);
     const tmp = try ctx.path("{s}.part", .{dest});
-    const r = ctx.capture(&.{ "curl", "-fsSL", "--proto", "=https,http,file", "--proto-redir", "=https,http", "-A", "malta/0.1", "-o", tmp, url }, null) catch return error.NetworkFailed;
+    const r = ctx.capture(&.{ "curl", "-fsSL", "--connect-timeout", "15", "--max-time", "600", "--retry", "2", "--proto", "=https,http,file", "--proto-redir", "=https,http", "-A", "malta/0.1", "-o", tmp, url }, null) catch return error.NetworkFailed;
     if (r.code != 0) {
         Io.Dir.cwd().deleteFile(ctx.io, tmp) catch {};
         return error.NetworkFailed;
