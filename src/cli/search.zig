@@ -10,6 +10,7 @@ const flatpak = @import("../core/flatpak.zig");
 const ui = @import("../ui.zig");
 const tui = @import("../tui.zig");
 const install = @import("install.zig");
+const repos = @import("../repos/repo.zig");
 
 const Bg = struct {
     io: std.Io,
@@ -119,7 +120,15 @@ pub fn find(ctx: *const Ctx, terms: []const []const u8, want_in: Sources) !Found
 
     const w = try World.load(ctx);
     var hits: std.ArrayList(Hit) = .empty;
-    const n_repo = if (want.repo) try scan(ctx, &hits, w.sync, terms, longest, &w) else 0;
+    var n_repo = if (want.repo) try scan(ctx, &hits, w.sync, terms, longest, &w) else 0;
+    if (want.repo) for (try repos.openAll(ctx)) |o| {
+        var it: usize = 0;
+        while (repos.names(o, &it)) |r| {
+            if (!alpmdb.matches(.{ .name = r.name, .desc = r.desc }, terms)) continue;
+            n_repo += 1;
+            try hits.append(ctx.arena, .{ .source = r.repo, .name = r.name, .version = r.version, .desc = r.desc, .installed = w.local.get(r.name) });
+        }
+    };
     var n_aur: usize = 0;
     var n_fp: usize = 0;
     var aur_failed = false;
