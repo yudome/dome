@@ -259,11 +259,12 @@ fn indexRepo(io: Io, gpa: Allocator, dbpath: []const u8, repo: []const u8, out: 
     };
     defer mm.destroy(io);
     const data = mm.memory[0..len];
-    if (std.mem.startsWith(u8, data, &.{ 0x1f, 0x8b })) parallel: {
+    const cpus = std.Thread.getCpuCount() catch 1;
+    if (cpus >= 3 and std.mem.startsWith(u8, data, &.{ 0x1f, 0x8b })) parallel: {
         const buf = gpa.alloc(u8, 256 * 1024) catch break :parallel;
         defer gpa.free(buf);
         var par: inflate.Parallel = undefined;
-        if (!(par.init(std.heap.smp_allocator, io, data, buf) catch false)) break :parallel;
+        if (!(par.init(std.heap.smp_allocator, io, data, buf, cpus - 1) catch false)) break :parallel;
         defer par.deinit();
         indexTar(gpa, &par.reader, repo, out) catch {
             out.clearRetainingCapacity();

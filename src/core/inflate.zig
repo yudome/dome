@@ -502,10 +502,9 @@ pub const Parallel = struct {
 
     const vtable: Io.Reader.VTable = .{ .stream = pStream, .discard = pDiscard, .readVec = pReadVec };
 
-    pub fn init(self: *Parallel, gpa: std.mem.Allocator, io: Io, data: []const u8, buffer: []u8) !bool {
+    pub fn init(self: *Parallel, gpa: std.mem.Allocator, io: Io, data: []const u8, buffer: []u8, threads: usize) !bool {
         self.* = .{ .gpa = gpa, .io = io, .data = data, .reader = .{ .vtable = &vtable, .buffer = buffer, .seek = 0, .end = 0 } };
-        const cpus = std.Thread.getCpuCount() catch 1;
-        if (cpus < 2 or data.len < 4 * chunk_bytes) return false;
+        if (threads < 2 or data.len < 4 * chunk_bytes) return false;
         var hin: Io.Reader = .fixed(data);
         var hg: Gzip = undefined;
         hg = .{ .in = &hin, .reader = undefined };
@@ -513,7 +512,7 @@ pub const Parallel = struct {
         self.first = @as(u64, hin.seek) * 8;
         const n = (data.len - hin.seek) / chunk_bytes;
         self.n = n;
-        self.nthreads = @min(cpus, max_threads);
+        self.nthreads = @min(threads, max_threads);
         self.chunks = try gpa.alloc(Chunk, n);
         @memset(self.chunks, .{});
         self.ready = try gpa.alloc(bool, n);
@@ -522,7 +521,15 @@ pub const Parallel = struct {
         self.known = try gpa.alloc(std.atomic.Value(bool), n);
         @memset(self.known, .init(false));
         self.ends = try gpa.alloc(u64, n);
-        for (self.threads[0..self.nthreads]) |*th| th.* = std.Thread.spawn(.{}, worker, .{self}) catch null;
+        var spawned: usize = 0;
+        for (self.threads[0..self.nthreads]) |*th| {
+            th.* = std.Thread.spawn(.{}, worker, .{self}) catch null;
+            spawned += @intFromBool(th.* != null);
+        }
+        if (spawned == 0) {
+            self.deinit();
+            return false;
+        }
         return true;
     }
 
@@ -732,16 +739,7 @@ pub const Parallel = struct {
         if (self.cur >= self.n) return false;
         const k = self.cur;
         self.mutex.lockUncancelable(self.io);
-        while (!self.ready[k] and !self.failed) {
-            if (self.next != k) {
-                self.cond.waitUncancelable(self.io, &self.mutex);
-                continue;
-            }
-            self.next += 1;
-            self.mutex.unlock(self.io);
-            self.decode(k);
-            self.mutex.lockUncancelable(self.io);
-        }
+        while (!self.ready[k] and !self.failed) self.cond.waitUncancelable(self.io, &self.mutex);
         const ok = self.ready[k];
         self.mutex.unlock(self.io);
         if (!ok) return error.ReadFailed;
@@ -967,7 +965,7 @@ test "parallel inflate matches what std compressed" {
     const buf = try gpa.alloc(u8, 256 * 1024);
     defer gpa.free(buf);
     var p: Parallel = undefined;
-    try std.testing.expect(try p.init(gpa, std.testing.io, gz.written(), buf));
+    try std.testing.expect(try p.init(gpa, std.testing.io, gz.written(), buf, 2));
     defer p.deinit();
     try std.testing.expect(p.n > 2);
     var out: Io.Writer.Allocating = .init(gpa);
