@@ -749,11 +749,17 @@ const Fixture = struct {
         var src = try Io.Dir.cwd().openDir(io, "src/core/testdata/ostree/repo", .{ .iterate = true });
         defer src.close(io);
         var w = try src.walk(a);
-        while (try w.next(io)) |e| switch (e.kind) {
-            .directory => try f.tmp.dir.createDirPath(io, try std.fmt.allocPrint(a, "srv/{s}", .{e.path})),
-            .file => try src.copyFile(e.path, f.tmp.dir, try std.fmt.allocPrint(a, "srv/{s}", .{e.path}), io, .{}),
-            else => {},
-        };
+        while (try w.next(io)) |e| {
+            const dst = try std.fmt.allocPrint(a, "srv/{s}", .{e.path});
+            switch (if (e.kind == .unknown) (try src.statFile(io, e.path, .{})).kind else e.kind) {
+                .directory => try f.tmp.dir.createDirPath(io, dst),
+                .file => {
+                    try f.tmp.dir.createDirPath(io, std.fs.path.dirname(dst).?);
+                    try src.copyFile(e.path, f.tmp.dir, dst, io, .{});
+                },
+                else => {},
+            }
+        }
         return std.fmt.allocPrint(a, "{s}/srv", .{f.root});
     }
 };
