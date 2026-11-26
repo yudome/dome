@@ -11,4 +11,5 @@ test {
     _ = @import("core/inflate.zig");
     _ = @import("core/mirrors.zig");
     _ = @import("core/pgp.zig");
+    _ = @import("core/gvariant.zig");
 }
