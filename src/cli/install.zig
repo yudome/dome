@@ -79,6 +79,18 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         ui.info("already installed, skipping: {s}", .{try std.mem.join(ctx.arena, ", ", skipped.items)});
     if (repo_t.items.len == 0 and aur_q.items.len == 0 and fp_t.items.len == 0 and files.items.len == 0) return;
 
+    var prep: flatpak.Prepared = undefined;
+    var prep_group: Io.Group = .init;
+    const prepping = fp_t.items.len > 0 and flatpak.available(ctx);
+    if (prepping) {
+        prep.init(ctx, fp_t.items);
+        prep_group.async(ctx.io, flatpak.Prepared.load, .{&prep});
+    }
+    defer if (prepping) {
+        prep_group.await(ctx.io) catch {};
+        prep.deinit();
+    };
+
     var aur_targets: std.ArrayList(aur.Pkg) = .empty;
     if (aur_q.items.len > 0) {
         aur.refreshInBackground(ctx);
@@ -141,7 +153,10 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             } else try rows.append(ctx.arena, .{ .name = b.base, .version = b.version, .size = 0, .dep = true, .provider = .aur });
         }
     }
-    if (fp_t.items.len > 0) for (fp_t.items) |n| try rows.append(ctx.arena, .{ .name = n, .version = "", .size = 0, .dep = false, .provider = .flatpak });
+    if (prepping) {
+        prep_group.await(ctx.io) catch {};
+        for (try flatpak.planRows(ctx, &prep, fp_t.items)) |r| try rows.append(ctx.arena, .{ .name = r.id, .version = r.version, .size = r.size, .dep = r.dep, .provider = .flatpak });
+    }
     for (files.items) |f| {
         const st = Io.Dir.cwd().statFile(ctx.io, f, .{}) catch null;
         try rows.append(ctx.arena, .{ .name = std.fs.path.basename(f), .version = "", .size = if (st) |s| s.size else 0, .dep = false, .provider = .file });
@@ -154,7 +169,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     for (files.items) |f| try asked.append(ctx.arena, std.fs.path.basename(f));
     if (!ctx.confirm("Install {s}?", .{try std.mem.join(ctx.arena, ", ", asked.items)}, true)) return;
 
-    var side: Side = .{ .ctx = ctx, .ids = fp_t.items, .argv = if (fp_t.items.len > 0) try flatpak.installArgv(ctx, fp_t.items) else &.{} };
+    var side: Side = .{ .ctx = ctx, .prep = if (prepping) &prep else null, .ids = fp_t.items, .argv = if (fp_t.items.len > 0) try flatpak.installArgv(ctx, fp_t.items) else &.{} };
     var group: Io.Group = .init;
     const alongside = fp_t.items.len > 0 and !ctx.dry_run and (repo_t.items.len > 0 or plan != null);
     if (alongside) group.async(ctx.io, Side.run, .{&side});
@@ -176,7 +191,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (plan) |p| try aur.buildAll(ctx, &w, p, skip_review);
     if (alongside) {
         try side.wait(&group);
-    } else if (fp_t.items.len > 0) try flatpak.install(ctx, side.ids, side.argv);
+    } else if (prepping) try prep.install(side.argv);
     var known: aur.Provided = .{};
     if (files.items.len > 0) {
         try known.addIndex(ctx.arena, w.sync);
@@ -297,6 +312,7 @@ test parsePlan {
 
 const Side = struct {
     ctx: *const Ctx,
+    prep: ?*flatpak.Prepared,
     ids: []const []const u8,
     argv: []const []const u8,
     native: anyerror!flatpak.Native = .fallback,
@@ -304,7 +320,7 @@ const Side = struct {
     done: bool = false,
 
     fn run(self: *Side) void {
-        self.native = flatpak.installNative(self.ctx, self.ids);
+        self.native = if (self.prep) |p| p.finish() else flatpak.installNative(self.ctx, self.ids);
         if (self.native catch .done == .fallback) self.report = ctxmod.runCapture(self.ctx.io, std.heap.smp_allocator, self.argv, null, 64 * 1024 * 1024) catch null;
     }
 
