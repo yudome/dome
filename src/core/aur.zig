@@ -4,6 +4,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
 const alpmdb = @import("alpmdb.zig");
+const unpack = @import("unpack.zig");
 const ui = @import("../ui.zig");
 const tui = @import("../tui.zig");
 const runCapture = @import("../ctx.zig").runCapture;
@@ -120,9 +121,9 @@ pub fn buildIndex(io: Io, gpa: Allocator, raw: *Io.Reader, out_path: []const u8)
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const window = try arena.alloc(u8, 1 << 20);
-    var gz: std.compress.flate.Decompress = .init(raw, .gzip, window);
-    var jr = std.json.Reader.init(arena, &gz.reader);
+    var gz: unpack.Stream = undefined;
+    try gz.init(arena, raw);
+    var jr = std.json.Reader.init(arena, gz.reader);
     if (try jr.next() != .array_begin) return error.BadAurDump;
     var all: std.ArrayList(Meta) = .empty;
     while (try jr.peekNextTokenType() != .array_end) {
