@@ -37,7 +37,7 @@ with `--repo`, `--aur` or `--flatpak`. Global flags: `-y` (don't ask),
 |----------|----------------------------------------------------------------------|-------------------|
 | repo     | `pacman -S --needed`                                                 | `pacman -Rns`     |
 | AUR      | snapshot → review → `makepkg` → `pacman -U` (deps marked `--asdeps`) | `pacman -Rns`     |
-| Flatpak  | `flatpak install flathub …`                                          | `flatpak uninstall` |
+| Flatpak  | malta itself for per-user Flathub apps, otherwise `flatpak install flathub …` (see below) | `flatpak uninstall` |
 | .deb     | converted by malta → `pacman -U` (see below)                        | `pacman -Rns`     |
 | AppImage | copied to `~/.local/share/malta/appimages`, linked in `~/.local/bin`, desktop entry and icon extracted from the AppImage | malta deletes the files |
 | .pkg.tar.* | `pacman -U`                                                        | `pacman -Rns`     |
@@ -155,10 +155,32 @@ one it hasn't tried, and measures each mirror while the files download. A slow
 or failing mirror's files move to the fastest one, and the speeds are saved
 for next time, so ranking never costs time up front.
 
-A Flathub install is mostly flatpak's own downloading, signature checks and
-deploying, which malta can't skip without changing what gets installed. When
-one command also installs from the repos or the AUR, malta runs flatpak at the
-same time as those instead of after them.
+### Flathub installs in Zig
+
+With `MALTA_FLATPAK_USER=1`, malta installs a Flathub app itself instead of
+running flatpak: it reads the remote's signed summary, checks the OpenPGP
+signature with the remote's own key (`src/core/pgp.zig`), pulls the app with
+ostree's static deltas or loose objects and checks every object's checksum
+(`src/core/ostree.zig`), then deploys and exports it the way flatpak does
+(`src/core/fpdeploy.zig`). The result is the same files in the same places, so
+`flatpak list`, `run`, `update` and `uninstall` treat it as their own. On
+Flathub, every file malta writes for Flatseal is identical to flatpak's; only
+the order of keys inside the `deploy` file differs.
+
+Anything unsigned or with a bad checksum stops the install. Anything malta
+can't be sure it would do exactly like flatpak goes to flatpak instead: system
+installs, apps whose runtime isn't installed yet or is out of date, extensions
+that would be downloaded too, more than one language, and summary data malta
+doesn't know. These readers are written from the published formats and from
+what flatpak writes on disk, not from flatpak's LGPL source.
+
+On a GitHub runner with Flatseal's runtime already installed, flatpak took
+about 550 ms and malta about 430 ms, most of it download time. On a local repo
+in `zig build e2e-flatpak`, a small app takes 91 ms with malta and 146 ms with
+flatpak.
+
+When one command also installs from the repos or the AUR, the Flathub install
+runs at the same time as those instead of after them.
 
 ## Build and test
 
@@ -170,17 +192,22 @@ zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
 zig build e2e                                    # 73 end-to-end checks in an Arch container
 zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd)
+zig build e2e-flatpak                            # 44 checks comparing mt and flatpak installs
 zig build try                                    # an Arch container to try the menus by hand
 zig build bench                                  # benchmarks (add -- --net for real installs)
 ```
 
 `zig build e2e` needs Docker but no internet: it uses a local pacman repo, a
 mock AUR server, and a stand-in for flatpak, all in `tests/arch/harness.zig`.
+`zig build e2e-flatpak` builds a signed local Flatpak repo, installs from it
+with flatpak and with malta, and checks that both wrote the same bytes, that a
+tampered summary or object is refused, and that the fallback cases go to
+flatpak.
 `zig build e2e-debs` downloads the real .debs, installs them, runs `rg`, `bat`
 and `fd --version`, checks with `ldd` that no shared library is missing and that
 bat's libraries became dependencies, then uninstalls them all.
 
-GitHub Actions runs `.github/workflows/ci.yml` (unit tests and both end-to-end
+GitHub Actions runs `.github/workflows/ci.yml` (unit tests and the end-to-end
 suites) on every push, and `.github/workflows/bench.yml` on every push, every
 Monday and by hand, with `--net`, posting both markdown tables to the run
 summary and the log.
