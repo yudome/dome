@@ -12,7 +12,7 @@ const list = @import("cli/list.zig");
 const info = @import("cli/info.zig");
 const tui = @import("cli/tui.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, tui, help, version, refresh_aur_index, refresh_flatpak_sizes };
+const Command = enum { install, uninstall, search, update, list, info, tui, help, version, refresh_aur_index };
 
 const command_map = std.StaticStringMap(Command).initComptime(.{
     .{ "install", .install },                     .{ "i", .install },        .{ "add", .install },
@@ -24,7 +24,6 @@ const command_map = std.StaticStringMap(Command).initComptime(.{
     .{ "help", .help },                           .{ "--help", .help },
     .{ "-h", .help },                             .{ "version", .version },  .{ "--version", .version },
     .{ "refresh-aur-index", .refresh_aur_index },
-    .{ "refresh-flatpak-sizes", .refresh_flatpak_sizes },
 });
 
 const help_text =
@@ -108,7 +107,6 @@ pub fn main(init: std.process.Init) !u8 {
         .info => info.run(&ctx, rest.items),
         .tui => tui.run(&ctx, rest.items),
         .refresh_aur_index => @import("core/aur.zig").refreshIndex(&ctx),
-        .refresh_flatpak_sizes => @import("core/flatpak.zig").refresh(&ctx),
     };
     result catch |e| switch (e) {
         error.BadArgs => return 2,

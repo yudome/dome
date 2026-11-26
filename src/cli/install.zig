@@ -148,13 +148,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             } else try rows.append(ctx.arena, .{ .name = b.base, .version = b.version, .size = 0, .dep = true, .provider = .aur });
         }
     }
-    if (fp_t.items.len > 0) {
-        const fp = flatpak.info(ctx);
-        for (fp_t.items) |n| {
-            const d = fp.get(n) orelse flatpak.AppInfo{};
-            try rows.append(ctx.arena, .{ .name = n, .version = d.version, .size = d.size, .dep = false, .provider = .flatpak });
-        }
-    }
+    if (fp_t.items.len > 0) for (fp_t.items) |n| try rows.append(ctx.arena, .{ .name = n, .version = "", .size = 0, .dep = false, .provider = .flatpak });
     for (files.items) |f| {
         const st = Io.Dir.cwd().statFile(ctx.io, f, .{}) catch null;
         try rows.append(ctx.arena, .{ .name = std.fs.path.basename(f), .version = "", .size = if (st) |s| s.size else 0, .dep = false, .provider = .file });
