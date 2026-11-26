@@ -13,6 +13,8 @@ const provider = @import("../core/provider.zig");
 const tui = @import("../tui.zig");
 const ui = @import("../ui.zig");
 const translate = @import("../translate/arch.zig");
+const repos = @import("../repos/repo.zig");
+const repo_install = @import("../repos/install.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var names: std.ArrayList([]const u8) = .empty;
@@ -78,7 +80,19 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
     if (skipped.items.len > 0)
         ui.info("already installed, skipping: {s}", .{try std.mem.join(ctx.arena, ", ", skipped.items)});
-    if (repo_t.items.len == 0 and aur_q.items.len == 0 and fp_t.items.len == 0 and files.items.len == 0) return;
+
+    var added: std.ArrayList(repos.Rec) = .empty;
+    var opened: []const repos.Opened = &.{};
+    if (aur_q.items.len > 0 and force != .aur) {
+        opened = try repos.openAll(ctx);
+        var keep: std.ArrayList([]const u8) = .empty;
+        for (aur_q.items) |n| if (repos.find(opened, n)) |r| try added.append(ctx.arena, r) else try keep.append(ctx.arena, n);
+        aur_q = keep;
+    }
+    if (repo_t.items.len == 0 and aur_q.items.len == 0 and fp_t.items.len == 0 and files.items.len == 0) {
+        if (added.items.len > 0) return installAdded(ctx, &w, opened, added.items);
+        return;
+    }
 
     var prep: flatpak.Prepared = undefined;
     var prep_group: Io.Group = .init;
@@ -207,6 +221,19 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         };
     }
     w.saveOrigins();
+    if (added.items.len > 0) {
+        try w.reloadLocal();
+        try installAdded(ctx, &w, opened, added.items);
+    }
+}
+
+fn installAdded(ctx: *const Ctx, w: *World, opened: []const repos.Opened, targets: []const repos.Rec) !void {
+    var installed: aur.Provided = .{};
+    try installed.addIndex(ctx.arena, w.local);
+    var known = try translate.Arch.load(.{ .io = ctx.io, .gpa = ctx.arena, .dbpath = ctx.dbpath, .repos = w.repos, .cache_dir = ctx.cache_dir, .pacman_conf = ctx.pacman_conf });
+    known.local = &installed.set;
+    defer w.saveOrigins();
+    try repo_install.run(ctx, &w.origins, &known, opened, targets);
 }
 
 pub const Planned = struct { name: []const u8, version: []const u8, size: u64, repo: []const u8 = "", file: []const u8 = "", dep: bool, provider: provider.Provider = .repo };
