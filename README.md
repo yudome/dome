@@ -146,8 +146,8 @@ runner, 2026-11-26 (searches median of 5, installs of 3):
 |                               | **mt** | **159 ms** | **75 ms** |
 | `aurutils` from the AUR       | paru / yay | 9.55 / 9.23 s | 4.00 / 5.53 s |
 |                               | **mt** | **2.71 s** | **500 ms** |
-| Flatseal from Flathub         | flatpak | 1.16 s | 921 ms |
-|                               | **mt** | **792 ms** | **637 ms** |
+| Flatseal from Flathub         | flatpak | 1.43 s | 769 ms |
+|                               | **mt** | **684 ms** | **693 ms** |
 
 Repo downloads go through `src/core/mirrors.zig`. It reads every mirror of a
 repo from pacman.conf, starts with the fastest ones it measured last time plus
