@@ -3,6 +3,7 @@ const Ctx = @import("../ctx.zig").Ctx;
 const alpmdb = @import("../core/alpmdb.zig");
 const pacmanconf = @import("../core/pacmanconf.zig");
 const origins_mod = @import("../core/origins.zig");
+const aur = @import("../core/aur.zig");
 const provider = @import("../core/provider.zig");
 const ui = @import("../ui.zig");
 
@@ -29,6 +30,7 @@ pub const World = struct {
     repos: []const []const u8,
     sync: alpmdb.Index,
     local: alpmdb.Index,
+    aur: ?alpmdb.Index,
     origins: origins_mod.Origins,
 
     pub fn load(ctx: *const Ctx) !World {
@@ -37,6 +39,7 @@ pub const World = struct {
             .repos = try pacmanconf.repos(ctx.io, ctx.arena, ctx.pacman_conf, ctx.dbpath),
             .sync = .{ .data = "" },
             .local = .{ .data = "" },
+            .aur = aur.loadIndex(ctx),
             .origins = try origins_mod.Origins.load(ctx.io, ctx.arena, ctx.state_dir),
         };
         var local = ctx.io.async(alpmdb.loadLocalIndex, .{ ctx.io, ctx.arena, ctx.dbpath, try ctx.localIndexPath() });
@@ -62,6 +65,7 @@ pub const World = struct {
     pub fn sourceOf(w: *const World, name: []const u8) []const u8 {
         if (w.origins.get(name)) |e| return e.source.label();
         if (w.sync.get(name)) |p| return p.repo;
+        if (w.aur) |idx| if (idx.get(name) != null) return "aur";
         return "foreign";
     }
 
