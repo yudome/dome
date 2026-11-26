@@ -49,7 +49,7 @@ pub const Stanzas = struct {
     }
 };
 
-pub const Index = struct { path: []const u8, size: u64, sha256: []const u8 };
+pub const Index = struct { path: []const u8, size: u64, sha256: []const u8 = "", sha512: []const u8 = "" };
 
 pub const Release = struct {
     suite: []const u8,
@@ -66,18 +66,28 @@ pub const Release = struct {
 
 pub fn parseRelease(gpa: Allocator, text: []const u8) !Release {
     const s: Stanza = .{ .text = text };
+    var files = try parseSums(gpa, s, "SHA256", 64);
+    if (files.items.len == 0) files = try parseSums(gpa, s, "SHA512", 128);
+    if (files.items.len == 0) return error.BadRelease;
+    return .{ .suite = s.get("Suite"), .codename = s.get("Codename"), .valid_until = s.get("Valid-Until"), .date = s.get("Date"), .files = files.items };
+}
+
+fn parseSums(gpa: Allocator, s: Stanza, field: []const u8, sum_len: usize) !std.ArrayList(Index) {
     var files: std.ArrayList(Index) = .empty;
-    var lines = mem.tokenizeScalar(u8, s.multi("SHA256"), '\n');
+    var lines = mem.tokenizeScalar(u8, s.multi(field), '\n');
     while (lines.next()) |l| {
         var f = mem.tokenizeAny(u8, l, " \t\r");
         const sum = f.next() orelse continue;
         const size = std.fmt.parseInt(u64, f.next() orelse continue, 10) catch continue;
         const path = f.next() orelse continue;
-        if (sum.len != 64 or mem.find(u8, path, "..") != null) continue;
-        try files.append(gpa, .{ .path = path, .size = size, .sha256 = sum });
+        if (sum.len != sum_len or mem.find(u8, path, "..") != null) continue;
+        const idx: Index = if (sum_len == 128)
+            .{ .path = path, .size = size, .sha512 = sum }
+        else
+            .{ .path = path, .size = size, .sha256 = sum };
+        try files.append(gpa, idx);
     }
-    if (files.items.len == 0) return error.BadRelease;
-    return .{ .suite = s.get("Suite"), .codename = s.get("Codename"), .valid_until = s.get("Valid-Until"), .date = s.get("Date"), .files = files.items };
+    return files;
 }
 
 const months = [_][]const u8{ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -119,7 +129,7 @@ pub const Pkg = struct {
     provides: []const u8,
 };
 
-const pkg_fields = [_][]const u8{ "Package", "Version", "Architecture", "Filename", "SHA256", "Size", "Description", "Depends", "Pre-Depends", "Provides" };
+const pkg_fields = [_][]const u8{ "Package", "Version", "Architecture", "Filename", "SHA256", "Size", "Description", "Depends", "Pre-Depends", "Provides", "SHA512" };
 
 pub fn pkg(s: Stanza) ?Pkg {
     var v: [pkg_fields.len][]const u8 = @splat("");
@@ -132,13 +142,14 @@ pub fn pkg(s: Stanza) ?Pkg {
             break;
         };
     }
-    if (v[0].len == 0 or v[3].len == 0 or v[4].len != 64 or mem.find(u8, v[3], "..") != null) return null;
+    const sum = if (v[4].len == 64) v[4] else v[10];
+    if (v[0].len == 0 or v[3].len == 0 or (sum.len != 64 and sum.len != 128) or mem.find(u8, v[3], "..") != null) return null;
     return .{
         .name = v[0],
         .version = v[1],
         .arch = v[2],
         .filename = v[3],
-        .sha256 = v[4],
+        .sha256 = sum,
         .size = std.fmt.parseInt(u64, v[5], 10) catch 0,
         .desc = v[6],
         .depends = v[7],
@@ -176,6 +187,15 @@ test "release files, dates and package stanzas" {
     try std.testing.expectEqual(@as(i64, 1714057833), parseDate(rel.date).?);
     try std.testing.expectEqual(@as(i64, 1746144000), parseDate(rel.valid_until).?);
     try std.testing.expect(parseDate("someday") == null);
+
+    const s512 = try parseRelease(a,
+        \\Suite: stonking
+        \\SHA512:
+        \\ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1234 main/binary-amd64/Packages
+    );
+    const idx512 = s512.find("main/binary-amd64/Packages").?;
+    try std.testing.expectEqual(@as(usize, 128), idx512.sha512.len);
+    try std.testing.expectEqual(@as(usize, 0), idx512.sha256.len);
 
     var it: Stanzas = .{ .text = "Package: dotnet-sdk-8.0\nVersion: 8.0.404-1\nArchitecture: amd64\nDepends: dotnet-runtime-8.0 (>= 8.0.11), dotnet-targeting-pack-8.0\nFilename: pool/main/d/dotnet-sdk-8.0/dotnet-sdk-8.0_8.0.404-1_amd64.deb\nSize: 1234\nSHA256: 0d3ef95c37b50412d521df6427db2568e834c54900b54350fa09f0ae290376bb\nDescription: Microsoft .NET SDK\n more text\n\nPackage: broken\nFilename: ../x.deb\nSHA256: 0d3ef95c37b50412d521df6427db2568e834c54900b54350fa09f0ae290376bb\n" };
     const p = pkg(it.next().?).?;

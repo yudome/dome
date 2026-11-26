@@ -181,35 +181,40 @@ fn fetchMem(ctx: *const Ctx, url: []const u8, dest: []const u8, limit: usize) ![
     return Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(limit));
 }
 
-fn sha256File(io: Io, path: []const u8) ![64]u8 {
+fn hashFile(io: Io, path: []const u8, comptime H: type) ![H.digest_length * 2]u8 {
     const f = try Io.Dir.cwd().openFile(io, path, .{});
     defer f.close(io);
     var buf: [64 * 1024]u8 = undefined;
     var r = f.reader(io, &.{});
-    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    var h = H.init(.{});
     while (true) {
         const n = r.interface.readSliceShort(&buf) catch return error.ReadFailed;
         if (n == 0) break;
         h.update(buf[0..n]);
     }
-    var d: [32]u8 = undefined;
+    var d: [H.digest_length]u8 = undefined;
     h.final(&d);
     return std.fmt.bytesToHex(d, .lower);
 }
 
-pub fn checkFile(io: Io, path: []const u8, sha256: []const u8, size: u64) !void {
+pub fn checkFile(io: Io, path: []const u8, sum: []const u8, size: u64) !void {
     if (size > 0) {
         const st = try Io.Dir.cwd().statFile(io, path, .{});
         if (st.size != size) return error.BadChecksum;
     }
-    const got = try sha256File(io, path);
-    if (!std.ascii.eqlIgnoreCase(&got, sha256)) return error.BadChecksum;
+    if (sum.len == 128) {
+        const got = try hashFile(io, path, std.crypto.hash.sha2.Sha512);
+        if (!std.ascii.eqlIgnoreCase(&got, sum)) return error.BadChecksum;
+    } else {
+        const got = try hashFile(io, path, std.crypto.hash.sha2.Sha256);
+        if (!std.ascii.eqlIgnoreCase(&got, sum)) return error.BadChecksum;
+    }
 }
 
-pub fn fetchChecked(ctx: *const Ctx, url: []const u8, dest: []const u8, sha256: []const u8, size: u64) !void {
-    if (checkFile(ctx.io, dest, sha256, size)) |_| return else |_| {}
+pub fn fetchChecked(ctx: *const Ctx, url: []const u8, dest: []const u8, sum: []const u8, size: u64) !void {
+    if (checkFile(ctx.io, dest, sum, size)) |_| return else |_| {}
     try fetch(ctx, url, dest);
-    checkFile(ctx.io, dest, sha256, size) catch |e| {
+    checkFile(ctx.io, dest, sum, size) catch |e| {
         Io.Dir.cwd().deleteFile(ctx.io, dest) catch {};
         return e;
     };
@@ -383,7 +388,7 @@ fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u
             } else continue;
             found = true;
             const dest = try ctx.path("{s}/{s}", .{ work, try mem.replaceOwned(u8, ctx.arena, idx.path, "/", "_") });
-            try fetchChecked(ctx, try ctx.path("{s}/{s}", .{ base, idx.path }), dest, idx.sha256, idx.size);
+            try fetchChecked(ctx, try ctx.path("{s}/{s}", .{ base, idx.path }), dest, if (idx.sha512.len > 0) idx.sha512 else idx.sha256, idx.size);
             const raw = try Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(1 << 30));
             const plain = try decompress(ctx.arena, raw);
             var it: apt.Stanzas = .{ .text = plain };
