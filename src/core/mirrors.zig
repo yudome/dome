@@ -5,6 +5,8 @@ const runCapture = @import("../ctx.zig").runCapture;
 
 pub const Job = struct { path: []const u8, out: []const u8, sig: bool = false };
 
+pub const Tracker = struct { done: std.atomic.Value(usize) = .init(0) };
+
 pub const Scores = struct {
     map: std.StringArrayHashMapUnmanaged(u64) = .empty,
 
@@ -65,6 +67,7 @@ const Fetch = struct {
     io: Io,
     queue: std.ArrayList(Job),
     slots: []Slot,
+    track: ?*Tracker,
     mutex: Io.Mutex = .init,
 
     fn take(self: *Fetch, slot: *Slot, gpa: Allocator) ?[]Job {
@@ -87,6 +90,7 @@ const Fetch = struct {
         };
         slot.speed = s;
         slot.batch *= 2;
+        if (self.track) |t| _ = t.done.fetchAdd(jobs.len, .monotonic);
         var best: u64 = 0;
         for (self.slots) |o| if (!o.dead) if (o.speed) |v| {
             best = @max(best, v);
@@ -129,12 +133,12 @@ fn download(io: Io, gpa: Allocator, server: []const u8, jobs: []const Job) ?u64 
     return @intCast(@min(std.math.maxInt(u64), @as(u128, bytes) * std.time.ns_per_s / ns));
 }
 
-pub fn fetch(io: Io, gpa: Allocator, scores_file: []const u8, servers: []const []const u8, jobs: []const Job) !bool {
+pub fn fetch(io: Io, gpa: Allocator, scores_file: []const u8, servers: []const []const u8, jobs: []const Job, track: ?*Tracker) !bool {
     if (jobs.len == 0) return true;
     var scores: Scores = .load(io, gpa, scores_file);
     const order = try scores.order(gpa, servers);
     const k = @min(order.len, jobs.len, max_slots);
-    var f: Fetch = .{ .io = io, .queue = .empty, .slots = try gpa.alloc(Slot, k) };
+    var f: Fetch = .{ .io = io, .queue = .empty, .slots = try gpa.alloc(Slot, k), .track = track };
     try f.queue.appendSlice(std.heap.smp_allocator, jobs);
     defer f.queue.deinit(std.heap.smp_allocator);
     for (f.slots, order[0..k]) |*s, srv| s.* = .{ .server = srv, .batch = if (k == 1) jobs.len else 1 };
@@ -144,9 +148,11 @@ pub fn fetch(io: Io, gpa: Allocator, scores_file: []const u8, servers: []const [
     for (f.slots) |s| if (s.speed) |v| scores.record(gpa, s.server, v);
     for (order[k..]) |srv| {
         if (f.queue.items.len == 0) break;
+        const n = f.queue.items.len;
         if (download(io, gpa, srv, f.queue.items)) |v| {
             scores.record(gpa, srv, v);
             f.queue.clearRetainingCapacity();
+            if (track) |t| _ = t.done.fetchAdd(n, .monotonic);
         }
     }
     scores.save(io, gpa, scores_file);
@@ -291,7 +297,7 @@ test "fetch switches away from a server that fails and keeps the files" {
     const scores = try std.fmt.allocPrint(gpa, "{s}/scores", .{dir});
     const bad = try std.fmt.allocPrint(gpa, "file://{s}/missing", .{dir});
     const good = try std.fmt.allocPrint(gpa, "file://{s}/good", .{dir});
-    try std.testing.expect(try fetch(io, gpa, scores, &.{ bad, good }, jobs.items));
+    try std.testing.expect(try fetch(io, gpa, scores, &.{ bad, good }, jobs.items, null));
     for (jobs.items) |j| {
         const got = try Io.Dir.cwd().readFileAlloc(io, j.out, gpa, .limited(64));
         try std.testing.expectEqualStrings(j.path, got);
