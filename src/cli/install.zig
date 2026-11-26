@@ -6,6 +6,7 @@ const aur = @import("../core/aur.zig");
 const flatpak = @import("../core/flatpak.zig");
 const local = @import("../core/local.zig");
 const pacmanconf = @import("../core/pacmanconf.zig");
+const mirrors = @import("../core/mirrors.zig");
 const ui = @import("../ui.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
@@ -144,34 +145,58 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (!ctx.dry_run) ui.success("done", .{});
 }
 
+const Group = struct { repo: []const u8, servers: []const []const u8, jobs: std.ArrayList(mirrors.Job) = .empty, ok: bool = false };
+
+fn fetchGroup(ctx: *const Ctx, g: *Group) void {
+    const scores = ctx.path("{s}/mirrors-{s}", .{ ctx.state_dir, g.repo }) catch return;
+    g.ok = mirrors.fetch(ctx.io, std.heap.smp_allocator, scores, g.servers, g.jobs.items) catch false;
+}
+
 fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8) !bool {
     const dir = try ctx.path("{s}/pkg", .{ctx.cache_dir});
     var targets: std.ArrayList([]const u8) = .empty;
     var fetched: std.ArrayList([]const u8) = .empty;
-    var fetch: std.ArrayList([]const u8) = .empty;
-    try fetch.appendSlice(ctx.arena, &.{ "curl", "-fsS", "-L", "--parallel", "-A", "malta/0.1" });
+    var keep: std.ArrayList([]const u8) = .empty;
+    var groups: std.ArrayList(Group) = .empty;
+    var cache_dir: []const u8 = "";
     for (names) |n| {
         const p = w.sync.get(n) orelse return false;
         if (p.file.len == 0 or std.mem.findScalar(u8, p.file, '/') != null) return false;
         if (w.local.get(n)) |l| if (std.mem.eql(u8, l.version, p.version)) return false;
         const m = pacmanconf.mirror(ctx.io, ctx.arena, ctx.pacman_conf, p.repo) orelse return false;
         const cached = try ctx.path("{s}/{s}", .{ m.cache_dir, p.file });
-        const url = try ctx.path("{s}/{s}", .{ m.server, p.file });
         if (Io.Dir.cwd().access(ctx.io, try ctx.path("{s}{s}", .{ cached, if (m.sig_required) ".sig" else "" }), .{})) {
             try targets.append(ctx.arena, cached);
-        } else |_| if (m.sig_required) {
-            try targets.append(ctx.arena, url);
-        } else {
-            const f = try ctx.path("{s}/{s}", .{ dir, p.file });
-            try fetch.appendSlice(ctx.arena, &.{ "-o", f, url });
-            try fetched.append(ctx.arena, f);
-            try targets.append(ctx.arena, f);
+            continue;
+        } else |_| {}
+        const g = for (groups.items) |*g| {
+            if (std.mem.eql(u8, g.repo, p.repo)) break g;
+        } else blk: {
+            try groups.append(ctx.arena, .{ .repo = p.repo, .servers = m.servers });
+            break :blk &groups.items[groups.items.len - 1];
+        };
+        const f = try ctx.path("{s}/{s}", .{ dir, p.file });
+        try g.jobs.append(ctx.arena, .{ .path = p.file, .out = f, .sig = m.sig_required });
+        try fetched.append(ctx.arena, f);
+        try targets.append(ctx.arena, f);
+        if (m.sig_required) {
+            const sig = try ctx.path("{s}.sig", .{f});
+            try fetched.append(ctx.arena, sig);
+            try keep.appendSlice(ctx.arena, &.{ f, sig });
+            cache_dir = m.cache_dir;
         }
     }
     defer for (fetched.items) |f| Io.Dir.cwd().deleteFile(ctx.io, f) catch {};
-    if (fetched.items.len > 0) {
+    if (groups.items.len > 0) {
         try Io.Dir.cwd().createDirPath(ctx.io, dir);
-        if (ctx.dry_run) try ctx.run(fetch.items) else if ((try ctx.capture(fetch.items, null)).code != 0) return false;
+        if (ctx.dry_run) {
+            for (groups.items) |g| try ctx.run(try mirrors.argv(ctx.arena, g.servers[0], g.jobs.items));
+        } else {
+            var group: Io.Group = .init;
+            for (groups.items) |*g| group.async(ctx.io, fetchGroup, .{ ctx, g });
+            try group.await(ctx.io);
+            for (groups.items) |g| if (!g.ok) return false;
+        }
     }
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-U", "--needed", "--noconfirm" });
@@ -180,6 +205,13 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8)
         error.CommandFailed => return false,
         else => return e,
     };
+    if (keep.items.len > 0) {
+        var cp: std.ArrayList([]const u8) = .empty;
+        try cp.appendSlice(ctx.arena, &.{ "cp", "-f", "--" });
+        try cp.appendSlice(ctx.arena, keep.items);
+        try cp.append(ctx.arena, cache_dir);
+        ctx.runRoot(cp.items) catch {};
+    }
     return true;
 }
 
