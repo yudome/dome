@@ -179,8 +179,10 @@ pub fn archArch(a: []const u8) []const u8 {
 }
 
 pub fn clauses(gpa: Allocator, h: Header) ![]const pkg.Clause {
-    const names = try h.strings(gpa, Tag.require_name);
-    const flags = try h.ints(gpa, Tag.require_flags);
+    return clausesOf(gpa, try h.strings(gpa, Tag.require_name), try h.ints(gpa, Tag.require_flags));
+}
+
+pub fn clausesOf(gpa: Allocator, names: []const []const u8, flags: []const u64) ![]const pkg.Clause {
     var out: std.ArrayList(pkg.Clause) = .empty;
     for (names, 0..) |n, i| {
         const fl = if (i < flags.len) flags[i] else 0;

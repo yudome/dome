@@ -23,7 +23,7 @@ pub const Db = struct {
         return self.offs.len;
     }
 
-    fn lower(self: Db, k: []const u8) usize {
+    pub fn lower(self: Db, k: []const u8) usize {
         var lo: usize = 0;
         var hi: usize = self.offs.len;
         while (lo < hi) {
