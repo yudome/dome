@@ -158,7 +158,10 @@ Repo downloads go through `src/core/mirrors.zig`. It reads every mirror of a
 repo from pacman.conf, starts with the fastest ones it measured last time plus
 one it hasn't tried, and measures each mirror while the files download. A slow
 or failing mirror's files move to the fastest one, and the speeds are saved
-for next time, so ranking never costs time up front.
+for next time, so ranking never costs time up front. Files over 32 MiB are
+fetched as ranges from up to four mirrors and joined afterwards. Meanwhile,
+packages whose dependencies are already downloaded go to `pacman -U` in
+batches of eight, so extracting overlaps the rest of the download.
 
 ### Flathub installs in Zig
 

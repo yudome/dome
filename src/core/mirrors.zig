@@ -3,9 +3,26 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const runCapture = @import("../ctx.zig").runCapture;
 
-pub const Job = struct { path: []const u8, out: []const u8, sig: bool = false };
+pub const Job = struct {
+    path: []const u8,
+    out: []const u8,
+    sig: bool = false,
+    suffix: []const u8 = "",
+    size: u64 = 0,
+    mark: ?usize = null,
+    range: ?[2]u64 = null,
+};
 
-pub const Tracker = struct { done: std.atomic.Value(usize) = .init(0) };
+pub const Tracker = struct {
+    marks: []std.atomic.Value(bool) = &.{},
+    finished: std.atomic.Value(usize) = .init(0),
+};
+
+fn setMark(track: ?*Tracker, mark: ?usize) void {
+    const t = track orelse return;
+    const i = mark orelse return;
+    if (i < t.marks.len) t.marks[i].store(true, .release);
+}
 
 pub const Scores = struct {
     map: std.StringArrayHashMapUnmanaged(u64) = .empty,
@@ -90,7 +107,7 @@ const Fetch = struct {
         };
         slot.speed = s;
         slot.batch *= 2;
-        if (self.track) |t| _ = t.done.fetchAdd(jobs.len, .monotonic);
+        for (jobs) |j| setMark(self.track, j.mark);
         var best: u64 = 0;
         for (self.slots) |o| if (!o.dead) if (o.speed) |v| {
             best = @max(best, v);
@@ -113,10 +130,12 @@ const Fetch = struct {
 
 pub fn argv(gpa: Allocator, server: []const u8, jobs: []const Job) ![]const []const u8 {
     var a: std.ArrayList([]const u8) = .empty;
-    try a.appendSlice(gpa, &.{ "curl", "-fsS", "-L", "-A", "malta/0.1", "-w", "%{size_download}\\n" });
-    if (jobs.len > 1 or jobs[0].sig) try a.append(gpa, "--parallel");
-    for (jobs) |j| {
-        try a.appendSlice(gpa, &.{ "-o", j.out, try std.fmt.allocPrint(gpa, "{s}/{s}", .{ server, j.path }) });
+    try a.appendSlice(gpa, &.{ "curl", "--parallel" });
+    for (jobs, 0..) |j, i| {
+        if (i > 0) try a.append(gpa, "--next");
+        try a.appendSlice(gpa, &.{ "-fsS", "-L", "-A", "malta/0.1", "-w", "%{size_download}\\n" });
+        if (j.range) |r| try a.appendSlice(gpa, &.{ "-r", try std.fmt.allocPrint(gpa, "{d}-{d}", .{ r[0], r[1] }) });
+        try a.appendSlice(gpa, &.{ "-o", j.out, try std.fmt.allocPrint(gpa, "{s}/{s}{s}", .{ server, j.path, j.suffix }) });
         if (j.sig) try a.appendSlice(gpa, &.{ "-o", try std.fmt.allocPrint(gpa, "{s}.sig", .{j.out}), try std.fmt.allocPrint(gpa, "{s}/{s}.sig", .{ server, j.path }) });
     }
     return a.items;
@@ -133,30 +152,120 @@ fn download(io: Io, gpa: Allocator, server: []const u8, jobs: []const Job) ?u64 
     return @intCast(@min(std.math.maxInt(u64), @as(u128, bytes) * std.time.ns_per_s / ns));
 }
 
+const split_min: u64 = 32 << 20;
+const max_parts: usize = 4;
+
+const Split = struct {
+    path: []const u8,
+    out: []const u8,
+    sig: bool,
+    parts: []const []const u8,
+    ranges: []const [2]u64,
+    mark: ?usize,
+};
+
+fn expand(gpa: Allocator, jobs: []const Job, servers: usize, queue: *std.ArrayList(Job), splits: *std.ArrayList(Split)) !void {
+    for (jobs) |j| {
+        const n = if (j.size >= split_min) @min(servers, max_parts) else 1;
+        if (n < 2) {
+            try queue.append(gpa, j);
+            continue;
+        }
+        const len = (j.size + n - 1) / n;
+        var parts: std.ArrayList([]const u8) = .empty;
+        var ranges: std.ArrayList([2]u64) = .empty;
+        var start: u64 = 0;
+        while (start < j.size) {
+            const end = @min(j.size, start + len) - 1;
+            const out = try std.fmt.allocPrint(gpa, "{s}.part{d}", .{ j.out, parts.items.len });
+            try parts.append(gpa, out);
+            try ranges.append(gpa, .{ start, end });
+            try queue.append(gpa, .{ .path = j.path, .out = out, .range = .{ start, end } });
+            start = end + 1;
+        }
+        if (j.sig) try queue.append(gpa, .{ .path = j.path, .out = try std.fmt.allocPrint(gpa, "{s}.sig", .{j.out}), .suffix = ".sig" });
+        try splits.append(gpa, .{ .path = j.path, .out = j.out, .sig = j.sig, .parts = parts.items, .ranges = ranges.items, .mark = j.mark });
+    }
+}
+
+fn concat(io: Io, gpa: Allocator, out: []const u8, parts: []const []const u8) !void {
+    const dst = try Io.Dir.cwd().createFile(io, out, .{});
+    defer dst.close(io);
+    const buf = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(buf);
+    var pos: u64 = 0;
+    for (parts) |p| {
+        const src = try Io.Dir.cwd().openFile(io, p, .{});
+        defer src.close(io);
+        var off: u64 = 0;
+        while (true) {
+            const n = try src.readPositionalAll(io, buf, off);
+            if (n == 0) break;
+            try dst.writePositionalAll(io, buf[0..n], pos);
+            off += n;
+            pos += n;
+        }
+    }
+}
+
 pub fn fetch(io: Io, gpa: Allocator, scores_file: []const u8, servers: []const []const u8, jobs: []const Job, track: ?*Tracker) !bool {
+    defer {
+        if (track) |t| _ = t.finished.fetchAdd(1, .monotonic);
+    }
     if (jobs.len == 0) return true;
+    if (servers.len == 0) return false;
     var scores: Scores = .load(io, gpa, scores_file);
     const order = try scores.order(gpa, servers);
-    const k = @min(order.len, jobs.len, max_slots);
-    var f: Fetch = .{ .io = io, .queue = .empty, .slots = try gpa.alloc(Slot, k), .track = track };
-    try f.queue.appendSlice(std.heap.smp_allocator, jobs);
+    var queue: std.ArrayList(Job) = .empty;
+    var splits: std.ArrayList(Split) = .empty;
+    try expand(std.heap.smp_allocator, jobs, order.len, &queue, &splits);
+    const k = @min(order.len, queue.items.len, max_slots);
+    var f: Fetch = .{ .io = io, .queue = queue, .slots = try gpa.alloc(Slot, k), .track = track };
     defer f.queue.deinit(std.heap.smp_allocator);
-    for (f.slots, order[0..k]) |*s, srv| s.* = .{ .server = srv, .batch = if (k == 1) jobs.len else 1 };
+    for (f.slots, order[0..k]) |*s, srv| s.* = .{ .server = srv, .batch = if (k == 1) f.queue.items.len else 1 };
     var group: Io.Group = .init;
     for (f.slots) |*s| group.async(io, Fetch.work, .{ &f, s });
     group.await(io) catch {};
     for (f.slots) |s| if (s.speed) |v| scores.record(gpa, s.server, v);
     for (order[k..]) |srv| {
         if (f.queue.items.len == 0) break;
-        const n = f.queue.items.len;
         if (download(io, gpa, srv, f.queue.items)) |v| {
+            for (f.queue.items) |j| setMark(track, j.mark);
             scores.record(gpa, srv, v);
             f.queue.clearRetainingCapacity();
-            if (track) |t| _ = t.done.fetchAdd(n, .monotonic);
         }
     }
+    var ok = f.queue.items.len == 0;
+    for (splits.items) |s| {
+        var good = true;
+        for (s.parts, s.ranges) |p, r| {
+            const st = Io.Dir.cwd().statFile(io, p, .{}) catch {
+                good = false;
+                break;
+            };
+            if (st.size != r[1] - r[0] + 1) {
+                good = false;
+                break;
+            }
+        }
+        if (good) concat(io, gpa, s.out, s.parts) catch {
+            good = false;
+        };
+        if (!good) {
+            for (s.parts) |p| Io.Dir.cwd().deleteFile(io, p) catch {};
+            const whole = [_]Job{.{ .path = s.path, .out = s.out, .sig = s.sig }};
+            for (order) |srv| {
+                if (download(io, gpa, srv, &whole) != null) {
+                    good = true;
+                    break;
+                }
+            }
+        }
+        if (good) setMark(track, s.mark) else ok = false;
+        for (s.parts) |p| Io.Dir.cwd().deleteFile(io, p) catch {};
+    }
     scores.save(io, gpa, scores_file);
-    return f.queue.items.len == 0;
+    return ok;
 }
 
 pub const Http = struct {
@@ -305,6 +414,67 @@ test "fetch switches away from a server that fails and keeps the files" {
     const s = Scores.load(io, gpa, scores);
     try std.testing.expect(s.map.contains(good));
     try std.testing.expect(!s.map.contains(bad));
+}
+
+test "expand splits a big job into ranges and keeps the signature apart" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var queue: std.ArrayList(Job) = .empty;
+    var splits: std.ArrayList(Split) = .empty;
+    const size = split_min + 10;
+    try expand(gpa, &.{.{ .path = "p.pkg", .out = "p", .sig = true, .size = size, .mark = 3 }}, 2, &queue, &splits);
+    try std.testing.expectEqual(@as(usize, 3), queue.items.len);
+    try std.testing.expectEqual(@as(u64, 0), queue.items[0].range.?[0]);
+    try std.testing.expectEqual(size - 1, queue.items[1].range.?[1]);
+    try std.testing.expectEqual(@as(usize, 1), splits.items.len);
+    try std.testing.expectEqual(@as(?usize, 3), splits.items[0].mark);
+    try std.testing.expectEqualStrings(".sig", queue.items[2].suffix);
+    try std.testing.expectEqual(@as(?usize, null), queue.items[2].mark);
+}
+
+test "concat joins parts in order" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/tmp/{s}", .{ try std.process.currentPathAlloc(io, gpa), tmp.sub_path });
+    try Io.Dir.cwd().createDirPath(io, dir);
+    var parts: std.ArrayList([]const u8) = .empty;
+    for ([_][]const u8{ "ab", "cd", "ef" }) |data| {
+        const p = try std.fmt.allocPrint(gpa, "{s}/part{d}", .{ dir, parts.items.len });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = p, .data = data });
+        try parts.append(gpa, p);
+    }
+    const out = try std.fmt.allocPrint(gpa, "{s}/out", .{dir});
+    try concat(io, gpa, out, parts.items);
+    try std.testing.expectEqualStrings("abcdef", try Io.Dir.cwd().readFileAlloc(io, out, gpa, .limited(16)));
+}
+
+test "fetch reassembles a big file split across mirrors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(gpa, "{s}/.zig-cache/tmp/{s}", .{ try std.process.currentPathAlloc(io, gpa), tmp.sub_path });
+    try Io.Dir.cwd().createDirPath(io, dir);
+    const size = split_min + 4096;
+    const f = try Io.Dir.cwd().createFile(io, try std.fmt.allocPrint(gpa, "{s}/big.pkg", .{dir}), .{});
+    try f.setLength(io, size);
+    f.close(io);
+    var marks = [_]std.atomic.Value(bool){.init(false)};
+    var track: Tracker = .{ .marks = &marks };
+    const out = try std.fmt.allocPrint(gpa, "{s}/out.pkg", .{dir});
+    const jobs = [_]Job{.{ .path = "big.pkg", .out = out, .size = size, .mark = 0 }};
+    const url = try std.fmt.allocPrint(gpa, "file://{s}", .{dir});
+    try std.testing.expect(try fetch(io, gpa, try std.fmt.allocPrint(gpa, "{s}/scores", .{dir}), &.{ url, url }, &jobs, &track));
+    try std.testing.expectEqual(size, (try Io.Dir.cwd().statFile(io, out, .{})).size);
+    try std.testing.expect(marks[0].load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), track.finished.load(.acquire));
 }
 
 test "queue runs jobs that push more jobs and reports the first error" {

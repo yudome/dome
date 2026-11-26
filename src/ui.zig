@@ -79,7 +79,7 @@ pub fn writeStderrAll(bytes: []const u8) void {
     Io.File.stderr().writeStreamingAll(io, bytes) catch {};
 }
 
-const Kind = enum { info, warn, success, err, notice, dim, skip, plain, top, branch };
+const Kind = enum { info, warn, success, err, notice, dim, skip, plain, top, branch, end };
 
 fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: bool) void {
     if (quiet and kind != .err and kind != .warn) return;
@@ -94,6 +94,7 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
         .plain => .{ "", null },
         .top => .{ "  ┌─ ", .blue },
         .branch => .{ "  ├─ ", .blue },
+        .end => .{ "  └─ ", .blue },
     };
     var buf: [8192]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
@@ -130,8 +131,34 @@ pub fn skip(comptime fmt: []const u8, args: anytype) void {
 pub fn plain(comptime fmt: []const u8, args: anytype) void {
     emit(.plain, fmt, args, true);
 }
-pub fn branch(first: bool, comptime fmt: []const u8, args: anytype) void {
-    if (first) emit(.top, fmt, args, true) else emit(.branch, fmt, args, true);
+pub const Row = enum { top, mid, end };
+
+fn rowPrefix(pos: Row) []const u8 {
+    return switch (pos) {
+        .top => "  ┌─ ",
+        .mid => "  ├─ ",
+        .end => "  └─ ",
+    };
+}
+
+pub fn row(pos: Row, comptime fmt: []const u8, args: anytype) void {
+    switch (pos) {
+        .top => emit(.top, fmt, args, true),
+        .mid => emit(.branch, fmt, args, true),
+        .end => emit(.end, fmt, args, true),
+    }
+}
+
+pub fn rowAccent(pos: Row, comptime fmt: []const u8, args: anytype) void {
+    if (quiet) return;
+    var buf: [8192]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    if (color_err) w.writeAll(Style.green.code()) catch {};
+    w.writeAll(rowPrefix(pos)) catch {};
+    w.print(fmt, args) catch {};
+    if (color_err) w.writeAll(Style.reset.code()) catch {};
+    w.writeAll("\n") catch {};
+    writeStderrAll(w.buffered());
 }
 pub fn blankLine() void {
     if (!quiet) writeStderrAll("\n");
