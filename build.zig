@@ -4,7 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .fast });
     const strip = b.option(bool, "strip", "Strip debug info (default: true outside Debug)") orelse (optimize != .debug);
-    const use_llvm = b.option(bool, "llvm", "Use the LLVM backend (default: off)") orelse false;
+    const use_llvm = b.option(bool, "llvm", "Use the LLVM backend (default: off in Debug)") orelse (optimize != .debug);
 
     const opts = b.addOptions();
     opts.addOption([]const u8, "version", "0.1.0");
