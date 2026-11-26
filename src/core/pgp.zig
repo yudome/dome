@@ -500,6 +500,28 @@ pub fn dearmor(out: []u8, text: []const u8) Error![]u8 {
     return out[0..n];
 }
 
+pub const Summary = struct { fpr: [20]u8, uid: []const u8, keys: usize };
+
+pub fn summary(keyring: []const u8) Error!Summary {
+    var r: Reader = .{ .buf = keyring };
+    var out: ?Summary = null;
+    var keys: usize = 0;
+    while (try r.next()) |p| switch (p.tag) {
+        6 => {
+            const k = try parseKey(p.body);
+            keys += 1;
+            if (out == null) out = .{ .fpr = k.fpr, .uid = "", .keys = 0 };
+        },
+        13 => if (out) |*o| if (o.uid.len == 0) {
+            o.uid = p.body;
+        },
+        else => {},
+    };
+    var o = out orelse return error.NoKey;
+    o.keys = keys;
+    return o;
+}
+
 pub fn armored(data: []const u8) bool {
     return mem.find(u8, data[0..@min(data.len, 1024)], "-----BEGIN PGP ") != null;
 }
@@ -610,6 +632,10 @@ test "armored keys, text signatures and cleartext messages" {
     try x(error.NoKey, verify(@embedFile(td ++ "ed.gpg"), c.sig, c.text, t0));
     try x(error.Malformed, dearmor(&kb, "no armor here"));
     try std.testing.expect(armored(@embedFile(td ++ "clear.asc")) and !armored(@embedFile(td ++ "ed.gpg")));
+    const sm = try summary(key);
+    try std.testing.expectEqualStrings("43F8E343173AE39931C3A97CC69F27AA9A068CA8", &std.fmt.bytesToHex(sm.fpr, .upper));
+    try std.testing.expectEqualStrings("malta clear <clear@example.invalid>", sm.uid);
+    try std.testing.expectError(error.NoKey, summary(""));
 }
 
 test "real microsoft repository signatures" {
