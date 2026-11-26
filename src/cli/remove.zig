@@ -66,15 +66,28 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         return error.NotInstalled;
     }
 
+    var rows: std.ArrayList(install.Planned) = .empty;
     if (pac.items.len > 0) {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, if (keep_deps) "-Rp" else "-Rsp", "--print-format", "%n %v %s" });
         try argv.appendSlice(ctx.arena, pac.items);
-        const rows = install.resolve(ctx, argv.items, pac.items) catch &.{};
-        if (rows.len > 0) try install.showPlan(ctx, "Removing", rows) else ui.info("pacman packages: {s}", .{try std.mem.join(ctx.arena, ", ", pac.items)});
+        const pac_rows = install.resolve(ctx, argv.items, pac.items) catch &[_]install.Planned{};
+        if (pac_rows.len > 0) {
+            for (pac_rows) |r| try rows.append(ctx.arena, .{ .name = r.name, .version = r.version, .size = r.size, .repo = r.repo, .file = r.file, .dep = r.dep, .provider = w.providerOf(r.name) });
+        } else for (pac.items) |n| try rows.append(ctx.arena, .{ .name = n, .version = "", .size = 0, .dep = false, .provider = w.providerOf(n) });
     }
-    if (fps.items.len > 0) ui.info("Flatpak apps:    {s}", .{try std.mem.join(ctx.arena, ", ", fps.items)});
-    if (apps.items.len > 0) ui.info("AppImages:       {s}", .{try std.mem.join(ctx.arena, ", ", apps.items)});
+    for (fps.items) |n| {
+        var ver: []const u8 = "";
+        for (installed_fp) |a| if (std.mem.eql(u8, a.id, n)) {
+            ver = a.version;
+        };
+        try rows.append(ctx.arena, .{ .name = n, .version = ver, .size = 0, .dep = false, .provider = .flatpak });
+    }
+    for (apps.items) |n| {
+        const ver = if (w.origins.get(n)) |e| e.version else "";
+        try rows.append(ctx.arena, .{ .name = n, .version = ver, .size = 0, .dep = false, .provider = .appimage });
+    }
+    if (rows.items.len > 0) try install.showPlan(ctx, "Removing", rows.items);
     if (!ctx.confirm("Uninstall {s}?", .{try std.mem.join(ctx.arena, ", ", names.items)}, true)) return;
 
     if (pac.items.len > 0) {

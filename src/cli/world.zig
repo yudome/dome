@@ -69,6 +69,17 @@ pub const World = struct {
         return provider.detect(name, w.sync.get(name) != null, w.provides(name));
     }
 
+    pub fn providerOf(w: *const World, name: []const u8) provider.Provider {
+        if (w.origins.get(name)) |e| return switch (e.source) {
+            .repo => .repo,
+            .aur => .aur,
+            .flatpak => .flatpak,
+            .appimage => .appimage,
+            .deb, .pkg => .file,
+        };
+        return if (w.sync.get(name) == null) .aur else .repo;
+    }
+
     fn provides(w: *const World, name: []const u8) bool {
         var it = w.sync.lines();
         while (it.next()) |line| {

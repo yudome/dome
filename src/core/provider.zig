@@ -5,6 +5,7 @@ pub const Provider = enum {
     repo,
     aur,
     flatpak,
+    appimage,
     file,
 
     pub fn label(self: Provider) []const u8 {
@@ -12,6 +13,7 @@ pub const Provider = enum {
             .repo => "pacman",
             .aur => "AUR",
             .flatpak => "Flathub",
+            .appimage => "AppImage",
             .file => "local file",
         };
     }
