@@ -55,7 +55,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var repo_t: std.ArrayList([]const u8) = .empty;
     var fp_t: std.ArrayList([]const u8) = .empty;
     var aur_q: std.ArrayList([]const u8) = .empty;
+    var skipped: std.ArrayList([]const u8) = .empty;
     for (names.items) |n| {
+        if (w.local.get(n) != null) {
+            try skipped.append(ctx.arena, n);
+            continue;
+        }
         switch (force) {
             .repo => try repo_t.append(ctx.arena, n),
             .aur => try aur_q.append(ctx.arena, n),
@@ -71,6 +76,22 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             },
         }
     }
+
+    if (fp_t.items.len > 0 and flatpak.available(ctx)) {
+        const apps = try flatpak.list(ctx);
+        var keep: std.ArrayList([]const u8) = .empty;
+        for (fp_t.items) |n| {
+            var found = false;
+            for (apps) |a| if (std.mem.eql(u8, a.id, n)) {
+                found = true;
+            };
+            if (found) try skipped.append(ctx.arena, n) else try keep.append(ctx.arena, n);
+        }
+        fp_t = keep;
+    }
+    if (skipped.items.len > 0)
+        ui.info("already installed, skipping: {s}", .{try std.mem.join(ctx.arena, ", ", skipped.items)});
+    if (repo_t.items.len == 0 and aur_q.items.len == 0 and fp_t.items.len == 0 and files.items.len == 0) return;
 
     var aur_targets: std.ArrayList(aur.Pkg) = .empty;
     if (aur_q.items.len > 0) {
@@ -132,7 +153,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (fp_t.items.len > 0) ui.info("from Flathub:    {s}", .{try std.mem.join(ctx.arena, ", ", fp_t.items)});
     for (files.items) |f| ui.info("local file:      {s}", .{f});
     var asked: std.ArrayList([]const u8) = .empty;
-    try asked.appendSlice(ctx.arena, names.items);
+    try asked.appendSlice(ctx.arena, repo_t.items);
+    for (aur_targets.items) |p| try asked.append(ctx.arena, p.Name);
+    try asked.appendSlice(ctx.arena, fp_t.items);
     for (files.items) |f| try asked.append(ctx.arena, std.fs.path.basename(f));
     if (!ctx.confirm("Install {s}?", .{try std.mem.join(ctx.arena, ", ", asked.items)}, true)) {
         ui.skip("nothing installed", .{});
