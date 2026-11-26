@@ -97,7 +97,7 @@ pub fn addFile(b: *Builder, gpa: Allocator, pkg: []const u8, path: []const u8) !
             const entry = top[0 .. slash orelse top.len];
             if (entry.len == 0 or mem.startsWith(u8, entry, "__")) return;
             if (mem.endsWith(u8, entry, ".dist-info") or mem.endsWith(u8, entry, ".egg-info")) {
-                const base = entry[0 .. mem.findScalarLast(u8, entry, '.').?];
+                const base = entry[0..mem.findScalarLast(u8, entry, '.').?];
                 const dash = mem.findScalar(u8, base, '-') orelse base.len;
                 return b.add(try needs.pyDist(gpa, base[0..dash]), pkg);
             }

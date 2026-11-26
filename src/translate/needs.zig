@@ -60,9 +60,9 @@ pub fn binKey(gpa: Allocator, path: []const u8) !?[]const u8 {
 }
 
 const debian_tools = std.StaticStringMap(void).initComptime(.{
-    .{"debconf"},    .{"debconf-2.0"}, .{"dpkg"},          .{"apt"},                 .{"adduser"},
-    .{"lsb-base"},   .{"ucf"},         .{"insserv"},       .{"init-system-helpers"}, .{"sensible-utils"},
-    .{"cdebconf"},   .{"libc-bin"},    .{"install-info"},  .{"dpkg-dev"},            .{"systemd-sysv"},
+    .{"debconf"},  .{"debconf-2.0"}, .{"dpkg"},         .{"apt"},                 .{"adduser"},
+    .{"lsb-base"}, .{"ucf"},         .{"insserv"},      .{"init-system-helpers"}, .{"sensible-utils"},
+    .{"cdebconf"}, .{"libc-bin"},    .{"install-info"}, .{"dpkg-dev"},            .{"systemd-sysv"},
 });
 
 pub fn debTool(name: []const u8) bool {
@@ -227,10 +227,10 @@ test "library names and sonames meet in one normal form" {
     defer arena.deinit();
     const a = arena.allocator();
     const pairs = [_][2][]const u8{
-        .{ "libglib2.0-0t64", "libglib-2.0.so.0" }, .{ "libgtk-3-0", "libgtk-3.so.0" },   .{ "libstdc++6", "libstdc++.so.6" },
-        .{ "libc6", "libc.so.6" },                  .{ "libgcc-s1", "libgcc_s.so.1" },    .{ "libdbus-1-3", "libdbus-1.so.3" },
-        .{ "libasound2t64", "libasound.so.2" },     .{ "libnss3", "libnss3.so" },         .{ "libX11-6", "libX11.so.6" },
-        .{ "libsecret-1-0", "libsecret-1.so.0" },   .{ "libxss1", "libXss.so.1" },        .{ "libappindicator3-1", "libappindicator3.so.1" },
+        .{ "libglib2.0-0t64", "libglib-2.0.so.0" }, .{ "libgtk-3-0", "libgtk-3.so.0" }, .{ "libstdc++6", "libstdc++.so.6" },
+        .{ "libc6", "libc.so.6" },                  .{ "libgcc-s1", "libgcc_s.so.1" },  .{ "libdbus-1-3", "libdbus-1.so.3" },
+        .{ "libasound2t64", "libasound.so.2" },     .{ "libnss3", "libnss3.so" },       .{ "libX11-6", "libX11.so.6" },
+        .{ "libsecret-1-0", "libsecret-1.so.0" },   .{ "libxss1", "libXss.so.1" },      .{ "libappindicator3-1", "libappindicator3.so.1" },
     };
     for (pairs) |p| try std.testing.expectEqualStrings(try normLib(a, p[1]), try normLib(a, p[0]));
     try std.testing.expect(!mem.eql(u8, try normLib(a, "libssl3"), try normLib(a, "libssl.so.1.1")));

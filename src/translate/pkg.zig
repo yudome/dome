@@ -289,11 +289,11 @@ test "paths follow the Arch layout" {
     const a = arena.allocator();
     const l: Layout = .{ .python = "python3.13" };
     const cases = [_][2][]const u8{
-        .{ "./usr/sbin/foo", "usr/bin/foo" },                                                                  .{ "./lib/libx.so", "usr/lib/libx.so" },
-        .{ "./usr/lib64/x/y", "usr/lib/x/y" },                                                                 .{ "./opt/app/bin/run", "opt/app/bin/run" },
-        .{ "./usr/lib/x86_64-linux-gnu/libfoo.so.1", "usr/lib/libfoo.so.1" },                                  .{ "./lib/x86_64-linux-gnu/libbar.so.2", "usr/lib/libbar.so.2" },
+        .{ "./usr/sbin/foo", "usr/bin/foo" },                                                                       .{ "./lib/libx.so", "usr/lib/libx.so" },
+        .{ "./usr/lib64/x/y", "usr/lib/x/y" },                                                                      .{ "./opt/app/bin/run", "opt/app/bin/run" },
+        .{ "./usr/lib/x86_64-linux-gnu/libfoo.so.1", "usr/lib/libfoo.so.1" },                                       .{ "./lib/x86_64-linux-gnu/libbar.so.2", "usr/lib/libbar.so.2" },
         .{ "./usr/lib/python3/dist-packages/foo/__init__.py", "usr/lib/python3.13/site-packages/foo/__init__.py" }, .{ "usr/lib/python3.12/site-packages/foo.py", "usr/lib/python3.13/site-packages/foo.py" },
-        .{ "./usr/share/perl5/Foo/Bar.pm", "usr/share/perl5/vendor_perl/Foo/Bar.pm" },                         .{ "/usr/share/perl5/vendor_perl/X.pm", "usr/share/perl5/vendor_perl/X.pm" },
+        .{ "./usr/share/perl5/Foo/Bar.pm", "usr/share/perl5/vendor_perl/Foo/Bar.pm" },                              .{ "/usr/share/perl5/vendor_perl/X.pm", "usr/share/perl5/vendor_perl/X.pm" },
         .{ "./var/run/foo", "run/foo" },
     };
     for (cases) |c| try std.testing.expectEqualStrings(c[1], (try archPath(a, c[0], l)).?);
