@@ -1,15 +1,21 @@
 pacman -Syu --noconfirm --needed flatpak sudo >/dev/null 2>&1
-useradd -m b
-U="runuser -u b -- env -i HOME=/home/b USER=b PATH=/usr/bin"
-$U flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+install -m755 /d/mt /usr/local/bin/mt
 A=com.github.tchx84.Flatseal
-F="flatpak --user -y --noninteractive"
-$U flatpak install --user -y flathub $A >/dev/null 2>&1
-$U flatpak uninstall --user -y $A >/dev/null 2>&1
-t() { local s=$(date +%s%N); "$@" >/dev/null 2>&1; echo "$(( ($(date +%s%N)-s)/1000000 )) ms $*" | sed 's/runuser.*PATH=\/usr\/bin //' | cut -c1-110; }
+for u in b c; do useradd -m $u; done
+U() { local u=$1; shift; runuser -u $u -- env -i HOME=/home/$u USER=$u PATH=/usr/local/bin:/usr/bin LANG=en_US.UTF-8 MALTA_FLATPAK_USER=1 MALTA_NO_TUI=1 NO_COLOR=1 "$@"; }
+for u in b c; do U $u flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; U $u flatpak install --user -y --noninteractive flathub $A >/dev/null 2>&1; U $u flatpak uninstall --user -y --noninteractive $A >/dev/null 2>&1; done
+t() { local s=$(date +%s%N); "$@" >/tmp/out 2>&1; local c=$?; echo "$(( ($(date +%s%N)-s)/1000000 )) ms exit $c"; }
+echo "== dry run"; U b mt -v --dry-run install --flatpak $A
 for i in 1 2 3 4 5; do
-  echo "== cold"; t $U $F install flathub $A; t $U $F uninstall $A
-  echo "== warm summary"; t $U flatpak remote-info --user flathub $A; ls /home/b/.local/share/flatpak/repo/tmp/cache/summaries | wc -l; t $U $F install flathub $A; t $U $F uninstall $A
-  echo "== prefetched"; t $U $F install --no-deploy flathub $A; t $U $F install flathub $A; t $U $F uninstall $A
+  echo "== flatpak"; t U c flatpak install --user -y --noninteractive flathub $A; U c flatpak uninstall --user -y --noninteractive $A >/dev/null 2>&1
+  echo "== mt"; t U b mt -v -y install --flatpak $A; tail -3 /tmp/out; U b flatpak uninstall --user -y --noninteractive $A >/dev/null 2>&1
 done
-echo "== no-deploy then no"; $U $F install --no-deploy flathub $A >/dev/null 2>&1; $U flatpak list --user --app; du -sh /home/b/.local/share/flatpak/repo/objects; $U flatpak uninstall --user -y --unused >/dev/null 2>&1; $U ostree --repo=/home/b/.local/share/flatpak/repo refs | grep -i flatseal
+U c flatpak install --user -y --noninteractive flathub $A >/dev/null 2>&1
+U b mt -y install --flatpak $A >/tmp/out 2>&1; tail -2 /tmp/out
+snap() { cd /home/$1/.local/share/flatpak && find app/$A exports -printf '%P\t%y\t%m\t%s\t%l\n' | sed "s/[0-9a-f]\{64\}/C/g" | sort; find app/$A exports -type f ! -name deploy -exec sha256sum {} + | sed "s/[0-9a-f]\{64\}\//C\//g" | sort -k2; cd - >/dev/null; }
+snap b > /tmp/sb; snap c > /tmp/sc
+echo "== manifest diff (b=mt, c=flatpak)"; diff /tmp/sc /tmp/sb && echo SAME
+echo "== flatpak sees it"; U b flatpak info --user $A | head -8; U b flatpak list --user --app
+U b flatpak run --command=true $A && echo RUNS
+U b flatpak update --user -y --noninteractive | tail -2
+U b flatpak uninstall --user -y --noninteractive $A | tail -1

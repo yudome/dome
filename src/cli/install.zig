@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
-const Ctx = @import("../ctx.zig").Ctx;
+const ctxmod = @import("../ctx.zig");
+const Ctx = ctxmod.Ctx;
 const World = @import("world.zig").World;
 const aur = @import("../core/aur.zig");
 const flatpak = @import("../core/flatpak.zig");
@@ -122,6 +123,11 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         return;
     }
 
+    var side: Side = .{ .ctx = ctx, .ids = fp_t.items, .argv = if (fp_t.items.len > 0) try flatpak.installArgv(ctx, fp_t.items) else &.{} };
+    var group: Io.Group = .init;
+    const alongside = fp_t.items.len > 0 and !ctx.dry_run and (repo_t.items.len > 0 or plan != null);
+    if (alongside) group.async(ctx.io, Side.run, .{&side});
+    errdefer if (alongside) side.wait(&group) catch {};
     if (repo_t.items.len > 0 and !try installFromFiles(ctx, &w, repo_t.items)) {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-S", "--needed", "--noconfirm" });
@@ -129,7 +135,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         try ctx.runRoot(argv.items);
     }
     if (plan) |p| try aur.buildAll(ctx, &w, p, skip_review);
-    if (fp_t.items.len > 0) try flatpak.install(ctx, fp_t.items);
+    if (alongside) {
+        try side.wait(&group);
+    } else if (fp_t.items.len > 0) try flatpak.install(ctx, side.ids, side.argv);
     var known: aur.Provided = .{};
     if (files.items.len > 0) {
         try known.addIndex(ctx.arena, w.sync);
@@ -144,6 +152,33 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     w.saveOrigins();
     if (!ctx.dry_run) ui.success("done", .{});
 }
+
+const Side = struct {
+    ctx: *const Ctx,
+    ids: []const []const u8,
+    argv: []const []const u8,
+    native: anyerror!flatpak.Native = .fallback,
+    report: ?ctxmod.Report = null,
+    done: bool = false,
+
+    fn run(self: *Side) void {
+        self.native = flatpak.installNative(self.ctx, self.ids);
+        if (self.native catch .done == .fallback) self.report = ctxmod.runCapture(self.ctx.io, std.heap.smp_allocator, self.argv, null, 64 * 1024 * 1024) catch null;
+    }
+
+    fn wait(self: *Side, group: *Io.Group) !void {
+        if (self.done) return;
+        self.done = true;
+        group.await(self.ctx.io) catch {};
+        if (try self.native == .done) return;
+        const r = self.report orelse return error.SpawnFailed;
+        defer std.heap.smp_allocator.free(r.stdout);
+        defer std.heap.smp_allocator.free(r.stderr);
+        ui.writeStdoutAll(r.stdout);
+        ui.writeStderrAll(r.stderr);
+        if (r.code != 0) return error.CommandFailed;
+    }
+};
 
 const Group = struct { repo: []const u8, servers: []const []const u8, jobs: std.ArrayList(mirrors.Job) = .empty, ok: bool = false };
 

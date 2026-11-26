@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=X
+Exec=hello "%f" a%fb %f%u "%U"

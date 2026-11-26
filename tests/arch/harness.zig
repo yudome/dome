@@ -537,6 +537,9 @@ fn e2e() !void {
     check("flatpak install called with remote", has(read(home ++ "/.flatpak-stub/log"), "flatpak install -y --noninteractive flathub org.gimp.GIMP"));
     check("list shows the Flatpak app", has(out(&.{ "m", "list", "--source", "flatpak" }), "\norg.gimp.GIMP"));
     o = out(&.{ "m", "list" });
+    const both = out(&.{ "m", "-y", "install", "hello-malta", "com.spotify.Client" });
+    check("repo and Flathub install together", has(both, "Installing com.spotify.Client... done") and has(read(home ++ "/.flatpak-stub/apps"), "com.spotify.Client"));
+    _ = out(&.{ "m", "-y", "rm", "com.spotify.Client" });
     check("list shows every source at once", has(o, " maltatest\n") and has(o, " aur\n") and has(o, " appimage\n") and has(o, " pkg\n") and has(o, " flatpak\n"));
 
     say("updates across sources");

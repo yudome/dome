@@ -1,0 +1,37 @@
+# top comment
+
+[Desktop Entry]
+# comment in entry
+Type = Application
+Name=Test
+Name[de]=  Testen  
+GenericName =Gen
+Comment=has trailing spaces   
+Exec=sh -c "echo 'hi there' $HOME" %f
+TryExec=/app/bin/hello
+Icon=org.x.Test
+Keywords=a;b;
+StartupWMClass=test
+DBusActivatable=true
+X-Flatpak-Tags=old
+Actions=a;b;c;d;
+
+[Desktop Action a]
+Name=A
+Exec=hello %F
+TryExec=hello
+
+[Desktop Action b]
+Name=B
+Exec="/app/bin/my app" --x=1 'quoted arg' %u extra
+
+[Desktop Action c]
+Name=C
+Exec=hello %i %c %k %% -- "a\\"b" tab\there
+
+[Desktop Action d]
+Name=D
+
+[X-Other Group]
+Exec=hello other
+Foo=bar

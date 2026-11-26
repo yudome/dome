@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=D
+Exec=hello @@ x @@u y
+X-Flatpak=wrong
+X-Flatpak-RenamedFrom=old.desktop;
+Exec=hello dup
+Name=Dup
+
+[Desktop Entry]
+Comment=second group same name

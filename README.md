@@ -97,16 +97,17 @@ PATH) become pacman install scripts, run at the same moments dpkg would run them
 `zig build bench` builds malta and times it against pacman in an
 `archlinux:latest` container, on a generated database the size of a real
 install (core + extra: 14,780 packages, 12 MB extra.db; 1,400 installed).
-Median of 9 runs, 2026-11-25, warm page cache; peak RAM in brackets:
+On GitHub's 2-core runner, median of 15 runs, 2026-11-26, warm page cache;
+peak RAM in brackets:
 
 | Task                        | pacman | mt, first run after a sync | mt |
 |-----------------------------|-------:|------:|------:|
-| search `audio codec`        | 301 ms (45 MB) | 96 ms (7.2 MB) | **2.2 ms** (3.1 MB) |
-| search `python`             | 299 ms (45 MB) | – | **3.2 ms** (4.8 MB) |
-| info one package            | 278 ms (44 MB) | 92 ms (6.8 MB) | **0.4 ms** (1.4 MB) |
-| list explicit (`-Qe`)       |  31 ms (14 MB) | 96 ms (6.9 MB) | **1.3 ms** (2.7 MB) |
-| list all (`-Q`)             |  18 ms (14 MB) | – | **1.2 ms** (2.8 MB) |
-| pending updates (`-Qu`)     | 278 ms (45 MB) | 94 ms (6.9 MB) | **1.0 ms** (2.5 MB) |
+| search `audio codec`        | 154 ms (46 MB) | 56 ms (18 MB) | **1.6 ms** (3.9 MB) |
+| search `python`             | 152 ms (46 MB) | – | **2.3 ms** (5.6 MB) |
+| info one package            | 132 ms (45 MB) | 56 ms (18 MB) | **0.4 ms** (1.5 MB) |
+| list explicit (`-Qe`)       |  23 ms (16 MB) | 55 ms (18 MB) | **0.6 ms** (3.4 MB) |
+| list all (`-Q`)             |  10 ms (15 MB) | – | **0.8 ms** (3.5 MB) |
+| pending updates (`-Qu`)     | 139 ms (46 MB) | 62 ms (18 MB) | **0.9 ms** (3.3 MB) |
 
 Each run also checks that pacman and malta give the same counts and the same
 version order, appends a line to `bench/results.jsonl`, and fails if malta's
@@ -116,35 +117,48 @@ and `--md` (a markdown table with wall time, peak RAM and CPU time) work after `
 `MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate.
 
 The "first run" column is the one-off cost of building the index after the
-databases change. malta unpacks extra.db with its own gzip reader and reads
-the tar entries in place, so this takes about half as long as gunzip alone.
+databases change. One shared module (`src/core/unpack.zig`) unpacks gzip, zstd,
+xz and tar for everything in malta: the sync databases, the AUR dump, Flathub's
+appstream data and .deb files. It maps the file into memory and reads the tar
+entries in place. With three or more cores it also splits the gzip stream across
+threads, keeping one core for reading the tar. On a real Arch extra.db (9 MB)
+with 4 cores that takes the first run from about 56 ms to about 30 ms, for about
+34 MB peak RAM instead of 12 MB. On one or two cores it stays at about 56 ms.
 When malta runs the sync itself (`mt update`) it rebuilds the index there.
 `zig build bench -- --net` adds real searches and installs against the real
 repos, the AUR and Flathub, compared with pacman, paru, yay and flatpak. It needs
 internet and a privileged container, so only the GitHub benchmark runs it. AUR
 installs are timed twice: once with every download cache emptied (download +
 install) and once with the files already downloaded (install only). On GitHub's
-runner, 2026-11-25 (searches median of 5, installs of 3):
+runner, 2026-11-26 (searches median of 5, installs of 3):
 
 | Task                          | others | mt |
 |-------------------------------|-------:|---:|
-| search the repos `firefox`    | pacman 179 ms | **8.5 ms** |
-| search the AUR                | paru 1.64 s, yay 1.62 s | **10 ms** |
-| search Flathub                | flatpak 944 ms (312 MB) | **7.8 ms** (8 MB) |
-| search everything             | paru 1.77 s, yay 1.74 s | **9.7 ms** (repos, AUR and Flathub) |
+| search the repos `firefox`    | pacman 171 ms | **10 ms** |
+| search the AUR                | paru 1.62 s, yay 1.64 s | **12 ms** |
+| search Flathub                | flatpak 837 ms (312 MB) | **10 ms** (8 MB) |
+| search everything             | paru 1.79 s, yay 1.82 s | **12 ms** (repos, AUR and Flathub) |
 
 | Install                       | tool | download + install | install only |
 |-------------------------------|------|-------:|-------:|
-| `tree` from the repos         | pacman | 496 ms | 309 ms |
-|                               | paru / yay | 653 / 720 ms | 489 / 545 ms |
-|                               | **mt** | **146 ms** | **56 ms** |
-| `aurutils` from the AUR       | paru / yay | 8.56 / 7.92 s | 3.50 / 4.54 s |
-|                               | **mt** | **2.29 s** | **437 ms** |
-| Flatseal from Flathub         | flatpak | 1.12 s | 788 ms |
-|                               | **mt** | **677 ms** | **711 ms** |
+| `tree` from the repos         | pacman | 406 ms | 315 ms |
+|                               | paru / yay | 607 / 731 ms | 501 / 601 ms |
+|                               | **mt** | **159 ms** | **75 ms** |
+| `aurutils` from the AUR       | paru / yay | 9.55 / 9.23 s | 4.00 / 5.53 s |
+|                               | **mt** | **2.71 s** | **500 ms** |
+| Flatseal from Flathub         | flatpak | 1.16 s | 921 ms |
+|                               | **mt** | **792 ms** | **637 ms** |
 
-Flathub installs are flatpak's own work once malta has found the app, so the
-gain there is the name lookup flatpak does first.
+Repo downloads go through `src/core/mirrors.zig`. It reads every mirror of a
+repo from pacman.conf, starts with the fastest ones it measured last time plus
+one it hasn't tried, and measures each mirror while the files download. A slow
+or failing mirror's files move to the fastest one, and the speeds are saved
+for next time, so ranking never costs time up front.
+
+A Flathub install is mostly flatpak's own downloading, signature checks and
+deploying, which malta can't skip without changing what gets installed. When
+one command also installs from the repos or the AUR, malta runs flatpak at the
+same time as those instead of after them.
 
 ## Build and test
 
@@ -154,7 +168,7 @@ Needs Zig 0.17.
 zig build -Drelease=true                         # zig-out/bin/mt and zig-out/bin/malta
 zig build -Drelease=true -Dtarget=x86_64-linux-musl   # static binary
 zig build test                                   # unit tests
-zig build e2e                                    # 69 end-to-end checks in an Arch container
+zig build e2e                                    # 73 end-to-end checks in an Arch container
 zig build e2e-debs                               # real .deb files from GitHub (ripgrep, bat, fd)
 zig build try                                    # an Arch container to try the menus by hand
 zig build bench                                  # benchmarks (add -- --net for real installs)

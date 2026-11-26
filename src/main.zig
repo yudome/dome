@@ -104,7 +104,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     result catch |e| switch (e) {
         error.BadArgs => return 2,
-        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType => return 1,
+        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType, error.FlatpakFailed => return 1,
         error.CommandFailed => {
             ui.err("a command failed (see its output above)", .{});
             return 1;

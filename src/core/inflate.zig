@@ -35,6 +35,7 @@ pub const Gzip = struct {
     state: State = .header,
     err: ?Error = null,
     strict: bool = false,
+    raw: bool = false,
     lit: [(1 << lit_root) + 288 * (1 << (15 - lit_root))]u32 = undefined,
     dist: [(1 << dist_root) + 32 * (1 << (15 - dist_root))]u32 = undefined,
 
@@ -45,6 +46,12 @@ pub const Gzip = struct {
     pub fn init(self: *Gzip, in: *Io.Reader, buffer: []u8) void {
         std.debug.assert(buffer.len >= buffer_len);
         self.* = .{ .in = in, .reader = .{ .vtable = &vtable, .buffer = buffer, .seek = 0, .end = 0 } };
+    }
+
+    pub fn initRaw(self: *Gzip, in: *Io.Reader, buffer: []u8) void {
+        self.init(in, buffer);
+        self.raw = true;
+        self.state = .block;
     }
 
     fn stream(r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
@@ -112,7 +119,7 @@ pub const Gzip = struct {
             .trailer => {
                 self.size +%= @truncate(pos - start);
                 start = pos;
-                try self.trailer();
+                if (!self.raw) try self.trailer();
                 self.state = .done;
             },
             .done => break,
@@ -899,18 +906,23 @@ fn build(table: []u32, lens: []const u8, comptime root: u5, comptime mode: Mode,
 }
 
 fn roundTrip(data: []const u8, level: std.compress.flate.Compress.Options) !void {
+    try roundTripAs(data, level, .gzip);
+    try roundTripAs(data, level, .raw);
+}
+
+fn roundTripAs(data: []const u8, level: std.compress.flate.Compress.Options, container: std.compress.flate.Container) !void {
     const gpa = std.testing.allocator;
     var gz: Io.Writer.Allocating = try .initCapacity(gpa, 4096);
     defer gz.deinit();
     var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var z = try std.compress.flate.Compress.init(&gz.writer, &window, .gzip, level);
+    var z = try std.compress.flate.Compress.init(&gz.writer, &window, container, level);
     try z.writer.writeAll(data);
     try z.finish();
     var in: Io.Reader = .fixed(gz.written());
     const buf = try gpa.alloc(u8, buffer_len);
     defer gpa.free(buf);
     var d: Gzip = undefined;
-    d.init(&in, buf);
+    if (container == .raw) d.initRaw(&in, buf) else d.init(&in, buf);
     var out: Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
     _ = try d.reader.streamRemaining(&out.writer);
