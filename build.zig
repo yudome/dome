@@ -57,6 +57,14 @@ pub fn build(b: *std.Build) void {
         b.step(s[0], s[1]).dependOn(&r.step);
     }
 
+    const fp_mod = b.createModule(.{ .root_source_file = b.path("tests/flatpak/harness.zig"), .target = musl, .optimize = .ReleaseSafe });
+    fp_mod.addAnonymousImport("gvariant", .{ .root_source_file = b.path("src/core/gvariant.zig") });
+    const fp = b.addRunArtifact(b.addExecutable(.{ .name = "fpharness", .root_module = fp_mod }));
+    fp.addArtifactArg(musl_malta);
+    fp.addPassthruArgs();
+    fp.has_side_effects = true;
+    b.step("e2e-flatpak", "Install a local Flatpak repo with flatpak in a container and snapshot what it writes").dependOn(&fp.step);
+
     const bench = b.addRunArtifact(b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("src/bench.zig"), .target = musl, .optimize = .ReleaseFast }) }));
     bench.addArtifactArg(musl_malta);
     bench.addPassthruArgs();
