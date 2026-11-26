@@ -9,8 +9,9 @@ const search = @import("cli/search.zig");
 const update = @import("cli/update.zig");
 const list = @import("cli/list.zig");
 const info = @import("cli/info.zig");
+const tui = @import("cli/tui.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, help, version, refresh_aur_index };
+const Command = enum { install, uninstall, search, update, list, info, tui, help, version, refresh_aur_index };
 
 const command_map = std.StaticStringMap(Command).initComptime(.{
     .{ "install", .install },                     .{ "i", .install },        .{ "add", .install },
@@ -18,7 +19,8 @@ const command_map = std.StaticStringMap(Command).initComptime(.{
     .{ "search", .search },                       .{ "s", .search },         .{ "find", .search },
     .{ "update", .update },                       .{ "up", .update },        .{ "upgrade", .update },
     .{ "list", .list },                           .{ "ls", .list },          .{ "info", .info },
-    .{ "show", .info },                           .{ "help", .help },        .{ "--help", .help },
+    .{ "show", .info },                           .{ "tui", .tui },          .{ "menu", .tui },
+    .{ "help", .help },                           .{ "--help", .help },
     .{ "-h", .help },                             .{ "version", .version },  .{ "--version", .version },
     .{ "refresh-aur-index", .refresh_aur_index },
 });
@@ -35,6 +37,7 @@ const help_text =
     \\  mt update --check           just show what has updates
     \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb)
     \\  mt info <name>              details about a package
+    \\  mt tui                      tabs: updates, installed, search
     \\
     \\Options:
     \\  -y, --yes        don't ask, assume yes
@@ -100,6 +103,7 @@ pub fn main(init: std.process.Init) !u8 {
         .update => update.run(&ctx, rest.items),
         .list => list.run(&ctx, rest.items),
         .info => info.run(&ctx, rest.items),
+        .tui => tui.run(&ctx, rest.items),
         .refresh_aur_index => @import("core/aur.zig").refreshIndex(&ctx),
     };
     result catch |e| switch (e) {

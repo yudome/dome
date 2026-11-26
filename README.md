@@ -19,11 +19,16 @@ mt update                   # pick what to update, then pacman -Syu, AUR rebuild
 mt update --check           # just show what would change
 mt uninstall discord        # remove and rm do the same
 mt uninstall                # pick from everything you installed
+mt tui                      # tabs: Updates, Installed, Search
 ```
 
 In a terminal, `search`, `update` and `uninstall` open a full-screen menu: arrow
 keys or j/k to move, space to tick, `a` for all, enter to go, q to cancel. AUR
-builds show a progress screen with a bar and the build log. `-y`, `--dry-run`,
+builds, repo installs and removals show a progress screen with a bar and the
+live log. `mt tui` (also `mt menu`) has three tabs, switched with tab, 1-3 or
+h/l: Updates (tick and update), Installed (tick and remove) and Search (repos,
+AUR and Flathub, tick and install). `/` opens the search bar, which filters the
+list in Updates and Installed. The layout fits the window and follows resizes. `-y`, `--dry-run`,
 `search --plain`, `MALTA_NO_TUI=1` or a pipe give plain text instead.
 
 You don't have to say where something lives: malta looks in the repos first,
