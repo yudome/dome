@@ -183,6 +183,17 @@ pub fn userDir(ctx: *const Ctx, a: Allocator) ![]const u8 {
 
 pub const Native = enum { done, fallback };
 
+pub fn installed(ctx: *const Ctx, id: []const u8) bool {
+    const user = userDir(ctx, ctx.arena) catch return false;
+    const system = ctx.env.get("FLATPAK_SYSTEM_DIR") orelse "/var/lib/flatpak";
+    for ([_][]const u8{ user, system }) |base| {
+        const p = ctx.path("{s}/app/{s}/current", .{ base, id }) catch return false;
+        Io.Dir.cwd().access(ctx.io, p, .{}) catch continue;
+        return true;
+    }
+    return false;
+}
+
 pub fn install(ctx: *const Ctx, ids: []const []const u8, argv: []const []const u8) !void {
     if (try installNative(ctx, ids) == .fallback) try ctx.run(argv);
 }
