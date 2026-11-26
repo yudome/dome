@@ -26,4 +26,5 @@ test {
     _ = @import("repos/apt.zig");
     _ = @import("repos/dnf.zig");
     _ = @import("repos/repo.zig");
+    _ = @import("ctx.zig");
 }

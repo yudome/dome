@@ -46,6 +46,7 @@ pub const Ctx = struct {
     pacman: []const u8,
     cache_dir: []const u8,
     state_dir: []const u8,
+    config_dir: []const u8,
     data_dir: []const u8,
     apps_dir: []const u8,
     bin_dir: []const u8,
@@ -59,6 +60,7 @@ pub const Ctx = struct {
         const xdg_cache = env.get("XDG_CACHE_HOME") orelse try std.fmt.allocPrint(arena, "{s}/.cache", .{home});
         const xdg_state = env.get("XDG_STATE_HOME") orelse try std.fmt.allocPrint(arena, "{s}/.local/state", .{home});
         const xdg_data = env.get("XDG_DATA_HOME") orelse try std.fmt.allocPrint(arena, "{s}/.local/share", .{home});
+        const xdg_config = env.get("XDG_CONFIG_HOME") orelse try std.fmt.allocPrint(arena, "{s}/.config", .{home});
         return .{
             .io = io,
             .arena = arena,
@@ -69,6 +71,7 @@ pub const Ctx = struct {
             .pacman = env.get("MALTA_PACMAN") orelse "pacman",
             .cache_dir = env.get("MALTA_CACHE_DIR") orelse try std.fmt.allocPrint(arena, "{s}/malta", .{xdg_cache}),
             .state_dir = env.get("MALTA_STATE_DIR") orelse try std.fmt.allocPrint(arena, "{s}/malta", .{xdg_state}),
+            .config_dir = env.get("MALTA_CONFIG_DIR") orelse try std.fmt.allocPrint(arena, "{s}/malta", .{xdg_config}),
             .data_dir = try std.fmt.allocPrint(arena, "{s}/malta", .{xdg_data}),
             .apps_dir = try std.fmt.allocPrint(arena, "{s}/applications", .{xdg_data}),
             .bin_dir = env.get("MALTA_BIN_DIR") orelse try std.fmt.allocPrint(arena, "{s}/.local/bin", .{home}),
@@ -76,6 +79,12 @@ pub const Ctx = struct {
             .sudo = if (is_root) null else (env.get("MALTA_SUDO") orelse "sudo"),
             .is_root = is_root,
         };
+    }
+
+    pub fn setting(self: *const Ctx, key: []const u8) ?[]const u8 {
+        const p = self.path("{s}/settings", .{self.config_dir}) catch return null;
+        const text = Io.Dir.cwd().readFileAlloc(self.io, p, self.arena, .limited(1 << 16)) catch return null;
+        return settingIn(text, key);
     }
 
     pub fn path(self: *const Ctx, comptime fmt: []const u8, args: anytype) ![]const u8 {
@@ -180,3 +189,27 @@ pub const Out = struct {
         self.buf.clearRetainingCapacity();
     }
 };
+
+pub fn settingIn(text: []const u8, key: []const u8) ?[]const u8 {
+    var found: ?[]const u8 = null;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = std.mem.trim(u8, raw, " \t\r");
+        if (l.len == 0 or l[0] == '#') continue;
+        const eq = std.mem.findScalar(u8, l, '=') orelse continue;
+        if (std.mem.eql(u8, std.mem.trim(u8, l[0..eq], " \t"), key)) found = std.mem.trim(u8, l[eq + 1 ..], " \t");
+    }
+    return found;
+}
+
+pub fn isNo(v: []const u8) bool {
+    for ([_][]const u8{ "no", "false", "off", "0" }) |n| if (std.ascii.eqlIgnoreCase(v, n)) return true;
+    return false;
+}
+
+test settingIn {
+    const t = "# malta settings\ndefault_repos = yes\n  default_repos=no  \nother = 1\n";
+    try std.testing.expectEqualStrings("no", settingIn(t, "default_repos").?);
+    try std.testing.expect(settingIn(t, "missing") == null);
+    try std.testing.expect(isNo("Off") and !isNo("yes"));
+}
