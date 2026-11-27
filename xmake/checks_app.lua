@@ -18,11 +18,9 @@ function run(root, dir)
 		local envs = os.getenvs()
 		envs.WLR_BACKENDS = "headless"
 		envs.WLR_LIBINPUT_NO_DEVICES = "1"
-		envs.WLR_RENDERER = "pixman"
+		envs.WLR_RENDERER = os.exists("/dev/dri/renderD128") and "gles2" or "pixman"
 		envs.YUDAE_VM = nil
 		envs.YUDAE_LOCK_AT_START = "0"
-		local mesa = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
-		if os.isfile(mesa) then envs.__EGL_VENDOR_LIBRARY_FILENAMES = mesa end
 		envs.QML_IMPORT_PATH = path.join(os.getenv("HOME"), ".local", "lib", "yudae", "qml") .. ":" .. path.join(root, "shell", "native", "qml")
 		local runtime
 		if item.isolated then

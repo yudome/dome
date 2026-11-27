@@ -15,7 +15,7 @@ const Hub = hubmod.Hub;
 
 const manifest_keys = [_][]const u8{ "id", "kind", "version", "requires", "build", "provides" };
 const transition_keys = [_][]const u8{ "duration", "easing", "ink_at" };
-const wallpaper_keys = [_][]const u8{ "engine", "command", "atlas", "title", "ink" };
+const wallpaper_keys = [_][]const u8{ "engine", "command", "atlas", "title", "ink", "settle", "ease", "curve" };
 
 pub const Kind = enum { hypr, theme, shell, app, zsh, daemon, transition, wallpaper };
 pub const atlases = [_][]const u8{ "ascii8", "mono" };
@@ -104,6 +104,9 @@ const Manifest = struct {
 	atlas: []const u8 = "",
 	title: []const u8 = "",
 	ink: []const u8 = "",
+	settle_ms: ?i64 = null,
+	ease_ms: ?i64 = null,
+	curve: ?f64 = null,
 };
 
 const default_easing: [4]f32 = .{ 0.25, 0.1, 0.25, 1.0 };
@@ -1313,6 +1316,16 @@ fn defaultPaths(io: Io, allocator: Allocator) Paths {
 	return .{ .load = load, .repo = repo, .data = data, .state = state };
 }
 
+fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !?i64 {
+	const value = cfg.direct(key) orelse return null;
+	const number = switch (value) {
+		.integer => |n| n,
+		else => return error.BadManifest,
+	};
+	if (number < min or number > max) return error.BadManifest;
+	return number;
+}
+
 fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manifest {
 	const cfg = configmod.Config.parse(arena, body) catch return error.BadManifest;
 
@@ -1365,6 +1378,19 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 		const ink = cfg.string("ink", arena) orelse "";
 		if (ink.len > 0 and (ink[0] != '#' or colormod.parse(ink) == null)) return error.BadManifest;
 
+		const settle = try optionalInt(cfg, "settle", 0, 60_000);
+		const ease = try optionalInt(cfg, "ease", 0, 10_000);
+		var curve: ?f64 = null;
+		if (cfg.direct("curve")) |value| {
+			const number: f64 = switch (value) {
+				.integer => |n| @floatFromInt(n),
+				.float => |n| n,
+				else => return error.BadManifest,
+			};
+			if (number < 1 or number > 8) return error.BadManifest;
+			curve = number;
+		}
+
 		return .{
 			.id = id,
 			.kind = kind,
@@ -1376,6 +1402,9 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 			.atlas = atlas,
 			.title = cfg.string("title", arena) orelse id,
 			.ink = ink,
+			.settle_ms = settle,
+			.ease_ms = ease,
+			.curve = curve,
 		};
 	}
 
@@ -2146,6 +2175,9 @@ pub const Wallpaper = struct {
 	title: []const u8,
 	ink: []const u8,
 	preview: []const u8,
+	settle_ms: ?i64 = null,
+	ease_ms: ?i64 = null,
+	curve: ?f64 = null,
 };
 
 /// A `wallpaper` plugin by id, whether or not the load list enables it.
@@ -2197,6 +2229,9 @@ fn wallpaperIn(io: Io, arena: Allocator, paths: Paths, id: []const u8) ?Wallpape
 		.title = manifest.title,
 		.ink = manifest.ink,
 		.preview = if (proc.exists(io, preview)) preview else "",
+		.settle_ms = manifest.settle_ms,
+		.ease_ms = manifest.ease_ms,
+		.curve = manifest.curve,
 	};
 }
 
@@ -2239,6 +2274,12 @@ test "a wallpaper manifest runs an argv program with a known atlas" {
 	const plain = try parseManifest(a, "torus", head ++ "command = [\"./run\"]\n");
 	try std.testing.expectEqualStrings("ascii8", plain.atlas);
 	try std.testing.expectEqualStrings("torus", plain.title);
+	try std.testing.expect(plain.ease_ms == null and plain.settle_ms == null and plain.curve == null);
+
+	const timed = try parseManifest(a, "torus", head ++ "command = [\"./run\"]\nsettle = 4000\nease = 3000\ncurve = 2.5\n");
+	try std.testing.expectEqual(@as(?i64, 4000), timed.settle_ms);
+	try std.testing.expectEqual(@as(?i64, 3000), timed.ease_ms);
+	try std.testing.expectEqual(@as(?f64, 2.5), timed.curve);
 
 	for ([_][]const u8{
 		"command = []\n",
@@ -2248,6 +2289,9 @@ test "a wallpaper manifest runs an argv program with a known atlas" {
 		"command = [\"./run\"]\nink = \"white\"\n",
 		"command = [\"./run\"]\nbuild = \"make\"\n",
 		"command = [\"./run\"]\nfps = 30\n",
+		"command = [\"./run\"]\nease = 20000\n",
+		"command = [\"./run\"]\ncurve = 0.5\n",
+		"command = [\"./run\"]\nsettle = \"soon\"\n",
 	}) |tail_text| {
 		const text = try std.mem.concat(a, u8, &.{ head, tail_text });
 		try std.testing.expectError(error.BadManifest, parseManifest(a, "torus", text));
