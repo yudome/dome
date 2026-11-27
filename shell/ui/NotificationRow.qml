@@ -24,6 +24,7 @@ Item {
 	readonly property string message: root.entry ? (root.detail !== "" ? root.detail : root.entry.appName) : ""
 	readonly property bool marked: /<\/?[a-z][^>]*>|&(#\d+|#x[0-9a-f]+|[a-z]+);/i.test(root.message)
 	readonly property int format: root.marked ? Text.RichText : Text.PlainText
+	readonly property string fallback: root.entry && root.entry.appName === "Caffeine" ? Config.iconAwake : Config.iconBell
 
 	readonly property real limit: root.expanded ? root.cardHeight : Config.notifyRowHeight
 	readonly property int bodyLines: Math.max(1, Math.floor((root.limit - root.pad * 2 - titleMetrics.implicitHeight - lines.spacing) / bodyMetrics.implicitHeight))
@@ -97,7 +98,7 @@ Item {
 			font.family: Config.fontFamily
 			font.pixelSize: Config.notifyBellSize
 			color: Config.foreground
-			text: Config.iconBell
+			text: root.fallback
 		}
 
 		Image {

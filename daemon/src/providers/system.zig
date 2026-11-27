@@ -8,6 +8,7 @@ const proc = @import("../primitives/proc.zig");
 const inhibit = @import("../primitives/inhibit.zig");
 const sleep = @import("../primitives/sleep.zig");
 const span = @import("../primitives/span.zig");
+const notifymod = @import("notifications.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -172,6 +173,7 @@ pub const System = struct {
 	io: Io,
 	hub: *Hub,
 	opencode: ?*Opencode = null,
+	notifications: ?*notifymod.Notifications = null,
 	mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	cpu_pct: f64 = 0,
@@ -668,13 +670,21 @@ pub const System = struct {
 		self.hub.publish();
 	}
 
+	pub fn attachNotifications(self: *System, notes: *notifymod.Notifications) void {
+		self.notifications = notes;
+	}
+
 	pub fn setKeepAwake(self: *System, mode: []const u8) void {
 		const next = std.meta.stringToEnum(AwakeMode, mode) orelse return;
 
 		self.mutex.lockUncancelable(self.io);
+		const was_on = self.awake_mode == .on;
 		self.awake_mode = next;
 		self.awake_until = 0;
 		self.mutex.unlock(self.io);
+
+		if (!was_on and next == .on) self.notifyCaffeine("Caffeine on", "The screen will stay awake.");
+		if (was_on and next != .on) self.notifyCaffeine("Caffeine off", "The screen may sleep again.");
 
 		self.syncAwake();
 		self.hub.publish();
@@ -711,7 +721,20 @@ pub const System = struct {
 		self.awake_until = now + seconds * 1000;
 		self.mutex.unlock(self.io);
 
+		var span_buffer: [64]u8 = undefined;
+		var body_buffer: [96]u8 = undefined;
+		const text = spanText(&span_buffer, seconds);
+		const body = std.fmt.bufPrint(&body_buffer, "Staying awake for {s}.", .{text}) catch "Staying awake.";
+
+		self.notifyCaffeine("Caffeine on", body);
 		self.syncAwake();
+		self.hub.publish();
+	}
+
+	fn notifyCaffeine(self: *System, summary: []const u8, body: []const u8) void {
+		const notes = self.notifications orelse return;
+
+		notes.post("Caffeine", summary, body, 4000);
 		self.hub.publish();
 	}
 
@@ -721,9 +744,12 @@ pub const System = struct {
 
 		self.mutex.lockUncancelable(self.io);
 
+		var ended = false;
+
 		if (awakeExpired(now, self.awake_until)) {
 			self.awake_until = 0;
 			self.awake_mode = .off;
+			ended = true;
 		}
 
 		const want = awakeWanted(self.awake_mode, working);
@@ -742,6 +768,7 @@ pub const System = struct {
 
 		self.mutex.unlock(self.io);
 
+		if (ended) self.notifyCaffeine("Caffeine off", "The timer ended.");
 		if (changed) self.hub.publish();
 	}
 
@@ -894,6 +921,17 @@ fn awakeWanted(mode: AwakeMode, working: bool) bool {
 
 fn awakeExpired(now: i64, until: i64) bool {
 	return until > 0 and now >= until;
+}
+
+fn spanText(buffer: []u8, seconds: i64) []const u8 {
+	if (@rem(seconds, 3600) == 0) return std.fmt.bufPrint(buffer, "{d} hour{s}", .{ @divTrunc(seconds, 3600), plural(seconds, 3600) }) catch "";
+	if (@rem(seconds, 60) == 0) return std.fmt.bufPrint(buffer, "{d} minute{s}", .{ @divTrunc(seconds, 60), plural(seconds, 60) }) catch "";
+
+	return std.fmt.bufPrint(buffer, "{d} second{s}", .{ seconds, plural(seconds, 1) }) catch "";
+}
+
+fn plural(seconds: i64, unit: i64) []const u8 {
+	return if (seconds == unit) "" else "s";
 }
 
 pub fn kbText(arena: Allocator, kb: i64) ![]const u8 {
@@ -1068,4 +1106,14 @@ test "keep awake wants a hold on when set, or an agent working in auto" {
 	try std.testing.expect(!awakeExpired(1000, 0));
 	try std.testing.expect(!awakeExpired(999, 1000));
 	try std.testing.expect(awakeExpired(1000, 1000));
+}
+
+test "a span reads as one unit with the right plural" {
+	var buffer: [64]u8 = undefined;
+
+	try std.testing.expectEqualStrings("30 seconds", spanText(&buffer, 30));
+	try std.testing.expectEqualStrings("1 minute", spanText(&buffer, 60));
+	try std.testing.expectEqualStrings("10 minutes", spanText(&buffer, 600));
+	try std.testing.expectEqualStrings("1 hour", spanText(&buffer, 3600));
+	try std.testing.expectEqualStrings("2 hours", spanText(&buffer, 7200));
 }
