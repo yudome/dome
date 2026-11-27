@@ -50,6 +50,7 @@ const glyph_disk = "\u{f0a0}";
 const glyph_power = "\u{f011}";
 const glyph_prompt = "\u{ea6d}";
 const glyph_emoji = "\u{f118}";
+const glyph_caffeine = "\u{f0f4}";
 
 const Mode = struct {
 	mode: []const u8,
@@ -906,7 +907,24 @@ pub const Launcher = struct {
 			return;
 		}
 
+		if (std.mem.startsWith(u8, id, "caff:")) {
+			self.caffeine(id["caff:".len..]);
+			return;
+		}
+
 		if (std.mem.eql(u8, id, "calc")) self.copyCalc();
+	}
+
+	fn caffeine(self: *Launcher, arg: []const u8) void {
+		const source = self.system orelse return;
+
+		if (std.mem.eql(u8, arg, "on")) {
+			source.setKeepAwake("on");
+		} else if (std.mem.eql(u8, arg, "off")) {
+			source.setKeepAwake("off");
+		} else {
+			source.keepAwakeFor(std.fmt.parseInt(i64, arg, 10) catch return);
+		}
 	}
 
 	pub fn killVm(self: *Launcher, id: []const u8) void {
@@ -1181,11 +1199,42 @@ pub const Launcher = struct {
 
 		if (mode.len > 0) return rows.items;
 
+		if (self.caffeineRows(arena, search) catch null) |caff| return caff;
+
 		self.modeRows(arena, mode, search, &rows) catch {};
 		self.savedRows(arena, &rows) catch {};
 		self.appsView(arena, search, &rows) catch {};
 
 		return self.rankOrWeb(arena, rows.items, search, true);
+	}
+
+	fn caffeineRows(self: *Launcher, arena: Allocator, search: []const u8) !?[]Row {
+		const action = caffeineQuery(search) orelse return null;
+		const source = self.system orelse return null;
+		const trimmed = std.mem.trim(u8, search, " \t");
+		const head_len = std.mem.indexOfAny(u8, trimmed, " \t") orelse trimmed.len;
+
+		var rows: std.ArrayListUnmanaged(Row) = .empty;
+
+		switch (action) {
+			.toggle => {
+				if (source.awakeOn()) {
+					try rows.append(arena, .{ .id = "caff:off", .kind = "action", .name = "Turn caffeine off", .glyph = glyph_caffeine });
+				} else {
+					try rows.append(arena, .{ .id = "caff:on", .kind = "action", .name = "Turn caffeine on", .glyph = glyph_caffeine });
+				}
+			},
+			.on => try rows.append(arena, .{ .id = "caff:on", .kind = "action", .name = "Turn caffeine on", .glyph = glyph_caffeine }),
+			.off => try rows.append(arena, .{ .id = "caff:off", .kind = "action", .name = "Turn caffeine off", .glyph = glyph_caffeine }),
+			.span => |seconds| try rows.append(arena, .{
+				.id = try std.fmt.allocPrint(arena, "caff:{d}", .{seconds}),
+				.kind = "action",
+				.name = try std.fmt.allocPrint(arena, "Caffeine for {s}", .{std.mem.trim(u8, trimmed[head_len..], " \t")}),
+				.glyph = glyph_caffeine,
+			}),
+		}
+
+		return rows.items;
 	}
 
 	fn rankOrWeb(self: *Launcher, arena: Allocator, rows: []Row, search: []const u8, home: bool) ![]Row {
@@ -2220,6 +2269,46 @@ fn emptyOf(mode: []const u8) []const u8 {
 	return "Nothing matches";
 }
 
+const Caffeine = union(enum) {
+	toggle,
+	on,
+	off,
+	span: i64,
+};
+
+fn caffeineQuery(search: []const u8) ?Caffeine {
+	const text = std.mem.trim(u8, search, " \t");
+	var words = std.mem.tokenizeAny(u8, text, " \t");
+	const head = words.next() orelse return null;
+
+	if (!std.ascii.eqlIgnoreCase(head, "caff") and !std.ascii.eqlIgnoreCase(head, "caffeine")) return null;
+
+	const rest = std.mem.trim(u8, text[head.len..], " \t");
+
+	if (rest.len == 0) return .toggle;
+	if (std.ascii.eqlIgnoreCase(rest, "on")) return .on;
+	if (std.ascii.eqlIgnoreCase(rest, "off")) return .off;
+
+	return .{ .span = parseSpan(rest) orelse return null };
+}
+
+fn parseSpan(text: []const u8) ?i64 {
+	var digits: usize = 0;
+	while (digits < text.len and std.ascii.isDigit(text[digits])) digits += 1;
+	if (digits == 0) return null;
+
+	const amount = std.fmt.parseInt(i64, text[0..digits], 10) catch return null;
+	if (amount <= 0) return null;
+
+	const unit = std.mem.trim(u8, text[digits..], " \t");
+	const scale: i64 = if (std.ascii.eqlIgnoreCase(unit, "s")) 1
+		else if (std.ascii.eqlIgnoreCase(unit, "m")) 60
+		else if (std.ascii.eqlIgnoreCase(unit, "h")) 3600
+		else return null;
+
+	return amount * scale;
+}
+
 fn rememberable(id: []const u8) bool {
 	return std.mem.startsWith(u8, id, "app:") or
 		std.mem.startsWith(u8, id, "saved:") or
@@ -2440,6 +2529,20 @@ test "clip sources and times are read by id" {
 	try std.testing.expectEqualStrings("Alacritty", sourceOf(body, "12"));
 	try std.testing.expectEqualStrings("1730000000", sourceOf(body, "13"));
 	try std.testing.expectEqualStrings("", sourceOf(body, "14"));
+}
+
+test "the caffeine query toggles and takes a span" {
+	try std.testing.expectEqual(Caffeine.toggle, std.meta.activeTag(caffeineQuery("caff").?));
+	try std.testing.expectEqual(Caffeine.toggle, std.meta.activeTag(caffeineQuery("Caffeine").?));
+	try std.testing.expectEqual(Caffeine.on, std.meta.activeTag(caffeineQuery("caff on").?));
+	try std.testing.expectEqual(Caffeine.off, std.meta.activeTag(caffeineQuery("caff OFF").?));
+	try std.testing.expectEqual(@as(i64, 30), caffeineQuery("caff 30s").?.span);
+	try std.testing.expectEqual(@as(i64, 600), caffeineQuery("caff 10m").?.span);
+	try std.testing.expectEqual(@as(i64, 7200), caffeineQuery("caff 2 h").?.span);
+	try std.testing.expect(caffeineQuery("caff 10") == null);
+	try std.testing.expect(caffeineQuery("caff 10x") == null);
+	try std.testing.expect(caffeineQuery("caffe") == null);
+	try std.testing.expect(caffeineQuery("caff on now") == null);
 }
 
 test "pins toggle and keep their order" {

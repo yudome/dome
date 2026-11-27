@@ -222,6 +222,7 @@ pub const System = struct {
 	awake_want: bool = false,
 	awake_fd: c_int = -1,
 	awake_retry_at: i64 = 0,
+	awake_until: i64 = 0,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub, opencode: ?*Opencode) !*System {
 		const self = try allocator.create(System);
@@ -671,6 +672,28 @@ pub const System = struct {
 
 		self.mutex.lockUncancelable(self.io);
 		self.awake_mode = next;
+		self.awake_until = 0;
+		self.mutex.unlock(self.io);
+
+		self.syncAwake();
+		self.hub.publish();
+	}
+
+	pub fn awakeOn(self: *System) bool {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		return self.awake_mode == .on;
+	}
+
+	pub fn keepAwakeFor(self: *System, seconds: i64) void {
+		if (seconds <= 0) return;
+
+		const now = std.Io.Clock.real.now(self.io).toMilliseconds();
+
+		self.mutex.lockUncancelable(self.io);
+		self.awake_mode = .on;
+		self.awake_until = now + seconds * 1000;
 		self.mutex.unlock(self.io);
 
 		self.syncAwake();
@@ -682,6 +705,11 @@ pub const System = struct {
 		const working = if (self.opencode) |agent| std.mem.eql(u8, agent.faceState(), "working") else false;
 
 		self.mutex.lockUncancelable(self.io);
+
+		if (awakeExpired(now, self.awake_until)) {
+			self.awake_until = 0;
+			self.awake_mode = .off;
+		}
 
 		const want = awakeWanted(self.awake_mode, working);
 		const changed = want != self.awake_want or working != self.awake_agents;
@@ -847,6 +875,10 @@ pub const System = struct {
 
 fn awakeWanted(mode: AwakeMode, working: bool) bool {
 	return mode == .on or (mode == .auto and working);
+}
+
+fn awakeExpired(now: i64, until: i64) bool {
+	return until > 0 and now >= until;
 }
 
 pub fn kbText(arena: Allocator, kb: i64) ![]const u8 {
@@ -1018,4 +1050,7 @@ test "keep awake wants a hold on when set, or an agent working in auto" {
 	try std.testing.expect(awakeWanted(.auto, true));
 	try std.testing.expect(!awakeWanted(.auto, false));
 	try std.testing.expect(!awakeWanted(.off, true));
+	try std.testing.expect(!awakeExpired(1000, 0));
+	try std.testing.expect(!awakeExpired(999, 1000));
+	try std.testing.expect(awakeExpired(1000, 1000));
 }
