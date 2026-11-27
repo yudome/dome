@@ -5,6 +5,7 @@ import Quickshell.Hyprland
 import qs
 import qs.services
 import qs.ui
+import Yudae.Native
 
 PanelWindow {
 	id: root
@@ -40,6 +41,8 @@ PanelWindow {
 	readonly property real slimWidth: Math.round(root.tileHeight * Config.wallpaperSlimRatio)
 	readonly property real rowMin: Config.wallpaperRowMin
 	readonly property real contentHeight: stage.implicitHeight
+	readonly property bool live: root.shown || card.opacity > 0
+	readonly property real dpr: card.Screen.devicePixelRatio > 0 ? card.Screen.devicePixelRatio : 1
 	readonly property bool configured: root.screen !== null && root.width === root.screen.width && root.height > 1
 
 
@@ -108,6 +111,10 @@ PanelWindow {
 		}
 
 		root.selectActive();
+	}
+
+	function tile(file) {
+		return "image://tile/" + Math.round(root.wideWidth * root.dpr) + "x" + Math.round(root.tileHeight * root.dpr) + "/" + encodeURIComponent(file);
 	}
 
 	function selectActive() {
@@ -389,13 +396,10 @@ PanelWindow {
 						Image {
 							anchors.fill: parent
 							fillMode: Image.PreserveAspectCrop
-							cache: true
+							cache: false
 							asynchronous: true
 							retainWhileLoading: true
-							source: look.modelData.cover === "" ? "" : "file://" + look.modelData.cover
-							sourceSize.width: 1024
-							sourceSize.height: 1024
-							mipmap: true
+							source: !root.live || look.modelData.cover === "" ? "" : root.tile(look.modelData.cover)
 						}
 					}
 
@@ -515,7 +519,6 @@ PanelWindow {
 					required property int index
 
 					readonly property bool current: cell.index === root.currentIndex
-					readonly property bool near: Math.abs(cell.index - root.currentIndex) <= 2
 					readonly property bool applied: cell.modelData.path === (root.previewed ? root.originWallpaper : root.activeWallpaper)
 
 					width: cell.current ? root.wideWidth : root.slimWidth
@@ -540,29 +543,10 @@ PanelWindow {
 						Image {
 							anchors.fill: parent
 							fillMode: Image.PreserveAspectCrop
-							cache: true
+							cache: false
 							asynchronous: true
 							retainWhileLoading: true
-							source: "file://" + (cell.modelData.thumb || cell.modelData.path)
-						}
-
-						Image {
-							anchors.fill: parent
-							fillMode: Image.PreserveAspectCrop
-							cache: true
-							asynchronous: true
-							visible: cell.near
-							opacity: status === Image.Ready ? 1 : 0
-							source: cell.near ? "file://" + cell.modelData.path : ""
-							sourceSize.width: 1280
-							sourceSize.height: 1280
-							mipmap: true
-
-							Behavior on opacity {
-								NumberAnimation {
-									duration: Config.wallpaperFadeMs
-								}
-							}
+							source: root.live ? root.tile(cell.modelData.preview || cell.modelData.thumb || cell.modelData.path) : ""
 						}
 					}
 

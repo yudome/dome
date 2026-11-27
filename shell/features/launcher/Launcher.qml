@@ -1170,6 +1170,8 @@ PanelWindow {
 						asynchronous: true
 						retainWhileLoading: true
 						source: root.clipPreviewPath === "" ? "" : root.clipPreviewPath
+						sourceSize.width: clipShot.width
+						sourceSize.height: clipShot.height
 					}
 
 					Column {

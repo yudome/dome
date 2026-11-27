@@ -250,6 +250,32 @@ int wr_decode(const char *path, int want_w, int want_h, wr_image *out) {
 	return rc;
 }
 
+int wr_cover_scale(const wr_image *img, int w, int h, uint8_t *dst) {
+	if (w <= 0 || h <= 0 || !img->px) return -1;
+	double s = fmax((double)w / img->w, (double)h / img->h);
+	int cw = (int)fmin(img->w, w / s + 0.5);
+	int ch = (int)fmin(img->h, h / s + 0.5);
+	if (cw < 1) cw = 1;
+	if (ch < 1) ch = 1;
+	const uint8_t *src[4] = { img->px + ((size_t)((img->h - ch) / 2) * img->w + (img->w - cw) / 2) * 4, NULL, NULL, NULL };
+	int sstride[4] = { img->w * 4, 0, 0, 0 };
+	uint8_t *dsts[4] = { dst, NULL, NULL, NULL };
+	int dstride[4] = { w * 4, 0, 0, 0 };
+	struct SwsContext *sws = sws_getContext(cw, ch, AV_PIX_FMT_RGBA, w, h, AV_PIX_FMT_RGBA, SWS_AREA, NULL, NULL, NULL);
+	int rc = sws && sws_scale(sws, src, sstride, 0, ch, dsts, dstride) == h ? 0 : -1;
+	sws_freeContext(sws);
+	return rc;
+}
+
+int wr_tile(const char *path, int w, int h, uint8_t *dst) {
+	if (w <= 0 || h <= 0) return -1;
+	wr_image img;
+	if (wr_decode(path, w, h, &img) != 0) return -1;
+	int rc = wr_cover_scale(&img, w, h, dst);
+	wr_image_free(&img);
+	return rc;
+}
+
 static int save_fit(wr_image *img, int px, int quality, const char *dest) {
 	double s = fmin(1.0, fmin((double)px / img->w, (double)px / img->h));
 	int w = img->w * s < 1 ? 1 : (int)(img->w * s + 0.5);

@@ -44,6 +44,7 @@ const files = @import("providers/files/build.zig");
 const disk = @import("providers/disk/disk.zig");
 const iconsmod = @import("primitives/icons.zig");
 const cli = @import("cli.zig");
+const tiles = @import("tiles.zig");
 const json = @import("primitives/json.zig");
 const sleep = @import("primitives/sleep.zig");
 const environ = @import("primitives/environ.zig");
@@ -709,6 +710,7 @@ fn run(io: std.Io) !void {
 		break :blk std.fmt.parseInt(u32, text, 10) catch 1024;
 	};
 	hub.ipc.?.startVsock(vsock_port) catch {};
+	tiles.start(io, allocator) catch |err| std.debug.print("tiles: {s}\n", .{@errorName(err)});
 	daemon_provider.markListening();
 	try system_provider.start();
 	try opencode_provider.start();
