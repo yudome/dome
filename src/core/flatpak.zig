@@ -493,6 +493,7 @@ const Plan = struct {
             };
         }
         if (p.cfg.get("core", "xa.extra-languages")) |l| try p.langs(&set, l, ';');
+        if (set.items.len == 0) return &.{};
         if (set.items.len != 1) return p.no("can't tell which languages flatpak would pick");
         return p.a.dupe([]const u8, &.{try std.fmt.allocPrint(p.a, "/{s}", .{set.items[0]})});
     }
