@@ -170,7 +170,8 @@ the RFCs and file formats, not from GPL code.
 - **AUR builds overlap everything they can:** sources download while repo
   dependencies install and while makepkg starts up, makepkg runs once per
   package, packages are built uncompressed and without debug packages, and
-  finished builds are reused.
+  finished builds are reused. Builds use one job per physical core, not every
+  SMT thread; `-y` also skips makepkg tests unless `MALTA_AUR_CHECK=1`.
 - Static ~1.4 MB binary, buffered output, no runtime dependencies.
 
 ## Benchmarks
@@ -343,7 +344,8 @@ summary and the log.
 Settings are environment variables: `MALTA_AUR_URL`, `MALTA_FLATPAK_REMOTE`
 (default `flathub`), `MALTA_FLATPAK_USER=1` (per-user installs),
 `MALTA_NO_FLATPAK=1`, `MALTA_NO_TUI=1`, `MALTA_SUDO` (default `sudo`),
-`MALTA_DBPATH`, `MALTA_PACMAN_CONF`, `NO_COLOR`.
+`MALTA_DBPATH`, `MALTA_PACMAN_CONF`, `MALTA_BUILD_JOBS`, `MALTA_AUR_CHECK=1`,
+`NO_COLOR`.
 
 ## Credits
 
