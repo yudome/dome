@@ -341,6 +341,7 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 				defer arena.deinit();
 				if (plugins.enabledWallpaper(context.io, arena.allocator(), id)) |found| {
 					context.wallpaper.save(path);
+					if (band > 0) context.ink.set(band, null);
 					context.ink.scene(true);
 					if (found.ink.len > 0) context.ink.paintAll(found.ink);
 					context.terminal.apply(id);
@@ -524,9 +525,9 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "fsd") or std.mem.eql(u8, command, "yudae-fsd")) return fsd.run(io);
 	if (std.mem.eql(u8, command, "files-index")) return files.command(io, args);
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
-
 	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
 	if (!std.mem.eql(u8, command, "run")) {
+
 		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
 		return;
 	}
@@ -593,6 +594,7 @@ fn run(io: std.Io) !void {
 	try hub.add(weather_provider.provider());
 
 	const system_provider = try system.System.create(allocator, io, hub, opencode_provider);
+	system_provider.attachNotifications(notify_provider);
 	try hub.add(system_provider.provider());
 
 	const apps_provider = try apps.Apps.create(allocator, io, hub);
@@ -625,6 +627,7 @@ fn run(io: std.Io) !void {
 	const ink_provider = try ink.Ink.create(allocator, io, hub);
 	ink_provider.attach(wallpaper_provider);
 	ink_provider.engine = terminal_engine;
+	terminal_engine.onInk(.{ .ctx = ink_provider, .run = ink.Ink.sceneInk });
 	const stills_store = try stills.Stills.create(allocator, io);
 	ink_provider.stills = stills_store;
 	wallpaper_provider.onRescan(.{ .ctx = ink_provider, .run = ink.Ink.rescanned });
@@ -764,6 +767,7 @@ fn run(io: std.Io) !void {
 	try audio_provider.start();
 	try wallpaper_provider.start();
 	try ink_provider.start();
+	terminal_engine.band_px.store(ink_provider.band, .monotonic);
 	terminal_engine.start() catch |err| std.debug.print("grid: {s}\n", .{@errorName(err)});
 	if (wallpaper_provider.activePlugin(allocator)) |id| {
 		ink_provider.scene(true);

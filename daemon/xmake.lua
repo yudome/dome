@@ -5,6 +5,7 @@ local root = path.directory(dir)
 local build = path.join(root, "build")
 local bench = path.join(root, ".bench")
 local out = path.join(build, "bin")
+local libout = path.join(build, "lib", "yudae")
 local cache = path.join(build, has_config("headless") and "zig-cache-headless" or "zig-cache")
 local cap = tonumber(os.getenv("YUDA_BUILD_CACHE_MB") or "300")
 local bench_log = path.join(bench, "build.jsonl")
@@ -190,6 +191,10 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 			local argv = zig_argv(path.join(dir, source), binary)
 			if with_c then add_c(argv) end
 			os.execv("zig", argv)
+			if with_c then
+				os.mkdir(libout)
+				os.execv("zig", { "build-lib", "-dynamic", optimize(), "-lc", "-lm", "--cache-dir", cache, "-femit-bin=" .. path.join(libout, "yudae-clock.so"), path.join(dir, "src", "c", "clockshim.c") })
+			end
 		end
 		on_build(build)
 		after_build(log_build)
@@ -214,6 +219,13 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 			local tmp = path.join(bindir, name .. ".new")
 			os.execv("install", { "-m", "0755", path.join(out, name), tmp })
 			os.mv(tmp, path.join(bindir, name), { force = true })
+			local shim = path.join(libout, "yudae-clock.so")
+			if os.isfile(shim) then
+				local libdir = path.join(target_:installdir(), "lib", "yudae")
+				os.mkdir(libdir)
+				os.execv("install", { "-m", "0755", shim, path.join(libdir, "yudae-clock.so.new") })
+				os.mv(path.join(libdir, "yudae-clock.so.new"), path.join(libdir, "yudae-clock.so"), { force = true })
+			end
 			if link_yudae then
 				os.rm(link)
 				os.ln(path.join(bindir, name), link)

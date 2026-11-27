@@ -27,3 +27,4 @@ wallpaperLockLoop = true  # loop every wallpaper on the lock screen
 wallpaperSceneTint = ""  # "#rrggbb" overrides terminal wallpaper colours
 wallpaperSceneBloom = 0.8  # 0..2, bloom strength on terminal wallpapers
 wallpaperSceneGlow = 0.45  # 0..1, light level where terminal glyphs start to glow
+wallpaperSceneEaseMs = 1800  # 0..10000, how long a terminal wallpaper slows down before it stops

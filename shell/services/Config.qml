@@ -305,6 +305,7 @@ QtObject {
 	readonly property var wallpaperScrim: settings.wallpaperScrim !== undefined ? settings.wallpaperScrim : 0.45
 	readonly property var wallpaperScrimMs: settings.wallpaperScrimMs !== undefined ? settings.wallpaperScrimMs : 180
 	readonly property var wallpaperSceneSettleMs: settings.wallpaperSceneSettleMs !== undefined ? settings.wallpaperSceneSettleMs : 2500
+	readonly property var wallpaperSceneEaseMs: settings.wallpaperSceneEaseMs !== undefined ? settings.wallpaperSceneEaseMs : 1800
 	readonly property var wallpaperLockLoop: settings.wallpaperLockLoop !== undefined ? settings.wallpaperLockLoop : true
 	readonly property var wallpaperSceneTint: settings.wallpaperSceneTint !== undefined ? settings.wallpaperSceneTint : ""
 	readonly property var wallpaperSceneBloom: settings.wallpaperSceneBloom !== undefined ? settings.wallpaperSceneBloom : 0.8

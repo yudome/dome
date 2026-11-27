@@ -7,6 +7,7 @@ const configmod = @import("primitives/config.zig");
 const hubmod = @import("hub.zig");
 const plugins = @import("providers/plugins.zig");
 const sleep = @import("primitives/sleep.zig");
+const wayland = @import("primitives/wayland.zig");
 
 const linux = std.os.linux;
 const Allocator = std.mem.Allocator;
@@ -67,6 +68,141 @@ pub const Sync = struct {
 		return .none;
 	}
 };
+
+pub const clock_len = 48;
+const ink_hold_ms = 400;
+const glyph_cover = 0.3;
+
+/// Scene time at `now` (seconds): playing runs at rate 1, easing slows from 1 to 0 over `dur`
+/// along `1-(1-u)^k` and lands `dur/k` later, still holds.
+pub fn sceneTime(mode: Clock.Mode, w: f64, t: f64, dur: f64, k: f64, now: f64) f64 {
+	return switch (mode) {
+		.still => t,
+		.playing => t + (now - w),
+		.easing => blk: {
+			if (dur <= 0) break :blk t;
+			const u = std.math.clamp((now - w) / dur, 0, 1);
+			break :blk t + dur * (1 - std.math.pow(f64, 1 - u, k)) / k;
+		},
+	};
+}
+
+/// The scene clock the program's time calls read through `yudae-clock.so` (`src/c/clockshim.c`):
+/// 48 bytes, little-endian, `seq u32` (odd while written), `mode u32` (0 still, 1 playing,
+/// 2 easing), then `w`, `t`, `dur`, `k`, `base` as f64, `w` and `base` on CLOCK_MONOTONIC in
+/// seconds. The program sees `base + t`. A halted program sees a still clock, so it resumes on the
+/// frame it stopped on.
+pub const Clock = struct {
+	pub const Mode = enum(u32) { still = 0, playing = 1, easing = 2 };
+
+	page: ?*[clock_len / 4]u32 = null,
+	mode: Mode = .still,
+	w: f64 = 0,
+	t: f64 = 0,
+	dur: f64 = 0,
+	k: f64 = 3,
+	halted: ?f64 = null,
+	base: f64 = 0,
+	seq: u32 = 0,
+
+	pub fn time(self: *const Clock, now: f64) f64 {
+		return sceneTime(self.mode, self.w, self.t, self.dur, self.k, self.halted orelse now);
+	}
+
+	fn set(self: *Clock, now: f64, mode: Mode, dur: f64) void {
+		self.t = self.time(now);
+		self.w = now;
+		self.mode = mode;
+		self.dur = dur;
+		if (self.halted != null) self.halted = now;
+		self.write();
+	}
+
+	pub fn reset(self: *Clock, now: f64) void {
+		self.* = .{ .page = self.page, .seq = self.seq, .k = self.k, .base = now };
+		self.write();
+	}
+
+	pub fn play(self: *Clock, now: f64) void {
+		self.set(now, .playing, 0);
+	}
+
+	pub fn ease(self: *Clock, now: f64, dur: f64) void {
+		self.set(now, .easing, dur);
+	}
+
+	pub fn still(self: *Clock, now: f64) void {
+		self.set(now, .still, 0);
+	}
+
+	pub fn halt(self: *Clock, now: f64) void {
+		if (self.halted != null) return;
+		self.halted = now;
+		self.write();
+	}
+
+	/// Returns how long the clock was held, so deadlines can move by the same amount.
+	pub fn resume_(self: *Clock, now: f64) f64 {
+		const since = self.halted orelse return 0;
+		self.halted = null;
+		self.w += now - since;
+		self.write();
+		return now - since;
+	}
+
+	fn write(self: *Clock) void {
+		const page = self.page orelse return;
+		const held = self.halted != null;
+		var body: [clock_len]u8 = undefined;
+		std.mem.writeInt(u32, body[4..8], @intFromEnum(if (held) Mode.still else self.mode), .little);
+		std.mem.writeInt(u64, body[8..16], @bitCast(self.w), .little);
+		std.mem.writeInt(u64, body[16..24], @bitCast(if (held) self.time(0) else self.t), .little);
+		std.mem.writeInt(u64, body[24..32], @bitCast(self.dur), .little);
+		std.mem.writeInt(u64, body[32..40], @bitCast(self.k), .little);
+		std.mem.writeInt(u64, body[40..48], @bitCast(self.base), .little);
+		self.seq +%= 1;
+		@atomicStore(u32, &page[0], self.seq, .seq_cst);
+		for (1..clock_len / 4) |word| @atomicStore(u32, &page[word], std.mem.readInt(u32, body[word * 4 ..][0..4], .little), .seq_cst);
+		self.seq +%= 1;
+		@atomicStore(u32, &page[0], self.seq, .seq_cst);
+	}
+};
+
+pub const InkHook = struct {
+	ctx: *anyopaque,
+	run: *const fn (ctx: *anyopaque, luma: f64) void,
+};
+
+/// Linear-light luminance of the top `rows` of a grid (3 words per cell), the rule wallrender uses
+/// for the bar band. A glyph covers about a third of its cell.
+pub fn topLuma(cells: []const u32, cols: usize, rows: usize, bg: u32) f64 {
+	if (cols == 0 or rows == 0) return -1;
+	var sum: f64 = 0;
+	for (0..rows * cols) |at| {
+		const cp = cells[at * 3];
+		const back = if (cells[at * 3 + 2] == default_bg) bg else cells[at * 3 + 2];
+		const cover: f64 = if (cp == 0) 0 else glyph_cover;
+		sum += mixLuma(back, cells[at * 3 + 1], cover);
+	}
+	return sum / @as(f64, @floatFromInt(rows * cols));
+}
+
+fn mixLuma(back: u32, front: u32, cover: f64) f64 {
+	const weights = [3]f64{ 0.2126, 0.7152, 0.0722 };
+	var luma: f64 = 0;
+	for (0..3) |channel| {
+		const shift: u5 = @intCast(16 - channel * 8);
+		const b = linear(@intCast(back >> shift & 0xff));
+		const f = linear(@intCast(front >> shift & 0xff));
+		luma += weights[channel] * (b + (f - b) * cover);
+	}
+	return luma;
+}
+
+fn linear(value: u8) f64 {
+	const c = @as(f64, @floatFromInt(value)) / 255.0;
+	return if (c <= 0.04045) c / 12.92 else std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
+}
 
 pub const Header = struct {
 	seq: u32,
@@ -190,6 +326,18 @@ pub const Terminal = struct {
 	settle_ms: i64 = 2500,
 	settle_at: i64 = 0,
 	settle_pending: bool = false,
+	ease_ms: i64 = 1800,
+	easing_until: i64 = 0,
+	clock: Clock = .{},
+	clock_path: []u8 = &.{},
+	shim: []const u8 = "",
+	band_px: std.atomic.Value(i64) = .init(0),
+	ink: ?InkHook = null,
+	ink_sent: ?bool = null,
+	ink_candidate: ?bool = null,
+	ink_since: i64 = 0,
+	ink_luma: f64 = -1,
+	ink_due: bool = false,
 	restart_at: i64 = 0,
 	dirty: bool = false,
 	pending_since: i64 = 0,
@@ -219,8 +367,30 @@ pub const Terminal = struct {
 		self.wake_fd = @intCast(efd);
 		self.socket = try socketPath(self.io, self.allocator);
 		self.server = try sock.Server.init(self.socket);
+		self.openClock(proc.runtimeDir(self.io, self.allocator)) catch |err| std.debug.print("yudaemond: scene clock: {s}\n", .{@errorName(err)});
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
+	}
+
+	fn openClock(self: *Terminal, dir: []const u8) !void {
+		self.clock_path = try std.fmt.allocPrint(self.allocator, "{s}/yudaemond-clock", .{dir});
+		const path = try self.allocator.dupeSentinel(u8, self.clock_path, 0);
+		defer self.allocator.free(path);
+		const opened = linux.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o644);
+		if (sock.failed(opened)) return error.OpenFailed;
+		const fd: i32 = @intCast(opened);
+		defer _ = linux.close(fd);
+		if (sock.failed(linux.ftruncate(fd, 4096))) return error.TruncateFailed;
+		const mapped = linux.mmap(null, 4096, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, fd, 0);
+		if (sock.failed(mapped)) return error.MapFailed;
+		self.clock.page = @ptrFromInt(mapped);
+		self.clock.reset(nowSec());
+		if (self.shim.len == 0) self.shim = shimPath(self.allocator) catch "";
+		if (self.shim.len == 0) std.debug.print("yudaemond: no yudae-clock.so next to the daemon; terminal wallpapers stop without easing\n", .{});
+	}
+
+	pub fn onInk(self: *Terminal, hook: InkHook) void {
+		self.ink = hook;
 	}
 
 	pub fn active(self: *Terminal) bool {
@@ -241,23 +411,44 @@ pub const Terminal = struct {
 
 	pub fn play(self: *Terminal) void {
 		self.mutex.lockUncancelable(self.io);
-		self.playing = true;
-		self.frozen = false;
-		self.settle_at = 0;
+		self.resumeScene();
 		self.settle_pending = false;
 		self.mutex.unlock(self.io);
 		self.changed();
 	}
 
+	/// Eases the scene to a stop instead of cutting it: the clock slows to 0 over `ease_ms`.
 	pub fn settle(self: *Terminal) void {
 		self.mutex.lockUncancelable(self.io);
-		const was = self.playing;
-		self.playing = false;
-		self.settle_at = 0;
 		self.settle_pending = false;
+		self.beginEase(nowMs());
 		self.mutex.unlock(self.io);
-		if (was) self.saveSnapshot();
 		self.changed();
+	}
+
+	fn resumeScene(self: *Terminal) void {
+		self.playing = true;
+		self.frozen = false;
+		self.settle_at = 0;
+		self.easing_until = 0;
+		self.clock.play(nowSec());
+	}
+
+	fn beginEase(self: *Terminal, now: i64) void {
+		self.settle_at = 0;
+		if (!self.playing or self.easing_until > 0) return;
+		if (self.ease_ms <= 0) return self.stopScene();
+		self.clock.ease(nowSec(), @as(f64, @floatFromInt(self.ease_ms)) / 1000.0);
+		self.easing_until = now + self.ease_ms;
+	}
+
+	fn stopScene(self: *Terminal) void {
+		self.easing_until = 0;
+		self.playing = false;
+		self.clock.still(nowSec());
+		self.snapshot_due = true;
+		self.publish_due = true;
+		if (self.ink_candidate) |verdict| self.sendInk(verdict);
 	}
 
 	pub fn pause(self: *Terminal, paused: bool) void {
@@ -289,11 +480,8 @@ pub const Terminal = struct {
 		self.mutex.lockUncancelable(self.io);
 		const was = self.locked;
 		self.locked = locked;
-		if (locked) self.frozen = false;
-		if (was and !locked) {
-			self.playing = false;
-			self.settle_at = 0;
-		}
+		if (locked and !was and self.plugin != null) self.resumeScene();
+		if (was and !locked) self.beginEase(nowMs());
 		self.mutex.unlock(self.io);
 		if (was != locked) self.saveSnapshot();
 		self.changed();
@@ -332,7 +520,7 @@ pub const Terminal = struct {
 		if (self.pid == 0) return if (self.restart_at > 0) "crashed" else if (self.frozen) "frozen" else "off";
 		if (self.paused) return "paused";
 		if (self.locked) return "locked";
-		if (self.playing) return if (self.stopped) "waiting" else "playing";
+		if (self.playing) return if (self.stopped) "waiting" else if (self.easing_until > 0) "settling" else "playing";
 		return "settled";
 	}
 
@@ -376,20 +564,23 @@ pub const Terminal = struct {
 		}
 	}
 
-	fn takeDue(self: *Terminal) [2]bool {
-		const due = [2]bool{ self.publish_due, self.snapshot_due };
+	const Due = struct { publish: bool, snapshot: bool, ink: ?f64 };
+
+	fn takeDue(self: *Terminal) Due {
+		const due: Due = .{ .publish = self.publish_due, .snapshot = self.snapshot_due, .ink = if (self.ink_due) self.ink_luma else null };
 		self.publish_due = false;
 		self.snapshot_due = false;
+		self.ink_due = false;
 		return due;
 	}
 
-	fn flushDue(self: *Terminal, due: [2]bool) void {
-		if (due[1]) self.saveSnapshot();
-		if (due[0]) if (self.hub) |hub| hub.publish();
+	fn flushDue(self: *Terminal, due: Due) void {
+		if (due.ink) |luma| if (self.ink) |hook| hook.run(hook.ctx, luma);
+		if (due.snapshot) self.saveSnapshot();
+		if (due.publish) if (self.hub) |hub| hub.publish();
 	}
 
 	fn prepare(self: *Terminal) i32 {
-		var settled = false;
 		const now = nowMs();
 
 		if (self.requested) |id| {
@@ -408,11 +599,8 @@ pub const Terminal = struct {
 			self.publish_due = true;
 		}
 
-		if (self.settle_at > 0 and now >= self.settle_at and !self.locked) {
-			self.settle_at = 0;
-			self.playing = false;
-			settled = true;
-		}
+		if (self.settle_at > 0 and now >= self.settle_at and !self.locked) self.beginEase(now);
+		if (self.easing_until > 0 and now >= self.easing_until and !self.stopped) self.stopScene();
 
 		self.reconcile();
 
@@ -421,12 +609,8 @@ pub const Terminal = struct {
 		var timeout: i64 = -1;
 		if (self.dirty) timeout = if (self.holding(now)) self.sync_since + sync_hold_ms - now else @max(0, @min(self.last_data + coalesce_ms, self.pending_since + frame_budget_ms) - now);
 		if (self.settle_at > 0) timeout = minTimeout(timeout, self.settle_at - now);
+		if (self.easing_until > 0 and !self.stopped) timeout = minTimeout(timeout, self.easing_until - now);
 		if (self.restart_at > 0) timeout = minTimeout(timeout, self.restart_at - now);
-
-		if (settled) {
-			self.snapshot_due = true;
-			self.publish_due = true;
-		}
 
 		return @intCast(std.math.clamp(timeout, -1, 60_000));
 	}
@@ -605,6 +789,7 @@ pub const Terminal = struct {
 		self.seq +%= 1;
 		encodeHeader(self.frame[0..header_len], .{ .seq = self.seq, .cols = self.cols, .rows = self.rows, .atlas = atlasId(plugin.atlas), .bg = self.bg });
 		for (self.cells, 0..) |word, at| std.mem.writeInt(u32, self.frame[header_len + at * 4 ..][0..4], word, .little);
+		if (plugin.ink.len == 0) self.measureInk();
 
 		var slot: usize = self.clients.items.len;
 		while (slot > 0) {
@@ -616,6 +801,28 @@ pub const Terminal = struct {
 			}
 			if (!self.load_frame(client)) self.dropClient(slot);
 		}
+	}
+
+	/// The bar ink follows the rows under the bar once a verdict has held for `ink_hold_ms`,
+	/// so a scene that flickers across the line does not flip the bar every frame.
+	fn measureInk(self: *Terminal) void {
+		const band = self.band_px.load(.monotonic);
+		const rows: usize = if (band <= 0) 2 else @intCast(std.math.clamp(@divTrunc(band + cell_h - 1, cell_h), 1, self.rows));
+		const luma = topLuma(self.cells, self.cols, @min(rows, self.rows), self.bg);
+		const verdict = wayland.isBlack(luma);
+		const now = nowMs();
+		self.ink_luma = luma;
+		if (self.ink_candidate != verdict) {
+			self.ink_candidate = verdict;
+			self.ink_since = now;
+		}
+		if (self.ink_sent != verdict and (self.ink_sent == null or now - self.ink_since >= ink_hold_ms)) self.sendInk(verdict);
+	}
+
+	fn sendInk(self: *Terminal, verdict: bool) void {
+		if (self.ink_sent == verdict or self.ink == null) return;
+		self.ink_sent = verdict;
+		self.ink_due = true;
 	}
 
 	fn wantRun(self: *Terminal) bool {
@@ -630,9 +837,12 @@ pub const Terminal = struct {
 			self.settle_at = nowMs() + self.settle_ms;
 		}
 		if (run and self.stopped) {
+			const held: i64 = @intFromFloat(self.clock.resume_(nowSec()) * 1000);
+			if (self.easing_until > 0) self.easing_until += held;
 			_ = linux.kill(-self.pid, linux.SIG.CONT);
 			self.stopped = false;
 		} else if (!run and !self.stopped) {
+			self.clock.halt(nowSec());
 			_ = linux.kill(-self.pid, linux.SIG.STOP);
 			self.stopped = true;
 		}
@@ -658,6 +868,7 @@ pub const Terminal = struct {
 
 		if (configmod.Config.load(self.io, arena)) |cfg| {
 			self.settle_ms = @max(0, cfg.integer("wallpaperSceneSettleMs", 2500));
+			self.ease_ms = std.math.clamp(cfg.integer("wallpaperSceneEaseMs", 1800), 0, 10_000);
 		} else |_| {}
 
 		const size = primarySize(self.io, arena);
@@ -665,7 +876,12 @@ pub const Terminal = struct {
 		self.rows = size[1];
 		self.playing = true;
 		self.settle_at = 0;
+		self.easing_until = 0;
 		self.settle_pending = self.settle_ms > 0;
+		self.clock.reset(nowSec());
+		self.clock.play(nowSec());
+		self.ink_sent = null;
+		self.ink_candidate = null;
 	}
 
 	fn spawnChild(self: *Terminal) !void {
@@ -688,6 +904,11 @@ pub const Terminal = struct {
 		try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "COLUMNS={d}", .{self.cols}, 0)).ptr);
 		try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "LINES={d}", .{self.rows}, 0)).ptr);
 		try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "YUDAE_WALLPAPER={s}", .{plugin.id}, 0)).ptr);
+		if (self.clock.page != null and self.shim.len > 0) {
+			try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "YUDAE_CLOCK={s}", .{self.clock_path}, 0)).ptr);
+			const preload = proc.env(self.io, arena, "LD_PRELOAD") orelse "";
+			try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "LD_PRELOAD={s}{s}{s}", .{ self.shim, if (preload.len > 0) ":" else "", preload }, 0)).ptr);
+		}
 		try env.append(arena, null);
 		const envp: [*:null]const ?[*:0]const u8 = @ptrCast(env.items.ptr);
 
@@ -707,6 +928,7 @@ pub const Terminal = struct {
 		self.fd = fd;
 		self.term = term;
 		self.stopped = false;
+		_ = self.clock.resume_(nowSec());
 		self.dirty = true;
 		self.pending_since = nowMs();
 		self.last_data = self.pending_since;
@@ -780,8 +1002,24 @@ pub const Terminal = struct {
 	}
 };
 
+/// `yudae-clock.so` lives in `../lib/yudae/` from the daemon binary, in the build and installed.
+fn shimPath(allocator: Allocator) ![]u8 {
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const got = linux.readlink("/proc/self/exe", &buffer, buffer.len);
+	if (sock.failed(got)) return error.NoExe;
+	const bin = std.fs.path.dirname(buffer[0..got]) orelse return error.NoExe;
+	const path = try std.fmt.allocPrint(allocator, "{s}/../lib/yudae/yudae-clock.so", .{bin});
+	const z = try allocator.dupeSentinel(u8, path, 0);
+	defer allocator.free(z);
+	if (sock.failed(linux.access(z, linux.R_OK))) {
+		allocator.free(path);
+		return error.Missing;
+	}
+	return path;
+}
+
 fn overridden(entry: []const u8) bool {
-	for ([_][]const u8{ "TERM=", "COLORTERM=", "COLUMNS=", "LINES=", "YUDAE_WALLPAPER=" }) |prefix| {
+	for ([_][]const u8{ "TERM=", "COLORTERM=", "COLUMNS=", "LINES=", "YUDAE_WALLPAPER=", "YUDAE_CLOCK=", "LD_PRELOAD=" }) |prefix| {
 		if (std.mem.startsWith(u8, entry, prefix)) return true;
 	}
 	return false;
@@ -835,6 +1073,12 @@ fn minTimeout(current: i64, candidate: i64) i64 {
 
 fn errno(result: usize) linux.E {
 	return linux.errno(result);
+}
+
+fn nowSec() f64 {
+	var ts: linux.timespec = undefined;
+	_ = linux.clock_gettime(.MONOTONIC, &ts);
+	return @as(f64, @floatFromInt(ts.sec)) + @as(f64, @floatFromInt(ts.nsec)) / 1e9;
 }
 
 fn nowMs() i64 {
@@ -914,6 +1158,46 @@ test "synchronized updates are found even when a read splits them" {
 		.none => {},
 	};
 	try std.testing.expectEqualStrings("bee", events.items);
+}
+
+test "the scene clock eases to a stop and resumes on the frame it stopped" {
+	const eps = 1e-9;
+	try std.testing.expectApproxEqAbs(@as(f64, 7), sceneTime(.playing, 10, 5, 0, 3, 12), eps);
+	try std.testing.expectApproxEqAbs(@as(f64, 5), sceneTime(.easing, 10, 5, 1.5, 3, 10), eps);
+	try std.testing.expectApproxEqAbs(@as(f64, 5.5), sceneTime(.easing, 10, 5, 1.5, 3, 11.5), eps);
+	try std.testing.expectApproxEqAbs(@as(f64, 5.5), sceneTime(.easing, 10, 5, 1.5, 3, 99), eps);
+	const early = sceneTime(.easing, 10, 5, 1.5, 3, 10.001) - 5;
+	try std.testing.expectApproxEqAbs(@as(f64, 0.001), early, 1e-5);
+
+	var words: [1024]u32 align(4096) = @splat(0);
+	var clock: Clock = .{ .page = words[0 .. clock_len / 4] };
+	clock.play(100);
+	clock.ease(102, 1.5);
+	clock.still(110);
+	try std.testing.expectApproxEqAbs(@as(f64, 2.5), clock.time(200), eps);
+
+	clock.play(200);
+	clock.halt(201);
+	try std.testing.expectApproxEqAbs(@as(f64, 3.5), clock.time(250), eps);
+	const bytes = std.mem.sliceAsBytes(words[0 .. clock_len / 4]);
+	try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[4..8], .little));
+	try std.testing.expectApproxEqAbs(@as(f64, 3.5), @as(f64, @bitCast(std.mem.readInt(u64, bytes[16..24], .little))), eps);
+	try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[0..4], .little) & 1);
+
+	try std.testing.expectApproxEqAbs(@as(f64, 49), clock.resume_(250), eps);
+	try std.testing.expectApproxEqAbs(@as(f64, 4.5), clock.time(251), eps);
+	try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[4..8], .little));
+}
+
+test "the bar band reads the grid rows under the bar in linear light" {
+	const dark = [_]u32{ 0, 0xffffff, default_bg, 0, 0xffffff, default_bg };
+	try std.testing.expectApproxEqAbs(@as(f64, 0), topLuma(&dark, 2, 1, 0x000000), 1e-9);
+	const white = [_]u32{ 0, 0, 0xffffff, 0, 0, 0xffffff };
+	try std.testing.expectApproxEqAbs(@as(f64, 1), topLuma(&white, 2, 1, 0x000000), 1e-9);
+	const glyphs = [_]u32{ '@', 0xffffff, default_bg, '@', 0xffffff, default_bg };
+	try std.testing.expectApproxEqAbs(@as(f64, glyph_cover), topLuma(&glyphs, 2, 1, 0x000000), 1e-9);
+	try std.testing.expect(!wayland.isBlack(topLuma(&dark, 2, 1, 0x000000)));
+	try std.testing.expect(wayland.isBlack(topLuma(&white, 2, 1, 0x000000)));
 }
 
 test "the grid fills the logical output with whole cells" {
@@ -1028,6 +1312,8 @@ const Harness = struct {
 		allocator.free(terminal.cells);
 		allocator.free(terminal.frame);
 		allocator.free(terminal.socket);
+		allocator.free(terminal.clock_path);
+		if (terminal.clock.page) |page| _ = linux.munmap(@ptrCast(page), 4096);
 		for (terminal.clients.items) |client| {
 			_ = linux.close(client.fd);
 			allocator.free(client.buf);
@@ -1110,4 +1396,72 @@ test "the torus example draws the same grid its own text mode prints" {
 	defer result.deinit(allocator);
 	try std.testing.expectEqual(@as(u8, 0), result.code);
 	try std.testing.expectEqualStrings(result.out, drawn);
+}
+
+test "a settled scene eases to a stop and the lock resumes it from the same moment" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const shim_len = std.Io.Dir.cwd().realPathFile(io, "lib/yudae/yudae-clock.so", &buffer) catch return error.SkipZigTest;
+	const shim = try allocator.dupe(u8, buffer[0..shim_len]);
+	defer allocator.free(shim);
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	try tmp.dir.createDirPath(io, "scene");
+	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.py", .data = "import sys,time\nwhile True:\n    sys.stdout.write('\\x1b[H%.3f|' % time.monotonic()); sys.stdout.flush(); time.sleep(0.02)\n" });
+	var root: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	test_root = root[0..try tmp.dir.realPath(io, &root)];
+	test_command = &.{ "python3", "run.py" };
+
+	var harness: Harness = undefined;
+	try harness.begin();
+	defer harness.end();
+	const terminal = &harness.terminal;
+	terminal.mutex.lockUncancelable(io);
+	terminal.shim = shim;
+	try terminal.openClock(test_root);
+	terminal.mutex.unlock(io);
+	terminal.apply("scene");
+
+	var connection_buffer: [16]u8 = undefined;
+	var connection = try sock.Connection.connect(terminal.socket, &connection_buffer);
+	defer connection.close();
+	const timeout: linux.timeval = .{ .sec = 5, .usec = 0 };
+	_ = linux.setsockopt(connection.fd, linux.SOL.SOCKET, linux.SO.RCVTIMEO, std.mem.asBytes(&timeout), @sizeOf(linux.timeval));
+
+	allocator.free(try readFrame(allocator, connection.fd));
+	terminal.mutex.lockUncancelable(io);
+	terminal.ease_ms = 300;
+	const base = terminal.clock.base;
+	terminal.mutex.unlock(io);
+	const first = try sceneValue(connection.fd, base, 0);
+	_ = try sceneValue(connection.fd, base, first + 0.2);
+	terminal.settle();
+	sleep.ms(700);
+	terminal.mutex.lockUncancelable(io);
+	const stopped = terminal.stopped and !terminal.playing;
+	const held = terminal.clock.time(nowSec());
+	terminal.mutex.unlock(io);
+	try std.testing.expect(stopped);
+
+	sleep.ms(600);
+	terminal.lock(true);
+	const resumed = try sceneValue(connection.fd, base, held + 0.001);
+	try std.testing.expect(resumed - held < 0.25);
+}
+
+/// Reads frames until the program's printed monotonic time, minus the clock base, passes `after`.
+fn sceneValue(fd: i32, base: f64, after: f64) !f64 {
+	var tries: u32 = 0;
+	while (tries < 400) : (tries += 1) {
+		const frame = try readFrame(std.testing.allocator, fd);
+		defer std.testing.allocator.free(frame);
+		const text = try frameText(std.testing.allocator, frame);
+		defer std.testing.allocator.free(text);
+		const bar = std.mem.indexOfScalar(u8, text, '|') orelse continue;
+		const value = std.fmt.parseFloat(f64, std.mem.trim(u8, text[0..bar], " \n")) catch continue;
+		if (value - base >= after) return value - base;
+	}
+	return error.NeverReached;
 }

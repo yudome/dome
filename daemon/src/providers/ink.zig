@@ -121,6 +121,7 @@ pub const Ink = struct {
 		self.persist();
 		self.hub.publish();
 
+		if (band > 0) if (self.engine) |engine| engine.band_px.store(band, .monotonic);
 		if (changed and self.running) wayland.band(band);
 	}
 
@@ -322,6 +323,17 @@ pub const Ink = struct {
 	pub fn scene(self: *Ink, on: bool) void {
 		self.scene_on = on;
 		if (self.running) wayland.pause(on or self.paused);
+	}
+
+	/// A terminal wallpaper's rows under the bar crossed the ink line.
+	pub fn sceneInk(ctx: *anyopaque, luma: f64) void {
+		const self: *Ink = @ptrCast(@alignCast(ctx));
+		if (!self.scene_on) return;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const names = outputs(self.io, arena.allocator()) orelse return;
+		const pick = if (wayland.isBlack(luma)) black_ink else white_ink;
+		for (names) |name| self.paint(name, pick);
 	}
 
 	/// A wallpaper plugin's fixed ink, as the nearest bar ink on every known output.
