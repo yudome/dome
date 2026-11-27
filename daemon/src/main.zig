@@ -521,6 +521,7 @@ fn beat(hub: *hubmod.Hub) void {
 	}
 }
 
+	if (std.mem.eql(u8, command, "pointer")) return @import("providers/vms/sandbox.zig").pointerMain(allocator, args[2..]);
 fn run(io: std.Io) !void {
 	const socket_path = try socketPath(io, allocator);
 	const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{socket_path});
@@ -711,7 +712,7 @@ fn run(io: std.Io) !void {
 		const text = proc.env(io, allocator, "YUDAE_VSOCK_PORT") orelse break :blk 1024;
 		break :blk std.fmt.parseInt(u32, text, 10) catch 1024;
 	};
-	hub.ipc.?.startVsock(vsock_port) catch {};
+	if (vsock_port != 0) hub.ipc.?.startVsock(vsock_port) catch {};
 	tiles.start(io, allocator) catch |err| std.debug.print("tiles: {s}\n", .{@errorName(err)});
 	daemon_provider.markListening();
 	try system_provider.start();

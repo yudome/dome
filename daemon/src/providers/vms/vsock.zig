@@ -18,18 +18,38 @@ pub const Result = struct {
 	}
 };
 
-pub fn state(io: Io, allocator: Allocator, cid: u32) ![]u8 {
+pub const Target = union(enum) {
+	cid: u32,
+	path: []const u8,
+};
+
+fn connect(target: Target, buffer: []u8) !sock.Connection {
+	return switch (target) {
+		.cid => |cid| sock.connectVsock(cid, port, buffer),
+		.path => |path| sock.Connection.connect(path, buffer),
+	};
+}
+
+/// A unix-socket guest also streams state pushes, so a reply can trail many lines.
+fn replyLines(target: Target) usize {
+	return switch (target) {
+		.cid => 20,
+		.path => 100000,
+	};
+}
+
+pub fn state(io: Io, allocator: Allocator, target: Target) ![]u8 {
 	_ = io;
 	const buffer = try allocator.alloc(u8, 4 * 1024 * 1024);
 	defer allocator.free(buffer);
 
-	var connection = try sock.connectVsock(cid, port, buffer);
+	var connection = try connect(target, buffer);
 	defer connection.close();
 
 	try connection.writeLine(sock.sync);
 
 	var attempts: usize = 0;
-	while (attempts < 20) : (attempts += 1) {
+	while (attempts < replyLines(target)) : (attempts += 1) {
 		const line = try connection.readLine() orelse return error.NoReply;
 		if (std.mem.indexOf(u8, line, "\"rev\"") != null) return allocator.dupe(u8, line);
 	}
@@ -37,12 +57,12 @@ pub fn state(io: Io, allocator: Allocator, cid: u32) ![]u8 {
 	return error.NoReply;
 }
 
-pub fn exec(io: Io, allocator: Allocator, cid: u32, argv: []const []const u8) !Result {
+pub fn exec(io: Io, allocator: Allocator, target: Target, argv: []const []const u8) !Result {
 	_ = io;
 	const buffer = try allocator.alloc(u8, 32 * 1024 * 1024);
 	defer allocator.free(buffer);
 
-	var connection = try sock.connectVsock(cid, port, buffer);
+	var connection = try connect(target, buffer);
 	defer connection.close();
 
 	var out: std.Io.Writer.Allocating = .init(allocator);
@@ -60,7 +80,7 @@ pub fn exec(io: Io, allocator: Allocator, cid: u32, argv: []const []const u8) !R
 	try connection.writeLine(out.written());
 
 	var attempts: usize = 0;
-	while (attempts < 20) : (attempts += 1) {
+	while (attempts < replyLines(target)) : (attempts += 1) {
 		const line = try connection.readLine() orelse return error.NoReply;
 
 		var arena = std.heap.ArenaAllocator.init(allocator);

@@ -437,7 +437,7 @@ pub fn open(io: Io, args: []const []const u8) !void {
 
 pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae vm <create|list|start|stop|exec|screenshot|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...]\n", .{});
+		std.debug.print("usage: yudae vm <create|list|start|stop|exec|screenshot|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...] [--sandbox]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -472,7 +472,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		const start = try vmCall(view_allocator, "start", rest[0]);
 		_ = roundTrip(io, view_allocator, start, true) catch {};
 
-		app(io, &.{ "yudae", "app", "open", "vms", "--vm", rest[0] }) catch {};
+		if (std.mem.indexOf(u8, result, "\"backend\":\"sandbox\"") == null) app(io, &.{ "yudae", "app", "open", "vms", "--vm", rest[0] }) catch {};
 
 		show(io, result);
 		return;
@@ -534,7 +534,8 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 
 	if (name.len > 0) try writeField(allocator, writer, &wrote, "name", name);
 
-	if (name.len > 0 and !std.mem.eql(u8, method, "run_scenario")) stampVm(io, allocator, name);
+	const creates = std.mem.eql(u8, method, "run_scenario") or std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork");
+	if (name.len > 0 and !creates) stampVm(io, allocator, name);
 
 	if (std.mem.eql(u8, method, "exec")) {
 		try writeField(allocator, writer, &wrote, "cmd", try std.mem.join(allocator, " ", positional.items));
@@ -560,6 +561,8 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		if (positional.items.len >= 1) {
 			try writeField(allocator, writer, &wrote, "scenario", positional.items[0]);
 		} else if (name.len > 0) {
+		} else if (std.mem.eql(u8, arg, "--sandbox")) {
+			try writeField(allocator, writer, &wrote, "backend", "sandbox");
 			try writeField(allocator, writer, &wrote, "scenario", name);
 		}
 	} else if (std.mem.eql(u8, method, "screenshot")) {
@@ -608,6 +611,9 @@ fn writeField(allocator: Allocator, writer: *std.Io.Writer, wrote: *bool, key: [
 
 fn writeRawField(writer: *std.Io.Writer, wrote: *bool, key: []const u8, value: []const u8) !void {
 	if (wrote.*) try writer.writeAll(",");
+	} else if (std.mem.eql(u8, method, "push") or std.mem.eql(u8, method, "pull")) {
+		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "path", positional.items[0]);
+		if (positional.items.len >= 2) try writeField(allocator, writer, &wrote, "to", positional.items[1]);
 	wrote.* = true;
 	try std.json.Stringify.encodeJsonString(key, .{}, writer);
 	try writer.writeAll(":");

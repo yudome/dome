@@ -58,6 +58,19 @@ Structured state first, pixels last:
 
 `yudae vm scenario shell-ready` is the UI smoke: boot, Hyprland, Quickshell, screenshot. `yudae vm scenario <vm> <scenario> --from <tag>` runs it on another golden. `pull` steps take a repo-relative `to`.
 
+## Sandbox
+
+`vm_create` with `backend: "sandbox"` (`yudae vm create <name> --sandbox`, `yudae vm scenario <name> <scenario> --sandbox`, or `"backend": "sandbox"` in a scenario context) runs a nested Hyprland on the host instead of a guest: the repo's `hypr/hyprland.lua`, its own yudaemond and the shell, in `bwrap` with a pid namespace, a private `/tmp`, its own dbus and `$XDG_RUNTIME_DIR/yudae-sb/<name>` bound as its runtime dir. The repo is live; writes to `repo/cache`, `~/.local/state`, `~/.cache` and `~/.config` land in overlays kept in `vm/runs/<name>/upper`, so they survive stop and start and never reach the host. It starts in about 2s.
+
+- It is for Quickshell and Hyprland behavior. The lockscreen, greeter, session start, real input devices, systemd units and anything needing DRM or a seat stay on the VM.
+- Its window is one `aquamarine` client on the host. While a sandbox boots the daemon enables a host rule (`hyprctl eval`) that puts the next nested Hyprland window in `special:yudae-sandbox` at 1536x864, never focused, still rendering, and disables it once that window maps; other nested Hyprland windows are untouched. `vm view` moves it onto the active workspace and focuses it; `vm release` hides it again.
+- The verbs are the VM ones. exec, state, ui_tree, screenshot, wait, gui and scenarios go to the sandbox's own daemon socket. key and type use `wtype`; move, click, scroll and drag run `yudaemond pointer <op>...` inside it, one wlr virtual pointer on the nested compositor that can hold a button. push and pull copy through the sandbox init's `/proc/<pid>/root`.
+- It runs in the cgroup `yudae-vm-<name>`: `cores` and `mem` on create or `vm config` set `cpu.max` and `memory.max` live (0 or unset is unlimited). sleep and park freeze the cgroup, wake thaws it, and the idle tiers apply as for a VM.
+- snapshot copies `upper/` to `snapshots/<tag>/` (the sandbox is frozen for the copy), restore needs it stopped, fork makes a stopped copy, and create with `from` starts from another sandbox's overlays.
+- In the sandbox `guest.lua` sets `sandbox`: `session.lua` starts `yudaemond run` instead of restarting the host unit, skips the polkit agent, sets `input.resolve_binds_by_sym` (wtype sends its own keymap; without it keybinds never fire) and hides the watchdog warning.
+- Stopping kills the namespace init, which ends every process in it.
+- Hyprland plugins load from the host's `~/.local/state/yudae/build` through the overlay, so the sandbox runs the plugins the host built. The nested Hyprland is the installed `/usr/bin/Hyprland`, which after a package upgrade can be newer than the running host session; plugins are built for the installed one.
+
 ## Guest image
 
 `xmake vm images` (`vm/mkosi/build`) builds the guest with mkosi from `vm/mkosi/`, on the host, with no provisioning VM:

@@ -24,19 +24,62 @@ pub const Cgroup = struct {
 			},
 		};
 
-		const memory = try std.fmt.allocPrint(allocator, "{d}", .{@as(u64, mem_mb) * 1024 * 1024});
-		proc.writeFile(io, try std.fs.path.join(allocator, &.{ path, "memory.max" }), memory) catch |err| {
+		const group: Cgroup = .{ .path = path };
+		try group.limit(io, allocator, mem_mb, cores);
+		proc.writeFile(io, try std.fs.path.join(allocator, &.{ path, "io.weight" }), "50") catch {};
+
+		return group;
+	}
+
+	/// 0 lifts the limit.
+	pub fn limit(self: Cgroup, io: Io, allocator: Allocator, mem_mb: u32, cores: u32) !void {
+		const memory = if (mem_mb == 0) "max" else try std.fmt.allocPrint(allocator, "{d}", .{@as(u64, mem_mb) * 1024 * 1024});
+		proc.writeFile(io, try std.fs.path.join(allocator, &.{ self.path, "memory.max" }), memory) catch |err| {
 			std.debug.print("cgroup memory.max: {s}\n", .{@errorName(err)});
 		};
 
-		const quota = try std.fmt.allocPrint(allocator, "{d} 100000", .{cores * 100000});
-		proc.writeFile(io, try std.fs.path.join(allocator, &.{ path, "cpu.max" }), quota) catch |err| {
+		const quota = if (cores == 0) "max 100000" else try std.fmt.allocPrint(allocator, "{d} 100000", .{cores * 100000});
+		proc.writeFile(io, try std.fs.path.join(allocator, &.{ self.path, "cpu.max" }), quota) catch |err| {
 			std.debug.print("cgroup cpu.max: {s}\n", .{@errorName(err)});
 		};
+	}
 
-		proc.writeFile(io, try std.fs.path.join(allocator, &.{ path, "io.weight" }), "50") catch {};
+	/// Freezes every process but those whose comm is `keep`: they move into
+	/// the child `frozen` first. A frozen nested compositor would stop
+	/// answering the host's pings and raise its not-responding dialog.
+	pub fn freeze(self: Cgroup, io: Io, allocator: Allocator, frozen: bool, keep: []const u8) void {
+		const child = std.fs.path.join(allocator, &.{ self.path, "frozen" }) catch return;
+		defer allocator.free(child);
+		const child_procs = std.fs.path.join(allocator, &.{ child, "cgroup.procs" }) catch return;
+		defer allocator.free(child_procs);
+		const child_freeze = std.fs.path.join(allocator, &.{ child, "cgroup.freeze" }) catch return;
+		defer allocator.free(child_freeze);
 
-		return .{ .path = path };
+		if (frozen) {
+			std.Io.Dir.createDirAbsolute(io, child, .default_dir) catch |err| switch (err) {
+				error.PathAlreadyExists => {},
+				else => return,
+			};
+
+			const procs_path = std.fs.path.join(allocator, &.{ self.path, "cgroup.procs" }) catch return;
+			defer allocator.free(procs_path);
+			const procs = proc.readFile(io, allocator, procs_path) catch return;
+			defer allocator.free(procs);
+
+			var lines = std.mem.tokenizeScalar(u8, procs, '\n');
+			while (lines.next()) |pid| {
+				var buffer: [64]u8 = undefined;
+				const comm_path = std.fmt.bufPrint(&buffer, "/proc/{s}/comm", .{pid}) catch continue;
+				const comm = proc.readFile(io, allocator, comm_path) catch continue;
+				defer allocator.free(comm);
+				if (std.mem.eql(u8, std.mem.trim(u8, comm, " \n"), keep)) continue;
+				proc.writeFile(io, child_procs, pid) catch {};
+			}
+		}
+
+		proc.writeFile(io, child_freeze, if (frozen) "1" else "0") catch |err| {
+			if (frozen) std.debug.print("cgroup freeze: {s}\n", .{@errorName(err)});
+		};
 	}
 
 	pub fn open(allocator: Allocator, name: []const u8) Cgroup {
@@ -96,8 +139,12 @@ pub const Cgroup = struct {
 		reclaimBytes(io, allocator, self.path, bytes);
 	}
 
+	/// A cgroup is removed with rmdir: its interface files cannot be unlinked.
 	pub fn destroy(self: Cgroup, io: Io) void {
-		std.Io.Dir.cwd().deleteTree(io, self.path) catch {};
+		var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const child = std.fmt.bufPrint(&buffer, "{s}/frozen", .{self.path}) catch return;
+		std.Io.Dir.cwd().deleteDir(io, child) catch {};
+		std.Io.Dir.cwd().deleteDir(io, self.path) catch {};
 	}
 };
 

@@ -5,4 +5,5 @@ if vendor then vendor:close() end
 
 return {
     guest = guest,
+    sandbox = os.getenv("YUDAE_SANDBOX") ~= nil,
 }

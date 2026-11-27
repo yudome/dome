@@ -33,10 +33,12 @@ local links = {
 local fetched = {
 	{ "wuffs-v0.4.c", "https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.12/release/c/wuffs-v0.4.c", "458066457347bd6d9bc3c906aa8292bea4488577727569ddd9436fdd89d5f04d" },
 	{ "wlr-layer-shell-unstable-v1.xml", "https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-layer-shell-unstable-v1.xml", "87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8" },
+	{ "wlr-virtual-pointer-unstable-v1.xml", "https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-virtual-pointer-unstable-v1.xml", "3ff6d540be0bc5228195bf072bde42117ea17945a5c2061add5d3cf97d6bb524" },
 }
 
 local protocols = {
 	{ "wlr-layer-shell-unstable-v1", path.join(deps, "wlr-layer-shell-unstable-v1.xml") },
+	{ "wlr-virtual-pointer-unstable-v1", path.join(deps, "wlr-virtual-pointer-unstable-v1.xml") },
 	{ "xdg-shell", "/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml" },
 	{ "viewporter", "/usr/share/wayland-protocols/stable/viewporter/viewporter.xml" },
 	{ "fractional-scale-v1", "/usr/share/wayland-protocols/staging/fractional-scale/fractional-scale-v1.xml" },
@@ -58,6 +60,7 @@ local c_sources = {
 	c("settle.c"),
 	c("stillpick.c"),
 	c("audio.c", "-std=gnu11"),
+	c("vpointer.c"),
 }
 for _, protocol in ipairs(protocols) do
 	table.insert(c_sources, { path.join(gen, protocol[1] .. "-protocol.c"), "-std=c11" })

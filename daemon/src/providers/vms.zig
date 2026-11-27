@@ -17,6 +17,7 @@ const budget = @import("vms/budget.zig");
 const tiers = @import("vms/tiers.zig");
 const input = @import("vms/input.zig");
 const cgroup = @import("vms/cgroup.zig");
+const sandbox = @import("vms/sandbox.zig");
 const sleep_watch = @import("../primitives/sleep_watch.zig");
 const opencode = @import("opencode.zig");
 
@@ -44,6 +45,9 @@ const Vm = struct {
 	mem_mb: u32,
 	gl: bool,
 	nvidia: bool = false,
+	sandbox: bool = false,
+	socket: []u8 = &.{},
+	init_pid: i32 = 0,
 	tier: tiers.Tier = .off,
 	pid: i32 = 0,
 	vfs_pid: i32 = 0,
@@ -77,6 +81,11 @@ const Vm = struct {
 };
 
 
+fn backendOf(vm: *const Vm) []const u8 {
+	if (vm.sandbox) return "sandbox";
+	return if (vm.nvidia) "nvidia" else "gl";
+}
+
 fn writeVm(writer: *Writer, vm: *const Vm, now: i64) !void {
 	try writer.writeAll("{\"name\":");
 	try std.json.Stringify.encodeJsonString(vm.name, .{}, writer);
@@ -88,7 +97,7 @@ fn writeVm(writer: *Writer, vm: *const Vm, now: i64) !void {
 		vm.cores,
 		vm.mem_mb,
 		if (vm.gl) "true" else "false",
-		if (vm.nvidia) "nvidia" else "gl",
+		backendOf(vm),
 		vm.cpu_pct,
 		vm.rss_kb,
 	});
@@ -249,6 +258,17 @@ pub const Vms = struct {
 			if (wakeable) self.wakeForCall(name);
 		}
 
+		if (std.mem.eql(u8, method, "fork") and self.isSandbox(json.textAt(args, "from"))) return self.sandboxFork(args, allocator);
+
+		if (self.isSandbox(name)) {
+			if (std.mem.eql(u8, method, "snapshot")) return self.sandboxSnapshot(name, json.textAt(args, "tag"), allocator);
+			if (std.mem.eql(u8, method, "restore")) return self.sandboxRestore(name, json.textAt(args, "tag"), allocator);
+			if (std.mem.eql(u8, method, "view")) return self.sandboxView(name, true, allocator);
+			if (std.mem.eql(u8, method, "release")) return self.sandboxView(name, false, allocator);
+			if (std.mem.eql(u8, method, "push")) return self.sandboxCopy(args, true, allocator);
+			if (std.mem.eql(u8, method, "pull")) return self.sandboxCopy(args, false, allocator);
+		}
+
 		if (std.mem.eql(u8, method, "create")) return self.createVm(args, allocator);
 		if (std.mem.eql(u8, method, "start")) return self.startVm(args, allocator);
 		if (std.mem.eql(u8, method, "list")) return self.listJson(allocator);
@@ -311,6 +331,7 @@ pub const Vms = struct {
 			_ = qmp_client.execute(null, "balloon", "{\"value\":0}") catch {};
 			_ = qmp_client.execute(null, "cont", null) catch {};
 		}
+		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
 
 		if (previous == .warm or previous == .parked) self.syncGuestClock(cid);
 	}
@@ -381,6 +402,7 @@ pub const Vms = struct {
 	}
 
 	fn syncGuestClock(self: *Vms, cid: u32) void {
+		if (self.targetOf(cid) == .path) return;
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const allocator = arena.allocator();
@@ -486,6 +508,7 @@ pub const Vms = struct {
 				vm.tier = .warm;
 				vm.used_ms = now;
 				changed = true;
+				if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
 
 				if (vm.qmp) |client| {
 					pauseGuest(vm, client);
@@ -565,9 +588,15 @@ pub const Vms = struct {
 			return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cid\":{d},\"pid\":{d},\"reused\":true}}", .{ existing.name, existing.cid, existing.pid });
 		}
 
+		const backend = json.textAt(args, "backend");
+		if (std.mem.eql(u8, backend, "sandbox")) {
+			const cid = self.nextCidLocked();
+			self.mutex.unlock(self.io);
+			return self.createSandbox(name, cid, args, allocator);
+		}
+
 		const mem = self.memOf(args);
 		const cores = self.coresOf(args);
-		const backend = json.textAt(args, "backend");
 		const force_gl = std.mem.eql(u8, backend, "gl") or json.field(args, "gl") != null;
 		const force_nvidia = std.mem.eql(u8, backend, "nvidia") or json.flag(args, "nvidia");
 		const use_nvidia = force_nvidia or (!force_gl and nvidia.available(self.io, self.allocator));
@@ -949,6 +978,7 @@ pub const Vms = struct {
 	}
 
 	fn bootVm(self: *Vms, vm: *Vm) !void {
+		if (vm.sandbox) return self.bootSandbox(vm);
 		if (vm.nvidia) return self.bootNvidia(vm);
 		self.syncDesktop();
 		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
@@ -1093,6 +1123,7 @@ pub const Vms = struct {
 			};
 
 			const alive = pid > 0 and self.pidAlive(pid);
+			const is_sandbox = std.mem.eql(u8, json.textAt(parsed.value, "backend"), "sandbox");
 			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch {
 				arena.deinit();
 				continue;
@@ -1111,8 +1142,11 @@ pub const Vms = struct {
 				.session = self.allocator.dupe(u8, json.textAt(parsed.value, "session")) catch "",
 				.session_title = self.allocator.dupe(u8, json.textAt(parsed.value, "sessionTitle")) catch "",
 				.cid = @intCast(@max(json.integer(json.field(parsed.value, "cid")), 3)),
-				.cores = @intCast(@max(json.integer(json.field(parsed.value, "cores")), 1)),
-				.mem_mb = @intCast(@max(json.integer(json.field(parsed.value, "memMb")), 512)),
+				.cores = if (is_sandbox) @intCast(@max(json.integer(json.field(parsed.value, "cores")), 0)) else @intCast(@max(json.integer(json.field(parsed.value, "cores")), 1)),
+				.mem_mb = if (is_sandbox) @intCast(@max(json.integer(json.field(parsed.value, "memMb")), 0)) else @intCast(@max(json.integer(json.field(parsed.value, "memMb")), 512)),
+				.sandbox = is_sandbox,
+				.socket = if (is_sandbox) self.sandboxSocket(name) catch &.{} else &.{},
+				.init_pid = if (is_sandbox and alive) sandbox.initPid(self.io, self.allocator, pid) else 0,
 				.gl = json.flag(parsed.value, "gl"),
 				.nvidia = std.mem.eql(u8, json.textAt(parsed.value, "backend"), "nvidia"),
 				.tier = if (alive) .hot else .off,
@@ -1134,7 +1168,9 @@ pub const Vms = struct {
 				} else |_| {}
 			}
 
-			if (alive) {
+			if (alive and is_sandbox) vm.cgroup = cgroup.Cgroup.open(self.allocator, vm.name);
+
+			if (alive and !is_sandbox) {
 				const socket = std.fs.path.join(self.allocator, &.{ vm.dir, "qmp.sock" }) catch "";
 				const client = self.allocator.create(qmp.Qmp) catch null;
 
@@ -1184,7 +1220,7 @@ pub const Vms = struct {
 			vm.cores,
 			vm.mem_mb,
 			if (vm.gl) "true" else "false",
-			if (vm.nvidia) "nvidia" else "gl",
+			backendOf(vm),
 			vm.pid,
 			vm.audio_pid,
 			vm.agent,
@@ -1204,6 +1240,7 @@ pub const Vms = struct {
 	}
 
 	fn haltVm(self: *Vms, vm: *Vm) void {
+		self.stopSandbox(vm);
 		self.stopBridge(vm);
 		_ = audio.passthrough(self.io, self.allocator, false);
 		if (vm.qmp) |client| {
@@ -1311,6 +1348,7 @@ pub const Vms = struct {
 	}
 
 	fn cleanupVm(self: *Vms, vm: *Vm) void {
+		self.stopSandbox(vm);
 		self.stopBridge(vm);
 		_ = audio.passthrough(self.io, self.allocator, false);
 		if (vm.qmp) |client| {
@@ -1416,6 +1454,8 @@ pub const Vms = struct {
 			_ = client.execute(null, "balloon", body) catch {};
 		}
 
+		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
+
 		vm.tier = .warm;
 		vm.used_ms = fmt.nowMs(self.io);
 		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"warm\"}}", .{vm.name}) catch {
@@ -1447,7 +1487,10 @@ pub const Vms = struct {
 			_ = client.execute(null, "balloon", body) catch {};
 		}
 
-		if (vm.cgroup) |group| group.park(self.io, self.allocator);
+		if (vm.cgroup) |group| {
+			if (vm.sandbox) group.freeze(self.io, self.allocator, true, "Hyprland");
+			group.park(self.io, self.allocator);
+		}
 
 		vm.tier = .parked;
 		vm.used_ms = fmt.nowMs(self.io);
@@ -1480,6 +1523,7 @@ pub const Vms = struct {
 			_ = client.execute(null, "balloon", "{\"value\":0}") catch {};
 			_ = client.execute(null, "cont", null) catch {};
 		}
+		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
 
 		vm.tier = .hot;
 		vm.used_ms = fmt.nowMs(self.io);
@@ -1673,7 +1717,7 @@ pub const Vms = struct {
 		else
 			try std.fmt.allocPrint(allocator, "{s}/shot-{d}.png", .{ vm.dir, fmt.nowMs(self.io) });
 
-		if (vm.gl or vm.nvidia) {
+		if (vm.gl or vm.nvidia or vm.sandbox) {
 			if (self.guestScreenshot(vm, path, allocator)) |_| {
 				self.rememberScreen(name, path, allocator);
 				return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\"}}", .{path});
@@ -1703,7 +1747,7 @@ pub const Vms = struct {
 		var attempts: usize = 0;
 
 		while (attempts < 40) : (attempts += 1) {
-			if (vsock.exec(self.io, allocator, cid, argv)) |result| return result else |err| {
+			if (vsock.exec(self.io, allocator, self.targetOf(cid), argv)) |result| return result else |err| {
 				if (err != error.ConnectFailed and err != error.SocketFailed) return err;
 			}
 			sleep.ms(50);
@@ -1716,7 +1760,7 @@ pub const Vms = struct {
 		var attempts: usize = 0;
 
 		while (attempts < 40) : (attempts += 1) {
-			if (vsock.state(self.io, allocator, cid)) |body| return body else |err| {
+			if (vsock.state(self.io, allocator, self.targetOf(cid))) |body| return body else |err| {
 				if (err != error.ConnectFailed and err != error.SocketFailed) return err;
 			}
 			sleep.ms(50);
@@ -1826,6 +1870,11 @@ pub const Vms = struct {
 		try writer.print("{d}", .{json.integer(json.field(context, "mem"))});
 		try writer.writeAll(",\"gl\":");
 		try writer.writeAll(if (json.flag(context, "gl")) "true" else "false");
+		const backend = if (json.textAt(args, "backend").len > 0) json.textAt(args, "backend") else json.textAt(context, "backend");
+		if (backend.len > 0) {
+			try writer.writeAll(",\"backend\":");
+			try std.json.Stringify.encodeJsonString(backend, .{}, writer);
+		}
 		const from = if (json.textAt(args, "from").len > 0) json.textAt(args, "from") else json.textAt(context, "from");
 		if (from.len > 0) {
 			try writer.writeAll(",\"from\":");
@@ -2058,7 +2107,7 @@ pub const Vms = struct {
 			"export HYPRLAND_INSTANCE_SIGNATURE=$(for d in $(ls -t /run/user/1000/hypr); do [ -S /run/user/1000/hypr/$d/.socket.sock ] && echo $d && break; done); ";
 
 		const command = if (shell_app)
-			try std.fmt.allocPrint(allocator, "{s}setsid quickshell -p {s} >/tmp/quickshell-{s}.log 2>&1 &", .{ env, entry, app })
+			try std.fmt.allocPrint(allocator, "{s}export QML_IMPORT_PATH=\"$HOME/.local/lib/yudae/qml:{s}/shell/native/qml\"; setsid quickshell -p {s} >/tmp/quickshell-{s}.log 2>&1 &", .{ env, repo, entry, app })
 		else
 			try std.fmt.allocPrint(allocator, "{s}setsid {s} >/tmp/{s}.log 2>&1 &", .{ env, app, app });
 
@@ -2086,6 +2135,7 @@ pub const Vms = struct {
 
 		if (cores > 0) vm.cores = @intCast(cores);
 		if (mem > 0) vm.mem_mb = @intCast(mem);
+		if (vm.sandbox) if (vm.cgroup) |group| group.limit(self.io, self.allocator, vm.mem_mb, vm.cores) catch {};
 		self.writeMeta(vm);
 
 		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cores\":{d},\"memMb\":{d}}}", .{ vm.name, vm.cores, vm.mem_mb }) catch {
@@ -2101,12 +2151,22 @@ pub const Vms = struct {
 	fn scrollVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const client = self.qmpOf(name) orelse return error.NotRunning;
 		const dy = json.integer(json.field(args, "dy"));
 		if (dy == 0) return error.MissingArgs;
 
 		const x = json.numberAt(args, "x");
 		const y = json.numberAt(args, "y");
+
+		if (self.sandboxCid(name)) |cid| {
+			const steps: i32 = @intCast(std.math.clamp(dy, -20, 20));
+			var ops: std.ArrayList(sandbox.Op) = .empty;
+			if (x > 0 or y > 0) try ops.append(allocator, .{ .kind = .move, .x = @intFromFloat(@round(x)), .y = @intFromFloat(@round(y)) });
+			for (0..@abs(steps)) |_| try ops.appendSlice(allocator, &.{ .{ .kind = .scroll, .value = if (steps < 0) -1 else 1 }, .{ .kind = .wait, .value = 30 } });
+			try self.sandboxPointer(cid, ops.items, allocator);
+			return std.fmt.allocPrint(allocator, "{{\"scrolled\":{d}}}", .{@abs(steps)});
+		}
+
+		const client = self.qmpOf(name) orelse return error.NotRunning;
 		if (x > 0 or y > 0) try pointer(self.io, client, allocator, x, y, self.screenOf(name));
 
 		const up = dy < 0;
@@ -2196,6 +2256,13 @@ pub const Vms = struct {
 		const asked = json.integer(json.field(args, "hold"));
 		const hold = std.math.clamp(if (asked == 0) 30 else asked, 10, 10000);
 
+		if (self.sandboxCid(name)) |cid| {
+			const names = try allocator.alloc([]const u8, keys.len);
+			for (keys, 0..) |item, index| names[index] = json.text(item);
+			try self.sandboxRun(cid, try sandbox.keyArgv(allocator, names, hold), allocator);
+			return allocator.dupe(u8, "{\"ok\":true}");
+		}
+
 		var body: std.Io.Writer.Allocating = .init(allocator);
 		const writer = &body.writer;
 		try writer.writeAll("{\"keys\":[");
@@ -2224,6 +2291,12 @@ pub const Vms = struct {
 		const name = json.textAt(args, "name");
 		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
 		const text = json.textAt(args, "text");
+
+		if (self.sandboxCid(name)) |cid| {
+			try self.sandboxRun(cid, &.{ "wtype", "--", text }, allocator);
+			return std.fmt.allocPrint(allocator, "{{\"typed\":{d}}}", .{text.len});
+		}
+
 		const client = self.qmpOf(name) orelse return error.NotRunning;
 
 		var count: usize = 0;
@@ -2252,10 +2325,23 @@ pub const Vms = struct {
 	fn clickVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const client = self.qmpOf(name) orelse return error.NotRunning;
 		const x = json.numberAt(args, "x");
 		const y = json.numberAt(args, "y");
 		const button = if (std.mem.eql(u8, json.textAt(args, "button"), "right")) "right" else "left";
+
+		if (self.sandboxCid(name)) |cid| {
+			const code = sandbox.buttonCode(button);
+			try self.sandboxPointer(cid, &.{
+				.{ .kind = .move, .x = @intFromFloat(@round(x)), .y = @intFromFloat(@round(y)) },
+				.{ .kind = .wait, .value = 40 },
+				.{ .kind = .down, .value = code },
+				.{ .kind = .wait, .value = 40 },
+				.{ .kind = .up, .value = code },
+			}, allocator);
+			return allocator.dupe(u8, "{\"ok\":true}");
+		}
+
+		const client = self.qmpOf(name) orelse return error.NotRunning;
 
 		try pointer(self.io, client, allocator, x, y, self.screenOf(name));
 		try buttonEvent(client, allocator, button, true);
@@ -2268,6 +2354,12 @@ pub const Vms = struct {
 	fn moveVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
+
+		if (self.sandboxCid(name)) |cid| {
+			try self.sandboxPointer(cid, &.{.{ .kind = .move, .x = @intFromFloat(@round(json.numberAt(args, "x"))), .y = @intFromFloat(@round(json.numberAt(args, "y"))) }}, allocator);
+			return allocator.dupe(u8, "{\"ok\":true}");
+		}
+
 		const client = self.qmpOf(name) orelse return error.NotRunning;
 
 		try pointer(self.io, client, allocator, json.numberAt(args, "x"), json.numberAt(args, "y"), self.screenOf(name));
@@ -2278,12 +2370,32 @@ pub const Vms = struct {
 	fn dragVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-		const screen = self.screenOf(name);
 		const from = [2]f64{ json.numberAt(args, "x"), json.numberAt(args, "y") };
 		const to = [2]f64{ json.numberAt(args, "toX"), json.numberAt(args, "toY") };
 		const steps: usize = @intCast(std.math.clamp(json.integer(json.field(args, "steps")), 0, 200));
 		const button = if (std.mem.eql(u8, json.textAt(args, "button"), "right")) "right" else "left";
+
+		if (self.sandboxCid(name)) |cid| {
+			const code = sandbox.buttonCode(button);
+			const count = if (steps > 0) steps else 16;
+			var ops: std.ArrayList(sandbox.Op) = .empty;
+			try ops.appendSlice(allocator, &.{
+				.{ .kind = .move, .x = @intFromFloat(@round(from[0])), .y = @intFromFloat(@round(from[1])) },
+				.{ .kind = .wait, .value = 40 },
+				.{ .kind = .down, .value = code },
+				.{ .kind = .wait, .value = 60 },
+			});
+			for (1..count + 1) |index| {
+				const at = dragPoint(from, to, index, count);
+				try ops.appendSlice(allocator, &.{ .{ .kind = .move, .x = @intFromFloat(@round(at[0])), .y = @intFromFloat(@round(at[1])) }, .{ .kind = .wait, .value = 16 } });
+			}
+			try ops.appendSlice(allocator, &.{ .{ .kind = .wait, .value = 60 }, .{ .kind = .up, .value = code } });
+			try self.sandboxPointer(cid, ops.items, allocator);
+			return allocator.dupe(u8, "{\"ok\":true}");
+		}
+
+		const client = self.qmpOf(name) orelse return error.NotRunning;
+		const screen = self.screenOf(name);
 
 		try pointer(self.io, client, allocator, from[0], from[1], screen);
 		sleep.ms(40);
@@ -2308,6 +2420,7 @@ pub const Vms = struct {
 		const until = json.textAt(args, "until");
 		const timeout = if (json.integer(json.field(args, "timeout")) > 0) json.integer(json.field(args, "timeout")) else 30000;
 		const cid = self.cidOf(name) orelse return error.NotFound;
+		const target = self.targetOf(cid);
 
 		const start = fmt.nowMs(self.io);
 		var waited: i64 = 0;
@@ -2316,12 +2429,12 @@ pub const Vms = struct {
 			waited = fmt.nowMs(self.io) - start;
 
 			if (std.mem.eql(u8, until, "guest")) {
-				if (vsock.state(self.io, allocator, cid)) |_| {
+				if (vsock.state(self.io, allocator, target)) |_| {
 					return std.fmt.allocPrint(allocator, "{{\"waited\":{d}}}", .{waited});
 				} else |_| {}
 			} else if (std.mem.startsWith(u8, until, "exec:")) {
 				const command = until["exec:".len..];
-				const result = vsock.exec(self.io, allocator, cid, &.{ "sh", "-lc", command }) catch null;
+				const result = vsock.exec(self.io, allocator, target, &.{ "sh", "-lc", command }) catch null;
 
 				if (result) |value| {
 					if (value.code == 0) return std.fmt.allocPrint(allocator, "{{\"waited\":{d},\"out\":\"ok\"}}", .{waited});
@@ -2331,7 +2444,7 @@ pub const Vms = struct {
 				sleep.ms(@intCast(@max(ms, 0)));
 				return std.fmt.allocPrint(allocator, "{{\"waited\":{d}}}", .{ms});
 			} else {
-				if (vsock.state(self.io, allocator, cid)) |body| {
+				if (vsock.state(self.io, allocator, target)) |body| {
 					if (std.mem.indexOf(u8, body, until) != null) return std.fmt.allocPrint(allocator, "{{\"waited\":{d}}}", .{waited});
 				} else |_| {}
 			}
@@ -2442,6 +2555,336 @@ pub const Vms = struct {
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"from\":\"{s}\",\"cid\":{d}}}", .{ name, from, cid });
 	}
 
+	fn isSandbox(self: *Vms, name: []const u8) bool {
+		return self.sandboxCid(name) != null;
+	}
+
+	fn sandboxCid(self: *Vms, name: []const u8) ?u32 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		const vm = self.findLocked(name) orelse return null;
+		return if (vm.sandbox) vm.cid else null;
+	}
+
+	/// Guests answer on vsock; a sandbox answers on its own daemon's socket.
+	fn targetOf(self: *Vms, cid: u32) vsock.Target {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		for (self.list.items) |vm| {
+			if (vm.cid == cid and vm.sandbox) return .{ .path = vm.socket };
+		}
+		return .{ .cid = cid };
+	}
+
+	fn sandboxSocket(self: *Vms, name: []const u8) ![]u8 {
+		const sandbox_dir = try sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), name);
+		defer self.allocator.free(sandbox_dir);
+		return sandbox.socket(self.allocator, sandbox_dir);
+	}
+
+	fn createSandbox(self: *Vms, name: []const u8, cid: u32, args: json.Value, allocator: Allocator) ![]u8 {
+		const vm = try self.allocator.create(Vm);
+		vm.* = .{
+			.name = try self.allocator.dupe(u8, name),
+			.dir = try std.fs.path.join(self.allocator, &.{ proc.repo(self.io, self.allocator), "vm", "runs", name }),
+			.disk = try self.allocator.dupe(u8, ""),
+			.agent = try self.allocator.dupe(u8, json.textAt(args, "agent")),
+			.controller = try self.allocator.dupe(u8, "agent"),
+			.harness = try self.allocator.dupe(u8, json.textAt(args, "harness")),
+			.session = try self.allocator.dupe(u8, json.textAt(args, "session")),
+			.cid = cid,
+			.cores = @intCast(std.math.clamp(json.integer(json.field(args, "cores")), 0, 32)),
+			.mem_mb = @intCast(std.math.clamp(json.integer(json.field(args, "mem")), 0, 65536)),
+			.gl = false,
+			.sandbox = true,
+			.socket = try self.sandboxSocket(name),
+			.created_ms = fmt.nowMs(self.io),
+			.used_ms = fmt.nowMs(self.io),
+			.destroy_ms = destroyIdleOf(args),
+		};
+
+		const from = json.textAt(args, "from");
+		if (from.len > 0) {
+			const source = self.sandboxDir(from) orelse return error.NotFound;
+			try self.copyUpper(source, vm.dir, allocator);
+		}
+
+		self.bootVm(vm) catch |err| {
+			self.cleanupVm(vm);
+			return err;
+		};
+
+		self.mutex.lockUncancelable(self.io);
+		try self.list.append(self.allocator, vm);
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+
+		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cid\":{d},\"pid\":{d},\"backend\":\"sandbox\"}}", .{ vm.name, vm.cid, vm.pid });
+	}
+
+	fn bootSandbox(self: *Vms, vm: *Vm) !void {
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const allocator = arena.allocator();
+
+		const runtime = proc.runtimeDir(self.io, allocator);
+		const wayland = proc.env(self.io, allocator, "WAYLAND_DISPLAY") orelse return error.NoHostWayland;
+		const sandbox_dir = try sandbox.dir(allocator, runtime, vm.name);
+
+		std.Io.Dir.cwd().deleteTree(self.io, sandbox_dir) catch {};
+		try std.Io.Dir.cwd().createDirPath(self.io, sandbox_dir);
+		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
+
+		const argv = try sandbox.argv(allocator, .{
+			.name = vm.name,
+			.repo = proc.repo(self.io, allocator),
+			.home = proc.home(self.io, allocator),
+			.runtime = runtime,
+			.wayland = wayland,
+			.dir = sandbox_dir,
+			.state = vm.dir,
+		});
+		for ([_][]const u8{ "upper", "work" }) |kind| {
+			for (sandbox.overlay_names) |overlay| try std.Io.Dir.cwd().createDirPath(self.io, try std.fs.path.join(allocator, &.{ vm.dir, kind, overlay }));
+		}
+
+		const group = cgroup.Cgroup.create(self.io, self.allocator, vm.name, vm.mem_mb, vm.cores) catch null;
+		vm.cgroup = group;
+		if (group) |value| value.freeze(self.io, allocator, false, "Hyprland");
+		const spawn_argv = if (group) |value| try std.mem.concat(allocator, []const u8, &.{ &.{ "sh", "-c", "echo $$ > \"$0/cgroup.procs\" && exec \"$@\"", value.path }, argv }) else argv;
+
+		hostRule(self.io, allocator, true);
+		defer hostRule(self.io, allocator, false);
+
+		const child = exec.spawn(self.io, .{ .argv = spawn_argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.SandboxSpawnFailed;
+		vm.pid = child.id orelse 0;
+		vm.qemu_child = child;
+
+		var attempt: usize = 0;
+		while (vm.init_pid == 0 and attempt < 100) : (attempt += 1) {
+			vm.init_pid = sandbox.initPid(self.io, allocator, vm.pid);
+			if (vm.init_pid == 0) sleep.ms(20);
+		}
+		if (vm.init_pid == 0) return error.SandboxSpawnFailed;
+
+		attempt = 0;
+		while (attempt < 200) : (attempt += 1) {
+			if (sandboxWindow(self.io, allocator, vm.init_pid) != 0) break;
+			sleep.ms(50);
+		}
+
+		vm.tier = .hot;
+		vm.used_ms = fmt.nowMs(self.io);
+		self.writeMeta(vm);
+	}
+
+	fn sandboxDir(self: *Vms, name: []const u8) ?[]const u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const vm = self.findLocked(name) orelse return null;
+		return if (vm.sandbox) vm.dir else null;
+	}
+
+	/// Copies `<from>/upper` to `<to>/upper`, reflinked where the filesystem can.
+	fn copyUpper(self: *Vms, from: []const u8, to: []const u8, allocator: Allocator) !void {
+		const source = try std.fs.path.join(allocator, &.{ from, "upper" });
+		const target = try std.fs.path.join(allocator, &.{ to, "upper" });
+		std.Io.Dir.cwd().deleteTree(self.io, target) catch {};
+		try std.Io.Dir.cwd().createDirPath(self.io, to);
+		if (!proc.exists(self.io, source)) return;
+
+		const result = try exec.run(self.io, allocator, &.{ "cp", "-a", "--reflink=auto", source, target });
+		if (result.code != 0) return error.CopyFailed;
+	}
+
+	/// A snapshot copies the overlays' upper dirs; a running sandbox is frozen
+	/// for the copy so it is consistent.
+	fn sandboxSnapshot(self: *Vms, name: []const u8, tag: []const u8, allocator: Allocator) ![]u8 {
+		if (!validName(tag)) return error.BadName;
+		const dir = self.sandboxDir(name) orelse return error.NotFound;
+
+		self.mutex.lockUncancelable(self.io);
+		const vm = self.findLocked(name).?;
+		const group = if (vm.tier == .hot) vm.cgroup else null;
+		self.mutex.unlock(self.io);
+
+		if (group) |value| value.freeze(self.io, allocator, true, "Hyprland");
+		defer if (group) |value| value.freeze(self.io, allocator, false, "Hyprland");
+
+		try self.copyUpper(dir, try std.fs.path.join(allocator, &.{ dir, "snapshots", tag }), allocator);
+		return allocator.dupe(u8, "{\"ok\":true}");
+	}
+
+	fn sandboxRestore(self: *Vms, name: []const u8, tag: []const u8, allocator: Allocator) ![]u8 {
+		if (!validName(tag)) return error.BadName;
+		const dir = self.sandboxDir(name) orelse return error.NotFound;
+		if (self.tierOf(name) != .off) return error.MustStop;
+
+		const snapshot = try std.fs.path.join(allocator, &.{ dir, "snapshots", tag });
+		if (!proc.exists(self.io, snapshot)) return error.NotFound;
+
+		try self.copyUpper(snapshot, dir, allocator);
+		self.clearWork(dir);
+		return allocator.dupe(u8, "{\"ok\":true}");
+	}
+
+	/// Like a VM fork: a new, stopped sandbox carrying a copy of the source's
+	/// overlays.
+	fn sandboxFork(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
+		self.op.lockUncancelable(self.io);
+		defer self.op.unlock(self.io);
+
+		const name = json.textAt(args, "name");
+		const from = json.textAt(args, "from");
+		if (!validName(name)) return error.BadName;
+		const source = self.sandboxDir(from) orelse return error.NotFound;
+
+		self.mutex.lockUncancelable(self.io);
+		if (self.findLocked(name) != null) {
+			self.mutex.unlock(self.io);
+			return error.NameTaken;
+		}
+		const cid = self.nextCidLocked();
+		self.mutex.unlock(self.io);
+
+		const vm = try self.allocator.create(Vm);
+		vm.* = .{
+			.name = try self.allocator.dupe(u8, name),
+			.dir = try std.fs.path.join(self.allocator, &.{ proc.repo(self.io, self.allocator), "vm", "runs", name }),
+			.disk = try self.allocator.dupe(u8, ""),
+			.agent = try self.allocator.dupe(u8, "agent"),
+			.controller = try self.allocator.dupe(u8, "agent"),
+			.harness = try self.allocator.dupe(u8, ""),
+			.session = try self.allocator.dupe(u8, ""),
+			.cid = cid,
+			.cores = 0,
+			.mem_mb = 0,
+			.gl = false,
+			.sandbox = true,
+			.socket = try self.sandboxSocket(name),
+			.tier = .off,
+			.created_ms = fmt.nowMs(self.io),
+			.used_ms = fmt.nowMs(self.io),
+			.destroy_ms = idleDestroyDefault(),
+		};
+
+		try self.copyUpper(source, vm.dir, allocator);
+		self.writeMeta(vm);
+
+		self.mutex.lockUncancelable(self.io);
+		try self.list.append(self.allocator, vm);
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+
+		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"from\":\"{s}\",\"cid\":{d}}}", .{ name, from, cid });
+	}
+
+	fn stopSandbox(self: *Vms, vm: *Vm) void {
+		if (!vm.sandbox) return;
+
+		const init_pid = if (vm.init_pid > 0) vm.init_pid else sandbox.initPid(self.io, self.allocator, vm.pid);
+		if (init_pid > 0) std.posix.kill(init_pid, std.posix.SIG.KILL) catch {};
+		vm.init_pid = 0;
+
+		if (vm.qemu_child) |*child| {
+			_ = child.wait(self.io) catch {};
+			vm.qemu_child = null;
+		}
+		self.clearWork(vm.dir);
+
+		const sandbox_dir = sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), vm.name) catch return;
+		defer self.allocator.free(sandbox_dir);
+		std.Io.Dir.cwd().deleteTree(self.io, sandbox_dir) catch {};
+	}
+
+	/// overlayfs leaves mode 000 `work/<name>/work` dirs that deleteTree
+	/// cannot open.
+	fn clearWork(self: *Vms, dir: []const u8) void {
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const allocator = arena.allocator();
+
+		const work = std.fs.path.join(allocator, &.{ dir, "work" }) catch return;
+		if (!proc.exists(self.io, work)) return;
+		if (exec.run(self.io, allocator, &.{ "chmod", "-R", "u+rwx", work })) |result| result.deinit(allocator) else |_| {}
+		std.Io.Dir.cwd().deleteTree(self.io, work) catch {};
+	}
+
+	fn sandboxRun(self: *Vms, cid: u32, argv: []const []const u8, allocator: Allocator) !void {
+		const result = self.guestExec(cid, argv, allocator) catch return error.GuestUnreachable;
+		if (result.code != 0) return error.InputFailed;
+	}
+
+	fn sandboxPointer(self: *Vms, cid: u32, ops: []const sandbox.Op, allocator: Allocator) !void {
+		var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const exe = try allocator.dupe(u8, proc.selfExe(self.io, &exe_buffer));
+		try self.sandboxRun(cid, try sandbox.pointerArgv(allocator, exe, ops), allocator);
+	}
+
+	/// The sandbox's nested Hyprland is one window on the host: view moves it
+	/// onto the active workspace and focuses it, release hides it again.
+	fn sandboxView(self: *Vms, name: []const u8, show: bool, allocator: Allocator) ![]u8 {
+		self.mutex.lockUncancelable(self.io);
+		const vm = self.findLocked(name) orelse {
+			self.mutex.unlock(self.io);
+			return error.NotFound;
+		};
+		vm.controller = try self.allocator.dupe(u8, if (show) "human" else "agent");
+		vm.used_ms = fmt.nowMs(self.io);
+		const init_pid = vm.init_pid;
+		self.mutex.unlock(self.io);
+
+		const window_pid = sandboxWindow(self.io, allocator, init_pid);
+		if (window_pid == 0) return error.SandboxWindowMissing;
+
+		const lua = if (show)
+			try std.fmt.allocPrint(allocator, "local ws = hl.get_active_workspace() for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = ws.id, follow = false }})) hl.dispatch(hl.dsp.focus({{ window = w }})) end end", .{window_pid})
+		else
+			try std.fmt.allocPrint(allocator, "for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = \"special:yudae-sandbox\", follow = false }})) end end", .{window_pid});
+
+		const moved = try hypr.ctl(self.io, allocator, &.{ "eval", lua });
+		if (moved.code != 0) return error.SandboxViewFailed;
+		self.hub.publish();
+
+		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"controller\":\"{s}\",\"backend\":\"sandbox\"}}", .{ name, if (show) "human" else "agent" });
+	}
+
+	/// The sandbox shares the host filesystem; its /tmp and overlays are
+	/// reached through the namespace init's root.
+	fn sandboxCopy(self: *Vms, args: json.Value, push: bool, allocator: Allocator) ![]u8 {
+		self.mutex.lockUncancelable(self.io);
+		const vm = self.findLocked(json.textAt(args, "name")) orelse {
+			self.mutex.unlock(self.io);
+			return error.NotFound;
+		};
+		const init_pid = vm.init_pid;
+		self.mutex.unlock(self.io);
+		if (init_pid == 0) return error.NotRunning;
+
+		const path = json.textAt(args, "path");
+		const raw_to = json.textAt(args, "to");
+
+		if (push) {
+			const to = if (raw_to.len > 0) raw_to else path;
+			if (!safePath(to)) return error.BadPath;
+			const body = try proc.readFile(self.io, allocator, path);
+			try proc.writeFile(self.io, try sandbox.hostPath(allocator, init_pid, to), body);
+			return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
+		}
+
+		if (std.mem.indexOf(u8, raw_to, "..") != null) return error.BadPath;
+		const to = if (raw_to.len > 0 and raw_to[0] != '/') try std.fs.path.join(allocator, &.{ proc.repo(self.io, self.allocator), raw_to }) else raw_to;
+		if (!safePath(path) or !safePath(to)) return error.BadPath;
+
+		const body = try proc.readFile(self.io, allocator, try sandbox.hostPath(allocator, init_pid, path));
+		try proc.writeFile(self.io, to, body);
+		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
+	}
+
 	fn listJson(self: *Vms, allocator: Allocator) ![]u8 {
 		var out: std.Io.Writer.Allocating = .init(allocator);
 		const writer = &out.writer;
@@ -2461,7 +2904,7 @@ pub const Vms = struct {
 				vm.cores,
 				vm.mem_mb,
 				if (vm.gl) "true" else "false",
-				if (vm.nvidia) "nvidia" else "gl",
+				backendOf(vm),
 			});
 		}
 
@@ -2575,6 +3018,29 @@ pub const Vms = struct {
 		return target;
 	}
 };
+
+/// The host rule that hides a sandbox's window is on only while one boots,
+/// so other nested Hyprland windows are never matched.
+fn hostRule(io: Io, allocator: Allocator, enabled: bool) void {
+	const lua = if (enabled)
+		"if not _G.yudae_sandbox_rule then _G.yudae_sandbox_rule = hl.window_rule({ name = \"yudae-sandbox\", match = { class = \"aquamarine\" }, workspace = \"special:yudae-sandbox silent\", float = true, size = \"1536 864\", no_initial_focus = true, render_unfocused = true }) end _G.yudae_sandbox_rule:set_enabled(true)"
+	else
+		"if _G.yudae_sandbox_rule then _G.yudae_sandbox_rule:set_enabled(false) end";
+	const result = hypr.ctl(io, allocator, &.{ "eval", lua }) catch return;
+	result.deinit(allocator);
+}
+
+/// The host pid of the sandbox's nested Hyprland window, or 0.
+fn sandboxWindow(io: Io, allocator: Allocator, init_pid: i32) i64 {
+	const listing = hypr.ctl(io, allocator, &.{ "clients", "-j" }) catch return 0;
+	defer listing.deinit(allocator);
+	const parsed = json.parse(allocator, listing.out) catch return 0;
+	for (json.list(parsed.value)) |client| {
+		const pid = json.integer(json.field(client, "pid"));
+		if (pid > 0 and sandbox.owns(io, allocator, init_pid, @intCast(pid))) return pid;
+	}
+	return 0;
+}
 
 fn humanRequest(args: json.Value) bool {
 	const value = json.field(args, "human") orelse return false;
