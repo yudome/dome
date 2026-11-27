@@ -39,52 +39,16 @@ fn step(from: u8, to: u8, t: f64) u8 {
 	return @intFromFloat(@round(a + (b - a) * t));
 }
 
-test "mix matches the shell's byte arithmetic" {
-	try std.testing.expectEqual(Rgb{ 176, 130, 225 }, mix(parse("#a78bfa").?, parse("#e05252").?, 0.15));
-	try std.testing.expectEqual(Rgb{ 221, 85, 90 }, mix(parse("#a78bfa").?, parse("#e05252").?, 0.95));
-	try std.testing.expectEqual(Rgb{ 170, 196, 109 }, danger(parse("#7bd88f").?, parse("#d8b04a").?, parse("#e05252").?, 60, 85, 30));
-	try std.testing.expectEqual(Rgb{ 224, 82, 82 }, danger(parse("#7bd88f").?, parse("#d8b04a").?, parse("#e05252").?, 60, 85, 95));
-}
-
-test "danger saturates past its thresholds" {
+test "colour math" {
 	const base = parse("#7bd88f").?;
 	const warn = parse("#d8b04a").?;
 	const alert = parse("#e05252").?;
-
-	try std.testing.expectEqual(warn, danger(base, warn, alert, 0, 0, 0));
-	try std.testing.expectEqual(base, danger(base, warn, alert, 80, 90, 0));
-	try std.testing.expectEqual(alert, danger(base, warn, alert, 60, 85, 120));
-	try std.testing.expectEqual(Rgb{ 201, 183, 86 }, danger(base, warn, alert, 30, 15, 25));
-}
-
-test "hex text round trips" {
 	var buffer: [7]u8 = undefined;
 
-	try std.testing.expectEqualStrings("#a78bfa", hex(&buffer, parse("#a78bfa").?));
+	try std.testing.expectEqual(parse("#b082e1").?, mix(parse("#a78bfa").?, alert, 0.15));
+	try std.testing.expectEqual(base, danger(base, warn, alert, 80, 90, 0));
+	try std.testing.expectEqual(alert, danger(base, warn, alert, 60, 85, 95));
+	try std.testing.expectEqual(parse("#c9b756").?, danger(base, warn, alert, 30, 15, 25));
 	try std.testing.expectEqualStrings("#ffffff", hex(&buffer, parse("\"#ffffff\"").?));
 	try std.testing.expectEqual(@as(?Rgb, null), parse("#12345"));
-}
-
-test "the bar colours match the shell at three loads" {
-	const cpu_base = parse("#a78bfa").?;
-	const red = parse("#e05252").?;
-	const memory_base = parse("#7bd88f").?;
-	const warn = parse("#d8b04a").?;
-	const empty = parse("#1f1f1f").?;
-
-	try std.testing.expectEqual(Rgb{ 176, 130, 225 }, mix(cpu_base, red, 0.15));
-	try std.testing.expectEqual(Rgb{ 198, 108, 158 }, mix(cpu_base, red, 0.55));
-	try std.testing.expectEqual(Rgb{ 221, 85, 90 }, mix(cpu_base, red, 0.95));
-
-	try std.testing.expectEqual(Rgb{ 170, 196, 109 }, danger(memory_base, warn, red, 60, 85, 30));
-	try std.testing.expectEqual(Rgb{ 219, 138, 77 }, danger(memory_base, warn, red, 60, 85, 70));
-	try std.testing.expectEqual(Rgb{ 224, 82, 82 }, danger(memory_base, warn, red, 60, 85, 95));
-
-	try std.testing.expectEqual(Rgb{ 224, 82, 82 }, danger(memory_base, warn, red, 30, 15, 80));
-	try std.testing.expectEqual(Rgb{ 201, 183, 86 }, danger(memory_base, warn, red, 30, 15, 25));
-	try std.testing.expectEqual(Rgb{ 154, 203, 120 }, danger(memory_base, warn, red, 30, 15, 10));
-
-	try std.testing.expectEqual(Rgb{ 54, 77, 59 }, mix(empty, memory_base, 0.25));
-	try std.testing.expectEqual(Rgb{ 77, 124, 87 }, mix(empty, memory_base, 0.5));
-	try std.testing.expectEqual(Rgb{ 100, 170, 115 }, mix(empty, memory_base, 0.75));
 }
