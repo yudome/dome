@@ -174,6 +174,11 @@ local function log_build(target)
 	end
 end
 
+local function build_shim(os)
+	os.mkdir(libout)
+	os.execv("zig", { "build-lib", "-dynamic", optimize(), "-lc", "-lm", "--cache-dir", cache, "-femit-bin=" .. path.join(libout, "yudae-clock.so"), path.join(dir, "src", "c", "clockshim.c") })
+end
+
 local function daemon_target(name, source, with_c, link_yudae, deps)
 	target(name)
 		set_kind("phony")
@@ -191,10 +196,7 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 			local argv = zig_argv(path.join(dir, source), binary)
 			if with_c then add_c(argv) end
 			os.execv("zig", argv)
-			if with_c then
-				os.mkdir(libout)
-				os.execv("zig", { "build-lib", "-dynamic", optimize(), "-lc", "-lm", "--cache-dir", cache, "-femit-bin=" .. path.join(libout, "yudae-clock.so"), path.join(dir, "src", "c", "clockshim.c") })
-			end
+			if with_c then build_shim(os) end
 		end
 		on_build(build)
 		after_build(log_build)
@@ -256,6 +258,7 @@ target("daemon-tests")
 		end
 		table.insert(argv, path.join(dir, "src", "tests.zig"))
 		add_c(argv)
+		build_shim(os)
 		os.mkdir(build)
 		os.execv("zig", argv, { curdir = build })
 		return true

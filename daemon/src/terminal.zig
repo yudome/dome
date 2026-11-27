@@ -74,7 +74,8 @@ const ink_hold_ms = 400;
 const glyph_cover = 0.3;
 
 /// Scene time at `now` (seconds): playing runs at rate 1, easing slows from 1 to 0 over `dur`
-/// along `1-(1-u)^k` and lands `dur/k` later, still holds.
+/// along `1-(1-u)^k` and lands `dur/k` later, ramping is its mirror (rate `u^(k-1)` from 0 up to 1
+/// over `dur`, then 1), still holds.
 pub fn sceneTime(mode: Clock.Mode, w: f64, t: f64, dur: f64, k: f64, now: f64) f64 {
 	return switch (mode) {
 		.still => t,
@@ -83,6 +84,12 @@ pub fn sceneTime(mode: Clock.Mode, w: f64, t: f64, dur: f64, k: f64, now: f64) f
 			if (dur <= 0) break :blk t;
 			const u = std.math.clamp((now - w) / dur, 0, 1);
 			break :blk t + dur * (1 - std.math.pow(f64, 1 - u, k)) / k;
+		},
+		.ramping => blk: {
+			if (dur <= 0) break :blk t + (now - w);
+			const u = @max(0, (now - w) / dur);
+			if (u >= 1) break :blk t + dur / k + (now - w - dur);
+			break :blk t + dur * std.math.pow(f64, u, k) / k;
 		},
 	};
 }
@@ -93,7 +100,7 @@ pub fn sceneTime(mode: Clock.Mode, w: f64, t: f64, dur: f64, k: f64, now: f64) f
 /// seconds. The program sees `base + t`. A halted program sees a still clock, so it resumes on the
 /// frame it stopped on.
 pub const Clock = struct {
-	pub const Mode = enum(u32) { still = 0, playing = 1, easing = 2 };
+	pub const Mode = enum(u32) { still = 0, playing = 1, easing = 2, ramping = 3 };
 
 	page: ?*[clock_len / 4]u32 = null,
 	mode: Mode = .still,
@@ -125,6 +132,10 @@ pub const Clock = struct {
 
 	pub fn play(self: *Clock, now: f64) void {
 		self.set(now, .playing, 0);
+	}
+
+	pub fn ramp(self: *Clock, now: f64, dur: f64) void {
+		self.set(now, .ramping, dur);
 	}
 
 	pub fn ease(self: *Clock, now: f64, dur: f64) void {
@@ -480,7 +491,10 @@ pub const Terminal = struct {
 		self.mutex.lockUncancelable(self.io);
 		const was = self.locked;
 		self.locked = locked;
-		if (locked and !was and self.plugin != null) self.resumeScene();
+		if (locked and !was and self.plugin != null) {
+			self.resumeScene();
+			if (self.ease_ms > 0) self.clock.ramp(nowSec(), @as(f64, @floatFromInt(self.ease_ms)) / 1000.0);
+		}
 		if (was and !locked) self.beginEase(nowMs());
 		self.mutex.unlock(self.io);
 		if (was != locked) self.saveSnapshot();
@@ -1190,6 +1204,19 @@ test "the scene clock eases to a stop and resumes on the frame it stopped" {
 	try std.testing.expectApproxEqAbs(@as(f64, 49), clock.resume_(250), eps);
 	try std.testing.expectApproxEqAbs(@as(f64, 4.5), clock.time(251), eps);
 	try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[4..8], .little));
+}
+
+test "the lock ramps the scene up as the mirror of the settle" {
+	const eps = 1e-9;
+	try std.testing.expectApproxEqAbs(@as(f64, 5), sceneTime(.ramping, 10, 5, 1.5, 3, 10), eps);
+	try std.testing.expectApproxEqAbs(@as(f64, 5.5), sceneTime(.ramping, 10, 5, 1.5, 3, 11.5), eps);
+	try std.testing.expectApproxEqAbs(@as(f64, 6.5), sceneTime(.ramping, 10, 5, 1.5, 3, 12.5), eps);
+	const slow = sceneTime(.ramping, 10, 5, 1.5, 3, 10.1) - 5;
+	const fast = sceneTime(.ramping, 10, 5, 1.5, 3, 11.5) - sceneTime(.ramping, 10, 5, 1.5, 3, 11.4);
+	try std.testing.expect(slow < 0.01 and fast > 0.09);
+	const rate_in = (sceneTime(.ramping, 10, 5, 1.5, 3, 11.0) - sceneTime(.ramping, 10, 5, 1.5, 3, 10.999)) / 0.001;
+	const rate_out = (sceneTime(.easing, 10, 5, 1.5, 3, 10.501) - sceneTime(.easing, 10, 5, 1.5, 3, 10.5)) / 0.001;
+	try std.testing.expectApproxEqAbs(rate_out, rate_in, 1e-3);
 }
 
 test "the bar band reads the grid rows under the bar in linear light" {

@@ -61,7 +61,7 @@ static uint32_t load_u32(int offset) {
 	return __atomic_load_n((const uint32_t *)(page + offset), __ATOMIC_SEQ_CST);
 }
 
-/* The scene's monotonic time at real monotonic `now`; the formula of terminal.zig sceneTime. */
+/* The scene's monotonic time at real monotonic `now`; the formula of terminal.zig sceneTime (3 ramps up). */
 static double scene_monotonic(double now) {
 	uint32_t seq, mode;
 	double w, t, dur, k, base;
@@ -79,6 +79,11 @@ static double scene_monotonic(double now) {
 		double u = (now - w) / dur;
 		u = u < 0 ? 0 : u > 1 ? 1 : u;
 		t += dur * (1 - pow(1 - u, k)) / k;
+	}
+	if (mode == 3) {
+		double u = dur > 0 ? (now - w) / dur : 1;
+		u = u < 0 ? 0 : u;
+		t += u >= 1 ? dur / k + (now - w - dur) : dur * pow(u, k) / k;
 	}
 	return base + t;
 }
