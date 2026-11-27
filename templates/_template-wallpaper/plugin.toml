@@ -1,0 +1,7 @@
+id = "_template-wallpaper"
+kind = "wallpaper"
+version = "1.0.0"
+engine = "terminal"
+command = ["python3", "scene.py"]
+atlas = "ascii8"
+title = "Template wave"

@@ -6,6 +6,7 @@ const hypr = @import("../primitives/hypr.zig");
 const proc = @import("../primitives/proc.zig");
 const notifications = @import("notifications.zig");
 const config_provider = @import("config.zig");
+const colormod = @import("../primitives/color.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -14,8 +15,10 @@ const Hub = hubmod.Hub;
 
 const manifest_keys = [_][]const u8{ "id", "kind", "version", "requires", "build", "provides" };
 const transition_keys = [_][]const u8{ "duration", "easing", "ink_at" };
+const wallpaper_keys = [_][]const u8{ "engine", "command", "atlas", "title", "ink" };
 
-pub const Kind = enum { hypr, theme, shell, app, zsh, daemon, transition };
+pub const Kind = enum { hypr, theme, shell, app, zsh, daemon, transition, wallpaper };
+pub const atlases = [_][]const u8{ "ascii8", "mono" };
 
 pub const Paths = struct {
 	load: []const u8,
@@ -48,9 +51,15 @@ pub const Paths = struct {
 	}
 };
 
+pub const Reloaded = struct {
+	ctx: *anyopaque,
+	run: *const fn (ctx: *anyopaque) void,
+};
+
 pub const Row = struct {
 	id: []const u8,
 	kind: []const u8,
+	engine: []const u8 = "",
 	version: []const u8,
 	source: []const u8,
 	dir: []const u8,
@@ -91,6 +100,10 @@ const Manifest = struct {
 	duration_ms: i64 = 0,
 	easing: [4]f32 = default_easing,
 	ink_at: f32 = 0.5,
+	command: []const []const u8 = &.{},
+	atlas: []const u8 = "",
+	title: []const u8 = "",
+	ink: []const u8 = "",
 };
 
 const default_easing: [4]f32 = .{ 0.25, 0.1, 0.25, 1.0 };
@@ -139,6 +152,7 @@ pub const Plugins = struct {
 	hub: *Hub,
 	notes: ?*notifications.Notifications,
 	config: ?*config_provider.Config = null,
+	reloaded: ?Reloaded = null,
 	paths: Paths,
 	live: bool = true,
 	mutex: std.Io.Mutex = .init,
@@ -207,6 +221,7 @@ pub const Plugins = struct {
 
 	fn reloadConfig(self: *Plugins) void {
 		if (self.config) |config| config.reload();
+		if (self.reloaded) |hook| hook.run(hook.ctx);
 	}
 
 	pub fn call(self: *Plugins, method: []const u8, args: std.json.Value, allocator: Allocator) ![]u8 {
@@ -657,6 +672,7 @@ pub const Plugins = struct {
 			.row = .{
 				.id = id,
 				.kind = @tagName(manifest.kind),
+				.engine = if (manifest.kind == .wallpaper) "terminal" else "",
 				.version = manifest.version,
 				.source = if (std.mem.startsWith(u8, dir, self.paths.data)) "data" else "repo",
 				.dir = dir,
@@ -1308,10 +1324,13 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 		for (manifest_keys) |key| {
 			if (std.mem.eql(u8, entry.key, key)) known = true;
 		}
-		if (kind == .transition) {
-			for (transition_keys) |key| {
-				if (std.mem.eql(u8, entry.key, key)) known = true;
-			}
+		const extra: []const []const u8 = switch (kind) {
+			.transition => &transition_keys,
+			.wallpaper => &wallpaper_keys,
+			else => &.{},
+		};
+		for (extra) |key| {
+			if (std.mem.eql(u8, entry.key, key)) known = true;
 		}
 		if (!known) return error.BadManifest;
 	}
@@ -1321,6 +1340,44 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 
 	const version = cfg.string("version", arena) orelse return error.BadManifest;
 	if (version.len == 0) return error.BadManifest;
+
+	if (kind == .wallpaper) {
+		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return error.BadManifest;
+
+		const engine = cfg.string("engine", arena) orelse return error.BadManifest;
+		if (!std.mem.eql(u8, engine, "terminal")) return error.BadManifest;
+
+		const raw = switch (cfg.direct("command") orelse return error.BadManifest) {
+			.array => |items| items,
+			else => return error.BadManifest,
+		};
+		const command = cfg.strings("command", arena) catch return error.BadManifest;
+		if (command.len == 0 or command.len != raw.len) return error.BadManifest;
+		for (command) |arg| {
+			if (arg.len == 0 or std.mem.indexOfScalar(u8, arg, 0) != null) return error.BadManifest;
+		}
+
+		const atlas = cfg.string("atlas", arena) orelse "ascii8";
+		for (atlases) |known| {
+			if (std.mem.eql(u8, atlas, known)) break;
+		} else return error.BadManifest;
+
+		const ink = cfg.string("ink", arena) orelse "";
+		if (ink.len > 0 and (ink[0] != '#' or colormod.parse(ink) == null)) return error.BadManifest;
+
+		return .{
+			.id = id,
+			.kind = kind,
+			.version = version,
+			.build = "",
+			.provides = &.{},
+			.hyprland = "",
+			.command = command,
+			.atlas = atlas,
+			.title = cfg.string("title", arena) orelse id,
+			.ink = ink,
+		};
+	}
 
 	if (kind == .transition) {
 		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return error.BadManifest;
@@ -2079,6 +2136,123 @@ pub fn transition(io: Io, arena: Allocator, id: []const u8) ?Transition {
 		.names = names.items,
 		.values = values.items,
 	};
+}
+
+pub const Wallpaper = struct {
+	id: []const u8,
+	dir: []const u8,
+	command: []const []const u8,
+	atlas: []const u8,
+	title: []const u8,
+	ink: []const u8,
+	preview: []const u8,
+};
+
+/// A `wallpaper` plugin by id, whether or not the load list enables it.
+pub fn wallpaper(io: Io, arena: Allocator, id: []const u8) ?Wallpaper {
+	return wallpaperIn(io, arena, defaultPaths(io, arena), id);
+}
+
+/// The wallpaper plugins the load list enables, in load order.
+pub fn wallpapers(io: Io, arena: Allocator) []const Wallpaper {
+	const paths = defaultPaths(io, arena);
+	const body = proc.readFile(io, arena, paths.load) catch return &.{};
+	const cfg = configmod.Config.parse(arena, body) catch return &.{};
+	const ids = cfg.strings("load", arena) catch return &.{};
+
+	var out: std.ArrayListUnmanaged(Wallpaper) = .empty;
+	for (ids) |id| {
+		const found = wallpaperIn(io, arena, paths, id) orelse continue;
+		out.append(arena, found) catch break;
+	}
+	return out.items;
+}
+
+/// A wallpaper plugin only when the load list enables it.
+pub fn enabledWallpaper(io: Io, arena: Allocator, id: []const u8) ?Wallpaper {
+	for (wallpapers(io, arena)) |found| {
+		if (std.mem.eql(u8, found.id, id)) return found;
+	}
+	return null;
+}
+
+fn wallpaperIn(io: Io, arena: Allocator, paths: Paths, id: []const u8) ?Wallpaper {
+	if (!validId(id)) return null;
+
+	const dir = for ([_][]const u8{ paths.repo, paths.data }) |root| {
+		const candidate = std.fmt.allocPrint(arena, "{s}/{s}", .{ root, id }) catch return null;
+		if (isDir(io, candidate)) break candidate;
+	} else return null;
+
+	const body = proc.readFile(io, arena, std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dir}) catch return null) catch return null;
+	const manifest = parseManifest(arena, id, body) catch return null;
+	if (manifest.kind != .wallpaper) return null;
+
+	const preview = std.fmt.allocPrint(arena, "{s}/preview.png", .{dir}) catch return null;
+	return .{
+		.id = manifest.id,
+		.dir = dir,
+		.command = manifest.command,
+		.atlas = manifest.atlas,
+		.title = manifest.title,
+		.ink = manifest.ink,
+		.preview = if (proc.exists(io, preview)) preview else "",
+	};
+}
+
+test "a wallpaper plugin lookup finds its folder and optional preview" {
+	const io = std.testing.io;
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	try tmp.dir.createDirPath(io, "repo/scene");
+	try tmp.dir.writeFile(io, .{ .sub_path = "repo/scene/plugin.toml", .data = "id = \"scene\"\nkind = \"wallpaper\"\nversion = \"1\"\nengine = \"terminal\"\ncommand = [\"./run\"]\n" });
+
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+	const paths: Paths = .{ .load = "", .repo = try std.fmt.allocPrint(a, "{s}/repo", .{root}), .data = "/nonexistent", .state = "" };
+
+	const bare = wallpaperIn(io, a, paths, "scene").?;
+	try std.testing.expectEqualStrings("", bare.preview);
+	try std.testing.expect(std.mem.endsWith(u8, bare.dir, "/repo/scene"));
+
+	try tmp.dir.writeFile(io, .{ .sub_path = "repo/scene/preview.png", .data = "x" });
+	try std.testing.expect(std.mem.endsWith(u8, wallpaperIn(io, a, paths, "scene").?.preview, "/repo/scene/preview.png"));
+	try std.testing.expect(wallpaperIn(io, a, paths, "missing") == null);
+}
+
+test "a wallpaper manifest runs an argv program with a known atlas" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const head = "id = \"torus\"\nkind = \"wallpaper\"\nversion = \"1\"\nengine = \"terminal\"\n";
+	const manifest = try parseManifest(a, "torus", head ++ "command = [\"python3\", \"scene.py\"]\natlas = \"mono\"\ntitle = \"Torus\"\nink = \"#ffffff\"\n");
+	try std.testing.expectEqual(Kind.wallpaper, manifest.kind);
+	try std.testing.expectEqual(@as(usize, 2), manifest.command.len);
+	try std.testing.expectEqualStrings("scene.py", manifest.command[1]);
+	try std.testing.expectEqualStrings("mono", manifest.atlas);
+	try std.testing.expectEqualStrings("Torus", manifest.title);
+
+	const plain = try parseManifest(a, "torus", head ++ "command = [\"./run\"]\n");
+	try std.testing.expectEqualStrings("ascii8", plain.atlas);
+	try std.testing.expectEqualStrings("torus", plain.title);
+
+	for ([_][]const u8{
+		"command = []\n",
+		"command = \"python3 scene.py\"\n",
+		"command = [\"python3\", 1]\n",
+		"command = [\"./run\"]\natlas = \"emoji\"\n",
+		"command = [\"./run\"]\nink = \"white\"\n",
+		"command = [\"./run\"]\nbuild = \"make\"\n",
+		"command = [\"./run\"]\nfps = 30\n",
+	}) |tail_text| {
+		const text = try std.mem.concat(a, u8, &.{ head, tail_text });
+		try std.testing.expectError(error.BadManifest, parseManifest(a, "torus", text));
+	}
+	try std.testing.expectError(error.BadManifest, parseManifest(a, "torus", "id = \"torus\"\nkind = \"wallpaper\"\nversion = \"1\"\nengine = \"glsl\"\ncommand = [\"./run\"]\n"));
 }
 
 test "a transition manifest needs a duration and keeps its easing and ink moment" {

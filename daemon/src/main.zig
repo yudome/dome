@@ -46,6 +46,7 @@ const iconsmod = @import("primitives/icons.zig");
 const cli = @import("cli.zig");
 const memmod = @import("mem.zig");
 const tiles = @import("tiles.zig");
+const terminal = @import("terminal.zig");
 const json = @import("primitives/json.zig");
 const sleep = @import("primitives/sleep.zig");
 const environ = @import("primitives/environ.zig");
@@ -77,6 +78,7 @@ pub const Context = struct {
 	audio: *audio.Audio,
 	wallpaper: *wallpaper.Wallpaper,
 	ink: *ink.Ink,
+	terminal: *terminal.Terminal,
 	lockscreen: *lockscreen.Lockscreen,
 	bar: *bar.Bar,
 	launcher: *launcher.Launcher,
@@ -334,18 +336,35 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 			const path = json.textAt(target, "path");
 			const band = json.integer(json.field(target, "band"));
 
-			if (path.len > 0) {
+			if (wallpaper.pluginId(path)) |id| {
+				var arena = std.heap.ArenaAllocator.init(context.allocator);
+				defer arena.deinit();
+				if (plugins.enabledWallpaper(context.io, arena.allocator(), id)) |found| {
+					context.wallpaper.save(path);
+					context.ink.scene(true);
+					if (found.ink.len > 0) context.ink.paintAll(found.ink);
+					context.terminal.apply(id);
+				}
+			} else if (path.len > 0) {
 				const fade = if (json.field(target, "fade")) |_| json.flag(target, "fade") else true;
 				const output = json.textAt(target, "output");
-				if (output.len == 0) context.wallpaper.save(path);
+				if (output.len == 0) {
+					context.wallpaper.save(path);
+					if (context.terminal.active()) context.terminal.apply("");
+					context.ink.scene(false);
+				}
 				context.ink.apply(path, band, json.textAt(target, "transition"), fade, output);
 			}
 		}
 
+		const scene = context.terminal.active();
 		if (json.flag(wp_cmd, "scan")) context.wallpaper.reload();
-		if (json.field(wp_cmd, "play") != null) wayland.play();
-		if (json.field(wp_cmd, "settle") != null) wayland.settle();
-		if (json.field(wp_cmd, "pause")) |paused| wayland.pause(paused == .bool and paused.bool);
+		if (json.field(wp_cmd, "play") != null) if (scene) context.terminal.play() else wayland.play();
+		if (json.field(wp_cmd, "settle") != null) if (scene) context.terminal.settle() else wayland.settle();
+		if (json.field(wp_cmd, "pause")) |paused| {
+			const flag = paused == .bool and paused.bool;
+			if (scene) context.terminal.pause(flag) else wayland.pause(flag);
+		}
 		if (json.field(wp_cmd, "frame")) |frame| context.ink.saveStill(json.textAt(frame, "path"), json.numberAt(frame, "t"));
 
 		return;
@@ -506,8 +525,9 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "files-index")) return files.command(io, args);
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
 
+	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>]\n", .{});
+		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
 		return;
 	}
 
@@ -597,9 +617,14 @@ fn run(io: std.Io) !void {
 
 	const wallpaper_provider = try wallpaper.Wallpaper.create(allocator, io, hub);
 	try hub.add(wallpaper_provider.provider());
+	const terminal_engine = try terminal.Terminal.create(allocator, io);
+	terminal_engine.hub = hub;
+	wallpaper_provider.terminal = terminal_engine;
+	plugins_provider.reloaded = .{ .ctx = wallpaper_provider, .run = wallpaper.Wallpaper.reloadThunk };
 
 	const ink_provider = try ink.Ink.create(allocator, io, hub);
 	ink_provider.attach(wallpaper_provider);
+	ink_provider.engine = terminal_engine;
 	const stills_store = try stills.Stills.create(allocator, io);
 	ink_provider.stills = stills_store;
 	wallpaper_provider.onRescan(.{ .ctx = ink_provider, .run = ink.Ink.rescanned });
@@ -608,6 +633,8 @@ fn run(io: std.Io) !void {
 	const lockscreen_provider = try lockscreen.Lockscreen.create(allocator, io, hub);
 	lockscreen_provider.wallpaper = wallpaper_provider;
 	lockscreen_provider.stills = stills_store;
+	lockscreen_provider.terminal = terminal_engine;
+	terminal_engine.onSnapshot(.{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.snapshotThunk });
 	const refresh_lock: stills.Hook = .{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.refreshThunk };
 	ink_provider.changed = refresh_lock;
 	stills_store.analysed = refresh_lock;
@@ -679,6 +706,7 @@ fn run(io: std.Io) !void {
 		.audio = audio_provider,
 		.wallpaper = wallpaper_provider,
 		.ink = ink_provider,
+		.terminal = terminal_engine,
 		.lockscreen = lockscreen_provider,
 		.bar = bar_provider,
 		.launcher = launcher_provider,
@@ -736,6 +764,11 @@ fn run(io: std.Io) !void {
 	try audio_provider.start();
 	try wallpaper_provider.start();
 	try ink_provider.start();
+	terminal_engine.start() catch |err| std.debug.print("grid: {s}\n", .{@errorName(err)});
+	if (wallpaper_provider.activePlugin(allocator)) |id| {
+		ink_provider.scene(true);
+		terminal_engine.apply(id);
+	}
 	try lockscreen_provider.start();
 	try bar_provider.start();
 	try launcher_provider.start();

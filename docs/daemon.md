@@ -31,6 +31,7 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 - `src/cli.zig` - `state`, `doctor`, `bench`, `parity`, `call`, `mcp`.
 - `src/mem.zig` - `yudae mem`: memory and CPU of quickshell, Hyprland and yudaemond, budgets, leak and blame runs (docs/perf.md).
 - `src/tiles.zig` - the tile socket for the wallpaper picker.
+- `src/terminal.zig` - the terminal wallpaper engine and its grid socket.
 - `src/mcp.zig` - stdio JSON-RPC tools.
 - `src/providers/<name>.zig` - one job each.
 - `src/primitives/` - code used twice.
@@ -67,6 +68,41 @@ yudaemond draws the wallpaper itself; there is no awww. `src/c/wallrender.c` run
 - Tiles: `$XDG_RUNTIME_DIR/yudaemond-tiles.sock` serves decoded tiles to the shell. A client writes `<w> <h> <path>\n` and reads `<w> <h>\n` plus w*h*4 bytes of RGBA, the image cover-cropped to exactly that size (`wr_tile` in `imgdecode.c`: the decoders above, then a center crop and an area scale), or `0 0` when it cannot decode. One request per connection; nothing is cached. The native plugin's `image://tile/<w>x<h>/<percent-encoded path>` provider uses it and drops its CPU copy once the texture is uploaded, so a picker tile lives only on the GPU and only while the picker shows it.
 - Checks: `yudae transition check <file>` compiles a transition on the real driver. `yudae bench wallpaper <files>` and `yudae bench wallpaper --live <file> [s]` (docs/perf.md).
 - `xmake wallpaper-check [all|daemon|images|video|controls|fullscreen|still|outputs]` runs every check above against the live session after `xmake install`: inks per transition, idle with no GPU context, video pacing and settle, play/pause/settle, a real fullscreen window, filmstrip, preview, saved still frame, zero copy, audio cork, hotplugged outputs and the VM share. It makes its own fixtures in `~/.cache/yudae/wallpaper-check`, opens and closes a terminal, creates and removes a headless output, and puts the original wallpaper back. `wallpaper.stats` is the counter it reads.
+
+## Terminal wallpapers
+
+A `wallpaper` plugin (docs/plugins.md) is a terminal program. `src/terminal.zig` runs it and Quickshell only draws:
+
+```
+plugin program --PTY--> libvterm (src/c/term.c) --> cell grid --grid socket--> GridSource (shell/native)
+```
+
+- Spawn: `forkpty`, argv from the manifest, cwd the plugin folder, the parent's environment plus `TERM`, `COLORTERM`, `COLUMNS`, `LINES`; every other fd closed, `PDEATHSIG`. The grid is sized from the focused output's logical size in 10x20 cells and shared by every output and the lock; presenters letterbox.
+- One loop thread owns every fd: PTY reads feed libvterm, a frame is cut at the end of each synchronized update (`CSI ? 2026 l`) or after 4 ms of silence (20 ms at most), and frames go out to presenters. Commands only set state and wake it.
+- Lifecycle: `SIGTERM` (then `SIGKILL` after 500 ms) on plugin change; a crash restarts after 1 s, logged once; `exit(0)` freezes. The program runs only while a presenter is connected and it is playing or locked, and not paused, hidden by a pause rule or asleep; otherwise it is `SIGSTOP`ped.
+- Behaviour: apply plays; the desktop settles `wallpaperSceneSettleMs` (2500, 0 = never) after the program first runs. The lock loops for its whole length and unlock settles again. `wallpaper.play`, `wallpaper.settle` and `wallpaper.pause true|false` act on the program while a plugin is the wallpaper, on wallrender otherwise. `wallpaperPause` rules hide it like a video; logind `PrepareForSleep` stops it.
+- Active value: `wallpaper.apply {path: "plugin:<id>"}` stores `plugin:<id>` as the wallpaper; only plugins the load list enables apply. `activePath` is null for it, so lock and VM-sharing code takes the grid branch. wallrender is paused while a plugin is active and resumes when a file is applied.
+- Snapshot: on settle and lock changes the lockscreen profile copies the latest frame to `grid.bin` next to `profile.json`. The lock entry is `{"grid": path, "live": true}` and streams; the greeter's is `"live": false` and shows the file.
+- `wallpaper` part: `plugins` (enabled wallpaper plugins: `id`, `value`, `title`, `atlas`, `preview`) for the picker and `plugin` (`id`, `title`, `atlas`, `socket`, `state`, `cols`, `rows`, `seq`, `clients`) for the active one.
+- Video lock: `wallpaperLockLoop = true` loops videos on the lock (the profile's `loop`); the desktop still settles.
+
+### Grid socket
+
+`$XDG_RUNTIME_DIR/yudaemond-grid.sock`, binary, one stream per client. A client gets the current frame on connect, then every new one. Writes never block: a client still sending an older frame gets only the newest when it catches up. At most 16 clients.
+
+Frame: a 22-byte little-endian header, then `cols * rows` cells of 12 bytes.
+
+| field | type | value |
+| --- | --- | --- |
+| magic | u32 | `YGRD` |
+| version | u8 | 1 |
+| seq | u32 | frame number |
+| cols, rows | u16, u16 | at most 512 x 256 |
+| atlas | u8 | 0 `ascii8`, 1 `mono` |
+| cellW, cellH | u16, u16 | logical pixels, 10 x 20 |
+| bg | u32 | `0xRRGGBB` default background |
+
+A cell is `cp u32` (0 blank; a wide character's second cell is 0), `fg u32` `0xRRGGBB`, `bg u32` `0xRRGGBB` or `0xFFFFFFFF` for the header background. Reverse video is resolved, concealed text is blank. `yudae wallpaper grid [frames]` reads frames like a presenter and prints the last one as text.
 
 ## VM control plane
 

@@ -68,6 +68,7 @@ function doctor(dir, root)
 			mark(os.exists(path_), path_)
 		end
 		mark(os.isfile(path.join(root, "build", "bin", "yudaemond")), "daemon binary")
+		mark(os.isfile("/usr/include/vterm.h") and os.isfile("/usr/lib/libvterm.so"), "libvterm (terminal wallpapers)")
 		mark(os.execv("systemctl", { "--user", "is-enabled", "yudaemond" }, { try = true, stdout = "/dev/null", stderr = "/dev/null" }) == 0, "yudaemond.service")
 		print("")
 	end

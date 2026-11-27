@@ -117,8 +117,10 @@ function run(root)
 			return nil, "bad plugin.toml: " .. err
 		end
 		local transition = data.kind == "transition"
+		local wallpaper = data.kind == "wallpaper"
 		for key in pairs(data) do
-			local extra = transition and (key == "duration" or key == "easing" or key == "ink_at")
+			local extra = (transition and (key == "duration" or key == "easing" or key == "ink_at"))
+				or (wallpaper and (key == "engine" or key == "command" or key == "atlas" or key == "title" or key == "ink"))
 			if not extra and key ~= "id" and key ~= "kind" and key ~= "version" and key ~= "requires" and key ~= "build" and key ~= "provides" then
 				return nil, "unknown manifest keys: " .. key
 			end
@@ -129,11 +131,36 @@ function run(root)
 		if data.id ~= name then
 			return nil, string.format("id %q does not match folder %q", data.id, name)
 		end
-		if data.kind ~= "hypr" and data.kind ~= "theme" and data.kind ~= "shell" and data.kind ~= "app" and data.kind ~= "zsh" and data.kind ~= "daemon" and not transition then
+		if data.kind ~= "hypr" and data.kind ~= "theme" and data.kind ~= "shell" and data.kind ~= "app" and data.kind ~= "zsh" and data.kind ~= "daemon" and not transition and not wallpaper then
 			return nil, string.format("unknown kind %q", tostring(data.kind))
 		end
 		if type(data.version) ~= "string" or data.version == "" then
 			return nil, "version must be a non-empty string"
+		end
+		if wallpaper then
+			for _, key in ipairs({ "build", "provides", "requires" }) do
+				if data[key] ~= nil then return nil, "wallpaper plugin has no " .. key end
+			end
+			if data.engine ~= "terminal" then
+				return nil, "engine must be \"terminal\""
+			end
+			if type(data.command) ~= "table" or #data.command == 0 then
+				return nil, "command must be a non-empty array of strings"
+			end
+			for _, arg in ipairs(data.command) do
+				if type(arg) ~= "string" or arg == "" then return nil, "command must be a non-empty array of strings" end
+			end
+			local atlas = data.atlas == nil and "ascii8" or data.atlas
+			if atlas ~= "ascii8" and atlas ~= "mono" then
+				return nil, "atlas must be ascii8 or mono"
+			end
+			if data.title ~= nil and type(data.title) ~= "string" then
+				return nil, "title must be a string"
+			end
+			if data.ink ~= nil and data.ink ~= "" and not (type(data.ink) == "string" and data.ink:match("^#%x%x%x%x%x%x$")) then
+				return nil, "ink must be #rrggbb"
+			end
+			return data
 		end
 		if transition then
 			for _, key in ipairs({ "build", "provides", "requires" }) do
@@ -360,6 +387,32 @@ function run(root)
 		end
 		return nil
 	end
+	local function check_wallpaper(plugin_dir, data, body)
+		local list = body:match("command%s*=%s*%[(.-)%]")
+		local count = 0
+		for _ in (list or ""):gmatch('"[^"]*"') do count = count + 1 end
+		if count ~= #data.command or (list or ""):gsub('"[^"]*"', ""):find("[^%s,]") then
+			return "command must be an array of strings only"
+		end
+		for _, arg in ipairs(data.command) do
+			if not arg:find("^/") and not arg:find("^%-") and arg:find("[./]") then
+				local file = path.join(plugin_dir, arg)
+				if arg:find("%.%.") or not os.isfile(file) then
+					return "command references a missing file: " .. arg
+				end
+			end
+		end
+		local preview = path.join(plugin_dir, "preview.png")
+		if os.isfile(preview) then
+			local file = io.open(preview, "rb")
+			local head = file and file:read(8) or ""
+			if file then file:close() end
+			if head ~= "\137PNG\r\n\26\n" then
+				return "preview.png is not a png"
+			end
+		end
+		return nil
+	end
 	local function check(root_dir)
 		if not os.isdir(root_dir) then
 			return nil, "missing " .. root_dir
@@ -384,7 +437,13 @@ function run(root)
 				if bad then
 					return nil, name .. ": " .. bad
 				end
-				if data.kind == "transition" then
+				if data.kind == "wallpaper" then
+					local why_wallpaper = check_wallpaper(plugin_dir, data, io.readfile(path.join(plugin_dir, "plugin.toml")))
+					if why_wallpaper then
+						return nil, name .. ": " .. why_wallpaper
+					end
+					print(string.format("ok %s (%s, %s)", name, data.kind, data.engine))
+				elseif data.kind == "transition" then
 					local why_transition = check_transition(plugin_dir)
 					if why_transition then
 						return nil, name .. ": " .. why_transition

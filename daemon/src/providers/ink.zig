@@ -7,10 +7,12 @@ const sock = @import("../primitives/sock.zig");
 const sleep = @import("../primitives/sleep.zig");
 const watch = @import("../primitives/watch.zig");
 const configmod = @import("../primitives/config.zig");
+const colormod = @import("../primitives/color.zig");
 const wayland = @import("../primitives/wayland.zig");
 const plugins = @import("plugins.zig");
 const wallpaper = @import("wallpaper.zig");
 const stills = @import("stills.zig");
+const termmod = @import("../terminal.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -52,6 +54,8 @@ pub const Ink = struct {
 	changed: ?stills.Hook = null,
 	running: bool = false,
 	paused: bool = false,
+	scene_on: bool = false,
+	engine: ?*termmod.Terminal = null,
 	guest: bool = false,
 	shared: std.atomic.Value(u64) = .init(0),
 
@@ -308,9 +312,28 @@ pub const Ink = struct {
 			paused = shouldPause(allocator, mode, monitors, workspaces);
 		}
 
+		if (self.engine) |engine| engine.hide(paused);
 		if (paused == self.paused) return;
 		self.paused = paused;
-		if (self.running) wayland.pause(paused);
+		if (self.running) wayland.pause(paused or self.scene_on);
+	}
+
+	/// A terminal wallpaper is active: the renderer stops drawing under it.
+	pub fn scene(self: *Ink, on: bool) void {
+		self.scene_on = on;
+		if (self.running) wayland.pause(on or self.paused);
+	}
+
+	/// A wallpaper plugin's fixed ink, as the nearest bar ink on every known output.
+	pub fn paintAll(self: *Ink, colour: []const u8) void {
+		const rgb = colormod.parse(colour) orelse return;
+		const luma = (0.2126 * @as(f64, @floatFromInt(rgb[0])) + 0.7152 * @as(f64, @floatFromInt(rgb[1])) + 0.0722 * @as(f64, @floatFromInt(rgb[2]))) / 255.0;
+		const pick = if (luma < 0.5) black_ink else white_ink;
+
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const names = outputs(self.io, arena.allocator()) orelse return;
+		for (names) |name| self.paint(name, pick);
 	}
 
 	fn onEvent(ctx: ?*anyopaque, kind: c_int, output: [*:0]const u8, path: [*:0]const u8, luma: f64) callconv(.c) void {

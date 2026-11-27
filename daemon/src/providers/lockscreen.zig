@@ -10,6 +10,7 @@ const wallpaper = @import("wallpaper.zig");
 const stills = @import("stills.zig");
 const exec = @import("../primitives/exec.zig");
 const hypr = @import("../primitives/hypr.zig");
+const terminal = @import("../terminal.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -44,6 +45,7 @@ pub const Lockscreen = struct {
 	hub: *Hub,
 	wallpaper: ?*wallpaper.Wallpaper = null,
 	stills: ?*stills.Stills = null,
+	terminal: ?*terminal.Terminal = null,
 	locked: std.atomic.Value(bool) = .init(false),
 	mutex: std.Io.Mutex = .init,
 	profile: []u8 = &.{},
@@ -72,6 +74,7 @@ pub const Lockscreen = struct {
 	pub fn start(self: *Lockscreen) !void {
 		var buffer: [512]u8 = undefined;
 		if (self.marker(&buffer, "locked")) |flag| self.locked.store(proc.exists(self.io, flag), .monotonic);
+		if (self.terminal) |engine| engine.lock(self.locked.load(.monotonic));
 		self.loadProfile();
 		const thread = try std.Thread.spawn(.{}, listen, .{self});
 		thread.detach();
@@ -92,7 +95,14 @@ pub const Lockscreen = struct {
 		if (self.marker(&buffer, "locked")) |flag| {
 			if (on) proc.writeFile(self.io, flag, "locked\n") catch {} else std.Io.Dir.cwd().deleteFile(self.io, flag) catch {};
 		}
+		if (self.terminal) |engine| engine.lock(on);
 		if (self.locked.swap(on, .monotonic) != on) self.hub.publish();
+	}
+
+	/// A terminal wallpaper settled or the lock changed: the greeter's grid snapshot follows.
+	pub fn snapshotThunk(ctx: *anyopaque, _: []const u8) void {
+		const self: *Lockscreen = @ptrCast(@alignCast(ctx));
+		self.refresh();
 	}
 
 	fn marker(_: *Lockscreen, buffer: []u8, what: []const u8) ?[]const u8 {
@@ -166,6 +176,7 @@ pub const Lockscreen = struct {
 		const self: *Lockscreen = @ptrCast(@alignCast(userdata.?));
 		var going: c_int = 0;
 		if (sd_bus_message_read(message.?, "b", &going) < 0) return 0;
+		if (self.terminal) |engine| engine.suspendFor(going != 0);
 		if (going != 0) {
 			self.lock();
 			sleep.ms(700);
@@ -238,10 +249,12 @@ pub const Lockscreen = struct {
 		const a = arena.allocator();
 
 		const cfg = configmod.Config.load(self.io, a) catch return;
-		const desktop = if (self.wallpaper) |source| source.activePath(a) orelse "" else "";
+		const plugin = if (self.wallpaper) |source| source.activePlugin(a) else null;
+		const desktop = if (plugin != null) grid_source else if (self.wallpaper) |source| source.activePath(a) orelse "" else "";
 		const home = proc.home(self.io, a);
 		const lock_src = pick(a, home, cfg.string("lockWallpaper", a) orelse "desktop", desktop, desktop);
 		const greeter_src = pick(a, home, cfg.string("greeterWallpaper", a) orelse "lock", desktop, lock_src);
+		const loop = cfg.boolean("wallpaperLockLoop", true);
 
 		const id = machine(self.io, a);
 		var dir = std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ proc.repo(self.io, a), profile_dir, id }) catch return;
@@ -256,9 +269,9 @@ pub const Lockscreen = struct {
 		var keep: std.ArrayListUnmanaged([]const u8) = .empty;
 		var out: Writer.Allocating = .init(a);
 		out.writer.writeAll("{\"lock\":") catch return;
-		self.describe(a, &out.writer, dir, lock_src, false, &keep) catch |err| return report(err);
+		self.describe(a, &out.writer, dir, lock_src, false, loop, &keep) catch |err| return report(err);
 		out.writer.writeAll(",\"greeter\":") catch return;
-		self.describe(a, &out.writer, dir, greeter_src, true, &keep) catch |err| return report(err);
+		self.describe(a, &out.writer, dir, greeter_src, true, false, &keep) catch |err| return report(err);
 		out.writer.writeAll(",\"users\":") catch return;
 		writeUsers(&out.writer, proc.readFileOr(self.io, a, "/etc/passwd")) catch return;
 		out.writer.writeAll(",\"sessions\":") catch return;
@@ -273,7 +286,8 @@ pub const Lockscreen = struct {
 		std.debug.print("yudaemond: lockscreen profile {s}\n", .{file});
 	}
 
-	fn describe(self: *Lockscreen, a: Allocator, w: *Writer, dir: []const u8, src: []const u8, copy: bool, keep: *std.ArrayListUnmanaged([]const u8)) !void {
+	fn describe(self: *Lockscreen, a: Allocator, w: *Writer, dir: []const u8, src: []const u8, copy: bool, loop: bool, keep: *std.ArrayListUnmanaged([]const u8)) !void {
+		if (std.mem.eql(u8, src, grid_source)) return self.describeGrid(a, w, dir, !copy, keep);
 		const stat = std.Io.Dir.cwd().statFile(self.io, src, .{}) catch {
 			try w.writeAll("{\"source\":\"\",\"video\":false}");
 			return;
@@ -317,11 +331,24 @@ pub const Lockscreen = struct {
 
 		try w.writeAll("{\"source\":");
 		try json.write(w, media);
-		try w.print(",\"video\":{},\"still\":{d},\"settleMs\":{d},\"curve\":{d},\"first\":", .{ video, still, entry.settle_ms, entry.curve });
+		try w.print(",\"video\":{},\"loop\":{},\"still\":{d},\"settleMs\":{d},\"curve\":{d},\"first\":", .{ video, video and loop, still, entry.settle_ms, entry.curve });
 		try json.write(w, first);
 		try w.writeAll(",\"rest\":");
 		try json.write(w, rest);
 		try w.writeAll("}");
+	}
+
+	/// The terminal wallpaper's latest grid, copied next to the profile: the lock streams it live
+	/// and uses the file until the stream connects; the greeter has no daemon and shows the file.
+	fn describeGrid(self: *Lockscreen, a: Allocator, w: *Writer, dir: []const u8, live: bool, keep: *std.ArrayListUnmanaged([]const u8)) !void {
+		const engine = self.terminal orelse return w.writeAll("{\"source\":\"\",\"video\":false}");
+		const name = "grid.bin";
+		const path = try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name });
+		try keep.append(a, name);
+		if (engine.latest(a)) |bytes| proc.writeFileAtomic(self.io, a, path, bytes) catch {};
+		try w.writeAll("{\"source\":\"\",\"video\":false,\"grid\":");
+		try json.write(w, if (proc.exists(self.io, path)) path else "");
+		try w.print(",\"live\":{}}}", .{live});
 	}
 
 	fn frame(self: *Lockscreen, a: Allocator, dir: []const u8, key: u64, what: []const u8, src: []const u8, t: f64, keep: *std.ArrayListUnmanaged([]const u8)) ![]const u8 {
@@ -374,6 +401,7 @@ pub const Lockscreen = struct {
 };
 
 const sessions_dir = "/usr/share/wayland-sessions";
+const grid_source = "grid:";
 
 const Session = struct { name: []const u8, exec: []const u8 };
 
@@ -457,6 +485,42 @@ fn pick(a: Allocator, home: []const u8, choice: []const u8, desktop: []const u8,
 	if (std.mem.eql(u8, choice, "lock")) return lock;
 	if (std.mem.startsWith(u8, choice, "~/")) return std.fmt.allocPrint(a, "{s}/{s}", .{ home, choice[2..] }) catch choice;
 	return choice;
+}
+
+test "a terminal wallpaper gives the lock a live grid and the greeter its snapshot" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const dir = buffer[0..try tmp.dir.realPath(io, &buffer)];
+
+	const engine = try terminal.Terminal.create(allocator, io);
+	defer {
+		allocator.free(engine.frame);
+		engine.plugin_arena.deinit();
+		engine.spawn_arena.deinit();
+		allocator.destroy(engine);
+	}
+	engine.frame = try allocator.dupe(u8, "YGRD frame");
+
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	var lock: Lockscreen = .{ .allocator = allocator, .io = io, .hub = &hub, .terminal = engine };
+	var keep: std.ArrayListUnmanaged([]const u8) = .empty;
+
+	var live: Writer.Allocating = .init(a);
+	try lock.describe(a, &live.writer, dir, grid_source, false, true, &keep);
+	const file = try std.fmt.allocPrint(a, "{s}/grid.bin", .{dir});
+	try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{{\"source\":\"\",\"video\":false,\"grid\":\"{s}\",\"live\":true}}", .{file}), live.written());
+	try std.testing.expectEqualStrings("YGRD frame", try proc.readFile(io, a, file));
+
+	var still: Writer.Allocating = .init(a);
+	try lock.describe(a, &still.writer, dir, grid_source, true, false, &keep);
+	try std.testing.expect(std.mem.endsWith(u8, still.written(), "\"live\":false}"));
+	try std.testing.expectEqualStrings("grid.bin", keep.items[0]);
 }
 
 test "cursorpos gives two coordinates" {

@@ -26,7 +26,7 @@ local includes = {
 local links = {
 	"-lc", "-lm", "-lsystemd", "-lpolkit-gobject-1", "-lgio-2.0", "-lgobject-2.0", "-lglib-2.0",
 	"-lwayland-client", "-lwayland-egl", "-lEGL", "-lGLESv2", "-lturbojpeg", "-lwebp",
-	"-lavformat", "-lavcodec", "-lavutil", "-lswscale", "-lswresample", "-lpipewire-0.3",
+	"-lavformat", "-lavcodec", "-lavutil", "-lswscale", "-lswresample", "-lpipewire-0.3", "-lvterm",
 }
 
 -- pinned sources the daemon compiles: fetched once into build/deps (gitignored)
@@ -61,6 +61,7 @@ local c_sources = {
 	c("stillpick.c"),
 	c("audio.c", "-std=gnu11"),
 	c("vpointer.c"),
+	c("term.c", "-std=gnu11"),
 }
 for _, protocol in ipairs(protocols) do
 	table.insert(c_sources, { path.join(gen, protocol[1] .. "-protocol.c"), "-std=c11" })

@@ -51,6 +51,7 @@ test {
 	_ = @import("providers/windows.zig");
 	_ = @import("mem.zig");
 	_ = @import("tiles.zig");
+	_ = @import("terminal.zig");
 	_ = @import("providers/vms.zig");
 	_ = @import("providers/disk/guard.zig");
 	_ = @import("providers/disk/scanner.zig");

@@ -7,6 +7,16 @@ const sleep = @import("../primitives/sleep.zig");
 const inotify = @import("../primitives/watch.zig");
 const config = @import("../primitives/config.zig");
 const strmod = @import("../primitives/str.zig");
+const plugins = @import("plugins.zig");
+const terminal = @import("../terminal.zig");
+
+pub const plugin_prefix = "plugin:";
+
+/// The plugin id of an active value `plugin:<id>`, or null for a file path.
+pub fn pluginId(active: []const u8) ?[]const u8 {
+	if (!std.mem.startsWith(u8, active, plugin_prefix)) return null;
+	return active[plugin_prefix.len..];
+}
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -45,10 +55,20 @@ const Work = struct {
 	preview: []u8,
 };
 
+const PluginOut = struct {
+	id: []const u8,
+	value: []const u8,
+	title: []const u8,
+	atlas: []const u8,
+	preview: []const u8,
+};
+
 const Out = struct {
 	dir: []const u8,
 	active: []const u8,
 	list: []EntryOut,
+	plugins: []const PluginOut,
+	plugin: ?terminal.Status,
 };
 
 pub const Hook = struct {
@@ -70,6 +90,9 @@ pub const Wallpaper = struct {
 	hook: ?Hook = null,
 	working: std.atomic.Value(bool) = .init(false),
 	settle_ms: i32 = 300,
+	terminal: ?*terminal.Terminal = null,
+	found_arena: ?std.heap.ArenaAllocator = null,
+	found: []const plugins.Wallpaper = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Wallpaper {
 		const self = try allocator.create(Wallpaper);
@@ -208,6 +231,9 @@ pub const Wallpaper = struct {
 
 		self.scanDir(expanded, &next, 0);
 
+		var found_arena = std.heap.ArenaAllocator.init(self.allocator);
+		const found = plugins.wallpapers(self.io, found_arena.allocator());
+
 		std.mem.sort(Entry, next.items, {}, struct {
 			fn less(_: void, a: Entry, b: Entry) bool {
 				return std.mem.lessThan(u8, a.path, b.path);
@@ -222,6 +248,9 @@ pub const Wallpaper = struct {
 		self.entries = next;
 		self.setStr(&self.dir, dir);
 		self.setStr(&self.active, active);
+		if (self.found_arena) |*old| old.deinit();
+		self.found_arena = found_arena;
+		self.found = found;
 		if (self.cache.len == 0) self.cache = self.allocator.dupe(u8, cache) catch &.{};
 		if (stat) |info| self.seen_at = info.mtime;
 		self.mutex.unlock(self.io);
@@ -231,6 +260,11 @@ pub const Wallpaper = struct {
 		self.ensureWorker();
 
 		if (self.hook) |hook| hook.run(hook.ctx);
+	}
+
+	pub fn reloadThunk(ctx: *anyopaque) void {
+		const self: *Wallpaper = @ptrCast(@alignCast(ctx));
+		self.reload();
 	}
 
 	pub fn onRescan(self: *Wallpaper, hook: Hook) void {
@@ -451,9 +485,18 @@ pub const Wallpaper = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		if (self.active.len == 0) return null;
+		if (self.active.len == 0 or pluginId(self.active) != null) return null;
 
 		return allocator.dupe(u8, self.active) catch null;
+	}
+
+	/// The id of the active wallpaper plugin, null when the active wallpaper is a file.
+	pub fn activePlugin(self: *Wallpaper, allocator: Allocator) ?[]u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		const id = pluginId(self.active) orelse return null;
+		return allocator.dupe(u8, id) catch null;
 	}
 
 	pub fn save(self: *Wallpaper, path: []const u8) void {
@@ -471,13 +514,13 @@ pub const Wallpaper = struct {
 		const body = std.fmt.allocPrint(self.allocator, "return {{\n    wallpaper = \"{s}\",\n    wallpaperDir = \"{s}\",\n}}\n", .{ path, dir }) catch return;
 		defer self.allocator.free(body);
 
-		proc.writeFileAtomic(self.io, self.allocator, settings, body) catch return;
+		const written = if (proc.writeFileAtomic(self.io, self.allocator, settings, body)) true else |_| false;
 
 		self.mutex.lockUncancelable(self.io);
 		self.setStr(&self.active, path);
-		if (std.Io.Dir.cwd().statFile(self.io, settings, .{})) |info| {
+		if (written) if (std.Io.Dir.cwd().statFile(self.io, settings, .{})) |info| {
 			self.seen_at = info.mtime;
-		} else |_| {}
+		} else |_| {};
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
@@ -505,10 +548,23 @@ pub const Wallpaper = struct {
 			});
 		}
 
+		var found: std.ArrayListUnmanaged(PluginOut) = .empty;
+		for (self.found) |plugin| {
+			try found.append(arena, .{
+				.id = plugin.id,
+				.value = try std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{plugin.id}),
+				.title = plugin.title,
+				.atlas = plugin.atlas,
+				.preview = plugin.preview,
+			});
+		}
+
 		try writer.print("{f}", .{std.json.fmt(Out{
 			.dir = self.dir,
 			.active = self.active,
 			.list = list.items,
+			.plugins = found.items,
+			.plugin = if (self.terminal) |engine| engine.status(arena) else null,
 		}, .{})});
 	}
 };
@@ -622,6 +678,11 @@ test "settings values are read from the lua the shell writes" {
 	try std.testing.expectEqualStrings("~/Pictures/Walls", value(body, "wallpaperDir").?);
 	try std.testing.expect(value(body, "missing") == null);
 	try std.testing.expectEqualStrings("/home/me/wall.png", value(body, "wallpaper").?);
+}
+
+test "an active plugin value is not a file path" {
+	try std.testing.expectEqualStrings("ascii-torus", pluginId("plugin:ascii-torus").?);
+	try std.testing.expect(pluginId("/home/user/wall.png") == null);
 }
 
 test "wallpaper files are the ones the picker shows" {

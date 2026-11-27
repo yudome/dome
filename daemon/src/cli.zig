@@ -16,6 +16,7 @@ const hypr = @import("primitives/hypr.zig");
 const human = @import("human.zig");
 const wayland = @import("primitives/wayland.zig");
 const span = @import("primitives/span.zig");
+const terminal = @import("terminal.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -48,6 +49,45 @@ pub fn fetch(io: Io) ![]u8 {
 	};
 
 	return std.heap.smp_allocator.dupe(u8, message);
+}
+
+/// `yudae wallpaper grid [frames]` reads frames from the grid socket, like a presenter, and prints
+/// the last one as text. Connecting resumes a playing program, so later frames show it moving.
+pub fn wallpaper(io: Io, args: []const []const u8) !void {
+	if (args.len < 3 or !std.mem.eql(u8, args[2], "grid")) {
+		std.debug.print("usage: yudae wallpaper grid [frames]\n", .{});
+		std.process.exit(2);
+	}
+	const allocator = std.heap.smp_allocator;
+	const frames = if (args.len > 3) std.fmt.parseInt(u32, args[3], 10) catch 1 else 1;
+	const path = try terminal.socketPath(io, allocator);
+	var buffer: [16]u8 = undefined;
+	var connection = sock.Connection.connect(path, &buffer) catch {
+		std.debug.print("no grid at {s}: yudaemond is not running a terminal wallpaper\n", .{path});
+		std.process.exit(1);
+	};
+	defer connection.close();
+	const timeout: std.os.linux.timeval = .{ .sec = 3, .usec = 0 };
+	_ = std.os.linux.setsockopt(connection.fd, std.os.linux.SOL.SOCKET, std.os.linux.SO.RCVTIMEO, std.mem.asBytes(&timeout), @sizeOf(std.os.linux.timeval));
+
+	var last: ?[]u8 = null;
+	var count: u32 = 0;
+	while (count < @max(frames, 1)) : (count += 1) {
+		const frame = terminal.readFrame(allocator, connection.fd) catch break;
+		if (last) |old| allocator.free(old);
+		last = frame;
+	}
+	const frame = last orelse {
+		std.debug.print("no frame yet\n", .{});
+		std.process.exit(1);
+	};
+	const header = terminal.decodeHeader(frame).?;
+	const text = try terminal.frameText(allocator, frame);
+	var out: [4096]u8 = undefined;
+	var writer = std.Io.File.stdout().writer(io, &out);
+	try writer.interface.print("# seq {d} {d}x{d} atlas {s} cell {d}x{d} frames {d}\n", .{ header.seq, header.cols, header.rows, if (header.atlas < 2) ([_][]const u8{ "ascii8", "mono" })[header.atlas] else "?", header.cell_w, header.cell_h, count });
+	try writer.interface.writeAll(text);
+	try writer.interface.flush();
 }
 
 pub fn transition(io: Io, args: []const []const u8) !void {
