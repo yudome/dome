@@ -195,7 +195,9 @@ version order, appends a line to `bench/results.jsonl`, and fails if malta's
 total time drops under 80% of `bench/baseline.json`, which the first run on
 each machine writes. The `bench/` folder is gitignored. `--runs=N`, `--json`
 and `--md` (a markdown table with wall time, peak RAM and CPU time) work after `--`, `MALTA_BENCH_DB` picks the database folder, and
-`MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate.
+`MALTA_BENCH_NO_SPEED_GATE=1` skips only the speed gate. `--only=<text>` runs
+only cases whose group or command contains it (`--only=uninstall` for a quick
+loop), and `--from=<file>` renders a saved result without running anything.
 
 The "first run" column is the one-off cost of building the index after the
 databases change. One shared module (`src/core/unpack.zig`) unpacks gzip, zstd,
@@ -206,12 +208,13 @@ threads, keeping one core for reading the tar. On a real Arch extra.db (9 MB)
 with 4 cores that takes the first run from about 56 ms to about 30 ms, for about
 34 MB peak RAM instead of 12 MB. On one or two cores it stays at about 56 ms.
 When malta runs the sync itself (`mt update`) it rebuilds the index there.
-`zig build bench -- --net` adds real searches and installs against the real
-repos, the AUR and Flathub, compared with pacman, paru, yay and flatpak. It needs
-internet and a privileged container, so only the GitHub benchmark runs it. AUR
-installs are timed twice: once with every download cache emptied (download +
-install) and once with the files already downloaded (install only). On GitHub's
-runner, 2026-11-26 (searches median of 5, installs of 3):
+`zig build bench -- --net` adds real searches, installs and uninstalls against
+the real repos, the AUR and Flathub, compared with pacman, paru, yay and
+flatpak. It needs internet and a privileged container, so only the GitHub
+benchmark runs it. AUR installs are timed twice: once with every download cache
+emptied (download + install) and once with the files already downloaded
+(install only). On GitHub's runner, 2026-11-26 (searches median of 5, installs
+of 3):
 
 | Task                          | others | mt |
 |-------------------------------|-------:|---:|
@@ -229,6 +232,24 @@ runner, 2026-11-26 (searches median of 5, installs of 3):
 |                               | **mt** | **2.71 s** | **500 ms** |
 | Flatseal from Flathub         | flatpak | 1.43 s | 769 ms |
 |                               | **mt** | **684 ms** | **693 ms** |
+
+An uninstall re-installs the package with the stock tool first, then times the
+removal. On this machine (CachyOS, i7-7700K, median of 3):
+
+| Uninstall                     | tool | wall |
+|-------------------------------|------|-----:|
+| `tree` from the repos         | pacman / paru | 61 / 89 ms |
+|                               | **mt** | **63 ms** |
+| Flatseal from Flathub         | flatpak | 291 ms |
+|                               | **mt** | **22 ms** |
+
+`tests/bench-local.sh` runs the same network benchmark without Docker on an
+Arch host: it builds malta and boots an Arch rootfs in a rootless user
+namespace under `bench/local` (the first run downloads the bootstrap and
+packages), then writes `bench/local/last.md`. It needs `unshare`, `newuidmap`,
+`bsdtar` and `curl`; nothing outside the namespace runs as root.
+`ONLY=uninstall tests/bench-local.sh` is the targeted version, about two
+minutes including setup.
 
 Repo downloads go through `src/core/mirrors.zig`. It reads every mirror of a
 repo from pacman.conf, starts with the fastest ones it measured last time plus
@@ -249,7 +270,10 @@ ostree's static deltas or loose objects and checks every object's checksum
 (`src/core/fpdeploy.zig`). The result is the same files in the same places, so
 `flatpak list`, `run`, `update` and `uninstall` treat it as their own. On
 Flathub, every file malta writes for Flatseal is identical to flatpak's; only
-the order of keys inside the `deploy` file differs.
+the order of keys inside the `deploy` file differs. Uninstalling is native too:
+malta removes the deployment, exports and ref, runs the same triggers as
+install, and prunes the freed objects on the next `mt update`.
+Apps with extensions, several branches or arches still go to flatpak.
 
 Anything unsigned or with a bad checksum stops the install. Anything malta
 can't be sure it would do exactly like flatpak goes to flatpak instead: system
