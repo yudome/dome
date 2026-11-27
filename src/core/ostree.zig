@@ -262,11 +262,21 @@ pub const Summary = struct {
         try r.mkdirs(r.dir, "tmp/cache/summaries");
         var cache = r.dir.openDir(io, "tmp/cache/summaries", .{ .iterate = true }) catch |e| if (r.read_only) try r.dir.openDir(io, ".", .{}) else return e;
         defer cache.close(io);
-        const idx = try r.http.getAlloc(arena, "summary.idx", 64 << 20);
         const idx_name = try std.fmt.allocPrint(arena, "{s}.idx", .{r.remote});
         const sig_name = try std.fmt.allocPrint(arena, "{s}.idx.sig", .{r.remote});
         const old_idx = cache.readFileAlloc(io, idx_name, arena, .limited(64 << 20)) catch null;
         const old_sig = cache.readFileAlloc(io, sig_name, arena, .limited(16 << 20)) catch null;
+        var fresh = false;
+        if (old_idx != null and old_sig != null) {
+            if (cache.statFile(io, idx_name, .{})) |st| {
+                const age = Io.Timestamp.now(io, .real).toNanoseconds() - st.mtime.toNanoseconds();
+                fresh = age >= 0 and age < 5 * 60 * std.time.ns_per_s;
+            } else |_| {}
+        }
+        const idx = if (fresh) old_idx.? else r.http.getAlloc(arena, "summary.idx", 64 << 20) catch |e| blk: {
+            if (old_idx) |x| break :blk x;
+            return e;
+        };
         const same = old_idx != null and old_sig != null and eql(u8, old_idx.?, idx);
 
         const subs = try (Value{ .type = "(a{s(ayaaya{sv})}a{sv})", .data = idx }).child(0);
@@ -276,7 +286,7 @@ pub const Summary = struct {
         } else return error.NoSuchArch;
         const sub_name = try std.fmt.allocPrint(arena, "{s}-{s}-{s}.sub", .{ r.remote, arch, &hex(want) });
         var sub = cache.readFileAlloc(io, sub_name, arena, .limited(1 << 30)) catch null;
-        if (sub != null and !eql(u8, &sha(sub.?), &want)) sub = null;
+        if (sub != null and !same and !eql(u8, &sha(sub.?), &want)) sub = null;
 
         var paths: [2][]const u8 = undefined;
         var out: [2]?[]u8 = .{ null, null };
@@ -303,7 +313,7 @@ pub const Summary = struct {
             var it = cache.iterate();
             while (try it.next(io)) |e| if (!r.read_only and std.mem.startsWith(u8, e.name, sub_name[0 .. sub_name.len - 68]) and std.mem.endsWith(u8, e.name, ".sub") and !eql(u8, e.name, sub_name)) try cache.deleteFile(io, e.name);
         }
-        if (!same) {
+        if (!fresh) {
             try r.writeFile(cache, idx_name, idx, 0o644, true);
             if (sig) |x| try r.writeFile(cache, sig_name, x, 0o644, true);
         }
@@ -617,9 +627,11 @@ pub fn pull(r: *Repo, ref: []const u8, commit: Csum, subpaths: []const []const u
     var name_buf: [43]u8 = undefined;
     const name = deltaName(&name_buf, commit);
 
-    var paths: std.ArrayList([]const u8) = .empty;
-    try paths.append(arena, objectPath(&mbuf, .commitmeta, commit, true));
     const use_delta = subpaths.len == 0 and !(have and !partial);
+    var commitmeta: ?[]const u8 = null;
+    if (have and !use_delta) commitmeta = r.dir.readFileAlloc(io, objectPath(&mbuf, .commitmeta, commit, false), arena, .limited(1 << 20)) catch null;
+    var paths: std.ArrayList([]const u8) = .empty;
+    if (commitmeta == null) try paths.append(arena, objectPath(&mbuf, .commitmeta, commit, true));
     if (use_delta) try paths.appendSlice(arena, &.{
         "config",
         try std.fmt.allocPrint(arena, "delta-indexes/{s}/{s}.index", .{ name[0..2], name[2..] }),
@@ -627,6 +639,7 @@ pub fn pull(r: *Repo, ref: []const u8, commit: Csum, subpaths: []const []const u
     }) else if (!have) try paths.append(arena, objectPath(&cbuf, .commit, commit, true));
     const got = try arena.alloc(?[]u8, paths.items.len);
     try r.fetchAll(arena, paths.items, got);
+    if (commitmeta == null) commitmeta = got[0];
 
     var cdata: ?[]const u8 = if (have) try r.readObject(arena, .commit, commit) else if (!use_delta) got[1] else null;
     var sb: ?Value = null;
@@ -646,7 +659,7 @@ pub fn pull(r: *Repo, ref: []const u8, commit: Csum, subpaths: []const []const u
     }
     const c = cdata orelse return error.NotFound;
     if (!eql(u8, &sha(c), &commit)) return error.BadChecksum;
-    const commitmeta = got[0];
+
     if (r.verify) try r.verifySigs(commitmeta orelse return error.BadSignature, c);
     const cv: Value = .{ .type = commit_type, .data = c };
     const cmeta = try cv.child(0);
@@ -833,7 +846,7 @@ test "pull a signed repo the way flatpak leaves it" {
     const before = f.repo.http.requests.load(.monotonic);
     _ = try Summary.load(&f.repo, a, "x86_64");
     try pull(&f.repo, fixture_ref, e.commit, &.{});
-    try testing.expectEqual(before + 2, f.repo.http.requests.load(.monotonic));
+    try testing.expectEqual(before, f.repo.http.requests.load(.monotonic));
 }
 
 test "a subpath pull fetches only that path and stays partial" {
