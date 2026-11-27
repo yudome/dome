@@ -214,6 +214,34 @@ V1 thread counts are measured too; 8 and 16 threads lose to 1-2 because of lock 
 
 Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Installing them needs root and is asked for at bench time, never done automatically.
 
+## Desktop memory, measured 2026-11-27
+
+`yudae mem` reads `/proc/<pid>/status` and `smaps` of quickshell, Hyprland and yudaemond and splits PSS into heap, js (QML GC heap), gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
+
+- `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `bench/mem.json`; exit 1 over budget or when one of the three is not running.
+- `yudae mem leak [--profile vm]` opens and closes every surface in `bench/mem.json` `leak.surfaces` through `qs ipc`, `warmup` rounds then `rounds` more, and fails when the lowest anonymous memory of the second half of the rounds is more than `growthMb` above the lowest of the first half (a leak raises the floor, garbage-collector noise does not), then waits and runs `check`.
+- `yudae mem blame` opens each surface alone and ranks them by what quickshell grew while it was open, what it kept after close, and the CPU quickshell, Hyprland and yudaemond spent while it showed.
+- `xmake bench mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `xmake bench mem host` only the host check.
+- The vm profile allows yudaemond 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
+- `xmake lint` fails an `Image` with no `sourceSize` and no `image://tile` source.
+
+Found and fixed:
+
+| cause | before | after |
+| --- | --- | --- |
+| picker strip decoded the 9 theme wallpapers (up to 7680x4320) at full size, kept forever | quickshell 1138MB after opening the picker (VM) | tiles from `yudaemond-tiles.sock`, only while shown |
+| picker covers and previews at 1024/1280 sourceSize times the display scale | +110MB while open | +11MB, freed on close |
+| clipboard image preview at full size | unbounded | sized to the preview box |
+| every client parsed the full ~150KB snapshot per publish (vms, network, system tick each second) | 47 full snapshots in 15s, 7.4MB | delta lines, 1-10KB |
+| Hyprland, quickshell and yudaemond loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `lockscreen/session` (Hyprland) and `hypr/envs.lua` (its children) |
+| yudaemond ran EGL for every wallpaper apply, and the driver (NVIDIA shader compiler, Mesa LLVM, `/dev/nvidiactl`) stayed mapped after `eglTerminate` | 196-227MB, 222MB after one fade (guest) | 75MB at login, 106MB after three fades (guest); 97MB host. Stills and `fade` on the CPU and the compositor, login apply 126ms instead of 309-977ms |
+
+Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (15 surfaces, 5 rounds, no growth), Hyprland 145MB, yudaemond 213MB. The same leak run with the old picker: quickshell 1011MB, `FAIL`.
+
+`yudae mem blame` in the guest, open MB: cpu 17.8, wallpaper 10.7, weather 10.6, network 10.5, launcher 9.8, notifications 9.0, the rest under 8.
+
+The rest of quickshell is the Qt Quick scene graph and its driver: about 35MB NVIDIA mappings, 13MB driver libraries, 45MB Qt code, 8-10MB JS heap. Bar-only (no launcher, picker, power menu, lock) measured 191MB against 204MB for the full shell, so the always-loaded surfaces cost little at idle; the cost is per open surface.
+
 ## Rules
 
 - An optimization that breaks parity does not count.

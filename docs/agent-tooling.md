@@ -8,6 +8,7 @@ Everything an agent needs is a CLI or an MCP tool. Never guess a command.
 yudae restart                              # restart yudaemond and wait until it answers
 yudae call <target> <method> [args...]     # -q: quiet no-op if nothing is running
 yudae state | doctor | bench | parity | ui tree
+yudae mem [--maps N] | mem check | mem leak | mem blame   # where RAM and CPU go, budgets (docs/perf.md)
 yudae plugin list | build <id> | load <id> | unload <id> | theme <id> | add <url> | update <id> | reload
 yudae vm <verb> ...                        # same verbs as the MCP tools
 yudae open <vm> [app]                      # open the viewer, or an app inside the guest

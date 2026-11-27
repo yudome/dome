@@ -10,12 +10,14 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 
 - Each provider renders one key of the snapshot.
 - `hub.publish()` coalesces a burst of events into one render (16ms gap) and drops a render identical to the last one.
-- The IPC server sends the full snapshot to every client, one JSON object per line. There is no patch protocol.
+- The IPC server sends the full snapshot to every client, one JSON object per line, unless the client asked for deltas.
+- Deltas: `{"sync":true,"delta":true}` answers with the last published body, then every publish sends `{"rev":R,"ts":T,"t":"delta","base":B,...}` carrying only the providers whose render changed since revision `B`. A client whose revision is not `B` sends the same sync again. `services/Yudae.qml` keeps one property per provider (`parts`), so a delta only wakes the bindings of what changed. The shell used to parse the full ~150KB snapshot several times a second; a delta is usually 1-10KB.
 - `sync` asks for a snapshot after the commands in the same connection, so a caller always sees its own write.
 
 ## IPC messages
 
 - `{"sync":true}` - reply with the current snapshot.
+- `{"sync":true,"delta":true}` - reply with the last published body and switch the connection to delta lines.
 - `{"cmd":{...}}` - a command, routed by `commandThunk` in `main.zig`.
 - `{"dismiss":"id"}` - dismiss a notification or session row.
 - `{"refresh":true}` - re-read provider state.
@@ -27,6 +29,8 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 - `src/hub.zig` - snapshot render, revision, publish coalescing.
 - `src/ipc.zig` - socket server, clients, broadcast.
 - `src/cli.zig` - `state`, `doctor`, `bench`, `parity`, `call`, `mcp`.
+- `src/mem.zig` - `yudae mem`: memory and CPU of quickshell, Hyprland and yudaemond, budgets, leak and blame runs (docs/perf.md).
+- `src/tiles.zig` - the tile socket for the wallpaper picker.
 - `src/mcp.zig` - stdio JSON-RPC tools.
 - `src/providers/<name>.zig` - one job each.
 - `src/primitives/` - code used twice.
@@ -50,7 +54,7 @@ The files under `shell/config/` stay the only store. Edits are one line each, ke
 yudaemond draws the wallpaper itself; there is no awww. `src/c/wallrender.c` runs one render thread with its own Wayland connection: one wlr-layer-shell background surface per output (fractional scale + viewporter, hotplug), frames paced by `wl_surface.frame` so every animation runs at that output's Hz.
 
 - Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through wuffs (the `daemon-deps` xmake target fetches the pinned C file and the layer-shell XML into `build/deps/` and runs wayland-scanner into `build/deps/gen/`), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav.
-- Draw: EGL + GLES 3. Cover scaling on the GPU, one readback into a `wl_shm` buffer per output, then the GL context, textures and decoder are freed. Idle is one buffer per output and no wakeups.
+- Draw: a still image with no transition, and the built-in `fade`, never touch GL. `wr_cover_scale` (swscale, area filter) cover-scales on the CPU straight into the `wl_shm` buffer of each output. The fade puts the new buffer on a subsurface over the old one and steps its `wp_alpha_modifier_v1` multiplier on every frame callback, so the compositor blends; the subsurface is dropped after the parent surface shows the new buffer. Shader transition plugins and video use EGL + GLES 3 and free the context, textures and decoder after. GPU drivers stay mapped once EGL has loaded them, which is why the common paths avoid it. Idle is one buffer per output and no wakeups.
 - Transitions: `none`, built-in `fade` (`wallpaperTransitionMs`) and `transition` plugins (docs/plugins.md). `wallpaper.apply {path, transition?, output?, fade?}`; `wallpaperTransition` picks the default.
 - Ink: measured from the top band of the final frame before the transition starts and published when the eased progress reaches `ink_at`. Same luminance rule as awww's `ink.rs`. Each output keeps its own verdict; the `ink` snapshot and `bar-ink.json` keep their shape.
 - Video (mp4, webm, mkv, mov): `src/c/video.c` decodes through libav with VA-API when present; NVDEC frames reach GL without a copy (`EGL_EXT_image_dma_buf_import`, one NV12 `samplerExternalOES` image), otherwise planes are uploaded. A timerfd presents only when a new video frame is due. `wallpaperVideoLoop = false` plays once on apply and settles on the still frame; `true` loops.
@@ -60,6 +64,7 @@ yudaemond draws the wallpaper itself; there is no awww. `src/c/wallrender.c` run
 - Pause: socket2 events; `wallpaperPause = "fullscreen" | "any-window" | "never"`. Paused means no frames, no decode, audio faded and corked, GL freed.
 - Audio: `wallpaperAudio = false` by default, `wallpaperVolume`. When off the audio track is never opened and no PipeWire stream exists; `wr_audio_opens` is the one gate.
 - VMs: the host writes `$XDG_RUNTIME_DIR/yudae-state/state.json` (and `still.jpg` for videos); the VM control plane shares it read-only as virtiofs tag `yudae-state`, `vm/desktop` mounts it at `/run/yudae-state`, and the guest daemon shows that image with the host's ink. An explicit `wallpaper.apply` in a guest still draws, for tests.
+- Tiles: `$XDG_RUNTIME_DIR/yudaemond-tiles.sock` serves decoded tiles to the shell. A client writes `<w> <h> <path>\n` and reads `<w> <h>\n` plus w*h*4 bytes of RGBA, the image cover-cropped to exactly that size (`wr_tile` in `imgdecode.c`: the decoders above, then a center crop and an area scale), or `0 0` when it cannot decode. One request per connection; nothing is cached. The native plugin's `image://tile/<w>x<h>/<percent-encoded path>` provider uses it and drops its CPU copy once the texture is uploaded, so a picker tile lives only on the GPU and only while the picker shows it.
 - Checks: `yudae transition check <file>` compiles a transition on the real driver. `yudae bench wallpaper <files>` and `yudae bench wallpaper --live <file> [s]` (docs/perf.md).
 - `xmake wallpaper-check [all|daemon|images|video|controls|fullscreen|still|outputs]` runs every check above against the live session after `xmake install`: inks per transition, idle with no GPU context, video pacing and settle, play/pause/settle, a real fullscreen window, filmstrip, preview, saved still frame, zero copy, audio cork, hotplugged outputs and the VM share. It makes its own fixtures in `~/.cache/yudae/wallpaper-check`, opens and closes a terminal, creates and removes a headless output, and puts the original wallpaper back. `wallpaper.stats` is the counter it reads.
 
