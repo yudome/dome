@@ -4,6 +4,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
 const runCapture = @import("../ctx.zig").runCapture;
+const exitCode = @import("../ctx.zig").exitCode;
 const alpmdb = @import("alpmdb.zig");
 const unpack = @import("unpack.zig");
 const ostree = @import("ostree.zig");
@@ -530,14 +531,114 @@ pub fn installArgv(ctx: *const Ctx, ids: []const []const u8) ![]const []const u8
 }
 
 pub fn remove(ctx: *const Ctx, ids: []const []const u8) !void {
+    var cli: std.ArrayList([]const u8) = .empty;
+    for (ids) |id| if (!fastRemove(ctx, id)) try cli.append(ctx.arena, id);
+    if (cli.items.len == 0) return;
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(ctx.arena, &.{ "flatpak", "uninstall", "-y", "--noninteractive" });
-    try argv.appendSlice(ctx.arena, ids);
+    try argv.appendSlice(ctx.arena, &.{ "flatpak", "uninstall", "-y" });
+    try argv.appendSlice(ctx.arena, cli.items);
     try ctx.run(argv.items);
+}
+
+fn fastRemove(ctx: *const Ctx, id: []const u8) bool {
+    if (ctx.dry_run or ctx.env.get("MALTA_FLATPAK_USER") == null) return false;
+    const io = ctx.io;
+    const a = ctx.arena;
+    const fdir = userDir(ctx, a) catch return false;
+    const F = Io.Dir.cwd().openDir(io, fdir, .{}) catch return false;
+    defer F.close(io);
+
+    var path: [Io.Dir.max_path_bytes]u8 = undefined;
+    var target: [Io.Dir.max_path_bytes]u8 = undefined;
+    const cur = std.fmt.bufPrint(&path, "app/{s}/current", .{id}) catch return false;
+    const n = F.readLink(io, cur, &target) catch return false;
+    const branch = target[0..n];
+    const slash = std.mem.findScalar(u8, branch, '/') orelse return false;
+
+    var app_path: [Io.Dir.max_path_bytes]u8 = undefined;
+    var ad = F.openDir(io, std.fmt.bufPrint(&app_path, "app/{s}", .{id}) catch return false, .{ .iterate = true }) catch return false;
+    defer ad.close(io);
+    var arches: usize = 0;
+    var ai = ad.iterate();
+    while (ai.next(io) catch return false) |e| if (e.kind == .directory) {
+        arches += 1;
+    };
+    if (arches != 1) return false;
+    var bd = ad.openDir(io, branch[0..slash], .{ .iterate = true }) catch return false;
+    defer bd.close(io);
+    var branches: usize = 0;
+    var bi = bd.iterate();
+    while (bi.next(io) catch return false) |e| if (e.kind == .directory) {
+        branches += 1;
+    };
+    if (branches != 1 or hasRelatedRefs(ctx, F, id)) return false;
+
+    var refs: std.ArrayList([]const u8) = .empty;
+    var remotes = F.openDir(io, "repo/refs/remotes", .{ .iterate = true }) catch return false;
+    defer remotes.close(io);
+    var ri = remotes.iterate();
+    while (ri.next(io) catch return false) |e| {
+        if (e.kind != .directory) continue;
+        const p = std.fmt.allocPrint(a, "repo/refs/remotes/{s}/app/{s}/{s}", .{ e.name, id, branch }) catch return false;
+        F.access(io, p, .{}) catch continue;
+        refs.append(a, p) catch return false;
+    }
+    if (refs.items.len == 0) return false;
+
+    const ref = std.fmt.allocPrint(a, "app/{s}/{s}", .{ id, branch }) catch return false;
+    fpdeploy.undeploy(io, fdir, ref);
+    F.access(io, cur, .{}) catch {
+        var freed = false;
+        for (refs.items) |p| {
+            F.deleteFile(io, p) catch continue;
+            freed = true;
+        }
+        fpdeploy.triggers(io, ctx.gpa, fdir, ctx.env.get("FLATPAK_TRIGGERSDIR") orelse "/usr/share/flatpak/triggers") catch {};
+        if (freed) markGc(ctx);
+        return true;
+    };
+    return false;
+}
+
+fn hasRelatedRefs(ctx: *const Ctx, F: Io.Dir, id: []const u8) bool {
+    const io = ctx.io;
+    const a = ctx.arena;
+    var remotes = F.openDir(io, "repo/refs/remotes", .{ .iterate = true }) catch return true;
+    defer remotes.close(io);
+    var it = remotes.iterate();
+    while (it.next(io) catch return true) |e| {
+        if (e.kind != .directory) continue;
+        for ([_][]const u8{ "app", "runtime" }) |kind| {
+            var d = F.openDir(io, std.fmt.allocPrint(a, "repo/refs/remotes/{s}/{s}", .{ e.name, kind }) catch return true, .{ .iterate = true }) catch continue;
+            defer d.close(io);
+            var di = d.iterate();
+            while (di.next(io) catch return true) |r| {
+                if (r.name.len > id.len and startsWith(u8, r.name, id) and r.name[id.len] == '.') return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn markGc(ctx: *const Ctx) void {
+    const p = ctx.path("{s}/flatpak-gc", .{ctx.state_dir}) catch return;
+    if (std.fs.path.dirname(p)) |d| Io.Dir.cwd().createDirPath(ctx.io, d) catch {};
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = p, .data = "1\n" }) catch {};
+}
+
+pub fn gcIfNeeded(ctx: *const Ctx) void {
+    const marker = ctx.path("{s}/flatpak-gc", .{ctx.state_dir}) catch return;
+    Io.Dir.cwd().access(ctx.io, marker, .{}) catch return;
+    const fdir = userDir(ctx, ctx.arena) catch return;
+    const repo = std.fmt.allocPrint(ctx.arena, "--repo={s}/repo", .{fdir}) catch return;
+    var child = std.process.spawn(ctx.io, .{ .argv = &.{ "ostree", repo, "prune", "--refs-only" }, .stdout = .ignore, .stderr = .ignore }) catch return;
+    const term = child.wait(ctx.io) catch return;
+    if (exitCode(term) == 0) Io.Dir.cwd().deleteFile(ctx.io, marker) catch {};
 }
 
 pub fn update(ctx: *const Ctx) !void {
     try ctx.run(&.{ "flatpak", "update", "-y", "--noninteractive" });
+    gcIfNeeded(ctx);
 }
 
 test "looksLikeAppId" {
