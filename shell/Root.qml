@@ -261,6 +261,9 @@ ShellRoot {
 		function killPopups() {
 			shellRoot.closeWidgets();
 			launcherWindow.close();
+
+			if (wallpaperWindow.shown)
+				wallpaperWindow.close();
 		}
 
 		function closeBarPopups() {

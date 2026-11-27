@@ -44,6 +44,7 @@ const files = @import("providers/files/build.zig");
 const disk = @import("providers/disk/disk.zig");
 const iconsmod = @import("primitives/icons.zig");
 const cli = @import("cli.zig");
+const memmod = @import("mem.zig");
 const tiles = @import("tiles.zig");
 const json = @import("primitives/json.zig");
 const sleep = @import("primitives/sleep.zig");
@@ -498,6 +499,7 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "files")) return cli.files(io, args);
 	if (std.mem.eql(u8, command, "doctor")) return cli.doctor(io);
 	if (std.mem.eql(u8, command, "bench")) return cli.bench(io, args);
+	if (std.mem.eql(u8, command, "mem")) return memmod.run(io, args, cli.json_out);
 	if (std.mem.eql(u8, command, "parity")) return cli.parity(io, args);
 	if (std.mem.eql(u8, command, "mcp")) return cli.mcp(io, args);
 	if (std.mem.eql(u8, command, "fsd") or std.mem.eql(u8, command, "yudae-fsd")) return fsd.run(io);
@@ -505,7 +507,7 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
 
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>]\n", .{});
+		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>]\n", .{});
 		return;
 	}
 

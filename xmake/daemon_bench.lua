@@ -6,6 +6,12 @@ function run(root, dir, out)
 	os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
 	local full = path.join(out, "yudaemond")
 	local headless = path.join(out, "yudaemond-headless")
+	if args[1] == "mem" then
+		local host = os.execv(full, { "mem", "check", "--profile", "host" }, { curdir = root, try = true })
+		local vm = args[2] == "host" and 0 or os.execv(full, { "vm", "scenario", "mem-budget" }, { curdir = root, try = true })
+		if host ~= 0 or vm ~= 0 then raise("mem over budget") end
+		return
+	end
 	if verb then
 		local rest = { "bench", verb }
 		for index = 2, #args do

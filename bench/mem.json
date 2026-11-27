@@ -1,0 +1,24 @@
+{
+  "host": {
+    "cpuSeconds": 10,
+    "quickshell": { "rssMb": 400, "cpu": 6 },
+    "Hyprland": { "rssMb": 240, "cpu": 6 },
+    "yudaemond": { "rssMb": 200, "cpu": 3 },
+    "totalRssMb": 800
+  },
+  "vm": {
+    "cpuSeconds": 10,
+    "quickshell": { "rssMb": 300, "cpu": 6 },
+    "Hyprland": { "rssMb": 230, "cpu": 4 },
+    "yudaemond": { "rssMb": 260, "cpu": 6 },
+    "totalRssMb": 720
+  },
+  "leak": {
+    "warmup": 2,
+    "rounds": 6,
+    "stepMs": 450,
+    "settleMs": 3000,
+    "growthMb": 12,
+    "surfaces": ["launcher", "clipboard", "cpu", "memory", "volume", "calendar", "weather", "notifications", "network", "media", "power", "github", "agent", "wallpaper", "powerMenu"]
+  }
+}
