@@ -870,6 +870,9 @@ pub const Terminal = struct {
 			self.settle_ms = @max(0, cfg.integer("wallpaperSceneSettleMs", 2500));
 			self.ease_ms = std.math.clamp(cfg.integer("wallpaperSceneEaseMs", 1800), 0, 10_000);
 		} else |_| {}
+		if (found.settle_ms) |ms| self.settle_ms = ms;
+		if (found.ease_ms) |ms| self.ease_ms = ms;
+		self.clock.k = found.curve orelse 3;
 
 		const size = primarySize(self.io, arena);
 		self.cols = size[0];

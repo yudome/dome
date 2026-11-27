@@ -120,7 +120,7 @@ function run(root)
 		local wallpaper = data.kind == "wallpaper"
 		for key in pairs(data) do
 			local extra = (transition and (key == "duration" or key == "easing" or key == "ink_at"))
-				or (wallpaper and (key == "engine" or key == "command" or key == "atlas" or key == "title" or key == "ink"))
+				or (wallpaper and (key == "engine" or key == "command" or key == "atlas" or key == "title" or key == "ink" or key == "settle" or key == "ease" or key == "curve"))
 			if not extra and key ~= "id" and key ~= "kind" and key ~= "version" and key ~= "requires" and key ~= "build" and key ~= "provides" then
 				return nil, "unknown manifest keys: " .. key
 			end
@@ -159,6 +159,15 @@ function run(root)
 			end
 			if data.ink ~= nil and data.ink ~= "" and not (type(data.ink) == "string" and data.ink:match("^#%x%x%x%x%x%x$")) then
 				return nil, "ink must be #rrggbb"
+			end
+			for _, bound in ipairs({ { "settle", 0, 60000 }, { "ease", 0, 10000 } }) do
+				local value = data[bound[1]]
+				if value ~= nil and (type(value) ~= "number" or value % 1 ~= 0 or value < bound[2] or value > bound[3]) then
+					return nil, string.format("%s must be milliseconds in %d..%d", bound[1], bound[2], bound[3])
+				end
+			end
+			if data.curve ~= nil and (type(data.curve) ~= "number" or data.curve < 1 or data.curve > 8) then
+				return nil, "curve must be in 1..8"
 			end
 			return data
 		end

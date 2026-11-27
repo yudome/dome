@@ -5,3 +5,6 @@ engine = "terminal"
 command = ["python3", "scene.py"]
 atlas = "ascii8"
 title = "ASCII torus"
+settle = 3000
+ease = 2600
+curve = 3

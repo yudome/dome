@@ -100,15 +100,15 @@ def main():
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")
     start = time.monotonic()
     while True:
-        begun = time.monotonic()
+        begun = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
         cols, rows = size()
-        t = float(fixed) if fixed else begun - start
+        t = float(fixed) if fixed else time.monotonic() - start
         sys.stdout.write("\x1b[?2026h" + ansi(render(t, cols, rows), cols, rows) + "\x1b[?2026l")
         sys.stdout.flush()
         if fixed:
             signal.pause()
             continue
-        time.sleep(max(0.0, 1 / FPS - (time.monotonic() - begun)))
+        time.sleep(max(0.0, 1 / FPS - (time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - begun)))
 
 
 if __name__ == "__main__":

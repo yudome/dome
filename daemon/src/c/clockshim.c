@@ -86,7 +86,6 @@ static double scene_monotonic(double now) {
 static int warped(clockid_t id) {
 	switch (id) {
 	case CLOCK_MONOTONIC:
-	case CLOCK_MONOTONIC_RAW:
 	case CLOCK_MONOTONIC_COARSE:
 	case CLOCK_BOOTTIME:
 	case CLOCK_REALTIME:
@@ -114,7 +113,8 @@ int clock_gettime(clockid_t id, struct timespec *ts) {
 	return 0;
 }
 
-/* Sleeps stay real: an absolute deadline on a warped clock becomes the same distance of real time,
+/* CLOCK_MONOTONIC_RAW stays real so a program can pace its frames with it while it animates from
+   the scene clock. Sleeps stay real: an absolute deadline on a warped clock becomes the same distance of real time,
    so the program keeps its frame pace while its content slows. */
 int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct timespec *rem) {
 	pthread_once(&once, open_page);
