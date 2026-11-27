@@ -41,13 +41,18 @@ const env = [_][]const u8{ "MALTA_DBPATH=/tmp/db", "MALTA_PACMAN_CONF=/tmp/bench
 const pacman = [_][]const u8{ "pacman", "--config", "/tmp/bench.conf", "--dbpath", "/tmp/db", "--color", "never" };
 const repos = [_][]const u8{ "core", "extra" };
 
+const Mode = enum { text, json, md };
+
 pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    var mode: enum { text, json, md } = .text;
+    var mode: Mode = .text;
     var inside = false;
     var net = false;
+    var only_fixture = false;
+    var from: ?[]const u8 = null;
+    var only: ?[]const u8 = null;
     var runs: usize = 15;
     var malta: []const u8 = "zig-out/bin/mt";
     for (args[1..]) |a| {
@@ -59,14 +64,25 @@ pub fn main(init: std.process.Init) !u8 {
             inside = true;
         } else if (eql(u8, a, "--net")) {
             net = true;
+        } else if (eql(u8, a, "--fixture")) {
+            only_fixture = true;
+        } else if (std.mem.startsWith(u8, a, "--from=")) {
+            from = a["--from=".len..];
+        } else if (std.mem.startsWith(u8, a, "--only=")) {
+            only = a["--only=".len..];
         } else if (std.mem.startsWith(u8, a, "--runs=")) {
             runs = try std.fmt.parseInt(usize, a["--runs=".len..], 10);
         } else if (!eql(u8, a, "--offline")) malta = a;
     }
-    if (inside) return measure(io, arena, runs, net);
+    if (from) |p| {
+        const body = try Io.Dir.cwd().readFileAlloc(io, p, arena, .unlimited);
+        return render(io, arena, try std.json.parseFromSliceLeaky(Row, arena, body, .{ .ignore_unknown_fields = true }), mode);
+    }
+    if (inside) return measure(io, arena, runs, net, only);
 
     const db = init.environ_map.get("MALTA_BENCH_DB") orelse "bench/db";
     Io.Dir.cwd().access(io, try std.fmt.allocPrint(arena, "{s}/sync/extra.db", .{db}), .{}) catch try fixture(io, arena, db);
+    if (only_fixture) return 0;
 
     var argv: std.ArrayList([]const u8) = .empty;
     try argv.appendSlice(arena, &.{ "docker", "run", "--rm" });
@@ -83,7 +99,16 @@ pub fn main(init: std.process.Init) !u8 {
     std.debug.print("{s}", .{res.stderr});
     if (res.term != .exited or res.term.exited != 0) return 1;
     const row = try std.json.parseFromSliceLeaky(Row, arena, res.stdout, .{});
+    _ = try render(io, arena, row, mode);
 
+    try Io.Dir.cwd().createDirPath(io, "bench");
+    const history = Io.Dir.cwd().readFileAlloc(io, "bench/results.jsonl", arena, .unlimited) catch "";
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = "bench/results.jsonl", .data = try std.fmt.allocPrint(arena, "{s}{f}\n", .{ history, std.json.fmt(row, .{}) }) });
+    if (row.accuracy and init.environ_map.get("MALTA_BENCH_NO_SPEED_GATE") != null) return 0;
+    return gate(io, arena, row);
+}
+
+fn render(io: Io, arena: Allocator, row: Row, mode: Mode) !u8 {
     var buf: [8192]u8 = undefined;
     var out = Io.File.stdout().writer(io, &buf);
     switch (mode) {
@@ -92,12 +117,7 @@ pub fn main(init: std.process.Init) !u8 {
         .md => try markdown(io, arena, &out.interface, row),
     }
     try out.interface.flush();
-
-    try Io.Dir.cwd().createDirPath(io, "bench");
-    const history = Io.Dir.cwd().readFileAlloc(io, "bench/results.jsonl", arena, .unlimited) catch "";
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = "bench/results.jsonl", .data = try std.fmt.allocPrint(arena, "{s}{f}\n", .{ history, std.json.fmt(row, .{}) }) });
-    if (row.accuracy and init.environ_map.get("MALTA_BENCH_NO_SPEED_GATE") != null) return 0;
-    return gate(io, arena, row);
+    return 0;
 }
 
 fn table(w: *Io.Writer, row: Row) !void {
@@ -123,14 +143,16 @@ fn markdown(io: Io, arena: Allocator, w: *Io.Writer, row: Row) !void {
         if (std.mem.startsWith(u8, l, "model name")) break std.mem.trim(u8, l[std.mem.findScalar(u8, l, ':').? + 1 ..], " ");
     } else "unknown CPU";
     try w.print("### malta vs pacman\n\nLinux {s} · {s} × {d} · {d} installed · {d:.1} MB extra.db · median of {d} runs\n\n", .{ std.mem.trim(u8, proc(io, arena, "/proc/sys/kernel/osrelease"), "\n"), model, std.Thread.getCpuCount() catch 0, row.installed, @as(f64, @floatFromInt(row.extraDbBytes)) / 1e6, row.runs });
-    try timingTable(w, row.timings);
-    if (row.net.len > 0) {
-        var ni: usize = 0;
-        while (ni < row.net.len and row.net[ni].kind == .cmd) ni += 1;
-        var nu = ni;
-        while (nu < row.net.len and row.net[nu].kind == .install) nu += 1;
+    if (row.timings.len > 0) try timingTable(w, row.timings);
+    var ni: usize = 0;
+    while (ni < row.net.len and row.net[ni].kind == .cmd) ni += 1;
+    var nu = ni;
+    while (nu < row.net.len and row.net[nu].kind == .install) nu += 1;
+    if (ni > 0) {
         try w.print("\n### With the network: real repos, AUR and Flathub\n\nMedian of 5 runs. mt searches its local AUR and Flathub indexes, which it refreshes in the background at most once an hour. Faster is against the first command in each group.\n\n", .{});
         try timingTable(w, row.net[0..ni]);
+    }
+    if (nu > ni) {
         try w.print("\n### Installs: download and install time\n\nMedian of 3 runs each. Download + install starts with nothing cached; install only runs again with the package already downloaded (and, for the AUR, already built). Download is the difference. Faster compares download + install.\n\n| Test | Command | Download + install | Install only | Download | Peak RAM | Faster |\n|:--|:--|--:|--:|--:|--:|--:|\n", .{});
         var group: []const u8 = "";
         var base: f64 = 0;
@@ -141,14 +163,16 @@ fn markdown(io: Io, arena: Allocator, w: *Io.Writer, row: Row) !void {
             try w.print("| {s} | {s} | {d:.0} ms | {d:.0} ms | {d:.0} ms | {d:.1} MB | ", .{ if (first) t.group else "", t.label, t.ms, t.cachedMs, @max(0, t.ms - t.cachedMs), t.rssKb / 1024 });
             if (!t.ok) try w.print("failed |\n", .{}) else if (first) try w.print("|\n", .{}) else try w.print("{d:.1}x |\n", .{base / t.ms});
         }
-        if (nu < row.net.len) {
-            try w.print("\n### Uninstalls\n\nMedian of 3 runs each. Every run installs the package again with the stock tool first, then times the uninstall. Faster is against the first command in each group.\n\n", .{});
-            try timingTable(w, row.net[nu..]);
-        }
     }
-    try w.print("\n| Sanity check | pacman | malta | |\n|:--|--:|--:|:-:|\n", .{});
-    for (row.checks) |c| try w.print("| {s} | {d} | {d} | {s} |\n", .{ c.label, c.pacman, c.malta, if (c.pacman == c.malta) "ok" else "**differs**" });
-    try w.print("\n- vercmp: {d} pairs, {d} differ from pacman, {d:.1} ns/op\n- index load: p50 {d:.0} us, p99 {d:.0} us\n- malta total: {d:.1} ms\n", .{ row.vercmpPairs, row.vercmpMismatches, row.vercmpNs, row.indexLoadP50Us, row.indexLoadP99Us, maltaMs(row) });
+    if (nu < row.net.len) {
+        try w.print("\n### Uninstalls\n\nMedian of 3 runs each. Every run installs the package again with the stock tool first, then times the uninstall. Faster is against the first command in each group.\n\n", .{});
+        try timingTable(w, row.net[nu..]);
+    }
+    if (row.checks.len > 0) {
+        try w.print("\n| Sanity check | pacman | malta | |\n|:--|--:|--:|:-:|\n", .{});
+        for (row.checks) |c| try w.print("| {s} | {d} | {d} | {s} |\n", .{ c.label, c.pacman, c.malta, if (c.pacman == c.malta) "ok" else "**differs**" });
+    }
+    if (row.vercmpPairs > 0) try w.print("\n- vercmp: {d} pairs, {d} differ from pacman, {d:.1} ns/op\n- index load: p50 {d:.0} us, p99 {d:.0} us\n- malta total: {d:.1} ms\n", .{ row.vercmpPairs, row.vercmpMismatches, row.vercmpNs, row.indexLoadP50Us, row.indexLoadP99Us, maltaMs(row) });
 }
 
 fn timingTable(w: *Io.Writer, ts: []const Timing) !void {
@@ -196,7 +220,12 @@ fn maltaMs(row: Row) f64 {
     return sum;
 }
 
-fn measure(io: Io, arena: Allocator, runs: usize, net: bool) !u8 {
+fn wanted(only: ?[]const u8, group: []const u8, label: []const u8) bool {
+    const o = only orelse return true;
+    return std.mem.find(u8, group, o) != null or std.mem.find(u8, label, o) != null;
+}
+
+fn measure(io: Io, arena: Allocator, runs: usize, net: bool, only: ?[]const u8) !u8 {
     _ = try std.process.run(arena, io, .{ .argv = &.{ "cp", "-r", "/db", "/tmp/db" } });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = "/tmp/bench.conf", .data = conf });
 
@@ -232,11 +261,13 @@ fn measure(io: Io, arena: Allocator, runs: usize, net: bool) !u8 {
         .{ "pending updates (no network)", "mt update --check (first run)", true, &.{ "/malta", "update", "--check" } },
         .{ "pending updates (no network)", "mt update --check", false, &.{ "/malta", "update", "--check" } },
     };
-    var timings: [cases.len]Timing = undefined;
+    var sel: std.ArrayList(Case) = .empty;
+    for (cases) |c| if (wanted(only, c[0], c[1])) try sel.append(arena, c);
+    const timings = try arena.alloc(Timing, sel.items.len);
     const ms = try arena.alloc(f64, runs);
     const kb = try arena.alloc(f64, runs);
     const cpu = try arena.alloc(f64, runs);
-    for (cases, &timings) |c, *t| {
+    for (sel.items, timings) |c, *t| {
         _ = try quiet(io, c[3]);
         for (ms, kb, cpu) |*m, *k, *u| {
             if (c[2]) Io.Dir.cwd().deleteTree(io, "/tmp/mcache") catch {};
@@ -245,76 +276,82 @@ fn measure(io: Io, arena: Allocator, runs: usize, net: bool) !u8 {
         t.* = .{ .group = c[0], .label = c[1], .ms = median(ms), .rssKb = median(kb), .cpuMs = median(cpu) };
     }
 
-    const checks = [_]Check{
-        .{ .label = "pending updates", .pacman = try count(io, arena, &(P ++ .{"-Qu"}), .any), .malta = try count(io, arena, &.{ "/malta", "update", "--check" }, .arrow) },
-        .{ .label = "explicit installs", .pacman = try count(io, arena, &(P ++ .{"-Qe"}), .any), .malta = try count(io, arena, &.{ "/malta", "list", "--names" }, .any) },
-        .{ .label = "search audio codec", .pacman = try count(io, arena, &(P ++ .{ "-Ss", "audio", "codec" }), .unindented), .malta = try count(io, arena, &.{ "/malta", "search", "--repo", "audio", "codec" }, .repo_line) },
-    };
-
+    var checks_buf: [3]Check = undefined;
+    var checks: []const Check = &.{};
     var pairs: u64 = 0;
     var mismatches: u64 = 0;
-    for (vercmp.vectors) |v| {
-        mismatches += @intFromBool(!try agrees(io, arena, v.a, v.b)) + @intFromBool(!try agrees(io, arena, v.b, v.a));
-        pairs += 2;
-    }
-    var prng = std.Random.DefaultPrng.init(42);
-    const r = prng.random();
-    const chars = "0123456789abcxyz.._+~-:";
-    for (0..3000) |_| {
-        var a: [12]u8 = undefined;
-        var b: [12]u8 = undefined;
-        const la = r.intRangeAtMost(usize, 1, a.len);
-        const lb = r.intRangeAtMost(usize, 1, b.len);
-        for (a[0..la]) |*c| c.* = chars[r.uintLessThan(usize, chars.len)];
-        for (b[0..lb]) |*c| c.* = chars[r.uintLessThan(usize, chars.len)];
-        if (r.boolean()) @memcpy(b[0 .. @min(la, lb) / 2], a[0 .. @min(la, lb) / 2]);
-        mismatches += @intFromBool(!try agrees(io, arena, a[0..la], b[0..lb]));
-        pairs += 1;
-    }
-
-    var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    const sync = try alpmdb.loadSyncIndex(io, arena, "/tmp/db", &repos, "/tmp/bcache/sync.idx");
-    _ = try alpmdb.loadLocalIndex(io, arena, "/tmp/db", "/tmp/bcache/local.idx");
-    var loads: [200]f64 = undefined;
-    for (&loads) |*s| {
-        _ = scratch.reset(.retain_capacity);
-        const start = Io.Timestamp.now(io, .awake);
-        _ = try alpmdb.loadSyncIndex(io, scratch.allocator(), "/tmp/db", &repos, "/tmp/bcache/sync.idx");
-        _ = try alpmdb.loadLocalIndex(io, scratch.allocator(), "/tmp/db", "/tmp/bcache/local.idx");
-        s.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e3;
-    }
-    std.mem.sort(f64, &loads, {}, std.sort.asc(f64));
-
-    var versions: std.ArrayList([]const u8) = .empty;
-    var lines = sync.lines();
-    while (lines.next()) |l| if (alpmdb.parseLine(l)) |p| try versions.append(arena, p.version);
     var ns: [21]f64 = undefined;
-    for (&ns) |*s| {
-        var sum: i64 = 0;
-        const start = Io.Timestamp.now(io, .awake);
-        for (0..20) |_| for (versions.items[1..], versions.items[0 .. versions.items.len - 1]) |a, b| {
-            sum += vercmp.vercmp(a, b);
+    var loads: [200]f64 = undefined;
+    var accurate = true;
+    if (only == null) {
+        checks_buf = .{
+            .{ .label = "pending updates", .pacman = try count(io, arena, &(P ++ .{"-Qu"}), .any), .malta = try count(io, arena, &.{ "/malta", "update", "--check" }, .arrow) },
+            .{ .label = "explicit installs", .pacman = try count(io, arena, &(P ++ .{"-Qe"}), .any), .malta = try count(io, arena, &.{ "/malta", "list", "--names" }, .any) },
+            .{ .label = "search audio codec", .pacman = try count(io, arena, &(P ++ .{ "-Ss", "audio", "codec" }), .unindented), .malta = try count(io, arena, &.{ "/malta", "search", "--repo", "audio", "codec" }, .repo_line) },
         };
-        std.mem.doNotOptimizeAway(sum);
-        s.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / @as(f64, @floatFromInt(20 * (versions.items.len - 1)));
-    }
+        checks = &checks_buf;
 
-    var accurate = mismatches == 0;
-    for (checks) |c| accurate = accurate and c.pacman == c.malta;
+        for (vercmp.vectors) |v| {
+            mismatches += @intFromBool(!try agrees(io, arena, v.a, v.b)) + @intFromBool(!try agrees(io, arena, v.b, v.a));
+            pairs += 2;
+        }
+        var prng = std.Random.DefaultPrng.init(42);
+        const r = prng.random();
+        const chars = "0123456789abcxyz.._+~-:";
+        for (0..3000) |_| {
+            var a: [12]u8 = undefined;
+            var b: [12]u8 = undefined;
+            const la = r.intRangeAtMost(usize, 1, a.len);
+            const lb = r.intRangeAtMost(usize, 1, b.len);
+            for (a[0..la]) |*c| c.* = chars[r.uintLessThan(usize, chars.len)];
+            for (b[0..lb]) |*c| c.* = chars[r.uintLessThan(usize, chars.len)];
+            if (r.boolean()) @memcpy(b[0 .. @min(la, lb) / 2], a[0 .. @min(la, lb) / 2]);
+            mismatches += @intFromBool(!try agrees(io, arena, a[0..la], b[0..lb]));
+            pairs += 1;
+        }
+
+        var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        const sync = try alpmdb.loadSyncIndex(io, arena, "/tmp/db", &repos, "/tmp/bcache/sync.idx");
+        _ = try alpmdb.loadLocalIndex(io, arena, "/tmp/db", "/tmp/bcache/local.idx");
+        for (&loads) |*s| {
+            _ = scratch.reset(.retain_capacity);
+            const start = Io.Timestamp.now(io, .awake);
+            _ = try alpmdb.loadSyncIndex(io, scratch.allocator(), "/tmp/db", &repos, "/tmp/bcache/sync.idx");
+            _ = try alpmdb.loadLocalIndex(io, scratch.allocator(), "/tmp/db", "/tmp/bcache/local.idx");
+            s.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / 1e3;
+        }
+        std.mem.sort(f64, &loads, {}, std.sort.asc(f64));
+
+        var versions: std.ArrayList([]const u8) = .empty;
+        var lines = sync.lines();
+        while (lines.next()) |l| if (alpmdb.parseLine(l)) |p| try versions.append(arena, p.version);
+        for (&ns) |*s| {
+            var sum: i64 = 0;
+            const start = Io.Timestamp.now(io, .awake);
+            for (0..20) |_| for (versions.items[1..], versions.items[0 .. versions.items.len - 1]) |a, b| {
+                sum += vercmp.vercmp(a, b);
+            };
+            std.mem.doNotOptimizeAway(sum);
+            s.* = @as(f64, @floatFromInt(start.untilNow(io, .awake).toNanoseconds())) / @as(f64, @floatFromInt(20 * (versions.items.len - 1)));
+        }
+
+        accurate = mismatches == 0;
+        for (checks) |c| accurate = accurate and c.pacman == c.malta;
+    }
     const row: Row = .{
         .at = Io.Timestamp.now(io, .real).toMilliseconds(),
         .installed = names.items.len,
         .extraDbBytes = (try Io.Dir.cwd().statFile(io, "/tmp/db/sync/extra.db", .{})).size,
         .runs = runs,
-        .timings = &timings,
-        .checks = &checks,
+        .timings = timings,
+        .checks = checks,
         .vercmpPairs = pairs,
         .vercmpMismatches = mismatches,
-        .vercmpNs = std.mem.min(f64, &ns),
-        .indexLoadP50Us = loads[loads.len / 2],
-        .indexLoadP99Us = loads[loads.len * 99 / 100],
+        .vercmpNs = if (only == null) std.mem.min(f64, &ns) else 0,
+        .indexLoadP50Us = if (only == null) loads[loads.len / 2] else 0,
+        .indexLoadP99Us = if (only == null) loads[loads.len * 99 / 100] else 0,
         .accuracy = accurate,
-        .net = if (net) try measureNet(io, arena) else &.{},
+        .net = if (net) try measureNet(io, arena, only) else &.{},
     };
     var buf: [8192]u8 = undefined;
     var out = Io.File.stdout().writer(io, &buf);
@@ -350,24 +387,8 @@ fn installed(io: Io, arena: Allocator, p: []const u8) !bool {
     return res.term == .exited and res.term.exited == 0;
 }
 
-fn measureNet(io: Io, arena: Allocator) ![]const Timing {
+fn measureNet(io: Io, arena: Allocator, only: ?[]const u8) ![]const Timing {
     const U = as_user;
-    try setup(io, arena, null, &.{ "pacman-key", "--init" });
-    try setup(io, arena, null, &.{ "pacman-key", "--populate" });
-    try setup(io, arena, null, &.{ "pacman", "-Syu", "--noconfirm", "--needed", "base-devel", "git", "sudo", "flatpak" });
-    try setup(io, arena, null, &.{ "useradd", "-m", "b" });
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = "/etc/sudoers.d/b", .data = "b ALL=(ALL) NOPASSWD: ALL\n" });
-    try setup(io, arena, null, &.{ "ln", "-s", "/malta", "/usr/local/bin/mt" });
-    for ([_][]const u8{ "paru-bin", "yay-bin" }) |p| {
-        try setup(io, arena, "/home/b", &(U ++ .{ "git", "clone", "-q", try std.fmt.allocPrint(arena, "https://aur.archlinux.org/{s}.git", .{p}) }));
-        try setup(io, arena, try std.fmt.allocPrint(arena, "/home/b/{s}", .{p}), &(U ++ .{ "makepkg", "-si", "--noconfirm" }));
-    }
-    try setup(io, arena, null, &(U ++ .{ "flatpak", "remote-add", "--user", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo" }));
-    try setup(io, arena, null, &(U ++ .{ "flatpak", "update", "--user", "--appstream" }));
-    try setup(io, arena, null, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }));
-    try setup(io, arena, null, &(U ++ .{ "flatpak", "uninstall", "--user", "-y", flatpak_app }));
-    try setup(io, arena, null, &(U ++ .{ "mt", "refresh-aur-index" }));
-
     const Case = struct { []const u8, []const u8, ?[]const u8, Wipe, []const []const u8 };
     const repo = "install from the repos (tree)";
     const aur = "install from the AUR (" ++ aur_pkg ++ ")";
@@ -401,9 +422,52 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
         .{ "uninstall from Flathub (Flatseal)", "flatpak uninstall Flatseal", flatpak_app, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }), &(U ++ .{ "flatpak", "uninstall", "--user", "-y", flatpak_app }) },
         .{ "uninstall from Flathub (Flatseal)", "mt uninstall Flatseal", flatpak_app, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }), &(U ++ .{ "mt", "-y", "uninstall", flatpak_app }) },
     };
-    const out = try arena.alloc(Timing, cases.len + uninstalls.len);
-    const installs = out[0..cases.len];
-    for (cases, installs) |c, *t| {
+    var sel: std.ArrayList(Case) = .empty;
+    for (cases) |c| if (wanted(only, c[0], c[1])) try sel.append(arena, c);
+    var un_sel: std.ArrayList(Un) = .empty;
+    for (uninstalls) |c| if (wanted(only, c[0], c[1])) try un_sel.append(arena, c);
+
+    var need_paru = false;
+    var need_yay = false;
+    var need_flatpak = false;
+    var need_aur = false;
+    for (sel.items) |c| {
+        need_paru = need_paru or std.mem.find(u8, c[1], "paru") != null;
+        need_yay = need_yay or std.mem.find(u8, c[1], "yay") != null;
+        need_flatpak = need_flatpak or std.mem.find(u8, c[0], "Flathub") != null or std.mem.find(u8, c[1], "flatpak") != null or std.mem.find(u8, c[1], "Flatseal") != null;
+        need_aur = need_aur or std.mem.find(u8, c[0], "AUR") != null or std.mem.find(u8, c[1], "aur") != null;
+    }
+    for (un_sel.items) |c| {
+        need_paru = need_paru or std.mem.find(u8, c[1], "paru") != null;
+        need_yay = need_yay or std.mem.find(u8, c[1], "yay") != null;
+        need_flatpak = need_flatpak or std.mem.find(u8, c[0], "Flathub") != null or std.mem.find(u8, c[1], "flatpak") != null or std.mem.find(u8, c[1], "Flatseal") != null;
+        need_aur = need_aur or std.mem.find(u8, c[0], "AUR") != null or std.mem.find(u8, c[1], "aur") != null;
+    }
+
+    try setup(io, arena, null, &.{ "pacman-key", "--init" });
+    try setup(io, arena, null, &.{ "pacman-key", "--populate" });
+    try setup(io, arena, null, &.{ "pacman", "-Syu", "--noconfirm", "--needed", "base-devel", "git", "sudo", "flatpak" });
+    try setup(io, arena, null, &.{ "useradd", "-m", "b" });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = "/etc/sudoers.d/b", .data = "b ALL=(ALL) NOPASSWD: ALL\n" });
+    try setup(io, arena, null, &.{ "ln", "-s", "/malta", "/usr/local/bin/mt" });
+    if (need_paru or need_yay) {
+        for ([_][]const u8{ "paru-bin", "yay-bin" }) |p| {
+            if (!(if (eql(u8, p, "paru-bin")) need_paru else need_yay)) continue;
+            try setup(io, arena, "/home/b", &(U ++ .{ "git", "clone", "-q", try std.fmt.allocPrint(arena, "https://aur.archlinux.org/{s}.git", .{p}) }));
+            try setup(io, arena, try std.fmt.allocPrint(arena, "/home/b/{s}", .{p}), &(U ++ .{ "makepkg", "-si", "--noconfirm" }));
+        }
+    }
+    if (need_flatpak) {
+        try setup(io, arena, null, &(U ++ .{ "flatpak", "remote-add", "--user", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo" }));
+        try setup(io, arena, null, &(U ++ .{ "flatpak", "update", "--user", "--appstream" }));
+        try setup(io, arena, null, &(U ++ .{ "flatpak", "install", "--user", "-y", "flathub", flatpak_app }));
+        try setup(io, arena, null, &(U ++ .{ "flatpak", "uninstall", "--user", "-y", flatpak_app }));
+    }
+    if (need_aur) try setup(io, arena, null, &(U ++ .{ "mt", "refresh-aur-index" }));
+
+    const out = try arena.alloc(Timing, sel.items.len + un_sel.items.len);
+    const installs = out[0..sel.items.len];
+    for (sel.items, installs) |c, *t| {
         const n: usize = if (c[2] == null) 5 else 3;
         const ms = try arena.alloc(f64, n);
         const kb = try arena.alloc(f64, n);
@@ -428,7 +492,7 @@ fn measureNet(io: Io, arena: Allocator) ![]const Timing {
         const res = try std.process.run(arena, io, .{ .argv = c[4] });
         std.debug.print("bench: {s} failed\n{s}{s}\n", .{ c[1], res.stdout, res.stderr });
     }
-    for (uninstalls, out[cases.len..]) |c, *t| {
+    for (un_sel.items, out[sel.items.len..]) |c, *t| {
         const n = 3;
         const ms = try arena.alloc(f64, n);
         const kb = try arena.alloc(f64, n);
