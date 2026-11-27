@@ -233,6 +233,9 @@ of 3):
 | Flatseal from Flathub         | flatpak | 1.43 s | 769 ms |
 |                               | **mt** | **684 ms** | **693 ms** |
 
+On this machine, malta's native Flathub path installs Flatseal in 695 ms
+(88 ms with the app already downloaded), against flatpak's 1.38 s (480 ms).
+
 An uninstall re-installs the package with the stock tool first, then times the
 removal. On this machine (CachyOS, i7-7700K, median of 3):
 
@@ -273,7 +276,11 @@ Flathub, every file malta writes for Flatseal is identical to flatpak's; only
 the order of keys inside the `deploy` file differs. Uninstalling is native too:
 malta removes the deployment, exports and ref, runs the same triggers as
 install, and prunes the freed objects on the next `mt update`.
-Apps with extensions, several branches or arches still go to flatpak.
+Apps with extensions, several branches or arches still go to flatpak. The remote
+summary is cached for five minutes and commit metadata is read from the local
+repository, so repeat installs skip the network; stale or missing data is
+refetched. With no locale set, malta installs without locale files, matching
+flatpak under the C locale, instead of falling back.
 
 Anything unsigned or with a bad checksum stops the install. Anything malta
 can't be sure it would do exactly like flatpak goes to flatpak instead: system
