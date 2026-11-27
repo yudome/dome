@@ -104,7 +104,8 @@ digest=$({
 
 mkdir -p "$WORK/cache" "$MKOSI/pkgs/cache/pacman/pkg"
 keyring=$WORK/cache/$key.keyring.cache
-[ -d "$keyring" ] || cp -r "$GEN/extra/etc/pacman.d/gnupg" "$keyring"
+rm -rf "$keyring"
+cp -r "$GEN/extra/etc/pacman.d/gnupg" "$keyring"
 cacheonly=auto
 if [ -z "$SNAPSHOT" ]; then
 	cacheonly=metadata
@@ -112,6 +113,7 @@ if [ -z "$SNAPSHOT" ]; then
 	cp -u /var/lib/pacman/sync/*.db /var/lib/pacman/sync/*.db.sig "$WORK/cache/$key.metadata.cache/lib/pacman/sync/" 2>/dev/null || true
 	mkdir -p "$GEN/extra/var/lib/pacman/sync"
 	cp /var/lib/pacman/sync/*.db "$GEN/extra/var/lib/pacman/sync/"
+	cp /var/lib/pacman/sync/*.db.sig "$GEN/extra/var/lib/pacman/sync/" 2>/dev/null || true
 fi
 cp -n --reflink=auto /var/cache/pacman/pkg/*.pkg.tar.zst "$MKOSI/pkgs/cache/pacman/pkg/" 2>/dev/null || true
 
@@ -138,7 +140,10 @@ EOF
 started=$(date +%s)
 trash=$MKOSI/trash/$$
 mkdir -p "$trash"
-[ -e "$WORK/out" ] && chmod u+w "$WORK/out" "$WORK"/out/* 2>/dev/null; [ -e "$WORK/out" ] && mv "$WORK/out" "$trash/out"
+if [ -e "$WORK/out" ]; then
+	chmod -R u+w "$WORK/out"
+	mv "$WORK/out" "$trash/out"
+fi
 if [ "$FORCE" -ne 0 ]; then
 	for entry in "$WORK/cache/$key.cache" "$WORK/cache/$key.manifest"; do
 		[ -e "$entry" ] && chmod u+w "$entry" && mv "$entry" "$trash/"
