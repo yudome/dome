@@ -3,6 +3,7 @@ const Io = std.Io;
 const ctxmod = @import("../ctx.zig");
 const Ctx = ctxmod.Ctx;
 const World = @import("world.zig").World;
+const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const eta = @import("../core/eta.zig");
 const flatpak = @import("../core/flatpak.zig");
@@ -10,6 +11,7 @@ const local = @import("../core/local.zig");
 const pacmanconf = @import("../core/pacmanconf.zig");
 const mirrors = @import("../core/mirrors.zig");
 const provider = @import("../core/provider.zig");
+const suggest = @import("../core/suggest.zig");
 const tui = @import("../tui/mod.zig");
 const ui = @import("../ui/mod.zig");
 const translate = @import("../translate/arch.zig");
@@ -165,6 +167,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             return e;
         };
         var missing = false;
+        var candidates: ?[]const suggest.Candidate = null;
         for (aur_q.items) |n| {
             var hit: ?aur.Pkg = null;
             for (found) |p| if (std.mem.eql(u8, p.Name, n)) {
@@ -172,16 +175,51 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             };
             if (hit) |p| {
                 try aur_targets.append(ctx.arena, p);
-            } else {
-                missing = true;
+                continue;
+            }
+            if (candidates == null) candidates = try installCandidates(ctx, &w, opened);
+            var suggested = false;
+            if (suggest.closest(n, candidates.?)) |m| {
+                suggested = true;
+                if (suggest.offer(ctx, m)) {
+                    switch (m.kind) {
+                        .repo => {
+                            try repo_t.append(ctx.arena, m.name);
+                            continue;
+                        },
+                        .extra => if (repos.find(opened, m.name)) |r| {
+                            try added.append(ctx.arena, r);
+                            continue;
+                        },
+                        .flatpak => {
+                            try fp_t.append(ctx.arena, m.name);
+                            continue;
+                        },
+                        .aur => {
+                            const alt = aur.lookup(ctx, &.{m.name}) catch &[_]aur.Pkg{};
+                            var found_alt = false;
+                            for (alt) |p| if (std.mem.eql(u8, p.Name, m.name)) {
+                                try aur_targets.append(ctx.arena, p);
+                                found_alt = true;
+                                break;
+                            };
+                            if (found_alt) continue;
+                        },
+                        .local, .appimage => {},
+                    }
+                }
+            }
+            missing = true;
+            if (!suggested) {
                 ui.err("'{s}' isn't in the repos{s}", .{ n, if (force == .repo) "" else " or the AUR" });
-                var sbuf: [3][]const u8 = undefined;
-                const s = w.suggest(n, &sbuf);
-                if (s.len > 0) ui.plain("    did you mean: {s}?", .{try std.mem.join(ctx.arena, ", ", s)});
                 ui.plain("    try:  mt search {s}", .{n});
             }
         }
         if (missing) return error.NotFound;
+    }
+    if (repo_t.items.len == 0 and aur_targets.items.len == 0 and fp_t.items.len == 0 and files.items.len == 0) {
+        if (added.items.len > 0) return installAdded(ctx, &w, opened, added.items);
+        return;
     }
 
     var plan: ?aur.Plan = null;
@@ -382,6 +420,39 @@ fn hasRow(rows: []const Planned, name: []const u8) bool {
 fn plainRows(ctx: *const Ctx, names: []const []const u8, p: provider.Provider, dep: bool) ![]Planned {
     var out: std.ArrayList(Planned) = .empty;
     for (names) |n| try out.append(ctx.arena, .{ .name = n, .version = "", .size = 0, .dep = dep, .provider = p });
+    return out.items;
+}
+
+fn installCandidates(ctx: *const Ctx, w: *const World, opened: []const repos.Opened) ![]suggest.Candidate {
+    var out: std.ArrayList(suggest.Candidate) = .empty;
+    var it = w.sync.lines();
+    while (it.next()) |line| {
+        const p = alpmdb.parseLine(line) orelse continue;
+        if (w.local.get(p.name) != null) continue;
+        try out.append(ctx.arena, .{ .name = p.name, .source = p.repo, .kind = .repo });
+    }
+    for (opened) |o| {
+        var i: usize = 0;
+        while (repos.names(o, &i)) |r| {
+            if (w.local.get(r.name) != null) continue;
+            try out.append(ctx.arena, .{ .name = r.name, .source = o.repo.name, .kind = .extra });
+        }
+    }
+    if (w.aur) |idx| {
+        var ai = idx.lines();
+        while (ai.next()) |line| {
+            const p = alpmdb.parseLine(line) orelse continue;
+            if (w.local.get(p.name) != null) continue;
+            try out.append(ctx.arena, .{ .name = p.name, .source = "AUR", .kind = .aur });
+        }
+    }
+    if (flatpak.loadIndex(ctx)) |idx| {
+        var fi = idx.lines();
+        while (fi.next()) |line| {
+            const p = alpmdb.parseLine(line) orelse continue;
+            try out.append(ctx.arena, .{ .name = p.name, .source = "Flathub", .kind = .flatpak });
+        }
+    }
     return out.items;
 }
 

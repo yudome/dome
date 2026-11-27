@@ -120,20 +120,6 @@ pub const World = struct {
         const i = std.mem.findScalar(u8, path, '/') orelse return null;
         return path[0..i];
     }
-
-    pub fn suggest(w: *const World, term: []const u8, out: [][]const u8) []const []const u8 {
-        var n: usize = 0;
-        var it = w.sync.lines();
-        while (it.next()) |line| {
-            if (n == out.len) break;
-            const p = alpmdb.parseLine(line) orelse continue;
-            if (std.ascii.findIgnoreCase(p.name, term) != null) {
-                out[n] = p.name;
-                n += 1;
-            }
-        }
-        return out[0..n];
-    }
 };
 
 test "repoOfPath" {
