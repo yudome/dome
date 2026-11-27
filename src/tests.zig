@@ -1,4 +1,5 @@
 test {
+    _ = @import("core/suggest.zig");
     _ = @import("core/vercmp.zig");
     _ = @import("core/alpmdb.zig");
     _ = @import("core/pacmanconf.zig");
