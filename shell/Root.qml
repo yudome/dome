@@ -326,7 +326,6 @@ ShellRoot {
 	}
 
 	PluginWallpaper {
-		covered: lockscreen.covering
 		handing: lockscreen.handing
 		onPresented: if (lockscreen.handing)
 			lockscreen.release()

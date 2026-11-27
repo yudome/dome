@@ -7,7 +7,7 @@ local suppressMaximizeRule = hl.window_rule({
 
 hl.layer_rule({
     name  = "static-shell-layers",
-    match = { namespace = "^(tooltip|launcher)$" },
+    match = { namespace = "^(tooltip|launcher|yudae-wallpaper-plugin)$" },
 
     no_anim = true,
 })

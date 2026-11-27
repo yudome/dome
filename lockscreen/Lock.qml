@@ -11,8 +11,7 @@ Scope {
 	property bool locked: false
 	property bool held: false
 	property bool handing: false
-	readonly property bool covering: root.held && !root.handing
-	readonly property var profile: Yudae.lockscreen.profile || ({})
+	readonly property var profile: Yudae.lockscreen.profile ? Yudae.lockscreen.profile : profileFile.body
 
 	function lock(idle) {
 		if (root.locked)
@@ -49,6 +48,12 @@ Scope {
 
 	PamAuth {
 		id: pam
+	}
+
+	ProfileFile {
+		id: profileFile
+
+		folder: Quickshell.shellDir + "/../cache/.shell/lockscreen"
 	}
 
 	Store {
