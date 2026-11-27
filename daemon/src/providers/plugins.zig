@@ -930,7 +930,17 @@ pub const Plugins = struct {
 		_ = out;
 		const digest = try self.hashSource(arena, dir);
 		const hex = std.fmt.bytesToHex(digest, .lower);
-		return std.fmt.allocPrint(arena, "{s}\n{s}\n", .{ self.hyprland, hex });
+		return std.fmt.allocPrint(arena, "{s}\n{s}\n{s}\n", .{ self.hyprland, self.abiVersions(arena), hex });
+	}
+
+	fn abiVersions(self: *Plugins, arena: Allocator) []const u8 {
+		const result = exec.run(self.io, self.allocator, &.{ "pkg-config", "--modversion", "aquamarine", "hyprutils", "hyprgraphics", "hyprcursor", "hyprlang" }) catch return "";
+		defer result.deinit(self.allocator);
+		if (result.code != 0) return "";
+
+		const joined = arena.dupe(u8, std.mem.trim(u8, result.out, " \t\r\n")) catch return "";
+		std.mem.replaceScalar(u8, joined, '\n', ' ');
+		return joined;
 	}
 
 	fn hashSource(self: *Plugins, arena: Allocator, dir: []const u8) ![32]u8 {
@@ -942,6 +952,9 @@ pub const Plugins = struct {
 
 		var files: std.ArrayListUnmanaged(SourceFile) = .empty;
 
+	/// A plugin only loads into the Hyprland whose API hash it was built
+	/// against, and that hash carries these libraries' versions too: a distro
+	/// rebuild of the same Hyprland version against newer ones needs a rebuild.
 		while (try walker.next(self.io)) |entry| {
 			if (entry.kind != .file) continue;
 			if (ignoredPath(entry.path)) continue;
