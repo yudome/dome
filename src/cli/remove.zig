@@ -19,7 +19,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             return error.BadArgs;
         } else try names.append(ctx.arena, a);
     }
-    var w = try World.load(ctx);
+    var w = if (ctx.yes and names.items.len > 0) try World.loadLocal(ctx) else try World.load(ctx);
     if (names.items.len == 0) {
         if (!tui.available(ctx)) {
             ui.err("what should I uninstall?  e.g.  mt uninstall firefox", .{});
@@ -38,7 +38,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var pac: std.ArrayList([]const u8) = .empty;
     var fps: std.ArrayList([]const u8) = .empty;
     var apps: std.ArrayList([]const u8) = .empty;
-    const installed_fp = if (flatpak.available(ctx)) try flatpak.list(ctx) else &.{};
+    var installed_fp: ?[]const flatpak.App = null;
 
     var missing = false;
     for (names.items) |n| {
@@ -51,9 +51,14 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             continue;
         }
         var is_fp = false;
-        for (installed_fp) |a| if (std.mem.eql(u8, a.id, n)) {
-            is_fp = true;
-        };
+        if (ctx.yes) {
+            is_fp = flatpak.installed(ctx, n);
+        } else {
+            if (installed_fp == null) installed_fp = if (flatpak.available(ctx)) try flatpak.list(ctx) else &.{};
+            for (installed_fp.?) |a| if (std.mem.eql(u8, a.id, n)) {
+                is_fp = true;
+            };
+        }
         if (is_fp) {
             try fps.append(ctx.arena, n);
             continue;
@@ -67,7 +72,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
 
     var rows: std.ArrayList(install.Planned) = .empty;
-    if (pac.items.len > 0) {
+    if (pac.items.len > 0 and !ctx.yes) {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, if (keep_deps) "-Rp" else "-Rsp", "--print-format", "%n %v %s" });
         try argv.appendSlice(ctx.arena, pac.items);
@@ -78,7 +83,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
     for (fps.items) |n| {
         var ver: []const u8 = "";
-        for (installed_fp) |a| if (std.mem.eql(u8, a.id, n)) {
+        for (installed_fp orelse &.{}) |a| if (std.mem.eql(u8, a.id, n)) {
             ver = a.version;
         };
         try rows.append(ctx.arena, .{ .name = n, .version = ver, .size = 0, .dep = false, .provider = .flatpak });
@@ -87,7 +92,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         const ver = if (w.origins.get(n)) |e| e.version else "";
         try rows.append(ctx.arena, .{ .name = n, .version = ver, .size = 0, .dep = false, .provider = .appimage });
     }
-    if (rows.items.len > 0) try install.showPlan(ctx, "Removing", rows.items);
+    if (!ctx.yes and rows.items.len > 0) try install.showPlan(ctx, "Removing", rows.items);
     if (!ctx.confirm("Uninstall {s}?", .{try std.mem.join(ctx.arena, ", ", names.items)}, true)) return;
 
     if (pac.items.len > 0) {

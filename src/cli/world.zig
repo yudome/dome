@@ -54,6 +54,17 @@ pub const World = struct {
         return w;
     }
 
+    pub fn loadLocal(ctx: *const Ctx) !World {
+        return .{
+            .ctx = ctx,
+            .repos = &.{},
+            .sync = .{ .data = "" },
+            .local = try alpmdb.loadLocalIndex(ctx.io, ctx.arena, ctx.dbpath, try ctx.localIndexPath()),
+            .aur = null,
+            .origins = try origins_mod.Origins.load(ctx.io, ctx.arena, ctx.state_dir),
+        };
+    }
+
     pub fn reloadLocal(w: *World) !void {
         w.local = try alpmdb.loadLocalIndex(w.ctx.io, w.ctx.arena, w.ctx.dbpath, try w.ctx.localIndexPath());
     }
