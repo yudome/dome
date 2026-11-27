@@ -24,7 +24,7 @@ mkdir -p "$HOME/.local/bin" "$HOME/Documents/Wallpaper"
 native=$ROOT/vm/hostbin/yudae-native
 if [ -d "$native" ]; then
 	mkdir -p "$HOME/.local/lib/yudae/qml"
-	cp -rf "$native"/. "$HOME/.local/lib/yudae/qml/"
+	cp -rf --remove-destination "$native"/. "$HOME/.local/lib/yudae/qml/"
 fi
 
 settings=$ROOT/cache/.shell/settings.lua
