@@ -16,6 +16,7 @@
 			"right": [
 				{ "id": "tray" },
 				{ "id": "agent" },
+				{ "id": "caffeine" },
 				{ "id": "media" },
 				{ "id": "network" },
 				{ "id": "volume" },

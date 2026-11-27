@@ -73,4 +73,5 @@ test {
 	_ = @import("mcp.zig");
 	_ = @import("primitives/exec.zig");
 	_ = @import("primitives/calc.zig");
+	_ = @import("primitives/span.zig");
 }

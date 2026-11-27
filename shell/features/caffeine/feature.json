@@ -1,0 +1,7 @@
+{
+  "name": "caffeine",
+  "daemon": "system",
+  "widget": "CaffeineStat",
+  "glyph": "awake",
+  "description": "Keep awake indicator"
+}

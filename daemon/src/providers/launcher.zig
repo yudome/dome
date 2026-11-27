@@ -11,6 +11,7 @@ const recentmod = @import("files/recent.zig");
 const buildmod = @import("files/build.zig");
 const followmod = @import("files/follow.zig");
 const sleep = @import("../primitives/sleep.zig");
+const span = @import("../primitives/span.zig");
 const calc = @import("../primitives/calc.zig");
 const json = @import("../primitives/json.zig");
 const strmod = @import("../primitives/str.zig");
@@ -2289,24 +2290,7 @@ fn caffeineQuery(search: []const u8) ?Caffeine {
 	if (std.ascii.eqlIgnoreCase(rest, "on")) return .on;
 	if (std.ascii.eqlIgnoreCase(rest, "off")) return .off;
 
-	return .{ .span = parseSpan(rest) orelse return null };
-}
-
-fn parseSpan(text: []const u8) ?i64 {
-	var digits: usize = 0;
-	while (digits < text.len and std.ascii.isDigit(text[digits])) digits += 1;
-	if (digits == 0) return null;
-
-	const amount = std.fmt.parseInt(i64, text[0..digits], 10) catch return null;
-	if (amount <= 0) return null;
-
-	const unit = std.mem.trim(u8, text[digits..], " \t");
-	const scale: i64 = if (std.ascii.eqlIgnoreCase(unit, "s")) 1
-		else if (std.ascii.eqlIgnoreCase(unit, "m")) 60
-		else if (std.ascii.eqlIgnoreCase(unit, "h")) 3600
-		else return null;
-
-	return amount * scale;
+	return .{ .span = span.parse(rest) orelse return null };
 }
 
 fn rememberable(id: []const u8) bool {

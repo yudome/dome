@@ -6,6 +6,7 @@ import qs
 import qs.services
 import "../features/agent"
 import "../features/clock"
+import "../features/caffeine"
 import "../features/github"
 import "../features/cpu"
 import "../features/media"
@@ -65,6 +66,7 @@ Item {
 		if (id === "network") return networkComponent;
 		if (id === "volume") return volumeComponent;
 		if (id === "power") return powerComponent;
+		if (id === "caffeine") return caffeineComponent;
 		if (id === "agent") return agentComponent;
 		if (id === "spacer") return spacerComponent;
 
@@ -109,6 +111,7 @@ Item {
 	Component { id: volumeComponent; VolumeStat {} }
 	Component { id: powerComponent; PowerStat {} }
 	Component { id: agentComponent; AgentStat {} }
+	Component { id: caffeineComponent; CaffeineStat {} }
 	Component { id: spacerComponent; Spacer {} }
 
 	Component {

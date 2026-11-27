@@ -15,6 +15,7 @@ yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packa
 yudae settings get [key]
 yudae settings set <key> <value>           # value is JSON when it parses, else a string
 yudae bar layout <file.json>
+yudae caff [on|off|<N>s|m|h]               # keep awake; no argument toggles it
 ```
 
 - Output is plain text: records as aligned tables, objects as `key  value` lines, `vm exec` as the command's own stdout, stderr and exit code. Add `--json` anywhere for the raw JSON; scripts and scenarios that parse output must pass it.

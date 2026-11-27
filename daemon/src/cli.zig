@@ -15,6 +15,7 @@ const exec = @import("primitives/exec.zig");
 const hypr = @import("primitives/hypr.zig");
 const human = @import("human.zig");
 const wayland = @import("primitives/wayland.zig");
+const span = @import("primitives/span.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -88,6 +89,31 @@ pub fn files(io: Io, args: []const []const u8) !void {
 
 pub fn logout(io: Io) !void {
 	try send(io, "{\"cmd\":{\"system\":{\"logout\":true}}}");
+}
+
+pub fn caffeine(io: Io, args: []const []const u8) !void {
+	const allocator = std.heap.smp_allocator;
+	const text = std.mem.trim(u8, try std.mem.join(allocator, " ", args[2..]), " \t");
+	defer allocator.free(text);
+
+	if (text.len > 0 and
+		!std.ascii.eqlIgnoreCase(text, "on") and
+		!std.ascii.eqlIgnoreCase(text, "off") and
+		!std.ascii.eqlIgnoreCase(text, "toggle") and
+		span.parse(text) == null)
+	{
+		std.debug.print("usage: yudae caff [on|off|<seconds|minutes|hours>]\n", .{});
+		std.process.exit(2);
+	}
+
+	var out: std.Io.Writer.Allocating = .init(allocator);
+	defer out.deinit();
+
+	try out.writer.writeAll("{\"cmd\":{\"system\":{\"caffeine\":");
+	try std.json.Stringify.encodeJsonString(text, .{}, &out.writer);
+	try out.writer.writeAll("}}}");
+
+	try send(io, out.written());
 }
 
 pub fn still(io: Io, args: []const []const u8) !void {

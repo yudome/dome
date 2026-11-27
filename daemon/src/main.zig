@@ -350,6 +350,8 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 		const awake = json.textAt(system_cmd, "keepAwake");
 		if (awake.len > 0) context.system.setKeepAwake(awake);
 
+		if (json.field(system_cmd, "caffeine") != null) context.system.caffeine(json.textAt(system_cmd, "caffeine"));
+
 		const governor = json.textAt(system_cmd, "governor");
 		if (governor.len > 0) context.system.setGovernor(governor);
 
@@ -484,6 +486,7 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "spawn-check")) return cli.spawnCheck(io, args);
 
 	if (std.mem.eql(u8, command, "logout")) return cli.logout(io);
+	if (std.mem.eql(u8, command, "caff")) return cli.caffeine(io, args);
 	if (std.mem.eql(u8, command, "lock")) return cli.lock(io);
 	if (std.mem.eql(u8, command, "still")) return cli.still(io, args);
 	if (std.mem.eql(u8, command, "files")) return cli.files(io, args);

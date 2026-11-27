@@ -7,6 +7,7 @@ const config = @import("../primitives/config.zig");
 const proc = @import("../primitives/proc.zig");
 const inhibit = @import("../primitives/inhibit.zig");
 const sleep = @import("../primitives/sleep.zig");
+const span = @import("../primitives/span.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -684,6 +685,20 @@ pub const System = struct {
 		defer self.mutex.unlock(self.io);
 
 		return self.awake_mode == .on;
+	}
+
+	pub fn caffeine(self: *System, arg: []const u8) void {
+		const text = std.mem.trim(u8, arg, " \t");
+
+		if (text.len == 0 or std.ascii.eqlIgnoreCase(text, "toggle")) {
+			self.setKeepAwake(if (self.awakeOn()) "off" else "on");
+		} else if (std.ascii.eqlIgnoreCase(text, "on")) {
+			self.setKeepAwake("on");
+		} else if (std.ascii.eqlIgnoreCase(text, "off")) {
+			self.setKeepAwake("off");
+		} else if (span.parse(text)) |seconds| {
+			self.keepAwakeFor(seconds);
+		}
 	}
 
 	pub fn keepAwakeFor(self: *System, seconds: i64) void {
