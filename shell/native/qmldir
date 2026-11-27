@@ -2,6 +2,7 @@ module Yudae.Native
 plugin YudaeNative
 classname YudaeNativePlugin
 typeinfo plugin.qmltypes
+GridSource 1.0 GridSource
 ShadowTexture 1.0 ShadowTexture
 VmDisplay 1.0 VmDisplay
 WallVideo 1.0 WallVideo

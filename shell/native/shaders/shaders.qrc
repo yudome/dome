@@ -1,0 +1,8 @@
+<RCC>
+	<qresource prefix="/yudae/shaders">
+		<file>grid.frag.qsb</file>
+		<file>bright.frag.qsb</file>
+		<file>blur.frag.qsb</file>
+		<file>composite.frag.qsb</file>
+	</qresource>
+</RCC>

@@ -3,6 +3,7 @@ target("YudaeNative")
 	add_files("src/*.cpp", "generated/*.c")
 	add_files("$(projectdir)/daemon/src/c/video.c", "$(projectdir)/daemon/src/c/settle.c")
 	add_files("src/*.h")
+	add_files("shaders/shaders.qrc")
 	add_headerfiles("src/*.h")
 	add_values("qt.qmlplugin.import_name", "Yudae.Native")
 	add_values("qt.qmlplugin.majorversion", 1)
@@ -15,6 +16,14 @@ target("YudaeNative")
 		table.sort(private)
 		assert(#private > 0, "Qt private headers missing under /usr/include/qt6/QtGui")
 		target:add("includedirs", private[#private])
+		local shaders = path.join(os.scriptdir(), "shaders")
+		for _, frag in ipairs(os.files(path.join(shaders, "*.frag"))) do
+			local out = frag .. ".qsb"
+			if not os.isfile(out) or os.mtime(frag) > os.mtime(out) or os.mtime(os.scriptdir() .. "/xmake.lua") > os.mtime(out) then
+				os.vrunv("/usr/lib/qt6/bin/qsb", { "--glsl", "100 es,120,150", "-o", out, frag })
+				os.touch(path.join(shaders, "shaders.qrc"))
+			end
+		end
 	end)
 	add_includedirs("/usr/include/glib-2.0", "/usr/lib/glib-2.0/include", "/usr/include/gio-unix-2.0")
 	add_links("gio-2.0", "gobject-2.0", "glib-2.0", "EGL", "GLESv2", "wayland-client", "avformat", "avcodec", "avutil", "swscale")

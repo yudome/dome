@@ -5,6 +5,7 @@
 #include <QSGSimpleTextureNode>
 #include <QSGTexture>
 #include <algorithm>
+#include <limits>
 
 extern "C" {
 #include "settle.h"
@@ -32,8 +33,8 @@ public:
 
 }
 
-WallDecoder::WallDecoder(const QString &path, double still, double settle, double curve)
-	: m_path(path), m_still(still), m_travel(settle / curve) {}
+WallDecoder::WallDecoder(const QString &path, double still, double settle, double curve, bool loop)
+	: m_path(path), m_loop(loop), m_still(still), m_travel(settle / curve) {}
 
 WallDecoder::~WallDecoder() {
 	stop();
@@ -84,7 +85,7 @@ void WallDecoder::run() {
 
 	const double duration = vd_duration(vd);
 	const double fps = vd_fps(vd) > 0 ? vd_fps(vd) : 30;
-	const double end = wr_settle_target(0, m_still, duration, m_travel);
+	const double end = m_loop ? std::numeric_limits<double>::infinity() : wr_settle_target(0, m_still, duration, m_travel);
 	m_end = end;
 	m_opened = true;
 
@@ -183,6 +184,13 @@ void WallVideo::setCurve(double value) {
 	emit curveChanged();
 }
 
+void WallVideo::setLoop(bool value) {
+	if (value == m_loop) return;
+	m_loop = value;
+	emit loopChanged();
+	if (isComponentComplete()) queueRestart();
+}
+
 void WallVideo::componentComplete() {
 	QQuickItem::componentComplete();
 	queueRestart();
@@ -211,7 +219,7 @@ void WallVideo::restart() {
 		return;
 	}
 
-	m_decoder = new WallDecoder(m_source, m_still, m_settleMs / 1000.0, m_curve);
+	m_decoder = new WallDecoder(m_source, m_still, m_settleMs / 1000.0, m_curve, m_loop);
 	connect(m_decoder, &WallDecoder::failed, this, [this]() { setFailed(true); }, Qt::QueuedConnection);
 	pushTarget();
 	m_decoder->start();
@@ -241,7 +249,8 @@ void WallVideo::tick() {
 
 	const double end = m_decoder->end();
 	const double settle = m_settleMs / 1000.0;
-	const double t = m_clock.isValid() ? wr_settle_time(m_clock.nsecsElapsed() / 1e9, end, settle, m_curve) : -1;
+	const double elapsed = m_clock.isValid() ? m_clock.nsecsElapsed() / 1e9 : -1;
+	const double t = elapsed < 0 ? -1 : m_loop ? elapsed : wr_settle_time(elapsed, end, settle, m_curve);
 	if (t >= 0) m_decoder->setClock(t);
 
 	WallDecoder::Frame frame;

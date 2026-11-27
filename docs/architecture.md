@@ -15,7 +15,7 @@ dotfiles/
     appkit/          app chrome: AppWindow, AppScaffold, AppHeader, AppSidebar, AppPage, Metrics, Motion
     panelkit/        widget popup chrome: PanelPage, PanelHeader, PanelRow, PanelFooter, ProcessPanel
     app-<name>.qml   one entry per app (vms, disk, gallery); `yudae app open <name>` runs it
-    native/          Yudae.Native C++ QML module (VmDisplay, WallVideo) + yudae-pump
+    native/          Yudae.Native C++ QML module (VmDisplay, WallVideo, GridSource) + yudae-pump
     lockscreen ->    symlink to ../lockscreen so its QML resolves `qs`
     config/          one TOML per settings category; icons.toml holds every glyph
   lockscreen/        the lock screen and the greeter: one Surface, PAM or greetd auth, video backdrop, greeter Hyprland config
@@ -40,6 +40,7 @@ dotfiles/
 - Boot logs straight in: greetd's `initial_session` starts Hyprland as the user with `YUDAE_LOCK_AT_START=1`, and the shell locks once on its first start in that Hyprland, before it even reaches the daemon (a `yudae-started-<instance>` marker in `$XDG_RUNTIME_DIR` keeps reloads from locking again). Unlocking is the login, so there is no second compositor and no black screen. The greeter only shows after a logout.
 - The greeter is `shell/greeter.qml`, run by greetd inside a minimal Hyprland (`lockscreen/hypr/greeter.lua`) and installed with `sudo xmake install greeter` from the repo it should run from. It draws the same `lockscreen/Surface.qml` as the lock plus a user cell next to the power cells; it swaps the card for a menu with a back arrow, the user row and the session row. Tab steps the session, Up and Down the user, Escape closes the menu. Users (`/etc/passwd`) and sessions (`/usr/share/wayland-sessions`) come from the profile the daemon writes; the chosen one starts through `lockscreen/session`, which sends its output to `~/.local/state/session.log`.
 - Lock and greeter play their wallpaper on every show: a video plays and settles on its still frame through `Yudae.Native.WallVideo`, which shares the daemon's decoder and settle curve (`daemon/src/c/video.c`, `settle.c`). `lockWallpaper` and `greeterWallpaper` pick `desktop`, `lock` or a path. The daemon writes the choice, the still pick, preview frames and a greeter-readable copy of the media to `cache/.shell/lockscreen/<machine-id>/profile.json`, or `/var/tmp/yudae-lockscreen/<machine-id>/` when the repo is read-only (a VM).
+- Terminal wallpapers (`wallpaper` plugins) split differently: yudaemond runs the program and owns the grid, Quickshell draws it. `features/wallpaper/PluginWallpaper.qml` is a `WlrLayer.Bottom` window per screen above wallrender's background surface, `GridWall.qml` draws the grid from a glyph atlas with bloom, and the lock (`lockscreen/Backdrop.qml`) uses the same `GridWall` with the live stream; the greeter shows the grid snapshot from the profile. wallrender is paused while a terminal wallpaper is active. Image and video wallpapers do not touch any of it.
 - After `lockIdleSeconds` without input only the wallpaper shows; moving the mouse or a key brings the controls back. An idle lock starts that way.
 - `xmake lockscreen` opens the preview app (`shell/app-lockscreen.qml`): lock or greeter, mock auth, wrong password, idle. `yudae vm scenario <vm> greeter-lock` runs the real lock and greeter in a VM.
 

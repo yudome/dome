@@ -15,7 +15,7 @@ PanelWindow {
 	property bool alwaysMapped: false
 
 	readonly property var state: Yudae.wallpaper
-	readonly property string listing: (root.state.list || []).map(function (entry) { return entry.path; }).join("\n")
+	readonly property string listing: (root.state.list || []).concat(root.state.plugins || []).map(function (entry) { return entry.path || entry.value + entry.preview; }).join("\n")
 	readonly property string activeWallpaper: root.state.active || ""
 	readonly property string themeListing: JSON.stringify(Yudae.themes.map(function (entry) { return { id: entry.id, surface: entry.surface, foreground: entry.foreground, accents: entry.accents, cover: entry.cover, background: entry.background }; }))
 	readonly property var themes: JSON.parse(root.themeListing)
@@ -77,7 +77,15 @@ PanelWindow {
 	onThemesChanged: root.refreshWallpapers()
 
 	function refreshWallpapers() {
-		const list = (root.state.list || []).slice();
+		const list = (root.state.plugins || []).map(function (plugin) {
+			return {
+				path: plugin.value,
+				name: plugin.title,
+				thumb: plugin.preview,
+				preview: plugin.preview,
+				plugin: true
+			};
+		}).concat(root.state.list || []);
 		const seen = list.map(function (entry) { return entry.path; });
 
 		root.looks.forEach(function (look) {
@@ -546,7 +554,19 @@ PanelWindow {
 							cache: false
 							asynchronous: true
 							retainWhileLoading: true
-							source: root.live ? root.tile(cell.modelData.preview || cell.modelData.thumb || cell.modelData.path) : ""
+							visible: !cell.modelData.plugin || cell.modelData.preview !== ""
+							source: root.live && visible ? root.tile(cell.modelData.preview || cell.modelData.thumb || cell.modelData.path) : ""
+						}
+
+						Label {
+							anchors.centerIn: parent
+							width: parent.width - Config.wallpaperPickerPadding * 2
+							visible: !!cell.modelData.plugin && cell.modelData.preview === ""
+							horizontalAlignment: Text.AlignHCenter
+							elide: Text.ElideRight
+							font.pixelSize: Config.wallpaperNameSize
+							ink: Config.muted
+							text: cell.modelData.name
 						}
 					}
 

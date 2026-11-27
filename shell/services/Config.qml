@@ -304,6 +304,11 @@ QtObject {
 	readonly property var wallpaperFadeMs: settings.wallpaperFadeMs !== undefined ? settings.wallpaperFadeMs : 160
 	readonly property var wallpaperScrim: settings.wallpaperScrim !== undefined ? settings.wallpaperScrim : 0.45
 	readonly property var wallpaperScrimMs: settings.wallpaperScrimMs !== undefined ? settings.wallpaperScrimMs : 180
+	readonly property var wallpaperSceneSettleMs: settings.wallpaperSceneSettleMs !== undefined ? settings.wallpaperSceneSettleMs : 2500
+	readonly property var wallpaperLockLoop: settings.wallpaperLockLoop !== undefined ? settings.wallpaperLockLoop : true
+	readonly property var wallpaperSceneTint: settings.wallpaperSceneTint !== undefined ? settings.wallpaperSceneTint : ""
+	readonly property var wallpaperSceneBloom: settings.wallpaperSceneBloom !== undefined ? settings.wallpaperSceneBloom : 0.8
+	readonly property var wallpaperSceneGlow: settings.wallpaperSceneGlow !== undefined ? settings.wallpaperSceneGlow : 0.45
 
 	// disk map
 	readonly property var diskIconDir: settings.diskIconDir !== undefined ? settings.diskIconDir : "\uf07b"

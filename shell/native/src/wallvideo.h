@@ -20,7 +20,7 @@ public:
 		QImage image;
 	};
 
-	WallDecoder(const QString &path, double still, double settle, double curve);
+	WallDecoder(const QString &path, double still, double settle, double curve, bool loop);
 	~WallDecoder() override;
 
 	void stop();
@@ -40,6 +40,7 @@ protected:
 
 private:
 	QString m_path;
+	bool m_loop;
 	double m_still;
 	double m_travel;
 	QMutex m_mutex;
@@ -61,6 +62,7 @@ class WallVideo : public QQuickItem {
 	Q_PROPERTY(double still READ still WRITE setStill NOTIFY stillChanged)
 	Q_PROPERTY(int settleMs READ settleMs WRITE setSettleMs NOTIFY settleMsChanged)
 	Q_PROPERTY(double curve READ curve WRITE setCurve NOTIFY curveChanged)
+	Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)
 	Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
 	Q_PROPERTY(bool settled READ settled NOTIFY settledChanged)
 	Q_PROPERTY(bool failed READ failed NOTIFY failedChanged)
@@ -77,6 +79,8 @@ public:
 	void setSettleMs(int value);
 	double curve() const { return m_curve; }
 	void setCurve(double value);
+	bool loop() const { return m_loop; }
+	void setLoop(bool value);
 	bool ready() const { return m_ready; }
 	bool settled() const { return m_settled; }
 	bool failed() const { return m_failed; }
@@ -90,6 +94,7 @@ signals:
 	void stillChanged();
 	void settleMsChanged();
 	void curveChanged();
+	void loopChanged();
 	void readyChanged();
 	void settledChanged();
 	void failedChanged();
@@ -112,6 +117,7 @@ private:
 	double m_still = 0;
 	int m_settleMs = 1200;
 	double m_curve = 3;
+	bool m_loop = false;
 	bool m_ready = false;
 	bool m_settled = false;
 	bool m_failed = false;

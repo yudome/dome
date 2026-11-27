@@ -22,3 +22,8 @@ wallpaperMarkSize = 11
 wallpaperFadeMs = 160
 wallpaperScrim = 0.45
 wallpaperScrimMs = 180
+wallpaperSceneSettleMs = 2500  # 0..60000, 0 = never settle a terminal wallpaper on the desktop
+wallpaperLockLoop = true  # loop every wallpaper on the lock screen
+wallpaperSceneTint = ""  # "#rrggbb" overrides terminal wallpaper colours
+wallpaperSceneBloom = 0.8  # 0..2, bloom strength on terminal wallpapers
+wallpaperSceneGlow = 0.45  # 0..1, light level where terminal glyphs start to glow

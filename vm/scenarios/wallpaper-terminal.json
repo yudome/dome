@@ -1,0 +1,142 @@
+{
+  "context": {
+    "cores": 2,
+    "mem": 3072,
+    "gl": true
+  },
+  "steps": [
+    {
+      "do": "wait",
+      "until": "guest",
+      "timeout": 60000
+    },
+    {
+      "do": "wait",
+      "until": "exec:pgrep -x quickshell >/dev/null",
+      "timeout": 60000
+    },
+    {
+      "do": "exec",
+      "cmd": "echo user:vmpass | sudo chpasswd && ~/dotfiles/build/bin/yudaemond plugin load ascii-torus >/dev/null && ~/dotfiles/build/bin/yudaemond call wallpaper apply '{\"path\":\"plugin:ascii-torus\"}'",
+      "code": 0,
+      "timeout": 120000
+    },
+    {
+      "do": "wait",
+      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"clients\":[1-9]'",
+      "timeout": 20000
+    },
+    {
+      "do": "sleep",
+      "ms": 1000
+    },
+    {
+      "do": "screenshot"
+    },
+    {
+      "do": "wait",
+      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"settled\"'",
+      "timeout": 20000
+    },
+    {
+      "do": "exec",
+      "cmd": "ps -o stat= -C python3 | grep -q T && ~/dotfiles/build/bin/yudaemond --json call wallpaper stats | grep -q '\"paused\":true'",
+      "code": 0
+    },
+    {
+      "do": "screenshot"
+    },
+    {
+      "do": "exec",
+      "cmd": "~/dotfiles/build/bin/yudaemond lock",
+      "code": 0
+    },
+    {
+      "do": "wait",
+      "until": "exec:ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "timeout": 10000
+    },
+    {
+      "do": "wait",
+      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"locked\",.*\"clients\":[2-9]'",
+      "timeout": 20000
+    },
+    {
+      "do": "sleep",
+      "ms": 4000
+    },
+    {
+      "do": "exec",
+      "cmd": "! ps -o stat= -C python3 | grep -q T",
+      "code": 0
+    },
+    {
+      "do": "screenshot"
+    },
+    {
+      "do": "type",
+      "text": "vmpass"
+    },
+    {
+      "do": "key",
+      "keys": ["ret"]
+    },
+    {
+      "do": "wait",
+      "until": "exec:! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "timeout": 10000
+    },
+    {
+      "do": "wait",
+      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"settled\"'",
+      "timeout": 10000
+    },
+    {
+      "do": "wait",
+      "until": "exec:grep -q '\"greeter\":{\"source\":\"\",\"video\":false,\"grid\":\"/' /var/tmp/yudae-lockscreen/$(cat /etc/machine-id)/profile.json",
+      "timeout": 10000
+    },
+    {
+      "do": "screenshot"
+    },
+    {
+      "do": "exec",
+      "cmd": "sudo pacman -S --noconfirm --needed greetd >/dev/null && rm -rf /tmp/dotfiles && mkdir -p /tmp/dotfiles && tar -C ~/dotfiles --exclude=.git --exclude=build --exclude=.bench --exclude=runs -cf - . | tar -C /tmp/dotfiles -xf - && sudo xmake install --root -P /tmp/dotfiles -y greeter >/dev/null && grep -q initial_session /etc/greetd/config.toml && sudo loginctl enable-linger user && sudo systemctl disable --now yudae-desktop && rm -rf /run/user/1000/hypr/* /run/user/1000/yudae-* && sudo systemctl start greetd",
+      "code": 0,
+      "timeout": 300000
+    },
+    {
+      "do": "wait",
+      "until": "exec:pgrep -f '[s]hell-guest.qml' >/dev/null",
+      "timeout": 60000
+    },
+    {
+      "do": "sleep",
+      "ms": 3000
+    },
+    {
+      "do": "exec",
+      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); hyprctl dispatch 'hl.dsp.exit()' >/dev/null",
+      "code": 0
+    },
+    {
+      "do": "wait",
+      "until": "exec:pgrep -f '[s]hell/greeter.qml' >/dev/null",
+      "timeout": 60000
+    },
+    {
+      "do": "sleep",
+      "ms": 2500
+    },
+    {
+      "do": "exec",
+      "cmd": "g=$(id -u greeter); d=$(sudo ls /run/user/$g | grep -m1 '^wayland-[0-9]$'); sudo -u greeter env XDG_RUNTIME_DIR=/run/user/$g WAYLAND_DISPLAY=$d grim /tmp/greeter-grid.png && sudo chmod 644 /tmp/greeter-grid.png",
+      "code": 0
+    },
+    {
+      "do": "pull",
+      "path": "/tmp/greeter-grid.png",
+      "to": "vm/runs/shots/wallpaper-terminal/greeter-grid.png"
+    }
+  ]
+}

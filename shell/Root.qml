@@ -325,6 +325,8 @@ ShellRoot {
 		}
 	}
 
+	PluginWallpaper {}
+
 	Variants {
 		id: bars
 
