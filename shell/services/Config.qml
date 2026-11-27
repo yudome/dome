@@ -85,9 +85,9 @@ QtObject {
 	readonly property var figureLobes: settings.figureLobes !== undefined ? settings.figureLobes : 9
 	readonly property var figureScallop: settings.figureScallop !== undefined ? settings.figureScallop : 0.16
 	readonly property var fontFamily: settings.fontFamily !== undefined ? settings.fontFamily : "GoogleSansCode Nerd Font"
-	readonly property var fontSize: settings.fontSize !== undefined ? settings.fontSize : 12
+	readonly property var fontSize: settings.fontSize !== undefined ? settings.fontSize : 14
 	readonly property var valueSample: settings.valueSample !== undefined ? settings.valueSample : "0123456789.%G"
-	readonly property var iconSize: settings.iconSize !== undefined ? settings.iconSize : 10
+	readonly property var iconSize: settings.iconSize !== undefined ? settings.iconSize : 13
 	readonly property var spacing: settings.spacing !== undefined ? settings.spacing : 12
 	readonly property var scrollbarWidth: settings.scrollbarWidth !== undefined ? settings.scrollbarWidth : 2
 	readonly property var scrollbarHoverWidth: settings.scrollbarHoverWidth !== undefined ? settings.scrollbarHoverWidth : 6
@@ -135,7 +135,7 @@ QtObject {
 	readonly property var tooltipOffsetX: settings.tooltipOffsetX !== undefined ? settings.tooltipOffsetX : 0
 	readonly property var tooltipGap: settings.tooltipGap !== undefined ? settings.tooltipGap : 7
 	readonly property var tooltipGapRight: settings.tooltipGapRight !== undefined ? settings.tooltipGapRight : 3
-	readonly property var tooltipHang: settings.tooltipHang !== undefined ? settings.tooltipHang : 3
+	readonly property var tooltipHang: settings.tooltipHang !== undefined ? settings.tooltipHang : 8
 
 	// nerd font glyphs
 	readonly property var iconClose: settings.iconClose !== undefined ? settings.iconClose : "\uf00d"
@@ -284,7 +284,7 @@ QtObject {
 	readonly property var launcherGridCellHeight: settings.launcherGridCellHeight !== undefined ? settings.launcherGridCellHeight : 124
 	readonly property var launcherGridIconSize: settings.launcherGridIconSize !== undefined ? settings.launcherGridIconSize : 64
 	readonly property var launcherGridLabelSize: settings.launcherGridLabelSize !== undefined ? settings.launcherGridLabelSize : 14
-	readonly property var launcherMove: settings.launcherMove !== undefined ? settings.launcherMove : "remember"
+	readonly property var launcherMove: settings.launcherMove !== undefined ? settings.launcherMove : "forget"
 	readonly property var launcherIconActive: settings.launcherIconActive !== undefined ? settings.launcherIconActive : "\uf00c"
 
 	// wallpaper picker

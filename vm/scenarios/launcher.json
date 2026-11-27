@@ -6,9 +6,11 @@
     { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q quickshell", "timeout": 30000 },
     { "do": "sleep", "ms": 500 },
     { "do": "key", "keys": ["alt", "spc"] },
+    { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: launcher'", "timeout": 10000 },
     { "do": "sleep", "ms": 300 },
     { "do": "type", "text": "fire" },
-    { "do": "sleep", "ms": 600 },
+    { "do": "wait", "until": "\"query\":\"fire\"", "timeout": 5000 },
+    { "do": "sleep", "ms": 300 },
     { "do": "screenshot" }
   ],
   "proof": "the launcher opens and the typed query is visible"
