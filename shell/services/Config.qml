@@ -220,7 +220,6 @@ QtObject {
 	readonly property var procSearchHint: settings.procSearchHint !== undefined ? settings.procSearchHint : "f to type"
 	readonly property var procSearchPadding: settings.procSearchPadding !== undefined ? settings.procSearchPadding : 4
 	readonly property var procSearchMinWidth: settings.procSearchMinWidth !== undefined ? settings.procSearchMinWidth : 140
-	readonly property var procKillSignal: settings.procKillSignal !== undefined ? settings.procKillSignal : "-9"
 	readonly property var procHintKey: settings.procHintKey !== undefined ? settings.procHintKey : "f"
 	readonly property var procKillKey: settings.procKillKey !== undefined ? settings.procKillKey : "q"
 
@@ -243,8 +242,6 @@ QtObject {
 	readonly property var mixerStepCount: settings.mixerStepCount !== undefined ? settings.mixerStepCount : 10
 	readonly property var mixerStep: settings.mixerStep !== undefined ? settings.mixerStep : 0.1
 	readonly property var mixerShiftStep: settings.mixerShiftStep !== undefined ? settings.mixerShiftStep : 0.1
-	readonly property var mixerOnlyPlaying: settings.mixerOnlyPlaying !== undefined ? settings.mixerOnlyPlaying : true
-	readonly property var mixerHoldMs: settings.mixerHoldMs !== undefined ? settings.mixerHoldMs : 2000
 	readonly property var mixerPendingMs: settings.mixerPendingMs !== undefined ? settings.mixerPendingMs : 500
 
 	// now playing
@@ -291,11 +288,6 @@ QtObject {
 	readonly property var launcherIconActive: settings.launcherIconActive !== undefined ? settings.launcherIconActive : "\uf00c"
 
 	// wallpaper picker
-	readonly property var wallpaperTransition: settings.wallpaperTransition !== undefined ? settings.wallpaperTransition : "fade"
-	readonly property var wallpaperVideoLoop: settings.wallpaperVideoLoop !== undefined ? settings.wallpaperVideoLoop : false
-	readonly property var wallpaperPause: settings.wallpaperPause !== undefined ? settings.wallpaperPause : "fullscreen"
-	readonly property var wallpaperAudio: settings.wallpaperAudio !== undefined ? settings.wallpaperAudio : false
-	readonly property var wallpaperVolume: settings.wallpaperVolume !== undefined ? settings.wallpaperVolume : 0.6
 	readonly property var wallpaperTransitionMs: settings.wallpaperTransitionMs !== undefined ? settings.wallpaperTransitionMs : 400
 	readonly property var wallpaperEmpty: settings.wallpaperEmpty !== undefined ? settings.wallpaperEmpty : "No wallpapers found"
 	readonly property var wallpaperPickerWidth: settings.wallpaperPickerWidth !== undefined ? settings.wallpaperPickerWidth : 1100
@@ -373,8 +365,6 @@ QtObject {
 	// lock screen
 	readonly property var lockAfterMinutes: settings.lockAfterMinutes !== undefined ? settings.lockAfterMinutes : 10
 	readonly property var lockSleepAfterMinutes: settings.lockSleepAfterMinutes !== undefined ? settings.lockSleepAfterMinutes : 30
-	readonly property var lockWallpaper: settings.lockWallpaper !== undefined ? settings.lockWallpaper : "desktop"
-	readonly property var greeterWallpaper: settings.greeterWallpaper !== undefined ? settings.greeterWallpaper : "lock"
 	readonly property var lockIdleSeconds: settings.lockIdleSeconds !== undefined ? settings.lockIdleSeconds : 15
 	readonly property var lockClockFormat: settings.lockClockFormat !== undefined ? settings.lockClockFormat : "h:mm AP"
 	readonly property var lockDateFormat: settings.lockDateFormat !== undefined ? settings.lockDateFormat : "dddd, MMMM d"
@@ -431,20 +421,11 @@ QtObject {
 	readonly property var calendarDialCream: settings.calendarDialCream !== undefined ? settings.calendarDialCream : "#f7e3a1"
 	readonly property var calendarDialNoon: settings.calendarDialNoon !== undefined ? settings.calendarDialNoon : "#fdf3cf"
 	readonly property var calendarDialDay: settings.calendarDialDay !== undefined ? settings.calendarDialDay : "#7cc4f0"
-	readonly property var calendarBirthYear: settings.calendarBirthYear !== undefined ? settings.calendarBirthYear : 0
-	readonly property var calendarLifeExpectancy: settings.calendarLifeExpectancy !== undefined ? settings.calendarLifeExpectancy : 90
 
 	// weather card and its code table
-	readonly property var weatherLocation: settings.weatherLocation !== undefined ? settings.weatherLocation : ""
-	readonly property var weatherPlaceDefaults: settings.weatherPlaceDefaults !== undefined ? settings.weatherPlaceDefaults : ["San Francisco", "Miami"]
-	readonly property var weatherStationCount: settings.weatherStationCount !== undefined ? settings.weatherStationCount : 3
-	readonly property var weatherRefreshMs: settings.weatherRefreshMs !== undefined ? settings.weatherRefreshMs : 120000
-	readonly property var weatherCacheMs: settings.weatherCacheMs !== undefined ? settings.weatherCacheMs : 120000
 	readonly property var weatherIcon: settings.weatherIcon !== undefined ? settings.weatherIcon : "\udb83\udf2f"
 	readonly property var weatherLoadingIcon: settings.weatherLoadingIcon !== undefined ? settings.weatherLoadingIcon : "\udb86\udcf6"
 	readonly property var weatherBase: settings.weatherBase !== undefined ? settings.weatherBase : "#7cc4f0"
-	readonly property var weatherTempUnit: settings.weatherTempUnit !== undefined ? settings.weatherTempUnit : "fahrenheit"
-	readonly property var weatherDays: settings.weatherDays !== undefined ? settings.weatherDays : 7
 	readonly property var weatherCardWidth: settings.weatherCardWidth !== undefined ? settings.weatherCardWidth : 470
 	readonly property var weatherCardGap: settings.weatherCardGap !== undefined ? settings.weatherCardGap : 16
 	readonly property var weatherCardHeaderGap: settings.weatherCardHeaderGap !== undefined ? settings.weatherCardHeaderGap : 12
@@ -462,37 +443,6 @@ QtObject {
 	readonly property var weatherIconLeft: settings.weatherIconLeft !== undefined ? settings.weatherIconLeft : "\uf104"
 	readonly property var weatherIconRight: settings.weatherIconRight !== undefined ? settings.weatherIconRight : "\uf105"
 	readonly property var weatherIconAdd: settings.weatherIconAdd !== undefined ? settings.weatherIconAdd : "\uf067"
-	readonly property var weatherCardSearchDebounce: settings.weatherCardSearchDebounce !== undefined ? settings.weatherCardSearchDebounce : 60
-	readonly property var weatherCodes: settings.weatherCodes !== undefined ? settings.weatherCodes : [
-		{ code: 0, name: "Clear", glyph: "\udb81\udd99" },
-		{ code: 1, name: "Mainly clear", glyph: "\udb81\udd95" },
-		{ code: 2, name: "Partly cloudy", glyph: "\udb81\udd95" },
-		{ code: 3, name: "Overcast", glyph: "\udb81\udd90" },
-		{ code: 45, name: "Fog", glyph: "\udb81\udd91" },
-		{ code: 48, name: "Freezing fog", glyph: "\udb81\udd91" },
-		{ code: 51, name: "Light drizzle", glyph: "\udb83\udf33" },
-		{ code: 53, name: "Drizzle", glyph: "\udb81\udd97" },
-		{ code: 55, name: "Dense drizzle", glyph: "\udb81\udd97" },
-		{ code: 56, name: "Freezing drizzle", glyph: "\udb81\ude7f" },
-		{ code: 57, name: "Freezing drizzle", glyph: "\udb81\ude7f" },
-		{ code: 61, name: "Light rain", glyph: "\udb81\udd97" },
-		{ code: 63, name: "Rain", glyph: "\udb81\udd97" },
-		{ code: 65, name: "Heavy rain", glyph: "\udb81\udd96" },
-		{ code: 66, name: "Freezing rain", glyph: "\udb81\ude7f" },
-		{ code: 67, name: "Freezing rain", glyph: "\udb81\ude7f" },
-		{ code: 71, name: "Light snow", glyph: "\udb81\udd98" },
-		{ code: 73, name: "Snow", glyph: "\udb81\udd98" },
-		{ code: 75, name: "Heavy snow", glyph: "\udb83\udf36" },
-		{ code: 77, name: "Snow grains", glyph: "\udb81\udd98" },
-		{ code: 80, name: "Light showers", glyph: "\udb83\udf33" },
-		{ code: 81, name: "Rain showers", glyph: "\udb81\udd97" },
-		{ code: 82, name: "Violent showers", glyph: "\udb81\udd96" },
-		{ code: 85, name: "Snow showers", glyph: "\udb83\udf34" },
-		{ code: 86, name: "Heavy snow showers", glyph: "\udb83\udf36" },
-		{ code: 95, name: "Thunderstorm", glyph: "\udb81\udd93" },
-		{ code: 96, name: "Storm with hail", glyph: "\udb81\ude7e" },
-		{ code: 99, name: "Storm with hail", glyph: "\udb81\ude7e" }
-	]
 
 	// notification toasts
 	readonly property var notifyScale: settings.notifyScale !== undefined ? settings.notifyScale : 1.25
@@ -506,7 +456,6 @@ QtObject {
 	readonly property var notifyBellSize: settings.notifyBellSize !== undefined ? settings.notifyBellSize : 30
 	readonly property var notifyAppFontSize: settings.notifyAppFontSize !== undefined ? settings.notifyAppFontSize : 14
 	readonly property var notifyVisibleRows: settings.notifyVisibleRows !== undefined ? settings.notifyVisibleRows : 5
-	readonly property var notifyHistory: settings.notifyHistory !== undefined ? settings.notifyHistory : 50
 	readonly property var notifyGoneOpacity: settings.notifyGoneOpacity !== undefined ? settings.notifyGoneOpacity : 0.55
 	readonly property var notifyEmpty: settings.notifyEmpty !== undefined ? settings.notifyEmpty : "Nothing yet"
 	readonly property var notifyTimeout: settings.notifyTimeout !== undefined ? settings.notifyTimeout : 6000
@@ -537,11 +486,8 @@ QtObject {
 	readonly property var stepBarGlyphShade: settings.stepBarGlyphShade !== undefined ? settings.stepBarGlyphShade : 1.8
 	readonly property var stepBarGlyphFill: settings.stepBarGlyphFill !== undefined ? settings.stepBarGlyphFill : 0.09
 	readonly property var stepBarGlyphTick: settings.stepBarGlyphTick !== undefined ? settings.stepBarGlyphTick : 80
-	readonly property var displayScaleMin: settings.displayScaleMin !== undefined ? settings.displayScaleMin : 1
-	readonly property var displayScaleMax: settings.displayScaleMax !== undefined ? settings.displayScaleMax : 2
 	// network and speed test
 	readonly property var networkIdle: settings.networkIdle !== undefined ? settings.networkIdle : "#2f2f2f"
-	readonly property var networkHistory: settings.networkHistory !== undefined ? settings.networkHistory : 60
 	readonly property var networkGraphHeight: settings.networkGraphHeight !== undefined ? settings.networkGraphHeight : 40
 	readonly property var networkGraphGap: settings.networkGraphGap !== undefined ? settings.networkGraphGap : 2
 	readonly property var networkTooltipWidth: settings.networkTooltipWidth !== undefined ? settings.networkTooltipWidth : 260
@@ -598,7 +544,6 @@ QtObject {
 	readonly property var agentBlockedText: settings.agentBlockedText !== undefined ? settings.agentBlockedText : "a session needs attention"
 	readonly property var agentErrorText: settings.agentErrorText !== undefined ? settings.agentErrorText : "Error"
 	readonly property var agentPanelTitle: settings.agentPanelTitle !== undefined ? settings.agentPanelTitle : "Agent"
-	readonly property var agentNameFile: settings.agentNameFile !== undefined ? settings.agentNameFile : "cache/agent-name"
 	readonly property var agentTasksTitle: settings.agentTasksTitle !== undefined ? settings.agentTasksTitle : "Tasks"
 	readonly property var agentDoneTitle: settings.agentDoneTitle !== undefined ? settings.agentDoneTitle : "Done"
 	readonly property var agentIconQuestion: settings.agentIconQuestion !== undefined ? settings.agentIconQuestion : "?"

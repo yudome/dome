@@ -27,10 +27,6 @@ memoryBase = "#a7c080"
 memoryFree = "#3d484d"
 memorySwap = "#7fbbb3"
 
-[mixer]
-
-[launcher]
-
 [weather]
 weatherBase = "#83c092"
 

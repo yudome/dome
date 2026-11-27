@@ -10,6 +10,7 @@ const sleep = @import("../primitives/sleep.zig");
 const exec = @import("../primitives/exec.zig");
 const notify = @import("notifications.zig");
 const config = @import("../primitives/config.zig");
+const setStr = @import("../primitives/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -37,12 +38,6 @@ const Done = struct {
 	at: i64,
 };
 
-const Limit = struct {
-	title: []u8,
-	percent: f64,
-	resets_at: []u8,
-};
-
 const SessionOut = struct {
 	id: []const u8,
 	title: []const u8,
@@ -63,15 +58,9 @@ const DoneOut = struct {
 	at: i64,
 };
 
-const LimitOut = struct {
-	title: []const u8,
-	percent: f64,
-	resetsAt: []const u8,
-};
-
 const PlanOut = struct {
 	title: []const u8,
-	limits: []LimitOut,
+	limits: []const limitmod.Limit,
 };
 
 const Out = struct {
@@ -101,7 +90,7 @@ pub const Opencode = struct {
 	asking: std.ArrayListUnmanaged([]u8) = .empty,
 	asked: std.StringHashMapUnmanaged(void) = .empty,
 	done: std.ArrayListUnmanaged(Done) = .empty,
-	limits: std.ArrayListUnmanaged(Limit) = .empty,
+	limits: std.ArrayListUnmanaged(limitmod.Limit) = .empty,
 	url: []u8 = &.{},
 	password: []u8 = &.{},
 	access_token: []u8 = &.{},
@@ -750,7 +739,7 @@ pub const Opencode = struct {
 			.{ .key = "monthly", .title = "Monthly" },
 		};
 
-		var next: std.ArrayListUnmanaged(Limit) = .empty;
+		var next: std.ArrayListUnmanaged(limitmod.Limit) = .empty;
 		const usage = json.field(parsed_usage.value, "usage") orelse json.Value{ .null = {} };
 
 		for (windows) |window| {
@@ -759,14 +748,14 @@ pub const Opencode = struct {
 			next.append(self.allocator, .{
 				.title = self.allocator.dupe(u8, window.title) catch continue,
 				.percent = json.numberAt(entry, "percent"),
-				.resets_at = self.allocator.dupe(u8, json.textAt(entry, "resetsAt")) catch continue,
+				.resetsAt = self.allocator.dupe(u8, json.textAt(entry, "resetsAt")) catch continue,
 			}) catch continue;
 		}
 
 		self.mutex.lockUncancelable(self.io);
 		for (self.limits.items) |old| {
 			self.allocator.free(old.title);
-			self.allocator.free(old.resets_at);
+			self.allocator.free(old.resetsAt);
 		}
 		self.limits.deinit(self.allocator);
 		self.limits = next;
@@ -911,11 +900,6 @@ pub const Opencode = struct {
 			try done.append(arena, .{ .id = entry.id, .title = entry.title, .source = if (entry.source.len == 0) "opencode" else entry.source, .at = entry.at });
 		}
 
-		var limits: std.ArrayListUnmanaged(LimitOut) = .empty;
-		for (self.limits.items) |entry| {
-			try limits.append(arena, .{ .title = entry.title, .percent = entry.percent, .resetsAt = entry.resets_at });
-		}
-
 		const out = Out{
 			.connected = self.url.len > 0,
 			.state = self.aggregateLocked(),
@@ -926,7 +910,7 @@ pub const Opencode = struct {
 			.running = @ptrCast(self.running.items),
 			.asking = @ptrCast(self.asking.items),
 			.done = done.items,
-			.plan = if (limits.items.len == 0) null else PlanOut{ .title = self.plan_title, .limits = limits.items },
+			.plan = if (self.limits.items.len == 0) null else PlanOut{ .title = self.plan_title, .limits = self.limits.items },
 		};
 
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
@@ -955,19 +939,7 @@ fn permissionText(data: json.Value) []const u8 {
 	return "permission needed";
 }
 
-pub fn setStr(allocator: Allocator, slot: *[]u8, value: []const u8) !void {
-	const copy = try allocator.dupe(u8, value);
-	allocator.free(slot.*);
-	slot.* = copy;
-}
 
-test "setStr replaces and frees" {
-	var slot: []u8 = try std.testing.allocator.dupe(u8, "old");
-	defer std.testing.allocator.free(slot);
-
-	try setStr(std.testing.allocator, &slot, "new");
-	try std.testing.expectEqualStrings("new", slot);
-}
 
 test "a running session wins over a stale status" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

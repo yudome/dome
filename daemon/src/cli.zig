@@ -440,10 +440,10 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 
 		stampVm(io, view_allocator, rest[0]);
 
-		const message = try std.fmt.allocPrint(view_allocator, "{{\"call\":{{\"target\":\"vms\",\"method\":\"view\",\"args\":{{\"name\":\"{s}\"}}}}}}", .{rest[0]});
+		const message = try vmCall(view_allocator, "view", rest[0]);
 		const result = roundTrip(io, view_allocator, message, false) catch std.process.exit(1);
 
-		const start = try std.fmt.allocPrint(view_allocator, "{{\"call\":{{\"target\":\"vms\",\"method\":\"start\",\"args\":{{\"name\":\"{s}\"}}}}}}", .{rest[0]});
+		const start = try vmCall(view_allocator, "start", rest[0]);
 		_ = roundTrip(io, view_allocator, start, true) catch {};
 
 		app(io, &.{ "yudae", "app", "open", "vms", "--vm", rest[0] }) catch {};
@@ -725,6 +725,19 @@ pub fn disk(io: Io, args: []const []const u8) !void {
 	if (result.len > 0 and !std.mem.eql(u8, result, "{}")) show(io, result);
 }
 
+fn vmCall(allocator: Allocator, method: []const u8, name: []const u8) ![]u8 {
+	var out: std.Io.Writer.Allocating = .init(allocator);
+	const w = &out.writer;
+
+	try w.writeAll("{\"call\":{\"target\":\"vms\",\"method\":");
+	try std.json.Stringify.encodeJsonString(method, .{}, w);
+	try w.writeAll(",\"args\":{\"name\":");
+	try std.json.Stringify.encodeJsonString(name, .{}, w);
+	try w.writeAll("}}}");
+
+	return out.toOwnedSlice();
+}
+
 fn diskMessage(allocator: Allocator, method: []const u8, rest: []const []const u8) ![]u8 {
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	const w = &out.writer;
@@ -859,8 +872,7 @@ pub fn app(io: Io, args: []const []const u8) !void {
 	const class = try std.fmt.allocPrint(allocator, "com.yudae.{s}", .{name});
 
 	if (vm.len > 0) {
-		const view = try std.fmt.allocPrint(allocator,
-			"{{\"call\":{{\"target\":\"vms\",\"method\":\"view\",\"args\":{{\"name\":\"{s}\"}}}}}}", .{vm});
+		const view = try vmCall(allocator, "view", vm);
 		_ = roundTrip(io, allocator, view, true) catch {};
 	}
 
@@ -1023,4 +1035,15 @@ test "settings and bar verbs build their calls" {
 		try settingsMessage(io, a, &.{ "yudae", "settings", "get", "barStatSpacing" }),
 	);
 	try std.testing.expectError(error.Usage, settingsMessage(io, a, &.{ "yudae", "bar", "nope" }));
+}
+
+test "vm calls escape the name" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	try std.testing.expectEqualStrings(
+		"{\"call\":{\"target\":\"vms\",\"method\":\"view\",\"args\":{\"name\":\"a\\\"b\"}}}",
+		try vmCall(a, "view", "a\"b"),
+	);
 }

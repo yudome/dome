@@ -9,7 +9,7 @@ const proc = @import("../primitives/proc.zig");
 const sleep = @import("../primitives/sleep.zig");
 const fmt = @import("../primitives/fmt.zig");
 const localtime = @import("../primitives/localtime.zig");
-const setStr = @import("opencode.zig").setStr;
+const setStr = @import("../primitives/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

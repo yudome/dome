@@ -6,7 +6,7 @@ const proc = @import("../primitives/proc.zig");
 const exec = @import("../primitives/exec.zig");
 const sleep = @import("../primitives/sleep.zig");
 const config = @import("../primitives/config.zig");
-const setStr = @import("opencode.zig").setStr;
+const setStr = @import("../primitives/str.zig").setStr;
 const fmt = @import("../primitives/fmt.zig");
 const networkmod = @import("network.zig");
 
@@ -776,13 +776,26 @@ pub const Weather = struct {
 		_ = self.scratch.reset(.retain_capacity);
 		const arena = self.scratch.allocator();
 
-		var saved: std.ArrayListUnmanaged(SlotOut) = .empty;
+		const saved = self.describeSlots(arena) catch return;
+
+		out.writer.print("{{\"unit\":\"{s}\",\"fetched\":{d},\"slots\":{f}}}", .{
+			self.temp_unit,
+			self.fetched,
+			std.json.fmt(saved, .{}),
+		}) catch return;
+
+		proc.writeFileAtomic(self.io, self.allocator, path, out.written()) catch {};
+	}
+
+	fn describeSlots(self: *Weather, arena: Allocator) ![]SlotOut {
+		var slots: std.ArrayListUnmanaged(SlotOut) = .empty;
+
 		for (self.slots) |slot| {
 			var days: std.ArrayListUnmanaged(DayOut) = .empty;
 			for (slot.days.items) |day| {
 				const info = describe(self.codes, day.code, self.sun);
 
-				days.append(arena, .{
+				try days.append(arena, .{
 					.date = day.date,
 					.day = day.day,
 					.code = day.code,
@@ -796,13 +809,13 @@ pub const Weather = struct {
 					.feels = day.feels,
 					.wind = day.wind,
 					.humidity = day.humidity,
-				}) catch {};
+				});
 			}
 
 			const code = slot.code();
 			const info = describe(self.codes, code, self.sun);
 
-			saved.append(arena, .{
+			try slots.append(arena, .{
 				.place = slot.place,
 				.temp = slot.temp,
 				.feels = slot.feels,
@@ -816,16 +829,10 @@ pub const Weather = struct {
 				.stationCode = slot.station_code,
 				.failed = slot.failed,
 				.days = days.items,
-			}) catch {};
+			});
 		}
 
-		out.writer.print("{{\"unit\":\"{s}\",\"fetched\":{d},\"slots\":{f}}}", .{
-			self.temp_unit,
-			self.fetched,
-			std.json.fmt(saved.items, .{}),
-		}) catch return;
-
-		proc.writeFileAtomic(self.io, self.allocator, path, out.written()) catch {};
+		return slots.items;
 	}
 
 	fn observe(self: *Weather, at: usize) void {
@@ -885,48 +892,7 @@ pub const Weather = struct {
 		var places: std.ArrayListUnmanaged([]const u8) = .empty;
 		for (self.places) |place| try places.append(arena, place);
 
-		var slots: std.ArrayListUnmanaged(SlotOut) = .empty;
-		for (self.slots) |slot| {
-			var days: std.ArrayListUnmanaged(DayOut) = .empty;
-			for (slot.days.items) |day| {
-				const info = describe(self.codes, day.code, self.sun);
-
-				try days.append(arena, .{
-					.date = day.date,
-					.day = day.day,
-					.code = day.code,
-					.text = info.text,
-					.glyph = info.glyph,
-					.high = degrees(arena, day.temp_max),
-					.low = degrees(arena, day.temp_min),
-					.precip = day.precip,
-					.tempMax = day.temp_max,
-					.tempMin = day.temp_min,
-					.feels = day.feels,
-					.wind = day.wind,
-					.humidity = day.humidity,
-				});
-			}
-
-			const code = slot.code();
-			const info = describe(self.codes, code, self.sun);
-
-			try slots.append(arena, .{
-				.place = slot.place,
-				.temp = slot.temp,
-				.feels = slot.feels,
-				.wind = slot.wind,
-				.humidity = slot.humidity,
-				.code = code,
-				.text = info.text,
-				.glyph = info.glyph,
-				.tempValue = splitTemp(slot.temp).value,
-				.tempUnit = splitTemp(slot.temp).unit,
-				.stationCode = slot.station_code,
-				.failed = slot.failed,
-				.days = days.items,
-			});
-		}
+		const slots = try self.describeSlots(arena);
 
 		var suggestions: std.ArrayListUnmanaged(SuggestOut) = .empty;
 		for (self.suggestions.items) |item| {
@@ -936,7 +902,7 @@ pub const Weather = struct {
 		const out = Out{
 			.places = places.items,
 			.index = self.index,
-			.slots = slots.items,
+			.slots = slots,
 			.suggestions = suggestions.items,
 			.rows = matchRows(arena, self.suggestions.items, self.query),
 			.status = self.status,

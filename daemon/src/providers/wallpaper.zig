@@ -6,6 +6,7 @@ const proc = @import("../primitives/proc.zig");
 const sleep = @import("../primitives/sleep.zig");
 const inotify = @import("../primitives/watch.zig");
 const config = @import("../primitives/config.zig");
+const strmod = @import("../primitives/str.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -483,9 +484,7 @@ pub const Wallpaper = struct {
 	}
 
 	fn setStr(self: *Wallpaper, slot: *[]u8, text: []const u8) void {
-		const copy = self.allocator.dupe(u8, text) catch return;
-		self.allocator.free(slot.*);
-		slot.* = copy;
+		strmod.setStr(self.allocator, slot, text) catch {};
 	}
 
 	fn render(self: *Wallpaper, writer: *Writer) !void {

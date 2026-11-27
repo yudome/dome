@@ -13,6 +13,7 @@ const followmod = @import("files/follow.zig");
 const sleep = @import("../primitives/sleep.zig");
 const calc = @import("../primitives/calc.zig");
 const json = @import("../primitives/json.zig");
+const strmod = @import("../primitives/str.zig");
 const exec = @import("../primitives/exec.zig");
 const http = @import("../primitives/http.zig");
 const config = @import("../primitives/config.zig");
@@ -338,9 +339,7 @@ pub const Launcher = struct {
 	}
 
 	fn setStr(self: *Launcher, slot: *[]u8, text: []const u8) void {
-		const copy = self.allocator.dupe(u8, text) catch return;
-		self.allocator.free(slot.*);
-		slot.* = copy;
+		strmod.setStr(self.allocator, slot, text) catch {};
 	}
 
 	fn loadPins(self: *Launcher) void {

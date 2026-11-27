@@ -35,7 +35,7 @@ Item {
 			root.session = (root.session + delta + root.sessions.length) % root.sessions.length;
 	}
 
-	function check(user, password) {
+	function check(password) {
 		root.busy = true;
 		root.pending = password;
 		guard.restart();

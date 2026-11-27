@@ -17,7 +17,6 @@ public:
 	bool start(const QString &socketPath, int width, int height, int refreshMilliHz = 0);
 	void stop();
 	bool running() const;
-	bool attached() const;
 	void setSurfaceSize(int width, int height);
 	void frameConsumed();
 	void sendKey(int evdev, bool down);

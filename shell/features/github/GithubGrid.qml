@@ -154,11 +154,10 @@ PanelPage {
 			Label {
 				visible: text !== ""
 				role: "caption"
-				text: Github.loading ? "Refreshing" : (Github.fetched > 0 ? "Updated " + Qt.formatDateTime(new Date(Github.fetched), "MMM d h:mm AP") : "")
+				text: Github.fetched > 0 ? "Updated " + Qt.formatDateTime(new Date(Github.fetched), "MMM d h:mm AP") : ""
 			}
 
 			Hint {
-				shown: !Github.loading
 				line: Github.fetched > 0 ? Config.contribRefreshHint : Config.contribFetchHint
 			}
 		}

@@ -7,35 +7,18 @@ const watch = @import("../primitives/watch.zig");
 const limitmod = @import("../primitives/limits.zig");
 const fmt = @import("../primitives/fmt.zig");
 const sleep = @import("../primitives/sleep.zig");
-const setStr = @import("opencode.zig").setStr;
+const setStr = @import("../primitives/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
-const Limit = struct {
-	title: []u8,
-	percent: f64,
-	resets_at: []u8,
-};
-
-const LimitOut = struct {
-	title: []const u8,
-	percent: f64,
-	resetsAt: []const u8,
-};
-
-const PlanOut = struct {
-	title: []const u8,
-	limits: []LimitOut,
-};
-
 const Out = struct {
 	signedIn: bool,
 	plan: []const u8,
 	failure: []const u8,
-	limits: []LimitOut,
+	limits: []const limitmod.Limit,
 };
 
 pub const Codex = struct {
@@ -49,7 +32,7 @@ pub const Codex = struct {
 	account: []u8 = &.{},
 	plan: []u8 = &.{},
 	failure: []u8 = &.{},
-	limits: std.ArrayListUnmanaged(Limit) = .empty,
+	limits: std.ArrayListUnmanaged(limitmod.Limit) = .empty,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub, client: *http.Client) !*Codex {
 		const self = try allocator.create(Codex);
@@ -165,7 +148,7 @@ pub const Codex = struct {
 	fn clearLimits(self: *Codex) void {
 		for (self.limits.items) |entry| {
 			self.allocator.free(entry.title);
-			self.allocator.free(entry.resets_at);
+			self.allocator.free(entry.resetsAt);
 		}
 
 		self.limits.deinit(self.allocator);
@@ -219,7 +202,7 @@ pub const Codex = struct {
 		const root = parsed.value;
 		const rate = json.field(root, "rate_limit") orelse json.Value{ .null = {} };
 
-		var next: std.ArrayListUnmanaged(Limit) = .empty;
+		var next: std.ArrayListUnmanaged(limitmod.Limit) = .empty;
 
 		const windows = [_]struct { key: []const u8, fallback: []const u8 }{
 			.{ .key = "primary_window", .fallback = "Session" },
@@ -232,7 +215,7 @@ pub const Codex = struct {
 			next.append(self.allocator, .{
 				.title = self.allocator.dupe(u8, windowTitle(json.integer(json.field(entry, "limit_window_seconds")), window.fallback)) catch continue,
 				.percent = json.numberAt(entry, "used_percent"),
-				.resets_at = self.allocator.dupe(u8, resetText(self.allocator, json.integer(json.field(entry, "reset_at")))) catch continue,
+				.resetsAt = self.allocator.dupe(u8, resetText(self.allocator, json.integer(json.field(entry, "reset_at")))) catch continue,
 			}) catch continue;
 		}
 
@@ -266,19 +249,11 @@ pub const Codex = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-		const arena = self.scratch.allocator();
-
-		var limits: std.ArrayListUnmanaged(LimitOut) = .empty;
-		for (self.limits.items) |entry| {
-			try limits.append(arena, .{ .title = entry.title, .percent = entry.percent, .resetsAt = entry.resets_at });
-		}
-
 		const out = Out{
 			.signedIn = self.token.len > 0,
 			.plan = self.plan,
 			.failure = self.failure,
-			.limits = limits.items,
+			.limits = self.limits.items,
 		};
 
 		try writer.print("{f}", .{std.json.fmt(out, .{})});

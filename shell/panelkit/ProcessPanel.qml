@@ -21,11 +21,6 @@ PanelPage {
 	readonly property real pct: panel.source ? panel.source.pct : 0
 	readonly property bool onScreen: panel.Window.window ? panel.Window.window.visible : false
 
-	onOnScreenChanged: {
-		if (panel.onScreen && panel.source && panel.source.refresh)
-			panel.source.refresh();
-	}
-
 	Keys.onPressed: function (event) {
 		if (Input.cancel(event)) {
 			panel.closeRequested();

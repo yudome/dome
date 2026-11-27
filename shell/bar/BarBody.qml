@@ -121,7 +121,6 @@ Item {
 			sourceComponent: body.componentFor(modelData.id)
 			visible: !item || item.wanted === undefined ? true : item.wanted
 			anchors.bottom: parent.bottom
-			anchors.bottomMargin: item ? item.baselineLift : 0
 
 			onLoaded: {
 				if (item.settings !== undefined)

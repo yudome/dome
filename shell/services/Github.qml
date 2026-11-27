@@ -15,7 +15,6 @@ QtObject {
 	readonly property int total: root.source.total || 0
 	readonly property real fetched: root.source.fetched || 0
 	readonly property string status: root.source.status || ""
-	readonly property bool loading: false
 	readonly property var days: root.source.days || []
 	readonly property var levelInk: root.source ? (root.source.levelInk || []) : []
 

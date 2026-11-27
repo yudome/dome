@@ -7,7 +7,6 @@ Item {
 	id: store
 
 	property var auth: null
-	property bool greeter: false
 	property bool dry: false
 	property string user: ""
 
@@ -91,7 +90,7 @@ Item {
 
 		store.password = "";
 		store.mode = "checking";
-		store.auth.check(store.user, value);
+		store.auth.check(value);
 	}
 
 	Connections {

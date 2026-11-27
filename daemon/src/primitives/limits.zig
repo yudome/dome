@@ -12,14 +12,14 @@ pub const Plan = struct {
 	failure: []const u8 = "",
 };
 
-pub fn copy(allocator: std.mem.Allocator, title: []const u8, failure: []const u8, limits: anytype) !Plan {
+pub fn copy(allocator: std.mem.Allocator, title: []const u8, failure: []const u8, limits: []const Limit) !Plan {
 	var out: std.ArrayListUnmanaged(Limit) = .empty;
 
 	for (limits) |entry| {
 		try out.append(allocator, .{
 			.title = try allocator.dupe(u8, entry.title),
 			.percent = entry.percent,
-			.resetsAt = try allocator.dupe(u8, entry.resets_at),
+			.resetsAt = try allocator.dupe(u8, entry.resetsAt),
 		});
 	}
 
@@ -34,9 +34,8 @@ test "a plan is copied out of a provider's own strings" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
-	const Item = struct { title: []const u8, percent: f64, resets_at: []const u8 };
-	const items = [_]Item{
-		.{ .title = "Session", .percent = 12.5, .resets_at = "soon" },
+	const items = [_]Limit{
+		.{ .title = "Session", .percent = 12.5, .resetsAt = "soon" },
 	};
 
 	const plan = try copy(arena.allocator(), "OpenCode", "", &items);

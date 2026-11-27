@@ -13,7 +13,6 @@ public:
 
 	void setSurface(wl_display *display, wl_seat *seat, wl_surface *surface);
 	void inhibit(bool on);
-	bool active() const;
 
 private:
 	Private *d;

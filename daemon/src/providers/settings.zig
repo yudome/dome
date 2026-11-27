@@ -2,7 +2,7 @@ const std = @import("std");
 const hubmod = @import("../hub.zig");
 const proc = @import("../primitives/proc.zig");
 const watch = @import("../primitives/watch.zig");
-const setStr = @import("opencode.zig").setStr;
+const setStr = @import("../primitives/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

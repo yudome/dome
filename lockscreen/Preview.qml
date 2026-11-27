@@ -41,7 +41,7 @@ AppWindow {
 			mock.session = (mock.session + delta + mock.sessions.length) % mock.sessions.length;
 		}
 
-		function check(user, password) {
+		function check(password) {
 			mock.expect = password;
 			answer.restart();
 		}
@@ -122,8 +122,6 @@ AppWindow {
 			store: previewStore
 			auth: win.mode === "greeter" ? mock : null
 			entry: win.mode === "greeter" ? (win.profile.greeter || ({})) : (win.profile.lock || ({}))
-			userName: win.mode === "greeter" ? mock.userName : win.me
-			home: Quickshell.env("HOME") || ""
 		}
 	}
 }

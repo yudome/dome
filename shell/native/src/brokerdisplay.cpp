@@ -326,8 +326,6 @@ struct BrokerDisplay::Impl {
 				pending.modHi = attachedModHi;
 				pending.w = int(attachedW);
 				pending.h = int(attachedH);
-				pending.bw = attachedW;
-				pending.bh = attachedH;
 				pending.stride = attachedStride;
 				pending.offset = attachedOffset;
 			}
@@ -478,10 +476,6 @@ void BrokerDisplay::stop() {
 
 bool BrokerDisplay::running() const {
 	return d->running;
-}
-
-bool BrokerDisplay::attached() const {
-	return d->clientFd >= 0;
 }
 
 void BrokerDisplay::setSurfaceSize(int width, int height) {

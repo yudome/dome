@@ -10,7 +10,7 @@ Item {
 	signal accepted()
 	signal rejected(string text)
 
-	function check(user, password) {
+	function check(password) {
 		root.pending = password;
 		if (!pam.start()) {
 			root.pending = "";

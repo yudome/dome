@@ -15,14 +15,10 @@ public:
 		uint32_t fourcc = 0;
 		uint32_t modLo = 0;
 		uint32_t modHi = 0;
-		int x = 0;
-		int y = 0;
 		int w = 0;
 		int h = 0;
 		uint32_t offset = 0;
 		uint32_t stride = 0;
-		uint32_t bw = 0;
-		uint32_t bh = 0;
 		bool y0top = false;
 	};
 
@@ -32,7 +28,6 @@ public:
 		int w = 0;
 		int h = 0;
 		int stride = 0;
-		uint32_t format = 0;
 	};
 
 	struct Pixmap {
@@ -40,7 +35,6 @@ public:
 		int w = 0;
 		int h = 0;
 		int stride = 0;
-		uint32_t format = 0;
 		int x = 0;
 		int y = 0;
 		int uw = 0;
@@ -59,7 +53,6 @@ public:
 	void mouseButton(int button, bool down);
 	void wheel(bool up);
 
-	bool hasFrame() const;
 	Frame takeFrame();
 	Map takeMap();
 	Pixmap takePixmap();

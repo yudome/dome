@@ -8,6 +8,7 @@ const exec = @import("../primitives/exec.zig");
 const sleep = @import("../primitives/sleep.zig");
 const sleep_unused = sleep;
 const wifi = @import("network_wifi.zig");
+const strmod = @import("../primitives/str.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -127,26 +128,8 @@ pub const Network = struct {
 		self.mutex.unlock(self.io);
 		defer self.allocator.free(iface);
 
-		var lines = std.mem.splitScalar(u8, body, '\n');
-		var rx: u64 = 0;
-		var tx: u64 = 0;
-
-		while (lines.next()) |raw| {
-			const line = std.mem.trim(u8, raw, " \t\r");
-			const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
-			const name = std.mem.trim(u8, line[0..colon], " \t");
-
-			if (iface.len > 0 and !std.mem.eql(u8, name, iface)) continue;
-			if (iface.len == 0 and (std.mem.eql(u8, name, "lo") or std.mem.startsWith(u8, name, "veth"))) continue;
-
-			var fields = std.mem.tokenizeAny(u8, line[colon + 1 ..], " \t");
-			var index: usize = 0;
-
-			while (fields.next()) |field| : (index += 1) {
-				if (index == 0) rx += std.fmt.parseInt(u64, field, 10) catch 0;
-				if (index == 8) tx += std.fmt.parseInt(u64, field, 10) catch 0;
-			}
-		}
+		const rx = devBytes(body, iface, true);
+		const tx = devBytes(body, iface, false);
 
 		const now = std.Io.Clock.real.now(self.io).toMilliseconds();
 
@@ -591,6 +574,11 @@ pub const Network = struct {
 		const body = proc.readFile(self.io, self.allocator, "/proc/net/dev") catch return 0;
 		defer self.allocator.free(body);
 
+		return devBytes(body, iface, download);
+	}
+
+	fn devBytes(body: []const u8, iface: []const u8, download: bool) u64 {
+		var total: u64 = 0;
 		var lines = std.mem.splitScalar(u8, body, '\n');
 
 		while (lines.next()) |raw| {
@@ -603,20 +591,18 @@ pub const Network = struct {
 
 			var fields = std.mem.tokenizeAny(u8, line[colon + 1 ..], " \t");
 			var index: usize = 0;
+			const wanted: usize = if (download) 0 else 8;
 
 			while (fields.next()) |field| : (index += 1) {
-				const wanted: usize = if (download) 0 else 8;
-				if (index == wanted) return std.fmt.parseInt(u64, field, 10) catch 0;
+				if (index == wanted) total += std.fmt.parseInt(u64, field, 10) catch 0;
 			}
 		}
 
-		return 0;
+		return total;
 	}
 
 	pub fn setStr(self: *Network, slot: *[]u8, value: []const u8) void {
-		const copy = self.allocator.dupe(u8, value) catch return;
-		self.allocator.free(slot.*);
-		slot.* = copy;
+		strmod.setStr(self.allocator, slot, value) catch {};
 	}
 
 	pub fn setNote(self: *Network, slot: *[]u8, value: []const u8) void {

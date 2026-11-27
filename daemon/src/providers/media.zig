@@ -3,7 +3,7 @@ const hubmod = @import("../hub.zig");
 const json = @import("../primitives/json.zig");
 const exec = @import("../primitives/exec.zig");
 const sleep = @import("../primitives/sleep.zig");
-const setStr = @import("opencode.zig").setStr;
+const setStr = @import("../primitives/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

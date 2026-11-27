@@ -1,5 +1,5 @@
 const std = @import("std");
-const setStr = @import("opencode.zig").setStr;
+const setStr = @import("../primitives/str.zig").setStr;
 const Opencode = @import("opencode.zig").Opencode;
 const hubmod = @import("../hub.zig");
 const color = @import("../primitives/color.zig");

@@ -1,9 +1,9 @@
 const std = @import("std");
 const proc = @import("../../primitives/proc.zig");
 const json = @import("../../primitives/json.zig");
-const sock = @import("../../primitives/sock.zig");
 const exec = @import("../../primitives/exec.zig");
 const guardmod = @import("guard.zig");
+const fsd = @import("helper.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -169,7 +169,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 		if (entry.root and (std.mem.eql(u8, entry.tool, "paccache") or std.mem.eql(u8, entry.tool, "journalctl") or std.mem.eql(u8, entry.tool, "coredump"))) {
 			if (!helper) return error.HelperUnavailable;
 			const tool = if (std.mem.eql(u8, entry.tool, "journalctl")) "journal" else entry.tool;
-			try helperCache(io, inner, tool);
+			try helperCache(inner, tool);
 		} else if (entry.tool.len > 0) {
 			const argv = toolArgv(inner, entry.tool, entry.path) catch {
 				try removePath(io, inner, entry.path);
@@ -235,22 +235,16 @@ fn removePath(io: Io, allocator: Allocator, path: []const u8) !void {
 	guardmod.removeTree(path, &guard, "/") catch return;
 }
 
-fn helperCache(io: Io, allocator: Allocator, tool: []const u8) !void {
+fn helperCache(allocator: Allocator, tool: []const u8) !void {
 	var request: std.Io.Writer.Allocating = .init(allocator);
 	try request.writer.writeAll("{\"action\":\"cache\",\"tool\":");
 	try json.encodeText(&request.writer, tool);
 	try request.writer.writeAll("}");
 
-	var buffer: [1024 * 1024]u8 = undefined;
-	var connection = sock.Connection.connect(helperPath(), &buffer) catch return error.HelperUnavailable;
-	defer connection.close();
-	try connection.writeLine(request.written());
-	const line = try connection.readLine() orelse return error.NoReply;
-	const parsed = try json.parse(allocator, line);
-	if (!json.flag(parsed.value, "ok")) return error.CleanFailed;
-	_ = io;
-}
-
-fn helperPath() []const u8 {
-	return guardmod.fsdSocket();
+	var reply = fsd.request(allocator, request.written()) catch |err| return switch (err) {
+		error.ConnectFailed => error.HelperUnavailable,
+		error.HelperDenied => error.CleanFailed,
+		else => err,
+	};
+	reply.deinit();
 }

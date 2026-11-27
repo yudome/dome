@@ -53,8 +53,6 @@ Scope {
 					anchors.fill: parent
 					store: lockStore
 					entry: root.profile.lock || ({})
-					userName: lockStore.user
-					home: Quickshell.env("HOME") || ""
 				}
 			}
 		}

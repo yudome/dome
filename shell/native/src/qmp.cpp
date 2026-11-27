@@ -155,16 +155,12 @@ struct QmpDisplay::Impl {
 		auto *d = static_cast<Impl *>(user);
 		if (g_str_equal(iface, "org.qemu.Display1.Listener.Unix.ScanoutDMABUF2") && g_str_equal(method, "ScanoutDMABUF2")) {
 			GVariant *fds = g_variant_get_child_value(params, 0);
-			guint32 x = g_variant_get_uint32(g_variant_get_child_value(params, 1));
-			guint32 y = g_variant_get_uint32(g_variant_get_child_value(params, 2));
 			guint32 w = g_variant_get_uint32(g_variant_get_child_value(params, 3));
 			guint32 h = g_variant_get_uint32(g_variant_get_child_value(params, 4));
 			GVariant *offsets = g_variant_get_child_value(params, 5);
 			GVariant *strides = g_variant_get_child_value(params, 6);
 			guint32 planes = g_variant_get_uint32(g_variant_get_child_value(params, 7));
 			guint32 fourcc = g_variant_get_uint32(g_variant_get_child_value(params, 8));
-			guint32 bw = g_variant_get_uint32(g_variant_get_child_value(params, 9));
-			guint32 bh = g_variant_get_uint32(g_variant_get_child_value(params, 10));
 			guint64 modifier = g_variant_get_uint64(g_variant_get_child_value(params, 11));
 			gboolean y0top = g_variant_get_boolean(g_variant_get_child_value(params, 12));
 			GUnixFDList *fdlist = g_dbus_message_get_unix_fd_list(g_dbus_method_invocation_get_message(inv));
@@ -172,8 +168,8 @@ struct QmpDisplay::Impl {
 			frame.fourcc = fourcc;
 			frame.modLo = static_cast<uint32_t>(modifier & 0xffffffffu);
 			frame.modHi = static_cast<uint32_t>(modifier >> 32);
-			frame.x = x; frame.y = y; frame.w = w; frame.h = h;
-			frame.bw = bw; frame.bh = bh; frame.y0top = y0top;
+			frame.w = w; frame.h = h;
+			frame.y0top = y0top;
 			if (planes > 0 && planes < 4 && fdlist) {
 				gint32 index = 0;
 				g_variant_get_child(fds, 0, "h", &index);
@@ -202,7 +198,7 @@ struct QmpDisplay::Impl {
 			g_variant_get(params, "(huuuuu)", &handle, &offset, &w, &h, &stride, &format);
 			GUnixFDList *fdlist = g_dbus_message_get_unix_fd_list(g_dbus_method_invocation_get_message(inv));
 			Map map;
-			map.offset = offset; map.w = w; map.h = h; map.stride = stride; map.format = format;
+			map.offset = offset; map.w = w; map.h = h; map.stride = stride;
 			if (fdlist) {
 				GError *err = nullptr;
 				map.fd = g_unix_fd_list_get(fdlist, handle, &err);
@@ -222,7 +218,7 @@ struct QmpDisplay::Impl {
 			GVariant *data = nullptr;
 			g_variant_get(params, "(uuuu@ay)", &w, &h, &stride, &format, &data);
 			Pixmap pixmap;
-			pixmap.w = w; pixmap.h = h; pixmap.stride = stride; pixmap.format = format;
+			pixmap.w = w; pixmap.h = h; pixmap.stride = stride;
 			pixmap.data = QByteArray(static_cast<const char *>(g_variant_get_data(data)), static_cast<int>(g_variant_get_size(data)));
 			if (data) g_variant_unref(data);
 			{
@@ -241,7 +237,7 @@ struct QmpDisplay::Impl {
 			g_variant_get(params, "(iiiiuu@ay)", &x, &y, &w, &h, &stride, &format, &data);
 			Pixmap pixmap;
 			pixmap.x = x; pixmap.y = y; pixmap.uw = w; pixmap.uh = h;
-			pixmap.stride = stride; pixmap.format = format; pixmap.update = true;
+			pixmap.stride = stride; pixmap.update = true;
 			pixmap.data = QByteArray(static_cast<const char *>(g_variant_get_data(data)), static_cast<int>(g_variant_get_size(data)));
 			if (data) g_variant_unref(data);
 			{
@@ -518,11 +514,6 @@ void QmpDisplay::wheel(bool up) {
 		d->call("org.qemu.Display1.Mouse", "Press", g_variant_new("(u)", button));
 		d->call("org.qemu.Display1.Mouse", "Release", g_variant_new("(u)", button));
 	});
-}
-
-bool QmpDisplay::hasFrame() const {
-	std::lock_guard<std::mutex> lock(const_cast<Impl *>(d.get())->frameMutex);
-	return d->pendingFrame.fd >= 0;
 }
 
 QmpDisplay::Frame QmpDisplay::takeFrame() {

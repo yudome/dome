@@ -3,7 +3,6 @@ const linux = std.os.linux;
 const hubmod = @import("../../hub.zig");
 const json = @import("../../primitives/json.zig");
 const proc = @import("../../primitives/proc.zig");
-const sock = @import("../../primitives/sock.zig");
 const fmt = @import("../../primitives/fmt.zig");
 const exec = @import("../../primitives/exec.zig");
 const guardmod = @import("guard.zig");
@@ -11,6 +10,7 @@ const scanner = @import("scanner.zig");
 const cache = @import("cache.zig");
 const packages = @import("packages.zig");
 const caches = @import("caches.zig");
+const fsd = @import("helper.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -215,20 +215,13 @@ pub const Disk = struct {
 	}
 
 	fn scanViaHelper(self: *Disk, allocator: Allocator, root: []const u8) !cache.Cache {
-		const socket_path = helperPath();
 		const request = try std.fmt.allocPrint(allocator, "{{\"action\":\"scan\",\"root\":{f}}}", .{std.json.fmt(root, .{})});
 		defer allocator.free(request);
 
-		var buffer: [1024 * 1024]u8 = undefined;
-		var connection = try sock.Connection.connect(socket_path, &buffer);
-		defer connection.close();
+		var reply = try fsd.request(allocator, request);
+		defer reply.deinit();
 
-		try connection.writeLine(request);
-		const line = try connection.readLine() orelse return error.NoReply;
-		const parsed = try json.parse(allocator, line);
-		if (!json.flag(parsed.value, "ok")) return error.HelperDenied;
-
-		const remote = json.textAt(parsed.value, "path");
+		const remote = json.textAt(reply.value, "path");
 		if (remote.len == 0) return error.NoReply;
 		defer deleteAbsolute(allocator, remote);
 
@@ -417,7 +410,7 @@ pub const Disk = struct {
 	}
 
 	fn helperRemove(self: *Disk, alloc: Allocator, path: []const u8, root: []const u8) !void {
-	_ = self;
+		_ = self;
 		var out: std.Io.Writer.Allocating = .init(alloc);
 		try out.writer.writeAll("{\"action\":\"remove\",\"path\":");
 		try json.encodeText(&out.writer, path);
@@ -425,14 +418,8 @@ pub const Disk = struct {
 		try json.encodeText(&out.writer, root);
 		try out.writer.writeAll("}");
 
-		var buffer: [1024 * 1024]u8 = undefined;
-		var connection = try sock.Connection.connect(helperPath(), &buffer);
-		defer connection.close();
-
-		try connection.writeLine(out.written());
-		const line = try connection.readLine() orelse return error.NoReply;
-		const parsed = try json.parse(alloc, line);
-		if (!json.flag(parsed.value, "ok")) return error.HelperDenied;
+		var reply = try fsd.request(alloc, out.written());
+		reply.deinit();
 	}
 
 	fn helperMove(self: *Disk, alloc: Allocator, from: []const u8, to: []const u8) !void {
@@ -444,13 +431,8 @@ pub const Disk = struct {
 		try json.encodeText(&out.writer, to);
 		try out.writer.writeAll("}");
 
-		var buffer: [1024 * 1024]u8 = undefined;
-		var connection = try sock.Connection.connect(helperPath(), &buffer);
-		defer connection.close();
-		try connection.writeLine(out.written());
-		const line = try connection.readLine() orelse return error.NoReply;
-		const parsed = try json.parse(alloc, line);
-		if (!json.flag(parsed.value, "ok")) return error.HelperDenied;
+		var reply = try fsd.request(alloc, out.written());
+		reply.deinit();
 	}
 
 	fn move(self: *Disk, args: json.Value, alloc: Allocator, rename: bool) ![]u8 {
@@ -538,20 +520,13 @@ pub const Disk = struct {
 		json.encodeText(&request.writer, path) catch return;
 		request.writer.print(",\"seconds\":{d}}}", .{seconds}) catch return;
 
-		var buffer: [1024 * 1024]u8 = undefined;
-		var connection = sock.Connection.connect(helperPath(), &buffer) catch return;
-		defer connection.close();
-		connection.writeLine(request.written()) catch return;
-
-		const maybe_line = connection.readLine() catch return;
-		const line = maybe_line orelse return;
-		const parsed = json.parse(allocator, line) catch return;
-		if (!json.flag(parsed.value, "ok")) return;
+		var reply = fsd.request(allocator, request.written()) catch return;
+		defer reply.deinit();
 
 		self.mutex.lockUncancelable(self.io);
 		self.clearLive();
 		self.live_at = fmt.nowMs(self.io);
-		for (json.listAt(parsed.value, "names")) |item| {
+		for (json.listAt(reply.value, "names")) |item| {
 			const name = json.text(item);
 			if (name.len == 0 or name.len > 255) continue;
 			const entry = liveEntry(self.io, self.allocator, path, name) catch continue;
@@ -723,8 +698,8 @@ fn liveEntry(io: Io, allocator: Allocator, base: []const u8, name: []const u8) !
 	};
 }
 
-fn helperPath() []const u8 {
-	return guardmod.fsdSocket();
+fn helperAvailable(io: Io) bool {
+	return proc.exists(io, guardmod.fsdSocket());
 }
 
 fn deleteAbsolute(allocator: Allocator, path: []const u8) void {
@@ -743,10 +718,6 @@ fn errorText(err: anyerror) []const u8 {
 		error.RingInit, error.SubmitFailed => "io_uring is not available for the scan",
 		else => @errorName(err),
 	};
-}
-
-fn helperAvailable(io: Io) bool {
-	return proc.exists(io, helperPath());
 }
 
 const Usage = struct { used: u64 = 0, free: u64 = 0, total: u64 = 0 };

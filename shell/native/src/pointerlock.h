@@ -15,7 +15,6 @@ public:
 
 	void setSurface(wl_display *display, wl_seat *seat, wl_surface *surface);
 	bool lock(bool on);
-	bool locked() const;
 	void onMotion(std::function<void(double, double)> handler);
 	void onLost(std::function<void()> handler);
 

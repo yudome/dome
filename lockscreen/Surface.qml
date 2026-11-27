@@ -8,8 +8,6 @@ Item {
 	required property var store
 	property var auth: null
 	property var entry: ({})
-	property string userName: ""
-	property string home: ""
 
 	readonly property bool greeter: root.auth !== null
 	readonly property bool shown: root.store.awake && root.store.mode !== "open"

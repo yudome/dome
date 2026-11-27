@@ -11,7 +11,6 @@ BarStat {
 	readonly property var governors: Yudae.system.governors || []
 	property string governor: Yudae.system.governor || ""
 	readonly property var awake: Yudae.system.awake || null
-	property bool applyFailed: false
 	readonly property int flow: !root.battery ? 0 : (root.battery.state === "Charging" ? 1 : (root.battery.state === "Discharging" ? -1 : 0))
 
 	readonly property var icons: ({
@@ -24,7 +23,6 @@ BarStat {
 		plug: Config.iconPowerPlug
 	})
 
-	dim: root.applyFailed
 	icon: root.batteryIcon(root.battery)
 	iconWidth: 20
 	iconHeight: root.iconInkHeight

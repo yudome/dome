@@ -21,26 +21,14 @@ pub const Claude = struct {
 	mutex: std.Io.Mutex = .init,
 	plan: []u8 = &.{},
 	failure: []u8 = &.{},
-	limits: std.ArrayListUnmanaged(Limit) = .empty,
+	limits: std.ArrayListUnmanaged(limitmod.Limit) = .empty,
 	fetching: bool = false,
 	next_refresh: i64 = 0,
-
-	const Limit = struct {
-		title: []u8,
-		percent: f64,
-		resets_at: []u8,
-	};
-
-	const CachedLimit = struct {
-		title: []const u8,
-		percent: f64,
-		resetsAt: []const u8,
-	};
 
 	const Cache = struct {
 		plan: []const u8,
 		savedAt: i64,
-		limits: []CachedLimit,
+		limits: []const limitmod.Limit,
 	};
 
 	pub fn create(allocator: Allocator, io: Io, client: *http.Client) !*Claude {
@@ -155,7 +143,7 @@ pub const Claude = struct {
 			return;
 		};
 
-		var next: std.ArrayListUnmanaged(Limit) = .empty;
+		var next: std.ArrayListUnmanaged(limitmod.Limit) = .empty;
 
 		const windows = [_]struct { key: []const u8, title: []const u8 }{
 			.{ .key = "five_hour", .title = "Session" },
@@ -172,7 +160,7 @@ pub const Claude = struct {
 				continue;
 			};
 
-			next.append(self.allocator, .{ .title = title, .percent = json.numberAt(entry, "utilization"), .resets_at = resets }) catch {
+			next.append(self.allocator, .{ .title = title, .percent = json.numberAt(entry, "utilization"), .resetsAt = resets }) catch {
 				self.allocator.free(title);
 				self.allocator.free(resets);
 			};
@@ -243,7 +231,7 @@ pub const Claude = struct {
 	fn freeLimits(self: *Claude) void {
 		for (self.limits.items) |entry| {
 			self.allocator.free(entry.title);
-			self.allocator.free(entry.resets_at);
+			self.allocator.free(entry.resetsAt);
 		}
 
 		self.limits.deinit(self.allocator);
@@ -283,7 +271,7 @@ pub const Claude = struct {
 		if (rows.len == 0)
 			return;
 
-		var next: std.ArrayListUnmanaged(Limit) = .empty;
+		var next: std.ArrayListUnmanaged(limitmod.Limit) = .empty;
 
 		for (rows) |row| {
 			const title = json.textAt(row, "title");
@@ -295,7 +283,7 @@ pub const Claude = struct {
 				continue;
 			};
 
-			next.append(self.allocator, .{ .title = title_copy, .percent = json.numberAt(row, "percent"), .resets_at = resets }) catch {
+			next.append(self.allocator, .{ .title = title_copy, .percent = json.numberAt(row, "percent"), .resetsAt = resets }) catch {
 				self.allocator.free(title_copy);
 				self.allocator.free(resets);
 			};
@@ -321,9 +309,6 @@ pub const Claude = struct {
 
 		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse ".") catch {};
 
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
 
@@ -331,20 +316,10 @@ pub const Claude = struct {
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);
 
-			var limits: std.ArrayListUnmanaged(CachedLimit) = .empty;
-
-			for (self.limits.items) |entry| {
-				limits.append(arena.allocator(), .{
-					.title = entry.title,
-					.percent = entry.percent,
-					.resetsAt = entry.resets_at,
-				}) catch return;
-			}
-
 			const cache = Cache{
 				.plan = self.plan,
 				.savedAt = std.Io.Clock.real.now(self.io).toMilliseconds(),
-				.limits = limits.items,
+				.limits = self.limits.items,
 			};
 
 			out.writer.print("{f}", .{std.json.fmt(cache, .{})}) catch return;
@@ -371,7 +346,7 @@ test "a plan rests between fetches and a credential change skips the rest" {
 
 	const title = try allocator.dupe(u8, "Weekly");
 	const resets = try allocator.dupe(u8, "2026-11-07T23:00:00+00:00");
-	try plan.limits.append(allocator, .{ .title = title, .percent = 16, .resets_at = resets });
+	try plan.limits.append(allocator, .{ .title = title, .percent = 16, .resetsAt = resets });
 
 	plan.setTransientFailure("pro", "rate limited");
 

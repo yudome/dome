@@ -13,20 +13,9 @@ struct WaylandInhibitor::Private {
 	wl_seat *seat = nullptr;
 	wl_surface *surface = nullptr;
 	zwp_keyboard_shortcuts_inhibitor_v1 *inhibitor = nullptr;
-	bool active = false;
 };
 
 namespace {
-
-void onActive(void *data, zwp_keyboard_shortcuts_inhibitor_v1 *) {
-	static_cast<WaylandInhibitor::Private *>(data)->active = true;
-}
-
-void onInactive(void *data, zwp_keyboard_shortcuts_inhibitor_v1 *) {
-	static_cast<WaylandInhibitor::Private *>(data)->active = false;
-}
-
-const zwp_keyboard_shortcuts_inhibitor_v1_listener inhibitorListener = {onActive, onInactive};
 
 void onGlobal(void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t) {
 	auto *d = static_cast<WaylandInhibitor::Private *>(data);
@@ -62,7 +51,6 @@ void WaylandInhibitor::inhibit(bool on) {
 			zwp_keyboard_shortcuts_inhibitor_v1_destroy(d->inhibitor);
 			d->inhibitor = nullptr;
 		}
-		d->active = false;
 		return;
 	}
 
@@ -77,10 +65,5 @@ void WaylandInhibitor::inhibit(bool on) {
 
 	if (!d->inhibitor) {
 		d->inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(d->manager, d->surface, d->seat);
-		if (d->inhibitor) zwp_keyboard_shortcuts_inhibitor_v1_add_listener(d->inhibitor, &inhibitorListener, d);
 	}
-}
-
-bool WaylandInhibitor::active() const {
-	return d->active;
 }

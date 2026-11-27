@@ -60,7 +60,6 @@ Item {
 	readonly property color inkColor: BarInk.pick(root.bar, root.inkId, root.dim ? root.dimColor : Config.foreground)
 	readonly property real inkAbove: -iconsMetrics.tightBoundingRect.y
 	readonly property real inkBelow: iconsMetrics.tightBoundingRect.y + iconsMetrics.tightBoundingRect.height
-	readonly property real baselineLift: 0
 
 	// The ink box of the icon font, measured from the baseline the glyphs sit
 	// on. A drawn icon has no baseline of its own, so it is measured against

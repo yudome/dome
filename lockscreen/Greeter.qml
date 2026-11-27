@@ -71,7 +71,6 @@ Scope {
 		id: greeterStore
 
 		auth: greetd
-		greeter: true
 		user: greetd.userName
 		onUnlocked: greetd.launch()
 	}
@@ -100,8 +99,6 @@ Scope {
 				store: greeterStore
 				auth: greetd
 				entry: root.greeter
-				userName: greetd.userName
-				home: greetd.homes[greetd.userName] || ""
 			}
 		}
 	}

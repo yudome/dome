@@ -111,10 +111,6 @@ bool WaylandPointerLock::lock(bool on) {
 	return true;
 }
 
-bool WaylandPointerLock::locked() const {
-	return d->locked;
-}
-
 void WaylandPointerLock::onMotion(std::function<void(double, double)> handler) {
 	d->motion = std::move(handler);
 }

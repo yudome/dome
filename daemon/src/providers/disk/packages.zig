@@ -1,9 +1,9 @@
 const std = @import("std");
 const proc = @import("../../primitives/proc.zig");
 const json = @import("../../primitives/json.zig");
-const sock = @import("../../primitives/sock.zig");
 const exec = @import("../../primitives/exec.zig");
 const guardmod = @import("guard.zig");
+const fsd = @import("helper.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -302,13 +302,13 @@ pub fn uninstall(io: Io, allocator: Allocator, args: json.Value, helper: bool) !
 
 	if (system_flatpak.items.len > 0) {
 		if (!helper) return error.HelperUnavailable;
-		const text = try helperPackages(io, allocator, system_flatpak.items, true);
+		const text = try helperPackages(allocator, system_flatpak.items, true);
 		try results.appendSlice(allocator, text);
 	}
 
 	if (pacman_names.items.len > 0) {
 		if (!helper) return error.HelperUnavailable;
-		const text = try helperPackages(io, allocator, pacman_names.items, false);
+		const text = try helperPackages(allocator, pacman_names.items, false);
 		try results.appendSlice(allocator, text);
 	}
 
@@ -368,8 +368,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 	return uninstall(io, allocator, .{ .object = object }, helper);
 }
 
-fn helperPackages(io: Io, allocator: Allocator, names: []const []const u8, flatpak_mode: bool) ![]const u8 {
-	_ = io;
+fn helperPackages(allocator: Allocator, names: []const []const u8, flatpak_mode: bool) ![]const u8 {
 	var request: std.Io.Writer.Allocating = .init(allocator);
 	try request.writer.writeAll("{\"action\":\"packages\",");
 	if (flatpak_mode) try request.writer.writeAll("\"flatpak\":true,");
@@ -380,16 +379,11 @@ fn helperPackages(io: Io, allocator: Allocator, names: []const []const u8, flatp
 	}
 	try request.writer.writeAll("]}");
 
-	var buffer: [1024 * 1024]u8 = undefined;
-	var connection = sock.Connection.connect(helperPath(), &buffer) catch return error.HelperUnavailable;
-	defer connection.close();
-	try connection.writeLine(request.written());
-	const line = try connection.readLine() orelse return error.NoReply;
-	const parsed = try json.parse(allocator, line);
-	if (!json.flag(parsed.value, "ok")) return error.UninstallFailed;
-	return allocator.dupe(u8, json.textAt(parsed.value, "out"));
-}
-
-fn helperPath() []const u8 {
-	return guardmod.fsdSocket();
+	var reply = fsd.request(allocator, request.written()) catch |err| return switch (err) {
+		error.ConnectFailed => error.HelperUnavailable,
+		error.HelperDenied => error.UninstallFailed,
+		else => err,
+	};
+	defer reply.deinit();
+	return allocator.dupe(u8, json.textAt(reply.value, "out"));
 }
