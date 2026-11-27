@@ -9,6 +9,7 @@ const wayland = @import("../primitives/wayland.zig");
 const wallpaper = @import("wallpaper.zig");
 const stills = @import("stills.zig");
 const exec = @import("../primitives/exec.zig");
+const hypr = @import("../primitives/hypr.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -170,10 +171,45 @@ pub const Lockscreen = struct {
 			sleep.ms(700);
 			inhibit.release(self.sleep_fd);
 			self.sleep_fd = -1;
-		} else if (self.sleep_fd < 0) {
-			self.sleep_fd = inhibit.take("sleep", why, "delay");
+		} else {
+			if (self.sleep_fd < 0) self.sleep_fd = inhibit.take("sleep", why, "delay");
+			if (self.locked.load(.monotonic)) {
+				const thread = std.Thread.spawn(.{}, refocus, .{self}) catch return 0;
+				thread.detach();
+			}
 		}
 		return 0;
+	}
+
+	/// Suspend leaves Hyprland's keyboard focus on a lock surface that no longer exists;
+	/// a warp to where the cursor already is re-resolves it, like the click that fixes it by hand.
+	fn refocus(self: *Lockscreen) void {
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+
+		for ([_]u64{ 1200, 3000 }) |delay| {
+			sleep.ms(delay);
+			if (!self.locked.load(.monotonic)) return;
+
+			const answer = hypr.request(self.io, a, "cursorpos") catch continue;
+			const pos = cursorPosition(answer) orelse continue;
+			const lua = std.fmt.allocPrint(a, "hl.dispatch(hl.dsp.cursor.move({{x = {s}, y = {s}}}))", .{ pos[0], pos[1] }) catch return;
+			const result = if (hypr.usingLua(self.io, a))
+				hypr.ctl(self.io, a, &.{ "eval", lua }) catch continue
+			else
+				hypr.ctl(self.io, a, &.{ "dispatch", "movecursor", pos[0], pos[1] }) catch continue;
+			result.deinit(a);
+		}
+	}
+
+	fn cursorPosition(text: []const u8) ?[2][]const u8 {
+		const comma = std.mem.indexOfScalar(u8, text, ',') orelse return null;
+		const x = std.mem.trim(u8, text[0..comma], " \r\n\t");
+		const y = std.mem.trim(u8, text[comma + 1 ..], " \r\n\t");
+		_ = std.fmt.parseInt(i32, x, 10) catch return null;
+		_ = std.fmt.parseInt(i32, y, 10) catch return null;
+		return .{ x, y };
 	}
 
 	// ponytail: any session's Lock signal locks this shell; one desktop user per seat is assumed.
@@ -421,6 +457,14 @@ fn pick(a: Allocator, home: []const u8, choice: []const u8, desktop: []const u8,
 	if (std.mem.eql(u8, choice, "lock")) return lock;
 	if (std.mem.startsWith(u8, choice, "~/")) return std.fmt.allocPrint(a, "{s}/{s}", .{ home, choice[2..] }) catch choice;
 	return choice;
+}
+
+test "cursorpos gives two coordinates" {
+	const pos = Lockscreen.cursorPosition("1536, -20\n").?;
+	try std.testing.expectEqualStrings("1536", pos[0]);
+	try std.testing.expectEqualStrings("-20", pos[1]);
+	try std.testing.expect(Lockscreen.cursorPosition("no comma") == null);
+	try std.testing.expect(Lockscreen.cursorPosition("a, b") == null);
 }
 
 test "the lock and greeter wallpaper choices resolve to a path" {
