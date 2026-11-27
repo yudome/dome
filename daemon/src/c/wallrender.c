@@ -28,6 +28,7 @@
 
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "alpha-modifier-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 
 #define LOG(...) fprintf(stderr, "yudaemond: wallpaper " __VA_ARGS__)
@@ -152,6 +153,10 @@ struct out {
 	int vdirty;
 	struct shm still;
 	double still_luma;
+	struct wl_surface *fsurf;
+	struct wl_subsurface *fsub;
+	struct wp_viewport *fvp;
+	struct wp_alpha_modifier_surface_v1 *falpha;
 };
 
 static struct {
@@ -169,6 +174,8 @@ static struct {
 	struct zwlr_layer_shell_v1 *layer_shell;
 	struct wp_viewporter *viewporter;
 	struct wp_fractional_scale_manager_v1 *frac_mgr;
+	struct wl_subcompositor *subcomp;
+	struct wp_alpha_modifier_v1 *alpha;
 	struct wl_list outs;
 	EGLDisplay egl;
 	EGLConfig cfg;
@@ -559,9 +566,21 @@ static double measure(struct out *o, struct shm *s) {
 	return wr_band_luma(s->data, s->w, rows);
 }
 
+static void fade_end(struct out *o) {
+	if (o->falpha) wp_alpha_modifier_surface_v1_destroy(o->falpha);
+	if (o->fvp) wp_viewport_destroy(o->fvp);
+	if (o->fsub) wl_subsurface_destroy(o->fsub);
+	if (o->fsurf) wl_surface_destroy(o->fsurf);
+	o->falpha = NULL;
+	o->fvp = NULL;
+	o->fsub = NULL;
+	o->fsurf = NULL;
+}
+
 static void stop_anim(struct out *o) {
 	if (o->cb) wl_callback_destroy(o->cb);
 	o->cb = NULL;
+	fade_end(o);
 	if (o->es != EGL_NO_SURFACE) {
 		eglMakeCurrent(W.egl, EGL_NO_SURFACE, EGL_NO_SURFACE, W.ctxgl);
 		eglDestroySurface(W.egl, o->es);
@@ -653,12 +672,68 @@ static void draw_frame(struct out *o) {
 	}
 }
 
+static void fade_frame(struct out *o) {
+	struct req *r = o->anim;
+	double elapsed = now_s() - o->t0;
+	double lin = r->duration_ms > 0 ? elapsed * 1000.0 / r->duration_ms : 1;
+	if (lin >= 1) {
+		land(o);
+		maybe_idle();
+		return;
+	}
+	double p = wr_bezier(r->bezier, lin);
+	wp_alpha_modifier_surface_v1_set_multiplier(o->falpha, (uint32_t)(p * UINT32_MAX));
+	o->cb = wl_surface_frame(o->fsurf);
+	wl_callback_add_listener(o->cb, &frame_listener, o);
+	wl_surface_commit(o->fsurf);
+	count(&S.commits);
+	o->frames++;
+	if (!o->ink_fired && p >= r->ink_at) {
+		o->ink_fired = 1;
+		o->ink_t = now_s();
+		if (o->next_luma >= 0) emit(WR_EVENT_INK, o->name, o->next_path, o->next_luma);
+	}
+}
+
+static int fade_begin(struct out *o, struct req *r) {
+	o->fsurf = wl_compositor_create_surface(W.comp);
+	o->fsub = wl_subcompositor_get_subsurface(W.subcomp, o->fsurf, o->surf);
+	o->falpha = wp_alpha_modifier_v1_get_surface(W.alpha, o->fsurf);
+	if (!o->fsurf || !o->fsub || !o->falpha) {
+		fade_end(o);
+		return -1;
+	}
+	struct wl_region *none = wl_compositor_create_region(W.comp);
+	wl_surface_set_input_region(o->fsurf, none);
+	wl_region_destroy(none);
+	if (W.viewporter && o->vp) {
+		o->fvp = wp_viewporter_get_viewport(W.viewporter, o->fsurf);
+		wp_viewport_set_destination(o->fvp, o->lw, o->lh);
+	} else {
+		wl_surface_set_buffer_scale(o->fsurf, o->int_scale > 0 ? o->int_scale : 1);
+	}
+	wl_subsurface_set_position(o->fsub, 0, 0);
+	wl_subsurface_set_desync(o->fsub);
+	wp_alpha_modifier_surface_v1_set_multiplier(o->falpha, 0);
+	wl_surface_attach(o->fsurf, o->next.buf, 0, 0);
+	wl_surface_damage_buffer(o->fsurf, 0, 0, INT32_MAX, INT32_MAX);
+	wl_surface_commit(o->fsurf);
+	wl_surface_commit(o->surf);
+	o->animating = 1;
+	o->anim = r;
+	o->frames = 0;
+	o->t0 = o->ink_t = now_s();
+	fade_frame(o);
+	return 0;
+}
+
 static void frame_done(void *data, struct wl_callback *cb, uint32_t t) {
 	(void)t;
 	struct out *o = data;
 	wl_callback_destroy(cb);
 	o->cb = NULL;
-	if (o->animating) draw_frame(o);
+	if (o->animating && o->fsurf) fade_frame(o);
+	else if (o->animating) draw_frame(o);
 	else if (o->video && o->vdirty) video_draw(o);
 }
 
@@ -1140,6 +1215,35 @@ static void apply(struct req *r) {
 		return;
 	}
 	double t1 = now_s();
+	int fades = 0;
+	if (r->shader && *r->shader && r->duration_ms > 0)
+		wl_list_for_each(o, &W.outs, link) if (wants(r, o) && o->configured && o->shown.data) fades = 1;
+	int composited = fades && !video && W.subcomp && W.alpha && !strcmp(r->shader, fade_src);
+	if (!video && (!fades || composited)) {
+		wl_list_for_each(o, &W.outs, link) {
+			if (!wants(r, o) || !o->configured) continue;
+			shm_free(&o->next);
+			if (shm_alloc(&o->next, buf_w(o), buf_h(o)) != 0) continue;
+			if (wr_cover_scale(&img, o->next.w, o->next.h, o->next.data) != 0) {
+				shm_free(&o->next);
+				continue;
+			}
+			o->video = 0;
+			snprintf(o->next_path, sizeof o->next_path, "%s", r->path);
+			o->next_luma = o->still_luma = measure(o, &o->next);
+			o->ink_fired = 0;
+			if (!composited || !o->shown.data || fade_begin(o, r) != 0) land(o);
+		}
+		wr_image_free(&img);
+		LOG("apply %s decode=%.1fms total=%.1fms cpu\n", r->path, (t1 - t0) * 1000, (now_s() - t0) * 1000);
+		if (any_animating()) {
+			W.trans_req = r;
+			return;
+		}
+		req_free(r);
+		maybe_idle();
+		return;
+	}
 	if (gl_up() != 0) {
 		wr_image_free(&img);
 		wr_image_free(&still_img);
@@ -1356,6 +1460,10 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
 		W.layer_shell = wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
 	} else if (!strcmp(iface, wp_viewporter_interface.name)) {
 		W.viewporter = wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+	} else if (!strcmp(iface, wl_subcompositor_interface.name)) {
+		W.subcomp = wl_registry_bind(reg, name, &wl_subcompositor_interface, 1);
+	} else if (!strcmp(iface, wp_alpha_modifier_v1_interface.name)) {
+		W.alpha = wl_registry_bind(reg, name, &wp_alpha_modifier_v1_interface, 1);
 	} else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name)) {
 		W.frac_mgr = wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
 	} else if (!strcmp(iface, wl_output_interface.name) && version >= 4) {
@@ -1398,6 +1506,8 @@ static void disconnect(void) {
 	gl_down();
 	if (W.frac_mgr) wp_fractional_scale_manager_v1_destroy(W.frac_mgr);
 	if (W.viewporter) wp_viewporter_destroy(W.viewporter);
+	if (W.subcomp) wl_subcompositor_destroy(W.subcomp);
+	if (W.alpha) wp_alpha_modifier_v1_destroy(W.alpha);
 	if (W.layer_shell) zwlr_layer_shell_v1_destroy(W.layer_shell);
 	if (W.shm) wl_shm_destroy(W.shm);
 	if (W.comp) wl_compositor_destroy(W.comp);
