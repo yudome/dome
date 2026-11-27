@@ -1,8 +1,10 @@
 const std = @import("std");
 const Ctx = @import("../ctx.zig").Ctx;
 const World = @import("world.zig").World;
+const alpmdb = @import("../core/alpmdb.zig");
 const flatpak = @import("../core/flatpak.zig");
 const local = @import("../core/local.zig");
+const suggest = @import("../core/suggest.zig");
 const ui = @import("../ui/mod.zig");
 const tui = @import("../tui/mod.zig");
 const list = @import("list.zig");
@@ -41,7 +43,11 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var installed_fp: ?[]const flatpak.App = null;
 
     var missing = false;
-    for (names.items) |n| {
+    var unsuggested = false;
+    var i: usize = 0;
+    while (i < names.items.len) {
+        const n = names.items[i];
+        i += 1;
         if (w.origins.get(n)) |e| if (e.source == .appimage) {
             try apps.append(ctx.arena, n);
             continue;
@@ -63,11 +69,24 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
             try fps.append(ctx.arena, n);
             continue;
         }
-        ui.err("'{s}' isn't installed", .{n});
+        if (installed_fp == null) installed_fp = if (flatpak.available(ctx)) flatpak.list(ctx) catch &.{} else &.{};
+        var suggested = false;
+        if (suggest.closest(n, try installedCandidates(ctx, &w, installed_fp))) |m| {
+            suggested = true;
+            if (suggest.offer(ctx, m)) {
+                names.items[i - 1] = m.name;
+                i -= 1;
+                continue;
+            }
+        }
+        if (!suggested) {
+            ui.err("'{s}' isn't installed", .{n});
+            unsuggested = true;
+        }
         missing = true;
     }
     if (missing) {
-        ui.plain("    see what is installed with:  mt list", .{});
+        if (unsuggested) ui.plain("    see what is installed with:  mt list", .{});
         return error.NotInstalled;
     }
 
@@ -111,4 +130,16 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (fps.items.len > 0) try flatpak.remove(ctx, fps.items);
     for (apps.items) |n| try local.removeAppImage(ctx, &w.origins, n);
     w.saveOrigins();
+}
+
+fn installedCandidates(ctx: *const Ctx, w: *const World, fps: ?[]const flatpak.App) ![]suggest.Candidate {
+    var out: std.ArrayList(suggest.Candidate) = .empty;
+    var it = w.local.lines();
+    while (it.next()) |line| {
+        const p = alpmdb.parseLine(line) orelse continue;
+        try out.append(ctx.arena, .{ .name = p.name, .source = w.sourceOf(p.name), .kind = .local });
+    }
+    for (w.origins.entries.items) |e| try out.append(ctx.arena, .{ .name = e.name, .source = e.source.label(), .kind = .appimage });
+    if (fps) |apps| for (apps) |a| try out.append(ctx.arena, .{ .name = a.id, .source = "Flathub", .kind = .flatpak });
+    return out.items;
 }
