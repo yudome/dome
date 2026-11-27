@@ -9,7 +9,7 @@ local function once(name, cmd)
 end
 
 hl.on("hyprland.start", function ()
-  hl.exec_cmd("sh -c 'systemctl --user import-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP && systemctl --user restart yudaemond'")
+  hl.exec_cmd("sh -c 'systemctl --user import-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP __EGL_VENDOR_LIBRARY_FILENAMES && systemctl --user restart yudaemond'")
 
   for _, app in ipairs(autostart) do once(app[1], app[2]) end
 

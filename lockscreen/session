@@ -6,6 +6,11 @@ shift
 
 printf '\033[2J\033[H\033[?25l' || true
 
+egl=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ -f "$egl" ] && [ "$(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u)" = "0x10de" ]; then
+	export __EGL_VENDOR_LIBRARY_FILENAMES="$egl"
+fi
+
 cd "${HOME:-/}"
 mkdir -p "$(dirname "$log")"
 exec "$@" >"$log" 2>&1
