@@ -14,6 +14,7 @@ Item {
 	property string mode: "idle"
 	property string message: ""
 	property bool cooling: false
+	property bool queued: false
 	property bool reveal: false
 	property bool awake: true
 	property bool choosing: false
@@ -53,6 +54,7 @@ Item {
 		store.reveal = false;
 		store.choosing = false;
 		store.cooling = false;
+		store.queued = false;
 		store.awake = awake;
 		if (awake)
 			rest.restart();
@@ -63,14 +65,18 @@ Item {
 			return;
 
 		store.password += text;
+		store.queued = false;
 		store.message = "";
 		if (store.mode === "wrong")
 			store.mode = "idle";
 	}
 
 	function back() {
-		if (!store.busy)
-			store.password = store.password.slice(0, -1);
+		if (store.busy)
+			return;
+
+		store.password = store.password.slice(0, -1);
+		store.queued = false;
 	}
 
 	function clear() {
@@ -78,11 +84,13 @@ Item {
 			return;
 
 		store.password = "";
+		store.queued = false;
 		store.message = "";
 		store.mode = "idle";
 	}
 
 	function submit() {
+		store.queued = store.cooling && store.password !== "";
 		if (store.password === "" || store.busy || store.cooling || !store.auth)
 			return;
 
@@ -122,7 +130,11 @@ Item {
 		id: relax
 
 		interval: Math.max(0, Config.lockCooldownMs)
-		onTriggered: store.cooling = false
+		onTriggered: {
+			store.cooling = false;
+			if (store.queued)
+				store.submit();
+		}
 	}
 
 	Timer {
