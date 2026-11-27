@@ -185,6 +185,17 @@ function run(root, dir)
 					end
 				end
 			end
+			for _, block in ipairs(text_blocks(lines, "Image")) do
+				local bounded = false
+				for _, prop in ipairs(block.direct) do
+					if prop:match("^sourceSize") or prop:find("image://", 1, true) or prop:find("root.tile(", 1, true) then
+						bounded = true
+					end
+				end
+				if not bounded then
+					fail(block.number, "Image without sourceSize decodes at full size; set sourceSize or stream it as image://tile")
+				end
+			end
 		end
 	end
 	local qmldir = path.join(root, "shell", "ui", "qmldir")
