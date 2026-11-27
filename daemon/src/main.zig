@@ -104,6 +104,11 @@ fn snapshotThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
 	return context.hub.snapshot(allocator_);
 }
 
+fn baseThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	return context.hub.base(allocator_);
+}
+
 fn syncThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
 	const context: *Context = @ptrCast(@alignCast(ctx));
 	return context.hub.syncSnapshot(allocator_);
@@ -691,6 +696,7 @@ fn run(io: std.Io) !void {
 		.ctx = context,
 		.snapshot = snapshotThunk,
 		.sync = syncThunk,
+		.base = baseThunk,
 		.dismiss = dismissThunk,
 		.refresh = refreshThunk,
 		.command = commandThunk,

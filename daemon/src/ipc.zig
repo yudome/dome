@@ -10,6 +10,7 @@ pub const Hooks = struct {
 	ctx: *anyopaque,
 	snapshot: *const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8,
 	sync: ?*const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8 = null,
+	base: ?*const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8 = null,
 	dismiss: ?*const fn (ctx: *anyopaque, id: []const u8) void = null,
 	refresh: ?*const fn (ctx: *anyopaque) void = null,
 	command: ?*const fn (ctx: *anyopaque, value: json.Value) void = null,
@@ -23,6 +24,7 @@ pub const Client = struct {
 	alive: bool = true,
 	gaze: bool = false,
 	push: bool = true,
+	delta: bool = false,
 	rev: u64 = 0,
 };
 
@@ -229,7 +231,8 @@ pub const Ipc = struct {
 		}
 
 		if (json.flag(root, "sync")) {
-			const hook = self.hooks.sync orelse self.hooks.snapshot;
+			if (json.flag(root, "delta") and self.hooks.base != null) client.delta = true;
+			const hook = if (client.delta) self.hooks.base.? else self.hooks.sync orelse self.hooks.snapshot;
 			const body = hook(self.hooks.ctx, self.allocator) catch return;
 			defer self.allocator.free(body);
 
@@ -261,17 +264,21 @@ pub const Ipc = struct {
 	}
 
 	pub fn broadcast(self: *Ipc, line: []const u8) void {
-		self.sendAll(line, false);
+		self.sendAll(line, line, false);
+	}
+
+	pub fn broadcastPair(self: *Ipc, full: []const u8, delta: []const u8) void {
+		self.sendAll(full, delta, false);
 	}
 
 	pub fn broadcastGaze(self: *Ipc, x: f64, y: f64) void {
 		var buffer: [128]u8 = undefined;
 		const line = std.fmt.bufPrint(&buffer, "{{\"t\":\"gaze\",\"x\":{d:.4},\"y\":{d:.4}}}", .{ x, y }) catch return;
 
-		self.sendAll(line, true);
+		self.sendAll(line, line, true);
 	}
 
-	fn sendAll(self: *Ipc, line: []const u8, gaze_only: bool) void {
+	fn sendAll(self: *Ipc, line: []const u8, delta: []const u8, gaze_only: bool) void {
 		var targets: [64]*Client = undefined;
 		var count: usize = 0;
 
@@ -292,7 +299,7 @@ pub const Ipc = struct {
 		for (targets[0..count]) |client| {
 			if (!client.alive) continue;
 
-			sendLine(self.io, client, line);
+			sendLine(self.io, client, if (client.delta) delta else line);
 		}
 	}
 };
@@ -301,9 +308,11 @@ fn sendLine(io: Io, client: *Client, line: []const u8) void {
 	client.write_mutex.lockUncancelable(io);
 	defer client.write_mutex.unlock(io);
 
-	if (bodyRev(line)) |rev| {
-		if (rev < client.rev) return;
-		client.rev = rev;
+	if (!client.delta) {
+		if (bodyRev(line)) |rev| {
+			if (rev < client.rev) return;
+			client.rev = rev;
+		}
 	}
 
 	sock.writeAll(client.fd, line) catch {
@@ -314,7 +323,7 @@ fn sendLine(io: Io, client: *Client, line: []const u8) void {
 	sock.writeAll(client.fd, "\n") catch drop(client);
 }
 
-fn bodyRev(line: []const u8) ?u64 {
+pub fn bodyRev(line: []const u8) ?u64 {
 	const head = "{\"rev\":";
 	if (!std.mem.startsWith(u8, line, head)) return null;
 

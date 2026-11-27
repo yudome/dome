@@ -16,14 +16,45 @@ QtObject {
 	// Whether the socket to the daemon is up.
 	property bool connected: false
 
-	// The last full snapshot the daemon sent.
-	property var snapshot: ({})
+	readonly property QtObject parts: QtObject {
+		property var agentName
+		property var apps
+		property var audio
+		property var bar
+		property var calendar
+		property var codex
+		property var disk
+		property var display
+		property var github
+		property var icons
+		property var ink
+		property var launcher
+		property var lockscreen
+		property var media
+		property var network
+		property var notifications
+		property var opencode
+		property var plugins
+		property var screen
+		property var settings
+		property var subscriptions
+		property var system
+		property var tray
+		property var vms
+		property var wallpaper
+		property var weather
+		property var windows
+		property var workspaces
+	}
+
+	property real base: -1
+	property bool resyncing: false
 
 	// The pointer position, for the face to look at.
 	property var cursor: ({ valid: false, x: 0, y: 0 })
 
-	readonly property var opencode: root.snapshot.opencode || ({})
-	readonly property var codex: root.snapshot.codex || ({})
+	readonly property var opencode: root.parts.opencode || ({})
+	readonly property var codex: root.parts.codex || ({})
 
 	readonly property string state: root.opencode.state || "idle"
 	readonly property string detailText: root.opencode.detail || ""
@@ -50,7 +81,7 @@ QtObject {
 		});
 	}
 
-	readonly property var subscriptions: root.snapshot.subscriptions ? (root.snapshot.subscriptions.list || []) : []
+	readonly property var subscriptions: root.parts.subscriptions ? (root.parts.subscriptions.list || []) : []
 
 	readonly property var plans: {
 		const out = [];
@@ -221,49 +252,49 @@ QtObject {
 		root.send({ gaze: root.gazeWanted });
 	}
 
-	readonly property var notifications: root.snapshot.notifications || ({})
-	readonly property var plugins: root.snapshot.plugins ? (root.snapshot.plugins.list || []) : []
-	readonly property var themes: root.snapshot.plugins ? (root.snapshot.plugins.themes || []) : []
+	readonly property var notifications: root.parts.notifications || ({})
+	readonly property var plugins: root.parts.plugins ? (root.parts.plugins.list || []) : []
+	readonly property var themes: root.parts.plugins ? (root.parts.plugins.themes || []) : []
 
 	function setTheme(id) {
 		root.request("plugins", "theme", { id: id });
 	}
-	readonly property var workspaces: root.snapshot.workspaces || ({})
-	readonly property var tray: root.snapshot.tray || []
-	readonly property var github: root.snapshot.github || ({})
-	readonly property string agentName: root.snapshot.agentName || ""
-	readonly property var weatherState: root.snapshot.weather || ({})
+	readonly property var workspaces: root.parts.workspaces || ({})
+	readonly property var tray: root.parts.tray || []
+	readonly property var github: root.parts.github || ({})
+	readonly property string agentName: root.parts.agentName || ""
+	readonly property var weatherState: root.parts.weather || ({})
 
-	readonly property var calendarState: root.snapshot.calendar || ({})
-	readonly property var mediaState: root.snapshot.media || ({})
+	readonly property var calendarState: root.parts.calendar || ({})
+	readonly property var mediaState: root.parts.media || ({})
 
-	readonly property var screenState: root.snapshot.screen || ({})
+	readonly property var screenState: root.parts.screen || ({})
 	readonly property var screenBorder: root.screenState.border || ({})
 	readonly property var screenShadow: root.screenState.shadow || ({ enabled: true, range: 48, color: "rgba(00000070)", offsetX: 0, offsetY: 14, alpha: 1, contact: 0 })
-	readonly property var networkState: root.snapshot.network || ({})
+	readonly property var networkState: root.parts.network || ({})
 	readonly property var network: root.networkState
 
-	readonly property var settings: root.snapshot.settings || ({})
-	readonly property var displayState: root.snapshot.display || ({})
+	readonly property var settings: root.parts.settings || ({})
+	readonly property var displayState: root.parts.display || ({})
 
 	readonly property string screenRaw: root.screenState.raw || ""
 
-	readonly property var icons: root.snapshot.icons || ({})
+	readonly property var icons: root.parts.icons || ({})
 	property var launcherPart: null
-	readonly property var launcher: root.launcherPart || root.snapshot.launcher || ({})
-	readonly property var ink: root.snapshot.ink || ({})
-	readonly property var lockscreen: root.snapshot.lockscreen || ({})
+	readonly property var launcher: root.launcherPart || root.parts.launcher || ({})
+	readonly property var ink: root.parts.ink || ({})
+	readonly property var lockscreen: root.parts.lockscreen || ({})
 	readonly property bool locked: root.lockscreen.locked === true
-	readonly property var windows: root.snapshot.windows ? (root.snapshot.windows.list || []) : []
-	readonly property string windowsEmpty: root.snapshot.windows ? (root.snapshot.windows.empty || "") : ""
+	readonly property var windows: root.parts.windows ? (root.parts.windows.list || []) : []
+	readonly property string windowsEmpty: root.parts.windows ? (root.parts.windows.empty || "") : ""
 
-	readonly property var bar: root.snapshot.bar || ({})
-	readonly property var wallpaper: root.snapshot.wallpaper || ({})
+	readonly property var bar: root.parts.bar || ({})
+	readonly property var wallpaper: root.parts.wallpaper || ({})
 
-	readonly property var audio: root.snapshot.audio || ({})
+	readonly property var audio: root.parts.audio || ({})
 	readonly property var audioNodes: root.audio.nodes || []
-	readonly property var vms: root.snapshot.vms || ({ budget: {}, list: [] })
-	readonly property var diskState: root.snapshot.disk || ({})
+	readonly property var vms: root.parts.vms || ({ budget: {}, list: [] })
+	readonly property var diskState: root.parts.disk || ({})
 
 	function vmsCommand(method, args) {
 		root.request("vms", method, args || ({}));
@@ -280,8 +311,8 @@ QtObject {
 		root.send({ call: { target: target, method: method, args: args || ({}) } });
 	}
 
-	readonly property var appsEntries: (root.snapshot.apps && root.snapshot.apps.entries) || ({})
-	readonly property var systemState: root.snapshot.system || ({})
+	readonly property var appsEntries: (root.parts.apps && root.parts.apps.entries) || ({})
+	readonly property var systemState: root.parts.system || ({})
 	readonly property var system: root.systemState
 	readonly property bool awakeWanted: root.system.awake ? root.system.awake.want === true : false
 
@@ -349,8 +380,29 @@ QtObject {
 			return;
 		}
 
-		root.snapshot = message;
-		root.launcherPart = null;
+		if (message.t === "delta" && message.base !== root.base) {
+			root.resync();
+			return;
+		}
+
+		root.base = message.rev;
+		root.resyncing = false;
+
+		for (const key in message) {
+			if (key !== "rev" && key !== "ts" && key !== "t" && key !== "base" && key in root.parts)
+				root.parts[key] = message[key];
+		}
+
+		if (message.launcher !== undefined)
+			root.launcherPart = null;
+	}
+
+	function resync() {
+		if (root.resyncing)
+			return;
+
+		root.resyncing = true;
+		root.send({ sync: true, delta: true });
 	}
 
 	property Socket socket: Socket {
@@ -366,7 +418,9 @@ QtObject {
 			root.connected = root.socket.connected;
 
 			if (root.socket.connected) {
-				root.send({ sync: true });
+				root.base = -1;
+				root.resyncing = true;
+				root.send({ sync: true, delta: true });
 
 				if (root.gazeWanted)
 					root.send({ gaze: true });

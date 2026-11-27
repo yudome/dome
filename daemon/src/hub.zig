@@ -17,6 +17,8 @@ pub const Provider = struct {
 	render: *const fn (ctx: *anyopaque, writer: *Writer) anyerror!void,
 };
 
+const Span = struct { start: usize, end: usize };
+
 pub const Hub = struct {
 	allocator: Allocator,
 	io: Io,
@@ -28,25 +30,40 @@ pub const Hub = struct {
 	dirty: std.atomic.Value(bool) = .init(false),
 	last_publish_ms: std.atomic.Value(i64) = .init(0),
 	last_body: ?[]u8 = null,
+	last_spans: []Span = &.{},
 
 	pub fn add(self: *Hub, provider: Provider) !void {
 		try self.providers.append(self.allocator, provider);
 	}
 
 	pub fn snapshot(self: *Hub, allocator: Allocator) ![]u8 {
+		return self.render(allocator, null);
+	}
+
+	fn render(self: *Hub, allocator: Allocator, spans: ?[]Span) ![]u8 {
 		var out: Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
 
 		const rev = self.revision.load(.monotonic);
 		try out.writer.print("{{\"rev\":{d},\"ts\":{d}", .{ rev, fmt.nowMs(self.io) });
 
-		for (self.providers.items) |provider| {
+		for (self.providers.items, 0..) |provider, index| {
 			try out.writer.print(",\"{s}\":", .{provider.key});
+			const start = out.writer.end;
 			provider.render(provider.ctx, &out.writer) catch try out.writer.writeAll("{}");
+			if (spans) |list| list[index] = .{ .start = start, .end = out.writer.end };
 		}
 
 		try out.writer.writeAll("}");
 		return out.toOwnedSlice();
+	}
+
+	pub fn base(self: *Hub, allocator: Allocator) ![]u8 {
+		self.publish_mutex.lockUncancelable(self.io);
+		defer self.publish_mutex.unlock(self.io);
+
+		if (self.last_body) |body| return allocator.dupe(u8, body);
+		return self.snapshot(allocator);
 	}
 
 	pub fn syncSnapshot(self: *Hub, allocator: Allocator) ![]u8 {
@@ -85,27 +102,54 @@ pub const Hub = struct {
 		_ = self.revision.fetchAdd(1, .monotonic);
 		self.last_publish_ms.store(fmt.nowMs(self.io), .monotonic);
 
-		const body = self.snapshot(self.allocator) catch return;
-		defer self.allocator.free(body);
+		const spans = self.allocator.alloc(Span, self.providers.items.len) catch return;
+		const body = self.render(self.allocator, spans) catch {
+			self.allocator.free(spans);
+			return;
+		};
 
 		// A provider tick that worked out to the same state as the last one
 		// has nothing to say. The header carries a fresh revision and stamp
 		// every time, so only the providers are compared. Revisions skip the
 		// passes that are dropped.
-		const current = providerBody(body);
-
 		if (self.last_body) |previous| {
-			if (std.mem.eql(u8, providerBody(previous), current)) return;
+			if (std.mem.eql(u8, providerBody(previous), providerBody(body))) {
+				self.allocator.free(spans);
+				self.allocator.free(body);
+				return;
+			}
 		}
 
-		const kept = self.allocator.dupe(u8, body) catch null;
+		const line = self.delta(body, spans) catch null;
+		defer if (line) |owned| self.allocator.free(owned);
 
-		if (kept) |copy| {
-			if (self.last_body) |previous| self.allocator.free(previous);
-			self.last_body = copy;
+		if (self.ipc) |server| server.broadcastPair(body, line orelse body);
+
+		if (self.last_body) |previous| self.allocator.free(previous);
+		self.allocator.free(self.last_spans);
+		self.last_body = body;
+		self.last_spans = spans;
+	}
+
+	fn delta(self: *Hub, body: []const u8, spans: []const Span) !?[]u8 {
+		const previous = self.last_body orelse return null;
+		if (self.last_spans.len != spans.len) return null;
+
+		var out: Writer.Allocating = .init(self.allocator);
+		errdefer out.deinit();
+
+		const head = body[0 .. std.mem.indexOf(u8, body, ",\"ts\":") orelse return null];
+		const stamp = providerBody(body);
+		try out.writer.print("{s},\"ts\":{s},\"t\":\"delta\",\"base\":{d}", .{ head, body[head.len + 6 .. body.len - stamp.len], ipc.bodyRev(previous) orelse 0 });
+
+		for (self.providers.items, spans, self.last_spans) |provider, now, was| {
+			const value = body[now.start..now.end];
+			if (std.mem.eql(u8, value, previous[was.start..was.end])) continue;
+			try out.writer.print(",\"{s}\":{s}", .{ provider.key, value });
 		}
 
-		if (self.ipc) |server| server.broadcast(body);
+		try out.writer.writeAll("}");
+		return try out.toOwnedSlice();
 	}
 
 	pub fn publishOne(self: *Hub, key: []const u8) void {
@@ -163,6 +207,50 @@ test "providerBody drops the header and keeps the providers" {
 	try std.testing.expectEqualStrings(",\"system\":{\"cpu\":1}}", providerBody(a));
 	try std.testing.expect(std.mem.eql(u8, providerBody(a), providerBody(b)));
 	try std.testing.expect(!std.mem.eql(u8, providerBody(a), providerBody(c)));
+}
+
+const Counter = struct {
+	value: u32 = 0,
+
+	fn render(ctx: *anyopaque, writer: *Writer) anyerror!void {
+		const self: *Counter = @ptrCast(@alignCast(ctx));
+		try writer.print("{{\"n\":{d}}}", .{self.value});
+	}
+};
+
+test "a delta carries only the providers that changed, on the base it follows" {
+	const allocator = std.testing.allocator;
+	var hub: Hub = .{ .allocator = allocator, .io = std.testing.io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+	var a: Counter = .{};
+	var b: Counter = .{};
+	try hub.add(.{ .key = "a", .ctx = &a, .render = Counter.render });
+	try hub.add(.{ .key = "b", .ctx = &b, .render = Counter.render });
+
+	hub.publishOnce();
+	const first = ipc.bodyRev(hub.last_body.?).?;
+	b.value = 7;
+
+	const spans = try allocator.alloc(Span, 2);
+	defer allocator.free(spans);
+	_ = hub.revision.fetchAdd(1, .monotonic);
+	const body = try hub.render(allocator, spans);
+	defer allocator.free(body);
+	const line = (try hub.delta(body, spans)).?;
+	defer allocator.free(line);
+
+	const parsed = try std.json.parseFromSlice(std.json.Value, allocator, line, .{});
+	defer parsed.deinit();
+	const object = parsed.value.object;
+	try std.testing.expectEqualStrings("delta", object.get("t").?.string);
+	try std.testing.expectEqual(@as(i64, @intCast(first)), object.get("base").?.integer);
+	try std.testing.expect(object.get("rev").?.integer > object.get("base").?.integer);
+	try std.testing.expect(object.get("a") == null);
+	try std.testing.expectEqual(@as(i64, 7), object.get("b").?.object.get("n").?.integer);
 }
 
 test "a part carries one provider under its key" {
