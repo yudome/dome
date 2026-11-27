@@ -572,10 +572,38 @@ pub fn review(ctx: *const Ctx, b: *const Build, skip_review: bool) !bool {
     return ctx.confirm("Build and install {s} {s}?", .{ b.base, b.version }, true);
 }
 
+fn physicalCores(ctx: *const Ctx) usize {
+    const f = Io.Dir.cwd().openFile(ctx.io, "/proc/cpuinfo", .{}) catch return std.Thread.getCpuCount() catch 1;
+    defer f.close(ctx.io);
+    var r = f.readerStreaming(ctx.io, &.{});
+    const text = r.interface.allocRemaining(ctx.arena, .limited(1 << 20)) catch return std.Thread.getCpuCount() catch 1;
+    var seen: std.AutoHashMapUnmanaged([2]u64, void) = .empty;
+    var phys: ?u64 = null;
+    var core: ?u64 = null;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const colon = std.mem.findScalar(u8, line, ':') orelse continue;
+        const key = std.mem.trim(u8, line[0..colon], " \t");
+        const val = std.mem.trim(u8, line[colon + 1 ..], " \t");
+        if (std.mem.eql(u8, key, "physical id")) {
+            phys = std.fmt.parseInt(u64, val, 10) catch null;
+        } else if (std.mem.eql(u8, key, "core id")) {
+            core = std.fmt.parseInt(u64, val, 10) catch null;
+        } else continue;
+        if (phys != null and core != null) {
+            seen.put(ctx.arena, .{ phys.?, core.? }, {}) catch {};
+            phys = null;
+            core = null;
+        }
+    }
+    return if (seen.count() > 0) seen.count() else std.Thread.getCpuCount() catch 1;
+}
+
 fn makepkgConf(ctx: *const Ctx) ![]const u8 {
     const base = ctx.env.get("MAKEPKG_CONF") orelse "/etc/makepkg.conf";
     const path = try ctx.path("{s}/makepkg.conf", .{ctx.cache_dir});
     const wait = try ctx.path("{s}/dlwait", .{ctx.cache_dir});
+    const jobs = if (ctx.env.get("MALTA_BUILD_JOBS")) |v| std.fmt.parseInt(usize, v, 10) catch physicalCores(ctx) else physicalCores(ctx);
     try Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir);
     try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = wait, .flags = .{ .permissions = .executable_file }, .data =
         \\#!/bin/sh
@@ -593,11 +621,15 @@ fn makepkgConf(ctx: *const Ctx) ![]const u8 {
         \\for f in '{0s}'.d/*.conf; do [[ -r $f ]] && source "$f"; done
         \\PKGEXT='.pkg.tar'
         \\OPTIONS+=(!debug)
+        \\MAKEFLAGS="-j{2d}"
+        \\export CARGO_BUILD_JOBS={2d}
+        \\export CMAKE_BUILD_PARALLEL_LEVEL={2d}
+        \\export SAMUFLAGS="-j{2d}"
         \\DLAGENTS=("${{DLAGENTS[@]/#http::/http::{1s} }}")
         \\DLAGENTS=("${{DLAGENTS[@]/#https::/https::{1s} }}")
         \\DLAGENTS=("${{DLAGENTS[@]/#ftp::/ftp::{1s} }}")
         \\
-    , .{ base, wait }) });
+    , .{ base, wait, jobs }) });
     return ctx.path("MAKEPKG_CONF={s}", .{path});
 }
 
@@ -630,7 +662,10 @@ fn buildAndInstall(ctx: *const Ctx, p: *tui.Progress, b: *const Build, conf: []c
         p.step("{s} {s} is already built, reusing it", .{ b.base, b.version });
     } else {
         p.step("building {s} {s}", .{ b.base, b.version });
-        try p.run(&.{ "env", conf, "makepkg", "-sf", "--noconfirm", "--needed" }, dir);
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(ctx.arena, &.{ "env", conf, "makepkg", "-sf", "--noconfirm", "--needed" });
+        if (ctx.yes and ctx.env.get("MALTA_AUR_CHECK") == null) try argv.append(ctx.arena, "--nocheck");
+        try p.run(argv.items, dir);
     }
     if (ctx.dry_run) return;
 
