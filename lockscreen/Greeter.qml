@@ -1,63 +1,19 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 import qs
 
 Scope {
 	id: root
 
-	property string machine: ""
-	property var repoBody: ({})
-	property var spareBody: ({})
-
-	readonly property var body: Object.keys(root.repoBody).length > 0 ? root.repoBody : root.spareBody
+	readonly property var body: profileFile.body
 	readonly property var greeter: root.body.greeter || ({})
 
-	function parse(text) {
-		try {
-			return JSON.parse(text);
-		} catch (error) {
-			return ({});
-		}
-	}
+	ProfileFile {
+		id: profileFile
 
-	FileView {
-		path: "/etc/machine-id"
-		printErrors: false
-		onLoaded: root.machine = text().trim() || "local"
-		onLoadFailed: root.machine = "local"
-	}
-
-	FileView {
-		id: repoFile
-
-		path: root.machine === "" ? "" : Quickshell.shellDir + "/cache/lockscreen/" + root.machine + "/profile.json"
-		watchChanges: true
-		printErrors: false
-		onFileChanged: reload()
-		onLoaded: root.repoBody = root.parse(text())
-	}
-
-	FileView {
-		id: spareFile
-
-		path: root.machine === "" ? "" : "/var/tmp/yudae-lockscreen/" + root.machine + "/profile.json"
-		watchChanges: true
-		printErrors: false
-		onFileChanged: reload()
-		onLoaded: root.spareBody = root.parse(text())
-	}
-
-	Timer {
-		interval: 2000
-		repeat: true
-		running: root.machine !== "" && Object.keys(root.body).length === 0
-		onTriggered: {
-			repoFile.reload();
-			spareFile.reload();
-		}
+		folder: Quickshell.shellDir + "/cache/lockscreen"
 	}
 
 	GreetdAuth {

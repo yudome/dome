@@ -12,6 +12,13 @@ const terminal = @import("../terminal.zig");
 
 pub const plugin_prefix = "plugin:";
 
+/// The picture of a terminal wallpaper's last stop, saved by the shell's presenter and drawn by
+/// wallrender under the live grid, so a new session shows it before the shell is up.
+pub fn stillPath(io: Io, allocator: Allocator, id: []const u8) ![]u8 {
+	const cache = proc.env(io, allocator, "XDG_CACHE_HOME") orelse try std.fmt.allocPrint(allocator, "{s}/.cache", .{proc.home(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/yudae/scene-{s}.png", .{ cache, id });
+}
+
 /// The plugin id of an active value `plugin:<id>`, or null for a file path.
 pub fn pluginId(active: []const u8) ?[]const u8 {
 	if (!std.mem.startsWith(u8, active, plugin_prefix)) return null;

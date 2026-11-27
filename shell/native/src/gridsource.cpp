@@ -138,7 +138,7 @@ void GridSource::readSocket() {
 }
 
 void GridSource::loadSnapshot() {
-	if (m_snapshot.isEmpty()) return;
+	if (m_snapshot.isEmpty() || m_ready) return;
 	QFile file(m_snapshot.startsWith(QStringLiteral("file://")) ? QUrl(m_snapshot).toLocalFile() : m_snapshot);
 	if (!file.open(QIODevice::ReadOnly)) return;
 	take(file.read(kHeader + qsizetype(kMaxCols) * kMaxRows * kCell));

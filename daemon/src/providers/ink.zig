@@ -319,10 +319,26 @@ pub const Ink = struct {
 		if (self.running) wayland.pause(paused or self.scene_on);
 	}
 
-	/// A terminal wallpaper is active: the renderer stops drawing under it.
+	/// A terminal wallpaper is active: videos stop under it, and its saved still is drawn there.
 	pub fn scene(self: *Ink, on: bool) void {
 		self.scene_on = on;
 		if (self.running) wayland.pause(on or self.paused);
+		if (!on) return;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const path = wallpaper.stillPath(self.io, arena.allocator(), "x") catch return;
+		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse return) catch {};
+	}
+
+	/// Draws plugin `id`'s saved still under the live grid; nothing when there is none yet.
+	pub fn sceneStill(self: *Ink, id: []const u8) void {
+		if (!self.scene_on or !self.running) return;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = wallpaper.stillPath(self.io, a, id) catch return;
+		if (!proc.exists(self.io, path)) return;
+		self.show(a, path, .{});
 	}
 
 	/// A terminal wallpaper's rows under the bar crossed the ink line.

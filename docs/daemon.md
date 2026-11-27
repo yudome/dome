@@ -86,6 +86,8 @@ plugin program --PTY--> libvterm (src/c/term.c) --> cell grid --grid socket--> G
 - Active value: `wallpaper.apply {path: "plugin:<id>"}` stores `plugin:<id>` as the wallpaper; only plugins the load list enables apply. `activePath` is null for it, so lock and VM-sharing code takes the grid branch. wallrender is paused while a plugin is active and resumes when a file is applied.
 - Snapshot: on settle and lock changes the lockscreen profile copies the latest frame to `grid.bin` next to `profile.json`. The lock entry is `{"grid": path, "live": true}` and streams; the greeter's is `"live": false` and shows the file.
 - `wallpaper` part: `plugins` (enabled wallpaper plugins: `id`, `value`, `title`, `atlas`, `preview`) for the picker and `plugin` (`id`, `title`, `atlas`, `socket`, `state`, `cols`, `rows`, `seq`, `clients`) for the active one.
+- Still: each time the desktop scene stops, the shell saves the presenter's picture (glyphs and bloom) to `~/.cache/yudae/scene-<id>.png` and sends `wallpaper.still <id>`; wallrender draws it under the live window and at daemon start, so a new session shows the scene before the shell is up.
+- Unlock: the desktop presenter is remapped while the lock still holds and the lock lets go on its first `frameSwapped` (at most `lockHandoffMs`), so the desktop never shows its pre-lock frame. The window's namespace `yudae-wallpaper-plugin` has no layer animation.
 - Video lock: `wallpaperLockLoop = true` loops videos on the lock (the profile's `loop`); the desktop still settles.
 
 ### Grid socket

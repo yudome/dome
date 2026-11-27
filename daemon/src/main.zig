@@ -343,6 +343,7 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 					context.wallpaper.save(path);
 					if (band > 0) context.ink.set(band, null);
 					context.ink.scene(true);
+					context.ink.sceneStill(id);
 					if (found.ink.len > 0) context.ink.paintAll(found.ink);
 					context.terminal.apply(id);
 				}
@@ -360,6 +361,11 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 
 		const scene = context.terminal.active();
 		if (json.flag(wp_cmd, "scan")) context.wallpaper.reload();
+		const still = json.textAt(wp_cmd, "still");
+		if (still.len > 0) if (context.wallpaper.activePlugin(context.allocator)) |id| {
+			defer context.allocator.free(id);
+			if (std.mem.eql(u8, id, still)) context.ink.sceneStill(id);
+		};
 		if (json.field(wp_cmd, "play") != null) if (scene) context.terminal.play() else wayland.play();
 		if (json.field(wp_cmd, "settle") != null) if (scene) context.terminal.settle() else wayland.settle();
 		if (json.field(wp_cmd, "pause")) |paused| {
@@ -526,9 +532,9 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "files-index")) return files.command(io, args);
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
 	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
-	if (!std.mem.eql(u8, command, "run")) {
 
 		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
+	if (!std.mem.eql(u8, command, "run")) {
 		return;
 	}
 
@@ -771,6 +777,7 @@ fn run(io: std.Io) !void {
 	terminal_engine.start() catch |err| std.debug.print("grid: {s}\n", .{@errorName(err)});
 	if (wallpaper_provider.activePlugin(allocator)) |id| {
 		ink_provider.scene(true);
+		ink_provider.sceneStill(id);
 		terminal_engine.apply(id);
 	}
 	try lockscreen_provider.start();
