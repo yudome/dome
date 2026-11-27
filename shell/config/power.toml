@@ -15,6 +15,7 @@ lockCellSize = 72
 lockMenuRowHeight = 56
 lockMenuTextSize = 22
 lockFadeMs = 450
+lockHandoffMs = 300  # longest wait for a live wallpaper to draw before the lock lets go
 lockCooldownMs = 3000
 lockPamService = "quickshell"
 lockWrongText = "Wrong password"

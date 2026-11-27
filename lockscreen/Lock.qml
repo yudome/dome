@@ -10,6 +10,8 @@ Scope {
 
 	property bool locked: false
 	property bool held: false
+	property bool handing: false
+	readonly property bool covering: root.held && !root.handing
 	readonly property var profile: Yudae.lockscreen.profile || ({})
 
 	function lock(idle) {
@@ -23,9 +25,26 @@ Scope {
 	}
 
 	function unlock() {
+		Yudae.cmd("lockscreen", { unlock: true });
+		if (!Yudae.wallpaper.plugin)
+			return root.release();
+
+		root.handing = true;
+		handoff.restart();
+	}
+
+	function release() {
+		handoff.stop();
+		root.handing = false;
 		root.held = false;
 		Qt.callLater(() => root.locked = false);
-		Yudae.cmd("lockscreen", { unlock: true });
+	}
+
+	Timer {
+		id: handoff
+
+		interval: Config.lockHandoffMs
+		onTriggered: root.release()
 	}
 
 	PamAuth {

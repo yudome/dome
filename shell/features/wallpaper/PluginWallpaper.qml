@@ -5,6 +5,13 @@ import qs
 import qs.services
 
 Variants {
+	id: root
+
+	property bool covered: false
+	property bool handing: false
+
+	signal presented
+
 	model: Quickshell.screens
 
 	PanelWindow {
@@ -14,7 +21,7 @@ Variants {
 		readonly property bool active: !!Yudae.wallpaper.plugin
 
 		screen: window.modelData
-		visible: window.active || wall.opacity > 0
+		visible: (window.active || wall.opacity > 0) && !root.covered
 		color: "transparent"
 		exclusionMode: ExclusionMode.Ignore
 		WlrLayershell.layer: WlrLayer.Bottom
@@ -40,6 +47,12 @@ Variants {
 					duration: Config.wallpaperTransitionMs
 				}
 			}
+		}
+
+		FrameAnimation {
+			running: root.handing && window.visible && wall.ready
+			onTriggered: if (currentFrame >= 2)
+				root.presented()
 		}
 	}
 }

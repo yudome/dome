@@ -325,7 +325,12 @@ ShellRoot {
 		}
 	}
 
-	PluginWallpaper {}
+	PluginWallpaper {
+		covered: lockscreen.covering
+		handing: lockscreen.handing
+		onPresented: if (lockscreen.handing)
+			lockscreen.release()
+	}
 
 	Variants {
 		id: bars
