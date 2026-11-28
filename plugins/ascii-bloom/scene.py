@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import math
 import os
-import random
 import signal
 import sys
 import time
@@ -21,9 +20,6 @@ STOPS = {
     "core": [(0.0, (58, 22, 4)), (0.35, (168, 92, 18)), (0.70, (244, 190, 74)), (1.0, (255, 248, 196))],
     "stem": [(0.0, (12, 48, 30)), (0.5, (46, 116, 64)), (1.0, (140, 208, 124))],
     "leaf": [(0.0, (16, 64, 40)), (0.55, (64, 146, 74)), (1.0, (176, 230, 140))],
-    "glow": [(0.0, (10, 8, 26)), (0.55, (34, 24, 66)), (1.0, (88, 68, 136))],
-    "star": [(0.0, (22, 24, 42)), (1.0, (152, 162, 214))],
-    "pollen": [(0.0, (104, 46, 30)), (1.0, (255, 180, 100))],
 }
 
 RINGS = (
@@ -71,24 +67,7 @@ def size():
         return int(os.environ.get("COLUMNS", 80)), int(os.environ.get("LINES", 24))
 
 
-def sky(cols, rows):
-    rng = random.Random(1701 + cols * 7 + rows * 13)
-    stars = []
-    for _ in range(cols * rows // 340):
-        stars.append((rng.randrange(cols), rng.randrange(rows), rng.random() * TAU, 0.3 + 0.7 * rng.random()))
-    return stars
-
-
-SIZE_KEY = (0, 0)
-STARS = []
-
-
 def build(t, cols, rows):
-    global SIZE_KEY, STARS
-    if SIZE_KEY != (cols, rows):
-        SIZE_KEY = (cols, rows)
-        STARS = sky(cols, rows)
-
     n = cols * rows
     g = [" "] * n
     p = [0] * n
@@ -96,36 +75,6 @@ def build(t, cols, rows):
     cx = cols * 0.5
     cy = rows * 0.40
     R = max(5.0, min(cols * 0.22, rows * 0.38))
-
-    for (c, r, phase, mag) in STARS:
-        tw = 0.5 + 0.5 * math.sin(t * 0.9 + phase)
-        v = tw * mag
-        if v < 0.35:
-            continue
-        at = r * cols + c
-        g[at] = RAMP[3] if v > 0.88 else RAMP[1]
-        p[at] = pick("star", v, 1 + int(v * 5))
-
-    gl = (R * 1.75) ** 2
-    for r in range(rows):
-        dy = r + 0.5 - cy
-        dyy = dy * dy
-        base = r * cols
-        for c in range(cols):
-            dx = (c + 0.5 - cx) * 0.5
-            d2 = dx * dx + dyy
-            if d2 >= gl:
-                continue
-            s = 1.0 - d2 / gl
-            if s * s * s * 190 < 1.0:
-                continue
-            h = (c * 374761393 + r * 668265263 + 12345) & 0xFFFFFFFF
-            h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
-            h = (h ^ (h >> 16)) & 1023
-            if h < int(s * s * s * 190):
-                at = base + c
-                g[at] = RAMP[1]
-                p[at] = pick("glow", 0.25 + s * 0.75, 2)
 
     sway = math.sin(t * 0.53) * 0.09 + math.sin(t * 0.21 + 1.3) * 0.045
     bloom = smoothstep(t / BLOOM)
@@ -181,33 +130,13 @@ def build(t, cols, rows):
                         p[at] = pick(name, cu, int(lit * 7.99))
             if d2 < rc2:
                 k = dist / rc
-                h = (c * 5 + r * 7) % 9
                 if k > 0.78:
                     g[at] = RAMP[3]
                     p[at] = pick("core", 0.10, 1)
-                elif h < 2 and k > 0.35:
-                    g[at] = RAMP[1]
-                    p[at] = pick("core", 0.25, 0)
                 else:
                     g[at] = RAMP[6 + int((1.0 - k) * 2)]
                     p[at] = pick("core", 0.45 + 0.55 * (1.0 - k), 3 + int((1.0 - k) * 4))
 
-    for i in range(9):
-        a = TAU * i / 9 + sway * 1.5
-        c = int(cx + math.cos(a) * rc * R)
-        r = int(cy + math.sin(a) * rc * R)
-        if 0 <= c < cols and 0 <= r < rows:
-            g[r * cols + c] = RAMP[1]
-            p[r * cols + c] = pick("core", 0.85, 4)
-    for i in range(4):
-        a = TAU * i / 4 + 0.4 + sway
-        c = int(cx + math.cos(a) * rc * R * 0.45)
-        r = int(cy + math.sin(a) * rc * R * 0.45)
-        if 0 <= c < cols and 0 <= r < rows:
-            g[r * cols + c] = "+"
-            p[r * cols + c] = pick("core", 1.0, 7)
-
-    draw_pollen(g, p, t, cols, rows, cx, cy, R, bloom)
     return g, p
 
 
@@ -269,25 +198,6 @@ def draw_stem(g, p, t, cols, rows, cx, cy, R, bloom, sway):
                 else:
                     g[at] = RAMP[2 + int((1.0 - q) * 3)]
                     p[at] = pick("leaf", 0.35 + 0.5 * (1.0 - q), 2 + int((1.0 - q) * 5))
-
-
-def draw_pollen(g, p, t, cols, rows, cx, cy, R, bloom):
-    for i in range(13):
-        seed = (i * 0.6180339887) % 1.0
-        rise = (t * (0.05 + 0.03 * seed) + seed) % 1.0
-        ang = TAU * seed + t * 0.22 + rise * 1.6
-        rad = R * (0.85 + 0.75 * seed) * (0.4 + 0.6 * bloom)
-        x = cx + math.cos(ang) * rad * 0.5
-        y = cy + R * 1.05 - rise * R * 1.9 + math.sin(ang) * rad * 0.35
-        c, r = int(x), int(y)
-        if not (0 <= c < cols and 0 <= r < rows):
-            continue
-        tw = 0.5 + 0.5 * math.sin(t * 1.7 + i)
-        if tw < 0.3:
-            continue
-        at = r * cols + c
-        g[at] = RAMP[1] if tw < 0.8 else RAMP[3]
-        p[at] = pick("pollen", min(1.0, 0.4 + tw * 0.6), 2 + int(tw * 5))
 
 
 def ansi(g, p, cols, rows):
