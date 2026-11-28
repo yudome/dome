@@ -120,6 +120,13 @@ PanelPage {
 
 	function dismissDetail() {
 		root.dismissedDetail = root.detail;
+
+		for (let i = 0; i < Yudae.sessions.length; i++) {
+			const session = Yudae.sessions[i];
+
+			if (session.failure && session.failure === root.detail)
+				Yudae.dismiss(session.id);
+		}
 	}
 
 	Timer {
