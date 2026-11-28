@@ -13,9 +13,6 @@ style = "Beam"
 [selection]
 save_to_clipboard = true
 
-#[window]
-#opacity = 0.92
-
 [colors.primary]
 background = "#000000"
 
