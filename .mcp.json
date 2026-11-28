@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "yudae": {
-      "command": "yudae",
-      "args": ["mcp"]
-    }
-  }
-}

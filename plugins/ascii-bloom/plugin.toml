@@ -1,0 +1,11 @@
+id = "ascii-bloom"
+kind = "wallpaper"
+version = "1.0.0"
+engine = "terminal"
+command = ["python3", "scene.py"]
+atlas = "ascii8"
+title = "ASCII bloom"
+ink = "#ff9ec8"
+settle = 12000
+ease = 7000
+curve = 4
