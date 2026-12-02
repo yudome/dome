@@ -8,7 +8,6 @@ const bench_disk = @import("bench_disk.zig");
 const bench_files = @import("bench_files.zig");
 const bench_wallpaper = @import("bench_wallpaper.zig");
 const paritymod = @import("parity.zig");
-const mcpmod = @import("mcp.zig");
 const sleep = @import("primitives/sleep.zig");
 const environ = @import("primitives/environ.zig");
 const exec = @import("primitives/exec.zig");
@@ -285,9 +284,6 @@ pub fn parity(io: Io, args: []const []const u8) !void {
 	return paritymod.run(io, args);
 }
 
-pub fn mcp(io: Io, args: []const []const u8) !void {
-	return mcpmod.run(io, args);
-}
 
 pub fn plugin(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
@@ -477,7 +473,7 @@ pub fn open(io: Io, args: []const []const u8) !void {
 
 pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae vm <create|list|start|stop|exec|screenshot|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...] [--sandbox]\n", .{});
+		std.debug.print("usage: yudae vm <create|list|start|stop|exec|push|pull|screenshot|record|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...] [--sandbox [--dev]]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -560,6 +556,10 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 			try writeField(allocator, writer, &wrote, "timeout", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--gl")) {
 			try writeRawField(writer, &wrote, "gl", "true");
+		} else if (std.mem.eql(u8, arg, "--sandbox")) {
+			try writeField(allocator, writer, &wrote, "backend", "sandbox");
+		} else if (std.mem.eql(u8, arg, "--dev")) {
+			try writeRawField(writer, &wrote, "dev", "true");
 		} else if (std.mem.eql(u8, arg, "--human")) {
 			try writeRawField(writer, &wrote, "human", "true");
 		} else if (std.mem.eql(u8, arg, "--hold") and index + 1 < rest.len) {
@@ -601,16 +601,20 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		if (positional.items.len >= 1) {
 			try writeField(allocator, writer, &wrote, "scenario", positional.items[0]);
 		} else if (name.len > 0) {
-		} else if (std.mem.eql(u8, arg, "--sandbox")) {
-			try writeField(allocator, writer, &wrote, "backend", "sandbox");
 			try writeField(allocator, writer, &wrote, "scenario", name);
 		}
 	} else if (std.mem.eql(u8, method, "screenshot")) {
 		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "path", positional.items[0]);
+	} else if (std.mem.eql(u8, method, "record")) {
+		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "action", positional.items[0]);
+		if (positional.items.len >= 2) try writeField(allocator, writer, &wrote, "to", positional.items[1]);
 	} else if (std.mem.eql(u8, method, "snapshot") or std.mem.eql(u8, method, "restore")) {
 		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "tag", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "fork")) {
 		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "from", positional.items[0]);
+	} else if (std.mem.eql(u8, method, "push") or std.mem.eql(u8, method, "pull")) {
+		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "path", positional.items[0]);
+		if (positional.items.len >= 2) try writeField(allocator, writer, &wrote, "to", positional.items[1]);
 	}
 
 	try writer.writeAll("}}}");
@@ -651,9 +655,6 @@ fn writeField(allocator: Allocator, writer: *std.Io.Writer, wrote: *bool, key: [
 
 fn writeRawField(writer: *std.Io.Writer, wrote: *bool, key: []const u8, value: []const u8) !void {
 	if (wrote.*) try writer.writeAll(",");
-	} else if (std.mem.eql(u8, method, "push") or std.mem.eql(u8, method, "pull")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "path", positional.items[0]);
-		if (positional.items.len >= 2) try writeField(allocator, writer, &wrote, "to", positional.items[1]);
 	wrote.* = true;
 	try std.json.Stringify.encodeJsonString(key, .{}, writer);
 	try writer.writeAll(":");

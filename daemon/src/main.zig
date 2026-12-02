@@ -533,8 +533,8 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
 	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
 
-		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|mcp|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
 	if (!std.mem.eql(u8, command, "run")) {
+		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
 		return;
 	}
 

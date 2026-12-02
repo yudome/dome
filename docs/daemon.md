@@ -28,11 +28,10 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 - `src/main.zig` - context, provider wiring, command routing.
 - `src/hub.zig` - snapshot render, revision, publish coalescing.
 - `src/ipc.zig` - socket server, clients, broadcast.
-- `src/cli.zig` - `state`, `doctor`, `bench`, `parity`, `call`, `mcp`.
+- `src/cli.zig` - `state`, `doctor`, `bench`, `parity`, `call`, `vm`.
 - `src/mem.zig` - `yudae mem`: memory and CPU of quickshell, Hyprland and yudaemond, budgets, leak and blame runs (docs/perf.md).
 - `src/tiles.zig` - the tile socket for the wallpaper picker.
 - `src/terminal.zig` - the terminal wallpaper engine and its grid socket.
-- `src/mcp.zig` - stdio JSON-RPC tools.
 - `src/providers/<name>.zig` - one job each.
 - `src/primitives/` - code used twice.
 

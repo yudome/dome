@@ -4,7 +4,7 @@ The shell backend. One Zig process, no dependencies.
 
 - `xmake build yudaemond` builds `build/bin/yudaemond`
 - the build prints its time and binary size, records `.bench/build.jsonl`, and prunes the cache over 300MB
-- `yudaemond restart`, `state`, `doctor`, `bench`, `bench widgets`, `parity`, `mcp`
+- `yudaemond restart`, `state`, `doctor`, `bench`, `bench widgets`, `parity`
 - Every command prints plain text; `--json` prints the raw JSON
 - `yudaemond bench widgets` ranks every shell widget by open time and by shell
   and daemon RSS/CPU while it is open, measured in a test VM guest

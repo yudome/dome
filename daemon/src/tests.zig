@@ -52,6 +52,7 @@ test {
 	_ = @import("mem.zig");
 	_ = @import("tiles.zig");
 	_ = @import("terminal.zig");
+	_ = @import("providers/vms/recording.zig");
 	_ = @import("providers/vms.zig");
 	_ = @import("providers/disk/guard.zig");
 	_ = @import("providers/disk/scanner.zig");
@@ -74,7 +75,6 @@ test {
 	_ = @import("bench_widgets.zig");
 	_ = @import("bench_report.zig");
 	_ = @import("parity.zig");
-	_ = @import("mcp.zig");
 	_ = @import("primitives/exec.zig");
 	_ = @import("primitives/calc.zig");
 	_ = @import("primitives/span.zig");
