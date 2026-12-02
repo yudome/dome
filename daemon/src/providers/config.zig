@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../hub.zig");
 const configmod = @import("../primitives/config.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const watch = @import("../primitives/watch.zig");
 const json = @import("../primitives/json.zig");
 const stills = @import("stills.zig");
@@ -55,7 +56,7 @@ pub const Config = struct {
 	}
 
 	fn cachePath(self: *Config, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/cache/.shell/settings.json", .{proc.repo(self.io, allocator)}) catch "/nonexistent";
+		return @constCast(paths.cacheFile(self.io, allocator, "settings.json"));
 	}
 
 	fn watchLoop(self: *Config) void {

@@ -3,6 +3,7 @@ const wayland = @import("../primitives/wayland.zig");
 const hubmod = @import("../hub.zig");
 const exec = @import("../primitives/exec.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const sleep = @import("../primitives/sleep.zig");
 const inotify = @import("../primitives/watch.zig");
 const config = @import("../primitives/config.zig");
@@ -577,7 +578,7 @@ pub const Wallpaper = struct {
 };
 
 fn settingsPath(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/settings.lua", .{proc.home(io, allocator)});
+	return @constCast(paths.cacheFile(io, allocator, "settings.lua"));
 }
 
 fn value(body: []const u8, key: []const u8) ?[]const u8 {

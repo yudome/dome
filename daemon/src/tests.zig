@@ -4,6 +4,7 @@ test {
 	_ = @import("primitives/png.zig");
 	_ = @import("primitives/localtime.zig");
 	_ = @import("primitives/http.zig");
+	_ = @import("primitives/paths.zig");
 	_ = @import("primitives/proc.zig");
 	_ = @import("primitives/watch.zig");
 	_ = @import("primitives/sock.zig");

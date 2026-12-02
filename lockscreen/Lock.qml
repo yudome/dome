@@ -53,7 +53,7 @@ Scope {
 	ProfileFile {
 		id: profileFile
 
-		folder: Quickshell.shellDir + "/../cache/.shell/lockscreen"
+		folder: Paths.cacheDir + "/lockscreen"
 	}
 
 	Store {

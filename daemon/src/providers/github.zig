@@ -6,6 +6,7 @@ const color = @import("../primitives/color.zig");
 const config = @import("../primitives/config.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const sleep = @import("../primitives/sleep.zig");
 const fmt = @import("../primitives/fmt.zig");
 const localtime = @import("../primitives/localtime.zig");
@@ -113,7 +114,7 @@ pub const Github = struct {
 	}
 
 	fn cachePath(self: *Github, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/github/contrib.json", .{proc.home(self.io, allocator)}) catch "/nonexistent";
+		return @constCast(paths.cacheFile(self.io, allocator, "github/contrib.json"));
 	}
 
 	fn loadCache(self: *Github) void {

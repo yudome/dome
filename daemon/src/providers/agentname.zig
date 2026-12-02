@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../hub.zig");
 const config = @import("../primitives/config.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -62,8 +63,9 @@ fn pathOf(allocator: Allocator, io: Io) ![]u8 {
 	const cfg = try config.Config.load(io, allocator);
 	defer cfg.deinit();
 
-	const file = cfg.string("agentNameFile", allocator) orelse try allocator.dupe(u8, "cache/agent-name");
+	const file = cfg.string("agentNameFile", allocator) orelse try allocator.dupe(u8, "agent-name");
+	if (std.fs.path.isAbsolute(file)) return file;
 	defer allocator.free(file);
 
-	return std.fmt.allocPrint(allocator, "{s}/dotfiles/shell/{s}", .{ proc.home(io, allocator), file });
+	return @constCast(paths.cacheFile(io, allocator, file));
 }

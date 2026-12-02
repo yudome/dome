@@ -2,6 +2,7 @@ const std = @import("std");
 const http = @import("primitives/http.zig");
 const json = @import("primitives/json.zig");
 const proc = @import("primitives/proc.zig");
+const paths = @import("primitives/paths.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const langs = [_][]const u8{ "en", "de", "es", "pt", "ja", "zh", "fr", "it", "ko", "ru", "nl", "pl", "tr", "id", "vi", "uk", "hi", "th", "ar" };
@@ -155,7 +156,7 @@ pub fn main() !void {
 	const io = threaded.io();
 	const args = try proc.args(io, allocator);
 	const repo = proc.repo(io, allocator);
-	const cache = try std.fmt.allocPrint(allocator, "{s}/cache/.shell/launcher-index-src", .{repo});
+	const cache = paths.cacheFile(io, allocator, "launcher-index-src");
 	const out = if (args.len > 1) args[1] else try std.fmt.allocPrint(allocator, "{s}/build/assets/launcher-index.bin.gz", .{repo});
 	var force = false;
 	for (args[2..]) |arg| {

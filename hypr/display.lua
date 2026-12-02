@@ -1,5 +1,4 @@
-local repo = require("repo")
-local path = repo .. "/cache/.shell/display.lua"
+local path = require("paths").cache .. "/display.lua"
 
 local ok, saved = pcall(dofile, path)
 if not ok or type(saved) ~= "table" then saved = {} end

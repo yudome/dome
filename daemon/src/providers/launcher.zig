@@ -5,6 +5,7 @@ const sysmod = @import("system.zig");
 const windowsmod = @import("windows.zig");
 const vmsmod = @import("vms.zig");
 const clipwatch = @import("clipwatch.zig");
+const cachepaths = @import("../primitives/paths.zig");
 const filesmod = @import("files/index.zig");
 const findmod = @import("files/find.zig");
 const recentmod = @import("files/recent.zig");
@@ -329,7 +330,7 @@ pub const Launcher = struct {
 	}
 
 	fn statePath(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/launcher/{s}", .{ proc.home(self.io, self.allocator), name });
+		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ cachepaths.cache(self.io, allocator), name });
 	}
 
 	fn load(self: *Launcher) void {

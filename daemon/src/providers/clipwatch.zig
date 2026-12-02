@@ -1,5 +1,6 @@
 const std = @import("std");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const hypr = @import("../primitives/hypr.zig");
 const json = @import("../primitives/json.zig");
 const exec = @import("../primitives/exec.zig");
@@ -101,7 +102,7 @@ pub const Watch = struct {
 	}
 
 	fn statePath(self: *Watch, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/launcher/{s}", .{ proc.home(self.io, self.allocator), name });
+		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ paths.cache(self.io, self.allocator), name });
 	}
 
 	fn record(self: *Watch, replay: bool) void {

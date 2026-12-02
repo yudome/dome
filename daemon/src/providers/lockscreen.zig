@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../hub.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const sleep = @import("../primitives/sleep.zig");
 const inhibit = @import("../primitives/inhibit.zig");
 const configmod = @import("../primitives/config.zig");
@@ -32,13 +33,12 @@ extern fn sd_bus_message_read(message: *Message, signature: [*:0]const u8, ...) 
 const lock_match: [*:0]const u8 = "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Session',member='Lock'";
 const sleep_match: [*:0]const u8 = "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep',path='/org/freedesktop/login1'";
 const why: [*:0]const u8 = "lock the screen first";
-const profile_dir = "cache/.shell/lockscreen";
 const fallback_dir = "/var/tmp/yudae-lockscreen";
 const preview_px = 2560;
 const preview_quality = 90;
 
 /// Locks the shell on logind `Lock` and before sleep, and writes the wallpaper profile the lock
-/// screen and the greeter both read from `cache/.shell/lockscreen/<machine-id>/profile.json`.
+/// screen and the greeter both read from the cache folder's `lockscreen/<machine-id>/profile.json`.
 pub const Lockscreen = struct {
 	allocator: Allocator,
 	io: Io,
@@ -133,7 +133,7 @@ pub const Lockscreen = struct {
 		const a = arena.allocator();
 		const id = machine(self.io, a);
 		const dirs = [_][]const u8{
-			std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ proc.repo(self.io, a), profile_dir, id }) catch return,
+			std.fmt.allocPrint(a, "{s}/lockscreen/{s}", .{ paths.cache(self.io, a), id }) catch return,
 			std.fmt.allocPrint(a, "{s}/{s}", .{ fallback_dir, id }) catch return,
 		};
 		for (dirs) |dir| {
@@ -257,7 +257,7 @@ pub const Lockscreen = struct {
 		const loop = cfg.boolean("wallpaperLockLoop", true);
 
 		const id = machine(self.io, a);
-		var dir = std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ proc.repo(self.io, a), profile_dir, id }) catch return;
+		var dir = std.fmt.allocPrint(a, "{s}/lockscreen/{s}", .{ paths.cache(self.io, a), id }) catch return;
 		if (!writable(self.io, a, dir)) {
 			dir = std.fmt.allocPrint(a, "{s}/{s}", .{ fallback_dir, id }) catch return;
 			if (!writable(self.io, a, dir)) {

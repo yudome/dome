@@ -13,7 +13,7 @@ Scope {
 	ProfileFile {
 		id: profileFile
 
-		folder: Quickshell.shellDir + "/cache/lockscreen"
+		folder: Paths.cacheDir + "/lockscreen"
 	}
 
 	GreetdAuth {

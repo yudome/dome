@@ -1,6 +1,7 @@
 const std = @import("std");
 const hubmod = @import("../hub.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const watch = @import("../primitives/watch.zig");
 const setStr = @import("../primitives/str.zig").setStr;
 
@@ -66,7 +67,7 @@ pub const Settings = struct {
 	}
 
 	fn path(self: *Settings, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/display.lua", .{proc.home(self.io, allocator)}) catch "/nonexistent";
+		return @constCast(paths.cacheFile(self.io, allocator, "display.lua"));
 	}
 
 	fn watchLoop(self: *Settings) void {

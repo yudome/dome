@@ -1,8 +1,7 @@
-local repo = require("repo")
 local autostart = require("autostart")
 local sandbox = require("guest").sandbox
 
-local ok, prefs = pcall(dofile, repo .. "/cache/.shell/settings.lua")
+local ok, prefs = pcall(dofile, require("paths").cache .. "/settings.lua")
 if not ok or type(prefs) ~= "table" then prefs = {} end
 
 local function once(name, cmd)

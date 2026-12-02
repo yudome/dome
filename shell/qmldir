@@ -1,4 +1,5 @@
 NativeShadow 1.0 NativeShadow.qml
 singleton Config 1.0 services/Config.qml
+singleton Paths 1.0 services/Paths.qml
 Root 1.0 Root.qml
 PluginHost 1.0 PluginHost.qml

@@ -2,6 +2,7 @@ const std = @import("std");
 const http = @import("../primitives/http.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const limitmod = @import("../primitives/limits.zig");
 const watch = @import("../primitives/watch.zig");
 
@@ -244,8 +245,7 @@ pub const Claude = struct {
 	}
 
 	fn cachePath(self: *Claude) ![]u8 {
-		const home = proc.home(self.io, self.allocator);
-		return std.fmt.allocPrint(self.allocator, "{s}/dotfiles/cache/.shell/claude-plan.json", .{home});
+		return @constCast(paths.cacheFile(self.io, self.allocator, "claude-plan.json"));
 	}
 
 	fn loadCache(self: *Claude) void {

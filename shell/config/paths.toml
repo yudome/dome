@@ -1,0 +1,2 @@
+# Repo-relative folder for shell state. Change it here, not in the code.
+cacheDir = "cache/.shell"

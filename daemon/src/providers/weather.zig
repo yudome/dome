@@ -3,6 +3,7 @@ const hubmod = @import("../hub.zig");
 const http = @import("../primitives/http.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const exec = @import("../primitives/exec.zig");
 const sleep = @import("../primitives/sleep.zig");
 const config = @import("../primitives/config.zig");
@@ -199,11 +200,11 @@ pub const Weather = struct {
 	}
 
 	fn placePath(self: *Weather, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/weather/place", .{proc.home(self.io, allocator)}) catch "/nonexistent";
+		return @constCast(paths.cacheFile(self.io, allocator, "weather/place"));
 	}
 
 	fn cachePath(self: *Weather, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/weather/current.json", .{proc.home(self.io, allocator)}) catch "/nonexistent";
+		return @constCast(paths.cacheFile(self.io, allocator, "weather/current.json"));
 	}
 
 	fn loop(self: *Weather) void {

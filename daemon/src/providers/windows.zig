@@ -3,6 +3,7 @@ const hubmod = @import("../hub.zig");
 const json = @import("../primitives/json.zig");
 const hypr = @import("../primitives/hypr.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const sleep = @import("../primitives/sleep.zig");
 const exec = @import("../primitives/exec.zig");
 
@@ -123,7 +124,7 @@ pub const Windows = struct {
 	}
 
 	fn versionsFile(self: *Windows, allocator: Allocator) []const u8 {
-		const path = std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/versions.json", .{proc.home(self.io, self.allocator)}) catch return "";
+		const path = paths.cacheFile(self.io, allocator, "versions.json");
 		return proc.readFile(self.io, allocator, path) catch "";
 	}
 

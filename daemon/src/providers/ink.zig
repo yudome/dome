@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../hub.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const hypr = @import("../primitives/hypr.zig");
 const sock = @import("../primitives/sock.zig");
 const sleep = @import("../primitives/sleep.zig");
@@ -19,7 +20,6 @@ const Io = std.Io;
 const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
-const state_file = "dotfiles/cache/.shell/bar-ink.json";
 const guest_state = "/run/yudae-state";
 const black_ink = "#000000";
 const white_ink = "#ffffff";
@@ -525,7 +525,7 @@ pub const Ink = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ proc.home(self.io, self.allocator), state_file }) catch return;
+		const path = paths.cacheFile(self.io, self.allocator, "bar-ink.json");
 
 		var buffer: Writer.Allocating = .init(allocator);
 		self.render(&buffer.writer) catch return;
@@ -537,7 +537,7 @@ pub const Ink = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ proc.home(self.io, self.allocator), state_file }) catch return;
+		const path = paths.cacheFile(self.io, self.allocator, "bar-ink.json");
 
 		const raw = proc.readFile(self.io, allocator, path) catch return;
 		const parsed = json.parse(allocator, raw) catch return;
@@ -640,7 +640,7 @@ fn shouldPause(allocator: Allocator, mode: PauseMode, monitors_raw: []const u8, 
 
 fn configured(io: Io, allocator: Allocator) []const u8 {
 	const cfg = configmod.Config.load(io, allocator) catch return "fade";
-	const settings = std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/settings.lua", .{proc.home(io, allocator)}) catch return "fade";
+	const settings = paths.cacheFile(io, allocator, "settings.lua");
 	const body = proc.readFile(io, allocator, settings) catch "";
 
 	if (luaString(body, "wallpaperTransition")) |id| return id;

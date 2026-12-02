@@ -1,13 +1,12 @@
 const std = @import("std");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const cachepaths = @import("../primitives/paths.zig");
 const wayland = @import("../primitives/wayland.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Writer = std.Io.Writer;
-
-const cache_file = "dotfiles/cache/.shell/wallpaper-videos.json";
 
 /// What a video settles on: the analysed pick, unless the user saved their own.
 pub const Entry = struct {
@@ -175,7 +174,7 @@ pub const Stills = struct {
 		defer arena.deinit();
 		const allocator = arena.allocator();
 
-		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ proc.home(self.io, allocator), cache_file }) catch return;
+		const path = cachepaths.cacheFile(self.io, allocator, "wallpaper-videos.json");
 		const raw = proc.readFile(self.io, allocator, path) catch return;
 		const parsed = json.parse(allocator, raw) catch return;
 		const files = json.field(parsed.value, "files") orelse return;
@@ -202,9 +201,9 @@ pub const Stills = struct {
 		};
 		self.mutex.unlock(self.io);
 
-		const dir = std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell", .{proc.home(self.io, allocator)}) catch return;
+		const dir = cachepaths.cache(self.io, allocator);
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
-		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ proc.home(self.io, allocator), cache_file }) catch return;
+		const path = cachepaths.cacheFile(self.io, allocator, "wallpaper-videos.json");
 		proc.writeFileAtomic(self.io, self.allocator, path, buffer.written()) catch return;
 	}
 };

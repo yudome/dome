@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../hub.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const sleep = @import("../primitives/sleep.zig");
 
 const Allocator = std.mem.Allocator;
@@ -48,7 +49,7 @@ pub const Versions = struct {
 	}
 
 	fn path(self: *Versions, allocator: Allocator) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/dotfiles/cache/.shell/versions.json", .{proc.home(self.io, self.allocator)});
+		return @constCast(paths.cacheFile(self.io, allocator, "versions.json"));
 	}
 
 	fn watch(self: *Versions) void {

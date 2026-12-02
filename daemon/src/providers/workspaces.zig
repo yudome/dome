@@ -4,6 +4,7 @@ const hypr = @import("../primitives/hypr.zig");
 const json = @import("../primitives/json.zig");
 const exec = @import("../primitives/exec.zig");
 const proc = @import("../primitives/proc.zig");
+const paths = @import("../primitives/paths.zig");
 const sleep = @import("../primitives/sleep.zig");
 const sock = @import("../primitives/sock.zig");
 
@@ -165,7 +166,7 @@ pub const Workspaces = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const path = std.fmt.allocPrint(allocator, "{s}/cache/.shell/versions.json", .{proc.repo(self.io, allocator)}) catch return;
+		const path = paths.cacheFile(self.io, allocator, "versions.json");
 		const body = proc.readFile(self.io, allocator, path) catch return;
 
 		seedVersions(&self.versions, allocator, body);
