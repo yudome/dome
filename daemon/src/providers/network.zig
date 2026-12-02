@@ -476,7 +476,7 @@ pub const Network = struct {
 		const down = self.speedPhase(true);
 		self.mutex.lockUncancelable(self.io);
 		const cancelled = self.speed_cancel.load(.monotonic);
-		self.speed_down = down;
+		self.speed_down = if (cancelled) 0 else down;
 		self.speed_stage = if (cancelled) .none else .up;
 		self.speed_live = 0;
 		self.speed_best = 0;
@@ -487,7 +487,8 @@ pub const Network = struct {
 
 		const up = self.speedPhase(false);
 		self.mutex.lockUncancelable(self.io);
-		self.speed_up = up;
+		if (self.speed_cancel.load(.monotonic)) self.speed_down = 0;
+		self.speed_up = if (self.speed_cancel.load(.monotonic)) 0 else up;
 		self.speed_stage = .none;
 		self.speed_live = 0;
 		self.speed_best = 0;
@@ -500,9 +501,6 @@ pub const Network = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-
-		var stop = std.atomic.Value(bool).init(false);
-		const sampler = std.Thread.spawn(.{}, speedSample, .{ self, &stop, download }) catch return 0;
 
 		const url = if (download) speed_down_url else speed_up_url;
 		const bytes = if (download) speed_down_bytes else speed_up_bytes;
@@ -520,9 +518,22 @@ pub const Network = struct {
 			for ([_][]const u8{ "sh", "-c", script }) |arg| argv.append(allocator, arg) catch return 0;
 		}
 
-		if (exec.run(self.io, self.allocator, argv.items)) |result| {
-			result.deinit(self.allocator);
-		} else |_| {}
+		var child = exec.spawn(self.io, .{
+			.argv = argv.items,
+			.stdin = .ignore,
+			.stdout = .ignore,
+			.stderr = .ignore,
+			.pgid = 0,
+		}) catch return 0;
+
+		var stop = std.atomic.Value(bool).init(false);
+		const sampler = std.Thread.spawn(.{}, speedSample, .{ self, &stop, download, child.id }) catch {
+			if (child.id) |pid| std.posix.kill(-pid, std.posix.SIG.TERM) catch {};
+			_ = child.wait(self.io) catch {};
+			return 0;
+		};
+
+		_ = child.wait(self.io) catch {};
 
 		stop.store(true, .monotonic);
 		sampler.join();
@@ -534,11 +545,16 @@ pub const Network = struct {
 		return best;
 	}
 
-	fn speedSample(self: *Network, stop: *std.atomic.Value(bool), download: bool) void {
+	fn speedSample(self: *Network, stop: *std.atomic.Value(bool), download: bool, pid: ?std.posix.pid_t) void {
 		var prev: u64 = 0;
 		var prev_at: i64 = 0;
 
-		while (!stop.load(.monotonic) and !self.speed_cancel.load(.monotonic)) {
+		while (!stop.load(.monotonic)) {
+			if (self.speed_cancel.load(.monotonic)) {
+				if (pid) |id| std.posix.kill(-id, std.posix.SIG.TERM) catch {};
+				return;
+			}
+
 			const bytes = self.counter(download);
 			const now = std.Io.Clock.real.now(self.io).toMilliseconds();
 
