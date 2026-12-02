@@ -96,7 +96,6 @@ Item {
 		y: root.viewTop + root.position * (root.track - root.thumb)
 		width: root.hot ? Config.scrollbarHoverWidth : root.thickness
 		height: root.thumb
-		radius: width / 2
 		color: Config.dim
 
 		Behavior on width {

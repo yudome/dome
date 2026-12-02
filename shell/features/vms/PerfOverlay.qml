@@ -28,7 +28,6 @@ Rectangle {
 
 	width: root.lineWidth + Metrics.gapSmall * 4
 	height: column.implicitHeight + Metrics.gapSmall * 3
-	radius: Metrics.radius
 	color: Config.surfaceRaised
 	opacity: 0.9
 

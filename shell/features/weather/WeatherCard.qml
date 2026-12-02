@@ -526,7 +526,6 @@ PanelPage {
 
 						width: root.dayCellWidth
 						height: root.dayCardHeight
-						radius: Config.appControlRadius
 						color: Config.surfaceRaised
 
 						Column {

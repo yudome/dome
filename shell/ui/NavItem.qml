@@ -28,7 +28,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: Config.appControlRadius
 		color: root.selected ? Config.toggleHover : Config.surfaceHover
 		opacity: root.selected || hit.containsMouse ? 1 : 0
 
@@ -46,7 +45,6 @@ Item {
 		anchors.verticalCenter: parent.verticalCenter
 		width: root.badge
 		height: root.badge
-		radius: Config.appControlRadius - Config.gapsIn / 4
 		color: root.selected ? Config.foreground : Config.toggleTrack
 
 		Icon {
@@ -64,9 +62,9 @@ Item {
 		id: label
 
 		anchors.left: mark.right
-		anchors.leftMargin: Config.appControlRadius + Config.gapsIn / 2
+		anchors.leftMargin: Config.gapsOut + Config.gapsIn / 2
 		anchors.right: parent.right
-		anchors.rightMargin: Config.appControlRadius
+		anchors.rightMargin: Config.gapsOut
 		anchors.verticalCenter: parent.verticalCenter
 		anchors.verticalCenterOffset: label.capOffset
 		visible: root.showLabel

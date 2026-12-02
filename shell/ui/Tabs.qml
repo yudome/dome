@@ -57,7 +57,6 @@ Row {
 				anchors.bottom: parent.bottom
 				width: parent.width
 				height: Config.popupBorderWidth * 2
-				radius: height / 2
 				color: Config.foreground
 				visible: tab.selected
 			}

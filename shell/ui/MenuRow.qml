@@ -34,7 +34,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: root.flush ? 0 : Config.appControlRadius
 		color: root.armed ? Config.red : Config.surfaceHover
 		opacity: root.armed || (hit.containsMouse || root.selected) && root.enabled ? 1 : 0
 	}
@@ -43,7 +42,7 @@ Item {
 		id: lead
 
 		anchors.left: parent.left
-		anchors.leftMargin: Config.appControlRadius + root.indent
+		anchors.leftMargin: Config.gapsOut + root.indent
 		anchors.verticalCenter: parent.verticalCenter
 		visible: root.icon !== "" || root.source !== ""
 		width: visible ? Config.fontSize : 0
@@ -58,7 +57,7 @@ Item {
 		id: label
 
 		anchors.left: lead.visible ? lead.right : parent.left
-		anchors.leftMargin: lead.visible ? Config.gapsIn * 2 : Config.appControlRadius + Config.gapsIn + root.indent
+		anchors.leftMargin: lead.visible ? Config.gapsIn * 2 : Config.gapsOut + Config.gapsIn + root.indent
 		anchors.right: check.left
 		anchors.rightMargin: Config.gapsIn
 		anchors.verticalCenter: parent.verticalCenter
@@ -71,7 +70,7 @@ Item {
 		id: check
 
 		anchors.right: parent.right
-		anchors.rightMargin: Config.appControlRadius
+		anchors.rightMargin: Config.gapsOut
 		anchors.verticalCenter: parent.verticalCenter
 		width: root.current || root.submenu ? Config.fontSize : 0
 		height: Config.fontSize

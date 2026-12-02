@@ -30,7 +30,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: Config.appControlRadius
 		color: hit.containsMouse || popup.opened ? Config.toggleHover : Config.surfaceHover
 	}
 
@@ -38,7 +37,7 @@ Item {
 		id: valueLabel
 
 		anchors.left: parent.left
-		anchors.leftMargin: Config.appControlRadius + Config.gapsIn
+		anchors.leftMargin: Config.gapsOut + Config.gapsIn
 		anchors.right: chevron.left
 		anchors.rightMargin: Config.gapsIn
 		anchors.verticalCenter: parent.verticalCenter
@@ -50,7 +49,7 @@ Item {
 		id: chevron
 
 		anchors.right: parent.right
-		anchors.rightMargin: Config.appControlRadius
+		anchors.rightMargin: Config.gapsOut
 		anchors.verticalCenter: parent.verticalCenter
 		width: Config.appCaptionSize
 		height: Config.appCaptionSize

@@ -11,7 +11,6 @@ Rectangle {
 
 	implicitWidth: label.implicitWidth + Config.gapsIn * 3
 	implicitHeight: label.implicitHeight + Config.gapsIn / 2
-	radius: height / 2
 	color: "transparent"
 	border.width: Config.popupBorderWidth
 	border.color: root.ink

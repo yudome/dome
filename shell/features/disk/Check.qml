@@ -22,7 +22,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: width / 2
 		color: root.checked ? Config.foreground : Config.toggleHover
 
 		Behavior on color {
@@ -34,7 +33,6 @@ Item {
 		anchors.centerIn: parent
 		width: root.checked ? root.width * 0.4 : 0
 		height: width
-		radius: width / 2
 		color: Config.surface
 
 		Behavior on width {
@@ -43,7 +41,6 @@ Item {
 	}
 
 	FocusRing {
-		radius: height / 2
 	}
 
 	MouseArea {

@@ -90,7 +90,6 @@ Item {
 		visible: root.framed
 		width: root.width
 		height: root.height
-		radius: Config.appControlRadius
 		color: Config.surface
 		border.width: Config.popupBorderWidth
 		border.color: Config.rule
@@ -156,7 +155,7 @@ Item {
 		}
 
 		Hint {
-			x: Config.appControlRadius
+			x: Config.gapsOut
 			shown: root.armed >= 0 && root.armed < root.entries.length && (root.entries[root.armed].hint || "") !== ""
 			inkMuted: Config.red
 			text: root.armed >= 0 && root.armed < root.entries.length ? root.entries[root.armed].hint || "" : ""

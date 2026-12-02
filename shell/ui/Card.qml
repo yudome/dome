@@ -17,7 +17,6 @@ Rectangle {
 
 	implicitWidth: Config.appControlWidth
 	implicitHeight: body.implicitHeight + root.padding * 2
-	radius: Config.appRadius
 	color: root.hoverable && hit.containsMouse ? Config.surfaceHover : Config.surfaceRaised
 
 	MouseArea {
@@ -41,7 +40,6 @@ Rectangle {
 	Rectangle {
 		anchors.fill: parent
 		z: 1
-		radius: root.radius
 		color: "transparent"
 		border.width: Config.popupBorderWidth * 2
 		border.color: Config.foreground

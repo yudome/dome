@@ -81,7 +81,6 @@ Item {
 			y: root.boxHeight + Config.stepBarDotGap
 			width: Config.stepBarDot
 			height: Config.stepBarDot
-			radius: Config.stepBarDot / 2
 			color: root.stopX(index) <= root.knobAt + 0.5 ? root.ink : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, Config.stepBarGlyphFill * 4)
 		}
 	}
@@ -109,7 +108,6 @@ Item {
 		y: -Config.stepBarLensPad
 		width: Config.stepBarKnobWidth
 		height: root.boxHeight + Config.stepBarLensPad * 2
-		radius: Config.stepBarGlyphRadius
 		color: Config.foreground
 		border.width: root.dragging ? Config.stepBarLensPad : Config.stepBarGap
 		border.color: root.ink
@@ -120,7 +118,6 @@ Item {
 			anchors.centerIn: parent
 			width: Config.stepBarGap
 			height: parent.height * 0.4
-			radius: width / 2
 			color: Config.dim
 		}
 

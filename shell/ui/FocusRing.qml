@@ -9,7 +9,6 @@ Rectangle {
 
 	anchors.fill: root.target
 	anchors.margins: -Config.popupBorderWidth * 2
-	radius: Config.appControlRadius
 	color: "transparent"
 	border.width: Config.popupBorderWidth
 	border.color: Config.foreground

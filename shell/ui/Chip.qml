@@ -31,7 +31,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: height / 2
 		color: root.selected ? Config.foreground : root.hot || hit.containsMouse && root.hoverable ? Config.toggleHover : Config.surfaceHover
 		border.width: root.ghost ? Config.popupBorderWidth : 0
 		border.color: Config.rule
@@ -73,7 +72,6 @@ Item {
 	}
 
 	FocusRing {
-		radius: height / 2
 	}
 
 	MouseArea {

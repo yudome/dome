@@ -60,7 +60,6 @@ AppPage {
 
 					Rectangle {
 						anchors.fill: parent
-						radius: width / 2
 						color: AppPalette.ink
 					}
 				}
@@ -219,7 +218,6 @@ AppPage {
 			SearchField {
 				anchors.fill: parent
 				boxColor: AppPalette.hover
-				corner: Metrics.controlRadius
 				padding: Metrics.gapSmall * 2
 				glyph: Config.glyph("search")
 				size: Metrics.bodySize

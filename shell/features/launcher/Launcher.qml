@@ -1304,7 +1304,6 @@ PanelWindow {
 						visibleRows: root.rows
 						scrollWidth: root.spotlight ? 0 : Config.scrollbarWidth
 						byRow: true
-						highlightRadius: 0
 						rowHeight: root.rowHeight
 						rowSpacing: root.rowGap
 						model: root.grid ? [] : root.results
@@ -1355,7 +1354,6 @@ PanelWindow {
 								anchors.centerIn: parent
 								width: root.iconSize
 								height: root.iconSize
-								radius: Config.appControlRadius
 								color: Config.surface
 								visible: row.modelData.kind === "app" && (rowIcon.icon === "" || rowIconImage.status === Image.Error)
 							}

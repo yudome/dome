@@ -17,14 +17,12 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: height / 2
 		color: Config.dim
 	}
 
 	Rectangle {
 		width: parent.width * Calc.clamp(root.value, 0, 1)
 		height: parent.height
-		radius: height / 2
 		color: root.ink
 
 		Behavior on width {

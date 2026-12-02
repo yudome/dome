@@ -19,7 +19,6 @@ Rectangle {
 	property real gap: Math.round(root.size * 0.625)
 	property real padding: Config.procSearchPadding
 	property real boxHeight: 0
-	property real corner: Config.appControlRadius
 	property real textOffset: 0
 
 	signal accepted()
@@ -34,7 +33,6 @@ Rectangle {
 	implicitWidth: 2 * root.padding + root.slot + (root.hinting ? (hint.visible ? root.gap + hint.implicitWidth : 0) : root.gap + Config.procSearchMinWidth)
 	implicitHeight: root.boxHeight > 0 ? root.boxHeight : root.lineHeight + 2 * root.padding
 	color: root.boxColor
-	radius: root.corner
 
 	function focusInput() {
 		input.focusInput();

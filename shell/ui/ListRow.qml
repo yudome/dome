@@ -47,9 +47,8 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		anchors.leftMargin: root.inset > 0 ? 0 : -Config.appControlRadius
-		anchors.rightMargin: root.inset > 0 ? 0 : -Config.appControlRadius
-		radius: Config.appControlRadius
+		anchors.leftMargin: root.inset > 0 ? 0 : -Config.gapsOut
+		anchors.rightMargin: root.inset > 0 ? 0 : -Config.gapsOut
 		color: root.selected ? Config.toggleHover : Config.surfaceHover
 		opacity: root.hot ? 1 : 0
 
@@ -103,7 +102,6 @@ Item {
 
 			Rectangle {
 				anchors.fill: parent
-				radius: width / 2
 				color: Config.foreground
 				visible: root.current
 			}

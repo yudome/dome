@@ -62,7 +62,6 @@ Item {
 			width: parent.width
 			boxHeight: Metrics.chipHeight + Metrics.gapSmall
 			boxColor: AppPalette.raised
-			corner: Metrics.controlRadius
 			padding: Metrics.gapSmall * 2
 			glyph: Config.glyph("search")
 			size: Metrics.bodySize

@@ -51,7 +51,6 @@ Item {
 				anchors.verticalCenterOffset: name.capOffset
 				width: Config.stepBarDot * 2
 				height: width
-				radius: width / 2
 				color: Config.yellow
 				visible: root.pending
 			}

@@ -17,8 +17,6 @@ QtObject {
 	readonly property real gap: Config.appGap
 	readonly property real gapSmall: Config.gapsIn
 	readonly property real sectionGap: Config.appSectionGap
-	readonly property real radius: Config.appRadius
-	readonly property real controlRadius: Config.appControlRadius
 	readonly property real controlWidth: Config.appControlWidth
 	readonly property real chipHeight: Config.appChipHeight
 	readonly property real titleSize: Config.appTitleSize

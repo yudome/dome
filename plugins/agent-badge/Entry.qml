@@ -26,7 +26,6 @@ PanelWindow {
 		anchors.centerIn: parent
 		width: label.width + 16
 		height: label.height + 8
-		radius: 4
 		color: Config.surfaceTranslucent
 		border.width: 1
 		border.color: Config.dim

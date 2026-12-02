@@ -33,7 +33,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: height / 2
 		color: root.checked ? Config.foreground : hit.containsMouse ? Config.toggleHover : Config.toggleTrack
 
 		Behavior on color {
@@ -48,7 +47,6 @@ Item {
 		y: Config.togglePadding
 		width: root.knob
 		height: root.knob
-		radius: root.knob / 2
 		color: root.checked ? Config.surface : Config.foreground
 
 		Behavior on x {
@@ -60,7 +58,6 @@ Item {
 	}
 
 	FocusRing {
-		radius: height / 2
 	}
 
 	MouseArea {

@@ -403,7 +403,6 @@ ProcessPanel {
 
 			Highlight {
 				active: dnsRow.hot
-				radius: height / 2
 				fillParent: false
 				anchors.right: parent.right
 				anchors.verticalCenter: parent.verticalCenter

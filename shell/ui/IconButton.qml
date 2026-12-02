@@ -46,7 +46,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: Config.appControlRadius
 		color: hit.containsMouse ? Config.toggleHover : Config.surfaceHover
 		opacity: root.selected || hit.containsMouse ? 1 : 0
 
@@ -96,7 +95,6 @@ Item {
 		}
 
 		background: Rectangle {
-			radius: Config.appControlRadius
 			color: Config.surfaceRaised
 			border.width: Config.popupBorderWidth
 			border.color: Config.rule

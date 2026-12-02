@@ -129,7 +129,6 @@ Item {
 
 			Rectangle {
 				anchors.fill: parent
-				radius: width / 2
 				color: bubble.checked ? bubble.tint : Qt.alpha(bubble.tint, bubbleMouse.containsMouse ? 0.42 : 0.2)
 			}
 

@@ -46,7 +46,6 @@ Item {
 
 	Rectangle {
 		anchors.fill: parent
-		radius: height / 2
 		color: root.track
 	}
 
@@ -57,7 +56,6 @@ Item {
 		y: Config.togglePadding
 		width: root.active ? root.active.width : root.knobSize
 		height: root.knobSize
-		radius: height / 2
 		color: root.ink
 
 		Behavior on x {
@@ -104,7 +102,6 @@ Item {
 					y: Config.togglePadding
 					width: parent.width
 					height: root.knobSize
-					radius: height / 2
 					color: root.hoverInk
 					opacity: hover.containsMouse && slot.index !== root.selected ? 1 : 0
 

@@ -26,7 +26,6 @@ Item {
 		y: root.horizontal ? (root.height - root.line) / 2 : root.knob / 2
 		width: root.horizontal ? root.travel : root.line
 		height: root.horizontal ? root.line : root.travel
-		radius: root.line / 2
 		color: root.track
 	}
 
@@ -35,7 +34,6 @@ Item {
 		y: root.horizontal ? (root.height - root.line) / 2 : root.knob / 2 + root.travel * (1 - root.normalized)
 		width: root.horizontal ? root.travel * root.normalized : root.line
 		height: root.horizontal ? root.line : root.travel * root.normalized
-		radius: root.line / 2
 		color: root.ink
 	}
 
@@ -44,7 +42,6 @@ Item {
 		y: root.horizontal ? (root.height - root.knob) / 2 : root.travel * (1 - root.normalized)
 		width: root.knob
 		height: root.knob
-		radius: root.knob / 2
 		color: root.ink
 		scale: root.dragging || root.hovered ? 1.15 : 1
 

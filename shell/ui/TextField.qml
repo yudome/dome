@@ -17,7 +17,6 @@ Rectangle {
 
 	implicitWidth: Config.appControlWidth
 	implicitHeight: Config.appChipHeight
-	radius: Config.appControlRadius
 	color: root.boxed || input.activeFocus || hit.containsMouse ? Config.surfaceHover : "transparent"
 	border.width: input.activeFocus ? Config.popupBorderWidth : 0
 	border.color: Config.foreground
@@ -46,8 +45,8 @@ Rectangle {
 		id: input
 
 		anchors.fill: parent
-		anchors.leftMargin: Config.appControlRadius
-		anchors.rightMargin: Config.appControlRadius
+		anchors.leftMargin: Config.gapsOut
+		anchors.rightMargin: Config.gapsOut
 		verticalAlignment: TextInput.AlignVCenter
 		horizontalAlignment: root.numeric ? TextInput.AlignRight : TextInput.AlignLeft
 		clip: true

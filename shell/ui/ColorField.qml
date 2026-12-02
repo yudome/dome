@@ -27,7 +27,6 @@ Item {
 		anchors.verticalCenter: parent.verticalCenter
 		width: Config.appChipHeight - Config.gapsIn * 2
 		height: width
-		radius: width / 2
 		color: root.valid ? root.value : Config.surface
 		border.width: Config.popupBorderWidth
 		border.color: Config.rule
@@ -41,7 +40,6 @@ Item {
 		Keys.onReturnPressed: dialog.open()
 
 		FocusRing {
-			radius: height / 2
 		}
 
 		MouseArea {

@@ -56,7 +56,6 @@ Item {
 			offset: root.offset
 			alpha: root.strength
 			contact: root.contact
-			radius: 0
 			textureScale: root.scale
 			tint: root.tint
 		}

@@ -12,7 +12,6 @@ Item {
 	property real rowHeight: 0
 	property real rowSpacing: Config.procsGap
 	property real scrollWidth: Config.scrollbarWidth
-	property real highlightRadius: Config.appControlRadius
 	property bool byRow: false
 
 	readonly property int count: list.count
@@ -111,7 +110,6 @@ Item {
 
 		highlight: Highlight {
 			fillParent: false
-			radius: root.highlightRadius
 		}
 	}
 

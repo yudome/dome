@@ -94,7 +94,6 @@ Item {
 		anchors.centerIn: parent
 		width: root.ringSize
 		height: root.ringSize
-		radius: root.ringSize / 2
 		color: "transparent"
 		border.width: root.ringWidth
 		border.color: root.track
@@ -189,7 +188,6 @@ Item {
 		z: 2
 		width: size
 		height: size
-		radius: size / 2
 		color: root.ink
 		border.width: 2
 		border.color: Config.surface

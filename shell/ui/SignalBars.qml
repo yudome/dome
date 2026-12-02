@@ -25,7 +25,6 @@ Item {
 			width: bars.barWidth
 			height: (index + 1) * bars.step
 			anchors.bottom: parent.bottom
-			radius: bars.barWidth / 2
 			color: index < bars.count ? bars.ink : bars.off
 		}
 	}

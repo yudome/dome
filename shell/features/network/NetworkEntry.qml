@@ -37,7 +37,6 @@ Column {
 		visible: entry.asking
 		boxColor: Config.surface
 		boxHeight: Config.rowHeight
-		corner: Config.rowHeight / 2
 		padding: Config.rowInset
 		glyph: Config.iconLock
 		size: Config.fontSize

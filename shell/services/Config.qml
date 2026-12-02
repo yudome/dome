@@ -57,8 +57,6 @@ QtObject {
 	readonly property var appColumn: settings.appColumn !== undefined ? settings.appColumn : 900
 	readonly property var appGap: settings.appGap !== undefined ? settings.appGap : 16
 	readonly property var appSectionGap: settings.appSectionGap !== undefined ? settings.appSectionGap : 40
-	readonly property var appRadius: settings.appRadius !== undefined ? settings.appRadius : 12
-	readonly property var appControlRadius: settings.appControlRadius !== undefined ? settings.appControlRadius : 8
 	readonly property var appControlWidth: settings.appControlWidth !== undefined ? settings.appControlWidth : 272
 	readonly property var appChipHeight: settings.appChipHeight !== undefined ? settings.appChipHeight : 30
 	readonly property var appTitleSize: settings.appTitleSize !== undefined ? settings.appTitleSize : 22
@@ -488,7 +486,6 @@ QtObject {
 	readonly property var stepBarKnobWidth: settings.stepBarKnobWidth !== undefined ? settings.stepBarKnobWidth : 12
 	readonly property var stepBarDot: settings.stepBarDot !== undefined ? settings.stepBarDot : 3
 	readonly property var stepBarDotGap: settings.stepBarDotGap !== undefined ? settings.stepBarDotGap : 4
-	readonly property var stepBarGlyphRadius: settings.stepBarGlyphRadius !== undefined ? settings.stepBarGlyphRadius : 3
 	readonly property var stepBarGlyphShade: settings.stepBarGlyphShade !== undefined ? settings.stepBarGlyphShade : 1.8
 	readonly property var stepBarGlyphFill: settings.stepBarGlyphFill !== undefined ? settings.stepBarGlyphFill : 0.09
 	readonly property var stepBarGlyphTick: settings.stepBarGlyphTick !== undefined ? settings.stepBarGlyphTick : 80
