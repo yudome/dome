@@ -554,13 +554,13 @@ PanelWindow {
 		}
 
 		if (Input.cancel(event)) {
-		if (root.group !== "") {
-			root.leaveGroup();
-				event.accepted = true;
-				return;
-			}
-
 			root.close();
+			event.accepted = true;
+			return;
+		}
+
+		if (event.key === Qt.Key_Backspace && root.query === "" && root.group !== "") {
+			root.leaveGroup();
 			event.accepted = true;
 			return;
 		}
@@ -1120,15 +1120,12 @@ PanelWindow {
 					if (field.typing || !root.shown)
 						return;
 
-					if (!root.spotlight && !root.home) {
+					if (!root.spotlight && !root.home && root.group === "") {
 						card.forceActiveFocus();
 						return;
 					}
 
-					if (root.group !== "")
-						root.leaveGroup();
-					else
-						root.close();
+					root.close();
 				}
 			}
 
