@@ -66,8 +66,8 @@ test {
 	_ = @import("providers/vms/qmp.zig");
 	_ = @import("providers/vms/input.zig");
 	_ = @import("providers/vms/budget.zig");
-	_ = @import("primitives/hypr.zig");
 	_ = @import("providers/vms/sandbox.zig");
+	_ = @import("primitives/hypr.zig");
 	_ = @import("primitives/config.zig");
 	_ = @import("cli.zig");
 	_ = @import("human.zig");

@@ -525,17 +525,20 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "bench")) return cli.bench(io, args);
 	if (std.mem.eql(u8, command, "mem")) return memmod.run(io, args, cli.json_out);
 	if (std.mem.eql(u8, command, "parity")) return cli.parity(io, args);
-	if (std.mem.eql(u8, command, "mcp")) return cli.mcp(io, args);
+	if (std.mem.eql(u8, command, "pointer")) return @import("providers/vms/sandbox.zig").pointerMain(allocator, args[2..]);
 	if (std.mem.eql(u8, command, "fsd") or std.mem.eql(u8, command, "yudae-fsd")) return fsd.run(io);
-	if (std.mem.eql(u8, command, "agent")) return agent(io, allocator);
 	if (std.mem.eql(u8, command, "files-index")) return files.command(io, args);
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
 	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
+	if (std.mem.eql(u8, command, "agent")) return agent(io, allocator);
 
 	if (!std.mem.eql(u8, command, "run")) {
 		std.debug.print("usage: yudae [--json] [run|agent|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
 		return;
 	}
+
+	try run(io);
+}
 
 const Agent = struct {
 	io: std.Io,
@@ -556,9 +559,6 @@ fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
 	sleep.forever();
 }
 
-	try run(io);
-}
-
 fn beat(hub: *hubmod.Hub) void {
 	while (true) {
 		sleep.ms(15_000);
@@ -566,7 +566,6 @@ fn beat(hub: *hubmod.Hub) void {
 	}
 }
 
-	if (std.mem.eql(u8, command, "pointer")) return @import("providers/vms/sandbox.zig").pointerMain(allocator, args[2..]);
 fn run(io: std.Io) !void {
 	const socket_path = try socketPath(io, allocator);
 	const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{socket_path});

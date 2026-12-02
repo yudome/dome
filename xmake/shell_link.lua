@@ -17,6 +17,9 @@ function run(root)
 		print("linked " .. dst .. " -> " .. src)
 	end
 	local entries = os.files(path.join(root, "config", "*"))
+	for _, dir in ipairs(os.dirs(path.join(root, "config", "*"))) do
+		entries[#entries + 1] = dir
+	end
 	if os.exists(path.join(root, "config", ".claude")) then
 		entries[#entries + 1] = path.join(root, "config", ".claude")
 	end

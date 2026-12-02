@@ -945,6 +945,9 @@ pub const Plugins = struct {
 		}
 	}
 
+	/// A plugin only loads into the Hyprland whose API hash it was built
+	/// against, and that hash carries these libraries' versions too: a distro
+	/// rebuild of the same Hyprland version against newer ones needs a rebuild.
 	fn stamp(self: *Plugins, arena: Allocator, dir: []const u8, out: []const u8) ![]u8 {
 		_ = out;
 		const digest = try self.hashSource(arena, dir);
@@ -971,9 +974,6 @@ pub const Plugins = struct {
 
 		var files: std.ArrayListUnmanaged(SourceFile) = .empty;
 
-	/// A plugin only loads into the Hyprland whose API hash it was built
-	/// against, and that hash carries these libraries' versions too: a distro
-	/// rebuild of the same Hyprland version against newer ones needs a rebuild.
 		while (try walker.next(self.io)) |entry| {
 			if (entry.kind != .file) continue;
 			if (ignoredPath(entry.path)) continue;
