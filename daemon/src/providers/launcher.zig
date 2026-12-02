@@ -217,6 +217,7 @@ pub const Launcher = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
+	save_mutex: std.Io.Mutex = .init,
 	wake_mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	apps: ?*appsmod.Apps = null,
@@ -361,10 +362,34 @@ pub const Launcher = struct {
 			next.put(self.allocator, self.allocator.dupe(u8, id) catch continue, .{ .count = count, .last = last }) catch continue;
 		}
 
+		// A file removed since it was last used should not come back from the
+		// usage list, so drop its entry here and rewrite the file below.
+		const pruned = dropGoneFiles(self.io, self.allocator, &next);
+
 		self.mutex.lockUncancelable(self.io);
 		self.clearUsage();
 		self.usage = next;
 		self.mutex.unlock(self.io);
+
+		if (pruned) self.saveUsage();
+	}
+
+	fn dropGoneFiles(io: Io, allocator: Allocator, usage: *std.StringHashMapUnmanaged(Usage)) bool {
+		var gone: std.ArrayListUnmanaged([]const u8) = .empty;
+		defer gone.deinit(allocator);
+
+		var it = usage.keyIterator();
+		while (it.next()) |key| {
+			if (!std.mem.startsWith(u8, key.*, "file:")) continue;
+			if (proc.exists(io, key.*["file:".len..])) continue;
+			gone.append(allocator, key.*) catch {};
+		}
+
+		for (gone.items) |key| {
+			if (usage.fetchRemove(key)) |entry| allocator.free(entry.key);
+		}
+
+		return gone.items.len > 0;
 	}
 
 	fn clearUsage(self: *Launcher) void {
@@ -543,6 +568,9 @@ pub const Launcher = struct {
 	}
 
 	fn saveUsage(self: *Launcher) void {
+		self.save_mutex.lockUncancelable(self.io);
+		defer self.save_mutex.unlock(self.io);
+
 		const path = self.statePath(self.allocator, "usage.txt") catch return;
 		defer self.allocator.free(path);
 
@@ -580,8 +608,9 @@ pub const Launcher = struct {
 		var out: std.ArrayList(u8) = .empty;
 		defer out.deinit(self.allocator);
 
-		for (list.items, 0..) |entry, index| {
-			if (index > 0) out.append(self.allocator, '\n') catch {};
+		for (list.items) |entry| {
+			if (std.mem.startsWith(u8, entry.id, "file:") and !proc.exists(self.io, entry.id["file:".len..])) continue;
+			if (out.items.len > 0) out.append(self.allocator, '\n') catch {};
 			const line = std.fmt.allocPrint(self.allocator, "{s}\t{d}\t{d}", .{ entry.id, entry.usage.count, entry.usage.last }) catch continue;
 			defer self.allocator.free(line);
 			out.appendSlice(self.allocator, line) catch {};
@@ -1174,9 +1203,20 @@ pub const Launcher = struct {
 		var ranked = self.rank(arena, rows, search, home, true);
 		if (home and search.len > 0) ranked = self.fileRows(arena, ranked, search) catch ranked;
 
-		if (ranked.len > 0 or search.len == 0) return ranked;
+		if (search.len == 0) return ranked;
+
+		var matched = false;
+		for (ranked) |row| {
+			if (row.score > 0 or std.mem.eql(u8, row.kind, "file") or std.mem.eql(u8, row.kind, "calc")) {
+				matched = true;
+				break;
+			}
+		}
+
+		if (matched) return ranked;
 
 		var out: std.ArrayListUnmanaged(Row) = .empty;
+		try out.appendSlice(arena, ranked);
 		const encoded = try http.encodeQuery(arena, search);
 
 		for (web_searches) |engine| {
@@ -1537,20 +1577,30 @@ pub const Launcher = struct {
 			}
 
 			var changed = false;
+			var usage_changed = false;
 			var scratch: [std.fs.max_path_bytes]u8 = undefined;
 			for (paths.items) |path| {
 				var fixed = std.heap.FixedBufferAllocator.init(&scratch);
 				const dir = statDir(fixed.allocator(), path) orelse {
 					const key = self.allocator.dupe(u8, path) catch continue;
+					const id = std.fmt.allocPrint(self.allocator, "file:{s}", .{path}) catch null;
 					self.mutex.lockUncancelable(self.io);
 					const entry = self.file_gone.getOrPut(self.allocator, key) catch null;
-					self.mutex.unlock(self.io);
 					if (entry == null or entry.?.found_existing) self.allocator.free(key);
+					if (id) |name| {
+						if (self.usage.fetchRemove(name)) |old| {
+							self.allocator.free(old.key);
+							usage_changed = true;
+						}
+					}
+					self.mutex.unlock(self.io);
+					if (id) |name| self.allocator.free(name);
 					changed = true;
 					continue;
 				};
 				if (!dir and self.mime.learn(path)) changed = true;
 			}
+			if (usage_changed) self.saveUsage();
 			if (!changed) continue;
 			_ = self.files_gen.fetchAdd(1, .release);
 			self.hub.publishOne("launcher");
@@ -1748,8 +1798,10 @@ pub const Launcher = struct {
 
 			if (row.pre_scored) {
 				score = row.score;
+			} else if (rowScore(arena, row, search)) |found| {
+				score = found;
 			} else {
-				score = rowScore(arena, row, search) orelse continue;
+				continue;
 			}
 
 			var next = row;
@@ -2725,6 +2777,40 @@ test "the grid home lists every app" {
 
 	self.all = true;
 	try std.testing.expectEqual(rows.len, self.rank(allocator, &rows, "", true, true).len);
+}
+
+test "usage drops file entries whose path is gone" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	try tmp.dir.writeFile(io, .{ .sub_path = "keep.txt", .data = "x" });
+
+	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+	defer allocator.free(base);
+
+	const keep = try std.fmt.allocPrint(allocator, "file:{s}/keep.txt", .{base});
+	defer allocator.free(keep);
+	const gone = try std.fmt.allocPrint(allocator, "file:{s}/gone.txt", .{base});
+	defer allocator.free(gone);
+
+	var usage: std.StringHashMapUnmanaged(Usage) = .empty;
+	defer {
+		var it = usage.keyIterator();
+		while (it.next()) |key| allocator.free(key.*);
+		usage.deinit(allocator);
+	}
+
+	try usage.put(allocator, try allocator.dupe(u8, keep), .{ .count = 1, .last = 1 });
+	try usage.put(allocator, try allocator.dupe(u8, gone), .{ .count = 1, .last = 2 });
+	try usage.put(allocator, try allocator.dupe(u8, "app:keep"), .{ .count = 1, .last = 3 });
+
+	try std.testing.expect(Launcher.dropGoneFiles(io, allocator, &usage));
+	try std.testing.expect(usage.get(keep) != null);
+	try std.testing.expect(usage.get(gone) == null);
+	try std.testing.expect(usage.get("app:keep") != null);
 }
 
 test "only launcher entries are remembered" {
