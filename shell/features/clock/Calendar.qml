@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.ui
-import qs.panelkit
+import qs.surfacekit
 import qs
 import qs.services
 

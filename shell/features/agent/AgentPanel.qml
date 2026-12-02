@@ -4,7 +4,7 @@ import Quickshell.Io
 import qs
 import qs.services
 import qs.ui
-import qs.panelkit
+import qs.surfacekit
 
 // The agent panel: the work that is done, the agent itself, and the plan the
 // agent runs on, side by side.

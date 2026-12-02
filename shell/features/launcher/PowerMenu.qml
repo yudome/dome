@@ -1,47 +1,24 @@
 import QtQuick
-import Quickshell
 import Quickshell.Wayland
 import qs
 import qs.services
 import qs.ui
+import qs.surfacekit
 
-PanelWindow {
+Overlay {
 	id: root
 
-	property bool shown: false
 	property bool active: true
-	property bool alwaysMapped: false
 	property int index: 0
 
 	readonly property var actions: Config.powerActions
 	readonly property int count: root.actions.length
 
-	anchors.top: true
-	anchors.left: true
-	anchors.bottom: true
-	anchors.right: true
-
-	implicitWidth: root.screen ? root.screen.width : 1
-	implicitHeight: root.screen ? root.screen.height : 1
-
-	exclusiveZone: -1
-	color: "transparent"
-
-	WlrLayershell.layer: WlrLayer.Overlay
 	WlrLayershell.namespace: "powermenu"
-	WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.focusable: true
+	scrim: true
+	frame: card
 
-	visible: root.alwaysMapped || root.shown || card.opacity > 0
-
-	Region {
-		id: emptyRegion
-
-		width: 0
-		height: 0
-	}
-
-	mask: root.shown ? null : emptyRegion
+	onDismissed: root.close()
 
 	function open() {
 		root.index = 0;
@@ -61,30 +38,6 @@ PanelWindow {
 	function step(delta) {
 		if (root.count > 0)
 			root.index = (root.index + delta + root.count) % root.count;
-	}
-
-	Rectangle {
-		id: scrim
-
-		anchors.fill: parent
-		color: Config.surface
-		opacity: root.shown ? Config.wallpaperScrim : 0
-
-		Fade on opacity {
-			duration: Config.wallpaperScrimMs
-		}
-	}
-
-	MouseArea {
-		id: backdrop
-
-		anchors.fill: parent
-		enabled: root.shown
-
-		onClicked: function (mouse) {
-			if (!card.contains(card.mapFromItem(backdrop, mouse.x, mouse.y)))
-				root.close();
-		}
 	}
 
 	HyprBorder {

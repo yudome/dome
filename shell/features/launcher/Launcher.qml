@@ -5,14 +5,14 @@ import Quickshell.Wayland
 import qs.ui
 import qs
 import qs.services
+import qs.surfacekit
 
-PanelWindow {
+Overlay {
 	id: root
 
 	signal powerRequested()
 	signal wallpaperRequested()
 
-	property bool shown: false
 	property bool instant: false
 	property bool keepQuery: false
 	property string query: ""
@@ -234,36 +234,12 @@ PanelWindow {
 	readonly property int rows: root.spotlight && !root.isClipboard ? Calc.clamp(root.results.length, 1, root.maxRows) : root.maxRows
 	readonly property int listHeight: root.grid ? appGrid.implicitHeight : root.spotlight ? root.rows * root.rowHeight + (root.rows - 1) * root.rowGap : Config.launcherMaxRows * root.rowHeight
 	readonly property bool blank: root.results.length === 0 && root.empty === ""
-	readonly property bool configured: root.screen !== null && root.width === root.screen.width && root.height > 1
 
-	anchors.top: true
-	anchors.left: true
-	anchors.bottom: true
-	anchors.right: true
-
-	implicitWidth: root.screen ? root.screen.width : 1
-	implicitHeight: root.screen ? root.screen.height : 1
-
-	WlrLayershell.layer: WlrLayer.Overlay
 	WlrLayershell.namespace: "launcher"
-	WlrLayershell.keyboardFocus: root.shown && root.grabbed ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-	WlrLayershell.focusable: true
+	grabKeyboard: root.grabbed
+	frame: card
 
-	exclusiveZone: -1
-	color: "transparent"
-
-	Region {
-		id: emptyRegion
-
-		width: 0
-		height: 0
-	}
-
-	mask: root.shown ? null : emptyRegion
-
-	property bool alwaysMapped: false
-
-	visible: alwaysMapped || root.shown || card.opacity > 0
+	onDismissed: root.close()
 
 	Component.onCompleted: {
 		root.setWindowDrag(false);
@@ -1039,18 +1015,6 @@ PanelWindow {
 
 
 
-
-	MouseArea {
-		id: backdrop
-
-		anchors.fill: parent
-		enabled: root.shown
-
-		onClicked: function (mouse) {
-			if (!card.contains(card.mapFromItem(backdrop, mouse.x, mouse.y)))
-				root.close();
-		}
-	}
 
 	HyprBorder {
 		id: card

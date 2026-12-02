@@ -29,7 +29,7 @@ function run(root, dir)
 		end
 	end
 	-- kit layers
-	local kits = { ui = true, appkit = true, panelkit = true }
+	local kits = { ui = true, appkit = true, surfacekit = true }
 	local scroll_owners = { ui = true, appkit = true }
 	local retired = { "GlyphBar", "GlyphRow", "BarIcon", "RevealIcon", "AppIcon", "ArrowPill" }
 	local data_visuals = { ["AgentFace.qml"] = true, ["Bubbles.qml"] = true, ["Stage.qml"] = true, ["Session.qml"] = true }
@@ -161,7 +161,7 @@ function run(root, dir)
 				end
 				if where == "ui" then
 					local kit = code:match("import%s+qs%.(%w+)")
-					if kit == "appkit" or kit == "panelkit" then
+					if kit == "appkit" or kit == "surfacekit" then
 						fail(index, "ui imports a kit")
 					end
 				end

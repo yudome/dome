@@ -1,7 +1,7 @@
 import QtQuick
 import qs
 import qs.ui
-import qs.panelkit
+import qs.surfacekit
 import qs.services
 
 PanelRow {

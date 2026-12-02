@@ -13,7 +13,7 @@ dotfiles/
     features/<name>/ one folder per feature: App.qml Store.qml widget, panel, feature.json
     ui/              generic primitives: icons, text, controls, rows, overlays, data visuals, scroll
     appkit/          app chrome: AppWindow, AppScaffold, AppHeader, AppSidebar, AppPage, Metrics, Motion
-    panelkit/        widget popup chrome: PanelPage, PanelHeader, PanelRow, PanelFooter, ProcessPanel
+    surfacekit/      every non-app surface: Overlay window, popup chrome (PanelPage, PanelHeader, PanelRow, PanelFooter, ProcessPanel)
     app-<name>.qml   one entry per app (vms, disk, gallery); `yudae app open <name>` runs it
     native/          Yudae.Native C++ QML module (VmDisplay, WallVideo, GridSource) + yudae-pump
     lockscreen ->    symlink to ../lockscreen so its QML resolves `qs`
@@ -46,8 +46,8 @@ dotfiles/
 
 ## UI layers
 
-- `ui` imports nothing from `appkit`, `panelkit` or features. `appkit` and `panelkit` import `ui`. Features import all three. Never reverse.
-- `ui`, `appkit` and `panelkit` never talk to the daemon (`Yudae`); state and daemon calls live in `features/<name>/Store.qml`, views compose the kits.
+- `ui` imports nothing from `appkit`, `surfacekit` or features. `appkit` and `surfacekit` import `ui`. Features import all three. Never reverse.
+- `ui`, `appkit` and `surfacekit` never talk to the daemon (`Yudae`); state and daemon calls live in `features/<name>/Store.qml`, views compose the kits.
 - Colors from `Config` (`AppPalette` in apps), sizes from `Config`/`Metrics`, durations from `Config`/`Motion`.
 - The `shell-checks` test enforces this in `xmake test` and `xmake lint`; the full standard is `plans/appkit.md` and `docs/design-system.md`.
 

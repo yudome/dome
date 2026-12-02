@@ -4,7 +4,7 @@ import qs
 Item {
 	id: root
 
-	property real contentWidth: Config.cpuTooltipWidth
+	property real contentWidth: 0
 	property real contentHeight: body.childrenRect.y + body.childrenRect.height
 	property real padding: Config.panelPadding
 

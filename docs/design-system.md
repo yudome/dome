@@ -1,6 +1,6 @@
 # Design system
 
-TLDR: theme-driven, dense, glyph-driven. Every value is a token in `shell/services/Config.qml`, editable through `shell/config/*.toml`. Every visual is composed from `shell/ui`, `shell/appkit` and `shell/panelkit`. No literals, no hand-built chrome, hints only through `Hint`. `xmake lint` enforces it.
+TLDR: theme-driven, dense, glyph-driven. Every value is a token in `shell/services/Config.qml`, editable through `shell/config/*.toml`. Every visual is composed from `shell/ui`, `shell/appkit` and `shell/surfacekit`. No literals, no hand-built chrome, hints only through `Hint`. `xmake lint` enforces it.
 
 ## Principles
 
@@ -18,10 +18,10 @@ TLDR: theme-driven, dense, glyph-driven. Every value is a token in `shell/servic
 | Tokens | `shell/services/Config.qml` | every color, size, duration and glyph |
 | Generic primitives | `shell/ui/` | icons, text, controls, rows, overlays, data visuals, scroll mechanics |
 | App composition | `shell/appkit/` | window frame, header, scaffold, sidebar, split, page, sections, app states, `Metrics`, `Motion`, `AppPalette` |
-| Panel composition | `shell/panelkit/` | popup page, header, rows, footer, process panel |
+| Surface composition | `shell/surfacekit/` | every non-app surface: full-screen overlay window, popup page, header, rows, footer, process panel |
 | Features | `shell/features/<name>/` | `Store.qml` state and daemon calls, product content, one-off visuals |
 
-`ui` imports nothing from `appkit`, `panelkit` or features. `appkit` and `panelkit` import `ui`. Features import all three. Kits never call `Yudae`.
+`ui` imports nothing from `appkit`, `surfacekit` or features. `appkit` and `surfacekit` import `ui`. Features import all three. Kits never call `Yudae`.
 
 ## Tokens
 
@@ -100,7 +100,11 @@ Every glyph is `iconX` in `config/icons.toml`, mirrored as `Config.iconX`, plus 
 | `AppAction`, `AppTask` | shared command and progress state |
 | `Metrics`, `Motion`, `AppPalette` | read-only names for `Config` tokens |
 
-### `shell/panelkit`
+### `shell/surfacekit`
+
+Everything that is not an app window: bar popups, full-screen overlays (launcher, power menu, wallpaper picker), and whatever comes next (OSD, dialogs).
+
+`Overlay` is the full-screen modal layer window: `shown`, `alwaysMapped`, `grabKeyboard`, `scrim`, `frame` (the card; clicks outside it emit `dismissed`, its fade keeps the window mapped), `configured`. Set `WlrLayershell.namespace` per surface. The anchored popup window is `ui/Tooltip`, opened through `BarStat`/`BarText`; scroll and states use `AppScroll` and `StateView`.
 
 `PanelPage` (padding, content width, `closeRequested`), `PanelHeader` (title, value, trailing slot), `PanelBand` (section title on a raised surface, bleeds to the panel edges), `PanelRow`, `PanelFooter`, `ProcessPanel` (header, detail, viz).
 
@@ -114,7 +118,7 @@ Every glyph is `iconX` in `config/icons.toml`, mirrored as `Config.iconX`, plus 
 
 ## Adding a component
 
-1. Search `shell/ui`, `shell/appkit` and `shell/panelkit` first; reuse or extend.
+1. Search `shell/ui`, `shell/appkit` and `shell/surfacekit` first; reuse or extend.
 2. One-off visuals stay in the feature. Second real use: move to the right kit, register it in its `qmldir`, delete the feature copy in the same change.
 3. Tokens only: colors, sizes and durations from `Config`; a new token goes in its Config section and the matching TOML.
 4. Logic-heavy primitives leave one check in `shell/xmake.lua`; `xmake lint` and `xmake test` run them.

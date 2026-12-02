@@ -1,6 +1,6 @@
 import QtQuick
 import qs.ui
-import qs.panelkit
+import qs.surfacekit
 import qs.appkit
 import qs.services
 import qs
