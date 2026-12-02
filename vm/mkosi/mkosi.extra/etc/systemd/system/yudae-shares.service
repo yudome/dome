@@ -1,7 +1,7 @@
 [Unit]
 Description=yudae host shares
 RequiresMountsFor=/home/user/dotfiles
-Before=yudaemond.service
+Before=yudae-agent.service greetd.service
 
 [Service]
 Type=oneshot

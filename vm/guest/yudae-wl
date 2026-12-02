@@ -1,0 +1,12 @@
+#!/bin/bash
+for dir in /run/user/1000 $(sudo -n find /run/user -mindepth 1 -maxdepth 1 -type d ! -name 1000 2>/dev/null); do
+	sock=$(sudo -n find "$dir" -maxdepth 1 -type s -name 'wayland-[0-9]*' 2>/dev/null | head -1)
+	[ -n "$sock" ] || continue
+	sig=$(sudo -n ls -t "$dir/hypr" 2>/dev/null | head -1)
+	user=$(stat -c %U "$dir")
+	if [ "$user" = "$(id -un)" ]; then
+		exec env XDG_RUNTIME_DIR="$dir" WAYLAND_DISPLAY="${sock##*/}" HYPRLAND_INSTANCE_SIGNATURE="$sig" "$@"
+	fi
+	exec sudo -n -u "$user" env XDG_RUNTIME_DIR="$dir" WAYLAND_DISPLAY="${sock##*/}" HYPRLAND_INSTANCE_SIGNATURE="$sig" "$@"
+done
+exec "$@"

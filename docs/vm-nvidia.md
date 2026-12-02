@@ -105,11 +105,11 @@ The external `conduit-viewer` is only a manual fallback; it is not started by
 
 ## Guest session
 
-`yudae-desktop` runs `yudae-gpu-wait` first: on a Conduit guest (PCI `0x106d`) it
+greetd runs `yudae-gpu-wait` first: on a Conduit guest (PCI `0x106d`) it
 waits for the `0010:01:00.0` DRM card and the `/mnt/nvidia` share, mounts the share
 if needed and links the NVIDIA GBM backend. Without it a second VM booting under
 load could start Hyprland before the share was mounted (`CBackend::create()
-failed`). The unit restarts on failure. `backend.log` in the VM run directory holds
+failed`). `backend.log` in the VM run directory holds
 the Conduit backend log.
 
 `yudae-session` exports the NVIDIA EGL vendor and external-platform directories:

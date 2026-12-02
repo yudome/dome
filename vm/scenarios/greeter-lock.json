@@ -12,7 +12,7 @@
     },
     {
       "do": "exec",
-      "cmd": "echo user:vmpass | sudo chpasswd && ffmpeg -v error -y -f lavfi -i 'mandelbrot=s=1280x720:rate=30:end_scale=0.02:maxiter=200' -t 6 -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/lock-test.mp4 && rm -rf /tmp/cfg && cp -r ~/dotfiles/shell/config /tmp/cfg && sed -i 's|^lockWallpaper = .*|lockWallpaper = \"/tmp/lock-test.mp4\"|' /tmp/cfg/power.toml && sudo mount --bind /tmp/cfg ~/dotfiles/shell/config && sudo systemd-run --no-block systemctl restart yudaemond",
+      "cmd": "echo user:vmpass | sudo chpasswd && ffmpeg -v error -y -f lavfi -i 'mandelbrot=s=1280x720:rate=30:end_scale=0.02:maxiter=200' -t 6 -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/lock-test.mp4 && rm -rf /tmp/cfg && cp -r ~/dotfiles/shell/config /tmp/cfg && sed -i 's|^lockWallpaper = .*|lockWallpaper = \"/tmp/lock-test.mp4\"|' /tmp/cfg/power.toml && sudo mount --bind /tmp/cfg ~/dotfiles/shell/config && systemctl --user restart yudaemond",
       "code": 0,
       "timeout": 300000
     },
@@ -127,7 +127,7 @@
     },
     {
       "do": "exec",
-      "cmd": "sudo pacman -S --noconfirm --needed greetd >/dev/null && rm -rf /tmp/dotfiles && mkdir -p /tmp/dotfiles && tar -C ~/dotfiles --exclude=.git --exclude=build --exclude=.bench --exclude=runs -cf - . | tar -C /tmp/dotfiles -xf - && sudo xmake install --root -P /tmp/dotfiles -y greeter >/dev/null && grep -q initial_session /etc/greetd/config.toml && sudo loginctl enable-linger user && sudo systemctl disable --now yudae-desktop && rm -rf /run/user/1000/hypr/* /run/user/1000/yudae-* && sudo systemctl start greetd",
+      "cmd": "sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd",
       "code": 0,
       "timeout": 300000
     },

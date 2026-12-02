@@ -1,0 +1,9 @@
+[terminal]
+vt = 1
+switch = false
+[default_session]
+command = "sh -c 'printf \"\\033[2J\\033[H\\033[?25l\"; exec env HOME=/var/lib/greetd DOTFILES_REPO=/home/user/dotfiles QS_GREETER_USER=user /home/user/dotfiles/vm/guest/yudae-session start-hyprland -- --config /home/user/dotfiles/lockscreen/hypr/greeter.lua >/var/lib/greetd/hyprland.log 2>&1'"
+user = "greeter"
+[initial_session]
+command = "/home/user/dotfiles/lockscreen/session /home/user/.local/state/session.log /home/user/dotfiles/vm/guest/yudae-session"
+user = "user"

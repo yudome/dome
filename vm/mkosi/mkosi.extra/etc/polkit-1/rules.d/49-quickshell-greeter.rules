@@ -1,0 +1,15 @@
+polkit.addRule(function (action, subject) {
+	if (action.id == "org.freedesktop.systemd1.manage-units" &&
+		subject.user == "user" &&
+		action.lookup("unit") == "greetd.service" &&
+		action.lookup("verb") == "start") {
+		return polkit.Result.YES;
+	}
+	if (subject.user == "greeter" &&
+		(action.id == "org.freedesktop.login1.power-off" ||
+		 action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+		 action.id == "org.freedesktop.login1.reboot" ||
+		 action.id == "org.freedesktop.login1.reboot-multiple-sessions")) {
+		return polkit.Result.YES;
+	}
+});

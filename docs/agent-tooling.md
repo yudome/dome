@@ -38,6 +38,8 @@ yudae caff [on|off|<N>s|m|h]               # keep awake; no argument toggles it
 - `key`, `type`, `click`, `move`, `drag <vm> <x> <y> <toX> <toY> [steps]`, `scroll`, `gui`
 - `wait <vm> --until <guest|exec:<cmd>|text> [--timeout ms]`
 - `snapshot`, `restore`, `fork`, `view`, `release`
+
+A VM guest boots the way the host does: greetd logs `user` in, `systemd/user/yudaemond.service` runs the shell daemon for that login only, and the repo greeter takes over after logout. The control plane talks to `yudaemond agent`, a system service that answers vsock `exec` and `state` across logins (`state` is `{"rev":0,"session":false}` with nobody logged in). The guest boots unlocked; `sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd` replays the host's locked start. Screenshots run through `vm/guest/yudae-wl`, which picks the live compositor: the user's session, else the greeter's.
 - `scenario <vm> <scenario> [--sandbox] [--from <tag>]`, `doctor`
 
 Results are bounded and typed: capped output, exit codes, durations. `--json` gives the raw result.
