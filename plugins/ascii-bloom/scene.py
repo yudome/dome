@@ -5,33 +5,42 @@ import signal
 import sys
 import time
 
-RAMP = " .:-=+*#%@"
-FPS = 30
+FPS = 24
 TAU = 2.0 * math.pi
-BLOOM = 5.4
-SPIN = 0.14
-
-BRIGHT = (0.30, 0.40, 0.50, 0.62, 0.74, 0.85, 0.93, 1.0)
+HOLD = 1.2
+OPEN = 3.3
+DELAYS = (0.0, 0.55, 1.10)
+RAMP = " .:-=+*#%@"
+LIGHT = (-0.55, -0.84)
+LEAF_ANGLE = math.radians(35.0)
 
 STOPS = {
-    "outer": [(0.0, (54, 6, 34)), (0.30, (150, 20, 78)), (0.55, (238, 76, 132)), (1.0, (255, 198, 230))],
-    "mid": [(0.0, (96, 10, 54)), (0.35, (216, 44, 110)), (0.72, (255, 138, 180)), (1.0, (255, 240, 246))],
-    "inner": [(0.0, (176, 52, 28)), (0.42, (252, 140, 72)), (0.78, (255, 214, 148)), (1.0, (255, 250, 224))],
-    "core": [(0.0, (58, 22, 4)), (0.35, (168, 92, 18)), (0.70, (244, 190, 74)), (1.0, (255, 248, 196))],
-    "stem": [(0.0, (12, 48, 30)), (0.5, (46, 116, 64)), (1.0, (140, 208, 124))],
-    "leaf": [(0.0, (16, 64, 40)), (0.55, (64, 146, 74)), (1.0, (176, 230, 140))],
+    "outer": [(0.0, (0x12, 0x1a, 0x2a)), (0.35, (0x2a, 0x3a, 0x5e)), (0.70, (0x5c, 0x7b, 0xb0)), (1.0, (0xb9, 0xcd, 0xf0))],
+    "mid": [(0.0, (0x18, 0x20, 0x36)), (0.35, (0x3b, 0x4a, 0x78)), (0.72, (0x7d, 0x93, 0xc8)), (1.0, (0xd8, 0xe2, 0xf6))],
+    "inner": [(0.0, (0x2a, 0x25, 0x42)), (0.40, (0x6d, 0x5f, 0x9e)), (0.78, (0xa9, 0x9a, 0xd0)), (1.0, (0xec, 0xe7, 0xf8))],
+    "core": [(0.0, (0x0d, 0x0b, 0x18)), (0.35, (0x3b, 0x2f, 0x5c)), (0.70, (0x8a, 0x7b, 0xb8)), (1.0, (0xf2, 0xee, 0xfc))],
+    "stem": [(0.0, (0x0f, 0x1d, 0x18)), (0.50, (0x2e, 0x4a, 0x3c)), (1.0, (0x7f, 0x9d, 0x84))],
+    "leaf": [(0.0, (0x0f, 0x1f, 0x18)), (0.55, (0x35, 0x55, 0x3f)), (1.0, (0x93, 0xb2, 0x95))],
 }
 
-RINGS = (
-    (8, 0.12, 1.00, 0.40, 0.00, "outer", 0.30, 0.62),
-    (8, 0.10, 0.72, 0.38, 0.39, "mid", 0.14, 0.86),
-    (5, 0.08, 0.42, 0.44, 0.90, "inner", 0.00, 1.0),
+LAYERS = (
+    ("outer", 8, 1.00, math.pi / 8.0),
+    ("mid", 8, 1.00, 0.00),
+    ("inner", 5, 1.00, 0.90),
 )
 
-LEAVES = ((0.20, -1.0, 0.95, -0.80), (0.58, 1.0, 0.85, -0.70))
+SPAN = (1.00, 0.48, 0.28)
+
+
+def rr_bloom(li, bl):
+    return SPAN[li] * (0.26 + 0.74 * bl[li])
+
+LEVELS = [0.70 + 0.30 * i / 9.0 for i in range(10)]
 
 
 def interp(stops, u):
+    if u <= stops[0][0]:
+        return stops[0][1]
     for (a, ca), (b, cb) in zip(stops, stops[1:]):
         if u <= b:
             k = (u - a) / (b - a)
@@ -45,17 +54,21 @@ for _name, _stops in STOPS.items():
     OFF[_name] = len(ESC)
     for _i in range(16):
         _c = interp(_stops, _i / 15.0)
-        for _b in BRIGHT:
-            ESC.append("\x1b[38;2;%d;%d;%dm" % tuple(min(255, int(v * _b + 0.5)) for v in _c))
+        for _lev in LEVELS:
+            ESC.append("\x1b[38;2;%d;%d;%dm" % tuple(min(255, int(v * _lev + 0.5)) for v in _c))
 
 
-def pick(name, u, b):
-    i = 0 if u <= 0 else (15 if u >= 1 else int(u * 15))
-    return OFF[name] + i * 8 + b
+def pick(name, cu, idx):
+    i = 0 if cu <= 0.0 else (15 if cu >= 1.0 else int(cu * 15))
+    return OFF[name] + i * 10 + idx
+
+
+def clamp01(u):
+    return 0.0 if u < 0.0 else (1.0 if u > 1.0 else u)
 
 
 def smoothstep(u):
-    u = 0.0 if u < 0 else (1.0 if u > 1 else u)
+    u = clamp01(u)
     return u * u * (3.0 - 2.0 * u)
 
 
@@ -67,167 +80,186 @@ def size():
         return int(os.environ.get("COLUMNS", 80)), int(os.environ.get("LINES", 24))
 
 
-def build(t, cols, rows):
-    n = cols * rows
-    g = [" "] * n
-    p = [0] * n
+def stem_axis(cx, R, sway, u):
+    return cx + sway * 4.0 * R * (u ** 1.7)
 
-    cx = cols * 0.5
-    cy = rows * 0.40
-    R = max(5.0, min(cols * 0.22, rows * 0.38))
 
-    sway = math.sin(t * 0.53) * 0.09 + math.sin(t * 0.21 + 1.3) * 0.045
-    bloom = smoothstep(t / BLOOM)
-    breath = 1.0 + 0.018 * math.sin(t * 0.7)
-
-    draw_stem(g, p, t, cols, rows, cx, cy, R, bloom, sway)
-
-    rings = []
-    for (count, r0, r1, hw, off, name, delay, tone) in RINGS:
-        bl = smoothstep((bloom - delay) / (1.0 - delay))
-        L = r1 * (0.30 + 0.70 * bl)
-        if L <= r0:
-            continue
-        tones = [tone * (0.82 + 0.18 * math.sin(k * 2.4 + off * 3.0)) for k in range(count)]
-        rings.append((count, r0, L, hw, off + sway + SPIN, TAU / count, name, tones))
-
-    x0 = max(0, int(cx - R * 2.75))
-    x1 = min(cols, int(cx + R * 2.75) + 1)
-    y0 = max(0, int(cy - R * 1.4))
-    y1 = min(rows, int(cy + R * 1.4) + 1)
-    rc = 0.27 * (0.5 + 0.5 * bloom)
-    rc2 = rc * rc
-
-    for r in range(y0, y1):
-        dy = (r + 0.5 - cy) / R / breath
-        for c in range(x0, x1):
-            dx = (c + 0.5 - cx) * 0.5 / R / breath
-            d2 = dx * dx + dy * dy
-            if d2 > 1.35:
+def draw_stem(g, p, cols, rows, cx, neck, R, sway):
+    span = rows - neck
+    if span <= 0:
+        return
+    prevx = stem_axis(cx, R, sway, 0.0)
+    for r in range(neck, rows):
+        u = (r + 0.5 - neck) / span
+        x = stem_axis(cx, R, sway, u)
+        slope = x - prevx
+        prevx = x
+        half = (2.0 + math.floor(u + 0.5)) * 0.5
+        cc = int(x)
+        flank = "\\" if slope > 0.15 else ("/" if slope < -0.15 else ":")
+        cu = 0.30 + 0.45 * u
+        for c in range(max(0, int(x - half)), min(cols, int(x + half) + 1)):
+            if abs(c + 0.5 - x) > half:
                 continue
             at = r * cols + c
-            dist = math.sqrt(d2)
-            if dist > 0.0004:
-                ang = math.atan2(dy, dx)
-                for (count, r0, L, hw, rot, spacing, name, tones) in rings:
-                    f = (ang - rot) / spacing
-                    k = int(math.floor(f + 0.5))
-                    dn = 2.0 * (f - k) / hw
-                    if dn <= -1.0 or dn >= 1.0:
+            if c == cc:
+                g[at] = "|"
+                p[at] = pick("stem", cu, 3)
+            else:
+                g[at] = flank
+                p[at] = pick("stem", cu * 0.8, 2)
+
+
+def draw_leaves(g, p, cols, rows, cx, neck, vis, R, sway):
+    span = rows - vis
+    if span <= 0:
+        return
+    for u0, frac, side in ((0.28, 0.60, -1.0), (0.58, 0.55, 1.0)):
+        ln = frac * R
+        if ln < 2.0:
+            continue
+        y0 = vis + u0 * span
+        x0 = stem_axis(cx, R, sway, (y0 - neck) / (rows - neck)) + side * 0.55
+        dxv = side * math.cos(LEAF_ANGLE)
+        dyv = -math.sin(LEAF_ANGLE)
+        widmax = 0.26 * ln
+        r_lo = max(3, int(y0 - ln * 0.7) - 1)
+        r_hi = min(rows, int(y0 + ln * 0.7) + 2)
+        c_lo = max(0, int(x0 - ln * 1.25) - 2)
+        c_hi = min(cols, int(x0 + ln * 1.25) + 3)
+        for r in range(r_lo, r_hi):
+            vy = r + 0.5 - y0
+            for c in range(c_lo, c_hi):
+                vx = (c + 0.5 - x0) * 0.5
+                along = vx * dxv + vy * dyv
+                if along < 0.0 or along >= ln:
+                    continue
+                v = along / ln
+                wid = widmax * math.sin(math.pi * (0.05 + 0.95 * v)) ** 0.7
+                across = vx * dyv - vy * dxv
+                if abs(across) > wid:
+                    continue
+                at = r * cols + c
+                if abs(across) < 0.40:
+                    g[at] = "+" if v > 0.50 else "="
+                    p[at] = pick("leaf", 0.95, 9)
+                elif side * across < -(wid - 0.45):
+                    g[at] = "."
+                    p[at] = pick("leaf", 0.30, 2)
+                else:
+                    lit = side * across >= 0.0
+                    g[at] = ":" if lit else "-"
+                    p[at] = pick("leaf", (0.70 if lit else 0.40) + 0.25 * v, 6 if lit else 3)
+
+
+def head(g, p, cols, rows, cx, cy, R, sway, breath, bl):
+    rx = R * breath
+    c0 = max(0, int(cx - 2.6 * R))
+    c1 = min(cols, int(cx + 2.6 * R) + 1)
+    r0 = max(3, int(rows * 0.14), int(cy - rx))
+    r1 = min(rows, int(cy + rx) + 1)
+    for r in range(r0, r1):
+        vy = r + 0.5 - cy
+        for c in range(c0, c1):
+            vx = (c + 0.5 - cx) * 0.5
+            rad = math.sqrt(vx * vx + vy * vy)
+            if rad > rx * 1.05:
+                continue
+            dist = rad / rx
+            a = math.atan2(vy, vx)
+            at = r * cols + c
+            hit = None
+            for li, (name, count, wmax, ph) in enumerate(LAYERS):
+                L = rr_bloom(li, bl) * rx
+                if rad > L:
+                    continue
+                spacing = TAU / count
+                half = 0.5 * spacing
+                base = int(math.floor((a - ph - sway) / spacing))
+                for k in (base - 1, base, base + 1):
+                    ax = ph + sway + k * spacing
+                    th = a - ax
+                    if th > math.pi:
+                        th -= TAU
+                    elif th < -math.pi:
+                        th += TAU
+                    if abs(th) >= half:
                         continue
-                    side = 1.0 - dn * dn
-                    rmax = r0 + (L - r0) * math.sqrt(side)
-                    if dist < r0 or dist > rmax:
+                    along = rad * math.cos(th)
+                    if along <= 0.0 or along >= L:
                         continue
-                    u = (dist - r0) / (rmax - r0)
-                    cu = 0.04 + 0.96 * (((dist - r0) / (L - r0)) ** 1.9)
-                    lit = tones[k % count] * (0.66 + 0.34 * (side ** 0.4)) * (0.72 + 0.28 * u)
-                    if side < 0.06:
-                        g[at] = RAMP[3]
-                        p[at] = pick(name, cu * 0.5, 1)
-                    else:
-                        g[at] = RAMP[4 + int(lit * 5.4)]
-                        p[at] = pick(name, cu, int(lit * 7.99))
-            if d2 < rc2:
-                k = dist / rc
-                if k > 0.78:
-                    g[at] = RAMP[3]
+                    u = along / L
+                    w = wmax * (1.0 - u ** 3.5) ** 0.30
+                    qr = abs(th) / (w * half)
+                    if qr > 1.0:
+                        continue
+                    d = 0.5 + 0.5 * (math.cos(ax) * LIGHT[0] + math.sin(ax) * LIGHT[1])
+                    shade = 0.25 + 0.85 * (0.15 + 0.85 * d) * (1.0 - qr) ** 0.60 * (1.0 - 0.35 * u)
+                    if name == "outer" and qr < 0.10 and u > 0.15:
+                        shade *= 0.85
+                    idx = 1 + int(clamp01(shade) * 6.99)
+                    if qr > 0.94 or u > 0.96:
+                        idx = min(idx, 2)
+                    cu = 0.08 + 0.92 * shade
+                    hit = (name, clamp01(cu), min(7, int(idx)))
+            if hit is not None:
+                g[at] = RAMP[hit[2]]
+                p[at] = pick(hit[0], hit[1], hit[2])
+            if dist < 0.20:
+                kk = dist / 0.20
+                if kk >= 0.78:
+                    g[at] = "."
                     p[at] = pick("core", 0.10, 1)
                 else:
-                    g[at] = RAMP[6 + int((1.0 - k) * 2)]
-                    p[at] = pick("core", 0.45 + 0.55 * (1.0 - k), 3 + int((1.0 - k) * 4))
+                    bright = 0.25 + 0.75 * (1.0 - kk)
+                    idx = max(1, min(8, int(bright * 8.99)))
+                    g[at] = RAMP[idx]
+                    p[at] = pick("core", bright, idx)
 
+
+def build(t, cols, rows):
+    g = [" "] * (cols * rows)
+    p = [0] * (cols * rows)
+    cx = cols * 0.5
+    R = max(8.0, min(0.15 * cols, 0.26 * rows))
+    sway = 0.038 * math.sin(TAU * t / 6.5) + 0.014 * math.sin(TAU * t / 17.0 + 1.3)
+    breath = 1.0 + 0.012 * math.sin(TAU * t / 5.5)
+    cy = max(rows * 0.40, R + 3.0) + 0.5 * math.sin(TAU * t / 6.5 + 0.6)
+    bl = [smoothstep((t - HOLD - d) / OPEN) for d in DELAYS]
+    neck = max(3, int(round(cy + 0.55 * R)))
+    vis = max(3, int(round(cy + 0.95 * R * breath)))
+    draw_stem(g, p, cols, rows, cx, neck, R, sway)
+    head(g, p, cols, rows, cx, cy, R, sway, breath, bl)
+    draw_leaves(g, p, cols, rows, cx, neck, vis, R, sway)
     return g, p
 
 
-def stem_point(t, rows, cx, cy, R, sway, frac):
-    base_y = cy + R * 0.62
-    span = max(1.0, rows - base_y)
-    lean = math.sin(t * 0.31) * R * 0.05 + sway * R * 0.6
-    x = cx + lean * frac * frac * 3.0 + math.sin(frac * 1.1) * R * 0.05
-    return x, base_y + frac * span
-
-
-def draw_stem(g, p, t, cols, rows, cx, cy, R, bloom, sway):
-    base_y = cy + R * 0.62
-    span = max(1.0, rows - base_y)
-    for r in range(max(0, int(base_y)), rows):
-        u = (r + 0.5 - base_y) / span
-        if u < 0.0:
-            continue
-        x, _ = stem_point(t, rows, cx, cy, R, sway, u)
-        xw = 1.4 + 2.6 * u
-        c0 = int(round(x - xw * 0.5))
-        c1 = int(round(x + xw * 0.5))
-        for c in range(max(0, c0), min(cols, c1 + 1)):
-            dc = (c + 0.5 - x) / max(0.6, xw * 0.5)
-            q = min(1.0, abs(dc))
-            g[r * cols + c] = "|" if q < 0.7 else ":"
-            p[r * cols + c] = pick("stem", 0.2 + 0.6 * u, 2 + int((1.0 - q) * 5))
-
-    for (frac, side, length, tilt) in LEAVES:
-        x, y = stem_point(t, rows, cx, cy, R, sway, frac)
-        ln = length * R * (0.40 + 0.60 * bloom)
-        dx, dy = side * 0.90, tilt
-        norm = math.hypot(dx, dy)
-        dx, dy = dx / norm, dy / norm
-        ex, ey = x + dx * ln, y + dy * ln
-        bx0 = max(0, int(min(x, ex) - 2))
-        bx1 = min(cols, int(max(x, ex) + 3))
-        by0 = max(0, int(min(y, ey) - 2))
-        by1 = min(rows, int(max(y, ey) + 3))
-        for r in range(by0, by1):
-            ly = r + 0.5 - y
-            for c in range(bx0, bx1):
-                lx = (c + 0.5 - x) * 0.5
-                along = lx * dx + ly * dy
-                if along < 0.0 or along > ln:
-                    continue
-                wid = 0.34 * ln * (math.sin(math.pi * along / ln) ** 0.80)
-                across = -lx * dy + ly * dx
-                if wid <= 0.0 or abs(across) > wid:
-                    continue
-                q = abs(across) / wid
-                at = r * cols + c
-                if q < 0.16:
-                    g[at] = "="
-                    p[at] = pick("leaf", 0.62, 6)
-                elif q > 0.90:
-                    g[at] = ":"
-                    p[at] = pick("leaf", 0.28, 1)
-                else:
-                    g[at] = RAMP[2 + int((1.0 - q) * 3)]
-                    p[at] = pick("leaf", 0.35 + 0.5 * (1.0 - q), 2 + int((1.0 - q) * 5))
-
-
-def ansi(g, p, cols, rows):
+def ansi(g, p, cols, rows, prev):
     out = []
-    for r in range(rows):
-        out.append("\x1b[%d;1H" % (r + 1))
-        base = r * cols
-        last = -1
-        for c in range(cols):
-            at = base + c
-            ch = g[at]
-            if ch == " ":
-                out.append(" ")
+    last = -1
+    for at in range(cols * rows):
+        ch = g[at]
+        pen = p[at] if ch != " " else 0
+        if prev is not None:
+            if prev[0][at] == ch and prev[1][at] == pen:
                 continue
-            pv = p[at]
-            if pv != last:
-                out.append(ESC[pv])
-                last = pv
-            out.append(ch)
+        elif ch == " ":
+            continue
+        r, c = divmod(at, cols)
+        out.append("\x1b[%d;%dH" % (r + 1, c + 1))
+        if ch == " ":
+            out.append(" ")
+            continue
+        if pen != last:
+            out.append(ESC[pen])
+            last = pen
+        out.append(ch)
     return "".join(out)
-
-
-def frame(t, cols, rows):
-    g, p = build(t, cols, rows)
-    return ansi(g, p, cols, rows)
 
 
 def text(t, cols, rows):
     g, _ = build(t, cols, rows)
-    return "\n".join("".join(g[r * cols:(r + 1) * cols]) for r in range(rows))
+    return "\n".join("".join(g[r * cols:(r + 1) * cols]).rstrip() for r in range(rows))
 
 
 def leave(*_):
@@ -236,26 +268,44 @@ def leave(*_):
     sys.exit(0)
 
 
+RESIZED = [False]
+
+
+def resized(*_):
+    RESIZED[0] = True
+
+
 def main():
     fixed = os.environ.get("SCENE_T")
+    scene_t = float(fixed) if fixed else None
     if "--text" in sys.argv:
         cols, rows = size()
-        print(text(float(fixed or BLOOM), cols, rows))
+        print(text(8.0 if scene_t is None else scene_t, cols, rows))
         return
     signal.signal(signal.SIGTERM, leave)
     signal.signal(signal.SIGINT, leave)
+    signal.signal(signal.SIGWINCH, resized)
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")
     start = time.monotonic()
+    shape = (0, 0)
+    prev = None
     while True:
         begun = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
         cols, rows = size()
-        t = float(fixed) if fixed else time.monotonic() - start
-        sys.stdout.write("\x1b[?2026h" + frame(t, cols, rows) + "\x1b[?2026l")
+        if (cols, rows) != shape or RESIZED[0]:
+            shape = (cols, rows)
+            prev = None
+            RESIZED[0] = False
+            sys.stdout.write("\x1b[2J")
+        t = scene_t if scene_t is not None else time.monotonic() - start
+        g, p = build(t, cols, rows)
+        sys.stdout.write("\x1b[?2026h" + ansi(g, p, cols, rows, prev) + "\x1b[?2026l")
         sys.stdout.flush()
-        if fixed:
+        prev = (g, p)
+        if scene_t is not None:
             signal.pause()
             continue
-        time.sleep(max(0.0, 1 / FPS - (time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - begun)))
+        time.sleep(max(0.0, 1.0 / FPS - (time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - begun)))
 
 
 if __name__ == "__main__":
