@@ -16,6 +16,8 @@ PanelWindow {
 	property bool instant: false
 	property bool keepQuery: false
 	property string query: ""
+	property var history: []
+	property int historyAt: -1
 	property string group: ""
 	property string forced: ""
 	property var pointer: null
@@ -71,6 +73,16 @@ PanelWindow {
 		printErrors: false
 
 		onLoaded: root.loadPlace(text())
+	}
+
+	FileView {
+		id: historyFile
+
+		path: Quickshell.stateDir + "/launcher-history.json"
+		preload: true
+		printErrors: false
+
+		onLoaded: root.loadHistory(text())
 	}
 
 	function defaultX() {
@@ -143,7 +155,8 @@ PanelWindow {
 	readonly property string prompt: root.windows ? "" : (root.live.prompt || "")
 	readonly property bool isClipboard: root.mode === "clipboard"
 	readonly property string empty: root.windows ? Yudae.windowsEmpty : (root.live.empty || "")
-	readonly property var results: root.windows ? (Yudae.windows || []) : (root.shown ? (root.live.results || []) : root.heldResults)
+	readonly property var liveResults: root.windows ? (Yudae.windows || []) : (root.shown ? (root.live.results || []) : root.heldResults)
+	readonly property var results: root.liveResults
 	readonly property var clipPages: root.state.clip && root.state.clip.pages ? root.state.clip.pages : []
 	readonly property bool clipMore: root.state.clip ? root.state.clip.more === true : false
 	readonly property string clipPagesId: root.state.clip ? String(root.state.clip.id || "") : ""
@@ -389,6 +402,7 @@ PanelWindow {
 		root.anchorId = "";
 		root.anchorKey = "";
 		root.freshAnchor = true;
+		root.historyAt = -1;
 		list.currentIndex = 0;
 		field.typing = !root.windows && (root.spotlight || root.forced === "");
 
@@ -446,6 +460,8 @@ PanelWindow {
 	}
 
 	function settle() {
+		root.addHistory(root.query !== "" ? root.query : (root.pending !== null ? String(root.pending.name || "") : ""));
+		root.historyAt = -1;
 		root.query = "";
 		root.group = "";
 		root.forced = "";
@@ -582,6 +598,11 @@ PanelWindow {
 			return;
 		}
 
+		if (root.historyKey(event)) {
+			event.accepted = true;
+			return;
+		}
+
 		if (root.navigate(Input.direction(event))) {
 			event.accepted = true;
 			return;
@@ -609,6 +630,11 @@ PanelWindow {
 
 		if (Input.save(event)) {
 			root.saveQuery();
+			event.accepted = true;
+			return;
+		}
+
+		if (root.historyKey(event)) {
 			event.accepted = true;
 			return;
 		}
@@ -650,6 +676,77 @@ PanelWindow {
 			return;
 
 		Yudae.cmd("launcher", { save: root.query });
+	}
+
+	function loadHistory(body) {
+		try {
+			const list = JSON.parse(body);
+
+			if (Array.isArray(list))
+				root.history = list.filter(item => typeof item === "string" && item !== "").slice(-100);
+		} catch (error) {
+		}
+	}
+
+	function addHistory(text) {
+		const term = String(text || "").trim();
+
+		if (term === "" || root.windows || (root.history.length > 0 && root.history[root.history.length - 1] === term))
+			return;
+
+		const next = root.history.filter(item => item !== term);
+
+		next.push(term);
+
+		if (next.length > 100)
+			next.splice(0, next.length - 100);
+
+		root.history = next;
+		historyFile.setText(JSON.stringify(next));
+	}
+
+	function historyStep(step) {
+		if (root.windows || root.history.length === 0)
+			return false;
+
+		if (root.historyAt < 0) {
+			if (step > 0)
+				return false;
+
+			root.historyAt = root.history.length - 1;
+		} else {
+			const next = root.historyAt + step;
+
+			if (next >= root.history.length) {
+				root.historyAt = -1;
+				root.query = "";
+				field.setText("", false);
+				field.startTyping();
+				field.focusInput();
+				return true;
+			}
+
+			root.historyAt = Math.max(next, 0);
+		}
+
+		const term = root.history[root.historyAt];
+
+		root.query = term;
+		field.setText(term, true);
+		field.startTyping();
+		field.focusInput();
+		list.currentIndex = 0;
+		return true;
+	}
+
+	function historyKey(event) {
+		if (root.grid || (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down))
+			return false;
+
+		if (root.query !== "" && root.historyAt < 0)
+			return false;
+
+		return root.historyStep(event.key === Qt.Key_Up ? -1 : 1);
 	}
 
 	function openWallpaper() {
@@ -847,8 +944,10 @@ PanelWindow {
 	}
 
 	onQueryChanged: {
-		if (root.query === "")
+		if (root.query === "") {
 			root.ghostName = "";
+			root.historyAt = -1;
+		}
 
 		root.push();
 	}
@@ -869,6 +968,10 @@ PanelWindow {
 			return true;
 
 		root.live = root.state;
+
+		if (list.currentIndex < 0 && root.results.length > 0)
+			list.currentIndex = 0;
+
 		root.ghostName = root.query !== "" && root.results.length > 0 && root.results[0].name ? String(root.results[0].name) : "";
 		root.settled = true;
 		settleGuard.stop();
@@ -1008,6 +1111,7 @@ PanelWindow {
 
 				onEdited: {
 					root.query = field.text;
+					root.historyAt = -1;
 					list.currentIndex = 0;
 				}
 				onAccepted: root.activate(root.selectedRow)

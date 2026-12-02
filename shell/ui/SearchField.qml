@@ -48,6 +48,10 @@ Rectangle {
 		input.text = "";
 	}
 
+	function setText(value, select) {
+		input.setText(value, select);
+	}
+
 	onTypingChanged: {
 		if (root.typing)
 			root.focusInput();
