@@ -17,7 +17,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 | Zig daemon, providers, IPC, snapshots | `daemon` | `docs/daemon.md` |
 | VM, guest scenarios, `yudae` VM verbs, MCP VM tools | `vm` | `docs/agent-tooling.md`, `docs/vm-nvidia.md` |
 | Plugins, manifest, themes, `hypr.lua` | `plugin` | `docs/plugins.md` |
-| Zig 0.17 syntax, `std.Io`, build | `zig` | |
+| Zig 0.17 APIs, `std.Io`, build, quality, speed | `zig-craft` | |
 | Speed, budgets, benches | | `docs/perf.md` |
 | Repo shape, xmake tasks | | `docs/architecture.md` |
 
