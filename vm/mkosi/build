@@ -8,6 +8,7 @@ MKOSI=${DOTFILES_VM_MKOSI:-$CACHE/mkosi}
 IMAGES=$CACHE/images
 RUNS=${DOTFILES_VM_RUNS:-$ROOT/vm/runs}
 SNAPSHOT=""
+TAG=""
 FORCE=0
 WATCH=(hyprland aquamarine quickshell qt6-base)
 CONDUIT=https://github.com/olealgoritme/conduit/releases/download/v0.1.21/conduit-guest-0.1.21-1-any.pkg.tar.zst
@@ -15,13 +16,14 @@ CONDUIT=https://github.com/olealgoritme/conduit/releases/download/v0.1.21/condui
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--snapshot) SNAPSHOT=${2:?}; shift ;;
+		--tag) TAG=${2:?}; shift ;;
 		--force) FORCE=1 ;;
-		*) echo "usage: vm/mkosi/build [--snapshot YYYY/MM/DD] [--force]" >&2; exit 2 ;;
+		*) echo "usage: vm/mkosi/build [--snapshot YYYY/MM/DD] [--tag name] [--force]" >&2; exit 2 ;;
 	esac
 	shift
 done
 
-slug=${SNAPSHOT//\//-}
+slug=${TAG:-${SNAPSHOT//\//-}}
 WORK=$MKOSI/${slug:-host}
 GEN=$WORK/gen
 mkdir -p "$WORK" "$IMAGES"

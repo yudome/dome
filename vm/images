@@ -10,7 +10,7 @@ RUNS=${DOTFILES_VM_RUNS:-$ROOT/vm/runs}
 QEMU_IMG=$(command -v qemu-img)
 
 usage() {
-	echo "usage: vm/images build [--snapshot YYYY/MM/DD] [--force]|ensure|overlay <name> [golden-tag]|snapshot <name> <tag>|restore <name> <tag>|backup|list" >&2
+	echo "usage: vm/images build [--snapshot YYYY/MM/DD] [--tag name] [--force]|ensure|overlay <name> [golden-tag]|snapshot <name> <tag>|restore <name> <tag>|backup|list" >&2
 	exit 2
 }
 
