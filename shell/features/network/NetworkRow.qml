@@ -11,10 +11,11 @@ PanelRow {
 
 	property string pendingSsid: ""
 	property string targetSsid: ""
+	property bool picked: false
 
 	readonly property bool pending: row.pendingSsid === row.modelData.ssid
 
-	selected: row.targetSsid === row.modelData.ssid
+	selected: row.picked || row.targetSsid === row.modelData.ssid
 	current: row.modelData.inUse === true
 	glyph: Config.wifiGlyph(row.modelData.bars)
 	title: row.modelData.ssid

@@ -10,6 +10,7 @@ Column {
 
 	property string pendingSsid: ""
 	property string targetSsid: ""
+	property bool picked: false
 	property string errorText: ""
 	property color errorInk: Config.foreground
 
@@ -26,6 +27,7 @@ Column {
 		modelData: entry.modelData
 		pendingSsid: entry.pendingSsid
 		targetSsid: entry.targetSsid
+		picked: entry.picked
 
 		onActivated: entry.activated()
 	}

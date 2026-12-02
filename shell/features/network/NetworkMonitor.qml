@@ -9,7 +9,7 @@ import qs.services
 ProcessPanel {
 	id: root
 
-	property bool dnsOpen: false
+	readonly property string cursor: rowCursor.shown ? root.stops[rowCursor.index] : ""
 	property bool dnsTyping: false
 	property string dnsDraft: ""
 	property string wifiTarget: ""
@@ -28,6 +28,32 @@ ProcessPanel {
 	readonly property var adapters: root.net.adapters || []
 	readonly property var knownWifi: root.wifi.filter((entry) => entry.saved === true || entry.inUse === true)
 	readonly property var otherWifi: root.wifi.filter((entry) => entry.saved !== true && entry.inUse !== true)
+	readonly property bool othersShown: root.othersOpen || root.knownWifi.length === 0
+	readonly property var stops: {
+		const list = [];
+
+		if (root.hasWifi && root.adapterOf("ethernet") !== null)
+			list.push("lan");
+
+		if (root.hasWifi)
+			list.push("wifi");
+
+		if (root.showList && root.listOpen) {
+			root.knownWifi.forEach((entry) => list.push("ssid:" + entry.ssid));
+
+			if (root.otherWifi.length > 0 && root.knownWifi.length > 0)
+				list.push("others");
+
+			if (root.othersShown)
+				root.otherWifi.forEach((entry) => list.push("ssid:" + entry.ssid));
+		}
+
+		if (dnsRow.visible)
+			list.push("dns");
+
+		list.push("run");
+		return list;
+	}
 	readonly property int litBars: {
 		for (let i = 0; i < root.wifi.length; i++) {
 			if (root.wifi[i].inUse === true)
@@ -79,30 +105,74 @@ ProcessPanel {
 			return false;
 		}
 
-		const openDns = function() {
-			root.dnsOpen = true;
-			root.dnsTyping = true;
-			root.dnsDraft = root.dns;
-			Yudae.cmd("network", { dns: { action: "show", server: "" } });
-		};
-
-		const closeDns = function() {
-			root.dnsOpen = false;
-			root.selectRun();
-		};
-
-		if (root.dnsOpen)
-			return Input.act(event, { up: closeDns, down: closeDns, accept: openDns, space: openDns });
-
-		if (!root.testing && event.key === Qt.Key_Down && root.dns !== "") {
-			root.dnsOpen = true;
-			event.accepted = true;
-			return true;
-		}
-
 		return Input.network(event, root);
 	}
 	contentWidth: Config.networkTooltipWidth
+
+	RowCursor {
+		id: rowCursor
+
+		count: root.stops.length
+		live: root.onScreen
+	}
+
+	function move(step) {
+		rowCursor.move(step);
+	}
+
+	function point(stop) {
+		rowCursor.index = root.stops.indexOf(stop);
+	}
+
+	function side(on) {
+		if (root.cursor === "wifi")
+			Yudae.cmd("network", { radio: { on: on } });
+	}
+
+	function activate() {
+		const stop = root.cursor;
+
+		if (stop === "lan")
+			root.useKind("ethernet");
+		else if (stop === "wifi")
+			root.pickWifiRow();
+		else if (stop === "others")
+			root.othersOpen = !root.othersOpen;
+		else if (stop === "dns")
+			root.openDns();
+		else if (stop === "run" || stop === "")
+			root.primaryAction();
+		else if (stop.startsWith("ssid:")) {
+			const entry = root.wifi.find((item) => item.ssid === stop.slice(5));
+
+			if (entry)
+				root.openWifi(entry);
+		}
+	}
+
+	function pickWifiRow() {
+		const adapter = root.adapterOf("wifi");
+
+		if (root.radio)
+			root.listOpen = !root.listOpen;
+
+		if (adapter && adapter.connected && !adapter.active)
+			root.useKind("wifi");
+	}
+
+	function openDns() {
+		root.point("dns");
+		root.dnsTyping = true;
+		root.dnsDraft = root.dns;
+		Yudae.cmd("network", { dns: { action: "show", server: "" } });
+	}
+
+	onCursorChanged: {
+		if (root.cursor === "run" || root.cursor === "")
+			runButton.forceActiveFocus();
+		else if (runButton.activeFocus)
+			root.forceActiveFocus();
+	}
 
 	function adapterOf(kind) {
 		for (let i = 0; i < root.adapters.length; i++) {
@@ -149,8 +219,6 @@ ProcessPanel {
 	}
 
 	function primaryAction() {
-		root.dnsOpen = false;
-
 		if (root.testing)
 			Yudae.cmd("network", { speedCancel: true });
 		else
@@ -162,20 +230,10 @@ ProcessPanel {
 
 		root.dnsTyping = false;
 		Yudae.cmd("network", { dns: { action: draft === "" ? "reset" : "set", server: draft } });
-		root.selectRun();
+		root.forceActiveFocus();
 	}
 
 	onDnsTypingChanged: if (root.dnsTyping) dnsField.setText(root.dnsDraft, true)
-
-	function selectRun() {
-		if (runButton.visible)
-			runButton.forceActiveFocus();
-	}
-
-	function unselectRun() {
-		runButton.focus = false;
-		root.forceActiveFocus();
-	}
 
 	viz: [
 		Column {
@@ -203,6 +261,7 @@ ProcessPanel {
 					glyph: Config.iconEthernet
 					title: lanRow.adapter && lanRow.adapter.connected ? (lanRow.adapter.connection || Config.networkEthernetLabel) : Config.networkEthernetLabel
 					current: lanRow.adapter !== null && lanRow.adapter.active
+					selected: root.cursor === "lan"
 					dim: lanRow.adapter !== null && !lanRow.adapter.connected
 
 					onActivated: root.useKind("ethernet")
@@ -220,15 +279,10 @@ ProcessPanel {
 						: radioRow.adapter && radioRow.adapter.connected ? (radioRow.adapter.connection || Config.networkWifiLabel)
 						: Config.networkWifiIdle
 					current: radioRow.adapter !== null && radioRow.adapter.active
+					selected: root.cursor === "wifi"
 					dim: !root.radio || radioRow.adapter === null || !radioRow.adapter.connected
 
-					onActivated: {
-						if (root.radio)
-							root.listOpen = !root.listOpen;
-
-						if (radioRow.adapter && radioRow.adapter.connected && !radioRow.adapter.active)
-							root.useKind("wifi");
-					}
+					onActivated: root.pickWifiRow()
 
 					IconButton {
 						box: Config.toggleHeight
@@ -264,6 +318,7 @@ ProcessPanel {
 						width: parent.width
 						pendingSsid: root.net.wifiPending || ""
 						targetSsid: root.wifiTarget
+						picked: root.cursor === "ssid:" + modelData.ssid
 						errorText: root.wifiError
 						errorInk: root.upInk
 
@@ -279,17 +334,19 @@ ProcessPanel {
 					height: visible ? implicitHeight : 0
 					glyph: root.othersOpen ? Config.iconUp : Config.iconDown
 					title: Config.networkOtherLabel
+					selected: root.cursor === "others"
 
 					onActivated: root.othersOpen = !root.othersOpen
 				}
 
 				Repeater {
-					model: root.othersOpen || root.knownWifi.length === 0 ? root.otherWifi : []
+					model: root.othersShown ? root.otherWifi : []
 
 					delegate: NetworkEntry {
 						width: parent.width
 						pendingSsid: root.net.wifiPending || ""
 						targetSsid: root.wifiTarget
+						picked: root.cursor === "ssid:" + modelData.ssid
 						errorText: root.wifiError
 						errorInk: root.upInk
 
@@ -391,7 +448,7 @@ ProcessPanel {
 			width: parent.width
 			height: Math.max(dnsLabel.implicitHeight, dnsValue.implicitHeight)
 
-			readonly property bool hot: !dnsRow.live && (root.dnsOpen || dnsHit.containsMouse)
+			readonly property bool hot: !dnsRow.live && (root.cursor === "dns" || dnsHit.containsMouse)
 			readonly property bool live: root.dnsTyping || root.net.dnsPending === true
 
 			Label {
@@ -451,12 +508,7 @@ ProcessPanel {
 				hoverEnabled: true
 				visible: !dnsRow.live
 
-				onClicked: {
-					root.dnsOpen = true;
-					root.dnsTyping = true;
-					root.dnsDraft = root.dns;
-					Yudae.cmd("network", { dns: { action: "show", server: "" } });
-				}
+				onClicked: root.openDns()
 			}
 		},
 
@@ -502,14 +554,22 @@ ProcessPanel {
 		}
 	}
 
+	function takePending() {
+		if (!root.source || !root.source.testPending)
+			return;
+
+		root.source.clearSpeedTest();
+		rowCursor.reset();
+		Yudae.cmd("network", { speed: true });
+	}
+
+	Component.onCompleted: root.takePending()
+
 	Connections {
 		target: root.source
 
 		function onTestPendingChanged() {
-			if (root.source && root.source.testPending) {
-				root.source.clearSpeedTest();
-				Yudae.cmd("network", { speed: true });
-			}
+			root.takePending();
 		}
 	}
 }

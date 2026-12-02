@@ -123,23 +123,15 @@ QtObject {
 
 	function network(event, target) {
 		if (event.text === Config.networkSpeedCancelKey && target.testing)
-			return root.act(event, { [Config.networkSpeedCancelKey]: () => target.cancelTest() }, Config.networkSpeedCancelKey);
-
-		if (target.testing)
-			return root.act(event, {
-				escape: () => target.closeRequested(),
-				accept: () => target.cancelTest(),
-				space: () => target.cancelTest()
-			});
+			return root.act(event, { [Config.networkSpeedCancelKey]: () => target.primaryAction() }, Config.networkSpeedCancelKey);
 
 		return root.act(event, {
-			escape: () => target.unselectRun(),
-			accept: () => target.primaryAction(),
-			space: () => target.primaryAction(),
-			up: () => target.selectRun(),
-			down: () => target.selectRun(),
-			left: () => target.selectRun(),
-			right: () => target.selectRun()
+			accept: () => target.activate(),
+			space: () => target.activate(),
+			up: () => target.move(-1),
+			down: () => target.move(1),
+			left: () => target.side(false),
+			right: () => target.side(true)
 		});
 	}
 
