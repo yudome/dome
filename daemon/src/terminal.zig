@@ -1438,10 +1438,10 @@ test "the torus example draws the same grid its own text mode prints" {
 	const a = arena.allocator();
 
 	const plugins_dir = try std.fmt.allocPrint(a, "{s}/plugins", .{proc.repo(io, a)});
-	const scene = try std.fmt.allocPrint(a, "{s}/ascii-torus/scene.py", .{plugins_dir});
+	const scene = try std.fmt.allocPrint(a, "{s}/ascii-torus/scene.lua", .{plugins_dir});
 	if (!proc.exists(io, scene)) return error.SkipZigTest;
 	test_root = plugins_dir;
-	test_command = &.{ "env", "SCENE_T=1.2", "python3", "scene.py" };
+	test_command = &.{ "env", "SCENE_T=1.2", "luajit", "scene.lua" };
 
 	var harness: Harness = undefined;
 	try harness.begin();
@@ -1459,7 +1459,7 @@ test "the torus example draws the same grid its own text mode prints" {
 	try map.put("LINES", try std.fmt.allocPrint(a, "{d}", .{terminal.rows}));
 	try map.put("SCENE_T", "1.2");
 	try map.put("PATH", "/usr/local/bin:/usr/bin:/bin");
-	const result = exec.runDir(io, allocator, &.{ "python3", "scene.py", "--text" }, try std.fmt.allocPrint(a, "{s}/ascii-torus", .{plugins_dir}), &map) catch return error.SkipZigTest;
+	const result = exec.runDir(io, allocator, &.{ "luajit", "scene.lua", "--text" }, try std.fmt.allocPrint(a, "{s}/ascii-torus", .{plugins_dir}), &map) catch return error.SkipZigTest;
 	defer result.deinit(allocator);
 	try std.testing.expectEqual(@as(u8, 0), result.code);
 	try std.testing.expectEqualStrings(result.out, drawn);
@@ -1476,10 +1476,10 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 	var tmp = std.testing.tmpDir(.{});
 	defer tmp.cleanup();
 	try tmp.dir.createDirPath(io, "scene");
-	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.py", .data = "import sys,time\nwhile True:\n    sys.stdout.write('\\x1b[H%.3f|' % time.monotonic()); sys.stdout.flush(); time.sleep(0.02)\n" });
+	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.lua", .data = "local ffi = require('ffi')\nffi.cdef('typedef struct { long s, n; } ts; int clock_gettime(int, ts *); int usleep(unsigned);')\nlocal t = ffi.new('ts')\nwhile true do\n\tffi.C.clock_gettime(1, t)\n\tio.write(string.format('\\27[H%.3f|', tonumber(t.s) + tonumber(t.n) * 1e-9))\n\tio.flush()\n\tffi.C.usleep(20000)\nend\n" });
 	var root: [std.Io.Dir.max_path_bytes]u8 = undefined;
 	test_root = root[0..try tmp.dir.realPath(io, &root)];
-	test_command = &.{ "python3", "run.py" };
+	test_command = &.{ "luajit", "run.lua" };
 
 	var harness: Harness = undefined;
 	try harness.begin();

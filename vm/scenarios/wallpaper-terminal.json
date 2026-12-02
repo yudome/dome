@@ -40,7 +40,7 @@
     },
     {
       "do": "exec",
-      "cmd": "ps -o stat= -C python3 | grep -q T && ~/dotfiles/build/bin/yudaemond --json call wallpaper stats | grep -q '\"paused\":true'",
+      "cmd": "ps -o stat= -C luajit | grep -q T && ~/dotfiles/build/bin/yudaemond --json call wallpaper stats | grep -q '\"paused\":true'",
       "code": 0
     },
     {
@@ -67,7 +67,7 @@
     },
     {
       "do": "exec",
-      "cmd": "! ps -o stat= -C python3 | grep -q T",
+      "cmd": "! ps -o stat= -C luajit | grep -q T",
       "code": 0
     },
     {
