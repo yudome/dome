@@ -31,7 +31,7 @@ pub const Client = struct {
 pub const Ipc = struct {
 	allocator: Allocator,
 	io: Io,
-	server: sock.Server,
+	server: ?sock.Server,
 	vsock: ?sock.VsockServer = null,
 	hooks: Hooks,
 	mutex: std.Io.Mutex = .init,
@@ -47,6 +47,12 @@ pub const Ipc = struct {
 			.hooks = hooks,
 		};
 
+		return self;
+	}
+
+	pub fn initAgent(allocator: Allocator, io: Io, hooks: Hooks) !*Ipc {
+		const self = try allocator.create(Ipc);
+		self.* = .{ .allocator = allocator, .io = io, .server = null, .hooks = hooks };
 		return self;
 	}
 
@@ -98,7 +104,7 @@ pub const Ipc = struct {
 
 	fn acceptLoop(self: *Ipc) void {
 		while (true) {
-			const fd = self.server.accept() catch continue;
+			const fd = self.server.?.accept() catch continue;
 
 			const connection = self.allocator.create(sock.Connection) catch {
 				_ = std.os.linux.close(fd);

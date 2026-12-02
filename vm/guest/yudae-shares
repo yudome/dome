@@ -1,4 +1,8 @@
 #!/bin/bash
+native=/home/user/dotfiles/shell/native/qml
+if [ -d "$native" ] && ! mountpoint -q "$native"; then
+	rm -rf /run/yudae-native-qml && cp -r "$native" /run/yudae-native-qml && mount --bind /run/yudae-native-qml "$native"
+fi
 mkdir -p /run/yudae-state
 mountpoint -q /run/yudae-state || mount -t virtiofs -o ro yudae-state /run/yudae-state || true
 wall=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' /home/user/dotfiles/cache/.shell/settings.lua 2>/dev/null | head -1)

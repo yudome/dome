@@ -1,0 +1,19 @@
+[Unit]
+Description=yudaemond guest agent
+After=local-fs.target
+RequiresMountsFor=/home/user/dotfiles
+
+[Service]
+User=user
+Group=user
+Environment=HOME=/home/user
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStartPre=+/bin/sh -c "test -e /usr/lib/libvterm.so || pacman -U --noconfirm --needed /mnt/hostpkg/libvterm-*.pkg.tar.zst"
+ExecStart=/home/user/dotfiles/build/bin/yudaemond agent
+StandardOutput=journal+console
+StandardError=journal+console
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

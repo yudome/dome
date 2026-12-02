@@ -1580,14 +1580,14 @@ pub const Vms = struct {
 	}
 
 	fn guestScreenshot(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
-		const environment = guest_environment;
+		const environment = if (vm.sandbox) guest_environment else "/home/user/dotfiles/vm/guest/yudae-wl ";
 
 		var attempts: usize = 0;
 		var stalls: usize = 0;
 		var text: []const u8 = "";
 
 		while (attempts < 40) : (attempts += 1) {
-			const monitors = self.guestExec(vm.cid, &.{ "sh", "-lc", environment ++ "hyprctl monitors -j" }, allocator) catch null;
+			const monitors = self.guestExec(vm.cid, &.{ "sh", "-lc", try std.fmt.allocPrint(allocator, "{s}hyprctl monitors -j", .{environment}) }, allocator) catch null;
 			var factor: ?f64 = null;
 			if (monitors) |value| {
 				if (value.code == 0) {
@@ -1603,7 +1603,7 @@ pub const Vms = struct {
 			}
 
 			if (factor) |value| {
-				const command = try std.fmt.allocPrint(allocator, "{s}timeout 3 grim -s {d} /tmp/yudae-shot.png >/dev/null 2>&1 || exit $?; base64 -w0 /tmp/yudae-shot.png", .{ environment, value });
+				const command = try std.fmt.allocPrint(allocator, "set -o pipefail; {s}timeout 3 grim -s {d} - 2>/dev/null | base64 -w0", .{ environment, value });
 				const result = self.guestExec(vm.cid, &.{ "sh", "-lc", command }, allocator) catch null;
 				if (result) |shot| {
 					if (shot.code == 124) {

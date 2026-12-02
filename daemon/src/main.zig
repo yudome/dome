@@ -49,6 +49,7 @@ const tiles = @import("tiles.zig");
 const terminal = @import("terminal.zig");
 const json = @import("primitives/json.zig");
 const sleep = @import("primitives/sleep.zig");
+const vsock = @import("providers/vms/vsock.zig");
 const environ = @import("primitives/environ.zig");
 const exec = @import("primitives/exec.zig");
 
@@ -529,14 +530,34 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "parity")) return cli.parity(io, args);
 	if (std.mem.eql(u8, command, "mcp")) return cli.mcp(io, args);
 	if (std.mem.eql(u8, command, "fsd") or std.mem.eql(u8, command, "yudae-fsd")) return fsd.run(io);
+	if (std.mem.eql(u8, command, "agent")) return agent(io, allocator);
 	if (std.mem.eql(u8, command, "files-index")) return files.command(io, args);
 	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
 	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
 
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudae [--json] [run|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
+		std.debug.print("usage: yudae [--json] [run|agent|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
 		return;
 	}
+
+const Agent = struct {
+	io: std.Io,
+	session: []const u8,
+
+	fn snapshot(ctx: *anyopaque, gpa: std.mem.Allocator) anyerror![]u8 {
+		const self: *Agent = @ptrCast(@alignCast(ctx));
+		return vsock.state(self.io, gpa, .{ .path = self.session }) catch gpa.dupe(u8, "{\"rev\":0,\"session\":false}");
+	}
+};
+
+fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
+	const self = try gpa.create(Agent);
+	self.* = .{ .io = io, .session = try socketPath(io, gpa) };
+	const server = try ipc.Ipc.initAgent(gpa, io, .{ .ctx = self, .snapshot = Agent.snapshot });
+	try server.startVsock(vsock.port);
+	std.debug.print("yudaemond agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
+	sleep.forever();
+}
 
 	try run(io);
 }

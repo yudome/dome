@@ -114,7 +114,7 @@ The daemon is the only process that talks to QEMU and to guest daemons:
 ```
 host yudaemond --QMP unix socket--> qemu per VM (screendump, input, stop/cont, balloon)
       |
-      +--vsock (CID per VM)--> guest yudaemond (state, ui tree, call, exec)
+      +--vsock (CID per VM)--> guest yudaemond agent (state, exec)
 ```
 
 Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `tiers.zig`, `cgroup.zig`, `images.zig`. The snapshot has a `vms` section that QML renders like any other provider. Agents never talk to QEMU or the guest directly.
