@@ -142,7 +142,7 @@ ProcessPanel {
 			root.othersOpen = !root.othersOpen;
 		else if (stop === "dns")
 			root.openDns();
-		else if (stop === "run" || stop === "")
+		else if (stop === "run")
 			root.primaryAction();
 		else if (stop.startsWith("ssid:")) {
 			const entry = root.wifi.find((item) => item.ssid === stop.slice(5));
@@ -170,7 +170,7 @@ ProcessPanel {
 	}
 
 	onCursorChanged: {
-		if (root.cursor === "run" || root.cursor === "")
+		if (root.cursor === "run")
 			runButton.forceActiveFocus();
 		else if (runButton.activeFocus)
 			root.forceActiveFocus();
@@ -534,7 +534,7 @@ ProcessPanel {
 
 			anchors.horizontalCenter: parent.horizontalCenter
 			width: Math.min(implicitWidth, parent.width)
-			focus: true
+			ring: false
 			hoverFill: Config.toggleTrack
 			text: root.buttonText
 			onClicked: root.primaryAction()
