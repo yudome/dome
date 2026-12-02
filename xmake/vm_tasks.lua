@@ -69,6 +69,7 @@ function doctor(dir, root)
 		end
 		mark(os.isfile(path.join(root, "build", "bin", "yudaemond")), "daemon binary")
 		mark(os.isfile("/usr/include/ghostty/vt.h") and os.isfile("/usr/lib/libghostty-vt.so"), "libghostty-vt (terminal wallpapers)")
+		mark(capture("command -v luajit") ~= "", "luajit (terminal wallpapers)")
 		mark(os.execv("systemctl", { "--user", "is-enabled", "yudaemond" }, { try = true, stdout = "/dev/null", stderr = "/dev/null" }) == 0, "yudaemond.service")
 		print("")
 	end
