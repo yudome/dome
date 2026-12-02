@@ -5,7 +5,7 @@
 3. NEVER install anything (packages, skills, MCP servers, plugins) without asking. Say what and why, then offer: (1) I give root, install now, (2) don't install, try another way, (3) don't install, I'll do it myself. Install only on 1.
 4. No comments in code. Replies in TLDR: fewest words.
 5. The maintainer's name appears only in attribution metadata (plugin `author`, copyright/licence). Never in code, config, paths, docs, tests, fixtures, mock data or the VM guest. Use `user`, `$USER`, `HOME` or `~`.
-6. Test visible and session-level changes in a VM, never on the user's desktop. `vm_create` with no name gives your own VM; pass that name to every `vm_*` call. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`vm_create` with `backend: "sandbox"`): same verbs, hidden on the host, no boot.
+6. Test visible and session-level changes in a VM, never on the user's desktop. `yudae vm create` with no name gives your own VM; pass that name to every `yudae vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`yudae vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
 
 # Load before working
 
@@ -15,7 +15,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 |---|---|---|
 | QML, shell UI, apps, widgets, icons, colors, hints | `quickshell` | `docs/design-system.md` |
 | Zig daemon, providers, IPC, snapshots | `daemon` | `docs/daemon.md` |
-| VM, guest scenarios, `yudae` VM verbs, MCP VM tools | `vm` | `docs/agent-tooling.md`, `docs/vm-nvidia.md` |
+| VM, guest scenarios, `yudae vm` verbs | `vm` | `docs/agent-tooling.md`, `docs/vm-nvidia.md` |
 | Plugins, manifest, themes, `hypr.lua` | `plugin` | `docs/plugins.md` |
 | Zig 0.17 APIs, `std.Io`, build, quality, speed | `zig-craft` | |
 | Speed, budgets, benches | | `docs/perf.md` |
@@ -29,7 +29,7 @@ Never report done without running the checks for what you touched, and say what 
 
 | You changed | Run | Also |
 |---|---|---|
-| Any QML (`shell/`, `lockscreen/`) | `xmake lint`, `xmake test shell-app/app` | Look at it in YOUR VM or sandbox: `vm_create` (`backend: "sandbox"` for shell-only changes), `vm_screenshot`. Mandatory for every visible change; lint passing does not mean it renders. |
+| Any QML (`shell/`, `lockscreen/`) | `xmake lint`, `xmake test shell-app/app` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
 | Zig daemon (`daemon/`) | `xmake build yudaemond`, `xmake test daemon-tests/zig` | `xmake install` + `yudae restart` to run it live |
 | Plugin (`plugins/`) | `xmake test plugin-check/plugins` | `xmake plugin` to rebuild |
 | Config symlinks, `hypr/`, units | `xmake link` | |

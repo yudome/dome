@@ -1,6 +1,6 @@
 # Agent tooling
 
-Everything an agent needs is a CLI or an MCP tool. Never guess a command.
+Everything an agent needs is a `yudae` command. Never guess a command.
 
 ## CLI
 
@@ -10,7 +10,7 @@ yudae call <target> <method> [args...]     # -q: quiet no-op if nothing is runni
 yudae state | doctor | bench | parity | ui tree
 yudae mem [--maps N] | mem check | mem leak | mem blame   # where RAM and CPU go, budgets (docs/perf.md)
 yudae plugin list | build <id> | load <id> | unload <id> | theme <id> | add <url> | update <id> | reload
-yudae vm <verb> ...                        # same verbs as the MCP tools
+yudae vm <verb> ...                        # the VM control plane, below
 yudae open <vm> [app]                      # open the viewer, or an app inside the guest
 yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|clean-packages|caches|clean|watch [args...]
 yudae settings get [key]
@@ -23,44 +23,51 @@ yudae caff [on|off|<N>s|m|h]               # keep awake; no argument toggles it
 - `yudae disk scan [path]` asks for a scan. `yudae disk view [path]` prints the focused `disk` state. `--yes` confirms `uninstall` and `clean`.
 
 - The daemon owns routing. A feature registers its target in its provider (`weather`, `launcher`, `bar`, `menu`, `lock`, `vms`).
-- Hyprland binds, scripts, the MCP and VM scenarios use `yudae call`, never raw `qs ipc call`.
+- Hyprland binds, scripts and VM scenarios use `yudae call`, never raw `qs ipc call`.
 - Changing state from a CLI pushes a refresh; no timers.
 - The same command works inside a VM, because the guest runs the same yudaemond.
 - `yudae vm key <vm> XF86AudioRaiseVolume` takes hardware names as well as qcodes, so the compositor binds fire. `--hold <ms>` holds the key down for key repeat.
 
-## MCP
+## VM verbs
 
-`yudaemond mcp` is a stdio JSON-RPC server.
+`yudae vm <verb> [name] [args...]` drives the VM control plane in yudaemond:
 
-- state, providers, bench, parity
-- qs_log
-- plugin_list, plugin_build, plugin_load, plugin_unload, plugin_theme, plugin_add, plugin_update, plugin_reload
-- settings_get, settings_set, bar_layout
-- disk_scan, disk_view, disk_search, disk_stat, disk_mark, disk_unmark, disk_trash, disk_delete, disk_move, disk_copy, disk_rename, disk_packages, disk_uninstall, disk_caches, disk_clean, disk_watch
-- vm_create, vm_list, vm_state, vm_exec, vm_push, vm_pull, vm_key, vm_type, vm_click, vm_move, vm_drag, vm_scroll, vm_gui, vm_config, vm_screenshot, vm_wait, vm_sleep, vm_wake, vm_park, vm_stop, vm_destroy, vm_snapshot, vm_restore, vm_fork, vm_view, vm_ui_tree, vm_run_scenario
+- `create [name] [--sandbox [--dev]] [--gl] [--cores N] [--mem MB] [--from <vm|tag>]`, `list`, `state`, `start`, `stop`, `sleep`, `wake`, `park`, `destroy`, `config`
+- `exec <vm> <cmd>`, `push <vm> <file> <to>`, `pull <vm> <path> <to>` (any size, sent in pieces), `ui_tree`
+- `screenshot <vm> [path]`, `record <vm> start`, `record <vm> stop [to]`
+- `key`, `type`, `click`, `move`, `drag <vm> <x> <y> <toX> <toY> [steps]`, `scroll`, `gui`
+- `wait <vm> --until <guest|exec:<cmd>|text> [--timeout ms]`
+- `snapshot`, `restore`, `fork`, `view`, `release`
+- `scenario <vm> <scenario> [--sandbox] [--from <tag>]`, `doctor`
 
-Every result is bounded and typed: capped output with a handle for the rest, exit codes, durations.
+Results are bounded and typed: capped output, exit codes, durations. `--json` gives the raw result.
 
-`vm_drag` presses at `x,y`, walks to `toX,toY` in `steps` moves (default 16) and releases; the CLI form is `yudae vm drag <vm> <x> <y> <toX> <toY> [steps]`. Scenario steps take the same fields with `"do": "drag"`.
+`vm drag` presses at `x,y`, walks to `toX,toY` in `steps` moves (default 16) and releases. Scenario steps take the same fields with `"do": "drag"`.
 
-`vm_key` maps hardware names to the QEMU qcode the guest sees, and `hold` keeps the key down in milliseconds for key repeat. Names QEMU has no qcode for (brightness, mic mute) are rejected.
+`vm key` maps hardware names to the QEMU qcode the guest sees, and `--hold <ms>` keeps the key down for key repeat. Names QEMU has no qcode for (brightness, mic mute) are rejected.
+
+`vm record <vm> start` starts `wf-recorder` at 60 fps in the guest or sandbox; `vm record <vm> stop [to]` stops it, pulls the video (default `vm/runs/shots/<vm>/rec-<ms>.mp4`) and writes `<video>.trace`, one line per frame: time, mean luma, and mean difference to the previous frame. The result summarises frames, fps, luma range, `flashes` (frames whose luma jumps by more than a quarter of the median) and `stalls` (runs of 3 or more identical frames between moving ones). Use it for anything a screenshot is too slow for: flashes, stutters, fades. Scenario steps: `{"do": "record", "action": "start"}` and `{"do": "record", "action": "stop"}`.
+
+`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `build/bin` (and its `build/lib/yudae` clock shim) instead of the installed one, so a daemon change is tested without `xmake install`. The choice is kept across stop and start.
+
+A scenario stops at its first failing step and reports it under `failed` (step number, action, error, and the step's fields); the VM is kept for inspection and the screenshots so far are in `proof`.
 
 ## VM workflow
 
 Structured state first, pixels last:
 
-1. `vm_state` - the guest daemon snapshot.
-2. `vm_exec` / `vm_ui_tree` - text and tree.
-3. `vm_screenshot` - visuals only.
-4. `vm_wait` - QMP events, Hyprland events and the guest socket. No sleep loops, no screenshot spam.
+1. `vm state` - the guest daemon snapshot.
+2. `vm exec` / `vm ui_tree` - text and tree.
+3. `vm screenshot` / `vm record` - visuals only.
+4. `vm wait` - QMP events, Hyprland events and the guest socket. No sleep loops, no screenshot spam.
 
-`vm_create` with no name uses the caller's session id as the VM name, so each agent session gets its own VM and a second create reuses it. Never pass another agent's name or a shared name such as `ui`. The budget is half the host RAM and all host cores; a VM takes two cores unless `cores` is given (one core boots the desktop about 3s slower; memory, not cores, limits how many VMs fit). Idle VMs step down hot to warm at 5 minutes, warm to parked at 15, parked to off at 60 with the disk kept. A VM idle past `YUDAE_VM_IDLE_DESTROY_MS` (default 24h, `0` disables) is destroyed with its disk; `destroyIdleMs` on create overrides it per VM. A scenario destroys its VM when it passes and keeps screenshots in `vm/runs/shots/<name>/`; `"keep": true` in the scenario context keeps the VM for debugging.
+`vm create` with no name uses the caller's session id as the VM name, so each agent session gets its own VM and a second create reuses it. Never pass another agent's name or a shared name such as `ui`. The budget is half the host RAM and all host cores; a VM takes two cores unless `cores` is given (one core boots the desktop about 3s slower; memory, not cores, limits how many VMs fit). Idle VMs step down hot to warm at 5 minutes, warm to parked at 15, parked to off at 60 with the disk kept. A VM idle past `YUDAE_VM_IDLE_DESTROY_MS` (default 24h, `0` disables) is destroyed with its disk; `destroyIdleMs` on create overrides it per VM. A scenario destroys its VM when it passes and keeps screenshots in `vm/runs/shots/<name>/`; `"keep": true` in the scenario context keeps the VM for debugging.
 
 `yudae vm scenario shell-ready` is the UI smoke: boot, Hyprland, Quickshell, screenshot. `yudae vm scenario <vm> <scenario> --from <tag>` runs it on another golden. `pull` steps take a repo-relative `to`.
 
 ## Sandbox
 
-`vm_create` with `backend: "sandbox"` (`yudae vm create <name> --sandbox`, `yudae vm scenario <name> <scenario> --sandbox`, or `"backend": "sandbox"` in a scenario context) runs a nested Hyprland on the host instead of a guest: the repo's `hypr/hyprland.lua`, its own yudaemond and the shell, in `bwrap` with a pid namespace, a private `/tmp`, its own dbus and `$XDG_RUNTIME_DIR/yudae-sb/<name>` bound as its runtime dir. The repo is live; writes to `repo/cache`, `~/.local/state`, `~/.cache` and `~/.config` land in overlays kept in `vm/runs/<name>/upper`, so they survive stop and start and never reach the host. It starts in about 2s.
+`yudae vm create <name> --sandbox` (or `yudae vm scenario <name> <scenario> --sandbox`, or `"backend": "sandbox"` in a scenario context) runs a nested Hyprland on the host instead of a guest: the repo's `hypr/hyprland.lua`, its own yudaemond and the shell, in `bwrap` with a pid namespace, a private `/tmp`, its own dbus and `$XDG_RUNTIME_DIR/yudae-sb/<name>` bound as its runtime dir. The repo is live; writes to `repo/cache`, `~/.local/state`, `~/.cache` and `~/.config` land in overlays kept in `vm/runs/<name>/upper`, so they survive stop and start and never reach the host. It starts in about 2s.
 
 - It is for Quickshell and Hyprland behavior. The lockscreen, greeter, session start, real input devices, systemd units and anything needing DRM or a seat stay on the VM.
 - Its window is one `aquamarine` client on the host. While a sandbox boots the daemon enables a host rule (`hyprctl eval`) that puts the next nested Hyprland window in `special:yudae-sandbox` at 1536x864, never focused, still rendering, and disables it once that window maps; other nested Hyprland windows are untouched. `vm view` moves it onto the active workspace and focuses it; `vm release` hides it again.
