@@ -13,6 +13,8 @@ pub const Paths = struct {
 	wayland: []const u8,
 	dir: []const u8,
 	state: []const u8,
+	bin: []const u8 = "",
+	path: []const u8 = "",
 };
 
 /// Each overlay keeps its writes in `<state>/upper/<name>`, so a sandbox
@@ -61,6 +63,7 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 		.{ "DOTFILES_REPO", paths.repo },
 	};
 	for (env) |pair| try list.appendSlice(allocator, &.{ "--setenv", pair[0], pair[1] });
+	if (paths.bin.len > 0) try list.appendSlice(allocator, &.{ "--setenv", "YUDAE_BIN", paths.bin, "--setenv", "PATH", try std.fmt.allocPrint(allocator, "{s}:{s}", .{ paths.bin, paths.path }) });
 	for ([_][]const u8{ "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY" }) |key| try list.appendSlice(allocator, &.{ "--unsetenv", key });
 
 	try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "Hyprland", "-c", try std.fs.path.join(allocator, &.{ paths.repo, "hypr", "hyprland.lua" }) });

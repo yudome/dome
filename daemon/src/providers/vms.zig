@@ -1,4 +1,5 @@
 const std = @import("std");
+const recording = @import("vms/recording.zig");
 const hubmod = @import("../hub.zig");
 const proc = @import("../primitives/proc.zig");
 const json = @import("../primitives/json.zig");
@@ -302,6 +303,7 @@ pub const Vms = struct {
 		if (std.mem.eql(u8, method, "push")) return self.pushVm(args, allocator);
 		if (std.mem.eql(u8, method, "pull")) return self.pullVm(args, allocator);
 		if (std.mem.eql(u8, method, "ui_tree")) return self.uiTreeVm(args, allocator);
+		if (std.mem.eql(u8, method, "record")) return self.recordVm(args, allocator);
 		if (std.mem.eql(u8, method, "run_scenario")) return self.scenarioVm(args, allocator);
 
 		return error.UnknownMethod;
@@ -1578,12 +1580,10 @@ pub const Vms = struct {
 	}
 
 	fn guestScreenshot(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
-		const environment =
-			"export XDG_RUNTIME_DIR=/run/user/1000; " ++
-			"export WAYLAND_DISPLAY=$(basename $(ls /run/user/1000/wayland-* 2>/dev/null | grep -v '\\.lock$' | head -1)); " ++
-			"export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); ";
+		const environment = guest_environment;
 
 		var attempts: usize = 0;
+		var stalls: usize = 0;
 		var text: []const u8 = "";
 
 		while (attempts < 40) : (attempts += 1) {
@@ -1603,9 +1603,13 @@ pub const Vms = struct {
 			}
 
 			if (factor) |value| {
-				const command = try std.fmt.allocPrint(allocator, "{s}grim -s {d} /tmp/yudae-shot.png >/dev/null 2>&1; base64 -w0 /tmp/yudae-shot.png", .{ environment, value });
+				const command = try std.fmt.allocPrint(allocator, "{s}timeout 3 grim -s {d} /tmp/yudae-shot.png >/dev/null 2>&1 || exit $?; base64 -w0 /tmp/yudae-shot.png", .{ environment, value });
 				const result = self.guestExec(vm.cid, &.{ "sh", "-lc", command }, allocator) catch null;
 				if (result) |shot| {
+					if (shot.code == 124) {
+						stalls += 1;
+						if (stalls >= 3) return error.ScreenshotStalled;
+					}
 					if (shot.code == 0) {
 						const trimmed = std.mem.trim(u8, shot.out, " \r\n");
 						if (trimmed.len > 0) {
@@ -1777,16 +1781,22 @@ pub const Vms = struct {
 
 		if (!safePath(to)) return error.BadPath;
 
-		const body = try proc.readFile(self.io, allocator, path);
-		if (body.len > 512 * 1024) return error.TooLarge;
+		const body = try proc.readFileLimit(self.io, allocator, path, max_transfer);
 
 		const encoder = std.base64.standard.Encoder;
-		const encoded = try allocator.alloc(u8, encoder.calcSize(body.len));
-		_ = encoder.encode(encoded, body);
+		var offset: usize = 0;
+		while (offset < body.len or offset == 0) : (offset += push_piece) {
+			const piece = body[offset..@min(body.len, offset + push_piece)];
+			const encoded = try allocator.alloc(u8, encoder.calcSize(piece.len));
+			defer allocator.free(encoded);
+			_ = encoder.encode(encoded, piece);
 
-		const command = try std.fmt.allocPrint(allocator, "printf %s '{s}' | base64 -d > '{s}'", .{ encoded, to });
-		const result = try self.guestExec(cid, &.{ "sh", "-lc", command }, allocator);
-		if (result.code != 0) return error.PushFailed;
+			const command = try std.fmt.allocPrint(allocator, "printf %s '{s}' | base64 -d {s} '{s}'", .{ encoded, if (offset == 0) ">" else ">>", to });
+			defer allocator.free(command);
+			const result = try self.guestExec(cid, &.{ "sh", "-lc", command }, allocator);
+			if (result.code != 0) return error.PushFailed;
+			if (body.len == 0) break;
+		}
 
 		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
 	}
@@ -1801,19 +1811,85 @@ pub const Vms = struct {
 
 		if (!safePath(path) or !safePath(to)) return error.BadPath;
 
-		const command = try std.fmt.allocPrint(allocator, "base64 -w0 '{s}'", .{path});
-		const result = try self.guestExec(cid, &.{ "sh", "-lc", command }, allocator);
-		if (result.code != 0) return error.PullFailed;
+		const sized = try self.guestExec(cid, &.{ "sh", "-lc", try std.fmt.allocPrint(allocator, "stat -c %s '{s}'", .{path}) }, allocator);
+		if (sized.code != 0) return error.PullFailed;
+		const size = std.fmt.parseInt(usize, std.mem.trim(u8, sized.out, " \r\n"), 10) catch return error.PullFailed;
+		if (size > max_transfer) return error.TooLarge;
 
-		const text = std.mem.trim(u8, result.out, " \r\n");
+		try std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(to) orelse ".");
+		var file = try std.Io.Dir.cwd().createFile(self.io, to, .{ .truncate = true });
+		defer file.close(self.io);
+
 		const decoder = std.base64.standard.Decoder;
-		const size = try decoder.calcSizeForSlice(text);
-		const bytes = try allocator.alloc(u8, size);
-		try decoder.decode(bytes, text);
+		var offset: usize = 0;
+		while (offset < size) : (offset += pull_piece) {
+			const command = try std.fmt.allocPrint(allocator, "dd if='{s}' iflag=skip_bytes,count_bytes skip={d} count={d} status=none | base64 -w0", .{ path, offset, pull_piece });
+			defer allocator.free(command);
+			const result = try self.guestExec(cid, &.{ "sh", "-lc", command }, allocator);
+			if (result.code != 0) return error.PullFailed;
 
-		try proc.writeFile(self.io, to, bytes);
+			const text = std.mem.trim(u8, result.out, " \r\n");
+			const bytes = try allocator.alloc(u8, try decoder.calcSizeForSlice(text));
+			defer allocator.free(bytes);
+			try decoder.decode(bytes, text);
+			try file.writeStreamingAll(self.io, bytes);
+		}
 
-		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, bytes.len });
+		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, size });
+	}
+
+	/// `record start` runs wf-recorder at 60 fps inside the guest or sandbox; `record stop [to]`
+	/// ends it, pulls the video and writes `<video>.trace` (time, mean luma, mean change from the
+	/// previous frame), and returns frames, fps, the luma range, flashes and stalls.
+	fn recordVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
+		const name = json.textAt(args, "name");
+		const action = json.textAt(args, "action");
+		const guest_file = "/tmp/yudae-rec.mp4";
+
+		if (std.mem.eql(u8, action, "start")) {
+			const command = guest_environment ++ "pkill -INT -f 'wf-recorder.*yudae-rec' ; rm -f " ++ guest_file ++ "; " ++
+				"setsid wf-recorder -y -r 60 -f " ++ guest_file ++ " >/tmp/yudae-rec.log 2>&1 </dev/null & sleep 0.6; " ++
+				"pgrep -f 'wf-recorder.*yudae-rec' >/dev/null || { tail -3 /tmp/yudae-rec.log; exit 1; }";
+			const started = try self.call("exec", try execArgs(allocator, name, command), allocator);
+			if (json.integer(json.field((try json.parse(allocator, started)).value, "code")) != 0) return error.RecordFailed;
+			return allocator.dupe(u8, "{\"recording\":true}");
+		}
+		if (!std.mem.eql(u8, action, "stop")) return error.MissingArgs;
+
+		const stop = "pkill -INT -f 'wf-recorder.*yudae-rec'; for i in $(seq 50); do pgrep -f 'wf-recorder.*yudae-rec' >/dev/null || break; sleep 0.1; done; test -s " ++ guest_file;
+		const stopped = try self.call("exec", try execArgs(allocator, name, stop), allocator);
+		if (json.integer(json.field((try json.parse(allocator, stopped)).value, "code")) != 0) return error.NoRecording;
+
+		const repo = proc.repo(self.io, allocator);
+		const to = if (json.textAt(args, "to").len > 0)
+			try allocator.dupe(u8, json.textAt(args, "to"))
+		else
+			try std.fmt.allocPrint(allocator, "{s}/vm/runs/shots/{s}/rec-{d}.mp4", .{ repo, name, fmt.nowMs(self.io) });
+
+		var pull: std.Io.Writer.Allocating = .init(allocator);
+		try pull.writer.writeAll("{\"name\":");
+		try std.json.Stringify.encodeJsonString(name, .{}, &pull.writer);
+		try pull.writer.writeAll(",\"path\":\"" ++ guest_file ++ "\",\"to\":");
+		try std.json.Stringify.encodeJsonString(to, .{}, &pull.writer);
+		try pull.writer.writeAll("}");
+		_ = try self.call("pull", (try json.parse(allocator, pull.written())).value, allocator);
+
+		const absolute = if (std.fs.path.isAbsolute(to)) to else try std.fs.path.join(allocator, &.{ repo, to });
+		const luma = try self.frameStat(allocator, absolute, "signalstats");
+		const diff = try self.frameStat(allocator, absolute, "tblend=all_mode=difference,signalstats");
+		const trace = try recording.trace(allocator, luma, diff);
+		try proc.writeFile(self.io, try std.fmt.allocPrint(allocator, "{s}.trace", .{absolute}), trace.lines);
+		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"trace\":\"{s}.trace\",{s}}}", .{ absolute, absolute, trace.summary });
+	}
+
+	/// Mean luma per frame of `video` after `filter`, from ffmpeg's metadata printer.
+	fn frameStat(self: *Vms, allocator: Allocator, video: []const u8, filter: []const u8) ![]const recording.Sample {
+		const out = try std.fmt.allocPrint(allocator, "{s}.stat", .{video});
+		defer std.Io.Dir.cwd().deleteFile(self.io, out) catch {};
+		const graph = try std.fmt.allocPrint(allocator, "{s},metadata=print:key=lavfi.signalstats.YAVG:file={s}", .{ filter, out });
+		const result = try exec.run(self.io, allocator, &.{ "ffmpeg", "-v", "error", "-i", video, "-vf", graph, "-f", "null", "-" });
+		if (result.code != 0) return error.AnalyseFailed;
+		return recording.parse(allocator, try proc.readFile(self.io, allocator, out));
 	}
 
 	fn uiTreeVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -1892,8 +1968,10 @@ pub const Vms = struct {
 		const shots = try std.fs.path.join(allocator, &.{ repo, "vm", "runs", "shots", name });
 		var ok = true;
 		var index: usize = 0;
+		var failed: []const u8 = "null";
 
 		for (json.listAt(parsed.value, "steps")) |step| {
+			if (!ok) break;
 			const action = json.textAt(step, "do");
 			var result: []u8 = undefined;
 
@@ -1907,7 +1985,7 @@ pub const Vms = struct {
 				try step_writer.writeAll("{\"name\":");
 				try std.json.Stringify.encodeJsonString(name, .{}, step_writer);
 
-				for ([_][]const u8{ "cmd", "text", "until", "path", "to" }) |key| {
+				for ([_][]const u8{ "cmd", "text", "until", "path", "to", "action" }) |key| {
 					if (json.field(step, key)) |value| {
 						try step_writer.writeAll(",");
 						try std.json.Stringify.encodeJsonString(key, .{}, step_writer);
@@ -1938,12 +2016,19 @@ pub const Vms = struct {
 
 				try step_writer.writeAll("}");
 
-				result = try self.call(action, (try json.parse(allocator, built.written())).value, allocator);
+				result = self.call(action, (try json.parse(allocator, built.written())).value, allocator) catch |err| {
+					ok = false;
+					failed = try failure(allocator, index, step, @errorName(err), "null");
+					break;
+				};
 			}
 
 			if (json.field(step, "code")) |want| {
 				const got = json.integer(json.field((try json.parse(allocator, result)).value, "code"));
-				if (got != json.integer(want)) ok = false;
+				if (got != json.integer(want)) {
+					ok = false;
+					failed = try failure(allocator, index, step, "WrongCode", result);
+				}
 			}
 
 			if (index > 0) try results_writer.writeAll(",");
@@ -1957,12 +2042,13 @@ pub const Vms = struct {
 		const kept = !(ok and !keep);
 		if (!kept) _ = self.removeVm(name, allocator) catch {};
 
-		return std.fmt.allocPrint(allocator, "{{\"scenario\":\"{s}\",\"name\":\"{s}\",\"ok\":{s},\"kept\":{s},\"proof\":\"{s}\",\"steps\":{s}}}", .{
+		return std.fmt.allocPrint(allocator, "{{\"scenario\":\"{s}\",\"name\":\"{s}\",\"ok\":{s},\"kept\":{s},\"proof\":\"{s}\",\"failed\":{s},\"steps\":{s}}}", .{
 			scenario,
 			name,
 			if (ok) "true" else "false",
 			if (kept) "true" else "false",
 			shots,
+			failed,
 			results.written(),
 		});
 	}
@@ -2611,6 +2697,10 @@ pub const Vms = struct {
 			try self.copyUpper(source, vm.dir, allocator);
 		}
 
+		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
+		const marker = try std.fs.path.join(allocator, &.{ vm.dir, "dev" });
+		if (json.flag(args, "dev")) try proc.writeFile(self.io, marker, "") else std.Io.Dir.cwd().deleteFile(self.io, marker) catch {};
+
 		self.bootVm(vm) catch |err| {
 			self.cleanupVm(vm);
 			return err;
@@ -2638,14 +2728,18 @@ pub const Vms = struct {
 		try std.Io.Dir.cwd().createDirPath(self.io, sandbox_dir);
 		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
 
+		const repo = proc.repo(self.io, allocator);
+		const bin = if (proc.exists(self.io, try std.fs.path.join(allocator, &.{ vm.dir, "dev" }))) try self.devBin(allocator, vm.dir, repo) else "";
 		const argv = try sandbox.argv(allocator, .{
 			.name = vm.name,
-			.repo = proc.repo(self.io, allocator),
+			.repo = repo,
 			.home = proc.home(self.io, allocator),
 			.runtime = runtime,
 			.wayland = wayland,
 			.dir = sandbox_dir,
 			.state = vm.dir,
+			.bin = bin,
+			.path = proc.env(self.io, allocator, "PATH") orelse "/usr/local/bin:/usr/bin",
 		});
 		for ([_][]const u8{ "upper", "work" }) |kind| {
 			for (sandbox.overlay_names) |overlay| try std.Io.Dir.cwd().createDirPath(self.io, try std.fs.path.join(allocator, &.{ vm.dir, kind, overlay }));
@@ -2679,6 +2773,21 @@ pub const Vms = struct {
 		vm.tier = .hot;
 		vm.used_ms = fmt.nowMs(self.io);
 		self.writeMeta(vm);
+	}
+
+	/// `--dev`: `<run dir>/bin/yudaemond` and `yudae` point at the repo's `build/bin/yudaemond`, first
+	/// on the sandbox's PATH, so the sandbox runs the daemon as built, with its `build/lib` shim.
+	fn devBin(self: *Vms, allocator: Allocator, run_dir: []const u8, repo: []const u8) ![]const u8 {
+		const built = try std.fs.path.join(allocator, &.{ repo, "build", "bin", "yudaemond" });
+		if (!proc.exists(self.io, built)) return error.NoDaemonBuild;
+		const bin = try std.fs.path.join(allocator, &.{ run_dir, "bin" });
+		try std.Io.Dir.cwd().createDirPath(self.io, bin);
+		for ([_][]const u8{ "yudaemond", "yudae" }) |link| {
+			const at = try std.fs.path.join(allocator, &.{ bin, link });
+			std.Io.Dir.cwd().deleteFile(self.io, at) catch {};
+			try std.Io.Dir.cwd().symLink(self.io, built, at, .{});
+		}
+		return bin;
 	}
 
 	fn sandboxDir(self: *Vms, name: []const u8) ?[]const u8 {
@@ -3021,6 +3130,39 @@ pub const Vms = struct {
 
 /// The host rule that hides a sandbox's window is on only while one boots,
 /// so other nested Hyprland windows are never matched.
+/// The first failing scenario step: its 1-based number, action, error, the step as written and,
+/// for a wrong exit code, what the step returned.
+fn failure(allocator: Allocator, index: usize, step: json.Value, err: []const u8, got: []const u8) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{{\"step\":{d},\"do\":{f},\"error\":\"{s}\",\"detail\":{f},\"got\":{s}}}", .{
+		index + 1,
+		std.json.fmt(json.textAt(step, "do"), .{}),
+		err,
+		std.json.fmt(step, .{}),
+		got,
+	});
+}
+
+const guest_environment =
+	"export XDG_RUNTIME_DIR=/run/user/1000; " ++
+	"export WAYLAND_DISPLAY=$(basename $(ls /run/user/1000/wayland-* 2>/dev/null | grep -v '\\.lock$' | head -1)); " ++
+	"export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); ";
+
+fn execArgs(allocator: Allocator, name: []const u8, command: []const u8) !json.Value {
+	var out: std.Io.Writer.Allocating = .init(allocator);
+	try out.writer.writeAll("{\"name\":");
+	try std.json.Stringify.encodeJsonString(name, .{}, &out.writer);
+	try out.writer.writeAll(",\"cmd\":");
+	try std.json.Stringify.encodeJsonString(command, .{}, &out.writer);
+	try out.writer.writeAll("}");
+	return (try json.parse(allocator, out.written())).value;
+}
+
+/// One guest exec reply holds at most 32 MiB of JSON, and one shell argument 128 KiB, so files
+/// travel in pieces: 8 MiB out of the guest, 64 KiB into it.
+const pull_piece = 8 * 1024 * 1024;
+const push_piece = 64 * 1024;
+const max_transfer = 2 * 1024 * 1024 * 1024;
+
 fn hostRule(io: Io, allocator: Allocator, enabled: bool) void {
 	const lua = if (enabled)
 		"if not _G.yudae_sandbox_rule then _G.yudae_sandbox_rule = hl.window_rule({ name = \"yudae-sandbox\", match = { class = \"aquamarine\" }, workspace = \"special:yudae-sandbox silent\", float = true, size = \"1536 864\", no_initial_focus = true, render_unfocused = true }) end _G.yudae_sandbox_rule:set_enabled(true)"

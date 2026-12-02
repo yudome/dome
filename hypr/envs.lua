@@ -1,6 +1,7 @@
 local home = os.getenv("HOME") or ""
 
 hl.env("PATH", table.concat({
+  os.getenv("YUDAE_BIN") or home .. "/.local/bin",
   home .. "/.local/bin",
   home .. "/.opencode/bin",
   home .. "/.bun/bin",
