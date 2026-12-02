@@ -192,11 +192,12 @@ PanelWindow {
 	readonly property int winCurrent: Calc.clamp(root.winIndex, 0, Math.max(0, root.results.length - 1))
 	readonly property string winName: root.windows && root.results.length > 0 ? root.results[root.winCurrent].name : ""
 
-	readonly property bool spotlight: (Config.launcherSpotlight || Config.launcherGrid) && !root.windows
+	readonly property bool spotlight: !root.windows
+	readonly property bool browse: !Config.launcherSpotlight && !Config.launcherGrid
 	readonly property bool grid: Config.launcherGrid && !root.windows && (root.mode === "apps" || root.mode === "group:apps")
 	readonly property real rowGap: root.spotlight ? 0 : Config.launcherGap
 	readonly property bool home: root.forced === "" && root.group === ""
-	readonly property bool revealed: root.grid || !root.spotlight || !root.home || (root.query !== "" && !!root.live.intent && root.live.intent.query !== "")
+	readonly property bool revealed: root.grid || root.browse || !root.home || (root.query !== "" && !!root.live.intent && root.live.intent.query !== "")
 	readonly property real fontSize: root.spotlight ? Config.launcherSpotlightFontSize : Config.launcherFontSize
 	readonly property real iconSize: root.spotlight ? Math.round(root.fontSize * 1.4) : Config.launcherIconSize
 	readonly property bool fileRows: root.lastFile >= 0
@@ -740,7 +741,7 @@ PanelWindow {
 	}
 
 	function historyKey(event) {
-		if (root.grid || (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down))
+		if (root.grid || root.browse || (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down))
 			return false;
 
 		if (root.query !== "" && root.historyAt < 0)
@@ -1101,11 +1102,11 @@ PanelWindow {
 				hintKey: root.spotlight ? "" : Config.procHintKey
 				hintText: Config.procSearchHint
 				padding: 0
-				gap: root.spotlight ? 0 : Config.launcherTextGap
-				glyphSlot: root.spotlight ? 0 : root.iconSlot
+				gap: Config.launcherTextGap
+				glyphSlot: root.iconSlot
 				glyphSize: root.iconSize
 				size: root.spotlight ? Config.launcherSpotlightQuerySize : root.fontSize
-				glyph: root.spotlight ? "" : root.prompt
+				glyph: root.prompt
 				boxColor: root.spotlight ? "transparent" : Config.surfaceRaised
 				candidate: root.ghostName
 

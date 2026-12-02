@@ -1164,6 +1164,7 @@ pub const Launcher = struct {
 		if (self.caffeineRows(arena, search) catch null) |caff| return caff;
 
 		self.modeRows(arena, mode, search, &rows) catch {};
+		if (search.len == 0 and !self.all) return rows.items;
 		self.savedRows(arena, &rows) catch {};
 		self.appsView(arena, search, &rows) catch {};
 
