@@ -212,9 +212,6 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 			);
 		}
 
-		const pin = json.textAt(l_cmd, "pin");
-		if (pin.len > 0) context.launcher.togglePin(pin);
-
 		const save = json.textAt(l_cmd, "save");
 		if (save.len > 0) context.launcher.saveQuery(save);
 

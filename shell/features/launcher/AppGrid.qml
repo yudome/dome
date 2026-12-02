@@ -81,15 +81,6 @@ Item {
 					visible: tile.icon !== ""
 					source: tile.icon
 				}
-
-				Icon {
-					anchors.right: parent.right
-					anchors.top: parent.top
-					visible: tile.modelData.pinned === true
-					size: Config.launcherGridLabelSize
-					ink: Config.foreground
-					glyph: Config.launcherIconPin
-				}
 			}
 
 			Label {

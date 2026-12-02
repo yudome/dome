@@ -152,7 +152,6 @@ const Row = struct {
 	keywords: []const []const u8 = &.{},
 	score: f64 = 0,
 	pre_scored: bool = false,
-	pin: i64 = -1,
 	count: i64 = 0,
 	last: i64 = 0,
 	power: i64 = 0,
@@ -173,7 +172,6 @@ const RowOut = struct {
 	image: bool,
 	pid: i32,
 	detail: []const u8,
-	pinned: bool,
 };
 
 const PageOut = struct {
@@ -203,7 +201,6 @@ const Out = struct {
 	empty: []const u8,
 	terminal: []const u8,
 	intent: IntentOut,
-	pins: [][]const u8,
 	results: []RowOut,
 	clip: PreviewOut,
 };
@@ -268,7 +265,6 @@ pub const Launcher = struct {
 	file_generation: u64 = 0,
 	file_valid: bool = false,
 	mime: mimemod.Mime,
-	pins: std.ArrayListUnmanaged([]u8) = .empty,
 	saved: std.ArrayListUnmanaged(Saved) = .empty,
 	clips: std.ArrayListUnmanaged(Clip) = .empty,
 	usage: std.StringHashMapUnmanaged(Usage) = .empty,
@@ -334,7 +330,6 @@ pub const Launcher = struct {
 	}
 
 	fn load(self: *Launcher) void {
-		self.loadPins();
 		self.loadUsage();
 		self.loadSaved();
 		self.loadTerminal();
@@ -343,30 +338,6 @@ pub const Launcher = struct {
 
 	fn setStr(self: *Launcher, slot: *[]u8, text: []const u8) void {
 		strmod.setStr(self.allocator, slot, text) catch {};
-	}
-
-	fn loadPins(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "pins.txt") catch return;
-		defer self.allocator.free(path);
-
-		const body = proc.readFile(self.io, self.allocator, path) catch "";
-		defer if (body.len > 0) self.allocator.free(body);
-
-		var next: std.ArrayListUnmanaged([]u8) = .empty;
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-		while (lines.next()) |raw| {
-			const line = std.mem.trim(u8, raw, " \t\r");
-			if (line.len == 0) continue;
-
-			next.append(self.allocator, self.allocator.dupe(u8, line) catch continue) catch continue;
-		}
-
-		self.mutex.lockUncancelable(self.io);
-		for (self.pins.items) |pin| self.allocator.free(pin);
-		self.pins.deinit(self.allocator);
-		self.pins = next;
-		self.mutex.unlock(self.io);
 	}
 
 	fn loadUsage(self: *Launcher) void {
@@ -541,46 +512,6 @@ pub const Launcher = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publishOne("launcher");
-	}
-
-	pub fn togglePin(self: *Launcher, id: []const u8) void {
-		if (!rememberable(id)) return;
-
-		self.mutex.lockUncancelable(self.io);
-
-		var found: ?usize = null;
-		for (self.pins.items, 0..) |pin, index| {
-			if (std.mem.eql(u8, pin, id)) found = index;
-		}
-
-		if (found) |index| {
-			self.allocator.free(self.pins.items[index]);
-			_ = self.pins.orderedRemove(index);
-		} else {
-			self.pins.append(self.allocator, self.allocator.dupe(u8, id) catch &.{}) catch {};
-		}
-
-		self.mutex.unlock(self.io);
-
-		self.savePins();
-		self.hub.publish();
-	}
-
-	fn savePins(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "pins.txt") catch return;
-		defer self.allocator.free(path);
-
-		var out: std.ArrayList(u8) = .empty;
-		defer out.deinit(self.allocator);
-
-		self.mutex.lockUncancelable(self.io);
-		for (self.pins.items, 0..) |pin, index| {
-			if (index > 0) out.append(self.allocator, '\n') catch {};
-			out.appendSlice(self.allocator, pin) catch {};
-		}
-		self.mutex.unlock(self.io);
-
-		proc.writeFileAtomic(self.io, self.allocator, path, out.items) catch {};
 	}
 
 	pub fn remember(self: *Launcher, id: []const u8) void {
@@ -1809,8 +1740,6 @@ pub const Launcher = struct {
 
 		for (rows) |row| {
 			if (search.len == 0 and home) {
-				if (!self.all and std.mem.eql(u8, row.kind, "app") and self.pinIndex(row.id) < 0) continue;
-
 				kept.append(arena, row) catch continue;
 				continue;
 			}
@@ -1830,8 +1759,6 @@ pub const Launcher = struct {
 		}
 
 		for (kept.items) |*row| {
-			row.pin = self.pinIndex(row.id);
-
 			if (self.usage.get(row.id)) |entry| {
 				row.count = entry.count;
 				row.last = entry.last;
@@ -1844,12 +1771,6 @@ pub const Launcher = struct {
 			std.mem.sort(Row, kept.items, {}, struct {
 				fn less(_: void, a: Row, b: Row) bool {
 					if (a.power != b.power) return a.power < b.power;
-
-					const unpinned_a = a.pin < 0;
-					const unpinned_b = b.pin < 0;
-
-					if (unpinned_a != unpinned_b) return unpinned_b;
-					if (a.pin != b.pin) return a.pin < b.pin;
 
 					const a_kaomoji = std.mem.eql(u8, a.kind, "kaomoji");
 					const b_kaomoji = std.mem.eql(u8, b.kind, "kaomoji");
@@ -1899,14 +1820,6 @@ pub const Launcher = struct {
 		return out;
 	}
 
-	fn pinIndex(self: *Launcher, id: []const u8) i64 {
-		for (self.pins.items, 0..) |pin, index| {
-			if (std.mem.eql(u8, pin, id)) return @intCast(index);
-		}
-
-		return -1;
-	}
-
 	fn clipTime(self: *Launcher) i64 {
 		for (self.clips.items) |entry| {
 			if (std.mem.eql(u8, entry.id, self.clip_id)) return entry.time;
@@ -1942,12 +1855,8 @@ pub const Launcher = struct {
 				.image = row.image,
 				.pid = row.pid,
 				.detail = if (row.detail.len > 0) row.detail else detailOf(arena, row) catch "",
-				.pinned = self.pinIndex(row.id) >= 0,
 			});
 		}
-
-		var pins: std.ArrayListUnmanaged([]const u8) = .empty;
-		for (self.pins.items) |pin| try pins.append(arena, pin);
 
 		var pages: std.ArrayListUnmanaged(PageOut) = .empty;
 		var at: usize = 0;
@@ -1967,7 +1876,6 @@ pub const Launcher = struct {
 			.empty = state.empty,
 			.terminal = self.terminal,
 			.intent = .{ .query = self.query, .forced = self.forced, .group = self.group },
-			.pins = pins.items,
 			.results = results.items,
 			.clip = .{ .id = self.clip_id, .pages = pages.items, .more = at < self.clip_full.len, .path = self.clip_path, .time = self.clipTime(), .words = self.clip_words },
 		}, .{})});
@@ -2530,7 +2438,7 @@ test "the caffeine query toggles and takes a span" {
 	try std.testing.expect(caffeineQuery("caff on now") == null);
 }
 
-test "pins toggle and keep their order" {
+test "fuzzy scores rank the closer match first" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
@@ -2780,7 +2688,7 @@ test "the snapshot echoes the intent the client asked for" {
 	try std.testing.expect(std.mem.indexOf(u8, shifted, "\"intent\":{\"query\":\"\",\"forced\":\"clipboard\",\"group\":\"\"}") != null);
 }
 
-test "a pinned row sorts ahead of a better match and usage breaks the tie" {
+test "usage breaks the rank tie" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
@@ -2790,22 +2698,19 @@ test "a pinned row sorts ahead of a better match and usage breaks the tie" {
 	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
 	const self = try Launcher.create(allocator, io, &hub);
 
-	try self.pins.append(allocator, try allocator.dupe(u8, "app:pin"));
 	try self.usage.put(allocator, try allocator.dupe(u8, "app:used"), .{ .count = 9, .last = 99 });
 
 	var rows = [_]Row{
-		.{ .id = "app:pin", .kind = "app", .name = "Pine", .glyph = "", .keywords = &.{"pine"} },
 		.{ .id = "app:plain", .kind = "app", .name = "Plum", .glyph = "", .keywords = &.{"plum"} },
 		.{ .id = "app:used", .kind = "app", .name = "Puma", .glyph = "", .keywords = &.{"puma"} },
 	};
 
 	const ranked = self.rank(allocator, &rows, "p", true, true);
 
-	try std.testing.expectEqualStrings("app:pin", ranked[0].id);
-	try std.testing.expectEqualStrings("app:used", ranked[1].id);
+	try std.testing.expectEqualStrings("app:used", ranked[0].id);
 }
 
-test "the grid home lists every app, not only the pinned ones" {
+test "the grid home lists every app" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
@@ -2816,13 +2721,13 @@ test "the grid home lists every app, not only the pinned ones" {
 	var rows: [max_results + 5]Row = undefined;
 	for (&rows, 0..) |*row, i| row.* = .{ .id = try std.fmt.allocPrint(allocator, "app:{d}", .{i}), .kind = "app", .name = "App", .glyph = "" };
 
-	try std.testing.expectEqual(@as(usize, 0), self.rank(allocator, &rows, "", true, true).len);
+	try std.testing.expectEqual(@as(usize, max_results), self.rank(allocator, &rows, "", true, true).len);
 
 	self.all = true;
 	try std.testing.expectEqual(rows.len, self.rank(allocator, &rows, "", true, true).len);
 }
 
-test "only launcher entries are remembered or pinned" {
+test "only launcher entries are remembered" {
 	try std.testing.expect(rememberable("app:firefox"));
 	try std.testing.expect(rememberable("saved:term"));
 	try std.testing.expect(rememberable("emoji:🙂"));

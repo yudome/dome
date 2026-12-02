@@ -586,8 +586,6 @@ PanelWindow {
 			event.accepted = true;
 			return;
 		}
-
-		root.pinKey(event);
 	}
 
 	function handleTypingKeys(event) {
@@ -619,8 +617,6 @@ PanelWindow {
 			event.accepted = true;
 			return;
 		}
-
-		root.pinKey(event);
 	}
 
 	function navigate(dir) {
@@ -637,14 +633,6 @@ PanelWindow {
 		}
 
 		return false;
-	}
-
-	function pinKey(event) {
-		if (!Input.pin(event))
-			return;
-
-		root.pin(root.selectedRow);
-		event.accepted = true;
 	}
 
 	function leaveGroup() {
@@ -672,13 +660,6 @@ PanelWindow {
 	function openPowerMenu() {
 		root.close();
 		root.powerRequested();
-	}
-
-	function pin(entry) {
-		if (!entry)
-			return;
-
-		Yudae.cmd("launcher", { pin: entry.id });
 	}
 
 	function hover(index, at) {
@@ -1237,7 +1218,6 @@ PanelWindow {
 							height: root.rowHeight
 
 							readonly property bool active: row.index === list.currentIndex
-							readonly property bool pinned: row.modelData.pinned === true
 							readonly property bool wide: row.modelData.kind === "kaomoji"
 
 							Item {
@@ -1369,17 +1349,6 @@ PanelWindow {
 								text: row.modelData.detail
 							}
 
-							Icon {
-								id: rowPin
-
-								anchors.right: rowUsage.left
-								anchors.rightMargin: Config.launcherTextGap
-								anchors.verticalCenter: parent.verticalCenter
-								visible: row.pinned
-								size: root.iconSize
-								ink: Config.foreground
-								glyph: Config.launcherIconPin
-							}
 							HoverHandler {
 								onPointChanged: {
 									if (!hovered)
