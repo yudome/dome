@@ -1,8 +1,10 @@
 #define WLR_USE_UNSTABLE
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <numbers>
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/decorations/DecorationPositioner.hpp>
@@ -57,6 +60,8 @@ static bool shouldHaveShadow(PHLWINDOW window) {
 
     return window->m_ruleApplicator->decorate().valueOrDefault() && !window->m_ruleApplicator->noShadow().valueOrDefault();
 }
+
+static void queueBakeDamage();
 
 static void damageAround(PHLWINDOW window) {
     if (!window || !validMapped(window))
@@ -108,10 +113,8 @@ class CSoftShadowDecoration : public IHyprWindowDecoration {
         const float WROUNDING = WINDOW->presentation().rounding();
         const float ROUNDING  = std::max(0.F, WROUNDING + WINDOW->presentation().borderSize());
         const bool  SQUARE    = WROUNDING <= 0.F;
-        const bool  ANIMATING = WINDOW->sizeAnimation()->isBeingAnimated() || WINDOW->positionAnimation()->isBeingAnimated();
 
-        if (!m_texture || !ANIMATING)
-            ensureTexture(box.w, box.h, ROUNDING, monitor->m_scale, !SQUARE);
+        requestTexture(box.w, box.h, ROUNDING, monitor->m_scale, !SQUARE);
         if (!m_texture)
             return;
 
@@ -175,11 +178,29 @@ class CSoftShadowDecoration : public IHyprWindowDecoration {
         bool operator==(const SCacheKey&) const = default;
     };
 
-    PHLWINDOWREF         m_window;
-    SP<Render::ITexture> m_texture;
-    SCacheKey            m_key;
+    PHLWINDOWREF                   m_window;
+    SP<Render::ITexture>           m_texture;
+    SCacheKey                      m_key;
+    std::future<ShadowBuildResult> m_job;
+    SCacheKey                      m_jobKey;
 
-    void ensureTexture(float width, float height, float rounding, float scale, bool cutInterior) {
+    void collectJob() {
+        if (!m_job.valid() || m_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+
+        ShadowBuildResult built = m_job.get();
+        if (built.width < 1 || built.height < 1)
+            return;
+
+        if (auto texture = g_pHyprRenderer->createTexture(built.width, built.height, built.pixels.data())) {
+            m_texture = texture;
+            m_key     = m_jobKey;
+        }
+    }
+
+    void requestTexture(float width, float height, float rounding, float scale, bool cutInterior) {
+        collectJob();
+
         const float RANGE   = currentRange();
         const float OFFSET  = currentOffset();
         const float PAD     = currentPad();
@@ -217,17 +238,37 @@ class CSoftShadowDecoration : public IHyprWindowDecoration {
         params.contact = CONTACT;
         params.cut_interior = cutInterior;
 
-        ShadowBuildResult built = buildShadowTexture(params);
-        if (built.width < 1 || built.height < 1)
+        queueBakeDamage();
+        if (m_job.valid())
             return;
 
-        m_texture = g_pHyprRenderer->createTexture(built.width, built.height, built.pixels.data());
-        if (m_texture)
-            m_key = key;
+        m_jobKey = key;
+        m_job    = std::async(std::launch::async, [params] { return buildShadowTexture(params); });
+    }
+
+  public:
+    bool baking() const {
+        return m_job.valid();
     }
 };
 
 static std::unordered_map<Desktop::View::CWindow*, SP<CSoftShadowDecoration>> g_decorations;
+static uint64_t                                                                g_bakeDamageSeq = 0;
+static bool                                                                    g_bakeDamageQueued = false;
+
+static void queueBakeDamage() {
+    if (g_bakeDamageQueued)
+        return;
+
+    g_bakeDamageQueued = true;
+    g_bakeDamageSeq    = g_pEventLoopManager->doLater([] {
+        g_bakeDamageQueued = false;
+        for (const auto& [window, decoration] : g_decorations) {
+            if (decoration->baking())
+                decoration->damageEntire();
+        }
+    });
+}
 
 static void repositionFor(PHLWINDOW window) {
     if (!window)
@@ -303,6 +344,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    if (g_bakeDamageQueued)
+        g_pEventLoopManager->removeDoLater(g_bakeDamageSeq);
+    g_bakeDamageQueued = false;
+
     for (const auto& [window, decoration] : g_decorations)
         HyprlandAPI::removeWindowDecoration(PHANDLE, decoration.get());
     g_decorations.clear();
