@@ -10,7 +10,7 @@ Group=user
 Environment=HOME=/home/user
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 ExecStartPre=+/bin/sh -c "echo yudaemond-start > /dev/ttyS0"
-ExecStartPre=+/bin/sh -c "test -e /usr/lib/libvterm.so || pacman -U --noconfirm --needed /mnt/hostpkg/libvterm-*.pkg.tar.zst"
+ExecStartPre=+/bin/sh -c "test -e /usr/lib/libghostty-vt.so.1 || pacman -U --noconfirm --needed /mnt/hostpkg/libghostty-vt-*.pkg.tar.zst"
 ExecStart=/home/user/dotfiles/build/bin/yudaemond run
 StandardOutput=journal+console
 StandardError=journal+console

@@ -9,14 +9,16 @@
 #include <stdlib.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
-#include <vterm.h>
+#include <string.h>
+#include <ghostty/vt.h>
 
 struct tm_term {
-	VTerm *vt;
-	VTermScreen *screen;
+	GhosttyTerminal vt;
+	GhosttyRenderState state;
+	GhosttyRenderStateRowIterator rows_it;
+	GhosttyRenderStateRowCells cells_it;
 	int fd;
 	int cols, rows;
-	int damaged;
 };
 
 int tm_spawn(const char *const *argv, const char *const *envp, const char *cwd, int cols, int rows, pid_t *pid) {
@@ -46,25 +48,8 @@ int tm_winsize(int fd, int cols, int rows) {
 	return ioctl(fd, TIOCSWINSZ, &size);
 }
 
-static int on_damage(VTermRect rect, void *user) {
-	(void)rect;
-	((tm_term *)user)->damaged = 1;
-	return 1;
-}
-
-static int on_moverect(VTermRect dest, VTermRect src, void *user) {
-	(void)dest;
-	(void)src;
-	((tm_term *)user)->damaged = 1;
-	return 1;
-}
-
-static const VTermScreenCallbacks callbacks = {
-	.damage = on_damage,
-	.moverect = on_moverect,
-};
-
-static void on_output(const char *bytes, size_t len, void *user) {
+static void on_write(GhosttyTerminal vt, void *user, const uint8_t *bytes, size_t len) {
+	(void)vt;
 	tm_term *term = user;
 	while (term->fd >= 0 && len > 0) {
 		ssize_t n = write(term->fd, bytes, len);
@@ -78,79 +63,106 @@ static void on_output(const char *bytes, size_t len, void *user) {
 tm_term *tm_new(int cols, int rows, int fd) {
 	tm_term *term = calloc(1, sizeof *term);
 	if (!term) return NULL;
-	term->vt = vterm_new(rows, cols);
-	if (!term->vt) {
-		free(term);
-		return NULL;
-	}
 	term->fd = fd;
 	term->cols = cols;
 	term->rows = rows;
-	vterm_set_utf8(term->vt, 1);
-	vterm_output_set_callback(term->vt, on_output, term);
-	term->screen = vterm_obtain_screen(term->vt);
-	vterm_screen_set_callbacks(term->screen, &callbacks, term);
-	vterm_screen_enable_altscreen(term->screen, 1);
-	vterm_screen_set_damage_merge(term->screen, VTERM_DAMAGE_SCREEN);
-	vterm_screen_reset(term->screen, 1);
-	term->damaged = 1;
+	size_t scrollback = 0;
+	if (ghostty_terminal_new(NULL, &term->vt, (uint16_t)cols, (uint16_t)rows) != GHOSTTY_SUCCESS ||
+	    ghostty_render_state_new(NULL, &term->state) != GHOSTTY_SUCCESS ||
+	    ghostty_render_state_row_iterator_new(NULL, &term->rows_it) != GHOSTTY_SUCCESS ||
+	    ghostty_render_state_row_cells_new(NULL, &term->cells_it) != GHOSTTY_SUCCESS) {
+		tm_free(term);
+		return NULL;
+	}
+	ghostty_terminal_set(term->vt, GHOSTTY_TERMINAL_OPT_USERDATA, term);
+	ghostty_terminal_set(term->vt, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_write);
+	ghostty_terminal_set(term->vt, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &scrollback);
+	GhosttyTerminalModeConfig clusters = { .mode = GHOSTTY_MODE_GRAPHEME_CLUSTER, .value = true };
+	ghostty_terminal_set(term->vt, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &clusters);
 	return term;
 }
 
 void tm_free(tm_term *term) {
 	if (!term) return;
-	vterm_free(term->vt);
+	if (term->cells_it) ghostty_render_state_row_cells_free(term->cells_it);
+	if (term->rows_it) ghostty_render_state_row_iterator_free(term->rows_it);
+	if (term->state) ghostty_render_state_free(term->state);
+	if (term->vt) ghostty_terminal_free(term->vt);
 	free(term);
 }
 
 void tm_resize(tm_term *term, int cols, int rows) {
 	term->cols = cols;
 	term->rows = rows;
-	vterm_set_size(term->vt, rows, cols);
-	term->damaged = 1;
+	ghostty_terminal_resize(term->vt, (uint16_t)cols, (uint16_t)rows, 0, 0);
 }
 
 void tm_feed(tm_term *term, const char *bytes, size_t len) {
-	vterm_input_write(term->vt, bytes, len);
-	vterm_screen_flush_damage(term->screen);
+	ghostty_terminal_vt_write(term->vt, (const uint8_t *)bytes, len);
 }
 
 int tm_take_damage(tm_term *term) {
-	int damaged = term->damaged;
-	term->damaged = 0;
-	return damaged;
+	if (ghostty_render_state_update(term->state, term->vt) != GHOSTTY_SUCCESS) return 1;
+	GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+	ghostty_render_state_get(term->state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+	return dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE;
 }
 
-static uint32_t rgb(VTermScreen *screen, VTermColor color) {
-	vterm_screen_convert_color_to_rgb(screen, &color);
-	return ((uint32_t)color.rgb.red << 16) | ((uint32_t)color.rgb.green << 8) | color.rgb.blue;
+static uint32_t pack(GhosttyColorRgb c) {
+	return ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b;
 }
 
 void tm_cells(tm_term *term, uint32_t *out, uint32_t fg, uint32_t bg) {
-	for (int row = 0; row < term->rows; row++) {
-		for (int col = 0; col < term->cols; col++) {
-			uint32_t *cell = out + 3 * ((size_t)row * term->cols + col);
-			VTermScreenCell got;
-			if (!vterm_screen_get_cell(term->screen, (VTermPos){ .row = row, .col = col }, &got)) {
-				cell[0] = 0;
-				cell[1] = fg;
-				cell[2] = TM_DEFAULT_BG;
-				continue;
-			}
-			uint32_t cp = got.chars[0];
-			if (cp == (uint32_t)-1 || cp == ' ' || got.attrs.conceal) cp = 0;
-			uint32_t front = VTERM_COLOR_IS_DEFAULT_FG(&got.fg) ? fg : rgb(term->screen, got.fg);
-			uint32_t back = VTERM_COLOR_IS_DEFAULT_BG(&got.bg) ? TM_DEFAULT_BG : rgb(term->screen, got.bg);
-			cell[0] = cp;
-			cell[1] = got.attrs.reverse ? (back == TM_DEFAULT_BG ? bg : back) : front;
-			cell[2] = got.attrs.reverse ? front : back;
-			if (got.width == 2 && col + 1 < term->cols) {
-				col++;
-				uint32_t *next = cell + 3;
-				next[0] = 0;
-				next[1] = cell[1];
-				next[2] = cell[2];
-			}
-		}
+	size_t total = (size_t)term->cols * term->rows;
+	for (size_t at = 0; at < total; at++) {
+		out[at * 3] = 0;
+		out[at * 3 + 1] = fg;
+		out[at * 3 + 2] = TM_DEFAULT_BG;
 	}
+	if (ghostty_render_state_update(term->state, term->vt) != GHOSTTY_SUCCESS) return;
+	if (ghostty_render_state_get(term->state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &term->rows_it) != GHOSTTY_SUCCESS) return;
+
+	int row = 0;
+	while (row < term->rows && ghostty_render_state_row_iterator_next(term->rows_it)) {
+		if (ghostty_render_state_row_get(term->rows_it, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &term->cells_it) != GHOSTTY_SUCCESS) {
+			row++;
+			continue;
+		}
+		int col = 0;
+		while (col < term->cols && ghostty_render_state_row_cells_next(term->cells_it)) {
+			uint32_t *cell = out + 3 * ((size_t)row * term->cols + col);
+			col++;
+
+			GhosttyCell raw = 0;
+			GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+			if (ghostty_render_state_row_cells_get(term->cells_it, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw) == GHOSTTY_SUCCESS)
+				ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
+
+			GhosttyStyle style = {0};
+			ghostty_render_state_row_cells_get(term->cells_it, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
+
+			GhosttyColorRgb rgb;
+			uint32_t front = ghostty_render_state_row_cells_get(term->cells_it, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &rgb) == GHOSTTY_SUCCESS ? pack(rgb) : fg;
+			uint32_t back = ghostty_render_state_row_cells_get(term->cells_it, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &rgb) == GHOSTTY_SUCCESS ? pack(rgb) : TM_DEFAULT_BG;
+			if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) {
+				uint32_t swapped = back == TM_DEFAULT_BG ? bg : back;
+				back = front;
+				front = swapped;
+			}
+			cell[1] = front;
+			cell[2] = back;
+
+			if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD || (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE)) continue;
+
+			uint32_t codepoint = 0;
+			GhosttyCodepointBuffer graphemes = { .ptr = &codepoint, .cap = 1 };
+			uint32_t len = 0;
+			ghostty_render_state_row_cells_get(term->cells_it, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &len);
+			if (len == 0) continue;
+			ghostty_render_state_row_cells_get(term->cells_it, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &graphemes);
+			cell[0] = codepoint == ' ' ? 0 : codepoint;
+		}
+		row++;
+	}
+	ghostty_render_state_clean(term->state);
 }

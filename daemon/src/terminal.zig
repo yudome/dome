@@ -302,7 +302,7 @@ pub const Status = struct {
 	clients: usize,
 };
 
-/// One terminal wallpaper program in a PTY, parsed by libvterm into a cell grid that is streamed
+/// One terminal wallpaper program in a PTY, parsed by libghostty-vt into a cell grid that is streamed
 /// to presenters over a binary socket. The loop thread owns every fd; commands only set state.
 pub const Terminal = struct {
 	allocator: Allocator,
@@ -751,7 +751,7 @@ pub const Terminal = struct {
 		self.last_data = now;
 	}
 
-	/// Feeds libvterm and cuts a frame at every end of a synchronized update (`CSI ? 2026 l`), so a
+	/// Feeds libghostty-vt and cuts a frame at every end of a synchronized update (`CSI ? 2026 l`), so a
 	/// program that brackets its frames never shows half of one.
 	fn feed(self: *Terminal, bytes: []const u8) void {
 		const term = self.term orelse return;
@@ -939,7 +939,7 @@ pub const Terminal = struct {
 			_ = linux.kill(-pid, linux.SIG.KILL);
 			_ = linux.close(fd);
 			_ = reap(pid, true);
-			return error.VtermFailed;
+			return error.TerminalFailed;
 		};
 		self.pid = pid;
 		self.fd = fd;
@@ -1391,6 +1391,43 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 	const running = terminal.pid != 0 and !terminal.stopped;
 	terminal.mutex.unlock(io);
 	try std.testing.expect(running);
+}
+
+test "reverse video, wide characters and graphemes land in the right cells" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	try tmp.dir.createDirPath(io, "scene");
+	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.sh", .data = "printf '\\033[2J\\033[H\\033[7mR\\033[0m\\347\\225\\214x\\360\\237\\221\\215\\360\\237\\217\\275y|'\nexec sleep 30\n" });
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	test_root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+	test_command = &.{ "sh", "run.sh" };
+
+	var harness: Harness = undefined;
+	try harness.begin();
+	defer harness.end();
+	const terminal = &harness.terminal;
+	terminal.apply("scene");
+
+	const text = try testFrame(io, terminal, "|");
+	defer allocator.free(text);
+	const frame = terminal.latest(allocator).?;
+	defer allocator.free(frame);
+	const cell = struct {
+		fn word(bytes: []const u8, at: usize, field: usize) u32 {
+			return std.mem.readInt(u32, bytes[header_len + at * cell_len + field * 4 ..][0..4], .little);
+		}
+	};
+	try std.testing.expectEqual(@as(u32, 'R'), cell.word(frame, 0, 0));
+	try std.testing.expectEqual(default_back, cell.word(frame, 0, 1));
+	try std.testing.expectEqual(default_fg, cell.word(frame, 0, 2));
+	try std.testing.expectEqual(@as(u32, 0x754c), cell.word(frame, 1, 0));
+	try std.testing.expectEqual(@as(u32, 0), cell.word(frame, 2, 0));
+	try std.testing.expectEqual(@as(u32, 'x'), cell.word(frame, 3, 0));
+	try std.testing.expectEqual(@as(u32, 0x1f44d), cell.word(frame, 4, 0));
+	try std.testing.expectEqual(@as(u32, 0), cell.word(frame, 5, 0));
+	try std.testing.expectEqual(@as(u32, 'y'), cell.word(frame, 6, 0));
 }
 
 test "the torus example draws the same grid its own text mode prints" {
