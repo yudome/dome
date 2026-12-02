@@ -503,7 +503,6 @@ QtObject {
 	readonly property var networkBarsOff: settings.networkBarsOff !== undefined ? settings.networkBarsOff : "#2f2f2f"
 	readonly property var networkSpeedCancelKey: settings.networkSpeedCancelKey !== undefined ? settings.networkSpeedCancelKey : "k"
 	readonly property var networkSpeedNone: settings.networkSpeedNone !== undefined ? settings.networkSpeedNone : "Run a speed test"
-	readonly property var networkSpeedAgain: settings.networkSpeedAgain !== undefined ? settings.networkSpeedAgain : "Enter to try again"
 	readonly property var networkSpeedUnit: settings.networkSpeedUnit !== undefined ? settings.networkSpeedUnit : "Mbps"
 	readonly property var networkSpeedTestingDown: settings.networkSpeedTestingDown !== undefined ? settings.networkSpeedTestingDown : "Testing download speed\u2026"
 	readonly property var networkSpeedTestingUp: settings.networkSpeedTestingUp !== undefined ? settings.networkSpeedTestingUp : "Testing upload speed\u2026"

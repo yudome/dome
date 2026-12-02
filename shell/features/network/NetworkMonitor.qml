@@ -70,11 +70,13 @@ ProcessPanel {
 	]
 	readonly property color downInk: Config.foreground
 	readonly property color upInk: Config.foreground
+	property bool tested: false
 	readonly property bool testing: (root.speed.stage || "") !== ""
-	readonly property bool done: !root.testing && (root.speed.down || 0) > 0
-	readonly property real hero: root.testing ? (root.speed.live || 0) : (root.speed.down || 0)
+	readonly property bool done: root.tested && !root.testing && (root.speed.down || 0) > 0
+	readonly property real hero: root.testing ? (root.speed.live || 0) : root.tested ? (root.speed.down || 0) : 0
 	readonly property real ceiling: root.speed.ceiling || 1
 	readonly property color testInk: root.speed.stage === "up" ? root.upInk : root.downInk
+	readonly property string gaugeText: root.testing || root.tested ? (root.speed.text || "0") : "0"
 	readonly property string buttonText: root.testing
 		? (root.speed.stage === "down" ? Config.networkSpeedTestingDown : Config.networkSpeedTestingUp)
 		: root.done ? "\u{2193} " + root.speed.downText + "  \u{2191} " + root.speed.upText
@@ -522,7 +524,7 @@ ProcessPanel {
 				value: root.hero
 				ceiling: root.ceiling
 				ink: root.testInk
-				valueText: root.speed.text || "0"
+				valueText: root.gaugeText
 				arrow: root.speed.stage === "down" ? "\u{2193}" : root.speed.stage === "up" ? "\u{2191}" : ""
 				arrowSide: root.speed.stage === "up" ? "left" : "right"
 			}
@@ -533,14 +535,9 @@ ProcessPanel {
 			anchors.horizontalCenter: parent.horizontalCenter
 			width: Math.min(implicitWidth, parent.width)
 			focus: true
+			hoverFill: Config.toggleTrack
 			text: root.buttonText
 			onClicked: root.primaryAction()
-		},
-
-		Hint {
-			anchors.horizontalCenter: parent.horizontalCenter
-			shown: root.done
-			line: Config.networkSpeedAgain
 		},
 
 	]
@@ -549,8 +546,16 @@ ProcessPanel {
 		target: root
 
 		function onOnScreenChanged() {
-			if (root.onScreen)
-				Yudae.cmd("network", { scan: true });
+			if (!root.onScreen)
+				return;
+
+			root.tested = root.testing;
+			Yudae.cmd("network", { scan: true });
+		}
+
+		function onTestingChanged() {
+			if (root.testing)
+				root.tested = true;
 		}
 	}
 

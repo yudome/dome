@@ -20,6 +20,7 @@ Item {
 	readonly property real ringR: gauge.width / 2 - Config.speedRingWidth / 2 - 3
 	readonly property real ringSegW: 2 * Math.PI * gauge.ringR * gauge.span / 360 / Config.speedRingSegs - Config.speedRingGap
 	readonly property real frac: gauge.ceiling > 0 ? Math.min(1, Math.max(0, gauge.value / gauge.ceiling)) : 0
+	readonly property real dpr: gauge.Window.window ? gauge.Window.window.devicePixelRatio : 1
 	property real shownFrac: gauge.frac
 
 	Behavior on shownFrac {
@@ -37,8 +38,10 @@ Item {
 	Canvas {
 		id: canvas
 
-		width: gauge.width
-		height: gauge.height
+		width: gauge.width * gauge.dpr
+		height: gauge.height * gauge.dpr
+		scale: 1 / gauge.dpr
+		transformOrigin: Item.TopLeft
 		renderStrategy: Canvas.Cooperative
 
 		onWidthChanged: canvas.requestPaint()
@@ -48,19 +51,18 @@ Item {
 			const ctx = getContext("2d");
 
 			ctx.reset();
-			ctx.lineCap = "butt";
-			ctx.lineWidth = Config.speedRingWidth;
-
-			const half = gauge.ringSegW / 2 / gauge.ringR;
+			ctx.scale(gauge.dpr, gauge.dpr);
 
 			for (let i = 0; i < Config.speedRingSegs; i++) {
-				const centre = (gauge.start + gauge.span * i / (Config.speedRingSegs - 1)) * Math.PI / 180 - Math.PI / 2;
+				const angle = (gauge.start + gauge.span * i / (Config.speedRingSegs - 1)) * Math.PI / 180 - Math.PI / 2;
 				const lit = gauge.value > 0 && i / (Config.speedRingSegs - 1) <= gauge.shownFrac;
 
-				ctx.strokeStyle = lit ? gauge.ink : gauge.track;
-				ctx.beginPath();
-				ctx.arc(gauge.cx, gauge.cy, gauge.ringR, centre - half, centre + half);
-				ctx.stroke();
+				ctx.save();
+				ctx.translate(gauge.cx, gauge.cy);
+				ctx.rotate(angle + Math.PI / 2);
+				ctx.fillStyle = lit ? gauge.ink : gauge.track;
+				ctx.fillRect(-gauge.ringSegW / 2, -gauge.ringR - Config.speedRingWidth / 2, gauge.ringSegW, Config.speedRingWidth);
+				ctx.restore();
 			}
 
 			const a = (gauge.start + gauge.span * gauge.shownFrac) * Math.PI / 180 - Math.PI / 2;

@@ -11,11 +11,12 @@ Item {
 	property bool busy: root.action ? root.action.busy === true : false
 	property bool confirm: root.action ? root.action.confirm === true : false
 	property bool armed: false
+	property color hoverFill: Config.toggleHover
 
 	readonly property bool danger: root.kind === "danger" || root.armed
 	readonly property bool filled: root.kind === "primary" || root.armed
 	readonly property bool iconOnly: root.text === ""
-	readonly property color fill: root.armed ? Config.red : root.kind === "primary" ? Config.foreground : hit.containsMouse ? Config.toggleHover : root.kind === "secondary" || root.kind === "danger" ? Config.surfaceHover : "transparent"
+	readonly property color fill: root.armed ? Config.red : root.kind === "primary" ? Config.foreground : hit.containsMouse ? root.hoverFill : root.kind === "secondary" || root.kind === "danger" ? Config.surfaceHover : "transparent"
 	readonly property color ink: root.filled ? Config.surface : root.danger ? Config.red : Config.foreground
 
 	signal clicked()

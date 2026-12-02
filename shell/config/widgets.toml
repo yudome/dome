@@ -63,7 +63,6 @@ networkBarGap = 2
 networkBarStep = 3
 networkSpeedCancelKey = "k"
 networkSpeedNone = "Run a speed test"
-networkSpeedAgain = "Enter to try again"
 networkSpeedUnit = "Mbps"
 networkSpeedTestingDown = "Testing download speed\u2026"
 networkSpeedTestingUp = "Testing upload speed\u2026"
