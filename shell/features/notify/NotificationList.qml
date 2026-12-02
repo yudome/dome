@@ -10,7 +10,7 @@ PanelPage {
 
 	property bool single: false
 	property bool closing: false
-	property int selected: -1
+	property alias selected: cursor.index
 	property int detail: -1
 
 	readonly property int count: Notifications.count
@@ -44,10 +44,14 @@ PanelPage {
 		return out;
 	}
 
-	function clamp() {
-		if (root.selected >= root.count || root.selected < 0)
-			root.selected = -1;
+	RowCursor {
+		id: cursor
 
+		count: root.single ? 0 : root.count
+		live: root.Window.window ? root.Window.window.visible : false
+	}
+
+	function clamp() {
 		if (root.detail >= root.count)
 			root.detail = -1;
 	}
@@ -60,12 +64,7 @@ PanelPage {
 			return;
 		}
 
-		if (root.single || root.count === 0)
-			return;
-
-		const from = root.selected < 0 ? (step > 0 ? 0 : root.count - 1) : root.selected + step;
-
-		root.selected = Calc.clamp(from, 0, root.count - 1);
+		cursor.move(step);
 	}
 
 	function reveal() {

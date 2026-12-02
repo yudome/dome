@@ -6,6 +6,7 @@ Tooltip 1.0 Tooltip.qml
 BarStat 1.0 BarStat.qml
 BarText 1.0 BarText.qml
 Selector 1.0 Selector.qml
+RowCursor 1.0 RowCursor.qml
 Scrollbar 1.0 Scrollbar.qml
 StepList 1.0 StepList.qml
 ContextMenu 1.0 ContextMenu.qml

@@ -11,11 +11,8 @@ PanelPage {
 	readonly property var nodes: root.mix.nodes || []
 	readonly property bool onScreen: root.Window.window ? root.Window.window.visible : false
 
-	property int targetIndex: 0
-
 	property bool shown: false
 	property bool compact: false
-	property bool keyboard: false
 	property bool shift: false
 	readonly property bool showApps: (root.mix.streams || []).length > 0 && !root.compact
 	readonly property var globalNode: root.nodeOf(root.mix.sink)
@@ -36,7 +33,6 @@ PanelPage {
 			return;
 		}
 
-		root.keyboard = false;
 		root.shift = false;
 		root.pending = { id: -1, volume: -1 };
 	}
@@ -45,27 +41,17 @@ PanelPage {
 
 	contentWidth: Config.mixerWidth
 
-	readonly property var selectedNode: root.rows.length > 0
-		? root.rows[Calc.clamp(root.targetIndex, 0, root.rows.length - 1)]
-		: null
+	readonly property var selectedNode: root.rows.length > 0 ? root.rows[Math.max(cursor.index, 0)] : null
 
-	function moveTarget(step) {
-		const last = root.rows.length - 1;
+	RowCursor {
+		id: cursor
 
-		if (last < 0)
-			return;
-
-		root.targetIndex = Calc.clamp(root.targetIndex + step, 0, last);
+		count: root.rows.length
+		live: root.shown
 	}
 
-	function focusNode(node) {
-		for (let i = 0; i < root.rows.length; i++) {
-			if (node !== null && root.rows[i] === node) {
-				root.targetIndex = i;
-
-				return;
-			}
-		}
+	function moveTarget(step) {
+		cursor.move(step);
 	}
 
 	function nodeOf(id) {
@@ -80,8 +66,6 @@ PanelPage {
 	function setFader(node, fraction) {
 		if (!node)
 			return;
-
-		root.focusNode(node);
 
 		const level = Calc.clamp(fraction, 0, Config.mixerMaxVolume);
 
@@ -106,7 +90,7 @@ PanelPage {
 		if (!node || !fader || !bar || root.drag.id !== node.id || !(root.drag.width > 0))
 			return;
 
-		root.keyboard = false;
+		cursor.reset();
 
 		const at = fader.mapToItem(root, position, 0).x - root.drag.from;
 
@@ -126,6 +110,8 @@ PanelPage {
 	}
 
 	function nudgeVolume(step) {
+		cursor.show();
+
 		const node = root.selectedNode;
 
 		if (!node)
@@ -137,9 +123,6 @@ PanelPage {
 	Keys.onPressed: function (event) {
 		if (event.key === Qt.Key_Shift)
 			root.shift = true;
-
-		if (Input.direction(event) !== "")
-			root.keyboard = true;
 
 		Input.mixer(event, root);
 	}
@@ -224,12 +207,11 @@ PanelPage {
 		readonly property int step: Math.round(row.level * Config.mixerStepCount) - 1
 		readonly property real hoverPad: Math.max(0, (row.height - Config.mixerFaderThickness) / 2)
 
-		selected: row.rowIndex === root.targetIndex && root.keyboard
+		selected: row.rowIndex === cursor.index
 		dim: row.muted
 
 		onActivated: {
-			root.keyboard = false;
-			root.targetIndex = row.rowIndex;
+			cursor.reset();
 			root.activateNode(row.node);
 		}
 
@@ -338,11 +320,10 @@ PanelPage {
 				title: device.modelData.description || device.modelData.name || ""
 				current: device.modelData.isDefault === true
 				dim: device.modelData.muted === true
-				selected: device.rowIndex === root.targetIndex && root.keyboard
+				selected: device.rowIndex === cursor.index
 
 				onActivated: {
-					root.keyboard = false;
-					root.targetIndex = device.rowIndex;
+					cursor.reset();
 					root.activateNode(device.modelData);
 				}
 			}

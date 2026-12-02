@@ -7,7 +7,7 @@ Item {
 
 	property alias model: list.model
 	property alias delegate: list.delegate
-	property int currentIndex: -1
+	property alias currentIndex: cursor.index
 	property int visibleRows: 5
 	property real rowHeight: 0
 	property real rowSpacing: Config.procsGap
@@ -45,15 +45,15 @@ Item {
 	}
 
 	function move(step) {
-		if (list.count === 0) {
-			root.currentIndex = -1;
-			return;
-		}
-
-		const from = root.currentIndex < 0 ? (step > 0 ? -1 : 0) : root.currentIndex;
-
-		root.currentIndex = ((from + step) % list.count + list.count) % list.count;
+		cursor.move(step);
 		root.ensureVisible(root.currentIndex);
+	}
+
+	RowCursor {
+		id: cursor
+
+		count: list.count
+		wrap: true
 	}
 
 	function handleKey(event) {
@@ -75,13 +75,6 @@ Item {
 		const top = index * step;
 
 		root.place(top < root.offset ? top : (top + root.rowHeight > root.offset + list.height ? top + root.rowHeight - list.height : root.offset));
-	}
-
-	onCountChanged: {
-		if (list.count === 0)
-			root.currentIndex = -1;
-		else if (root.currentIndex >= list.count)
-			root.currentIndex = list.count - 1;
 	}
 
 	ListView {

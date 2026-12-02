@@ -35,6 +35,26 @@ target("shell-face")
 		return import("checks_face").run()
 	end)
 
+target("shell-unit")
+	set_kind("phony")
+	set_default(false)
+	add_tests("rowcursor")
+	on_test(function ()
+		local runner = "/usr/lib/qt6/bin/qmltestrunner"
+		if not os.isfile(runner) then
+			print("qmltestrunner missing, skipping")
+			return true
+		end
+		local stage = path.join(os.tmpdir(), "shell-unit")
+		os.tryrm(stage)
+		os.mkdir(stage)
+		os.cp(path.join(dir, "ui", "RowCursor.qml"), stage)
+		os.cp(path.join(dir, "tests", "tst_rowcursor.qml"), stage)
+		local ok = os.execv(runner, { "-input", path.join(stage, "tst_rowcursor.qml") }, { try = true, envs = { QT_QPA_PLATFORM = "offscreen" } }) == 0
+		os.tryrm(stage)
+		return ok
+	end)
+
 includes("native")
 
 task("link")
@@ -54,7 +74,7 @@ task("lint")
 		description = "qmllint, color, kit, app and face checks",
 	}
 	on_run(function ()
-		for _, test in ipairs({ "shell-lint/qml", "shell-checks/static", "shell-face/face" }) do
+		for _, test in ipairs({ "shell-lint/qml", "shell-checks/static", "shell-face/face", "shell-unit/rowcursor" }) do
 			os.execv("xmake", { "test", test }, { curdir = root })
 		end
 		print("lint clean")

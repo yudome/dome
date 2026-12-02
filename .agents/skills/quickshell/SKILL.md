@@ -16,3 +16,4 @@ description: Use when editing QML, shell surfaces, apps, services, live reload, 
 - Text never overlaps: bounded width, anchored to neighbours, elided; never sized by fractions of the parent. No "·" separators, use spacing.
 - Scrollbars sit on the container's right border (`Scrollbar.qml` default).
 - Never hand-build a frame, header, sidebar, button, row, icon or scrollbar the kit has. Missing piece: add it to the kit first; promote a one-off to the kit on its second real use and delete the old one in the same change.
+- Keyboard selection in any row list goes through `ui/RowCursor` (bind `count`, `live`; `selected: index === cursor.index`). Never a hand-rolled index: the first key must land on the top row.
