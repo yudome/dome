@@ -52,9 +52,6 @@ ShellRoot {
 	}
 
 	function closeWidgets() {
-		if (wallpaperWindow.shown && !wallpaperWindow.previewing)
-			wallpaperWindow.close();
-
 		shellRoot.closeBarPopups();
 	}
 
@@ -85,12 +82,8 @@ ShellRoot {
 	}
 
 	function wallpaper() {
-		if (wallpaperWindow.shown)
-			return;
-
-		launcherWindow.hideInstant();
-		wallpaperWindow.open();
-		shellRoot.closeBarPopups();
+		launcherWindow.openGroup("appearance/wallpaper/images");
+		Handoff.run(shellRoot.closeWidgetsUnderLauncher);
 	}
 
 	function powerMenu() {
@@ -261,9 +254,6 @@ ShellRoot {
 		function killPopups() {
 			shellRoot.closeWidgets();
 			launcherWindow.close();
-
-			if (wallpaperWindow.shown)
-				wallpaperWindow.close();
 		}
 
 		function closeBarPopups() {
@@ -343,13 +333,8 @@ ShellRoot {
 
 	Launcher {
 		id: launcherWindow
-		onPowerRequested: shellRoot.powerMenu()
-		onWallpaperRequested: shellRoot.wallpaper()
-	}
-
-	WallpaperPicker {
-		id: wallpaperWindow
 		alwaysMapped: true
+		onPowerRequested: shellRoot.powerMenu()
 	}
 
 	PluginHost {
