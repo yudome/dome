@@ -1,0 +1,6 @@
+#!/bin/sh
+bad=$(git diff --cached --name-only --diff-filter=ACMR -z | tr '\0' '\n' | grep -i 'plan')
+[ -z "$bad" ] && exit 0
+echo "refusing to commit plan files:" >&2
+echo "$bad" >&2
+exit 1

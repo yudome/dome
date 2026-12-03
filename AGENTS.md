@@ -6,7 +6,8 @@
 4. No comments in code. Replies in TLDR: fewest words.
 5. The maintainer's name appears only in attribution metadata (plugin `author`, copyright/licence). Never in code, config, paths, docs, tests, fixtures, mock data or the VM guest. Use `user`, `$USER`, `HOME` or `~`.
 6. Test visible and session-level changes in a VM, never on the user's desktop. `yudae vm create` with no name gives your own VM; pass that name to every `yudae vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`yudae vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
-7. Logic lives in the daemon. QML only draws the snapshot and sends one command per user action. Building, filtering, ranking or deciding what is active, reading files or system state, and multi-step actions belong in `yudaemond`; if the daemon lacks it, add it there first.
+7. Logic lives in the daemon. QML only draws the snapshot and sends one command per user action. QML may: lay out, animate, format a value it was given, keep view state (focus, cursor, hover, open/closed, drag position). Everything else goes to `yudaemond`, add it there first: building, filtering, splitting, sorting or ranking lists; deciding what is active, shown or valid; parsing; anything persisted across restarts; reading files, env or system state; running programs; multi-step actions. If QML needs a list shaped differently, the daemon publishes it in that shape. `xmake lint` rejects `FileView`, `Process`, `Socket`, `execDetached` and `XMLHttpRequest` outside `services/Yudae.qml`, the `Config`/`Paths` cold-start readers and `lockscreen/` (which must lock with the daemon down); never widen that list to pass lint.
+8. NEVER commit a file whose path contains `plan` (case-insensitive). `.githooks/pre-commit` enforces it.
 
 # Load before working
 

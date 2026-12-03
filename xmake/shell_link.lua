@@ -27,6 +27,9 @@ function run(root)
 		link_one(entry, path.join(home, ".config", path.filename(entry)))
 	end
 	link_one(path.join(root, "hypr"), path.join(home, ".config", "hypr"))
+	if os.isdir(path.join(root, ".git")) then
+		os.execv("git", { "-C", root, "config", "core.hooksPath", ".githooks" })
+	end
 	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path" }) do
 		link_one(path.join(root, "systemd", "user", unit), path.join(home, ".config", "systemd", "user", unit))
 	end
