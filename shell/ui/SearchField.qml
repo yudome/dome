@@ -27,10 +27,11 @@ Rectangle {
 
 	readonly property real slot: root.slotWidth
 	readonly property real slotWidth: root.glyphSlot > 0 ? root.glyphSlot : (root.glyph === "" ? 0 : root.glyphSize)
+	readonly property real lead: root.slotWidth > 0 ? root.gap : 0
 	readonly property real lineHeight: Math.round(root.size * 1.6)
 	readonly property bool hinting: !root.typing && root.hintKey !== "" && input.text === ""
 
-	implicitWidth: 2 * root.padding + root.slot + (root.hinting ? (hint.visible ? root.gap + hint.implicitWidth : 0) : root.gap + Config.procSearchMinWidth)
+	implicitWidth: 2 * root.padding + root.slot + (root.hinting ? (hint.visible ? root.lead + hint.implicitWidth : 0) : root.lead + Config.procSearchMinWidth)
 	implicitHeight: root.boxHeight > 0 ? root.boxHeight : root.lineHeight + 2 * root.padding
 	color: root.boxColor
 
@@ -73,7 +74,7 @@ Rectangle {
 		id: hint
 
 		anchors.left: icon.right
-		anchors.leftMargin: root.gap
+		anchors.leftMargin: root.lead
 		anchors.verticalCenter: parent.verticalCenter
 		shown: root.hinting
 		line: root.hintText
@@ -86,7 +87,7 @@ Rectangle {
 
 		anchors.left: icon.right
 		anchors.right: parent.right
-		anchors.leftMargin: root.gap
+		anchors.leftMargin: root.lead
 		anchors.rightMargin: root.padding
 		anchors.verticalCenter: parent.verticalCenter
 		anchors.verticalCenterOffset: root.textOffset

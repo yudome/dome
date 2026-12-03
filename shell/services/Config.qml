@@ -265,14 +265,14 @@ QtObject {
 	readonly property var launcherHintShade: settings.launcherHintShade !== undefined ? settings.launcherHintShade : 1.5
 	readonly property var launcherPrompt: settings.launcherPrompt !== undefined ? settings.launcherPrompt : "\uea6d"
 	readonly property var launcherCopyHint: settings.launcherCopyHint !== undefined ? settings.launcherCopyHint : "click to copy to clipboard"
-	readonly property var launcherMaxRows: settings.launcherMaxRows !== undefined ? settings.launcherMaxRows : 12
+	readonly property var launcherRows: settings.launcherRows !== undefined ? settings.launcherRows : 8
+	readonly property var launcherEmpty: settings.launcherEmpty !== undefined ? settings.launcherEmpty : "Nothing here"
 	readonly property var launcherClipTimeFormat: settings.launcherClipTimeFormat !== undefined ? settings.launcherClipTimeFormat : "h:mm AP"
 	readonly property var launcherSpotlight: settings.launcherSpotlight !== undefined ? settings.launcherSpotlight : true
 	readonly property var launcherSpotlightWidth: settings.launcherSpotlightWidth !== undefined ? settings.launcherSpotlightWidth : 560
 	readonly property var launcherSpotlightInputHeight: settings.launcherSpotlightInputHeight !== undefined ? settings.launcherSpotlightInputHeight : 52
 	readonly property var launcherSpotlightQuerySize: settings.launcherSpotlightQuerySize !== undefined ? settings.launcherSpotlightQuerySize : 32
 	readonly property var launcherSpotlightFontSize: settings.launcherSpotlightFontSize !== undefined ? settings.launcherSpotlightFontSize : 20
-	readonly property var launcherSpotlightMaxRows: settings.launcherSpotlightMaxRows !== undefined ? settings.launcherSpotlightMaxRows : 8
 	readonly property var launcherSpotlightTop: settings.launcherSpotlightTop !== undefined ? settings.launcherSpotlightTop : 0.25
 	readonly property var launcherGrid: settings.launcherGrid !== undefined ? settings.launcherGrid : false
 	readonly property var launcherGridColumns: settings.launcherGridColumns !== undefined ? settings.launcherGridColumns : 7
@@ -288,12 +288,11 @@ QtObject {
 	readonly property var wallpaperTransitionMs: settings.wallpaperTransitionMs !== undefined ? settings.wallpaperTransitionMs : 400
 	readonly property var wallpaperEmpty: settings.wallpaperEmpty !== undefined ? settings.wallpaperEmpty : "No wallpapers found"
 	readonly property var wallpaperPickerWidth: settings.wallpaperPickerWidth !== undefined ? settings.wallpaperPickerWidth : 1100
+	readonly property var wallpaperTilt: settings.wallpaperTilt !== undefined ? settings.wallpaperTilt : 40
+	readonly property var wallpaperBackdropBlur: settings.wallpaperBackdropBlur !== undefined ? settings.wallpaperBackdropBlur : 0.8
+	readonly property var wallpaperBackdropDim: settings.wallpaperBackdropDim !== undefined ? settings.wallpaperBackdropDim : 0.6
 	readonly property var wallpaperPreviewRatio: settings.wallpaperPreviewRatio !== undefined ? settings.wallpaperPreviewRatio : 1.78
-	readonly property var wallpaperRowHeight: settings.wallpaperRowHeight !== undefined ? settings.wallpaperRowHeight : 230
-	readonly property var wallpaperRowMin: settings.wallpaperRowMin !== undefined ? settings.wallpaperRowMin : 115
-	readonly property var wallpaperSlimRatio: settings.wallpaperSlimRatio !== undefined ? settings.wallpaperSlimRatio : 0.42
 	readonly property var wallpaperNameSize: settings.wallpaperNameSize !== undefined ? settings.wallpaperNameSize : 13
-	readonly property var themeNameSize: settings.themeNameSize !== undefined ? settings.themeNameSize : 24
 	readonly property var themeEmpty: settings.themeEmpty !== undefined ? settings.themeEmpty : "No themes installed"
 	readonly property var wallpaperPickerPadding: settings.wallpaperPickerPadding !== undefined ? settings.wallpaperPickerPadding : 16
 	readonly property var wallpaperRingWidth: settings.wallpaperRingWidth !== undefined ? settings.wallpaperRingWidth : 2

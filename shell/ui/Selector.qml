@@ -30,6 +30,30 @@ Item {
 	}
 
 	property real offset: 0
+	property int pin: -1
+
+	function center(index) {
+		const step = root.rowHeight + root.rowSpacing;
+		const top = Math.max(0, index - Math.floor(root.visibleRows / 2)) * step;
+
+		root.offset = Math.max(0, Math.min(top, list.count * step - root.rowSpacing - list.height));
+		list.contentY = root.offset;
+	}
+
+	function restore(offset) {
+		if (root.pin < 0)
+			root.place(offset);
+		else {
+			root.currentIndex = root.pin;
+			root.center(root.pin);
+		}
+	}
+
+	function hold(index) {
+		root.pin = index;
+		root.currentIndex = index;
+		Qt.callLater(root.restore, root.offset);
+	}
 
 	function place(y) {
 		root.offset = Calc.clamp(y, 0, Math.max(0, list.contentHeight - list.height));
@@ -45,6 +69,7 @@ Item {
 	}
 
 	function move(step) {
+		root.pin = -1;
 		cursor.move(step);
 		root.ensureVisible(root.currentIndex);
 	}
@@ -96,7 +121,8 @@ Item {
 
 		onContentYChanged: root.offset = list.contentY
 		onModelChanged: {
-			Qt.callLater(root.place, root.offset);
+			const keep = root.offset;
+			Qt.callLater(function () { root.restore(keep); });
 			root.applyIndex();
 			Qt.callLater(root.applyIndex);
 		}

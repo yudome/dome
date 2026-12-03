@@ -6,12 +6,12 @@ import qs.ui
 import qs
 import qs.services
 import qs.surfacekit
+import "../appearance"
 
 Overlay {
 	id: root
 
 	signal powerRequested()
-	signal wallpaperRequested()
 
 	property bool instant: false
 	property bool keepQuery: false
@@ -152,8 +152,10 @@ Overlay {
 		: root.forced !== "" ? root.forced
 		: root.shown ? (root.live.mode || "apps")
 		: (root.heldMode || root.live.mode || "apps")
-	readonly property string prompt: root.windows ? "" : (root.live.prompt || "")
 	readonly property bool isClipboard: root.mode === "clipboard"
+	readonly property string page: root.mode.startsWith("page:") ? root.mode.slice(5) : ""
+	readonly property var pages: ({ "appearance/wallpaper/images": carouselPage, "appearance/wallpaper/live": carouselPage, "appearance/theme": carouselPage, "appearance/colors": colorsPage, "appearance/fonts": fontsPage })
+	readonly property Item pageItem: pageLoader.item
 	readonly property string empty: root.windows ? Yudae.windowsEmpty : (root.live.empty || "")
 	readonly property var liveResults: root.windows ? (Yudae.windows || []) : (root.shown ? (root.live.results || []) : root.heldResults)
 	readonly property var results: root.liveResults
@@ -213,26 +215,12 @@ Overlay {
 	}
 	property int filesAsked: -1
 	readonly property real fileRowHeight: Math.round(root.fontSize * 1.2) + Math.round(root.fontSize * 0.72 * 1.2) + 6
-	readonly property real baseRowHeight: root.spotlight
-		? (root.mode === "emoji" ? root.emojiRowHeight : root.iconSize + 12)
-		: (root.mode === "emoji" ? root.emojiRowHeight : Config.launcherRowHeight)
+	readonly property real baseRowHeight: root.spotlight ? root.iconSize + 12 : Config.launcherRowHeight
 	readonly property real rowHeight: Math.max(root.baseRowHeight, root.fileRowHeight)
-	readonly property real emojiRowHeight: Math.round(root.iconSize + root.fontSize * 0.72 + 14)
 	readonly property real iconSlot: root.spotlight ? root.iconSize + 4 : Config.launcherIconSlot
 	readonly property real kaomojiSlot: Math.min(220, Math.max(120, Math.round(card.width * 0.36)))
-	readonly property int maxRows: {
-		const base = root.spotlight ? Config.launcherSpotlightMaxRows : Config.launcherMaxRows;
-
-		if (root.mode !== "emoji" || !root.spotlight)
-			return base;
-
-		const top = Math.round(root.height * Config.launcherSpotlightTop);
-		const room = root.height - top - Config.launcherPadding * 2 - Config.launcherSpotlightInputHeight - Config.launcherGap;
-
-		return Calc.clamp(Math.floor(room / (root.emojiRowHeight + root.rowGap)), 1, base);
-	}
-	readonly property int rows: root.spotlight && !root.isClipboard ? Calc.clamp(root.results.length, 1, root.maxRows) : root.maxRows
-	readonly property int listHeight: root.grid ? appGrid.implicitHeight : root.spotlight ? root.rows * root.rowHeight + (root.rows - 1) * root.rowGap : Config.launcherMaxRows * root.rowHeight
+	readonly property int rows: Config.launcherRows
+	readonly property int listHeight: root.grid ? appGrid.implicitHeight : root.rows * root.rowHeight + (root.rows - 1) * root.rowGap
 	readonly property bool blank: root.results.length === 0 && root.empty === ""
 
 	WlrLayershell.namespace: "launcher"
@@ -414,6 +402,16 @@ Overlay {
 		root.open();
 	}
 
+	function openGroup(id) {
+		if (root.shown && root.group === id) {
+			root.close();
+			return;
+		}
+
+		root.open();
+		root.enterGroup(id);
+	}
+
 	function openClipboard() {
 		if (root.shown && root.forced === "clipboard")
 			root.close();
@@ -489,7 +487,7 @@ Overlay {
 	function altPick(event) {
 		const n = event.key - Qt.Key_0;
 
-		if (!(event.modifiers & Qt.AltModifier) || n < 1 || n > 9 || n > root.rows)
+		if (root.pageItem || !(event.modifiers & Qt.AltModifier) || n < 1 || n > 9 || n > root.rows)
 			return false;
 
 		const at = list.firstVisible + n - 1;
@@ -590,6 +588,12 @@ Overlay {
 		if (Input.cancel(event))
 			return;
 
+		if (event.key === Qt.Key_Backspace && root.query === "" && root.group !== "") {
+			root.leaveGroup();
+			event.accepted = true;
+			return;
+		}
+
 		if (root.altPick(event))
 			return;
 
@@ -623,6 +627,9 @@ Overlay {
 	}
 
 	function navigate(dir) {
+		if (root.pageItem)
+			return root.pageItem.step(dir);
+
 		const step = Input.axis(dir, appGrid.columns, 1);
 
 		if (root.grid && step !== 0) {
@@ -638,14 +645,18 @@ Overlay {
 		return false;
 	}
 
-	function leaveGroup() {
-		root.group = "";
+	function enterGroup(id) {
 		root.forced = "";
+		root.group = id;
 		root.query = "";
 		field.clear();
-		field.typing = true;
 		list.currentIndex = 0;
 		root.push();
+	}
+
+	function leaveGroup() {
+		root.enterGroup(root.group.slice(0, Math.max(0, root.group.lastIndexOf("/"))));
+		field.typing = true;
 	}
 
 	function saveQuery() {
@@ -724,11 +735,6 @@ Overlay {
 			return false;
 
 		return root.historyStep(event.key === Qt.Key_Up ? -1 : 1);
-	}
-
-	function openWallpaper() {
-		root.hideInstant();
-		root.wallpaperRequested();
 	}
 
 	function openPowerMenu() {
@@ -872,6 +878,11 @@ Overlay {
 	}
 
 	function activate(entry) {
+		if (root.pageItem) {
+			root.pageItem.accept();
+			return;
+		}
+
 		if (!entry)
 			return;
 
@@ -903,12 +914,7 @@ Overlay {
 				return;
 			}
 
-			root.forced = "";
-			root.group = entry.group;
-			root.query = "";
-			field.clear();
-			list.currentIndex = 0;
-			root.push();
+			root.enterGroup(entry.group);
 			return;
 		}
 
@@ -978,12 +984,39 @@ Overlay {
 		if (!root.shown)
 			return;
 
-		if (root.mode === "wallpaper")
-			root.openWallpaper();
-		else if (root.mode === "clipboard")
+		if (root.mode === "clipboard")
 			Yudae.cmd("launcher", { clips: true });
 
 		root.grab();
+	}
+
+	Component {
+		id: carouselPage
+
+		Carousel {
+			entries: root.results
+			fontSize: root.fontSize
+		}
+	}
+
+	Component {
+		id: colorsPage
+
+		ColorList {
+			entries: root.results
+			fontSize: root.fontSize
+			rowHeight: root.rowHeight
+		}
+	}
+
+	Component {
+		id: fontsPage
+
+		FontList {
+			entries: root.results
+			fontSize: root.fontSize
+			rowHeight: root.rowHeight
+		}
 	}
 
 	Connections {
@@ -1023,6 +1056,7 @@ Overlay {
 		y: root.placed ? root.placeY : root.defaultY()
 
 		width: root.windows ? windowsGrid.implicitWidth + card.inset * 2
+		      : root.pageItem && root.pageItem.implicitWidth > 0 ? root.pageItem.implicitWidth + card.inset * 2
 		      : root.grid ? appGrid.implicitWidth + card.inset * 2
 		      : root.spotlight ? Config.launcherSpotlightWidth
 		      : root.isClipboard ? Config.launcherWidth * 2 + Config.launcherGap + card.inset * 2
@@ -1067,10 +1101,8 @@ Overlay {
 				hintText: Config.procSearchHint
 				padding: 0
 				gap: Config.launcherTextGap
-				glyphSlot: root.iconSlot
-				glyphSize: root.iconSize
 				size: root.spotlight ? Config.launcherSpotlightQuerySize : root.fontSize
-				glyph: root.prompt
+				glyph: ""
 				boxColor: root.spotlight ? "transparent" : Config.surfaceRaised
 				candidate: root.ghostName
 
@@ -1262,7 +1294,7 @@ Overlay {
 						readonly property int firstVisible: Math.round(list.offset / (list.rowHeight + list.rowSpacing))
 
 						anchors.fill: parent
-						visible: root.results.length > 0 && !root.grid
+						visible: root.results.length > 0 && !root.grid && !root.pageItem
 						visibleRows: root.rows
 						scrollWidth: root.spotlight ? 0 : Config.scrollbarWidth
 						byRow: true
@@ -1461,23 +1493,19 @@ Overlay {
 						}
 					}
 
-					Item {
+					Loader {
+						id: pageLoader
+
+						anchors.fill: parent
+						active: root.page !== ""
+						sourceComponent: root.pages[root.page] ?? null
+					}
+
+					LauncherEmpty {
 						width: parent.width
 						height: root.listHeight
-						visible: root.results.length === 0 && !root.blank
-
-						Label {
-							anchors.left: parent.left
-							anchors.right: parent.right
-							anchors.leftMargin: Config.launcherPadding
-							anchors.rightMargin: Config.launcherPadding
-							anchors.verticalCenter: parent.verticalCenter
-							horizontalAlignment: Text.AlignHCenter
-							elide: Text.ElideRight
-							font.pixelSize: root.fontSize
-							ink: Config.muted
-							text: root.empty
-						}
+						visible: root.results.length === 0 && !root.blank && !root.pageItem
+						size: root.fontSize
 					}
 				}
 			}

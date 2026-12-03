@@ -135,18 +135,6 @@ QtObject {
 		});
 	}
 
-	function wallpaper(event, target) {
-		return root.act(event, {
-			escape: () => target.close(),
-			accept: () => target.applyCurrent(),
-			space: () => target.applyCurrent(),
-			left: () => target.move(-1),
-			right: () => target.move(1),
-			up: () => target.stepRow(-1),
-			down: () => target.stepRow(1)
-		});
-	}
-
 	function switcher(event, target) {
 		return root.act(event, {
 			escape: () => target.close(),

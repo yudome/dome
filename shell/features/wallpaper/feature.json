@@ -1,5 +1,5 @@
 {
   "name": "wallpaper",
   "daemon": "wallpaper",
-  "surface": "WallpaperPicker"
+  "surface": "PluginWallpaper"
 }

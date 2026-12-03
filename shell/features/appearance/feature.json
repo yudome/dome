@@ -1,0 +1,5 @@
+{
+  "name": "appearance",
+  "daemon": "launcher",
+  "surface": "Carousel"
+}

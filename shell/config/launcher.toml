@@ -10,7 +10,8 @@ launcherIconSize = 20
 launcherIconSlot = 24
 launcherTextGap = 10
 launcherHintShade = 1.5
-launcherMaxRows = 12  # 4..20
+launcherRows = 8  # 4..20, rows shown in every launcher mode
+launcherEmpty = "Nothing here"
 launcherCopyHint = "click to copy to clipboard"
 launcherClipTimeFormat = "h:mm AP"
 launcherSpotlight = true  # false = the box with the list under the field
@@ -18,7 +19,6 @@ launcherSpotlightWidth = 560
 launcherSpotlightInputHeight = 52
 launcherSpotlightQuerySize = 32
 launcherSpotlightFontSize = 20
-launcherSpotlightMaxRows = 8  # 4..16
 launcherSpotlightTop = 0.25  # fraction of the screen height
 launcherGrid = false  # true = app icon grid under the spotlight field
 launcherGridColumns = 7  # 3..10
