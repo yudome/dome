@@ -6,6 +6,7 @@
 4. No comments in code. Replies in TLDR: fewest words.
 5. The maintainer's name appears only in attribution metadata (plugin `author`, copyright/licence). Never in code, config, paths, docs, tests, fixtures, mock data or the VM guest. Use `user`, `$USER`, `HOME` or `~`.
 6. Test visible and session-level changes in a VM, never on the user's desktop. `yudae vm create` with no name gives your own VM; pass that name to every `yudae vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`yudae vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
+7. Logic lives in the daemon. QML only draws the snapshot and sends one command per user action. Building, filtering, ranking or deciding what is active, reading files or system state, and multi-step actions belong in `yudaemond`; if the daemon lacks it, add it there first.
 
 # Load before working
 
