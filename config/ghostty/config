@@ -47,3 +47,12 @@ keybind = ctrl+d=new_split:right
 keybind = ctrl+shift+d=new_split:down
 keybind = ctrl+t=new_tab
 keybind = ctrl+w=close_surface
+
+keybind = ctrl+alt+arrow_left=goto_split:left
+keybind = ctrl+alt+arrow_down=goto_split:down
+keybind = ctrl+alt+arrow_up=goto_split:up
+keybind = ctrl+alt+arrow_right=goto_split:right
+keybind = ctrl+alt+h=goto_split:left
+keybind = ctrl+alt+j=goto_split:down
+keybind = ctrl+alt+k=goto_split:up
+keybind = ctrl+alt+l=goto_split:right
