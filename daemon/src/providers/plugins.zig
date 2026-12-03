@@ -183,6 +183,29 @@ pub const Plugins = struct {
 		return self;
 	}
 
+	pub fn themeRows(self: *Plugins, arena: Allocator) ![]ThemeRow {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		const out = try arena.alloc(ThemeRow, self.themes.len);
+		for (self.themes, out) |theme, *row| {
+			const accents = try arena.alloc([]const u8, theme.accents.len);
+			for (theme.accents, accents) |accent, *copy| copy.* = try arena.dupe(u8, accent);
+
+			row.* = .{
+				.id = try arena.dupe(u8, theme.id),
+				.active = theme.active,
+				.surface = try arena.dupe(u8, theme.surface),
+				.foreground = try arena.dupe(u8, theme.foreground),
+				.accents = accents,
+				.cover = try arena.dupe(u8, theme.cover),
+				.background = try arena.dupe(u8, theme.background),
+			};
+		}
+
+		return out;
+	}
+
 	pub fn provider(self: *Plugins) hubmod.Provider {
 		return .{ .key = "plugins", .ctx = self, .render = renderThunk };
 	}

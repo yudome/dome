@@ -119,6 +119,64 @@ fn syncThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
 	return context.hub.syncSnapshot(allocator_);
 }
 
+fn applyWallpaper(context: *Context, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
+	if (wallpaper.pluginId(path)) |id| {
+		var arena = std.heap.ArenaAllocator.init(context.allocator);
+		defer arena.deinit();
+		if (plugins.enabledWallpaper(context.io, arena.allocator(), id)) |found| {
+			context.wallpaper.save(path);
+			if (band > 0) context.ink.set(band, null);
+			context.ink.scene(true);
+			context.ink.sceneStill(id);
+			if (found.ink.len > 0) context.ink.paintAll(found.ink);
+			context.terminal.apply(id);
+		}
+	} else if (path.len > 0) {
+		if (output.len == 0) {
+			context.wallpaper.save(path);
+			if (context.terminal.active()) context.terminal.apply("");
+			context.ink.scene(false);
+		}
+		context.ink.apply(path, band, transition, fade, output);
+	}
+}
+
+fn callJson(context: *Context, arena: std.mem.Allocator, target: enum { theme, font }, args: anytype) void {
+	const body = std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(args, .{})}) catch return;
+	const parsed = json.parse(arena, body) catch return;
+
+	_ = switch (target) {
+		.theme => context.plugins.call("theme", parsed.value, arena),
+		.font => context.config.call("set", parsed.value, arena),
+	} catch {};
+}
+
+fn activateAppearance(context: *Context, id: []const u8) bool {
+	var arena_state = std.heap.ArenaAllocator.init(context.allocator);
+	defer arena_state.deinit();
+	const arena = arena_state.allocator();
+
+	if (std.mem.startsWith(u8, id, "wallpaper:")) {
+		applyWallpaper(context, id["wallpaper:".len..], 0, "", true, "");
+	} else if (std.mem.startsWith(u8, id, "color:")) {
+		callJson(context, arena, .theme, .{ .id = id["color:".len..] });
+	} else if (std.mem.startsWith(u8, id, "theme:")) {
+		const theme = id["theme:".len..];
+		callJson(context, arena, .theme, .{ .id = theme });
+
+		const rows = context.plugins.themeRows(arena) catch return true;
+		for (rows) |row| {
+			if (std.mem.eql(u8, row.id, theme) and row.background.len > 0) applyWallpaper(context, row.background, 0, "", true, "");
+		}
+	} else if (std.mem.startsWith(u8, id, "font:")) {
+		callJson(context, arena, .font, .{ .key = "fontFamily", .value = id["font:".len..] });
+	} else {
+		return false;
+	}
+
+	return true;
+}
+
 fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
 
@@ -225,7 +283,7 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 		if (copy.len > 0) context.launcher.copyClip(copy);
 
 		const activate = json.textAt(l_cmd, "activate");
-		if (activate.len > 0) context.launcher.activate(activate);
+		if (activate.len > 0 and !activateAppearance(context, activate)) context.launcher.activate(activate);
 
 		const copy_text = json.textAt(l_cmd, "copyText");
 		if (json.field(l_cmd, "copyText") != null) context.launcher.copyText(copy_text);
@@ -331,30 +389,8 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 
 	if (json.field(value, "wallpaper")) |wp_cmd| {
 		if (json.field(wp_cmd, "apply")) |target| {
-			const path = json.textAt(target, "path");
-			const band = json.integer(json.field(target, "band"));
-
-			if (wallpaper.pluginId(path)) |id| {
-				var arena = std.heap.ArenaAllocator.init(context.allocator);
-				defer arena.deinit();
-				if (plugins.enabledWallpaper(context.io, arena.allocator(), id)) |found| {
-					context.wallpaper.save(path);
-					if (band > 0) context.ink.set(band, null);
-					context.ink.scene(true);
-					context.ink.sceneStill(id);
-					if (found.ink.len > 0) context.ink.paintAll(found.ink);
-					context.terminal.apply(id);
-				}
-			} else if (path.len > 0) {
-				const fade = if (json.field(target, "fade")) |_| json.flag(target, "fade") else true;
-				const output = json.textAt(target, "output");
-				if (output.len == 0) {
-					context.wallpaper.save(path);
-					if (context.terminal.active()) context.terminal.apply("");
-					context.ink.scene(false);
-				}
-				context.ink.apply(path, band, json.textAt(target, "transition"), fade, output);
-			}
+			const fade = if (json.field(target, "fade")) |_| json.flag(target, "fade") else true;
+			applyWallpaper(context, json.textAt(target, "path"), json.integer(json.field(target, "band")), json.textAt(target, "transition"), fade, json.textAt(target, "output"));
 		}
 
 		const scene = context.terminal.active();
@@ -690,6 +726,7 @@ fn run(io: std.Io) !void {
 
 	const launcher_provider = try launcher.Launcher.create(allocator, io, hub);
 	launcher_provider.attach(apps_provider, system_provider, windows_provider);
+	launcher_provider.attachAppearance(wallpaper_provider, plugins_provider);
 	try hub.add(launcher_provider.provider());
 
 	const media_provider = try media.Media.create(allocator, io, hub);

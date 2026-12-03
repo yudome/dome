@@ -5,6 +5,8 @@ const sysmod = @import("system.zig");
 const windowsmod = @import("windows.zig");
 const vmsmod = @import("vms.zig");
 const clipwatch = @import("clipwatch.zig");
+const wallpapermod = @import("wallpaper.zig");
+const pluginsmod = @import("plugins.zig");
 const cachepaths = @import("../primitives/paths.zig");
 const filesmod = @import("files/index.zig");
 const findmod = @import("files/find.zig");
@@ -50,6 +52,11 @@ const glyph_process = "\u{f0874}";
 const glyph_vm = "\u{f0379}";
 const glyph_disk = "\u{f0a0}";
 const glyph_power = "\u{f011}";
+const glyph_appearance = "\u{f1fc}";
+const glyph_theme = "\u{f042}";
+const glyph_colors = "\u{f043}";
+const glyph_fonts = "\u{f031}";
+const glyph_live = "\u{f04b}";
 const glyph_prompt = "\u{ea6d}";
 const glyph_emoji = "\u{f118}";
 const glyph_caffeine = "\u{f0f4}";
@@ -63,7 +70,6 @@ const Mode = struct {
 
 const modes = [_]Mode{
 	.{ .mode = "clipboard", .name = "Clipboard", .mark = "", .glyph = glyph_clip },
-	.{ .mode = "wallpaper", .name = "Appearance", .mark = "~", .glyph = glyph_wallpaper },
 	.{ .mode = "procs", .name = "Processes", .mark = "%", .glyph = glyph_process },
 	.{ .mode = "vms", .name = "Virtual machines", .mark = "", .glyph = glyph_vm },
 	.{ .mode = "disk", .name = "Disk", .mark = "", .glyph = glyph_disk },
@@ -74,10 +80,20 @@ const Group = struct {
 	id: []const u8,
 	name: []const u8,
 	glyph: []const u8,
+	page: Page = .none,
 };
+
+const Page = enum { none, images, live, themes, colors, fonts };
 
 const groups = [_]Group{
 	.{ .id = "apps", .name = "Apps", .glyph = glyph_apps },
+	.{ .id = "appearance", .name = "Appearance", .glyph = glyph_appearance },
+	.{ .id = "appearance/wallpaper", .name = "Wallpaper", .glyph = glyph_wallpaper },
+	.{ .id = "appearance/wallpaper/images", .name = "Images", .glyph = glyph_image, .page = .images },
+	.{ .id = "appearance/wallpaper/live", .name = "Live", .glyph = glyph_live, .page = .live },
+	.{ .id = "appearance/theme", .name = "Theme", .glyph = glyph_theme, .page = .themes },
+	.{ .id = "appearance/colors", .name = "Colors", .glyph = glyph_colors, .page = .colors },
+	.{ .id = "appearance/fonts", .name = "Fonts", .glyph = glyph_fonts, .page = .fonts },
 	.{ .id = "power", .name = "Power", .glyph = glyph_power },
 };
 
@@ -156,6 +172,11 @@ const Row = struct {
 	last: i64 = 0,
 	power: i64 = 0,
 	detail: []const u8 = "",
+	active: bool = false,
+	thumb: []const u8 = "",
+	surface: []const u8 = "",
+	foreground: []const u8 = "",
+	accents: []const []const u8 = &.{},
 };
 
 const RowOut = struct {
@@ -172,6 +193,11 @@ const RowOut = struct {
 	image: bool,
 	pid: i32,
 	detail: []const u8,
+	active: ?bool = null,
+	thumb: ?[]const u8 = null,
+	surface: ?[]const u8 = null,
+	foreground: ?[]const u8 = null,
+	accents: ?[]const []const u8 = null,
 };
 
 const PageOut = struct {
@@ -235,6 +261,10 @@ pub const Launcher = struct {
 	clip_path: []u8 = &.{},
 	clip_id: []u8 = &.{},
 	clip_words: i64 = 0,
+	wallpaper: ?*wallpapermod.Wallpaper = null,
+	plugins: ?*pluginsmod.Plugins = null,
+	fonts: []const []const u8 = &.{},
+	fonts_read: bool = false,
 	index: ?*Index = null,
 	index_tried: bool = false,
 	index_mutex: std.Io.Mutex = .init,
@@ -292,6 +322,84 @@ pub const Launcher = struct {
 
 	pub fn attachVms(self: *Launcher, vms: *vmsmod.Vms) void {
 		self.vms = vms;
+	}
+
+	pub fn attachAppearance(self: *Launcher, wallpaper: *wallpapermod.Wallpaper, plugins: *pluginsmod.Plugins) void {
+		self.wallpaper = wallpaper;
+		self.plugins = plugins;
+	}
+
+	fn pageRows(self: *Launcher, arena: Allocator, id: []const u8, search: []const u8) ![]Row {
+		const node = groupOf(id) orelse return &.{};
+		var rows: std.ArrayListUnmanaged(Row) = .empty;
+
+		switch (node.page) {
+			.none => {},
+			.images, .live => if (self.wallpaper) |source| {
+				const list = try source.listing(arena);
+
+				if (node.page == .images) {
+					for (list.list) |entry| try rows.append(arena, .{
+						.id = try std.fmt.allocPrint(arena, "wallpaper:{s}", .{entry.path}),
+						.kind = "wallpaper",
+						.name = entry.name,
+						.glyph = glyph_image,
+						.thumb = if (entry.thumb.len > 0) entry.thumb else entry.path,
+						.active = std.mem.eql(u8, entry.path, list.active),
+					});
+				} else {
+					for (list.plugins) |entry| try rows.append(arena, .{
+						.id = try std.fmt.allocPrint(arena, "wallpaper:{s}", .{entry.value}),
+						.kind = "wallpaper",
+						.name = entry.title,
+						.glyph = glyph_live,
+						.thumb = entry.preview,
+						.active = std.mem.eql(u8, entry.value, list.active),
+					});
+				}
+			},
+			.themes, .colors => if (self.plugins) |source| {
+				const colors = node.page == .colors;
+
+				for (try source.themeRows(arena)) |theme| try rows.append(arena, .{
+					.id = try std.fmt.allocPrint(arena, "{s}:{s}", .{ if (colors) "color" else "theme", theme.id }),
+					.kind = if (colors) "color" else "theme",
+					.name = theme.id,
+					.glyph = glyph_theme,
+					.thumb = if (colors) "" else theme.cover,
+					.surface = theme.surface,
+					.foreground = theme.foreground,
+					.accents = theme.accents,
+					.active = theme.active,
+				});
+			},
+			.fonts => {
+				if (!self.fonts_read) {
+					self.fonts_read = true;
+					const result = exec.run(self.io, self.allocator, &.{ "fc-list", "--format", "%{family[0]}\\n", ":lang=en" }) catch null;
+
+					if (result) |found| {
+						defer found.deinit(self.allocator);
+						self.fonts = fontFamilies(self.allocator, found.out) catch &.{};
+					}
+				}
+
+				var current: []const u8 = "";
+				if (config.Config.load(self.io, arena)) |cfg| {
+					current = cfg.string("fontFamily", arena) orelse "";
+				} else |_| {}
+
+				for (self.fonts) |family| try rows.append(arena, .{
+					.id = try std.fmt.allocPrint(arena, "font:{s}", .{family}),
+					.kind = "font",
+					.name = family,
+					.glyph = glyph_fonts,
+					.active = std.mem.eql(u8, family, current),
+				});
+			},
+		}
+
+		return pageFilter(arena, rows.items, search);
 	}
 
 	pub fn provider(self: *Launcher) hubmod.Provider {
@@ -1096,7 +1204,13 @@ pub const Launcher = struct {
 			};
 		}
 
-		if (groupOf(group) != null) {
+		if (groupOf(group)) |node| {
+			if (node.page != .none) {
+				const page = std.fmt.allocPrint(arena, "page:{s}", .{group}) catch "page:";
+
+				return .{ .mode = page, .prompt = node.glyph, .search = query, .empty = "Nothing here yet" };
+			}
+
 			const mode = std.fmt.allocPrint(arena, "group:{s}", .{group}) catch "group:";
 
 			return .{ .mode = mode, .prompt = glyph_prompt, .search = query, .empty = "Nothing here" };
@@ -1147,10 +1261,11 @@ pub const Launcher = struct {
 
 		if (std.mem.eql(u8, mode, "emoji")) return self.buildEmoji(arena, search);
 
-		if (std.mem.eql(u8, mode, "wallpaper")) return rows.items;
 
 		if (std.mem.startsWith(u8, mode, "group:")) {
 			const id = mode["group:".len..];
+
+			try childRows(arena, id, &rows);
 
 			if (std.mem.eql(u8, id, "apps")) {
 				self.appsView(arena, search, &rows) catch {};
@@ -1159,11 +1274,13 @@ pub const Launcher = struct {
 			return self.rankOrWeb(arena, rows.items, search, false);
 		}
 
+		if (std.mem.startsWith(u8, mode, "page:")) return self.pageRows(arena, mode["page:".len..], search) catch rows.items;
+
 		if (mode.len > 0) return rows.items;
 
 		if (self.caffeineRows(arena, search) catch null) |caff| return caff;
 
-		self.modeRows(arena, mode, search, &rows) catch {};
+		modeRows(arena, search, &rows) catch {};
 		if (search.len == 0 and !self.all) return rows.items;
 		self.savedRows(arena, &rows) catch {};
 		self.appsView(arena, search, &rows) catch {};
@@ -1245,11 +1362,13 @@ pub const Launcher = struct {
 		});
 	}
 
-	fn modeRows(self: *Launcher, arena: Allocator, mode: []const u8, search: []const u8, rows: *std.ArrayListUnmanaged(Row)) !void {
-		_ = self;
-		_ = mode;
-		_ = search;
+	fn childRows(arena: Allocator, parent: []const u8, rows: *std.ArrayListUnmanaged(Row)) !void {
+		for (groups) |entry| {
+			if (std.mem.eql(u8, parentOf(entry.id), parent) and !std.mem.eql(u8, entry.id, parent)) try appendGroup(arena, entry, rows);
+		}
+	}
 
+	fn modeRows(arena: Allocator, search: []const u8, rows: *std.ArrayListUnmanaged(Row)) !void {
 		for (groups) |entry| {
 			if (!std.mem.eql(u8, entry.id, "apps")) continue;
 
@@ -1270,6 +1389,7 @@ pub const Launcher = struct {
 
 		for (groups) |entry| {
 			if (std.mem.eql(u8, entry.id, "apps")) continue;
+			if (parentOf(entry.id).len > 0 and search.len == 0) continue;
 
 			try appendGroup(arena, entry, rows);
 		}
@@ -1848,8 +1968,7 @@ pub const Launcher = struct {
 
 		var out = kept.items;
 		const wants_calc = allow_calc and search.len > 0 and
-			!std.mem.startsWith(u8, search, "%") and
-			!std.mem.startsWith(u8, search, "~");
+			!std.mem.startsWith(u8, search, "%");
 
 		if (wants_calc) {
 			if (calc.evaluate(arena, search)) |entry| {
@@ -1908,6 +2027,11 @@ pub const Launcher = struct {
 				.image = row.image,
 				.pid = row.pid,
 				.detail = if (row.detail.len > 0) row.detail else detailOf(arena, row) catch "",
+				.active = if (row.active) true else null,
+				.thumb = if (row.thumb.len > 0) row.thumb else null,
+				.surface = if (row.surface.len > 0) row.surface else null,
+				.foreground = if (row.foreground.len > 0) row.foreground else null,
+				.accents = if (row.accents.len > 0) row.accents else null,
 			});
 		}
 
@@ -1931,7 +2055,7 @@ pub const Launcher = struct {
 			.intent = .{ .query = self.query, .forced = self.forced, .group = self.group },
 			.results = results.items,
 			.clip = .{ .id = self.clip_id, .pages = pages.items, .more = at < self.clip_full.len, .path = self.clip_path, .time = self.clipTime(), .words = self.clip_words },
-		}, .{})});
+		}, .{ .emit_null_optional_fields = false })});
 	}
 };
 
@@ -2222,6 +2346,51 @@ fn groupOf(id: []const u8) ?Group {
 	}
 
 	return null;
+}
+
+fn fontFamilies(allocator: Allocator, text: []const u8) ![]const []const u8 {
+	var out: std.ArrayListUnmanaged([]const u8) = .empty;
+	var lines = std.mem.tokenizeScalar(u8, text, '\n');
+
+	outer: while (lines.next()) |raw| {
+		const family = std.mem.trim(u8, raw, " \t\r");
+		if (family.len == 0 or std.mem.indexOfAny(u8, family, ".[") != null) continue;
+
+		for (out.items) |seen| if (std.mem.eql(u8, seen, family)) continue :outer;
+		try out.append(allocator, try allocator.dupe(u8, family));
+	}
+
+	std.mem.sort([]const u8, out.items, {}, struct {
+		fn less(_: void, a: []const u8, b: []const u8) bool {
+			return std.ascii.lessThanIgnoreCase(a, b);
+		}
+	}.less);
+
+	return out.toOwnedSlice(allocator);
+}
+
+fn pageFilter(arena: Allocator, rows: []Row, search: []const u8) []Row {
+	if (search.len == 0) return rows;
+
+	var kept: std.ArrayListUnmanaged(Row) = .empty;
+
+	for (rows) |row| {
+		var next = row;
+		next.score = rowScore(arena, row, search) orelse continue;
+		kept.append(arena, next) catch continue;
+	}
+
+	std.mem.sort(Row, kept.items, {}, struct {
+		fn less(_: void, a: Row, b: Row) bool {
+			return a.score > b.score;
+		}
+	}.less);
+
+	return kept.items;
+}
+
+fn parentOf(id: []const u8) []const u8 {
+	return id[0 .. std.mem.lastIndexOfScalar(u8, id, '/') orelse 0];
 }
 
 fn emptyOf(mode: []const u8) []const u8 {
@@ -2645,7 +2814,6 @@ test "every mode id renders rows of its own kind" {
 		if (std.mem.eql(u8, mode.mode, "clipboard")) try std.testing.expectEqual(@as(usize, 1), rows.len);
 		if (std.mem.eql(u8, mode.mode, "procs")) try std.testing.expectEqual(@as(usize, 1), rows.len);
 		if (std.mem.eql(u8, mode.mode, "emoji")) try std.testing.expectEqual(@as(usize, max_results), rows.len);
-		if (std.mem.eql(u8, mode.mode, "wallpaper")) try std.testing.expectEqual(@as(usize, 0), rows.len);
 	}
 }
 
@@ -2670,6 +2838,34 @@ test "the forced mode wins and an unknown token is home" {
 
 	const group = self.effective(allocator, "", "apps", "");
 	try std.testing.expectEqualStrings("group:apps", group.mode);
+
+	const page = self.effective(allocator, "", "appearance/fonts", "");
+	try std.testing.expectEqualStrings("page:appearance/fonts", page.mode);
+
+	var rows: std.ArrayListUnmanaged(Row) = .empty;
+	try Launcher.childRows(allocator, "appearance", &rows);
+	try std.testing.expectEqual(@as(usize, 4), rows.items.len);
+	try std.testing.expectEqualStrings("appearance/wallpaper", rows.items[0].group);
+
+	rows = .empty;
+	try Launcher.childRows(allocator, "appearance/wallpaper", &rows);
+	try std.testing.expectEqual(@as(usize, 2), rows.items.len);
+	try std.testing.expectEqualStrings("page:appearance/wallpaper/images", self.effective(allocator, "", rows.items[0].group, "").mode);
+
+	var home: std.ArrayListUnmanaged(Row) = .empty;
+	try Launcher.modeRows(allocator, "", &home);
+	for (home.items) |row| try std.testing.expect(parentOf(row.group).len == 0);
+
+	const families = try fontFamilies(allocator, "Zed\nalpha\ncursor.pcf\nFixed [Misc]\nZed\n\n");
+	try std.testing.expectEqual(@as(usize, 2), families.len);
+	try std.testing.expectEqualStrings("alpha", families[0]);
+
+	var named = [_]Row{
+		.{ .id = "a", .kind = "font", .name = "Noto Sans", .glyph = "" },
+		.{ .id = "b", .kind = "font", .name = "Hack", .glyph = "" },
+	};
+	try std.testing.expectEqual(@as(usize, 2), pageFilter(allocator, &named, "").len);
+	try std.testing.expectEqualStrings("Hack", pageFilter(allocator, &named, "hac")[0].name);
 
 	const unknown_group = self.effective(allocator, "", "nope", "");
 	try std.testing.expectEqualStrings("", unknown_group.mode);

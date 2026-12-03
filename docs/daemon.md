@@ -39,6 +39,10 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 
 A provider registers its commands by key. `yudae call <target> <method> [args...]` sends `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. The daemon routes the target to the provider; the provider validates the method.
 
+## Launcher menus
+
+Menus are the `groups` table in `providers/launcher.zig`: an id is a path (`appearance/wallpaper/images`), its children are the ids one segment deeper, and a node with a `page` serves its own rows as mode `page:<id>`. Page rows carry `active`, and `thumb`, `surface`, `foreground`, `accents` when they apply; search ranks them with the same scorer as every launcher row. `launcher.activate` with `wallpaper:<path>`, `theme:<id>` (theme and its background), `color:<id>` (theme only) or `font:<family>` (`fontFamily`) applies it in the daemon and leaves the launcher open. Fonts come from `fc-list :lang=en`, read once.
+
 ## Settings
 
 Every settings category is one file under `shell/config/`. Adding a setting means adding a line to that category's file; a key needs no registration, its type comes from its value. A trailing comment documents it: `# 4..30` is the range, `# icon | text` the choices. All font glyphs live in `icons.toml`.

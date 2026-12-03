@@ -49,7 +49,7 @@ const Entry = struct {
 	preview: []u8,
 };
 
-const EntryOut = struct {
+pub const EntryOut = struct {
 	path: []const u8,
 	name: []const u8,
 	thumb: []const u8,
@@ -63,7 +63,7 @@ const Work = struct {
 	preview: []u8,
 };
 
-const PluginOut = struct {
+pub const PluginOut = struct {
 	id: []const u8,
 	value: []const u8,
 	title: []const u8,
@@ -487,6 +487,36 @@ pub const Wallpaper = struct {
 				.preview = self.allocator.dupe(u8, "") catch continue,
 			}) catch continue;
 		}
+	}
+
+	pub const Listing = struct {
+		active: []const u8,
+		list: []const EntryOut,
+		plugins: []const PluginOut,
+	};
+
+	pub fn listing(self: *Wallpaper, arena: Allocator) !Listing {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		const list = try arena.alloc(EntryOut, self.entries.items.len);
+		for (self.entries.items, list) |entry, *out| out.* = .{
+			.path = try arena.dupe(u8, entry.path),
+			.name = try arena.dupe(u8, entry.name),
+			.thumb = try arena.dupe(u8, entry.thumb),
+			.preview = try arena.dupe(u8, entry.preview),
+		};
+
+		const found = try arena.alloc(PluginOut, self.found.len);
+		for (self.found, found) |plugin, *out| out.* = .{
+			.id = try arena.dupe(u8, plugin.id),
+			.value = try std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{plugin.id}),
+			.title = try arena.dupe(u8, plugin.title),
+			.atlas = try arena.dupe(u8, plugin.atlas),
+			.preview = try arena.dupe(u8, plugin.preview),
+		};
+
+		return .{ .active = try arena.dupe(u8, self.active), .list = list, .plugins = found };
 	}
 
 	pub fn activePath(self: *Wallpaper, allocator: Allocator) ?[]u8 {
