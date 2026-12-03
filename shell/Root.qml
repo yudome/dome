@@ -14,6 +14,14 @@ import "features/wallpaper"
 ShellRoot {
 	id: shellRoot
 
+	Connections {
+		target: Quickshell
+
+		function onReloadCompleted() {
+			Quickshell.inhibitReloadPopup();
+		}
+	}
+
 	property double hyprBootAt: Date.now()
 
 	function launcher() {
