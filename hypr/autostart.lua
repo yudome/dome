@@ -2,7 +2,7 @@ local programs = require("programs")
 
 return {
     -- { "foot", "foot --server" },
-    { "alacritty", "alacritty --daemon --socket $XDG_RUNTIME_DIR/alacritty.sock" },
+    { "ghostty", "sh -c 'systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user start app-com.mitchellh.ghostty.service'" },
     { "quickshell", programs.quickshell },
     { "polkit-gnome-au", "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1" },
 }

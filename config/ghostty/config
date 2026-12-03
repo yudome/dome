@@ -13,6 +13,8 @@ window-theme = ghostty
 window-padding-x = 0
 window-padding-y = 0
 
+quit-after-last-window-closed = false
+
 background = #000000
 foreground = #d8d8d8
 palette = 0=#000000
@@ -33,10 +35,15 @@ palette = 14=#66ffff
 palette = 15=#ffffff
 
 keybind = shift+enter=text:\x1b\r
-keybind = alt+left=text:\x1bb
-keybind = alt+right=text:\x1bf
 keybind = ctrl+left=text:\x01
 keybind = ctrl+right=text:\x05
 
 custom-shader = shaders/warp.glsl
 custom-shader-animation = always
+
+split-divider-color = #333333
+
+keybind = ctrl+d=new_split:right
+keybind = ctrl+shift+d=new_split:down
+keybind = ctrl+t=new_tab
+keybind = ctrl+w=close_surface

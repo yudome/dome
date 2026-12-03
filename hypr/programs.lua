@@ -4,8 +4,7 @@ local guest = require("guest").guest
 local shell = guest and "shell-guest.qml" or "shell.qml"
 
 return {
-    terminal       = "alacritty msg -s $XDG_RUNTIME_DIR/alacritty.sock create-window",
-    -- terminal    = "footclient",
+    terminal       = "ghostty +new-window",
     fileManager    = "nautilus",
     browser        = "helium-browser",
     session        = "command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'",
