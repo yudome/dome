@@ -1,0 +1,42 @@
+command = /usr/sbin/zsh
+
+font-family = GoogleSansCode Nerd Font
+font-size = 14
+
+cursor-style = bar
+cursor-style-blink = false
+
+copy-on-select = clipboard
+
+window-decoration = none
+window-theme = ghostty
+window-padding-x = 0
+window-padding-y = 0
+
+background = #000000
+foreground = #d8d8d8
+palette = 0=#000000
+palette = 1=#ff3333
+palette = 2=#33ff33
+palette = 3=#ffcc33
+palette = 4=#3366ff
+palette = 5=#ff33ff
+palette = 6=#33ffff
+palette = 7=#cdcdcd
+palette = 8=#666666
+palette = 9=#ff6666
+palette = 10=#66ff66
+palette = 11=#ffff66
+palette = 12=#6666ff
+palette = 13=#ff66ff
+palette = 14=#66ffff
+palette = 15=#ffffff
+
+keybind = shift+enter=text:\x1b\r
+keybind = alt+left=text:\x1bb
+keybind = alt+right=text:\x1bf
+keybind = ctrl+left=text:\x01
+keybind = ctrl+right=text:\x05
+
+custom-shader = shaders/warp.glsl
+custom-shader-animation = always
