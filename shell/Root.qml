@@ -333,7 +333,6 @@ ShellRoot {
 
 	Launcher {
 		id: launcherWindow
-		alwaysMapped: true
 		onPowerRequested: shellRoot.powerMenu()
 	}
 

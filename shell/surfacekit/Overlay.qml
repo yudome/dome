@@ -8,7 +8,7 @@ PanelWindow {
 	id: root
 
 	property bool shown: false
-	property bool alwaysMapped: false
+	property bool alwaysMapped: true
 	property bool grabKeyboard: true
 	property bool scrim: false
 	property Item frame: null
