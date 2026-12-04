@@ -7,14 +7,13 @@ task("plugin")
 	set_category("action")
 	set_menu {
 		usage = "xmake plugin",
-		description = "build every plugin, hypr included",
+		description = "build every plugin through yudaemond, hypr included",
 	}
 	on_run(function ()
-		local state = path.join(os.getenv("XDG_STATE_HOME") or path.join(os.getenv("HOME"), ".local", "state"), "yudae", "build")
-		for _, makefile in ipairs(os.files(path.join(dir, "*", "Makefile"))) do
-			local plugin_dir = path.directory(makefile)
-			local id = path.filename(plugin_dir)
-			os.execv("make", { "-C", plugin_dir, "OUT=" .. path.join(state, id) })
+		local daemon = path.join(root, "build", "bin", "yudaemond")
+		for _, manifest in ipairs(os.files(path.join(dir, "*", "plugin.toml"))) do
+			local id = path.filename(path.directory(manifest))
+			os.execv(daemon, { "plugin", "build", id })
 			print("built " .. id)
 		end
 	end)

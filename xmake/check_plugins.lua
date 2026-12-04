@@ -1,59 +1,15 @@
 local util = import("util")
+import("core.base.json")
 local trim = util.trim
 function run(root)
-	local function strip_comment(line)
-		local quoted, escaped = false, false
-		for i = 1, #line do
-			local c = line:sub(i, i)
-			if escaped then escaped = false
-			elseif c == "\\" and quoted then escaped = true
-			elseif c == '"' then quoted = not quoted
-			elseif c == "#" and not quoted then return line:sub(1, i - 1) end
-		end
-		return line
-	end
-	local function parse_value(raw)
-		raw = trim(raw)
-		if raw:sub(1, 1) == '"' and raw:sub(-1) == '"' then return raw:sub(2, -2) end
-		if raw == "true" then return true end
-		if raw == "false" then return false end
-		local list = raw:match("^%[(.*)%]$")
-		if list then
-			local items = {}
-			for item in list:gmatch('"([^"]*)"') do items[#items + 1] = item end
-			if #items == 0 then
-				for item in list:gmatch("[^,]+") do items[#items + 1] = tonumber(trim(item)) or trim(item) end
-			end
-			return items
-		end
-		return tonumber(raw) or raw
-	end
-	local function parse_toml(text)
-		local out, current = {}, nil
-		for line in (text .. "\n"):gmatch("([^\n]*)\n") do
-			local code = trim(strip_comment(line))
-			if code ~= "" then
-				local header = code:match("^%[([^%]]+)%]$")
-				if header then
-					current = {}
-					out[header] = current
-				else
-					local key, raw = code:match("^([%w_%-]+)%s*=%s*(.+)$")
-					if not key then return nil, "cannot parse line " .. code end
-					current = current or out
-					current[key] = parse_value(raw)
-				end
-			end
-		end
-		return out
-	end
 	local function color_keys(root)
-		local body = io.readfile(path.join(root, "shell", "services", "Config.qml")) or ""
 		local keys = {}
-		for name, hex in body:gmatch('settings%.(%w+) !== undefined %? settings%.%w+ : "(#[%x]+)"') do
-			local size = #hex - 1
-			if size == 6 or size == 8 then
-				keys[name] = true
+		for _, file in ipairs(os.files(path.join(root, "shell", "config", "*.toml"))) do
+			for name, hex in (io.readfile(file) or ""):gmatch('\n%s*(%w+)%s*=%s*"(#[%x]+)"') do
+				local size = #hex - 1
+				if size == 6 or size == 8 then
+					keys[name] = true
+				end
 			end
 		end
 		return keys
@@ -107,123 +63,17 @@ function run(root)
 		hypr_version = trim(out or "")
 		return hypr_version
 	end
-	local function manifest(plugin_dir, name)
-		local body = io.readfile(path.join(plugin_dir, "plugin.toml"))
-		if not body then
-			return nil, "missing plugin.toml"
+	local daemon = path.join(root, "build", "bin", "yudaemond")
+	local function manifest(plugin_dir)
+		if not os.isfile(daemon) then
+			return nil, "build yudaemond first: it validates the manifest"
 		end
-		local data, err = parse_toml(body)
-		if not data then
-			return nil, "bad plugin.toml: " .. err
+		local data = json.decode(os.iorunv("sh", { "-c", string.format("'%s' plugin manifest '%s' || true", daemon, plugin_dir) }) or "{}")
+		if not data.ok then
+			return nil, data.error or "yudaemond rejected plugin.toml"
 		end
-		local transition = data.kind == "transition"
-		local wallpaper = data.kind == "wallpaper"
-		for key in pairs(data) do
-			local extra = (transition and (key == "duration" or key == "easing" or key == "ink_at"))
-				or (wallpaper and (key == "engine" or key == "command" or key == "atlas" or key == "title" or key == "ink" or key == "settle" or key == "ease" or key == "curve"))
-			if not extra and key ~= "id" and key ~= "kind" and key ~= "version" and key ~= "requires" and key ~= "build" and key ~= "provides" then
-				return nil, "unknown manifest keys: " .. key
-			end
-		end
-		if type(data.id) ~= "string" or not data.id:match("^_?[a-z][a-z0-9%-]*$") then
-			return nil, "id must match ^_?[a-z][a-z0-9-]*$"
-		end
-		if data.id ~= name then
-			return nil, string.format("id %q does not match folder %q", data.id, name)
-		end
-		if data.kind ~= "hypr" and data.kind ~= "theme" and data.kind ~= "shell" and data.kind ~= "app" and data.kind ~= "zsh" and data.kind ~= "daemon" and not transition and not wallpaper then
-			return nil, string.format("unknown kind %q", tostring(data.kind))
-		end
-		if type(data.version) ~= "string" or data.version == "" then
-			return nil, "version must be a non-empty string"
-		end
-		if wallpaper then
-			for _, key in ipairs({ "build", "provides", "requires" }) do
-				if data[key] ~= nil then return nil, "wallpaper plugin has no " .. key end
-			end
-			if data.engine ~= "terminal" then
-				return nil, "engine must be \"terminal\""
-			end
-			if type(data.command) ~= "table" or #data.command == 0 then
-				return nil, "command must be a non-empty array of strings"
-			end
-			for _, arg in ipairs(data.command) do
-				if type(arg) ~= "string" or arg == "" then return nil, "command must be a non-empty array of strings" end
-			end
-			local atlas = data.atlas == nil and "ascii8" or data.atlas
-			if atlas ~= "ascii8" and atlas ~= "mono" then
-				return nil, "atlas must be ascii8 or mono"
-			end
-			if data.title ~= nil and type(data.title) ~= "string" then
-				return nil, "title must be a string"
-			end
-			if data.ink ~= nil and data.ink ~= "" and not (type(data.ink) == "string" and data.ink:match("^#%x%x%x%x%x%x$")) then
-				return nil, "ink must be #rrggbb"
-			end
-			for _, bound in ipairs({ { "settle", 0, 60000 }, { "ease", 0, 10000 } }) do
-				local value = data[bound[1]]
-				if value ~= nil and (type(value) ~= "number" or value % 1 ~= 0 or value < bound[2] or value > bound[3]) then
-					return nil, string.format("%s must be milliseconds in %d..%d", bound[1], bound[2], bound[3])
-				end
-			end
-			if data.curve ~= nil and (type(data.curve) ~= "number" or data.curve < 1 or data.curve > 8) then
-				return nil, "curve must be in 1..8"
-			end
-			return data
-		end
-		if transition then
-			for _, key in ipairs({ "build", "provides", "requires" }) do
-				if data[key] ~= nil then return nil, "transition plugin has no " .. key end
-			end
-			if type(data.duration) ~= "number" or data.duration <= 0 or data.duration > 10000 or data.duration % 1 ~= 0 then
-				return nil, "duration must be milliseconds in 1..10000"
-			end
-			local ink_at = data.ink_at == nil and 0.5 or data.ink_at
-			if type(ink_at) ~= "number" or ink_at < 0 or ink_at > 1 then
-				return nil, "ink_at must be in 0..1"
-			end
-			local easing = data.easing or { 0.25, 0.1, 0.25, 1 }
-			if type(easing) ~= "table" or #easing ~= 4 then
-				return nil, "easing must be four cubic-bezier numbers"
-			end
-			for _, value in ipairs(easing) do
-				if type(value) ~= "number" then return nil, "easing must be four cubic-bezier numbers" end
-			end
-			if easing[1] < 0 or easing[1] > 1 or easing[3] < 0 or easing[3] > 1 then
-				return nil, "easing x1 and x2 must be in 0..1"
-			end
-			return data
-		end
-		if type(data.build) ~= "string" or data.build == "" then
-			return nil, "build must be a non-empty command string"
-		end
-		if type(data.provides) ~= "table" or #data.provides == 0 then
-			return nil, "provides must be a non-empty array"
-		end
-		for _, item in ipairs(data.provides) do
-			if type(item) ~= "string" or item == "" then
-				return nil, "provides entries must be non-empty strings"
-			end
-			if item:sub(1, 1) == "/" or item:find("%.%.") then
-				return nil, "provides entry escapes the build dir: " .. item
-			end
-		end
-		if data.requires ~= nil then
-			if type(data.requires) ~= "table" then
-				return nil, "requires must be a table"
-			end
-			for key in pairs(data.requires) do
-				if key ~= "hyprland" then
-					return nil, "unknown requirement " .. key
-				end
-			end
-			if data.requires.hyprland then
-				local operator = constraint(data.requires.hyprland)
-				if not operator then
-					return nil, "bad requires.hyprland constraint " .. tostring(data.requires.hyprland)
-				end
-			end
-		end
+		if data.build == "" then data.build = nil end
+		if data.hyprland ~= "" then data.requires = { hyprland = data.hyprland } end
 		return data
 	end
 	local function binary(path_)
@@ -253,6 +103,16 @@ function run(root)
 		local before = {}
 		for _, file in ipairs(os.files(path.join(plugin_dir, "**"))) do
 			before[path.relative(file, plugin_dir)] = true
+		end
+		if data.build == nil then
+			for _, item in ipairs(data.provides) do
+				local from = path.join(plugin_dir, item)
+				if not os.isfile(from) then
+					return nil, "missing " .. item
+				end
+				os.cp(from, path.join(out, item), { rootdir = plugin_dir })
+			end
+			return out
 		end
 		local envs = os.getenvs()
 		envs.OUT = out
@@ -288,13 +148,12 @@ function run(root)
 		if not present then
 			return "theme plugin must provide theme.toml"
 		end
-		local body = io.readfile(path.join(out, "theme.toml"))
-		if not body then
+		if not os.isfile(path.join(out, "theme.toml")) then
 			return "build did not write theme.toml"
 		end
-		local theme, err = parse_toml(body)
-		if not theme then
-			return "bad theme.toml: " .. err
+		local theme = data.theme
+		if type(theme) ~= "table" then
+			return "bad theme.toml"
 		end
 		local allowed = color_keys(root)
 		local sections = 0
@@ -322,9 +181,6 @@ function run(root)
 		return nil
 	end
 	local function check_hypr(plugin_dir, data)
-		if not os.isfile(path.join(plugin_dir, "hypr.lua")) then
-			return "hypr plugin needs hypr.lua"
-		end
 		for _, item in ipairs(data.provides) do
 			if item:sub(-3) == ".so" or item:sub(-4) == ".bin" then
 				return nil
@@ -386,7 +242,6 @@ function run(root)
 		if not os.isfile(shader) then
 			return "transition plugin needs transition.frag"
 		end
-		local daemon = path.join(root, "build", "bin", "yudaemond")
 		if not os.isfile(daemon) then
 			return "build yudaemond first: it compiles the shader"
 		end
@@ -396,13 +251,7 @@ function run(root)
 		end
 		return nil
 	end
-	local function check_wallpaper(plugin_dir, data, body)
-		local list = body:match("command%s*=%s*%[(.-)%]")
-		local count = 0
-		for _ in (list or ""):gmatch('"[^"]*"') do count = count + 1 end
-		if count ~= #data.command or (list or ""):gsub('"[^"]*"', ""):find("[^%s,]") then
-			return "command must be an array of strings only"
-		end
+	local function check_wallpaper(plugin_dir, data)
 		for _, arg in ipairs(data.command) do
 			if not arg:find("^/") and not arg:find("^%-") and arg:find("[./]") then
 				local file = path.join(plugin_dir, arg)
@@ -431,7 +280,7 @@ function run(root)
 			if not path.filename(plugin_dir):match("^%.") then
 				count = count + 1
 				local name = path.filename(plugin_dir)
-				local data, why = manifest(plugin_dir, name)
+				local data, why = manifest(plugin_dir)
 				if not data then
 					return nil, string.format("%s: %s", name, why)
 				end
@@ -447,11 +296,11 @@ function run(root)
 					return nil, name .. ": " .. bad
 				end
 				if data.kind == "wallpaper" then
-					local why_wallpaper = check_wallpaper(plugin_dir, data, io.readfile(path.join(plugin_dir, "plugin.toml")))
+					local why_wallpaper = check_wallpaper(plugin_dir, data)
 					if why_wallpaper then
 						return nil, name .. ": " .. why_wallpaper
 					end
-					print(string.format("ok %s (%s, %s)", name, data.kind, data.engine))
+					print(string.format("ok %s (%s, terminal)", name, data.kind))
 				elseif data.kind == "transition" then
 					local why_transition = check_transition(plugin_dir)
 					if why_transition then

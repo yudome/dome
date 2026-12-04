@@ -7,11 +7,11 @@ One standard to make, load and share anything that modifies the system: Hyprland
 ```
 plugins/<id>/
   plugin.toml
-  Makefile
+  Makefile        only when something is compiled or rendered
   src/ ...
-  hypr.lua        hypr only
-  prompt.zsh      zsh only, rendered by make
-  theme.toml      theme source, rendered by make
+  hypr.lua        hypr only, optional
+  prompt.zsh      zsh only
+  theme.toml      theme only
 ```
 
 `templates/_template-hypr/`, `_template-theme/`, `_template-shell/`, `_template-app/`, `_template-zsh/`, `_template-daemon/`, `_template-transition/` and `_template-wallpaper/` are working examples. Copy one into `plugins/<id>` and rename every `_template-*` name.
@@ -35,10 +35,10 @@ hyprland = ">=0.50"
 | `kind` | `hypr`, `theme`, `shell`, `app`, `zsh`, `daemon`, `transition` or `wallpaper` |
 | `version` | free string |
 | `requires` | optional; only `hyprland`, with `>=`, `<=`, `>`, `<` or `=` and a dotted version |
-| `build` | command run in the folder with `OUT` in the environment; `make` sees `OUT=<dir>` |
-| `provides` | relative paths the build must write under `OUT`; no `..`, no absolute paths |
+| `build` | optional command run in the folder with `OUT` in the environment; `make` sees `OUT=<dir>`. Without it each `provides` file is copied from the folder as it is |
+| `provides` | relative paths the build must write under `OUT` (or that exist in the folder when there is no `build`); no `..`, no absolute paths |
 
-Unknown keys are rejected so a typo never turns into a silently ignored field.
+Unknown keys are rejected so a typo never turns into a silently ignored field. `yudae plugin manifest <dir>` prints a manifest as the loader reads it, or the reason it is rejected; `xmake test plugin-check/plugins` uses it, so the loader and the checker never disagree.
 
 ### Source only
 
@@ -69,7 +69,7 @@ One adapter per kind in yudaemond. Plugins never touch the loader.
 
 ### hypr
 
-- `provides` has the `.so` or `.bin`. `hypr.lua` contains config only.
+- `provides` has the `.so` or `.bin`. `hypr.lua` is optional and contains config only.
 - yudaemond writes `$XDG_STATE_HOME/yudae/loaded.lua`; `hypr/hyprland.lua` `dofile`s it after the normal config. The generated file loads each current binary, sets `YUDAE_PLUGIN` (`id`, `dir`, `out`, `options`) and inlines the plugin's `hypr.lua`.
 - At daemon start the loader reads `pkg-config --modversion hyprland`. The stamp holds that version, the versions of aquamarine, hyprutils, hyprgraphics, hyprcursor and hyprlang (Hyprland's plugin API hash carries them, so a distro rebuild of the same Hyprland against newer ones needs a rebuild) and a hash of every source file. A change to any of them rebuilds; `loaded.lua` never compiles.
 - After every reload the daemon writes `$XDG_STATE_HOME/yudae/plugins.ready` with the version it built for. `hypr/hyprland.lua` loads `loaded.lua` only when that equals `hl.version()`, so a list built for another Hyprland is skipped instead of popping a failed-load notification.
@@ -190,7 +190,7 @@ yudae plugin reload
 - `add` clones into `$XDG_DATA_HOME/yudae/plugins/<manifest id>`, records the commit in `$XDG_STATE_HOME/yudae/commits/<id>`, adds it to `load` and reloads. It prints kind, version, commit and path.
 - `update` pulls an installed plugin, records the commit and reloads. Repository plugins are not pulled.
 - `reload` re-reads the list, rebuilds stale plugins, rewrites `loaded.lua`, `plugins.zsh`, merges themes and applies shell/app plugins.
-- `xmake plugin` rebuilds every repository plugin's Makefile into `$XDG_STATE_HOME/yudae/build/<id>`; it does not touch the load list.
+- `xmake plugin` rebuilds every repository plugin through `yudaemond plugin build <id>` (make, or a copy of `provides`) into `$XDG_STATE_HOME/yudae/build/<id>`; it does not touch the load list.
 
 ## Tests
 
