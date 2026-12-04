@@ -45,7 +45,7 @@ PanelPage {
 		text: root.weekdays ? root.weekdays[0] : ""
 	}
 
-	onWeekStartChanged: Yudae.send({ cmd: { calendar: { weekStart: root.weekStart } } })
+	onWeekStartChanged: Yudae.cmd("calendar", { weekStart: root.weekStart })
 
 	onMonthTextChanged: {
 		root.held = true;
@@ -53,23 +53,35 @@ PanelPage {
 	}
 
 	function step(days) {
-		Yudae.send({ cmd: { calendar: { days: days } } });
+		Yudae.cmd("calendar", { days: days });
 	}
 
 	function stepMonths(months) {
-		Yudae.send({ cmd: { calendar: { months: months } } });
+		Yudae.cmd("calendar", { months: months });
 	}
 
 	function reset() {
-		Yudae.send({ cmd: { calendar: { reset: true } } });
+		Yudae.cmd("calendar", { reset: true });
 	}
 
 	function stepYears(years) {
-		Yudae.send({ cmd: { calendar: { years: years } } });
+		Yudae.cmd("calendar", { years: years });
 	}
 
 	Keys.onPressed: function (event) {
-		Input.calendar(event, root);
+		Input.act(event, {
+			escape: () => root.closeRequested(),
+			left: () => root.step(-1),
+			right: () => root.step(1),
+			up: () => root.step(-7),
+			down: () => root.step(7),
+			s: () => root.stepMonths(-1),
+			d: () => root.stepMonths(1),
+			a: () => root.stepYears(-1),
+			f: () => root.stepYears(1),
+			w: () => root.weekStart = root.weekStart === 6 ? 1 : root.weekStart === 1 ? 0 : 6,
+			r: () => root.reset()
+		});
 	}
 
 	Column {

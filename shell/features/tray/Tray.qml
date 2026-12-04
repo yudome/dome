@@ -104,11 +104,10 @@ Row {
 			required property var modelData
 
 			readonly property string iconSource: {
-				const url = String(slot.modelData.icon || "");
-				const name = url.replace("image://icon/", "").split("?")[0];
-				const themed = url.indexOf("image://icon/") === 0 ? AppIcons.themed([name.replace(/-symbolic$/, ""), name]) : "";
+				const names = slot.modelData.iconNames || ["", ""];
+				const themed = names[0] !== "" ? AppIcons.themed(names) : "";
 
-				return themed !== "" ? themed : AppIcons.iconOf(slot.modelData.id, [slot.modelData.title]) || url;
+				return themed !== "" ? themed : AppIcons.iconOf(slot.modelData.id, [slot.modelData.title]) || String(slot.modelData.icon || "");
 			}
 
 			readonly property bool symbolic: slot.iconSource.indexOf("-symbolic") >= 0
@@ -140,9 +139,12 @@ Row {
 			}
 
 			MouseArea {
+				id: hit
+
 				anchors.fill: parent
 				anchors.margins: -Config.barHitPadding
 				acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+				hoverEnabled: true
 
 				onClicked: function (mouse) {
 					if (mouse.button === Qt.LeftButton && slot.modelData.itemIsMenu && slot.modelData.hasMenu)
@@ -156,6 +158,11 @@ Row {
 					else
 						Yudae.cmd("tray", { key: slot.modelData.key, activate: 0 });
 				}
+			}
+
+			HoverLabel {
+				shown: hit.containsMouse
+				text: slot.modelData.title
 			}
 		}
 	}

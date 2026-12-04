@@ -14,545 +14,544 @@ QtObject {
 		return Object.keys(live).length > 0 ? live : root.local;
 	}
 
+	function readLocal() {
+		try {
+			root.local = JSON.parse(root.settingsFile.text());
+		} catch (error) {
+			root.local = ({});
+		}
+	}
+
 	property FileView settingsFile: FileView {
 		path: Paths.cacheDir + "/settings.json"
 		watchChanges: true
 		printErrors: false
+		blockLoading: true
 
-		onLoaded: {
-			try {
-				root.local = JSON.parse(text());
-			} catch (error) {
-				root.local = ({});
-			}
-		}
+		onLoaded: root.readLocal()
 	}
+
+	Component.onCompleted: root.readLocal()
 
 	// window border and shadow live from hyprland, the frame every surface draws
 	readonly property var hyprBorder: Yudae.screenBorder || ({})
 	readonly property var hyprShadow: Yudae.screenShadow || ({})
 
 	// base surface and ink
-	readonly property var surface: settings.surface !== undefined ? settings.surface : "#101010"
-	readonly property var surfaceTranslucent: settings.surfaceTranslucent !== undefined ? settings.surfaceTranslucent : "#ff101010"
-	readonly property var foreground: settings.foreground !== undefined ? settings.foreground : "#ffffff"
-	readonly property var dim: settings.dim !== undefined ? settings.dim : "#3f3f3f"
-	readonly property var red: settings.red !== undefined ? settings.red : "#e05252"
-	readonly property var yellow: settings.yellow !== undefined ? settings.yellow : "#e0b24f"
-	readonly property var muted: settings.muted !== undefined ? settings.muted : "#ffffff"
-	readonly property var surfaceRaised: settings.surfaceRaised !== undefined ? settings.surfaceRaised : "#1f1f1f"
-	readonly property var surfaceHover: settings.surfaceHover !== undefined ? settings.surfaceHover : "#2f2f2f"
-	readonly property var rule: settings.rule !== undefined ? settings.rule : "#2b2b2b"
+	readonly property var surface: settings.surface
+	readonly property var surfaceTranslucent: settings.surfaceTranslucent
+	readonly property var foreground: settings.foreground
+	readonly property var dim: settings.dim
+	readonly property var red: settings.red
+	readonly property var yellow: settings.yellow
+	readonly property var muted: settings.muted
+	readonly property var surfaceRaised: settings.surfaceRaised
+	readonly property var surfaceHover: settings.surfaceHover
+	readonly property var rule: settings.rule
 
 	// app kit geometry, window presets and the shared control contract
-	readonly property var appHeaderHeight: settings.appHeaderHeight !== undefined ? settings.appHeaderHeight : 56
-	readonly property var appRowHeight: settings.appRowHeight !== undefined ? settings.appRowHeight : 48
-	readonly property var appSidebarWidth: settings.appSidebarWidth !== undefined ? settings.appSidebarWidth : 220
-	readonly property var appSidebarWideWidth: settings.appSidebarWideWidth !== undefined ? settings.appSidebarWideWidth : 260
-	readonly property var appSidebarMin: settings.appSidebarMin !== undefined ? settings.appSidebarMin : 180
-	readonly property var appSidebarMax: settings.appSidebarMax !== undefined ? settings.appSidebarMax : 420
-	readonly property var appPadding: settings.appPadding !== undefined ? settings.appPadding : 32
-	readonly property var appPaddingCompact: settings.appPaddingCompact !== undefined ? settings.appPaddingCompact : 16
-	readonly property var appPaddingWide: settings.appPaddingWide !== undefined ? settings.appPaddingWide : 48
-	readonly property var appColumn: settings.appColumn !== undefined ? settings.appColumn : 900
-	readonly property var appGap: settings.appGap !== undefined ? settings.appGap : 16
-	readonly property var appSectionGap: settings.appSectionGap !== undefined ? settings.appSectionGap : 40
-	readonly property var appControlWidth: settings.appControlWidth !== undefined ? settings.appControlWidth : 272
-	readonly property var appChipHeight: settings.appChipHeight !== undefined ? settings.appChipHeight : 30
-	readonly property var appTitleSize: settings.appTitleSize !== undefined ? settings.appTitleSize : 22
-	readonly property var appHeadingSize: settings.appHeadingSize !== undefined ? settings.appHeadingSize : 16
-	readonly property var appCaptionSize: settings.appCaptionSize !== undefined ? settings.appCaptionSize : 12
-	readonly property var appCompactWidth: settings.appCompactWidth !== undefined ? settings.appCompactWidth : 640
-	readonly property var appWideWidth: settings.appWideWidth !== undefined ? settings.appWideWidth : 1200
-	readonly property var appSmallWidth: settings.appSmallWidth !== undefined ? settings.appSmallWidth : 720
-	readonly property var appSmallHeight: settings.appSmallHeight !== undefined ? settings.appSmallHeight : 480
-	readonly property var appMediumWidth: settings.appMediumWidth !== undefined ? settings.appMediumWidth : 960
-	readonly property var appMediumHeight: settings.appMediumHeight !== undefined ? settings.appMediumHeight : 640
-	readonly property var appLargeWidth: settings.appLargeWidth !== undefined ? settings.appLargeWidth : 1200
-	readonly property var appLargeHeight: settings.appLargeHeight !== undefined ? settings.appLargeHeight : 800
-	readonly property var appFloorWidth: settings.appFloorWidth !== undefined ? settings.appFloorWidth : 480
-	readonly property var appFloorHeight: settings.appFloorHeight !== undefined ? settings.appFloorHeight : 360
-	readonly property var appScrim: settings.appScrim !== undefined ? settings.appScrim : 0.6
-	readonly property var disabledOpacity: settings.disabledOpacity !== undefined ? settings.disabledOpacity : 0.4
-	readonly property var tooltipDelayMs: settings.tooltipDelayMs !== undefined ? settings.tooltipDelayMs : 600
-	readonly property var confirmMs: settings.confirmMs !== undefined ? settings.confirmMs : 5000
+	readonly property var appHeaderHeight: settings.appHeaderHeight
+	readonly property var appRowHeight: settings.appRowHeight
+	readonly property var appSidebarWidth: settings.appSidebarWidth
+	readonly property var appSidebarWideWidth: settings.appSidebarWideWidth
+	readonly property var appSidebarMin: settings.appSidebarMin
+	readonly property var appSidebarMax: settings.appSidebarMax
+	readonly property var appPadding: settings.appPadding
+	readonly property var appPaddingCompact: settings.appPaddingCompact
+	readonly property var appPaddingWide: settings.appPaddingWide
+	readonly property var appColumn: settings.appColumn
+	readonly property var appGap: settings.appGap
+	readonly property var appSectionGap: settings.appSectionGap
+	readonly property var appControlWidth: settings.appControlWidth
+	readonly property var appChipHeight: settings.appChipHeight
+	readonly property var appTitleSize: settings.appTitleSize
+	readonly property var appHeadingSize: settings.appHeadingSize
+	readonly property var appCaptionSize: settings.appCaptionSize
+	readonly property var appCompactWidth: settings.appCompactWidth
+	readonly property var appWideWidth: settings.appWideWidth
+	readonly property var appSmallWidth: settings.appSmallWidth
+	readonly property var appSmallHeight: settings.appSmallHeight
+	readonly property var appMediumWidth: settings.appMediumWidth
+	readonly property var appMediumHeight: settings.appMediumHeight
+	readonly property var appLargeWidth: settings.appLargeWidth
+	readonly property var appLargeHeight: settings.appLargeHeight
+	readonly property var appFloorWidth: settings.appFloorWidth
+	readonly property var appFloorHeight: settings.appFloorHeight
+	readonly property var appScrim: settings.appScrim
+	readonly property var disabledOpacity: settings.disabledOpacity
+	readonly property var tooltipDelayMs: settings.tooltipDelayMs
+	readonly property var confirmMs: settings.confirmMs
 
 	// things that are not a widget: font, spacing, workspace morph
-	readonly property var workspaceSpacing: settings.workspaceSpacing !== undefined ? settings.workspaceSpacing : 6
-	readonly property var workspaceMorphMs: settings.workspaceMorphMs !== undefined ? settings.workspaceMorphMs : 320
-	readonly property var figureLobes: settings.figureLobes !== undefined ? settings.figureLobes : 9
-	readonly property var figureScallop: settings.figureScallop !== undefined ? settings.figureScallop : 0.16
-	readonly property var fontFamily: settings.fontFamily !== undefined ? settings.fontFamily : "GoogleSansCode Nerd Font"
-	readonly property var fontSize: settings.fontSize !== undefined ? settings.fontSize : 14
-	readonly property var valueSample: settings.valueSample !== undefined ? settings.valueSample : "0123456789.%G"
-	readonly property var iconSize: settings.iconSize !== undefined ? settings.iconSize : 13
-	readonly property var spacing: settings.spacing !== undefined ? settings.spacing : 12
-	readonly property var scrollbarWidth: settings.scrollbarWidth !== undefined ? settings.scrollbarWidth : 2
-	readonly property var scrollbarHoverWidth: settings.scrollbarHoverWidth !== undefined ? settings.scrollbarHoverWidth : 6
-	readonly property var scrollbarMinThumb: settings.scrollbarMinThumb !== undefined ? settings.scrollbarMinThumb : 12
-	readonly property var scrollbarFadeMs: settings.scrollbarFadeMs !== undefined ? settings.scrollbarFadeMs : 200
-	readonly property var scrollbarIdleMs: settings.scrollbarIdleMs !== undefined ? settings.scrollbarIdleMs : 900
-	readonly property var hints: settings.hints !== undefined ? settings.hints : true
-	readonly property var gapsIn: settings.gapsIn !== undefined ? settings.gapsIn : 4
-	readonly property var gapsOut: settings.gapsOut !== undefined ? settings.gapsOut : 8
+	readonly property var workspaceSpacing: settings.workspaceSpacing
+	readonly property var workspaceMorphMs: settings.workspaceMorphMs
+	readonly property var figureLobes: settings.figureLobes
+	readonly property var figureScallop: settings.figureScallop
+	readonly property var fontFamily: settings.fontFamily
+	readonly property var fontSize: settings.fontSize
+	readonly property var valueSample: settings.valueSample
+	readonly property var iconSize: settings.iconSize
+	readonly property var spacing: settings.spacing
+	readonly property var scrollbarWidth: settings.scrollbarWidth
+	readonly property var scrollbarHoverWidth: settings.scrollbarHoverWidth
+	readonly property var scrollbarMinThumb: settings.scrollbarMinThumb
+	readonly property var scrollbarFadeMs: settings.scrollbarFadeMs
+	readonly property var scrollbarIdleMs: settings.scrollbarIdleMs
+	readonly property var hints: settings.hints
+	readonly property var gapsIn: settings.gapsIn
+	readonly property var gapsOut: settings.gapsOut
 
 	// tray icons and their menu
-	readonly property var trayIconSize: settings.trayIconSize !== undefined ? settings.trayIconSize : 15
-	readonly property var trayIconGap: settings.trayIconGap !== undefined ? settings.trayIconGap : 10
-	readonly property var trayGroupSize: settings.trayGroupSize !== undefined ? settings.trayGroupSize : 15
-	readonly property var trayChevronBoost: settings.trayChevronBoost !== undefined ? settings.trayChevronBoost : 1
-	readonly property var trayMenuWidth: settings.trayMenuWidth !== undefined ? settings.trayMenuWidth : 168
-	readonly property var trayMenuSeparator: settings.trayMenuSeparator !== undefined ? settings.trayMenuSeparator : 1
+	readonly property var trayIconSize: settings.trayIconSize
+	readonly property var trayIconGap: settings.trayIconGap
+	readonly property var trayGroupSize: settings.trayGroupSize
+	readonly property var trayChevronBoost: settings.trayChevronBoost
+	readonly property var trayMenuWidth: settings.trayMenuWidth
+	readonly property var trayMenuSeparator: settings.trayMenuSeparator
 
 	// the bar itself
-	readonly property var barHitPadding: settings.barHitPadding !== undefined ? settings.barHitPadding : 4
-	readonly property var barStatSpacing: settings.barStatSpacing !== undefined ? settings.barStatSpacing : 16
-	readonly property var barInset: settings.barInset !== undefined ? settings.barInset : 8
-	readonly property var barPadding: settings.barPadding !== undefined ? settings.barPadding : 8
-	readonly property var barFloating: settings.barFloating !== undefined ? settings.barFloating : false
-	readonly property var barBorderWidth: settings.barBorderWidth !== undefined ? settings.barBorderWidth : 0
-	readonly property var barSlideMs: settings.barSlideMs !== undefined ? settings.barSlideMs : 400
-	readonly property var barFullscreenSlide: settings.barFullscreenSlide !== undefined ? settings.barFullscreenSlide : false
-	readonly property var clockFormat: settings.clockFormat !== undefined ? settings.clockFormat : "ddd MMM d h:mm AP"
-	readonly property var borderFallbackWidth: settings.borderFallbackWidth !== undefined ? settings.borderFallbackWidth : 1
-	readonly property var borderFallbackColor: settings.borderFallbackColor !== undefined ? settings.borderFallbackColor : "#ffffff"
+	readonly property var barHitPadding: settings.barHitPadding
+	readonly property var barStatSpacing: settings.barStatSpacing
+	readonly property var barInset: settings.barInset
+	readonly property var barPadding: settings.barPadding
+	readonly property var barFloating: settings.barFloating
+	readonly property var barBorderWidth: settings.barBorderWidth
+	readonly property var barSlideMs: settings.barSlideMs
+	readonly property var barFullscreenSlide: settings.barFullscreenSlide
+	readonly property var clockFormat: settings.clockFormat
+	readonly property var borderFallbackWidth: settings.borderFallbackWidth
+	readonly property var borderFallbackColor: settings.borderFallbackColor
 
 	// every panel's fade, slide and position
-	readonly property var popupCloseDelay: settings.popupCloseDelay !== undefined ? settings.popupCloseDelay : 60
-	readonly property var popupFadeMs: settings.popupFadeMs !== undefined ? settings.popupFadeMs : 140
-	readonly property var popupSlideMs: settings.popupSlideMs !== undefined ? settings.popupSlideMs : 400
-	readonly property var barFadeMs: settings.barFadeMs !== undefined ? settings.barFadeMs : 200
-	readonly property var popupPos: settings.popupPos !== undefined ? settings.popupPos : "top-center"
-	readonly property var popupX: settings.popupX !== undefined ? settings.popupX : -1
-	readonly property var popupY: settings.popupY !== undefined ? settings.popupY : -1
-	readonly property var panelPadding: settings.panelPadding !== undefined ? settings.panelPadding : 12
-	readonly property var popupBorderWidth: settings.popupBorderWidth !== undefined ? settings.popupBorderWidth : 1
-	readonly property var volumeOsdMs: settings.volumeOsdMs !== undefined ? settings.volumeOsdMs : 1500
+	readonly property var popupCloseDelay: settings.popupCloseDelay
+	readonly property var popupFadeMs: settings.popupFadeMs
+	readonly property var popupSlideMs: settings.popupSlideMs
+	readonly property var barFadeMs: settings.barFadeMs
+	readonly property var popupPos: settings.popupPos
+	readonly property var popupX: settings.popupX
+	readonly property var popupY: settings.popupY
+	readonly property var panelPadding: settings.panelPadding
+	readonly property var popupBorderWidth: settings.popupBorderWidth
+	readonly property var volumeOsdMs: settings.volumeOsdMs
 
 	// the tooltip body
-	readonly property var tooltipOffsetX: settings.tooltipOffsetX !== undefined ? settings.tooltipOffsetX : 0
-	readonly property var tooltipGap: settings.tooltipGap !== undefined ? settings.tooltipGap : 7
-	readonly property var tooltipGapRight: settings.tooltipGapRight !== undefined ? settings.tooltipGapRight : 3
-	readonly property var tooltipHang: settings.tooltipHang !== undefined ? settings.tooltipHang : 8
+	readonly property var tooltipOffsetX: settings.tooltipOffsetX
+	readonly property var tooltipGap: settings.tooltipGap
+	readonly property var tooltipGapRight: settings.tooltipGapRight
+	readonly property var tooltipHang: settings.tooltipHang
 
 	// nerd font glyphs
-	readonly property var iconClose: settings.iconClose !== undefined ? settings.iconClose : "\uf00d"
-	readonly property var iconCpu: settings.iconCpu !== undefined ? settings.iconCpu : "\uf2db"
-	readonly property var iconChevron: settings.iconChevron !== undefined ? settings.iconChevron : "\uf053"
-	readonly property var iconMemory: settings.iconMemory !== undefined ? settings.iconMemory : "\uefc5"
-	readonly property var iconBell: settings.iconBell !== undefined ? settings.iconBell : "\uf0f3"
-	readonly property var iconDown: settings.iconDown !== undefined ? settings.iconDown : "\uf078"
-	readonly property var iconUp: settings.iconUp !== undefined ? settings.iconUp : "\uf077"
-	readonly property var iconRight: settings.iconRight !== undefined ? settings.iconRight : "\uf054"
-	readonly property var iconGithub: settings.iconGithub !== undefined ? settings.iconGithub : "\uf09b"
-	readonly property var iconVolumeLow: settings.iconVolumeLow !== undefined ? settings.iconVolumeLow : "\uf026"
-	readonly property var iconVolumeMid: settings.iconVolumeMid !== undefined ? settings.iconVolumeMid : "\uf027"
-	readonly property var iconVolumeHigh: settings.iconVolumeHigh !== undefined ? settings.iconVolumeHigh : "\uf028"
-	readonly property var iconPlay: settings.iconPlay !== undefined ? settings.iconPlay : "\uf04b"
-	readonly property var iconPause: settings.iconPause !== undefined ? settings.iconPause : "\uf04c"
-	readonly property var iconApp: settings.iconApp !== undefined ? settings.iconApp : "\uf001"
-	readonly property var iconOutput: settings.iconOutput !== undefined ? settings.iconOutput : "\udb80\udf79"
-	readonly property var iconInput: settings.iconInput !== undefined ? settings.iconInput : "\udb80\udf6c"
-	readonly property var iconPrev: settings.iconPrev !== undefined ? settings.iconPrev : "\udb80\udd41"
-	readonly property var iconNext: settings.iconNext !== undefined ? settings.iconNext : "\udb80\udd42"
-	readonly property var iconDisplay: settings.iconDisplay !== undefined ? settings.iconDisplay : "\udb80\udf79"
-	readonly property var iconDisk: settings.iconDisk !== undefined ? settings.iconDisk : "\uf0a0"
-	readonly property var iconPowerPlug: settings.iconPowerPlug !== undefined ? settings.iconPowerPlug : "\udb81\udea5"
-	readonly property var iconBatteryFull: settings.iconBatteryFull !== undefined ? settings.iconBatteryFull : "\udb80\udc82"
-	readonly property var iconBatteryHigh: settings.iconBatteryHigh !== undefined ? settings.iconBatteryHigh : "\udb80\udc81"
-	readonly property var iconBatteryMid: settings.iconBatteryMid !== undefined ? settings.iconBatteryMid : "\udb80\udc7f"
-	readonly property var iconBatteryLow: settings.iconBatteryLow !== undefined ? settings.iconBatteryLow : "\udb80\udc7c"
-	readonly property var iconBatteryAlert: settings.iconBatteryAlert !== undefined ? settings.iconBatteryAlert : "\udb80\udc83"
-	readonly property var iconBatteryCharge: settings.iconBatteryCharge !== undefined ? settings.iconBatteryCharge : "\udb80\udc84"
-	readonly property var iconAwake: settings.iconAwake !== undefined ? settings.iconAwake : "\uf0f4"
-	readonly property var iconAwakeOff: settings.iconAwakeOff !== undefined ? settings.iconAwakeOff : "\udb83\udfaa"
-	readonly property var iconAwakeAuto: settings.iconAwakeAuto !== undefined ? settings.iconAwakeAuto : "\udb80\udd77"
-	readonly property var iconAwakeOn: settings.iconAwakeOn !== undefined ? settings.iconAwakeOn : "\udb80\udd76"
-	readonly property var iconSun: settings.iconSun !== undefined ? settings.iconSun : "\uf522"
-	readonly property var iconMoon: settings.iconMoon !== undefined ? settings.iconMoon : "\ue3a4"
-	readonly property var iconWifi1: settings.iconWifi1 !== undefined ? settings.iconWifi1 : "\udb82\udd1f"
-	readonly property var iconWifi2: settings.iconWifi2 !== undefined ? settings.iconWifi2 : "\udb82\udd22"
-	readonly property var iconWifi3: settings.iconWifi3 !== undefined ? settings.iconWifi3 : "\udb82\udd25"
-	readonly property var iconWifi4: settings.iconWifi4 !== undefined ? settings.iconWifi4 : "\udb82\udd28"
-	readonly property var iconWifiOff: settings.iconWifiOff !== undefined ? settings.iconWifiOff : "\udb82\udd2d"
-	readonly property var iconEthernet: settings.iconEthernet !== undefined ? settings.iconEthernet : "\udb80\ude00"
-	readonly property var iconUser: settings.iconUser !== undefined ? settings.iconUser : "\uf007"
-	readonly property var iconEye: settings.iconEye !== undefined ? settings.iconEye : "\uf06e"
-	readonly property var iconEyeOff: settings.iconEyeOff !== undefined ? settings.iconEyeOff : "\uf070"
-	readonly property var iconSearch: settings.iconSearch !== undefined ? settings.iconSearch : "\uf002"
-	readonly property var iconRefresh: settings.iconRefresh !== undefined ? settings.iconRefresh : "\uf021"
-	readonly property var iconMonitor: settings.iconMonitor !== undefined ? settings.iconMonitor : "\uf108"
-	readonly property var iconPuzzle: settings.iconPuzzle !== undefined ? settings.iconPuzzle : "\uf12e"
-	readonly property var iconStar: settings.iconStar !== undefined ? settings.iconStar : "\uf005"
-	readonly property var iconSettings: settings.iconSettings !== undefined ? settings.iconSettings : "\uf013"
-	readonly property var iconAppearance: settings.iconAppearance !== undefined ? settings.iconAppearance : "\uf1fc"
-	readonly property var iconBar: settings.iconBar !== undefined ? settings.iconBar : "\uf2d0"
-	readonly property var iconWallpaper: settings.iconWallpaper !== undefined ? settings.iconWallpaper : "\udb83\ude09"
-	readonly property var iconPanels: settings.iconPanels !== undefined ? settings.iconPanels : "\uf2d2"
-	readonly property var iconSpacer: settings.iconSpacer !== undefined ? settings.iconSpacer : "\uf07e"
-	readonly property var iconPowerOff: settings.iconPowerOff !== undefined ? settings.iconPowerOff : "\uf011"
-	readonly property var iconReboot: settings.iconReboot !== undefined ? settings.iconReboot : "\uead2"
-	readonly property var iconAgent: settings.iconAgent !== undefined ? settings.iconAgent : "\udb81\udea9"
-	readonly property var iconWorkspaces: settings.iconWorkspaces !== undefined ? settings.iconWorkspaces : "\udb81\udd70"
-	readonly property var iconReturn: settings.iconReturn !== undefined ? settings.iconReturn : "\udb80\udf11"
-	readonly property var iconVm: settings.iconVm !== undefined ? settings.iconVm : "\udb80\udf79"
-	readonly property var iconRemove: settings.iconRemove !== undefined ? settings.iconRemove : "\uf068"
-	readonly property var iconWarning: settings.iconWarning !== undefined ? settings.iconWarning : "\uf071"
-	readonly property var iconMenu: settings.iconMenu !== undefined ? settings.iconMenu : "\uf0c9"
-	readonly property var iconMore: settings.iconMore !== undefined ? settings.iconMore : "\uf141"
-	readonly property var iconLock: settings.iconLock !== undefined ? settings.iconLock : "\uf023"
+	readonly property var iconClose: settings.iconClose
+	readonly property var iconCpu: settings.iconCpu
+	readonly property var iconChevron: settings.iconChevron
+	readonly property var iconMemory: settings.iconMemory
+	readonly property var iconBell: settings.iconBell
+	readonly property var iconDown: settings.iconDown
+	readonly property var iconUp: settings.iconUp
+	readonly property var iconRight: settings.iconRight
+	readonly property var iconGithub: settings.iconGithub
+	readonly property var iconVolumeLow: settings.iconVolumeLow
+	readonly property var iconVolumeMid: settings.iconVolumeMid
+	readonly property var iconVolumeHigh: settings.iconVolumeHigh
+	readonly property var iconPlay: settings.iconPlay
+	readonly property var iconPause: settings.iconPause
+	readonly property var iconApp: settings.iconApp
+	readonly property var iconOutput: settings.iconOutput
+	readonly property var iconInput: settings.iconInput
+	readonly property var iconPrev: settings.iconPrev
+	readonly property var iconNext: settings.iconNext
+	readonly property var iconDisplay: settings.iconDisplay
+	readonly property var iconDisk: settings.iconDisk
+	readonly property var iconPowerPlug: settings.iconPowerPlug
+	readonly property var iconBatteryFull: settings.iconBatteryFull
+	readonly property var iconBatteryHigh: settings.iconBatteryHigh
+	readonly property var iconBatteryMid: settings.iconBatteryMid
+	readonly property var iconBatteryLow: settings.iconBatteryLow
+	readonly property var iconBatteryAlert: settings.iconBatteryAlert
+	readonly property var iconBatteryCharge: settings.iconBatteryCharge
+	readonly property var iconAwake: settings.iconAwake
+	readonly property var iconAwakeOff: settings.iconAwakeOff
+	readonly property var iconAwakeAuto: settings.iconAwakeAuto
+	readonly property var iconAwakeOn: settings.iconAwakeOn
+	readonly property var iconSun: settings.iconSun
+	readonly property var iconMoon: settings.iconMoon
+	readonly property var iconWifi1: settings.iconWifi1
+	readonly property var iconWifi2: settings.iconWifi2
+	readonly property var iconWifi3: settings.iconWifi3
+	readonly property var iconWifi4: settings.iconWifi4
+	readonly property var iconWifiOff: settings.iconWifiOff
+	readonly property var iconEthernet: settings.iconEthernet
+	readonly property var iconUser: settings.iconUser
+	readonly property var iconEye: settings.iconEye
+	readonly property var iconEyeOff: settings.iconEyeOff
+	readonly property var iconSearch: settings.iconSearch
+	readonly property var iconRefresh: settings.iconRefresh
+	readonly property var iconMonitor: settings.iconMonitor
+	readonly property var iconPuzzle: settings.iconPuzzle
+	readonly property var iconStar: settings.iconStar
+	readonly property var iconSettings: settings.iconSettings
+	readonly property var iconAppearance: settings.iconAppearance
+	readonly property var iconBar: settings.iconBar
+	readonly property var iconWallpaper: settings.iconWallpaper
+	readonly property var iconPanels: settings.iconPanels
+	readonly property var iconSpacer: settings.iconSpacer
+	readonly property var iconPowerOff: settings.iconPowerOff
+	readonly property var iconReboot: settings.iconReboot
+	readonly property var iconAgent: settings.iconAgent
+	readonly property var iconWorkspaces: settings.iconWorkspaces
+	readonly property var iconReturn: settings.iconReturn
+	readonly property var iconVm: settings.iconVm
+	readonly property var iconRemove: settings.iconRemove
+	readonly property var iconWarning: settings.iconWarning
+	readonly property var iconMenu: settings.iconMenu
+	readonly property var iconMore: settings.iconMore
+	readonly property var iconLock: settings.iconLock
 
 	// cpu and process list
-	readonly property var cpuBase: settings.cpuBase !== undefined ? settings.cpuBase : "#a78bfa"
-	readonly property var cpuCore: settings.cpuCore !== undefined ? settings.cpuCore : "#7aa2f7"
-	readonly property var cpuIdle: settings.cpuIdle !== undefined ? settings.cpuIdle : "#2f2f2f"
-	readonly property var cpuTooltipWidth: settings.cpuTooltipWidth !== undefined ? settings.cpuTooltipWidth : 240
-	readonly property var cpuGraphHeight: settings.cpuGraphHeight !== undefined ? settings.cpuGraphHeight : 64
-	readonly property var cpuBarsHeight: settings.cpuBarsHeight !== undefined ? settings.cpuBarsHeight : 32
-	readonly property var cpuDotPitch: settings.cpuDotPitch !== undefined ? settings.cpuDotPitch : 5
-	readonly property var cpuOverviewTitle: settings.cpuOverviewTitle !== undefined ? settings.cpuOverviewTitle : "Overview"
-	readonly property var cpuTopCount: settings.cpuTopCount !== undefined ? settings.cpuTopCount : 5
-	readonly property var topProcessTitle: settings.topProcessTitle !== undefined ? settings.topProcessTitle : "Top processes"
-	readonly property var procRowHeight: settings.procRowHeight !== undefined ? settings.procRowHeight : 22
-	readonly property var procsGap: settings.procsGap !== undefined ? settings.procsGap : 2
-	readonly property var procSearchHint: settings.procSearchHint !== undefined ? settings.procSearchHint : "f to type"
-	readonly property var procSearchPadding: settings.procSearchPadding !== undefined ? settings.procSearchPadding : 4
-	readonly property var procSearchMinWidth: settings.procSearchMinWidth !== undefined ? settings.procSearchMinWidth : 140
-	readonly property var procHintKey: settings.procHintKey !== undefined ? settings.procHintKey : "f"
-	readonly property var procKillKey: settings.procKillKey !== undefined ? settings.procKillKey : "q"
+	readonly property var cpuBase: settings.cpuBase
+	readonly property var cpuCore: settings.cpuCore
+	readonly property var cpuIdle: settings.cpuIdle
+	readonly property var cpuTooltipWidth: settings.cpuTooltipWidth
+	readonly property var cpuGraphHeight: settings.cpuGraphHeight
+	readonly property var cpuBarsHeight: settings.cpuBarsHeight
+	readonly property var cpuDotPitch: settings.cpuDotPitch
+	readonly property var cpuOverviewTitle: settings.cpuOverviewTitle
+	readonly property var cpuTopCount: settings.cpuTopCount
+	readonly property var topProcessTitle: settings.topProcessTitle
+	readonly property var procRowHeight: settings.procRowHeight
+	readonly property var procsGap: settings.procsGap
+	readonly property var procSearchHint: settings.procSearchHint
+	readonly property var procSearchPadding: settings.procSearchPadding
+	readonly property var procSearchMinWidth: settings.procSearchMinWidth
+	readonly property var procHintKey: settings.procHintKey
+	readonly property var procKillKey: settings.procKillKey
 
 	// memory bars and tooltip
-	readonly property var memoryBase: settings.memoryBase !== undefined ? settings.memoryBase : "#7bd88f"
-	readonly property var memoryFree: settings.memoryFree !== undefined ? settings.memoryFree : "#3f3f3f"
-	readonly property var memorySwap: settings.memorySwap !== undefined ? settings.memorySwap : "#ffffff"
-	readonly property var memorySeparator: settings.memorySeparator !== undefined ? settings.memorySeparator : 3
-	readonly property var memoryVizHeight: settings.memoryVizHeight !== undefined ? settings.memoryVizHeight : 12
-	readonly property var memoryTooltipWidth: settings.memoryTooltipWidth !== undefined ? settings.memoryTooltipWidth : 240
-	readonly property var memoryTopCount: settings.memoryTopCount !== undefined ? settings.memoryTopCount : 5
+	readonly property var memoryBase: settings.memoryBase
+	readonly property var memoryFree: settings.memoryFree
+	readonly property var memorySwap: settings.memorySwap
+	readonly property var memorySeparator: settings.memorySeparator
+	readonly property var memoryVizHeight: settings.memoryVizHeight
+	readonly property var memoryTooltipWidth: settings.memoryTooltipWidth
+	readonly property var memoryTopCount: settings.memoryTopCount
 
 	// volume mixer
-	readonly property var mixerWidth: settings.mixerWidth !== undefined ? settings.mixerWidth : 246
-	readonly property var mixerChannelGap: settings.mixerChannelGap !== undefined ? settings.mixerChannelGap : 4
-	readonly property var mixerFaderThickness: settings.mixerFaderThickness !== undefined ? settings.mixerFaderThickness : 4
-	readonly property var mixerIconSize: settings.mixerIconSize !== undefined ? settings.mixerIconSize : 22
-	readonly property var mixerListGap: settings.mixerListGap !== undefined ? settings.mixerListGap : 8
-	readonly property var mixerMaxVolume: settings.mixerMaxVolume !== undefined ? settings.mixerMaxVolume : 1
-	readonly property var mixerStepCount: settings.mixerStepCount !== undefined ? settings.mixerStepCount : 10
-	readonly property var mixerStep: settings.mixerStep !== undefined ? settings.mixerStep : 0.1
-	readonly property var mixerShiftStep: settings.mixerShiftStep !== undefined ? settings.mixerShiftStep : 0.1
-	readonly property var mixerPendingMs: settings.mixerPendingMs !== undefined ? settings.mixerPendingMs : 500
+	readonly property var mixerWidth: settings.mixerWidth
+	readonly property var mixerChannelGap: settings.mixerChannelGap
+	readonly property var mixerFaderThickness: settings.mixerFaderThickness
+	readonly property var mixerIconSize: settings.mixerIconSize
+	readonly property var mixerListGap: settings.mixerListGap
+	readonly property var mixerMaxVolume: settings.mixerMaxVolume
+	readonly property var mixerStepCount: settings.mixerStepCount
+	readonly property var mixerStep: settings.mixerStep
+	readonly property var mixerShiftStep: settings.mixerShiftStep
+	readonly property var mixerPendingMs: settings.mixerPendingMs
 
 	// now playing
-	readonly property var mediaTooltipWidth: settings.mediaTooltipWidth !== undefined ? settings.mediaTooltipWidth : 228
-	readonly property var mediaArtHeight: settings.mediaArtHeight !== undefined ? settings.mediaArtHeight : 228
-	readonly property var mediaTitleSize: settings.mediaTitleSize !== undefined ? settings.mediaTitleSize : 16
-	readonly property var mediaRowGap: settings.mediaRowGap !== undefined ? settings.mediaRowGap : 6
-	readonly property var mediaButtonGlyphSize: settings.mediaButtonGlyphSize !== undefined ? settings.mediaButtonGlyphSize : 16
-	readonly property var mediaButtonGap: settings.mediaButtonGap !== undefined ? settings.mediaButtonGap : 18
-	readonly property var mediaLineGap: settings.mediaLineGap !== undefined ? settings.mediaLineGap : 2
-	readonly property var mediaEmpty: settings.mediaEmpty !== undefined ? settings.mediaEmpty : "Nothing playing"
+	readonly property var mediaTooltipWidth: settings.mediaTooltipWidth
+	readonly property var mediaArtHeight: settings.mediaArtHeight
+	readonly property var mediaTitleSize: settings.mediaTitleSize
+	readonly property var mediaRowGap: settings.mediaRowGap
+	readonly property var mediaButtonGlyphSize: settings.mediaButtonGlyphSize
+	readonly property var mediaButtonGap: settings.mediaButtonGap
+	readonly property var mediaLineGap: settings.mediaLineGap
+	readonly property var mediaEmpty: settings.mediaEmpty
 
 	// launcher box
-	readonly property var launcherWidth: settings.launcherWidth !== undefined ? settings.launcherWidth : 270
-	readonly property var launcherPadding: settings.launcherPadding !== undefined ? settings.launcherPadding : 12
-	readonly property var launcherGap: settings.launcherGap !== undefined ? settings.launcherGap : 8
-	readonly property var launcherInputHeight: settings.launcherInputHeight !== undefined ? settings.launcherInputHeight : 30
-	readonly property var launcherRowHeight: settings.launcherRowHeight !== undefined ? settings.launcherRowHeight : 28
-	readonly property var launcherFontSize: settings.launcherFontSize !== undefined ? settings.launcherFontSize : 16
-	readonly property var launcherIconSize: settings.launcherIconSize !== undefined ? settings.launcherIconSize : 20
-	readonly property var launcherIconSlot: settings.launcherIconSlot !== undefined ? settings.launcherIconSlot : 24
-	readonly property var launcherTextGap: settings.launcherTextGap !== undefined ? settings.launcherTextGap : 10
-	readonly property var launcherHintShade: settings.launcherHintShade !== undefined ? settings.launcherHintShade : 1.5
-	readonly property var launcherPrompt: settings.launcherPrompt !== undefined ? settings.launcherPrompt : "\uea6d"
-	readonly property var launcherCopyHint: settings.launcherCopyHint !== undefined ? settings.launcherCopyHint : "click to copy to clipboard"
-	readonly property var launcherRows: settings.launcherRows !== undefined ? settings.launcherRows : 8
-	readonly property var launcherEmpty: settings.launcherEmpty !== undefined ? settings.launcherEmpty : "Nothing here"
-	readonly property var launcherClipTimeFormat: settings.launcherClipTimeFormat !== undefined ? settings.launcherClipTimeFormat : "h:mm AP"
-	readonly property var launcherSpotlight: settings.launcherSpotlight !== undefined ? settings.launcherSpotlight : true
-	readonly property var launcherSpotlightWidth: settings.launcherSpotlightWidth !== undefined ? settings.launcherSpotlightWidth : 560
-	readonly property var launcherSpotlightInputHeight: settings.launcherSpotlightInputHeight !== undefined ? settings.launcherSpotlightInputHeight : 52
-	readonly property var launcherSpotlightQuerySize: settings.launcherSpotlightQuerySize !== undefined ? settings.launcherSpotlightQuerySize : 32
-	readonly property var launcherSpotlightFontSize: settings.launcherSpotlightFontSize !== undefined ? settings.launcherSpotlightFontSize : 20
-	readonly property var launcherSpotlightTop: settings.launcherSpotlightTop !== undefined ? settings.launcherSpotlightTop : 0.25
-	readonly property var launcherGrid: settings.launcherGrid !== undefined ? settings.launcherGrid : false
-	readonly property var launcherGridColumns: settings.launcherGridColumns !== undefined ? settings.launcherGridColumns : 7
-	readonly property var launcherGridRows: settings.launcherGridRows !== undefined ? settings.launcherGridRows : 4
-	readonly property var launcherGridCell: settings.launcherGridCell !== undefined ? settings.launcherGridCell : 132
-	readonly property var launcherGridCellHeight: settings.launcherGridCellHeight !== undefined ? settings.launcherGridCellHeight : 124
-	readonly property var launcherGridIconSize: settings.launcherGridIconSize !== undefined ? settings.launcherGridIconSize : 64
-	readonly property var launcherGridLabelSize: settings.launcherGridLabelSize !== undefined ? settings.launcherGridLabelSize : 14
-	readonly property var launcherMove: settings.launcherMove !== undefined ? settings.launcherMove : "forget"
-	readonly property var launcherIconActive: settings.launcherIconActive !== undefined ? settings.launcherIconActive : "\uf00c"
+	readonly property var launcherWidth: settings.launcherWidth
+	readonly property var launcherPadding: settings.launcherPadding
+	readonly property var launcherGap: settings.launcherGap
+	readonly property var launcherInputHeight: settings.launcherInputHeight
+	readonly property var launcherRowHeight: settings.launcherRowHeight
+	readonly property var launcherFontSize: settings.launcherFontSize
+	readonly property var launcherIconSize: settings.launcherIconSize
+	readonly property var launcherIconSlot: settings.launcherIconSlot
+	readonly property var launcherTextGap: settings.launcherTextGap
+	readonly property var launcherHintShade: settings.launcherHintShade
+	readonly property var launcherPrompt: settings.launcherPrompt
+	readonly property var launcherCopyHint: settings.launcherCopyHint
+	readonly property var launcherRows: settings.launcherRows
+	readonly property var launcherEmpty: settings.launcherEmpty
+	readonly property var launcherClipTimeFormat: settings.launcherClipTimeFormat
+	readonly property var launcherSpotlight: settings.launcherSpotlight
+	readonly property var launcherSpotlightWidth: settings.launcherSpotlightWidth
+	readonly property var launcherSpotlightInputHeight: settings.launcherSpotlightInputHeight
+	readonly property var launcherSpotlightQuerySize: settings.launcherSpotlightQuerySize
+	readonly property var launcherSpotlightFontSize: settings.launcherSpotlightFontSize
+	readonly property var launcherSpotlightTop: settings.launcherSpotlightTop
+	readonly property var launcherGrid: settings.launcherGrid
+	readonly property var launcherGridColumns: settings.launcherGridColumns
+	readonly property var launcherGridRows: settings.launcherGridRows
+	readonly property var launcherGridCell: settings.launcherGridCell
+	readonly property var launcherGridCellHeight: settings.launcherGridCellHeight
+	readonly property var launcherGridIconSize: settings.launcherGridIconSize
+	readonly property var launcherGridLabelSize: settings.launcherGridLabelSize
+	readonly property var launcherMove: settings.launcherMove
+	readonly property var launcherIconActive: settings.launcherIconActive
 
 	// wallpaper picker
-	readonly property var wallpaperTransitionMs: settings.wallpaperTransitionMs !== undefined ? settings.wallpaperTransitionMs : 400
-	readonly property var wallpaperEmpty: settings.wallpaperEmpty !== undefined ? settings.wallpaperEmpty : "No wallpapers found"
-	readonly property var wallpaperPickerWidth: settings.wallpaperPickerWidth !== undefined ? settings.wallpaperPickerWidth : 1100
-	readonly property var wallpaperTilt: settings.wallpaperTilt !== undefined ? settings.wallpaperTilt : 40
-	readonly property var wallpaperBackdropBlur: settings.wallpaperBackdropBlur !== undefined ? settings.wallpaperBackdropBlur : 0.8
-	readonly property var wallpaperBackdropDim: settings.wallpaperBackdropDim !== undefined ? settings.wallpaperBackdropDim : 0.6
-	readonly property var wallpaperPreviewRatio: settings.wallpaperPreviewRatio !== undefined ? settings.wallpaperPreviewRatio : 1.78
-	readonly property var wallpaperNameSize: settings.wallpaperNameSize !== undefined ? settings.wallpaperNameSize : 13
-	readonly property var themeEmpty: settings.themeEmpty !== undefined ? settings.themeEmpty : "No themes installed"
-	readonly property var wallpaperPickerPadding: settings.wallpaperPickerPadding !== undefined ? settings.wallpaperPickerPadding : 16
-	readonly property var wallpaperRingWidth: settings.wallpaperRingWidth !== undefined ? settings.wallpaperRingWidth : 2
-	readonly property var wallpaperMarkSize: settings.wallpaperMarkSize !== undefined ? settings.wallpaperMarkSize : 11
-	readonly property var wallpaperFadeMs: settings.wallpaperFadeMs !== undefined ? settings.wallpaperFadeMs : 160
-	readonly property var wallpaperScrim: settings.wallpaperScrim !== undefined ? settings.wallpaperScrim : 0.45
-	readonly property var wallpaperScrimMs: settings.wallpaperScrimMs !== undefined ? settings.wallpaperScrimMs : 180
-	readonly property var wallpaperSceneSettleMs: settings.wallpaperSceneSettleMs !== undefined ? settings.wallpaperSceneSettleMs : 2500
-	readonly property var wallpaperSceneEaseMs: settings.wallpaperSceneEaseMs !== undefined ? settings.wallpaperSceneEaseMs : 1800
-	readonly property var wallpaperLockLoop: settings.wallpaperLockLoop !== undefined ? settings.wallpaperLockLoop : true
-	readonly property var wallpaperSceneTint: settings.wallpaperSceneTint !== undefined ? settings.wallpaperSceneTint : ""
-	readonly property var wallpaperSceneBloom: settings.wallpaperSceneBloom !== undefined ? settings.wallpaperSceneBloom : 0.8
-	readonly property var wallpaperSceneGlow: settings.wallpaperSceneGlow !== undefined ? settings.wallpaperSceneGlow : 0.45
+	readonly property var wallpaperTransitionMs: settings.wallpaperTransitionMs
+	readonly property var wallpaperEmpty: settings.wallpaperEmpty
+	readonly property var wallpaperPickerWidth: settings.wallpaperPickerWidth
+	readonly property var wallpaperTilt: settings.wallpaperTilt
+	readonly property var wallpaperBackdropBlur: settings.wallpaperBackdropBlur
+	readonly property var wallpaperBackdropDim: settings.wallpaperBackdropDim
+	readonly property var wallpaperPreviewRatio: settings.wallpaperPreviewRatio
+	readonly property var wallpaperNameSize: settings.wallpaperNameSize
+	readonly property var themeEmpty: settings.themeEmpty
+	readonly property var wallpaperPickerPadding: settings.wallpaperPickerPadding
+	readonly property var wallpaperRingWidth: settings.wallpaperRingWidth
+	readonly property var wallpaperMarkSize: settings.wallpaperMarkSize
+	readonly property var wallpaperFadeMs: settings.wallpaperFadeMs
+	readonly property var wallpaperScrim: settings.wallpaperScrim
+	readonly property var wallpaperScrimMs: settings.wallpaperScrimMs
+	readonly property var wallpaperSceneSettleMs: settings.wallpaperSceneSettleMs
+	readonly property var wallpaperSceneEaseMs: settings.wallpaperSceneEaseMs
+	readonly property var wallpaperLockLoop: settings.wallpaperLockLoop
+	readonly property var wallpaperSceneTint: settings.wallpaperSceneTint
+	readonly property var wallpaperSceneBloom: settings.wallpaperSceneBloom
+	readonly property var wallpaperSceneGlow: settings.wallpaperSceneGlow
 
 	// disk map
-	readonly property var diskIconDir: settings.diskIconDir !== undefined ? settings.diskIconDir : "\uf07b"
-	readonly property var diskIconFile: settings.diskIconFile !== undefined ? settings.diskIconFile : "\uf15b"
-	readonly property var diskIconPackage: settings.diskIconPackage !== undefined ? settings.diskIconPackage : "\uf487"
-	readonly property var diskIconCache: settings.diskIconCache !== undefined ? settings.diskIconCache : "\uf1b8"
-	readonly property var diskIconSortDesc: settings.diskIconSortDesc !== undefined ? settings.diskIconSortDesc : "\uf0d7"
-	readonly property var diskIconSortAsc: settings.diskIconSortAsc !== undefined ? settings.diskIconSortAsc : "\uf0d8"
-	readonly property var diskScanHint: settings.diskScanHint !== undefined ? settings.diskScanHint : "Scan to build the map"
-	readonly property var diskDeleteHint: settings.diskDeleteHint !== undefined ? settings.diskDeleteHint : "Are you sure you want to delete %1?"
-	readonly property var vmDestroyConfirm: settings.vmDestroyConfirm !== undefined ? settings.vmDestroyConfirm : "Confirm destroy"
-	readonly property var vmDestroyHint: settings.vmDestroyHint !== undefined ? settings.vmDestroyHint : "destroy deletes the disk"
-	readonly property var vmOverlayKey: settings.vmOverlayKey !== undefined ? settings.vmOverlayKey : "Ctrl+Alt+O"
-	readonly property var diskBubbleMs: settings.diskBubbleMs !== undefined ? settings.diskBubbleMs : 420
+	readonly property var diskIconDir: settings.diskIconDir
+	readonly property var diskIconFile: settings.diskIconFile
+	readonly property var diskIconPackage: settings.diskIconPackage
+	readonly property var diskIconCache: settings.diskIconCache
+	readonly property var diskIconSortDesc: settings.diskIconSortDesc
+	readonly property var diskIconSortAsc: settings.diskIconSortAsc
+	readonly property var diskScanHint: settings.diskScanHint
+	readonly property var diskDeleteHint: settings.diskDeleteHint
+	readonly property var vmDestroyConfirm: settings.vmDestroyConfirm
+	readonly property var vmDestroyHint: settings.vmDestroyHint
+	readonly property var vmOverlayKey: settings.vmOverlayKey
+	readonly property var diskBubbleMs: settings.diskBubbleMs
 
 	// window switcher
-	readonly property var windowsGridCell: settings.windowsGridCell !== undefined ? settings.windowsGridCell : 92
-	readonly property var windowsRowMargin: settings.windowsRowMargin !== undefined ? settings.windowsRowMargin : 60
-	readonly property var windowsHighlightSize: settings.windowsHighlightSize !== undefined ? settings.windowsHighlightSize : 84
-	readonly property var windowsLabelGap: settings.windowsLabelGap !== undefined ? settings.windowsLabelGap : 2
-	readonly property var windowStepMs: settings.windowStepMs !== undefined ? settings.windowStepMs : 80
-	readonly property var windowsIconSize: settings.windowsIconSize !== undefined ? settings.windowsIconSize : 76
-	readonly property var windowsTitleSize: settings.windowsTitleSize !== undefined ? settings.windowsTitleSize : 11
+	readonly property var windowsGridCell: settings.windowsGridCell
+	readonly property var windowsRowMargin: settings.windowsRowMargin
+	readonly property var windowsHighlightSize: settings.windowsHighlightSize
+	readonly property var windowsLabelGap: settings.windowsLabelGap
+	readonly property var windowStepMs: settings.windowStepMs
+	readonly property var windowsIconSize: settings.windowsIconSize
+	readonly property var windowsTitleSize: settings.windowsTitleSize
 
 	// power menu and battery
-	readonly property var powerActions: settings.powerActions !== undefined ? settings.powerActions : [
-		{ name: "Shut down", command: "systemctl poweroff", glyph: "\uf011" },
-		{ name: "Reboot", command: "systemctl reboot", glyph: "\uead2" },
-		{ name: "Suspend", command: "systemctl suspend", glyph: "\udb81\udcb2" },
-		{ name: "Lock", command: "\"$HOME/dotfiles/build/bin/yudaemond\" lock", glyph: "\uf023" },
-		{ name: "Log out", command: "\"$HOME/dotfiles/build/bin/yudaemond\" logout", glyph: "\uea6e" }
-	]
-	readonly property var powerCellSize: settings.powerCellSize !== undefined ? settings.powerCellSize : 96
-	readonly property var powerIconSize: settings.powerIconSize !== undefined ? settings.powerIconSize : 48
-	readonly property var powerHighlightSize: settings.powerHighlightSize !== undefined ? settings.powerHighlightSize : 80
-	readonly property var powerLabelSize: settings.powerLabelSize !== undefined ? settings.powerLabelSize : 12
-	readonly property var powerTooltipWidth: settings.powerTooltipWidth !== undefined ? settings.powerTooltipWidth : 240
-	readonly property var powerDemo: settings.powerDemo !== undefined ? settings.powerDemo : false
-	readonly property var powerFlowHeight: settings.powerFlowHeight !== undefined ? settings.powerFlowHeight : 40
-	readonly property var powerGovernorTitle: settings.powerGovernorTitle !== undefined ? settings.powerGovernorTitle : "Governor"
-	readonly property var powerAwakeOff: settings.powerAwakeOff !== undefined ? settings.powerAwakeOff : "Off"
-	readonly property var powerAwakeAuto: settings.powerAwakeAuto !== undefined ? settings.powerAwakeAuto : "While working"
-	readonly property var powerAwakeOn: settings.powerAwakeOn !== undefined ? settings.powerAwakeOn : "Always on"
+	readonly property var powerActions: settings.powerActions
+	readonly property var powerCellSize: settings.powerCellSize
+	readonly property var powerIconSize: settings.powerIconSize
+	readonly property var powerHighlightSize: settings.powerHighlightSize
+	readonly property var powerLabelSize: settings.powerLabelSize
+	readonly property var powerTooltipWidth: settings.powerTooltipWidth
+	readonly property var powerDemo: settings.powerDemo
+	readonly property var powerFlowHeight: settings.powerFlowHeight
+	readonly property var powerGovernorTitle: settings.powerGovernorTitle
+	readonly property var powerAwakeOff: settings.powerAwakeOff
+	readonly property var powerAwakeAuto: settings.powerAwakeAuto
+	readonly property var powerAwakeOn: settings.powerAwakeOn
 
 	// pill switch
-	readonly property var rowHeight: settings.rowHeight !== undefined ? settings.rowHeight : 30
-	readonly property var rowInset: settings.rowInset !== undefined ? settings.rowInset : 3
+	readonly property var rowHeight: settings.rowHeight
+	readonly property var rowInset: settings.rowInset
 	readonly property var toggleHeight: settings.toggleHeight !== undefined ? settings.toggleHeight : root.rowHeight - 2 * root.rowInset
-	readonly property var togglePadding: settings.togglePadding !== undefined ? settings.togglePadding : 2
-	readonly property var toggleLabelPad: settings.toggleLabelPad !== undefined ? settings.toggleLabelPad : 10
-	readonly property var toggleFontSize: settings.toggleFontSize !== undefined ? settings.toggleFontSize : 13
-	readonly property var toggleEmpty: settings.toggleEmpty !== undefined ? settings.toggleEmpty : "|"
-	readonly property var toggleTrack: settings.toggleTrack !== undefined ? settings.toggleTrack : "#2f2f2f"
-	readonly property var toggleHover: settings.toggleHover !== undefined ? settings.toggleHover : "#3f3f3f"
-	readonly property var toggleLabelInk: settings.toggleLabelInk !== undefined ? settings.toggleLabelInk : "#101010"
-	readonly property var toggleFaded: settings.toggleFaded !== undefined ? settings.toggleFaded : "#8f8f8f"
-	readonly property var toggleMs: settings.toggleMs !== undefined ? settings.toggleMs : 160
+	readonly property var togglePadding: settings.togglePadding
+	readonly property var toggleLabelPad: settings.toggleLabelPad
+	readonly property var toggleFontSize: settings.toggleFontSize
+	readonly property var toggleEmpty: settings.toggleEmpty
+	readonly property var toggleTrack: settings.toggleTrack
+	readonly property var toggleHover: settings.toggleHover
+	readonly property var toggleLabelInk: settings.toggleLabelInk
+	readonly property var toggleFaded: settings.toggleFaded
+	readonly property var toggleMs: settings.toggleMs
 
 	// lock screen
-	readonly property var lockAfterMinutes: settings.lockAfterMinutes !== undefined ? settings.lockAfterMinutes : 10
-	readonly property var lockSleepAfterMinutes: settings.lockSleepAfterMinutes !== undefined ? settings.lockSleepAfterMinutes : 30
-	readonly property var lockIdleSeconds: settings.lockIdleSeconds !== undefined ? settings.lockIdleSeconds : 15
-	readonly property var lockClockFormat: settings.lockClockFormat !== undefined ? settings.lockClockFormat : "h:mm AP"
-	readonly property var lockDateFormat: settings.lockDateFormat !== undefined ? settings.lockDateFormat : "dddd, MMMM d"
-	readonly property var lockClockSize: settings.lockClockSize !== undefined ? settings.lockClockSize : 56
-	readonly property var lockDateSize: settings.lockDateSize !== undefined ? settings.lockDateSize : 20
-	readonly property var lockCardWidth: settings.lockCardWidth !== undefined ? settings.lockCardWidth : 420
-	readonly property var lockFieldHeight: settings.lockFieldHeight !== undefined ? settings.lockFieldHeight : 40
-	readonly property var lockCellSize: settings.lockCellSize !== undefined ? settings.lockCellSize : 72
-	readonly property var lockMenuRowHeight: settings.lockMenuRowHeight !== undefined ? settings.lockMenuRowHeight : 56
-	readonly property var lockMenuTextSize: settings.lockMenuTextSize !== undefined ? settings.lockMenuTextSize : 22
-	readonly property var lockFadeMs: settings.lockFadeMs !== undefined ? settings.lockFadeMs : 450
-	readonly property var lockHandoffMs: settings.lockHandoffMs !== undefined ? settings.lockHandoffMs : 300
-	readonly property var lockCooldownMs: settings.lockCooldownMs !== undefined ? settings.lockCooldownMs : 3000
-	readonly property var lockPamService: settings.lockPamService !== undefined ? settings.lockPamService : "quickshell"
-	readonly property var lockWrongText: settings.lockWrongText !== undefined ? settings.lockWrongText : "Wrong password"
-	readonly property var lockPamError: settings.lockPamError !== undefined ? settings.lockPamError : "Authentication unavailable"
-	readonly property var lockUnlockHint: settings.lockUnlockHint !== undefined ? settings.lockUnlockHint : "↵ unlock"
-	readonly property var lockCheckingText: settings.lockCheckingText !== undefined ? settings.lockCheckingText : "checking"
+	readonly property var lockAfterMinutes: settings.lockAfterMinutes
+	readonly property var lockSleepAfterMinutes: settings.lockSleepAfterMinutes
+	readonly property var lockIdleSeconds: settings.lockIdleSeconds
+	readonly property var lockClockFormat: settings.lockClockFormat
+	readonly property var lockDateFormat: settings.lockDateFormat
+	readonly property var lockClockSize: settings.lockClockSize
+	readonly property var lockDateSize: settings.lockDateSize
+	readonly property var lockCardWidth: settings.lockCardWidth
+	readonly property var lockFieldHeight: settings.lockFieldHeight
+	readonly property var lockCellSize: settings.lockCellSize
+	readonly property var lockMenuRowHeight: settings.lockMenuRowHeight
+	readonly property var lockMenuTextSize: settings.lockMenuTextSize
+	readonly property var lockFadeMs: settings.lockFadeMs
+	readonly property var lockHandoffMs: settings.lockHandoffMs
+	readonly property var lockCooldownMs: settings.lockCooldownMs
+	readonly property var lockPamService: settings.lockPamService
+	readonly property var lockWrongText: settings.lockWrongText
+	readonly property var lockPamError: settings.lockPamError
+	readonly property var lockUnlockHint: settings.lockUnlockHint
+	readonly property var lockCheckingText: settings.lockCheckingText
 
 	// calendar, meters and the life dial
-	readonly property var calendarCellWidth: settings.calendarCellWidth !== undefined ? settings.calendarCellWidth : 60
-	readonly property var calendarCellHeight: settings.calendarCellHeight !== undefined ? settings.calendarCellHeight : 34
-	readonly property var calendarRows: settings.calendarRows !== undefined ? settings.calendarRows : 6
-	readonly property var calendarWeekStart: settings.calendarWeekStart !== undefined ? settings.calendarWeekStart : 6
-	readonly property var calendarCursorBorder: settings.calendarCursorBorder !== undefined ? settings.calendarCursorBorder : 1
-	readonly property var calendarBase: settings.calendarBase !== undefined ? settings.calendarBase : "#ffffff"
-	readonly property var calendarIconDay: settings.calendarIconDay !== undefined ? settings.calendarIconDay : "\uf017"
-	readonly property var calendarIconMonth: settings.calendarIconMonth !== undefined ? settings.calendarIconMonth : "\uf133"
-	readonly property var calendarIconYear: settings.calendarIconYear !== undefined ? settings.calendarIconYear : "\uf254"
-	readonly property var calendarIconLife: settings.calendarIconLife !== undefined ? settings.calendarIconLife : "\uf004"
-	readonly property var calendarMonthSize: settings.calendarMonthSize !== undefined ? settings.calendarMonthSize : 30
-	readonly property var calendarTitleGap: settings.calendarTitleGap !== undefined ? settings.calendarTitleGap : 12
-	readonly property var calendarWeekdaySize: settings.calendarWeekdaySize !== undefined ? settings.calendarWeekdaySize : 16
-	readonly property var calendarDaySize: settings.calendarDaySize !== undefined ? settings.calendarDaySize : 20
-	readonly property var calendarArrowSize: settings.calendarArrowSize !== undefined ? settings.calendarArrowSize : 18
-	readonly property var calendarArrowGap: settings.calendarArrowGap !== undefined ? settings.calendarArrowGap : 12
-	readonly property var calendarGap: settings.calendarGap !== undefined ? settings.calendarGap : 16
-	readonly property var calendarMeterHeight: settings.calendarMeterHeight !== undefined ? settings.calendarMeterHeight : 8
-	readonly property var calendarMeterRow: settings.calendarMeterRow !== undefined ? settings.calendarMeterRow : 26
-	readonly property var calendarMeterGap: settings.calendarMeterGap !== undefined ? settings.calendarMeterGap : 8
-	readonly property var calendarMeterLabelSize: settings.calendarMeterLabelSize !== undefined ? settings.calendarMeterLabelSize : 15
-	readonly property var calendarMeterValueSize: settings.calendarMeterValueSize !== undefined ? settings.calendarMeterValueSize : 18
-	readonly property var calendarMeterLabelWidth: settings.calendarMeterLabelWidth !== undefined ? settings.calendarMeterLabelWidth : 96
-	readonly property var calendarMeterValueWidth: settings.calendarMeterValueWidth !== undefined ? settings.calendarMeterValueWidth : 64
-	readonly property var calendarDialSize: settings.calendarDialSize !== undefined ? settings.calendarDialSize : 116
-	readonly property var calendarDialRingWidth: settings.calendarDialRingWidth !== undefined ? settings.calendarDialRingWidth : 6
-	readonly property var calendarDialGlyphSize: settings.calendarDialGlyphSize !== undefined ? settings.calendarDialGlyphSize : 23
-	readonly property var calendarDialMoonLift: settings.calendarDialMoonLift !== undefined ? settings.calendarDialMoonLift : 5
-	readonly property var calendarDialDayStart: settings.calendarDialDayStart !== undefined ? settings.calendarDialDayStart : 6
-	readonly property var calendarDialDayEnd: settings.calendarDialDayEnd !== undefined ? settings.calendarDialDayEnd : 18
-	readonly property var calendarDialNight: settings.calendarDialNight !== undefined ? settings.calendarDialNight : "#2b4a94"
-	readonly property var calendarDialRed: settings.calendarDialRed !== undefined ? settings.calendarDialRed : "#d14a3c"
-	readonly property var calendarDialOrange: settings.calendarDialOrange !== undefined ? settings.calendarDialOrange : "#e8873a"
-	readonly property var calendarDialYellow: settings.calendarDialYellow !== undefined ? settings.calendarDialYellow : "#f2c14e"
-	readonly property var calendarDialCream: settings.calendarDialCream !== undefined ? settings.calendarDialCream : "#f7e3a1"
-	readonly property var calendarDialNoon: settings.calendarDialNoon !== undefined ? settings.calendarDialNoon : "#fdf3cf"
-	readonly property var calendarDialDay: settings.calendarDialDay !== undefined ? settings.calendarDialDay : "#7cc4f0"
+	readonly property var calendarCellWidth: settings.calendarCellWidth
+	readonly property var calendarCellHeight: settings.calendarCellHeight
+	readonly property var calendarRows: settings.calendarRows
+	readonly property var calendarWeekStart: settings.calendarWeekStart
+	readonly property var calendarCursorBorder: settings.calendarCursorBorder
+	readonly property var calendarBase: settings.calendarBase
+	readonly property var calendarIconDay: settings.calendarIconDay
+	readonly property var calendarIconMonth: settings.calendarIconMonth
+	readonly property var calendarIconYear: settings.calendarIconYear
+	readonly property var calendarIconLife: settings.calendarIconLife
+	readonly property var calendarMonthSize: settings.calendarMonthSize
+	readonly property var calendarTitleGap: settings.calendarTitleGap
+	readonly property var calendarWeekdaySize: settings.calendarWeekdaySize
+	readonly property var calendarDaySize: settings.calendarDaySize
+	readonly property var calendarArrowSize: settings.calendarArrowSize
+	readonly property var calendarArrowGap: settings.calendarArrowGap
+	readonly property var calendarGap: settings.calendarGap
+	readonly property var calendarMeterHeight: settings.calendarMeterHeight
+	readonly property var calendarMeterRow: settings.calendarMeterRow
+	readonly property var calendarMeterGap: settings.calendarMeterGap
+	readonly property var calendarMeterLabelSize: settings.calendarMeterLabelSize
+	readonly property var calendarMeterValueSize: settings.calendarMeterValueSize
+	readonly property var calendarMeterLabelWidth: settings.calendarMeterLabelWidth
+	readonly property var calendarMeterValueWidth: settings.calendarMeterValueWidth
+	readonly property var calendarDialSize: settings.calendarDialSize
+	readonly property var calendarDialRingWidth: settings.calendarDialRingWidth
+	readonly property var calendarDialGlyphSize: settings.calendarDialGlyphSize
+	readonly property var calendarDialMoonLift: settings.calendarDialMoonLift
+	readonly property var calendarDialDayStart: settings.calendarDialDayStart
+	readonly property var calendarDialDayEnd: settings.calendarDialDayEnd
+	readonly property var calendarDialNight: settings.calendarDialNight
+	readonly property var calendarDialRed: settings.calendarDialRed
+	readonly property var calendarDialOrange: settings.calendarDialOrange
+	readonly property var calendarDialYellow: settings.calendarDialYellow
+	readonly property var calendarDialCream: settings.calendarDialCream
+	readonly property var calendarDialNoon: settings.calendarDialNoon
+	readonly property var calendarDialDay: settings.calendarDialDay
 
 	// weather card and its code table
-	readonly property var weatherIcon: settings.weatherIcon !== undefined ? settings.weatherIcon : "\udb83\udf2f"
-	readonly property var weatherLoadingIcon: settings.weatherLoadingIcon !== undefined ? settings.weatherLoadingIcon : "\udb86\udcf6"
-	readonly property var weatherBase: settings.weatherBase !== undefined ? settings.weatherBase : "#7cc4f0"
-	readonly property var weatherCardWidth: settings.weatherCardWidth !== undefined ? settings.weatherCardWidth : 470
-	readonly property var weatherCardGap: settings.weatherCardGap !== undefined ? settings.weatherCardGap : 16
-	readonly property var weatherCardHeaderGap: settings.weatherCardHeaderGap !== undefined ? settings.weatherCardHeaderGap : 12
-	readonly property var weatherHeroGlyphSize: settings.weatherHeroGlyphSize !== undefined ? settings.weatherHeroGlyphSize : 54
-	readonly property var weatherHeroTempSize: settings.weatherHeroTempSize !== undefined ? settings.weatherHeroTempSize : 52
-	readonly property var weatherHeroUnitSize: settings.weatherHeroUnitSize !== undefined ? settings.weatherHeroUnitSize : 19
-	readonly property var weatherHeroUnitTop: settings.weatherHeroUnitTop !== undefined ? settings.weatherHeroUnitTop : 4
-	readonly property var weatherHeroLabelSize: settings.weatherHeroLabelSize !== undefined ? settings.weatherHeroLabelSize : 11
-	readonly property var weatherHeroValueSize: settings.weatherHeroValueSize !== undefined ? settings.weatherHeroValueSize : 19
-	readonly property var weatherDayGlyphSize: settings.weatherDayGlyphSize !== undefined ? settings.weatherDayGlyphSize : 30
-	readonly property var weatherDayLabelSize: settings.weatherDayLabelSize !== undefined ? settings.weatherDayLabelSize : 12
-	readonly property var weatherDayTempSize: settings.weatherDayTempSize !== undefined ? settings.weatherDayTempSize : 17
-	readonly property var weatherDayGap: settings.weatherDayGap !== undefined ? settings.weatherDayGap : 10
-	readonly property var weatherPlaceSize: settings.weatherPlaceSize !== undefined ? settings.weatherPlaceSize : 13
-	readonly property var weatherIconLeft: settings.weatherIconLeft !== undefined ? settings.weatherIconLeft : "\uf104"
-	readonly property var weatherIconRight: settings.weatherIconRight !== undefined ? settings.weatherIconRight : "\uf105"
-	readonly property var weatherIconAdd: settings.weatherIconAdd !== undefined ? settings.weatherIconAdd : "\uf067"
+	readonly property var weatherIcon: settings.weatherIcon
+	readonly property var weatherLoadingIcon: settings.weatherLoadingIcon
+	readonly property var weatherBase: settings.weatherBase
+	readonly property var weatherCardWidth: settings.weatherCardWidth
+	readonly property var weatherCardGap: settings.weatherCardGap
+	readonly property var weatherCardHeaderGap: settings.weatherCardHeaderGap
+	readonly property var weatherHeroGlyphSize: settings.weatherHeroGlyphSize
+	readonly property var weatherHeroTempSize: settings.weatherHeroTempSize
+	readonly property var weatherHeroUnitSize: settings.weatherHeroUnitSize
+	readonly property var weatherHeroUnitTop: settings.weatherHeroUnitTop
+	readonly property var weatherHeroLabelSize: settings.weatherHeroLabelSize
+	readonly property var weatherHeroValueSize: settings.weatherHeroValueSize
+	readonly property var weatherDayGlyphSize: settings.weatherDayGlyphSize
+	readonly property var weatherDayLabelSize: settings.weatherDayLabelSize
+	readonly property var weatherDayTempSize: settings.weatherDayTempSize
+	readonly property var weatherDayGap: settings.weatherDayGap
+	readonly property var weatherPlaceSize: settings.weatherPlaceSize
+	readonly property var weatherIconLeft: settings.weatherIconLeft
+	readonly property var weatherIconRight: settings.weatherIconRight
+	readonly property var weatherIconAdd: settings.weatherIconAdd
 
 	// notification toasts
-	readonly property var notifyScale: settings.notifyScale !== undefined ? settings.notifyScale : 1.25
-	readonly property var notifyWidth: settings.notifyWidth !== undefined ? settings.notifyWidth : 350
-	readonly property var notifyPadding: settings.notifyPadding !== undefined ? settings.notifyPadding : 15
-	readonly property var notifyPaddingY: settings.notifyPaddingY !== undefined ? settings.notifyPaddingY : 0
-	readonly property var notifyRowHeight: settings.notifyRowHeight !== undefined ? settings.notifyRowHeight : 48
-	readonly property var notifyRowPadding: settings.notifyRowPadding !== undefined ? settings.notifyRowPadding : 3
-	readonly property var notifySlot: settings.notifySlot !== undefined ? settings.notifySlot : 33
-	readonly property var notifySlotGap: settings.notifySlotGap !== undefined ? settings.notifySlotGap : 13
-	readonly property var notifyBellSize: settings.notifyBellSize !== undefined ? settings.notifyBellSize : 30
-	readonly property var notifyAppFontSize: settings.notifyAppFontSize !== undefined ? settings.notifyAppFontSize : 14
-	readonly property var notifyVisibleRows: settings.notifyVisibleRows !== undefined ? settings.notifyVisibleRows : 5
-	readonly property var notifyGoneOpacity: settings.notifyGoneOpacity !== undefined ? settings.notifyGoneOpacity : 0.55
-	readonly property var notifyEmpty: settings.notifyEmpty !== undefined ? settings.notifyEmpty : "Nothing yet"
-	readonly property var notifyTimeout: settings.notifyTimeout !== undefined ? settings.notifyTimeout : 6000
-	readonly property var notifyDismissKey: settings.notifyDismissKey !== undefined ? settings.notifyDismissKey : "d"
-	readonly property var notifyClearKey: settings.notifyClearKey !== undefined ? settings.notifyClearKey : "x"
+	readonly property var notifyScale: settings.notifyScale
+	readonly property var notifyWidth: settings.notifyWidth
+	readonly property var notifyPadding: settings.notifyPadding
+	readonly property var notifyPaddingY: settings.notifyPaddingY
+	readonly property var notifyRowHeight: settings.notifyRowHeight
+	readonly property var notifyRowPadding: settings.notifyRowPadding
+	readonly property var notifySlot: settings.notifySlot
+	readonly property var notifySlotGap: settings.notifySlotGap
+	readonly property var notifyBellSize: settings.notifyBellSize
+	readonly property var notifyAppFontSize: settings.notifyAppFontSize
+	readonly property var notifyVisibleRows: settings.notifyVisibleRows
+	readonly property var notifyGoneOpacity: settings.notifyGoneOpacity
+	readonly property var notifyEmpty: settings.notifyEmpty
+	readonly property var notifyTimeout: settings.notifyTimeout
+	readonly property var notifyDismissKey: settings.notifyDismissKey
+	readonly property var notifyClearKey: settings.notifyClearKey
 
 	// contribution graph
-	readonly property var contribBase: settings.contribBase !== undefined ? settings.contribBase : "#7bd88f"
-	readonly property var contribEmpty: settings.contribEmpty !== undefined ? settings.contribEmpty : "#1f1f1f"
-	readonly property var contribWeeks: settings.contribWeeks !== undefined ? settings.contribWeeks : 19
-	readonly property var contribCell: settings.contribCell !== undefined ? settings.contribCell : 10
-	readonly property var contribGap: settings.contribGap !== undefined ? settings.contribGap : 3
-	readonly property var contribTooltipWidth: settings.contribTooltipWidth !== undefined ? settings.contribTooltipWidth : 244
-	readonly property var contribRefreshHint: settings.contribRefreshHint !== undefined ? settings.contribRefreshHint : "r to refresh"
-	readonly property var contribFetchHint: settings.contribFetchHint !== undefined ? settings.contribFetchHint : "r to fetch"
-	readonly property var contribAvatar: settings.contribAvatar !== undefined ? settings.contribAvatar : 24
+	readonly property var contribBase: settings.contribBase
+	readonly property var contribEmpty: settings.contribEmpty
+	readonly property var contribWeeks: settings.contribWeeks
+	readonly property var contribCell: settings.contribCell
+	readonly property var contribGap: settings.contribGap
+	readonly property var contribTooltipWidth: settings.contribTooltipWidth
+	readonly property var contribRefreshHint: settings.contribRefreshHint
+	readonly property var contribFetchHint: settings.contribFetchHint
+	readonly property var contribAvatar: settings.contribAvatar
 
 	// display panel
-	readonly property var stepBarHeight: settings.stepBarHeight !== undefined ? settings.stepBarHeight : 6
-	readonly property var stepBarMs: settings.stepBarMs !== undefined ? settings.stepBarMs : 120
-	readonly property var stepBarGap: settings.stepBarGap !== undefined ? settings.stepBarGap : 2
-	readonly property var stepBarLensPad: settings.stepBarLensPad !== undefined ? settings.stepBarLensPad : 3
-	readonly property var stepBarGlyphSize: settings.stepBarGlyphSize !== undefined ? settings.stepBarGlyphSize : 10
-	readonly property var stepBarKnobWidth: settings.stepBarKnobWidth !== undefined ? settings.stepBarKnobWidth : 12
-	readonly property var stepBarDot: settings.stepBarDot !== undefined ? settings.stepBarDot : 3
-	readonly property var stepBarDotGap: settings.stepBarDotGap !== undefined ? settings.stepBarDotGap : 4
-	readonly property var stepBarGlyphShade: settings.stepBarGlyphShade !== undefined ? settings.stepBarGlyphShade : 1.8
-	readonly property var stepBarGlyphFill: settings.stepBarGlyphFill !== undefined ? settings.stepBarGlyphFill : 0.09
-	readonly property var stepBarGlyphTick: settings.stepBarGlyphTick !== undefined ? settings.stepBarGlyphTick : 80
+	readonly property var stepBarHeight: settings.stepBarHeight
+	readonly property var stepBarMs: settings.stepBarMs
+	readonly property var stepBarGap: settings.stepBarGap
+	readonly property var stepBarLensPad: settings.stepBarLensPad
+	readonly property var stepBarGlyphSize: settings.stepBarGlyphSize
+	readonly property var stepBarKnobWidth: settings.stepBarKnobWidth
+	readonly property var stepBarDot: settings.stepBarDot
+	readonly property var stepBarDotGap: settings.stepBarDotGap
+	readonly property var stepBarGlyphShade: settings.stepBarGlyphShade
+	readonly property var stepBarGlyphFill: settings.stepBarGlyphFill
+	readonly property var stepBarGlyphTick: settings.stepBarGlyphTick
 	// network and speed test
-	readonly property var networkIdle: settings.networkIdle !== undefined ? settings.networkIdle : "#2f2f2f"
-	readonly property var networkGraphHeight: settings.networkGraphHeight !== undefined ? settings.networkGraphHeight : 40
-	readonly property var networkGraphGap: settings.networkGraphGap !== undefined ? settings.networkGraphGap : 2
-	readonly property var networkTooltipWidth: settings.networkTooltipWidth !== undefined ? settings.networkTooltipWidth : 260
-	readonly property var networkDropdownRows: settings.networkDropdownRows !== undefined ? settings.networkDropdownRows : 6
-	readonly property var networkRowGap: settings.networkRowGap !== undefined ? settings.networkRowGap : 3
-	readonly property var networkBarCount: settings.networkBarCount !== undefined ? settings.networkBarCount : 4
-	readonly property var networkBarWidth: settings.networkBarWidth !== undefined ? settings.networkBarWidth : 3
-	readonly property var networkBarGap: settings.networkBarGap !== undefined ? settings.networkBarGap : 2
-	readonly property var networkBarStep: settings.networkBarStep !== undefined ? settings.networkBarStep : 3
-	readonly property var networkBarsOff: settings.networkBarsOff !== undefined ? settings.networkBarsOff : "#2f2f2f"
-	readonly property var networkSpeedCancelKey: settings.networkSpeedCancelKey !== undefined ? settings.networkSpeedCancelKey : "k"
-	readonly property var networkSpeedNone: settings.networkSpeedNone !== undefined ? settings.networkSpeedNone : "Run a speed test"
-	readonly property var networkSpeedUnit: settings.networkSpeedUnit !== undefined ? settings.networkSpeedUnit : "Mbps"
-	readonly property var networkSpeedTestingDown: settings.networkSpeedTestingDown !== undefined ? settings.networkSpeedTestingDown : "Testing download speed\u2026"
-	readonly property var networkSpeedTestingUp: settings.networkSpeedTestingUp !== undefined ? settings.networkSpeedTestingUp : "Testing upload speed\u2026"
-	readonly property var speedGaugeSize: settings.speedGaugeSize !== undefined ? settings.speedGaugeSize : 160
-	readonly property var speedRingSegs: settings.speedRingSegs !== undefined ? settings.speedRingSegs : 44
-	readonly property var speedRingWidth: settings.speedRingWidth !== undefined ? settings.speedRingWidth : 9
-	readonly property var speedRingGap: settings.speedRingGap !== undefined ? settings.speedRingGap : 3
-	readonly property var speedValueSize: settings.speedValueSize !== undefined ? settings.speedValueSize : 36
-	readonly property var speedUnitSize: settings.speedUnitSize !== undefined ? settings.speedUnitSize : 12
-	readonly property var speedArrowSize: settings.speedArrowSize !== undefined ? settings.speedArrowSize : 16
-	readonly property var speedArrowGap: settings.speedArrowGap !== undefined ? settings.speedArrowGap : 6
-	readonly property var speedNeedleBase: settings.speedNeedleBase !== undefined ? settings.speedNeedleBase : 40
-	readonly property var speedNeedleMs: settings.speedNeedleMs !== undefined ? settings.speedNeedleMs : 450
-	readonly property var speedNeedleLen: settings.speedNeedleLen !== undefined ? settings.speedNeedleLen : 22
-	readonly property var speedNeedleWidth: settings.speedNeedleWidth !== undefined ? settings.speedNeedleWidth : 2
-	readonly property var networkTitle: settings.networkTitle !== undefined ? settings.networkTitle : "Network"
-	readonly property var networkWiredNothing: settings.networkWiredNothing !== undefined ? settings.networkWiredNothing : "No connection"
-	readonly property var networkPasswordHint: settings.networkPasswordHint !== undefined ? settings.networkPasswordHint : "Password"
-	readonly property var networkWifiLabel: settings.networkWifiLabel !== undefined ? settings.networkWifiLabel : "Wi-Fi"
-	readonly property var networkEthernetLabel: settings.networkEthernetLabel !== undefined ? settings.networkEthernetLabel : "Ethernet"
-	readonly property var networkWifiIdle: settings.networkWifiIdle !== undefined ? settings.networkWifiIdle : "Not connected"
-	readonly property var networkWifiConnecting: settings.networkWifiConnecting !== undefined ? settings.networkWifiConnecting : "Connecting\u2026"
-	readonly property var networkOtherLabel: settings.networkOtherLabel !== undefined ? settings.networkOtherLabel : "Other networks"
-	readonly property var networkWifiOff: settings.networkWifiOff !== undefined ? settings.networkWifiOff : "Wi-Fi is off"
+	readonly property var networkIdle: settings.networkIdle
+	readonly property var networkGraphHeight: settings.networkGraphHeight
+	readonly property var networkGraphGap: settings.networkGraphGap
+	readonly property var networkTooltipWidth: settings.networkTooltipWidth
+	readonly property var networkDropdownRows: settings.networkDropdownRows
+	readonly property var networkRowGap: settings.networkRowGap
+	readonly property var networkBarCount: settings.networkBarCount
+	readonly property var networkBarWidth: settings.networkBarWidth
+	readonly property var networkBarGap: settings.networkBarGap
+	readonly property var networkBarStep: settings.networkBarStep
+	readonly property var networkBarsOff: settings.networkBarsOff
+	readonly property var networkSpeedCancelKey: settings.networkSpeedCancelKey
+	readonly property var networkSpeedNone: settings.networkSpeedNone
+	readonly property var networkSpeedUnit: settings.networkSpeedUnit
+	readonly property var networkSpeedTestingDown: settings.networkSpeedTestingDown
+	readonly property var networkSpeedTestingUp: settings.networkSpeedTestingUp
+	readonly property var speedGaugeSize: settings.speedGaugeSize
+	readonly property var speedRingSegs: settings.speedRingSegs
+	readonly property var speedRingWidth: settings.speedRingWidth
+	readonly property var speedRingGap: settings.speedRingGap
+	readonly property var speedValueSize: settings.speedValueSize
+	readonly property var speedUnitSize: settings.speedUnitSize
+	readonly property var speedArrowSize: settings.speedArrowSize
+	readonly property var speedArrowGap: settings.speedArrowGap
+	readonly property var speedNeedleBase: settings.speedNeedleBase
+	readonly property var speedNeedleMs: settings.speedNeedleMs
+	readonly property var speedNeedleLen: settings.speedNeedleLen
+	readonly property var speedNeedleWidth: settings.speedNeedleWidth
+	readonly property var networkTitle: settings.networkTitle
+	readonly property var networkWiredNothing: settings.networkWiredNothing
+	readonly property var networkPasswordHint: settings.networkPasswordHint
+	readonly property var networkWifiLabel: settings.networkWifiLabel
+	readonly property var networkEthernetLabel: settings.networkEthernetLabel
+	readonly property var networkWifiIdle: settings.networkWifiIdle
+	readonly property var networkWifiConnecting: settings.networkWifiConnecting
+	readonly property var networkOtherLabel: settings.networkOtherLabel
+	readonly property var networkWifiOff: settings.networkWifiOff
 
 	// agent panel
-	readonly property var agentFaceSize: settings.agentFaceSize !== undefined ? settings.agentFaceSize : 44
-	readonly property var agentMorphMs: settings.agentMorphMs !== undefined ? settings.agentMorphMs : 420
-	readonly property var agentBlinkOpenMs: settings.agentBlinkOpenMs !== undefined ? settings.agentBlinkOpenMs : 260
-	readonly property var agentBlinkCloseMs: settings.agentBlinkCloseMs !== undefined ? settings.agentBlinkCloseMs : 70
-	readonly property var agentOpenMs: settings.agentOpenMs !== undefined ? settings.agentOpenMs : 240
-	readonly property var agentSpinMs: settings.agentSpinMs !== undefined ? settings.agentSpinMs : 2100
-	readonly property var agentPanelWidth: settings.agentPanelWidth !== undefined ? settings.agentPanelWidth : 300
-	readonly property var agentRingSize: settings.agentRingSize !== undefined ? settings.agentRingSize : 32
-	readonly property var agentRingWidth: settings.agentRingWidth !== undefined ? settings.agentRingWidth : 3
-	readonly property var agentRingGap: settings.agentRingGap !== undefined ? settings.agentRingGap : 12
-	readonly property var agentRingWarnPercent: settings.agentRingWarnPercent !== undefined ? settings.agentRingWarnPercent : 60
-	readonly property var agentRingAlarmPercent: settings.agentRingAlarmPercent !== undefined ? settings.agentRingAlarmPercent : 90
-	readonly property var agentIdleText: settings.agentIdleText !== undefined ? settings.agentIdleText : "Idle"
-	readonly property var agentWorkingText: settings.agentWorkingText !== undefined ? settings.agentWorkingText : "Working"
-	readonly property var agentBlockedText: settings.agentBlockedText !== undefined ? settings.agentBlockedText : "a session needs attention"
-	readonly property var agentErrorText: settings.agentErrorText !== undefined ? settings.agentErrorText : "Error"
-	readonly property var agentPanelTitle: settings.agentPanelTitle !== undefined ? settings.agentPanelTitle : "Agent"
-	readonly property var agentTasksTitle: settings.agentTasksTitle !== undefined ? settings.agentTasksTitle : "Tasks"
-	readonly property var agentDoneTitle: settings.agentDoneTitle !== undefined ? settings.agentDoneTitle : "Done"
-	readonly property var agentIconQuestion: settings.agentIconQuestion !== undefined ? settings.agentIconQuestion : "?"
-	readonly property var agentIconDone: settings.agentIconDone !== undefined ? settings.agentIconDone : "\uf00c"
-	readonly property var agentIconClose: settings.agentIconClose !== undefined ? settings.agentIconClose : "\uf00d"
-	readonly property var agentPlanTitle: settings.agentPlanTitle !== undefined ? settings.agentPlanTitle : "Subscription"
-	readonly property var agentPlanName: settings.agentPlanName !== undefined ? settings.agentPlanName : "OpenCode Go"
-	readonly property var agentPlanIcon: settings.agentPlanIcon !== undefined ? settings.agentPlanIcon : "opencode"
+	readonly property var agentFaceSize: settings.agentFaceSize
+	readonly property var agentMorphMs: settings.agentMorphMs
+	readonly property var agentBlinkOpenMs: settings.agentBlinkOpenMs
+	readonly property var agentBlinkCloseMs: settings.agentBlinkCloseMs
+	readonly property var agentOpenMs: settings.agentOpenMs
+	readonly property var agentSpinMs: settings.agentSpinMs
+	readonly property var agentPanelWidth: settings.agentPanelWidth
+	readonly property var agentRingSize: settings.agentRingSize
+	readonly property var agentRingWidth: settings.agentRingWidth
+	readonly property var agentRingGap: settings.agentRingGap
+	readonly property var agentRingWarnPercent: settings.agentRingWarnPercent
+	readonly property var agentRingAlarmPercent: settings.agentRingAlarmPercent
+	readonly property var agentIdleText: settings.agentIdleText
+	readonly property var agentWorkingText: settings.agentWorkingText
+	readonly property var agentBlockedText: settings.agentBlockedText
+	readonly property var agentErrorText: settings.agentErrorText
+	readonly property var agentPanelTitle: settings.agentPanelTitle
+	readonly property var agentTasksTitle: settings.agentTasksTitle
+	readonly property var agentDoneTitle: settings.agentDoneTitle
+	readonly property var agentIconQuestion: settings.agentIconQuestion
+	readonly property var agentIconDone: settings.agentIconDone
+	readonly property var agentIconClose: settings.agentIconClose
+	readonly property var agentPlanTitle: settings.agentPlanTitle
+	readonly property var agentPlanName: settings.agentPlanName
+	readonly property var agentPlanIcon: settings.agentPlanIcon
 
 	readonly property var icons: ({
 		app: root.iconApp,

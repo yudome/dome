@@ -16,24 +16,11 @@ Item {
 	readonly property string sizeClass: Metrics.sizeClass(Window.width)
 	readonly property bool compact: root.sizeClass === "compact"
 	readonly property real padding: Metrics.paddingFor(root.sizeClass)
-	readonly property var ordered: {
-		const needle = search.text.trim().toLowerCase();
-		const list = root.rows.filter(function (r) {
-			return needle === "" || (String(r.name) + " " + String(r.detail)).toLowerCase().indexOf(needle) >= 0;
-		});
-		const key = root.sortKey;
-		const dir = root.sortDesc ? -1 : 1;
-		list.sort(function (a, b) {
-			if (key === "name")
-				return dir * String(a.name).localeCompare(String(b.name));
-			return dir * ((Number(a.size) || 0) - (Number(b.size) || 0));
-		});
-		return list;
-	}
 
 	signal toggled(var row)
+	signal refine(string query, string sortKey, bool desc)
 
-	onOrderedChanged: list.contentY = 0
+	onRowsChanged: list.contentY = 0
 
 	function sortBy(key) {
 		if (root.sortKey === key)
@@ -42,6 +29,7 @@ Item {
 			root.sortKey = key;
 			root.sortDesc = key === "size";
 		}
+		root.refine(search.text, root.sortKey, root.sortDesc);
 	}
 
 	SearchField {
@@ -61,7 +49,8 @@ Item {
 		glyphSize: Metrics.bodySize
 		placeholder: "Search"
 		typing: true
-		candidate: root.ordered.length > 0 ? String(root.ordered[0].name) : ""
+		onEdited: root.refine(search.text, root.sortKey, root.sortDesc)
+		candidate: root.rows.length > 0 ? String(root.rows[0].name) : ""
 	}
 
 	Row {
@@ -97,7 +86,7 @@ Item {
 		anchors.topMargin: Metrics.gap
 		anchors.bottom: parent.bottom
 		clip: true
-		model: root.ordered
+		model: root.rows
 		boundsBehavior: Flickable.StopAtBounds
 		acceptedButtons: Qt.NoButton
 

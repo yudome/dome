@@ -17,6 +17,10 @@ procHintKey = "f"
 procKillKey = "q"
 
 # Memory
+cpuBase = "#a78bfa"
+cpuCore = "#7aa2f7"
+cpuIdle = "#2f2f2f"
+
 [memory]
 memorySeparator = 3
 memoryVizHeight = 12
@@ -24,6 +28,10 @@ memoryTooltipWidth = 240  # same as cpuTooltipWidth
 memoryTopCount = 5
 
 # Volume mixer
+memoryBase = "#7bd88f"
+memoryFree = "#3f3f3f"
+memorySwap = "#ffffff"
+
 [mixer]
 mixerWidth = 246
 mixerChannelGap = 4
@@ -40,6 +48,8 @@ mixerOnlyPlaying = true
 mixerHoldMs = 2000
 
 # Now playing
+mixerPendingMs = 500
+
 [media]
 mediaTooltipWidth = 228
 mediaArtHeight = 228  # same as mediaTooltipWidth
@@ -83,6 +93,16 @@ networkWiredNothing = "No connection"
 networkPasswordHint = "Password"
 
 # Weather
+networkIdle = "#2f2f2f"
+networkDropdownRows = 6
+networkBarsOff = "#2f2f2f"
+networkWifiLabel = "Wi-Fi"
+networkEthernetLabel = "Ethernet"
+networkWifiIdle = "Not connected"
+networkWifiConnecting = "Connecting…"
+networkOtherLabel = "Other networks"
+networkWifiOff = "Wi-Fi is off"
+
 [weather]
 weatherLocation = ""
 weatherPlaceDefaults = ["San Francisco", "Miami"]
@@ -138,6 +158,8 @@ weatherCodes = [
 ]
 
 # Calendar
+weatherBase = "#7cc4f0"
+
 [calendar]
 calendarCellWidth = 60
 calendarCellHeight = 34
@@ -168,6 +190,15 @@ calendarBirthYear = 0
 calendarLifeExpectancy = 90  # 50..110
 
 # GitHub graph
+calendarBase = "#ffffff"
+calendarDialNight = "#2b4a94"
+calendarDialRed = "#d14a3c"
+calendarDialOrange = "#e8873a"
+calendarDialYellow = "#f2c14e"
+calendarDialCream = "#f7e3a1"
+calendarDialNoon = "#fdf3cf"
+calendarDialDay = "#7cc4f0"
+
 [contrib]
 contribWeeks = 19  # 4..52
 contribCell = 10
@@ -178,6 +209,9 @@ contribFetchHint = "r to fetch"
 contribAvatar = 24
 
 # Agent
+contribBase = "#7bd88f"
+contribEmpty = "#1f1f1f"
+
 [agent]
 agentFaceSize = 44
 agentMorphMs = 420

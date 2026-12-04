@@ -109,6 +109,13 @@ function run(root, dir)
 		local name = prop:match("^text:%s*Config%.(%w+)")
 		return name ~= nil and name:match("^%w+Icon%w*$") ~= nil
 	end
+	local system_types = { "FileView", "Process", "Socket", "DataStream" }
+	local system_owners = {
+		["shell/services/Yudae.qml"] = true,
+		["shell/services/Config.qml"] = true,
+		["shell/services/Paths.qml"] = true,
+		lockscreen = true,
+	}
 	for _, file in ipairs(qml_files) do
 		if not file:find("/cache/", 1, true) then
 			local body = io.readfile(file) or ""
@@ -152,6 +159,16 @@ function run(root, dir)
 				end
 				if line:find("·", 1, true) then
 					fail(index, "dot separator; separate with spacing")
+				end
+				if not system_owners[rel] and not system_owners[where] then
+					for _, name in ipairs(system_types) do
+						if code:match("%f[%w]" .. name .. "%s*{") or code:match("property%s+" .. name .. "%s") then
+							fail(index, name .. " reads or runs the system; that belongs in yudaemond")
+						end
+					end
+					if code:find("execDetached", 1, true) or code:find("XMLHttpRequest", 1, true) then
+						fail(index, "QML runs or fetches; that belongs in yudaemond")
+					end
 				end
 				if kits[where] and code:match("%f[%w]Yudae%f[%W]") then
 					fail(index, where .. " talks to the daemon; move it into a feature Store")
@@ -205,101 +222,6 @@ function run(root, dir)
 			failures[#failures + 1] = relative(qmldir) .. ": " .. name .. " is retired"
 		end
 	end
-	-- Slider.qml logic, mirrored in Lua
-	local function new_slider(props)
-		local self = { from = 0, to = 1, stepSize = 0, stops = {}, held = -1, value = 0 }
-		for key, value in pairs(props or {}) do
-			self[key] = value
-		end
-		self.stopCount = #self.stops
-		return self
-	end
-	local function stopValue(self, entry)
-		return type(entry) == "table" and entry.value or entry
-	end
-	local function num(v)
-		return tonumber(v) or (0 / 0)
-	end
-	local function nearestStop(self, v)
-		local best = 1
-		for index = 1, self.stopCount do
-			if stopValue(self, self.stops[index]) == v then
-				return index
-			end
-			if math.abs(num(stopValue(self, self.stops[index])) - num(v)) < math.abs(num(stopValue(self, self.stops[best])) - num(v)) then
-				best = index
-			end
-		end
-		return best
-	end
-	local function indexAt(self, n)
-		return self.stopCount > 1 and math.floor(n * (self.stopCount - 1) + 0.5) or 0
-	end
-	local function normalize(self, v)
-		if self.stopCount > 0 then
-			return self.stopCount > 1 and (nearestStop(self, v) - 1) / (self.stopCount - 1) or 0
-		end
-		if self.to > self.from then
-			return math.min(math.max((tonumber(v) - self.from) / (self.to - self.from), 0), 1)
-		end
-		return 0
-	end
-	local function snap(self, n)
-		if self.stopCount > 1 then
-			return indexAt(self, n) / (self.stopCount - 1)
-		end
-		if self.stepSize > 0 and self.to > self.from then
-			local steps = (self.to - self.from) / self.stepSize
-			return math.floor(n * steps + 0.5) / steps
-		end
-		return n
-	end
-	local function valueAt(self, n)
-		if self.stopCount > 0 then
-			return stopValue(self, self.stops[indexAt(self, n) + 1])
-		end
-		local v = self.from + n * (self.to - self.from)
-		if self.stepSize > 0 then
-			return tonumber(string.format("%.6f", math.floor(v / self.stepSize + 0.5) * self.stepSize))
-		end
-		return v
-	end
-	local function unit(self)
-		if self.stopCount > 1 then
-			return 1 / (self.stopCount - 1)
-		end
-		if self.stepSize > 0 and self.to > self.from then
-			return self.stepSize / (self.to - self.from)
-		end
-		return 0.01
-	end
-	local function close(a, b)
-		if type(a) == "number" and type(b) == "number" then
-			return math.abs(a - b) < 1e-9
-		end
-		return a == b
-	end
-	local function expect(got, want, why)
-		if not close(got, want) then
-			failures[#failures + 1] = string.format("slider %s: got %s, want %s", why, tostring(got), tostring(want))
-		end
-	end
-	local stops = new_slider({ stops = { { label = "60", value = 60 }, { label = "120", value = 120 }, { label = "144", value = 144 } } })
-	expect(normalize(stops, 120), 0.5, "normalize(120)")
-	expect(normalize(stops, 130), 0.5, "normalize(130)")
-	expect(valueAt(stops, snap(stops, 0.8)), 144, "valueAt(snap(0.8))")
-	expect(valueAt(stops, 0), 60, "valueAt(0)")
-	expect(unit(stops), 0.5, "unit()")
-	local text = new_slider({ stops = { "powersave", "balanced", "performance" } })
-	expect(normalize(text, "performance"), 1, "normalize(performance)")
-	expect(valueAt(text, snap(text, 0.4)), "balanced", "valueAt(snap(0.4))")
-	local range = new_slider({ from = 1, to = 2, stepSize = 0.25 })
-	expect(normalize(range, 1.5), 0.5, "range normalize(1.5)")
-	expect(valueAt(range, snap(range, 0.6)), 1.5, "range valueAt(snap(0.6))")
-	expect(normalize(range, 9), 1, "range normalize(9)")
-	expect(unit(range), 0.25, "range unit()")
-	local free = new_slider({ from = 0, to = 10 })
-	expect(valueAt(free, 0.37), 3.7, "free valueAt(0.37)")
 	if #failures > 0 then
 		for _, failure in ipairs(failures) do
 			print(failure)
@@ -307,6 +229,6 @@ function run(root, dir)
 		print(string.format("shell rules broken: %d", #failures))
 		return false
 	end
-	print("colors, kit layers and slider mapping hold")
+	print("colors and kit layers hold")
 	return true
 end

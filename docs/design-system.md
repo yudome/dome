@@ -75,12 +75,12 @@ Every glyph is `iconX` in `config/icons.toml`, mirrored as `Config.iconX`, plus 
 | Inputs | `TextField`, `SearchField`, `Switch`, `PillSwitch`, `Select`, `ColorField`, `FocusRing`, `InlineEdit` | `PillSwitch` is the segmented control; `Select` is a dropdown over `MenuList`; `InlineEdit` is the text backend. |
 | Slider | `Slider`, `SliderTrack`, `GlyphScale`, `StepBar` | `Slider` owns value, stops, steps, drag, wheel, keys; renderers are visual only and get `value`, `normalized`, `dragging`, `hovered`, `orientation`, `stops`. |
 | Rows | `ListRow`, `FormRow`, `Selector`, `StepList`, `IconRow`, `NotificationRow`, `RowCursor` | `ListRow`: leading, content, trailing slots. `FormRow`: label, note, pending dot, control slot. `IconRow` with `interactive` owns hover and click: `hover(index)`, `picked(index)`, `hovered`. `RowCursor` is the keyboard cursor of every row list: hidden until the first key, which always lands on the top row, then `move(step)` clamps (or `wrap`s); bind `count` and `live` (it resets when `live` goes false). Never keep a hand-rolled index. |
-| Surfaces | `Card`, `Tooltip`, `Separator`, `Highlight`, `Drawer`, `HyprBorder`, `HyprShadow` | `Tooltip` is every popup. |
+| Surfaces | `Card`, `Tooltip`, `HoverLabel`, `Separator`, `Highlight`, `Drawer`, `HyprBorder`, `HyprShadow` | `Tooltip` is every popup; `HoverLabel` is the hover text of an icon-only control. |
 | Navigation | `NavItem`, `Tabs`, `Breadcrumb` | `Breadcrumb` separates with the `right` glyph. |
 | Feedback | `Badge`, `ProgressBar`, `Braille`, `EmptyState`, `Hint` | Empty and error states are a glyph plus a short noun line, with an optional `Hint` under it. `Hint` is the only way to draw a shortcut or instruction; `shell-checks` rejects hint text anywhere else. |
 | Overlays | `MenuRow`, `MenuList`, `ContextMenu` | Menu entries with `confirm: true` arm first. |
 | Scroll | `Scrollbar` | Low level: right border, no track, fades in on scroll or hover, draggable. Features use `AppScroll`. |
-| Data visuals | `CellGrid`, `DotGraph`, `SignalBars`, `SpeedGauge`, `PowerFlow`, `DayDial`, `Figures` | Stay in `ui` or their feature, never in a kit. |
+| Data visuals | `CellGrid`, `DotGraph`, `SpeedGauge`, `PowerFlow`, `DayDial`, `Figures` | Stay in `ui` or their feature, never in a kit. |
 | Motion | `Fade` | `Fade on opacity {}`: OutCubic fade, `duration` defaults to `popupFadeMs`. Use it instead of a hand-built opacity `Behavior`. |
 | Singletons | `Input`, `Handoff` | key map, focus handoff |
 

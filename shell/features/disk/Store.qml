@@ -22,26 +22,14 @@ QtObject {
 	readonly property string path: store.disk.focus || store.root
 	readonly property bool scanning: store.disk.status === "scanning"
 	readonly property real usedRatio: (store.disk.deviceTotal || 0) > 0 ? Math.min(1, (store.disk.used || 0) / store.disk.deviceTotal) : 0
-	readonly property string usage: store.formatSize(store.disk.used || 0) + " used  " + store.formatSize(store.disk.free || 0) + " free"
+	readonly property string usage: (store.disk.usedText || "0 B") + " used  " + (store.disk.freeText || "0 B") + " free"
 	readonly property string mapStatus: !Yudae.connected ? "error" : store.scanning && store.entries.length === 0 ? "loading" : store.entries.length === 0 ? "empty" : "ready"
 	readonly property string mapEmpty: store.view ? "Empty folder" : "No map"
 	readonly property string mapHint: store.view ? "" : Config.diskScanHint
-	readonly property var crumbs: {
-		const parts = store.path.split("/").filter(function (p) { return p !== ""; });
-		const out = [{ label: "/", value: "/" }];
-		let path = "";
-		parts.forEach(function (p) {
-			path += "/" + p;
-			out.push({ label: p, value: path });
-		});
-		return out;
-	}
-	readonly property var packageItems: store.packageRows.map(function (r) {
-		return { key: r.name, name: r.name, detail: r.version + "  " + r.repo + (r.orphan ? "  orphan" : ""), size: r.size, sizeText: r.sizeText, raw: r };
-	})
-	readonly property var cacheItems: store.cacheRows.map(function (r) {
-		return { key: r.id, name: r.label, detail: r.path, size: r.size, sizeText: r.sizeText, raw: r };
-	})
+	readonly property var crumbs: store.disk.crumbs || [{ label: "/", value: "/" }]
+	property var packageItems: []
+	property var cacheItems: []
+	property var views: ({ packages: { query: "", sortKey: "size", desc: true }, caches: { query: "", sortKey: "size", desc: true } })
 	readonly property var selectedRows: {
 		const tag = function (rows, group) {
 			return rows.map(function (r) { return Object.assign({ group: group }, r); });
@@ -50,7 +38,11 @@ QtObject {
 	}
 	readonly property real selectedTotal: store.sumSizes(store.selectedRows)
 
-	property AppTask job: AppTask {}
+	readonly property var job: {
+		const live = store.disk.job || ({});
+		return { running: live.running === true, total: store.jobShown ? (live.total || 0) : 0, done: live.done || 0, failed: live.failed || 0, label: live.label || "" };
+	}
+	property bool jobShown: false
 
 	property AppAction scanAction: AppAction {
 		text: "Scan"
@@ -79,18 +71,21 @@ QtObject {
 		return value + " B";
 	}
 
-	function rowsOf(list) {
-		return list.map(function (entry) {
-			return {
-				name: entry.name || "",
-				version: entry.version || "",
-				size: entry.size || 0,
-				sizeText: store.formatSize(entry.size || 0),
-				repo: entry.repo || entry.origin || "",
-				orphan: entry.orphan === true,
-				flatpak: entry.repo === undefined
-			};
+	function showRows(tab, query, sortKey, desc) {
+		store.views[tab] = { query: query, sortKey: sortKey, desc: desc };
+		Yudae.request("disk", "rows", { tab: tab, query: query, sortKey: sortKey, desc: desc }, function (result) {
+			if (!result)
+				return;
+			if (tab === "packages")
+				store.packageItems = result.items || [];
+			else
+				store.cacheItems = result.items || [];
 		});
+	}
+
+	function refreshView(tab) {
+		const v = store.views[tab];
+		store.showRows(tab, v.query, v.sortKey, v.desc);
 	}
 
 	function glyphOf(row) {
@@ -99,11 +94,11 @@ QtObject {
 
 	function scan() {
 		store.mapSelection = ({});
-		Yudae.diskCommand("scan", { path: store.root });
+		Yudae.request("disk", "scan", { path: store.root });
 	}
 
 	function openPath(path) {
-		Yudae.diskCommand("view", { path: path });
+		Yudae.request("disk", "view", { path: path });
 	}
 
 	function selectTab(name) {
@@ -115,30 +110,18 @@ QtObject {
 	}
 
 	function loadPackages() {
-		Yudae.diskCommand("packages", {}, function (result) {
+		Yudae.request("disk", "packages", {}, function (result) {
 			store.packagesLoaded = true;
-			if (result)
-				store.packageRows = store.rowsOf(result.list || []).concat(store.rowsOf(result.flatpak || []));
+			store.packageRows = result ? (result.list || []).concat(result.flatpak || []) : [];
+			store.refreshView("packages");
 		});
 	}
 
 	function loadCaches() {
-		Yudae.diskCommand("caches", {}, function (result) {
+		Yudae.request("disk", "caches", {}, function (result) {
 			store.cachesLoaded = true;
-			if (!result)
-				return;
-			store.cacheRows = (result.list || []).map(function (entry) {
-				return {
-					id: entry.id || "",
-					label: entry.label || "",
-					path: entry.path || "",
-					tool: entry.tool || "",
-					size: entry.size || 0,
-					sizeText: store.formatSize(entry.size || 0),
-					root: entry.root === true,
-					exists: entry.exists === true
-				};
-			});
+			store.cacheRows = result ? (result.list || []) : [];
+			store.refreshView("caches");
 		});
 	}
 
@@ -182,44 +165,28 @@ QtObject {
 	}
 
 	function clean() {
-		const tasks = [];
-		Object.values(store.mapSelection).forEach(function (item) {
-			tasks.push({ label: item.name, run: function (done) { Yudae.diskCommand("delete", { path: item.path }, done); } });
-		});
-		Object.values(store.cacheSelection).forEach(function (row) {
-			tasks.push({ label: row.label || row.id, run: function (done) { Yudae.diskCommand("clean", { id: row.id, confirm: true }, done); } });
-		});
-		const names = Object.values(store.packageSelection).map(function (r) { return r.name; });
-		if (names.length > 0)
-			tasks.push({ label: "Packages", run: function (done) { Yudae.diskCommand("uninstall", { names: names, confirm: true }, done); } });
-		if (tasks.length === 0)
-			return;
-		store.job.start(tasks.length);
-		store.step(tasks, 0);
+		const caches = Object.values(store.cacheSelection).map(function (row) { return { id: row.id, label: row.label }; });
+		const packages = Object.values(store.packageSelection).map(function (row) { return row.name; });
+		store.jobShown = true;
+		Yudae.request("disk", "cleanSelection", { paths: Object.keys(store.mapSelection), caches: caches, packages: packages });
+		store.mapSelection = ({});
+		store.packageSelection = ({});
+		store.cacheSelection = ({});
 	}
 
-	function step(tasks, index) {
-		if (index >= tasks.length) {
-			store.mapSelection = ({});
-			store.packageSelection = ({});
-			store.cacheSelection = ({});
-			Yudae.diskCommand("view", { path: store.path });
-			store.loadPackages();
-			store.loadCaches();
-			store.jobTimer.restart();
+	property bool jobRunning: store.job.running
+
+	onJobRunningChanged: {
+		if (store.jobRunning)
 			return;
-		}
-		store.job.label = tasks[index].label;
-		tasks[index].run(function (result) {
-			const bad = !result || result.ok === false || (result.error && result.error.length > 0);
-			store.job.step(tasks[index].label, !bad);
-			store.step(tasks, index + 1);
-		});
+		store.loadPackages();
+		store.loadCaches();
+		store.jobTimer.restart();
 	}
 
 	property Timer jobTimer: Timer {
 		interval: Config.confirmMs
-		onTriggered: store.job.reset()
+		onTriggered: store.jobShown = false
 	}
 
 	Component.onCompleted: {

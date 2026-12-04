@@ -39,9 +39,8 @@ LauncherPage {
 		return true;
 	}
 
-	function accept() {
-		if (root.held)
-			Yudae.cmd("launcher", { activate: root.held.id });
+	function current() {
+		return root.held;
 	}
 
 	function restore() {

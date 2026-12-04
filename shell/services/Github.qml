@@ -24,6 +24,6 @@ QtObject {
 
 	function refresh(force) {
 		if (force)
-			Yudae.send({ refresh: true });
+			Yudae.refresh();
 	}
 }

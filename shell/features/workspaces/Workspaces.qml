@@ -10,7 +10,7 @@ Row {
 	property bool frozen: false
 
 	readonly property var source: Yudae.workspaces
-	readonly property var ids: (root.source.ids || []).filter(function (id) { return id !== 99; })
+	readonly property var ids: root.source.ids || []
 	readonly property int pool: root.frozen ? 4 : root.ids.length > 0 ? root.ids[root.ids.length - 1] : 0
 	readonly property int focusedSlot: root.source.focusedSlot === undefined ? -1 : root.source.focusedSlot
 	readonly property var slotVersions: root.source.versions || []

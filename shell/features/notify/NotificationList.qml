@@ -129,7 +129,16 @@ PanelPage {
 	}
 
 	Keys.onPressed: function (event) {
-		Input.notifications(event, root);
+		Input.act(event, {
+			escape: () => root.closeRequested(),
+			up: () => root.move(-1),
+			down: () => root.move(1),
+			right: () => root.open(),
+			left: root.opened ? () => root.back() : undefined,
+			[Config.notifyDismissKey]: () => root.dismiss(),
+			[Config.notifyClearKey]: () => root.clearAll(),
+			accept: () => root.accept()
+		});
 	}
 
 	ListView {

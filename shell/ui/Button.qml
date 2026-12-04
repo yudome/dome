@@ -1,7 +1,7 @@
 import QtQuick
 import qs
 
-Item {
+Pressable {
 	id: root
 
 	property var action: null
@@ -11,30 +11,20 @@ Item {
 	property bool busy: root.action ? root.action.busy === true : false
 	property bool confirm: root.action ? root.action.confirm === true : false
 	property bool armed: false
-	property bool ring: true
 	property color hoverFill: Config.toggleHover
 
 	readonly property bool danger: root.kind === "danger" || root.armed
 	readonly property bool filled: root.kind === "primary" || root.armed
 	readonly property bool iconOnly: root.text === ""
-	readonly property color fill: root.armed ? Config.red : root.kind === "primary" ? Config.foreground : hit.containsMouse ? root.hoverFill : root.activeFocus ? Config.surfaceHover : root.kind === "secondary" || root.kind === "danger" ? Config.surfaceRaised : "transparent"
+	readonly property color fill: root.armed ? Config.red : root.kind === "primary" ? Config.foreground : root.hovered ? root.hoverFill : root.activeFocus ? Config.surfaceHover : root.kind === "secondary" || root.kind === "danger" ? Config.surfaceRaised : "transparent"
 	readonly property color ink: root.filled ? Config.surface : root.danger ? Config.red : Config.foreground
-
-	signal clicked()
 
 	implicitHeight: Config.appChipHeight
 	implicitWidth: root.iconOnly ? Config.appChipHeight : label.implicitWidth + (root.icon !== "" || root.busy ? Config.fontSize + content.spacing : 0) + Config.appGap * 2
 	enabled: root.action ? root.action.enabled !== false : true
-	opacity: root.enabled ? 1 : Config.disabledOpacity
-	activeFocusOnTab: root.enabled
+	pressAction: root.activate
 
-	Accessible.role: Accessible.Button
 	Accessible.name: root.text !== "" ? root.text : root.icon
-	Accessible.onPressAction: root.activate()
-
-	Keys.onSpacePressed: root.activate()
-	Keys.onReturnPressed: root.activate()
-	Keys.onEnterPressed: root.activate()
 
 	function activate() {
 		if (!root.enabled || root.busy)
@@ -104,17 +94,4 @@ Item {
 		}
 	}
 
-	FocusRing {
-		visible: root.ring && shown
-	}
-
-	MouseArea {
-		id: hit
-
-		anchors.fill: parent
-		hoverEnabled: true
-		enabled: root.enabled
-		cursorShape: Qt.PointingHandCursor
-		onClicked: root.activate()
-	}
 }

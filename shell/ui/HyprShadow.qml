@@ -7,7 +7,7 @@ Item {
 	property bool shadowEnabled: true
 	readonly property var settings: Config.hyprShadow
 	readonly property bool active: root.shadowEnabled && root.settings.enabled && root.settings.range > 0
-	readonly property color tint: Qt.color(root.qmlColor(root.settings.color))
+	readonly property color tint: Qt.color(root.settings.color || Config.surfaceTranslucent)
 	readonly property real range: root.settings.range || 0
 	readonly property real offset: root.settings.offsetY || 0
 	readonly property real contact: root.settings.contact || 0
@@ -19,23 +19,6 @@ Item {
 	readonly property real clipTop: root.topReach >= 0 ? root.topReach : root.pad
 	readonly property real clipBottom: root.bottomReach >= 0 ? root.bottomReach : root.pad
 	readonly property real clipSide: root.pad
-
-	function qmlColor(value) {
-		const text = String(value || "");
-		let match = text.match(/^rgba\(([0-9a-f]{8})\)$/i);
-
-		if (match)
-			return "#" + match[1].slice(6, 8) + match[1].slice(0, 6);
-
-		match = text.match(/^rgb\(([0-9a-f]{6})\)$/i);
-
-		if (match)
-			return "#" + match[1];
-
-		match = text.match(/^0x([0-9a-f]{8})$/i);
-
-		return match ? "#" + match[1] : text || Config.surfaceTranslucent;
-	}
 
 	Item {
 		x: -root.clipSide

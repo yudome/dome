@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import qs
 import qs.services
 import qs.ui
@@ -25,12 +24,8 @@ PanelPage {
 	// A blank name falls back to the one the shell ships with, so the panel
 	// never loses its title.
 	function saveAgentName(value) {
-		const name = String(value === undefined || value === null ? "" : value).trim();
-
-		nameField.text = name === "" ? Config.agentPanelTitle : name;
-
-		if (name !== Yudae.agentName)
-			Yudae.cmd("agentName", { set: name });
+		Yudae.cmd("agentName", { set: String(value) });
+		nameField.text = root.agentName;
 	}
 
 	// Why the plans are missing, when nothing could be read.
@@ -120,13 +115,7 @@ PanelPage {
 
 	function dismissDetail() {
 		root.dismissedDetail = root.detail;
-
-		for (let i = 0; i < Yudae.sessions.length; i++) {
-			const session = Yudae.sessions[i];
-
-			if (session.failure && session.failure === root.detail)
-				Yudae.dismiss(session.id);
-		}
+		Yudae.cmd("opencode", { dismissFailure: root.detail });
 	}
 
 	Timer {

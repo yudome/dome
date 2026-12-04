@@ -28,7 +28,10 @@ PanelPage {
 	}
 
 	Keys.onPressed: function (event) {
-		Input.github(event, root);
+		Input.act(event, {
+			escape: () => root.closeRequested(),
+			r: () => root.refreshRequested()
+		});
 	}
 
 	Column {

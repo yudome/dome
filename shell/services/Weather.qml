@@ -35,32 +35,32 @@ Item {
 		humidity: root.focused.humidity || "",
 		code: root.code,
 		icon: root.icon,
-		place: String(root.places[root.index] || "").split(",")[0].trim(),
+		place: root.source.placeName || "",
 		loading: root.loading
 	})
 
 	function shift(step) {
-		Yudae.weather({ shift: step < 0 ? -1 : 1 });
+		Yudae.cmd("weather", { shift: step < 0 ? -1 : 1 });
 	}
 
 	function choose(label, lat, lon) {
-		Yudae.weather({ choose: { label: label, lat: lat, lon: lon } });
+		Yudae.cmd("weather", { choose: { label: label, lat: lat, lon: lon } });
 	}
 
 	function add(label, lat, lon) {
-		Yudae.weather({ add: { label: label, lat: lat, lon: lon } });
+		Yudae.cmd("weather", { add: { label: label, lat: lat, lon: lon } });
 	}
 
 	function search(query) {
-		Yudae.weather({ search: String(query || "") });
+		Yudae.cmd("weather", { search: String(query || "") });
 	}
 
 	function query(value) {
-		Yudae.weather({ query: String(value || "") });
+		Yudae.cmd("weather", { query: String(value || "") });
 	}
 
 	function refresh(force) {
 		if (force)
-			Yudae.send({ refresh: true });
+			Yudae.refresh();
 	}
 }

@@ -10,6 +10,7 @@ barSlideMs = 400
 barFullscreenSlide = false
 clockFormat = "ddd MMM d h:mm AP"
 borderFallbackWidth = 1
+borderFallbackColor = "#ffffff"
 
 # Tray
 [tray]
@@ -53,3 +54,25 @@ appScrim = 0.6
 disabledOpacity = 0.4
 tooltipDelayMs = 600
 confirmMs = 5000
+stepBarLensPad = 3
+
+[colors]
+surface = "#101010"
+surfaceTranslucent = "#ff101010"
+foreground = "#ffffff"
+dim = "#3f3f3f"
+red = "#e05252"
+yellow = "#e0b24f"
+muted = "#ffffff"
+surfaceRaised = "#1f1f1f"
+surfaceHover = "#2f2f2f"
+rule = "#2b2b2b"
+togglePadding = 2
+toggleLabelPad = 10
+toggleFontSize = 13
+toggleEmpty = "|"
+toggleTrack = "#2f2f2f"
+toggleHover = "#3f3f3f"
+toggleLabelInk = "#101010"
+toggleFaded = "#8f8f8f"
+toggleMs = 160

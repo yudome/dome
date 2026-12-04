@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 import qs.ui
 import qs
@@ -11,12 +10,24 @@ import "../appearance"
 Overlay {
 	id: root
 
+	property double switchStepAt: 0
+
+	function switchRepeat() {
+		const now = Date.now();
+
+		if (now - root.switchStepAt < Config.windowStepMs)
+			return false;
+
+		root.switchStepAt = now;
+		return true;
+	}
+
 	signal powerRequested()
 
 	property bool instant: false
 	property bool keepQuery: false
 	property string query: ""
-	property var history: []
+	readonly property var history: root.state.history || []
 	property int historyAt: -1
 	property string group: ""
 	property string forced: ""
@@ -32,9 +43,7 @@ Overlay {
 	property bool placed: false
 	property real placeX: 0
 	property real placeY: 0
-	property real savedX: 0
-	property real savedY: 0
-	property bool savedPlace: false
+	readonly property var savedPlace: root.state.place || null
 	property real dragX: 0
 	property real dragY: 0
 	property bool dragHold: false
@@ -65,26 +74,6 @@ Overlay {
 
 	readonly property var state: Yudae.launcher
 
-	FileView {
-		id: placement
-
-		path: Quickshell.stateDir + "/launcher-position.json"
-		preload: true
-		printErrors: false
-
-		onLoaded: root.loadPlace(text())
-	}
-
-	FileView {
-		id: historyFile
-
-		path: Quickshell.stateDir + "/launcher-history.json"
-		preload: true
-		printErrors: false
-
-		onLoaded: root.loadHistory(text())
-	}
-
 	function defaultX() {
 		return Math.round((root.width - card.width) / 2);
 	}
@@ -112,37 +101,18 @@ Overlay {
 		root.place(root.placeX, root.placeY);
 	}
 
-	function loadPlace(body) {
-		try {
-			const at = JSON.parse(body);
-
-			if (typeof at.x !== "number" || typeof at.y !== "number")
-				return;
-
-			root.savedX = at.x;
-			root.savedY = at.y;
-			root.savedPlace = true;
-
-			if (root.shown && !root.placed && Config.launcherMove !== "forget")
-				root.place(root.savedX, root.savedY);
-		} catch (error) {
-		}
-	}
-
 	function savePlace() {
 		if (!root.placed || Config.launcherMove === "forget")
 			return;
 
-		root.savedX = root.placeX;
-		root.savedY = root.placeY;
-		root.savedPlace = true;
-		placement.setText(JSON.stringify({ x: Math.round(root.placeX), y: Math.round(root.placeY) }));
+		Yudae.cmd("launcher", { place: { x: Math.round(root.placeX), y: Math.round(root.placeY) } });
 	}
 
 	// A card on its way out keeps the screen it was showing. The snapshot goes
 	// back to the first screen once the launcher lets go of it, and following
 	// that mid-fade flashed the wrong screen on the way out.
 	property string heldMode: ""
+	property string heldPage: ""
 	property var heldResults: []
 
 	property var live: ({})
@@ -153,7 +123,7 @@ Overlay {
 		: root.shown ? (root.live.mode || "apps")
 		: (root.heldMode || root.live.mode || "apps")
 	readonly property bool isClipboard: root.mode === "clipboard"
-	readonly property string page: root.mode.startsWith("page:") ? root.mode.slice(5) : ""
+	readonly property string page: root.windows ? "" : root.shown || root.heldMode === "" ? (root.live.page || "") : root.heldPage
 	readonly property var pages: ({ "appearance/wallpaper/images": carouselPage, "appearance/wallpaper/live": carouselPage, "appearance/theme": carouselPage, "appearance/colors": colorsPage, "appearance/fonts": fontsPage })
 	readonly property Item pageItem: pageLoader.item
 	readonly property string empty: root.windows ? Yudae.windowsEmpty : (root.live.empty || "")
@@ -203,16 +173,7 @@ Overlay {
 	readonly property real fontSize: root.spotlight ? Config.launcherSpotlightFontSize : Config.launcherFontSize
 	readonly property real iconSize: root.spotlight ? Math.round(root.fontSize * 1.4) : Config.launcherIconSize
 	readonly property bool fileRows: root.lastFile >= 0
-	readonly property int lastFile: {
-		const rows = root.results || [];
-
-		for (let i = rows.length - 1; i >= 0; i--) {
-			if (rows[i].kind === "file")
-				return i;
-		}
-
-		return -1;
-	}
+	readonly property int lastFile: root.windows || !root.shown || root.live.lastFile === undefined ? -1 : root.live.lastFile
 	property int filesAsked: -1
 	readonly property real fileRowHeight: Math.round(root.fontSize * 1.2) + Math.round(root.fontSize * 0.72 * 1.2) + 6
 	readonly property real baseRowHeight: root.spotlight ? root.iconSize + 12 : Config.launcherRowHeight
@@ -376,11 +337,11 @@ Overlay {
 		root.settled = root.windows;
 		settleGuard.restart();
 
-		root.placed = Config.launcherMove !== "forget" && root.savedPlace;
+		root.placed = Config.launcherMove !== "forget" && root.savedPlace !== null;
 
 		if (root.placed) {
-			root.placeX = root.savedX;
-			root.placeY = root.savedY;
+			root.placeX = root.savedPlace.x;
+			root.placeY = root.savedPlace.y;
 			root.clampPlace();
 		}
 
@@ -428,6 +389,7 @@ Overlay {
 	function close() {
 		root.setWindowDrag(false);
 		root.heldMode = root.mode;
+		root.heldPage = root.page;
 		root.heldResults = root.results;
 		root.shown = false;
 		root.anchorId = "";
@@ -435,7 +397,8 @@ Overlay {
 	}
 
 	function settle() {
-		root.addHistory(root.query !== "" ? root.query : (root.pending !== null ? String(root.pending.name || "") : ""));
+		if (!root.windows)
+			Yudae.cmd("launcher", { history: root.query !== "" ? root.query : (root.pending !== null ? String(root.pending.name || "") : "") });
 		root.historyAt = -1;
 		root.query = "";
 		root.group = "";
@@ -468,7 +431,7 @@ Overlay {
 	}
 
 	function stepWindows(step) {
-		if (!Input.switchRepeat())
+		if (!root.switchRepeat())
 			return;
 
 		root.winIndex = root.results.length > 0 ? ((root.winIndex + step) % root.results.length + root.results.length) % root.results.length : 0;
@@ -502,16 +465,16 @@ Overlay {
 
 	function handleKeys(event) {
 		if (root.windows) {
-			Input.switcher(event, root);
-			return;
-		}
-
-		if (root.altPick(event))
-			return;
-
-		if ((root.mode === "procs" || root.mode === "vms") && event.text === Config.procKillKey) {
-			root.killProc(root.selectedRow);
-			event.accepted = true;
+			Input.act(event, {
+				escape: () => root.close(),
+				accept: () => root.activate(root.results[root.winCurrent]),
+				space: () => root.activate(root.results[root.winCurrent]),
+				tab: () => root.stepWindows(1),
+				left: () => root.stepWindows(-1),
+				right: () => root.stepWindows(1),
+				up: () => root.stepWindows(-root.windowColumns),
+				down: () => root.stepWindows(root.windowColumns)
+			});
 			return;
 		}
 
@@ -521,21 +484,8 @@ Overlay {
 			return;
 		}
 
-
-		if (Input.save(event)) {
-			root.saveQuery();
-			event.accepted = true;
-			return;
-		}
-
 		if (Input.cancel(event)) {
 			root.close();
-			event.accepted = true;
-			return;
-		}
-
-		if (event.key === Qt.Key_Backspace && root.query === "" && root.group !== "") {
-			root.leaveGroup();
 			event.accepted = true;
 			return;
 		}
@@ -551,79 +501,34 @@ Overlay {
 			}
 		}
 
-		if (root.isClipboard) {
-			const page = Math.max(1, previewFlick.height - root.rowHeight);
-			let delta = 0;
-
-			if (event.key === Qt.Key_PageDown || (event.key === Qt.Key_Right && !field.typing))
-				delta = page;
-			else if (event.key === Qt.Key_PageUp || (event.key === Qt.Key_Left && !field.typing))
-				delta = -page;
-
-			if (delta !== 0) {
-				root.scrollPreview(delta);
-				event.accepted = true;
-				return;
-			}
-		}
-
-		if (!field.typing && Input.accept(event)) {
-			root.activate(root.selectedRow);
-			event.accepted = true;
-			return;
-		}
-
-		if (root.historyKey(event)) {
-			event.accepted = true;
-			return;
-		}
-
-		if (root.navigate(Input.direction(event))) {
-			event.accepted = true;
-			return;
-		}
+		root.listKeys(event, false);
 	}
 
 	function handleTypingKeys(event) {
-		if (Input.cancel(event))
-			return;
+		if (!Input.cancel(event))
+			root.listKeys(event, true);
+	}
 
-		if (event.key === Qt.Key_Backspace && root.query === "" && root.group !== "") {
+	function listKeys(event, typing) {
+		const paging = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : typing ? 0 : event.key === Qt.Key_Right ? 1 : event.key === Qt.Key_Left ? -1 : 0;
+		const kill = typing ? event.key === Qt.Key_Delete : event.text === Config.procKillKey;
+
+		if (event.key === Qt.Key_Backspace && root.query === "" && root.group !== "")
 			root.leaveGroup();
-			event.accepted = true;
+		else if (root.altPick(event))
 			return;
-		}
-
-		if (root.altPick(event))
-			return;
-
-		if ((root.mode === "procs" || root.mode === "vms") && event.key === Qt.Key_Delete) {
+		else if ((root.mode === "procs" || root.mode === "vms") && kill)
 			root.killProc(root.selectedRow);
-			event.accepted = true;
-			return;
-		}
-
-		if (root.isClipboard && (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp)) {
-			root.scrollPreview((event.key === Qt.Key_PageDown ? 1 : -1) * Math.max(1, previewFlick.height - root.rowHeight));
-			event.accepted = true;
-			return;
-		}
-
-		if (Input.save(event)) {
+		else if (root.isClipboard && paging !== 0)
+			root.scrollPreview(paging * Math.max(1, previewFlick.height - root.rowHeight));
+		else if (Input.save(event))
 			root.saveQuery();
-			event.accepted = true;
+		else if (!typing && !field.typing && Input.accept(event))
+			root.activate(root.selectedRow);
+		else if (!root.historyKey(event) && !root.navigate(typing ? Input.arrows[event.key] || "" : Input.direction(event)))
 			return;
-		}
 
-		if (root.historyKey(event)) {
-			event.accepted = true;
-			return;
-		}
-
-		if (root.navigate(Input.arrows[event.key] || "")) {
-			event.accepted = true;
-			return;
-		}
+		event.accepted = true;
 	}
 
 	function navigate(dir) {
@@ -655,7 +560,7 @@ Overlay {
 	}
 
 	function leaveGroup() {
-		root.enterGroup(root.group.slice(0, Math.max(0, root.group.lastIndexOf("/"))));
+		root.enterGroup(root.live.parentGroup || "");
 		field.typing = true;
 	}
 
@@ -664,33 +569,6 @@ Overlay {
 			return;
 
 		Yudae.cmd("launcher", { save: root.query });
-	}
-
-	function loadHistory(body) {
-		try {
-			const list = JSON.parse(body);
-
-			if (Array.isArray(list))
-				root.history = list.filter(item => typeof item === "string" && item !== "").slice(-100);
-		} catch (error) {
-		}
-	}
-
-	function addHistory(text) {
-		const term = String(text || "").trim();
-
-		if (term === "" || root.windows || (root.history.length > 0 && root.history[root.history.length - 1] === term))
-			return;
-
-		const next = root.history.filter(item => item !== term);
-
-		next.push(term);
-
-		if (next.length > 100)
-			next.splice(0, next.length - 100);
-
-		root.history = next;
-		historyFile.setText(JSON.stringify(next));
 	}
 
 	function historyStep(step) {
@@ -879,26 +757,22 @@ Overlay {
 
 	function activate(entry) {
 		if (root.pageItem) {
-			root.pageItem.accept();
+			const held = root.pageItem.current();
+			if (held)
+				Yudae.cmd("launcher", { activate: held.id });
 			return;
 		}
 
 		if (!entry)
 			return;
 
+		if (entry.opensApp) {
+			root.close();
+			Yudae.cmd("launcher", { activate: entry.id });
+			return;
+		}
+
 		if (entry.kind === "mode") {
-			if (entry.mode === "vms") {
-				root.close();
-				Yudae.vmsCommand("app", {});
-				return;
-			}
-
-			if (entry.mode === "disk") {
-				root.close();
-				Yudae.diskCommand("app", {});
-				return;
-			}
-
 			root.group = "";
 			root.forced = entry.mode;
 			root.query = "";

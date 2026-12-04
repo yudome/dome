@@ -3,6 +3,7 @@ Braille 1.0 Braille.qml
 HyprBorder 1.0 HyprBorder.qml
 HyprShadow 1.0 HyprShadow.qml
 Tooltip 1.0 Tooltip.qml
+HoverLabel 1.0 HoverLabel.qml
 BarStat 1.0 BarStat.qml
 BarText 1.0 BarText.qml
 Selector 1.0 Selector.qml
@@ -16,10 +17,10 @@ NotificationRow 1.0 NotificationRow.qml
 CellGrid 1.0 CellGrid.qml
 DotGraph 1.0 DotGraph.qml
 PowerFlow 1.0 PowerFlow.qml
-SignalBars 1.0 SignalBars.qml
 SpeedGauge 1.0 SpeedGauge.qml
 StepBar 1.0 StepBar.qml
 PillSwitch 1.0 PillSwitch.qml
+Pressable 1.0 Pressable.qml
 Highlight 1.0 Highlight.qml
 Icon 1.0 Icon.qml
 IconRow 1.0 IconRow.qml

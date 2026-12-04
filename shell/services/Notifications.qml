@@ -45,14 +45,14 @@ QtObject {
 
 	function dismiss(row) {
 		if (row)
-			Yudae.cmd("notify", { dismiss: row.id });
+			Yudae.cmd("notifications", { dismiss: row.id });
 	}
 
 	function dismissAll() {
-		Yudae.cmd("notify", { dismissAll: true });
+		Yudae.cmd("notifications", { dismissAll: true });
 	}
 
 	function invoke(row, key) {
-		Yudae.cmd("notify", { invoke: { id: row.id, key: key } });
+		Yudae.cmd("notifications", { invoke: { id: row.id, key: key } });
 	}
 }

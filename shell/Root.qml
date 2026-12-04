@@ -157,7 +157,7 @@ ShellRoot {
 	}
 
 	function media(action) {
-		Yudae.send({ cmd: { media: action } });
+		Yudae.cmd("media", action);
 	}
 
 	Instantiator {

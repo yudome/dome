@@ -79,7 +79,7 @@ Item {
 	}
 
 	function send(bare) {
-		Yudae.send({ cmd: { ink: { band: root.bandPx(), bare: bare } } });
+		Yudae.cmd("ink", { band: root.bandPx(), bare: bare });
 	}
 
 	function bandPx() {

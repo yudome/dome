@@ -7,6 +7,13 @@ import qs.services
 PanelPage {
 	id: root
 
+	readonly property var mixerArrows: ({
+		[Qt.Key_Up]: "left",
+		[Qt.Key_Down]: "right",
+		[Qt.Key_Left]: "down",
+		[Qt.Key_Right]: "up"
+	})
+
 	readonly property var mix: Yudae.audio
 	readonly property var nodes: root.mix.nodes || []
 	readonly property bool onScreen: root.Window.window ? root.Window.window.visible : false
@@ -124,7 +131,17 @@ PanelPage {
 		if (event.key === Qt.Key_Shift)
 			root.shift = true;
 
-		Input.mixer(event, root);
+		const step = event.modifiers & Qt.ShiftModifier ? Config.mixerShiftStep : Config.mixerStep;
+
+		Input.act(event, {
+			escape: () => root.closeRequested(),
+			left: () => root.moveTarget(-1),
+			right: () => root.moveTarget(1),
+			up: () => root.nudgeVolume(step),
+			down: () => root.nudgeVolume(-step),
+			m: () => root.toggleMute(root.selectedNode),
+			accept: () => root.activateNode(root.selectedNode)
+		}, root.mixerArrows[event.key]);
 	}
 
 	Keys.onReleased: function (event) {

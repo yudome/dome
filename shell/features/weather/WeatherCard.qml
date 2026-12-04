@@ -20,8 +20,7 @@ PanelPage {
 	readonly property var now: Weather.current || {}
 	readonly property var rows: Weather.days || []
 	readonly property bool loading: root.now.loading === true
-	readonly property string savedPlace: String(Weather.places[Weather.index] || "").split(",")[0].trim()
-	readonly property string placeName: root.now.place ? root.now.place : root.savedPlace
+	readonly property string placeName: root.now.place
 	readonly property string tempValue: root.loading || !root.now.tempValue ? "--" : root.now.tempValue
 	readonly property string tempUnit: root.loading || !root.now.tempUnit ? "" : root.now.tempUnit
 	readonly property var match: root.suggestionRows.length > 0 ? root.suggestionRows[0] : null
@@ -65,7 +64,7 @@ PanelPage {
 		const rows = root.suggestionRows;
 
 		if (rows.length === 0) {
-			root.commitPlace();
+			root.pick(root.match);
 			return;
 		}
 
@@ -86,25 +85,11 @@ PanelPage {
 		root.forceActiveFocus();
 	}
 
-	function commitPlace() {
-		const row = root.match;
-
-		if (row === null || String(row.label || "").trim() === "")
+	function pick(row) {
+		if (!row)
 			return;
 
-		const label = String(row.label);
-		const adding = root.adding;
-
-		root.stopEdit();
-
-		if (adding)
-			Weather.add(label, row.lat, row.lon);
-		else
-			Weather.choose(label, row.lat, row.lon);
-	}
-
-	function pick(row) {
-		const label = String(row.label || row.name || "");
+		const label = String(row.label || row.name || "").trim();
 		const adding = root.adding;
 
 		root.stopEdit();

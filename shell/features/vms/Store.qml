@@ -51,24 +51,24 @@ QtObject {
 
 	function select(name) {
 		store.selectedName = name;
-		Yudae.vmsCommand("select", { name: name });
+		Yudae.request("vms", "select", { name: name });
 	}
 
 	function take(name) {
 		store.select(name);
 		store.live = name;
-		Yudae.vmsCommand("view", { name: name });
+		Yudae.request("vms", "view", { name: name });
 	}
 
 	function release(name) {
-		Yudae.vmsCommand("release", { name: name });
+		Yudae.request("vms", "release", { name: name });
 		if (store.live === name)
 			store.live = "";
 	}
 
 	function power(action) {
 		store.live = "";
-		Yudae.vmsCommand(action, { name: store.selected });
+		Yudae.request("vms", action, { name: store.selected });
 		if (action === "destroy")
 			store.selectedName = "";
 	}
@@ -78,11 +78,11 @@ QtObject {
 			return;
 		const args = { name: store.selected };
 		args[key] = value;
-		Yudae.vmsCommand("config", args);
+		Yudae.request("vms", "config", args);
 	}
 
 	function releaseOnClose() {
 		if (store.live.length > 0)
-			Yudae.vmsCommand("release", { name: store.live });
+			Yudae.request("vms", "release", { name: store.live });
 	}
 }

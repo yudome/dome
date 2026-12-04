@@ -52,6 +52,7 @@ Item {
 	function hold(index) {
 		root.pin = index;
 		root.currentIndex = index;
+		root.center(index);
 		Qt.callLater(root.restore, root.offset);
 	}
 
@@ -122,6 +123,7 @@ Item {
 		onContentYChanged: root.offset = list.contentY
 		onModelChanged: {
 			const keep = root.offset;
+			root.restore(keep);
 			Qt.callLater(function () { root.restore(keep); });
 			root.applyIndex();
 			Qt.callLater(root.applyIndex);

@@ -12,6 +12,6 @@ BarStat {
 	icon: Config.iconAwake
 
 	onActivate: function () {
-		Yudae.systemCommand({ caffeine: "toggle" });
+		Yudae.cmd("system", { caffeine: "toggle" });
 	}
 }

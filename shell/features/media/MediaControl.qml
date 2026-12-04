@@ -19,7 +19,7 @@ PanelPage {
 	contentWidth: Config.mediaTooltipWidth
 
 	function send(action) {
-		Yudae.send({ cmd: { media: action } });
+		Yudae.cmd("media", action);
 	}
 
 	function togglePlay() {
@@ -35,7 +35,13 @@ PanelPage {
 	}
 
 	Keys.onPressed: function (event) {
-		Input.media(event, root);
+		Input.act(event, {
+			escape: () => root.closeRequested(),
+			left: () => root.previous(),
+			right: () => root.next(),
+			space: () => root.togglePlay(),
+			accept: () => root.togglePlay()
+		});
 	}
 
 	Column {

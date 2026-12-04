@@ -127,6 +127,7 @@ AppWindow {
 				RowList {
 					anchors.fill: parent
 					rows: disk.packageItems
+					onRefine: function (query, sortKey, desc) { disk.showRows("packages", query, sortKey, desc); }
 					selected: disk.packageSelection
 					onToggled: function (row) { disk.togglePackage(row.raw); }
 				}
@@ -143,6 +144,7 @@ AppWindow {
 				RowList {
 					anchors.fill: parent
 					rows: disk.cacheItems
+					onRefine: function (query, sortKey, desc) { disk.showRows("caches", query, sortKey, desc); }
 					selected: disk.cacheSelection
 					onToggled: function (row) { disk.toggleCache(row.raw); }
 				}

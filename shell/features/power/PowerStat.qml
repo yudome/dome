@@ -71,12 +71,12 @@ BarStat {
 	}
 
 	function setGovernor(next) {
-		Yudae.systemCommand({ governor: next });
+		Yudae.cmd("system", { governor: next });
 		root.governor = next;
 	}
 
 	function setKeepAwake(mode) {
-		Yudae.systemCommand({ keepAwake: mode });
+		Yudae.cmd("system", { keepAwake: mode });
 	}
 
 	popupContent: Component {

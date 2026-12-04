@@ -6,24 +6,7 @@ import qs.services
 LauncherPage {
 	id: root
 
-	function step(dir) {
-		const delta = dir === "down" ? 1 : dir === "up" ? -1 : 0;
-
-		if (delta === 0)
-			return false;
-
-		list.move(delta);
-		return true;
-	}
-
-	function accept() {
-		const entry = root.entries[list.currentIndex];
-
-		if (entry)
-			Yudae.cmd("launcher", { activate: entry.id });
-	}
-
-	onReselect: list.hold(root.activeIndex)
+	selector: list
 
 	FontMetrics {
 		id: base

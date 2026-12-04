@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import qs
 import qs.ui
 import qs.surfacekit
@@ -18,7 +17,7 @@ ProcessPanel {
 
 	readonly property var net: Yudae.network
 	readonly property var speed: root.net.speed || ({})
-	readonly property var wifi: root.net.wifi || []
+	readonly property var wifi: root.knownWifi.concat(root.otherWifi)
 	readonly property string dns: root.net.dns || ""
 	readonly property bool linked: root.net.connected === true
 	readonly property bool isWifi: root.net.kind === "wifi"
@@ -26,13 +25,13 @@ ProcessPanel {
 	readonly property bool hasWifi: root.net.hasWifi === true
 	readonly property bool showList: root.hasWifi && root.radio
 	readonly property var adapters: root.net.adapters || []
-	readonly property var knownWifi: root.wifi.filter((entry) => entry.saved === true || entry.inUse === true)
-	readonly property var otherWifi: root.wifi.filter((entry) => entry.saved !== true && entry.inUse !== true)
+	readonly property var knownWifi: root.net.wifiKnown || []
+	readonly property var otherWifi: root.net.wifiOther || []
 	readonly property bool othersShown: root.othersOpen || root.knownWifi.length === 0
 	readonly property var stops: {
 		const list = [];
 
-		if (root.hasWifi && root.adapterOf("ethernet") !== null)
+		if (root.hasWifi && (root.net.ethernet || null) !== null)
 			list.push("lan");
 
 		if (root.hasWifi)
@@ -54,14 +53,7 @@ ProcessPanel {
 		list.push("run");
 		return list;
 	}
-	readonly property int litBars: {
-		for (let i = 0; i < root.wifi.length; i++) {
-			if (root.wifi[i].inUse === true)
-				return Calc.clamp(root.wifi[i].bars, 1, 4);
-		}
-
-		return 0;
-	}
+	readonly property int litBars: root.net.wifiBars || 0
 	readonly property string wifiError: root.net.wifiError || ""
 	readonly property string wifiAsk: root.net.wifiAsk || ""
 	readonly property var radioModes: [
@@ -107,7 +99,17 @@ ProcessPanel {
 			return false;
 		}
 
-		return Input.network(event, root);
+		if (event.text === Config.networkSpeedCancelKey && root.testing)
+			return Input.act(event, { [Config.networkSpeedCancelKey]: () => root.primaryAction() }, Config.networkSpeedCancelKey);
+
+		return Input.act(event, {
+			accept: () => root.activate(),
+			space: () => root.activate(),
+			up: () => root.move(-1),
+			down: () => root.move(1),
+			left: () => root.side(false),
+			right: () => root.side(true)
+		});
 	}
 	contentWidth: Config.networkTooltipWidth
 
@@ -153,7 +155,7 @@ ProcessPanel {
 	}
 
 	function pickWifiRow() {
-		const adapter = root.adapterOf("wifi");
+		const adapter = (root.net.wifiAdapter || null);
 
 		if (root.radio)
 			root.listOpen = !root.listOpen;
@@ -176,25 +178,12 @@ ProcessPanel {
 			root.forceActiveFocus();
 	}
 
-	function adapterOf(kind) {
-		for (let i = 0; i < root.adapters.length; i++) {
-			if (root.adapters[i].kind === kind)
-				return root.adapters[i];
-		}
-
-		return null;
-	}
 
 	function useKind(kind) {
 		Yudae.cmd("network", { use: { kind: kind } });
 	}
 
 	function openWifi(entry) {
-		if (entry.locked && !entry.saved) {
-			root.wifiTarget = entry.ssid;
-			return;
-		}
-
 		Yudae.cmd("network", { connect: { ssid: entry.ssid, password: "" } });
 	}
 
@@ -228,10 +217,8 @@ ProcessPanel {
 	}
 
 	function sendDns() {
-		const draft = root.dnsDraft.trim();
-
 		root.dnsTyping = false;
-		Yudae.cmd("network", { dns: { action: draft === "" ? "reset" : "set", server: draft } });
+		Yudae.cmd("network", { dns: { action: "set", server: root.dnsDraft } });
 		root.forceActiveFocus();
 	}
 
@@ -255,7 +242,7 @@ ProcessPanel {
 				PanelRow {
 					id: lanRow
 
-					readonly property var adapter: root.adapterOf("ethernet")
+					readonly property var adapter: (root.net.ethernet || null)
 
 					width: parent.width
 					visible: lanRow.adapter !== null
@@ -272,7 +259,7 @@ ProcessPanel {
 				PanelRow {
 					id: radioRow
 
-					readonly property var adapter: root.adapterOf("wifi")
+					readonly property var adapter: (root.net.wifiAdapter || null)
 
 					width: parent.width
 					glyph: !root.radio ? Config.iconWifiOff

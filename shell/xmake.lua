@@ -38,7 +38,7 @@ target("shell-face")
 target("shell-unit")
 	set_kind("phony")
 	set_default(false)
-	add_tests("rowcursor")
+	add_tests("units")
 	on_test(function ()
 		local runner = "/usr/lib/qt6/bin/qmltestrunner"
 		if not os.isfile(runner) then
@@ -51,6 +51,21 @@ target("shell-unit")
 		os.cp(path.join(dir, "ui", "RowCursor.qml"), stage)
 		os.cp(path.join(dir, "tests", "tst_rowcursor.qml"), stage)
 		local ok = os.execv(runner, { "-input", path.join(stage, "tst_rowcursor.qml") }, { try = true, envs = { QT_QPA_PLATFORM = "offscreen" } }) == 0
+		local qs = path.join(stage, "imports", "qs")
+		os.mkdir(path.join(qs, "ui"))
+		os.mkdir(path.join(qs, "services"))
+		local singletons = "singleton Config 1.0 Config.qml\nsingleton Calc 1.0 Calc.qml\n"
+		for _, at in ipairs({ qs, path.join(qs, "services") }) do
+			io.writefile(path.join(at, "Config.qml"), "pragma Singleton\nimport QtQuick\nQtObject {}\n")
+			os.cp(path.join(dir, "services", "Calc.qml"), at)
+		end
+		io.writefile(path.join(qs, "qmldir"), "module qs\n" .. singletons)
+		io.writefile(path.join(qs, "services", "qmldir"), "module qs.services\n" .. singletons)
+		io.writefile(path.join(qs, "ui", "qmldir"), "module qs.ui\nSlider 1.0 Slider.qml\nSliderTrack 1.0 SliderTrack.qml\nFocusRing 1.0 FocusRing.qml\n")
+		for _, name in ipairs({ "Slider", "SliderTrack", "FocusRing" }) do
+			os.cp(path.join(dir, "ui", name .. ".qml"), path.join(qs, "ui"))
+		end
+		ok = os.execv(runner, { "-import", path.join(stage, "imports"), "-input", path.join(dir, "tests", "tst_slider.qml") }, { try = true, envs = { QT_QPA_PLATFORM = "offscreen" } }) == 0 and ok
 		os.tryrm(stage)
 		return ok
 	end)
@@ -74,7 +89,7 @@ task("lint")
 		description = "qmllint, color, kit, app and face checks",
 	}
 	on_run(function ()
-		for _, test in ipairs({ "shell-lint/qml", "shell-checks/static", "shell-face/face", "shell-unit/rowcursor" }) do
+		for _, test in ipairs({ "shell-lint/qml", "shell-checks/static", "shell-face/face", "shell-unit/units" }) do
 			os.execv("xmake", { "test", test }, { curdir = root })
 		end
 		print("lint clean")

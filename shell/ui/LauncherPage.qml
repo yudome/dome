@@ -8,6 +8,7 @@ Item {
 	property real rowHeight: Config.launcherRowHeight
 	property int rows: Config.launcherRows
 	property real fontSize: Config.launcherFontSize
+	property Item selector: null
 
 	readonly property int count: root.entries.length
 	readonly property int activeIndex: Math.max(0, root.entries.findIndex(function (entry) { return !!entry.active; }))
@@ -17,6 +18,21 @@ Item {
 
 	signal reselect()
 
+	function step(dir) {
+		const delta = dir === "down" ? 1 : dir === "up" ? -1 : 0;
+
+		if (delta === 0 || !root.selector)
+			return false;
+
+		root.selector.move(delta);
+		return true;
+	}
+
+	function current() {
+		return root.selector ? root.entries[root.selector.currentIndex] || null : null;
+	}
+
+	onReselect: if (root.selector) root.selector.hold(root.activeIndex)
 	onListingChanged: root.reselect()
 	Component.onCompleted: root.reselect()
 

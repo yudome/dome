@@ -62,188 +62,12 @@ QtObject {
 	readonly property string codexError: root.codex.failure || ""
 	readonly property bool online: root.opencode.connected === true
 
-	readonly property string planError: {
-		for (let i = 0; i < root.subscriptions.length; i++) {
-			const entry = root.subscriptions[i];
-
-			if (entry.failure && entry.failure !== "")
-				return entry.failure;
-		}
-
-		return "";
-	}
-
-	readonly property var doneSessions: {
-		const rows = root.opencode.done || [];
-
-		return rows.map(function (row) {
-			return { id: row.id, title: row.title, icon: root.iconOf(row.source || "") };
-		});
-	}
-
-	readonly property var subscriptions: root.parts.subscriptions ? (root.parts.subscriptions.list || []) : []
-
-	readonly property var plans: {
-		const out = [];
-
-		for (let i = 0; i < root.subscriptions.length; i++) {
-			const entry = root.subscriptions[i];
-
-			if ((!entry.limits || entry.limits.length === 0) && !entry.failure)
-				continue;
-
-			if (entry.failure === "expired")
-				continue;
-
-			out.push({
-				title: entry.id === "opencode" ? Config.agentPlanName : entry.title + (entry.plan ? " " + entry.plan : ""),
-				icon: entry.id === "opencode" ? Config.agentPlanIcon : (entry.id === "claude" ? "claude" : "openai"),
-				limits: entry.limits,
-				failure: entry.failure || "",
-			});
-		}
-
-		return out;
-	}
-
-	readonly property var planRings: {
-		const out = [];
-		const find = function (limits, title) {
-			for (let i = 0; i < limits.length; i++)
-				if (String(limits[i].title || "").toLowerCase() === title)
-					return limits[i];
-
-			return null;
-		};
-
-		for (let i = 0; i < root.plans.length; i++) {
-			const plan = root.plans[i];
-
-			if (plan.failure !== "" || !plan.limits || plan.limits.length === 0)
-				continue;
-
-			const limit = find(plan.limits, "monthly") || find(plan.limits, "weekly");
-
-			if (limit === null || limit.percent < Config.agentRingWarnPercent)
-				continue;
-
-			out.push({
-				title: plan.title,
-				icon: plan.icon,
-				percent: limit.percent,
-				resetsAt: limit.resetsAt,
-			});
-		}
-
-		out.sort(function (a, b) {
-			if (a.percent !== b.percent)
-				return b.percent - a.percent;
-
-			const left = Date.parse(a.resetsAt);
-			const right = Date.parse(b.resetsAt);
-
-			return (isFinite(left) ? left : Infinity) - (isFinite(right) ? right : Infinity);
-		});
-
-		return out;
-	}
-
-	readonly property var sessions: root.opencode.sessions || []
-	readonly property var running: root.opencode.running || []
-	readonly property var asking: root.opencode.asking || []
-
-	// The sessions with work in them, one row each: working, asking, or failed.
-	// Sub agents are left out, the session that sent for them shows instead.
-	readonly property var working: {
-		const rows = [];
-		const seen = {};
-
-		const push = function (id, running, question, failed) {
-			if (seen[id])
-				return;
-
-			seen[id] = true;
-
-			const session = root.sessionOf(id) || {};
-
-			rows.push({
-				id: id,
-				title: session.title || "session",
-				icon: root.iconOf(session.source || ""),
-				working: running,
-				question: question || root.asking.indexOf(id) >= 0,
-				failed: failed,
-				detail: session.blocked || session.failure || "",
-				updated: session.updated || 0,
-			});
-		};
-
-		for (let i = 0; i < root.sessions.length; i++) {
-			const session = root.sessions[i];
-
-			if (session.parent)
-				continue;
-
-			const busy = session.status === "busy" || session.status === "retry";
-			const question = !!session.blocked;
-			const failed = !!session.failure;
-
-			if (!busy && !question && !failed)
-				continue;
-
-			push(session.id, busy, question, failed);
-		}
-
-		for (let i = 0; i < root.running.length; i++) {
-			const id = root.running[i];
-			const session = root.sessionOf(id);
-
-			if (session && session.parent)
-				continue;
-
-			push(id, true, false, false);
-		}
-
-		const rank = function (row) {
-			return row.working ? 0 : (row.question ? 1 : 2);
-		};
-
-		rows.sort(function (a, b) {
-			if (rank(a) !== rank(b))
-				return rank(a) - rank(b);
-
-			return b.updated - a.updated;
-		});
-
-		let failures = 0;
-
-		return rows.filter(function (row) {
-			if (!row.failed)
-				return true;
-
-			failures += 1;
-
-			return failures <= 3;
-		});
-	}
-
-	function sessionOf(id) {
-		for (let i = 0; i < root.sessions.length; i++)
-			if (root.sessions[i].id === id)
-				return root.sessions[i];
-
-		return null;
-	}
-
-	function iconOf(source) {
-		if (source === "claude")
-			return "claude";
-
-		if (source === "codex")
-			return "openai";
-
-		return "opencode";
-	}
+	readonly property var subscriptionsState: root.parts.subscriptions || ({})
+	readonly property string planError: root.subscriptionsState.failure || ""
+	readonly property var plans: root.subscriptionsState.plans || []
+	readonly property var planRings: root.subscriptionsState.rings || []
+	readonly property var doneSessions: root.opencode.done || []
+	readonly property var working: root.opencode.working || []
 
 	property bool gazeWanted: false
 
@@ -253,12 +77,9 @@ QtObject {
 	}
 
 	readonly property var notifications: root.parts.notifications || ({})
-	readonly property var plugins: root.parts.plugins ? (root.parts.plugins.list || []) : []
+	readonly property var shellPlugins: root.parts.plugins ? (root.parts.plugins.shell || []) : []
 	readonly property var themes: root.parts.plugins ? (root.parts.plugins.themes || []) : []
 
-	function setTheme(id) {
-		root.request("plugins", "theme", { id: id });
-	}
 	readonly property var workspaces: root.parts.workspaces || ({})
 	readonly property var tray: root.parts.tray || []
 	readonly property var github: root.parts.github || ({})
@@ -270,9 +91,8 @@ QtObject {
 
 	readonly property var screenState: root.parts.screen || ({})
 	readonly property var screenBorder: root.screenState.border || ({})
-	readonly property var screenShadow: root.screenState.shadow || ({ enabled: true, range: 48, color: "rgba(00000070)", offsetX: 0, offsetY: 14, alpha: 1, contact: 0 })
-	readonly property var networkState: root.parts.network || ({})
-	readonly property var network: root.networkState
+	readonly property var screenShadow: root.screenState.shadow || ({ enabled: true, range: 48, offsetX: 0, offsetY: 14, alpha: 1, contact: 0 })
+	readonly property var network: root.parts.network || ({})
 
 	readonly property var settings: root.parts.settings || ({})
 	readonly property var displayState: root.parts.display || ({})
@@ -296,14 +116,6 @@ QtObject {
 	readonly property var vms: root.parts.vms || ({ budget: {}, list: [] })
 	readonly property var diskState: root.parts.disk || ({})
 
-	function vmsCommand(method, args) {
-		root.request("vms", method, args || ({}));
-	}
-
-	function diskCommand(method, args, callback) {
-		root.request("disk", method, args || ({}), callback);
-	}
-
 	property var pending: []
 
 	function request(target, method, args, callback) {
@@ -312,20 +124,11 @@ QtObject {
 	}
 
 	readonly property var appsEntries: (root.parts.apps && root.parts.apps.entries) || ({})
-	readonly property var systemState: root.parts.system || ({})
-	readonly property var system: root.systemState
+	readonly property var system: root.parts.system || ({})
 	readonly property bool awakeWanted: root.system.awake ? root.system.awake.want === true : false
 
 	function cmd(name, body) {
 		root.send({ cmd: { [name]: body } });
-	}
-
-	function systemCommand(message) {
-		root.cmd("system", message);
-	}
-
-	function weather(message) {
-		root.cmd("weather", message);
 	}
 
 	function dismiss(id) {
