@@ -6,7 +6,6 @@ const views = @import("network_out.zig");
 const proc = @import("../primitives/proc.zig");
 const exec = @import("../primitives/exec.zig");
 const sleep = @import("../primitives/sleep.zig");
-const sleep_unused = sleep;
 const wifi = @import("network_wifi.zig");
 const strmod = @import("../primitives/str.zig");
 
@@ -48,12 +47,7 @@ pub const Network = struct {
 	history: [history_len]Hist = @splat(.{ .down = 0, .up = 0 }),
 	history_count: usize = 0,
 	history_start: usize = 0,
-	networks: std.ArrayListUnmanaged(wifi.Wifi) = .empty,
-	adapters: std.ArrayListUnmanaged(wifi.Adapter) = .empty,
-	radio: bool = true,
-	wifi_pending: []u8 = &.{},
-	wifi_error: []u8 = &.{},
-	wifi_ask: []u8 = &.{},
+	radio: wifi.Radio = undefined,
 	ip: []u8 = &.{},
 	gateway: []u8 = &.{},
 	dns: []u8 = &.{},
@@ -81,6 +75,12 @@ pub const Network = struct {
 			.hub = hub,
 			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
+		self.radio = .{
+			.allocator = allocator,
+			.io = io,
+			.hold = &self.hold,
+			.owner = .{ .ctx = self, .changed = radioChanged, .relink = relinkThunk },
+		};
 
 		return self;
 	}
@@ -96,15 +96,15 @@ pub const Network = struct {
 			const ssid = json.textAt(target, "ssid");
 			const password = json.textAt(target, "password");
 
-			if (ssid.len > 0) self.connect(ssid, password);
+			if (ssid.len > 0) self.radio.connect(ssid, password);
 		}
 
-		if (json.field(value, "radio")) |target| self.setRadio(json.flag(target, "on"));
+		if (json.field(value, "radio")) |target| self.radio.setRadio(json.flag(target, "on"));
 
 		if (json.field(value, "use")) |target| {
 			const kind = json.textAt(target, "kind");
 
-			if (kind.len > 0) self.useKind(kind);
+			if (kind.len > 0) self.radio.useKind(kind);
 		}
 
 		if (json.field(value, "dns")) |target| {
@@ -134,7 +134,7 @@ pub const Network = struct {
 			if (!self.hold.load(.monotonic) and (self.stale.swap(false, .monotonic) or tick % 15 == 0)) self.describe();
 
 			tick += 1;
-			sleep_unused.ms(1000);
+			sleep.ms(1000);
 		}
 	}
 
@@ -280,8 +280,31 @@ pub const Network = struct {
 			self.mutex.unlock(self.io);
 		}
 
-		wifi.refreshAdapters(self);
-		self.scan(false);
+		self.radio.refreshAdapters();
+		self.radio.scan(false);
+	}
+
+	/// The radio changed: follow the network in use when Wi-Fi carries the link, then publish.
+	fn radioChanged(ctx: *anyopaque) void {
+		const self: *Network = @ptrCast(@alignCast(ctx));
+		self.mutex.lockUncancelable(self.io);
+		if (std.mem.eql(u8, self.kind, "wifi") and !self.hold.load(.monotonic)) {
+			if (self.radio.inUse(self.allocator)) |hit| {
+				defer self.allocator.free(hit.ssid);
+				self.setStr(&self.ssid, hit.ssid);
+				self.signal = hit.signal;
+			} else {
+				self.setStr(&self.ssid, "");
+				self.signal = 0;
+			}
+		}
+		self.mutex.unlock(self.io);
+		self.hub.publish();
+	}
+
+	fn relinkThunk(ctx: *anyopaque) void {
+		const self: *Network = @ptrCast(@alignCast(ctx));
+		self.describe();
 	}
 
 	pub fn online(self: *Network) bool {
@@ -291,18 +314,9 @@ pub const Network = struct {
 		return self.connected;
 	}
 
-	pub fn hasWifi(self: *Network) bool {
-		for (self.adapters.items) |entry| {
-			if (std.mem.eql(u8, entry.kind, "wifi")) return true;
-		}
-
-		return false;
+	pub fn scan(self: *Network, rescan: bool) void {
+		self.radio.scan(rescan);
 	}
-
-	pub const scan = wifi.scan;
-	pub const connect = wifi.connect;
-	pub const setRadio = wifi.setRadio;
-	pub const useKind = wifi.useKind;
 
 	fn sampleAddresses(self: *Network, iface: []const u8) void {
 		const result = exec.run(self.io, self.allocator, &.{ "nmcli", "-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", iface }) catch return;
@@ -429,7 +443,7 @@ pub const Network = struct {
 
 		self.mutex.lockUncancelable(self.io);
 		self.seedHistory(json.listAt(target, "history"));
-		wifi.seed(self, json.listAt(target, "wifi"));
+		self.radio.seed(json.listAt(target, "wifi"));
 
 		const kind = json.textAt(target, "kind");
 		if (kind.len > 0) self.setStr(&self.kind, kind);
@@ -648,13 +662,6 @@ pub const Network = struct {
 		strmod.setStr(self.allocator, slot, value) catch {};
 	}
 
-	pub fn setNote(self: *Network, slot: *[]u8, value: []const u8) void {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		self.setStr(slot, value);
-	}
-
 	pub fn render(self: *Network, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -676,9 +683,7 @@ pub const Network = struct {
 
 		for (history) |entry| scale = @max(scale, @max(entry.down, entry.up));
 
-		const known = try wifi.wifiOut(arena, self, true);
-		const other = try wifi.wifiOut(arena, self, false);
-		const adapters = try wifi.adaptersOut(arena, self);
+		const radio = try self.radio.view(arena, self.iface);
 
 		const out = views.Out{
 			.iface = self.iface,
@@ -702,17 +707,17 @@ pub const Network = struct {
 			.dns = self.dns,
 			.dnsPending = self.dns_pending,
 			.dnsError = self.dns_error,
-			.wifiKnown = known,
-			.wifiOther = other,
-			.radio = self.radio,
-			.hasWifi = self.hasWifi(),
-			.adapters = adapters,
-			.ethernet = views.adapterOf(adapters, "ethernet"),
-			.wifiAdapter = views.adapterOf(adapters, "wifi"),
-			.wifiBars = views.barsInUse(&.{ known, other }),
-			.wifiPending = self.wifi_pending,
-			.wifiError = self.wifi_error,
-			.wifiAsk = self.wifi_ask,
+			.wifiKnown = radio.known,
+			.wifiOther = radio.other,
+			.radio = radio.on,
+			.hasWifi = radio.has_wifi,
+			.adapters = radio.adapters,
+			.ethernet = views.adapterOf(radio.adapters, "ethernet"),
+			.wifiAdapter = views.adapterOf(radio.adapters, "wifi"),
+			.wifiBars = views.barsInUse(&.{ radio.known, radio.other }),
+			.wifiPending = radio.pending,
+			.wifiError = radio.failure,
+			.wifiAsk = radio.ask,
 			.speed = .{
 				.stage = if (self.speed_stage == .none) "" else @tagName(self.speed_stage),
 				.live = speed_live,
