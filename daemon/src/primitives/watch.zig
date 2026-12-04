@@ -95,22 +95,14 @@ pub const Debounce = struct {
 	}
 };
 
-pub fn dirOf(path: []const u8) []const u8 {
-	return std.fs.path.dirname(path) orelse ".";
-}
-
-pub fn baseOf(path: []const u8) []const u8 {
-	return std.fs.path.basename(path);
-}
-
 pub fn watchFile(io: Io, allocator: Allocator, path: []const u8, ctx: *anyopaque, callback: *const fn (*anyopaque) void) !void {
-	const wanted = try allocator.dupe(u8, baseOf(path));
+	const wanted = try allocator.dupe(u8, std.fs.path.basename(path));
 	defer allocator.free(wanted);
 
 	var watcher = try Watcher.init();
 	defer watcher.close();
 
-	const dir_path = dirOf(path);
+	const dir_path = std.fs.path.dirname(path) orelse ".";
 	const dir = try allocator.allocSentinel(u8, dir_path.len, 0);
 	@memcpy(dir, dir_path);
 	defer allocator.free(dir);
@@ -167,9 +159,4 @@ test "a renamed write is seen even when it shares a read with other events" {
 	}
 
 	try std.testing.expect(seen);
-}
-
-test "watch helpers split a path" {
-	try std.testing.expectEqualStrings("/a/b", dirOf("/a/b/c"));
-	try std.testing.expectEqualStrings("c", baseOf("/a/b/c"));
 }

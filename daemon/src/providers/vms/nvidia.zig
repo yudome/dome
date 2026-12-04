@@ -35,26 +35,124 @@ pub fn paths(io: Io, allocator: Allocator) !Paths {
 	};
 }
 
+pub const Status = enum { ok, warn, fail };
+
+pub const Check = struct {
+	name: []const u8,
+	status: Status,
+	detail: []const u8,
+	fix: []const u8 = "",
+};
+
+/// Whether `vm create` picks Conduit: every check the boot depends on passes.
 pub fn available(io: Io, allocator: Allocator) bool {
-	const p = paths(io, allocator) catch return false;
-	if (!proc.exists(io, p.qemu) or !proc.exists(io, p.backend)) return false;
-	if (!proc.exists(io, p.userspace)) return false;
-	if (!proc.exists(io, "/dev/nvidia0") or !proc.exists(io, "/dev/nvidiactl")) return false;
-	if (!driverSupported(io, allocator, p.backend)) return false;
-	const cache = std.fs.path.dirname(std.fs.path.dirname(p.share) orelse return false) orelse return false;
-	const manifest = std.fmt.allocPrint(allocator, "{s}/dotfiles/vm/images/current/manifest.json", .{cache}) catch return false;
-	const body = proc.readFile(io, allocator, manifest) catch return false;
-	return std.mem.indexOf(u8, body, "\"conduit-guest\"") != null;
+	const list = checks(io, allocator, false) catch return false;
+	for (list) |item| if (item.status == .fail) return false;
+	return true;
 }
 
-/// The backend boots a guest without a GPU when its ABI tables miss the host
-/// driver, so a driver missing from its supported list means the GL backend.
-fn driverSupported(io: Io, allocator: Allocator, backend: []const u8) bool {
-	const prefix = std.fs.path.dirname(std.fs.path.dirname(backend) orelse return false) orelse return false;
-	const list_path = std.fmt.allocPrint(allocator, "{s}/share/conduit/supported-drivers.txt", .{prefix}) catch return false;
-	const list = proc.readFile(io, allocator, list_path) catch return false;
-	const version = proc.readFile(io, allocator, "/sys/module/nvidia/version") catch return false;
-	return listed(list, std.mem.trim(u8, version, " \t\r\n"));
+/// What the NVIDIA backend needs, for `vm doctor`; `full` adds the slower `nvidia-smi` and firmware probes.
+pub fn checks(io: Io, a: Allocator, full: bool) ![]Check {
+	var out: std.ArrayList(Check) = .empty;
+	const p = try paths(io, a);
+	const conduit = "run xmake vm conduit";
+
+	if (full) {
+		const gpu = firstLine(smi(io, a, &.{ "nvidia-smi", "--query-gpu=name", "--format=csv,noheader" }));
+		try out.append(a, if (gpu.len > 0) .{ .name = "gpu", .status = .ok, .detail = gpu } else .{ .name = "gpu", .status = .fail, .detail = "no NVIDIA GPU", .fix = "use the GL backend" });
+	}
+
+	const prefix = std.fs.path.dirname(std.fs.path.dirname(p.backend) orelse "") orelse "";
+	const supported = try std.fmt.allocPrint(a, "{s}/share/conduit/supported-drivers.txt", .{prefix});
+	const version = std.mem.trim(u8, proc.readFile(io, a, "/sys/module/nvidia/version") catch "", " \t\r\n");
+	if (version.len == 0) {
+		try out.append(a, .{ .name = "driver", .status = .fail, .detail = "nvidia module not loaded" });
+	} else if (proc.readFile(io, a, supported)) |list| {
+		try out.append(a, if (listed(list, version)) .{ .name = "driver", .status = .ok, .detail = version } else .{ .name = "driver", .status = .fail, .detail = try std.fmt.allocPrint(a, "{s} has no ABI table", .{version}), .fix = conduit });
+	} else |_| {
+		try out.append(a, .{ .name = "driver", .status = .fail, .detail = try std.fmt.allocPrint(a, "{s}, Conduit not installed", .{version}), .fix = conduit });
+	}
+
+	for ([_][2][]const u8{ .{ "conduit.qemu", p.qemu }, .{ "conduit.backend", p.backend }, .{ "conduit.userspace", p.userspace } }) |pair| {
+		try out.append(a, try expect(io, a, pair[0], pair[1], .fail, conduit));
+	}
+	for ([_][]const u8{ "/dev/nvidia0", "/dev/nvidiactl", "/dev/kvm", "/dev/dri/renderD128", "/usr/lib/virtiofsd", "/usr/bin/passt" }) |path| {
+		try out.append(a, try expect(io, a, try std.fmt.allocPrint(a, "host.{s}", .{path}), path, .fail, "load the nvidia and kvm modules or install virtiofsd and passt"));
+	}
+
+	const cache = std.fs.path.dirname(std.fs.path.dirname(p.share) orelse "") orelse "";
+	const manifest = try std.fmt.allocPrint(a, "{s}/dotfiles/vm/images/current/manifest.json", .{cache});
+	if (proc.readFile(io, a, manifest)) |body| {
+		try out.append(a, if (std.mem.indexOf(u8, body, "\"conduit-guest\"") != null)
+			.{ .name = "golden", .status = .ok, .detail = manifest }
+		else
+			.{ .name = "golden", .status = .fail, .detail = "golden manifest has no conduit-guest", .fix = "rebuild with xmake vm images on a host with /dev/nvidiactl (vm/mkosi/mkosi.profiles/nvidia.conf)" });
+	} else |_| {
+		try out.append(a, .{ .name = "golden", .status = .fail, .detail = "no golden image", .fix = "run xmake vm images" });
+	}
+
+	if (!full) return out.items;
+
+	const viewer = try std.fmt.allocPrint(a, "{s}/bin/conduit-viewer", .{prefix});
+	try out.append(a, try expect(io, a, "conduit.viewer", viewer, .warn, "optional: only the external viewer fallback needs it"));
+
+	const bar1 = barMib(smi(io, a, &.{ "nvidia-smi", "-q" }));
+	try out.append(a, if (bar1 == 0)
+		.{ .name = "bar1", .status = .warn, .detail = "unknown" }
+	else if (bar1 < 1024)
+		.{ .name = "bar1", .status = .warn, .detail = try std.fmt.allocPrint(a, "{d}MiB, ReBAR off", .{bar1}), .fix = "enable ReBAR in BIOS for a larger window; 256MiB works but is slower" }
+	else
+		.{ .name = "bar1", .status = .ok, .detail = try std.fmt.allocPrint(a, "{d}MiB", .{bar1}) });
+
+	const ovmf = firstLine(smi(io, a, &.{ "sh", "-c", "find /usr/share/OVMF /usr/share/edk2 /usr/share/ovmf -name 'OVMF_CODE*.fd' 2>/dev/null | head -1" }));
+	try out.append(a, if (ovmf.len > 0) .{ .name = "ovmf", .status = .ok, .detail = ovmf } else .{ .name = "ovmf", .status = .warn, .detail = "no OVMF firmware", .fix = "install ovmf; required for the 64-bit GPU BAR" });
+	return out.items;
+}
+
+/// `{verdict, gpu, driver, fail, warn, checks}`; the verdict is `nvidia` only when nothing fails.
+pub fn report(io: Io, a: Allocator) ![]u8 {
+	const list = try checks(io, a, true);
+	var fail: usize = 0;
+	var warn: usize = 0;
+	var gpu: []const u8 = "";
+	var driver: []const u8 = "";
+	for (list) |item| {
+		if (item.status == .fail) fail += 1;
+		if (item.status == .warn) warn += 1;
+		if (std.mem.eql(u8, item.name, "gpu") and item.status == .ok) gpu = item.detail;
+		if (std.mem.eql(u8, item.name, "driver")) driver = item.detail;
+	}
+	return std.fmt.allocPrint(a, "{f}", .{std.json.fmt(.{ .verdict = if (fail == 0) "nvidia" else "gl", .gpu = gpu, .driver = driver, .fail = fail, .warn = warn, .checks = list }, .{})});
+}
+
+fn expect(io: Io, a: Allocator, name: []const u8, path: []const u8, missing: Status, fix: []const u8) !Check {
+	if (proc.exists(io, path)) return .{ .name = name, .status = .ok, .detail = path };
+	return .{ .name = name, .status = missing, .detail = try std.fmt.allocPrint(a, "missing {s}", .{path}), .fix = fix };
+}
+
+/// The command's output, or "" when it fails.
+fn smi(io: Io, a: Allocator, argv: []const []const u8) []const u8 {
+	const result = exec.run(io, a, argv) catch return "";
+	return if (result.code == 0) result.out else "";
+}
+
+fn firstLine(text: []const u8) []const u8 {
+	var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+	return std.mem.trim(u8, lines.next() orelse "", " \t");
+}
+
+/// The BAR1 total from `nvidia-smi -q`, in MiB.
+fn barMib(text: []const u8) u32 {
+	const at = std.mem.indexOf(u8, text, "BAR1 Memory Usage") orelse return 0;
+	const total = std.mem.indexOfPos(u8, text, at, "Total") orelse return 0;
+	const colon = std.mem.indexOfScalarPos(u8, text, total, ':') orelse return 0;
+	var words = std.mem.tokenizeAny(u8, text[colon + 1 ..], " \t");
+	return std.fmt.parseInt(u32, words.next() orelse "", 10) catch 0;
+}
+
+test "bar1 total is read from the BAR1 block" {
+	try std.testing.expectEqual(@as(u32, 256), barMib("FB Memory Usage\n    Total : 8192 MiB\nBAR1 Memory Usage\n    Total : 256 MiB\n"));
+	try std.testing.expectEqual(@as(u32, 0), barMib("nothing"));
 }
 
 fn listed(list: []const u8, version: []const u8) bool {

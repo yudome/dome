@@ -41,11 +41,18 @@ pub const Workspaces = struct {
 	}
 
 	pub fn provider(self: *Workspaces) hubmod.Provider {
-		return .{ .key = "workspaces", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Workspaces, "workspaces", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Workspaces = @ptrCast(@alignCast(ctx));
+	pub fn onCommand(self: *Workspaces, value: json.Value) void {
+		const focus_id = json.integer(json.field(value, "focus"));
+		if (focus_id > 0) self.focus(focus_id);
+
+		const show_id = json.textAt(value, "show");
+		if (show_id.len > 0) self.show(show_id);
+	}
+
+	pub fn render(self: *Workspaces, writer: *Writer) !void {
 
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);

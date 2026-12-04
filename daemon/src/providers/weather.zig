@@ -106,8 +106,14 @@ const SuggestOut = struct {
 	lon: f64,
 };
 
+/// "Lisbon, Portugal" names its card "Lisbon".
+fn placeName(place: []const u8) []const u8 {
+	return std.mem.trim(u8, place[0 .. std.mem.indexOfScalar(u8, place, ',') orelse place.len], " ");
+}
+
 const Out = struct {
 	places: [][]const u8,
+	placeName: []const u8,
 	index: usize,
 	slots: []SlotOut,
 	suggestions: []SuggestOut,
@@ -162,13 +168,47 @@ pub const Weather = struct {
 	}
 
 	pub fn provider(self: *Weather) hubmod.Provider {
-		return .{ .key = "weather", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Weather, "weather", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Weather = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Weather, value: json.Value) void {
+		if (json.field(value, "shift")) |step| {
+			self.shift(json.integer(step));
+			return;
+		}
+
+		if (json.field(value, "focus")) |at| {
+			self.focus(@intCast(json.integer(at)));
+			return;
+		}
+
+		if (json.field(value, "query")) |query| {
+			self.setQuery(json.text(query));
+			return;
+		}
+
+		if (json.field(value, "search")) |query| {
+			self.search(json.text(query));
+			return;
+		}
+
+		if (json.field(value, "dismiss")) |_| {
+			self.dismissSuggestions();
+			return;
+		}
+
+		const pick = json.field(value, "choose") orelse json.field(value, "add") orelse return;
+		const label = json.textAt(pick, "label");
+		const lat = json.numberAt(pick, "lat");
+		const lon = json.numberAt(pick, "lon");
+
+		if (json.field(value, "add") != null) {
+			self.add(label, lat, lon);
+		} else {
+			self.choose(label, lat, lon);
+		}
 	}
+
 
 	pub fn start(self: *Weather) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -883,7 +923,7 @@ pub const Weather = struct {
 		return null;
 	}
 
-	fn render(self: *Weather, writer: *Writer) !void {
+	pub fn render(self: *Weather, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -902,6 +942,7 @@ pub const Weather = struct {
 
 		const out = Out{
 			.places = places.items,
+			.placeName = placeName(if (self.index < places.items.len) places.items[self.index] else ""),
 			.index = self.index,
 			.slots = slots,
 			.suggestions = suggestions.items,

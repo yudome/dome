@@ -18,7 +18,7 @@ pub fn overlayFrom(io: Io, allocator: Allocator, name: []const u8, tag: []const 
 	try argv.appendSlice(allocator, &.{ "bash", script, "overlay", name });
 	if (tag.len > 0) try argv.append(allocator, tag);
 
-	const result = try exec.runLimit(io, allocator, argv.items, null, 1024 * 1024);
+	const result = try exec.runWith(io, allocator, argv.items, .{ .limit = 1024 * 1024 });
 	defer result.deinit(allocator);
 
 	if (result.code != 0) return error.ImageFailed;
@@ -66,7 +66,7 @@ pub fn ensure(io: Io, allocator: Allocator) !void {
 	const repo = proc.repo(io, allocator);
 	const script = try std.fs.path.join(allocator, &.{ repo, "vm", "images" });
 
-	const result = try exec.runLimit(io, allocator, &.{ "bash", script, "ensure" }, null, 1024 * 1024);
+	const result = try exec.runWith(io, allocator, &.{ "bash", script, "ensure" }, .{ .limit = 1024 * 1024 });
 	defer result.deinit(allocator);
 
 	if (result.code != 0) return error.ImageFailed;

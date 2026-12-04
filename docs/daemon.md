@@ -18,14 +18,14 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 
 - `{"sync":true}` - reply with the current snapshot.
 - `{"sync":true,"delta":true}` - reply with the last published body and switch the connection to delta lines.
-- `{"cmd":{...}}` - a command, routed by `commandThunk` in `main.zig`.
+- `{"cmd":{...}}` - a command; each `{key: body}` goes to the provider with that key.
 - `{"dismiss":"id"}` - dismiss a notification or session row.
 - `{"refresh":true}` - re-read provider state.
 - `{"gaze":true}` - subscribe to pointer lines for the face.
 
 ## Layout
 
-- `src/main.zig` - context, provider wiring, command routing.
+- `src/main.zig` - provider wiring, the CLI verb table, appearance and wallpaper commands that span providers.
 - `src/hub.zig` - snapshot render, revision, publish coalescing.
 - `src/ipc.zig` - socket server, clients, broadcast.
 - `src/cli.zig` - `state`, `doctor`, `bench`, `parity`, `call`, `vm`.
@@ -37,11 +37,13 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 
 ## Command routing
 
-A provider registers its commands by key. `yudae call <target> <method> [args...]` sends `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. The daemon routes the target to the provider; the provider validates the method.
+A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot key, an optional `T.onCommand(value)` takes `{"cmd":{key: value}}` and an optional `T.call(method, args, alloc)` answers `{"call":{"target":key,...}}`. Adding one is `create` plus `hub.add` in `main.zig`. `yudae call <target> <method> [args...]` goes to the target's `call`, or without one is sent as `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. The daemon routes the target to the provider; the provider validates the method.
 
 ## Launcher menus
 
 Menus are the `groups` table in `providers/launcher.zig`: an id is a path (`appearance/wallpaper/images`), its children are the ids one segment deeper, and a node with a `page` serves its own rows as mode `page:<id>`. Page rows carry `active`, and `thumb`, `surface`, `foreground`, `accents` when they apply; search ranks them with the same scorer as every launcher row. `launcher.activate` with `wallpaper:<path>`, `theme:<id>` (theme and its background), `color:<id>` (theme only) or `font:<family>` (`fontFamily`) applies it in the daemon and leaves the launcher open. Fonts come from `fc-list :lang=en`, read once.
+
+`launcher.history <term>` appends a search term (a repeat moves to the end, newest 100 kept) and `launcher.place {x, y}` stores the card position; both persist under the launcher cache folder (`history.txt`, `position.txt`) and come back as `history` and `place` in the `launcher` snapshot.
 
 ## Settings
 
@@ -121,7 +123,7 @@ host yudaemond --QMP unix socket--> qemu per VM (screendump, input, stop/cont, b
       +--vsock (CID per VM)--> guest yudaemond agent (state, exec)
 ```
 
-Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `tiers.zig`, `cgroup.zig`, `images.zig`. The snapshot has a `vms` section that QML renders like any other provider. Agents never talk to QEMU or the guest directly.
+Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `cgroup.zig`, `images.zig`. The snapshot has a `vms` section that QML renders like any other provider. Agents never talk to QEMU or the guest directly.
 
 Guest networking is `vm/net`: one unprivileged network namespace per VM made by `pasta --config-net --no-map-gw`, nft rules inside it, and `passt --one-off` behind QEMU. The rules are built from the host's live addresses at VM start and drop the host's own addresses and prefixes, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `100.64/10`, `fc00::/7` and `fe80::/10`. The guest gets the internet but not the host, its LAN or its loopback services; DNS sent to `10.0.2.3` goes through pasta to the host resolver. The host's nft ruleset is never touched. The daemon kills the namespace with the VM, also when a start fails.
 
@@ -153,7 +155,7 @@ A governor loop every 5s steps idle VMs hot to warm (5 min), warm to parked (15 
 `providers/disk/` owns `disk`. A scan runs only when `disk.scan` is called; nothing scans on open, on a timer or in the background.
 
 - `scan {path}` starts a scan and returns `scanning`. Every scan goes through `/run/yudae/fsd.sock`; without the root helper the scan does not run. There is no unprivileged or partial scan path.
-- `view {path, depth}`, `search {query}`, `stat {path}`, `mark/unmark {path}`, `trash/delete {path}`, `move/copy/rename {from,to}`, `packages`, `uninstall {names,confirm}`, `clean-packages {confirm}`, `caches`, `clean {id,confirm}`, `watch {path,seconds}`.
+- `view {path, depth}`, `search {query}`, `stat {path}`, `mark/unmark {path}`, `trash/delete {path}`, `move/copy/rename {from,to}`, `packages`, `uninstall {names,confirm}`, `clean-packages {confirm}`, `caches`, `clean {id,confirm}`, `cleanSelection {paths,caches:[{id,label}],packages}` (runs them in turn and publishes `job` progress), `watch {path,seconds}`.
 - `watch` starts a background fanotify session and places the changed names and sizes in `disk.live` in the snapshot; it does not scan on open or on a timer.
 - Snapshot key `disk` carries status, error, root, focus, real disk used/free, totals and the focused view only. The treemap layout is computed in Quickshell.
 - Cache `~/.cache/yudae/disk.bin` is mode `0600`, written to a temp file and renamed. It is a `mmap` layout: fixed header, flat 32-byte nodes, one name buffer, totals already summed.

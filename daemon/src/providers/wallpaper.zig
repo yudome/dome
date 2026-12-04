@@ -115,13 +115,9 @@ pub const Wallpaper = struct {
 	}
 
 	pub fn provider(self: *Wallpaper) hubmod.Provider {
-		return .{ .key = "wallpaper", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Wallpaper, "wallpaper", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Wallpaper = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Wallpaper) !void {
 		if (config.Config.load(self.io, self.allocator)) |cfg| {
@@ -568,7 +564,7 @@ pub const Wallpaper = struct {
 		strmod.setStr(self.allocator, slot, text) catch {};
 	}
 
-	fn render(self: *Wallpaper, writer: *Writer) !void {
+	pub fn render(self: *Wallpaper, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

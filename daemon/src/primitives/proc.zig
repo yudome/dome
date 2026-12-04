@@ -280,10 +280,14 @@ pub fn parseTicks(stat: []const u8) i64 {
 
 pub fn running(io: Io, allocator: Allocator, pid: i32) bool {
 	if (pid <= 0) return false;
-	const path = std.fmt.allocPrint(allocator, "/proc/{d}/stat", .{pid}) catch return false;
-	defer allocator.free(path);
+	var buffer: [64]u8 = undefined;
+	const path = std.fmt.bufPrint(&buffer, "/proc/{d}/stat", .{pid}) catch return false;
+	const body = readFile(io, allocator, path) catch return false;
+	defer allocator.free(body);
 
-	return exists(io, path);
+	const close = std.mem.lastIndexOfScalar(u8, body, ')') orelse return false;
+	if (close + 2 >= body.len) return false;
+	return body[close + 2] != 'Z' and body[close + 2] != 'X';
 }
 
 pub fn rssKb(io: Io, allocator: Allocator, pid: i32) i64 {

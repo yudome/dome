@@ -2,6 +2,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const sock = @import("../../primitives/sock.zig");
 const guard = @import("../disk/guard.zig");
+const fanotify = @import("../disk/fanotify.zig");
 
 const Allocator = std.mem.Allocator;
 const flush_ms = 500;
@@ -72,38 +73,17 @@ pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const [
 	defer _ = linux.close(fan);
 
 	var mount_fds: [16]i32 = undefined;
-	var marked: usize = 0;
+	var marked = markMounts(fan, .{ .CREATE = true, .DELETE = true, .MOVED_FROM = true, .MOVED_TO = true, .ONDIR = true }, mounts, &mount_fds);
 	defer for (mount_fds[0..marked]) |fd| {
 		_ = linux.close(fd);
 	};
-	const mask: linux.fanotify.MarkMask = .{ .CREATE = true, .DELETE = true, .MOVED_FROM = true, .MOVED_TO = true, .ONDIR = true };
-	for (mounts) |mount| {
-		if (marked == mount_fds.len) break;
-		var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-		const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{mount}, 0) catch continue;
-		if (linux.errno(linux.fanotify_mark(fan, .{ .ADD = true, .FILESYSTEM = true }, mask, linux.AT.FDCWD, z)) != .SUCCESS) continue;
-		const fd = linux.open(z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-		if (linux.errno(fd) != .SUCCESS) continue;
-		mount_fds[marked] = @intCast(fd);
-		marked += 1;
-	}
 	var partial = false;
 	if (marked == 0) {
 		_ = linux.close(fan);
 		const retry = linux.fanotify_init(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF }, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
 		if (linux.errno(retry) != .SUCCESS) return error.FanotifyUnavailable;
 		fan = @intCast(retry);
-		const fallback: linux.fanotify.MarkMask = .{ .CLOSE_WRITE = true };
-		for (mounts) |mount| {
-			if (marked == mount_fds.len) break;
-			var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-			const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{mount}, 0) catch continue;
-			if (linux.errno(linux.fanotify_mark(fan, .{ .ADD = true, .FILESYSTEM = true }, fallback, linux.AT.FDCWD, z)) != .SUCCESS) continue;
-			const fd = linux.open(z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-			if (linux.errno(fd) != .SUCCESS) continue;
-			mount_fds[marked] = @intCast(fd);
-			marked += 1;
-		}
+		marked = markMounts(fan, .{ .CLOSE_WRITE = true }, mounts, &mount_fds);
 		if (marked == 0) return error.MarkFailed;
 		partial = true;
 	}
@@ -140,29 +120,41 @@ pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const [
 	}
 }
 
+/// Marks each mount's filesystem and keeps a directory fd per mount for `open_by_handle_at`.
+fn markMounts(fan: i32, mask: linux.fanotify.MarkMask, mounts: []const []const u8, fds: []i32) usize {
+	var marked: usize = 0;
+	for (mounts) |mount| {
+		if (marked == fds.len) break;
+		var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{mount}, 0) catch continue;
+		if (linux.errno(linux.fanotify_mark(fan, .{ .ADD = true, .FILESYSTEM = true }, mask, linux.AT.FDCWD, z)) != .SUCCESS) continue;
+		const fd = linux.open(z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+		if (linux.errno(fd) != .SUCCESS) continue;
+		fds[marked] = @intCast(fd);
+		marked += 1;
+	}
+	return marked;
+}
+
+fn keep(allocator: Allocator, path: []const u8, access: Access, roots: []const []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !void {
+	if (pending.contains(path) or !inside(path, roots) or !access.canList(path)) return;
+	try pending.put(allocator, try allocator.dupe(u8, path), {});
+}
+
 fn collect(allocator: Allocator, bytes: []const u8, mount_fds: []const i32, access: Access, roots: []const []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !bool {
 	var overflow = false;
-	var offset: usize = 0;
-	while (offset + @sizeOf(linux.fanotify.event_metadata) <= bytes.len) {
-		const meta: *align(1) const linux.fanotify.event_metadata = @ptrCast(&bytes[offset]);
-		if (meta.event_len < @sizeOf(linux.fanotify.event_metadata)) break;
-		const record = bytes[offset..@min(bytes.len, offset + meta.event_len)];
-		offset += meta.event_len;
-		if (meta.mask.Q_OVERFLOW) {
+	var events: fanotify.Events = .{ .bytes = bytes };
+	while (events.next()) |item| {
+		if (item.meta.mask.Q_OVERFLOW) {
 			overflow = true;
 			continue;
 		}
-		var at: usize = meta.metadata_len;
-		while (at + @sizeOf(linux.fanotify.event_info_header) <= record.len) {
-			const info: *align(1) const linux.fanotify.event_info_header = @ptrCast(&record[at]);
-			if (info.len == 0) break;
-			defer at += info.len;
-			if (info.info_type != .DFID_NAME and info.info_type != .DFID) continue;
-			const handle = at + @sizeOf(linux.fanotify.event_info_header) + @sizeOf(linux.kernel_fsid_t);
+		var infos = item.infos();
+		while (infos.next()) |info| {
+			if (info.header.info_type != .DFID_NAME and info.header.info_type != .DFID) continue;
 			var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-			const path = resolve(mount_fds, &record[handle], &path_buf) orelse continue;
-			if (pending.contains(path) or !inside(path, roots) or !access.canList(path)) continue;
-			try pending.put(allocator, try allocator.dupe(u8, path), {});
+			const path = resolve(mount_fds, &item.record[info.at + fanotify.handle_offset], &path_buf) orelse continue;
+			try keep(allocator, path, access, roots, pending);
 		}
 	}
 	return overflow;
@@ -170,11 +162,9 @@ fn collect(allocator: Allocator, bytes: []const u8, mount_fds: []const i32, acce
 
 fn collectFd(allocator: Allocator, bytes: []const u8, access: Access, roots: []const []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !bool {
 	var overflow = false;
-	var offset: usize = 0;
-	while (offset + @sizeOf(linux.fanotify.event_metadata) <= bytes.len) {
-		const meta: *align(1) const linux.fanotify.event_metadata = @ptrCast(&bytes[offset]);
-		if (meta.event_len < @sizeOf(linux.fanotify.event_metadata)) break;
-		offset += meta.event_len;
+	var events: fanotify.Events = .{ .bytes = bytes };
+	while (events.next()) |item| {
+		const meta = item.meta;
 		if (meta.mask.Q_OVERFLOW) {
 			overflow = true;
 			continue;
@@ -188,9 +178,7 @@ fn collectFd(allocator: Allocator, bytes: []const u8, access: Access, roots: []c
 		if (linux.errno(len) != .SUCCESS) continue;
 		const raw = path_buf[0..len];
 		const full = if (std.mem.endsWith(u8, raw, " (deleted)")) raw[0 .. raw.len - " (deleted)".len] else raw;
-		const path = if (meta.mask.ONDIR) full else std.fs.path.dirname(full) orelse continue;
-		if (pending.contains(path) or !inside(path, roots) or !access.canList(path)) continue;
-		try pending.put(allocator, try allocator.dupe(u8, path), {});
+		try keep(allocator, if (meta.mask.ONDIR) full else std.fs.path.dirname(full) orelse continue, access, roots, pending);
 	}
 	return overflow;
 }

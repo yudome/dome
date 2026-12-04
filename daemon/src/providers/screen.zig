@@ -158,13 +158,9 @@ pub const Screen = struct {
 	}
 
 	pub fn provider(self: *Screen) hubmod.Provider {
-		return .{ .key = "screen", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Screen, "screen", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Screen = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Screen) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -318,7 +314,7 @@ pub const Screen = struct {
 		return .{
 			.enabled = true,
 			.range = @intFromFloat(@round(json.number(json.field(range, "float")))),
-			.color = "rgba(000000ff)",
+			.color = "#ff000000",
 			.offset_x = 0,
 			.offset_y = json.number(json.field(offset, "float")),
 			.alpha = std.math.clamp(json.number(json.field(alpha, "float")), 0, 1),
@@ -336,7 +332,7 @@ pub const Screen = struct {
 		return .{
 			.enabled = json.flag(enabled, "bool"),
 			.range = json.integer(json.field(range, "int")),
-			.color = gradientColor(arena, json.textAt(color, "gradient")) orelse "rgba(00000070)",
+			.color = gradientColor(arena, json.textAt(color, "gradient")) orelse "#70000000",
 			.offset_x = if (parts.len > 0) json.number(parts[0]) else 0,
 			.offset_y = if (parts.len > 1) json.number(parts[1]) else 0,
 			.alpha = 1,
@@ -377,7 +373,7 @@ pub const Screen = struct {
 		monitor.modes.deinit(self.allocator);
 	}
 
-	fn render(self: *Screen, writer: *Writer) !void {
+	pub fn render(self: *Screen, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -480,7 +476,7 @@ pub const Screen = struct {
 		const stops = parseStops(arena, self.border_text);
 		const strip = StripOut{ .color = if (self.strip_color.len > 0) self.strip_color else "#ff000000", .width = self.strip_width };
 		const border = BorderOut{ .colors = stops.colors, .angle = stops.angle, .width = self.border_width, .strip = strip };
-		const shadow = ShadowOut{ .enabled = self.shadow_enabled, .range = self.shadow_range, .color = if (self.shadow_color.len > 0) self.shadow_color else "rgba(00000070)", .offsetX = self.shadow_offset_x, .offsetY = self.shadow_offset_y, .alpha = self.shadow_alpha, .contact = self.shadow_contact };
+		const shadow = ShadowOut{ .enabled = self.shadow_enabled, .range = self.shadow_range, .color = if (self.shadow_color.len > 0) self.shadow_color else "#70000000", .offsetX = self.shadow_offset_x, .offsetY = self.shadow_offset_y, .alpha = self.shadow_alpha, .contact = self.shadow_contact };
 
 		const out = Out{ .border = border, .shadow = shadow, .primary = primary, .monitors = monitors.items, .raw = self.raw };
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
@@ -548,7 +544,7 @@ fn gradientColor(arena: Allocator, text: []const u8) ?[]const u8 {
 	const token = tokens.next() orelse return null;
 	if (token.len != 8 or !isHex(token)) return null;
 
-	return std.fmt.allocPrint(arena, "rgba({s}{s})", .{ token[2..8], token[0..2] }) catch null;
+	return std.fmt.allocPrint(arena, "#{s}", .{token}) catch null;
 }
 
 fn isHex(text: []const u8) bool {
@@ -563,7 +559,7 @@ test "gradient colors turn into hypr rgba text" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
-	try std.testing.expectEqualStrings("rgba(00000070)", gradientColor(arena.allocator(), "70000000 0deg").?);
+	try std.testing.expectEqualStrings("#70000000", gradientColor(arena.allocator(), "70000000 0deg").?);
 	try std.testing.expect(gradientColor(arena.allocator(), "nope") == null);
 }
 

@@ -55,7 +55,19 @@ const DoneOut = struct {
 	id: []const u8,
 	title: []const u8,
 	source: []const u8,
+	icon: []const u8,
 	at: i64,
+};
+
+const WorkOut = struct {
+	id: []const u8,
+	title: []const u8,
+	icon: []const u8,
+	working: bool,
+	question: bool,
+	failed: bool,
+	detail: []const u8,
+	updated: i64,
 };
 
 const PlanOut = struct {
@@ -73,6 +85,7 @@ const Out = struct {
 	running: [][]const u8,
 	asking: [][]const u8,
 	done: []DoneOut,
+	working: []WorkOut,
 	plan: ?PlanOut,
 };
 
@@ -114,17 +127,13 @@ pub const Opencode = struct {
 	}
 
 	pub fn provider(self: *Opencode) hubmod.Provider {
-		return .{ .key = "opencode", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Opencode, "opencode", self);
 	}
 
 	pub fn attach(self: *Opencode, notifications: *notify.Notifications) void {
 		self.notifications = notifications;
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Opencode = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Opencode) !void {
 		if (storedCredential(self.io, self.allocator)) |token| {
@@ -158,6 +167,23 @@ pub const Opencode = struct {
 		if (self.sessions.get(id)) |session|
 			setStr(self.allocator, &session.failure, "") catch {};
 
+		self.mutex.unlock(self.io);
+		self.hub.publish();
+	}
+
+	/// `{dismissFailure: text}` clears that failure from every session showing it.
+	pub fn onCommand(self: *Opencode, value: json.Value) void {
+		const text = json.textAt(value, "dismissFailure");
+		if (text.len == 0) return;
+
+		self.mutex.lockUncancelable(self.io);
+		var it = self.sessions.iterator();
+		while (it.next()) |entry| {
+			const session = entry.value_ptr.*;
+			if (!std.mem.eql(u8, session.failure, text)) continue;
+			self.dropDoneLocked(session.id);
+			setStr(self.allocator, &session.failure, "") catch {};
+		}
 		self.mutex.unlock(self.io);
 		self.hub.publish();
 	}
@@ -897,7 +923,7 @@ pub const Opencode = struct {
 
 		var done: std.ArrayListUnmanaged(DoneOut) = .empty;
 		for (self.done.items) |entry| {
-			try done.append(arena, .{ .id = entry.id, .title = entry.title, .source = if (entry.source.len == 0) "opencode" else entry.source, .at = entry.at });
+			try done.append(arena, .{ .id = entry.id, .title = entry.title, .source = if (entry.source.len == 0) "opencode" else entry.source, .icon = iconOf(entry.source), .at = entry.at });
 		}
 
 		const out = Out{
@@ -910,12 +936,104 @@ pub const Opencode = struct {
 			.running = @ptrCast(self.running.items),
 			.asking = @ptrCast(self.asking.items),
 			.done = done.items,
+			.working = try workingRows(arena, sessions.items, @ptrCast(self.running.items), @ptrCast(self.asking.items)),
 			.plan = if (self.limits.items.len == 0) null else PlanOut{ .title = self.plan_title, .limits = self.limits.items },
 		};
 
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 };
+
+fn iconOf(source: []const u8) []const u8 {
+	if (std.mem.eql(u8, source, "claude")) return "claude";
+	if (std.mem.eql(u8, source, "codex")) return "openai";
+	return "opencode";
+}
+
+fn workRank(row: WorkOut) u8 {
+	return if (row.working) 0 else if (row.question) 1 else 2;
+}
+
+fn workFirst(_: void, a: WorkOut, b: WorkOut) bool {
+	if (workRank(a) != workRank(b)) return workRank(a) < workRank(b);
+	return a.updated > b.updated;
+}
+
+/// One row per top-level session with work in it (working, asking or failed), at most three failed.
+fn workingRows(arena: Allocator, sessions: []const SessionOut, running: []const []const u8, asking: []const []const u8) ![]WorkOut {
+	var rows: std.ArrayListUnmanaged(WorkOut) = .empty;
+	const Push = struct {
+		fn add(list: *std.ArrayListUnmanaged(WorkOut), a: Allocator, all: []const SessionOut, ask: []const []const u8, id: []const u8, busy: bool, question: bool, failed: bool) !void {
+			for (list.items) |row| if (std.mem.eql(u8, row.id, id)) return;
+			const session: ?SessionOut = for (all) |entry| {
+				if (std.mem.eql(u8, entry.id, id)) break entry;
+			} else null;
+			var asked = question;
+			for (ask) |item| asked = asked or std.mem.eql(u8, item, id);
+			try list.append(a, .{
+				.id = id,
+				.title = if (session) |value| (if (value.title.len > 0) value.title else "session") else "session",
+				.icon = iconOf(if (session) |value| value.source else ""),
+				.working = busy,
+				.question = asked,
+				.failed = failed,
+				.detail = if (session) |value| (if (value.blocked.len > 0) value.blocked else value.failure) else "",
+				.updated = if (session) |value| value.updated else 0,
+			});
+		}
+	};
+
+	for (sessions) |session| {
+		if (session.parent.len > 0) continue;
+		const busy = isBusy(session.status);
+		if (!busy and session.blocked.len == 0 and session.failure.len == 0) continue;
+		try Push.add(&rows, arena, sessions, asking, session.id, busy, session.blocked.len > 0, session.failure.len > 0);
+	}
+	for (running) |id| {
+		const child = for (sessions) |entry| {
+			if (std.mem.eql(u8, entry.id, id)) break entry.parent.len > 0;
+		} else false;
+		if (!child) try Push.add(&rows, arena, sessions, asking, id, true, false, false);
+	}
+
+	std.mem.sort(WorkOut, rows.items, {}, workFirst);
+	var kept: std.ArrayListUnmanaged(WorkOut) = .empty;
+	var failures: usize = 0;
+	for (rows.items) |row| {
+		if (row.failed) {
+			failures += 1;
+			if (failures > 3) continue;
+		}
+		try kept.append(arena, row);
+	}
+	return kept.items;
+}
+
+test "working rows rank working, asking, then failed, and keep three failures" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const base: SessionOut = .{ .id = "", .title = "", .provider = "", .source = "", .parent = "", .directory = "", .status = "idle", .blocked = "", .failure = "", .updated = 0 };
+	var sessions: [7]SessionOut = @splat(base);
+	const ids = [_][]const u8{ "f1", "f2", "f3", "f4", "ask", "sub", "busy" };
+	for (&sessions, ids) |*session, id| session.id = id;
+	for (sessions[0..4], 0..) |*session, i| {
+		session.failure = "boom";
+		session.updated = @intCast(i);
+	}
+	sessions[4].blocked = "permission";
+	sessions[5].parent = "busy";
+	sessions[5].status = "busy";
+	sessions[6].status = "busy";
+	sessions[6].source = "claude";
+
+	const rows = try workingRows(arena.allocator(), &sessions, &.{ "sub", "ghost" }, &.{});
+	try std.testing.expectEqual(@as(usize, 6), rows.len);
+	try std.testing.expectEqualStrings("busy", rows[0].id);
+	try std.testing.expectEqualStrings("claude", rows[0].icon);
+	try std.testing.expectEqualStrings("ghost", rows[1].id);
+	try std.testing.expectEqualStrings("ask", rows[2].id);
+	try std.testing.expectEqualStrings("f4", rows[3].id);
+}
 
 fn isBusy(status: []const u8) bool {
 	return std.mem.eql(u8, status, "busy") or std.mem.eql(u8, status, "retry");

@@ -180,11 +180,11 @@ const Bench = struct {
 
 		try argv.appendSlice(self.allocator, &.{ "call", "shell", function });
 
-		return exec.runEnv(self.io, self.allocator, argv.items, self.env);
+		return exec.runWith(self.io, self.allocator, argv.items, .{ .env = self.env });
 	}
 
 	fn key(self: *Bench, code: []const u8) void {
-		_ = exec.runEnv(self.io, self.allocator, &.{ "timeout", "5", "wtype", "-k", code }, self.env) catch return;
+		_ = exec.runWith(self.io, self.allocator, &.{ "timeout", "5", "wtype", "-k", code }, .{ .env = self.env }) catch return;
 	}
 
 	fn launcherConfig(self: *Bench) ![]const u8 {
@@ -192,7 +192,7 @@ const Bench = struct {
 	}
 
 	fn grab(self: *Bench) ![]const u8 {
-		const result = try exec.runEnv(self.io, self.allocator, &.{ "timeout", "15", "grim", "-t", "ppm", "-o", self.inst.output, self.frame_path }, self.env);
+		const result = try exec.runWith(self.io, self.allocator, &.{ "timeout", "15", "grim", "-t", "ppm", "-o", self.inst.output, self.frame_path }, .{ .env = self.env });
 		if (result.code != 0) return error.GrabFailed;
 
 		return proc.readFile(self.io, self.allocator, self.frame_path);
@@ -411,7 +411,7 @@ const Bench = struct {
 		map.put("HYPR_TEST_ID", self.inst.id) catch return;
 
 		const path = harness(io, self.allocator) catch return;
-		_ = exec.runEnv(io, self.allocator, &.{ path, "stop" }, &map) catch {};
+		_ = exec.runWith(io, self.allocator, &.{ path, "stop" }, .{ .env = &map }) catch {};
 	}
 
 	fn inLayout(self: *Bench, id: []const u8) bool {
@@ -856,7 +856,7 @@ fn startInstance(io: Io, allocator: Allocator) !Instance {
 		if (socket.len == 0 or !proc.exists(io, socket)) _ = map.swapRemove("WAYLAND_DISPLAY");
 	}
 
-	const result = exec.runEnv(io, allocator, &.{ path, "start" }, &map) catch |err| {
+	const result = exec.runWith(io, allocator, &.{ path, "start" }, .{ .env = &map }) catch |err| {
 		std.debug.print("bench widgets: could not run hypr-test: {s}\n", .{@errorName(err)});
 		std.process.exit(1);
 	};

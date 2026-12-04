@@ -74,13 +74,9 @@ pub const Github = struct {
 	}
 
 	pub fn provider(self: *Github) hubmod.Provider {
-		return .{ .key = "github", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Github, "github", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Github = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Github) !void {
 		self.loadPalette();
@@ -291,7 +287,7 @@ pub const Github = struct {
 		proc.writeFileAtomic(self.io, self.allocator, path, out.written()) catch {};
 	}
 
-	fn render(self: *Github, writer: *Writer) !void {
+	pub fn render(self: *Github, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

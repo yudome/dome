@@ -2,6 +2,7 @@ const std = @import("std");
 const ipc = @import("ipc.zig");
 const fmt = @import("primitives/fmt.zig");
 const sleep = @import("primitives/sleep.zig");
+const json = @import("primitives/json.zig");
 
 /// Snapshots are full renders, so a burst of provider events only needs one of them: the last
 /// one wins. Everything queued behind a render collapses into the next pass.
@@ -15,6 +16,30 @@ pub const Provider = struct {
 	key: []const u8,
 	ctx: *anyopaque,
 	render: *const fn (ctx: *anyopaque, writer: *Writer) anyerror!void,
+	command: ?*const fn (ctx: *anyopaque, value: json.Value) void = null,
+	call: ?*const fn (ctx: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 = null,
+
+	/// Builds the vtable from `T`'s `render`, and its `onCommand` and `call` when it has them.
+	pub fn of(comptime T: type, key: []const u8, self: *T) Provider {
+		const Thunks = struct {
+			fn render(ctx: *anyopaque, writer: *Writer) anyerror!void {
+				return T.render(@ptrCast(@alignCast(ctx)), writer);
+			}
+			fn command(ctx: *anyopaque, value: json.Value) void {
+				T.onCommand(@ptrCast(@alignCast(ctx)), value);
+			}
+			fn call(ctx: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
+				return T.call(@ptrCast(@alignCast(ctx)), method, args, allocator);
+			}
+		};
+		return .{
+			.key = key,
+			.ctx = self,
+			.render = Thunks.render,
+			.command = if (@hasDecl(T, "onCommand")) Thunks.command else null,
+			.call = if (@hasDecl(T, "call")) Thunks.call else null,
+		};
+	}
 };
 
 const Span = struct { start: usize, end: usize };
@@ -34,6 +59,28 @@ pub const Hub = struct {
 
 	pub fn add(self: *Hub, provider: Provider) !void {
 		try self.providers.append(self.allocator, provider);
+	}
+
+	fn find(self: *Hub, key: []const u8) ?Provider {
+		for (self.providers.items) |provider| if (std.mem.eql(u8, provider.key, key)) return provider;
+		return null;
+	}
+
+	/// Hands each `{key: body}` field of a command to the provider with that key.
+	pub fn command(self: *Hub, value: json.Value) void {
+		if (value != .object) return;
+		var it = value.object.iterator();
+		while (it.next()) |entry| {
+			const provider = self.find(entry.key_ptr.*) orelse continue;
+			if (provider.command) |run| run(provider.ctx, entry.value_ptr.*);
+		}
+	}
+
+	/// Null when `target` has no `call`; the caller then sends it as a command.
+	pub fn call(self: *Hub, target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) !?[]u8 {
+		const provider = self.find(target) orelse return null;
+		const run = provider.call orelse return null;
+		return try run(provider.ctx, method, args, allocator);
 	}
 
 	pub fn snapshot(self: *Hub, allocator: Allocator) ![]u8 {
@@ -317,4 +364,29 @@ test "a burst of publishes never renders faster than the gap" {
 	while (index < probe.count) : (index += 1) {
 		try std.testing.expect(probe.stamps[index] - probe.stamps[index - 1] >= publish_gap_ms - 1);
 	}
+}
+
+const Echo = struct {
+	got: i64 = 0,
+
+	pub fn render(_: *Echo, writer: *Writer) !void {
+		try writer.writeAll("{}");
+	}
+
+	pub fn onCommand(self: *Echo, value: json.Value) void {
+		self.got = json.integer(json.field(value, "set"));
+	}
+};
+
+test "commands and calls reach the provider named by their key" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	defer hub.providers.deinit(std.testing.allocator);
+	var echo: Echo = .{};
+	try hub.add(Provider.of(Echo, "echo", &echo));
+
+	hub.command((try json.parse(arena.allocator(), "{\"echo\":{\"set\":3},\"nope\":{}}")).value);
+	try std.testing.expectEqual(@as(i64, 3), echo.got);
+	try std.testing.expectEqual(@as(?[]u8, null), try hub.call("echo", "set", .{ .integer = 4 }, arena.allocator()));
 }

@@ -17,26 +17,6 @@ const Minimal = struct {
 	socket_path: []const u8,
 };
 
-fn snapshotThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const self: *Minimal = @ptrCast(@alignCast(ctx));
-	return self.hub.snapshot(allocator_);
-}
-
-fn baseThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const self: *Minimal = @ptrCast(@alignCast(ctx));
-	return self.hub.base(allocator_);
-}
-
-fn syncThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const self: *Minimal = @ptrCast(@alignCast(ctx));
-	return self.hub.syncSnapshot(allocator_);
-}
-
-fn commandThunk(ctx: *anyopaque, value: json.Value) void {
-	_ = ctx;
-	_ = value;
-}
-
 fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, allocator_: std.mem.Allocator) anyerror![]u8 {
 	const self: *Minimal = @ptrCast(@alignCast(ctx));
 	_ = method;
@@ -91,16 +71,12 @@ fn run(io: Io) !void {
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
 		.ctx = context,
-		.snapshot = snapshotThunk,
-		.sync = syncThunk,
-		.base = baseThunk,
-		.command = commandThunk,
+		.hub = hub,
 		.call = callThunk,
 	});
 
 	try hub.ipc.?.start();
 	daemon_provider.markListening();
-	hub.ipc.?.startVsock(1024) catch {};
 
 	while (true) sleep.ms(1000);
 }

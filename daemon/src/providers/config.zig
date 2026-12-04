@@ -34,13 +34,9 @@ pub const Config = struct {
 	}
 
 	pub fn provider(self: *Config) hubmod.Provider {
-		return .{ .key = "settings", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Config, "settings", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Config = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Config) !void {
 		const thread = try std.Thread.spawn(.{}, watchLoop, .{self});
@@ -134,7 +130,7 @@ pub const Config = struct {
 		proc.writeFileAtomic(self.io, self.allocator, cache, out.written()) catch {};
 	}
 
-	fn render(self: *Config, writer: *Writer) !void {
+	pub fn render(self: *Config, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -199,7 +195,7 @@ pub const Config = struct {
 			return out.toOwnedSlice();
 		}
 
-		try writeConfigValue(&out.writer, cfg.get(name) orelse return error.UnknownKey);
+		try configmod.writeJson(&out.writer, cfg.get(name) orelse return error.UnknownKey);
 		return out.toOwnedSlice();
 	}
 };
@@ -430,33 +426,6 @@ fn brackets(line: []const u8) i32 {
 		if (c == ']' or c == '}') count -= 1;
 	}
 	return count;
-}
-
-fn writeConfigValue(w: *Writer, value: configmod.Value) !void {
-	switch (value) {
-		.string => |t| try std.json.Stringify.encodeJsonString(t, .{}, w),
-		.integer => |n| try w.print("{d}", .{n}),
-		.float => |n| try w.print("{d}", .{n}),
-		.boolean => |b| try w.writeAll(if (b) "true" else "false"),
-		.array => |items| {
-			try w.writeByte('[');
-			for (items, 0..) |item, i| {
-				if (i > 0) try w.writeByte(',');
-				try writeConfigValue(w, item);
-			}
-			try w.writeByte(']');
-		},
-		.table => |table| {
-			try w.writeByte('{');
-			for (table.entries.items, 0..) |entry, i| {
-				if (i > 0) try w.writeByte(',');
-				try std.json.Stringify.encodeJsonString(entry.key, .{}, w);
-				try w.writeByte(':');
-				try writeConfigValue(w, entry.value);
-			}
-			try w.writeByte('}');
-		},
-	}
 }
 
 fn hasKey(alloc: Allocator, body: []const u8, key: []const u8) !bool {

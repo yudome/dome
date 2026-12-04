@@ -1335,6 +1335,7 @@ const Harness = struct {
 		const terminal = &self.terminal;
 		terminal.stopChild();
 		if (terminal.server) |server| server.close();
+		std.Io.Dir.cwd().deleteFile(terminal.io, terminal.socket) catch {};
 		_ = linux.close(terminal.wake_fd);
 		if (terminal.requested) |id| allocator.free(id);
 		terminal.plugin_arena.deinit();
@@ -1459,7 +1460,7 @@ test "the torus example draws the same grid its own text mode prints" {
 	try map.put("LINES", try std.fmt.allocPrint(a, "{d}", .{terminal.rows}));
 	try map.put("SCENE_T", "1.2");
 	try map.put("PATH", "/usr/local/bin:/usr/bin:/bin");
-	const result = exec.runDir(io, allocator, &.{ "luajit", "scene.lua", "--text" }, try std.fmt.allocPrint(a, "{s}/ascii-torus", .{plugins_dir}), &map) catch return error.SkipZigTest;
+	const result = exec.runWith(io, allocator, &.{ "luajit", "scene.lua", "--text" }, .{ .cwd = try std.fmt.allocPrint(a, "{s}/ascii-torus", .{plugins_dir}), .env = &map }) catch return error.SkipZigTest;
 	defer result.deinit(allocator);
 	try std.testing.expectEqual(@as(u8, 0), result.code);
 	try std.testing.expectEqualStrings(result.out, drawn);

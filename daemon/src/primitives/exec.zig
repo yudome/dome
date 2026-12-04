@@ -10,6 +10,18 @@ pub fn spawn(io: Io, options: std.process.SpawnOptions) std.process.SpawnError!s
 	return start(io, options);
 }
 
+/// Starts `argv` with no stdio and reaps it off-thread, so it never lingers as a zombie.
+pub fn detach(io: Io, argv: []const []const u8) std.process.SpawnError!void {
+	const child = try spawn(io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
+	const reaper = std.Thread.spawn(.{}, reap, .{ io, child }) catch return;
+	reaper.detach();
+}
+
+fn reap(io: Io, child: std.process.Child) void {
+	var owned = child;
+	_ = owned.wait(io) catch {};
+}
+
 fn start(io: Io, options: std.process.SpawnOptions) std.process.SpawnError!std.process.Child {
 	const search = if (options.environ_map) |map| map.get("PATH") else null;
 	if (options.argv.len == 0 or !runnable(options.argv[0], search orelse std.mem.span(std.c.getenv("PATH") orelse "/usr/bin"))) return error.FileNotFound;
@@ -56,20 +68,18 @@ pub const Result = struct {
 	}
 };
 
+pub const Options = struct {
+	env: ?*const std.process.Environ.Map = null,
+	cwd: ?[]const u8 = null,
+	limit: usize = 4 * 1024 * 1024,
+};
+
 pub fn run(io: Io, allocator: Allocator, argv: []const []const u8) !Result {
-	return runEnv(io, allocator, argv, null);
+	return runWith(io, allocator, argv, .{});
 }
 
-pub fn runEnv(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: ?*const std.process.Environ.Map) !Result {
-	return runLimit(io, allocator, argv, environ_map, 4 * 1024 * 1024);
-}
-
-pub fn runDir(io: Io, allocator: Allocator, argv: []const []const u8, cwd: []const u8, environ_map: ?*const std.process.Environ.Map) !Result {
-	return runFull(io, allocator, argv, environ_map, 4 * 1024 * 1024, cwd);
-}
-
-pub fn runLimit(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: ?*const std.process.Environ.Map, limit: usize) !Result {
-	return runFull(io, allocator, argv, environ_map, limit, null);
+pub fn runWith(io: Io, allocator: Allocator, argv: []const []const u8, options: Options) !Result {
+	return runFull(io, allocator, argv, options.env, options.limit, options.cwd);
 }
 
 fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: ?*const std.process.Environ.Map, limit: usize, cwd: ?[]const u8) !Result {

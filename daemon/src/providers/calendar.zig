@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../hub.zig");
+const json = @import("../primitives/json.zig");
 const config = @import("../primitives/config.zig");
 const localtime = @import("../primitives/localtime.zig");
 const fmt = @import("../primitives/fmt.zig");
@@ -74,13 +75,17 @@ pub const Calendar = struct {
 	}
 
 	pub fn provider(self: *Calendar) hubmod.Provider {
-		return .{ .key = "calendar", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Calendar, "calendar", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Calendar = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Calendar, value: json.Value) void {
+		if (json.field(value, "days")) |days| self.shiftDays(json.integer(days));
+		if (json.field(value, "months")) |months| self.shiftMonths(json.integer(months));
+		if (json.field(value, "years")) |years| self.shiftYears(json.integer(years));
+		if (json.field(value, "weekStart")) |start| self.setWeekStart(json.integer(start));
+		if (json.flag(value, "reset")) self.reset();
 	}
+
 
 	fn loadConfig(self: *Calendar) void {
 		const cfg = config.Config.load(self.io, self.allocator) catch return;
@@ -149,7 +154,7 @@ pub const Calendar = struct {
 		self.hub.publish();
 	}
 
-	fn render(self: *Calendar, writer: *Writer) !void {
+	pub fn render(self: *Calendar, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

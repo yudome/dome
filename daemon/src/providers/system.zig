@@ -2,6 +2,7 @@ const std = @import("std");
 const setStr = @import("../primitives/str.zig").setStr;
 const Opencode = @import("opencode.zig").Opencode;
 const hubmod = @import("../hub.zig");
+const json = @import("../primitives/json.zig");
 const color = @import("../primitives/color.zig");
 const config = @import("../primitives/config.zig");
 const proc = @import("../primitives/proc.zig");
@@ -241,13 +242,21 @@ pub const System = struct {
 	}
 
 	pub fn provider(self: *System) hubmod.Provider {
-		return .{ .key = "system", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(System, "system", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *System = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *System, value: json.Value) void {
+		if (json.flag(value, "logout")) self.logout();
+
+		const awake = json.textAt(value, "keepAwake");
+		if (awake.len > 0) self.setKeepAwake(awake);
+
+		if (json.field(value, "caffeine") != null) self.caffeine(json.textAt(value, "caffeine"));
+
+		const governor = json.textAt(value, "governor");
+		if (governor.len > 0) self.setGovernor(governor);
 	}
+
 
 	pub fn allRows(self: *System, arena: Allocator) ![]TopOut {
 		self.mutex.lockUncancelable(self.io);
@@ -785,7 +794,7 @@ pub const System = struct {
 		self.mutex.unlock(self.io);
 	}
 
-	fn render(self: *System, writer: *Writer) !void {
+	pub fn render(self: *System, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

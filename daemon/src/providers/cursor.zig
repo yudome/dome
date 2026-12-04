@@ -43,13 +43,9 @@ pub const Cursor = struct {
 	}
 
 	pub fn provider(self: *Cursor) hubmod.Provider {
-		return .{ .key = "cursor", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Cursor, "cursor", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Cursor = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Cursor) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -190,7 +186,7 @@ pub const Cursor = struct {
 		return .{ x, y };
 	}
 
-	fn render(self: *Cursor, writer: *Writer) !void {
+	pub fn render(self: *Cursor, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

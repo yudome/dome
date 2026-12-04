@@ -1,4 +1,5 @@
 const std = @import("std");
+const report = @import("bench_report.zig");
 const json = @import("primitives/json.zig");
 const proc = @import("primitives/proc.zig");
 const fmt = @import("primitives/fmt.zig");
@@ -73,13 +74,13 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		const home = try std.fmt.allocPrint(allocator, "{s}/deep", .{fixture});
 		const out = try std.fmt.allocPrint(allocator, "{s}/synthetic.idx", .{scratch});
 		const row = try measure(io, allocator, fixture, home, out, false, "synthetic");
-		try append(io, allocator, row);
+		try report.appendRow(io, allocator, "files", row);
 		try printRow(io, as_json, row);
 		baseline_row = row;
 
 		if (cold and disk.dropCaches(io, allocator, fixture)) {
 			const cooled = try measure(io, allocator, fixture, home, out, true, "synthetic");
-			try append(io, allocator, cooled);
+			try report.appendRow(io, allocator, "files", cooled);
 			try printRow(io, as_json, cooled);
 		}
 	}
@@ -88,7 +89,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		const home = proc.home(io, allocator);
 		const out = try std.fmt.allocPrint(allocator, "{s}/home.idx", .{scratch});
 		const row = try measure(io, allocator, "/", home, out, cold, "home");
-		try append(io, allocator, row);
+		try report.appendRow(io, allocator, "files", row);
 		try printRow(io, as_json, row);
 	}
 
@@ -102,26 +103,26 @@ fn measure(io: Io, allocator: Allocator, root: []const u8, home: []const u8, out
 	std.Io.Dir.cwd().deleteFile(io, out) catch {};
 	if (cold and !disk.dropCaches(io, allocator, home)) std.debug.print("bench files: cold cache needs yudae-fsd and org.yudae.fs.bench\n", .{});
 
-	const started = nowNs();
+	const started = report.nowNs();
 	try files.build(io, work, root, home, out, fmt.nowMs(io));
-	const build_ns = nowNs() - started;
+	const build_ns = report.nowNs() - started;
 
-	const load_started = nowNs();
+	const load_started = report.nowNs();
 	var loaded = try index.load(io, out);
 	defer loaded.deinit();
-	const load_ns = nowNs() - load_started;
+	const load_ns = report.nowNs() - load_started;
 
 	const queries = try queryTimes(work, &loaded);
 	const size: u64 = @intCast((std.Io.Dir.cwd().statFile(io, out, .{}) catch return error.StatFailed).size);
 
-	const reuse_started = nowNs();
+	const reuse_started = report.nowNs();
 	try files.build(io, work, root, home, out, fmt.nowMs(io));
-	const reuse_ns = nowNs() - reuse_started;
+	const reuse_ns = report.nowNs() - reuse_started;
 
 	var sink: Sink = .{};
-	const scan_started = nowNs();
+	const scan_started = report.nowNs();
 	_ = files.changes(work, &loaded, home, &sink) catch 0;
-	const scan_ns = nowNs() - scan_started;
+	const scan_ns = report.nowNs() - scan_started;
 
 	return .{
 		.cold = cold,
@@ -154,9 +155,9 @@ fn queryTimes(allocator: Allocator, loaded: *const index.Index) !struct { p50: f
 	while (id < loaded.count and samples.items.len < 500) : (id += step) {
 		const item = loaded.item(id, &buf);
 		if (item.name.len == 0) continue;
-		const started = nowNs();
+		const started = report.nowNs();
 		const found = loaded.search(item.name, &hits);
-		const ended = nowNs();
+		const ended = report.nowNs();
 		hit = hit or found > 0;
 		try samples.append(allocator, @as(f64, @floatFromInt(ended - started)) / 1000.0);
 	}
@@ -184,10 +185,10 @@ fn live(io: Io, allocator: Allocator) !void {
 	var loaded = try index.load(io, path);
 	defer loaded.deinit();
 
-	const dirs_started = nowNs();
+	const dirs_started = report.nowNs();
 	var dirs = try find.Dirs.init(allocator, &loaded, proc.home(io, allocator));
 	defer dirs.deinit(allocator);
-	const dirs_ns = nowNs() - dirs_started;
+	const dirs_ns = report.nowNs() - dirs_started;
 	const pool = try find.Pool.create(std.heap.smp_allocator, io);
 
 	var buffer: [8192]u8 = undefined;
@@ -201,9 +202,9 @@ fn live(io: Io, allocator: Allocator) !void {
 		for (&samples) |*sample| {
 			var scratch = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 			defer scratch.deinit();
-			const started = nowNs();
+			const started = report.nowNs();
 			const result = try find.top(scratch.allocator(), pool, &loaded, &dirs, query, 24);
-			sample.* = @as(f64, @floatFromInt(nowNs() - started)) / 1000.0;
+			sample.* = @as(f64, @floatFromInt(report.nowNs() - started)) / 1000.0;
 			matched = result.matched;
 		}
 		std.mem.sort(f64, &samples, {}, std.sort.asc(f64));
@@ -212,11 +213,6 @@ fn live(io: Io, allocator: Allocator) !void {
 	try w.flush();
 }
 
-fn nowNs() i128 {
-	var ts: std.os.linux.timespec = undefined;
-	if (std.os.linux.errno(std.os.linux.clock_gettime(.MONOTONIC, &ts)) != .SUCCESS) return 0;
-	return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
-}
 
 fn printRow(io: Io, as_json: bool, row: Row) !void {
 	var buffer: [8192]u8 = undefined;
@@ -232,37 +228,12 @@ fn printRow(io: Io, as_json: bool, row: Row) !void {
 	try w.flush();
 }
 
-fn append(io: Io, allocator: Allocator, row: Row) !void {
-	const dir = try std.fmt.allocPrint(allocator, "{s}/dotfiles/.bench", .{proc.home(io, allocator)});
-	try std.Io.Dir.cwd().createDirPath(io, dir);
-	const path = try std.fmt.allocPrint(allocator, "{s}/files.jsonl", .{dir});
-	const previous = proc.readFile(io, allocator, path) catch "";
-	defer if (previous.len > 0) allocator.free(previous);
-
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	try out.writer.writeAll(previous);
-	try out.writer.print("{f}\n", .{std.json.fmt(row, .{})});
-	try proc.writeFileAtomic(io, allocator, path, out.written());
-}
 
 fn gate(io: Io, allocator: Allocator, row: Row) !bool {
-	const path = try std.fmt.allocPrint(allocator, "{s}/dotfiles/daemon/bench/baseline.json", .{proc.home(io, allocator)});
-	const body = proc.readFile(io, allocator, path) catch return false;
-	defer allocator.free(body);
-
-	const parsed = json.parse(allocator, body) catch return false;
-	const files_gate = json.field(parsed.value, "files") orelse {
-		if (!row.accuracy) return false;
-
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		const cut = std.mem.lastIndexOfScalar(u8, body, '}') orelse return false;
-		try out.writer.writeAll(body[0..cut]);
-		if (cut > 0 and body[cut - 1] != '{' and body[cut - 1] != ',') try out.writer.writeAll(",");
-		try out.writer.writeAll("\"files\":");
-		try out.writer.print("{f}", .{std.json.fmt(row, .{})});
-		try out.writer.writeAll("}\n");
-		try proc.writeFileAtomic(io, allocator, path, out.written());
-		return true;
+	const files_gate = switch (try report.baseline(io, allocator, "files", row, row.accuracy)) {
+		.missing => return false,
+		.seeded => return true,
+		.found => |section| section,
 	};
 
 	const baseline = json.number(json.field(files_gate, "entriesPerSecond"));
@@ -274,6 +245,3 @@ fn gate(io: Io, allocator: Allocator, row: Row) !bool {
 	return false;
 }
 
-test "bench files code compiles" {
-	try std.testing.expect(true);
-}

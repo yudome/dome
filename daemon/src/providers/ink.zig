@@ -71,13 +71,16 @@ pub const Ink = struct {
 	}
 
 	pub fn provider(self: *Ink) hubmod.Provider {
-		return .{ .key = "ink", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Ink, "ink", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Ink = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Ink, value: json.Value) void {
+		const band = json.integer(json.field(value, "band"));
+		const bare = if (json.field(value, "bare") != null) json.flag(value, "bare") else null;
+
+		self.set(band, bare);
 	}
+
 
 	pub fn attach(self: *Ink, source: *wallpaper.Wallpaper) void {
 		self.wallpaper = source;
@@ -563,7 +566,7 @@ pub const Ink = struct {
 		if (live) |names| _ = prune(self.allocator, &self.inks, names);
 	}
 
-	fn render(self: *Ink, writer: *Writer) !void {
+	pub fn render(self: *Ink, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

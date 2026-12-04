@@ -10,7 +10,7 @@ RUNS=${DOTFILES_VM_RUNS:-$ROOT/vm/runs}
 QEMU_IMG=$(command -v qemu-img)
 
 usage() {
-	echo "usage: vm/images build [--snapshot YYYY/MM/DD] [--tag name] [--force]|ensure|overlay <name> [golden-tag]|snapshot <name> <tag>|restore <name> <tag>|backup|list" >&2
+	echo "usage: vm/images build [--snapshot YYYY/MM/DD] [--tag name] [--force]|ensure|overlay <name> [golden-tag]|snapshot <name> <tag>|restore <name> <tag>|backup|list|bench [tag]" >&2
 	exit 2
 }
 
@@ -80,6 +80,28 @@ cmd_list() {
 	find "$RUNS" -maxdepth 2 -name disk.qcow2 -printf '%h\n' 2>/dev/null | xargs -r -n1 basename
 }
 
+cmd_bench() {
+	local tag=${1:-local}
+	tag=${tag//\"/}
+	local bench=${DOTFILES_VM_BENCH:-$HOME/.cache/yudae-vm-bench}
+	local cache=${DOTFILES_VM_BENCH_CACHE:-$bench/cache}
+	mkdir -p "$bench/logs" "$ROOT/bench"
+	local log=$bench/logs/build.log started ended image_mb
+	started=$(date +%s%3N)
+	if ! XDG_CACHE_HOME=$cache DOTFILES_VM_RUNS=${DOTFILES_VM_RUNS:-$bench/runs} "$ROOT/vm/mkosi/build" --force >"$log" 2>&1; then
+		echo "bench failed, see $log" >&2
+		exit 1
+	fi
+	ended=$(date +%s%3N)
+	image_mb=$(du -sm "$(readlink -f "$cache/dotfiles/vm/images/current")" | cut -f1)
+	local ms=$((ended - started))
+	local line
+	line=$(printf '{"at":%d,"tag":"%s","buildMs":%d,"imageMb":%s}' "$(date +%s)" "$tag" "$ms" "${image_mb:-0}")
+	echo "$line" >>"$ROOT/bench/images.jsonl"
+	echo "$line"
+	printf 'build %dm%02ds  image %sMB\n' $((ms / 60000)) $((ms / 1000 % 60)) "$image_mb"
+}
+
 command=${1:-}
 shift || true
 
@@ -91,5 +113,6 @@ case "$command" in
 	snapshot) cmd_snapshot "$@" ;;
 	restore) cmd_restore "$@" ;;
 	list) cmd_list ;;
+	bench) cmd_bench "$@" ;;
 	*) usage ;;
 esac

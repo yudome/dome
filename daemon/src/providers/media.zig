@@ -61,13 +61,13 @@ pub const Media = struct {
 	}
 
 	pub fn provider(self: *Media) hubmod.Provider {
-		return .{ .key = "media", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Media, "media", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Media = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Media, value: json.Value) void {
+		self.action(json.text(value));
 	}
+
 
 	pub fn start(self: *Media) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -224,7 +224,7 @@ pub const Media = struct {
 		self.poll();
 	}
 
-	fn render(self: *Media, writer: *Writer) !void {
+	pub fn render(self: *Media, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

@@ -56,13 +56,9 @@ pub const Apps = struct {
 	}
 
 	pub fn provider(self: *Apps) hubmod.Provider {
-		return .{ .key = "apps", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Apps, "apps", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Apps = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	/// Hands the parsed entries to `callback` while the list is locked for the
 	/// duration of the call. The slice is valid only inside the callback.
@@ -291,7 +287,7 @@ pub const Apps = struct {
 		return out.toOwnedSlice(self.allocator);
 	}
 
-	fn render(self: *Apps, writer: *Writer) !void {
+	pub fn render(self: *Apps, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

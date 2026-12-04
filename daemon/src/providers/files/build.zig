@@ -618,15 +618,16 @@ pub fn build(io: Io, allocator: Allocator, root: []const u8, home: []const u8, o
 	defer encoder.starts.deinit(allocator);
 	_ = try encoder.add(root_name, none, true);
 
-	var blocked = try blockedMounts(io, allocator, root_name, home_path);
-	defer freePaths(allocator, &blocked);
+	var mount_arena = std.heap.ArenaAllocator.init(allocator);
+	defer mount_arena.deinit();
+	const blocked = try blockedMounts(mount_arena.allocator(), try readMounts(io, mount_arena.allocator()), root_name, home_path);
 	var ancestors: std.ArrayList(Dir) = .empty;
 	defer freeDirs(allocator, &ancestors);
 	var records: std.ArrayList(index.DirRecord) = .empty;
 	defer records.deinit(allocator);
 	var dir_names: std.ArrayList(u8) = .empty;
 	defer dir_names.deinit(allocator);
-	var walker: Walker = .{ .allocator = allocator, .encoder = &encoder, .pool = &pool, .blocked = blocked.items, .records = &records, .dir_names = &dir_names };
+	var walker: Walker = .{ .allocator = allocator, .encoder = &encoder, .pool = &pool, .blocked = blocked, .records = &records, .dir_names = &dir_names };
 
 	if (home_path.len > root_name.len and within(home_path, root_name) and !hidden(home_path[root_name.len..])) {
 		var parts = std.mem.tokenizeScalar(u8, home_path[root_name.len..], '/');
@@ -769,21 +770,13 @@ fn diff(allocator: Allocator, old: *const index.Index, record: index.DirRecord, 
 pub fn followedMounts(io: Io, allocator: Allocator, root: []const u8, home: []const u8) !std.ArrayList([]const u8) {
 	var kept: std.ArrayList([]const u8) = .empty;
 	errdefer freePaths(allocator, &kept);
-	const body = proc.readFile(io, allocator, "/proc/self/mountinfo") catch return kept;
-	defer allocator.free(body);
-	var blocked = try blockedMounts(io, allocator, root, home);
-	defer freePaths(allocator, &blocked);
-	var lines = std.mem.splitScalar(u8, body, '\n');
-	while (lines.next()) |line| {
-		const dash = std.mem.indexOf(u8, line, " - ") orelse continue;
-		var head = std.mem.tokenizeScalar(u8, line[0..dash], ' ');
-		for (0..4) |_| _ = head.next();
-		const point = try guard.unescape(allocator, head.next() orelse continue);
-		if (!within(point, root) or contains(blocked.items, point) or contains(kept.items, point) or skipPath(point)) {
-			allocator.free(point);
-			continue;
-		}
-		try kept.append(allocator, point);
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const mounts = try readMounts(io, arena.allocator());
+	const blocked = try blockedMounts(arena.allocator(), mounts, root, home);
+	for (mounts) |mount| {
+		if (!within(mount.point, root) or contains(blocked, mount.point) or contains(kept.items, mount.point) or skipPath(mount.point)) continue;
+		try kept.append(allocator, try allocator.dupe(u8, mount.point));
 	}
 	return kept;
 }
@@ -861,17 +854,10 @@ const Mount = struct {
 	source: []const u8,
 };
 
-fn blockedMounts(io: Io, allocator: Allocator, root: []const u8, home: []const u8) !std.ArrayList([]const u8) {
-	var blocked: std.ArrayList([]const u8) = .empty;
-	errdefer freePaths(allocator, &blocked);
-	const body = proc.readFile(io, allocator, "/proc/self/mountinfo") catch return blocked;
-	defer allocator.free(body);
-
+/// Mount points and sources from `/proc/self/mountinfo`, owned by `arena`; empty when unreadable.
+fn readMounts(io: Io, arena: Allocator) ![]Mount {
+	const body = proc.readFile(io, arena, "/proc/self/mountinfo") catch return &.{};
 	var mounts: std.ArrayList(Mount) = .empty;
-	defer {
-		for (mounts.items) |mount| allocator.free(mount.point);
-		mounts.deinit(allocator);
-	}
 	var lines = std.mem.splitScalar(u8, body, '\n');
 	while (lines.next()) |line| {
 		const dash = std.mem.indexOf(u8, line, " - ") orelse continue;
@@ -881,17 +867,22 @@ fn blockedMounts(io: Io, allocator: Allocator, root: []const u8, home: []const u
 		var tail = std.mem.tokenizeScalar(u8, line[dash + 3 ..], ' ');
 		_ = tail.next();
 		const source = tail.next() orelse continue;
-		try mounts.append(allocator, .{ .point = try guard.unescape(allocator, point), .source = source });
+		try mounts.append(arena, .{ .point = try guard.unescape(arena, point), .source = source });
 	}
+	return mounts.items;
+}
 
-	const keep_root = sourceOf(mounts.items, root);
-	const keep_home = sourceOf(mounts.items, home);
-	for (mounts.items) |mount| {
+/// Mounts under `root` on a device other than the root's or home's.
+fn blockedMounts(allocator: Allocator, mounts: []const Mount, root: []const u8, home: []const u8) ![]const []const u8 {
+	var blocked: std.ArrayList([]const u8) = .empty;
+	const keep_root = sourceOf(mounts, root);
+	const keep_home = sourceOf(mounts, home);
+	for (mounts) |mount| {
 		if (std.mem.eql(u8, mount.source, keep_root) or std.mem.eql(u8, mount.source, keep_home)) continue;
 		if (!within(mount.point, root) or std.mem.eql(u8, mount.point, root) or contains(blocked.items, mount.point)) continue;
-		try blocked.append(allocator, try allocator.dupe(u8, mount.point));
+		try blocked.append(allocator, mount.point);
 	}
-	return blocked;
+	return blocked.items;
 }
 
 fn contains(paths: []const []const u8, path: []const u8) bool {

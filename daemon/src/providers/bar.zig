@@ -1,4 +1,5 @@
 const std = @import("std");
+const watchmod = @import("../primitives/watch.zig");
 const hubmod = @import("../hub.zig");
 const json = @import("../primitives/json.zig");
 const proc = @import("../primitives/proc.zig");
@@ -33,13 +34,9 @@ pub const Bar = struct {
 	}
 
 	pub fn provider(self: *Bar) hubmod.Provider {
-		return .{ .key = "bar", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Bar, "bar", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Bar = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Bar) !void {
 		self.reload();
@@ -49,10 +46,18 @@ pub const Bar = struct {
 	}
 
 	fn loop(self: *Bar) void {
+		if (pathOf(self.io, self.allocator)) |target| {
+			watchmod.watchFile(self.io, self.allocator, target, self, changed) catch {};
+		} else |_| {}
 		while (true) {
 			sleep.ms(2000);
 			self.watch();
 		}
+	}
+
+	fn changed(ctx: *anyopaque) void {
+		const self: *Bar = @ptrCast(@alignCast(ctx));
+		self.watch();
 	}
 
 	fn watch(self: *Bar) void {
@@ -85,7 +90,7 @@ pub const Bar = struct {
 		self.hub.publish();
 	}
 
-	fn render(self: *Bar, writer: *Writer) !void {
+	pub fn render(self: *Bar, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

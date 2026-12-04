@@ -7,7 +7,6 @@ const bench_widgets = @import("bench_widgets.zig");
 const bench_disk = @import("bench_disk.zig");
 const bench_files = @import("bench_files.zig");
 const bench_wallpaper = @import("bench_wallpaper.zig");
-const paritymod = @import("parity.zig");
 const sleep = @import("primitives/sleep.zig");
 const environ = @import("primitives/environ.zig");
 const exec = @import("primitives/exec.zig");
@@ -16,6 +15,8 @@ const human = @import("human.zig");
 const wayland = @import("primitives/wayland.zig");
 const span = @import("primitives/span.zig");
 const terminal = @import("terminal.zig");
+const nvidia = @import("providers/vms/nvidia.zig");
+const plugins = @import("providers/plugins.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -30,24 +31,15 @@ pub fn state(io: Io, args: []const []const u8) !void {
 }
 
 pub fn fetch(io: Io) ![]u8 {
-	const path = try proc.socketPath(io, std.heap.smp_allocator);
-	defer std.heap.smp_allocator.free(path);
-
-	var read_buffer: [1048576]u8 = undefined;
-	var connection = sock.Connection.connect(path, &read_buffer) catch {
-		std.debug.print("yudaemond is not running\n", .{});
+	return sock.state(io, std.heap.smp_allocator) catch |err| {
+		std.debug.print("{s}\n", .{if (err == error.NoReply) "yudaemond sent no state" else "yudaemond is not running"});
 		std.process.exit(2);
 	};
-	defer connection.close();
+}
 
-	try connection.writeLine(sock.sync);
-
-	const message = try connection.readLine() orelse {
-		std.debug.print("yudaemond sent no state\n", .{});
-		std.process.exit(2);
-	};
-
-	return std.heap.smp_allocator.dupe(u8, message);
+/// `{"call":{"target":…,"method":…,"args":…}}` with every string escaped.
+fn callMessage(allocator: Allocator, target: []const u8, method: []const u8, args: anytype) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .call = .{ .target = target, .method = method, .args = args } }, .{})});
 }
 
 /// `yudae wallpaper grid [frames]` reads frames from the grid socket, like a presenter, and prints
@@ -115,18 +107,10 @@ pub fn files(io: Io, args: []const []const u8) !void {
 		std.debug.print("usage: yudae files rebuild\n", .{});
 		std.process.exit(2);
 	}
-	const path = try proc.socketPath(io, std.heap.smp_allocator);
-	defer std.heap.smp_allocator.free(path);
-	var read_buffer: [4096]u8 = undefined;
-	var connection = sock.Connection.connect(path, &read_buffer) catch {
-		std.debug.print("yudaemond is not running\n", .{});
-		std.process.exit(2);
-	};
-	defer connection.close();
-	try connection.writeLine("{\"cmd\":{\"launcher\":{\"rebuildFiles\":true}}}");
+	try send(io, "{\"cmd\":{\"launcher\":{\"rebuildFiles\":true}}}");
 }
 
-pub fn logout(io: Io) !void {
+pub fn logout(io: Io, _: []const []const u8) !void {
 	try send(io, "{\"cmd\":{\"system\":{\"logout\":true}}}");
 }
 
@@ -145,14 +129,9 @@ pub fn caffeine(io: Io, args: []const []const u8) !void {
 		std.process.exit(2);
 	}
 
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	defer out.deinit();
-
-	try out.writer.writeAll("{\"cmd\":{\"system\":{\"caffeine\":");
-	try std.json.Stringify.encodeJsonString(text, .{}, &out.writer);
-	try out.writer.writeAll("}}}");
-
-	try send(io, out.written());
+	const line = try std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .cmd = .{ .system = .{ .caffeine = text } } }, .{})});
+	defer allocator.free(line);
+	try send(io, line);
 }
 
 pub fn still(io: Io, args: []const []const u8) !void {
@@ -162,16 +141,13 @@ pub fn still(io: Io, args: []const []const u8) !void {
 	std.process.exit(1);
 }
 
-pub fn lock(io: Io) !void {
+pub fn lock(io: Io, _: []const []const u8) !void {
 	try send(io, "{\"cmd\":{\"lockscreen\":{\"lock\":true}}}");
 }
 
 fn send(io: Io, line: []const u8) !void {
-	const path = try proc.socketPath(io, std.heap.smp_allocator);
-	defer std.heap.smp_allocator.free(path);
-
 	var read_buffer: [4096]u8 = undefined;
-	var connection = sock.Connection.connect(path, &read_buffer) catch {
+	var connection = sock.daemon(io, &read_buffer) catch {
 		std.debug.print("yudaemond is not running\n", .{});
 		std.process.exit(2);
 	};
@@ -180,7 +156,7 @@ fn send(io: Io, line: []const u8) !void {
 	try connection.writeLine(line);
 }
 
-pub fn doctor(io: Io) !void {
+pub fn doctor(io: Io, _: []const []const u8) !void {
 	const body = try fetch(io);
 	defer std.heap.smp_allocator.free(body);
 
@@ -225,7 +201,7 @@ pub fn doctor(io: Io) !void {
 	printResult(io, std.mem.trimEnd(u8, text.written(), "\n"));
 }
 
-pub fn restart(io: Io) !void {
+pub fn restart(io: Io, _: []const []const u8) !void {
 	const allocator = std.heap.smp_allocator;
 	const user = exec.run(io, allocator, &.{ "systemctl", "--user", "restart", "yudaemond" }) catch {
 		std.debug.print("yudae: systemctl is not available\n", .{});
@@ -261,12 +237,7 @@ fn probe(io: Io) ?i64 {
 	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 	defer arena.deinit();
 	const allocator = arena.allocator();
-	const path = proc.socketPath(io, allocator) catch return null;
-	var read_buffer: [1048576]u8 = undefined;
-	var connection = sock.Connection.connect(path, &read_buffer) catch return null;
-	defer connection.close();
-	connection.writeLine(sock.sync) catch return null;
-	const message = (connection.readLine() catch return null) orelse return null;
+	const message = sock.state(io, allocator) catch return null;
 	const parsed = json.parse(allocator, message) catch return null;
 	return json.integer(json.deep(parsed.value, &.{ "daemon", "pid" }));
 }
@@ -280,19 +251,27 @@ pub fn bench(io: Io, args: []const []const u8) !void {
 	return benchmod.run(io, args);
 }
 
-pub fn parity(io: Io, args: []const []const u8) !void {
-	return paritymod.run(io, args);
-}
-
 
 pub fn plugin(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae plugin <list|build|load|unload|theme|add|update|reload> [id|url]\n", .{});
+		std.debug.print("usage: yudae plugin <list|build|load|unload|theme|add|update|reload|manifest> [id|url|dir]\n", .{});
 		std.process.exit(2);
 	}
 
 	const method = args[2];
 	const rest = args[3..];
+	if (std.mem.eql(u8, method, "manifest")) {
+		if (rest.len == 0) {
+			std.debug.print("usage: yudae plugin manifest <dir>\n", .{});
+			std.process.exit(2);
+		}
+		var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+		defer arena.deinit();
+		const body = try plugins.manifestJson(io, arena.allocator(), rest[0]);
+		printResult(io, body);
+		if (std.mem.startsWith(u8, body, "{\"ok\":false")) std.process.exit(1);
+		return;
+	}
 	const needs_id = std.mem.eql(u8, method, "build") or std.mem.eql(u8, method, "load") or
 		std.mem.eql(u8, method, "unload") or std.mem.eql(u8, method, "update") or std.mem.eql(u8, method, "theme");
 
@@ -310,24 +289,14 @@ pub fn plugin(io: Io, args: []const []const u8) !void {
 	defer arena.deinit();
 	const allocator = arena.allocator();
 
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &out.writer;
+	const message = if (needs_id)
+		try callMessage(allocator, "plugins", method, .{ .id = rest[0] })
+	else if (std.mem.eql(u8, method, "add"))
+		try callMessage(allocator, "plugins", method, .{ .url = rest[0] })
+	else
+		try callMessage(allocator, "plugins", method, .{});
 
-	try writer.writeAll("{\"call\":{\"target\":\"plugins\",\"method\":");
-	try std.json.Stringify.encodeJsonString(method, .{}, writer);
-	try writer.writeAll(",\"args\":{");
-
-	if (needs_id) {
-		try writer.writeAll("\"id\":");
-		try std.json.Stringify.encodeJsonString(rest[0], .{}, writer);
-	} else if (std.mem.eql(u8, method, "add")) {
-		try writer.writeAll("\"url\":");
-		try std.json.Stringify.encodeJsonString(rest[0], .{}, writer);
-	}
-
-	try writer.writeAll("}}}");
-
-	const result = roundTrip(io, allocator, out.written(), false) catch std.process.exit(1);
+	const result = roundTrip(io, allocator, message, false) catch std.process.exit(1);
 	show(io, result);
 }
 
@@ -353,33 +322,17 @@ pub fn call(io: Io, args: []const []const u8) !void {
 	defer arena.deinit();
 	const allocator = arena.allocator();
 
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &out.writer;
+	const args_value: json.Value = switch (rest.len) {
+		0 => .{ .object = .empty },
+		1 => argValue(allocator, rest[0]),
+		else => blk: {
+			var list: std.json.Array = .init(allocator);
+			for (rest) |arg| try list.append(argValue(allocator, arg));
+			break :blk .{ .array = list };
+		},
+	};
 
-	try writer.writeAll("{\"call\":{\"target\":");
-	try std.json.Stringify.encodeJsonString(target, .{}, writer);
-	try writer.writeAll(",\"method\":");
-	try std.json.Stringify.encodeJsonString(method, .{}, writer);
-	try writer.writeAll(",\"args\":");
-
-	if (rest.len == 0) {
-		try writer.writeAll("{}");
-	} else if (rest.len == 1) {
-		try writeArg(allocator, writer, rest[0]);
-	} else {
-		try writer.writeAll("[");
-
-		for (rest, 0..) |arg, position| {
-			if (position > 0) try writer.writeAll(",");
-			try writeArg(allocator, writer, arg);
-		}
-
-		try writer.writeAll("]");
-	}
-
-	try writer.writeAll("}}");
-
-	const result = roundTrip(io, allocator, out.written(), quiet) catch {
+	const result = roundTrip(io, allocator, try callMessage(allocator, target, method, args_value), quiet) catch {
 		if (quiet) return;
 		std.process.exit(1);
 	};
@@ -396,7 +349,7 @@ pub fn ui(io: Io, args: []const []const u8) !void {
 	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 	defer arena.deinit();
 
-	const result = roundTrip(io, arena.allocator(), "{\"call\":{\"target\":\"ui\",\"method\":\"tree\",\"args\":{}}}", false) catch std.process.exit(1);
+	const result = roundTrip(io, arena.allocator(), try callMessage(arena.allocator(), "ui", "tree", .{}), false) catch std.process.exit(1);
 	show(io, result);
 }
 
@@ -428,17 +381,8 @@ fn stampVm(io: Io, allocator: Allocator, name: []const u8) void {
 	const session = envText(&.{ "OPENCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_SESSION_ID" });
 	if (harness.len == 0 and session.len == 0) return;
 
-	var out: std.Io.Writer.Allocating = .init(allocator);
-
-	out.writer.writeAll("{\"call\":{\"target\":\"vms\",\"method\":\"agent\",\"args\":{\"name\":") catch return;
-	std.json.Stringify.encodeJsonString(name, .{}, &out.writer) catch return;
-	out.writer.writeAll(",\"harness\":") catch return;
-	std.json.Stringify.encodeJsonString(harness, .{}, &out.writer) catch return;
-	out.writer.writeAll(",\"session\":") catch return;
-	std.json.Stringify.encodeJsonString(session, .{}, &out.writer) catch return;
-	out.writer.writeAll("}}}") catch return;
-
-	_ = roundTrip(io, allocator, out.written(), true) catch {};
+	const message = callMessage(allocator, "vms", "agent", .{ .name = name, .harness = harness, .session = session }) catch return;
+	_ = roundTrip(io, allocator, message, true) catch {};
 }
 
 pub fn open(io: Io, args: []const []const u8) !void {
@@ -460,14 +404,8 @@ pub fn open(io: Io, args: []const []const u8) !void {
 	defer arena.deinit();
 	const allocator = arena.allocator();
 
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	out.writer.writeAll("{\"call\":{\"target\":\"vms\",\"method\":\"gui\",\"args\":{\"name\":") catch return;
-	std.json.Stringify.encodeJsonString(name, .{}, &out.writer) catch return;
-	out.writer.writeAll(",\"app\":") catch return;
-	std.json.Stringify.encodeJsonString(app_name, .{}, &out.writer) catch return;
-	out.writer.writeAll("}}}") catch return;
-
-	const result = roundTrip(io, allocator, out.written(), false) catch std.process.exit(1);
+	const message = try callMessage(allocator, "vms", "gui", .{ .name = name, .app = app_name });
+	const result = roundTrip(io, allocator, message, false) catch std.process.exit(1);
 	show(io, result);
 }
 
@@ -478,13 +416,21 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	}
 
 	if (std.mem.eql(u8, args[2], "doctor")) {
-		const allocator = std.heap.smp_allocator;
-		const repo = proc.repo(io, allocator);
-		const result = (if (json_out) exec.runDir(io, allocator, &.{ "xmake", "doctor", "--json" }, repo, null) else exec.runDir(io, allocator, &.{ "xmake", "doctor" }, repo, null)) catch std.process.exit(1);
-		defer result.deinit(allocator);
-		printResult(io, std.mem.trimEnd(u8, result.out, "\n"));
-		if (result.code != 0) std.process.exit(result.code);
-		return;
+		var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const body = try nvidia.report(io, a);
+		if (json_out) return printResult(io, body);
+		const parsed = try json.parse(a, body);
+		var out: std.Io.Writer.Allocating = .init(a);
+		for (json.listAt(parsed.value, "checks")) |item| {
+			try out.writer.print("{s:<24} {s:<4} {s}", .{ json.textAt(item, "name"), json.textAt(item, "status"), json.textAt(item, "detail") });
+			const fix = json.textAt(item, "fix");
+			if (fix.len > 0) try out.writer.print(" | {s}", .{fix});
+			try out.writer.writeAll("\n");
+		}
+		try out.writer.print("\nverdict: {s}", .{json.textAt(parsed.value, "verdict")});
+		return printResult(io, out.written());
 	}
 
 	const method = if (std.mem.eql(u8, args[2], "scenario")) "run_scenario" else args[2];
@@ -518,14 +464,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	defer arena.deinit();
 	const allocator = arena.allocator();
 
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &out.writer;
-
-	try writer.writeAll("{\"call\":{\"target\":\"vms\",\"method\":");
-	try std.json.Stringify.encodeJsonString(method, .{}, writer);
-	try writer.writeAll(",\"args\":{");
-
-	var wrote = false;
+	var fields: Fields = .{ .allocator = allocator };
 	var index: usize = 0;
 	var name: []const u8 = "";
 	var positional: std.ArrayList([]const u8) = .empty;
@@ -535,36 +474,36 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 
 		if (std.mem.eql(u8, arg, "--cores") and index + 1 < rest.len) {
 			index += 1;
-			try writeRawField(writer, &wrote, "cores", rest[index]);
+			try fields.raw("cores", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--mem") and index + 1 < rest.len) {
 			index += 1;
-			try writeRawField(writer, &wrote, "mem", rest[index]);
+			try fields.raw("mem", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--from") and index + 1 < rest.len) {
 			index += 1;
-			try writeField(allocator, writer, &wrote, "from", rest[index]);
+			try fields.text("from", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--agent") and index + 1 < rest.len) {
 			index += 1;
-			try writeField(allocator, writer, &wrote, "agent", rest[index]);
+			try fields.text("agent", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--tag") and index + 1 < rest.len) {
 			index += 1;
-			try writeField(allocator, writer, &wrote, "tag", rest[index]);
+			try fields.text("tag", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--until") and index + 1 < rest.len) {
 			index += 1;
-			try writeField(allocator, writer, &wrote, "until", rest[index]);
+			try fields.text("until", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--timeout") and index + 1 < rest.len) {
 			index += 1;
-			try writeField(allocator, writer, &wrote, "timeout", rest[index]);
+			try fields.text("timeout", rest[index]);
 		} else if (std.mem.eql(u8, arg, "--gl")) {
-			try writeRawField(writer, &wrote, "gl", "true");
+			try fields.raw("gl", "true");
 		} else if (std.mem.eql(u8, arg, "--sandbox")) {
-			try writeField(allocator, writer, &wrote, "backend", "sandbox");
+			try fields.text("backend", "sandbox");
 		} else if (std.mem.eql(u8, arg, "--dev")) {
-			try writeRawField(writer, &wrote, "dev", "true");
+			try fields.raw("dev", "true");
 		} else if (std.mem.eql(u8, arg, "--human")) {
-			try writeRawField(writer, &wrote, "human", "true");
+			try fields.raw("human", "true");
 		} else if (std.mem.eql(u8, arg, "--hold") and index + 1 < rest.len) {
 			index += 1;
-			try writeRawField(writer, &wrote, "hold", rest[index]);
+			try fields.raw("hold", rest[index]);
 		} else if (name.len == 0) {
 			name = arg;
 		} else {
@@ -572,54 +511,52 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		}
 	}
 
-	if (name.len > 0) try writeField(allocator, writer, &wrote, "name", name);
+	if (name.len > 0) try fields.text("name", name);
 
 	const creates = std.mem.eql(u8, method, "run_scenario") or std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork");
 	if (name.len > 0 and !creates) stampVm(io, allocator, name);
 
 	if (std.mem.eql(u8, method, "exec")) {
-		try writeField(allocator, writer, &wrote, "cmd", try std.mem.join(allocator, " ", positional.items));
+		try fields.text("cmd", try std.mem.join(allocator, " ", positional.items));
 	} else if (std.mem.eql(u8, method, "type")) {
-		try writeField(allocator, writer, &wrote, "text", try std.mem.join(allocator, " ", positional.items));
+		try fields.text("text", try std.mem.join(allocator, " ", positional.items));
 	} else if (std.mem.eql(u8, method, "key")) {
-		try writeArrayField(allocator, writer, &wrote, "keys", positional.items);
+		try fields.texts("keys", positional.items);
 	} else if (std.mem.eql(u8, method, "ui")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "action", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("action", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "click") or std.mem.eql(u8, method, "move") or std.mem.eql(u8, method, "drag")) {
-		if (positional.items.len >= 1) try writeRawField(writer, &wrote, "x", positional.items[0]);
-		if (positional.items.len >= 2) try writeRawField(writer, &wrote, "y", positional.items[1]);
-		if (positional.items.len >= 3) try writeRawField(writer, &wrote, "toX", positional.items[2]);
-		if (positional.items.len >= 4) try writeRawField(writer, &wrote, "toY", positional.items[3]);
-		if (positional.items.len >= 5) try writeRawField(writer, &wrote, "steps", positional.items[4]);
+		if (positional.items.len >= 1) try fields.raw("x", positional.items[0]);
+		if (positional.items.len >= 2) try fields.raw("y", positional.items[1]);
+		if (positional.items.len >= 3) try fields.raw("toX", positional.items[2]);
+		if (positional.items.len >= 4) try fields.raw("toY", positional.items[3]);
+		if (positional.items.len >= 5) try fields.raw("steps", positional.items[4]);
 	} else if (std.mem.eql(u8, method, "gui")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "app", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("app", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "scroll")) {
-		if (positional.items.len >= 1) try writeRawField(writer, &wrote, "dy", positional.items[0]);
-		if (positional.items.len >= 2) try writeRawField(writer, &wrote, "x", positional.items[1]);
-		if (positional.items.len >= 3) try writeRawField(writer, &wrote, "y", positional.items[2]);
+		if (positional.items.len >= 1) try fields.raw("dy", positional.items[0]);
+		if (positional.items.len >= 2) try fields.raw("x", positional.items[1]);
+		if (positional.items.len >= 3) try fields.raw("y", positional.items[2]);
 	} else if (std.mem.eql(u8, method, "run_scenario")) {
 		if (positional.items.len >= 1) {
-			try writeField(allocator, writer, &wrote, "scenario", positional.items[0]);
+			try fields.text("scenario", positional.items[0]);
 		} else if (name.len > 0) {
-			try writeField(allocator, writer, &wrote, "scenario", name);
+			try fields.text("scenario", name);
 		}
 	} else if (std.mem.eql(u8, method, "screenshot")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "path", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("path", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "record")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "action", positional.items[0]);
-		if (positional.items.len >= 2) try writeField(allocator, writer, &wrote, "to", positional.items[1]);
+		if (positional.items.len >= 1) try fields.text("action", positional.items[0]);
+		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
 	} else if (std.mem.eql(u8, method, "snapshot") or std.mem.eql(u8, method, "restore")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "tag", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("tag", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "fork")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "from", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("from", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "push") or std.mem.eql(u8, method, "pull")) {
-		if (positional.items.len >= 1) try writeField(allocator, writer, &wrote, "path", positional.items[0]);
-		if (positional.items.len >= 2) try writeField(allocator, writer, &wrote, "to", positional.items[1]);
+		if (positional.items.len >= 1) try fields.text("path", positional.items[0]);
+		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
 	}
 
-	try writer.writeAll("}}}");
-
-	const result = roundTrip(io, allocator, out.written(), false) catch std.process.exit(1);
+	const result = roundTrip(io, allocator, try callMessage(allocator, "vms", method, json.Value{ .object = fields.map }), false) catch std.process.exit(1);
 
 	if (std.mem.eql(u8, method, "exec") and !json_out) return execOutput(io, result);
 	show(io, result);
@@ -643,44 +580,28 @@ fn execOutput(io: Io, body: []const u8) void {
 	if (code != 0) std.process.exit(@intCast(std.math.clamp(code, 1, 255)));
 }
 
-fn writeField(allocator: Allocator, writer: *std.Io.Writer, wrote: *bool, key: []const u8, value: []const u8) !void {
-	if (value.len == 0) return;
-	if (wrote.*) try writer.writeAll(",");
-	wrote.* = true;
-	try std.json.Stringify.encodeJsonString(key, .{}, writer);
-	try writer.writeAll(":");
-	try std.json.Stringify.encodeJsonString(value, .{}, writer);
-	_ = allocator;
-}
+const Fields = struct {
+	allocator: Allocator,
+	map: std.json.ObjectMap = .empty,
 
-fn writeRawField(writer: *std.Io.Writer, wrote: *bool, key: []const u8, value: []const u8) !void {
-	if (wrote.*) try writer.writeAll(",");
-	wrote.* = true;
-	try std.json.Stringify.encodeJsonString(key, .{}, writer);
-	try writer.writeAll(":");
-	try writer.writeAll(value);
-}
-
-fn writeArrayField(allocator: Allocator, writer: *std.Io.Writer, wrote: *bool, key: []const u8, values: []const []const u8) !void {
-	if (wrote.*) try writer.writeAll(",");
-	wrote.* = true;
-	try std.json.Stringify.encodeJsonString(key, .{}, writer);
-	try writer.writeAll(":[");
-
-	for (values, 0..) |value, index| {
-		if (index > 0) try writer.writeAll(",");
-		try std.json.Stringify.encodeJsonString(value, .{}, writer);
+	fn text(self: *Fields, key: []const u8, value: []const u8) !void {
+		if (value.len > 0) try self.map.put(self.allocator, key, .{ .string = value });
 	}
 
-	try writer.writeAll("]");
-	_ = allocator;
-}
+	fn raw(self: *Fields, key: []const u8, value: []const u8) !void {
+		try self.map.put(self.allocator, key, argValue(self.allocator, value));
+	}
+
+	fn texts(self: *Fields, key: []const u8, values: []const []const u8) !void {
+		var list: std.json.Array = .init(self.allocator);
+		for (values) |value| try list.append(.{ .string = value });
+		try self.map.put(self.allocator, key, .{ .array = list });
+	}
+};
 
 fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]u8 {
-	const path = try proc.socketPath(io, allocator);
-
 	var read_buffer: [1024 * 1024]u8 = undefined;
-	var connection = sock.Connection.connect(path, &read_buffer) catch {
+	var connection = sock.daemon(io, &read_buffer) catch {
 		if (quiet) return "";
 		std.debug.print("yudaemond is not running\n", .{});
 		return error.NotRunning;
@@ -746,12 +667,8 @@ fn printResult(io: Io, body: []const u8) void {
 	writer.interface.flush() catch {};
 }
 
-fn writeArg(allocator: Allocator, writer: *std.Io.Writer, arg: []const u8) !void {
-	if (json.parse(allocator, arg)) |_| {
-		try writer.writeAll(arg);
-	} else |_| {
-		try std.json.Stringify.encodeJsonString(arg, .{}, writer);
-	}
+fn argValue(allocator: Allocator, arg: []const u8) json.Value {
+	return if (json.parse(allocator, arg)) |parsed| parsed.value else |_| .{ .string = arg };
 }
 
 
@@ -768,30 +685,15 @@ pub fn disk(io: Io, args: []const []const u8) !void {
 	defer arena.deinit();
 	const allocator = arena.allocator();
 
-	if (std.mem.eql(u8, method, "view") and rest.len == 0) {
-		const body = try fetch(io);
-		defer std.heap.smp_allocator.free(body);
+	const viewing = std.mem.eql(u8, method, "view");
+	const result = if (viewing and rest.len == 0) "" else roundTrip(io, allocator, try diskMessage(allocator, method, rest), false) catch std.process.exit(1);
 
-		const parsed = json.parse(allocator, body) catch return error.StateUnreadable;
-		const disk_state = json.field(parsed.value, "disk") orelse return error.NoDisk;
-
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		try out.writer.print("{f}", .{std.json.fmt(disk_state, .{})});
-		show(io, out.written());
-		return;
-	}
-
-	const message = try diskMessage(allocator, method, rest);
-	const result = roundTrip(io, allocator, message, false) catch std.process.exit(1);
-
-	if (std.mem.eql(u8, method, "view")) {
+	if (viewing) {
 		const body = try fetch(io);
 		defer std.heap.smp_allocator.free(body);
 		const parsed = json.parse(allocator, body) catch return error.StateUnreadable;
 		const disk_state = json.field(parsed.value, "disk") orelse return error.NoDisk;
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		try out.writer.print("{f}", .{std.json.fmt(disk_state, .{})});
-		show(io, out.written());
+		show(io, try std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(disk_state, .{})}));
 		return;
 	}
 
@@ -799,106 +701,50 @@ pub fn disk(io: Io, args: []const []const u8) !void {
 }
 
 fn vmCall(allocator: Allocator, method: []const u8, name: []const u8) ![]u8 {
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	const w = &out.writer;
-
-	try w.writeAll("{\"call\":{\"target\":\"vms\",\"method\":");
-	try std.json.Stringify.encodeJsonString(method, .{}, w);
-	try w.writeAll(",\"args\":{\"name\":");
-	try std.json.Stringify.encodeJsonString(name, .{}, w);
-	try w.writeAll("}}}");
-
-	return out.toOwnedSlice();
+	return callMessage(allocator, "vms", method, .{ .name = name });
 }
 
 fn diskMessage(allocator: Allocator, method: []const u8, rest: []const []const u8) ![]u8 {
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	const w = &out.writer;
+	var fields: Fields = .{ .allocator = allocator };
+	const first = if (rest.len > 0) rest[0] else "";
+	const second = if (rest.len > 1) rest[1] else "";
+	var confirm = false;
+	var words: std.ArrayList([]const u8) = .empty;
+	for (rest) |arg| {
+		if (std.mem.eql(u8, arg, "--yes")) confirm = true else try words.append(allocator, arg);
+	}
 
-	try w.writeAll("{\"call\":{\"target\":\"disk\",\"method\":");
-	try std.json.Stringify.encodeJsonString(method, .{}, w);
-	try w.writeAll(",\"args\":{");
-
-	if (std.mem.eql(u8, method, "scan")) {
-		const path = if (rest.len > 0) rest[0] else "/";
-		try w.writeAll("\"path\":");
-		try std.json.Stringify.encodeJsonString(path, .{}, w);
+	if (std.mem.eql(u8, method, "scan") or std.mem.eql(u8, method, "watch")) {
+		try fields.map.put(allocator, "path", .{ .string = if (first.len > 0) first else "/" });
+		if (second.len > 0) try fields.raw(if (std.mem.eql(u8, method, "watch")) "seconds" else "depth", second);
 	} else if (std.mem.eql(u8, method, "view")) {
-		try w.writeAll("\"path\":");
-		try std.json.Stringify.encodeJsonString(rest[0], .{}, w);
-		if (rest.len > 1) {
-			try w.writeAll(",\"depth\":");
-			try w.writeAll(rest[1]);
-		}
+		try fields.map.put(allocator, "path", .{ .string = first });
+		if (second.len > 0) try fields.raw("depth", second);
 	} else if (std.mem.eql(u8, method, "search")) {
-		try w.writeAll("\"query\":");
-		try std.json.Stringify.encodeJsonString(if (rest.len > 0) rest[0] else "", .{}, w);
-	} else if (std.mem.eql(u8, method, "stat") or std.mem.eql(u8, method, "mark") or std.mem.eql(u8, method, "unmark") or std.mem.eql(u8, method, "trash") or std.mem.eql(u8, method, "remove")) {
-		const path = if (rest.len > 0) rest[0] else "";
-		try w.writeAll("\"path\":");
-		try std.json.Stringify.encodeJsonString(path, .{}, w);
-	} else if (std.mem.eql(u8, method, "move") or std.mem.eql(u8, method, "copy") or std.mem.eql(u8, method, "rename")) {
-		const from = if (rest.len > 0) rest[0] else "";
-		const to = if (rest.len > 1) rest[1] else "";
-		try w.writeAll("\"from\":");
-		try std.json.Stringify.encodeJsonString(from, .{}, w);
-		try w.writeAll(",\"to\":");
-		try std.json.Stringify.encodeJsonString(to, .{}, w);
+		try fields.map.put(allocator, "query", .{ .string = first });
+	} else if (oneOf(method, &.{ "stat", "mark", "unmark", "trash", "remove" })) {
+		try fields.map.put(allocator, "path", .{ .string = first });
+	} else if (oneOf(method, &.{ "move", "copy", "rename" })) {
+		try fields.map.put(allocator, "from", .{ .string = first });
+		try fields.map.put(allocator, "to", .{ .string = second });
 	} else if (std.mem.eql(u8, method, "uninstall")) {
-		var yes = false;
-		var names: std.ArrayList([]const u8) = .empty;
-		for (rest) |arg| {
-			if (std.mem.eql(u8, arg, "--yes")) {
-				yes = true;
-				continue;
-			}
-			try names.append(allocator, arg);
-		}
-		try w.writeAll("\"names\":[");
-		for (names.items, 0..) |name, index| {
-			if (index > 0) try w.writeAll(",");
-			try std.json.Stringify.encodeJsonString(name, .{}, w);
-		}
-		try w.print("],\"confirm\":{s}", .{if (yes) "true" else "false"});
+		try fields.texts("names", words.items);
+		try fields.map.put(allocator, "confirm", .{ .bool = confirm });
 	} else if (std.mem.eql(u8, method, "clean-packages")) {
-		var yes = false;
-		for (rest) |arg| {
-			if (std.mem.eql(u8, arg, "--yes")) yes = true;
-		}
-		try w.print("\"confirm\":{s}", .{if (yes) "true" else "false"});
+		try fields.map.put(allocator, "confirm", .{ .bool = confirm });
 	} else if (std.mem.eql(u8, method, "clean")) {
-		var yes = false;
-		var id: []const u8 = "all";
-		for (rest) |arg| {
-			if (std.mem.eql(u8, arg, "--yes")) {
-				yes = true;
-				continue;
-			}
-			id = arg;
-		}
-		try w.writeAll("\"id\":");
-		try std.json.Stringify.encodeJsonString(id, .{}, w);
-		try w.print(",\"confirm\":{s}", .{if (yes) "true" else "false"});
-	} else if (std.mem.eql(u8, method, "packages") or std.mem.eql(u8, method, "caches")) {
-		// no arguments
-	} else if (std.mem.eql(u8, method, "watch")) {
-		const path = if (rest.len > 0) rest[0] else "/";
-		try w.writeAll("\"path\":");
-		try std.json.Stringify.encodeJsonString(path, .{}, w);
-		if (rest.len > 1) {
-			try w.writeAll(",\"seconds\":");
-			try w.writeAll(rest[1]);
-		}
-	} else if (std.mem.eql(u8, method, "app")) {
-		// no arguments
-	} else if (method.len == 0) {
-		return error.UnknownMethod;
-	} else {
+		try fields.map.put(allocator, "id", .{ .string = if (words.items.len > 0) words.items[words.items.len - 1] else "all" });
+		try fields.map.put(allocator, "confirm", .{ .bool = confirm });
+	} else if (!oneOf(method, &.{ "packages", "caches", "app" })) {
 		return error.UnknownMethod;
 	}
 
-	try w.writeAll("}}}");
-	return out.written();
+	return callMessage(allocator, "disk", method, json.Value{ .object = fields.map });
+}
+
+fn oneOf(word: []const u8, list: []const []const u8) bool {
+	for (list) |item| if (std.mem.eql(u8, word, item)) return true;
+	return false;
 }
 
 fn appName(name: []const u8) bool {
@@ -1029,17 +875,6 @@ fn spawns(io: Io) !u64 {
 	return @intCast(@max(value, 0));
 }
 
-pub fn print(io: Io, comptime message: []const u8) void {
-	var buffer: [1024]u8 = undefined;
-	var writer = std.Io.File.stdout().writer(io, &buffer);
-	writer.interface.writeAll(message) catch {};
-	writer.interface.flush() catch {};
-}
-
-test "cli module compiles" {
-	try std.testing.expect(true);
-}
-
 pub fn settings(io: Io, args: []const []const u8) !void {
 	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 	defer arena.deinit();
@@ -1056,36 +891,21 @@ pub fn settings(io: Io, args: []const []const u8) !void {
 
 fn settingsMessage(io: Io, allocator: Allocator, args: []const []const u8) ![]u8 {
 	if (args.len < 3) return error.Usage;
-
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	const w = &out.writer;
 	const target = args[1];
 	const method = args[2];
 
 	if (std.mem.eql(u8, target, "settings") and std.mem.eql(u8, method, "get")) {
-		try w.writeAll("{\"call\":{\"target\":\"settings\",\"method\":\"get\",\"args\":{");
-		if (args.len >= 4) {
-			try w.writeAll("\"key\":");
-			try std.json.Stringify.encodeJsonString(args[3], .{}, w);
-		}
-		try w.writeAll("}}}");
-	} else if (std.mem.eql(u8, target, "settings") and std.mem.eql(u8, method, "set") and args.len == 5) {
-		try w.writeAll("{\"call\":{\"target\":\"settings\",\"method\":\"set\",\"args\":{\"key\":");
-		try std.json.Stringify.encodeJsonString(args[3], .{}, w);
-		try w.writeAll(",\"value\":");
-		if (json.parse(allocator, args[4])) |parsed| {
-			try w.print("{f}", .{std.json.fmt(parsed.value, .{})});
-		} else |_| {
-			try std.json.Stringify.encodeJsonString(args[4], .{}, w);
-		}
-		try w.writeAll("}}}");
-	} else if (std.mem.eql(u8, target, "bar") and std.mem.eql(u8, method, "layout") and args.len == 4) {
-		const body = try proc.readFile(io, allocator, args[3]);
-		const parsed = try json.parse(allocator, body);
-		try w.print("{{\"call\":{{\"target\":\"bar\",\"method\":\"layout\",\"args\":{{\"layout\":{f}}}}}}}", .{std.json.fmt(parsed.value, .{})});
-	} else return error.Usage;
-
-	return out.written();
+		if (args.len >= 4) return callMessage(allocator, "settings", "get", .{ .key = args[3] });
+		return callMessage(allocator, "settings", "get", .{});
+	}
+	if (std.mem.eql(u8, target, "settings") and std.mem.eql(u8, method, "set") and args.len == 5) {
+		return callMessage(allocator, "settings", "set", .{ .key = args[3], .value = argValue(allocator, args[4]) });
+	}
+	if (std.mem.eql(u8, target, "bar") and std.mem.eql(u8, method, "layout") and args.len == 4) {
+		const parsed = try json.parse(allocator, try proc.readFile(io, allocator, args[3]));
+		return callMessage(allocator, "bar", "layout", .{ .layout = parsed.value });
+	}
+	return error.Usage;
 }
 
 test "settings and bar verbs build their calls" {
@@ -1119,4 +939,20 @@ test "vm calls escape the name" {
 		"{\"call\":{\"target\":\"vms\",\"method\":\"view\",\"args\":{\"name\":\"a\\\"b\"}}}",
 		try vmCall(a, "view", "a\"b"),
 	);
+}
+
+test "disk verbs build their calls" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	try std.testing.expectEqualStrings(
+		"{\"call\":{\"target\":\"disk\",\"method\":\"clean\",\"args\":{\"id\":\"npm\",\"confirm\":true}}}",
+		try diskMessage(a, "clean", &.{ "npm", "--yes" }),
+	);
+	try std.testing.expectEqualStrings(
+		"{\"call\":{\"target\":\"disk\",\"method\":\"move\",\"args\":{\"from\":\"a\\\"\",\"to\":\"b\"}}}",
+		try diskMessage(a, "move", &.{ "a\"", "b" }),
+	);
+	try std.testing.expectError(error.UnknownMethod, diskMessage(a, "nope", &.{}));
 }

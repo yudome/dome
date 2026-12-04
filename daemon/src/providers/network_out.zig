@@ -76,10 +76,14 @@ pub const Out = struct {
 	dns: []const u8,
 	dnsPending: bool,
 	dnsError: []const u8,
-	wifi: []WifiOut,
+	wifiKnown: []WifiOut,
+	wifiOther: []WifiOut,
 	radio: bool,
 	hasWifi: bool,
 	adapters: []AdapterOut,
+	ethernet: ?AdapterOut,
+	wifiAdapter: ?AdapterOut,
+	wifiBars: i64,
 	wifiPending: []const u8,
 	wifiError: []const u8,
 	wifiAsk: []const u8,
@@ -412,4 +416,28 @@ test "wifi security decides whether a network is locked" {
 	try std.testing.expect(locked("WPA1 WPA2 802.1X"));
 	try std.testing.expect(!locked(""));
 	try std.testing.expect(!locked("--"));
+}
+
+/// The first adapter of `kind`, for the panel's ethernet and Wi-Fi rows.
+pub fn adapterOf(adapters: []const AdapterOut, kind: []const u8) ?AdapterOut {
+	for (adapters) |adapter| if (std.mem.eql(u8, adapter.kind, kind)) return adapter;
+	return null;
+}
+
+/// Bars of the network in use, 1..4, or 0 when none is.
+pub fn barsInUse(lists: []const []const WifiOut) i64 {
+	for (lists) |list| for (list) |entry| if (entry.inUse) return std.math.clamp(entry.bars, 1, 4);
+	return 0;
+}
+
+test "the network in use lights its bars and adapters are found by kind" {
+	const off: WifiOut = .{ .ssid = "a", .security = "", .locked = false, .saved = true, .signal = 0, .signalText = "", .bars = 0, .channel = 0, .frequency = 0, .inUse = false };
+	var on = off;
+	on.inUse = true;
+	on.bars = 0;
+	try std.testing.expectEqual(@as(i64, 1), barsInUse(&.{ &.{off}, &.{on} }));
+	try std.testing.expectEqual(@as(i64, 0), barsInUse(&.{&.{off}}));
+	const lan: AdapterOut = .{ .kind = "ethernet", .iface = "eth0", .state = "connected", .connection = "", .connected = true, .active = true };
+	try std.testing.expectEqualStrings("eth0", adapterOf(&.{lan}, "ethernet").?.iface);
+	try std.testing.expect(adapterOf(&.{lan}, "wifi") == null);
 }

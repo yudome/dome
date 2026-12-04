@@ -59,7 +59,6 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 		.{ "HYPRLAND_NO_SD_NOTIFY", "1" },
 		.{ "HYPRLAND_NO_CRASHREPORTER", "1" },
 		.{ "YUDAE_SANDBOX", paths.name },
-		.{ "YUDAE_VSOCK_PORT", "0" },
 		.{ "DOTFILES_REPO", paths.repo },
 	};
 	for (env) |pair| try list.appendSlice(allocator, &.{ "--setenv", pair[0], pair[1] });

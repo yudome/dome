@@ -64,13 +64,19 @@ pub const Windows = struct {
 	}
 
 	pub fn provider(self: *Windows) hubmod.Provider {
-		return .{ .key = "windows", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Windows, "windows", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Windows = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Windows, value: json.Value) void {
+		if (json.field(value, "query") != null) self.setQuery(json.textAt(value, "query"));
+
+		const focus_id = json.textAt(value, "focus");
+		if (focus_id.len > 0) self.focus(focus_id);
+
+		const launch_id = json.textAt(value, "launch");
+		if (launch_id.len > 0) self.launch(launch_id);
 	}
+
 
 	pub fn start(self: *Windows) !void {
 		self.refresh();
@@ -329,7 +335,7 @@ pub const Windows = struct {
 		return null;
 	}
 
-	fn render(self: *Windows, writer: *Writer) !void {
+	pub fn render(self: *Windows, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

@@ -125,13 +125,44 @@ pub const Audio = struct {
 	}
 
 	pub fn provider(self: *Audio) hubmod.Provider {
-		return .{ .key = "audio", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Audio, "audio", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Audio = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Audio, value: json.Value) void {
+		if (json.field(value, "volume")) |target| {
+			const id = json.integer(json.field(target, "id"));
+			const level = json.numberAt(target, "level");
+
+			if (id > 0) self.setVolume(id, level);
+		}
+
+		if (json.field(value, "mute")) |target| {
+			const id = json.integer(json.field(target, "id"));
+			const muted = json.flag(target, "muted");
+
+			if (id > 0) self.setMute(id, muted);
+		}
+
+		if (json.field(value, "default")) |target| {
+			const id = json.integer(json.field(target, "id"));
+
+			if (id > 0) self.setDefault(id);
+		}
+
+		if (json.field(value, "watch")) |target| {
+			self.setWatch(json.flag(target, "on"));
+		}
+
+		if (json.field(value, "step")) |target| {
+			const delta = switch (target) {
+				.integer, .float, .number_string => json.number(target),
+				else => json.numberAt(target, "delta"),
+			};
+
+			self.step(delta);
+		}
 	}
+
 
 	pub fn start(self: *Audio) !void {
 		self.sampleSerial();
@@ -651,7 +682,7 @@ pub const Audio = struct {
 		self.dirty.store(true, .monotonic);
 	}
 
-	fn render(self: *Audio, writer: *Writer) !void {
+	pub fn render(self: *Audio, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

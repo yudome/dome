@@ -391,6 +391,13 @@ fn connectRun(job: *Job) void {
 	}
 	self.mutex.unlock(self.io);
 
+	if (locked and !saved and job.password.len == 0) {
+		self.setNote(&self.wifi_error, "");
+		self.setNote(&self.wifi_ask, job.ssid);
+		self.hub.publish();
+		return;
+	}
+
 	self.setNote(&self.wifi_pending, job.ssid);
 	self.setNote(&self.wifi_error, "");
 	self.setNote(&self.wifi_ask, "");
@@ -497,10 +504,11 @@ pub fn seed(self: *Network, items: []const json.Value) void {
 	self.networks = next;
 }
 
-pub fn wifiOut(arena: Allocator, self: *Network) ![]views.WifiOut {
+pub fn wifiOut(arena: Allocator, self: *Network, known: bool) ![]views.WifiOut {
 	var out: std.ArrayListUnmanaged(views.WifiOut) = .empty;
 
 	for (self.networks.items) |entry| {
+		if ((entry.saved or entry.in_use) != known) continue;
 		try out.append(arena, .{
 			.ssid = entry.ssid,
 			.security = entry.security,

@@ -193,6 +193,7 @@ const RowOut = struct {
 	image: bool,
 	pid: i32,
 	detail: []const u8,
+	opensApp: bool = false,
 	active: ?bool = null,
 	thumb: ?[]const u8 = null,
 	surface: ?[]const u8 = null,
@@ -222,14 +223,59 @@ const IntentOut = struct {
 
 const Out = struct {
 	mode: []const u8,
+	page: []const u8,
+	parentGroup: []const u8,
 	prompt: []const u8,
 	query: []const u8,
 	empty: []const u8,
 	terminal: []const u8,
 	intent: IntentOut,
 	results: []RowOut,
+	lastFile: i64,
 	clip: PreviewOut,
+	history: []const []u8,
+	place: ?Place,
 };
+
+/// Index of the last file row, where the shell asks for more files; -1 when there are none.
+fn lastFileOf(rows: []const RowOut) i64 {
+	var index = rows.len;
+	while (index > 0) {
+		index -= 1;
+		if (std.mem.eql(u8, rows[index].kind, "file")) return @intCast(index);
+	}
+	return -1;
+}
+
+const Place = struct { x: i32, y: i32 };
+
+const history_max = 100;
+
+fn pushHistory(allocator: Allocator, list: *std.ArrayListUnmanaged([]u8), text: []const u8) void {
+	const term = std.mem.trim(u8, text, " \t\r\n");
+	if (term.len == 0 or std.mem.indexOfScalar(u8, term, '\n') != null) return;
+
+	var index: usize = 0;
+	while (index < list.items.len) {
+		if (std.mem.eql(u8, list.items[index], term)) {
+			allocator.free(list.orderedRemove(index));
+			continue;
+		}
+		index += 1;
+	}
+
+	const owned = allocator.dupe(u8, term) catch return;
+	list.append(allocator, owned) catch return allocator.free(owned);
+
+	if (list.items.len > history_max) allocator.free(list.orderedRemove(0));
+}
+
+fn parsePlace(body: []const u8) ?Place {
+	var it = std.mem.tokenizeAny(u8, body, " \t\r\n");
+	const x = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
+	const y = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
+	return .{ .x = x, .y = y };
+}
 
 const View = struct {
 	mode: []const u8,
@@ -297,6 +343,8 @@ pub const Launcher = struct {
 	file_valid: bool = false,
 	mime: mimemod.Mime,
 	saved: std.ArrayListUnmanaged(Saved) = .empty,
+	history: std.ArrayListUnmanaged([]u8) = .empty,
+	place: ?Place = null,
 	clips: std.ArrayListUnmanaged(Clip) = .empty,
 	usage: std.StringHashMapUnmanaged(Usage) = .empty,
 
@@ -314,20 +362,14 @@ pub const Launcher = struct {
 		return self;
 	}
 
-	pub fn attach(self: *Launcher, apps: *appsmod.Apps, system: *sysmod.System, windows: *windowsmod.Windows) void {
-		self.apps = apps;
-		self.system = system;
-		self.windows = windows;
-	}
-
-	pub fn attachVms(self: *Launcher, vms: *vmsmod.Vms) void {
-		self.vms = vms;
-	}
-
-	pub fn attachAppearance(self: *Launcher, wallpaper: *wallpapermod.Wallpaper, plugins: *pluginsmod.Plugins) void {
-		self.wallpaper = wallpaper;
-		self.plugins = plugins;
-	}
+	pub const Deps = struct {
+		apps: *appsmod.Apps,
+		system: *sysmod.System,
+		windows: *windowsmod.Windows,
+		vms: *vmsmod.Vms,
+		wallpaper: *wallpapermod.Wallpaper,
+		plugins: *pluginsmod.Plugins,
+	};
 
 	fn pageRows(self: *Launcher, arena: Allocator, id: []const u8, search: []const u8) ![]Row {
 		const node = groupOf(id) orelse return &.{};
@@ -403,15 +445,80 @@ pub const Launcher = struct {
 	}
 
 	pub fn provider(self: *Launcher) hubmod.Provider {
-		return .{ .key = "launcher", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Launcher, "launcher", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Launcher = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Launcher, value: json.Value) void {
+		if (json.field(value, "query") != null) {
+			self.setQuery(
+				json.textAt(value, "query"),
+				json.textAt(value, "forced"),
+				json.textAt(value, "group"),
+				json.flag(value, "all"),
+			);
+		}
+
+		const save = json.textAt(value, "save");
+		if (save.len > 0) self.saveQuery(save);
+
+		const history = json.textAt(value, "history");
+		if (history.len > 0) self.addHistory(history);
+
+		if (json.field(value, "place")) |at| self.setPlace(std.math.lossyCast(i32, @round(json.numberAt(at, "x"))), std.math.lossyCast(i32, @round(json.numberAt(at, "y"))));
+
+		const remember_id = json.textAt(value, "remember");
+		if (remember_id.len > 0) self.remember(remember_id);
+
+		const clip = json.textAt(value, "clip");
+		if (json.field(value, "clip") != null) self.previewClip(clip);
+
+		const copy = json.textAt(value, "copyClip");
+		if (copy.len > 0) self.copyClip(copy);
+
+		const activate_id = json.textAt(value, "activate");
+		if (activate_id.len > 0) self.activate(activate_id);
+
+		const copy_text = json.textAt(value, "copyText");
+		if (json.field(value, "copyText") != null) self.copyText(copy_text);
+
+		const kill = json.integer(json.field(value, "kill"));
+		if (kill > 0) self.killProcess(@intCast(kill));
+
+		const kill_vm = json.textAt(value, "killVm");
+		if (kill_vm.len > 0) self.killVm(kill_vm);
+
+		if (json.flag(value, "clips")) self.refreshClips();
+
+		if (json.flag(value, "opened")) self.opened();
+
+		if (json.flag(value, "rebuildFiles")) self.rebuildFiles();
+
+		if (json.flag(value, "clipMore")) self.moreClip();
+
+		if (json.flag(value, "filesMore")) self.moreFiles();
+
+		if (json.field(value, "drag") != null) self.drag(json.flag(value, "drag"));
+
+		const power_index = json.integer(json.field(value, "power"));
+		if (json.field(value, "power") != null and power_index >= 0) self.power(@intCast(power_index));
+
+		if (json.field(value, "wake")) |target| {
+			self.wake(
+				json.textAt(target, "sock"),
+				json.integer(json.field(target, "pid")),
+				json.textAt(target, "path"),
+			);
+		}
 	}
 
-	pub fn start(self: *Launcher) !void {
+
+	pub fn start(self: *Launcher, deps: Deps) !void {
+		self.apps = deps.apps;
+		self.system = deps.system;
+		self.windows = deps.windows;
+		self.vms = deps.vms;
+		self.wallpaper = deps.wallpaper;
+		self.plugins = deps.plugins;
 		self.load();
 
 		self.watch = try clipwatch.Watch.create(self.allocator, self.io, self, clipsChanged);
@@ -441,6 +548,8 @@ pub const Launcher = struct {
 	fn load(self: *Launcher) void {
 		self.loadUsage();
 		self.loadSaved();
+		self.loadHistory();
+		self.loadPlace();
 		self.loadTerminal();
 		self.refreshClips();
 	}
@@ -782,6 +891,70 @@ pub const Launcher = struct {
 		proc.writeFileAtomic(self.io, self.allocator, path, out.items) catch {};
 	}
 
+	fn loadHistory(self: *Launcher) void {
+		const path = self.statePath(self.allocator, "history.txt") catch return;
+		defer self.allocator.free(path);
+
+		const body = proc.readFile(self.io, self.allocator, path) catch return;
+		defer self.allocator.free(body);
+
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		var lines = std.mem.splitScalar(u8, body, '\n');
+		while (lines.next()) |line| pushHistory(self.allocator, &self.history, line);
+	}
+
+	pub fn addHistory(self: *Launcher, text: []const u8) void {
+		var out: std.ArrayList(u8) = .empty;
+		defer out.deinit(self.allocator);
+
+		self.mutex.lockUncancelable(self.io);
+		pushHistory(self.allocator, &self.history, text);
+		for (self.history.items) |term| {
+			out.appendSlice(self.allocator, term) catch {};
+			out.append(self.allocator, '\n') catch {};
+		}
+		self.mutex.unlock(self.io);
+
+		const path = self.statePath(self.allocator, "history.txt") catch return;
+		defer self.allocator.free(path);
+
+		proc.writeFileAtomic(self.io, self.allocator, path, out.items) catch {};
+		self.hub.publish();
+	}
+
+	fn loadPlace(self: *Launcher) void {
+		const path = self.statePath(self.allocator, "position.txt") catch return;
+		defer self.allocator.free(path);
+
+		const body = proc.readFile(self.io, self.allocator, path) catch return;
+		defer self.allocator.free(body);
+
+		self.mutex.lockUncancelable(self.io);
+		self.place = parsePlace(body);
+		self.mutex.unlock(self.io);
+	}
+
+	pub fn setPlace(self: *Launcher, x: i32, y: i32) void {
+		const at: Place = .{ .x = x, .y = y };
+
+		self.mutex.lockUncancelable(self.io);
+		const same = if (self.place) |old| old.x == at.x and old.y == at.y else false;
+		self.place = at;
+		self.mutex.unlock(self.io);
+
+		if (same) return;
+
+		const path = self.statePath(self.allocator, "position.txt") catch return;
+		defer self.allocator.free(path);
+
+		var buf: [32]u8 = undefined;
+		const body = std.fmt.bufPrint(&buf, "{d} {d}\n", .{ at.x, at.y }) catch return;
+		proc.writeFileAtomic(self.io, self.allocator, path, body) catch {};
+		self.hub.publish();
+	}
+
 	pub fn previewClip(self: *Launcher, id: []const u8) void {
 		self.mutex.lockUncancelable(self.io);
 
@@ -806,7 +979,7 @@ pub const Launcher = struct {
 		const script = std.fmt.allocPrint(self.allocator, "cliphist decode {s} 2>/dev/null", .{id}) catch return;
 		defer self.allocator.free(script);
 
-		const result = exec.runLimit(self.io, self.allocator, &.{ "sh", "-c", script }, null, clip_limit) catch return;
+		const result = exec.runWith(self.io, self.allocator, &.{ "sh", "-c", script }, .{ .limit = clip_limit }) catch return;
 		defer result.deinit(self.allocator);
 
 		if (imageMagic(result.out)) |extension| {
@@ -859,24 +1032,7 @@ pub const Launcher = struct {
 
 		if (self.watch) |watch| watch.markSelf();
 
-		const copy = self.allocator.dupe(u8, id) catch return;
-
-		const thread = std.Thread.spawn(.{}, copyClipThread, .{ self, copy }) catch {
-			self.allocator.free(copy);
-			return;
-		};
-		thread.detach();
-	}
-
-	fn copyClipThread(self: *Launcher, id: []u8) void {
-		defer self.allocator.free(id);
-
-		const script = std.fmt.allocPrint(self.allocator, "cliphist decode {s} | wl-copy", .{id}) catch return;
-		defer self.allocator.free(script);
-
-		if (exec.run(self.io, self.allocator, &.{ "sh", "-c", script })) |result| {
-			result.deinit(self.allocator);
-		} else |_| {}
+		exec.detach(self.io, &.{ "sh", "-c", "cliphist decode \"$1\" | wl-copy", "sh", id }) catch {};
 	}
 
 	pub fn killProcess(self: *Launcher, pid: i32) void {
@@ -902,12 +1058,8 @@ pub const Launcher = struct {
 		defer cfg.deinit();
 
 		const command = cfg.tableString("powerActions", index, "command", self.allocator) orelse return;
-
-		const thread = std.Thread.spawn(.{}, runDetached, .{ self, command }) catch {
-			self.allocator.free(command);
-			return;
-		};
-		thread.detach();
+		defer self.allocator.free(command);
+		exec.detach(self.io, &.{ "sh", "-c", command }) catch {};
 	}
 
 	/// Window dragging is off while the launcher is open so a drag can move the launcher instead.
@@ -919,13 +1071,6 @@ pub const Launcher = struct {
 	fn dragThread(self: *Launcher, open: bool) void {
 		const script = if (open) "require('actions').launcherDrag(true)" else "require('actions').launcherDrag(false)";
 		const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-		result.deinit(self.allocator);
-	}
-
-	fn runDetached(self: *Launcher, command: []u8) void {
-		defer self.allocator.free(command);
-
-		const result = exec.run(self.io, self.allocator, &.{ "sh", "-c", command }) catch return;
 		result.deinit(self.allocator);
 	}
 
@@ -972,8 +1117,13 @@ pub const Launcher = struct {
 			return;
 		}
 
-		if (std.mem.eql(u8, id, "disk:app")) {
+		if (std.mem.eql(u8, id, "disk:app") or std.mem.eql(u8, id, "mode:disk")) {
 			self.yudaeApp("disk");
+			return;
+		}
+
+		if (std.mem.eql(u8, id, "mode:vms")) {
+			self.yudaeApp("vms");
 			return;
 		}
 
@@ -1016,51 +1166,20 @@ pub const Launcher = struct {
 		if (name.len == 0) return;
 
 		var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-		const argv = [_][]const u8{ "setsid", proc.selfExe(self.io, &exe_buffer), "vm", verb, name };
-		_ = exec.spawn(self.io, .{
-			.argv = &argv,
-			.stdin = .ignore,
-			.stdout = .ignore,
-			.stderr = .ignore,
-		}) catch return;
+		exec.detach(self.io, &.{ "setsid", proc.selfExe(self.io, &exe_buffer), "vm", verb, name }) catch {};
 	}
 
 	fn yudaeApp(self: *Launcher, name: []const u8) void {
 		if (name.len == 0) return;
 
 		var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-		const argv = [_][]const u8{ "setsid", proc.selfExe(self.io, &exe_buffer), "app", "open", name };
-		_ = exec.spawn(self.io, .{
-			.argv = &argv,
-			.stdin = .ignore,
-			.stdout = .ignore,
-			.stderr = .ignore,
-		}) catch return;
+		exec.detach(self.io, &.{ "setsid", proc.selfExe(self.io, &exe_buffer), "app", "open", name }) catch {};
 	}
 
 	fn openUrl(self: *Launcher, url: []const u8) void {
 		if (url.len == 0) return;
 
-		const copy = self.allocator.dupe(u8, url) catch return;
-
-		const thread = std.Thread.spawn(.{}, openThread, .{ self, copy }) catch {
-			self.allocator.free(copy);
-			return;
-		};
-		thread.detach();
-	}
-
-	fn openThread(self: *Launcher, url: []u8) void {
-		defer self.allocator.free(url);
-
-		var child = exec.spawn(self.io, .{
-			.argv = &.{ "xdg-open", url },
-			.stdin = .ignore,
-			.stdout = .ignore,
-			.stderr = .ignore,
-		}) catch return;
-
-		_ = child.wait(self.io) catch {};
+		exec.detach(self.io, &.{ "xdg-open", url }) catch {};
 	}
 
 	fn copyCalc(self: *Launcher) void {
@@ -1091,25 +1210,8 @@ pub const Launcher = struct {
 		self.mutex.unlock(self.io);
 
 		const line = command orelse return;
-
-		const thread = std.Thread.spawn(.{}, runThread, .{ self, line }) catch {
-			self.allocator.free(line);
-			return;
-		};
-		thread.detach();
-	}
-
-	fn runThread(self: *Launcher, command: []u8) void {
-		defer self.allocator.free(command);
-
-		var child = exec.spawn(self.io, .{
-			.argv = &.{ "sh", "-c", command },
-			.stdin = .ignore,
-			.stdout = .ignore,
-			.stderr = .ignore,
-		}) catch return;
-
-		_ = child.wait(self.io) catch {};
+		defer self.allocator.free(line);
+		exec.detach(self.io, &.{ "sh", "-c", line }) catch {};
 	}
 
 	pub fn wake(self: *Launcher, sock: []const u8, pid: i64, path: []const u8) void {
@@ -1157,7 +1259,7 @@ pub const Launcher = struct {
 
 		const argv = wakeArgv(allocator, args.path) catch return;
 
-		if (exec.runEnv(self.io, allocator, argv, &map)) |result| {
+		if (exec.runWith(self.io, allocator, argv, .{ .env = &map })) |result| {
 			result.deinit(allocator);
 		} else |_| {}
 	}
@@ -1407,7 +1509,7 @@ pub const Launcher = struct {
 				.kind = "vm",
 				.name = vm.name,
 				.glyph = glyph_vm,
-				.detail = try std.fmt.allocPrint(arena, "{s}  {d} MB  {d} cores", .{ vm.tier.text(), vm.mem_mb, vm.cores }),
+				.detail = try std.fmt.allocPrint(arena, "{s}  {d} MB  {d} cores", .{ @tagName(vm.tier), vm.mem_mb, vm.cores }),
 			});
 		}
 	}
@@ -2000,7 +2102,7 @@ pub const Launcher = struct {
 		return 0;
 	}
 
-	fn render(self: *Launcher, writer: *Writer) !void {
+	pub fn render(self: *Launcher, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -2027,6 +2129,7 @@ pub const Launcher = struct {
 				.image = row.image,
 				.pid = row.pid,
 				.detail = if (row.detail.len > 0) row.detail else detailOf(arena, row) catch "",
+				.opensApp = std.mem.eql(u8, row.kind, "mode") and (std.mem.eql(u8, row.mode, "vms") or std.mem.eql(u8, row.mode, "disk")),
 				.active = if (row.active) true else null,
 				.thumb = if (row.thumb.len > 0) row.thumb else null,
 				.surface = if (row.surface.len > 0) row.surface else null,
@@ -2048,13 +2151,18 @@ pub const Launcher = struct {
 
 		try writer.print("{f}", .{std.json.fmt(Out{
 			.mode = displayMode(state.mode),
+			.page = if (std.mem.startsWith(u8, state.mode, "page:")) state.mode["page:".len..] else "",
+			.parentGroup = parentOf(self.group),
 			.prompt = state.prompt,
 			.query = state.search,
 			.empty = state.empty,
 			.terminal = self.terminal,
 			.intent = .{ .query = self.query, .forced = self.forced, .group = self.group },
 			.results = results.items,
+			.lastFile = lastFileOf(results.items),
 			.clip = .{ .id = self.clip_id, .pages = pages.items, .more = at < self.clip_full.len, .path = self.clip_path, .time = self.clipTime(), .words = self.clip_words },
+			.history = self.history.items,
+			.place = self.place,
 		}, .{ .emit_null_optional_fields = false })});
 	}
 };
@@ -3035,3 +3143,31 @@ test "the launcher spawn passes the path as a shell parameter" {
 	try std.testing.expectEqualStrings("/home/a b/launcherShell.qml", argv[4]);
 }
 
+
+test "launcher position parses two integers and rejects junk" {
+	try std.testing.expectEqual(Place{ .x = 12, .y = -4 }, parsePlace("12 -4\n").?);
+	try std.testing.expect(parsePlace("12") == null);
+	try std.testing.expect(parsePlace("a b") == null);
+}
+
+test "launcher history moves a repeat to the end and keeps the newest hundred" {
+	const allocator = std.testing.allocator;
+	var list: std.ArrayListUnmanaged([]u8) = .empty;
+	defer {
+		for (list.items) |term| allocator.free(term);
+		list.deinit(allocator);
+	}
+
+	pushHistory(allocator, &list, " a ");
+	pushHistory(allocator, &list, "b");
+	pushHistory(allocator, &list, "a");
+	pushHistory(allocator, &list, "  ");
+	try std.testing.expectEqual(@as(usize, 2), list.items.len);
+	try std.testing.expectEqualStrings("b", list.items[0]);
+	try std.testing.expectEqualStrings("a", list.items[1]);
+
+	var buf: [8]u8 = undefined;
+	for (0..history_max + 5) |i| pushHistory(allocator, &list, try std.fmt.bufPrint(&buf, "t{d}", .{i}));
+	try std.testing.expectEqual(@as(usize, history_max), list.items.len);
+	try std.testing.expectEqualStrings("t104", list.items[history_max - 1]);
+}

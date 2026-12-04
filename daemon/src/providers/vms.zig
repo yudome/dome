@@ -15,7 +15,6 @@ const audio = @import("vms/audio.zig");
 const inotify = @import("../primitives/watch.zig");
 const images = @import("vms/images.zig");
 const budget = @import("vms/budget.zig");
-const tiers = @import("vms/tiers.zig");
 const input = @import("vms/input.zig");
 const cgroup = @import("vms/cgroup.zig");
 const sandbox = @import("vms/sandbox.zig");
@@ -25,6 +24,8 @@ const opencode = @import("opencode.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Writer = std.Io.Writer;
+
+const Tier = enum { hot, warm, parked, off };
 
 const Vm = struct {
 	name: []u8,
@@ -49,28 +50,19 @@ const Vm = struct {
 	sandbox: bool = false,
 	socket: []u8 = &.{},
 	init_pid: i32 = 0,
-	tier: tiers.Tier = .off,
+	tier: Tier = .off,
 	pid: i32 = 0,
-	vfs_pid: i32 = 0,
-	wall_pid: i32 = 0,
-	state_pid: i32 = 0,
-	pump_pid: i32 = 0,
-	backend_pid: i32 = 0,
-	nvfs_pid: i32 = 0,
-	audio_pid: i32 = 0,
-	net_pid: i32 = 0,
-	net_child: ?std.process.Child = null,
-	pkg_pid: i32 = 0,
-	pkg_child: ?std.process.Child = null,
 	qmp: ?*qmp.Qmp = null,
 	qemu_child: ?std.process.Child = null,
-	vfs_child: ?std.process.Child = null,
-	wall_child: ?std.process.Child = null,
-	state_child: ?std.process.Child = null,
-	pump_child: ?std.process.Child = null,
-	backend_child: ?std.process.Child = null,
-	nvfs_child: ?std.process.Child = null,
-	audio_child: ?std.process.Child = null,
+	net: Sidecar = .{ .group = true },
+	pkg: Sidecar = .{},
+	vfs: Sidecar = .{},
+	wall: Sidecar = .{},
+	state: Sidecar = .{},
+	pump: Sidecar = .{},
+	backend: Sidecar = .{},
+	nvfs: Sidecar = .{},
+	audio: Sidecar = .{ .group = true },
 	cgroup: ?cgroup.Cgroup = null,
 	created_ms: i64,
 	used_ms: i64,
@@ -91,7 +83,7 @@ fn writeVm(writer: *Writer, vm: *const Vm, now: i64) !void {
 	try writer.writeAll("{\"name\":");
 	try std.json.Stringify.encodeJsonString(vm.name, .{}, writer);
 	try writer.writeAll(",\"tier\":");
-	try std.json.Stringify.encodeJsonString(vm.tier.text(), .{}, writer);
+	try std.json.Stringify.encodeJsonString(@tagName(vm.tier), .{}, writer);
 	try writer.print(",\"cid\":{d},\"pid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{s},\"backend\":\"{s}\",\"cpu\":{d:.1},\"rssKb\":{d},\"agent\":", .{
 		vm.cid,
 		vm.pid,
@@ -159,7 +151,7 @@ pub const Vms = struct {
 
 	pub const Info = struct {
 		name: []const u8,
-		tier: tiers.Tier,
+		tier: Tier,
 		mem_mb: u32,
 		cores: u32,
 		gl: bool,
@@ -185,15 +177,11 @@ pub const Vms = struct {
 	}
 
 	pub fn provider(self: *Vms) hubmod.Provider {
-		return .{ .key = "vms", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Vms, "vms", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Vms = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
-	fn render(self: *Vms, writer: *Writer) !void {
+	pub fn render(self: *Vms, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -245,18 +233,50 @@ pub const Vms = struct {
 		try writer.writeAll("]}");
 	}
 
+	/// Each verb, the method that answers it, and whether it wakes a sleeping VM first.
+	const verbs = .{
+		.{ "create", "createVm", false },
+		.{ "start", "startVm", false },
+		.{ "list", "listCall", false },
+		.{ "doctor", "doctorCall", false },
+		.{ "destroy", "destroyVm", false },
+		.{ "stop", "stopVm", false },
+		.{ "sleep", "sleepVm", false },
+		.{ "park", "parkVm", false },
+		.{ "wake", "wakeVm", true },
+		.{ "exec", "execVm", true },
+		.{ "state", "stateVm", true },
+		.{ "screenshot", "screenshotVm", true },
+		.{ "key", "keyVm", true },
+		.{ "type", "typeVm", true },
+		.{ "click", "clickVm", true },
+		.{ "move", "moveVm", true },
+		.{ "drag", "dragVm", true },
+		.{ "wait", "waitVm", true },
+		.{ "snapshot", "snapshotVm", false },
+		.{ "restore", "restoreVm", false },
+		.{ "fork", "forkVm", false },
+		.{ "view", "viewVm", true },
+		.{ "agent", "agentVm", false },
+		.{ "app", "appCall", false },
+		.{ "select", "selectVm", false },
+		.{ "ui", "uiVm", false },
+		.{ "gui", "guiVm", true },
+		.{ "config", "configVm", false },
+		.{ "scroll", "scrollVm", true },
+		.{ "release", "releaseVm", false },
+		.{ "push", "pushVm", false },
+		.{ "pull", "pullVm", false },
+		.{ "ui_tree", "uiTreeVm", false },
+		.{ "record", "recordVm", false },
+		.{ "run_scenario", "scenarioVm", false },
+	};
+
 	pub fn call(self: *Vms, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const name = json.textAt(args, "name");
 
-		if (name.len > 0) {
-			const wakeable = std.mem.eql(u8, method, "exec") or std.mem.eql(u8, method, "state") or
-				std.mem.eql(u8, method, "screenshot") or std.mem.eql(u8, method, "key") or
-				std.mem.eql(u8, method, "type") or std.mem.eql(u8, method, "click") or
-				std.mem.eql(u8, method, "move") or std.mem.eql(u8, method, "drag") or std.mem.eql(u8, method, "wait") or
-				std.mem.eql(u8, method, "wake") or std.mem.eql(u8, method, "view") or
-				std.mem.eql(u8, method, "gui") or std.mem.eql(u8, method, "scroll");
-
-			if (wakeable) self.wakeForCall(name);
+		inline for (verbs) |verb| {
+			if (verb[2] and name.len > 0 and std.mem.eql(u8, method, verb[0])) self.wakeForCall(name);
 		}
 
 		if (std.mem.eql(u8, method, "fork") and self.isSandbox(json.textAt(args, "from"))) return self.sandboxFork(args, allocator);
@@ -270,43 +290,23 @@ pub const Vms = struct {
 			if (std.mem.eql(u8, method, "pull")) return self.sandboxCopy(args, false, allocator);
 		}
 
-		if (std.mem.eql(u8, method, "create")) return self.createVm(args, allocator);
-		if (std.mem.eql(u8, method, "start")) return self.startVm(args, allocator);
-		if (std.mem.eql(u8, method, "list")) return self.listJson(allocator);
-		if (std.mem.eql(u8, method, "doctor")) return self.doctorVm(allocator);
-		if (std.mem.eql(u8, method, "destroy")) return self.destroyVm(args, allocator);
-		if (std.mem.eql(u8, method, "stop")) return self.stopVm(args, allocator);
-		if (std.mem.eql(u8, method, "sleep")) return self.sleepVm(args, allocator);
-		if (std.mem.eql(u8, method, "park")) return self.parkVm(args, allocator);
-		if (std.mem.eql(u8, method, "wake")) return self.wakeVm(args, allocator);
-		if (std.mem.eql(u8, method, "exec")) return self.execVm(args, allocator);
-		if (std.mem.eql(u8, method, "state")) return self.stateVm(args, allocator);
-		if (std.mem.eql(u8, method, "screenshot")) return self.screenshotVm(args, allocator);
-		if (std.mem.eql(u8, method, "key")) return self.keyVm(args, allocator);
-		if (std.mem.eql(u8, method, "type")) return self.typeVm(args, allocator);
-		if (std.mem.eql(u8, method, "click")) return self.clickVm(args, allocator);
-		if (std.mem.eql(u8, method, "move")) return self.moveVm(args, allocator);
-		if (std.mem.eql(u8, method, "drag")) return self.dragVm(args, allocator);
-		if (std.mem.eql(u8, method, "wait")) return self.waitVm(args, allocator);
-		if (std.mem.eql(u8, method, "snapshot")) return self.snapshotVm(args, allocator);
-		if (std.mem.eql(u8, method, "restore")) return self.restoreVm(args, allocator);
-		if (std.mem.eql(u8, method, "fork")) return self.forkVm(args, allocator);
-		if (std.mem.eql(u8, method, "view")) return self.viewVm(args, allocator);
-		if (std.mem.eql(u8, method, "agent")) return self.agentVm(args, allocator);
-		if (std.mem.eql(u8, method, "app")) return self.openApp(allocator);
-		if (std.mem.eql(u8, method, "select")) return self.selectVm(args, allocator);
-		if (std.mem.eql(u8, method, "ui")) return self.uiVm(args, allocator);
-		if (std.mem.eql(u8, method, "gui")) return self.guiVm(args, allocator);
-		if (std.mem.eql(u8, method, "config")) return self.configVm(args, allocator);
-		if (std.mem.eql(u8, method, "scroll")) return self.scrollVm(args, allocator);
-		if (std.mem.eql(u8, method, "release")) return self.releaseVm(args, allocator);
-		if (std.mem.eql(u8, method, "push")) return self.pushVm(args, allocator);
-		if (std.mem.eql(u8, method, "pull")) return self.pullVm(args, allocator);
-		if (std.mem.eql(u8, method, "ui_tree")) return self.uiTreeVm(args, allocator);
-		if (std.mem.eql(u8, method, "record")) return self.recordVm(args, allocator);
-		if (std.mem.eql(u8, method, "run_scenario")) return self.scenarioVm(args, allocator);
+		inline for (verbs) |verb| {
+			if (std.mem.eql(u8, method, verb[0])) return @field(Vms, verb[1])(self, args, allocator);
+		}
 
 		return error.UnknownMethod;
+	}
+
+	fn listCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
+		return self.listJson(allocator);
+	}
+
+	fn doctorCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
+		return self.doctorVm(allocator);
+	}
+
+	fn appCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
+		return self.openApp(allocator);
 	}
 
 
@@ -336,21 +336,6 @@ pub const Vms = struct {
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
 
 		if (previous == .warm or previous == .parked) self.syncGuestClock(cid);
-	}
-
-	fn pidAlive(self: *Vms, pid: i32) bool {
-		if (pid <= 0) return false;
-
-		var buffer: [64]u8 = undefined;
-		const path = std.fmt.bufPrint(&buffer, "/proc/{d}/stat", .{pid}) catch return false;
-		const body = proc.readFile(self.io, self.allocator, path) catch return false;
-		defer self.allocator.free(body);
-
-		const close = std.mem.lastIndexOfScalar(u8, body, ')') orelse return false;
-		if (close + 2 >= body.len) return false;
-
-		const state = body[close + 2];
-		return state != 'Z' and state != 'X';
 	}
 
 	/// Conduit restarts its device on the next QMP cont and drops the guest's
@@ -495,7 +480,7 @@ pub const Vms = struct {
 		self.mutex.lockUncancelable(self.io);
 
 		for (self.list.items) |vm| {
-			if (vm.tier != .off and !self.pidAlive(vm.pid)) {
+			if (vm.tier != .off and !proc.running(self.io, self.allocator, vm.pid)) {
 				self.haltVm(vm);
 				changed = true;
 				continue;
@@ -549,10 +534,9 @@ pub const Vms = struct {
 	}
 
 	fn doctorVm(self: *Vms, allocator: Allocator) ![]u8 {
-		const repo = proc.repo(self.io, self.allocator);
-		const result = exec.runDir(self.io, self.allocator, &.{ "xmake", "doctor", "--json" }, repo, null) catch return error.DoctorFailed;
-		defer result.deinit(self.allocator);
-		return allocator.dupe(u8, result.out);
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		return allocator.dupe(u8, try nvidia.report(self.io, arena.allocator()));
 	}
 
 	fn createVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -746,8 +730,7 @@ pub const Vms = struct {
 			"--cache=never",
 		};
 		const vfs = exec.spawn(self.io, .{ .argv = &vfs_args, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.VirtiofsSpawnFailed;
-		vm.vfs_pid = vfs.id orelse 0;
-		vm.vfs_child = vfs;
+		vm.vfs.adopt(vfs);
 		if (!try waitFile(self.io, vfs_socket, 5000)) return error.VirtiofsSocket;
 
 		const nvfs_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "nvidiafsd.sock" });
@@ -759,8 +742,7 @@ pub const Vms = struct {
 			"--cache=never",
 		};
 		const nvfs = exec.spawn(self.io, .{ .argv = &nvfs_args, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.VirtiofsSpawnFailed;
-		vm.nvfs_pid = nvfs.id orelse 0;
-		vm.nvfs_child = nvfs;
+		vm.nvfs.adopt(nvfs);
 		if (!try waitFile(self.io, nvfs_socket, 5000)) return error.VirtiofsSocket;
 
 		const nvgpu_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "nvgpu.sock" });
@@ -770,8 +752,7 @@ pub const Vms = struct {
 		defer if (log_file) |*file| file.close(self.io);
 		const backend_err: std.process.SpawnOptions.StdIo = if (log_file) |file| .{ .file = file } else .ignore;
 		const backend = exec.spawn(self.io, .{ .argv = backend_args, .stdin = .ignore, .stdout = .ignore, .stderr = backend_err }) catch return error.NvidiaBackendFailed;
-		vm.backend_pid = backend.id orelse 0;
-		vm.backend_child = backend;
+		vm.backend.adopt(backend);
 		if (!try waitFile(self.io, nvgpu_socket, 10000)) return error.NvidiaBackendSocket;
 
 		const wall_dir = self.wallpaperDir(repo);
@@ -815,12 +796,12 @@ pub const Vms = struct {
 		const group = cgroup.Cgroup.create(self.io, self.allocator, vm.name, vm.mem_mb, vm.cores) catch null;
 		if (group) |value| {
 			value.attach(self.io, vm.pid);
-			value.attach(self.io, vm.vfs_pid);
-			value.attach(self.io, vm.nvfs_pid);
-			value.attach(self.io, vm.backend_pid);
-			if (vm.wall_pid > 0) value.attach(self.io, vm.wall_pid);
-			if (vm.state_pid > 0) value.attach(self.io, vm.state_pid);
-			if (vm.pkg_pid > 0) value.attach(self.io, vm.pkg_pid);
+			value.attach(self.io, vm.vfs.pid);
+			value.attach(self.io, vm.nvfs.pid);
+			value.attach(self.io, vm.backend.pid);
+			if (vm.wall.pid > 0) value.attach(self.io, vm.wall.pid);
+			if (vm.state.pid > 0) value.attach(self.io, vm.state.pid);
+			if (vm.pkg.pid > 0) value.attach(self.io, vm.pkg.pid);
 			vm.cgroup = value;
 		}
 		const pidfile = try std.fs.path.join(self.allocator, &.{ vm.dir, "qemu.pid" });
@@ -829,7 +810,7 @@ pub const Vms = struct {
 		const socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "qmp.sock" });
 		if (!try waitFile(self.io, socket, 10000)) return error.QmpSocket;
 		const client = try self.allocator.create(qmp.Qmp);
-		try client.init(socket);
+		try client.init(self.io, socket);
 		vm.qmp = client;
 		vm.tier = .hot;
 		vm.used_ms = fmt.nowMs(self.io);
@@ -849,37 +830,18 @@ pub const Vms = struct {
 		const script = try std.fs.path.join(self.allocator, &.{ proc.repo(self.io, self.allocator), "vm", "net" });
 		defer self.allocator.free(script);
 		const child = exec.spawn(self.io, .{ .argv = &.{ "setsid", "bash", script, socket }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.PasstFailed;
-		vm.net_pid = child.id orelse 0;
-		vm.net_child = child;
+		vm.net.adopt(child);
 		if (!try waitFile(self.io, socket, 5000)) return error.PasstSocket;
 	}
 
-	fn stopNet(self: *Vms, vm: *Vm) void {
-		if (vm.net_pid > 0) killGroup(vm.net_pid);
-		if (vm.net_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.net_child = null;
-		}
-		vm.net_pid = 0;
-	}
 
 	fn startWall(self: *Vms, vm: *Vm, wall_dir: []const u8) !bool {
 		if (wall_dir.len == 0) return false;
-		const wall_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "wallpaper.sock" });
-		std.Io.Dir.cwd().deleteFile(self.io, wall_socket) catch {};
-		const wall_args = [_][]const u8{
-			"/usr/lib/virtiofsd",
-			try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{wall_socket}),
-			try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{wall_dir}),
-			"--readonly",
-			"--cache=never",
-		};
-		const child = exec.spawn(self.io, .{ .argv = &wall_args, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return false;
-		vm.wall_pid = child.id orelse 0;
-		vm.wall_child = child;
-		if (try waitFile(self.io, wall_socket, 5000)) return true;
-		self.stopWall(vm);
-		self.stopState(vm);
+		if (self.startShare(vm, wall_dir, "wallpaper")) |child| {
+			vm.wall.adopt(child);
+			return true;
+		}
+		vm.state.stop(self.io);
 		return false;
 	}
 
@@ -890,8 +852,7 @@ pub const Vms = struct {
 		defer self.allocator.free(dir);
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return false;
 		const child = self.startShare(vm, dir, "state") orelse return false;
-		vm.state_pid = child.id orelse 0;
-		vm.state_child = child;
+		vm.state.adopt(child);
 		return true;
 	}
 
@@ -902,8 +863,7 @@ pub const Vms = struct {
 		const dir = lines.next() orelse return false;
 		if (result.code != 0 or !proc.exists(self.io, dir)) return false;
 		const child = self.startShare(vm, dir, "hostpkg") orelse return false;
-		vm.pkg_pid = child.id orelse 0;
-		vm.pkg_child = child;
+		vm.pkg.adopt(child);
 		return true;
 	}
 
@@ -923,23 +883,7 @@ pub const Vms = struct {
 		return null;
 	}
 
-	fn stopPkg(self: *Vms, vm: *Vm) void {
-		if (vm.pkg_pid > 0) kill(vm.pkg_pid);
-		if (vm.pkg_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.pkg_child = null;
-		}
-		vm.pkg_pid = 0;
-	}
 
-	fn stopState(self: *Vms, vm: *Vm) void {
-		if (vm.state_pid > 0) kill(vm.state_pid);
-		if (vm.state_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.state_child = null;
-		}
-		vm.state_pid = 0;
-	}
 
 	fn startBridge(self: *Vms, vm: *Vm, index: u8) !void {
 		const repo = proc.repo(self.io, self.allocator);
@@ -951,33 +895,10 @@ pub const Vms = struct {
 			.stdout = .ignore,
 			.stderr = .ignore,
 		}) catch return error.BridgeFailed;
-		vm.audio_pid = child.id orelse 0;
-		vm.audio_child = child;
+		vm.audio.adopt(child);
 	}
 
-	fn stopBridge(self: *Vms, vm: *Vm) void {
-		if (vm.audio_pid > 0) killGroup(vm.audio_pid);
-		if (vm.audio_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.audio_child = null;
-		}
-		vm.audio_pid = 0;
-	}
 
-	fn stopNvidia(self: *Vms, vm: *Vm) void {
-		if (vm.backend_pid > 0) kill(vm.backend_pid);
-		if (vm.nvfs_pid > 0) kill(vm.nvfs_pid);
-		if (vm.backend_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.backend_child = null;
-		}
-		if (vm.nvfs_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.nvfs_child = null;
-		}
-		vm.backend_pid = 0;
-		vm.nvfs_pid = 0;
-	}
 
 	fn bootVm(self: *Vms, vm: *Vm) !void {
 		if (vm.sandbox) return self.bootSandbox(vm);
@@ -1001,8 +922,7 @@ pub const Vms = struct {
 			.stdout = .ignore,
 			.stderr = .ignore,
 		}) catch return error.VirtiofsSpawnFailed;
-		vm.vfs_pid = vfs.id orelse 0;
-		vm.vfs_child = vfs;
+		vm.vfs.adopt(vfs);
 
 		if (!try waitFile(self.io, vfs_socket, 5000)) return error.VirtiofsSocket;
 
@@ -1057,10 +977,10 @@ pub const Vms = struct {
 
 		if (group) |value| {
 			value.attach(self.io, vm.pid);
-			value.attach(self.io, vm.vfs_pid);
-			if (vm.wall_pid > 0) value.attach(self.io, vm.wall_pid);
-			if (vm.state_pid > 0) value.attach(self.io, vm.state_pid);
-			if (vm.pkg_pid > 0) value.attach(self.io, vm.pkg_pid);
+			value.attach(self.io, vm.vfs.pid);
+			if (vm.wall.pid > 0) value.attach(self.io, vm.wall.pid);
+			if (vm.state.pid > 0) value.attach(self.io, vm.state.pid);
+			if (vm.pkg.pid > 0) value.attach(self.io, vm.pkg.pid);
 			vm.cgroup = value;
 		}
 
@@ -1072,7 +992,7 @@ pub const Vms = struct {
 		if (!try waitFile(self.io, socket, 10000)) return error.QmpSocket;
 
 		const client = try self.allocator.create(qmp.Qmp);
-		try client.init(socket);
+		try client.init(self.io, socket);
 
 		vm.qmp = client;
 		vm.tier = .hot;
@@ -1124,7 +1044,7 @@ pub const Vms = struct {
 				continue;
 			};
 
-			const alive = pid > 0 and self.pidAlive(pid);
+			const alive = pid > 0 and proc.running(self.io, self.allocator, pid);
 			const is_sandbox = std.mem.eql(u8, json.textAt(parsed.value, "backend"), "sandbox");
 			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch {
 				arena.deinit();
@@ -1153,10 +1073,10 @@ pub const Vms = struct {
 				.nvidia = std.mem.eql(u8, json.textAt(parsed.value, "backend"), "nvidia"),
 				.tier = if (alive) .hot else .off,
 				.pid = if (alive) pid else 0,
-				.audio_pid = blk: {
+				.audio = .{ .group = true, .pid = blk: {
 					const apid: i32 = @intCast(json.integer(json.field(parsed.value, "audioPid")));
-					break :blk if (apid > 0 and self.pidAlive(apid)) apid else 0;
-				},
+					break :blk if (apid > 0 and proc.running(self.io, self.allocator, apid)) apid else 0;
+				} },
 				.created_ms = fmt.nowMs(self.io),
 				.used_ms = fmt.nowMs(self.io),
 				.destroy_ms = if (json.field(parsed.value, "destroyMs")) |value| @max(json.integer(value), 0) else idleDestroyDefault(),
@@ -1177,7 +1097,7 @@ pub const Vms = struct {
 				const client = self.allocator.create(qmp.Qmp) catch null;
 
 				if (client) |value| {
-					value.init(socket) catch {
+					value.init(self.io, socket) catch {
 						vm.tier = .off;
 						vm.pid = 0;
 					};
@@ -1224,7 +1144,7 @@ pub const Vms = struct {
 			if (vm.gl) "true" else "false",
 			backendOf(vm),
 			vm.pid,
-			vm.audio_pid,
+			vm.audio.pid,
 			vm.agent,
 			vm.harness,
 			vm.session,
@@ -1243,7 +1163,7 @@ pub const Vms = struct {
 
 	fn haltVm(self: *Vms, vm: *Vm) void {
 		self.stopSandbox(vm);
-		self.stopBridge(vm);
+		vm.audio.stop(self.io);
 		_ = audio.passthrough(self.io, self.allocator, false);
 		if (vm.qmp) |client| {
 			_ = client.execute(null, "quit", null) catch {};
@@ -1251,28 +1171,22 @@ pub const Vms = struct {
 			vm.qmp = null;
 		}
 
-		self.stopNvidia(vm);
+		vm.backend.stop(self.io);
+		vm.nvfs.stop(self.io);
 		if (vm.pid > 0) kill(vm.pid);
-		if (vm.vfs_pid > 0) kill(vm.vfs_pid);
-		self.stopWall(vm);
-		self.stopState(vm);
-		self.stopPump(vm);
-		self.stopNet(vm);
-		self.stopPkg(vm);
+		vm.wall.stop(self.io);
+		vm.state.stop(self.io);
+		vm.pump.stop(self.io);
+		vm.net.stop(self.io);
+		vm.pkg.stop(self.io);
 
 		if (vm.qemu_child) |*child| {
 			_ = child.wait(self.io) catch {};
 			vm.qemu_child = null;
 		}
-
-		if (vm.vfs_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.vfs_child = null;
-		}
+		vm.vfs.stop(self.io);
 
 		vm.pid = 0;
-		vm.vfs_pid = 0;
-		vm.wall_pid = 0;
 		vm.tier = .off;
 		vm.cpu_pct = 0;
 		vm.cpu_ticks = 0;
@@ -1317,17 +1231,9 @@ pub const Vms = struct {
 		self.applyDesktop(cid);
 	}
 
-	fn stopWall(self: *Vms, vm: *Vm) void {
-		if (vm.wall_pid > 0) kill(vm.wall_pid);
-		if (vm.wall_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.wall_child = null;
-		}
-		vm.wall_pid = 0;
-	}
 
 	fn startPump(self: *Vms, vm: *Vm) void {
-		if (vm.nvidia or vm.pump_pid > 0) return;
+		if (vm.nvidia or vm.pump.pid > 0) return;
 
 		const repo = proc.repo(self.io, self.allocator);
 		const display_qmp = std.fs.path.join(self.allocator, &.{ vm.dir, "display.qmp" }) catch return;
@@ -1335,56 +1241,15 @@ pub const Vms = struct {
 		const pump_args = [_][]const u8{ "setsid", pump_path, "--qmp", display_qmp, "--width", "1536", "--height", "864" };
 
 		if (exec.spawn(self.io, .{ .argv = &pump_args, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |pump| {
-			vm.pump_pid = pump.id orelse 0;
-			vm.pump_child = pump;
+			vm.pump.adopt(pump);
 		} else |_| {}
 	}
 
-	fn stopPump(self: *Vms, vm: *Vm) void {
-		if (vm.pump_pid > 0) kill(vm.pump_pid);
-		if (vm.pump_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.pump_child = null;
-		}
-		vm.pump_pid = 0;
-	}
 
 	fn cleanupVm(self: *Vms, vm: *Vm) void {
-		self.stopSandbox(vm);
-		self.stopBridge(vm);
-		_ = audio.passthrough(self.io, self.allocator, false);
-		if (vm.qmp) |client| {
-			_ = client.execute(null, "quit", null) catch {};
-			client.close();
-			vm.qmp = null;
-		}
-
-		self.stopNvidia(vm);
-		if (vm.pid > 0) kill(vm.pid);
-		if (vm.vfs_pid > 0) kill(vm.vfs_pid);
-		self.stopWall(vm);
-		self.stopState(vm);
-		self.stopPump(vm);
-		self.stopNet(vm);
-		self.stopPkg(vm);
-
-		if (vm.qemu_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.qemu_child = null;
-		}
-
-		if (vm.vfs_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.vfs_child = null;
-		}
-
+		self.haltVm(vm);
 		if (vm.cgroup) |group| group.destroy(self.io);
-
 		vm.cgroup = null;
-		vm.pid = 0;
-		vm.vfs_pid = 0;
-		vm.wall_pid = 0;
-		vm.tier = .off;
 	}
 
 	fn destroyVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -2076,8 +1941,7 @@ pub const Vms = struct {
 		} else |_| {}
 
 		const entry = std.fmt.allocPrint(self.allocator, "{s}/shell/app-vms.qml", .{repo}) catch return error.OutOfMemory;
-		const argv = [_][]const u8{ "setsid", "quickshell", "-p", entry };
-		_ = exec.spawn(self.io, .{ .argv = &argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.SpawnFailed;
+		exec.detach(self.io, &.{ "setsid", "quickshell", "-p", entry }) catch return error.SpawnFailed;
 		return allocator.dupe(u8, "{}");
 	}
 
@@ -2165,7 +2029,7 @@ pub const Vms = struct {
 
 		_ = audio.passthrough(self.io, self.allocator, true);
 		self.audio_since_ms = fmt.nowMs(self.io);
-		self.stopPump(vm);
+		vm.pump.stop(self.io);
 		self.setGuestMode(cid, 2560, 1440, "1.6667");
 
 		self.hub.publish();
@@ -3007,7 +2871,7 @@ pub const Vms = struct {
 			if (index > 0) try writer.writeAll(",");
 			try writer.print("{{\"name\":\"{s}\",\"tier\":\"{s}\",\"cid\":{d},\"pid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{s},\"backend\":\"{s}\"}}", .{
 				vm.name,
-				vm.tier.text(),
+				@tagName(vm.tier),
 				vm.cid,
 				vm.pid,
 				vm.cores,
@@ -3090,7 +2954,7 @@ pub const Vms = struct {
 		return vm.cid;
 	}
 
-	fn tierOf(self: *Vms, name: []const u8) tiers.Tier {
+	fn tierOf(self: *Vms, name: []const u8) Tier {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -3348,3 +3212,22 @@ test "the vm json carries the agent fields" {
 	try std.testing.expect(std.mem.indexOf(u8, body, "\"agentSinceMs\":1500") != null);
 	try std.testing.expect(std.mem.indexOf(u8, body, "\"lastCallMs\":2500") != null);
 }
+
+/// A helper process a VM owns: its pid survives a daemon restart, the child handle does not.
+const Sidecar = struct {
+	pid: i32 = 0,
+	child: ?std.process.Child = null,
+	group: bool = false,
+
+	fn adopt(self: *Sidecar, child: std.process.Child) void {
+		self.pid = child.id orelse 0;
+		self.child = child;
+	}
+
+	fn stop(self: *Sidecar, io: Io) void {
+		if (self.pid > 0) if (self.group) killGroup(self.pid) else kill(self.pid);
+		if (self.child) |*child| _ = child.wait(io) catch {};
+		self.child = null;
+		self.pid = 0;
+	}
+};

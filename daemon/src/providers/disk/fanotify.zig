@@ -98,55 +98,78 @@ pub const Watcher = struct {
 		var events: std.ArrayList(Event) = .empty;
 		errdefer events.deinit(std.heap.smp_allocator);
 
-		var offset: usize = 0;
-		while (offset + @sizeOf(linux.fanotify.event_metadata) <= count) {
-			const metadata: *align(1) linux.fanotify.event_metadata = @ptrCast(&buffer[offset]);
-			if (metadata.event_len < @sizeOf(linux.fanotify.event_metadata)) break;
-
-			const end = @min(count, offset + metadata.event_len);
-			const mask: u64 = @bitCast(metadata.mask);
-			const overflow = metadata.mask.Q_OVERFLOW;
-
+		var walk: Events = .{ .bytes = buffer[0..count] };
+		while (walk.next()) |item| {
 			try events.append(std.heap.smp_allocator, .{
-				.mask = mask,
-				.pid = metadata.pid,
-				.name = infoName(buffer[offset..end], metadata.metadata_len),
-				.overflow = overflow,
+				.mask = @bitCast(item.meta.mask),
+				.pid = item.meta.pid,
+				.name = infoName(item),
+				.overflow = item.meta.mask.Q_OVERFLOW,
 			});
-
-			if (metadata.fd >= 0) _ = linux.close(metadata.fd);
-			offset += metadata.event_len;
+			if (item.meta.fd >= 0) _ = linux.close(item.meta.fd);
 		}
 
 		return .{ .events = try events.toOwnedSlice(std.heap.smp_allocator) };
 	}
 };
 
+/// Walks a fanotify read buffer one event at a time.
+pub const Events = struct {
+	bytes: []const u8,
+	offset: usize = 0,
+
+	pub const Item = struct {
+		meta: *align(1) const linux.fanotify.event_metadata,
+		record: []const u8,
+
+		/// The record's info headers after the metadata, each with its offset in `record`.
+		pub fn infos(self: Item) Infos {
+			return .{ .record = self.record, .at = self.meta.metadata_len };
+		}
+	};
+
+	pub fn next(self: *Events) ?Item {
+		if (self.offset + @sizeOf(linux.fanotify.event_metadata) > self.bytes.len) return null;
+		const meta: *align(1) const linux.fanotify.event_metadata = @ptrCast(&self.bytes[self.offset]);
+		if (meta.event_len < @sizeOf(linux.fanotify.event_metadata)) return null;
+		const record = self.bytes[self.offset..@min(self.bytes.len, self.offset + meta.event_len)];
+		self.offset += meta.event_len;
+		return .{ .meta = meta, .record = record };
+	}
+};
+
+pub const Infos = struct {
+	record: []const u8,
+	at: usize,
+
+	pub const Info = struct { header: *align(1) const linux.fanotify.event_info_header, at: usize };
+
+	pub fn next(self: *Infos) ?Info {
+		if (self.at + @sizeOf(linux.fanotify.event_info_header) > self.record.len) return null;
+		const header: *align(1) const linux.fanotify.event_info_header = @ptrCast(&self.record[self.at]);
+		if (header.len < @sizeOf(linux.fanotify.event_info_header)) return null;
+		const info: Info = .{ .header = header, .at = self.at };
+		self.at += header.len;
+		return info;
+	}
+};
+
+/// Offset of the `file_handle` inside a DFID or DFID_NAME info.
+pub const handle_offset = @sizeOf(linux.fanotify.event_info_header) + @sizeOf(linux.kernel_fsid_t);
+
 pub fn freeBatch(batch: Watcher.Batch) void {
 	if (batch.events.len > 0) std.heap.smp_allocator.free(batch.events);
 }
 
-fn infoName(record: []const u8, start: u16) []const u8 {
-	const begin: usize = start;
-	const end: usize = record.len;
-	const fid_base = @sizeOf(linux.fanotify.event_info_header) + @sizeOf(linux.kernel_fsid_t);
-	const handle_base = fid_base + @sizeOf(linux.file_handle);
-
-	var offset = begin;
-	while (offset + @sizeOf(linux.fanotify.event_info_header) <= end) {
-		const header: *align(1) const linux.fanotify.event_info_header = @ptrCast(&record[offset]);
-		if (header.len < @sizeOf(linux.fanotify.event_info_header)) break;
-		const record_end = @min(end, offset + header.len);
-
-		if (header.info_type == .DFID_NAME and offset + handle_base <= record_end) {
-			const handle: *align(1) const linux.file_handle = @ptrCast(&record[offset + fid_base]);
-			const name_start = offset + handle_base + handle.handle_bytes;
-			if (name_start < record_end) return std.mem.sliceTo(record[name_start..record_end], 0);
-		}
-
-		offset += header.len;
+fn infoName(item: Events.Item) []const u8 {
+	var infos = item.infos();
+	while (infos.next()) |info| {
+		const end = @min(item.record.len, info.at + info.header.len);
+		if (info.header.info_type != .DFID_NAME or info.at + handle_offset + @sizeOf(linux.file_handle) > end) continue;
+		const handle: *align(1) const linux.file_handle = @ptrCast(&item.record[info.at + handle_offset]);
+		const name_start = info.at + handle_offset + @sizeOf(linux.file_handle) + handle.handle_bytes;
+		if (name_start < end) return std.mem.sliceTo(item.record[name_start..end], 0);
 	}
-
 	return "";
 }
 
@@ -166,4 +189,30 @@ test "a fanotify mask describes the change" {
 
 	const write: linux.fanotify.MarkMask = .{ .MODIFY = true };
 	try std.testing.expectEqualStrings("write", describe(@bitCast(write)));
+}
+
+test "the event walker finds the name in a DFID_NAME record" {
+	const meta_len = @sizeOf(linux.fanotify.event_metadata);
+	const name = "hello.txt";
+	const info_len = handle_offset + @sizeOf(linux.file_handle) + 4 + name.len + 1;
+	var buffer: [meta_len + info_len + 8]u8 align(8) = @splat(0);
+
+	const meta: *align(1) linux.fanotify.event_metadata = @ptrCast(&buffer[0]);
+	meta.event_len = meta_len + info_len;
+	meta.metadata_len = meta_len;
+	meta.vers = 3;
+	meta.fd = -1;
+	meta.mask = .{ .CREATE = true };
+
+	const header: *align(1) linux.fanotify.event_info_header = @ptrCast(&buffer[meta_len]);
+	header.info_type = .DFID_NAME;
+	header.len = info_len;
+	const handle: *align(1) linux.file_handle = @ptrCast(&buffer[meta_len + handle_offset]);
+	handle.handle_bytes = 4;
+	@memcpy(buffer[meta_len + handle_offset + @sizeOf(linux.file_handle) + 4 ..][0..name.len], name);
+
+	var events: Events = .{ .bytes = buffer[0 .. meta_len + info_len] };
+	const item = events.next() orelse return error.NoEvent;
+	try std.testing.expectEqualStrings(name, infoName(item));
+	try std.testing.expect(events.next() == null);
 }

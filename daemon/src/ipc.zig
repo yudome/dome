@@ -2,15 +2,15 @@ const std = @import("std");
 const sock = @import("primitives/sock.zig");
 const json = @import("primitives/json.zig");
 const exec = @import("primitives/exec.zig");
+const hubmod = @import("hub.zig");
 
 pub const Io = std.Io;
 pub const Allocator = std.mem.Allocator;
 
 pub const Hooks = struct {
 	ctx: *anyopaque,
-	snapshot: *const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8,
-	sync: ?*const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8 = null,
-	base: ?*const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8 = null,
+	hub: ?*hubmod.Hub = null,
+	snapshot: ?*const fn (ctx: *anyopaque, allocator: Allocator) anyerror![]u8 = null,
 	dismiss: ?*const fn (ctx: *anyopaque, id: []const u8) void = null,
 	refresh: ?*const fn (ctx: *anyopaque) void = null,
 	command: ?*const fn (ctx: *anyopaque, value: json.Value) void = null,
@@ -57,83 +57,44 @@ pub const Ipc = struct {
 	}
 
 	pub fn start(self: *Ipc) !void {
-		const thread = try std.Thread.spawn(.{}, acceptLoop, .{self});
+		const thread = try std.Thread.spawn(.{}, acceptLoop, .{ self, false });
 		thread.detach();
 	}
 
 	pub fn startVsock(self: *Ipc, port: u32) !void {
 		self.vsock = try sock.VsockServer.init(port);
 
-		const thread = try std.Thread.spawn(.{}, vsockLoop, .{self});
+		const thread = try std.Thread.spawn(.{}, acceptLoop, .{ self, true });
 		thread.detach();
 	}
 
-	fn vsockLoop(self: *Ipc) void {
+	fn acceptLoop(self: *Ipc, comptime is_vsock: bool) void {
 		while (true) {
-			const fd = self.vsock.?.accept() catch continue;
-
-			const connection = self.allocator.create(sock.Connection) catch {
+			const fd = (if (is_vsock) self.vsock.?.accept() else self.server.?.accept()) catch continue;
+			self.adopt(fd, if (is_vsock) 4 * 1024 * 1024 else 4096, !is_vsock) catch {
 				_ = std.os.linux.close(fd);
-				continue;
 			};
-
-			const buffer = self.allocator.alloc(u8, 4 * 1024 * 1024) catch {
-				_ = std.os.linux.close(fd);
-				continue;
-			};
-			connection.* = .{ .fd = fd, .buffer = buffer };
-
-			const client = self.allocator.create(Client) catch {
-				_ = std.os.linux.close(fd);
-				continue;
-			};
-			client.* = .{ .fd = fd, .connection = connection, .push = false };
-
-			self.mutex.lockUncancelable(self.io);
-			self.clients.append(self.allocator, client) catch {
-				self.mutex.unlock(self.io);
-				_ = std.os.linux.close(fd);
-				continue;
-			};
-			self.mutex.unlock(self.io);
-
-			const thread = std.Thread.spawn(.{}, readLoop, .{ self, client }) catch continue;
-			thread.detach();
 		}
 	}
 
-	fn acceptLoop(self: *Ipc) void {
-		while (true) {
-			const fd = self.server.?.accept() catch continue;
+	fn adopt(self: *Ipc, fd: i32, buffer_len: usize, push: bool) !void {
+		const connection = try self.allocator.create(sock.Connection);
+		errdefer self.allocator.destroy(connection);
+		const buffer = try self.allocator.alloc(u8, buffer_len);
+		errdefer self.allocator.free(buffer);
+		connection.* = .{ .fd = fd, .buffer = buffer };
 
-			const connection = self.allocator.create(sock.Connection) catch {
-				_ = std.os.linux.close(fd);
-				continue;
-			};
+		const client = try self.allocator.create(Client);
+		errdefer self.allocator.destroy(client);
+		client.* = .{ .fd = fd, .connection = connection, .push = push };
 
-			const buffer = self.allocator.alloc(u8, 4096) catch {
-				_ = std.os.linux.close(fd);
-				continue;
-			};
-			connection.* = .{ .fd = fd, .buffer = buffer };
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		try self.clients.append(self.allocator, client);
+		errdefer _ = self.clients.pop();
 
-			const client = self.allocator.create(Client) catch {
-				_ = std.os.linux.close(fd);
-				continue;
-			};
-			client.* = .{ .fd = fd, .connection = connection };
-
-			self.mutex.lockUncancelable(self.io);
-			self.clients.append(self.allocator, client) catch {
-				self.mutex.unlock(self.io);
-				_ = std.os.linux.close(fd);
-				continue;
-			};
-			self.mutex.unlock(self.io);
-
-			const thread = std.Thread.spawn(.{}, readLoop, .{ self, client }) catch continue;
-			thread.detach();
-		}
+		const thread = try std.Thread.spawn(.{}, readLoop, .{ self, client });
+		thread.detach();
 	}
 
 	fn readLoop(self: *Ipc, client: *Client) void {
@@ -193,7 +154,7 @@ pub const Ipc = struct {
 
 			for (list, 0..) |item, index| argv[index] = json.text(item);
 
-			const result = exec.runLimit(self.io, self.allocator, argv, null, 32 * 1024 * 1024) catch |err| {
+			const result = exec.runWith(self.io, self.allocator, argv, .{ .limit = 32 * 1024 * 1024 }) catch |err| {
 				var out: std.Io.Writer.Allocating = .init(arena.allocator());
 				out.writer.print("{{\"ok\":false,\"error\":\"{s}\"}}", .{@errorName(err)}) catch {};
 				sendLine(self.io, client, out.written());
@@ -237,9 +198,10 @@ pub const Ipc = struct {
 		}
 
 		if (json.flag(root, "sync")) {
-			if (json.flag(root, "delta") and self.hooks.base != null) client.delta = true;
-			const hook = if (client.delta) self.hooks.base.? else self.hooks.sync orelse self.hooks.snapshot;
-			const body = hook(self.hooks.ctx, self.allocator) catch return;
+			const body = if (self.hooks.hub) |hub| blk: {
+				if (json.flag(root, "delta")) client.delta = true;
+				break :blk (if (client.delta) hub.base(self.allocator) else hub.syncSnapshot(self.allocator)) catch return;
+			} else (self.hooks.snapshot orelse return)(self.hooks.ctx, self.allocator) catch return;
 			defer self.allocator.free(body);
 
 			sendLine(self.io, client, body);

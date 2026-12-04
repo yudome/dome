@@ -5,12 +5,12 @@ TLDR: `backend=auto` uses Conduit on an NVIDIA host when it can, otherwise the Q
 ## Check
 
 ```bash
-yudae vm doctor          # human JSON
+yudae vm doctor          # the checks, one per line
 xmake doctor             # host + vm checks
 xmake doctor --json      # machine readable vm checks
 ```
 
-Each failing check prints a fix. Agents run `yudae vm doctor`, not install commands.
+Each failing check prints a fix. The checks live in `daemon/src/providers/vms/nvidia.zig`; `vm create` boots Conduit only when the same list has no failure, so the verdict and the backend never disagree. Agents run `yudae vm doctor`, not install commands.
 
 ## Backends
 

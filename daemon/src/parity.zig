@@ -144,15 +144,7 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 }
 
 fn fetch(io: Io) ?json.Value {
-	const path = proc.socketPath(io, gpa) catch return null;
-	var buffer: [1048576]u8 = undefined;
-	var connection = sock.Connection.connect(path, &buffer) catch return null;
-	defer connection.close();
-
-	connection.writeLine(sock.sync) catch return null;
-
-	const line = connection.readLine() catch return null;
-	const body = line orelse return null;
+	const body = sock.state(io, gpa) catch return null;
 
 	const parsed = json.parse(gpa, body) catch return null;
 	return parsed.value;

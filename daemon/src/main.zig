@@ -34,7 +34,6 @@ const launcher = @import("providers/launcher.zig");
 const icons = @import("providers/icons.zig");
 const subscriptions = @import("providers/subscriptions.zig");
 const supervisor = @import("providers/supervisor.zig");
-const versions = @import("providers/versions.zig");
 const windows = @import("providers/windows.zig");
 const media = @import("providers/media.zig");
 const calendar = @import("providers/calendar.zig");
@@ -55,68 +54,25 @@ const exec = @import("primitives/exec.zig");
 
 pub const allocator = std.heap.smp_allocator;
 
-pub const Context = struct {
+const Context = struct {
 	allocator: std.mem.Allocator,
 	io: std.Io,
 	hub: *hubmod.Hub,
-	client: *http.Client,
 	opencode: *opencode.Opencode,
-	codex: *codex.Codex,
-	cursor: *cursor.Cursor,
-	daemon: *daemon.Daemon,
 	github: *github.Github,
-	agent_name: *agentname.AgentName,
-	workspaces: *workspaces.Workspaces,
-	tray: *tray.Tray,
-	notifications: *notifications.Notifications,
 	plugins: *plugins.Plugins,
 	weather: *weather.Weather,
-	system: *system.System,
-	apps: *apps.Apps,
-	screen: *screen.Screen,
 	config: *config_provider.Config,
-	network: *network.Network,
-	audio: *audio.Audio,
 	wallpaper: *wallpaper.Wallpaper,
 	ink: *ink.Ink,
 	terminal: *terminal.Terminal,
-	lockscreen: *lockscreen.Lockscreen,
-	bar: *bar.Bar,
-	launcher: *launcher.Launcher,
-	icons: *icons.Icons,
 	subscriptions: *subscriptions.Subscriptions,
-	supervisor: *supervisor.Supervisor,
-	versions: *versions.Versions,
-	windows: *windows.Windows,
-	media: *media.Media,
-	calendar: *calendar.Calendar,
-	vms: *vms.Vms,
-	disk: *disk.Disk,
 	socket_path: []const u8,
 };
-
-pub fn socketPath(io: std.Io, allocator_: std.mem.Allocator) ![]u8 {
-	return proc.socketPath(io, allocator_);
-}
 
 fn dismissThunk(ctx: *anyopaque, id: []const u8) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
 	context.opencode.dismiss(id);
-}
-
-fn snapshotThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const context: *Context = @ptrCast(@alignCast(ctx));
-	return context.hub.snapshot(allocator_);
-}
-
-fn baseThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const context: *Context = @ptrCast(@alignCast(ctx));
-	return context.hub.base(allocator_);
-}
-
-fn syncThunk(ctx: *anyopaque, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const context: *Context = @ptrCast(@alignCast(ctx));
-	return context.hub.syncSnapshot(allocator_);
 }
 
 fn applyWallpaper(context: *Context, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
@@ -180,213 +136,6 @@ fn activateAppearance(context: *Context, id: []const u8) bool {
 fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
 
-	if (json.field(value, "audio")) |audio_cmd| {
-		if (json.field(audio_cmd, "volume")) |target| {
-			const id = json.integer(json.field(target, "id"));
-			const level = json.numberAt(target, "level");
-
-			if (id > 0) context.audio.setVolume(id, level);
-		}
-
-		if (json.field(audio_cmd, "mute")) |target| {
-			const id = json.integer(json.field(target, "id"));
-			const muted = json.flag(target, "muted");
-
-			if (id > 0) context.audio.setMute(id, muted);
-		}
-
-		if (json.field(audio_cmd, "default")) |target| {
-			const id = json.integer(json.field(target, "id"));
-
-			if (id > 0) context.audio.setDefault(id);
-		}
-
-		if (json.field(audio_cmd, "watch")) |target| {
-			context.audio.setWatch(json.flag(target, "on"));
-		}
-
-		if (json.field(audio_cmd, "step")) |target| {
-			const delta = switch (target) {
-				.integer, .float, .number_string => json.number(target),
-				else => json.numberAt(target, "delta"),
-			};
-
-			context.audio.step(delta);
-		}
-
-		return;
-	}
-
-	if (json.field(value, "network")) |net_cmd| {
-		if (json.flag(net_cmd, "scan")) context.network.scan(true);
-
-		if (json.field(net_cmd, "connect")) |target| {
-			const ssid = json.textAt(target, "ssid");
-			const password = json.textAt(target, "password");
-
-			if (ssid.len > 0) context.network.connect(ssid, password);
-		}
-
-		if (json.field(net_cmd, "radio")) |target| context.network.setRadio(json.flag(target, "on"));
-
-		if (json.field(net_cmd, "use")) |target| {
-			const kind = json.textAt(target, "kind");
-
-			if (kind.len > 0) context.network.useKind(kind);
-		}
-
-		if (json.field(net_cmd, "dns")) |target| {
-			context.network.dnsCmd(json.textAt(target, "action"), json.textAt(target, "server"));
-		}
-
-		if (json.field(net_cmd, "inject")) |target| {
-			context.network.inject(target);
-		}
-
-		if (json.flag(net_cmd, "speed")) context.network.speedTest();
-		if (json.flag(net_cmd, "speedCancel")) context.network.speedCancel();
-
-		return;
-	}
-
-	if (json.field(value, "icons")) |icon_cmd| {
-		if (json.field(icon_cmd, "want")) |list| {
-			for (json.list(list)) |item| context.icons.want(json.text(item));
-		}
-
-		const pid = json.integer(json.field(icon_cmd, "pid"));
-		if (pid > 0) context.icons.wantPid(pid);
-
-		return;
-	}
-
-	if (json.field(value, "launcher")) |l_cmd| {
-		if (json.field(l_cmd, "query") != null) {
-			context.launcher.setQuery(
-				json.textAt(l_cmd, "query"),
-				json.textAt(l_cmd, "forced"),
-				json.textAt(l_cmd, "group"),
-				json.flag(l_cmd, "all"),
-			);
-		}
-
-		const save = json.textAt(l_cmd, "save");
-		if (save.len > 0) context.launcher.saveQuery(save);
-
-		const remember = json.textAt(l_cmd, "remember");
-		if (remember.len > 0) context.launcher.remember(remember);
-
-		const clip = json.textAt(l_cmd, "clip");
-		if (json.field(l_cmd, "clip") != null) context.launcher.previewClip(clip);
-
-		const copy = json.textAt(l_cmd, "copyClip");
-		if (copy.len > 0) context.launcher.copyClip(copy);
-
-		const activate = json.textAt(l_cmd, "activate");
-		if (activate.len > 0 and !activateAppearance(context, activate)) context.launcher.activate(activate);
-
-		const copy_text = json.textAt(l_cmd, "copyText");
-		if (json.field(l_cmd, "copyText") != null) context.launcher.copyText(copy_text);
-
-		const kill = json.integer(json.field(l_cmd, "kill"));
-		if (kill > 0) context.launcher.killProcess(@intCast(kill));
-
-		const kill_vm = json.textAt(l_cmd, "killVm");
-		if (kill_vm.len > 0) context.launcher.killVm(kill_vm);
-
-		if (json.flag(l_cmd, "clips")) context.launcher.refreshClips();
-
-		if (json.flag(l_cmd, "opened")) context.launcher.opened();
-
-		if (json.flag(l_cmd, "rebuildFiles")) context.launcher.rebuildFiles();
-
-		if (json.flag(l_cmd, "clipMore")) context.launcher.moreClip();
-
-		if (json.flag(l_cmd, "filesMore")) context.launcher.moreFiles();
-
-		if (json.field(l_cmd, "drag") != null) context.launcher.drag(json.flag(l_cmd, "drag"));
-
-		const power = json.integer(json.field(l_cmd, "power"));
-		if (json.field(l_cmd, "power") != null and power >= 0) context.launcher.power(@intCast(power));
-
-		if (json.field(l_cmd, "wake")) |target| {
-			context.launcher.wake(
-				json.textAt(target, "sock"),
-				json.integer(json.field(target, "pid")),
-				json.textAt(target, "path"),
-			);
-		}
-
-		return;
-	}
-
-	if (json.field(value, "tray")) |tray_cmd| {
-		const key = json.textAt(tray_cmd, "key");
-
-		if (json.field(tray_cmd, "activate")) |kind| context.tray.activate(key, @intCast(json.integer(kind)));
-		if (json.field(tray_cmd, "menu")) |id| context.tray.menuEvent(key, @intCast(json.integer(id)));
-		if (json.flag(tray_cmd, "open")) context.tray.menuOpen(key);
-
-		return;
-	}
-
-	if (json.field(value, "workspaces")) |ws_cmd| {
-		const focus = json.integer(json.field(ws_cmd, "focus"));
-		if (focus > 0) context.workspaces.focus(focus);
-
-		const show = json.textAt(ws_cmd, "show");
-		if (show.len > 0) context.workspaces.show(show);
-
-		return;
-	}
-
-	if (json.field(value, "notify")) |note_cmd| {
-		if (json.flag(note_cmd, "dismissAll")) context.notifications.dismissAll();
-
-		const dismiss = json.integer(json.field(note_cmd, "dismiss"));
-		if (dismiss > 0) context.notifications.dismiss(@intCast(dismiss));
-
-		if (json.field(note_cmd, "invoke")) |target| {
-			const id = json.integer(json.field(target, "id"));
-			if (id > 0) context.notifications.invoke(@intCast(id), json.textAt(target, "key"));
-		}
-
-		return;
-	}
-
-	if (json.field(value, "agentName")) |name| {
-		context.agent_name.set(json.textAt(name, "set"));
-		return;
-	}
-
-	if (json.field(value, "lockscreen")) |lock_cmd| {
-		if (json.flag(lock_cmd, "lock")) context.lockscreen.lock();
-		if (json.flag(lock_cmd, "unlock")) context.lockscreen.unlock();
-		const verb = json.textAt(lock_cmd, "power");
-		if (verb.len > 0) context.lockscreen.power(verb);
-		return;
-	}
-
-	if (json.field(value, "ink")) |ink_cmd| {
-		const band = json.integer(json.field(ink_cmd, "band"));
-		const bare = if (json.field(ink_cmd, "bare") != null) json.flag(ink_cmd, "bare") else null;
-
-		context.ink.set(band, bare);
-		return;
-	}
-
-	if (json.field(value, "windows")) |wi_cmd| {
-		if (json.field(wi_cmd, "query") != null) context.windows.setQuery(json.textAt(wi_cmd, "query"));
-
-		const focus = json.textAt(wi_cmd, "focus");
-		if (focus.len > 0) context.windows.focus(focus);
-
-		const launch = json.textAt(wi_cmd, "launch");
-		if (launch.len > 0) context.windows.launch(launch);
-
-		return;
-	}
-
 	if (json.field(value, "wallpaper")) |wp_cmd| {
 		if (json.field(wp_cmd, "apply")) |target| {
 			const fade = if (json.field(target, "fade")) |_| json.flag(target, "fade") else true;
@@ -411,101 +160,32 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 		return;
 	}
 
-	if (json.field(value, "system")) |system_cmd| {
-		if (json.flag(system_cmd, "logout")) context.system.logout();
-
-		const awake = json.textAt(system_cmd, "keepAwake");
-		if (awake.len > 0) context.system.setKeepAwake(awake);
-
-		if (json.field(system_cmd, "caffeine") != null) context.system.caffeine(json.textAt(system_cmd, "caffeine"));
-
-		const governor = json.textAt(system_cmd, "governor");
-		if (governor.len > 0) context.system.setGovernor(governor);
-
-		return;
+	if (json.field(value, "launcher")) |launcher_cmd| {
+		if (activateAppearance(context, json.textAt(launcher_cmd, "activate"))) return;
 	}
 
-	if (json.field(value, "calendar")) |calendar_cmd| {
-		if (json.field(calendar_cmd, "days")) |days| context.calendar.shiftDays(json.integer(days));
-		if (json.field(calendar_cmd, "months")) |months| context.calendar.shiftMonths(json.integer(months));
-		if (json.field(calendar_cmd, "years")) |years| context.calendar.shiftYears(json.integer(years));
-		if (json.field(calendar_cmd, "weekStart")) |start| context.calendar.setWeekStart(json.integer(start));
-		if (json.flag(calendar_cmd, "reset")) context.calendar.reset();
-
-		return;
-	}
-
-	if (json.field(value, "media")) |action| {
-		context.media.action(json.text(action));
-		return;
-	}
-
-	const weather_cmd = json.field(value, "weather") orelse return;
-
-	if (json.field(weather_cmd, "shift")) |step| {
-		context.weather.shift(json.integer(step));
-		return;
-	}
-
-	if (json.field(weather_cmd, "focus")) |at| {
-		context.weather.focus(@intCast(json.integer(at)));
-		return;
-	}
-
-	if (json.field(weather_cmd, "query")) |query| {
-		context.weather.setQuery(json.text(query));
-		return;
-	}
-
-	if (json.field(weather_cmd, "search")) |query| {
-		context.weather.search(json.text(query));
-		return;
-	}
-
-	if (json.field(weather_cmd, "dismiss")) |_| {
-		context.weather.dismissSuggestions();
-		return;
-	}
-
-	const pick = json.field(weather_cmd, "choose") orelse json.field(weather_cmd, "add") orelse return;
-	const label = json.textAt(pick, "label");
-	const lat = json.numberAt(pick, "lat");
-	const lon = json.numberAt(pick, "lon");
-
-	if (json.field(weather_cmd, "add") != null) {
-		context.weather.add(label, lat, lon);
-	} else {
-		context.weather.choose(label, lat, lon);
-	}
+	context.hub.command(value);
 }
 
 fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, alloc: std.mem.Allocator) anyerror![]u8 {
 	const context: *Context = @ptrCast(@alignCast(ctx));
 
-	if (std.mem.eql(u8, target, "vms")) return context.vms.call(method, args, allocator);
-	if (std.mem.eql(u8, target, "disk")) return context.disk.call(method, args, alloc);
-	if (std.mem.eql(u8, target, "plugins")) return context.plugins.call(method, args, alloc);
-	if (std.mem.eql(u8, target, "bar")) return context.bar.call(method, args, alloc);
-	if (std.mem.eql(u8, target, "settings")) return context.config.call(method, args, alloc);
-	if (std.mem.eql(u8, target, "wallpaper") and (std.mem.eql(u8, method, "filmstrip") or std.mem.eql(u8, method, "preview") or std.mem.eql(u8, method, "frame") or std.mem.eql(u8, method, "stats"))) return context.ink.call(method, args, alloc);
-	if (std.mem.eql(u8, target, "state")) return context.hub.syncSnapshot(allocator);
-	if (std.mem.eql(u8, target, "ui")) return context.hub.syncSnapshot(allocator);
+	if (std.mem.eql(u8, target, "state") or std.mem.eql(u8, target, "ui")) return context.hub.syncSnapshot(alloc);
+	if (std.mem.eql(u8, target, "wallpaper") and isInkMethod(method)) return context.ink.call(method, args, alloc);
+	if (try context.hub.call(target, method, args, alloc)) |reply| return reply;
 
-	var out: std.Io.Writer.Allocating = .init(alloc);
-	const writer = &out.writer;
-
-	try writer.writeAll("{");
-	try std.json.Stringify.encodeJsonString(target, .{}, writer);
-	try writer.writeAll(":{");
-	try std.json.Stringify.encodeJsonString(method, .{}, writer);
-	try writer.writeAll(":");
-	try writer.print("{f}", .{std.json.fmt(args, .{})});
-	try writer.writeAll("}}");
-
-	const parsed = try json.parse(alloc, out.written());
-	commandThunk(ctx, parsed.value);
+	var inner: std.json.ObjectMap = .empty;
+	try inner.put(alloc, method, args);
+	var outer: std.json.ObjectMap = .empty;
+	try outer.put(alloc, target, .{ .object = inner });
+	commandThunk(ctx, .{ .object = outer });
 
 	return alloc.dupe(u8, "{}");
+}
+
+fn isInkMethod(method: []const u8) bool {
+	for ([_][]const u8{ "filmstrip", "preview", "frame", "stats" }) |name| if (std.mem.eql(u8, method, name)) return true;
+	return false;
 }
 
 fn refreshThunk(ctx: *anyopaque) void {
@@ -519,6 +199,65 @@ fn refreshAll(ctx: *anyopaque) void {
 	context.subscriptions.refresh();
 	context.github.refresh();
 	context.weather.search("");
+}
+
+const Verb = struct {
+	name: []const u8,
+	run: *const fn (std.Io, []const []const u8) anyerror!void,
+	hint: []const u8 = "",
+};
+
+const verbs = [_]Verb{
+	.{ .name = "agent", .run = agentVerb },
+	.{ .name = "restart", .run = cli.restart },
+	.{ .name = "state", .run = cli.state },
+	.{ .name = "doctor", .run = cli.doctor },
+	.{ .name = "bench", .run = cli.bench, .hint = " [widgets|disk|files|wallpaper]" },
+	.{ .name = "mem", .run = memVerb, .hint = " [check|leak]" },
+	.{ .name = "parity", .run = @import("parity.zig").run },
+	.{ .name = "call", .run = cli.call },
+	.{ .name = "plugin", .run = cli.plugin },
+	.{ .name = "vm", .run = cli.virtualMachines },
+	.{ .name = "open", .run = cli.open },
+	.{ .name = "app", .run = cli.app },
+	.{ .name = "disk", .run = cli.disk },
+	.{ .name = "settings", .run = cli.settings },
+	.{ .name = "bar", .run = cli.settings },
+	.{ .name = "ui", .run = cli.ui },
+	.{ .name = "spawn-check", .run = cli.spawnCheck },
+	.{ .name = "logout", .run = cli.logout },
+	.{ .name = "caff", .run = cli.caffeine },
+	.{ .name = "lock", .run = cli.lock },
+	.{ .name = "still", .run = cli.still, .hint = " [path]" },
+	.{ .name = "files", .run = cli.files, .hint = " rebuild" },
+	.{ .name = "transition", .run = cli.transition, .hint = " check <file>" },
+	.{ .name = "wallpaper", .run = cli.wallpaper, .hint = " grid [frames]" },
+	.{ .name = "pointer", .run = pointerVerb },
+	.{ .name = "fsd", .run = fsdVerb },
+	.{ .name = "yudae-fsd", .run = fsdVerb },
+	.{ .name = "files-index", .run = files.command },
+};
+
+const usage = blk: {
+	var text: []const u8 = "";
+	for (verbs) |verb| text = text ++ "|" ++ verb.name ++ verb.hint;
+	break :blk text;
+};
+
+fn agentVerb(io: std.Io, _: []const []const u8) !void {
+	return agent(io, allocator);
+}
+
+fn memVerb(io: std.Io, args: []const []const u8) !void {
+	return memmod.run(io, args, cli.json_out);
+}
+
+fn pointerVerb(_: std.Io, args: []const []const u8) !void {
+	return @import("providers/vms/sandbox.zig").pointerMain(allocator, args[2..]);
+}
+
+fn fsdVerb(io: std.Io, _: []const []const u8) !void {
+	return fsd.run(io);
 }
 
 pub fn main() !void {
@@ -539,37 +278,12 @@ pub fn main() !void {
 
 	const command = if (args.len > 1) args[1] else if (cli.json_out) "state" else "run";
 
-	if (std.mem.eql(u8, command, "state")) return cli.state(io, args);
-	if (std.mem.eql(u8, command, "restart")) return cli.restart(io);
-
-	if (std.mem.eql(u8, command, "call")) return cli.call(io, args);
-	if (std.mem.eql(u8, command, "plugin")) return cli.plugin(io, args);
-	if (std.mem.eql(u8, command, "vm")) return cli.virtualMachines(io, args);
-	if (std.mem.eql(u8, command, "open")) return cli.open(io, args);
-	if (std.mem.eql(u8, command, "app")) return cli.app(io, args);
-	if (std.mem.eql(u8, command, "disk")) return cli.disk(io, args);
-	if (std.mem.eql(u8, command, "settings") or std.mem.eql(u8, command, "bar")) return cli.settings(io, args);
-	if (std.mem.eql(u8, command, "ui")) return cli.ui(io, args);
-	if (std.mem.eql(u8, command, "spawn-check")) return cli.spawnCheck(io, args);
-
-	if (std.mem.eql(u8, command, "logout")) return cli.logout(io);
-	if (std.mem.eql(u8, command, "caff")) return cli.caffeine(io, args);
-	if (std.mem.eql(u8, command, "lock")) return cli.lock(io);
-	if (std.mem.eql(u8, command, "still")) return cli.still(io, args);
-	if (std.mem.eql(u8, command, "files")) return cli.files(io, args);
-	if (std.mem.eql(u8, command, "doctor")) return cli.doctor(io);
-	if (std.mem.eql(u8, command, "bench")) return cli.bench(io, args);
-	if (std.mem.eql(u8, command, "mem")) return memmod.run(io, args, cli.json_out);
-	if (std.mem.eql(u8, command, "parity")) return cli.parity(io, args);
-	if (std.mem.eql(u8, command, "pointer")) return @import("providers/vms/sandbox.zig").pointerMain(allocator, args[2..]);
-	if (std.mem.eql(u8, command, "fsd") or std.mem.eql(u8, command, "yudae-fsd")) return fsd.run(io);
-	if (std.mem.eql(u8, command, "files-index")) return files.command(io, args);
-	if (std.mem.eql(u8, command, "transition")) return cli.transition(io, args);
-	if (std.mem.eql(u8, command, "wallpaper")) return cli.wallpaper(io, args);
-	if (std.mem.eql(u8, command, "agent")) return agent(io, allocator);
+	for (verbs) |verb| {
+		if (std.mem.eql(u8, command, verb.name)) return verb.run(io, args);
+	}
 
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudae [--json] [run|agent|restart|state|doctor|bench [widgets]|mem [check|leak]|parity|call|plugin|vm|open|app|disk|settings|bar|ui|spawn-check|logout|lock|still [path]|files rebuild|transition check <file>|wallpaper grid [frames]]\n", .{});
+		std.debug.print("usage: yudae [--json] [run{s}]\n", .{usage});
 		return;
 	}
 
@@ -588,7 +302,7 @@ const Agent = struct {
 
 fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
 	const self = try gpa.create(Agent);
-	self.* = .{ .io = io, .session = try socketPath(io, gpa) };
+	self.* = .{ .io = io, .session = try proc.socketPath(io, gpa) };
 	const server = try ipc.Ipc.initAgent(gpa, io, .{ .ctx = self, .snapshot = Agent.snapshot });
 	try server.startVsock(vsock.port);
 	std.debug.print("yudaemond agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
@@ -603,7 +317,7 @@ fn beat(hub: *hubmod.Hub) void {
 }
 
 fn run(io: std.Io) !void {
-	const socket_path = try socketPath(io, allocator);
+	const socket_path = try proc.socketPath(io, allocator);
 	const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{socket_path});
 
 	var guard = (try sock.Lock.take(lock_path)) orelse {
@@ -706,8 +420,6 @@ fn run(io: std.Io) !void {
 	const bar_provider = try bar.Bar.create(allocator, io, hub);
 	try hub.add(bar_provider.provider());
 
-	const versions_provider = try versions.Versions.create(allocator, io, hub);
-	try hub.add(versions_provider.provider());
 
 	const windows_provider = try windows.Windows.create(allocator, io, hub);
 	try hub.add(windows_provider.provider());
@@ -725,8 +437,6 @@ fn run(io: std.Io) !void {
 	try hub.add(icons_provider.provider());
 
 	const launcher_provider = try launcher.Launcher.create(allocator, io, hub);
-	launcher_provider.attach(apps_provider, system_provider, windows_provider);
-	launcher_provider.attachAppearance(wallpaper_provider, plugins_provider);
 	try hub.add(launcher_provider.provider());
 
 	const media_provider = try media.Media.create(allocator, io, hub);
@@ -738,7 +448,6 @@ fn run(io: std.Io) !void {
 	const vms_provider = try vms.Vms.create(allocator, io, hub);
 	vms_provider.attachOpencode(opencode_provider);
 	try hub.add(vms_provider.provider());
-	launcher_provider.attachVms(vms_provider);
 
 	const disk_provider = try disk.Disk.create(allocator, io, hub);
 	try hub.add(disk_provider.provider());
@@ -749,39 +458,15 @@ fn run(io: std.Io) !void {
 		.allocator = allocator,
 		.io = io,
 		.hub = hub,
-		.client = client,
 		.opencode = opencode_provider,
-		.codex = codex_provider,
-		.cursor = cursor_provider,
-		.daemon = daemon_provider,
 		.github = github_provider,
-		.agent_name = agent_name_provider,
-		.workspaces = workspaces_provider,
-		.tray = tray_provider,
-		.notifications = notify_provider,
 		.plugins = plugins_provider,
 		.weather = weather_provider,
-		.system = system_provider,
-		.apps = apps_provider,
-		.screen = screen_provider,
 		.config = config_settings,
-		.network = network_provider,
-		.audio = audio_provider,
 		.wallpaper = wallpaper_provider,
 		.ink = ink_provider,
 		.terminal = terminal_engine,
-		.lockscreen = lockscreen_provider,
-		.bar = bar_provider,
-		.launcher = launcher_provider,
-		.icons = icons_provider,
 		.subscriptions = subscriptions_provider,
-		.supervisor = supervisor_provider,
-		.versions = versions_provider,
-		.windows = windows_provider,
-		.media = media_provider,
-		.calendar = calendar_provider,
-		.vms = vms_provider,
-		.disk = disk_provider,
 		.socket_path = socket_path,
 	};
 
@@ -789,9 +474,7 @@ fn run(io: std.Io) !void {
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, context.socket_path, .{
 		.ctx = context,
-		.snapshot = snapshotThunk,
-		.sync = syncThunk,
-		.base = baseThunk,
+		.hub = hub,
 		.dismiss = dismissThunk,
 		.refresh = refreshThunk,
 		.command = commandThunk,
@@ -799,11 +482,6 @@ fn run(io: std.Io) !void {
 	});
 
 	try hub.ipc.?.start();
-	const vsock_port = blk: {
-		const text = proc.env(io, allocator, "YUDAE_VSOCK_PORT") orelse break :blk 1024;
-		break :blk std.fmt.parseInt(u32, text, 10) catch 1024;
-	};
-	if (vsock_port != 0) hub.ipc.?.startVsock(vsock_port) catch {};
 	tiles.start(io, allocator) catch |err| std.debug.print("tiles: {s}\n", .{@errorName(err)});
 	daemon_provider.markListening();
 	try system_provider.start();
@@ -836,12 +514,11 @@ fn run(io: std.Io) !void {
 	}
 	try lockscreen_provider.start();
 	try bar_provider.start();
-	try launcher_provider.start();
+	try launcher_provider.start(.{ .apps = apps_provider, .system = system_provider, .windows = windows_provider, .vms = vms_provider, .wallpaper = wallpaper_provider, .plugins = plugins_provider });
 	try icons_provider.start();
 	try media_provider.start();
 	try subscriptions_provider.start();
 	try supervisor_provider.start();
-	try versions_provider.start();
 	try windows_provider.start();
 
 	hub.publish();

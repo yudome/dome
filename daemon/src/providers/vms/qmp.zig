@@ -1,59 +1,63 @@
 const std = @import("std");
 const sock = @import("../../primitives/sock.zig");
-const json = @import("../../primitives/json.zig");
 
 const Allocator = std.mem.Allocator;
 
 pub const Qmp = struct {
+    io: std.Io,
+    mutex: std.Io.Mutex = .init,
+    closed: bool = false,
     connection: sock.Connection,
     buffer: [256 * 1024]u8 = undefined,
 
-    pub fn init(self: *Qmp, path: []const u8) !void {
+    pub fn init(self: *Qmp, io: std.Io, path: []const u8) !void {
+        self.* = .{ .io = io, .connection = undefined };
         self.connection = try sock.Connection.connect(path, &self.buffer);
+        errdefer self.connection.close();
         _ = try self.connection.readLine() orelse return error.NoGreeting;
-        _ = try self.execute(null, "qmp_capabilities", null);
+        try self.execute(null, "qmp_capabilities", null);
     }
 
     pub fn close(self: *Qmp) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.closed) return;
+        self.closed = true;
         self.connection.close();
     }
 
-    pub fn execute(self: *Qmp, allocator: ?Allocator, command: []const u8, arguments: ?[]const u8) ![]const u8 {
-        const gpa = allocator orelse std.heap.smp_allocator;
-
-        var out: std.Io.Writer.Allocating = .init(gpa);
+    pub fn execute(self: *Qmp, allocator: ?Allocator, command: []const u8, arguments: ?[]const u8) !void {
+        var out: std.Io.Writer.Allocating = .init(allocator orelse std.heap.smp_allocator);
         defer out.deinit();
-        const writer = &out.writer;
+        try writeRequest(&out.writer, command, arguments);
 
-        try writer.writeAll("{\"execute\":");
-        try std.json.Stringify.encodeJsonString(command, .{}, writer);
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.closed) return error.Closed;
 
-        if (arguments) |body| {
-            try writer.writeAll(",\"arguments\":");
-            try writer.writeAll(body);
-        }
-
-        try writer.writeAll("}");
         try self.connection.writeLine(out.written());
 
         while (true) {
             const line = try self.connection.readLine() orelse return error.Closed;
-            if (std.mem.indexOf(u8, line, "\"return\"")) |_| return line;
+            if (std.mem.indexOf(u8, line, "\"return\"")) |_| return;
             if (std.mem.indexOf(u8, line, "\"error\"")) |_| return error.QmpRejected;
         }
     }
-
-    pub fn status(self: *Qmp, allocator: Allocator) ![]const u8 {
-        const line = try self.execute(allocator, "query-status", null);
-        var parsed = try json.parse(allocator, line);
-        defer parsed.deinit();
-        return json.textAt(parsed.value, "return");
-    }
 };
 
-test "qmp bodies escape the command" {
+fn writeRequest(writer: *std.Io.Writer, command: []const u8, arguments: ?[]const u8) !void {
+    try writer.writeAll("{\"execute\":");
+    try std.json.Stringify.encodeJsonString(command, .{}, writer);
+    if (arguments) |body| {
+        try writer.writeAll(",\"arguments\":");
+        try writer.writeAll(body);
+    }
+    try writer.writeAll("}");
+}
+
+test "qmp requests escape the command and keep arguments raw" {
     var buffer: [128]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buffer);
-    try std.json.Stringify.encodeJsonString("query-status", .{}, &writer);
-    try std.testing.expectEqualStrings("\"query-status\"", writer.buffered());
+    try writeRequest(&writer, "a\"b", "{\"value\":0}");
+    try std.testing.expectEqualStrings("{\"execute\":\"a\\\"b\",\"arguments\":{\"value\":0}}", writer.buffered());
 }

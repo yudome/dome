@@ -47,13 +47,9 @@ pub const Daemon = struct {
 	}
 
 	pub fn provider(self: *Daemon) hubmod.Provider {
-		return .{ .key = "daemon", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Daemon, "daemon", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Daemon = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn markListening(self: *Daemon) void {
 		self.listening = fmt.nowMs(self.io);
@@ -71,7 +67,7 @@ pub const Daemon = struct {
 		self.mutex.unlock(self.io);
 	}
 
-	fn render(self: *Daemon, writer: *Writer) !void {
+	pub fn render(self: *Daemon, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		const due = fmt.nowMs(self.io) - self.sampled_ms >= sample_gap_ms;
 		self.mutex.unlock(self.io);

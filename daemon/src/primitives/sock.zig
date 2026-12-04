@@ -1,9 +1,27 @@
 const std = @import("std");
 const linux = std.os.linux;
+const proc = @import("proc.zig");
 
 pub const Allocator = std.mem.Allocator;
 
 pub const sync = "{\"sync\":true}";
+
+/// Connects to this session's yudaemond.
+pub fn daemon(io: std.Io, buffer: []u8) !Connection {
+	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+	defer arena.deinit();
+	return Connection.connect(try proc.socketPath(io, arena.allocator()), buffer);
+}
+
+/// One full snapshot from this session's yudaemond, owned by `allocator`.
+pub fn state(io: std.Io, allocator: Allocator) ![]u8 {
+	const buffer = try allocator.alloc(u8, 1 << 20);
+	defer allocator.free(buffer);
+	var connection = try daemon(io, buffer);
+	defer connection.close();
+	try connection.writeLine(sync);
+	return allocator.dupe(u8, try connection.readLine() orelse return error.NoReply);
+}
 
 const lock_exclusive = 2;
 const lock_nonblocking = 4;
@@ -52,6 +70,7 @@ pub const Server = struct {
 		if (failed(result)) return error.SocketFailed;
 
 		const fd: i32 = @intCast(result);
+		errdefer _ = linux.close(fd);
 
 		var address: linux.sockaddr.un = .{ .path = undefined };
 		@memset(&address.path, 0);

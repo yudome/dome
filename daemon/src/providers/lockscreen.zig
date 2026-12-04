@@ -59,11 +59,17 @@ pub const Lockscreen = struct {
 	}
 
 	pub fn provider(self: *Lockscreen) hubmod.Provider {
-		return .{ .key = "lockscreen", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Lockscreen, "lockscreen", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Lockscreen = @ptrCast(@alignCast(ctx));
+	pub fn onCommand(self: *Lockscreen, value: json.Value) void {
+		if (json.flag(value, "lock")) self.lock();
+		if (json.flag(value, "unlock")) self.unlock();
+		const verb = json.textAt(value, "power");
+		if (verb.len > 0) self.power(verb);
+	}
+
+	pub fn render(self: *Lockscreen, writer: *Writer) !void {
 		try writer.print("{{\"locked\":{},\"profile\":", .{self.locked.load(.monotonic)});
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);

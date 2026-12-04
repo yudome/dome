@@ -1,4 +1,5 @@
 const std = @import("std");
+const report = @import("bench_report.zig");
 const json = @import("primitives/json.zig");
 const proc = @import("primitives/proc.zig");
 const exec = @import("primitives/exec.zig");
@@ -105,7 +106,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 			if (best == null or candidate.entriesPerSecond > best.?.entriesPerSecond) best = candidate;
 		} else {
 			std.debug.print("bench disk: v3 total {d} expected {d}\n", .{ candidate.total, expected });
-			try append(io, allocator, variantRow(io, candidate, expected, fixture, reference, false));
+			try report.appendRow(io, allocator, "disk", variantRow(io, candidate, expected, fixture, reference, false));
 		}
 	}
 
@@ -161,15 +162,15 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		.reference = reference,
 	};
 
-	try append(io, allocator, row);
+	try report.appendRow(io, allocator, "disk", row);
 	for (variants.items) |variant| {
-		try append(io, allocator, variantRow(io, variant, expected, fixture, reference, false));
+		try report.appendRow(io, allocator, "disk", variantRow(io, variant, expected, fixture, reference, false));
 	}
 
 	if (cold) {
 		if (dropCaches(io, allocator, fixture)) {
 			const cold_sequential = try coldMeasure(io, allocator, &guard, fixture, .sequential, 0);
-			if (cold_sequential.total == expected) try append(io, allocator, variantRow(io, cold_sequential, expected, fixture, reference, true));
+			if (cold_sequential.total == expected) try report.appendRow(io, allocator, "disk", variantRow(io, cold_sequential, expected, fixture, reference, true));
 
 			for ([_]Mode{ .threaded, .uring }) |mode| {
 				var cold_index: usize = 0;
@@ -183,14 +184,14 @@ pub fn run(io: Io, args: []const []const u8) !void {
 					if (!dropCaches(io, allocator, fixture)) break;
 					const candidate = try coldMeasure(io, allocator, &guard, fixture, mode, thread_counts[cold_index]);
 					if (candidate.total != expected) continue;
-					try append(io, allocator, variantRow(io, candidate, expected, fixture, reference, true));
+					try report.appendRow(io, allocator, "disk", variantRow(io, candidate, expected, fixture, reference, true));
 				}
 			}
 
 			if (dropCaches(io, allocator, fixture)) {
 				const candidate = measure(allocator, &guard, fixture, .btrfs, 0) catch null;
 				if (candidate) |value| {
-					try append(io, allocator, variantRow(io, value, expected, fixture, reference, true));
+					try report.appendRow(io, allocator, "disk", variantRow(io, value, expected, fixture, reference, true));
 				}
 			}
 		} else {
@@ -211,7 +212,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		home_row.entriesPerSecond = home_scan.stats.entriesPerSecond();
 		home_row.accuracy = true;
 		home_row.expectedBytes = home_scan.total();
-		try append(io, allocator, home_row);
+		try report.appendRow(io, allocator, "disk", home_row);
 	}
 
 	const baseline = try gate(io, allocator, row);
@@ -490,9 +491,9 @@ fn queryTimes(allocator: Allocator, loaded: cache.Cache) !struct { p50: f64, p99
 
 	var index: u32 = 0;
 	while (index < loaded.nodes.len and samples.items.len < 500) : (index += 1) {
-		const started = nowNs();
+		const started = report.nowNs();
 		_ = loaded.find(loaded.nameOf(index));
-		const ended = nowNs();
+		const ended = report.nowNs();
 		try samples.append(allocator, @as(f64, @floatFromInt(ended - started)) / 1000.0);
 	}
 
@@ -522,43 +523,13 @@ fn referenceScanners(io: Io, allocator: Allocator) []const u8 {
 	return found.items;
 }
 
-fn nowNs() i128 {
-	var ts: std.os.linux.timespec = undefined;
-	if (std.os.linux.errno(std.os.linux.clock_gettime(.MONOTONIC, &ts)) != .SUCCESS) return 0;
-	return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
-}
 
-fn append(io: Io, allocator: Allocator, row: Row) !void {
-	const dir = try std.fmt.allocPrint(allocator, "{s}/dotfiles/.bench", .{proc.home(io, allocator)});
-	try std.Io.Dir.cwd().createDirPath(io, dir);
-	const path = try std.fmt.allocPrint(allocator, "{s}/disk.jsonl", .{dir});
-	const previous = proc.readFile(io, allocator, path) catch "";
-	defer if (previous.len > 0) allocator.free(previous);
-
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	try out.writer.writeAll(previous);
-	try out.writer.print("{f}\n", .{std.json.fmt(row, .{})});
-	try proc.writeFileAtomic(io, allocator, path, out.written());
-}
 
 fn gate(io: Io, allocator: Allocator, row: Row) !bool {
-	const path = try std.fmt.allocPrint(allocator, "{s}/dotfiles/daemon/bench/baseline.json", .{proc.home(io, allocator)});
-	const body = proc.readFile(io, allocator, path) catch return false;
-	defer allocator.free(body);
-
-	const parsed = json.parse(allocator, body) catch return false;
-	const disk = json.field(parsed.value, "disk") orelse {
-		if (!row.accuracy) return false;
-
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		const cut = std.mem.lastIndexOfScalar(u8, body, '}') orelse return false;
-		try out.writer.writeAll(body[0..cut]);
-		if (cut > 0 and body[cut - 1] != '{' and body[cut - 1] != ',') try out.writer.writeAll(",");
-		try out.writer.writeAll("\"disk\":");
-		try out.writer.print("{f}", .{std.json.fmt(row, .{})});
-		try out.writer.writeAll("}\n");
-		try proc.writeFileAtomic(io, allocator, path, out.written());
-		return true;
+	const disk = switch (try report.baseline(io, allocator, "disk", row, row.accuracy)) {
+		.missing => return false,
+		.seeded => return true,
+		.found => |section| section,
 	};
 
 	const baseline = json.number(json.field(disk, "entriesPerSecond"));
@@ -578,6 +549,3 @@ fn gate(io: Io, allocator: Allocator, row: Row) !bool {
 	return false;
 }
 
-test "bench disk code compiles" {
-	try std.testing.expect(true);
-}

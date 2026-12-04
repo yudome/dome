@@ -1,4 +1,5 @@
 const std = @import("std");
+const setStr = @import("../../primitives/str.zig").setStr;
 const linux = std.os.linux;
 const hubmod = @import("../../hub.zig");
 const json = @import("../../primitives/json.zig");
@@ -18,6 +19,32 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const Status = enum { idle, scanning, ready, failed };
+
+/// The last package or cache list the shell loaded, kept so search and sort never re-run pacman or du.
+const List = struct {
+	arena: ?std.heap.ArenaAllocator = null,
+	rows: []const ListRow = &.{},
+};
+
+const ListRow = struct {
+	key: []const u8,
+	name: []const u8,
+	detail: []const u8,
+	size: u64,
+	sizeText: []const u8,
+	raw: json.Value,
+};
+
+const Tab = enum(u1) { packages, caches };
+
+/// A clean the shell asked for, run one step at a time off the request thread.
+const Job = struct {
+	running: bool = false,
+	total: usize = 0,
+	done: usize = 0,
+	failed: usize = 0,
+	label: []u8 = &.{},
+};
 
 pub const Disk = struct {
 	allocator: Allocator,
@@ -39,6 +66,8 @@ pub const Disk = struct {
 	live_at: i64 = 0,
 	live_entries: std.ArrayList(LiveEntry) = .empty,
 	watching: bool = false,
+	job: Job = .{},
+	lists: [2]List = .{ .{}, .{} },
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Disk {
 		const self = try allocator.create(Disk);
@@ -66,13 +95,9 @@ pub const Disk = struct {
 	}
 
 	pub fn provider(self: *Disk) hubmod.Provider {
-		return .{ .key = "disk", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Disk, "disk", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Disk = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	fn loadCache(self: *Disk) void {
 		if (self.cache) |*old| old.deinit();
@@ -131,7 +156,9 @@ pub const Disk = struct {
 		if (std.mem.eql(u8, method, "uninstall")) return self.uninstall(args, alloc);
 		if (std.mem.eql(u8, method, "clean-packages")) return packages.clean(self.io, alloc, args, helperAvailable(self.io));
 		if (std.mem.eql(u8, method, "caches")) return self.listCaches(args, alloc);
+		if (std.mem.eql(u8, method, "rows")) return self.listView(args, alloc);
 		if (std.mem.eql(u8, method, "clean")) return self.clean(args, alloc);
+		if (std.mem.eql(u8, method, "cleanSelection")) return self.cleanSelection(args, alloc);
 		if (std.mem.eql(u8, method, "watch")) return self.startWatch(args, alloc);
 		if (std.mem.eql(u8, method, "app")) return self.openApp(alloc);
 		return error.UnknownMethod;
@@ -459,7 +486,9 @@ pub const Disk = struct {
 
 	fn listPackages(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		_ = args;
-		return packages.render(self.io, alloc);
+		const body = try packages.render(self.io, alloc);
+		self.keepList(.packages, body);
+		return body;
 	}
 
 	fn uninstall(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
@@ -468,11 +497,109 @@ pub const Disk = struct {
 
 	fn listCaches(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		_ = args;
-		return caches.render(self.io, alloc);
+		const body = try caches.render(self.io, alloc);
+		self.keepList(.caches, body);
+		return body;
+	}
+
+	fn keepList(self: *Disk, tab: Tab, body: []const u8) void {
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		const rows = listRows(arena.allocator(), tab, body) catch {
+			arena.deinit();
+			return;
+		};
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const slot = &self.lists[@intFromEnum(tab)];
+		if (slot.arena) |*old| old.deinit();
+		slot.* = .{ .arena = arena, .rows = rows };
+	}
+
+	/// `{tab, query, sortKey: "name"|"size", desc}` over the last loaded list.
+	fn listView(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
+		const tab = std.meta.stringToEnum(Tab, json.textAt(args, "tab")) orelse return error.UnknownTab;
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const rows = try viewRows(alloc, self.lists[@intFromEnum(tab)].rows, json.textAt(args, "query"), std.mem.eql(u8, json.textAt(args, "sortKey"), "name"), json.flag(args, "desc"));
+		return std.fmt.allocPrint(alloc, "{f}", .{std.json.fmt(.{ .items = rows }, .{})});
 	}
 
 	fn clean(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		return caches.clean(self.io, alloc, args, helperAvailable(self.io));
+	}
+
+	/// `{paths: [..], caches: [{id, label}], packages: [..]}`: deletes, cleans and uninstalls in turn,
+	/// publishing `job` progress after every step.
+	fn cleanSelection(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
+		const body = try std.fmt.allocPrint(self.allocator, "{f}", .{std.json.fmt(args, .{})});
+		errdefer self.allocator.free(body);
+		const total = json.listAt(args, "paths").len + json.listAt(args, "caches").len + @intFromBool(json.listAt(args, "packages").len > 0);
+		if (total == 0) return alloc.dupe(u8, "{\"ok\":true}");
+
+		self.mutex.lockUncancelable(self.io);
+		if (self.job.running) {
+			self.mutex.unlock(self.io);
+			return error.Busy;
+		}
+		self.job = .{ .running = true, .total = total, .label = self.job.label };
+		self.mutex.unlock(self.io);
+		self.hub.publish();
+
+		const thread = std.Thread.spawn(.{}, runClean, .{ self, body }) catch |err| {
+			self.mutex.lockUncancelable(self.io);
+			self.job.running = false;
+			self.mutex.unlock(self.io);
+			return err;
+		};
+		thread.detach();
+		return alloc.dupe(u8, "{\"ok\":true}");
+	}
+
+	fn runClean(self: *Disk, body: []u8) void {
+		defer self.allocator.free(body);
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const args = (json.parse(a, body) catch return self.finishClean()).value;
+
+		for (json.listAt(args, "paths")) |item| {
+			const path = json.text(item);
+			var one: std.json.ObjectMap = .empty;
+			one.put(a, "path", .{ .string = path }) catch continue;
+			self.cleanStep(std.fs.path.basename(path), self.delete(.{ .object = one }, a));
+		}
+		for (json.listAt(args, "caches")) |item| {
+			var one: std.json.ObjectMap = .empty;
+			one.put(a, "id", .{ .string = json.textAt(item, "id") }) catch continue;
+			one.put(a, "confirm", .{ .bool = true }) catch continue;
+			const label = json.textAt(item, "label");
+			self.cleanStep(if (label.len > 0) label else json.textAt(item, "id"), self.clean(.{ .object = one }, a));
+		}
+		const names = json.field(args, "packages");
+		if (names != null and json.list(names.?).len > 0) {
+			var one: std.json.ObjectMap = .empty;
+			one.put(a, "names", names.?) catch {};
+			one.put(a, "confirm", .{ .bool = true }) catch {};
+			self.cleanStep("Packages", self.uninstall(.{ .object = one }, a));
+		}
+		self.finishClean();
+	}
+
+	fn cleanStep(self: *Disk, label: []const u8, result: anyerror![]u8) void {
+		const ok = if (result) |reply| std.mem.indexOf(u8, reply, "\"ok\":false") == null and std.mem.indexOf(u8, reply, "\"error\":\"") == null else |_| false;
+		self.mutex.lockUncancelable(self.io);
+		self.job.done += 1;
+		if (!ok) self.job.failed += 1;
+		setStr(self.allocator, &self.job.label, label) catch {};
+		self.mutex.unlock(self.io);
+		self.hub.publish();
+	}
+
+	fn finishClean(self: *Disk) void {
+		self.mutex.lockUncancelable(self.io);
+		self.job.running = false;
+		self.mutex.unlock(self.io);
+		self.hub.publish();
 	}
 
 	fn startWatch(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
@@ -559,13 +686,7 @@ pub const Disk = struct {
 
 	fn openApp(self: *Disk, alloc: Allocator) ![]u8 {
 		var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-		const argv = [_][]const u8{ "setsid", proc.selfExe(self.io, &exe_buffer), "app", "open", "disk" };
-		_ = exec.spawn(self.io, .{
-			.argv = &argv,
-			.stdin = .ignore,
-			.stdout = .ignore,
-			.stderr = .ignore,
-		}) catch return error.SpawnFailed;
+		exec.detach(self.io, &.{ "setsid", proc.selfExe(self.io, &exe_buffer), "app", "open", "disk" }) catch return error.SpawnFailed;
 
 		return alloc.dupe(u8, "{\"ok\":true}");
 	}
@@ -603,7 +724,7 @@ pub const Disk = struct {
 		return out.written();
 	}
 
-	fn render(self: *Disk, writer: *Writer) !void {
+	pub fn render(self: *Disk, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -631,6 +752,13 @@ pub const Disk = struct {
 			if (loaded) |value| value.scanned_ms else 0,
 		});
 
+		try writer.writeAll(",\"usedText\":");
+		try json.encodeText(writer, try humanSize(allocator, usage.used));
+		try writer.writeAll(",\"freeText\":");
+		try json.encodeText(writer, try humanSize(allocator, usage.free));
+		try writer.writeAll(",\"crumbs\":");
+		try writeCrumbs(writer, focus_path);
+
 		try writer.writeAll(",\"marks\":[");
 		for (self.marks.items, 0..) |saved, index| {
 			if (index > 0) try writer.writeAll(",");
@@ -648,7 +776,9 @@ pub const Disk = struct {
 			try json.encodeText(writer, text);
 			try writer.writeAll("}");
 		}
-		try writer.writeAll("]},\"view\":");
+		try writer.print("]}},\"job\":{{\"running\":{},\"total\":{d},\"done\":{d},\"failed\":{d},\"label\":", .{ self.job.running, self.job.total, self.job.done, self.job.failed });
+		try json.encodeText(writer, self.job.label);
+		try writer.writeAll("},\"view\":");
 
 		if (loaded) |value| {
 			const index = value.find(focus_path) orelse 0;
@@ -660,6 +790,100 @@ pub const Disk = struct {
 		try writer.writeAll("}");
 	}
 };
+
+/// `/a/b` as `[/, a, b]`, each with the path it opens.
+fn writeCrumbs(writer: *Writer, path: []const u8) !void {
+	try writer.writeAll("[{\"label\":\"/\",\"value\":\"/\"}");
+	var parts = std.mem.tokenizeScalar(u8, path, '/');
+	while (parts.next()) |part| {
+		try writer.writeAll(",{\"label\":");
+		try json.encodeText(writer, part);
+		try writer.writeAll(",\"value\":");
+		try json.encodeText(writer, path[0..parts.index]);
+		try writer.writeAll("}");
+	}
+	try writer.writeAll("]");
+}
+
+test "crumbs open every folder on the way down" {
+	var buffer: [256]u8 = undefined;
+	var writer = std.Io.Writer.fixed(&buffer);
+	try writeCrumbs(&writer, "/usr/share");
+	try std.testing.expectEqualStrings("[{\"label\":\"/\",\"value\":\"/\"},{\"label\":\"usr\",\"value\":\"/usr\"},{\"label\":\"share\",\"value\":\"/usr/share\"}]", writer.buffered());
+}
+
+/// Package rows are `name`, `version  repo[  orphan]`; cache rows are `label`, `path`. Each keeps its source as `raw`.
+fn listRows(arena: Allocator, tab: Tab, body: []const u8) ![]const ListRow {
+	const parsed = try json.parse(arena, body);
+	var rows: std.ArrayList(ListRow) = .empty;
+	const groups: []const []const u8 = if (tab == .packages) &.{ "list", "flatpak" } else &.{"list"};
+	for (groups) |group| for (json.listAt(parsed.value, group)) |entry| {
+		const size: u64 = @intCast(@max(json.integer(json.field(entry, "size")), 0));
+		const size_text = try humanSize(arena, size);
+		var raw: std.json.ObjectMap = .empty;
+		if (entry == .object) {
+			var it = entry.object.iterator();
+			while (it.next()) |field| try raw.put(arena, field.key_ptr.*, field.value_ptr.*);
+		}
+		try raw.put(arena, "sizeText", .{ .string = size_text });
+		const repo = json.textAt(entry, "repo");
+		try rows.append(arena, if (tab == .packages) .{
+			.key = json.textAt(entry, "name"),
+			.name = json.textAt(entry, "name"),
+			.detail = try std.fmt.allocPrint(arena, "{s}  {s}{s}", .{ json.textAt(entry, "version"), if (repo.len > 0) repo else json.textAt(entry, "origin"), if (json.flag(entry, "orphan")) "  orphan" else "" }),
+			.size = size,
+			.sizeText = size_text,
+			.raw = .{ .object = raw },
+		} else .{
+			.key = json.textAt(entry, "id"),
+			.name = json.textAt(entry, "label"),
+			.detail = json.textAt(entry, "path"),
+			.size = size,
+			.sizeText = size_text,
+			.raw = .{ .object = raw },
+		});
+	};
+	return rows.items;
+}
+
+fn viewRows(alloc: Allocator, rows: []const ListRow, query: []const u8, by_name: bool, desc: bool) ![]ListRow {
+	var out: std.ArrayList(ListRow) = .empty;
+	const needle = std.mem.trim(u8, query, " ");
+	for (rows) |row| {
+		if (needle.len > 0 and std.ascii.findIgnoreCase(row.name, needle) == null and std.ascii.findIgnoreCase(row.detail, needle) == null) continue;
+		try out.append(alloc, row);
+	}
+	const Order = struct {
+		by_name: bool,
+		desc: bool,
+		fn less(order: @This(), a: ListRow, b: ListRow) bool {
+			const before = if (order.by_name) std.ascii.lessThanIgnoreCase(a.name, b.name) else a.size < b.size;
+			const after = if (order.by_name) std.ascii.lessThanIgnoreCase(b.name, a.name) else b.size < a.size;
+			return if (order.desc) after else before;
+		}
+	};
+	std.mem.sort(ListRow, out.items, Order{ .by_name = by_name, .desc = desc }, Order.less);
+	return out.items;
+}
+
+test "list views filter by name or detail and sort either way" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const rows = try listRows(a, .packages, "{\"list\":[{\"name\":\"zlib\",\"version\":\"1\",\"repo\":\"core\",\"size\":10},{\"name\":\"Alpha\",\"version\":\"2\",\"repo\":\"extra\",\"size\":3000,\"orphan\":true}],\"flatpak\":[{\"name\":\"org.app\",\"version\":\"3\",\"origin\":\"flathub\",\"size\":5}]}");
+	try std.testing.expectEqual(@as(usize, 3), rows.len);
+	try std.testing.expectEqualStrings("2  extra  orphan", rows[1].detail);
+	try std.testing.expectEqualStrings("3  flathub", rows[2].detail);
+
+	const by_size = try viewRows(a, rows, "", false, true);
+	try std.testing.expectEqualStrings("Alpha", by_size[0].name);
+	const by_name = try viewRows(a, rows, "", true, false);
+	try std.testing.expectEqualStrings("Alpha", by_name[0].name);
+	try std.testing.expectEqualStrings("zlib", by_name[2].name);
+	const hits = try viewRows(a, rows, "FLAT", true, false);
+	try std.testing.expectEqual(@as(usize, 1), hits.len);
+	try std.testing.expectEqualStrings("org.app", hits[0].key);
+}
 
 const LiveEntry = struct {
 	name: []u8,

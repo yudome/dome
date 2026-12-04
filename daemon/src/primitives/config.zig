@@ -1,5 +1,6 @@
 const std = @import("std");
 const proc = @import("proc.zig");
+const json = @import("json.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -347,53 +348,34 @@ fn flatten(writer: *std.Io.Writer, table: *Table, first: *bool) !void {
 		if (!first.*) try writer.writeAll(",");
 		first.* = false;
 
-		try writeKey(writer, entry.key);
+		try json.encodeText(writer, entry.key);
 		try writer.writeAll(":");
-		try writeValue(writer, entry.value);
+		try writeJson(writer, entry.value);
 	}
 }
 
-fn writeKey(writer: *std.Io.Writer, key: []const u8) !void {
-	try writer.writeAll("\"");
-	for (key) |byte| {
-		switch (byte) {
-			'"', '\\' => {
-				try writer.writeAll("\\");
-				try writer.writeByte(byte);
-			},
-			else => try writer.writeByte(byte),
-		}
-	}
-	try writer.writeAll("\"");
-}
-
-fn writeValue(writer: *std.Io.Writer, value: Value) !void {
+pub fn writeJson(writer: *std.Io.Writer, value: Value) !void {
 	switch (value) {
-		.string => |text| try writeKey(writer, text),
+		.string => |text| try json.encodeText(writer, text),
 		.integer => |number_value| try writer.print("{d}", .{number_value}),
-		.float => |number_value| try writer.print("{d}", .{number_value}),
+		.float => |number_value| if (std.math.isFinite(number_value)) try writer.print("{d}", .{number_value}) else try writer.writeAll("null"),
 		.boolean => |flag| try writer.writeAll(if (flag) "true" else "false"),
 		.array => |items| {
 			try writer.writeAll("[");
 			for (items, 0..) |item, index| {
 				if (index > 0) try writer.writeAll(",");
-				try writeValue(writer, item);
+				try writeJson(writer, item);
 			}
 			try writer.writeAll("]");
 		},
 		.table => |inner| {
 			try writer.writeAll("{");
-
-			var first = true;
-			for (inner.entries.items) |entry| {
-				if (!first) try writer.writeAll(",");
-				first = false;
-
-				try writeKey(writer, entry.key);
+			for (inner.entries.items, 0..) |entry, index| {
+				if (index > 0) try writer.writeAll(",");
+				try json.encodeText(writer, entry.key);
 				try writer.writeAll(":");
-				try writeValue(writer, entry.value);
+				try writeJson(writer, entry.value);
 			}
-
 			try writer.writeAll("}");
 		},
 	}
@@ -826,4 +808,11 @@ test "the snapshot renders every key once" {
 	try std.testing.expectEqual(@as(usize, 2), object.get("icons").?.array.items.len);
 	try std.testing.expectEqualStrings("Suspend", object.get("actions").?.array.items[0].object.get("name").?.string);
 	try std.testing.expectEqual(@as(usize, 6), object.count());
+}
+
+test "writeJson escapes control characters and drops non-finite floats" {
+	var buffer: [64]u8 = undefined;
+	var writer = std.Io.Writer.fixed(&buffer);
+	try writeJson(&writer, .{ .array = &.{ .{ .string = "a\nb" }, .{ .float = std.math.inf(f64) } } });
+	try std.testing.expectEqualStrings("[\"a\\nb\",null]", writer.buffered());
 }

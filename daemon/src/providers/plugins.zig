@@ -4,6 +4,7 @@ const configmod = @import("../primitives/config.zig");
 const exec = @import("../primitives/exec.zig");
 const hypr = @import("../primitives/hypr.zig");
 const proc = @import("../primitives/proc.zig");
+const json = @import("../primitives/json.zig");
 const notifications = @import("notifications.zig");
 const config_provider = @import("config.zig");
 const colormod = @import("../primitives/color.zig");
@@ -85,10 +86,19 @@ const accent_keys = [_][]const u8{ "borderFallbackColor", "cpuBase", "memoryBase
 
 const Out = struct {
 	list: []const Row,
+	shell: []const []const u8 = &.{},
 	themes: []const ThemeRow,
 	hyprland: []const u8,
 	failure: []const u8,
 };
+
+fn shellEntries(allocator: Allocator, rows: []const Row) ![]const []const u8 {
+	var out: std.ArrayListUnmanaged([]const u8) = .empty;
+	for (rows) |row| {
+		if (std.mem.eql(u8, row.kind, "shell") and std.mem.eql(u8, row.state, "loaded") and row.entry.len > 0) try out.append(allocator, row.entry);
+	}
+	return out.items;
+}
 
 const Manifest = struct {
 	id: []const u8,
@@ -207,23 +217,22 @@ pub const Plugins = struct {
 	}
 
 	pub fn provider(self: *Plugins) hubmod.Provider {
-		return .{ .key = "plugins", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Plugins, "plugins", self);
 	}
 
 	pub fn attachConfig(self: *Plugins, config: *config_provider.Config) void {
 		self.config = config;
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Plugins = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
-	fn render(self: *Plugins, writer: *Writer) !void {
+	pub fn render(self: *Plugins, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		const out = Out{ .list = self.rows, .themes = self.themes, .hyprland = self.hyprland, .failure = self.error_text };
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+
+		const out = Out{ .list = self.rows, .shell = try shellEntries(arena.allocator(), self.rows), .themes = self.themes, .hyprland = self.hyprland, .failure = self.error_text };
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 
@@ -268,8 +277,8 @@ pub const Plugins = struct {
 			return allocator.dupe(u8, "{\"ok\":true}");
 		}
 
-		const id = jsonText(args, "id");
-		const url = jsonText(args, "url");
+		const id = json.textAt(args, "id");
+		const url = json.textAt(args, "url");
 
 		if (std.mem.eql(u8, method, "build")) {
 			if (id.len == 0) return error.MissingArgs;
@@ -361,10 +370,10 @@ pub const Plugins = struct {
 		try buffer.writer.writeAll("{\"load\":[");
 		for (state.ids, 0..) |id, index| {
 			if (index > 0) try buffer.writer.writeByte(',');
-			try writeJsonString(&buffer.writer, id);
+			try json.encodeText(&buffer.writer, id);
 		}
 		try buffer.writer.writeAll("],\"failure\":");
-		try writeJsonString(&buffer.writer, state.error_text);
+		try json.encodeText(&buffer.writer, state.error_text);
 		try buffer.writer.writeAll("}");
 		return buffer.toOwnedSlice();
 	}
@@ -594,7 +603,7 @@ pub const Plugins = struct {
 		for ([_][]const u8{ ".webp", ".jpg", ".jpeg", ".png" }) |suffix| {
 			const name = std.fmt.allocPrint(arena, "{s}{s}", .{ stem, suffix }) catch continue;
 			const path = std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, name }) catch continue;
-			if (pathExists(self.io, path)) return path;
+			if (proc.exists(self.io, path)) return path;
 		}
 
 		if (!std.mem.eql(u8, stem, "cover")) return self.themeFile(arena, dir, "cover");
@@ -617,7 +626,7 @@ pub const Plugins = struct {
 
 		for ([_][]const u8{ "preview.png", "preview.jpg", "preview.webp" }) |name| {
 			const path = std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, name }) catch continue;
-			if (pathExists(self.io, path)) return path;
+			if (proc.exists(self.io, path)) return path;
 		}
 
 		return "";
@@ -933,12 +942,14 @@ pub const Plugins = struct {
 		std.Io.Dir.cwd().deleteTree(self.io, out) catch {};
 		try std.Io.Dir.cwd().createDirPath(self.io, out);
 
+		if (manifest.build.len == 0) return self.copyProvides(arena, manifest, dir, out);
+
 		var map = std.process.Environ.Map.init(self.allocator);
 		defer map.deinit();
 		try self.putEnviron(&map);
 		try map.put("OUT", out);
 
-		const result = exec.runDir(self.io, self.allocator, &.{ "sh", "-c", manifest.build }, dir, &map) catch |err| {
+		const result = exec.runWith(self.io, self.allocator, &.{ "sh", "-c", manifest.build }, .{ .cwd = dir, .env = &map }) catch |err| {
 			self.error_text = try std.fmt.allocPrint(arena, "{s}", .{@errorName(err)});
 			return error.BuildFailed;
 		};
@@ -953,6 +964,19 @@ pub const Plugins = struct {
 			const path = try std.fmt.allocPrint(arena, "{s}/{s}", .{ out, item });
 			_ = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch {
 				self.error_text = try std.fmt.allocPrint(arena, "build did not write {s}", .{item});
+				return error.MissingProvides;
+			};
+		}
+	}
+
+	/// A plugin with no `build` ships its `provides` as they are.
+	fn copyProvides(self: *Plugins, arena: Allocator, manifest: Manifest, dir: []const u8, out: []const u8) !void {
+		for (manifest.provides) |item| {
+			const from = try std.fs.path.join(arena, &.{ dir, item });
+			const to = try std.fs.path.join(arena, &.{ out, item });
+			if (std.fs.path.dirname(to)) |parent| try std.Io.Dir.cwd().createDirPath(self.io, parent);
+			std.Io.Dir.cwd().copyFile(from, std.Io.Dir.cwd(), to, self.io, .{}) catch {
+				self.error_text = try std.fmt.allocPrint(arena, "missing {s}", .{item});
 				return error.MissingProvides;
 			};
 		}
@@ -1086,16 +1110,11 @@ pub const Plugins = struct {
 			if (!std.mem.eql(u8, current, signature)) return 0;
 		}
 
-		var map = std.process.Environ.Map.init(self.allocator);
-		defer map.deinit();
-		self.putEnviron(&map) catch return 0;
-		map.put("HYPRLAND_INSTANCE_SIGNATURE", signature) catch return 0;
-
-		const list = exec.runEnv(self.io, self.allocator, &.{ "hyprctl", "plugin", "list" }, &map) catch return 0;
+		const list = hypr.ctl(self.io, self.allocator, &.{ "plugin", "list" }) catch return 0;
 		defer list.deinit(self.allocator);
 		if (list.code != 0) return 0;
 
-		const running = exec.runEnv(self.io, self.allocator, &.{ "hyprctl", "version" }, &map) catch return 0;
+		const running = hypr.ctl(self.io, self.allocator, &.{"version"}) catch return 0;
 		defer running.deinit(self.allocator);
 		if (running.code != 0) return 0;
 
@@ -1111,7 +1130,7 @@ pub const Plugins = struct {
 				if (!std.mem.endsWith(u8, item, ".so") and !std.mem.endsWith(u8, item, ".bin")) continue;
 
 				const binary = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ entry.out, item }) catch continue;
-				const result = exec.runEnv(self.io, self.allocator, &.{ "hyprctl", "plugin", "load", binary }, &map) catch {
+				const result = hypr.ctl(self.io, self.allocator, &.{ "plugin", "load", binary }) catch {
 					self.allocator.free(binary);
 					continue;
 				};
@@ -1125,15 +1144,7 @@ pub const Plugins = struct {
 	}
 
 	fn reloadHyprland(self: *Plugins) void {
-		const signature = hypr.findSignature(self.io, self.allocator) catch return;
-		defer self.allocator.free(signature);
-
-		var map = std.process.Environ.Map.init(self.allocator);
-		defer map.deinit();
-		self.putEnviron(&map) catch return;
-		map.put("HYPRLAND_INSTANCE_SIGNATURE", signature) catch return;
-
-		const result = exec.runEnv(self.io, self.allocator, &.{ "hyprctl", "reload" }, &map) catch return;
+		const result = hypr.ctl(self.io, self.allocator, &.{"reload"}) catch return;
 		result.deinit(self.allocator);
 	}
 
@@ -1197,7 +1208,7 @@ pub const Plugins = struct {
 		if (!validId(base)) return error.BadUrlId;
 
 		const dest0 = try std.fmt.allocPrint(arena, "{s}/{s}", .{ self.paths.data, base });
-		if (pathExists(self.io, dest0)) return error.AlreadyInstalled;
+		if (proc.exists(self.io, dest0)) return error.AlreadyInstalled;
 		try std.Io.Dir.cwd().createDirPath(self.io, self.paths.data);
 
 		const clone = exec.run(self.io, self.allocator, &.{ "git", "clone", url, dest0 }) catch return error.CloneFailed;
@@ -1214,11 +1225,11 @@ pub const Plugins = struct {
 		if (!validId(id)) return error.BadManifestId;
 
 		const repo_plugin = try std.fmt.allocPrint(arena, "{s}/{s}", .{ self.paths.repo, id });
-		if (pathExists(self.io, repo_plugin)) return error.AlreadyInstalled;
+		if (proc.exists(self.io, repo_plugin)) return error.AlreadyInstalled;
 
 		const dest = try std.fmt.allocPrint(arena, "{s}/{s}", .{ self.paths.data, id });
 		if (!std.mem.eql(u8, dest, dest0)) {
-			if (pathExists(self.io, dest)) return error.AlreadyInstalled;
+			if (proc.exists(self.io, dest)) return error.AlreadyInstalled;
 			try std.Io.Dir.cwd().rename(dest0, std.Io.Dir.cwd(), dest, self.io);
 			installed = dest;
 		}
@@ -1231,15 +1242,15 @@ pub const Plugins = struct {
 
 		var out: Writer.Allocating = .init(allocator);
 		try out.writer.print("{{\"id\":", .{});
-		try writeJsonString(&out.writer, id);
+		try json.encodeText(&out.writer, id);
 		try out.writer.print(",\"kind\":", .{});
-		try writeJsonString(&out.writer, @tagName(manifest.kind));
+		try json.encodeText(&out.writer, @tagName(manifest.kind));
 		try out.writer.print(",\"version\":", .{});
-		try writeJsonString(&out.writer, manifest.version);
+		try json.encodeText(&out.writer, manifest.version);
 		try out.writer.print(",\"commit\":", .{});
-		try writeJsonString(&out.writer, commit);
+		try json.encodeText(&out.writer, commit);
 		try out.writer.print(",\"path\":", .{});
-		try writeJsonString(&out.writer, dest);
+		try json.encodeText(&out.writer, dest);
 		try out.writer.writeAll(",\"files\":");
 		try writeFileList(&out.writer, self.io, self.allocator, dest);
 		try out.writer.writeAll("}");
@@ -1263,9 +1274,9 @@ pub const Plugins = struct {
 
 		var out: Writer.Allocating = .init(allocator);
 		try out.writer.print("{{\"id\":", .{});
-		try writeJsonString(&out.writer, id);
+		try json.encodeText(&out.writer, id);
 		try out.writer.print(",\"commit\":", .{});
-		try writeJsonString(&out.writer, commit);
+		try json.encodeText(&out.writer, commit);
 		try out.writer.writeAll("}");
 
 		return out.toOwnedSlice();
@@ -1349,11 +1360,45 @@ fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !?i64
 	return number;
 }
 
-fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manifest {
-	const cfg = configmod.Config.parse(arena, body) catch return error.BadManifest;
+/// `yudaemond plugin manifest <dir>`: the manifest as the loader reads it, `theme` holding a theme's
+/// `theme.toml`, or `{ok:false,error}` with the reason the loader would give.
+pub fn manifestJson(io: Io, arena: Allocator, dir: []const u8) ![]u8 {
+	const body = proc.readFile(io, arena, try std.fs.path.join(arena, &.{ dir, "plugin.toml" })) catch
+		return std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(.{ .ok = false, .@"error" = "missing plugin.toml" }, .{})});
+	manifest_reason = "";
+	const manifest = parseManifest(arena, std.fs.path.basename(dir), body) catch |err|
+		return std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(.{ .ok = false, .@"error" = if (manifest_reason.len > 0) manifest_reason else @errorName(err) }, .{})});
 
-	const kind_text = cfg.string("kind", arena) orelse return error.BadManifest;
-	const kind = std.meta.stringToEnum(Kind, kind_text) orelse return error.UnknownKind;
+	var out: std.Io.Writer.Allocating = .init(arena);
+	const w = &out.writer;
+	try w.print("{{\"ok\":true,\"id\":{f},\"kind\":\"{s}\",\"version\":{f},\"build\":{f},\"provides\":{f},\"hyprland\":{f},\"command\":{f},\"atlas\":{f}", .{
+		std.json.fmt(manifest.id, .{}),             @tagName(manifest.kind),
+		std.json.fmt(manifest.version, .{}),        std.json.fmt(manifest.build, .{}),
+		std.json.fmt(manifest.provides, .{}),       std.json.fmt(manifest.hyprland, .{}),
+		std.json.fmt(manifest.command, .{}),        std.json.fmt(manifest.atlas, .{}),
+	});
+	if (manifest.kind == .theme) {
+		try w.writeAll(",\"theme\":");
+		const theme = proc.readFile(io, arena, try std.fs.path.join(arena, &.{ dir, "theme.toml" })) catch "";
+		if (configmod.Config.parse(arena, theme)) |cfg| try configmod.writeJson(w, .{ .table = cfg.root }) else |_| try w.writeAll("null");
+	}
+	try w.writeAll("}");
+	return out.written();
+}
+
+/// Why the last `parseManifest` on this thread failed.
+pub threadlocal var manifest_reason: []const u8 = "";
+
+fn reject(err: anyerror, why: []const u8) anyerror {
+	manifest_reason = why;
+	return err;
+}
+
+fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manifest {
+	const cfg = configmod.Config.parse(arena, body) catch return reject(error.BadManifest, "plugin.toml is not valid TOML");
+
+	const kind_text = cfg.string("kind", arena) orelse return reject(error.BadManifest, "kind is missing");
+	const kind = std.meta.stringToEnum(Kind, kind_text) orelse return reject(error.UnknownKind, "unknown kind");
 
 	for (cfg.root.entries.items) |entry| {
 		var known = false;
@@ -1368,38 +1413,38 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 		for (extra) |key| {
 			if (std.mem.eql(u8, entry.key, key)) known = true;
 		}
-		if (!known) return error.BadManifest;
+		if (!known) return reject(error.BadManifest, "unknown manifest key");
 	}
 
-	const id = cfg.string("id", arena) orelse return error.BadManifest;
-	if (!validId(id) or !std.mem.eql(u8, id, folder)) return error.BadId;
+	const id = cfg.string("id", arena) orelse return reject(error.BadManifest, "id is missing");
+	if (!validId(id) or !std.mem.eql(u8, id, folder)) return reject(error.BadId, "id must match ^_?[a-z][a-z0-9-]*$ and the folder name");
 
-	const version = cfg.string("version", arena) orelse return error.BadManifest;
-	if (version.len == 0) return error.BadManifest;
+	const version = cfg.string("version", arena) orelse return reject(error.BadManifest, "version is missing");
+	if (version.len == 0) return reject(error.BadManifest, "version is empty");
 
 	if (kind == .wallpaper) {
-		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return error.BadManifest;
+		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return reject(error.BadManifest, "wallpaper plugins take no build, provides or requires");
 
-		const engine = cfg.string("engine", arena) orelse return error.BadManifest;
-		if (!std.mem.eql(u8, engine, "terminal")) return error.BadManifest;
+		const engine = cfg.string("engine", arena) orelse return reject(error.BadManifest, "engine is missing");
+		if (!std.mem.eql(u8, engine, "terminal")) return reject(error.BadManifest, "engine must be \"terminal\"");
 
-		const raw = switch (cfg.direct("command") orelse return error.BadManifest) {
+		const raw = switch (cfg.direct("command") orelse return reject(error.BadManifest, "command is missing")) {
 			.array => |items| items,
-			else => return error.BadManifest,
+			else => return reject(error.BadManifest, "command must be an array"),
 		};
-		const command = cfg.strings("command", arena) catch return error.BadManifest;
-		if (command.len == 0 or command.len != raw.len) return error.BadManifest;
+		const command = cfg.strings("command", arena) catch return reject(error.BadManifest, "command must be an array of strings only");
+		if (command.len == 0 or command.len != raw.len) return reject(error.BadManifest, "command must be a non-empty array of strings only");
 		for (command) |arg| {
-			if (arg.len == 0 or std.mem.indexOfScalar(u8, arg, 0) != null) return error.BadManifest;
+			if (arg.len == 0 or std.mem.indexOfScalar(u8, arg, 0) != null) return reject(error.BadManifest, "command arguments must be non-empty");
 		}
 
 		const atlas = cfg.string("atlas", arena) orelse "ascii8";
 		for (atlases) |known| {
 			if (std.mem.eql(u8, atlas, known)) break;
-		} else return error.BadManifest;
+		} else return reject(error.BadManifest, "atlas is not a known glyph set");
 
 		const ink = cfg.string("ink", arena) orelse "";
-		if (ink.len > 0 and (ink[0] != '#' or colormod.parse(ink) == null)) return error.BadManifest;
+		if (ink.len > 0 and (ink[0] != '#' or colormod.parse(ink) == null)) return reject(error.BadManifest, "ink must be #rrggbb");
 
 		const settle = try optionalInt(cfg, "settle", 0, 60_000);
 		const ease = try optionalInt(cfg, "ease", 0, 10_000);
@@ -1408,9 +1453,9 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 			const number: f64 = switch (value) {
 				.integer => |n| @floatFromInt(n),
 				.float => |n| n,
-				else => return error.BadManifest,
+				else => return reject(error.BadManifest, "curve must be a number"),
 			};
-			if (number < 1 or number > 8) return error.BadManifest;
+			if (number < 1 or number > 8) return reject(error.BadManifest, "curve must be in 1..8");
 			curve = number;
 		}
 
@@ -1432,18 +1477,18 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 	}
 
 	if (kind == .transition) {
-		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return error.BadManifest;
+		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return reject(error.BadManifest, "transition plugins take no build, provides or requires");
 
 		const duration = cfg.integer("duration", 0);
-		if (duration <= 0 or duration > 10000) return error.BadManifest;
+		if (duration <= 0 or duration > 10000) return reject(error.BadManifest, "duration must be 1..10000 ms");
 
 		const ink_at = cfg.number("ink_at", 0.5);
-		if (ink_at < 0 or ink_at > 1) return error.BadManifest;
+		if (ink_at < 0 or ink_at > 1) return reject(error.BadManifest, "ink_at must be in 0..1");
 
 		var easing = default_easing;
 		if (cfg.direct("easing") != null) {
-			const raw = cfg.floats("easing", arena) catch return error.BadManifest;
-			if (raw.len != 4 or raw[0] < 0 or raw[0] > 1 or raw[2] < 0 or raw[2] > 1) return error.BadManifest;
+			const raw = cfg.floats("easing", arena) catch return reject(error.BadManifest, "easing must be four cubic-bezier numbers");
+			if (raw.len != 4 or raw[0] < 0 or raw[0] > 1 or raw[2] < 0 or raw[2] > 1) return reject(error.BadManifest, "easing x1 and x2 must be in 0..1");
 			for (raw, 0..) |value, index| easing[index] = @floatCast(value);
 		}
 
@@ -1460,15 +1505,15 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 		};
 	}
 
-	const build = cfg.string("build", arena) orelse return error.BadManifest;
-	if (build.len == 0) return error.BadManifest;
+	const build = cfg.string("build", arena) orelse "";
+	if (cfg.direct("build") != null and build.len == 0) return reject(error.BadManifest, "build must be a non-empty command string when set");
 
 	const provides_raw = try cfg.strings("provides", arena);
-	if (provides_raw.len == 0) return error.BadManifest;
+	if (provides_raw.len == 0) return reject(error.BadManifest, "provides must be a non-empty array");
 
 	const provides = try arena.alloc([]const u8, provides_raw.len);
 	for (provides_raw, 0..) |item, index| {
-		if (item.len == 0 or item[0] == '/' or std.mem.indexOf(u8, item, "..") != null) return error.BadManifest;
+		if (item.len == 0 or item[0] == '/' or std.mem.indexOf(u8, item, "..") != null) return reject(error.BadManifest, "provides entry escapes the build dir");
 		provides[index] = item;
 	}
 
@@ -1476,14 +1521,14 @@ fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manife
 	if (cfg.direct("requires")) |value| {
 		const table = switch (value) {
 			.table => |inner| inner,
-			else => return error.BadManifest,
+			else => return reject(error.BadManifest, "requires must be a table"),
 		};
 
 		for (table.entries.items) |entry| {
-			if (!std.mem.eql(u8, entry.key, "hyprland")) return error.BadManifest;
+			if (!std.mem.eql(u8, entry.key, "hyprland")) return reject(error.BadManifest, "unknown requirement");
 			hyprland = switch (entry.value) {
 				.string => |text| try arena.dupe(u8, text),
-				else => return error.BadManifest,
+				else => return reject(error.BadManifest, "requires.hyprland must be a string"),
 			};
 		}
 	}
@@ -1543,11 +1588,6 @@ fn validId(id: []const u8) bool {
 fn isDir(io: Io, path: []const u8) bool {
 	var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
 	dir.close(io);
-	return true;
-}
-
-fn pathExists(io: Io, path: []const u8) bool {
-	_ = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
 	return true;
 }
 
@@ -1733,10 +1773,6 @@ fn runningVersion(out: []const u8) ?[]const u8 {
 	return rest[0..end];
 }
 
-fn writeJsonString(writer: *Writer, text: []const u8) !void {
-	try std.json.Stringify.encodeJsonString(text, .{}, writer);
-}
-
 fn writeFileList(writer: *Writer, io: Io, allocator: Allocator, dir: []const u8) !void {
 	var handle = try std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true });
 	defer handle.close(io);
@@ -1759,16 +1795,26 @@ fn writeFileList(writer: *Writer, io: Io, allocator: Allocator, dir: []const u8)
 	try writer.writeByte(']');
 }
 
-fn jsonText(value: std.json.Value, key: []const u8) []const u8 {
-	const field = switch (value) {
-		.object => |object| object.get(key) orelse return "",
-		else => return "",
-	};
+test "a plugin with no build ships its provides as they are" {
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
 
-	return switch (field) {
-		.string => |text| text,
-		else => "",
-	};
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const loader = try testLoader(&tmp, a);
+	defer loader.deinit();
+
+	const dir = try std.fmt.allocPrint(a, "{s}/prompt", .{loader.paths.repo});
+	try proc.writeFile(std.testing.io, try std.fmt.allocPrint(a, "{s}/plugin.toml", .{dir}), "id = \"prompt\"\nkind = \"zsh\"\nversion = \"0.1.0\"\nprovides = [\"prompt.zsh\"]\n");
+	try proc.writeFile(std.testing.io, try std.fmt.allocPrint(a, "{s}/prompt.zsh", .{dir}), "PROMPT='> '\n");
+	try proc.writeFile(std.testing.io, loader.paths.load, "load = [\"prompt\"]\n");
+	loader.reloadLocked();
+
+	try std.testing.expectEqualStrings("loaded", loader.rows[0].state);
+	const shipped = try proc.readFile(std.testing.io, a, try std.fmt.allocPrint(a, "{s}/prompt.zsh", .{try loader.paths.build(a, "prompt")}));
+	try std.testing.expectEqualStrings("PROMPT='> '\n", shipped);
 }
 
 fn testLoader(tmp: *std.testing.TmpDir, arena: Allocator) !*Plugins {
@@ -2336,4 +2382,5 @@ test "a transition manifest needs a duration and keeps its easing and ink moment
 	try std.testing.expectError(error.BadManifest, parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"transition\"\nversion = \"1\"\n"));
 	try std.testing.expectError(error.BadManifest, parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"transition\"\nversion = \"1\"\nduration = 600\nbuild = \"make\"\n"));
 	try std.testing.expectError(error.BadManifest, parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"theme\"\nversion = \"1\"\nduration = 600\nbuild = \"make\"\nprovides = [\"a\"]\n"));
+	try std.testing.expectEqualStrings("unknown manifest key", manifest_reason);
 }

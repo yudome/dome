@@ -30,13 +30,9 @@ pub const Supervisor = struct {
 	}
 
 	pub fn provider(self: *Supervisor) hubmod.Provider {
-		return .{ .key = "supervisor", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Supervisor, "supervisor", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Supervisor = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Supervisor) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -78,7 +74,7 @@ pub const Supervisor = struct {
 		if (previous and (was_shell != shell_now or was_launcher != launcher_now)) self.hub.publish();
 	}
 
-	fn render(self: *Supervisor, writer: *Writer) !void {
+	pub fn render(self: *Supervisor, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

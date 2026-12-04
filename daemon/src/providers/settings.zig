@@ -53,13 +53,9 @@ pub const Settings = struct {
 	}
 
 	pub fn provider(self: *Settings) hubmod.Provider {
-		return .{ .key = "display", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Settings, "display", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Settings = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Settings) !void {
 		const thread = try std.Thread.spawn(.{}, watchLoop, .{self});
@@ -136,7 +132,7 @@ pub const Settings = struct {
 		}
 	}
 
-	fn render(self: *Settings, writer: *Writer) !void {
+	pub fn render(self: *Settings, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

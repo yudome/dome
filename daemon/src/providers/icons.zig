@@ -5,7 +5,7 @@ const iconsmod = @import("../primitives/icons.zig");
 const json = @import("../primitives/json.zig");
 const sleep = @import("../primitives/sleep.zig");
 const proc = @import("../primitives/proc.zig");
-const linux = std.os.linux;
+const watch = @import("../primitives/watch.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -45,13 +45,18 @@ pub const Icons = struct {
 	}
 
 	pub fn provider(self: *Icons) hubmod.Provider {
-		return .{ .key = "icons", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Icons, "icons", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Icons = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Icons, value: json.Value) void {
+		if (json.field(value, "want")) |list| {
+			for (json.list(list)) |item| self.want(json.text(item));
+		}
+
+		const pid = json.integer(json.field(value, "pid"));
+		if (pid > 0) self.wantPid(pid);
 	}
+
 
 	pub fn attach(self: *Icons, apps: *appsmod.Apps) void {
 		self.apps = apps;
@@ -91,24 +96,18 @@ pub const Icons = struct {
 	}
 
 	fn watchTheme(self: *Icons) void {
-		var dir_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
-		const dir = self.configDir(dir_buf[0..std.fs.max_path_bytes]) catch return;
-		dir_buf[dir.len] = 0;
-		const fd = linux.inotify_init1(linux.IN.CLOEXEC);
-		if (linux.errno(fd) != .SUCCESS) return;
-		const watch = linux.inotify_add_watch(@intCast(fd), dir_buf[0..dir.len :0], linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO | linux.IN.CREATE);
-		if (linux.errno(watch) != .SUCCESS) return;
+		var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+		var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+		const dir = self.configDir(&dir_buf) catch return;
+		const path = std.fmt.bufPrint(&path_buf, "{s}/kdeglobals", .{dir}) catch return;
+		watch.watchFile(self.io, self.allocator, path, self, themeChanged) catch {};
+	}
 
-		var buffer: [4096]u8 align(@alignOf(linux.inotify_event)) = undefined;
-		while (true) {
-			const read = linux.read(@intCast(fd), &buffer, buffer.len);
-			if (linux.errno(read) == .INTR) continue;
-			if (linux.errno(read) != .SUCCESS or read == 0) return;
-			if (!mentions(buffer[0..read], "kdeglobals")) continue;
-			// ponytail: a fixed settle delay so KDE's own icon reload lands before the shell asks again; an explicit KIconLoader dbus hook would be exact
-			sleep.ms(theme_settle_ms);
-			if (self.readTheme()) self.hub.publish();
-		}
+	fn themeChanged(ctx: *anyopaque) void {
+		const self: *Icons = @ptrCast(@alignCast(ctx));
+		// ponytail: a fixed settle delay so KDE's own icon reload lands before the shell asks again; an explicit KIconLoader dbus hook would be exact
+		sleep.ms(theme_settle_ms);
+		if (self.readTheme()) self.hub.publish();
 	}
 
 	fn appsChanged(ctx: *anyopaque) void {
@@ -365,7 +364,7 @@ pub const Icons = struct {
 		if (changed) self.hub.publish();
 	}
 
-	fn render(self: *Icons, writer: *Writer) !void {
+	pub fn render(self: *Icons, writer: *Writer) !void {
 		self.warm(false);
 
 		self.mutex.lockUncancelable(self.io);
@@ -409,18 +408,6 @@ pub const Icons = struct {
 		_ = arena;
 	}
 };
-
-fn mentions(bytes: []const u8, wanted: []const u8) bool {
-	var offset: usize = 0;
-	while (offset + @sizeOf(linux.inotify_event) <= bytes.len) {
-		const event: *align(1) const linux.inotify_event = @ptrCast(&bytes[offset]);
-		const start = offset + @sizeOf(linux.inotify_event);
-		offset = start + event.len;
-		const name = std.mem.sliceTo(bytes[start..@min(offset, bytes.len)], 0);
-		if (std.mem.eql(u8, name, wanted)) return true;
-	}
-	return false;
-}
 
 fn themeOf(body: []const u8) []const u8 {
 	var in_icons = false;

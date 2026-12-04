@@ -48,7 +48,8 @@ test {
 	_ = @import("primitives/limits.zig");
 	_ = @import("providers/subscriptions.zig");
 	_ = @import("providers/supervisor.zig");
-	_ = @import("providers/versions.zig");
+	_ = @import("providers/tray.zig");
+	_ = @import("providers/vms/nvidia.zig");
 	_ = @import("providers/windows.zig");
 	_ = @import("mem.zig");
 	_ = @import("tiles.zig");

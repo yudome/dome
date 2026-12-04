@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../hub.zig");
+const json = @import("../primitives/json.zig");
 const config = @import("../primitives/config.zig");
 const proc = @import("../primitives/proc.zig");
 const paths = @import("../primitives/paths.zig");
@@ -30,11 +31,14 @@ pub const AgentName = struct {
 	}
 
 	pub fn provider(self: *AgentName) hubmod.Provider {
-		return .{ .key = "agentName", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(AgentName, "agentName", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *AgentName = @ptrCast(@alignCast(ctx));
+	pub fn onCommand(self: *AgentName, value: json.Value) void {
+		self.set(json.textAt(value, "set"));
+	}
+
+	pub fn render(self: *AgentName, writer: *Writer) !void {
 
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);

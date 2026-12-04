@@ -86,13 +86,39 @@ pub const Network = struct {
 	}
 
 	pub fn provider(self: *Network) hubmod.Provider {
-		return .{ .key = "network", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Network, "network", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Network = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
+	pub fn onCommand(self: *Network, value: json.Value) void {
+		if (json.flag(value, "scan")) self.scan(true);
+
+		if (json.field(value, "connect")) |target| {
+			const ssid = json.textAt(target, "ssid");
+			const password = json.textAt(target, "password");
+
+			if (ssid.len > 0) self.connect(ssid, password);
+		}
+
+		if (json.field(value, "radio")) |target| self.setRadio(json.flag(target, "on"));
+
+		if (json.field(value, "use")) |target| {
+			const kind = json.textAt(target, "kind");
+
+			if (kind.len > 0) self.useKind(kind);
+		}
+
+		if (json.field(value, "dns")) |target| {
+			self.dnsCmd(json.textAt(target, "action"), json.textAt(target, "server"));
+		}
+
+		if (json.field(value, "inject")) |target| {
+			self.inject(target);
+		}
+
+		if (json.flag(value, "speed")) self.speedTest();
+		if (json.flag(value, "speedCancel")) self.speedCancel();
 	}
+
 
 	pub fn start(self: *Network) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -327,7 +353,8 @@ pub const Network = struct {
 		self.mutex.unlock(self.io);
 	}
 
-	pub fn dnsCmd(self: *Network, action: []const u8, server: []const u8) void {
+	pub fn dnsCmd(self: *Network, action: []const u8, raw_server: []const u8) void {
+		const server = std.mem.trim(u8, raw_server, " \t\r\n");
 		self.mutex.lockUncancelable(self.io);
 		const iface = self.allocator.dupe(u8, self.iface) catch {
 			self.mutex.unlock(self.io);
@@ -347,7 +374,7 @@ pub const Network = struct {
 			return;
 		}
 
-		const reset = std.mem.eql(u8, action, "reset");
+		const reset = std.mem.eql(u8, action, "reset") or (std.mem.eql(u8, action, "set") and server.len == 0);
 		const write = std.mem.eql(u8, action, "set") and server.len > 0;
 		if (!reset and !write) return;
 
@@ -628,7 +655,7 @@ pub const Network = struct {
 		self.setStr(slot, value);
 	}
 
-	fn render(self: *Network, writer: *Writer) !void {
+	pub fn render(self: *Network, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -648,6 +675,10 @@ pub const Network = struct {
 		var scale: f64 = 1;
 
 		for (history) |entry| scale = @max(scale, @max(entry.down, entry.up));
+
+		const known = try wifi.wifiOut(arena, self, true);
+		const other = try wifi.wifiOut(arena, self, false);
+		const adapters = try wifi.adaptersOut(arena, self);
 
 		const out = views.Out{
 			.iface = self.iface,
@@ -671,10 +702,14 @@ pub const Network = struct {
 			.dns = self.dns,
 			.dnsPending = self.dns_pending,
 			.dnsError = self.dns_error,
-			.wifi = try wifi.wifiOut(arena, self),
+			.wifiKnown = known,
+			.wifiOther = other,
 			.radio = self.radio,
 			.hasWifi = self.hasWifi(),
-			.adapters = try wifi.adaptersOut(arena, self),
+			.adapters = adapters,
+			.ethernet = views.adapterOf(adapters, "ethernet"),
+			.wifiAdapter = views.adapterOf(adapters, "wifi"),
+			.wifiBars = views.barsInUse(&.{ known, other }),
 			.wifiPending = self.wifi_pending,
 			.wifiError = self.wifi_error,
 			.wifiAsk = self.wifi_ask,

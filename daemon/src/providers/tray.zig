@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../hub.zig");
+const json = @import("../primitives/json.zig");
 const png = @import("../primitives/png.zig");
 const proc = @import("../primitives/proc.zig");
 
@@ -47,10 +48,28 @@ const RowOut = struct {
 	id: []const u8,
 	title: []const u8,
 	icon: []const u8,
+	iconNames: [2][]const u8,
 	status: []const u8,
 	hasMenu: bool,
 	itemIsMenu: bool,
 };
+
+/// An `image://icon/<name>?…` icon is looked up by name, the plain one before its `-symbolic` twin.
+fn themedNames(icon: []const u8) [2][]const u8 {
+	const prefix = "image://icon/";
+	if (!std.mem.startsWith(u8, icon, prefix)) return .{ "", "" };
+	const rest = icon[prefix.len..];
+	const name = rest[0 .. std.mem.indexOfScalar(u8, rest, '?') orelse rest.len];
+	const plain = if (std.mem.endsWith(u8, name, "-symbolic")) name[0 .. name.len - "-symbolic".len] else name;
+	return .{ plain, name };
+}
+
+test "tray icon urls yield the plain then the symbolic name" {
+	const names = themedNames("image://icon/nm-signal-75-symbolic?fallback=x");
+	try std.testing.expectEqualStrings("nm-signal-75", names[0]);
+	try std.testing.expectEqualStrings("nm-signal-75-symbolic", names[1]);
+	try std.testing.expectEqualStrings("", themedNames("/tmp/a.png")[0]);
+}
 
 pub const Tray = struct {
 	allocator: Allocator,
@@ -75,7 +94,15 @@ pub const Tray = struct {
 	}
 
 	pub fn provider(self: *Tray) hubmod.Provider {
-		return .{ .key = "tray", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Tray, "tray", self);
+	}
+
+	pub fn onCommand(self: *Tray, value: json.Value) void {
+		const key = json.textAt(value, "key");
+
+		if (json.field(value, "activate")) |kind| self.activate(key, @intCast(json.integer(kind)));
+		if (json.field(value, "menu")) |id| self.menuEvent(key, @intCast(json.integer(id)));
+		if (json.flag(value, "open")) self.menuOpen(key);
 	}
 
 	pub fn start(self: *Tray) !void {
@@ -181,8 +208,7 @@ pub const Tray = struct {
 		c.tb_menu_open(copy.ptr);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Tray = @ptrCast(@alignCast(ctx));
+	pub fn render(self: *Tray, writer: *Writer) !void {
 
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -197,6 +223,7 @@ pub const Tray = struct {
 				.id = row.id,
 				.title = row.title,
 				.icon = row.icon,
+				.iconNames = themedNames(row.icon),
 				.status = row.status,
 				.hasMenu = row.has_menu,
 				.itemIsMenu = row.item_is_menu,

@@ -48,13 +48,9 @@ pub const Codex = struct {
 	}
 
 	pub fn provider(self: *Codex) hubmod.Provider {
-		return .{ .key = "codex", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Codex, "codex", self);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Codex = @ptrCast(@alignCast(ctx));
-		try self.render(writer);
-	}
 
 	pub fn start(self: *Codex) !void {
 		const watcher = try std.Thread.spawn(.{}, watchLoop, .{self});
@@ -245,7 +241,7 @@ pub const Codex = struct {
 		}
 	}
 
-	fn render(self: *Codex, writer: *Writer) !void {
+	pub fn render(self: *Codex, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 

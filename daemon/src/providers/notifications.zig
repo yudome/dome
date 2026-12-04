@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../hub.zig");
+const json = @import("../primitives/json.zig");
 const config = @import("../primitives/config.zig");
 const png = @import("../primitives/png.zig");
 const proc = @import("../primitives/proc.zig");
@@ -112,7 +113,19 @@ pub const Notifications = struct {
 	}
 
 	pub fn provider(self: *Notifications) hubmod.Provider {
-		return .{ .key = "notifications", .ctx = self, .render = renderThunk };
+		return hubmod.Provider.of(Notifications, "notifications", self);
+	}
+
+	pub fn onCommand(self: *Notifications, value: json.Value) void {
+		if (json.flag(value, "dismissAll")) self.dismissAll();
+
+		const dismiss_id = json.integer(json.field(value, "dismiss"));
+		if (dismiss_id > 0) self.dismiss(@intCast(dismiss_id));
+
+		if (json.field(value, "invoke")) |target| {
+			const id = json.integer(json.field(target, "id"));
+			if (id > 0) self.invoke(@intCast(id), json.textAt(target, "key"));
+		}
 	}
 
 	pub fn start(self: *Notifications) !void {
@@ -323,8 +336,7 @@ pub const Notifications = struct {
 		c.nb_emit_action(id, copy.ptr);
 	}
 
-	fn renderThunk(ctx: *anyopaque, writer: *Writer) anyerror!void {
-		const self: *Notifications = @ptrCast(@alignCast(ctx));
+	pub fn render(self: *Notifications, writer: *Writer) !void {
 
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);

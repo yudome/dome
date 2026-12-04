@@ -1,4 +1,5 @@
 const std = @import("std");
+const proc = @import("primitives/proc.zig");
 const wayland = @import("primitives/wayland.zig");
 
 const Io = std.Io;
@@ -65,26 +66,11 @@ pub fn run(io: Io, args: []const []const u8) !void {
 
 fn noop(_: ?*anyopaque, _: c_int, _: [*:0]const u8, _: [*:0]const u8, _: f64) callconv(.c) void {}
 
-fn cpuTicks(io: Io) i64 {
-	var buffer: [1024]u8 = undefined;
-	const raw = std.Io.Dir.cwd().readFile(io, "/proc/self/stat", &buffer) catch return 0;
-	const close = std.mem.lastIndexOfScalar(u8, raw, ')') orelse return 0;
-	var fields = std.mem.tokenizeScalar(u8, raw[close + 2 ..], ' ');
-	var index: usize = 0;
-	var total: i64 = 0;
-	while (fields.next()) |field| : (index += 1) {
-		if (index == 11 or index == 12) total += std.fmt.parseInt(i64, field, 10) catch 0;
-		if (index > 12) break;
-	}
-	return total;
-}
 
-fn rssKb(io: Io) i64 {
-	var buffer: [4096]u8 = undefined;
-	const raw = std.Io.Dir.cwd().readFile(io, "/proc/self/status", &buffer) catch return 0;
-	const at = std.mem.indexOf(u8, raw, "VmRSS:") orelse return 0;
-	var fields = std.mem.tokenizeAny(u8, raw[at + 6 ..], " \t\n");
-	return std.fmt.parseInt(i64, fields.next() orelse "0", 10) catch 0;
+
+fn selfTicks(io: Io) i64 {
+	var buffer: [1024]u8 = undefined;
+	return proc.parseTicks(std.Io.Dir.cwd().readFile(io, "/proc/self/stat", &buffer) catch return 0);
 }
 
 fn sleepMs(io: Io, ms: i64) void {
@@ -105,11 +91,11 @@ fn live(io: Io, path: []const u8, seconds: u32) !void {
 
 	const hz = 100.0;
 	const a = wayland.stats();
-	const cpu_a = cpuTicks(io);
+	const cpu_a = selfTicks(io);
 	const start = Io.Clock.awake.now(io);
 	sleepMs(io, @as(i64, seconds) * 1000);
 	const b = wayland.stats();
-	const cpu_b = cpuTicks(io);
+	const cpu_b = selfTicks(io);
 	const secs = @as(f64, @floatFromInt(start.durationTo(Io.Clock.awake.now(io)).nanoseconds)) / 1e9;
 	const per = struct {
 		fn rate(x: c_long, y: c_long, s: f64) f64 {
@@ -119,17 +105,17 @@ fn live(io: Io, path: []const u8, seconds: u32) !void {
 	std.debug.print("{s}  {s}: {d:.1} commits/s  {d:.1} decoded/s  {d:.1} presented/s  {d} dropped  cpu {d:.1}%  rss {d} kB\n", .{
 		std.fs.path.basename(path), if (video) "playing" else "idle",
 		per.rate(a.commits, b.commits, secs), per.rate(a.decoded, b.decoded, secs), per.rate(a.presented, b.presented, secs),
-		b.dropped - a.dropped, @as(f64, @floatFromInt(cpu_b - cpu_a)) / hz / secs * 100, rssKb(io),
+		b.dropped - a.dropped, @as(f64, @floatFromInt(cpu_b - cpu_a)) / hz / secs * 100, proc.rssKb(io, std.heap.smp_allocator, std.os.linux.getpid()),
 	});
 	if (!video) return;
 
 	wayland.pause(true);
 	sleepMs(io, 1000);
 	const c = wayland.stats();
-	const cpu_c = cpuTicks(io);
+	const cpu_c = selfTicks(io);
 	sleepMs(io, 3000);
 	const d = wayland.stats();
-	std.debug.print("{s}  paused: {d} commits  {d} decoded in 3s  cpu {d:.2}%\n", .{ std.fs.path.basename(path), d.commits - c.commits, d.decoded - c.decoded, @as(f64, @floatFromInt(cpuTicks(io) - cpu_c)) / hz / 3 * 100 });
+	std.debug.print("{s}  paused: {d} commits  {d} decoded in 3s  cpu {d:.2}%\n", .{ std.fs.path.basename(path), d.commits - c.commits, d.decoded - c.decoded, @as(f64, @floatFromInt(selfTicks(io) - cpu_c)) / hz / 3 * 100 });
 
 	wayland.pause(false);
 	wayland.settle();
