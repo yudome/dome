@@ -29,6 +29,7 @@ test {
 	_ = @import("providers/config.zig");
 	_ = @import("providers/network.zig");
 	_ = @import("providers/network_out.zig");
+	_ = @import("providers/network_wifi.zig");
 	_ = @import("providers/audio.zig");
 	_ = @import("providers/wallpaper.zig");
 	_ = @import("providers/ink.zig");
@@ -41,6 +42,7 @@ test {
 	_ = @import("providers/files/build.zig");
 	_ = @import("providers/files/recent.zig");
 	_ = @import("providers/files/follow.zig");
+	_ = @import("providers/files/search.zig");
 	_ = @import("providers/clipwatch.zig");
 	_ = @import("providers/icons.zig");
 	_ = @import("primitives/icons.zig");
