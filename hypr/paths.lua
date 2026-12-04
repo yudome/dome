@@ -1,18 +1,9 @@
 local repo = require("repo")
 
-local rel = "cache/.shell"
-local file = io.open(repo .. "/shell/config/paths.toml", "r")
-if file then
-	for line in file:lines() do
-		local found = line:match('^%s*cacheDir%s*=%s*"([^"]+)"')
-		if found then
-			rel = found
-			break
-		end
-	end
-	file:close()
-end
+local pipe = io.popen("bash '" .. repo .. "/vm/paths.sh' '" .. repo .. "'")
+local cache = pipe and pipe:read("*l") or nil
+if pipe then pipe:close() end
 
 return {
-	cache = repo .. "/" .. rel,
+	cache = cache or (repo .. "/cache/.shell"),
 }

@@ -6,19 +6,7 @@ function capture(command)
 end
 function cache_dir()
 	local repo = os.projectdir()
-	local rel = "cache/.shell"
-	local file = io.open(path.join(repo, "shell", "config", "paths.toml"), "r")
-	if file then
-		for line in file:lines() do
-			local found = line:match('^%s*cacheDir%s*=%s*"([^"]+)"')
-			if found then
-				rel = found
-				break
-			end
-		end
-		file:close()
-	end
-	return path.join(repo, rel)
+	return capture(string.format("bash '%s' '%s'", path.join(repo, "vm", "paths.sh"), repo))
 end
 function cache_file(name)
 	return path.join(cache_dir(), name)
