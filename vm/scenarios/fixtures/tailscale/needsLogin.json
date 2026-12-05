@@ -1,0 +1,16 @@
+{
+  "Version": "1.78.1",
+  "TUN": true,
+  "BackendState": "NeedsLogin",
+  "Self": {
+    "HostName": "yudae",
+    "DNSName": "yudae.tailnet-abc.ts.net.",
+    "UserID": 0,
+    "TailscaleIPs": ["fd7a:115c:a1e0::1"]
+  },
+  "CurrentTailnet": {
+    "Name": "example.com"
+  },
+  "Peer": null,
+  "User": null
+}

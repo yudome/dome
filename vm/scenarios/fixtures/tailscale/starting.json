@@ -1,0 +1,19 @@
+{
+  "Version": "1.78.1",
+  "TUN": true,
+  "BackendState": "Starting",
+  "Self": {
+    "HostName": "yudae",
+    "DNSName": "yudae.tailnet-abc.ts.net.",
+    "UserID": 812345678,
+    "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1"],
+    "Online": true
+  },
+  "CurrentTailnet": {
+    "Name": "example.com",
+    "MagicDNSSuffix": "tailnet-abc.ts.net",
+    "MagicDNSEnabled": true
+  },
+  "Peer": null,
+  "User": null
+}

@@ -1,0 +1,66 @@
+{
+  "Version": "1.78.1",
+  "TUN": true,
+  "BackendState": "Running",
+  "Self": {
+    "ID": "n1234",
+    "HostName": "yudae",
+    "DNSName": "yudae.tailnet-abc.ts.net.",
+    "UserID": 812345678,
+    "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1"],
+    "Online": true,
+    "ExitNode": false
+  },
+  "Health": [],
+  "MagicDNSSuffix": "tailnet-abc.ts.net",
+  "CurrentTailnet": {
+    "Name": "example.com",
+    "MagicDNSSuffix": "tailnet-abc.ts.net",
+    "MagicDNSEnabled": true
+  },
+  "Peer": {
+    "nodekey:phone": {
+      "ID": "n2345",
+      "HostName": "phone",
+      "DNSName": "phone.tailnet-abc.ts.net.",
+      "UserID": 812345678,
+      "TailscaleIPs": ["100.101.102.104", "fd7a:115c:a1e0::2"],
+      "Online": true,
+      "ExitNode": false
+    },
+    "nodekey:laptop": {
+      "ID": "n3456",
+      "HostName": "",
+      "DNSName": "laptop.tailnet-abc.ts.net.",
+      "UserID": 812345678,
+      "TailscaleIPs": ["fd7a:115c:a1e0::3", "100.101.102.105"],
+      "Online": false,
+      "ExitNode": false
+    },
+    "nodekey:alpha": {
+      "ID": "n4567",
+      "HostName": "alpha",
+      "DNSName": "alpha.tailnet-abc.ts.net.",
+      "UserID": 812345678,
+      "TailscaleIPs": ["100.101.102.106"],
+      "Online": true
+    },
+    "nodekey:beta": {
+      "ID": "n5678",
+      "HostName": "beta",
+      "DNSName": "beta.tailnet-abc.ts.net.",
+      "UserID": 812345678,
+      "TailscaleIPs": ["100.101.102.107"],
+      "Online": false
+    }
+  },
+  "User": {
+    "812345678": {
+      "ID": 812345678,
+      "LoginName": "user@example.com",
+      "DisplayName": "User",
+      "ProfilePicURL": "http://127.0.0.1:8099/avatar.png",
+      "Roles": []
+    }
+  }
+}
