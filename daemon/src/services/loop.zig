@@ -95,7 +95,7 @@ pub const Loop = struct {
 
 	fn park(self: *Loop) void {
 		while (self.signal.swap(0, .acq_rel) == 0) {
-			_ = linux.futex_3arg(&self.signal, .{ .cmd = .WAIT, .private = true }, 0);
+			_ = linux.futex_4arg(&self.signal, .{ .cmd = .WAIT, .private = true }, 0, null);
 		}
 	}
 
