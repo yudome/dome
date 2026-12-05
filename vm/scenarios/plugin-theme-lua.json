@@ -2,7 +2,7 @@
   "context": { "cores": 2, "mem": 4096, "gl": true },
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 60000 },
-    { "do": "wait", "until": "exec:pgrep -x yudaemond", "timeout": 60000 },
+    { "do": "wait", "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/build/bin/yudaemond state >/dev/null", "timeout": 60000 },
     { "do": "wait", "until": "exec:pgrep -x quickshell", "timeout": 60000 },
     { "do": "exec", "cmd": "d=/home/user/.local/share/yudae/plugins/lua-theme; mkdir -p $d; printf 'id = \"lua-theme\"\\nkind = \"theme\"\\nversion = \"1\"\\nbuild = \"lua build.lua\"\\nprovides = [\"theme.toml\"]\\n' > $d/plugin.toml; printf 'local f = assert(io.open(os.getenv(\"OUT\") .. \"/theme.toml\", \"w\")); f:write(\"[colors]\\\\nsurface = \\\\\"#123456\\\\\"\\\\n\"); f:close()\\n' > $d/build.lua", "code": 0 },
     { "do": "exec", "cmd": "mkdir -p /home/user/.local/state/yudae && printf 'load = [\"lua-theme\"]\\n' > /home/user/.local/state/yudae/plugins.toml", "code": 0 },

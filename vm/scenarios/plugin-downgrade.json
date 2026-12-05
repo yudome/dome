@@ -12,7 +12,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x yudaemond",
+      "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/build/bin/yudaemond state >/dev/null",
       "timeout": 60000
     },
     {
