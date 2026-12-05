@@ -1111,6 +1111,54 @@ const Posted = struct {
 	}
 };
 
+test "the event stream drives the face state machine" {
+	const io = std.testing.io;
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const allocator = arena.allocator();
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	var client = http.Client.init(allocator, io);
+	const provider = try Opencode.create(allocator, io, &hub, &client);
+
+	try std.testing.expectEqualStrings("idle", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"a\"}}");
+	try std.testing.expectEqualStrings("working", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"session.execution.failed\",\"data\":{\"sessionID\":\"a\",\"error\":{\"message\":\"boom\"}}}");
+	try std.testing.expectEqualStrings("error", provider.faceState());
+	try std.testing.expectEqualStrings("boom", provider.detail());
+
+	provider.handleEvent("{\"type\":\"permission.asked\",\"data\":{\"sessionID\":\"a\",\"message\":\"allow?\"}}");
+	try std.testing.expectEqualStrings("blocked", provider.faceState());
+	try std.testing.expectEqualStrings("allow?", provider.detail());
+
+	provider.handleEvent("{\"type\":\"permission.replied\",\"data\":{\"sessionID\":\"a\"}}");
+	try std.testing.expectEqualStrings("error", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"a\"}}");
+	try std.testing.expectEqualStrings("working", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"a\"}}");
+	try std.testing.expectEqualStrings("idle", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"form.created\",\"data\":{\"sessionID\":\"b\",\"title\":\"pick\"}}");
+	try std.testing.expectEqualStrings("blocked", provider.faceState());
+	try std.testing.expectEqualStrings("pick", provider.detail());
+
+	provider.handleEvent("{\"type\":\"form.cancelled\",\"data\":{\"sessionID\":\"b\"}}");
+	try std.testing.expectEqualStrings("idle", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"session.status\",\"data\":{\"sessionID\":\"c\",\"status\":{\"type\":\"busy\"}}}");
+	try std.testing.expectEqualStrings("working", provider.faceState());
+
+	provider.handleEvent("{\"type\":\"session.idle\",\"data\":{\"sessionID\":\"c\"}}");
+	try std.testing.expectEqualStrings("idle", provider.faceState());
+
+	provider.handleEvent("not json at all");
+	try std.testing.expectEqualStrings("idle", provider.faceState());
+}
+
 test "a finished session posts a notification" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();

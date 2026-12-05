@@ -1,10 +1,7 @@
 const std = @import("std");
-const hubmod = @import("../core/hub.zig");
-const http = @import("../lib/net/http.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
 const sock = @import("../lib/sys/sock.zig");
-const opencode = @import("../providers/agents/opencode.zig");
 
 const gpa = std.heap.smp_allocator;
 const Io = std.Io;
@@ -18,9 +15,6 @@ pub fn run(io: Io, args: []const []const u8) !void {
 	var file_writer = std.Io.File.stdout().writer(io, &buffer);
 	const w = &file_writer.interface;
 
-	try w.writeAll("state machine\n");
-	try machine(io, w);
-
 	try w.writeAll("live\n");
 	try live(io, w);
 
@@ -33,51 +27,6 @@ pub fn run(io: Io, args: []const []const u8) !void {
 
 	try w.writeAll("parity ok\n");
 	try w.flush();
-}
-
-fn machine(io: Io, w: *std.Io.Writer) !void {
-	var hub: hubmod.Hub = .{ .allocator = gpa, .io = io };
-	var client = http.Client.init(gpa, io);
-	const provider = try opencode.Opencode.create(gpa, io, &hub, &client);
-
-	// The url is empty on purpose: no network is touched, only events are fed.
-	try expect(w, "empty is idle", provider.faceState(), "idle");
-
-	provider.handleEvent("{\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"a\"}}");
-	try expect(w, "started is working", provider.faceState(), "working");
-
-	provider.handleEvent("{\"type\":\"session.execution.failed\",\"data\":{\"sessionID\":\"a\",\"error\":{\"message\":\"boom\"}}}");
-	try expect(w, "failed is error", provider.faceState(), "error");
-	try expect(w, "failure text", provider.detail(), "boom");
-
-	provider.handleEvent("{\"type\":\"permission.asked\",\"data\":{\"sessionID\":\"a\",\"message\":\"allow?\"}}");
-	try expect(w, "permission blocks", provider.faceState(), "blocked");
-	try expect(w, "permission text", provider.detail(), "allow?");
-
-	provider.handleEvent("{\"type\":\"permission.replied\",\"data\":{\"sessionID\":\"a\"}}");
-	try expect(w, "reply clears block", provider.faceState(), "error");
-
-	provider.handleEvent("{\"type\":\"session.execution.started\",\"data\":{\"sessionID\":\"a\"}}");
-	try expect(w, "restart is working", provider.faceState(), "working");
-
-	provider.handleEvent("{\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"a\"}}");
-	try expect(w, "success returns to idle", provider.faceState(), "idle");
-
-	provider.handleEvent("{\"type\":\"form.created\",\"data\":{\"sessionID\":\"b\",\"title\":\"pick\"}}");
-	try expect(w, "form blocks", provider.faceState(), "blocked");
-	try expect(w, "form text", provider.detail(), "pick");
-
-	provider.handleEvent("{\"type\":\"form.cancelled\",\"data\":{\"sessionID\":\"b\"}}");
-	try expect(w, "cancel clears block", provider.faceState(), "idle");
-
-	provider.handleEvent("{\"type\":\"session.status\",\"data\":{\"sessionID\":\"c\",\"status\":{\"type\":\"busy\"}}}");
-	try expect(w, "status busy is working", provider.faceState(), "working");
-
-	provider.handleEvent("{\"type\":\"session.idle\",\"data\":{\"sessionID\":\"c\"}}");
-	try expect(w, "idle event settles", provider.faceState(), "idle");
-
-	provider.handleEvent("not json at all");
-	try expect(w, "garbage keeps state", provider.faceState(), "idle");
 }
 
 fn live(io: Io, w: *std.Io.Writer) !void {

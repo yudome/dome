@@ -4,6 +4,7 @@ const proc = @import("../../lib/sys/proc.zig");
 const cachepaths = @import("../../lib/sys/paths.zig");
 const image = @import("../../lib/media/image.zig");
 const wayland = @import("../../lib/desktop/wayland.zig");
+const loop = @import("../../services/loop.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -37,7 +38,8 @@ pub const Stills = struct {
 	mutex: std.Io.Mutex = .init,
 	entries: std.StringHashMapUnmanaged(Entry) = .empty,
 	queue: std.ArrayListUnmanaged([]u8) = .empty,
-	working: bool = false,
+	worker: loop.Loop = .{ .interval_ms = 0 },
+	started: bool = false,
 	active: ?[]u8 = null,
 	analysed: ?Hook = null,
 
@@ -89,18 +91,21 @@ pub const Stills = struct {
 				self.queue.append(self.allocator, copy) catch self.allocator.free(copy);
 			}
 		}
-		const start = !self.working and self.queue.items.len > 0;
-		if (start) self.working = true;
+		const start = !self.started and self.queue.items.len > 0;
+		if (start) self.started = true;
+		const pending = self.queue.items.len > 0;
 		self.mutex.unlock(self.io);
 
-		if (!start) return;
-		const thread = std.Thread.spawn(.{}, work, .{self}) catch {
-			self.mutex.lockUncancelable(self.io);
-			self.working = false;
-			self.mutex.unlock(self.io);
-			return;
-		};
-		thread.detach();
+		if (start) {
+			const thread = std.Thread.spawn(.{}, work, .{self}) catch {
+				self.mutex.lockUncancelable(self.io);
+				self.started = false;
+				self.mutex.unlock(self.io);
+				return;
+			};
+			thread.detach();
+		}
+		if (pending) self.worker.wake();
 	}
 
 	pub fn setActive(self: *Stills, path: []const u8) void {
@@ -111,10 +116,13 @@ pub const Stills = struct {
 	}
 
 	fn work(self: *Stills) void {
+		self.worker.runQueue(Stills, self, drain);
+	}
+
+	fn drain(self: *Stills) void {
 		while (true) {
 			self.mutex.lockUncancelable(self.io);
 			const next = self.queue.pop();
-			if (next == null) self.working = false;
 			self.mutex.unlock(self.io);
 
 			const path = next orelse return;
