@@ -1,6 +1,6 @@
 const std = @import("std");
-const proc = @import("proc.zig");
-const json = @import("json.zig");
+const proc = @import("../sys/proc.zig");
+const json = @import("../text/json.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

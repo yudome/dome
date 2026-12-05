@@ -21,6 +21,7 @@ pub const Client = struct {
 	allocator: Allocator,
 	io: Io,
 	http: std.http.Client,
+	user_agent: []const u8 = "yudaemond",
 
 	pub fn init(allocator: Allocator, io: Io) Client {
 		return .{
@@ -35,7 +36,7 @@ pub const Client = struct {
 		errdefer out.deinit();
 
 		var headers: Headers = .{
-			.user_agent = .{ .override = "yudaemond" },
+			.user_agent = .{ .override = self.user_agent },
 			.accept_encoding = .{ .override = "identity" },
 		};
 

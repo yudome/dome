@@ -1,5 +1,5 @@
 const std = @import("std");
-const exec = @import("exec.zig");
+const exec = @import("../sys/exec.zig");
 const fmt = @import("fmt.zig");
 
 const Io = std.Io;

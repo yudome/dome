@@ -100,3 +100,12 @@ test "civil dates round trip" {
 test "round2 keeps two decimals" {
 	try std.testing.expectEqual(@as(f64, 1.23), round2(1.2349));
 }
+
+pub fn kbText(arena: Allocator, kb: i64) ![]const u8 {
+	const value: f64 = @floatFromInt(kb);
+
+	if (kb >= 1024 * 1024) return std.fmt.allocPrint(arena, "{d:.1} GB", .{value / 1024 / 1024});
+	if (kb >= 1024) return std.fmt.allocPrint(arena, "{d:.1} MB", .{value / 1024});
+
+	return std.fmt.allocPrint(arena, "{d} KB", .{kb});
+}

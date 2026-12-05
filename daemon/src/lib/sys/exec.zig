@@ -122,3 +122,32 @@ fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: 
 	return .{ .code = code, .out = try multi.toOwnedSlice(0), .err = try multi.toOwnedSlice(1) };
 }
 
+pub fn line(allocator: Allocator, raw: []const u8) ![]u8 {
+	var out: std.ArrayList(u8) = .empty;
+	errdefer out.deinit(allocator);
+
+	var it = std.mem.tokenizeAny(u8, raw, " \t");
+	while (it.next()) |token| {
+		if (token[0] == '%') continue;
+		const mark = out.items.len;
+		if (mark > 0) try out.append(allocator, ' ');
+		const begin = out.items.len;
+		var index: usize = 0;
+		while (index < token.len) : (index += 1) {
+			if (token[index] == '%' and index + 1 < token.len) {
+				index += 1;
+				continue;
+			}
+			try out.append(allocator, token[index]);
+		}
+		if (out.items.len == begin) out.shrinkRetainingCapacity(mark);
+	}
+
+	return out.toOwnedSlice(allocator);
+}
+
+test "the exec line loses its field codes" {
+	const text = try line(std.testing.allocator, "/usr/bin/app %U --flag=a%b %f x%%");
+	defer std.testing.allocator.free(text);
+	try std.testing.expectEqualStrings("/usr/bin/app --flag=a x", text);
+}

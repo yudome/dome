@@ -1,6 +1,6 @@
 const std = @import("std");
-const proc = @import("proc.zig");
-const exec = @import("exec.zig");
+const proc = @import("../sys/proc.zig");
+const exec = @import("../sys/exec.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;

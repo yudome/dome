@@ -161,14 +161,6 @@ extern fn wr_decode(path: [*:0]const u8, want_w: c_int, want_h: c_int, out: *Ima
 extern fn wr_image_free(img: *Image) void;
 extern fn wr_is_video(path: [*:0]const u8) c_int;
 
-pub fn isVideoName(path: []const u8) bool {
-	const dot = std.mem.lastIndexOfScalar(u8, path, '.') orelse return false;
-	for ([_][]const u8{ ".mp4", ".webm", ".mkv", ".mov" }) |ext| {
-		if (std.ascii.eqlIgnoreCase(path[dot..], ext)) return true;
-	}
-	return false;
-}
-
 pub fn isVideo(path: [*:0]const u8) bool {
 	return wr_is_video(path) != 0;
 }
