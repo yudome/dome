@@ -1,11 +1,10 @@
 const std = @import("std");
+const clipboard = @import("../../lib/sys/clipboard.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
-const exec = @import("../../lib/sys/exec.zig");
 const looper = @import("../../services/loop.zig");
-const sleep = @import("../../lib/sys/sleep.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -49,44 +48,12 @@ pub const Watch = struct {
 		return .ok;
 	}
 
-	fn pidPath(self: *Watch, allocator: Allocator) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/yudaemond-clipwatch.pid", .{proc.runtimeDir(self.io, self.allocator)});
-	}
-
-	fn reap(self: *Watch) void {
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
-		const allocator = arena.allocator();
-		const path = self.pidPath(allocator) catch return;
-		const pid = std.fmt.parseInt(std.posix.pid_t, std.mem.trim(u8, proc.readFileOr(self.io, allocator, path), " \n"), 10) catch return;
-
-		const comm_path = std.fmt.allocPrint(allocator, "/proc/{d}/comm", .{pid}) catch return;
-		const comm = std.mem.trim(u8, proc.readFileOr(self.io, allocator, comm_path), " \n");
-
-		if (std.mem.eql(u8, comm, "wl-paste")) _ = std.posix.kill(pid, std.posix.SIG.KILL) catch {};
-	}
-
 	fn follow(self: *Watch) void {
-		self.reap();
+		clipboard.killStray(self.io, self.allocator);
 
-		var child = exec.spawn(self.io, .{
-			.argv = &.{ "wl-paste", "--watch", "sh", "-c", "cliphist store && echo" },
-			.stdin = .ignore,
-			.stdout = .pipe,
-			.stderr = .ignore,
-		}) catch return;
+		var child = clipboard.watch(self.io, self.allocator) catch return;
 
 		defer child.kill(self.io);
-
-		if (child.id) |id| {
-			var arena = std.heap.ArenaAllocator.init(self.allocator);
-			defer arena.deinit();
-
-			const path = self.pidPath(arena.allocator()) catch "";
-			const text = std.fmt.allocPrint(arena.allocator(), "{d}\n", .{id}) catch "";
-			if (path.len > 0) proc.writeFileAtomic(self.io, arena.allocator(), path, text) catch {};
-		}
 
 		const fd = child.stdout.?.handle;
 		var chunk: [256]u8 = undefined;
@@ -115,9 +82,9 @@ pub const Watch = struct {
 
 		const allocator = arena.allocator();
 
-		const top = exec.run(self.io, allocator, &.{ "sh", "-c", "cliphist list 2>/dev/null | head -n 1" }) catch return;
-		const at = std.mem.indexOfScalar(u8, top.out, '\t') orelse return;
-		const id = std.mem.trim(u8, top.out[0..at], " \t\r");
+		const top = clipboard.history(self.io, allocator, 1) catch return;
+		const at = std.mem.indexOfScalar(u8, top, '\t') orelse return;
+		const id = std.mem.trim(u8, top[0..at], " \t\r");
 		if (id.len == 0) return;
 
 		const times_path = self.statePath(allocator, "clip-times.txt") catch return;

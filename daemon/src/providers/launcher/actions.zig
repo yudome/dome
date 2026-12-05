@@ -103,22 +103,6 @@ pub fn runShell(io: Io, line: []const u8) void {
 	exec.detach(io, &.{ "sh", "-c", line }) catch {};
 }
 
-pub fn copy(io: Io, text: []const u8) void {
-	var child = exec.spawn(io, .{
-		.argv = &.{"wl-copy"},
-		.stdin = .pipe,
-		.stdout = .ignore,
-		.stderr = .ignore,
-	}) catch return;
-
-	if (child.stdin) |stdin| {
-		stdin.writeStreamingAll(io, text) catch {};
-		stdin.close(io);
-	}
-
-	_ = child.wait(io) catch {};
-}
-
 pub const Wake = struct {
 	sock: []u8,
 	pid: i64,

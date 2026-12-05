@@ -9,6 +9,7 @@ const calc = @import("../../lib/text/calc.zig");
 const json = @import("../../lib/text/json.zig");
 const strmod = @import("../../lib/text/str.zig");
 const exec = @import("../../lib/sys/exec.zig");
+const clipboard = @import("../../lib/sys/clipboard.zig");
 const http = @import("../../lib/net/http.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const environ = @import("../../lib/sys/environ.zig");
@@ -95,7 +96,6 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const max_results = 60;
-const clip_limit = 5 * 1024 * 1024;
 const file_after = 4;
 const first_pages = 2;
 const more_pages = 2;
@@ -527,8 +527,8 @@ pub const Launcher = struct {
 	}
 
 	pub fn refreshClips(self: *Launcher) void {
-		const result = exec.run(self.io, self.allocator, &.{ "sh", "-c", "cliphist list 2>/dev/null | head -n 60" }) catch return;
-		defer result.deinit(self.allocator);
+		const out = clipboard.history(self.io, self.allocator, 60) catch return;
+		defer self.allocator.free(out);
 
 		const sources_path = self.statePath(self.allocator, "clip-apps.txt") catch "";
 		defer if (sources_path.len > 0) self.allocator.free(sources_path);
@@ -545,7 +545,7 @@ pub const Launcher = struct {
 		const times = times_file.body;
 
 		var next: std.ArrayListUnmanaged(Clip) = .empty;
-		var lines = std.mem.splitScalar(u8, result.out, '\n');
+		var lines = std.mem.splitScalar(u8, out, '\n');
 
 		while (lines.next()) |line| {
 			const at = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
@@ -770,10 +770,7 @@ pub const Launcher = struct {
 			return;
 		}
 
-		const script = std.fmt.allocPrint(self.allocator, "cliphist decode {s} 2>/dev/null", .{id}) catch return;
-		defer self.allocator.free(script);
-
-		const result = exec.runWith(self.io, self.allocator, &.{ "sh", "-c", script }, .{ .limit = clip_limit }) catch return;
+		const result = clipboard.decode(self.io, self.allocator, id) catch return;
 		defer result.deinit(self.allocator);
 
 		if (imageMagic(result.out)) |extension| {
@@ -826,7 +823,7 @@ pub const Launcher = struct {
 
 		if (self.watch) |watch| watch.markSelf();
 
-		exec.detach(self.io, &.{ "sh", "-c", "cliphist decode \"$1\" | wl-copy", "sh", id }) catch {};
+		clipboard.restore(self.io, self.allocator, id);
 	}
 
 	pub fn killProcess(self: *Launcher, pid: i32) void {
@@ -952,21 +949,9 @@ pub const Launcher = struct {
 	}
 
 	pub fn copyText(self: *Launcher, text: []const u8) void {
-		const copy = self.allocator.dupe(u8, text) catch return;
-
-		const thread = std.Thread.spawn(.{}, copyThread, .{ self, copy }) catch {
-			self.allocator.free(copy);
-			return;
-		};
-		thread.detach();
-	}
-
-	fn copyThread(self: *Launcher, text: []u8) void {
-		defer self.allocator.free(text);
-
 		if (self.watch) |watch| watch.markSelf();
 
-		actions.copy(self.io, text);
+		clipboard.copyDetached(self.allocator, self.io, text);
 	}
 
 	fn build(self: *Launcher, arena: Allocator, mode: []const u8, search: []const u8) ![]Row {

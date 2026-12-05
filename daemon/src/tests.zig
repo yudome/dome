@@ -112,6 +112,7 @@ test {
 	_ = @import("bench/report.zig");
 	_ = @import("tools/parity.zig");
 	_ = @import("lib/sys/exec.zig");
+	_ = @import("lib/sys/clipboard.zig");
 	_ = @import("lib/text/calc.zig");
 	_ = @import("lib/text/span.zig");
 }
