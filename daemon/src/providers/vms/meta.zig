@@ -1,0 +1,168 @@
+const std = @import("std");
+const proc = @import("../../lib/sys/proc.zig");
+const json = @import("../../lib/text/json.zig");
+const exec = @import("../../lib/sys/exec.zig");
+
+pub const Record = struct {
+	name: []const u8,
+	cid: u32,
+	cores: u32,
+	mem_mb: u32,
+	gl: bool,
+	backend: []const u8,
+	pid: i32,
+	audio_pid: i32,
+	agent: []const u8,
+	harness: []const u8,
+	session: []const u8,
+	session_title: []const u8,
+	base: []const u8 = "",
+	dirty: bool = false,
+	packages: []const u8 = "",
+	destroy_ms: i64,
+};
+
+pub const Stamp = struct {
+	base: ?[]u8 = null,
+	dirty: bool = false,
+	packages: ?[]u8 = null,
+
+	pub fn deinit(self: Stamp, allocator: std.mem.Allocator) void {
+		if (self.base) |value| allocator.free(value);
+		if (self.packages) |value| allocator.free(value);
+	}
+};
+
+pub fn stamp(io: std.Io, allocator: std.mem.Allocator) Stamp {
+	const repo = proc.repo(io, allocator);
+	var out: Stamp = .{};
+
+	if (exec.run(io, allocator, &.{ "git", "-C", repo, "rev-parse", "HEAD" })) |result| {
+		out.base = allocator.dupe(u8, std.mem.trim(u8, result.out, " \r\n")) catch null;
+		result.deinit(allocator);
+	} else |_| {}
+
+	if (exec.run(io, allocator, &.{ "git", "-C", repo, "status", "--porcelain" })) |result| {
+		out.dirty = std.mem.trim(u8, result.out, " \r\n").len > 0;
+		result.deinit(allocator);
+	} else |_| {}
+
+	if (exec.run(io, allocator, &.{ "sh", "-c", "pacman -Qqen | sha256sum | cut -d' ' -f1" })) |result| {
+		out.packages = allocator.dupe(u8, std.mem.trim(u8, result.out, " \r\n")) catch null;
+		result.deinit(allocator);
+	} else |_| {}
+
+	return out;
+}
+
+pub fn encode(w: *std.Io.Writer, record: Record) !void {
+	try w.writeAll("{\"name\":");
+	try std.json.Stringify.encodeJsonString(record.name, .{}, w);
+	try w.print(",\"cid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{s},\"backend\":\"{s}\",\"pid\":{d},\"audioPid\":{d}", .{ record.cid, record.cores, record.mem_mb, if (record.gl) "true" else "false", record.backend, record.pid, record.audio_pid });
+	const fields = [_]struct { []const u8, []const u8 }{
+		.{ "agent", record.agent },
+		.{ "harness", record.harness },
+		.{ "session", record.session },
+		.{ "sessionTitle", record.session_title },
+		.{ "base", record.base },
+	};
+	for (fields) |f| {
+		try w.print(",\"{s}\":", .{f[0]});
+		try std.json.Stringify.encodeJsonString(f[1], .{}, w);
+	}
+	try w.print(",\"dirty\":{s},\"packages\":", .{if (record.dirty) "true" else "false"});
+	try std.json.Stringify.encodeJsonString(record.packages, .{}, w);
+	try w.print(",\"destroyMs\":{d}}}", .{record.destroy_ms});
+}
+
+pub fn write(io: std.Io, allocator: std.mem.Allocator, dir: []const u8, record: Record) void {
+	const path = std.fs.path.join(allocator, &.{ dir, "vm.json" }) catch return;
+	defer allocator.free(path);
+	var out: std.Io.Writer.Allocating = .init(allocator);
+	defer out.deinit();
+	encode(&out.writer, record) catch return;
+	proc.writeFile(io, path, out.written()) catch {};
+}
+
+pub const Parsed = struct {
+	name: []const u8,
+	pid: i32,
+	audio_pid: i32,
+	sandbox: bool,
+	nvidia: bool,
+	gl: bool,
+	agent: []const u8,
+	harness: []const u8,
+	session: []const u8,
+	session_title: []const u8,
+	cid: u32,
+	cores: u32,
+	mem_mb: u32,
+	destroy_ms: ?i64,
+};
+
+pub fn parse(value: json.Value) ?Parsed {
+	const name = json.textAt(value, "name");
+	if (name.len == 0) return null;
+	const backend = json.textAt(value, "backend");
+	const sandbox = std.mem.eql(u8, backend, "sandbox");
+	return .{
+		.name = name,
+		.pid = @intCast(json.integer(json.field(value, "pid"))),
+		.audio_pid = @intCast(json.integer(json.field(value, "audioPid"))),
+		.sandbox = sandbox,
+		.nvidia = std.mem.eql(u8, backend, "nvidia"),
+		.gl = json.flag(value, "gl"),
+		.agent = json.textAt(value, "agent"),
+		.harness = json.textAt(value, "harness"),
+		.session = json.textAt(value, "session"),
+		.session_title = json.textAt(value, "sessionTitle"),
+		.cid = @intCast(@max(json.integer(json.field(value, "cid")), 3)),
+		.cores = @intCast(@max(json.integer(json.field(value, "cores")), @as(i64, if (sandbox) 0 else 1))),
+		.mem_mb = @intCast(@max(json.integer(json.field(value, "memMb")), @as(i64, if (sandbox) 0 else 512))),
+		.destroy_ms = if (json.field(value, "destroyMs")) |v| @max(json.integer(v), 0) else null,
+	};
+}
+
+test "a written record reads back the same" {
+	var buffer: [1024]u8 = undefined;
+	var w = std.Io.Writer.fixed(&buffer);
+	try encode(&w, .{
+		.name = "we\"ird",
+		.cid = 7,
+		.cores = 2,
+		.mem_mb = 2048,
+		.gl = true,
+		.backend = "nvidia",
+		.pid = 42,
+		.audio_pid = 9,
+		.agent = "a",
+		.harness = "h",
+		.session = "s",
+		.session_title = "t",
+		.destroy_ms = 500,
+	});
+
+	var parsed = try json.parse(std.testing.allocator, w.buffered());
+	defer parsed.deinit();
+	const got = parse(parsed.value).?;
+	try std.testing.expectEqualStrings("we\"ird", got.name);
+	try std.testing.expectEqual(@as(u32, 7), got.cid);
+	try std.testing.expectEqual(@as(u32, 2048), got.mem_mb);
+	try std.testing.expectEqual(@as(i32, 42), got.pid);
+	try std.testing.expectEqual(@as(i32, 9), got.audio_pid);
+	try std.testing.expect(got.nvidia and got.gl and !got.sandbox);
+	try std.testing.expectEqual(@as(?i64, 500), got.destroy_ms);
+}
+
+test "a record without a name is rejected and sandbox sizes may be zero" {
+	var empty = try json.parse(std.testing.allocator, "{\"pid\":3}");
+	defer empty.deinit();
+	try std.testing.expect(parse(empty.value) == null);
+
+	var box = try json.parse(std.testing.allocator, "{\"name\":\"x\",\"backend\":\"sandbox\"}");
+	defer box.deinit();
+	const got = parse(box.value).?;
+	try std.testing.expectEqual(@as(u32, 0), got.cores);
+	try std.testing.expectEqual(@as(?i64, null), got.destroy_ms);
+}

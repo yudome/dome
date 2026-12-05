@@ -1,0 +1,217 @@
+const std = @import("std");
+const json = @import("../../lib/text/json.zig");
+const fmt = @import("../../lib/text/fmt.zig");
+const proc = @import("../../lib/sys/proc.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
+const vsock = @import("vsock.zig");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+pub const environment =
+	"export XDG_RUNTIME_DIR=/run/user/1000; " ++
+	"export WAYLAND_DISPLAY=$(basename $(ls /run/user/1000/wayland-* 2>/dev/null | grep -v '\\.lock$' | head -1)); " ++
+	"export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); ";
+
+pub fn env(sandbox: bool) []const u8 {
+	return if (sandbox) environment else "/home/user/dotfiles/vm/guest/yudae-wl ";
+}
+
+/// One guest exec reply holds at most 32 MiB of JSON, and one shell argument 128 KiB, so files
+/// travel in pieces: 8 MiB out of the guest, 64 KiB into it.
+const pull_piece = 8 * 1024 * 1024;
+const push_piece = 64 * 1024;
+const max_transfer = 2 * 1024 * 1024 * 1024;
+
+pub fn safePath(path: []const u8) bool {
+	if (path.len == 0 or path.len > 256) return false;
+	if (std.mem.indexOfScalar(u8, path, '\'') != null) return false;
+	return path[0] == '/';
+}
+
+pub fn exec(io: Io, allocator: Allocator, target: vsock.Target, argv: []const []const u8) !vsock.Result {
+	var attempts: usize = 0;
+
+	while (attempts < 40) : (attempts += 1) {
+		if (vsock.exec(io, allocator, target, argv)) |result| return result else |err| {
+			if (err != error.ConnectFailed and err != error.SocketFailed) return err;
+		}
+		sleep.ms(50);
+	}
+
+	return error.ConnectFailed;
+}
+
+pub fn state(io: Io, allocator: Allocator, target: vsock.Target) ![]u8 {
+	var attempts: usize = 0;
+
+	while (attempts < 40) : (attempts += 1) {
+		if (vsock.state(io, allocator, target)) |body| return body else |err| {
+			if (err != error.ConnectFailed and err != error.SocketFailed) return err;
+		}
+		sleep.ms(50);
+	}
+
+	return error.ConnectFailed;
+}
+
+pub fn push(io: Io, allocator: Allocator, target: vsock.Target, path: []const u8, to: []const u8) ![]u8 {
+	if (!safePath(to)) return error.BadPath;
+
+	const body = try proc.readFileLimit(io, allocator, path, max_transfer);
+
+	const encoder = std.base64.standard.Encoder;
+	var offset: usize = 0;
+	while (offset < body.len or offset == 0) : (offset += push_piece) {
+		const piece = body[offset..@min(body.len, offset + push_piece)];
+		const encoded = try allocator.alloc(u8, encoder.calcSize(piece.len));
+		defer allocator.free(encoded);
+		_ = encoder.encode(encoded, piece);
+
+		const command = try std.fmt.allocPrint(allocator, "printf %s '{s}' | base64 -d {s} '{s}'", .{ encoded, if (offset == 0) ">" else ">>", to });
+		defer allocator.free(command);
+		const result = try exec(io, allocator, target, &.{ "sh", "-lc", command });
+		if (result.code != 0) return error.PushFailed;
+		if (body.len == 0) break;
+	}
+
+	return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
+}
+
+pub fn pull(io: Io, allocator: Allocator, target: vsock.Target, path: []const u8, to: []const u8) ![]u8 {
+	if (!safePath(path) or !safePath(to)) return error.BadPath;
+
+	const sized = try exec(io, allocator, target, &.{ "sh", "-lc", try std.fmt.allocPrint(allocator, "stat -c %s '{s}'", .{path}) });
+	if (sized.code != 0) return error.PullFailed;
+	const size = std.fmt.parseInt(usize, std.mem.trim(u8, sized.out, " \r\n"), 10) catch return error.PullFailed;
+	if (size > max_transfer) return error.TooLarge;
+
+	try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(to) orelse ".");
+	var file = try std.Io.Dir.cwd().createFile(io, to, .{ .truncate = true });
+	defer file.close(io);
+
+	const decoder = std.base64.standard.Decoder;
+	var offset: usize = 0;
+	while (offset < size) : (offset += pull_piece) {
+		const command = try std.fmt.allocPrint(allocator, "dd if='{s}' iflag=skip_bytes,count_bytes skip={d} count={d} status=none | base64 -w0", .{ path, offset, pull_piece });
+		defer allocator.free(command);
+		const result = try exec(io, allocator, target, &.{ "sh", "-lc", command });
+		if (result.code != 0) return error.PullFailed;
+
+		const text = std.mem.trim(u8, result.out, " \r\n");
+		const bytes = try allocator.alloc(u8, try decoder.calcSizeForSlice(text));
+		defer allocator.free(bytes);
+		try decoder.decode(bytes, text);
+		try file.writeStreamingAll(io, bytes);
+	}
+
+	return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, size });
+}
+
+pub fn screenshot(io: Io, allocator: Allocator, target: vsock.Target, prefix: []const u8, path: []const u8) !void {
+	var attempts: usize = 0;
+	var stalls: usize = 0;
+	var text: []const u8 = "";
+
+	while (attempts < 40) : (attempts += 1) {
+		const monitors = exec(io, allocator, target, &.{ "sh", "-lc", try std.fmt.allocPrint(allocator, "{s}hyprctl monitors -j", .{prefix}) }) catch null;
+		var factor: ?f64 = null;
+		if (monitors) |value| {
+			if (value.code == 0) {
+				if (json.parse(allocator, value.out)) |parsed| {
+					const first = json.list(parsed.value);
+					if (first.len > 0) {
+						const screen_width = json.numberAt(first[0], "width");
+						const scale = json.numberAt(first[0], "scale");
+						if (scale > 0) factor = screen_width / @round(screen_width / scale);
+					}
+				} else |_| {}
+			}
+		}
+
+		if (factor) |value| {
+			const command = try std.fmt.allocPrint(allocator, "set -o pipefail; {s}timeout 3 grim -s {d} - 2>/dev/null | base64 -w0", .{ prefix, value });
+			const result = exec(io, allocator, target, &.{ "sh", "-lc", command }) catch null;
+			if (result) |shot| {
+				if (shot.code == 124) {
+					stalls += 1;
+					if (stalls >= 3) return error.ScreenshotStalled;
+				}
+				if (shot.code == 0) {
+					const trimmed = std.mem.trim(u8, shot.out, " \r\n");
+					if (trimmed.len > 0) {
+						text = trimmed;
+						break;
+					}
+				}
+			}
+		}
+
+		sleep.ms(250);
+	}
+
+	if (text.len == 0) return error.ScreenshotFailed;
+
+	const decoder = std.base64.standard.Decoder;
+	const size = try decoder.calcSizeForSlice(text);
+	const bytes = try allocator.alloc(u8, size);
+	defer allocator.free(bytes);
+	try decoder.decode(bytes, text);
+
+	if (bytes.len < 8 or !std.mem.eql(u8, bytes[1..4], "PNG")) return error.ScreenshotFailed;
+	try proc.writeFile(io, path, bytes);
+}
+
+pub fn wait(io: Io, allocator: Allocator, target: vsock.Target, until: []const u8, timeout: i64) ![]u8 {
+	const start = fmt.nowMs(io);
+	var waited: i64 = 0;
+
+	while (fmt.nowMs(io) - start < timeout) {
+		waited = fmt.nowMs(io) - start;
+
+		if (std.mem.eql(u8, until, "guest")) {
+			if (vsock.state(io, allocator, target)) |_| {
+				return std.fmt.allocPrint(allocator, "{{\"waited\":{d}}}", .{waited});
+			} else |_| {}
+		} else if (std.mem.startsWith(u8, until, "exec:")) {
+			const command = until["exec:".len..];
+			const result = vsock.exec(io, allocator, target, &.{ "sh", "-lc", command }) catch null;
+
+			if (result) |value| {
+				if (value.code == 0) return std.fmt.allocPrint(allocator, "{{\"waited\":{d},\"out\":\"ok\"}}", .{waited});
+			}
+		} else if (std.mem.startsWith(u8, until, "sleep:")) {
+			const ms = std.fmt.parseInt(i64, until["sleep:".len..], 10) catch 0;
+			sleep.ms(@intCast(@max(ms, 0)));
+			return std.fmt.allocPrint(allocator, "{{\"waited\":{d}}}", .{ms});
+		} else {
+			if (vsock.state(io, allocator, target)) |body| {
+				if (std.mem.indexOf(u8, body, until) != null) return std.fmt.allocPrint(allocator, "{{\"waited\":{d}}}", .{waited});
+			} else |_| {}
+		}
+
+		sleep.ms(100);
+	}
+
+	return error.Timeout;
+}
+
+test "guest paths must be absolute and quote free and the env matches the backend" {
+	try std.testing.expect(safePath("/tmp/a.png"));
+	try std.testing.expect(!safePath("tmp/a.png"));
+	try std.testing.expect(!safePath("/tmp/it's.png"));
+	try std.testing.expect(!safePath(""));
+	try std.testing.expect(std.mem.startsWith(u8, env(true), "export XDG_RUNTIME_DIR="));
+	try std.testing.expect(std.mem.endsWith(u8, env(false), "yudae-wl "));
+}
+
+test "wait for a sleep returns without touching the guest" {
+	const out = try wait(std.testing.io, std.testing.allocator, .{ .cid = 0 }, "sleep:0", 1000);
+	defer std.testing.allocator.free(out);
+	try std.testing.expectEqualStrings("{\"waited\":0}", out);
+}
+
+test "push refuses a relative destination before reading anything" {
+	try std.testing.expectError(error.BadPath, push(std.testing.io, std.testing.allocator, .{ .cid = 0 }, "/nonexistent", "rel"));
+	try std.testing.expectError(error.BadPath, pull(std.testing.io, std.testing.allocator, .{ .cid = 0 }, "/a", "rel"));
+}

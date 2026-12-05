@@ -1,8 +1,8 @@
 const std = @import("std");
-const proc = @import("../../primitives/proc.zig");
-const json = @import("../../primitives/json.zig");
-const exec = @import("../../primitives/exec.zig");
-const guardmod = @import("guard.zig");
+const proc = @import("../../lib/sys/proc.zig");
+const json = @import("../../lib/text/json.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const guardmod = @import("../../lib/fs/guard.zig");
 const fsd = @import("helper.zig");
 
 const Allocator = std.mem.Allocator;

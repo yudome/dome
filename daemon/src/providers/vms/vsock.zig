@@ -1,6 +1,6 @@
 const std = @import("std");
-const sock = @import("../../primitives/sock.zig");
-const json = @import("../../primitives/json.zig");
+const sock = @import("../../lib/sys/sock.zig");
+const json = @import("../../lib/text/json.zig");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;

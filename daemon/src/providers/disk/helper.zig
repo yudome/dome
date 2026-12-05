@@ -1,7 +1,7 @@
 const std = @import("std");
-const json = @import("../../primitives/json.zig");
-const sock = @import("../../primitives/sock.zig");
-const guardmod = @import("guard.zig");
+const json = @import("../../lib/text/json.zig");
+const sock = @import("../../lib/sys/sock.zig");
+const guardmod = @import("../../lib/fs/guard.zig");
 
 const Allocator = std.mem.Allocator;
 

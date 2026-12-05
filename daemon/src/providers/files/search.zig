@@ -1,17 +1,20 @@
 const std = @import("std");
-const filesmod = @import("index.zig");
-const findmod = @import("find.zig");
+const filesmod = @import("../../lib/fs/index.zig");
+const findmod = @import("../../lib/fs/find.zig");
 const recentmod = @import("recent.zig");
-const buildmod = @import("build.zig");
-const followmod = @import("follow.zig");
-const mimemod = @import("../../primitives/mime.zig");
-const proc = @import("../../primitives/proc.zig");
-const exec = @import("../../primitives/exec.zig");
-const fmt = @import("../../primitives/fmt.zig");
-const sleep = @import("../../primitives/sleep.zig");
+const buildmod = @import("../../lib/fs/build.zig");
+const followmod = @import("../../lib/fs/follow.zig");
+const mimemod = @import("../../lib/text/mime.zig");
+const proc = @import("../../lib/sys/proc.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const fmt = @import("../../lib/text/fmt.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
+const looper = @import("../../services/loop.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const Loop = looper.Loop;
+const Next = looper.Next;
 
 pub const file_page = 24;
 const file_scan_ms = 10 * 1000;
@@ -60,7 +63,8 @@ pub const Search = struct {
 	file_gone: std.StringHashMapUnmanaged(void) = .empty,
 	check_mutex: std.Io.Mutex = .init,
 	check_paths: std.ArrayList([]u8) = .empty,
-	check_epoch: std.atomic.Value(u32) = .init(0),
+	checker: Loop = .{ .interval_ms = 0 },
+	warmer: Loop = .{ .interval_ms = 0 },
 	warm_mutex: std.Io.Mutex = .init,
 	warm_prefix: [2]u8 = undefined,
 	warm_len: usize = 0,
@@ -255,25 +259,25 @@ pub const Search = struct {
 		self.warm_len = prefix.len;
 		self.warm_mutex.unlock(self.io);
 		_ = self.warm_epoch.fetchAdd(1, .release);
-		self.io.futexWake(u32, &self.warm_epoch.raw, 1);
+		self.warmer.wake();
 	}
 
 	fn warmFiles(self: *Search) void {
-		var seen: u32 = 0;
-		var query: [3]u8 = undefined;
-		outer: while (true) {
-			while (self.warm_epoch.load(.acquire) == seen) self.io.futexWaitUncancelable(u32, &self.warm_epoch.raw, seen);
-			seen = self.warm_epoch.load(.acquire);
-			self.warm_mutex.lockUncancelable(self.io);
-			const len = self.warm_len;
-			@memcpy(query[0..len], self.warm_prefix[0..len]);
-			self.warm_mutex.unlock(self.io);
+		self.warmer.runQueue(Search, self, warmStep);
+	}
 
-			for (findmod.Cache.warm) |char| {
-				if (self.warm_epoch.load(.acquire) != seen) continue :outer;
-				query[len] = char;
-				self.warmOne(query[0 .. len + 1]);
-			}
+	fn warmStep(self: *Search) void {
+		var query: [3]u8 = undefined;
+		const seen = self.warm_epoch.load(.acquire);
+		self.warm_mutex.lockUncancelable(self.io);
+		const len = self.warm_len;
+		@memcpy(query[0..len], self.warm_prefix[0..len]);
+		self.warm_mutex.unlock(self.io);
+
+		for (findmod.Cache.warm) |char| {
+			if (self.warm_epoch.load(.acquire) != seen) return;
+			query[len] = char;
+			self.warmOne(query[0 .. len + 1]);
 		}
 	}
 
@@ -301,45 +305,42 @@ pub const Search = struct {
 			self.check_paths.append(self.allocator, path) catch self.allocator.free(path);
 		}
 		self.check_mutex.unlock(self.io);
-		_ = self.check_epoch.fetchAdd(1, .release);
-		self.io.futexWake(u32, &self.check_epoch.raw, 1);
+		self.checker.wake();
 	}
 
 	fn checkFiles(self: *Search) void {
-		var seen: u32 = 0;
-		while (true) {
-			while (self.check_epoch.load(.acquire) == seen) self.io.futexWaitUncancelable(u32, &self.check_epoch.raw, seen);
-			seen = self.check_epoch.load(.acquire);
+		self.checker.runQueue(Search, self, checkStep);
+	}
 
-			self.check_mutex.lockUncancelable(self.io);
-			var paths = self.check_paths;
-			self.check_paths = .empty;
-			self.check_mutex.unlock(self.io);
-			defer {
-				for (paths.items) |path| self.allocator.free(path);
-				paths.deinit(self.allocator);
-			}
-
-			var changed = false;
-			var scratch: [std.fs.max_path_bytes]u8 = undefined;
-			for (paths.items) |path| {
-				var fixed = std.heap.FixedBufferAllocator.init(&scratch);
-				const dir = statDir(fixed.allocator(), path) orelse {
-					const key = self.allocator.dupe(u8, path) catch continue;
-					self.gone_mutex.lockUncancelable(self.io);
-					const entry = self.file_gone.getOrPut(self.allocator, key) catch null;
-					if (entry == null or entry.?.found_existing) self.allocator.free(key);
-					self.gone_mutex.unlock(self.io);
-					self.owner.forget(self.owner.ctx, path);
-					changed = true;
-					continue;
-				};
-				if (!dir and self.mime.learn(path)) changed = true;
-			}
-			if (!changed) continue;
-			_ = self.files_gen.fetchAdd(1, .release);
-			self.owner.changed(self.owner.ctx);
+	fn checkStep(self: *Search) void {
+		self.check_mutex.lockUncancelable(self.io);
+		var paths = self.check_paths;
+		self.check_paths = .empty;
+		self.check_mutex.unlock(self.io);
+		defer {
+			for (paths.items) |path| self.allocator.free(path);
+			paths.deinit(self.allocator);
 		}
+
+		var changed = false;
+		var scratch: [std.fs.max_path_bytes]u8 = undefined;
+		for (paths.items) |path| {
+			var fixed = std.heap.FixedBufferAllocator.init(&scratch);
+			const dir = statDir(fixed.allocator(), path) orelse {
+				const key = self.allocator.dupe(u8, path) catch continue;
+				self.gone_mutex.lockUncancelable(self.io);
+				const entry = self.file_gone.getOrPut(self.allocator, key) catch null;
+				if (entry == null or entry.?.found_existing) self.allocator.free(key);
+				self.gone_mutex.unlock(self.io);
+				self.owner.forget(self.owner.ctx, path);
+				changed = true;
+				continue;
+			};
+			if (!dir and self.mime.learn(path)) changed = true;
+		}
+		if (!changed) return;
+		_ = self.files_gen.fetchAdd(1, .release);
+		self.owner.changed(self.owner.ctx);
 	}
 
 	fn refreshFiles(self: *Search) void {
@@ -402,12 +403,16 @@ pub const Search = struct {
 
 	fn followFiles(self: *Search) void {
 		var follower: Follower = .{ .search = self };
-		while (true) {
-			followmod.listen(&.{ "/", proc.home(self.io, self.allocator) }, &follower) catch {};
-			self.following.store(false, .release);
-			follower.drop();
-			sleep.ms(60 * 1000);
-		}
+		var loop: Loop = .{ .interval_ms = 60 * 1000 };
+		loop.run(Follower, &follower, followStep);
+	}
+
+	fn followStep(follower: *Follower) Next {
+		const self = follower.search;
+		followmod.listen(&.{ "/", proc.home(self.io, self.allocator) }, follower) catch {};
+		self.following.store(false, .release);
+		follower.drop();
+		return .ok;
 	}
 
 	fn buildFiles(self: *Search) void {

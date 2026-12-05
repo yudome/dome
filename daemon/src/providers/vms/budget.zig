@@ -1,5 +1,5 @@
 const std = @import("std");
-const proc = @import("../../primitives/proc.zig");
+const proc = @import("../../lib/sys/proc.zig");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -8,6 +8,12 @@ pub const Budget = struct {
 	mem_mb: u32,
 	cores: u32,
 };
+
+pub fn fits(limit: Budget, used: Budget, gl_used: usize, want: Budget, gl: bool) error{ BudgetFull, GlBudgetFull }!void {
+	if (used.mem_mb + want.mem_mb > limit.mem_mb) return error.BudgetFull;
+	if (used.cores + want.cores > limit.cores) return error.BudgetFull;
+	if (gl and gl_used >= @max(limit.cores / 2, 1)) return error.GlBudgetFull;
+}
 
 pub fn detect(io: Io, allocator: Allocator) Budget {
 	const body = proc.readFile(io, allocator, "/proc/meminfo") catch "";
@@ -56,4 +62,14 @@ test "a small guest still gets a budget" {
 	try std.testing.expectEqual(@as(u32, 1024), memMb(1900, 1500));
 	try std.testing.expectEqual(@as(u32, 512), memMb(512, 400));
 	try std.testing.expectEqual(@as(u32, 9301), memMb(15945, 12402));
+}
+
+test "fits refuses memory, cores and gl overflow in that order" {
+	const limit: Budget = .{ .mem_mb = 8192, .cores = 4 };
+	try fits(limit, .{ .mem_mb = 4096, .cores = 2 }, 1, .{ .mem_mb = 4096, .cores = 2 }, true);
+	try std.testing.expectError(error.BudgetFull, fits(limit, .{ .mem_mb = 4097, .cores = 0 }, 0, .{ .mem_mb = 4096, .cores = 1 }, false));
+	try std.testing.expectError(error.BudgetFull, fits(limit, .{ .mem_mb = 0, .cores = 3 }, 0, .{ .mem_mb = 1, .cores = 2 }, false));
+	try std.testing.expectError(error.GlBudgetFull, fits(limit, .{ .mem_mb = 0, .cores = 0 }, 2, .{ .mem_mb = 1, .cores = 1 }, true));
+	try fits(limit, .{ .mem_mb = 0, .cores = 0 }, 2, .{ .mem_mb = 1, .cores = 1 }, false);
+	try fits(.{ .mem_mb = 8, .cores = 1 }, .{ .mem_mb = 0, .cores = 0 }, 0, .{ .mem_mb = 1, .cores = 1 }, true);
 }

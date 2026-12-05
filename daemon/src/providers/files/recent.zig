@@ -1,8 +1,8 @@
 const std = @import("std");
 const linux = std.os.linux;
-const index = @import("index.zig");
-const build = @import("build.zig");
-const proc = @import("../../primitives/proc.zig");
+const index = @import("../../lib/fs/index.zig");
+const build = @import("../../lib/fs/build.zig");
+const proc = @import("../../lib/sys/proc.zig");
 
 const Allocator = std.mem.Allocator;
 pub const recent_cap = 20000;

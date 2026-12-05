@@ -1,5 +1,5 @@
 const std = @import("std");
-const sock = @import("../../primitives/sock.zig");
+const sock = @import("../../lib/sys/sock.zig");
 
 const Allocator = std.mem.Allocator;
 

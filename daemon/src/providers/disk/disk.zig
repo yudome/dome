@@ -1,14 +1,14 @@
 const std = @import("std");
-const setStr = @import("../../primitives/str.zig").setStr;
+const jobs = @import("../../services/jobs.zig");
 const linux = std.os.linux;
-const hubmod = @import("../../hub.zig");
-const json = @import("../../primitives/json.zig");
-const proc = @import("../../primitives/proc.zig");
-const fmt = @import("../../primitives/fmt.zig");
-const exec = @import("../../primitives/exec.zig");
-const guardmod = @import("guard.zig");
-const scanner = @import("scanner.zig");
-const cache = @import("cache.zig");
+const hubmod = @import("../../core/hub.zig");
+const json = @import("../../lib/text/json.zig");
+const proc = @import("../../lib/sys/proc.zig");
+const fmt = @import("../../lib/text/fmt.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const guardmod = @import("../../lib/fs/guard.zig");
+const scanner = @import("../../lib/fs/scanner.zig");
+const cache = @import("../../lib/fs/cache.zig");
 const packages = @import("packages.zig");
 const caches = @import("caches.zig");
 const fsd = @import("helper.zig");
@@ -37,15 +37,6 @@ const ListRow = struct {
 
 const Tab = enum(u1) { packages, caches };
 
-/// A clean the shell asked for, run one step at a time off the request thread.
-const Job = struct {
-	running: bool = false,
-	total: usize = 0,
-	done: usize = 0,
-	failed: usize = 0,
-	label: []u8 = &.{},
-};
-
 pub const Disk = struct {
 	allocator: Allocator,
 	io: Io,
@@ -66,7 +57,7 @@ pub const Disk = struct {
 	live_at: i64 = 0,
 	live_entries: std.ArrayList(LiveEntry) = .empty,
 	watching: bool = false,
-	job: Job = .{},
+	job: jobs.Job = .{},
 	lists: [2]List = .{ .{}, .{} },
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Disk {
@@ -536,19 +527,11 @@ pub const Disk = struct {
 		const total = json.listAt(args, "paths").len + json.listAt(args, "caches").len + @intFromBool(json.listAt(args, "packages").len > 0);
 		if (total == 0) return alloc.dupe(u8, "{\"ok\":true}");
 
-		self.mutex.lockUncancelable(self.io);
-		if (self.job.running) {
-			self.mutex.unlock(self.io);
-			return error.Busy;
-		}
-		self.job = .{ .running = true, .total = total, .label = self.job.label };
-		self.mutex.unlock(self.io);
+		if (!self.job.begin(self.io, total)) return error.Busy;
 		self.hub.publish();
 
 		const thread = std.Thread.spawn(.{}, runClean, .{ self, body }) catch |err| {
-			self.mutex.lockUncancelable(self.io);
-			self.job.running = false;
-			self.mutex.unlock(self.io);
+			self.job.finish(self.io);
 			return err;
 		};
 		thread.detach();
@@ -587,18 +570,12 @@ pub const Disk = struct {
 
 	fn cleanStep(self: *Disk, label: []const u8, result: anyerror![]u8) void {
 		const ok = if (result) |reply| std.mem.indexOf(u8, reply, "\"ok\":false") == null and std.mem.indexOf(u8, reply, "\"error\":\"") == null else |_| false;
-		self.mutex.lockUncancelable(self.io);
-		self.job.done += 1;
-		if (!ok) self.job.failed += 1;
-		setStr(self.allocator, &self.job.label, label) catch {};
-		self.mutex.unlock(self.io);
+		self.job.step(self.io, self.allocator, label, ok);
 		self.hub.publish();
 	}
 
 	fn finishClean(self: *Disk) void {
-		self.mutex.lockUncancelable(self.io);
-		self.job.running = false;
-		self.mutex.unlock(self.io);
+		self.job.finish(self.io);
 		self.hub.publish();
 	}
 
@@ -776,9 +753,9 @@ pub const Disk = struct {
 			try json.encodeText(writer, text);
 			try writer.writeAll("}");
 		}
-		try writer.print("]}},\"job\":{{\"running\":{},\"total\":{d},\"done\":{d},\"failed\":{d},\"label\":", .{ self.job.running, self.job.total, self.job.done, self.job.failed });
-		try json.encodeText(writer, self.job.label);
-		try writer.writeAll("},\"view\":");
+		try writer.writeAll("]},\"job\":");
+		try self.job.write(self.io, writer);
+		try writer.writeAll(",\"view\":");
 
 		if (loaded) |value| {
 			const index = value.find(focus_path) orelse 0;

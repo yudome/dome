@@ -1,7 +1,7 @@
 const std = @import("std");
-const exec = @import("../../primitives/exec.zig");
-const proc = @import("../../primitives/proc.zig");
-const sleep = @import("../../primitives/sleep.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const proc = @import("../../lib/sys/proc.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
