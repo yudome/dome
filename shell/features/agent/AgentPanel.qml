@@ -237,7 +237,7 @@ PanelPage {
 						anchors.verticalCenter: parent.verticalCenter
 
 						ink: root.state === "error" ? Config.red : Config.muted
-						text: Yudae.online ? root.stateText : root.stateText + " (offline)"
+						text: root.stateText
 					}
 				}
 
