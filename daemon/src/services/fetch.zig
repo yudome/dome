@@ -1,5 +1,6 @@
 const std = @import("std");
 const http = @import("../lib/net/http.zig");
+const proc = @import("../lib/sys/proc.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -47,6 +48,35 @@ fn clientGet(client: *http.Client, allocator: Allocator, url: []const u8) anyerr
 
 pub fn getTimed(client: *http.Client, allocator: Allocator, url: []const u8, timeout_ms: u64) !http.Reply {
 	return within(client.io, allocator, timeout_ms, clientGet, .{ client, allocator, url });
+}
+
+const Age = enum { missing, stale, fresh };
+
+fn fileAge(io: Io, path: []const u8, max_age_ms: i64) Age {
+	const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return .missing;
+	if (stat.size == 0) return .missing;
+
+	const modified: i64 = @intCast(@divTrunc(stat.mtime.nanoseconds, std.time.ns_per_ms));
+	const now = Io.Clock.real.now(io).toMilliseconds();
+
+	return if (now - modified < max_age_ms) .fresh else .stale;
+}
+
+pub fn download(client: *http.Client, allocator: Allocator, url: []const u8, cache_path: []const u8, max_age_ms: i64, timeout_ms: u64) !?[]const u8 {
+	const age = fileAge(client.io, cache_path, max_age_ms);
+	if (age == .fresh) return cache_path;
+
+	const reply = getTimed(client, allocator, url, timeout_ms) catch return if (age == .stale) cache_path else null;
+	defer reply.deinit(allocator);
+
+	if (reply.status != .ok or reply.body.len == 0) return if (age == .stale) cache_path else null;
+
+	proc.writeFileAtomic(client.io, allocator, cache_path, reply.body) catch |err| {
+		if (age == .stale) return cache_path;
+		return err;
+	};
+
+	return cache_path;
 }
 
 pub fn parseJson(allocator: Allocator, reply: http.Reply) !std.json.Parsed(std.json.Value) {
@@ -127,4 +157,96 @@ test "an error status fails like curl -f" {
 	defer reply.deinit(std.testing.allocator);
 
 	try std.testing.expectError(error.HttpStatus, parseJson(std.testing.allocator, reply));
+}
+
+const FakeAvatar = struct {
+	server: std.Io.net.Server,
+	url: []u8,
+	response: http.FakeServer,
+
+	fn start(io: Io, allocator: Allocator, status: []const u8, body: []const u8) !FakeAvatar {
+		const address = std.Io.net.IpAddress{ .ip4 = std.Io.net.Ip4Address.loopback(0) };
+		var server = try address.listen(io, .{});
+		errdefer server.deinit(io);
+
+		return .{
+			.server = server,
+			.url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/avatar.png", .{server.socket.address.ip4.port}),
+			.response = .{ .status = status, .body = body },
+		};
+	}
+
+	fn deinit(self: *FakeAvatar, io: Io, allocator: Allocator) void {
+		self.server.deinit(io);
+		allocator.free(self.url);
+	}
+};
+
+test "a download writes the file once and a fresh file skips the network" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const cache_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/avatar.png", .{tmp.sub_path});
+	defer allocator.free(cache_path);
+
+	var fake = try FakeAvatar.start(io, allocator, "200 OK", "PNGDATA");
+	defer fake.deinit(io, allocator);
+
+	var task = try io.concurrent(http.FakeServer.serve, .{ io, &fake.server, &fake.response });
+	defer _ = task.cancel(io);
+
+	var client = http.Client.init(allocator, io);
+
+	const first = try download(&client, allocator, fake.url, cache_path, std.time.ms_per_day, default_timeout_ms);
+	try std.testing.expect(first != null);
+	try std.testing.expectEqualStrings(cache_path, first.?);
+
+	const body = try proc.readFile(io, allocator, cache_path);
+	defer allocator.free(body);
+	try std.testing.expectEqualStrings("PNGDATA", body);
+
+	const second = try download(&client, allocator, fake.url, cache_path, std.time.ms_per_day, default_timeout_ms);
+	try std.testing.expect(second != null);
+	try std.testing.expectEqualStrings(cache_path, second.?);
+	try std.testing.expectEqual(@as(u32, 1), fake.response.hits.load(.acquire));
+}
+
+test "a failed download keeps a stale file and returns null without one" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const cache_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/avatar.png", .{tmp.sub_path});
+	defer allocator.free(cache_path);
+
+	var fake = try FakeAvatar.start(io, allocator, "500 Internal Server Error", "");
+	defer fake.deinit(io, allocator);
+
+	var task = try io.concurrent(http.FakeServer.serve, .{ io, &fake.server, &fake.response });
+	defer _ = task.cancel(io);
+
+	var client = http.Client.init(allocator, io);
+
+	const missing = try download(&client, allocator, fake.url, cache_path, std.time.ms_per_day, default_timeout_ms);
+	try std.testing.expect(missing == null);
+	try std.testing.expect(!proc.exists(io, cache_path));
+
+	var file = try std.Io.Dir.cwd().createFile(io, cache_path, .{ .truncate = true });
+	try file.writeStreamingAll(io, "OLD");
+	try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 0 } } });
+	file.close(io);
+
+	const stale = try download(&client, allocator, fake.url, cache_path, std.time.ms_per_day, default_timeout_ms);
+	try std.testing.expect(stale != null);
+	try std.testing.expectEqualStrings(cache_path, stale.?);
+
+	const body = try proc.readFile(io, allocator, cache_path);
+	defer allocator.free(body);
+	try std.testing.expectEqualStrings("OLD", body);
+	try std.testing.expectEqual(@as(u32, 2), fake.response.hits.load(.acquire));
 }

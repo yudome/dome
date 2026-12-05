@@ -139,11 +139,12 @@ pub fn writeFileAtomic(io: Io, allocator: Allocator, path: []const u8, body: []c
 	defer allocator.free(temp);
 
 	var file = try std.Io.Dir.cwd().createFile(io, temp, .{ .truncate = true });
-	var buffer: [4096]u8 = undefined;
-	var writer = file.writer(io, &buffer);
-	try writer.interface.writeAll(body);
-	try writer.interface.flush();
+	const written = file.writeStreamingAll(io, body);
 	file.close(io);
+	written catch |err| {
+		std.Io.Dir.cwd().deleteFile(io, temp) catch {};
+		return err;
+	};
 
 	try std.Io.Dir.cwd().rename(temp, std.Io.Dir.cwd(), path, io);
 }

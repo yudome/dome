@@ -32,6 +32,51 @@ pub const Client = struct {
 	}
 
 	pub fn get(self: *Client, allocator: Allocator, url: []const u8, auth: ?[]const u8, extra: []const std.http.Header) !Reply {
+		return self.send(allocator, try std.Uri.parse(url), null, auth, extra);
+	}
+
+	pub fn getUnix(self: *Client, allocator: Allocator, socket_path: []const u8, url: []const u8, extra: []const std.http.Header) !Reply {
+		const uri = try std.Uri.parse(url);
+		if (!std.mem.eql(u8, uri.scheme, "http")) return error.UnsupportedUriScheme;
+
+		return self.send(allocator, uri, try self.connectUnix(socket_path), null, extra);
+	}
+
+	fn connectUnix(self: *Client, socket_path: []const u8) !*std.http.Client.Connection {
+		const address = try std.Io.net.UnixAddress.init(socket_path);
+		const socket = try address.connect(self.io);
+		errdefer socket.close(self.io);
+
+		const host_len = socket_path.len;
+		const alloc_len = @sizeOf(std.http.Client.Connection) + host_len + self.http.read_buffer_size + self.http.write_buffer_size;
+		const base = try self.http.allocator.alignedAlloc(u8, .of(std.http.Client.Connection), alloc_len);
+		errdefer self.http.allocator.free(base);
+
+		const host = base[@sizeOf(std.http.Client.Connection)..][0..host_len];
+		@memcpy(host, socket_path);
+
+		const read_buffer = host.ptr[host.len..][0..self.http.read_buffer_size];
+		const write_buffer = read_buffer.ptr[read_buffer.len..][0..self.http.write_buffer_size];
+
+		const connection: *std.http.Client.Connection = @ptrCast(base.ptr);
+		connection.* = .{
+			.client = &self.http,
+			.stream_writer = socket.writer(self.io, write_buffer),
+			.stream_reader = socket.reader(self.io, read_buffer),
+			.pool_node = .{},
+			.port = 0,
+			.host_len = @intCast(host_len),
+			.proxied = false,
+			.closing = false,
+			.protocol = .plain,
+		};
+
+		try self.http.connection_pool.addUsed(self.io, connection);
+
+		return connection;
+	}
+
+	fn send(self: *Client, allocator: Allocator, uri: std.Uri, connection: ?*std.http.Client.Connection, auth: ?[]const u8, extra: []const std.http.Header) !Reply {
 		var out: std.Io.Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
 
@@ -42,15 +87,26 @@ pub const Client = struct {
 
 		if (auth) |value| headers.authorization = .{ .override = value };
 
-		const result = try self.http.fetch(.{
-			.location = .{ .url = url },
-			.response_writer = &out.writer,
+		var request = try self.http.request(.GET, uri, .{
 			.headers = headers,
 			.extra_headers = extra,
 			.keep_alive = false,
+			.connection = connection,
 		});
+		defer request.deinit();
 
-		return .{ .status = result.status, .body = try out.toOwnedSlice() };
+		try request.sendBodiless();
+
+		var redirect_buffer: [8192]u8 = undefined;
+		var response = try request.receiveHead(&redirect_buffer);
+
+		const reader = response.reader(&.{});
+		_ = reader.streamRemaining(&out.writer) catch |err| switch (err) {
+			error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
+			else => |e| return e,
+		};
+
+		return .{ .status = response.head.status, .body = try out.toOwnedSlice() };
 	}
 
 	pub fn getJson(self: *Client, allocator: Allocator, url: []const u8, auth: ?[]const u8, extra: []const std.http.Header) !std.json.Parsed(std.json.Value) {
@@ -139,4 +195,62 @@ test "query encoding escapes slashes and spaces" {
 	defer allocator.free(value);
 
 	try std.testing.expectEqualStrings("%2Fhome%2Fa%20b", value);
+}
+
+pub const FakeServer = struct {
+	status: []const u8 = "200 OK",
+	body: []const u8 = "",
+	seen: [2048]u8 = undefined,
+	seen_len: usize = 0,
+	hits: std.atomic.Value(u32) = .init(0),
+
+	pub fn serve(io: Io, server: *std.Io.net.Server, self: *FakeServer) void {
+		while (true) {
+			const stream = server.accept(io) catch return;
+			defer stream.close(io);
+			_ = self.hits.fetchAdd(1, .acq_rel);
+
+			var read_buffer: [2048]u8 = undefined;
+			var reader = std.Io.net.Stream.Reader.init(stream, io, &read_buffer);
+
+			while (self.seen_len < self.seen.len) {
+				self.seen[self.seen_len] = reader.interface.takeByte() catch return;
+				self.seen_len += 1;
+				if (std.mem.endsWith(u8, self.seen[0..self.seen_len], "\r\n\r\n")) break;
+			}
+
+			var write_buffer: [256]u8 = undefined;
+			var writer = std.Io.net.Stream.Writer.init(stream, io, &write_buffer);
+			writer.interface.print("HTTP/1.1 {s}\r\ncontent-length: {d}\r\nconnection: close\r\n\r\n", .{ self.status, self.body.len }) catch return;
+			writer.interface.writeAll(self.body) catch return;
+			writer.interface.flush() catch {};
+		}
+	}
+};
+
+test "a unix socket answers a get" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/tailscaled.sock", .{tmp.sub_path});
+	defer allocator.free(path);
+
+	const address = try std.Io.net.UnixAddress.init(path);
+	var server = try address.listen(io, .{});
+	defer server.deinit(io);
+
+	var fake = FakeServer{ .body = "{\"ok\":true}" };
+	var task = try io.concurrent(FakeServer.serve, .{ io, &server, &fake });
+	defer _ = task.cancel(io);
+
+	var client = Client.init(allocator, io);
+	const reply = try client.getUnix(allocator, path, "http://local-tailscaled.sock/localapi/v0/status", &.{});
+	defer reply.deinit(allocator);
+
+	try std.testing.expectEqual(.ok, reply.status);
+	try std.testing.expectEqualStrings("{\"ok\":true}", reply.body);
+	try std.testing.expect(std.mem.find(u8, fake.seen[0..fake.seen_len], "host: local-tailscaled.sock\r\n") != null);
 }
