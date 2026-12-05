@@ -39,6 +39,7 @@ QtObject {
 		property var settings
 		property var subscriptions
 		property var system
+		property var tailscale
 		property var tray
 		property var vms
 		property var wallpaper
@@ -83,6 +84,7 @@ QtObject {
 	readonly property var workspaces: root.parts.workspaces || ({})
 	readonly property var tray: root.parts.tray || []
 	readonly property var github: root.parts.github || ({})
+	readonly property var tailscale: root.parts.tailscale || ({})
 	readonly property string agentName: root.parts.agentName || ""
 	readonly property var weatherState: root.parts.weather || ({})
 

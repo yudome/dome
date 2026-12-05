@@ -1,0 +1,8 @@
+{
+  "name": "tailscale",
+  "daemon": "tailscale",
+  "widget": "TailscaleStat",
+  "panel": "TailscalePanel",
+  "glyph": "vpn",
+  "description": "Tailnet state, this device and peers"
+}

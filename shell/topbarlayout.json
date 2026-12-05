@@ -19,6 +19,7 @@
 				{ "id": "caffeine" },
 				{ "id": "media" },
 				{ "id": "network" },
+				{ "id": "tailscale" },
 				{ "id": "volume" },
 				{ "id": "cpu" },
 				{ "id": "memory" }

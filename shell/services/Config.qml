@@ -201,6 +201,7 @@ QtObject {
 	readonly property var iconWorkspaces: settings.iconWorkspaces
 	readonly property var iconReturn: settings.iconReturn
 	readonly property var iconVm: settings.iconVm
+	readonly property var iconVpn: settings.iconVpn
 	readonly property var iconRemove: settings.iconRemove
 	readonly property var iconWarning: settings.iconWarning
 	readonly property var iconMenu: settings.iconMenu
@@ -553,6 +554,14 @@ QtObject {
 	readonly property var agentPlanName: settings.agentPlanName
 	readonly property var agentPlanIcon: settings.agentPlanIcon
 
+	// tailscale
+	readonly property var tailscalePanelWidth: settings.tailscalePanelWidth
+	readonly property var tailscaleAvatar: settings.tailscaleAvatar
+	readonly property var tailscaleOnline: settings.tailscaleOnline
+	readonly property var tailscaleWaveMs: settings.tailscaleWaveMs
+	readonly property var tailscaleOperatorHint: settings.tailscaleOperatorHint
+	readonly property var tailscaleLoginHint: settings.tailscaleLoginHint
+
 	readonly property var icons: ({
 		app: root.iconApp,
 		add: root.weatherIconAdd,
@@ -569,6 +578,7 @@ QtObject {
 		more: root.iconMore,
 		remove: root.iconRemove,
 		vm: root.iconVm,
+		vpn: root.iconVpn,
 		warning: root.iconWarning,
 		settings: root.iconSettings,
 		search: root.iconSearch,

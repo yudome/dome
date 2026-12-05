@@ -15,6 +15,7 @@ import "../features/network"
 import "../features/notify"
 import "../features/power"
 import "../features/spacer"
+import "../features/tailscale"
 import "../features/tray"
 import "../features/volume"
 import "../features/weather"
@@ -64,6 +65,7 @@ Item {
 		if (id === "memory") return memoryComponent;
 		if (id === "media") return mediaComponent;
 		if (id === "network") return networkComponent;
+		if (id === "tailscale") return tailscaleComponent;
 		if (id === "volume") return volumeComponent;
 		if (id === "power") return powerComponent;
 		if (id === "caffeine") return caffeineComponent;
@@ -108,6 +110,7 @@ Item {
 	Component { id: memoryComponent; MemoryStat {} }
 	Component { id: mediaComponent; MediaStat {} }
 	Component { id: networkComponent; NetworkStat {} }
+	Component { id: tailscaleComponent; TailscaleStat {} }
 	Component { id: volumeComponent; VolumeStat {} }
 	Component { id: powerComponent; PowerStat {} }
 	Component { id: agentComponent; AgentStat {} }

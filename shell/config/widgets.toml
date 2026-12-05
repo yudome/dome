@@ -250,3 +250,14 @@ diskDeleteHint = "Are you sure you want to delete %1?"
 vmDestroyConfirm = "Confirm destroy"
 vmDestroyHint = "destroy deletes the disk"
 vmOverlayKey = "Ctrl+Alt+O"  # performance overlay in the vm viewer
+
+# Tailscale
+[tailscale]
+tailscaleSocket = "/var/run/tailscale/tailscaled.sock"
+tailscaleRefreshMs = 5000
+tailscalePanelWidth = 288
+tailscaleAvatar = 32
+tailscaleWaveMs = 160
+tailscaleOperatorHint = "run sudo tailscale set --operator=$USER"
+tailscaleLoginHint = "log in from a terminal"
+tailscaleOnline = "#7bd88f"
