@@ -14,6 +14,7 @@ ContextMenu 1.0 ContextMenu.qml
 SearchField 1.0 SearchField.qml
 InlineEdit 1.0 InlineEdit.qml
 NotificationRow 1.0 NotificationRow.qml
+Avatar 1.0 Avatar.qml
 CellGrid 1.0 CellGrid.qml
 DotGraph 1.0 DotGraph.qml
 PowerFlow 1.0 PowerFlow.qml

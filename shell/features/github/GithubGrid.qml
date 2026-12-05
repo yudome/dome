@@ -46,31 +46,14 @@ PanelPage {
 			width: column.width
 			height: Math.max(slot.height, who.implicitHeight, year.implicitHeight)
 
-			Rectangle {
+			Avatar {
 				id: slot
 
-				width: Config.contribAvatar
-				height: Config.contribAvatar
-				color: Config.surfaceRaised
-				clip: true
-
-				Icon {
-					anchors.centerIn: parent
-					visible: avatar.status !== Image.Ready
-					size: Math.round(slot.height * 0.6)
-					ink: root.accentInk
-					glyph: Config.iconGithub
-				}
-
-				Image {
-					id: avatar
-
-					anchors.fill: parent
-					source: Github.login !== "" ? "https://github.com/" + Github.login + ".png" : ""
-					sourceSize.width: Config.contribAvatar * 2
-					fillMode: Image.PreserveAspectCrop
-					visible: status === Image.Ready
-				}
+				size: Config.contribAvatar
+				background: Config.surfaceRaised
+				source: Github.avatar
+				fallback: Config.iconGithub
+				ink: root.accentInk
 			}
 
 			Label {

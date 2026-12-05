@@ -80,38 +80,17 @@ Item {
 		visible: root.urgent
 	}
 
-	Rectangle {
+	Avatar {
 		id: icon
 
 		anchors.left: parent.left
 		anchors.leftMargin: root.inset
 		anchors.top: parent.top
 		anchors.topMargin: root.pad + Math.max(0, (Config.notifyRowHeight - root.pad * 2 - Config.notifySlot) / 2)
-		width: Config.notifySlot
-		height: Config.notifySlot
-		color: "transparent"
-		clip: true
-
-		Text {
-			anchors.centerIn: parent
-			visible: avatar.status !== Image.Ready
-			font.family: Config.fontFamily
-			font.pixelSize: Config.notifyBellSize
-			color: Config.foreground
-			text: root.fallback
-		}
-
-		Image {
-			id: avatar
-
-			anchors.fill: parent
-			source: root.picture
-			sourceSize.width: Config.notifySlot * 3
-			sourceSize.height: Config.notifySlot * 3
-			cache: false
-			fillMode: Image.PreserveAspectCrop
-			visible: status === Image.Ready
-		}
+		size: Config.notifySlot
+		source: root.picture
+		fallback: root.fallback
+		glyphSize: Config.notifyBellSize
 	}
 
 	Column {

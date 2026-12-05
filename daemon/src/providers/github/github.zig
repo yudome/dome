@@ -33,6 +33,7 @@ const DayOut = struct {
 const Out = struct {
 	levelInk: [][]const u8,
 	login: []const u8,
+	avatar: []const u8,
 	total: i64,
 	fetched: i64,
 	status: []const u8,
@@ -50,6 +51,7 @@ pub const Github = struct {
 	mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	login: []u8 = &.{},
+	avatar: []u8 = &.{},
 	status: []u8 = &.{},
 	days: std.ArrayListUnmanaged(Day) = .empty,
 	total: i64 = 0,
@@ -214,6 +216,21 @@ pub const Github = struct {
 
 		self.save(login);
 		self.hub.publish();
+
+		const avatar_path = paths.cacheFile(self.io, self.allocator, "github/avatar.png");
+		defer self.allocator.free(avatar_path);
+
+		var avatar: []const u8 = "";
+		if (std.fmt.allocPrint(self.allocator, "https://github.com/{s}.png", .{login})) |url| {
+			defer self.allocator.free(url);
+			avatar = (net.download(self.http, self.allocator, url, avatar_path, std.time.ms_per_day, net.default_timeout_ms) catch null) orelse "";
+		} else |_| {}
+
+		self.mutex.lockUncancelable(self.io);
+		setStr(self.allocator, &self.avatar, avatar) catch {};
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
 	}
 
 	fn setStatus(self: *Github, message: []const u8) void {
@@ -322,6 +339,7 @@ pub const Github = struct {
 		const out = Out{
 			.levelInk = level_ink.items,
 			.login = self.login,
+			.avatar = self.avatar,
 			.total = self.total,
 			.fetched = self.fetched,
 			.status = self.status,
