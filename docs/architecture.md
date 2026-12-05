@@ -19,7 +19,7 @@ dotfiles/
     lockscreen ->    symlink to ../lockscreen so its QML resolves `qs`
     config/          one TOML per settings category; icons.toml holds every glyph
   lockscreen/        the lock screen and the greeter: one Surface, PAM or greetd auth, video backdrop, greeter Hyprland config
-  daemon/            yudaemond (Zig); src/providers/<name>.zig pairs with features/<name>
+  daemon/            yudaemond (Zig); src/providers/<feature>/ pairs with features/<name>
   systemd/           user units and the root fsd helper units
   vm/                mkosi/ guest image, images (overlays), net (per-VM netns), scenarios; xmake vm, bench and doctor
   docs/              reference: how the system is shaped
@@ -31,7 +31,7 @@ dotfiles/
 
 ## Rules
 
-- A feature has one name. `features/weather/` on the QML side, `providers/weather.zig` on the daemon side. Add or delete both together.
+- A feature has one name. `features/weather/` on the QML side, `providers/weather/weather.zig` on the daemon side. Add or delete both together.
 - `config/` has no code. Anything with logic leaves it.
 - `AGENTS.md` is an index. Procedure goes in `.agents/skills/`, reference in `docs/`.
 - Only `xmake link` writes into `~/.config`. It refuses to overwrite a real file and prints what it would replace.

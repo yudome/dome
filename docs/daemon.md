@@ -26,14 +26,15 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 ## Layout
 
 - `src/main.zig` - provider wiring, the CLI verb table, appearance and wallpaper commands that span providers.
-- `src/hub.zig` - snapshot render, revision, publish coalescing.
-- `src/ipc.zig` - socket server, clients, broadcast.
-- `src/cli.zig` - `state`, `doctor`, `bench`, `parity`, `call`, `vm`.
-- `src/mem.zig` - `yudae mem`: memory and CPU of quickshell, Hyprland and yudaemond, budgets, leak and blame runs (docs/perf.md).
-- `src/tiles.zig` - the tile socket for the wallpaper picker.
-- `src/terminal.zig` - the terminal wallpaper engine and its grid socket.
-- `src/providers/<name>.zig` - one job each.
-- `src/primitives/` - code used twice.
+- `src/headless.zig`, `src/tests.zig`, `src/build_index.zig`, `src/theme_cover.zig` - the other entry points; they stay at the root because Zig only imports files under the root file's folder.
+- `src/core/` - `hub.zig` (snapshot render, revision, publish coalescing) and `ipc.zig` (socket server, clients, broadcast; takes the hub as a small `Snapshots` interface).
+- `src/cli/` - `cli.zig` (`state`, `doctor`, `bench`, `parity`, `call`, `vm`) and `human.zig`. Imports no providers.
+- `src/tools/` - `mem.zig` (`yudae mem`: memory and CPU of quickshell, Hyprland and yudaemond, budgets, leak and blame runs, docs/perf.md) and `parity.zig`.
+- `src/bench/` - the bench runs.
+- `src/engines/terminal/` - `engine.zig` (the terminal wallpaper engine; plugin lookup comes through a hook) and `grid.zig` (the wire codec the cli and providers use).
+- `src/lib/` - code used twice, grouped: `sys/`, `text/`, `config/`, `net/`, `desktop/`, `media/`, `fs/`. Imports only `lib/`.
+- `src/services/` - machinery providers share: `loop`, `settings`, `fetch`, `persist`, `jobs`, `usage`. Imports only `lib/`.
+- `src/providers/<feature>/` - one folder per feature (`agents`, `desktop`, `system`, `network`, `weather`, `github`, `launcher`, `plugins`, `vms`, `disk`, `files`, `wallpaper`, `settings`); one job per file. Providers import `lib/` and `services/`, and other providers only through a hook passed at start (wired in `main.zig`).
 
 ## Command routing
 
@@ -41,7 +42,7 @@ A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot ke
 
 ## Launcher menus
 
-Menus are the `groups` table in `providers/launcher.zig`: an id is a path (`appearance/wallpaper/images`), its children are the ids one segment deeper, and a node with a `page` serves its own rows as mode `page:<id>`. Page rows carry `active`, and `thumb`, `surface`, `foreground`, `accents` when they apply; search ranks them with the same scorer as every launcher row. `launcher.activate` with `wallpaper:<path>`, `theme:<id>` (theme and its background), `color:<id>` (theme only) or `font:<family>` (`fontFamily`) applies it in the daemon and leaves the launcher open. Fonts come from `fc-list :lang=en`, read once.
+Menus are the `groups` table in `providers/launcher/launcher.zig`: an id is a path (`appearance/wallpaper/images`), its children are the ids one segment deeper, and a node with a `page` serves its own rows as mode `page:<id>`. Page rows carry `active`, and `thumb`, `surface`, `foreground`, `accents` when they apply; search ranks them with the same scorer as every launcher row. `launcher.activate` with `wallpaper:<path>`, `theme:<id>` (theme and its background), `color:<id>` (theme only) or `font:<family>` (`fontFamily`) applies it in the daemon and leaves the launcher open. Fonts come from `fc-list :lang=en`, read once.
 
 `launcher.history <term>` appends a search term (a repeat moves to the end, newest 100 kept) and `launcher.place {x, y}` stores the card position; both persist under the launcher cache folder (`history.txt`, `position.txt`) and come back as `history` and `place` in the `launcher` snapshot.
 
@@ -65,7 +66,7 @@ yudaemond draws the wallpaper itself; there is no awww. `src/c/wallrender.c` run
 - Ink: measured from the top band of the final frame before the transition starts and published when the eased progress reaches `ink_at`. Same luminance rule as awww's `ink.rs`. Each output keeps its own verdict; the `ink` snapshot and `bar-ink.json` keep their shape.
 - Video (mp4, webm, mkv, mov): `src/c/video.c` decodes through libav with VA-API when present; NVDEC frames reach GL without a copy (`EGL_EXT_image_dma_buf_import`, one NV12 `samplerExternalOES` image), otherwise planes are uploaded. A timerfd presents only when a new video frame is due. `wallpaperVideoLoop = false` plays once on apply and settles on the still frame; `true` loops.
 - Settle: the playback rate eases from 1x to 0 (`1-(1-u)^curve`) and lands on the still frame, on its next occurrence far enough ahead, looping forward. `wallpaper.play` ramps back up, `wallpaper.settle` stops, `wallpaper.pause true|false`, `wallpaper.frame {path?, t}` saves the still frame.
-- Still frame pick: `src/c/stillpick.c` decodes every frame at 160x90 once, at nice 19, scores motion decay, sharpness, contrast and light, skips frames near scene cuts, and derives the settle length (600-2500ms). `providers/stills.zig` caches it in `wallpaper-videos.json` in the cache folder (`cacheDir` in `shell/config/paths.toml`) by mtime and size, with the user's `restFrame`.
+- Still frame pick: `src/c/stillpick.c` decodes every frame at 160x90 once, at nice 19, scores motion decay, sharpness, contrast and light, skips frames near scene cuts, and derives the settle length (600-2500ms). `providers/wallpaper/stills.zig` caches it in `wallpaper-videos.json` in the cache folder (`cacheDir` in `shell/config/paths.toml`) by mtime and size, with the user's `restFrame`.
 - Still frame app: `yudae still [path]` opens `daemon/still.py` (GTK4) on the active wallpaper or `path`. It reads fps, duration and the current still from `wallpaper.filmstrip {path}`, shows frames through ffmpeg and saves with `wallpaper.frame {path, t}`.
 - Pause: socket2 events; `wallpaperPause = "fullscreen" | "any-window" | "never"`. Paused means no frames, no decode, audio faded and corked, GL freed.
 - Audio: `wallpaperAudio = false` by default, `wallpaperVolume`. When off the audio track is never opened and no PipeWire stream exists; `wr_audio_opens` is the one gate.
@@ -76,7 +77,7 @@ yudaemond draws the wallpaper itself; there is no awww. `src/c/wallrender.c` run
 
 ## Terminal wallpapers
 
-A `wallpaper` plugin (docs/plugins.md) is a terminal program. `src/terminal.zig` runs it and Quickshell only draws:
+A `wallpaper` plugin (docs/plugins.md) is a terminal program. `src/engines/terminal/engine.zig` runs it and Quickshell only draws:
 
 ```
 plugin program --PTY--> libghostty-vt (src/c/term.c) --> cell grid --grid socket--> GridSource (shell/native)
@@ -123,7 +124,7 @@ host yudaemond --QMP unix socket--> qemu per VM (screendump, input, stop/cont, b
       +--vsock (CID per VM)--> guest yudaemond agent (state, exec)
 ```
 
-Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `cgroup.zig`, `images.zig`. The snapshot has a `vms` section that QML renders like any other provider. Agents never talk to QEMU or the guest directly.
+Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `cgroup.zig`, `images.zig`, `guest.zig`, `tier.zig`, `meta.zig`, `boot.zig`, `scenario.zig`. The snapshot has a `vms` section that QML renders like any other provider. Agents never talk to QEMU or the guest directly.
 
 Guest networking is `vm/net`: one unprivileged network namespace per VM made by `pasta --config-net --no-map-gw`, nft rules inside it, and `passt --one-off` behind QEMU. The rules are built from the host's live addresses at VM start and drop the host's own addresses and prefixes, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `100.64/10`, `fc00::/7` and `fe80::/10`. The guest gets the internet but not the host, its LAN or its loopback services; DNS sent to `10.0.2.3` goes through pasta to the host resolver. The host's nft ruleset is never touched. The daemon kills the namespace with the VM, also when a start fails.
 

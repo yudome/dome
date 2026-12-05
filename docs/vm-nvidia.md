@@ -10,7 +10,7 @@ xmake doctor             # host + vm checks
 xmake doctor --json      # machine readable vm checks
 ```
 
-Each failing check prints a fix. The checks live in `daemon/src/providers/vms/nvidia.zig`; `vm create` boots Conduit only when the same list has no failure, so the verdict and the backend never disagree. Agents run `yudae vm doctor`, not install commands.
+Each failing check prints a fix. The checks live in `daemon/src/lib/sys/nvidia.zig`; `vm create` boots Conduit only when the same list has no failure, so the verdict and the backend never disagree. Agents run `yudae vm doctor`, not install commands.
 
 ## Backends
 
