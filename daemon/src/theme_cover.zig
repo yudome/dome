@@ -1,5 +1,5 @@
 const std = @import("std");
-const proc = @import("primitives/proc.zig");
+const proc = @import("lib/sys/proc.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const width = 2560;

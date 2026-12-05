@@ -1,56 +1,58 @@
 const std = @import("std");
-const hubmod = @import("hub.zig");
-const ipc = @import("ipc.zig");
-const proc = @import("primitives/proc.zig");
-const sock = @import("primitives/sock.zig");
-const http = @import("primitives/http.zig");
-const opencode = @import("providers/opencode.zig");
-const codex = @import("providers/codex.zig");
-const claude = @import("providers/claude.zig");
-const activity = @import("providers/activity.zig");
-const cursor = @import("providers/cursor.zig");
-const daemon = @import("providers/daemon.zig");
-const github = @import("providers/github.zig");
-const agentname = @import("providers/agentname.zig");
-const workspaces = @import("providers/workspaces.zig");
-const tray = @import("providers/tray.zig");
-const notifications = @import("providers/notifications.zig");
-const plugins = @import("providers/plugins.zig");
-const weather = @import("providers/weather.zig");
-const system = @import("providers/system.zig");
-const apps = @import("providers/apps.zig");
-const screen = @import("providers/screen.zig");
-const settings = @import("providers/settings.zig");
-const config_provider = @import("providers/config.zig");
-const network = @import("providers/network.zig");
-const audio = @import("providers/audio.zig");
-const wallpaper = @import("providers/wallpaper.zig");
-const ink = @import("providers/ink.zig");
-const stills = @import("providers/stills.zig");
-const lockscreen = @import("providers/lockscreen.zig");
-const wayland = @import("primitives/wayland.zig");
-const bar = @import("providers/bar.zig");
-const launcher = @import("providers/launcher.zig");
-const icons = @import("providers/icons.zig");
-const subscriptions = @import("providers/subscriptions.zig");
-const supervisor = @import("providers/supervisor.zig");
-const windows = @import("providers/windows.zig");
-const media = @import("providers/media.zig");
-const calendar = @import("providers/calendar.zig");
-const vms = @import("providers/vms.zig");
+const hubmod = @import("core/hub.zig");
+const ipc = @import("core/ipc.zig");
+const proc = @import("lib/sys/proc.zig");
+const sock = @import("lib/sys/sock.zig");
+const http = @import("lib/net/http.zig");
+const opencode = @import("providers/agents/opencode.zig");
+const codex = @import("providers/agents/codex.zig");
+const claude = @import("providers/agents/claude.zig");
+const activity = @import("providers/agents/activity.zig");
+const cursor = @import("providers/agents/cursor.zig");
+const daemon = @import("providers/system/daemon.zig");
+const github = @import("providers/github/github.zig");
+const agentname = @import("providers/agents/agentname.zig");
+const workspaces = @import("providers/desktop/workspaces.zig");
+const tray = @import("providers/desktop/tray.zig");
+const notifications = @import("providers/desktop/notifications.zig");
+const plugins = @import("providers/plugins/plugins.zig");
+const weather = @import("providers/weather/weather.zig");
+const system = @import("providers/system/system.zig");
+const apps = @import("providers/desktop/apps.zig");
+const screen = @import("providers/desktop/screen.zig");
+const settings = @import("providers/settings/settings.zig");
+const config_provider = @import("providers/settings/config.zig");
+const network = @import("providers/network/network.zig");
+const audio = @import("providers/system/audio.zig");
+const wallpaper = @import("providers/wallpaper/wallpaper.zig");
+const ink = @import("providers/wallpaper/ink.zig");
+const stills = @import("providers/wallpaper/stills.zig");
+const lockscreen = @import("providers/wallpaper/lockscreen.zig");
+const wayland = @import("lib/desktop/wayland.zig");
+const bar = @import("providers/desktop/bar.zig");
+const launcher = @import("providers/launcher/launcher.zig");
+const icons = @import("providers/desktop/icons.zig");
+const subscriptions = @import("providers/agents/subscriptions.zig");
+const supervisor = @import("providers/system/supervisor.zig");
+const windows = @import("providers/desktop/windows.zig");
+const media = @import("providers/desktop/media.zig");
+const calendar = @import("providers/desktop/calendar.zig");
+const vms = @import("providers/vms/vms.zig");
 const fsd = @import("providers/disk/fsd.zig");
-const files = @import("providers/files/build.zig");
+const files = @import("lib/fs/build.zig");
 const disk = @import("providers/disk/disk.zig");
-const iconsmod = @import("primitives/icons.zig");
-const cli = @import("cli.zig");
-const memmod = @import("mem.zig");
-const tiles = @import("tiles.zig");
-const terminal = @import("terminal.zig");
-const json = @import("primitives/json.zig");
-const sleep = @import("primitives/sleep.zig");
+const iconsmod = @import("lib/desktop/icons.zig");
+const cli = @import("cli/cli.zig");
+const bench_disk = @import("bench/disk.zig");
+const bench_files = @import("bench/files.zig");
+const memmod = @import("tools/mem.zig");
+const tiles = @import("providers/wallpaper/tiles.zig");
+const terminal = @import("engines/terminal/engine.zig");
+const json = @import("lib/text/json.zig");
+const sleep = @import("lib/sys/sleep.zig");
 const vsock = @import("providers/vms/vsock.zig");
-const environ = @import("primitives/environ.zig");
-const exec = @import("primitives/exec.zig");
+const environ = @import("lib/sys/environ.zig");
+const exec = @import("lib/sys/exec.zig");
 
 pub const allocator = std.heap.smp_allocator;
 
@@ -183,6 +185,139 @@ fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json
 	return alloc.dupe(u8, "{}");
 }
 
+fn wallpaperActive(ctx: *anyopaque, alloc: std.mem.Allocator) ?[]u8 {
+	const source: *wallpaper.Wallpaper = @ptrCast(@alignCast(ctx));
+	return source.activePath(alloc);
+}
+
+fn wallpaperList(ctx: *anyopaque, alloc: std.mem.Allocator) anyerror![][]const u8 {
+	const source: *wallpaper.Wallpaper = @ptrCast(@alignCast(ctx));
+	return source.paths(alloc);
+}
+
+fn stillsGet(ctx: *anyopaque, path: []const u8) ink.Rest {
+	const store: *stills.Stills = @ptrCast(@alignCast(ctx));
+	const entry = store.get(path);
+	return .{ .still = entry.still(), .settle_ms = entry.settle_ms, .curve = entry.curve };
+}
+
+fn stillsActive(ctx: *anyopaque, path: []const u8) void {
+	const store: *stills.Stills = @ptrCast(@alignCast(ctx));
+	store.setActive(path);
+}
+
+fn stillsRest(ctx: *anyopaque, path: []const u8, seconds: f64) void {
+	const store: *stills.Stills = @ptrCast(@alignCast(ctx));
+	store.setRest(path, seconds);
+}
+
+fn stillsScan(ctx: *anyopaque, paths: []const []const u8) void {
+	const store: *stills.Stills = @ptrCast(@alignCast(ctx));
+	store.scan(paths);
+}
+
+fn pluginTransition(io: std.Io, alloc: std.mem.Allocator, id: []const u8) ?ink.Plan {
+	const found = plugins.transition(io, alloc, id) orelse return null;
+	return .{ .shader = found.shader, .duration_ms = found.duration_ms, .easing = found.easing, .ink_at = found.ink_at, .names = found.names, .values = found.values };
+}
+
+fn opencodeWorking(ctx: *anyopaque) bool {
+	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
+	return std.mem.eql(u8, source.faceState(), "working");
+}
+
+fn opencodeTitle(ctx: *anyopaque, alloc: std.mem.Allocator, session: []const u8) anyerror![]u8 {
+	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
+	return source.sessionTitle(alloc, session);
+}
+
+fn launcherApps(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const launcher.Launcher.App {
+	const source: *apps.Apps = @ptrCast(@alignCast(ctx));
+	var out: std.ArrayListUnmanaged(launcher.Launcher.App) = .empty;
+	const state = struct {
+		arena: std.mem.Allocator,
+		out: *std.ArrayListUnmanaged(launcher.Launcher.App),
+
+		fn run(self: @This(), entries: []const apps.Entry) void {
+			for (entries) |entry| self.out.append(self.arena, .{
+				.id = self.arena.dupe(u8, entry.id) catch continue,
+				.name = self.arena.dupe(u8, entry.name) catch continue,
+				.command = self.arena.dupe(u8, entry.command) catch continue,
+			}) catch continue;
+		}
+	};
+	source.view(state{ .arena = arena, .out = &out }, state.run);
+	return out.items;
+}
+
+fn launcherLaunch(ctx: *anyopaque, id: []const u8) void {
+	const source: *windows.Windows = @ptrCast(@alignCast(ctx));
+	source.launch(id);
+}
+
+fn launcherFocus(ctx: *anyopaque, address: []const u8) void {
+	const source: *windows.Windows = @ptrCast(@alignCast(ctx));
+	source.focus(address);
+}
+
+fn launcherProcs(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const launcher.Launcher.Proc {
+	const source: *system.System = @ptrCast(@alignCast(ctx));
+	const all = try source.allRows(arena);
+	const out = try arena.alloc(launcher.Launcher.Proc, all.len);
+	for (all, out) |*entry, *proc_row| proc_row.* = .{ .pid = entry.pid, .name = entry.getName(), .cpu = entry.cpu, .rss_kb = entry.rss_kb };
+	return out;
+}
+
+fn launcherAwake(ctx: *anyopaque) bool {
+	const source: *system.System = @ptrCast(@alignCast(ctx));
+	return source.awakeOn();
+}
+
+fn launcherKeep(ctx: *anyopaque, keep: launcher.Launcher.Keep) void {
+	const source: *system.System = @ptrCast(@alignCast(ctx));
+	switch (keep) {
+		.on => source.setKeepAwake("on"),
+		.off => source.setKeepAwake("off"),
+		.span => |seconds| source.keepAwakeFor(seconds),
+	}
+}
+
+fn launcherVms(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const launcher.Launcher.Vm {
+	const source: *vms.Vms = @ptrCast(@alignCast(ctx));
+	const list = try source.info(arena);
+	const out = try arena.alloc(launcher.Launcher.Vm, list.len);
+	for (list, out) |vm, *row| row.* = .{ .name = vm.name, .tier = @tagName(vm.tier), .mem_mb = vm.mem_mb, .cores = vm.cores };
+	return out;
+}
+
+fn launcherPictures(ctx: *anyopaque, arena: std.mem.Allocator) anyerror!launcher.Launcher.Pictures {
+	const source: *wallpaper.Wallpaper = @ptrCast(@alignCast(ctx));
+	const list = try source.listing(arena);
+	const images = try arena.alloc(launcher.Launcher.Picture, list.list.len);
+	for (list.list, images) |entry, *row| row.* = .{ .id = entry.path, .name = entry.name, .thumb = entry.thumb };
+	const live = try arena.alloc(launcher.Launcher.Picture, list.plugins.len);
+	for (list.plugins, live) |entry, *row| row.* = .{ .id = entry.value, .name = entry.title, .thumb = entry.preview };
+	return .{ .active = list.active, .images = images, .live = live };
+}
+
+fn launcherThemes(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const launcher.Launcher.Theme {
+	const source: *plugins.Plugins = @ptrCast(@alignCast(ctx));
+	const list = try source.themeRows(arena);
+	const out = try arena.alloc(launcher.Launcher.Theme, list.len);
+	for (list, out) |theme, *row| row.* = .{ .id = theme.id, .active = theme.active, .surface = theme.surface, .foreground = theme.foreground, .accents = theme.accents, .cover = theme.cover };
+	return out;
+}
+
+fn notifyPost(ctx: *anyopaque, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
+	const notes: *notifications.Notifications = @ptrCast(@alignCast(ctx));
+	notes.post(app, summary, body, timeout);
+}
+
+fn networkOnline(ctx: *anyopaque) bool {
+	const net: *network.Network = @ptrCast(@alignCast(ctx));
+	return net.online();
+}
+
 fn isInkMethod(method: []const u8) bool {
 	for ([_][]const u8{ "filmstrip", "preview", "frame", "stats" }) |name| if (std.mem.eql(u8, method, name)) return true;
 	return false;
@@ -214,7 +349,7 @@ const verbs = [_]Verb{
 	.{ .name = "doctor", .run = cli.doctor },
 	.{ .name = "bench", .run = cli.bench, .hint = " [widgets|disk|files|wallpaper]" },
 	.{ .name = "mem", .run = memVerb, .hint = " [check|leak]" },
-	.{ .name = "parity", .run = @import("parity.zig").run },
+	.{ .name = "parity", .run = @import("tools/parity.zig").run },
 	.{ .name = "call", .run = cli.call },
 	.{ .name = "plugin", .run = cli.plugin },
 	.{ .name = "vm", .run = cli.virtualMachines },
@@ -260,7 +395,16 @@ fn fsdVerb(io: std.Io, _: []const []const u8) !void {
 	return fsd.run(io);
 }
 
+fn wallpaperLookup(io: std.Io, arena: std.mem.Allocator, id: []const u8) ?terminal.Wallpaper {
+	const found = plugins.wallpaper(io, arena, id) orelse return null;
+	return .{ .id = found.id, .dir = found.dir, .command = found.command, .atlas = found.atlas, .title = found.title, .ink = found.ink, .preview = found.preview, .settle_ms = found.settle_ms, .ease_ms = found.ease_ms, .curve = found.curve };
+}
+
 pub fn main() !void {
+	cli.benches = &.{
+		.{ .name = "disk", .run = bench_disk.run },
+		.{ .name = "files", .run = bench_files.run },
+	};
 	const env = try environ.current(std.Io.Threaded.global_single_threaded.io(), allocator);
 	var threaded: std.Io.Threaded = .init(allocator, .{ .environ = env, .async_limit = .nothing, .concurrent_limit = .nothing, .stack_size = 512 * 1024 });
 	const io = threaded.io();
@@ -349,9 +493,9 @@ fn run(io: std.Io) !void {
 
 	const notify_provider = try notifications.Notifications.create(allocator, io, hub);
 	try hub.add(notify_provider.provider());
-	opencode_provider.attach(notify_provider);
+	opencode_provider.attach(.{ .ctx = notify_provider, .run = notifyPost });
 
-	const plugins_provider = try plugins.Plugins.create(allocator, io, hub, notify_provider);
+	const plugins_provider = try plugins.Plugins.create(allocator, io, hub, .{ .ctx = notify_provider, .run = notifyPost });
 	try hub.add(plugins_provider.provider());
 
 	const workspaces_provider = try workspaces.Workspaces.create(allocator, io, hub);
@@ -366,8 +510,8 @@ fn run(io: std.Io) !void {
 	const weather_provider = try weather.Weather.create(allocator, io, hub);
 	try hub.add(weather_provider.provider());
 
-	const system_provider = try system.System.create(allocator, io, hub, opencode_provider);
-	system_provider.attachNotifications(notify_provider);
+	const system_provider = try system.System.create(allocator, io, hub, .{ .ctx = opencode_provider, .run = opencodeWorking });
+	system_provider.attachNotifications(.{ .ctx = notify_provider, .run = notifyPost });
 	try hub.add(system_provider.provider());
 
 	const apps_provider = try apps.Apps.create(allocator, io, hub);
@@ -380,11 +524,11 @@ fn run(io: std.Io) !void {
 	try hub.add(settings_provider.provider());
 
 	const config_settings = try config_provider.Config.create(allocator, io, hub);
-	plugins_provider.attachConfig(config_settings);
+	plugins_provider.attachConfig(.{ .ctx = config_settings, .run = config_provider.Config.reloadThunk });
 	try hub.add(config_settings.provider());
 
 	const network_provider = try network.Network.create(allocator, io, hub);
-	weather_provider.attachNetwork(network_provider);
+	weather_provider.attachNetwork(.{ .ctx = network_provider, .online = networkOnline });
 	try hub.add(network_provider.provider());
 
 	const audio_provider = try audio.Audio.create(allocator, io, hub);
@@ -392,17 +536,20 @@ fn run(io: std.Io) !void {
 
 	const wallpaper_provider = try wallpaper.Wallpaper.create(allocator, io, hub);
 	try hub.add(wallpaper_provider.provider());
+	terminal.plugins = .{ .find = wallpaperLookup, .atlases = &plugins.atlases };
 	const terminal_engine = try terminal.Terminal.create(allocator, io);
 	terminal_engine.hub = hub;
 	wallpaper_provider.terminal = terminal_engine;
+	wallpaper_provider.finder = plugins.wallpapers;
 	plugins_provider.reloaded = .{ .ctx = wallpaper_provider, .run = wallpaper.Wallpaper.reloadThunk };
 
 	const ink_provider = try ink.Ink.create(allocator, io, hub);
-	ink_provider.attach(wallpaper_provider);
+	ink_provider.attach(.{ .ctx = wallpaper_provider, .active = wallpaperActive, .list = wallpaperList, .still_path = wallpaper.stillPath });
 	ink_provider.engine = terminal_engine;
 	terminal_engine.onInk(.{ .ctx = ink_provider, .run = ink.Ink.sceneInk });
 	const stills_store = try stills.Stills.create(allocator, io);
-	ink_provider.stills = stills_store;
+	ink_provider.stills = .{ .ctx = stills_store, .get = stillsGet, .set_active = stillsActive, .set_rest = stillsRest, .scan = stillsScan };
+	ink_provider.transitions = pluginTransition;
 	wallpaper_provider.onRescan(.{ .ctx = ink_provider, .run = ink.Ink.rescanned });
 	try hub.add(ink_provider.provider());
 
@@ -412,9 +559,9 @@ fn run(io: std.Io) !void {
 	lockscreen_provider.terminal = terminal_engine;
 	terminal_engine.onSnapshot(.{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.snapshotThunk });
 	const refresh_lock: stills.Hook = .{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.refreshThunk };
-	ink_provider.changed = refresh_lock;
+	ink_provider.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
 	stills_store.analysed = refresh_lock;
-	config_settings.changed = refresh_lock;
+	config_settings.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
 	try hub.add(lockscreen_provider.provider());
 
 	const bar_provider = try bar.Bar.create(allocator, io, hub);
@@ -446,7 +593,7 @@ fn run(io: std.Io) !void {
 	try hub.add(calendar_provider.provider());
 
 	const vms_provider = try vms.Vms.create(allocator, io, hub);
-	vms_provider.attachOpencode(opencode_provider);
+	vms_provider.attachTitles(.{ .ctx = opencode_provider, .run = opencodeTitle });
 	try hub.add(vms_provider.provider());
 
 	const disk_provider = try disk.Disk.create(allocator, io, hub);
@@ -474,7 +621,7 @@ fn run(io: std.Io) !void {
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, context.socket_path, .{
 		.ctx = context,
-		.hub = hub,
+		.snapshots = hub.snapshots(),
 		.dismiss = dismissThunk,
 		.refresh = refreshThunk,
 		.command = commandThunk,
@@ -514,7 +661,17 @@ fn run(io: std.Io) !void {
 	}
 	try lockscreen_provider.start();
 	try bar_provider.start();
-	try launcher_provider.start(.{ .apps = apps_provider, .system = system_provider, .windows = windows_provider, .vms = vms_provider, .wallpaper = wallpaper_provider, .plugins = plugins_provider });
+	try launcher_provider.start(.{
+		.apps = .{ .ctx = apps_provider, .run = launcherApps },
+		.launch = .{ .ctx = windows_provider, .run = launcherLaunch },
+		.focus = .{ .ctx = windows_provider, .run = launcherFocus },
+		.procs = .{ .ctx = system_provider, .run = launcherProcs },
+		.awake = .{ .ctx = system_provider, .run = launcherAwake },
+		.keep = .{ .ctx = system_provider, .run = launcherKeep },
+		.vms = .{ .ctx = vms_provider, .run = launcherVms },
+		.pictures = .{ .ctx = wallpaper_provider, .run = launcherPictures },
+		.themes = .{ .ctx = plugins_provider, .run = launcherThemes },
+	});
 	try icons_provider.start();
 	try media_provider.start();
 	try subscriptions_provider.start();

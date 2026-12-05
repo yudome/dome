@@ -1,11 +1,11 @@
 const std = @import("std");
-const hubmod = @import("hub.zig");
-const ipc = @import("ipc.zig");
-const proc = @import("primitives/proc.zig");
-const sock = @import("primitives/sock.zig");
-const json = @import("primitives/json.zig");
-const sleep = @import("primitives/sleep.zig");
-const daemon = @import("providers/daemon.zig");
+const hubmod = @import("core/hub.zig");
+const ipc = @import("core/ipc.zig");
+const proc = @import("lib/sys/proc.zig");
+const sock = @import("lib/sys/sock.zig");
+const json = @import("lib/text/json.zig");
+const sleep = @import("lib/sys/sleep.zig");
+const daemon = @import("providers/system/daemon.zig");
 
 const allocator = std.heap.smp_allocator;
 const Io = std.Io;
@@ -28,7 +28,7 @@ fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json
 }
 
 pub fn main() !void {
-	const env = try @import("primitives/environ.zig").current(std.Io.Threaded.global_single_threaded.io(), allocator);
+	const env = try @import("lib/sys/environ.zig").current(std.Io.Threaded.global_single_threaded.io(), allocator);
 	var threaded: std.Io.Threaded = .init(allocator, .{ .environ = env, .async_limit = .nothing, .concurrent_limit = .nothing, .stack_size = 256 * 1024 });
 	const io = threaded.io();
 
@@ -71,7 +71,7 @@ fn run(io: Io) !void {
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
 		.ctx = context,
-		.hub = hub,
+		.snapshots = hub.snapshots(),
 		.call = callThunk,
 	});
 

@@ -1,8 +1,8 @@
 const std = @import("std");
-const http = @import("primitives/http.zig");
-const json = @import("primitives/json.zig");
-const proc = @import("primitives/proc.zig");
-const paths = @import("primitives/paths.zig");
+const http = @import("lib/net/http.zig");
+const json = @import("lib/text/json.zig");
+const proc = @import("lib/sys/proc.zig");
+const paths = @import("lib/sys/paths.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const langs = [_][]const u8{ "en", "de", "es", "pt", "ja", "zh", "fr", "it", "ko", "ru", "nl", "pl", "tr", "id", "vi", "uk", "hi", "th", "ar" };
