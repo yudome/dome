@@ -17,6 +17,7 @@ test {
 	_ = @import("providers/system/daemon.zig");
 	_ = @import("providers/desktop/notifications.zig");
 	_ = @import("providers/github/github.zig");
+	_ = @import("providers/tailscale/tailscale.zig");
 	_ = @import("providers/desktop/workspaces.zig");
 	_ = @import("providers/weather/weather.zig");
 	_ = @import("providers/desktop/media.zig");

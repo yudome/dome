@@ -1,0 +1,516 @@
+const std = @import("std");
+const hubmod = @import("../../core/hub.zig");
+const http = @import("../../lib/net/http.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const clipboard = @import("../../lib/sys/clipboard.zig");
+const json = @import("../../lib/text/json.zig");
+const paths = @import("../../lib/sys/paths.zig");
+const looper = @import("../../services/loop.zig");
+const net = @import("../../services/fetch.zig");
+const Settings = @import("../../services/settings.zig").Settings;
+const setStr = @import("../../lib/text/str.zig").setStr;
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const Writer = std.Io.Writer;
+const Hub = hubmod.Hub;
+
+const default_socket = "/var/run/tailscale/tailscaled.sock";
+const status_url = "http://local-tailscaled.sock/localapi/v0/status";
+const poll_ms: u64 = 5_000;
+const max_ms: u64 = 60_000;
+const timeout_ms: u64 = 5_000;
+
+const Peer = struct {
+	name: []u8,
+	ip: []u8,
+	online: bool,
+	self: bool,
+};
+
+const Status = struct {
+	state: []const u8 = "off",
+	tailnet: []u8 = &.{},
+	name: []u8 = &.{},
+	login: []u8 = &.{},
+	pic: []u8 = &.{},
+	peers: std.ArrayListUnmanaged(Peer) = .empty,
+
+	fn deinit(self: *Status, allocator: Allocator) void {
+		allocator.free(self.tailnet);
+		allocator.free(self.name);
+		allocator.free(self.login);
+		allocator.free(self.pic);
+
+		for (self.peers.items) |peer| {
+			allocator.free(peer.name);
+			allocator.free(peer.ip);
+		}
+
+		self.peers.deinit(allocator);
+	}
+};
+
+const UserOut = struct {
+	name: []const u8,
+	login: []const u8,
+	avatar: []const u8,
+};
+
+const Out = struct {
+	state: []const u8,
+	tailnet: []const u8,
+	user: UserOut,
+	peers: []const Peer,
+	@"error": []const u8,
+};
+
+fn stateName(backend: []const u8) []const u8 {
+	if (std.mem.eql(u8, backend, "Starting")) return "starting";
+	if (std.mem.eql(u8, backend, "Running")) return "running";
+	if (std.mem.eql(u8, backend, "NeedsLogin") or std.mem.eql(u8, backend, "NeedsMachineAuth")) return "needsLogin";
+	if (std.mem.eql(u8, backend, "Stopped")) return "stopped";
+	return "off";
+}
+
+fn firstIp(addresses: []const json.Value) []const u8 {
+	for (addresses) |address| {
+		const text = json.text(address);
+		if (text.len > 0 and std.mem.indexOfScalar(u8, text, ':') == null) return text;
+	}
+
+	return "";
+}
+
+fn dnsLabel(name: []const u8) []const u8 {
+	return name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
+}
+
+fn hostOf(node: json.Value) []const u8 {
+	const host = json.textAt(node, "HostName");
+	return if (host.len > 0) host else dnsLabel(json.textAt(node, "DNSName"));
+}
+
+fn userOf(root: json.Value, id: i64) json.Value {
+	const users = json.field(root, "User") orelse return json.Value{ .null = {} };
+	if (users != .object) return json.Value{ .null = {} };
+
+	var buffer: [24]u8 = undefined;
+	const key = std.fmt.bufPrint(&buffer, "{d}", .{id}) catch return json.Value{ .null = {} };
+
+	return users.object.get(key) orelse json.Value{ .null = {} };
+}
+
+fn peerLess(_: void, a: Peer, b: Peer) bool {
+	if (a.self != b.self) return a.self;
+	if (a.online != b.online) return a.online;
+	return std.mem.lessThan(u8, a.name, b.name);
+}
+
+fn appendNode(allocator: Allocator, out: *std.ArrayListUnmanaged(Peer), node: json.Value, online: bool, self: bool) !void {
+	const name = try allocator.dupe(u8, hostOf(node));
+	errdefer allocator.free(name);
+
+	const ip = try allocator.dupe(u8, firstIp(json.listAt(node, "TailscaleIPs")));
+	errdefer allocator.free(ip);
+
+	try out.append(allocator, .{ .name = name, .ip = ip, .online = online, .self = self });
+}
+
+fn appendPeers(allocator: Allocator, out: *std.ArrayListUnmanaged(Peer), root: json.Value) !void {
+	const peers = json.field(root, "Peer") orelse return;
+	if (peers != .object) return;
+
+	var iterator = peers.object.iterator();
+	while (iterator.next()) |entry| {
+		const node = entry.value_ptr.*;
+		try appendNode(allocator, out, node, json.flag(node, "Online"), false);
+	}
+}
+
+fn parse(allocator: Allocator, body: []const u8) !Status {
+	var out: Status = .{};
+	errdefer out.deinit(allocator);
+
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+
+	const root = (try json.parse(arena.allocator(), body)).value;
+	const self_node = json.field(root, "Self") orelse json.Value{ .null = {} };
+	const user = userOf(root, json.integer(json.field(self_node, "UserID")));
+
+	out.state = stateName(json.textAt(root, "BackendState"));
+	out.tailnet = try allocator.dupe(u8, json.textDeep(root, &.{ "CurrentTailnet", "Name" }));
+	out.name = try allocator.dupe(u8, json.textAt(user, "DisplayName"));
+	out.login = try allocator.dupe(u8, json.textAt(user, "LoginName"));
+	out.pic = try allocator.dupe(u8, json.textAt(user, "ProfilePicURL"));
+
+	if (hostOf(self_node).len > 0 or firstIp(json.listAt(self_node, "TailscaleIPs")).len > 0) {
+		try appendNode(allocator, &out.peers, self_node, std.mem.eql(u8, out.state, "running"), true);
+	}
+
+	try appendPeers(allocator, &out.peers, root);
+	std.mem.sort(Peer, out.peers.items, {}, peerLess);
+
+	return out;
+}
+
+fn unixGet(client: *http.Client, allocator: Allocator, socket_path: []const u8, url: []const u8) !http.Reply {
+	return client.getUnix(allocator, socket_path, url, &.{});
+}
+
+fn failureHint(result: exec.Result) []const u8 {
+	if (result.code == 0) return "";
+	return if (std.mem.indexOf(u8, result.err, "access denied") != null or std.mem.indexOf(u8, result.err, "operator") != null) "operator" else "";
+}
+
+pub const Tailscale = struct {
+	allocator: Allocator,
+	io: Io,
+	hub: *Hub,
+	http: *http.Client,
+	mutex: std.Io.Mutex = .init,
+	runner: looper.Loop = .{ .interval_ms = poll_ms, .max_ms = max_ms },
+	socket: []u8,
+	status: Status = .{},
+	avatar: []u8 = &.{},
+	avatar_url: []u8 = &.{},
+	avatar_tried_ms: i64 = 0,
+	failure: []u8 = &.{},
+
+	pub fn create(allocator: Allocator, io: Io, hub: *Hub, client: *http.Client) !*Tailscale {
+		const self = try allocator.create(Tailscale);
+		errdefer allocator.destroy(self);
+
+		const socket = try allocator.dupe(u8, default_socket);
+		errdefer allocator.free(socket);
+
+		self.* = .{
+			.allocator = allocator,
+			.io = io,
+			.hub = hub,
+			.http = client,
+			.socket = socket,
+		};
+
+		return self;
+	}
+
+	pub fn provider(self: *Tailscale) hubmod.Provider {
+		return hubmod.Provider.of(Tailscale, "tailscale", self);
+	}
+
+	pub fn start(self: *Tailscale) !void {
+		const thread = try std.Thread.spawn(.{}, loop, .{self});
+		thread.detach();
+	}
+
+	pub fn onCommand(self: *Tailscale, value: json.Value) void {
+		if (json.flag(value, "up")) return self.action(true);
+		if (json.flag(value, "down")) return self.action(false);
+
+		const text = json.textAt(value, "copy");
+		if (text.len > 0) clipboard.copyDetached(self.allocator, self.io, text);
+	}
+
+	fn action(self: *Tailscale, up: bool) void {
+		const job = self.allocator.create(Action) catch return;
+		job.* = .{ .owner = self, .up = up };
+
+		const thread = std.Thread.spawn(.{}, actionRun, .{job}) catch {
+			self.allocator.destroy(job);
+			return;
+		};
+		thread.detach();
+	}
+
+	fn loop(self: *Tailscale) void {
+		self.loadSettings();
+		_ = self.poll();
+		self.runner.run(Tailscale, self, tick);
+	}
+
+	fn tick(self: *Tailscale) looper.Next {
+		return self.poll();
+	}
+
+	fn poll(self: *Tailscale) looper.Next {
+		const reply = net.within(self.io, self.allocator, timeout_ms, unixGet, .{ self.http, self.allocator, self.socket, status_url }) catch {
+			self.off();
+			return .fail;
+		};
+		defer reply.deinit(self.allocator);
+
+		if (!reply.ok()) {
+			self.off();
+			return .fail;
+		}
+
+		var status = parse(self.allocator, reply.body) catch return .fail;
+		self.adopt(&status);
+		self.syncAvatar();
+		self.hub.publish();
+
+		return .ok;
+	}
+
+	fn off(self: *Tailscale) void {
+		self.mutex.lockUncancelable(self.io);
+		self.status.deinit(self.allocator);
+		self.status = .{};
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+	}
+
+	fn adopt(self: *Tailscale, next: *Status) void {
+		self.mutex.lockUncancelable(self.io);
+
+		self.status.deinit(self.allocator);
+		self.status = next.*;
+
+		self.mutex.unlock(self.io);
+
+		next.* = .{};
+	}
+
+	fn setFailure(self: *Tailscale, text: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		setStr(self.allocator, &self.failure, text) catch {};
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+	}
+
+	fn syncAvatar(self: *Tailscale) void {
+		self.mutex.lockUncancelable(self.io);
+		const pic = self.allocator.dupe(u8, self.status.pic) catch null;
+		const attempted = std.mem.eql(u8, self.avatar_url, self.status.pic);
+		const have = self.avatar.len > 0;
+		const waited = Io.Clock.real.now(self.io).toMilliseconds() - self.avatar_tried_ms;
+		self.mutex.unlock(self.io);
+
+		const url = pic orelse return;
+		defer self.allocator.free(url);
+
+		if (url.len == 0) {
+			if (!attempted or have) self.setAvatar("", "");
+			return;
+		}
+
+		if (attempted and (have or waited < max_ms)) return;
+
+		const rel = std.fmt.allocPrint(self.allocator, "tailscale/{x:0>16}.png", .{std.hash.Wyhash.hash(0, url)}) catch return;
+		defer self.allocator.free(rel);
+
+		const path = paths.cacheFile(self.io, self.allocator, rel);
+		defer self.allocator.free(path);
+
+		const found = net.download(self.http, self.allocator, url, path, std.time.ms_per_day, timeout_ms) catch null;
+		self.setAvatar(url, found orelse "");
+	}
+
+	fn setAvatar(self: *Tailscale, url: []const u8, path: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		setStr(self.allocator, &self.avatar_url, url) catch {};
+		setStr(self.allocator, &self.avatar, path) catch {};
+		self.avatar_tried_ms = Io.Clock.real.now(self.io).toMilliseconds();
+		self.mutex.unlock(self.io);
+	}
+
+	fn loadSettings(self: *Tailscale) void {
+		const cfg = Settings.load(self.io, self.allocator) orelse return;
+		defer cfg.deinit();
+
+		if (cfg.text("tailscaleSocket", self.allocator)) |socket| {
+			self.allocator.free(self.socket);
+			self.socket = socket;
+		}
+
+		self.runner.interval_ms = @intCast(@max(1_000, cfg.int("tailscaleRefreshMs", poll_ms)));
+	}
+
+	pub fn render(self: *Tailscale, writer: *Writer) !void {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		const status = &self.status;
+		const out = Out{
+			.state = status.state,
+			.tailnet = status.tailnet,
+			.user = .{ .name = status.name, .login = status.login, .avatar = self.avatar },
+			.peers = status.peers.items,
+			.@"error" = self.failure,
+		};
+
+		try writer.print("{f}", .{std.json.fmt(out, .{})});
+	}
+};
+
+const Action = struct {
+	owner: *Tailscale,
+	up: bool,
+};
+
+fn actionRun(job: *Action) void {
+	const self = job.owner;
+	defer self.allocator.destroy(job);
+
+	const argv: []const []const u8 = if (job.up) &.{ "tailscale", "up" } else &.{ "tailscale", "down" };
+	const result = exec.run(self.io, self.allocator, argv) catch {
+		self.runner.wake();
+		return;
+	};
+	defer result.deinit(self.allocator);
+
+	self.setFailure(failureHint(result));
+	self.runner.wake();
+}
+
+const recorded =
+	\\{
+	\\  "Version": "1.78.1",
+	\\  "TUN": true,
+	\\  "BackendState": "Running",
+	\\  "AuthURL": "",
+	\\  "TailscaleUp": true,
+	\\  "Self": {
+	\\    "ID": "n1234",
+	\\    "HostName": "yudae",
+	\\    "DNSName": "yudae.tailnet-abc.ts.net.",
+	\\    "UserID": 812345678,
+	\\    "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1"],
+	\\    "Online": true,
+	\\    "ExitNode": false
+	\\  },
+	\\  "Health": [],
+	\\  "MagicDNSSuffix": "tailnet-abc.ts.net",
+	\\  "CurrentTailnet": {
+	\\    "Name": "example.com",
+	\\    "MagicDNSSuffix": "tailnet-abc.ts.net",
+	\\    "MagicDNSEnabled": true
+	\\  },
+	\\  "Peer": {
+	\\    "nodekey:aaa": {
+	\\      "ID": "n2345",
+	\\      "HostName": "phone",
+	\\      "DNSName": "phone.tailnet-abc.ts.net.",
+	\\      "UserID": 812345678,
+	\\      "TailscaleIPs": ["100.101.102.104", "fd7a:115c:a1e0::2"],
+	\\      "Online": true,
+	\\      "ExitNode": false
+	\\    },
+	\\    "nodekey:bbb": {
+	\\      "ID": "n3456",
+	\\      "HostName": "",
+	\\      "DNSName": "laptop.tailnet-abc.ts.net.",
+	\\      "UserID": 812345678,
+	\\      "TailscaleIPs": ["fd7a:115c:a1e0::3", "100.101.102.105"],
+	\\      "Online": false
+	\\    },
+	\\    "nodekey:ccc": {
+	\\      "ID": "n4567",
+	\\      "HostName": "alpha",
+	\\      "DNSName": "alpha.tailnet-abc.ts.net.",
+	\\      "UserID": 812345678,
+	\\      "TailscaleIPs": ["100.101.102.106"],
+	\\      "Online": true
+	\\    },
+	\\    "nodekey:ddd": {
+	\\      "ID": "n5678",
+	\\      "HostName": "beta",
+	\\      "DNSName": "beta.tailnet-abc.ts.net.",
+	\\      "UserID": 812345678,
+	\\      "TailscaleIPs": ["100.101.102.107"],
+	\\      "Online": false
+	\\    }
+	\\  },
+	\\  "User": {
+	\\    "812345678": {
+	\\      "ID": 812345678,
+	\\      "LoginName": "user@example.com",
+	\\      "DisplayName": "User",
+	\\      "ProfilePicURL": "https://example.com/avatar.png",
+	\\      "Roles": []
+	\\    }
+	\\  }
+	\\}
+;
+
+const needs_login =
+	\\{"BackendState":"NeedsLogin","Self":{"HostName":"yudae","DNSName":"yudae.tailnet-abc.ts.net.","UserID":23,"TailscaleIPs":["fd7a:115c:a1e0::1"]},"CurrentTailnet":{"Name":"example.com"},"Peer":null,"User":null}
+;
+
+test "status maps state, tailnet, user and sorted peers" {
+	var status = try parse(std.testing.allocator, recorded);
+	defer status.deinit(std.testing.allocator);
+
+	try std.testing.expectEqualStrings("running", status.state);
+	try std.testing.expectEqualStrings("example.com", status.tailnet);
+	try std.testing.expectEqualStrings("User", status.name);
+	try std.testing.expectEqualStrings("user@example.com", status.login);
+	try std.testing.expectEqualStrings("https://example.com/avatar.png", status.pic);
+
+	try std.testing.expectEqual(@as(usize, 5), status.peers.items.len);
+
+	try std.testing.expectEqualStrings("yudae", status.peers.items[0].name);
+	try std.testing.expectEqualStrings("100.101.102.103", status.peers.items[0].ip);
+	try std.testing.expect(status.peers.items[0].online);
+	try std.testing.expect(status.peers.items[0].self);
+
+	try std.testing.expectEqualStrings("alpha", status.peers.items[1].name);
+	try std.testing.expectEqualStrings("100.101.102.106", status.peers.items[1].ip);
+	try std.testing.expect(status.peers.items[1].online);
+	try std.testing.expect(!status.peers.items[1].self);
+
+	try std.testing.expectEqualStrings("phone", status.peers.items[2].name);
+	try std.testing.expectEqualStrings("100.101.102.104", status.peers.items[2].ip);
+	try std.testing.expect(status.peers.items[2].online);
+
+	try std.testing.expectEqualStrings("beta", status.peers.items[3].name);
+	try std.testing.expect(!status.peers.items[3].online);
+
+	try std.testing.expectEqualStrings("laptop", status.peers.items[4].name);
+	try std.testing.expectEqualStrings("100.101.102.105", status.peers.items[4].ip);
+	try std.testing.expect(!status.peers.items[4].online);
+}
+
+test "needsLogin keeps the own device and an empty body has no peers" {
+	var login = try parse(std.testing.allocator, needs_login);
+	defer login.deinit(std.testing.allocator);
+
+	try std.testing.expectEqualStrings("needsLogin", login.state);
+	try std.testing.expectEqualStrings("", login.name);
+	try std.testing.expectEqualStrings("", login.login);
+	try std.testing.expectEqual(@as(usize, 1), login.peers.items.len);
+	try std.testing.expectEqualStrings("yudae", login.peers.items[0].name);
+	try std.testing.expectEqualStrings("", login.peers.items[0].ip);
+	try std.testing.expect(!login.peers.items[0].online);
+	try std.testing.expect(login.peers.items[0].self);
+
+	var empty = try parse(std.testing.allocator, "{}");
+	defer empty.deinit(std.testing.allocator);
+
+	try std.testing.expectEqualStrings("off", empty.state);
+	try std.testing.expectEqual(@as(usize, 0), empty.peers.items.len);
+}
+
+test "the snapshot carries the documented keys" {
+	const peers = [_]Peer{.{ .name = @constCast("yudae"), .ip = @constCast("100.101.102.103"), .online = true, .self = true }};
+	const out = Out{
+		.state = "off",
+		.tailnet = "",
+		.user = .{ .name = "", .login = "", .avatar = "" },
+		.peers = &peers,
+		.@"error" = "",
+	};
+
+	var buffer: [256]u8 = undefined;
+	var writer: std.Io.Writer = .fixed(&buffer);
+	try writer.print("{f}", .{std.json.fmt(out, .{})});
+
+	try std.testing.expectEqualStrings(
+		"{\"state\":\"off\",\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"yudae\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}],\"error\":\"\"}",
+		writer.buffered(),
+	);
+}

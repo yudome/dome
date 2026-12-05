@@ -11,6 +11,7 @@ const activity = @import("providers/agents/activity.zig");
 const cursor = @import("providers/agents/cursor.zig");
 const daemon = @import("providers/system/daemon.zig");
 const github = @import("providers/github/github.zig");
+const tailscale = @import("providers/tailscale/tailscale.zig");
 const agentname = @import("providers/agents/agentname.zig");
 const workspaces = @import("providers/desktop/workspaces.zig");
 const tray = @import("providers/desktop/tray.zig");
@@ -507,6 +508,9 @@ fn run(io: std.Io) !void {
 	const github_provider = try github.Github.create(allocator, io, hub, client);
 	try hub.add(github_provider.provider());
 
+	const tailscale_provider = try tailscale.Tailscale.create(allocator, io, hub, client);
+	try hub.add(tailscale_provider.provider());
+
 	const weather_provider = try weather.Weather.create(allocator, io, hub);
 	try hub.add(weather_provider.provider());
 
@@ -639,6 +643,7 @@ fn run(io: std.Io) !void {
 	try activity_provider.start();
 	try cursor_provider.start();
 	try github_provider.start();
+	try tailscale_provider.start();
 	try tray_provider.start();
 	try workspaces_provider.start();
 	try notify_provider.start();
