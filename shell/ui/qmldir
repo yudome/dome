@@ -37,6 +37,7 @@ Separator 1.0 Separator.qml
 Label 1.0 Label.qml
 FocusRing 1.0 FocusRing.qml
 IconButton 1.0 IconButton.qml
+RevealToggle 1.0 RevealToggle.qml
 IconBar 1.0 IconBar.qml
 Slider 1.0 Slider.qml
 SliderTrack 1.0 SliderTrack.qml

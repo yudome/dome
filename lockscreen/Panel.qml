@@ -85,14 +85,14 @@ Item {
 					onClicked: root.store.wake()
 				}
 
-				IconButton {
+				RevealToggle {
 					anchors.right: parent.right
 					anchors.rightMargin: Config.gapsIn
 					anchors.verticalCenter: parent.verticalCenter
 					box: Config.lockFieldHeight - Config.gapsIn * 2
-					glyph: root.store.reveal ? Config.iconEyeOff : Config.iconEye
+					shown: root.store.reveal
 					activeFocusOnTab: false
-					onClicked: root.store.reveal = !root.store.reveal
+					onToggle: root.store.reveal = !root.store.reveal
 				}
 			}
 
