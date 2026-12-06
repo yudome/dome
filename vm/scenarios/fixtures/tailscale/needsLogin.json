@@ -2,6 +2,7 @@
   "Version": "1.78.1",
   "TUN": true,
   "BackendState": "NeedsLogin",
+  "AuthURL": "https://login.tailscale.com/a/fixture",
   "Self": {
     "HostName": "yudae",
     "DNSName": "yudae.tailnet-abc.ts.net.",
