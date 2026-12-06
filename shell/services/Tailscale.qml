@@ -10,10 +10,10 @@ QtObject {
 	readonly property var source: Yudae.tailscale
 
 	readonly property string state: root.source.state || "off"
+	readonly property string service: root.source.service || "running"
 	readonly property string tailnet: root.source.tailnet || ""
 	readonly property var user: root.source.user || ({})
 	readonly property var peers: root.source.peers || []
-	readonly property string error: root.source.error || ""
 
 	function up() {
 		Yudae.cmd("tailscale", { up: true });
@@ -21,6 +21,14 @@ QtObject {
 
 	function down() {
 		Yudae.cmd("tailscale", { down: true });
+	}
+
+	function startService() {
+		Yudae.cmd("tailscale", { service: "start" });
+	}
+
+	function login() {
+		Yudae.cmd("tailscale", { login: true });
 	}
 
 	function copy(value) {

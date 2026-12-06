@@ -559,8 +559,7 @@ QtObject {
 	readonly property var tailscaleAvatar: settings.tailscaleAvatar
 	readonly property var tailscaleOnline: settings.tailscaleOnline
 	readonly property var tailscaleWaveMs: settings.tailscaleWaveMs
-	readonly property var tailscaleOperatorHint: settings.tailscaleOperatorHint
-	readonly property var tailscaleLoginHint: settings.tailscaleLoginHint
+	readonly property var tailscaleLoginHeight: settings.tailscaleLoginHeight
 
 	readonly property var icons: ({
 		app: root.iconApp,

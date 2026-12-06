@@ -258,6 +258,5 @@ tailscaleRefreshMs = 5000
 tailscalePanelWidth = 288
 tailscaleAvatar = 32
 tailscaleWaveMs = 160
-tailscaleOperatorHint = "run sudo tailscale set --operator=$USER"
-tailscaleLoginHint = "log in from a terminal"
+tailscaleLoginHeight = 311
 tailscaleOnline = "#7bd88f"
