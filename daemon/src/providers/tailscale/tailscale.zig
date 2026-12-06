@@ -5,6 +5,7 @@ const exec = @import("../../lib/sys/exec.zig");
 const clipboard = @import("../../lib/sys/clipboard.zig");
 const json = @import("../../lib/text/json.zig");
 const paths = @import("../../lib/sys/paths.zig");
+const proc = @import("../../lib/sys/proc.zig");
 const looper = @import("../../services/loop.zig");
 const net = @import("../../services/fetch.zig");
 const Settings = @import("../../services/settings.zig").Settings;
@@ -30,10 +31,12 @@ const Peer = struct {
 
 const Status = struct {
 	state: []const u8 = "off",
+	service: []const u8 = "running",
 	tailnet: []u8 = &.{},
 	name: []u8 = &.{},
 	login: []u8 = &.{},
 	pic: []u8 = &.{},
+	auth: []u8 = &.{},
 	peers: std.ArrayListUnmanaged(Peer) = .empty,
 
 	fn deinit(self: *Status, allocator: Allocator) void {
@@ -41,6 +44,7 @@ const Status = struct {
 		allocator.free(self.name);
 		allocator.free(self.login);
 		allocator.free(self.pic);
+		allocator.free(self.auth);
 
 		for (self.peers.items) |peer| {
 			allocator.free(peer.name);
@@ -59,10 +63,10 @@ const UserOut = struct {
 
 const Out = struct {
 	state: []const u8,
+	service: []const u8,
 	tailnet: []const u8,
 	user: UserOut,
 	peers: []const Peer,
-	@"error": []const u8,
 };
 
 fn stateName(backend: []const u8) []const u8 {
@@ -71,6 +75,11 @@ fn stateName(backend: []const u8) []const u8 {
 	if (std.mem.eql(u8, backend, "NeedsLogin") or std.mem.eql(u8, backend, "NeedsMachineAuth")) return "needsLogin";
 	if (std.mem.eql(u8, backend, "Stopped")) return "stopped";
 	return "off";
+}
+
+fn serviceName(installed: bool, code: u8) []const u8 {
+	if (!installed or code == 4) return "missing";
+	return "stopped";
 }
 
 fn firstIp(addresses: []const json.Value) []const u8 {
@@ -144,6 +153,7 @@ fn parse(allocator: Allocator, body: []const u8) !Status {
 	out.name = try allocator.dupe(u8, json.textAt(user, "DisplayName"));
 	out.login = try allocator.dupe(u8, json.textAt(user, "LoginName"));
 	out.pic = try allocator.dupe(u8, json.textAt(user, "ProfilePicURL"));
+	out.auth = try allocator.dupe(u8, json.textAt(root, "AuthURL"));
 
 	if (hostOf(self_node).len > 0 or firstIp(json.listAt(self_node, "TailscaleIPs")).len > 0) {
 		try appendNode(allocator, &out.peers, self_node, std.mem.eql(u8, out.state, "running"), true);
@@ -159,9 +169,8 @@ fn unixGet(client: *http.Client, allocator: Allocator, socket_path: []const u8, 
 	return client.getUnix(allocator, socket_path, url, &.{});
 }
 
-fn failureHint(result: exec.Result) []const u8 {
-	if (result.code == 0) return "";
-	return if (std.mem.indexOf(u8, result.err, "access denied") != null or std.mem.indexOf(u8, result.err, "operator") != null) "operator" else "";
+fn shouldOpen(url: []const u8, opened: []const u8, explicit: bool) bool {
+	return url.len > 0 and (explicit or !std.mem.eql(u8, url, opened));
 }
 
 pub const Tailscale = struct {
@@ -176,7 +185,8 @@ pub const Tailscale = struct {
 	avatar: []u8 = &.{},
 	avatar_url: []u8 = &.{},
 	avatar_tried_ms: i64 = 0,
-	failure: []u8 = &.{},
+	opened_auth: []u8 = &.{},
+	pending_login: bool = false,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub, client: *http.Client) !*Tailscale {
 		const self = try allocator.create(Tailscale);
@@ -206,16 +216,68 @@ pub const Tailscale = struct {
 	}
 
 	pub fn onCommand(self: *Tailscale, value: json.Value) void {
-		if (json.flag(value, "up")) return self.action(true);
-		if (json.flag(value, "down")) return self.action(false);
+		if (json.flag(value, "up")) return self.action(.up);
+		if (json.flag(value, "down")) return self.action(.down);
+
+		const service = json.textAt(value, "service");
+		if (std.mem.eql(u8, service, "start")) return self.action(.start);
+
+		if (json.flag(value, "login")) return self.login();
 
 		const text = json.textAt(value, "copy");
 		if (text.len > 0) clipboard.copyDetached(self.allocator, self.io, text);
 	}
 
-	fn action(self: *Tailscale, up: bool) void {
-		const job = self.allocator.create(Action) catch return;
-		job.* = .{ .owner = self, .up = up };
+	fn login(self: *Tailscale) void {
+		self.mutex.lockUncancelable(self.io);
+		const direct = self.status.auth.len > 0;
+		if (!direct) self.pending_login = true;
+		self.mutex.unlock(self.io);
+
+		if (!direct) {
+			exec.detach(self.io, &.{ "pkexec", "tailscale", "login" }) catch {};
+			return;
+		}
+
+		self.openAuth(true);
+	}
+
+	fn openAuth(self: *Tailscale, explicit: bool) void {
+		self.mutex.lockUncancelable(self.io);
+		if (!shouldOpen(self.status.auth, self.opened_auth, explicit)) {
+			if (self.status.auth.len > 0) self.pending_login = false;
+			self.mutex.unlock(self.io);
+			return;
+		}
+
+		const target = self.allocator.dupe(u8, self.status.auth) catch {
+			self.mutex.unlock(self.io);
+			return;
+		};
+		self.mutex.unlock(self.io);
+		defer self.allocator.free(target);
+
+		exec.detach(self.io, &.{ "xdg-open", target }) catch return;
+
+		self.mutex.lockUncancelable(self.io);
+		setStr(self.allocator, &self.opened_auth, target) catch {};
+		self.pending_login = false;
+		self.mutex.unlock(self.io);
+	}
+
+	fn syncLogin(self: *Tailscale) void {
+		self.mutex.lockUncancelable(self.io);
+		const needs = std.mem.eql(u8, self.status.state, "needsLogin");
+		const pending = self.pending_login;
+		if (!needs) self.pending_login = false;
+		self.mutex.unlock(self.io);
+
+		if (pending and needs) self.openAuth(false);
+	}
+
+	fn action(self: *Tailscale, kind: Action) void {
+		const job = self.allocator.create(Job) catch return;
+		job.* = .{ .owner = self, .kind = kind };
 
 		const thread = std.Thread.spawn(.{}, actionRun, .{job}) catch {
 			self.allocator.destroy(job);
@@ -236,28 +298,41 @@ pub const Tailscale = struct {
 
 	fn poll(self: *Tailscale) looper.Next {
 		const reply = net.within(self.io, self.allocator, timeout_ms, unixGet, .{ self.http, self.allocator, self.socket, status_url }) catch {
-			self.off();
+			self.off(self.classify());
 			return .fail;
 		};
 		defer reply.deinit(self.allocator);
 
 		if (!reply.ok()) {
-			self.off();
+			self.off(self.classify());
 			return .fail;
 		}
 
 		var status = parse(self.allocator, reply.body) catch return .fail;
 		self.adopt(&status);
 		self.syncAvatar();
+		self.syncLogin();
 		self.hub.publish();
 
 		return .ok;
 	}
 
-	fn off(self: *Tailscale) void {
+	fn classify(self: *Tailscale) []const u8 {
+		const search = proc.envOr(self.io, self.allocator, "PATH", "/usr/local/bin:/usr/bin");
+		const installed = exec.runnable("tailscale", search) and exec.runnable("tailscaled", search);
+		if (!installed) return serviceName(false, 0);
+
+		const result = exec.run(self.io, self.allocator, &.{ "systemctl", "is-active", "tailscaled" }) catch return "missing";
+		defer result.deinit(self.allocator);
+
+		return serviceName(true, result.code);
+	}
+
+	fn off(self: *Tailscale, service: []const u8) void {
 		self.mutex.lockUncancelable(self.io);
 		self.status.deinit(self.allocator);
-		self.status = .{};
+		self.status = .{ .service = service };
+		self.pending_login = false;
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
@@ -272,14 +347,6 @@ pub const Tailscale = struct {
 		self.mutex.unlock(self.io);
 
 		next.* = .{};
-	}
-
-	fn setFailure(self: *Tailscale, text: []const u8) void {
-		self.mutex.lockUncancelable(self.io);
-		setStr(self.allocator, &self.failure, text) catch {};
-		self.mutex.unlock(self.io);
-
-		self.hub.publish();
 	}
 
 	fn syncAvatar(self: *Tailscale) void {
@@ -337,33 +404,38 @@ pub const Tailscale = struct {
 		const status = &self.status;
 		const out = Out{
 			.state = status.state,
+			.service = status.service,
 			.tailnet = status.tailnet,
 			.user = .{ .name = status.name, .login = status.login, .avatar = self.avatar },
 			.peers = status.peers.items,
-			.@"error" = self.failure,
 		};
 
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 };
 
-const Action = struct {
+const Action = enum { up, down, start };
+
+const Job = struct {
 	owner: *Tailscale,
-	up: bool,
+	kind: Action,
 };
 
-fn actionRun(job: *Action) void {
+fn actionRun(job: *Job) void {
 	const self = job.owner;
 	defer self.allocator.destroy(job);
 
-	const argv: []const []const u8 = if (job.up) &.{ "tailscale", "up" } else &.{ "tailscale", "down" };
+	const argv: []const []const u8 = switch (job.kind) {
+		.up => &.{ "pkexec", "tailscale", "up" },
+		.down => &.{ "pkexec", "tailscale", "down" },
+		.start => &.{ "pkexec", "systemctl", "start", "tailscaled" },
+	};
 	const result = exec.run(self.io, self.allocator, argv) catch {
 		self.runner.wake();
 		return;
 	};
 	defer result.deinit(self.allocator);
 
-	self.setFailure(failureHint(result));
 	self.runner.wake();
 }
 
@@ -438,7 +510,7 @@ const recorded =
 ;
 
 const needs_login =
-	\\{"BackendState":"NeedsLogin","Self":{"HostName":"yudae","DNSName":"yudae.tailnet-abc.ts.net.","UserID":23,"TailscaleIPs":["fd7a:115c:a1e0::1"]},"CurrentTailnet":{"Name":"example.com"},"Peer":null,"User":null}
+	\\{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/fixture","Self":{"HostName":"yudae","DNSName":"yudae.tailnet-abc.ts.net.","UserID":23,"TailscaleIPs":["fd7a:115c:a1e0::1"]},"CurrentTailnet":{"Name":"example.com"},"Peer":null,"User":null}
 ;
 
 test "status maps state, tailnet, user and sorted peers" {
@@ -446,10 +518,12 @@ test "status maps state, tailnet, user and sorted peers" {
 	defer status.deinit(std.testing.allocator);
 
 	try std.testing.expectEqualStrings("running", status.state);
+	try std.testing.expectEqualStrings("running", status.service);
 	try std.testing.expectEqualStrings("example.com", status.tailnet);
 	try std.testing.expectEqualStrings("User", status.name);
 	try std.testing.expectEqualStrings("user@example.com", status.login);
 	try std.testing.expectEqualStrings("https://example.com/avatar.png", status.pic);
+	try std.testing.expectEqualStrings("", status.auth);
 
 	try std.testing.expectEqual(@as(usize, 5), status.peers.items.len);
 
@@ -480,6 +554,7 @@ test "needsLogin keeps the own device and an empty body has no peers" {
 	defer login.deinit(std.testing.allocator);
 
 	try std.testing.expectEqualStrings("needsLogin", login.state);
+	try std.testing.expectEqualStrings("https://login.tailscale.com/a/fixture", login.auth);
 	try std.testing.expectEqualStrings("", login.name);
 	try std.testing.expectEqualStrings("", login.login);
 	try std.testing.expectEqual(@as(usize, 1), login.peers.items.len);
@@ -495,14 +570,32 @@ test "needsLogin keeps the own device and an empty body has no peers" {
 	try std.testing.expectEqual(@as(usize, 0), empty.peers.items.len);
 }
 
+test "an explicit auth url always opens and a poll opens each url once" {
+	try std.testing.expect(!shouldOpen("", "", true));
+	try std.testing.expect(!shouldOpen("", "", false));
+	try std.testing.expect(shouldOpen("https://login.tailscale.com/a/one", "", true));
+	try std.testing.expect(shouldOpen("https://login.tailscale.com/a/one", "https://login.tailscale.com/a/one", true));
+	try std.testing.expect(shouldOpen("https://login.tailscale.com/a/one", "", false));
+	try std.testing.expect(!shouldOpen("https://login.tailscale.com/a/one", "https://login.tailscale.com/a/one", false));
+	try std.testing.expect(shouldOpen("https://login.tailscale.com/a/two", "https://login.tailscale.com/a/one", false));
+}
+
+test "a missing install or unit reads missing and a present unit reads stopped" {
+	try std.testing.expectEqualStrings("missing", serviceName(false, 0));
+	try std.testing.expectEqualStrings("missing", serviceName(false, 3));
+	try std.testing.expectEqualStrings("missing", serviceName(true, 4));
+	try std.testing.expectEqualStrings("stopped", serviceName(true, 0));
+	try std.testing.expectEqualStrings("stopped", serviceName(true, 3));
+}
+
 test "the snapshot carries the documented keys" {
 	const peers = [_]Peer{.{ .name = @constCast("yudae"), .ip = @constCast("100.101.102.103"), .online = true, .self = true }};
 	const out = Out{
 		.state = "off",
+		.service = "stopped",
 		.tailnet = "",
 		.user = .{ .name = "", .login = "", .avatar = "" },
 		.peers = &peers,
-		.@"error" = "",
 	};
 
 	var buffer: [256]u8 = undefined;
@@ -510,7 +603,7 @@ test "the snapshot carries the documented keys" {
 	try writer.print("{f}", .{std.json.fmt(out, .{})});
 
 	try std.testing.expectEqualStrings(
-		"{\"state\":\"off\",\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"yudae\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}],\"error\":\"\"}",
+		"{\"state\":\"off\",\"service\":\"stopped\",\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"yudae\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}]}",
 		writer.buffered(),
 	);
 }
