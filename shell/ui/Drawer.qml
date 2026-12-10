@@ -7,7 +7,6 @@ Item {
 	property bool open: false
 	property color color: Config.surfaceRaised
 	property real padding: Config.rowInset
-	property real bleed: Config.rowInset
 	property real spacing: Config.networkRowGap
 	property real maxHeight: 0
 
@@ -26,9 +25,7 @@ Item {
 	}
 
 	Rectangle {
-		x: -root.bleed
-		width: root.width + 2 * root.bleed
-		height: root.height
+		anchors.fill: parent
 		color: root.color
 	}
 
