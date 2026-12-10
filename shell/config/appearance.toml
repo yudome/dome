@@ -52,7 +52,6 @@ appFloorWidth = 480
 appFloorHeight = 360
 appScrim = 0.6
 disabledOpacity = 0.4
-tooltipDelayMs = 600
 confirmMs = 5000
 stepBarLensPad = 3
 

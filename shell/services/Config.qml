@@ -79,7 +79,6 @@ QtObject {
 	readonly property var appFloorHeight: settings.appFloorHeight
 	readonly property var appScrim: settings.appScrim
 	readonly property var disabledOpacity: settings.disabledOpacity
-	readonly property var tooltipDelayMs: settings.tooltipDelayMs
 	readonly property var confirmMs: settings.confirmMs
 
 	// things that are not a widget: font, spacing, workspace morph

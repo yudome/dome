@@ -56,9 +56,4 @@ Pressable {
 		glyph: root.glyph
 		ink: root.selected || root.hovered ? root.ink : root.inkIdle
 	}
-
-	HoverLabel {
-		shown: root.hovered
-		text: root.label
-	}
 }

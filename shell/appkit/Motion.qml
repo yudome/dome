@@ -10,7 +10,6 @@ QtObject {
 	readonly property int stepMs: Config.windowStepMs
 	readonly property int scrollbarFadeMs: Config.scrollbarFadeMs
 	readonly property int scrollbarIdleMs: Config.scrollbarIdleMs
-	readonly property int tooltipDelayMs: Config.tooltipDelayMs
 	readonly property int confirmMs: Config.confirmMs
 	readonly property int easing: Easing.OutCubic
 }

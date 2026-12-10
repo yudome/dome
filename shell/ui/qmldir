@@ -3,7 +3,6 @@ Braille 1.0 Braille.qml
 HyprBorder 1.0 HyprBorder.qml
 HyprShadow 1.0 HyprShadow.qml
 Tooltip 1.0 Tooltip.qml
-HoverLabel 1.0 HoverLabel.qml
 BarStat 1.0 BarStat.qml
 BarText 1.0 BarText.qml
 Selector 1.0 Selector.qml

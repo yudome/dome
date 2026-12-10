@@ -144,7 +144,6 @@ Row {
 				anchors.fill: parent
 				anchors.margins: -Config.barHitPadding
 				acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-				hoverEnabled: true
 
 				onClicked: function (mouse) {
 					if (mouse.button === Qt.LeftButton && slot.modelData.itemIsMenu && slot.modelData.hasMenu)
@@ -158,11 +157,6 @@ Row {
 					else
 						Yudae.cmd("tray", { key: slot.modelData.key, activate: 0 });
 				}
-			}
-
-			HoverLabel {
-				shown: hit.containsMouse
-				text: slot.modelData.title
 			}
 		}
 	}
