@@ -15,7 +15,6 @@ launcherCopyHint = "click to copy to clipboard"
 launcherClipTimeFormat = "h:mm AP"
 launcherSpotlight = true  # false = the box with the list under the field
 launcherSpotlightWidth = 560
-launcherSpotlightInputHeight = 52
 launcherSpotlightQuerySize = 32
 launcherSpotlightFontSize = 20
 launcherSpotlightTop = 0.25  # fraction of the screen height

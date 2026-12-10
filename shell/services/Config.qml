@@ -274,7 +274,6 @@ QtObject {
 	readonly property var launcherClipTimeFormat: settings.launcherClipTimeFormat
 	readonly property var launcherSpotlight: settings.launcherSpotlight
 	readonly property var launcherSpotlightWidth: settings.launcherSpotlightWidth
-	readonly property var launcherSpotlightInputHeight: settings.launcherSpotlightInputHeight
 	readonly property var launcherSpotlightQuerySize: settings.launcherSpotlightQuerySize
 	readonly property var launcherSpotlightFontSize: settings.launcherSpotlightFontSize
 	readonly property var launcherSpotlightTop: settings.launcherSpotlightTop
