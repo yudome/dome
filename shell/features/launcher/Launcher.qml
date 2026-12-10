@@ -830,7 +830,7 @@ Overlay {
 		if (list.currentIndex < 0 && root.results.length > 0)
 			list.currentIndex = 0;
 
-		root.ghostName = root.query !== "" && root.results.length > 0 && root.results[0].name ? String(root.results[0].name) : "";
+		root.ghostName = root.query !== "" && root.results.length > 0 && (root.results[0].complete || root.results[0].name) ? String(root.results[0].complete || root.results[0].name) : "";
 		root.settled = true;
 		settleGuard.stop();
 		return true;

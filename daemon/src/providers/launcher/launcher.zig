@@ -120,6 +120,7 @@ const Row = struct {
 	app_id: []const u8 = "",
 	icons: []const []const u8 = &.{},
 	command: []const u8 = "",
+	complete: []const u8 = "",
 	mode: []const u8 = "",
 	group: []const u8 = "",
 	clip_id: []const u8 = "",
@@ -149,6 +150,7 @@ const RowOut = struct {
 	appId: []const u8,
 	icons: []const []const u8,
 	command: []const u8,
+	complete: []const u8 = "",
 	mode: []const u8,
 	group: []const u8,
 	clipId: []const u8,
@@ -896,7 +898,7 @@ pub const Launcher = struct {
 
 		const entry = calc.evaluate(allocator, view.search) orelse return;
 
-		self.copyText(entry.text);
+		self.copyText(entry.value);
 	}
 
 	fn runSaved(self: *Launcher, name: []const u8) void {
@@ -1434,7 +1436,8 @@ pub const Launcher = struct {
 					with_calc[0] = .{
 						.id = "calc",
 						.kind = "calc",
-						.name = entry.text,
+						.name = entry.value,
+						.complete = entry.text,
 						.glyph = glyph_calc,
 						.command = entry.value,
 					};
@@ -1479,6 +1482,7 @@ pub const Launcher = struct {
 				.appId = row.app_id,
 				.icons = row.icons,
 				.command = row.command,
+				.complete = row.complete,
 				.mode = row.mode,
 				.group = row.group,
 				.clipId = row.clip_id,
