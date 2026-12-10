@@ -73,13 +73,11 @@ Item {
 					source: cellItem.appIcon
 				}
 
-				Text {
+				Glyph {
 					anchors.centerIn: parent
 					visible: cellItem.appIcon === "" && modelData.glyph !== undefined && modelData.glyph !== ""
-					font.family: Config.fontFamily
-					font.pixelSize: row.iconSize
-					color: Config.foreground
-					text: cellItem.modelData.glyph || ""
+					size: row.iconSize
+					glyph: cellItem.modelData.glyph || ""
 				}
 			}
 		}
