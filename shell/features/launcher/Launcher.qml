@@ -181,7 +181,8 @@ Overlay {
 	readonly property real iconSlot: root.spotlight ? root.iconSize + 4 : Config.launcherIconSlot
 	readonly property real kaomojiSlot: Math.min(220, Math.max(120, Math.round(card.width * 0.36)))
 	readonly property int rows: Config.launcherRows
-	readonly property int listHeight: root.grid ? appGrid.implicitHeight : root.rows * root.rowHeight + (root.rows - 1) * root.rowGap
+	readonly property int shownRows: root.isClipboard || root.pageItem ? root.rows : Math.max(1, Math.min(root.rows, root.results.length))
+	readonly property int listHeight: root.grid ? appGrid.implicitHeight : root.shownRows * root.rowHeight + (root.shownRows - 1) * root.rowGap
 	readonly property bool blank: root.results.length === 0 && root.empty === ""
 
 	WlrLayershell.namespace: "launcher"
@@ -606,7 +607,7 @@ Overlay {
 	}
 
 	function historyKey(event) {
-		if (root.grid || root.browse || (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down))
+		if (root.grid || root.browse || !root.home || root.page !== "" || (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down))
 			return false;
 
 		if (root.query !== "" && root.historyAt < 0)
