@@ -11,6 +11,7 @@ QtObject {
 
 	readonly property string state: root.source.state || "off"
 	readonly property string service: root.source.service || "running"
+	readonly property bool busy: root.source.busy === true
 	readonly property string tailnet: root.source.tailnet || ""
 	readonly property var user: root.source.user || ({})
 	readonly property var peers: root.source.peers || []

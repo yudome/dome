@@ -255,8 +255,9 @@ vmOverlayKey = "Ctrl+Alt+O"  # performance overlay in the vm viewer
 [tailscale]
 tailscaleSocket = "/var/run/tailscale/tailscaled.sock"
 tailscaleRefreshMs = 5000
+tailscaleAcceptDns = false  # accept tailnet DNS while connected
 tailscalePanelWidth = 288
 tailscaleAvatar = 32
 tailscaleWaveMs = 160
-tailscaleLoginHeight = 311
+tailscaleLoginHeight = 273
 tailscaleOnline = "#7bd88f"

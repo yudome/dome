@@ -48,6 +48,22 @@ PanelPage {
 		text: Tailscale.tailnet
 	}
 
+	TextMetrics {
+		id: ipMetrics
+
+		font.family: Config.fontFamily
+		font.pixelSize: Config.fontSize
+		text: "000.000.000.000"
+	}
+
+	TextMetrics {
+		id: maskMetrics
+
+		font.family: Config.fontFamily
+		font.pixelSize: Config.fontSize
+		text: "\u2022\u2022\u2022\u2022"
+	}
+
 	Timer {
 		id: copiedTimer
 
@@ -79,7 +95,7 @@ PanelPage {
 		if (root.ipsShown)
 			return value || "";
 
-		return "\u2022".repeat(String(value || "").length);
+		return "\u2022\u2022\u2022\u2022";
 	}
 
 	Keys.onPressed: function (event) {
@@ -95,6 +111,9 @@ PanelPage {
 		spacing: 6
 
 		PanelHeader {
+			id: header
+
+			visible: root.serviceRunning
 			title: "Tailscale"
 
 			Label {
@@ -112,7 +131,7 @@ PanelPage {
 			width: panelColumn.width
 			height: root.needsLogin ? Config.tailscaleLoginHeight
 				: root.serviceRunning ? live.height
-					: Config.tailscaleLoginHeight
+					: Config.tailscaleLoginHeight + header.implicitHeight + panelColumn.spacing
 
 			Column {
 				id: live
@@ -122,17 +141,17 @@ PanelPage {
 				visible: !root.needsLogin && root.serviceRunning
 
 				Item {
-					id: identity
+					id: profile
 
 					width: live.width
-					height: root.known ? Math.max(avatar.height, names.height) : 0
-					visible: root.known
+					height: root.known ? Math.max(avatar.height, names.height) : toggle.height
 
 					Avatar {
 						id: avatar
 
 						anchors.left: parent.left
 						anchors.verticalCenter: parent.verticalCenter
+						visible: root.known
 						size: Config.tailscaleAvatar
 						background: Config.surfaceRaised
 						source: root.user.avatar || ""
@@ -143,16 +162,16 @@ PanelPage {
 					Column {
 						id: names
 
-						anchors.left: avatar.right
-						anchors.leftMargin: Config.spacing
-						anchors.right: parent.right
+						anchors.left: root.known ? avatar.right : parent.left
+						anchors.leftMargin: root.known ? Config.spacing : 0
+						anchors.right: toggle.left
+						anchors.rightMargin: Config.spacing
 						anchors.verticalCenter: parent.verticalCenter
 						spacing: 2
 
 						Label {
 							width: parent.width
 							visible: text !== ""
-							elide: Text.ElideRight
 							text: root.user.name || ""
 						}
 
@@ -160,18 +179,21 @@ PanelPage {
 							width: parent.width
 							visible: text !== ""
 							role: "caption"
-							elide: Text.ElideRight
 							text: root.identity
 						}
-					}
-				}
 
-				PanelRow {
-					width: live.width
-					hoverable: false
-					title: root.stateText
+						Label {
+							width: parent.width
+							role: "caption"
+							text: root.stateText
+						}
+					}
 
 					Switch {
+						id: toggle
+
+						anchors.right: parent.right
+						anchors.verticalCenter: parent.verticalCenter
 						checked: root.switchedOn
 						label: "Tailscale"
 
@@ -202,65 +224,72 @@ PanelPage {
 					}
 				}
 
-				Repeater {
-					model: root.peers
+				Column {
+					width: live.width
+					spacing: 0
 
-					delegate: PanelRow {
-						id: peer
+					Repeater {
+						model: root.peers
 
-						required property var modelData
+						delegate: PanelRow {
+							id: peer
 
-						readonly property bool own: peer.modelData.self === true
-						readonly property string label: peer.modelData.name || peer.modelData.ip
+							required property var modelData
 
-						width: live.width
-						dim: peer.modelData.online !== true
-						Accessible.name: peer.label + (peer.own ? " this device" : "") + " " + (peer.modelData.online === true ? "online" : "offline") + (root.copied === peer.modelData.ip ? " copied" : "")
+							readonly property bool own: peer.modelData.self === true
+							readonly property string label: peer.modelData.name || peer.modelData.ip
 
-						onActivated: root.copy(peer.modelData.ip)
+							width: live.width
+							dim: peer.modelData.online !== true
+							Accessible.name: peer.label + (peer.own ? " this device" : "") + " " + (peer.modelData.online === true ? "online" : "offline") + (root.copied === peer.modelData.ip ? " copied" : "")
 
-						leading: Component {
-							Rectangle {
-								width: Config.stepBarDot * 2
-								height: width
-								radius: width / 2
-								color: peer.modelData.online === true ? Config.tailscaleOnline : Config.dim
+							onActivated: root.copy(peer.modelData.ip)
+
+							leading: Component {
+								Rectangle {
+									width: Config.stepBarDot * 2
+									height: width
+									radius: width / 2
+									color: peer.modelData.online === true ? Config.tailscaleOnline : Config.dim
+								}
 							}
-						}
 
-						body: Item {
-							anchors.left: parent.left
-							anchors.right: parent.right
-							anchors.verticalCenter: parent.verticalCenter
-							height: peerName.implicitHeight
+							body: Item {
+								anchors.left: parent.left
+								anchors.right: parent.right
+								anchors.verticalCenter: parent.verticalCenter
+								height: peerName.implicitHeight
+
+								Label {
+									id: peerName
+
+									anchors.verticalCenter: parent.verticalCenter
+									width: Math.min(implicitWidth, parent.width - (peerIcon.visible ? peerIcon.width + Config.gapsIn * 2 : 0))
+									ink: peer.ink
+									text: peer.label
+								}
+
+								Glyph {
+									id: peerIcon
+
+									anchors.left: peerName.right
+									anchors.leftMargin: peerIcon.visible ? Config.gapsIn * 2 : 0
+									anchors.verticalCenter: parent.verticalCenter
+									anchors.verticalCenterOffset: peerName.capOffset
+									visible: peer.own
+									glyph: Config.iconMonitor
+									size: Config.appCaptionSize
+									color: Config.muted
+								}
+							}
 
 							Label {
-								id: peerName
-
-								anchors.verticalCenter: parent.verticalCenter
-								width: Math.min(implicitWidth, parent.width - (peerIcon.visible ? peerIcon.width + Config.gapsIn * 2 : 0))
-								ink: peer.ink
-								text: peer.label
+								width: root.ipsShown ? ipMetrics.advanceWidth
+									: root.copied === peer.modelData.ip ? implicitWidth : maskMetrics.advanceWidth
+								role: "value"
+								ink: root.copied === peer.modelData.ip ? Config.muted : Config.foreground
+								text: root.copied === peer.modelData.ip ? "copied" : root.masked(peer.modelData.ip)
 							}
-
-							Glyph {
-								id: peerIcon
-
-								anchors.left: peerName.right
-								anchors.leftMargin: peerIcon.visible ? Config.gapsIn * 2 : 0
-								anchors.verticalCenter: parent.verticalCenter
-								anchors.verticalCenterOffset: peerName.capOffset
-								visible: peer.own
-								glyph: Config.iconMonitor
-								size: Config.appCaptionSize
-								color: Config.muted
-							}
-						}
-
-						Label {
-							role: "value"
-							ink: root.copied === peer.modelData.ip ? Config.muted : Config.foreground
-							text: root.copied === peer.modelData.ip ? "copied" : root.masked(peer.modelData.ip)
 						}
 					}
 				}

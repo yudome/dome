@@ -7,6 +7,7 @@ BarStat {
 	id: root
 
 	readonly property string tailState: Tailscale.state
+	readonly property bool waving: Tailscale.busy || root.tailState === "starting"
 
 	iconWidth: root.iconInkHeight + Config.gapsIn
 	iconHeight: root.iconWidth
@@ -21,7 +22,7 @@ BarStat {
 			readonly property real side: grid.dot * 3 + grid.gap * 2
 			readonly property real originX: Math.round((grid.width - grid.side) / 2)
 			readonly property real originY: Math.round((grid.height - grid.side) / 2)
-			readonly property var mask: [1, 0, 1, 0, 1, 0, 1, 0, 1]
+			readonly property var mask: [1, 1, 1, 0, 1, 0, 0, 1, 0]
 			readonly property var ring: [0, 1, 2, 5, 8, 7, 6, 3]
 			property int step: 0
 
@@ -31,7 +32,7 @@ BarStat {
 			Timer {
 				interval: Config.tailscaleWaveMs
 				repeat: true
-				running: root.tailState === "starting" && root.onScreen
+				running: root.waving && root.onScreen
 
 				onTriggered: grid.step = (grid.step + 1) % grid.ring.length
 			}
@@ -42,9 +43,9 @@ BarStat {
 				delegate: Rectangle {
 					required property int index
 
-					readonly property bool lit: root.tailState === "running"
-						? grid.mask[index] === 1
-						: root.tailState === "starting" && grid.ring[grid.step] === index
+					readonly property bool lit: root.waving
+						? grid.ring[grid.step] === index
+						: root.tailState === "running" && grid.mask[index] === 1
 
 					x: grid.originX + (index % 3) * (grid.dot + grid.gap)
 					y: grid.originY + Math.floor(index / 3) * (grid.dot + grid.gap)
