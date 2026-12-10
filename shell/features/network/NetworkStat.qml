@@ -15,6 +15,8 @@ BarStat {
 
 	property bool testPending: false
 
+	popupAlignRight: true
+
 	icon: root.isWifi ? root.wifiIcon : (!root.linked && root.net.hasWifi === true ? Config.iconWifiOff : Config.iconEthernet)
 
 	function requestSpeedTest() {
