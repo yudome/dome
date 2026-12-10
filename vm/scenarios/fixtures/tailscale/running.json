@@ -52,6 +52,14 @@
       "UserID": 812345678,
       "TailscaleIPs": ["100.101.102.107"],
       "Online": false
+    },
+    "nodekey:macbook": {
+      "ID": "n6789",
+      "HostName": "someone's MacBook Pro",
+      "DNSName": "someone-macbook.tailnet-abc.ts.net.",
+      "UserID": 812345678,
+      "TailscaleIPs": ["100.101.102.108"],
+      "Online": true
     }
   },
   "User": {
