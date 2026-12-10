@@ -261,7 +261,6 @@ QtObject {
 	readonly property var launcherWidth: settings.launcherWidth
 	readonly property var launcherPadding: settings.launcherPadding
 	readonly property var launcherGap: settings.launcherGap
-	readonly property var launcherInputHeight: settings.launcherInputHeight
 	readonly property var launcherRowHeight: settings.launcherRowHeight
 	readonly property var launcherFontSize: settings.launcherFontSize
 	readonly property var launcherIconSize: settings.launcherIconSize
