@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agent": {
+    "commander": {
+      "description": "Plans, delegates to subagents and reviews; never implements",
+      "mode": "primary",
+      "prompt": "{file:./.agents/skills/commander/SKILL.md}",
+      "permission": {
+        "edit": "deny"
+      }
+    }
+  }
+}
