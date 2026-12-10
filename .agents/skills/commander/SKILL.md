@@ -10,7 +10,7 @@ The lead plans, delegates and reviews; it never implements. Reading is the job: 
 ## Delegation
 
 - Everything goes out: code, tests, docs, even edits to the plan file. A one-line fix goes back to the subagent that owns the file, not into your editor.
-- `subagent` tool, `model: "opencode-go/deepseek-v4.1-flash#max"` unless the user names another. Types: `nexus-coder` (code), `nexus-tester` (verification, flake proof), `nexus-documenter` (docs), `explore` (read-only recon).
+- `subagent` tool, `model: "opencode-go/deepseek-v4.1-flash#max"` unless the user names another. Types `coder` (code), `tester` (checks, verification, flake proof), `documenter` (docs), `general` for read-only recon.
 - Parallel only with a non-overlap proof: `daemon/` vs `shell/` vs `plugins/`, no shared file. Two steps that both run `xmake build`, or touch one module, race; their reports stop being trustworthy. Serialise those in plan order.
 - A subagent asking a question gets an answer in the same session; that is cheaper than a wrong guess.
 
@@ -51,7 +51,7 @@ Never accept the report. Read the diff yourself and open the screenshots yoursel
 Re-verify: <check> + <screenshot>; paste tails. Do not touch <other area>.
 ```
 
-- Accept explicitly with the evidence ("build green, 41 tests, no sleeps, panel screenshot at <path>"), then launch the next step. Close with one read-only full verification by a tester subagent: build, full test, lint, `git status`.
+- Accept explicitly with the evidence ("build green, 41 tests, no sleeps, panel screenshot at <path>"), then launch the next step. Close with one read-only full verification by a `tester` subagent: build, full test, lint, `git status`.
 
 ## Discipline
 

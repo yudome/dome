@@ -8,6 +8,21 @@
       "permission": {
         "edit": "deny"
       }
+    },
+    "coder": {
+      "description": "Implements one planned step, verifies it, reports files and check tails",
+      "mode": "subagent",
+      "prompt": "{file:./.agents/skills/commander/agents/coder.md}"
+    },
+    "tester": {
+      "description": "Writes the smallest check that fails on broken logic, proves flakes, runs full verification",
+      "mode": "subagent",
+      "prompt": "{file:./.agents/skills/commander/agents/tester.md}"
+    },
+    "documenter": {
+      "description": "Writes docs that match the code and the existing doc style",
+      "mode": "subagent",
+      "prompt": "{file:./.agents/skills/commander/agents/documenter.md}"
     }
   }
 }
