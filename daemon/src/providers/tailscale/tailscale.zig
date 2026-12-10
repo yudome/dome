@@ -64,6 +64,7 @@ const UserOut = struct {
 const Out = struct {
 	state: []const u8,
 	service: []const u8,
+	busy: bool,
 	tailnet: []const u8,
 	user: UserOut,
 	peers: []const Peer,
@@ -187,6 +188,8 @@ pub const Tailscale = struct {
 	avatar_tried_ms: i64 = 0,
 	opened_auth: []u8 = &.{},
 	pending_login: bool = false,
+	accept_dns: bool = false,
+	busy: bool = false,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub, client: *http.Client) !*Tailscale {
 		const self = try allocator.create(Tailscale);
@@ -234,12 +237,7 @@ pub const Tailscale = struct {
 		if (!direct) self.pending_login = true;
 		self.mutex.unlock(self.io);
 
-		if (!direct) {
-			exec.detach(self.io, &.{ "pkexec", "tailscale", "login" }) catch {};
-			return;
-		}
-
-		self.openAuth(true);
+		if (direct) self.openAuth(true) else self.action(.login);
 	}
 
 	fn openAuth(self: *Tailscale, explicit: bool) void {
@@ -275,15 +273,37 @@ pub const Tailscale = struct {
 		if (pending and needs) self.openAuth(false);
 	}
 
+	fn clearPendingLogin(self: *Tailscale) void {
+		self.mutex.lockUncancelable(self.io);
+		self.pending_login = false;
+		self.mutex.unlock(self.io);
+	}
+
 	fn action(self: *Tailscale, kind: Action) void {
-		const job = self.allocator.create(Job) catch return;
-		job.* = .{ .owner = self, .kind = kind };
+		self.setBusy(true);
+
+		self.mutex.lockUncancelable(self.io);
+		const accept_dns = self.accept_dns;
+		self.mutex.unlock(self.io);
+
+		const job = self.allocator.create(Job) catch return self.setBusy(false);
+		job.* = .{ .owner = self, .kind = kind, .accept_dns = accept_dns };
 
 		const thread = std.Thread.spawn(.{}, actionRun, .{job}) catch {
 			self.allocator.destroy(job);
+			self.setBusy(false);
 			return;
 		};
 		thread.detach();
+	}
+
+	fn setBusy(self: *Tailscale, on: bool) void {
+		self.mutex.lockUncancelable(self.io);
+		const changed = self.busy != on;
+		self.busy = on;
+		self.mutex.unlock(self.io);
+
+		if (changed) self.hub.publish();
 	}
 
 	fn loop(self: *Tailscale) void {
@@ -365,7 +385,7 @@ pub const Tailscale = struct {
 			return;
 		}
 
-		if (attempted and (have or waited < max_ms)) return;
+		if (!avatarDue(attempted, have, waited)) return;
 
 		const rel = std.fmt.allocPrint(self.allocator, "tailscale/{x:0>16}.png", .{std.hash.Wyhash.hash(0, url)}) catch return;
 		defer self.allocator.free(rel);
@@ -395,6 +415,7 @@ pub const Tailscale = struct {
 		}
 
 		self.runner.interval_ms = @intCast(@max(1_000, cfg.int("tailscaleRefreshMs", poll_ms)));
+		self.accept_dns = cfg.flag("tailscaleAcceptDns", false);
 	}
 
 	pub fn render(self: *Tailscale, writer: *Writer) !void {
@@ -405,6 +426,7 @@ pub const Tailscale = struct {
 		const out = Out{
 			.state = status.state,
 			.service = status.service,
+			.busy = self.busy,
 			.tailnet = status.tailnet,
 			.user = .{ .name = status.name, .login = status.login, .avatar = self.avatar },
 			.peers = status.peers.items,
@@ -414,11 +436,12 @@ pub const Tailscale = struct {
 	}
 };
 
-const Action = enum { up, down, start };
+const Action = enum { up, down, start, login };
 
 const Job = struct {
 	owner: *Tailscale,
 	kind: Action,
+	accept_dns: bool,
 };
 
 fn actionRun(job: *Job) void {
@@ -426,17 +449,30 @@ fn actionRun(job: *Job) void {
 	defer self.allocator.destroy(job);
 
 	const argv: []const []const u8 = switch (job.kind) {
-		.up => &.{ "pkexec", "tailscale", "up" },
+		.up => if (job.accept_dns) &.{ "pkexec", "tailscale", "up" } else &.{ "pkexec", "tailscale", "up", "--accept-dns=false" },
 		.down => &.{ "pkexec", "tailscale", "down" },
 		.start => &.{ "pkexec", "systemctl", "start", "tailscaled" },
+		.login => if (job.accept_dns) &.{ "pkexec", "tailscale", "login" } else &.{ "pkexec", "tailscale", "login", "--accept-dns=false" },
 	};
+
 	const result = exec.run(self.io, self.allocator, argv) catch {
+		if (job.kind == .login) self.clearPendingLogin();
 		self.runner.wake();
+		self.setBusy(false);
 		return;
 	};
 	defer result.deinit(self.allocator);
 
+	if (job.kind == .login and result.code != 0) self.clearPendingLogin();
+
 	self.runner.wake();
+	self.setBusy(false);
+}
+
+fn avatarDue(attempted: bool, have: bool, waited_ms: i64) bool {
+	if (!attempted) return true;
+	if (have) return false;
+	return waited_ms >= @as(i64, @intCast(max_ms));
 }
 
 const recorded =
@@ -593,6 +629,7 @@ test "the snapshot carries the documented keys" {
 	const out = Out{
 		.state = "off",
 		.service = "stopped",
+		.busy = false,
 		.tailnet = "",
 		.user = .{ .name = "", .login = "", .avatar = "" },
 		.peers = &peers,
@@ -603,7 +640,15 @@ test "the snapshot carries the documented keys" {
 	try writer.print("{f}", .{std.json.fmt(out, .{})});
 
 	try std.testing.expectEqualStrings(
-		"{\"state\":\"off\",\"service\":\"stopped\",\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"yudae\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}]}",
+		"{\"state\":\"off\",\"service\":\"stopped\",\"busy\":false,\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"yudae\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}]}",
 		writer.buffered(),
 	);
+}
+
+test "the avatar is fetched at first sight, kept once cached, and retried after a failure" {
+	try std.testing.expect(avatarDue(false, false, 0));
+	try std.testing.expect(avatarDue(false, true, 0));
+	try std.testing.expect(!avatarDue(true, true, 60_000));
+	try std.testing.expect(!avatarDue(true, false, @intCast(max_ms - 1)));
+	try std.testing.expect(avatarDue(true, false, @intCast(max_ms)));
 }

@@ -214,6 +214,41 @@ test "a download writes the file once and a fresh file skips the network" {
 	try std.testing.expectEqual(@as(u32, 1), fake.response.hits.load(.acquire));
 }
 
+test "a download that failed once writes on the next attempt" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const cache_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/tailscale/avatar.png", .{tmp.sub_path});
+	defer allocator.free(cache_path);
+
+	var fake = try FakeAvatar.start(io, allocator, "500 Internal Server Error", "");
+	defer fake.deinit(io, allocator);
+
+	var task = try io.concurrent(http.FakeServer.serve, .{ io, &fake.server, &fake.response });
+	defer _ = task.cancel(io);
+
+	var client = http.Client.init(allocator, io);
+
+	const failed = try download(&client, allocator, fake.url, cache_path, std.time.ms_per_day, default_timeout_ms);
+	try std.testing.expect(failed == null);
+	try std.testing.expect(!proc.exists(io, cache_path));
+
+	fake.response.status = "200 OK";
+	fake.response.body = "PNGDATA";
+
+	const retried = try download(&client, allocator, fake.url, cache_path, std.time.ms_per_day, default_timeout_ms);
+	try std.testing.expect(retried != null);
+	try std.testing.expectEqualStrings(cache_path, retried.?);
+
+	const body = try proc.readFile(io, allocator, cache_path);
+	defer allocator.free(body);
+	try std.testing.expectEqualStrings("PNGDATA", body);
+	try std.testing.expectEqual(@as(u32, 2), fake.response.hits.load(.acquire));
+}
+
 test "a failed download keeps a stale file and returns null without one" {
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
