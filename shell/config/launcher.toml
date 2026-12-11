@@ -3,6 +3,7 @@
 launcherWidth = 270
 launcherPadding = 12
 launcherGap = 8
+launcherInputHeight = 30
 launcherRowHeight = 28
 launcherFontSize = 16
 launcherIconSize = 20
@@ -15,6 +16,7 @@ launcherCopyHint = "click to copy to clipboard"
 launcherClipTimeFormat = "h:mm AP"
 launcherSpotlight = true  # false = the box with the list under the field
 launcherSpotlightWidth = 560
+launcherSpotlightInputHeight = 52
 launcherSpotlightQuerySize = 32
 launcherSpotlightFontSize = 20
 launcherSpotlightTop = 0.25  # fraction of the screen height

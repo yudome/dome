@@ -971,7 +971,7 @@ Overlay {
 				id: field
 
 				width: parent.width
-				boxHeight: root.rowHeight
+				boxHeight: root.spotlight ? Config.launcherSpotlightInputHeight : Config.launcherInputHeight
 				hintKey: root.spotlight ? "" : Config.procHintKey
 				hintText: Config.procSearchHint
 				padding: 0
