@@ -622,11 +622,14 @@ pub const Audio = struct {
 
 		var id: i64 = 0;
 		var level: f64 = 0;
+		var muted = false;
 
 		self.mutex.lockUncancelable(self.io);
 		for (self.nodes.items) |*node| {
 			if (node.id != self.sink) continue;
 
+			muted = node.mute;
+			node.mute = false;
 			node.volume = std.math.clamp(node.volume + delta, 0, 1);
 			node.pending = node.volume;
 			node.pending_until = until;
@@ -638,6 +641,7 @@ pub const Audio = struct {
 		if (id <= 0) return;
 
 		self.wakePublish();
+		if (muted) self.queueWrite(.{ .id = id, .mute = false, .kind = .mute });
 		self.queueWrite(.{ .id = id, .level = level, .kind = .volume });
 	}
 
@@ -1141,4 +1145,53 @@ test "a stream that stops keeps showing until the hold runs out" {
 	try std.testing.expect(audio.expireHolds());
 	try std.testing.expectEqual(@as(i64, 0), audio.nodes.items[0].shown_until);
 	try std.testing.expect(!audio.expireHolds());
+}
+
+test "stepping a muted sink unmutes it" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const allocator = arena.allocator();
+
+	var audio: Audio = .{
+		.allocator = allocator,
+		.io = std.Io.Threaded.global_single_threaded.io(),
+		.hub = undefined,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
+		.sink = 9,
+	};
+
+	const node = Node{
+		.id = 9,
+		.name = @constCast("speaker"),
+		.app = @constCast(""),
+		.class = @constCast("Audio/Sink"),
+		.description = @constCast(""),
+		.binary = @constCast(""),
+		.pid = @constCast(""),
+		.volume = 0.25,
+		.mute = true,
+		.is_stream = false,
+		.is_sink = true,
+		.state = @constCast("running"),
+	};
+
+	try audio.nodes.append(allocator, node);
+
+	audio.step(0.5);
+
+	try std.testing.expectEqual(false, audio.nodes.items[0].mute);
+	try std.testing.expectEqual(@as(f64, 0.75), audio.nodes.items[0].volume);
+
+	const mute = audio.takeWrite().?;
+	try std.testing.expect(mute.kind == .mute);
+	try std.testing.expect(!mute.mute);
+	try std.testing.expectEqual(@as(i64, 9), mute.id);
+
+	const volume = audio.takeWrite().?;
+	try std.testing.expect(volume.kind == .volume);
+	try std.testing.expectEqual(@as(f64, 0.75), volume.level);
+	try std.testing.expectEqual(@as(i64, 9), volume.id);
+
+	try std.testing.expect(audio.takeWrite() == null);
 }
