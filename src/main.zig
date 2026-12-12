@@ -1,6 +1,7 @@
 const std = @import("std");
 const build_options = @import("build_options");
 const Ctx = @import("ctx.zig").Ctx;
+const Out = @import("ctx.zig").Out;
 const ui = @import("ui/mod.zig");
 const sudo = @import("sudo.zig");
 
@@ -49,13 +50,6 @@ const help_text =
     \\  --repo / --aur / --flatpak   only use that source
     \\  --skip-review    don't offer to show AUR PKGBUILDs
     \\
-    \\Examples:
-    \\  mt install firefox          (repo)
-    \\  mt install paru             (AUR, built for you)
-    \\  mt install org.gimp.GIMP    (Flathub)
-    \\  mt install ~/Downloads/Obsidian-1.5.3.AppImage
-    \\  mt install --local ~/Downloads/code_1.95_amd64.deb
-    \\
 ;
 
 pub fn main(init: std.process.Init) !u8 {
@@ -94,7 +88,9 @@ pub fn main(init: std.process.Init) !u8 {
     const c = cmd orelse .help;
     const result = switch (c) {
         .help => {
-            ui.writeStdoutAll(help_text);
+            var out = Out.init(arena);
+            out.print("{s}", .{help_text});
+            out.flush();
             return 0;
         },
         .version => {
