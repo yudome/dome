@@ -20,7 +20,7 @@ lockCooldownMs = 3000
 lockPamService = "quickshell"
 lockWrongText = "Wrong password"
 lockPamError = "Authentication unavailable"
-lockUnlockHint = "↵ unlock"
+lockUnlockHint = "type to unlock"
 lockCheckingText = "checking"
 
 # Power

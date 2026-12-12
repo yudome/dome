@@ -11,6 +11,7 @@ Rectangle {
 	property string hintText: ""
 	property alias candidate: input.candidate
 	property int echoMode: TextInput.Normal
+	property bool centered: false
 	property bool typing: false
 	property color boxColor: Config.surfaceRaised
 	property real size: Config.launcherFontSize
@@ -85,9 +86,9 @@ Rectangle {
 	InlineEdit {
 		id: input
 
-		anchors.left: icon.right
+		anchors.left: root.centered ? parent.left : icon.right
 		anchors.right: parent.right
-		anchors.leftMargin: root.lead
+		anchors.leftMargin: root.centered ? root.padding : root.lead
 		anchors.rightMargin: root.padding
 		anchors.verticalCenter: parent.verticalCenter
 		anchors.verticalCenterOffset: root.textOffset
@@ -96,6 +97,7 @@ Rectangle {
 		visible: !root.hinting
 		editing: root.typing
 		echoMode: root.echoMode
+		horizontalAlignment: root.centered ? TextInput.AlignHCenter : TextInput.AlignLeft
 		font.family: Config.fontFamily
 		font.pixelSize: root.size
 
@@ -108,10 +110,13 @@ Rectangle {
 
 	Text {
 		anchors.left: input.left
+		anchors.right: input.right
 		anchors.verticalCenter: parent.verticalCenter
 		anchors.verticalCenterOffset: root.textOffset
 
 		visible: !root.hinting && input.text === "" && root.placeholder !== ""
+		horizontalAlignment: input.horizontalAlignment
+		elide: Text.ElideRight
 		font.family: Config.fontFamily
 		font.pixelSize: root.size
 		color: Config.muted

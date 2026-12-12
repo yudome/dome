@@ -19,14 +19,12 @@ Item {
 	}
 
 	function nudge(x, y) {
-		if (root.anchor.x < 0) {
-			root.anchor = Qt.point(x, y);
-			return;
-		}
-		if (Math.abs(x - root.anchor.x) + Math.abs(y - root.anchor.y) > Config.appGap) {
-			root.anchor = Qt.point(x, y);
+		const known = root.anchor.x >= 0 && root.anchor.y >= 0;
+		const moved = known && (x !== root.anchor.x || y !== root.anchor.y);
+
+		root.anchor = Qt.point(x, y);
+		if (moved)
 			root.store.wake();
-		}
 	}
 
 	Backdrop {
@@ -48,7 +46,9 @@ Item {
 
 	MouseArea {
 		anchors.fill: parent
+		z: root.shown ? 0 : 1
 		hoverEnabled: true
+		onEntered: root.anchor = Qt.point(mouseX, mouseY)
 		onPositionChanged: mouse => root.nudge(mouse.x, mouse.y)
 		onPressed: {
 			root.store.wake();

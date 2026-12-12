@@ -69,20 +69,121 @@ Item {
 				text: Qt.formatDate(clock.date, Config.lockDateFormat)
 			}
 
+			Label {
+				width: parent.width
+				opacity: root.store.message !== "" ? 1 : 0
+				horizontalAlignment: Text.AlignHCenter
+				role: "caption"
+				ink: Config.red
+				text: root.store.message
+			}
+
 			SearchField {
+				id: field
+
 				width: parent.width
 				boxHeight: Config.lockFieldHeight
 				glyph: Config.iconLock
 				size: Config.launcherFontSize
-				echoMode: root.store.reveal ? TextInput.Normal : TextInput.Password
-				text: root.store.password
-				hintKey: root.store.mode === "checking" ? "" : "↵"
-				hintText: Config.lockUnlockHint
+				centered: true
+				text: root.store.reveal ? root.store.password : ""
 				placeholder: root.store.mode === "checking" ? Config.lockCheckingText : ""
 
 				MouseArea {
 					anchors.fill: parent
 					onClicked: root.store.wake()
+				}
+
+				Hint {
+					anchors.centerIn: parent
+					shown: root.store.password === "" && root.store.mode !== "checking" && mask.rowWidth === 0
+					text: Config.lockUnlockHint
+					shortcut: ""
+					size: Config.launcherFontSize
+					maxWidth: field.width - 2 * field.padding
+				}
+
+				Item {
+					id: mask
+
+					readonly property real dot: Math.round(Config.lockFieldHeight / 5)
+					readonly property real step: mask.dot + Config.gapsIn
+					readonly property int fit: Math.max(1, Math.floor((mask.width - mask.dot) / Math.max(1, mask.step)) + 1)
+					readonly property int count: Math.min(root.store.password.length, mask.fit)
+					readonly property real rowWidth: marks.width
+
+					anchors.fill: parent
+					clip: true
+					visible: !root.store.reveal
+
+					Item {
+						id: marks
+
+						x: Math.round((mask.width - width) / 2)
+						anchors.verticalCenter: parent.verticalCenter
+						width: Math.max(0, mask.count * mask.step - Config.gapsIn)
+						height: mask.dot
+
+						Behavior on width {
+							NumberAnimation {
+								duration: Motion.toggleMs
+								easing.type: Easing.OutCubic
+							}
+						}
+
+						Row {
+							spacing: Config.gapsIn
+
+							Repeater {
+								model: mask.fit
+
+								delegate: Rectangle {
+									id: mark
+
+									required property int index
+									readonly property bool live: mark.index < mask.count
+
+									width: mask.dot
+									height: mask.dot
+									radius: width / 2
+									color: Config.foreground
+									scale: 0
+									opacity: mark.live ? 1 : 0
+
+									Component.onCompleted: mark.scale = mark.live ? 1 : 0
+									onLiveChanged: (mark.live ? popIn : popOut).restart()
+
+									NumberAnimation {
+										id: popIn
+
+										target: mark
+										property: "scale"
+										from: 0
+										to: 1
+										duration: Motion.toggleMs
+										easing.type: Easing.OutBack
+										easing.overshoot: 4
+									}
+
+									NumberAnimation {
+										id: popOut
+
+										target: mark
+										property: "scale"
+										from: 1
+										to: 0
+										duration: Motion.toggleMs
+										easing.type: Easing.InBack
+										easing.overshoot: 2
+									}
+
+									Fade on opacity {
+										duration: Motion.toggleMs
+									}
+								}
+							}
+						}
+					}
 				}
 
 				RevealToggle {
@@ -94,15 +195,6 @@ Item {
 					activeFocusOnTab: false
 					onToggle: root.store.reveal = !root.store.reveal
 				}
-			}
-
-			Label {
-				width: parent.width
-				visible: root.store.message !== ""
-				horizontalAlignment: Text.AlignHCenter
-				role: "caption"
-				ink: Config.red
-				text: root.store.message
 			}
 
 			IconRow {
