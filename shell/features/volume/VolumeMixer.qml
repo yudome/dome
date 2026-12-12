@@ -261,7 +261,7 @@ PanelPage {
 				selected: row.step
 				level: root.shift ? row.level : -1
 				lens: false
-				ink: row.muted && !row.hot ? Config.dim : Config.foreground
+				ink: row.muted && !row.hot ? Qt.tint(Config.foreground, Qt.alpha(Config.dim, 0.58)) : Config.foreground
 			}
 
 			MouseArea {
