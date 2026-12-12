@@ -56,6 +56,7 @@ local c_sources = {
 	c("polkit.c"),
 	c("wuffs.c", "-std=c11 -fno-sanitize=undefined"),
 	c("imgdecode.c"),
+	c("wl.c"),
 	c("wallrender.c"),
 	c("video.c"),
 	c("settle.c"),

@@ -4,8 +4,8 @@
 #include "video.h"
 #include "audio.h"
 #include "settle.h"
+#include "wl.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -1522,23 +1522,8 @@ static void disconnect(void) {
 	W.dpy = NULL;
 }
 
-static struct wl_display *connect_any(void) {
-	if (getenv("WAYLAND_DISPLAY")) return wl_display_connect(NULL);
-	const char *dir = getenv("XDG_RUNTIME_DIR");
-	DIR *d = dir ? opendir(dir) : NULL;
-	if (!d) return NULL;
-	struct wl_display *dpy = NULL;
-	struct dirent *e;
-	while (!dpy && (e = readdir(d))) {
-		if (strncmp(e->d_name, "wayland-", 8) || strchr(e->d_name + 8, '.') || strchr(e->d_name + 8, '-')) continue;
-		dpy = wl_display_connect(e->d_name);
-	}
-	closedir(d);
-	return dpy;
-}
-
 static int session(void) {
-	W.dpy = connect_any();
+	W.dpy = wl_connect_any();
 	if (!W.dpy) return -1;
 	wl_list_init(&W.outs);
 	W.reg = wl_display_get_registry(W.dpy);
