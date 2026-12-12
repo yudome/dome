@@ -1,9 +1,9 @@
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
+const flate = std.compress.flate;
 
 const signature = [_]u8{ 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
-const block_max = 65535;
 
 pub fn encodeRgba(allocator: Allocator, width: usize, height: usize, stride: usize, channels: usize, data: []const u8) ![]u8 {
 	if (width == 0 or height == 0 or channels < 3 or channels > 4) return error.BadImage;
@@ -14,19 +14,30 @@ pub fn encodeRgba(allocator: Allocator, width: usize, height: usize, stride: usi
 
 	var at: usize = 0;
 	for (0..height) |y| {
-		raw[at] = 0;
+		raw[at] = 1;
 		at += 1;
 
+		var left: [4]u8 = @splat(0);
 		for (0..width) |x| {
 			const pixel = data[y * stride + x * channels ..];
+			const alpha = if (channels == 4) pixel[3] else 255;
 
-			raw[at] = pixel[0];
-			raw[at + 1] = pixel[1];
-			raw[at + 2] = pixel[2];
-			raw[at + 3] = if (channels == 4) pixel[3] else 255;
+			raw[at] = pixel[0] -% left[0];
+			raw[at + 1] = pixel[1] -% left[1];
+			raw[at + 2] = pixel[2] -% left[2];
+			raw[at + 3] = alpha -% left[3];
+			left = .{ pixel[0], pixel[1], pixel[2], alpha };
 			at += 4;
 		}
 	}
+
+	var window: [flate.max_window_len]u8 = undefined;
+	var compressed: std.Io.Writer.Allocating = try .initCapacity(allocator, 64 * 1024);
+	defer compressed.deinit();
+
+	var compress = try flate.Compress.init(&compressed.writer, &window, .zlib, .fastest);
+	try compress.writer.writeAll(raw);
+	try compress.finish();
 
 	var out: std.ArrayList(u8) = .empty;
 	errdefer out.deinit(allocator);
@@ -42,34 +53,7 @@ pub fn encodeRgba(allocator: Allocator, width: usize, height: usize, stride: usi
 	header[11] = 0;
 	header[12] = 0;
 	try chunk(allocator, &out, "IHDR", &header);
-
-	var zlib: std.ArrayList(u8) = .empty;
-	defer zlib.deinit(allocator);
-
-	try zlib.appendSlice(allocator, &.{ 0x78, 0x01 });
-
-	var offset: usize = 0;
-	while (offset < raw.len or offset == 0) {
-		const size = @min(block_max, raw.len - offset);
-		const last: u8 = if (offset + size >= raw.len) 1 else 0;
-
-		try zlib.append(allocator, last);
-
-		var lengths: [4]u8 = undefined;
-		std.mem.writeInt(u16, lengths[0..2], @intCast(size), .little);
-		std.mem.writeInt(u16, lengths[2..4], @intCast(~@as(u16, @intCast(size))), .little);
-		try zlib.appendSlice(allocator, &lengths);
-		try zlib.appendSlice(allocator, raw[offset .. offset + size]);
-
-		offset += size;
-		if (last == 1) break;
-	}
-
-	var adler: [4]u8 = undefined;
-	std.mem.writeInt(u32, &adler, std.hash.Adler32.hash(raw), .big);
-	try zlib.appendSlice(allocator, &adler);
-
-	try chunk(allocator, &out, "IDAT", zlib.items);
+	try chunk(allocator, &out, "IDAT", compressed.written());
 	try chunk(allocator, &out, "IEND", &.{});
 
 	return out.toOwnedSlice(allocator);
@@ -92,6 +76,19 @@ fn chunk(allocator: Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, body
 	try out.appendSlice(allocator, &sum);
 }
 
+fn idat(png: []const u8) ![]const u8 {
+	var at: usize = signature.len;
+
+	while (at + 12 <= png.len) {
+		const length = std.mem.readInt(u32, png[at..][0..4], .big);
+		const kind = png[at + 4 ..][0..4];
+		if (std.mem.eql(u8, kind, "IDAT")) return png[at + 8 ..][0..length];
+		at += 12 + length;
+	}
+
+	return error.NoIdat;
+}
+
 test "a png has its signature, a header and a closing chunk" {
 	const pixels = [_]u8{ 255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9 };
 	const out = try encodeRgba(std.testing.allocator, 2, 2, 6, 3, &pixels);
@@ -101,4 +98,50 @@ test "a png has its signature, a header and a closing chunk" {
 	try std.testing.expectEqualStrings("IHDR", out[12..16]);
 	try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, out[16..20], .big));
 	try std.testing.expectEqualStrings("IEND", out[out.len - 8 .. out.len - 4]);
+}
+
+test "the sub filter and zlib round trip back to the original pixels" {
+	const width = 5;
+	const height = 4;
+	const pixels = [_]u8{
+		0, 10, 20, 255, 30, 40, 50, 255, 60, 70, 80, 255, 90, 100, 110, 255, 120, 130, 140, 255,
+		1, 2, 3, 4, 200, 199, 198, 197, 7, 8, 9, 10, 250, 240, 230, 220, 33, 44, 55, 66,
+		255, 255, 255, 255, 0, 0, 0, 0, 128, 128, 128, 128, 64, 32, 16, 8, 5, 6, 7, 8,
+		9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246,
+	};
+
+	const out = try encodeRgba(std.testing.allocator, width, height, width * 4, 4, &pixels);
+	defer std.testing.allocator.free(out);
+
+	var input: std.Io.Reader = .fixed(try idat(out));
+	var window: [flate.max_window_len]u8 = undefined;
+	var decompress: flate.Decompress = .init(&input, .zlib, &window);
+
+	var decoded: std.Io.Writer.Allocating = .init(std.testing.allocator);
+	defer decoded.deinit();
+	_ = try decompress.reader.streamRemaining(&decoded.writer);
+
+	const raw = decoded.written();
+	try std.testing.expectEqual(height * (1 + width * 4), raw.len);
+
+	var at: usize = 0;
+	for (0..height) |y| {
+		try std.testing.expectEqual(@as(u8, 1), raw[at]);
+		at += 1;
+
+		var left: [4]u8 = @splat(0);
+		for (0..width) |x| {
+			const source = y * width * 4 + x * 4;
+			var restored: [4]u8 = undefined;
+
+			for (0..4) |channel| {
+				restored[channel] = raw[at + x * 4 + channel] +% left[channel];
+				try std.testing.expectEqual(pixels[source + channel], restored[channel]);
+			}
+
+			left = restored;
+		}
+
+		at += width * 4;
+	}
 }
