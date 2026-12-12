@@ -1,4 +1,5 @@
 const std = @import("std");
+const image = @import("../media/image.zig");
 
 pub const max_opts = 16;
 
@@ -154,11 +155,7 @@ pub const VideoBench = extern struct {
 	mean: [3]f64,
 };
 
-const Image = extern struct { px: ?[*]u8, w: c_int, h: c_int };
-
 extern fn wr_bench_video(path: [*:0]const u8, frames: c_int, hw: c_int, out: *VideoBench) c_int;
-extern fn wr_decode(path: [*:0]const u8, want_w: c_int, want_h: c_int, out: *Image) c_int;
-extern fn wr_image_free(img: *Image) void;
 extern fn wr_is_video(path: [*:0]const u8) c_int;
 
 pub fn isVideo(path: [*:0]const u8) bool {
@@ -173,10 +170,9 @@ pub fn benchVideo(path: [*:0]const u8, frames: c_int, hw: bool) ?VideoBench {
 
 /// Decodes once the way the renderer does for an output of `w`x`h`; returns the decoded size.
 pub fn decodeOnce(path: [*:0]const u8, w: c_int, h: c_int) ?[2]c_int {
-	var img: Image = undefined;
-	if (wr_decode(path, w, h, &img) != 0) return null;
-	defer wr_image_free(&img);
-	return .{ img.w, img.h };
+	const decoded = image.decodeSized(std.heap.smp_allocator, std.mem.span(path), @intCast(@max(w, 0)), @intCast(@max(h, 0))) catch return null;
+	defer decoded.deinit(std.heap.smp_allocator);
+	return .{ @intCast(decoded.width), @intCast(decoded.height) };
 }
 
 test "the settle ramp starts at full speed and lands exactly on the still frame" {
