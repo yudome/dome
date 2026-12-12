@@ -185,7 +185,10 @@ pub const Out = struct {
     }
 
     pub fn flush(self: *Out) void {
-        ui.writeStdoutAll(self.buf.items);
+        var wrapped: std.ArrayList(u8) = .empty;
+        defer wrapped.deinit(self.gpa);
+        ui.wrapInto(&wrapped, self.gpa, self.buf.items, ui.termWidth());
+        ui.writeStdoutAll(wrapped.items);
         self.buf.clearRetainingCapacity();
     }
 };

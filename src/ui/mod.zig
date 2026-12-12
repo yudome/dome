@@ -31,9 +31,93 @@ pub fn stdoutIsInteractive() bool {
 }
 
 pub fn termWidth() usize {
+    if (winsize(std.posix.STDOUT_FILENO)) |w| return w;
+    if (winsize(std.posix.STDERR_FILENO)) |w| return w;
+    return 80;
+}
+
+fn winsize(fd: std.posix.fd_t) ?usize {
     var ws: std.posix.winsize = undefined;
-    if (std.posix.system.ioctl(std.posix.STDOUT_FILENO, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return 80;
+    if (std.posix.system.ioctl(fd, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return null;
     return ws.col;
+}
+
+pub fn wrapInto(out: *std.ArrayList(u8), gpa: std.mem.Allocator, text: []const u8, width: usize) void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var first = true;
+    while (lines.next()) |line| {
+        if (!first) out.append(gpa, '\n') catch {};
+        first = false;
+        wrapLine(out, gpa, line, width);
+    }
+}
+
+fn wrapLine(out: *std.ArrayList(u8), gpa: std.mem.Allocator, line: []const u8, width: usize) void {
+    const indent = @min(leadingSpaces(line) + 2, @max(width / 3, 1));
+    var i: usize = 0;
+    var col: usize = 0;
+    var has_word = false;
+    var pending: []const u8 = "";
+    while (i < line.len) {
+        if (line[i] == ' ' or line[i] == '\t') {
+            const start = i;
+            while (i < line.len and (line[i] == ' ' or line[i] == '\t')) i += 1;
+            pending = line[start..i];
+            continue;
+        }
+        const start = i;
+        var visible: usize = 0;
+        while (i < line.len and line[i] != ' ' and line[i] != '\t') {
+            if (line[i] == 0x1b) {
+                i = escapeEnd(line, i);
+            } else {
+                visible += 1;
+                i += 1;
+            }
+        }
+        if (has_word and col + pending.len + visible > width) {
+            out.append(gpa, '\n') catch {};
+            var k: usize = 0;
+            while (k < indent) : (k += 1) out.append(gpa, ' ') catch {};
+            col = indent;
+            pending = "";
+        }
+        out.appendSlice(gpa, pending) catch {};
+        col += pending.len;
+        out.appendSlice(gpa, line[start..i]) catch {};
+        col += visible;
+        if (visible > 0) has_word = true;
+        pending = "";
+    }
+    out.appendSlice(gpa, pending) catch {};
+}
+
+fn leadingSpaces(line: []const u8) usize {
+    var i: usize = 0;
+    var n: usize = 0;
+    while (i < line.len) {
+        if (line[i] == 0x1b) {
+            i = escapeEnd(line, i);
+        } else if (line[i] == ' ' or line[i] == '\t') {
+            n += 1;
+            i += 1;
+        } else break;
+    }
+    return n;
+}
+
+fn escapeEnd(line: []const u8, at: usize) usize {
+    var i = at + 1;
+    if (i < line.len and line[i] == '[') i += 1;
+    while (i < line.len and !(line[i] >= 0x40 and line[i] <= 0x7e)) i += 1;
+    return @min(i + 1, line.len);
+}
+
+test wrapInto {
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(std.testing.allocator);
+    wrapInto(&buf, std.testing.allocator, "  mt install <name>  install from the repos, the AUR or Flathub", 40);
+    try std.testing.expectEqualStrings("  mt install <name>  install from the\n    repos, the AUR or Flathub", buf.items);
 }
 
 pub const Style = enum {
@@ -110,7 +194,11 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
     w.print(fmt, args) catch {};
     if (color_err and style != null) w.writeAll(Style.reset.code()) catch {};
     if (newline) w.writeAll("\n") catch {};
-    writeStderrAll(w.buffered());
+    var wrapped_buf: [8192]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&wrapped_buf);
+    var wrapped: std.ArrayList(u8) = .empty;
+    wrapInto(&wrapped, fba.allocator(), w.buffered(), termWidth());
+    writeStderrAll(wrapped.items);
 }
 
 pub fn info(comptime fmt: []const u8, args: anytype) void {
