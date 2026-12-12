@@ -1,16 +1,14 @@
 const std = @import("std");
 const configmod = @import("../lib/config/config.zig");
 const color = @import("../lib/text/color.zig");
+const hookmod = @import("../lib/sys/hook.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 pub const Loader = *const fn (Io, Allocator) anyerror!configmod.Config;
 
-pub const Hook = struct {
-	ctx: *anyopaque,
-	run: *const fn (ctx: *anyopaque) void,
-};
+pub const Hook = hookmod.Hook;
 
 var loader: Loader = configmod.Config.load;
 var hooks: [8]Hook = undefined;
