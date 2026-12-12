@@ -36,6 +36,7 @@ QtObject {
 		property var opencode
 		property var plugins
 		property var screen
+		property var screenshot
 		property var settings
 		property var subscriptions
 		property var system

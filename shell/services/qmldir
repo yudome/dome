@@ -5,6 +5,7 @@ singleton Calc 1.0 Calc.qml
 singleton Notifications 1.0 Notifications.qml
 singleton Github 1.0 Github.qml
 singleton Paths 1.0 Paths.qml
+singleton Screenshot 1.0 Screenshot.qml
 singleton Tailscale 1.0 Tailscale.qml
 singleton Yudae 1.0 Yudae.qml
 singleton Weather 1.0 Weather.qml

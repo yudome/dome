@@ -188,8 +188,7 @@ PanelPage {
 
 				onClicked: {
 					if (root.single) {
-						root.dismiss();
-						root.closeRequested();
+						root.accept();
 						return;
 					}
 

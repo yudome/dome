@@ -8,6 +8,7 @@ import qs.ui
 import qs.services
 import "bar"
 import "features/launcher"
+import "features/screenshot"
 import "lockscreen"
 import "features/wallpaper"
 
@@ -342,6 +343,9 @@ ShellRoot {
 	Launcher {
 		id: launcherWindow
 		onPowerRequested: shellRoot.powerMenu()
+	}
+
+	ShotThumb {
 	}
 
 	PluginHost {
