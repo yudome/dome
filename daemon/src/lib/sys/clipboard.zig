@@ -8,11 +8,16 @@ const Allocator = std.mem.Allocator;
 const decode_limit = 5 * 1024 * 1024;
 
 const copy_argv = &.{"wl-copy"};
+const image_argv = &.{ "wl-copy", "--type", "image/png" };
 const list_argv = &.{ "cliphist", "list" };
 const watch_argv = &.{ "wl-paste", "--watch", "sh", "-c", "cliphist store && echo" };
 
 pub fn copy(io: Io, text: []const u8) void {
 	send(io, copy_argv, text);
+}
+
+pub fn copyImage(io: Io, png: []const u8) void {
+	send(io, image_argv, png);
 }
 
 pub fn copyDetached(allocator: Allocator, io: Io, text: []const u8) void {

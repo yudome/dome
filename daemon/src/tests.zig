@@ -104,6 +104,7 @@ test {
 	_ = @import("providers/vms/guest.zig");
 	_ = @import("providers/vms/boot.zig");
 	_ = @import("lib/desktop/hypr.zig");
+	_ = @import("lib/desktop/capture.zig");
 	_ = @import("lib/config/config.zig");
 	_ = @import("cli/cli.zig");
 	_ = @import("cli/human.zig");

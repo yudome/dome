@@ -1,0 +1,104 @@
+const std = @import("std");
+
+const Allocator = std.mem.Allocator;
+
+const Raw = extern struct {
+	px: ?[*]u8 = null,
+	len: usize = 0,
+	w: c_int = 0,
+	h: c_int = 0,
+	transform: c_int = 0,
+};
+
+extern fn cap_output(name: [*:0]const u8, paint_cursors: c_int, timeout_ms: c_int, out: *Raw, err: [*]u8, err_len: c_int) c_int;
+extern fn cap_toplevel(identifier: [*:0]const u8, title: [*:0]const u8, app_id: [*:0]const u8, timeout_ms: c_int, out: *Raw, err: [*]u8, err_len: c_int) c_int;
+extern fn cap_free(img: *Raw) void;
+
+pub const Image = struct {
+	width: usize,
+	height: usize,
+	pixels: []u8,
+
+	pub fn deinit(self: Image, allocator: Allocator) void {
+		allocator.free(self.pixels);
+	}
+};
+
+pub fn output(allocator: Allocator, name: []const u8, paint_cursors: bool, timeout_ms: u32) !Image {
+	const zname = try allocator.dupeSentinel(u8, name, 0);
+	defer allocator.free(zname);
+
+	var raw: Raw = .{};
+	var err: [256]u8 = @splat(0);
+
+	if (cap_output(zname.ptr, @intFromBool(paint_cursors), @intCast(timeout_ms), &raw, &err, err.len) != 0) {
+		logFailure(&err);
+		return error.CaptureFailed;
+	}
+	defer cap_free(&raw);
+
+	return take(allocator, &raw);
+}
+
+pub fn toplevel(allocator: Allocator, identifier: []const u8, title: []const u8, app_id: []const u8, timeout_ms: u32) !Image {
+	const zidentifier = try allocator.dupeSentinel(u8, identifier, 0);
+	defer allocator.free(zidentifier);
+	const ztitle = try allocator.dupeSentinel(u8, title, 0);
+	defer allocator.free(ztitle);
+	const zapp = try allocator.dupeSentinel(u8, app_id, 0);
+	defer allocator.free(zapp);
+
+	var raw: Raw = .{};
+	var err: [256]u8 = @splat(0);
+
+	if (cap_toplevel(zidentifier.ptr, ztitle.ptr, zapp.ptr, @intCast(timeout_ms), &raw, &err, err.len) != 0) {
+		logFailure(&err);
+		return error.CaptureFailed;
+	}
+	defer cap_free(&raw);
+
+	return take(allocator, &raw);
+}
+
+fn logFailure(err: *const [256]u8) void {
+	const message = std.mem.sliceTo(err, 0);
+	std.debug.print("capture: {s}\n", .{if (message.len > 0) message else "failed"});
+}
+
+fn take(allocator: Allocator, raw: *Raw) !Image {
+	if (raw.px == null or raw.w <= 0 or raw.h <= 0) return error.BadImage;
+	if (raw.transform != 0) return error.UnsupportedTransform;
+
+	const width: usize = @intCast(raw.w);
+	const height: usize = @intCast(raw.h);
+	if (raw.len < width * height * 4) return error.BadImage;
+
+	return convert(allocator, raw.px.?[0 .. width * height * 4], width, height);
+}
+
+fn convert(allocator: Allocator, src: []const u8, width: usize, height: usize) !Image {
+	if (src.len < width * height * 4) return error.BadImage;
+
+	const pixels = try allocator.alloc(u8, width * height * 4);
+	errdefer allocator.free(pixels);
+
+	for (0..width * height) |i| {
+		const at = i * 4;
+		pixels[at] = src[at + 2];
+		pixels[at + 1] = src[at + 1];
+		pixels[at + 2] = src[at];
+		pixels[at + 3] = 255;
+	}
+
+	return .{ .width = width, .height = height, .pixels = pixels };
+}
+
+test "compositor bgra becomes opaque rgba" {
+	const src = [_]u8{ 1, 2, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+	const image = try convert(std.testing.allocator, &src, 2, 2);
+	defer image.deinit(std.testing.allocator);
+
+	try std.testing.expectEqual(@as(usize, 2), image.width);
+	try std.testing.expectEqual(@as(usize, 2), image.height);
+	try std.testing.expectEqualSlices(u8, &.{ 3, 2, 1, 255, 6, 5, 4, 255, 10, 9, 8, 255, 14, 13, 12, 255 }, image.pixels);
+}
