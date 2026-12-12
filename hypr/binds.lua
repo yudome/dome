@@ -103,8 +103,9 @@ hl.bind(mainMod .. " + mouse_down", function() versions.shiftSlot(1) end)
 hl.bind(mainMod .. " + mouse_up",   function() versions.shiftSlot(-1) end)
 hl.bind(mainMod .. " + mouse:273",  hl.dsp.window.resize(), { mouse = true })
 
-hl.bind("PRINT",         hl.dsp.exec_cmd("~/.local/bin/snap"))
-hl.bind("SHIFT + PRINT", hl.dsp.exec_cmd("env SNAP_SCREENSHOT_DIR=/tmp ~/.local/bin/snap --save"))
+hl.bind("PRINT",         hl.dsp.exec_cmd("yudae shot region"))
+hl.bind("SHIFT + PRINT", hl.dsp.exec_cmd("yudae shot full"))
+hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("yudae shot ocr"))
 
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("yudae call audio step 0.1"),  { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("yudae call audio step -0.1"), { locked = true, repeating = true })
