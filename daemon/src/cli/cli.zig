@@ -143,6 +143,19 @@ pub fn lock(io: Io, _: []const []const u8) !void {
 	try send(io, "{\"cmd\":{\"lockscreen\":{\"lock\":true}}}");
 }
 
+pub fn shot(io: Io, args: []const []const u8) !void {
+	const kind = if (args.len > 2) args[2] else "";
+	if (!std.mem.eql(u8, kind, "full") and !std.mem.eql(u8, kind, "region") and !std.mem.eql(u8, kind, "ocr")) {
+		std.debug.print("usage: yudae shot full|region|ocr\n", .{});
+		std.process.exit(2);
+	}
+
+	const allocator = std.heap.smp_allocator;
+	const line = try std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .cmd = .{ .screenshot = .{ .shot = kind } } }, .{})});
+	defer allocator.free(line);
+	try send(io, line);
+}
+
 fn send(io: Io, line: []const u8) !void {
 	var read_buffer: [4096]u8 = undefined;
 	var connection = sock.daemon(io, &read_buffer) catch {

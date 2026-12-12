@@ -1,6 +1,7 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
 const json = @import("../../lib/text/json.zig");
+const hook = @import("../../lib/sys/hook.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const png = @import("../../lib/media/png.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -79,6 +80,8 @@ const Row = struct {
 	timeout: i32,
 	gone: bool = false,
 	actions: []ActionOut,
+	action: ?hook.Hook = null,
+	own_image: bool = true,
 };
 
 pub const Notifications = struct {
@@ -252,7 +255,7 @@ pub const Notifications = struct {
 	fn free(self: *Notifications, row: Row) void {
 		const a = self.allocator;
 
-		if (std.mem.endsWith(u8, row.image, ".png") and std.mem.startsWith(u8, row.image, self.runtime))
+		if (row.own_image and std.mem.endsWith(u8, row.image, ".png") and std.mem.startsWith(u8, row.image, self.runtime))
 			std.Io.Dir.cwd().deleteFile(self.io, row.image) catch {};
 
 		a.free(row.app);
@@ -270,10 +273,15 @@ pub const Notifications = struct {
 	}
 
 	pub fn post(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
-		self.insert(app, summary, body, timeout);
+		self.insert(app, summary, body, "", timeout, null);
 	}
 
-	fn insert(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
+	pub fn postAction(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, timeout: i32, action: hook.Hook) void {
+		self.insert(app, summary, body, image, timeout, action);
+		self.hub.publish();
+	}
+
+	fn insert(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, timeout: i32, action: ?hook.Hook) void {
 		const a = self.allocator;
 
 		self.mutex.lockUncancelable(self.io);
@@ -281,18 +289,29 @@ pub const Notifications = struct {
 
 		self.next_id += 1;
 
+		var actions: []ActionOut = a.alloc(ActionOut, 0) catch return;
+		if (action != null) {
+			actions = a.alloc(ActionOut, 1) catch return;
+			actions[0] = .{
+				.key = a.dupe(u8, "default") catch return,
+				.label = a.dupe(u8, "Open") catch return,
+			};
+		}
+
 		self.rows.append(a, .{
 			.id = self.next_id,
 			.app = a.dupe(u8, app) catch return,
 			.summary = a.dupe(u8, summary) catch return,
 			.body = a.dupe(u8, body) catch return,
-			.image = a.alloc(u8, 0) catch return,
+			.image = a.dupe(u8, image) catch return,
 			.icon = a.alloc(u8, 0) catch return,
 			.desktop = a.alloc(u8, 0) catch return,
 			.pid = 0,
 			.urgent = false,
 			.timeout = timeout,
-			.actions = a.alloc(ActionOut, 0) catch return,
+			.actions = actions,
+			.action = action,
+			.own_image = false,
 		}) catch return;
 
 		while (self.rows.items.len > self.history) self.free(self.rows.orderedRemove(0));
@@ -330,6 +349,18 @@ pub const Notifications = struct {
 	}
 
 	pub fn invoke(self: *Notifications, id: u32, key: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		var internal: ?hook.Hook = null;
+		for (self.rows.items) |row| {
+			if (row.id == id and std.mem.eql(u8, key, "default")) internal = row.action;
+		}
+		self.mutex.unlock(self.io);
+
+		if (internal) |action| {
+			action.run(action.ctx);
+			return;
+		}
+
 		const copy = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{key}, 0) catch return;
 		defer self.allocator.free(copy);
 
@@ -385,4 +416,48 @@ test "a finished task lands in the list as a row" {
 	try std.testing.expectEqualStrings("Greeting", self.rows.items[0].summary);
 	try std.testing.expectEqualStrings("Task finished", self.rows.items[0].body);
 	try std.testing.expectEqual(@as(i32, 5000), self.rows.items[0].timeout);
+}
+
+test "an internal default action runs on invoke and leaves the borrowed image alone" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const allocator = arena.allocator();
+	const io = std.testing.io;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const dir = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+	const image = try std.fmt.allocPrint(allocator, "{s}/shot.png", .{dir});
+
+	var file = try std.Io.Dir.cwd().createFile(io, image, .{});
+	file.close(io);
+
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	var notes: Notifications = .{ .allocator = allocator, .io = io, .hub = &hub, .scratch = std.heap.ArenaAllocator.init(allocator), .runtime = dir };
+	const self = &notes;
+
+	const Hit = struct {
+		fn run(ctx: *anyopaque) void {
+			const count: *usize = @ptrCast(@alignCast(ctx));
+			count.* += 1;
+		}
+	};
+
+	var hits: usize = 0;
+	self.postAction("Screenshot", "Screenshot taken", "Click to edit", image, 6000, .{ .ctx = &hits, .run = Hit.run });
+
+	try std.testing.expectEqual(@as(usize, 1), self.rows.items.len);
+	try std.testing.expectEqualStrings(image, self.rows.items[0].image);
+	try std.testing.expect(self.rows.items[0].action != null);
+	try std.testing.expectEqual(@as(usize, 1), self.rows.items[0].actions.len);
+	try std.testing.expectEqualStrings("default", self.rows.items[0].actions[0].key);
+	try std.testing.expectEqualStrings("Open", self.rows.items[0].actions[0].label);
+
+	self.invoke(self.rows.items[0].id, "default");
+	try std.testing.expectEqual(@as(usize, 1), hits);
+
+	self.dismiss(self.rows.items[0].id);
+	_ = try std.Io.Dir.cwd().statFile(io, image, .{});
 }

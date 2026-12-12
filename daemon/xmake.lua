@@ -29,7 +29,7 @@ local links = {
 	"-lc", "-lm", "-lsystemd", "-lpolkit-gobject-1", "-lgio-2.0", "-lgobject-2.0", "-lglib-2.0",
 	"-lwayland-client", "-lwayland-egl", "-lEGL", "-lGLESv2", "-lturbojpeg", "-lwebp",
 	"-lavformat", "-lavcodec", "-lavutil", "-lswscale", "-lswresample", "-lpipewire-0.3", "-lghostty-vt",
-	"-lfreetype",
+	"-lfreetype", "-lxkbcommon",
 }
 
 -- pinned sources the daemon compiles: fetched once into build/deps (gitignored)
@@ -49,6 +49,8 @@ local protocols = {
 	{ "ext-image-capture-source-v1", "/usr/share/wayland-protocols/staging/ext-image-capture-source/ext-image-capture-source-v1.xml" },
 	{ "ext-image-copy-capture-v1", "/usr/share/wayland-protocols/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml" },
 	{ "ext-foreign-toplevel-list-v1", "/usr/share/wayland-protocols/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml" },
+	{ "cursor-shape-v1", "/usr/share/wayland-protocols/staging/cursor-shape/cursor-shape-v1.xml" },
+	{ "tablet-unstable-v2", "/usr/share/wayland-protocols/unstable/tablet/tablet-unstable-v2.xml" },
 }
 
 local function c(name, flags)
@@ -64,7 +66,9 @@ local c_sources = {
 	c("wl.c"),
 	c("wallrender.c"),
 	c("capture.c"),
+	c("shotlayer.c"),
 	c("glyphs.c"),
+	c("glwin.c"),
 	c("video.c"),
 	c("settle.c"),
 	c("stillpick.c"),

@@ -3,6 +3,7 @@ const hubmod = @import("core/hub.zig");
 const ipc = @import("core/ipc.zig");
 const proc = @import("lib/sys/proc.zig");
 const sock = @import("lib/sys/sock.zig");
+const hook = @import("lib/sys/hook.zig");
 const http = @import("lib/net/http.zig");
 const opencode = @import("providers/agents/opencode.zig");
 const codex = @import("providers/agents/codex.zig");
@@ -21,7 +22,9 @@ const weather = @import("providers/weather/weather.zig");
 const system = @import("providers/system/system.zig");
 const apps = @import("providers/desktop/apps.zig");
 const screen = @import("providers/desktop/screen.zig");
+const screenshot = @import("providers/screenshot/screenshot.zig");
 const settings = @import("providers/settings/settings.zig");
+const settings_service = @import("services/settings.zig");
 const config_provider = @import("providers/settings/config.zig");
 const network = @import("providers/network/network.zig");
 const audio = @import("providers/system/audio.zig");
@@ -314,6 +317,11 @@ fn notifyPost(ctx: *anyopaque, app: []const u8, summary: []const u8, body: []con
 	notes.post(app, summary, body, timeout);
 }
 
+fn shotNote(ctx: *anyopaque, image: []const u8, body: []const u8, ms: i32, click: hook.Hook) void {
+	const notes: *notifications.Notifications = @ptrCast(@alignCast(ctx));
+	notes.postAction("Screenshot", "Screenshot taken", body, image, ms, click);
+}
+
 fn networkOnline(ctx: *anyopaque) bool {
 	const net: *network.Network = @ptrCast(@alignCast(ctx));
 	return net.online();
@@ -364,6 +372,7 @@ const verbs = [_]Verb{
 	.{ .name = "logout", .run = cli.logout },
 	.{ .name = "caff", .run = cli.caffeine },
 	.{ .name = "lock", .run = cli.lock },
+	.{ .name = "shot", .run = cli.shot, .hint = " full|region|ocr" },
 	.{ .name = "still", .run = cli.still, .hint = " [path]" },
 	.{ .name = "files", .run = cli.files, .hint = " rebuild" },
 	.{ .name = "transition", .run = cli.transition, .hint = " check <file>" },
@@ -524,6 +533,11 @@ fn run(io: std.Io) !void {
 	const screen_provider = try screen.Screen.create(allocator, io, hub);
 	try hub.add(screen_provider.provider());
 
+	const screenshot_provider = try screenshot.Screenshot.create(allocator, io, hub);
+	try hub.add(screenshot_provider.provider());
+	screenshot_provider.attachNotes(.{ .ctx = notify_provider, .show = shotNote });
+	settings_service.onChange(.{ .ctx = screenshot_provider, .run = screenshot.Screenshot.reloadThunk });
+
 	const settings_provider = try settings.Settings.create(allocator, io, hub);
 	try hub.add(settings_provider.provider());
 
@@ -651,6 +665,7 @@ fn run(io: std.Io) !void {
 	try weather_provider.start();
 	try apps_provider.start();
 	try screen_provider.start();
+	try screenshot_provider.start();
 	try settings_provider.start();
 	try config_settings.start();
 	try network_provider.start();

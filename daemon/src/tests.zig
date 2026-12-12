@@ -25,6 +25,7 @@ test {
 	_ = @import("providers/system/system.zig");
 	_ = @import("providers/desktop/apps.zig");
 	_ = @import("providers/desktop/screen.zig");
+	_ = @import("providers/screenshot/screenshot.zig");
 	_ = @import("providers/settings/settings.zig");
 	_ = @import("providers/plugins/plugins.zig");
 	_ = @import("lib/text/manifest.zig");
@@ -105,6 +106,7 @@ test {
 	_ = @import("providers/vms/boot.zig");
 	_ = @import("lib/desktop/hypr.zig");
 	_ = @import("lib/desktop/capture.zig");
+	_ = @import("lib/desktop/shotlayer.zig");
 	_ = @import("lib/config/config.zig");
 	_ = @import("cli/cli.zig");
 	_ = @import("cli/human.zig");

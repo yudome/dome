@@ -261,3 +261,18 @@ tailscaleAvatar = 32
 tailscaleWaveMs = 160
 tailscaleLoginHeight = 273
 tailscaleOnline = "#7bd88f"
+
+# Screenshot
+[screenshot]
+screenshotSave = true  # false: clipboard only, no file written anywhere
+screenshotDir = "/tmp/shots"
+screenshotName = "Screenshot %Y-%m-%d at %H.%M.%S"  # strftime-style, .png added
+screenshotCopy = true  # copy to clipboard after capture
+screenshotAfter = "thumbnail"  # thumbnail | notification | none
+screenshotThumbMs = 6000  # 0 = stays until dismissed
+screenshotThumbCorner = "bottomRight"  # topLeft | topRight | bottomLeft | bottomRight
+screenshotThumbSize = 220  # px, longest side
+screenshotCursor = false  # include the pointer
+screenshotDelayMs = 0  # wait before capturing full/window
+screenshotWindowMode = true  # Space toggles window mode in region capture
+screenshotOcrLang = "eng"  # tesseract -l
