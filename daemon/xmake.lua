@@ -22,12 +22,14 @@ local includes = {
 	"-I/usr/lib/glib-2.0/include",
 	"-I/usr/include/pipewire-0.3",
 	"-I/usr/include/spa-0.2",
+	"-I/usr/include/freetype2",
 }
 
 local links = {
 	"-lc", "-lm", "-lsystemd", "-lpolkit-gobject-1", "-lgio-2.0", "-lgobject-2.0", "-lglib-2.0",
 	"-lwayland-client", "-lwayland-egl", "-lEGL", "-lGLESv2", "-lturbojpeg", "-lwebp",
 	"-lavformat", "-lavcodec", "-lavutil", "-lswscale", "-lswresample", "-lpipewire-0.3", "-lghostty-vt",
+	"-lfreetype",
 }
 
 -- pinned sources the daemon compiles: fetched once into build/deps (gitignored)
@@ -62,6 +64,7 @@ local c_sources = {
 	c("wl.c"),
 	c("wallrender.c"),
 	c("capture.c"),
+	c("glyphs.c"),
 	c("video.c"),
 	c("settle.c"),
 	c("stillpick.c"),
