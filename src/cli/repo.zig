@@ -3,10 +3,9 @@ const Io = std.Io;
 const mem = std.mem;
 const Ctx = @import("../ctx.zig").Ctx;
 const ui = @import("../ui/mod.zig");
+const tui = @import("../tui/mod.zig");
 const pgp = @import("../core/pgp.zig");
 const repo = @import("../repos/repo.zig");
-
-pub const refreshLatest = repo.refreshLatest;
 
 const usage =
     \\  mt repo add <name> <url> <suite> <components...> --key <file|url>   an apt repo
@@ -109,7 +108,7 @@ fn add(ctx: *const Ctx, args: []const []const u8) !void {
     try all.appendSlice(ctx.arena, existing);
     try all.append(ctx.arena, r);
     try repo.save(ctx, all.items);
-    ui.success("added {s} ({s} repo, {d} packages, signature checked)", .{ name, @tagName(k), n });
+    ui.success("added {s} ({s} repo, {d} packages)", .{ name, @tagName(k), n });
 }
 
 fn explain(r: repo.Repo, e: anyerror) void {
@@ -132,48 +131,165 @@ fn whereFrom(ctx: *const Ctx, r: repo.Repo) ![]const u8 {
     };
 }
 
-pub fn syncQuiet(ctx: *const Ctx) void {
-    const repos = repo.load(ctx) catch return;
-    const jobs = ctx.gpa.alloc(Job, repos.len) catch return;
-    defer ctx.gpa.free(jobs);
-    const max = 4;
-    for (repos, jobs, 0..) |r, *j, i| {
-        if (i >= max) if (jobs[i - max].thread) |t| {
-            t.join();
-            jobs[i - max].thread = null;
-        };
-        j.* = .{ .arena = .init(ctx.gpa), .ctx = ctx.*, .r = r };
-        j.ctx.arena = j.arena.allocator();
-        j.ctx.notes = &j.notes;
-        j.thread = std.Thread.spawn(.{}, Job.work, .{j}) catch null;
-        if (j.thread == null) Job.work(j);
-    }
-    for (jobs) |*j| {
-        if (j.thread) |t| t.join();
-        if (j.fail) |e| {
-            explain(j.r, e);
-            for (j.notes.items) |n| ui.dim("    {s}", .{n});
+pub const Sync = struct {
+    ctx: *const Ctx,
+    arena: std.heap.ArenaAllocator,
+    filter: ?[]const u8 = null,
+    repos: []const repo.Repo = &.{},
+    jobs: []Job = &.{},
+    workers: []std.Thread = &.{},
+    coordinator: ?std.Thread = null,
+    captured: bool = false,
+    finished: bool = false,
+    failed: bool = false,
+    next: std.atomic.Value(usize) = .init(0),
+
+    pub fn start(ctx: *const Ctx, filter: ?[]const u8) !*Sync {
+        const self = try ctx.arena.create(Sync);
+        self.* = .{ .ctx = ctx, .arena = .init(ctx.gpa), .filter = filter };
+        errdefer self.arena.deinit();
+        try self.prepare();
+        if (self.repos.len == 0) {
+            if (filter) |f| ui.err("no repo to sync called {s}", .{f}) else ui.err("no repo to sync", .{});
+            return error.NotFound;
         }
-        j.arena.deinit();
+        if (tui.screenAvailable(ctx)) {
+            ui.startCapture();
+            self.captured = true;
+        } else ui.info("syncing repos", .{});
+        self.launch();
+        return self;
     }
-}
+
+    pub fn startBackground(ctx: *const Ctx) !*Sync {
+        const self = try ctx.arena.create(Sync);
+        self.* = .{ .ctx = ctx, .arena = .init(ctx.gpa) };
+        if (tui.screenAvailable(ctx)) {
+            ui.startCapture();
+            self.captured = true;
+        }
+        self.coordinator = std.Thread.spawn(.{}, load, .{self}) catch {
+            load(self);
+            return self;
+        };
+        return self;
+    }
+
+    fn load(self: *Sync) void {
+        self.prepare() catch return;
+        if (self.repos.len == 0) return;
+        self.launch();
+    }
+
+    fn prepare(self: *Sync) !void {
+        var c = self.ctx.*;
+        c.arena = self.arena.allocator();
+        repo.refreshLatest(&c);
+        const all = try repo.load(&c);
+        var keep: std.ArrayList(repo.Repo) = .empty;
+        for (all) |r| {
+            if (self.filter) |f| if (!mem.eql(u8, f, r.name)) continue;
+            try keep.append(self.arena.allocator(), r);
+        }
+        self.repos = keep.items;
+        const a = self.arena.allocator();
+        self.jobs = try a.alloc(Job, self.repos.len);
+        self.workers = try a.alloc(std.Thread, @min(self.repos.len, 4));
+        for (self.repos, self.jobs) |r, *j| {
+            j.* = .{ .arena = .init(self.ctx.gpa), .ctx = c, .r = r };
+            j.ctx.arena = j.arena.allocator();
+            j.ctx.notes = &j.notes;
+        }
+    }
+
+    fn launch(self: *Sync) void {
+        if (self.repos.len == 0) return;
+        var spawned: usize = 0;
+        for (self.workers) |*t| {
+            t.* = std.Thread.spawn(.{}, work, .{self}) catch break;
+            spawned += 1;
+        }
+        self.workers = self.workers[0..spawned];
+        if (spawned == 0) work(self);
+    }
+
+    pub fn waitBar(self: *Sync) void {
+        if (self.repos.len == 0) return;
+        var p = tui.Progress.begin(self.ctx, "syncing repos", self.repos.len);
+        p.label = "syncing repos";
+        while (true) {
+            p.done = self.done();
+            p.tick();
+            if (p.done >= self.repos.len) break;
+            Io.sleep(self.ctx.io, .fromMilliseconds(50), .awake) catch {};
+        }
+        p.end();
+    }
+
+    fn done(self: *const Sync) usize {
+        var n: usize = 0;
+        for (self.jobs) |*j| n += @intFromBool(j.done.load(.acquire));
+        return n;
+    }
+
+    pub fn finish(self: *Sync) bool {
+        if (self.finished) return self.failed;
+        self.finished = true;
+        if (self.coordinator) |t| t.join();
+        self.coordinator = null;
+        for (self.workers) |t| t.join();
+        self.workers = &.{};
+        if (self.captured) ui.endCapture();
+        var names: std.ArrayList([]const u8) = .empty;
+        var total: usize = 0;
+        for (self.repos, self.jobs) |r, *j| {
+            if (j.fail) |e| {
+                explain(r, e);
+                self.failed = true;
+            } else {
+                names.append(self.ctx.arena, r.name) catch {};
+                total += j.count;
+            }
+            for (j.notes.items) |n| ui.dim("    {s}", .{n});
+            j.arena.deinit();
+        }
+        if (names.items.len > 0) ui.success("{s}", .{summary(self.ctx.arena, names.items, total) catch ""});
+        self.arena.deinit();
+        return self.failed;
+    }
+};
 
 const Job = struct {
     arena: std.heap.ArenaAllocator,
     ctx: Ctx,
     r: repo.Repo,
     notes: std.ArrayList([]const u8) = .empty,
-    thread: ?std.Thread = null,
+    done: std.atomic.Value(bool) = .init(false),
     count: usize = 0,
     fail: ?anyerror = null,
-
-    fn work(self: *Job) void {
-        self.count = repo.sync(&self.ctx, self.r) catch |e| {
-            self.fail = e;
-            return;
-        };
-    }
 };
+
+fn work(self: *Sync) void {
+    while (true) {
+        const i = self.next.fetchAdd(1, .monotonic);
+        if (i >= self.jobs.len) return;
+        const j = &self.jobs[i];
+        if (repo.sync(&j.ctx, j.r)) |n| j.count = n else |e| j.fail = e;
+        j.done.store(true, .release);
+    }
+}
+
+fn summary(gpa: std.mem.Allocator, names: []const []const u8, total: usize) ![]const u8 {
+    return std.fmt.allocPrint(gpa, "synced {s} ({d} package{s})", .{ try std.mem.join(gpa, ", ", names), total, if (total == 1) "" else "s" });
+}
+
+test "sync summary" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectEqualStrings("synced filed (3 packages)", try summary(a, &.{"filed"}, 3));
+    try std.testing.expectEqualStrings("synced debian, ubuntu, fedora (1 package)", try summary(a, &.{ "debian", "ubuntu", "fedora" }, 1));
+}
 
 fn list(ctx: *const Ctx) !void {
     const repos = try repo.load(ctx);
@@ -199,25 +315,9 @@ fn list(ctx: *const Ctx) !void {
 }
 
 fn syncAll(ctx: *const Ctx, args: []const []const u8) !void {
-    repo.refreshLatest(ctx);
-    var failed = false;
-    var any = false;
-    for (try repo.load(ctx)) |r| {
-        if (args.len > 0 and !mem.eql(u8, args[0], r.name)) continue;
-        any = true;
-        ui.info("syncing {s}", .{r.name});
-        const n = repo.sync(ctx, r) catch |e| {
-            explain(r, e);
-            failed = true;
-            continue;
-        };
-        ui.success("{s}: {d} packages, signature checked", .{ r.name, n });
-    }
-    if (!any) {
-        ui.err("no repo to sync{s}{s}", .{ if (args.len > 0) " called " else "", if (args.len > 0) args[0] else "" });
-        return error.NotFound;
-    }
-    if (failed) return error.CommandFailed;
+    const s = try Sync.start(ctx, if (args.len > 0) args[0] else null);
+    if (tui.screenAvailable(ctx)) s.waitBar();
+    if (s.finish()) return error.CommandFailed;
 }
 
 fn remove(ctx: *const Ctx, args: []const []const u8) !void {

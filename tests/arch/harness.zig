@@ -787,12 +787,12 @@ fn fileRepos() !void {
     var o = out(&.{ "m", "repo", "list" });
     check("repo list shows a repo from the repos file", has(o, "filed  deb  file:///srv/apt stable main") and has(o, "from your repos file"));
     o = out(&.{ "m", "repo", "sync", "filed" });
-    check("it syncs with the key the file names", has(o, "filed: 3 packages, signature checked"));
+    check("it syncs with the key the file names", has(o, "synced filed (3 packages)"));
     check("search finds its packages", has(out(&.{ "m", "search", "maltachain-lib", "--no-aur", "--no-flatpak" }), "filed/maltachain-lib"));
     const st = fmt(home ++ "/.cache/malta/repos/filed.tdb", .{});
     const before = out(&.{ "stat", "-c", "%Y %i", st });
     o = out(&.{ "m", "repo", "sync", "filed" });
-    check("an unchanged signed index skips the rebuild", has(o, "3 packages, signature checked") and std.mem.eql(u8, before, out(&.{ "stat", "-c", "%Y %i", st })));
+    check("an unchanged signed index skips the rebuild", has(o, "synced filed (3 packages)") and std.mem.eql(u8, before, out(&.{ "stat", "-c", "%Y %i", st })));
     o = out(&.{ "m", "repo", "remove", "filed" });
     check("remove points to the repos file instead", has(o, "edit or delete its line there") and added("filed"));
     check("add refuses a name the repos file uses", has(out(&.{ "m", "-y", "repo", "add", "filed", "file:///srv/apt", "stable", "main", "--key", "/srv/a.asc" }), "comes from"));
@@ -824,7 +824,7 @@ fn ownApt() !void {
     try gpgKey("/tmp/gpg-b", "someone else", "/srv/b.asc");
     try aptRepo("/srv/apt", "/tmp/gpg-a", far);
     var o = out(&.{ "m", "-y", "repo", "add", "own", "file:///srv/apt", "stable", "main", "--key", "/srv/a.asc" });
-    check("repo added with its 3 packages after the signature check", has(o, "3 packages, signature checked"));
+    check("repo added with its 3 packages after the signature check", has(o, "3 packages"));
     check("the key's fingerprint is shown before trusting it", has(o, "fingerprint") and has(o, "malta test"));
     check("repo list shows it", has(out(&.{ "m", "repo", "list" }), "own  deb  file:///srv/apt stable main  (3 packages)"));
     o = out(&.{ "m", "search", "maltachain", "--no-aur", "--no-flatpak" });
@@ -863,7 +863,7 @@ fn ownApt() !void {
     check("a key that isn't a key", refused("t7", "file:///srv/apt", "/srv/apt/dists/stable/Release", &.{ "stable", "main" }, "isn't an OpenPGP public key"));
     try copy("/srv/apt", "/srv/detached");
     try Io.Dir.cwd().deleteFile(io, "/srv/detached/dists/stable/InRelease");
-    check("Release with Release.gpg works without InRelease", has(out(&.{ "m", "-y", "repo", "add", "detached", "file:///srv/detached", "stable", "main", "--key", "/srv/a.asc" }), "3 packages, signature checked"));
+    check("Release with Release.gpg works without InRelease", has(out(&.{ "m", "-y", "repo", "add", "detached", "file:///srv/detached", "stable", "main", "--key", "/srv/a.asc" }), "3 packages"));
     _ = out(&.{ "m", "-y", "repo", "remove", "detached" });
     check("repo remove forgets it", !added("detached"));
 
@@ -943,7 +943,7 @@ fn msRpm() !void {
         try fetchTo(fmt("{s}/{s}", .{ src, rel }), fmt("/srv/msrpm/{s}", .{rel}));
     }
     var o = out(&.{ "m", "-y", "repo", "add", "msrpm", "file:///srv/msrpm", "--key", "/srv/ms.asc" });
-    check("Microsoft's signed rpm index is accepted", has(o, "rpm repo") and has(o, "signature checked"));
+    check("Microsoft's signed rpm index is accepted", has(o, "rpm repo") and has(o, "packages"));
     o = out(&.{ "m", "-y", "install", "msrpm/jcd" });
     check("jcd installed from the rpm repo", code(&.{ "pacman", "-Q", "jcd" }) == 0 and has(o, "(rpm repo)"));
     check("jcd's files are in place", has(out(&.{ "pacman", "-Ql", "jcd" }), "/usr/"));
@@ -962,7 +962,7 @@ fn msRpm() !void {
     check("a changed primary.xml", refused("r3", "file:///srv/r3", "/srv/ms.asc", &.{}, "doesn't match the checksum"));
     try rpmTamper("/srv/r4", rpms.items, true);
     o = out(&.{ "m", "-y", "repo", "add", "r4", "file:///srv/r4", "--key", "/srv/ms.asc" });
-    check("an unsigned index is allowed with a notice", has(o, "doesn't sign its index") and added("r4"));
+    check("an unsigned index is allowed with a notice", has(o, "doesn't sign its index") and added("r4") and !has(o, "signature checked"));
     var r = run(null, &.{ "m", "-y", "install", "r4/jcd" });
     check("an rpm with a changed header fails its signature", r.code != 0 and has(r.out, "package signature didn't check out") and code(&.{ "pacman", "-Q", "jcd" }) != 0);
     try rpmTamper("/srv/r5", rpms.items, false);
@@ -974,7 +974,7 @@ fn msRpm() !void {
 fn msApt() void {
     say("Microsoft's apt repo");
     var o = out(&.{ "m", "-y", "repo", "add", "ms", "https://packages.microsoft.com/ubuntu/24.04/prod", "noble", "main", "--key", ms_key });
-    check("added after the signature check", has(o, "signature checked"));
+    check("added after the signature check", has(o, "added ms (deb repo") and has(o, "packages"));
     check("search shows moby-engine from it", has(out(&.{ "m", "search", "moby-engine", "--no-aur", "--no-flatpak" }), "moby-engine"));
     o = out(&.{ "m", "-y", "install", "moby-engine" });
     const moby = [_][]const u8{ "moby-engine", "moby-containerd", "moby-runc", "moby-tini" };
@@ -990,8 +990,9 @@ fn msApt() void {
 fn distro(name: []const u8, games: []const u8, data: []const u8) void {
     say(fmt("{s}'s own repo, built in", .{name}));
     var o = out(&.{ "m", "repo", "sync", name });
-    check(fmt("{s} synced with its built-in key", .{name}), has(o, "signature checked"));
-    print("{s}\n", .{line(o, fmt("{s}: ", .{name}), true)});
+    check(fmt("{s} synced with its built-in key", .{name}), has(o, fmt("synced {s} ", .{name})) and has(o, "packages") and !has(o, "signature checked"));
+    if (eql(u8, name, "fedora")) check("fedora says its index is unsigned", has(o, "doesn't sign its index"));
+    print("{s}\n", .{line(o, "synced ", true)});
     o = out(&.{ "m", "-y", "install", fmt("{s}/fortune-mod", .{name}), fmt("{s}/{s}", .{ name, data }) });
     checkLog(fmt("{s} fortune-mod installed with its chain", .{name}), all(&.{ "fortune-mod", data }) and has(o, " packages"), o);
     const fortune = fmt("{s}fortune", .{games});

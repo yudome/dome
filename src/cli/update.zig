@@ -69,21 +69,22 @@ pub fn only(ctx: *const Ctx, names: []const []const u8) !void {
     var want: Sources = .{};
     if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
     var w = try World.load(ctx);
-    if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
-    var sp = tui.Progress.begin(ctx, "refreshing pacman databases", 0);
-    defer sp.end();
-    sp.runPacman(&.{ ctx.pacman, "-Sy" }) catch |e| {
-        if (e == error.CommandFailed) sp.fail();
-        return e;
+    const syncing = try startSync(ctx);
+    defer if (syncing) |s| {
+        _ = s.finish();
     };
-    sp.end();
+    var none: [0]Job = .{};
+    try syncStep(ctx, &none);
     try w.reloadSync();
     const p = try pending(ctx, &w, want);
     const items = try toItems(ctx, p.ups);
     for (items) |*it| it.on = for (names) |n| {
         if (std.mem.eql(u8, n, it.label)) break true;
     } else false;
-    try apply(ctx, &w, want, p, items, false);
+    const skipped = try apply(ctx, &w, want, p, items, false);
+    if (syncing) |s| _ = s.finish();
+    if (ctx.dry_run) return;
+    if (skipped > 0) ui.success("done, {d} update{s} skipped", .{ skipped, plural(skipped) }) else ui.success("system is up to date", .{});
 }
 
 pub fn toItems(ctx: *const Ctx, ups: []const Upgrade) ![]tui.Item {
@@ -116,108 +117,141 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
     const want: Sources = .{ .repo = o.repo, .aur = o.aur or !o.only };
     const foreign: []const []const u8 = if (want.aur) try foreignNames(ctx, &w) else &.{};
-    var jobs: [3]Job = .{
-        .{ .arena = .init(ctx.gpa), .ctx = ctx.*, .kind = .repos },
+
+    const syncing: ?*repocli.Sync = if (o.repo) try startSync(ctx) else null;
+    defer if (syncing) |s| {
+        _ = s.finish();
+    };
+
+    var scans: [2]Job = .{
         .{ .arena = .init(ctx.gpa), .ctx = ctx.*, .kind = .flatpak },
         .{ .arena = .init(ctx.gpa), .ctx = ctx.*, .kind = .aur, .foreign = foreign },
     };
-    defer for (&jobs) |*j| j.arena.deinit();
-    for (&jobs) |*j| j.ctx.arena = j.arena.allocator();
-    if (o.repo and tui.screenAvailable(ctx)) try ctx.cacheSudo();
-    if (o.repo and !ctx.dry_run) {
-        ui.startCapture();
-        jobs[0].start();
-    }
-    if (o.flatpak) jobs[1].start();
-    if (foreign.len > 0) jobs[2].start();
-    defer finishRepos(&jobs[0]);
+    defer for (&scans) |*j| j.arena.deinit();
+    for (&scans) |*j| j.ctx.arena = j.arena.allocator();
+    if (o.flatpak) scans[0].start();
+    if (foreign.len > 0) scans[1].start();
 
-    if (o.repo) {
-        ui.startCapture();
-        var up = tui.Progress.begin(ctx, "syncing repos", 0);
-        up.runPacman(&.{ ctx.pacman, "-Sy" }) catch |e| {
-            if (e == error.CommandFailed) up.fail();
-            ui.endCapture();
-            for (jobs[1..]) |*j| j.join() catch {};
-            return e;
-        };
-        if (up.live) {
-            up.total = 1;
-            for (jobs[1..]) |*j| up.total += @intFromBool(j.started);
-            up.done = 1;
-            while (up.done < up.total) {
-                up.tick();
-                std.Io.sleep(ctx.io, .fromMilliseconds(50), .awake) catch {};
-                up.done = 1;
-                for (jobs[1..]) |*j| up.done += @intFromBool(j.started and j.done.load(.acquire));
-            }
-        }
-        up.end();
-        ui.endCapture();
-    }
-    try jobs[1].join();
-    try jobs[2].join();
+    if (o.repo) try syncStep(ctx, &scans);
+    try joinScans(&scans);
     if (o.repo) try w.reloadSync();
 
-    var ups: std.ArrayList(Upgrade) = .empty;
-    var targets: std.ArrayList(aur.Pkg) = .empty;
-    if (want.repo) try repoUpgrades(&w, &ups);
-    const n_repo = ups.items.len;
-    if (foreign.len > 0) {
-        if (jobs[2].failed) ui.warn("couldn't reach the AUR, skipping AUR updates", .{}) else try aurAppend(ctx, &w, jobs[2].found, &ups, &targets);
-    }
-    const p: Pending = .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items };
-    const fp: []const flatpak.App = jobs[1].fp;
-    if (p.ups.len == 0 and fp.len == 0 and !(ctx.dry_run and o.flatpak)) {
-        finishRepos(&jobs[0]);
+    const found = try listStep(ctx, &w, want, &scans, foreign);
+    const p = found.pending;
+    if (p.ups.len == 0 and found.flatpak.len == 0 and !(ctx.dry_run and o.flatpak)) {
+        if (syncing) |s| _ = s.finish();
         return ui.success("everything is up to date", .{});
     }
-    var list = Out.init(ctx.arena);
-    renderUpdates(&list, p.ups, fp, ui.termWidth());
-    list.flush();
+    listUpdates(ctx, p, found.flatpak);
 
-    var build_aur = o.aur;
-    if (!build_aur and !o.only and p.targets.len > 0) build_aur = if (ctx.yes)
-        true
-    else if (ui.stdinIsInteractive())
-        ctx.confirm("Update {d} AUR package{s}?", .{ p.targets.len, plural(p.targets.len) }, true)
-    else
-        false;
-    if (!build_aur and p.targets.len > 0) ui.dim("{d} AUR update{s} skipped (mt update --aur)", .{ p.targets.len, plural(p.targets.len) });
-
+    const build_aur = askAur(ctx, o, p);
     var applied: usize = 0;
     if (o.repo and p.n_repo > 0) {
-        var up = tui.Progress.begin(ctx, "updating packages", 0);
-        up.runPacman(&.{ ctx.pacman, "-Su", "--noconfirm" }) catch |e| {
-            if (e == error.CommandFailed) up.fail();
-            return e;
-        };
-        up.end();
-        try w.reloadLocal();
+        try upgradeStep(ctx, &w, &.{ ctx.pacman, "-Su", "--noconfirm" });
         applied += p.n_repo;
     }
     if (o.flatpak) {
         try flatpakPhase(ctx);
-        applied += fp.len;
+        applied += found.flatpak.len;
     }
     if (build_aur) {
         try aurPhase(ctx, &w, p.targets, o.skip_review);
         applied += p.targets.len;
     }
-    finishRepos(&jobs[0]);
+    if (syncing) |s| _ = s.finish();
     if (ctx.dry_run) return;
     if (applied > 0) return ui.success("{d} update{s} applied", .{ applied, plural(applied) });
     if (p.targets.len > 0) return ui.success("nothing updated, {d} AUR update{s} left (mt update --aur)", .{ p.targets.len, plural(p.targets.len) });
     ui.success("nothing updated", .{});
 }
 
+fn startSync(ctx: *const Ctx) !?*repocli.Sync {
+    if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
+    if (ctx.dry_run) return null;
+    return repocli.Sync.startBackground(ctx) catch null;
+}
+
+fn syncStep(ctx: *const Ctx, scans: []Job) !void {
+    if (!tui.screenAvailable(ctx)) ui.info("syncing repos", .{});
+    ui.startCapture();
+    var up = tui.Progress.begin(ctx, "syncing repos", 0);
+    up.runPacman(&.{ ctx.pacman, "-Sy" }) catch |e| {
+        if (e == error.CommandFailed) up.fail();
+        ui.endCapture();
+        joinScans(scans) catch {};
+        return e;
+    };
+    if (up.live) {
+        up.total = 1;
+        for (scans) |*j| up.total += @intFromBool(j.started);
+        up.done = 1;
+        up.tick();
+        while (up.done < up.total) {
+            up.tick();
+            std.Io.sleep(ctx.io, .fromMilliseconds(50), .awake) catch {};
+            up.done = 1;
+            for (scans) |*j| up.done += @intFromBool(j.started and j.done.load(.acquire));
+        }
+        up.tick();
+    }
+    up.end();
+    ui.endCapture();
+}
+
+fn joinScans(scans: []Job) !void {
+    var err: ?anyerror = null;
+    for (scans) |*j| j.join() catch |e| {
+        err = err orelse e;
+    };
+    if (err) |e| return e;
+}
+
+const Listed = struct { pending: Pending, flatpak: []const flatpak.App };
+
+fn listStep(ctx: *const Ctx, w: *World, want: Sources, scans: []Job, foreign: []const []const u8) !Listed {
+    var ups: std.ArrayList(Upgrade) = .empty;
+    var targets: std.ArrayList(aur.Pkg) = .empty;
+    if (want.repo) try repoUpgrades(w, &ups);
+    const n_repo = ups.items.len;
+    if (foreign.len > 0) {
+        if (scans[1].failed) ui.warn("couldn't reach the AUR, skipping AUR updates", .{}) else try aurAppend(ctx, w, scans[1].found, &ups, &targets);
+    }
+    return .{ .pending = .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items }, .flatpak = scans[0].fp };
+}
+
+fn askAur(ctx: *const Ctx, o: Opts, p: Pending) bool {
+    var build = o.aur;
+    if (!build and !o.only and p.targets.len > 0) build = if (ctx.yes)
+        true
+    else if (ui.stdinIsInteractive())
+        ctx.confirm("Update {d} AUR package{s}?", .{ p.targets.len, plural(p.targets.len) }, true)
+    else
+        false;
+    if (!build and p.targets.len > 0) ui.dim("{d} AUR update{s} skipped (mt update --aur)", .{ p.targets.len, plural(p.targets.len) });
+    return build;
+}
+
+fn upgradeStep(ctx: *const Ctx, w: *World, argv: []const []const u8) !void {
+    var up = tui.Progress.begin(ctx, "updating packages", 0);
+    up.runPacman(argv) catch |e| {
+        if (e == error.CommandFailed) up.fail();
+        return e;
+    };
+    up.end();
+    try w.reloadLocal();
+}
+
+fn listUpdates(ctx: *const Ctx, p: Pending, fp: []const flatpak.App) void {
+    var out = Out.init(ctx.arena);
+    renderUpdates(&out, p.ups, fp, ui.termWidth());
+    out.flush();
+}
+
 fn check(ctx: *const Ctx, w: *World, o: Opts) !void {
     const p = try pending(ctx, w, .{ .repo = o.repo, .aur = o.aur });
     const fp: []const flatpak.App = if (o.flatpak) try flatpak.updates(ctx) else &.{};
     if (p.ups.len + fp.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
-    var out = Out.init(ctx.arena);
-    renderUpdates(&out, p.ups, fp, ui.termWidth());
-    out.flush();
+    listUpdates(ctx, p, fp);
     if (!o.aur and !o.only) ui.dim("    AUR updates are checked only with --aur", .{});
     ui.dim("    run: mt update", .{});
 }
@@ -314,7 +348,7 @@ fn aurPhase(ctx: *const Ctx, w: *World, chosen: []const aur.Pkg, skip_review: bo
     try aur.buildAll(ctx, w, try aur.resolve(ctx, w, chosen), skip_review);
 }
 
-fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const tui.Item, skip_review: bool) !void {
+fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const tui.Item, skip_review: bool) !usize {
     const n_repo = p.n_repo;
     var skipped: usize = 0;
     for (items) |it| skipped += @intFromBool(!it.on);
@@ -326,13 +360,7 @@ fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const t
         try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Su", "--noconfirm" });
         if (held.items.len > 0) try argv.appendSlice(ctx.arena, &.{ "--ignore", try std.mem.join(ctx.arena, ",", held.items) });
         if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
-        var up = tui.Progress.begin(ctx, "updating packages", 0);
-        up.runPacman(argv.items) catch |e| {
-            if (e == error.CommandFailed) up.fail();
-            return e;
-        };
-        up.end();
-        try w.reloadLocal();
+        try upgradeStep(ctx, w, argv.items);
     }
 
     if (want.flatpak) try flatpakPhase(ctx);
@@ -341,8 +369,7 @@ fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const t
     for (items[n_repo..], p.targets) |it, t| if (it.on) try chosen.append(ctx.arena, t);
     try aurPhase(ctx, w, chosen.items, skip_review);
 
-    if (ctx.dry_run) return;
-    if (skipped > 0) ui.success("done, {d} update{s} skipped", .{ skipped, plural(skipped) }) else ui.success("system is up to date", .{});
+    return skipped;
 }
 
 fn repoUpgrades(w: *World, ups: *std.ArrayList(Upgrade)) !void {
@@ -385,7 +412,7 @@ fn aurUpgrades(ctx: *const Ctx, w: *World, ups: *std.ArrayList(Upgrade), targets
     try aurAppend(ctx, w, found, ups, targets);
 }
 
-const Kind = enum { repos, flatpak, aur };
+const Kind = enum { flatpak, aur };
 
 const Job = struct {
     arena: std.heap.ArenaAllocator,
@@ -409,10 +436,6 @@ const Job = struct {
     fn work(self: *Job) void {
         defer self.done.store(true, .release);
         switch (self.kind) {
-            .repos => {
-                repocli.refreshLatest(&self.ctx);
-                repocli.syncQuiet(&self.ctx);
-            },
             .flatpak => self.fp = flatpak.updates(&self.ctx) catch |e| {
                 self.err = e;
                 return;
@@ -432,13 +455,6 @@ const Job = struct {
         if (self.err) |e| return e;
     }
 };
-
-fn finishRepos(j: *Job) void {
-    if (!j.started) return;
-    j.started = false;
-    j.join() catch {};
-    ui.endCapture();
-}
 
 test "update options" {
     const d = parse(&.{});
