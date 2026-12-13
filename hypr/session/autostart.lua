@@ -1,4 +1,4 @@
-local programs = require("programs")
+local programs = require("session.programs")
 
 return {
     -- { "foot", "foot --server" },

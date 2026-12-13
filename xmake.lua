@@ -28,3 +28,11 @@ end
 add_moduledirs("xmake")
 
 includes("daemon", "shell", "plugins", "vm")
+
+target("hypr-check")
+	set_kind("phony")
+	set_default(false)
+	add_tests("hypr")
+	on_test(function ()
+		return os.execv("luajit", { path.join(os.scriptdir(), "tests", "hypr", "versions.lua") }, { try = true }) == 0
+	end)

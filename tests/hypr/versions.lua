@@ -1,18 +1,69 @@
+local script = arg and arg[0] or "tests/hypr/versions.lua"
+local root = string.match(script, "^(.*)/tests/hypr/[^/]*$") or "."
+local tmp = os.tmpname()
+
+package.path = root .. "/hypr/?.lua;" .. package.path
+
+os.remove(tmp)
+os.execute("mkdir -p '" .. tmp .. "/yudae/hypr'")
+
+package.preload["lib.env"] = function ()
+    return { repo = root, guest = false, sandbox = false, state = tmp .. "/yudae" }
+end
+
+local env = dofile(root .. "/hypr/lib/env.lua")
+assert(type(env.repo) == "string", "lib.env exposes the repo")
+assert(type(env.state) == "string", "lib.env exposes the state dir")
+assert(type(env.guest) == "boolean" and type(env.sandbox) == "boolean", "lib.env exposes guest and sandbox")
+
 local dispatched = {}
 local events = {}
 local state = { name = "4" }
 
-hl = {
-    get_active_workspace = function () return { name = state.name } end,
-    dispatch = function (dispatcher) dispatched[#dispatched + 1] = dispatcher.workspace end,
-    dsp = {
-        focus = function (selector) return selector end,
-        window = { move = function (selector) return selector end },
-    },
-    on = function (event, callback) events[event] = callback end,
-}
+local function noop()
+    return setmetatable({}, {
+        __index = function (self, key)
+            local value = noop()
+            rawset(self, key, value)
+            return value
+        end,
+        __call = function () return {} end,
+    })
+end
 
-local versions = dofile("hypr/versions.lua")
+hl = noop()
+hl.dsp.focus = function (selector) return selector end
+hl.dsp.window.move = function (selector) return selector end
+hl.get_active_workspace = function () return { name = state.name } end
+hl.dispatch = function (dispatcher) dispatched[#dispatched + 1] = dispatcher and dispatcher.workspace end
+hl.on = function (event, callback) events[event] = callback end
+
+local entry = assert(io.open(root .. "/hypr/hyprland.lua", "r"))
+local modules = 0
+
+for line in entry:lines() do
+    local name = string.match(line, '^require%("([^"]+)"%)$')
+    if name then
+        local ok, err = pcall(require, name)
+        assert(ok, name .. ": " .. tostring(err))
+        modules = modules + 1
+    end
+end
+
+entry:close()
+assert(loadfile(root .. "/hypr/hyprland.lua"), "hyprland.lua parses")
+assert(modules > 0, "hyprland.lua requires modules")
+
+local function persisted()
+    local handle = assert(io.open(tmp .. "/yudae/hypr/versions.json", "r"))
+    local body = handle:read("*a")
+    handle:close()
+    return body
+end
+
+assert(persisted() == "{}", "a load with no held versions writes an empty map")
+
+local versions = require("binds.versions")
 
 assert(type(events["workspace.active"]) == "function", "versions listen for the workspace you land on")
 
@@ -151,4 +202,7 @@ for _, target in ipairs(dispatched) do
     assert(target ~= "special:magic", "versions never touch an unrelated workspace")
 end
 
+assert(persisted() == '{"5":5}', "held versions are persisted next to the state dir")
+
+os.execute("rm -rf '" .. tmp .. "'")
 print("versions: ok")

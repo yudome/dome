@@ -1,10 +1,9 @@
 local repo = os.getenv("DOTFILES_REPO") or ((os.getenv("HOME") or "") .. "/dotfiles")
 package.path = repo .. "/hypr/?.lua;" .. package.path
 
-require("display")
-require("monitors")
-require("envs")
-require("input")
+require("config.monitors")
+require("config.envs")
+require("config.input")
 
 hl.config({
     general = {

@@ -1,9 +1,22 @@
 local versions = 10
 local namedPrefix = "name:v"
+local path = require("lib.env").state .. "/hypr/versions.json"
 local sticky = {}
 
+local function read()
+	local handle = io.open(path, "r")
+
+	if not handle then return nil end
+
+	local body = handle:read("*a")
+	handle:close()
+
+	return body
+end
+
+local written = read()
+
 local function save()
-	local base = require("paths").cache
 	local parts = {}
 
 	for slot, version in pairs(sticky) do
@@ -12,11 +25,16 @@ local function save()
 		end
 	end
 
-	local handle = io.open(base .. "/versions.json", "w")
+	local body = "{" .. table.concat(parts, ",") .. "}"
+
+	if body == written then return end
+
+	local handle = io.open(path, "w")
 
 	if handle then
-		handle:write("{" .. table.concat(parts, ",") .. "}")
+		handle:write(body)
 		handle:close()
+		written = body
 	end
 end
 

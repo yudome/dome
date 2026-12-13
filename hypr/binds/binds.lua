@@ -1,7 +1,7 @@
-local programs = require("programs")
-local actions = require("actions")
-local focus = require("focus")
-local versions = require("versions")
+local programs = require("session.programs")
+local actions = require("binds.actions")
+local focus = require("binds.focus")
+local versions = require("binds.versions")
 local mainMod = "SUPER"
 
 hl.bind(mainMod .. " + 1", function() versions.focusSlot(1) end)
