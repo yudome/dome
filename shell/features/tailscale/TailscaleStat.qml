@@ -9,9 +9,6 @@ BarStat {
 	readonly property string tailState: Tailscale.state
 	readonly property bool waving: Tailscale.busy || root.tailState === "starting"
 
-	iconWidth: root.iconInkHeight + Config.gapsIn
-	iconHeight: root.iconWidth
-
 	iconComponent: Component {
 		Item {
 			id: grid

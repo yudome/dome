@@ -56,7 +56,8 @@ Item {
 			root.bar.activateWidget(root, root.popupKeyboard);
 	}
 
-	readonly property real iconBreadth: root.iconComponent ? root.iconWidth : Math.max(iconMetrics.advanceWidth, root.iconMinWidth)
+	readonly property real drawnSize: root.iconHeight > 0 ? root.iconHeight : (root.iconWidth > 0 ? root.iconWidth : root.iconInkHeight)
+	readonly property real iconBreadth: root.iconComponent ? (root.iconWidth > 0 ? root.iconWidth : root.drawnSize) : Math.max(iconMetrics.advanceWidth, root.iconMinWidth)
 	readonly property color inkColor: BarInk.pick(root.bar, root.inkId, root.dim ? root.dimColor : Config.foreground)
 	readonly property real inkAbove: -iconsMetrics.tightBoundingRect.y
 	readonly property real inkBelow: iconsMetrics.tightBoundingRect.y + iconsMetrics.tightBoundingRect.height
@@ -143,15 +144,14 @@ Item {
 	Icon {
 		id: iconSlot
 
-		readonly property real drawnSize: root.iconHeight > 0 ? root.iconHeight : root.iconWidth
 		readonly property real drawnWidth: root.iconHeight > 0 ? root.iconWidth : 0
 
 		visible: root.iconComponent !== null
 		x: (root.width - width) / 2
-		y: root.iconInkCentre - iconSlot.drawnSize / 2 - root.iconLift
-		width: iconSlot.drawnWidth > 0 ? iconSlot.drawnWidth : iconSlot.drawnSize
-		height: iconSlot.drawnSize
-		size: iconSlot.drawnSize
+		y: root.iconInkCentre - root.drawnSize / 2 - root.iconLift
+		width: iconSlot.drawnWidth > 0 ? iconSlot.drawnWidth : root.drawnSize
+		height: root.drawnSize
+		size: root.drawnSize
 		ink: root.inkColor
 
 		Loader {
