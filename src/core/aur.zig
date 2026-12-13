@@ -33,7 +33,7 @@ const Resp = struct {
 };
 
 pub fn parseResponse(arena: Allocator, body: []const u8) ![]Pkg {
-    const r = std.json.parseFromSliceLeaky(Resp, arena, body, .{ .ignore_unknown_fields = true }) catch return error.BadAurResponse;
+    const r = std.json.parseFromSliceLeaky(Resp, arena, body, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return error.BadAurResponse;
     if (r.@"error") |e| {
         ui.err("AUR: {s}", .{e});
         return error.AurError;
@@ -88,15 +88,47 @@ pub fn fetch(ctx: *const Ctx, url: []const u8) ![]u8 {
 }
 
 pub fn info(ctx: *const Ctx, names: []const []const u8) ![]Pkg {
-    var all: std.ArrayList(Pkg) = .empty;
-    var i: usize = 0;
-    while (i < names.len) : (i += 100) {
-        const chunk = names[i..@min(names.len, i + 100)];
-        const body = try fetch(ctx, try infoUrl(ctx.arena, ctx.aur_url, chunk));
-        try all.appendSlice(ctx.arena, try parseResponse(ctx.arena, body));
+    if (names.len == 0) return &.{};
+    const jobs = try ctx.gpa.alloc(Body, (names.len + 99) / 100);
+    defer ctx.gpa.free(jobs);
+    defer for (jobs) |*j| j.arena.deinit();
+    const max = 4;
+    for (jobs, 0..) |*j, i| {
+        if (i >= max) if (jobs[i - max].thread) |t| {
+            t.join();
+            jobs[i - max].thread = null;
+        };
+        j.* = .{ .arena = .init(ctx.gpa), .ctx = ctx.*, .names = names[i * 100 .. @min(names.len, (i + 1) * 100)] };
+        j.ctx.arena = j.arena.allocator();
+        j.thread = if (jobs.len > 1) std.Thread.spawn(.{}, Body.work, .{j}) catch null else null;
+        if (j.thread == null) Body.work(j);
     }
+    var all: std.ArrayList(Pkg) = .empty;
+    for (jobs) |*j| if (j.thread) |t| t.join();
+    for (jobs) |*j| if (j.err) |e| return e;
+    for (jobs) |*j| try all.appendSlice(ctx.arena, try parseResponse(ctx.arena, j.body));
     return all.toOwnedSlice(ctx.arena);
 }
+
+const Body = struct {
+    arena: std.heap.ArenaAllocator,
+    ctx: Ctx,
+    names: []const []const u8,
+    body: []const u8 = &.{},
+    err: ?anyerror = null,
+    thread: ?std.Thread = null,
+
+    fn work(self: *Body) void {
+        const url = infoUrl(self.ctx.arena, self.ctx.aur_url, self.names) catch |e| {
+            self.err = e;
+            return;
+        };
+        self.body = fetch(&self.ctx, url) catch |e| {
+            self.err = e;
+            return;
+        };
+    }
+};
 
 pub const index_magic = "#malta-aur 2 ";
 
@@ -791,6 +823,18 @@ test "parseResponse reads info results and fills PackageBase" {
     try std.testing.expectEqualStrings("paru", r[0].Name);
     try std.testing.expectEqualStrings("pacman>=6.1", r[0].Depends[1]);
     try std.testing.expectEqualStrings("nobase", r[1].PackageBase);
+}
+
+test "parseResponse copies its results out of the body" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const body = try std.fmt.allocPrint(std.testing.allocator, "{{\"results\":[{{\"Name\":\"paru\",\"Version\":\"2.0.4-1\",\"Depends\":[\"git\"]}}]}}", .{});
+    defer std.testing.allocator.free(body);
+    const r = try parseResponse(arena.allocator(), body);
+    @memset(body, 'x');
+    try std.testing.expectEqualStrings("paru", r[0].Name);
+    try std.testing.expectEqualStrings("2.0.4-1", r[0].Version);
+    try std.testing.expectEqualStrings("git", r[0].Depends[0]);
 }
 
 test "infoUrl batches names and encodes plus signs" {
