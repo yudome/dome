@@ -70,9 +70,9 @@ One adapter per kind in yudaemond. Plugins never touch the loader.
 ### hypr
 
 - `provides` has the `.so` or `.bin`. `hypr.lua` is optional and contains config only.
-- yudaemond writes `$XDG_STATE_HOME/yudae/loaded.lua`; `hypr/hyprland.lua` `dofile`s it after the normal config. The generated file loads each current binary, sets `YUDAE_PLUGIN` (`id`, `dir`, `out`, `options`) and inlines the plugin's `hypr.lua`.
-- At daemon start the loader reads `pkg-config --modversion hyprland`. The stamp holds that version, the versions of aquamarine, hyprutils, hyprgraphics, hyprcursor and hyprlang (Hyprland's plugin API hash carries them, so a distro rebuild of the same Hyprland against newer ones needs a rebuild) and a hash of every source file. A change to any of them rebuilds; `loaded.lua` never compiles.
-- After every reload the daemon writes `$XDG_STATE_HOME/yudae/plugins.ready` with the version it built for. `hypr/hyprland.lua` loads `loaded.lua` only when that equals `hl.version()`, so a list built for another Hyprland is skipped instead of popping a failed-load notification.
+- yudaemond writes `$XDG_STATE_HOME/yudae/hypr/plugins.lua`; `hypr/hyprland.lua` requires `generated.lua` last, which `dofile`s it. The generated file loads each current binary, sets `YUDAE_PLUGIN` (`id`, `dir`, `out`, `options`) and inlines the plugin's `hypr.lua`.
+- At daemon start the loader reads `pkg-config --modversion hyprland`. The stamp holds that version, the versions of aquamarine, hyprutils, hyprgraphics, hyprcursor and hyprlang (Hyprland's plugin API hash carries them, so a distro rebuild of the same Hyprland against newer ones needs a rebuild) and a hash of every source file. A change to any of them rebuilds; `hypr/plugins.lua` never compiles.
+- The file opens with `if hl.version() ~= "<built for>" then return end`, so a list built for another Hyprland loads nothing instead of popping a failed-load notification.
 - `yudae-plugins.path` watches `/usr/share/pkgconfig/hyprland.pc`. A package update rebuilds the plugins during the running session, so the next login loads them directly; the daemon only live-loads when `hyprctl version` matches the headers it built against.
 - After a live load the daemon reloads the Hyprland config once so the plugin's `hypr.lua` options apply.
 - A failed build skips only that plugin, posts a notification with the compiler output, and keeps the desktop running.
@@ -189,7 +189,7 @@ yudae plugin reload
 - `build` forces one build, then reloads the generated Lua and live-loads Hyprland plugins.
 - `add` clones into `$XDG_DATA_HOME/yudae/plugins/<manifest id>`, records the commit in `$XDG_STATE_HOME/yudae/commits/<id>`, adds it to `load` and reloads. It prints kind, version, commit and path.
 - `update` pulls an installed plugin, records the commit and reloads. Repository plugins are not pulled.
-- `reload` re-reads the list, rebuilds stale plugins, rewrites `loaded.lua`, `plugins.zsh`, merges themes and applies shell/app plugins.
+- `reload` re-reads the list, rebuilds stale plugins, rewrites `hypr/plugins.lua`, `plugins.zsh`, merges themes and applies shell/app plugins.
 - `xmake plugin` rebuilds every repository plugin through `yudaemond plugin build <id>` (make, or a copy of `provides`) into `$XDG_STATE_HOME/yudae/build/<id>`; it does not touch the load list.
 
 ## Tests

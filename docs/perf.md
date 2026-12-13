@@ -233,7 +233,7 @@ Found and fixed:
 | picker covers and previews at 1024/1280 sourceSize times the display scale | +110MB while open | +11MB, freed on close |
 | clipboard image preview at full size | unbounded | sized to the preview box |
 | every client parsed the full ~150KB snapshot per publish (vms, network, system tick each second) | 47 full snapshots in 15s, 7.4MB | delta lines, 1-10KB |
-| Hyprland, quickshell and yudaemond loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `lockscreen/session` (Hyprland) and `hypr/envs.lua` (its children) |
+| Hyprland, quickshell and yudaemond loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `lockscreen/session` (Hyprland) and `hypr/config/envs.lua` (its children) |
 | yudaemond ran EGL for every wallpaper apply, and the driver (NVIDIA shader compiler, Mesa LLVM, `/dev/nvidiactl`) stayed mapped after `eglTerminate` | 196-227MB, 222MB after one fade (guest) | 75MB at login, 106MB after three fades (guest); 97MB host. Stills and `fade` on the CPU and the compositor, login apply 126ms instead of 309-977ms |
 
 Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (15 surfaces, 5 rounds, no growth), Hyprland 145MB, yudaemond 213MB. The same leak run with the old picker: quickshell 1011MB, `FAIL`.

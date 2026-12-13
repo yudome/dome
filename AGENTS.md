@@ -35,7 +35,7 @@ Never report done without running the checks for what you touched, and say what 
 | Any QML (`shell/`, `lockscreen/`) | `xmake lint`, `xmake test shell-app/app` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
 | Zig daemon (`daemon/`) | `xmake build yudaemond`, `xmake test daemon-tests/zig` | `xmake install` + `yudae restart` to run it live |
 | Plugin (`plugins/`) | `xmake test plugin-check/plugins` | `xmake plugin` to rebuild |
-| Config symlinks, `hypr/`, units | `xmake link` | |
+| Config symlinks, `hypr/`, units | `xmake link` | `xmake test hypr-check/hypr` for `hypr/` |
 | VM image (`vm/mkosi/`) | `xmake vm images` | |
 | Perf-sensitive code | `xmake bench` | |
 | Anything else or unsure | `xmake test` | |
