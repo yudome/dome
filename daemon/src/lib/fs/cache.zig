@@ -149,11 +149,6 @@ pub fn load(io: Io, allocator: Allocator, path: []const u8) !Cache {
 	};
 }
 
-pub fn cachePath(io: Io, allocator: Allocator, cache_home: []const u8) ![]u8 {
-	_ = io;
-	return std.fmt.allocPrint(allocator, "{s}/yudae/disk.bin", .{cache_home});
-}
-
 test "cache round trip keeps the totals and names" {
 	const io = std.testing.io;
 	var tmp = std.testing.tmpDir(.{});

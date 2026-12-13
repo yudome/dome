@@ -63,7 +63,7 @@ pub const Settings = struct {
 	}
 
 	fn path(self: *Settings, allocator: Allocator) []const u8 {
-		return @constCast(paths.cacheFile(self.io, allocator, "display.lua"));
+		return @constCast(paths.stateFile(self.io, allocator, "hypr/display.lua"));
 	}
 
 	fn watchLoop(self: *Settings) void {

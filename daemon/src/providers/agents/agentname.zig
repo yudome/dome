@@ -71,5 +71,5 @@ fn pathOf(allocator: Allocator, io: Io) ![]u8 {
 	if (std.fs.path.isAbsolute(file)) return file;
 	defer allocator.free(file);
 
-	return @constCast(paths.cacheFile(io, allocator, file));
+	return @constCast(paths.stateFile(io, allocator, file));
 }

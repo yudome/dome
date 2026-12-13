@@ -249,7 +249,7 @@ pub const Weather = struct {
 	}
 
 	fn placePath(self: *Weather, allocator: Allocator) []const u8 {
-		return @constCast(paths.cacheFile(self.io, allocator, "weather/place"));
+		return @constCast(paths.stateFile(self.io, allocator, "weather/place"));
 	}
 
 	fn cachePath(self: *Weather, allocator: Allocator) []const u8 {

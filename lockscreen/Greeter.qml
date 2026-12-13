@@ -12,8 +12,6 @@ Scope {
 
 	ProfileFile {
 		id: profileFile
-
-		folder: Paths.cacheDir + "/lockscreen"
 	}
 
 	GreetdAuth {

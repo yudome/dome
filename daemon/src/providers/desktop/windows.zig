@@ -133,7 +133,7 @@ pub const Windows = struct {
 	}
 
 	fn versionsFile(self: *Windows, allocator: Allocator) []const u8 {
-		const path = paths.cacheFile(self.io, allocator, "versions.json");
+		const path = paths.stateFile(self.io, allocator, "hypr/versions.json");
 		return proc.readFile(self.io, allocator, path) catch "";
 	}
 
@@ -205,7 +205,7 @@ pub const Windows = struct {
 
 	fn dispatch(self: *Windows, allocator: Allocator, address: []const u8, slot: i64, version: i64) void {
 		if (self.usingLua()) {
-			const script = std.fmt.allocPrint(allocator, "require(\"versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }) catch return;
+			const script = std.fmt.allocPrint(allocator, "require(\"binds.versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }) catch return;
 			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
 			result.deinit(self.allocator);
 			return;
@@ -274,7 +274,7 @@ pub const Windows = struct {
 	}
 
 	fn terminalName(self: *Windows, allocator: Allocator) ?[]const u8 {
-		const path = std.fmt.allocPrint(allocator, "{s}/.config/hypr/programs.lua", .{proc.home(self.io, self.allocator)}) catch return null;
+		const path = std.fmt.allocPrint(allocator, "{s}/.config/hypr/session/programs.lua", .{proc.home(self.io, self.allocator)}) catch return null;
 		const body = proc.readFile(self.io, allocator, path) catch return null;
 
 		return programValue(body, "terminal");

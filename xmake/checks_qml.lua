@@ -11,13 +11,11 @@ function run(root, dir)
 	end
 	local files = table.join(os.files(path.join(dir, "**", "*.qml")), os.files(path.join(dir, "lockscreen", "*.qml")))
 	for _, file in ipairs(files) do
-		if not file:find("/cache/", 1, true) then
-			local command = string.format("'%s' -I '%s' '%s' >/dev/null 2>&1; echo $?", lint, imports, file)
-			local out = os.iorunv("sh", { "-c", command })
-			if out:trim() ~= "0" then
-				print("qmllint failed: " .. file)
-				fail = fail + 1
-			end
+		local command = string.format("'%s' -I '%s' '%s' >/dev/null 2>&1; echo $?", lint, imports, file)
+		local out = os.iorunv("sh", { "-c", command })
+		if out:trim() ~= "0" then
+			print("qmllint failed: " .. file)
+			fail = fail + 1
 		end
 	end
 	if fail > 0 then

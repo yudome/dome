@@ -4,22 +4,23 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-QtObject {
+Scope {
 	id: root
 
-	readonly property string repoDir: Quickshell.shellDir + "/.."
-	readonly property string cacheDir: root.repoDir + "/" + root.cacheRel
-	property string cacheRel: "cache/.shell"
+	property string machine: ""
+	readonly property string profileDir: root.machine === "" ? "" : "/var/tmp/yudae-lockscreen/" + root.machine
+	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/yudae"
+	readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/yudae"
 
-	property FileView configFile: FileView {
-		path: root.repoDir + "/shell/config/paths.toml"
-		watchChanges: true
+	FileView {
+		id: machineFile
+
+		path: "/etc/machine-id"
 		printErrors: false
-
-		onLoaded: {
-			const found = text().match(/^\s*cacheDir\s*=\s*"([^"]+)"/m);
-			if (found)
-				root.cacheRel = found[1];
-		}
+		blockLoading: true
+		onLoaded: root.machine = text().trim() || "local"
+		onLoadFailed: root.machine = "local"
 	}
+
+	Component.onCompleted: root.machine = machineFile.text().trim() || "local"
 }

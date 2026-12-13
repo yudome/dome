@@ -1,6 +1,7 @@
 const std = @import("std");
 const sock = @import("sock.zig");
 const proc = @import("proc.zig");
+const xdg = @import("paths.zig");
 const exec = @import("exec.zig");
 
 const Io = std.Io;
@@ -25,8 +26,7 @@ pub fn paths(io: Io, allocator: Allocator) !Paths {
 		installed;
 	const backend: []const u8 = if (std.c.getenv("YUDAE_NVIDIA_BACKEND")) |value| std.mem.span(value) else "/opt/conduit/bin/conduit-backend";
 	const userspace: []const u8 = if (std.c.getenv("YUDAE_NVIDIA_USERSPACE")) |value| std.mem.span(value) else "/opt/conduit/bin/conduit-userspace";
-	const cache = proc.env(io, allocator, "XDG_CACHE_HOME") orelse try std.fmt.allocPrint(allocator, "{s}/.cache", .{home});
-	const share = try std.fmt.allocPrint(allocator, "{s}/yudae/nvidia-share", .{cache});
+	const share = try std.fmt.allocPrint(allocator, "{s}/nvidia-share", .{xdg.cacheDir(io, allocator)});
 	return .{
 		.qemu = qemu,
 		.backend = backend,

@@ -4,6 +4,7 @@ const linux = std.os.linux;
 const hubmod = @import("../../core/hub.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
+const paths = @import("../../lib/sys/paths.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const guardmod = @import("../../lib/fs/guard.zig");
@@ -69,13 +70,8 @@ pub const Disk = struct {
 			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
-		const cache_env = proc.env(io, allocator, "XDG_CACHE_HOME");
-		const cache_home = cache_env orelse
-			try std.fmt.allocPrint(allocator, "{s}/.cache", .{proc.home(io, allocator)});
-		defer if (cache_env == null) allocator.free(cache_home);
-
-		self.cache_path = try cache.cachePath(io, allocator, cache_home);
-		self.marks_path = try std.fmt.allocPrint(allocator, "{s}/yudae/marks", .{cache_home});
+		self.cache_path = try std.fmt.allocPrint(allocator, "{s}/disk.bin", .{paths.cacheDir(io, allocator)});
+		self.marks_path = try allocator.dupe(u8, paths.stateFile(io, allocator, "marks"));
 		self.root = try allocator.dupe(u8, "/");
 		self.focus = try allocator.dupe(u8, "/");
 

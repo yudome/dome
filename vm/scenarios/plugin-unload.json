@@ -9,7 +9,7 @@
     { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl plugin list | grep -q template-hypr", "timeout": 30000 },
     { "do": "exec", "cmd": "/home/user/dotfiles/build/bin/yudaemond plugin unload _template-hypr", "code": 0 },
     { "do": "exec", "cmd": "/home/user/dotfiles/build/bin/yudaemond plugin reload", "code": 0 },
-    { "do": "wait", "until": "exec:! grep -q _template-hypr /home/user/.local/state/yudae/loaded.lua && ! grep -q _template-hypr /home/user/.local/state/yudae/plugins.toml", "timeout": 30000 },
+    { "do": "wait", "until": "exec:! grep -q _template-hypr /home/user/.local/state/yudae/hypr/plugins.lua && ! grep -q _template-hypr /home/user/.local/state/yudae/plugins.toml", "timeout": 30000 },
     { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl plugin list | grep -q template-hypr", "code": 0 },
     { "do": "screenshot" }
   ],

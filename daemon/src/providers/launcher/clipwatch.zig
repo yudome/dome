@@ -73,7 +73,7 @@ pub const Watch = struct {
 	}
 
 	fn statePath(self: *Watch, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ paths.cache(self.io, self.allocator), name });
+		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ paths.cacheDir(self.io, self.allocator), name });
 	}
 
 	fn record(self: *Watch, replay: bool) void {

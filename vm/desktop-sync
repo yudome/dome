@@ -2,7 +2,6 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-. "$ROOT/vm/paths.sh"
 BIN=$ROOT/vm/hostbin
 WALL=$ROOT/vm/hostwall
 STATE=$ROOT/vm/hoststate
@@ -19,6 +18,9 @@ if [ -d "$native" ]; then
 	cp -f "$native"/* "$BIN/yudae-native/Yudae/Native/"
 fi
 
-settings=$(cache_dir "$ROOT")/settings.lua
-wallpaper=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$settings" 2>/dev/null | head -1)
+settings=${XDG_STATE_HOME:-$HOME/.local/state}/yudae/settings.lua
+wallpaper=""
+if [ -f "$settings" ]; then
+	wallpaper=$(sed -n 's/^[[:space:]]*wallpaper[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$settings" | head -1)
+fi
 printf '%s\n' "$wallpaper" > "$STATE/wallpaper"

@@ -5,12 +5,8 @@ import Quickshell.Io
 Scope {
 	id: root
 
-	required property string folder
 	property string machine: ""
-	property var repoBody: ({})
-	property var spareBody: ({})
-
-	readonly property var body: Object.keys(root.repoBody).length > 0 ? root.repoBody : root.spareBody
+	property var body: ({})
 
 	function parse(text) {
 		try {
@@ -28,32 +24,19 @@ Scope {
 	}
 
 	FileView {
-		id: repoFile
-
-		path: root.machine === "" ? "" : root.folder + "/" + root.machine + "/profile.json"
-		watchChanges: true
-		printErrors: false
-		onFileChanged: reload()
-		onLoaded: root.repoBody = root.parse(text())
-	}
-
-	FileView {
-		id: spareFile
+		id: profileFile
 
 		path: root.machine === "" ? "" : "/var/tmp/yudae-lockscreen/" + root.machine + "/profile.json"
 		watchChanges: true
 		printErrors: false
 		onFileChanged: reload()
-		onLoaded: root.spareBody = root.parse(text())
+		onLoaded: root.body = root.parse(text())
 	}
 
 	Timer {
 		interval: 2000
 		repeat: true
 		running: root.machine !== "" && Object.keys(root.body).length === 0
-		onTriggered: {
-			repoFile.reload();
-			spareFile.reload();
-		}
+		onTriggered: root.body = root.parse(profileFile.text())
 	}
 }

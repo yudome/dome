@@ -26,7 +26,7 @@ Variants {
 			if (!plugin || plugin.state !== "settled" || !wall.ready || !window.visible || window.modelData !== Quickshell.screens[0])
 				return;
 
-			const path = (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/yudae/scene-" + plugin.id + ".png";
+			const path = Paths.cacheDir + "/scene-" + plugin.id + ".png";
 			wall.grabToImage(function (result) {
 				if (result.saveToFile(path))
 					Yudae.cmd("wallpaper", { still: plugin.id });

@@ -19,12 +19,11 @@ const Io = std.Io;
 const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
-const fallback_dir = "/var/tmp/yudae-lockscreen";
 const preview_px = 2560;
 const preview_quality = 90;
 
 /// Locks the shell on logind `Lock` and before sleep, and writes the wallpaper profile the lock
-/// screen and the greeter both read from the cache folder's `lockscreen/<machine-id>/profile.json`.
+/// screen and the greeter both read from `/var/tmp/yudae-lockscreen/<machine-id>/profile.json`.
 pub const Lockscreen = struct {
 	const SleepWatch = sleep_watch.Watch(Lockscreen);
 
@@ -126,17 +125,10 @@ pub const Lockscreen = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const id = machine(self.io, a);
-		const dirs = [_][]const u8{
-			std.fmt.allocPrint(a, "{s}/lockscreen/{s}", .{ paths.cache(self.io, a), id }) catch return,
-			std.fmt.allocPrint(a, "{s}/{s}", .{ fallback_dir, id }) catch return,
-		};
-		for (dirs) |dir| {
-			const file = std.fmt.allocPrint(a, "{s}/profile.json", .{dir}) catch return;
-			const body = proc.readFile(self.io, a, file) catch continue;
-			self.publishProfile(body);
-			return;
-		}
+		const dir = paths.profileDir(self.io, a);
+		const file = std.fmt.allocPrint(a, "{s}/profile.json", .{dir}) catch return;
+		const body = proc.readFile(self.io, a, file) catch return;
+		self.publishProfile(body);
 	}
 
 	fn publishProfile(self: *Lockscreen, body: []const u8) void {
@@ -226,14 +218,10 @@ pub const Lockscreen = struct {
 		const greeter_src = pick(a, home, cfg.text("greeterWallpaper", a) orelse "lock", desktop, lock_src);
 		const loop = cfg.flag("wallpaperLockLoop", true);
 
-		const id = machine(self.io, a);
-		var dir = std.fmt.allocPrint(a, "{s}/lockscreen/{s}", .{ paths.cache(self.io, a), id }) catch return;
+		const dir = paths.profileDir(self.io, a);
 		if (!writable(self.io, a, dir)) {
-			dir = std.fmt.allocPrint(a, "{s}/{s}", .{ fallback_dir, id }) catch return;
-			if (!writable(self.io, a, dir)) {
-				std.debug.print("yudaemond: lockscreen profile has no writable folder\n", .{});
-				return;
-			}
+			std.debug.print("yudaemond: lockscreen profile has no writable folder\n", .{});
+			return;
 		}
 
 		var keep: std.ArrayListUnmanaged([]const u8) = .empty;
@@ -362,7 +350,7 @@ pub const Lockscreen = struct {
 		defer folder.close(self.io);
 		var it = folder.iterate();
 		next: while (it.next(self.io) catch null) |item| {
-			if (std.mem.eql(u8, item.name, "profile.json") or std.mem.startsWith(u8, item.name, ".")) continue;
+			if (std.mem.eql(u8, item.name, "profile.json") or std.mem.eql(u8, item.name, "settings.json") or std.mem.startsWith(u8, item.name, ".")) continue;
 			for (keep) |name| if (std.mem.eql(u8, name, item.name)) continue :next;
 			const path = std.fmt.allocPrint(a, "{s}/{s}", .{ dir, item.name }) catch continue;
 			std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
@@ -443,12 +431,6 @@ fn writable(io: Io, a: Allocator, dir: []const u8) bool {
 }
 
 /// The repo is shared with VMs, so each machine keeps its own profile folder.
-fn machine(io: Io, a: Allocator) []const u8 {
-	const raw = proc.readFile(io, a, "/etc/machine-id") catch return "local";
-	const id = std.mem.trim(u8, raw, " \n\r\t");
-	return if (id.len == 0) "local" else id;
-}
-
 /// `desktop` and an empty value mean the desktop wallpaper, `lock` the lock's own; `~/` is home.
 fn pick(a: Allocator, home: []const u8, choice: []const u8, desktop: []const u8, lock: []const u8) []const u8 {
 	if (choice.len == 0 or std.mem.eql(u8, choice, "desktop")) return desktop;

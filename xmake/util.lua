@@ -4,13 +4,6 @@ end
 function capture(command)
 	return trim(os.iorunv("sh", { "-c", command }))
 end
-function cache_dir()
-	local repo = os.projectdir()
-	return capture(string.format("bash '%s' '%s'", path.join(repo, "vm", "paths.sh"), repo))
-end
-function cache_file(name)
-	return path.join(cache_dir(), name)
-end
 function size_mb(at)
 	local total = 0
 	for _, file in ipairs(os.files(path.join(at, "**"))) do

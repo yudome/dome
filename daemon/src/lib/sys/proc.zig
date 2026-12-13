@@ -125,6 +125,11 @@ pub fn stateHome(io: Io, allocator: Allocator) []const u8 {
 	return std.fmt.allocPrint(allocator, "{s}/.local/state", .{home(io, allocator)}) catch "/tmp";
 }
 
+pub fn cacheHome(io: Io, allocator: Allocator) []const u8 {
+	if (env(io, allocator, "XDG_CACHE_HOME")) |dir| return dir;
+	return std.fmt.allocPrint(allocator, "{s}/.cache", .{home(io, allocator)}) catch "/tmp";
+}
+
 pub fn writeFile(io: Io, path: []const u8, body: []const u8) !void {
 	try std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path) orelse ".");
 

@@ -126,7 +126,11 @@ pub const Config = struct {
 
 		const cache = self.cachePath(self.allocator);
 		defer self.allocator.free(cache);
-		proc.writeFileAtomic(self.io, self.allocator, cache, out.written()) catch {};
+		_ = writeIfChanged(self.io, self.allocator, cache, out.written());
+
+		const profile = std.fmt.allocPrint(self.allocator, "{s}/settings.json", .{paths.profileDir(self.io, self.allocator)}) catch return;
+		defer self.allocator.free(profile);
+		_ = writeIfChanged(self.io, self.allocator, profile, out.written());
 	}
 
 	pub fn render(self: *Config, writer: *Writer) !void {
@@ -314,6 +318,34 @@ fn writeString(writer: *Writer, text: []const u8) !void {
 		}
 	}
 	try writer.writeByte('"');
+}
+
+/// Writes `body` when the file differs from it; the greeter's copy must not change under it.
+fn writeIfChanged(io: Io, allocator: Allocator, path: []const u8, body: []const u8) bool {
+	const previous = proc.readFileOr(io, allocator, path);
+	defer if (previous.len > 0) allocator.free(previous);
+	if (std.mem.eql(u8, previous, body)) return false;
+	proc.writeFileAtomic(io, allocator, path, body) catch return false;
+	return true;
+}
+
+test "the settings publish writes only when the body changes" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/profile/settings.json", .{tmp.sub_path});
+	defer allocator.free(path);
+
+	try std.testing.expect(writeIfChanged(io, allocator, path, "{\"surface\":1}"));
+	try std.testing.expect(!writeIfChanged(io, allocator, path, "{\"surface\":1}"));
+	try std.testing.expect(writeIfChanged(io, allocator, path, "{\"surface\":2}"));
+
+	const body = try proc.readFile(io, allocator, path);
+	defer allocator.free(body);
+	try std.testing.expectEqualStrings("{\"surface\":2}", body);
 }
 
 test "settings.set rewrites one line and keeps comments, order and types" {

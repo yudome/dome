@@ -2,6 +2,7 @@ const std = @import("std");
 const report = @import("report.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
+const paths = @import("../lib/sys/paths.zig");
 const fmt = @import("../lib/text/fmt.zig");
 const index = @import("../lib/fs/index.zig");
 const files = @import("../lib/fs/build.zig");
@@ -62,8 +63,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		if (std.mem.startsWith(u8, arg, "--files=")) counts = std.fmt.parseInt(usize, arg["--files=".len..], 10) catch counts;
 	}
 
-	const cache_home = proc.env(io, allocator, "XDG_CACHE_HOME") orelse try std.fmt.allocPrint(allocator, "{s}/.cache", .{proc.home(io, allocator)});
-	const scratch = try std.fmt.allocPrint(allocator, "{s}/yudae-files-bench-{d}", .{ cache_home, std.os.linux.getpid() });
+	const scratch = try std.fmt.allocPrint(allocator, "{s}/files-bench-{d}", .{ paths.cacheDir(io, allocator), std.os.linux.getpid() });
 	defer std.Io.Dir.cwd().deleteTree(io, scratch) catch {};
 	try std.Io.Dir.cwd().createDirPath(io, scratch);
 
@@ -180,8 +180,7 @@ const live_queries = [_][]const u8{ "a", "c", "re", "png", "conf", "config", "ma
 const live_runs = 20;
 
 fn live(io: Io, allocator: Allocator) !void {
-	const cache_home = proc.env(io, allocator, "XDG_CACHE_HOME") orelse try std.fmt.allocPrint(allocator, "{s}/.cache", .{proc.home(io, allocator)});
-	const path = try std.fmt.allocPrint(allocator, "{s}/yudae/files.idx", .{cache_home});
+	const path = paths.cacheFile(io, allocator, "files.idx");
 	var loaded = try index.load(io, path);
 	defer loaded.deinit();
 

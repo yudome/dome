@@ -243,7 +243,7 @@ pub const Ink = struct {
 		if (path.len == 0 or !imagemod.isVideo(path)) return error.NotAVideo;
 		const stat = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch return error.Missing;
 		const key = std.hash.Wyhash.hash(@intCast(stat.mtime.nanoseconds & 0x7fffffffffffffff), path);
-		const dir = try std.fmt.allocPrint(a, "{s}/.cache/quickshell/wallpaper", .{proc.home(self.io, a)});
+		const dir = paths.cacheFile(self.io, a, "wallpaper");
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
 		const source = try a.dupeSentinel(u8, path, 0);
 
@@ -685,7 +685,7 @@ fn shouldPause(allocator: Allocator, mode: PauseMode, monitors_raw: []const u8, 
 
 fn configured(io: Io, allocator: Allocator) []const u8 {
 	const cfg = Settings.load(io, allocator) orelse return "fade";
-	const settings = paths.cacheFile(io, allocator, "settings.lua");
+	const settings = paths.stateFile(io, allocator, "settings.lua");
 	const body = proc.readFile(io, allocator, settings) catch "";
 
 	if (strmod.luaString(body, "wallpaperTransition")) |id| return id;

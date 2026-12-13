@@ -5,7 +5,7 @@ const hubmod = @import("../../core/hub.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const persist = @import("../../services/persist.zig");
-const paths = @import("../../lib/sys/paths.zig");
+const pathmod = @import("../../lib/sys/paths.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const inotify = @import("../../lib/sys/watch.zig");
 const Settings = @import("../../services/settings.zig").Settings;
@@ -19,8 +19,7 @@ pub const plugin_prefix = "plugin:";
 /// The picture of a terminal wallpaper's last stop, saved by the shell's presenter and drawn by
 /// wallrender under the live grid, so a new session shows it before the shell is up.
 pub fn stillPath(io: Io, allocator: Allocator, id: []const u8) ![]u8 {
-	const cache = proc.env(io, allocator, "XDG_CACHE_HOME") orelse try std.fmt.allocPrint(allocator, "{s}/.cache", .{proc.home(io, allocator)});
-	return std.fmt.allocPrint(allocator, "{s}/yudae/scene-{s}.png", .{ cache, id });
+	return std.fmt.allocPrint(allocator, "{s}/scene-{s}.png", .{ pathmod.cacheDir(io, allocator), id });
 }
 
 /// The plugin id of an active value `plugin:<id>`, or null for a file path.
@@ -37,7 +36,6 @@ const Hub = hubmod.Hub;
 const default_dir = "~/Documents/Wallpaper";
 const max_depth = 2;
 
-const cache_root = ".cache/quickshell/wallpaper";
 const thumb_bin = "/usr/bin/vipsthumbnail";
 const thumb_px = 480;
 const preview_px = 1280;
@@ -228,7 +226,7 @@ pub const Wallpaper = struct {
 		const expanded = expand(self.allocator, home, dir) catch self.allocator.dupe(u8, dir) catch return;
 		defer self.allocator.free(expanded);
 
-		const cache = std.fmt.allocPrint(self.allocator, "{s}/" ++ cache_root, .{home}) catch return;
+		const cache = pathmod.cacheFile(self.io, self.allocator, "wallpaper");
 		defer self.allocator.free(cache);
 
 		std.Io.Dir.cwd().createDirPath(self.io, cache) catch {};
@@ -602,7 +600,7 @@ pub const Wallpaper = struct {
 };
 
 fn settingsPath(io: Io, allocator: Allocator) ![]u8 {
-	return @constCast(paths.cacheFile(io, allocator, "settings.lua"));
+	return @constCast(pathmod.stateFile(io, allocator, "settings.lua"));
 }
 
 fn expand(allocator: Allocator, home: []const u8, dir: []const u8) ![]u8 {

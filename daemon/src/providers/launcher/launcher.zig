@@ -258,7 +258,7 @@ pub const Launcher = struct {
 			.usedFiles = usedFilesThunk,
 			.forget = forgetFileThunk,
 			.changed = filesChangedThunk,
-		}, try self.cacheFile(allocator, "files.idx"), try self.cacheFile(allocator, "files.log"));
+		}, cachepaths.cacheFile(self.io, allocator, "files.idx"), cachepaths.cacheFile(self.io, allocator, "files.log"));
 
 		return self;
 	}
@@ -445,13 +445,12 @@ pub const Launcher = struct {
 		self.refreshClips();
 	}
 
-	fn cacheFile(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
-		if (proc.env(self.io, allocator, "XDG_CACHE_HOME")) |cache| return std.fmt.allocPrint(allocator, "{s}/yudae/{s}", .{ cache, name });
-		return std.fmt.allocPrint(allocator, "{s}/.cache/yudae/{s}", .{ proc.home(self.io, allocator), name });
+	fn cachePath(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
+		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ cachepaths.cacheDir(self.io, allocator), name });
 	}
 
 	fn statePath(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ cachepaths.cache(self.io, allocator), name });
+		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ cachepaths.stateDir(self.io, allocator), name });
 	}
 
 	fn load(self: *Launcher) void {
@@ -468,7 +467,7 @@ pub const Launcher = struct {
 	}
 
 	fn loadUsage(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "usage.txt") catch return;
+		const path = self.cachePath(self.allocator, "usage.txt") catch return;
 		defer self.allocator.free(path);
 
 		const file = persist.load(self.io, self.allocator, path);
@@ -514,7 +513,7 @@ pub const Launcher = struct {
 	}
 
 	fn loadTerminal(self: *Launcher) void {
-		const path = std.fmt.allocPrint(self.allocator, "{s}/.config/hypr/programs.lua", .{proc.home(self.io, self.allocator)}) catch return;
+		const path = std.fmt.allocPrint(self.allocator, "{s}/.config/hypr/session/programs.lua", .{proc.home(self.io, self.allocator)}) catch return;
 		defer self.allocator.free(path);
 
 		const file = persist.load(self.io, self.allocator, path);
@@ -532,14 +531,14 @@ pub const Launcher = struct {
 		const out = clipboard.history(self.io, self.allocator, 60) catch return;
 		defer self.allocator.free(out);
 
-		const sources_path = self.statePath(self.allocator, "clip-apps.txt") catch "";
+		const sources_path = self.cachePath(self.allocator, "clip-apps.txt") catch "";
 		defer if (sources_path.len > 0) self.allocator.free(sources_path);
 
 		const sources_file = persist.load(self.io, self.allocator, sources_path);
 		defer sources_file.deinit(self.allocator);
 		const sources = sources_file.body;
 
-		const times_path = self.statePath(self.allocator, "clip-times.txt") catch "";
+		const times_path = self.cachePath(self.allocator, "clip-times.txt") catch "";
 		defer if (times_path.len > 0) self.allocator.free(times_path);
 
 		const times_file = persist.load(self.io, self.allocator, times_path);
@@ -615,7 +614,7 @@ pub const Launcher = struct {
 		self.save_mutex.lockUncancelable(self.io);
 		defer self.save_mutex.unlock(self.io);
 
-		const path = self.statePath(self.allocator, "usage.txt") catch return;
+		const path = self.cachePath(self.allocator, "usage.txt") catch return;
 		defer self.allocator.free(path);
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);

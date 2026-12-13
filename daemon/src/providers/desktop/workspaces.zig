@@ -181,7 +181,7 @@ pub const Workspaces = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const path = paths.cacheFile(self.io, allocator, "versions.json");
+		const path = paths.stateFile(self.io, allocator, "hypr/versions.json");
 		const body = proc.readFile(self.io, allocator, path) catch return;
 
 		seedVersions(&self.versions, allocator, body);

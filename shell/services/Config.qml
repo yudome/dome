@@ -22,8 +22,10 @@ QtObject {
 		}
 	}
 
+	readonly property bool greeter: !!Quickshell.env("QS_GREETER_USER")
+
 	property FileView settingsFile: FileView {
-		path: Paths.cacheDir + "/settings.json"
+		path: root.greeter ? (Paths.profileDir === "" ? "" : Paths.profileDir + "/settings.json") : Paths.cacheDir + "/settings.json"
 		watchChanges: true
 		printErrors: false
 		blockLoading: true

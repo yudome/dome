@@ -5,6 +5,7 @@ const guest = @import("guest.zig");
 const bootmod = @import("boot.zig");
 const hubmod = @import("../../core/hub.zig");
 const proc = @import("../../lib/sys/proc.zig");
+const xdg = @import("../../lib/sys/paths.zig");
 const json = @import("../../lib/text/json.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const strmod = @import("../../lib/text/str.zig");
@@ -725,8 +726,8 @@ pub const Vms = struct {
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cid\":{d},\"pid\":{d}}}", .{ vm.name, vm.cid, vm.pid });
 	}
 
-	fn wallpaperDir(self: *Vms, repo: []const u8) []const u8 {
-		const path = std.fs.path.join(self.allocator, &.{ repo, "cache", ".shell", "settings.lua" }) catch return "";
+	fn wallpaperDir(self: *Vms) []const u8 {
+		const path = xdg.stateFile(self.io, self.allocator, "settings.lua");
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch return "";
@@ -797,7 +798,7 @@ pub const Vms = struct {
 		const backend_err: std.process.SpawnOptions.StdIo = if (log_file) |file| .{ .file = file } else .ignore;
 		try bootmod.launch(self.io, &vm.backend, .{ .argv = backend_args, .stderr = backend_err, .socket = nvgpu_socket, .timeout_ms = 10000, .spawn_error = error.NvidiaBackendFailed, .socket_error = error.NvidiaBackendSocket });
 
-		const wall_dir = self.wallpaperDir(repo);
+		const wall_dir = self.wallpaperDir();
 		defer if (wall_dir.len > 0) self.allocator.free(wall_dir);
 		const share_wall = try self.startWall(vm, wall_dir);
 		const share_state = self.startState(vm);
@@ -938,7 +939,7 @@ pub const Vms = struct {
 
 		try bootmod.launch(self.io, &vm.vfs, .{ .argv = &vfs_args, .socket = vfs_socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
 
-		const wall_dir = self.wallpaperDir(repo);
+		const wall_dir = self.wallpaperDir();
 		defer if (wall_dir.len > 0) self.allocator.free(wall_dir);
 		const share_wall = try self.startWall(vm, wall_dir);
 		const share_state = self.startState(vm);

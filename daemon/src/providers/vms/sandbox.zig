@@ -19,7 +19,7 @@ pub const Paths = struct {
 
 /// Each overlay keeps its writes in `<state>/upper/<name>`, so a sandbox
 /// survives stop and start, and a snapshot is a copy of `<state>/upper`.
-pub const overlay_names = [_][]const u8{ "cache", "state", "home-cache", "config" };
+pub const overlay_names = [_][]const u8{ "state", "home-cache", "config" };
 
 pub fn dir(allocator: Allocator, runtime: []const u8, name: []const u8) ![]u8 {
 	return std.fs.path.join(allocator, &.{ runtime, "yudae-sb", name });
@@ -39,7 +39,6 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	try list.appendSlice(allocator, &.{ "setsid", "bwrap", "--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--tmpfs", "/tmp" });
 
 	const overlays = [_][]const u8{
-		try std.fs.path.join(allocator, &.{ paths.repo, "cache" }),
 		try std.fs.path.join(allocator, &.{ paths.home, ".local", "state" }),
 		try std.fs.path.join(allocator, &.{ paths.home, ".cache" }),
 		try std.fs.path.join(allocator, &.{ paths.home, ".config" }),

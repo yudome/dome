@@ -183,7 +183,7 @@ pub const Stills = struct {
 		defer arena.deinit();
 		const allocator = arena.allocator();
 
-		const path = cachepaths.cacheFile(self.io, allocator, "wallpaper-videos.json");
+		const path = cachepaths.stateFile(self.io, allocator, "wallpaper-videos.json");
 		const raw = proc.readFile(self.io, allocator, path) catch return;
 		const parsed = json.parse(allocator, raw) catch return;
 		const files = json.field(parsed.value, "files") orelse return;
@@ -210,9 +210,9 @@ pub const Stills = struct {
 		};
 		self.mutex.unlock(self.io);
 
-		const dir = cachepaths.cache(self.io, allocator);
+		const dir = cachepaths.stateDir(self.io, allocator);
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
-		const path = cachepaths.cacheFile(self.io, allocator, "wallpaper-videos.json");
+		const path = cachepaths.stateFile(self.io, allocator, "wallpaper-videos.json");
 		proc.writeFileAtomic(self.io, self.allocator, path, buffer.written()) catch return;
 	}
 };
