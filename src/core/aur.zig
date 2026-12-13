@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Ctx = @import("../ctx.zig").Ctx;
+const isFresh = @import("../ctx.zig").fresh;
 const alpmdb = @import("alpmdb.zig");
 const unpack = @import("unpack.zig");
 const ui = @import("../ui/mod.zig");
@@ -172,10 +173,7 @@ fn stampPath(ctx: *const Ctx) ![]const u8 {
 
 pub fn refreshInBackground(ctx: *const Ctx) void {
     const stamp = stampPath(ctx) catch return;
-    if (Io.Dir.cwd().statFile(ctx.io, stamp, .{})) |st| {
-        const age = Io.Timestamp.now(ctx.io, .real).toNanoseconds() - st.mtime.toNanoseconds();
-        if (age >= 0 and age < 3600 * std.time.ns_per_s) return;
-    } else |_| {}
+    if (isFresh(ctx.io, stamp, 3600)) return;
     Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir) catch return;
     Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = stamp, .data = "" }) catch return;
     const exe = std.process.executablePathAlloc(ctx.io, ctx.arena) catch return;

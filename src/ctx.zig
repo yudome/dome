@@ -210,9 +210,26 @@ pub fn isNo(v: []const u8) bool {
     return false;
 }
 
+pub fn fresh(io: Io, path: []const u8, seconds: i64) bool {
+    const st = Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    const age = Io.Timestamp.now(io, .real).toNanoseconds() - st.mtime.toNanoseconds();
+    return age >= 0 and age < seconds * std.time.ns_per_s;
+}
+
 test settingIn {
     const t = "# malta settings\ndefault_repos = yes\n  default_repos=no  \nother = 1\n";
     try std.testing.expectEqualStrings("no", settingIn(t, "default_repos").?);
     try std.testing.expect(settingIn(t, "missing") == null);
     try std.testing.expect(isNo("Off") and !isNo("yes"));
+}
+
+test fresh {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/stamp", .{tmp.sub_path});
+    defer std.testing.allocator.free(path);
+    try Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "" });
+    try std.testing.expect(fresh(std.testing.io, path, 3600));
+    try std.testing.expect(!fresh(std.testing.io, path, 0));
+    try std.testing.expect(!fresh(std.testing.io, ".zig-cache/tmp/no-such-stamp", 3600));
 }
