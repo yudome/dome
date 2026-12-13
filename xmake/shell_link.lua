@@ -33,14 +33,15 @@ function run(root)
 	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path" }) do
 		link_one(path.join(root, "systemd", "user", unit), path.join(home, ".config", "systemd", "user", unit))
 	end
-	local icons = {
+	local files = {
+		{ "systemd/user/org.kde.kded6.service", ".local/share/dbus-1/services/org.kde.kded6.service" },
 		{ "shell/assets/providers/opencode.svg", ".local/share/icons/hicolor/scalable/apps/opencode.svg" },
 		{ "shell/assets/providers/claude.svg", ".local/share/icons/hicolor/scalable/apps/claude.svg" },
 		{ "shell/assets/providers/codex.svg", ".local/share/icons/hicolor/scalable/apps/codex.svg" },
 		{ "shell/assets/providers/opencode-logo.png", ".local/share/icons/hicolor/256x256/apps/opencode.png" },
 	}
-	for _, icon in ipairs(icons) do
-		link_one(path.join(root, icon[1]), path.join(home, icon[2]))
+	for _, file in ipairs(files) do
+		link_one(path.join(root, file[1]), path.join(home, file[2]))
 	end
 	if failed ~= 0 then
 		raise("link incomplete")
