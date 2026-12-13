@@ -510,7 +510,7 @@ fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u
     while (comps.next()) |comp| {
         var found = false;
         for (arches) |a| {
-            const idx = for ([_][]const u8{ ".gz", ".xz", "" }) |ext| {
+            const idx = for ([_][]const u8{ ".xz", ".gz", "" }) |ext| {
                 if (rel.find(try ctx.path("{s}/binary-{s}/Packages{s}", .{ comp, a, ext }))) |i| break i;
             } else continue;
             found = true;
