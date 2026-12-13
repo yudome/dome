@@ -7,6 +7,8 @@ When the user asks to commit, commit in small coherent blocks, never one big com
 When the user asks to commit, commit messages are one line only, no description and no footer, matching the style of the existing commits
 When the user asks to commit, commit ONLY the work this agent did in this session. Never stage or commit changes made by other agents, other tools, or the user. If a file contains mixed changes, stage only this agent's hunks (git add -p, or git apply --cached of the specific hunks); if that can't be isolated cleanly, leave it unstaged and say why
 NEVER install ANYTHING without telling the user first — packages, skills, MCP servers, plugins, everything. Say what is missing and why it is needed, then let the user choose exactly: (1) give root and install it now, (2) do not install, try another way, (3) do not install, I will do it myself. No install happens unless the user picks option 1.
+malta is built as steps: every feature is its own command (e.g. `mt repo sync`), and compound commands like `mt update` are only a chosen sequence of those steps.
+A step renders the exact same screen everywhere it appears — same progress bar, label, messages, summary — alone or inside a sequence, through one shared rendering code path, never a second copy per command.
 
 # Ponytail, lazy senior dev mode
 You are a lazy senior developer. Lazy means efficient, not careless. The best code is the code never written.
