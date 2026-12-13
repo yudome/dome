@@ -151,6 +151,8 @@ the RFCs and file formats, not from GPL code.
   `~/.cache/malta/`, one repo per thread. The index is rebuilt only when a
   database file changes (after a sync), so the usual search, info, list and
   update check never touch the 37 MB of tar data pacman re-reads on every call.
+- **Repo lists sync in parallel.** `mt update` syncs Debian, Ubuntu and Fedora
+  together instead of one after another.
 - **No startup work.** The index file carries its own hash table, so it is
   memory-mapped and used as is: nothing is parsed or copied, and a command reads
   only the pages it needs.
