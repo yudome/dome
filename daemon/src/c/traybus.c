@@ -57,6 +57,10 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static action queue[QUEUE_SIZE];
 static int queue_head;
 static int queue_count;
+static int primary = 1;
+static char foreign_owner[64];
+static sd_bus_slot *foreign_added;
+static sd_bus_slot *foreign_removed;
 
 static void put(buffer *b, const char *text, size_t length)
 {
@@ -479,6 +483,31 @@ static item *find_item(const char *key)
 	return NULL;
 }
 
+static void remove_index(int index)
+{
+	free_item(&items[index]);
+	memmove(&items[index], &items[index + 1], (size_t)(item_count - index - 1) * sizeof(item));
+	memset(&items[item_count - 1], 0, sizeof(item));
+	item_count--;
+}
+
+static void remove_key(const char *key)
+{
+	item *it = find_item(key);
+	char saved[KEY_SIZE];
+
+	if (!it)
+		return;
+
+	snprintf(saved, sizeof(saved), "%s", key);
+	remove_index((int)(it - items));
+
+	if (primary)
+		sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierItemUnregistered", "s", saved);
+
+	publish();
+}
+
 static void refresh(item *it, int with_menu)
 {
 	fetch_props(it);
@@ -523,17 +552,190 @@ static void remove_service(const char *service)
 		char key[KEY_SIZE];
 		snprintf(key, sizeof(key), "%s", items[i].key);
 
-		free_item(&items[i]);
-		memmove(&items[i], &items[i + 1], (size_t)(item_count - i - 1) * sizeof(item));
-		memset(&items[item_count - 1], 0, sizeof(item));
-		item_count--;
+		remove_index(i);
 		changed = 1;
 
-		sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierItemUnregistered", "s", key);
+		if (primary)
+			sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierItemUnregistered", "s", key);
 	}
 
 	if (changed)
 		publish();
+}
+
+static void split_item(const char *entry, const char *sender, char *name, size_t name_size, char *path, size_t path_size)
+{
+	const char *slash;
+
+	if (entry[0] == '/') {
+		snprintf(name, name_size, "%s", sender ? sender : "");
+		snprintf(path, path_size, "%s", entry);
+	} else if ((slash = strchr(entry, '/')) != NULL) {
+		snprintf(name, name_size, "%.*s", (int)(slash - entry), entry);
+		snprintf(path, path_size, "%s", slash);
+	} else {
+		snprintf(name, name_size, "%s", entry);
+		snprintf(path, path_size, "/StatusNotifierItem");
+	}
+}
+
+static void add_entry(const char *entry)
+{
+	char name[256];
+	char path[256];
+
+	split_item(entry, NULL, name, sizeof(name), path, sizeof(path));
+
+	if (name[0])
+		add_item(name, path);
+}
+
+static int on_foreign_added(sd_bus_message *m, void *userdata, sd_bus_error *error)
+{
+	const char *entry;
+
+	(void)userdata;
+	(void)error;
+
+	if (primary)
+		return 0;
+
+	if (sd_bus_message_read(m, "s", &entry) < 0)
+		return 0;
+
+	add_entry(entry);
+
+	return 0;
+}
+
+static int on_foreign_removed(sd_bus_message *m, void *userdata, sd_bus_error *error)
+{
+	const char *entry;
+	char name[256];
+	char path[256];
+	char key[KEY_SIZE];
+
+	(void)userdata;
+	(void)error;
+
+	if (primary)
+		return 0;
+
+	if (sd_bus_message_read(m, "s", &entry) < 0)
+		return 0;
+
+	split_item(entry, NULL, name, sizeof(name), path, sizeof(path));
+	snprintf(key, sizeof(key), "%s%s", name, path);
+
+	if (find_item(key))
+		remove_key(key);
+	else if (!strchr(entry, '/'))
+		remove_service(name);
+
+	return 0;
+}
+
+static int on_foreign_items(sd_bus_message *m, void *userdata, sd_bus_error *error)
+{
+	const char *entry;
+
+	(void)userdata;
+	(void)error;
+
+	if (primary)
+		return 0;
+
+	if (sd_bus_message_enter_container(m, 'v', "as") < 0)
+		return 0;
+
+	if (sd_bus_message_enter_container(m, 'a', "s") < 0)
+		return 0;
+
+	while (sd_bus_message_read(m, "s", &entry) > 0)
+		add_entry(entry);
+
+	sd_bus_message_exit_container(m);
+	sd_bus_message_exit_container(m);
+
+	return 0;
+}
+
+static void foreign_stop(void)
+{
+	foreign_added = sd_bus_slot_unref(foreign_added);
+	foreign_removed = sd_bus_slot_unref(foreign_removed);
+	foreign_owner[0] = 0;
+}
+
+static void foreign_start(const char *owner)
+{
+	char match[256];
+	char host[64];
+
+	foreign_stop();
+	snprintf(foreign_owner, sizeof(foreign_owner), "%s", owner);
+
+	snprintf(match, sizeof(match), "type='signal',sender='%s',interface='org.kde.StatusNotifierWatcher',member='StatusNotifierItemRegistered'", owner);
+	sd_bus_add_match(bus, &foreign_added, match, on_foreign_added, NULL);
+
+	snprintf(match, sizeof(match), "type='signal',sender='%s',interface='org.kde.StatusNotifierWatcher',member='StatusNotifierItemUnregistered'", owner);
+	sd_bus_add_match(bus, &foreign_removed, match, on_foreign_removed, NULL);
+
+	sd_bus_call_method_async(bus, NULL, owner, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get", on_foreign_items, NULL, "ss", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems");
+
+	snprintf(host, sizeof(host), "org.kde.StatusNotifierHost-%d", (int)getpid());
+	sd_bus_call_method_async(bus, NULL, owner, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierHost", NULL, NULL, "s", host);
+}
+
+static void watcher_owner_changed(const char *owner)
+{
+	const char *self = NULL;
+
+	sd_bus_get_unique_name(bus, &self);
+
+	if (owner[0] == 0) {
+		foreign_stop();
+		primary = 0;
+		return;
+	}
+
+	if (self && strcmp(owner, self) == 0) {
+		foreign_stop();
+		primary = 1;
+		return;
+	}
+
+	primary = 0;
+	foreign_start(owner);
+}
+
+static void watcher_owner_get(char *out, size_t size)
+{
+	sd_bus_message *call = NULL;
+	sd_bus_message *reply = NULL;
+	sd_bus_error error = SD_BUS_ERROR_NULL;
+	const char *owner = NULL;
+	int r;
+
+	out[0] = 0;
+
+	if (sd_bus_message_new_method_call(bus, &call, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner") < 0)
+		return;
+
+	sd_bus_message_append(call, "s", "org.kde.StatusNotifierWatcher");
+	r = sd_bus_call(bus, call, CALL_TIMEOUT, &error, &reply);
+	sd_bus_message_unref(call);
+	sd_bus_error_free(&error);
+
+	if (r < 0) {
+		sd_bus_message_unref(reply);
+		return;
+	}
+
+	if (sd_bus_message_read(reply, "s", &owner) >= 0 && owner)
+		snprintf(out, size, "%s", owner);
+
+	sd_bus_message_unref(reply);
 }
 
 static int method_register_item(sd_bus_message *m, void *userdata, sd_bus_error *error)
@@ -541,8 +743,6 @@ static int method_register_item(sd_bus_message *m, void *userdata, sd_bus_error 
 	const char *service;
 	char name[256];
 	char path[256];
-	const char *sender = sd_bus_message_get_sender(m);
-	const char *slash;
 
 	(void)userdata;
 	(void)error;
@@ -550,16 +750,7 @@ static int method_register_item(sd_bus_message *m, void *userdata, sd_bus_error 
 	if (sd_bus_message_read(m, "s", &service) < 0)
 		return -1;
 
-	if (service[0] == '/') {
-		snprintf(name, sizeof(name), "%s", sender ? sender : "");
-		snprintf(path, sizeof(path), "%s", service);
-	} else if ((slash = strchr(service, '/')) != NULL) {
-		snprintf(name, sizeof(name), "%.*s", (int)(slash - service), service);
-		snprintf(path, sizeof(path), "%s", slash);
-	} else {
-		snprintf(name, sizeof(name), "%s", service);
-		snprintf(path, sizeof(path), "/StatusNotifierItem");
-	}
+	split_item(service, sd_bus_message_get_sender(m), name, sizeof(name), path, sizeof(path));
 
 	if (name[0])
 		add_item(name, path);
@@ -643,6 +834,11 @@ static int on_owner_changed(sd_bus_message *m, void *userdata, sd_bus_error *err
 
 	if (sd_bus_message_read(m, "sss", &name, &old_owner, &new_owner) < 0)
 		return 0;
+
+	if (strcmp(name, "org.kde.StatusNotifierWatcher") == 0) {
+		watcher_owner_changed(new_owner);
+		return 0;
+	}
 
 	if (new_owner[0] == 0 && old_owner[0] != 0) {
 		remove_service(old_owner);
@@ -731,7 +927,10 @@ static void perform(const action *entry)
 	if (entry->kind == 12) {
 		refresh(it, 1);
 		publish();
-		sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierItemRegistered", "s", it->key);
+
+		if (primary)
+			sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierItemRegistered", "s", it->key);
+
 		return;
 	}
 
@@ -819,7 +1018,19 @@ int tb_run(void *ctx, tb_update_fn update)
 
 	snprintf(host, sizeof(host), "org.kde.StatusNotifierHost-%d", (int)getpid());
 	sd_bus_request_name(bus, host, 0);
-	sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierHostRegistered", "");
+
+	primary = r > 0;
+
+	if (primary) {
+		sd_bus_emit_signal(bus, "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "StatusNotifierHostRegistered", "");
+	} else if (foreign_owner[0] == 0) {
+		char owner[64];
+
+		watcher_owner_get(owner, sizeof(owner));
+
+		if (owner[0] && !primary && foreign_owner[0] == 0)
+			watcher_owner_changed(owner);
+	}
 
 	for (;;) {
 		struct pollfd fds[2];
