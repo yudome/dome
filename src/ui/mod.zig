@@ -8,6 +8,7 @@ var color_err = false;
 
 pub fn init(io_: Io, env: *const std.process.Environ.Map) void {
     io = io_;
+    main_thread = std.Thread.getCurrentId();
     const off = env.get("NO_COLOR") != null or std.mem.eql(u8, env.get("TERM") orelse "", "dumb");
     const force = env.get("CLICOLOR_FORCE") != null;
     color_out = force or (!off and (Io.File.stdout().isTty(io) catch false));
@@ -171,18 +172,23 @@ pub fn writeStderrAll(bytes: []const u8) void {
 
 var captured: std.ArrayList(u8) = .empty;
 var capturing = false;
+var capture_depth: usize = 0;
+var main_thread: ?std.Thread.Id = null;
 var capture_lock: Io.Mutex = .init;
 
 pub fn startCapture() void {
     capture_lock.lockUncancelable(io);
     defer capture_lock.unlock(io);
-    captured.clearRetainingCapacity();
+    if (capture_depth == 0) captured.clearRetainingCapacity();
+    capture_depth += 1;
     capturing = true;
 }
 
 pub fn endCapture() void {
     capture_lock.lockUncancelable(io);
     defer capture_lock.unlock(io);
+    capture_depth -|= 1;
+    if (capture_depth > 0) return;
     capturing = false;
     writeStderrAll(captured.items);
     captured.clearRetainingCapacity();
@@ -191,7 +197,12 @@ pub fn endCapture() void {
 fn emitWrite(bytes: []const u8) void {
     capture_lock.lockUncancelable(io);
     defer capture_lock.unlock(io);
-    if (capturing) captured.appendSlice(std.heap.page_allocator, bytes) catch {} else writeStderrAll(bytes);
+    if (capturing and !isMainThread()) captured.appendSlice(std.heap.page_allocator, bytes) catch {} else writeStderrAll(bytes);
+}
+
+fn isMainThread() bool {
+    const id = main_thread orelse return false;
+    return std.Thread.getCurrentId() == id;
 }
 
 const Kind = enum { info, warn, success, err, notice, dim, skip, plain, top, branch, end };
@@ -307,6 +318,12 @@ test "messages are buffered while a progress bar owns the terminal" {
     startCapture();
     info("synced {d} repos", .{2});
     try std.testing.expect(std.mem.find(u8, captured.items, "synced 2 repos") != null);
+    startCapture();
+    info("nested", .{});
+    endCapture();
+    try std.testing.expect(capturing and capture_depth == 1);
+    try std.testing.expect(std.mem.find(u8, captured.items, "nested") != null);
     capturing = false;
+    capture_depth = 0;
     captured.clearRetainingCapacity();
 }
