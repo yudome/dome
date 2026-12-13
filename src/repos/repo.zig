@@ -292,20 +292,63 @@ pub fn keyring(gpa: Allocator, data: []const u8) ![]const u8 {
     return pgp.dearmor(out, data);
 }
 
-pub fn fetch(ctx: *const Ctx, url: []const u8, dest: []const u8) !void {
+fn fetchInner(ctx: *const Ctx, url: []const u8, dest: []const u8, if_changed: bool) !void {
     try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(dest).?);
     const tmp = try ctx.path("{s}.part", .{dest});
-    const r = ctx.capture(&.{ "curl", "-fsSL", "--connect-timeout", "15", "--max-time", "600", "--retry", "2", "--proto", "=https,http,file", "--proto-redir", "=https,http", "-A", "malta/0.1", "-o", tmp, url }, null) catch return error.NetworkFailed;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.arena, &.{ "curl", "-fsSL", "--connect-timeout", "15", "--max-time", "600", "--retry", "2", "--proto", "=https,http,file", "--proto-redir", "=https,http", "-A", "malta/0.1" });
+    if (if_changed) try argv.appendSlice(ctx.arena, &.{ "-z", dest, "-w", "%{http_code}" });
+    try argv.appendSlice(ctx.arena, &.{ "-o", tmp, url });
+    const r = ctx.capture(argv.items, null) catch return error.NetworkFailed;
     if (r.code != 0) {
         Io.Dir.cwd().deleteFile(ctx.io, tmp) catch {};
         return error.NetworkFailed;
     }
+    if (if_changed and mem.eql(u8, mem.trim(u8, r.stdout, " \n"), "304")) {
+        Io.Dir.cwd().deleteFile(ctx.io, tmp) catch {};
+        return error.Unchanged;
+    }
     try Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), dest, ctx.io);
+}
+
+pub fn fetch(ctx: *const Ctx, url: []const u8, dest: []const u8) !void {
+    try fetchInner(ctx, url, dest, false);
+}
+
+fn readLimited(ctx: *const Ctx, path: []const u8, limit: usize) ![]const u8 {
+    return Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.arena, .limited(limit));
 }
 
 fn fetchMem(ctx: *const Ctx, url: []const u8, dest: []const u8, limit: usize) ![]const u8 {
     try fetch(ctx, url, dest);
-    return Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(limit));
+    return readLimited(ctx, dest, limit);
+}
+
+fn cachedIndex(ctx: *const Ctx, r: Repo, path: []const u8) bool {
+    Io.Dir.cwd().access(ctx.io, path, .{}) catch return false;
+    Io.Dir.cwd().access(ctx.io, dbPath(ctx, r.name) catch return false, .{}) catch return false;
+    return true;
+}
+
+fn verified(ctx: *const Ctx, path: []const u8, ring: []const u8, raw: []const u8, now: i64) ![]const u8 {
+    return verifyRelease(ctx.arena, ring, raw, now) catch |e| {
+        Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+        return e;
+    };
+}
+
+fn fetchIndex(ctx: *const Ctx, url: []const u8, dest: []const u8, limit: usize, if_changed: bool) ![]const u8 {
+    const http = mem.startsWith(u8, url, "http://") or mem.startsWith(u8, url, "https://");
+    if (if_changed and http) {
+        fetchInner(ctx, url, dest, true) catch |e| switch (e) {
+            error.Unchanged => {
+                if (readLimited(ctx, dest, limit)) |text| return text else |_| {}
+                try fetchInner(ctx, url, dest, false);
+            },
+            else => return e,
+        };
+    } else try fetchInner(ctx, url, dest, false);
+    return readLimited(ctx, dest, limit);
 }
 
 fn hashFile(io: Io, path: []const u8, comptime H: type) ![H.digest_length * 2]u8 {
@@ -438,6 +481,14 @@ pub fn joinUrl(gpa: Allocator, base: []const u8, rel: []const u8) ![]const u8 {
     return std.fmt.allocPrint(gpa, "{s}/{s}", .{ mem.trimEnd(u8, base, "/"), mem.trimStart(u8, rel, "/") });
 }
 
+fn note(ctx: *const Ctx, loud: bool, comptime fmt: []const u8, args: anytype) void {
+    const list = ctx.notes orelse {
+        if (loud) ui.err(fmt, args) else ui.notice(fmt, args);
+        return;
+    };
+    list.append(ctx.arena, ctx.path(fmt, args) catch return) catch {};
+}
+
 pub fn sync(ctx: *const Ctx, r: Repo) !usize {
     const ring = try keyring(ctx.arena, try readKey(ctx, r));
     const now = Io.Clock.real.now(ctx.io).toSeconds();
@@ -494,13 +545,18 @@ pub fn checkFresh(rel: apt.Release, now: i64) !void {
 fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect, st: *Stamp) !void {
     const base = try ctx.path("{s}/dists/{s}", .{ mem.trimEnd(u8, r.url, "/"), r.suite });
     const text = blk: {
-        if (fetchMem(ctx, try ctx.path("{s}/InRelease", .{base}), try ctx.path("{s}/InRelease", .{work}), 64 << 20)) |data| {
-            break :blk try verifyRelease(ctx.arena, ring, data, now);
+        const inrel = try ctx.path("{s}/InRelease", .{work});
+        if (fetchIndex(ctx, try ctx.path("{s}/InRelease", .{base}), inrel, 64 << 20, cachedIndex(ctx, r, inrel))) |raw| {
+            break :blk try verified(ctx, inrel, ring, raw, now);
         } else |_| {}
-        const rel = try fetchMem(ctx, try ctx.path("{s}/Release", .{base}), try ctx.path("{s}/Release", .{work}), 64 << 20);
+        const rel = try ctx.path("{s}/Release", .{work});
+        const raw = try fetchIndex(ctx, try ctx.path("{s}/Release", .{base}), rel, 64 << 20, cachedIndex(ctx, r, rel));
         const sig = try keyring(ctx.arena, try fetchMem(ctx, try ctx.path("{s}/Release.gpg", .{base}), try ctx.path("{s}/Release.gpg", .{work}), 1 << 20));
-        pgp.verify(ring, sig, rel, now) catch return error.BadSignature;
-        break :blk rel;
+        pgp.verify(ring, sig, raw, now) catch {
+            Io.Dir.cwd().deleteFile(ctx.io, rel) catch {};
+            return error.BadSignature;
+        };
+        break :blk raw;
     };
     const rel = try apt.parseRelease(ctx.arena, text);
     try checkFresh(rel, now);
@@ -527,19 +583,23 @@ fn syncDeb(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u
             }
         }
         if (!found) {
-            ui.err("{s}: the signed index lists no packages for {s} on {s}", .{ r.name, comp, apt.archOf(machine) });
+            note(ctx, true, "{s}: the signed index lists no packages for {s} on {s}", .{ r.name, comp, apt.archOf(machine) });
             return error.MissingIndex;
         }
     }
 }
 
 fn syncRpm(ctx: *const Ctx, r: Repo, ring: []const u8, now: i64, work: []const u8, col: *Collect, st: *Stamp) !void {
-    const md = try fetchMem(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml"), try ctx.path("{s}/repomd.xml", .{work}), 16 << 20);
+    const mdp = try ctx.path("{s}/repomd.xml", .{work});
+    const raw = try fetchIndex(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml"), mdp, 16 << 20, cachedIndex(ctx, r, mdp));
     if (fetchMem(ctx, try joinUrl(ctx.arena, r.url, "repodata/repomd.xml.asc"), try ctx.path("{s}/repomd.xml.asc", .{work}), 1 << 20)) |asc| {
-        pgp.verify(ring, try keyring(ctx.arena, asc), md, now) catch return error.BadSignature;
-    } else |_| ui.notice("{s} doesn't sign its index, so every package's own signature is checked before install", .{r.name});
-    try st.check(md);
-    const primary = try dnf.parseRepomd(md, "primary");
+        pgp.verify(ring, try keyring(ctx.arena, asc), raw, now) catch {
+            Io.Dir.cwd().deleteFile(ctx.io, mdp) catch {};
+            return error.BadSignature;
+        };
+    } else |_| note(ctx, false, "{s} doesn't sign its index, so every package's own signature is checked before install", .{r.name});
+    try st.check(raw);
+    const primary = try dnf.parseRepomd(raw, "primary");
     const dest = try ctx.path("{s}/primary.xml", .{work});
     try fetchChecked(ctx, try joinUrl(ctx.arena, r.url, primary.href), dest, primary.sha256, primary.size);
     const xml = try decompress(ctx.arena, try Io.Dir.cwd().readFileAlloc(ctx.io, dest, ctx.arena, .limited(1 << 30)));
@@ -703,6 +763,28 @@ test "latest release discovery" {
     const fedora = "[{\"link\":\".../releases/44/Everything/x86_64/os\"},{\"link\":\".../releases/test/45_Beta/x\"},{\"link\":\".../releases/45/Everything/x86_64/os\"}]";
     try std.testing.expectEqual(@as(u32, 45), fedoraNumber(fedora).?);
     try std.testing.expect(fedoraNumber("no release links") == null);
+}
+
+test "a cached index is only trusted once its signature checks out" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const ring = try keyring(a, @embedFile("../core/testdata/pgp/ms.asc"));
+    const now = 1795680000;
+    const original = @embedFile("../core/testdata/pgp/ms-InRelease");
+    var c: Ctx = undefined;
+    c.io = std.testing.io;
+    c.arena = a;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/InRelease", .{tmp.sub_path});
+    defer std.testing.allocator.free(path);
+    const tampered = try mem.replaceOwned(u8, a, original, "Suite: noble", "Suite: nobla");
+    try Io.Dir.cwd().writeFile(c.io, .{ .sub_path = path, .data = tampered });
+    try std.testing.expectError(error.BadSignature, verified(&c, path, ring, tampered, now));
+    try std.testing.expectError(error.FileNotFound, Io.Dir.cwd().statFile(c.io, path, .{}));
+    try Io.Dir.cwd().writeFile(c.io, .{ .sub_path = path, .data = original });
+    try std.testing.expect((try verified(&c, path, ring, original, now)).len > 0);
 }
 
 test {
