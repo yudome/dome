@@ -1,9 +1,25 @@
 local FLOAT_SCALE = 0.7
+local MOVE_SPEED = 2.5
+local MOVE_MS = MOVE_SPEED * 100 + 80
 local shrunk = {}
+local moveTimer
+
+local function animateMove()
+    hl.animation({ leaf = "windowsMove", enabled = true, speed = MOVE_SPEED, bezier = "easeOutQuint" })
+    if moveTimer and moveTimer:is_enabled() then
+        moveTimer:set_timeout(MOVE_MS)
+    else
+        moveTimer = hl.timer(function()
+            hl.animation({ leaf = "windowsMove", enabled = false })
+        end, { timeout = MOVE_MS, type = "oneshot" })
+    end
+end
 
 local function floatToggle()
     local win = hl.get_active_window()
     if not win or not win.mapped then return end
+
+    animateMove()
 
     if win.floating then
         hl.dispatch(hl.dsp.window.float({ action = "unset" }))
