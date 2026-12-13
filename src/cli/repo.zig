@@ -133,15 +133,47 @@ fn whereFrom(ctx: *const Ctx, r: repo.Repo) ![]const u8 {
 }
 
 pub fn syncQuiet(ctx: *const Ctx) void {
-    for (repo.load(ctx) catch return) |r| {
-        ui.info("syncing {s}", .{r.name});
-        const n = repo.sync(ctx, r) catch |e| {
-            explain(r, e);
-            continue;
+    const repos = repo.load(ctx) catch return;
+    const jobs = ctx.gpa.alloc(Job, repos.len) catch return;
+    defer ctx.gpa.free(jobs);
+    const max = 4;
+    for (repos, jobs, 0..) |r, *j, i| {
+        if (i >= max) if (jobs[i - max].thread) |t| {
+            t.join();
+            jobs[i - max].thread = null;
         };
-        ui.success("{s}: {d} packages, signature checked", .{ r.name, n });
+        j.* = .{ .arena = .init(ctx.gpa), .ctx = ctx.*, .r = r };
+        j.ctx.arena = j.arena.allocator();
+        j.ctx.notes = &j.notes;
+        j.thread = std.Thread.spawn(.{}, Job.work, .{j}) catch null;
+        if (j.thread == null) Job.work(j);
+    }
+    for (jobs) |*j| {
+        if (j.thread) |t| t.join();
+        if (j.fail) |e| {
+            explain(j.r, e);
+            for (j.notes.items) |n| ui.dim("    {s}", .{n});
+        }
+        j.arena.deinit();
     }
 }
+
+const Job = struct {
+    arena: std.heap.ArenaAllocator,
+    ctx: Ctx,
+    r: repo.Repo,
+    notes: std.ArrayList([]const u8) = .empty,
+    thread: ?std.Thread = null,
+    count: usize = 0,
+    fail: ?anyerror = null,
+
+    fn work(self: *Job) void {
+        self.count = repo.sync(&self.ctx, self.r) catch |e| {
+            self.fail = e;
+            return;
+        };
+    }
+};
 
 fn list(ctx: *const Ctx) !void {
     const repos = try repo.load(ctx);

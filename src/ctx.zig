@@ -40,6 +40,7 @@ pub const Ctx = struct {
     yes: bool = false,
     dry_run: bool = false,
     verbose: bool = false,
+    notes: ?*std.ArrayList([]const u8) = null,
 
     dbpath: []const u8,
     pacman_conf: []const u8,
