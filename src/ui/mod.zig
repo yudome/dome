@@ -169,6 +169,31 @@ pub fn writeStderrAll(bytes: []const u8) void {
     Io.File.stderr().writeStreamingAll(io, bytes) catch {};
 }
 
+var captured: std.ArrayList(u8) = .empty;
+var capturing = false;
+var capture_lock: Io.Mutex = .init;
+
+pub fn startCapture() void {
+    capture_lock.lockUncancelable(io);
+    defer capture_lock.unlock(io);
+    captured.clearRetainingCapacity();
+    capturing = true;
+}
+
+pub fn endCapture() void {
+    capture_lock.lockUncancelable(io);
+    defer capture_lock.unlock(io);
+    capturing = false;
+    writeStderrAll(captured.items);
+    captured.clearRetainingCapacity();
+}
+
+fn emitWrite(bytes: []const u8) void {
+    capture_lock.lockUncancelable(io);
+    defer capture_lock.unlock(io);
+    if (capturing) captured.appendSlice(std.heap.page_allocator, bytes) catch {} else writeStderrAll(bytes);
+}
+
 const Kind = enum { info, warn, success, err, notice, dim, skip, plain, top, branch, end };
 
 fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: bool) void {
@@ -198,7 +223,7 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
     var fba: std.heap.FixedBufferAllocator = .init(&wrapped_buf);
     var wrapped: std.ArrayList(u8) = .empty;
     wrapInto(&wrapped, fba.allocator(), w.buffered(), termWidth());
-    writeStderrAll(wrapped.items);
+    emitWrite(wrapped.items);
 }
 
 pub fn info(comptime fmt: []const u8, args: anytype) void {
@@ -275,4 +300,13 @@ test size {
     var buf: [32]u8 = undefined;
     try std.testing.expectEqualStrings("4.6 MB", size(&buf, 4823449));
     try std.testing.expectEqualStrings("12 KB", size(&buf, 12 * 1024));
+}
+
+test "messages are buffered while a progress bar owns the terminal" {
+    io = std.testing.io;
+    startCapture();
+    info("synced {d} repos", .{2});
+    try std.testing.expect(std.mem.find(u8, captured.items, "synced 2 repos") != null);
+    capturing = false;
+    captured.clearRetainingCapacity();
 }
