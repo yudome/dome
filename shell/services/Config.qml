@@ -369,8 +369,11 @@ QtObject {
 	readonly property var lockAfterMinutes: settings.lockAfterMinutes
 	readonly property var lockSleepAfterMinutes: settings.lockSleepAfterMinutes
 	readonly property var lockIdleSeconds: settings.lockIdleSeconds
-	readonly property var lockClockFormat: settings.lockClockFormat
-	readonly property var lockDateFormat: settings.lockDateFormat
+	readonly property var lockHourFormat: settings.lockHourFormat
+	readonly property var lockMinuteFormat: settings.lockMinuteFormat
+	readonly property var lockMeridiemFormat: settings.lockMeridiemFormat
+	readonly property var lockWeekdayFormat: settings.lockWeekdayFormat
+	readonly property var lockMonthFormat: settings.lockMonthFormat
 	readonly property var lockClockSize: settings.lockClockSize
 	readonly property var lockDateSize: settings.lockDateSize
 	readonly property var lockCardWidth: settings.lockCardWidth
@@ -385,7 +388,6 @@ QtObject {
 	readonly property var lockWrongText: settings.lockWrongText
 	readonly property var lockPamError: settings.lockPamError
 	readonly property var lockUnlockHint: settings.lockUnlockHint
-	readonly property var lockCheckingText: settings.lockCheckingText
 
 	// calendar, meters and the life dial
 	readonly property var calendarCellWidth: settings.calendarCellWidth

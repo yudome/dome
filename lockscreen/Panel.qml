@@ -15,8 +15,15 @@ Item {
 	SystemClock {
 		id: clock
 
-		precision: Config.lockClockFormat.indexOf("s") >= 0 ? SystemClock.Seconds : SystemClock.Minutes
+		precision: (Config.lockHourFormat + Config.lockMinuteFormat).indexOf("s") >= 0 ? SystemClock.Seconds : SystemClock.Minutes
 	}
+
+	readonly property string hour: Qt.formatTime(clock.date, Config.lockHourFormat + (Config.lockMeridiemFormat ? " " + Config.lockMeridiemFormat : "")).split(" ")[0]
+	readonly property string weekday: Qt.formatDate(clock.date, Config.lockWeekdayFormat).toUpperCase()
+	readonly property string month: Qt.formatDate(clock.date, Config.lockMonthFormat).toUpperCase()
+	readonly property bool caretShown: root.store.password !== "" || root.fieldTouched
+
+	property bool fieldTouched: false
 
 	HyprBorder {
 		id: card
@@ -52,21 +59,42 @@ Item {
 			visible: !root.choosing
 			spacing: Config.launcherGap
 
-			Label {
+			Item {
+				id: dial
+
 				width: parent.width
-				horizontalAlignment: Text.AlignHCenter
-				font.pixelSize: Config.lockClockSize
-				font.weight: Font.Medium
-				font.features: ({ "tnum": 1 })
-				text: Qt.formatTime(clock.date, Config.lockClockFormat)
+				height: minutesLabel.y + minutesLabel.inkBottom
+
+				Label {
+					id: hoursLabel
+
+					anchors.horizontalCenter: parent.horizontalCenter
+					anchors.top: parent.top
+					anchors.topMargin: -hoursLabel.inkTop
+					font.pixelSize: Config.lockClockSize
+					font.weight: Font.Medium
+					font.features: ({ "tnum": 1 })
+					text: root.hour
+				}
+
+				Label {
+					id: minutesLabel
+
+					anchors.horizontalCenter: parent.horizontalCenter
+					anchors.top: hoursLabel.top
+					anchors.topMargin: hoursLabel.inkBottom + Config.gapsOut - minutesLabel.inkTop
+					font.pixelSize: Config.lockClockSize
+					font.weight: Font.Medium
+					font.features: ({ "tnum": 1 })
+					text: Qt.formatTime(clock.date, Config.lockMinuteFormat)
+				}
 			}
 
 			Label {
 				width: parent.width
 				horizontalAlignment: Text.AlignHCenter
 				font.pixelSize: Config.lockDateSize
-				ink: Config.muted
-				text: Qt.formatDate(clock.date, Config.lockDateFormat)
+				text: root.weekday + " " + root.month
 			}
 
 			Label {
@@ -87,16 +115,18 @@ Item {
 				size: Config.launcherFontSize
 				centered: true
 				text: root.store.reveal ? root.store.password : ""
-				placeholder: root.store.mode === "checking" ? Config.lockCheckingText : ""
 
 				MouseArea {
 					anchors.fill: parent
-					onClicked: root.store.wake()
+					onClicked: {
+						root.store.wake();
+						root.fieldTouched = true;
+					}
 				}
 
 				Hint {
 					anchors.centerIn: parent
-					shown: root.store.password === "" && root.store.mode !== "checking" && mask.rowWidth === 0
+					shown: !root.caretShown && root.store.mode !== "checking"
 					text: Config.lockUnlockHint
 					shortcut: ""
 					size: Config.launcherFontSize
@@ -110,7 +140,6 @@ Item {
 					readonly property real step: mask.dot + Config.gapsIn
 					readonly property int fit: Math.max(1, Math.floor((mask.width - mask.dot) / Math.max(1, mask.step)) + 1)
 					readonly property int count: Math.min(root.store.password.length, mask.fit)
-					readonly property real rowWidth: marks.width
 
 					anchors.fill: parent
 					clip: true
@@ -183,6 +212,38 @@ Item {
 								}
 							}
 						}
+					}
+				}
+
+				TextMetrics {
+					id: revealMetrics
+
+					font.family: Config.fontFamily
+					font.pixelSize: Config.launcherFontSize
+					font.features: ({ "liga": 0, "calt": 0, "dlig": 0 })
+					text: root.store.password
+				}
+
+				Rectangle {
+					id: caret
+
+					property bool lit: true
+
+					readonly property real textEnd: root.store.reveal ? field.width / 2 + revealMetrics.width / 2 : marks.x + marks.width + (marks.width > 0 ? Config.gapsIn : 0)
+
+					x: Math.min(caret.textEnd, field.width - field.padding - caret.width)
+					y: Math.round((field.height - caret.height) / 2)
+					width: Math.round(Config.lockFieldHeight / 20)
+					height: Math.round(Config.lockFieldHeight / 2)
+					color: Config.foreground
+					visible: root.caretShown && caret.lit
+
+					Timer {
+						running: root.caretShown
+						repeat: true
+						interval: Qt.styleHints.cursorFlashTime / 2
+						onTriggered: caret.lit = !caret.lit
+						onRunningChanged: caret.lit = true
 					}
 				}
 
