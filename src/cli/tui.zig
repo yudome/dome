@@ -29,7 +29,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     while (true) {
         ui.info("loading packages", .{});
         var w = try World.load(ctx);
-        tabs[0].items = try update.toItems(ctx, (try update.pending(ctx, &w, .{})).ups);
+        tabs[0].items = try update.toItems(ctx, (try update.pending(ctx, &w, .{ .aur = true })).ups);
         for (tabs[0].items) |*it| it.on = false;
         const rows = try list.collect(ctx, &w, false, true);
         tabs[1].items = try ctx.arena.alloc(tui.Item, rows.len);

@@ -18,6 +18,7 @@ test {
     _ = @import("core/fpdeploy.zig");
     _ = @import("ui/mod.zig");
     _ = @import("cli/install.zig");
+    _ = @import("cli/update.zig");
     _ = @import("sudo.zig");
     _ = @import("translate/db.zig");
     _ = @import("translate/needs.zig");

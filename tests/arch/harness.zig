@@ -588,14 +588,16 @@ fn e2e() !void {
     try must(null, &.{ "pacman", "-Sy" });
     try must(null, &.{ "curl", "-fsS", fmt("{s}/_set?name=malta-aur-lib&version=1.1-1", .{env.get("MALTA_AUR_URL").?}) });
     o = out(&.{ "m", "update", "--check" });
-    check("check sees the repo update", has(o, "hello-malta 1.0-1 -> 1.1-1"));
-    check("check sees the AUR update", has(o, "malta-aur-lib 1.0-1 -> 1.1-1"));
+    check("check sees the repo update", has(o, "  hello-malta") and has(o, "1.0-1  →  1.1-1"));
+    check("check leaves the AUR out unless asked", !has(o, "  malta-aur-lib"));
+    o = out(&.{ "m", "update", "--check", "--aur" });
+    check("check sees the AUR update with --aur", has(o, "  aur 1\n  malta-aur-lib"));
     _ = out(&.{ "m", "-y", "update" });
     check("repo package updated", has(out(&.{ "pacman", "-Q", "hello-malta" }), "1.1-1"));
     check("AUR package rebuilt and updated", has(out(&.{ "pacman", "-Q", "malta-aur-lib" }), "1.1-1"));
     check("update kept it a dependency", has(out(&.{ "pacman", "-Qi", "malta-aur-lib" }), "Installed as a dependency"));
     check("flatpak update ran", has(read(home ++ "/.flatpak-stub/log"), "flatpak update -y"));
-    check("all up to date afterwards", has(out(&.{ "m", "update", "--check" }), "up to date"));
+    check("all up to date afterwards", has(out(&.{ "m", "update", "--check", "--aur" }), "up to date"));
 
     say("remove from every source");
     check("removing something absent explains", has(out(&.{ "m", "-y", "remove", "not-installed-thing" }), "isn't installed"));
