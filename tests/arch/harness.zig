@@ -209,6 +209,7 @@ fn flatpak(args: []const []const u8) !u8 {
         return 0;
     }
     if (eql(u8, cmd, "update")) return say0("Nothing to do.\n");
+    if (eql(u8, cmd, "remote-ls")) return say0("");
     if (eql(u8, cmd, "info") or eql(u8, cmd, "remote-info")) return say0(fmt("Ref: app/{s}/x86_64/stable\n", .{p[p.len - 1]}));
     return say0(fmt("stub: unsupported {s}\n", .{cmd})) + 1;
 }

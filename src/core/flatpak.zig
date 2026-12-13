@@ -60,6 +60,13 @@ pub fn list(ctx: *const Ctx) ![]App {
     return parseColumns(ctx.arena, r.stdout, false);
 }
 
+pub fn updates(ctx: *const Ctx) ![]App {
+    if (ctx.dry_run or !available(ctx)) return &.{};
+    const r = ctx.capture(&.{ "flatpak", "remote-ls", "--updates", "--app", "--columns=application" }, null) catch return &.{};
+    if (r.code != 0) return &.{};
+    return parseColumns(ctx.arena, r.stdout, false);
+}
+
 pub fn searchArgv(term: []const u8) [4][]const u8 {
     return .{ "flatpak", "search", "--columns=application,version,name,description", term };
 }
