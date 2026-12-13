@@ -16,8 +16,9 @@ mt install --local ./mypkg-1.0-1-x86_64.pkg.tar.zst
 mt search obs studio        # repos, AUR and Flathub at once; tick to install
 mt info neovim
 mt list                     # what you installed, with where it came from
-mt update                   # pacman -Syu, then AUR rebuilds and flatpak update, no picker
-mt update --check           # just show what would change
+mt update                   # repos and Flatpak, then asks about the AUR
+mt update --check           # what has updates (--aur to include the AUR)
+mt update --aur             # also rebuild AUR packages, no question
 mt uninstall discord        # remove and rm do the same
 mt uninstall                # pick from everything you installed
 mt tui                      # tabs: Updates, Installed, Search
@@ -31,7 +32,9 @@ mt repo list | sync | remove ms
 
 In a terminal, `search` and `uninstall` open a full-screen menu: arrow keys or
 j/k to move, space to tick, `a` for all, enter to go, q to cancel. `mt update`
-has no picker: it runs `pacman -Syu`, then AUR rebuilds and Flatpak updates.
+has no picker: it syncs the repo lists, shows what will change, updates the
+repos and Flatpak, then asks once whether to rebuild AUR packages (`--aur`
+answers yes up front).
 AUR builds, repo installs, removals and updates show a progress screen with a
 bar and the live log. `mt tui` (also `mt menu`) has three tabs, switched with tab, 1-3 or
 h/l: Updates (tick and update), Installed (tick and remove) and Search (repos,
@@ -42,7 +45,8 @@ list in Updates and Installed. The layout fits the window and follows resizes. `
 You don't have to say where something lives: malta looks in the repos first,
 then Flathub for app ids like `org.gimp.GIMP`, then the AUR. Name the source
 when you want to: `aur/fastfetch`, `flatpak/org.gimp.GIMP`, `fedora/fastfetch`.
-The old `--repo`, `--aur` and `--flatpak` flags still work. Global flags: `-y`
+The old `--repo`, `--aur` and `--flatpak` flags still work; on `mt update`,
+`--aur` adds the AUR to the run instead of restricting to it. Global flags: `-y`
 (don't ask), `--dry-run` (print the commands, change nothing), `-v`, `-q`.
 
 ## Where things go

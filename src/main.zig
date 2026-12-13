@@ -36,8 +36,9 @@ const help_text =
     \\  mt install --local <file>   same, spelled out
     \\  mt uninstall <name...>      remove it, wherever it came from (or: remove, rm)
     \\  mt search <words...>        search the repos, the AUR and Flathub at once
-    \\  mt update                   update everything (repos, AUR, Flatpak)
-    \\  mt update --check           just show what has updates
+    \\  mt update                   update repos and Flatpak, then ask about the AUR
+    \\  mt update --check           what has updates (--aur checks the AUR too)
+    \\  mt update --aur             also update the AUR, without asking
     \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb|rpm)
     \\  mt info <name>              details about a package
     \\  mt tui                      tabs: updates, installed, search
@@ -47,7 +48,8 @@ const help_text =
     \\  -y, --yes        don't ask, assume yes
     \\  --dry-run        show what would run, change nothing
     \\  -v, --verbose    print every command mt runs
-    \\  --repo / --aur / --flatpak   only use that source
+    \\  --repo, --flatpak  update only that source
+    \\  --aur              AUR only; update: add it without asking
     \\  --skip-review    don't offer to show AUR PKGBUILDs
     \\
 ;
