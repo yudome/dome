@@ -17,6 +17,7 @@ const ui = @import("../ui/mod.zig");
 const translate = @import("../translate/arch.zig");
 const repos = @import("../repos/repo.zig");
 const repo_install = @import("../repos/install.zig");
+const repocli = @import("repo.zig");
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     var names: std.ArrayList([]const u8) = .empty;
@@ -112,8 +113,10 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         var hit = repos.find(opened, n);
         if (hit == null) {
             for (configured) |r| if (std.mem.eql(u8, r.name, n[0..slash])) {
-                ui.info("syncing {s}", .{r.name});
-                _ = repos.sync(ctx, r) catch 0;
+                if (repocli.Sync.start(ctx, r.name) catch null) |s| {
+                    if (tui.screenAvailable(ctx)) s.waitBar();
+                    _ = s.finish();
+                }
                 opened = try repos.openAll(ctx);
                 hit = repos.find(opened, n);
                 break;
