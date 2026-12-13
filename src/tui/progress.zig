@@ -29,10 +29,11 @@ pub const Progress = struct {
     g_total: u64 = 0,
     anim: f64 = 0,
     manual_steps: bool = false,
+    quiet: bool = false,
 
     pub fn begin(ctx: *const Ctx, title: []const u8, total: usize) Progress {
         var p: Progress = .{ .ctx = ctx, .title = title, .total = total };
-        if (!screen.screenAvailable(ctx)) return p;
+        if (ctx.dry_run or !screen.screenAvailable(ctx)) return p;
         p.live = true;
         p.log_path = ctx.path("{s}/build.log", .{ctx.cache_dir}) catch "";
         Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir) catch {};
@@ -119,13 +120,23 @@ pub const Progress = struct {
         self.log_off = 0;
         self.pkgs = "";
         self.pending = "";
-        self.label = "preparing";
-        for (argv) |x| if (std.mem.eql(u8, x, "-U") or std.mem.eql(u8, x, "-S")) {
-            self.label = "verifying packages";
-        };
+        self.total = 0;
+        self.label = pacmanLabel(argv);
         try self.run(try self.ctx.rootArgv(a), null);
         self.scan();
         self.flush();
+    }
+
+    pub fn runQuiet(self: *Progress, argv: []const []const u8) !void {
+        if (!self.live) return self.ctx.runIn(argv, null);
+        self.auto = true;
+        self.quiet = true;
+        defer {
+            self.auto = false;
+            self.quiet = false;
+        }
+        self.log_off = 0;
+        try self.run(argv, null);
     }
 
     pub fn run(self: *Progress, argv: []const []const u8, cwd: ?[]const u8) !void {
@@ -173,7 +184,9 @@ pub const Progress = struct {
 
     fn draw(self: *Progress) !void {
         if (!self.live) return;
-        if (self.auto) self.scan();
+        if (self.auto) {
+            if (self.quiet) self.track() else self.scan();
+        }
         const finished = self.frame == std.math.maxInt(usize);
         if (!finished) self.frame += 1;
         const glyph = if (finished) spinner.done else spinner.frame(self.frame);
@@ -245,7 +258,7 @@ pub const Progress = struct {
             const count = if (self.total > 0) std.fmt.bufPrint(&sb, " {d}/{d}", .{ shown, self.total }) catch "" else "";
             const room = width -| (4 + count.len);
             const bar_w = if (self.total > 0 and room >= 16) std.math.clamp(room / 2, 6, 32) else 0;
-            const label_room = @max(room -| (if (bar_w > 0) bar_w + 1 else 0), 1);
+            const label_room = @max(room -| (if (bar_w > 0) bar_w + 1 else 3), 1);
             const l = self.label[0..@min(self.label.len, label_room)];
             try w.print("\r\x1b[2K  \x1b[94m{s}\x1b[0m {c}{s}", .{ glyph, std.ascii.toUpper(l[0]), l[1..] });
             if (bar_w > 0) {
@@ -282,14 +295,44 @@ pub const Progress = struct {
         }
     }
 
+    fn track(self: *Progress) void {
+        var buf: [16 * 1024]u8 = undefined;
+        const io = self.ctx.io;
+        const f = Io.Dir.cwd().openFile(io, self.log_path, .{}) catch return;
+        defer f.close(io);
+        while (true) {
+            const n = f.readPositionalAll(io, &buf, self.log_off) catch return;
+            if (n == 0) return;
+            self.log_off += n;
+            const l = lastLine(buf[0..n]);
+            if (l.len > 0) self.label = self.ctx.arena.dupe(u8, l) catch return;
+            if (n < buf.len) return;
+        }
+    }
+
     fn parseLine(self: *Progress, raw: []const u8) void {
         var l = std.mem.trimEnd(u8, if (std.mem.findScalarLast(u8, raw, '\r')) |i| raw[i + 1 ..] else raw, " \r");
         if (std.mem.startsWith(u8, l, "Packages (") or std.mem.startsWith(u8, l, "Package (")) {
             self.pkgs = self.ctx.arena.dupe(u8, l) catch "";
+            const open = std.mem.findScalar(u8, l, '(') orelse return;
+            const n = std.mem.trim(u8, std.mem.sliceTo(l[open + 1 ..], ')'), " ");
+            self.total = std.fmt.parseInt(usize, n, 10) catch self.total;
+            return;
+        }
+        for (phases) |ph| {
+            if (std.mem.startsWith(u8, l, ph.line)) {
+                self.label = ph.label;
+                return;
+            }
+        }
+        if (std.mem.startsWith(u8, l, "downloading ")) {
+            const name = std.mem.trimEnd(u8, l["downloading ".len..], ". ");
+            self.label = std.fmt.allocPrint(self.ctx.arena, "downloading {s}", .{name}) catch l;
             return;
         }
         if (counterOf(l)) |c| {
             l = c.rest;
+            self.total = c.total;
             if (verbOf(l) == null) {
                 if (l.len > 0) self.label = self.ctx.arena.dupe(u8, std.mem.trimEnd(u8, l, ". ")) catch l;
                 return;
@@ -318,6 +361,84 @@ pub const Progress = struct {
 };
 
 pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0, est: eta.Estimator = .{}, shown: f64 = 0 };
+
+fn pacmanLabel(argv: []const []const u8) []const u8 {
+    var l: []const u8 = "working";
+    for (argv) |x| {
+        if (std.mem.startsWith(u8, x, "-Sy")) return "syncing repos";
+        if (std.mem.startsWith(u8, x, "-U")) {
+            l = "verifying packages";
+        } else if (std.mem.startsWith(u8, x, "-S")) l = "installing packages";
+    }
+    return l;
+}
+
+const Phase = struct { line: []const u8, label: []const u8 };
+
+const phases = [_]Phase{
+    .{ .line = ":: Synchronizing package databases...", .label = "syncing repos" },
+    .{ .line = ":: Starting full system upgrade...", .label = "starting full system upgrade" },
+    .{ .line = ":: Retrieving packages...", .label = "downloading packages" },
+    .{ .line = ":: Processing package changes...", .label = "processing package changes" },
+    .{ .line = "checking keyring...", .label = "checking keyring" },
+    .{ .line = "checking package integrity...", .label = "checking package integrity" },
+    .{ .line = "loading package files...", .label = "loading package files" },
+    .{ .line = "checking for file conflicts...", .label = "checking for file conflicts" },
+    .{ .line = "checking available disk space...", .label = "checking available disk space" },
+};
+
+fn lastLine(s: []const u8) []const u8 {
+    var out: []const u8 = "";
+    var it = std.mem.splitAny(u8, s, "\n\r");
+    while (it.next()) |raw| {
+        const t = std.mem.trim(u8, raw, " \t");
+        if (t.len > 0) out = t;
+    }
+    return out;
+}
+
+test pacmanLabel {
+    try std.testing.expectEqualStrings("syncing repos", pacmanLabel(&.{ "pacman", "-Syu", "--noconfirm" }));
+    try std.testing.expectEqualStrings("syncing repos", pacmanLabel(&.{ "pacman", "-Sy" }));
+    try std.testing.expectEqualStrings("verifying packages", pacmanLabel(&.{ "pacman", "-U", "foo.pkg.tar.zst" }));
+    try std.testing.expectEqualStrings("installing packages", pacmanLabel(&.{ "pacman", "-Su", "--noconfirm" }));
+    try std.testing.expectEqualStrings("working", pacmanLabel(&.{ "pacman", "-Q" }));
+}
+
+test lastLine {
+    try std.testing.expectEqualStrings("b", lastLine("a\nb\n"));
+    try std.testing.expectEqualStrings("c", lastLine("a\n  \nc"));
+    try std.testing.expectEqualStrings("x", lastLine("\r\nx\r \n"));
+    try std.testing.expectEqualStrings("a", lastLine("a\r\n"));
+    try std.testing.expectEqualStrings("", lastLine(" \n\r\t "));
+}
+
+test "parse line" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var c: Ctx = undefined;
+    c.arena = arena.allocator();
+    var p: Progress = .{ .ctx = &c, .title = "" };
+
+    p.parseLine("Packages (4) a-1 b-2 c-3 d-4");
+    try std.testing.expectEqual(@as(usize, 4), p.total);
+    try std.testing.expectEqualStrings("Packages (4) a-1 b-2 c-3 d-4", p.pkgs);
+
+    p.parseLine(":: Retrieving packages...");
+    try std.testing.expectEqualStrings("downloading packages", p.label);
+
+    p.parseLine("downloading firefox-141.0-1-x86_64.pkg.tar.zst...");
+    try std.testing.expectEqualStrings("downloading firefox-141.0-1-x86_64.pkg.tar.zst", p.label);
+    try std.testing.expectEqualStrings("", p.pending);
+    try std.testing.expectEqual(@as(usize, 0), p.done);
+
+    p.parseLine("checking for file conflicts...");
+    try std.testing.expectEqualStrings("checking for file conflicts", p.label);
+
+    p.parseLine("(2/7) upgrading foo");
+    try std.testing.expectEqual(@as(usize, 7), p.total);
+    try std.testing.expectEqualStrings("upgrading foo", p.label);
+}
 
 fn approach(shown: *f64, target: f64) f64 {
     const d = target - shown.*;
