@@ -71,6 +71,23 @@ test "tray icon urls yield the plain then the symbolic name" {
 	try std.testing.expectEqualStrings("", themedNames("/tmp/a.png")[0]);
 }
 
+test "tray pixmaps publish as file urls" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const runtime = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+	defer allocator.free(runtime);
+	var tray: Tray = .{ .allocator = allocator, .io = io, .hub = undefined, .store = .init(allocator), .runtime = runtime };
+	defer tray.store.deinit();
+	var arena: std.heap.ArenaAllocator = .init(allocator);
+	defer arena.deinit();
+	const pixels = [_]u8{ 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255 };
+	const url = tray.pixmapFile(arena.allocator(), "key", &pixels, 2, 2).?;
+	try std.testing.expect(std.mem.startsWith(u8, url, "file://"));
+	try std.testing.expect(std.mem.startsWith(u8, url["file://".len..], runtime));
+}
+
 pub const Tray = struct {
 	allocator: Allocator,
 	io: Io,
@@ -160,7 +177,7 @@ pub const Tray = struct {
 
 		const name = text(item.icon_name);
 		if (name.len == 0) return "";
-		if (name[0] == '/') return arena.dupe(u8, name) catch "";
+		if (name[0] == '/') return std.fmt.allocPrint(arena, "file://{s}", .{name}) catch "";
 
 		return std.fmt.allocPrint(arena, "image://icon/{s}", .{name}) catch "";
 	}
@@ -184,7 +201,7 @@ pub const Tray = struct {
 
 		proc.writeFile(self.io, path, bytes) catch return null;
 
-		return path;
+		return std.fmt.allocPrint(arena, "file://{s}", .{path}) catch null;
 	}
 
 	pub fn activate(self: *Tray, key: []const u8, kind: i32) void {
