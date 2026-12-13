@@ -74,6 +74,7 @@ fn wrapLine(out: *std.ArrayList(u8), gpa: std.mem.Allocator, line: []const u8, w
             } else {
                 visible += 1;
                 i += 1;
+                while (i < line.len and (line[i] & 0xc0) == 0x80) i += 1;
             }
         }
         if (has_word and col + pending.len + visible > width) {
@@ -119,6 +120,9 @@ test wrapInto {
     defer buf.deinit(std.testing.allocator);
     wrapInto(&buf, std.testing.allocator, "  mt install <name>  install from the repos, the AUR or Flathub", 40);
     try std.testing.expectEqualStrings("  mt install <name>  install from the\n    repos, the AUR or Flathub", buf.items);
+    buf.clearRetainingCapacity();
+    wrapInto(&buf, std.testing.allocator, "  ab  →  c", 10);
+    try std.testing.expectEqualStrings("  ab  →  c", buf.items);
 }
 
 pub const Style = enum {
