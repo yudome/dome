@@ -5,6 +5,7 @@ const Allocator = mem.Allocator;
 const builtin = @import("builtin");
 const Ctx = @import("../ctx.zig").Ctx;
 const isNo = @import("../ctx.zig").isNo;
+const isFresh = @import("../ctx.zig").fresh;
 const ui = @import("../ui/mod.zig");
 const pgp = @import("../core/pgp.zig");
 const unpack = @import("../core/unpack.zig");
@@ -188,13 +189,17 @@ pub fn refreshLatest(ctx: *const Ctx) void {
     if (ctx.dry_run or !defaultsOn(ctx)) return;
     var list: std.ArrayList(Repo) = .empty;
     const path = latestPath(ctx) catch return;
+    const stamp = ctx.path("{s}/latest.checked", .{ctx.cache_dir}) catch return;
+    if (isFresh(ctx.io, stamp, 24 * 3600)) return;
     if (Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.arena, .limited(1 << 20))) |text| {
         const parsed = parseConfigFrom(ctx.arena, text, .auto) catch &[_]Repo{};
         list.appendSlice(ctx.arena, parsed) catch return;
     } else |_| {}
 
-    if (ubuntuLatest(ctx)) |suite| setLatest(ctx.arena, &list, .{ .name = "ubuntu", .kind = .deb, .url = "http://archive.ubuntu.com/ubuntu", .suite = suite, .components = "main universe", .from = .auto });
-    if (fedoraLatest(ctx)) |ver| {
+    const ubuntu = ubuntuLatest(ctx);
+    if (ubuntu) |suite| setLatest(ctx.arena, &list, .{ .name = "ubuntu", .kind = .deb, .url = "http://archive.ubuntu.com/ubuntu", .suite = suite, .components = "main universe", .from = .auto });
+    const fedora = fedoraLatest(ctx);
+    if (fedora) |ver| {
         const url = std.fmt.allocPrint(ctx.arena, "https://dl.fedoraproject.org/pub/fedora/linux/releases/{d}/Everything/x86_64/os", .{ver}) catch null;
         if (url) |u| setLatest(ctx.arena, &list, .{ .name = "fedora", .kind = .rpm, .url = u, .from = .auto });
     }
@@ -204,6 +209,9 @@ pub fn refreshLatest(ctx: *const Ctx) void {
     if (std.fs.path.dirname(path)) |d| Io.Dir.cwd().createDirPath(ctx.io, d) catch {};
     Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = tmp, .data = text }) catch return;
     Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), path, ctx.io) catch {};
+    if (ubuntu == null or fedora == null) return;
+    Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir) catch {};
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = stamp, .data = "" }) catch {};
 }
 
 fn setLatest(gpa: Allocator, list: *std.ArrayList(Repo), r: Repo) void {
