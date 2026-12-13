@@ -165,6 +165,16 @@ pub const Notifications = struct {
 		return if (value == null) "" else std.mem.span(value);
 	}
 
+	fn harnessOf(app: []const u8, summary: []const u8, body: []const u8) ?[]const u8 {
+		if (app.len != 0) return null;
+
+		for ([_][]const u8{ "Session done", "Input needs response", "Permission needs input" }) |done| {
+			if (std.mem.eql(u8, body, done)) return "opencode";
+		}
+
+		return if (std.mem.eql(u8, summary, "Claude Code")) "claude" else null;
+	}
+
 	fn adopt(self: *Notifications, note: *const Note) u32 {
 		const a = self.allocator;
 
@@ -196,6 +206,8 @@ pub const Notifications = struct {
 			}) catch {};
 		}
 
+		const harness = harnessOf(text(note.app), text(note.summary), text(note.body));
+
 		const row = Row{
 			.id = id,
 			.app = a.dupe(u8, text(note.app)) catch return id,
@@ -203,7 +215,7 @@ pub const Notifications = struct {
 			.body = a.dupe(u8, text(note.body)) catch return id,
 			.image = image,
 			.icon = a.dupe(u8, text(note.icon)) catch return id,
-			.desktop = a.dupe(u8, text(note.desktop)) catch return id,
+			.desktop = a.dupe(u8, harness orelse text(note.desktop)) catch return id,
 			.pid = note.pid,
 			.urgent = note.urgency == 2,
 			.timeout = note.timeout,
@@ -460,4 +472,39 @@ test "an internal default action runs on invoke and leaves the borrowed image al
 
 	self.dismiss(self.rows.items[0].id);
 	_ = try std.Io.Dir.cwd().statFile(io, image, .{});
+}
+
+test "a harness notification carries its own desktop entry instead of the terminal's" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const allocator = arena.allocator();
+	const io = std.testing.io;
+
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	var notes: Notifications = .{ .allocator = allocator, .io = io, .hub = &hub, .scratch = std.heap.ArenaAllocator.init(allocator), .runtime = "/tmp" };
+	const self = &notes;
+
+	var note = std.mem.zeroes(Note);
+	note.summary = "Rename the tray";
+	note.body = "Session done";
+	note.desktop = "com.mitchellh.ghostty";
+
+	_ = self.adopt(&note);
+	try std.testing.expectEqualStrings("opencode", self.rows.items[0].desktop);
+
+	note.summary = "Claude Code";
+	note.body = "Anything";
+	_ = self.adopt(&note);
+	try std.testing.expectEqualStrings("claude", self.rows.items[1].desktop);
+
+	note.summary = "Build";
+	note.body = "Finished";
+	_ = self.adopt(&note);
+	try std.testing.expectEqualStrings("com.mitchellh.ghostty", self.rows.items[2].desktop);
+
+	note.app = "Spotify";
+	note.summary = "Claude Code";
+	_ = self.adopt(&note);
+	try std.testing.expectEqualStrings("com.mitchellh.ghostty", self.rows.items[3].desktop);
 }
