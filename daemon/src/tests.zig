@@ -52,7 +52,7 @@ test {
 	_ = @import("providers/wallpaper/lockscreen.zig");
 	_ = @import("providers/desktop/bar.zig");
 	_ = @import("providers/launcher/launcher.zig");
-	_ = @import("providers/launcher/rank.zig");
+	_ = @import("lib/text/rank.zig");
 	_ = @import("providers/launcher/clips.zig");
 	_ = @import("providers/launcher/index.zig");
 	_ = @import("providers/launcher/catalogue.zig");

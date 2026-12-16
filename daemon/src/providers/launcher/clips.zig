@@ -1,5 +1,5 @@
 const std = @import("std");
-const rank = @import("rank.zig");
+const rank = @import("../../lib/text/rank.zig");
 
 pub const page_bytes = 8000;
 
