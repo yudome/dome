@@ -69,6 +69,12 @@ pub const Media = struct {
 		self.action(json.text(value));
 	}
 
+	pub fn call(self: *Media, method: []const u8, _: json.Value, alloc: Allocator) ![]u8 {
+		if (actionMethod(method) == null) return error.UnknownMethod;
+		self.action(method);
+		return alloc.dupe(u8, "{\"ok\":true}");
+	}
+
 
 	pub fn start(self: *Media) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
@@ -203,14 +209,7 @@ pub const Media = struct {
 	}
 
 	pub fn action(self: *Media, what: []const u8) void {
-		const method = if (std.mem.eql(u8, what, "playPause"))
-			"PlayPause"
-		else if (std.mem.eql(u8, what, "next"))
-			"Next"
-		else if (std.mem.eql(u8, what, "previous"))
-			"Previous"
-		else
-			return;
+		const method = actionMethod(what) orelse return;
 
 		self.mutex.lockUncancelable(self.io);
 		const name = self.allocator.dupe(u8, self.name) catch {
@@ -257,6 +256,13 @@ pub const Media = struct {
 	}
 };
 
+fn actionMethod(what: []const u8) ?[]const u8 {
+	if (std.mem.eql(u8, what, "playPause")) return "PlayPause";
+	if (std.mem.eql(u8, what, "next")) return "Next";
+	if (std.mem.eql(u8, what, "previous")) return "Previous";
+	return null;
+}
+
 fn join(arena: Allocator, value: json.Value) ![]const u8 {
 	var out: std.ArrayList(u8) = .empty;
 
@@ -296,6 +302,24 @@ test "time text matches the clock" {
 	try std.testing.expectEqualStrings("4:41", timeText(inner, 281));
 	try std.testing.expectEqualStrings("1:02:03", timeText(inner, 3723));
 	try std.testing.expectEqualStrings("0:00", timeText(inner, -4));
+}
+
+test "call routes media actions and rejects unknown methods" {
+	const allocator = std.testing.allocator;
+	var hub: Hub = .{ .allocator = allocator, .io = std.testing.io };
+	const media = try Media.create(allocator, std.testing.io, &hub);
+	defer {
+		media.scratch.deinit();
+		allocator.destroy(media);
+	}
+
+	for ([_][]const u8{ "playPause", "next", "previous" }) |method| {
+		const reply = try media.call(method, .{ .object = .empty }, allocator);
+		defer allocator.free(reply);
+		try std.testing.expectEqualStrings("{\"ok\":true}", reply);
+	}
+
+	try std.testing.expectError(error.UnknownMethod, media.call("stop", .{ .object = .empty }, allocator));
 }
 
 test "artists join into one line" {
