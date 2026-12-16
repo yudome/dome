@@ -1063,8 +1063,8 @@ Overlay {
 									color: Config.foreground
 									text: body
 									textFormat: TextEdit.PlainText
-									selectionColor: Config.surfaceHover
-									selectedTextColor: Config.foreground
+									selectionColor: Config.selection
+									selectedTextColor: Config.selectionText
 								}
 							}
 						}

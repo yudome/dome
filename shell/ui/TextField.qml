@@ -57,7 +57,8 @@ Rectangle {
 		font.pixelSize: Config.fontSize
 		font.features: root.numeric ? ({ "tnum": 1 }) : ({})
 		color: Config.foreground
-		selectionColor: Config.surfaceHover
+		selectionColor: Config.selection
+		selectedTextColor: Config.selectionText
 		text: root.text
 
 		Accessible.role: Accessible.EditableText

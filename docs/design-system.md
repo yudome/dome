@@ -37,13 +37,15 @@ Files: one TOML per category in `shell/config/`: `appearance`, `display`, `gener
 | `surfaceRaised` | `#1f1f1f` | `raised` | cards, sidebar selection, search box |
 | `surfaceHover` | `#2f2f2f` | `hover` | row hover, control fill on cards |
 | `rule` | `#2b2b2b` | `rule` | separators, borders |
+| `selection` | `#ffffff` | | input selection highlight |
+| `selectionText` | `#101010` | | text over a selection |
 | `foreground` | `#ffffff` | `ink` | ink |
 | `muted` | `#ffffff` | `inkMuted` | secondary ink, captions |
 | `dim` | `#3f3f3f` | `inkDim` | tracks, idle scrollbar, disabled |
 | `red` / `yellow` | `#e05252` / `#e0b24f` | `danger` / `warning` | destructive, pending |
 | `surfaceTranslucent` | `#ff101010` | | bar background, alpha first |
 
-Chrome colors exist once: every search box, card and calendar box is `surfaceRaised`, every hover and highlight `surfaceHover`, every separator `rule`, every track `dim`. Feature colors are data only (`cpuBase`, `memoryFree`, `contribEmpty`, ...) and stay in their feature; the kits never read them. Every theme in `plugins/*/theme.toml` sets `surfaceRaised`, `surfaceHover` and `rule`, so apps follow the theme. `xmake lint` runs the `shell-checks` test, which rejects color literals in QML and any `Config.x` that does not exist.
+Chrome colors exist once: every search box, card and calendar box is `surfaceRaised`, every hover and highlight `surfaceHover`, input selection uses `selection` with `selectionText`, every separator `rule`, every track `dim`. Feature colors are data only (`cpuBase`, `memoryFree`, `contribEmpty`, ...) and stay in their feature; the kits never read them. Every theme in `plugins/*/theme.toml` sets `surfaceRaised`, `surfaceHover` and `rule`, so apps follow the theme. `xmake lint` runs the `shell-checks` test, which rejects color literals in QML and any `Config.x` that does not exist.
 
 ### Type
 
@@ -72,7 +74,7 @@ Every glyph is `iconX` in `config/icons.toml`, mirrored as `Config.iconX`, plus 
 | Icons | `Icon`, `IconBar`, `IconButton`, `Glyph`, `DynamicIcon` | `Icon` is the square slot: `name`, `glyph`, `source` image, or child content. `Glyph` centers glyph ink. `IconButton` owns hover, selected, disabled, reveal, tooltip, focus and keyboard. |
 | Text | `Label`, `BarText` | Roles `title`, `heading`, `body`, `caption`, `value`; `capOffset` centers by cap height. A feature may set a size token on a `Label`; raw `Text` with its own font is for data visuals only. `BarText` is bar-only. `Label` and `Glyph` expose `inkTop`, `inkBottom` and `inkBelow`; `InkLine` mirrors an ink edge of either into a zero-size sibling line that anchors can target (keep it in a plain container, not a positioner). |
 | Buttons | `Button`, `Chip` | Kinds `primary`, `secondary`, `ghost`, `danger`; `busy`; `confirm` arms in danger, a second activation runs. Takes an `AppAction`. |
-| Inputs | `TextField`, `SearchField`, `Switch`, `PillSwitch`, `Select`, `ColorField`, `FocusRing`, `InlineEdit` | `PillSwitch` is the segmented control; `Select` is a dropdown over `MenuList`; `InlineEdit` is the text backend. |
+| Inputs | `TextField`, `SearchField`, `Switch`, `PillSwitch`, `Select`, `ColorField`, `FocusRing`, `InlineEdit` | Selection lives in `InlineEdit`: mouse selection, Ctrl+A and the `selection`/`selectionText` colours are its defaults, inherited by the inputs built on it; `PillSwitch` is the segmented control; `Select` is a dropdown over `MenuList`; `InlineEdit` is the text backend. |
 | Slider | `Slider`, `SliderTrack`, `GlyphScale`, `StepBar` | `Slider` owns value, stops, steps, drag, wheel, keys; renderers are visual only and get `value`, `normalized`, `dragging`, `hovered`, `orientation`, `stops`. |
 | Rows | `ListRow`, `FormRow`, `Selector`, `StepList`, `IconRow`, `NotificationRow`, `RowCursor` | `ListRow`: leading, content, trailing slots. `FormRow`: label, note, pending dot, control slot. `IconRow` with `interactive` owns hover and click: `hover(index)`, `picked(index)`, `hovered`. `RowCursor` is the keyboard cursor of every row list: hidden until the first key, which always lands on the top row, then `move(step)` clamps (or `wrap`s); bind `count` and `live` (it resets when `live` goes false). Never keep a hand-rolled index. |
 | Surfaces | `Card`, `Tooltip`, `Separator`, `Highlight`, `Drawer`, `HyprBorder`, `HyprShadow` | `Tooltip` is every popup; |

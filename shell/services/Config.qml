@@ -50,6 +50,8 @@ QtObject {
 	readonly property var surfaceRaised: settings.surfaceRaised
 	readonly property var surfaceHover: settings.surfaceHover
 	readonly property var rule: settings.rule
+	readonly property var selection: settings.selection || settings.foreground
+	readonly property var selectionText: settings.selectionText || settings.surface
 
 	// app kit geometry, window presets and the shared control contract
 	readonly property var appHeaderHeight: settings.appHeaderHeight

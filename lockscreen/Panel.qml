@@ -166,7 +166,7 @@ Item {
 					x: field.width / 2 - revealMetrics.width / 2 - Config.gapsIn
 					width: Math.max(0, revealMetrics.width + 2 * Config.gapsIn)
 					height: Math.round(Config.lockFieldHeight / 2)
-					color: Config.surfaceHover
+					color: Config.selection
 				}
 
 				Label {
@@ -178,6 +178,7 @@ Item {
 					visible: root.store.reveal
 					horizontalAlignment: Text.AlignHCenter
 					font.pixelSize: Config.launcherFontSize
+					ink: root.store.selected ? Config.selectionText : Config.foreground
 					text: root.store.password
 				}
 
@@ -199,7 +200,7 @@ Item {
 						x: marks.x - Config.gapsIn
 						width: Math.max(0, marks.width + 2 * Config.gapsIn)
 						height: Math.round(Config.lockFieldHeight / 2)
-						color: Config.surfaceHover
+						color: Config.selection
 					}
 
 					Item {
@@ -232,7 +233,7 @@ Item {
 									width: mask.dot
 									height: mask.dot
 									radius: width / 2
-									color: root.alert ? Config.red : Config.foreground
+									color: root.alert ? Config.red : (root.store.selected ? Config.selectionText : Config.foreground)
 									scale: 0
 									opacity: mark.live ? 1 : 0
 

@@ -212,7 +212,6 @@ PanelPage {
 					width: parent.width
 					height: root.rowHeight
 					verticalAlignment: TextInput.AlignVCenter
-					selectByMouse: true
 					selectOnFocus: false
 
 					text: root.agentName

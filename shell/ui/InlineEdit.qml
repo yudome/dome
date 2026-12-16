@@ -17,8 +17,8 @@ Item {
 	property bool editing: false
 	property bool selectOnFocus: true
 	property color color: Config.foreground
-	property color selectionColor: Config.surfaceHover
-	property color selectedTextColor: Config.foreground
+	property color selectionColor: Config.selection
+	property color selectedTextColor: Config.selectionText
 
 	readonly property string ghost: root.text !== "" && root.candidate.length > root.text.length && root.candidate.toLowerCase().startsWith(root.text.toLowerCase()) ? root.candidate.slice(root.text.length) : ""
 	readonly property bool hasGhost: root.ghost !== "" && input.activeFocus && input.cursorPosition === input.text.length && input.echoMode === TextInput.Normal
@@ -102,6 +102,7 @@ Item {
 		font.family: Config.fontFamily
 		font.pixelSize: Config.fontSize
 		color: root.color
+		selectByMouse: true
 		selectionColor: root.selectionColor
 		selectedTextColor: root.selectedTextColor
 		font.features: { "liga": 0, "calt": 0, "dlig": 0 }

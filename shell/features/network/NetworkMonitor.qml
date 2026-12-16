@@ -479,7 +479,6 @@ ProcessPanel {
 				width: parent.width - dnsLabel.width - 8
 				height: dnsValue.implicitHeight
 				horizontalAlignment: TextInput.AlignRight
-				selectByMouse: true
 
 				text: root.dnsDraft
 
