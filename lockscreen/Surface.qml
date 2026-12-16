@@ -93,10 +93,14 @@ Item {
 				root.store.submit();
 			else if (event.key === Qt.Key_Backspace)
 				root.store.back();
+			else if (event.key === Qt.Key_Delete && root.store.selected)
+				root.store.back();
 			else if (root.greeter && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab))
 				root.auth.stepSession(event.key === Qt.Key_Tab ? 1 : -1);
 			else if (root.greeter && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
 				root.auth.stepUser(event.key === Qt.Key_Down ? 1 : -1);
+			else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_A)
+				root.store.selectAll();
 			else if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
 				event.accepted = false;
 			else if (event.text.length > 0 && event.text.charCodeAt(0) >= 0x20)

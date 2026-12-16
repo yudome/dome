@@ -16,6 +16,7 @@ Item {
 	property bool cooling: false
 	property bool queued: false
 	property bool reveal: false
+	property bool selected: false
 	property bool awake: true
 	property bool choosing: false
 
@@ -52,6 +53,7 @@ Item {
 		store.mode = "idle";
 		store.message = "";
 		store.reveal = false;
+		store.selected = false;
 		store.choosing = false;
 		store.cooling = false;
 		store.queued = false;
@@ -61,10 +63,19 @@ Item {
 	}
 
 	function type(text) {
-		if (text === "" || store.busy || store.password.length >= 256)
+		if (text === "" || store.busy)
 			return;
 
-		store.password += text;
+		if (store.selected) {
+			store.password = text;
+			store.selected = false;
+		} else {
+			if (store.password.length >= 256)
+				return;
+
+			store.password += text;
+		}
+
 		store.queued = false;
 		store.message = "";
 		if (store.mode === "wrong")
@@ -75,13 +86,31 @@ Item {
 		if (store.busy)
 			return;
 
+		if (store.selected) {
+			store.password = "";
+			store.selected = false;
+			return;
+		}
+
 		store.password = store.password.slice(0, -1);
 		store.queued = false;
+	}
+
+	function selectAll() {
+		if (store.busy || store.password === "")
+			return;
+
+		store.selected = true;
 	}
 
 	function clear() {
 		if (store.busy)
 			return;
+
+		if (store.selected) {
+			store.selected = false;
+			return;
+		}
 
 		store.password = "";
 		store.queued = false;
@@ -96,7 +125,7 @@ Item {
 
 		const value = store.password;
 
-		store.password = "";
+		store.selected = false;
 		store.mode = "checking";
 		store.auth.check(value);
 	}
@@ -105,6 +134,8 @@ Item {
 		target: store.auth
 
 		function onAccepted() {
+			store.password = "";
+			store.selected = false;
 			store.mode = "open";
 			store.message = "";
 			grant.restart();

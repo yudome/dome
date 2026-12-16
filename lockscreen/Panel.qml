@@ -24,6 +24,7 @@ Item {
 	readonly property bool caretShown: root.store.password !== "" || root.fieldTouched
 
 	property bool fieldTouched: false
+	property bool alert: false
 
 	HyprBorder {
 		id: card
@@ -39,17 +40,26 @@ Item {
 			target: root.store
 
 			function onShook() {
+				root.alert = true;
+				flash.restart();
 				shake.restart();
 			}
+		}
+
+		Timer {
+			id: flash
+
+			interval: Motion.toggleMs / 2
+			onTriggered: root.alert = false
 		}
 
 		SequentialAnimation {
 			id: shake
 
-			loops: 2
-			NumberAnimation { target: card; property: "anchors.horizontalCenterOffset"; to: Config.launcherPadding; duration: Motion.toggleMs / 2 }
-			NumberAnimation { target: card; property: "anchors.horizontalCenterOffset"; to: -Config.launcherPadding; duration: Motion.toggleMs }
-			NumberAnimation { target: card; property: "anchors.horizontalCenterOffset"; to: 0; duration: Motion.toggleMs / 2 }
+			NumberAnimation { target: field; property: "anchors.horizontalCenterOffset"; to: Config.launcherPadding / 2; duration: Motion.toggleMs / 2; easing.type: Easing.InOutSine }
+			NumberAnimation { target: field; property: "anchors.horizontalCenterOffset"; to: -Config.launcherPadding / 4; duration: Motion.toggleMs / 2; easing.type: Easing.InOutSine }
+			NumberAnimation { target: field; property: "anchors.horizontalCenterOffset"; to: Config.launcherPadding / 8; duration: Motion.toggleMs / 2; easing.type: Easing.InOutSine }
+			NumberAnimation { target: field; property: "anchors.horizontalCenterOffset"; to: 0; duration: Motion.toggleMs / 2; easing.type: Easing.InOutSine }
 		}
 
 		Column {
@@ -102,6 +112,7 @@ Item {
 				opacity: root.store.message !== "" ? 1 : 0
 				horizontalAlignment: Text.AlignHCenter
 				role: "caption"
+				font.pixelSize: Config.launcherFontSize
 				ink: Config.red
 				text: root.store.message
 			}
@@ -110,17 +121,31 @@ Item {
 				id: field
 
 				width: parent.width
+				anchors.horizontalCenter: parent.horizontalCenter
 				boxHeight: Config.lockFieldHeight
 				glyph: Config.iconLock
 				size: Config.launcherFontSize
 				centered: true
-				text: root.store.reveal ? root.store.password : ""
 
 				MouseArea {
+					id: hitArea
+
+					property point origin
+
 					anchors.fill: parent
+
+					onPressed: mouse => {
+						root.store.selected = false;
+						hitArea.origin = Qt.point(mouse.x, mouse.y);
+					}
 					onClicked: {
 						root.store.wake();
 						root.fieldTouched = true;
+					}
+					onDoubleClicked: root.store.selectAll()
+					onPositionChanged: mouse => {
+						if (hitArea.pressed && (Math.abs(mouse.x - hitArea.origin.x) > Config.gapsOut || Math.abs(mouse.y - hitArea.origin.y) > Config.gapsOut))
+							root.store.selectAll();
 					}
 				}
 
@@ -131,6 +156,29 @@ Item {
 					shortcut: ""
 					size: Config.launcherFontSize
 					maxWidth: field.width - 2 * field.padding
+				}
+
+				Rectangle {
+					id: revealSelection
+
+					anchors.verticalCenter: parent.verticalCenter
+					visible: root.store.selected && root.store.reveal
+					x: field.width / 2 - revealMetrics.width / 2 - Config.gapsIn
+					width: Math.max(0, revealMetrics.width + 2 * Config.gapsIn)
+					height: Math.round(Config.lockFieldHeight / 2)
+					color: Config.surfaceHover
+				}
+
+				Label {
+					anchors.left: parent.left
+					anchors.right: parent.right
+					anchors.leftMargin: field.padding
+					anchors.rightMargin: field.padding
+					anchors.verticalCenter: parent.verticalCenter
+					visible: root.store.reveal
+					horizontalAlignment: Text.AlignHCenter
+					font.pixelSize: Config.launcherFontSize
+					text: root.store.password
 				}
 
 				Item {
@@ -144,6 +192,15 @@ Item {
 					anchors.fill: parent
 					clip: true
 					visible: !root.store.reveal
+
+					Rectangle {
+						anchors.verticalCenter: parent.verticalCenter
+						visible: root.store.selected
+						x: marks.x - Config.gapsIn
+						width: Math.max(0, marks.width + 2 * Config.gapsIn)
+						height: Math.round(Config.lockFieldHeight / 2)
+						color: Config.surfaceHover
+					}
 
 					Item {
 						id: marks
@@ -175,9 +232,16 @@ Item {
 									width: mask.dot
 									height: mask.dot
 									radius: width / 2
-									color: Config.foreground
+									color: root.alert ? Config.red : Config.foreground
 									scale: 0
 									opacity: mark.live ? 1 : 0
+
+									Behavior on color {
+										ColorAnimation {
+											duration: Motion.toggleMs / 2
+											easing.type: Motion.easing
+										}
+									}
 
 									Component.onCompleted: mark.scale = mark.live ? 1 : 0
 									onLiveChanged: (mark.live ? popIn : popOut).restart()
@@ -236,7 +300,7 @@ Item {
 					width: Math.round(Config.lockFieldHeight / 20)
 					height: Math.round(Config.lockFieldHeight / 2)
 					color: Config.foreground
-					visible: root.caretShown && caret.lit
+					visible: root.caretShown && !root.store.selected && caret.lit
 
 					Timer {
 						running: root.caretShown
