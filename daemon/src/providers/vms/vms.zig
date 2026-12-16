@@ -175,6 +175,7 @@ pub const Vms = struct {
 	selected: []u8 = &.{},
 	audio_since_ms: i64 = 0,
 	titles: ?Titles = null,
+	notifications: ?Notify = null,
 	limit: budget.Budget,
 	slept: std.ArrayList([]u8) = .empty,
 	sleep_watch: SleepWatch = undefined,
@@ -212,6 +213,20 @@ pub const Vms = struct {
 
 	pub fn attachTitles(self: *Vms, titles: Titles) void {
 		self.titles = titles;
+	}
+
+	pub const Notify = struct {
+		ctx: *anyopaque,
+		run: *const fn (ctx: *anyopaque, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void,
+	};
+
+	pub fn attachNotifications(self: *Vms, notes: Notify) void {
+		self.notifications = notes;
+	}
+
+	fn notify(self: *Vms, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8) void {
+		const notes = self.notifications orelse return;
+		notes.run(notes.ctx, kind, app, summary, body, -1);
 	}
 
 	pub const Info = struct {
@@ -697,6 +712,7 @@ pub const Vms = struct {
 		try self.list.append(self.allocator, vm);
 		self.mutex.unlock(self.io);
 
+		if (vm.harness.len > 0) self.notify("vm", vm.harness, "Agent created a VM", vm.name);
 		self.hub.publish();
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cid\":{d},\"pid\":{d}}}", .{ vm.name, vm.cid, vm.pid });
@@ -1636,12 +1652,22 @@ pub const Vms = struct {
 		const harness = json.textAt(args, "harness");
 		const session = json.textAt(args, "session");
 		const now = fmt.nowMs(self.io);
+		const Joined = struct {
+			harness: []u8,
+			name: []u8,
+		};
+		var joined: ?Joined = null;
+		defer if (joined) |note| {
+			self.allocator.free(note.harness);
+			self.allocator.free(note.name);
+		};
 
 		if (harness.len > 0) {
 			self.allocator.free(vm.harness);
 			vm.harness = try self.allocator.dupe(u8, harness);
 		}
 		if (session.len > 0) {
+			const changed = !std.mem.eql(u8, vm.session, session);
 			self.allocator.free(vm.session);
 			vm.session = try self.allocator.dupe(u8, session);
 
@@ -1652,12 +1678,25 @@ pub const Vms = struct {
 					vm.session_title = value;
 				}
 			}
+
+			if (changed) {
+				const app = self.allocator.dupe(u8, vm.harness) catch null;
+				if (app) |value| {
+					const vm_name = self.allocator.dupe(u8, vm.name) catch null;
+					if (vm_name) |text| {
+						joined = .{ .harness = value, .name = text };
+					} else {
+						self.allocator.free(value);
+					}
+				}
+			}
 		}
 		if (vm.agent_since_ms == 0) vm.agent_since_ms = now;
 		vm.last_call_ms = now;
 		self.touchUsed(vm, now);
 		self.mutex.unlock(self.io);
 
+		if (joined) |note| self.notify("vm", note.harness, "Agent joined a VM", note.name);
 		self.hub.publish();
 
 		return allocator.dupe(u8, "{}");
@@ -2175,6 +2214,7 @@ pub const Vms = struct {
 		try self.list.append(self.allocator, vm);
 		self.mutex.unlock(self.io);
 
+		if (vm.harness.len > 0) self.notify("vm", vm.harness, "Agent created a VM", vm.name);
 		self.hub.publish();
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cid\":{d},\"pid\":{d},\"backend\":\"sandbox\"}}", .{ vm.name, vm.cid, vm.pid });
@@ -2764,4 +2804,84 @@ test "read returns a field of the named vm and null for a stranger" {
 	try std.testing.expectEqual(Tier.off, vms.tierOf("nope"));
 	try std.testing.expectEqualStrings("/d", vms.diskOf("demo").?);
 	try std.testing.expect(vms.qmpOf("demo") == null);
+}
+
+test "a new agent session posts once and a repeated one does not" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const io = std.testing.io;
+
+	var hub: hubmod.Hub = .{ .allocator = a, .io = io };
+	var vms: Vms = .{
+		.allocator = a,
+		.io = io,
+		.hub = &hub,
+		.limit = .{ .mem_mb = 1, .cores = 1 },
+	};
+	defer vms.list.deinit(a);
+
+	const Sink = struct {
+		count: usize = 0,
+		kind: [16]u8 = undefined,
+		kind_len: usize = 0,
+		app: [32]u8 = undefined,
+		app_len: usize = 0,
+		summary: [32]u8 = undefined,
+		summary_len: usize = 0,
+		body: [32]u8 = undefined,
+		body_len: usize = 0,
+		timeout: i32 = 0,
+
+		fn put(buffer: []u8, len: *usize, value: []const u8) void {
+			len.* = @min(buffer.len, value.len);
+			@memcpy(buffer[0..len.*], value[0..len.*]);
+		}
+
+		fn run(ctx: *anyopaque, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
+			const self: *@This() = @ptrCast(@alignCast(ctx));
+			self.count += 1;
+			put(&self.kind, &self.kind_len, kind);
+			put(&self.app, &self.app_len, app);
+			put(&self.summary, &self.summary_len, summary);
+			put(&self.body, &self.body_len, body);
+			self.timeout = timeout;
+		}
+	};
+
+	var sink: Sink = .{};
+	vms.notifications = .{ .ctx = &sink, .run = Sink.run };
+
+	const vm = try a.create(Vm);
+	vm.* = .{
+		.name = try a.dupe(u8, "demo"),
+		.dir = try a.dupe(u8, ""),
+		.disk = try a.dupe(u8, ""),
+		.agent = try a.dupe(u8, ""),
+		.harness = try a.dupe(u8, ""),
+		.session = try a.dupe(u8, ""),
+		.cid = 3,
+		.cores = 1,
+		.mem_mb = 1,
+		.gl = false,
+		.created_ms = 0,
+		.used_ms = 0,
+	};
+	try vms.list.append(a, vm);
+
+	const first = (try json.parse(a, "{\"name\":\"demo\",\"harness\":\"opencode\",\"session\":\"s1\"}")).value;
+	hub.last_publish_ms.store(0, .monotonic);
+	_ = try vms.agentVm(first, a);
+	try std.testing.expectEqual(@as(usize, 1), sink.count);
+	try std.testing.expectEqualStrings("vm", sink.kind[0..sink.kind_len]);
+	try std.testing.expectEqualStrings("opencode", sink.app[0..sink.app_len]);
+	try std.testing.expectEqualStrings("Agent joined a VM", sink.summary[0..sink.summary_len]);
+	try std.testing.expectEqualStrings("demo", sink.body[0..sink.body_len]);
+	try std.testing.expectEqual(@as(i32, -1), sink.timeout);
+
+	const again = (try json.parse(a, "{\"name\":\"demo\",\"harness\":\"opencode\",\"session\":\"s1\"}")).value;
+	hub.last_publish_ms.store(0, .monotonic);
+	_ = try vms.agentVm(again, a);
+	try std.testing.expectEqual(@as(usize, 1), sink.count);
+	try std.testing.expectEqualStrings("s1", vm.session);
 }

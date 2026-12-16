@@ -400,11 +400,15 @@ fn agentHarness() []const u8 {
 	return "";
 }
 
+fn agentSession() []const u8 {
+	return envText(&.{ "OPENCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_SESSION_ID" });
+}
+
 fn stampVm(io: Io, allocator: Allocator, name: []const u8) void {
 	if (name.len == 0) return;
 
 	const harness = agentHarness();
-	const session = envText(&.{ "OPENCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_SESSION_ID" });
+	const session = agentSession();
 	if (harness.len == 0 and session.len == 0) return;
 
 	const message = callMessage(allocator, "vms", "agent", .{ .name = name, .harness = harness, .session = session }) catch return;
@@ -539,6 +543,11 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 
 	const creates = std.mem.eql(u8, method, "run_scenario") or std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork");
 	if (name.len > 0 and !creates) stampVm(io, allocator, name);
+
+	if (std.mem.eql(u8, method, "create")) {
+		if (fields.map.get("harness") == null) try fields.text("harness", agentHarness());
+		if (fields.map.get("session") == null) try fields.text("session", agentSession());
+	}
 
 	if (std.mem.eql(u8, method, "exec")) {
 		try fields.text("cmd", try std.mem.join(allocator, " ", positional.items));

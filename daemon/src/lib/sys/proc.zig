@@ -95,7 +95,30 @@ pub fn home(io: Io, allocator: Allocator) []const u8 {
 }
 
 pub fn repo(io: Io, allocator: Allocator) []const u8 {
+	if (env(io, allocator, "DOTFILES_REPO")) |dir| {
+		if (dir.len > 0) return dir;
+	}
+
 	return std.fmt.allocPrint(allocator, "{s}/dotfiles", .{home(io, allocator)}) catch "/home/dotfiles";
+}
+
+test "repo prefers a non-empty DOTFILES_REPO and falls back to home dotfiles" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const io = std.testing.io;
+
+	const saved = environ_block;
+	defer environ_block = saved;
+
+	environ_block = "HOME=/home/user\x00DOTFILES_REPO=/srv/checkout\x00";
+	try std.testing.expectEqualStrings("/srv/checkout", repo(io, a));
+
+	environ_block = "HOME=/home/user\x00DOTFILES_REPO=\x00";
+	try std.testing.expectEqualStrings("/home/user/dotfiles", repo(io, a));
+
+	environ_block = "HOME=/home/user\x00";
+	try std.testing.expectEqualStrings("/home/user/dotfiles", repo(io, a));
 }
 
 pub fn selfExe(io: Io, buffer: *[std.Io.Dir.max_path_bytes]u8) []const u8 {

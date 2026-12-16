@@ -51,6 +51,7 @@ const RowOut = struct {
 	appName: []const u8,
 	summary: []const u8,
 	body: []const u8,
+	kind: []const u8,
 	image: []const u8,
 	icon: []const u8,
 	desktopEntry: []const u8,
@@ -72,6 +73,7 @@ const Row = struct {
 	app: []u8,
 	summary: []u8,
 	body: []u8,
+	kind: []u8,
 	image: []u8,
 	icon: []u8,
 	desktop: []u8,
@@ -213,6 +215,7 @@ pub const Notifications = struct {
 			.app = a.dupe(u8, text(note.app)) catch return id,
 			.summary = a.dupe(u8, text(note.summary)) catch return id,
 			.body = a.dupe(u8, text(note.body)) catch return id,
+			.kind = a.dupe(u8, "") catch return id,
 			.image = image,
 			.icon = a.dupe(u8, text(note.icon)) catch return id,
 			.desktop = a.dupe(u8, harness orelse text(note.desktop)) catch return id,
@@ -273,6 +276,7 @@ pub const Notifications = struct {
 		a.free(row.app);
 		a.free(row.summary);
 		a.free(row.body);
+		a.free(row.kind);
 		a.free(row.image);
 		a.free(row.icon);
 		a.free(row.desktop);
@@ -285,15 +289,19 @@ pub const Notifications = struct {
 	}
 
 	pub fn post(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
-		self.insert(app, summary, body, "", timeout, null);
+		self.postKind("", app, summary, body, timeout);
+	}
+
+	pub fn postKind(self: *Notifications, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
+		self.insert(app, summary, body, "", kind, timeout, null);
 	}
 
 	pub fn postAction(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, timeout: i32, action: hook.Hook) void {
-		self.insert(app, summary, body, image, timeout, action);
+		self.insert(app, summary, body, image, "", timeout, action);
 		self.hub.publish();
 	}
 
-	fn insert(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, timeout: i32, action: ?hook.Hook) void {
+	fn insert(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, kind: []const u8, timeout: i32, action: ?hook.Hook) void {
 		const a = self.allocator;
 
 		self.mutex.lockUncancelable(self.io);
@@ -315,6 +323,7 @@ pub const Notifications = struct {
 			.app = a.dupe(u8, app) catch return,
 			.summary = a.dupe(u8, summary) catch return,
 			.body = a.dupe(u8, body) catch return,
+			.kind = a.dupe(u8, kind) catch return,
 			.image = a.dupe(u8, image) catch return,
 			.icon = a.alloc(u8, 0) catch return,
 			.desktop = a.alloc(u8, 0) catch return,
@@ -394,6 +403,7 @@ pub const Notifications = struct {
 				.appName = row.app,
 				.summary = row.summary,
 				.body = row.body,
+				.kind = row.kind,
 				.image = row.image,
 				.icon = row.icon,
 				.desktopEntry = row.desktop,
@@ -427,7 +437,32 @@ test "a finished task lands in the list as a row" {
 	try std.testing.expectEqualStrings("OpenCode", self.rows.items[0].app);
 	try std.testing.expectEqualStrings("Greeting", self.rows.items[0].summary);
 	try std.testing.expectEqualStrings("Task finished", self.rows.items[0].body);
+	try std.testing.expectEqualStrings("", self.rows.items[0].kind);
 	try std.testing.expectEqual(@as(i32, 5000), self.rows.items[0].timeout);
+}
+
+test "a kinded notice renders its kind" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const allocator = arena.allocator();
+	const io = std.testing.io;
+
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	var notes: Notifications = .{ .allocator = allocator, .io = io, .hub = &hub, .scratch = std.heap.ArenaAllocator.init(allocator), .runtime = "/tmp" };
+	const self = &notes;
+
+	self.postKind("vm", "opencode", "Agent created a VM", "demo", -1);
+
+	var buffer: [512]u8 = undefined;
+	var writer = std.Io.Writer.fixed(&buffer);
+	try self.render(&writer);
+
+	const body = writer.buffered();
+	try std.testing.expect(std.mem.indexOf(u8, body, "\"kind\":\"vm\"") != null);
+	try std.testing.expect(std.mem.indexOf(u8, body, "\"appName\":\"opencode\"") != null);
+	try std.testing.expect(std.mem.indexOf(u8, body, "\"summary\":\"Agent created a VM\"") != null);
+	try std.testing.expect(std.mem.indexOf(u8, body, "\"body\":\"demo\"") != null);
 }
 
 test "an internal default action runs on invoke and leaves the borrowed image alone" {

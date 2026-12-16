@@ -309,6 +309,11 @@ fn notifyPost(ctx: *anyopaque, app: []const u8, summary: []const u8, body: []con
 	notes.post(app, summary, body, timeout);
 }
 
+fn notifyPostKind(ctx: *anyopaque, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
+	const notes: *notifications.Notifications = @ptrCast(@alignCast(ctx));
+	notes.postKind(kind, app, summary, body, timeout);
+}
+
 fn shotNote(ctx: *anyopaque, image: []const u8, body: []const u8, ms: i32, click: hook.Hook) void {
 	const notes: *notifications.Notifications = @ptrCast(@alignCast(ctx));
 	notes.postAction("Screenshot", "Screenshot taken", body, image, ms, click);
@@ -603,6 +608,7 @@ fn run(io: std.Io) !void {
 	try hub.add(calendar_provider.provider());
 
 	const vms_provider = try vms.Vms.create(allocator, io, hub);
+	vms_provider.attachNotifications(.{ .ctx = notify_provider, .run = notifyPostKind });
 	vms_provider.attachTitles(.{ .ctx = opencode_provider, .run = opencodeTitle });
 	try hub.add(vms_provider.provider());
 
