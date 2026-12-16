@@ -156,13 +156,6 @@ PanelPage {
 		Yudae.cmd("audio", { mute: { id: node.id, muted: node.muted !== true } });
 	}
 
-	function iconFor(node) {
-		if (!node)
-			return "";
-
-		return AppIcons.iconOf(node.appId, node.appIds);
-	}
-
 	function makeDefault(node) {
 		if (!node)
 			return;
@@ -219,7 +212,7 @@ PanelPage {
 		readonly property bool stream: !!row.node && row.node.isStream === true
 		readonly property bool muted: !!row.node && row.node.muted === true
 		readonly property real volume: root.volumeOf(row.node)
-		readonly property string iconSource: row.stream ? root.iconFor(row.node) : ""
+		readonly property string iconSource: row.stream ? (row.node.icon || "") : ""
 		readonly property real level: Calc.clamp(row.volume / Config.mixerMaxVolume, 0, 1)
 		readonly property int step: Math.round(row.level * Config.mixerStepCount) - 1
 		readonly property real hoverPad: Math.max(0, (row.height - Config.mixerFaderThickness) / 2)

@@ -2,6 +2,7 @@ const std = @import("std");
 const Settings = @import("../../services/settings.zig").Settings;
 const hubmod = @import("../../core/hub.zig");
 const json = @import("../../lib/text/json.zig");
+const iconsmod = @import("../../lib/desktop/icons.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -28,6 +29,8 @@ const Node = struct {
 	description: []u8,
 	binary: []u8,
 	pid: []u8,
+	icon_name: []u8 = &.{},
+	icon: []u8 = &.{},
 	volume: f64,
 	mute: bool,
 	is_stream: bool,
@@ -56,6 +59,7 @@ const NodeOut = struct {
 	description: []const u8,
 	volume: f64,
 	volumeText: []const u8,
+	icon: []const u8,
 	mute: bool,
 	muted: bool,
 	isStream: bool,
@@ -93,6 +97,7 @@ pub const Audio = struct {
 	allocator: Allocator,
 	io: Io,
 	hub: *Hub,
+	resolver: ?*iconsmod.Icons = null,
 	mutex: std.Io.Mutex = .init,
 	sample_mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
@@ -112,12 +117,13 @@ pub const Audio = struct {
 	hold_ms: i64 = 1500,
 	only_playing: bool = true,
 
-	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Audio {
+	pub fn create(allocator: Allocator, io: Io, hub: *Hub, resolver: *iconsmod.Icons) !*Audio {
 		const self = try allocator.create(Audio);
 		self.* = .{
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
+			.resolver = resolver,
 			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
@@ -405,15 +411,30 @@ pub const Audio = struct {
 		self.allocator.free(node.description);
 		self.allocator.free(node.binary);
 		self.allocator.free(node.pid);
+		self.allocator.free(node.icon_name);
+		self.allocator.free(node.icon);
 		self.allocator.free(node.state);
 	}
 
-	fn pidOf(self: *Audio, props: json.Value) []u8 {
-		const value = json.field(props, "application.process.id") orelse return self.allocator.dupe(u8, "") catch &.{};
+	fn pidOf(self: *Audio, props: json.Value, client: ?json.Value) []u8 {
+		const sources = [_]?json.Value{ props, client };
 
-		if (value == .string) return self.allocator.dupe(u8, value.string) catch &.{};
+		for ([_][]const u8{ "application.process.id", "pipewire.sec.pid" }) |key| {
+			for (sources) |maybe| {
+				const source = maybe orelse continue;
+				const value = json.field(source, key) orelse continue;
 
-		return std.fmt.allocPrint(self.allocator, "{d}", .{json.integer(value)}) catch &.{};
+				if (value == .string) {
+					if (value.string.len > 0) return self.allocator.dupe(u8, value.string) catch &.{};
+					continue;
+				}
+
+				const pid = json.integer(value);
+				if (pid > 0) return std.fmt.allocPrint(self.allocator, "{d}", .{pid}) catch &.{};
+			}
+		}
+
+		return self.allocator.dupe(u8, "") catch &.{};
 	}
 
 	fn sample(self: *Audio) void {
@@ -470,6 +491,17 @@ pub const Audio = struct {
 			route_count += 1;
 		}
 
+		var clients: std.AutoHashMapUnmanaged(i64, json.Value) = .empty;
+
+		for (dump) |entry| {
+			if (!std.mem.eql(u8, json.textAt(entry, "type"), "PipeWire:Interface:Client")) continue;
+
+			const info = json.field(entry, "info") orelse continue;
+			const props = json.field(info, "props") orelse continue;
+			const id = json.integer(json.field(entry, "id"));
+			if (id > 0) clients.put(arena.allocator(), id, props) catch {};
+		}
+
 		var next: std.ArrayListUnmanaged(Node) = .empty;
 		var sink: i64 = 0;
 		var source: i64 = 0;
@@ -520,12 +552,18 @@ pub const Audio = struct {
 				}
 			}
 
-			var app = json.textAt(props, "application.name");
+			const client_id = json.integer(json.field(props, "client.id"));
+			const client: ?json.Value = if (client_id > 0) clients.get(client_id) else null;
+
+			var app = propText(props, client, "application.name");
 			if (app.len == 0) app = json.textAt(props, "node.description");
 			if (app.len == 0) app = name;
 
 			var description = json.textAt(props, "node.description");
 			if (description.len == 0) description = app;
+
+			const binary = propText(props, client, "application.process.binary");
+			const icon_name = propText(props, client, "application.icon_name");
 
 			if (std.mem.eql(u8, name, sink_name)) sink = json.integer(json.field(entry, "id"));
 			if (std.mem.eql(u8, name, source_name)) source = json.integer(json.field(entry, "id"));
@@ -549,8 +587,10 @@ pub const Audio = struct {
 				.app = self.allocator.dupe(u8, app) catch continue,
 				.class = self.allocator.dupe(u8, class) catch continue,
 				.description = self.allocator.dupe(u8, description) catch continue,
-				.binary = self.allocator.dupe(u8, json.textAt(props, "application.process.binary")) catch continue,
-				.pid = self.pidOf(props),
+				.binary = self.allocator.dupe(u8, binary) catch continue,
+				.pid = self.pidOf(props, client),
+				.icon_name = self.allocator.dupe(u8, icon_name) catch continue,
+				.icon = self.allocator.dupe(u8, "") catch continue,
 				.volume = @round(volume * 1000) / 1000,
 				.mute = mute,
 				.is_stream = std.mem.startsWith(u8, class, "Stream/"),
@@ -582,6 +622,8 @@ pub const Audio = struct {
 		const now = std.Io.Clock.real.now(self.io).toMilliseconds();
 
 		for (next.items) |*node| {
+			var icon: ?[]u8 = null;
+
 			for (self.nodes.items) |old| {
 				if (old.id != node.id) continue;
 
@@ -597,7 +639,17 @@ pub const Audio = struct {
 				} else {
 					node.shown_until = old.shown_until;
 				}
+
+				if (sameMetadata(old, node.*)) icon = old.icon;
 			}
+
+			const resolved: []u8 = if (icon) |kept|
+				self.allocator.dupe(u8, kept) catch &.{}
+			else
+				self.resolveIcon(node.*);
+
+			self.allocator.free(node.icon);
+			node.icon = resolved;
 		}
 
 		const changed = !sameNodes(self.nodes.items, next.items, self.sink, sink) or
@@ -613,6 +665,34 @@ pub const Audio = struct {
 		self.mutex.unlock(self.io);
 
 		return changed;
+	}
+
+	fn resolveIcon(self: *Audio, node: Node) []u8 {
+		const resolver = self.resolver orelse return self.allocator.dupe(u8, "") catch &.{};
+		if (!node.is_stream) return self.allocator.dupe(u8, "") catch &.{};
+
+		var found = resolver.lookup(node.icon_name);
+
+		if (found.path.len == 0 and node.pid.len > 0) {
+			const pid = std.fmt.parseInt(i64, node.pid, 10) catch 0;
+			if (pid > 0) found = resolver.lookupPid(pid);
+		}
+
+		if (found.path.len == 0) {
+			var arena = std.heap.ArenaAllocator.init(self.allocator);
+			defer arena.deinit();
+
+			const ids = appIds(arena.allocator(), node) catch &.{};
+
+			for (ids) |id| {
+				found = resolver.lookup(id);
+				if (found.path.len > 0) break;
+			}
+		}
+
+		if (found.path.len == 0) return self.allocator.dupe(u8, "") catch &.{};
+
+		return std.fmt.allocPrint(self.allocator, "file://{s}", .{found.path}) catch &.{};
 	}
 
 	pub fn step(self: *Audio, delta: f64) void {
@@ -730,6 +810,7 @@ pub const Audio = struct {
 				.description = node.description,
 				.volume = node.volume,
 				.volumeText = try percentText(arena, node.volume),
+				.icon = node.icon,
 				.mute = node.mute,
 				.muted = node.mute,
 				.isStream = node.is_stream,
@@ -764,6 +845,15 @@ pub const Audio = struct {
 		}, .{})});
 	}
 };
+
+fn propText(props: json.Value, client: ?json.Value, key: []const u8) []const u8 {
+	const own = json.textAt(props, key);
+	if (own.len > 0) return own;
+
+	const other = client orelse return "";
+
+	return json.textAt(other, key);
+}
 
 fn deviceList(arena: Allocator, nodes: []const Node, sink: bool, active: i64) ![]DeviceOut {
 	var list: std.ArrayListUnmanaged(DeviceOut) = .empty;
@@ -822,17 +912,26 @@ fn digitRun(text: []const u8) ?[]const u8 {
 	return null;
 }
 
+fn sameMetadata(a: Node, b: Node) bool {
+	return std.mem.eql(u8, a.name, b.name) and
+		std.mem.eql(u8, a.app, b.app) and
+		std.mem.eql(u8, a.description, b.description) and
+		std.mem.eql(u8, a.binary, b.binary) and
+		std.mem.eql(u8, a.pid, b.pid) and
+		std.mem.eql(u8, a.icon_name, b.icon_name) and
+		a.is_stream == b.is_stream;
+}
+
 fn sameNodes(a: []const Node, b: []const Node, sink_a: i64, sink_b: i64) bool {
 	if (a.len != b.len or sink_a != sink_b) return false;
 
 	for (a, b) |old, new| {
 		if (old.id != new.id) return false;
 		if (old.mute != new.mute) return false;
-		if (old.is_stream != new.is_stream or old.is_sink != new.is_sink) return false;
+		if (old.is_sink != new.is_sink) return false;
 		if (@abs(old.volume - new.volume) > 0.0005) return false;
 		if (!std.mem.eql(u8, old.state, new.state)) return false;
-		if (!std.mem.eql(u8, old.name, new.name)) return false;
-		if (!std.mem.eql(u8, old.app, new.app)) return false;
+		if (!sameMetadata(old, new)) return false;
 	}
 
 	return true;
@@ -908,6 +1007,38 @@ test "pw-dump maps to the mixer shape" {
 
 	const silent = audio.nodes.items[4];
 	try std.testing.expectEqual(@as(f64, 0), silent.volume);
+}
+
+const client_fixture =
+	\\[
+	\\ {"id":90,"type":"PipeWire:Interface:Client","info":{"props":{
+	\\   "application.name":"Clip App","application.process.binary":"clip-bin",
+	\\   "application.icon_name":"clip-icon","pipewire.sec.pid":4321}}},
+	\\ {"id":91,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{
+	\\   "media.class":"Stream/Output/Audio","node.name":"stream","node.description":"stream",
+	\\   "client.id":90},"params":{"Props":[{"volume":1.0,"mute":false}]}}}
+	\\]
+;
+
+test "a stream fills its app fields from its client" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	var audio: Audio = .{
+		.allocator = arena.allocator(),
+		.io = std.Io.Threaded.global_single_threaded.io(),
+		.hub = undefined,
+		.scratch = std.heap.ArenaAllocator.init(std.testing.allocator),
+	};
+
+	try std.testing.expect(audio.apply(client_fixture));
+	try std.testing.expectEqual(@as(usize, 1), audio.nodes.items.len);
+
+	const node = audio.nodes.items[0];
+	try std.testing.expectEqualStrings("Clip App", node.app);
+	try std.testing.expectEqualStrings("clip-bin", node.binary);
+	try std.testing.expectEqualStrings("4321", node.pid);
+	try std.testing.expectEqualStrings("clip-icon", node.icon_name);
 }
 
 test "only audio objects wake the mixer" {

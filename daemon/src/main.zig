@@ -541,7 +541,8 @@ fn run(io: std.Io) !void {
 	weather_provider.attachNetwork(.{ .ctx = network_provider, .online = networkOnline });
 	try hub.add(network_provider.provider());
 
-	const audio_provider = try audio.Audio.create(allocator, io, hub);
+	const icon_resolver = try iconsmod.Icons.create(allocator, io);
+	const audio_provider = try audio.Audio.create(allocator, io, hub, icon_resolver);
 	try hub.add(audio_provider.provider());
 
 	const wallpaper_provider = try wallpaper.Wallpaper.create(allocator, io, hub);
@@ -588,7 +589,6 @@ fn run(io: std.Io) !void {
 	const subscriptions_provider = try subscriptions.Subscriptions.create(allocator, io, hub, opencode_provider, codex_provider, claude_provider);
 	try hub.add(subscriptions_provider.provider());
 
-	const icon_resolver = try iconsmod.Icons.create(allocator, io);
 	const icons_provider = try icons.Icons.create(allocator, io, hub, icon_resolver);
 	icons_provider.attach(apps_provider);
 	try hub.add(icons_provider.provider());
