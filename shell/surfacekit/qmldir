@@ -6,3 +6,4 @@ PanelRow 1.0 PanelRow.qml
 PanelFooter 1.0 PanelFooter.qml
 ProcessPanel 1.0 ProcessPanel.qml
 Overlay 1.0 Overlay.qml
+LiquidEdge 1.0 LiquidEdge.qml

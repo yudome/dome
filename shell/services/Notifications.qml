@@ -43,6 +43,13 @@ QtObject {
 
 	onSourceChanged: root.announce()
 
+	function timeoutOf(notification) {
+		if (notification && notification.urgent === true)
+			return 0;
+
+		return notification && notification.timeout > 0 ? notification.timeout : Config.notifyTimeout;
+	}
+
 	function dismiss(row) {
 		if (row)
 			Yudae.cmd("notifications", { dismiss: row.id });

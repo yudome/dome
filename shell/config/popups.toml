@@ -31,6 +31,13 @@ popupBorderWidth = 1
 panelPadding = 12  # 4..32
 volumeOsdMs = 1500
 
+[liquid]
+liquidInMs = 500
+liquidOutMs = 350
+liquidSlope = 138
+liquidIconBox = 32
+liquidRadius = 8
+
 # Tooltips
 [tooltip]
 tooltipOffsetX = 0

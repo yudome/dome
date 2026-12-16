@@ -28,6 +28,9 @@ BarStat {
 	}
 
 	function toast(notification) {
+		if (notification && notification.kind === "vm")
+			return;
+
 		if (root.isPopupOpen()) {
 			toastTimer.stop();
 			return;
@@ -42,12 +45,14 @@ BarStat {
 				root.openPopup();
 		}
 
-		if (notification && notification.urgent === true) {
+		const timeout = Notifications.timeoutOf(notification);
+
+		if (timeout <= 0) {
 			toastTimer.stop();
 			return;
 		}
 
-		toastTimer.interval = notification && notification.timeout > 0 ? notification.timeout : Config.notifyTimeout;
+		toastTimer.interval = timeout;
 		toastTimer.restart();
 	}
 

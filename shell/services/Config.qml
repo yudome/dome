@@ -455,6 +455,12 @@ QtObject {
 	readonly property var notifyDismissKey: settings.notifyDismissKey
 	readonly property var notifyClearKey: settings.notifyClearKey
 
+	readonly property var liquidInMs: settings.liquidInMs
+	readonly property var liquidOutMs: settings.liquidOutMs
+	readonly property var liquidSlope: settings.liquidSlope
+	readonly property var liquidIconBox: settings.liquidIconBox
+	readonly property var liquidRadius: settings.liquidRadius
+
 	// contribution graph
 	readonly property var contribBase: settings.contribBase
 	readonly property var contribEmpty: settings.contribEmpty

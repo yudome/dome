@@ -4,6 +4,7 @@ import QtQuick
 import qs
 import qs.ui
 import qs.appkit
+import qs.surfacekit
 
 AppPage {
 	id: root
@@ -506,6 +507,75 @@ AppPage {
 			Braille {
 				anchors.right: parent.right
 				anchors.verticalCenter: parent.verticalCenter
+			}
+		}
+
+		Item {
+			width: parent.width
+			height: variants.implicitHeight + Config.gapsOut * 2
+
+			Column {
+				id: variants
+
+				width: parent.width
+				spacing: Config.gapsIn
+
+				Column {
+					width: parent.width
+					spacing: Config.gapsIn
+
+					Label {
+						width: parent.width
+						text: "LiquidEdge"
+					}
+
+					Label {
+						width: parent.width
+						role: "caption"
+						text: "Progress follows Slider"
+					}
+				}
+
+				Row {
+					spacing: Config.gapsOut
+
+					Repeater {
+						model: [
+							{ edge: "top", curves: "left", label: "top/left" },
+							{ edge: "top", curves: "both", label: "top/both" },
+							{ edge: "bottom", curves: "right", label: "bottom/right" }
+						]
+
+						delegate: Column {
+							id: cell
+
+							required property var modelData
+
+							width: (variants.width - Config.gapsOut * 2) / 3
+							spacing: Config.gapsIn
+
+							Item {
+								width: parent.width
+								height: Config.notifyRowHeight * 2
+
+								LiquidEdge {
+									anchors.fill: parent
+									progress: root.level
+									edge: cell.modelData.edge
+									curves: cell.modelData.curves
+									fill: Config.foreground
+								}
+							}
+
+							Label {
+								width: parent.width
+								role: "caption"
+								horizontalAlignment: Text.AlignHCenter
+								text: cell.modelData.label
+							}
+						}
+					}
+				}
 			}
 		}
 

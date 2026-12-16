@@ -9,6 +9,7 @@ import qs.services
 import "bar"
 import "features/launcher"
 import "features/screenshot"
+import "features/vmnotice"
 import "lockscreen"
 import "features/wallpaper"
 
@@ -346,6 +347,10 @@ ShellRoot {
 	}
 
 	ShotThumb {
+	}
+
+	VmNotice {
+		barEdge: bars.instances.length > 0 ? bars.instances[0].outerMargin + bars.instances[0].implicitHeight : 0
 	}
 
 	PluginHost {
