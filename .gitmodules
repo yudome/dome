@@ -1,3 +1,6 @@
+[submodule "apps/oculus"]
+	path = apps/oculus
+	url = https://github.com/yudome/oculus
 [submodule "config/nvim"]
 	path = config/nvim
 	url = https://github.com/yudome/nvim-dotfiles

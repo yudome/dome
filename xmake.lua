@@ -29,6 +29,19 @@ add_moduledirs("xmake")
 
 includes("daemon", "shell", "plugins", "vm")
 
+target("oculus")
+	set_kind("phony")
+	set_installdir(yudae_prefix())
+	on_build(function ()
+		os.execv("xmake", { "build", "-P", ".", "-y", "oculus" }, { curdir = path.join(os.scriptdir(), "apps", "oculus") })
+	end)
+	on_install(function (target_)
+		os.execv("xmake", { "install", "-P", ".", "-y", "oculus" }, {
+			curdir = path.join(os.scriptdir(), "apps", "oculus"),
+			envs = { PREFIX = target_:installdir() },
+		})
+	end)
+
 target("hypr-check")
 	set_kind("phony")
 	set_default(false)
