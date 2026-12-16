@@ -5,7 +5,9 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const extensions = [_][]const u8{ ".png", ".svg", ".xpm" };
+const prism_extensions = [_][]const u8{ ".png", ".svg", ".jpg", ".jpeg", ".ico", ".gif", ".webp" };
 const max_rank: u32 = 4096;
+const max_proc_file = 64 * 1024;
 
 pub const Icons = struct {
 	allocator: Allocator,
@@ -311,6 +313,8 @@ pub const Icons = struct {
 		var hops: usize = 0;
 
 		while (current > 1 and hops < 8) : (hops += 1) {
+			if (self.prismIcon(current)) |hit| return hit;
+
 			const comm_path = std.fmt.allocPrint(self.allocator, "/proc/{d}/comm", .{current}) catch return .{};
 			defer self.allocator.free(comm_path);
 
@@ -334,6 +338,57 @@ pub const Icons = struct {
 		}
 
 		return .{};
+	}
+
+	fn prismIcon(self: *Icons, pid: i64) ?Found {
+		const environ_path = std.fmt.allocPrint(self.allocator, "/proc/{d}/environ", .{pid}) catch return null;
+		defer self.allocator.free(environ_path);
+
+		const environ = proc.readFileLimit(self.io, self.allocator, environ_path, max_proc_file) catch return null;
+		defer self.allocator.free(environ);
+
+		const dir = proc.envFrom(environ, "INST_DIR") orelse return null;
+		if (dir.len == 0) return null;
+
+		const cfg_path = std.fmt.allocPrint(self.allocator, "{s}/instance.cfg", .{dir}) catch return null;
+		defer self.allocator.free(cfg_path);
+
+		const cfg = proc.readFileLimit(self.io, self.allocator, cfg_path, max_proc_file) catch return null;
+		defer self.allocator.free(cfg);
+
+		const key = prismIconKey(cfg) orelse return null;
+
+		const prism_data = if (std.fs.path.dirname(dir)) |instances_dir| std.fs.path.dirname(instances_dir) orelse "" else "";
+		var icons_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const icons_dir = if (prism_data.len > 0) std.fmt.bufPrint(&icons_buf, "{s}/icons", .{prism_data}) catch "" else "";
+		const bases = [_][]const u8{ dir, icons_dir };
+		var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+
+		for (bases) |base| {
+			if (base.len == 0) continue;
+
+			if (std.mem.indexOfScalar(u8, key, '.') != null) {
+				const path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ base, key }) catch continue;
+				if (proc.exists(self.io, path)) return .{ .path = self.intern(path) orelse return null };
+			}
+
+			for (prism_extensions) |ext| {
+				const path = std.fmt.bufPrint(&path_buf, "{s}/{s}{s}", .{ base, key, ext }) catch continue;
+				if (proc.exists(self.io, path)) return .{ .path = self.intern(path) orelse return null };
+			}
+		}
+
+		return null;
+	}
+
+	fn intern(self: *Icons, path: []const u8) ?[]const u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		if (self.files.get(path)) |stored| return stored;
+		if (!self.putMap(&self.files, path, path)) return null;
+
+		return self.files.get(path) orelse null;
 	}
 };
 
@@ -398,6 +453,15 @@ fn categoryIcon(files: *std.StringHashMapUnmanaged([]u8), body: []const u8) ?[]c
 }
 
 fn entryValue(body: []const u8, wanted: []const u8) ?[]const u8 {
+	return sectionValue(body, "[Desktop Entry]", wanted);
+}
+
+fn prismIconKey(cfg: []const u8) ?[]const u8 {
+	const key = sectionValue(cfg, "[General]", "iconKey") orelse return null;
+	return if (key.len > 0) key else null;
+}
+
+fn sectionValue(body: []const u8, section: []const u8, wanted: []const u8) ?[]const u8 {
 	var in_entry = false;
 
 	var lines = std.mem.splitScalar(u8, body, '\n');
@@ -408,7 +472,7 @@ fn entryValue(body: []const u8, wanted: []const u8) ?[]const u8 {
 		if (line.len == 0 or line[0] == '#' or line[0] == ';') continue;
 
 		if (line[0] == '[') {
-			in_entry = std.mem.eql(u8, line, "[Desktop Entry]");
+			in_entry = std.mem.eql(u8, line, section);
 			continue;
 		}
 
@@ -547,4 +611,14 @@ test "a desktop id answers to its tail and name" {
 test "the parent pid is read out of stat" {
 	try std.testing.expectEqual(@as(?i64, 12), parentOf("123 (name with space) S 12 123 123 0 -1"));
 	try std.testing.expect(parentOf("garbage") == null);
+}
+
+test "a prism instance names its icon from env and config" {
+	const environ = "HOME=/tmp\x00INST_DIR=/tmp/launcher/instances/pack\x00";
+	const cfg = "[General]\nname=Pack\niconKey=pack_icon\n[UI]\niconKey=other\n";
+
+	try std.testing.expectEqualStrings("/tmp/launcher/instances/pack", proc.envFrom(environ, "INST_DIR").?);
+	try std.testing.expectEqualStrings("pack_icon", prismIconKey(cfg).?);
+	try std.testing.expect(prismIconKey("[General]\nname=Pack\n") == null);
+	try std.testing.expect(prismIconKey("[General]\niconKey=\n") == null);
 }
