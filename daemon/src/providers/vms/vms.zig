@@ -78,6 +78,7 @@ const Vm = struct {
 	cgroup: ?cgroup.Cgroup = null,
 	created_ms: i64,
 	used_ms: i64,
+	saved_used_ms: i64 = 0,
 	destroy_ms: i64 = 0,
 	cpu_ticks: u64 = 0,
 	cpu_ms: i64 = 0,
@@ -379,7 +380,7 @@ pub const Vms = struct {
 		}
 
 		vm.tier = .hot;
-		vm.used_ms = fmt.nowMs(self.io);
+		self.touchUsed(vm, fmt.nowMs(self.io));
 		const client = vm.qmp;
 		const cid = vm.cid;
 		self.mutex.unlock(self.io);
@@ -391,6 +392,12 @@ pub const Vms = struct {
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
 
 		if (previous == .warm or previous == .parked) self.syncGuestClock(cid);
+	}
+
+	fn touchUsed(self: *Vms, vm: *Vm, now: i64) void {
+		vm.used_ms = now;
+		if (now - vm.saved_used_ms < used_save_ms) return;
+		self.writeMeta(vm);
 	}
 
 	/// Conduit restarts its device on the next QMP cont and drops the guest's
@@ -554,7 +561,6 @@ pub const Vms = struct {
 			const target = tiers.next(vm.tier, vm.used_ms, vm.cpu_pct, now);
 			if (target != vm.tier) {
 				vm.tier = target;
-				vm.used_ms = now;
 				changed = true;
 				switch (target) {
 					.warm => {
@@ -577,7 +583,7 @@ pub const Vms = struct {
 				}
 			}
 
-			if (idleDestroy(vm.destroy_ms, vm.used_ms, now)) {
+			if (vm.tier == .off and vm.pid == 0 and idleDestroy(vm.destroy_ms, vm.used_ms, now)) {
 				const copy = self.allocator.dupe(u8, vm.name) catch continue;
 				doomed.append(self.allocator, copy) catch self.allocator.free(copy);
 			}
@@ -620,7 +626,7 @@ pub const Vms = struct {
 			}
 
 			const boot = existing.tier == .off;
-			existing.used_ms = fmt.nowMs(self.io);
+			if (boot) existing.used_ms = fmt.nowMs(self.io) else self.touchUsed(existing, fmt.nowMs(self.io));
 			self.mutex.unlock(self.io);
 
 			if (boot) {
@@ -1014,6 +1020,8 @@ pub const Vms = struct {
 
 			const alive = pid > 0 and proc.running(self.io, self.allocator, pid);
 			const is_sandbox = record.sandbox;
+			const now = fmt.nowMs(self.io);
+			const meta_mtime_ms = fileMtimeMs(self.io, meta_path) orelse 0;
 			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch {
 				arena.deinit();
 				continue;
@@ -1044,8 +1052,9 @@ pub const Vms = struct {
 					const apid = record.audio_pid;
 					break :blk if (apid > 0 and proc.running(self.io, self.allocator, apid)) apid else 0;
 				} },
-				.created_ms = fmt.nowMs(self.io),
-				.used_ms = fmt.nowMs(self.io),
+				.created_ms = now,
+				.used_ms = recoveredUsedMs(alive, record.used_ms, meta_mtime_ms, now),
+				.saved_used_ms = record.used_ms orelse 0,
 				.destroy_ms = record.destroy_ms orelse idleDestroyDefault(),
 			};
 
@@ -1099,8 +1108,10 @@ pub const Vms = struct {
 			.base = stamp.base orelse "",
 			.dirty = stamp.dirty,
 			.packages = stamp.packages orelse "",
+			.used_ms = vm.used_ms,
 			.destroy_ms = vm.destroy_ms,
 		});
+		vm.saved_used_ms = vm.used_ms;
 	}
 
 	fn haltVm(self: *Vms, vm: *Vm) void {
@@ -1252,7 +1263,7 @@ pub const Vms = struct {
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
 
 		vm.tier = .warm;
-		vm.used_ms = fmt.nowMs(self.io);
+		self.touchUsed(vm, fmt.nowMs(self.io));
 		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"warm\"}}", .{vm.name}) catch {
 			self.mutex.unlock(self.io);
 			return error.OutOfMemory;
@@ -1284,7 +1295,7 @@ pub const Vms = struct {
 		}
 
 		vm.tier = .parked;
-		vm.used_ms = fmt.nowMs(self.io);
+		self.touchUsed(vm, fmt.nowMs(self.io));
 		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"parked\"}}", .{vm.name}) catch {
 			self.mutex.unlock(self.io);
 			return error.OutOfMemory;
@@ -1313,7 +1324,7 @@ pub const Vms = struct {
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
 
 		vm.tier = .hot;
-		vm.used_ms = fmt.nowMs(self.io);
+		self.touchUsed(vm, fmt.nowMs(self.io));
 		const cid = vm.cid;
 		self.mutex.unlock(self.io);
 
@@ -1644,7 +1655,7 @@ pub const Vms = struct {
 		}
 		if (vm.agent_since_ms == 0) vm.agent_since_ms = now;
 		vm.last_call_ms = now;
-		vm.used_ms = now;
+		self.touchUsed(vm, now);
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
@@ -1657,7 +1668,7 @@ pub const Vms = struct {
 
 		const vm = try self.lockVm(name);
 		vm.controller = "human";
-		vm.used_ms = fmt.nowMs(self.io);
+		self.touchUsed(vm, fmt.nowMs(self.io));
 		self.allocator.free(self.selected);
 		self.selected = try self.allocator.dupe(u8, vm.name);
 		const cid = vm.cid;
@@ -2385,7 +2396,7 @@ pub const Vms = struct {
 	fn sandboxView(self: *Vms, name: []const u8, show: bool, allocator: Allocator) ![]u8 {
 		const vm = try self.lockVm(name);
 		vm.controller = if (show) "human" else "agent";
-		vm.used_ms = fmt.nowMs(self.io);
+		self.touchUsed(vm, fmt.nowMs(self.io));
 		const init_pid = vm.init_pid;
 		self.mutex.unlock(self.io);
 
@@ -2619,9 +2630,22 @@ fn validName(name: []const u8) bool {
 	return true;
 }
 
+const used_save_ms: i64 = 60000;
+
 fn idleDestroyDefault() i64 {
 	const raw = std.c.getenv("YUDAE_VM_IDLE_DESTROY_MS") orelse return 86400000;
 	return @max(std.fmt.parseInt(i64, std.mem.span(raw), 10) catch 86400000, 0);
+}
+
+fn fileMtimeMs(io: Io, path: []const u8) ?i64 {
+	const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+	return @intCast(@divTrunc(stat.mtime.nanoseconds, std.time.ns_per_ms));
+}
+
+fn recoveredUsedMs(alive: bool, recorded: ?i64, mtime_ms: i64, now: i64) i64 {
+	if (alive) return now;
+	if (recorded) |value| return value;
+	return if (mtime_ms > 0 and mtime_ms <= now) mtime_ms else now;
 }
 
 fn destroyIdleOf(args: json.Value) i64 {
@@ -2667,6 +2691,14 @@ fn buttonEvent(client: *qmp.Qmp, allocator: Allocator, button: []const u8, down:
 	try writer.writeAll("}}]}");
 
 	_ = client.execute(allocator, "input-send-event", body.written()) catch return error.InputFailed;
+}
+
+test "a dead recovered vm keeps its recorded use time or falls back to the meta mtime" {
+	try std.testing.expectEqual(@as(i64, 900), recoveredUsedMs(true, 100, 500, 900));
+	try std.testing.expectEqual(@as(i64, 100), recoveredUsedMs(false, 100, 500, 900));
+	try std.testing.expectEqual(@as(i64, 500), recoveredUsedMs(false, null, 500, 900));
+	try std.testing.expectEqual(@as(i64, 900), recoveredUsedMs(false, null, 0, 900));
+	try std.testing.expectEqual(@as(i64, 900), recoveredUsedMs(false, null, 1000, 900));
 }
 
 test "the vm json carries the agent fields" {

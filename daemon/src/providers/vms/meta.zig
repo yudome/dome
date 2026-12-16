@@ -19,6 +19,7 @@ pub const Record = struct {
 	base: []const u8 = "",
 	dirty: bool = false,
 	packages: []const u8 = "",
+	used_ms: i64 = 0,
 	destroy_ms: i64,
 };
 
@@ -72,7 +73,7 @@ pub fn encode(w: *std.Io.Writer, record: Record) !void {
 	}
 	try w.print(",\"dirty\":{s},\"packages\":", .{if (record.dirty) "true" else "false"});
 	try std.json.Stringify.encodeJsonString(record.packages, .{}, w);
-	try w.print(",\"destroyMs\":{d}}}", .{record.destroy_ms});
+	try w.print(",\"usedMs\":{d},\"destroyMs\":{d}}}", .{ record.used_ms, record.destroy_ms });
 }
 
 pub fn write(io: std.Io, allocator: std.mem.Allocator, dir: []const u8, record: Record) void {
@@ -98,6 +99,7 @@ pub const Parsed = struct {
 	cid: u32,
 	cores: u32,
 	mem_mb: u32,
+	used_ms: ?i64,
 	destroy_ms: ?i64,
 };
 
@@ -120,6 +122,7 @@ pub fn parse(value: json.Value) ?Parsed {
 		.cid = @intCast(@max(json.integer(json.field(value, "cid")), 3)),
 		.cores = @intCast(@max(json.integer(json.field(value, "cores")), @as(i64, if (sandbox) 0 else 1))),
 		.mem_mb = @intCast(@max(json.integer(json.field(value, "memMb")), @as(i64, if (sandbox) 0 else 512))),
+		.used_ms = if (json.field(value, "usedMs")) |v| @max(json.integer(v), 0) else null,
 		.destroy_ms = if (json.field(value, "destroyMs")) |v| @max(json.integer(v), 0) else null,
 	};
 }
@@ -140,6 +143,7 @@ test "a written record reads back the same" {
 		.harness = "h",
 		.session = "s",
 		.session_title = "t",
+		.used_ms = 1234,
 		.destroy_ms = 500,
 	});
 
@@ -153,6 +157,7 @@ test "a written record reads back the same" {
 	try std.testing.expectEqual(@as(i32, 9), got.audio_pid);
 	try std.testing.expect(got.nvidia and got.gl and !got.sandbox);
 	try std.testing.expectEqual(@as(?i64, 500), got.destroy_ms);
+	try std.testing.expectEqual(@as(?i64, 1234), got.used_ms);
 }
 
 test "a record without a name is rejected and sandbox sizes may be zero" {
@@ -165,4 +170,5 @@ test "a record without a name is rejected and sandbox sizes may be zero" {
 	const got = parse(box.value).?;
 	try std.testing.expectEqual(@as(u32, 0), got.cores);
 	try std.testing.expectEqual(@as(?i64, null), got.destroy_ms);
+	try std.testing.expectEqual(@as(?i64, null), got.used_ms);
 }
