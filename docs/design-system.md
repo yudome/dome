@@ -63,7 +63,7 @@ Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 1
 
 ### Icons
 
-Every glyph is `iconX` in `config/icons.toml`, mirrored as `Config.iconX`, plus the `icons` name map (`Config.glyph(name)`). Look up before adding; never a second glyph for the same thing. The VM app, its machines and its launcher entry share `vm`; Disk uses `disk`, Settings `settings`. Glyphs are drawn through `Icon` (any slot) or `Glyph` (font glyph content), never a bare `Text`.
+Every glyph is `iconX` in `config/icons.toml`, mirrored as `Config.iconX`, plus the `icons` name map (`Config.glyph(name)`). Look up before adding; never a second glyph for the same thing. Settings uses `settings`. Glyphs are drawn through `Icon` (any slot) or `Glyph` (font glyph content), never a bare `Text`.
 
 ## Components
 

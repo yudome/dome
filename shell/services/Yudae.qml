@@ -23,7 +23,6 @@ QtObject {
 		property var bar
 		property var calendar
 		property var codex
-		property var disk
 		property var display
 		property var github
 		property var icons
@@ -42,7 +41,6 @@ QtObject {
 		property var system
 		property var tailscale
 		property var tray
-		property var vms
 		property var wallpaper
 		property var weather
 		property var windows
@@ -116,8 +114,6 @@ QtObject {
 
 	readonly property var audio: root.parts.audio || ({})
 	readonly property var audioNodes: root.audio.nodes || []
-	readonly property var vms: root.parts.vms || ({ budget: {}, list: [] })
-	readonly property var diskState: root.parts.disk || ({})
 
 	property var pending: []
 

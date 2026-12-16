@@ -480,8 +480,6 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		const start = try vmCall(view_allocator, "start", rest[0]);
 		_ = roundTrip(io, view_allocator, start, true) catch {};
 
-		if (std.mem.indexOf(u8, result, "\"backend\":\"sandbox\"") == null) app(io, &.{ "yudae", "app", "open", "vms", "--vm", rest[0] }) catch {};
-
 		show(io, result);
 		return;
 	}

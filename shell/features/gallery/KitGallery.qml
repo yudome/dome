@@ -47,7 +47,7 @@ AppPage {
 
 				Icon {
 					size: Metrics.headingSize
-					name: "disk"
+					name: "cpu"
 				}
 
 				Icon {
@@ -396,7 +396,7 @@ AppPage {
 
 				NavItem {
 					width: parent.width / 2 - Metrics.gapSmall / 2
-					icon: "disk"
+					icon: "cpu"
 					text: "Selected"
 					selected: true
 				}
@@ -522,7 +522,7 @@ AppPage {
 				width: Metrics.controlWidth * 0.75
 				height: implicitHeight
 				current: "wake"
-				entries: [{ label: "Wake", icon: "sun", value: "wake" }, { label: "Stop", icon: "powerOff", enabled: false }, { label: "Destroy", confirmLabel: Config.vmDestroyConfirm, hint: Config.vmDestroyHint, icon: "close", danger: true, confirm: true }]
+				entries: [{ label: "Wake", icon: "sun", value: "wake" }, { label: "Stop", icon: "powerOff", enabled: false }, { label: "Destroy", confirmLabel: "Confirm destroy", hint: "This cannot be undone", icon: "close", danger: true, confirm: true }]
 			}
 		}
 	}

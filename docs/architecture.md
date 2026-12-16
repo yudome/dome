@@ -20,8 +20,8 @@ dotfiles/
     ui/              generic primitives: icons, text, controls, rows, overlays, data visuals, scroll
     appkit/          app chrome: AppWindow, AppScaffold, AppHeader, AppSidebar, AppPage, Metrics, Motion
     surfacekit/      every non-app surface: Overlay window, popup chrome (PanelPage, PanelHeader, PanelRow, PanelFooter, ProcessPanel)
-    app-<name>.qml   one entry per app (vms, disk, gallery); `yudae app open <name>` runs it
-    native/          Yudae.Native C++ QML module (VmDisplay, WallVideo, GridSource) + yudae-pump
+    app-<name>.qml   one entry per app (gallery); `yudae app open <name>` runs it
+    native/          Yudae.Native C++ QML module (WallVideo, GridSource) + yudae-pump
     lockscreen ->    symlink to ../lockscreen so its QML resolves `qs`
     config/          one TOML per settings category; icons.toml holds every glyph
   lockscreen/        the lock screen and the greeter: one Surface, PAM or greetd auth, video backdrop, greeter Hyprland config
@@ -79,4 +79,4 @@ xmake orchestrates, it does not replace the real builders.
 
 `xmake` drives Zig directly for the daemon, the launcher index and the cover tool, and the system `make` for hypr plugins. The build time, binary size and cache size go to `.bench/build.jsonl` in `after_build`, and the daemon cache is pruned over `YUDA_BUILD_CACHE_MB` (300). `xmake f --headless=y` builds `yudaemond-headless`, the minimal control-plane daemon that carries the performance gates.
 
-There is no wrapper: `/usr/bin/xmake` runs the real thing. `shell/native` builds the Quickshell app window and the VM display, including the in-process Conduit broker client; the daemon runs `qemu-system-x86_64` from `PATH`, or the NVIDIA path (`~/qemu-linux/install`, Conduit) when `backend=auto` selects it. `YUDAE_QEMU` and `YUDAE_NVIDIA_QEMU` override both.
+There is no wrapper: `/usr/bin/xmake` runs the real thing. `shell/native` builds the Quickshell native module and the VM pump; the daemon runs `qemu-system-x86_64` from `PATH`, or the NVIDIA path (`~/qemu-linux/install`, Conduit) when `backend=auto` selects it. `YUDAE_QEMU` and `YUDAE_NVIDIA_QEMU` override both.

@@ -50,7 +50,7 @@ Item {
 
 			readonly property bool active: tile.index === view.currentIndex
 			readonly property string icon: tile.modelData.appId ? AppIcons.iconOf(tile.modelData.appId) : ""
-			readonly property string glyph: tile.modelData.glyph || (tile.modelData.appId ? AppIcons.glyphOf(tile.modelData.appId) : "")
+			readonly property string glyph: tile.modelData.glyph || ""
 			readonly property bool hasIcon: tile.icon !== "" && image.status !== Image.Error
 
 			width: view.cellWidth

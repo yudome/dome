@@ -57,14 +57,6 @@ Item {
 					visible: iconCell.icon !== ""
 					source: iconCell.icon
 				}
-
-				Label {
-					anchors.centerIn: parent
-
-					font.pixelSize: Math.round(Config.windowsIconSize * 0.62)
-					ink: Config.foreground
-					text: iconCell.icon === "" ? AppIcons.glyphOf(modelData.appId) : ""
-				}
 			}
 		}
 

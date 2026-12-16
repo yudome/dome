@@ -518,7 +518,7 @@ Overlay {
 			root.leaveGroup();
 		else if (root.altPick(event))
 			return;
-		else if ((root.mode === "procs" || root.mode === "vms") && kill)
+		else if (root.mode === "procs" && kill)
 			root.killProc(root.selectedRow);
 		else if (root.isClipboard && paging !== 0)
 			root.scrollPreview(paging * Math.max(1, previewFlick.height - root.rowHeight));
@@ -752,8 +752,6 @@ Overlay {
 	function killProc(entry) {
 		if (entry && entry.kind === "proc")
 			Yudae.cmd("launcher", { kill: entry.pid });
-		else if (entry && entry.kind === "vm")
-			Yudae.cmd("launcher", { killVm: entry.id });
 	}
 
 	function activate(entry) {
@@ -766,12 +764,6 @@ Overlay {
 
 		if (!entry)
 			return;
-
-		if (entry.opensApp) {
-			root.close();
-			Yudae.cmd("launcher", { activate: entry.id });
-			return;
-		}
 
 		if (entry.kind === "mode") {
 			root.group = "";
@@ -1314,7 +1306,7 @@ Overlay {
 								anchors.rightMargin: Config.launcherTextGap
 								anchors.verticalCenter: parent.verticalCenter
 								width: visible ? implicitWidth : 0
-								visible: row.modelData.kind === "proc" || row.modelData.kind === "vm"
+								visible: row.modelData.kind === "proc"
 								font.pixelSize: root.fontSize
 								ink: row.active ? Config.foreground : Config.muted
 								text: row.modelData.detail

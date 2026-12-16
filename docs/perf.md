@@ -137,7 +137,7 @@ The native viewer does receive 150 `UpdateDMABUF` frames/s on the animation, so 
 1. The guest cycles dmabuf scanouts. QEMU exports them with `ScanoutDMABUF2`, fourcc ``A B G R 8 8 8 8``/``X B G R``, modifier `0x0300000000e08014`. The viewer imports with `EGL_LINUX_DMA_BUF_EXT` and draws a `QSGSimpleTextureNode`.
 2. QEMU caches the export by texture id; repeat scanouts become `UpdateDMABUF`.
 3. `/home/user/dotfiles/build/bin/yudae-pump` keeps an agent VM presenting with no viewer, at 1536x864 scale 1.
-4. `yudae vm view` stops the pump, sets 2560x1440 scale 1.6667 in the guest and opens `shell/app-vms.qml`; `vm release` restores 1536x864 and restarts the pump. No VM restart.
+4. `yudae vm view` stops the pump, sets 2560x1440 scale 1.6667 in the guest and connects to the display; `vm release` restores 1536x864 and restarts the pump. No VM restart.
 5. The native plugin is copied into `~/.local/lib/yudae/qml` by `vm/desktop`, `shell/shell-guest.qml` imports it, and its `registerTypes` calls `QQuickWindow::setDefaultAlphaBuffer(true)`. The guest overlay alpha is fixed: `quirks:skip_non_kms_dmabuf_formats = false` makes Hyprland advertise non-KMS ARGB formats, system Mesa exposes 25 ARGB8888 configs and the launcher shows the wallpaper. Proof: `vm/runs/demo/proof/launcher-alpha-hyprland-quirk.png`.
 
 ### Venus + zink attempt (2026-11-03)
@@ -177,7 +177,7 @@ A full build is now about 1s of prep, pacman 25s (7.6s signature checks, 16s sin
 
 Where the edit rebuild went: mkosi's `Format=disk` ran `mkfs.btrfs --rootdir` through systemd-repart (24s, a full copy, and mkosi does not pass `SYSTEMD_REPART_MKFS_OPTIONS_BTRFS` on) and the qcow2 conversion took 14s. Now mkosi stops at a directory (11s) and the build runs `mkfs.btrfs --reflink --nodesize 4096 -O ^free-space-tree,^block-group-tree` itself: 6s with a warm page cache, about 10s right after mkosi; the default node size and features took 9-11s. Boot lost `ldconfig.service` (1.2s on the critical path), the update units and `systemd-nsresourced` (2.4s). `vm/images overlay` is 31ms, 27 of them `qemu-img create`.
 
-Viewer overlay (`Ctrl+Alt+O`) with a terminal printing every 2ms, viewer open at 2560x1440 on a 280Hz host: old image 240 fps received / 132 shown, mkosi image 260 / 128, about 4ms average frame on both; Conduit path 158 / 148.
+The old viewer overlay (`Ctrl+Alt+O`, removed) with a terminal printing every 2ms, viewer open at 2560x1440 on a 280Hz host: old image 240 fps received / 132 shown, mkosi image 260 / 128, about 4ms average frame on both; Conduit path 158 / 148.
 
 The mkosi image boots the host's kernel directly, with no bootloader and no initrd.
 

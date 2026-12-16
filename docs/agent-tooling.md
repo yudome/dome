@@ -11,7 +11,7 @@ yudae state | doctor | bench | parity | ui tree
 yudae mem [--maps N] | mem check | mem leak | mem blame   # where RAM and CPU go, budgets (docs/perf.md)
 yudae plugin list | build <id> | load <id> | unload <id> | theme <id> | add <url> | update <id> | reload
 yudae vm <verb> ...                        # the VM control plane, below
-yudae open <vm> [app]                      # open the viewer, or an app inside the guest
+yudae open <vm> <app>                      # open an app inside the guest
 yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|clean-packages|caches|clean|watch [args...]
 yudae settings get [key]
 yudae settings set <key> <value>           # value is JSON when it parses, else a string
@@ -95,6 +95,6 @@ Structured state first, pixels last:
 
 Agents install software with `yudae vm exec <vm> 'sudo pacman -S --noconfirm <pkg>'`; it lands in that VM's overlay only. A package every agent needs goes into `packages.conf`.
 
-Apps start from `shell/app-<name>.qml` (`vms`, `disk`, `gallery`); `yudae app open <name>` opens one, and a new app needs only its `app-<name>.qml`. `xmake test shell-app/app` loads every app and the shell headless and fails on QML runtime errors. For a UI change, run `quickshell -p shell/app-gallery.qml` in your own VM and screenshot it at 480, 720, 960 and 1280 wide.
+Apps start from `shell/app-<name>.qml` (`gallery`); `yudae app open <name>` opens one, and a new app needs only its `app-<name>.qml`. `xmake test shell-app/app` loads every app and the shell headless and fails on QML runtime errors. For a UI change, run `quickshell -p shell/app-gallery.qml` in your own VM and screenshot it at 480, 720, 960 and 1280 wide.
 
-A human can watch and take over with `vm view <name>` (the Quickshell `vms` app on that VM, 2560x1440 at scale 1.6667) or from the launcher's Virtual machines entry, which opens the app gallery. The gallery shows gray last-viewed thumbnails and renders no VM until a card is clicked. While a human holds input, agent input fails with "human has control". Closing the window or `vm release <name>` returns the guest to 1536x864 at scale 1 for agents and captures a new thumbnail. `Ctrl+Alt+O` (`vmOverlayKey`) in the viewer toggles a performance overlay like conduit-viewer's: frames received and shown per second, frame time now, average, p99 and max, receive-to-screen latency, input events per second and the display path. On the Conduit path the backend stamps each frame with the guest's flip time, so it also shows flip-to-receive and flip-to-screen, and frame times come from the flips.
+`vm view <name>` marks the VM human-controlled, so agent input fails with "human has control", and sets the guest to 2560x1440 at scale 1.6667. `vm release <name>` returns the guest to 1536x864 at scale 1 for agents and restarts the pump. There is no host viewer app: inspect a guest with `vm screenshot`, `vm record` or `ui_tree`.

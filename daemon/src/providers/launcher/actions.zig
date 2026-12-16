@@ -7,7 +7,7 @@ const Settings = @import("../../services/settings.zig").Settings;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-pub const Kind = enum { none, app, win, clip, saved, open, emoji, vm, yudae_app, caff, calc };
+pub const Kind = enum { none, app, win, clip, saved, open, emoji, caff, calc };
 
 pub const Route = struct { kind: Kind, arg: []const u8 = "" };
 
@@ -19,7 +19,6 @@ const prefixes = [_]struct { prefix: []const u8, kind: Kind }{
 	.{ .prefix = "file:", .kind = .open },
 	.{ .prefix = "web:", .kind = .open },
 	.{ .prefix = "emoji:", .kind = .emoji },
-	.{ .prefix = "vm:", .kind = .vm },
 	.{ .prefix = "caff:", .kind = .caff },
 };
 
@@ -33,8 +32,6 @@ pub fn route(id: []const u8) Route {
 		return .{ .kind = entry.kind, .arg = if (entry.kind == .app) id else arg };
 	}
 
-	if (std.mem.eql(u8, id, "disk:app") or std.mem.eql(u8, id, "mode:disk")) return .{ .kind = .yudae_app, .arg = "disk" };
-	if (std.mem.eql(u8, id, "mode:vms")) return .{ .kind = .yudae_app, .arg = "vms" };
 	if (std.mem.eql(u8, id, "calc")) return .{ .kind = .calc };
 
 	return .{ .kind = .none };
@@ -77,20 +74,6 @@ pub fn power(io: Io, allocator: Allocator, index: usize) void {
 	const command = cfg.cell("powerActions", index, "command", allocator) orelse return;
 	defer allocator.free(command);
 	exec.detach(io, &.{ "sh", "-c", command }) catch {};
-}
-
-pub fn yudaeVm(io: Io, verb: []const u8, name: []const u8) void {
-	if (name.len == 0) return;
-
-	var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	exec.detach(io, &.{ "setsid", proc.selfExe(io, &exe_buffer), "vm", verb, name }) catch {};
-}
-
-pub fn yudaeApp(io: Io, name: []const u8) void {
-	if (name.len == 0) return;
-
-	var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	exec.detach(io, &.{ "setsid", proc.selfExe(io, &exe_buffer), "app", "open", name }) catch {};
 }
 
 pub fn openUrl(io: Io, url: []const u8) void {
@@ -161,8 +144,6 @@ test "route maps an id to its action and argument" {
 	try std.testing.expectEqualStrings("0x1", route("win:0x1").arg);
 	try std.testing.expectEqual(Kind.open, route("file:/a/b").kind);
 	try std.testing.expectEqualStrings("https://x", route("web:https://x").arg);
-	try std.testing.expectEqualStrings("disk", route("mode:disk").arg);
-	try std.testing.expectEqual(Kind.yudae_app, route("mode:vms").kind);
 	try std.testing.expectEqual(Kind.calc, route("calc").kind);
 	try std.testing.expectEqualStrings("on", route("caff:on").arg);
 }

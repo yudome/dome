@@ -322,7 +322,6 @@ pub const Vms = struct {
 		.{ "fork", "forkVm", false },
 		.{ "view", "viewVm", true },
 		.{ "agent", "agentVm", false },
-		.{ "app", "appCall", false },
 		.{ "select", "selectVm", false },
 		.{ "ui", "uiVm", false },
 		.{ "gui", "guiVm", true },
@@ -367,10 +366,6 @@ pub const Vms = struct {
 
 	fn doctorCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
 		return self.doctorVm(allocator);
-	}
-
-	fn appCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
-		return self.openApp(allocator);
 	}
 
 
@@ -526,10 +521,6 @@ pub const Vms = struct {
 		const since = self.audio_since_ms;
 		self.mutex.unlock(self.io);
 		if (!viewing or fmt.nowMs(self.io) - since < 20000) return;
-
-		const listing = hypr.ctl(self.io, self.allocator, &.{ "clients", "-j" }) catch return;
-		defer listing.deinit(self.allocator);
-		if (std.mem.indexOf(u8, listing.out, "com.yudae.vms") != null) return;
 
 		self.mutex.lockUncancelable(self.io);
 		self.audio_since_ms = 0;
@@ -1611,25 +1602,6 @@ pub const Vms = struct {
 
 		const vm = self.findLocked(name) orelse return false;
 		return std.mem.eql(u8, vm.controller, "human");
-	}
-
-	fn openApp(self: *Vms, allocator: Allocator) ![]u8 {
-		const repo = proc.repo(self.io, self.allocator);
-		const class = "com.yudae.vms";
-
-		if (hypr.ctl(self.io, self.allocator, &.{ "clients", "-j" })) |result| {
-			defer result.deinit(self.allocator);
-			if (std.mem.indexOf(u8, result.out, class) != null) {
-				const focus = std.fmt.allocPrint(allocator, "function() for _,w in ipairs(hl.get_windows()) do if w.class == \"{s}\" then hl.dispatch(hl.dsp.focus({{window=w}})) return end end end", .{class}) catch return allocator.dupe(u8, "{}");
-				const reply = hypr.request(self.io, allocator, focus) catch null;
-				if (reply) |body| allocator.free(body);
-				return allocator.dupe(u8, "{}");
-			}
-		} else |_| {}
-
-		const entry = std.fmt.allocPrint(self.allocator, "{s}/shell/app-vms.qml", .{repo}) catch return error.OutOfMemory;
-		exec.detach(self.io, &.{ "setsid", "quickshell", "-p", entry }) catch return error.SpawnFailed;
-		return allocator.dupe(u8, "{}");
 	}
 
 	fn selectVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {

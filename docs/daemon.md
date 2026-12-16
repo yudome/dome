@@ -125,7 +125,7 @@ host yudaemond --QMP unix socket--> qemu per VM (screendump, input, stop/cont, b
       +--vsock (CID per VM)--> guest yudaemond agent (state, exec)
 ```
 
-Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `cgroup.zig`, `images.zig`, `guest.zig`, `tier.zig`, `meta.zig`, `boot.zig`, `scenario.zig`. The snapshot has a `vms` section that QML renders like any other provider. Agents never talk to QEMU or the guest directly.
+Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig`, `cgroup.zig`, `images.zig`, `guest.zig`, `tier.zig`, `meta.zig`, `boot.zig`, `scenario.zig`. The snapshot publishes a `vms` section. Agents never talk to QEMU or the guest directly.
 
 Guest networking is `vm/net`: one unprivileged network namespace per VM made by `pasta --config-net --no-map-gw`, nft rules inside it, and `passt --one-off` behind QEMU. The rules are built from the host's live addresses at VM start and drop the host's own addresses and prefixes, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `100.64/10`, `fc00::/7` and `fe80::/10`. The guest gets the internet but not the host, its LAN or its loopback services; DNS sent to `10.0.2.3` goes through pasta to the host resolver. The host's nft ruleset is never touched. The daemon kills the namespace with the VM, also when a start fails.
 
@@ -159,7 +159,7 @@ A governor loop every 5s steps idle VMs hot to warm (5 min), warm to parked (15 
 - `scan {path}` starts a scan and returns `scanning`. Every scan goes through `/run/yudae/fsd.sock`; without the root helper the scan does not run. There is no unprivileged or partial scan path.
 - `view {path, depth}`, `search {query}`, `stat {path}`, `mark/unmark {path}`, `trash/delete {path}`, `move/copy/rename {from,to}`, `packages`, `uninstall {names,confirm}`, `clean-packages {confirm}`, `caches`, `clean {id,confirm}`, `cleanSelection {paths,caches:[{id,label}],packages}` (runs them in turn and publishes `job` progress), `watch {path,seconds}`.
 - `watch` starts a background fanotify session and places the changed names and sizes in `disk.live` in the snapshot; it does not scan on open or on a timer.
-- Snapshot key `disk` carries status, error, root, focus, real disk used/free, totals and the focused view only. The treemap layout is computed in Quickshell.
+- Snapshot key `disk` carries status, error, root, focus, real disk used/free, totals and the focused view only.
 - Cache `~/.cache/yudae/disk.bin` is mode `0600`, written to a temp file and renamed. It is a `mmap` layout: fixed header, flat 32-byte nodes, one name buffer, totals already summed.
 - A root scan walks `/usr`, `/etc`, `/home`, `/var/cache` and other mounts, so the map covers the real data. Only pseudo filesystems `/proc /sys /dev /run` and shared btrfs snapshot stores (`/.snapshots`) are skipped. Write and delete protection is separate: those static paths and mount roots are still refused. The used/free bar reads the real filesystem.
 

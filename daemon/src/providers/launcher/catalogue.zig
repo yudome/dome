@@ -9,8 +9,6 @@ pub const glyph_image = "\u{f03e}";
 pub const glyph_apps = "\u{f0c9}";
 pub const glyph_wallpaper = "\u{f0e09}";
 pub const glyph_process = "\u{f0874}";
-pub const glyph_vm = "\u{f0379}";
-pub const glyph_disk = "\u{f0a0}";
 pub const glyph_power = "\u{f011}";
 pub const glyph_appearance = "\u{f1fc}";
 pub const glyph_theme = "\u{f042}";
@@ -31,8 +29,6 @@ pub const Mode = struct {
 pub const modes = [_]Mode{
 	.{ .mode = "clipboard", .name = "Clipboard", .mark = "", .glyph = glyph_clip },
 	.{ .mode = "procs", .name = "Processes", .mark = "%", .glyph = glyph_process },
-	.{ .mode = "vms", .name = "Virtual machines", .mark = "", .glyph = glyph_vm },
-	.{ .mode = "disk", .name = "Disk", .mark = "", .glyph = glyph_disk },
 	.{ .mode = "emoji", .name = "Emoji & Kaomoji", .mark = ":", .glyph = glyph_emoji },
 };
 
@@ -105,7 +101,6 @@ pub fn parentOf(id: []const u8) []const u8 {
 
 pub fn emptyOf(mode: []const u8) []const u8 {
 	if (std.mem.eql(u8, mode, "clipboard")) return "Nothing copied yet";
-	if (std.mem.eql(u8, mode, "vms")) return "No virtual machines";
 	if (std.mem.eql(u8, mode, "procs")) return "";
 
 	return "Nothing matches";

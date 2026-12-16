@@ -51,8 +51,6 @@ const glyph_image = catalogue.glyph_image;
 const glyph_apps = catalogue.glyph_apps;
 const glyph_wallpaper = catalogue.glyph_wallpaper;
 const glyph_process = catalogue.glyph_process;
-const glyph_vm = catalogue.glyph_vm;
-const glyph_disk = catalogue.glyph_disk;
 const glyph_power = catalogue.glyph_power;
 const glyph_appearance = catalogue.glyph_appearance;
 const glyph_theme = catalogue.glyph_theme;
@@ -157,7 +155,6 @@ const RowOut = struct {
 	image: bool,
 	pid: i32,
 	detail: []const u8,
-	opensApp: bool = false,
 	active: ?bool = null,
 	thumb: ?[]const u8 = null,
 	surface: ?[]const u8 = null,
@@ -269,7 +266,6 @@ pub const Launcher = struct {
 
 	pub const App = struct { id: []const u8, name: []const u8, command: []const u8 };
 	pub const Proc = struct { pid: i32, name: []const u8, cpu: f64, rss_kb: i64 };
-	pub const Vm = struct { name: []const u8, tier: []const u8, mem_mb: u32, cores: u32 };
 	pub const Picture = struct { id: []const u8, name: []const u8, thumb: []const u8 };
 	pub const Pictures = struct { active: []const u8, images: []const Picture, live: []const Picture };
 	pub const Theme = struct { id: []const u8, active: bool, surface: []const u8, foreground: []const u8, accents: []const []const u8, cover: []const u8 };
@@ -282,7 +278,6 @@ pub const Launcher = struct {
 		procs: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Proc) = null,
 		awake: ?Hook(fn (*anyopaque) bool) = null,
 		keep: ?Hook(fn (*anyopaque, Keep) void) = null,
-		vms: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Vm) = null,
 		pictures: ?Hook(fn (*anyopaque, Allocator) anyerror!Pictures) = null,
 		themes: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Theme) = null,
 	};
@@ -399,9 +394,6 @@ pub const Launcher = struct {
 
 		const kill = json.integer(json.field(value, "kill"));
 		if (kill > 0) self.killProcess(@intCast(kill));
-
-		const kill_vm = json.textAt(value, "killVm");
-		if (kill_vm.len > 0) self.killVm(kill_vm);
 
 		if (json.flag(value, "clips")) self.refreshClips();
 
@@ -858,8 +850,6 @@ pub const Launcher = struct {
 			.saved => self.runSaved(target.arg),
 			.open => actions.openUrl(self.io, target.arg),
 			.emoji => self.copyText(target.arg),
-			.vm => actions.yudaeVm(self.io, "view", target.arg),
-			.yudae_app => actions.yudaeApp(self.io, target.arg),
 			.caff => self.caffeine(target.arg),
 			.calc => self.copyCalc(),
 		}
@@ -868,21 +858,6 @@ pub const Launcher = struct {
 	fn caffeine(self: *Launcher, arg: []const u8) void {
 		const hook = self.deps.keep orelse return;
 		hook.run(hook.ctx, actions.parseKeep(arg) orelse return);
-	}
-
-	pub fn killVm(self: *Launcher, id: []const u8) void {
-		if (!std.mem.startsWith(u8, id, "vm:")) return;
-		const name = id["vm:".len..];
-		const source = self.deps.vms orelse return;
-
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
-		for (source.run(source.ctx, arena.allocator()) catch return) |vm| {
-			if (!std.mem.eql(u8, vm.name, name)) continue;
-			actions.yudaeVm(self.io, if (std.mem.eql(u8, vm.tier, "off")) "destroy" else "stop", name);
-			return;
-		}
 	}
 
 	fn copyCalc(self: *Launcher) void {
@@ -965,22 +940,6 @@ pub const Launcher = struct {
 
 		if (std.mem.eql(u8, mode, "clipboard")) {
 			try self.buildClips(arena, search, &rows);
-			return rows.items;
-		}
-
-		if (std.mem.eql(u8, mode, "vms")) {
-			try self.vmRows(arena, search, &rows);
-			return rows.items;
-		}
-
-		if (std.mem.eql(u8, mode, "disk")) {
-			try rows.append(arena, .{
-				.id = "disk:app",
-				.kind = "mode",
-				.name = "Disk map",
-				.glyph = glyph_disk,
-				.mode = "disk",
-			});
 			return rows.items;
 		}
 
@@ -1117,23 +1076,6 @@ pub const Launcher = struct {
 			if (parentOf(entry.id).len > 0 and search.len == 0) continue;
 
 			try appendGroup(arena, entry, rows);
-		}
-	}
-
-	fn vmRows(self: *Launcher, arena: Allocator, search: []const u8, rows: *std.ArrayListUnmanaged(Row)) !void {
-		const source = self.deps.vms orelse return;
-		const list = source.run(source.ctx, arena) catch return;
-
-		for (list) |vm| {
-			if (search.len > 0 and std.mem.indexOf(u8, vm.name, search) == null) continue;
-
-			try rows.append(arena, .{
-				.id = try std.fmt.allocPrint(arena, "vm:{s}", .{vm.name}),
-				.kind = "vm",
-				.name = vm.name,
-				.glyph = glyph_vm,
-				.detail = try std.fmt.allocPrint(arena, "{s}  {d} MB  {d} cores", .{ vm.tier, vm.mem_mb, vm.cores }),
-			});
 		}
 	}
 
@@ -1488,7 +1430,6 @@ pub const Launcher = struct {
 				.image = row.image,
 				.pid = row.pid,
 				.detail = if (row.detail.len > 0) row.detail else detailOf(arena, row) catch "",
-				.opensApp = std.mem.eql(u8, row.kind, "mode") and (std.mem.eql(u8, row.mode, "vms") or std.mem.eql(u8, row.mode, "disk")),
 				.active = if (row.active) true else null,
 				.thumb = if (row.thumb.len > 0) row.thumb else null,
 				.surface = if (row.surface.len > 0) row.surface else null,
@@ -1525,8 +1466,6 @@ pub const Launcher = struct {
 		}, .{ .emit_null_optional_fields = false })});
 	}
 };
-
-
 
 fn preloadIndex(self: *Launcher) void {
 	self.ensureIndex();
@@ -1784,8 +1723,6 @@ test "every mode id renders rows of its own kind" {
 				std.mem.eql(u8, row.kind, "proc")
 			else if (std.mem.eql(u8, mode.mode, "emoji"))
 				std.mem.eql(u8, row.kind, "emoji") or std.mem.eql(u8, row.kind, "kaomoji")
-			else if (std.mem.eql(u8, mode.mode, "disk"))
-				std.mem.eql(u8, row.kind, "mode")
 			else
 				false;
 
@@ -2026,29 +1963,4 @@ test "launcher history moves a repeat to the end and keeps the newest hundred" {
 	for (0..history_max + 5) |i| pushHistory(allocator, &list, try std.fmt.bufPrint(&buf, "t{d}", .{i}));
 	try std.testing.expectEqual(@as(usize, history_max), list.items.len);
 	try std.testing.expectEqualStrings("t104", list.items[history_max - 1]);
-}
-
-test "vm rows come from the vms hook" {
-	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-	defer arena.deinit();
-
-	const allocator = arena.allocator();
-	const io = std.testing.io;
-
-	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
-	const self = try Launcher.create(allocator, io, &hub);
-	var list = [_]Launcher.Vm{ .{ .name = "alpha", .tier = "hot", .mem_mb = 2048, .cores = 4 }, .{ .name = "beta", .tier = "off", .mem_mb = 512, .cores = 1 } };
-	self.deps.vms = .{ .ctx = &list, .run = struct {
-		fn run(ctx: *anyopaque, _: Allocator) anyerror![]const Launcher.Vm {
-			const vms: *[2]Launcher.Vm = @ptrCast(@alignCast(ctx));
-			return vms;
-		}
-	}.run };
-
-	var rows: std.ArrayListUnmanaged(Row) = .empty;
-	try self.vmRows(allocator, "be", &rows);
-
-	try std.testing.expectEqual(1, rows.items.len);
-	try std.testing.expectEqualStrings("vm:beta", rows.items[0].id);
-	try std.testing.expectEqualStrings("off  512 MB  1 cores", rows.items[0].detail);
 }

@@ -75,25 +75,9 @@ ran it out (`SHM alloc failed`) within seconds.
 
 ## Display
 
-`yudae vm view` opens the VM app, whose `VmDisplay` item implements the broker
-side of the Conduit display protocol (`shell/native/src/brokerdisplay.cpp`):
-it listens on the backend's `display-nvidia.sock`, sends `EV_HELLO`/`EV_SURFACE`
-and input events, and imports each ATTACH dma-buf with EGL zero-copy. One 40-byte
-command per `recvmsg` keeps the SCM_RIGHTS fd bound to its ATTACH.
-
-Clipboard: the broker advertises `CAP_CLIP_LARGE`. Host text goes to the guest as
-`EV_CLIPBOARD` chunks when the display gains focus or the host clipboard changes
-while focused (up to 256 KiB); guest text arrives as `CMD_CLIPBOARD` chunks (up to
-1 MiB) and is set on the host clipboard. The guest side is `conduit-clipboard-agent`
-from `conduit-guest`.
-
-Input: the host cursor is hidden over the display; the guest draws its own into
-the frame. Hyprland's aquamarine does not declare
-`DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT`, so Conduit's cursor plane is never used and
-`CAP_CURSOR` is not advertised. Host shortcuts are inhibited while the pointer is
-over the display, so SUPER binds reach the guest. Ctrl+Alt+G locks the pointer
-(`zwp_locked_pointer_v1` + relative motion as `EV_REL` under `EV_GRAB`) and
-toggles it back; losing window focus also unlocks.
+The Conduit backend exposes its frame socket as `display-nvidia.sock` in the VM
+run directory. There is no host viewer app; `vm screenshot` uses guest `grim`,
+so it works without a viewer.
 
 Wallpaper: the host wallpaper directory is shared as virtiofs tag `wallpaper` and the
 host daemon's wallpaper state as read-only tag `yudae-state`; `vm/desktop` mounts both
@@ -153,10 +137,10 @@ the VM nodes, and the shell's audio lists skip `yudae-*`.
 
 `yudae-vm` is a private null sink, so a VM that is not being viewed is silent.
 `yudae vm view` loads a `module-loopback` from `yudae-vm.monitor` to the current
-default sink; `release`, a normal window close, or a stopped VM unloads it. The
-daemon watches the PulseAudio socket with inotify and recreates the sink and
-loopback after a server restart; a 30 s safety pass covers module loss and the VM
-app window (clearing the selection after a 20 s grace if the app was killed).
+default sink; `release` or a stopped VM unloads it. The daemon watches the
+PulseAudio socket with inotify and recreates the sink and loopback after a server
+restart; a 30 s safety pass covers module loss and clears the selection after a
+20 s grace.
 
 If `snd-aloop` or QEMU's `alsa` backend is missing, the daemon falls back to
 `-audiodev pa` (and then `none`). The `pa` fallback does not reconnect after a

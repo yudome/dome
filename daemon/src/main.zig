@@ -286,14 +286,6 @@ fn launcherKeep(ctx: *anyopaque, keep: launcher.Launcher.Keep) void {
 	}
 }
 
-fn launcherVms(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const launcher.Launcher.Vm {
-	const source: *vms.Vms = @ptrCast(@alignCast(ctx));
-	const list = try source.info(arena);
-	const out = try arena.alloc(launcher.Launcher.Vm, list.len);
-	for (list, out) |vm, *row| row.* = .{ .name = vm.name, .tier = @tagName(vm.tier), .mem_mb = vm.mem_mb, .cores = vm.cores };
-	return out;
-}
-
 fn launcherPictures(ctx: *anyopaque, arena: std.mem.Allocator) anyerror!launcher.Launcher.Pictures {
 	const source: *wallpaper.Wallpaper = @ptrCast(@alignCast(ctx));
 	const list = try source.listing(arena);
@@ -688,7 +680,6 @@ fn run(io: std.Io) !void {
 		.procs = .{ .ctx = system_provider, .run = launcherProcs },
 		.awake = .{ .ctx = system_provider, .run = launcherAwake },
 		.keep = .{ .ctx = system_provider, .run = launcherKeep },
-		.vms = .{ .ctx = vms_provider, .run = launcherVms },
 		.pictures = .{ .ctx = wallpaper_provider, .run = launcherPictures },
 		.themes = .{ .ctx = plugins_provider, .run = launcherThemes },
 	});

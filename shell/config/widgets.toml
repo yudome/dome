@@ -239,18 +239,6 @@ agentPlanName = "OpenCode Go"
 agentPlanIcon = "opencode"
 agentFinishedToast = false  # toast when an agent session finishes
 
-# Disk
-[disk]
-diskBubbleMs = 420
-diskScanHint = "Scan to build the map"
-diskDeleteHint = "Are you sure you want to delete %1?"
-
-# Virtual machines
-[vms]
-vmDestroyConfirm = "Confirm destroy"
-vmDestroyHint = "destroy deletes the disk"
-vmOverlayKey = "Ctrl+Alt+O"  # performance overlay in the vm viewer
-
 # Tailscale
 [tailscale]
 tailscaleSocket = "/var/run/tailscale/tailscaled.sock"

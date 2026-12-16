@@ -164,7 +164,6 @@ QtObject {
 	readonly property var iconPrev: settings.iconPrev
 	readonly property var iconNext: settings.iconNext
 	readonly property var iconDisplay: settings.iconDisplay
-	readonly property var iconDisk: settings.iconDisk
 	readonly property var iconPowerPlug: settings.iconPowerPlug
 	readonly property var iconBatteryFull: settings.iconBatteryFull
 	readonly property var iconBatteryHigh: settings.iconBatteryHigh
@@ -315,20 +314,6 @@ QtObject {
 	readonly property var wallpaperSceneTint: settings.wallpaperSceneTint
 	readonly property var wallpaperSceneBloom: settings.wallpaperSceneBloom
 	readonly property var wallpaperSceneGlow: settings.wallpaperSceneGlow
-
-	// disk map
-	readonly property var diskIconDir: settings.diskIconDir
-	readonly property var diskIconFile: settings.diskIconFile
-	readonly property var diskIconPackage: settings.diskIconPackage
-	readonly property var diskIconCache: settings.diskIconCache
-	readonly property var diskIconSortDesc: settings.diskIconSortDesc
-	readonly property var diskIconSortAsc: settings.diskIconSortAsc
-	readonly property var diskScanHint: settings.diskScanHint
-	readonly property var diskDeleteHint: settings.diskDeleteHint
-	readonly property var vmDestroyConfirm: settings.vmDestroyConfirm
-	readonly property var vmDestroyHint: settings.vmDestroyHint
-	readonly property var vmOverlayKey: settings.vmOverlayKey
-	readonly property var diskBubbleMs: settings.diskBubbleMs
 
 	// window switcher
 	readonly property var windowsGridCell: settings.windowsGridCell
@@ -573,10 +558,6 @@ QtObject {
 		tray: root.iconChevron,
 		workspaces: root.iconWorkspaces,
 		check: root.launcherIconActive,
-		file: root.diskIconFile,
-		folder: root.diskIconDir,
-		package: root.diskIconPackage,
-		cache: root.diskIconCache,
 		menu: root.iconMenu,
 		enter: root.iconReturn,
 		more: root.iconMore,
@@ -611,7 +592,6 @@ QtObject {
 		cpu: root.iconCpu,
 		day: root.calendarIconDay,
 		display: root.iconDisplay,
-		disk: root.iconDisk,
 		ethernet: root.iconEthernet,
 		eye: root.iconEye,
 		user: root.iconUser,
