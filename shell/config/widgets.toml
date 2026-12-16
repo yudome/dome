@@ -276,3 +276,5 @@ screenshotCursor = false  # include the pointer
 screenshotDelayMs = 0  # wait before capturing full/window
 screenshotWindowMode = true  # Space toggles window mode in region capture
 screenshotOcrLang = "eng"  # tesseract -l
+screenshotOcrSound = "/usr/share/sounds/freedesktop/stereo/complete.oga"  # text copied; empty disables
+screenshotOcrFailSound = "/usr/share/sounds/freedesktop/stereo/dialog-error.oga"  # failure or no text; empty disables

@@ -9,6 +9,7 @@ const clipboard = @import("../../lib/sys/clipboard.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const hook = @import("../../lib/sys/hook.zig");
 const proc = @import("../../lib/sys/proc.zig");
+const sound = @import("../../lib/sys/sound.zig");
 const color = @import("../../lib/text/color.zig");
 const json = @import("../../lib/text/json.zig");
 const str = @import("../../lib/text/str.zig");
@@ -42,6 +43,10 @@ fn ocrText(allocator: Allocator, code: u8, raw: []const u8) !OcrText {
 	if (code != 0) return .{ .text = try allocator.alloc(u8, 0), .failed = true };
 	const trimmed = std.mem.trim(u8, raw, " \t\r\n");
 	return .{ .text = try allocator.dupe(u8, trimmed), .failed = false };
+}
+
+fn ocrSound(content: []const u8, ok: []const u8, fail: []const u8) []const u8 {
+	return if (content.len > 0) ok else fail;
 }
 
 const Command = struct {
@@ -85,6 +90,8 @@ const Config = struct {
 	ink_text: color.Rgb,
 	dim_alpha: i64,
 	ocr_lang: []u8,
+	ocr_sound: []u8,
+	ocr_fail_sound: []u8,
 
 	fn deinit(self: Config, allocator: Allocator) void {
 		allocator.free(self.after);
@@ -92,6 +99,8 @@ const Config = struct {
 		allocator.free(self.dir);
 		allocator.free(self.pattern);
 		allocator.free(self.ocr_lang);
+		allocator.free(self.ocr_sound);
+		allocator.free(self.ocr_fail_sound);
 	}
 };
 
@@ -152,6 +161,8 @@ pub const Screenshot = struct {
 	ocr_busy: bool = false,
 	ocr_text: []u8 = &.{},
 	ocr_lang: []u8 = &.{},
+	ocr_sound: []u8 = &.{},
+	ocr_fail_sound: []u8 = &.{},
 	font_path: []u8 = &.{},
 	window_mode: bool = true,
 	ink_dim: color.Rgb = fallback_ink_dim,
@@ -238,6 +249,8 @@ pub const Screenshot = struct {
 		self.ink_text = config.ink_text;
 		self.dim_alpha = config.dim_alpha;
 		str.setStr(self.allocator, &self.ocr_lang, config.ocr_lang) catch {};
+		str.setStr(self.allocator, &self.ocr_sound, config.ocr_sound) catch {};
+		str.setStr(self.allocator, &self.ocr_fail_sound, config.ocr_fail_sound) catch {};
 
 		if (self.font_path.len == 0) {
 			const resolved = glyphs.resolve(self.io, self.allocator, "") catch null;
@@ -559,8 +572,15 @@ pub const Screenshot = struct {
 		self.allocator.free(self.ocr_text);
 		self.ocr_text = content;
 		self.ocr_busy = false;
+		const chosen = ocrSound(self.ocr_text, self.ocr_sound, self.ocr_fail_sound);
+		const picked = if (chosen.len > 0) self.allocator.dupe(u8, chosen) catch null else null;
 		self.mutex.unlock(self.io);
+
 		self.hub.publish();
+
+		const path = picked orelse return;
+		defer self.allocator.free(path);
+		sound.play(self.io, path);
 	}
 
 	fn notify(self: *Screenshot, path: []const u8) void {
@@ -622,6 +642,8 @@ fn loadConfig(io: Io, allocator: Allocator) Config {
 		.ink_text = fallback_ink_text,
 		.dim_alpha = fallback_dim_alpha,
 		.ocr_lang = allocator.dupe(u8, "eng") catch &.{},
+		.ocr_sound = allocator.dupe(u8, "/usr/share/sounds/freedesktop/stereo/complete.oga") catch &.{},
+		.ocr_fail_sound = allocator.dupe(u8, "/usr/share/sounds/freedesktop/stereo/dialog-error.oga") catch &.{},
 	};
 	defer cfg.deinit();
 
@@ -643,6 +665,8 @@ fn loadConfig(io: Io, allocator: Allocator) Config {
 		.ink_text = cfg.ink("screenshotInkText", cfg.ink("foreground", fallback_ink_text)),
 		.dim_alpha = scrimAlpha(cfg.num("appScrim", 0.6)),
 		.ocr_lang = text(cfg, "screenshotOcrLang", allocator, "eng"),
+		.ocr_sound = text(cfg, "screenshotOcrSound", allocator, "/usr/share/sounds/freedesktop/stereo/complete.oga"),
+		.ocr_fail_sound = text(cfg, "screenshotOcrFailSound", allocator, "/usr/share/sounds/freedesktop/stereo/dialog-error.oga"),
 	};
 }
 
@@ -867,4 +891,14 @@ test "ocr text is trimmed and a failed command is empty" {
 	defer allocator.free(failed.text);
 	try std.testing.expect(failed.failed);
 	try std.testing.expectEqualStrings("", failed.text);
+}
+
+test "ocr picks the success sound only when it found text" {
+	const ok = "/sounds/ok.oga";
+	const fail = "/sounds/fail.oga";
+
+	try std.testing.expectEqualStrings(ok, ocrSound("OCR TEST 4217", ok, fail));
+	try std.testing.expectEqualStrings(fail, ocrSound("", ok, fail));
+	try std.testing.expectEqualStrings("", ocrSound("OCR TEST 4217", "", fail));
+	try std.testing.expectEqualStrings("", ocrSound("", ok, ""));
 }
