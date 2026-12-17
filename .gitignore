@@ -20,3 +20,5 @@ config/zsh/.zsh_history
 /PLANS.md
 /plans.md
 shell/native/shaders/*.qsb
+__pycache__/
+*.pyc
