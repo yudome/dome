@@ -5,7 +5,6 @@ use crate::event::{ControlAction, Event, crop_tokens};
 
 pub const BASE_TICK_NS: u64 = 40_000_000;
 pub const MACRO_WINDOW_NS: u64 = 1_000_000_000;
-pub const AUDIO_TOK_PER_SEC_QWEN: u32 = 25;
 pub const AUDIO_TOK_PER_SEC_GEMMA4: u32 = 25;
 pub const AUDIO_TOK_PER_SEC_MINICPM: u32 = 10;
 pub const DEFAULT_SINK_TOKENS: u32 = 256;
@@ -71,15 +70,6 @@ pub struct OmniConfig {
 }
 
 impl OmniConfig {
-    pub const fn qwen2_5_omni() -> Self {
-        Self {
-            audio_tok_per_sec: AUDIO_TOK_PER_SEC_QWEN,
-            text_chars_per_token: 4,
-            thumbnail_tokens: 64,
-            macro_window_ns: MACRO_WINDOW_NS,
-        }
-    }
-
     pub const fn gemma4() -> Self {
         Self {
             audio_tok_per_sec: AUDIO_TOK_PER_SEC_GEMMA4,
@@ -101,7 +91,7 @@ impl OmniConfig {
 
 impl Default for OmniConfig {
     fn default() -> Self {
-        Self::qwen2_5_omni()
+        Self::gemma4()
     }
 }
 

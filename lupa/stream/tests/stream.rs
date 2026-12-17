@@ -331,7 +331,6 @@ fn scheduler_prefills_interleaved_group_each_macro_tick() {
 #[test]
 fn scheduler_accounts_audio_tokens_by_config() {
     for (config, expected) in [
-        (OmniConfig::qwen2_5_omni(), 25u64),
         (OmniConfig::gemma4(), 25u64),
         (OmniConfig::minicpm_o(), 10u64),
     ] {

@@ -16,7 +16,7 @@ pub use event::{
     TranscriptPartial, crop_tokens,
 };
 pub use scheduler::{
-    AUDIO_TOK_PER_SEC_GEMMA4, AUDIO_TOK_PER_SEC_MINICPM, AUDIO_TOK_PER_SEC_QWEN, BASE_TICK_NS,
+    AUDIO_TOK_PER_SEC_GEMMA4, AUDIO_TOK_PER_SEC_MINICPM, BASE_TICK_NS,
     CancelFlag, DecodeReason, DecodeStatus, DEFAULT_HARD_CAP_TOKENS, DEFAULT_SINK_TOKENS,
     DEFAULT_TEXT_AUDIO_WINDOW_NS, DEFAULT_VISION_WINDOW_NS, EvictionReport, KvCache, KvEntry,
     KvPolicy, MACRO_WINDOW_NS, Modality, OmniConfig, OmniModel, OmniScheduler, StepReport,
