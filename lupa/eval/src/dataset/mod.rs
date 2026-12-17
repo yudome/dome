@@ -4,21 +4,28 @@ pub mod intents;
 pub mod librispeech;
 pub mod ocr;
 pub mod onnx;
+pub mod stt_cache;
 pub mod wake_cache;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LUPA_DATA").filter(|dir| !dir.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("lupa-data")
+}
+
 pub fn root() -> PathBuf {
     if let Some(dir) = std::env::var_os("LUPA_EVAL_DIR") {
         return PathBuf::from(dir);
     }
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from(".local/share"));
-    base.join("lupa/eval")
+    data_dir().join("eval")
 }
 
 pub fn dir_size(path: &Path) -> u64 {

@@ -11,7 +11,6 @@ pub mod vision;
 pub enum Suite {
     Stt,
     Wake,
-    Kws,
     Vad,
     Ocr,
     Detector,
@@ -27,7 +26,6 @@ impl Suite {
         Some(match value {
             "stt" => Self::Stt,
             "wake" => Self::Wake,
-            "kws" => Self::Kws,
             "vad" => Self::Vad,
             "ocr" => Self::Ocr,
             "detector" => Self::Detector,
@@ -44,7 +42,6 @@ impl Suite {
         match self {
             Self::Stt => "stt",
             Self::Wake => "wake",
-            Self::Kws => "kws",
             Self::Vad => "vad",
             Self::Ocr => "ocr",
             Self::Detector => "detector",
@@ -60,7 +57,6 @@ impl Suite {
         const ALL: &[Suite] = &[
             Suite::Stt,
             Suite::Wake,
-            Suite::Kws,
             Suite::Vad,
             Suite::Ocr,
             Suite::Detector,
@@ -211,7 +207,6 @@ pub fn run_one(suite: Suite) -> SuiteResult {
     match suite {
         Suite::Stt => stt_eval::run(),
         Suite::Wake => ears_suites::run_wake(),
-        Suite::Kws => ears_suites::run_kws(),
         Suite::Vad => ears_suites::run_vad(),
         Suite::Ocr => vision::run_ocr(),
         Suite::Detector => vision::run_detector(),

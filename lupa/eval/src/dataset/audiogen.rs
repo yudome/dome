@@ -5,7 +5,7 @@ use std::process::Command;
 use lupa_voice::ModelKind;
 use serde::{Deserialize, Serialize};
 
-use super::{ensure_noise, librispeech, noise_clips, root};
+use super::{data_dir, ensure_noise, librispeech, noise_clips, root};
 use crate::audio::{self, Rng};
 
 const WAKE_DATASET_VERSION: u32 = 4;
@@ -40,21 +40,6 @@ pub struct WakeManifest {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KwsItem {
-    pub kind: String,
-    pub keyword: Option<String>,
-    pub text: String,
-    pub file: String,
-    pub seconds: f64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct KwsManifest {
-    pub keywords: Vec<String>,
-    pub items: Vec<KwsItem>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VadItem {
     pub file: String,
     pub seconds: f64,
@@ -65,17 +50,6 @@ pub struct VadItem {
 pub struct VadManifest {
     pub items: Vec<VadItem>,
 }
-
-pub const KWS_KEYWORDS: &[&str] = &[
-    "play music",
-    "go home",
-    "turn on the lights",
-    "close window",
-    "search web",
-    "click save",
-    "new document",
-    "copy text",
-];
 
 const VOICES: &[&str] = &[
     "en-us",
@@ -88,23 +62,6 @@ const VOICES: &[&str] = &[
 
 const SPEEDS: &[u32] = &[130, 150, 175, 195];
 const PITCHES: &[u32] = &[35, 50, 65];
-
-const KWS_NEGATIVES: &[&str] = &[
-    "profile",
-    "calendar",
-    "volume",
-    "terminal",
-    "browser",
-    "download",
-    "inbox",
-    "upload",
-    "play",
-    "pause",
-    "format this paragraph",
-    "scroll to the bottom of the page",
-    "open a new window on the left",
-    "please confirm the current selection",
-];
 
 const VAD_TEXTS: &[&str] = &[
     "The quick brown fox jumps over the lazy dog while the morning sun rises above the quiet hills.",
@@ -144,8 +101,7 @@ fn wake_python() -> PathBuf {
     if let Some(path) = std::env::var_os("LUPA_EVAL_PYTHON") {
         return PathBuf::from(path);
     }
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let venv = home.join(".local/share/lupa/train/earlybird/venv/bin/python");
+    let venv = data_dir().join("train/earlybird/venv/bin/python");
     if venv.is_file() {
         venv
     } else {
@@ -230,95 +186,6 @@ pub fn ensure_wake(phrase: &str) -> Result<WakeManifest, String> {
     let text = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", manifest_path.display()))
-}
-
-pub fn ensure_kws() -> Result<KwsManifest, String> {
-    let dir = root().join("kws");
-    let manifest_path = dir.join("manifest.json");
-    if let Ok(text) = fs::read_to_string(&manifest_path)
-        && let Ok(manifest) = serde_json::from_str::<KwsManifest>(&text)
-        && manifest.keywords.iter().map(String::as_str).eq(KWS_KEYWORDS.iter().copied())
-        && !manifest.items.is_empty()
-        && manifest.items.iter().all(|item| dir.join(&item.file).is_file())
-    {
-        return Ok(manifest);
-    }
-    if dir.exists() {
-        fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let noise = noise_clips()?;
-    let mut rng = Rng::new(0x5eed_0002);
-    let mut items = Vec::new();
-    let mut counter = 0usize;
-    for (keyword_index, keyword) in KWS_KEYWORDS.iter().enumerate() {
-        for variant in 0..4 {
-            let (voice, speed, pitch) = voiced_params(keyword_index + variant);
-            let mut samples = padded(&audio::espeak(keyword, voice, speed, pitch)?, 0.4, 0.5);
-            if variant % 2 == 1 {
-                samples = mix_in(&mut rng, &noise, &samples);
-            }
-            let file = format!("pos_{counter:03}.wav");
-            counter += 1;
-            let seconds = samples.len() as f64 / audio::RATE as f64;
-            audio::write_wav(&dir.join(&file), &samples)?;
-            items.push(KwsItem {
-                kind: "pos".to_string(),
-                keyword: Some((*keyword).to_string()),
-                text: (*keyword).to_string(),
-                file,
-                seconds,
-            });
-        }
-    }
-    for index in 0..30 {
-        let text = KWS_NEGATIVES[index % KWS_NEGATIVES.len()];
-        let (voice, speed, pitch) = voiced_params(index + 5);
-        let mut samples = padded(&audio::espeak(text, voice, speed, pitch)?, 0.35, 0.45);
-        if index % 2 == 0 {
-            samples = mix_in(&mut rng, &noise, &samples);
-        }
-        let file = format!("neg_{counter:03}.wav");
-        counter += 1;
-        let seconds = samples.len() as f64 / audio::RATE as f64;
-        audio::write_wav(&dir.join(&file), &samples)?;
-        items.push(KwsItem {
-            kind: "neg".to_string(),
-            keyword: None,
-            text: text.to_string(),
-            file,
-            seconds,
-        });
-    }
-    for index in 0..10 {
-        let noise_clip = &noise[index % noise.len()];
-        let offset = (index * 1201) % noise_clip.len().max(1);
-        let mut samples = Vec::with_capacity(audio::RATE as usize * 2);
-        for step in 0..audio::RATE as usize * 2 {
-            samples.push(noise_clip[(offset + step) % noise_clip.len()]);
-        }
-        let file = format!("neg_{counter:03}.wav");
-        counter += 1;
-        let seconds = samples.len() as f64 / audio::RATE as f64;
-        audio::write_wav(&dir.join(&file), &samples)?;
-        items.push(KwsItem {
-            kind: "neg".to_string(),
-            keyword: None,
-            text: String::new(),
-            file,
-            seconds,
-        });
-    }
-    let manifest = KwsManifest {
-        keywords: KWS_KEYWORDS.iter().map(|k| (*k).to_string()).collect(),
-        items,
-    };
-    fs::write(
-        &manifest_path,
-        serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    Ok(manifest)
 }
 
 pub fn ensure_vad() -> Result<VadManifest, String> {

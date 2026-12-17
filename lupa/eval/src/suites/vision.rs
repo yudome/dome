@@ -6,7 +6,7 @@ use lupa_eyes::{
     DfineDetector, ElementKind, Embedder, Ep, Ocr, Rect, Rgba,
 };
 
-use crate::dataset::{coco, ocr};
+use crate::dataset::{coco, data_dir, ocr};
 use crate::metrics::{self, BBox, Detection, GroundTruth};
 
 use super::{Skip, SuiteOutput, SuiteResult};
@@ -92,12 +92,11 @@ fn load_png_full(path: &Path) -> Result<Rgba, String> {
 }
 
 fn model_root() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/lupa/models")
+    data_dir().join("models")
 }
 
 fn detector_test_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join(".local/share/lupa/train/detector/data/dataset_r2/test")
+    data_dir().join("train/detector/data/dataset_r2/test")
 }
 
 fn category_class(categories: &[coco::CocoCategory], category_id: u64) -> Option<usize> {

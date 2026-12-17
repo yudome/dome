@@ -5,7 +5,6 @@ use std::thread;
 
 use lupa_ears::models::ModelPaths;
 use lupa_ears::predictive::PredictiveStt;
-use lupa_ears::stt::SttModelKind;
 use lupa_ears::vad::Vad;
 use lupa_ears::wake::WakeWord;
 use lupa_ears::EarsConfig;
@@ -13,7 +12,7 @@ use serde_json::Value;
 
 use super::{Skip, SuiteOutput, SuiteResult};
 use crate::audio::{self, CHUNK};
-use crate::dataset::{audiogen, onnx, wake_cache};
+use crate::dataset::{audiogen, data_dir, onnx, wake_cache};
 use crate::gates::AccuracyUnit;
 use crate::metrics;
 
@@ -52,20 +51,11 @@ impl SttEngine {
     }
 }
 
-pub(crate) fn stt_engine_kind(kind: SttModelKind) -> Result<(SttEngine, &'static str), Skip> {
-    let models = ModelPaths::default();
-    let label = match kind {
-        SttModelKind::Earlybird => "earlybird",
-        SttModelKind::Foreword => "foreword",
-    };
-    let predictive = kind.predictive_model();
-    let stt = PredictiveStt::new(predictive.dir(&models))
-        .map_err(|e| Skip::new(format!("load STT model {label}: {e}")))?;
-    Ok((SttEngine::Predictive(Box::new(stt)), label))
-}
-
 pub(crate) fn tts_stt_engine() -> Result<(SttEngine, &'static str), Skip> {
-    stt_engine_kind(SttModelKind::Foreword)
+    let models = ModelPaths::default();
+    let stt = PredictiveStt::new(&models.foreword)
+        .map_err(|e| Skip::new(format!("load STT model foreword: {e}")))?;
+    Ok((SttEngine::Predictive(Box::new(stt)), "foreword"))
 }
 
 const WAKE_FRAME_SAMPLES: usize = 1280;
@@ -169,8 +159,7 @@ fn sidecar_threshold(model: &Path) -> Option<(f64, String)> {
 }
 
 fn trainer_eval_threshold(model: &Path) -> Option<(f64, String)> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let path = home.join(".local/share/lupa/train/wakeword/eval.json");
+    let path = data_dir().join("train/wakeword/eval.json");
     let text = fs::read_to_string(&path).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     if let Some(model_field) = value.get("model").and_then(Value::as_str)
@@ -629,12 +618,6 @@ pub fn run_wake() -> SuiteResult {
         AccuracyUnit::PerHour,
     );
     Ok(out)
-}
-
-pub fn run_kws() -> SuiteResult {
-    Err(Skip::new(
-        "KWS spotter is not exposed by lupa-ears",
-    ))
 }
 
 pub fn run_vad() -> SuiteResult {

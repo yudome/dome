@@ -5,6 +5,8 @@ import random
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
+from paths import data_dir
+
 FONTS = [
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
@@ -120,7 +122,7 @@ TEXTS = [
 
 
 def main():
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.local/share/lupa/eval/ocr")
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else str(data_dir() / "eval" / "ocr")
     os.makedirs(out_dir, exist_ok=True)
     fonts = [path for path in FONTS if os.path.exists(path)]
     if not fonts:

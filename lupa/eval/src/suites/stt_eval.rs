@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use super::{Skip, SuiteOutput, SuiteResult};
 use crate::audio;
+use crate::dataset::{data_dir, stt_cache};
 use crate::metrics;
 
 const CORE_COMMANDS: &[(&str, ArgSpec, &[&str])] = &[
@@ -40,28 +41,21 @@ const MODEL_FILES: &[&str] = &[
     "tokenizer.json",
 ];
 
+const STT_DECODE_CONFIG: &str = "predictive-greedy-chunk1280-min0.24-tok6.5";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModelId {
     ForewordLupa,
     ForewordStock,
-    Earlybird,
-    Nemotron,
 }
 
 impl ModelId {
-    const ALL: [Self; 4] = [
-        Self::ForewordLupa,
-        Self::ForewordStock,
-        Self::Earlybird,
-        Self::Nemotron,
-    ];
+    const ALL: [Self; 2] = [Self::ForewordLupa, Self::ForewordStock];
 
     const fn name(self) -> &'static str {
         match self {
             Self::ForewordLupa => "foreword-lupa",
             Self::ForewordStock => "foreword-stock",
-            Self::Earlybird => "earlybird",
-            Self::Nemotron => "nemotron",
         }
     }
 
@@ -75,11 +69,6 @@ impl ModelId {
                 label: self.name(),
                 dir: root.join("foreword-stock"),
             },
-            Self::Earlybird => EvalModel::Predictive {
-                label: self.name(),
-                dir: root.join("earlybird-stock"),
-            },
-            Self::Nemotron => EvalModel::Nemotron,
         }
     }
 }
@@ -87,14 +76,18 @@ impl ModelId {
 #[derive(Clone)]
 enum EvalModel {
     Predictive { label: &'static str, dir: PathBuf },
-    Nemotron,
 }
 
 impl EvalModel {
     fn label(&self) -> &'static str {
         match self {
             Self::Predictive { label, .. } => label,
-            Self::Nemotron => "nemotron",
+        }
+    }
+
+    fn dir(&self) -> &Path {
+        match self {
+            Self::Predictive { dir, .. } => dir,
         }
     }
 }
@@ -111,7 +104,6 @@ impl ModelEngine {
                     .map_err(|e| format!("load {label} model at {}: {e}", dir.display()))?;
                 Ok(Self::Predictive(Box::new(stt)))
             }
-            EvalModel::Nemotron => Err("nemotron is not exposed by lupa-ears".to_string()),
         }
     }
 
@@ -143,16 +135,12 @@ struct ScoredMatch {
     unambiguous: bool,
 }
 
-fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-}
-
 fn data_root() -> PathBuf {
-    home_dir().join(".local/share/lupa/train/earlybird/data")
+    data_dir().join("train/earlybird/data")
 }
 
 fn models_root() -> PathBuf {
-    home_dir().join(".local/share/lupa/models/stt")
+    data_dir().join("models/stt")
 }
 
 fn model_problem(model: &EvalModel) -> Option<String> {
@@ -165,9 +153,6 @@ fn model_problem(model: &EvalModel) -> Option<String> {
                 }
             }
             None
-        }
-        EvalModel::Nemotron => {
-            Some("nemotron is not exposed by lupa-ears".to_string())
         }
     }
 }
@@ -347,18 +332,33 @@ fn command_worker(
     chunk: Vec<(usize, Row)>,
     dirs: [PathBuf; 2],
     model: EvalModel,
+    model_hash: String,
+    cache_root: PathBuf,
     pack: &LanguagePack,
     registry: &Registry,
     vocab: &Vocabulary,
 ) -> Result<CommandCounts, Skip> {
-    let mut engine = ModelEngine::load(&model).map_err(Skip::new)?;
+    let mut engine: Option<ModelEngine> = None;
     let mut counts = CommandCounts::default();
     for (set, row) in chunk {
-        let path = dirs[set].join(&row.audio);
-        let samples = read_audio(&path)?;
-        let hypothesis = engine
-            .transcribe(&samples)
-            .map_err(|e| Skip::new(format!("transcribe {} ({}): {e}", row.id, model.label())))?;
+        let cache_path =
+            stt_cache::path_for(&cache_root, &model_hash, &row.id, STT_DECODE_CONFIG);
+        let hypothesis = if let Some(cached) = stt_cache::read(&cache_path) {
+            cached
+        } else {
+            let path = dirs[set].join(&row.audio);
+            let samples = read_audio(&path)?;
+            if engine.is_none() {
+                engine = Some(ModelEngine::load(&model).map_err(Skip::new)?);
+            }
+            let hypothesis = engine
+                .as_mut()
+                .expect("engine loaded")
+                .transcribe(&samples)
+                .map_err(|e| Skip::new(format!("transcribe {} ({}): {e}", row.id, model.label())))?;
+            stt_cache::write(&cache_path, &hypothesis).map_err(Skip::new)?;
+            hypothesis
+        };
         let Some(reference) = score_text(&row.text, pack, registry, vocab) else {
             continue;
         };
@@ -379,6 +379,8 @@ fn score_commands(
     dirs: [PathBuf; 2],
     rows: [Vec<Row>; 2],
     model: &EvalModel,
+    model_hash: &str,
+    cache_root: &Path,
     pack: &LanguagePack,
     registry: &Registry,
     vocab: &Vocabulary,
@@ -400,7 +402,20 @@ fn score_commands(
             .map(|chunk| {
                 let dirs = dirs.clone();
                 let model = model.clone();
-                scope.spawn(move || command_worker(chunk, dirs, model, pack, registry, vocab))
+                let model_hash = model_hash.to_string();
+                let cache_root = cache_root.to_path_buf();
+                scope.spawn(move || {
+                    command_worker(
+                        chunk,
+                        dirs,
+                        model,
+                        model_hash,
+                        cache_root,
+                        pack,
+                        registry,
+                        vocab,
+                    )
+                })
             })
             .collect();
         let mut out = Vec::with_capacity(handles.len());
@@ -427,15 +442,30 @@ fn libri_worker(
     rows: Vec<Row>,
     dir: PathBuf,
     model: EvalModel,
+    model_hash: String,
+    cache_root: PathBuf,
 ) -> Result<Vec<(String, String)>, Skip> {
-    let mut engine = ModelEngine::load(&model).map_err(Skip::new)?;
+    let mut engine: Option<ModelEngine> = None;
     let mut pairs = Vec::with_capacity(rows.len());
     for row in rows {
-        let path = dir.join(&row.audio);
-        let samples = read_audio(&path)?;
-        let hypothesis = engine
-            .transcribe(&samples)
-            .map_err(|e| Skip::new(format!("transcribe {} ({}): {e}", row.id, model.label())))?;
+        let cache_path =
+            stt_cache::path_for(&cache_root, &model_hash, &row.id, STT_DECODE_CONFIG);
+        let hypothesis = if let Some(cached) = stt_cache::read(&cache_path) {
+            cached
+        } else {
+            let path = dir.join(&row.audio);
+            let samples = read_audio(&path)?;
+            if engine.is_none() {
+                engine = Some(ModelEngine::load(&model).map_err(Skip::new)?);
+            }
+            let hypothesis = engine
+                .as_mut()
+                .expect("engine loaded")
+                .transcribe(&samples)
+                .map_err(|e| Skip::new(format!("transcribe {} ({}): {e}", row.id, model.label())))?;
+            stt_cache::write(&cache_path, &hypothesis).map_err(Skip::new)?;
+            hypothesis
+        };
         pairs.push((row.text, hypothesis));
     }
     Ok(pairs)
@@ -445,6 +475,8 @@ fn evaluate_libri(
     rows: &[Row],
     dir: &Path,
     model: &EvalModel,
+    model_hash: &str,
+    cache_root: &Path,
 ) -> Result<f64, Skip> {
     let workers = worker_count(rows.len());
     let mut buckets: Vec<Vec<Row>> = (0..workers).map(|_| Vec::new()).collect();
@@ -457,7 +489,9 @@ fn evaluate_libri(
             .map(|chunk| {
                 let dir = dir.to_path_buf();
                 let model = model.clone();
-                scope.spawn(move || libri_worker(chunk, dir, model))
+                let model_hash = model_hash.to_string();
+                let cache_root = cache_root.to_path_buf();
+                scope.spawn(move || libri_worker(chunk, dir, model, model_hash, cache_root))
             })
             .collect();
         let mut out = Vec::with_capacity(handles.len());
@@ -496,6 +530,17 @@ pub fn run() -> SuiteResult {
     if let Some(reason) = model_problem(&finetuned) {
         return Err(Skip::new(reason));
     }
+    let cache_root = data_dir().join("eval").join("stt-cache");
+    let mut model_hashes: Vec<Option<String>> = Vec::with_capacity(ModelId::ALL.len());
+    for id in ModelId::ALL {
+        let model = id.eval_model(&models);
+        let hash = if model_problem(&model).is_none() {
+            Some(stt_cache::model_hash(model.dir(), MODEL_FILES).map_err(Skip::new)?)
+        } else {
+            None
+        };
+        model_hashes.push(hash);
+    }
 
     let clean_rows = load_rows(&clean_dir)?;
     let noisy_rows = load_rows(&noisy_dir)?;
@@ -507,10 +552,15 @@ pub fn run() -> SuiteResult {
     let libri_other_total = libri_other_rows.len();
 
     let (pack, registry, vocab) = build_matcher_spec();
+    let finetuned_hash = model_hashes[0]
+        .as_deref()
+        .ok_or_else(|| Skip::new("missing foreword-lupa model hash"))?;
     let (eligible, correct) = score_commands(
         [clean_dir.clone(), noisy_dir.clone()],
         [clean_rows, noisy_rows],
         &finetuned,
+        finetuned_hash,
+        &cache_root,
         &pack,
         &registry,
         &vocab,
@@ -569,7 +619,10 @@ pub fn run() -> SuiteResult {
             if let Some(reason) = &problem {
                 out.skip_metric(metric_id, reason.clone(), rows.len());
             } else {
-                let wer = evaluate_libri(rows, dir, &model)?;
+                let model_hash = model_hashes[model_index]
+                    .as_deref()
+                    .ok_or_else(|| Skip::new(format!("missing {} model hash", id.name())))?;
+                let wer = evaluate_libri(rows, dir, &model, model_hash, &cache_root)?;
                 wer_values[model_index][split_index] = Some(wer);
                 out.push(
                     metric_id,

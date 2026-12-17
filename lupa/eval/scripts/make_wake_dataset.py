@@ -11,6 +11,8 @@ import soundfile as sf
 import soxr
 from scipy.signal import fftconvolve
 
+from paths import data_dir
+
 RATE = 16000
 POSITIVE_TEXTS = ["Hey Lupa", "Hey, Lupa!"]
 CONDITIONS = ["clean", "noise_snr10", "noise_snr5", "noise_snr0", "reverb", "babble"]
@@ -489,8 +491,7 @@ def main():
     out_dir = os.path.abspath(args.out)
     eval_root = os.path.dirname(out_dir)
     os.makedirs(out_dir, exist_ok=True)
-    home = os.path.expanduser("~")
-    train_root = os.path.join(home, ".local/share/lupa/train")
+    train_root = os.path.join(str(data_dir()), "train")
     rng = np.random.default_rng(20261217)
     py_rng = random.Random(20261217)
     noise_clips = load_noise(os.path.join(eval_root, "noise"))
@@ -507,7 +508,7 @@ def main():
                 os.remove(path)
         piper_root = os.path.join(train_root, "piper")
         voices = detect_piper_voices(piper_root)
-        kokoro_ref = os.path.join(home, ".local/share/lupa/train/hf/hub/models--hexgrad--Kokoro-82M/snapshots")
+        kokoro_ref = os.path.join(train_root, "hf/hub/models--hexgrad--Kokoro-82M/snapshots")
         if not os.path.isdir(kokoro_ref):
             raise RuntimeError("missing Kokoro-82M snapshot at " + kokoro_ref)
         snapshot = os.path.join(kokoro_ref, sorted(os.listdir(kokoro_ref))[-1])
