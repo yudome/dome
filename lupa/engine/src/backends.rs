@@ -6,9 +6,7 @@ use lupa_eyes::{
     Detected, DfineDetector, EmbedModel, EmbedPaths, Embedder, Ep, Ocr, Pipeline, Rect, Rgba,
 };
 use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, OmniModel, TokenGroupItem};
-use lupa_voice::{
-    Backend as TtsBackend, CpalSink, Device, Linnet, ModelKind, Phonon, Sink,
-};
+use lupa_voice::{Backend as TtsBackend, CpalSink, Device, Linnet, ModelKind, Phonon, Sink};
 
 use crate::protocol::{EmbedVectors, Placement, Placements};
 
@@ -24,10 +22,6 @@ pub enum EarsEvent {
     },
     Final {
         text: String,
-        t_ns: u64,
-    },
-    Hit {
-        keyword: String,
         t_ns: u64,
     },
     Wake {
@@ -47,7 +41,6 @@ pub trait EarsBackend {
     fn toggle_listening(&mut self) -> Result<(), String>;
     fn push_to_talk(&mut self, down: bool) -> Result<(), String>;
     fn is_listening(&self) -> bool;
-    fn set_vocabulary(&mut self, words: &[String]) -> Result<(), String>;
     fn feed(
         &mut self,
         samples: &[f32],
@@ -92,13 +85,8 @@ pub trait OmniBackend {
     fn decode(&mut self, cancel: &CancelFlag) -> DecodeStatus;
     fn evict(&mut self, policy: &KvPolicy);
     fn push_audio(&mut self, t_ns: u64, samples: &[f32], rate_hz: u32) -> Result<(), String>;
-    fn push_image(
-        &mut self,
-        t_ns: u64,
-        rgba: &[u8],
-        width: u32,
-        height: u32,
-    ) -> Result<(), String>;
+    fn push_image(&mut self, t_ns: u64, rgba: &[u8], width: u32, height: u32)
+    -> Result<(), String>;
     fn push_text(&mut self, t_ns: u64, text: &str) -> Result<(), String>;
     fn ask(&mut self, question: &str) -> Result<String, String>;
     fn set_token_sink(&mut self, sink: Option<OmniSink>);
@@ -162,9 +150,11 @@ impl EarsBackend for RealEars {
         .map_err(|e| e.to_string())?;
         ears.load_listen_only().map_err(|e| e.to_string())?;
         self.ears = Some(ears);
-        let mut actual = Placements::default();
-        actual.wake = Placement::Cpu;
-        actual.stt = Placement::Cpu;
+        let actual = Placements {
+            wake: Placement::Cpu,
+            stt: Placement::Cpu,
+            ..Placements::default()
+        };
         self.placements = actual;
         Ok(actual)
     }
@@ -190,10 +180,7 @@ impl EarsBackend for RealEars {
     }
 
     fn toggle_listening(&mut self) -> Result<(), String> {
-        let next = self
-            .ears
-            .as_ref()
-            .is_some_and(|ears| !ears.is_listening());
+        let next = self.ears.as_ref().is_some_and(|ears| !ears.is_listening());
         self.set_listening(next)
     }
 
@@ -212,10 +199,6 @@ impl EarsBackend for RealEars {
 
     fn is_listening(&self) -> bool {
         self.ears.as_ref().is_some_and(|ears| ears.is_listening())
-    }
-
-    fn set_vocabulary(&mut self, _words: &[String]) -> Result<(), String> {
-        Ok(())
     }
 
     fn feed(
@@ -277,15 +260,15 @@ impl EyesBackend for RealEyes {
                 Ep::Cpu
             }
         };
-        let mut ocr = Ocr::for_model(&Ocr::model_from_env(), ep_for(plan.ocr))
-            .map_err(|e| e.to_string())?;
+        let mut ocr =
+            Ocr::for_model(&Ocr::model_from_env(), ep_for(plan.ocr)).map_err(|e| e.to_string())?;
         ocr.warmup().map_err(|e| e.to_string())?;
         let ocr_placement = placement_from_ep(ocr.ep(), plan.ocr);
         let det_ep = if plan.detector == Placement::Gpu && self.ep != Ep::Cpu {
-            if self.ep == Ep::Auto && ocr.ep() != Ep::Cpu {
-                ocr.ep()
-            } else {
-                self.ep
+            match self.ep {
+                Ep::Auto if ocr.ep() != Ep::Cpu => ocr.ep(),
+                Ep::Auto => Ep::Cpu,
+                other => other,
             }
         } else {
             Ep::Cpu
@@ -308,10 +291,12 @@ impl EyesBackend for RealEyes {
         let embed_placement = placement_from_ep(embedder.ep(), plan.embed);
         self.pipeline = Some(pipeline);
         self.embedder = Some(embedder);
-        let mut actual = Placements::default();
-        actual.ocr = ocr_placement;
-        actual.embed = embed_placement;
-        actual.detector = detector_placement;
+        let actual = Placements {
+            ocr: ocr_placement,
+            embed: embed_placement,
+            detector: detector_placement,
+            ..Placements::default()
+        };
         self.placements = actual;
         Ok(actual)
     }
@@ -412,8 +397,7 @@ impl VoiceEngine for RealVoice {
     fn load(&mut self, placement: Placement) -> Result<Placement, String> {
         self.unload();
         match (placement, self.kind) {
-            (Placement::Gpu, ModelKind::Phonon)
-            | (Placement::Gpu, ModelKind::PhononCuda) => {
+            (Placement::Gpu, ModelKind::Phonon) | (Placement::Gpu, ModelKind::PhononCuda) => {
                 let mut backend =
                     Phonon::with_device(Phonon::default_dir(), Device::Cuda).with_threads(2);
                 backend.load().map_err(|e| e.to_string())?;
@@ -496,11 +480,13 @@ impl OmniBackend for RealOmni {
             config.threads = config.threads.clamp(1, 2);
         }
         self.model = Some(lupa_omni::LlamaOmni::new(config)?);
-        let mut actual = Placements::default();
-        actual.omni = if layers > 0 {
-            Placement::Gpu
-        } else {
-            Placement::Cpu
+        let actual = Placements {
+            omni: if layers > 0 {
+                Placement::Gpu
+            } else {
+                Placement::Cpu
+            },
+            ..Placements::default()
         };
         self.placements = actual;
         Ok(actual)

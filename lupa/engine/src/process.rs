@@ -56,12 +56,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(
-        fds: &[OwnedFd],
-        idle_timeout: Duration,
-        vocabulary: &[String],
-        budget_mb: u64,
-    ) -> Result<Self> {
+    fn spawn(fds: &[OwnedFd], idle_timeout: Duration, budget_mb: u64) -> Result<Self> {
         let exe = worker_exe()?;
         let raw: Vec<RawFd> = fds.iter().map(|fd| fd.as_raw_fd()).collect();
         let mut command = ProcessCommand::new(exe);
@@ -94,32 +89,11 @@ impl Worker {
             .stdout
             .take()
             .ok_or_else(|| Error::new("worker stdout unavailable"))?;
-        let mut worker = Self {
+        Ok(Self {
             child,
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
-        };
-        if !vocabulary.is_empty() {
-            let command = Command::SetVocabulary {
-                words: vocabulary.to_vec(),
-            };
-            match worker.send(&command) {
-                Ok(response) if response.ok => {}
-                Ok(response) => {
-                    worker.stop();
-                    return Err(Error::new(
-                        response
-                            .error
-                            .unwrap_or_else(|| "worker vocabulary replay failed".to_string()),
-                    ));
-                }
-                Err(error) => {
-                    worker.stop();
-                    return Err(error);
-                }
-            }
-        }
-        Ok(worker)
+        })
     }
 
     fn stdout_fd(&self) -> BorrowedFd<'_> {
@@ -241,13 +215,10 @@ impl ProcessServer {
         hello_reply.proto = Some(PROTO_VERSION);
         control.write_line(&hello_reply)?;
         let mut worker: Option<Worker> = None;
-        let mut vocabulary: Vec<String> = Vec::new();
         loop {
             while let Some(line) = control.take_line() {
                 let response = match serde_json::from_slice::<Command>(&line) {
-                    Ok(command) => {
-                        self.dispatch(&mut worker, &mut vocabulary, command, &fds)
-                    }
+                    Ok(command) => self.dispatch(&mut worker, command, &fds),
                     Err(error) => Response::error(format!("bad command: {error}")),
                 };
                 control.write_line(&response)?;
@@ -264,9 +235,7 @@ impl ProcessServer {
                 (
                     !pollfds[0].revents().is_empty(),
                     !pollfds[1].revents().is_empty(),
-                    pollfds
-                        .get(2)
-                        .is_some_and(|fd| !fd.revents().is_empty()),
+                    pollfds.get(2).is_some_and(|fd| !fd.revents().is_empty()),
                 )
             };
             if signal_ready {
@@ -289,13 +258,7 @@ impl ProcessServer {
         Ok(())
     }
 
-    fn dispatch(
-        &self,
-        worker: &mut Option<Worker>,
-        vocabulary: &mut Vec<String>,
-        command: Command,
-        fds: &[OwnedFd],
-    ) -> Response {
+    fn dispatch(&self, worker: &mut Option<Worker>, command: Command, fds: &[OwnedFd]) -> Response {
         if let Some(w) = worker.as_mut()
             && w.exited()
             && let Some(mut finished) = worker.take()
@@ -306,7 +269,7 @@ impl ProcessServer {
             Command::Hello { .. } => Response::error("already greeted"),
             Command::Status => {
                 if worker.is_some() {
-                    self.forward_response(worker, fds, vocabulary, Command::Status)
+                    self.forward_response(worker, fds, Command::Status)
                 } else {
                     let mut response = Response::ok()
                         .with_residency(Residency::default())
@@ -317,7 +280,7 @@ impl ProcessServer {
             }
             Command::Unload => {
                 let response = if worker.is_some() {
-                    self.forward_response(worker, fds, vocabulary, Command::Unload)
+                    self.forward_response(worker, fds, Command::Unload)
                 } else {
                     Response::ok()
                         .with_residency(Residency::default())
@@ -338,7 +301,6 @@ impl ProcessServer {
                     self.forward_response(
                         worker,
                         fds,
-                        vocabulary,
                         Command::Warm {
                             ears,
                             voice,
@@ -352,22 +314,9 @@ impl ProcessServer {
                         .with_vram(self.idle_vram())
                 }
             }
-            Command::SetVocabulary { words } => {
-                *vocabulary = words.clone();
-                if worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::SetVocabulary { words },
-                    )
-                } else {
-                    Response::ok()
-                }
-            }
             Command::Cut => {
                 if worker.is_some() {
-                    self.forward_response(worker, fds, vocabulary, Command::Cut)
+                    self.forward_response(worker, fds, Command::Cut)
                 } else {
                     Response::ok()
                 }
@@ -379,38 +328,23 @@ impl ProcessServer {
                 }
                 let static_ok = mode == "off" || (mode == "ptt" && !down);
                 if worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::Listen { mode, down },
-                    )
+                    self.forward_response(worker, fds, Command::Listen { mode, down })
                 } else if static_ok {
                     Response::ok()
                 } else {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::Listen { mode, down },
-                    )
+                    self.forward_response(worker, fds, Command::Listen { mode, down })
                 }
             }
             Command::Speak { id, text, end } => {
                 if worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::Speak { id, text, end },
-                    )
+                    self.forward_response(worker, fds, Command::Speak { id, text, end })
                 } else {
                     Response::error("voice is not loaded")
                 }
             }
             Command::Ocr { window } => {
                 if worker.is_some() {
-                    self.forward_response(worker, fds, vocabulary, Command::Ocr { window })
+                    self.forward_response(worker, fds, Command::Ocr { window })
                 } else {
                     Response::error("eyes is not loaded")
                 }
@@ -424,7 +358,6 @@ impl ProcessServer {
                     self.forward_response(
                         worker,
                         fds,
-                        vocabulary,
                         Command::Embed {
                             window,
                             rects,
@@ -437,36 +370,21 @@ impl ProcessServer {
             }
             Command::OmniText { t_ns, text } => {
                 if worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::OmniText { t_ns, text },
-                    )
+                    self.forward_response(worker, fds, Command::OmniText { t_ns, text })
                 } else {
                     Response::error("omni is not loaded")
                 }
             }
             Command::OmniAsk { id, question } => {
                 if worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::OmniAsk { id, question },
-                    )
+                    self.forward_response(worker, fds, Command::OmniAsk { id, question })
                 } else {
                     Response::error("omni is not loaded")
                 }
             }
             Command::OmniDecode { reason } => {
                 if worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        vocabulary,
-                        Command::OmniDecode { reason },
-                    )
+                    self.forward_response(worker, fds, Command::OmniDecode { reason })
                 } else {
                     Response::error("omni is not loaded")
                 }
@@ -478,10 +396,9 @@ impl ProcessServer {
         &self,
         worker: &mut Option<Worker>,
         fds: &[OwnedFd],
-        vocabulary: &[String],
         command: Command,
     ) -> Response {
-        match self.forward(worker, fds, vocabulary, &command) {
+        match self.forward(worker, fds, &command) {
             Ok(response) => response,
             Err(error) => Response::error(error.to_string()),
         }
@@ -491,12 +408,11 @@ impl ProcessServer {
         &self,
         worker: &mut Option<Worker>,
         fds: &[OwnedFd],
-        vocabulary: &[String],
         command: &Command,
     ) -> Result<Response> {
         let mut last = None;
         for _ in 0..2 {
-            self.ensure_worker(worker, fds, vocabulary)?;
+            self.ensure_worker(worker, fds)?;
             match worker.as_mut().unwrap().send(command) {
                 Ok(response) => return Ok(response),
                 Err(error) => {
@@ -510,12 +426,7 @@ impl ProcessServer {
         Err(last.unwrap_or_else(|| Error::new("worker failed")))
     }
 
-    fn ensure_worker(
-        &self,
-        worker: &mut Option<Worker>,
-        fds: &[OwnedFd],
-        vocabulary: &[String],
-    ) -> Result<()> {
+    fn ensure_worker(&self, worker: &mut Option<Worker>, fds: &[OwnedFd]) -> Result<()> {
         if let Some(existing) = worker.as_mut()
             && !existing.exited()
         {
@@ -524,12 +435,7 @@ impl ProcessServer {
         if let Some(mut finished) = worker.take() {
             finished.stop();
         }
-        let next = Worker::spawn(
-            fds,
-            self.config.idle_timeout,
-            vocabulary,
-            self.config.vram_budget_mb,
-        )?;
+        let next = Worker::spawn(fds, self.config.idle_timeout, self.config.vram_budget_mb)?;
         *worker = Some(next);
         Ok(())
     }

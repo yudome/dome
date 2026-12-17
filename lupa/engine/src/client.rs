@@ -12,7 +12,7 @@ use lupa_eyes::{Rect, Rgba};
 use crate::protocol::{
     AUDIO_CAPACITY, AUDIO_CHUNK, AUDIO_RATE, AudioFrame, Command, Control, EmbedVectors,
     EngineEvent, EngineStatus, FEEDBACK_CAPACITY, FeedbackEvent, Listen, MEDIA_FLAG_OMNI,
-    POOL_SLOTS, POOL_SLOT_BYTES, PROTO_VERSION, Residency, Response, SCREEN_CAPACITY, send_hello,
+    POOL_SLOT_BYTES, POOL_SLOTS, PROTO_VERSION, Residency, Response, SCREEN_CAPACITY, send_hello,
 };
 use crate::{Error, Result};
 
@@ -125,7 +125,9 @@ impl EngineClient {
         let response = control.read_response()?;
         if !response.ok {
             return Err(Error::new(
-                response.error.unwrap_or_else(|| "engine rejected handshake".to_string()),
+                response
+                    .error
+                    .unwrap_or_else(|| "engine rejected handshake".to_string()),
             ));
         }
         if response.proto != Some(PROTO_VERSION) {
@@ -159,20 +161,16 @@ impl EngineClient {
         self.warm_with(ears, voice, eyes, false)
     }
 
-    pub fn warm_with(
-        &self,
-        ears: bool,
-        voice: bool,
-        eyes: bool,
-        omni: bool,
-    ) -> Result<Residency> {
+    pub fn warm_with(&self, ears: bool, voice: bool, eyes: bool, omni: bool) -> Result<Residency> {
         let response = self.request(&Command::Warm {
             ears,
             voice,
             eyes,
             omni,
         })?;
-        response.residency.ok_or_else(|| Error::new("missing residency"))
+        response
+            .residency
+            .ok_or_else(|| Error::new("missing residency"))
     }
 
     pub fn warm_omni(&self, omni: bool) -> Result<Residency> {
@@ -181,7 +179,9 @@ impl EngineClient {
 
     pub fn unload(&self) -> Result<Residency> {
         let response = self.request(&Command::Unload)?;
-        response.residency.ok_or_else(|| Error::new("missing residency"))
+        response
+            .residency
+            .ok_or_else(|| Error::new("missing residency"))
     }
 
     pub fn listen(&self, mode: Listen) -> Result<()> {
@@ -189,13 +189,6 @@ impl EngineClient {
         self.request(&Command::Listen {
             mode: mode.to_string(),
             down,
-        })?;
-        Ok(())
-    }
-
-    pub fn set_vocabulary<S: AsRef<str>>(&self, words: &[S]) -> Result<()> {
-        self.request(&Command::SetVocabulary {
-            words: words.iter().map(|w| w.as_ref().to_string()).collect(),
         })?;
         Ok(())
     }
@@ -227,13 +220,12 @@ impl EngineClient {
     pub fn embed(&self, window: u64, rects: &[Rect], texts: &[String]) -> Result<EmbedVectors> {
         let response = self.request(&Command::Embed {
             window,
-            rects: rects
-                .iter()
-                .map(|r| [r.x, r.y, r.w, r.h])
-                .collect(),
+            rects: rects.iter().map(|r| [r.x, r.y, r.w, r.h]).collect(),
             texts: texts.to_vec(),
         })?;
-        response.vectors.ok_or_else(|| Error::new("missing vectors"))
+        response
+            .vectors
+            .ok_or_else(|| Error::new("missing vectors"))
     }
 
     pub fn omni_text(&self, t_ns: u64, text: &str) -> Result<()> {
@@ -262,7 +254,9 @@ impl EngineClient {
     pub fn status(&self) -> Result<EngineStatus> {
         let response = self.request(&Command::Status)?;
         Ok(EngineStatus {
-            residency: response.residency.ok_or_else(|| Error::new("missing residency"))?,
+            residency: response
+                .residency
+                .ok_or_else(|| Error::new("missing residency"))?,
             listening: response.listening.unwrap_or(false),
             vram: response.vram.unwrap_or_default(),
         })
@@ -302,12 +296,7 @@ impl EngineClient {
     }
 
     pub fn send_omni_frame(&self, t_ns: u64, frame: &Rgba) -> Result<u64> {
-        self.push_screen_frame(
-            0,
-            t_ns,
-            media::flags::THUMBNAIL | MEDIA_FLAG_OMNI,
-            frame,
-        )
+        self.push_screen_frame(0, t_ns, media::flags::THUMBNAIL | MEDIA_FLAG_OMNI, frame)
     }
 
     fn push_screen_frame(

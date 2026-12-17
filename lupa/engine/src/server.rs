@@ -253,16 +253,21 @@ impl ScreenFeed {
 }
 
 enum EarsCmd {
-    Load(Placements, SyncSender<std::result::Result<Placements, String>>),
+    Load(
+        Placements,
+        SyncSender<std::result::Result<Placements, String>>,
+    ),
     Unload(SyncSender<()>),
     Listen(bool, SyncSender<std::result::Result<(), String>>),
     Ptt(bool, SyncSender<std::result::Result<(), String>>),
-    SetVocabulary(Vec<String>, SyncSender<std::result::Result<(), String>>),
     Shutdown,
 }
 
 enum EyesCmd {
-    Load(Placements, SyncSender<std::result::Result<Placements, String>>),
+    Load(
+        Placements,
+        SyncSender<std::result::Result<Placements, String>>,
+    ),
     Unload(SyncSender<()>),
     Ocr {
         window: u64,
@@ -303,10 +308,9 @@ impl lupa_voice::Backend for VoiceAdapter {
 
     fn load(&mut self) -> std::result::Result<(), lupa_voice::Error> {
         let requested = *self.plan.requested.lock().unwrap();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.inner.load(requested)
-        }))
-        .unwrap_or_else(|_| Err("voice load panicked".to_string()));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.inner.load(requested)))
+                .unwrap_or_else(|_| Err("voice load panicked".to_string()));
         match result {
             Ok(actual) => {
                 *self.plan.actual.lock().unwrap() = actual;
@@ -424,7 +428,6 @@ fn map_ears_event(shared: &Shared, event: EarsEvent) -> FeedbackEvent {
             t_ns,
         } => FeedbackEvent::partial(&text, predicted, confidence, t_ns),
         EarsEvent::Final { text, t_ns } => FeedbackEvent::final_text(&text, t_ns),
-        EarsEvent::Hit { keyword, t_ns } => FeedbackEvent::hit(&keyword, t_ns),
         EarsEvent::Wake { score, t_ns } => {
             shared.listening.store(true, Ordering::Release);
             FeedbackEvent::wake(score, t_ns)
@@ -461,9 +464,9 @@ fn run_ears(
             for cmd in queue.drain() {
                 match cmd {
                     EarsCmd::Load(plan, ack) => {
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                            || backend.load(&plan),
-                        ))
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            backend.load(&plan)
+                        }))
                         .unwrap_or_else(|_| Err("ears load panicked".to_string()));
                         loaded = result.is_ok();
                         let _ = ack.send(result);
@@ -478,9 +481,6 @@ fn run_ears(
                     }
                     EarsCmd::Ptt(down, ack) => {
                         let _ = ack.send(backend.push_to_talk(down));
-                    }
-                    EarsCmd::SetVocabulary(words, ack) => {
-                        let _ = ack.send(backend.set_vocabulary(&words));
                     }
                     EarsCmd::Shutdown => {
                         backend.unload();
@@ -555,9 +555,9 @@ fn run_eyes(
         for cmd in queue.drain() {
             match cmd {
                 EyesCmd::Load(plan, ack) => {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                        || backend.load(&plan),
-                    ))
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.load(&plan)
+                    }))
                     .unwrap_or_else(|_| Err("eyes load panicked".to_string()));
                     let _ = ack.send(result);
                 }
@@ -906,7 +906,6 @@ impl Runtime {
             planner: Planner::new(placement.budget_mb, placement.enabled, placement.probe),
             speaking: speaking.clone(),
             speak_streams: HashMap::new(),
-            vocabulary: Vec::new(),
         };
         Ok(Self {
             session,
@@ -1041,15 +1040,12 @@ pub fn worker_run(idle_timeout: Duration, fds: Vec<RawFd>) -> Result<()> {
     let stdin = unsafe { BorrowedFd::borrow_raw(0) };
     loop {
         while let Some(line) = take_line(&mut buf) {
-            let (response, keep) = match serde_json::from_slice::<Command>(&line) {
-                Ok(command) => {
-                    let keep = matches!(command, Command::SetVocabulary { .. });
-                    (runtime.handle(command), keep)
-                }
-                Err(error) => (Response::error(format!("bad command: {error}")), true),
+            let response = match serde_json::from_slice::<Command>(&line) {
+                Ok(command) => runtime.handle(command),
+                Err(error) => Response::error(format!("bad command: {error}")),
             };
             write_line_fd(1, &response)?;
-            if runtime.all_unloaded() && !keep {
+            if runtime.all_unloaded() {
                 runtime.shutdown();
                 return Ok(());
             }
@@ -1131,7 +1127,6 @@ struct Session {
     planner: Planner,
     speaking: Arc<Speaking>,
     speak_streams: HashMap<u64, Sender<String>>,
-    vocabulary: Vec<String>,
 }
 
 impl Session {
@@ -1148,9 +1143,21 @@ impl Session {
                 earliest = Some(earliest.map_or(deadline, |current| current.min(deadline)));
             }
         };
-        consider(self.loaded.ears, self.shared.active(), self.activity.ears.load(Ordering::Acquire));
-        consider(self.loaded.voice, self.speaking.is_active(), self.activity.voice.load(Ordering::Acquire));
-        consider(self.loaded.eyes, false, self.activity.eyes.load(Ordering::Acquire));
+        consider(
+            self.loaded.ears,
+            self.shared.active(),
+            self.activity.ears.load(Ordering::Acquire),
+        );
+        consider(
+            self.loaded.voice,
+            self.speaking.is_active(),
+            self.activity.voice.load(Ordering::Acquire),
+        );
+        consider(
+            self.loaded.eyes,
+            false,
+            self.activity.eyes.load(Ordering::Acquire),
+        );
         consider(
             self.loaded.omni,
             self.omni_busy.load(Ordering::Acquire),
@@ -1160,9 +1167,8 @@ impl Session {
     }
 
     fn idle_wait(&self) -> Option<Duration> {
-        self.deadline().map(|deadline| {
-            Duration::from_nanos(deadline.saturating_sub(now_ns()).max(1))
-        })
+        self.deadline()
+            .map(|deadline| Duration::from_nanos(deadline.saturating_sub(now_ns()).max(1)))
     }
 
     fn unload_expired(&mut self) {
@@ -1176,24 +1182,44 @@ impl Session {
         let idle = self.idle_ns();
         if self.loaded.ears
             && !self.shared.active()
-            && now >= self.activity.ears.load(Ordering::Acquire).saturating_add(idle)
+            && now
+                >= self
+                    .activity
+                    .ears
+                    .load(Ordering::Acquire)
+                    .saturating_add(idle)
         {
             self.unload_ears();
         }
         if self.loaded.voice
             && !self.speaking.is_active()
-            && now >= self.activity.voice.load(Ordering::Acquire).saturating_add(idle)
+            && now
+                >= self
+                    .activity
+                    .voice
+                    .load(Ordering::Acquire)
+                    .saturating_add(idle)
         {
             self.unload_voice();
         }
         if self.loaded.eyes
-            && now >= self.activity.eyes.load(Ordering::Acquire).saturating_add(idle)
+            && now
+                >= self
+                    .activity
+                    .eyes
+                    .load(Ordering::Acquire)
+                    .saturating_add(idle)
         {
             self.unload_eyes();
         }
         if self.loaded.omni
             && !self.omni_busy.load(Ordering::Acquire)
-            && now >= self.activity.omni.load(Ordering::Acquire).saturating_add(idle)
+            && now
+                >= self
+                    .activity
+                    .omni
+                    .load(Ordering::Acquire)
+                    .saturating_add(idle)
         {
             self.unload_omni();
         }
@@ -1258,25 +1284,19 @@ impl Session {
     fn ears_load(&self, plan: &Placements) -> std::result::Result<Placements, String> {
         let (ack, reply) = mpsc::sync_channel(1);
         self.ears_queue.push(EarsCmd::Load(*plan, ack));
-        reply
-            .recv()
-            .map_err(|_| "ears thread closed".to_string())?
+        reply.recv().map_err(|_| "ears thread closed".to_string())?
     }
 
     fn eyes_load(&self, plan: &Placements) -> std::result::Result<Placements, String> {
         let (ack, reply) = mpsc::sync_channel(1);
         self.eyes_queue.push(EyesCmd::Load(*plan, ack));
-        reply
-            .recv()
-            .map_err(|_| "eyes thread closed".to_string())?
+        reply.recv().map_err(|_| "eyes thread closed".to_string())?
     }
 
     fn omni_load(&self, plan: &Placements) -> std::result::Result<Placements, String> {
         let (ack, reply) = mpsc::sync_channel(1);
         self.omni_queue.push(OmniCmd::Load(*plan, ack));
-        reply
-            .recv()
-            .map_err(|_| "omni thread closed".to_string())?
+        reply.recv().map_err(|_| "omni thread closed".to_string())?
     }
 
     fn load_ears(&mut self) -> std::result::Result<(), String> {
@@ -1394,7 +1414,11 @@ impl Session {
         match self.voice.warm() {
             Ok(()) => {
                 let actual = *self.voice_plan.actual.lock().unwrap();
-                Ok(if actual == Placement::Off { placement } else { actual })
+                Ok(if actual == Placement::Off {
+                    placement
+                } else {
+                    actual
+                })
             }
             Err(error) => {
                 self.voice.unload();
@@ -1485,16 +1509,6 @@ impl Session {
                     .with_vram(self.planner.status())
             }
             Command::Listen { mode, down } => self.handle_listen(&mode, down),
-            Command::SetVocabulary { words } => {
-                self.vocabulary = words.clone();
-                let (ack, reply) = mpsc::sync_channel(1);
-                self.ears_queue.push(EarsCmd::SetVocabulary(words, ack));
-                match reply.recv() {
-                    Ok(Ok(())) => Response::ok(),
-                    Ok(Err(error)) => Response::error(error),
-                    Err(_) => Response::error("ears thread closed"),
-                }
-            }
             Command::Speak { id, text, end } => self.handle_speak(id, &text, end.unwrap_or(true)),
             Command::Cut => {
                 self.speak_streams.clear();
@@ -1680,4 +1694,3 @@ impl Session {
         Response::ok()
     }
 }
-

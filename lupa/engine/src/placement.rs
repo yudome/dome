@@ -98,10 +98,7 @@ pub struct NvidiaProbe;
 impl GpuProbe for NvidiaProbe {
     fn free_mb(&self) -> Option<u64> {
         let output = std::process::Command::new("nvidia-smi")
-            .args([
-                "--query-gpu=memory.free",
-                "--format=csv,noheader,nounits",
-            ])
+            .args(["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
             .output()
             .ok()?;
         if !output.status.success() {

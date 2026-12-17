@@ -5,9 +5,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lupa_engine::{
-    BackendProvider, EarsBackend, EarsEvent, EmbedVectors, EngineClient, EngineConfig,
-    EngineEvent, EngineServer, EyesBackend, GpuProbe, Listen, Model, OmniBackend, Placement,
-    Placements, Residency, ServerHandle, VoiceEngine, VoiceParts,
+    BackendProvider, EarsBackend, EarsEvent, EmbedVectors, EngineClient, EngineConfig, EngineEvent,
+    EngineServer, EyesBackend, GpuProbe, Listen, Model, OmniBackend, Placement, Placements,
+    Residency, ServerHandle, VoiceEngine, VoiceParts,
 };
 use lupa_eyes::{Detected, ElementKind, Ep, Rect, Rgba};
 use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, TokenGroupItem};
@@ -21,7 +21,6 @@ struct FakeState {
     ears_listening: AtomicBool,
     ears_ptt: AtomicBool,
     ears_feeds: AtomicUsize,
-    vocabulary: Mutex<Vec<String>>,
     eyes_loads: AtomicUsize,
     eyes_loaded: AtomicBool,
     eyes_ocr: AtomicUsize,
@@ -74,10 +73,11 @@ impl EarsBackend for FakeEars {
         self.loaded = true;
         self.state.ears_loads.fetch_add(1, Ordering::AcqRel);
         self.state.ears_loaded.store(true, Ordering::Release);
-        let mut actual = Placements::default();
-        actual.wake = plan.wake;
-        actual.stt = plan.stt;
-        Ok(actual)
+        Ok(Placements {
+            wake: plan.wake,
+            stt: plan.stt,
+            ..Placements::default()
+        })
     }
 
     fn unload(&mut self) {
@@ -108,11 +108,6 @@ impl EarsBackend for FakeEars {
         self.listening || self.ptt
     }
 
-    fn set_vocabulary(&mut self, words: &[String]) -> Result<(), String> {
-        *self.state.vocabulary.lock().unwrap() = words.to_vec();
-        Ok(())
-    }
-
     fn feed(
         &mut self,
         samples: &[f32],
@@ -121,13 +116,6 @@ impl EarsBackend for FakeEars {
     ) -> Result<(), String> {
         self.state.ears_feeds.fetch_add(1, Ordering::AcqRel);
         if !self.loaded {
-            return Ok(());
-        }
-        if samples[0] == -1.0 {
-            emit(EarsEvent::Hit {
-                keyword: "open".to_string(),
-                t_ns,
-            });
             return Ok(());
         }
         if samples[0] == -2.0 {
@@ -170,11 +158,12 @@ impl EyesBackend for FakeEyes {
         }
         self.state.eyes_loads.fetch_add(1, Ordering::AcqRel);
         self.state.eyes_loaded.store(true, Ordering::Release);
-        let mut actual = Placements::default();
-        actual.ocr = plan.ocr;
-        actual.embed = plan.embed;
-        actual.detector = plan.detector;
-        Ok(actual)
+        Ok(Placements {
+            ocr: plan.ocr,
+            embed: plan.embed,
+            detector: plan.detector,
+            ..Placements::default()
+        })
     }
 
     fn unload(&mut self) {
@@ -306,9 +295,10 @@ impl OmniBackend for FakeOmni {
         self.loaded = true;
         self.state.omni_loads.fetch_add(1, Ordering::AcqRel);
         self.state.omni_loaded.store(true, Ordering::Release);
-        let mut actual = Placements::default();
-        actual.omni = plan.omni;
-        Ok(actual)
+        Ok(Placements {
+            omni: plan.omni,
+            ..Placements::default()
+        })
     }
 
     fn unload(&mut self) {
@@ -437,10 +427,7 @@ impl BackendProvider for FakeProvider {
 }
 
 fn temp_socket(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "lupa-engine-test-{}-{name}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("lupa-engine-test-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("lupa-engine.sock")
@@ -476,7 +463,13 @@ fn start_engine_mode(
 }
 
 fn start_engine(name: &str, idle: Duration) -> (ServerHandle, Arc<FakeState>, PathBuf) {
-    start_engine_mode(name, idle, Ep::Cpu, lupa_engine::placement::DEFAULT_VRAM_BUDGET_MB, None)
+    start_engine_mode(
+        name,
+        idle,
+        Ep::Cpu,
+        lupa_engine::placement::DEFAULT_VRAM_BUDGET_MB,
+        None,
+    )
 }
 
 fn start_engine_gpu(
@@ -484,7 +477,13 @@ fn start_engine_gpu(
     budget_mb: u64,
     gpu_free_mb: Option<u64>,
 ) -> (ServerHandle, Arc<FakeState>, PathBuf) {
-    start_engine_mode(name, Duration::from_secs(5), Ep::Auto, budget_mb, gpu_free_mb)
+    start_engine_mode(
+        name,
+        Duration::from_secs(5),
+        Ep::Auto,
+        budget_mb,
+        gpu_free_mb,
+    )
 }
 
 fn cpu_residency(ears: bool, voice: bool, eyes: bool, omni: bool) -> Residency {
@@ -496,7 +495,11 @@ fn cpu_residency(ears: bool, voice: bool, eyes: bool, omni: bool) -> Residency {
         placements: Placements {
             wake: if ears { Placement::Cpu } else { Placement::Off },
             stt: if ears { Placement::Cpu } else { Placement::Off },
-            tts: if voice { Placement::Cpu } else { Placement::Off },
+            tts: if voice {
+                Placement::Cpu
+            } else {
+                Placement::Off
+            },
             ocr: if eyes { Placement::Cpu } else { Placement::Off },
             embed: if eyes { Placement::Cpu } else { Placement::Off },
             detector: if eyes { Placement::Cpu } else { Placement::Off },
@@ -525,10 +528,7 @@ fn connect_retry(socket: &PathBuf) -> EngineClient {
         match EngineClient::connect_to(socket) {
             Ok(client) => return client,
             Err(error) => {
-                assert!(
-                    Instant::now() < deadline,
-                    "connect failed: {error}"
-                );
+                assert!(Instant::now() < deadline, "connect failed: {error}");
                 thread::sleep(Duration::from_millis(5));
             }
         }
@@ -606,7 +606,7 @@ fn idle_unloads_models_and_pins_ears_while_listening() {
 }
 
 #[test]
-fn events_flow_audio_screen_pool_and_vocabulary() {
+fn events_flow_audio_screen_pool() {
     let (server, state, socket) = start_engine("events", Duration::from_secs(5));
     let client = connect_retry(&socket);
     client.warm(true, false, true).unwrap();
@@ -635,21 +635,11 @@ fn events_flow_audio_screen_pool_and_vocabulary() {
         EngineEvent::Final { text, .. } => assert_eq!(text, "hello world"),
         other => panic!("expected Final, got {other:?}"),
     }
-    client.push_audio(80_000_000, &[-1.0; 640]).unwrap();
-    match next_event(&events, "hit") {
-        EngineEvent::Hit { keyword, .. } => assert_eq!(keyword, "open"),
-        other => panic!("expected Hit, got {other:?}"),
-    }
-    client.push_audio(120_000_000, &[-2.0; 640]).unwrap();
+    client.push_audio(80_000_000, &[-2.0; 640]).unwrap();
     match next_event(&events, "eot") {
         EngineEvent::EotProb { prob, .. } => assert!((prob - 0.75).abs() < 1e-6),
         other => panic!("expected EotProb, got {other:?}"),
     }
-    client.set_vocabulary(&["open", "close"]).unwrap();
-    assert_eq!(
-        state.vocabulary.lock().unwrap().as_slice(),
-        ["open".to_string(), "close".to_string()]
-    );
 
     let frame = Rgba::filled(4, 4, [255, 0, 0, 255]);
     let seq = client.send_frame(7, &frame).unwrap();
@@ -807,8 +797,12 @@ fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
         assert_eq!(images[0], (2_200_000_000, 24, 2, 3));
     }
 
-    client.push_audio(1_000_000_000, &vec![0.25f32; 16000]).unwrap();
-    client.push_audio(2_000_000_000, &vec![0.5f32; 640]).unwrap();
+    client
+        .push_audio(1_000_000_000, &vec![0.25f32; 16000])
+        .unwrap();
+    client
+        .push_audio(2_000_000_000, &vec![0.5f32; 640])
+        .unwrap();
     wait_until("omni audio group prefill", Duration::from_secs(2), || {
         state
             .omni_audio
@@ -820,10 +814,7 @@ fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
     });
     {
         let audio = state.omni_audio.lock().unwrap();
-        let (t_ns, pcm) = audio
-            .iter()
-            .find(|(_, pcm)| pcm.len() == 16000)
-            .unwrap();
+        let (t_ns, pcm) = audio.iter().find(|(_, pcm)| pcm.len() == 16000).unwrap();
         assert_eq!(*t_ns, 1_000_000_000);
         assert!(pcm.iter().all(|&sample| (sample - 0.25).abs() < 1e-6));
     }
@@ -905,12 +896,13 @@ fn gpu_budget_admission_prioritizes_reflex_and_demotes_omni() {
     let used_reflex = Model::Wake.vram_mb() + Model::Stt.vram_mb();
     assert_eq!(client.status().unwrap().vram.used_mb, used_reflex);
 
-    let residency = client.warm(false, false, true, false).unwrap();
+    let residency = client.warm_with(false, false, true, false).unwrap();
     assert!(residency.eyes);
     assert_eq!(residency.placements.ocr, Placement::Gpu);
     assert_eq!(residency.placements.embed, Placement::Gpu);
     assert_eq!(residency.placements.detector, Placement::Gpu);
-    let used_eyes = used_reflex + Model::Ocr.vram_mb() + Model::Embed.vram_mb() + Model::Detector.vram_mb();
+    let used_eyes =
+        used_reflex + Model::Ocr.vram_mb() + Model::Embed.vram_mb() + Model::Detector.vram_mb();
     assert_eq!(client.status().unwrap().vram.used_mb, used_eyes);
 
     let residency = client.warm_omni(true).unwrap();
@@ -982,7 +974,10 @@ fn game_holding_vram_forces_cpu_and_reports_available() {
     *state.gpu_free_mb.lock().unwrap() = Some(8192);
     let residency = client.warm_omni(true).unwrap();
     assert_eq!(residency.placements.omni, Placement::Gpu);
-    assert_eq!(client.status().unwrap().vram.available_mb, 5632 - Model::Omni.vram_mb());
+    assert_eq!(
+        client.status().unwrap().vram.available_mb,
+        5632 - Model::Omni.vram_mb()
+    );
     drop(client);
     server.stop();
 }

@@ -185,13 +185,17 @@ fn engine_binary_gemma_audio_crop_question_cpu() {
     assert!(!answer.trim().is_empty(), "empty answer");
     let low = answer.to_lowercase();
     assert!(
-        low.contains("save") && (low.contains("right") || low.contains("bottom") || low.contains("corner")),
+        low.contains("save")
+            && (low.contains("right") || low.contains("bottom") || low.contains("corner")),
         "unexpected answer: {answer}"
     );
     assert_eq!(client.unload().unwrap(), Residency::default());
     let parent_rss = rss_kb(child.id());
     println!("engine parent RSS after omni unload: {parent_rss} kB");
-    assert!(parent_rss < 40 * 1024, "parent RSS after omni unload: {parent_rss} kB");
+    assert!(
+        parent_rss < 40 * 1024,
+        "parent RSS after omni unload: {parent_rss} kB"
+    );
     drop(client);
     let _ = child.kill();
     let _ = child.wait();

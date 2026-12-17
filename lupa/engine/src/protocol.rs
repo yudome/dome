@@ -20,7 +20,6 @@ pub const HAND_FDS: usize = 7;
 
 pub const EVENT_PARTIAL: u32 = 1;
 pub const EVENT_FINAL: u32 = 2;
-pub const EVENT_HIT: u32 = 3;
 pub const EVENT_WAKE: u32 = 4;
 pub const EVENT_EOT_PROB: u32 = 5;
 pub const EVENT_TTS_LEVELS: u32 = 6;
@@ -97,10 +96,6 @@ impl FeedbackEvent {
         Self::base(EVENT_FINAL, t_ns).put_text(text)
     }
 
-    pub fn hit(keyword: &str, t_ns: u64) -> Self {
-        Self::base(EVENT_HIT, t_ns).put_text(keyword)
-    }
-
     pub fn wake(score: f32, t_ns: u64) -> Self {
         let mut ev = Self::base(EVENT_WAKE, t_ns);
         ev.vals[0] = score;
@@ -172,10 +167,6 @@ impl FeedbackEvent {
             },
             EVENT_FINAL => EngineEvent::Final {
                 text: self.get_text(),
-                t_ns: self.t_ns,
-            },
-            EVENT_HIT => EngineEvent::Hit {
-                keyword: self.get_text(),
                 t_ns: self.t_ns,
             },
             EVENT_WAKE => EngineEvent::Wake {
@@ -257,10 +248,6 @@ pub enum EngineEvent {
     },
     Final {
         text: String,
-        t_ns: u64,
-    },
-    Hit {
-        keyword: String,
         t_ns: u64,
     },
     Wake {
@@ -405,9 +392,6 @@ pub enum Command {
         #[serde(default)]
         down: bool,
     },
-    SetVocabulary {
-        words: Vec<String>,
-    },
     Speak {
         id: u64,
         text: String,
@@ -486,8 +470,8 @@ impl Response {
 }
 
 pub fn encode_line(value: &impl Serialize) -> io::Result<Vec<u8>> {
-    let mut bytes = serde_json::to_vec(value)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let mut bytes =
+        serde_json::to_vec(value).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     bytes.push(b'\n');
     Ok(bytes)
 }
@@ -608,7 +592,10 @@ pub fn recv_hello(socket: &UnixStream) -> io::Result<(Command, Vec<OwnedFd>, Vec
     }
     let data = &buf[..msg.bytes];
     let pos = data.iter().position(|&b| b == b'\n').ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "control handshake without newline")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "control handshake without newline",
+        )
     })?;
     let command: Command = serde_json::from_slice(&data[..pos])
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -616,7 +603,10 @@ pub fn recv_hello(socket: &UnixStream) -> io::Result<(Command, Vec<OwnedFd>, Vec
 }
 
 #[allow(clippy::missing_safety_doc)]
-pub unsafe fn ring_from_fds<T: Copy>(shm: RawFd, event: RawFd) -> io::Result<lupa_core::ring::Ring<T>> {
+pub unsafe fn ring_from_fds<T: Copy>(
+    shm: RawFd,
+    event: RawFd,
+) -> io::Result<lupa_core::ring::Ring<T>> {
     unsafe { lupa_core::ring::Ring::<T>::from_raw_fds(shm, event) }
 }
 
@@ -660,7 +650,9 @@ mod tests {
 
     #[test]
     fn feedback_event_encodes_and_decodes_every_kind() {
-        let partial = FeedbackEvent::partial("hello", true, 0.75, 10).decode().unwrap();
+        let partial = FeedbackEvent::partial("hello", true, 0.75, 10)
+            .decode()
+            .unwrap();
         assert_eq!(
             partial,
             EngineEvent::Partial {
@@ -675,13 +667,6 @@ mod tests {
             EngineEvent::Final {
                 text: "done".to_string(),
                 t_ns: 11
-            }
-        );
-        assert_eq!(
-            FeedbackEvent::hit("open", 12).decode().unwrap(),
-            EngineEvent::Hit {
-                keyword: "open".to_string(),
-                t_ns: 12
             }
         );
         assert_eq!(

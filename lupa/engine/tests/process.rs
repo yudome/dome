@@ -6,10 +6,8 @@ use std::time::{Duration, Instant};
 use lupa_engine::{EngineClient, Residency};
 
 fn temp_socket(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "lupa-engine-process-{}-{name}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("lupa-engine-process-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("lupa-engine.sock")
