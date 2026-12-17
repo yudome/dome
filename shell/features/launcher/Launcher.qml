@@ -40,12 +40,7 @@ Overlay {
 	property bool following: false
 	property bool freshAnchor: false
 
-	property bool placed: false
-	property real placeX: 0
-	property real placeY: 0
 	readonly property var savedPlace: root.state.place || null
-	property real dragX: 0
-	property real dragY: 0
 	property bool dragHold: false
 
 	property bool windows: false
@@ -73,40 +68,6 @@ Overlay {
 	}
 
 	readonly property var state: Yudae.launcher
-
-	function defaultX() {
-		return Math.round((root.width - card.width) / 2);
-	}
-
-	function defaultY() {
-		return root.spotlight ? Math.round(root.height * Config.launcherSpotlightTop) : Math.round((root.height - card.height) / 2);
-	}
-
-	function place(x, y) {
-		if (root.configured && root.width > 1 && root.height > 1 && card.width > 0 && card.height > 0) {
-			root.placeX = Calc.clamp(x, 0, Math.max(0, root.width - card.width));
-			root.placeY = Calc.clamp(y, 0, Math.max(0, root.height - card.height));
-		} else {
-			root.placeX = x;
-			root.placeY = y;
-		}
-
-		root.placed = true;
-	}
-
-	function clampPlace() {
-		if (!root.placed || root.width <= 1 || root.height <= 1 || card.width <= 0 || card.height <= 0)
-			return;
-
-		root.place(root.placeX, root.placeY);
-	}
-
-	function savePlace() {
-		if (!root.placed || Config.launcherMove === "forget")
-			return;
-
-		Yudae.cmd("launcher", { place: { x: Math.round(root.placeX), y: Math.round(root.placeY) } });
-	}
 
 	// A card on its way out keeps the screen it was showing. The snapshot goes
 	// back to the first screen once the launcher lets go of it, and following
@@ -197,10 +158,6 @@ Overlay {
 		if (root.alwaysMapped)
 			root.push();
 	}
-
-	onWidthChanged: root.clampPlace()
-	onHeightChanged: root.clampPlace()
-	onConfiguredChanged: root.clampPlace()
 
 	Timer {
 		id: grabTimer
@@ -338,13 +295,10 @@ Overlay {
 		root.settled = root.windows;
 		settleGuard.restart();
 
-		root.placed = Config.launcherMove !== "forget" && root.savedPlace !== null;
+		card.placed = Config.launcherMove !== "forget" && root.savedPlace !== null;
 
-		if (root.placed) {
-			root.placeX = root.savedPlace.x;
-			root.placeY = root.savedPlace.y;
-			root.clampPlace();
-		}
+		if (card.placed)
+			card.place(root.savedPlace.x, root.savedPlace.y);
 
 		root.shown = true;
 		root.winIndex = root.windows ? 1 : 0;
@@ -916,11 +870,12 @@ Overlay {
 
 
 
-	HyprBorder {
+	MovableBox {
 		id: card
 
-		x: root.placed ? root.placeX : root.defaultX()
-		y: root.placed ? root.placeY : root.defaultY()
+		defaultX: Math.round((root.width - card.width) / 2)
+		defaultY: root.spotlight ? Math.round(root.height * Config.launcherSpotlightTop) : Math.round((root.height - card.height) / 2)
+		clampEnabled: root.configured
 
 		width: root.windows ? windowsGrid.implicitWidth + card.inset * 2
 		      : root.pageItem && root.pageItem.implicitWidth > 0 ? root.pageItem.implicitWidth + card.inset * 2
@@ -934,8 +889,12 @@ Overlay {
 		opacity: root.shown && root.settled ? 1 : 0
 		visible: root.configured && (root.shown || opacity > 0)
 
-		onWidthChanged: root.clampPlace()
-		onHeightChanged: root.clampPlace()
+		onMoved: function (x, y) {
+			if (Config.launcherMove === "forget")
+				return;
+
+			Yudae.cmd("launcher", { place: { x: Math.round(x), y: Math.round(y) } });
+		}
 
 		Fade on opacity {
 			enabled: !root.instant
@@ -1387,29 +1346,6 @@ Overlay {
 			title: root.winName
 			emptyMessage: root.empty
 			available: root.screen ? root.screen.width : root.width
-		}
-
-		DragHandler {
-			target: null
-			acceptedButtons: Qt.LeftButton
-			acceptedModifiers: Qt.MetaModifier
-			grabPermissions: PointerHandler.CanTakeOverFromAnything
-
-			onActiveChanged: {
-				if (active) {
-					root.dragX = card.x;
-					root.dragY = card.y;
-					root.place(root.dragX, root.dragY);
-					return;
-				}
-
-				root.savePlace();
-			}
-
-			onActiveTranslationChanged: {
-				if (active)
-					root.place(root.dragX + activeTranslation.x, root.dragY + activeTranslation.y);
-			}
 		}
 	}
 }

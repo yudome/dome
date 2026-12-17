@@ -62,3 +62,4 @@ Hint 1.0 Hint.qml
 Fade 1.0 Fade.qml
 LauncherEmpty 1.0 LauncherEmpty.qml
 LauncherPage 1.0 LauncherPage.qml
+MovableBox 1.0 MovableBox.qml
