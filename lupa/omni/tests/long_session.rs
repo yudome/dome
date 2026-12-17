@@ -98,7 +98,7 @@ fn long_session_20min_compaction_and_older_voice() {
     for t in 0..1200u64 {
         let t_ns = t * 1_000_000_000;
         let (title, save_btn, banner, dialog, changed) = screen_state(t);
-        let mut digest = format!("[{t:03}] screen title={title} save@{save_btn}");
+        let mut digest = format!("[{t:03}] screen title={title} save_btn@{save_btn}");
         if banner != "none" {
             digest.push_str(&format!(" banner={banner}"));
         }

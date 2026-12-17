@@ -379,6 +379,10 @@ impl<B: Backend> Core<B> {
             let excess = self.transcripts.len() - 512;
             self.transcripts.drain(..excess);
         }
+        if self.screen_events.len() > 512 {
+            let excess = self.screen_events.len() - 512;
+            self.screen_events.drain(..excess);
+        }
         Ok(())
     }
 
@@ -472,75 +476,50 @@ impl<B: Backend> Core<B> {
             || chars.div_ceil(4) >= SUMMARY_PENDING_TOKENS
             || self.config.summary_interval_ns == 0;
         if due {
-            self.flush_pending_summary(true)?;
+            self.refresh_summary(true)?;
         }
         Ok(())
     }
 
-    fn flush_pending_summary(&mut self, inject_kv: bool) -> Result<(), String> {
-        if self.pending_summary.is_empty() {
+    fn refresh_summary(&mut self, inject_kv: bool) -> Result<(), String> {
+        let max_chars = (self.config.summary_max_tokens.max(64) as usize) * 4;
+        let transcript_budget = max_chars.saturating_mul(2) / 3;
+        let transcript_block = build_transcript_block(&self.transcripts, transcript_budget);
+        let mut screen_budget = max_chars.saturating_sub(transcript_block.chars().count());
+        if !transcript_block.is_empty() {
+            screen_budget = screen_budget.saturating_sub(32);
+        }
+        let (fit_block, overflow, full_screen) =
+            build_screen_block(&self.screen_events, screen_budget);
+        let screen_block = if overflow {
+            self.condense_screen_events(&transcript_block, &full_screen, screen_budget)
+        } else {
+            fit_block
+        };
+        let mut summary_text = String::new();
+        if !transcript_block.is_empty() {
+            summary_text.push_str("[Transcripts]\n");
+            summary_text.push_str(&transcript_block);
+        }
+        if !screen_block.is_empty() {
+            if !summary_text.is_empty() {
+                summary_text.push('\n');
+            }
+            summary_text.push_str("[Screen events]\n");
+            summary_text.push_str(&screen_block);
+        }
+        if summary_text.is_empty() {
+            self.pending_summary.clear();
+            self.memory_dirty = false;
             return Ok(());
         }
-        let pending = std::mem::take(&mut self.pending_summary);
-        let min_t = pending.iter().map(|p| p.0).min().unwrap_or(0);
-        let max_t = pending.iter().map(|p| p.0).max().unwrap_or(0);
-        let mut transcripts = self.transcripts.clone();
-        for (t, text) in &pending {
-            if is_transcript(text) {
-                transcripts.push((*t, text.clone()));
-            }
-        }
-        transcripts.sort_by_key(|t| t.0);
-        if transcripts.len() > 512 {
-            transcripts.drain(..transcripts.len() - 512);
-        }
-
-        let mut lines = String::new();
-        for (t, text) in &pending {
-            lines.push_str(&format!("\n[sec {:.1}] {}", secs(*t), text));
-        }
-        let new_block = truncate_chars_keep_tail(&lines, SUMMARY_INPUT_CHAR_BUDGET);
-        let prev_text = self
-            .latest_summary
-            .as_ref()
-            .map(|s| s.text.clone())
-            .unwrap_or_default();
-        let prev_block = truncate_chars_keep_tail(&prev_text, SUMMARY_INPUT_CHAR_BUDGET / 2);
-        let question = format!(
-            "{SUMMARY_PROMPT}\n\nPrevious memory:\n{prev_block}\n\nNew timeline items:\n{new_block}"
-        );
-        let answer = match self.ask_raw(&question, self.config.summary_max_tokens, None) {
-            Ok(a) => a,
-            Err(e) => {
-                self.pending_summary = pending;
-                return Err(e);
-            }
-        };
-
-        let max_chars = (self.config.summary_max_tokens.max(64) as usize) * 4;
-        let (transcript_block, included) = build_transcript_block(&transcripts, max_chars);
-        let model_text = truncate_chars(answer.text.trim(), max_chars);
-        let missing = included
+        let timestamps = self
+            .transcripts
             .iter()
-            .any(|line| !model_text.contains(line.as_str()));
-        let mut summary_text = if !transcript_block.is_empty() && missing {
-            let remaining = max_chars.saturating_sub(transcript_block.chars().count() + 32);
-            let screen = truncate_chars(&model_text, remaining);
-            if screen.is_empty() {
-                format!("[Transcripts]\n{transcript_block}")
-            } else {
-                format!("[Transcripts]\n{transcript_block}\n[Screen events]\n{screen}")
-            }
-        } else {
-            model_text
-        };
-        if summary_text.is_empty() {
-            summary_text = transcript_block;
-        }
-        let (first_t_ns, last_t_ns) = match &self.latest_summary {
-            Some(prev) => (prev.first_t_ns.min(min_t), prev.last_t_ns.max(max_t)),
-            None => (min_t, max_t),
-        };
+            .chain(self.screen_events.iter())
+            .map(|p| p.0);
+        let first_t_ns = timestamps.clone().min().unwrap_or(0);
+        let last_t_ns = timestamps.max().unwrap_or(self.now_ns);
         let record = SummaryRecord {
             text: summary_text,
             first_t_ns,
@@ -552,30 +531,59 @@ impl<B: Backend> Core<B> {
                 .backend
                 .eval_parts(&[Part::Text(rendered)], false, false)
             {
-                self.pending_summary = pending;
+                self.memory_dirty = true;
                 return Err(e);
             }
         }
         self.latest_summary = Some(record);
-        self.transcripts = transcripts;
+        self.pending_summary.clear();
+        self.memory_dirty = false;
         Ok(())
+    }
+
+    fn condense_screen_events(
+        &mut self,
+        transcript_block: &str,
+        full_screen: &str,
+        budget: usize,
+    ) -> String {
+        if budget == 0 {
+            return String::new();
+        }
+        let prev = self
+            .latest_summary
+            .as_ref()
+            .map(|s| s.text.clone())
+            .unwrap_or_default();
+        let question = format!(
+            "{SUMMARY_PROMPT}\n\nTranscript lines:\n{}\n\nPrevious memory:\n{}\n\nScreen events:\n{}",
+            truncate_chars(transcript_block, SUMMARY_INPUT_CHAR_BUDGET / 2),
+            truncate_chars_keep_tail(&prev, SUMMARY_INPUT_CHAR_BUDGET / 4),
+            truncate_chars_keep_tail(full_screen, SUMMARY_INPUT_CHAR_BUDGET),
+        );
+        match self.ask_raw(&question, self.config.summary_max_tokens, None) {
+            Ok(answer) => {
+                let condensed = truncate_chars(answer.text.trim(), budget);
+                if condensed.is_empty() {
+                    truncate_chars_keep_tail(full_screen, budget)
+                } else {
+                    condensed
+                }
+            }
+            Err(_) => truncate_chars_keep_tail(full_screen, budget),
+        }
     }
 
     fn compact(&mut self) -> Result<(), String> {
         let started = Instant::now();
         let at_ns = self.now_ns;
         let cutoff = at_ns.saturating_sub(self.config.compact_retain_ns);
-        let mut newly = Vec::new();
         for rec in self.history.iter_mut() {
-            if rec.t_ns < cutoff && !rec.summarized {
+            if rec.t_ns < cutoff {
                 rec.summarized = true;
-                newly.push((rec.t_ns, rec.text.clone()));
             }
         }
-        self.pending_summary.extend(newly);
-        if !self.pending_summary.is_empty() {
-            self.flush_pending_summary(false)?;
-        }
+        self.refresh_summary(false)?;
         let position_before = self.backend.n_past();
         if self.generation.is_some() {
             self.finish_gen();
@@ -793,8 +801,8 @@ impl<B: Backend> Core<B> {
         max_new: u32,
         cancel: Option<&CancelFlag>,
     ) -> Result<AskResult, String> {
-        if !self.pending_summary.is_empty() {
-            self.flush_pending_summary(true)?;
+        if !self.pending_summary.is_empty() || self.memory_dirty {
+            self.refresh_summary(true)?;
         }
         self.ask_raw(question, max_new, cancel)
     }
@@ -897,8 +905,8 @@ fn truncate_chars_keep_tail(text: &str, max_chars: usize) -> String {
     text.chars().skip(skip).collect()
 }
 
-fn build_transcript_block(lines: &[(u64, String)], max_chars: usize) -> (String, Vec<String>) {
-    let mut kept: Vec<(String, String)> = Vec::new();
+fn build_transcript_block(lines: &[(u64, String)], max_chars: usize) -> String {
+    let mut kept: Vec<String> = Vec::new();
     let mut total = 0usize;
     for (t, line) in lines.iter().rev() {
         let trimmed = truncate_chars(line.trim(), 240);
@@ -908,16 +916,55 @@ fn build_transcript_block(lines: &[(u64, String)], max_chars: usize) -> (String,
             break;
         }
         total += add;
-        kept.push((entry, trimmed));
+        kept.push(entry);
     }
     kept.reverse();
-    let block = kept
-        .iter()
-        .map(|(entry, _)| entry.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let included = kept.into_iter().map(|(_, line)| line).collect();
-    (block, included)
+    kept.join("\n")
+}
+
+fn normalize_screen(text: &str) -> String {
+    let trimmed = text.trim_start();
+    let rest = if let Some(stripped) = trimmed.strip_prefix('[') {
+        match stripped.find(']') {
+            Some(end) if end <= 24 => {
+                let tag = &stripped[..end];
+                let timestamp_like = !tag.is_empty()
+                    && tag.chars().all(|c| {
+                        c.is_ascii_digit()
+                            || matches!(c, 't' | '=' | 's' | 'e' | 'c' | '.' | ':' | '-' | ' ')
+                    });
+                if timestamp_like {
+                    stripped[end + 1..].trim_start()
+                } else {
+                    trimmed
+                }
+            }
+            _ => trimmed,
+        }
+    } else {
+        trimmed
+    };
+    rest.to_ascii_lowercase()
+}
+
+fn build_screen_block(events: &[(u64, String)], max_chars: usize) -> (String, bool, String) {
+    let mut total = 0usize;
+    let mut full = String::new();
+    for (i, (t, text)) in events.iter().enumerate() {
+        let trimmed = truncate_chars(text.trim(), 240);
+        let entry = format!("[sec {:.1}] {trimmed}", secs(*t));
+        let add = entry.chars().count() + if i == 0 { 0 } else { 1 };
+        total += add;
+        if i > 0 {
+            full.push('\n');
+        }
+        full.push_str(&entry);
+    }
+    if total <= max_chars {
+        (full.clone(), false, full)
+    } else {
+        (String::new(), true, full)
+    }
 }
 
 fn modality_order(m: Modality) -> u8 {
@@ -1357,6 +1404,7 @@ mod tests {
             )],
         )
         .unwrap();
+        core.refresh_summary(true).unwrap();
         let base = core.backend().n_past();
         let segs_before = core.segments().to_vec();
         let a = core.ask("where is the Save button?", 8, None).unwrap();
@@ -1390,6 +1438,7 @@ mod tests {
             )],
         )
         .unwrap();
+        core.refresh_summary(true).unwrap();
         let base = core.backend().n_past();
         let kv_before = core.backend().kv.clone();
         let a = core.ask("question", 8, None).unwrap();
@@ -1454,7 +1503,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_contains_transcripts_and_prompt_lists_screen_events() {
+    fn summaries_include_transcripts_then_screen_events() {
         let config = CoreConfig {
             summary_interval_ns: 1_000_000_000,
             ..CoreConfig::default()
@@ -1487,13 +1536,59 @@ mod tests {
             .latest_summary
             .as_ref()
             .expect("summary generated on eviction");
-        assert!(
-            summary.text.contains("Project Phoenix"),
-            "summary lacks transcript: {}",
-            summary.text
-        );
-        assert!(!summary.text.contains("[t=1] screen"));
-        let prompt_evals: Vec<&String> = core
+        let tpos = summary
+            .text
+            .find("[Transcripts]")
+            .expect("transcript section");
+        let spos = summary
+            .text
+            .find("[Screen events]")
+            .expect("screen section");
+        assert!(tpos < spos, "transcripts must precede screen events");
+        assert!(summary.text.contains("user: Project Phoenix"));
+        assert!(summary.text.contains("[sec 1.0] [t=1] screen: Save button bottom right"));
+        assert!(core.transcripts.iter().any(|(_, t)| t == "user: Project Phoenix"));
+        let injected = core
+            .backend()
+            .evals
+            .iter()
+            .any(|(parts, _, _)| match parts.first() {
+                Some(Part::Text(t)) => {
+                    t.contains("[SUMMARY sec 0-1]")
+                        && t.contains("Project Phoenix")
+                        && t.contains("Save button bottom right")
+                }
+                _ => false,
+            });
+        assert!(injected, "summary text was not injected into KV");
+    }
+
+    #[test]
+    fn summary_overflow_uses_prompt_and_keeps_transcripts_verbatim() {
+        let config = CoreConfig {
+            summary_max_tokens: 64,
+            ..CoreConfig::default()
+        };
+        let mut core = Core::new(FakeBackend::new(), config);
+        core.prefill(
+            &[item(0, Modality::Text, 5)],
+            vec![staged(
+                0,
+                StagedPayload::Text("user: keep this transcript".to_string()),
+            )],
+        )
+        .unwrap();
+        for i in 0..6u64 {
+            let t_ns = (i + 1) * 1_000_000_000;
+            let text = format!("[t={}] screen changed event number {i} with enough words to overflow", i + 1);
+            core.prefill(
+                &[item(t_ns, Modality::Text, 5)],
+                vec![staged(t_ns, StagedPayload::Text(text))],
+            )
+            .unwrap();
+        }
+        core.refresh_summary(true).unwrap();
+        let prompt = core
             .backend()
             .evals
             .iter()
@@ -1502,28 +1597,19 @@ mod tests {
                     && let Some(Part::Text(t)) = parts.first()
                     && t.contains("rolling memory")
                 {
-                    return Some(t);
+                    return Some(t.clone());
                 }
                 None
             })
-            .collect();
-        assert_eq!(prompt_evals.len(), 1);
-        let prompt = prompt_evals[0];
-        assert!(prompt.contains("user: Project Phoenix"));
-        assert!(prompt.contains("[t=1] screen: Save button bottom right"));
+            .find(|t| t.contains("Screen events:"))
+            .expect("overflow prompt");
         assert!(prompt.contains("verbatim"));
-        assert!(core.transcripts.iter().any(|(_, t)| t == "user: Project Phoenix"));
-        let injected = core
-            .backend()
-            .evals
-            .iter()
-            .any(|(parts, _, _)| match parts.first() {
-                Some(Part::Text(t)) => {
-                    t.contains("[SUMMARY sec 0-1]") && t.contains("Project Phoenix")
-                }
-                _ => false,
-            });
-        assert!(injected, "summary text was not injected into KV");
+        assert!(prompt.contains("user: keep this transcript"));
+        assert!(prompt.contains("screen changed event number"));
+        let summary = core.latest_summary.as_ref().expect("summary");
+        assert!(summary.text.contains("user: keep this transcript"));
+        assert!(summary.text.contains("hello world"));
+        assert!(summary.text.find("[Transcripts]") < summary.text.find("[Screen events]"));
     }
 
     #[test]
@@ -1535,10 +1621,10 @@ mod tests {
             ..CoreConfig::default()
         };
         let mut backend = FakeBackend::new();
-        backend.n_ctx = 800;
+        backend.n_ctx = 1200;
         let mut core = Core::new(backend, config);
         let mut trigger_tick = None;
-        for t in 0..120u64 {
+        for t in 0..160u64 {
             let t_ns = t * 1_000_000_000;
             let text = format!("user: tick {t}");
             core.prefill(
@@ -1553,18 +1639,20 @@ mod tests {
         }
         let trigger = trigger_tick.expect("compaction triggered");
         let report = core.compactions()[0].clone();
-        assert!(report.position_before >= 400);
+        assert!(report.position_before >= 600);
         assert!(report.position_after < report.position_before);
         assert_eq!(report.retained_items, 5);
         assert!(report.summary_chars > 0);
         assert!(report.elapsed_ms >= 0.0);
         assert_eq!(core.backend().clears, 1);
         let summary = core.latest_summary.as_ref().expect("summary");
-        assert!(summary.text.contains("user: tick 0"));
         assert!(summary.text.contains(&format!("user: tick {}", trigger - 6)));
-        assert!(!summary.text.contains(&format!("user: tick {}", trigger - 5)));
         assert_eq!(core.history.len(), 6);
-        assert!(core.history.iter().all(|r| r.t_ns >= (trigger - 5) * 1_000_000_000));
+        assert!(
+            core.history
+                .iter()
+                .all(|r| r.t_ns >= (trigger - 5) * 1_000_000_000)
+        );
         let prefix_idx = core
             .backend()
             .evals
@@ -1573,7 +1661,7 @@ mod tests {
             .expect("prefix re-prefill");
         let after_prefix = &core.backend().evals[prefix_idx + 1..];
         assert!(
-            matches!(after_prefix[0].0.first(), Some(Part::Text(t)) if t.contains("[SUMMARY") && t.contains("user: tick 0"))
+            matches!(after_prefix[0].0.first(), Some(Part::Text(t)) if t.contains("[SUMMARY") && t.contains(&format!("user: tick {}", trigger - 6)))
         );
         for kept in (trigger - 5)..trigger {
             let needle = format!("[sec {}.000] user: tick {kept}", kept);
@@ -1584,6 +1672,6 @@ mod tests {
                 "missing retained item {needle}"
             );
         }
-        assert!(core.backend().n_past() < 400);
+        assert!(core.backend().n_past() < 600);
     }
 }
