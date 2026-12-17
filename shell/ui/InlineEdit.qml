@@ -117,7 +117,14 @@ Item {
 				root.focusLost();
 		}
 
+		Keys.priority: Keys.BeforeItem
+
 		Keys.onPressed: function (event) {
+			root.keyPressed(event);
+
+			if (event.accepted)
+				return;
+
 			if (Input.cancel(event)) {
 				root.cancelled();
 				input.focus = false;
@@ -135,8 +142,6 @@ Item {
 				event.accepted = true;
 				return;
 			}
-
-			root.keyPressed(event);
 		}
 	}
 }
