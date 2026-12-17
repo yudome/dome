@@ -12,7 +12,7 @@ pub(crate) enum VecMode {
     Bit,
 }
 
-pub(crate) const COARSE_THRESHOLD: usize = 250_000;
+pub(crate) const COARSE_THRESHOLD: usize = 50_000;
 pub(crate) const COARSE_CANDIDATES: usize = 256;
 
 impl VecMode {
@@ -43,16 +43,26 @@ fn stem(tok: String) -> String {
 pub(crate) fn tokenize(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    for ch in text.nfd() {
-        if is_combining_mark(ch) {
-            continue;
-        }
-        if ch.is_alphanumeric() {
-            for lc in ch.to_lowercase() {
-                cur.push(lc);
+    if text.is_ascii() {
+        for ch in text.chars() {
+            if ch.is_ascii_alphanumeric() {
+                cur.push(ch.to_ascii_lowercase());
+            } else if !cur.is_empty() {
+                out.push(stem(std::mem::take(&mut cur)));
             }
-        } else if !cur.is_empty() {
-            out.push(stem(std::mem::take(&mut cur)));
+        }
+    } else {
+        for ch in text.nfd() {
+            if is_combining_mark(ch) {
+                continue;
+            }
+            if ch.is_alphanumeric() {
+                for lc in ch.to_lowercase() {
+                    cur.push(lc);
+                }
+            } else if !cur.is_empty() {
+                out.push(stem(std::mem::take(&mut cur)));
+            }
         }
     }
     if !cur.is_empty() {
@@ -62,9 +72,30 @@ pub(crate) fn tokenize(text: &str) -> Vec<String> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Posting {
-    pub id: u64,
-    pub tf: u32,
+pub(crate) struct Posting(u64);
+
+impl Posting {
+    pub(crate) fn new(id: u64, tf: u32) -> Self {
+        debug_assert!(id < (1_u64 << 56));
+        debug_assert!(tf < 256);
+        Self((id << 8) | (tf as u64 & 0xff))
+    }
+
+    pub(crate) fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub(crate) fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub(crate) fn id(self) -> u64 {
+        self.0 >> 8
+    }
+
+    pub(crate) fn tf(self) -> u32 {
+        (self.0 & 0xff) as u32
+    }
 }
 
 #[derive(Default)]
@@ -78,15 +109,21 @@ impl TextIndex {
     pub(crate) fn add_doc(&mut self, id: u64, text: &str) -> u32 {
         let tokens = tokenize(text);
         let len = tokens.len() as u32;
-        let mut tf: HashMap<&str, u32> = HashMap::new();
+        let mut counts: Vec<(&str, u32)> = Vec::with_capacity(tokens.len());
         for t in &tokens {
-            *tf.entry(t.as_str()).or_insert(0) += 1;
+            if let Some(e) = counts.iter_mut().find(|(k, _)| *k == t.as_str()) {
+                e.1 += 1;
+            } else {
+                counts.push((t.as_str(), 1));
+            }
         }
-        for (tok, count) in tf {
-            self.postings
-                .entry(tok.to_string())
-                .or_default()
-                .push(Posting { id, tf: count });
+        for (tok, count) in counts {
+            let posting = Posting::new(id, count);
+            if let Some(v) = self.postings.get_mut(tok) {
+                v.push(posting);
+            } else {
+                self.postings.insert(tok.to_string(), vec![posting]);
+            }
         }
         self.total_len += len as u64;
         self.docs += 1;
@@ -99,7 +136,7 @@ impl TextIndex {
         tokens.dedup();
         for tok in &tokens {
             if let Some(v) = self.postings.get_mut(tok) {
-                v.retain(|p| p.id != id);
+                v.retain(|p| p.id() != id);
                 if v.is_empty() {
                     self.postings.remove(tok);
                 }
@@ -139,13 +176,13 @@ impl TextIndex {
                 continue;
             }
             for p in posts {
-                let Some(dl) = allow(p.id) else {
+                let Some(dl) = allow(p.id()) else {
                     continue;
                 };
-                let tf = p.tf as f64;
+                let tf = p.tf() as f64;
                 let denom = tf + k1 * (1.0 - b + b * dl as f64 / avgdl);
                 let s = idf * tf * (k1 + 1.0) / denom;
-                *scores.entry(p.id).or_insert(0.0) += s;
+                *scores.entry(p.id()).or_insert(0.0) += s;
             }
         }
         let mut ranked: Vec<(u64, f64)> = scores.into_iter().collect();
@@ -165,9 +202,14 @@ pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let (cb, rb) = b[..n].as_chunks::<8>();
     let mut acc = [0.0_f32; 8];
     for (x, y) in ca.iter().zip(cb.iter()) {
-        for k in 0..8 {
-            acc[k] += x[k] * y[k];
-        }
+        acc[0] += x[0] * y[0];
+        acc[1] += x[1] * y[1];
+        acc[2] += x[2] * y[2];
+        acc[3] += x[3] * y[3];
+        acc[4] += x[4] * y[4];
+        acc[5] += x[5] * y[5];
+        acc[6] += x[6] * y[6];
+        acc[7] += x[7] * y[7];
     }
     let mut s = ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
     for i in 0..ra.len() {
@@ -197,8 +239,8 @@ pub(crate) fn sign_bits(v: &[f32], words: usize) -> Vec<u64> {
 
 pub(crate) fn hamming(a: &[u64], b: &[u64]) -> u32 {
     let mut d = 0_u32;
-    for i in 0..a.len().min(b.len()) {
-        d += (a[i] ^ b[i]).count_ones();
+    for (x, y) in a.iter().zip(b.iter()) {
+        d += (x ^ y).count_ones();
     }
     d
 }

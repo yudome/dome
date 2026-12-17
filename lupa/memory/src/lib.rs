@@ -2,6 +2,7 @@
 mod bench;
 mod index;
 mod md;
+mod snapshot;
 mod validate;
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use redb::{Database, ReadableTable, TableDefinition};
+use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize as SerializeDerive};
@@ -22,11 +23,15 @@ use index::{TextIndex, VecMode};
 const MEMORIES: TableDefinition<u64, &[u8]> = TableDefinition::new("memories");
 const VERSIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("versions");
 const LINKS: TableDefinition<u64, &[u8]> = TableDefinition::new("links");
+const EMBEDDINGS: TableDefinition<u64, &[u8]> = TableDefinition::new("embeddings");
 const TOMBSTONES: TableDefinition<&str, &[u8]> = TableDefinition::new("tombstones");
 const META: TableDefinition<&str, &str> = TableDefinition::new("meta");
+const SNAPSHOT: TableDefinition<&str, &[u8]> = TableDefinition::new("snapshot");
+const SNAPSHOT_VEC: TableDefinition<u64, &[u8]> = TableDefinition::new("snapshot_vec");
+const SNAPSHOT_BITS: TableDefinition<u64, &[u8]> = TableDefinition::new("snapshot_bits");
 
 const SCHEMA_VERSION: &str = "1";
-const CACHE_BYTES: usize = 8 * 1024 * 1024;
+const CACHE_BYTES: usize = 4 * 1024 * 1024;
 const RRF_K: f32 = 60.0;
 const SIM_DUPLICATE: f32 = 0.93;
 const SIM_AMBIGUOUS: f32 = 0.80;
@@ -242,6 +247,86 @@ pub struct MemoryRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, SerializeDerive, Deserialize)]
+struct StoredMemory {
+    id: u64,
+    kind: Kind,
+    text: String,
+    subject: Option<String>,
+    predicate: Option<String>,
+    object: Option<String>,
+    status: Status,
+    importance: f32,
+    confidence: f32,
+    source: Source,
+    source_session: Option<String>,
+    source_turn: Option<i64>,
+    valid_from: Option<i64>,
+    valid_to: Option<i64>,
+    recorded_at: i64,
+    updated_at: i64,
+    superseded_by: Option<u64>,
+    content_hash: String,
+    pinned: bool,
+    last_accessed_at: Option<i64>,
+    access_count: u64,
+}
+
+impl StoredMemory {
+    fn from_record(rec: &MemoryRecord) -> Self {
+        Self {
+            id: rec.id,
+            kind: rec.kind,
+            text: rec.text.clone(),
+            subject: rec.subject.clone(),
+            predicate: rec.predicate.clone(),
+            object: rec.object.clone(),
+            status: rec.status,
+            importance: rec.importance,
+            confidence: rec.confidence,
+            source: rec.source,
+            source_session: rec.source_session.clone(),
+            source_turn: rec.source_turn,
+            valid_from: rec.valid_from,
+            valid_to: rec.valid_to,
+            recorded_at: rec.recorded_at,
+            updated_at: rec.updated_at,
+            superseded_by: rec.superseded_by,
+            content_hash: rec.content_hash.clone(),
+            pinned: rec.pinned,
+            last_accessed_at: rec.last_accessed_at,
+            access_count: rec.access_count,
+        }
+    }
+
+    fn into_record(self, embedding: Vec<f32>) -> MemoryRecord {
+        MemoryRecord {
+            id: self.id,
+            kind: self.kind,
+            text: self.text,
+            subject: self.subject,
+            predicate: self.predicate,
+            object: self.object,
+            status: self.status,
+            importance: self.importance,
+            confidence: self.confidence,
+            source: self.source,
+            source_session: self.source_session,
+            source_turn: self.source_turn,
+            valid_from: self.valid_from,
+            valid_to: self.valid_to,
+            recorded_at: self.recorded_at,
+            updated_at: self.updated_at,
+            superseded_by: self.superseded_by,
+            content_hash: self.content_hash,
+            pinned: self.pinned,
+            last_accessed_at: self.last_accessed_at,
+            access_count: self.access_count,
+            embedding,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, SerializeDerive, Deserialize)]
 pub struct Version {
     pub version: u32,
     pub kind: Kind,
@@ -368,6 +453,42 @@ pub trait Embedder {
     fn id(&self) -> &str;
 }
 
+const NO_SLOT: u32 = u32::MAX;
+
+#[derive(Default, Clone)]
+struct SlotMap {
+    slots: Vec<u32>,
+}
+
+impl SlotMap {
+    fn get(&self, id: u64) -> Option<usize> {
+        let slot = *self.slots.get(id as usize)?;
+        if slot == NO_SLOT {
+            None
+        } else {
+            Some(slot as usize)
+        }
+    }
+
+    fn insert(&mut self, id: u64, slot: usize) {
+        let idx = id as usize;
+        if idx >= self.slots.len() {
+            self.slots.resize(idx + 1, NO_SLOT);
+        }
+        self.slots[idx] = slot as u32;
+    }
+
+    fn remove(&mut self, id: u64) -> Option<usize> {
+        let slot = self.get(id)?;
+        self.slots[id as usize] = NO_SLOT;
+        Some(slot)
+    }
+
+    fn reserve(&mut self, count: usize) {
+        self.slots.reserve(count + 1);
+    }
+}
+
 struct Slots {
     ids: Vec<u64>,
     status: Vec<Status>,
@@ -410,13 +531,14 @@ struct Inner {
     bit_words: usize,
     slots: Slots,
     text: TextIndex,
-    slot_of: HashMap<u64, usize>,
+    slot_of: SlotMap,
     active_hash: HashMap<u64, u64>,
     sp_index: SpIndex,
     tombstones: HashSet<String>,
     pending_access: Vec<(u64, i64)>,
     vec_mode: VecMode,
     embedding_model: Option<String>,
+    save_snapshot: bool,
 }
 
 pub struct Memory {
@@ -429,7 +551,46 @@ impl Drop for Memory {
     fn drop(&mut self) {
         let mut inner = self.lock();
         let _ = flush_access_inner(&mut inner);
+        if inner.save_snapshot && inner.db.is_some() {
+            let saved = snapshot::save_if_stale(&inner).unwrap_or(false);
+            if let Some(db) = inner.db.as_mut() {
+                let _ = maybe_compact(db, &self.path, saved);
+            }
+        }
     }
+}
+
+fn file_free_ratio(db: &Database, path: &Path) -> Result<f64> {
+    let wtx = db.begin_write()?;
+    let stats = wtx.stats()?;
+    let file_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let used = stats
+        .allocated_pages()
+        .saturating_mul(stats.page_size() as u64);
+    wtx.abort()?;
+    if file_bytes == 0 {
+        return Ok(0.0);
+    }
+    Ok((1.0 - used as f64 / file_bytes as f64).clamp(0.0, 1.0))
+}
+
+fn maybe_compact(db: &mut Database, path: &Path, force: bool) -> Result<bool> {
+    if force || file_free_ratio(db, path)? > 0.25 {
+        Ok(db.compact()?)
+    } else {
+        Ok(false)
+    }
+}
+
+pub fn default_path() -> PathBuf {
+    let base = match std::env::var_os("LUPA_DATA") {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => match std::env::var_os("HOME") {
+            Some(h) if !h.is_empty() => PathBuf::from(h).join("lupa-data"),
+            _ => PathBuf::from("lupa-data"),
+        },
+    };
+    base.join("memory").join("memory.redb")
 }
 
 fn now_secs() -> i64 {
@@ -467,6 +628,49 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     Ok(bincode::deserialize(bytes)?)
 }
 
+fn encode_embedding(emb: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(emb.len() * 4);
+    for v in emb {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+fn decode_embedding(bytes: &[u8]) -> Result<Vec<f32>> {
+    if !bytes.len().is_multiple_of(4) {
+        return Err(Error::Codec(
+            "embedding blob length not multiple of 4".into(),
+        ));
+    }
+    let (chunks, _) = bytes.as_chunks::<4>();
+    let mut out = Vec::with_capacity(chunks.len());
+    for c in chunks {
+        out.push(f32::from_le_bytes(*c));
+    }
+    Ok(out)
+}
+
+fn hit_from_stored(rec: &StoredMemory, score: f32, similarity: Option<f32>) -> Hit {
+    Hit {
+        id: rec.id,
+        kind: rec.kind,
+        text: rec.text.clone(),
+        subject: rec.subject.clone(),
+        predicate: rec.predicate.clone(),
+        object: rec.object.clone(),
+        status: rec.status,
+        importance: rec.importance,
+        confidence: rec.confidence,
+        pinned: rec.pinned,
+        score,
+        similarity,
+        valid_from: rec.valid_from,
+        valid_to: rec.valid_to,
+        recorded_at: rec.recorded_at,
+        updated_at: rec.updated_at,
+    }
+}
+
 fn nonempty(o: &Option<String>) -> Option<&str> {
     o.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
@@ -478,29 +682,189 @@ fn sp_entry(rec: &MemoryRecord) -> Option<((Kind, String, String), String)> {
     Some(((rec.kind, s.to_string(), p.to_string()), o.to_string()))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn push_slot_core(
+    slots: &mut Slots,
+    text: &mut TextIndex,
+    slot_of: &mut SlotMap,
+    bit_words: usize,
+    id: u64,
+    status: Status,
+    kind: Kind,
+    importance: f32,
+    recorded_at: i64,
+    updated_at: i64,
+    pinned: bool,
+    valid_to: Option<i64>,
+    body: &str,
+    embedding: &[f32],
+) {
+    let dl = text.add_doc(id, body);
+    let slot = slots.ids.len();
+    slots.ids.push(id);
+    slots.status.push(status);
+    slots.kind.push(kind);
+    slots.importance.push(importance);
+    slots.recorded_at.push(recorded_at);
+    slots.updated_at.push(updated_at);
+    slots.pinned.push(pinned);
+    slots.valid_to.push(valid_to);
+    slots.doc_len.push(dl);
+    let norm_sq = index::dot(embedding, embedding);
+    let inv = if norm_sq > 0.0 && norm_sq.is_finite() {
+        1.0 / norm_sq.sqrt()
+    } else {
+        0.0
+    };
+    let bit_start = slots.bits.len();
+    slots.bits.resize(bit_start + bit_words, 0);
+    for (i, &v) in embedding.iter().enumerate() {
+        let n = v * inv;
+        slots.vectors.push(n);
+        if n > 0.0 && i / 64 < bit_words {
+            slots.bits[bit_start + i / 64] |= 1_u64 << (i % 64);
+        }
+    }
+    slot_of.insert(id, slot);
+}
+
 fn push_slot(
     slots: &mut Slots,
     text: &mut TextIndex,
-    slot_of: &mut HashMap<u64, usize>,
+    slot_of: &mut SlotMap,
     bit_words: usize,
     rec: &MemoryRecord,
 ) {
-    let dl = text.add_doc(rec.id, &rec.text);
+    push_slot_core(
+        slots,
+        text,
+        slot_of,
+        bit_words,
+        rec.id,
+        rec.status,
+        rec.kind,
+        rec.importance,
+        rec.recorded_at,
+        rec.updated_at,
+        rec.pinned,
+        rec.valid_to,
+        &rec.text,
+        &rec.embedding,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_slot_raw(
+    slots: &mut Slots,
+    text: &mut TextIndex,
+    slot_of: &mut SlotMap,
+    bit_words: usize,
+    id: u64,
+    status: Status,
+    kind: Kind,
+    importance: f32,
+    recorded_at: i64,
+    updated_at: i64,
+    pinned: bool,
+    valid_to: Option<i64>,
+    body: &str,
+    raw: &[u8],
+    dim: usize,
+) -> Result<()> {
+    if raw.len() != dim * 4 {
+        return Err(Error::Invalid(
+            "stored embedding dimension mismatch".into(),
+        ));
+    }
+    let dl = text.add_doc(id, body);
     let slot = slots.ids.len();
-    slots.ids.push(rec.id);
-    slots.status.push(rec.status);
-    slots.kind.push(rec.kind);
-    slots.importance.push(rec.importance);
-    slots.recorded_at.push(rec.recorded_at);
-    slots.updated_at.push(rec.updated_at);
-    slots.pinned.push(rec.pinned);
-    slots.valid_to.push(rec.valid_to);
+    slots.ids.push(id);
+    slots.status.push(status);
+    slots.kind.push(kind);
+    slots.importance.push(importance);
+    slots.recorded_at.push(recorded_at);
+    slots.updated_at.push(updated_at);
+    slots.pinned.push(pinned);
+    slots.valid_to.push(valid_to);
     slots.doc_len.push(dl);
-    let norm = index::normalize(&rec.embedding);
-    slots.vectors.extend_from_slice(&norm);
-    let bits = index::sign_bits(&norm, bit_words);
-    slots.bits.extend_from_slice(&bits);
-    slot_of.insert(rec.id, slot);
+    let vec_start = slots.vectors.len();
+    slots.vectors.resize(vec_start + dim, 0.0);
+    #[cfg(target_endian = "little")]
+    bytemuck::cast_slice_mut::<f32, u8>(&mut slots.vectors[vec_start..vec_start + dim])
+        .copy_from_slice(raw);
+    #[cfg(not(target_endian = "little"))]
+    {
+        for (dst, c) in slots.vectors[vec_start..vec_start + dim]
+            .iter_mut()
+            .zip(chunks)
+        {
+            *dst = f32::from_le_bytes(*c);
+        }
+    }
+    let row = &mut slots.vectors[vec_start..vec_start + dim];
+    let norm_sq = index::dot(row, row);
+    let inv = if norm_sq > 0.0 && norm_sq.is_finite() {
+        1.0 / norm_sq.sqrt()
+    } else {
+        0.0
+    };
+    let (c8, rem) = row.as_chunks_mut::<8>();
+    for c in c8 {
+        c[0] *= inv;
+        c[1] *= inv;
+        c[2] *= inv;
+        c[3] *= inv;
+        c[4] *= inv;
+        c[5] *= inv;
+        c[6] *= inv;
+        c[7] *= inv;
+    }
+    for x in rem {
+        *x *= inv;
+    }
+    let bit_start = slots.bits.len();
+    slots.bits.resize(bit_start + bit_words, 0);
+    for w in 0..bit_words {
+        let base = w * 64;
+        let end = (base + 64).min(dim);
+        let mut word = 0_u64;
+        for (k, &v) in row[base..end].iter().enumerate() {
+            if v > 0.0 {
+                word |= 1_u64 << k;
+            }
+        }
+        slots.bits[bit_start + w] = word;
+    }
+    slot_of.insert(id, slot);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_active_maps_fields(
+    active_hash: &mut HashMap<u64, u64>,
+    sp_index: &mut SpIndex,
+    id: u64,
+    status: Status,
+    kind: Kind,
+    subject: &Option<String>,
+    predicate: &Option<String>,
+    object: &Option<String>,
+    content_hash: &str,
+) {
+    if status != Status::Active {
+        return;
+    }
+    active_hash.insert(hash_key(content_hash), id);
+    if let (Some(s), Some(p), Some(o)) = (
+        nonempty(subject),
+        nonempty(predicate),
+        nonempty(object),
+    ) {
+        sp_index
+            .entry((kind, s.to_string(), p.to_string()))
+            .or_default()
+            .push((id, o.to_string()));
+    }
 }
 
 fn insert_active_maps(
@@ -508,13 +872,17 @@ fn insert_active_maps(
     sp_index: &mut SpIndex,
     rec: &MemoryRecord,
 ) {
-    if rec.status != Status::Active {
-        return;
-    }
-    active_hash.insert(hash_key(&rec.content_hash), rec.id);
-    if let Some((key, obj)) = sp_entry(rec) {
-        sp_index.entry(key).or_default().push((rec.id, obj));
-    }
+    insert_active_maps_fields(
+        active_hash,
+        sp_index,
+        rec.id,
+        rec.status,
+        rec.kind,
+        &rec.subject,
+        &rec.predicate,
+        &rec.object,
+        &rec.content_hash,
+    );
 }
 
 impl Inner {
@@ -530,7 +898,7 @@ impl Inner {
     }
 
     fn index_remove(&mut self, rec: &MemoryRecord) {
-        let Some(slot) = self.slot_of.remove(&rec.id) else {
+        let Some(slot) = self.slot_of.remove(rec.id) else {
             return;
         };
         let last = self.slots.ids.len() - 1;
@@ -581,19 +949,30 @@ impl Inner {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn persist(
     db: &Database,
     records: &[MemoryRecord],
     versions: &[(u64, Vec<Version>)],
     links: &[(u64, Vec<Link>)],
     model: Option<&str>,
+    bump_generation: bool,
 ) -> Result<()> {
     let wtx = db.begin_write()?;
     if !records.is_empty() {
-        let mut table = wtx.open_table(MEMORIES)?;
-        for rec in records {
-            let bytes = encode(rec)?;
-            table.insert(rec.id, bytes.as_slice())?;
+        {
+            let mut table = wtx.open_table(MEMORIES)?;
+            for rec in records {
+                let bytes = encode(&StoredMemory::from_record(rec))?;
+                table.insert(rec.id, bytes.as_slice())?;
+            }
+        }
+        {
+            let mut table = wtx.open_table(EMBEDDINGS)?;
+            for rec in records {
+                let bytes = encode_embedding(&rec.embedding);
+                table.insert(rec.id, bytes.as_slice())?;
+            }
         }
     }
     if !versions.is_empty() {
@@ -610,9 +989,19 @@ fn persist(
             table.insert(*id, bytes.as_slice())?;
         }
     }
-    if let Some(model) = model {
+    if model.is_some() || bump_generation {
         let mut meta = wtx.open_table(META)?;
-        meta.insert("embedding_model", model)?;
+        if let Some(model) = model {
+            meta.insert("embedding_model", model)?;
+        }
+        if bump_generation {
+            let cur = match meta.get("generation")? {
+                Some(g) => g.value().parse::<u64>().unwrap_or(0),
+                None => 0,
+            };
+            let next = (cur + 1).to_string();
+            meta.insert("generation", next.as_str())?;
+        }
     }
     wtx.commit()?;
     Ok(())
@@ -620,14 +1009,54 @@ fn persist(
 
 fn load_record(db: &Database, id: u64) -> Result<Option<MemoryRecord>> {
     let rtx = db.begin_read()?;
-    let table = rtx.open_table(MEMORIES)?;
-    match table.get(id)? {
-        Some(g) => Ok(Some(decode(g.value())?)),
-        None => Ok(None),
-    }
+    let stored: Option<StoredMemory> = {
+        let table = rtx.open_table(MEMORIES)?;
+        match table.get(id)? {
+            Some(g) => Some(decode(g.value())?),
+            None => None,
+        }
+    };
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    let emb = {
+        let table = rtx.open_table(EMBEDDINGS)?;
+        match table.get(id)? {
+            Some(g) => decode_embedding(g.value())?,
+            None => Vec::new(),
+        }
+    };
+    Ok(Some(stored.into_record(emb)))
 }
 
 fn load_many(db: &Database, ids: &[u64]) -> Result<HashMap<u64, MemoryRecord>> {
+    let rtx = db.begin_read()?;
+    let mut out = HashMap::new();
+    let stored = {
+        let table = rtx.open_table(MEMORIES)?;
+        let mut m = HashMap::new();
+        for &id in ids {
+            if let Some(g) = table.get(id)? {
+                let s: StoredMemory = decode(g.value())?;
+                m.insert(id, s);
+            }
+        }
+        m
+    };
+    {
+        let table = rtx.open_table(EMBEDDINGS)?;
+        for (id, s) in stored {
+            let emb = match table.get(id)? {
+                Some(g) => decode_embedding(g.value())?,
+                None => Vec::new(),
+            };
+            out.insert(id, s.into_record(emb));
+        }
+    }
+    Ok(out)
+}
+
+fn load_stored_many(db: &Database, ids: &[u64]) -> Result<HashMap<u64, StoredMemory>> {
     let rtx = db.begin_read()?;
     let table = rtx.open_table(MEMORIES)?;
     let mut out = HashMap::new();
@@ -795,7 +1224,7 @@ fn bump_duplicate(
             return Err(Error::Conflict("content hash collision".into()));
         }
         bump_record(&mut rec, c.importance, c.confidence, c.pinned, now);
-        persist(db, std::slice::from_ref(&rec), &[], &[], Some(model))?;
+        persist(db, std::slice::from_ref(&rec), &[], &[], Some(model), true)?;
         rec
     };
     inner.index_replace(&rec, &rec);
@@ -825,6 +1254,7 @@ fn perform_add(
             &[(id, vers)],
             &[],
             Some(model),
+            true,
         )?;
     }
     inner.next_id = id + 1;
@@ -880,7 +1310,7 @@ fn perform_supersede(
             records.push(old_after.clone());
             old_pairs.push((old_before, old_after));
         }
-        persist(db, &records, &versions, &links, Some(model))?;
+        persist(db, &records, &versions, &links, Some(model), true)?;
         let first = old_pairs[0].1.clone();
         (old_pairs, first)
     };
@@ -915,32 +1345,159 @@ fn flush_access_inner(inner: &mut Inner) -> Result<()> {
         let mut updates = Vec::new();
         {
             let rtx = db.begin_read()?;
-            let table = rtx.open_table(MEMORIES)?;
+            let mem_table = rtx.open_table(MEMORIES)?;
+            let emb_table = rtx.open_table(EMBEDDINGS)?;
             for (id, (ts, count)) in &agg {
-                if let Some(g) = table.get(*id)? {
-                    let mut rec: MemoryRecord = decode(g.value())?;
-                    rec.access_count += count;
-                    rec.last_accessed_at = Some(rec.last_accessed_at.map_or(*ts, |p| p.max(*ts)));
-                    updates.push(rec);
+                if let Some(g) = mem_table.get(*id)? {
+                    let mut stored: StoredMemory = decode(g.value())?;
+                    stored.access_count += count;
+                    stored.last_accessed_at =
+                        Some(stored.last_accessed_at.map_or(*ts, |p| p.max(*ts)));
+                    let emb = match emb_table.get(*id)? {
+                        Some(e) => decode_embedding(e.value())?,
+                        None => Vec::new(),
+                    };
+                    updates.push(stored.into_record(emb));
                 }
             }
         }
         if !updates.is_empty() {
-            let wtx = db.begin_write()?;
-            {
-                let mut table = wtx.open_table(MEMORIES)?;
-                for rec in &updates {
-                    let bytes = encode(rec)?;
-                    table.insert(rec.id, bytes.as_slice())?;
-                }
-            }
-            wtx.commit()?;
+            persist(db, &updates, &[], &[], None, false)?;
         }
         updates
     };
     drop(updates);
     inner.pending_access.clear();
     Ok(())
+}
+
+fn copy_u64_bytes(
+    old_db: &Database,
+    new_db: &Database,
+    def: TableDefinition<u64, &[u8]>,
+) -> Result<()> {
+    let rtx = old_db.begin_read()?;
+    let table = rtx.open_table(def)?;
+    let mut batch: Vec<(u64, Vec<u8>)> = Vec::with_capacity(4096);
+    for item in table.iter()? {
+        let (k, v) = item?;
+        batch.push((k.value(), v.value().to_vec()));
+        if batch.len() >= 4096 {
+            let wtx = new_db.begin_write()?;
+            {
+                let mut out = wtx.open_table(def)?;
+                for (k, v) in batch.drain(..) {
+                    out.insert(k, v.as_slice())?;
+                }
+            }
+            wtx.commit()?;
+        }
+    }
+    if !batch.is_empty() {
+        let wtx = new_db.begin_write()?;
+        {
+            let mut out = wtx.open_table(def)?;
+            for (k, v) in batch {
+                out.insert(k, v.as_slice())?;
+            }
+        }
+        wtx.commit()?;
+    }
+    Ok(())
+}
+
+fn copy_str_bytes(
+    old_db: &Database,
+    new_db: &Database,
+    def: TableDefinition<&str, &[u8]>,
+) -> Result<()> {
+    let rtx = old_db.begin_read()?;
+    let table = rtx.open_table(def)?;
+    let mut rows: Vec<(String, Vec<u8>)> = Vec::new();
+    for item in table.iter()? {
+        let (k, v) = item?;
+        rows.push((k.value().to_string(), v.value().to_vec()));
+    }
+    if !rows.is_empty() {
+        let wtx = new_db.begin_write()?;
+        {
+            let mut out = wtx.open_table(def)?;
+            for (k, v) in rows {
+                out.insert(k.as_str(), v.as_slice())?;
+            }
+        }
+        wtx.commit()?;
+    }
+    Ok(())
+}
+
+fn copy_meta(old_db: &Database, new_db: &Database) -> Result<()> {
+    let rtx = old_db.begin_read()?;
+    let table = rtx.open_table(META)?;
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for item in table.iter()? {
+        let (k, v) = item?;
+        rows.push((k.value().to_string(), v.value().to_string()));
+    }
+    let wtx = new_db.begin_write()?;
+    {
+        let mut out = wtx.open_table(META)?;
+        for (k, v) in rows {
+            out.insert(k.as_str(), v.as_str())?;
+        }
+    }
+    wtx.commit()?;
+    Ok(())
+}
+
+fn rewrite_db(old_db: &Database, path: &Path, dim: usize) -> Result<Database> {
+    let tmp_path = path.with_extension("rewrite");
+    if tmp_path.exists() {
+        fs::remove_file(&tmp_path)?;
+    }
+    let new_db = db_builder().create(&tmp_path)?;
+    set_perm(&tmp_path, 0o600)?;
+    init_db(&new_db, dim)?;
+    copy_u64_bytes(old_db, &new_db, MEMORIES)?;
+    copy_u64_bytes(old_db, &new_db, EMBEDDINGS)?;
+    copy_u64_bytes(old_db, &new_db, VERSIONS)?;
+    copy_u64_bytes(old_db, &new_db, LINKS)?;
+    copy_str_bytes(old_db, &new_db, TOMBSTONES)?;
+    copy_meta(old_db, &new_db)?;
+    Ok(new_db)
+}
+
+fn file_contains(path: &Path, needle: &[u8]) -> Result<bool> {
+    use std::io::Read;
+    if needle.is_empty() {
+        return Ok(false);
+    }
+    let mut file = fs::File::open(path)?;
+    let mut buf = vec![0_u8; 1 << 20];
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let total = carry.len() + n;
+        let mut window = Vec::with_capacity(total);
+        window.extend_from_slice(&carry);
+        window.extend_from_slice(&buf[..n]);
+        if window.windows(needle.len()).any(|w| w == needle) {
+            return Ok(true);
+        }
+        let keep = needle.len().saturating_sub(1).min(window.len());
+        carry = window[window.len() - keep..].to_vec();
+    }
+    Ok(false)
+}
+
+fn db_builder() -> redb::Builder {
+    let mut builder = redb::Builder::new();
+    builder.set_cache_size(CACHE_BYTES);
+    builder.create_with_file_format_v3(true);
+    builder
 }
 
 fn set_perm(path: &Path, mode: u32) -> Result<()> {
@@ -996,6 +1553,9 @@ fn init_db(db: &Database, dim: usize) -> Result<(usize, Option<String>)> {
             let d = dim.to_string();
             meta.insert("dim", d.as_str())?;
         }
+        if meta.get("generation")?.is_none() {
+            meta.insert("generation", "0")?;
+        }
     }
     {
         let _ = wtx.open_table(MEMORIES)?;
@@ -1007,7 +1567,19 @@ fn init_db(db: &Database, dim: usize) -> Result<(usize, Option<String>)> {
         let _ = wtx.open_table(LINKS)?;
     }
     {
+        let _ = wtx.open_table(EMBEDDINGS)?;
+    }
+    {
         let _ = wtx.open_table(TOMBSTONES)?;
+    }
+    {
+        let _ = wtx.open_table(SNAPSHOT)?;
+    }
+    {
+        let _ = wtx.open_table(SNAPSHOT_VEC)?;
+    }
+    {
+        let _ = wtx.open_table(SNAPSHOT_BITS)?;
     }
     wtx.commit()?;
     Ok((stored_dim, model))
@@ -1015,21 +1587,31 @@ fn init_db(db: &Database, dim: usize) -> Result<(usize, Option<String>)> {
 
 fn open_inner(path: &Path, dim: usize, forced: Option<VecMode>) -> Result<Memory> {
     ensure_path(path)?;
-    let mut builder = redb::Builder::new();
-    builder.set_cache_size(CACHE_BYTES);
-    let db = builder.create(path)?;
+    let db = db_builder().create(path)?;
     set_perm(path, 0o600)?;
     let (stored_dim, model) = init_db(&db, dim)?;
+
     if stored_dim != dim {
         return Err(Error::DimMismatch {
             expected: stored_dim,
             got: dim,
         });
     }
+    if let Some(mut inner) = snapshot::load_snapshot(&db, dim).ok().flatten() {
+        inner.db = Some(db);
+        inner.embedding_model = model;
+        inner.vec_mode = forced.unwrap_or_else(|| VecMode::for_count(inner.slots.ids.len()));
+        inner.save_snapshot = true;
+        return Ok(Memory {
+            path: path.to_path_buf(),
+            dim,
+            inner: Mutex::new(inner),
+        });
+    }
     let bit_words = dim.div_ceil(64);
     let mut slots = Slots::new();
     let mut text = TextIndex::default();
-    let mut slot_of: HashMap<u64, usize> = HashMap::new();
+    let mut slot_of = SlotMap::default();
     let mut active_hash: HashMap<u64, u64> = HashMap::new();
     let mut sp_index: SpIndex = HashMap::new();
     let mut tombstones: HashSet<String> = HashSet::new();
@@ -1037,19 +1619,68 @@ fn open_inner(path: &Path, dim: usize, forced: Option<VecMode>) -> Result<Memory
     {
         let rtx = db.begin_read()?;
         {
-            let table = rtx.open_table(MEMORIES)?;
-            for item in table.iter()? {
-                let (k, v) = item?;
-                let id = k.value();
-                let mut rec: MemoryRecord = decode(v.value())?;
-                rec.id = id;
-                if rec.embedding.len() != dim {
-                    return Err(Error::Invalid("stored embedding dimension mismatch".into()));
-                }
-                push_slot(&mut slots, &mut text, &mut slot_of, bit_words, &rec);
-                insert_active_maps(&mut active_hash, &mut sp_index, &rec);
-                if id >= next_id {
-                    next_id = id + 1;
+            let mem_table = rtx.open_table(MEMORIES)?;
+            let emb_table = rtx.open_table(EMBEDDINGS)?;
+            let count = mem_table.len()? as usize;
+            slots.ids.reserve(count);
+            slots.status.reserve(count);
+            slots.kind.reserve(count);
+            slots.importance.reserve(count);
+            slots.recorded_at.reserve(count);
+            slots.updated_at.reserve(count);
+            slots.pinned.reserve(count);
+            slots.valid_to.reserve(count);
+            slots.doc_len.reserve(count);
+            slots.vectors.reserve(count.saturating_mul(dim));
+            slots.bits.reserve(count.saturating_mul(bit_words));
+            slot_of.reserve(count);
+            active_hash.reserve(count);
+            let mut mem_iter = mem_table.iter()?;
+            let mut emb_iter = emb_table.iter()?;
+            loop {
+                match (mem_iter.next(), emb_iter.next()) {
+                    (None, None) => break,
+                    (Some(m), Some(e)) => {
+                        let (mk, mv) = m?;
+                        let (ek, ev) = e?;
+                        let id = mk.value();
+                        if ek.value() != id {
+                            return Err(Error::Codec("embedding key mismatch".into()));
+                        }
+                        let stored: StoredMemory = decode(mv.value())?;
+                        push_slot_raw(
+                            &mut slots,
+                            &mut text,
+                            &mut slot_of,
+                            bit_words,
+                            id,
+                            stored.status,
+                            stored.kind,
+                            stored.importance,
+                            stored.recorded_at,
+                            stored.updated_at,
+                            stored.pinned,
+                            stored.valid_to,
+                            &stored.text,
+                            ev.value(),
+                            dim,
+                        )?;
+                        insert_active_maps_fields(
+                            &mut active_hash,
+                            &mut sp_index,
+                            id,
+                            stored.status,
+                            stored.kind,
+                            &stored.subject,
+                            &stored.predicate,
+                            &stored.object,
+                            &stored.content_hash,
+                        );
+                        if id >= next_id {
+                            next_id = id + 1;
+                        }
+                    }
+                    _ => return Err(Error::Codec("memories/embeddings mismatch".into())),
                 }
             }
         }
@@ -1060,6 +1691,9 @@ fn open_inner(path: &Path, dim: usize, forced: Option<VecMode>) -> Result<Memory
                 tombstones.insert(k.value().to_string());
             }
         }
+    }
+    for v in text.postings.values_mut() {
+        v.shrink_to_fit();
     }
     let vec_mode = forced.unwrap_or_else(|| VecMode::for_count(slots.ids.len()));
     let inner = Inner {
@@ -1076,6 +1710,7 @@ fn open_inner(path: &Path, dim: usize, forced: Option<VecMode>) -> Result<Memory
         pending_access: Vec::new(),
         vec_mode,
         embedding_model: model,
+        save_snapshot: true,
     };
     Ok(Memory {
         path: path.to_path_buf(),
@@ -1272,7 +1907,7 @@ impl Memory {
             inner.text.search(
                 trimmed,
                 |id| {
-                    let slot = *slot_of.get(&id)?;
+                    let slot = slot_of.get(id)?;
                     if !opts.historical && slots.status[slot] != Status::Active {
                         return None;
                     }
@@ -1316,52 +1951,40 @@ impl Memory {
             *rrf.entry(*id).or_insert(0.0) += 1.0 / (RRF_K + (rank + 1) as f32);
             sims.insert(*id, *sim);
         }
-        let ids: Vec<u64> = rrf.keys().copied().collect();
-        let records = {
-            let db = inner
-                .db
-                .as_ref()
-                .ok_or_else(|| Error::Invalid("database closed".into()))?;
-            load_many(db, &ids)?
-        };
-        let mut hits: Vec<Hit> = Vec::new();
-        for (id, base) in rrf {
-            let Some(rec) = records.get(&id) else {
+        let mut scored: Vec<(f32, u64)> = Vec::with_capacity(rrf.len());
+        for (id, base) in &rrf {
+            let Some(slot) = inner.slot_of.get(*id) else {
                 continue;
             };
-            let importance_factor = 0.5 + rec.importance;
-            let recency = if rec.kind == Kind::Episode {
-                let age = (now - rec.recorded_at).max(0) as f64;
+            let importance_factor = 0.5 + inner.slots.importance[slot];
+            let recency = if inner.slots.kind[slot] == Kind::Episode {
+                let age = (now - inner.slots.recorded_at[slot]).max(0) as f64;
                 let f = 0.5_f64.powf(age / EPISODE_HALF_LIFE_SECS);
                 f.max(0.05) as f32
             } else {
                 1.0
             };
-            let score = base * importance_factor * recency;
-            if score < opts.score_floor {
-                continue;
+            let score = *base * importance_factor * recency;
+            if score >= opts.score_floor {
+                scored.push((score, *id));
             }
-            hits.push(Hit {
-                id: rec.id,
-                kind: rec.kind,
-                text: rec.text.clone(),
-                subject: rec.subject.clone(),
-                predicate: rec.predicate.clone(),
-                object: rec.object.clone(),
-                status: rec.status,
-                importance: rec.importance,
-                confidence: rec.confidence,
-                pinned: rec.pinned,
-                score,
-                similarity: sims.get(&id).copied(),
-                valid_from: rec.valid_from,
-                valid_to: rec.valid_to,
-                recorded_at: rec.recorded_at,
-                updated_at: rec.updated_at,
-            });
         }
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
-        hits.truncate(k);
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.truncate(k);
+        let ids: Vec<u64> = scored.iter().map(|(_, id)| *id).collect();
+        let records = {
+            let db = inner
+                .db
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("database closed".into()))?;
+            load_stored_many(db, &ids)?
+        };
+        let mut hits: Vec<Hit> = Vec::with_capacity(ids.len());
+        for (score, id) in &scored {
+            if let Some(rec) = records.get(id) {
+                hits.push(hit_from_stored(rec, *score, sims.get(id).copied()));
+            }
+        }
         for h in &hits {
             inner.pending_access.push((h.id, now));
         }
@@ -1394,28 +2017,11 @@ impl Memory {
             .db
             .as_ref()
             .ok_or_else(|| Error::Invalid("database closed".into()))?;
-        let recs = load_many(db, &ids)?;
-        let mut hits: Vec<(MemoryRecord, Hit)> = recs
+        let recs = load_stored_many(db, &ids)?;
+        let mut hits: Vec<(StoredMemory, Hit)> = recs
             .into_values()
             .map(|rec| {
-                let hit = Hit {
-                    id: rec.id,
-                    kind: rec.kind,
-                    text: rec.text.clone(),
-                    subject: rec.subject.clone(),
-                    predicate: rec.predicate.clone(),
-                    object: rec.object.clone(),
-                    status: rec.status,
-                    importance: rec.importance,
-                    confidence: rec.confidence,
-                    pinned: rec.pinned,
-                    score: rec.importance,
-                    similarity: None,
-                    valid_from: rec.valid_from,
-                    valid_to: rec.valid_to,
-                    recorded_at: rec.recorded_at,
-                    updated_at: rec.updated_at,
-                };
+                let hit = hit_from_stored(&rec, rec.importance, None);
                 (rec, hit)
             })
             .collect();
@@ -1430,10 +2036,6 @@ impl Memory {
         Ok(hits.into_iter().map(|(_, h)| h).collect())
     }
 
-    pub fn format_block(hits: &[Hit]) -> String {
-        format_block(hits)
-    }
-
     pub fn list(&self, filter: &ListFilter) -> Result<Vec<MemoryRecord>> {
         let inner = self.lock();
         let db = inner
@@ -1442,21 +2044,27 @@ impl Memory {
             .ok_or_else(|| Error::Invalid("database closed".into()))?;
         let rtx = db.begin_read()?;
         let table = rtx.open_table(MEMORIES)?;
+        let emb_table = rtx.open_table(EMBEDDINGS)?;
         let mut out = Vec::new();
         for item in table.iter()? {
-            let (_, v) = item?;
-            let rec: MemoryRecord = decode(v.value())?;
+            let (k, v) = item?;
+            let stored: StoredMemory = decode(v.value())?;
             if let Some(kind) = filter.kind
-                && rec.kind != kind
+                && stored.kind != kind
             {
                 continue;
             }
             if let Some(status) = filter.status
-                && rec.status != status
+                && stored.status != status
             {
                 continue;
             }
-            out.push(rec);
+            let id = k.value();
+            let emb = match emb_table.get(id)? {
+                Some(g) => decode_embedding(g.value())?,
+                None => Vec::new(),
+            };
+            out.push(stored.into_record(emb));
             if filter.limit > 0 && out.len() >= filter.limit {
                 break;
             }
@@ -1539,6 +2147,7 @@ impl Memory {
                 &[(id, vers)],
                 &[],
                 Some(e.id()),
+                true,
             )?;
             (old, new_rec)
         };
@@ -1560,7 +2169,7 @@ impl Memory {
             let mut new_rec = old.clone();
             new_rec.pinned = pinned;
             new_rec.updated_at = now;
-            persist(db, std::slice::from_ref(&new_rec), &[], &[], None)?;
+            persist(db, std::slice::from_ref(&new_rec), &[], &[], None, true)?;
             (old, new_rec)
         };
         inner.index_replace(&old, &new_rec);
@@ -1595,6 +2204,10 @@ impl Memory {
                 let _ = table.remove(id)?;
             }
             {
+                let mut table = wtx.open_table(EMBEDDINGS)?;
+                let _ = table.remove(id)?;
+            }
+            {
                 let mut table = wtx.open_table(VERSIONS)?;
                 let _ = table.remove(id)?;
             }
@@ -1606,12 +2219,44 @@ impl Memory {
                 let mut table = wtx.open_table(TOMBSTONES)?;
                 table.insert(hash.as_str(), tomb_bytes.as_slice())?;
             }
+            snapshot::clear_in_txn(&wtx)?;
+            {
+                let mut meta = wtx.open_table(META)?;
+                let cur = match meta.get("generation")? {
+                    Some(g) => g.value().parse::<u64>().unwrap_or(0),
+                    None => 0,
+                };
+                let next = (cur + 1).to_string();
+                meta.insert("generation", next.as_str())?;
+            }
             wtx.commit()?;
             let db = inner
                 .db
                 .as_mut()
                 .ok_or_else(|| Error::Invalid("database closed".into()))?;
             db.compact()?;
+        }
+        let old_db = inner
+            .db
+            .take()
+            .ok_or_else(|| Error::Invalid("database closed".into()))?;
+        let tmp_path = self.path.with_extension("rewrite");
+        let new_db = match rewrite_db(&old_db, &self.path, self.dim) {
+            Ok(db) => db,
+            Err(e) => {
+                inner.db = Some(old_db);
+                return Err(e);
+            }
+        };
+        drop(old_db);
+        fs::remove_file(&self.path)?;
+        fs::rename(&tmp_path, &self.path)?;
+        set_perm(&self.path, 0o600)?;
+        inner.db = Some(new_db);
+        if file_contains(&self.path, old.text.as_bytes())? {
+            return Err(Error::Invalid(
+                "forget verification failed: trace remained".into(),
+            ));
         }
         inner.index_remove(&old);
         inner.tombstones.insert(hash);
@@ -1629,16 +2274,14 @@ impl Memory {
             fs::remove_file(&path)?;
         }
         ensure_path(&path)?;
-        let mut builder = redb::Builder::new();
-        builder.set_cache_size(CACHE_BYTES);
-        let db = builder.create(&path)?;
+        let db = db_builder().create(&path)?;
         set_perm(&path, 0o600)?;
         let (_, model) = init_db(&db, self.dim)?;
         inner.db = Some(db);
         inner.next_id = 1;
         inner.slots = Slots::new();
         inner.text = TextIndex::default();
-        inner.slot_of.clear();
+        inner.slot_of.slots.clear();
         inner.active_hash.clear();
         inner.sp_index.clear();
         inner.tombstones.clear();
@@ -1810,7 +2453,7 @@ impl Memory {
                     .iter()
                     .filter_map(|c| c.2.clone().map(|v| (c.1.id, v)))
                     .collect();
-                persist(db, &records, &versions, &[], None)?;
+                persist(db, &records, &versions, &[], None, true)?;
             }
             for (old, new_rec, _) in &changes {
                 inner.index_replace(old, new_rec);

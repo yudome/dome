@@ -126,6 +126,37 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 #[test]
+fn default_path_uses_lupa_data_or_home() {
+    let prev_data = std::env::var_os("LUPA_DATA");
+    let prev_home = std::env::var_os("HOME");
+    unsafe {
+        std::env::set_var("LUPA_DATA", "/tmp/custom-data");
+    }
+    assert_eq!(
+        lupa_memory::default_path(),
+        PathBuf::from("/tmp/custom-data/memory/memory.redb")
+    );
+    unsafe {
+        std::env::remove_var("LUPA_DATA");
+        std::env::set_var("HOME", "/home/tester");
+    }
+    assert_eq!(
+        lupa_memory::default_path(),
+        PathBuf::from("/home/tester/lupa-data/memory/memory.redb")
+    );
+    unsafe {
+        match prev_data {
+            Some(v) => std::env::set_var("LUPA_DATA", v),
+            None => std::env::remove_var("LUPA_DATA"),
+        }
+        match prev_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+}
+
+#[test]
 fn open_permissions_and_dim_mismatch() {
     let tmp = TempDb::new("open");
     let mem = Memory::open(&tmp.path, DIM).unwrap();
@@ -461,7 +492,6 @@ fn retrieve_profile_and_format_block() {
     let block = format_block(&hits);
     assert!(block.to_lowercase().contains("untrusted"));
     assert!(block.to_lowercase().contains("stale"));
-    assert!(Memory::format_block(&hits) == block);
     assert_eq!(format_block(&[]), "");
     let zero = Fake::new().with("zzzz qqqq", vec![0.0; DIM]);
     let none = mem
@@ -579,6 +609,55 @@ fn consolidate_expires_merges_decays() {
         mem.get(future_rec.id).unwrap().memory.status,
         Status::Active
     );
+}
+
+
+#[test]
+fn snapshot_reopen_and_forget_purges_snapshot() {
+    let tmp = TempDb::new("snapshot");
+    let emb = Fake::new();
+    let phrase = "User keeps a silver harmonica in the drawer";
+    {
+        let mem = Memory::open(&tmp.path, DIM).unwrap();
+        let WriteOutcome::Added(rec) = mem.write(&cand(Kind::Fact, phrase), &emb).unwrap() else {
+            panic!("expected added");
+        };
+        let c = triple(Kind::Fact, "User lives in Oslo", "user", "lives_in", "Oslo");
+        mem.write(&c, &emb).unwrap();
+        let hits = mem
+            .retrieve("harmonica", &emb, 5, &RetrieveOpts::default())
+            .unwrap();
+        assert_eq!(hits[0].id, rec.id);
+    }
+    let mem = Memory::open(&tmp.path, DIM).unwrap();
+    let hits = mem
+        .retrieve("harmonica", &emb, 5, &RetrieveOpts::default())
+        .unwrap();
+    assert_eq!(hits[0].text, phrase);
+    let dup = mem.write(&cand(Kind::Fact, phrase), &emb).unwrap();
+    assert!(matches!(dup, WriteOutcome::Duplicate(_)));
+    let old_id = hits[0].id;
+    mem.forget(old_id).unwrap();
+    let remaining = mem.list(&ListFilter::default()).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].text, "User lives in Oslo");
+    let bytes = read_bytes(&tmp.path);
+    assert!(!contains(&bytes, "silver harmonica"));
+    assert!(!contains(&bytes, "harmonica"));
+    let out = mem.write(&cand(Kind::Fact, phrase), &emb).unwrap();
+    assert!(matches!(out, WriteOutcome::Rejected(_)));
+    let hist = mem
+        .retrieve(
+            "harmonica",
+            &emb,
+            5,
+            &RetrieveOpts {
+                historical: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(hist.is_empty());
 }
 
 #[test]

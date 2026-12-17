@@ -13,6 +13,16 @@ fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
+fn trim_allocator() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        malloc_trim(0);
+    }
+}
+
 fn rss_kb() -> (u64, u64) {
     let mut rss = 0_u64;
     let mut hwm = 0_u64;
@@ -97,9 +107,7 @@ fn synthetic_record(id: u64, dim: usize, state: &mut u64, now: i64) -> MemoryRec
 
 fn seed_db(path: &Path, n: usize, dim: usize) {
     ensure_path(path).unwrap();
-    let mut builder = redb::Builder::new();
-    builder.set_cache_size(CACHE_BYTES);
-    let db = builder.create(path).unwrap();
+    let db = db_builder().create(path).unwrap();
     set_perm(path, 0o600).unwrap();
     init_db(&db, dim).unwrap();
     let mut state = 0x1234_5678_9ABC_DEF0_u64;
@@ -112,7 +120,7 @@ fn seed_db(path: &Path, n: usize, dim: usize) {
         for i in id..batch_end {
             recs.push(synthetic_record(i, dim, &mut state, now));
         }
-        persist(&db, &recs, &[], &[], None).unwrap();
+        persist(&db, &recs, &[], &[], None, true).unwrap();
         id = batch_end;
     }
 }
@@ -160,9 +168,9 @@ fn bench_memory() {
     }
     let emb = BenchEmbedder { dim, q };
     println!(
-        "| n | mode | open_rebuild_ms | p50_ms | p95_ms | file_mb | rss_mb | hwm_mb | seed_s |"
+        "| n | mode | open_rebuild_ms | p50_ms | p95_ms | snapshot_open_ms | snapshot_save_ms | file_mb | rss_mb | hwm_mb | seed_s |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|");
     for &n in &sizes {
         let dir = std::env::temp_dir().join(format!(
             "lupa-memory-bench-{}-{n}",
@@ -173,12 +181,14 @@ fn bench_memory() {
         let seed_t = Instant::now();
         seed_db(&path, n, dim);
         let seed_s = seed_t.elapsed().as_secs_f64();
-        let file_bytes = fs::metadata(&path).unwrap().len();
+        let t = Instant::now();
+        let mem = open_inner(&path, dim, Some(VecMode::Float)).unwrap();
+        let open_rebuild_ms = t.elapsed().as_secs_f64() * 1000.0;
+        mem.lock().save_snapshot = false;
+        let opts = RetrieveOpts::default();
+        let mut results = Vec::new();
         for mode in [VecMode::Float, VecMode::Bit] {
-            let t = Instant::now();
-            let mem = open_inner(&path, dim, Some(mode)).unwrap();
-            let open_ms = t.elapsed().as_secs_f64() * 1000.0;
-            let opts = RetrieveOpts::default();
+            mem.lock().vec_mode = mode;
             for _ in 0..3 {
                 let hits = mem.retrieve(query, &emb, 8, &opts).unwrap();
                 std::hint::black_box(&hits);
@@ -194,51 +204,64 @@ fn bench_memory() {
                 std::hint::black_box(&hits);
                 times.push(dt);
             }
+            assert!(hit_count > 0);
+            trim_allocator();
             let (rss, hwm) = rss_kb();
             times.sort_by(|a, b| a.partial_cmp(b).unwrap());
             let p50 = times[times.len() / 2];
-            let p95 = times[((times.len() as f64 * 0.95).ceil() as usize - 1).min(times.len() - 1)];
-            println!(
-                "| {n} | {mode:?} | {open_ms:.2} | {p50:.3} | {p95:.3} | {:.1} | {:.1} | {:.1} | {seed_s:.1} |",
-                mb(file_bytes),
-                mb(rss * 1024),
-                mb(hwm * 1024)
-            );
-            assert!(hit_count > 0 || n == 0);
-            if std::env::var("LUPA_BENCH_DIAG").is_ok() {
-                let inner = mem.lock();
-                let qv = index::normalize(&emb.q);
-                let t = Instant::now();
-                let _ = index::top_vector_float(
-                    &inner.slots.ids,
-                    &inner.slots.vectors,
-                    dim,
-                    &qv,
-                    &inner.slots.status,
-                    true,
-                    30,
-                    0.25,
-                );
-                let scan_ms = t.elapsed().as_secs_f64() * 1000.0;
-                let t = Instant::now();
-                let _ = inner.text.search(
-                    query,
-                    |id| inner.slot_of.get(&id).map(|s| inner.slots.doc_len[*s]),
-                    30,
-                );
-                let fts_ms = t.elapsed().as_secs_f64() * 1000.0;
-                let ids: Vec<u64> = inner.slots.ids.iter().step_by((n / 60).max(1)).take(60).copied().collect();
-                let t = Instant::now();
-                let recs = load_many(inner.db.as_ref().unwrap(), &ids).unwrap();
-                let load_ms = t.elapsed().as_secs_f64() * 1000.0;
-                println!(
-                    "diag n={n} mode={mode:?} vec_scan_ms={scan_ms:.3} fts_ms={fts_ms:.3} load{}_ms={load_ms:.3}",
-                    recs.len()
-                );
-            }
-            drop(mem);
+            let p95 =
+                times[((times.len() as f64 * 0.95).ceil() as usize - 1).min(times.len() - 1)];
+            results.push((mode, p50, p95, rss, hwm));
         }
+        mem.flush_access().unwrap();
+        let save_t = Instant::now();
+        let saved = {
+            let inner = mem.lock();
+            snapshot::save_if_stale(&inner).unwrap()
+        };
+        {
+            let mut inner = mem.lock();
+            let ratio = file_free_ratio(inner.db.as_ref().unwrap(), &path).unwrap();
+            eprintln!("diag before_ratio={ratio:.3} size={}", fs::metadata(&path).unwrap().len());
+            if let Some(db) = inner.db.as_mut() {
+                let c = maybe_compact(db, &path, saved).unwrap();
+                eprintln!("diag compact={c}");
+            }
+            let ratio = file_free_ratio(inner.db.as_ref().unwrap(), &path).unwrap();
+            eprintln!("diag after_ratio={ratio:.3} size={}", fs::metadata(&path).unwrap().len());
+            let wtx = inner.db.as_ref().unwrap().begin_write().unwrap();
+            let st = wtx.stats().unwrap();
+            eprintln!("diag alloc_pages={} frag={} page={} treeh={}", st.allocated_pages(), st.fragmented_bytes(), st.page_size(), st.tree_height());
+            wtx.abort().unwrap();
+        }
+        let snapshot_save_ms = save_t.elapsed().as_secs_f64() * 1000.0;
+        drop(mem);
+        trim_allocator();
+        let snap_t = Instant::now();
+        let snap_mem = open_inner(&path, dim, Some(VecMode::Bit)).unwrap();
+        let snapshot_open_ms = snap_t.elapsed().as_secs_f64() * 1000.0;
+        snap_mem.lock().save_snapshot = false;
+        assert_eq!(snap_mem.lock().slots.ids.len(), n);
+        trim_allocator();
+        let (rss_snap, hwm_snap) = rss_kb();
+        let indices: Vec<u64> = snap_mem
+            .retrieve(query, &emb, 8, &opts)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.id)
+            .collect();
+        std::hint::black_box(&indices);
+        drop(snap_mem);
+        let final_mb = mb(fs::metadata(&path).unwrap().len());
         let _ = fs::remove_dir_all(&dir);
+        trim_allocator();
+        for (mode, p50, p95, rss, hwm) in results {
+            println!(
+                "| {n} | {mode:?} | {open_rebuild_ms:.1} | {p50:.3} | {p95:.3} | {snapshot_open_ms:.1} | {snapshot_save_ms:.1} | {final_mb:.1} | {:.1} | {:.1} | {seed_s:.1} |",
+                mb(rss.max(rss_snap) * 1024),
+                mb(hwm.max(hwm_snap) * 1024)
+            );
+        }
     }
 }
 
