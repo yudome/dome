@@ -2,6 +2,21 @@ function run(root, dir, out)
 	import("core.base.option")
 	local args = table.wrap(option.get("args") or {})
 	local seconds = tostring(option.get("seconds") or "5")
+	local function lupa(rest)
+		local lupa_dir = path.join(root, "lupa")
+		os.execv("cargo", { "build", "--release", "-p", "lupa-bench", "--manifest-path", path.join(lupa_dir, "Cargo.toml") }, { curdir = root })
+		if option.get("filter") then rest[#rest + 1] = "--filter=" .. tostring(option.get("filter")) end
+		if option.get("update") then rest[#rest + 1] = "--update" end
+		return os.execv(path.join(lupa_dir, "target", "release", "lupa-bench"), rest, { curdir = root, try = true })
+	end
+	if args[1] == "lupa" then
+		local rest = {}
+		for index = 2, #args do
+			rest[#rest + 1] = args[index]
+		end
+		if lupa(rest) ~= 0 then raise("lupa bench over gate") end
+		return
+	end
 	local verb = (args[1] == "disk" or args[1] == "files" or args[1] == "wallpaper") and args[1] or nil
 	os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
 	local full = path.join(out, "yudaemond")
@@ -77,9 +92,11 @@ function run(root, dir, out)
 	os.execv("sh", { "-c", "kill -TERM " .. pid .. " 2>/dev/null || true" })
 	os.sleep(0.2)
 	os.rm(runtime)
-	if failed then
-		print("bench over budget")
-		raise("bench over budget")
+	local lupa_failed = lupa({}) ~= 0
+	if failed or lupa_failed then
+		local message = failed and "bench over budget" or "lupa bench over gate"
+		print(message)
+		raise(message)
 	end
 	print("bench within budget")
 end

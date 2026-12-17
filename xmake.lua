@@ -27,7 +27,7 @@ end
 
 add_moduledirs("xmake")
 
-includes("daemon", "shell", "plugins", "vm")
+includes("daemon", "shell", "plugins", "vm", "lupa")
 
 target("oculus")
 	set_kind("phony")
