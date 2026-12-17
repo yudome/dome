@@ -1,0 +1,988 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use lupa_engine::{
+    BackendProvider, EarsBackend, EarsEvent, EmbedVectors, EngineClient, EngineConfig,
+    EngineEvent, EngineServer, EyesBackend, GpuProbe, Listen, Model, OmniBackend, Placement,
+    Placements, Residency, ServerHandle, VoiceEngine, VoiceParts,
+};
+use lupa_eyes::{Detected, ElementKind, Ep, Rect, Rgba};
+use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, TokenGroupItem};
+use lupa_voice::Sink;
+
+#[derive(Default)]
+struct FakeState {
+    ears_loads: AtomicUsize,
+    ears_unloads: AtomicUsize,
+    ears_loaded: AtomicBool,
+    ears_listening: AtomicBool,
+    ears_ptt: AtomicBool,
+    ears_feeds: AtomicUsize,
+    vocabulary: Mutex<Vec<String>>,
+    eyes_loads: AtomicUsize,
+    eyes_loaded: AtomicBool,
+    eyes_ocr: AtomicUsize,
+    eyes_embed: AtomicUsize,
+    voice_loads: AtomicUsize,
+    voice_unloads: AtomicUsize,
+    voice_loaded: AtomicBool,
+    voice_pcm: AtomicUsize,
+    voice_texts: Mutex<Vec<String>>,
+    voice_synth_runs: AtomicUsize,
+    omni_loads: AtomicUsize,
+    omni_unloads: AtomicUsize,
+    omni_loaded: AtomicBool,
+    omni_prefills: AtomicUsize,
+    omni_audio: Mutex<Vec<(u64, Vec<f32>)>>,
+    omni_images: Mutex<Vec<(u64, usize, u32, u32)>>,
+    omni_texts: Mutex<Vec<(u64, String)>>,
+    omni_asks: Mutex<Vec<String>>,
+    omni_decode_calls: AtomicUsize,
+    omni_decode_run: AtomicUsize,
+    gpu_free_mb: Mutex<Option<u64>>,
+    ears_fail_gpu: AtomicBool,
+    eyes_fail_gpu: AtomicBool,
+    voice_fail_gpu: AtomicBool,
+    omni_fail_gpu: AtomicBool,
+    gpu_fail_attempts: AtomicUsize,
+}
+
+impl GpuProbe for FakeState {
+    fn free_mb(&self) -> Option<u64> {
+        *self.gpu_free_mb.lock().unwrap()
+    }
+}
+
+struct FakeEars {
+    state: Arc<FakeState>,
+    loaded: bool,
+    listening: bool,
+    ptt: bool,
+}
+
+impl EarsBackend for FakeEars {
+    fn load(&mut self, plan: &Placements) -> Result<Placements, String> {
+        if (plan.wake == Placement::Gpu || plan.stt == Placement::Gpu)
+            && self.state.ears_fail_gpu.load(Ordering::Acquire)
+        {
+            self.state.gpu_fail_attempts.fetch_add(1, Ordering::AcqRel);
+            return Err("CUDA out of memory".to_string());
+        }
+        self.loaded = true;
+        self.state.ears_loads.fetch_add(1, Ordering::AcqRel);
+        self.state.ears_loaded.store(true, Ordering::Release);
+        let mut actual = Placements::default();
+        actual.wake = plan.wake;
+        actual.stt = plan.stt;
+        Ok(actual)
+    }
+
+    fn unload(&mut self) {
+        self.loaded = false;
+        self.listening = false;
+        self.ptt = false;
+        self.state.ears_unloads.fetch_add(1, Ordering::AcqRel);
+        self.state.ears_loaded.store(false, Ordering::Release);
+    }
+
+    fn set_listening(&mut self, on: bool) -> Result<(), String> {
+        self.listening = on;
+        self.state.ears_listening.store(on, Ordering::Release);
+        Ok(())
+    }
+
+    fn toggle_listening(&mut self) -> Result<(), String> {
+        self.set_listening(!self.listening)
+    }
+
+    fn push_to_talk(&mut self, down: bool) -> Result<(), String> {
+        self.ptt = down;
+        self.state.ears_ptt.store(down, Ordering::Release);
+        Ok(())
+    }
+
+    fn is_listening(&self) -> bool {
+        self.listening || self.ptt
+    }
+
+    fn set_vocabulary(&mut self, words: &[String]) -> Result<(), String> {
+        *self.state.vocabulary.lock().unwrap() = words.to_vec();
+        Ok(())
+    }
+
+    fn feed(
+        &mut self,
+        samples: &[f32],
+        t_ns: u64,
+        emit: &mut dyn FnMut(EarsEvent),
+    ) -> Result<(), String> {
+        self.state.ears_feeds.fetch_add(1, Ordering::AcqRel);
+        if !self.loaded {
+            return Ok(());
+        }
+        if samples[0] == -1.0 {
+            emit(EarsEvent::Hit {
+                keyword: "open".to_string(),
+                t_ns,
+            });
+            return Ok(());
+        }
+        if samples[0] == -2.0 {
+            emit(EarsEvent::EotProb { prob: 0.75, t_ns });
+            return Ok(());
+        }
+        if !self.is_listening() {
+            self.listening = true;
+            self.state.ears_listening.store(true, Ordering::Release);
+            emit(EarsEvent::Wake { score: 0.9, t_ns });
+        } else {
+            emit(EarsEvent::Partial {
+                text: "hello".to_string(),
+                predicted: false,
+                confidence: 0.8,
+                t_ns,
+            });
+            emit(EarsEvent::Final {
+                text: "hello world".to_string(),
+                t_ns,
+            });
+        }
+        Ok(())
+    }
+}
+
+struct FakeEyes {
+    state: Arc<FakeState>,
+}
+
+impl EyesBackend for FakeEyes {
+    fn load(&mut self, plan: &Placements) -> Result<Placements, String> {
+        if (plan.ocr == Placement::Gpu
+            || plan.embed == Placement::Gpu
+            || plan.detector == Placement::Gpu)
+            && self.state.eyes_fail_gpu.load(Ordering::Acquire)
+        {
+            self.state.gpu_fail_attempts.fetch_add(1, Ordering::AcqRel);
+            return Err("CUDA out of memory".to_string());
+        }
+        self.state.eyes_loads.fetch_add(1, Ordering::AcqRel);
+        self.state.eyes_loaded.store(true, Ordering::Release);
+        let mut actual = Placements::default();
+        actual.ocr = plan.ocr;
+        actual.embed = plan.embed;
+        actual.detector = plan.detector;
+        Ok(actual)
+    }
+
+    fn unload(&mut self) {
+        self.state.eyes_loaded.store(false, Ordering::Release);
+    }
+
+    fn ocr(&mut self, window: u64, frame: &Rgba) -> Result<Vec<Detected>, String> {
+        self.state.eyes_ocr.fetch_add(1, Ordering::AcqRel);
+        if frame.width == 0 || frame.height == 0 {
+            return Err("empty frame".to_string());
+        }
+        Ok(vec![Detected {
+            rect: Rect::new(1, 2, 3, 4),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some(format!("w{window}")),
+            icon_label: None,
+        }])
+    }
+
+    fn embed(
+        &mut self,
+        _frame: Option<&Rgba>,
+        rects: &[Rect],
+        texts: &[String],
+    ) -> Result<EmbedVectors, String> {
+        self.state.eyes_embed.fetch_add(1, Ordering::AcqRel);
+        Ok(EmbedVectors {
+            images: rects.iter().map(|_| vec![1.0, 2.0]).collect(),
+            texts: texts.iter().map(|_| vec![3.0, 4.0]).collect(),
+        })
+    }
+}
+
+struct FakeVoiceBackend {
+    state: Arc<FakeState>,
+    loaded: bool,
+}
+
+impl VoiceEngine for FakeVoiceBackend {
+    fn sample_rate(&self) -> u32 {
+        24_000
+    }
+
+    fn load(&mut self, placement: Placement) -> Result<Placement, String> {
+        if placement == Placement::Gpu && self.state.voice_fail_gpu.load(Ordering::Acquire) {
+            self.state.gpu_fail_attempts.fetch_add(1, Ordering::AcqRel);
+            return Err("CUDA out of memory".to_string());
+        }
+        self.loaded = true;
+        self.state.voice_loads.fetch_add(1, Ordering::AcqRel);
+        self.state.voice_loaded.store(true, Ordering::Release);
+        Ok(placement)
+    }
+
+    fn unload(&mut self) {
+        self.loaded = false;
+        self.state.voice_unloads.fetch_add(1, Ordering::AcqRel);
+        self.state.voice_loaded.store(false, Ordering::Release);
+    }
+
+    fn synthesize(
+        &mut self,
+        text: &str,
+        cancel: &dyn Fn() -> bool,
+        on_pcm: &mut dyn FnMut(&[f32]) -> bool,
+    ) -> Result<(), String> {
+        if !self.loaded {
+            return Err("fake voice not loaded".to_string());
+        }
+        self.state
+            .voice_texts
+            .lock()
+            .unwrap()
+            .push(text.to_string());
+        self.state.voice_synth_runs.fetch_add(1, Ordering::AcqRel);
+        for i in 0..100usize {
+            if cancel() {
+                break;
+            }
+            let pcm: Vec<f32> = (0..240)
+                .map(|j| {
+                    let t = (i * 240 + j) as f32 / 24_000.0;
+                    0.5 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+                })
+                .collect();
+            if !on_pcm(&pcm) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+}
+
+struct FakeSink {
+    state: Arc<FakeState>,
+    generation: AtomicUsize,
+}
+
+impl Sink for FakeSink {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire) as u64
+    }
+
+    fn push(&self, pcm: &[f32], generation: u64) {
+        if generation == self.generation() {
+            self.state.voice_pcm.fetch_add(pcm.len(), Ordering::AcqRel);
+        }
+    }
+
+    fn cut(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+struct FakeOmni {
+    state: Arc<FakeState>,
+    loaded: bool,
+    sink: Option<lupa_engine::OmniSink>,
+}
+
+impl OmniBackend for FakeOmni {
+    fn load(&mut self, plan: &Placements) -> Result<Placements, String> {
+        if plan.omni == Placement::Gpu && self.state.omni_fail_gpu.load(Ordering::Acquire) {
+            self.state.gpu_fail_attempts.fetch_add(1, Ordering::AcqRel);
+            return Err("CUDA out of memory".to_string());
+        }
+        self.loaded = true;
+        self.state.omni_loads.fetch_add(1, Ordering::AcqRel);
+        self.state.omni_loaded.store(true, Ordering::Release);
+        let mut actual = Placements::default();
+        actual.omni = plan.omni;
+        Ok(actual)
+    }
+
+    fn unload(&mut self) {
+        self.loaded = false;
+        self.sink = None;
+        self.state.omni_unloads.fetch_add(1, Ordering::AcqRel);
+        self.state.omni_loaded.store(false, Ordering::Release);
+    }
+
+    fn prefill(&mut self, _group: &[TokenGroupItem]) {
+        self.state.omni_prefills.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn decode(&mut self, cancel: &CancelFlag) -> DecodeStatus {
+        self.state.omni_decode_calls.fetch_add(1, Ordering::AcqRel);
+        if cancel.is_cancelled() {
+            self.state.omni_decode_run.store(0, Ordering::Release);
+            return DecodeStatus::Done;
+        }
+        let run = self.state.omni_decode_run.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Some(sink) = self.sink.as_mut() {
+            let token = format!("tok{run} ");
+            sink(token.as_bytes());
+        }
+        if run >= 8 {
+            self.state.omni_decode_run.store(0, Ordering::Release);
+            DecodeStatus::Done
+        } else {
+            DecodeStatus::Working
+        }
+    }
+
+    fn evict(&mut self, _policy: &KvPolicy) {}
+
+    fn push_audio(&mut self, t_ns: u64, samples: &[f32], _rate_hz: u32) -> Result<(), String> {
+        self.state
+            .omni_audio
+            .lock()
+            .unwrap()
+            .push((t_ns, samples.to_vec()));
+        Ok(())
+    }
+
+    fn push_image(
+        &mut self,
+        t_ns: u64,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        self.state
+            .omni_images
+            .lock()
+            .unwrap()
+            .push((t_ns, rgba.len(), width, height));
+        Ok(())
+    }
+
+    fn push_text(&mut self, t_ns: u64, text: &str) -> Result<(), String> {
+        self.state
+            .omni_texts
+            .lock()
+            .unwrap()
+            .push((t_ns, text.to_string()));
+        Ok(())
+    }
+
+    fn ask(&mut self, question: &str) -> Result<String, String> {
+        self.state
+            .omni_asks
+            .lock()
+            .unwrap()
+            .push(question.to_string());
+        Ok(format!("answer:{question}"))
+    }
+
+    fn set_token_sink(&mut self, sink: Option<lupa_engine::OmniSink>) {
+        self.sink = sink;
+    }
+
+    fn take_errors(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+struct FakeProvider {
+    state: Arc<FakeState>,
+}
+
+impl BackendProvider for FakeProvider {
+    fn ears(&self) -> Box<dyn EarsBackend> {
+        Box::new(FakeEars {
+            state: self.state.clone(),
+            loaded: false,
+            listening: false,
+            ptt: false,
+        })
+    }
+
+    fn eyes(&self) -> Box<dyn EyesBackend> {
+        Box::new(FakeEyes {
+            state: self.state.clone(),
+        })
+    }
+
+    fn voice(&self) -> VoiceParts {
+        VoiceParts {
+            backend: Box::new(FakeVoiceBackend {
+                state: self.state.clone(),
+                loaded: false,
+            }),
+            sink: Arc::new(FakeSink {
+                state: self.state.clone(),
+                generation: AtomicUsize::new(0),
+            }),
+        }
+    }
+
+    fn omni(&self) -> Box<dyn OmniBackend> {
+        Box::new(FakeOmni {
+            state: self.state.clone(),
+            loaded: false,
+            sink: None,
+        })
+    }
+}
+
+fn temp_socket(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lupa-engine-test-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("lupa-engine.sock")
+}
+
+fn start_engine_mode(
+    name: &str,
+    idle: Duration,
+    ep: Ep,
+    budget_mb: u64,
+    gpu_free_mb: Option<u64>,
+) -> (ServerHandle, Arc<FakeState>, PathBuf) {
+    let state = Arc::new(FakeState::default());
+    *state.gpu_free_mb.lock().unwrap() = gpu_free_mb;
+    let socket = temp_socket(name);
+    let config = EngineConfig {
+        socket: socket.clone(),
+        idle_timeout: idle,
+        ep,
+        vram_budget_mb: budget_mb,
+        gpu_probe: Some(state.clone() as Arc<dyn GpuProbe>),
+    };
+    let server = EngineServer::bind(
+        config,
+        Box::new(FakeProvider {
+            state: state.clone(),
+        }),
+    )
+    .unwrap();
+    let handle = server.spawn();
+    let socket = handle.socket_path().to_path_buf();
+    (handle, state, socket)
+}
+
+fn start_engine(name: &str, idle: Duration) -> (ServerHandle, Arc<FakeState>, PathBuf) {
+    start_engine_mode(name, idle, Ep::Cpu, lupa_engine::placement::DEFAULT_VRAM_BUDGET_MB, None)
+}
+
+fn start_engine_gpu(
+    name: &str,
+    budget_mb: u64,
+    gpu_free_mb: Option<u64>,
+) -> (ServerHandle, Arc<FakeState>, PathBuf) {
+    start_engine_mode(name, Duration::from_secs(5), Ep::Auto, budget_mb, gpu_free_mb)
+}
+
+fn cpu_residency(ears: bool, voice: bool, eyes: bool, omni: bool) -> Residency {
+    Residency {
+        ears,
+        voice,
+        eyes,
+        omni,
+        placements: Placements {
+            wake: if ears { Placement::Cpu } else { Placement::Off },
+            stt: if ears { Placement::Cpu } else { Placement::Off },
+            tts: if voice { Placement::Cpu } else { Placement::Off },
+            ocr: if eyes { Placement::Cpu } else { Placement::Off },
+            embed: if eyes { Placement::Cpu } else { Placement::Off },
+            detector: if eyes { Placement::Cpu } else { Placement::Off },
+            omni: if omni { Placement::Cpu } else { Placement::Off },
+        },
+    }
+}
+
+fn wait_until(label: &str, timeout: Duration, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while !cond() {
+        assert!(Instant::now() < deadline, "timed out waiting for {label}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn next_event(events: &lupa_engine::Events, label: &str) -> EngineEvent {
+    events
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|| panic!("timed out waiting for event {label}"))
+}
+
+fn connect_retry(socket: &PathBuf) -> EngineClient {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match EngineClient::connect_to(socket) {
+            Ok(client) => return client,
+            Err(error) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "connect failed: {error}"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+#[test]
+fn warm_unload_residency_transitions() {
+    let (server, state, socket) = start_engine("warm_unload", Duration::from_secs(5));
+    let client = EngineClient::connect_to(&socket).unwrap();
+    assert_eq!(client.status().unwrap().residency, Residency::default());
+    let residency = client.warm_with(true, true, true, true).unwrap();
+    assert_eq!(residency, cpu_residency(true, true, true, true));
+    assert_eq!(state.ears_loads.load(Ordering::Acquire), 1);
+    assert_eq!(state.voice_loads.load(Ordering::Acquire), 1);
+    assert_eq!(state.eyes_loads.load(Ordering::Acquire), 1);
+    assert_eq!(state.omni_loads.load(Ordering::Acquire), 1);
+    assert!(state.ears_loaded.load(Ordering::Acquire));
+    assert!(state.voice_loaded.load(Ordering::Acquire));
+    assert!(state.eyes_loaded.load(Ordering::Acquire));
+    assert!(state.omni_loaded.load(Ordering::Acquire));
+
+    let residency = client.warm_with(true, true, true, true).unwrap();
+    assert!(residency.ears && residency.voice && residency.eyes && residency.omni);
+    assert_eq!(state.ears_loads.load(Ordering::Acquire), 1);
+    assert_eq!(state.voice_loads.load(Ordering::Acquire), 1);
+    assert_eq!(state.eyes_loads.load(Ordering::Acquire), 1);
+    assert_eq!(state.omni_loads.load(Ordering::Acquire), 1);
+
+    let residency = client.unload().unwrap();
+    assert_eq!(residency, Residency::default());
+    assert!(!state.ears_loaded.load(Ordering::Acquire));
+    assert!(!state.voice_loaded.load(Ordering::Acquire));
+    assert!(!state.eyes_loaded.load(Ordering::Acquire));
+    assert!(!state.omni_loaded.load(Ordering::Acquire));
+    assert!(state.ears_unloads.load(Ordering::Acquire) >= 1);
+    assert!(state.voice_unloads.load(Ordering::Acquire) >= 1);
+    assert!(state.omni_unloads.load(Ordering::Acquire) >= 1);
+
+    let residency = client.warm(true, false, false).unwrap();
+    assert!(residency.ears && !residency.voice && !residency.eyes && !residency.omni);
+    assert_eq!(state.ears_loads.load(Ordering::Acquire), 2);
+    assert!(client.speak("hello").is_err());
+    client.unload().unwrap();
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn idle_unloads_models_and_pins_ears_while_listening() {
+    let (server, state, socket) = start_engine("idle", Duration::from_millis(80));
+    let client = connect_retry(&socket);
+    client.warm_with(true, true, true, true).unwrap();
+    client.listen(Listen::On).unwrap();
+    wait_until("voice and eyes idle unload", Duration::from_secs(2), || {
+        let residency = client.status().unwrap().residency;
+        !residency.voice && !residency.eyes && !residency.omni
+    });
+    let status = client.status().unwrap();
+    assert!(status.residency.ears);
+    assert!(status.listening);
+    assert!(state.ears_loaded.load(Ordering::Acquire));
+    assert!(!state.voice_loaded.load(Ordering::Acquire));
+    assert!(!state.eyes_loaded.load(Ordering::Acquire));
+    assert!(!state.omni_loaded.load(Ordering::Acquire));
+
+    client.listen(Listen::Off).unwrap();
+    wait_until("ears idle unload", Duration::from_secs(2), || {
+        !client.status().unwrap().residency.ears
+    });
+    assert!(!state.ears_loaded.load(Ordering::Acquire));
+    assert!(!client.status().unwrap().listening);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn events_flow_audio_screen_pool_and_vocabulary() {
+    let (server, state, socket) = start_engine("events", Duration::from_secs(5));
+    let client = connect_retry(&socket);
+    client.warm(true, false, true).unwrap();
+    let events = client.events();
+
+    client.push_audio(0, &[0.1; 640]).unwrap();
+    match next_event(&events, "wake") {
+        EngineEvent::Wake { score, .. } => assert!((score - 0.9).abs() < 1e-6),
+        other => panic!("expected Wake, got {other:?}"),
+    }
+    client.push_audio(40_000_000, &[0.1; 640]).unwrap();
+    match next_event(&events, "partial") {
+        EngineEvent::Partial {
+            text,
+            predicted,
+            confidence,
+            ..
+        } => {
+            assert_eq!(text, "hello");
+            assert!(!predicted);
+            assert!((confidence - 0.8).abs() < 1e-6);
+        }
+        other => panic!("expected Partial, got {other:?}"),
+    }
+    match next_event(&events, "final") {
+        EngineEvent::Final { text, .. } => assert_eq!(text, "hello world"),
+        other => panic!("expected Final, got {other:?}"),
+    }
+    client.push_audio(80_000_000, &[-1.0; 640]).unwrap();
+    match next_event(&events, "hit") {
+        EngineEvent::Hit { keyword, .. } => assert_eq!(keyword, "open"),
+        other => panic!("expected Hit, got {other:?}"),
+    }
+    client.push_audio(120_000_000, &[-2.0; 640]).unwrap();
+    match next_event(&events, "eot") {
+        EngineEvent::EotProb { prob, .. } => assert!((prob - 0.75).abs() < 1e-6),
+        other => panic!("expected EotProb, got {other:?}"),
+    }
+    client.set_vocabulary(&["open", "close"]).unwrap();
+    assert_eq!(
+        state.vocabulary.lock().unwrap().as_slice(),
+        ["open".to_string(), "close".to_string()]
+    );
+
+    let frame = Rgba::filled(4, 4, [255, 0, 0, 255]);
+    let seq = client.send_frame(7, &frame).unwrap();
+    assert!(seq > 0);
+    let count = client.ocr(7).unwrap();
+    assert_eq!(count, 1);
+    match next_event(&events, "detection") {
+        EngineEvent::Detections {
+            window,
+            rect,
+            kind,
+            score,
+            text,
+        } => {
+            assert_eq!(window, 7);
+            assert_eq!(rect, [1, 2, 3, 4]);
+            assert_eq!(kind, ElementKind::Button);
+            assert!((score - 0.9).abs() < 1e-6);
+            assert_eq!(text.as_deref(), Some("w7"));
+        }
+        other => panic!("expected Detections, got {other:?}"),
+    }
+    let vectors = client
+        .embed(7, &[Rect::new(0, 0, 2, 2)], &["save".to_string()])
+        .unwrap();
+    assert_eq!(vectors.images, vec![vec![1.0, 2.0]]);
+    assert_eq!(vectors.texts, vec![vec![3.0, 4.0]]);
+    assert_eq!(state.eyes_ocr.load(Ordering::Acquire), 1);
+    assert_eq!(state.eyes_embed.load(Ordering::Acquire), 1);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn ptt_and_toggle_control_listening() {
+    let (server, state, socket) = start_engine("listen", Duration::from_secs(5));
+    let client = connect_retry(&socket);
+    client.listen(Listen::Toggle).unwrap();
+    let status = client.status().unwrap();
+    assert!(status.residency.ears);
+    assert!(status.listening);
+    assert!(state.ears_loaded.load(Ordering::Acquire));
+    client.listen(Listen::Off).unwrap();
+    assert!(!client.status().unwrap().listening);
+    client.listen(Listen::Ptt(true)).unwrap();
+    assert!(client.status().unwrap().listening);
+    assert!(state.ears_ptt.load(Ordering::Acquire));
+    client.listen(Listen::Ptt(false)).unwrap();
+    let status = client.status().unwrap();
+    assert!(!status.listening);
+    assert!(!state.ears_ptt.load(Ordering::Acquire));
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn speak_streams_then_cut_stops_events_and_audio() {
+    let (server, state, socket) = start_engine("speak_cut", Duration::from_secs(5));
+    let client = connect_retry(&socket);
+    client.warm(false, true, false).unwrap();
+    let events = client.events();
+    client.speak("hello world").unwrap();
+    match next_event(&events, "speaking started") {
+        EngineEvent::SpeakingStarted { .. } => {}
+        other => panic!("expected SpeakingStarted, got {other:?}"),
+    }
+    wait_until("tts levels", Duration::from_secs(2), || {
+        events
+            .drain()
+            .iter()
+            .any(|event| matches!(event, EngineEvent::TtsLevels { .. }))
+            && state.voice_pcm.load(Ordering::Acquire) > 0
+    });
+    assert!(state.voice_pcm.load(Ordering::Acquire) > 0);
+    client.cut().unwrap();
+    wait_until("speaking done", Duration::from_secs(2), || {
+        events
+            .drain()
+            .iter()
+            .any(|event| matches!(event, EngineEvent::SpeakingDone { .. }))
+    });
+    let after_cut = state.voice_pcm.load(Ordering::Acquire);
+    thread::sleep(Duration::from_millis(60));
+    assert_eq!(state.voice_pcm.load(Ordering::Acquire), after_cut);
+    assert_eq!(
+        client.status().unwrap().residency,
+        cpu_residency(false, true, false, false)
+    );
+    assert!(!state.voice_texts.lock().unwrap().is_empty());
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn reconnect_gets_fresh_session() {
+    let (server, state, socket) = start_engine("reconnect", Duration::from_secs(5));
+    let first = connect_retry(&socket);
+    first.warm(true, false, false).unwrap();
+    assert!(state.ears_loaded.load(Ordering::Acquire));
+    assert_eq!(state.ears_loads.load(Ordering::Acquire), 1);
+    drop(first);
+    let second = connect_retry(&socket);
+    assert_eq!(second.status().unwrap().residency, Residency::default());
+    wait_until("previous session unloaded", Duration::from_secs(2), || {
+        !state.ears_loaded.load(Ordering::Acquire)
+    });
+    let residency = second.warm(true, false, false).unwrap();
+    assert!(residency.ears);
+    assert_eq!(state.ears_loads.load(Ordering::Acquire), 2);
+    drop(second);
+    server.stop();
+}
+
+fn collect_event(
+    events: &lupa_engine::Events,
+    label: &str,
+    mut predicate: impl FnMut(&EngineEvent) -> bool,
+) -> EngineEvent {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(event) = events.recv_timeout(Duration::from_millis(100))
+            && predicate(&event)
+        {
+            return event;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {label}");
+    }
+}
+
+#[test]
+fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
+    let (server, state, socket) = start_engine("omni", Duration::from_secs(5));
+    let client = connect_retry(&socket);
+    let events = client.events();
+    assert!(client.omni_text(1, "not loaded").is_err());
+    assert!(client.omni_ask(1, "not loaded").is_err());
+    assert!(client.omni_decode("reflex").is_err());
+
+    let residency = client.warm_omni(true).unwrap();
+    assert_eq!(residency, cpu_residency(false, false, false, true));
+    assert_eq!(state.omni_loads.load(Ordering::Acquire), 1);
+    assert!(client.status().unwrap().residency.omni);
+
+    client.omni_text(123, "hello text").unwrap();
+    let frame = Rgba::filled(2, 3, [10, 20, 30, 255]);
+    client.send_omni_frame(2_200_000_000, &frame).unwrap();
+    wait_until("omni image and text", Duration::from_secs(2), || {
+        !state.omni_texts.lock().unwrap().is_empty()
+            && !state.omni_images.lock().unwrap().is_empty()
+    });
+    {
+        let texts = state.omni_texts.lock().unwrap();
+        assert_eq!(texts[0], (123, "hello text".to_string()));
+        let images = state.omni_images.lock().unwrap();
+        assert_eq!(images[0], (2_200_000_000, 24, 2, 3));
+    }
+
+    client.push_audio(1_000_000_000, &vec![0.25f32; 16000]).unwrap();
+    client.push_audio(2_000_000_000, &vec![0.5f32; 640]).unwrap();
+    wait_until("omni audio group prefill", Duration::from_secs(2), || {
+        state
+            .omni_audio
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, pcm)| pcm.len() == 16000)
+            && state.omni_prefills.load(Ordering::Acquire) >= 1
+    });
+    {
+        let audio = state.omni_audio.lock().unwrap();
+        let (t_ns, pcm) = audio
+            .iter()
+            .find(|(_, pcm)| pcm.len() == 16000)
+            .unwrap();
+        assert_eq!(*t_ns, 1_000_000_000);
+        assert!(pcm.iter().all(|&sample| (sample - 0.25).abs() < 1e-6));
+    }
+
+    client.omni_ask(42, "what is up?").unwrap();
+    let answer = collect_event(&events, "omni answer", |event| {
+        matches!(event, EngineEvent::OmniAnswer { id: 42, .. })
+    });
+    match answer {
+        EngineEvent::OmniAnswer { id, text } => {
+            assert_eq!(id, 42);
+            assert_eq!(text, "answer:what is up?");
+        }
+        other => panic!("expected OmniAnswer, got {other:?}"),
+    }
+
+    client.omni_decode("reflex").unwrap();
+    let mut tokens = String::new();
+    let done = collect_event(&events, "omni decode done", |event| {
+        if let EngineEvent::OmniToken { text } = event {
+            tokens.push_str(text);
+            false
+        } else {
+            matches!(event, EngineEvent::OmniDone { .. })
+        }
+    });
+    assert_eq!(done, EngineEvent::OmniDone { cut: false });
+    assert!(tokens.contains("tok1"), "tokens: {tokens:?}");
+
+    client.omni_decode("voice_request").unwrap();
+    let first_token = collect_event(&events, "first cut token", |event| {
+        matches!(event, EngineEvent::OmniToken { .. })
+    });
+    assert!(matches!(first_token, EngineEvent::OmniToken { .. }));
+    client.cut().unwrap();
+    let cut_done = collect_event(&events, "omni cut done", |event| {
+        matches!(event, EngineEvent::OmniDone { cut: true })
+    });
+    assert_eq!(cut_done, EngineEvent::OmniDone { cut: true });
+    let deadline = Instant::now() + Duration::from_millis(120);
+    while Instant::now() < deadline {
+        if let Some(event) = events.recv_timeout(Duration::from_millis(20))
+            && matches!(event, EngineEvent::OmniToken { .. })
+        {
+            panic!("token emitted after cut: {event:?}");
+        }
+    }
+    assert!(client.omni_decode("bogus").is_err());
+
+    let residency = client.unload().unwrap();
+    assert_eq!(residency, Residency::default());
+    assert!(!state.omni_loaded.load(Ordering::Acquire));
+    assert!(state.omni_unloads.load(Ordering::Acquire) >= 1);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn gpu_budget_admission_prioritizes_reflex_and_demotes_omni() {
+    let (server, state, socket) = start_engine_gpu("budget", 4000, Some(8192));
+    let client = connect_retry(&socket);
+    let residency = client.warm_omni(true).unwrap();
+    assert!(residency.omni);
+    assert_eq!(residency.placements.omni, Placement::Gpu);
+    let status = client.status().unwrap();
+    assert_eq!(status.vram.budget_mb, 4000);
+    assert_eq!(status.vram.used_mb, Model::Omni.vram_mb());
+    assert_eq!(status.vram.free_mb, 4000 - Model::Omni.vram_mb());
+    assert_eq!(status.vram.available_mb, 4000 - Model::Omni.vram_mb());
+
+    let residency = client.warm(true, false, false).unwrap();
+    assert!(residency.ears);
+    assert!(!residency.omni);
+    assert_eq!(residency.placements.wake, Placement::Gpu);
+    assert_eq!(residency.placements.stt, Placement::Gpu);
+    assert_eq!(residency.placements.omni, Placement::Off);
+    assert!(!state.omni_loaded.load(Ordering::Acquire));
+    assert!(state.omni_unloads.load(Ordering::Acquire) >= 1);
+    let used_reflex = Model::Wake.vram_mb() + Model::Stt.vram_mb();
+    assert_eq!(client.status().unwrap().vram.used_mb, used_reflex);
+
+    let residency = client.warm(false, false, true, false).unwrap();
+    assert!(residency.eyes);
+    assert_eq!(residency.placements.ocr, Placement::Gpu);
+    assert_eq!(residency.placements.embed, Placement::Gpu);
+    assert_eq!(residency.placements.detector, Placement::Gpu);
+    let used_eyes = used_reflex + Model::Ocr.vram_mb() + Model::Embed.vram_mb() + Model::Detector.vram_mb();
+    assert_eq!(client.status().unwrap().vram.used_mb, used_eyes);
+
+    let residency = client.warm_omni(true).unwrap();
+    assert!(residency.omni);
+    assert_eq!(residency.placements.omni, Placement::Cpu);
+    assert_eq!(client.status().unwrap().vram.used_mb, used_eyes);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn gpu_load_oom_retries_cpu_for_every_backend() {
+    let (server, state, socket) = start_engine_gpu("oom", 5632, Some(8192));
+    state.ears_fail_gpu.store(true, Ordering::Release);
+    state.voice_fail_gpu.store(true, Ordering::Release);
+    state.eyes_fail_gpu.store(true, Ordering::Release);
+    state.omni_fail_gpu.store(true, Ordering::Release);
+    let client = connect_retry(&socket);
+    let residency = client.warm_with(true, true, true, true).unwrap();
+    assert!(residency.ears && residency.voice && residency.eyes && residency.omni);
+    assert_eq!(
+        residency.placements,
+        Placements {
+            wake: Placement::Cpu,
+            stt: Placement::Cpu,
+            tts: Placement::Cpu,
+            ocr: Placement::Cpu,
+            embed: Placement::Cpu,
+            detector: Placement::Cpu,
+            omni: Placement::Cpu,
+        }
+    );
+    assert_eq!(state.gpu_fail_attempts.load(Ordering::Acquire), 4);
+    let status = client.status().unwrap();
+    assert_eq!(status.vram.used_mb, 0);
+    assert_eq!(status.vram.free_mb, 5632);
+    assert_eq!(status.vram.available_mb, 5632);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn game_holding_vram_forces_cpu_and_reports_available() {
+    let (server, state, socket) = start_engine_gpu("game", 5632, Some(64));
+    let client = connect_retry(&socket);
+    let residency = client.warm_with(true, true, true, true).unwrap();
+    assert!(residency.ears && residency.voice && residency.eyes && residency.omni);
+    assert_eq!(
+        residency.placements,
+        Placements {
+            wake: Placement::Cpu,
+            stt: Placement::Cpu,
+            tts: Placement::Cpu,
+            ocr: Placement::Cpu,
+            embed: Placement::Cpu,
+            detector: Placement::Cpu,
+            omni: Placement::Cpu,
+        }
+    );
+    let status = client.status().unwrap();
+    assert_eq!(status.vram.budget_mb, 5632);
+    assert_eq!(status.vram.used_mb, 0);
+    assert_eq!(status.vram.free_mb, 5632);
+    assert_eq!(status.vram.available_mb, 64);
+    assert_eq!(status.vram.device_free_mb, Some(64));
+    assert_eq!(state.gpu_fail_attempts.load(Ordering::Acquire), 0);
+
+    client.unload().unwrap();
+    *state.gpu_free_mb.lock().unwrap() = Some(8192);
+    let residency = client.warm_omni(true).unwrap();
+    assert_eq!(residency.placements.omni, Placement::Gpu);
+    assert_eq!(client.status().unwrap().vram.available_mb, 5632 - Model::Omni.vram_mb());
+    drop(client);
+    server.stop();
+}
