@@ -1,0 +1,105 @@
+use std::fmt::Write as _;
+
+use lupa_core::ids::AgentId;
+
+use crate::types::CursorState;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentState {
+    pub id: AgentId,
+    pub name: String,
+    pub color: u8,
+    pub status: String,
+    pub window: u64,
+    pub cursor: CursorState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfirmState {
+    pub id: String,
+    pub agent: AgentId,
+    pub action: String,
+    pub deadline_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LupaState {
+    pub agents: Vec<AgentState>,
+    pub confirm: Option<ConfirmState>,
+    pub autonomous: bool,
+}
+
+pub trait StateSink: Send + Sync {
+    fn publish(&self, state: &LupaState);
+}
+
+impl LupaState {
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(256);
+        out.push_str("{\"agents\":[");
+        for (index, agent) in self.agents.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"id\":");
+            write_json_string(&mut out, &agent.id.to_string());
+            out.push_str(",\"name\":");
+            write_json_string(&mut out, &agent.name);
+            let _ = write!(out, ",\"color\":{}", agent.color);
+            out.push_str(",\"status\":");
+            write_json_string(&mut out, &agent.status);
+            out.push_str(",\"window\":");
+            write_json_string(&mut out, &agent.window.to_string());
+            out.push_str(",\"cursor\":{\"x\":");
+            write_json_number(&mut out, agent.cursor.x);
+            out.push_str(",\"y\":");
+            write_json_number(&mut out, agent.cursor.y);
+            let _ = write!(out, ",\"visible\":{}", agent.cursor.visible);
+            out.push_str("}}");
+        }
+        out.push_str("],\"confirm\":");
+        match &self.confirm {
+            Some(confirm) => {
+                out.push_str("{\"id\":");
+                write_json_string(&mut out, &confirm.id);
+                out.push_str(",\"agent\":");
+                write_json_string(&mut out, &confirm.agent.to_string());
+                out.push_str(",\"action\":");
+                write_json_string(&mut out, &confirm.action);
+                let _ = write!(out, ",\"deadlineMs\":{}", confirm.deadline_ms);
+                out.push('}');
+            }
+            None => out.push_str("null"),
+        }
+        let _ = write!(out, ",\"autonomous\":{}", self.autonomous);
+        out.push('}');
+        out
+    }
+}
+
+fn write_json_number(out: &mut String, value: f32) {
+    let value = if value.is_finite() { value as f64 } else { 0.0 };
+    if value == 0.0 {
+        out.push('0');
+    } else {
+        let _ = write!(out, "{value}");
+    }
+}
+
+fn write_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
