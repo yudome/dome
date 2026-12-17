@@ -35,6 +35,7 @@ impl FakeControl {
                 score: 0.9,
                 text: Some("Save".to_owned()),
                 icon_label: None,
+                source: lupa_eyes::Source::Ocr,
             },
             Element {
                 id: ElementId(2),
@@ -43,6 +44,7 @@ impl FakeControl {
                 score: 0.8,
                 text: Some("Name".to_owned()),
                 icon_label: Some("user".to_owned()),
+                source: lupa_eyes::Source::Ocr,
             },
         ];
         let windows = vec![
