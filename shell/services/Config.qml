@@ -352,6 +352,34 @@ QtObject {
 	readonly property var toggleFaded: settings.toggleFaded
 	readonly property var toggleMs: settings.toggleMs
 
+	readonly property var lupaWidth: settings.lupaWidth
+	readonly property var lupaPadding: settings.lupaPadding
+	readonly property var lupaGap: settings.lupaGap
+	readonly property var lupaTop: settings.lupaTop
+	readonly property var lupaTranscriptLines: settings.lupaTranscriptLines
+	readonly property var lupaRowHeight: settings.lupaRowHeight
+	readonly property var lupaDotSize: settings.lupaDotSize
+	readonly property var lupaPrompt: settings.lupaPrompt
+	readonly property var lupaAutonomyLabel: settings.lupaAutonomyLabel
+	readonly property var lupaConfirmYes: settings.lupaConfirmYes
+	readonly property var lupaConfirmNo: settings.lupaConfirmNo
+	readonly property var lupaCountdownSuffix: settings.lupaCountdownSuffix
+	readonly property var lupaSoundCount: settings.lupaSoundCount
+	readonly property var lupaSoundHeight: settings.lupaSoundHeight
+	readonly property var lupaSoundMin: settings.lupaSoundMin
+	readonly property var lupaSoundWidth: settings.lupaSoundWidth
+	readonly property var lupaSoundGap: settings.lupaSoundGap
+	readonly property var lupaSoundMs: settings.lupaSoundMs
+	readonly property var lupaSoundFloor: settings.lupaSoundFloor
+	readonly property var lupaCursorSize: settings.lupaCursorSize
+	readonly property var lupaCursorLabelWidth: settings.lupaCursorLabelWidth
+	readonly property var lupaTrailCount: settings.lupaTrailCount
+	readonly property var lupaTrailWidth: settings.lupaTrailWidth
+	readonly property var lupaTrailOpacity: settings.lupaTrailOpacity
+	readonly property var lupaInkWidth: settings.lupaInkWidth
+	readonly property var lupaInkFadeMs: settings.lupaInkFadeMs
+	readonly property var lupaInkFadedOpacity: settings.lupaInkFadedOpacity
+
 	// lock screen
 	readonly property var lockAfterMinutes: settings.lockAfterMinutes
 	readonly property var lockSleepAfterMinutes: settings.lockSleepAfterMinutes

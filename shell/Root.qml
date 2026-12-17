@@ -8,6 +8,7 @@ import qs.ui
 import qs.services
 import "bar"
 import "features/launcher"
+import "features/lupa"
 import "features/screenshot"
 import "features/vmnotice"
 import "lockscreen"
@@ -298,6 +299,10 @@ ShellRoot {
 			shellRoot.lock();
 		}
 
+		function lupa() {
+			lupaBox.toggle();
+		}
+
 	}
 
 	Connections {
@@ -344,6 +349,13 @@ ShellRoot {
 	Launcher {
 		id: launcherWindow
 		onPowerRequested: shellRoot.powerMenu()
+	}
+
+	LupaBox {
+		id: lupaBox
+	}
+
+	LupaOverlay {
 	}
 
 	ShotThumb {

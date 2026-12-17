@@ -29,6 +29,7 @@ QtObject {
 		property var ink
 		property var launcher
 		property var lockscreen
+		property var lupa
 		property var media
 		property var network
 		property var notifications
@@ -105,6 +106,7 @@ QtObject {
 	readonly property var launcher: root.launcherPart || root.parts.launcher || ({})
 	readonly property var ink: root.parts.ink || ({})
 	readonly property var lockscreen: root.parts.lockscreen || ({})
+	readonly property var lupa: root.parts.lupa || ({})
 	readonly property bool locked: root.lockscreen.locked === true
 	readonly property var windows: root.parts.windows ? (root.parts.windows.list || []) : []
 	readonly property string windowsEmpty: root.parts.windows ? (root.parts.windows.empty || "") : ""
