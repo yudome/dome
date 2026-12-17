@@ -1746,6 +1746,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "ureq 2.12.1",
 ]
 
@@ -1802,6 +1803,7 @@ name = "lupa-memory"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "bytemuck",
  "redb",
  "regex",
  "serde",
