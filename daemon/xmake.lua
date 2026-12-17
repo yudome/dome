@@ -279,14 +279,16 @@ target("daemon-tests")
 task("bench")
 	set_category("action")
 	set_menu {
-		usage = "xmake bench [disk|files|wallpaper|mem [host]] [--seconds N]",
-		description = "build, measure and gate the daemon",
+		usage = "xmake bench [disk|files|wallpaper|mem [host]|lupa] [--seconds N] [--filter TEXT] [--update]",
+		description = "build, measure and gate the daemon and lupa",
 		options = {
 			{ nil, "args", "vs", nil, "bench arguments" },
 			{ 's', "seconds", "kv", nil, "seconds to measure" },
 			{ nil, "cold", "k", nil, "drop the page cache for disk" },
 			{ nil, "real", "k", nil, "add $HOME for disk" },
 			{ nil, "files", "kv", nil, "tiny file count for disk" },
+			{ nil, "filter", "kv", nil, "lupa metric filter" },
+			{ nil, "update", "k", nil, "ratchet the lupa baseline" },
 		}
 	}
 	on_run(function ()

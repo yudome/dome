@@ -14,6 +14,7 @@ test {
 	_ = @import("providers/agents/codex.zig");
 	_ = @import("providers/agents/claude.zig");
 	_ = @import("providers/agents/cursor.zig");
+	_ = @import("providers/lupa/lupa.zig");
 	_ = @import("providers/system/daemon.zig");
 	_ = @import("providers/desktop/notifications.zig");
 	_ = @import("providers/github/github.zig");

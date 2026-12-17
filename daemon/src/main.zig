@@ -52,6 +52,7 @@ const bench_files = @import("bench/files.zig");
 const memmod = @import("tools/mem.zig");
 const tiles = @import("providers/wallpaper/tiles.zig");
 const terminal = @import("engines/terminal/engine.zig");
+const lupa = @import("providers/lupa/lupa.zig");
 const json = @import("lib/text/json.zig");
 const sleep = @import("lib/sys/sleep.zig");
 const vsock = @import("providers/vms/vsock.zig");
@@ -491,6 +492,9 @@ fn run(io: std.Io) !void {
 
 	const cursor_provider = try cursor.Cursor.create(allocator, io, hub);
 	try hub.add(cursor_provider.provider());
+
+	const lupa_provider = try lupa.Lupa.create(allocator, io, hub);
+	try hub.add(lupa_provider.provider());
 
 	const daemon_provider = try daemon.Daemon.create(allocator, io, hub);
 	try hub.add(daemon_provider.provider());
