@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${LUPA_EARLYBIRD_DIR:-$HOME/.local/share/lupa/train/earlybird}"
+VENV="$ROOT/venv"
+INIT="${LUPA_REPLAY_INIT:-$ROOT/runs/fw_stage8/step250}"
+OUT="${LUPA_REPLAY_OUT:-$ROOT/runs/fw_replay}"
+STEPS="${LUPA_REPLAY_STEPS:-800}"
+LR="${LUPA_REPLAY_LR:-2e-7}"
+export HF_HOME="${HF_HOME:-$HOME/.local/share/lupa/train/hf}"
+export TOKENIZERS_PARALLELISM=false
+export TMPDIR="${TMPDIR:-$HOME/.cache/tmp}"
+exec "$VENV/bin/python" "$HERE/train.py" "$OUT" --init "$INIT" \
+  --data "$ROOT/data/kokoro_train:1" --data "$ROOT/data/kokoro_train_aug:1" \
+  --data "$ROOT/data/piper_train:1" --data "$ROOT/data/piper_train_aug:1" \
+  --data "$ROOT/data/targeted_kokoro_train:1" --data "$ROOT/data/targeted_kokoro_aug:1" \
+  --data "$ROOT/data/targeted_piper_train:1" --data "$ROOT/data/targeted_piper_aug:1" \
+  --data "$ROOT/data/targeted2_kokoro_train:1" --data "$ROOT/data/targeted2_kokoro_aug:1" \
+  --data "$ROOT/data/targeted2_piper_train:1" --data "$ROOT/data/targeted2_piper_aug:1" \
+  --data "$ROOT/data/targeted3_kokoro_train:1" --data "$ROOT/data/targeted3_kokoro_aug:1" \
+  --data "$ROOT/data/targeted3_piper_train:1" --data "$ROOT/data/targeted3_piper_aug:1" \
+  --data "$ROOT/data/libri_train_clean_a:3" --data "$ROOT/data/libri_train_clean_b:3" \
+  --data "$ROOT/data/libri_train_clean_c:3" --data "$ROOT/data/libri_train_clean_d:3" \
+  --data "$ROOT/data/libri_train_clean_e:3" \
+  --data "$ROOT/data/libri_train_other_a:8" --data "$ROOT/data/libri_train_other_b:8" \
+  --data "$ROOT/data/libri_train_other_c:8" --data "$ROOT/data/libri_train_other_d:8" \
+  --data "$ROOT/data/libri_train_other_e:8" --data "$ROOT/data/libri_train_other_f:8" \
+  --data "$ROOT/data/libri_train_other_g:8" \
+  --steps "$STEPS" --batch 48 --lr "$LR" --workers 2 --device cuda \
+  --batch-secs 6 --lead 0.12 --command-lead 0.18 --command-min-heard 0.07 \
+  --warmup 50 --eval-every 100 --save-every 100 "$@"

@@ -1,0 +1,110 @@
+[
+  {
+    "name": "click",
+    "description": "Click a visible button or label on screen.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": ["Save", "Cancel", "Close", "Settings", "Open", "File", "Edit", "View", "Send", "Back", "Next", "Help"]
+        }
+      },
+      "required": ["target"]
+    }
+  },
+  {
+    "name": "open_app",
+    "description": "Open an application.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": ["browser", "terminal", "files", "editor", "chat", "music", "settings", "mail"]
+        }
+      },
+      "required": ["name"]
+    }
+  },
+  {
+    "name": "scroll",
+    "description": "Scroll the current view up or down by a small or large amount.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "direction": {"type": "string", "enum": ["up", "down"]},
+        "amount": {"type": "string", "enum": ["small", "large"]}
+      },
+      "required": ["direction", "amount"]
+    }
+  },
+  {
+    "name": "press_key",
+    "description": "Press a keyboard key or shortcut chord.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "chord": {
+          "type": "string",
+          "enum": ["ctrl+c", "ctrl+v", "ctrl+s", "ctrl+z", "ctrl+a", "alt+tab", "super", "enter", "escape", "ctrl+w"]
+        }
+      },
+      "required": ["chord"]
+    }
+  },
+  {
+    "name": "type_text",
+    "description": "Type the given text into the focused field.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string"}
+      },
+      "required": ["text"]
+    }
+  },
+  {
+    "name": "switch_window",
+    "description": "Switch focus to another open application window.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": ["browser", "terminal", "files", "editor", "chat", "music", "settings", "mail"]
+        }
+      },
+      "required": ["name"]
+    }
+  },
+  {
+    "name": "stop",
+    "description": "Stop the current agent action.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  {
+    "name": "confirm",
+    "description": "Answer a yes or no confirmation prompt.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "answer": {"type": "string", "enum": ["yes", "no"]}
+      },
+      "required": ["answer"]
+    }
+  },
+  {
+    "name": "go_back",
+    "description": "Go back to the previous page or view.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  }
+]

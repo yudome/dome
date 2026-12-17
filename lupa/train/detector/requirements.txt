@@ -1,0 +1,16 @@
+torch
+torchvision
+faster-coco-eval
+PyYAML
+scipy
+loguru
+transformers
+calflops
+huggingface_hub
+pillow
+onnx
+onnxscript
+onnxruntime-gpu
+tqdm
+tensorboard
+matplotlib

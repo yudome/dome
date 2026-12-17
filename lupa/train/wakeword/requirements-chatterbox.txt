@@ -1,0 +1,4 @@
+chatterbox-tts==0.1.7
+setuptools<81
+soxr
+soundfile

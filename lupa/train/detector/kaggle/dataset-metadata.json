@@ -1,0 +1,15 @@
+{
+  "title": "Lupa Detector R2 Data",
+  "id": "yyyumeniku/lupa-detector-r2-data",
+  "licenses": [
+    {
+      "name": "Apache-2.0"
+    }
+  ],
+  "description": "Private training package for lupa GUI element detector round 2: dataset_r2 COCO splits (public UI-Elements Apache-2.0, OS-Atlas desktop Apache-2.0, OmniAct MIT, own synthetic VM AT-SPI captures), D-FINE/DEIM code, and COCO-pretrained N weights. No user data.",
+  "keywords": [
+    "object-detection",
+    "gui",
+    "ui"
+  ]
+}

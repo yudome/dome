@@ -1,0 +1,15 @@
+torch==2.15.0
+torchaudio==2.11.1
+transformers>=5.0
+soundfile>=0.14.0
+huggingface_hub>=0.30
+safetensors
+jiwer>=4.0.0
+scipy
+soxr
+kokoro==0.9.4
+piper-tts==1.9.2
+datasets
+pyarrow
+onnx
+onnxruntime>=1.20

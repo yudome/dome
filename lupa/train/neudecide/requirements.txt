@@ -1,0 +1,10 @@
+onnxruntime-gpu==1.32.0
+numpy>=1.24
+sentencepiece>=0.2.1
+llguidance>=1.8
+soxr>=0.5
+huggingface_hub>=0.20
+soundfile>=0.14
+scipy>=1.18
+faster-whisper>=1.2
+piper-tts>=1.9
