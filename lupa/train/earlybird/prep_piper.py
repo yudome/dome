@@ -1,13 +1,15 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data")))
 
 VOICES = ["en_GB-vctk-medium", "en_US-libritts_r-medium"]
 SHARED = {
-    "en_GB-vctk-medium": "~/.local/share/lupa/train/piper/en/en_GB/vctk/medium/en_GB-vctk-medium",
-    "en_US-libritts_r-medium": "~/.local/share/lupa/train/piper/en/en_US/libritts_r/medium/en_US-libritts_r-medium",
+    "en_GB-vctk-medium": str(LUPA_DATA / "train" / "piper" / "en" / "en_GB" / "vctk" / "medium" / "en_GB-vctk-medium"),
+    "en_US-libritts_r-medium": str(LUPA_DATA / "train" / "piper" / "en" / "en_US" / "libritts_r" / "medium" / "en_US-libritts_r-medium"),
 }
 
 
@@ -23,7 +25,7 @@ def main():
     for name in VOICES:
         dst = os.path.join(a.out, name)
         if not os.path.exists(dst + ".onnx"):
-            src = os.path.expanduser(SHARED[name])
+            src = SHARED[name]
             if os.path.exists(src + ".onnx") and os.path.exists(src + ".onnx.json"):
                 shutil.copy(src + ".onnx", dst + ".onnx")
                 shutil.copy(src + ".onnx.json", dst + ".onnx.json")

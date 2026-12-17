@@ -2,7 +2,9 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data")))
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from lib import SR
@@ -56,8 +58,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--variants", type=int, default=2)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--noise-pool", default=os.path.expanduser("~/.local/share/lupa/train/cache/livekit-wakeword/pools/noise.npy"))
-    ap.add_argument("--rir-pool", default=os.path.expanduser("~/.local/share/lupa/train/cache/livekit-wakeword/pools/rirs.npy"))
+    ap.add_argument("--noise-pool", default=str(LUPA_DATA / "train" / "cache" / "livekit-wakeword" / "pools" / "noise.npy"))
+    ap.add_argument("--rir-pool", default=str(LUPA_DATA / "train" / "cache" / "livekit-wakeword" / "pools" / "rirs.npy"))
     ap.add_argument("--flac", action="store_true")
     a = ap.parse_args()
     import numpy as np

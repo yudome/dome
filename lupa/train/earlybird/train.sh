@@ -2,16 +2,17 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TRAIN_ROOT="${LUPA_TRAIN_DIR:-$HOME/.local/share/lupa/train}"
+LUPA_DATA="${LUPA_DATA:-$HOME/lupa-data}"
+TRAIN_ROOT="${LUPA_TRAIN_DIR:-$LUPA_DATA/train}"
 ROOT="${LUPA_EARLYBIRD_DIR:-$TRAIN_ROOT/earlybird}"
 VENV="$ROOT/venv"
 export HF_HOME="${HF_HOME:-$TRAIN_ROOT/hf}"
-export TMPDIR="${TMPDIR:-$HOME/.cache/tmp}"
+export TMPDIR="${TMPDIR:-$LUPA_DATA/tmp}"
 export TOKENIZERS_PARALLELISM=false
 DATA="$ROOT/data"
 RUNS="$ROOT/runs"
 RESULTS="$ROOT/results"
-OUT="${LUPA_EARLYBIRD_OUT:-$HOME/.local/share/lupa/models/stt/earlybird-lupa}"
+OUT="${LUPA_EARLYBIRD_OUT:-$LUPA_DATA/models/stt/earlybird-lupa}"
 N_CMD_TRAIN="${LUPA_CMD_TRAIN:-3000}"
 N_CMD_TEST="${LUPA_CMD_TEST:-400}"
 N_PIPER_TRAIN="${LUPA_PIPER_TRAIN:-2000}"

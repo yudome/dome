@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="${LUPA_EARLYBIRD_DIR:-$HOME/.local/share/lupa/train/earlybird}"
+LUPA_DATA="${LUPA_DATA:-$HOME/lupa-data}"
+ROOT="${LUPA_EARLYBIRD_DIR:-$LUPA_DATA/train/earlybird}"
 VENV="$ROOT/venv"
-INIT="${LUPA_REPLAY_INIT:-$ROOT/runs/fw_stage8/step250}"
+INIT="${LUPA_REPLAY_INIT:-$ROOT/runs/fw_stage8/step500}"
 OUT="${LUPA_REPLAY_OUT:-$ROOT/runs/fw_replay}"
 STEPS="${LUPA_REPLAY_STEPS:-800}"
 LR="${LUPA_REPLAY_LR:-2e-7}"
-export HF_HOME="${HF_HOME:-$HOME/.local/share/lupa/train/hf}"
+export HF_HOME="${HF_HOME:-$LUPA_DATA/train/hf}"
 export TOKENIZERS_PARALLELISM=false
-export TMPDIR="${TMPDIR:-$HOME/.cache/tmp}"
+export TMPDIR="${TMPDIR:-$LUPA_DATA/tmp}"
 exec "$VENV/bin/python" "$HERE/train.py" "$OUT" --init "$INIT" \
   --data "$ROOT/data/kokoro_train:1" --data "$ROOT/data/kokoro_train_aug:1" \
   --data "$ROOT/data/piper_train:1" --data "$ROOT/data/piper_train_aug:1" \
