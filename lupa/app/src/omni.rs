@@ -108,7 +108,9 @@ impl Backend for DirectActionBackend {
         sink: &mut dyn FnMut(Token),
     ) -> Result<Usage, MindError> {
         if let Some(response) = self.direct.response_for(request) {
-            self.speak_action(&response);
+            if !request.cancel.is_cancelled() {
+                self.speak_action(&response);
+            }
             sink(Token(response));
             return Ok(Usage {
                 input_tokens: 0,
@@ -123,7 +125,7 @@ impl Backend for DirectActionBackend {
             output.push_str(&chunk);
             sink(Token(chunk));
         });
-        if result.is_ok() {
+        if result.is_ok() && !request.cancel.is_cancelled() {
             self.speak_action(&output);
         }
         result

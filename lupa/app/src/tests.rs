@@ -36,6 +36,7 @@ fn ui_stop_releases_held_keys() {
         backend: Some(Arc::new(NoBackend)),
         capture: false,
         audio_capture: false,
+        a11y: false,
         engine_socket: Some(common::temp_path("engine-unit-missing")),
         engine_bin: Some(PathBuf::from("/nonexistent/lupa-engine")),
         engine_timeout: Duration::from_millis(50),

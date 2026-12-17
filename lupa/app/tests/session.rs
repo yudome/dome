@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{EngineLog, FakeDaemon, FakeEngine, FakePlugin, PluginEvent};
-use lupa_app::{App, Config};
+use lupa_app::{App, Config, WindowSpec};
 use lupa_core::ids::AgentId;
 use lupa_core::proto::op;
 use lupa_engine::FeedbackEvent as EngineFeedback;
@@ -97,6 +97,16 @@ impl Backend for SayBackend {
     }
 }
 
+fn window_spec(id: u64) -> WindowSpec {
+    WindowSpec {
+        id,
+        pid: 0,
+        title: String::new(),
+        origin: (0, 0),
+        size: (800, 600),
+    }
+}
+
 fn base_config(
     plugin: &Path,
     daemon: &Path,
@@ -122,6 +132,7 @@ fn base_config(
         engine_timeout: Duration::from_secs(2),
         log_dir: Some(common::temp_path("logs")),
         omni: false,
+        a11y: false,
         orchestrator,
         ..Default::default()
     }
@@ -213,7 +224,7 @@ fn fast_path_mcp_and_state_contract() {
     let app = App::start(config).unwrap();
     let mut log = Vec::new();
     let initial = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some()
+        state_args(value).is_some_and(|args| args.get("commands").is_some())
     });
     let state = state_args(&initial).unwrap();
     assert_state_contract(&state);
@@ -428,7 +439,7 @@ fn capture_subscription_consumes_meta_and_tiles() {
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingBackend { calls });
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
-    config.window_lister = Some(Arc::new(|| vec![4242]));
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
     let cmd_path = config.cmd_socket.clone().unwrap();
     let app = App::start(config).unwrap();
     common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
@@ -610,7 +621,7 @@ fn capture_rescales_ocr_and_clicks_element_center() {
         calls: calls.clone(),
     });
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
-    config.window_lister = Some(Arc::new(|| vec![500]));
+    config.window_lister = Some(Arc::new(|| vec![window_spec(500)]));
     let cmd_path = config.cmd_socket.clone().unwrap();
     let app = App::start(config).unwrap();
     assert!(common::wait_until(
@@ -660,7 +671,10 @@ fn capture_indexes_unfocused_windows_and_refreshes_on_focus() {
     let engine = FakeEngine::start("engine-windows");
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingBackend { calls });
-    let listed = Arc::new(Mutex::new(vec![1001u64, 1002]));
+    let listed = Arc::new(Mutex::new(vec![
+        window_spec(1001),
+        window_spec(1002),
+    ]));
     let lister_list = listed.clone();
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
     config.window_lister = Some(Arc::new(move || lister_list.lock().unwrap().clone()));
@@ -680,7 +694,7 @@ fn capture_indexes_unfocused_windows_and_refreshes_on_focus() {
     }
     assert!(app.windows().contains(&1001));
     assert!(app.windows().contains(&1002));
-    listed.lock().unwrap().push(1003);
+    listed.lock().unwrap().push(window_spec(1003));
     assert!(common::wait_until(
         || plugin.send_feedback(1002),
         Duration::from_secs(5)
@@ -943,7 +957,7 @@ fn omni_context_forwards_transcript_and_rate_limits_frames() {
     let backend = Arc::new(CountingBackend {
         calls: calls.clone(),
     });
-    let windows = Arc::new(Mutex::new(vec![4242u64]));
+    let windows = Arc::new(Mutex::new(vec![window_spec(4242)]));
     let lister = windows.clone();
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
     config.omni = true;
@@ -1002,7 +1016,7 @@ fn omni_context_forwards_transcript_and_rate_limits_frames() {
         .filter(|entry| matches!(entry, EngineLog::Ocr { .. }))
         .count();
     plugin.set_capture_shape(1.0, 400, 400);
-    *windows.lock().unwrap() = vec![4243];
+    *windows.lock().unwrap() = vec![window_spec(4243)];
     assert!(plugin.send_feedback(4243));
     assert!(common::wait_until(
         || engine

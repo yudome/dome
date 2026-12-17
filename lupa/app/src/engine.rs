@@ -706,7 +706,7 @@ fn engine_event_loop(
                     state.listening = true;
                 });
             }
-            EngineEvent::Hit { .. } | EngineEvent::EotProb { .. } => {}
+            EngineEvent::EotProb { .. } => {}
             EngineEvent::TtsLevels { levels, .. } => {
                 let levels = [
                     f64::from(levels[0]),

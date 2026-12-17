@@ -21,10 +21,20 @@ use rustix::io::{Errno, dup};
 use serde_json::Value;
 
 use crate::WindowLister;
+use crate::a11y::A11yHandle;
 use crate::engine::EngineHandle;
 use crate::plugin::FeedbackEvent;
-use crate::shared::Shared;
+use crate::shared::{PerceptionView, Shared};
 use crate::util::{Shutdown, connect_unix, drain_eventfd, poll_timeout};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowSpec {
+    pub id: u64,
+    pub pid: u32,
+    pub title: String,
+    pub origin: (i32, i32),
+    pub size: (u32, u32),
+}
 
 struct CaptureConn {
     client: Arc<Mutex<PluginClient>>,
@@ -77,6 +87,7 @@ struct FrameAssembly {
     frames: u32,
     tiles: u32,
     dirty: bool,
+    changed: Vec<Rect>,
 }
 
 fn scale_rect(rect: Rect, scale: f32) -> Rect {
@@ -121,27 +132,32 @@ fn apply_tile(
     assembly: &mut FrameAssembly,
     desc: &MediaDesc,
     data: Option<&[u8]>,
-    pending_ocr: &mut Vec<u32>,
+    pending_frames: &mut BTreeSet<u32>,
 ) {
     if desc.frames != assembly.frames {
         let had_tiles = assembly.dirty;
         assembly.frames = desc.frames;
         assembly.tiles = 0;
-        if had_tiles && !pending_ocr.contains(&desc.stream_id) {
-            pending_ocr.push(desc.stream_id);
+        assembly.changed.clear();
+        if had_tiles {
+            pending_frames.insert(desc.stream_id);
         }
     }
     if let Some(bytes) = data {
         copy_tile(assembly, desc, bytes);
     }
+    assembly.changed.push(Rect::new(
+        desc.tile_x() as i32,
+        desc.tile_y() as i32,
+        desc.width as i32,
+        desc.height as i32,
+    ));
     assembly.tiles = assembly.tiles.saturating_add(1);
     assembly.dirty = true;
     let expected = assembly.cols.saturating_mul(assembly.rows).max(1);
     if assembly.tiles >= expected {
         assembly.tiles = 0;
-        if !pending_ocr.contains(&desc.stream_id) {
-            pending_ocr.push(desc.stream_id);
-        }
+        pending_frames.insert(desc.stream_id);
     }
 }
 
@@ -169,6 +185,24 @@ fn downscale_rgba(frame: &Rgba, max_side: u32) -> Rgba {
         }
     }
     Rgba::new(dst_w, dst_h, data)
+}
+
+fn crop_rgba(frame: &Rgba, rect: Rect) -> Option<Rgba> {
+    let x0 = rect.x.clamp(0, frame.width as i32) as usize;
+    let y0 = rect.y.clamp(0, frame.height as i32) as usize;
+    let x1 = rect.right().clamp(0, frame.width as i32) as usize;
+    let y1 = rect.bottom().clamp(0, frame.height as i32) as usize;
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let width = x1 - x0;
+    let height = y1 - y0;
+    let mut data = Vec::with_capacity(width * height * 4);
+    for y in y0..y1 {
+        let start = (y * frame.width as usize + x0) * 4;
+        data.extend_from_slice(&frame.data[start..start + width * 4]);
+    }
+    Some(Rgba::new(width as u32, height as u32, data))
 }
 
 fn frame_hash(frame: &Rgba) -> u64 {
@@ -199,7 +233,7 @@ fn parse_window_address(value: &Value) -> Option<u64> {
     }
 }
 
-fn hyprctl_windows() -> Vec<u64> {
+fn hyprctl_windows() -> Vec<WindowSpec> {
     let binary = env::var_os("LUPA_HYPRCTL")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -232,26 +266,65 @@ fn hyprctl_windows() -> Vec<u64> {
         if !mapped || !visible || hidden {
             continue;
         }
-        if let Some(address) = item.get("address").and_then(parse_window_address)
-            && address != 0
-        {
-            windows.push(address);
+        let Some(id) = item.get("address").and_then(parse_window_address) else {
+            continue;
+        };
+        if id == 0 {
+            continue;
         }
+        let pid = item.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let origin = item
+            .get("at")
+            .and_then(Value::as_array)
+            .filter(|values| values.len() >= 2)
+            .map(|values| {
+                (
+                    values[0].as_i64().unwrap_or(0) as i32,
+                    values[1].as_i64().unwrap_or(0) as i32,
+                )
+            })
+            .unwrap_or((0, 0));
+        let size = item
+            .get("size")
+            .and_then(Value::as_array)
+            .filter(|values| values.len() >= 2)
+            .map(|values| {
+                (
+                    values[0].as_u64().unwrap_or(0).max(0) as u32,
+                    values[1].as_u64().unwrap_or(0).max(0) as u32,
+                )
+            })
+            .unwrap_or((0, 0));
+        windows.push(WindowSpec {
+            id,
+            pid,
+            title,
+            origin,
+            size,
+        });
     }
-    windows.sort_unstable();
-    windows.dedup();
+    windows.sort_by_key(|window| window.id);
+    windows.dedup_by_key(|window| window.id);
     windows
 }
 
-fn desired_windows(lister: Option<&WindowLister>, shared: &Shared) -> Vec<u64> {
-    let mut windows = BTreeSet::new();
-    let listed = match lister {
+fn listed_windows(lister: Option<&WindowLister>) -> Vec<WindowSpec> {
+    match lister {
         Some(lister) => lister(),
         None => hyprctl_windows(),
-    };
+    }
+}
+
+fn desired_windows(listed: &[WindowSpec], shared: &Shared) -> Vec<u64> {
+    let mut windows = BTreeSet::new();
     for window in listed {
-        if window != 0 {
-            windows.insert(window);
+        if window.id != 0 {
+            windows.insert(window.id);
         }
     }
     for window in shared.target_windows() {
@@ -262,15 +335,22 @@ fn desired_windows(lister: Option<&WindowLister>, shared: &Shared) -> Vec<u64> {
     windows.into_iter().collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refresh_windows(
     client: &mut PluginClient,
     lister: Option<&WindowLister>,
+    a11y: Option<&A11yHandle>,
     shared: &Shared,
     requested: &mut HashSet<u64>,
     fallback_zero: &mut bool,
     last_error: &mut Option<String>,
 ) {
-    let desired = desired_windows(lister, shared);
+    let listed = listed_windows(lister);
+    if let Some(a11y) = a11y {
+        shared.register_windows_pending(&listed);
+        a11y.sync_windows(listed.clone());
+    }
+    let desired = desired_windows(&listed, shared);
     let desired_set: BTreeSet<u64> = desired.iter().copied().collect();
     for &window in &desired {
         if requested.contains(&window) {
@@ -366,6 +446,7 @@ pub fn spawn(
     path: Option<PathBuf>,
     timeout: Duration,
     windows: Option<WindowLister>,
+    a11y: Option<A11yHandle>,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name("lupa-capture".to_owned())
@@ -378,6 +459,7 @@ pub fn spawn(
                 path,
                 timeout,
                 windows,
+                a11y,
             )
         })
         .expect("spawn capture")
@@ -391,6 +473,7 @@ fn capture_loop(
     path: Option<PathBuf>,
     timeout: Duration,
     windows: Option<WindowLister>,
+    a11y: Option<A11yHandle>,
 ) {
     let shutdown: Shutdown = shared.shutdown.clone();
     let mut metas: HashMap<u32, CaptureMeta> = HashMap::new();
@@ -406,6 +489,7 @@ fn capture_loop(
     let mut hypr_buf: Vec<u8> = Vec::new();
     let mut last_connect_error: Option<String> = None;
     let mut omni_frame_last: Option<(Instant, u64)> = None;
+    let mut pending_frames: BTreeSet<u32> = BTreeSet::new();
     loop {
         if shutdown.is_set() {
             break;
@@ -417,6 +501,7 @@ fn capture_loop(
                     metas.clear();
                     assemblies.clear();
                     orphan_tiles.clear();
+                    pending_frames.clear();
                     requested.clear();
                     fallback_zero = false;
                     last_request_error = None;
@@ -447,6 +532,7 @@ fn capture_loop(
             refresh_windows(
                 &mut client,
                 windows.as_ref(),
+                a11y.as_ref(),
                 &shared,
                 &mut requested,
                 &mut fallback_zero,
@@ -522,7 +608,6 @@ fn capture_loop(
                 break;
             }
             let mut refresh = false;
-            let mut pending_ocr: Vec<u32> = Vec::new();
             if wake_ready {
                 shared.take_capture_wake();
                 refresh = true;
@@ -561,6 +646,7 @@ fn capture_loop(
                             1.0
                         };
                         metas.insert(meta.stream_id, meta);
+                        pending_frames.remove(&meta.stream_id);
                         assemblies.insert(
                             meta.stream_id,
                             FrameAssembly {
@@ -574,13 +660,14 @@ fn capture_loop(
                                 frames: u32::MAX,
                                 tiles: 0,
                                 dirty: false,
+                                changed: Vec::new(),
                             },
                         );
                         if let Some(tiles) = orphan_tiles.remove(&meta.stream_id)
                             && let Some(assembly) = assemblies.get_mut(&meta.stream_id)
                         {
                             for (desc, data) in tiles {
-                                apply_tile(assembly, &desc, Some(&data), &mut pending_ocr);
+                                apply_tile(assembly, &desc, Some(&data), &mut pending_frames);
                             }
                         }
                     } else {
@@ -603,7 +690,7 @@ fn capture_loop(
                     if !thumbnail && screen_tile {
                         if let Some(assembly) = assemblies.get_mut(&desc.stream_id) {
                             let data = active.pool.data(desc.slot, desc.byte_len);
-                            apply_tile(assembly, &desc, data, &mut pending_ocr);
+                            apply_tile(assembly, &desc, data, &mut pending_frames);
                         } else if let Some(data) = active.pool.data(desc.slot, desc.byte_len) {
                             orphan_tiles
                                 .entry(desc.stream_id)
@@ -619,66 +706,126 @@ fn capture_loop(
                     let _ = active.pool.release(desc.slot, desc.seq);
                 }
             }
-            if let Some(engine) = engine.as_ref() {
-                for stream_id in pending_ocr {
-                    let Some(assembly) = assemblies.get_mut(&stream_id) else {
-                        continue;
-                    };
-                    if !assembly.dirty {
-                        continue;
-                    }
-                    assembly.dirty = false;
-                    let window = assembly.window;
-                    let width = assembly.width;
-                    let height = assembly.height;
-                    let scale = assembly.scale;
-                    let data = std::mem::take(&mut assembly.data);
-                    let frame = Rgba::new(width, height, data);
-                    match engine.ocr_frame(window, &frame) {
-                        Ok(detections) => {
-                            let refs: Vec<Detection<'_>> = detections
-                                .iter()
-                                .map(|detection| Detection {
-                                    rect: scale_rect(detection.rect, scale),
-                                    kind: detection.kind,
-                                    score: detection.score,
-                                    text: detection.text.as_deref(),
-                                    icon_label: None,
-                                })
-                                .collect();
-                            let inv = 1.0 / scale.max(0.01);
-                            let full_width = (width as f32 * inv).round().max(1.0) as i32;
-                            let full_height = (height as f32 * inv).round().max(1.0) as i32;
-                            let changed = Rect::new(0, 0, full_width, full_height);
-                            shared.ingest(&orchestrator, window, &[changed], &refs);
+            let pending_ids: Vec<u32> = pending_frames.iter().copied().collect();
+            for stream_id in pending_ids {
+                let Some(assembly) = assemblies.get_mut(&stream_id) else {
+                    pending_frames.remove(&stream_id);
+                    continue;
+                };
+                if !assembly.dirty {
+                    pending_frames.remove(&stream_id);
+                    continue;
+                }
+                let window = assembly.window;
+                let width = assembly.width;
+                let height = assembly.height;
+                let scale = assembly.scale;
+                let changed_tiles = assembly.changed.clone();
+                let data = std::mem::take(&mut assembly.data);
+                let frame = Rgba::new(width, height, data);
+                if let Some(engine) = engine.as_ref()
+                    && engine.omni_loaded()
+                    && window != 0
+                    && window == shared.target_window()
+                    && frame.data.len() >= (width as usize * height as usize * 4)
+                {
+                    let hash = frame_hash(&frame);
+                    let now = Instant::now();
+                    let due = omni_frame_last.is_none_or(|(last, _)| {
+                        now.duration_since(last) >= OMNI_FRAME_INTERVAL
+                    });
+                    let changed = omni_frame_last.is_none_or(|(_, last_hash)| last_hash != hash);
+                    if due && changed {
+                        let thumb = downscale_rgba(&frame, OMNI_FRAME_MAX_SIDE);
+                        match engine.send_omni_frame(lupa_core::clock::now_ns(), &thumb) {
+                            Ok(()) => omni_frame_last = Some((now, hash)),
+                            Err(error) => {
+                                shared.log_app(&format!("omni frame: {error}"));
+                            }
                         }
-                        Err(error) => {
-                            shared.log_app(&format!("ocr failed: {error}"));
-                        }
                     }
-                    if engine.omni_loaded()
-                        && window != 0
-                        && window == shared.target_window()
-                        && frame.data.len() >= (width as usize * height as usize * 4)
-                    {
-                        let hash = frame_hash(&frame);
-                        let now = Instant::now();
-                        let due = omni_frame_last.is_none_or(|(last, _)| {
-                            now.duration_since(last) >= OMNI_FRAME_INTERVAL
-                        });
-                        let changed = omni_frame_last.is_none_or(|(_, last_hash)| last_hash != hash);
-                        if due && changed {
-                            let thumb = downscale_rgba(&frame, OMNI_FRAME_MAX_SIDE);
-                            match engine.send_omni_frame(lupa_core::clock::now_ns(), &thumb) {
-                                Ok(()) => omni_frame_last = Some((now, hash)),
+                }
+                let perception = shared.perception(window);
+                if perception == PerceptionView::Pending {
+                    assembly.data = frame.data;
+                    continue;
+                }
+                assembly.dirty = false;
+                pending_frames.remove(&stream_id);
+                if let Some(engine) = engine.as_ref() {
+                    match perception {
+                        PerceptionView::Pending => {}
+                        PerceptionView::Ocr => {
+                            match engine.ocr_frame(window, &frame) {
+                                Ok(detections) => {
+                                    let refs: Vec<Detection<'_>> = detections
+                                        .iter()
+                                        .map(|detection| Detection {
+                                            rect: scale_rect(detection.rect, scale),
+                                            kind: detection.kind,
+                                            score: detection.score,
+                                            text: detection.text.as_deref(),
+                                            icon_label: None,
+                                        })
+                                        .collect();
+                                    let inv = 1.0 / scale.max(0.01);
+                                    let full_width = (width as f32 * inv).round().max(1.0) as i32;
+                                    let full_height = (height as f32 * inv).round().max(1.0) as i32;
+                                    let changed = Rect::new(0, 0, full_width, full_height);
+                                    shared.ingest(&orchestrator, window, &[changed], &refs);
+                                }
                                 Err(error) => {
-                                    shared.log_app(&format!("omni frame: {error}"));
+                                    shared.log_app(&format!("ocr failed: {error}"));
+                                }
+                            }
+                        }
+                        PerceptionView::A11y { canvas: None } => {}
+                        PerceptionView::A11y { canvas: Some(region) } => {
+                            let cx = (region.x as f32 * scale).round() as i32;
+                            let cy = (region.y as f32 * scale).round() as i32;
+                            let cw = (region.w as f32 * scale).round() as i32;
+                            let ch = (region.h as f32 * scale).round() as i32;
+                            let crop_rect = Rect::new(cx, cy, cw, ch);
+                            let touched = changed_tiles
+                                .iter()
+                                .any(|tile| tile.intersects(&crop_rect));
+                            if touched
+                                && let Some(crop) = crop_rgba(&frame, crop_rect)
+                            {
+                                match engine.ocr_frame(window, &crop) {
+                                    Ok(detections) => {
+                                        let refs: Vec<Detection<'_>> = detections
+                                            .iter()
+                                            .map(|detection| {
+                                                let rect = scale_rect(detection.rect, scale);
+                                                Detection {
+                                                    rect: Rect::new(
+                                                        rect.x + region.x,
+                                                        rect.y + region.y,
+                                                        rect.w,
+                                                        rect.h,
+                                                    ),
+                                                    kind: detection.kind,
+                                                    score: detection.score,
+                                                    text: detection.text.as_deref(),
+                                                    icon_label: None,
+                                                }
+                                            })
+                                            .collect();
+                                        shared.ingest(&orchestrator, window, &[region], &refs);
+                                    }
+                                    Err(error) => {
+                                        shared.log_app(&format!("ocr failed: {error}"));
+                                    }
                                 }
                             }
                         }
                     }
-                    assembly.data = frame.data;
                 }
+                assembly.data = frame.data;
+            }
+            if engine.is_none() {
+                pending_frames.clear();
             }
             if hypr_revents.intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP)
                 && let Some(fd) = hypr_fd.as_ref()
@@ -697,6 +844,7 @@ fn capture_loop(
                 refresh_windows(
                     &mut client,
                     windows.as_ref(),
+                    a11y.as_ref(),
                     &shared,
                     &mut requested,
                     &mut fallback_zero,
@@ -727,6 +875,7 @@ fn capture_loop(
             metas.clear();
             assemblies.clear();
             orphan_tiles.clear();
+            pending_frames.clear();
             requested.clear();
             fallback_zero = false;
             retry_at = Instant::now() + Duration::from_millis(500);

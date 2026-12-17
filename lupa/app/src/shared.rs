@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicU8, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lupa_agent::{
@@ -10,12 +11,15 @@ use lupa_agent::{
 };
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
-use lupa_eyes::{Detection, ElementIndex, Rect, WaitCondition, WaiterId};
-use lupa_hands::Batch;
+use lupa_eyes::a11y::{A11ySnapshot, A11yTarget, WindowQuery};
+use lupa_eyes::{Detection, ElementIndex, ElementKind, Rect, Source, WaitCondition, WaiterId};
+use lupa_hands::{Batch, Button};
 use lupa_hands::motion::Point;
 use lupa_mcp::{Ack, AgentHandle, ControlError, Elements, WaitOutcome, WindowInfo};
 use serde_json::{Value, json};
 
+use crate::a11y::{A11yAction, A11yProvider, filter_canvas};
+use crate::capture::WindowSpec;
 use crate::cursor::CursorPump;
 use crate::daemon::DaemonLink;
 use crate::diag;
@@ -26,6 +30,21 @@ use crate::util::{Mailbox, Shutdown, truncate_bytes};
 pub struct ExternalCursor {
     pub window: u64,
     pub cursor: CursorState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSource {
+    Ocr,
+    A11y,
+}
+
+impl WindowSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ocr => "ocr",
+            Self::A11y => "a11y",
+        }
+    }
 }
 
 pub struct AppState {
@@ -43,6 +62,7 @@ pub struct AppState {
     pub commands: Vec<Value>,
     pub commands_pending: bool,
     pub omni_loaded: bool,
+    pub window_sources: BTreeMap<u64, WindowSource>,
 }
 
 impl AppState {
@@ -66,6 +86,7 @@ impl AppState {
             commands: Vec::new(),
             commands_pending: false,
             omni_loaded: false,
+            window_sources: BTreeMap::new(),
         }
     }
 }
@@ -87,6 +108,43 @@ struct HeldAgent {
     window: u64,
 }
 
+#[derive(Clone)]
+struct WindowPerception {
+    source: Option<WindowSource>,
+    canvas: Option<Rect>,
+    targets: BTreeMap<ElementId, (A11yTarget, ElementKind)>,
+    generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PerceptionView {
+    Pending,
+    Ocr,
+    A11y { canvas: Option<Rect> },
+}
+
+struct PendingClick {
+    down: InputOp,
+    up: Option<InputOp>,
+    window: u64,
+    target: A11yTarget,
+    kind: ElementKind,
+}
+
+#[derive(Default)]
+struct AgentA11yBatch {
+    pending_click: Option<PendingClick>,
+    text_ops: Vec<InputOp>,
+    last_field: Option<(u64, A11yTarget, ElementKind)>,
+}
+
+enum A11yIntercept {
+    Pass(InputOp),
+    Suppress,
+    Emit(Vec<InputOp>),
+    Action(A11yAction),
+}
+
 pub struct Shared {
     pub(crate) plugin: PluginLink,
     pub(crate) daemon: DaemonLink,
@@ -105,6 +163,11 @@ pub struct Shared {
     target_windows: Mutex<BTreeSet<u64>>,
     focused_window: AtomicU64,
     last_marks: Mutex<BTreeMap<u64, String>>,
+    perceptions: Mutex<BTreeMap<u64, WindowPerception>>,
+    act_via_a11y: AtomicBool,
+    a11y_provider: Mutex<Option<Arc<dyn A11yProvider>>>,
+    a11y_actions: Mutex<Option<Sender<A11yAction>>>,
+    a11y_batches: Mutex<BTreeMap<AgentId, AgentA11yBatch>>,
 }
 
 fn terminal_status(status: &str) -> bool {
@@ -185,6 +248,11 @@ impl Shared {
             target_windows: Mutex::new(BTreeSet::new()),
             focused_window: AtomicU64::new(0),
             last_marks: Mutex::new(BTreeMap::new()),
+            perceptions: Mutex::new(BTreeMap::new()),
+            act_via_a11y: AtomicBool::new(false),
+            a11y_provider: Mutex::new(None),
+            a11y_actions: Mutex::new(None),
+            a11y_batches: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -274,6 +342,22 @@ impl Shared {
             Some((window, id)) => (window.to_string(), id.0.to_string()),
             None => (st.target_window.clone(), st.target_agent.clone()),
         };
+        let target_source = target_window
+            .parse::<u64>()
+            .ok()
+            .and_then(|window| st.window_sources.get(&window))
+            .copied()
+            .unwrap_or(WindowSource::Ocr);
+        let windows: Vec<Value> = st
+            .window_sources
+            .iter()
+            .map(|(window, source)| {
+                json!({
+                    "id": window.to_string(),
+                    "source": source.as_str()
+                })
+            })
+            .collect();
         let confirm = match &st.orchestrator.confirm {
             Some(confirm) => json!({
                 "id": truncate_bytes(&confirm.id, 60),
@@ -294,8 +378,10 @@ impl Shared {
             "agents": agents,
             "target": {
                 "window": truncate_bytes(&target_window, 128),
-                "agent": truncate_bytes(&target_agent, 64)
+                "agent": truncate_bytes(&target_agent, 64),
+                "source": target_source.as_str()
             },
+            "windows": windows,
             "strokes": st.strokes.clone(),
             "confirm": confirm,
             "autonomous": st.orchestrator.autonomous,
@@ -362,7 +448,42 @@ impl Shared {
         self.index.cv.notify_all();
     }
 
+    pub fn set_a11y_config(&self, act_via_a11y: bool) {
+        self.act_via_a11y.store(act_via_a11y, Ordering::Release);
+    }
+
+    pub fn set_a11y_provider(&self, provider: Option<Arc<dyn A11yProvider>>) {
+        *self.a11y_provider.lock().unwrap() = provider;
+    }
+
+    pub fn a11y_provider(&self) -> Option<Arc<dyn A11yProvider>> {
+        self.a11y_provider.lock().unwrap().clone()
+    }
+
+    pub fn set_a11y_actions(&self, sender: Sender<A11yAction>) {
+        *self.a11y_actions.lock().unwrap() = Some(sender);
+    }
+
     pub fn emit_input(&self, op: InputOp) -> Result<(), String> {
+        if !self.act_via_a11y.load(Ordering::Acquire) {
+            return self.emit_hands(op);
+        }
+        match self.a11y_intercept(op.clone()) {
+            A11yIntercept::Pass(op) => self.emit_hands(op),
+            A11yIntercept::Suppress => Ok(()),
+            A11yIntercept::Emit(ops) => self.emit_hands_ops(ops),
+            A11yIntercept::Action(action) => {
+                let fallback = action.fallback.clone();
+                let sender = self.a11y_actions.lock().unwrap().clone();
+                match sender {
+                    Some(sender) if sender.send(action).is_ok() => Ok(()),
+                    _ => self.emit_hands_ops(fallback),
+                }
+            }
+        }
+    }
+
+    pub fn emit_hands(&self, op: InputOp) -> Result<(), String> {
         self.plugin.emit(op)?;
         {
             let mut held = self.held.lock().unwrap();
@@ -412,6 +533,102 @@ impl Shared {
         Ok(())
     }
 
+    fn emit_hands_ops(&self, ops: Vec<InputOp>) -> Result<(), String> {
+        for op in ops {
+            self.emit_hands(op)?;
+        }
+        Ok(())
+    }
+
+    fn a11y_intercept(&self, op: InputOp) -> A11yIntercept {
+        let mut batches = self.a11y_batches.lock().unwrap();
+        let state = batches.entry(op.agent).or_default();
+        match op.kind {
+            op::BUTTON_DOWN if op.code == u32::from(Button::Left.code()) => {
+                if let Some((_, target, kind)) = self.a11y_target_at(op.window, op.x, op.y) {
+                    if matches!(kind, ElementKind::Field) {
+                        state.last_field = Some((op.window, target.clone(), kind));
+                    }
+                    state.text_ops.clear();
+                    state.pending_click = Some(PendingClick {
+                        down: op,
+                        up: None,
+                        window: op.window,
+                        target,
+                        kind,
+                    });
+                    A11yIntercept::Suppress
+                } else {
+                    A11yIntercept::Pass(op)
+                }
+            }
+            op::BUTTON_UP => {
+                if let Some(click) = state.pending_click.as_mut()
+                    && click.down.code == op.code
+                {
+                    click.up = Some(op);
+                    return A11yIntercept::Suppress;
+                }
+                A11yIntercept::Pass(op)
+            }
+            op::KEY_DOWN | op::KEY_UP | op::TEXT | op::BARRIER => {
+                let have_click = state.pending_click.as_ref().is_some_and(|click| {
+                    click.window == op.window && matches!(click.kind, ElementKind::Field)
+                });
+                let have_field = state.last_field.as_ref().is_some_and(|(w, _, kind)| {
+                    *w == op.window && matches!(kind, ElementKind::Field)
+                });
+                if have_click || have_field || !state.text_ops.is_empty() {
+                    state.text_ops.push(op);
+                    A11yIntercept::Suppress
+                } else {
+                    A11yIntercept::Pass(op)
+                }
+            }
+            op::WAIT => flush_a11y_batch(state, op),
+            _ => A11yIntercept::Pass(op),
+        }
+    }
+
+    fn a11y_target_at(
+        &self,
+        window: u64,
+        x: f32,
+        y: f32,
+    ) -> Option<(ElementId, A11yTarget, ElementKind)> {
+        if window == 0 {
+            return None;
+        }
+        let focused = self.focused_window.load(Ordering::Relaxed);
+        if focused != 0 && focused == window {
+            return None;
+        }
+        let found = {
+            let state = self.index.state.lock().unwrap();
+            state
+                .index
+                .elements(window)
+                .iter()
+                .filter(|element| {
+                    element.source == Source::Accessibility
+                        && x >= element.rect.x as f32
+                        && y >= element.rect.y as f32
+                        && x <= element.rect.right() as f32
+                        && y <= element.rect.bottom() as f32
+                })
+                .min_by_key(|element| element.rect.w.saturating_mul(element.rect.h))
+                .map(|element| (element.id, element.kind))
+        };
+        let (id, _) = found?;
+        let perceptions = self.perceptions.lock().unwrap();
+        let entry = perceptions.get(&window)?;
+        if entry.source != Some(WindowSource::A11y) {
+            return None;
+        }
+        let (target, kind) = entry.targets.get(&id)?.clone();
+        Some((id, target, kind))
+    }
+
     pub fn release_held(&self) {
         let ops = {
             let mut held = self.held.lock().unwrap();
@@ -439,6 +656,12 @@ impl Shared {
         if window != 0 {
             self.windows.lock().unwrap().insert(window);
             self.last_window.store(window, Ordering::Relaxed);
+            self.state
+                .lock()
+                .unwrap()
+                .window_sources
+                .entry(window)
+                .or_insert(WindowSource::Ocr);
         }
         let marks = {
             let mut state = self.index.state.lock().unwrap();
@@ -484,6 +707,266 @@ impl Shared {
         }
         self.windows.lock().unwrap().insert(window);
         self.last_window.store(window, Ordering::Relaxed);
+        self.state
+            .lock()
+            .unwrap()
+            .window_sources
+            .entry(window)
+            .or_insert(WindowSource::Ocr);
+    }
+
+    pub fn register_windows_pending(&self, specs: &[WindowSpec]) {
+        for spec in specs {
+            if spec.id == 0 {
+                continue;
+            }
+            self.windows.lock().unwrap().insert(spec.id);
+            self.state
+                .lock()
+                .unwrap()
+                .window_sources
+                .entry(spec.id)
+                .or_insert(WindowSource::Ocr);
+            let mut perceptions = self.perceptions.lock().unwrap();
+            let entry = perceptions
+                .entry(spec.id)
+                .or_insert_with(|| WindowPerception {
+                    source: None,
+                    canvas: None,
+                    targets: BTreeMap::new(),
+                    generation: 0,
+                });
+            if entry.source.is_none() && (spec.pid == 0 || spec.size.0 == 0 || spec.size.1 == 0) {
+                entry.source = Some(WindowSource::Ocr);
+            }
+        }
+    }
+
+    pub fn begin_window_check(&self, window: u64, generation: u64) {
+        if window == 0 {
+            return;
+        }
+        self.windows.lock().unwrap().insert(window);
+        self.state
+            .lock()
+            .unwrap()
+            .window_sources
+            .entry(window)
+            .or_insert(WindowSource::Ocr);
+        let mut perceptions = self.perceptions.lock().unwrap();
+        let entry = perceptions
+            .entry(window)
+            .or_insert_with(|| WindowPerception {
+                source: None,
+                canvas: None,
+                targets: BTreeMap::new(),
+                generation,
+            });
+        entry.source = None;
+        entry.canvas = None;
+        entry.targets.clear();
+        entry.generation = generation;
+    }
+
+    pub fn finish_window_ocr(&self, window: u64, generation: u64) {
+        if window == 0 {
+            return;
+        }
+        let accepted = {
+            let mut perceptions = self.perceptions.lock().unwrap();
+            let Some(entry) = perceptions.get_mut(&window) else {
+                return;
+            };
+            if entry.generation != generation {
+                return;
+            }
+            entry.source = Some(WindowSource::Ocr);
+            entry.canvas = None;
+            entry.targets.clear();
+            true
+        };
+        if accepted {
+            self.set_window_source(window, WindowSource::Ocr);
+            self.notify_capture();
+        }
+    }
+
+    pub fn ingest_a11y_snapshot(
+        &self,
+        orchestrator: &Orchestrator,
+        query: &WindowQuery,
+        snapshot: &A11ySnapshot,
+        generation: u64,
+    ) -> bool {
+        let window = query.window;
+        let valid = {
+            let perceptions = self.perceptions.lock().unwrap();
+            perceptions
+                .get(&window)
+                .is_some_and(|entry| entry.generation == generation && entry.source.is_none())
+        };
+        if !valid {
+            return false;
+        }
+        self.apply_a11y(orchestrator, query, snapshot, generation);
+        self.set_window_source(window, WindowSource::A11y);
+        self.notify_capture();
+        true
+    }
+
+    pub fn ingest_a11y_event(
+        &self,
+        orchestrator: &Orchestrator,
+        query: &WindowQuery,
+        snapshot: &A11ySnapshot,
+        generation: u64,
+    ) -> bool {
+        let window = query.window;
+        let valid = {
+            let perceptions = self.perceptions.lock().unwrap();
+            perceptions
+                .get(&window)
+                .is_some_and(|entry| entry.generation == generation && entry.source == Some(WindowSource::A11y))
+        };
+        if !valid {
+            return false;
+        }
+        self.apply_a11y(orchestrator, query, snapshot, generation);
+        true
+    }
+
+    fn apply_a11y(
+        &self,
+        orchestrator: &Orchestrator,
+        query: &WindowQuery,
+        snapshot: &A11ySnapshot,
+        generation: u64,
+    ) {
+        let window = query.window;
+        let size = query.size.unwrap_or((0, 0));
+        let (filtered, canvas) = filter_canvas(snapshot, size);
+        let (marks, targets) = {
+            let mut state = self.index.state.lock().unwrap();
+            if canvas.is_none() {
+                state.index.ingest_accessibility(window, &filtered);
+            } else {
+                let nodes = filtered.usable_nodes();
+                let old: Vec<Rect> = state
+                    .index
+                    .elements(window)
+                    .iter()
+                    .filter(|element| element.source == Source::Accessibility)
+                    .map(|element| element.rect)
+                    .collect();
+                let labels: Vec<Option<String>> = nodes.iter().map(|node| node.label()).collect();
+                let detections: Vec<Detection<'_>> = nodes
+                    .iter()
+                    .zip(labels.iter())
+                    .map(|(node, label)| Detection {
+                        rect: node.rect,
+                        kind: node.kind,
+                        score: 1.0,
+                        text: label.as_deref(),
+                        icon_label: None,
+                    })
+                    .collect();
+                let sources = vec![Source::Accessibility; detections.len()];
+                let mut changed = old;
+                changed.extend(nodes.iter().map(|node| node.rect));
+                state
+                    .index
+                    .update_sourced(window, &changed, &detections, &sources);
+            }
+            state.generation = state.generation.wrapping_add(1);
+            let observation = observe_changed(&state.index, window, "", Vec::new());
+            let mut marks = String::new();
+            state.index.render_marks(window, &mut marks);
+            let nodes = filtered.usable_nodes();
+            let mut targets: BTreeMap<ElementId, (A11yTarget, ElementKind)> = BTreeMap::new();
+            for element in state
+                .index
+                .elements(window)
+                .iter()
+                .filter(|element| element.source == Source::Accessibility)
+            {
+                let found = nodes
+                    .iter()
+                    .find(|node| {
+                        node.rect == element.rect
+                            && node.kind == element.kind
+                            && node.label().as_deref() == element.text.as_deref()
+                    })
+                    .or_else(|| nodes.iter().find(|node| node.rect == element.rect));
+                if let Some(node) = found {
+                    targets.insert(element.id, (node.target.clone(), node.kind));
+                }
+            }
+            orchestrator.observe(observation);
+            self.index.cv.notify_all();
+            (marks, targets)
+        };
+        {
+            let mut perceptions = self.perceptions.lock().unwrap();
+            let entry = perceptions
+                .entry(window)
+                .or_insert_with(|| WindowPerception {
+                    source: Some(WindowSource::A11y),
+                    canvas,
+                    targets: BTreeMap::new(),
+                    generation,
+                });
+            entry.source = Some(WindowSource::A11y);
+            entry.canvas = canvas;
+            entry.targets = targets;
+            entry.generation = generation;
+        }
+        self.push_marks(window, marks);
+    }
+
+    fn set_window_source(&self, window: u64, source: WindowSource) {
+        self.windows.lock().unwrap().insert(window);
+        let changed = self
+            .state
+            .lock()
+            .unwrap()
+            .window_sources
+            .get(&window)
+            .copied()
+            != Some(source);
+        if changed {
+            self.update_state(|state| {
+                state.window_sources.insert(window, source);
+            });
+        }
+    }
+
+    pub(crate) fn perception(&self, window: u64) -> PerceptionView {
+        let perceptions = self.perceptions.lock().unwrap();
+        match perceptions.get(&window) {
+            None => PerceptionView::Ocr,
+            Some(entry) => match entry.source {
+                None => PerceptionView::Pending,
+                Some(WindowSource::Ocr) => PerceptionView::Ocr,
+                Some(WindowSource::A11y) => PerceptionView::A11y {
+                    canvas: entry.canvas,
+                },
+            },
+        }
+    }
+
+    pub fn close_window(&self, window: u64) {
+        if window == 0 {
+            return;
+        }
+        self.perceptions.lock().unwrap().remove(&window);
+        self.windows.lock().unwrap().remove(&window);
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            state.window_sources.remove(&window).is_some()
+        };
+        if changed {
+            self.push_state();
+        }
     }
 
     pub fn resolve_window(&self, window: u64) -> u64 {
@@ -711,6 +1194,108 @@ impl Shared {
         }
         self.plan_windows().into_iter().next().unwrap_or(0)
     }
+}
+
+fn flush_a11y_batch(state: &mut AgentA11yBatch, wait: InputOp) -> A11yIntercept {
+    let click = state.pending_click.take();
+    let text_ops = std::mem::take(&mut state.text_ops);
+    if click.is_none() && text_ops.is_empty() {
+        return A11yIntercept::Pass(wait);
+    }
+    let decoded = if text_ops.is_empty() {
+        None
+    } else {
+        decode_text_ops(&text_ops)
+    };
+    let mut fallback = Vec::new();
+    let mut target: Option<(A11yTarget, ElementKind)> = None;
+    let mut activate = false;
+    if let Some(click) = &click {
+        fallback.push(click.down.clone());
+        if let Some(up) = &click.up {
+            fallback.push(up.clone());
+        }
+        target = Some((click.target.clone(), click.kind));
+        activate = true;
+    }
+    fallback.extend(text_ops.iter().cloned());
+    if !text_ops.is_empty() && decoded.is_none() {
+        fallback.push(wait);
+        return A11yIntercept::Emit(fallback);
+    }
+    if decoded.is_some() {
+        if target.is_none()
+            && let Some((window, field_target, kind)) = state.last_field.clone()
+            && window == wait.window
+        {
+            target = Some((field_target, kind));
+        }
+        let Some((field_target, kind)) = target.clone() else {
+            fallback.push(wait);
+            return A11yIntercept::Emit(fallback);
+        };
+        if !matches!(kind, ElementKind::Field) {
+            fallback.push(wait);
+            return A11yIntercept::Emit(fallback);
+        }
+        state.last_field = Some((wait.window, field_target.clone(), kind));
+        target = Some((field_target, kind));
+    }
+    let Some((target, _)) = target else {
+        fallback.push(wait);
+        return A11yIntercept::Emit(fallback);
+    };
+    fallback.push(wait);
+    A11yIntercept::Action(A11yAction {
+        target,
+        activate,
+        text: decoded,
+        fallback,
+    })
+}
+
+fn decode_text_ops(ops: &[InputOp]) -> Option<String> {
+    let mut table: Vec<(u16, bool, char)> = Vec::new();
+    for c in (' '..='~').chain(['\n', '\t']) {
+        if let Some(stroke) = lupa_hands::stroke(c) {
+            table.push((stroke.code, stroke.shift, c));
+        }
+    }
+    let mut out = String::new();
+    let mut shift = false;
+    for op in ops {
+        match op.kind {
+            op::KEY_DOWN => {
+                let code = op.code as u16;
+                if code == 42 {
+                    shift = true;
+                    continue;
+                }
+                if matches!(code, 29 | 56 | 125) {
+                    return None;
+                }
+                let (_, _, chr) = table
+                    .iter()
+                    .find(|(stroke_code, stroke_shift, _)| {
+                        *stroke_code == code && *stroke_shift == shift
+                    })?;
+                out.push(*chr);
+            }
+            op::KEY_UP => {
+                if op.code == 42 {
+                    shift = false;
+                }
+            }
+            op::TEXT => {
+                let len = (op.reserved as usize).min(24);
+                let text = std::str::from_utf8(&op.payload[..len]).ok()?;
+                out.push_str(text);
+            }
+            op::BARRIER => {}
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 impl InputOpSink for Shared {

@@ -733,7 +733,6 @@ pub enum EngineLog {
     Cut,
     Ocr { window: u64, width: u32, height: u32 },
     Status,
-    SetVocabulary,
     OmniText { t_ns: u64, text: String },
     OmniAsk { id: u64, question: String },
     OmniDecode { reason: String },
@@ -1014,6 +1013,7 @@ fn engine_conn_loop(
                         voice: voice_loaded,
                         eyes: eyes_loaded,
                         omni: omni_loaded,
+                        ..Default::default()
                     });
                     response
                 }
@@ -1052,10 +1052,6 @@ fn engine_conn_loop(
                             continue;
                         }
                     }
-                    EngineResponse::ok()
-                }
-                EngineCommand::SetVocabulary { .. } => {
-                    logs.lock().unwrap().push(EngineLog::SetVocabulary);
                     EngineResponse::ok()
                 }
                 EngineCommand::Speak { text, .. } => {
@@ -1149,6 +1145,7 @@ fn engine_conn_loop(
                         voice: voice_loaded,
                         eyes: eyes_loaded,
                         omni: omni_loaded,
+                        ..Default::default()
                     });
                     response.listening = Some(always_listening || ptt);
                     response

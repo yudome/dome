@@ -1,3 +1,4 @@
+pub mod a11y;
 pub mod brain;
 pub mod capture;
 pub mod control;
@@ -45,7 +46,9 @@ fn default_omni() -> bool {
     default_model_path().is_some_and(|path| path.exists())
 }
 
-pub type WindowLister = Arc<dyn Fn() -> Vec<u64> + Send + Sync>;
+pub use capture::WindowSpec;
+
+pub type WindowLister = Arc<dyn Fn() -> Vec<capture::WindowSpec> + Send + Sync>;
 
 pub struct Config {
     pub plugin_socket: Option<PathBuf>,
@@ -64,6 +67,10 @@ pub struct Config {
     pub window_lister: Option<WindowLister>,
     pub omni: bool,
     pub omni_timeout: Duration,
+    pub a11y: bool,
+    pub a11y_timeout: Duration,
+    pub a11y_provider: Option<Arc<dyn a11y::A11yProvider>>,
+    pub act_via_a11y: bool,
     pub capture: bool,
     pub audio_capture: bool,
     pub plugin_timeout: Duration,
@@ -90,6 +97,10 @@ impl Default for Config {
             window_lister: None,
             omni: default_omni(),
             omni_timeout: Duration::from_secs(1),
+            a11y: true,
+            a11y_timeout: Duration::from_millis(500),
+            a11y_provider: None,
+            act_via_a11y: false,
             capture: true,
             audio_capture: true,
             plugin_timeout: Duration::from_millis(500),
@@ -269,6 +280,28 @@ impl App {
         ));
         let commands = register_fast_commands(&orchestrator);
         shared.set_commands(commands);
+        shared.set_a11y_config(config.act_via_a11y);
+        let a11y_handle = if config.a11y || config.a11y_provider.is_some() {
+            match a11y::spawn(
+                config.a11y_provider.clone(),
+                config.a11y_timeout,
+                shared.clone(),
+                orchestrator.clone(),
+                shutdown.clone(),
+            ) {
+                Ok((handle, thread)) => {
+                    threads.push(thread);
+                    Some(handle)
+                }
+                Err(error) => {
+                    shared.log_app(&format!("a11y service: {error}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        threads.push(a11y::spawn_actions(shared.clone(), shutdown.clone()));
         let (engine_handle, engine_threads) = engine::start(
             config.engine_socket.clone(),
             config.engine_bin.clone(),
@@ -308,6 +341,7 @@ impl App {
                 config.plugin_socket.clone(),
                 config.plugin_timeout,
                 config.window_lister.clone(),
+                a11y_handle,
             ));
         }
         {
