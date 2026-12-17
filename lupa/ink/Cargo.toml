@@ -1,0 +1,8 @@
+[package]
+name = "lupa-ink"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+lupa-core = { path = "../core" }
+png = "0.18"
