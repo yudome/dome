@@ -11,7 +11,7 @@ pub mod rgba;
 mod tokenizer;
 
 pub use detector::DfineDetector;
-pub use embed::{cosine, rank_icons, EmbedModel, EmbedPaths, Embedder};
+pub use embed::{EmbedModel, EmbedPaths, Embedder, cosine, rank_icons};
 pub use error::{EyesError, Result};
 pub use model::{Ep, InputProfile};
 pub use ocr::{Ocr, OcrParams, OcrPaths, TextBox};
@@ -251,8 +251,7 @@ impl ElementIndex {
         changed_tiles: &[Rect],
         detections: &[Detection<'_>],
     ) -> &[WaiterId] {
-        let sources = vec![Source::Ocr; detections.len()];
-        self.update_sourced(window, changed_tiles, detections, &sources)
+        self.update_inner(window, changed_tiles, detections, None)
     }
 
     pub fn update_sourced(
@@ -262,14 +261,21 @@ impl ElementIndex {
         detections: &[Detection<'_>],
         sources: &[Source],
     ) -> &[WaiterId] {
+        self.update_inner(window, changed_tiles, detections, Some(sources))
+    }
+
+    fn update_inner(
+        &mut self,
+        window: u64,
+        changed_tiles: &[Rect],
+        detections: &[Detection<'_>],
+        sources: Option<&[Source]>,
+    ) -> &[WaiterId] {
         self.fired.clear();
-        let ws = self
-            .windows
-            .entry(window)
-            .or_insert_with(|| WindowState {
-                elements: Vec::new(),
-                next_id: 1,
-            });
+        let ws = self.windows.entry(window).or_insert_with(|| WindowState {
+            elements: Vec::new(),
+            next_id: 1,
+        });
         if !changed_tiles.is_empty() {
             self.fresh.clear();
             self.replaced.clear();
@@ -324,7 +330,10 @@ impl ElementIndex {
                 el.rect = det.rect;
                 el.kind = det.kind;
                 el.score = det.score;
-                el.source = sources.get(di).copied().unwrap_or(Source::Ocr);
+                el.source = sources
+                    .and_then(|all| all.get(di))
+                    .copied()
+                    .unwrap_or(Source::Ocr);
                 set_opt_str(&mut el.text, det.text);
                 set_opt_str(&mut el.icon_label, det.icon_label);
                 self.fresh.push(el);
@@ -340,7 +349,10 @@ impl ElementIndex {
                     score: det.score,
                     text: det.text.map(str::to_owned),
                     icon_label: det.icon_label.map(str::to_owned),
-                    source: sources.get(di).copied().unwrap_or(Source::Ocr),
+                    source: sources
+                        .and_then(|all| all.get(di))
+                        .copied()
+                        .unwrap_or(Source::Ocr),
                 });
                 ws.next_id += 1;
             }

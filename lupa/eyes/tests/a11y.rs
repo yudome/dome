@@ -1,6 +1,6 @@
 use lupa_eyes::a11y::{
-    A11yEvent, A11yEventKind, A11yNode, A11ySnapshot, A11yTarget, Coverage, ExtentIssue,
-    Refresh, WindowQuery, check_extents, node_kind,
+    A11yEvent, A11yEventKind, A11yNode, A11ySnapshot, A11yTarget, Coverage, ExtentIssue, Refresh,
+    WindowQuery, check_extents, node_kind,
 };
 use lupa_eyes::{Detection, ElementId, ElementIndex, ElementKind, Rect, Source};
 
@@ -127,20 +127,21 @@ fn filters_visible_showing_interactive_and_maps_kinds() {
             None,
         ),
     ];
-    let snap = A11ySnapshot::from_nodes(
-        9,
-        app(),
-        raw,
-        Some((800, 600)),
-        Some((100, 80)),
-    );
+    let snap = A11ySnapshot::from_nodes(9, app(), raw, Some((800, 600)), Some((100, 80)));
     assert_eq!(snap.coverage, Coverage::Accessibility);
     assert_eq!(snap.source(), Source::Accessibility);
     assert!(snap.bogus.is_empty());
     let names: Vec<&str> = snap.nodes.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(
         names,
-        vec!["Run", "Remember", "Volume", "Display name", "Notes", "General"]
+        vec![
+            "Run",
+            "Remember",
+            "Volume",
+            "Display name",
+            "Notes",
+            "General"
+        ]
     );
     let kinds: Vec<ElementKind> = snap.nodes.iter().map(|n| n.kind).collect();
     assert_eq!(
@@ -215,11 +216,19 @@ fn detects_screen_absolute_and_out_of_window_extents() {
         Ok(())
     );
     assert_eq!(
-        check_extents(Rect::new(850, 120, 80, 30), Some((800, 600)), Some((800, 80))),
+        check_extents(
+            Rect::new(850, 120, 80, 30),
+            Some((800, 600)),
+            Some((800, 80))
+        ),
         Err(ExtentIssue::ScreenAbsolute)
     );
     assert_eq!(
-        check_extents(Rect::new(900, 500, 80, 30), Some((800, 600)), Some((100, 80))),
+        check_extents(
+            Rect::new(900, 500, 80, 30),
+            Some((800, 600)),
+            Some((100, 80))
+        ),
         Err(ExtentIssue::OutOfWindow)
     );
     let raw = vec![
@@ -429,12 +438,7 @@ fn sourced_updates_tag_detector_and_ocr() {
             icon_label: None,
         },
     ];
-    ix.update_sourced(
-        5,
-        &[full],
-        &dets,
-        &[Source::Detector, Source::Ocr],
-    );
+    ix.update_sourced(5, &[full], &dets, &[Source::Detector, Source::Ocr]);
     let elements = ix.elements(5);
     assert_eq!(elements[0].source, Source::Detector);
     assert_eq!(elements[1].source, Source::Ocr);

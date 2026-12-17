@@ -1,26 +1,28 @@
 use crate::error::{EyesError, Result};
 use crate::{Detection, Element, ElementId, ElementIndex, ElementKind, Rect, Source, WaiterId};
+use async_io::Timer;
 use atspi::events::{Event, FocusEvents, ObjectEvents};
 use atspi::proxy::accessible::AccessibleProxy;
 use atspi::proxy::action::ActionProxy;
 use atspi::proxy::component::ComponentProxy;
 use atspi::proxy::editable_text::EditableTextProxy;
 use atspi::proxy::text::TextProxy;
-use atspi::{AccessibilityConnection, CoordType, Interface, InterfaceSet, ObjectRefOwned, State, StateSet};
-use async_io::Timer;
+use atspi::{
+    AccessibilityConnection, CoordType, Interface, InterfaceSet, ObjectRefOwned, State, StateSet,
+};
 use futures_lite::future;
 use futures_lite::stream::StreamExt;
 use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::Duration;
+use zbus::Connection;
 use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
-use zbus::Connection;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_DEPTH: usize = 32;
@@ -321,9 +323,7 @@ impl A11ySnapshot {
                 None
             }
             A11yEventKind::BoundsChanged => Some(Refresh::Node(event.target.clone())),
-            A11yEventKind::ChildrenChanged { .. } => {
-                Some(Refresh::Children(event.target.clone()))
-            }
+            A11yEventKind::ChildrenChanged { .. } => Some(Refresh::Children(event.target.clone())),
         }
     }
 
@@ -418,8 +418,7 @@ fn interactive(role: &str, states: &[String], interfaces: &[String]) -> bool {
     if is_interactive_role(role) {
         return true;
     }
-    role == "text"
-        && (has_str(states, "editable") || has_str(interfaces, "EditableText"))
+    role == "text" && (has_str(states, "editable") || has_str(interfaces, "EditableText"))
 }
 
 pub fn node_kind(role: &str, states: &[String], interfaces: &[String]) -> ElementKind {
@@ -443,11 +442,7 @@ pub fn node_kind(role: &str, states: &[String], interfaces: &[String]) -> Elemen
 }
 
 impl ElementIndex {
-    pub fn ingest_accessibility(
-        &mut self,
-        window: u64,
-        snapshot: &A11ySnapshot,
-    ) -> &[WaiterId] {
+    pub fn ingest_accessibility(&mut self, window: u64, snapshot: &A11ySnapshot) -> &[WaiterId] {
         let nodes = snapshot.usable_nodes();
         let labels: Vec<Option<String>> = nodes.iter().map(|node| node.label()).collect();
         let detections: Vec<Detection<'_>> = nodes
@@ -506,14 +501,14 @@ impl A11yReader {
     pub fn new(timeout: Duration) -> Result<Self> {
         let conn = block(timeout, AccessibilityConnection::new())
             .ok_or_else(|| err("connect timeout"))?
-            .map_err(|e| err(e))?;
+            .map_err(err)?;
         block(timeout, async {
             conn.register_event::<ObjectEvents>().await?;
             conn.register_event::<FocusEvents>().await?;
             Ok::<(), atspi::AtspiError>(())
         })
         .ok_or_else(|| err("register timeout"))?
-        .map_err(|e| err(e))?;
+        .map_err(err)?;
         let (tx, rx) = mpsc::channel();
         let ev_conn = conn.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -555,11 +550,12 @@ impl A11yReader {
         future::block_on(self.snapshot_async(query))
     }
 
+    pub fn walk(&self, query: &WindowQuery) -> Result<Vec<A11yNode>> {
+        Ok(self.snapshot(query)?.nodes)
+    }
+
     pub fn next_event(&self, timeout: Duration) -> Option<A11yEvent> {
-        match self.events.recv_timeout(timeout) {
-            Ok(event) => Some(event),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-        }
+        self.events.recv_timeout(timeout).ok()
     }
 
     pub fn wait_update(
@@ -589,6 +585,15 @@ impl A11yReader {
         }
     }
 
+    pub fn update(
+        &self,
+        query: &WindowQuery,
+        current: &mut A11ySnapshot,
+        timeout: Duration,
+    ) -> Result<Option<A11yEvent>> {
+        self.wait_update(query, current, timeout)
+    }
+
     pub fn activate(&self, target: &A11yTarget) -> Result<String> {
         future::block_on(self.activate_async(target))
     }
@@ -601,7 +606,7 @@ impl A11yReader {
         let Some((app, frame)) = self.find_frame(query).await? else {
             return Ok(A11ySnapshot::empty(query.window));
         };
-        let nodes = self.walk(&frame).await?;
+        let nodes = self.walk_tree(&frame).await?;
         Ok(A11ySnapshot::from_nodes(
             query.window,
             Some(app),
@@ -651,7 +656,8 @@ impl A11yReader {
             let Some(Ok(children)) = timed(timeout, app_proxy.get_children()).await else {
                 continue;
             };
-            let frames: Vec<A11yTarget> = children.iter().filter_map(A11yTarget::from_ref).collect();
+            let frames: Vec<A11yTarget> =
+                children.iter().filter_map(A11yTarget::from_ref).collect();
             let mut best: Option<(u8, A11yTarget)> = None;
             for frame in &frames {
                 let Some(proxy) = build_accessible(conn, frame, timeout).await else {
@@ -679,7 +685,7 @@ impl A11yReader {
         Ok(None)
     }
 
-    async fn walk(&self, root: &A11yTarget) -> Result<Vec<A11yNode>> {
+    async fn walk_tree(&self, root: &A11yTarget) -> Result<Vec<A11yNode>> {
         let timeout = self.timeout;
         let conn = self.conn.connection();
         let mut nodes = Vec::new();
@@ -697,23 +703,45 @@ impl A11yReader {
             let Some(proxy) = build_accessible(conn, &target, timeout).await else {
                 continue;
             };
-            let Some(role) = rpc(timeout, proxy.get_role()).await else {
+            let component = build_component(conn, &target, timeout).await;
+            let (role, (states, (interfaces, (name, (description, (children, extents)))))) =
+                future::zip(
+                    rpc(timeout, proxy.get_role()),
+                    future::zip(
+                        rpc(timeout, proxy.get_state()),
+                        future::zip(
+                            rpc(timeout, proxy.get_interfaces()),
+                            future::zip(
+                                rpc(timeout, proxy.name()),
+                                future::zip(
+                                    rpc(timeout, proxy.description()),
+                                    future::zip(rpc(timeout, proxy.get_children()), async {
+                                        match &component {
+                                            Some(component) => {
+                                                rpc(
+                                                    timeout,
+                                                    component.get_extents(CoordType::Window),
+                                                )
+                                                .await
+                                            }
+                                            None => None,
+                                        }
+                                    }),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+                .await;
+            let Some(role) = role else {
                 continue;
             };
             let role = role.name().to_owned();
-            let states_f = rpc(timeout, proxy.get_state());
-            let interfaces_f = rpc(timeout, proxy.get_interfaces());
-            let name_f = rpc(timeout, proxy.name());
-            let desc_f = rpc(timeout, proxy.description());
-            let (states, (interfaces, (name, desc))) = future::zip(
-                states_f,
-                future::zip(interfaces_f, future::zip(name_f, desc_f)),
-            )
-            .await;
             let state_set = states.unwrap_or_else(StateSet::empty);
             let interface_set = interfaces.unwrap_or_else(InterfaceSet::empty);
             let name = name.unwrap_or_default();
-            let description = desc.unwrap_or_default();
+            let description = description.unwrap_or_default();
+            let children = children.unwrap_or_default();
             let states: Vec<String> = state_set
                 .iter()
                 .map(|state| state.to_static_str().to_owned())
@@ -729,34 +757,15 @@ impl A11yReader {
             }
             let visible = state_set.contains(State::Showing) && state_set.contains(State::Visible);
             let is_interactive = interactive(&role, &states, &interfaces);
-            let rect = if interface_set.contains(Interface::Component) {
-                match build_component(conn, &target, timeout).await {
-                    Some(component) => rpc(timeout, component.get_extents(CoordType::Window))
-                        .await
-                        .map_or(Rect::new(0, 0, 0, 0), |(x, y, w, h)| Rect::new(x, y, w, h)),
-                    None => Rect::new(0, 0, 0, 0),
-                }
-            } else {
-                Rect::new(0, 0, 0, 0)
-            };
+            let rect = extents.map_or(Rect::new(0, 0, 0, 0), |(x, y, w, h)| Rect::new(x, y, w, h));
             let text = if is_interactive
                 && (interface_set.contains(Interface::Text)
                     || interface_set.contains(Interface::EditableText))
             {
                 match build_text(conn, &target, timeout).await {
-                    Some(text_proxy) => {
-                        let count = rpc(timeout, text_proxy.character_count()).await;
-                        let mut value = match count {
-                            Some(n) if n > 0 => {
-                                rpc(timeout, text_proxy.get_text(0, n)).await
-                            }
-                            _ => None,
-                        };
-                        if value.as_deref().is_none_or(str::is_empty) {
-                            value = rpc(timeout, text_proxy.get_text(0, 4096)).await;
-                        }
-                        value.filter(|text| !text.is_empty())
-                    }
+                    Some(text_proxy) => rpc(timeout, text_proxy.get_text(0, 4096))
+                        .await
+                        .filter(|text| !text.is_empty()),
                     None => None,
                 }
             } else {
@@ -777,11 +786,9 @@ impl A11yReader {
                 });
             }
             if depth < MAX_DEPTH {
-                if let Some(Ok(children)) = timed(timeout, proxy.get_children()).await {
-                    for child in children.iter().rev() {
-                        if let Some(child_target) = A11yTarget::from_ref(child) {
-                            stack.push((child_target, Some(target.clone()), depth + 1));
-                        }
+                for child in children.iter().rev() {
+                    if let Some(child_target) = A11yTarget::from_ref(child) {
+                        stack.push((child_target, Some(target.clone()), depth + 1));
                     }
                 }
             }
@@ -805,6 +812,11 @@ impl A11yReader {
                     .iter()
                     .position(|action| action.name.eq_ignore_ascii_case(wanted))
                     .map(|index| (index, action_name(wanted, actions[index].name.as_str())))
+            })
+            .or_else(|| {
+                let first = actions.first()?;
+                (actions.len() == 1 || first.name.is_empty())
+                    .then(|| (0, action_name("click", first.name.as_str())))
             })
             .ok_or_else(|| {
                 let names: Vec<&str> = actions.iter().map(|a| a.name.as_str()).collect();
@@ -836,7 +848,7 @@ impl Drop for A11yReader {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let conn = self.conn.connection().clone();
-        let _ = future::block_on(future::or(
+        future::block_on(future::or(
             async {
                 let _ = conn.close().await;
             },
@@ -868,9 +880,7 @@ fn title_score(query: &str, candidate: &str) -> u8 {
     if query.eq_ignore_ascii_case(candidate) {
         return 2;
     }
-    if !candidate.is_empty()
-        && (candidate.contains(query) || query.contains(candidate))
-    {
+    if !candidate.is_empty() && (candidate.contains(query) || query.contains(candidate)) {
         return 1;
     }
     0
@@ -881,13 +891,10 @@ fn err(error: impl fmt::Display) -> EyesError {
 }
 
 async fn timed<F: Future>(timeout: Duration, future: F) -> Option<F::Output> {
-    future::or(
-        async { Some(future.await) },
-        async {
-            Timer::after(timeout).await;
-            None
-        },
-    )
+    future::or(async { Some(future.await) }, async {
+        Timer::after(timeout).await;
+        None
+    })
     .await
 }
 
@@ -896,7 +903,9 @@ fn block<F: Future>(timeout: Duration, future: F) -> Option<F::Output> {
 }
 
 async fn rpc<T>(timeout: Duration, future: impl Future<Output = zbus::Result<T>>) -> Option<T> {
-    timed(timeout, future).await.and_then(std::result::Result::ok)
+    timed(timeout, future)
+        .await
+        .and_then(std::result::Result::ok)
 }
 
 async fn build_accessible<'a>(

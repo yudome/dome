@@ -4,10 +4,10 @@ use ort::session::Session;
 use ort::value::TensorRef;
 
 use crate::error::{EyesError, Result};
-use crate::model::{load_session, Ep, InputProfile};
+use crate::model::{Ep, InputProfile, load_session};
 use crate::ocr::model_root;
 use crate::pipeline::{Detected, Detector};
-use crate::rgba::{draw_resized, Rgba, RGB_UNIT};
+use crate::rgba::{RGB_UNIT, Rgba, draw_resized};
 use crate::{ElementKind, Rect};
 
 const INPUT: usize = 640;
@@ -100,10 +100,8 @@ impl DfineDetector {
             &mut self.buf,
         );
         let (labels, boxes, scores) = {
-            let images =
-                TensorRef::from_array_view(([1usize, 3, INPUT, INPUT], &self.buf[..]))?;
-            let sizes =
-                TensorRef::from_array_view(([1usize, 2], &self.sizes[..]))?;
+            let images = TensorRef::from_array_view(([1usize, 3, INPUT, INPUT], &self.buf[..]))?;
+            let sizes = TensorRef::from_array_view(([1usize, 2], &self.sizes[..]))?;
             let outputs = self.session.run(ort::inputs![
                 "images" => images,
                 "orig_target_sizes" => sizes

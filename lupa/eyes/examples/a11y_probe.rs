@@ -2,7 +2,13 @@ use lupa_eyes::a11y::{
     A11yEvent, A11yEventKind, A11yNode, A11yReader, A11ySnapshot, A11yTarget, WindowQuery,
 };
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
 
 fn timeout() -> Duration {
     std::env::var("A11Y_TIMEOUT_MS")
@@ -53,10 +59,10 @@ fn query_of(client: &Value) -> Option<(u64, WindowQuery)> {
 
 fn resolve_window(arg: &str) -> Option<Value> {
     let clients = hypr_clients();
-    if let Ok(key) = u64::from_str_radix(arg.strip_prefix("0x").unwrap_or(arg), 16) {
-        if let Some(client) = clients.iter().find(|c| parse_window(c) == Some(key)) {
-            return Some(client.clone());
-        }
+    if let Ok(key) = u64::from_str_radix(arg.strip_prefix("0x").unwrap_or(arg), 16)
+        && let Some(client) = clients.iter().find(|c| parse_window(c) == Some(key))
+    {
+        return Some(client.clone());
     }
     if let Ok(pid) = arg.parse::<u64>() {
         let matching: Vec<&Value> = clients
@@ -70,11 +76,14 @@ fn resolve_window(arg: &str) -> Option<Value> {
             return Some((*first).clone());
         }
     }
-    clients.iter().find(|c| {
-        c.get("title")
-            .and_then(Value::as_str)
-            .is_some_and(|t| t.contains(arg))
-    }).cloned()
+    clients
+        .iter()
+        .find(|c| {
+            c.get("title")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains(arg))
+        })
+        .cloned()
 }
 
 fn target_json(target: &A11yTarget) -> Value {
@@ -142,10 +151,7 @@ fn find_node<'a>(snap: &'a A11ySnapshot, needle: &str) -> Option<&'a A11yNode> {
     snap.nodes.iter().find(|node| {
         node.name == needle
             || node.target.path == needle
-            || node
-                .label()
-                .as_deref()
-                .is_some_and(|label| label == needle)
+            || node.label().as_deref().is_some_and(|label| label == needle)
     })
 }
 
@@ -241,6 +247,7 @@ fn main() {
                 std::process::exit(1);
             };
             let start = Instant::now();
+            let at_before = now_ms();
             if command == "activate" {
                 match reader.activate(&node.target) {
                     Ok(action) => println!(
@@ -250,6 +257,8 @@ fn main() {
                             "name": node.name,
                             "role": node.role,
                             "ms": start.elapsed().as_secs_f64() * 1000.0,
+                            "at_before": at_before,
+                            "at_after": now_ms(),
                         })
                     ),
                     Err(error) => {
@@ -270,6 +279,8 @@ fn main() {
                             "name": node.name,
                             "role": node.role,
                             "ms": start.elapsed().as_secs_f64() * 1000.0,
+                            "at_before": at_before,
+                            "at_after": now_ms(),
                         })
                     ),
                     Err(error) => {
@@ -316,6 +327,7 @@ fn main() {
                 "{}",
                 json!({
                     "ready": true,
+                    "at": now_ms(),
                     "ms": start.elapsed().as_secs_f64() * 1000.0,
                     "snapshot": snapshot_json(&snapshot, 0.0),
                 })
@@ -330,6 +342,7 @@ fn main() {
                     Ok(Some(event)) => println!(
                         "{}",
                         json!({
+                            "at": now_ms(),
                             "event_ms": start.elapsed().as_secs_f64() * 1000.0,
                             "event": event_json(&event),
                             "coverage": snapshot.coverage.to_string(),
@@ -345,8 +358,64 @@ fn main() {
                 }
             }
         }
+        "bench" => {
+            let Some(arg) = args.get(1) else {
+                eprintln!("usage: bench <window|pid> [n]");
+                std::process::exit(2);
+            };
+            let Some(client) = resolve_window(arg) else {
+                eprintln!("window not found");
+                std::process::exit(1);
+            };
+            let Some((_, query)) = query_of(&client) else {
+                eprintln!("bad client");
+                std::process::exit(1);
+            };
+            let n = args
+                .get(2)
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(5);
+            let reader = match A11yReader::new(timeout()) {
+                Ok(reader) => reader,
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            };
+            let mut times = Vec::new();
+            let mut coverage = String::new();
+            let mut count = 0usize;
+            for _ in 0..n {
+                let start = Instant::now();
+                match reader.snapshot(&query) {
+                    Ok(snap) => {
+                        times.push(start.elapsed().as_secs_f64() * 1000.0);
+                        coverage = snap.coverage.to_string();
+                        count = snap.nodes.len();
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            let min = times.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = times.iter().copied().fold(0.0_f64, f64::max);
+            let avg = times.iter().sum::<f64>() / times.len() as f64;
+            println!(
+                "{}",
+                json!({
+                    "times": times,
+                    "min_ms": min,
+                    "avg_ms": avg,
+                    "max_ms": max,
+                    "coverage": coverage,
+                    "count": count,
+                })
+            );
+        }
         _ => {
-            eprintln!("commands: list | snapshot | activate | set-text | watch");
+            eprintln!("commands: list | snapshot | activate | set-text | watch | bench");
             std::process::exit(2);
         }
     }

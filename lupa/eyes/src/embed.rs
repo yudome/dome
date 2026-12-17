@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use ort::session::Session;
 use ort::value::TensorRef;
 
-use crate::error::{EyesError, Result};
-use crate::model::{load_session, Ep, InputProfile};
-use crate::ocr::model_root;
-use crate::rgba::{draw_resized, draw_shortest_center_crop, Norm, Rgba, RGB_HALF, RGB_UNIT};
-use crate::tokenizer::{ClipTokenizer, Tokenizer};
 use crate::Rect;
+use crate::error::{EyesError, Result};
+use crate::model::{Ep, InputProfile, load_session};
+use crate::ocr::model_root;
+use crate::rgba::{Norm, RGB_HALF, RGB_UNIT, Rgba, draw_resized, draw_shortest_center_crop};
+use crate::tokenizer::{ClipTokenizer, Tokenizer};
 
 const SIGLIP_LEN: usize = 64;
 const CLIP_LEN: usize = 77;
@@ -133,7 +133,11 @@ impl Embedder {
         let model = paths.model;
         let size = model.image_size();
         let vsize = format!("1x3x{size}x{size}");
-        let tlen = if model.is_clip() { CLIP_LEN } else { SIGLIP_LEN };
+        let tlen = if model.is_clip() {
+            CLIP_LEN
+        } else {
+            SIGLIP_LEN
+        };
         let tsize = format!("1x{tlen}");
         let vision_profiles = [InputProfile {
             name: "pixel_values".into(),
@@ -153,12 +157,7 @@ impl Embedder {
             &format!("{model}-vision"),
             &vision_profiles,
         )?;
-        let (text, _) = load_session(
-            &paths.text,
-            ep,
-            &format!("{model}-text"),
-            &text_profiles,
-        )?;
+        let (text, _) = load_session(&paths.text, ep, &format!("{model}-text"), &text_profiles)?;
         let tok = if model.is_clip() {
             Tok::Clip(Box::new(ClipTokenizer::load(&paths.tokenizer)?))
         } else {
@@ -205,7 +204,17 @@ impl Embedder {
         if center {
             draw_shortest_center_crop(crop, rect, size, norm, &mut self.img_buf, 0);
         } else {
-            draw_resized(crop, rect, size, size, size, size * size, 0, norm, &mut self.img_buf);
+            draw_resized(
+                crop,
+                rect,
+                size,
+                size,
+                size,
+                size * size,
+                0,
+                norm,
+                &mut self.img_buf,
+            );
         }
     }
 

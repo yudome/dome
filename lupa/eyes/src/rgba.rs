@@ -114,7 +114,11 @@ pub(crate) fn draw_resized(
     let data = &frame.data;
     let inv = [1.0 / norm.std[0], 1.0 / norm.std[1], 1.0 / norm.std[2]];
     let sc = [inv[0] / 255.0, inv[1] / 255.0, inv[2] / 255.0];
-    let off = [-norm.mean[0] * inv[0], -norm.mean[1] * inv[1], -norm.mean[2] * inv[2]];
+    let off = [
+        -norm.mean[0] * inv[0],
+        -norm.mean[1] * inv[1],
+        -norm.mean[2] * inv[2],
+    ];
     let gx0 = x0 as usize;
     let gy0 = y0 as usize;
     if sw == dw && sh == dh && gx0 + dw <= fw && gy0 + dh <= fh {
@@ -201,7 +205,11 @@ pub(crate) fn draw_shortest_center_crop(
     let data = &frame.data;
     let inv = [1.0 / norm.std[0], 1.0 / norm.std[1], 1.0 / norm.std[2]];
     let sc = [inv[0] / 255.0, inv[1] / 255.0, inv[2] / 255.0];
-    let off = [-norm.mean[0] * inv[0], -norm.mean[1] * inv[1], -norm.mean[2] * inv[2]];
+    let off = [
+        -norm.mean[0] * inv[0],
+        -norm.mean[1] * inv[1],
+        -norm.mean[2] * inv[2],
+    ];
     let plane = size * size;
     let sx_scale = sw / scaled_w;
     let sy_scale = sh / scaled_h;

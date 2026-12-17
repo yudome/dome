@@ -39,8 +39,8 @@ impl Pipeline {
     }
 
     pub fn try_new(ocr: Ocr) -> Result<Self> {
-        let detector = DfineDetector::from_default(ocr.ep())?
-            .map(|d| Box::new(d) as Box<dyn Detector + Send>);
+        let detector =
+            DfineDetector::from_default(ocr.ep())?.map(|d| Box::new(d) as Box<dyn Detector + Send>);
         Ok(Self {
             ocr,
             detector,
@@ -91,11 +91,7 @@ impl Pipeline {
         &mut self.index
     }
 
-    pub fn process_tiles(
-        &mut self,
-        frame: &Rgba,
-        changed_tiles: &[Rect],
-    ) -> Result<Vec<Detected>> {
+    pub fn process_tiles(&mut self, frame: &Rgba, changed_tiles: &[Rect]) -> Result<Vec<Detected>> {
         self.process_tiles_for(self.window, frame, changed_tiles)
     }
 
@@ -133,10 +129,7 @@ impl Pipeline {
             base.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
             let mut deduped: Vec<Detected> = Vec::with_capacity(base.len());
             for d in base {
-                if deduped
-                    .iter()
-                    .any(|k| k.rect.iou(&d.rect) >= 0.5)
-                {
+                if deduped.iter().any(|k| k.rect.iou(&d.rect) >= 0.5) {
                     continue;
                 }
                 deduped.push(d);
@@ -248,4 +241,51 @@ fn fuse(
     }
     base.extend(leftover);
     (base, sources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detected(rect: Rect, kind: ElementKind, text: Option<&str>) -> Detected {
+        Detected {
+            rect,
+            kind,
+            score: 0.9,
+            text: text.map(str::to_owned),
+            icon_label: None,
+        }
+    }
+
+    fn text_box(rect: Rect, text: &str) -> TextBox {
+        TextBox {
+            rect,
+            text: text.to_owned(),
+            score: 0.8,
+        }
+    }
+
+    #[test]
+    fn fuse_keeps_sources_and_attaches_text() {
+        let base = vec![detected(
+            Rect::new(0, 0, 100, 40),
+            ElementKind::Button,
+            None,
+        )];
+        let ocr = vec![text_box(Rect::new(10, 10, 30, 12), "Apply")];
+        let (found, sources) = fuse(base, vec![Source::Detector], ocr);
+        assert_eq!(sources, vec![Source::Detector]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].text.as_deref(), Some("Apply"));
+    }
+
+    #[test]
+    fn fuse_tags_leftover_ocr_as_ocr() {
+        let ocr = vec![text_box(Rect::new(5, 5, 20, 10), "Other")];
+        let (found, sources) = fuse(Vec::new(), Vec::new(), ocr);
+        assert_eq!(sources, vec![Source::Ocr]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, ElementKind::Text);
+        assert_eq!(found[0].text.as_deref(), Some("Other"));
+    }
 }

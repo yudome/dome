@@ -242,9 +242,7 @@ fn split_clip(text: &str) -> Vec<String> {
             let rest: String = chars[i + 1..].iter().collect::<String>().to_lowercase();
             let mut matched = None;
             for suf in ["s", "t", "re", "ve", "m", "ll", "d"] {
-                if rest.starts_with(suf)
-                    && matched.is_none_or(|(l, _)| suf.len() > l)
-                {
+                if rest.starts_with(suf) && matched.is_none_or(|(l, _)| suf.len() > l) {
                     matched = Some((suf.len(), suf.len()));
                 }
             }

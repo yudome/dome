@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use ort::session::Session;
 use ort::value::TensorRef;
 
-use crate::error::{EyesError, Result};
-use crate::model::{load_session, Ep, InputProfile};
-use crate::rgba::{draw_resized, Rgba, BGR_HALF, BGR_IMAGENET};
 use crate::Rect;
+use crate::error::{EyesError, Result};
+use crate::model::{Ep, InputProfile, load_session};
+use crate::rgba::{BGR_HALF, BGR_IMAGENET, Rgba, draw_resized};
 
 const REC_H: usize = 48;
 const REC_MAX_W: usize = 1920;
@@ -105,10 +105,8 @@ impl RecBucket {
     fn warm(&mut self) -> Result<()> {
         let total = self.batch * 3 * REC_H * self.width;
         self.buf[..total].fill(0.0);
-        let input = TensorRef::from_array_view((
-            [self.batch, 3, REC_H, self.width],
-            &self.buf[..total],
-        ))?;
+        let input =
+            TensorRef::from_array_view(([self.batch, 3, REC_H, self.width], &self.buf[..total]))?;
         let _ = self.session.run(ort::inputs![input])?;
         Ok(())
     }
@@ -217,8 +215,7 @@ impl Ocr {
             opt: tile_shape.clone(),
             max: tile_shape,
         }];
-        let (det_full, det_ep) =
-            load_session(&paths.det, ep, "det-full", &det_full_profiles)?;
+        let (det_full, det_ep) = load_session(&paths.det, ep, "det-full", &det_full_profiles)?;
         let (det_tile, _) = load_session(&paths.det, ep, "det-tile", &det_tile_profiles)?;
         let mut recs = Vec::with_capacity(BUCKETS.len());
         for &(width, batch) in BUCKETS {
@@ -229,8 +226,7 @@ impl Ocr {
                 opt: shape.clone(),
                 max: shape,
             }];
-            let (session, _) =
-                load_session(&paths.rec, ep, &format!("rec-{width}"), &profiles)?;
+            let (session, _) = load_session(&paths.rec, ep, &format!("rec-{width}"), &profiles)?;
             recs.push(RecBucket {
                 width,
                 batch,
@@ -431,7 +427,10 @@ fn argmax_row(row: &[f32]) -> (usize, f32) {
     let mut val = f32::NEG_INFINITY;
     let mut i = 0;
     while i + 16 <= n {
-        let m = row[i..i + 16].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let m = row[i..i + 16]
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max);
         if m > val {
             val = m;
         }
@@ -507,12 +506,7 @@ fn output_is_probs(data: &[f32], classes: usize) -> bool {
     m <= 1.0001 && (sum - 1.0).abs() < 0.05
 }
 
-fn decode_ctc_probs(
-    data: &[f32],
-    t_len: usize,
-    classes: usize,
-    dict: &[String],
-) -> (String, f32) {
+fn decode_ctc_probs(data: &[f32], t_len: usize, classes: usize, dict: &[String]) -> (String, f32) {
     let mut text = String::new();
     let mut score = 0.0f32;
     let mut count = 0u32;
@@ -529,20 +523,11 @@ fn decode_ctc_probs(
             last = idx;
         }
     }
-    let score = if count > 0 {
-        score / count as f32
-    } else {
-        0.0
-    };
+    let score = if count > 0 { score / count as f32 } else { 0.0 };
     (text, score)
 }
 
-fn decode_ctc_logits(
-    data: &[f32],
-    t_len: usize,
-    classes: usize,
-    dict: &[String],
-) -> (String, f32) {
+fn decode_ctc_logits(data: &[f32], t_len: usize, classes: usize, dict: &[String]) -> (String, f32) {
     let mut text = String::new();
     let mut score = 0.0f32;
     let mut count = 0u32;
@@ -563,11 +548,7 @@ fn decode_ctc_logits(
             last = idx;
         }
     }
-    let score = if count > 0 {
-        score / count as f32
-    } else {
-        0.0
-    };
+    let score = if count > 0 { score / count as f32 } else { 0.0 };
     (text, score)
 }
 
@@ -666,7 +647,6 @@ fn postprocess_det(
     rects.sort_unstable_by_key(|r| (r.y, r.x));
     rects
 }
-
 
 fn load_dict(path: &Path) -> Result<Vec<String>> {
     let data = std::fs::read_to_string(path)?;

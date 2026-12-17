@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use ort::environment::Environment;
 use ort::ep;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
+use ort::session::builder::GraphOptimizationLevel;
 
 use crate::error::{EyesError, Result};
 
@@ -51,9 +51,7 @@ pub struct InputProfile {
 }
 
 pub(crate) fn ort_env() -> Result<Environment> {
-    lupa_ortenv::env()
-        .cloned()
-        .map_err(EyesError::Model)
+    lupa_ortenv::env().cloned().map_err(EyesError::Model)
 }
 
 fn cache_dir() -> PathBuf {
@@ -76,9 +74,8 @@ fn trt_present() -> bool {
     {
         return true;
     }
-    std::env::var_os("LD_LIBRARY_PATH").is_some_and(|v| {
-        std::env::split_paths(&v).any(|d| d.join("libnvinfer.so.10").exists())
-    })
+    std::env::var_os("LD_LIBRARY_PATH")
+        .is_some_and(|v| std::env::split_paths(&v).any(|d| d.join("libnvinfer.so.10").exists()))
 }
 
 fn candidates(requested: Ep) -> Vec<Ep> {
@@ -134,9 +131,9 @@ fn try_session(
         Ep::Auto => unreachable!(),
     };
     builder = builder.with_optimization_level(GraphOptimizationLevel::All)?;
-    let session = builder.commit_from_file(model).map_err(|e| {
-        EyesError::Model(format!("{} ({ep}): {e}", model.display()))
-    })?;
+    let session = builder
+        .commit_from_file(model)
+        .map_err(|e| EyesError::Model(format!("{} ({ep}): {e}", model.display())))?;
     Ok(session)
 }
 
@@ -159,5 +156,7 @@ pub(crate) fn load_session(
             Err(e) => last = Some(e),
         }
     }
-    Err(last.unwrap_or_else(|| EyesError::Model(format!("no execution provider for {}", model.display()))))
+    Err(last.unwrap_or_else(|| {
+        EyesError::Model(format!("no execution provider for {}", model.display()))
+    }))
 }
