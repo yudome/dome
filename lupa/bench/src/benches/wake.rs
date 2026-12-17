@@ -13,7 +13,6 @@ use lupa_core::proto::{InputOp, op};
 use lupa_core::ring::Ring;
 use lupa_ears::capture::{CHUNK_NS, CHUNK_SAMPLES};
 use lupa_ears::models::ModelPaths;
-use lupa_ears::predictive::PredictiveModel;
 use lupa_ears::resample::to_16k;
 use lupa_ears::{Ears, EarsConfig, Event};
 use lupa_eyes::{Detection, ElementIndex, ElementKind, Rect};
@@ -226,7 +225,6 @@ fn measure_wake() -> Option<WakeResults> {
     }
     let config = EarsConfig {
         models: ModelPaths::default(),
-        predictive_model: Some(PredictiveModel::Foreword),
         eot_model: None,
         ..EarsConfig::default()
     };
