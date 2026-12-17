@@ -24,6 +24,7 @@ const max_window = 128;
 const max_action = 128;
 const max_label = 128;
 const max_phrase = 128;
+const max_arg = 16;
 const max_transcript = 4096;
 const max_partial = 1024;
 const max_send = 4096;
@@ -53,10 +54,19 @@ const Stroke = struct {
 	fading: bool,
 };
 
+const CommandArg = enum {
+	target,
+	number,
+	text,
+	none,
+};
+
 const Command = struct {
 	id: []u8,
 	label: []u8,
 	phrases: [][]u8,
+	arg: CommandArg = .none,
+	risky: bool = false,
 };
 
 const Target = struct {
@@ -97,6 +107,8 @@ const CommandOut = struct {
 	id: []const u8,
 	label: []const u8,
 	phrases: [][]u8,
+	arg: []const u8,
+	risky: bool,
 };
 
 const ConfirmOut = struct {
@@ -277,6 +289,8 @@ pub const Lupa = struct {
 			.id = command.id,
 			.label = command.label,
 			.phrases = command.phrases,
+			.arg = @tagName(command.arg),
+			.risky = command.risky,
 		};
 
 		const out = Out{
@@ -751,11 +765,18 @@ fn parseCommand(allocator: Allocator, value: json.Value) !Command {
 		.id = &.{},
 		.label = &.{},
 		.phrases = &.{},
+		.arg = .none,
+		.risky = false,
 	};
 	errdefer freeCommand(allocator, command);
 
 	command.id = try dupeText(allocator, try requiredText(value, "id", max_id, false));
 	if (try optString(value, "label", max_label)) |text| command.label = try dupeText(allocator, text);
+	if (json.field(value, "arg")) |field| {
+		const text = try textValue(field, max_arg, false);
+		command.arg = std.meta.stringToEnum(CommandArg, text) orelse return error.Invalid;
+	}
+	command.risky = try optBool(value, "risky") orelse false;
 	if (json.field(value, "phrases")) |field| {
 		if (field != .array) return error.Invalid;
 		const items = field.array.items;
@@ -946,7 +967,7 @@ test "state merges partial updates and renders the snapshot shape" {
 		\\"transcript":"hello","partial":"hel","agents":[{"id":"a1","name":"Agent 1","color":2,"status":"working","window":"0x1","cursor":{"x":10.5,"y":20,"visible":true}}],
 		\\"target":{"window":"0x1","agent":"a1"},"strokes":[{"id":"s1","agent":"a1","points":[[1,2],[3,4]],"fading":true}],
 		\\"confirm":{"id":"c1","agent":"a1","action":"send mail","deadlineMs":123456},"autonomous":true,
-		\\"commands":[{"id":"open","label":"Open","phrases":["open it"]}]}
+		\\"commands":[{"id":"open","label":"Open","phrases":["open it"],"arg":"target","risky":true}]}
 	);
 	try std.testing.expectEqualStrings("{}", try lupa.call("state", first.value, a));
 
@@ -1002,6 +1023,58 @@ test "state merges partial updates and renders the snapshot shape" {
 	try std.testing.expectEqual(@as(usize, 1), commands.len);
 	try std.testing.expectEqualStrings("Open", json.textAt(commands[0], "label"));
 	try std.testing.expectEqualStrings("open it", json.listAt(commands[0], "phrases")[0].string);
+	try std.testing.expectEqualStrings("target", json.textAt(commands[0], "arg"));
+	try std.testing.expect(json.flag(commands[0], "risky"));
+}
+
+test "commands stay until a state push omits them or clears them" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	var hub: Hub = .{ .allocator = allocator, .io = io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+	var lupa: Lupa = .{
+		.allocator = allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
+	};
+	defer lupa.close();
+	try hub.add(lupa.provider());
+
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const first = try json.parse(a, "{\"commands\":[{\"id\":\"click\",\"label\":\"Click\",\"phrases\":[\"click\"],\"arg\":\"target\",\"risky\":false},{\"id\":\"type\",\"label\":\"Type\",\"phrases\":[\"type\"]}]}");
+	_ = try lupa.call("state", first.value, a);
+
+	const omitted = try json.parse(a, "{\"transcript\":\"next\"}");
+	_ = try lupa.call("state", omitted.value, a);
+
+	const body = try hub.snapshot(a);
+	var commands = json.listAt(json.field((try json.parse(a, body)).value, "lupa").?, "commands");
+	try std.testing.expectEqual(@as(usize, 2), commands.len);
+	try std.testing.expectEqualStrings("click", json.textAt(commands[0], "id"));
+	try std.testing.expectEqualStrings("target", json.textAt(commands[0], "arg"));
+	try std.testing.expectEqualStrings("type", json.textAt(commands[1], "id"));
+	try std.testing.expectEqualStrings("none", json.textAt(commands[1], "arg"));
+	try std.testing.expect(!json.flag(commands[1], "risky"));
+
+	const invalid = try json.parse(a, "{\"commands\":[{\"id\":\"bad\",\"arg\":\"bogus\"}]}");
+	try std.testing.expectError(error.Invalid, lupa.call("state", invalid.value, a));
+	const unchanged = try hub.snapshot(a);
+	commands = json.listAt(json.field((try json.parse(a, unchanged)).value, "lupa").?, "commands");
+	try std.testing.expectEqual(@as(usize, 2), commands.len);
+
+	const cleared = try json.parse(a, "{\"commands\":[]}");
+	_ = try lupa.call("state", cleared.value, a);
+	const empty = try hub.snapshot(a);
+	commands = json.listAt(json.field((try json.parse(a, empty)).value, "lupa").?, "commands");
+	try std.testing.expectEqual(@as(usize, 0), commands.len);
 }
 
 test "caps and invalid state or cursor updates are rejected without changing state" {
