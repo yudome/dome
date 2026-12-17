@@ -7,7 +7,6 @@ pub mod mel;
 pub mod models;
 pub mod predictive;
 pub mod resample;
-pub mod stt;
 pub mod vad;
 pub mod wake;
 
@@ -23,14 +22,13 @@ use eot::{EotModel, EndOfTurn};
 use error::EarsError;
 use gate::EnergyGate;
 use models::{ensure_files, EOT_FILES, ModelPaths, VAD_FILES, WAKE_FILES};
-use predictive::{PredictiveModel, PredictiveStt};
+use predictive::PredictiveStt;
 use vad::Vad;
 use wake::WakeWord;
 
 #[derive(Clone, Debug)]
 pub struct EarsConfig {
     pub models: ModelPaths,
-    pub predictive_model: Option<PredictiveModel>,
     pub wake_threshold: f32,
     pub wake_activates: bool,
     pub eot_model: Option<EotModel>,
@@ -40,7 +38,6 @@ impl Default for EarsConfig {
     fn default() -> Self {
         Self {
             models: ModelPaths::default(),
-            predictive_model: Some(PredictiveModel::default()),
             wake_threshold: 0.5,
             wake_activates: true,
             eot_model: Some(EotModel::SmartTurn),
@@ -191,17 +188,14 @@ impl Ears {
             return Ok(());
         }
         let config = self.config.clone();
-        let predictive = config
-            .predictive_model
-            .map(|model| PredictiveStt::new(model.dir(&config.models)))
-            .transpose()?;
+        let predictive = PredictiveStt::new(&config.models.foreword)?;
         let eot = if let Some(model) = config.eot_model {
             ensure_files(&config.models.root, EOT_FILES)?;
             Some(EndOfTurn::new(model, &config.models.smart_turn)?)
         } else {
             None
         };
-        self.predictive = predictive;
+        self.predictive = Some(predictive);
         self.eot = eot;
         self.heavy_loaded = true;
         Ok(())

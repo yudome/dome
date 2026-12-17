@@ -53,7 +53,6 @@ pub struct ModelPaths {
     pub wake: PathBuf,
     pub vad: PathBuf,
     pub smart_turn: PathBuf,
-    pub earlybird: PathBuf,
     pub foreword: PathBuf,
 }
 
@@ -83,7 +82,6 @@ impl ModelPaths {
             wake: join(wake_rel),
             vad: join(VAD_FILES[0].rel),
             smart_turn: join(EOT_FILES[0].rel),
-            earlybird: join("stt/earlybird-stock"),
             foreword: join(foreword_rel),
             root,
         }

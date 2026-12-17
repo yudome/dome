@@ -26,22 +26,6 @@ type NamedInputs<'a> = Vec<(String, SessionInputValue<'a>)>;
 type CrossKv = Vec<(Vec<f32>, Vec<f32>)>;
 type DecoderOutputs = (Vec<f32>, Vec<Vec<f32>>, Vec<Vec<f32>>);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PredictiveModel {
-    Earlybird,
-    #[default]
-    Foreword,
-}
-
-impl PredictiveModel {
-    pub fn dir(self, paths: &ModelPaths) -> &Path {
-        match self {
-            Self::Earlybird => &paths.earlybird,
-            Self::Foreword => &paths.foreword,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct WordPrediction {
     pub word: String,
@@ -669,10 +653,8 @@ fn prob_of(row: &[f32], token: i64) -> f32 {
 pub fn transcribe_predictive_with(
     paths: &ModelPaths,
     samples_16k: &[f32],
-    model: PredictiveModel,
 ) -> Result<(String, Vec<WordPrediction>), EarsError> {
-    let dir = model.dir(paths);
-    let mut stt = PredictiveStt::new(dir)?;
+    let mut stt = PredictiveStt::new(&paths.foreword)?;
     let chunks = stt.feed(samples_16k)?;
     let last = chunks.last().cloned();
     let fin = stt.finish()?;
@@ -691,7 +673,6 @@ pub fn transcribe_predictive_with(
 
 pub fn transcribe_predictive(
     samples_16k: &[f32],
-    model: PredictiveModel,
 ) -> Result<(String, Vec<WordPrediction>), EarsError> {
-    transcribe_predictive_with(&ModelPaths::default(), samples_16k, model)
+    transcribe_predictive_with(&ModelPaths::default(), samples_16k)
 }

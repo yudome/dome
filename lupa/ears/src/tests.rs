@@ -6,7 +6,6 @@ use crate::api::transcribe;
 use crate::capture::CHUNK_SAMPLES;
 use crate::eot::{EotModel, EndOfTurn};
 use crate::models::{ensure_files, ModelPaths, EOT_FILES, VAD_FILES};
-use crate::stt::SttModelKind;
 use crate::test_audio::{concat, espeak, read_audio_16k, silence};
 use crate::vad::Vad;
 use crate::{Ears, EarsConfig, Event, wake::WakeWord};
@@ -118,7 +117,6 @@ fn eval_idle_listening_cpu() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
         let config = EarsConfig {
-            predictive_model: None,
             wake_activates: false,
             eot_model: None,
             ..Default::default()
@@ -328,11 +326,7 @@ fn ears_predictive_emits_partials_and_final() {
     let _guard = heavy();
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
-    let config = EarsConfig {
-        predictive_model: Some(crate::predictive::PredictiveModel::Foreword),
-        ..Default::default()
-    };
-    let mut ears = Ears::new(config, move |event| sink.lock().unwrap().push(event)).unwrap();
+    let mut ears = Ears::new(EarsConfig::default(), move |event| sink.lock().unwrap().push(event)).unwrap();
     ears.push_to_talk(true).unwrap();
     let audio = crate::test_audio::espeak_rate("hello world turn on the lights", 120);
     ears.feed(&audio, 0).unwrap();
@@ -369,15 +363,9 @@ fn ears_predictive_emits_partials_and_final() {
     println!("predictive finals: {finals:?}");
     assert!(!finals.is_empty());
     assert!(finals.iter().any(|text| text.contains("lights")), "{finals:?}");
-    let dispatched = transcribe(&audio, SttModelKind::Foreword).unwrap();
-    println!("api dispatch Foreword: {dispatched}");
+    let dispatched = transcribe(&audio).unwrap();
+    println!("api transcribe: {dispatched}");
     assert!(dispatched.to_lowercase().contains("world"), "{dispatched}");
-    let dispatched_earlybird = transcribe(&audio, SttModelKind::Earlybird).unwrap();
-    println!("api dispatch Earlybird: {dispatched_earlybird}");
-    assert!(
-        dispatched_earlybird.to_lowercase().contains("lights"),
-        "{dispatched_earlybird}"
-    );
 }
 
 
@@ -464,33 +452,28 @@ fn eval_predictive_models() {
     let _guard = heavy();
     let models = ModelPaths::default();
     let audio = espeak("hello world turn on the lights");
-    for (name, model) in [
-        ("earlybird", crate::predictive::PredictiveModel::Earlybird),
-        ("foreword", crate::predictive::PredictiveModel::Foreword),
-    ] {
-        let dir = model.dir(&models);
-        if !dir.join("encoder_step.onnx").is_file() {
-            println!("{name}: no onnx in {}", dir.display());
-            continue;
-        }
-        let mut stt = crate::predictive::PredictiveStt::new(dir).unwrap();
-        let start = Instant::now();
-        let updates = stt.feed(&audio).unwrap();
-        let fin = stt.finish().unwrap();
-        let elapsed = start.elapsed().as_secs_f64();
-        let last = updates.last().unwrap();
-        println!(
-            "{name}: dir={} steps={} rtf~{:.3} text={:?} words={:?}",
-            dir.display(),
-            updates.len(),
-            elapsed / (audio.len() as f64 / 16000.0),
-            fin.text,
-            fin.words
-        );
-        assert!(!last.words.is_empty() || !fin.words.is_empty());
-        let lower = fin.text.to_lowercase();
-        assert!(lower.contains("world") && lower.contains("lights"), "{name}: {}", fin.text);
+    let dir = &models.foreword;
+    if !dir.join("encoder_step.onnx").is_file() {
+        println!("foreword: no onnx in {}", dir.display());
+        return;
     }
+    let mut stt = crate::predictive::PredictiveStt::new(dir).unwrap();
+    let start = Instant::now();
+    let updates = stt.feed(&audio).unwrap();
+    let fin = stt.finish().unwrap();
+    let elapsed = start.elapsed().as_secs_f64();
+    let last = updates.last().unwrap();
+    println!(
+        "foreword: dir={} steps={} rtf~{:.3} text={:?} words={:?}",
+        dir.display(),
+        updates.len(),
+        elapsed / (audio.len() as f64 / 16000.0),
+        fin.text,
+        fin.words
+    );
+    assert!(!last.words.is_empty() || !fin.words.is_empty());
+    let lower = fin.text.to_lowercase();
+    assert!(lower.contains("world") && lower.contains("lights"), "foreword: {}", fin.text);
 }
 
 #[test]
@@ -498,7 +481,7 @@ fn eval_predictive_models() {
 fn foreword_lupa_real_model() {
     let _guard = heavy();
     let paths = ModelPaths::default();
-    let dir = crate::predictive::PredictiveModel::Foreword.dir(&paths);
+    let dir = &paths.foreword;
     assert!(dir.ends_with("foreword-lupa"), "resolved {}", dir.display());
     let audio = espeak("hello world turn on the lights");
     let mut stt = crate::predictive::PredictiveStt::new(dir).unwrap();
@@ -762,21 +745,17 @@ fn report_latency(label: &str, latencies: &[f64]) {
 }
 
 
-fn eval_predictive_wer(model: crate::predictive::PredictiveModel, label: &str) {
+fn eval_predictive_wer(label: &str) {
     let limit = std::env::var("LUPA_WER_LIMIT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(50usize);
-    eval_predictive_wer_limit(model, label, limit);
+    eval_predictive_wer_limit(label, limit);
 }
 
-fn eval_predictive_wer_limit(
-    model: crate::predictive::PredictiveModel,
-    label: &str,
-    limit: usize,
-) {
+fn eval_predictive_wer_limit(label: &str, limit: usize) {
     let paths = ModelPaths::default();
-    let dir = model.dir(&paths).to_path_buf();
+    let dir = &paths.foreword;
     if !dir.join("encoder_step.onnx").is_file() {
         println!("wer {label}: missing onnx in {}", dir.display());
         return;
@@ -790,7 +769,7 @@ fn eval_predictive_wer_limit(
         .iter()
         .map(|(path, transcript)| (read_audio_16k(path), transcript.clone()))
         .collect();
-    let mut stt = crate::predictive::PredictiveStt::new(&dir).unwrap();
+    let mut stt = crate::predictive::PredictiveStt::new(dir).unwrap();
     let start = Instant::now();
     let mut total_words = 0usize;
     let mut total_errors = 0usize;
@@ -851,34 +830,19 @@ fn eval_predictive_wer_limit(
 #[ignore]
 fn eval_wer_predictive_50() {
     let _guard = heavy();
-    eval_predictive_wer(crate::predictive::PredictiveModel::Earlybird, "earlybird");
-    eval_predictive_wer(crate::predictive::PredictiveModel::Foreword, "foreword");
-}
-
-#[test]
-#[ignore]
-fn eval_wer_predictive_earlybird_50() {
-    let _guard = heavy();
-    eval_predictive_wer(crate::predictive::PredictiveModel::Earlybird, "earlybird");
+    eval_predictive_wer("foreword");
 }
 
 #[test]
 #[ignore]
 fn eval_wer_predictive_foreword_50() {
     let _guard = heavy();
-    eval_predictive_wer(crate::predictive::PredictiveModel::Foreword, "foreword");
-}
-
-#[test]
-#[ignore]
-fn eval_predictive_latency_earlybird() {
-    let _guard = heavy();
-    eval_predictive_wer_limit(crate::predictive::PredictiveModel::Earlybird, "earlybird-10", 10);
+    eval_predictive_wer("foreword");
 }
 
 #[test]
 #[ignore]
 fn eval_predictive_latency_foreword() {
     let _guard = heavy();
-    eval_predictive_wer_limit(crate::predictive::PredictiveModel::Foreword, "foreword-10", 10);
+    eval_predictive_wer_limit("foreword-10", 10);
 }
