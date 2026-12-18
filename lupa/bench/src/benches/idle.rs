@@ -32,7 +32,7 @@ struct EngineSample {
     cpu_percent: f64,
 }
 
-fn engine_binary() -> Result<PathBuf, String> {
+pub(crate) fn engine_binary() -> Result<PathBuf, String> {
     if let Some(value) = std::env::var_os("LUPA_BENCH_ENGINE") {
         let path = PathBuf::from(value);
         if path.is_file() {
@@ -53,6 +53,25 @@ fn engine_binary() -> Result<PathBuf, String> {
             path.display()
         ))
     }
+}
+
+pub(crate) fn engine_command(binary: &Path, socket: &Path) -> Command {
+    let mut command = Command::new(binary);
+    command.env("LUPA_ENGINE_SOCKET", socket);
+    if let Some(parent) = binary.parent() {
+        let mut library_paths = vec![parent.to_path_buf()];
+        if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
+            for path in std::env::split_paths(&existing) {
+                if path != parent {
+                    library_paths.push(path);
+                }
+            }
+        }
+        if let Ok(joined) = std::env::join_paths(library_paths) {
+            command.env("LD_LIBRARY_PATH", joined);
+        }
+    }
+    command
 }
 
 fn clock_ticks_per_second() -> u64 {
@@ -88,21 +107,7 @@ fn measure_engine(binary: &Path) -> Option<EngineSample> {
     let socket =
         std::env::temp_dir().join(format!("lupa-bench-engine-{}.sock", std::process::id()));
     let _ = fs::remove_file(&socket);
-    let mut command = Command::new(binary);
-    command.env("LUPA_ENGINE_SOCKET", &socket);
-    if let Some(parent) = binary.parent() {
-        let mut library_paths = vec![parent.to_path_buf()];
-        if let Some(existing) = std::env::var_os("LD_LIBRARY_PATH") {
-            for path in std::env::split_paths(&existing) {
-                if path != parent {
-                    library_paths.push(path);
-                }
-            }
-        }
-        if let Ok(joined) = std::env::join_paths(library_paths) {
-            command.env("LD_LIBRARY_PATH", joined);
-        }
-    }
+    let mut command = engine_command(binary, &socket);
     let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

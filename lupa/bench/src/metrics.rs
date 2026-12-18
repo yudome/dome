@@ -2,6 +2,8 @@
 pub enum Unit {
     Ms,
     ClicksPerMin,
+    MovesPerMin,
+    Wpm,
     Percent,
     Mb,
     Count,
@@ -12,6 +14,8 @@ impl Unit {
         match self {
             Self::Ms => "ms",
             Self::ClicksPerMin => "clicks/min",
+            Self::MovesPerMin => "moves/min",
+            Self::Wpm => "WPM",
             Self::Percent => "%",
             Self::Mb => "MB",
             Self::Count => "",
@@ -22,6 +26,8 @@ impl Unit {
         let number = match self {
             Self::Ms => format!("{value:.3}"),
             Self::ClicksPerMin => format!("{value:.0}"),
+            Self::MovesPerMin => format!("{value:.1}"),
+            Self::Wpm => format!("{value:.1}"),
             Self::Percent => format!("{value:.2}"),
             Self::Mb => format!("{value:.1}"),
             Self::Count => format!("{value:.0}"),
@@ -95,12 +101,68 @@ const fn gate(stat: Stat, gate: f64, target: f64) -> GateSpec {
     GateSpec { stat, gate, target: Some(target) }
 }
 
+const fn gate_p99(gate: f64) -> GateSpec {
+    GateSpec { stat: Stat::P99, gate, target: None }
+}
+
+const fn above(reference: f64) -> GateSpec {
+    GateSpec { stat: Stat::P50, gate: reference.next_up(), target: None }
+}
+
 pub const METRICS: &[MetricSpec] = &[
+    MetricSpec {
+        id: "agent.aim",
+        unit: Unit::ClicksPerMin,
+        direction: Direction::Higher,
+        gates: &[above(322.0)],
+    },
+    MetricSpec {
+        id: "agent.balloons",
+        unit: Unit::ClicksPerMin,
+        direction: Direction::Higher,
+        gates: &[],
+    },
+    MetricSpec {
+        id: "agent.2048",
+        unit: Unit::MovesPerMin,
+        direction: Direction::Higher,
+        gates: &[],
+    },
+    MetricSpec {
+        id: "agent.typing",
+        unit: Unit::Wpm,
+        direction: Direction::Higher,
+        gates: &[above(120.0)],
+    },
     MetricSpec {
         id: "wake.first_motion",
         unit: Unit::Ms,
         direction: Direction::Lower,
         gates: &[gate(Stat::P50, 100.0, 50.0), gate(Stat::P99, 150.0, 80.0)],
+    },
+    MetricSpec {
+        id: "wake.wakeword",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(6.5)],
+    },
+    MetricSpec {
+        id: "wake.vad",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(0.5)],
+    },
+    MetricSpec {
+        id: "wake.smart_turn",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(27.5)],
+    },
+    MetricSpec {
+        id: "wake.foreword",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(200.5)],
     },
     MetricSpec {
         id: "input.op_to_event",
@@ -121,16 +183,82 @@ pub const METRICS: &[MetricSpec] = &[
         gates: &[gate(Stat::P99, 16.0, 8.0)],
     },
     MetricSpec {
+        id: "eyes.ocr_det",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(10.5)],
+    },
+    MetricSpec {
+        id: "eyes.ocr_rec",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(2.5)],
+    },
+    MetricSpec {
+        id: "eyes.detector",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(7.0)],
+    },
+    MetricSpec {
+        id: "eyes.icon_embed",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(17.5)],
+    },
+    MetricSpec {
+        id: "memory.embedder",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(10_000.0)],
+    },
+    MetricSpec {
         id: "mind.first_motion",
         unit: Unit::Ms,
         direction: Direction::Lower,
-        gates: &[gate(Stat::P50, 700.0, 350.0)],
+        gates: &[gate(Stat::P50, 700.0, 350.0), gate_p99(150.0)],
     },
     MetricSpec {
-        id: "hands.click_target",
+        id: "mind.action",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(370.0)],
+    },
+    MetricSpec {
+        id: "mind.grounding",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(1420.0)],
+    },
+    MetricSpec {
+        id: "a11y.snapshot",
+        unit: Unit::Ms,
+        direction: Direction::Lower,
+        gates: &[gate_p99(190.0)],
+    },
+    MetricSpec {
+        id: "hands.wpm",
+        unit: Unit::Wpm,
+        direction: Direction::Higher,
+        gates: &[],
+    },
+    MetricSpec {
+        id: "hands.wpm.accuracy",
+        unit: Unit::Percent,
+        direction: Direction::Higher,
+        gates: &[gate(Stat::P50, 99.9, 100.0)],
+    },
+    MetricSpec {
+        id: "hands.clicks_per_min",
         unit: Unit::ClicksPerMin,
         direction: Direction::Higher,
-        gates: &[gate(Stat::P50, 300.0, 600.0)],
+        gates: &[],
+    },
+    MetricSpec {
+        id: "hands.clicks_per_min.accuracy",
+        unit: Unit::Percent,
+        direction: Direction::Higher,
+        gates: &[gate(Stat::P50, 100.0, 100.0)],
     },
     MetricSpec {
         id: "idle.cpu",
@@ -178,7 +306,7 @@ pub const METRICS: &[MetricSpec] = &[
         id: "wake.fast_path",
         unit: Unit::Ms,
         direction: Direction::Lower,
-        gates: &[],
+        gates: &[gate_p99(0.01)],
     },
     MetricSpec {
         id: "wake.first_click",
@@ -210,7 +338,6 @@ mod tests {
             "eyes.tile_to_index",
             "eyes.full_rescan",
             "mind.first_motion",
-            "hands.click_target",
             "idle.cpu",
             "idle.rss",
             "idle.vram",
@@ -225,10 +352,74 @@ mod tests {
     }
 
     #[test]
+    fn agent_throughput_must_beat_reference() {
+        use crate::baseline::{Verdict, evaluate};
+
+        for (id, reference) in [("agent.aim", 322.0_f64), ("agent.typing", 120.0)] {
+            let metric = spec(id).unwrap();
+            let check = |value| evaluate(metric.direction, metric.gates[0].gate, value, None);
+            assert_eq!(check(reference), Verdict::GateMiss);
+            assert_eq!(check(reference.next_up()), Verdict::Pass);
+        }
+        for id in ["agent.balloons", "agent.2048"] {
+            let metric = spec(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(metric.gates.is_empty(), "{id}");
+        }
+        assert_eq!(spec("agent.aim").unwrap().unit, Unit::ClicksPerMin);
+        assert_eq!(spec("agent.2048").unwrap().unit, Unit::MovesPerMin);
+        assert_eq!(spec("agent.typing").unwrap().unit, Unit::Wpm);
+    }
+
+    #[test]
+    fn latency_cases_have_p99_gates() {
+        for id in [
+            "mind.action",
+            "mind.grounding",
+            "a11y.snapshot",
+            "wake.wakeword",
+            "wake.vad",
+            "wake.smart_turn",
+            "wake.foreword",
+            "eyes.ocr_det",
+            "eyes.ocr_rec",
+            "eyes.detector",
+            "eyes.icon_embed",
+            "memory.embedder",
+            "wake.fast_path",
+        ] {
+            let metric = spec(id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(metric.unit, Unit::Ms, "{id}");
+            assert_eq!(metric.direction, Direction::Lower, "{id}");
+            assert_eq!(metric.gates.len(), 1, "{id}");
+            assert_eq!(metric.gates[0].stat, Stat::P99, "{id}");
+            assert!(metric.gates[0].gate > 0.0, "{id}");
+        }
+        let first = spec("mind.first_motion").unwrap();
+        assert!(first.gates.iter().any(|gate| gate.stat == Stat::P50 && gate.gate == 700.0));
+        assert!(first.gates.iter().any(|gate| gate.stat == Stat::P99 && gate.gate > 0.0));
+    }
+
+    #[test]
+    fn hands_accuracy_floor_only_gates_accuracy() {
+        assert!(spec("hands.wpm").unwrap().gates.is_empty());
+        assert!(spec("hands.clicks_per_min").unwrap().gates.is_empty());
+        let wpm = spec("hands.wpm.accuracy").unwrap().gates;
+        assert_eq!(wpm.len(), 1);
+        assert_eq!(wpm[0].gate, 99.9);
+        assert_eq!(wpm[0].stat, Stat::P50);
+        let clicks = spec("hands.clicks_per_min.accuracy").unwrap().gates;
+        assert_eq!(clicks.len(), 1);
+        assert_eq!(clicks[0].gate, 100.0);
+        assert_eq!(clicks[0].stat, Stat::P50);
+    }
+
+    #[test]
     fn targets_are_stricter_than_gates() {
         for metric in METRICS {
             for gate in metric.gates {
-                let target = gate.target.expect("target");
+                let Some(target) = gate.target else {
+                    continue;
+                };
                 match metric.direction {
                     Direction::Lower => assert!(target <= gate.gate, "{}", metric.id),
                     Direction::Higher => assert!(target >= gate.gate, "{}", metric.id),

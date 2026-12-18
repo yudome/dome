@@ -180,7 +180,7 @@ mod tests {
     fn json_round_trip() {
         let mut baseline = Baseline::default();
         baseline.entries.insert("wake.first_motion@p50".into(), Entry { value: 42.5, streak: 2 });
-        baseline.entries.insert("hands.click_target@p50".into(), Entry { value: 640.0, streak: 0 });
+        baseline.entries.insert("hands.clicks_per_min@p50".into(), Entry { value: 640.0, streak: 0 });
         baseline.entries.insert("idle.rss@max".into(), Entry { value: 0.0001, streak: 1 });
         let body = baseline.to_json();
         assert_eq!(Baseline::from_json(&body).unwrap(), baseline);

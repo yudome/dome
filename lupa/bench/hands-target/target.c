@@ -47,6 +47,9 @@ struct Seat {
     uint32_t caps;
     int have_caps;
     int have_name;
+    double pointer_x;
+    double pointer_y;
+    int have_pointer;
 };
 
 static struct Seat seats[MAX_SEATS];
@@ -64,8 +67,11 @@ static void pointer_handle_enter(void *data, struct wl_pointer *pointer, uint32_
     (void)pointer;
     (void)serial;
     (void)surface;
+    seat->pointer_x = wl_fixed_to_double(sx);
+    seat->pointer_y = wl_fixed_to_double(sy);
+    seat->have_pointer = 1;
     log_line("P_ENTER %llu %s %.3f %.3f", (unsigned long long)now_ns(), seat_label(seat),
-             wl_fixed_to_double(sx), wl_fixed_to_double(sy));
+             seat->pointer_x, seat->pointer_y);
 }
 
 static void pointer_handle_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -74,6 +80,7 @@ static void pointer_handle_leave(void *data, struct wl_pointer *pointer, uint32_
     (void)pointer;
     (void)serial;
     (void)surface;
+    seat->have_pointer = 0;
     log_line("P_LEAVE %llu %s", (unsigned long long)now_ns(), seat_label(seat));
 }
 
@@ -82,8 +89,11 @@ static void pointer_handle_motion(void *data, struct wl_pointer *pointer, uint32
     struct Seat *seat = data;
     (void)pointer;
     (void)time;
+    seat->pointer_x = wl_fixed_to_double(sx);
+    seat->pointer_y = wl_fixed_to_double(sy);
+    seat->have_pointer = 1;
     log_line("P_MOTION %llu %s %.3f %.3f", (unsigned long long)now_ns(), seat_label(seat),
-             wl_fixed_to_double(sx), wl_fixed_to_double(sy));
+             seat->pointer_x, seat->pointer_y);
 }
 
 static void pointer_handle_button(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -92,8 +102,8 @@ static void pointer_handle_button(void *data, struct wl_pointer *pointer, uint32
     (void)pointer;
     (void)serial;
     (void)time;
-    log_line("P_BUTTON %llu %s %u %u", (unsigned long long)now_ns(), seat_label(seat), button,
-             state);
+    log_line("P_BUTTON %llu %s %u %u %.3f %.3f", (unsigned long long)now_ns(), seat_label(seat),
+             button, state, seat->pointer_x, seat->pointer_y);
 }
 
 static void pointer_handle_axis(void *data, struct wl_pointer *pointer, uint32_t time,

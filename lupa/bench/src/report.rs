@@ -4,13 +4,47 @@ use serde_json::{Map, Value, json};
 
 use crate::baseline::Verdict;
 use crate::metrics::{Direction, MetricSpec, Stat, Unit};
-use crate::runner::{GateCheck, MetricReport, Outcome};
+use crate::runner::{DetailTable, GateCheck, MetricReport, Outcome};
 
 fn write_row(state: &str, id: &str, stat: &str, value: &str, gate: &str, target: &str, baseline: &str) {
     println!(
         "{:<7} {:<30} {:<4} {:>14} {:>26} {:>24}  {}",
         state, id, stat, value, gate, target, baseline
     );
+}
+
+pub fn print_detail_table(table: &DetailTable) {
+    println!();
+    println!("{}", table.title);
+    let mut widths: Vec<usize> = table.headers.iter().map(|header| header.chars().count()).collect();
+    for row in &table.rows {
+        for (index, cell) in row.iter().enumerate() {
+            if index < widths.len() {
+                widths[index] = widths[index].max(cell.chars().count());
+            }
+        }
+    }
+    let print_cells = |cells: &[String]| {
+        let mut line = String::new();
+        for (index, cell) in cells.iter().enumerate() {
+            if index > 0 {
+                line.push_str("  ");
+            }
+            if index + 1 == cells.len() {
+                line.push_str(cell);
+            } else {
+                line.push_str(&format!("{cell:<width$}", width = widths[index].max(cell.chars().count())));
+            }
+        }
+        println!("{line}");
+    };
+    print_cells(&table.headers);
+    for row in &table.rows {
+        print_cells(row);
+    }
+    if !table.note.is_empty() {
+        println!("{}", table.note);
+    }
 }
 
 pub fn print_table(reports: &[MetricReport]) {
@@ -27,6 +61,20 @@ pub fn print_table(reports: &[MetricReport]) {
                 &targets_text(report.spec),
                 reason,
             ),
+            Outcome::Failed(reason) => write_row(
+                "FAIL",
+                report.spec.id,
+                "-",
+                "-",
+                &gates_text(report.spec),
+                &targets_text(report.spec),
+                reason,
+            ),
+            Outcome::Measured(_) if report.checks.is_empty() && report.details.is_some() => {
+                if let Some(details) = &report.details {
+                    print_detail_table(details);
+                }
+            }
             Outcome::Measured(stats) if report.checks.is_empty() => {
                 for stat in [Stat::P50, Stat::P99, Stat::Max] {
                     write_row("info", report.spec.id, stat.as_str(), &unit.format(stats.get(stat)), "-", "-", "");
@@ -76,8 +124,8 @@ fn delta_percent(direction: Direction, value: f64, baseline: f64) -> f64 {
 
 fn bound_text(direction: Direction, value: f64, unit: Unit) -> String {
     let sign = match direction {
-        Direction::Lower => '<',
-        Direction::Higher => '>',
+        Direction::Lower => "<=",
+        Direction::Higher => ">=",
     };
     format!("{sign} {}", unit.bound(value))
 }
@@ -89,8 +137,8 @@ fn gates_text(spec: &MetricSpec) -> String {
             out.push_str(", ");
         }
         let sign = match spec.direction {
-            Direction::Lower => '<',
-            Direction::Higher => '>',
+            Direction::Lower => "<=",
+            Direction::Higher => ">=",
         };
         write!(out, "{} {} {}", gate.stat.as_str(), sign, spec.unit.bound(gate.gate)).unwrap();
     }
@@ -111,8 +159,8 @@ fn targets_text(spec: &MetricSpec) -> String {
             out.push_str(", ");
         }
         let sign = match spec.direction {
-            Direction::Lower => '<',
-            Direction::Higher => '>',
+            Direction::Lower => "<=",
+            Direction::Higher => ">=",
         };
         write!(out, "{} {} {}", gate.stat.as_str(), sign, spec.unit.bound(target)).unwrap();
     }
@@ -154,6 +202,10 @@ pub fn to_json(reports: &[MetricReport]) -> String {
                     object.insert("status".into(), "skipped".into());
                     object.insert("reason".into(), reason.clone().into());
                 }
+                Outcome::Failed(reason) => {
+                    object.insert("status".into(), "failed".into());
+                    object.insert("reason".into(), reason.clone().into());
+                }
                 Outcome::Measured(stats) => {
                     object.insert("status".into(), "measured".into());
                     object.insert(
@@ -168,6 +220,17 @@ pub fn to_json(reports: &[MetricReport]) -> String {
                     );
                     if !report.checks.is_empty() {
                         object.insert("checks".into(), report.checks.iter().map(check_json).collect());
+                    }
+                    if let Some(details) = &report.details {
+                        object.insert(
+                            "details".into(),
+                            json!({
+                                "title": details.title,
+                                "headers": details.headers,
+                                "rows": details.rows,
+                                "note": details.note,
+                            }),
+                        );
                     }
                 }
             }
@@ -191,22 +254,42 @@ mod tests {
 
     #[test]
     fn json_report_parses_and_carries_skips() {
-        let reports = run_all(Some("hands.click_target"), &Baseline::default());
+        let reports = run_all(Some("agent.aim"), &Baseline::default());
         let body = to_json(&reports);
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["failed"], json!(false));
         let metrics = value["metrics"].as_array().unwrap();
         assert_eq!(metrics.len(), 1);
         assert_eq!(metrics[0]["status"], "skipped");
-        assert_eq!(metrics[0]["reason"], "not built");
+        assert!(metrics[0]["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
     }
 
     #[test]
     fn json_report_marks_failures() {
-        let reports = run_all(Some("hands.click_target"), &Baseline::default());
+        let reports = run_all(Some("agent.aim"), &Baseline::default());
         let failed = crate::runner::failed(&reports);
         assert!(!failed);
         let body = to_json(&reports);
         assert!(body.contains("\"failed\": false"));
+        let report = MetricReport {
+            spec: crate::metrics::spec("input.op_to_event").unwrap(),
+            outcome: Outcome::Failed("boom".into()),
+            checks: Vec::new(),
+            details: None,
+        };
+        assert!(report.failed());
+        let value: Value = serde_json::from_str(&to_json(&[report])).unwrap();
+        assert_eq!(value["failed"], json!(true));
+        assert_eq!(value["metrics"][0]["status"], "failed");
+        assert_eq!(value["metrics"][0]["reason"], "boom");
+    }
+
+    #[test]
+    fn gate_text_uses_inclusive_floor_and_ceiling() {
+        assert_eq!(bound_text(Direction::Higher, 100.0, Unit::Percent), ">= 100 %");
+        assert_eq!(bound_text(Direction::Lower, 2.0, Unit::Ms), "<= 2 ms");
+        let clicks = crate::metrics::spec("hands.clicks_per_min.accuracy").unwrap();
+        assert_eq!(gates_text(clicks), "p50 >= 100 %");
+        assert!(targets_text(clicks).contains(">= 100 %"));
     }
 }
