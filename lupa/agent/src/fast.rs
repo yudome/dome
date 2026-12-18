@@ -14,6 +14,7 @@ pub enum FastCommand {
     ClickTarget,
     ClickNumber,
     TypeText,
+    Point,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +202,20 @@ impl FastPath {
                 }
                 Some(FastHit {
                     action: Action::Type { element: 0, text },
+                    window: 0,
+                    command: found.command,
+                    early: false,
+                    prefix_len: 0,
+                    complete: true,
+                })
+            }
+            FastCommand::Point => {
+                let query = found.text?;
+                if query.trim().is_empty() {
+                    return None;
+                }
+                Some(FastHit {
+                    action: Action::Point { query },
                     window: 0,
                     command: found.command,
                     early: false,

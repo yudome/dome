@@ -86,6 +86,20 @@ pub trait Delegator: Send + Sync {
     fn delegate(&self, task: &str, agent: AgentId, window: u64, color: u8);
 }
 
+pub trait Pointer: Send + Sync {
+    fn point(
+        &self,
+        query: &str,
+        agent: AgentId,
+        window: u64,
+        cursor: CursorState,
+    ) -> Option<Rect>;
+}
+
+pub trait ToolToggle: Send + Sync {
+    fn tool(&self, id: &str, on: bool);
+}
+
 pub trait Clock: Send + Sync {
     fn now_ns(&self) -> u64;
 }
@@ -109,6 +123,8 @@ pub struct Config {
     pub motion: Preset,
     pub max_workers: usize,
     pub delegator: Option<Arc<dyn Delegator>>,
+    pub pointer: Option<Arc<dyn Pointer>>,
+    pub tool: Option<Arc<dyn ToolToggle>>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -122,6 +138,8 @@ impl Clone for Config {
             motion: self.motion,
             max_workers: self.max_workers,
             delegator: self.delegator.clone(),
+            pointer: self.pointer.clone(),
+            tool: self.tool.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -137,6 +155,8 @@ impl Default for Config {
             motion: Preset::Fast,
             max_workers: 16,
             delegator: None,
+            pointer: None,
+            tool: None,
             clock: Arc::new(SystemClock),
         }
     }

@@ -10,12 +10,14 @@ use lupa_intents::{ArgSpec, CommandId};
 use lupa_mind::{Action, Backend, ElementMark, Error as MindError, Request, Scene, Token, Usage};
 
 use crate::fast::{FastCommand, FastPath};
-use crate::orchestrator::{Orchestrator, PLAN_SYSTEM_PROMPT, plan_request};
+use crate::orchestrator::{
+    Orchestrator, PLAN_SYSTEM_PROMPT, op_action, plan_request, status_action,
+};
 use crate::safety::{classify, describe_action, find_risky_keyword};
-use crate::state::{AgentState, ConfirmState, LupaState, StateSink};
+use crate::state::{AgentAction, AgentState, ConfirmState, LupaState, StateSink};
 use crate::types::{
-    Budget, Clock, Config, CursorState, InputOpSink, Observation, Plan, WorkerPlan, WorkerStatus,
-    observe,
+    Budget, Clock, Config, CursorState, InputOpSink, Observation, Plan, Pointer, ToolToggle,
+    WorkerPlan, WorkerStatus, observe,
 };
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -990,8 +992,10 @@ fn fast_type_tracks_last_field_and_uses_batch_text_plan() {
         assert_eq!(ops[0].x, 60.0);
         assert_eq!(ops[0].y, 20.0);
         assert!(ops.iter().any(|op| op.kind == op::BUTTON_DOWN));
-        assert!(ops.iter().any(|op| op.kind == op::KEY_DOWN));
-        assert!(ops.iter().all(|op| op.kind != op::TEXT));
+        assert!(
+            ops.iter()
+                .any(|op| op.kind == op::KEY_DOWN || op.kind == op::TEXT)
+        );
         assert!(ops.iter().all(|op| op.window == 10));
         assert!(ops.iter().all(|op| op.agent == agent.id));
     }
@@ -1058,7 +1062,10 @@ fn fast_type_without_field_shows_cursor_and_infers_window() {
     assert_eq!(ops[0].x, 0.0);
     assert_eq!(ops[0].y, 0.0);
     assert!(ops.iter().all(|op| op.kind != op::BUTTON_DOWN));
-    assert!(ops.iter().any(|op| op.kind == op::KEY_DOWN));
+    assert!(
+        ops.iter()
+            .any(|op| op.kind == op::KEY_DOWN || op.kind == op::TEXT)
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert!(orch.join().is_empty());
 }
@@ -1152,15 +1159,18 @@ fn blocking_type_cancelled(cancel: impl FnOnce(&Orchestrator)) {
     assert!(handle.join().unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let ops = ops.lock().unwrap();
-    let key_down = ops.iter().position(|op| op.kind == op::KEY_DOWN).unwrap();
-    let key_up = ops.iter().position(|op| op.kind == op::KEY_UP).unwrap();
-    assert_eq!(ops[key_down].code, ops[key_up].code);
-    assert_eq!(ops.iter().filter(|op| op.kind == op::KEY_DOWN).count(), 1);
-    assert_eq!(ops.iter().filter(|op| op.kind == op::KEY_UP).count(), 1);
-    assert!(
-        !ops.iter()
-            .any(|op| op.kind == op::KEY_DOWN && op.code != ops[key_down].code)
-    );
+    if let Some(key_down) = ops.iter().position(|op| op.kind == op::KEY_DOWN) {
+        let key_up = ops.iter().position(|op| op.kind == op::KEY_UP).unwrap();
+        assert_eq!(ops[key_down].code, ops[key_up].code);
+        assert_eq!(ops.iter().filter(|op| op.kind == op::KEY_DOWN).count(), 1);
+        assert_eq!(ops.iter().filter(|op| op.kind == op::KEY_UP).count(), 1);
+        assert!(
+            !ops.iter()
+                .any(|op| op.kind == op::KEY_DOWN && op.code != ops[key_down].code)
+        );
+    } else {
+        assert!(ops.iter().any(|op| op.kind == op::TEXT));
+    }
     drop(ops);
     let state = orch.state();
     let agent = state
@@ -1864,7 +1874,9 @@ struct BlockingInput {
 impl InputOpSink for BlockingInput {
     fn emit(&self, op: InputOp) {
         self.ops.lock().unwrap().push(op);
-        if op.kind == op::KEY_DOWN && !self.hooked.swap(true, Ordering::SeqCst) {
+        if matches!(op.kind, op::KEY_DOWN | op::TEXT)
+            && !self.hooked.swap(true, Ordering::SeqCst)
+        {
             let _ = self.key_tx.lock().unwrap().send(());
             let (lock, cv) = &*self.release;
             let mut guard = lock.lock().unwrap();
@@ -2248,6 +2260,7 @@ fn state_json_matches_daemon_contract() {
             name: "a\"b".to_owned(),
             color: 5,
             status: "paused".to_owned(),
+            action: AgentAction::Blocked,
             window: 42,
             cursor: CursorState {
                 x: 1.5,
@@ -2265,7 +2278,7 @@ fn state_json_matches_daemon_contract() {
     };
     assert_eq!(
         state.to_json(),
-        r#"{"agents":[{"id":"2","name":"a\"b","color":5,"status":"paused","window":"42","cursor":{"x":1.5,"y":-2,"visible":true}}],"confirm":{"id":"c1","agent":"2","action":"click #1 \"Send\"","deadlineMs":12345},"autonomous":true}"#
+        r#"{"agents":[{"id":"2","name":"a\"b","color":5,"status":"paused","action":"blocked","window":"42","cursor":{"x":1.5,"y":-2,"visible":true}}],"confirm":{"id":"c1","agent":"2","action":"click #1 \"Send\"","deadlineMs":12345},"autonomous":true}"#
     );
     let empty = LupaState {
         agents: Vec::new(),
@@ -2276,6 +2289,302 @@ fn state_json_matches_daemon_contract() {
         empty.to_json(),
         r#"{"agents":[],"confirm":null,"autonomous":false}"#
     );
+}
+
+fn mapped_op(kind: u32) -> InputOp {
+    InputOp {
+        kind,
+        agent: AgentId(1),
+        flags: 0,
+        window: 10,
+        timestamp_ns: 0,
+        x: 10.0,
+        y: 20.0,
+        code: 30,
+        reserved: 0,
+        payload: [0; 24],
+    }
+}
+
+#[test]
+fn action_mapping_derives_from_ops_and_status() {
+    let _serial = test_lock();
+    assert_eq!(AgentAction::Idle.as_str(), "idle");
+    assert_eq!(AgentAction::Move.as_str(), "move");
+    assert_eq!(AgentAction::Click.as_str(), "click");
+    assert_eq!(AgentAction::Hover.as_str(), "hover");
+    assert_eq!(AgentAction::Type.as_str(), "type");
+    assert_eq!(AgentAction::Drag.as_str(), "drag");
+    assert_eq!(AgentAction::Wait.as_str(), "wait");
+    assert_eq!(AgentAction::Blocked.as_str(), "blocked");
+
+    assert_eq!(status_action(WorkerStatus::Idle), AgentAction::Idle);
+    assert_eq!(status_action(WorkerStatus::Acting), AgentAction::Idle);
+    assert_eq!(status_action(WorkerStatus::Done), AgentAction::Idle);
+    assert_eq!(status_action(WorkerStatus::Thinking), AgentAction::Wait);
+    assert_eq!(status_action(WorkerStatus::Verifying), AgentAction::Wait);
+    assert_eq!(status_action(WorkerStatus::Paused), AgentAction::Blocked);
+    assert_eq!(
+        status_action(WorkerStatus::AwaitingConfirm),
+        AgentAction::Blocked
+    );
+    assert_eq!(status_action(WorkerStatus::Locked), AgentAction::Blocked);
+
+    let move_op = mapped_op(op::MOVE);
+    assert_eq!(
+        op_action(AgentAction::Idle, &move_op, false, false),
+        AgentAction::Move
+    );
+    assert_eq!(
+        op_action(AgentAction::Idle, &move_op, false, true),
+        AgentAction::Hover
+    );
+    assert_eq!(
+        op_action(AgentAction::Idle, &move_op, true, false),
+        AgentAction::Drag
+    );
+    let down = mapped_op(op::BUTTON_DOWN);
+    let up = mapped_op(op::BUTTON_UP);
+    assert_eq!(
+        op_action(AgentAction::Idle, &down, false, false),
+        AgentAction::Click
+    );
+    assert_eq!(
+        op_action(AgentAction::Click, &up, true, false),
+        AgentAction::Click
+    );
+    let mut drag = op_action(AgentAction::Click, &move_op, true, false);
+    assert_eq!(drag, AgentAction::Drag);
+    drag = op_action(drag, &up, true, false);
+    assert_eq!(drag, AgentAction::Drag);
+
+    for kind in [op::KEY_DOWN, op::KEY_UP, op::TEXT] {
+        assert_eq!(
+            op_action(AgentAction::Idle, &mapped_op(kind), false, false),
+            AgentAction::Type
+        );
+    }
+    for kind in [op::WAIT, op::BARRIER] {
+        assert_eq!(
+            op_action(AgentAction::Idle, &mapped_op(kind), false, false),
+            AgentAction::Wait
+        );
+    }
+    assert_eq!(
+        op_action(AgentAction::Idle, &mapped_op(op::SCROLL), false, false),
+        AgentAction::Move
+    );
+}
+
+#[test]
+fn state_action_changes_publish_once_per_action_not_per_tick() {
+    let _serial = test_lock();
+    let backend = FnBackend(|_: &Request, _: &mut dyn FnMut(Token)| {
+        Err(MindError::Backend("no llm".to_owned()))
+    });
+    let (states, history, _rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Fast,
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.register_fast_command(
+        CommandId(1),
+        "click",
+        ArgSpec::Target,
+        FastCommand::ClickTarget,
+    );
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(500, 500, 40, 20))],
+    ));
+    assert!(orch.fast_path("click save"));
+    let move_samples = ops
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|op| op.kind == op::MOVE)
+        .count();
+    assert!(move_samples > 1);
+    let history = history.lock().unwrap();
+    let agent_actions: Vec<&str> = history
+        .iter()
+        .filter_map(|state| {
+            state
+                .agents
+                .iter()
+                .find(|agent| agent.window == 10)
+                .map(|agent| agent.action.as_str())
+        })
+        .collect();
+    assert_eq!(
+        agent_actions
+            .iter()
+            .filter(|action| **action == "move")
+            .count(),
+        1
+    );
+    assert!(agent_actions.contains(&"hover"));
+    assert!(agent_actions.contains(&"click"));
+    assert!(agent_actions.contains(&"wait"));
+    assert_eq!(agent_actions.last(), Some(&"idle"));
+    let valid = [
+        "idle", "move", "click", "hover", "type", "drag", "wait", "blocked",
+    ];
+    for state in history.iter() {
+        for agent in &state.agents {
+            assert!(valid.contains(&agent.action.as_str()));
+        }
+    }
+    drop(history);
+    let json = orch.state().to_json();
+    assert!(json.contains("\"action\":\"idle\""));
+    assert!(orch.join().is_empty());
+}
+
+struct FixedPointer {
+    bounds: Rect,
+}
+
+impl Pointer for FixedPointer {
+    fn point(
+        &self,
+        query: &str,
+        _agent: AgentId,
+        _window: u64,
+        _cursor: CursorState,
+    ) -> Option<Rect> {
+        assert_eq!(query, "Save");
+        Some(self.bounds)
+    }
+}
+
+#[test]
+fn fast_point_command_moves_hover_without_clicking() {
+    let _serial = test_lock();
+    let backend = FnBackend(|_: &Request, _: &mut dyn FnMut(Token)| {
+        Err(MindError::Backend("no llm".to_owned()))
+    });
+    let (states, history, _rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        pointer: Some(Arc::new(FixedPointer {
+            bounds: Rect::new(10, 20, 40, 20),
+        })),
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.register_fast_command(CommandId(1), "point", ArgSpec::Text, FastCommand::Point);
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(10, 20, 40, 20))],
+    ));
+    assert!(orch.fast_path_final("where is Save", 10));
+    let states = history.lock().unwrap();
+    assert!(states.iter().any(|state| state
+        .agents
+        .iter()
+        .any(|agent| agent.action == AgentAction::Hover)));
+    let ops = ops.lock().unwrap();
+    assert!(!ops.is_empty());
+    assert!(ops.iter().all(|op| op.kind == op::MOVE));
+    assert!(ops.iter().any(|op| {
+        (op.x - 30.0).abs() < 0.1 && (op.y - 30.0).abs() < 0.1 && op.window == 10
+    }));
+}
+
+#[test]
+fn slow_point_action_moves_hover_without_clicking() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&["point \"Save\"", "done"]));
+    let (states, history, _rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        pointer: Some(Arc::new(FixedPointer {
+            bounds: Rect::new(10, 20, 40, 20),
+        })),
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(backend, sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "where is Save".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(10, 20, 40, 20))],
+    ));
+    wait_state(&_rx, |state| {
+        state
+            .agents
+            .iter()
+            .any(|agent| agent.status == "done")
+    });
+    let history = history.lock().unwrap();
+    assert!(history.iter().any(|state| state
+        .agents
+        .iter()
+        .any(|agent| agent.action == AgentAction::Hover)));
+    let ops = ops.lock().unwrap();
+    assert!(!ops.is_empty());
+    assert!(ops.iter().all(|op| op.kind == op::MOVE));
+    assert!(ops.iter().any(|op| {
+        (op.x - 30.0).abs() < 0.1 && (op.y - 30.0).abs() < 0.1 && op.window == 10
+    }));
+    let reports = orch.join();
+    assert_eq!(reports[0].status, WorkerStatus::Done);
+}
+
+struct RecordingTool {
+    calls: Mutex<Vec<(String, bool)>>,
+}
+
+impl ToolToggle for RecordingTool {
+    fn tool(&self, id: &str, on: bool) {
+        self.calls.lock().unwrap().push((id.to_owned(), on));
+    }
+}
+
+#[test]
+fn slow_tool_action_toggles_tool_and_finishes() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&["tool draw on"]));
+    let (states, _history, rx) = state_log();
+    let (sink, ops) = input_log();
+    let tool = Arc::new(RecordingTool {
+        calls: Mutex::new(Vec::new()),
+    });
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        tool: Some(tool.clone()),
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(backend, sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "let me draw".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "Save", &[]));
+    wait_state(&rx, |state| {
+        state
+            .agents
+            .iter()
+            .any(|agent| agent.status == "done")
+    });
+    assert_eq!(*tool.calls.lock().unwrap(), vec![("draw".to_owned(), true)]);
+    assert!(ops.lock().unwrap().is_empty());
+    let reports = orch.join();
+    assert_eq!(reports[0].status, WorkerStatus::Done);
 }
 
 #[test]

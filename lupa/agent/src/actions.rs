@@ -70,7 +70,11 @@ pub(crate) fn verify_for(action: &Action) -> Verify {
             Verify::NextFrame
         }
         Action::WaitText { text } => Verify::Condition(WaitCondition::TextAppears(text.clone())),
-        Action::Delegate { .. } | Action::Say { .. } | Action::Done => Verify::None,
+        Action::Delegate { .. }
+        | Action::Say { .. }
+        | Action::Point { .. }
+        | Action::Tool { .. }
+        | Action::Done => Verify::None,
     }
 }
 
@@ -154,7 +158,12 @@ pub fn action_to_batch(
                 .scroll(dx, dy)
                 .wait_for_change(wait_ms)
         }
-        Action::WaitText { .. } | Action::Delegate { .. } | Action::Say { .. } | Action::Done => {
+        Action::WaitText { .. }
+        | Action::Delegate { .. }
+        | Action::Say { .. }
+        | Action::Point { .. }
+        | Action::Tool { .. }
+        | Action::Done => {
             return Ok(None);
         }
     };

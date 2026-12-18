@@ -1,8 +1,43 @@
+use std::fmt;
 use std::fmt::Write as _;
 
 use lupa_core::ids::AgentId;
 
 use crate::types::CursorState;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgentAction {
+    #[default]
+    Idle,
+    Move,
+    Click,
+    Hover,
+    Type,
+    Drag,
+    Wait,
+    Blocked,
+}
+
+impl AgentAction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Move => "move",
+            Self::Click => "click",
+            Self::Hover => "hover",
+            Self::Type => "type",
+            Self::Drag => "drag",
+            Self::Wait => "wait",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+impl fmt::Display for AgentAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentState {
@@ -10,6 +45,7 @@ pub struct AgentState {
     pub name: String,
     pub color: u8,
     pub status: String,
+    pub action: AgentAction,
     pub window: u64,
     pub cursor: CursorState,
 }
@@ -48,6 +84,8 @@ impl LupaState {
             let _ = write!(out, ",\"color\":{}", agent.color);
             out.push_str(",\"status\":");
             write_json_string(&mut out, &agent.status);
+            out.push_str(",\"action\":");
+            write_json_string(&mut out, agent.action.as_str());
             out.push_str(",\"window\":");
             write_json_string(&mut out, &agent.window.to_string());
             out.push_str(",\"cursor\":{\"x\":");

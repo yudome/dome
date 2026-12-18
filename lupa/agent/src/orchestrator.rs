@@ -5,16 +5,16 @@ use std::time::Duration;
 
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
-use lupa_eyes::ElementKind;
+use lupa_eyes::{ElementKind, Rect};
 use lupa_hands::batch::{Batch, Button};
-use lupa_hands::motion::Point;
+use lupa_hands::motion::{Point, Preset};
 use lupa_intents::{ArgSpec, CommandId};
 use lupa_mind::{Action, Backend, CancelToken, Scene, Token, build_request};
 
 use crate::actions::{self, ThinkError, Verify};
 use crate::fast::{FastCommand, FastFeedResult, FastHit, FastPath};
 use crate::safety::{self, RiskAssessment};
-use crate::state::{AgentState, ConfirmState, LupaState, StateSink};
+use crate::state::{AgentAction, AgentState, ConfirmState, LupaState, StateSink};
 use crate::types::{
     Budget, Clock, Config, CursorState, HeldInputs, InputOpSink, Observation, PALETTE_COUNT, Plan,
     WorkerPlan, WorkerReport, WorkerStatus,
@@ -196,6 +196,7 @@ struct WorkerEntry {
     spec: WorkerSpec,
     status: WorkerStatus,
     status_detail: Option<String>,
+    action: AgentAction,
     cursor: CursorState,
     held: HeldInputs,
     paused: bool,
@@ -215,6 +216,7 @@ struct FastAgent {
     window: u64,
     cursor: CursorState,
     status: WorkerStatus,
+    action: AgentAction,
     held: HeldInputs,
 }
 
@@ -342,6 +344,7 @@ impl Core {
                 window,
                 cursor: CursorState::default(),
                 status: WorkerStatus::Idle,
+                action: AgentAction::Idle,
                 held: HeldInputs::default(),
             });
         }
@@ -417,6 +420,7 @@ fn snapshot(core: &mut Core) -> LupaState {
             name: worker.spec.name.clone(),
             color: worker.spec.color,
             status: status_text(worker.status, worker.status_detail.as_deref()),
+            action: worker.action,
             window: worker.spec.window,
             cursor: worker.cursor,
         })
@@ -427,6 +431,7 @@ fn snapshot(core: &mut Core) -> LupaState {
             name: format!("agent {}", agent.id.0),
             color: agent.color,
             status: status_text(agent.status, None),
+            action: agent.action,
             window: agent.window,
             cursor: agent.cursor,
         });
@@ -440,6 +445,7 @@ fn snapshot(core: &mut Core) -> LupaState {
             name: format!("agent {}", id.0),
             color: *color,
             status: "external".to_owned(),
+            action: AgentAction::Idle,
             window: 0,
             cursor: CursorState::default(),
         });
@@ -477,10 +483,12 @@ impl Shared {
     fn set_status(&self, index: usize, status: WorkerStatus) {
         let state = {
             let mut core = self.core.lock().unwrap();
-            if core.workers[index].status == status {
+            let action = status_action(status);
+            if core.workers[index].status == status && core.workers[index].action == action {
                 None
             } else {
                 core.workers[index].status = status;
+                core.workers[index].action = action;
                 if status != WorkerStatus::Error {
                     core.workers[index].status_detail = None;
                 }
@@ -559,40 +567,112 @@ impl Shared {
         self.core.lock().unwrap().workers[index].cursor
     }
 
-    fn prepare_op(&self, index: usize, op: InputOp) -> bool {
-        let mut core = self.core.lock().unwrap();
-        if core.locked {
-            return false;
-        }
-        let worker = &mut core.workers[index];
-        if worker.paused || worker.done || worker.halt != Halt::None {
-            return false;
-        }
-        track_op(worker, op);
-        true
+    fn resolve_point(
+        &self,
+        query: &str,
+        agent: AgentId,
+        window: u64,
+        cursor: CursorState,
+    ) -> Option<Rect> {
+        self.config.pointer.as_ref()?.point(query, agent, window, cursor)
     }
 
-    fn track_op_for_agent(&self, agent: AgentId, op: InputOp) {
-        let mut core = self.core.lock().unwrap();
-        if let Some(worker) = core
-            .workers
-            .iter_mut()
-            .find(|worker| worker.spec.id == agent)
-        {
-            track_op(worker, op);
-            return;
-        }
-        if let Some(fast) = core.fast_agent.as_mut()
-            && fast.id == agent
-        {
-            if op.kind == op::MOVE {
-                fast.cursor = CursorState {
-                    x: op.x,
-                    y: op.y,
-                    visible: true,
-                };
+    fn prepare_op(
+        &self,
+        index: usize,
+        op: InputOp,
+        hover_before_click: bool,
+        force_hover: bool,
+    ) -> bool {
+        let (allowed, state) = {
+            let mut core = self.core.lock().unwrap();
+            if core.locked {
+                return false;
             }
-            fast.held.track(&op);
+            let window = core.workers[index].spec.window;
+            let hover = force_hover
+                || (hover_before_click && point_over_clickable(&core, window, op.x, op.y));
+            if core.workers[index].paused
+                || core.workers[index].done
+                || core.workers[index].halt != Halt::None
+            {
+                (false, None)
+            } else {
+                let before = core.workers[index].action;
+                track_op(&mut core.workers[index], op, hover);
+                let changed = core.workers[index].action != before;
+                (
+                    true,
+                    if changed {
+                        Some(snapshot(&mut core))
+                    } else {
+                        None
+                    },
+                )
+            }
+        };
+        if let Some(state) = state {
+            self.publish_state(state);
+        }
+        allowed
+    }
+
+    fn track_op_for_agent(
+        &self,
+        agent: AgentId,
+        op: InputOp,
+        hover_before_click: bool,
+        force_hover: bool,
+    ) {
+        let state = {
+            let mut core = self.core.lock().unwrap();
+            let window = core
+                .workers
+                .iter()
+                .find(|worker| worker.spec.id == agent)
+                .map(|worker| worker.spec.window)
+                .or_else(|| {
+                    core.fast_agent
+                        .as_ref()
+                        .filter(|fast| fast.id == agent)
+                        .map(|fast| fast.window)
+                });
+            let Some(window) = window else {
+                return;
+            };
+            let hover = force_hover
+                || (hover_before_click && point_over_clickable(&core, window, op.x, op.y));
+            let changed = if let Some(worker) = core
+                .workers
+                .iter_mut()
+                .find(|worker| worker.spec.id == agent)
+            {
+                let before = worker.action;
+                track_op(worker, op, hover);
+                worker.action != before
+            } else if let Some(fast) = core.fast_agent.as_mut()
+                && fast.id == agent
+            {
+                let before = fast.action;
+                track_input(
+                    &mut fast.action,
+                    &mut fast.cursor,
+                    &mut fast.held,
+                    op,
+                    hover,
+                );
+                fast.action != before
+            } else {
+                false
+            };
+            if changed {
+                Some(snapshot(&mut core))
+            } else {
+                None
+            }
+        };
+        if let Some(state) = state {
+            self.publish_state(state);
         }
     }
 
@@ -608,6 +688,7 @@ impl Shared {
                 if worker.status == WorkerStatus::Acting {
                     worker.status = WorkerStatus::Idle;
                 }
+                worker.action = AgentAction::Idle;
                 let cursor = worker.cursor;
                 releases.extend(worker.held.release_ops(agent, worker.spec.window, cursor));
             }
@@ -617,6 +698,7 @@ impl Shared {
                 if fast.status == WorkerStatus::Acting {
                     fast.status = WorkerStatus::Idle;
                 }
+                fast.action = AgentAction::Idle;
                 releases.extend(fast.held.release_ops(fast.id, fast.window, fast.cursor));
             }
             (snapshot(&mut core), releases)
@@ -685,8 +767,11 @@ impl Shared {
             } else {
                 WorkerStatus::Paused
             };
-            if core.workers[index].status != desired {
+            if core.workers[index].status != desired
+                || core.workers[index].action != status_action(desired)
+            {
                 core.workers[index].status = desired;
+                core.workers[index].action = status_action(desired);
                 let state = snapshot(&mut core);
                 drop(core);
                 self.publish_state(state);
@@ -857,6 +942,7 @@ impl Shared {
             let worker = &mut core.workers[index];
             worker.status = status;
             worker.status_detail = detail;
+            worker.action = status_action(status);
             worker.done = true;
             worker.thinking = false;
             snapshot(&mut core)
@@ -865,15 +951,94 @@ impl Shared {
     }
 }
 
-fn track_op(worker: &mut WorkerEntry, op: InputOp) {
+pub(crate) fn status_action(status: WorkerStatus) -> AgentAction {
+    match status {
+        WorkerStatus::Thinking | WorkerStatus::Verifying => AgentAction::Wait,
+        WorkerStatus::Paused | WorkerStatus::AwaitingConfirm | WorkerStatus::Locked => {
+            AgentAction::Blocked
+        }
+        _ => AgentAction::Idle,
+    }
+}
+
+pub(crate) fn op_action(
+    previous: AgentAction,
+    op: &InputOp,
+    buttons_held: bool,
+    hover_target: bool,
+) -> AgentAction {
+    match op.kind {
+        op::MOVE => {
+            if buttons_held {
+                AgentAction::Drag
+            } else if hover_target {
+                AgentAction::Hover
+            } else {
+                AgentAction::Move
+            }
+        }
+        op::BUTTON_DOWN => AgentAction::Click,
+        op::BUTTON_UP => {
+            if previous == AgentAction::Drag {
+                AgentAction::Drag
+            } else {
+                AgentAction::Click
+            }
+        }
+        op::SCROLL => AgentAction::Move,
+        op::KEY_DOWN | op::KEY_UP | op::TEXT => AgentAction::Type,
+        op::WAIT | op::BARRIER => AgentAction::Wait,
+        _ => previous,
+    }
+}
+
+fn point_over_clickable(core: &Core, window: u64, x: f32, y: f32) -> bool {
+    let Some(frame) = core.observations.get(&window) else {
+        return false;
+    };
+    frame.obs.elements.iter().any(|item| {
+        matches!(
+            item.kind,
+            ElementKind::Button
+                | ElementKind::Icon
+                | ElementKind::Field
+                | ElementKind::Checkbox
+                | ElementKind::Slider
+                | ElementKind::Link
+        ) && x >= item.rect.x as f32
+            && y >= item.rect.y as f32
+            && x <= (item.rect.x + item.rect.w) as f32
+            && y <= (item.rect.y + item.rect.h) as f32
+    })
+}
+
+fn track_input(
+    action: &mut AgentAction,
+    cursor: &mut CursorState,
+    held: &mut HeldInputs,
+    op: InputOp,
+    hover_target: bool,
+) {
     if op.kind == op::MOVE {
-        worker.cursor = CursorState {
+        *cursor = CursorState {
             x: op.x,
             y: op.y,
             visible: true,
         };
     }
-    worker.held.track(&op);
+    let buttons_held = !held.buttons.is_empty();
+    held.track(&op);
+    *action = op_action(*action, &op, buttons_held, hover_target);
+}
+
+fn track_op(worker: &mut WorkerEntry, op: InputOp, hover_target: bool) {
+    track_input(
+        &mut worker.action,
+        &mut worker.cursor,
+        &mut worker.held,
+        op,
+        hover_target,
+    );
 }
 
 fn action_element(action: &Action) -> Option<u32> {
@@ -889,6 +1054,16 @@ fn click_element(action: &Action) -> Option<u32> {
         Action::Click { element } => Some(*element),
         _ => None,
     }
+}
+
+fn point_batch(bounds: Rect, preset: Preset) -> Batch {
+    Batch::new().move_to(
+        Point::new(
+            bounds.x as f32 + bounds.w as f32 / 2.0,
+            bounds.y as f32 + bounds.h as f32 / 2.0,
+        ),
+        preset,
+    )
 }
 
 fn fast_batch(
@@ -954,12 +1129,14 @@ fn mark_acting(core: &mut Core, agent: AgentId, window: u64) -> (CursorState, u6
         .find(|worker| worker.spec.id == agent)
     {
         worker.status = WorkerStatus::Acting;
+        worker.action = AgentAction::Idle;
         worker.cursor.visible = true;
         worker.cursor
     } else if let Some(fast) = core.fast_agent.as_mut()
         && fast.id == agent
     {
         fast.status = WorkerStatus::Acting;
+        fast.action = AgentAction::Idle;
         fast.window = window;
         fast.cursor.visible = true;
         fast.cursor
@@ -1035,6 +1212,7 @@ impl Orchestrator {
                     },
                     status: WorkerStatus::Idle,
                     status_detail: None,
+                    action: AgentAction::Idle,
                     cursor: CursorState::default(),
                     held: HeldInputs::default(),
                     paused: false,
@@ -1180,20 +1358,37 @@ impl Orchestrator {
             self.shared
                 .note_clicked_field(plan.window, &plan.observation, element);
         }
-        let batch = match plan.kind {
-            FastBatchKind::MoveOnly => {
-                move_only_batch(&plan.action, &plan.observation, &self.shared.config)
-            }
-            FastBatchKind::PressOnly => press_batch(&self.shared.config),
-            FastBatchKind::Full => fast_batch(
-                &plan.action,
-                &plan.observation,
-                plan.cursor,
-                &self.shared.config,
-            ),
-        };
+        let is_point = matches!(&plan.action, Action::Point { .. });
+        let batch: Result<Option<Batch>, actions::ActError> =
+            if let Action::Point { query } = &plan.action {
+                let target = self
+                    .shared
+                    .resolve_point(query, plan.agent, plan.window, plan.cursor);
+                Ok(target.map(|bounds| point_batch(bounds, self.shared.config.motion)))
+            } else {
+                match plan.kind {
+                    FastBatchKind::MoveOnly => {
+                        move_only_batch(&plan.action, &plan.observation, &self.shared.config)
+                            .map(Some)
+                    }
+                    FastBatchKind::PressOnly => {
+                        press_batch(&self.shared.config).map(Some)
+                    }
+                    FastBatchKind::Full => fast_batch(
+                        &plan.action,
+                        &plan.observation,
+                        plan.cursor,
+                        &self.shared.config,
+                    )
+                    .map(Some),
+                }
+            };
         self.shared.publish_state(plan.acting_state);
         let Ok(batch) = batch else {
+            self.shared.finish_fast_acting(plan.agent);
+            return true;
+        };
+        let Some(batch) = batch else {
             self.shared.finish_fast_acting(plan.agent);
             return true;
         };
@@ -1205,12 +1400,21 @@ impl Orchestrator {
             &mut ops,
         );
         let mut aborted = false;
-        for op in ops {
+        for (position, op) in ops.iter().copied().enumerate() {
             if !self.shared.fast_action_gate(plan.epoch) {
                 aborted = true;
                 break;
             }
-            self.shared.track_op_for_agent(plan.agent, op);
+            let hover_before_click = op.kind == op::MOVE
+                && ops
+                    .get(position + 1)
+                    .is_some_and(|next| next.kind == op::BUTTON_DOWN);
+            self.shared.track_op_for_agent(
+                plan.agent,
+                op,
+                hover_before_click,
+                is_point,
+            );
             self.shared.input.emit(op);
         }
         if !aborted && self.shared.fast_action_gate(plan.epoch) {
@@ -1283,7 +1487,8 @@ impl Orchestrator {
             complete,
         } = hit;
         let is_type = matches!(raw_action, Action::Type { .. });
-        let window = if is_type {
+        let is_point = matches!(raw_action, Action::Point { .. });
+        let window = if is_type || is_point {
             if target_window != 0 {
                 target_window
             } else {
@@ -1297,7 +1502,7 @@ impl Orchestrator {
         }
         let observation = if let Some(frame) = core.observations.get(&window) {
             frame.obs.clone()
-        } else if is_type {
+        } else if is_type || is_point {
             Observation {
                 window,
                 scene: Scene::default(),
@@ -1542,6 +1747,7 @@ impl Orchestrator {
                     if !matches!(worker.status, WorkerStatus::Stopped | WorkerStatus::Killed) {
                         worker.status = WorkerStatus::Paused;
                     }
+                    worker.action = AgentAction::Blocked;
                     if worker.thinking {
                         worker.cancel.cancel();
                     }
@@ -1578,6 +1784,7 @@ impl Orchestrator {
             worker.paused = false;
             if worker.status == WorkerStatus::Paused {
                 worker.status = WorkerStatus::Idle;
+                worker.action = AgentAction::Idle;
             }
             self.shared.cv.notify_all();
             Some(snapshot(&mut core))
@@ -1597,6 +1804,7 @@ impl Orchestrator {
                     worker.paused = false;
                     if worker.status == WorkerStatus::Paused {
                         worker.status = WorkerStatus::Idle;
+                        worker.action = AgentAction::Idle;
                     }
                     changed = true;
                 }
@@ -1797,10 +2005,11 @@ impl Orchestrator {
             let mut core = self.shared.core.lock().unwrap();
             core.stop_epoch = core.stop_epoch.wrapping_add(1);
             core.early = EarlyState::None;
-            if let Some(fast) = core.fast_agent.as_mut()
-                && fast.status == WorkerStatus::Acting
-            {
-                fast.status = WorkerStatus::Idle;
+            if let Some(fast) = core.fast_agent.as_mut() {
+                if fast.status == WorkerStatus::Acting {
+                    fast.status = WorkerStatus::Idle;
+                }
+                fast.action = AgentAction::Idle;
             }
             for worker in core.workers.iter_mut() {
                 if worker.done {
@@ -1814,6 +2023,7 @@ impl Orchestrator {
                     worker.halt = Halt::Stop;
                     worker.status = WorkerStatus::Stopped;
                 }
+                worker.action = AgentAction::Idle;
             }
             core.confirms.clear();
             let releases = Shared::drain_all_releases(&mut core);
@@ -1854,14 +2064,24 @@ impl Orchestrator {
                             | WorkerStatus::Cancelled
                     ) {
                         worker.status = WorkerStatus::Locked;
+                        worker.action = AgentAction::Blocked;
                     }
+                }
+                if let Some(fast) = core.fast_agent.as_mut() {
+                    fast.action = AgentAction::Blocked;
                 }
                 core.confirms.clear();
             } else {
                 for worker in core.workers.iter_mut() {
                     if worker.status == WorkerStatus::Locked {
                         worker.status = WorkerStatus::Idle;
+                        worker.action = AgentAction::Idle;
                     }
+                }
+                if let Some(fast) = core.fast_agent.as_mut()
+                    && fast.action == AgentAction::Blocked
+                {
+                    fast.action = AgentAction::Idle;
                 }
             }
             self.shared.cv.notify_all();
@@ -2038,8 +2258,26 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
         if let Some(element) = action_element(&action) {
             shared.note_clicked_field(window, &obs, element);
         }
+        if let Action::Tool { id, on } = &action {
+            if let Some(tool) = shared.config.tool.as_ref() {
+                tool.tool(id, *on);
+            }
+            steps += 1;
+            shared.set_steps(index, steps);
+            final_status = WorkerStatus::Done;
+            break;
+        }
         shared.set_status(index, WorkerStatus::Acting);
-        let batch = match actions::action_to_batch(&action, &obs, &shared.config) {
+        let is_point = matches!(&action, Action::Point { .. });
+        let batch: Result<Option<Batch>, actions::ActError> =
+            if let Action::Point { query } = &action {
+                let target =
+                    shared.resolve_point(query, agent, window, shared.worker_cursor(index));
+                Ok(target.map(|bounds| point_batch(bounds, shared.config.motion)))
+            } else {
+                actions::action_to_batch(&action, &obs, &shared.config)
+            };
+        let batch = match batch {
             Ok(batch) => batch,
             Err(error) => {
                 final_status = WorkerStatus::Error;
@@ -2057,8 +2295,12 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
             let cursor = shared.worker_cursor(index);
             let mut ops = Vec::new();
             batch.encode_from(Point::new(cursor.x, cursor.y), agent, window, &mut ops);
-            for op in ops {
-                if !shared.prepare_op(index, op) {
+            for (position, op) in ops.iter().copied().enumerate() {
+                let hover_before_click = op.kind == op::MOVE
+                    && ops
+                        .get(position + 1)
+                        .is_some_and(|next| next.kind == op::BUTTON_DOWN);
+                if !shared.prepare_op(index, op, hover_before_click, is_point) {
                     interrupted = true;
                     break;
                 }
@@ -2106,6 +2348,10 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
         }
         steps += 1;
         shared.set_steps(index, steps);
+        if is_point {
+            final_status = WorkerStatus::Done;
+            break;
+        }
         if steps >= budget.max_steps {
             final_status = WorkerStatus::BudgetExceeded;
             break;

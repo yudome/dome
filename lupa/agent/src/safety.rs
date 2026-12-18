@@ -41,7 +41,12 @@ pub fn classify(action: &Action, scene: &Scene, request: &str) -> RiskAssessment
             sources.push((chord, false));
         }
         Action::Delegate { task } => sources.push((task.clone(), false)),
-        Action::Scroll { .. } | Action::WaitText { .. } | Action::Say { .. } | Action::Done => {}
+        Action::Scroll { .. }
+        | Action::WaitText { .. }
+        | Action::Say { .. }
+        | Action::Point { .. }
+        | Action::Tool { .. }
+        | Action::Done => {}
     }
 
     let mut found: Option<(&'static str, bool)> = None;
@@ -232,6 +237,8 @@ pub fn describe_action(action: &Action, scene: &Scene) -> String {
         Action::WaitText { text } => format!("wait text \"{text}\""),
         Action::Delegate { task } => format!("delegate \"{task}\""),
         Action::Say { text } => format!("say \"{text}\""),
+        Action::Point { query } => format!("point \"{query}\""),
+        Action::Tool { id, on } => format!("tool {id} {}", if *on { "on" } else { "off" }),
         Action::Done => "done".to_owned(),
     };
     let cleaned: String = raw

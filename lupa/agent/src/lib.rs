@@ -12,9 +12,9 @@ pub use actions::{ActError, ThinkError, action_to_batch, think};
 pub use fast::{FastCommand, FastHit, FastPath};
 pub use orchestrator::{Orchestrator, PLAN_SYSTEM_PROMPT, plan_request};
 pub use safety::{RiskAssessment, classify, describe_action, find_risky_keyword};
-pub use state::{AgentState, ConfirmState, LupaState, StateSink};
+pub use state::{AgentAction, AgentState, ConfirmState, LupaState, StateSink};
 pub use types::{
     Budget, Clock, Config, CursorState, Delegator, ElementInfo, HeldInputs, InputOpSink,
-    Observation, PALETTE_COUNT, Plan, SystemClock, WorkerPlan, WorkerReport, WorkerStatus, observe,
-    observe_changed,
+    Observation, PALETTE_COUNT, Plan, Pointer, SystemClock, ToolToggle, WorkerPlan, WorkerReport,
+    WorkerStatus, observe, observe_changed,
 };
