@@ -338,9 +338,9 @@ impl ProcessServer {
                     self.forward_response(worker, fds, Command::Listen { mode, down })
                 }
             }
-            Command::Ocr { window } => {
+            Command::Ocr { window, rects } => {
                 if worker.is_some() {
-                    self.forward_response(worker, fds, Command::Ocr { window })
+                    self.forward_response(worker, fds, Command::Ocr { window, rects })
                 } else {
                     Response::error("eyes is not loaded")
                 }
@@ -375,6 +375,7 @@ impl ProcessServer {
                 id,
                 question,
                 grammar,
+                lora_scale,
             } => {
                 if worker.is_some() {
                     self.forward_response(
@@ -384,6 +385,7 @@ impl ProcessServer {
                             id,
                             question,
                             grammar,
+                            lora_scale,
                         },
                     )
                 } else {

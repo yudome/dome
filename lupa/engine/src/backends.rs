@@ -1,8 +1,13 @@
-use std::sync::{Arc, Mutex};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use lupa_ears::EarsConfig;
 use lupa_eyes::{
-    Detected, DfineDetector, EmbedModel, EmbedPaths, Embedder, Ep, Ocr, Pipeline, Rect, Rgba,
+    Detected, DfineDetector, ElementKind, EmbedModel, EmbedPaths, Embedder, Ep, Ocr, Pipeline, Rect,
+    Rgba,
 };
 use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, OmniModel, TokenGroupItem};
 
@@ -58,7 +63,8 @@ pub trait EarsBackend {
 pub trait EyesBackend {
     fn load(&mut self, plan: &Placements) -> Result<Placements, String>;
     fn unload(&mut self);
-    fn ocr(&mut self, window: u64, frame: &Rgba) -> Result<Vec<Detected>, String>;
+    fn ocr(&mut self, window: u64, frame: Arc<Rgba>, tiles: &[Rect])
+    -> Result<Vec<Detected>, String>;
     fn embed(
         &mut self,
         frame: Option<&Rgba>,
@@ -81,6 +87,7 @@ pub trait OmniBackend {
         &mut self,
         question: &str,
         grammar: Option<&str>,
+        lora_scale: f32,
     ) -> Result<(String, lupa_omni::AskUsage), String>;
     fn set_token_sink(&mut self, sink: Option<OmniSink>);
     fn take_errors(&mut self) -> Vec<String>;
@@ -266,6 +273,7 @@ pub struct RealEyes {
     ep: Ep,
     pipeline: Option<Pipeline>,
     embedder: Option<Embedder>,
+    icon_vocab: Vec<Vec<f32>>,
     placements: Placements,
 }
 
@@ -275,6 +283,7 @@ impl RealEyes {
             ep,
             pipeline: None,
             embedder: None,
+            icon_vocab: Vec::new(),
             placements: Placements::default(),
         }
     }
@@ -310,19 +319,26 @@ impl EyesBackend for RealEyes {
             Some(det) => placement_from_ep(det.ep()),
             None => Placement::Off,
         };
-        let pipeline = match detector {
+        let mut pipeline = match detector {
             Some(det) => Pipeline::with_detector(ocr, Box::new(det)),
             None => Pipeline::ocr_only(ocr),
         };
+        pipeline.warmup_tile().map_err(|e| e.to_string())?;
         let mut embedder = Embedder::new(
             &EmbedPaths::for_model(EmbedModel::from_env()),
             ep_for(plan.embed),
         )
         .map_err(|e| e.to_string())?;
         embedder.warmup().map_err(|e| e.to_string())?;
+        let vocab_words: Vec<&str> = lupa_eyes::ICON_VOCABULARY
+            .iter()
+            .map(|&(_, word)| word)
+            .collect();
+        let icon_vocab = embedder.text(&vocab_words).map_err(|e| e.to_string())?;
         let embed_placement = placement_from_ep(embedder.ep());
         self.pipeline = Some(pipeline);
         self.embedder = Some(embedder);
+        self.icon_vocab = icon_vocab;
         let actual = Placements {
             ocr: ocr_placement,
             embed: embed_placement,
@@ -336,19 +352,51 @@ impl EyesBackend for RealEyes {
     fn unload(&mut self) {
         self.pipeline = None;
         self.embedder = None;
+        self.icon_vocab.clear();
         self.placements = Placements::default();
         crate::trim_heap();
     }
 
-    fn ocr(&mut self, window: u64, frame: &Rgba) -> Result<Vec<Detected>, String> {
-        let pipeline = self
-            .pipeline
-            .as_mut()
-            .ok_or_else(|| "eyes is not loaded".to_string())?;
-        let full = Rect::new(0, 0, frame.width as i32, frame.height as i32);
-        pipeline
-            .process_tiles_for(window, frame, &[full])
-            .map_err(|e| e.to_string())
+    fn ocr(
+        &mut self,
+        window: u64,
+        frame: Arc<Rgba>,
+        tiles: &[Rect],
+    ) -> Result<Vec<Detected>, String> {
+        let trace = engine_trace_path();
+        let trace_start = trace.map(|_| Instant::now());
+        let mut detected = {
+            let pipeline = self
+                .pipeline
+                .as_mut()
+                .ok_or_else(|| "eyes is not loaded".to_string())?;
+            pipeline
+                .process_tiles_for(window, Arc::clone(&frame), tiles)
+                .map_err(|e| e.to_string())?
+        };
+        let pipeline_ms = trace_start
+            .map(|start| start.elapsed().as_secs_f64() * 1e3)
+            .unwrap_or(0.0);
+        let embed_start = trace.map(|_| Instant::now());
+        let mut embed_ms = 0.0;
+        let has_icons = detected
+            .iter()
+            .any(|d| d.kind == ElementKind::Icon && d.text.is_none() && d.icon_label.is_none());
+        if has_icons
+            && !self.icon_vocab.is_empty()
+            && let Some(embedder) = self.embedder.as_mut()
+        {
+            label_icons(embedder, &frame, &self.icon_vocab, &mut detected)?;
+        }
+        if let Some(start) = embed_start {
+            embed_ms = start.elapsed().as_secs_f64() * 1e3;
+        }
+        if let Some(path) = trace
+            && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+        {
+            let _ = writeln!(file, "E {pipeline_ms:.6} {embed_ms:.6}");
+        }
+        Ok(detected)
     }
 
     fn embed(
@@ -379,6 +427,70 @@ impl EyesBackend for RealEyes {
             texts: text_vectors,
         })
     }
+}
+
+const ICON_MATCH_MIN: f32 = 0.2;
+
+fn engine_trace_path() -> Option<&'static PathBuf> {
+    static TRACE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    TRACE
+        .get_or_init(|| {
+            std::env::var_os("LUPA_BENCH_ENGINE_TRACE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .as_ref()
+}
+
+fn label_icons(
+    embedder: &mut Embedder,
+    frame: &Rgba,
+    vocab: &[Vec<f32>],
+    detected: &mut [Detected],
+) -> Result<(), String> {
+    let icons: Vec<(usize, Rect)> = detected
+        .iter()
+        .enumerate()
+        .filter_map(|(index, det)| {
+            (det.kind == ElementKind::Icon
+                && det.text.is_none()
+                && det.icon_label.is_none()
+                && det.rect.area() > 0)
+                .then_some((index, det.rect))
+        })
+        .collect();
+    if icons.is_empty() {
+        return Ok(());
+    }
+    let rects: Vec<Rect> = icons.iter().map(|(_, rect)| *rect).collect();
+    let images = embedder
+        .image_frame(frame, &rects)
+        .map_err(|e| e.to_string())?;
+    let choices = best_icon_labels(vocab, &images);
+    for ((index, _), choice) in icons.into_iter().zip(choices) {
+        if let Some(word_index) = choice
+            && let Some(&(_, word)) = lupa_eyes::ICON_VOCABULARY.get(word_index)
+        {
+            detected[index].icon_label = Some(word.to_string());
+        }
+    }
+    Ok(())
+}
+
+fn best_icon_labels(texts: &[Vec<f32>], images: &[Vec<f32>]) -> Vec<Option<usize>> {
+    images
+        .iter()
+        .map(|image| {
+            let mut best: Option<(usize, f32)> = None;
+            for (word_index, text) in texts.iter().enumerate() {
+                let score = lupa_eyes::cosine(text, image);
+                if score >= ICON_MATCH_MIN && best.is_none_or(|(_, current)| score > current) {
+                    best = Some((word_index, score));
+                }
+            }
+            best.map(|(word_index, _)| word_index)
+        })
+        .collect()
 }
 
 pub struct RealOmni {
@@ -533,6 +645,7 @@ impl OmniBackend for RealOmni {
         &mut self,
         question: &str,
         grammar: Option<&str>,
+        lora_scale: f32,
     ) -> Result<(String, lupa_omni::AskUsage), String> {
         let result = self
             .model
@@ -543,6 +656,7 @@ impl OmniBackend for RealOmni {
                 lupa_omni::AskOptions {
                     grammar: grammar.map(str::to_string),
                     max_new: 0,
+                    lora_scale,
                 },
             )?;
         Ok((result.text, result.usage))
@@ -657,5 +771,15 @@ mod tests {
         assert_eq!(omni_placement(0), Placement::Cpu);
         assert_eq!(omni_placement(12), Placement::Partial(12));
         assert_eq!(omni_placement(OMNI_FULL_LAYERS), Placement::Gpu);
+    }
+
+    #[test]
+    fn assigns_best_matching_label_above_threshold() {
+        let texts = vec![vec![1.0, 0.0], vec![0.0, 1.0]];
+        let images = vec![vec![0.9, 0.1], vec![0.0, 1.0], vec![-1.0, 0.0]];
+        assert_eq!(
+            best_icon_labels(&texts, &images),
+            vec![Some(0), Some(1), None]
+        );
     }
 }

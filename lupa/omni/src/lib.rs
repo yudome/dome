@@ -14,7 +14,7 @@ use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, OmniModel, TokenGroupItem}
 
 pub use backend::{Backend, Part, PosRange};
 pub use core::{
-    AskResult, AskUsage, CompactionReport, Core, CoreConfig, DEFAULT_COMPACT_HARD_FRACTION,
+    AskResult, AskUsage, CompactionReport, Core, CoreConfig, Cores, DEFAULT_COMPACT_HARD_FRACTION,
     DEFAULT_COMPACT_QUIET_NS, DEFAULT_COMPACT_RETAIN_NS, DEFAULT_COMPACT_SOFT_FRACTION,
     DEFAULT_SUMMARY_INTERVAL_NS, DEFAULT_SUMMARY_MAX_TOKENS, SUMMARY_PROMPT, SYSTEM_PROMPT,
     Segment, Staged, StagedPayload,
@@ -154,7 +154,9 @@ pub struct OmniStats {
 pub struct Config {
     pub model_path: PathBuf,
     pub mmproj_path: PathBuf,
+    pub lora_path: PathBuf,
     pub n_ctx: u32,
+    pub ground_n_ctx: u32,
     pub n_batch: u32,
     pub n_ubatch: u32,
     pub image_max_tokens: i32,
@@ -181,13 +183,18 @@ impl Default for Config {
         let mmproj_path = std::env::var_os("LUPA_OMNI_MMPROJ")
             .map(PathBuf::from)
             .unwrap_or_else(|| dir.join("mmproj-gemma-4-E2B-it-Q8_0.gguf"));
+        let lora_path = std::env::var_os("LUPA_OMNI_LORA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dir.join("gemma-grounding-r3.lora.gguf"));
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().min(4))
             .unwrap_or(4) as i32;
         Self {
             model_path,
             mmproj_path,
+            lora_path,
             n_ctx: 12288,
+            ground_n_ctx: 2048,
             n_batch: 1120,
             n_ubatch: 1120,
             image_max_tokens: 560,
@@ -209,10 +216,11 @@ impl Default for Config {
 
 pub type TokenSink = Box<dyn FnMut(&[u8]) + Send>;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AskOptions {
     pub grammar: Option<String>,
     pub max_new: u32,
+    pub lora_scale: f32,
 }
 
 enum Command {
@@ -233,6 +241,8 @@ enum Command {
         question: String,
         max_new: u32,
         grammar: Option<String>,
+        lora_scale: f32,
+        staged: Vec<Staged>,
         reply: mpsc::SyncSender<Result<AskResult, String>>,
     },
     Grammar {
@@ -409,10 +419,17 @@ impl LlamaOmni {
 
     pub fn ask_with_usage(&self, question: &str, opts: AskOptions) -> Result<AskResult, String> {
         let (reply, rx) = mpsc::sync_channel(1);
+        let staged = if opts.lora_scale != 0.0 {
+            take_staged_images(&self.staged)
+        } else {
+            Vec::new()
+        };
         self.send(Command::Ask {
             question: question.to_string(),
             max_new: opts.max_new,
             grammar: opts.grammar,
+            lora_scale: opts.lora_scale,
+            staged,
             reply,
         })?;
         rx.recv().map_err(|_| "omni worker stopped".to_string())?
@@ -448,6 +465,22 @@ fn drain_staged(staged: &Mutex<Vec<Staged>>, max_t: u64) -> Vec<Staged> {
     let mut keep = Vec::new();
     for s in guard.drain(..) {
         if s.t_ns <= max_t {
+            taken.push(s);
+        } else {
+            keep.push(s);
+        }
+    }
+    *guard = keep;
+    taken.sort_by_key(|s| s.t_ns);
+    taken
+}
+
+fn take_staged_images(staged: &Mutex<Vec<Staged>>) -> Vec<Staged> {
+    let mut guard = staged.lock().unwrap();
+    let mut taken = Vec::new();
+    let mut keep = Vec::new();
+    for s in guard.drain(..) {
+        if matches!(s.payload, StagedPayload::Image { .. }) {
             taken.push(s);
         } else {
             keep.push(s);
@@ -525,7 +558,7 @@ impl OmniModel for LlamaOmni {
     }
 }
 
-fn flush_compactions<B: Backend>(core: &mut Core<B>, sink: &Mutex<Vec<CompactionReport>>) {
+fn flush_compactions<B: Backend>(core: &mut Cores<B>, sink: &Mutex<Vec<CompactionReport>>) {
     let reports = core.take_compactions();
     if !reports.is_empty() {
         sink.lock().unwrap().extend(reports);
@@ -543,15 +576,16 @@ fn spawn_worker(
     let join = std::thread::Builder::new()
         .name("lupa-omni".to_string())
         .spawn(move || {
-            let backend = match LlamaBackend::load(&config) {
-                Ok(b) => b,
+            let (main_backend, ground_backend) = match LlamaBackend::load_pair(&config) {
+                Ok(backends) => backends,
                 Err(e) => {
                     let _ = init_tx.send(Err(e));
                     return;
                 }
             };
-            let mut core = Core::new(
-                backend,
+            let mut core = Cores::new(
+                main_backend,
+                ground_backend,
                 CoreConfig {
                     system_prompt: config.system_prompt.clone(),
                     max_new_tokens: config.max_new_tokens,
@@ -627,6 +661,8 @@ fn spawn_worker(
                         question,
                         max_new,
                         grammar,
+                        lora_scale,
+                        staged,
                         reply,
                     } => {
                         let max_new = if max_new == 0 {
@@ -634,7 +670,14 @@ fn spawn_worker(
                         } else {
                             max_new
                         };
-                        let res = core.ask_with(&question, max_new, None, grammar.as_deref());
+                        let res = core.ask_with(
+                            &question,
+                            max_new,
+                            None,
+                            grammar.as_deref(),
+                            lora_scale,
+                            staged,
+                        );
                         if let Err(e) = &res {
                             errors.lock().unwrap().push(e.clone());
                         }
@@ -642,7 +685,7 @@ fn spawn_worker(
                         let _ = reply.send(res);
                     }
                     Command::Grammar { grammar, reply } => {
-                        let res = core.backend_mut().set_grammar(grammar.as_deref());
+                        let res = core.set_grammar(grammar.as_deref());
                         if let Err(e) = &res {
                             errors.lock().unwrap().push(e.clone());
                         }
@@ -737,6 +780,13 @@ mod tests {
         assert_eq!(config.compact_soft_fraction, 0.70);
         assert_eq!(config.compact_hard_fraction, 0.90);
         assert_eq!(config.compact_retain_ns, 60_000_000_000);
+        assert_eq!(config.ground_n_ctx, 2048);
+        assert_eq!(
+            config.lora_path,
+            lupa_core::paths::models()
+                .join("omni")
+                .join("gemma-grounding-r3.lora.gguf")
+        );
     }
 
     #[test]

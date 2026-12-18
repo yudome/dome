@@ -25,6 +25,9 @@ pub trait Backend: Send + 'static {
     ) -> Result<PosRange, String>;
     fn sample(&mut self) -> Result<u32, String>;
     fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String>;
+    fn set_lora_scale(&mut self, _scale: f32) -> Result<(), String> {
+        Ok(())
+    }
     fn token_piece(&self, tok: u32) -> Vec<u8>;
     fn is_eog(&self, tok: u32) -> bool;
     fn decode_token(&mut self, tok: u32) -> Result<(), String>;

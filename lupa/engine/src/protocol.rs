@@ -7,7 +7,7 @@ use lupa_core::proto::MediaDesc;
 use lupa_eyes::{ElementKind, Rect};
 use serde::{Deserialize, Serialize};
 
-pub const PROTO_VERSION: u32 = 2;
+pub const PROTO_VERSION: u32 = 3;
 pub const AUDIO_CHUNK: usize = 640;
 pub const AUDIO_RATE: u32 = 16_000;
 pub const FEEDBACK_CAPACITY: usize = 128;
@@ -24,6 +24,7 @@ pub const EVENT_WAKE: u32 = 4;
 pub const EVENT_EOT_PROB: u32 = 5;
 pub const EVENT_LEVELS: u32 = 6;
 pub const EVENT_DETECTIONS: u32 = 9;
+const EVENT_ICON_LABEL: u32 = 1 << 8;
 pub const EVENT_OMNI_ANSWER: u32 = 10;
 pub const EVENT_OMNI_TOKEN: u32 = 11;
 pub const EVENT_OMNI_DONE: u32 = 12;
@@ -127,15 +128,19 @@ impl FeedbackEvent {
         kind: ElementKind,
         score: f32,
         text: Option<&str>,
+        icon_label: Option<&str>,
         t_ns: u64,
     ) -> Self {
         let mut ev = Self::base(EVENT_DETECTIONS, t_ns);
         ev.seq = window;
         ev.rect = [rect.x, rect.y, rect.w, rect.h];
         ev.flags = kind_to_u32(kind);
+        if text.is_none() && icon_label.is_some() {
+            ev.flags |= EVENT_ICON_LABEL;
+        }
         ev.vals[0] = score;
-        if let Some(text) = text {
-            ev = ev.put_text(text);
+        if let Some(label) = text.or(icon_label) {
+            ev = ev.put_text(label);
         }
         ev
     }
@@ -191,17 +196,23 @@ impl FeedbackEvent {
                 t_ns: self.t_ns,
             },
             EVENT_DETECTIONS => {
-                let text = if self.text_len == 0 {
+                let label = if self.text_len == 0 {
                     None
                 } else {
                     Some(self.get_text())
                 };
+                let (text, icon_label) = if self.flags & EVENT_ICON_LABEL != 0 {
+                    (None, label)
+                } else {
+                    (label, None)
+                };
                 EngineEvent::Detections {
                     window: self.seq,
                     rect: self.rect,
-                    kind: kind_from_u32(self.flags),
+                    kind: kind_from_u32(self.flags & 0xff),
                     score: self.vals[0],
                     text,
+                    icon_label,
                 }
             }
             EVENT_OMNI_ANSWER => EngineEvent::OmniAnswer {
@@ -280,6 +291,7 @@ pub enum EngineEvent {
         kind: ElementKind,
         score: f32,
         text: Option<String>,
+        icon_label: Option<String>,
     },
     OmniAnswer {
         id: u64,
@@ -425,6 +437,10 @@ pub struct EngineStatus {
     pub vram: VramStatus,
 }
 
+fn is_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
@@ -448,6 +464,8 @@ pub enum Command {
     OmniCancel,
     Ocr {
         window: u64,
+        #[serde(default)]
+        rects: Vec<[i32; 4]>,
     },
     Embed {
         window: u64,
@@ -465,6 +483,8 @@ pub enum Command {
         question: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grammar: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        lora_scale: f32,
     },
     OmniDecode {
         reason: String,
@@ -743,6 +763,7 @@ mod tests {
             ElementKind::Button,
             0.9,
             Some("Save"),
+            None,
             18,
         )
         .decode()
@@ -755,6 +776,29 @@ mod tests {
                 kind: ElementKind::Button,
                 score: 0.9,
                 text: Some("Save".to_string()),
+                icon_label: None,
+            }
+        );
+        let icon = FeedbackEvent::detection(
+            7,
+            Rect::new(5, 6, 7, 8),
+            ElementKind::Icon,
+            0.8,
+            None,
+            Some("delete"),
+            19,
+        )
+        .decode()
+        .unwrap();
+        assert_eq!(
+            icon,
+            EngineEvent::Detections {
+                window: 7,
+                rect: [5, 6, 7, 8],
+                kind: ElementKind::Icon,
+                score: 0.8,
+                text: None,
+                icon_label: Some("delete".to_string()),
             }
         );
         assert_eq!(
@@ -843,15 +887,17 @@ mod tests {
                 id,
                 question,
                 grammar,
+                lora_scale,
             } => {
                 assert_eq!(id, 5);
                 assert_eq!(question, "hi");
                 assert_eq!(grammar, None);
+                assert_eq!(lora_scale, 0.0);
             }
             other => panic!("unexpected {other:?}"),
         }
         let ask: Command = serde_json::from_str(
-            r#"{"cmd":"omni_ask","id":6,"question":"go","grammar":"root ::= \"done\""}"#,
+            r#"{"cmd":"omni_ask","id":6,"question":"go","grammar":"root ::= \"done\"","lora_scale":1.0}"#,
         )
         .unwrap();
         match ask {
@@ -859,13 +905,35 @@ mod tests {
                 id,
                 question,
                 grammar,
+                lora_scale,
             } => {
                 assert_eq!(id, 6);
                 assert_eq!(question, "go");
                 assert_eq!(grammar.as_deref(), Some("root ::= \"done\""));
+                assert_eq!(lora_scale, 1.0);
             }
             other => panic!("unexpected {other:?}"),
         }
+        let grounded = Command::OmniAsk {
+            id: 7,
+            question: "ground".to_string(),
+            grammar: None,
+            lora_scale: 1.0,
+        };
+        let encoded = encode_line(&grounded).unwrap();
+        let decoded: Command = serde_json::from_slice(&encoded[..encoded.len() - 1]).unwrap();
+        assert!(matches!(
+            decoded,
+            Command::OmniAsk { id: 7, lora_scale, .. } if lora_scale == 1.0
+        ));
+        let plain = Command::OmniAsk {
+            id: 8,
+            question: "plain".to_string(),
+            grammar: None,
+            lora_scale: 0.0,
+        };
+        let encoded = encode_line(&plain).unwrap();
+        assert!(!String::from_utf8_lossy(&encoded).contains("lora_scale"));
     }
 
     #[test]

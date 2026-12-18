@@ -3,7 +3,7 @@ mod linked {
     use std::ffi::CString;
     use std::os::raw::{c_char, c_int, c_void};
     use std::ptr;
-    use std::sync::Once;
+    use std::sync::{Arc, Once};
 
     use crate::backend::{Backend, Part, PosRange};
     use crate::ffi::*;
@@ -98,20 +98,38 @@ mod linked {
         }
     }
 
-    pub struct LlamaBackend {
+    struct Shared {
         model: *mut llama_model,
-        ctx: *mut llama_context,
         mctx: *mut mtmd_context,
-        mem: *mut c_void,
         vocab: *const llama_vocab,
+        adapter: *mut llama_adapter_lora,
+        audio_rate: u32,
+        recurrent: bool,
+    }
+
+    unsafe impl Send for Shared {}
+    unsafe impl Sync for Shared {}
+
+    impl Drop for Shared {
+        fn drop(&mut self) {
+            unsafe {
+                mtmd_free(self.mctx);
+                llama_adapter_lora_free(self.adapter);
+                llama_model_free(self.model);
+            }
+        }
+    }
+
+    pub struct LlamaBackend {
+        ctx: *mut llama_context,
+        mem: *mut c_void,
         sampler: *mut llama_sampler,
         batch: *mut llama_batch_ext,
         n_past: i32,
         n_batch: i32,
-        audio_rate: u32,
         can_shift: bool,
-        recurrent: bool,
         last_image_tokens: u32,
+        shared: Arc<Shared>,
     }
 
     unsafe impl Send for LlamaBackend {}
@@ -149,7 +167,86 @@ mod linked {
     }
 
     impl LlamaBackend {
+        #[cfg(test)]
         pub fn load(config: &Config) -> Result<Self, OmniError> {
+            Self::load_maybe_pair(config, None).map(|(main, _)| main)
+        }
+
+        pub fn load_pair(config: &Config) -> Result<(Self, Self), OmniError> {
+            let (main, ground) = Self::load_maybe_pair(config, Some(config.ground_n_ctx))?;
+            Ok((main, ground.expect("grounding context")))
+        }
+
+        unsafe fn new_context(
+            shared: &Arc<Shared>,
+            config: &Config,
+            n_ctx: u32,
+            scale: f32,
+        ) -> Result<Self, String> {
+            let n_batch = config.n_batch.min(n_ctx);
+            let n_ubatch = config.n_ubatch.min(n_batch);
+            unsafe {
+                let mut cparams = llama_context_default_params();
+                cparams.n_ctx = n_ctx;
+                cparams.n_batch = n_batch;
+                cparams.n_ubatch = n_ubatch;
+                cparams.n_outputs_max = 1;
+                cparams.n_threads = config.threads;
+                cparams.n_threads_batch = config.threads;
+                cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+                cparams.offload_kqv = config.n_gpu_layers != 0;
+                cparams.op_offload = config.n_gpu_layers != 0;
+                cparams.no_perf = true;
+                cparams.swa_full = false;
+                cparams.type_k = GGML_TYPE_F16;
+                cparams.type_v = GGML_TYPE_F16;
+                let ctx = llama_init_from_model(shared.model, cparams);
+                if ctx.is_null() {
+                    return Err("failed to create llama context".to_string());
+                }
+                let mem = llama_get_memory(ctx);
+                let can_shift = llama_memory_can_shift(mem);
+                let sampler = match make_sampler(shared.vocab, None) {
+                    Ok(sampler) => sampler,
+                    Err(error) => {
+                        llama_free(ctx);
+                        return Err(error);
+                    }
+                };
+                let batch = llama_batch_ext_init(ctx);
+                if batch.is_null() {
+                    llama_sampler_free(sampler);
+                    llama_free(ctx);
+                    return Err("failed to create batch".to_string());
+                }
+                let mut adapters = [shared.adapter];
+                let mut scales = [scale];
+                let rc =
+                    llama_set_adapters_lora(ctx, adapters.as_mut_ptr(), 1, scales.as_mut_ptr());
+                if rc != 0 {
+                    llama_batch_ext_free(batch);
+                    llama_sampler_free(sampler);
+                    llama_free(ctx);
+                    return Err(format!("failed to set lora scale: {rc}"));
+                }
+                Ok(Self {
+                    ctx,
+                    mem,
+                    sampler,
+                    batch,
+                    n_past: 0,
+                    n_batch: n_batch as i32,
+                    can_shift,
+                    last_image_tokens: 0,
+                    shared: Arc::clone(shared),
+                })
+            }
+        }
+
+        fn load_maybe_pair(
+            config: &Config,
+            ground_n_ctx: Option<u32>,
+        ) -> Result<(Self, Option<Self>), OmniError> {
             ensure_init();
             if config.n_gpu_layers > 0 {
                 let estimate = estimate_vram(config)?;
@@ -161,6 +258,8 @@ mod linked {
                 .map_err(|_| OmniError::Load("model path contains nul".to_string()))?;
             let mmproj_path = CString::new(config.mmproj_path.to_string_lossy().as_bytes())
                 .map_err(|_| OmniError::Load("mmproj path contains nul".to_string()))?;
+            let lora_path = CString::new(config.lora_path.to_string_lossy().as_bytes())
+                .map_err(|_| OmniError::Load("lora path contains nul".to_string()))?;
             unsafe {
                 let mut mparams = llama_model_default_params();
                 mparams.n_gpu_layers = config.n_gpu_layers;
@@ -262,21 +361,57 @@ mod linked {
                     llama_model_free(model);
                     return Err(OmniError::Load("failed to create batch".to_string()));
                 }
-                Ok(Self {
+                let adapter = llama_adapter_lora_init(model, lora_path.as_ptr());
+                if adapter.is_null() {
+                    llama_batch_ext_free(batch);
+                    llama_sampler_free(sampler);
+                    mtmd_free(mctx);
+                    llama_free(ctx);
+                    llama_model_free(model);
+                    return Err(OmniError::Load(format!(
+                        "failed to load lora {}",
+                        config.lora_path.display()
+                    )));
+                }
+                let mut adapters = [adapter];
+                let mut scales = [0.0f32];
+                let rc =
+                    llama_set_adapters_lora(ctx, adapters.as_mut_ptr(), 1, scales.as_mut_ptr());
+                if rc != 0 {
+                    llama_adapter_lora_free(adapter);
+                    llama_batch_ext_free(batch);
+                    llama_sampler_free(sampler);
+                    mtmd_free(mctx);
+                    llama_free(ctx);
+                    llama_model_free(model);
+                    return Err(OmniError::Load(format!("failed to set lora scale: {rc}")));
+                }
+                let shared = Arc::new(Shared {
                     model,
-                    ctx,
                     mctx,
-                    mem,
                     vocab,
+                    adapter,
+                    audio_rate,
+                    recurrent,
+                });
+                let main = Self {
+                    ctx,
+                    mem,
                     sampler,
                     batch,
                     n_past: 0,
                     n_batch: config.n_batch as i32,
-                    audio_rate,
                     can_shift,
-                    recurrent,
                     last_image_tokens: 0,
-                })
+                    shared: Arc::clone(&shared),
+                };
+                let ground = match ground_n_ctx {
+                    Some(n_ctx) => Some(
+                        Self::new_context(&shared, config, n_ctx, 1.0).map_err(OmniError::Load)?,
+                    ),
+                    None => None,
+                };
+                Ok((main, ground))
             }
         }
 
@@ -288,7 +423,7 @@ mod linked {
             };
             unsafe {
                 let n = llama_tokenize(
-                    self.vocab,
+                    self.shared.vocab,
                     bytes.as_ptr() as *const c_char,
                     len,
                     ptr::null_mut(),
@@ -306,16 +441,14 @@ mod linked {
             unsafe {
                 llama_batch_ext_free(self.batch);
                 llama_sampler_free(self.sampler);
-                mtmd_free(self.mctx);
                 llama_free(self.ctx);
-                llama_model_free(self.model);
             }
         }
     }
 
     impl Backend for LlamaBackend {
         fn audio_rate(&self) -> u32 {
-            self.audio_rate
+            self.shared.audio_rate
         }
 
         fn n_ctx(&self) -> u32 {
@@ -331,7 +464,7 @@ mod linked {
         }
 
         fn is_recurrent(&self) -> bool {
-            self.recurrent
+            self.shared.recurrent
         }
 
         fn eval_parts(
@@ -436,7 +569,7 @@ mod linked {
                 }
                 cleanup.chunks = chunks;
                 let rc = mtmd_tokenize_from_parts(
-                    self.mctx,
+                    self.shared.mctx,
                     chunks,
                     ptrs.as_ptr(),
                     ptrs.len(),
@@ -455,7 +588,7 @@ mod linked {
                     let mut new_n_past = self.n_past;
                     let rc = if ty == MTMD_INPUT_CHUNK_TYPE_TEXT {
                         mtmd_helper_eval_chunk_single(
-                            self.mctx,
+                            self.shared.mctx,
                             self.ctx,
                             chunk,
                             self.n_past,
@@ -465,13 +598,13 @@ mod linked {
                             &mut new_n_past,
                         )
                     } else {
-                        let enc = mtmd_encode_chunk(self.mctx, chunk);
+                        let enc = mtmd_encode_chunk(self.shared.mctx, chunk);
                         if enc != 0 {
                             return Err(format!("mtmd_encode_chunk failed: {enc}"));
                         }
-                        let embd = mtmd_get_output_embd(self.mctx);
+                        let embd = mtmd_get_output_embd(self.shared.mctx);
                         mtmd_helper_decode_image_chunk(
-                            self.mctx,
+                            self.shared.mctx,
                             self.ctx,
                             chunk,
                             embd,
@@ -507,7 +640,7 @@ mod linked {
         }
 
         fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String> {
-            let sampler = make_sampler(self.vocab, grammar)?;
+            let sampler = make_sampler(self.shared.vocab, grammar)?;
             let old = self.sampler;
             self.sampler = sampler;
             unsafe { llama_sampler_free(old) };
@@ -520,7 +653,7 @@ mod linked {
                 loop {
                     let mut buf = vec![0u8; len];
                     let n = llama_token_to_piece(
-                        self.vocab,
+                        self.shared.vocab,
                         tok as i32,
                         buf.as_mut_ptr() as *mut c_char,
                         len as i32,
@@ -538,7 +671,7 @@ mod linked {
         }
 
         fn is_eog(&self, tok: u32) -> bool {
-            unsafe { llama_vocab_is_eog(self.vocab, tok as i32) }
+            unsafe { llama_vocab_is_eog(self.shared.vocab, tok as i32) }
         }
 
         fn decode_token(&mut self, tok: u32) -> Result<(), String> {
@@ -640,7 +773,12 @@ mod stub {
     }
 
     impl LlamaBackend {
+        #[cfg(test)]
         pub fn load(_config: &Config) -> Result<Self, OmniError> {
+            Err(OmniError::Load("lupa-omni built without libllama/libmtmd; set LUPA_LLAMA_MTMD_DIR to the llama-mtmd runtime and enable feature `llama`".to_string()))
+        }
+
+        pub fn load_pair(_config: &Config) -> Result<(Self, Self), OmniError> {
             Err(OmniError::Load("lupa-omni built without libllama/libmtmd; set LUPA_LLAMA_MTMD_DIR to the llama-mtmd runtime and enable feature `llama`".to_string()))
         }
 

@@ -30,6 +30,7 @@ pub struct Staged {
     pub payload: StagedPayload,
 }
 
+#[derive(Clone)]
 pub struct CoreConfig {
     pub system_prompt: String,
     pub max_new_tokens: u32,
@@ -123,10 +124,16 @@ struct GenState {
     remaining: u32,
 }
 
+struct LastPrefill {
+    ops: Vec<(u64, Modality, Vec<Part>)>,
+    items: Vec<TokenGroupItem>,
+}
+
 pub struct Core<B: Backend> {
     pub(crate) backend: B,
     config: CoreConfig,
     prefix_evaluated: bool,
+    last_prefill: Option<LastPrefill>,
     pub(crate) segments: Vec<Segment>,
     pub(crate) kv: KvCache,
     now_ns: u64,
@@ -151,6 +158,7 @@ impl<B: Backend> Core<B> {
             backend,
             config,
             prefix_evaluated: false,
+            last_prefill: None,
             segments: Vec::new(),
             kv: KvCache::new(),
             now_ns: 0,
@@ -235,6 +243,69 @@ impl<B: Backend> Core<B> {
         );
         self.backend.eval_parts(&[Part::Text(text)], true, false)?;
         self.prefix_evaluated = true;
+        Ok(())
+    }
+
+    fn take_last_prefill(&mut self) -> Option<LastPrefill> {
+        self.last_prefill.take()
+    }
+
+    fn prefill_stored(&mut self, last: LastPrefill) -> Result<(), String> {
+        self.ensure_prefix()?;
+        let group_start = self.backend.n_past();
+        let mut new_segments = Vec::new();
+        for (t, modality, parts) in &last.ops {
+            match self.backend.eval_parts(parts, false, false) {
+                Ok(range) => {
+                    if range.end > range.start {
+                        new_segments.push(Segment {
+                            t_ns: *t,
+                            modality: *modality,
+                            lo: range.start,
+                            hi: range.end,
+                        });
+                    }
+                }
+                Err(e) => {
+                    let _ = self.rollback_to(group_start, None);
+                    return Err(e);
+                }
+            }
+        }
+        self.segments.extend(new_segments);
+        self.segments.sort_by_key(|s| s.lo);
+        for item in &last.items {
+            self.kv.push(KvEntry {
+                t_ns: item.t_ns,
+                modality: item.modality,
+                tokens: item.tokens,
+            });
+        }
+        Ok(())
+    }
+
+    fn reset_context(&mut self) -> Result<(), String> {
+        if self.generation.is_some() {
+            self.finish_gen();
+        }
+        self.backend.clear();
+        self.prefix_evaluated = false;
+        self.last_prefill = None;
+        self.segments.clear();
+        self.kv = KvCache::new();
+        self.now_ns = 0;
+        self.pending.clear();
+        self.last_error = None;
+        self.history.clear();
+        self.pending_summary.clear();
+        self.latest_summary = None;
+        self.transcripts.clear();
+        self.screen_events.clear();
+        self.last_screen_key = None;
+        self.memory_dirty = false;
+        self.compactions.clear();
+        self.compaction = None;
+        self.last_user_transcript_ns = 0;
         Ok(())
     }
 
@@ -420,6 +491,12 @@ impl<B: Backend> Core<B> {
             let excess = self.screen_events.len() - 512;
             self.screen_events.drain(..excess);
         }
+        if !ops.is_empty() {
+            self.last_prefill = Some(LastPrefill {
+                ops,
+                items: sorted_items,
+            });
+        }
         Ok(())
     }
 
@@ -430,6 +507,7 @@ impl<B: Backend> Core<B> {
     pub fn evict_at(&mut self, now_ns: u64, policy: &KvPolicy) -> Result<(), String> {
         let report = self.kv.evict(now_ns, policy);
         if !report.is_empty() {
+            self.last_prefill = None;
             let mut evicted_text: Vec<u64> = report
                 .evicted
                 .iter()
@@ -558,6 +636,7 @@ impl<B: Backend> Core<B> {
             self.segments.clear();
             self.kv = KvCache::new();
             self.prefix_evaluated = false;
+            self.last_prefill = None;
             self.ensure_prefix()?;
             if let Some(summary) = self.latest_summary.clone() {
                 let rendered = render_summary(&summary);
@@ -994,6 +1073,104 @@ impl<B: Backend> Core<B> {
     }
 }
 
+pub struct Cores<B: Backend> {
+    pub(crate) main: Core<B>,
+    pub(crate) grounding: Core<B>,
+}
+
+impl<B: Backend> Cores<B> {
+    pub fn new(main_backend: B, grounding_backend: B, config: CoreConfig) -> Self {
+        Self {
+            main: Core::new(main_backend, config.clone()),
+            grounding: Core::new(grounding_backend, config),
+        }
+    }
+
+    pub fn prefill(
+        &mut self,
+        items: &[TokenGroupItem],
+        staged: Vec<Staged>,
+    ) -> Result<(), String> {
+        self.main.prefill(items, staged)
+    }
+
+    pub fn evict(&mut self, policy: &KvPolicy) -> Result<(), String> {
+        self.main.evict(policy)
+    }
+
+    pub fn decode_step(&mut self, cancel: &CancelFlag) -> DecodeStatus {
+        self.main.decode_step(cancel)
+    }
+
+    pub fn compaction_pending(&self) -> bool {
+        self.main.compaction_pending()
+    }
+
+    pub fn compaction_slice(&mut self, budget: Duration) -> Result<(), String> {
+        self.main.compaction_slice(budget)
+    }
+
+    pub fn take_compactions(&mut self) -> Vec<CompactionReport> {
+        self.main.take_compactions()
+    }
+
+    pub fn take_tokens(&mut self) -> Vec<Vec<u8>> {
+        self.main.take_tokens()
+    }
+
+    pub fn take_error(&mut self) -> Option<String> {
+        self.main.take_error()
+    }
+
+    pub fn stats(&self) -> crate::OmniStats {
+        self.main.stats()
+    }
+
+    pub fn latest_summary_text(&self) -> Option<String> {
+        self.main.latest_summary_text()
+    }
+
+    pub fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String> {
+        self.main.backend_mut().set_grammar(grammar)?;
+        self.grounding.backend_mut().set_grammar(grammar)
+    }
+
+    pub fn ask_with(
+        &mut self,
+        question: &str,
+        max_new: u32,
+        cancel: Option<&CancelFlag>,
+        grammar: Option<&str>,
+        lora_scale: f32,
+        staged: Vec<Staged>,
+    ) -> Result<AskResult, String> {
+        if lora_scale == 0.0 {
+            return self.main.ask_with(question, max_new, cancel, grammar);
+        }
+        self.grounding.reset_context()?;
+        if !staged.is_empty() {
+            let items: Vec<TokenGroupItem> = staged
+                .iter()
+                .map(|s| TokenGroupItem {
+                    t_ns: s.t_ns,
+                    modality: Modality::Vision,
+                    tokens: 1,
+                })
+                .collect();
+            self.grounding.prefill(&items, staged)?;
+        } else if let Some(mut last) = self.main.take_last_prefill() {
+            last.ops
+                .retain(|(_, modality, _)| *modality == Modality::Vision);
+            last.items
+                .retain(|item| item.modality == Modality::Vision);
+            if !last.ops.is_empty() {
+                self.grounding.prefill_stored(last)?;
+            }
+        }
+        self.grounding.ask_with(question, max_new, cancel, grammar)
+    }
+}
+
 fn secs(t_ns: u64) -> f64 {
     t_ns as f64 / 1_000_000_000.0
 }
@@ -1181,6 +1358,7 @@ mod tests {
         decoded: Vec<u32>,
         snapshot_mem: Vec<i32>,
         grammars: Vec<Option<String>>,
+        lora_scales: Vec<f32>,
         last_image_tokens: u32,
     }
 
@@ -1208,6 +1386,7 @@ mod tests {
                 decoded: Vec::new(),
                 snapshot_mem: Vec::new(),
                 grammars: Vec::new(),
+                lora_scales: Vec::new(),
                 last_image_tokens: 0,
             }
         }
@@ -1293,6 +1472,10 @@ mod tests {
         }
         fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String> {
             self.grammars.push(grammar.map(str::to_string));
+            Ok(())
+        }
+        fn set_lora_scale(&mut self, scale: f32) -> Result<(), String> {
+            self.lora_scales.push(scale);
             Ok(())
         }
         fn token_piece(&self, tok: u32) -> Vec<u8> {
@@ -1651,6 +1834,66 @@ mod tests {
             tokenized
         );
         assert!(second.usage.cached_tokens > 0);
+    }
+
+    #[test]
+    fn scale_zero_identity_main_only() {
+        let items = [item(0, Modality::Text, 3)];
+        let staged = || vec![staged(0, StagedPayload::Text("tick".to_string()))];
+        let mut single = Core::new(FakeBackend::new(), CoreConfig::default());
+        single.prefill(&items, staged()).unwrap();
+        let expected = single.ask_with("hello", 4, None, None).unwrap();
+        let mut cores = Cores::new(
+            FakeBackend::new(),
+            FakeBackend::new(),
+            CoreConfig::default(),
+        );
+        cores.prefill(&items, staged()).unwrap();
+        let result = cores
+            .ask_with("hello", 4, None, None, 0.0, Vec::new())
+            .unwrap();
+        assert_eq!(result, expected);
+        assert_eq!(cores.main.backend().evals, single.backend().evals);
+        assert!(cores.main.backend().lora_scales.is_empty());
+        assert!(cores.grounding.backend().evals.is_empty());
+        assert_eq!(cores.grounding.backend().clears, 0);
+    }
+
+    #[test]
+    fn grounding_uses_second_context_and_leaves_main_untouched() {
+        let mut cores = Cores::new(
+            FakeBackend::new(),
+            FakeBackend::new(),
+            CoreConfig::default(),
+        );
+        cores
+            .prefill(
+                &[item(0, Modality::Vision, 1)],
+                vec![staged(
+                    0,
+                    StagedPayload::Image {
+                        rgba: vec![255; 4 * 4 * 4],
+                        w: 4,
+                        h: 4,
+                    },
+                )],
+            )
+            .unwrap();
+        let main_evals = cores.main.backend().evals.len();
+        let main_past = cores.main.backend().n_past();
+        let main_clears = cores.main.backend().clears;
+        let result = cores
+            .ask_with("hello", 4, None, None, 1.0, Vec::new())
+            .unwrap();
+        assert_eq!(result.text, "hello world");
+        assert_eq!(cores.main.backend().evals.len(), main_evals);
+        assert_eq!(cores.main.backend().n_past(), main_past);
+        assert_eq!(cores.main.backend().clears, main_clears);
+        assert!(cores.main.backend().lora_scales.is_empty());
+        assert_eq!(cores.grounding.backend().clears, 1);
+        assert!(!cores.grounding.backend().evals.is_empty());
+        assert_eq!(cores.grounding.segments().len(), 1);
+        assert_eq!(cores.grounding.segments()[0].modality, Modality::Vision);
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub enum llama_model {}
 pub enum llama_context {}
 pub enum llama_vocab {}
 pub enum llama_sampler {}
+pub enum llama_adapter_lora {}
 pub enum llama_batch_ext {}
 pub enum mtmd_context {}
 pub enum mtmd_bitmap {}
@@ -217,6 +218,17 @@ unsafe extern "C" {
     -> i32;
     pub fn llama_sampler_free(smpl: *mut llama_sampler);
     pub fn llama_vocab_is_eog(vocab: *const llama_vocab, tok: i32) -> bool;
+    pub fn llama_adapter_lora_init(
+        model: *mut llama_model,
+        path_lora: *const c_char,
+    ) -> *mut llama_adapter_lora;
+    pub fn llama_adapter_lora_free(adapter: *mut llama_adapter_lora);
+    pub fn llama_set_adapters_lora(
+        ctx: *mut llama_context,
+        adapters: *mut *mut llama_adapter_lora,
+        n_adapters: usize,
+        scales: *mut f32,
+    ) -> i32;
     #[cfg(test)]
     pub fn llama_tokenize(
         vocab: *const llama_vocab,

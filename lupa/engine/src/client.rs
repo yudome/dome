@@ -192,7 +192,18 @@ impl EngineClient {
     }
 
     pub fn ocr(&self, window: u64) -> Result<usize> {
-        let response = self.request(&Command::Ocr { window })?;
+        let response = self.request(&Command::Ocr {
+            window,
+            rects: Vec::new(),
+        })?;
+        response.count.ok_or_else(|| Error::new("missing count"))
+    }
+
+    pub fn ocr_rects(&self, window: u64, rects: &[Rect]) -> Result<usize> {
+        let response = self.request(&Command::Ocr {
+            window,
+            rects: rects.iter().map(|r| [r.x, r.y, r.w, r.h]).collect(),
+        })?;
         response.count.ok_or_else(|| Error::new("missing count"))
     }
 
@@ -216,14 +227,21 @@ impl EngineClient {
     }
 
     pub fn omni_ask(&self, id: u64, question: &str) -> Result<()> {
-        self.omni_ask_with(id, question, None)
+        self.omni_ask_with(id, question, None, 0.0)
     }
 
-    pub fn omni_ask_with(&self, id: u64, question: &str, grammar: Option<&str>) -> Result<()> {
+    pub fn omni_ask_with(
+        &self,
+        id: u64,
+        question: &str,
+        grammar: Option<&str>,
+        lora_scale: f32,
+    ) -> Result<()> {
         self.request(&Command::OmniAsk {
             id,
             question: question.to_string(),
             grammar: grammar.map(str::to_string),
+            lora_scale,
         })?;
         Ok(())
     }
@@ -274,8 +292,46 @@ impl EngineClient {
         self.push_screen_frame(
             stream_id,
             lupa_core::clock::now_ns(),
-            media::flags::FULL,
+            media::flags::FULL | media::flags::LAST,
             frame,
+        )
+    }
+
+    pub fn send_frame_rects(&self, window: u64, frame: &Rgba, rects: &[Rect]) -> Result<u64> {
+        let full = Rect::new(0, 0, frame.width as i32, frame.height as i32);
+        let mut clipped = Vec::with_capacity(rects.len());
+        for &rect in rects {
+            let x0 = rect.x.clamp(0, frame.width as i32);
+            let y0 = rect.y.clamp(0, frame.height as i32);
+            let x1 = rect.right().clamp(0, frame.width as i32);
+            let y1 = rect.bottom().clamp(0, frame.height as i32);
+            if x1 > x0 && y1 > y0 {
+                clipped.push(Rect::new(x0, y0, x1 - x0, y1 - y0));
+            }
+        }
+        if clipped.is_empty() || (clipped.len() == 1 && clipped[0] == full) {
+            return self.send_frame(window, frame);
+        }
+        let bytes: usize = clipped
+            .iter()
+            .map(|r| r.w as usize * r.h as usize * 4)
+            .sum();
+        let mut packed = Vec::with_capacity(bytes);
+        for rect in &clipped {
+            for y in rect.y..rect.bottom() {
+                let start = (y as usize * frame.width as usize + rect.x as usize) * 4;
+                let row = rect.w as usize * 4;
+                packed.extend_from_slice(&frame.data[start..start + row]);
+            }
+        }
+        let stream_id = u32::try_from(window).map_err(|_| Error::new("window id out of range"))?;
+        self.push_screen_bytes(
+            stream_id,
+            lupa_core::clock::now_ns(),
+            media::flags::LAST,
+            frame.width,
+            frame.height,
+            &packed,
         )
     }
 
@@ -290,24 +346,44 @@ impl EngineClient {
         flags: u32,
         frame: &Rgba,
     ) -> Result<u64> {
+        self.push_screen_bytes(
+            stream_id,
+            pts_ns,
+            flags,
+            frame.width,
+            frame.height,
+            &frame.data,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_screen_bytes(
+        &self,
+        stream_id: u32,
+        pts_ns: u64,
+        flags: u32,
+        width: u32,
+        height: u32,
+        bytes: &[u8],
+    ) -> Result<u64> {
         let seq = self.next_frame.fetch_add(1, Ordering::Relaxed);
         let slot = {
             let mut pool = self.pool.lock().unwrap();
-            pool.write(seq, &frame.data)
+            pool.write(seq, bytes)
                 .ok_or_else(|| Error::new("screen pool full"))?
         };
         let desc = MediaDesc {
             kind: media::kind::SCREEN_TILE,
             stream_id,
             pts_ns,
-            width: frame.width,
-            height: frame.height,
-            stride: frame.width * 4,
+            width,
+            height,
+            stride: width * 4,
             format: media::FORMAT_VIDEO_RGBA8,
             channels: 0,
             sample_rate: 0,
             slot,
-            byte_len: frame.data.len() as u32,
+            byte_len: bytes.len() as u32,
             frames: 1,
             flags,
             seq,

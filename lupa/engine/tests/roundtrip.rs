@@ -32,6 +32,8 @@ struct FakeState {
     eyes_loaded: AtomicBool,
     eyes_ocr: AtomicUsize,
     eyes_embed: AtomicUsize,
+    eyes_tiles: Mutex<Vec<Vec<Rect>>>,
+    eyes_frames: Mutex<Vec<(u32, u32, Vec<u8>)>>,
     omni_loads: AtomicUsize,
     omni_unloads: AtomicUsize,
     omni_loaded: AtomicBool,
@@ -226,10 +228,30 @@ impl EyesBackend for FakeEyes {
         self.state.eyes_loaded.store(false, Ordering::Release);
     }
 
-    fn ocr(&mut self, window: u64, frame: &Rgba) -> Result<Vec<Detected>, String> {
+    fn ocr(
+        &mut self,
+        window: u64,
+        frame: Arc<Rgba>,
+        tiles: &[Rect],
+    ) -> Result<Vec<Detected>, String> {
         self.state.eyes_ocr.fetch_add(1, Ordering::AcqRel);
+        self.state.eyes_tiles.lock().unwrap().push(tiles.to_vec());
+        self.state
+            .eyes_frames
+            .lock()
+            .unwrap()
+            .push((frame.width, frame.height, frame.data.clone()));
         if frame.width == 0 || frame.height == 0 {
             return Err("empty frame".to_string());
+        }
+        if frame.width == 8 {
+            return Ok(vec![Detected {
+                rect: Rect::new(0, 0, 4, 4),
+                kind: ElementKind::Icon,
+                score: 0.7,
+                text: None,
+                icon_label: Some("trash".to_string()),
+            }]);
         }
         Ok(vec![Detected {
             rect: Rect::new(1, 2, 3, 4),
@@ -344,6 +366,7 @@ impl OmniBackend for FakeOmni {
         &mut self,
         question: &str,
         grammar: Option<&str>,
+        _lora_scale: f32,
     ) -> Result<(String, AskUsage), String> {
         self.state
             .omni_asks
@@ -662,12 +685,14 @@ fn events_flow_audio_screen_pool() {
             kind,
             score,
             text,
+            icon_label,
         } => {
             assert_eq!(window, 7);
             assert_eq!(rect, [1, 2, 3, 4]);
             assert_eq!(kind, ElementKind::Button);
             assert!((score - 0.9).abs() < 1e-6);
             assert_eq!(text.as_deref(), Some("w7"));
+            assert_eq!(icon_label, None);
         }
         other => panic!("expected Detections, got {other:?}"),
     }
@@ -678,6 +703,72 @@ fn events_flow_audio_screen_pool() {
     assert_eq!(vectors.texts, vec![vec![3.0, 4.0]]);
     assert_eq!(state.eyes_ocr.load(Ordering::Acquire), 1);
     assert_eq!(state.eyes_embed.load(Ordering::Acquire), 1);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn partial_frame_batch_updates_persistent_frame() {
+    let (server, state, socket) = start_engine("partial", Duration::from_secs(5));
+    let client = connect_retry(&socket);
+    client.warm(true, true).unwrap();
+    let events = client.events();
+
+    let first = Rgba::filled(4, 4, [255, 0, 0, 255]);
+    client.send_frame(7, &first).unwrap();
+    assert_eq!(client.ocr_rects(7, &[Rect::new(0, 0, 4, 4)]).unwrap(), 1);
+    next_event(&events, "detection");
+
+    let second = Rgba::filled(4, 4, [0, 255, 0, 255]);
+    client
+        .send_frame_rects(7, &second, &[Rect::new(1, 1, 2, 2)])
+        .unwrap();
+    assert_eq!(client.ocr_rects(7, &[Rect::new(1, 1, 2, 2)]).unwrap(), 1);
+    next_event(&events, "detection");
+
+    let tiles = state.eyes_tiles.lock().unwrap();
+    assert_eq!(tiles.len(), 2);
+    assert_eq!(tiles[1], vec![Rect::new(1, 1, 2, 2)]);
+    let frames = state.eyes_frames.lock().unwrap();
+    let (width, height, data) = &frames[1];
+    assert_eq!((*width, *height), (4, 4));
+    let pixel = |x: usize, y: usize| {
+        let offset = (y * 4 + x) * 4;
+        [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]
+    };
+    assert_eq!(pixel(0, 0), [255, 0, 0, 255]);
+    assert_eq!(pixel(1, 1), [0, 255, 0, 255]);
+    assert_eq!(pixel(3, 3), [255, 0, 0, 255]);
+    drop(tiles);
+    drop(frames);
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn icon_label_roundtrips_through_engine() {
+    let (server, _state, socket) = start_engine("icon-label", Duration::from_secs(5));
+    let client = connect_retry(&socket);
+    client.warm(true, true).unwrap();
+    let events = client.events();
+    let frame = Rgba::filled(8, 8, [0, 0, 0, 255]);
+    client.send_frame(9, &frame).unwrap();
+    assert_eq!(client.ocr(9).unwrap(), 1);
+    match next_event(&events, "icon detection") {
+        EngineEvent::Detections {
+            window,
+            kind,
+            text,
+            icon_label,
+            ..
+        } => {
+            assert_eq!(window, 9);
+            assert_eq!(kind, ElementKind::Icon);
+            assert_eq!(text, None);
+            assert_eq!(icon_label.as_deref(), Some("trash"));
+        }
+        other => panic!("expected Detections, got {other:?}"),
+    }
     drop(client);
     server.stop();
 }
@@ -812,7 +903,7 @@ fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
 
     let grammar = r#"root ::= "done""#;
     client
-        .omni_ask_with(43, "grammar ask", Some(grammar))
+        .omni_ask_with(43, "grammar ask", Some(grammar), 1.0)
         .unwrap();
     let answer = collect_event(&events, "omni grammar answer", |event| {
         matches!(event, EngineEvent::OmniAnswer { id: 43, .. })

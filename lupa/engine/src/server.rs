@@ -225,28 +225,93 @@ impl ScreenFeed {
         let _ = self.consumer.wait(Some(Duration::ZERO));
     }
 
-    fn frame(&mut self, window: u64) -> std::result::Result<Option<Rgba>, String> {
+    fn take(&mut self, window: u64) -> std::result::Result<Option<(MediaDesc, Vec<u8>)>, String> {
         let Some(desc) = self.latest.remove(&window) else {
             return Ok(None);
         };
+        let Some(data) = self
+            .view
+            .data(desc.slot, desc.byte_len)
+            .map(<[u8]>::to_vec)
+        else {
+            self.view.release(desc.slot, desc.seq);
+            return Err("bad pool slot".to_string());
+        };
+        self.view.release(desc.slot, desc.seq);
+        Ok(Some((desc, data)))
+    }
+}
+
+fn apply_frame(
+    feed: &mut ScreenFeed,
+    frames: &mut HashMap<u64, Arc<Rgba>>,
+    window: u64,
+    rects: &[Rect],
+) -> std::result::Result<Option<Vec<Rect>>, String> {
+    let Some((desc, data)) = feed.take(window)? else {
+        return Ok(None);
+    };
+    if desc.width == 0 || desc.height == 0 {
+        return Err("empty frame".to_string());
+    }
+    let full = Rect::new(0, 0, desc.width as i32, desc.height as i32);
+    if rects.is_empty() {
         let expected = (desc.width as usize)
             .checked_mul(desc.height as usize)
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| "bad frame geometry".to_string())?;
-        if desc.byte_len as usize != expected {
-            self.view.release(desc.slot, desc.seq);
+        if data.len() != expected {
             return Err("frame length mismatch".to_string());
         }
-        let data = {
-            let slice = self
-                .view
-                .data(desc.slot, desc.byte_len)
-                .ok_or_else(|| "bad pool slot".to_string())?;
-            slice.to_vec()
-        };
-        self.view.release(desc.slot, desc.seq);
-        Ok(Some(Rgba::new(desc.width, desc.height, data)))
+        if frames.len() >= 4 && !frames.contains_key(&window) {
+            frames.clear();
+        }
+        frames.insert(window, Arc::new(Rgba::new(desc.width, desc.height, data)));
+        return Ok(Some(vec![full]));
     }
+    let expected = rects
+        .iter()
+        .try_fold(0usize, |acc, rect| {
+            if rect.x < 0
+                || rect.y < 0
+                || rect.w <= 0
+                || rect.h <= 0
+                || rect.right() > desc.width as i32
+                || rect.bottom() > desc.height as i32
+            {
+                return None;
+            }
+            acc.checked_add(rect.w as usize * rect.h as usize * 4)
+        })
+        .ok_or_else(|| "bad frame tiles".to_string())?;
+    if data.len() != expected {
+        return Err("frame length mismatch".to_string());
+    }
+    if rects.len() == 1 && rects[0] == full {
+        if frames.len() >= 4 && !frames.contains_key(&window) {
+            frames.clear();
+        }
+        frames.insert(window, Arc::new(Rgba::new(desc.width, desc.height, data)));
+        return Ok(Some(rects.to_vec()));
+    }
+    let target = frames
+        .get_mut(&window)
+        .ok_or_else(|| "no frame for window".to_string())?;
+    if target.width != desc.width || target.height != desc.height {
+        return Err("frame size changed".to_string());
+    }
+    let frame = Arc::make_mut(target);
+    let mut offset = 0usize;
+    for rect in rects {
+        let row_bytes = rect.w as usize * 4;
+        for y in rect.y..rect.bottom() {
+            let start = (y as usize * frame.width as usize + rect.x as usize) * 4;
+            frame.data[start..start + row_bytes]
+                .copy_from_slice(&data[offset..offset + row_bytes]);
+            offset += row_bytes;
+        }
+    }
+    Ok(Some(rects.to_vec()))
 }
 
 enum EarsCmd {
@@ -268,6 +333,7 @@ enum EyesCmd {
     Unload(SyncSender<()>),
     Ocr {
         window: u64,
+        rects: Vec<Rect>,
         reply: SyncSender<std::result::Result<usize, String>>,
     },
     Embed {
@@ -438,19 +504,7 @@ fn run_eyes(
     activity: Arc<Activity>,
     omni: OmniBridge,
 ) {
-    let mut frames: HashMap<u64, Rgba> = HashMap::new();
-    let refresh = |feed: &mut ScreenFeed,
-                   frames: &mut HashMap<u64, Rgba>,
-                   window: u64|
-     -> std::result::Result<(), String> {
-        if let Some(frame) = feed.frame(window)? {
-            if frames.len() >= 4 && !frames.contains_key(&window) {
-                frames.clear();
-            }
-            frames.insert(window, frame);
-        }
-        Ok(())
-    };
+    let mut frames: HashMap<u64, Arc<Rgba>> = HashMap::new();
     loop {
         let queue_fd = queue.fd();
         let mut fds = [
@@ -483,19 +537,39 @@ fn run_eyes(
                     frames.clear();
                     let _ = ack.send(());
                 }
-                EyesCmd::Ocr { window, reply } => {
+                EyesCmd::Ocr {
+                    window,
+                    rects,
+                    reply,
+                } => {
                     let result = (|| -> std::result::Result<usize, String> {
                         feed.poll(&omni);
-                        refresh(&mut feed, &mut frames, window)?;
+                        let dirty = apply_frame(&mut feed, &mut frames, window, &rects)?;
                         let frame = frames
                             .get(&window)
+                            .cloned()
                             .ok_or_else(|| "no frame for window".to_string())?;
-                        let detected: Vec<Detected> = backend.ocr(window, frame)?;
+                        let tiles = match dirty {
+                            Some(tiles) => tiles,
+                            None if rects.is_empty() => vec![Rect::new(
+                                0,
+                                0,
+                                frame.width as i32,
+                                frame.height as i32,
+                            )],
+                            None => rects,
+                        };
+                        let detected: Vec<Detected> = backend.ocr(window, frame, &tiles)?;
                         let t_ns = now_ns();
                         for det in &detected {
-                            let text = det.text.as_deref().or(det.icon_label.as_deref());
                             emitter.emit(FeedbackEvent::detection(
-                                window, det.rect, det.kind, det.score, text, t_ns,
+                                window,
+                                det.rect,
+                                det.kind,
+                                det.score,
+                                det.text.as_deref(),
+                                det.icon_label.as_deref(),
+                                t_ns,
                             ));
                         }
                         activity.touch_eyes();
@@ -512,9 +586,9 @@ fn run_eyes(
                     let result = (|| -> std::result::Result<EmbedVectors, String> {
                         if !rects.is_empty() {
                             feed.poll(&omni);
-                            refresh(&mut feed, &mut frames, window)?;
+                            apply_frame(&mut feed, &mut frames, window, &[])?;
                         }
-                        let frame = frames.get(&window);
+                        let frame = frames.get(&window).map(Arc::as_ref);
                         let vectors = backend.embed(frame, &rects, &texts)?;
                         activity.touch_eyes();
                         Ok(vectors)
@@ -1302,13 +1376,18 @@ impl Session {
                 }
                 Response::ok()
             }
-            Command::Ocr { window } => {
+            Command::Ocr { window, rects } => {
                 if !self.loaded.eyes {
                     return Response::error("eyes is not loaded");
                 }
+                let rects: Vec<Rect> = rects
+                    .into_iter()
+                    .map(|r| Rect::new(r[0], r[1], r[2], r[3]))
+                    .collect();
                 let (reply_tx, reply_rx) = mpsc::sync_channel(1);
                 self.eyes_queue.push(EyesCmd::Ocr {
                     window,
+                    rects,
                     reply: reply_tx,
                 });
                 match reply_rx.recv() {
@@ -1362,6 +1441,7 @@ impl Session {
                 id,
                 question,
                 grammar,
+                lora_scale,
             } => {
                 if !self.loaded.omni {
                     return Response::error("omni is not loaded");
@@ -1371,6 +1451,7 @@ impl Session {
                     id,
                     question,
                     grammar,
+                    lora_scale,
                 });
                 self.activity.touch_omni();
                 Response::ok()
