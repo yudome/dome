@@ -4,12 +4,15 @@ pub const RISE: f32 = 0.002;
 pub const FALL: f32 = 0.25;
 pub const HANGOVER_FRAMES: u32 = 5;
 
+const FRAME_BIN_SAMPLES: [f32; 5] = [103.0, 102.0, 103.0, 102.0, 102.0];
+
 pub struct EnergyGate {
     floor: f32,
-    frame: [f32; FRAME_SAMPLES],
     frame_len: usize,
+    bins: [f32; 5],
     hangover: u32,
     open: bool,
+    levels: Option<[f32; 5]>,
 }
 
 impl Default for EnergyGate {
@@ -22,10 +25,11 @@ impl EnergyGate {
     pub fn new() -> Self {
         Self {
             floor: 0.0,
-            frame: [0.0; FRAME_SAMPLES],
             frame_len: 0,
+            bins: [0.0; 5],
             hangover: 0,
             open: false,
+            levels: None,
         }
     }
 
@@ -37,13 +41,20 @@ impl EnergyGate {
         let mut completed = false;
         let mut open_any = false;
         for &sample in samples {
-            self.frame[self.frame_len] = sample;
+            let bin = self.frame_len * 5 / FRAME_SAMPLES;
+            self.bins[bin] += sample * sample;
             self.frame_len += 1;
             if self.frame_len == FRAME_SAMPLES {
                 self.frame_len = 0;
                 completed = true;
-                let sum: f32 = self.frame.iter().map(|value| value * value).sum();
+                let sum: f32 = self.bins.iter().sum();
                 let rms = (sum / FRAME_SAMPLES as f32).sqrt();
+                self.levels = Some(std::array::from_fn(|index| {
+                    (self.bins[index] / FRAME_BIN_SAMPLES[index])
+                        .sqrt()
+                        .clamp(0.0, 1.0)
+                }));
+                self.bins = [0.0; 5];
                 if rms > self.floor + MARGIN {
                     self.hangover = HANGOVER_FRAMES;
                     self.open = true;
@@ -64,6 +75,10 @@ impl EnergyGate {
             }
         }
         if completed { open_any } else { self.open }
+    }
+
+    pub fn take_levels(&mut self) -> Option<[f32; 5]> {
+        self.levels.take()
     }
 }
 
@@ -117,5 +132,27 @@ mod tests {
             *sample = 0.2;
         }
         assert!(gate.accept(&chunk));
+    }
+
+    #[test]
+    fn computes_five_levels_with_the_gate_frame_pass() {
+        let mut gate = EnergyGate::new();
+        assert!(gate.take_levels().is_none());
+        let quiet = [0.0f32; FRAME_SAMPLES];
+        gate.accept(&quiet);
+        assert_eq!(gate.take_levels(), Some([0.0; 5]));
+        assert!(gate.take_levels().is_none());
+        let mut tone = [0.0f32; FRAME_SAMPLES];
+        for (index, sample) in tone.iter_mut().enumerate() {
+            let bin = index * 5 / FRAME_SAMPLES;
+            *sample = if matches!(bin, 0 | 2) { 0.2 } else { 0.4 };
+        }
+        gate.accept(&tone);
+        let levels = gate.take_levels().unwrap();
+        assert!((levels[0] - 0.2).abs() < 0.001);
+        assert!((levels[1] - 0.4).abs() < 0.001);
+        assert!((levels[2] - 0.2).abs() < 0.001);
+        assert!((levels[3] - 0.4).abs() < 0.001);
+        assert!((levels[4] - 0.4).abs() < 0.001);
     }
 }

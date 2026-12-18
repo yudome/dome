@@ -66,6 +66,7 @@ pub enum Event {
     Final { text: String, t_ns: u64 },
     Wake { score: f32, t_ns: u64 },
     EotProb { p: f32, t_ns: u64 },
+    Levels { levels: [f32; 5], t_ns: u64 },
 }
 
 pub struct Ears {
@@ -307,7 +308,11 @@ impl Ears {
         self.last_t_ns = t_ns;
         let was_active = self.is_listening();
         let mut wake_hit = None;
-        let speech_now = if self.gate.accept(chunk) {
+        let gate_open = self.gate.accept(chunk);
+        if let Some(levels) = self.gate.take_levels() {
+            (self.emit)(Event::Levels { levels, t_ns });
+        }
+        let speech_now = if gate_open {
             if !self.gate_active {
                 self.gate_active = true;
                 while let Some(prev) = self.gate_pending.pop_front() {
