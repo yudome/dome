@@ -5,9 +5,11 @@ edition.workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+lupa-agent = { path = "../agent" }
 lupa-bench = { path = "../bench" }
 lupa-core = { path = "../core" }
 lupa-ears = { path = "../ears" }
+lupa-engine = { path = "../engine" }
 lupa-eyes = { path = "../eyes" }
 lupa-intents = { path = "../intents" }
 lupa-memory = { path = "../memory" }

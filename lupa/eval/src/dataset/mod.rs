@@ -1,7 +1,9 @@
 pub mod audiogen;
+pub mod cache;
 pub mod coco;
 pub mod grounding;
 pub mod grounding_cache;
+pub mod grounding_mix;
 pub mod intents;
 pub mod librispeech;
 pub mod llm_gemma;

@@ -1281,9 +1281,11 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "hound",
+ "lupa-agent",
  "lupa-bench",
  "lupa-core",
  "lupa-ears",
+ "lupa-engine",
  "lupa-eyes",
  "lupa-intents",
  "lupa-memory",

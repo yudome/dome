@@ -3,7 +3,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use lupa_eyes::{
-    DfineDetector, ElementKind, Embedder, Ep, Ocr, Rect, Rgba,
+    DfineDetector, ElementKind, Embedder, Ep, ICON_VOCABULARY, Ocr, Rect, Rgba,
 };
 
 use crate::dataset::{coco, ocr};
@@ -11,40 +11,7 @@ use crate::metrics::{self, BBox, Detection, GroundTruth};
 
 use super::{Skip, SuiteOutput, SuiteResult};
 
-const ICONS: &[(&str, &str)] = &[
-    ("edit-delete", "delete"),
-    ("edit-cut", "cut"),
-    ("edit-paste", "paste"),
-    ("system-search", "search"),
-    ("document-print", "print"),
-    ("list-add", "add"),
-    ("dialog-warning", "warning"),
-    ("emblem-important", "important"),
-    ("media-playback-start", "play"),
-    ("media-playback-pause", "pause"),
-    ("media-playback-stop", "stop"),
-    ("emblem-downloads", "downloads"),
-    ("emblem-photos", "photos"),
-    ("insert-link", "link"),
-    ("insert-text", "text"),
-    ("mail-reply-sender", "reply"),
-    ("mail-unread", "unread"),
-    ("network-vpn", "vpn"),
-    ("network-wired", "wired"),
-    ("network-wireless", "wireless"),
-    ("audio-volume-high", "volume"),
-    ("battery-full", "battery"),
-    ("camera-photo", "camera"),
-    ("go-up", "up"),
-    ("go-down", "down"),
-    ("go-home", "home"),
-    ("format-text-italic", "italic"),
-    ("help-faq", "faq"),
-    ("dialog-password", "password"),
-    ("help-contents", "help"),
-    ("emblem-favorite", "favorite"),
-    ("edit-copy", "copy"),
-];
+const ICONS: &[(&str, &str)] = ICON_VOCABULARY;
 
 fn load_png(path: &Path, background: Option<[u8; 4]>) -> Result<Rgba, String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -118,6 +85,105 @@ fn category_class(categories: &[coco::CocoCategory], category_id: u64) -> Option
     Some(kind.index() as usize)
 }
 
+const DETECTOR_CLASS_NAMES: [&str; 8] = [
+    "button", "icon", "field", "text", "checkbox", "slider", "link", "other",
+];
+
+fn matched_ground_truths(detections: &[Detection], ground_truths: &[GroundTruth]) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..detections.len()).collect();
+    order.sort_by(|&a, &b| detections[b].score.total_cmp(&detections[a].score));
+    let mut matched = vec![false; ground_truths.len()];
+    for index in order {
+        let det = &detections[index];
+        let mut best: Option<(usize, f64)> = None;
+        for (gt_index, gt) in ground_truths.iter().enumerate() {
+            if matched[gt_index]
+                || det.image_id != gt.image_id
+                || det.class_id != gt.class_id
+            {
+                continue;
+            }
+            let iou = det.bbox.iou(&gt.bbox);
+            if iou >= 0.5 && best.is_none_or(|(_, best_iou)| iou > best_iou) {
+                best = Some((gt_index, iou));
+            }
+        }
+        if let Some((gt_index, _)) = best {
+            matched[gt_index] = true;
+        }
+    }
+    matched
+}
+
+fn detector_recall_detail(
+    dataset: &coco::CocoDataset,
+    detections: &[Detection],
+    ground_truths: &[GroundTruth],
+) -> String {
+    let matched = matched_ground_truths(detections, ground_truths);
+    let mut class_counts = [[0usize; 2]; 8];
+    let mut small_area = [0usize; 2];
+    let mut small_side = [0usize; 2];
+    let mut examples = Vec::new();
+    for (gt, &matched) in ground_truths.iter().zip(&matched) {
+        let class = gt.class_id.min(7);
+        class_counts[class][1] += 1;
+        if matched {
+            class_counts[class][0] += 1;
+        }
+        if gt.bbox.area() < 1024.0 {
+            small_area[1] += 1;
+            if matched {
+                small_area[0] += 1;
+            }
+            if !matched && examples.len() < 5 {
+                let name = dataset
+                    .images
+                    .iter()
+                    .find(|image| image.id == gt.image_id)
+                    .map(|image| image.file_name.as_str())
+                    .unwrap_or("?");
+                examples.push(format!(
+                    "{name}:{}@{:.0},{:.0},{:.0},{:.0}",
+                    DETECTOR_CLASS_NAMES[class],
+                    gt.bbox.x,
+                    gt.bbox.y,
+                    gt.bbox.w,
+                    gt.bbox.h
+                ));
+            }
+        }
+        if gt.bbox.w <= 32.0 && gt.bbox.h <= 32.0 {
+            small_side[1] += 1;
+            if matched {
+                small_side[0] += 1;
+            }
+        }
+    }
+    let recall = DETECTOR_CLASS_NAMES
+        .iter()
+        .enumerate()
+        .map(|(class, name)| {
+            let [hit, total] = class_counts[class];
+            let ratio = if total == 0 {
+                0.0
+            } else {
+                hit as f64 / total as f64
+            };
+            format!("{name}:{ratio:.3}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "recall50=[{recall}] small_area<1024={}/{} small_side<=32={}/{} small_misses=[{}]",
+        small_area[0],
+        small_area[1],
+        small_side[0],
+        small_side[1],
+        examples.join(",")
+    )
+}
+
 pub fn run_ocr() -> SuiteResult {
     let items = ocr::ensure().map_err(|e| Skip::new(format!("ocr dataset: {e}")))?;
     let ep = Ep::from_env();
@@ -169,17 +235,18 @@ pub fn run_detector() -> SuiteResult {
     let dataset = coco::load(&annotations_path)
         .map_err(|e| Skip::new(format!("detector dataset: {e}")))?;
     let ep = Ep::from_env();
-    let Some(mut detector) = DfineDetector::from_default(ep)
-        .map_err(|e| Skip::new(format!("load detector: {e}")))?
-    else {
+    let default_model = model_root().join("detector/dfine_n_ui.onnx");
+    let model_path = std::env::var_os("LUPA_EVAL_DETECTOR_MODEL")
+        .map(PathBuf::from)
+        .unwrap_or(default_model);
+    if !model_path.is_file() {
         return Err(Skip {
-            reason: format!(
-                "no detector model at {}",
-                model_root().join("detector/dfine_n_ui.onnx").display()
-            ),
+            reason: format!("no detector model at {}", model_path.display()),
             dataset_size: dataset.images.len(),
         });
-    };
+    }
+    let mut detector = DfineDetector::from_path(&model_path, ep, 0.15)
+        .map_err(|e| Skip::new(format!("load detector: {e}")))?;
     let mut detections = Vec::new();
     let mut ground_truths = Vec::new();
     for image in &dataset.images {
@@ -188,6 +255,7 @@ pub fn run_detector() -> SuiteResult {
         for annotation in dataset.annotations.iter().filter(|a| a.image_id == image.id) {
             if let Some(class_id) = category_class(&dataset.categories, annotation.category_id) {
                 ground_truths.push(GroundTruth {
+                    image_id: image.id,
                     bbox: BBox::new(
                         annotation.bbox[0],
                         annotation.bbox[1],
@@ -203,6 +271,7 @@ pub fn run_detector() -> SuiteResult {
             .map_err(|e| Skip::new(format!("detect {}: {e}", image.file_name)))?;
         for item in found {
             detections.push(Detection {
+                image_id: image.id,
                 bbox: BBox::new(
                     item.rect.x as f64,
                     item.rect.y as f64,
@@ -222,9 +291,14 @@ pub fn run_detector() -> SuiteResult {
         map50,
         dataset.images.len(),
         Some(format!(
-            "map50_95={map_coco:.4} annotations={} detections={} ep={ep}",
+            "map50_95={map_coco:.4} annotations={} detections={} ep={ep} model={} {}",
             ground_truths.len(),
-            detections.len()
+            detections.len(),
+            model_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("unknown"),
+            detector_recall_detail(&dataset, &detections, &ground_truths)
         )),
     );
     out.push(

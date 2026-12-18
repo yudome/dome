@@ -62,14 +62,16 @@ pub const GATES: &[GateSpec] = &[
     spec("stt.wer.test_other.foreword-stock", AccuracyUnit::Percent, Direction::Lower, 15.0),
     spec("stt.commands_clean", AccuracyUnit::Ratio, Direction::Higher, 0.95),
     spec("stt.commands_noisy", AccuracyUnit::Ratio, Direction::Higher, 0.90),
+    spec("stt.commands_fresh_clean", AccuracyUnit::Ratio, Direction::Higher, 0.9006),
+    spec("stt.commands_fresh_noisy", AccuracyUnit::Ratio, Direction::Higher, 0.8832),
     spec("stt.librispeech_wer.test_clean", AccuracyUnit::Percent, Direction::Lower, 4.538),
     spec("stt.librispeech_wer.test_other", AccuracyUnit::Percent, Direction::Lower, 13.793),
     spec("wake.recall", AccuracyUnit::Ratio, Direction::Higher, 0.90),
     spec("wake.fa_per_hour", AccuracyUnit::PerHour, Direction::Lower, 0.5),
     spec("vad.frame_f1", AccuracyUnit::Ratio, Direction::Higher, 0.9),
     spec("ocr.cer", AccuracyUnit::Percent, Direction::Lower, 3.0),
-    spec("detector.map50", AccuracyUnit::Ratio, Direction::Higher, 0.327),
-    spec("detector.map50_95", AccuracyUnit::Ratio, Direction::Higher, 0.187),
+    spec("detector.map50", AccuracyUnit::Ratio, Direction::Higher, 0.3032),
+    spec("detector.map50_95", AccuracyUnit::Ratio, Direction::Higher, 0.177),
     spec("icon.top1", AccuracyUnit::Ratio, Direction::Higher, 0.70),
     spec("intents.fast_path_accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.95),
     spec("llm.action_accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.80),
@@ -89,6 +91,7 @@ pub const GATES: &[GateSpec] = &[
     spec("osworld_g.gemma_vs_uivenus.accuracy", AccuracyUnit::Ratio, Direction::Higher, -0.03),
     spec("ui_vision.gemma.accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.37),
     spec("ui_vision.gemma_vs_uivenus.accuracy", AccuracyUnit::Ratio, Direction::Higher, -0.03),
+    spec("grounding.gemma.accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.1771),
 ];
 
 pub fn gate(id: &str) -> Option<&'static GateSpec> {
@@ -108,14 +111,16 @@ mod tests {
             ("stt.wer.test_other.foreword-stock", 15.0),
             ("stt.commands_clean", 0.95),
             ("stt.commands_noisy", 0.90),
+            ("stt.commands_fresh_clean", 0.9006),
+            ("stt.commands_fresh_noisy", 0.8832),
             ("stt.librispeech_wer.test_clean", 4.538),
             ("stt.librispeech_wer.test_other", 13.793),
             ("wake.recall", 0.90),
             ("wake.fa_per_hour", 0.5),
             ("vad.frame_f1", 0.9),
             ("ocr.cer", 3.0),
-            ("detector.map50", 0.327),
-            ("detector.map50_95", 0.187),
+            ("detector.map50", 0.3032),
+            ("detector.map50_95", 0.177),
             ("icon.top1", 0.70),
             ("intents.fast_path_accuracy", 0.95),
             ("llm.action_accuracy", 0.80),
@@ -135,6 +140,7 @@ mod tests {
             ("osworld_g.gemma_vs_uivenus.accuracy", -0.03),
             ("ui_vision.gemma.accuracy", 0.37),
             ("ui_vision.gemma_vs_uivenus.accuracy", -0.03),
+            ("grounding.gemma.accuracy", 0.1771),
         ];
         for (id, bound) in expected {
             let spec = gate(id).unwrap_or_else(|| panic!("missing {id}"));

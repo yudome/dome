@@ -251,6 +251,7 @@ impl BBox {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Detection {
+    pub image_id: u64,
     pub bbox: BBox,
     pub class_id: usize,
     pub score: f64,
@@ -258,6 +259,7 @@ pub struct Detection {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundTruth {
+    pub image_id: u64,
     pub bbox: BBox,
     pub class_id: usize,
 }
@@ -288,7 +290,7 @@ pub fn average_precision(
     for det in dets {
         let mut best: Option<(usize, f64)> = None;
         for (index, gt) in gts.iter().enumerate() {
-            if used[index] {
+            if used[index] || det.image_id != gt.image_id {
                 continue;
             }
             let iou = det.bbox.iou(&gt.bbox);
@@ -466,10 +468,24 @@ mod tests {
 
     #[test]
     fn average_precision_false_positive_before_true_positive() {
-        let gt = [GroundTruth { bbox: BBox::new(0.0, 0.0, 10.0, 10.0), class_id: 1 }];
+        let gt = [GroundTruth {
+            image_id: 1,
+            bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+            class_id: 1,
+        }];
         let dets = [
-            Detection { bbox: BBox::new(50.0, 50.0, 10.0, 10.0), class_id: 1, score: 0.9 },
-            Detection { bbox: BBox::new(0.0, 0.0, 10.0, 10.0), class_id: 1, score: 0.8 },
+            Detection {
+                image_id: 1,
+                bbox: BBox::new(50.0, 50.0, 10.0, 10.0),
+                class_id: 1,
+                score: 0.9,
+            },
+            Detection {
+                image_id: 1,
+                bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+                class_id: 1,
+                score: 0.8,
+            },
         ];
         let ap = average_precision(&dets, &gt, 1, 0.5);
         assert!((ap - 0.5).abs() < 1e-9, "{ap}");
@@ -478,10 +494,19 @@ mod tests {
     #[test]
     fn average_precision_missed_ground_truth() {
         let gts = [
-            GroundTruth { bbox: BBox::new(0.0, 0.0, 10.0, 10.0), class_id: 1 },
-            GroundTruth { bbox: BBox::new(100.0, 100.0, 10.0, 10.0), class_id: 1 },
+            GroundTruth {
+                image_id: 1,
+                bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+                class_id: 1,
+            },
+            GroundTruth {
+                image_id: 1,
+                bbox: BBox::new(100.0, 100.0, 10.0, 10.0),
+                class_id: 1,
+            },
         ];
         let dets = [Detection {
+            image_id: 1,
             bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
             class_id: 1,
             score: 0.9,
@@ -491,9 +516,60 @@ mod tests {
     }
 
     #[test]
+    fn average_precision_does_not_match_across_images() {
+        let gts = [
+            GroundTruth {
+                image_id: 1,
+                bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+                class_id: 1,
+            },
+            GroundTruth {
+                image_id: 2,
+                bbox: BBox::new(100.0, 100.0, 10.0, 10.0),
+                class_id: 1,
+            },
+        ];
+        let crossed = [
+            Detection {
+                image_id: 1,
+                bbox: BBox::new(100.0, 100.0, 10.0, 10.0),
+                class_id: 1,
+                score: 0.9,
+            },
+            Detection {
+                image_id: 2,
+                bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+                class_id: 1,
+                score: 0.8,
+            },
+        ];
+        assert_eq!(average_precision(&crossed, &gts, 1, 0.5), 0.0);
+        let matched = [
+            Detection {
+                image_id: 1,
+                bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+                class_id: 1,
+                score: 0.8,
+            },
+            Detection {
+                image_id: 2,
+                bbox: BBox::new(100.0, 100.0, 10.0, 10.0),
+                class_id: 1,
+                score: 0.9,
+            },
+        ];
+        assert_eq!(average_precision(&matched, &gts, 1, 0.5), 1.0);
+    }
+
+    #[test]
     fn map_coco_averages_iou_thresholds() {
-        let gt = [GroundTruth { bbox: BBox::new(0.0, 0.0, 10.0, 10.0), class_id: 1 }];
+        let gt = [GroundTruth {
+            image_id: 1,
+            bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
+            class_id: 1,
+        }];
         let perfect = [Detection {
+            image_id: 1,
             bbox: BBox::new(0.0, 0.0, 10.0, 10.0),
             class_id: 1,
             score: 0.9,
@@ -501,6 +577,7 @@ mod tests {
         assert_eq!(map_at(&perfect, &gt, 0.5), 1.0);
         assert_eq!(map_coco(&perfect, &gt), 1.0);
         let shifted = [Detection {
+            image_id: 1,
             bbox: BBox::new(2.0, 0.0, 10.0, 10.0),
             class_id: 1,
             score: 0.9,

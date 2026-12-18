@@ -81,17 +81,25 @@ pub fn run() -> SuiteResult {
     ])
     .map_err(Skip::new)?;
     let cache_root = root().join("omni-cache");
-    let config = format!(
-        "{OMNI_PROMPT_VERSION}|{}|max_tokens={OMNI_MAX_TOKENS}",
-        grounding::DECODE_CONFIG
-    );
+    let prepared: Vec<Vec<Value>> = items.iter().map(messages_for).collect();
+    let sampling = grounding::decode_config(OMNI_MAX_TOKENS);
     let cache_paths: Vec<_> = items
         .iter()
-        .map(|item| {
+        .zip(&prepared)
+        .map(|(item, messages)| {
+            let prompt = serde_json::to_string(messages)
+                .map_err(|e| Skip::new(format!("omni {} prompt: {e}", item.id)))?;
             let key = format!("omni:{}", item.id);
-            grounding_cache::path_for(&cache_root, &model_hash, &key, &config)
+            Ok(grounding_cache::path_for(
+                &cache_root,
+                &model_hash,
+                &key,
+                &prompt,
+                OMNI_TRIAGE_GRAMMAR,
+                &sampling,
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, Skip>>()?;
     let mut records: Vec<Option<CachedResponse>> = cache_paths
         .iter()
         .map(|path| {
@@ -107,7 +115,7 @@ pub fn run() -> SuiteResult {
             }
             let (raw, prompt_n) = complete_with_retry(
                 &server,
-                messages_for(item),
+                prepared[index].clone(),
                 Some(OMNI_TRIAGE_GRAMMAR),
                 OMNI_MAX_TOKENS,
             )

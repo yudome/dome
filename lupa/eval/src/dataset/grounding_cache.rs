@@ -1,52 +1,25 @@
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
-const CACHE_VERSION: u32 = 1;
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
+use super::cache::{self, Key};
 
 pub fn model_hash(files: &[(&str, &Path)]) -> Result<String, String> {
-    let mut hasher = Sha256::new();
-    hasher.update(b"lupa-grounding-model-v1\0");
-    let mut buf = vec![0u8; 256 * 1024];
-    for (role, path) in files {
-        let metadata = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        hasher.update(role.as_bytes());
-        hasher.update([0]);
-        hasher.update(metadata.len().to_le_bytes());
-        let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        loop {
-            let read = file
-                .read(&mut buf)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buf[..read]);
-        }
-    }
-    Ok(hex(&hasher.finalize()))
+    cache::model_hash("grounding-model", files)
 }
 
-pub fn path_for(root: &Path, model_hash: &str, sample_key: &str, config: &str) -> PathBuf {
-    let mut hasher = Sha256::new();
-    hasher.update(CACHE_VERSION.to_le_bytes());
-    hasher.update(model_hash.as_bytes());
-    hasher.update([0]);
-    hasher.update(sample_key.as_bytes());
-    hasher.update([0]);
-    hasher.update(config.as_bytes());
-    root.join(format!("{}.txt", hex(&hasher.finalize())))
+pub fn path_for(
+    root: &Path,
+    model_hash: &str,
+    sample_key: &str,
+    prompt: &str,
+    grammar: &str,
+    sampling: &str,
+) -> PathBuf {
+    Key::new("grounding")
+        .field("model", model_hash)
+        .field("sample", sample_key)
+        .prompt(prompt, grammar, sampling)
+        .path(root, "txt")
 }
 
 pub fn read(path: &Path) -> Option<String> {
@@ -93,11 +66,13 @@ mod tests {
     #[test]
     fn key_and_roundtrip() {
         let root = temp_dir("roundtrip");
-        let a = path_for(&root, "hash", "ssv2:1", "cfg");
-        let b = path_for(&root, "hash", "ssv2:2", "cfg");
-        let c = path_for(&root, "hash", "ssv2:1", "other");
+        let a = path_for(&root, "hash", "ssv2:1", "prompt", "grammar", "cfg");
+        let b = path_for(&root, "hash", "ssv2:2", "prompt", "grammar", "cfg");
+        let c = path_for(&root, "hash", "ssv2:1", "prompt", "grammar", "other");
+        let d = path_for(&root, "hash", "ssv2:1", "prompt-v2", "grammar", "cfg");
         assert_ne!(a, b);
         assert_ne!(a, c);
+        assert_ne!(a, d);
         assert!(read(&a).is_none());
         write(&a, "{\"x\": 10, \"y\": 20}").unwrap();
         assert_eq!(read(&a).as_deref(), Some("{\"x\": 10, \"y\": 20}"));

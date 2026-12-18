@@ -355,17 +355,28 @@ pub fn run_gemma() -> SuiteResult {
     ])
     .map_err(Skip::new)?;
     let cache_root = root().join("llm-cache");
-    let config = format!(
-        "{GEMMA_LLM_PROMPT_VERSION}|{}|{TOOL_CALL_PROMPT_VERSION}|max_tokens={GEMMA_LLM_MAX_TOKENS}",
-        grounding::DECODE_CONFIG
-    );
+    let prepared: Vec<(Vec<Value>, Option<String>, u32)> = items
+        .iter()
+        .map(|item| messages_for(item).map_err(Skip::new))
+        .collect::<Result<_, _>>()?;
     let cache_paths: Vec<_> = items
         .iter()
-        .map(|item| {
+        .zip(&prepared)
+        .map(|(item, (messages, grammar, max_tokens))| {
+            let prompt = serde_json::to_string(messages)
+                .map_err(|e| Skip::new(format!("llm {} prompt: {e}", item.id)))?;
+            let sampling = grounding::decode_config(*max_tokens);
             let key = format!("llm:{}", item.id);
-            grounding_cache::path_for(&cache_root, &model_hash, &key, &config)
+            Ok(grounding_cache::path_for(
+                &cache_root,
+                &model_hash,
+                &key,
+                &prompt,
+                grammar.as_deref().unwrap_or(""),
+                &sampling,
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, Skip>>()?;
     let mut records: Vec<Option<CachedResponse>> = cache_paths
         .iter()
         .map(|path| {
@@ -379,9 +390,9 @@ pub fn run_gemma() -> SuiteResult {
             if records[index].is_some() {
                 continue;
             }
-            let (messages, grammar, max_tokens) = messages_for(item).map_err(Skip::new)?;
+            let (messages, grammar, max_tokens) = &prepared[index];
             let (raw, prompt_n) =
-                complete_with_retry(&server, messages, grammar.as_deref(), max_tokens)
+                complete_with_retry(&server, messages.clone(), grammar.as_deref(), *max_tokens)
                     .map_err(|error| Skip::new(format!("llm {}: {error}", item.id)))?;
             let record = CachedResponse {
                 raw,

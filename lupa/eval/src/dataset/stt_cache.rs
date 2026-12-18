@@ -1,44 +1,18 @@
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
-
-const CACHE_VERSION: u32 = 1;
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
+use super::cache::{self, Key};
 
 pub fn model_hash(dir: &Path, files: &[&str]) -> Result<String, String> {
     let mut names = files.to_vec();
     names.sort_unstable();
-    let mut hasher = Sha256::new();
-    hasher.update(b"lupa-stt-model-v1\0");
-    let mut buf = vec![0u8; 256 * 1024];
-    for name in names {
-        let path = dir.join(name);
-        let metadata = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        hasher.update(name.as_bytes());
-        hasher.update([0]);
-        hasher.update(metadata.len().to_le_bytes());
-        let mut file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        loop {
-            let read = file
-                .read(&mut buf)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buf[..read]);
-        }
-    }
-    Ok(hex(&hasher.finalize()))
+    let paths: Vec<PathBuf> = names.iter().map(|name| dir.join(name)).collect();
+    let refs: Vec<(&str, &Path)> = names
+        .iter()
+        .zip(&paths)
+        .map(|(name, path)| (*name, path.as_path()))
+        .collect();
+    cache::model_hash("stt-model", &refs)
 }
 
 pub fn path_for(
@@ -47,14 +21,11 @@ pub fn path_for(
     utterance_id: &str,
     decode_config: &str,
 ) -> PathBuf {
-    let mut hasher = Sha256::new();
-    hasher.update(CACHE_VERSION.to_le_bytes());
-    hasher.update(model_hash.as_bytes());
-    hasher.update([0]);
-    hasher.update(utterance_id.as_bytes());
-    hasher.update([0]);
-    hasher.update(decode_config.as_bytes());
-    root.join(format!("{}.txt", hex(&hasher.finalize())))
+    Key::new("stt")
+        .field("model", model_hash)
+        .field("sample", utterance_id)
+        .prompt("", "", decode_config)
+        .path(root, "txt")
 }
 
 pub fn read(path: &Path) -> Option<String> {

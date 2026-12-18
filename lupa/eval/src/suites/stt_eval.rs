@@ -1,36 +1,20 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use lupa_agent::{ElementInfo, FastCommand, FastPath, Observation};
+use lupa_core::ids::ElementId;
 use lupa_ears::predictive::PredictiveStt;
-use lupa_intents::{
-    ArgSpec, Command, CommandId, LanguagePack, Matcher, Phrase, Registry, Source, VocabKind,
-    Vocabulary,
-};
+use lupa_eyes::{ElementKind, Rect};
+use lupa_intents::{ArgSpec, CommandId};
+use lupa_mind::Action;
 use serde::Deserialize;
 
 use super::{Skip, SuiteOutput, SuiteResult};
 use crate::audio;
 use crate::dataset::stt_cache;
 use crate::metrics;
-
-const CORE_COMMANDS: &[(&str, ArgSpec, &[&str])] = &[
-    ("click", ArgSpec::Target, &["click"]),
-    ("open", ArgSpec::Target, &["open"]),
-    ("close", ArgSpec::Target, &["close"]),
-    ("type", ArgSpec::Target, &["type"]),
-    ("search", ArgSpec::Target, &["search"]),
-    ("select", ArgSpec::Target, &["select"]),
-    ("scroll", ArgSpec::Target, &["scroll"]),
-    ("delete", ArgSpec::Target, &["delete"]),
-    ("press", ArgSpec::Number, &["press"]),
-    ("undo", ArgSpec::None, &["undo"]),
-    ("stop", ArgSpec::None, &["stop"]),
-    ("cancel", ArgSpec::None, &["cancel"]),
-    ("send", ArgSpec::None, &["send"]),
-    ("confirm", ArgSpec::None, &["go"]),
-    ("drag", ArgSpec::Target, &["drag"]),
-];
 
 const VOCAB_TEXT: &str = include_str!("../../data/core_vocab.txt");
 
@@ -136,20 +120,89 @@ struct Row {
     id: String,
     audio: String,
     text: String,
+    #[serde(default)]
+    command: String,
 }
 
 #[derive(Clone, Default)]
 struct CommandCounts {
-    eligible: [usize; 2],
-    correct: [usize; 2],
+    eligible: usize,
+    correct: usize,
+    total: usize,
+    exact: usize,
+    excluded: BTreeMap<String, usize>,
+    unresolved: BTreeMap<String, usize>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct ScoredMatch {
-    command: String,
-    target: Option<String>,
-    number: Option<u32>,
-    unambiguous: bool,
+impl CommandCounts {
+    fn merge(&mut self, other: &CommandCounts) {
+        self.eligible += other.eligible;
+        self.correct += other.correct;
+        self.total += other.total;
+        self.exact += other.exact;
+        for (name, count) in &other.excluded {
+            *self.excluded.entry(name.clone()).or_default() += count;
+        }
+        for (name, count) in &other.unresolved {
+            *self.unresolved.entry(name.clone()).or_default() += count;
+        }
+    }
+
+    fn exact_ratio(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.exact as f64 / self.total as f64
+        }
+    }
+
+    fn intent_ratio(&self) -> f64 {
+        if self.eligible == 0 {
+            0.0
+        } else {
+            self.correct as f64 / self.eligible as f64
+        }
+    }
+
+    fn intent_all_ratio(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.correct as f64 / self.total as f64
+        }
+    }
+
+    fn eligibility_ratio(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.eligible as f64 / self.total as f64
+        }
+    }
+}
+
+fn format_count_map(map: &BTreeMap<String, usize>) -> String {
+    map.iter()
+        .map(|(name, count)| format!("{name}:{count}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn command_detail(counts: &CommandCounts) -> String {
+    format!(
+        "eligible={}/{} ({:.1}%) correct={} intent_eligible={:.4} intent_all={:.4} exact={}/{} ({:.4}) model=foreword-lupa excluded=[{}] unresolved=[{}]",
+        counts.eligible,
+        counts.total,
+        counts.eligibility_ratio() * 100.0,
+        counts.correct,
+        counts.intent_ratio(),
+        counts.intent_all_ratio(),
+        counts.exact,
+        counts.total,
+        counts.exact_ratio(),
+        format_count_map(&counts.excluded),
+        format_count_map(&counts.unresolved),
+    )
 }
 
 fn data_root() -> PathBuf {
@@ -257,63 +310,59 @@ fn norm_text(input: &str) -> String {
     apostrophes.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn build_matcher_spec() -> (LanguagePack, Registry, Vocabulary) {
-    let pack = LanguagePack::english();
-    let mut registry = Registry::new();
-    for (index, &(key, arg, phrases)) in CORE_COMMANDS.iter().enumerate() {
-        let mut command = Command::new(key, arg, Source::Core);
-        for phrase in phrases {
-            command.phrases.push(Phrase::new("en", phrase));
+struct RuntimeParser {
+    fast: FastPath,
+}
+
+impl RuntimeParser {
+    fn new() -> Self {
+        let mut fast = FastPath::new();
+        fast.register_command(CommandId(1), "click", ArgSpec::Target, FastCommand::ClickTarget);
+        fast.register_command(CommandId(2), "press", ArgSpec::Number, FastCommand::ClickNumber);
+        fast.register_command(CommandId(3), "type", ArgSpec::Text, FastCommand::TypeText);
+        fast.register_command(CommandId(4), "point", ArgSpec::Text, FastCommand::Point);
+        let mut elements = Vec::new();
+        for (index, line) in VOCAB_TEXT.lines().enumerate() {
+            let text = line.trim();
+            if text.is_empty() {
+                continue;
+            }
+            elements.push(ElementInfo {
+                id: ElementId(1000 + index as u32),
+                rect: Rect::new(0, 0, 1, 1),
+                kind: ElementKind::Text,
+                text: Some(text.to_string()),
+                icon_label: None,
+            });
         }
-        registry.insert(CommandId((index + 1) as u32), command);
-    }
-    let mut vocab = Vocabulary::new();
-    for line in VOCAB_TEXT.lines() {
-        let text = line.trim();
-        if !text.is_empty() {
-            vocab.insert(text, VocabKind::Ocr, &pack);
+        for number in 0..=100u32 {
+            elements.push(ElementInfo {
+                id: ElementId(number),
+                rect: Rect::new(0, 0, 1, 1),
+                kind: ElementKind::Text,
+                text: Some(format!("#{number}")),
+                icon_label: None,
+            });
         }
+        let observation = Observation {
+            window: 1,
+            window_title: String::new(),
+            window_app: String::new(),
+            scene: lupa_mind::Scene::default(),
+            elements,
+            changed: Vec::new(),
+            image: None,
+            focused_composer: false,
+            frame_revision: None,
+        };
+        fast.update_observation(&observation);
+        Self { fast }
     }
-    (pack, registry, vocab)
-}
 
-fn score_text(
-    text: &str,
-    pack: &LanguagePack,
-    registry: &Registry,
-    vocab: &Vocabulary,
-) -> Option<ScoredMatch> {
-    let normalized = norm_text(text);
-    let mut matcher = Matcher::new();
-    let _ = matcher.revise(&normalized, pack, vocab, registry);
-    let found = matcher.last()?;
-    Some(ScoredMatch {
-        command: registry
-            .get(found.command)
-            .map(|command| command.key.clone())
-            .unwrap_or_default(),
-        target: found
-            .target
-            .and_then(|reference| vocab.get(reference))
-            .map(|entry| entry.text().to_string()),
-        number: found.number,
-        unambiguous: found.unambiguous,
-    })
-}
-
-fn canonical_target(target: Option<&str>) -> Option<&str> {
-    match target {
-        Some("okay") => Some("ok"),
-        other => other,
+    fn parse(&mut self, text: &str) -> Option<Action> {
+        self.fast.reset();
+        self.fast.feed(text).map(|hit| hit.action)
     }
-}
-
-fn same_match(a: &ScoredMatch, b: &ScoredMatch) -> bool {
-    a.unambiguous
-        && b.unambiguous
-        && a.command == b.command
-        && canonical_target(a.target.as_deref()) == canonical_target(b.target.as_deref())
-        && a.number == b.number
 }
 
 fn worker_count(rows: usize) -> usize {
@@ -357,12 +406,10 @@ fn command_worker(
     dirs: [PathBuf; 2],
     model: EvalModel,
     cache: TranscriptCache,
-    pack: &LanguagePack,
-    registry: &Registry,
-    vocab: &Vocabulary,
-) -> Result<CommandCounts, Skip> {
+) -> Result<[CommandCounts; 2], Skip> {
     let mut engine: Option<ModelEngine> = None;
-    let mut counts = CommandCounts::default();
+    let mut parser = RuntimeParser::new();
+    let mut counts = [CommandCounts::default(), CommandCounts::default()];
     for (set, row) in chunk {
         let cache_path = cache.path_for(&row.id);
         let hypothesis = if let Some(cached) = stt_cache::read(&cache_path) {
@@ -381,17 +428,30 @@ fn command_worker(
             stt_cache::write(&cache_path, &hypothesis).map_err(Skip::new)?;
             hypothesis
         };
-        let Some(reference) = score_text(&row.text, pack, registry, vocab) else {
+        let label = if row.command.is_empty() {
+            row.text
+                .split_whitespace()
+                .next()
+                .unwrap_or("unknown")
+                .to_string()
+        } else {
+            row.command.clone()
+        };
+        counts[set].total += 1;
+        if norm_text(&row.text) == norm_text(&hypothesis) {
+            counts[set].exact += 1;
+        }
+        let Some(reference) = parser.parse(&row.text) else {
+            *counts[set].unresolved.entry(label.clone()).or_default() += 1;
+            *counts[set].excluded.entry(label).or_default() += 1;
             continue;
         };
-        if !reference.unambiguous {
-            continue;
-        }
-        counts.eligible[set] += 1;
-        if score_text(&hypothesis, pack, registry, vocab)
-            .is_some_and(|actual| same_match(&actual, &reference))
+        counts[set].eligible += 1;
+        if parser
+            .parse(&hypothesis)
+            .is_some_and(|actual| actual == reference)
         {
-            counts.correct[set] += 1;
+            counts[set].correct += 1;
         }
     }
     Ok(counts)
@@ -402,10 +462,7 @@ fn score_commands(
     rows: [Vec<Row>; 2],
     model: &EvalModel,
     cache: &TranscriptCache,
-    pack: &LanguagePack,
-    registry: &Registry,
-    vocab: &Vocabulary,
-) -> Result<([usize; 2], [usize; 2]), Skip> {
+) -> Result<[CommandCounts; 2], Skip> {
     let mut jobs = Vec::with_capacity(rows[0].len() + rows[1].len());
     for (set, set_rows) in rows.into_iter().enumerate() {
         for row in set_rows {
@@ -417,16 +474,14 @@ fn score_commands(
     for (index, job) in jobs.into_iter().enumerate() {
         buckets[index % workers].push(job);
     }
-    let results = thread::scope(|scope| -> Result<Vec<CommandCounts>, Skip> {
+    let results = thread::scope(|scope| -> Result<Vec<[CommandCounts; 2]>, Skip> {
         let handles: Vec<_> = buckets
             .into_iter()
             .map(|chunk| {
                 let dirs = dirs.clone();
                 let model = model.clone();
                 let cache = cache.clone();
-                scope.spawn(move || {
-                    command_worker(chunk, dirs, model, cache, pack, registry, vocab)
-                })
+                scope.spawn(move || command_worker(chunk, dirs, model, cache))
             })
             .collect();
         let mut out = Vec::with_capacity(handles.len());
@@ -438,15 +493,13 @@ fn score_commands(
         }
         Ok(out)
     })?;
-    let mut eligible = [0usize; 2];
-    let mut correct = [0usize; 2];
+    let mut totals = [CommandCounts::default(), CommandCounts::default()];
     for counts in results {
-        for set in 0..2 {
-            eligible[set] += counts.eligible[set];
-            correct[set] += counts.correct[set];
+        for (set, count) in counts.iter().enumerate() {
+            totals[set].merge(count);
         }
     }
-    Ok((eligible, correct))
+    Ok(totals)
 }
 
 fn libri_worker(
@@ -525,10 +578,14 @@ pub fn run() -> SuiteResult {
     let data = data_root();
     let clean_dir = data.join("lupa_cmd_test");
     let noisy_dir = data.join("lupa_cmd_test_noisy");
+    let fresh_clean_dir = data.join("lupa_cmd_fresh");
+    let fresh_noisy_dir = data.join("lupa_cmd_fresh_noisy");
     let libri_clean_dir = data.join("libri_test_clean");
     let libri_other_dir = data.join("libri_test_other");
     require_set(&clean_dir)?;
     require_set(&noisy_dir)?;
+    require_set(&fresh_clean_dir)?;
+    require_set(&fresh_noisy_dir)?;
     require_set(&libri_clean_dir)?;
     require_set(&libri_other_dir)?;
 
@@ -551,14 +608,17 @@ pub fn run() -> SuiteResult {
 
     let clean_rows = load_rows(&clean_dir)?;
     let noisy_rows = load_rows(&noisy_dir)?;
+    let fresh_clean_rows = load_rows(&fresh_clean_dir)?;
+    let fresh_noisy_rows = load_rows(&fresh_noisy_dir)?;
     let libri_clean_rows = load_rows(&libri_clean_dir)?;
     let libri_other_rows = load_rows(&libri_other_dir)?;
     let clean_total = clean_rows.len();
     let noisy_total = noisy_rows.len();
+    let fresh_clean_total = fresh_clean_rows.len();
+    let fresh_noisy_total = fresh_noisy_rows.len();
     let libri_clean_total = libri_clean_rows.len();
     let libri_other_total = libri_other_rows.len();
 
-    let (pack, registry, vocab) = build_matcher_spec();
     let finetuned_hash = model_hashes[0]
         .as_deref()
         .ok_or_else(|| Skip::new("missing foreword-lupa model hash"))?;
@@ -566,47 +626,168 @@ pub fn run() -> SuiteResult {
         root: cache_root.clone(),
         model_hash: finetuned_hash.to_string(),
     };
-    let (eligible, correct) = score_commands(
+    let clean_noisy = score_commands(
         [clean_dir.clone(), noisy_dir.clone()],
         [clean_rows, noisy_rows],
         &finetuned,
         &command_cache,
-        &pack,
-        &registry,
-        &vocab,
     )?;
-    let clean_accuracy = if eligible[0] == 0 {
+    let clean_accuracy = if clean_noisy[0].eligible == 0 {
         0.0
     } else {
-        correct[0] as f64 / eligible[0] as f64
+        clean_noisy[0].correct as f64 / clean_noisy[0].eligible as f64
     };
-    let noisy_accuracy = if eligible[1] == 0 {
+    let noisy_accuracy = if clean_noisy[1].eligible == 0 {
         0.0
     } else {
-        correct[1] as f64 / eligible[1] as f64
+        clean_noisy[1].correct as f64 / clean_noisy[1].eligible as f64
+    };
+
+    let fresh = score_commands(
+        [fresh_clean_dir, fresh_noisy_dir],
+        [fresh_clean_rows, fresh_noisy_rows],
+        &finetuned,
+        &command_cache,
+    )?;
+    let fresh_clean_accuracy = if fresh[0].eligible == 0 {
+        0.0
+    } else {
+        fresh[0].correct as f64 / fresh[0].eligible as f64
+    };
+    let fresh_noisy_accuracy = if fresh[1].eligible == 0 {
+        0.0
+    } else {
+        fresh[1].correct as f64 / fresh[1].eligible as f64
+    };
+
+    let piper_dir = data.join("lupa_cmd_test_piper");
+    let piper_rows = if piper_dir.join("manifest.jsonl").is_file() {
+        load_rows(&piper_dir)?
+    } else {
+        Vec::new()
+    };
+    let piper_total = piper_rows.len();
+    let piper_counts = if piper_rows.is_empty() {
+        None
+    } else {
+        let counts = score_commands(
+            [piper_dir.clone(), PathBuf::new()],
+            [piper_rows, Vec::new()],
+            &finetuned,
+            &command_cache,
+        )?;
+        let mut it = counts.into_iter();
+        it.next()
     };
 
     let mut out = SuiteOutput::new(
-        clean_total + noisy_total + libri_clean_total + libri_other_total,
+        clean_total
+            + noisy_total
+            + fresh_clean_total
+            + fresh_noisy_total
+            + libri_clean_total
+            + libri_other_total
+            + piper_total,
     );
     out.push(
         "stt.commands_clean",
         clean_accuracy,
         clean_total,
-        Some(format!(
-            "eligible={} correct={} total={} model=foreword-lupa",
-            eligible[0], correct[0], clean_total
-        )),
+        Some(command_detail(&clean_noisy[0])),
     );
     out.push(
         "stt.commands_noisy",
         noisy_accuracy,
         noisy_total,
-        Some(format!(
-            "eligible={} correct={} total={} model=foreword-lupa",
-            eligible[1], correct[1], noisy_total
-        )),
+        Some(command_detail(&clean_noisy[1])),
     );
+    out.push(
+        "stt.commands_fresh_clean",
+        fresh_clean_accuracy,
+        fresh_clean_total,
+        Some(command_detail(&fresh[0])),
+    );
+    out.push(
+        "stt.commands_fresh_noisy",
+        fresh_noisy_accuracy,
+        fresh_noisy_total,
+        Some(command_detail(&fresh[1])),
+    );
+    for (base, counts) in [
+        ("stt.commands_fresh_clean", &fresh[0]),
+        ("stt.commands_fresh_noisy", &fresh[1]),
+    ] {
+        out.push(
+            format!("{base}.exact_transcript"),
+            counts.exact_ratio(),
+            counts.total,
+            Some(format!(
+                "exact={} total={} model=foreword-lupa",
+                counts.exact, counts.total
+            )),
+        );
+        out.push(
+            format!("{base}.intent_all"),
+            counts.intent_all_ratio(),
+            counts.total,
+            Some(format!(
+                "correct={} total={} model=foreword-lupa",
+                counts.correct, counts.total
+            )),
+        );
+        out.push(
+            format!("{base}.eligibility"),
+            counts.eligibility_ratio(),
+            counts.total,
+            Some(format!(
+                "eligible={} total={} model=foreword-lupa",
+                counts.eligible, counts.total
+            )),
+        );
+    }
+    match piper_counts {
+        Some(counts) => {
+            let accuracy = if counts.eligible == 0 {
+                0.0
+            } else {
+                counts.correct as f64 / counts.eligible as f64
+            };
+            out.push(
+                "stt.commands_piper",
+                accuracy,
+                piper_total,
+                Some(command_detail(&counts)),
+            );
+            out.push(
+                "stt.commands_piper.exact_transcript",
+                counts.exact_ratio(),
+                counts.total,
+                Some(format!(
+                    "exact={} total={} model=foreword-lupa",
+                    counts.exact, counts.total
+                )),
+            );
+            out.push(
+                "stt.commands_piper.intent_all",
+                counts.intent_all_ratio(),
+                counts.total,
+                Some(format!(
+                    "correct={} total={} model=foreword-lupa",
+                    counts.correct, counts.total
+                )),
+            );
+            out.push(
+                "stt.commands_piper.eligibility",
+                counts.eligibility_ratio(),
+                counts.total,
+                Some(format!(
+                    "eligible={} total={} model=foreword-lupa",
+                    counts.eligible, counts.total
+                )),
+            );
+        }
+        None => out.skip_metric("stt.commands_piper", "missing piper holdout manifest", piper_total),
+    }
 
     let libri_sets: [(&str, &Path, &[Row]); 2] = [
         (
@@ -691,22 +872,31 @@ mod tests {
     }
 
     #[test]
-    fn core_spec_vocab_and_registry_load() {
-        let (pack, registry, vocab) = build_matcher_spec();
-        assert_eq!(registry.len(), 15);
-        assert_eq!(vocab.len(), 269);
-        let found = score_text("click save", &pack, &registry, &vocab).unwrap();
-        assert_eq!(found.command, "click");
-        assert_eq!(found.target.as_deref(), Some("save"));
-        assert!(found.unambiguous);
-    }
-
-    #[test]
-    fn ok_and_okay_match_same_target() {
-        let (pack, registry, vocab) = build_matcher_spec();
-        let ok = score_text("search ok", &pack, &registry, &vocab).unwrap();
-        let okay = score_text("search okay", &pack, &registry, &vocab).unwrap();
-        assert!(same_match(&ok, &okay));
+    fn runtime_parser_handles_fast_path_actions_and_reports_gaps() {
+        let mut parser = RuntimeParser::new();
+        assert_eq!(
+            parser.parse("hey lupa click save"),
+            parser.parse("click save")
+        );
+        assert!(matches!(
+            parser.parse("click save"),
+            Some(Action::Click { .. })
+        ));
+        assert_eq!(parser.parse("type hello"), parser.parse("write hello"));
+        assert!(matches!(parser.parse("press five"), Some(Action::Click { .. })));
+        assert_eq!(parser.parse("where is save"), parser.parse("point to save"));
+        for phrase in [
+            "open settings",
+            "launch gimp",
+            "bring up photos",
+            "switch to firefox",
+            "select number one",
+            "click number ninety",
+            "go to seventeen",
+            "click deny and type hello",
+        ] {
+            assert!(parser.parse(phrase).is_none(), "{phrase}");
+        }
     }
 
     #[test]

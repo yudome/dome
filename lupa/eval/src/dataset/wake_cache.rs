@@ -1,35 +1,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
-const CACHE_VERSION: u64 = 1;
-
-fn mix(hash: &mut u64, bytes: &[u8]) {
-    for &byte in bytes {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(1099511628211);
-    }
-}
-
-fn mix_file(hash: &mut u64, path: &Path) -> Result<(), String> {
-    let metadata = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    mix(hash, path.to_string_lossy().as_bytes());
-    mix(hash, &metadata.len().to_le_bytes());
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0u128, |duration| duration.as_nanos());
-    mix(hash, &modified.to_le_bytes());
-    Ok(())
-}
+use super::cache::{self, Key};
 
 pub fn path_for(root: &Path, model: &Path, audio: &Path) -> Result<PathBuf, String> {
-    let mut hash = 14695981039346656037u64;
-    mix(&mut hash, &CACHE_VERSION.to_le_bytes());
-    mix_file(&mut hash, model)?;
-    mix_file(&mut hash, audio)?;
-    Ok(root.join(format!("{hash:016x}.bin")))
+    let model = cache::file_identity(model)?;
+    let audio = cache::file_identity(audio)?;
+    Ok(Key::new("wake")
+        .field("model", &model)
+        .field("sample", &audio)
+        .prompt("", "", "")
+        .path(root, "bin"))
 }
 
 pub fn read(path: &Path) -> Option<Vec<f32>> {

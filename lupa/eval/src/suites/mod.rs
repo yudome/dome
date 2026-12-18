@@ -27,6 +27,7 @@ pub enum Suite {
     ScreenSpotPro,
     OSworldG,
     UiVision,
+    GroundingMix,
     Grounding,
     All,
 }
@@ -50,6 +51,9 @@ impl Suite {
             "screenspot-pro" | "screenspot_pro" => Self::ScreenSpotPro,
             "osworld-g" | "osworld_g" => Self::OSworldG,
             "ui-vision" | "ui_vision" => Self::UiVision,
+            "grounding-mix" | "grounding_mix" | "grounding-280" | "grounding_280" => {
+                Self::GroundingMix
+            }
             "grounding" => Self::Grounding,
             "all" => Self::All,
             _ => return None,
@@ -74,6 +78,7 @@ impl Suite {
             Self::ScreenSpotPro => "screenspot-pro",
             Self::OSworldG => "osworld-g",
             Self::UiVision => "ui-vision",
+            Self::GroundingMix => "grounding-mix",
             Self::Grounding => "grounding",
             Self::All => "all",
         }
@@ -97,12 +102,14 @@ impl Suite {
             Suite::ScreenSpotPro,
             Suite::OSworldG,
             Suite::UiVision,
+            Suite::GroundingMix,
         ];
         const GROUNDING: &[Suite] = &[
             Suite::ScreenSpotV2,
             Suite::ScreenSpotPro,
             Suite::OSworldG,
             Suite::UiVision,
+            Suite::GroundingMix,
         ];
         match self {
             Self::All => ALL,
@@ -261,6 +268,7 @@ pub fn run_one(suite: Suite) -> SuiteResult {
         Suite::ScreenSpotPro => grounding::run_screenspot_pro(),
         Suite::OSworldG => grounding::run_osworld_g(),
         Suite::UiVision => grounding::run_ui_vision(),
+        Suite::GroundingMix => grounding::run_grounding_mix(),
         Suite::Grounding => unreachable!(),
         Suite::All => unreachable!(),
     }

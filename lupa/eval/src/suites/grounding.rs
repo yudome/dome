@@ -13,13 +13,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Skip, SuiteOutput, SuiteResult};
+use lupa_engine::{
+    EngineClient, EngineConfig, EngineEvent, EngineServer, Events, RealProvider, ServerHandle,
+};
+use lupa_eyes::{Ep, Rgba};
+
 use crate::dataset::grounding::{Benchmark, GroundingItem};
+use crate::dataset::grounding_mix::{self, MixItem, MixSet};
 use crate::dataset::{grounding_cache, root};
 
 const GEMMA_PROMPT_VERSION: &str = "lupa-mind-grounding-v1";
 const UIVENUS_PROMPT_VERSION: &str = "ui-venus-1.5-2b-grounding-v1";
-pub(crate) const DECODE_CONFIG: &str =
-    "temperature=0,top_p=1,top_k=1,seed=1,max_tokens=256,stream=false,thinking=false";
+const DECODE_MAX_TOKENS: u32 = 256;
+const MIX_BASE_SCALE: f32 = 0.0;
+const MIX_ROUTE_SCALE: f32 = 1.0;
+pub(crate) fn decode_config(max_tokens: u32) -> String {
+    format!(
+        "temperature=0,top_p=1,top_k=1,seed=1,max_tokens={max_tokens},cache_prompt=false,stream=false,thinking=false"
+    )
+}
 const GEMMA_DEFAULT_IMAGE_MAX_TOKENS: u32 = 560;
 const GEMMA_MODEL_IMAGE_MIN_TOKENS: u32 = 70;
 
@@ -370,7 +382,8 @@ fn gemma_image_tokens(orig_w: u32, orig_h: u32, min_tokens: u32, max_tokens: u32
 }
 
 fn verify_gemma_tokens(
-    item: &GroundingItem,
+    width: u32,
+    height: u32,
     record: &CachedResponse,
     max_tokens: u32,
 ) -> Result<(), String> {
@@ -387,15 +400,14 @@ fn verify_gemma_tokens(
         ));
     }
     let expected = u64::from(gemma_image_tokens(
-        item.width,
-        item.height,
+        width,
+        height,
         GEMMA_MODEL_IMAGE_MIN_TOKENS,
         max_tokens,
     ));
     if actual != image_tokens || actual == 0 || actual > u64::from(max_tokens) {
         return Err(format!(
-            "image tokens {actual} (recorded {image_tokens}) outside 1..{max_tokens} for {}x{} (prompt_n={prompt_n}, text={text_tokens})",
-            item.width, item.height
+            "image tokens {actual} (recorded {image_tokens}) outside 1..{max_tokens} for {width}x{height} (prompt_n={prompt_n}, text={text_tokens})"
         ));
     }
     if actual.abs_diff(expected) > 2 {
@@ -578,6 +590,7 @@ impl LlamaServer {
         image_path: &Path,
         image: &[u8],
         grammar: Option<&str>,
+        max_tokens: u32,
     ) -> Result<(String, Option<u64>), String> {
         let mime = image_mime(image_path);
         let data_uri = format!("data:{mime};base64,{}", STANDARD.encode(image));
@@ -588,7 +601,7 @@ impl LlamaServer {
                 {"type": "text", "text": prompt},
             ]
         })];
-        self.complete_messages(messages, grammar, 256)
+        self.complete_messages(messages, grammar, max_tokens)
     }
 
     pub(crate) fn complete_messages(
@@ -700,10 +713,11 @@ fn chat_with_retry(
     image_path: &Path,
     image: &[u8],
     grammar: Option<&str>,
+    max_tokens: u32,
 ) -> Result<(String, Option<u64>), String> {
     let mut last_error = String::new();
     for attempt in 0..3 {
-        match server.chat(prompt, image_path, image, grammar) {
+        match server.chat(prompt, image_path, image, grammar, max_tokens) {
             Ok(reply) => return Ok(reply),
             Err(error) => {
                 last_error = error;
@@ -746,18 +760,28 @@ fn run_benchmark(benchmark: Benchmark) -> SuiteResult {
             ("mmproj", &spec.mmproj_path),
         ])
         .map_err(Skip::new)?;
-        let config = match (spec.image_max_tokens, spec.n_batch, spec.n_ubatch) {
+        let sampling = match (spec.image_max_tokens, spec.n_batch, spec.n_ubatch) {
             (Some(max_tokens), Some(n_batch), Some(n_ubatch)) => format!(
-                "{}|{DECODE_CONFIG}|image_max_tokens={max_tokens}|n_batch={n_batch}|n_ubatch={n_ubatch}",
-                kind.prompt_version()
+                "{}|image_max_tokens={max_tokens}|n_batch={n_batch}|n_ubatch={n_ubatch}",
+                decode_config(DECODE_MAX_TOKENS)
             ),
-            _ => format!("{}|{DECODE_CONFIG}", kind.prompt_version()),
+            _ => decode_config(DECODE_MAX_TOKENS),
         };
+        let grammar = (kind == ModelKind::Gemma).then(lupa_mind::grounding::grammar);
+        let grammar_text = grammar.as_ref().map(|grammar| grammar.as_str()).unwrap_or("");
         let cache_paths: Vec<PathBuf> = items
             .iter()
             .map(|item| {
+                let prompt = prompt_for(kind, &item.instruction);
                 let key = format!("{}:{}", benchmark.slug(), item.id);
-                grounding_cache::path_for(&cache_root, &model_hash, &key, &config)
+                grounding_cache::path_for(
+                    &cache_root,
+                    &model_hash,
+                    &key,
+                    &prompt,
+                    grammar_text,
+                    &sampling,
+                )
             })
             .collect();
         let mut records: Vec<Option<CachedResponse>> = cache_paths
@@ -770,12 +794,11 @@ fn run_benchmark(benchmark: Benchmark) -> SuiteResult {
         if let Some(max_tokens) = spec.image_max_tokens {
             for (item, record) in items.iter().zip(&records) {
                 if let Some(record) = record {
-                    verify_gemma_tokens(item, record, max_tokens).map_err(Skip::new)?;
+                    verify_gemma_tokens(item.width, item.height, record, max_tokens)
+                        .map_err(Skip::new)?;
                 }
             }
         }
-        let grammar = (kind == ModelKind::Gemma).then(lupa_mind::grounding::grammar);
-        let grammar_text = grammar.as_ref().map(|grammar| grammar.as_str());
         if records.iter().any(Option::is_none) {
             let server = LlamaServer::start(&spec).map_err(Skip::new)?;
             for (index, item) in items.iter().enumerate() {
@@ -791,7 +814,8 @@ fn run_benchmark(benchmark: Benchmark) -> SuiteResult {
                     &prompt,
                     &image_path,
                     &image,
-                    grammar_text,
+                    (kind == ModelKind::Gemma).then_some(grammar_text),
+                    DECODE_MAX_TOKENS,
                 )
                 .map_err(|e| {
                     Skip::new(format!(
@@ -822,7 +846,8 @@ fn run_benchmark(benchmark: Benchmark) -> SuiteResult {
                         image_tokens: Some(image_tokens),
                         image_max_tokens: Some(max_tokens),
                     };
-                    verify_gemma_tokens(item, &record, max_tokens).map_err(Skip::new)?;
+                    verify_gemma_tokens(item.width, item.height, &record, max_tokens)
+                        .map_err(Skip::new)?;
                     record
                 } else {
                     CachedResponse {
@@ -1039,6 +1064,359 @@ pub fn run_ui_vision() -> SuiteResult {
     run_benchmark(Benchmark::UiVision)
 }
 
+struct MixEngine {
+    client: EngineClient,
+    events: Events,
+    server: Option<ServerHandle>,
+    socket: PathBuf,
+}
+
+impl MixEngine {
+    fn start() -> Result<Self, String> {
+        let socket = root().join(format!("grounding-mix-engine-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&socket);
+        let ep = Ep::from_env();
+        let config = EngineConfig {
+            socket: socket.clone(),
+            idle_timeout: Duration::from_secs(600),
+            ep,
+            placement_overrides: lupa_engine::overrides_from_env(),
+            ..EngineConfig::default()
+        };
+        let server = EngineServer::bind(config, Box::new(RealProvider::new(ep)))
+            .map_err(|e| format!("engine bind: {e}"))?;
+        let handle = server.spawn();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let client = loop {
+            match EngineClient::connect_to(&socket) {
+                Ok(client) => break client,
+                Err(error) => {
+                    if Instant::now() >= deadline {
+                        handle.stop();
+                        let _ = fs::remove_file(&socket);
+                        return Err(format!(
+                            "engine connect {}: {error}",
+                            socket.display()
+                        ));
+                    }
+                    sleep(Duration::from_millis(20));
+                }
+            }
+        };
+        let events = client.events();
+        if let Err(error) = client.warm_omni(true) {
+            let _ = client.unload();
+            drop(client);
+            handle.stop();
+            let _ = fs::remove_file(&socket);
+            return Err(format!("warm omni: {error}"));
+        }
+        Ok(Self {
+            client,
+            events,
+            server: Some(handle),
+            socket,
+        })
+    }
+
+    fn ask(
+        &self,
+        id: u64,
+        prompt: &str,
+        grammar: &str,
+        frame: &Rgba,
+        scale: f32,
+    ) -> Result<String, String> {
+        let t_ns = id.saturating_mul(1_000_000_000);
+        self.client
+            .send_omni_frame(t_ns, frame)
+            .map_err(|e| format!("send omni frame {id}: {e}"))?;
+        sleep(Duration::from_millis(100));
+        self.client
+            .omni_ask_with(id, prompt, Some(grammar), scale)
+            .map_err(|e| format!("omni ask {id}: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            match self.events.recv_timeout(Duration::from_millis(500)) {
+                Some(EngineEvent::OmniAnswer {
+                    id: got, text, ..
+                }) if got == id => return Ok(text),
+                Some(_) => {}
+                None if Instant::now() >= deadline => {
+                    return Err(format!("grounding mix ask timeout id={id} scale={scale}"));
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+impl Drop for MixEngine {
+    fn drop(&mut self) {
+        let _ = self.client.unload();
+        if let Some(server) = self.server.take() {
+            server.stop();
+        }
+        let _ = fs::remove_file(&self.socket);
+    }
+}
+
+fn engine_sampling(config: &lupa_omni::Config, scale: f32) -> String {
+    format!(
+        "engine-omni-v1|max_new_tokens={}|n_ctx={}|ground_n_ctx={}|n_batch={}|n_ubatch={}|image_max_tokens={}|lora_scale={scale:.1}",
+        config.max_new_tokens,
+        config.n_ctx,
+        config.ground_n_ctx,
+        config.n_batch,
+        config.n_ubatch,
+        config.image_max_tokens,
+    )
+}
+
+fn decode_rgba(path: &Path, width: u32, height: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let max_pixels = 4_000_000u64;
+    let pixels = u64::from(width) * u64::from(height);
+    let (dst_width, dst_height, resize) = if pixels > max_pixels {
+        let scale = (max_pixels as f64 / pixels as f64).sqrt();
+        let w = ((f64::from(width) * scale).floor() as u32).max(1);
+        let h = ((f64::from(height) * scale).floor() as u32).max(1);
+        (w, h, Some(format!("{w}x{h}!")))
+    } else {
+        (width, height, None)
+    };
+    let run = |program: &str| {
+        let mut command = Command::new(program);
+        command.arg(path);
+        if let Some(resize) = &resize {
+            command.args(["-resize", resize]);
+        }
+        command.args(["-depth", "8", "rgba:-"]).output()
+    };
+    let output = match run("magick") {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => run("convert")
+            .map_err(|error| format!("decode image {}: {error}", path.display()))?,
+        Err(error) => return Err(format!("decode image {}: {error}", path.display())),
+    };
+    if !output.status.success() {
+        return Err(format!(
+            "decode image {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let expected = (dst_width as usize)
+        .checked_mul(dst_height as usize)
+        .and_then(|value| value.checked_mul(4))
+        .ok_or_else(|| format!("image dimensions overflow: {dst_width}x{dst_height}"))?;
+    if output.stdout.len() != expected {
+        return Err(format!(
+            "decoded {} bytes, expected {expected} for {dst_width}x{dst_height} in {}",
+            output.stdout.len(),
+            path.display()
+        ));
+    }
+    Ok((output.stdout, dst_width, dst_height))
+}
+
+struct MixScore {
+    overall: Accuracy,
+    by_set: BTreeMap<&'static str, Accuracy>,
+    parse_fail: usize,
+    misses: Vec<String>,
+}
+
+fn score_mix(items: &[MixItem], records: &[Option<CachedResponse>]) -> MixScore {
+    let mut overall = Accuracy::default();
+    let mut by_set: BTreeMap<&'static str, Accuracy> = BTreeMap::new();
+    let mut parse_fail = 0usize;
+    let mut misses = Vec::new();
+    for (item, record) in items.iter().zip(records) {
+        let raw = record.as_ref().map(|record| record.raw.trim()).unwrap_or("");
+        let parsed = lupa_mind::grounding::parse(raw);
+        let ok = parsed.is_some_and(|point| item.inside(point.x, point.y));
+        if parsed.is_none() {
+            parse_fail += 1;
+        }
+        overall.add(ok);
+        by_set.entry(item.set.slug()).or_default().add(ok);
+        if !ok && misses.len() < 5 {
+            misses.push(format!("{}:{} -> {raw}", item.set.slug(), item.id));
+        }
+    }
+    MixScore {
+        overall,
+        by_set,
+        parse_fail,
+        misses,
+    }
+}
+
+fn mix_set_detail(by_set: &BTreeMap<&'static str, Accuracy>) -> String {
+    MixSet::ALL
+        .iter()
+        .map(|set| {
+            let accuracy = by_set.get(set.slug()).copied().unwrap_or_default();
+            format!("{}={}/{}", set.slug(), accuracy.correct, accuracy.total)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub fn run_grounding_mix() -> SuiteResult {
+    if !super::models_enabled() {
+        return Err(super::model_skip());
+    }
+    let items =
+        grounding_mix::load().map_err(|e| Skip::new(format!("grounding mix dataset: {e}")))?;
+    if items.is_empty() {
+        return Err(Skip::new("no grounding mix items"));
+    }
+    let config = lupa_omni::Config::default();
+    let model_hash = grounding_cache::model_hash(&[
+        ("model", &config.model_path),
+        ("mmproj", &config.mmproj_path),
+        ("lora", &config.lora_path),
+    ])
+    .map_err(Skip::new)?;
+    let cache_root = root().join("grounding-mix-cache");
+    let grammar = lupa_mind::grounding::grammar();
+    let grammar_text = grammar.as_str();
+    let cache_paths = |sampling: &str| -> Vec<PathBuf> {
+        items
+            .iter()
+            .map(|item| {
+                let prompt = lupa_mind::grounding::prompt(&item.instruction);
+                grounding_cache::path_for(
+                    &cache_root,
+                    &model_hash,
+                    &item.key(),
+                    &prompt,
+                    grammar_text,
+                    sampling,
+                )
+            })
+            .collect()
+    };
+    let read_records = |paths: &[PathBuf]| -> Vec<Option<CachedResponse>> {
+        paths
+            .iter()
+            .map(|path| {
+                grounding_cache::read(path)
+                    .and_then(|text| serde_json::from_str::<CachedResponse>(&text).ok())
+            })
+            .collect()
+    };
+    let base_paths = cache_paths(&engine_sampling(&config, MIX_BASE_SCALE));
+    let route_paths = cache_paths(&engine_sampling(&config, MIX_ROUTE_SCALE));
+    let mut base_records = read_records(&base_paths);
+    let mut route_records = read_records(&route_paths);
+    if base_records.iter().any(Option::is_none) || route_records.iter().any(Option::is_none) {
+        let engine = MixEngine::start().map_err(Skip::new)?;
+        let mut next_id = 1u64;
+        for (index, item) in items.iter().enumerate() {
+            let need_base = base_records[index].is_none();
+            let need_route = route_records[index].is_none();
+            if !need_base && !need_route {
+                continue;
+            }
+            let (rgba, width, height) =
+                decode_rgba(&item.image_path, item.width, item.height).map_err(Skip::new)?;
+            let frame = Rgba::new(width, height, rgba);
+            let prompt = lupa_mind::grounding::prompt(&item.instruction);
+            if need_base {
+                let raw = engine
+                    .ask(next_id, &prompt, grammar_text, &frame, MIX_BASE_SCALE)
+                    .map_err(|e| {
+                        Skip::new(format!("{} {} base: {e}", item.set.slug(), item.id))
+                    })?;
+                next_id += 1;
+                let record = CachedResponse {
+                    raw,
+                    prompt_n: None,
+                    text_tokens: None,
+                    image_tokens: None,
+                    image_max_tokens: None,
+                };
+                let encoded =
+                    serde_json::to_string(&record).map_err(|e| Skip::new(e.to_string()))?;
+                grounding_cache::write(&base_paths[index], &encoded).map_err(Skip::new)?;
+                base_records[index] = Some(record);
+            }
+            if need_route {
+                let raw = engine
+                    .ask(next_id, &prompt, grammar_text, &frame, MIX_ROUTE_SCALE)
+                    .map_err(|e| {
+                        Skip::new(format!("{} {} route: {e}", item.set.slug(), item.id))
+                    })?;
+                next_id += 1;
+                let record = CachedResponse {
+                    raw,
+                    prompt_n: None,
+                    text_tokens: None,
+                    image_tokens: None,
+                    image_max_tokens: None,
+                };
+                let encoded =
+                    serde_json::to_string(&record).map_err(|e| Skip::new(e.to_string()))?;
+                grounding_cache::write(&route_paths[index], &encoded).map_err(Skip::new)?;
+                route_records[index] = Some(record);
+            }
+        }
+    }
+    let base_score = score_mix(&items, &base_records);
+    let route_score = score_mix(&items, &route_records);
+    let model_name = config
+        .model_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown");
+    let lora_name = config
+        .lora_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown");
+    let mut out = SuiteOutput::new(items.len());
+    out.push(
+        "grounding.gemma.accuracy",
+        route_score.overall.ratio(),
+        route_score.overall.total,
+        Some(format!(
+            "model={model_name} backend=engine-omni proto={} prompt={GEMMA_PROMPT_VERSION} lora={lora_name} lora_scale={MIX_ROUTE_SCALE:.1} base_scale={MIX_BASE_SCALE:.1} base={}/{} base_acc={:.4} route={}/{} route_acc={:.4} base_parse_fail={} route_parse_fail={} base_sets=[{}] route_sets=[{}] image_max_tokens={} n_batch={} n_ubatch={} max_new_tokens={} base_misses={:?} route_misses={:?}",
+            lupa_engine::protocol::PROTO_VERSION,
+            base_score.overall.correct,
+            base_score.overall.total,
+            base_score.overall.ratio(),
+            route_score.overall.correct,
+            route_score.overall.total,
+            route_score.overall.ratio(),
+            base_score.parse_fail,
+            route_score.parse_fail,
+            mix_set_detail(&base_score.by_set),
+            mix_set_detail(&route_score.by_set),
+            config.image_max_tokens,
+            config.n_batch,
+            config.n_ubatch,
+            config.max_new_tokens,
+            base_score.misses,
+            route_score.misses,
+        )),
+    );
+    for set in MixSet::ALL {
+        if let Some(accuracy) = route_score.by_set.get(set.slug()) {
+            out.push(
+                format!("grounding.gemma.{}.accuracy", set.slug()),
+                accuracy.ratio(),
+                accuracy.total,
+                Some(format!(
+                    "model={model_name} lora_scale={MIX_ROUTE_SCALE:.1}"
+                )),
+            );
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1136,17 +1514,17 @@ mod tests {
             image_tokens: Some(expected),
             image_max_tokens: Some(560),
         };
-        assert!(verify_gemma_tokens(&item, &record, 560).is_ok());
+        assert!(verify_gemma_tokens(item.width, item.height, &record, 560).is_ok());
         let capped = CachedResponse {
             prompt_n: Some(20 + expected - 40),
             image_tokens: Some(expected - 40),
             ..record.clone()
         };
-        assert!(verify_gemma_tokens(&item, &capped, 560).is_err());
+        assert!(verify_gemma_tokens(item.width, item.height, &capped, 560).is_err());
         let wrong_budget = CachedResponse {
             image_max_tokens: Some(280),
             ..record
         };
-        assert!(verify_gemma_tokens(&item, &wrong_budget, 560).is_err());
+        assert!(verify_gemma_tokens(item.width, item.height, &wrong_budget, 560).is_err());
     }
 }
