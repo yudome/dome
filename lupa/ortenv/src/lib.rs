@@ -142,10 +142,7 @@ fn ensure_provider_libs() {
 }
 
 fn cache_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join("lupa-data")
-        .join("cache")
-        .join("trt")
+    lupa_core::paths::cache().join("trt")
 }
 
 fn fp16_enabled() -> bool {
