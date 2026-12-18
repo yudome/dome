@@ -820,6 +820,8 @@ static bool captureTarget(AgentState& agent, CaptureTarget& target) {
             jobTileIndices.push_back(index);
         }
     }
+    if (!jobs.empty())
+        jobs.back().flags |= LUPA_MEDIA_FLAG_LAST;
     if (thumbReady) {
         const uint32_t byteLen = static_cast<uint32_t>(thumbW) * static_cast<uint32_t>(thumbH) * 4;
         const uint64_t seq = ++g_captureSeq;

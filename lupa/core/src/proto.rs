@@ -46,6 +46,7 @@ pub mod media {
     pub mod flags {
         pub const THUMBNAIL: u32 = 1;
         pub const FULL: u32 = 2;
+        pub const LAST: u32 = 4;
     }
 }
 
@@ -131,6 +132,7 @@ mod tests {
         assert_ne!(media::kind::SCREEN_TILE, media::KIND_VIDEO);
         assert_ne!(media::kind::SCREEN_TILE, media::KIND_AUDIO);
         assert_ne!(media::flags::THUMBNAIL, media::flags::FULL);
+        assert_ne!(media::flags::LAST, media::flags::FULL);
     }
 
     #[test]
