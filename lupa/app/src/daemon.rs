@@ -67,6 +67,109 @@ impl DaemonLink {
             false => Err("daemon closed".to_owned()),
         }
     }
+
+    pub fn execute_command(&self, name: &str, args: &Value) -> Result<(), String> {
+        let (provider, method) = name
+            .split_once('.')
+            .filter(|(provider, method)| !provider.is_empty() && !method.is_empty())
+            .ok_or_else(|| format!("invalid daemon command: {name}"))?;
+        let body = command_body(method, args);
+        if uses_call(provider, method) {
+            let line = json!({
+                "call": { "target": provider, "method": method, "args": args }
+            })
+            .to_string();
+            if let Some(reply) = self.request_line(&line, Duration::from_millis(350))? {
+                if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+                    return Ok(());
+                }
+                if reply.get("error").and_then(Value::as_str) == Some("UnknownMethod") {
+                    return self.command(provider, json!({ method: body }));
+                }
+                return Err(reply
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("daemon call failed")
+                    .to_owned());
+            }
+            return Ok(());
+        }
+        self.command(provider, json!({ method: body }))
+    }
+
+    fn request_line(&self, line: &str, wait: Duration) -> Result<Option<Value>, String> {
+        let fd = connect_unix(&self.inner.path, Duration::from_millis(200))
+            .map_err(|error| error.to_string())?;
+        let stream = UnixStream::from(fd);
+        let _ = stream.set_nonblocking(true);
+        if !send_line(&stream, line, &self.inner.shutdown)? {
+            return Err("daemon closed".to_owned());
+        }
+        let deadline = Instant::now() + wait;
+        let mut buf = Vec::new();
+        loop {
+            loop {
+                let mut chunk = [0u8; 4096];
+                let mut reader = &stream;
+                match reader.read(&mut chunk) {
+                    Ok(0) => return Ok(None),
+                    Ok(count) => buf.extend_from_slice(&chunk[..count]),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => return Ok(None),
+                }
+            }
+            while let Some(pos) = buf.iter().position(|&byte| byte == b'\n') {
+                let raw: Vec<u8> = buf.drain(..=pos).collect();
+                let text = String::from_utf8_lossy(&raw[..raw.len().saturating_sub(1)]);
+                let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
+                    continue;
+                };
+                if value.get("ok").is_some() {
+                    return Ok(Some(value));
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            let ready = stream.as_fd();
+            let mut fds = [PollFd::new(
+                &ready,
+                PollFlags::IN | PollFlags::ERR | PollFlags::HUP,
+            )];
+            match poll_timeout(&mut fds, deadline.saturating_duration_since(Instant::now())) {
+                Ok(0) => return Ok(None),
+                Ok(_) => {
+                    if fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR)
+                        && !fds[0].revents().intersects(PollFlags::IN)
+                    {
+                        return Ok(None);
+                    }
+                }
+                Err(_) => return Ok(None),
+            }
+        }
+    }
+}
+
+fn command_body(method: &str, args: &Value) -> Value {
+    if let Some(object) = args.as_object()
+        && object.len() == 1
+        && let Some(value) = object.get(method)
+    {
+        return value.clone();
+    }
+    args.clone()
+}
+
+fn uses_call(provider: &str, method: &str) -> bool {
+    match provider {
+        "bar" | "config" | "daemon" | "disk" | "media" | "plugins" | "vms" => true,
+        "audio" => method == "volume",
+        "wallpaper" => matches!(method, "filmstrip" | "preview"),
+        "ink" => matches!(method, "filmstrip" | "preview" | "frame"),
+        _ => false,
+    }
 }
 
 fn call_line(method: &str, args: Value) -> String {
@@ -202,10 +305,11 @@ pub fn spawn_lock_subscription(
     shutdown: Shutdown,
     resync: Arc<dyn Fn() + Send + Sync>,
     on_lock: Arc<dyn Fn(bool) + Send + Sync>,
+    on_unknown: Arc<dyn Fn() + Send + Sync>,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name("lupa-lock".to_owned())
-        .spawn(move || lock_loop(path, shutdown, resync, on_lock))
+        .spawn(move || lock_loop(path, shutdown, resync, on_lock, on_unknown))
         .expect("spawn lock subscription")
 }
 
@@ -214,6 +318,7 @@ fn lock_loop(
     shutdown: Shutdown,
     resync: Arc<dyn Fn() + Send + Sync>,
     on_lock: Arc<dyn Fn(bool) + Send + Sync>,
+    on_unknown: Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut stream: Option<UnixStream> = None;
     let mut retry_at = Instant::now();
@@ -296,7 +401,10 @@ fn lock_loop(
                         }
                     }
                 }
-                Err(_) => break,
+                Err(_) => {
+                    on_unknown();
+                    break;
+                }
             }
         } else {
             let shutdown_fd = shutdown.fd();
@@ -309,6 +417,8 @@ fn lock_loop(
         if disconnect {
             stream = None;
             buf.clear();
+            last_lock = None;
+            on_unknown();
             retry_at = Instant::now() + Duration::from_millis(300);
         }
         while let Some(pos) = buf.iter().position(|&byte| byte == b'\n') {
@@ -330,5 +440,25 @@ fn lock_loop(
                 on_lock(locked);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_payload_and_delivery_match_daemon_routes() {
+        assert_eq!(command_body("focus", &json!({ "focus": 2 })), json!(2));
+        assert_eq!(
+            command_body("volume", &json!({ "id": 1, "level": 0.3 })),
+            json!({ "id": 1, "level": 0.3 })
+        );
+        assert!(uses_call("audio", "volume"));
+        assert!(!uses_call("workspaces", "focus"));
+        assert!(uses_call("disk", "delete"));
+        assert!(uses_call("media", "playPause"));
+        assert!(uses_call("wallpaper", "filmstrip"));
+        assert!(!uses_call("wallpaper", "apply"));
     }
 }

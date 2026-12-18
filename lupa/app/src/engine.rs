@@ -30,6 +30,7 @@ pub struct EngineDetection {
     pub kind: ElementKind,
     pub score: f32,
     pub text: Option<String>,
+    pub icon_label: Option<String>,
 }
 
 struct PendingOcr {
@@ -458,6 +459,7 @@ impl EngineInner {
             id,
             &omni_ask_prompt(request, context),
             Some(OMNI_TRIAGE_GRAMMAR),
+            0.0,
         ) {
             Ok(()) => Ok(id),
             Err(error) => {
@@ -472,6 +474,7 @@ impl EngineInner {
         &self,
         question: &str,
         grammar: Option<&str>,
+        lora_scale: f32,
         timeout: Duration,
     ) -> Result<(String, OmniUsage), String> {
         self.ensure_loaded(false, false, true)?;
@@ -485,7 +488,7 @@ impl EngineInner {
                 deadline,
             },
         );
-        if let Err(error) = self.client.omni_ask_with(id, question, grammar) {
+        if let Err(error) = self.client.omni_ask_with(id, question, grammar, lora_scale) {
             self.pending_asks.lock().unwrap().remove(&id);
             return Err(error.to_string());
         }
@@ -530,7 +533,12 @@ impl EngineInner {
         id
     }
 
-    fn ocr_frame(&self, window: u64, frame: &Rgba) -> Result<Vec<EngineDetection>, String> {
+    fn ocr_frame(
+        &self,
+        window: u64,
+        frame: &Rgba,
+        tiles: &[Rect],
+    ) -> Result<Vec<EngineDetection>, String> {
         self.ensure_loaded(false, true, false)?;
         let stream = self.stream_id(window);
         let pending = Arc::new(PendingOcr {
@@ -544,11 +552,11 @@ impl EngineInner {
         }
         let result = (|| -> Result<Vec<EngineDetection>, String> {
             self.client
-                .send_frame(u64::from(stream), frame)
+                .send_frame_rects(u64::from(stream), frame, tiles)
                 .map_err(|error| error.to_string())?;
             let count = self
                 .client
-                .ocr(u64::from(stream))
+                .ocr_rects(u64::from(stream), tiles)
                 .map_err(|error| error.to_string())?;
             if count == 0 {
                 return Ok(Vec::new());
@@ -640,17 +648,20 @@ impl EngineHandle {
         &self,
         question: &str,
         grammar: Option<&str>,
+        lora_scale: f32,
         timeout: Duration,
     ) -> Result<(String, OmniUsage), String> {
-        self.inner.ask_completion(question, grammar, timeout)
+        self.inner
+            .ask_completion(question, grammar, lora_scale, timeout)
     }
 
     pub fn ocr_frame(
         &self,
         window: u64,
         frame: &Rgba,
+        tiles: &[Rect],
     ) -> Result<Vec<EngineDetection>, String> {
-        self.inner.ocr_frame(window, frame)
+        self.inner.ocr_frame(window, frame, tiles)
     }
 }
 
@@ -852,7 +863,7 @@ fn audio_loop(inner: Arc<EngineInner>, shared: Arc<Shared>, shutdown: Shutdown) 
 }
 
 fn submit_slow(shared: &Arc<Shared>, orchestrator: &Arc<Orchestrator>, text: String) {
-    let windows = shared.plan_windows();
+    let windows = shared.window_summaries();
     let orchestrator = orchestrator.clone();
     let shared = shared.clone();
     let _ = thread::Builder::new()
@@ -864,7 +875,7 @@ fn submit_slow(shared: &Arc<Shared>, orchestrator: &Arc<Orchestrator>, text: Str
                 .unwrap_or_default();
             let context = context.trim();
             let memory_context = (!context.is_empty()).then_some(context);
-            let _ = orchestrator.submit_with_memory(&text, &windows, memory_context);
+            let _ = orchestrator.submit_with_windows(&text, &windows, memory_context);
         });
 }
 
@@ -990,6 +1001,7 @@ fn engine_event_loop(
                 kind,
                 score,
                 text,
+                icon_label,
             } => {
                 let pending = inner.pending_ocr.lock().unwrap().clone();
                 if let Some(pending) = pending
@@ -1000,6 +1012,7 @@ fn engine_event_loop(
                         kind,
                         score,
                         text,
+                        icon_label,
                     });
                     pending.cv.notify_all();
                 }

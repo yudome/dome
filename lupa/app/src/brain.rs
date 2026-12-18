@@ -115,7 +115,7 @@ impl Backend for EngineBackend {
             .ok_or_else(|| MindError::Backend("engine unavailable".to_owned()))?;
         let _thinking = self.shared.thinking_guard();
         let action_grammar;
-        let grammar = if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+        let grammar = if request.system.starts_with(lupa_agent::PLAN_SYSTEM_PROMPT) {
             None
         } else {
             action_grammar = request
@@ -132,6 +132,7 @@ impl Backend for EngineBackend {
             .ask_gemma(
                 &gemma_question(request, context.as_deref()),
                 grammar,
+                0.0,
                 GEMMA_TIMEOUT,
             )
             .map_err(MindError::Backend)?;

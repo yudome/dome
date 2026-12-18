@@ -373,6 +373,14 @@ impl App {
             let opener: Arc<dyn lupa_agent::Opener> = shared.clone();
             orchestrator_config.opener = Some(opener);
         }
+        if orchestrator_config.daemon.is_none() {
+            let daemon: Arc<dyn lupa_agent::DaemonBridge> = shared.clone();
+            orchestrator_config.daemon = Some(daemon);
+        }
+        if orchestrator_config.frames.is_none() {
+            let frames: Arc<dyn lupa_agent::FrameSignal> = shared.clone();
+            orchestrator_config.frames = Some(frames);
+        }
         let input_sink: Arc<dyn InputOpSink> = shared.clone();
         let state_sink: Arc<dyn StateSink> = shared.clone();
         let orchestrator = Arc::new(Orchestrator::new(
@@ -454,14 +462,34 @@ impl App {
         {
             let resync_shared = shared.clone();
             let resync = Arc::new(move || resync_shared.push_state());
+            let lock_shared = shared.clone();
             let lock_orchestrator = orchestrator.clone();
-            let on_lock = Arc::new(move |locked: bool| lock_orchestrator.set_locked(locked));
+            let on_lock = Arc::new(move |locked: bool| {
+                if locked {
+                    lock_shared.set_input_lock(true);
+                    lock_orchestrator.set_locked(true);
+                } else {
+                    lock_orchestrator.set_locked(false);
+                    lock_shared.set_input_lock(false);
+                }
+            });
+            let unknown_shared = shared.clone();
+            let unknown_orchestrator = orchestrator.clone();
+            let on_unknown = Arc::new(move || {
+                unknown_shared.mark_input_unknown();
+                unknown_orchestrator.set_locked(true);
+            });
             threads.push(daemon::spawn_lock_subscription(
                 daemon_path,
                 shutdown.clone(),
                 resync,
                 on_lock,
+                on_unknown,
             ));
+            let started = std::time::Instant::now();
+            while !shared.input_known() && started.elapsed() < Duration::from_millis(200) {
+                thread::sleep(Duration::from_millis(5));
+            }
         }
         {
             let context = Arc::new(ui::UiCtx {
@@ -520,6 +548,7 @@ impl App {
         if let Some(engine) = self.shared.engine() {
             let _ = engine.omni_cancel();
         }
+        self.shared.cancel_input();
         self.orchestrator.stop_all();
         self.shared.release_held();
         self.shared.push_state();
@@ -566,6 +595,7 @@ fn feedback_handler_loop(
                         if let Some(engine) = shared.engine() {
                             let _ = engine.omni_cancel();
                         }
+                        shared.cancel_input();
                         orchestrator.stop_all();
                         shared.release_held();
                         shared.push_state();
@@ -574,6 +604,7 @@ fn feedback_handler_loop(
                         if let Some(engine) = shared.engine() {
                             let _ = engine.omni_cancel();
                         }
+                        shared.cancel_input();
                         orchestrator.hard_kill();
                         shared.release_held();
                         shared.push_state();

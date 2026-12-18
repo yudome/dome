@@ -570,7 +570,7 @@ mod tests {
                 sink(Token(response));
                 return Ok(Usage::default());
             }
-            if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+            if request.system.starts_with(lupa_agent::PLAN_SYSTEM_PROMPT) {
                 let content = request
                     .messages
                     .iter()

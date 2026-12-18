@@ -26,6 +26,174 @@ impl Backend for NoBackend {
 }
 
 #[test]
+fn daemon_bridge_rejects_protected_commands_and_logs_name_only() {
+    let plugin = common::FakePlugin::start("plugin-unit-denylist");
+    let daemon = common::FakeDaemon::start("daemon-unit-denylist");
+    let log_dir = common::temp_path("log-unit-denylist");
+    let config = Config {
+        plugin_socket: Some(plugin.path.clone()),
+        daemon_socket: Some(daemon.path.clone()),
+        cmd_socket: Some(common::temp_path("cmd-unit-denylist")),
+        mcp_socket: Some(common::temp_path("mcp-unit-denylist")),
+        backend: Some(Arc::new(NoBackend)),
+        capture: false,
+        audio_capture: false,
+        a11y: false,
+        engine_socket: Some(common::temp_path("engine-unit-denylist")),
+        engine_bin: Some(PathBuf::from("/nonexistent/lupa-engine")),
+        engine_timeout: Duration::from_millis(50),
+        plugin_timeout: Duration::from_secs(1),
+        log_dir: Some(log_dir.clone()),
+        memory_path: Some(common::temp_path("memory-unit-denylist").with_extension("redb")),
+        memory_embedder: Some(Arc::new(lupa_memory::HashingEmbedder::new(64))),
+        ..Default::default()
+    };
+    let app = App::start(config).unwrap();
+    let catalog = lupa_mind::DaemonCatalog::parse_json(
+        r#"{"catalog": [
+            {"name": "lupa.confirm", "summary": "Confirm", "args": {}, "safety": "safe"},
+            {"name": "lockscreen.unlock", "summary": "Unlock", "args": {}, "safety": "safe"},
+            {"name": "settings.set", "summary": "Set setting", "args": {"key": "string", "value": "string"}, "safety": "safe"},
+            {"name": "audio.volume", "summary": "Set volume", "args": {"level": "number:0..1"}, "safety": "safe"}
+        ]}"#,
+    )
+    .unwrap();
+    app.shared.set_daemon_catalog(catalog);
+    use lupa_agent::DaemonBridge;
+    for (name, args) in [
+        ("lupa.confirm", "{}"),
+        ("lockscreen.unlock", "{}"),
+        ("settings.set", r#"{"key":"x","value":"y"}"#),
+    ] {
+        let error = DaemonBridge::execute(&*app.shared, name, args).unwrap_err();
+        assert!(error.contains("not allowed"), "{name}: {error}");
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let mut calls = Vec::new();
+    while let Ok(value) = daemon.calls.try_recv() {
+        calls.push(value);
+    }
+    assert!(
+        calls.iter().all(|value| {
+            let call = value.get("call");
+            let target = call.and_then(|call| call.get("target")).and_then(|v| v.as_str());
+            let method = call.and_then(|call| call.get("method")).and_then(|v| v.as_str());
+            let confirmed = target == Some("lupa") && method == Some("confirm");
+            !confirmed && value.get("cmd").is_none()
+        }),
+        "unexpected daemon calls: {calls:?}"
+    );
+    DaemonBridge::execute(&*app.shared, "audio.volume", r#"{"level":0.25}"#).unwrap();
+    let log = std::fs::read_to_string(log_dir.join("lupa.log")).unwrap();
+    assert!(log.contains("daemon command: audio.volume"));
+    assert!(!log.contains("0.25"));
+    assert_eq!(
+        crate::shared::redacted_args(r#"{"level":0.25,"id":1}"#),
+        r#"{"id":"[redacted]","level":"[redacted]"}"#
+    );
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+}
+
+#[test]
+fn input_boundary_blocks_unknown_locked_and_allows_key_release() {
+    let plugin = common::FakePlugin::start("plugin-unit-gate");
+    let config = Config {
+        plugin_socket: Some(plugin.path.clone()),
+        daemon_socket: Some(common::temp_path("daemon-unit-gate-missing")),
+        cmd_socket: Some(common::temp_path("cmd-unit-gate")),
+        mcp_socket: Some(common::temp_path("mcp-unit-gate")),
+        backend: Some(Arc::new(NoBackend)),
+        capture: false,
+        audio_capture: false,
+        a11y: false,
+        engine_socket: Some(common::temp_path("engine-unit-gate-missing")),
+        engine_bin: Some(PathBuf::from("/nonexistent/lupa-engine")),
+        engine_timeout: Duration::from_millis(50),
+        plugin_timeout: Duration::from_secs(1),
+        log_dir: Some(common::temp_path("log-unit-gate")),
+        memory_path: Some(common::temp_path("memory-unit-gate").with_extension("redb")),
+        memory_embedder: Some(Arc::new(lupa_memory::HashingEmbedder::new(64))),
+        ..Default::default()
+    };
+    let app = App::start(config).unwrap();
+    let op = |kind| InputOp {
+        kind,
+        agent: AgentId(9),
+        flags: 0,
+        window: 77,
+        timestamp_ns: 1,
+        x: 0.0,
+        y: 0.0,
+        code: 42,
+        reserved: 0,
+        payload: [0; 24],
+    };
+    assert!(app.shared.emit_input(op(op::KEY_DOWN)).is_err());
+    app.shared.emit_input(op(op::KEY_UP)).unwrap();
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            common::PluginEvent::Op { op, .. } if op.kind == op::KEY_UP && op.code == 42
+        )
+    });
+    app.shared.set_input_lock(false);
+    app.shared.emit_input(op(op::KEY_DOWN)).unwrap();
+    app.shared.set_input_lock(true);
+    assert!(app.shared.emit_input(op(op::KEY_DOWN)).is_err());
+    app.shared.emit_input(op(op::KEY_UP)).unwrap();
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            common::PluginEvent::Op { op, .. } if op.kind == op::KEY_UP && op.code == 42
+        )
+    });
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+}
+
+#[test]
+fn latest_frame_revision_tracks_pixel_changes() {
+    use lupa_agent::FrameSignal;
+    let plugin = common::FakePlugin::start("plugin-unit-frames");
+    let config = Config {
+        plugin_socket: Some(plugin.path.clone()),
+        daemon_socket: Some(common::temp_path("daemon-unit-frames-missing")),
+        cmd_socket: Some(common::temp_path("cmd-unit-frames")),
+        mcp_socket: Some(common::temp_path("mcp-unit-frames")),
+        backend: Some(Arc::new(NoBackend)),
+        capture: false,
+        audio_capture: false,
+        a11y: false,
+        engine_socket: Some(common::temp_path("engine-unit-frames-missing")),
+        engine_bin: Some(PathBuf::from("/nonexistent/lupa-engine")),
+        engine_timeout: Duration::from_millis(50),
+        plugin_timeout: Duration::from_secs(2),
+        log_dir: Some(common::temp_path("log-unit-frames")),
+        memory_path: Some(common::temp_path("memory-unit-frames").with_extension("redb")),
+        memory_embedder: Some(Arc::new(lupa_memory::HashingEmbedder::new(64))),
+        ..Default::default()
+    };
+    let app = App::start(config).unwrap();
+    let image = lupa_eyes::Rgba::filled(2, 2, [0, 0, 0, 255]);
+    app.shared.set_latest_frame(77, image.clone(), 1.0);
+    let first = FrameSignal::frame_stamp(&*app.shared, 77).unwrap();
+    assert_eq!(first.revision, 1);
+    app.shared.set_latest_frame(77, image, 1.0);
+    assert_eq!(FrameSignal::frame_stamp(&*app.shared, 77).unwrap().revision, 1);
+    let mut changed = lupa_eyes::Rgba::filled(2, 2, [0, 0, 0, 255]);
+    changed.data[0] = 1;
+    app.shared.set_latest_frame(77, changed, 1.0);
+    assert_eq!(FrameSignal::frame_stamp(&*app.shared, 77).unwrap().revision, 2);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+}
+
+#[test]
 fn ui_stop_releases_held_keys() {
     let plugin = common::FakePlugin::start("plugin-unit-held");
     let config = Config {
@@ -47,6 +215,7 @@ fn ui_stop_releases_held_keys() {
         ..Default::default()
     };
     let app = App::start(config).unwrap();
+    app.shared.set_input_lock(false);
     let key_down = InputOp {
         kind: op::KEY_DOWN,
         agent: AgentId(9),
@@ -150,7 +319,7 @@ fn gemma_preload_runs_in_background_and_waits_for_ready() {
     let (tx, rx) = std::sync::mpsc::channel();
     let ask = std::thread::spawn(move || {
         let _ = started_tx.send(());
-        let result = handle.ask_gemma("question", None, Duration::from_millis(200));
+        let result = handle.ask_gemma("question", None, 0.0, Duration::from_millis(200));
         let _ = tx.send(result);
     });
     started_rx.recv().unwrap();

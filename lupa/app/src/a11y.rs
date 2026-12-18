@@ -89,6 +89,7 @@ pub struct A11yAction {
     pub activate: bool,
     pub text: Option<String>,
     pub fallback: Vec<InputOp>,
+    pub epoch: u64,
 }
 
 enum A11yRequest {
@@ -223,7 +224,7 @@ fn sync_windows(
         if let Some(entry) = tracked.remove(&window) {
             entry.stop.store(true, Ordering::Release);
         }
-        shared.close_window(window);
+        shared.close_window(orchestrator, window);
     }
     for (window, spec) in desired {
         let query = WindowQuery::new(spec.id, spec.pid, spec.title.clone())
@@ -386,6 +387,9 @@ pub fn spawn_actions(
 }
 
 fn run_action(shared: &Shared, action: A11yAction) {
+    if shared.a11y_allowed(action.epoch).is_err() {
+        return;
+    }
     let provider = shared.a11y_provider();
     let mut ok = provider.is_some();
     if let Some(provider) = provider {
@@ -410,9 +414,7 @@ fn run_action(shared: &Shared, action: A11yAction) {
         }
     }
     if !ok {
-        for op in action.fallback {
-            let _ = shared.emit_hands(op);
-        }
+        let _ = shared.emit_a11y_fallback(&action.fallback, action.epoch);
     }
 }
 

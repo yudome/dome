@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lupa_agent::{
-    CursorState, HeldInputs, InputOpSink, LupaState, Opener, Orchestrator, Pointer, StateSink,
-    ToolToggle, observe_changed,
+    CursorState, DaemonBridge, FrameSignal, FrameStamp, HeldInputs, InputOpSink, LupaState,
+    Opener, Orchestrator, Pointer, StateSink, ToolToggle, WindowSummary, observe_changed,
 };
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
@@ -18,7 +18,7 @@ use lupa_hands::motion::Point;
 use lupa_ink::{InkBoard, Stroke as InkStroke};
 use lupa_hands::{Batch, Button};
 use lupa_mcp::{Ack, AgentHandle, ControlError, Elements, WaitOutcome, WindowInfo};
-use lupa_mind::Image;
+use lupa_mind::{DaemonCatalog, Image};
 use serde_json::{Value, json};
 
 use crate::a11y::{A11yAction, A11yProvider, filter_canvas};
@@ -185,6 +185,13 @@ pub(crate) enum PerceptionView {
     A11y { canvas: Option<Rect> },
 }
 
+#[derive(Clone, Debug, Default)]
+struct WindowMeta {
+    pid: u32,
+    title: String,
+    app: String,
+}
+
 struct PendingClick {
     down: InputOp,
     up: Option<InputOp>,
@@ -234,6 +241,7 @@ pub struct Shared {
     target_windows: Mutex<BTreeSet<u64>>,
     window_sizes: Mutex<BTreeMap<u64, (u32, u32)>>,
     window_origins: Mutex<BTreeMap<u64, (i32, i32)>>,
+    window_meta: Mutex<BTreeMap<u64, WindowMeta>>,
     latest_frames: Mutex<BTreeMap<u64, Arc<point::GroundFrame>>>,
     pending_ink: Mutex<BTreeSet<u64>>,
     active_ink: Mutex<Option<RequestInk>>,
@@ -242,6 +250,8 @@ pub struct Shared {
     last_marks: Mutex<BTreeMap<u64, String>>,
     perceptions: Mutex<BTreeMap<u64, WindowPerception>>,
     act_via_a11y: AtomicBool,
+    input_lock: AtomicU8,
+    input_cancel: AtomicU64,
     vision: AtomicBool,
     a11y_provider: Mutex<Option<Arc<dyn A11yProvider>>>,
     a11y_actions: Mutex<Option<Sender<A11yAction>>>,
@@ -250,6 +260,37 @@ pub struct Shared {
     bubble_tracker: Mutex<BTreeMap<u64, AgentBubbleState>>,
     bubble_status_interval: Mutex<Duration>,
     memory: Mutex<Option<Arc<crate::memory::MemoryService>>>,
+    daemon_catalog: Mutex<Arc<DaemonCatalog>>,
+}
+
+const INPUT_UNKNOWN: u8 = 0;
+const INPUT_LOCKED: u8 = 1;
+const INPUT_UNLOCKED: u8 = 2;
+
+fn is_release_op(op: InputOp) -> bool {
+    op.kind == op::KEY_UP || op.kind == op::BUTTON_UP
+}
+
+const DISALLOWED_DAEMON_COMMANDS: [&str; 2] = ["lockscreen.unlock", "settings.set"];
+
+fn daemon_command_allowed(name: &str) -> bool {
+    let normalized = name.trim().to_ascii_lowercase();
+    normalized != "lupa"
+        && !normalized.starts_with("lupa.")
+        && !DISALLOWED_DAEMON_COMMANDS.contains(&normalized.as_str())
+}
+
+pub(crate) fn redacted_args(raw: &str) -> String {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Object(map)) => {
+            let mut redacted = serde_json::Map::new();
+            for key in map.keys() {
+                redacted.insert(key.clone(), Value::String("[redacted]".to_owned()));
+            }
+            Value::Object(redacted).to_string()
+        }
+        _ => "[redacted]".to_owned(),
+    }
 }
 
 fn terminal_status(status: &str) -> bool {
@@ -343,6 +384,12 @@ fn encode_png_image(frame: &Rgba) -> Option<Arc<Image>> {
     Some(Arc::new(Image::png(out)))
 }
 
+impl FrameSignal for Shared {
+    fn frame_stamp(&self, window: u64) -> Option<FrameStamp> {
+        Shared::frame_stamp(self, window)
+    }
+}
+
 impl Shared {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -391,6 +438,7 @@ impl Shared {
             target_windows: Mutex::new(BTreeSet::new()),
             window_sizes: Mutex::new(BTreeMap::new()),
             window_origins: Mutex::new(BTreeMap::new()),
+            window_meta: Mutex::new(BTreeMap::new()),
             latest_frames: Mutex::new(BTreeMap::new()),
             pending_ink: Mutex::new(BTreeSet::new()),
             active_ink: Mutex::new(None),
@@ -399,6 +447,8 @@ impl Shared {
             last_marks: Mutex::new(BTreeMap::new()),
             perceptions: Mutex::new(BTreeMap::new()),
             act_via_a11y: AtomicBool::new(false),
+            input_lock: AtomicU8::new(0),
+            input_cancel: AtomicU64::new(0),
             vision: AtomicBool::new(false),
             a11y_provider: Mutex::new(None),
             a11y_actions: Mutex::new(None),
@@ -407,7 +457,16 @@ impl Shared {
             bubble_tracker: Mutex::new(BTreeMap::new()),
             bubble_status_interval: Mutex::new(Duration::from_millis(1500)),
             memory: Mutex::new(None),
+            daemon_catalog: Mutex::new(Arc::new(DaemonCatalog::default())),
         }
+    }
+
+    pub fn set_daemon_catalog(&self, catalog: DaemonCatalog) {
+        *self.daemon_catalog.lock().unwrap() = Arc::new(catalog);
+    }
+
+    pub fn daemon_catalog(&self) -> Arc<DaemonCatalog> {
+        self.daemon_catalog.lock().unwrap().clone()
     }
 
     pub fn log_dir(&self) -> &Path {
@@ -416,6 +475,10 @@ impl Shared {
 
     pub fn log_app(&self, message: &str) {
         diag::line(&self.log_dir, "lupa.log", message);
+    }
+
+    pub fn log_debug(&self, message: &str) {
+        diag::debug(&self.log_dir, "lupa.log", message);
     }
 
     pub fn capture_wake_fd(&self) -> std::os::fd::BorrowedFd<'_> {
@@ -455,10 +518,27 @@ impl Shared {
         if window == 0 || !scale.is_finite() || scale <= 0.0 {
             return;
         }
-        self.latest_frames
-            .lock()
-            .unwrap()
-            .insert(window, Arc::new(point::GroundFrame { image, scale }));
+        let mut frames = self.latest_frames.lock().unwrap();
+        let (revision, changed_at) = match frames.get(&window) {
+            Some(old)
+                if old.image.width == image.width
+                    && old.image.height == image.height
+                    && old.image.data == image.data =>
+            {
+                (old.revision, old.changed_at)
+            }
+            Some(old) => (old.revision.wrapping_add(1), Instant::now()),
+            None => (1, Instant::now()),
+        };
+        frames.insert(
+            window,
+            Arc::new(point::GroundFrame {
+                image,
+                scale,
+                revision,
+                changed_at,
+            }),
+        );
     }
 
     pub fn set_vision(&self, vision: bool) {
@@ -907,6 +987,7 @@ impl Shared {
             .ask_gemma(
                 &prompt,
                 Some(lupa_mind::grounding::GRAMMAR),
+                1.0,
                 point::GROUND_TIMEOUT,
             )
             .ok()?;
@@ -1312,20 +1393,96 @@ impl Shared {
         *self.a11y_actions.lock().unwrap() = Some(sender);
     }
 
+    pub(crate) fn input_known(&self) -> bool {
+        self.input_lock.load(Ordering::Acquire) != INPUT_UNKNOWN
+    }
+
+    pub fn set_input_lock(&self, locked: bool) {
+        self.input_lock.store(
+            if locked { INPUT_LOCKED } else { INPUT_UNLOCKED },
+            Ordering::Release,
+        );
+        if locked {
+            self.input_cancel.fetch_add(1, Ordering::AcqRel);
+            self.clear_pending_a11y();
+        }
+    }
+
+    pub fn mark_input_unknown(&self) {
+        self.input_lock.store(INPUT_UNKNOWN, Ordering::Release);
+        self.input_cancel.fetch_add(1, Ordering::AcqRel);
+        self.clear_pending_a11y();
+    }
+
+    pub fn cancel_input(&self) {
+        self.input_cancel.fetch_add(1, Ordering::AcqRel);
+        self.clear_pending_a11y();
+    }
+
+    fn clear_pending_a11y(&self) {
+        if let Ok(mut batches) = self.a11y_batches.lock() {
+            batches.clear();
+        }
+    }
+
+    fn input_epoch(&self) -> u64 {
+        self.input_cancel.load(Ordering::Acquire)
+    }
+
+    fn input_allowed(&self, epoch: Option<u64>) -> Result<(), String> {
+        if self.input_lock.load(Ordering::Acquire) != INPUT_UNLOCKED {
+            return Err("input blocked: screen lock state unknown or locked".to_owned());
+        }
+        if epoch.is_some_and(|epoch| epoch != self.input_epoch()) {
+            return Err("input cancelled".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn a11y_allowed(&self, epoch: u64) -> Result<(), String> {
+        self.input_allowed(Some(epoch))
+    }
+
+    pub(crate) fn emit_a11y_fallback(
+        &self,
+        ops: &[InputOp],
+        epoch: u64,
+    ) -> Result<(), String> {
+        for op in ops {
+            match self.input_allowed(Some(epoch)) {
+                Ok(()) => self.emit_hands(*op)?,
+                Err(_) if is_release_op(*op) => self.emit_hands(*op)?,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     pub fn emit_input(&self, op: InputOp) -> Result<(), String> {
+        self.emit_input_at(op, None)
+    }
+
+    fn emit_input_at(&self, op: InputOp, epoch: Option<u64>) -> Result<(), String> {
+        if let Err(error) = self.input_allowed(epoch) {
+            if is_release_op(op) {
+                return self.emit_hands(op);
+            }
+            return Err(error);
+        }
         if !self.act_via_a11y.load(Ordering::Acquire) {
             return self.emit_hands(op);
         }
         match self.a11y_intercept(op) {
             A11yIntercept::Pass(op) => self.emit_hands(op),
             A11yIntercept::Suppress => Ok(()),
-            A11yIntercept::Emit(ops) => self.emit_hands_ops(ops),
-            A11yIntercept::Action(action) => {
+            A11yIntercept::Emit(ops) => self.emit_hands_ops_gated(ops, epoch),
+            A11yIntercept::Action(mut action) => {
+                action.epoch = epoch.unwrap_or_else(|| self.input_epoch());
                 let fallback = action.fallback.clone();
                 let sender = self.a11y_actions.lock().unwrap().clone();
                 match sender {
                     Some(sender) if sender.send(action).is_ok() => Ok(()),
-                    _ => self.emit_hands_ops(fallback),
+                    _ => self.emit_hands_ops_gated(fallback, epoch),
                 }
             }
         }
@@ -1381,9 +1538,13 @@ impl Shared {
         Ok(())
     }
 
-    fn emit_hands_ops(&self, ops: Vec<InputOp>) -> Result<(), String> {
+    fn emit_hands_ops_gated(&self, ops: Vec<InputOp>, epoch: Option<u64>) -> Result<(), String> {
         for op in ops {
-            self.emit_hands(op)?;
+            match self.input_allowed(epoch) {
+                Ok(()) => self.emit_hands(op)?,
+                Err(_) if is_release_op(op) => self.emit_hands(op)?,
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -1490,7 +1651,7 @@ impl Shared {
             ops
         };
         for op in ops {
-            let _ = self.plugin.emit(op);
+            let _ = self.emit_input(op);
         }
     }
 
@@ -1513,13 +1674,17 @@ impl Shared {
                 .or_insert(WindowSource::Ocr);
         }
         let image = self.observation_image(window);
+        let (window_title, window_app) = self.window_labels(window);
         let marks = {
             let mut state = self.index.state.lock().unwrap();
             state.index.update(window, changed_tiles, detections);
             state.generation = state.generation.wrapping_add(1);
             let mut observation =
                 observe_changed(&state.index, window, "", changed_tiles.to_vec());
+            observation.window_title = window_title;
+            observation.window_app = window_app;
             observation.image = image;
+            observation.frame_revision = self.frame_stamp(window).map(|stamp| stamp.revision);
             let mut marks = String::new();
             state.index.render_marks(window, &mut marks);
             orchestrator.observe(observation);
@@ -1583,6 +1748,14 @@ impl Shared {
                     .unwrap()
                     .insert(spec.id, spec.size);
             }
+            self.window_meta.lock().unwrap().insert(
+                spec.id,
+                WindowMeta {
+                    pid: spec.pid,
+                    title: spec.title.clone(),
+                    app: spec.app.clone(),
+                },
+            );
         }
     }
 
@@ -1718,6 +1891,7 @@ impl Shared {
     ) {
         let window = query.window;
         let size = query.size.unwrap_or((0, 0));
+        let (window_title, window_app) = self.window_labels(window);
         let (filtered, canvas) = filter_canvas(snapshot, size);
         let image = if canvas.is_some() {
             self.observation_image(window)
@@ -1759,6 +1933,8 @@ impl Shared {
             }
             state.generation = state.generation.wrapping_add(1);
             let mut observation = observe_changed(&state.index, window, "", Vec::new());
+            observation.window_title = window_title;
+            observation.window_app = window_app;
             observation.image = image;
             observation.focused_composer = focused_composer;
             let mut marks = String::new();
@@ -1850,15 +2026,37 @@ impl Shared {
         }
     }
 
-    pub fn close_window(&self, window: u64) {
+    fn frame_stamp(&self, window: u64) -> Option<FrameStamp> {
+        self.latest_frames
+            .lock()
+            .unwrap()
+            .get(&window)
+            .map(|frame| FrameStamp {
+                revision: frame.revision,
+                quiet_ms: frame.changed_at.elapsed().as_millis() as u64,
+            })
+    }
+
+    pub fn close_window(&self, orchestrator: &Orchestrator, window: u64) {
         if window == 0 {
             return;
         }
         self.perceptions.lock().unwrap().remove(&window);
         self.window_sizes.lock().unwrap().remove(&window);
         self.window_origins.lock().unwrap().remove(&window);
+        self.window_meta.lock().unwrap().remove(&window);
         self.latest_frames.lock().unwrap().remove(&window);
+        self.last_marks.lock().unwrap().remove(&window);
+        self.target_windows.lock().unwrap().remove(&window);
         self.windows.lock().unwrap().remove(&window);
+        if self.last_window.load(Ordering::Relaxed) == window {
+            self.last_window.store(0, Ordering::Relaxed);
+        }
+        {
+            let mut state = self.index.state.lock().unwrap();
+            state.index.forget(window);
+        }
+        orchestrator.forget_window(window);
         let changed = {
             let mut state = self.state.lock().unwrap();
             state.window_sources.remove(&window).is_some()
@@ -1898,15 +2096,59 @@ impl Shared {
         ids
     }
 
+    fn window_labels(&self, window: u64) -> (String, String) {
+        self.window_meta
+            .lock()
+            .unwrap()
+            .get(&window)
+            .map(|meta| (meta.title.clone(), meta.app.clone()))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn window_pid(&self, window: u64) -> Option<u32> {
+        self.window_meta
+            .lock()
+            .unwrap()
+            .get(&window)
+            .map(|meta| meta.pid)
+    }
+
     pub fn windows_info(&self) -> Vec<WindowInfo> {
+        let meta = self.window_meta.lock().unwrap();
         self.windows
             .lock()
             .unwrap()
             .iter()
-            .map(|id| WindowInfo {
-                id: *id,
-                title: String::new(),
-                app: String::new(),
+            .map(|id| {
+                let labels = meta.get(id);
+                WindowInfo {
+                    id: *id,
+                    title: labels.map(|meta| meta.title.clone()).unwrap_or_default(),
+                    app: labels.map(|meta| meta.app.clone()).unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+
+    pub fn window_summaries(&self) -> Vec<WindowSummary> {
+        let mut ids: BTreeSet<u64> = self.plan_windows().into_iter().collect();
+        let meta = self.window_meta.lock().unwrap();
+        ids.extend(meta.keys().copied());
+        let mut windows: Vec<u64> = ids.into_iter().collect();
+        let target = self.target_window();
+        if target != 0 && windows.contains(&target) {
+            windows.retain(|window| *window != target);
+            windows.insert(0, target);
+        }
+        windows
+            .into_iter()
+            .map(|id| {
+                let labels = meta.get(&id);
+                WindowSummary {
+                    id,
+                    title: labels.map(|meta| meta.title.clone()).unwrap_or_default(),
+                    app: labels.map(|meta| meta.app.clone()).unwrap_or_default(),
+                }
             })
             .collect()
     }
@@ -2030,8 +2272,9 @@ impl Shared {
         let mut ops = Vec::new();
         batch.encode_from(Point::new(0.0, 0.0), agent.id, window, &mut ops);
         let accepted = ops.len();
+        let epoch = self.input_epoch();
         for op in ops {
-            if let Err(error) = self.emit_input(op) {
+            if let Err(error) = self.emit_input_at(op, Some(epoch)) {
                 return Err(ControlError::new(error));
             }
         }
@@ -2154,6 +2397,7 @@ fn flush_a11y_batch(state: &mut AgentA11yBatch, wait: InputOp) -> A11yIntercept 
         activate,
         text: decoded,
         fallback,
+        epoch: 0,
     })
 }
 
@@ -2203,6 +2447,10 @@ impl InputOpSink for Shared {
     fn emit(&self, op: InputOp) {
         let _ = self.emit_input(op);
     }
+
+    fn try_emit(&self, op: InputOp) -> Result<(), String> {
+        self.emit_input(op)
+    }
 }
 
 impl Pointer for Shared {
@@ -2220,6 +2468,27 @@ impl Pointer for Shared {
 impl ToolToggle for Shared {
     fn tool(&self, id: &str, on: bool) {
         self.set_tool_active(id, on);
+    }
+}
+
+impl DaemonBridge for Shared {
+    fn catalog(&self) -> Arc<DaemonCatalog> {
+        self.daemon_catalog()
+    }
+
+    fn execute(&self, name: &str, args: &str) -> Result<(), String> {
+        if !daemon_command_allowed(name) {
+            return Err(format!("daemon command not allowed: {name}"));
+        }
+        let catalog = self.daemon_catalog();
+        let value = catalog.validate(name, args)?;
+        self.daemon.execute_command(name, &value)?;
+        self.log_app(&format!("daemon command: {name}"));
+        self.log_debug(&format!(
+            "daemon command args: {name} {}",
+            redacted_args(&value.to_string())
+        ));
+        Ok(())
     }
 }
 
@@ -2297,7 +2566,7 @@ fn add_bubble(
     let text: String = cleaned.chars().take(280).collect();
     let id = next_bubble.fetch_add(1, Ordering::Relaxed);
     let ts_ms = lupa_core::clock::now_ns() / 1_000_000;
-    bubbles.retain(|bubble| bubble.agent != agent);
+    bubbles.retain(|bubble| bubble.agent != agent && !(kind == "status" && bubble.kind == "status"));
     bubbles.push(Bubble {
         id,
         agent,
@@ -2324,5 +2593,28 @@ fn status_bubble_text(status: &str) -> String {
         "killed" => "Stopped".to_owned(),
         "error" => "Hit an error".to_owned(),
         other => other.chars().take(280).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    #[test]
+    fn new_status_bubble_replaces_previous_status_for_every_agent() {
+        let mut bubbles = Vec::new();
+        let next = AtomicU64::new(1);
+        assert!(add_bubble(&mut bubbles, &next, 1, "status", "thinking"));
+        assert!(add_bubble(&mut bubbles, &next, 2, "say", "hello"));
+        assert!(add_bubble(&mut bubbles, &next, 3, "status", "waiting"));
+        assert_eq!(bubbles.len(), 2);
+        assert!(
+            bubbles
+                .iter()
+                .all(|bubble| bubble.kind == "say" || bubble.agent == 3)
+        );
+        assert_eq!(bubbles[1].agent, 3);
+        assert_eq!(bubbles[1].text, "waiting");
     }
 }

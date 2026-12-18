@@ -68,6 +68,36 @@ impl Backend for ScriptedBackend {
     }
 }
 
+struct PlannerCaptureBackend {
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl Backend for PlannerCaptureBackend {
+    fn complete(
+        &self,
+        request: &Request,
+        sink: &mut dyn FnMut(Token),
+    ) -> Result<Usage, MindError> {
+        if request.system.starts_with(lupa_agent::PLAN_SYSTEM_PROMPT) {
+            let text = request
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.requests.lock().unwrap().push(text);
+            sink(Token("worker 42 do it".to_owned()));
+        } else {
+            sink(Token("done".to_owned()));
+        }
+        Ok(Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_tokens: 0,
+        })
+    }
+}
+
 struct HoldWorkBackend {
     requests: Arc<Mutex<Vec<String>>>,
     release: Arc<(Mutex<bool>, std::sync::Condvar)>,
@@ -181,11 +211,54 @@ impl Backend for OpenBackend {
     }
 }
 
+struct DaemonBackend {
+    action: &'static str,
+    plans: Arc<Mutex<Vec<String>>>,
+    workers: Arc<Mutex<Vec<String>>>,
+}
+
+impl Backend for DaemonBackend {
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
+        if request.system.starts_with(lupa_agent::PLAN_SYSTEM_PROMPT) {
+            self.plans.lock().unwrap().push(request.system.clone());
+            sink(Token("worker 42 do it".to_owned()));
+        } else {
+            self.workers.lock().unwrap().push(request.system.clone());
+            sink(Token(self.action.to_owned()));
+        }
+        Ok(Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_tokens: 0,
+        })
+    }
+}
+
+fn daemon_catalog_message() -> Value {
+    json!({
+        "catalog": [
+            {
+                "name": "audio.volume",
+                "summary": "Set a node volume",
+                "args": {"id": "integer", "level": "number:0..1"},
+                "safety": "safe"
+            },
+            {
+                "name": "disk.delete",
+                "summary": "Delete a path permanently",
+                "args": {"path": "string"},
+                "safety": "confirm"
+            }
+        ]
+    })
+}
+
 fn window_spec(id: u64) -> WindowSpec {
     WindowSpec {
         id,
         pid: 0,
         title: String::new(),
+        app: String::new(),
         origin: (0, 0),
         size: (800, 600),
     }
@@ -675,6 +748,177 @@ fn fast_path_mcp_and_state_contract() {
     });
     assert!(state_args(&state).is_some());
     drop(client);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn mcp_batch_rejected_while_locked() {
+    let plugin = FakePlugin::start("plugin-mcp-locked");
+    let daemon = FakeDaemon::start("daemon-mcp-locked");
+    daemon.set_locked(true);
+    let engine = FakeEngine::start("engine-mcp-locked");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(CountingBackend { calls });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let mcp_path = config.mcp_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut client = lupa_mcp::Client::connect(&mcp_path).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client.initialize("locked").unwrap();
+    let result = client.call_tool(
+        "lupa_act",
+        json!({
+            "window": 42,
+            "ops": [
+                { "op": "move", "x": 30, "y": 40, "preset": "instant" },
+                { "op": "click", "button": "left" }
+            ]
+        }),
+    );
+    assert!(result.is_err(), "expected locked batch rejection: {result:?}");
+    std::thread::sleep(Duration::from_millis(100));
+    while let Ok(event) = plugin.events.try_recv() {
+        if let PluginEvent::Op { op, .. } = event {
+            panic!("unexpected op while locked: kind={}", op.kind);
+        }
+    }
+    drop(client);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn mcp_batch_rejected_after_lock_disconnect() {
+    let plugin = FakePlugin::start("plugin-mcp-disconnect");
+    let daemon = FakeDaemon::start("daemon-mcp-disconnect");
+    let engine = FakeEngine::start("engine-mcp-disconnect");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(CountingBackend { calls });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let mcp_path = config.mcp_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut client = lupa_mcp::Client::connect(&mcp_path).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client.initialize("disconnect").unwrap();
+    client
+        .call_tool(
+            "lupa_act",
+            json!({
+                "window": 42,
+                "ops": [
+                    { "op": "move", "x": 30, "y": 40, "preset": "instant" }
+                ]
+            }),
+        )
+        .unwrap();
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { op, .. } if op.kind == op::MOVE && op.window == 42
+        )
+    });
+    daemon.stop();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut rejected = false;
+    while Instant::now() < deadline {
+        let call = client.call_tool(
+            "lupa_act",
+            json!({
+                "window": 42,
+                "ops": [
+                    { "op": "move", "x": 1, "y": 1, "preset": "instant" }
+                ]
+            }),
+        );
+        if call.is_err() {
+            rejected = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(rejected, "input stayed allowed after daemon disconnect");
+    drop(client);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    engine.stop();
+}
+
+#[test]
+fn unmatched_fast_path_falls_through_to_planner_with_full_text() {
+    let plugin = FakePlugin::start("plugin-planner-fallthrough");
+    let daemon = FakeDaemon::start("daemon-planner-fallthrough");
+    let engine = FakeEngine::start("engine-planner-fallthrough");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(PlannerCaptureBackend {
+        requests: requests.clone(),
+    });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    app.ingest(
+        42,
+        &[Rect::new(0, 0, 400, 400)],
+        &[Detection {
+            rect: Rect::new(10, 10, 40, 20),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some("Settings"),
+            icon_label: None,
+        }],
+    );
+    for utterance in [
+        "close settings",
+        "search settings",
+        "drag settings",
+        "drag to settings",
+        "open settings",
+        "delete settings",
+        "select settings",
+        "scroll down",
+        "go to settings",
+        "switch to settings",
+        "type hello and click settings",
+    ] {
+        let before = requests.lock().unwrap().len();
+        common::ui_command(&cmd_path, json!({ "send": utterance }));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut captured = false;
+        while Instant::now() < deadline {
+            {
+                let guard = requests.lock().unwrap();
+                if guard
+                    .iter()
+                    .skip(before)
+                    .any(|text| text.contains(&format!("User request: {utterance}")))
+                {
+                    captured = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            captured,
+            "planner did not receive full text for {utterance:?}"
+        );
+    }
+    while let Ok(event) = plugin.events.try_recv() {
+        if let PluginEvent::Op { op, .. } = event {
+            panic!("fast path acted on unmatched transcript: kind={}", op.kind);
+        }
+    }
     app.stop();
     app.wait().unwrap();
     plugin.stop();
@@ -1922,6 +2166,111 @@ fn open_action_sends_daemon_command_and_waits_for_new_window() {
         .find(|agent| agent["steps"] == 1)
         .expect("open step");
     assert_eq!(agent["status"], "done");
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn daemon_catalog_action_runs_and_confirms() {
+    let plugin = FakePlugin::start("plugin-daemon-action");
+    let daemon = FakeDaemon::start("daemon-daemon-action");
+    let engine = FakeEngine::start("engine-daemon-action");
+    let plans = Arc::new(Mutex::new(Vec::new()));
+    let workers = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(DaemonBackend {
+        action: r#"daemon audio.volume {"id":1,"level":0.3}"#,
+        plans: plans.clone(),
+        workers: workers.clone(),
+    });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    common::ui_command(&cmd_path, daemon_catalog_message());
+    std::thread::sleep(Duration::from_millis(50));
+    app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
+    common::ui_command(&cmd_path, json!({ "send": "set volume to 30%" }));
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        value.pointer("/call/target").and_then(Value::as_str) == Some("audio")
+            && value.pointer("/call/method").and_then(Value::as_str) == Some("volume")
+            && value.pointer("/call/args/id").and_then(Value::as_u64) == Some(1)
+            && value
+                .pointer("/call/args/level")
+                .and_then(Value::as_f64)
+                .is_some_and(|level| (level - 0.3).abs() < 1e-6)
+    });
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["agents"].as_array().is_some_and(|agents| {
+                agents.iter().any(|agent| agent["status"] == "done" && agent["steps"] == 1)
+            })
+        })
+    });
+    {
+        let plans = plans.lock().unwrap();
+        assert_eq!(plans.len(), 1);
+        assert!(plans[0].starts_with(lupa_agent::PLAN_SYSTEM_PROMPT));
+        assert!(plans[0].contains("DAEMON COMMANDS"));
+        assert!(plans[0].contains("audio.volume"));
+    }
+    {
+        let workers = workers.lock().unwrap();
+        assert_eq!(workers.len(), 1);
+        assert_eq!(workers[0].matches("DAEMON COMMANDS").count(), 1);
+        assert!(workers[0].contains("audio.volume"));
+    }
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+
+    let plugin = FakePlugin::start("plugin-daemon-confirm");
+    let daemon = FakeDaemon::start("daemon-daemon-confirm");
+    let engine = FakeEngine::start("engine-daemon-confirm");
+    let plans = Arc::new(Mutex::new(Vec::new()));
+    let workers = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(DaemonBackend {
+        action: r#"daemon disk.delete {"path":"/tmp/x"}"#,
+        plans,
+        workers,
+    });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    common::ui_command(&cmd_path, json!({ "autonomy": true }));
+    common::ui_command(&cmd_path, daemon_catalog_message());
+    std::thread::sleep(Duration::from_millis(50));
+    app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
+    common::ui_command(&cmd_path, json!({ "send": "delete /tmp/x" }));
+    let mut log = Vec::new();
+    let pending = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value)
+            .and_then(|args| args["confirm"].as_object().cloned())
+            .is_some()
+    });
+    let state = state_args(&pending).unwrap();
+    assert!(
+        !log.iter().any(|value| value.pointer("/cmd/disk/delete").is_some()),
+        "confirm command ran before confirmation: {log:?}"
+    );
+    assert_eq!(
+        state["confirm"]["action"].as_str(),
+        Some("Delete a path permanently: /tmp/x?")
+    );
+    let confirm_id = state["confirm"]["id"].as_str().unwrap().to_owned();
+    common::ui_command(
+        &cmd_path,
+        json!({ "confirm": { "id": confirm_id, "yes": true } }),
+    );
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        value.pointer("/call/target").and_then(Value::as_str) == Some("disk")
+            && value.pointer("/call/method").and_then(Value::as_str) == Some("delete")
+            && value.pointer("/call/args/path").and_then(Value::as_str) == Some("/tmp/x")
+    });
     app.stop();
     app.wait().unwrap();
     plugin.stop();

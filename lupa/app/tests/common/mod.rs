@@ -493,6 +493,7 @@ pub struct FakeDaemon {
     pub calls: Receiver<Value>,
     stop: Arc<AtomicBool>,
     stop_fd: OwnedFd,
+    lock: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
 
@@ -504,20 +505,27 @@ impl FakeDaemon {
         listener.set_nonblocking(true).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_fd = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).unwrap();
+        let lock = Arc::new(AtomicBool::new(false));
         let (tx, calls) = mpsc::channel();
         let accept_stop = stop.clone();
         let accept_fd = stop_fd.try_clone().unwrap();
+        let accept_lock = lock.clone();
         let accept = thread::Builder::new()
             .name("fake-daemon".to_owned())
-            .spawn(move || daemon_accept_loop(listener, tx, accept_stop, accept_fd))
+            .spawn(move || daemon_accept_loop(listener, tx, accept_stop, accept_fd, accept_lock))
             .unwrap();
         Self {
             path,
             calls,
             stop,
             stop_fd,
+            lock,
             accept: Some(accept),
         }
+    }
+
+    pub fn set_locked(&self, locked: bool) {
+        self.lock.store(locked, Ordering::Release);
     }
 
     pub fn stop(mut self) {
@@ -548,6 +556,7 @@ fn daemon_accept_loop(
     tx: Sender<Value>,
     stop: Arc<AtomicBool>,
     stop_fd: OwnedFd,
+    lock: Arc<AtomicBool>,
 ) {
     loop {
         if stop.load(Ordering::Acquire) {
@@ -577,10 +586,11 @@ fn daemon_accept_loop(
                 Ok((stream, _)) => {
                     let connection_tx = tx.clone();
                     let connection_stop = stop.clone();
+                    let connection_lock = lock.clone();
                     let _ = thread::Builder::new()
                         .name("fake-daemon-conn".to_owned())
                         .spawn(move || {
-                            daemon_conn_loop(stream, connection_tx, connection_stop);
+                            daemon_conn_loop(stream, connection_tx, connection_stop, connection_lock);
                         });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
@@ -591,9 +601,16 @@ fn daemon_accept_loop(
     }
 }
 
-fn daemon_conn_loop(stream: UnixStream, tx: Sender<Value>, stop: Arc<AtomicBool>) {
+fn daemon_conn_loop(
+    stream: UnixStream,
+    tx: Sender<Value>,
+    stop: Arc<AtomicBool>,
+    lock: Arc<AtomicBool>,
+) {
     let _ = stream.set_nonblocking(true);
     let mut buf: Vec<u8> = Vec::new();
+    let mut subscribed = false;
+    let mut last_lock = false;
     loop {
         let mut closed = false;
         loop {
@@ -624,13 +641,24 @@ fn daemon_conn_loop(stream: UnixStream, tx: Sender<Value>, stop: Arc<AtomicBool>
                 continue;
             };
             if value.get("sync").is_some() {
-                let snapshot = "{\"lockscreen\":{\"locked\":false}}\n";
+                subscribed = true;
+                last_lock = lock.load(Ordering::Acquire);
+                let snapshot = format!("{{\"lockscreen\":{{\"locked\":{last_lock}}}}}\n");
                 let mut writer = &stream;
                 let _ = writer.write_all(snapshot.as_bytes());
             } else if (value.get("call").is_some() || value.get("cmd").is_some())
                 && tx.send(value).is_err()
             {
                 return;
+            }
+        }
+        if subscribed && !closed {
+            let current = lock.load(Ordering::Acquire);
+            if current != last_lock {
+                last_lock = current;
+                let snapshot = format!("{{\"lockscreen\":{{\"locked\":{current}}}}}\n");
+                let mut writer = &stream;
+                let _ = writer.write_all(snapshot.as_bytes());
             }
         }
         if closed || stop.load(Ordering::Acquire) {
@@ -762,6 +790,7 @@ pub enum EngineLog {
         id: u64,
         question: String,
         grammar: Option<String>,
+        lora_scale: f32,
     },
     OmniDecode {
         reason: String,
@@ -1174,7 +1203,7 @@ fn engine_conn_loop(
                     EngineResponse::ok()
                 }
                 EngineCommand::OmniCancel => EngineResponse::ok(),
-                EngineCommand::Ocr { window } => {
+                EngineCommand::Ocr { window, .. } => {
                     let found = pending_screen
                         .iter()
                         .position(|frame| frame.0 == window)
@@ -1200,6 +1229,7 @@ fn engine_conn_loop(
                         ElementKind::Button,
                         0.9,
                         Some("Send"),
+                        None,
                         1,
                     );
                     if let Some(producer) = feedback.lock().unwrap().as_mut() {
@@ -1228,11 +1258,13 @@ fn engine_conn_loop(
                     id,
                     question,
                     grammar,
+                    lora_scale,
                 } => {
                     logs.lock().unwrap().push(EngineLog::OmniAsk {
                         id,
                         question: question.clone(),
                         grammar: grammar.clone(),
+                        lora_scale,
                     });
                     {
                         let mut released = omni_gate.0.lock().unwrap();

@@ -67,6 +67,18 @@ pub fn line(dir: &Path, name: &str, message: &str) {
     append(&path, text.as_bytes());
 }
 
+pub fn debug_enabled() -> bool {
+    env::var_os("LUPA_DEBUG")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+pub fn debug(dir: &Path, name: &str, message: &str) {
+    if !debug_enabled() {
+        return;
+    }
+    line(dir, name, &format!("debug {message}"));
+}
+
 pub fn spawn_pump<R: Read + Send + 'static>(mut reader: R, path: PathBuf) -> JoinHandle<()> {
     thread::Builder::new()
         .name("lupa-log-pump".to_owned())

@@ -148,6 +148,14 @@ pub fn handle_command(ctx: &UiCtx, value: &Value) {
     if let Some(confirm) = object.get("confirm") {
         handle_confirm(ctx, confirm, object.get("yes"));
     }
+    if let Some(catalog) = object.get("catalog") {
+        match lupa_mind::DaemonCatalog::from_json(catalog) {
+            Ok(catalog) => ctx.shared.set_daemon_catalog(catalog),
+            Err(error) => ctx
+                .shared
+                .log_app(&format!("daemon catalog rejected: {error}")),
+        }
+    }
     if let Some(autonomous) = object.get("autonomy").and_then(Value::as_bool) {
         ctx.orchestrator.set_autonomous(autonomous);
         ctx.shared.push_state();
@@ -218,7 +226,7 @@ fn send(ctx: &UiCtx, text: &str) {
         ctx.shared.clear_active_ink();
         return;
     }
-    let windows = ctx.shared.plan_windows();
+    let windows = ctx.shared.window_summaries();
     let orchestrator = ctx.orchestrator.clone();
     let request = text.to_owned();
     let shared = ctx.shared.clone();
@@ -231,7 +239,7 @@ fn send(ctx: &UiCtx, text: &str) {
                 .unwrap_or_default();
             let context = context.trim();
             let memory_context = (!context.is_empty()).then_some(context);
-            let _ = orchestrator.submit_with_memory(&request, &windows, memory_context);
+            let _ = orchestrator.submit_with_windows(&request, &windows, memory_context);
         });
 }
 
@@ -326,6 +334,7 @@ fn stop_all(ctx: &UiCtx) {
     if let Some(engine) = ctx.shared.engine() {
         let _ = engine.omni_cancel();
     }
+    ctx.shared.cancel_input();
     ctx.orchestrator.stop_all();
     ctx.shared.release_held();
     ctx.shared.push_state();
@@ -335,6 +344,7 @@ fn kill_all(ctx: &UiCtx) {
     if let Some(engine) = ctx.shared.engine() {
         let _ = engine.omni_cancel();
     }
+    ctx.shared.cancel_input();
     ctx.orchestrator.hard_kill();
     ctx.shared.release_held();
     ctx.shared.push_state();

@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lupa_agent::CursorState;
 use lupa_core::ids::ElementId;
@@ -39,6 +39,8 @@ const STOP_WORDS: &[&str] = &[
 pub(crate) struct GroundFrame {
     pub image: Rgba,
     pub scale: f32,
+    pub revision: u64,
+    pub changed_at: Instant,
 }
 
 pub(crate) fn match_a11y(elements: &[Element], query: &str) -> Option<(Rect, String)> {

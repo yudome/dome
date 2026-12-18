@@ -186,6 +186,7 @@ fn window_spec(id: u64) -> WindowSpec {
         id,
         pid: 1234,
         title: "Test".to_owned(),
+        app: "Test".to_owned(),
         origin: (0, 0),
         size: (400, 300),
     }
@@ -495,6 +496,7 @@ fn mixed_canvas_attaches_screen_image() {
             id: 4242,
             pid: 1234,
             title: "Test".to_owned(),
+            app: "Test".to_owned(),
             origin: (0, 0),
             size: (400, 100),
         }]
@@ -734,10 +736,11 @@ fn point_grounding_fallback_uses_fullres_hidpi_and_snaps_to_element() {
     let logs = engine.logs();
     assert!(logs.iter().any(|entry| matches!(
         entry,
-        common::EngineLog::OmniAsk { question, grammar: Some(grammar), .. }
+        common::EngineLog::OmniAsk { question, grammar: Some(grammar), lora_scale, .. }
             if question.contains("Output only a JSON object {\"x\": <int>, \"y\": <int>}")
                 && question.contains("Target: Missing")
                 && grammar.contains("coord")
+                && *lora_scale == 1.0
     )));
     assert!(logs.iter().any(|entry| matches!(
         entry,
@@ -958,6 +961,7 @@ fn mixed_canvas_ocrs_only_region() {
             id: 4242,
             pid: 1234,
             title: "Test".to_owned(),
+            app: "Test".to_owned(),
             origin: (0, 0),
             size: (400, 100),
         }]

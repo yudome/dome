@@ -49,12 +49,15 @@ impl DirectActions {
                 action: Some(action),
             });
         }
-        orchestrator.start_plan(Plan {
-            workers: vec![WorkerPlan {
-                request: format!("{marker} {request}"),
-                window,
-            }],
-        });
+        orchestrator.start_plan_with_origin(
+            Plan {
+                workers: vec![WorkerPlan {
+                    request: format!("{marker} {request}"),
+                    window,
+                }],
+            },
+            Some(request.to_owned()),
+        );
     }
 
     fn response_for(&self, request: &Request) -> Option<String> {
@@ -107,19 +110,6 @@ impl Backend for DirectActionBackend {
         request: &Request,
         sink: &mut dyn FnMut(Token),
     ) -> Result<Usage, MindError> {
-        if std::env::var_os("LUPA_DUMP_REQUEST").is_some() {
-            let mut text = format!(
-                "image={} bytes={}\nsystem={}\n",
-                request.image.is_some(),
-                request.image.as_ref().map_or(0, |image| image.data.len()),
-                request.system
-            );
-            for message in &request.messages {
-                text.push_str(&message.content);
-                text.push('\n');
-            }
-            let _ = std::fs::write("/tmp/lupa-request.txt", text);
-        }
         if let Some(response) = self.direct.response_for(request) {
             if !request.cancel.is_cancelled() {
                 self.say_action(&response);
@@ -131,7 +121,7 @@ impl Backend for DirectActionBackend {
                 cached_tokens: 0,
             });
         }
-        if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+        if request.system.starts_with(lupa_agent::PLAN_SYSTEM_PROMPT) {
             return self.inner.complete(request, sink);
         }
         let mut output = String::new();
