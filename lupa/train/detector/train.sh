@@ -2,10 +2,11 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORK="${LUPA_DETECTOR_WORK:-$HOME/.local/share/lupa/train/detector}"
+DATA_ROOT="${LUPA_DATA:-$HOME/lupa-data}"
+WORK="${LUPA_DETECTOR_WORK:-$DATA_ROOT/train/detector}"
 VENV="${LUPA_DETECTOR_VENV:-$WORK/venv}"
 DFINE="${LUPA_DFINE_DIR:-$WORK/D-FINE}"
-MODELS="${LUPA_MODELS_DIR:-$HOME/.local/share/lupa/models/detector}"
+MODELS="${LUPA_MODELS_DIR:-$DATA_ROOT/models/detector}"
 VM="${LUPA_VM:-detector}"
 DATA="$WORK/data/dataset"
 DATA_R2="${LUPA_DATA_R2:-$WORK/data/dataset_r2}"

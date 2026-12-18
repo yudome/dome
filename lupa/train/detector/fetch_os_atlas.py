@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import io
 import json
+import os
 import random
 import struct
 import time
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
 LINUX_MAP = {
     "push-button": "button",
     "link": "link",
@@ -221,7 +223,7 @@ def extract_entry(url, entry, dest):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(Path.home() / ".local/share/lupa/train/detector/data/os-atlas"))
+    ap.add_argument("--out", default=str(DATA_ROOT / "train/detector/data/os-atlas"))
     ap.add_argument("--linux", type=int, default=600)
     ap.add_argument("--macos", type=int, default=400)
     ap.add_argument("--workers", type=int, default=8)

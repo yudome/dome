@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 
@@ -12,6 +13,8 @@ from torchvision.transforms import ToTensor
 import torchvision.transforms.functional as TF
 
 from eval_detector import build_model
+
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
 
 
 def box_iou(a, b):
@@ -27,12 +30,12 @@ def box_iou(a, b):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--onnx", default=str(Path.home() / ".local/share/lupa/models/detector/dfine_n_ui.onnx"))
-    ap.add_argument("--dfine", default=str(Path.home() / ".local/share/lupa/train/detector/D-FINE"))
+    ap.add_argument("--onnx", default=str(DATA_ROOT / "models/detector/dfine_n_ui.onnx"))
+    ap.add_argument("--dfine", default=str(DATA_ROOT / "train/detector/D-FINE"))
     ap.add_argument("--config", required=True)
     ap.add_argument("--checkpoint", required=True)
-    ap.add_argument("--images", default=str(Path.home() / ".local/share/lupa/train/detector/data/dataset/test/images"))
-    ap.add_argument("--out", default=str(Path.home() / ".local/share/lupa/models/detector/dfine_n_ui.bench.json"))
+    ap.add_argument("--images", default=str(DATA_ROOT / "train/detector/data/dataset/test/images"))
+    ap.add_argument("--out", default=str(DATA_ROOT / "models/detector/dfine_n_ui.bench.json"))
     ap.add_argument("--runs", type=int, default=200)
     ap.add_argument("--score-thr", type=float, default=0.2)
     args = ap.parse_args()

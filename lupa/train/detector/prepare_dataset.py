@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import random
 import re
 from collections import Counter, defaultdict
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageEnhance
 
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
 CLASSES = ["button", "icon", "field", "text", "checkbox", "slider", "link", "other"]
 CLASS_ID = {name: i for i, name in enumerate(CLASSES)}
 
@@ -243,11 +245,11 @@ def oversample_plan(records, slider_mult, checkbox_mult, icon_mult):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--public", default=str(Path.home() / ".local/share/lupa/train/detector/data/ui-elements-detection"))
-    ap.add_argument("--vm", default=str(Path.home() / ".local/share/lupa/train/detector/data/vm"))
-    ap.add_argument("--os-atlas", default=str(Path.home() / ".local/share/lupa/train/detector/data/os-atlas"))
-    ap.add_argument("--omniact", default=str(Path.home() / ".local/share/lupa/train/detector/data/omniact"))
-    ap.add_argument("--out", default=str(Path.home() / ".local/share/lupa/train/detector/data/dataset_r2"))
+    ap.add_argument("--public", default=str(DATA_ROOT / "train/detector/data/ui-elements-detection"))
+    ap.add_argument("--vm", default=str(DATA_ROOT / "train/detector/data/vm"))
+    ap.add_argument("--os-atlas", default=str(DATA_ROOT / "train/detector/data/os-atlas"))
+    ap.add_argument("--omniact", default=str(DATA_ROOT / "train/detector/data/omniact"))
+    ap.add_argument("--out", default=str(DATA_ROOT / "train/detector/data/dataset_r2"))
     ap.add_argument("--resize", type=int, default=640)
     ap.add_argument("--max-gt", type=int, default=150)
     ap.add_argument("--slider-mult", type=int, default=4)

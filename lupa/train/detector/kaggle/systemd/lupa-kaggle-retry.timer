@@ -3,7 +3,6 @@ Description=Retry Lupa detector Kaggle run every 2 hours
 
 [Timer]
 OnCalendar=*-*-* 00/2:00:00
-Persistent=true
 AccuracySec=1min
 Unit=lupa-kaggle-retry.service
 

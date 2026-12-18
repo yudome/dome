@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 import argparse
+import os
 from pathlib import Path
 
 import torch
 import torch.nn as nn
 
 from eval_detector import build_model
+
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
 
 
 class ExportModel(nn.Module):
@@ -20,10 +23,10 @@ class ExportModel(nn.Module):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dfine", default=str(Path.home() / ".local/share/lupa/train/detector/D-FINE"))
+    ap.add_argument("--dfine", default=str(DATA_ROOT / "train/detector/D-FINE"))
     ap.add_argument("--config", required=True)
     ap.add_argument("--checkpoint", required=True)
-    ap.add_argument("--out", default=str(Path.home() / ".local/share/lupa/models/detector/dfine_n_ui.onnx"))
+    ap.add_argument("--out", default=str(DATA_ROOT / "models/detector/dfine_n_ui.onnx"))
     ap.add_argument("--opset", type=int, default=16)
     args = ap.parse_args()
     model, post, _ = build_model(args.dfine, args.config, args.checkpoint)

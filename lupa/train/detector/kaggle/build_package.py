@@ -3,35 +3,16 @@ import argparse
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DETECTOR = HERE.parent
-WORK_DEFAULT = Path.home() / ".local/share/lupa/train/detector"
+sys.path.insert(0, str(HERE.parents[1] / "kaggle"))
+from common import copy_tree, link_or_copy
 
-
-def link_or_copy(src, dest):
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() or dest.is_symlink():
-        dest.unlink()
-    try:
-        os.link(src, dest)
-    except OSError:
-        shutil.copy2(src, dest)
-
-
-def copy_tree(src, dest, ignore_dirs=(), ignore_files=()):
-    for p in src.rglob("*"):
-        rel = p.relative_to(src)
-        if any(part in ignore_dirs for part in rel.parts):
-            continue
-        if p.is_dir():
-            continue
-        if p.name in ignore_files or p.suffix == ".pyc":
-            continue
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        link_or_copy(p, target)
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+WORK_DEFAULT = DATA_ROOT / "train/detector"
 
 
 def build(pkg_dir, work):
@@ -65,7 +46,7 @@ def build(pkg_dir, work):
     weights_dst.mkdir(parents=True)
     for name in ["deim_n_coco.pth", "dfine_n_coco.pth"]:
         link_or_copy(work / name, weights_dst / name)
-    prov = Path.home() / ".local/share/lupa/models/detector/PROVENANCE.md"
+    prov = DATA_ROOT / "models/detector/PROVENANCE.md"
     if prov.exists():
         shutil.copy2(prov, pkg_dir / "PROVENANCE.md")
     notice = (

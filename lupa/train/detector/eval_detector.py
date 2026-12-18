@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import sys
 import tempfile
 from collections import Counter
@@ -10,6 +11,7 @@ import torch
 from pycocotools.coco import COCO
 from pycocotools.cocoeval import COCOeval
 
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
 CLASSES = ["button", "icon", "field", "text", "checkbox", "slider", "link", "other"]
 
 
@@ -105,10 +107,10 @@ def subset_eval(gt_dict, detections, image_ids, name):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dfine", default=str(Path.home() / ".local/share/lupa/train/detector/D-FINE"))
+    ap.add_argument("--dfine", default=str(DATA_ROOT / "train/detector/D-FINE"))
     ap.add_argument("--config", required=True)
     ap.add_argument("--checkpoint", required=True)
-    ap.add_argument("--dataset", default=str(Path.home() / ".local/share/lupa/train/detector/data/dataset"))
+    ap.add_argument("--dataset", default=str(DATA_ROOT / "train/detector/data/dataset"))
     ap.add_argument("--split", default="test")
     ap.add_argument("--out", required=True)
     ap.add_argument("--score-thr", type=float, default=0.01)

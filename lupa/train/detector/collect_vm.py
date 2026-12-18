@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
+DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
 VM = os.environ.get("LUPA_VM", "detector")
 GUEST = "/tmp/lupa_det"
 
@@ -221,7 +222,7 @@ def process_run(app_id, variant, theme, out, debug=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(Path.home() / ".local/share/lupa/train/detector/data/vm"))
+    ap.add_argument("--out", default=str(DATA_ROOT / "train/detector/data/vm"))
     ap.add_argument("--only", default="")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
