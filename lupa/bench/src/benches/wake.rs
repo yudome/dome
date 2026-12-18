@@ -84,8 +84,16 @@ impl Bench for WakeFast {
     }
 }
 
-const UTTERANCES: usize = 24;
-const MIN_UTTERANCES: usize = 20;
+const UTTERANCES: usize = 240;
+const WAKE_PHRASES: [&str; 6] = [
+    "click search",
+    "click file",
+    "click settings",
+    "click save",
+    "click open",
+    "press one",
+];
+const TARGET_LABELS: [&str; 5] = ["Search", "File", "Settings", "Save", "Open"];
 const TRAILING_SILENCE_CHUNKS: usize = 25;
 const SPEECH_THRESHOLD: f32 = 0.01;
 const MODEL_FILES: [&str; 4] = ["encoder_step.onnx", "cross_kv.onnx", "decoder_step.onnx", "tokenizer.json"];
@@ -153,7 +161,7 @@ fn read_wav_16k(path: &Path) -> Result<Vec<f32>, String> {
     to_16k(&mono, spec.sample_rate).map_err(|error| error.to_string())
 }
 
-fn synth_utterance(speed: u32, index: usize) -> Result<Vec<f32>, String> {
+fn synth_utterance(speed: u32, index: usize, phrase: &str) -> Result<Vec<f32>, String> {
     let path = std::env::temp_dir().join(format!(
         "lupa-bench-wake-{}-{index}.wav",
         std::process::id()
@@ -161,7 +169,7 @@ fn synth_utterance(speed: u32, index: usize) -> Result<Vec<f32>, String> {
     let status = ProcessCommand::new("espeak-ng")
         .args(["-v", "en-us", "-s", &speed.to_string(), "-w"])
         .arg(&path)
-        .arg("click search")
+        .arg(phrase)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -200,29 +208,63 @@ impl StateSink for NullStates {
 fn target_observation() -> lupa_agent::Observation {
     let mut index = ElementIndex::new();
     let tile = Rect::new(0, 0, 4000, 4000);
-    let detections = [Detection {
-        rect: Rect::new(10, 10, 20, 20),
-        kind: ElementKind::Button,
-        score: 1.0,
-        text: Some("Search"),
-        icon_label: None,
-    }];
+    let detections: Vec<Detection<'_>> = TARGET_LABELS
+        .iter()
+        .enumerate()
+        .map(|(position, label)| Detection {
+            rect: Rect::new(10 + position as i32 * 30, 10, 20, 20),
+            kind: ElementKind::Button,
+            score: 1.0,
+            text: Some(*label),
+            icon_label: None,
+        })
+        .collect();
     index.update(TARGET_WINDOW, &[tile], &detections);
-    observe(&index, TARGET_WINDOW, "Search")
+    observe(&index, TARGET_WINDOW, &TARGET_LABELS.join(" "))
+}
+
+fn register_wake_commands(orchestrator: &Orchestrator) {
+    orchestrator.register_fast_command(
+        CommandId(1),
+        "click",
+        ArgSpec::Target,
+        FastCommand::ClickTarget,
+    );
+    orchestrator.register_fast_command(
+        CommandId(2),
+        "press",
+        ArgSpec::Number,
+        FastCommand::ClickNumber,
+    );
 }
 
 struct WakeResults {
     motion: Vec<f64>,
+    motion_fast: Vec<f64>,
     click: Vec<f64>,
+    triggered: usize,
+    utterances: usize,
+}
+
+impl WakeResults {
+    fn trigger_coverage(&self) -> Option<f64> {
+        (self.utterances > 0)
+            .then(|| self.triggered as f64 / self.utterances as f64 * 100.0)
+    }
 }
 
 static RESULTS: OnceLock<WakeResults> = OnceLock::new();
 
 fn wake_results() -> &'static WakeResults {
-    RESULTS.get_or_init(|| measure_wake().unwrap_or(WakeResults {
-        motion: Vec::new(),
-        click: Vec::new(),
-    }))
+    RESULTS.get_or_init(|| {
+        measure_wake().unwrap_or(WakeResults {
+            motion: Vec::new(),
+            motion_fast: Vec::new(),
+            click: Vec::new(),
+            triggered: 0,
+            utterances: 0,
+        })
+    })
 }
 
 fn measure_wake() -> Option<WakeResults> {
@@ -230,7 +272,8 @@ fn measure_wake() -> Option<WakeResults> {
     let mut utterances = Vec::with_capacity(UTTERANCES);
     for index in 0..UTTERANCES {
         let speed = 120 + (index as u32 * 3) % 60;
-        utterances.push(synth_utterance(speed, index).ok()?);
+        let phrase = WAKE_PHRASES[index % WAKE_PHRASES.len()];
+        utterances.push((phrase.to_owned(), synth_utterance(speed, index, phrase).ok()?));
     }
     let config = EarsConfig {
         models: ModelPaths::default(),
@@ -250,12 +293,8 @@ fn measure_wake() -> Option<WakeResults> {
             ..Config::default()
         },
     ));
-    orchestrator.register_fast_command(
-        CommandId(1),
-        "click",
-        ArgSpec::Target,
-        FastCommand::ClickTarget,
-    );
+    orchestrator.set_locked(false);
+    register_wake_commands(&orchestrator);
     orchestrator.observe(target_observation());
     let callback_orchestrator = orchestrator.clone();
     let emit = move |event: Event| match event {
@@ -274,8 +313,11 @@ fn measure_wake() -> Option<WakeResults> {
         return None;
     }
     let mut motion = Vec::with_capacity(UTTERANCES);
+    let mut motion_fast = Vec::with_capacity(UTTERANCES);
     let mut click = Vec::with_capacity(UTTERANCES);
-    for samples in &utterances {
+    let mut triggered = 0usize;
+    for (utterance_index, (_, samples)) in utterances.iter().enumerate() {
+        let speed = 120 + (utterance_index as u32 * 3) % 60;
         orchestrator.reset_fast_path();
         capture.lock().unwrap().clear();
         if ears.push_to_talk(true).is_err() {
@@ -297,7 +339,7 @@ fn measure_wake() -> Option<WakeResults> {
             }
             let ready = {
                 let ops = capture.lock().unwrap();
-                !ops.is_empty() && ops.iter().any(|(_, op)| op.kind == op::BUTTON_DOWN)
+                ops.iter().any(|(_, op)| op.kind == op::BUTTON_DOWN)
             };
             if ready {
                 break;
@@ -308,11 +350,17 @@ fn measure_wake() -> Option<WakeResults> {
         }
         let timings = {
             let ops = capture.lock().unwrap();
-            let first = ops.first().map(|(at, _)| *at);
+            let first = ops
+                .iter()
+                .find(|(_, op)| op.kind == op::MOVE)
+                .map(|(at, _)| *at);
             let button = ops
                 .iter()
                 .find(|(_, op)| op.kind == op::BUTTON_DOWN)
                 .map(|(at, _)| *at);
+            if first.is_some() {
+                triggered += 1;
+            }
             first.zip(button)
         };
         let Some((first_at, button_at)) = timings else {
@@ -320,13 +368,20 @@ fn measure_wake() -> Option<WakeResults> {
         };
         let motion_ms = first_at.duration_since(stream_start).as_secs_f64() * 1e3 - word_end_ms;
         let click_ms = button_at.duration_since(stream_start).as_secs_f64() * 1e3 - word_end_ms;
-        motion.push(motion_ms);
+        if speed <= 150 {
+            motion.push(motion_ms);
+        } else {
+            motion_fast.push(motion_ms);
+        }
         click.push(click_ms);
     }
-    if motion.len() < MIN_UTTERANCES {
-        return None;
-    }
-    Some(WakeResults { motion, click })
+    Some(WakeResults {
+        motion,
+        motion_fast,
+        click,
+        triggered,
+        utterances: UTTERANCES,
+    })
 }
 
 pub struct WakeFirstMotion;
@@ -344,6 +399,64 @@ impl Bench for WakeFirstMotion {
         for &sample in &wake_results().motion {
             recorder.record(sample);
         }
+    }
+}
+
+pub struct WakeFirstMotionFast;
+
+impl Bench for WakeFirstMotionFast {
+    fn id(&self) -> &'static str {
+        "wake.first_motion_fast"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_model()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        for &sample in &wake_results().motion_fast {
+            recorder.record(sample);
+        }
+    }
+}
+
+pub struct WakeTriggerCoverage;
+
+impl Bench for WakeTriggerCoverage {
+    fn id(&self) -> &'static str {
+        "wake.trigger_coverage"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_model()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        let results = wake_results();
+        if let Some(coverage) = results.trigger_coverage() {
+            recorder.record(coverage);
+        }
+    }
+
+    fn details(&self) -> Option<DetailTable> {
+        let results = wake_results();
+        let coverage = results.trigger_coverage().unwrap_or(0.0);
+        Some(DetailTable {
+            title: "Wake first-motion trigger coverage".into(),
+            headers: vec![
+                "utterances".into(),
+                "triggered".into(),
+                "coverage %".into(),
+                "phrases".into(),
+            ],
+            rows: vec![vec![
+                results.utterances.to_string(),
+                results.triggered.to_string(),
+                format!("{coverage:.2}"),
+                WAKE_PHRASES.join(", "),
+            ]],
+            note: "Every utterance must emit a motion op; coverage gate is 99%. Phrases come from the app command vocabulary.".to_owned(),
+        })
     }
 }
 
@@ -418,7 +531,7 @@ fn measure_models() -> ModelResults {
         return results;
     }
     let paths = ModelPaths::default();
-    let Ok(audio) = synth_utterance(140, 0) else {
+    let Ok(audio) = synth_utterance(140, 0, "click search") else {
         return results;
     };
     if audio.len() < CHUNK_SAMPLES * MODEL_SAMPLES {
@@ -608,5 +721,56 @@ mod tests {
         let end = speech_end_ms(&samples);
         assert!((end - 50.0).abs() < 1e-9, "end={end}");
         assert_eq!(speech_end_ms(&[0.0; 160]), 0.0);
+    }
+
+    #[test]
+    fn wake_uses_at_least_five_distinct_command_phrases() {
+        let unique: std::collections::BTreeSet<&str> = WAKE_PHRASES.into_iter().collect();
+        assert_eq!(unique.len(), WAKE_PHRASES.len());
+        assert!(unique.len() >= 5);
+        let pack = LanguagePack::english();
+        for phrase in WAKE_PHRASES {
+            let verb = phrase.split_whitespace().next().unwrap();
+            assert!(
+                pack.phrase(verb).is_some(),
+                "phrase {phrase:?} verb {verb:?} not in command pack"
+            );
+        }
+    }
+
+    #[test]
+    fn wake_phrases_emit_motion_through_fast_path() {
+        let ops = Arc::new(Mutex::new(Vec::new()));
+        let collector = ops.clone();
+        let sink: Arc<dyn InputOpSink> = Arc::new(move |operation: InputOp| {
+            collector.lock().unwrap().push(operation);
+        });
+        let orchestrator = Orchestrator::new(
+            Arc::new(UnusedBackend),
+            sink,
+            Arc::new(NullStates),
+            Config {
+                motion: Preset::Instant,
+                ..Config::default()
+            },
+        );
+        orchestrator.set_locked(false);
+        register_wake_commands(&orchestrator);
+        orchestrator.observe(target_observation());
+        for phrase in WAKE_PHRASES {
+            orchestrator.reset_fast_path();
+            ops.lock().unwrap().clear();
+            let matched = orchestrator.fast_path_final(phrase, TARGET_WINDOW);
+            assert!(matched, "phrase {phrase:?} did not match");
+            let deadline = Instant::now() + Duration::from_millis(200);
+            loop {
+                let saw_motion = ops.lock().unwrap().iter().any(|op| op.kind == op::MOVE);
+                if saw_motion {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "phrase {phrase:?} emitted no motion");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 }

@@ -1,5 +1,5 @@
-use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
 use lupa_eyes::{
@@ -14,8 +14,9 @@ const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
 const TILE: Rect = Rect::new(8, 8, 256, 256);
 const WARMUP: usize = 4;
-const TILE_SAMPLES: usize = 30;
-const RESCAN_SAMPLES: usize = 30;
+const WARMUP_MS: u64 = 1000;
+const TILE_SAMPLES: usize = 300;
+const RESCAN_SAMPLES: usize = 300;
 const MODEL_SAMPLES: usize = 20;
 const REC_BATCH: usize = 8;
 
@@ -52,7 +53,7 @@ fn load_font() -> Option<FontVec> {
     FontVec::try_from_vec(std::fs::read(path).ok()?).ok()
 }
 
-fn missing_models() -> Option<String> {
+pub(crate) fn missing_models() -> Option<String> {
     if font_path().is_none() {
         return Some("missing UI font (DejaVuSans, LiberationSans, NotoSans)".into());
     }
@@ -136,20 +137,27 @@ fn render_frame(font: &FontVec, variant: bool) -> Rgba {
     img
 }
 
-fn prepare() -> Option<(Pipeline, Rgba, Rgba)> {
+fn prepare() -> Option<(Pipeline, Arc<Rgba>, Arc<Rgba>)> {
     let font = load_font()?;
-    let base = render_frame(&font, false);
-    let variant = render_frame(&font, true);
+    let base = Arc::new(render_frame(&font, false));
+    let variant = Arc::new(render_frame(&font, true));
     let ocr = Ocr::for_model(&Ocr::model_from_env(), env_ep()).ok()?;
     let mut pipeline = Pipeline::try_new(ocr).ok()?;
     if pipeline.ocr_mut().warmup().is_err() {
         return None;
     }
-    for iteration in 0..WARMUP {
-        let frame = if iteration % 2 == 0 { &base } else { &variant };
+    let warm_started = Instant::now();
+    let mut iteration = 0usize;
+    while iteration < WARMUP || warm_started.elapsed() < Duration::from_millis(WARMUP_MS) {
+        let frame = if iteration.is_multiple_of(2) {
+            Arc::clone(&base)
+        } else {
+            Arc::clone(&variant)
+        };
         if pipeline.process_tiles(frame, &[TILE]).is_err() {
             return None;
         }
+        iteration += 1;
     }
     Some((pipeline, base, variant))
 }
@@ -217,7 +225,11 @@ impl Bench for EyesTile {
             return;
         };
         for iteration in 0..TILE_SAMPLES {
-            let frame = if iteration % 2 == 0 { &base } else { &variant };
+            let frame = if iteration.is_multiple_of(2) {
+                Arc::clone(&base)
+            } else {
+                Arc::clone(&variant)
+            };
             let started = Instant::now();
             if pipeline.process_tiles(frame, &[TILE]).is_err() {
                 return;
@@ -246,12 +258,16 @@ impl Bench for EyesRescan {
             return;
         };
         for _ in 0..3 {
-            if pipeline.rescan(&base).is_err() {
+            if pipeline.rescan(Arc::clone(&base)).is_err() {
                 return;
             }
         }
         for iteration in 0..RESCAN_SAMPLES {
-            let frame = if iteration % 2 == 0 { &base } else { &variant };
+            let frame = if iteration.is_multiple_of(2) {
+                Arc::clone(&base)
+            } else {
+                Arc::clone(&variant)
+            };
             let started = Instant::now();
             if pipeline.rescan(frame).is_err() {
                 return;
@@ -289,7 +305,7 @@ fn missing_detector() -> Option<String> {
     None
 }
 
-fn missing_embedder() -> Option<String> {
+pub(crate) fn missing_embedder() -> Option<String> {
     if font_path().is_none() {
         return Some("missing UI font (DejaVuSans, LiberationSans, NotoSans)".into());
     }
@@ -304,6 +320,10 @@ fn missing_embedder() -> Option<String> {
         }
     }
     None
+}
+
+pub(crate) fn missing_engine_models() -> Option<String> {
+    missing_models().or_else(missing_embedder)
 }
 
 fn rec_crops() -> Vec<Rect> {
@@ -524,6 +544,112 @@ impl Bench for EyesOcrRec {
             &result.ep,
             &result.model,
         ))
+    }
+}
+
+const IDLE_SAMPLES: usize = 30;
+const IDLE_SECS: u64 = 10;
+
+#[derive(Default)]
+struct IdleResults {
+    tile: Vec<f64>,
+    rescan: Vec<f64>,
+}
+
+static IDLE_RESULTS: OnceLock<IdleResults> = OnceLock::new();
+
+fn measure_first_after_idle() -> IdleResults {
+    let mut result = IdleResults::default();
+    if GpuLock::hold().is_err() {
+        return result;
+    }
+    let Some((mut pipeline, base, variant)) = prepare() else {
+        return result;
+    };
+    for _ in 0..3 {
+        if pipeline.rescan(Arc::clone(&base)).is_err() {
+            return result;
+        }
+    }
+    for iteration in 0..IDLE_SAMPLES {
+        std::thread::sleep(Duration::from_secs(IDLE_SECS));
+        let frame = if iteration.is_multiple_of(2) {
+            Arc::clone(&base)
+        } else {
+            Arc::clone(&variant)
+        };
+        let started = Instant::now();
+        if pipeline.process_tiles(Arc::clone(&frame), &[TILE]).is_err() {
+            return result;
+        }
+        result.tile.push(started.elapsed().as_secs_f64() * 1e3);
+        let started = Instant::now();
+        if pipeline.rescan(frame).is_err() {
+            return result;
+        }
+        result.rescan.push(started.elapsed().as_secs_f64() * 1e3);
+    }
+    result
+}
+
+fn idle_results() -> &'static IdleResults {
+    IDLE_RESULTS.get_or_init(measure_first_after_idle)
+}
+
+pub struct EyesFirstAfterIdle;
+
+impl Bench for EyesFirstAfterIdle {
+    fn id(&self) -> &'static str {
+        "eyes.first_after_idle"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_models()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        let result = idle_results();
+        for sample in &result.tile {
+            recorder.record(*sample);
+        }
+        for sample in &result.rescan {
+            recorder.record(*sample);
+        }
+    }
+
+    fn details(&self) -> Option<DetailTable> {
+        let result = idle_results();
+        let tile = stats_of(&result.tile);
+        let rescan = stats_of(&result.rescan);
+        Some(DetailTable {
+            title: format!("First tile/rescan after {IDLE_SECS}s idle latency"),
+            headers: vec![
+                "op".into(),
+                "samples".into(),
+                "p50 ms".into(),
+                "p99 ms".into(),
+                "max ms".into(),
+            ],
+            rows: vec![
+                vec![
+                    "tile_to_index".into(),
+                    result.tile.len().to_string(),
+                    format!("{:.3}", tile.p50),
+                    format!("{:.3}", tile.p99),
+                    format!("{:.3}", tile.max),
+                ],
+                vec![
+                    "full_rescan".into(),
+                    result.rescan.len().to_string(),
+                    format!("{:.3}", rescan.p50),
+                    format!("{:.3}", rescan.p99),
+                    format!("{:.3}", rescan.max),
+                ],
+            ],
+            note: format!(
+                "{IDLE_SAMPLES} cycles: {IDLE_SECS}s idle, then first tile then first rescan"
+            ),
+        })
     }
 }
 

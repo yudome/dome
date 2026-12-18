@@ -92,7 +92,7 @@ fn engine_question(request: &Request, context: Option<&str>) -> String {
 }
 
 fn request_grammar(request: &Request) -> Option<String> {
-    if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+    if request.system.starts_with(lupa_agent::PLAN_SYSTEM_PROMPT) {
         return None;
     }
     let grammar = request
@@ -124,6 +124,7 @@ impl Backend for GemmaBackend<'_> {
                 AskOptions {
                     grammar,
                     max_new: 0,
+                    lora_scale: 0.0,
                 },
             )
             .map_err(MindError::Backend)?;
@@ -258,11 +259,14 @@ fn measure_slow() -> SlowResults {
     };
     let observation = Observation {
         window: 1,
+        window_title: String::new(),
+        window_app: String::new(),
         scene: scene.clone(),
         elements: Vec::new(),
         changed: Vec::new(),
         image: None,
         focused_composer: false,
+        frame_revision: None,
     };
     let request = build_request(&scene, ACTION_REQUEST);
     let question = engine_question(&request, None);
@@ -275,6 +279,7 @@ fn measure_slow() -> SlowResults {
                 AskOptions {
                     grammar: grammar.clone(),
                     max_new: 1,
+                    lora_scale: 0.0,
                 },
             )
         {
@@ -297,6 +302,7 @@ fn measure_slow() -> SlowResults {
             AskOptions {
                 grammar: grammar.clone(),
                 max_new: 1,
+                lora_scale: 0.0,
             },
         ) {
             Ok(_) => results
@@ -488,7 +494,7 @@ fn ground_once(
         .send_omni_frame(lupa_core::clock::now_ns(), frame)
         .map_err(|error| error.to_string())?;
     client
-        .omni_ask_with(id, prompt, Some(lupa_mind::grounding::GRAMMAR))
+        .omni_ask_with(id, prompt, Some(lupa_mind::grounding::GRAMMAR), 1.0)
         .map_err(|error| error.to_string())?;
     let deadline = Instant::now() + GROUND_TIMEOUT;
     loop {

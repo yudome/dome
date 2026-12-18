@@ -17,6 +17,10 @@ pub trait Bench {
         Ok(())
     }
 
+    fn incomplete_reason(&self) -> Option<String> {
+        None
+    }
+
     fn details(&self) -> Option<DetailTable> {
         None
     }
@@ -33,6 +37,7 @@ pub struct DetailTable {
 pub enum Outcome {
     Skipped(String),
     Failed(String),
+    Incomplete(String),
     Measured(Stats),
 }
 
@@ -54,8 +59,10 @@ pub struct MetricReport {
 
 impl MetricReport {
     pub fn failed(&self) -> bool {
-        matches!(self.outcome, Outcome::Failed(_))
-            || self.checks.iter().any(|check| check.verdict != Verdict::Pass)
+        matches!(
+            self.outcome,
+            Outcome::Failed(_) | Outcome::Incomplete(_)
+        ) || self.checks.iter().any(|check| check.verdict != Verdict::Pass)
     }
 }
 
@@ -63,16 +70,20 @@ fn sandbox_active() -> bool {
     std::env::var(crate::benches::input::SANDBOX_ENV).ok().as_deref() == Some("1")
 }
 
-fn skip_outcome(reason: String, sandbox: bool) -> Outcome {
-    if sandbox {
+fn skip_outcome(reason: String, sandbox: bool, require_all: bool) -> Outcome {
+    if require_all {
+        Outcome::Failed(format!("skipped in strict mode: {reason}"))
+    } else if sandbox {
         Outcome::Failed(format!("skipped in sandbox: {reason}"))
     } else {
         Outcome::Skipped(reason)
     }
 }
 
-fn empty_outcome(sandbox: bool) -> Outcome {
-    if sandbox {
+fn empty_outcome(sandbox: bool, require_all: bool) -> Outcome {
+    if require_all {
+        Outcome::Failed("no samples in strict mode".into())
+    } else if sandbox {
         Outcome::Failed("no samples in sandbox".into())
     } else {
         Outcome::Skipped("no samples".into())
@@ -80,6 +91,14 @@ fn empty_outcome(sandbox: bool) -> Outcome {
 }
 
 pub fn run_all(filter: Option<&str>, baseline: &Baseline) -> Vec<MetricReport> {
+    run_all_with(filter, baseline, false)
+}
+
+pub fn run_all_with(
+    filter: Option<&str>,
+    baseline: &Baseline,
+    require_all: bool,
+) -> Vec<MetricReport> {
     let registry = benches::registry();
     let sandbox = sandbox_active();
     let mut reports = Vec::new();
@@ -91,19 +110,23 @@ pub fn run_all(filter: Option<&str>, baseline: &Baseline) -> Vec<MetricReport> {
         }
         let bench = registry.iter().find(|bench| bench.id() == spec.id);
         let (outcome, details) = match bench {
-            None => (skip_outcome("not built".into(), sandbox), None),
+            None => (skip_outcome("not built".into(), sandbox, require_all), None),
             Some(bench) => match bench.skip_reason() {
-                Some(reason) => (skip_outcome(reason, sandbox), None),
+                Some(reason) => (skip_outcome(reason, sandbox, require_all), None),
                 None => {
                     let mut recorder = Recorder::new();
                     match bench.run_checked(&mut recorder) {
                         Err(error) => (Outcome::Failed(error), None),
                         Ok(()) => {
-                            let details = bench.details();
-                            if recorder.is_empty() {
-                                (empty_outcome(sandbox), None)
+                            if let Some(reason) = bench.incomplete_reason() {
+                                (Outcome::Incomplete(reason), bench.details())
                             } else {
-                                (Outcome::Measured(recorder.stats()), details)
+                                let details = bench.details();
+                                if recorder.is_empty() {
+                                    (empty_outcome(sandbox, require_all), details)
+                                } else {
+                                    (Outcome::Measured(recorder.stats()), details)
+                                }
                             }
                         }
                     }
@@ -171,9 +194,11 @@ mod tests {
     #[test]
     fn unbuilt_metrics_are_skipped_without_numbers() {
         let reports = run_all(Some("agent.aim"), &Baseline::default());
-        assert_eq!(reports.len(), 1);
-        assert!(matches!(reports[0].outcome, Outcome::Skipped(_)));
-        assert!(reports[0].checks.is_empty());
+        assert_eq!(reports.len(), 4);
+        for report in &reports {
+            assert!(matches!(report.outcome, Outcome::Skipped(_)));
+            assert!(report.checks.is_empty());
+        }
         assert!(!failed(&reports));
     }
 
@@ -248,10 +273,51 @@ mod tests {
 
     #[test]
     fn sandbox_skips_become_failures() {
-        assert!(matches!(skip_outcome("missing".into(), false), Outcome::Skipped(_)));
-        assert!(matches!(skip_outcome("missing".into(), true), Outcome::Failed(_)));
-        assert!(matches!(empty_outcome(false), Outcome::Skipped(_)));
-        assert!(matches!(empty_outcome(true), Outcome::Failed(_)));
+        assert!(matches!(
+            skip_outcome("missing".into(), false, false),
+            Outcome::Skipped(_)
+        ));
+        assert!(matches!(
+            skip_outcome("missing".into(), true, false),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            skip_outcome("missing".into(), false, true),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            empty_outcome(false, false),
+            Outcome::Skipped(_)
+        ));
+        assert!(matches!(
+            empty_outcome(true, false),
+            Outcome::Failed(_)
+        ));
+        assert!(matches!(
+            empty_outcome(false, true),
+            Outcome::Failed(_)
+        ));
+    }
+
+    #[test]
+    fn strict_mode_fails_on_skips() {
+        let reports = run_all_with(Some("agent.aim"), &Baseline::default(), true);
+        assert_eq!(reports.len(), 4);
+        for report in &reports {
+            assert!(matches!(report.outcome, Outcome::Failed(_)));
+        }
+        assert!(failed(&reports));
+    }
+
+    #[test]
+    fn incomplete_reports_fail() {
+        let report = MetricReport {
+            spec: spec("idle.poll").unwrap(),
+            outcome: Outcome::Incomplete("missing telemetry".into()),
+            checks: Vec::new(),
+            details: None,
+        };
+        assert!(report.failed());
     }
 
     #[test]

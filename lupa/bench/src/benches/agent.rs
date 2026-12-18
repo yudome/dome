@@ -97,3 +97,131 @@ impl Bench for AgentTyping {
         Some(game_results(Game::Typing).detail())
     }
 }
+
+pub struct AgentAimAccuracy;
+
+impl Bench for AgentAimAccuracy {
+    fn id(&self) -> &'static str {
+        "agent.aim.accuracy"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::Aim).aim_accuracy());
+    }
+}
+
+pub struct AgentAimReactionP50;
+
+impl Bench for AgentAimReactionP50 {
+    fn id(&self) -> &'static str {
+        "agent.aim.reaction_p50"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::Aim).aim_reaction_p50());
+    }
+}
+
+pub struct AgentAimReactionMean;
+
+impl Bench for AgentAimReactionMean {
+    fn id(&self) -> &'static str {
+        "agent.aim.reaction_mean"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::Aim).aim_reaction_mean());
+    }
+}
+
+pub struct AgentTypingAccuracy;
+
+impl Bench for AgentTypingAccuracy {
+    fn id(&self) -> &'static str {
+        "agent.typing.accuracy"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::Typing).typing_accuracy());
+    }
+}
+
+pub struct AgentBalloonsMisses;
+
+impl Bench for AgentBalloonsMisses {
+    fn id(&self) -> &'static str {
+        "agent.balloons.misses"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::Balloons).balloons_miss_rate());
+    }
+}
+
+pub struct Agent2048Steps;
+
+impl Bench for Agent2048Steps {
+    fn id(&self) -> &'static str {
+        "agent.2048.steps"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::G2048).retention_2048_steps());
+    }
+}
+
+pub struct Agent2048Invalid;
+
+impl Bench for Agent2048Invalid {
+    fn id(&self) -> &'static str {
+        "agent.2048.invalid"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::G2048).retention_2048_invalid());
+    }
+}
+
+pub struct Agent2048ValidMoves;
+
+impl Bench for Agent2048ValidMoves {
+    fn id(&self) -> &'static str {
+        "agent.2048.valid_moves"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        agent_skip_reason()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        recorder.record(game_results(Game::G2048).valid_2048());
+    }
+}

@@ -200,15 +200,38 @@ pub struct AgentGameResults {
     pub error: Option<String>,
 }
 
+fn baseline_2048(perception: Perception) -> (f64, f64) {
+    match perception {
+        Perception::A11y => (1.0, 4.0 / 21.0 * 100.0),
+        Perception::Pixels => (19.0 / 18.0, 1.0 / 19.0 * 100.0),
+    }
+}
+
 impl AgentGameResults {
+    fn missing(&self) -> bool {
+        self.error.is_some() || self.model.is_err() || self.rows.is_empty()
+    }
+
     pub fn primary(&self) -> f64 {
         if matches!(self.game, Game::Balloons | Game::G2048) {
-            return self.rows
+            if self.missing() {
+                return 0.0;
+            }
+            return self
+                .rows
                 .iter()
-                .filter_map(|row| row.metrics.as_ref())
-                .map(GameMetrics::primary)
-                .find(|value| value.is_finite())
-                .unwrap_or(0.0);
+                .map(|row| {
+                    if row.error.is_some() {
+                        return 0.0;
+                    }
+                    row.metrics
+                        .as_ref()
+                        .map(GameMetrics::primary)
+                        .map(finite_or_zero)
+                        .unwrap_or(0.0)
+                })
+                .fold(f64::INFINITY, f64::min)
+                .clamp(0.0, f64::MAX);
         }
         if self.error.is_some() || self.model.is_err() {
             return 0.0;
@@ -239,6 +262,140 @@ impl AgentGameResults {
             .unwrap_or(0.0)
     }
 
+    pub fn aim_accuracy(&self) -> f64 {
+        if self.missing() {
+            return 0.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::Aim(m)), false) if m.hits + m.misses > 0 => {
+                    m.hits as f64 / (m.hits + m.misses) as f64 * 100.0
+                }
+                _ => 0.0,
+            })
+            .fold(f64::INFINITY, f64::min)
+            .clamp(0.0, 100.0)
+    }
+
+    fn aim_reaction(&self, mean: bool) -> f64 {
+        if self.missing() {
+            return 1_000_000.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::Aim(m)), false) => {
+                    if mean {
+                        m.reaction_mean.unwrap_or(1_000_000.0)
+                    } else {
+                        m.reaction_p50.unwrap_or(1_000_000.0)
+                    }
+                }
+                _ => 1_000_000.0,
+            })
+            .fold(0.0, f64::max)
+    }
+
+    pub fn aim_reaction_p50(&self) -> f64 {
+        self.aim_reaction(false)
+    }
+
+    pub fn aim_reaction_mean(&self) -> f64 {
+        self.aim_reaction(true)
+    }
+
+    pub fn typing_accuracy(&self) -> f64 {
+        if self.missing() {
+            return 0.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::Typing(m)), false) => m.accuracy.unwrap_or(0.0),
+                _ => 0.0,
+            })
+            .fold(f64::INFINITY, f64::min)
+            .clamp(0.0, 100.0)
+    }
+
+    pub fn balloons_pops_per_min(&self) -> f64 {
+        if self.missing() {
+            return 0.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::Balloons(m)), false) => m.pops_per_min,
+                _ => 0.0,
+            })
+            .fold(f64::INFINITY, f64::min)
+            .clamp(0.0, f64::MAX)
+    }
+
+    pub fn balloons_miss_rate(&self) -> f64 {
+        if self.missing() {
+            return 100.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::Balloons(m)), false) => m.miss_rate.unwrap_or(0.0),
+                _ => 100.0,
+            })
+            .fold(0.0, f64::max)
+    }
+
+    pub fn retention_2048_steps(&self) -> f64 {
+        if self.missing() {
+            return 0.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::G2048(m)), false) if m.moves > 0 && row.steps > 0 => {
+                    let (baseline, _) = baseline_2048(row.perception);
+                    let current = row.steps as f64 / m.moves as f64;
+                    finite_or_zero((baseline / current * 100.0).clamp(0.0, f64::MAX))
+                }
+                _ => 0.0,
+            })
+            .fold(f64::INFINITY, f64::min)
+            .clamp(0.0, f64::MAX)
+    }
+
+    pub fn retention_2048_invalid(&self) -> f64 {
+        if self.missing() {
+            return 0.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::G2048(m)), false) if row.steps > 0 => {
+                    let (_, baseline) = baseline_2048(row.perception);
+                    let rate = m.invalid as f64 / row.steps as f64 * 100.0;
+                    finite_or_zero(((100.0 - rate) / (100.0 - baseline) * 100.0).max(0.0))
+                }
+                _ => 0.0,
+            })
+            .fold(f64::INFINITY, f64::min)
+            .clamp(0.0, f64::MAX)
+    }
+
+    pub fn valid_2048(&self) -> f64 {
+        if self.missing() {
+            return 0.0;
+        }
+        self.rows
+            .iter()
+            .map(|row| match (&row.metrics, row.error.is_some()) {
+                (Some(GameMetrics::G2048(m)), false) => m.valid as f64,
+                _ => 0.0,
+            })
+            .fold(f64::INFINITY, f64::min)
+            .clamp(0.0, f64::MAX)
+    }
+
     pub fn detail(&self) -> DetailTable {
         let (headers, rows) = match self.game {
             Game::Aim => self.aim_detail(),
@@ -267,7 +424,7 @@ impl AgentGameResults {
                 "Balloons: four drifting targets, click pops and respawns; latency is spawn -> pop. ",
             ),
             Game::G2048 => note.push_str(
-                "2048: arrow moves, valid move spawns a tile; invalid moves are logged and ignored. ",
+                "2048: arrow moves, valid move spawns a tile; invalid moves are logged and ignored. Per planner decision against the pre-reflex logs: steps/move <= baseline (a11y 21/21, pixels 19/18) and invalid-move rate per step <= baseline (a11y 4/21, pixels 1/19); moves/min is info only. ",
             ),
             Game::Typing => note.push_str(
                 "Every mode must exceed 120 end-to-end WPM (fast human reference) with >=99% accuracy. Summary: lowest rate, zero on quality failure or missing data. WPM is correct chars / 5 / min from sentence shown to last keystroke; typing WPM is first key -> last key; perception is sentence shown -> first key. ",
@@ -402,12 +559,14 @@ impl AgentGameResults {
             "moves",
             "invalid",
             "invalid%",
+            "invalid/step%",
             "moves/min",
             "score",
             "max tile",
             "first move",
             "interval p50",
             "steps",
+            "steps/move",
             "step p50",
             "step p99",
             "tok/act",
@@ -421,17 +580,29 @@ impl AgentGameResults {
                 Some(GameMetrics::G2048(metrics)) => {
                     let divisor = step_divisor(row.steps, metrics.moves);
                     let (per_action, total) = token_cells(&row.tokens, divisor);
+                    let invalid_per_step = if row.steps > 0 {
+                        format!("{:.1}", metrics.invalid as f64 / row.steps as f64 * 100.0)
+                    } else {
+                        "-".into()
+                    };
+                    let steps_per_move = if metrics.moves > 0 && row.steps > 0 {
+                        format!("{:.2}", row.steps as f64 / metrics.moves as f64)
+                    } else {
+                        "-".into()
+                    };
                     vec![
                         row.perception.as_str().to_owned(),
                         metrics.moves.to_string(),
                         metrics.invalid.to_string(),
                         percent_text(metrics.invalid_rate),
+                        invalid_per_step,
                         format!("{:.1}", metrics.moves_per_min),
                         metrics.score.to_string(),
                         metrics.max_tile.to_string(),
                         ms_text(metrics.first_move_ms),
                         ms_text(metrics.step_p50),
                         row.steps.to_string(),
+                        steps_per_move,
                         ms_text(percentile(&row.step_latencies, 0.50)),
                         ms_text(percentile(&row.step_latencies, 0.99)),
                         per_action,
@@ -1437,6 +1608,64 @@ mod tests {
             })
             .collect();
         AgentGameResults { game, model: Ok("test".into()), rows, error: None }.primary()
+    }
+
+    #[test]
+    fn gate_2048_measures_per_planner_decision_against_baselines() {
+        let row = |perception, steps, moves, invalid| ModeRow {
+            perception,
+            metrics: Some(GameMetrics::G2048(Moves2048 {
+                moves,
+                valid: moves.saturating_sub(invalid),
+                invalid,
+                moves_per_min: 0.0,
+                invalid_rate: None,
+                score: 0,
+                max_tile: 0,
+                ending: "duration".into(),
+                first_move_ms: None,
+                step_p50: None,
+                elapsed_s: 60.0,
+            })),
+            tokens: TokenUsage::default(),
+            steps,
+            step_latencies: vec![],
+            agent_errors: vec![],
+            error: None,
+            log_path: PathBuf::new(),
+        };
+        let results = |rows: Vec<ModeRow>| AgentGameResults {
+            game: Game::G2048,
+            model: Ok("test".into()),
+            rows,
+            error: None,
+        };
+        let baseline_a11y = results(vec![row(Perception::A11y, 21, 21, 4)]);
+        assert!((baseline_a11y.retention_2048_steps() - 100.0).abs() < 1e-9);
+        assert!((baseline_a11y.retention_2048_invalid() - 100.0).abs() < 1e-9);
+        assert!((baseline_a11y.valid_2048() - 17.0).abs() < 1e-9);
+        let baseline_pixels = results(vec![row(Perception::Pixels, 19, 18, 1)]);
+        assert!((baseline_pixels.valid_2048() - 17.0).abs() < 1e-9);
+        let stalled = results(vec![
+            row(Perception::A11y, 21, 21, 4),
+            row(Perception::Pixels, 2, 2, 1),
+        ]);
+        assert!((stalled.valid_2048() - 1.0).abs() < 1e-9);
+        let slow_a11y = results(vec![row(Perception::A11y, 15, 15, 0)]);
+        assert!((slow_a11y.retention_2048_steps() - 100.0).abs() < 1e-9);
+        assert!(slow_a11y.retention_2048_invalid() > 100.0);
+        let wasted_a11y = results(vec![row(Perception::A11y, 4, 2, 0)]);
+        assert!((wasted_a11y.retention_2048_steps() - 50.0).abs() < 1e-9);
+        assert!((baseline_pixels.retention_2048_steps() - 100.0).abs() < 1e-9);
+        assert!((baseline_pixels.retention_2048_invalid() - 100.0).abs() < 1e-9);
+        let slow_pixels = results(vec![row(Perception::Pixels, 2, 2, 0)]);
+        assert!(slow_pixels.retention_2048_steps() > 100.0);
+        assert!(slow_pixels.retention_2048_invalid() > 100.0);
+        let worst_mode = results(vec![
+            row(Perception::A11y, 21, 21, 4),
+            row(Perception::Pixels, 4, 2, 0),
+        ]);
+        assert!((worst_mode.retention_2048_steps() - 19.0 / 18.0 / 2.0 * 100.0).abs() < 1e-9);
     }
 
     #[test]

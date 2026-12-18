@@ -70,6 +70,15 @@ pub fn print_table(reports: &[MetricReport]) {
                 &targets_text(report.spec),
                 reason,
             ),
+            Outcome::Incomplete(reason) => write_row(
+                "INCOMPLETE",
+                report.spec.id,
+                "-",
+                "-",
+                &gates_text(report.spec),
+                &targets_text(report.spec),
+                reason,
+            ),
             Outcome::Measured(_) if report.checks.is_empty() && report.details.is_some() => {
                 if let Some(details) = &report.details {
                     print_detail_table(details);
@@ -206,6 +215,10 @@ pub fn to_json(reports: &[MetricReport]) -> String {
                     object.insert("status".into(), "failed".into());
                     object.insert("reason".into(), reason.clone().into());
                 }
+                Outcome::Incomplete(reason) => {
+                    object.insert("status".into(), "incomplete".into());
+                    object.insert("reason".into(), reason.clone().into());
+                }
                 Outcome::Measured(stats) => {
                     object.insert("status".into(), "measured".into());
                     object.insert(
@@ -259,9 +272,11 @@ mod tests {
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["failed"], json!(false));
         let metrics = value["metrics"].as_array().unwrap();
-        assert_eq!(metrics.len(), 1);
-        assert_eq!(metrics[0]["status"], "skipped");
-        assert!(metrics[0]["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+        assert_eq!(metrics.len(), 4);
+        for metric in metrics {
+            assert_eq!(metric["status"], "skipped");
+            assert!(metric["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
+        }
     }
 
     #[test]
@@ -282,6 +297,17 @@ mod tests {
         assert_eq!(value["failed"], json!(true));
         assert_eq!(value["metrics"][0]["status"], "failed");
         assert_eq!(value["metrics"][0]["reason"], "boom");
+        let incomplete = MetricReport {
+            spec: crate::metrics::spec("active.vram").unwrap(),
+            outcome: Outcome::Incomplete("load timeout".into()),
+            checks: Vec::new(),
+            details: None,
+        };
+        assert!(incomplete.failed());
+        let value: Value = serde_json::from_str(&to_json(&[incomplete])).unwrap();
+        assert_eq!(value["failed"], json!(true));
+        assert_eq!(value["metrics"][0]["status"], "incomplete");
+        assert_eq!(value["metrics"][0]["reason"], "load timeout");
     }
 
     #[test]

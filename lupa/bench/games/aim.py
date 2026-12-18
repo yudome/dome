@@ -1,5 +1,7 @@
-CELL = 42
-GRID = 12
+import os
+
+GRID = max(2, int(os.environ.get("LUPA_AIM_GRID", "12")))
+CELL = min(42, 600 // GRID)
 
 
 class Game:
