@@ -20,8 +20,9 @@ pub struct WhisperMel {
 
 impl WhisperMel {
     pub fn new() -> Self {
+        let step = (2.0 * std::f64::consts::PI / N_FFT as f64) as f32;
         let window: Vec<f32> = (0..N_FFT)
-            .map(|n| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * n as f32 / N_FFT as f32).cos()))
+            .map(|n| 0.5 - 0.5 * (step * n as f32).cos())
             .collect();
         let filters = mel_filters();
         let mut planner = FftPlanner::<f32>::new();
@@ -34,12 +35,7 @@ impl WhisperMel {
     }
 
     pub fn features(&self, samples: &[f32]) -> Vec<f32> {
-        let mut audio = vec![0.0f32; N_SAMPLES];
-        if samples.len() >= N_SAMPLES {
-            audio.copy_from_slice(&samples[samples.len() - N_SAMPLES..]);
-        } else {
-            audio[N_SAMPLES - samples.len()..].copy_from_slice(samples);
-        }
+        let audio = normalized_audio(samples);
         let mut padded = vec![0.0f32; N_SAMPLES + 2 * PAD];
         for i in 0..PAD {
             padded[i] = audio[PAD - i];
@@ -90,6 +86,30 @@ impl Default for WhisperMel {
     }
 }
 
+fn normalized_audio(samples: &[f32]) -> Vec<f32> {
+    let mut audio = vec![0.0f32; N_SAMPLES];
+    if samples.len() >= N_SAMPLES {
+        audio.copy_from_slice(&samples[samples.len() - N_SAMPLES..]);
+    } else {
+        audio[N_SAMPLES - samples.len()..].copy_from_slice(samples);
+    }
+    let mean64 = audio.iter().map(|&value| f64::from(value)).sum::<f64>() / N_SAMPLES as f64;
+    let mean = mean64 as f32;
+    let variance = (audio
+        .iter()
+        .map(|&value| {
+            let delta = f64::from(value) - mean64;
+            delta * delta
+        })
+        .sum::<f64>()
+        / N_SAMPLES as f64) as f32;
+    let denom = (variance + 1e-7f32).sqrt();
+    for value in &mut audio {
+        *value = (*value - mean) / denom;
+    }
+    audio
+}
+
 fn hz_to_mel(hz: f64) -> f64 {
     if hz < 1000.0 {
         hz * 3.0 / 200.0
@@ -136,4 +156,33 @@ fn mel_filters() -> Vec<Vec<(usize, f32)>> {
         filters.push(row);
     }
     filters
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_padded_eight_second_window() {
+        let samples = vec![1.0f32; 16_000];
+        let audio = normalized_audio(&samples);
+        assert_eq!(audio.len(), N_SAMPLES);
+        let mean = audio.iter().map(|&value| f64::from(value)).sum::<f64>() / N_SAMPLES as f64;
+        let variance = audio
+            .iter()
+            .map(|&value| {
+                let delta = f64::from(value) - mean;
+                delta * delta
+            })
+            .sum::<f64>()
+            / N_SAMPLES as f64;
+        assert!(mean.abs() < 1e-5, "mean={mean}");
+        assert!((variance - 1.0).abs() < 1e-4, "variance={variance}");
+        let active = 1.0f64 / 8.0;
+        let std = (active * (1.0 - active) + 1e-7).sqrt();
+        let padded_value = -active / std;
+        let loud_value = (1.0 - active) / std;
+        assert!((f64::from(audio[0]) - padded_value).abs() < 1e-4, "padded={}", audio[0]);
+        assert!((f64::from(audio[N_SAMPLES - 1]) - loud_value).abs() < 1e-4, "loud={}", audio[N_SAMPLES - 1]);
+    }
 }

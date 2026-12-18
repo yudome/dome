@@ -92,14 +92,7 @@ impl ModelPaths {
     }
 
     pub fn default_root() -> PathBuf {
-        if let Some(dir) = std::env::var_os("LUPA_MODELS_DIR") {
-            return PathBuf::from(dir);
-        }
-        let base = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-            .unwrap_or_else(|| PathBuf::from(".local/share"));
-        base.join("lupa/models")
+        lupa_core::paths::models()
     }
 
     pub fn ensure(&self) -> Result<(), EarsError> {
@@ -195,7 +188,7 @@ mod tests {
     #[test]
     fn default_root_uses_env_or_home() {
         let root = ModelPaths::default_root();
-        assert!(root.ends_with("lupa/models"));
+        assert_eq!(root, lupa_core::paths::models());
         let paths = ModelPaths::new("/tmp/models");
         assert_eq!(paths.wake, Path::new("/tmp/models").join(WAKE_FILES[0].rel));
         assert_eq!(

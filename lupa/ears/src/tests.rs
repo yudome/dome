@@ -922,21 +922,20 @@ fn emission_latencies(
 }
 
 fn librispeech_root() -> PathBuf {
-    let base = std::env::var("HOME").unwrap();
+    let base = lupa_core::paths::eval();
     let candidates = [
-        PathBuf::from(&base).join(".local/share/lupa/eval/ears/LibriSpeech/test-clean"),
-        PathBuf::from(&base).join(".local/share/lupa/eval/LibriSpeech/test-clean"),
-        PathBuf::from(&base).join(".local/share/lupa/eval/librispeech/test-clean"),
+        base.join("ears/LibriSpeech/test-clean"),
+        base.join("LibriSpeech/test-clean"),
+        base.join("librispeech/test-clean"),
     ];
     candidates
         .into_iter()
         .find(|p| p.is_dir())
-        .unwrap_or_else(|| PathBuf::from(&base).join(".local/share/lupa/eval/ears/LibriSpeech/test-clean"))
+        .unwrap_or_else(|| base.join("ears/LibriSpeech/test-clean"))
 }
 
 fn load_alignments() -> Option<serde_json::Value> {
-    let base = std::env::var("HOME").unwrap();
-    let path = PathBuf::from(base).join(".local/share/lupa/eval/ears/alignments_50.json");
+    let path = lupa_core::paths::eval().join("ears/alignments_50.json");
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }

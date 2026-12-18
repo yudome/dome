@@ -12,9 +12,13 @@ use lupa_core::ids::AgentId;
 use lupa_core::proto::{InputOp, op};
 use lupa_core::ring::Ring;
 use lupa_ears::capture::{CHUNK_NS, CHUNK_SAMPLES};
+use lupa_ears::eot::{EotModel, EndOfTurn};
 use lupa_ears::models::ModelPaths;
+use lupa_ears::predictive::PredictiveStt;
 use lupa_ears::resample::to_16k;
-use lupa_ears::{Ears, EarsConfig, Event};
+use lupa_ears::vad::Vad;
+use lupa_ears::wake::WakeWord;
+use lupa_ears::{Ears, EarsConfig, Ep, Event};
 use lupa_eyes::{Detection, ElementIndex, ElementKind, Rect};
 use lupa_hands::{Batch, Button, Point, Preset};
 use lupa_intents::{
@@ -23,8 +27,9 @@ use lupa_intents::{
 };
 use lupa_mind::{Backend, Error as MindError, Request, Token, Usage};
 
-use crate::recorder::Recorder;
-use crate::runner::Bench;
+use crate::gpu::GpuLock;
+use crate::recorder::{Recorder, Stats};
+use crate::runner::{Bench, DetailTable};
 
 const SAMPLES: usize = 2_000;
 const CAPACITY: usize = 16_384;
@@ -109,6 +114,9 @@ fn missing_model() -> Option<String> {
     }
     if !paths.vad.is_file() {
         return Some(format!("missing VAD model: {}", paths.vad.display()));
+    }
+    if !paths.smart_turn.is_file() {
+        return Some(format!("missing SmartTurn model: {}", paths.smart_turn.display()));
     }
     if !espeak_available() {
         return Some("missing espeak-ng for synthetic WAV".into());
@@ -218,6 +226,7 @@ fn wake_results() -> &'static WakeResults {
 }
 
 fn measure_wake() -> Option<WakeResults> {
+    GpuLock::hold().ok()?;
     let mut utterances = Vec::with_capacity(UTTERANCES);
     for index in 0..UTTERANCES {
         let speed = 120 + (index as u32 * 3) % 60;
@@ -225,7 +234,6 @@ fn measure_wake() -> Option<WakeResults> {
     }
     let config = EarsConfig {
         models: ModelPaths::default(),
-        eot_model: None,
         ..EarsConfig::default()
     };
     let capture: Arc<Mutex<Vec<(Instant, InputOp)>>> = Arc::new(Mutex::new(Vec::new()));
@@ -354,6 +362,237 @@ impl Bench for WakeFirstClick {
         for &sample in &wake_results().click {
             recorder.record(sample);
         }
+    }
+}
+
+const MODEL_SAMPLES: usize = 20;
+
+#[derive(Default)]
+struct ModelResults {
+    wakeword: Vec<f64>,
+    vad: Vec<f64>,
+    smart_turn: Vec<f64>,
+    foreword: Vec<f64>,
+    eps: String,
+}
+
+static MODEL_RESULTS: OnceLock<ModelResults> = OnceLock::new();
+
+fn model_results() -> &'static ModelResults {
+    MODEL_RESULTS.get_or_init(measure_models)
+}
+
+fn stats_of(samples: &[f64]) -> Stats {
+    let mut recorder = Recorder::with_capacity(samples.len().max(1));
+    for sample in samples {
+        recorder.record(*sample);
+    }
+    recorder.stats()
+}
+
+fn model_detail(title: &str, samples: &[f64], eps: &str) -> DetailTable {
+    let stats = stats_of(samples);
+    DetailTable {
+        title: title.to_owned(),
+        headers: vec![
+            "samples".into(),
+            "p50 ms".into(),
+            "p99 ms".into(),
+            "max ms".into(),
+            "ep".into(),
+        ],
+        rows: vec![vec![
+            samples.len().to_string(),
+            format!("{:.3}", stats.p50),
+            format!("{:.3}", stats.p99),
+            format!("{:.3}", stats.max),
+            eps.to_owned(),
+        ]],
+        note: format!("{MODEL_SAMPLES} samples after warmup; ep = {eps}"),
+    }
+}
+
+fn measure_models() -> ModelResults {
+    let mut results = ModelResults::default();
+    if GpuLock::hold().is_err() {
+        return results;
+    }
+    let paths = ModelPaths::default();
+    let Ok(audio) = synth_utterance(140, 0) else {
+        return results;
+    };
+    if audio.len() < CHUNK_SAMPLES * MODEL_SAMPLES {
+        return results;
+    }
+    if let Ok(mut wake) = WakeWord::new_with_ep(&paths.wake, 0.5, Ep::Cpu) {
+        let frame = 2 * CHUNK_SAMPLES;
+        let mut wake_audio = audio.clone();
+        wake_audio.resize(frame * MODEL_SAMPLES, 0.0);
+        for chunk in wake_audio.chunks_exact(frame).take(MODEL_SAMPLES) {
+            let started = Instant::now();
+            if wake.score(chunk).is_err() {
+                break;
+            }
+            results
+                .wakeword
+                .push(started.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    if let Ok(vad) = Vad::new_with_ep(&paths.vad, Ep::Cpu) {
+        let _ = vad.accept(&audio[..512.min(audio.len())]);
+        vad.reset();
+        for chunk in audio.chunks(512).take(MODEL_SAMPLES) {
+            let started = Instant::now();
+            let _ = vad.accept(chunk);
+            results.vad.push(started.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    let mut clip = audio
+        .iter()
+        .copied()
+        .take(3 * 16_000)
+        .collect::<Vec<f32>>();
+    clip.resize(3 * 16_000, 0.0);
+    let mut eot_ep = Ep::Cpu;
+    if let Ok(mut eot) = EndOfTurn::new_with_ep(EotModel::SmartTurn, &paths.smart_turn, Ep::Cuda) {
+        eot_ep = eot.ep();
+        let _ = eot.probability(&clip);
+        for _ in 0..MODEL_SAMPLES {
+            let started = Instant::now();
+            if eot.probability(&clip).is_err() {
+                break;
+            }
+            results
+                .smart_turn
+                .push(started.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    let mut foreword_ep = Ep::Cpu;
+    if let Ok(mut stt) = PredictiveStt::new_with_ep(&paths.foreword, Ep::Cuda) {
+        foreword_ep = stt.ep();
+        let silence = vec![0.0f32; CHUNK_SAMPLES * 8];
+        let _ = stt.feed(&silence);
+        stt.reset();
+        let step_samples = 2 * CHUNK_SAMPLES;
+        let mut foreword_audio = audio.clone();
+        foreword_audio.resize(step_samples * MODEL_SAMPLES, 0.0);
+        for chunk in foreword_audio.chunks_exact(step_samples).take(MODEL_SAMPLES) {
+            let started = Instant::now();
+            if stt.feed(chunk).is_err() {
+                break;
+            }
+            results
+                .foreword
+                .push(started.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    results.eps = format!(
+        "wake=Cpu vad=Cpu smart_turn={eot_ep} foreword={foreword_ep}"
+    );
+    results
+}
+
+pub struct WakeWordStep;
+
+impl Bench for WakeWordStep {
+    fn id(&self) -> &'static str {
+        "wake.wakeword"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_model()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        for sample in &model_results().wakeword {
+            recorder.record(*sample);
+        }
+    }
+
+    fn details(&self) -> Option<DetailTable> {
+        Some(model_detail(
+            "wake word step latency",
+            &model_results().wakeword,
+            &model_results().eps,
+        ))
+    }
+}
+
+pub struct VadStep;
+
+impl Bench for VadStep {
+    fn id(&self) -> &'static str {
+        "wake.vad"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_model()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        for sample in &model_results().vad {
+            recorder.record(*sample);
+        }
+    }
+
+    fn details(&self) -> Option<DetailTable> {
+        Some(model_detail(
+            "VAD step latency",
+            &model_results().vad,
+            &model_results().eps,
+        ))
+    }
+}
+
+pub struct SmartTurnStep;
+
+impl Bench for SmartTurnStep {
+    fn id(&self) -> &'static str {
+        "wake.smart_turn"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_model()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        for sample in &model_results().smart_turn {
+            recorder.record(*sample);
+        }
+    }
+
+    fn details(&self) -> Option<DetailTable> {
+        Some(model_detail(
+            "SmartTurn step latency",
+            &model_results().smart_turn,
+            &model_results().eps,
+        ))
+    }
+}
+
+pub struct ForewordStep;
+
+impl Bench for ForewordStep {
+    fn id(&self) -> &'static str {
+        "wake.foreword"
+    }
+
+    fn skip_reason(&self) -> Option<String> {
+        missing_model()
+    }
+
+    fn run(&self, recorder: &mut Recorder) {
+        for sample in &model_results().foreword {
+            recorder.record(*sample);
+        }
+    }
+
+    fn details(&self) -> Option<DetailTable> {
+        Some(model_detail(
+            "Foreword step latency",
+            &model_results().foreword,
+            &model_results().eps,
+        ))
     }
 }
 
