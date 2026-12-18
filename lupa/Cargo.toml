@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["*"]
-exclude = ["hypr", "target", "train"]
+exclude = [".cargo", "hypr", "target", "train"]
 
 [workspace.package]
 edition = "2024"
@@ -10,7 +10,14 @@ edition = "2024"
 rustix = { version = "1", features = ["fs", "mm", "event", "time"] }
 ort = { version = "=2.0.0-rc.15", features = ["cuda", "tensorrt", "lax-feature-matching"] }
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
 panic = "unwind"
+
+[profile.fast-release]
+inherits = "release"
+codegen-units = 16
