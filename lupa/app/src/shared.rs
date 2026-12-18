@@ -1,20 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lupa_agent::{
-    CursorState, HeldInputs, InputOpSink, LupaState, Orchestrator, StateSink,
+    CursorState, HeldInputs, InputOpSink, LupaState, Orchestrator, Pointer, StateSink, ToolToggle,
     observe_changed,
 };
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
+use lupa_engine::{Placements, VramStatus};
 use lupa_eyes::a11y::{A11ySnapshot, A11yTarget, WindowQuery};
-use lupa_eyes::{Detection, ElementIndex, ElementKind, Rect, Source, WaitCondition, WaiterId};
-use lupa_hands::{Batch, Button};
+use lupa_eyes::{Detection, ElementIndex, ElementKind, Rect, Rgba, Source, WaitCondition, WaiterId};
 use lupa_hands::motion::Point;
+use lupa_ink::{InkBoard, Stroke as InkStroke};
+use lupa_hands::{Batch, Button};
 use lupa_mcp::{Ack, AgentHandle, ControlError, Elements, WaitOutcome, WindowInfo};
 use serde_json::{Value, json};
 
@@ -24,7 +26,9 @@ use crate::cursor::CursorPump;
 use crate::daemon::DaemonLink;
 use crate::diag;
 use crate::engine::EngineHandle;
+use crate::omni::DirectActions;
 use crate::plugin::PluginLink;
+use crate::point;
 use crate::util::{Mailbox, Shutdown, truncate_bytes};
 
 pub struct ExternalCursor {
@@ -47,13 +51,34 @@ impl WindowSource {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Bubble {
+    pub id: u64,
+    pub agent: u64,
+    pub kind: &'static str,
+    pub text: String,
+    pub ts_ms: u64,
+}
+
+struct AgentBubbleState {
+    status: String,
+    window: u64,
+    last_emit: Option<Instant>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RequestInk {
+    window: u64,
+    strokes: Vec<InkStroke>,
+    a11y_hits: Vec<Option<point::InkHit>>,
+    text: String,
+}
+
 pub struct AppState {
     pub orchestrator: LupaState,
     pub external_cursors: BTreeMap<AgentId, ExternalCursor>,
     pub listening: bool,
-    pub speaking: bool,
     pub levels: [f64; 5],
-    pub tts_levels: [f64; 5],
     pub transcript: String,
     pub partial: String,
     pub target_window: String,
@@ -63,6 +88,10 @@ pub struct AppState {
     pub commands_pending: bool,
     pub omni_loaded: bool,
     pub window_sources: BTreeMap<u64, WindowSource>,
+    pub placements: Placements,
+    pub vram: VramStatus,
+    pub bubbles: Vec<Bubble>,
+    pub active_tools: BTreeSet<String>,
 }
 
 impl AppState {
@@ -75,9 +104,7 @@ impl AppState {
             },
             external_cursors: BTreeMap::new(),
             listening: false,
-            speaking: false,
             levels: [0.0; 5],
-            tts_levels: [0.0; 5],
             transcript: String::new(),
             partial: String::new(),
             target_window: String::new(),
@@ -87,6 +114,10 @@ impl AppState {
             commands_pending: false,
             omni_loaded: false,
             window_sources: BTreeMap::new(),
+            placements: Placements::default(),
+            vram: VramStatus::default(),
+            bubbles: Vec::new(),
+            active_tools: BTreeSet::new(),
         }
     }
 }
@@ -160,7 +191,18 @@ pub struct Shared {
     next_color: AtomicU8,
     log_dir: PathBuf,
     capture_wake: Mailbox<()>,
+    ink_wake: Mailbox<()>,
+    ink: Mutex<InkBoard>,
+    stroke_ttl: Mutex<Duration>,
+    stroke_fade: Mutex<Duration>,
+    point_radius: Mutex<f32>,
     target_windows: Mutex<BTreeSet<u64>>,
+    window_sizes: Mutex<BTreeMap<u64, (u32, u32)>>,
+    window_origins: Mutex<BTreeMap<u64, (i32, i32)>>,
+    latest_frames: Mutex<BTreeMap<u64, Arc<point::GroundFrame>>>,
+    pending_ink: Mutex<BTreeSet<u64>>,
+    active_ink: Mutex<Option<RequestInk>>,
+    direct_actions: Mutex<Option<Arc<DirectActions>>>,
     focused_window: AtomicU64,
     last_marks: Mutex<BTreeMap<u64, String>>,
     perceptions: Mutex<BTreeMap<u64, WindowPerception>>,
@@ -168,6 +210,9 @@ pub struct Shared {
     a11y_provider: Mutex<Option<Arc<dyn A11yProvider>>>,
     a11y_actions: Mutex<Option<Sender<A11yAction>>>,
     a11y_batches: Mutex<BTreeMap<AgentId, AgentA11yBatch>>,
+    next_bubble: AtomicU64,
+    bubble_tracker: Mutex<BTreeMap<u64, AgentBubbleState>>,
+    bubble_status_interval: Mutex<Duration>,
 }
 
 fn terminal_status(status: &str) -> bool {
@@ -192,11 +237,24 @@ fn clamp_f32(value: f32) -> f64 {
     }
 }
 
+fn duration_ns(duration: Duration) -> u64 {
+    duration.as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
+fn normalize_phrase_text(text: &str) -> String {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn agent_json(
     id: String,
     name: &str,
     color: u8,
     status: &str,
+    action: &str,
     window: u64,
     cursor: CursorState,
 ) -> Value {
@@ -205,6 +263,7 @@ fn agent_json(
         "name": truncate_bytes(name, 128),
         "color": u64::from(color % 6),
         "status": truncate_bytes(status, 64),
+        "action": action,
         "window": truncate_bytes(&window.to_string(), 128),
         "cursor": {
             "x": clamp_f32(cursor.x),
@@ -215,6 +274,7 @@ fn agent_json(
 }
 
 impl Shared {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         plugin: PluginLink,
         daemon: DaemonLink,
@@ -222,6 +282,7 @@ impl Shared {
         shutdown: Shutdown,
         log_dir: PathBuf,
         capture_wake: Mailbox<()>,
+        ink_wake: Mailbox<()>,
     ) -> Self {
         Self {
             plugin,
@@ -245,7 +306,18 @@ impl Shared {
             next_color: AtomicU8::new(0),
             log_dir,
             capture_wake,
+            ink_wake,
+            ink: Mutex::new(InkBoard::new()),
+            stroke_ttl: Mutex::new(point::DEFAULT_STROKE_TTL),
+            stroke_fade: Mutex::new(point::DEFAULT_STROKE_FADE),
+            point_radius: Mutex::new(point::DEFAULT_POINT_RADIUS),
             target_windows: Mutex::new(BTreeSet::new()),
+            window_sizes: Mutex::new(BTreeMap::new()),
+            window_origins: Mutex::new(BTreeMap::new()),
+            latest_frames: Mutex::new(BTreeMap::new()),
+            pending_ink: Mutex::new(BTreeSet::new()),
+            active_ink: Mutex::new(None),
+            direct_actions: Mutex::new(None),
             focused_window: AtomicU64::new(0),
             last_marks: Mutex::new(BTreeMap::new()),
             perceptions: Mutex::new(BTreeMap::new()),
@@ -253,6 +325,9 @@ impl Shared {
             a11y_provider: Mutex::new(None),
             a11y_actions: Mutex::new(None),
             a11y_batches: Mutex::new(BTreeMap::new()),
+            next_bubble: AtomicU64::new(1),
+            bubble_tracker: Mutex::new(BTreeMap::new()),
+            bubble_status_interval: Mutex::new(Duration::from_millis(1500)),
         }
     }
 
@@ -276,8 +351,324 @@ impl Shared {
         self.capture_wake.send(());
     }
 
+    pub fn ink_wake_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.ink_wake.wake_fd()
+    }
+
+    pub fn take_ink_wake(&self) {
+        self.ink_wake.clear_wake();
+    }
+
+    pub fn notify_ink(&self) {
+        self.ink_wake.send(());
+    }
+
+    pub fn set_stroke_timing(&self, ttl: Duration, fade: Duration) {
+        *self.stroke_ttl.lock().unwrap() = ttl;
+        *self.stroke_fade.lock().unwrap() = fade;
+    }
+
+    pub fn set_point_radius(&self, radius: f32) {
+        *self.point_radius.lock().unwrap() = radius;
+    }
+
+    pub fn set_latest_frame(&self, window: u64, image: Rgba, scale: f32) {
+        if window == 0 || !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        self.latest_frames
+            .lock()
+            .unwrap()
+            .insert(window, Arc::new(point::GroundFrame { image, scale }));
+    }
+
+    pub(crate) fn set_direct_actions(&self, direct: Arc<DirectActions>) {
+        *self.direct_actions.lock().unwrap() = Some(direct);
+    }
+
+    pub(crate) fn direct_actions(&self) -> Option<Arc<DirectActions>> {
+        self.direct_actions.lock().unwrap().clone()
+    }
+
+    fn window_origin(&self, window: u64) -> (i32, i32) {
+        self.window_origins
+            .lock()
+            .unwrap()
+            .get(&window)
+            .copied()
+            .unwrap_or((0, 0))
+    }
+
+    fn screen_bounds(&self) -> Rect {
+        let sizes = self.window_sizes.lock().unwrap();
+        let origins = self.window_origins.lock().unwrap();
+        let mut min_x = i32::MAX;
+        let mut min_y = i32::MAX;
+        let mut max_x = i32::MIN;
+        let mut max_y = i32::MIN;
+        for (id, &(width, height)) in sizes.iter() {
+            let (ox, oy) = origins.get(id).copied().unwrap_or((0, 0));
+            min_x = min_x.min(ox);
+            min_y = min_y.min(oy);
+            max_x = max_x.max(ox.saturating_add(width as i32));
+            max_y = max_y.max(oy.saturating_add(height as i32));
+        }
+        if min_x == i32::MAX {
+            Rect::new(0, 0, 16_384, 16_384)
+        } else {
+            Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+        }
+    }
+
+    pub fn set_tool_active(&self, id: &str, on: bool) -> bool {
+        let known = {
+            let state = self.state.lock().unwrap();
+            state.commands.iter().any(|command| {
+                command.get("tool").and_then(Value::as_bool) == Some(true)
+                    && command.get("id").and_then(Value::as_str) == Some(id)
+            })
+        };
+        if !known {
+            return false;
+        }
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if on {
+                state.active_tools.insert(id.to_owned())
+            } else {
+                state.active_tools.remove(id)
+            }
+        };
+        if changed {
+            self.push_state();
+        }
+        changed
+    }
+
+    pub fn toggle_tool_intent(&self, text: &str) -> bool {
+        let normalized = normalize_phrase_text(text);
+        let normalized = normalized.strip_prefix("lupa ").unwrap_or(&normalized);
+        let commands = self.state.lock().unwrap().commands.clone();
+        for command in commands {
+            if command.get("tool").and_then(Value::as_bool) != Some(true) {
+                continue;
+            }
+            let Some(id) = command.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(phrases) = command.get("phrases").and_then(Value::as_array) else {
+                continue;
+            };
+            for phrase in phrases {
+                let Some(phrase) = phrase.as_str() else {
+                    continue;
+                };
+                let phrase = normalize_phrase_text(phrase);
+                if phrase.is_empty()
+                    || (normalized != phrase
+                        && !normalized.ends_with(&format!(" {phrase}")))
+                {
+                    continue;
+                }
+                let off = phrase
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|word| matches!(word, "stop" | "off" | "disable"));
+                self.set_tool_active(id, !off);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn add_user_stroke(&self, ink: &Value) -> bool {
+        let screen = self.screen_bounds();
+        let Some(points) = point::parse_user_ink(ink, screen) else {
+            return false;
+        };
+        let now_ns = lupa_core::clock::now_ns();
+        let ttl_ns = duration_ns(*self.stroke_ttl.lock().unwrap());
+        let id = {
+            let mut board = self.ink.lock().unwrap();
+            let id = board.next_id();
+            board.push(InkStroke {
+                id,
+                agent: None,
+                points,
+            });
+            board.consume(&[id], now_ns, ttl_ns);
+            id
+        };
+        self.pending_ink.lock().unwrap().insert(id);
+        self.sync_strokes(now_ns);
+        self.notify_ink();
+        true
+    }
+
+    pub fn clear_lupa_strokes(&self) {
+        let now_ns = lupa_core::clock::now_ns();
+        let had = {
+            let mut board = self.ink.lock().unwrap();
+            let ids: Vec<u64> = board
+                .iter()
+                .filter(|entry| entry.stroke.agent.is_some())
+                .map(|entry| entry.stroke.id)
+                .collect();
+            if ids.is_empty() {
+                false
+            } else {
+                board.fade(&ids, now_ns, 0);
+                board.expire(now_ns);
+                true
+            }
+        };
+        if had {
+            self.sync_strokes(now_ns);
+            self.notify_ink();
+        }
+    }
+
+    pub(crate) fn prepare_request_ink(&self, window: u64) -> Option<RequestInk> {
+        let window = if window != 0 {
+            window
+        } else {
+            self.target_window()
+        };
+        let now_ns = lupa_core::clock::now_ns();
+        let fade_ns = duration_ns(*self.stroke_fade.lock().unwrap());
+        let strokes = {
+            let mut board = self.ink.lock().unwrap();
+            let pending = self.pending_ink.lock().unwrap().clone();
+            let mut ids = Vec::new();
+            let mut strokes = Vec::new();
+            for id in pending {
+                let Some(entry) = board.iter().find(|entry| entry.stroke.id == id) else {
+                    continue;
+                };
+                if entry.stroke.agent.is_some() {
+                    continue;
+                }
+                if entry
+                    .fading_until
+                    .is_some_and(|deadline| now_ns >= deadline)
+                {
+                    continue;
+                }
+                ids.push(id);
+                strokes.push(entry.stroke.clone());
+            }
+            if !ids.is_empty() {
+                board.fade(&ids, now_ns, fade_ns);
+                let mut pending = self.pending_ink.lock().unwrap();
+                for id in &ids {
+                    pending.remove(id);
+                }
+            }
+            strokes
+        };
+        if strokes.is_empty() {
+            *self.active_ink.lock().unwrap() = None;
+            return None;
+        }
+        let origin = self.window_origin(window);
+        let elements = {
+            let index = self.index.state.lock().unwrap();
+            index.index.elements(window).to_vec()
+        };
+        let mut a11y_hits = Vec::with_capacity(strokes.len());
+        let mut lines = Vec::with_capacity(strokes.len() + 1);
+        lines.push("User ink context:".to_owned());
+        for (index, stroke) in strokes.iter().enumerate() {
+            let hit = point::element_under_stroke(&elements, &stroke.points, origin, false);
+            let a11y = point::element_under_stroke(&elements, &stroke.points, origin, true);
+            match &hit {
+                Some(hit) => lines.push(format!(
+                    "stroke {}: {} ({}) at {},{} {}x{}",
+                    index + 1,
+                    hit.label,
+                    hit.kind,
+                    hit.rect.x,
+                    hit.rect.y,
+                    hit.rect.w,
+                    hit.rect.h
+                )),
+                None => lines.push(format!("stroke {}: no element", index + 1)),
+            }
+            a11y_hits.push(a11y);
+        }
+        let context = RequestInk {
+            window,
+            strokes,
+            a11y_hits,
+            text: lines.join("\n"),
+        };
+        *self.active_ink.lock().unwrap() = Some(context.clone());
+        self.sync_strokes(now_ns);
+        self.notify_ink();
+        Some(context)
+    }
+
+    pub(crate) fn click_this_target(&self, text: &str, window: u64) -> Option<ElementId> {
+        if !matches!(
+            normalize_phrase_text(text).as_str(),
+            "click this" | "click it" | "click that"
+        ) {
+            return None;
+        }
+        let context = self.active_ink.lock().unwrap().clone()?;
+        if window != 0 && context.window != 0 && context.window != window {
+            return None;
+        }
+        context
+            .a11y_hits
+            .iter()
+            .flatten()
+            .find(|hit| hit.source == Source::Accessibility)
+            .map(|hit| hit.id)
+    }
+
+    pub(crate) fn clear_active_ink(&self) {
+        *self.active_ink.lock().unwrap() = None;
+    }
+
+    pub(crate) fn gemma_context_text(&self) -> Option<String> {
+        self.active_ink
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|context| context.text.clone())
+            .filter(|text| !text.is_empty())
+    }
+
+    pub(crate) fn composite_ink_frame(&self, window: u64) -> Option<Rgba> {
+        let context = self.active_ink.lock().unwrap().clone()?;
+        let target = if context.window != 0 {
+            context.window
+        } else {
+            window
+        };
+        let frame = self.latest_frames.lock().unwrap().get(&target).cloned()?;
+        let mut image = frame.image.clone();
+        let origin = self.window_origin(target);
+        point::composite_user_ink(&mut image, frame.scale, origin, &context.strokes);
+        Some(image)
+    }
+
+    pub(crate) fn send_gemma_frame(&self, engine: &EngineHandle) -> Result<(), String> {
+        let Some(frame) = self.composite_ink_frame(0) else {
+            return Ok(());
+        };
+        engine.ensure_omni_loaded()?;
+        engine.send_omni_frame(lupa_core::clock::now_ns(), &frame)
+    }
+
     pub fn target_windows(&self) -> Vec<u64> {
-        self.target_windows.lock().unwrap().iter().copied().collect()
+        self.target_windows
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .collect()
     }
 
     pub fn note_target_window(&self, window: u64) {
@@ -295,6 +686,270 @@ impl Shared {
         if window != 0 {
             self.focused_window.store(window, Ordering::Relaxed);
         }
+    }
+
+    pub fn set_bubble_status_interval(&self, interval: Duration) {
+        *self.bubble_status_interval.lock().unwrap() = interval;
+    }
+
+    pub fn push_bubble(&self, agent: u64, kind: &'static str, text: &str) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            add_bubble(&mut state.bubbles, &self.next_bubble, agent, kind, text)
+        };
+        if changed && kind == "say" {
+            let mut tracker = self.bubble_tracker.lock().unwrap();
+            tracker
+                .entry(agent)
+                .or_insert_with(|| AgentBubbleState {
+                    status: String::new(),
+                    window: 0,
+                    last_emit: None,
+                })
+                .last_emit = Some(Instant::now());
+        }
+        if changed {
+            self.push_state();
+        }
+        changed
+    }
+
+    pub fn say(&self, agent: u64, text: &str) -> bool {
+        let changed = self.push_bubble(agent, "say", text);
+        if changed
+            && let Some(engine) = self.engine()
+            && engine.omni_loaded()
+            && let Err(error) =
+                engine.omni_text(lupa_core::clock::now_ns(), &format!("lupa: {text}"))
+        {
+            self.log_app(&format!("omni say: {error}"));
+        }
+        changed
+    }
+
+    pub fn say_for_current_thread(&self, text: &str) -> bool {
+        let agent = std::thread::current()
+            .name()
+            .and_then(|name| name.strip_prefix("lupa-agent-"))
+            .and_then(|value| value.parse::<usize>().ok())
+            .and_then(|index| {
+                let state = self.state.lock().unwrap();
+                state
+                    .orchestrator
+                    .agents
+                    .get(index.saturating_sub(1))
+                    .map(|agent| agent.id.0 as u64)
+            })
+            .unwrap_or(0);
+        self.say(agent, text)
+    }
+
+    fn resolve_point(&self, window: u64, query: &str) -> Option<(Rect, String)> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let matched = {
+            let index = self.index.state.lock().unwrap();
+            point::match_a11y(index.index.elements(window), query)
+        };
+        if matched.is_some() {
+            return matched;
+        }
+        let engine = self.engine()?;
+        if !engine.omni_available() {
+            return None;
+        }
+        let frame = self.latest_frames.lock().unwrap().get(&window).cloned()?;
+        let mut image = frame.image.clone();
+        if let Some(context) = self.active_ink.lock().unwrap().clone()
+            && (context.window == 0 || context.window == window)
+        {
+            let origin = self.window_origin(window);
+            point::composite_user_ink(&mut image, frame.scale, origin, &context.strokes);
+        }
+        engine.ensure_omni_loaded().ok()?;
+        let _ = engine.send_omni_frame(lupa_core::clock::now_ns(), &image);
+        let mut prompt = lupa_mind::grounding::prompt(query);
+        if let Some(context) = self.gemma_context_text() {
+            prompt.push_str("\n\n");
+            prompt.push_str(&context);
+        }
+        let answer = engine
+            .ask_gemma(
+                &prompt,
+                Some(lupa_mind::grounding::GRAMMAR),
+                point::GROUND_TIMEOUT,
+            )
+            .ok()?;
+        let point = lupa_mind::grounding::parse(&answer)?;
+        let (x, y) = lupa_mind::grounding::point_to_window(
+            point,
+            frame.image.width,
+            frame.image.height,
+            frame.scale,
+        )?;
+        let snapped = {
+            let index = self.index.state.lock().unwrap();
+            point::snap_element(index.index.elements(window), x, y)
+        };
+        if let Some((bounds, label)) = snapped {
+            let label = if label.trim().is_empty() {
+                query.to_owned()
+            } else {
+                label
+            };
+            return Some((bounds, label));
+        }
+        let radius = *self.point_radius.lock().unwrap();
+        Some((point::point_bounds(x, y, radius), query.to_owned()))
+    }
+
+    pub fn point_out(
+        &self,
+        query: &str,
+        agent: AgentId,
+        window: u64,
+        cursor: CursorState,
+    ) -> Option<Rect> {
+        let window = if window != 0 {
+            window
+        } else {
+            self.target_window()
+        };
+        let trimmed = query.trim();
+        let Some((bounds, label)) = self.resolve_point(window, trimmed) else {
+            let text = if trimmed.is_empty() {
+                "I can't find that".to_owned()
+            } else {
+                format!("I can't find {trimmed}")
+            };
+            self.say(agent.0 as u64, &text);
+            return None;
+        };
+        let size = self.window_sizes.lock().unwrap().get(&window).copied();
+        let text = point::bubble_text(&label, bounds, size);
+        self.say(agent.0 as u64, &text);
+        self.push_stroke(agent, bounds, cursor);
+        Some(bounds)
+    }
+
+    fn push_stroke(&self, agent: AgentId, bounds: Rect, cursor: CursorState) {
+        let now_ns = lupa_core::clock::now_ns();
+        let ttl_ns = duration_ns(*self.stroke_ttl.lock().unwrap());
+        let annotation = point::annotation_for(bounds, cursor);
+        {
+            let mut board = self.ink.lock().unwrap();
+            let id = board.next_id();
+            board.push(annotation.stroke(id, agent));
+            board.consume(&[id], now_ns, ttl_ns);
+        }
+        self.sync_strokes(now_ns);
+        self.notify_ink();
+    }
+
+    pub fn clear_strokes(&self) {
+        let had = {
+            let mut board = self.ink.lock().unwrap();
+            if board.is_empty() {
+                false
+            } else {
+                let ids: Vec<u64> = board.iter().map(|entry| entry.stroke.id).collect();
+                board.consume(&ids, u64::MAX, 0);
+                board.expire(u64::MAX);
+                true
+            }
+        };
+        self.pending_ink.lock().unwrap().clear();
+        *self.active_ink.lock().unwrap() = None;
+        if had {
+            self.sync_strokes(lupa_core::clock::now_ns());
+            self.notify_ink();
+        }
+    }
+
+    pub(crate) fn sync_strokes(&self, now_ns: u64) -> Option<u64> {
+        let fade_ns = duration_ns(*self.stroke_fade.lock().unwrap());
+        let (strokes, next) = {
+            let mut board = self.ink.lock().unwrap();
+            board.expire(now_ns);
+            let mut out = Vec::new();
+            let mut next: Option<u64> = None;
+            let mut live_user = BTreeSet::new();
+            for entry in board.iter() {
+                let fading = entry
+                    .fading_until
+                    .is_some_and(|deadline| now_ns.saturating_add(fade_ns) >= deadline);
+                if let Some(deadline) = entry.fading_until {
+                    let transition = if fading {
+                        deadline
+                    } else {
+                        deadline.saturating_sub(fade_ns)
+                    };
+                    if transition > now_ns {
+                        next = Some(next.map_or(transition, |current| current.min(transition)));
+                    }
+                }
+                if entry.stroke.agent.is_none() {
+                    live_user.insert(entry.stroke.id);
+                }
+                out.push(point::stroke_json(entry, fading));
+            }
+            self.pending_ink
+                .lock()
+                .unwrap()
+                .retain(|id| live_user.contains(id));
+            (out, next)
+        };
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            if state.strokes == strokes {
+                false
+            } else {
+                state.strokes = strokes;
+                true
+            }
+        };
+        if changed {
+            self.push_state();
+        }
+        next
+    }
+
+    fn status_bubbles(&self, state: &LupaState) -> Vec<(u64, String)> {
+        let interval = *self.bubble_status_interval.lock().unwrap();
+        let now = Instant::now();
+        let mut tracker = self.bubble_tracker.lock().unwrap();
+        let mut out = Vec::new();
+        for agent in &state.agents {
+            let id = agent.id.0 as u64;
+            let entry = tracker.entry(id).or_insert_with(|| AgentBubbleState {
+                status: String::new(),
+                window: 0,
+                last_emit: None,
+            });
+            let status = agent.status.as_str();
+            let active = matches!(
+                status,
+                "thinking" | "acting" | "verifying" | "awaiting_confirm"
+            );
+            let step = active && entry.status != status;
+            let target_changed =
+                entry.window != 0 && agent.window != 0 && entry.window != agent.window;
+            entry.status = status.to_owned();
+            if agent.window != 0 {
+                entry.window = agent.window;
+            }
+            if (step || target_changed)
+                && entry
+                    .last_emit
+                    .is_none_or(|last| now.duration_since(last) >= interval)
+            {
+                entry.last_emit = Some(now);
+                out.push((id, status_bubble_text(status)));
+            }
+        }
+        out
     }
 
     pub fn set_engine(&self, handle: EngineHandle) {
@@ -321,6 +976,7 @@ impl Shared {
                 &agent.name,
                 agent.color,
                 &agent.status,
+                agent.action.as_str(),
                 window,
                 cursor,
             ));
@@ -367,12 +1023,40 @@ impl Shared {
             }),
             None => Value::Null,
         };
+        let placements = serde_json::to_value(st.placements).unwrap_or_else(|_| json!({}));
+        let bubbles: Vec<Value> = st
+            .bubbles
+            .iter()
+            .map(|bubble| {
+                json!({
+                    "id": bubble.id,
+                    "agent": bubble.agent,
+                    "kind": bubble.kind,
+                    "text": truncate_bytes(&bubble.text, 280),
+                    "ts_ms": bubble.ts_ms
+                })
+            })
+            .collect();
+        let tools: Vec<Value> = st
+            .commands
+            .iter()
+            .filter_map(|command| {
+                if command.get("tool").and_then(Value::as_bool) != Some(true) {
+                    return None;
+                }
+                let id = command.get("id")?.as_str()?;
+                Some(json!({
+                    "id": id,
+                    "label": command.get("label").and_then(Value::as_str).unwrap_or(id),
+                    "icon": command.get("icon").and_then(Value::as_str).unwrap_or(""),
+                    "active": st.active_tools.contains(id)
+                }))
+            })
+            .collect();
         let mut value = json!({
             "running": true,
             "listening": st.listening,
-            "speaking": st.speaking,
             "levels": st.levels.to_vec(),
-            "ttsLevels": st.tts_levels.to_vec(),
             "transcript": truncate_bytes(&st.transcript, 4000),
             "partial": truncate_bytes(&st.partial, 1000),
             "agents": agents,
@@ -382,14 +1066,22 @@ impl Shared {
                 "source": target_source.as_str()
             },
             "windows": windows,
+            "tools": tools,
             "strokes": st.strokes.clone(),
             "confirm": confirm,
             "autonomous": st.orchestrator.autonomous,
-            "omni": if st.omni_loaded { "loaded" } else { "idle" }
+            "omni": if st.omni_loaded { "loaded" } else { "idle" },
+            "placements": placements,
+            "vram": {
+                "budget_mb": st.vram.budget_mb,
+                "used_mb": st.vram.used_mb,
+                "free_mb": st.vram.free_mb,
+                "available_mb": st.vram.available_mb,
+                "device_free_mb": st.vram.device_free_mb
+            },
+            "bubbles": bubbles
         });
-        if include_commands
-            && let Some(object) = value.as_object_mut()
-        {
+        if include_commands && let Some(object) = value.as_object_mut() {
             object.insert("commands".to_owned(), Value::Array(st.commands.clone()));
         }
         value
@@ -468,7 +1160,7 @@ impl Shared {
         if !self.act_via_a11y.load(Ordering::Acquire) {
             return self.emit_hands(op);
         }
-        match self.a11y_intercept(op.clone()) {
+        match self.a11y_intercept(op) {
             A11yIntercept::Pass(op) => self.emit_hands(op),
             A11yIntercept::Suppress => Ok(()),
             A11yIntercept::Emit(ops) => self.emit_hands_ops(ops),
@@ -715,7 +1407,26 @@ impl Shared {
             .or_insert(WindowSource::Ocr);
     }
 
+    pub fn note_window_specs(&self, specs: &[WindowSpec]) {
+        for spec in specs {
+            if spec.id == 0 {
+                continue;
+            }
+            self.window_origins
+                .lock()
+                .unwrap()
+                .insert(spec.id, spec.origin);
+            if spec.size.0 != 0 && spec.size.1 != 0 {
+                self.window_sizes
+                    .lock()
+                    .unwrap()
+                    .insert(spec.id, spec.size);
+            }
+        }
+    }
+
     pub fn register_windows_pending(&self, specs: &[WindowSpec]) {
+        self.note_window_specs(specs);
         for spec in specs {
             if spec.id == 0 {
                 continue;
@@ -824,9 +1535,9 @@ impl Shared {
         let window = query.window;
         let valid = {
             let perceptions = self.perceptions.lock().unwrap();
-            perceptions
-                .get(&window)
-                .is_some_and(|entry| entry.generation == generation && entry.source == Some(WindowSource::A11y))
+            perceptions.get(&window).is_some_and(|entry| {
+                entry.generation == generation && entry.source == Some(WindowSource::A11y)
+            })
         };
         if !valid {
             return false;
@@ -925,19 +1636,9 @@ impl Shared {
 
     fn set_window_source(&self, window: u64, source: WindowSource) {
         self.windows.lock().unwrap().insert(window);
-        let changed = self
-            .state
-            .lock()
-            .unwrap()
-            .window_sources
-            .get(&window)
-            .copied()
-            != Some(source);
-        if changed {
-            self.update_state(|state| {
-                state.window_sources.insert(window, source);
-            });
-        }
+        self.update_state(|state| {
+            state.window_sources.insert(window, source);
+        });
     }
 
     pub(crate) fn perception(&self, window: u64) -> PerceptionView {
@@ -959,6 +1660,9 @@ impl Shared {
             return;
         }
         self.perceptions.lock().unwrap().remove(&window);
+        self.window_sizes.lock().unwrap().remove(&window);
+        self.window_origins.lock().unwrap().remove(&window);
+        self.latest_frames.lock().unwrap().remove(&window);
         self.windows.lock().unwrap().remove(&window);
         let changed = {
             let mut state = self.state.lock().unwrap();
@@ -1100,7 +1804,11 @@ impl Shared {
     pub fn release_external(&self, orchestrator: &Orchestrator, agent: AgentHandle) {
         self.plugin.disconnect(agent.id);
         self.held.lock().unwrap().remove(&agent.id);
-        self.state.lock().unwrap().external_cursors.remove(&agent.id);
+        self.state
+            .lock()
+            .unwrap()
+            .external_cursors
+            .remove(&agent.id);
         if !orchestrator.release_external_agent(agent.id) {
             self.push_state();
         }
@@ -1211,9 +1919,9 @@ fn flush_a11y_batch(state: &mut AgentA11yBatch, wait: InputOp) -> A11yIntercept 
     let mut target: Option<(A11yTarget, ElementKind)> = None;
     let mut activate = false;
     if let Some(click) = &click {
-        fallback.push(click.down.clone());
+        fallback.push(click.down);
         if let Some(up) = &click.up {
-            fallback.push(up.clone());
+            fallback.push(*up);
         }
         target = Some((click.target.clone(), click.kind));
         activate = true;
@@ -1274,11 +1982,9 @@ fn decode_text_ops(ops: &[InputOp]) -> Option<String> {
                 if matches!(code, 29 | 56 | 125) {
                     return None;
                 }
-                let (_, _, chr) = table
-                    .iter()
-                    .find(|(stroke_code, stroke_shift, _)| {
-                        *stroke_code == code && *stroke_shift == shift
-                    })?;
+                let (_, _, chr) = table.iter().find(|(stroke_code, stroke_shift, _)| {
+                    *stroke_code == code && *stroke_shift == shift
+                })?;
                 out.push(*chr);
             }
             op::KEY_UP => {
@@ -1304,19 +2010,101 @@ impl InputOpSink for Shared {
     }
 }
 
+impl Pointer for Shared {
+    fn point(
+        &self,
+        query: &str,
+        agent: AgentId,
+        window: u64,
+        cursor: CursorState,
+    ) -> Option<Rect> {
+        self.point_out(query, agent, window, cursor)
+    }
+}
+
+impl ToolToggle for Shared {
+    fn tool(&self, id: &str, on: bool) {
+        self.set_tool_active(id, on);
+    }
+}
+
 impl StateSink for Shared {
     fn publish(&self, state: &LupaState) {
         for agent in &state.agents {
             self.plugin.set_color(agent.id, u16::from(agent.color));
             self.note_target_window(agent.window);
         }
+        let status_bubbles = self.status_bubbles(state);
         let json = {
             let mut current = self.state.lock().unwrap();
             current.orchestrator = state.clone();
+            for (agent, text) in status_bubbles {
+                add_bubble(
+                    &mut current.bubbles,
+                    &self.next_bubble,
+                    agent,
+                    "status",
+                    &text,
+                );
+            }
             let include_commands = current.commands_pending;
             current.commands_pending = false;
             Self::build_state_json(&current, include_commands)
         };
         self.daemon.push_state(json);
+    }
+}
+
+fn add_bubble(
+    bubbles: &mut Vec<Bubble>,
+    next_bubble: &AtomicU64,
+    agent: u64,
+    kind: &'static str,
+    text: &str,
+) -> bool {
+    let cleaned: String = text
+        .chars()
+        .map(|ch| {
+            if ch == '\n' || ch == '\r' || ch == '\t' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return false;
+    }
+    let text: String = cleaned.chars().take(280).collect();
+    let id = next_bubble.fetch_add(1, Ordering::Relaxed);
+    let ts_ms = lupa_core::clock::now_ns() / 1_000_000;
+    bubbles.retain(|bubble| bubble.agent != agent);
+    bubbles.push(Bubble {
+        id,
+        agent,
+        kind,
+        text,
+        ts_ms,
+    });
+    if bubbles.len() > 3 {
+        let excess = bubbles.len() - 3;
+        bubbles.drain(..excess);
+    }
+    true
+}
+
+fn status_bubble_text(status: &str) -> String {
+    match status {
+        "thinking" => "Thinking about the next step".to_owned(),
+        "acting" => "Acting on the screen".to_owned(),
+        "verifying" => "Checking the result".to_owned(),
+        "awaiting_confirm" => "Waiting for confirmation".to_owned(),
+        "paused" => "Paused".to_owned(),
+        "done" => "Done".to_owned(),
+        "stopped" => "Stopped".to_owned(),
+        "killed" => "Stopped".to_owned(),
+        "error" => "Hit an error".to_owned(),
+        other => other.chars().take(280).collect(),
     }
 }

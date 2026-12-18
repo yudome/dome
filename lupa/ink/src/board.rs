@@ -48,6 +48,20 @@ impl InkBoard {
         marked
     }
 
+    pub fn fade(&mut self, ids: &[u64], now_ns: u64, fade_ns: u64) -> usize {
+        let deadline = now_ns.saturating_add(fade_ns);
+        let mut marked = 0;
+        for e in &mut self.entries {
+            if ids.contains(&e.stroke.id)
+                && e.fading_until.is_none_or(|current| deadline < current)
+            {
+                e.fading_until = Some(deadline);
+                marked += 1;
+            }
+        }
+        marked
+    }
+
     pub fn expire(&mut self, now_ns: u64) -> usize {
         let before = self.entries.len();
         self.entries
@@ -135,6 +149,18 @@ mod tests {
         assert_eq!(board.expire(u64::MAX - 1), 0);
         assert_eq!(board.expire(u64::MAX), 1);
         assert!(board.is_empty());
+    }
+
+    #[test]
+    fn fade_shortens_deadline_once() {
+        let mut board = InkBoard::new();
+        board.push(stroke(1));
+        board.consume(&[1], 1_000, 10_000);
+        assert_eq!(board.fade(&[1], 2_000, 500), 1);
+        assert_eq!(board.iter().next().unwrap().fading_until, Some(2_500));
+        assert_eq!(board.fade(&[1], 2_100, 500), 0);
+        assert_eq!(board.expire(2_499), 0);
+        assert_eq!(board.expire(2_500), 1);
     }
 
     #[test]

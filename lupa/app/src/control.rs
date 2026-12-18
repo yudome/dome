@@ -59,10 +59,8 @@ impl Control for ControlImpl {
     }
 
     fn say(&self, text: &str) -> Result<(), ControlError> {
-        match self.shared.engine() {
-            Some(engine) => engine.speak(text).map_err(ControlError::new),
-            None => Err(ControlError::new("engine unavailable")),
-        }
+        self.shared.say(0, text);
+        Ok(())
     }
 
     fn stop(&self, agent: AgentHandle) -> Result<(), ControlError> {

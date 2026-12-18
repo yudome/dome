@@ -133,6 +133,12 @@ pub fn handle_command(ctx: &UiCtx, value: &Value) {
     if let Some(text) = object.get("send").and_then(Value::as_str) {
         send(ctx, text);
     }
+    if let Some(tool) = object.get("tool") {
+        handle_tool(ctx, tool);
+    }
+    if let Some(ink) = object.get("ink") {
+        ctx.shared.add_user_stroke(ink);
+    }
     if let Some(listen) = object.get("listen") {
         set_listen(ctx, listen);
     }
@@ -168,16 +174,47 @@ pub fn handle_command(ctx: &UiCtx, value: &Value) {
     }
 }
 
+fn handle_tool(ctx: &UiCtx, value: &Value) {
+    let Some(map) = value.as_object() else {
+        return;
+    };
+    let Some(id) = map.get("id").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(on) = map.get("on").and_then(Value::as_bool) else {
+        return;
+    };
+    ctx.shared.set_tool_active(id, on);
+}
+
 fn send(ctx: &UiCtx, text: &str) {
+    ctx.shared.clear_lupa_strokes();
     ctx.shared.set_transcript(text);
     if ctx.orchestrator.is_locked() || text.trim().is_empty() {
         return;
     }
+    if ctx.shared.toggle_tool_intent(text) {
+        return;
+    }
     let target = ctx.shared.target_window();
+    ctx.shared.prepare_request_ink(target);
+    if let Some(element) = ctx.shared.click_this_target(text, target)
+        && let Some(direct) = ctx.shared.direct_actions()
+    {
+        direct.submit(
+            &ctx.orchestrator,
+            format!("click #{}", element.0),
+            target,
+            text,
+        );
+        ctx.shared.clear_active_ink();
+        return;
+    }
     ctx.orchestrator.reset_fast_path();
     let handled = ctx.orchestrator.fast_path_final(text, target);
     ctx.orchestrator.reset_fast_path();
     if handled {
+        ctx.shared.clear_active_ink();
         return;
     }
     let windows = ctx.shared.plan_windows();
@@ -273,12 +310,8 @@ fn handle_confirm(ctx: &UiCtx, confirm: &Value, outer_yes: Option<&Value>) {
 
 fn stop_all(ctx: &UiCtx) {
     if let Some(engine) = ctx.shared.engine() {
-        let _ = engine.cut();
+        let _ = engine.omni_cancel();
     }
-    ctx.shared.update_state(|state| {
-        state.speaking = false;
-        state.tts_levels = [0.0; 5];
-    });
     ctx.orchestrator.stop_all();
     ctx.shared.release_held();
     ctx.shared.push_state();
@@ -286,12 +319,8 @@ fn stop_all(ctx: &UiCtx) {
 
 fn kill_all(ctx: &UiCtx) {
     if let Some(engine) = ctx.shared.engine() {
-        let _ = engine.cut();
+        let _ = engine.omni_cancel();
     }
-    ctx.shared.update_state(|state| {
-        state.speaking = false;
-        state.tts_levels = [0.0; 5];
-    });
     ctx.orchestrator.hard_kill();
     ctx.shared.release_held();
     ctx.shared.push_state();

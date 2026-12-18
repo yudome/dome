@@ -76,27 +76,27 @@ impl DirectActions {
 pub struct DirectActionBackend {
     inner: Arc<dyn Backend + Send + Sync>,
     direct: Arc<DirectActions>,
-    speak: Arc<dyn Fn(&str) + Send + Sync>,
+    say: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 impl DirectActionBackend {
     pub fn new(
         inner: Arc<dyn Backend + Send + Sync>,
         direct: Arc<DirectActions>,
-        speak: Arc<dyn Fn(&str) + Send + Sync>,
+        say: Arc<dyn Fn(&str) + Send + Sync>,
     ) -> Self {
         Self {
             inner,
             direct,
-            speak,
+            say,
         }
     }
 
-    fn speak_action(&self, output: &str) {
+    fn say_action(&self, output: &str) {
         if let Ok(Action::Say { text }) = Action::parse(output)
             && !text.trim().is_empty()
         {
-            (self.speak)(&text);
+            (self.say)(&text);
         }
     }
 }
@@ -109,7 +109,7 @@ impl Backend for DirectActionBackend {
     ) -> Result<Usage, MindError> {
         if let Some(response) = self.direct.response_for(request) {
             if !request.cancel.is_cancelled() {
-                self.speak_action(&response);
+                self.say_action(&response);
             }
             sink(Token(response));
             return Ok(Usage {
@@ -126,7 +126,7 @@ impl Backend for DirectActionBackend {
             sink(Token(chunk));
         });
         if result.is_ok() && !request.cancel.is_cancelled() {
-            self.speak_action(&output);
+            self.say_action(&output);
         }
         result
     }

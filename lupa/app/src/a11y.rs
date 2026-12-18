@@ -389,11 +389,11 @@ fn run_action(shared: &Shared, action: A11yAction) {
     let provider = shared.a11y_provider();
     let mut ok = provider.is_some();
     if let Some(provider) = provider {
-        if action.activate {
-            if let Err(error) = provider.activate(&action.target) {
-                shared.log_app(&format!("a11y activate failed: {error}"));
-                ok = false;
-            }
+        if action.activate
+            && let Err(error) = provider.activate(&action.target)
+        {
+            shared.log_app(&format!("a11y activate failed: {error}"));
+            ok = false;
         }
         if ok && let Some(text) = &action.text {
             match provider.set_text(&action.target, text) {

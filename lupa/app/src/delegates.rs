@@ -57,9 +57,7 @@ impl Delegator for HarnessDelegator {
                         Err(_) => break,
                     }
                 }
-                if let Some(engine) = shared.engine() {
-                    let _ = engine.speak("delegation finished");
-                }
+                let _ = shared.say(agent.0 as u64, "delegation finished");
             });
     }
 }

@@ -6,9 +6,9 @@ use std::os::fd::{AsFd, BorrowedFd, IntoRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -19,14 +19,12 @@ use lupa_engine::protocol::{
     self, Command as EngineCommand, Control as EngineControl, FeedbackEvent as EngineFeedback,
     PROTO_VERSION, Response as EngineResponse, fds_to_rings,
 };
-use lupa_engine::{EmbedVectors, Residency};
+use lupa_engine::{EmbedVectors, Placements, Residency, VramStatus};
 use lupa_eyes::{ElementKind, Rect};
 use lupa_hands::{Feedback, Hello, HelloAck, SOCK_MAGIC, SOCK_VERSION, fb};
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
 use rustix::io::{Errno, read as fd_read, write as fd_write};
-use rustix::net::{
-    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, recvmsg, send,
-};
+use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendFlags, recvmsg, send};
 use rustix::time::Timespec;
 use serde_json::Value;
 
@@ -275,7 +273,9 @@ fn plugin_accept_loop(
         if poll_fds(&mut fds, Duration::from_millis(50)) == 0 {
             continue;
         }
-        if fds[1].revents().intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP)
+        if fds[1]
+            .revents()
+            .intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP)
             || stop.load(Ordering::Acquire)
         {
             break;
@@ -385,8 +385,7 @@ fn plugin_conn_loop(
     let Ok(fb_ring) = (unsafe { Ring::<Feedback>::from_raw_fds(fb_shm, fb_evt) }) else {
         return;
     };
-    let Ok(media_ring) = (unsafe { Ring::<MediaDesc>::from_raw_fds(media_shm, media_evt) })
-    else {
+    let Ok(media_ring) = (unsafe { Ring::<MediaDesc>::from_raw_fds(media_shm, media_evt) }) else {
         return;
     };
     *capture_feedback.lock().unwrap() = Some(fb_ring.into_producer());
@@ -563,7 +562,9 @@ fn daemon_accept_loop(
         if poll_fds(&mut fds, Duration::from_millis(50)) == 0 {
             continue;
         }
-        if fds[1].revents().intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP)
+        if fds[1]
+            .revents()
+            .intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP)
             || stop.load(Ordering::Acquire)
         {
             break;
@@ -634,7 +635,10 @@ fn daemon_conn_loop(stream: UnixStream, tx: Sender<Value>, stop: Arc<AtomicBool>
             break;
         }
         let stream_fd = stream.as_fd();
-        let mut fds = [PollFd::new(&stream_fd, PollFlags::IN | PollFlags::HUP | PollFlags::ERR)];
+        let mut fds = [PollFd::new(
+            &stream_fd,
+            PollFlags::IN | PollFlags::HUP | PollFlags::ERR,
+        )];
         match poll(&mut fds, Some(&timespec(Duration::from_millis(50)))) {
             Ok(_) => {}
             Err(Errno::INTR) => {}
@@ -700,14 +704,20 @@ pub fn wait_until(mut predicate: impl FnMut() -> bool, timeout: Duration) -> boo
 
 pub fn call_method_and_args(value: &Value) -> (String, Value) {
     let call = value.get("call").unwrap();
-    let method = call.get("method").and_then(Value::as_str).unwrap().to_owned();
+    let method = call
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_owned();
     let args = call.get("args").cloned().unwrap_or(Value::Null);
     (method, args)
 }
 
 pub fn ui_command(path: &std::path::Path, value: Value) {
     let mut stream = UnixStream::connect(path).unwrap();
-    stream.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
     stream.write_all(value.to_string().as_bytes()).unwrap();
     stream.write_all(b"\n").unwrap();
     stream.flush().unwrap();
@@ -726,17 +736,40 @@ pub fn read_available(fd: BorrowedFd<'_>) {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineLog {
-    Warm { ears: bool, voice: bool, eyes: bool, omni: bool },
+    Warm {
+        ears: bool,
+        eyes: bool,
+        omni: bool,
+    },
     Unload,
-    Listen { mode: String, down: bool },
-    Speak { text: String },
-    Cut,
-    Ocr { window: u64, width: u32, height: u32 },
+    Listen {
+        mode: String,
+        down: bool,
+    },
+    Ocr {
+        window: u64,
+        width: u32,
+        height: u32,
+    },
     Status,
-    OmniText { t_ns: u64, text: String },
-    OmniAsk { id: u64, question: String },
-    OmniDecode { reason: String },
-    OmniFrame { t_ns: u64, width: u32, height: u32 },
+    OmniText {
+        t_ns: u64,
+        text: String,
+    },
+    OmniAsk {
+        id: u64,
+        question: String,
+        grammar: Option<String>,
+    },
+    OmniDecode {
+        reason: String,
+    },
+    OmniFrame {
+        t_ns: u64,
+        width: u32,
+        height: u32,
+        data: Vec<u8>,
+    },
 }
 
 type FeedbackSlot = Arc<std::sync::Mutex<Option<Producer<EngineFeedback>>>>;
@@ -748,6 +781,8 @@ pub struct FakeEngine {
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_answer: Arc<std::sync::Mutex<Option<String>>>,
+    placements: Arc<std::sync::Mutex<Placements>>,
+    vram: Arc<std::sync::Mutex<VramStatus>>,
     stop: Arc<AtomicBool>,
     stop_fd: OwnedFd,
     accept: Option<JoinHandle<()>>,
@@ -762,11 +797,10 @@ impl FakeEngine {
         let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
         let feedback: FeedbackSlot = Arc::new(std::sync::Mutex::new(None));
         let detection = Arc::new(std::sync::Mutex::new((10, 10, 40, 20)));
-        let listen_gate = Arc::new((
-            std::sync::Mutex::new(true),
-            std::sync::Condvar::new(),
-        ));
+        let listen_gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
         let omni_answer = Arc::new(std::sync::Mutex::new(None));
+        let placements = Arc::new(std::sync::Mutex::new(Placements::default()));
+        let vram = Arc::new(std::sync::Mutex::new(VramStatus::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let stop_fd = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).unwrap();
         let accept_stop = stop.clone();
@@ -776,6 +810,8 @@ impl FakeEngine {
         let accept_detection = detection.clone();
         let accept_gate = listen_gate.clone();
         let accept_omni_answer = omni_answer.clone();
+        let accept_placements = placements.clone();
+        let accept_vram = vram.clone();
         let accept = thread::Builder::new()
             .name("fake-engine".to_owned())
             .spawn(move || {
@@ -786,6 +822,8 @@ impl FakeEngine {
                     accept_detection,
                     accept_gate,
                     accept_omni_answer,
+                    accept_placements,
+                    accept_vram,
                     accept_stop,
                     accept_fd,
                 );
@@ -798,6 +836,8 @@ impl FakeEngine {
             detection,
             listen_gate,
             omni_answer,
+            placements,
+            vram,
             stop,
             stop_fd,
             accept: Some(accept),
@@ -819,6 +859,14 @@ impl FakeEngine {
 
     pub fn set_omni_answer(&self, text: Option<&str>) {
         *self.omni_answer.lock().unwrap() = text.map(str::to_owned);
+    }
+
+    pub fn set_placements(&self, placements: Placements) {
+        *self.placements.lock().unwrap() = placements;
+    }
+
+    pub fn set_vram(&self, vram: VramStatus) {
+        *self.vram.lock().unwrap() = vram;
     }
 
     pub fn emit(&self, event: EngineFeedback) -> bool {
@@ -867,6 +915,8 @@ fn engine_accept_loop(
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_answer: Arc<std::sync::Mutex<Option<String>>>,
+    placements: Arc<std::sync::Mutex<Placements>>,
+    vram: Arc<std::sync::Mutex<VramStatus>>,
     stop: Arc<AtomicBool>,
     stop_fd: OwnedFd,
 ) {
@@ -901,6 +951,8 @@ fn engine_accept_loop(
                     let connection_detection = detection.clone();
                     let connection_gate = listen_gate.clone();
                     let connection_omni_answer = omni_answer.clone();
+                    let connection_placements = placements.clone();
+                    let connection_vram = vram.clone();
                     let connection_stop = stop.clone();
                     let _ = thread::Builder::new()
                         .name("fake-engine-conn".to_owned())
@@ -912,6 +964,8 @@ fn engine_accept_loop(
                                 connection_detection,
                                 connection_gate,
                                 connection_omni_answer,
+                                connection_placements,
+                                connection_vram,
                                 connection_stop,
                             );
                         });
@@ -924,6 +978,7 @@ fn engine_accept_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn engine_conn_loop(
     stream: UnixStream,
     logs: Arc<std::sync::Mutex<Vec<EngineLog>>>,
@@ -931,6 +986,8 @@ fn engine_conn_loop(
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_answer: Arc<std::sync::Mutex<Option<String>>>,
+    placements: Arc<std::sync::Mutex<Placements>>,
+    vram: Arc<std::sync::Mutex<VramStatus>>,
     stop: Arc<AtomicBool>,
 ) {
     let Ok((hello, fds, leftover)) = protocol::recv_hello(&stream) else {
@@ -954,23 +1011,26 @@ fn engine_conn_loop(
         return;
     }
     let mut ears_loaded = false;
-    let mut voice_loaded = false;
     let mut eyes_loaded = false;
     let mut omni_loaded = false;
     let mut always_listening = false;
     let mut ptt = false;
     let mut pending_screen: VecDeque<(u64, u32, u32, u32, u64)> = VecDeque::new();
-    let mut omni_decoding = false;
     loop {
         while let Some(desc) = screen.pop() {
             if desc.kind == media::kind::SCREEN_TILE
                 && desc.flags & (media::flags::THUMBNAIL | protocol::MEDIA_FLAG_OMNI) != 0
             {
                 if desc.flags & protocol::MEDIA_FLAG_OMNI != 0 {
+                    let data = pool
+                        .data(desc.slot, desc.byte_len)
+                        .map(|bytes| bytes.to_vec())
+                        .unwrap_or_default();
                     logs.lock().unwrap().push(EngineLog::OmniFrame {
                         t_ns: desc.pts_ns,
                         width: desc.width,
                         height: desc.height,
+                        data,
                     });
                 }
                 let _ = pool.release(desc.slot, desc.seq);
@@ -993,12 +1053,9 @@ fn engine_conn_loop(
             };
             let response = match command {
                 EngineCommand::Hello { .. } => EngineResponse::error("already greeted"),
-                EngineCommand::Warm { ears, voice, eyes, omni } => {
+                EngineCommand::Warm { ears, eyes, omni } => {
                     if ears {
                         ears_loaded = true;
-                    }
-                    if voice {
-                        voice_loaded = true;
                     }
                     if eyes {
                         eyes_loaded = true;
@@ -1006,25 +1063,27 @@ fn engine_conn_loop(
                     if omni {
                         omni_loaded = true;
                     }
-                    logs.lock().unwrap().push(EngineLog::Warm { ears, voice, eyes, omni });
+                    logs.lock()
+                        .unwrap()
+                        .push(EngineLog::Warm { ears, eyes, omni });
                     let mut response = EngineResponse::ok();
                     response.residency = Some(Residency {
                         ears: ears_loaded,
-                        voice: voice_loaded,
                         eyes: eyes_loaded,
                         omni: omni_loaded,
-                        ..Default::default()
+                        placements: *placements.lock().unwrap(),
                     });
+                    response.vram = Some(*vram.lock().unwrap());
                     response
                 }
                 EngineCommand::Unload => {
                     ears_loaded = false;
-                    voice_loaded = false;
                     eyes_loaded = false;
                     omni_loaded = false;
                     logs.lock().unwrap().push(EngineLog::Unload);
                     let mut response = EngineResponse::ok();
                     response.residency = Some(Residency::default());
+                    response.vram = Some(*vram.lock().unwrap());
                     response
                 }
                 EngineCommand::Listen { mode, down } => {
@@ -1054,21 +1113,7 @@ fn engine_conn_loop(
                     }
                     EngineResponse::ok()
                 }
-                EngineCommand::Speak { text, .. } => {
-                    logs.lock().unwrap().push(EngineLog::Speak { text });
-                    EngineResponse::ok()
-                }
-                EngineCommand::Cut => {
-                    logs.lock().unwrap().push(EngineLog::Cut);
-                    if omni_decoding {
-                        omni_decoding = false;
-                        if let Some(producer) = feedback.lock().unwrap().as_mut() {
-                            let _ = producer.push(EngineFeedback::omni_done(true, 1));
-                            producer.notify();
-                        }
-                    }
-                    EngineResponse::ok()
-                }
+                EngineCommand::OmniCancel => EngineResponse::ok(),
                 EngineCommand::Ocr { window } => {
                     let found = pending_screen
                         .iter()
@@ -1107,17 +1152,27 @@ fn engine_conn_loop(
                 }
                 EngineCommand::Embed { .. } => {
                     let mut response = EngineResponse::ok();
-                    response.vectors = Some(EmbedVectors { images: Vec::new(), texts: Vec::new() });
+                    response.vectors = Some(EmbedVectors {
+                        images: Vec::new(),
+                        texts: Vec::new(),
+                    });
                     response
                 }
                 EngineCommand::OmniText { t_ns, text } => {
-                    logs.lock().unwrap().push(EngineLog::OmniText { t_ns, text });
+                    logs.lock()
+                        .unwrap()
+                        .push(EngineLog::OmniText { t_ns, text });
                     EngineResponse::ok()
                 }
-                EngineCommand::OmniAsk { id, question } => {
+                EngineCommand::OmniAsk {
+                    id,
+                    question,
+                    grammar,
+                } => {
                     logs.lock().unwrap().push(EngineLog::OmniAsk {
                         id,
                         question: question.clone(),
+                        grammar: grammar.clone(),
                     });
                     let answer = omni_answer.lock().unwrap().clone();
                     if let Some(answer) = answer
@@ -1130,7 +1185,6 @@ fn engine_conn_loop(
                 }
                 EngineCommand::OmniDecode { reason } => {
                     logs.lock().unwrap().push(EngineLog::OmniDecode { reason });
-                    omni_decoding = true;
                     if let Some(producer) = feedback.lock().unwrap().as_mut() {
                         let _ = producer.push(EngineFeedback::omni_token("tok", 1));
                         producer.notify();
@@ -1142,12 +1196,12 @@ fn engine_conn_loop(
                     let mut response = EngineResponse::ok();
                     response.residency = Some(Residency {
                         ears: ears_loaded,
-                        voice: voice_loaded,
                         eyes: eyes_loaded,
                         omni: omni_loaded,
-                        ..Default::default()
+                        placements: *placements.lock().unwrap(),
                     });
                     response.listening = Some(always_listening || ptt);
+                    response.vram = Some(*vram.lock().unwrap());
                     response
                 }
             };
@@ -1159,7 +1213,10 @@ fn engine_conn_loop(
             return;
         }
         let stream_fd = control.stream().as_fd();
-        let mut fds = [PollFd::new(&stream_fd, PollFlags::IN | PollFlags::HUP | PollFlags::ERR)];
+        let mut fds = [PollFd::new(
+            &stream_fd,
+            PollFlags::IN | PollFlags::HUP | PollFlags::ERR,
+        )];
         match poll(&mut fds, Some(&timespec(Duration::from_millis(50)))) {
             Ok(0) => {}
             Ok(_) => {}

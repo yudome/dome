@@ -9,6 +9,7 @@ pub mod diag;
 pub mod engine;
 pub mod omni;
 pub mod plugin;
+pub mod point;
 pub mod shared;
 pub mod ui;
 pub mod util;
@@ -16,19 +17,22 @@ pub mod util;
 use std::fs;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use lupa_agent::{Config as OrchestratorConfig, FastCommand, InputOpSink, Orchestrator, StateSink};
+use lupa_agent::{
+    Config as OrchestratorConfig, FastCommand, InputOpSink, Orchestrator, Pointer, StateSink,
+    ToolToggle,
+};
 use lupa_eyes::{Detection, Rect};
 use lupa_hands::{ctrl, fb};
 use lupa_intents::{ArgSpec, CommandId, LanguagePack};
 use lupa_mcp::{ShutdownHandle, UnixServer};
-use lupa_mind::{Backend, Client, OpencodeBackend, default_model_path};
+use lupa_mind::Backend;
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
 use serde_json::{Value, json};
 
@@ -40,10 +44,16 @@ use crate::plugin::{FeedbackEvent, PluginLink};
 use crate::shared::Shared;
 use crate::util::{Mailbox, Shutdown, timespec};
 
-const DEFAULT_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
-
 fn default_omni() -> bool {
-    default_model_path().is_some_and(|path| path.exists())
+    if let Some(path) = std::env::var_os("LUPA_OMNI_MODEL").filter(|value| !value.is_empty()) {
+        return PathBuf::from(path).exists();
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join(".local/share/lupa/models/omni/gemma-4-E2B-it-Q4_0.gguf")
+        .exists()
 }
 
 pub use capture::WindowSpec;
@@ -58,11 +68,6 @@ pub struct Config {
     pub engine_socket: Option<PathBuf>,
     pub engine_bin: Option<PathBuf>,
     pub backend: Option<Arc<dyn Backend + Send + Sync>>,
-    pub model: Option<String>,
-    pub local_model: Option<PathBuf>,
-    pub local_ngl: Option<u32>,
-    pub local_binary: Option<PathBuf>,
-    pub force_local: bool,
     pub log_dir: Option<PathBuf>,
     pub window_lister: Option<WindowLister>,
     pub omni: bool,
@@ -71,6 +76,10 @@ pub struct Config {
     pub a11y_timeout: Duration,
     pub a11y_provider: Option<Arc<dyn a11y::A11yProvider>>,
     pub act_via_a11y: bool,
+    pub bubble_status_interval: Duration,
+    pub stroke_ttl: Duration,
+    pub stroke_fade: Duration,
+    pub point_radius: f32,
     pub capture: bool,
     pub audio_capture: bool,
     pub plugin_timeout: Duration,
@@ -88,11 +97,6 @@ impl Default for Config {
             engine_socket: None,
             engine_bin: None,
             backend: None,
-            model: None,
-            local_model: None,
-            local_ngl: None,
-            local_binary: None,
-            force_local: false,
             log_dir: None,
             window_lister: None,
             omni: default_omni(),
@@ -101,6 +105,10 @@ impl Default for Config {
             a11y_timeout: Duration::from_millis(500),
             a11y_provider: None,
             act_via_a11y: false,
+            bubble_status_interval: Duration::from_millis(1500),
+            stroke_ttl: point::DEFAULT_STROKE_TTL,
+            stroke_fade: point::DEFAULT_STROKE_FADE,
+            point_radius: point::DEFAULT_POINT_RADIUS,
             capture: true,
             audio_capture: true,
             plugin_timeout: Duration::from_millis(500),
@@ -137,27 +145,87 @@ fn arg_kind(arg: ArgSpec) -> &'static str {
 }
 
 fn register_fast_commands(orchestrator: &Orchestrator) -> Vec<Value> {
+    struct Spec {
+        id: CommandId,
+        key: &'static str,
+        label: &'static str,
+        arg: ArgSpec,
+        kind: Option<FastCommand>,
+        tool: bool,
+        icon: Option<&'static str>,
+    }
     let pack = LanguagePack::english();
     let specs = [
-        (CommandId(1), "click", "Click", ArgSpec::Target, FastCommand::ClickTarget),
-        (CommandId(2), "press", "Press", ArgSpec::Number, FastCommand::ClickNumber),
-        (CommandId(3), "type", "Type", ArgSpec::Text, FastCommand::TypeText),
+        Spec {
+            id: CommandId(1),
+            key: "click",
+            label: "Click",
+            arg: ArgSpec::Target,
+            kind: Some(FastCommand::ClickTarget),
+            tool: false,
+            icon: None,
+        },
+        Spec {
+            id: CommandId(2),
+            key: "press",
+            label: "Press",
+            arg: ArgSpec::Number,
+            kind: Some(FastCommand::ClickNumber),
+            tool: false,
+            icon: None,
+        },
+        Spec {
+            id: CommandId(3),
+            key: "type",
+            label: "Type",
+            arg: ArgSpec::Text,
+            kind: Some(FastCommand::TypeText),
+            tool: false,
+            icon: None,
+        },
+        Spec {
+            id: CommandId(4),
+            key: "point",
+            label: "Point",
+            arg: ArgSpec::Text,
+            kind: Some(FastCommand::Point),
+            tool: false,
+            icon: None,
+        },
+        Spec {
+            id: CommandId(5),
+            key: "draw",
+            label: "Draw",
+            arg: ArgSpec::None,
+            kind: None,
+            tool: true,
+            icon: Some("nf-md-pencil"),
+        },
     ];
     let mut commands = Vec::with_capacity(specs.len());
-    for (id, key, label, arg, kind) in specs {
-        orchestrator.register_fast_command(id, key, arg, kind);
-        let mut phrases: Vec<String> = pack.phrases_for(key).map(str::to_owned).collect();
-        if phrases.is_empty() {
-            phrases.push(key.to_owned());
+    for spec in specs {
+        if let Some(kind) = spec.kind {
+            orchestrator.register_fast_command(spec.id, spec.key, spec.arg, kind);
         }
-        let risky = lupa_agent::find_risky_keyword(key).is_some();
-        commands.push(json!({
-            "id": key,
-            "label": label,
+        let mut phrases: Vec<String> = pack.phrases_for(spec.key).map(str::to_owned).collect();
+        if phrases.is_empty() {
+            phrases.push(spec.key.to_owned());
+        }
+        let risky = lupa_agent::find_risky_keyword(spec.key).is_some();
+        let mut entry = json!({
+            "id": spec.key,
+            "label": spec.label,
             "phrases": phrases,
-            "arg": arg_kind(arg),
-            "risky": risky
-        }));
+            "arg": arg_kind(spec.arg),
+            "risky": risky,
+            "tool": spec.tool
+        });
+        if let Some(icon) = spec.icon
+            && let Some(object) = entry.as_object_mut()
+        {
+            object.insert("icon".to_owned(), Value::String(icon.to_owned()));
+        }
+        commands.push(entry);
     }
     commands
 }
@@ -167,32 +235,6 @@ fn runtime_dir() -> PathBuf {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"))
-}
-
-fn build_backend(config: &Config, log_dir: &Path) -> Arc<dyn Backend + Send + Sync> {
-    let force = brain::force_local(config.force_local);
-    let primary: Option<Arc<dyn Backend + Send + Sync>> = if force {
-        None
-    } else {
-        let model = config.model.clone().unwrap_or_else(|| DEFAULT_MODEL.to_owned());
-        match Client::discover(Duration::from_secs(2))
-            .and_then(|client| OpencodeBackend::from_client(client, model))
-        {
-            Ok(backend) => Some(Arc::new(backend.with_timeout(Duration::from_secs(60)))),
-            Err(error) => {
-                diag::line(log_dir, "lupa.log", &format!("opencode unavailable: {error}"));
-                None
-            }
-        }
-    };
-    brain::build(
-        config.force_local,
-        config.local_model.clone(),
-        config.local_binary.clone(),
-        config.local_ngl,
-        primary,
-        log_dir,
-    )
 }
 
 struct AppPaths {
@@ -229,6 +271,7 @@ impl App {
         let log_dir = config.log_dir.clone().unwrap_or_else(diag::default_dir);
         let shutdown = Shutdown::new().map_err(AppError::from)?;
         let capture_wake = Mailbox::new().map_err(AppError::from)?;
+        let ink_wake = Mailbox::new().map_err(AppError::from)?;
         let (feedback_tx, feedback_rx) = mpsc::channel();
         let mut threads: Vec<JoinHandle<()>> = Vec::new();
         let (daemon, daemon_handle) =
@@ -251,24 +294,41 @@ impl App {
             shutdown.clone(),
             log_dir.clone(),
             capture_wake,
+            ink_wake,
         ));
-        let inner_backend = config
-            .backend
-            .clone()
-            .unwrap_or_else(|| build_backend(&config, &log_dir));
+        {
+            let shared = shared.clone();
+            let shutdown = shutdown.clone();
+            let handle = thread::Builder::new()
+                .name("lupa-ink".to_owned())
+                .spawn(move || point::ink_loop(shared, shutdown))
+                .map_err(|error| AppError(error.to_string()))?;
+            threads.push(handle);
+        }
+        let inner_backend = config.backend.clone().unwrap_or_else(|| {
+            Arc::new(brain::EngineBackend::new(shared.clone()))
+                as Arc<dyn Backend + Send + Sync>
+        });
         let direct_actions = Arc::new(omni::DirectActions::new());
-        let speak_shared = shared.clone();
-        let speak: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |text: &str| {
-            if let Some(engine) = speak_shared.engine() {
-                let _ = engine.speak(text);
-            }
+        shared.set_direct_actions(direct_actions.clone());
+        let say_shared = shared.clone();
+        let say: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |text: &str| {
+            let _ = say_shared.say_for_current_thread(text);
         });
         let backend: Arc<dyn Backend + Send + Sync> = Arc::new(
-            omni::DirectActionBackend::new(inner_backend, direct_actions.clone(), speak),
+            omni::DirectActionBackend::new(inner_backend, direct_actions.clone(), say),
         );
         let mut orchestrator_config = config.orchestrator.clone();
         if orchestrator_config.delegator.is_none() {
             orchestrator_config.delegator = Some(Arc::new(HarnessDelegator::new(shared.clone())));
+        }
+        if orchestrator_config.pointer.is_none() {
+            let pointer: Arc<dyn Pointer> = shared.clone();
+            orchestrator_config.pointer = Some(pointer);
+        }
+        if orchestrator_config.tool.is_none() {
+            let tool: Arc<dyn ToolToggle> = shared.clone();
+            orchestrator_config.tool = Some(tool);
         }
         let input_sink: Arc<dyn InputOpSink> = shared.clone();
         let state_sink: Arc<dyn StateSink> = shared.clone();
@@ -281,6 +341,9 @@ impl App {
         let commands = register_fast_commands(&orchestrator);
         shared.set_commands(commands);
         shared.set_a11y_config(config.act_via_a11y);
+        shared.set_bubble_status_interval(config.bubble_status_interval);
+        shared.set_stroke_timing(config.stroke_ttl, config.stroke_fade);
+        shared.set_point_radius(config.point_radius);
         let a11y_handle = if config.a11y || config.a11y_provider.is_some() {
             match a11y::spawn(
                 config.a11y_provider.clone(),
@@ -411,7 +474,7 @@ impl App {
         }
         self.shared.log_app("lupa stopping");
         if let Some(engine) = self.shared.engine() {
-            let _ = engine.cut();
+            let _ = engine.omni_cancel();
         }
         self.orchestrator.stop_all();
         self.shared.release_held();
@@ -457,7 +520,7 @@ fn feedback_handler_loop(
                 fb::CONTROL => match record.code {
                     ctrl::STOP => {
                         if let Some(engine) = shared.engine() {
-                            let _ = engine.cut();
+                            let _ = engine.omni_cancel();
                         }
                         orchestrator.stop_all();
                         shared.release_held();
@@ -465,7 +528,7 @@ fn feedback_handler_loop(
                     }
                     ctrl::KILL => {
                         if let Some(engine) = shared.engine() {
-                            let _ = engine.cut();
+                            let _ = engine.omni_cancel();
                         }
                         orchestrator.hard_kill();
                         shared.release_held();

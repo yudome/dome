@@ -3,14 +3,14 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use lupa_agent::Orchestrator;
 use lupa_ears::capture::Capture;
-use lupa_engine::{EngineClient, EngineConfig, EngineEvent, Listen, Residency};
+use lupa_engine::{EngineClient, EngineConfig, EngineEvent, EngineStatus, Listen, Residency};
 use lupa_eyes::{ElementKind, Rect, Rgba};
 use lupa_mind::Action;
 
@@ -33,9 +33,18 @@ struct PendingOcr {
     cv: Condvar,
 }
 
+enum AskKind {
+    Triage {
+        request: String,
+        window: u64,
+    },
+    Completion {
+        reply: SyncSender<Result<String, String>>,
+    },
+}
+
 struct PendingAsk {
-    request: String,
-    window: u64,
+    kind: AskKind,
     deadline: Instant,
 }
 
@@ -45,11 +54,20 @@ enum OmniDecision {
     Pass,
 }
 
-fn omni_ask_prompt(request: &str) -> String {
-    format!(
-        "User request: {}\n\nReply with exactly one of:\nACT: <action>\nSAY: <text>\nPASS\nUse ACT only for one action in this grammar: click #N, type #N \"...\", key chord, scroll #N direction amount, wait text \"...\", delegate \"...\", say \"...\", done. Use SAY for a short spoken reply to a question. Use PASS if the request should go to the slower planner.",
+const OMNI_TRIAGE_GRAMMAR: &str = "root ::= \"ACT: \" line | \"SAY: \" line | \"PASS\"\nline ::= [^\\n]+\n";
+
+fn omni_ask_prompt(request: &str, context: Option<&str>) -> String {
+    let mut prompt = format!(
+        "User request: {}\n\nReply with exactly one of:\nACT: <action>\nSAY: <text>\nPASS\nUse ACT only for one action in this grammar: click #N, type #N \"...\", key chord, scroll #N direction amount, wait text \"...\", delegate \"...\", say \"...\", point \"target\", tool ID on|off, done. Use SAY for a short spoken reply to a question. Use PASS if the request should go to the slower planner.",
         request.trim()
-    )
+    );
+    if let Some(context) = context
+        && !context.trim().is_empty()
+    {
+        prompt.push_str("\n\n");
+        prompt.push_str(context);
+    }
+    prompt
 }
 
 fn parse_omni_answer(text: &str) -> OmniDecision {
@@ -69,10 +87,7 @@ enum EngineJob {
         shared: Arc<Shared>,
         fallback: bool,
     },
-    Speak {
-        text: String,
-    },
-    Cut,
+    OmniCancel,
 }
 
 struct EngineInner {
@@ -164,24 +179,17 @@ fn connect_engine(
 }
 
 impl EngineInner {
-    fn ensure_loaded(
-        &self,
-        ears: bool,
-        voice: bool,
-        eyes: bool,
-        omni: bool,
-    ) -> Result<(), String> {
+    fn ensure_loaded(&self, ears: bool, eyes: bool, omni: bool) -> Result<(), String> {
         let loaded = *self.loaded.lock().unwrap();
         let need_ears = ears && !loaded.ears;
-        let need_voice = voice && !loaded.voice;
         let need_eyes = eyes && !loaded.eyes;
         let need_omni = omni && !loaded.omni;
-        if !need_ears && !need_voice && !need_eyes && !need_omni {
+        if !need_ears && !need_eyes && !need_omni {
             return Ok(());
         }
         let residency = self
             .client
-            .warm_with(need_ears, need_voice, need_eyes, need_omni)
+            .warm_with(need_ears, need_eyes, need_omni)
             .map_err(|error| error.to_string())?;
         *self.loaded.lock().unwrap() = residency;
         Ok(())
@@ -195,7 +203,7 @@ impl EngineInner {
         self.omni_enabled && self.omni_loaded()
     }
 
-    fn listen_now(&self, mode: Listen) -> Result<bool, String> {
+    fn listen_now(&self, mode: Listen) -> Result<EngineStatus, String> {
         let activating = match mode {
             Listen::Off => false,
             Listen::Ptt(down) => down,
@@ -203,7 +211,7 @@ impl EngineInner {
         };
         if activating
             && self.omni_enabled
-            && let Err(error) = self.ensure_loaded(true, false, false, true)
+            && let Err(error) = self.ensure_loaded(true, false, true)
         {
             diag::line(
                 &self.log_dir,
@@ -216,14 +224,7 @@ impl EngineInner {
             .map_err(|error| error.to_string())?;
         let status = self.client.status().map_err(|error| error.to_string())?;
         *self.loaded.lock().unwrap() = status.residency;
-        Ok(status.listening)
-    }
-
-    fn speak_now(&self, text: &str) -> Result<(), String> {
-        self.ensure_loaded(false, true, false, false)?;
-        self.client.speak(text).map_err(|error| error.to_string())?;
-        self.push_text(lupa_core::clock::now_ns(), &format!("lupa: {text}"));
-        Ok(())
+        Ok(status)
     }
 
     fn push_text(&self, t_ns: u64, text: &str) {
@@ -235,24 +236,62 @@ impl EngineInner {
         }
     }
 
-    fn ask_omni(&self, request: &str, window: u64) -> Result<u64, String> {
+    fn ask_omni(&self, request: &str, window: u64, context: Option<&str>) -> Result<u64, String> {
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         let mut pending = self.pending_asks.lock().unwrap();
-        pending.clear();
+        pending.retain(|_, ask| !matches!(ask.kind, AskKind::Triage { .. }));
         pending.insert(
             id,
             PendingAsk {
-                request: request.to_owned(),
-                window,
+                kind: AskKind::Triage {
+                    request: request.to_owned(),
+                    window,
+                },
                 deadline: Instant::now() + self.ask_timeout,
             },
         );
         drop(pending);
-        match self.client.omni_ask(id, &omni_ask_prompt(request)) {
+        match self.client.omni_ask_with(
+            id,
+            &omni_ask_prompt(request, context),
+            Some(OMNI_TRIAGE_GRAMMAR),
+        ) {
             Ok(()) => Ok(id),
             Err(error) => {
                 self.pending_asks.lock().unwrap().remove(&id);
                 Err(error.to_string())
+            }
+        }
+    }
+
+    fn ask_completion(
+        &self,
+        question: &str,
+        grammar: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        if !self.omni_loaded() {
+            self.ensure_loaded(false, false, true)?;
+        }
+        let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
+        let (reply, receiver) = mpsc::sync_channel(1);
+        let deadline = Instant::now() + timeout;
+        self.pending_asks.lock().unwrap().insert(
+            id,
+            PendingAsk {
+                kind: AskKind::Completion { reply },
+                deadline,
+            },
+        );
+        if let Err(error) = self.client.omni_ask_with(id, question, grammar) {
+            self.pending_asks.lock().unwrap().remove(&id);
+            return Err(error.to_string());
+        }
+        match receiver.recv_timeout(timeout) {
+            Ok(result) => result,
+            Err(_) => {
+                self.pending_asks.lock().unwrap().remove(&id);
+                Err("omni timeout".to_owned())
             }
         }
     }
@@ -274,10 +313,6 @@ impl EngineInner {
             .collect()
     }
 
-    fn cancel_asks(&self) {
-        self.pending_asks.lock().unwrap().clear();
-    }
-
     fn stream_id(&self, window: u64) -> u32 {
         let mut windows = self.windows.lock().unwrap();
         if let Some(id) = windows.get(&window) {
@@ -294,7 +329,7 @@ impl EngineInner {
     }
 
     fn ocr_frame(&self, window: u64, frame: &Rgba) -> Result<Vec<EngineDetection>, String> {
-        self.ensure_loaded(false, false, true, false)?;
+        self.ensure_loaded(false, true, false)?;
         let stream = self.stream_id(window);
         let pending = Arc::new(PendingOcr {
             window: u64::from(stream),
@@ -362,25 +397,16 @@ impl EngineHandle {
             .map_err(|error| error.to_string())
     }
 
-    pub fn speak(&self, text: &str) -> Result<(), String> {
-        self.inner
-            .job_tx
-            .send(EngineJob::Speak {
-                text: text.to_owned(),
-            })
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn cut(&self) -> Result<(), String> {
-        self.inner.cancel_asks();
-        self.inner
-            .job_tx
-            .send(EngineJob::Cut)
-            .map_err(|error| error.to_string())
-    }
-
     pub fn omni_loaded(&self) -> bool {
         self.inner.omni_loaded()
+    }
+
+    pub fn omni_available(&self) -> bool {
+        self.inner.omni_enabled || self.inner.omni_loaded()
+    }
+
+    pub fn ensure_omni_loaded(&self) -> Result<(), String> {
+        self.inner.ensure_loaded(false, false, true)
     }
 
     pub fn omni_text(&self, t_ns: u64, text: &str) -> Result<(), String> {
@@ -399,6 +425,22 @@ impl EngineHandle {
             .send_omni_frame(t_ns, frame)
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    pub fn omni_cancel(&self) -> Result<(), String> {
+        self.inner
+            .job_tx
+            .send(EngineJob::OmniCancel)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn ask_gemma(
+        &self,
+        question: &str,
+        grammar: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        self.inner.ask_completion(question, grammar, timeout)
     }
 
     pub fn ocr_frame(
@@ -443,8 +485,14 @@ pub fn start(
         .as_ref()
         .map(|status| status.residency)
         .unwrap_or_default();
-    if loaded.omni {
-        shared.update_state(|state| state.omni_loaded = true);
+    if let Some(status) = &initial_status {
+        let loaded = status.residency;
+        let vram = status.vram;
+        shared.update_state(move |state| {
+            state.omni_loaded = loaded.omni;
+            state.placements = loaded.placements;
+            state.vram = vram;
+        });
     }
     let (job_tx, job_rx) = mpsc::channel();
     let inner = Arc::new(EngineInner {
@@ -520,30 +568,36 @@ fn command_loop(
                 shared,
                 fallback,
             }) => match inner.listen_now(mode) {
-                Ok(listening) => {
-                    let omni = inner.omni_loaded();
+                Ok(status) => {
+                    let omni = status.residency.omni;
+                    let placements = status.residency.placements;
+                    let vram = status.vram;
+                    let listening = status.listening;
                     shared.update_state(move |state| {
                         state.listening = listening;
                         state.omni_loaded = omni;
+                        state.placements = placements;
+                        state.vram = vram;
                     });
                 }
                 Err(error) => {
                     diag::line(shared.log_dir(), "lupa.log", &format!("engine listen: {error}"));
                     let omni = inner.omni_loaded();
+                    let loaded = *inner.loaded.lock().unwrap();
                     shared.update_state(move |state| {
                         state.listening = fallback;
                         state.omni_loaded = omni;
+                        state.placements = loaded.placements;
                     });
                 }
             },
-            Ok(EngineJob::Speak { text }) => {
-                if let Err(error) = inner.speak_now(&text) {
-                    diag::line(&inner.log_dir, "lupa.log", &format!("engine speak: {error}"));
-                }
-            }
-            Ok(EngineJob::Cut) => {
-                if let Err(error) = inner.client.cut() {
-                    diag::line(&inner.log_dir, "lupa.log", &format!("engine cut: {error}"));
+            Ok(EngineJob::OmniCancel) => {
+                if let Err(error) = inner.client.omni_cancel() {
+                    diag::line(
+                        &inner.log_dir,
+                        "lupa.log",
+                        &format!("engine omni cancel: {error}"),
+                    );
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -619,6 +673,7 @@ fn submit_slow(shared: &Arc<Shared>, orchestrator: &Arc<Orchestrator>, text: Str
         });
 }
 
+#[allow(unreachable_patterns)]
 fn engine_event_loop(
     inner: Arc<EngineInner>,
     shared: Arc<Shared>,
@@ -626,33 +681,25 @@ fn engine_event_loop(
     shutdown: Shutdown,
 ) {
     let events = inner.client.events();
-    let mut speaking = false;
     loop {
         if shutdown.is_set() {
             break;
         }
         let event = events.recv_timeout(Duration::from_millis(100));
         for ask in inner.expire_asks() {
-            diag::line(&inner.log_dir, "lupa.log", "omni ask timed out");
-            submit_slow(&shared, &orchestrator, ask.request);
+            match ask.kind {
+                AskKind::Triage { request, .. } => {
+                    diag::line(&inner.log_dir, "lupa.log", "omni ask timed out");
+                    submit_slow(&shared, &orchestrator, request);
+                }
+                AskKind::Completion { reply } => {
+                    let _ = reply.send(Err("omni timeout".to_owned()));
+                }
+            }
         }
         let Some(event) = event else {
             continue;
         };
-        if speaking
-            && matches!(
-                event,
-                EngineEvent::Wake { .. } | EngineEvent::Partial { .. } | EngineEvent::Final { .. }
-            )
-        {
-            inner.cancel_asks();
-            let _ = inner.job_tx.send(EngineJob::Cut);
-            speaking = false;
-            shared.update_state(|state| {
-                state.speaking = false;
-                state.tts_levels = [0.0; 5];
-            });
-        }
         match event {
             EngineEvent::Partial {
                 text,
@@ -660,6 +707,9 @@ fn engine_event_loop(
                 confidence,
                 ..
             } => {
+                if !text.trim().is_empty() {
+                    shared.clear_lupa_strokes();
+                }
                 shared.update_state(|state| {
                     state.partial = truncate_bytes(&text, 1000).to_owned();
                 });
@@ -669,25 +719,47 @@ fn engine_event_loop(
                 }
             }
             EngineEvent::Final { text, t_ns } => {
+                shared.clear_lupa_strokes();
                 shared.update_state(|state| {
                     state.transcript = truncate_bytes(&text, 4000).to_owned();
                     state.partial.clear();
                 });
                 inner.push_text(t_ns, &format!("user: {text}"));
                 if !orchestrator.is_locked() && !text.trim().is_empty() {
-                    let target = shared.target_window();
-                    let handled = orchestrator.fast_path_final(&text, target);
-                    orchestrator.reset_fast_path();
-                    if handled {
+                    if shared.toggle_tool_intent(&text) {
                         continue;
                     }
+                    let target = shared.target_window();
                     let window = if target != 0 {
                         target
                     } else {
                         shared.plan_windows().into_iter().next().unwrap_or(0)
                     };
+                    shared.prepare_request_ink(window);
+                    if let Some(element) = shared.click_this_target(&text, window) {
+                        inner.direct_actions.submit(
+                            &orchestrator,
+                            format!("click #{}", element.0),
+                            window,
+                            &text,
+                        );
+                        shared.clear_active_ink();
+                        continue;
+                    }
+                    let handled = orchestrator.fast_path_final(&text, target);
+                    orchestrator.reset_fast_path();
+                    if handled {
+                        shared.clear_active_ink();
+                        continue;
+                    }
                     if inner.omni_ready() {
-                        match inner.ask_omni(&text, window) {
+                        if let Some(frame) = shared.composite_ink_frame(window) {
+                            let _ = inner
+                                .client
+                                .send_omni_frame(lupa_core::clock::now_ns(), &frame);
+                        }
+                        let context = shared.gemma_context_text();
+                        match inner.ask_omni(&text, window, context.as_deref()) {
                             Ok(_) => continue,
                             Err(error) => {
                                 diag::line(
@@ -707,31 +779,6 @@ fn engine_event_loop(
                 });
             }
             EngineEvent::EotProb { .. } => {}
-            EngineEvent::TtsLevels { levels, .. } => {
-                let levels = [
-                    f64::from(levels[0]),
-                    f64::from(levels[1]),
-                    f64::from(levels[2]),
-                    f64::from(levels[3]),
-                    f64::from(levels[4]),
-                ];
-                shared.update_state(|state| {
-                    state.tts_levels = levels;
-                });
-            }
-            EngineEvent::SpeakingStarted { .. } => {
-                speaking = true;
-                shared.update_state(|state| {
-                    state.speaking = true;
-                });
-            }
-            EngineEvent::SpeakingDone { .. } => {
-                speaking = false;
-                shared.update_state(|state| {
-                    state.speaking = false;
-                    state.tts_levels = [0.0; 5];
-                });
-            }
             EngineEvent::Detections {
                 window,
                 rect,
@@ -756,35 +803,35 @@ fn engine_event_loop(
                 let Some(pending) = inner.take_pending_ask(id) else {
                     continue;
                 };
-                match parse_omni_answer(&text) {
-                    OmniDecision::Act(action) if Action::parse(&action).is_ok() => {
-                        let window = if pending.window != 0 {
-                            pending.window
-                        } else {
-                            shared.target_window()
-                        };
-                        inner.direct_actions.submit(
-                            &orchestrator,
-                            action,
-                            window,
-                            &pending.request,
-                        );
+                match pending.kind {
+                    AskKind::Completion { reply } => {
+                        let _ = reply.send(Ok(text));
                     }
-                    OmniDecision::Say(reply) if !reply.is_empty() => {
-                        let _ = inner.job_tx.send(EngineJob::Speak { text: reply });
+                    AskKind::Triage { request, window } => {
+                        match parse_omni_answer(&text) {
+                            OmniDecision::Act(action) if Action::parse(&action).is_ok() => {
+                                let window = if window != 0 {
+                                    window
+                                } else {
+                                    shared.target_window()
+                                };
+                                inner.direct_actions.submit(
+                                    &orchestrator,
+                                    action,
+                                    window,
+                                    &request,
+                                );
+                            }
+                            OmniDecision::Say(reply) if !reply.is_empty() => {
+                                shared.say(0, &reply);
+                            }
+                            _ => submit_slow(&shared, &orchestrator, request),
+                        }
                     }
-                    _ => submit_slow(&shared, &orchestrator, pending.request),
                 }
             }
-            EngineEvent::OmniToken { .. } => {}
-            EngineEvent::OmniDone { cut } => {
-                if cut {
-                    shared.update_state(|state| {
-                        state.speaking = false;
-                        state.tts_levels = [0.0; 5];
-                    });
-                }
-            }
+            EngineEvent::OmniToken { .. } | EngineEvent::OmniDone { .. } => {}
+            _ => {}
         }
     }
 }

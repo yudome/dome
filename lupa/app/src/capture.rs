@@ -295,8 +295,8 @@ fn hyprctl_windows() -> Vec<WindowSpec> {
             .filter(|values| values.len() >= 2)
             .map(|values| {
                 (
-                    values[0].as_u64().unwrap_or(0).max(0) as u32,
-                    values[1].as_u64().unwrap_or(0).max(0) as u32,
+                    values[0].as_u64().unwrap_or(0) as u32,
+                    values[1].as_u64().unwrap_or(0) as u32,
                 )
             })
             .unwrap_or((0, 0));
@@ -346,6 +346,7 @@ fn refresh_windows(
     last_error: &mut Option<String>,
 ) {
     let listed = listed_windows(lister);
+    shared.note_window_specs(&listed);
     if let Some(a11y) = a11y {
         shared.register_windows_pending(&listed);
         a11y.sync_windows(listed.clone());
@@ -438,6 +439,7 @@ fn drain_hypr_events(fd: &OwnedFd, buffer: &mut Vec<u8>) -> (bool, bool) {
     (refresh, closed)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn(
     shared: Arc<Shared>,
     orchestrator: Arc<Orchestrator>,
@@ -465,6 +467,7 @@ pub fn spawn(
         .expect("spawn capture")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_loop(
     shared: Arc<Shared>,
     orchestrator: Arc<Orchestrator>,
@@ -723,6 +726,9 @@ fn capture_loop(
                 let changed_tiles = assembly.changed.clone();
                 let data = std::mem::take(&mut assembly.data);
                 let frame = Rgba::new(width, height, data);
+                if engine.is_some() && width > 0 && height > 0 && scale > 0.0 {
+                    shared.set_latest_frame(window, frame.clone(), scale);
+                }
                 if let Some(engine) = engine.as_ref()
                     && engine.omni_loaded()
                     && window != 0

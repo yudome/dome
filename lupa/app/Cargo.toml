@@ -11,6 +11,7 @@ lupa-ears = { path = "../ears" }
 lupa-engine = { path = "../engine" }
 lupa-eyes = { path = "../eyes" }
 lupa-hands = { path = "../hands" }
+lupa-ink = { path = "../ink" }
 lupa-intents = { path = "../intents" }
 lupa-mcp = { path = "../mcp" }
 lupa-mind = { path = "../mind" }

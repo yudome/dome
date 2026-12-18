@@ -269,6 +269,27 @@ fn wait_until(mut predicate: impl FnMut() -> bool, timeout: Duration) -> bool {
     }
 }
 
+fn stroke_bounds(stroke: &Value) -> (f64, f64, f64, f64) {
+    let points = stroke["points"].as_array().expect("points");
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for point in points {
+        let x = point[0].as_f64().expect("x");
+        let y = point[1].as_f64().expect("y");
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+fn point_image_node() -> A11yNode {
+    button_node("/save", "Save", Rect::new(280, 20, 80, 30))
+}
+
 fn button_node(path: &str, name: &str, rect: Rect) -> A11yNode {
     node(
         path,
@@ -321,7 +342,11 @@ fn a11y_window_skips_engine_ocr() {
         })
     });
     let args = state_args(&state).unwrap();
-    assert_eq!(args["target"]["source"], "a11y");
+    assert!(args["windows"].as_array().is_some_and(|windows| {
+        windows.iter().any(|window| {
+            window["id"] == "4242" && window["source"] == "a11y"
+        })
+    }));
     assert!(!engine
         .logs()
         .iter()
@@ -406,6 +431,326 @@ fn a11y_event_updates_index() {
 }
 
 #[test]
+fn point_a11y_hit_draws_circle_hovers_without_clicking() {
+    let plugin = FakePlugin::start("plugin-point-hit");
+    let daemon = FakeDaemon::start("daemon-point-hit");
+    let engine = FakeEngine::start("engine-point-hit");
+    let fake = Arc::new(FakeA11y::new(snapshot(
+        4242,
+        (400, 300),
+        vec![point_image_node()],
+    )));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || app.elements(4242).marks.contains("Save"),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(&cmd_path, json!({ "send": "where is the Save button" }));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["strokes"].as_array().is_some_and(|strokes| !strokes.is_empty())
+                && args["bubbles"].as_array().is_some_and(|bubbles| {
+                    bubbles.iter().any(|bubble| {
+                        bubble["kind"] == "say" && bubble["text"] == "Save, top right"
+                    })
+                })
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let strokes = args["strokes"].as_array().unwrap();
+    assert_eq!(strokes.len(), 1);
+    let stroke = &strokes[0];
+    assert!(stroke["id"].is_string());
+    assert!(stroke["agent"].is_string());
+    assert_eq!(stroke["fading"], Value::Bool(false));
+    let (min_x, min_y, max_x, max_y) = stroke_bounds(stroke);
+    assert!((min_x - 280.0).abs() < 0.05, "min_x={min_x}");
+    assert!((min_y - 20.0).abs() < 0.05, "min_y={min_y}");
+    assert!((max_x - 360.0).abs() < 0.05, "max_x={max_x}");
+    assert!((max_y - 50.0).abs() < 0.05, "max_y={max_y}");
+    let hover = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["agents"].as_array().is_some_and(|agents| {
+                agents.iter().any(|agent| agent["action"] == "hover")
+            })
+        })
+    });
+    assert!(state_args(&hover).is_some());
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { op, .. }
+                if op.kind == op::MOVE
+                    && op.window == 4242
+                    && (op.x - 320.0).abs() < 0.6
+                    && (op.y - 35.0).abs() < 0.6
+        )
+    });
+    while let Ok(event) = plugin.events.try_recv() {
+        if let PluginEvent::Op { op, .. } = event {
+            assert_ne!(op.kind, op::BUTTON_DOWN);
+        }
+    }
+    common::ui_command(&cmd_path, json!({ "send": "where is Missing" }));
+    let cleared = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles
+                    .iter()
+                    .any(|bubble| bubble["text"] == "I can't find Missing")
+            }) && args["strokes"].as_array().is_some_and(|strokes| strokes.is_empty())
+        })
+    });
+    assert!(state_args(&cleared).is_some());
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn point_miss_says_bubble_without_strokes() {
+    let plugin = FakePlugin::start("plugin-point-miss");
+    let daemon = FakeDaemon::start("daemon-point-miss");
+    let engine = FakeEngine::start("engine-point-miss");
+    let fake = Arc::new(FakeA11y::new(snapshot(
+        4242,
+        (400, 300),
+        vec![point_image_node()],
+    )));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || app.elements(4242).marks.contains("Save"),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(&cmd_path, json!({ "send": "show me Missing" }));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles
+                    .iter()
+                    .any(|bubble| bubble["text"] == "I can't find Missing")
+            })
+        })
+    });
+    let args = state_args(&state).unwrap();
+    assert!(args["strokes"].as_array().is_some_and(|strokes| strokes.is_empty()));
+    while let Ok(event) = plugin.events.try_recv() {
+        if let PluginEvent::Op { op, .. } = event {
+            assert_ne!(op.kind, op::MOVE);
+        }
+    }
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn point_grounding_fallback_uses_fullres_hidpi_and_snaps_to_element() {
+    let plugin = FakePlugin::start("plugin-point-ground");
+    let daemon = FakeDaemon::start("daemon-point-ground");
+    let engine = FakeEngine::start("engine-point-ground");
+    plugin.set_capture_shape(2.0, 800, 600);
+    engine.set_detection(360, 240, 160, 120);
+    engine.set_omni_answer(Some("[500,500]"));
+    let fake = Arc::new(FakeA11y::new(A11ySnapshot::empty(4242)));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.omni = true;
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || engine
+            .logs()
+            .iter()
+            .any(|entry| matches!(entry, common::EngineLog::Ocr { .. })),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(&cmd_path, json!({ "send": "where is Missing" }));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(10), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| bubble["text"] == "Send, center")
+            }) && args["strokes"].as_array().is_some_and(|strokes| !strokes.is_empty())
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let (min_x, min_y, max_x, max_y) = stroke_bounds(&args["strokes"][0]);
+    assert!((min_x - 180.0).abs() < 0.05, "min_x={min_x}");
+    assert!((min_y - 120.0).abs() < 0.05, "min_y={min_y}");
+    assert!((max_x - 260.0).abs() < 0.05, "max_x={max_x}");
+    assert!((max_y - 180.0).abs() < 0.05, "max_y={max_y}");
+    let logs = engine.logs();
+    assert!(logs.iter().any(|entry| matches!(
+        entry,
+        common::EngineLog::OmniAsk { question, grammar: Some(grammar), .. }
+            if question.contains("Output only [x,y]") && question.contains("Target: Missing") && grammar.contains("coord")
+    )));
+    assert!(logs.iter().any(|entry| matches!(
+        entry,
+        common::EngineLog::OmniFrame { width: 800, height: 600, .. }
+    )));
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn point_grounding_point_uses_radius_token() {
+    let plugin = FakePlugin::start("plugin-point-radius");
+    let daemon = FakeDaemon::start("daemon-point-radius");
+    let engine = FakeEngine::start("engine-point-radius");
+    plugin.set_capture_shape(1.0, 400, 300);
+    engine.set_detection(10, 10, 40, 20);
+    engine.set_omni_answer(Some("[750,500]"));
+    let fake = Arc::new(FakeA11y::new(A11ySnapshot::empty(4242)));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.omni = true;
+    config.point_radius = 10.0;
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || engine
+            .logs()
+            .iter()
+            .any(|entry| matches!(entry, common::EngineLog::Ocr { .. })),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(&cmd_path, json!({ "send": "where is Missing" }));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| bubble["text"] == "Missing, right")
+            }) && args["strokes"].as_array().is_some_and(|strokes| !strokes.is_empty())
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let (min_x, min_y, max_x, max_y) = stroke_bounds(&args["strokes"][0]);
+    assert!((min_x - 290.0).abs() < 0.05, "min_x={min_x}");
+    assert!((min_y - 140.0).abs() < 0.05, "min_y={min_y}");
+    assert!((max_x - 310.0).abs() < 0.05, "max_x={max_x}");
+    assert!((max_y - 160.0).abs() < 0.05, "max_y={max_y}");
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn point_stroke_fades_and_expires_after_ttl() {
+    let plugin = FakePlugin::start("plugin-point-expire");
+    let daemon = FakeDaemon::start("daemon-point-expire");
+    let engine = FakeEngine::start("engine-point-expire");
+    let fake = Arc::new(FakeA11y::new(snapshot(
+        4242,
+        (400, 300),
+        vec![point_image_node()],
+    )));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.stroke_ttl = Duration::from_millis(250);
+    config.stroke_fade = Duration::from_millis(100);
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || app.elements(4242).marks.contains("Save"),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(&cmd_path, json!({ "send": "where is Save" }));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| bubble["text"] == "Save, top right")
+            }) && args["strokes"].as_array().is_some_and(|strokes| !strokes.is_empty())
+        })
+    });
+    log.clear();
+    let expired = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| bubble["text"] == "Save, top right")
+            }) && args["strokes"].as_array().is_some_and(|strokes| strokes.is_empty())
+        })
+    });
+    assert!(state_args(&expired).is_some());
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn click_this_resolves_circled_a11y_element_without_gemma() {
+    let plugin = FakePlugin::start("plugin-click-this");
+    let daemon = FakeDaemon::start("daemon-click-this");
+    let engine = FakeEngine::start("engine-click-this");
+    let fake = Arc::new(FakeA11y::new(snapshot(
+        4242,
+        (400, 300),
+        vec![point_image_node()],
+    )));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || app.elements(4242).marks.contains("Save"),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(
+        &cmd_path,
+        json!({"ink": {"points": [[270, 10], [370, 10], [370, 40], [270, 40], [270, 10]]}}),
+    );
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["strokes"].as_array().is_some_and(|strokes| {
+                strokes.len() == 1 && strokes[0]["by"] == "user"
+            })
+        })
+    });
+    common::ui_command(&cmd_path, json!({ "send": "click this" }));
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { op, .. }
+                if op.kind == op::BUTTON_DOWN
+                    && op.window == 4242
+                    && (op.x - 320.0).abs() < 0.6
+                    && (op.y - 35.0).abs() < 0.6
+        )
+    });
+    assert!(!engine.logs().iter().any(|entry| matches!(
+        entry,
+        common::EngineLog::OmniAsk { .. }
+    )));
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
 fn hung_a11y_provider_times_out_without_blocking() {
     let plugin = FakePlugin::start("plugin-a11y-hung");
     let daemon = FakeDaemon::start("daemon-a11y-hung");
@@ -478,21 +823,25 @@ fn mixed_canvas_ocrs_only_region() {
     }));
     let app = App::start(config).unwrap();
     assert!(wait_until(
-        || engine.logs().iter().any(|entry| matches!(
-            entry,
-            common::EngineLog::Ocr {
-                width: 200,
-                height: 100,
-                ..
-            }
-        )),
+        || {
+            let elements = app.elements(4242).elements;
+            engine.logs().iter().any(|entry| matches!(
+                entry,
+                common::EngineLog::Ocr {
+                    width: 200,
+                    height: 100,
+                    ..
+                }
+            )) && elements
+                .iter()
+                .any(|element| element.text.as_deref() == Some("Search"))
+                && elements.iter().any(|element| {
+                    element.text.as_deref() == Some("Send")
+                        && element.rect == Rect::new(210, 10, 20, 20)
+                })
+        },
         Duration::from_secs(5)
     ));
-    let elements = app.elements(4242).elements;
-    assert!(elements.iter().any(|element| element.text.as_deref() == Some("Search")));
-    assert!(elements.iter().any(|element| {
-        element.text.as_deref() == Some("Send") && element.rect == Rect::new(210, 10, 20, 20)
-    }));
     app.stop();
     app.wait().unwrap();
     plugin.stop();

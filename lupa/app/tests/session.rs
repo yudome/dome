@@ -10,7 +10,7 @@ use common::{EngineLog, FakeDaemon, FakeEngine, FakePlugin, PluginEvent};
 use lupa_app::{App, Config, WindowSpec};
 use lupa_core::ids::AgentId;
 use lupa_core::proto::op;
-use lupa_engine::FeedbackEvent as EngineFeedback;
+use lupa_engine::{FeedbackEvent as EngineFeedback, Placement, Placements, VramStatus};
 use lupa_eyes::{Detection, ElementKind, Rect};
 use lupa_hands::{FLAG_PASTE, Preset};
 use lupa_mind::{Backend, Error as MindError, Request, Token, Usage};
@@ -34,11 +34,7 @@ impl Backend for CountingBackend {
 struct ErrorBackend;
 
 impl Backend for ErrorBackend {
-    fn complete(
-        &self,
-        request: &Request,
-        sink: &mut dyn FnMut(Token),
-    ) -> Result<Usage, MindError> {
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
         if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
             sink(Token("worker 42 do it".to_owned()));
             Ok(Usage {
@@ -56,11 +52,7 @@ struct ScriptedBackend {
 }
 
 impl Backend for ScriptedBackend {
-    fn complete(
-        &self,
-        request: &Request,
-        sink: &mut dyn FnMut(Token),
-    ) -> Result<Usage, MindError> {
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
             sink(Token("worker 42 do the task".to_owned()));
@@ -79,11 +71,7 @@ struct SayBackend {
 }
 
 impl Backend for SayBackend {
-    fn complete(
-        &self,
-        request: &Request,
-        sink: &mut dyn FnMut(Token),
-    ) -> Result<Usage, MindError> {
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
             sink(Token("worker 42 say hi".to_owned()));
@@ -152,7 +140,9 @@ fn wait_logged(
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .expect("daemon log timeout");
-        let value = receiver.recv_timeout(remaining).expect("daemon log timeout");
+        let value = receiver
+            .recv_timeout(remaining)
+            .expect("daemon log timeout");
         log.push(value);
         let last = log.last().unwrap();
         if predicate(last) {
@@ -177,36 +167,47 @@ fn assert_state_contract(state: &Value) {
     for key in [
         "running",
         "listening",
-        "speaking",
         "levels",
-        "ttsLevels",
         "transcript",
         "partial",
         "agents",
         "target",
+        "tools",
         "strokes",
         "confirm",
         "autonomous",
         "commands",
         "omni",
+        "placements",
+        "vram",
+        "bubbles",
     ] {
         assert!(object.contains_key(key), "missing state key {key}");
     }
     assert_eq!(state["running"], Value::Bool(true));
     assert_eq!(state["listening"].as_bool(), Some(false));
-    assert_eq!(state["speaking"].as_bool(), Some(false));
     assert_eq!(state["levels"].as_array().map(Vec::len), Some(5));
-    assert_eq!(state["ttsLevels"].as_array().map(Vec::len), Some(5));
     assert!(state["transcript"].is_string());
     assert!(state["partial"].is_string());
     assert!(state["agents"].is_array());
+    for agent in state["agents"].as_array().unwrap() {
+        assert!(
+            matches!(
+                agent["action"].as_str(),
+                Some("idle" | "move" | "click" | "hover" | "type" | "drag" | "wait" | "blocked")
+            ),
+            "invalid agent action: {agent}"
+        );
+    }
     assert!(state["target"].is_object());
     assert!(state["target"]["window"].is_string());
     assert!(state["target"]["agent"].is_string());
+    assert!(state["tools"].is_array());
     assert!(state["strokes"].is_array());
     assert!(state["confirm"].is_null() || state["confirm"].is_object());
     assert!(state["autonomous"].is_boolean());
     assert!(state["commands"].is_array());
+    assert!(state["bubbles"].is_array());
 }
 
 #[test]
@@ -214,6 +215,23 @@ fn fast_path_mcp_and_state_contract() {
     let plugin = FakePlugin::start("plugin-fast");
     let daemon = FakeDaemon::start("daemon-fast");
     let engine = FakeEngine::start("engine-fast");
+    engine.set_placements(Placements {
+        wake: Placement::Cpu,
+        vad: Placement::Cpu,
+        stt: Placement::Cpu,
+        eot: Placement::Cpu,
+        ocr: Placement::Gpu,
+        embed: Placement::Cpu,
+        detector: Placement::Gpu,
+        omni: Placement::Gpu,
+    });
+    engine.set_vram(VramStatus {
+        budget_mb: 8192,
+        used_mb: 4096,
+        free_mb: 4096,
+        available_mb: 3584,
+        device_free_mb: Some(2048),
+    });
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingBackend {
         calls: calls.clone(),
@@ -228,8 +246,15 @@ fn fast_path_mcp_and_state_contract() {
     });
     let state = state_args(&initial).unwrap();
     assert_state_contract(&state);
+    assert_eq!(state["placements"]["wake"], "cpu");
+    assert_eq!(state["placements"]["omni"], "gpu");
+    assert_eq!(state["vram"]["budget_mb"], 8192);
+    assert_eq!(state["vram"]["used_mb"], 4096);
+    assert_eq!(state["vram"]["free_mb"], 4096);
+    assert_eq!(state["vram"]["available_mb"], 3584);
+    assert_eq!(state["vram"]["device_free_mb"], 2048);
     let commands = state["commands"].as_array().unwrap();
-    assert_eq!(commands.len(), 3);
+    assert_eq!(commands.len(), 5);
     let click = commands.iter().find(|c| c["id"] == "click").unwrap();
     assert_eq!(click["phrases"], json!(["click"]));
     assert_eq!(click["arg"], "target");
@@ -239,9 +264,32 @@ fn fast_path_mcp_and_state_contract() {
     assert_eq!(press["arg"], "number");
     assert_eq!(press["risky"], false);
     let type_cmd = commands.iter().find(|c| c["id"] == "type").unwrap();
-    assert_eq!(type_cmd["phrases"], json!(["type", "write", "enter", "say"]));
+    assert_eq!(
+        type_cmd["phrases"],
+        json!(["type", "write", "enter", "say"])
+    );
     assert_eq!(type_cmd["arg"], "text");
     assert_eq!(type_cmd["risky"], false);
+    let point = commands.iter().find(|c| c["id"] == "point").unwrap();
+    assert_eq!(
+        point["phrases"],
+        json!(["where is", "show me", "draw", "circle", "point to", "point at"])
+    );
+    assert_eq!(point["arg"], "text");
+    assert_eq!(point["risky"], false);
+    let draw = commands.iter().find(|c| c["id"] == "draw").unwrap();
+    assert_eq!(draw["label"], "Draw");
+    assert_eq!(draw["phrases"], json!(["let me draw", "stop drawing"]));
+    assert_eq!(draw["arg"], "none");
+    assert_eq!(draw["risky"], false);
+    assert_eq!(draw["tool"], true);
+    assert_eq!(draw["icon"], "nf-md-pencil");
+    let tools = state["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(
+        tools[0],
+        json!({"id": "draw", "label": "Draw", "icon": "nf-md-pencil", "active": false})
+    );
     app.ingest(
         42,
         &[Rect::new(0, 0, 400, 400)],
@@ -279,10 +327,7 @@ fn fast_path_mcp_and_state_contract() {
     });
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let cursor = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        value
-            .pointer("/call/method")
-            .and_then(Value::as_str)
-            == Some("cursor")
+        value.pointer("/call/method").and_then(Value::as_str) == Some("cursor")
     });
     let cursors = cursor
         .pointer("/call/args/cursors")
@@ -348,14 +393,23 @@ fn fast_path_mcp_and_state_contract() {
     let say = client
         .call_tool("lupa_say", json!({ "text": "hello there" }))
         .unwrap();
-    assert_eq!(say.pointer("/structuredContent/ok").and_then(Value::as_bool), Some(true));
-    assert!(common::wait_until(
-        || engine
-            .logs()
-            .iter()
-            .any(|entry| matches!(entry, EngineLog::Speak { text } if text == "hello there")),
-        Duration::from_secs(5)
-    ));
+    assert_eq!(
+        say.pointer("/structuredContent/ok")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| {
+                    bubble["agent"] == 0
+                        && bubble["kind"] == "say"
+                        && bubble["text"] == "hello there"
+                })
+            })
+        })
+    });
+    assert!(state_args(&state).is_some());
     drop(client);
     app.stop();
     app.wait().unwrap();
@@ -414,6 +468,15 @@ fn slow_path_confirm_and_stop() {
             PluginEvent::Op { op, .. }
                 if op.kind == op::BUTTON_DOWN && op.agent == AgentId(1) && op.window == 42
         )
+    });
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["agents"].as_array().is_some_and(|agents| {
+                agents
+                    .iter()
+                    .any(|agent| agent["window"] == "42" && agent["action"] == "click")
+            })
+        })
     });
     assert!(calls.load(Ordering::Relaxed) >= 2);
     common::ui_command(&cmd_path, json!({ "stop": true }));
@@ -577,31 +640,6 @@ fn engine_events_drive_state_fast_path_listen_and_barge_in() {
         || calls.load(Ordering::Relaxed) >= 1,
         Duration::from_secs(5)
     ));
-    assert!(engine.emit(EngineFeedback::speaking_started(4)));
-    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| args["speaking"] == Value::Bool(true))
-    });
-    assert!(engine.emit(EngineFeedback::tts_levels([0.1, 0.2, 0.3, 0.4, 0.5], 5)));
-    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["ttsLevels"]
-                .as_array()
-                .and_then(|levels| levels.first())
-                .and_then(Value::as_f64)
-                .is_some_and(|value| (value - 0.1).abs() < 0.01)
-        })
-    });
-    assert!(engine.emit(EngineFeedback::partial("hey", false, 0.5, 6)));
-    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["partial"] == "hey" && args["speaking"] == Value::Bool(false)
-        })
-    });
-    assert!(common::wait_until(
-        || engine.logs().contains(&EngineLog::Cut),
-        Duration::from_secs(5)
-    ));
-    assert!(engine.emit(EngineFeedback::speaking_done(7)));
     app.stop();
     app.wait().unwrap();
     plugin.stop();
@@ -671,17 +709,13 @@ fn capture_indexes_unfocused_windows_and_refreshes_on_focus() {
     let engine = FakeEngine::start("engine-windows");
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingBackend { calls });
-    let listed = Arc::new(Mutex::new(vec![
-        window_spec(1001),
-        window_spec(1002),
-    ]));
+    let listed = Arc::new(Mutex::new(vec![window_spec(1001), window_spec(1002)]));
     let lister_list = listed.clone();
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
     config.window_lister = Some(Arc::new(move || lister_list.lock().unwrap().clone()));
     let app = App::start(config).unwrap();
     if !common::wait_until(
-        || app.elements(1001).marks.contains("Send")
-            && app.elements(1002).marks.contains("Send"),
+        || app.elements(1001).marks.contains("Send") && app.elements(1002).marks.contains("Send"),
         Duration::from_secs(5),
     ) {
         panic!(
@@ -729,12 +763,9 @@ fn worker_error_status_includes_reason() {
         state_args(value).is_some_and(|args| {
             args["agents"].as_array().is_some_and(|agents| {
                 agents.iter().any(|agent| {
-                    agent["status"]
-                        .as_str()
-                        .is_some_and(|status| {
-                            status.starts_with("error: ")
-                                && status.contains("quota exceeded")
-                        })
+                    agent["status"].as_str().is_some_and(|status| {
+                        status.starts_with("error: ") && status.contains("quota exceeded")
+                    })
                 })
             })
         })
@@ -840,9 +871,9 @@ fn type_fast_command_pastes_and_risky_text_confirms() {
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
         state_args(value).is_some_and(|args| {
             args["agents"].as_array().is_some_and(|agents| {
-                agents.iter().any(|agent| {
-                    agent["window"] == "42" && agent["status"] == "acting"
-                })
+                agents
+                    .iter()
+                    .any(|agent| agent["window"] == "42" && agent["status"] == "acting")
             })
         })
     });
@@ -868,7 +899,9 @@ fn type_fast_command_pastes_and_risky_text_confirms() {
         matches!(
             event,
             PluginEvent::Op { op, .. }
-                if op.kind == op::KEY_DOWN && op.window == 42
+                if (op.kind == op::KEY_DOWN
+                    || (op.kind == op::TEXT && op.flags & FLAG_PASTE != 0))
+                    && op.window == 42
         )
     });
     assert_eq!(calls.load(Ordering::Relaxed), 0);
@@ -933,7 +966,8 @@ fn type_fast_clicks_last_field_clicked() {
         matches!(
             event,
             PluginEvent::Op { agent, op }
-                if op.kind == op::KEY_DOWN
+                if (op.kind == op::KEY_DOWN
+                    || (op.kind == op::TEXT && op.flags & FLAG_PASTE != 0))
                     && *agent == op.agent
                     && op.window == 42
         )
@@ -945,7 +979,6 @@ fn type_fast_clicks_last_field_clicked() {
     daemon.stop();
     engine.stop();
 }
-
 
 #[test]
 fn omni_context_forwards_transcript_and_rate_limits_frames() {
@@ -978,9 +1011,8 @@ fn omni_context_forwards_transcript_and_rate_limits_frames() {
     ));
     common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
+        state_args(value)
+            .is_some_and(|args| args["listening"] == Value::Bool(true) && args["omni"] == "loaded")
     });
     assert!(engine.logs().iter().any(|entry| matches!(
         entry,
@@ -1043,10 +1075,13 @@ fn omni_context_forwards_transcript_and_rate_limits_frames() {
         )),
         Duration::from_secs(5)
     ));
-    assert!(engine.logs().iter().any(|entry| matches!(
-        entry,
-        EngineLog::OmniText { text, .. } if text.contains("Send")
-    )));
+    assert!(common::wait_until(
+        || engine.logs().iter().any(|entry| matches!(
+            entry,
+            EngineLog::OmniText { text, .. } if text.contains("Send")
+        )),
+        Duration::from_secs(5)
+    ));
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     app.stop();
     app.wait().unwrap();
@@ -1085,9 +1120,8 @@ fn omni_ask_action_executes_through_orchestrator_without_llm() {
     );
     common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
+        state_args(value)
+            .is_some_and(|args| args["listening"] == Value::Bool(true) && args["omni"] == "loaded")
     });
     engine.set_omni_answer(Some("ACT: click #1"));
     assert!(engine.emit(EngineFeedback::final_text("press it", 10)));
@@ -1109,10 +1143,6 @@ fn omni_ask_action_executes_through_orchestrator_without_llm() {
         )
     });
     assert_eq!(calls.load(Ordering::Relaxed), 0);
-    assert!(!engine
-        .logs()
-        .iter()
-        .any(|entry| matches!(entry, EngineLog::Speak { .. })));
     app.stop();
     app.wait().unwrap();
     plugin.stop();
@@ -1121,7 +1151,7 @@ fn omni_ask_action_executes_through_orchestrator_without_llm() {
 }
 
 #[test]
-fn omni_reply_answer_speaks_and_stops_without_llm() {
+fn omni_reply_answer_bubbles_and_stops_without_llm() {
     let plugin = FakePlugin::start("plugin-omni-reply");
     let daemon = FakeDaemon::start("daemon-omni-reply");
     let engine = FakeEngine::start("engine-omni-reply");
@@ -1140,9 +1170,8 @@ fn omni_reply_answer_speaks_and_stops_without_llm() {
     app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
     common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
+        state_args(value)
+            .is_some_and(|args| args["listening"] == Value::Bool(true) && args["omni"] == "loaded")
     });
     engine.set_omni_answer(Some("SAY: hello from omni"));
     assert!(engine.emit(EngineFeedback::final_text("describe the dashboard", 11)));
@@ -1153,13 +1182,19 @@ fn omni_reply_answer_speaks_and_stops_without_llm() {
         )),
         Duration::from_secs(5)
     ));
-    assert!(common::wait_until(
-        || engine.logs().iter().any(|entry| matches!(
-            entry,
-            EngineLog::Speak { text } if text == "hello from omni"
-        )),
-        Duration::from_secs(5)
-    ));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| {
+                    bubble["agent"] == 0
+                        && bubble["kind"] == "say"
+                        && bubble["text"] == "hello from omni"
+                })
+            })
+        })
+    });
+    let bubbles = state_args(&state).unwrap()["bubbles"].clone();
+    assert_eq!(bubbles.as_array().unwrap().len(), 1);
     assert!(common::wait_until(
         || engine.logs().iter().any(|entry| matches!(
             entry,
@@ -1167,12 +1202,6 @@ fn omni_reply_answer_speaks_and_stops_without_llm() {
         )),
         Duration::from_secs(5)
     ));
-    let speaks = engine
-        .logs()
-        .iter()
-        .filter(|entry| matches!(entry, EngineLog::Speak { .. }))
-        .count();
-    assert_eq!(speaks, 1);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     while let Ok(event) = plugin.events.try_recv() {
         if let PluginEvent::Op { op, .. } = event {
@@ -1206,9 +1235,8 @@ fn omni_pass_uses_llm_without_speech() {
     app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
     common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
+        state_args(value)
+            .is_some_and(|args| args["listening"] == Value::Bool(true) && args["omni"] == "loaded")
     });
     engine.set_omni_answer(Some("PASS"));
     assert!(engine.emit(EngineFeedback::final_text("purple elephant", 11)));
@@ -1223,10 +1251,6 @@ fn omni_pass_uses_llm_without_speech() {
         || calls.load(Ordering::Relaxed) >= 1,
         Duration::from_secs(5)
     ));
-    assert!(!engine
-        .logs()
-        .iter()
-        .any(|entry| matches!(entry, EngineLog::Speak { .. })));
     while let Ok(event) = plugin.events.try_recv() {
         if let PluginEvent::Op { op, .. } = event {
             assert_ne!(op.kind, op::BUTTON_DOWN);
@@ -1260,9 +1284,8 @@ fn omni_timeout_uses_llm_without_speech() {
     app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
     common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
+        state_args(value)
+            .is_some_and(|args| args["listening"] == Value::Bool(true) && args["omni"] == "loaded")
     });
     engine.set_omni_answer(None);
     assert!(engine.emit(EngineFeedback::final_text("purple elephant", 12)));
@@ -1277,98 +1300,6 @@ fn omni_timeout_uses_llm_without_speech() {
         || calls.load(Ordering::Relaxed) >= 1,
         Duration::from_secs(5)
     ));
-    assert!(!engine
-        .logs()
-        .iter()
-        .any(|entry| matches!(entry, EngineLog::Speak { .. })));
-    while let Ok(event) = plugin.events.try_recv() {
-        if let PluginEvent::Op { op, .. } = event {
-            assert_ne!(op.kind, op::BUTTON_DOWN);
-        }
-    }
-    app.stop();
-    app.wait().unwrap();
-    plugin.stop();
-    daemon.stop();
-    engine.stop();
-}
-
-#[test]
-fn cut_cancels_omni_decode() {
-    let plugin = FakePlugin::start("plugin-omni-cut");
-    let daemon = FakeDaemon::start("daemon-omni-cut");
-    let engine = FakeEngine::start("engine-omni-cut");
-    let calls = Arc::new(AtomicUsize::new(0));
-    let backend = Arc::new(CountingBackend {
-        calls: calls.clone(),
-    });
-    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
-    config.omni = true;
-    let cmd_path = config.cmd_socket.clone().unwrap();
-    let app = App::start(config).unwrap();
-    let mut log = Vec::new();
-    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some()
-    });
-    app.ingest(
-        42,
-        &[Rect::new(0, 0, 400, 400)],
-        &[Detection {
-            rect: Rect::new(10, 10, 40, 20),
-            kind: ElementKind::Button,
-            score: 0.9,
-            text: Some("Send"),
-            icon_label: None,
-        }],
-    );
-    common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
-    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
-    });
-    engine.set_omni_answer(None);
-    assert!(engine.emit(EngineFeedback::final_text("delete it", 12)));
-    let ask_id = {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(id) = engine.logs().iter().find_map(|entry| match entry {
-                EngineLog::OmniAsk { id, question } if question.contains("delete it") => Some(*id),
-                _ => None,
-            }) {
-                break id;
-            }
-            assert!(Instant::now() < deadline, "omni ask timeout");
-            std::thread::yield_now();
-        }
-    };
-    assert!(engine.emit(EngineFeedback::omni_token("tok", 13)));
-    common::ui_command(&cmd_path, json!({ "stop": true }));
-    assert!(common::wait_until(
-        || engine.logs().contains(&EngineLog::Cut),
-        Duration::from_secs(5)
-    ));
-    assert!(engine.emit(EngineFeedback::omni_done(true, 14)));
-    assert!(engine.emit(EngineFeedback::omni_answer(ask_id, "ACT: click #1", 15)));
-    log.clear();
-    assert!(engine.emit(EngineFeedback::final_text("second", 16)));
-    assert!(common::wait_until(
-        || engine.logs().iter().any(|entry| matches!(
-            entry,
-            EngineLog::OmniAsk { question, .. } if question.contains("second")
-        )),
-        Duration::from_secs(5)
-    ));
-    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| args["transcript"] == "second")
-    });
-    let state = state_args(&state).unwrap();
-    assert_eq!(state["agents"].as_array().map(Vec::len), Some(0));
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-    assert!(!engine
-        .logs()
-        .iter()
-        .any(|entry| matches!(entry, EngineLog::Speak { .. })));
     while let Ok(event) = plugin.events.try_recv() {
         if let PluginEvent::Op { op, .. } = event {
             assert_ne!(op.kind, op::BUTTON_DOWN);
@@ -1444,7 +1375,10 @@ fn fast_path_partial_moves_then_final_presses() {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .expect("plugin marker timeout");
-        let event = plugin.events.recv_timeout(remaining).expect("plugin marker timeout");
+        let event = plugin
+            .events
+            .recv_timeout(remaining)
+            .expect("plugin marker timeout");
         match &event {
             PluginEvent::Op { op, .. }
                 if op.kind == op::MOVE
@@ -1470,11 +1404,12 @@ fn fast_path_partial_moves_then_final_presses() {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .expect("plugin press timeout");
-        let event = plugin.events.recv_timeout(remaining).expect("plugin press timeout");
+        let event = plugin
+            .events
+            .recv_timeout(remaining)
+            .expect("plugin press timeout");
         match &event {
-            PluginEvent::Op { op, .. }
-                if op.kind == op::BUTTON_DOWN && op.window == 42 =>
-            {
+            PluginEvent::Op { op, .. } if op.kind == op::BUTTON_DOWN && op.window == 42 => {
                 assert_eq!(op.x, 20.0);
                 assert_eq!(op.y, 20.0);
                 break;
@@ -1496,9 +1431,8 @@ fn fast_path_partial_moves_then_final_presses() {
     engine.stop();
 }
 
-
 #[test]
-fn worker_say_speaks_once_and_tags_omni() {
+fn worker_say_bubbles_once_and_tags_omni() {
     let plugin = FakePlugin::start("plugin-say");
     let daemon = FakeDaemon::start("daemon-say");
     let engine = FakeEngine::start("engine-say");
@@ -1517,18 +1451,22 @@ fn worker_say_speaks_once_and_tags_omni() {
     app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
     common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
-        state_args(value).is_some_and(|args| {
-            args["listening"] == Value::Bool(true) && args["omni"] == "loaded"
-        })
+        state_args(value)
+            .is_some_and(|args| args["listening"] == Value::Bool(true) && args["omni"] == "loaded")
     });
     common::ui_command(&cmd_path, json!({ "send": "describe the weather" }));
-    assert!(common::wait_until(
-        || engine.logs().iter().any(|entry| matches!(
-            entry,
-            EngineLog::Speak { text } if text == "hello worker"
-        )),
-        Duration::from_secs(5)
-    ));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| {
+                    bubble["agent"] == 1
+                        && bubble["kind"] == "say"
+                        && bubble["text"] == "hello worker"
+                })
+            })
+        })
+    });
+    assert!(state_args(&state).is_some());
     assert!(common::wait_until(
         || engine.logs().iter().any(|entry| matches!(
             entry,
@@ -1536,13 +1474,436 @@ fn worker_say_speaks_once_and_tags_omni() {
         )),
         Duration::from_secs(5)
     ));
-    let speaks = engine
-        .logs()
-        .iter()
-        .filter(|entry| matches!(entry, EngineLog::Speak { .. }))
-        .count();
-    assert_eq!(speaks, 1);
     assert!(calls.load(Ordering::Relaxed) >= 2);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn engine_gemma_backend_runs_slow_path() {
+    let plugin = FakePlugin::start("plugin-gemma");
+    let daemon = FakeDaemon::start("daemon-gemma");
+    let engine = FakeEngine::start("engine-gemma");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(CountingBackend {
+        calls: calls.clone(),
+    });
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    config.backend = None;
+    config.omni = true;
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some()
+    });
+    app.ingest(
+        42,
+        &[Rect::new(0, 0, 400, 400)],
+        &[Detection {
+            rect: Rect::new(10, 10, 40, 20),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some("Info"),
+            icon_label: None,
+        }],
+    );
+    engine.set_omni_answer(Some("click #1"));
+    common::ui_command(&cmd_path, json!({ "send": "explain the dashboard" }));
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { op, .. }
+                if op.kind == op::BUTTON_DOWN
+                    && op.window == 42
+                    && (op.x - 30.0).abs() < 0.1
+                    && (op.y - 20.0).abs() < 0.1
+        )
+    });
+    let logs = engine.logs();
+    let asks: Vec<&EngineLog> = logs
+        .iter()
+        .filter(|entry| matches!(entry, EngineLog::OmniAsk { .. }))
+        .collect();
+    assert!(asks.len() >= 2);
+    assert!(asks.iter().any(|entry| matches!(entry, EngineLog::OmniAsk { grammar: Some(grammar), .. } if grammar.contains("root ::= action"))));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+struct BubbleBackend;
+
+impl Backend for BubbleBackend {
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
+        if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+            sink(Token(
+                "worker 42 bubble\nworker 43 bubble\nworker 44 bubble\nworker 45 bubble".to_owned(),
+            ));
+        } else {
+            sink(Token("say \"worker bubble\"".to_owned()));
+        }
+        Ok(Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+        })
+    }
+}
+
+#[test]
+fn bubbles_caps_per_agent_and_monotonic_ids() {
+    let plugin = FakePlugin::start("plugin-bubble-caps");
+    let daemon = FakeDaemon::start("daemon-bubble-caps");
+    let engine = FakeEngine::start("engine-bubble-caps");
+    let backend = Arc::new(BubbleBackend);
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let mcp_path = config.mcp_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some()
+    });
+    for window in [42, 43, 44, 45] {
+        app.ingest(window, &[Rect::new(0, 0, 400, 400)], &[]);
+    }
+    common::ui_command(&cmd_path, json!({ "send": "run the bubbles" }));
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.len() == 3
+                    && bubbles
+                        .iter()
+                        .all(|bubble| bubble["kind"] == "say" && bubble["text"] == "worker bubble")
+            })
+        })
+    });
+    let bubbles = state_args(&state).unwrap()["bubbles"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let ids: Vec<u64> = bubbles
+        .iter()
+        .map(|bubble| bubble["id"].as_u64().unwrap())
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    let mut client = lupa_mcp::Client::connect(&mcp_path).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client.initialize("bubble-test").unwrap();
+    let long = "x".repeat(400);
+    client
+        .call_tool("lupa_say", json!({ "text": long }))
+        .unwrap();
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles.iter().any(|bubble| {
+                    bubble["agent"] == 0
+                        && bubble["text"].as_str().map(|t| t.chars().count()) == Some(280)
+                })
+            })
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let bubbles = args["bubbles"].as_array().unwrap();
+    assert!(bubbles.len() <= 3);
+    let long_bubble = bubbles.iter().find(|bubble| bubble["agent"] == 0).unwrap();
+    let long_id = long_bubble["id"].as_u64().unwrap();
+    assert!(ids.iter().all(|id| *id < long_id));
+    client
+        .call_tool("lupa_say", json!({ "text": "short" }))
+        .unwrap();
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles
+                    .iter()
+                    .any(|bubble| bubble["agent"] == 0 && bubble["text"] == "short")
+            })
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let bubbles = args["bubbles"].as_array().unwrap();
+    assert_eq!(bubbles.len(), 3);
+    assert_eq!(
+        bubbles.iter().filter(|bubble| bubble["agent"] == 0).count(),
+        1
+    );
+    let short_id = bubbles.iter().find(|bubble| bubble["agent"] == 0).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    assert!(short_id > long_id);
+    drop(client);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn draw_tool_state_ink_validation_and_intents() {
+    let plugin = FakePlugin::start("plugin-draw-tool");
+    let daemon = FakeDaemon::start("daemon-draw-tool");
+    let engine = FakeEngine::start("engine-draw-tool");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(CountingBackend {
+        calls: calls.clone(),
+    });
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    config.stroke_ttl = Duration::from_secs(30);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    let initial = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["tools"].is_array())
+    });
+    let state = state_args(&initial).unwrap();
+    assert_eq!(
+        state["tools"],
+        json!([{"id": "draw", "label": "Draw", "icon": "nf-md-pencil", "active": false}])
+    );
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(event, PluginEvent::Connected { capture: true, .. })
+    });
+    common::ui_command(
+        &cmd_path,
+        json!({ "tool": { "id": "draw", "on": true } }),
+    );
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["tools"][0]["active"] == Value::Bool(true))
+    });
+    common::ui_command(
+        &cmd_path,
+        json!({ "ink": { "points": [[10, 10], [20, 15], [30, 20]] } }),
+    );
+    let stroke_state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["strokes"].as_array().is_some_and(|strokes| {
+                strokes.len() == 1
+                    && strokes[0]["by"] == "user"
+                    && strokes[0]["agent"] == ""
+                    && strokes[0]["points"] == json!([[10.0, 10.0], [20.0, 15.0], [30.0, 20.0]])
+            })
+        })
+    });
+    assert!(state_args(&stroke_state).is_some());
+    let many: Vec<[u32; 2]> = (0..=2048).map(|index| [index as u32 % 700, 0]).collect();
+    common::ui_command(&cmd_path, json!({ "ink": { "points": many } }));
+    common::ui_command(&cmd_path, json!({ "ink": { "points": [[-1, 0]] } }));
+    common::ui_command(&cmd_path, json!({ "ink": { "points": [[900, 900]] } }));
+    common::ui_command(
+        &cmd_path,
+        json!({ "tool": { "id": "draw", "on": false } }),
+    );
+    let off = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["tools"][0]["active"] == Value::Bool(false)
+                && args["strokes"]
+                    .as_array()
+                    .is_some_and(|strokes| strokes.len() == 1)
+        })
+    });
+    assert_eq!(state_args(&off).unwrap()["strokes"].as_array().unwrap().len(), 1);
+    common::ui_command(&cmd_path, json!({ "send": "let me draw" }));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["tools"][0]["active"] == Value::Bool(true))
+    });
+    common::ui_command(&cmd_path, json!({ "send": "stop drawing" }));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["tools"][0]["active"] == Value::Bool(false))
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn gemma_tool_action_toggles_draw_tool() {
+    let plugin = FakePlugin::start("plugin-gemma-tool");
+    let daemon = FakeDaemon::start("daemon-gemma-tool");
+    let engine = FakeEngine::start("engine-gemma-tool");
+    engine.set_omni_answer(Some("tool draw on"));
+    let mut config = base_config(
+        &plugin.path,
+        &daemon.path,
+        &engine.path,
+        Arc::new(CountingBackend {
+            calls: Arc::new(AtomicUsize::new(0)),
+        }),
+        false,
+    );
+    config.backend = None;
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["tools"].is_array())
+    });
+    app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
+    common::ui_command(&cmd_path, json!({ "send": "do the thing" }));
+    let active = wait_logged(&daemon.calls, &mut log, Duration::from_secs(10), |value| {
+        state_args(value).is_some_and(|args| args["tools"][0]["active"] == Value::Bool(true))
+    });
+    assert!(state_args(&active).is_some());
+    assert!(engine.logs().iter().any(|entry| matches!(
+        entry,
+        EngineLog::OmniAsk { grammar: Some(grammar), .. } if grammar.contains("tool")
+    )));
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn user_ink_composites_frame_and_context_for_gemma() {
+    let plugin = FakePlugin::start("plugin-ink-composite");
+    let daemon = FakeDaemon::start("daemon-ink-composite");
+    let engine = FakeEngine::start("engine-ink-composite");
+    plugin.set_capture_shape(1.0, 400, 300);
+    engine.set_detection(10, 10, 40, 20);
+    engine.set_omni_answer(Some("done"));
+    let mut config = base_config(
+        &plugin.path,
+        &daemon.path,
+        &engine.path,
+        Arc::new(CountingBackend {
+            calls: Arc::new(AtomicUsize::new(0)),
+        }),
+        true,
+    );
+    config.backend = None;
+    config.omni = true;
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(common::wait_until(
+        || engine.logs().iter().any(|entry| matches!(
+            entry,
+            EngineLog::Ocr {
+                width: 400,
+                height: 300,
+                ..
+            }
+        )) && app.elements(4242).marks.contains("Send"),
+        Duration::from_secs(5)
+    ));
+    let mut log = Vec::new();
+    common::ui_command(
+        &cmd_path,
+        json!({ "ink": { "points": [[20, 15], [40, 15]] } }),
+    );
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["strokes"].as_array().is_some_and(|strokes| {
+                strokes.len() == 1 && strokes[0]["by"] == "user"
+            })
+        })
+    });
+    common::ui_command(&cmd_path, json!({ "send": "what is this?" }));
+    assert!(common::wait_until(
+        || engine.logs().iter().any(|entry| matches!(
+            entry,
+            EngineLog::OmniAsk { question, .. }
+                if question.contains("User ink context") && question.contains("Send")
+        )),
+        Duration::from_secs(5)
+    ));
+    assert!(common::wait_until(
+        || engine.logs().iter().any(|entry| matches!(
+            entry,
+            EngineLog::OmniFrame { width: 400, height: 300, data, .. }
+                if data.len() == 400 * 300 * 4
+                    && data[(15 * 400 + 30) * 4..(15 * 400 + 30) * 4 + 4]
+                        == [255, 255, 255, 255]
+        )),
+        Duration::from_secs(5)
+    ));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["transcript"] == "what is this?"
+                && args["strokes"].as_array().is_some_and(|strokes| strokes.is_empty())
+        })
+    });
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn worker_step_emits_rate_limited_status_bubble() {
+    let plugin = FakePlugin::start("plugin-status-bubble");
+    let daemon = FakeDaemon::start("daemon-status-bubble");
+    let engine = FakeEngine::start("engine-status-bubble");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(ScriptedBackend {
+        calls: calls.clone(),
+    });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some()
+    });
+    app.ingest(
+        42,
+        &[Rect::new(0, 0, 400, 400)],
+        &[Detection {
+            rect: Rect::new(10, 10, 40, 20),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some("Info"),
+            icon_label: None,
+        }],
+    );
+    common::ui_command(&cmd_path, json!({ "send": "do it" }));
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { op, .. }
+                if op.kind == op::BUTTON_DOWN && op.window == 42
+        )
+    });
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["bubbles"].as_array().is_some_and(|bubbles| {
+                bubbles
+                    .iter()
+                    .any(|bubble| bubble["agent"] == 1 && bubble["kind"] == "status")
+            })
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let status_bubbles = args["bubbles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|bubble| bubble["agent"] == 1 && bubble["kind"] == "status")
+        .count();
+    assert_eq!(status_bubbles, 1);
+    assert!(
+        args["bubbles"][0]["text"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    assert!(calls.load(Ordering::Relaxed) >= 1);
     app.stop();
     app.wait().unwrap();
     plugin.stop();
