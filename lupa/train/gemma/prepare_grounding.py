@@ -24,11 +24,15 @@ ROOT = Path.home() / "lupa-data" / "train" / "gemma"
 RAW = ROOT / "data" / "raw"
 OUT = ROOT / "data" / "grounding"
 BENCH = Path.home() / "lupa-data" / "bench" / "gemma"
+EVAL_ROOT = Path.home() / "lupa-data" / "eval"
 DETECTOR = Path.home() / "lupa-data" / "train" / "detector" / "data"
 MAX_SIDE = 1280
-TARGET_PER_PLATFORM = 20000
+TARGET_PER_PLATFORM = 17000
 TEST_FRACTION = 0.10
 DHASH_LIMIT = 6
+IMAGE_PARAMS = {"desktop": (1280, 88), "mobile": (1280, 88), "web": (1280, 88)}
+MAX_LABELS = 0
+ANSWER_FORMAT = "json"
 
 GROUND_PROMPT = (
     "Look at the screenshot and locate the UI element described by the target. "
@@ -37,6 +41,20 @@ GROUND_PROMPT = (
     "coordinates between 0 and 1000 measured from the top-left of the image.\n"
     "Target: {instruction}"
 )
+GROUNDING_RS = Path(os.environ.get("GROUNDING_RS", Path(__file__).resolve().parents[2] / "mind" / "src" / "grounding.rs"))
+
+
+def load_runtime_prompt_template():
+    if not GROUNDING_RS.is_file():
+        raise RuntimeError(f"runtime grounding source missing: {GROUNDING_RS}")
+    text = GROUNDING_RS.read_text()
+    m = re.search(r'pub const PROMPT_TEMPLATE: &str = "((?:\\.|[^"\\])*)"', text)
+    if not m:
+        raise RuntimeError(f"PROMPT_TEMPLATE not found in {GROUNDING_RS}")
+    return json.loads('"' + m.group(1) + '"')
+
+
+GROUND_PROMPT_XY = None
 
 SEEK_BASE = "https://huggingface.co/datasets/OS-Copilot/OS-Atlas-data/resolve/main/web_domain/seeclick_web_image_"
 SEEK_PARTS = ["aa", "ab", "ac", "ad"]
@@ -44,8 +62,8 @@ SEEK_SIZES = [32212254720, 32212254720, 32212254720, 30544776307]
 
 
 def dhash_img(img):
-    g = img.convert("L").resize((9, 8), Image.BILINEAR)
-    px = list(g.getdata())
+    g = img.resize((9, 8), Image.BILINEAR).convert("L")
+    px = g.tobytes()
     bits = 0
     for y in range(8):
         row = px[y * 9:(y + 1) * 9]
@@ -60,43 +78,86 @@ def file_hashes(data):
     return hashlib.sha256(data).hexdigest(), dhash_img(im), im
 
 
+def prepare_image(data, max_side=None, quality=None):
+    sh, dh, im = file_hashes(data)
+    if im.width < 32 or im.height < 32:
+        return None
+    max_side = MAX_SIDE if max_side is None else max_side
+    quality = 88 if quality is None else quality
+    w, h = im.size
+    scale = min(1.0, max_side / max(w, h))
+    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+    if scale < 1.0:
+        im = im.resize((nw, nh), Image.LANCZOS)
+    if im.mode != "RGB":
+        im = im.convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=quality, optimize=False)
+    return sh, dh, buf.getvalue(), nw, nh
+
+
+def safe_prepare(data):
+    try:
+        return prepare_image(data)
+    except Exception:
+        return None
+
+
+def safe_prepare_platform(args):
+    data, max_side, quality = args
+    try:
+        return prepare_image(data, max_side, quality)
+    except Exception:
+        return None
+
+
+def eval_image_roots():
+    roots = []
+    if EVAL_ROOT.exists():
+        for d in sorted(EVAL_ROOT.iterdir()):
+            if d.is_dir() and any(k in d.name.lower() for k in ("screenspot", "osworld", "ui-vision", "uivision", "grounding")):
+                roots.append(d)
+    ss = BENCH / "screenspot-v2"
+    if ss.exists():
+        roots.append(ss)
+    return roots
+
+
 def load_eval_hashes():
-    cache = OUT / "screenspot_hashes.json"
+    cache = OUT / "eval_hashes.json"
+    paths = []
+    for root in eval_image_roots():
+        paths.extend(p for p in root.rglob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and not p.name.startswith("._"))
+    paths = sorted(set(paths))
+    cached = {}
     if cache.exists():
-        d = json.loads(cache.read_text())
-        return set(d["sha"]), d["dhash"]
+        try:
+            cached = json.loads(cache.read_text()).get("files", {})
+        except Exception:
+            cached = {}
+    files = {}
     eval_shas = set()
     eval_dh = []
-    paths = []
-    ss = BENCH / "screenspot-v2"
-    for sub in ("images", "images100"):
-        d = ss / sub
-        if d.exists():
-            paths.extend(p for p in d.rglob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"))
-    zpath = ss / "screenspotv2_image.zip"
-    if zpath.exists():
-        with zipfile.ZipFile(zpath) as z:
-            for n in z.namelist():
-                if n.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                    data = z.read(n)
-                    try:
-                        sh, dh, _ = file_hashes(data)
-                    except Exception:
-                        continue
-                    if sh not in eval_shas:
-                        eval_shas.add(sh)
-                        eval_dh.append(dh)
     for p in paths:
-        data = p.read_bytes()
-        try:
-            sh, dh, _ = file_hashes(data)
-        except Exception:
-            continue
+        st = p.stat()
+        sig = [st.st_size, int(st.st_mtime)]
+        key = str(p)
+        rec = cached.get(key)
+        if rec and rec.get("sig") == sig:
+            sh, dh = rec["sha"], rec["dh"]
+        else:
+            try:
+                data = p.read_bytes()
+                sh, dh, _ = file_hashes(data)
+            except Exception:
+                continue
+        files[key] = {"sig": sig, "sha": sh, "dh": dh}
         if sh not in eval_shas:
             eval_shas.add(sh)
             eval_dh.append(dh)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps({"sha": sorted(eval_shas), "dhash": eval_dh, "count": len(eval_shas)}))
+    cache.write_text(json.dumps({"files": files, "count": len(eval_shas)}))
+    print(f"eval images hashed={len(eval_shas)} files={len(files)} roots={[str(r) for r in eval_image_roots()]}", flush=True)
     return eval_shas, eval_dh
 
 
@@ -112,12 +173,8 @@ class Deduper:
         self.kept = 0
         self.matches = []
 
-    def check(self, data, source_id):
+    def check_hashes(self, sh, dh, im, source_id):
         self.checked += 1
-        try:
-            sh, dh, im = file_hashes(data)
-        except Exception:
-            return None
         if sh in self.eval_shas:
             self.eval_exact += 1
             self.matches.append({"id": source_id, "kind": "eval_exact"})
@@ -133,6 +190,13 @@ class Deduper:
         self.seen_sha.add(sh)
         self.kept += 1
         return sh, dh, im
+
+    def check(self, data, source_id):
+        try:
+            sh, dh, im = file_hashes(data)
+        except Exception:
+            return None
+        return self.check_hashes(sh, dh, im, source_id)
 
 
 def normalize_bbox(bbox):
@@ -170,32 +234,46 @@ class ImageSink:
         self.source_rows = Counter()
         self.source_imgs = Counter()
         self.saved = {}
+        self.reused = 0
+        workers = int(os.environ.get("PREP_WORKERS", "0"))
+        self.pool = concurrent.futures.ProcessPoolExecutor(max_workers=workers) if workers > 0 else None
 
-    def add_image(self, platform, source, source_id, data, elements):
-        if not elements:
+    def decode_many(self, datas, platform="desktop"):
+        if not datas:
+            return []
+        max_side, quality = IMAGE_PARAMS.get(platform, (MAX_SIDE, 88))
+        args = [(d, max_side, quality) for d in datas]
+        if self.pool is None:
+            return [safe_prepare_platform(a) for a in args]
+        try:
+            return list(self.pool.map(safe_prepare_platform, args, chunksize=1))
+        except Exception:
+            return [safe_prepare_platform(a) for a in args]
+
+    def saved_path(self, platform, sh):
+        return self.imgdir / platform / f"{sh[:20]}.jpg"
+
+    def add_rows(self, platform, source, source_id, sh, nw, nh, rows):
+        if not rows:
             return False
-        res = self.dedupe.check(data, f"{source}:{source_id}")
-        if res is None:
-            return False
-        sh, dh, im = res
-        if im.width < 32 or im.height < 32:
-            return False
-        w, h = im.size
-        scale = min(1.0, MAX_SIDE / max(w, h))
-        nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-        if scale < 1.0:
-            im = im.resize((nw, nh), Image.LANCZOS)
-        if im.mode != "RGB":
-            im = im.convert("RGB")
-        name = f"{sh[:20]}.jpg"
-        sub = self.imgdir / platform
-        sub.mkdir(parents=True, exist_ok=True)
-        path = sub / name
-        if not path.exists():
-            im.save(path, format="JPEG", quality=88, optimize=False)
-        rel = f"{platform}/{name}"
         key = f"{platform}:{source}:{source_id}"
+        self.groups[(platform, source)].append({
+            "key": key,
+            "platform": platform,
+            "source": source,
+            "source_id": source_id,
+            "image": f"{platform}/{sh[:20]}.jpg",
+            "saved_w": nw,
+            "saved_h": nh,
+            "rows": rows,
+        })
+        self.source_imgs[(platform, source)] += 1
+        self.source_rows[(platform, source)] += len(rows)
+        return True
+
+    def build_rows(self, elements):
         rows = []
+        seen = set()
         for e in elements:
             ins = clean_instruction(e.get("instruction"))
             if not ins:
@@ -203,6 +281,10 @@ class ImageSink:
             bb = normalize_bbox(e.get("bbox"))
             if bb is None:
                 continue
+            key = (ins, tuple(round(v, 4) for v in bb))
+            if key in seen:
+                continue
+            seen.add(key)
             cx, cy = (bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0
             x1000 = max(0, min(1000, int(round(cx * 1000))))
             y1000 = max(0, min(1000, int(round(cy * 1000))))
@@ -213,21 +295,78 @@ class ImageSink:
                 "y1000": y1000,
                 "data_type": e.get("data_type", ""),
             })
+        if MAX_LABELS and len(rows) > MAX_LABELS:
+            rows.sort(key=lambda r: hashlib.sha1(json.dumps(r, sort_keys=True).encode()).digest())
+            rows = rows[:MAX_LABELS]
+        return rows
+
+    def add_reused(self, platform, source, source_id, elements, sh):
+        if not elements:
+            return False
+        if sh in self.dedupe.seen_sha:
+            return False
+        p = self.saved_path(platform, sh)
+        if not p.exists():
+            return False
+        if getattr(self, "skip_existing", False):
+            return False
+        with Image.open(p) as im:
+            nw, nh = im.size
+        rows = self.build_rows(elements)
         if not rows:
             return False
-        self.groups[(platform, source)].append({
-            "key": key,
-            "platform": platform,
-            "source": source,
-            "source_id": source_id,
-            "image": rel,
-            "saved_w": nw if scale < 1.0 else w,
-            "saved_h": nh if scale < 1.0 else h,
-            "rows": rows,
-        })
-        self.source_imgs[(platform, source)] += 1
-        self.source_rows[(platform, source)] += len(rows)
-        return True
+        self.dedupe.seen_sha.add(sh)
+        self.reused += 1
+        return self.add_rows(platform, source, source_id, sh, nw, nh, rows)
+
+    def add_many(self, platform, source, entries, chunk=16):
+        for start in range(0, len(entries), chunk):
+            part = entries[start:start + chunk]
+            pending = []
+            for entry in part:
+                sh = hashlib.sha256(entry[1]).hexdigest()
+                if self.saved_path(platform, sh).exists():
+                    if self.add_reused(platform, source, entry[0], entry[2], sh):
+                        continue
+                pending.append(entry)
+            if pending:
+                pre = self.decode_many([entry[1] for entry in pending], platform)
+                for entry, res in zip(pending, pre):
+                    if res is not None:
+                        self.add_prehashed(platform, source, entry[0], entry[2], res)
+
+    def add_image(self, platform, source, source_id, data, elements):
+        if not elements:
+            return False
+        sh = hashlib.sha256(data).hexdigest()
+        if self.saved_path(platform, sh).exists() and self.add_reused(platform, source, source_id, elements, sh):
+            return True
+        max_side, quality = IMAGE_PARAMS.get(platform, (MAX_SIDE, 88))
+        try:
+            pre = prepare_image(data, max_side, quality)
+        except Exception:
+            return False
+        if pre is None:
+            return False
+        return self.add_prehashed(platform, source, source_id, elements, pre)
+
+    def add_prehashed(self, platform, source, source_id, elements, pre):
+        if not elements or pre is None:
+            return False
+        sh0, dh0, jpeg, nw, nh = pre
+        existing_prefixes = getattr(self, "existing_prefixes", None)
+        if existing_prefixes is not None and sh0[:20] in existing_prefixes:
+            return False
+        res = self.dedupe.check_hashes(sh0, dh0, jpeg, f"{source}:{source_id}")
+        if res is None:
+            return False
+        sh, dh, _ = res
+        path = self.saved_path(platform, sh)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_bytes(jpeg)
+        rows = self.build_rows(elements)
+        return self.add_rows(platform, source, source_id, sh, nw, nh, rows)
 
 
 def add_os_atlas_existing(sink):
@@ -240,14 +379,24 @@ def add_os_atlas_existing(sink):
         imgdir = DETECTOR / "os-atlas" / "images" / os_name
         if not imgdir.exists():
             continue
-        for num, item in enumerate(items):
+        merged = {}
+        for item in items:
             fn = item.get("img_filename", "")
             p = imgdir / fn
             if not p.exists():
                 continue
-            sink.add_image("desktop", "os_atlas", f"{os_name}/{fn}", p.read_bytes(), item.get("elements", []))
-            if num % 1000 == 0:
-                print(f"os_atlas existing {os_name} {num}/{len(items)}", flush=True)
+            merged.setdefault(fn, []).extend(item.get("elements", []))
+        buf = []
+        for i, (fn, elements) in enumerate(sorted(merged.items())):
+            buf.append((f"{os_name}/{fn}", (imgdir / fn).read_bytes(), elements))
+            if len(buf) >= 16:
+                sink.add_many("desktop", "os_atlas", buf)
+                buf = []
+            if i % 100 == 0:
+                print(f"os_atlas existing {os_name} {i}/{len(merged)}", flush=True)
+        if buf:
+            sink.add_many("desktop", "os_atlas", buf)
+        print(f"os_atlas existing {os_name} kept={len(sink.groups[('desktop','os_atlas')])}", flush=True)
 
 
 def add_zip_mobile(sink, json_name, zip_path, source, order_seed, min_rows=None):
@@ -262,6 +411,7 @@ def add_zip_mobile(sink, json_name, zip_path, source, order_seed, min_rows=None)
     rng.shuffle(idxs)
     with zipfile.ZipFile(zp) as z:
         names = set(z.namelist())
+        buf = []
         for j, i in enumerate(idxs):
             item = items[i]
             fn = item.get("img_filename", "")
@@ -274,49 +424,68 @@ def add_zip_mobile(sink, json_name, zip_path, source, order_seed, min_rows=None)
                 data = z.read(fn)
             except Exception:
                 continue
-            sink.add_image("mobile", source, fn, data, item.get("elements", []))
-            if j % 2000 == 0:
-                print(f"{source} {j}/{len(items)} groups={len(sink.groups[('mobile', source)])}", flush=True)
-            if min_rows and sum(len(g["rows"]) for g in sink.groups[("mobile", source)]) >= min_rows:
-                break
+            buf.append((fn, data, item.get("elements", [])))
+            if len(buf) >= 16:
+                sink.add_many("mobile", source, buf)
+                buf = []
+                if j % 2000 == 0:
+                    print(f"{source} {j}/{len(items)} groups={len(sink.groups[('mobile', source)])}", flush=True)
+                if min_rows and sum(len(g["rows"]) for g in sink.groups[("mobile", source)]) >= min_rows:
+                    break
+        if buf:
+            sink.add_many("mobile", source, buf)
+    print(f"{source} done images={len(sink.groups[('mobile',source)])} rows={sum(len(g['rows']) for g in sink.groups[('mobile',source)])}", flush=True)
 
 
-def iter_json_array(path, chunk=4 * 1024 * 1024):
+def iter_json_array(path, chunk=1 * 1024 * 1024):
     import codecs
     dec = json.JSONDecoder()
     decoder = codecs.getincrementaldecoder("utf-8")()
     buf = ""
+    pos = 0
     started = False
+    eof = False
     with open(path, "rb") as f:
         while True:
             raw = f.read(chunk)
-            buf += decoder.decode(raw, final=not raw)
+            if raw:
+                buf += decoder.decode(raw, final=False)
+            else:
+                buf += decoder.decode(b"", final=True)
+                eof = True
             while True:
-                s = buf.lstrip()
-                if not s:
-                    buf = ""
+                n = len(buf)
+                while pos < n and buf[pos] in " \t\r\n":
+                    pos += 1
+                if pos >= n:
                     break
                 if not started:
-                    if s[0] == "[":
+                    if buf[pos] == "[":
                         started = True
-                        buf = s[1:]
+                        pos += 1
                         continue
-                    buf = s
                     break
-                if s[0] == ",":
-                    buf = s[1:]
+                ch = buf[pos]
+                if ch == ",":
+                    pos += 1
                     continue
-                if s[0] == "]":
+                if ch == "]":
                     return
                 try:
-                    obj, end = dec.raw_decode(s)
+                    obj, end = dec.raw_decode(buf, pos)
                 except json.JSONDecodeError:
-                    buf = s
+                    if eof:
+                        return
+                    buf = buf[pos:]
+                    pos = 0
                     break
-                buf = s[end:]
+                pos = end
                 yield obj
-            if not raw:
+            if eof:
                 return
+            if pos > chunk:
+                buf = buf[pos:]
+                pos = 0
 
 
 def select_seeclick_items(path, reservoir=2600, seed=7):
@@ -336,7 +505,7 @@ def select_seeclick_items(path, reservoir=2600, seed=7):
         total_el += len(valid)
         if len(valid) < 3:
             continue
-        rec = {"img_filename": item.get("img_filename"), "elements": valid[:14]}
+        rec = {"img_filename": item.get("img_filename"), "elements": valid[:30]}
         if len(kept) < reservoir:
             kept.append(rec)
         else:
@@ -350,25 +519,40 @@ def select_seeclick_items(path, reservoir=2600, seed=7):
     return kept
 
 
+def remote_size(url):
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "lupa-train"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return int(r.headers.get("Content-Length", "0"))
+
+
 class SplitZipRemote:
-    def __init__(self):
-        self.offs = [0, SEEK_SIZES[0], SEEK_SIZES[0] + SEEK_SIZES[1], SEEK_SIZES[0] + SEEK_SIZES[1] + SEEK_SIZES[2]]
-        self.total = sum(SEEK_SIZES)
-        self.urls = [SEEK_BASE + p for p in SEEK_PARTS]
+    def __init__(self, urls=None, sizes=None):
+        self.urls = [SEEK_BASE + p for p in SEEK_PARTS] if urls is None else list(urls)
+        if sizes is None:
+            sizes = SEEK_SIZES if urls is None else [remote_size(u) for u in self.urls]
+        else:
+            sizes = list(sizes)
+        self.offs = []
+        acc = 0
+        for sz in sizes:
+            self.offs.append(acc)
+            acc += sz
+        self.sizes = sizes
+        self.total = acc
 
     def part_for(self, pos):
-        for i in range(3, -1, -1):
+        for i in range(len(self.offs) - 1, -1, -1):
             if pos >= self.offs[i]:
                 return i
         return 0
 
-    def fetch_range(self, off, length, attempts=5):
+    def fetch_range(self, off, length, attempts=8):
         out = bytearray()
         end = off + length
         pos = off
         while pos < end:
             pi = self.part_for(pos)
-            pe = min(end, self.offs[pi] + SEEK_SIZES[pi])
+            pe = min(end, self.offs[pi] + self.sizes[pi])
             for attempt in range(attempts):
                 try:
                     req = urllib.request.Request(self.urls[pi], headers={"Range": f"bytes={pos - self.offs[pi]}-{pe - self.offs[pi] - 1}", "User-Agent": "lupa-train"})
@@ -382,7 +566,7 @@ class SplitZipRemote:
                 except Exception:
                     if attempt == attempts - 1:
                         raise
-                    time.sleep(1 + attempt)
+                    time.sleep(2 + attempt * 2)
         return bytes(out)
 
     def fetch_range_parallel(self, off, length, chunk=2 * 1024 * 1024, workers=8):
@@ -399,8 +583,9 @@ class SplitZipRemote:
         return b"".join(out)
 
     def read_cd(self, cache):
-        if cache.exists():
-            meta = json.loads((cache.parent / "seeclick_cd_meta.json").read_text())
+        meta_path = cache.with_name(cache.stem + "_meta.json")
+        if cache.exists() and meta_path.exists():
+            meta = json.loads(meta_path.read_text())
             return cache.read_bytes(), meta
         tail = self.fetch_range(self.total - 22 - 65536, 22 + 65536)
         eocd = tail.rfind(b"PK\x05\x06")
@@ -421,7 +606,7 @@ class SplitZipRemote:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(cd)
         meta = {"entries": total_entries, "cd_size": cd_size, "cd_off": cd_off}
-        (cache.parent / "seeclick_cd_meta.json").write_text(json.dumps(meta))
+        meta_path.write_text(json.dumps(meta))
         return cd, meta
 
     def parse_cd(self, cd, wanted):
@@ -500,21 +685,38 @@ def add_seeclick_web(sink, target_rows=19000, reservoir=3200):
     cd, meta = rz.read_cd(RAW / "os-atlas" / "seeclick_cd.bin")
     found = rz.parse_cd(cd, selected)
     todo = [(it, found[it["img_filename"]]) for it in items if it.get("img_filename") in found]
+    todo.sort(key=lambda pair: -len(pair[0].get("elements", [])))
     print(f"seeclick selected={len(items)} found={len(todo)}", flush=True)
-    rng = random.Random(99)
-    rng.shuffle(todo)
     got_rows = 0
     t0 = time.time()
     done = 0
+    total = len(todo)
+    idx = 0
+    pending = {}
+    batch = []
+    def fetch_only(ent):
+        data = rz.read_entry(ent)
+        if len(data) > 8 * 1024 * 1024:
+            raise ValueError("image too large")
+        return data
+    def flush_batch():
+        nonlocal got_rows
+        if not batch:
+            return
+        pres = sink.decode_many([d for _, d in batch], "web")
+        for (item, _), pre in zip(batch, pres):
+            if pre is not None:
+                sink.add_prehashed("web", "os_atlas_seeclick", item["img_filename"], item.get("elements", []), pre)
+        batch.clear()
+        got_rows = sum(len(g["rows"]) for g in sink.groups[("web", "os_atlas_seeclick")])
     with concurrent.futures.ThreadPoolExecutor(12) as ex:
-        it = iter(todo)
-        pending = {}
-        for _ in range(24):
-            try:
-                item, ent = next(it)
-            except StopIteration:
-                break
-            pending[ex.submit(rz.read_entry, ent)] = item
+        def fill():
+            nonlocal idx
+            while len(pending) < 24 and idx < total:
+                ni, ne = todo[idx]
+                idx += 1
+                pending[ex.submit(fetch_only, ne)] = ni
+        fill()
         while pending:
             done_set, _ = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
             for fut in done_set:
@@ -522,24 +724,25 @@ def add_seeclick_web(sink, target_rows=19000, reservoir=3200):
                 done += 1
                 try:
                     data = fut.result()
+                    sh = hashlib.sha256(data).hexdigest()
+                    if sink.saved_path("web", sh).exists():
+                        if not getattr(sink, "skip_existing", False):
+                            sink.add_reused("web", "os_atlas_seeclick", it_item["img_filename"], it_item.get("elements", []), sh)
+                            got_rows = sum(len(g["rows"]) for g in sink.groups[("web", "os_atlas_seeclick")])
+                    else:
+                        batch.append((it_item, data))
                 except Exception as e:
                     print("seeclick fetch fail", it_item.get("img_filename"), e, flush=True)
-                    data = None
-                if data is not None and len(data) <= 8 * 1024 * 1024:
-                    sink.add_image("web", "os_atlas_seeclick", it_item["img_filename"], data, it_item.get("elements", []))
-                    got_rows = sum(len(g["rows"]) for g in sink.groups[("web", "os_atlas_seeclick")])
                 if done % 100 == 0:
                     print(f"seeclick fetched {done} pending={len(pending)} rows={got_rows} imgs={len(sink.groups[('web','os_atlas_seeclick')])} {time.time()-t0:.0f}s", flush=True)
-                if got_rows < target_rows:
-                    try:
-                        ni, ne = next(iter(todo[done:done + 1])) if False else next(it)
-                        pending[ex.submit(rz.read_entry, ne)] = ni
-                    except StopIteration:
-                        pass
+                if len(batch) >= 16:
+                    flush_batch()
             if got_rows >= target_rows:
                 for f in pending:
                     f.cancel()
                 break
+            fill()
+        flush_batch()
 
 
 def add_showui_desktop(sink, max_rows=8000):
@@ -549,10 +752,12 @@ def add_showui_desktop(sink, max_rows=8000):
         print("showui desktop missing", flush=True)
         return
     import pyarrow.parquet as pq
-    groups = {}
+    import gc
+    total_groups = 0
     for fp in files:
+        groups = {}
         pf = pq.ParquetFile(fp)
-        for batch in pf.iter_batches(batch_size=256, columns=["image_url", "image", "instruction", "bbox", "type"]):
+        for batch in pf.iter_batches(batch_size=64, columns=["image_url", "image", "instruction", "bbox", "type"]):
             url_col = batch.column(0)
             img_col = batch.column(1)
             ins_col = batch.column(2)
@@ -572,9 +777,14 @@ def add_showui_desktop(sink, max_rows=8000):
                     g = {"data": data, "elements": []}
                     groups[url] = g
                 g["elements"].append({"instruction": ins, "bbox": bb_col[i].as_py(), "data_type": str(typ_col[i].as_py())})
-        print(f"showui {fp.name} groups={len(groups)}", flush=True)
-    for url, g in groups.items():
-        sink.add_image("desktop", "showui_desktop", url, g["data"], g["elements"])
+        entries = [(url, g["data"], g["elements"]) for url, g in groups.items()]
+        for start in range(0, len(entries), 8):
+            sink.add_many("desktop", "showui_desktop", entries[start:start + 8], chunk=8)
+        total_groups += len(groups)
+        print(f"showui {fp.name} groups={total_groups}", flush=True)
+        groups.clear()
+        entries.clear()
+        gc.collect()
     print(f"showui done images={len(sink.groups[('desktop','showui_desktop')])} rows={sum(len(x['rows']) for x in sink.groups[('desktop','showui_desktop')])}", flush=True)
 
 
@@ -706,6 +916,232 @@ def add_vm(sink, root):
     print(f"vm done images={len(sink.groups[('desktop','vm_atspi')])} rows={sum(len(g['rows']) for g in sink.groups[('desktop','vm_atspi')])}", flush=True)
 
 
+def add_os_atlas_local_desktop(sink):
+    base = RAW / "os-atlas"
+    local_names = {}
+    for os_name, source in (("linux", "os_atlas_linux"), ("macos", "os_atlas_macos")):
+        js = base / f"{os_name}_splited.json"
+        imgdir = DETECTOR / "os-atlas" / "images" / os_name
+        local_names[os_name] = set()
+        if not js.exists() or not imgdir.exists():
+            continue
+        local_names[os_name] = {p.name for p in imgdir.iterdir() if p.is_file()}
+        items = json.loads(js.read_text())
+        merged = {}
+        for item in items:
+            fn = item.get("img_filename", "")
+            if fn in local_names[os_name]:
+                merged.setdefault(fn, []).extend(item.get("elements", []))
+        buf = []
+        for i, (fn, elements) in enumerate(sorted(merged.items())):
+            buf.append((fn, (imgdir / fn).read_bytes(), elements))
+            if len(buf) >= 16:
+                sink.add_many("desktop", source, buf)
+                buf = []
+            if i % 100 == 0:
+                print(f"os_atlas local {os_name} {i}/{len(merged)}", flush=True)
+        if buf:
+            sink.add_many("desktop", source, buf)
+        print(f"os_atlas local {os_name} kept={len(sink.groups[('desktop', source)])} rows={sum(len(g['rows']) for g in sink.groups[('desktop', source)])}", flush=True)
+    return local_names
+
+
+def _os_atlas_items(json_path, exclude=None):
+    items = json.loads(json_path.read_text())
+    merged = {}
+    for item in items:
+        fn = item.get("img_filename", "")
+        if not fn or (exclude and fn in exclude):
+            continue
+        els = []
+        for e in item.get("elements", []):
+            ins = clean_instruction(e.get("instruction"))
+            bb = normalize_bbox(e.get("bbox"))
+            if ins and bb:
+                els.append({"instruction": ins, "bbox": bb, "data_type": e.get("data_type", "")})
+        if els:
+            merged.setdefault(fn, []).extend(els)
+    return list(merged.items())
+
+
+def _run_remote_zip_batches(sink, platform, source, remote, todo, cd_cache, target_total=0, workers=8):
+    if not todo:
+        return
+    if target_total and len(sink.groups[(platform, source)]) >= target_total:
+        return
+    cd, meta = remote.read_cd(cd_cache)
+    wanted = [fn for fn, els, _ in todo]
+    found = remote.parse_cd(cd, wanted)
+    work = [(fn, els, found[fn]) for fn, els, _ in todo if fn in found]
+    print(f"{source} remote todo={len(todo)} found={len(work)} target={target_total}", flush=True)
+    def fetch(ent):
+        data = remote.read_entry(ent)
+        if len(data) > 10 * 1024 * 1024:
+            raise ValueError("image too large")
+        return data
+    batch = []
+    t0 = time.time()
+    with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+        it = iter(work)
+        pending = {}
+        def fill():
+            while len(pending) < workers * 2:
+                try:
+                    fn, els, ent = next(it)
+                except StopIteration:
+                    return
+                pending[ex.submit(fetch, ent)] = (fn, els)
+        fill()
+        def flush():
+            if not batch:
+                return
+            entries = [(item[0], data, item[1]) for item, data in batch]
+            sink.add_many(platform, source, entries, chunk=len(entries))
+            batch.clear()
+        while pending:
+            done_set, _ = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+            for fut in done_set:
+                item = pending.pop(fut)
+                try:
+                    data = fut.result()
+                    batch.append((item, data))
+                except Exception as e:
+                    print(f"{source} fetch fail {item[0]}: {e}", flush=True)
+                if len(batch) >= 16:
+                    flush()
+                if target_total and len(sink.groups[(platform, source)]) >= target_total:
+                    for f in pending:
+                        f.cancel()
+                    pending.clear()
+                    break
+                fill()
+            if target_total and len(sink.groups[(platform, source)]) >= target_total:
+                break
+        flush()
+    print(f"{source} remote done groups={len(sink.groups[(platform, source)])} rows={sum(len(g['rows']) for g in sink.groups[(platform, source)])} {time.time()-t0:.0f}s", flush=True)
+
+
+def add_os_atlas_remote_desktop(sink, local_names, targets):
+    base = RAW / "os-atlas"
+    hf = "https://huggingface.co/datasets/OS-Copilot/OS-Atlas-data/resolve/main/desktop_domain/"
+    for os_name in ("linux", "macos"):
+        source = f"os_atlas_{os_name}"
+        js = base / f"{os_name}_splited.json"
+        target = int(targets.get(os_name, 0))
+        if target <= 0 or not js.exists():
+            continue
+        items = _os_atlas_items(js, exclude=local_names.get(os_name, set()))
+        rng = random.Random(17 + len(os_name))
+        rng.shuffle(items)
+        todo = [(fn, els, None) for fn, els in items]
+        remote = SplitZipRemote(urls=[hf + f"{os_name}_images.zip"])
+        _run_remote_zip_batches(sink, "desktop", source, remote, todo, base / f"{os_name}_cd.bin", target_total=target)
+
+
+def add_os_atlas_windows(sink, target_images=3500, candidates=7000):
+    js = RAW / "os-atlas" / "windows_splited.json"
+    if not js.exists():
+        print("windows json missing", flush=True)
+        return
+    rng = random.Random(23)
+    kept = []
+    seen = set()
+    total = 0
+    for item in iter_json_array(js):
+        fn = item.get("img_filename", "")
+        if not fn:
+            continue
+        total += 1
+        rec = (fn, item.get("elements", []))
+        if len(kept) < candidates:
+            kept.append(rec)
+            seen.add(fn)
+        else:
+            j = rng.randrange(total)
+            if j < candidates:
+                old = kept[j]
+                seen.discard(old[0])
+                kept[j] = rec
+                seen.add(fn)
+    print(f"windows json scanned={total} reservoir={len(kept)}", flush=True)
+    todo = []
+    for fn, els in kept:
+        norm = []
+        for e in els:
+            ins = clean_instruction(e.get("instruction"))
+            bb = normalize_bbox(e.get("bbox"))
+            if ins and bb:
+                norm.append({"instruction": ins, "bbox": bb, "data_type": e.get("data_type", "")})
+        if norm:
+            todo.append((fn, norm, None))
+    rng.shuffle(todo)
+    hf = "https://huggingface.co/datasets/OS-Copilot/OS-Atlas-data/resolve/main/desktop_domain/windows_image_"
+    remote = SplitZipRemote(urls=[hf + p for p in ("aa", "ab", "ac", "ad")])
+    _run_remote_zip_batches(sink, "desktop", "os_atlas_windows", remote, todo, RAW / "os-atlas" / "windows_cd.bin", target_total=target_images)
+
+
+def add_aria_ui_desktop(sink):
+    d = RAW / "aria_ui"
+    js = d / "aria_ui_desktop_fix_with_instructions.json"
+    zp = d / "screenshots_fix.zip"
+    if not js.exists() or not zp.exists():
+        print("aria_ui missing", flush=True)
+        return
+    with zipfile.ZipFile(zp) as z:
+        names = {os.path.basename(n): n for n in z.namelist() if not n.endswith("/")}
+        buf = []
+        processed = 0
+        for item in iter_json_array(js):
+            fn = item.get("img_file", "")
+            member = names.get(os.path.basename(fn))
+            if member is None:
+                continue
+            try:
+                data = z.read(member)
+                im = Image.open(io.BytesIO(data))
+                w, h = im.size
+            except Exception:
+                continue
+            els = []
+            for e in item.get("elements", []):
+                pos = e.get("position (top-left x&y)")
+                sz = e.get("size (w&h)")
+                if not pos or not sz:
+                    continue
+                try:
+                    x, y = float(pos[0]), float(pos[1])
+                    bw, bh = float(sz[0]), float(sz[1])
+                except Exception:
+                    continue
+                if bw <= 0 or bh <= 0:
+                    continue
+                ins = None
+                for cand in e.get("instructions") or []:
+                    ci = clean_instruction(cand)
+                    if ci:
+                        ins = ci
+                        break
+                if ins is None:
+                    ins = clean_instruction(e.get("element_caption")) or clean_instruction(e.get("name"))
+                if not ins:
+                    continue
+                bb = normalize_bbox([x / w, y / h, (x + bw) / w, (y + bh) / h])
+                if bb is None:
+                    continue
+                els.append({"instruction": ins, "bbox": bb, "data_type": str(e.get("tag", ""))})
+            if els:
+                buf.append((fn, data, els))
+            processed += 1
+            if len(buf) >= 16:
+                sink.add_many("desktop", "aria_ui_desktop", buf)
+                buf = []
+            if processed % 500 == 0:
+                print(f"aria_ui {processed} kept={len(sink.groups[('desktop', 'aria_ui_desktop')])}", flush=True)
+        if buf:
+            sink.add_many("desktop", "aria_ui_desktop", buf)
+    print(f"aria_ui done processed={processed} groups={len(sink.groups[('desktop', 'aria_ui_desktop')])} rows={sum(len(g['rows']) for g in sink.groups[('desktop', 'aria_ui_desktop')])}", flush=True)
+
+
 def finalize(sink, platform, quota):
     groups = []
     for src in sorted(k[1] for k in sink.groups if k[0] == platform):
@@ -736,8 +1172,8 @@ def finalize(sink, platform, quota):
                 "platform": platform,
                 "source": g["source"],
                 "instruction": r["instruction"],
-                "prompt": GROUND_PROMPT.format(instruction=r["instruction"]),
-                "answer": json.dumps({"x": r["x1000"], "y": r["y1000"]}, ensure_ascii=False),
+                "prompt": GROUND_PROMPT.replace("{instruction}", r["instruction"]),
+                "answer": f"[{r['x1000']},{r['y1000']}]" if ANSWER_FORMAT == "xy" else json.dumps({"x": r["x1000"], "y": r["y1000"]}, ensure_ascii=False),
                 "data_type": r.get("data_type", ""),
             }
             if is_test:
@@ -758,26 +1194,129 @@ def finalize(sink, platform, quota):
     return selected, train_rows, test_rows, test_manifest
 
 
+def topup_web(extra):
+    stats = json.loads((OUT / "stats.json").read_text())
+    eval_shas, eval_dh = load_eval_hashes()
+    ded = Deduper(eval_shas, eval_dh)
+    sink = ImageSink(ded)
+    sink.skip_existing = True
+    sink.existing_prefixes = set()
+    for sub in sink.imgdir.iterdir() if sink.imgdir.exists() else []:
+        if sub.is_dir():
+            for p in sub.glob("*.jpg"):
+                sink.existing_prefixes.add(p.stem)
+    t0 = time.time()
+    add_seeclick_web(sink, target_rows=extra, reservoir=2200)
+    selected, train_rows, test_rows, test_manifest = finalize(sink, "web", extra)
+    print(f"topup web: new_images={len(selected)} train={len(train_rows)} test={len(test_rows)}", flush=True)
+    with open(OUT / "train_web.jsonl", "a") as f:
+        for r in train_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with open(OUT / "test_web.jsonl", "a") as f:
+        for r in test_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    old_manifest = json.loads((OUT / "test_samples_web.json").read_text())
+    old_manifest.extend(test_manifest)
+    (OUT / "test_samples_web.json").write_text(json.dumps(old_manifest))
+    all_train = []
+    all_test = []
+    for platform in ("desktop", "mobile", "web"):
+        all_train += [json.loads(l) for l in open(OUT / f"train_{platform}.jsonl")]
+        all_test += [json.loads(l) for l in open(OUT / f"test_{platform}.jsonl")]
+    with open(OUT / "train.jsonl", "w") as f:
+        for r in all_train:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    with open(OUT / "test.jsonl", "w") as f:
+        for r in all_test:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    manifests = []
+    for platform in ("desktop", "mobile", "web"):
+        manifests += json.loads((OUT / f"test_samples_{platform}.json").read_text())
+    (OUT / "test_samples.json").write_text(json.dumps(manifests))
+    stats["train_total"] = len(all_train)
+    stats["test_total"] = len(all_test)
+    stats["total"] = len(all_train) + len(all_test)
+    stats["train_by_platform"] = dict(Counter(r["platform"] for r in all_train))
+    stats["test_by_platform"] = dict(Counter(r["platform"] for r in all_test))
+    stats["train_by_source"] = dict(Counter(r["source"] for r in all_train))
+    stats["test_by_source"] = dict(Counter(r["source"] for r in all_test))
+    for k, v in sink.source_rows.items():
+        key = f"{k[0]}/{k[1]}"
+        stats["labels_by_source"][key] = stats["labels_by_source"].get(key, 0) + v
+    for k, v in sink.source_imgs.items():
+        key = f"{k[0]}/{k[1]}"
+        stats["images_by_source"][key] = stats["images_by_source"].get(key, 0) + v
+    d = stats["dedupe"]
+    d["checked_images"] += ded.checked
+    d["kept_images"] += ded.kept
+    d["eval_exact_matches_dropped"] += ded.eval_exact
+    d["eval_near_matches_dropped"] += ded.eval_near
+    d["cross_source_duplicates_dropped"] += ded.cross_dup
+    stats["seconds"] = round(stats.get("seconds", 0) + (time.time() - t0), 1)
+    (OUT / "stats.json").write_text(json.dumps(stats, indent=2))
+    (OUT / "dedupe.json").write_text(json.dumps({"matches": ded.matches, **stats["dedupe"]}, indent=2))
+    print(json.dumps(stats, indent=2), flush=True)
+
+
 def main():
+    global OUT, MAX_LABELS, ANSWER_FORMAT, GROUND_PROMPT, IMAGE_PARAMS
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--topup-web", type=int, default=0)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--round2", action="store_true")
+    ap.add_argument("--max-labels", type=int, default=0)
+    ap.add_argument("--answer-format", choices=["json", "xy"], default=None)
+    ap.add_argument("--desktop-quota", type=int, default=0)
+    ap.add_argument("--mobile-quota", type=int, default=0)
+    ap.add_argument("--web-quota", type=int, default=0)
+    ap.add_argument("--linux-remote", type=int, default=1500)
+    ap.add_argument("--macos-remote", type=int, default=1000)
+    ap.add_argument("--windows-images", type=int, default=3500)
     args = ap.parse_args()
+    if args.out:
+        OUT = Path(args.out)
+    if args.round2:
+        if args.out is None:
+            OUT = ROOT / "data" / "grounding_round2"
+        MAX_LABELS = args.max_labels or 10
+        ANSWER_FORMAT = args.answer_format or "xy"
+        if ANSWER_FORMAT == "xy":
+            GROUND_PROMPT = load_runtime_prompt_template()
+        IMAGE_PARAMS = {"desktop": (1600, 92), "mobile": (1280, 88), "web": (1280, 88)}
+    else:
+        if args.max_labels:
+            MAX_LABELS = args.max_labels
+        if args.answer_format:
+            ANSWER_FORMAT = args.answer_format
+            if ANSWER_FORMAT == "xy":
+                GROUND_PROMPT = load_runtime_prompt_template()
     OUT.mkdir(parents=True, exist_ok=True)
+    if args.topup_web:
+        topup_web(args.topup_web)
+        return
     eval_shas, eval_dh = load_eval_hashes()
-    print(f"screenspot eval images hashed={len(eval_dh)}", flush=True)
     ded = Deduper(eval_shas, eval_dh)
     sink = ImageSink(ded)
     t0 = time.time()
     if not args.quick:
-        add_os_atlas_existing(sink)
-        add_oppy = None
-        add_zip_mobile(sink, "uibert_raw.json", "UIBert.zip", "os_atlas_uibert", 11, min_rows=18000)
-        add_zip_mobile(sink, "aw_mobile.json", "mobile_images.zip", "os_atlas_aw_mobile", 12, min_rows=6000)
+        if args.round2:
+            local_names = add_os_atlas_local_desktop(sink)
+            add_os_atlas_remote_desktop(sink, local_names, {"linux": args.linux_remote, "macos": args.macos_remote})
+            add_os_atlas_windows(sink, target_images=args.windows_images, candidates=max(args.windows_images * 2, 7000))
+            add_aria_ui_desktop(sink)
+        else:
+            add_os_atlas_existing(sink)
+        add_zip_mobile(sink, "uibert_raw.json", "UIBert.zip", "os_atlas_uibert", 11, min_rows=9000)
+        add_zip_mobile(sink, "aw_mobile.json", "mobile_images.zip", "os_atlas_aw_mobile", 12, min_rows=8000)
         add_omniact(sink, max_rows_per_platform=6500)
         add_showui_desktop(sink, max_rows=8000)
         add_vm(sink, RAW / "vm_own")
-        add_seeclick_web(sink, target_rows=19000, reservoir=3200)
-    for platform, quota in (("desktop", TARGET_PER_PLATFORM), ("mobile", TARGET_PER_PLATFORM), ("web", TARGET_PER_PLATFORM)):
+        add_seeclick_web(sink, target_rows=17000, reservoir=2400)
+    quotas = {"desktop": TARGET_PER_PLATFORM, "mobile": TARGET_PER_PLATFORM, "web": TARGET_PER_PLATFORM}
+    if args.round2:
+        quotas = {"desktop": args.desktop_quota or 65000, "mobile": args.mobile_quota or 16000, "web": args.web_quota or 14000}
+    for platform, quota in quotas.items():
         selected, train_rows, test_rows, test_manifest = finalize(sink, platform, quota)
         print(f"{platform}: selected_images={len(selected)} train={len(train_rows)} test={len(test_rows)}", flush=True)
         with open(OUT / f"train_{platform}.jsonl", "w") as f:
@@ -804,7 +1343,27 @@ def main():
     for platform in ("desktop", "mobile", "web"):
         all_test_manifest += json.loads((OUT / f"test_samples_{platform}.json").read_text())
     (OUT / "test_samples.json").write_text(json.dumps(all_test_manifest))
+    all_rows = train_all + test_all
+    final_platform = {}
+    for p in ("desktop", "mobile", "web"):
+        sub = [r for r in all_rows if r["platform"] == p]
+        final_platform[p] = {
+            "rows": len(sub),
+            "unique_images": len({r["image"] for r in sub}),
+            "row_share": round(len(sub) / max(1, len(all_rows)), 4),
+        }
+    final_by_source = {}
+    for src in sorted({r["source"] for r in all_rows}):
+        sub = [r for r in all_rows if r["source"] == src]
+        final_by_source[src] = {
+            "rows": len(sub),
+            "unique_images": len({r["image"] for r in sub}),
+        }
     stats = {
+        "round2": bool(args.round2),
+        "answer_format": ANSWER_FORMAT,
+        "max_labels": MAX_LABELS,
+        "image_params": {k: list(v) for k, v in IMAGE_PARAMS.items()},
         "train_total": len(train_all),
         "test_total": len(test_all),
         "total": len(train_all) + len(test_all),
@@ -812,11 +1371,14 @@ def main():
         "test_by_platform": dict(Counter(r["platform"] for r in test_all)),
         "train_by_source": dict(Counter(r["source"] for r in train_all)),
         "test_by_source": dict(Counter(r["source"] for r in test_all)),
+        "final_by_platform": final_platform,
         "labels_by_source": {f"{k[0]}/{k[1]}": v for k, v in sorted(sink.source_rows.items())},
         "images_by_source": {f"{k[0]}/{k[1]}": v for k, v in sorted(sink.source_imgs.items())},
+        "final_by_source": final_by_source,
         "dedupe": {
             "checked_images": ded.checked,
             "kept_images": ded.kept,
+            "reused_prefiltered_images": sink.reused,
             "eval_exact_matches_dropped": ded.eval_exact,
             "eval_near_matches_dropped": ded.eval_near,
             "cross_source_duplicates_dropped": ded.cross_dup,

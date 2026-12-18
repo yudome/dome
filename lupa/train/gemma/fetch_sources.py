@@ -110,12 +110,17 @@ def fetch_gemma():
 
 def fetch_grounding():
     os_atlas = SOURCES / "os-atlas"
-    for name in ["desktop_domain/linux_splited.json", "desktop_domain/macos_splited.json", "mobile_domain/uibert_raw.json", "mobile_domain/aw_mobile.json", "web_domain/seeclick_web.json"]:
+    for name in ["desktop_domain/linux_splited.json", "desktop_domain/macos_splited.json", "desktop_domain/windows_splited.json", "mobile_domain/uibert_raw.json", "mobile_domain/aw_mobile.json", "web_domain/seeclick_web.json"]:
         p = os_atlas / Path(name).name
         if not p.exists():
             hf_file("OS-Copilot/OS-Atlas-data", name, p)
     hf_file("OS-Copilot/OS-Atlas-data", "mobile_domain/UIBert.zip", os_atlas / "UIBert.zip")
     hf_file("OS-Copilot/OS-Atlas-data", "mobile_domain/mobile_images.zip", os_atlas / "mobile_images.zip")
+    aria = SOURCES / "aria_ui"
+    for name in ["desktop/screenshots_fix.zip", "desktop/aria_ui_desktop_fix_with_instructions.json"]:
+        p = aria / Path(name).name
+        if not p.exists():
+            hf_file("Aria-UI/Aria-UI_Data", name, p)
     showui = SOURCES / "showui_desktop"
     for entry in tree_files("showlab/ShowUI-desktop", "data/"):
         if entry["path"].endswith(".parquet"):
