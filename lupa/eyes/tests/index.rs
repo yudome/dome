@@ -192,6 +192,22 @@ fn waiters_fire_on_condition() {
 }
 
 #[test]
+fn forget_clears_window_elements_and_waiters() {
+    let mut ix = ElementIndex::new();
+    let full = Rect::new(0, 0, 1920, 1080);
+    let waiter = ix.add_waiter(W, WaitCondition::TextAppears("Send".into()));
+    ix.update(
+        W,
+        &[full],
+        &[det(100, 100, 64, 28, ElementKind::Button, Some("Send"))],
+    );
+    assert!(!ix.elements(W).is_empty());
+    ix.forget(W);
+    assert!(ix.elements(W).is_empty());
+    assert!(!ix.cancel_waiter(waiter));
+}
+
+#[test]
 fn region_waiter_needs_intersecting_tile() {
     let mut ix = ElementIndex::new();
     let region = ix.add_waiter(W, WaitCondition::RegionChanges(Rect::new(1800, 900, 100, 100)));

@@ -185,7 +185,7 @@ fn ocr_multiline_batch() {
     }
     let mut pipe = Pipeline::ocr_only(ocr_from_env(ep));
     pipe.set_window(1);
-    let boxes = pipe.rescan(&img).unwrap();
+    let boxes = pipe.rescan(std::sync::Arc::new(img)).unwrap();
     let mut found = Vec::new();
     pipe.index().find_text(1, "Downloads", &mut found);
     assert!(!found.is_empty());

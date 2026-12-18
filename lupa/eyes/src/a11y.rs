@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbus::Connection;
 use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
@@ -586,8 +586,35 @@ impl A11yReader {
                 continue;
             }
             let mut refresh = current.apply_event(&event).is_some();
-            for pending in self.events.try_iter().take(256) {
-                refresh |= current.apply_event(&pending).is_some();
+            if !refresh {
+                let deadline = Instant::now() + Duration::from_millis(10);
+                loop {
+                    for pending in self.events.try_iter().take(4096) {
+                        if let Some(app) = &current.app
+                            && app.bus != pending.target.bus
+                        {
+                            continue;
+                        }
+                        refresh |= current.apply_event(&pending).is_some();
+                    }
+                    if refresh {
+                        break;
+                    }
+                    let now = Instant::now();
+                    if now >= deadline || start.elapsed() >= timeout {
+                        break;
+                    }
+                    let wait = (deadline - now).min(timeout.saturating_sub(start.elapsed()));
+                    let Ok(pending) = self.events.recv_timeout(wait) else {
+                        break;
+                    };
+                    if let Some(app) = &current.app
+                        && app.bus != pending.target.bus
+                    {
+                        continue;
+                    }
+                    refresh |= current.apply_event(&pending).is_some();
+                }
             }
             if refresh {
                 *current = self.snapshot(query)?;

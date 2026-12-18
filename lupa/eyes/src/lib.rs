@@ -13,7 +13,9 @@ pub mod rgba;
 mod tokenizer;
 
 pub use detector::DfineDetector;
-pub use embed::{EmbedModel, EmbedPaths, Embedder, cosine, rank_icons};
+pub use embed::{
+    EmbedModel, EmbedPaths, Embedder, ICON_VOCABULARY, cosine, rank_icons,
+};
 pub use error::{EyesError, Result};
 pub use model::Ep;
 pub use ocr::{Ocr, OcrParams, OcrPaths, TextBox};
@@ -408,6 +410,11 @@ impl ElementIndex {
         } else {
             false
         }
+    }
+
+    pub fn forget(&mut self, window: u64) {
+        self.windows.remove(&window);
+        self.waiters.retain(|waiter| waiter.window != window);
     }
 
     pub fn elements(&self, window: u64) -> &[Element] {

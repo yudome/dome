@@ -144,89 +144,15 @@ impl CropJob {
 }
 
 impl RecBucket {
-    fn run(
+    fn run_chunk(
         &mut self,
-        frame: &Rgba,
-        items: &[(Rect, usize)],
+        chunk: &[(Rect, usize)],
         dict: &[String],
         out: &mut Vec<TextBox>,
     ) -> Result<()> {
         let width = self.width;
-        let batch = self.batch;
         let fused = self.fused;
-        let session = &mut self.session;
-        let resizes = &mut self.resizes;
-        let dirty = &mut self.dirty;
-        let slot_len = 3 * REC_H * width;
-        for chunk in items.chunks(batch) {
-            let total = batch * slot_len;
-            let buf = session.input_f32_mut(0)?;
-            let buf = &mut buf[..total];
-            for (i, prev) in dirty.iter_mut().enumerate() {
-                let new_tw = chunk
-                    .get(i)
-                    .map(|(_, tw)| (*tw).min(width))
-                    .unwrap_or(0);
-                let prev_tw = *prev;
-                if prev_tw > new_tw {
-                    clear_box_columns(buf, width, i, new_tw, prev_tw);
-                }
-                *prev = new_tw;
-            }
-            if chunk.len() >= 2 {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let buf_addr = buf.as_mut_ptr() as usize;
-                let mut inline = Vec::new();
-                let mut expected = 0;
-                crate::pool::with_shared(&CROP_POOL, 4, "eyes-crop", |pool| {
-                    for (i, (rect, tw)) in chunk.iter().enumerate() {
-                        let tw = (*tw).min(width);
-                        let job = CropJob {
-                            frame: frame as *const Rgba as usize,
-                            rect: *rect,
-                            tw,
-                            width,
-                            buf: buf_addr + i * slot_len * std::mem::size_of::<f32>(),
-                            buf_len: slot_len,
-                            scratch: &mut resizes[i] as *mut ResizeScratch as usize,
-                            done: tx.clone(),
-                        };
-                        let job: crate::pool::Job = Box::new(move || job.run());
-                        if let Err(job) = pool.submit(job) {
-                            inline.push(job);
-                        }
-                        expected += 1;
-                    }
-                });
-                drop(tx);
-                for job in inline {
-                    job();
-                }
-                let mut finished = 0;
-                while finished < expected {
-                    if rx.recv().is_err() {
-                        return Err(EyesError::Model("crop worker panicked".into()));
-                    }
-                    finished += 1;
-                }
-            } else {
-                for (i, (rect, tw)) in chunk.iter().enumerate() {
-                    let tw = (*tw).min(width);
-                    draw_resized(
-                        frame,
-                        *rect,
-                        tw,
-                        REC_H,
-                        width,
-                        width * REC_H,
-                        0,
-                        &BGR_HALF,
-                        &mut buf[i * slot_len..(i + 1) * slot_len],
-                        &mut resizes[i],
-                    );
-                }
-            }
-            let outputs = session.run()?;
+        let outputs = self.session.run()?;
             if fused {
                 let tokens_val = outputs
                     .get("rec_tokens")
@@ -258,7 +184,7 @@ impl RecBucket {
                         });
                     }
                 }
-                continue;
+                return Ok(());
             }
             let out_val = outputs
                 .get("fetch_name_0")
@@ -287,9 +213,183 @@ impl RecBucket {
                     });
                 }
             }
+        Ok(())
+    }
+
+    fn copy_input(&mut self, src: &[f32]) -> Result<()> {
+        let buf = self.session.input_f32_mut(0)?;
+        if buf.len() != src.len() {
+            return Err(EyesError::Model(format!(
+                "rec input {} != {}",
+                buf.len(),
+                src.len()
+            )));
+        }
+        buf.copy_from_slice(src);
+        Ok(())
+    }
+
+    fn run_direct(
+        &mut self,
+        frame: &Rgba,
+        chunk: &[(Rect, usize)],
+        dict: &[String],
+        out: &mut Vec<TextBox>,
+    ) -> Result<()> {
+        let width = self.width;
+        let batch = self.batch;
+        let slot_len = 3 * REC_H * width;
+        {
+            let buf = self.session.input_f32_mut(0)?;
+            if buf.len() < batch * slot_len {
+                return Err(EyesError::Model(format!(
+                    "rec input {} < {}",
+                    buf.len(),
+                    batch * slot_len
+                )));
+            }
+            let buf = &mut buf[..batch * slot_len];
+            for (i, prev) in self.dirty.iter_mut().enumerate() {
+                let new_tw = chunk
+                    .get(i)
+                    .map(|(_, tw)| (*tw).min(width))
+                    .unwrap_or(0);
+                let prev_tw = *prev;
+                if prev_tw > new_tw {
+                    clear_box_columns(buf, width, i, new_tw, prev_tw);
+                }
+                *prev = new_tw;
+            }
+            let prep = spawn_crops(
+                frame,
+                chunk,
+                width,
+                slot_len,
+                buf.as_mut_ptr() as usize,
+                &mut self.resizes,
+            );
+            prep.finish()?;
+        }
+        self.run_chunk(chunk, dict, out)
+    }
+}
+
+struct PendingPrep {
+    rx: Option<std::sync::mpsc::Receiver<()>>,
+    expected: usize,
+    inline: Vec<crate::pool::Job>,
+}
+
+impl PendingPrep {
+    fn finish(mut self) -> Result<()> {
+        for job in self.inline.drain(..) {
+            job();
+        }
+        if let Some(rx) = self.rx.take() {
+            let mut finished = 0;
+            while finished < self.expected {
+                if rx.recv().is_err() {
+                    return Err(EyesError::Model("crop worker panicked".into()));
+                }
+                finished += 1;
+            }
         }
         Ok(())
     }
+}
+
+fn spawn_crops(
+    frame: &Rgba,
+    chunk: &[(Rect, usize)],
+    width: usize,
+    slot_len: usize,
+    base: usize,
+    resizes: &mut [ResizeScratch],
+) -> PendingPrep {
+    if chunk.len() < 2 {
+        let buf = unsafe {
+            std::slice::from_raw_parts_mut(base as *mut f32, chunk.len() * slot_len)
+        };
+        for (i, (rect, tw)) in chunk.iter().enumerate() {
+            let tw = (*tw).min(width);
+            draw_resized(
+                frame,
+                *rect,
+                tw,
+                REC_H,
+                width,
+                width * REC_H,
+                0,
+                &BGR_HALF,
+                &mut buf[i * slot_len..(i + 1) * slot_len],
+                &mut resizes[i],
+            );
+        }
+        return PendingPrep {
+            rx: None,
+            expected: 0,
+            inline: Vec::new(),
+        };
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut inline = Vec::new();
+    let mut expected = 0;
+    crate::pool::with_shared(&CROP_POOL, 4, "eyes-crop", |pool| {
+        for (i, (rect, tw)) in chunk.iter().enumerate() {
+            let tw = (*tw).min(width);
+            let job = CropJob {
+                frame: frame as *const Rgba as usize,
+                rect: *rect,
+                tw,
+                width,
+                buf: base + i * slot_len * std::mem::size_of::<f32>(),
+                buf_len: slot_len,
+                scratch: &mut resizes[i] as *mut ResizeScratch as usize,
+                done: tx.clone(),
+            };
+            let job: crate::pool::Job = Box::new(move || job.run());
+            if let Err(job) = pool.submit(job) {
+                inline.push(job);
+            }
+            expected += 1;
+        }
+    });
+    drop(tx);
+    PendingPrep {
+        rx: Some(rx),
+        expected,
+        inline,
+    }
+}
+
+fn spawn_prep(
+    frame: &Rgba,
+    chunk: &[(Rect, usize)],
+    width: usize,
+    slot_len: usize,
+    stage: &mut [f32],
+    dirty: &mut [usize],
+    resizes: &mut [ResizeScratch],
+) -> PendingPrep {
+    for (i, prev) in dirty.iter_mut().enumerate() {
+        let new_tw = chunk
+            .get(i)
+            .map(|(_, tw)| (*tw).min(width))
+            .unwrap_or(0);
+        let prev_tw = *prev;
+        if prev_tw > new_tw {
+            clear_box_columns(stage, width, i, new_tw, prev_tw);
+        }
+        *prev = new_tw;
+    }
+    spawn_crops(
+        frame,
+        chunk,
+        width,
+        slot_len,
+        stage.as_mut_ptr() as usize,
+        resizes,
+    )
 }
 
 type RecSlots = Vec<Option<RecBucket>>;
@@ -320,16 +420,85 @@ fn run_rec_group(
         .checked_sub(1)
         .filter(|&v| v > 0)
         .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
-    let mut out = Vec::with_capacity(boxes.len());
-    let mut offset = 0;
-    while offset < boxes.len() {
-        let take = (boxes.len() - offset).min(max_batch);
+    if boxes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if boxes.len() <= max_batch {
         let bucket = slots
-            .get_mut(take)
+            .get_mut(boxes.len())
             .and_then(Option::as_mut)
             .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
-        bucket.run(frame, &boxes[offset..offset + take], dict, &mut out)?;
-        offset += take;
+        let mut out = Vec::with_capacity(boxes.len());
+        bucket.run_direct(frame, boxes, dict, &mut out)?;
+        return Ok(out);
+    }
+    let width = slots
+        .iter()
+        .flatten()
+        .next()
+        .map(|bucket| bucket.width)
+        .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
+    let slot_len = 3 * REC_H * width;
+    let mut stage = vec![0.0f32; max_batch * slot_len];
+    let mut dirty = vec![0usize; max_batch];
+    let mut resizes: Vec<ResizeScratch> =
+        (0..max_batch).map(|_| ResizeScratch::new()).collect();
+    let mut out = Vec::with_capacity(boxes.len());
+    let mut offset = 0;
+    let mut current_take = boxes.len().min(max_batch);
+    spawn_prep(
+        frame,
+        &boxes[..current_take],
+        width,
+        slot_len,
+        &mut stage,
+        &mut dirty,
+        &mut resizes,
+    )
+    .finish()?;
+    {
+        let bucket = slots
+            .get_mut(current_take)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
+        bucket.copy_input(&stage[..current_take * slot_len])?;
+    }
+    loop {
+        let next_offset = offset + current_take;
+        let next = if next_offset < boxes.len() {
+            let take = (boxes.len() - next_offset).min(max_batch);
+            let prep = spawn_prep(
+                frame,
+                &boxes[next_offset..next_offset + take],
+                width,
+                slot_len,
+                &mut stage,
+                &mut dirty,
+                &mut resizes,
+            );
+            Some((take, prep))
+        } else {
+            None
+        };
+        let run_result = match slots.get_mut(current_take).and_then(Option::as_mut) {
+            Some(bucket) => bucket.run_chunk(&boxes[offset..offset + current_take], dict, &mut out),
+            None => Err(EyesError::Model("rec bucket missing".into())),
+        };
+        let next_finished = next.map(|(take, prep)| (take, prep.finish()));
+        run_result?;
+        let Some((next_take, finish_result)) = next_finished else {
+            break;
+        };
+        finish_result?;
+        {
+            let bucket = slots
+                .get_mut(next_take)
+                .and_then(Option::as_mut)
+                .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
+            bucket.copy_input(&stage[..next_take * slot_len])?;
+        }
+        offset = next_offset;
+        current_take = next_take;
     }
     Ok(out)
 }
@@ -515,6 +684,22 @@ impl Ocr {
         self.recognize(&blank, Rect::new(0, 0, DET_TILE as i32, DET_TILE as i32))?;
         let small = Rgba::filled(64, 64, [255, 255, 255, 255]);
         self.recognize(&small, Rect::new(0, 0, 64, 64))?;
+        Ok(())
+    }
+
+    pub fn warmup_rec_shapes(&mut self, shapes: &[(usize, usize)]) -> Result<()> {
+        for &(width, batch) in shapes {
+            let index = BUCKETS
+                .iter()
+                .position(|&(candidate, _)| candidate == width)
+                .ok_or_else(|| EyesError::Model(format!("rec width {width} missing")))?;
+            self.load_bucket(index, batch)?;
+            let bucket = self.recs[index][batch]
+                .as_mut()
+                .ok_or_else(|| EyesError::Model(format!("rec shape {width}x{batch} missing")))?;
+            bucket.session.input_f32_mut(0)?.fill(0.0);
+            let _ = bucket.session.run()?;
+        }
         Ok(())
     }
 

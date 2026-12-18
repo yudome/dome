@@ -1,6 +1,7 @@
 mod common;
 
 use lupa_eyes::{Ep, Pipeline, Rect};
+use std::sync::Arc;
 use std::time::Instant;
 
 fn pct(sorted: &[f64], p: f64) -> f64 {
@@ -43,9 +44,9 @@ fn full_frame(font: &ab_glyph::FontVec) -> lupa_eyes::Rgba {
 fn latency() {
     let ep = Ep::from_env();
     let fonts = common::load_fonts();
-    let frame = full_frame(&fonts[0]);
+    let frame = Arc::new(full_frame(&fonts[0]));
     let tile = Rect::new(8, 8, 256, 256);
-    let tile_frame = frame.crop(tile);
+    let tile_frame = Arc::new(frame.crop(tile));
     let mut pipe = if std::env::var("LUPA_EYES_DETECTOR").ok().as_deref() == Some("0") {
         Pipeline::ocr_only(common::ocr_from_env(ep))
     } else {
@@ -53,16 +54,16 @@ fn latency() {
     };
     pipe.ocr_mut().warmup().unwrap();
     for _ in 0..4 {
-        pipe.process_tiles(&frame, &[tile]).unwrap();
+        pipe.process_tiles(Arc::clone(&frame), &[tile]).unwrap();
     }
     let tile_full = Rect::new(0, 0, 256, 256);
     for _ in 0..3 {
-        pipe.process_tiles(&tile_frame, &[tile_full]).unwrap();
+        pipe.process_tiles(Arc::clone(&tile_frame), &[tile_full]).unwrap();
     }
     let mut tile_times = Vec::new();
     for _ in 0..40 {
         let t0 = Instant::now();
-        pipe.process_tiles(&tile_frame, &[tile_full]).unwrap();
+        pipe.process_tiles(Arc::clone(&tile_frame), &[tile_full]).unwrap();
         tile_times.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
     let mut ocr_tile_times = Vec::new();
@@ -73,12 +74,12 @@ fn latency() {
     }
     let full_rect = Rect::new(0, 0, frame.width as i32, frame.height as i32);
     for _ in 0..2 {
-        pipe.rescan(&frame).unwrap();
+        pipe.rescan(Arc::clone(&frame)).unwrap();
     }
     let mut rescan_times = Vec::new();
     for _ in 0..12 {
         let t0 = Instant::now();
-        pipe.rescan(&frame).unwrap();
+        pipe.rescan(Arc::clone(&frame)).unwrap();
         rescan_times.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
     for _ in 0..2 {

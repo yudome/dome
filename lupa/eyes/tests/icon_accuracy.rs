@@ -1,41 +1,8 @@
 mod common;
 
-use lupa_eyes::{cosine, EmbedModel, EmbedPaths, Embedder, Ep};
+use lupa_eyes::{cosine, EmbedModel, EmbedPaths, Embedder, Ep, ICON_VOCABULARY};
 
-const ICONS: &[(&str, &str)] = &[
-    ("edit-delete", "delete"),
-    ("edit-cut", "cut"),
-    ("edit-paste", "paste"),
-    ("system-search", "search"),
-    ("document-print", "print"),
-    ("list-add", "add"),
-    ("dialog-warning", "warning"),
-    ("emblem-important", "important"),
-    ("media-playback-start", "play"),
-    ("media-playback-pause", "pause"),
-    ("media-playback-stop", "stop"),
-    ("emblem-downloads", "downloads"),
-    ("emblem-photos", "photos"),
-    ("insert-link", "link"),
-    ("insert-text", "text"),
-    ("mail-reply-sender", "reply"),
-    ("mail-unread", "unread"),
-    ("network-vpn", "vpn"),
-    ("network-wired", "wired"),
-    ("network-wireless", "wireless"),
-    ("audio-volume-high", "volume"),
-    ("battery-full", "battery"),
-    ("camera-photo", "camera"),
-    ("go-up", "up"),
-    ("go-down", "down"),
-    ("go-home", "home"),
-    ("format-text-italic", "italic"),
-    ("help-faq", "faq"),
-    ("dialog-password", "password"),
-    ("help-contents", "help"),
-    ("emblem-favorite", "favorite"),
-    ("edit-copy", "copy"),
-];
+const ICONS: &[(&str, &str)] = ICON_VOCABULARY;
 
 #[test]
 fn icon_top1_accuracy() {

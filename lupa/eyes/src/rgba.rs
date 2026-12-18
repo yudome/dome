@@ -26,6 +26,7 @@ struct PlaneJob {
     o: usize,
     sc: f32,
     off: f32,
+    half: bool,
 }
 
 impl PlaneJob {
@@ -53,6 +54,7 @@ impl PlaneJob {
             self.o,
             self.sc,
             self.off,
+            self.half,
         );
     }
 }
@@ -259,6 +261,7 @@ pub(crate) fn draw_resized(
     let xs0 = &scratch.xs0[..dwc];
     let xs1 = &scratch.xs1[..dwc];
     let xw = &scratch.xw[..dwc];
+    let half = dw == dwc && sw == dw * 2 && sh == dh * 2 && gx0 + sw <= fw && gy0 + sh <= fh;
     let run = |plane: &mut [f32], channel: usize| {
         draw_resized_plane(
             data,
@@ -277,6 +280,7 @@ pub(crate) fn draw_resized(
             norm.order[channel],
             sc[channel],
             off[channel],
+            half,
         );
     };
     if dwc * dh >= 100_000 {
@@ -300,6 +304,7 @@ pub(crate) fn draw_resized(
                 o: norm.order[channel],
                 sc: sc[channel],
                 off: off[channel],
+                half,
             };
             Box::new(move || {
                 job.run();
@@ -447,16 +452,25 @@ fn draw_resized_plane(
     o: usize,
     sc: f32,
     off: f32,
+    half: bool,
 ) {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
         unsafe {
-            draw_resized_plane_avx2(
-                data, fw, fh, gy0, sh, dwc, syf, xs0, xs1, xw, dst_stride, dh, plane, o, sc, off,
-            );
+            if half {
+                draw_resized_plane_avx2_half(
+                    data, fw, gy0, dwc, dst_stride, dh, plane, o, sc, off, xs0, xs1, xw,
+                );
+            } else {
+                draw_resized_plane_avx2(
+                    data, fw, fh, gy0, sh, dwc, syf, xs0, xs1, xw, dst_stride, dh, plane, o, sc,
+                    off,
+                );
+            }
         }
         return;
     }
+    let _ = half;
     draw_resized_plane_scalar(
         data, fw, fh, gy0, sh, dwc, syf, xs0, xs1, xw, dst_stride, dh, plane, o, sc, off,
     );
@@ -609,6 +623,114 @@ unsafe fn draw_resized_plane_avx2(
                 let w01 = wy0 * wx;
                 let w10 = wy * (1.0 - wx);
                 let w11 = wy * wx;
+                let v = data[i00 + o] as f32 * w00
+                    + data[i01 + o] as f32 * w01
+                    + data[i10 + o] as f32 * w10
+                    + data[i11 + o] as f32 * w11;
+                plane[dst_row + dx] = v * sc + off;
+                dx += 1;
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "avx2")]
+unsafe fn draw_resized_plane_avx2_half(
+    data: &[u8],
+    fw: usize,
+    gy0: usize,
+    dwc: usize,
+    dst_stride: usize,
+    dh: usize,
+    plane: &mut [f32],
+    o: usize,
+    sc: f32,
+    off: f32,
+    xs0: &[i32],
+    xs1: &[i32],
+    xw: &[f32],
+) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let base = data.as_ptr() as *const i32;
+        let mask = _mm256_set1_epi32(255);
+        let shift = _mm256_set1_epi32((o * 8) as i32);
+        let scv = _mm256_set1_ps(sc);
+        let offv = _mm256_set1_ps(off);
+        let quarter = _mm256_set1_ps(0.25);
+        let even_idx = _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6);
+        let odd_idx = _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
+        for dy in 0..dh {
+            let row0 = (gy0 + dy * 2) * fw;
+            let row1 = row0 + fw;
+            let dst_row = dy * dst_stride;
+            let mut dx = 0;
+            while dx + 8 <= dwc {
+                let src_x = *xs0.get_unchecked(dx) as usize;
+                let r0a = _mm256_loadu_si256(base.add(row0 + src_x) as *const __m256i);
+                let r0b = _mm256_loadu_si256(base.add(row0 + src_x + 8) as *const __m256i);
+                let r1a = _mm256_loadu_si256(base.add(row1 + src_x) as *const __m256i);
+                let r1b = _mm256_loadu_si256(base.add(row1 + src_x + 8) as *const __m256i);
+                let c0a = _mm256_cvtepi32_ps(_mm256_and_si256(
+                    _mm256_srlv_epi32(r0a, shift),
+                    mask,
+                ));
+                let c0b = _mm256_cvtepi32_ps(_mm256_and_si256(
+                    _mm256_srlv_epi32(r0b, shift),
+                    mask,
+                ));
+                let c1a = _mm256_cvtepi32_ps(_mm256_and_si256(
+                    _mm256_srlv_epi32(r1a, shift),
+                    mask,
+                ));
+                let c1b = _mm256_cvtepi32_ps(_mm256_and_si256(
+                    _mm256_srlv_epi32(r1b, shift),
+                    mask,
+                ));
+                let a00 = _mm256_blend_ps::<0xF0>(
+                    _mm256_permutevar8x32_ps(c0a, even_idx),
+                    _mm256_permutevar8x32_ps(c0b, even_idx),
+                );
+                let a01 = _mm256_blend_ps::<0xF0>(
+                    _mm256_permutevar8x32_ps(c0a, odd_idx),
+                    _mm256_permutevar8x32_ps(c0b, odd_idx),
+                );
+                let a10 = _mm256_blend_ps::<0xF0>(
+                    _mm256_permutevar8x32_ps(c1a, even_idx),
+                    _mm256_permutevar8x32_ps(c1b, even_idx),
+                );
+                let a11 = _mm256_blend_ps::<0xF0>(
+                    _mm256_permutevar8x32_ps(c1a, odd_idx),
+                    _mm256_permutevar8x32_ps(c1b, odd_idx),
+                );
+                let v = _mm256_add_ps(
+                    _mm256_add_ps(
+                        _mm256_add_ps(
+                            _mm256_mul_ps(a00, quarter),
+                            _mm256_mul_ps(a01, quarter),
+                        ),
+                        _mm256_mul_ps(a10, quarter),
+                    ),
+                    _mm256_mul_ps(a11, quarter),
+                );
+                let out = _mm256_add_ps(_mm256_mul_ps(v, scv), offv);
+                _mm256_storeu_ps(plane.as_mut_ptr().add(dst_row + dx), out);
+                dx += 8;
+            }
+            while dx < dwc {
+                let gxa = *xs0.get_unchecked(dx) as usize;
+                let gxb = *xs1.get_unchecked(dx) as usize;
+                let wx = *xw.get_unchecked(dx);
+                let i00 = (row0 + gxa) * 4;
+                let i01 = (row0 + gxb) * 4;
+                let i10 = (row1 + gxa) * 4;
+                let i11 = (row1 + gxb) * 4;
+                let w00 = 0.5 * (1.0 - wx);
+                let w01 = 0.5 * wx;
+                let w10 = 0.5 * (1.0 - wx);
+                let w11 = 0.5 * wx;
                 let v = data[i00 + o] as f32 * w00
                     + data[i01 + o] as f32 * w01
                     + data[i10 + o] as f32 * w10
@@ -839,6 +961,43 @@ mod tests {
         for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
             assert_eq!(a.to_bits(), e.to_bits(), "offset {i}: {a} != {e}");
         }
+    }
+
+    #[test]
+    fn half_resize_matches_scalar_bitwise() {
+        let img = frame(96, 64);
+        assert_bitwise_same(
+            &img,
+            Rect::new(0, 0, 96, 64),
+            48,
+            32,
+            50,
+            50 * 32,
+            0,
+            &BGR_IMAGENET,
+        );
+        let img = frame(91, 65);
+        assert_bitwise_same(
+            &img,
+            Rect::new(1, 2, 90, 60),
+            45,
+            30,
+            47,
+            47 * 30,
+            0,
+            &BGR_IMAGENET,
+        );
+        let img = frame(80, 40);
+        assert_bitwise_same(
+            &img,
+            Rect::new(0, 0, 80, 40),
+            40,
+            20,
+            40,
+            40 * 20,
+            0,
+            &RGB_UNIT,
+        );
     }
 
     #[test]

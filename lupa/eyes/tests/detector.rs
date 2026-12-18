@@ -132,15 +132,15 @@ fn pipeline_detector_fuses_ocr() {
             "detector/data/dataset/test/images/pub_test_ai_platforms_colab.research.google.com_1729629950.png",
         );
     let img_path = img_path.to_string_lossy();
-    let frame = common::load_png_full(&img_path);
+    let frame = Arc::new(common::load_png_full(&img_path));
     let ocr = Ocr::for_model("v6-tiny", ep).unwrap();
     let mut pipe = Pipeline::try_new(ocr).unwrap();
     assert!(pipe.has_detector());
     pipe.set_window(1);
-    let found = pipe.rescan(&frame).unwrap();
+    let found = pipe.rescan(Arc::clone(&frame)).unwrap();
     let labeled = found.iter().filter(|d| d.text.is_some()).count();
     let partial_rect = Rect::new(10, 10, 300, 200);
-    let tile = pipe.process_tiles(&frame, &[partial_rect]).unwrap();
+    let tile = pipe.process_tiles(Arc::clone(&frame), &[partial_rect]).unwrap();
     println!(
         "pipeline count={} labeled={} tile={} elements={}",
         found.len(),
