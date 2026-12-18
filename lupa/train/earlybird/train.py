@@ -69,10 +69,21 @@ def forward(model, wav, n_samples, dec_in, with_enc=False):
 
 
 class Data:
-    def __init__(self, specs, tok, lead, max_dur, dev_n=100, command_lead=None, command_min_heard=None):
+    def __init__(self, specs, tok, lead, max_dur, dev_n=100, command_lead=None, command_min_heard=None, dev_data=None):
         self.sets = []
         self.dev = []
         cache = {}
+        if dev_data:
+            rows = [json.loads(l) for l in open(f"{dev_data}/manifest.jsonl") if l.endswith("\n")]
+            for r in rows:
+                if r["dur"] > max_dur:
+                    continue
+                u = Utt(r, tok, lead, cache, None)
+                if u.ok:
+                    u.path = r["audio"] if os.path.isabs(r["audio"]) else f"{dev_data}/{r['audio']}"
+                    u.dur = r["dur"]
+                    self.dev.append(u)
+            print(f"{dev_data}: dev {len(self.dev)} utts, {sum(u.dur for u in self.dev)/3600:.2f} h", flush=True)
         for spec in specs:
             d, _, w = spec.partition(":")
             is_command = not os.path.basename(d).startswith("libri")
@@ -88,6 +99,11 @@ class Data:
                     u.path = r["audio"] if os.path.isabs(r["audio"]) else f"{d}/{r['audio']}"
                     u.dur = r["dur"]
                     utts.append(u)
+            if dev_data:
+                if utts:
+                    self.sets.append((utts, float(w or 1)))
+                print(f"{d}: {len(utts)} of {len(rows)} usable, {sum(u.dur for u in utts)/3600:.2f} h", flush=True)
+                continue
             random.Random(0).shuffle(utts)
             k = min(dev_n, len(utts) // 10)
             self.dev += utts[:k]
@@ -240,6 +256,7 @@ def main():
     ap.add_argument("--l2sp-ref", default="")
     ap.add_argument("--amp", choices=["auto", "fp16", "bf16", "none"], default="auto")
     ap.add_argument("--dev-per-dir", type=int, default=100)
+    ap.add_argument("--dev-data", default="")
     ap.add_argument("--max-seconds", type=float, default=0.0)
     a = ap.parse_args()
     world = int(os.environ.get("WORLD_SIZE", "1"))
@@ -280,7 +297,7 @@ def main():
         model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if str(a.device).startswith("cuda") else None)
     import lib
     lib.MIN_HEARD = 0.10
-    data = Data(a.data, tok, a.lead, a.max_dur, dev_n=a.dev_per_dir, command_lead=a.command_lead, command_min_heard=a.command_min_heard)
+    data = Data(a.data, tok, a.lead, a.max_dur, dev_n=a.dev_per_dir, command_lead=a.command_lead, command_min_heard=a.command_min_heard, dev_data=a.dev_data)
     if rank == 0:
         json.dump(vars(a), open(f"{a.out}/args.json", "w"), indent=1)
     if a.first_step >= a.steps:

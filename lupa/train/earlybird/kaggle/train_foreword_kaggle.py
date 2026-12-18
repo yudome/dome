@@ -12,13 +12,13 @@ from pathlib import Path
 WORK = Path("/kaggle/working")
 INPUT = Path("/kaggle/input")
 SCRATCH = Path("/kaggle/temp") if Path("/kaggle/temp").exists() else WORK / "_scratch"
-MAX_TRAIN_SECONDS = int(os.environ.get("LUPA_MAX_TRAIN_SECONDS", str(4200)))
-TARGET_STEPS = int(os.environ.get("LUPA_TARGET_STEPS", "3000"))
+MAX_TRAIN_SECONDS = int(os.environ.get("LUPA_MAX_TRAIN_SECONDS", str(2400)))
+TARGET_STEPS = int(os.environ.get("LUPA_TARGET_STEPS", "4000"))
 SAVE_EVERY = int(os.environ.get("LUPA_SAVE_EVERY", "250"))
 EVAL_EVERY = int(os.environ.get("LUPA_EVAL_EVERY", "1000"))
 L2SP = float(os.environ.get("LUPA_L2SP", "0.03"))
 LR = float(os.environ.get("LUPA_LR", "4e-7"))
-OUT = WORK / "output" / "foreword_kaggle_r3"
+OUT = WORK / "output" / "foreword_kaggle_r4"
 METRICS = WORK / "metrics.json"
 
 
@@ -93,9 +93,9 @@ def find_asset_dir(roots, hint, required):
                 depth = len(p.relative_to(root).parts)
             except ValueError:
                 depth = 0
-            if depth >= 3:
+            if depth >= 4:
                 dirnames[:] = []
-            if ok(p):
+            if hint in p.name.lower() and ok(p):
                 return p
     raise RuntimeError(f"asset {hint} not found in input")
 
@@ -290,10 +290,10 @@ def main():
     libri_dirs = build_libri_manifests(libri_dir, clean_root, other_root, data_dir)
     copy_resume(roots, OUT)
     weights = {
-        "kokoro_train": 2, "kokoro_train_aug": 2, "piper_train": 2, "piper_train_aug": 2,
-        "targeted_kokoro_train": 2, "targeted_kokoro_aug": 2, "targeted_piper_train": 2, "targeted_piper_aug": 2,
-        "targeted2_kokoro_train": 2, "targeted2_kokoro_aug": 2, "targeted2_piper_train": 2, "targeted2_piper_aug": 2,
-        "targeted3_kokoro_train": 2, "targeted3_kokoro_aug": 2, "targeted3_piper_train": 2, "targeted3_piper_aug": 2,
+        "kokoro_train": 4, "kokoro_train_aug": 4, "piper_train": 4, "piper_train_aug": 4,
+        "targeted_kokoro_train": 4, "targeted_kokoro_aug": 4, "targeted_piper_train": 4, "targeted_piper_aug": 4,
+        "targeted2_kokoro_train": 4, "targeted2_kokoro_aug": 4, "targeted2_piper_train": 4, "targeted2_piper_aug": 4,
+        "targeted3_kokoro_train": 4, "targeted3_kokoro_aug": 4, "targeted3_piper_train": 4, "targeted3_piper_aug": 4,
     }
     data_args = []
     for name, w in weights.items():
@@ -304,7 +304,8 @@ def main():
     gen_clean = find_asset_dir(roots, "gen_kokoro_train", ["manifest.jsonl"])
     gen_aug = find_asset_dir(roots, "gen_kokoro_aug", ["manifest.jsonl"])
     for d in (gen_clean, gen_aug):
-        data_args += ["--data", f"{d}:2"]
+        data_args += ["--data", f"{d}:4"]
+    dev_dir = find_asset_dir(roots, "internal_dev", ["manifest.jsonl"])
     for stem, d in libri_dirs:
         w = 2 if "other" in stem else 1
         data_args += ["--data", f"{d}:{w}"]
@@ -328,7 +329,7 @@ def main():
         "--command-min-heard", "0.07",
         "--eval-every", str(EVAL_EVERY),
         "--save-every", str(SAVE_EVERY),
-        "--dev-per-dir", "20",
+        "--dev-data", str(dev_dir),
         "--amp", "fp16",
         "--max-seconds", str(MAX_TRAIN_SECONDS),
         "--seed", "1",

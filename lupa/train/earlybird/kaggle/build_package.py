@@ -9,9 +9,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CODE = HERE.parent
 sys.path.insert(0, str(HERE.parents[1] / "kaggle"))
+sys.path.insert(0, str(HERE.parents[1]))
+import paths
 from common import link_or_copy, package_dataset
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+DATA_ROOT = paths.data()
 WORK = DATA_ROOT / "train/earlybird"
 STAGE = WORK / "kaggle_stage"
 PKG = STAGE / "dataset_pkg"
@@ -23,6 +25,7 @@ SYNTH = [
     "targeted2_kokoro_train", "targeted2_kokoro_aug", "targeted2_piper_train", "targeted2_piper_aug",
     "targeted3_kokoro_train", "targeted3_kokoro_aug", "targeted3_piper_train", "targeted3_piper_aug",
 ]
+GEN = ["gen_kokoro_train", "gen_kokoro_aug"]
 HELDOUT = ["lupa_cmd_test", "lupa_cmd_test_noisy", "lupa_cmd_test_piper", "libri_test_clean", "libri_test_other"]
 LIBRI = [
     "libri_train_clean_a", "libri_train_clean_b", "libri_train_clean_c", "libri_train_clean_d", "libri_train_clean_e",
@@ -58,6 +61,10 @@ def build(pkg_dir=PKG):
     entries = []
     for name in SYNTH:
         entries.append((DATA / name, f"data/{name}"))
+    for name in GEN:
+        entries.append((WORK / "data_r3" / name, f"data/{name}"))
+    entries.append((DATA / "internal_dev", "data/internal_dev"))
+    entries.append((DATA / "split.json", "data/split.json"))
     for name in HELDOUT:
         entries.append((DATA / name, f"heldout/{name}"))
     entries.append((libri_dir, "libri"))

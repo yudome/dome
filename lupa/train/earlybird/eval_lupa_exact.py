@@ -8,12 +8,13 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+import paths
 from export import OnnxStream
 
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data")))
-DATA = str(LUPA_DATA / "train" / "earlybird" / "data")
-MATCHER = os.environ.get("LUPA_MATCHER", str(LUPA_DATA / "tmp" / "matcher_cli" / "target" / "release" / "matcher_cli"))
+DATA = str(paths.train() / "earlybird" / "data")
+MATCHER = os.environ.get("LUPA_MATCHER", str(paths.data() / "tmp" / "matcher_cli" / "target" / "release" / "matcher_cli"))
 CORE_VOCAB = str(HERE.parents[1] / "eval" / "data" / "core_vocab.txt")
 CORE_COMMANDS = [
     ("click", "target", ["click"]),
@@ -178,10 +179,14 @@ def run_matcher(cmd_path, vocab_path, lines):
     return out
 
 
+def canonical_target(target):
+    return "ok" if target == "okay" else target
+
+
 def same_match(a, b):
     return bool(
         a and b and a["unambiguous"] and b["unambiguous"]
-        and a["command"] == b["command"] and a["target"] == b["target"]
+        and a["command"] == b["command"] and canonical_target(a["target"]) == canonical_target(b["target"])
         and a["number"] == b["number"]
     )
 

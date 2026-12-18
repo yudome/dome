@@ -10,9 +10,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CODE = HERE.parent
 sys.path.insert(0, str(HERE.parents[1] / "kaggle"))
+sys.path.insert(0, str(HERE.parents[1]))
 import common
+import paths
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+DATA_ROOT = paths.data()
 WORK = DATA_ROOT / "train/earlybird"
 STAGE = WORK / "kaggle_stage"
 PKG = STAGE / "dataset_pkg"

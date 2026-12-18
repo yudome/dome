@@ -4,12 +4,13 @@ import sys
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data")))
+sys.path.insert(0, os.path.dirname(HERE))
+import paths
 
 VOICES = ["en_GB-vctk-medium", "en_US-libritts_r-medium"]
 SHARED = {
-    "en_GB-vctk-medium": str(LUPA_DATA / "train" / "piper" / "en" / "en_GB" / "vctk" / "medium" / "en_GB-vctk-medium"),
-    "en_US-libritts_r-medium": str(LUPA_DATA / "train" / "piper" / "en" / "en_US" / "libritts_r" / "medium" / "en_US-libritts_r-medium"),
+    "en_GB-vctk-medium": str(paths.train() / "piper" / "en" / "en_GB" / "vctk" / "medium" / "en_GB-vctk-medium"),
+    "en_US-libritts_r-medium": str(paths.train() / "piper" / "en" / "en_US" / "libritts_r" / "medium" / "en_US-libritts_r-medium"),
 }
 
 

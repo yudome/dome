@@ -120,9 +120,9 @@ fi
 RUN="$RUNS/lupa"
 if [ ! -f "$RUN/state.pt" ] || [ "$("$PY" -c "import torch; print(torch.load('$RUN/state.pt', weights_only=True)['step'])")" -lt "$STEPS" ]; then
   "$PY" "$HERE/train.py" "$RUN" --init "$ROOT/stock_pt" \
-    --data "$DATA/kokoro_train:1" --data "$DATA/kokoro_train_aug:1" \
-    --data "$DATA/piper_train:1" --data "$DATA/piper_train_aug:1" \
-    --data "$DATA/libri_train_clean_a:1" --data "$DATA/libri_train_clean_b:1" --data "$DATA/libri_train_other_a:1" \
+    --data "$DATA/kokoro_train:4" --data "$DATA/kokoro_train_aug:4" \
+    --data "$DATA/piper_train:4" --data "$DATA/piper_train_aug:4" \
+    --data "$DATA/libri_train_clean_a:1" --data "$DATA/libri_train_clean_b:1" --data "$DATA/libri_train_other_a:2" \
     --steps "$STEPS" --batch "$BATCH" --lr "$LR" --workers "${LUPA_TRAIN_WORKERS:-2}" \
     --device "$TRAIN_DEVICE" --batch-secs "${LUPA_BATCH_SECS:-6}" --lead "$LEAD" \
     --eval-every "${LUPA_EVAL_EVERY:-200}" --save-every "${LUPA_SAVE_EVERY:-200}"

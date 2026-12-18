@@ -12,21 +12,21 @@ export HF_HOME="${HF_HOME:-$LUPA_DATA/train/hf}"
 export TOKENIZERS_PARALLELISM=false
 export TMPDIR="${TMPDIR:-$LUPA_DATA/tmp}"
 exec "$VENV/bin/python" "$HERE/train.py" "$OUT" --init "$INIT" \
-  --data "$ROOT/data/kokoro_train:1" --data "$ROOT/data/kokoro_train_aug:1" \
-  --data "$ROOT/data/piper_train:1" --data "$ROOT/data/piper_train_aug:1" \
-  --data "$ROOT/data/targeted_kokoro_train:1" --data "$ROOT/data/targeted_kokoro_aug:1" \
-  --data "$ROOT/data/targeted_piper_train:1" --data "$ROOT/data/targeted_piper_aug:1" \
-  --data "$ROOT/data/targeted2_kokoro_train:1" --data "$ROOT/data/targeted2_kokoro_aug:1" \
-  --data "$ROOT/data/targeted2_piper_train:1" --data "$ROOT/data/targeted2_piper_aug:1" \
-  --data "$ROOT/data/targeted3_kokoro_train:1" --data "$ROOT/data/targeted3_kokoro_aug:1" \
-  --data "$ROOT/data/targeted3_piper_train:1" --data "$ROOT/data/targeted3_piper_aug:1" \
-  --data "$ROOT/data/libri_train_clean_a:3" --data "$ROOT/data/libri_train_clean_b:3" \
-  --data "$ROOT/data/libri_train_clean_c:3" --data "$ROOT/data/libri_train_clean_d:3" \
-  --data "$ROOT/data/libri_train_clean_e:3" \
-  --data "$ROOT/data/libri_train_other_a:8" --data "$ROOT/data/libri_train_other_b:8" \
-  --data "$ROOT/data/libri_train_other_c:8" --data "$ROOT/data/libri_train_other_d:8" \
-  --data "$ROOT/data/libri_train_other_e:8" --data "$ROOT/data/libri_train_other_f:8" \
-  --data "$ROOT/data/libri_train_other_g:8" \
+  --data "$ROOT/data/kokoro_train:4" --data "$ROOT/data/kokoro_train_aug:4" \
+  --data "$ROOT/data/piper_train:4" --data "$ROOT/data/piper_train_aug:4" \
+  --data "$ROOT/data/targeted_kokoro_train:4" --data "$ROOT/data/targeted_kokoro_aug:4" \
+  --data "$ROOT/data/targeted_piper_train:4" --data "$ROOT/data/targeted_piper_aug:4" \
+  --data "$ROOT/data/targeted2_kokoro_train:4" --data "$ROOT/data/targeted2_kokoro_aug:4" \
+  --data "$ROOT/data/targeted2_piper_train:4" --data "$ROOT/data/targeted2_piper_aug:4" \
+  --data "$ROOT/data/targeted3_kokoro_train:4" --data "$ROOT/data/targeted3_kokoro_aug:4" \
+  --data "$ROOT/data/targeted3_piper_train:4" --data "$ROOT/data/targeted3_piper_aug:4" \
+  --data "$ROOT/data/libri_train_clean_a:1" --data "$ROOT/data/libri_train_clean_b:1" \
+  --data "$ROOT/data/libri_train_clean_c:1" --data "$ROOT/data/libri_train_clean_d:1" \
+  --data "$ROOT/data/libri_train_clean_e:1" \
+  --data "$ROOT/data/libri_train_other_a:2" --data "$ROOT/data/libri_train_other_b:2" \
+  --data "$ROOT/data/libri_train_other_c:2" --data "$ROOT/data/libri_train_other_d:2" \
+  --data "$ROOT/data/libri_train_other_e:2" --data "$ROOT/data/libri_train_other_f:2" \
+  --data "$ROOT/data/libri_train_other_g:2" \
   --steps "$STEPS" --batch 48 --lr "$LR" --workers 2 --device cuda \
   --batch-secs 6 --lead 0.12 --command-lead 0.18 --command-min-heard 0.07 \
   --warmup 50 --eval-every 100 --save-every 100 "$@"

@@ -102,12 +102,16 @@ def strip_wake(text):
     return t
 
 
+def canonical_target(target):
+    return "ok" if target == "okay" else target
+
+
 def same_match(a, b):
     if not a or not b:
         return False
     return (
         a["unambiguous"] and b["unambiguous"] and a["command"] == b["command"]
-        and a["target"] == b["target"] and a["number"] == b["number"]
+        and canonical_target(a["target"]) == canonical_target(b["target"]) and a["number"] == b["number"]
     )
 
 
