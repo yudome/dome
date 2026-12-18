@@ -10,7 +10,9 @@ pub mod types;
 mod tests;
 
 pub use actions::{ActError, ThinkError, action_to_batch, think, think_with_catalog};
-pub use fast::{FastCommand, FastHit, FastPath};
+pub use fast::{
+    APP_COMMANDS, AppCommand, FastCommand, FastHit, FastPath, register_app_commands,
+};
 pub use orchestrator::{
     MEMORY_CONTEXT_MARKER, Orchestrator, PLAN_SYSTEM_PROMPT, plan_request, plan_request_windows,
     plan_request_windows_with_catalog,

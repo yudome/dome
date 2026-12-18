@@ -7,9 +7,12 @@ use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
 use lupa_eyes::{Detection, ElementIndex, ElementKind, Rect};
 use lupa_intents::{ArgSpec, CommandId};
-use lupa_mind::{Action, Backend, ElementMark, Error as MindError, Request, Scene, Token, Usage};
+use lupa_mind::{
+    Action, Backend, ElementMark, Error as MindError, Request, Scene, ScrollDirection, Token, Usage,
+};
+use serde_json::{Value, json};
 
-use crate::fast::{FastCommand, FastPath};
+use crate::fast::{FastCommand, FastPath, register_app_commands};
 use crate::orchestrator::{
     MEMORY_CONTEXT_MARKER, Orchestrator, PLAN_SYSTEM_PROMPT, op_action, plan_request,
     plan_request_windows, status_action,
@@ -989,6 +992,59 @@ fn reflex_watch_fixture_replacement_field_stops() {
 }
 
 #[test]
+fn reflex_watch_fixture_pixel_replacement_does_not_switch_field() {
+    use crate::reflex::{Decision, Reflex};
+    let copy = Action::parse(r#"watch type #1 "Caption""#).unwrap();
+    let mut first = observation_kinds(1, "", &[
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+        ("Other", Rect::new(400, 90, 150, 40), ElementKind::Field),
+        ("Caption Hello", Rect::new(10, 10, 200, 25), ElementKind::Checkbox),
+    ]);
+    first.changed.push(Rect::new(0, 0, 500, 500));
+    let mut reflex = Reflex::default();
+    assert_eq!(reflex.next(&copy, &first, "", 1, Some(&first), 100, 0), Decision::Wait);
+    assert_eq!(
+        reflex.next(&copy, &first, "", 1, Some(&first), 150, 1),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+    let mut replaced = observation_kinds(1, "", &[
+        ("Other", Rect::new(400, 90, 150, 40), ElementKind::Field),
+        ("Replacement", Rect::new(200, 90, 150, 40), ElementKind::Field),
+        ("Caption World", Rect::new(10, 10, 200, 25), ElementKind::Checkbox),
+    ]);
+    replaced.changed.push(Rect::new(0, 0, 500, 500));
+    assert_eq!(
+        reflex.next(&copy, &replaced, "", 1, Some(&first), 200, 2),
+        Decision::Replan("field disappeared")
+    );
+}
+
+#[test]
+fn reflex_watch_fixture_source_region_change_stops() {
+    use crate::reflex::{Decision, Reflex};
+    let copy = Action::parse(r#"watch type #1 "Caption""#).unwrap();
+    let first = observation_kinds(1, "", &[
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+        ("Caption Hello", Rect::new(10, 10, 200, 25), ElementKind::Text),
+        ("Status", Rect::new(300, 300, 100, 25), ElementKind::Text),
+    ]);
+    let mut reflex = Reflex::default();
+    assert_eq!(
+        reflex.next(&copy, &first, "", 1, Some(&first), 0, 0),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+    let moved = observation_kinds(1, "", &[
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+        ("Status", Rect::new(10, 10, 200, 25), ElementKind::Text),
+        ("Caption World", Rect::new(300, 300, 200, 25), ElementKind::Text),
+    ]);
+    assert_eq!(
+        reflex.next(&copy, &moved, "", 1, Some(&first), 100, 1),
+        Decision::Replan("source changed")
+    );
+}
+
+#[test]
 fn reflex_watch_fixture_popup_dialog_mid_watch_stops() {
     use crate::reflex::{Decision, Reflex};
     let rule = Action::parse(r#"watch click "Next""#).unwrap();
@@ -1010,6 +1066,13 @@ fn reflex_watch_fixture_popup_dialog_mid_watch_stops() {
         rect: Rect::new(200, 200, 80, 30),
         kind: ElementKind::Button,
         text: Some("OK".to_owned()),
+        icon_label: None,
+    });
+    role_change.elements.push(ElementInfo {
+        id: ElementId(10),
+        rect: Rect::new(200, 150, 200, 25),
+        kind: ElementKind::Text,
+        text: Some("Dialog".to_owned()),
         icon_label: None,
     });
     let mut role_reflex = Reflex::default();
@@ -2325,6 +2388,222 @@ fn fast_path_fixture() -> FastPath {
     let obs = observation(10, "Settings", &[("Settings", Rect::new(0, 0, 20, 20))]);
     fast.update_observation(&obs);
     fast
+}
+
+fn app_fast_path() -> FastPath {
+    let mut fast = FastPath::new();
+    register_app_commands(|id, key, arg, kind| fast.register_command(id, key, arg, kind));
+    let obs = observation(10, "Settings", &[("Settings", Rect::new(0, 0, 20, 20))]);
+    fast.update_observation(&obs);
+    fast
+}
+
+fn assert_daemon_hit(hit: &crate::fast::FastHit, name: &str, args: Value) {
+    match &hit.action {
+        Action::Daemon {
+            name: got_name,
+            args: got_args,
+        } => {
+            assert_eq!(got_name, name);
+            assert_eq!(
+                serde_json::from_str::<Value>(got_args).unwrap(),
+                args,
+                "{name}"
+            );
+        }
+        other => panic!("expected daemon {name}, got {other:?}"),
+    }
+}
+
+#[test]
+fn fast_voice_commands_match_aliases_and_near_misses_fall_through() {
+    let _serial = test_lock();
+    let mut fast = app_fast_path();
+    for (utterance, name, args) in [
+        ("open firefox", "apps.open", json!({"open":"firefox"})),
+        ("launch firefox", "apps.open", json!({"open":"firefox"})),
+        ("bring up firefox", "apps.open", json!({"open":"firefox"})),
+        ("start firefox", "apps.open", json!({"open":"firefox"})),
+        (
+            "switch to workspace 2",
+            "workspaces.focus",
+            json!({"focus":2}),
+        ),
+        ("go to workspace two", "workspaces.focus", json!({"focus":2})),
+        ("workspace 3", "workspaces.focus", json!({"focus":3})),
+        ("play", "media.playPause", json!({})),
+        ("pause", "media.playPause", json!({})),
+        ("next track", "media.next", json!({})),
+        ("previous track", "media.previous", json!({})),
+        ("mute", "audio.mute", json!({"id":0,"muted":true})),
+        ("unmute", "audio.mute", json!({"id":0,"muted":false})),
+        ("volume up", "audio.step", json!({"step":0.1})),
+        ("volume down", "audio.step", json!({"step":-0.1})),
+    ] {
+        fast.reset();
+        let hit = fast
+            .feed(utterance)
+            .unwrap_or_else(|| panic!("expected fast hit for {utterance:?}"));
+        assert_daemon_hit(&hit, name, args);
+    }
+    for (utterance, direction, amount) in [
+        ("scroll up", ScrollDirection::Up, 3),
+        ("scroll down 2", ScrollDirection::Down, 2),
+        ("scroll left three", ScrollDirection::Left, 3),
+        ("scroll right 5", ScrollDirection::Right, 5),
+    ] {
+        fast.reset();
+        let hit = fast
+            .feed(utterance)
+            .unwrap_or_else(|| panic!("expected scroll hit for {utterance:?}"));
+        assert_eq!(
+            hit.action,
+            Action::Scroll {
+                element: 0,
+                direction,
+                amount,
+            },
+            "{utterance}"
+        );
+    }
+    for utterance in [
+        "go to google.com",
+        "go to settings",
+        "next",
+        "previous",
+        "close spotify",
+        "open",
+        "workspace",
+        "scroll",
+        "scroll sideways",
+        "scroll up zero",
+        "volume",
+        "play something",
+    ] {
+        fast.reset();
+        assert!(
+            fast.feed(utterance).is_none(),
+            "unexpected fast hit for {utterance:?}"
+        );
+    }
+}
+
+#[test]
+fn fast_voice_commands_execute_through_daemon_bridge_and_confirm() {
+    let _serial = test_lock();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let catalog = Arc::new(
+        lupa_mind::DaemonCatalog::parse_json(
+            r#"{"catalog": [
+                {"name": "apps.open", "summary": "Launch an app", "args": {"open": "string"}, "safety": "safe"},
+                {"name": "workspaces.focus", "summary": "Focus workspace", "args": {"focus": "integer"}, "safety": "safe"},
+                {"name": "media.playPause", "summary": "Play or pause", "args": {}, "safety": "safe"},
+                {"name": "media.next", "summary": "Next track", "args": {}, "safety": "safe"},
+                {"name": "media.previous", "summary": "Previous track", "args": {}, "safety": "safe"},
+                {"name": "audio.mute", "summary": "Mute or unmute", "args": {"id": "integer", "muted": "boolean"}, "safety": "safe"},
+                {"name": "audio.step", "summary": "Nudge volume", "args": {"step": "any"}, "safety": "safe"}
+            ]}"#,
+        )
+        .unwrap(),
+    );
+    let backend = FnBackend(|_: &Request, _: &mut dyn FnMut(Token)| {
+        Err(MindError::Backend("no worker".to_owned()))
+    });
+    let (states, _, _rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        daemon: Some(Arc::new(TestDaemon {
+            catalog: catalog.clone(),
+            calls: calls.clone(),
+        })),
+        ..Config::default()
+    };
+    let orch = test_orchestrator(Arc::new(backend), sink.clone(), states, config);
+    register_app_commands(|id, key, arg, kind| orch.register_fast_command(id, key, arg, kind));
+    orch.observe(observation(
+        10,
+        "Settings",
+        &[("Settings", Rect::new(0, 0, 20, 20))],
+    ));
+    for (utterance, name, expected) in [
+        ("open firefox", "apps.open", json!({"open":"firefox"})),
+        (
+            "switch to workspace 2",
+            "workspaces.focus",
+            json!({"focus":2}),
+        ),
+        ("play", "media.playPause", json!({})),
+        ("next track", "media.next", json!({})),
+        ("previous track", "media.previous", json!({})),
+        ("mute", "audio.mute", json!({"id":0,"muted":true})),
+        ("unmute", "audio.mute", json!({"id":0,"muted":false})),
+        ("volume up", "audio.step", json!({"step":0.1})),
+        ("volume down", "audio.step", json!({"step":-0.1})),
+    ] {
+        calls.lock().unwrap().clear();
+        assert!(orch.fast_path_final(utterance, 10), "{utterance}");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "{utterance}");
+        assert_eq!(calls[0].0, name, "{utterance}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&calls[0].1).unwrap(),
+            expected,
+            "{utterance}"
+        );
+    }
+    ops.lock().unwrap().clear();
+    assert!(orch.fast_path_final("scroll down 2", 10));
+    {
+        let ops = ops.lock().unwrap();
+        let scroll = ops
+            .iter()
+            .find(|op| op.kind == op::SCROLL)
+            .expect("scroll op");
+        assert_eq!(scroll.window, 10);
+        assert_eq!(scroll.x, 0.0);
+        assert_eq!(scroll.y, -2.0);
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let confirm_catalog = Arc::new(
+        lupa_mind::DaemonCatalog::parse_json(
+            r#"{"catalog": [
+                {"name": "apps.open", "summary": "Launch an app", "args": {"open": "string"}, "safety": "confirm"}
+            ]}"#,
+        )
+        .unwrap(),
+    );
+    let backend = FnBackend(|_: &Request, _: &mut dyn FnMut(Token)| {
+        Err(MindError::Backend("no worker".to_owned()))
+    });
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let orch = test_orchestrator(
+        Arc::new(backend),
+        sink,
+        states,
+        Config {
+            motion: lupa_hands::motion::Preset::Instant,
+            daemon: Some(Arc::new(TestDaemon {
+                catalog: confirm_catalog,
+                calls: calls.clone(),
+            })),
+            ..Config::default()
+        },
+    );
+    register_app_commands(|id, key, arg, kind| orch.register_fast_command(id, key, arg, kind));
+    assert!(orch.fast_path_final("open firefox", 0));
+    assert!(calls.lock().unwrap().is_empty());
+    let pending = orch.state().confirm.expect("confirm prompt");
+    assert!(orch.confirm(&pending.id, true));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "apps.open");
+    assert_eq!(
+        serde_json::from_str::<Value>(&calls[0].1).unwrap(),
+        json!({"open":"firefox"})
+    );
 }
 
 #[test]

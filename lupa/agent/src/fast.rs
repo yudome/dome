@@ -5,7 +5,8 @@ use lupa_intents::{
     ArgSpec, Command, CommandId, LanguagePack, Match, Matcher, Phrase, Registry, Source, VocabKind,
     Vocabulary,
 };
-use lupa_mind::Action;
+use lupa_mind::{Action, ScrollDirection};
+use serde_json::{Value, json};
 
 use crate::types::Observation;
 
@@ -15,6 +16,175 @@ pub enum FastCommand {
     ClickNumber,
     TypeText,
     Point,
+    OpenApp,
+    Workspace,
+    Scroll,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    Mute,
+    Unmute,
+    VolumeUp,
+    VolumeDown,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AppCommand {
+    pub id: CommandId,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub arg: ArgSpec,
+    pub kind: Option<FastCommand>,
+    pub tool: bool,
+    pub icon: Option<&'static str>,
+}
+
+pub const APP_COMMANDS: &[AppCommand] = &[
+    AppCommand {
+        id: CommandId(1),
+        key: "click",
+        label: "Click",
+        arg: ArgSpec::Target,
+        kind: Some(FastCommand::ClickTarget),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(2),
+        key: "press",
+        label: "Press",
+        arg: ArgSpec::Number,
+        kind: Some(FastCommand::ClickNumber),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(3),
+        key: "type",
+        label: "Type",
+        arg: ArgSpec::Text,
+        kind: Some(FastCommand::TypeText),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(4),
+        key: "point",
+        label: "Point",
+        arg: ArgSpec::Text,
+        kind: Some(FastCommand::Point),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(5),
+        key: "draw",
+        label: "Draw",
+        arg: ArgSpec::None,
+        kind: None,
+        tool: true,
+        icon: Some("nf-md-pencil"),
+    },
+    AppCommand {
+        id: CommandId(6),
+        key: "open",
+        label: "Open",
+        arg: ArgSpec::Text,
+        kind: Some(FastCommand::OpenApp),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(7),
+        key: "workspace",
+        label: "Workspace",
+        arg: ArgSpec::Number,
+        kind: Some(FastCommand::Workspace),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(8),
+        key: "scroll",
+        label: "Scroll",
+        arg: ArgSpec::Text,
+        kind: Some(FastCommand::Scroll),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(9),
+        key: "play",
+        label: "Play/Pause",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::PlayPause),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(10),
+        key: "next",
+        label: "Next Track",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::NextTrack),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(11),
+        key: "previous",
+        label: "Previous Track",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::PreviousTrack),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(12),
+        key: "mute",
+        label: "Mute",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::Mute),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(13),
+        key: "unmute",
+        label: "Unmute",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::Unmute),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(14),
+        key: "volume-up",
+        label: "Volume Up",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::VolumeUp),
+        tool: false,
+        icon: None,
+    },
+    AppCommand {
+        id: CommandId(15),
+        key: "volume-down",
+        label: "Volume Down",
+        arg: ArgSpec::None,
+        kind: Some(FastCommand::VolumeDown),
+        tool: false,
+        icon: None,
+    },
+];
+
+pub fn register_app_commands(
+    mut register: impl FnMut(CommandId, &'static str, ArgSpec, FastCommand),
+) {
+    for command in APP_COMMANDS {
+        if let Some(kind) = command.kind {
+            register(command.id, command.key, command.arg, kind);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,7 +393,106 @@ impl FastPath {
                     complete: true,
                 })
             }
+            FastCommand::OpenApp => {
+                let app = found.text?;
+                let app = app.trim();
+                if app.is_empty() {
+                    return None;
+                }
+                Some(FastHit {
+                    action: daemon_action("apps.open", json!({ "open": app })),
+                    window: 0,
+                    command: found.command,
+                    early: false,
+                    prefix_len: 0,
+                    complete: true,
+                })
+            }
+            FastCommand::Workspace => {
+                let number = found.number?;
+                Some(FastHit {
+                    action: daemon_action("workspaces.focus", json!({ "focus": number })),
+                    window: 0,
+                    command: found.command,
+                    early: false,
+                    prefix_len: 0,
+                    complete: true,
+                })
+            }
+            FastCommand::Scroll => {
+                let text = found.text?;
+                let (direction, amount) = self.parse_scroll(&text)?;
+                Some(FastHit {
+                    action: Action::Scroll {
+                        element: 0,
+                        direction,
+                        amount,
+                    },
+                    window: 0,
+                    command: found.command,
+                    early: false,
+                    prefix_len: 0,
+                    complete: true,
+                })
+            }
+            FastCommand::PlayPause => Some(fixed_daemon_hit(
+                found.command,
+                "media.playPause",
+                json!({}),
+            )),
+            FastCommand::NextTrack => Some(fixed_daemon_hit(
+                found.command,
+                "media.next",
+                json!({}),
+            )),
+            FastCommand::PreviousTrack => Some(fixed_daemon_hit(
+                found.command,
+                "media.previous",
+                json!({}),
+            )),
+            FastCommand::Mute => Some(fixed_daemon_hit(
+                found.command,
+                "audio.mute",
+                json!({ "id": 0, "muted": true }),
+            )),
+            FastCommand::Unmute => Some(fixed_daemon_hit(
+                found.command,
+                "audio.mute",
+                json!({ "id": 0, "muted": false }),
+            )),
+            FastCommand::VolumeUp => Some(fixed_daemon_hit(
+                found.command,
+                "audio.step",
+                json!({ "step": 0.1 }),
+            )),
+            FastCommand::VolumeDown => Some(fixed_daemon_hit(
+                found.command,
+                "audio.step",
+                json!({ "step": -0.1 }),
+            )),
         }
+    }
+
+    fn parse_scroll(&self, text: &str) -> Option<(ScrollDirection, u32)> {
+        let mut words = text.split_whitespace();
+        let direction = match words.next()?.to_ascii_lowercase().as_str() {
+            "up" => ScrollDirection::Up,
+            "down" => ScrollDirection::Down,
+            "left" => ScrollDirection::Left,
+            "right" => ScrollDirection::Right,
+            _ => return None,
+        };
+        let amount = match words.next() {
+            Some(word) => self
+                .pack
+                .number_value(&word.to_ascii_lowercase())
+                .filter(|amount| *amount > 0)?,
+            None => 3,
+        };
+        if words.next().is_some() {
+            return None;
+        }
+        Some((direction, amount))
     }
 
     pub fn feed(&mut self, partial: &str) -> Option<FastHit> {
@@ -240,6 +509,24 @@ impl FastPath {
                 .any(|entry| entry.element.0 == element)
                 .then_some(*window)
         })
+    }
+}
+
+fn daemon_action(name: &str, args: Value) -> Action {
+    Action::Daemon {
+        name: name.to_owned(),
+        args: args.to_string(),
+    }
+}
+
+fn fixed_daemon_hit(command: CommandId, name: &str, args: Value) -> FastHit {
+    FastHit {
+        action: daemon_action(name, args),
+        window: 0,
+        command,
+        early: false,
+        prefix_len: 0,
+        complete: true,
     }
 }
 

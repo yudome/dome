@@ -122,7 +122,7 @@ fn field_grew(old: Option<&str>, new: Option<&str>, typed: &str) -> bool {
     !typed.is_empty() && new.len() > old.len() && new.starts_with(old) && &new[old.len()..] == typed
 }
 
-fn role_signature(elements: &[(ElementKind, Rect)], exclude: &[Rect]) -> Vec<(u8, usize)> {
+fn role_counts(elements: &[(ElementKind, Rect)], exclude: &[Rect]) -> [usize; 8] {
     let mut counts = [0usize; 8];
     for (kind, rect) in elements {
         if rect.w <= 2 || rect.h <= 2 {
@@ -134,11 +134,21 @@ fn role_signature(elements: &[(ElementKind, Rect)], exclude: &[Rect]) -> Vec<(u8
         counts[kind.index() as usize] += 1;
     }
     counts
-        .into_iter()
-        .enumerate()
-        .filter(|(_, count)| *count > 0)
-        .map(|(index, count)| (index as u8, count))
-        .collect()
+}
+
+fn role_tree_changed(baseline: [usize; 8], current: [usize; 8]) -> bool {
+    let delta: usize = baseline
+        .iter()
+        .zip(current)
+        .map(|(old, new)| old.abs_diff(new))
+        .sum();
+    if delta > 1 {
+        return true;
+    }
+    baseline
+        .iter()
+        .zip(current)
+        .any(|(old, new)| (*old == 0) != (new == 0))
 }
 
 fn bound_changed(bound: &WatchBound, obs: &Observation, exclude: &[Rect]) -> Option<&'static str> {
@@ -153,7 +163,10 @@ fn bound_changed(bound: &WatchBound, obs: &Observation, exclude: &[Rect]) -> Opt
     }
     let current: Vec<(ElementKind, Rect)> =
         obs.elements.iter().map(|element| (element.kind, element.rect)).collect();
-    if role_signature(&bound.elements, exclude) != role_signature(&current, exclude) {
+    if role_tree_changed(
+        role_counts(&bound.elements, exclude),
+        role_counts(&current, exclude),
+    ) {
         return Some("role tree changed");
     }
     None

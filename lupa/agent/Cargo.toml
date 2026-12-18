@@ -9,3 +9,4 @@ lupa-eyes = { path = "../eyes" }
 lupa-hands = { path = "../hands" }
 lupa-intents = { path = "../intents" }
 lupa-mind = { path = "../mind" }
+serde_json = "1"

@@ -747,6 +747,13 @@ impl Shared {
         self.config.pointer.as_ref()?.point(query, agent, window, cursor)
     }
 
+    fn execute_daemon(&self, name: &str, args: &str) -> Result<(), String> {
+        match self.config.daemon.as_ref() {
+            Some(daemon) => daemon.execute(name, args),
+            None => Err("daemon bridge unavailable".to_owned()),
+        }
+    }
+
     fn prepare_op(
         &self,
         index: usize,
@@ -1562,9 +1569,27 @@ fn fast_batch(
             .move_to(Point::new(cursor.x, cursor.y), config.motion)
             .type_text(text)
             .wait_for_change(config.verify_timeout_ms)),
+        Action::Scroll {
+            element: 0,
+            direction,
+            amount,
+        } => Ok(scroll_batch(*direction, *amount, config)),
         _ => actions::action_to_batch(action, observation, config)?
             .ok_or(actions::ActError::UnknownElement(0)),
     }
+}
+
+fn scroll_batch(direction: ScrollDirection, amount: u32, config: &Config) -> Batch {
+    let amount = amount as f32;
+    let (dx, dy) = match direction {
+        ScrollDirection::Up => (0.0, amount),
+        ScrollDirection::Down => (0.0, -amount),
+        ScrollDirection::Left => (-amount, 0.0),
+        ScrollDirection::Right => (amount, 0.0),
+    };
+    Batch::new()
+        .scroll(dx, dy)
+        .wait_for_change(config.verify_timeout_ms)
 }
 
 fn move_only_batch(
@@ -1895,6 +1920,21 @@ impl Orchestrator {
         if plan.notify {
             self.shared.cv.notify_all();
         }
+        if let Action::Daemon { name, args } = &plan.action {
+            if !self.shared.fast_action_gate(plan.epoch) {
+                self.shared.finish_fast_acting(plan.agent);
+                return true;
+            }
+            self.shared.publish_state(plan.acting_state);
+            if let Err(error) = self.shared.execute_daemon(name, args) {
+                self.shared.log(&format!(
+                    "agent {} fast daemon command failed: {}",
+                    plan.agent.0, error
+                ));
+            }
+            self.shared.finish_fast_acting(plan.agent);
+            return true;
+        }
         if let Some((latest_obs, _)) = self.shared.latest_observation(plan.window) {
             match resolve_target(&plan.action, &plan.observation, &latest_obs) {
                 TargetResolution::Replan => {
@@ -2081,9 +2121,14 @@ impl Orchestrator {
             prefix_len,
             complete,
         } = hit;
+        let is_daemon = matches!(raw_action, Action::Daemon { .. });
+        let is_scroll = matches!(raw_action, Action::Scroll { element: 0, .. });
         let is_type = matches!(raw_action, Action::Type { .. });
         let is_point = matches!(raw_action, Action::Point { .. });
-        let window = if is_type || is_point {
+        let is_windowless = is_type || is_point || is_scroll;
+        let window = if is_daemon {
+            0
+        } else if is_windowless {
             if target_window != 0 {
                 target_window
             } else {
@@ -2092,12 +2137,24 @@ impl Orchestrator {
         } else {
             raw_window
         };
-        if window == 0 {
+        if !is_daemon && window == 0 {
             return FastPlan::Done(false);
         }
-        let observation = if let Some(frame) = core.observations.get(&window) {
+        let observation = if is_daemon {
+            Observation {
+                window: 0,
+                window_title: String::new(),
+                window_app: String::new(),
+                scene: Scene::default(),
+                elements: Vec::new(),
+                changed: Vec::new(),
+                image: None,
+                focused_composer: false,
+                frame_revision: None,
+            }
+        } else if let Some(frame) = core.observations.get(&window) {
             frame.obs.clone()
-        } else if is_type || is_point {
+        } else if is_windowless {
             Observation {
                 window,
                 window_title: String::new(),
@@ -2129,7 +2186,18 @@ impl Orchestrator {
             }
             other => other,
         };
-        let assessment = safety::classify(&action, &observation, partial);
+        let daemon_catalog = self
+            .shared
+            .config
+            .daemon
+            .as_ref()
+            .map(|daemon| daemon.catalog());
+        let assessment = safety::classify_with_daemon(
+            &action,
+            &observation,
+            partial,
+            daemon_catalog.as_deref(),
+        );
         let is_click = matches!(action, Action::Click { .. });
         if !is_click {
             core.early = EarlyState::None;
@@ -2297,12 +2365,6 @@ impl Orchestrator {
             let deadline_ms = now_ns / 1_000_000 + self.shared.config.confirm_timeout_ms;
             core.next_confirm = core.next_confirm.wrapping_add(1);
             let id = format!("c{}", core.next_confirm);
-            let daemon_catalog = self
-                .shared
-                .config
-                .daemon
-                .as_ref()
-                .map(|daemon| daemon.catalog());
             let description = safety::describe_action_with_catalog(
                 &action,
                 &observation.scene,
@@ -3199,10 +3261,7 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
         }
         if let Action::Daemon { name, args } = &action {
             shared.set_status(index, WorkerStatus::Acting);
-            let result = match shared.config.daemon.as_ref() {
-                Some(daemon) => daemon.execute(name, args),
-                None => Err("daemon bridge unavailable".to_owned()),
-            };
+            let result = shared.execute_daemon(name, args);
             match result {
                 Ok(()) => {
                     if let Some(line) = step_line {
