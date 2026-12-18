@@ -245,7 +245,7 @@ def load_unsloth_model(args):
         bnb_4bit_compute_dtype=torch.bfloat16,
         bnb_4bit_use_double_quant=True,
         bnb_4bit_quant_storage=torch.uint8,
-        llm_int8_skip_modules=["lm_head", "model.vision_tower"],
+        llm_int8_skip_modules=["lm_head", "model.vision_tower", "model.embed_vision"],
     )
     device_map = {"model.language_model.embed_tokens_per_layer": "cpu", "model.vision_tower": "cpu", "": 0}
     t_load = time.time()
@@ -261,6 +261,9 @@ def load_unsloth_model(args):
     )
     for p in model.parameters():
         p.requires_grad_(False)
+    proj = projector_module(model)
+    if proj is not None and not proj.weight.is_floating_point():
+        raise RuntimeError(f"model.embed_vision stayed {proj.weight.dtype}; the Gemma4 embedder needs a 16-bit projection")
     lm = model.model.language_model
     model.model.vision_tower.to("cuda")
     torch.cuda.empty_cache()
