@@ -173,6 +173,7 @@ impl A11yNode {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum A11yEventKind {
+    NameChanged(String),
     ChildrenChanged {
         operation: String,
         index: i32,
@@ -285,6 +286,12 @@ impl A11ySnapshot {
             return None;
         }
         match &event.kind {
+            A11yEventKind::NameChanged(name) => {
+                if let Some(node) = self.nodes.iter_mut().find(|node| node.target == event.target) {
+                    node.name.clone_from(name);
+                }
+                None
+            }
             A11yEventKind::StateChanged { state, enabled } => {
                 let mut refresh = None;
                 let mut found = false;
@@ -578,7 +585,11 @@ impl A11yReader {
             {
                 continue;
             }
-            if current.apply_event(&event).is_some() {
+            let mut refresh = current.apply_event(&event).is_some();
+            for pending in self.events.try_iter().take(256) {
+                refresh |= current.apply_event(&pending).is_some();
+            }
+            if refresh {
                 *current = self.snapshot(query)?;
             }
             return Ok(Some(event));
@@ -1000,6 +1011,15 @@ async fn build_editable<'a>(
 
 fn condense_event(event: Event) -> Option<A11yEvent> {
     match event {
+        Event::Object(ObjectEvents::PropertyChange(event)) => {
+            let atspi::events::object::Property::Name(name) = event.value else {
+                return None;
+            };
+            Some(A11yEvent {
+                target: A11yTarget::from_ref(&event.item)?,
+                kind: A11yEventKind::NameChanged(name),
+            })
+        }
         Event::Object(ObjectEvents::ChildrenChanged(event)) => {
             let target = A11yTarget::from_ref(&event.item)?;
             let operation = match event.operation {

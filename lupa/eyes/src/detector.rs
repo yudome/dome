@@ -5,7 +5,6 @@ use ort::value::TensorElementType;
 use crate::bound::BoundSession;
 use crate::error::{EyesError, Result};
 use crate::model::{Ep, load_bound_session};
-use crate::ocr::model_root;
 use crate::pipeline::{Detected, Detector};
 use crate::rgba::{RGB_UNIT, ResizeScratch, Rgba, draw_resized};
 use crate::{ElementKind, Rect};
@@ -14,7 +13,7 @@ const INPUT: usize = 640;
 const NUM_QUERIES: usize = 300;
 
 pub fn default_model_path() -> PathBuf {
-    model_root().join("detector/dfine_n_ui.onnx")
+    lupa_core::paths::models().join("detector/dfine_n_ui.onnx")
 }
 
 pub struct DfineDetector {

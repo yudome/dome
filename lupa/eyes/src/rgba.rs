@@ -1,4 +1,61 @@
+use std::sync::mpsc;
+
 use crate::Rect;
+
+thread_local! {
+    static PLANE_POOL: std::cell::RefCell<Option<crate::pool::JobPool>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct PlaneJob {
+    data: usize,
+    data_len: usize,
+    fw: usize,
+    fh: usize,
+    gy0: usize,
+    sh: usize,
+    dwc: usize,
+    syf: f32,
+    xs0: usize,
+    xs1: usize,
+    xw: usize,
+    dst_stride: usize,
+    dh: usize,
+    plane: usize,
+    plane_len: usize,
+    o: usize,
+    sc: f32,
+    off: f32,
+}
+
+impl PlaneJob {
+    fn run(self) {
+        let data = unsafe { std::slice::from_raw_parts(self.data as *const u8, self.data_len) };
+        let xs0 = unsafe { std::slice::from_raw_parts(self.xs0 as *const i32, self.dwc) };
+        let xs1 = unsafe { std::slice::from_raw_parts(self.xs1 as *const i32, self.dwc) };
+        let xw = unsafe { std::slice::from_raw_parts(self.xw as *const f32, self.dwc) };
+        let plane =
+            unsafe { std::slice::from_raw_parts_mut(self.plane as *mut f32, self.plane_len) };
+        draw_resized_plane(
+            data,
+            self.fw,
+            self.fh,
+            self.gy0,
+            self.sh,
+            self.dwc,
+            self.syf,
+            xs0,
+            xs1,
+            xw,
+            self.dst_stride,
+            self.dh,
+            plane,
+            self.o,
+            self.sc,
+            self.off,
+        );
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Rgba {
@@ -223,13 +280,51 @@ pub(crate) fn draw_resized(
         );
     };
     if dwc * dh >= 100_000 {
-        std::thread::scope(|scope| {
-            let h1 = scope.spawn(|| run(p1, 1));
-            let h2 = scope.spawn(|| run(p2, 2));
-            run(p0, 0);
-            let _ = h1.join();
-            let _ = h2.join();
+        let make_job = |plane: &mut [f32], channel: usize, done: mpsc::Sender<()>| {
+            let job = PlaneJob {
+                data: data.as_ptr() as usize,
+                data_len: data.len(),
+                fw,
+                fh,
+                gy0,
+                sh,
+                dwc,
+                syf,
+                xs0: xs0.as_ptr() as usize,
+                xs1: xs1.as_ptr() as usize,
+                xw: xw.as_ptr() as usize,
+                dst_stride,
+                dh,
+                plane: plane.as_mut_ptr() as usize,
+                plane_len: plane.len(),
+                o: norm.order[channel],
+                sc: sc[channel],
+                off: off[channel],
+            };
+            Box::new(move || {
+                job.run();
+                let _ = done.send(());
+            }) as crate::pool::Job
+        };
+        let (tx1, rx1) = mpsc::channel();
+        let (tx2, rx2) = mpsc::channel();
+        let job1 = make_job(p1, 1, tx1);
+        let job2 = make_job(p2, 2, tx2);
+        let mut inline = Vec::new();
+        crate::pool::with_thread_local(&PLANE_POOL, 2, "eyes-resize", |pool| {
+            if let Err(job) = pool.submit(job1) {
+                inline.push(job);
+            }
+            if let Err(job) = pool.submit(job2) {
+                inline.push(job);
+            }
         });
+        run(p0, 0);
+        for job in inline {
+            job();
+        }
+        let _ = rx1.recv();
+        let _ = rx2.recv();
     } else {
         run(p0, 0);
         run(p1, 1);

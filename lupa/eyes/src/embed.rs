@@ -5,7 +5,6 @@ use ort::value::TensorElementType;
 
 use crate::bound::BoundSession;
 use crate::model::{Ep, load_bound_session};
-use crate::ocr::model_root;
 use crate::Rect;
 use crate::error::{EyesError, Result};
 use crate::rgba::{Norm, RGB_HALF, RGB_UNIT, ResizeScratch, Rgba, draw_resized, draw_shortest_center_crop};
@@ -68,7 +67,7 @@ impl EmbedModel {
     }
 
     fn dir(&self) -> PathBuf {
-        model_root().join("embed").join(match self {
+        lupa_core::paths::models().join("embed").join(match self {
             Self::MobileClip2S0 => "mobileclip2_s0",
             Self::MobileClip2S2 => "mobileclip2_s2",
             Self::Siglip2_224 => "siglip2_224",

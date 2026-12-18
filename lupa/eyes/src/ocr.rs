@@ -15,6 +15,13 @@ const DET_FULL_H: usize = 544;
 const DET_TILE: usize = 256;
 const BUCKETS: &[(usize, usize)] = &[(128, 8), (256, 8), (512, 8), (1024, 4), (1920, 2)];
 
+thread_local! {
+    static REC_POOL: std::cell::RefCell<Option<crate::pool::JobPool>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+static CROP_POOL: std::sync::Mutex<Option<crate::pool::JobPool>> = std::sync::Mutex::new(None);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextBox {
     pub rect: Rect,
@@ -74,7 +81,7 @@ impl OcrPaths {
             "v6-medium" => "v6_medium",
             _ => "v6_tiny",
         };
-        let root = model_root().join("ocr").join(dir);
+        let root = lupa_core::paths::models().join("ocr").join(dir);
         let rec_fused = root.join("rec_gpu.onnx");
         let rec = if rec_fused.is_file() {
             rec_fused
@@ -95,18 +102,45 @@ impl Default for OcrPaths {
     }
 }
 
-pub fn model_root() -> PathBuf {
-    let home = std::env::var_os("HOME").unwrap_or_default();
-    PathBuf::from(home).join(".local/share/lupa/models")
-}
-
 struct RecBucket {
     width: usize,
     batch: usize,
     fused: bool,
     session: BoundSession,
-    resize: ResizeScratch,
+    resizes: Vec<ResizeScratch>,
     dirty: Vec<usize>,
+}
+
+struct CropJob {
+    frame: usize,
+    rect: Rect,
+    tw: usize,
+    width: usize,
+    buf: usize,
+    buf_len: usize,
+    scratch: usize,
+    done: std::sync::mpsc::Sender<()>,
+}
+
+impl CropJob {
+    fn run(self) {
+        let frame = unsafe { &*(self.frame as *const Rgba) };
+        let buf = unsafe { std::slice::from_raw_parts_mut(self.buf as *mut f32, self.buf_len) };
+        let scratch = unsafe { &mut *(self.scratch as *mut ResizeScratch) };
+        draw_resized(
+            frame,
+            self.rect,
+            self.tw,
+            REC_H,
+            self.width,
+            self.width * REC_H,
+            0,
+            &BGR_HALF,
+            buf,
+            scratch,
+        );
+        let _ = self.done.send(());
+    }
 }
 
 impl RecBucket {
@@ -119,11 +153,14 @@ impl RecBucket {
     ) -> Result<()> {
         let width = self.width;
         let batch = self.batch;
+        let fused = self.fused;
+        let session = &mut self.session;
+        let resizes = &mut self.resizes;
+        let dirty = &mut self.dirty;
+        let slot_len = 3 * REC_H * width;
         for chunk in items.chunks(batch) {
-            let total = batch * 3 * REC_H * width;
-            let dirty = &mut self.dirty;
-            let resize = &mut self.resize;
-            let buf = self.session.input_f32_mut(0)?;
+            let total = batch * slot_len;
+            let buf = session.input_f32_mut(0)?;
             let buf = &mut buf[..total];
             for (i, prev) in dirty.iter_mut().enumerate() {
                 let new_tw = chunk
@@ -136,23 +173,61 @@ impl RecBucket {
                 }
                 *prev = new_tw;
             }
-            for (i, (rect, tw)) in chunk.iter().enumerate() {
-                let tw = (*tw).min(width);
-                draw_resized(
-                    frame,
-                    *rect,
-                    tw,
-                    REC_H,
-                    width,
-                    width * REC_H,
-                    i * 3 * REC_H * width,
-                    &BGR_HALF,
-                    buf,
-                    resize,
-                );
+            if chunk.len() >= 2 {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let buf_addr = buf.as_mut_ptr() as usize;
+                let mut inline = Vec::new();
+                let mut expected = 0;
+                crate::pool::with_shared(&CROP_POOL, 4, "eyes-crop", |pool| {
+                    for (i, (rect, tw)) in chunk.iter().enumerate() {
+                        let tw = (*tw).min(width);
+                        let job = CropJob {
+                            frame: frame as *const Rgba as usize,
+                            rect: *rect,
+                            tw,
+                            width,
+                            buf: buf_addr + i * slot_len * std::mem::size_of::<f32>(),
+                            buf_len: slot_len,
+                            scratch: &mut resizes[i] as *mut ResizeScratch as usize,
+                            done: tx.clone(),
+                        };
+                        let job: crate::pool::Job = Box::new(move || job.run());
+                        if let Err(job) = pool.submit(job) {
+                            inline.push(job);
+                        }
+                        expected += 1;
+                    }
+                });
+                drop(tx);
+                for job in inline {
+                    job();
+                }
+                let mut finished = 0;
+                while finished < expected {
+                    if rx.recv().is_err() {
+                        return Err(EyesError::Model("crop worker panicked".into()));
+                    }
+                    finished += 1;
+                }
+            } else {
+                for (i, (rect, tw)) in chunk.iter().enumerate() {
+                    let tw = (*tw).min(width);
+                    draw_resized(
+                        frame,
+                        *rect,
+                        tw,
+                        REC_H,
+                        width,
+                        width * REC_H,
+                        0,
+                        &BGR_HALF,
+                        &mut buf[i * slot_len..(i + 1) * slot_len],
+                        &mut resizes[i],
+                    );
+                }
             }
-            let outputs = self.session.run()?;
-            if self.fused {
+            let outputs = session.run()?;
+            if fused {
                 let tokens_val = outputs
                     .get("rec_tokens")
                     .ok_or_else(|| EyesError::Model("rec tokens output missing".into()))?;
@@ -217,6 +292,9 @@ impl RecBucket {
     }
 }
 
+type RecSlots = Vec<Option<RecBucket>>;
+type RecOutcome = (RecSlots, Result<Vec<TextBox>>);
+
 fn clear_box_columns(buf: &mut [f32], width: usize, slot: usize, from: usize, to: usize) {
     if from >= to {
         return;
@@ -267,6 +345,7 @@ struct DetMap {
 pub struct Ocr {
     det_full: BoundSession,
     det_tile: BoundSession,
+    det_full_shape: (usize, usize),
     recs: Vec<Vec<Option<RecBucket>>>,
     rec_path: PathBuf,
     rec_fused: bool,
@@ -340,6 +419,7 @@ impl Ocr {
         Ok(Self {
             det_full,
             det_tile,
+            det_full_shape: (0, 0),
             recs,
             rec_path: paths.rec.clone(),
             rec_fused,
@@ -408,7 +488,7 @@ impl Ocr {
             batch,
             fused: self.rec_fused,
             session,
-            resize: ResizeScratch::new(),
+            resizes: (0..batch).map(|_| ResizeScratch::new()).collect(),
             dirty: vec![0; batch],
         });
         Ok(())
@@ -439,6 +519,14 @@ impl Ocr {
     }
 
     pub fn recognize(&mut self, frame: &Rgba, region: Rect) -> Result<Vec<TextBox>> {
+        let det_boxes = self.detect(frame, region)?;
+        if det_boxes.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.recognize_boxes(frame, &det_boxes)
+    }
+
+    pub fn detect(&mut self, frame: &Rgba, region: Rect) -> Result<Vec<Rect>> {
         let x0 = region.x.clamp(0, frame.width as i32);
         let y0 = region.y.clamp(0, frame.height as i32);
         let x1 = region.right().clamp(0, frame.width as i32);
@@ -500,7 +588,10 @@ impl Ocr {
             let pad_y = (DET_FULL_H - fit_h) / 2;
             {
                 let input = self.det_full.input_f32_mut(0)?;
-                input.fill(0.0);
+                if self.det_full_shape != (rw, rh) {
+                    input.fill(0.0);
+                    self.det_full_shape = (rw, rh);
+                }
                 draw_resized(
                     frame,
                     clip,
@@ -542,13 +633,10 @@ impl Ocr {
                 &mut self.stack,
             )
         };
-        if det_boxes.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.recognize_boxes(frame, &det_boxes)
+        Ok(det_boxes)
     }
 
-    fn recognize_boxes(&mut self, frame: &Rgba, rects: &[Rect]) -> Result<Vec<TextBox>> {
+    pub fn recognize_boxes(&mut self, frame: &Rgba, rects: &[Rect]) -> Result<Vec<TextBox>> {
         for g in &mut self.groups {
             g.clear();
         }
@@ -581,41 +669,83 @@ impl Ocr {
         if rects.len() >= 8 && active > 1 {
             let groups = &self.groups;
             let dict = &self.dict;
-            let mut slots: Vec<Vec<Option<RecBucket>>> =
-                self.recs.iter_mut().map(std::mem::take).collect();
-            let results = std::thread::scope(|scope| {
-                let mut handles = Vec::new();
+            let recs = &mut self.recs;
+            let frame_addr = frame as *const Rgba as usize;
+            let dict_addr = dict.as_ptr() as usize;
+            let dict_len = dict.len();
+            let mut slots: Vec<RecSlots> = recs.iter_mut().map(std::mem::take).collect();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut inline = Vec::new();
+            let mut expected = 0;
+            crate::pool::with_thread_local(&REC_POOL, 4, "eyes-rec", |pool| {
                 for i in 0..slots.len() {
                     let boxes = &groups[i];
                     if boxes.is_empty() {
                         continue;
                     }
                     let mut slot = std::mem::take(&mut slots[i]);
-                    handles.push((
-                        i,
-                        scope.spawn(move || {
-                            let result = run_rec_group(frame, boxes, &mut slot, dict);
-                            (slot, result)
-                        }),
-                    ));
+                    let boxes_addr = boxes.as_ptr() as usize;
+                    let boxes_len = boxes.len();
+                    let tx = tx.clone();
+                    let job: crate::pool::Job = Box::new(move || {
+                        let frame = unsafe { &*(frame_addr as *const Rgba) };
+                        let boxes = unsafe {
+                            std::slice::from_raw_parts(
+                                boxes_addr as *const (Rect, usize),
+                                boxes_len,
+                            )
+                        };
+                        let dict = unsafe {
+                            std::slice::from_raw_parts(dict_addr as *const String, dict_len)
+                        };
+                        let result = run_rec_group(frame, boxes, &mut slot, dict);
+                        let _ = tx.send((i, slot, result));
+                    });
+                    if let Err(job) = pool.submit(job) {
+                        inline.push(job);
+                    }
+                    expected += 1;
                 }
-                let mut results = Vec::with_capacity(handles.len());
-                for (i, handle) in handles {
-                    match handle.join() {
-                        Ok((slot, result)) => results.push((i, slot, result)),
-                        Err(_) => results.push((
-                            i,
-                            Vec::new(),
-                            Err(EyesError::Model("rec worker panicked".into())),
-                        )),
+            });
+            drop(tx);
+            for job in inline {
+                job();
+            }
+            let mut collected: Vec<Option<RecOutcome>> =
+                (0..slots.len()).map(|_| None).collect();
+            let mut error = None;
+            for _ in 0..expected {
+                match rx.recv() {
+                    Ok((i, slot, result)) => collected[i] = Some((slot, result)),
+                    Err(_) => {
+                        if error.is_none() {
+                            error = Some(EyesError::Model("rec worker panicked".into()));
+                        }
+                        break;
                     }
                 }
-                results
-            });
+            }
             let mut out = Vec::with_capacity(rects.len());
-            for (i, slot, result) in results {
-                self.recs[i] = slot;
-                out.extend(result?);
+            for (i, entry) in collected.into_iter().enumerate() {
+                if let Some((slot, result)) = entry {
+                    recs[i] = slot;
+                    match result {
+                        Ok(items) => out.extend(items),
+                        Err(err) => {
+                            if error.is_none() {
+                                error = Some(err);
+                            }
+                        }
+                    }
+                }
+            }
+            for (i, slot) in slots.into_iter().enumerate() {
+                if !slot.is_empty() {
+                    recs[i] = slot;
+                }
+            }
+            if let Some(error) = error {
+                return Err(error);
             }
             return Ok(out);
         }
@@ -814,13 +944,11 @@ fn postprocess_det(
     stack: &mut Vec<u32>,
 ) -> Vec<Rect> {
     let n = pw * ph;
-    mask.clear();
-    mask.resize(n, 0);
-    for (i, &p) in probs.iter().enumerate() {
-        if p > params.det_thresh {
-            mask[i] = 1;
-        }
+    if mask.len() != n {
+        mask.clear();
+        mask.resize(n, 0);
     }
+    fill_det_mask(&probs[..n], params.det_thresh, &mut mask[..n]);
     let mut rects = Vec::new();
     stack.clear();
     for sy in 0..ph {
@@ -890,6 +1018,64 @@ fn postprocess_det(
     rects
 }
 
+const fn det_mask_table() -> [u64; 256] {
+    let mut table = [0u64; 256];
+    let mut bits = 0usize;
+    while bits < 256 {
+        let mut value = 0u64;
+        let mut lane = 0usize;
+        while lane < 8 {
+            if (bits >> lane) & 1 != 0 {
+                value |= 1u64 << (lane * 8);
+            }
+            lane += 1;
+        }
+        table[bits] = value;
+        bits += 1;
+    }
+    table
+}
+
+static DET_MASK_TABLE: [u64; 256] = det_mask_table();
+
+fn fill_det_mask(probs: &[f32], thresh: f32, mask: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            unsafe { fill_det_mask_avx2(probs, thresh, mask) };
+            return;
+        }
+    }
+    for (slot, &prob) in mask.iter_mut().zip(probs) {
+        *slot = u8::from(prob > thresh);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn fill_det_mask_avx2(probs: &[f32], thresh: f32, mask: &mut [u8]) {
+    use std::arch::x86_64::*;
+    unsafe {
+        let n = probs.len();
+        let threshold = _mm256_set1_ps(thresh);
+        let mut i = 0;
+        while i + 8 <= n {
+            let values = _mm256_loadu_ps(probs.as_ptr().add(i));
+            let cmp = _mm256_cmp_ps::<_CMP_GT_OQ>(values, threshold);
+            let bits = _mm256_movemask_ps(cmp) as usize;
+            std::ptr::write_unaligned(
+                mask.as_mut_ptr().add(i) as *mut u64,
+                DET_MASK_TABLE[bits],
+            );
+            i += 8;
+        }
+        while i < n {
+            mask[i] = u8::from(*probs.get_unchecked(i) > thresh);
+            i += 1;
+        }
+    }
+}
+
 fn load_dict(path: &Path) -> Result<Vec<String>> {
     let data = std::fs::read_to_string(path)?;
     let mut dict = Vec::new();
@@ -930,7 +1116,7 @@ fn load_dict(path: &Path) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{REC_H, clear_box_columns, decode_ctc_fused};
+    use super::{REC_H, clear_box_columns, decode_ctc_fused, fill_det_mask};
 
     #[test]
     fn fused_ctc_collapses_blank_and_repeats() {
@@ -940,6 +1126,28 @@ mod tests {
         let (text, score) = decode_ctc_fused(&tokens, &sums, &dict);
         assert_eq!(text, "ab ");
         assert!((score - 1.25 / 3.0).abs() < 1e-7);
+    }
+
+    #[test]
+    fn fill_det_mask_matches_scalar() {
+        let thresh = 0.2f32;
+        let mut state = 0x9e37_79b9u32;
+        let mut probs = Vec::with_capacity(1027);
+        for i in 0..1027 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let v = match i % 31 {
+                0 => f32::NAN,
+                1 => thresh,
+                2 => -0.0,
+                _ => (state >> 8) as f32 / (1u32 << 24) as f32 - 0.1,
+            };
+            probs.push(v);
+        }
+        let mut mask = vec![7u8; probs.len()];
+        fill_det_mask(&probs, thresh, &mut mask);
+        for (i, &prob) in probs.iter().enumerate() {
+            assert_eq!(mask[i], u8::from(prob > thresh), "index {i}");
+        }
     }
 
     #[test]

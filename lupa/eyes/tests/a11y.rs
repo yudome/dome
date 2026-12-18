@@ -292,6 +292,14 @@ fn event_updates_state_and_focus_in_place_and_requests_refresh() {
     let other = A11yTarget::new(":1.99", "/x");
     assert_eq!(
         snap.apply_event(&A11yEvent {
+            target: b1.clone(),
+            kind: A11yEventKind::NameChanged("Stop".to_owned()),
+        }),
+        None
+    );
+    assert_eq!(snap.nodes[0].label().as_deref(), Some("Stop"));
+    assert_eq!(
+        snap.apply_event(&A11yEvent {
             target: other,
             kind: A11yEventKind::BoundsChanged,
         }),

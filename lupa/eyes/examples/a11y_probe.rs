@@ -126,6 +126,7 @@ fn snapshot_json(snap: &A11ySnapshot, elapsed_ms: f64) -> Value {
 
 fn event_json(event: &A11yEvent) -> Value {
     let kind = match &event.kind {
+        A11yEventKind::NameChanged(name) => json!({"type": "name-changed", "name": name}),
         A11yEventKind::ChildrenChanged {
             operation,
             index,

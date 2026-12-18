@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn siglip_tokenizer() {
-        let path = crate::ocr::model_root().join("embed/siglip2_224/tokenizer.json");
+        let path = lupa_core::paths::models().join("embed/siglip2_224/tokenizer.json");
         let tok = Tokenizer::load(&path).unwrap();
         let ids = tok.encode("delete", 64);
         assert_eq!(ids[0], 4958);
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn clip_tokenizer() {
-        let path = crate::ocr::model_root().join("embed/mobileclip2_s0/tokenizer.json");
+        let path = lupa_core::paths::models().join("embed/mobileclip2_s0/tokenizer.json");
         let tok = ClipTokenizer::load(&path).unwrap();
         let ids = tok.encode("delete", 77);
         assert_eq!(&ids[..4], &[49406, 19204, 49407, 0]);

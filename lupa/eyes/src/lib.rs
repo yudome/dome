@@ -8,6 +8,7 @@ pub mod error;
 pub mod model;
 pub mod ocr;
 pub mod pipeline;
+mod pool;
 pub mod rgba;
 mod tokenizer;
 
