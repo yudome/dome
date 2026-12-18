@@ -3,7 +3,8 @@ function run(root, dir, out)
 	local args = table.wrap(option.get("args") or {})
 	local seconds = tostring(option.get("seconds") or "5")
 	local function lupa(rest)
-		local lupa_dir = path.join(root, "lupa")
+		local lupa_dir = os.getenv("LUPA_DIR")
+		if not lupa_dir or lupa_dir == "" then lupa_dir = path.join(os.getenv("HOME") or "", "lupa") end
 		os.execv("cargo", { "build", "--release", "-p", "lupa-bench", "--manifest-path", path.join(lupa_dir, "Cargo.toml") }, { curdir = root })
 		if option.get("filter") then rest[#rest + 1] = "--filter=" .. tostring(option.get("filter")) end
 		if option.get("update") then rest[#rest + 1] = "--update" end

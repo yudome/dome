@@ -1,7 +1,0 @@
-{
-  local:
-    OrtGetApiBase;
-    OrtSessionOptionsAppendExecutionProvider_CPU;
-    OrtSessionOptionsAppendExecutionProvider_CUDA;
-    OrtSessionOptionsAppendExecutionProvider_Dnnl;
-};

@@ -27,7 +27,19 @@ end
 
 add_moduledirs("xmake")
 
-includes("daemon", "shell", "plugins", "vm", "lupa")
+includes("daemon", "shell", "plugins", "vm")
+
+function lupa_dir()
+	local dir = os.getenv("LUPA_DIR")
+	if not dir or dir == "" then
+		dir = path.join(os.getenv("HOME") or "", "lupa")
+	end
+	return dir
+end
+
+if os.isfile(path.join(lupa_dir(), "xmake.lua")) then
+	includes(path.join(lupa_dir(), "xmake.lua"))
+end
 
 target("oculus")
 	set_kind("phony")
