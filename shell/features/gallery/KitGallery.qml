@@ -131,6 +131,34 @@ AppPage {
 				}
 			}
 		}
+
+		FormRow {
+			width: parent.width
+			label: "TextPill"
+			note: "Fill, ink, wrapping, small"
+			controlHeight: Config.appChipHeight * 2
+			last: true
+
+			Row {
+				anchors.right: parent.right
+				anchors.verticalCenter: parent.verticalCenter
+				spacing: Metrics.gapSmall
+
+				TextPill {
+					text: "Speech bubble wraps"
+					wrapping: true
+					maxWidth: Config.appControlWidth / 2
+					shadow: true
+				}
+
+				TextPill {
+					text: "Scout"
+					size: "small"
+					fill: Config.yellow
+					ink: Config.surface
+				}
+			}
+		}
 	}
 
 	AppSection {

@@ -150,10 +150,17 @@ PanelWindow {
 		}
 
 		Qt.callLater(function () {
-			const first = border.content.length > 0 ? border.content[0] : null;
-			const target = first && first.item ? first.item : (first || border);
+			for (let i = 0; i < border.content.length; i++) {
+				const entry = border.content[i];
+				const target = entry && entry.item ? entry.item : entry;
 
-			target.forceActiveFocus();
+				if (target && typeof target.forceActiveFocus === "function") {
+					target.forceActiveFocus();
+					return;
+				}
+			}
+
+			border.forceActiveFocus();
 		});
 	}
 

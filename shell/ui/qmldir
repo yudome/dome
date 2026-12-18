@@ -34,6 +34,7 @@ InkLine 1.0 InkLine.qml
 Drawer 1.0 Drawer.qml
 Separator 1.0 Separator.qml
 Label 1.0 Label.qml
+TextPill 1.0 TextPill.qml
 FocusRing 1.0 FocusRing.qml
 IconButton 1.0 IconButton.qml
 RevealToggle 1.0 RevealToggle.qml
