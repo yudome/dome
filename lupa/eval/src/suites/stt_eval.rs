@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::{Skip, SuiteOutput, SuiteResult};
 use crate::audio;
-use crate::dataset::{data_dir, stt_cache};
+use crate::dataset::stt_cache;
 use crate::metrics;
 
 const CORE_COMMANDS: &[(&str, ArgSpec, &[&str])] = &[
@@ -153,11 +153,11 @@ struct ScoredMatch {
 }
 
 fn data_root() -> PathBuf {
-    data_dir().join("train/earlybird/data")
+    lupa_core::paths::train().join("earlybird/data")
 }
 
 fn models_root() -> PathBuf {
-    data_dir().join("models/stt")
+    lupa_core::paths::models().join("stt")
 }
 
 fn model_problem(model: &EvalModel) -> Option<String> {
@@ -301,11 +301,18 @@ fn score_text(
     })
 }
 
+fn canonical_target(target: Option<&str>) -> Option<&str> {
+    match target {
+        Some("okay") => Some("ok"),
+        other => other,
+    }
+}
+
 fn same_match(a: &ScoredMatch, b: &ScoredMatch) -> bool {
     a.unambiguous
         && b.unambiguous
         && a.command == b.command
-        && a.target == b.target
+        && canonical_target(a.target.as_deref()) == canonical_target(b.target.as_deref())
         && a.number == b.number
 }
 
@@ -530,7 +537,7 @@ pub fn run() -> SuiteResult {
     if let Some(reason) = model_problem(&finetuned) {
         return Err(Skip::new(reason));
     }
-    let cache_root = data_dir().join("eval").join("stt-cache");
+    let cache_root = lupa_core::paths::eval().join("stt-cache");
     let mut model_hashes: Vec<Option<String>> = Vec::with_capacity(ModelId::ALL.len());
     for id in ModelId::ALL {
         let model = id.eval_model(&models);
@@ -692,6 +699,14 @@ mod tests {
         assert_eq!(found.command, "click");
         assert_eq!(found.target.as_deref(), Some("save"));
         assert!(found.unambiguous);
+    }
+
+    #[test]
+    fn ok_and_okay_match_same_target() {
+        let (pack, registry, vocab) = build_matcher_spec();
+        let ok = score_text("search ok", &pack, &registry, &vocab).unwrap();
+        let okay = score_text("search okay", &pack, &registry, &vocab).unwrap();
+        assert!(same_match(&ok, &okay));
     }
 
     #[test]

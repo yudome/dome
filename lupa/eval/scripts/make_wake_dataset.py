@@ -5,13 +5,15 @@ import math
 import os
 import random
 import sys
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 import soxr
 from scipy.signal import fftconvolve
 
-from paths import data_dir
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "train"))
+import paths
 
 RATE = 16000
 POSITIVE_TEXTS = ["Hey Lupa", "Hey, Lupa!"]
@@ -490,7 +492,7 @@ def main():
     out_dir = os.path.abspath(args.out)
     eval_root = os.path.dirname(out_dir)
     os.makedirs(out_dir, exist_ok=True)
-    train_root = os.path.join(str(data_dir()), "train")
+    train_root = str(paths.train())
     rng = np.random.default_rng(20261217)
     py_rng = random.Random(20261217)
     noise_clips = load_noise(os.path.join(eval_root, "noise"))

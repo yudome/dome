@@ -7,22 +7,24 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Skip, SuiteOutput, SuiteResult};
 use crate::dataset::grounding::{Benchmark, GroundingItem};
-use crate::dataset::{data_dir, grounding_cache, root};
+use crate::dataset::{grounding_cache, root};
 
 const GEMMA_PROMPT_VERSION: &str = "lupa-mind-grounding-v1";
 const UIVENUS_PROMPT_VERSION: &str = "ui-venus-1.5-2b-grounding-v1";
-const DECODE_CONFIG: &str =
+pub(crate) const DECODE_CONFIG: &str =
     "temperature=0,top_p=1,top_k=1,seed=1,max_tokens=256,stream=false,thinking=false";
 const GEMMA_DEFAULT_IMAGE_MAX_TOKENS: u32 = 560;
 const GEMMA_MODEL_IMAGE_MIN_TOKENS: u32 = 70;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ModelKind {
+pub(crate) enum ModelKind {
     Gemma,
     UiVenus,
 }
@@ -56,10 +58,10 @@ impl ModelKind {
     }
 }
 
-struct ModelSpec {
-    kind: ModelKind,
-    model_path: PathBuf,
-    mmproj_path: PathBuf,
+pub(crate) struct ModelSpec {
+    pub(crate) kind: ModelKind,
+    pub(crate) model_path: PathBuf,
+    pub(crate) mmproj_path: PathBuf,
     image_max_tokens: Option<u32>,
     n_batch: Option<u32>,
     n_ubatch: Option<u32>,
@@ -89,21 +91,21 @@ fn selected_kinds() -> Result<Vec<ModelKind>, String> {
     Ok(kinds)
 }
 
-fn model_spec(kind: ModelKind) -> ModelSpec {
+pub(crate) fn model_spec(kind: ModelKind) -> ModelSpec {
     match kind {
         ModelKind::Gemma => {
-            let export = data_dir().join("train/gemma/runs/export/gemma-4-E2B-it-lupa-Q4_0.gguf");
+            let export = lupa_core::paths::train().join("gemma/runs/export/gemma-4-E2B-it-lupa-Q4_0.gguf");
             let default_model = if export.is_file() {
                 export
             } else {
-                data_dir().join("models/omni/gemma-4-E2B-it-Q4_0.gguf")
+                lupa_core::paths::models().join("omni/gemma-4-E2B-it-Q4_0.gguf")
             };
             let model_path = env::var_os("LUPA_EVAL_GEMMA_GGUF")
                 .map(PathBuf::from)
                 .unwrap_or(default_model);
             let mmproj_path = env::var_os("LUPA_EVAL_GEMMA_MMPROJ")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| data_dir().join("models/omni/mmproj-gemma-4-E2B-it-Q8_0.gguf"));
+                .unwrap_or_else(|| lupa_core::paths::models().join("omni/mmproj-gemma-4-E2B-it-Q8_0.gguf"));
             let omni = lupa_omni::Config::default();
             let image_max_tokens = u32::try_from(omni.image_max_tokens)
                 .ok()
@@ -119,7 +121,7 @@ fn model_spec(kind: ModelKind) -> ModelSpec {
             }
         }
         ModelKind::UiVenus => {
-            let base = data_dir().join("models/llm/ui-venus-1.5-2b");
+            let base = lupa_core::paths::models().join("llm/ui-venus-1.5-2b");
             let model_path = env::var_os("LUPA_EVAL_UIVENUS_GGUF")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| base.join("UI-Venus-1.5-2B.Q4_K_M.gguf"));
@@ -308,30 +310,6 @@ fn is_correct(item: &GroundingItem, parsed: Parsed) -> bool {
     }
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        out.push(ALPHABET[(b0 >> 2) as usize] as char);
-        out.push(ALPHABET[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[(b2 & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 fn image_mime(path: &Path) -> &'static str {
     match path
         .extension()
@@ -346,16 +324,16 @@ fn image_mime(path: &Path) -> &'static str {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct CachedResponse {
-    raw: String,
+pub(crate) struct CachedResponse {
+    pub(crate) raw: String,
     #[serde(default)]
-    prompt_n: Option<u64>,
+    pub(crate) prompt_n: Option<u64>,
     #[serde(default)]
-    text_tokens: Option<u64>,
+    pub(crate) text_tokens: Option<u64>,
     #[serde(default)]
-    image_tokens: Option<u64>,
+    pub(crate) image_tokens: Option<u64>,
     #[serde(default)]
-    image_max_tokens: Option<u32>,
+    pub(crate) image_max_tokens: Option<u32>,
 }
 
 fn gemma_image_tokens(orig_w: u32, orig_h: u32, min_tokens: u32, max_tokens: u32) -> u32 {
@@ -428,14 +406,14 @@ fn verify_gemma_tokens(
     Ok(())
 }
 
-struct LlamaServer {
+pub(crate) struct LlamaServer {
     child: Child,
     base: String,
     client: ureq::Agent,
 }
 
 impl LlamaServer {
-    fn start(spec: &ModelSpec) -> Result<Self, String> {
+    pub(crate) fn start(spec: &ModelSpec) -> Result<Self, String> {
         for (name, path) in [("model", &spec.model_path), ("mmproj", &spec.mmproj_path)] {
             if !path.is_file() {
                 return Err(format!("missing {} for {}: {}", name, spec.kind.label(), path.display()));
@@ -444,7 +422,7 @@ impl LlamaServer {
         let binary = env::var_os("LUPA_EVAL_LLAMA_SERVER")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                data_dir().join("runtime/llama-mtmd/build/bin/llama-server")
+                lupa_core::paths::llama_mtmd().join("build/bin/llama-server")
             });
         if !binary.is_file() {
             return Err(format!("missing llama-server: {}", binary.display()));
@@ -602,21 +580,31 @@ impl LlamaServer {
         grammar: Option<&str>,
     ) -> Result<(String, Option<u64>), String> {
         let mime = image_mime(image_path);
-        let data_uri = format!("data:{mime};base64,{}", base64_encode(image));
+        let data_uri = format!("data:{mime};base64,{}", STANDARD.encode(image));
+        let messages = vec![json!({
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": data_uri}},
+                {"type": "text", "text": prompt},
+            ]
+        })];
+        self.complete_messages(messages, grammar, 256)
+    }
+
+    pub(crate) fn complete_messages(
+        &self,
+        messages: Vec<Value>,
+        grammar: Option<&str>,
+        max_tokens: u32,
+    ) -> Result<(String, Option<u64>), String> {
         let mut body = json!({
             "model": "x",
-            "messages": [{
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": data_uri}},
-                    {"type": "text", "text": prompt},
-                ]
-            }],
+            "messages": messages,
             "temperature": 0.0,
             "top_p": 1.0,
             "top_k": 1,
             "seed": 1,
-            "max_tokens": 256,
+            "max_tokens": max_tokens,
             "cache_prompt": false,
             "stream": false,
             "chat_template_kwargs": {"enable_thinking": false, "thinking": false},
@@ -656,20 +644,20 @@ impl Drop for LlamaServer {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Accuracy {
-    total: usize,
-    correct: usize,
+pub(crate) struct Accuracy {
+    pub(crate) total: usize,
+    pub(crate) correct: usize,
 }
 
 impl Accuracy {
-    fn add(&mut self, ok: bool) {
+    pub(crate) fn add(&mut self, ok: bool) {
         self.total += 1;
         if ok {
             self.correct += 1;
         }
     }
 
-    fn ratio(self) -> f64 {
+    pub(crate) fn ratio(self) -> f64 {
         if self.total == 0 {
             0.0
         } else {
@@ -1061,6 +1049,8 @@ mod tests {
         assert_eq!(gemma, lupa_mind::grounding::prompt("click save"));
         assert_eq!(gemma, lupa_mind::grounding::PROMPT_TEMPLATE.replace("{instruction}", "click save"));
         assert!(gemma.contains("Output only a JSON object {\"x\": <int>, \"y\": <int>}"));
+        lupa_mind::validate_grammar(lupa_mind::grounding::grammar().as_str())
+            .expect("grounding grammar valid");
         let venus = prompt_for(ModelKind::UiVenus, "click save.");
         assert_eq!(
             venus,
@@ -1128,12 +1118,6 @@ mod tests {
         assert!(is_correct(&fixture("refusal"), Parsed::Point { x: -0.001, y: -0.001 }));
         assert!(!is_correct(&fixture("refusal"), Parsed::Point { x: 0.2, y: 0.2 }));
         assert!(!is_correct(&fixture("refusal"), Parsed::ParseFail));
-    }
-
-    #[test]
-    fn base64_matches_known_value() {
-        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
-        assert_eq!(base64_encode(b"f"), "Zg==");
     }
 
     #[test]

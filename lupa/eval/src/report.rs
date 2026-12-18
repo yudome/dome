@@ -1,4 +1,6 @@
 use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
 
 use serde::Serialize;
 
@@ -119,6 +121,15 @@ pub fn run(selected: Suite) -> EvalReport {
 
 pub fn run_suite(selected: Suite) -> Vec<SuiteReport> {
     run(selected).suites
+}
+
+pub fn write_json_report(selected: Suite, report: &EvalReport) -> Result<PathBuf, String> {
+    let dir = crate::dataset::root();
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(format!("{}.json", selected.id()));
+    let text = serde_json::to_string_pretty(report).map_err(|e| format!("json: {e}"))?;
+    fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
 }
 
 pub fn format_table(report: &EvalReport) -> String {

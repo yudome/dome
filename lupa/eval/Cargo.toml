@@ -4,10 +4,13 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+base64 = { workspace = true }
 lupa-bench = { path = "../bench" }
+lupa-core = { path = "../core" }
 lupa-ears = { path = "../ears" }
 lupa-eyes = { path = "../eyes" }
 lupa-intents = { path = "../intents" }
+lupa-memory = { path = "../memory" }
 lupa-mind = { path = "../mind" }
 lupa-omni = { path = "../omni" }
 sha2 = "0.11"

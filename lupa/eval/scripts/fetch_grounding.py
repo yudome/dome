@@ -13,14 +13,17 @@ from pathlib import Path
 
 from PIL import Image
 
-DATA = Path(os.environ.get("LUPA_DATA") or Path.home() / "lupa-data")
-ROOT = DATA / "eval"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "train"))
+import paths
+
+DATA = paths.data()
+ROOT = paths.eval()
 UA = {"User-Agent": "lupa-eval-grounding/0.1"}
 SSV2 = "https://huggingface.co/datasets/OS-Copilot/ScreenSpot-v2/resolve/main"
 SSPRO = "https://huggingface.co/datasets/likaixin/ScreenSpot-Pro/resolve/main"
 UIVISION = "https://huggingface.co/datasets/ServiceNow/ui-vision/resolve/main"
 OSW_RAW = "https://raw.githubusercontent.com/xlang-ai/OSWorld-G/main"
-BENCH_DIR = Path.home() / "lupa-data" / "bench" / "gemma"
+BENCH_DIR = DATA / "bench" / "gemma"
 
 
 def get_json(url):

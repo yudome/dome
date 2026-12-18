@@ -4,6 +4,8 @@ pub mod ears_suites;
 pub mod grounding;
 pub mod intents;
 pub mod llm;
+pub mod memory;
+pub mod omni_tier;
 pub mod stt_eval;
 pub mod vision;
 
@@ -17,6 +19,10 @@ pub enum Suite {
     Icon,
     Intents,
     Llm,
+    LlmGemma,
+    Memory,
+    SmartTurn,
+    OmniTier,
     ScreenSpotV2,
     ScreenSpotPro,
     OSworldG,
@@ -36,6 +42,10 @@ impl Suite {
             "icon" => Self::Icon,
             "intents" => Self::Intents,
             "llm" => Self::Llm,
+            "llm-gemma" | "llm_gemma" | "gemma-llm" | "gemma_llm" => Self::LlmGemma,
+            "memory" => Self::Memory,
+            "smartturn" | "smart-turn" | "smart_turn" => Self::SmartTurn,
+            "omni-tier" | "omni_tier" | "gemma-omni" | "gemma_omni" | "omni" => Self::OmniTier,
             "screenspot-v2" | "screenspot_v2" => Self::ScreenSpotV2,
             "screenspot-pro" | "screenspot_pro" => Self::ScreenSpotPro,
             "osworld-g" | "osworld_g" => Self::OSworldG,
@@ -56,6 +66,10 @@ impl Suite {
             Self::Icon => "icon",
             Self::Intents => "intents",
             Self::Llm => "llm",
+            Self::LlmGemma => "llm-gemma",
+            Self::Memory => "memory",
+            Self::SmartTurn => "smartturn",
+            Self::OmniTier => "omni-tier",
             Self::ScreenSpotV2 => "screenspot-v2",
             Self::ScreenSpotPro => "screenspot-pro",
             Self::OSworldG => "osworld-g",
@@ -75,6 +89,10 @@ impl Suite {
             Suite::Icon,
             Suite::Intents,
             Suite::Llm,
+            Suite::LlmGemma,
+            Suite::Memory,
+            Suite::SmartTurn,
+            Suite::OmniTier,
             Suite::ScreenSpotV2,
             Suite::ScreenSpotPro,
             Suite::OSworldG,
@@ -235,11 +253,33 @@ pub fn run_one(suite: Suite) -> SuiteResult {
         Suite::Icon => vision::run_icon(),
         Suite::Intents => intents::run(),
         Suite::Llm => llm::run(),
+        Suite::LlmGemma => llm::run_gemma(),
+        Suite::Memory => memory::run(),
+        Suite::SmartTurn => ears_suites::run_smartturn(),
+        Suite::OmniTier => omni_tier::run(),
         Suite::ScreenSpotV2 => grounding::run_screenspot_v2(),
         Suite::ScreenSpotPro => grounding::run_screenspot_pro(),
         Suite::OSworldG => grounding::run_osworld_g(),
         Suite::UiVision => grounding::run_ui_vision(),
         Suite::Grounding => unreachable!(),
         Suite::All => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_eval_grammar_passes_runtime_validation() {
+        let built = lupa_mind::build_request(&lupa_mind::Scene::default(), "click Save");
+        let grammars = [
+            ("action", lupa_mind::action_grammar().0),
+            ("grounding", lupa_mind::grounding::grammar().0),
+            ("omni-triage", super::omni_tier::OMNI_TRIAGE_GRAMMAR.to_string()),
+            ("build-request", built.grammar.expect("grammar").0),
+        ];
+        for (name, grammar) in grammars {
+            lupa_mind::validate_grammar(&grammar)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
     }
 }

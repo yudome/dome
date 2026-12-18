@@ -3,9 +3,12 @@ import json
 import os
 import random
 import sys
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
-from paths import data_dir
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "train"))
+import paths
 
 FONTS = [
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -122,7 +125,7 @@ TEXTS = [
 
 
 def main():
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else str(data_dir() / "eval" / "ocr")
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else str(paths.eval() / "ocr")
     os.makedirs(out_dir, exist_ok=True)
     fonts = [path for path in FONTS if os.path.exists(path)]
     if not fonts:

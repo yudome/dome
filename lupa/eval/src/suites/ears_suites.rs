@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use lupa_ears::eot::{EndOfTurn, EotModel};
 use lupa_ears::models::ModelPaths;
 use lupa_ears::vad::Vad;
 use lupa_ears::wake::WakeWord;
@@ -11,7 +12,7 @@ use serde_json::Value;
 
 use super::{Skip, SuiteOutput, SuiteResult};
 use crate::audio::{self, CHUNK};
-use crate::dataset::{audiogen, data_dir, onnx, wake_cache};
+use crate::dataset::{audiogen, onnx, wake_cache};
 use crate::gates::AccuracyUnit;
 use crate::metrics;
 
@@ -124,7 +125,7 @@ fn sidecar_threshold(model: &Path) -> Option<(f64, String)> {
 }
 
 fn trainer_eval_threshold(model: &Path) -> Option<(f64, String)> {
-    let path = data_dir().join("train/wakeword/eval.json");
+    let path = lupa_core::paths::train().join("wakeword/eval.json");
     let text = fs::read_to_string(&path).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     if let Some(model_field) = value.get("model").and_then(Value::as_str)
@@ -637,9 +638,108 @@ pub fn run_vad() -> SuiteResult {
     Ok(out)
 }
 
+const SMARTTURN_THRESHOLD: f32 = 0.5;
+
+fn smartturn_scores(tp: u64, fp: u64, false_negatives: u64, true_negatives: u64) -> (f64, f64, f64) {
+    let total = tp + fp + false_negatives + true_negatives;
+    let accuracy = if total == 0 {
+        0.0
+    } else {
+        (tp + true_negatives) as f64 / total as f64
+    };
+    let f1 = metrics::f1(tp, fp, false_negatives);
+    let negatives = fp + true_negatives;
+    let false_cut_rate = if negatives == 0 {
+        0.0
+    } else {
+        fp as f64 / negatives as f64
+    };
+    (accuracy, f1, false_cut_rate)
+}
+
+pub fn run_smartturn() -> SuiteResult {
+    if !super::models_enabled() {
+        return Err(super::model_skip());
+    }
+    let models = ModelPaths::default();
+    let missing = missing(&[&models.smart_turn]);
+    if !missing.is_empty() {
+        return Err(Skip::new(format!("missing SmartTurn model: {}", missing.join(", "))));
+    }
+    let manifest = audiogen::ensure_eot()
+        .map_err(|e| Skip::new(format!("smartturn dataset: {e}")))?;
+    let mut eot = EndOfTurn::new(EotModel::SmartTurn, &models.smart_turn)
+        .map_err(|e| Skip::new(format!("load SmartTurn model: {e}")))?;
+    let items: Vec<_> = manifest.items.iter().filter(|item| item.split == "test").collect();
+    if items.is_empty() {
+        return Err(Skip::new("smartturn manifest has no test items"));
+    }
+    let mut tp = 0u64;
+    let mut fp = 0u64;
+    let mut false_negatives = 0u64;
+    let mut true_negatives = 0u64;
+    for item in &items {
+        let path = audiogen::path_of("smartturn", &item.file);
+        let samples = audio::read_wav(&path)?;
+        let probability = eot
+            .probability(&samples)
+            .map_err(|e| Skip::new(format!("smartturn {}: {e}", item.id)))?;
+        let predicted_complete = probability >= SMARTTURN_THRESHOLD;
+        let expected_complete = item.label == "complete";
+        match (predicted_complete, expected_complete) {
+            (true, true) => tp += 1,
+            (true, false) => fp += 1,
+            (false, true) => false_negatives += 1,
+            (false, false) => true_negatives += 1,
+        }
+    }
+    let (accuracy, f1, false_cut_rate) = smartturn_scores(tp, fp, false_negatives, true_negatives);
+    let model_name = models
+        .smart_turn
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("unknown");
+    let mut out = SuiteOutput::new(items.len());
+    out.push(
+        "smartturn.eot_accuracy",
+        accuracy,
+        items.len(),
+        Some(format!(
+            "model={model_name} threshold={SMARTTURN_THRESHOLD:.2} tp={tp} fp={fp} fn={false_negatives} tn={true_negatives} split=test"
+        )),
+    );
+    out.push(
+        "smartturn.eot_f1",
+        f1,
+        items.len(),
+        Some(format!(
+            "model={model_name} threshold={SMARTTURN_THRESHOLD:.2} tp={tp} fp={fp} fn={false_negatives}"
+        )),
+    );
+    out.push(
+        "smartturn.false_cut_rate",
+        false_cut_rate,
+        (fp + true_negatives) as usize,
+        Some(format!(
+            "model={model_name} threshold={SMARTTURN_THRESHOLD:.2} false_cuts={fp} incomplete={} split=test",
+            fp + true_negatives
+        )),
+    );
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smartturn_scores_compute_accuracy_f1_and_false_cut() {
+        let (accuracy, f1, false_cut) = smartturn_scores(8, 1, 2, 9);
+        assert!((accuracy - 17.0 / 20.0).abs() < 1e-9);
+        assert!((false_cut - 0.1).abs() < 1e-9);
+        assert!((f1 - 2.0 * (8.0 / 9.0) * (8.0 / 10.0) / ((8.0 / 9.0) + (8.0 / 10.0))).abs() < 1e-9);
+        assert_eq!(smartturn_scores(0, 0, 0, 0), (0.0, 0.0, 0.0));
+    }
 
     #[test]
     fn wake_events_debounce_two_seconds() {

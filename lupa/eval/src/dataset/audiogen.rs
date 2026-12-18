@@ -4,7 +4,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use super::{data_dir, ensure_noise, librispeech, noise_clips, root};
+use super::{ensure_noise, librispeech, noise_clips, root};
 use crate::audio::{self, Rng};
 
 const WAKE_DATASET_VERSION: u32 = 4;
@@ -47,6 +47,28 @@ pub struct VadItem {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VadManifest {
     pub items: Vec<VadItem>,
+}
+
+const EOT_DATASET_VERSION: u32 = 2;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EotItem {
+    pub id: String,
+    pub split: String,
+    pub label: String,
+    pub file: String,
+    pub seconds: f64,
+    pub source: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EotManifest {
+    pub version: u32,
+    pub items: Vec<EotItem>,
 }
 
 const VOICES: &[&str] = &[
@@ -99,7 +121,7 @@ fn wake_python() -> PathBuf {
     if let Some(path) = std::env::var_os("LUPA_EVAL_PYTHON") {
         return PathBuf::from(path);
     }
-    let venv = data_dir().join("train/earlybird/venv/bin/python");
+    let venv = lupa_core::paths::train().join("earlybird/venv/bin/python");
     if venv.is_file() {
         venv
     } else {
@@ -232,6 +254,39 @@ pub fn ensure_vad() -> Result<VadManifest, String> {
         serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
     )
     .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    Ok(manifest)
+}
+
+pub fn ensure_eot() -> Result<EotManifest, String> {
+    let dir = root().join("smartturn");
+    let manifest_path = dir.join("manifest.json");
+    let text = fs::read_to_string(&manifest_path).map_err(|e| {
+        format!(
+            "{}: {e}; run eval/scripts/fetch_smartturn.py",
+            manifest_path.display()
+        )
+    })?;
+    let manifest: EotManifest = serde_json::from_str(&text)
+        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    if manifest.version != EOT_DATASET_VERSION {
+        return Err(format!(
+            "smartturn manifest version {} != {EOT_DATASET_VERSION}; run eval/scripts/fetch_smartturn.py",
+            manifest.version
+        ));
+    }
+    if manifest.items.is_empty() {
+        return Err("smartturn manifest has no items; run eval/scripts/fetch_smartturn.py".to_string());
+    }
+    if let Some(missing) = manifest
+        .items
+        .iter()
+        .find(|item| !dir.join(&item.file).is_file())
+    {
+        return Err(format!(
+            "missing smartturn audio {}; run eval/scripts/fetch_smartturn.py",
+            dir.join(&missing.file).display()
+        ));
+    }
     Ok(manifest)
 }
 

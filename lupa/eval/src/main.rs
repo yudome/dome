@@ -1,9 +1,9 @@
 use std::process::ExitCode;
 
-use lupa_eval::{format_table, run, Suite};
+use lupa_eval::{format_table, run, write_json_report, Suite};
 
 fn usage() -> String {
-    "usage: lupa-eval [--suite stt|wake|vad|ocr|detector|icon|intents|llm|screenspot-v2|screenspot-pro|osworld-g|ui-vision|grounding|all] [--json]".to_string()
+    "usage: lupa-eval [--suite stt|wake|vad|ocr|detector|icon|intents|llm|llm-gemma|memory|smartturn|omni-tier|screenspot-v2|screenspot-pro|osworld-g|ui-vision|grounding|all] [--json]".to_string()
 }
 
 fn main() -> ExitCode {
@@ -36,6 +36,10 @@ fn main() -> ExitCode {
     }
     let report = run(selected);
     if json {
+        if let Err(error) = write_json_report(selected, &report) {
+            eprintln!("json summary: {error}");
+            return ExitCode::from(2);
+        }
         match serde_json::to_string_pretty(&report) {
             Ok(text) => println!("{text}"),
             Err(error) => {
