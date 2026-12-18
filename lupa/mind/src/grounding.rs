@@ -1,8 +1,10 @@
 use crate::Grammar;
 
-pub const PROMPT_TEMPLATE: &str = "Look at the screenshot and locate the UI element described by the target. Click the center of the target element. Output only [x,y] where x and y are integers normalized 0 to 1000 measured from the top-left of the image.\nTarget: {instruction}";
-pub const GRAMMAR: &str =
-    "root ::= \"[\" coord \",\" coord \"]\"\ncoord ::= \"0\" | \"1000\" | [1-9] [0-9] [0-9] | [1-9] [0-9] | [1-9]\n";
+pub const PROMPT_TEMPLATE: &str = "Look at the screenshot and locate the UI element described by the target. Click the center of the target element. Output only a JSON object {\"x\": <int>, \"y\": <int>} where x and y are normalized coordinates between 0 and 1000 measured from the top-left of the image.\nTarget: {instruction}";
+pub const GRAMMAR: &str = r#"root ::= "{" ws "\"x\"" ws ":" ws coord ws "," ws "\"y\"" ws ":" ws coord ws "}"
+ws ::= " "?
+coord ::= "0" | "1000" | [1-9] [0-9] [0-9] | [1-9] [0-9] | [1-9]
+"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroundPoint {
@@ -18,12 +20,30 @@ pub fn grammar() -> Grammar {
     Grammar(GRAMMAR.to_owned())
 }
 
+fn parse_coord(value: &str) -> Option<u16> {
+    let value = value.trim();
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if value.len() > 1 && value.starts_with('0') {
+        return None;
+    }
+    let value = value.parse::<u16>().ok()?;
+    (value <= 1000).then_some(value)
+}
+
+fn parse_field(field: &str, key: &str) -> Option<u16> {
+    let rest = field.trim().strip_prefix(key)?.trim_start();
+    let value = rest.strip_prefix(':')?;
+    parse_coord(value)
+}
+
 pub fn parse(text: &str) -> Option<GroundPoint> {
-    let inner = text.trim().strip_prefix('[')?.strip_suffix(']')?;
-    let mut parts = inner.split(',');
-    let x = parts.next()?.trim().parse::<u16>().ok()?;
-    let y = parts.next()?.trim().parse::<u16>().ok()?;
-    if parts.next().is_some() || x > 1000 || y > 1000 {
+    let inner = text.trim().strip_prefix('{')?.strip_suffix('}')?.trim();
+    let (x_field, y_field) = inner.split_once(',')?;
+    let x = parse_field(x_field, "\"x\"")?;
+    let y = parse_field(y_field, "\"y\"")?;
+    if x > 1000 || y > 1000 {
         return None;
     }
     Some(GroundPoint { x, y })
@@ -48,14 +68,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_is_shared_xy_worded() {
+    fn prompt_is_shared_matches_trainer_json_wording() {
         let prompt = prompt("Save");
         assert_eq!(
             prompt,
-            "Look at the screenshot and locate the UI element described by the target. Click the center of the target element. Output only [x,y] where x and y are integers normalized 0 to 1000 measured from the top-left of the image.\nTarget: Save"
+            "Look at the screenshot and locate the UI element described by the target. Click the center of the target element. Output only a JSON object {\"x\": <int>, \"y\": <int>} where x and y are normalized coordinates between 0 and 1000 measured from the top-left of the image.\nTarget: Save"
         );
-        assert!(!prompt.contains("JSON"));
+        assert!(prompt.contains("JSON object"));
+        assert!(!prompt.contains("[x,y]"));
         assert!(GRAMMAR.contains("coord"));
+        assert!(GRAMMAR.contains("\"\\\"x\\\"\""));
+        assert!(GRAMMAR.contains("ws ::= \" \"?"));
     }
 
     #[test]
@@ -66,11 +89,29 @@ mod tests {
             GroundPoint { x: 500, y: 500 },
             GroundPoint { x: 1000, y: 1000 },
         ] {
-            let answer = format!("[{},{}]", point.x, point.y);
+            let answer = format!("{{\"x\": {}, \"y\": {}}}", point.x, point.y);
             assert_eq!(parse(&answer), Some(point), "{answer}");
+            let compact = format!("{{\"x\":{},\"y\":{}}}", point.x, point.y);
+            assert_eq!(parse(&compact), Some(point), "{compact}");
         }
-        assert_eq!(parse("[ 42 , 7 ]"), Some(GroundPoint { x: 42, y: 7 }));
-        for bad in ["", "42,7", "[1,2,3]", "[1001,0]", "[-1,2]", "[1.5,2]", "[1,2] extra"] {
+        assert_eq!(
+            parse("{ \"x\" : 42 , \"y\" : 7 }"),
+            Some(GroundPoint { x: 42, y: 7 })
+        );
+        for bad in [
+            "",
+            "[42,7]",
+            "42,7",
+            "{\"x\":1,\"y\":2,\"z\":3}",
+            "{\"y\":2,\"x\":1}",
+            "{\"x\":1001,\"y\":0}",
+            "{\"x\":-1,\"y\":2}",
+            "{\"x\":1.5,\"y\":2}",
+            "{\"x\":01,\"y\":2}",
+            "{\"x\":1,\"y\":2} extra",
+            "{\"x\":\"1\",\"y\":2}",
+            "{\"x\":1}",
+        ] {
             assert_eq!(parse(bad), None, "{bad}");
         }
     }

@@ -1060,7 +1060,7 @@ mod tests {
         let gemma = prompt_for(ModelKind::Gemma, "click save");
         assert_eq!(gemma, lupa_mind::grounding::prompt("click save"));
         assert_eq!(gemma, lupa_mind::grounding::PROMPT_TEMPLATE.replace("{instruction}", "click save"));
-        assert!(gemma.contains("Output only [x,y]"));
+        assert!(gemma.contains("Output only a JSON object {\"x\": <int>, \"y\": <int>}"));
         let venus = prompt_for(ModelKind::UiVenus, "click save.");
         assert_eq!(
             venus,
@@ -1071,10 +1071,10 @@ mod tests {
     #[test]
     fn gemma_parse_matches_runtime() {
         assert_eq!(
-            ModelKind::Gemma.parse("[275,182]"),
+            ModelKind::Gemma.parse("{\"x\": 275, \"y\": 182}"),
             Parsed::Point { x: 0.275, y: 0.182 }
         );
-        assert_eq!(ModelKind::Gemma.parse("{\"x\": 275, \"y\": 182}"), Parsed::ParseFail);
+        assert_eq!(ModelKind::Gemma.parse("[275,182]"), Parsed::ParseFail);
         assert_eq!(ModelKind::Gemma.parse("no point"), Parsed::ParseFail);
     }
 
