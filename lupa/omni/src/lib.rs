@@ -14,7 +14,7 @@ use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, OmniModel, TokenGroupItem}
 
 pub use backend::{Backend, Part, PosRange};
 pub use core::{
-    AskResult, CompactionReport, Core, CoreConfig, DEFAULT_COMPACT_HARD_FRACTION,
+    AskResult, AskUsage, CompactionReport, Core, CoreConfig, DEFAULT_COMPACT_HARD_FRACTION,
     DEFAULT_COMPACT_QUIET_NS, DEFAULT_COMPACT_RETAIN_NS, DEFAULT_COMPACT_SOFT_FRACTION,
     DEFAULT_SUMMARY_INTERVAL_NS, DEFAULT_SUMMARY_MAX_TOKENS, SUMMARY_PROMPT, SYSTEM_PROMPT,
     Segment, Staged, StagedPayload,
@@ -174,10 +174,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let dir = home.join(".local/share/lupa/models/omni");
+        let dir = lupa_core::paths::models().join("omni");
         let model_path = std::env::var_os("LUPA_OMNI_MODEL")
             .map(PathBuf::from)
             .unwrap_or_else(|| dir.join("gemma-4-E2B-it-Q4_0.gguf"));
@@ -236,7 +233,11 @@ enum Command {
         question: String,
         max_new: u32,
         grammar: Option<String>,
-        reply: mpsc::SyncSender<Result<String, String>>,
+        reply: mpsc::SyncSender<Result<AskResult, String>>,
+    },
+    Grammar {
+        grammar: Option<String>,
+        reply: mpsc::SyncSender<Result<(), String>>,
     },
     Stats {
         reply: mpsc::SyncSender<OmniStats>,
@@ -294,6 +295,16 @@ impl LlamaOmni {
 
     pub fn take_compactions(&self) -> Vec<CompactionReport> {
         std::mem::take(&mut *self.compactions.lock().unwrap())
+    }
+
+    pub fn set_grammar(&self, grammar: Option<&str>) -> Result<(), String> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.send(Command::Grammar {
+            grammar: grammar.map(str::to_string),
+            reply,
+        })?;
+        rx.recv()
+            .map_err(|_| "omni worker stopped".to_string())?
     }
 
     pub fn stats(&self) -> Result<OmniStats, String> {
@@ -386,7 +397,17 @@ impl LlamaOmni {
         )
     }
 
-    pub fn ask_with(&self, question: &str, opts: AskOptions) -> Result<String, String> {
+    pub fn ask_usage(&self, question: &str) -> Result<AskResult, String> {
+        self.ask_with_usage(
+            question,
+            AskOptions {
+                max_new: self.max_new_tokens,
+                ..AskOptions::default()
+            },
+        )
+    }
+
+    pub fn ask_with_usage(&self, question: &str, opts: AskOptions) -> Result<AskResult, String> {
         let (reply, rx) = mpsc::sync_channel(1);
         self.send(Command::Ask {
             question: question.to_string(),
@@ -395,6 +416,10 @@ impl LlamaOmni {
             reply,
         })?;
         rx.recv().map_err(|_| "omni worker stopped".to_string())?
+    }
+
+    pub fn ask_with(&self, question: &str, opts: AskOptions) -> Result<String, String> {
+        self.ask_with_usage(question, opts).map(|result| result.text)
     }
 
     fn send(&self, cmd: Command) -> Result<(), String> {
@@ -609,13 +634,18 @@ fn spawn_worker(
                         } else {
                             max_new
                         };
-                        let res = core
-                            .ask_with(&question, max_new, None, grammar.as_deref())
-                            .map(|a| a.text);
+                        let res = core.ask_with(&question, max_new, None, grammar.as_deref());
                         if let Err(e) = &res {
                             errors.lock().unwrap().push(e.clone());
                         }
                         flush_compactions(&mut core, &compactions);
+                        let _ = reply.send(res);
+                    }
+                    Command::Grammar { grammar, reply } => {
+                        let res = core.backend_mut().set_grammar(grammar.as_deref());
+                        if let Err(e) = &res {
+                            errors.lock().unwrap().push(e.clone());
+                        }
                         let _ = reply.send(res);
                     }
                     Command::Stats { reply } => {

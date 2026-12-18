@@ -279,6 +279,26 @@ mod linked {
                 })
             }
         }
+
+        #[cfg(test)]
+        pub(crate) fn count_tokens(&self, text: &str, add_special: bool) -> usize {
+            let bytes = text.as_bytes();
+            let Ok(len) = i32::try_from(bytes.len()) else {
+                return 0;
+            };
+            unsafe {
+                let n = llama_tokenize(
+                    self.vocab,
+                    bytes.as_ptr() as *const c_char,
+                    len,
+                    ptr::null_mut(),
+                    0,
+                    add_special,
+                    true,
+                );
+                if n < 0 { (-n) as usize } else { n as usize }
+            }
+        }
     }
 
     impl Drop for LlamaBackend {
@@ -622,6 +642,11 @@ mod stub {
     impl LlamaBackend {
         pub fn load(_config: &Config) -> Result<Self, OmniError> {
             Err(OmniError::Load("lupa-omni built without libllama/libmtmd; set LUPA_LLAMA_MTMD_DIR to the llama-mtmd runtime and enable feature `llama`".to_string()))
+        }
+
+        #[cfg(test)]
+        pub(crate) fn count_tokens(&self, _text: &str, _add_special: bool) -> usize {
+            0
         }
     }
 

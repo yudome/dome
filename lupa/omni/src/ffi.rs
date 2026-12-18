@@ -217,6 +217,16 @@ unsafe extern "C" {
     -> i32;
     pub fn llama_sampler_free(smpl: *mut llama_sampler);
     pub fn llama_vocab_is_eog(vocab: *const llama_vocab, tok: i32) -> bool;
+    #[cfg(test)]
+    pub fn llama_tokenize(
+        vocab: *const llama_vocab,
+        text: *const c_char,
+        text_len: i32,
+        tokens: *mut i32,
+        n_tokens_max: i32,
+        add_special: bool,
+        parse_special: bool,
+    ) -> i32;
     pub fn llama_token_to_piece(
         vocab: *const llama_vocab,
         tok: i32,

@@ -8,5 +8,12 @@ default = ["llama"]
 llama = []
 
 [dependencies]
+lupa-core = { path = "../core" }
 lupa-stream = { path = "../stream" }
 libc = "0.2"
+
+[build-dependencies]
+lupa-core = { path = "../core" }
+
+[dev-dependencies]
+lupa-mind = { path = "../mind" }

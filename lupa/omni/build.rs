@@ -3,18 +3,13 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LUPA_LLAMA_MTMD_DIR");
+    println!("cargo:rerun-if-env-changed=LUPA_DATA");
+    println!("cargo:rerun-if-env-changed=HOME");
     println!("cargo:rustc-check-cfg=cfg(lupa_has_llama)");
     if std::env::var_os("CARGO_FEATURE_LLAMA").is_none() {
         return;
     }
-    let root = std::env::var_os("LUPA_LLAMA_MTMD_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            home.join(".local/share/lupa/runtime/llama-mtmd")
-        });
+    let root = lupa_core::paths::llama_mtmd();
     println!("cargo:rerun-if-changed={}", root.display());
     let bin = root.join("build/bin");
     let present = [

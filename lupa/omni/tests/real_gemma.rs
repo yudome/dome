@@ -194,3 +194,25 @@ fn gemma4_e2b_grammar_click_or_done_cpu() {
             .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()));
     assert!(valid, "invalid grammar answer: {answer:?}");
 }
+
+#[test]
+#[ignore]
+fn gemma4_e2b_action_grammar_set_grammar() {
+    let config = Config {
+        n_gpu_layers: 0,
+        n_ctx: 512,
+        threads: 4,
+        max_new_tokens: 8,
+        ..Default::default()
+    };
+    let omni = LlamaOmni::new(config).expect("load llama/mtmd");
+    let grammar = lupa_mind::action_grammar();
+    let result = omni.set_grammar(Some(grammar.as_str()));
+    println!("set_grammar action_grammar result: {result:?}");
+    assert!(result.is_ok(), "action grammar must parse: {result:?}");
+    let cleared = omni.set_grammar(None);
+    println!("set_grammar None result: {cleared:?}");
+    assert!(cleared.is_ok());
+    let errs = omni.take_errors();
+    assert!(errs.is_empty(), "errors: {errs:?}");
+}

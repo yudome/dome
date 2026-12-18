@@ -103,10 +103,17 @@ pub struct Segment {
     pub hi: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AskUsage {
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskResult {
     pub text: String,
-    pub tokens: u32,
+    pub usage: AskUsage,
     pub rollback_ok: bool,
 }
 
@@ -908,6 +915,7 @@ impl<B: Backend> Core<B> {
         if self.generation.is_some() {
             self.finish_gen();
         }
+        let had_prefix = self.prefix_evaluated;
         self.ensure_prefix()?;
         let base = self.backend.n_past();
         let snap = self.snapshot();
@@ -915,10 +923,20 @@ impl<B: Backend> Core<B> {
             "<turn|>\n<|turn>user\n{}<turn|>\n<|turn>model\n",
             question.trim()
         );
-        if let Err(e) = self.backend.eval_parts(&[Part::Text(prompt)], false, true) {
-            let _ = self.rollback_to(base, snap);
-            return Err(e);
-        }
+        let range = match self.backend.eval_parts(&[Part::Text(prompt)], false, true) {
+            Ok(range) => range,
+            Err(e) => {
+                let _ = self.rollback_to(base, snap);
+                return Err(e);
+            }
+        };
+        let total_prompt = u64::try_from(range.end.max(0)).unwrap_or(0);
+        let cached_tokens = if had_prefix {
+            u64::try_from(base.max(0)).unwrap_or(0)
+        } else {
+            0
+        };
+        let input_tokens = total_prompt.saturating_sub(cached_tokens);
         if let Some(grammar) = grammar
             && let Err(e) = self.backend.set_grammar(Some(grammar))
         {
@@ -926,7 +944,7 @@ impl<B: Backend> Core<B> {
             return Err(e);
         }
         let mut raw: Vec<u8> = Vec::new();
-        let mut tokens = 0u32;
+        let mut output_tokens = 0u64;
         let mut err: Option<String> = None;
         for _ in 0..max_new {
             if cancel.is_some_and(|c| c.is_cancelled()) {
@@ -947,7 +965,7 @@ impl<B: Backend> Core<B> {
                 break;
             }
             raw.extend_from_slice(&piece);
-            tokens += 1;
+            output_tokens += 1;
             if let Err(e) = self.backend.decode_token(tok) {
                 err = Some(e);
                 break;
@@ -966,7 +984,11 @@ impl<B: Backend> Core<B> {
         let text = clean_answer(&String::from_utf8_lossy(&raw));
         Ok(AskResult {
             text,
-            tokens,
+            usage: AskUsage {
+                input_tokens,
+                cached_tokens,
+                output_tokens,
+            },
             rollback_ok,
         })
     }
@@ -1552,7 +1574,7 @@ mod tests {
         let segs_before = core.segments().to_vec();
         let a = core.ask("where is the Save button?", 8, None).unwrap();
         assert_eq!(a.text, "hello world");
-        assert_eq!(a.tokens, 2);
+        assert_eq!(a.usage.output_tokens, 2);
         assert!(a.rollback_ok);
         assert_eq!(core.backend().n_past(), base);
         assert_eq!(core.segments(), segs_before.as_slice());
@@ -1567,6 +1589,68 @@ mod tests {
         assert_eq!(core.backend().n_past(), base);
         assert_eq!(core.backend().rms.len(), 2);
         assert_eq!(core.backend().rms[1], (base, -1));
+    }
+
+    #[test]
+    fn ask_usage_counts_full_prompt_and_cached_prefix() {
+        let mut core = Core::new(FakeBackend::new(), CoreConfig::default());
+        let question = "click Save";
+        let prefix = format!(
+            "<|turn>system\n{}<turn|>\n<|turn>user\n",
+            SYSTEM_PROMPT
+        );
+        let prompt = format!(
+            "<turn|>\n<|turn>user\n{}<turn|>\n<|turn>model\n",
+            question.trim()
+        );
+        let prefix_tokens = prefix.len().div_ceil(4) as u64 + 1;
+        let prompt_tokens = prompt.len().div_ceil(4) as u64;
+        let total = prefix_tokens + prompt_tokens;
+        let first = core.ask(question, 8, None).unwrap();
+        assert_eq!(first.usage.cached_tokens, 0);
+        assert_eq!(first.usage.input_tokens + first.usage.cached_tokens, total);
+        assert_eq!(first.usage.output_tokens, 2);
+        let second = core.ask(question, 8, None).unwrap();
+        assert_eq!(second.usage.cached_tokens, prefix_tokens);
+        assert_eq!(second.usage.input_tokens, prompt_tokens);
+        assert_eq!(second.usage.input_tokens + second.usage.cached_tokens, total);
+        assert_eq!(second.usage.output_tokens, 2);
+    }
+
+    #[cfg(all(feature = "llama", lupa_has_llama))]
+    #[test]
+    #[ignore]
+    fn real_ask_usage_matches_tokenized_prompt() {
+        use crate::Config;
+        use crate::llama::LlamaBackend;
+        let config = Config {
+            n_gpu_layers: 0,
+            n_ctx: 512,
+            threads: 4,
+            ..Config::default()
+        };
+        let backend = LlamaBackend::load(&config).expect("load llama");
+        let mut core = Core::new(backend, CoreConfig::default());
+        let question = "Reply with one word: ok";
+        let prefix = format!("<|turn>system\n{}<turn|>\n<|turn>user\n", SYSTEM_PROMPT);
+        let prompt = format!(
+            "<turn|>\n<|turn>user\n{}<turn|>\n<|turn>model\n",
+            question.trim()
+        );
+        let full = format!("{prefix}{prompt}");
+        let tokenized = core.backend().count_tokens(&full, true) as u64;
+        let first = core.ask(question, 4, None).unwrap();
+        assert_eq!(
+            first.usage.input_tokens + first.usage.cached_tokens,
+            tokenized
+        );
+        assert_eq!(first.usage.cached_tokens, 0);
+        let second = core.ask(question, 4, None).unwrap();
+        assert_eq!(
+            second.usage.input_tokens + second.usage.cached_tokens,
+            tokenized
+        );
+        assert!(second.usage.cached_tokens > 0);
     }
 
     #[test]
