@@ -125,6 +125,7 @@ impl Backend for GemmaBackend<'_> {
                     grammar,
                     max_new: 0,
                     lora_scale: 0.0,
+                    grounding: false,
                 },
             )
             .map_err(MindError::Backend)?;
@@ -280,6 +281,7 @@ fn measure_slow() -> SlowResults {
                     grammar: grammar.clone(),
                     max_new: 1,
                     lora_scale: 0.0,
+                    grounding: false,
                 },
             )
         {
@@ -303,6 +305,7 @@ fn measure_slow() -> SlowResults {
                 grammar: grammar.clone(),
                 max_new: 1,
                 lora_scale: 0.0,
+                grounding: false,
             },
         ) {
             Ok(_) => results
@@ -494,7 +497,7 @@ fn ground_once(
         .send_omni_frame(lupa_core::clock::now_ns(), frame)
         .map_err(|error| error.to_string())?;
     client
-        .omni_ask_with(id, prompt, Some(lupa_mind::grounding::GRAMMAR), 1.0)
+        .omni_ask_with(id, prompt, Some(lupa_mind::grounding::GRAMMAR), 1.0, true)
         .map_err(|error| error.to_string())?;
     let deadline = Instant::now() + GROUND_TIMEOUT;
     loop {

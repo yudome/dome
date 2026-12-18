@@ -214,7 +214,7 @@ fn measure(mode: CaptureMode) -> CaptureResults {
                 break;
             }
         }
-        if entries.is_empty() && last_kill.elapsed() >= Duration::from_millis(100) {
+        if entries.len() < WARMUP && last_kill.elapsed() >= Duration::from_millis(100) {
             kill_other_apps(app.pid());
             last_kill = Instant::now();
         }
