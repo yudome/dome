@@ -1187,6 +1187,7 @@ dependencies = [
  "lupa-mcp",
  "lupa-mind",
  "lupa-stream",
+ "png",
  "rustix",
  "serde_json",
 ]
@@ -1352,6 +1353,7 @@ dependencies = [
 name = "lupa-mind"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde_json",
 ]
 

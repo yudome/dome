@@ -18,6 +18,7 @@ use lupa_hands::motion::Point;
 use lupa_ink::{InkBoard, Stroke as InkStroke};
 use lupa_hands::{Batch, Button};
 use lupa_mcp::{Ack, AgentHandle, ControlError, Elements, WaitOutcome, WindowInfo};
+use lupa_mind::Image;
 use serde_json::{Value, json};
 
 use crate::a11y::{A11yAction, A11yProvider, filter_canvas};
@@ -233,6 +234,7 @@ pub struct Shared {
     last_marks: Mutex<BTreeMap<u64, String>>,
     perceptions: Mutex<BTreeMap<u64, WindowPerception>>,
     act_via_a11y: AtomicBool,
+    vision: AtomicBool,
     a11y_provider: Mutex<Option<Arc<dyn A11yProvider>>>,
     a11y_actions: Mutex<Option<Sender<A11yAction>>>,
     a11y_batches: Mutex<BTreeMap<AgentId, AgentA11yBatch>>,
@@ -292,28 +294,44 @@ fn normalize_phrase_text(text: &str) -> String {
         .join(" ")
 }
 
-fn agent_json(
-    id: String,
-    name: &str,
-    color: u8,
-    status: &str,
-    action: &str,
-    window: u64,
-    cursor: CursorState,
-) -> Value {
+fn agent_json(agent: &lupa_agent::AgentState, window: u64, cursor: CursorState) -> Value {
     json!({
-        "id": id,
-        "name": truncate_bytes(name, 128),
-        "color": u64::from(color % 6),
-        "status": truncate_bytes(status, 64),
-        "action": action,
+        "id": agent.id.0.to_string(),
+        "name": truncate_bytes(&agent.name, 128),
+        "color": u64::from(agent.color % 6),
+        "status": truncate_bytes(&agent.status, 64),
+        "action": agent.action.as_str(),
         "window": truncate_bytes(&window.to_string(), 128),
+        "steps": agent.steps,
+        "tokens": {
+            "input": agent.tokens.input_tokens,
+            "output": agent.tokens.output_tokens,
+            "cached": agent.tokens.cached_tokens
+        },
         "cursor": {
             "x": clamp_f32(cursor.x),
             "y": clamp_f32(cursor.y),
             "visible": cursor.visible
         }
     })
+}
+
+fn encode_png_image(frame: &Rgba) -> Option<Arc<Image>> {
+    let expected = (frame.width as usize)
+        .checked_mul(frame.height as usize)?
+        .checked_mul(4)?;
+    if frame.width == 0 || frame.height == 0 || frame.data.len() < expected {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, frame.width, frame.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&frame.data[..expected]).ok()?;
+    writer.finish().ok()?;
+    Some(Arc::new(Image::png(out)))
 }
 
 impl Shared {
@@ -370,6 +388,7 @@ impl Shared {
             last_marks: Mutex::new(BTreeMap::new()),
             perceptions: Mutex::new(BTreeMap::new()),
             act_via_a11y: AtomicBool::new(false),
+            vision: AtomicBool::new(false),
             a11y_provider: Mutex::new(None),
             a11y_actions: Mutex::new(None),
             a11y_batches: Mutex::new(BTreeMap::new()),
@@ -428,6 +447,18 @@ impl Shared {
             .lock()
             .unwrap()
             .insert(window, Arc::new(point::GroundFrame { image, scale }));
+    }
+
+    pub fn set_vision(&self, vision: bool) {
+        self.vision.store(vision, Ordering::Relaxed);
+    }
+
+    fn observation_image(&self, window: u64) -> Option<Arc<Image>> {
+        if !self.vision.load(Ordering::Relaxed) {
+            return None;
+        }
+        let frame = self.latest_frames.lock().unwrap().get(&window).cloned()?;
+        encode_png_image(&frame.image)
     }
 
     pub(crate) fn set_direct_actions(&self, direct: Arc<DirectActions>) {
@@ -1057,15 +1088,7 @@ impl Shared {
                 Some(entry) => (entry.window, entry.cursor),
                 None => (agent.window, agent.cursor),
             };
-            agents.push(agent_json(
-                agent.id.0.to_string(),
-                &agent.name,
-                agent.color,
-                &agent.status,
-                agent.action.as_str(),
-                window,
-                cursor,
-            ));
+            agents.push(agent_json(agent, window, cursor));
             if !terminal_status(&agent.status) {
                 target = Some((window, agent.id));
             }
@@ -1452,11 +1475,14 @@ impl Shared {
                 .entry(window)
                 .or_insert(WindowSource::Ocr);
         }
+        let image = self.observation_image(window);
         let marks = {
             let mut state = self.index.state.lock().unwrap();
             state.index.update(window, changed_tiles, detections);
             state.generation = state.generation.wrapping_add(1);
-            let observation = observe_changed(&state.index, window, "", changed_tiles.to_vec());
+            let mut observation =
+                observe_changed(&state.index, window, "", changed_tiles.to_vec());
+            observation.image = image;
             let mut marks = String::new();
             state.index.render_marks(window, &mut marks);
             orchestrator.observe(observation);
@@ -1653,6 +1679,11 @@ impl Shared {
         let window = query.window;
         let size = query.size.unwrap_or((0, 0));
         let (filtered, canvas) = filter_canvas(snapshot, size);
+        let image = if canvas.is_some() {
+            self.observation_image(window)
+        } else {
+            None
+        };
         let (marks, targets) = {
             let mut state = self.index.state.lock().unwrap();
             if canvas.is_none() {
@@ -1686,7 +1717,8 @@ impl Shared {
                     .update_sourced(window, &changed, &detections, &sources);
             }
             state.generation = state.generation.wrapping_add(1);
-            let observation = observe_changed(&state.index, window, "", Vec::new());
+            let mut observation = observe_changed(&state.index, window, "", Vec::new());
+            observation.image = image;
             let mut marks = String::new();
             state.index.render_marks(window, &mut marks);
             let nodes = filtered.usable_nodes();

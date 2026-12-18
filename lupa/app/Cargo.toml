@@ -16,5 +16,6 @@ lupa-intents = { path = "../intents" }
 lupa-mcp = { path = "../mcp" }
 lupa-mind = { path = "../mind" }
 lupa-stream = { path = "../stream" }
+png = "0.18"
 rustix = { workspace = true, features = ["net"] }
 serde_json = "1"

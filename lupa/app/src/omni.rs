@@ -115,6 +115,7 @@ impl Backend for DirectActionBackend {
             return Ok(Usage {
                 input_tokens: 0,
                 output_tokens: 0,
+                cached_tokens: 0,
             });
         }
         if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
@@ -129,5 +130,13 @@ impl Backend for DirectActionBackend {
             self.say_action(&output);
         }
         result
+    }
+
+    fn accepts_images(&self) -> bool {
+        self.inner.accepts_images()
+    }
+
+    fn end_session(&self) {
+        self.inner.end_session();
     }
 }

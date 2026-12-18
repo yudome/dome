@@ -2,6 +2,7 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use lupa_core::ids::AgentId;
+use lupa_mind::Usage;
 
 use crate::types::CursorState;
 
@@ -47,6 +48,8 @@ pub struct AgentState {
     pub status: String,
     pub action: AgentAction,
     pub window: u64,
+    pub steps: u32,
+    pub tokens: Usage,
     pub cursor: CursorState,
 }
 
@@ -88,7 +91,14 @@ impl LupaState {
             write_json_string(&mut out, agent.action.as_str());
             out.push_str(",\"window\":");
             write_json_string(&mut out, &agent.window.to_string());
-            out.push_str(",\"cursor\":{\"x\":");
+            let _ = write!(out, ",\"steps\":{}", agent.steps);
+            out.push_str(",\"tokens\":{\"input\":");
+            let _ = write!(out, "{}", agent.tokens.input_tokens);
+            out.push_str(",\"output\":");
+            let _ = write!(out, "{}", agent.tokens.output_tokens);
+            out.push_str(",\"cached\":");
+            let _ = write!(out, "{}", agent.tokens.cached_tokens);
+            out.push_str("},\"cursor\":{\"x\":");
             write_json_number(&mut out, agent.cursor.x);
             out.push_str(",\"y\":");
             write_json_number(&mut out, agent.cursor.y);

@@ -68,10 +68,26 @@ impl Message {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub mime: String,
+    pub data: Vec<u8>,
+}
+
+impl Image {
+    pub fn png(data: Vec<u8>) -> Self {
+        Self {
+            mime: "image/png".to_owned(),
+            data,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Request {
     pub system: String,
     pub messages: Vec<Message>,
+    pub image: Option<Image>,
     pub grammar: Option<Grammar>,
     pub max_tokens: Option<u32>,
     pub stop: Vec<String>,
@@ -83,6 +99,7 @@ impl Default for Request {
         Self {
             system: String::new(),
             messages: Vec::new(),
+            image: None,
             grammar: None,
             max_tokens: None,
             stop: Vec::new(),
@@ -95,6 +112,7 @@ impl Default for Request {
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cached_tokens: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +146,12 @@ impl std::error::Error for Error {}
 
 pub trait Backend {
     fn complete(&self, req: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, Error>;
+
+    fn accepts_images(&self) -> bool {
+        false
+    }
+
+    fn end_session(&self) {}
 }
 
 #[cfg(test)]
@@ -147,7 +171,7 @@ mod tests {
                 }
                 sink(Token(chunk.to_owned()));
             }
-            Ok(Usage { input_tokens: 12, output_tokens: 3 })
+            Ok(Usage { input_tokens: 12, output_tokens: 3, cached_tokens: 0 })
         }
     }
 
@@ -165,7 +189,7 @@ mod tests {
         let mut out = String::new();
         let usage = backend.complete(&req, &mut |Token(text)| out.push_str(&text)).unwrap();
         assert_eq!(out, "click #1");
-        assert_eq!(usage, Usage { input_tokens: 12, output_tokens: 3 });
+        assert_eq!(usage, Usage { input_tokens: 12, output_tokens: 3, cached_tokens: 0 });
         assert_eq!(Action::parse(&out), Ok(Action::Click { element: 1 }));
     }
 

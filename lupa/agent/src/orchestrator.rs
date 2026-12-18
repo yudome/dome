@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
@@ -9,7 +9,7 @@ use lupa_eyes::{ElementKind, Rect};
 use lupa_hands::batch::{Batch, Button};
 use lupa_hands::motion::{Point, Preset};
 use lupa_intents::{ArgSpec, CommandId};
-use lupa_mind::{Action, Backend, CancelToken, Scene, Token, build_request};
+use lupa_mind::{Action, Backend, CancelToken, Scene, Token, Usage, build_request};
 
 use crate::actions::{self, ThinkError, Verify};
 use crate::fast::{FastCommand, FastFeedResult, FastHit, FastPath};
@@ -21,6 +21,14 @@ use crate::types::{
 };
 
 pub const PLAN_SYSTEM_PROMPT: &str = "You are lupa's orchestrator. Split the user's request into parallel worker tasks. Reply with one worker per line in the form: worker <window> <task>. Use only the given window ids. If the request cannot be split, emit one line. Reply with only those lines.";
+
+struct SessionGuard<'a, B: Backend + ?Sized>(&'a B);
+
+impl<B: Backend + ?Sized> Drop for SessionGuard<'_, B> {
+    fn drop(&mut self) {
+        self.0.end_session();
+    }
+}
 
 pub fn plan_request<B: Backend + ?Sized>(
     backend: &B,
@@ -48,6 +56,7 @@ pub fn plan_request<B: Backend + ?Sized>(
     req.max_tokens = Some(512);
     req.stop.clear();
     let mut output = String::new();
+    let _session = SessionGuard(backend);
     let result = backend.complete(&req, &mut |Token(chunk)| output.push_str(&chunk));
     let fallback_window = windows.first().copied().unwrap_or(0);
     let fallback = Plan {
@@ -207,7 +216,7 @@ struct WorkerEntry {
     done: bool,
     seen_obs: u64,
     steps: u32,
-    tokens: u64,
+    tokens: Usage,
 }
 
 struct FastAgent {
@@ -422,6 +431,8 @@ fn snapshot(core: &mut Core) -> LupaState {
             status: status_text(worker.status, worker.status_detail.as_deref()),
             action: worker.action,
             window: worker.spec.window,
+            steps: worker.steps,
+            tokens: worker.tokens,
             cursor: worker.cursor,
         })
         .collect();
@@ -433,6 +444,8 @@ fn snapshot(core: &mut Core) -> LupaState {
             status: status_text(agent.status, None),
             action: agent.action,
             window: agent.window,
+            steps: 0,
+            tokens: Usage::default(),
             cursor: agent.cursor,
         });
     }
@@ -447,6 +460,8 @@ fn snapshot(core: &mut Core) -> LupaState {
             status: "external".to_owned(),
             action: AgentAction::Idle,
             window: 0,
+            steps: 0,
+            tokens: Usage::default(),
             cursor: CursorState::default(),
         });
     }
@@ -553,9 +568,12 @@ impl Shared {
         core.workers[index].thinking = false;
     }
 
-    fn add_tokens(&self, index: usize, delta: u64) {
+    fn add_tokens(&self, index: usize, delta: Usage) {
         let mut core = self.core.lock().unwrap();
-        core.workers[index].tokens = core.workers[index].tokens.saturating_add(delta);
+        let tokens = &mut core.workers[index].tokens;
+        tokens.input_tokens = tokens.input_tokens.saturating_add(delta.input_tokens);
+        tokens.output_tokens = tokens.output_tokens.saturating_add(delta.output_tokens);
+        tokens.cached_tokens = tokens.cached_tokens.saturating_add(delta.cached_tokens);
     }
 
     fn set_steps(&self, index: usize, steps: u32) {
@@ -565,6 +583,12 @@ impl Shared {
 
     fn worker_cursor(&self, index: usize) -> CursorState {
         self.core.lock().unwrap().workers[index].cursor
+    }
+
+    fn log(&self, message: &str) {
+        if let Some(logger) = self.config.logger.as_ref() {
+            logger(message);
+        }
     }
 
     fn resolve_point(
@@ -1201,6 +1225,7 @@ impl Orchestrator {
                 let color = core.next_color;
                 core.next_color = (core.next_color + 1) % PALETTE_COUNT;
                 let index = core.workers.len();
+                let budget = Budget::for_request(self.shared.config.budget, &wp.request);
                 core.workers.push(WorkerEntry {
                     spec: WorkerSpec {
                         id,
@@ -1208,7 +1233,7 @@ impl Orchestrator {
                         color,
                         window: wp.window,
                         request: wp.request,
-                        budget: self.shared.config.budget,
+                        budget,
                     },
                     status: WorkerStatus::Idle,
                     status_detail: None,
@@ -1223,7 +1248,7 @@ impl Orchestrator {
                     done: false,
                     seen_obs: 0,
                     steps: 0,
-                    tokens: 0,
+                    tokens: Usage::default(),
                 });
                 new_workers.push(index);
                 ids.push(id);
@@ -1447,6 +1472,7 @@ impl Orchestrator {
                 scene: Scene::default(),
                 elements: Vec::new(),
                 changed: Vec::new(),
+                image: None,
             });
         let action = Action::Click { element };
         core.early = EarlyState::Emitted { command };
@@ -1508,6 +1534,7 @@ impl Orchestrator {
                 scene: Scene::default(),
                 elements: Vec::new(),
                 changed: Vec::new(),
+                image: None,
             }
         } else {
             return FastPlan::Done(false);
@@ -2113,6 +2140,7 @@ impl Orchestrator {
 }
 
 fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
+    let _session = SessionGuard(&*shared.backend);
     let (agent, color, window, request, budget) = {
         let core = shared.core.lock().unwrap();
         let spec = &core.workers[index].spec;
@@ -2126,7 +2154,7 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
     };
     let started_ns = shared.config.clock.now_ns();
     let mut steps = 0u32;
-    let mut tokens = 0u64;
+    let mut tokens = Usage::default();
     let mut final_detail: Option<String> = None;
     let final_status: WorkerStatus;
     loop {
@@ -2157,7 +2185,9 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
             }
             continue;
         };
+        let think_started = Instant::now();
         let result = actions::think(&*shared.backend, &obs, &request, cancel);
+        let latency_ms = think_started.elapsed().as_millis() as u64;
         shared.finish_thinking(index);
         let flags = shared.worker_flags(index);
         if flags.stop || flags.hard_kill {
@@ -2173,7 +2203,19 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
             break;
         }
         let (action, usage) = match result {
-            Ok((action, usage)) => (action, usage),
+            Ok((action, usage)) => {
+                shared.log(&format!(
+                    "agent {} step {} action {:?} latency_ms={} tokens input={} output={} cached={}",
+                    agent.0,
+                    steps + 1,
+                    action,
+                    latency_ms,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cached_tokens
+                ));
+                (action, usage)
+            }
             Err(ThinkError::Backend(lupa_mind::Error::Cancelled)) => {
                 if (flags.paused || flags.locked) && !shared.wait_runnable(index) {
                     final_status = shared.stop_status(index);
@@ -2182,15 +2224,23 @@ fn run_worker(shared: Arc<Shared>, index: usize) -> WorkerReport {
                 continue;
             }
             Err(error) => {
+                shared.log(&format!(
+                    "agent {} step {} error {} latency_ms={}",
+                    agent.0,
+                    steps + 1,
+                    think_error_reason(&error),
+                    latency_ms
+                ));
                 final_status = WorkerStatus::Error;
                 final_detail = Some(think_error_reason(&error));
                 break;
             }
         };
-        let delta_tokens = usage.input_tokens.saturating_add(usage.output_tokens);
-        tokens = tokens.saturating_add(delta_tokens);
-        shared.add_tokens(index, delta_tokens);
-        if tokens > budget.max_tokens {
+        tokens.input_tokens = tokens.input_tokens.saturating_add(usage.input_tokens);
+        tokens.output_tokens = tokens.output_tokens.saturating_add(usage.output_tokens);
+        tokens.cached_tokens = tokens.cached_tokens.saturating_add(usage.cached_tokens);
+        shared.add_tokens(index, usage);
+        if tokens.input_tokens.saturating_add(tokens.output_tokens) > budget.max_tokens {
             final_status = WorkerStatus::BudgetExceeded;
             break;
         }

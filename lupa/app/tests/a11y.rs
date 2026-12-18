@@ -394,6 +394,136 @@ fn ocr_window_uses_pixel_path() {
     engine.stop();
 }
 
+struct ImageProbe {
+    images: Arc<Mutex<Vec<Option<Vec<u8>>>>>,
+}
+
+impl Backend for ImageProbe {
+    fn accepts_images(&self) -> bool {
+        true
+    }
+
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
+        if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+            sink(Token("worker 4242 do it".to_owned()));
+        } else {
+            self.images
+                .lock()
+                .unwrap()
+                .push(request.image.as_ref().map(|image| image.data.clone()));
+            sink(Token("done".to_owned()));
+        }
+        Ok(Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_tokens: 0,
+        })
+    }
+}
+
+#[test]
+fn a11y_full_coverage_omits_screen_image() {
+    let plugin = FakePlugin::start("plugin-image-a11y");
+    let daemon = FakeDaemon::start("daemon-image-a11y");
+    let engine = FakeEngine::start("engine-image-a11y");
+    let fake = Arc::new(FakeA11y::new(snapshot(
+        4242,
+        (400, 300),
+        vec![button_node("/search", "Search", Rect::new(10, 10, 20, 20))],
+    )));
+    let images = Arc::new(Mutex::new(Vec::new()));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.backend = Some(Arc::new(ImageProbe {
+        images: images.clone(),
+    }));
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || app.elements(4242).marks.contains("Search"),
+        Duration::from_secs(5)
+    ));
+    common::ui_command(&cmd_path, json!({ "send": "do it" }));
+    assert!(wait_until(
+        || !images.lock().unwrap().is_empty(),
+        Duration::from_secs(5)
+    ));
+    assert!(images.lock().unwrap()[0].is_none());
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn mixed_canvas_attaches_screen_image() {
+    let plugin = FakePlugin::start("plugin-image-canvas");
+    let daemon = FakeDaemon::start("daemon-image-canvas");
+    let engine = FakeEngine::start("engine-image-canvas");
+    plugin.set_capture_shape(1.0, 400, 100);
+    engine.set_detection(10, 10, 20, 20);
+    let canvas = node(
+        "/canvas",
+        "canvas",
+        "Canvas",
+        Rect::new(200, 0, 200, 100),
+        &["showing", "visible"],
+        &[],
+        None,
+    );
+    let snapshot = A11ySnapshot {
+        window: 4242,
+        app: app_target(),
+        nodes: vec![
+            button_node("/search", "Search", Rect::new(10, 10, 20, 20)),
+            canvas,
+        ],
+        coverage: Coverage::Accessibility,
+        bogus: Vec::new(),
+    };
+    let fake = Arc::new(FakeA11y::new(snapshot));
+    let images = Arc::new(Mutex::new(Vec::new()));
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
+    config.backend = Some(Arc::new(ImageProbe {
+        images: images.clone(),
+    }));
+    config.window_lister = Some(Arc::new(|| {
+        vec![WindowSpec {
+            id: 4242,
+            pid: 1234,
+            title: "Test".to_owned(),
+            origin: (0, 0),
+            size: (400, 100),
+        }]
+    }));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(wait_until(
+        || engine.logs().iter().any(|entry| matches!(
+            entry,
+            common::EngineLog::Ocr {
+                width: 200,
+                height: 100,
+                ..
+            }
+        )) && app.elements(4242).marks.contains("Search"),
+        Duration::from_secs(5)
+    ));
+    common::ui_command(&cmd_path, json!({ "send": "do it" }));
+    assert!(wait_until(
+        || !images.lock().unwrap().is_empty(),
+        Duration::from_secs(5)
+    ));
+    let image = images.lock().unwrap()[0].clone().expect("image attached");
+    assert!(image.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
 #[test]
 fn a11y_event_updates_index() {
     let plugin = FakePlugin::start("plugin-a11y-event");

@@ -92,6 +92,9 @@ pub(crate) fn render_prompt(req: &Request) -> String {
         out.push_str(&req.system);
         out.push_str("\n\n");
     }
+    if req.image.is_some() {
+        out.push_str("An image of the current screen is attached.\n\n");
+    }
     if let Some(grammar) = &req.grammar {
         out.push_str("Output must conform to this GBNF grammar:\n");
         out.push_str(grammar.as_str());
@@ -113,6 +116,7 @@ pub fn build_request(scene: &Scene, user_request: &str) -> Request {
     Request {
         system: system_prompt().to_owned(),
         messages: vec![Message::user(build_user_message(scene, user_request))],
+        image: None,
         grammar: Some(action_grammar()),
         max_tokens: Some(256),
         stop: Vec::new(),
@@ -194,6 +198,7 @@ mod tests {
         assert_eq!(req.grammar, Some(action_grammar()));
         assert_eq!(req.max_tokens, Some(256));
         assert!(req.stop.is_empty());
+        assert!(req.image.is_none());
         assert!(!req.cancel.is_cancelled());
         assert_eq!(req.messages.len(), 1);
         assert_eq!(req.messages[0].role, crate::Role::User);

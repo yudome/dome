@@ -53,6 +53,7 @@ fn usage() -> Usage {
     Usage {
         input_tokens: 1,
         output_tokens: 1,
+        cached_tokens: 0,
     }
 }
 
@@ -149,6 +150,24 @@ where
 {
     fn complete(&self, req: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
         (self.0)(req, sink)
+    }
+}
+
+struct TrackBackend<F> {
+    inner: F,
+    ends: Arc<AtomicUsize>,
+}
+
+impl<F> Backend for TrackBackend<F>
+where
+    F: Fn(&Request, &mut dyn FnMut(Token)) -> Result<Usage, MindError> + Send + Sync,
+{
+    fn complete(&self, req: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
+        (self.inner)(req, sink)
+    }
+
+    fn end_session(&self) {
+        self.ends.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -330,12 +349,30 @@ fn worker_act_verify_and_state_snapshot() {
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].status, WorkerStatus::Done);
     assert_eq!(reports[0].steps, 1);
-    assert_eq!(reports[0].tokens, 4);
+    assert_eq!(
+        reports[0].tokens,
+        Usage {
+            input_tokens: 2,
+            output_tokens: 2,
+            cached_tokens: 0,
+        }
+    );
     let state = orch.state();
     assert_eq!(state.agents[0].status, "done");
     assert_eq!(state.agents[0].color, 0);
     assert_eq!(state.agents[0].window, 10);
+    assert_eq!(state.agents[0].steps, 1);
+    assert_eq!(
+        state.agents[0].tokens,
+        Usage {
+            input_tokens: 2,
+            output_tokens: 2,
+            cached_tokens: 0,
+        }
+    );
     assert!(state.to_json().contains("\"agents\":[{\"id\":\"1\""));
+    assert!(state.to_json().contains("\"steps\":1"));
+    assert!(state.to_json().contains("\"tokens\":{\"input\":2,\"output\":2,\"cached\":0}"));
 }
 
 #[test]
@@ -422,6 +459,7 @@ fn worker_budget_limits_tokens_and_steps() {
         Ok(Usage {
             input_tokens: 3,
             output_tokens: 3,
+            cached_tokens: 0,
         })
     });
     let (states, _, _rx) = state_log();
@@ -449,7 +487,14 @@ fn worker_budget_limits_tokens_and_steps() {
     ));
     let report = orch.join().pop().unwrap();
     assert_eq!(report.status, WorkerStatus::BudgetExceeded);
-    assert_eq!(report.tokens, 6);
+    assert_eq!(
+        report.tokens,
+        Usage {
+            input_tokens: 3,
+            output_tokens: 3,
+            cached_tokens: 0,
+        }
+    );
     assert_eq!(report.steps, 0);
     assert!(ops.lock().unwrap().is_empty());
 
@@ -487,6 +532,222 @@ fn worker_budget_limits_tokens_and_steps() {
     assert_eq!(report.status, WorkerStatus::BudgetExceeded);
     assert_eq!(report.steps, 1);
     assert!(!ops.lock().unwrap().is_empty());
+}
+
+#[test]
+fn request_budget_scales_duration_and_caps_open_ended() {
+    let base = Budget {
+        max_steps: 16,
+        max_tokens: 200_000,
+        max_wall_ms: 1_000,
+    };
+    let short = Budget::for_request(base, "click Save");
+    assert_eq!(short, base);
+    let timed = Budget::for_request(base, "play for 60 seconds");
+    assert_eq!(timed.max_wall_ms, 60_000);
+    assert_eq!(timed.max_steps, 240);
+    assert_eq!(timed.max_tokens, 1_200_000);
+    let capped = Budget::for_request(base, "keep clicking for 99999999 seconds");
+    assert_eq!(capped.max_wall_ms, crate::types::HARD_MAX_WALL_MS);
+    assert_eq!(capped.max_steps, crate::types::HARD_MAX_STEPS);
+    assert_eq!(capped.max_tokens, crate::types::HARD_MAX_TOKENS);
+    for request in [
+        "play 2048",
+        "pop the balloons",
+        "click the lit square in the grid",
+        "type the sentence shown",
+        "do it until done",
+    ] {
+        let budget = Budget::for_request(base, request);
+        assert_eq!(budget.max_wall_ms, crate::types::HARD_MAX_WALL_MS, "{request}");
+        assert_eq!(budget.max_steps, crate::types::HARD_MAX_STEPS, "{request}");
+        assert_eq!(budget.max_tokens, crate::types::HARD_MAX_TOKENS, "{request}");
+    }
+}
+
+#[test]
+fn worker_logs_step_latency_and_cached_tokens() {
+    let _serial = test_lock();
+    let backend = FnBackend(|_: &Request, sink: &mut dyn FnMut(Token)| {
+        reply("done", sink);
+        Ok(Usage {
+            input_tokens: 10,
+            output_tokens: 2,
+            cached_tokens: 7,
+        })
+    });
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let log_lines = lines.clone();
+    let config = Config {
+        logger: Some(Arc::new(move |line: &str| {
+            log_lines.lock().unwrap().push(line.to_owned());
+        })),
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "click".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    let report = orch.join().pop().unwrap();
+    assert_eq!(report.status, WorkerStatus::Done);
+    assert_eq!(
+        report.tokens,
+        Usage {
+            input_tokens: 10,
+            output_tokens: 2,
+            cached_tokens: 7,
+        }
+    );
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("latency_ms="), "{}", lines[0]);
+    assert!(
+        lines[0].contains("input=10 output=2 cached=7"),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
+fn end_session_runs_on_every_worker_exit_path() {
+    let _serial = test_lock();
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let ends = Arc::new(AtomicUsize::new(0));
+    let backend = TrackBackend {
+        inner: |_: &Request, sink: &mut dyn FnMut(Token)| {
+            reply("done", sink);
+            Ok(usage())
+        },
+        ends: ends.clone(),
+    };
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "click".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "Save", &[]));
+    assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+    assert_eq!(ends.load(Ordering::SeqCst), 1);
+
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let ends = Arc::new(AtomicUsize::new(0));
+    let backend = TrackBackend {
+        inner: |_: &Request, sink: &mut dyn FnMut(Token)| {
+            reply("click #1", sink);
+            Ok(Usage {
+                input_tokens: 3,
+                output_tokens: 3,
+                cached_tokens: 0,
+            })
+        },
+        ends: ends.clone(),
+    };
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        budget: Budget {
+            max_steps: 100,
+            max_tokens: 5,
+            max_wall_ms: 60_000,
+        },
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "click".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    assert_eq!(orch.join()[0].status, WorkerStatus::BudgetExceeded);
+    assert_eq!(ends.load(Ordering::SeqCst), 1);
+
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let ends = Arc::new(AtomicUsize::new(0));
+    let backend = TrackBackend {
+        inner: |_: &Request, _: &mut dyn FnMut(Token)| Err(MindError::Backend("boom".to_owned())),
+        ends: ends.clone(),
+    };
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "click".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "Save", &[]));
+    assert_eq!(orch.join()[0].status, WorkerStatus::Error);
+    assert_eq!(ends.load(Ordering::SeqCst), 1);
+
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let ends = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let inner_started = started.clone();
+    let inner_release = release.clone();
+    let backend = TrackBackend {
+        inner: move |_: &Request, sink: &mut dyn FnMut(Token)| {
+            inner_started.wait();
+            inner_release.wait();
+            reply("done", sink);
+            Ok(usage())
+        },
+        ends: ends.clone(),
+    };
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "click".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "Save", &[]));
+    started.wait();
+    orch.stop_all();
+    release.wait();
+    assert_eq!(orch.join()[0].status, WorkerStatus::Stopped);
+    assert_eq!(ends.load(Ordering::SeqCst), 1);
+
+    let ends = Arc::new(AtomicUsize::new(0));
+    let backend = TrackBackend {
+        inner: |_: &Request, _: &mut dyn FnMut(Token)| Err(MindError::Backend("no".to_owned())),
+        ends: ends.clone(),
+    };
+    let plan = plan_request(&backend, "do it", &[10], 2);
+    assert_eq!(plan.workers.len(), 1);
+    assert_eq!(ends.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -2262,6 +2523,12 @@ fn state_json_matches_daemon_contract() {
             status: "paused".to_owned(),
             action: AgentAction::Blocked,
             window: 42,
+            steps: 3,
+            tokens: Usage {
+                input_tokens: 10,
+                output_tokens: 20,
+                cached_tokens: 30,
+            },
             cursor: CursorState {
                 x: 1.5,
                 y: -2.0,
@@ -2278,7 +2545,7 @@ fn state_json_matches_daemon_contract() {
     };
     assert_eq!(
         state.to_json(),
-        r#"{"agents":[{"id":"2","name":"a\"b","color":5,"status":"paused","action":"blocked","window":"42","cursor":{"x":1.5,"y":-2,"visible":true}}],"confirm":{"id":"c1","agent":"2","action":"click #1 \"Send\"","deadlineMs":12345},"autonomous":true}"#
+        r#"{"agents":[{"id":"2","name":"a\"b","color":5,"status":"paused","action":"blocked","window":"42","steps":3,"tokens":{"input":10,"output":20,"cached":30},"cursor":{"x":1.5,"y":-2,"visible":true}}],"confirm":{"id":"c1","agent":"2","action":"click #1 \"Send\"","deadlineMs":12345},"autonomous":true}"#
     );
     let empty = LupaState {
         agents: Vec::new(),

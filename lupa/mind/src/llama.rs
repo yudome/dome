@@ -533,7 +533,7 @@ mod tests {
             .unwrap();
         assert_eq!(out, "click #1");
         assert_eq!(chunks, vec!["click ".to_owned(), "#1".to_owned()]);
-        assert_eq!(usage, Usage { input_tokens: 42, output_tokens: 2 });
+        assert_eq!(usage, Usage { input_tokens: 42, output_tokens: 2, cached_tokens: 0 });
         assert_eq!(Action::parse(&out), Ok(Action::Click { element: 1 }));
         let log = server.state.log.lock().unwrap();
         assert_eq!(log.len(), 1);

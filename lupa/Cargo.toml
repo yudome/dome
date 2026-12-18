@@ -9,6 +9,7 @@ edition = "2024"
 [workspace.dependencies]
 rustix = { version = "1", features = ["fs", "mm", "event", "time"] }
 ort = { version = "=2.0.0-rc.15", features = ["cuda", "tensorrt", "lax-feature-matching"] }
+base64 = "0.22"
 
 [profile.dev]
 debug = "line-tables-only"

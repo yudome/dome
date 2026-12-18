@@ -60,6 +60,13 @@ pub use capture::WindowSpec;
 
 pub type WindowLister = Arc<dyn Fn() -> Vec<capture::WindowSpec> + Send + Sync>;
 
+fn default_brain() -> Option<String> {
+    std::env::var("LUPA_BRAIN")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 pub struct Config {
     pub plugin_socket: Option<PathBuf>,
     pub daemon_socket: Option<PathBuf>,
@@ -68,6 +75,7 @@ pub struct Config {
     pub engine_socket: Option<PathBuf>,
     pub engine_bin: Option<PathBuf>,
     pub backend: Option<Arc<dyn Backend + Send + Sync>>,
+    pub brain: Option<String>,
     pub log_dir: Option<PathBuf>,
     pub window_lister: Option<WindowLister>,
     pub omni: bool,
@@ -97,6 +105,7 @@ impl Default for Config {
             engine_socket: None,
             engine_bin: None,
             backend: None,
+            brain: default_brain(),
             log_dir: None,
             window_lister: None,
             omni: default_omni(),
@@ -305,10 +314,10 @@ impl App {
                 .map_err(|error| AppError(error.to_string()))?;
             threads.push(handle);
         }
-        let inner_backend = config.backend.clone().unwrap_or_else(|| {
-            Arc::new(brain::EngineBackend::new(shared.clone()))
-                as Arc<dyn Backend + Send + Sync>
-        });
+        let inner_backend = match config.backend.clone() {
+            Some(backend) => backend,
+            None => brain::from_spec(config.brain.as_deref(), shared.clone())?,
+        };
         let direct_actions = Arc::new(omni::DirectActions::new());
         shared.set_direct_actions(direct_actions.clone());
         let say_shared = shared.clone();
@@ -318,7 +327,13 @@ impl App {
         let backend: Arc<dyn Backend + Send + Sync> = Arc::new(
             omni::DirectActionBackend::new(inner_backend, direct_actions.clone(), say),
         );
+        shared.set_vision(backend.accepts_images());
         let mut orchestrator_config = config.orchestrator.clone();
+        if orchestrator_config.logger.is_none() {
+            let log_shared = shared.clone();
+            orchestrator_config.logger =
+                Some(Arc::new(move |line: &str| log_shared.log_app(line)));
+        }
         if orchestrator_config.delegator.is_none() {
             orchestrator_config.delegator = Some(Arc::new(HarnessDelegator::new(shared.clone())));
         }

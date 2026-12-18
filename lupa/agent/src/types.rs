@@ -7,7 +7,7 @@ use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
 use lupa_eyes::{ElementIndex, ElementKind, Rect};
 use lupa_hands::motion::Preset;
-use lupa_mind::{ElementMark, Scene};
+use lupa_mind::{ElementMark, Image, Scene, Usage};
 
 pub const PALETTE_COUNT: u8 = 6;
 
@@ -82,6 +82,89 @@ impl Default for Budget {
     }
 }
 
+pub const HARD_MAX_STEPS: u32 = 10_000;
+pub const HARD_MAX_TOKENS: u64 = 50_000_000;
+pub const HARD_MAX_WALL_MS: u64 = 3_600_000;
+
+impl Budget {
+    pub fn for_request(base: Self, request: &str) -> Self {
+        let text = request.to_ascii_lowercase();
+        let mut budget = base;
+        if let Some(ms) = parse_duration_ms(&text) {
+            let ms = ms.min(HARD_MAX_WALL_MS);
+            budget.max_wall_ms = budget.max_wall_ms.max(ms);
+            let steps = (ms / 250).min(u64::from(HARD_MAX_STEPS)) as u32;
+            budget.max_steps = budget.max_steps.max(steps);
+            budget.max_tokens = budget.max_tokens.max(ms.saturating_mul(20));
+        } else if is_open_ended(&text) {
+            budget.max_wall_ms = HARD_MAX_WALL_MS;
+            budget.max_steps = HARD_MAX_STEPS;
+            budget.max_tokens = HARD_MAX_TOKENS;
+        }
+        budget.max_steps = budget.max_steps.min(HARD_MAX_STEPS);
+        budget.max_tokens = budget.max_tokens.min(HARD_MAX_TOKENS);
+        budget.max_wall_ms = budget.max_wall_ms.min(HARD_MAX_WALL_MS);
+        budget
+    }
+}
+
+fn parse_duration_ms(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_digit() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        let Ok(value) = text[start..index].parse::<u64>() else {
+            continue;
+        };
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        let unit_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+            index += 1;
+        }
+        let factor = match &text[unit_start..index] {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1_000,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60_000,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000,
+            _ => continue,
+        };
+        return Some(value.saturating_mul(factor));
+    }
+    None
+}
+
+fn is_open_ended(text: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "until",
+        "play",
+        "game",
+        "keep ",
+        "loop",
+        "repeat",
+        "forever",
+        "nonstop",
+        "continuous",
+        "as long as",
+        "while ",
+        "every ",
+        "balloon",
+        "lit square",
+        "sentence",
+        "2048",
+        "watch",
+        "monitor",
+    ];
+    MARKERS.iter().any(|marker| text.contains(marker))
+}
+
 pub trait Delegator: Send + Sync {
     fn delegate(&self, task: &str, agent: AgentId, window: u64, color: u8);
 }
@@ -115,6 +198,8 @@ impl Clock for SystemClock {
     }
 }
 
+pub type Logger = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct Config {
     pub budget: Budget,
     pub confirm_timeout_ms: u64,
@@ -126,6 +211,7 @@ pub struct Config {
     pub pointer: Option<Arc<dyn Pointer>>,
     pub tool: Option<Arc<dyn ToolToggle>>,
     pub clock: Arc<dyn Clock>,
+    pub logger: Option<Logger>,
 }
 
 impl Clone for Config {
@@ -141,6 +227,7 @@ impl Clone for Config {
             pointer: self.pointer.clone(),
             tool: self.tool.clone(),
             clock: self.clock.clone(),
+            logger: self.logger.clone(),
         }
     }
 }
@@ -158,6 +245,7 @@ impl Default for Config {
             pointer: None,
             tool: None,
             clock: Arc::new(SystemClock),
+            logger: None,
         }
     }
 }
@@ -207,6 +295,7 @@ pub struct Observation {
     pub scene: Scene,
     pub elements: Vec<ElementInfo>,
     pub changed: Vec<Rect>,
+    pub image: Option<Arc<Image>>,
 }
 
 pub fn observe(index: &ElementIndex, window: u64, screen_text: &str) -> Observation {
@@ -251,6 +340,7 @@ pub fn observe_changed(
         },
         elements,
         changed,
+        image: None,
     }
 }
 
@@ -317,5 +407,5 @@ pub struct WorkerReport {
     pub color: u8,
     pub status: WorkerStatus,
     pub steps: u32,
-    pub tokens: u64,
+    pub tokens: Usage,
 }

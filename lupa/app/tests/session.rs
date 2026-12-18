@@ -40,6 +40,7 @@ impl Backend for ErrorBackend {
             Ok(Usage {
                 input_tokens: 1,
                 output_tokens: 1,
+                cached_tokens: 0,
             })
         } else {
             Err(MindError::Backend("quota exceeded".to_owned()))
@@ -62,6 +63,7 @@ impl Backend for ScriptedBackend {
         Ok(Usage {
             input_tokens: 1,
             output_tokens: 1,
+            cached_tokens: 0,
         })
     }
 }
@@ -89,6 +91,7 @@ impl Backend for HoldWorkBackend {
             return Ok(Usage {
                 input_tokens: 1,
                 output_tokens: 1,
+                cached_tokens: 0,
             });
         }
         let (lock, cv) = &*self.release;
@@ -115,7 +118,49 @@ impl Backend for SayBackend {
         Ok(Usage {
             input_tokens: 1,
             output_tokens: 1,
+            cached_tokens: 0,
         })
+    }
+}
+
+struct VisionBackend {
+    images: Arc<Mutex<Vec<Option<Vec<u8>>>>>,
+}
+
+impl Backend for VisionBackend {
+    fn accepts_images(&self) -> bool {
+        true
+    }
+
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
+        if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+            sink(Token("worker 4242 do it".to_owned()));
+            return Ok(Usage {
+                input_tokens: 1,
+                output_tokens: 1,
+                cached_tokens: 0,
+            });
+        }
+        let first = {
+            let mut images = self.images.lock().unwrap();
+            images.push(request.image.as_ref().map(|image| image.data.clone()));
+            images.len() == 1
+        };
+        if first {
+            sink(Token("say \"hi\"".to_owned()));
+            Ok(Usage {
+                input_tokens: 5,
+                output_tokens: 2,
+                cached_tokens: 3,
+            })
+        } else {
+            sink(Token("done".to_owned()));
+            Ok(Usage {
+                input_tokens: 7,
+                output_tokens: 1,
+                cached_tokens: 4,
+            })
+        }
     }
 }
 
@@ -232,6 +277,13 @@ fn assert_state_contract(state: &Value) {
                 Some("idle" | "move" | "click" | "hover" | "type" | "drag" | "wait" | "blocked")
             ),
             "invalid agent action: {agent}"
+        );
+        assert!(agent["steps"].is_u64(), "missing agent steps: {agent}");
+        assert!(
+            agent["tokens"]["input"].is_u64()
+                && agent["tokens"]["output"].is_u64()
+                && agent["tokens"]["cached"].is_u64(),
+            "missing agent tokens: {agent}"
         );
     }
     assert!(state["target"].is_object());
@@ -1725,6 +1777,67 @@ fn thinking_tracks_fake_engine_slow_ask() {
 }
 
 #[test]
+fn vision_backend_gets_screen_image_for_ocr_window() {
+    let plugin = FakePlugin::start("plugin-vision-image");
+    let daemon = FakeDaemon::start("daemon-vision-image");
+    let engine = FakeEngine::start("engine-vision-image");
+    engine.set_detection(10, 10, 20, 20);
+    let images = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(VisionBackend {
+        images: images.clone(),
+    });
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, true);
+    config.window_lister = Some(Arc::new(|| vec![window_spec(4242)]));
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    assert!(common::wait_until(
+        || app.windows().contains(&4242) && app.elements(4242).marks.contains("Send"),
+        Duration::from_secs(5)
+    ));
+    common::ui_command(&cmd_path, json!({ "send": "do it" }));
+    assert!(common::wait_until(
+        || !images.lock().unwrap().is_empty(),
+        Duration::from_secs(5)
+    ));
+    {
+        let images = images.lock().unwrap();
+        let image = images[0].as_ref().expect("image attached");
+        assert!(image.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
+    }
+    app.ingest(
+        4242,
+        &[Rect::new(0, 0, 100, 100)],
+        &[Detection {
+            rect: Rect::new(10, 10, 40, 20),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some("Send"),
+            icon_label: None,
+        }],
+    );
+    let mut log = Vec::new();
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["agents"].as_array().is_some_and(|agents| {
+                agents.iter().any(|agent| {
+                    agent["status"] == "done"
+                        && agent["steps"] == 1
+                        && agent["tokens"] == json!({"input": 12, "output": 3, "cached": 7})
+                })
+            })
+        })
+    });
+    assert!(state_args(&state).is_some());
+    assert_eq!(images.lock().unwrap().len(), 2);
+    assert!(images.lock().unwrap()[1].is_some());
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
 fn engine_gemma_backend_runs_slow_path() {
     let plugin = FakePlugin::start("plugin-gemma");
     let daemon = FakeDaemon::start("daemon-gemma");
@@ -1794,6 +1907,7 @@ impl Backend for BubbleBackend {
         Ok(Usage {
             input_tokens: 1,
             output_tokens: 1,
+            cached_tokens: 0,
         })
     }
 }

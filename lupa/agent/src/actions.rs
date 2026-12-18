@@ -32,6 +32,9 @@ pub fn think<B: Backend + ?Sized>(
 ) -> Result<(Action, Usage), ThinkError> {
     let mut req = build_request(&observation.scene, request);
     req.cancel = cancel;
+    if backend.accepts_images() {
+        req.image = observation.image.as_deref().cloned();
+    }
     let mut output = String::new();
     let usage = backend
         .complete(&req, &mut |Token(chunk)| output.push_str(&chunk))

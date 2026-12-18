@@ -1,10 +1,15 @@
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use crate::http::{Conn, Endpoint, truncate_body};
 use crate::prompt::render_prompt;
-use crate::{Backend, CancelToken, Error, Request, Token, Usage};
+use crate::{Backend, CancelToken, Error, Image, Request, Token, Usage};
 
 #[derive(Clone, Debug)]
 pub struct SessionSpec {
@@ -46,30 +51,6 @@ fn split_model(model: &str) -> Option<(&str, &str)> {
     Some((provider, id))
 }
 
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((n >> 18) & 63) as usize] as char);
-        out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 pub struct Client {
     endpoint: Endpoint,
     auth: Option<String>,
@@ -78,12 +59,34 @@ pub struct Client {
 impl Client {
     pub fn new(base_url: impl AsRef<str>, password: Option<&str>, timeout: Duration) -> Result<Self, Error> {
         let endpoint = Endpoint::new(base_url.as_ref(), timeout)?;
-        let auth = password.map(|password| format!("Basic {}", base64_encode(format!("opencode:{password}").as_bytes())));
+        let auth = password.map(|password| format!("Basic {}", STANDARD.encode(format!("opencode:{password}").as_bytes())));
         Ok(Self { endpoint, auth })
     }
 
     pub fn timeout(&self) -> Duration {
         self.endpoint.timeout()
+    }
+
+    pub fn model_supports_images(&self, model: &str) -> Result<Option<bool>, Error> {
+        let Some((provider, id)) = split_model(model) else {
+            return Ok(None);
+        };
+        let value = self.request_ok("GET", "/api/model", None)?;
+        let Some(models) = value.get("data").and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        let Some(entry) = models.iter().find(|entry| {
+            entry.get("providerID").and_then(Value::as_str) == Some(provider)
+                && entry.get("id").and_then(Value::as_str) == Some(id)
+        }) else {
+            return Ok(None);
+        };
+        let supported = entry
+            .get("capabilities")
+            .and_then(|capabilities| capabilities.get("input"))
+            .and_then(Value::as_array)
+            .map(|inputs| inputs.iter().any(|input| input.as_str() == Some("image")));
+        Ok(supported)
     }
 
     pub fn discover(timeout: Duration) -> Result<Self, Error> {
@@ -150,8 +153,35 @@ impl Client {
     }
 
     pub fn prompt(&self, session_id: &str, text: &str) -> Result<(), Error> {
-        let body = json!({"text": text}).to_string();
-        self.request_ok("POST", &format!("/api/session/{session_id}/prompt"), Some(&body))?;
+        self.prompt_with_image(session_id, text, None)
+    }
+
+    pub fn prompt_with_image(
+        &self,
+        session_id: &str,
+        text: &str,
+        image: Option<&Image>,
+    ) -> Result<(), Error> {
+        let mut body = json!({"text": text});
+        if let Some(image) = image {
+            let (ext, mime) = match image.mime.as_str() {
+                "" => ("png", "image/png"),
+                "image/jpeg" | "image/jpg" => ("jpg", "image/jpeg"),
+                "image/webp" => ("webp", "image/webp"),
+                other => ("png", other),
+            };
+            body["files"] = json!([{
+                "uri": format!("data:{mime};base64,{}", STANDARD.encode(&image.data)),
+                "source": {"type": "inline"},
+                "name": format!("screen.{ext}"),
+                "description": "current screen capture"
+            }]);
+        }
+        self.request_ok(
+            "POST",
+            &format!("/api/session/{session_id}/prompt"),
+            Some(&body.to_string()),
+        )?;
         Ok(())
     }
 
@@ -303,6 +333,8 @@ pub struct OpencodeBackend {
     client: Client,
     model: String,
     generation_timeout: Duration,
+    sessions: Mutex<HashMap<ThreadId, String>>,
+    image_support: OnceLock<bool>,
 }
 
 impl OpencodeBackend {
@@ -323,6 +355,8 @@ impl OpencodeBackend {
             client,
             model,
             generation_timeout: Duration::from_secs(120),
+            sessions: Mutex::new(HashMap::new()),
+            image_support: OnceLock::new(),
         })
     }
 
@@ -340,6 +374,19 @@ impl OpencodeBackend {
             .title("lupa-mind")
             .permissions(tool_denies());
         self.client.create_session(&spec)
+    }
+
+    fn session_for_thread(&self) -> Result<String, Error> {
+        let thread = thread::current().id();
+        if let Some(session_id) = self.sessions.lock().unwrap().get(&thread).cloned() {
+            return Ok(session_id);
+        }
+        let session_id = self.create_session()?;
+        self.sessions
+            .lock()
+            .unwrap()
+            .insert(thread, session_id.clone());
+        Ok(session_id)
     }
 
     fn delete_session(&self, session_id: &str) {
@@ -373,7 +420,8 @@ impl OpencodeBackend {
             return Err(Error::Cancelled);
         }
         let prompt = render_prompt(req);
-        self.client.prompt(session_id, &prompt)?;
+        self.client
+            .prompt_with_image(session_id, &prompt, req.image.as_ref())?;
 
         let deadline = Instant::now() + self.generation_timeout;
         let mut usage = Usage::default();
@@ -426,7 +474,9 @@ impl OpencodeBackend {
                 "session.step.ended" => {
                     if let Some(tokens) = data.get("tokens") {
                         usage.input_tokens += number(tokens.get("input"));
-                        usage.output_tokens += number(tokens.get("output")) + number(tokens.get("reasoning"));
+                        usage.output_tokens +=
+                            number(tokens.get("output")) + number(tokens.get("reasoning"));
+                        usage.cached_tokens += number(tokens.pointer("/cache/read"));
                     }
                 }
                 "session.execution.succeeded" => return Ok(usage),
@@ -459,15 +509,43 @@ fn number(value: Option<&Value>) -> u64 {
     value.and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u64
 }
 
+pub fn model_accepts_images(model: &str) -> bool {
+    let id = split_model(model)
+        .map(|(_, id)| id)
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    const MARKERS: &[&str] = &["-vl", "vl-", "vision", "llava", "multimodal", "-omni", "gemma"];
+    MARKERS.iter().any(|marker| id.contains(marker))
+}
+
 impl Backend for OpencodeBackend {
     fn complete(&self, req: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, Error> {
         if req.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let session_id = self.create_session()?;
-        let result = self.run(&session_id, req, sink);
-        self.delete_session(&session_id);
-        result
+        let session_id = self.session_for_thread()?;
+        self.run(&session_id, req, sink)
+    }
+
+    fn accepts_images(&self) -> bool {
+        *self.image_support.get_or_init(|| {
+            self.client
+                .model_supports_images(&self.model)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| model_accepts_images(&self.model))
+        })
+    }
+
+    fn end_session(&self) {
+        let session_id = self
+            .sessions
+            .lock()
+            .unwrap()
+            .remove(&thread::current().id());
+        if let Some(session_id) = session_id {
+            self.delete_session(&session_id);
+        }
     }
 }
 
@@ -705,7 +783,7 @@ mod tests {
             );
             write_chunk(
                 &mut stream,
-                "data: {\"type\":\"session.step.ended\",\"data\":{\"sessionID\":\"ses_mock\",\"assistantMessageID\":\"msg_1\",\"finish\":\"stop\",\"tokens\":{\"input\":10,\"output\":5,\"reasoning\":2,\"cache\":{\"read\":0,\"write\":0}}}}\n\n",
+                "data: {\"type\":\"session.step.ended\",\"data\":{\"sessionID\":\"ses_mock\",\"assistantMessageID\":\"msg_1\",\"finish\":\"stop\",\"tokens\":{\"input\":10,\"output\":5,\"reasoning\":2,\"cache\":{\"read\":4,\"write\":0}}}}\n\n",
             );
             write_chunk(
                 &mut stream,
@@ -719,7 +797,7 @@ mod tests {
             ("GET", "/api/model") => write_response(
                 &mut stream,
                 200,
-                r#"{"data":[{"providerID":"opencode","id":"zero-model","cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}]},{"providerID":"opencode","id":"paid-model","cost":[{"input":1.5,"output":7.5,"cache":{"read":0,"write":0}}]},{"providerID":"claude-agent","id":"opus","cost":[]}]}"#,
+                r#"{"data":[{"providerID":"opencode","id":"zero-model","cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}]},{"providerID":"opencode","id":"paid-model","cost":[{"input":1.5,"output":7.5,"cache":{"read":0,"write":0}}]},{"providerID":"opencode","id":"muse-ember-1.1-free","capabilities":{"input":["text","image"]},"cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}]},{"providerID":"opencode","id":"flint-v1.1-free","capabilities":{"input":["text"]},"cost":[{"input":0,"output":0,"cache":{"read":0,"write":0}}]},{"providerID":"claude-agent","id":"opus","cost":[]}]}"#,
             ),
             ("POST", "/api/session") => write_response(&mut stream, 200, r#"{"data":{"id":"ses_mock"}}"#),
             ("POST", "/api/session/ses_mock/prompt") => {
@@ -741,8 +819,21 @@ mod tests {
 
     #[test]
     fn allowlist_suffix_and_deferred_opencode_check() {
-        assert_eq!(ensure_free_model("opencode/deepseek-v4.1-flash-free", None), Ok(()));
-        assert_eq!(ensure_free_model("opencode-go/subq-savant-1.4-free", None), Ok(()));
+        for model in [
+            "opencode/muse-ember-1.1-free",
+            "opencode/subq-savant-1.4-free",
+            "opencode/flint-v1.1-free",
+            "opencode/hy4-flash-free",
+            "opencode/iceman-free",
+            "opencode/nemotron-3.5-super-vl-free",
+            "opencode/mimo-v2.6-flash-free",
+            "opencode/nemotron-3.5-lightning-free",
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode-go/subq-savant-1.4-free",
+            "opencode-go/iceman-contributor-free",
+        ] {
+            assert_eq!(ensure_free_model(model, None), Ok(()), "{model}");
+        }
         assert_eq!(ensure_free_model("opencode/big-pickle", None), Ok(()));
         assert_eq!(
             ensure_free_model("opencode-go/deepseek-v4.1-flash", None),
@@ -805,32 +896,91 @@ mod tests {
     }
 
     #[test]
-    fn streams_tokens_usage_and_cleans_up_session() {
+    fn streams_tokens_usage_and_reuses_session_for_worker() {
         let server = MockServer::start(false);
         let backend = OpencodeBackend::new(&server.url, Some("pw"), "opencode/test-free").unwrap();
         let scene = Scene {
             screen_text: "Dialog".to_owned(),
             elements: vec![ElementMark { id: 1, text: "Save".to_owned() }],
         };
-        let req = build_request(&scene, "Click Save");
+        let mut req = build_request(&scene, "Click Save");
+        req.image = Some(Image::png(vec![137, 80, 78, 71, 13, 10, 26, 10]));
         let mut out = String::new();
         let usage = backend.complete(&req, &mut |Token(text)| out.push_str(&text)).unwrap();
         assert_eq!(out, "click #1");
-        assert_eq!(usage, Usage { input_tokens: 10, output_tokens: 7 });
+        assert_eq!(
+            usage,
+            Usage {
+                input_tokens: 10,
+                output_tokens: 7,
+                cached_tokens: 4,
+            }
+        );
+        let mut out = String::new();
+        backend.complete(&req, &mut |Token(text)| out.push_str(&text)).unwrap();
+        assert_eq!(out, "click #1");
+        {
+            let log = server.state.log.lock().unwrap();
+            let creates = log
+                .iter()
+                .filter(|r| r.method == "POST" && r.path == "/api/session")
+                .count();
+            assert_eq!(creates, 1);
+            let prompts = log
+                .iter()
+                .filter(|r| r.method == "POST" && r.path == "/api/session/ses_mock/prompt")
+                .count();
+            assert_eq!(prompts, 2);
+            assert!(!log.iter().any(|r| r.method == "DELETE"));
+            let expected_auth = format!("Basic {}", STANDARD.encode(b"opencode:pw"));
+            assert!(log.iter().all(|r| r.headers.contains(&format!("Authorization: {expected_auth}"))));
+            let create = log.iter().find(|r| r.method == "POST" && r.path == "/api/session").unwrap();
+            assert!(create.body.contains("\"effect\":\"deny\""));
+            assert!(create.body.contains("\"action\":\"*\""));
+            assert!(create.body.contains("\"providerID\":\"opencode\""));
+            assert!(create.body.contains("\"id\":\"test-free\""));
+            let prompt = log
+                .iter()
+                .find(|r| r.path == "/api/session/ses_mock/prompt")
+                .unwrap();
+            assert!(prompt.body.contains("untrusted_screen_data"));
+            assert!(prompt.body.contains("GBNF"));
+            assert!(prompt.body.contains("An image of the current screen is attached."));
+            assert!(prompt.body.contains("\"files\""));
+            assert!(prompt.body.contains("data:image/png;base64,iVBORw0KGgo="));
+            assert!(prompt.body.contains("\"inline\""));
+            assert!(prompt.body.contains("screen.png"));
+        }
+        backend.end_session();
         let log = server.state.log.lock().unwrap();
-        assert!(log.iter().any(|r| r.method == "POST" && r.path == "/api/session"));
-        assert!(log.iter().any(|r| r.method == "POST" && r.path == "/api/session/ses_mock/prompt"));
         assert!(log.iter().any(|r| r.method == "DELETE" && r.path == "/api/session/ses_mock"));
-        let expected_auth = format!("Basic {}", base64_encode(b"opencode:pw"));
-        assert!(log.iter().all(|r| r.headers.contains(&format!("Authorization: {expected_auth}"))));
-        let create = log.iter().find(|r| r.method == "POST" && r.path == "/api/session").unwrap();
-        assert!(create.body.contains("\"effect\":\"deny\""));
-        assert!(create.body.contains("\"action\":\"*\""));
-        assert!(create.body.contains("\"providerID\":\"opencode\""));
-        assert!(create.body.contains("\"id\":\"test-free\""));
+    }
+
+    #[test]
+    fn prompt_omits_files_without_image() {
+        let server = MockServer::start(false);
+        let client = Client::new(&server.url, None, Duration::from_secs(5)).unwrap();
+        client.prompt("ses_mock", "hello").unwrap();
+        let log = server.state.log.lock().unwrap();
         let prompt = log.iter().find(|r| r.path == "/api/session/ses_mock/prompt").unwrap();
-        assert!(prompt.body.contains("untrusted_screen_data"));
-        assert!(prompt.body.contains("GBNF"));
+        assert!(!prompt.body.contains("\"files\""));
+        assert!(!prompt.body.contains("image"));
+    }
+
+    #[test]
+    fn vision_capable_models_accept_images() {
+        assert!(model_accepts_images("opencode/nemotron-3.5-super-vl-free"));
+        assert!(!model_accepts_images("opencode/mimo-v2.6-flash-free"));
+        assert!(!model_accepts_images("opencode/deepseek-v4.1-flash-free"));
+        let server = MockServer::start(false);
+        let vision = OpencodeBackend::new(&server.url, None, "opencode/nemotron-3.5-super-vl-free").unwrap();
+        assert!(vision.accepts_images());
+        let server_vision = OpencodeBackend::new(&server.url, None, "opencode/muse-ember-1.1-free").unwrap();
+        assert!(server_vision.accepts_images());
+        let server_text = OpencodeBackend::new(&server.url, None, "opencode/flint-v1.1-free").unwrap();
+        assert!(!server_text.accepts_images());
+        let text = OpencodeBackend::new(&server.url, None, "opencode/test-free").unwrap();
+        assert!(!text.accepts_images());
     }
 
     #[test]
@@ -850,6 +1000,10 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         let log = server.state.log.lock().unwrap();
         assert!(log.iter().any(|r| r.method == "POST" && r.path == "/api/session/ses_mock/interrupt"));
+        assert!(!log.iter().any(|r| r.method == "DELETE"));
+        drop(log);
+        backend.end_session();
+        let log = server.state.log.lock().unwrap();
         assert!(log.iter().any(|r| r.method == "DELETE" && r.path == "/api/session/ses_mock"));
     }
 
@@ -895,6 +1049,6 @@ mod tests {
             ("localhost:8080".to_owned(), "localhost".to_owned(), 8080, "/prefix".to_owned())
         );
         assert!(crate::http::parse_base_url("https://example.com").is_err());
-        assert_eq!(base64_encode(b"opencode:pw"), "b3BlbmNvZGU6cHc=");
+        assert_eq!(STANDARD.encode(b"opencode:pw"), "b3BlbmNvZGU6cHc=");
     }
 }
