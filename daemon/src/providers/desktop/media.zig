@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const looper = @import("../../services/loop.zig");
@@ -61,18 +62,53 @@ pub const Media = struct {
 		return self;
 	}
 
+	pub const raw_command = true;
+
+	const specs = struct {
+		const play_pause = catalog.Spec{ .name = "playPause", .summary = "Play or pause the active media player", .args = &.{}, .safety = .safe };
+		const next = catalog.Spec{ .name = "next", .summary = "Skip to the next track", .args = &.{}, .safety = .safe };
+		const previous = catalog.Spec{ .name = "previous", .summary = "Return to the previous track", .args = &.{}, .safety = .safe };
+	};
+
+	pub const commands = [_]catalog.Command(Media){
+		.{ .spec = specs.play_pause, .run = cmdAction },
+		.{ .spec = specs.next, .run = cmdAction },
+		.{ .spec = specs.previous, .run = cmdAction },
+	};
+
+	pub const calls = [_]catalog.Call(Media){
+		.{ .spec = specs.play_pause, .run = callPlayPause },
+		.{ .spec = specs.next, .run = callNext },
+		.{ .spec = specs.previous, .run = callPrevious },
+	};
+
 	pub fn provider(self: *Media) hubmod.Provider {
 		return hubmod.Provider.of(Media, "media", self);
 	}
 
-	pub fn onCommand(self: *Media, value: json.Value) void {
+	fn cmdAction(self: *Media, value: json.Value) void {
 		self.action(json.text(value));
 	}
 
-	pub fn call(self: *Media, method: []const u8, _: json.Value, alloc: Allocator) ![]u8 {
-		if (actionMethod(method) == null) return error.UnknownMethod;
-		self.action(method);
+	fn reply(self: *Media, what: []const u8, alloc: Allocator) ![]u8 {
+		self.action(what);
 		return alloc.dupe(u8, "{\"ok\":true}");
+	}
+
+	fn callPlayPause(self: *Media, _: json.Value, alloc: Allocator) ![]u8 {
+		return self.reply("playPause", alloc);
+	}
+
+	fn callNext(self: *Media, _: json.Value, alloc: Allocator) ![]u8 {
+		return self.reply("next", alloc);
+	}
+
+	fn callPrevious(self: *Media, _: json.Value, alloc: Allocator) ![]u8 {
+		return self.reply("previous", alloc);
+	}
+
+	pub fn call(self: *Media, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
+		return catalog.dispatchCall(Media, self, Media.calls, method, args, alloc);
 	}
 
 

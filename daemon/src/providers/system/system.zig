@@ -1,6 +1,7 @@
 const std = @import("std");
 const setStr = @import("../../lib/text/str.zig").setStr;
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const color = @import("../../lib/text/color.zig");
 const Settings = @import("../../services/settings.zig").Settings;
@@ -245,18 +246,31 @@ pub const System = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(System){
+		.{ .spec = .{ .name = "logout", .summary = "End the current session", .args = &.{catalog.b("logout")}, .safety = .confirm }, .run = cmdLogout },
+		.{ .spec = .{ .name = "keepAwake", .summary = "Set the awake inhibition mode", .args = &.{catalog.e("keepAwake", &.{ "off", "auto", "on" })}, .safety = .safe }, .run = cmdKeepAwake },
+		.{ .spec = .{ .name = "caffeine", .summary = "Toggle or extend caffeine", .args = &.{catalog.s("caffeine")}, .safety = .safe }, .run = cmdCaffeine },
+		.{ .spec = .{ .name = "governor", .summary = "Set the CPU frequency governor", .args = &.{catalog.s("governor")}, .safety = .safe }, .run = cmdGovernor },
+	};
+
 	pub fn provider(self: *System) hubmod.Provider {
 		return hubmod.Provider.of(System, "system", self);
 	}
 
-	pub fn onCommand(self: *System, value: json.Value) void {
+	fn cmdLogout(self: *System, value: json.Value) void {
 		if (json.flag(value, "logout")) self.logout();
+	}
 
+	fn cmdKeepAwake(self: *System, value: json.Value) void {
 		const awake = json.textAt(value, "keepAwake");
 		if (awake.len > 0) self.setKeepAwake(awake);
+	}
 
+	fn cmdCaffeine(self: *System, value: json.Value) void {
 		if (json.field(value, "caffeine") != null) self.caffeine(json.textAt(value, "caffeine"));
+	}
 
+	fn cmdGovernor(self: *System, value: json.Value) void {
 		const governor = json.textAt(value, "governor");
 		if (governor.len > 0) self.setGovernor(governor);
 	}

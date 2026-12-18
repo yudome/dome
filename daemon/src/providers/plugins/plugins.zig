@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const settings = @import("../../services/settings.zig");
 const configmod = @import("../../lib/config/config.zig");
 const exec = @import("../../lib/sys/exec.zig");
@@ -203,6 +204,17 @@ pub const Plugins = struct {
 		return out;
 	}
 
+	pub const calls = [_]catalog.Call(Plugins){
+		.{ .spec = .{ .name = "list", .summary = "List loaded plugins and themes", .args = &.{}, .safety = .safe }, .run = callList },
+		.{ .spec = .{ .name = "reload", .summary = "Reload the plugin list", .args = &.{}, .safety = .safe }, .run = callReload },
+		.{ .spec = .{ .name = "build", .summary = "Build one plugin", .args = &.{catalog.s("id")}, .safety = .safe }, .run = callBuild },
+		.{ .spec = .{ .name = "theme", .summary = "Activate a theme", .args = &.{catalog.s("id")}, .safety = .safe }, .run = callTheme },
+		.{ .spec = .{ .name = "load", .summary = "Enable a plugin in the load list", .args = &.{catalog.s("id")}, .safety = .safe }, .run = callLoad },
+		.{ .spec = .{ .name = "unload", .summary = "Disable a plugin in the load list", .args = &.{catalog.s("id")}, .safety = .safe }, .run = callUnload },
+		.{ .spec = .{ .name = "add", .summary = "Add a plugin from a URL", .args = &.{catalog.s("url")}, .safety = .confirm }, .run = callAdd },
+		.{ .spec = .{ .name = "update", .summary = "Update an installed plugin", .args = &.{catalog.s("id")}, .safety = .confirm }, .run = callUpdate },
+	};
+
 	pub fn provider(self: *Plugins) hubmod.Provider {
 		return hubmod.Provider.of(Plugins, "plugins", self);
 	}
@@ -247,6 +259,42 @@ pub const Plugins = struct {
 	}
 
 	pub fn call(self: *Plugins, method: []const u8, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return catalog.dispatchCall(Plugins, self, Plugins.calls, method, args, allocator);
+	}
+
+	fn callList(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("list", args, allocator);
+	}
+
+	fn callReload(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("reload", args, allocator);
+	}
+
+	fn callBuild(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("build", args, allocator);
+	}
+
+	fn callTheme(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("theme", args, allocator);
+	}
+
+	fn callLoad(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("load", args, allocator);
+	}
+
+	fn callUnload(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("unload", args, allocator);
+	}
+
+	fn callAdd(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("add", args, allocator);
+	}
+
+	fn callUpdate(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
+		return self.verb("update", args, allocator);
+	}
+
+	fn verb(self: *Plugins, method: []const u8, args: std.json.Value, allocator: Allocator) ![]u8 {
 		if (std.mem.eql(u8, method, "list")) {
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);

@@ -1,5 +1,7 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
+const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const exec = @import("../../lib/sys/exec.zig");
@@ -46,8 +48,20 @@ pub const Daemon = struct {
 		return self;
 	}
 
+	pub const calls = [_]catalog.Call(Daemon){
+		.{ .spec = .{ .name = "commands", .summary = "List every provider command with args and safety", .args = &.{}, .safety = .safe }, .run = callCommands },
+	};
+
 	pub fn provider(self: *Daemon) hubmod.Provider {
 		return hubmod.Provider.of(Daemon, "daemon", self);
+	}
+
+	fn callCommands(self: *Daemon, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		return self.hub.commands(allocator);
+	}
+
+	pub fn call(self: *Daemon, method: []const u8, args: json.Value, allocator: Allocator) ![]u8 {
+		return catalog.dispatchCall(Daemon, self, Daemon.calls, method, args, allocator);
 	}
 
 

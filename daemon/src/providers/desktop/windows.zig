@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -64,16 +65,26 @@ pub const Windows = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Windows){
+		.{ .spec = .{ .name = "query", .summary = "Filter the window list", .args = &.{catalog.s("query")}, .safety = .safe }, .run = cmdQuery },
+		.{ .spec = .{ .name = "focus", .summary = "Focus a window by address", .args = &.{catalog.s("focus")}, .safety = .safe }, .run = cmdFocus },
+		.{ .spec = .{ .name = "launch", .summary = "Launch a terminal window", .args = &.{catalog.s("launch")}, .safety = .safe }, .run = cmdLaunch },
+	};
+
 	pub fn provider(self: *Windows) hubmod.Provider {
 		return hubmod.Provider.of(Windows, "windows", self);
 	}
 
-	pub fn onCommand(self: *Windows, value: json.Value) void {
+	fn cmdQuery(self: *Windows, value: json.Value) void {
 		if (json.field(value, "query") != null) self.setQuery(json.textAt(value, "query"));
+	}
 
+	fn cmdFocus(self: *Windows, value: json.Value) void {
 		const focus_id = json.textAt(value, "focus");
 		if (focus_id.len > 0) self.focus(focus_id);
+	}
 
+	fn cmdLaunch(self: *Windows, value: json.Value) void {
 		const launch_id = json.textAt(value, "launch");
 		if (launch_id.len > 0) self.launch(launch_id);
 	}

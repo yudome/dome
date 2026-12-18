@@ -2,6 +2,7 @@ const std = @import("std");
 const jobs = @import("../../services/jobs.zig");
 const linux = std.os.linux;
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
@@ -81,8 +82,40 @@ pub const Disk = struct {
 		return self;
 	}
 
+	pub const calls = [_]catalog.Call(Disk){
+		.{ .spec = .{ .name = "scan", .summary = "Start a full disk scan through the root helper", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("scan").run },
+		.{ .spec = .{ .name = "view", .summary = "Focus a folder in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("view").run },
+		.{ .spec = .{ .name = "search", .summary = "Search the loaded disk cache", .args = &.{catalog.s("query")}, .safety = .safe }, .run = CallHandler("search").run },
+		.{ .spec = .{ .name = "stat", .summary = "Stat a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("stat").run },
+		.{ .spec = .{ .name = "mark", .summary = "Mark a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("mark").run },
+		.{ .spec = .{ .name = "unmark", .summary = "Remove a disk view mark", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("unmark").run },
+		.{ .spec = .{ .name = "trash", .summary = "Move a path to the trash", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("trash").run },
+		.{ .spec = .{ .name = "delete", .summary = "Delete a path permanently", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("delete").run },
+		.{ .spec = .{ .name = "remove", .summary = "Delete a path permanently", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("remove").run },
+		.{ .spec = .{ .name = "move", .summary = "Move a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("move").run },
+		.{ .spec = .{ .name = "rename", .summary = "Rename a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("rename").run },
+		.{ .spec = .{ .name = "copy", .summary = "Copy a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("copy").run },
+		.{ .spec = .{ .name = "packages", .summary = "List installed packages", .args = &.{}, .safety = .safe }, .run = CallHandler("packages").run },
+		.{ .spec = .{ .name = "uninstall", .summary = "Uninstall packages after confirmation", .args = &.{ catalog.a("names"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("uninstall").run },
+		.{ .spec = .{ .name = "clean-packages", .summary = "Uninstall orphan packages after confirmation", .args = &.{catalog.b("confirm")}, .safety = .confirm }, .run = CallHandler("clean-packages").run },
+		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe }, .run = CallHandler("caches").run },
+		.{ .spec = .{ .name = "rows", .summary = "Filter and sort the last loaded package or cache list", .args = &.{ catalog.e("tab", &.{ "packages", "caches" }), catalog.s("query"), catalog.e("sortKey", &.{ "name", "size" }), catalog.b("desc") }, .safety = .safe }, .run = CallHandler("rows").run },
+		.{ .spec = .{ .name = "clean", .summary = "Clean a cache after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
+		.{ .spec = .{ .name = "cleanSelection", .summary = "Delete, clean and uninstall selected items", .args = &.{ catalog.a("paths"), catalog.a("caches"), catalog.a("packages") }, .safety = .confirm }, .run = CallHandler("cleanSelection").run },
+		.{ .spec = .{ .name = "watch", .summary = "Watch a folder for changes", .args = &.{ catalog.s("path"), catalog.ir("seconds", 1, 60) }, .safety = .safe }, .run = CallHandler("watch").run },
+		.{ .spec = .{ .name = "app", .summary = "Open the disk usage app", .args = &.{}, .safety = .safe }, .run = CallHandler("app").run },
+	};
+
 	pub fn provider(self: *Disk) hubmod.Provider {
 		return hubmod.Provider.of(Disk, "disk", self);
+	}
+
+	fn CallHandler(comptime method: []const u8) type {
+		return struct {
+			fn run(self: *Disk, args: json.Value, allocator: Allocator) anyerror![]u8 {
+				return self.callVerb(method, args, allocator);
+			}
+		};
 	}
 
 
@@ -128,6 +161,10 @@ pub const Disk = struct {
 	}
 
 	pub fn call(self: *Disk, method: []const u8, args: json.Value, alloc: Allocator) anyerror![]u8 {
+		return catalog.dispatchCall(Disk, self, Disk.calls, method, args, alloc);
+	}
+
+	fn callVerb(self: *Disk, method: []const u8, args: json.Value, alloc: Allocator) anyerror![]u8 {
 		if (std.mem.eql(u8, method, "scan")) return self.scan(args, alloc);
 		if (std.mem.eql(u8, method, "view")) return self.setView(args, alloc);
 		if (std.mem.eql(u8, method, "search")) return self.search(args, alloc);

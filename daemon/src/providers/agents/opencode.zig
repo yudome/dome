@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
 const fetch = @import("../../services/fetch.zig");
 const json = @import("../../lib/text/json.zig");
@@ -172,8 +173,11 @@ pub const Opencode = struct {
 		self.hub.publish();
 	}
 
-	/// `{dismissFailure: text}` clears that failure from every session showing it.
-	pub fn onCommand(self: *Opencode, value: json.Value) void {
+	pub const commands = [_]catalog.Command(Opencode){
+		.{ .spec = .{ .name = "dismissFailure", .summary = "Clear a service failure from matching sessions", .args = &.{catalog.s("dismissFailure")}, .safety = .safe }, .run = cmdDismissFailure },
+	};
+
+	fn cmdDismissFailure(self: *Opencode, value: json.Value) void {
 		const text = json.textAt(value, "dismissFailure");
 		if (text.len == 0) return;
 

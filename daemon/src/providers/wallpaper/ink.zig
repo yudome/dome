@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
@@ -95,15 +96,55 @@ pub const Ink = struct {
 		return self;
 	}
 
+	const specs = struct {
+		const stats = catalog.Spec{ .name = "stats", .summary = "Read wallpaper renderer counters", .args = &.{}, .safety = .safe, .hidden = true };
+		const filmstrip = catalog.Spec{ .name = "filmstrip", .summary = "Extract filmstrip frames from a video wallpaper", .args = &.{catalog.s("path")}, .safety = .safe };
+		const preview = catalog.Spec{ .name = "preview", .summary = "Render a preview frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
+		const frame = catalog.Spec{ .name = "frame", .summary = "Save a still frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
+	};
+
+	pub const commands = [_]catalog.Command(Ink){
+		.{ .spec = .{ .name = "band", .summary = "Set the bar ink band height", .args = &.{catalog.i("band")}, .safety = .safe }, .run = cmdBand },
+		.{ .spec = .{ .name = "bare", .summary = "Toggle bare bar ink sampling", .args = &.{catalog.b("bare")}, .safety = .safe }, .run = cmdBare },
+	};
+
+	pub const calls = [_]catalog.Call(Ink){
+		.{ .spec = specs.stats, .run = callStats },
+		.{ .spec = specs.filmstrip, .run = callFilmstrip },
+		.{ .spec = specs.preview, .run = callPreview },
+		.{ .spec = specs.frame, .run = callFrame },
+	};
+
 	pub fn provider(self: *Ink) hubmod.Provider {
 		return hubmod.Provider.of(Ink, "ink", self);
 	}
 
-	pub fn onCommand(self: *Ink, value: json.Value) void {
+	fn cmdBand(self: *Ink, value: json.Value) void {
 		const band = json.integer(json.field(value, "band"));
 		const bare = if (json.field(value, "bare") != null) json.flag(value, "bare") else null;
-
 		self.set(band, bare);
+	}
+
+	fn cmdBare(self: *Ink, value: json.Value) void {
+		const band = json.integer(json.field(value, "band"));
+		const bare = if (json.field(value, "bare") != null) json.flag(value, "bare") else null;
+		self.set(band, bare);
+	}
+
+	fn callStats(self: *Ink, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.verb("stats", args, alloc);
+	}
+
+	fn callFilmstrip(self: *Ink, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.verb("filmstrip", args, alloc);
+	}
+
+	fn callPreview(self: *Ink, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.verb("preview", args, alloc);
+	}
+
+	fn callFrame(self: *Ink, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.verb("frame", args, alloc);
 	}
 
 
@@ -226,6 +267,10 @@ pub const Ink = struct {
 	/// `filmstrip {path}` writes keyframe thumbnails once per file version; `preview {path, t}`
 	/// writes the exact frame at `t`; `frame {path, t}` saves the still frame.
 	pub fn call(self: *Ink, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
+		return catalog.dispatchCall(Ink, self, Ink.calls, method, args, alloc);
+	}
+
+	fn verb(self: *Ink, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const a = arena.allocator();

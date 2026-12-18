@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const json = @import("../../lib/text/json.zig");
 const views = @import("view.zig");
@@ -86,37 +87,63 @@ pub const Network = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Network){
+		.{ .spec = .{ .name = "scan", .summary = "Rescan Wi-Fi networks", .args = &.{catalog.b("scan")}, .safety = .safe }, .run = cmdScan },
+		.{ .spec = .{ .name = "connect", .summary = "Connect to a Wi-Fi network", .args = &.{ catalog.s("ssid"), catalog.s("password") }, .safety = .safe }, .run = cmdConnect },
+		.{ .spec = .{ .name = "radio", .summary = "Turn the network radio on or off", .args = &.{catalog.b("on")}, .safety = .safe }, .run = cmdRadio },
+		.{ .spec = .{ .name = "use", .summary = "Switch to a network adapter kind", .args = &.{catalog.s("kind")}, .safety = .safe }, .run = cmdUse },
+		.{ .spec = .{ .name = "dns", .summary = "Show, set or reset DNS servers", .args = &.{ catalog.ev("action", &.{ "show", "set", "reset" }, &.{ "set", "reset" }), catalog.s("server") }, .safety = .confirm }, .run = cmdDns },
+		.{ .spec = .{ .name = "inject", .summary = "Inject a synthetic network view for testing", .args = &.{ catalog.s("kind"), catalog.s("ssid"), catalog.s("ip"), catalog.i("signal"), catalog.b("connected"), catalog.b("hold") }, .safety = .safe, .hidden = true }, .run = cmdInject },
+		.{ .spec = .{ .name = "speed", .summary = "Start a connection speed test", .args = &.{catalog.b("speed")}, .safety = .safe }, .run = cmdSpeed },
+		.{ .spec = .{ .name = "speedCancel", .summary = "Cancel the running speed test", .args = &.{catalog.b("speedCancel")}, .safety = .safe }, .run = cmdSpeedCancel },
+	};
+
 	pub fn provider(self: *Network) hubmod.Provider {
 		return hubmod.Provider.of(Network, "network", self);
 	}
 
-	pub fn onCommand(self: *Network, value: json.Value) void {
+	fn cmdScan(self: *Network, value: json.Value) void {
 		if (json.flag(value, "scan")) self.scan(true);
+	}
 
+	fn cmdConnect(self: *Network, value: json.Value) void {
 		if (json.field(value, "connect")) |target| {
 			const ssid = json.textAt(target, "ssid");
 			const password = json.textAt(target, "password");
 
 			if (ssid.len > 0) self.radio.connect(ssid, password);
 		}
+	}
 
+	fn cmdRadio(self: *Network, value: json.Value) void {
 		if (json.field(value, "radio")) |target| self.radio.setRadio(json.flag(target, "on"));
+	}
 
+	fn cmdUse(self: *Network, value: json.Value) void {
 		if (json.field(value, "use")) |target| {
 			const kind = json.textAt(target, "kind");
 
 			if (kind.len > 0) self.radio.useKind(kind);
 		}
+	}
 
+	fn cmdDns(self: *Network, value: json.Value) void {
 		if (json.field(value, "dns")) |target| {
 			self.dnsCmd(json.textAt(target, "action"), json.textAt(target, "server"));
 		}
+	}
 
+	fn cmdInject(self: *Network, value: json.Value) void {
 		if (json.field(value, "inject")) |target| {
 			self.inject(target);
 		}
+	}
 
+	fn cmdSpeed(self: *Network, value: json.Value) void {
 		if (json.flag(value, "speed")) self.speedTest();
+	}
+
+	fn cmdSpeedCancel(self: *Network, value: json.Value) void {
 		if (json.flag(value, "speedCancel")) self.speedCancel();
 	}
 

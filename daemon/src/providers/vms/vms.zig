@@ -4,6 +4,7 @@ const scenario = @import("scenario.zig");
 const guest = @import("guest.zig");
 const bootmod = @import("boot.zig");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const xdg = @import("../../lib/sys/paths.zig");
 const json = @import("../../lib/text/json.zig");
@@ -313,49 +314,71 @@ pub const Vms = struct {
 		try writer.writeAll("]}");
 	}
 
-	/// Each verb, the method that answers it, and whether it wakes a sleeping VM first.
-	const verbs = .{
-		.{ "create", "createVm", false },
-		.{ "start", "startVm", false },
-		.{ "list", "listCall", false },
-		.{ "doctor", "doctorCall", false },
-		.{ "destroy", "destroyVm", false },
-		.{ "stop", "stopVm", false },
-		.{ "sleep", "sleepVm", false },
-		.{ "park", "parkVm", false },
-		.{ "wake", "wakeVm", true },
-		.{ "exec", "execVm", true },
-		.{ "state", "stateVm", true },
-		.{ "screenshot", "screenshotVm", true },
-		.{ "key", "keyVm", true },
-		.{ "type", "typeVm", true },
-		.{ "click", "clickVm", true },
-		.{ "move", "moveVm", true },
-		.{ "drag", "dragVm", true },
-		.{ "wait", "waitVm", true },
-		.{ "snapshot", "snapshotVm", false },
-		.{ "restore", "restoreVm", false },
-		.{ "fork", "forkVm", false },
-		.{ "view", "viewVm", true },
-		.{ "agent", "agentVm", false },
-		.{ "select", "selectVm", false },
-		.{ "ui", "uiVm", false },
-		.{ "gui", "guiVm", true },
-		.{ "config", "configVm", false },
-		.{ "scroll", "scrollVm", true },
-		.{ "release", "releaseVm", false },
-		.{ "push", "pushVm", false },
-		.{ "pull", "pullVm", false },
-		.{ "ui_tree", "uiTreeVm", false },
-		.{ "record", "recordVm", false },
-		.{ "run_scenario", "scenarioVm", false },
+	const Verb = struct {
+		spec: catalog.Spec,
+		method: []const u8,
+		wake: bool,
 	};
+
+	const verbs = [_]Verb{
+		.{ .spec = .{ .name = "create", .summary = "Create and start a VM", .args = &.{ catalog.s("name"), catalog.s("from"), catalog.s("session"), catalog.s("backend"), catalog.s("agent"), catalog.s("harness"), catalog.i("mem"), catalog.i("cores"), catalog.b("gl"), catalog.b("nvidia") }, .safety = .safe }, .method = "createVm", .wake = false },
+		.{ .spec = .{ .name = "start", .summary = "Boot a stopped VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "startVm", .wake = false },
+		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe }, .method = "listCall", .wake = false },
+		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe }, .method = "doctorCall", .wake = false },
+		.{ .spec = .{ .name = "destroy", .summary = "Destroy a VM and delete its files", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "destroyVm", .wake = false },
+		.{ .spec = .{ .name = "stop", .summary = "Shut down a VM", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "stopVm", .wake = false },
+		.{ .spec = .{ .name = "sleep", .summary = "Put a VM to sleep", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "sleepVm", .wake = false },
+		.{ .spec = .{ .name = "park", .summary = "Park a VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "parkVm", .wake = false },
+		.{ .spec = .{ .name = "wake", .summary = "Wake a sleeping VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "wakeVm", .wake = true },
+		.{ .spec = .{ .name = "exec", .summary = "Run a command inside the VM", .args = &.{ catalog.s("name"), catalog.s("cmd"), catalog.a("argv") }, .safety = .confirm }, .method = "execVm", .wake = true },
+		.{ .spec = .{ .name = "state", .summary = "Read the guest state", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "stateVm", .wake = true },
+		.{ .spec = .{ .name = "screenshot", .summary = "Capture the VM display to a PNG", .args = &.{ catalog.s("name"), catalog.s("path") }, .safety = .confirm }, .method = "screenshotVm", .wake = true },
+		.{ .spec = .{ .name = "key", .summary = "Send keys to the VM", .args = &.{ catalog.s("name"), catalog.a("keys"), catalog.i("hold") }, .safety = .safe }, .method = "keyVm", .wake = true },
+		.{ .spec = .{ .name = "type", .summary = "Type text in the VM", .args = &.{ catalog.s("name"), catalog.s("text") }, .safety = .safe }, .method = "typeVm", .wake = true },
+		.{ .spec = .{ .name = "click", .summary = "Click at a point in the VM", .args = &.{ catalog.s("name"), catalog.n("x"), catalog.n("y"), catalog.e("button", &.{ "left", "right" }) }, .safety = .safe }, .method = "clickVm", .wake = true },
+		.{ .spec = .{ .name = "move", .summary = "Move the pointer in the VM", .args = &.{ catalog.s("name"), catalog.n("x"), catalog.n("y") }, .safety = .safe }, .method = "moveVm", .wake = true },
+		.{ .spec = .{ .name = "drag", .summary = "Drag the pointer in the VM", .args = &.{ catalog.s("name"), catalog.n("x"), catalog.n("y"), catalog.n("toX"), catalog.n("toY"), catalog.ir("steps", 0, 200), catalog.e("button", &.{ "left", "right" }) }, .safety = .safe }, .method = "dragVm", .wake = true },
+		.{ .spec = .{ .name = "wait", .summary = "Wait for text or a condition in the VM", .args = &.{ catalog.s("name"), catalog.s("until"), catalog.ir("timeout", 1, null) }, .safety = .safe }, .method = "waitVm", .wake = true },
+		.{ .spec = .{ .name = "snapshot", .summary = "Create a VM disk snapshot", .args = &.{ catalog.s("name"), catalog.s("tag") }, .safety = .safe }, .method = "snapshotVm", .wake = false },
+		.{ .spec = .{ .name = "restore", .summary = "Restore a VM disk snapshot", .args = &.{ catalog.s("name"), catalog.s("tag") }, .safety = .confirm }, .method = "restoreVm", .wake = false },
+		.{ .spec = .{ .name = "fork", .summary = "Clone a stopped VM into a new name", .args = &.{ catalog.s("name"), catalog.s("from") }, .safety = .safe }, .method = "forkVm", .wake = false },
+		.{ .spec = .{ .name = "view", .summary = "Show a VM on the host for human control", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "viewVm", .wake = true },
+		.{ .spec = .{ .name = "agent", .summary = "Record which agent and session own a VM", .args = &.{ catalog.s("name"), catalog.s("harness"), catalog.s("session") }, .safety = .safe }, .method = "agentVm", .wake = false },
+		.{ .spec = .{ .name = "select", .summary = "Select a VM in the shell", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "selectVm", .wake = false },
+		.{ .spec = .{ .name = "ui", .summary = "Open a shell panel inside the VM", .args = &.{ catalog.s("name"), catalog.e("action", &.{ "clipboard", "windows", "launcher" }) }, .safety = .safe }, .method = "uiVm", .wake = false },
+		.{ .spec = .{ .name = "gui", .summary = "Launch an app inside the VM", .args = &.{ catalog.s("name"), catalog.s("app") }, .safety = .safe }, .method = "guiVm", .wake = true },
+		.{ .spec = .{ .name = "config", .summary = "Change VM cores or memory", .args = &.{ catalog.s("name"), catalog.ir("cores", 1, 32), catalog.ir("mem", 512, 65536) }, .safety = .confirm }, .method = "configVm", .wake = false },
+		.{ .spec = .{ .name = "scroll", .summary = "Scroll the pointer in the VM", .args = &.{ catalog.s("name"), catalog.ir("dy", -20, 20), catalog.n("x"), catalog.n("y") }, .safety = .safe }, .method = "scrollVm", .wake = true },
+		.{ .spec = .{ .name = "release", .summary = "Return a VM from human to agent control", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "releaseVm", .wake = false },
+		.{ .spec = .{ .name = "push", .summary = "Copy a host file into the VM", .args = &.{ catalog.s("name"), catalog.s("path"), catalog.s("to") }, .safety = .confirm }, .method = "pushVm", .wake = false },
+		.{ .spec = .{ .name = "pull", .summary = "Copy a VM file to the host", .args = &.{ catalog.s("name"), catalog.s("path"), catalog.s("to") }, .safety = .confirm }, .method = "pullVm", .wake = false },
+		.{ .spec = .{ .name = "ui_tree", .summary = "Read the guest UI tree", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "uiTreeVm", .wake = false },
+		.{ .spec = .{ .name = "record", .summary = "Start or stop a VM video recording", .args = &.{ catalog.s("name"), catalog.e("action", &.{ "start", "stop" }), catalog.s("to") }, .safety = .confirm, .hidden = true }, .method = "recordVm", .wake = false },
+		.{ .spec = .{ .name = "run_scenario", .summary = "Run a named VM scenario", .args = &.{catalog.s("scenario")}, .safety = .confirm, .hidden = true }, .method = "scenarioVm", .wake = false },
+	};
+
+	pub const calls = blk: {
+		var list: [verbs.len]catalog.Call(Vms) = undefined;
+		for (verbs, 0..) |verb, index| list[index] = .{ .spec = verb.spec, .run = CallHandler(verb.method).run };
+		const result = list;
+		break :blk result;
+	};
+
+	pub const use_call = true;
+
+	fn CallHandler(comptime method: []const u8) type {
+		return struct {
+			fn run(self: *Vms, args: json.Value, allocator: Allocator) anyerror![]u8 {
+				return @field(Vms, method)(self, args, allocator);
+			}
+		};
+	}
 
 	pub fn call(self: *Vms, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const name = json.textAt(args, "name");
 
 		inline for (verbs) |verb| {
-			if (verb[2] and name.len > 0 and std.mem.eql(u8, method, verb[0])) self.wakeForCall(name);
+			if (verb.wake and name.len > 0 and std.mem.eql(u8, method, verb.spec.name)) self.wakeForCall(name);
 		}
 
 		if (std.mem.eql(u8, method, "fork") and self.isSandbox(json.textAt(args, "from"))) return self.sandboxFork(args, allocator);
@@ -369,11 +392,7 @@ pub const Vms = struct {
 			if (std.mem.eql(u8, method, "pull")) return self.sandboxCopy(args, false, allocator);
 		}
 
-		inline for (verbs) |verb| {
-			if (std.mem.eql(u8, method, verb[0])) return @field(Vms, verb[1])(self, args, allocator);
-		}
-
-		return error.UnknownMethod;
+		return catalog.dispatchCall(Vms, self, Vms.calls, method, args, allocator);
 	}
 
 	fn listCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {

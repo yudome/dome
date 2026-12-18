@@ -1,6 +1,7 @@
 const std = @import("std");
 const watchmod = @import("../../lib/sys/watch.zig");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const persist = @import("../../services/persist.zig");
@@ -33,6 +34,10 @@ pub const Bar = struct {
 
 		return self;
 	}
+
+	pub const calls = [_]catalog.Call(Bar){
+		.{ .spec = .{ .name = "layout", .summary = "Write the bar layout document", .args = &.{catalog.o("layout")}, .safety = .confirm }, .run = callLayout },
+	};
 
 	pub fn provider(self: *Bar) hubmod.Provider {
 		return hubmod.Provider.of(Bar, "bar", self);
@@ -96,8 +101,10 @@ pub const Bar = struct {
 	}
 
 	pub fn call(self: *Bar, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
-		if (!std.mem.eql(u8, method, "layout")) return error.UnknownMethod;
+		return catalog.dispatchCall(Bar, self, Bar.calls, method, args, alloc);
+	}
 
+	fn callLayout(self: *Bar, args: json.Value, alloc: Allocator) ![]u8 {
 		const text = try layoutFile(alloc, json.field(args, "layout") orelse return error.NoLayout);
 		const path = try pathOf(self.io, alloc);
 		try proc.writeFileAtomic(self.io, alloc, path, text);

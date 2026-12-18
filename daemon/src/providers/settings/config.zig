@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const configmod = @import("../../lib/config/config.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
@@ -33,6 +34,11 @@ pub const Config = struct {
 
 		return self;
 	}
+
+	pub const calls = [_]catalog.Call(Config){
+		.{ .spec = .{ .name = "set", .summary = "Write a setting and its derived keys", .args = &.{ catalog.s("key"), catalog.any("value") }, .safety = .confirm }, .run = callSet },
+		.{ .spec = .{ .name = "get", .summary = "Read one setting or the flattened map", .args = &.{catalog.s("key")}, .safety = .safe }, .run = callGet },
+	};
 
 	pub fn provider(self: *Config) hubmod.Provider {
 		return hubmod.Provider.of(Config, "settings", self);
@@ -141,9 +147,15 @@ pub const Config = struct {
 	}
 
 	pub fn call(self: *Config, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
-		if (std.mem.eql(u8, method, "set")) return self.set(args, alloc);
-		if (std.mem.eql(u8, method, "get")) return self.get(args, alloc);
-		return error.UnknownMethod;
+		return catalog.dispatchCall(Config, self, Config.calls, method, args, alloc);
+	}
+
+	fn callSet(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.set(args, alloc);
+	}
+
+	fn callGet(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.get(args, alloc);
 	}
 
 	fn set(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {

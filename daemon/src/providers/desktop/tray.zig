@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const png = @import("../../lib/media/png.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -110,15 +111,28 @@ pub const Tray = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Tray){
+		.{ .spec = .{ .name = "activate", .summary = "Activate a tray item or secondary action", .args = &.{ catalog.s("key"), catalog.i("activate") }, .safety = .safe }, .run = cmdActivate },
+		.{ .spec = .{ .name = "menu", .summary = "Activate a tray menu entry", .args = &.{ catalog.s("key"), catalog.i("menu") }, .safety = .safe }, .run = cmdMenu },
+		.{ .spec = .{ .name = "open", .summary = "Open a tray item menu", .args = &.{ catalog.s("key"), catalog.b("open") }, .safety = .safe }, .run = cmdOpen },
+	};
+
 	pub fn provider(self: *Tray) hubmod.Provider {
 		return hubmod.Provider.of(Tray, "tray", self);
 	}
 
-	pub fn onCommand(self: *Tray, value: json.Value) void {
+	fn cmdActivate(self: *Tray, value: json.Value) void {
 		const key = json.textAt(value, "key");
-
 		if (json.field(value, "activate")) |kind| self.activate(key, @intCast(json.integer(kind)));
+	}
+
+	fn cmdMenu(self: *Tray, value: json.Value) void {
+		const key = json.textAt(value, "key");
 		if (json.field(value, "menu")) |id| self.menuEvent(key, @intCast(json.integer(id)));
+	}
+
+	fn cmdOpen(self: *Tray, value: json.Value) void {
+		const key = json.textAt(value, "key");
 		if (json.flag(value, "open")) self.menuOpen(key);
 	}
 

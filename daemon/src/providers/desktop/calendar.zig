@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const localtime = @import("../../lib/text/localtime.zig");
@@ -74,15 +75,35 @@ pub const Calendar = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Calendar){
+		.{ .spec = .{ .name = "days", .summary = "Shift the calendar cursor by days", .args = &.{catalog.i("days")}, .safety = .safe }, .run = cmdDays },
+		.{ .spec = .{ .name = "months", .summary = "Shift the calendar cursor by months", .args = &.{catalog.i("months")}, .safety = .safe }, .run = cmdMonths },
+		.{ .spec = .{ .name = "years", .summary = "Shift the calendar cursor by years", .args = &.{catalog.i("years")}, .safety = .safe }, .run = cmdYears },
+		.{ .spec = .{ .name = "weekStart", .summary = "Set the first weekday of the calendar", .args = &.{catalog.ir("weekStart", 0, 6)}, .safety = .safe }, .run = cmdWeekStart },
+		.{ .spec = .{ .name = "reset", .summary = "Return the calendar cursor to today", .args = &.{catalog.b("reset")}, .safety = .safe }, .run = cmdReset },
+	};
+
 	pub fn provider(self: *Calendar) hubmod.Provider {
 		return hubmod.Provider.of(Calendar, "calendar", self);
 	}
 
-	pub fn onCommand(self: *Calendar, value: json.Value) void {
+	fn cmdDays(self: *Calendar, value: json.Value) void {
 		if (json.field(value, "days")) |days| self.shiftDays(json.integer(days));
+	}
+
+	fn cmdMonths(self: *Calendar, value: json.Value) void {
 		if (json.field(value, "months")) |months| self.shiftMonths(json.integer(months));
+	}
+
+	fn cmdYears(self: *Calendar, value: json.Value) void {
 		if (json.field(value, "years")) |years| self.shiftYears(json.integer(years));
+	}
+
+	fn cmdWeekStart(self: *Calendar, value: json.Value) void {
 		if (json.field(value, "weekStart")) |start| self.setWeekStart(json.integer(start));
+	}
+
+	fn cmdReset(self: *Calendar, value: json.Value) void {
 		if (json.flag(value, "reset")) self.reset();
 	}
 

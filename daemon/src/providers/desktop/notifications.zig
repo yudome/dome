@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const hook = @import("../../lib/sys/hook.zig");
 const Settings = @import("../../services/settings.zig").Settings;
@@ -117,16 +118,26 @@ pub const Notifications = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Notifications){
+		.{ .spec = .{ .name = "dismissAll", .summary = "Dismiss every notification", .args = &.{catalog.b("dismissAll")}, .safety = .confirm }, .run = cmdDismissAll },
+		.{ .spec = .{ .name = "dismiss", .summary = "Dismiss one notification by id", .args = &.{catalog.i("dismiss")}, .safety = .safe }, .run = cmdDismiss },
+		.{ .spec = .{ .name = "invoke", .summary = "Invoke a notification action key", .args = &.{ catalog.i("id"), catalog.s("key") }, .safety = .safe }, .run = cmdInvoke },
+	};
+
 	pub fn provider(self: *Notifications) hubmod.Provider {
 		return hubmod.Provider.of(Notifications, "notifications", self);
 	}
 
-	pub fn onCommand(self: *Notifications, value: json.Value) void {
+	fn cmdDismissAll(self: *Notifications, value: json.Value) void {
 		if (json.flag(value, "dismissAll")) self.dismissAll();
+	}
 
+	fn cmdDismiss(self: *Notifications, value: json.Value) void {
 		const dismiss_id = json.integer(json.field(value, "dismiss"));
 		if (dismiss_id > 0) self.dismiss(@intCast(dismiss_id));
+	}
 
+	fn cmdInvoke(self: *Notifications, value: json.Value) void {
 		if (json.field(value, "invoke")) |target| {
 			const id = json.integer(json.field(target, "id"));
 			if (id > 0) self.invoke(@intCast(id), json.textAt(target, "key"));

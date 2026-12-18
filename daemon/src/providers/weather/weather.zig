@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -176,46 +177,48 @@ pub const Weather = struct {
 		self.network = net;
 	}
 
+	pub const commands = [_]catalog.Command(Weather){
+		.{ .spec = .{ .name = "shift", .summary = "Cycle to another saved weather place", .args = &.{catalog.i("shift")}, .safety = .safe }, .run = cmdShift },
+		.{ .spec = .{ .name = "focus", .summary = "Focus a saved weather place", .args = &.{catalog.i("focus")}, .safety = .safe }, .run = cmdFocus },
+		.{ .spec = .{ .name = "query", .summary = "Type into the weather place query", .args = &.{catalog.s("query")}, .safety = .safe }, .run = cmdQuery },
+		.{ .spec = .{ .name = "search", .summary = "Search for weather places", .args = &.{catalog.s("search")}, .safety = .safe }, .run = cmdSearch },
+		.{ .spec = .{ .name = "dismiss", .summary = "Dismiss weather suggestions", .args = &.{catalog.b("dismiss")}, .safety = .safe }, .run = cmdDismiss },
+		.{ .spec = .{ .name = "choose", .summary = "Choose a suggested weather place", .args = &.{ catalog.s("label"), catalog.n("lat"), catalog.n("lon") }, .safety = .safe }, .run = cmdChoose },
+		.{ .spec = .{ .name = "add", .summary = "Add and select a weather place", .args = &.{ catalog.s("label"), catalog.n("lat"), catalog.n("lon") }, .safety = .safe }, .run = cmdAdd },
+	};
+
 	pub fn provider(self: *Weather) hubmod.Provider {
 		return hubmod.Provider.of(Weather, "weather", self);
 	}
 
-	pub fn onCommand(self: *Weather, value: json.Value) void {
-		if (json.field(value, "shift")) |step| {
-			self.shift(json.integer(step));
-			return;
-		}
+	fn cmdShift(self: *Weather, value: json.Value) void {
+		if (json.field(value, "shift")) |step| self.shift(json.integer(step));
+	}
 
-		if (json.field(value, "focus")) |at| {
-			self.focus(@intCast(json.integer(at)));
-			return;
-		}
+	fn cmdFocus(self: *Weather, value: json.Value) void {
+		if (json.field(value, "focus")) |at| self.focus(@intCast(json.integer(at)));
+	}
 
-		if (json.field(value, "query")) |query| {
-			self.setQuery(json.text(query));
-			return;
-		}
+	fn cmdQuery(self: *Weather, value: json.Value) void {
+		if (json.field(value, "query")) |query| self.setQuery(json.text(query));
+	}
 
-		if (json.field(value, "search")) |query| {
-			self.search(json.text(query));
-			return;
-		}
+	fn cmdSearch(self: *Weather, value: json.Value) void {
+		if (json.field(value, "search")) |query| self.search(json.text(query));
+	}
 
-		if (json.field(value, "dismiss")) |_| {
-			self.dismissSuggestions();
-			return;
-		}
+	fn cmdDismiss(self: *Weather, value: json.Value) void {
+		if (json.field(value, "dismiss") != null) self.dismissSuggestions();
+	}
 
-		const pick = json.field(value, "choose") orelse json.field(value, "add") orelse return;
-		const label = json.textAt(pick, "label");
-		const lat = json.numberAt(pick, "lat");
-		const lon = json.numberAt(pick, "lon");
+	fn cmdChoose(self: *Weather, value: json.Value) void {
+		const pick = json.field(value, "choose") orelse return;
+		self.choose(json.textAt(pick, "label"), json.numberAt(pick, "lat"), json.numberAt(pick, "lon"));
+	}
 
-		if (json.field(value, "add") != null) {
-			self.add(label, lat, lon);
-		} else {
-			self.choose(label, lat, lon);
-		}
+	fn cmdAdd(self: *Weather, value: json.Value) void {
+		const pick = json.field(value, "add") orelse return;
+		self.add(json.textAt(pick, "label"), json.numberAt(pick, "lat"), json.numberAt(pick, "lon"));
 	}
 
 

@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const proc = @import("../../lib/sys/proc.zig");
@@ -30,11 +31,15 @@ pub const AgentName = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(AgentName){
+		.{ .spec = .{ .name = "set", .summary = "Set the displayed agent name", .args = &.{catalog.s("set")}, .safety = .safe }, .run = cmdSet },
+	};
+
 	pub fn provider(self: *AgentName) hubmod.Provider {
 		return hubmod.Provider.of(AgentName, "agentName", self);
 	}
 
-	pub fn onCommand(self: *AgentName, value: json.Value) void {
+	fn cmdSet(self: *AgentName, value: json.Value) void {
 		self.set(json.textAt(value, "set"));
 	}
 

@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const clipboard = @import("../../lib/sys/clipboard.zig");
@@ -209,6 +210,14 @@ pub const Tailscale = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Tailscale){
+		.{ .spec = .{ .name = "up", .summary = "Connect Tailscale", .args = &.{catalog.b("up")}, .safety = .safe }, .run = cmdUp },
+		.{ .spec = .{ .name = "down", .summary = "Disconnect Tailscale", .args = &.{catalog.b("down")}, .safety = .confirm }, .run = cmdDown },
+		.{ .spec = .{ .name = "service", .summary = "Start the tailscaled service", .args = &.{catalog.e("service", &.{"start"})}, .safety = .safe }, .run = cmdService },
+		.{ .spec = .{ .name = "login", .summary = "Open Tailscale login", .args = &.{catalog.b("login")}, .safety = .safe }, .run = cmdLogin },
+		.{ .spec = .{ .name = "copy", .summary = "Copy Tailscale text to the clipboard", .args = &.{catalog.s("copy")}, .safety = .safe }, .run = cmdCopy },
+	};
+
 	pub fn provider(self: *Tailscale) hubmod.Provider {
 		return hubmod.Provider.of(Tailscale, "tailscale", self);
 	}
@@ -218,15 +227,24 @@ pub const Tailscale = struct {
 		thread.detach();
 	}
 
-	pub fn onCommand(self: *Tailscale, value: json.Value) void {
-		if (json.flag(value, "up")) return self.action(.up);
-		if (json.flag(value, "down")) return self.action(.down);
+	fn cmdUp(self: *Tailscale, value: json.Value) void {
+		if (json.flag(value, "up")) self.action(.up);
+	}
 
+	fn cmdDown(self: *Tailscale, value: json.Value) void {
+		if (json.flag(value, "down")) self.action(.down);
+	}
+
+	fn cmdService(self: *Tailscale, value: json.Value) void {
 		const service = json.textAt(value, "service");
-		if (std.mem.eql(u8, service, "start")) return self.action(.start);
+		if (std.mem.eql(u8, service, "start")) self.action(.start);
+	}
 
-		if (json.flag(value, "login")) return self.login();
+	fn cmdLogin(self: *Tailscale, value: json.Value) void {
+		if (json.flag(value, "login")) self.login();
+	}
 
+	fn cmdCopy(self: *Tailscale, value: json.Value) void {
 		const text = json.textAt(value, "copy");
 		if (text.len > 0) clipboard.copyDetached(self.allocator, self.io, text);
 	}

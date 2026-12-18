@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
 const exec = @import("../../lib/sys/exec.zig");
@@ -41,14 +42,21 @@ pub const Workspaces = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Workspaces){
+		.{ .spec = .{ .name = "focus", .summary = "Focus a workspace slot", .args = &.{catalog.i("focus")}, .safety = .safe }, .run = cmdFocus },
+		.{ .spec = .{ .name = "show", .summary = "Show a workspace by name", .args = &.{catalog.s("show")}, .safety = .safe }, .run = cmdShow },
+	};
+
 	pub fn provider(self: *Workspaces) hubmod.Provider {
 		return hubmod.Provider.of(Workspaces, "workspaces", self);
 	}
 
-	pub fn onCommand(self: *Workspaces, value: json.Value) void {
+	fn cmdFocus(self: *Workspaces, value: json.Value) void {
 		const focus_id = json.integer(json.field(value, "focus"));
 		if (focus_id > 0) self.focus(focus_id);
+	}
 
+	fn cmdShow(self: *Workspaces, value: json.Value) void {
 		const show_id = json.textAt(value, "show");
 		if (show_id.len > 0) self.show(show_id);
 	}

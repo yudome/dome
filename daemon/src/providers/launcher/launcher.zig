@@ -1,6 +1,7 @@
 const std = @import("std");
 const filesearch = @import("../files/search.zig");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const clipwatch = @import("clipwatch.zig");
 const cachepaths = @import("../../lib/sys/paths.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -355,11 +356,32 @@ pub const Launcher = struct {
 		return pageFilter(arena, rows.items, search);
 	}
 
+	pub const commands = [_]catalog.Command(Launcher){
+		.{ .spec = .{ .name = "query", .summary = "Set the launcher query, mode and grid filter", .args = &.{ catalog.s("query"), catalog.s("forced"), catalog.s("group"), catalog.b("all") }, .safety = .safe }, .run = cmdQuery },
+		.{ .spec = .{ .name = "save", .summary = "Save a launcher query", .args = &.{catalog.s("save")}, .safety = .safe }, .run = cmdSave },
+		.{ .spec = .{ .name = "history", .summary = "Record a launcher search term", .args = &.{catalog.s("history")}, .safety = .safe }, .run = cmdHistory },
+		.{ .spec = .{ .name = "place", .summary = "Store the launcher card position", .args = &.{ catalog.i("x"), catalog.i("y") }, .safety = .safe }, .run = cmdPlace },
+		.{ .spec = .{ .name = "remember", .summary = "Bump usage for a launcher entry", .args = &.{catalog.s("remember")}, .safety = .safe }, .run = cmdRemember },
+		.{ .spec = .{ .name = "clip", .summary = "Preview a clipboard entry", .args = &.{catalog.s("clip")}, .safety = .safe }, .run = cmdClip },
+		.{ .spec = .{ .name = "copyClip", .summary = "Copy a clipboard entry", .args = &.{catalog.s("copyClip")}, .safety = .safe }, .run = cmdCopyClip },
+		.{ .spec = .{ .name = "activate", .summary = "Activate a launcher row or appearance value", .args = &.{catalog.s("activate")}, .safety = .safe }, .run = cmdActivate },
+		.{ .spec = .{ .name = "copyText", .summary = "Copy launcher text to the clipboard", .args = &.{catalog.s("copyText")}, .safety = .safe }, .run = cmdCopyText },
+		.{ .spec = .{ .name = "kill", .summary = "Signal a process by pid", .args = &.{catalog.i("kill")}, .safety = .confirm }, .run = cmdKill },
+		.{ .spec = .{ .name = "clips", .summary = "Refresh the clipboard list", .args = &.{catalog.b("clips")}, .safety = .safe }, .run = cmdClips },
+		.{ .spec = .{ .name = "opened", .summary = "Mark the launcher as opened", .args = &.{catalog.b("opened")}, .safety = .safe }, .run = cmdOpened },
+		.{ .spec = .{ .name = "rebuildFiles", .summary = "Rebuild the file index", .args = &.{catalog.b("rebuildFiles")}, .safety = .safe }, .run = cmdRebuildFiles },
+		.{ .spec = .{ .name = "clipMore", .summary = "Load more clipboard entries", .args = &.{catalog.b("clipMore")}, .safety = .safe }, .run = cmdClipMore },
+		.{ .spec = .{ .name = "filesMore", .summary = "Load more file results", .args = &.{catalog.b("filesMore")}, .safety = .safe }, .run = cmdFilesMore },
+		.{ .spec = .{ .name = "drag", .summary = "Toggle window dragging while the launcher is open", .args = &.{catalog.b("drag")}, .safety = .safe }, .run = cmdDrag },
+		.{ .spec = .{ .name = "power", .summary = "Run a configured power action", .args = &.{catalog.i("power")}, .safety = .confirm }, .run = cmdPower },
+		.{ .spec = .{ .name = "wake", .summary = "Wake a launcher instance through its socket", .args = &.{ catalog.s("sock"), catalog.i("pid"), catalog.s("path") }, .safety = .safe }, .run = cmdWake },
+	};
+
 	pub fn provider(self: *Launcher) hubmod.Provider {
 		return hubmod.Provider.of(Launcher, "launcher", self);
 	}
 
-	pub fn onCommand(self: *Launcher, value: json.Value) void {
+	fn cmdQuery(self: *Launcher, value: json.Value) void {
 		if (json.field(value, "query") != null) {
 			self.setQuery(
 				json.textAt(value, "query"),
@@ -368,48 +390,80 @@ pub const Launcher = struct {
 				json.flag(value, "all"),
 			);
 		}
+	}
 
+	fn cmdSave(self: *Launcher, value: json.Value) void {
 		const save = json.textAt(value, "save");
 		if (save.len > 0) self.saveQuery(save);
+	}
 
+	fn cmdHistory(self: *Launcher, value: json.Value) void {
 		const history = json.textAt(value, "history");
 		if (history.len > 0) self.addHistory(history);
+	}
 
+	fn cmdPlace(self: *Launcher, value: json.Value) void {
 		if (json.field(value, "place")) |at| self.setPlace(std.math.lossyCast(i32, @round(json.numberAt(at, "x"))), std.math.lossyCast(i32, @round(json.numberAt(at, "y"))));
+	}
 
+	fn cmdRemember(self: *Launcher, value: json.Value) void {
 		const remember_id = json.textAt(value, "remember");
 		if (remember_id.len > 0) self.remember(remember_id);
+	}
 
-		const clip = json.textAt(value, "clip");
-		if (json.field(value, "clip") != null) self.previewClip(clip);
+	fn cmdClip(self: *Launcher, value: json.Value) void {
+		if (json.field(value, "clip") != null) self.previewClip(json.textAt(value, "clip"));
+	}
 
+	fn cmdCopyClip(self: *Launcher, value: json.Value) void {
 		const copy = json.textAt(value, "copyClip");
 		if (copy.len > 0) self.copyClip(copy);
+	}
 
+	fn cmdActivate(self: *Launcher, value: json.Value) void {
 		const activate_id = json.textAt(value, "activate");
 		if (activate_id.len > 0) self.activate(activate_id);
+	}
 
-		const copy_text = json.textAt(value, "copyText");
-		if (json.field(value, "copyText") != null) self.copyText(copy_text);
+	fn cmdCopyText(self: *Launcher, value: json.Value) void {
+		if (json.field(value, "copyText") != null) self.copyText(json.textAt(value, "copyText"));
+	}
 
+	fn cmdKill(self: *Launcher, value: json.Value) void {
 		const kill = json.integer(json.field(value, "kill"));
 		if (kill > 0) self.killProcess(@intCast(kill));
+	}
 
+	fn cmdClips(self: *Launcher, value: json.Value) void {
 		if (json.flag(value, "clips")) self.refreshClips();
+	}
 
+	fn cmdOpened(self: *Launcher, value: json.Value) void {
 		if (json.flag(value, "opened")) self.opened();
+	}
 
+	fn cmdRebuildFiles(self: *Launcher, value: json.Value) void {
 		if (json.flag(value, "rebuildFiles")) self.rebuildFiles();
+	}
 
+	fn cmdClipMore(self: *Launcher, value: json.Value) void {
 		if (json.flag(value, "clipMore")) self.moreClip();
+	}
 
+	fn cmdFilesMore(self: *Launcher, value: json.Value) void {
 		if (json.flag(value, "filesMore")) self.moreFiles();
+	}
 
+	fn cmdDrag(self: *Launcher, value: json.Value) void {
 		if (json.field(value, "drag") != null) self.drag(json.flag(value, "drag"));
+	}
 
+	fn cmdPower(self: *Launcher, value: json.Value) void {
 		const power_index = json.integer(json.field(value, "power"));
 		if (json.field(value, "power") != null and power_index >= 0) self.power(@intCast(power_index));
+	}
 
+	fn cmdWake(self: *Launcher, value: json.Value) void {
 		if (json.field(value, "wake")) |target| {
 			self.wake(
 				json.textAt(target, "sock"),
@@ -1553,15 +1607,7 @@ fn detailOf(arena: Allocator, row: Row) ![]const u8 {
 }
 
 fn rowScore(arena: Allocator, row: Row, search: []const u8) ?f64 {
-	var best: ?f64 = fuzzyScore(arena, row.name, search);
-
-	for (row.keywords) |keyword| {
-		const score = (fuzzyScore(arena, keyword, search) orelse continue) * 0.5;
-
-		best = if (best) |value| @max(value, score) else score;
-	}
-
-	return best;
+	return rank.rowScore(arena, row.name, row.keywords, search);
 }
 
 test "the caffeine query toggles and takes a span" {

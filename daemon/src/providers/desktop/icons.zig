@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const appsmod = @import("apps.zig");
 const iconsmod = @import("../../lib/desktop/icons.zig");
 const json = @import("../../lib/text/json.zig");
@@ -45,15 +46,22 @@ pub const Icons = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Icons){
+		.{ .spec = .{ .name = "want", .summary = "Queue missing icon names for lookup", .args = &.{catalog.a("want")}, .safety = .safe }, .run = cmdWant },
+		.{ .spec = .{ .name = "pid", .summary = "Identify a desktop app by process id", .args = &.{catalog.i("pid")}, .safety = .safe }, .run = cmdPid },
+	};
+
 	pub fn provider(self: *Icons) hubmod.Provider {
 		return hubmod.Provider.of(Icons, "icons", self);
 	}
 
-	pub fn onCommand(self: *Icons, value: json.Value) void {
+	fn cmdWant(self: *Icons, value: json.Value) void {
 		if (json.field(value, "want")) |list| {
 			for (json.list(list)) |item| self.want(json.text(item));
 		}
+	}
 
+	fn cmdPid(self: *Icons, value: json.Value) void {
 		const pid = json.integer(json.field(value, "pid"));
 		if (pid > 0) self.wantPid(pid);
 	}

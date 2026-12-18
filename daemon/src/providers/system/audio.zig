@@ -1,6 +1,7 @@
 const std = @import("std");
 const Settings = @import("../../services/settings.zig").Settings;
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const iconsmod = @import("../../lib/desktop/icons.zig");
 const exec = @import("../../lib/sys/exec.zig");
@@ -132,35 +133,51 @@ pub const Audio = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Audio){
+		.{ .spec = .{ .name = "volume", .summary = "Set a node volume", .args = &.{ catalog.i("id"), catalog.nr("level", 0, 1) }, .safety = .safe }, .run = cmdVolume },
+		.{ .spec = .{ .name = "mute", .summary = "Mute or unmute a node", .args = &.{ catalog.i("id"), catalog.b("muted") }, .safety = .safe }, .run = cmdMute },
+		.{ .spec = .{ .name = "default", .summary = "Set the default output node", .args = &.{catalog.i("id")}, .safety = .safe }, .run = cmdDefault },
+		.{ .spec = .{ .name = "watch", .summary = "Toggle live volume sampling", .args = &.{catalog.b("on")}, .safety = .safe }, .run = cmdWatch },
+		.{ .spec = .{ .name = "step", .summary = "Nudge the default output volume", .args = &.{catalog.any("step")}, .safety = .safe }, .run = cmdStep },
+	};
+
 	pub fn provider(self: *Audio) hubmod.Provider {
 		return hubmod.Provider.of(Audio, "audio", self);
 	}
 
-	pub fn onCommand(self: *Audio, value: json.Value) void {
+	fn cmdVolume(self: *Audio, value: json.Value) void {
 		if (json.field(value, "volume")) |target| {
 			const id = json.integer(json.field(target, "id"));
 			const level = json.numberAt(target, "level");
 
 			if (id > 0) self.setVolume(id, level);
 		}
+	}
 
+	fn cmdMute(self: *Audio, value: json.Value) void {
 		if (json.field(value, "mute")) |target| {
 			const id = json.integer(json.field(target, "id"));
 			const muted = json.flag(target, "muted");
 
 			if (id > 0) self.setMute(id, muted);
 		}
+	}
 
+	fn cmdDefault(self: *Audio, value: json.Value) void {
 		if (json.field(value, "default")) |target| {
 			const id = json.integer(json.field(target, "id"));
 
 			if (id > 0) self.setDefault(id);
 		}
+	}
 
+	fn cmdWatch(self: *Audio, value: json.Value) void {
 		if (json.field(value, "watch")) |target| {
 			self.setWatch(json.flag(target, "on"));
 		}
+	}
 
+	fn cmdStep(self: *Audio, value: json.Value) void {
 		if (json.field(value, "step")) |target| {
 			const delta = switch (target) {
 				.integer, .float, .number_string => json.number(target),

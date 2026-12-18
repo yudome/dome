@@ -10,6 +10,7 @@ test {
 	_ = @import("lib/sys/sock.zig");
 	_ = @import("lib/desktop/wayland.zig");
 	_ = @import("core/ipc.zig");
+	_ = @import("core/catalog_test.zig");
 	_ = @import("providers/agents/opencode.zig");
 	_ = @import("providers/agents/codex.zig");
 	_ = @import("providers/agents/claude.zig");

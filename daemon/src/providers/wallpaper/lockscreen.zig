@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
@@ -45,13 +46,25 @@ pub const Lockscreen = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Lockscreen){
+		.{ .spec = .{ .name = "lock", .summary = "Lock the session", .args = &.{catalog.b("lock")}, .safety = .safe }, .run = cmdLock },
+		.{ .spec = .{ .name = "unlock", .summary = "Unlock the session", .args = &.{catalog.b("unlock")}, .safety = .safe }, .run = cmdUnlock },
+		.{ .spec = .{ .name = "power", .summary = "Suspend, reboot or power off", .args = &.{catalog.e("power", &.{ "suspend", "reboot", "poweroff" })}, .safety = .confirm }, .run = cmdPower },
+	};
+
 	pub fn provider(self: *Lockscreen) hubmod.Provider {
 		return hubmod.Provider.of(Lockscreen, "lockscreen", self);
 	}
 
-	pub fn onCommand(self: *Lockscreen, value: json.Value) void {
+	fn cmdLock(self: *Lockscreen, value: json.Value) void {
 		if (json.flag(value, "lock")) self.lock();
+	}
+
+	fn cmdUnlock(self: *Lockscreen, value: json.Value) void {
 		if (json.flag(value, "unlock")) self.unlock();
+	}
+
+	fn cmdPower(self: *Lockscreen, value: json.Value) void {
 		const verb = json.textAt(value, "power");
 		if (verb.len > 0) self.power(verb);
 	}

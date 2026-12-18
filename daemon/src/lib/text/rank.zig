@@ -22,6 +22,18 @@ pub fn fuzzyScore(arena: Allocator, text: []const u8, search: []const u8) ?f64 {
 	return fuzzyMatch(target, needle);
 }
 
+pub fn rowScore(arena: Allocator, name: []const u8, keywords: []const []const u8, search: []const u8) ?f64 {
+	var best: ?f64 = fuzzyScore(arena, name, search);
+
+	for (keywords) |keyword| {
+		const score = (fuzzyScore(arena, keyword, search) orelse continue) * 0.5;
+
+		best = if (best) |value| @max(value, score) else score;
+	}
+
+	return best;
+}
+
 pub fn fuzzyMatch(target: []const u8, needle: []const u8) ?f64 {
 	if (needle.len == 0) return 0;
 	if (std.mem.eql(u8, target, needle)) return 1000;

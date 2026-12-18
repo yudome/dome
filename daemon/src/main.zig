@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("core/hub.zig");
+const catalog = @import("core/catalog.zig");
 const ipc = @import("core/ipc.zig");
 const proc = @import("lib/sys/proc.zig");
 const sock = @import("lib/sys/sock.zig");
@@ -74,6 +75,7 @@ const Context = struct {
 	ink: *ink.Ink,
 	terminal: *terminal.Terminal,
 	subscriptions: *subscriptions.Subscriptions,
+	control: wallpaper.Control,
 	socket_path: []const u8,
 };
 
@@ -82,93 +84,16 @@ fn dismissThunk(ctx: *anyopaque, id: []const u8) void {
 	context.opencode.dismiss(id);
 }
 
-fn applyWallpaper(context: *Context, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
-	if (wallpaper.pluginId(path)) |id| {
-		var arena = std.heap.ArenaAllocator.init(context.allocator);
-		defer arena.deinit();
-		if (plugins.enabledWallpaper(context.io, arena.allocator(), id)) |found| {
-			context.wallpaper.save(path);
-			if (band > 0) context.ink.set(band, null);
-			context.ink.scene(true);
-			context.ink.sceneStill(id);
-			if (found.ink.len > 0) context.ink.paintAll(found.ink);
-			context.terminal.apply(id);
-		}
-	} else if (path.len > 0) {
-		if (output.len == 0) {
-			context.wallpaper.save(path);
-			if (context.terminal.active()) context.terminal.apply("");
-			context.ink.scene(false);
-		}
-		context.ink.apply(path, band, transition, fade, output);
-	}
-}
-
-fn callJson(context: *Context, arena: std.mem.Allocator, target: enum { theme, font }, args: anytype) void {
-	const body = std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(args, .{})}) catch return;
-	const parsed = json.parse(arena, body) catch return;
-
-	_ = switch (target) {
-		.theme => context.plugins.call("theme", parsed.value, arena),
-		.font => context.config.call("set", parsed.value, arena),
-	} catch {};
-}
-
-fn activateAppearance(context: *Context, id: []const u8) bool {
-	var arena_state = std.heap.ArenaAllocator.init(context.allocator);
-	defer arena_state.deinit();
-	const arena = arena_state.allocator();
-
-	if (std.mem.startsWith(u8, id, "wallpaper:")) {
-		applyWallpaper(context, id["wallpaper:".len..], 0, "", true, "");
-	} else if (std.mem.startsWith(u8, id, "color:")) {
-		callJson(context, arena, .theme, .{ .id = id["color:".len..] });
-	} else if (std.mem.startsWith(u8, id, "theme:")) {
-		const theme = id["theme:".len..];
-		callJson(context, arena, .theme, .{ .id = theme });
-
-		const rows = context.plugins.themeRows(arena) catch return true;
-		for (rows) |row| {
-			if (std.mem.eql(u8, row.id, theme) and row.background.len > 0) applyWallpaper(context, row.background, 0, "", true, "");
-		}
-	} else if (std.mem.startsWith(u8, id, "font:")) {
-		callJson(context, arena, .font, .{ .key = "fontFamily", .value = id["font:".len..] });
-	} else {
-		return false;
-	}
-
-	return true;
-}
-
 fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
 
 	if (json.field(value, "wallpaper")) |wp_cmd| {
-		if (json.field(wp_cmd, "apply")) |target| {
-			const fade = if (json.field(target, "fade")) |_| json.flag(target, "fade") else true;
-			applyWallpaper(context, json.textAt(target, "path"), json.integer(json.field(target, "band")), json.textAt(target, "transition"), fade, json.textAt(target, "output"));
-		}
-
-		const scene = context.terminal.active();
-		if (json.flag(wp_cmd, "scan")) context.wallpaper.reload();
-		const still = json.textAt(wp_cmd, "still");
-		if (still.len > 0) if (context.wallpaper.activePlugin(context.allocator)) |id| {
-			defer context.allocator.free(id);
-			if (std.mem.eql(u8, id, still)) context.ink.sceneStill(id);
-		};
-		if (json.field(wp_cmd, "play") != null) if (scene) context.terminal.play() else wayland.play();
-		if (json.field(wp_cmd, "settle") != null) if (scene) context.terminal.settle() else wayland.settle();
-		if (json.field(wp_cmd, "pause")) |paused| {
-			const flag = paused == .bool and paused.bool;
-			if (scene) context.terminal.pause(flag) else wayland.pause(flag);
-		}
-		if (json.field(wp_cmd, "frame")) |frame| context.ink.saveStill(json.textAt(frame, "path"), json.numberAt(frame, "t"));
-
+		catalog.dispatchCommand(wallpaper.Control, &context.control, wallpaper.Control.commands, wp_cmd);
 		return;
 	}
 
 	if (json.field(value, "launcher")) |launcher_cmd| {
-		if (activateAppearance(context, json.textAt(launcher_cmd, "activate"))) return;
+		if (context.control.activateAppearance(json.textAt(launcher_cmd, "activate"))) return;
 	}
 
 	context.hub.command(value);
@@ -178,7 +103,7 @@ fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json
 	const context: *Context = @ptrCast(@alignCast(ctx));
 
 	if (std.mem.eql(u8, target, "state") or std.mem.eql(u8, target, "ui")) return context.hub.syncSnapshot(alloc);
-	if (std.mem.eql(u8, target, "wallpaper") and isInkMethod(method)) return context.ink.call(method, args, alloc);
+	if (std.mem.eql(u8, target, "wallpaper") and catalog.hasCall(wallpaper.Control.calls, method)) return catalog.dispatchCall(wallpaper.Control, &context.control, wallpaper.Control.calls, method, args, alloc);
 	if (try context.hub.call(target, method, args, alloc)) |reply| return reply;
 
 	var inner: std.json.ObjectMap = .empty;
@@ -323,11 +248,6 @@ fn shotNote(ctx: *anyopaque, image: []const u8, body: []const u8, ms: i32, click
 fn networkOnline(ctx: *anyopaque) bool {
 	const net: *network.Network = @ptrCast(@alignCast(ctx));
 	return net.online();
-}
-
-fn isInkMethod(method: []const u8) bool {
-	for ([_][]const u8{ "filmstrip", "preview", "frame", "stats" }) |name| if (std.mem.eql(u8, method, name)) return true;
-	return false;
 }
 
 fn refreshThunk(ctx: *anyopaque) void {
@@ -589,6 +509,7 @@ fn run(io: std.Io) !void {
 
 
 	const windows_provider = try windows.Windows.create(allocator, io, hub);
+	apps_provider.onLaunch(.{ .ctx = windows_provider, .run = launcherLaunch });
 	try hub.add(windows_provider.provider());
 
 	const supervisor_provider = try supervisor.Supervisor.create(allocator, io, hub);
@@ -634,6 +555,15 @@ fn run(io: std.Io) !void {
 		.ink = ink_provider,
 		.terminal = terminal_engine,
 		.subscriptions = subscriptions_provider,
+		.control = .{
+			.allocator = allocator,
+			.io = io,
+			.wallpaper = wallpaper_provider,
+			.plugins = plugins_provider,
+			.config = config_settings,
+			.ink = ink_provider,
+			.terminal = terminal_engine,
+		},
 		.socket_path = socket_path,
 	};
 

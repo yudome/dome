@@ -3,6 +3,7 @@ const ipc = @import("ipc.zig");
 const fmt = @import("../lib/text/fmt.zig");
 const sleep = @import("../lib/sys/sleep.zig");
 const json = @import("../lib/text/json.zig");
+const catalog = @import("catalog.zig");
 
 /// Snapshots are full renders, so a burst of provider events only needs one of them: the last
 /// one wins. Everything queued behind a render collapses into the next pass.
@@ -23,26 +24,45 @@ pub const Provider = struct {
 	render: *const fn (ctx: *anyopaque, writer: *Writer) anyerror!void,
 	command: ?*const fn (ctx: *anyopaque, value: json.Value) void = null,
 	call: ?*const fn (ctx: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 = null,
+	catalog_commands: []const catalog.Spec = &.{},
+	catalog_calls: []const catalog.Spec = &.{},
 
-	/// Builds the vtable from `T`'s `render`, and its `onCommand` and `call` when it has them.
+	/// Builds the vtable from `T`'s `render`, and its `commands` and `calls` tables when it has them.
 	pub fn of(comptime T: type, key: []const u8, self: *T) Provider {
+		const has_commands = @hasDecl(T, "commands");
+		const has_calls = @hasDecl(T, "calls");
+		if (@hasDecl(T, "onCommand")) @compileError("declare a commands table instead of onCommand");
+		if (!has_calls and @hasDecl(T, "call")) @compileError("declare a calls table instead of call");
 		const Thunks = struct {
 			fn render(ctx: *anyopaque, writer: *Writer) anyerror!void {
 				return T.render(@ptrCast(@alignCast(ctx)), writer);
 			}
-			fn command(ctx: *anyopaque, value: json.Value) void {
-				T.onCommand(@ptrCast(@alignCast(ctx)), value);
+			fn commandTable(ctx: *anyopaque, value: json.Value) void {
+				const me: *T = @ptrCast(@alignCast(ctx));
+				catalog.dispatchCommand(T, me, T.commands, value);
 			}
-			fn call(ctx: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
-				return T.call(@ptrCast(@alignCast(ctx)), method, args, allocator);
+			fn callTable(ctx: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
+				const me: *T = @ptrCast(@alignCast(ctx));
+				return catalog.dispatchCall(T, me, T.calls, method, args, allocator);
+			}
+			fn callMethod(ctx: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
+				const me: *T = @ptrCast(@alignCast(ctx));
+				return T.call(me, method, args, allocator);
 			}
 		};
+		const command_ptr = if (has_commands) Thunks.commandTable else null;
+		const call_ptr = if (has_calls) blk: {
+			if (@hasDecl(T, "use_call") and T.use_call) break :blk Thunks.callMethod;
+			break :blk Thunks.callTable;
+		} else null;
 		return .{
 			.key = key,
 			.ctx = self,
 			.render = Thunks.render,
-			.command = if (@hasDecl(T, "onCommand")) Thunks.command else null,
-			.call = if (@hasDecl(T, "call")) Thunks.call else null,
+			.command = command_ptr,
+			.call = call_ptr,
+			.catalog_commands = if (has_commands) catalog.specsOf(T.commands) else if (@hasDecl(T, "command_specs")) T.command_specs else &.{},
+			.catalog_calls = if (has_calls) catalog.specsOf(T.calls) else if (@hasDecl(T, "call_specs")) T.call_specs else &.{},
 		};
 	}
 };
@@ -54,6 +74,7 @@ pub const Hub = struct {
 	io: Io,
 	providers: std.ArrayList(Provider) = .empty,
 	revision: std.atomic.Value(u64) = .init(0),
+	commands_version: std.atomic.Value(u64) = .init(0),
 	ipc: ?*ipc.Ipc = null,
 	publish_mutex: std.Io.Mutex = .init,
 	gap_mutex: std.Io.Mutex = .init,
@@ -64,6 +85,19 @@ pub const Hub = struct {
 
 	pub fn add(self: *Hub, provider: Provider) !void {
 		try self.providers.append(self.allocator, provider);
+		_ = self.commands_version.fetchAdd(1, .monotonic);
+	}
+
+	pub fn commands(self: *Hub, allocator: Allocator) ![]u8 {
+		return catalog.buildJson(self.providers.items, allocator);
+	}
+
+	pub fn visibleCommands(self: *Hub, allocator: Allocator) ![]u8 {
+		return catalog.buildVisibleJson(self.providers.items, allocator);
+	}
+
+	pub fn commandsVersion(self: *Hub) u64 {
+		return self.commands_version.load(.monotonic);
 	}
 
 	fn find(self: *Hub, key: []const u8) ?Provider {
@@ -388,11 +422,15 @@ test "a burst of publishes never renders faster than the gap" {
 const Echo = struct {
 	got: i64 = 0,
 
+	pub const commands = [_]catalog.Command(Echo){
+		.{ .spec = .{ .name = "set", .summary = "Set the echo value", .args = &.{catalog.i("set")}, .safety = .safe }, .run = cmdSet },
+	};
+
 	pub fn render(_: *Echo, writer: *Writer) !void {
 		try writer.writeAll("{}");
 	}
 
-	pub fn onCommand(self: *Echo, value: json.Value) void {
+	fn cmdSet(self: *Echo, value: json.Value) void {
 		self.got = json.integer(json.field(value, "set"));
 	}
 };

@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const capture = @import("../../lib/desktop/capture.zig");
 const glyphs = @import("../../lib/desktop/glyphs.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
@@ -177,6 +178,12 @@ pub const Screenshot = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Screenshot){
+		.{ .spec = .{ .name = "open", .summary = "Open the latest screenshot", .args = &.{catalog.b("open")}, .safety = .safe }, .run = cmdOpen },
+		.{ .spec = .{ .name = "dismiss", .summary = "Dismiss the screenshot preview", .args = &.{catalog.b("dismiss")}, .safety = .safe }, .run = cmdDismiss },
+		.{ .spec = .{ .name = "shot", .summary = "Take a full, region or OCR screenshot", .args = &.{catalog.e("shot", &.{ "full", "region", "ocr" })}, .safety = .confirm }, .run = cmdShot },
+	};
+
 	pub fn provider(self: *Screenshot) hubmod.Provider {
 		return hubmod.Provider.of(Screenshot, "screenshot", self);
 	}
@@ -190,16 +197,17 @@ pub const Screenshot = struct {
 		self.notes = notes;
 	}
 
-	pub fn onCommand(self: *Screenshot, value: json.Value) void {
-		const command = parseCommand(value);
-		if (command.dismiss) self.clear();
-		if (command.open) self.openLatest();
-		switch (command.shot) {
-			.full => self.enqueue(.full),
-			.region => self.enqueue(.region),
-			.ocr => self.enqueue(.ocr),
-			.none => {},
-		}
+	fn cmdOpen(self: *Screenshot, value: json.Value) void {
+		if (json.flag(value, "open")) self.openLatest();
+	}
+
+	fn cmdDismiss(self: *Screenshot, value: json.Value) void {
+		if (json.flag(value, "dismiss")) self.clear();
+	}
+
+	fn cmdShot(self: *Screenshot, value: json.Value) void {
+		const shot_text = json.textAt(value, "shot");
+		if (std.mem.eql(u8, shot_text, "full")) self.enqueue(.full) else if (std.mem.eql(u8, shot_text, "region")) self.enqueue(.region) else if (std.mem.eql(u8, shot_text, "ocr")) self.enqueue(.ocr);
 	}
 
 	fn enqueue(self: *Screenshot, shot: Shot) void {

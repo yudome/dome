@@ -2,6 +2,11 @@ const std = @import("std");
 const image = @import("../../lib/media/image.zig");
 const wayland = @import("../../lib/desktop/wayland.zig");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
+const json = @import("../../lib/text/json.zig");
+const inkmod = @import("ink.zig");
+const pluginsmod = @import("../plugins/plugins.zig");
+const configmod = @import("../settings/config.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const persist = @import("../../services/persist.zig");
@@ -84,6 +89,160 @@ pub const Hook = struct {
 	run: *const fn (ctx: *anyopaque) void,
 };
 
+const control_specs = struct {
+	const apply = catalog.Spec{ .name = "apply", .summary = "Apply a wallpaper file or plugin", .args = &.{ catalog.s("path"), catalog.s("transition"), catalog.s("output"), catalog.b("fade"), catalog.i("band") }, .safety = .safe };
+	const scan = catalog.Spec{ .name = "scan", .summary = "Rescan the wallpaper folder", .args = &.{catalog.b("scan")}, .safety = .safe };
+	const still = catalog.Spec{ .name = "still", .summary = "Show the saved still for a wallpaper plugin", .args = &.{catalog.s("still")}, .safety = .safe };
+	const play = catalog.Spec{ .name = "play", .summary = "Resume wallpaper playback", .args = &.{catalog.any("play")}, .safety = .safe };
+	const settle = catalog.Spec{ .name = "settle", .summary = "Settle animated wallpaper to its still", .args = &.{catalog.any("settle")}, .safety = .safe };
+	const pause = catalog.Spec{ .name = "pause", .summary = "Pause or resume wallpaper playback", .args = &.{catalog.b("pause")}, .safety = .safe };
+	const frame = catalog.Spec{ .name = "frame", .summary = "Save a still frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
+	const filmstrip = catalog.Spec{ .name = "filmstrip", .summary = "Extract filmstrip frames from a video wallpaper", .args = &.{catalog.s("path")}, .safety = .safe };
+	const preview = catalog.Spec{ .name = "preview", .summary = "Render a preview frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
+	const stats = catalog.Spec{ .name = "stats", .summary = "Read wallpaper renderer counters", .args = &.{}, .safety = .safe, .hidden = true };
+};
+
+pub const Control = struct {
+	allocator: Allocator,
+	io: Io,
+	wallpaper: *Wallpaper,
+	plugins: *pluginsmod.Plugins,
+	config: *configmod.Config,
+	ink: *inkmod.Ink,
+	terminal: *terminal.Terminal,
+
+	pub const commands = [_]catalog.Command(Control){
+		.{ .spec = control_specs.apply, .run = cmdApply },
+		.{ .spec = control_specs.scan, .run = cmdScan },
+		.{ .spec = control_specs.still, .run = cmdStill },
+		.{ .spec = control_specs.play, .run = cmdPlay },
+		.{ .spec = control_specs.settle, .run = cmdSettle },
+		.{ .spec = control_specs.pause, .run = cmdPause },
+		.{ .spec = control_specs.frame, .run = cmdFrame },
+	};
+
+	pub const calls = [_]catalog.Call(Control){
+		.{ .spec = control_specs.filmstrip, .run = callFilmstrip },
+		.{ .spec = control_specs.preview, .run = callPreview },
+		.{ .spec = control_specs.frame, .run = callFrame },
+		.{ .spec = control_specs.stats, .run = callStats },
+	};
+
+	fn applyWallpaper(self: *Control, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
+		if (pluginId(path)) |id| {
+			var arena = std.heap.ArenaAllocator.init(self.allocator);
+			defer arena.deinit();
+			if (pluginsmod.enabledWallpaper(self.io, arena.allocator(), id)) |found| {
+				self.wallpaper.save(path);
+				if (band > 0) self.ink.set(band, null);
+				self.ink.scene(true);
+				self.ink.sceneStill(id);
+				if (found.ink.len > 0) self.ink.paintAll(found.ink);
+				self.terminal.apply(id);
+			}
+		} else if (path.len > 0) {
+			if (output.len == 0) {
+				self.wallpaper.save(path);
+				if (self.terminal.active()) self.terminal.apply("");
+				self.ink.scene(false);
+			}
+			self.ink.apply(path, band, transition, fade, output);
+		}
+	}
+
+	fn callJson(self: *Control, arena: Allocator, target: enum { theme, font }, args: anytype) void {
+		const body = std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(args, .{})}) catch return;
+		const parsed = json.parse(arena, body) catch return;
+
+		_ = switch (target) {
+			.theme => self.plugins.call("theme", parsed.value, arena),
+			.font => self.config.call("set", parsed.value, arena),
+		} catch {};
+	}
+
+	pub fn activateAppearance(self: *Control, id: []const u8) bool {
+		var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena_state.deinit();
+		const arena = arena_state.allocator();
+
+		if (std.mem.startsWith(u8, id, "wallpaper:")) {
+			self.applyWallpaper(id["wallpaper:".len..], 0, "", true, "");
+		} else if (std.mem.startsWith(u8, id, "color:")) {
+			self.callJson(arena, .theme, .{ .id = id["color:".len..] });
+		} else if (std.mem.startsWith(u8, id, "theme:")) {
+			const theme = id["theme:".len..];
+			self.callJson(arena, .theme, .{ .id = theme });
+
+			const rows = self.plugins.themeRows(arena) catch return true;
+			for (rows) |row| {
+				if (std.mem.eql(u8, row.id, theme) and row.background.len > 0) self.applyWallpaper(row.background, 0, "", true, "");
+			}
+		} else if (std.mem.startsWith(u8, id, "font:")) {
+			self.callJson(arena, .font, .{ .key = "fontFamily", .value = id["font:".len..] });
+		} else {
+			return false;
+		}
+
+		return true;
+	}
+
+	fn cmdApply(self: *Control, value: json.Value) void {
+		if (json.field(value, "apply")) |target| {
+			const fade = if (json.field(target, "fade")) |_| json.flag(target, "fade") else true;
+			self.applyWallpaper(json.textAt(target, "path"), json.integer(json.field(target, "band")), json.textAt(target, "transition"), fade, json.textAt(target, "output"));
+		}
+	}
+
+	fn cmdScan(self: *Control, value: json.Value) void {
+		if (json.flag(value, "scan")) self.wallpaper.reload();
+	}
+
+	fn cmdStill(self: *Control, value: json.Value) void {
+		const still = json.textAt(value, "still");
+		if (still.len > 0) if (self.wallpaper.activePlugin(self.allocator)) |id| {
+			defer self.allocator.free(id);
+			if (std.mem.eql(u8, id, still)) self.ink.sceneStill(id);
+		};
+	}
+
+	fn cmdPlay(self: *Control, value: json.Value) void {
+		if (json.field(value, "play") == null) return;
+		if (self.terminal.active()) self.terminal.play() else wayland.play();
+	}
+
+	fn cmdSettle(self: *Control, value: json.Value) void {
+		if (json.field(value, "settle") == null) return;
+		if (self.terminal.active()) self.terminal.settle() else wayland.settle();
+	}
+
+	fn cmdPause(self: *Control, value: json.Value) void {
+		if (json.field(value, "pause")) |paused| {
+			const flag = paused == .bool and paused.bool;
+			if (self.terminal.active()) self.terminal.pause(flag) else wayland.pause(flag);
+		}
+	}
+
+	fn cmdFrame(self: *Control, value: json.Value) void {
+		if (json.field(value, "frame")) |frame| self.ink.saveStill(json.textAt(frame, "path"), json.numberAt(frame, "t"));
+	}
+
+	fn callFilmstrip(self: *Control, args: json.Value, alloc: Allocator) anyerror![]u8 {
+		return self.ink.call("filmstrip", args, alloc);
+	}
+
+	fn callPreview(self: *Control, args: json.Value, alloc: Allocator) anyerror![]u8 {
+		return self.ink.call("preview", args, alloc);
+	}
+
+	fn callFrame(self: *Control, args: json.Value, alloc: Allocator) anyerror![]u8 {
+		return self.ink.call("frame", args, alloc);
+	}
+
+	fn callStats(self: *Control, args: json.Value, alloc: Allocator) anyerror![]u8 {
+		return self.ink.call("stats", args, alloc);
+	}
+};
+
 pub const Wallpaper = struct {
 	allocator: Allocator,
 	io: Io,
@@ -116,7 +275,10 @@ pub const Wallpaper = struct {
 	}
 
 	pub fn provider(self: *Wallpaper) hubmod.Provider {
-		return hubmod.Provider.of(Wallpaper, "wallpaper", self);
+		var result = hubmod.Provider.of(Wallpaper, "wallpaper", self);
+		result.catalog_commands = catalog.specsOf(Control.commands);
+		result.catalog_calls = catalog.specsOf(Control.calls);
+		return result;
 	}
 
 

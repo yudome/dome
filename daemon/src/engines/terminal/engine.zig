@@ -1158,7 +1158,7 @@ test "the grid fills the logical output with whole cells" {
 	try std.testing.expectEqual([2]i64{ 1920, 1080 }, monitorLogical(arena.allocator(), raw));
 }
 
-fn testFrame(io: Io, terminal: *Terminal, want: []const u8) ![]u8 {
+fn testFrame(io: Io, terminal: *Terminal, want: []const u8, running: ?*bool) ![]u8 {
 	var buffer: [64]u8 = undefined;
 	var connection = try sock.Connection.connect(terminal.socket, &buffer);
 	defer connection.close();
@@ -1171,7 +1171,14 @@ fn testFrame(io: Io, terminal: *Terminal, want: []const u8) ![]u8 {
 		const frame = try readFrame(std.testing.allocator, connection.fd);
 		const text = try frameText(std.testing.allocator, frame);
 		std.testing.allocator.free(frame);
-		if (std.mem.indexOf(u8, text, want) != null) return text;
+		if (std.mem.indexOf(u8, text, want) != null) {
+			if (running) |out| {
+				terminal.mutex.lockUncancelable(terminal.io);
+				out.* = terminal.pid != 0 and !terminal.stopped;
+				terminal.mutex.unlock(terminal.io);
+			}
+			return text;
+		}
 		std.testing.allocator.free(text);
 	}
 	return error.NeverDrawn;
@@ -1270,7 +1277,8 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 	const terminal = &harness.terminal;
 	terminal.apply("scene");
 
-	const text = try testFrame(io, terminal, "|");
+	var running = false;
+	const text = try testFrame(io, terminal, "|", &running);
 	defer allocator.free(text);
 	var lines = std.mem.splitScalar(u8, text, '\n');
 	try std.testing.expectEqualStrings("hello    world", lines.next().?);
@@ -1286,9 +1294,6 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 	try std.testing.expectEqual(default_bg, std.mem.readInt(u32, frame[header_len + 8 ..][0..4], .little));
 	try std.testing.expectEqual(default_fg, std.mem.readInt(u32, frame[header_len + 9 * cell_len + 4 ..][0..4], .little));
 
-	terminal.mutex.lockUncancelable(io);
-	const running = terminal.pid != 0 and !terminal.stopped;
-	terminal.mutex.unlock(io);
 	try std.testing.expect(running);
 }
 
@@ -1309,7 +1314,7 @@ test "reverse video, wide characters and graphemes land in the right cells" {
 	const terminal = &harness.terminal;
 	terminal.apply("scene");
 
-	const text = try testFrame(io, terminal, "|");
+	const text = try testFrame(io, terminal, "|", null);
 	defer allocator.free(text);
 	const frame = terminal.latest(allocator).?;
 	defer allocator.free(frame);
@@ -1348,7 +1353,7 @@ test "the torus example draws the same grid its own text mode prints" {
 	const terminal = &harness.terminal;
 	terminal.apply("ascii-torus");
 
-	const drawn = try testFrame(io, terminal, "@");
+	const drawn = try testFrame(io, terminal, "@", null);
 	defer allocator.free(drawn);
 
 	const exec = @import("../../lib/sys/exec.zig");
