@@ -1,7 +1,7 @@
 use lupa_core::ids::AgentId;
 use lupa_core::proto::{InputOp, op};
 
-use crate::keys::{Chord, KeyError, TextPlan, parse_chord, parse_key, plan_text};
+use crate::keys::{Chord, KeyError, parse_chord, parse_key};
 use crate::motion::{Curve, Point, Preset, Stepper};
 
 pub const DEFAULT_REFRESH_HZ: f32 = 120.0;
@@ -34,7 +34,7 @@ pub enum Op {
     Move { to: Point, preset: Preset },
     Click(Button),
     Double(Button),
-    Drag { from: Point, to: Point },
+    Drag { from: Point, to: Point, preset: Preset },
     Scroll { dx: f32, dy: f32 },
     Key(Chord),
     KeyDown(u16),
@@ -68,8 +68,8 @@ impl Batch {
         self
     }
 
-    pub fn drag(mut self, from: Point, to: Point) -> Self {
-        self.ops.push(Op::Drag { from, to });
+    pub fn drag(mut self, from: Point, to: Point, preset: Preset) -> Self {
+        self.ops.push(Op::Drag { from, to, preset });
         self
     }
 
@@ -135,11 +135,11 @@ impl Batch {
                         sink.button(*button, false, clock_ms);
                     }
                 }
-                Op::Drag { from, to } => {
+                Op::Drag { from, to, preset } => {
                     sink.move_to(from.x, from.y, clock_ms);
                     sink.button(Button::Left, true, clock_ms);
                     let stepper =
-                        Stepper::new(*from, *to, target_width, Curve::default(), refresh_hz);
+                        Stepper::new(*from, *to, target_width, Curve::new(*preset), refresh_hz);
                     let duration = stepper.duration_ms();
                     for sample in stepper {
                         sink.move_to(sample.pos.x, sample.pos.y, clock_ms + sample.at_ms);
@@ -161,21 +161,7 @@ impl Batch {
                 }
                 Op::KeyDown(code) => sink.key(*code, true, clock_ms),
                 Op::KeyUp(code) => sink.key(*code, false, clock_ms),
-                Op::Text(text) => match plan_text(text) {
-                    TextPlan::Keys(strokes) => {
-                        for stroke in strokes {
-                            if stroke.shift {
-                                sink.key(42, true, clock_ms);
-                            }
-                            sink.key(stroke.code, true, clock_ms);
-                            sink.key(stroke.code, false, clock_ms);
-                            if stroke.shift {
-                                sink.key(42, false, clock_ms);
-                            }
-                        }
-                    }
-                    TextPlan::Clipboard => sink.paste(text, clock_ms),
-                },
+                Op::Text(text) => sink.paste(text, clock_ms),
                 Op::WaitForChange { timeout_ms } => {
                     sink.wait_for_change(*timeout_ms, clock_ms);
                 }
@@ -351,7 +337,7 @@ mod tests {
             .move_to(Point::new(1.0, 2.0), Preset::Fast)
             .click(Button::Left)
             .double(Button::Right)
-            .drag(Point::new(3.0, 4.0), Point::new(5.0, 6.0))
+            .drag(Point::new(3.0, 4.0), Point::new(5.0, 6.0), Preset::Fast)
             .scroll(0.0, -3.0)
             .key("ctrl+shift+t")
             .unwrap()
@@ -375,7 +361,8 @@ mod tests {
             batch.ops()[3],
             Op::Drag {
                 from: Point::new(3.0, 4.0),
-                to: Point::new(5.0, 6.0)
+                to: Point::new(5.0, 6.0),
+                preset: Preset::Fast
             }
         );
         assert_eq!(batch.ops()[4], Op::Scroll { dx: 0.0, dy: -3.0 });
@@ -488,7 +475,7 @@ mod tests {
     fn emit_drag_presses_moves_releases() {
         let from = Point::new(10.0, 10.0);
         let to = Point::new(110.0, 60.0);
-        let batch = Batch::new().drag(from, to);
+        let batch = Batch::new().drag(from, to, Preset::Fast);
         let mut sink = RecordingSink::default();
         batch.emit(Point::new(500.0, 500.0), 24.0, 120.0, &mut sink);
         assert_eq!(sink.events.first().unwrap(), &Event::Move(10.0, 10.0, 0.0));
@@ -558,22 +545,17 @@ mod tests {
     }
 
     #[test]
-    fn emit_type_text_ascii_and_paste() {
+    fn emit_type_text_goes_through_compositor_text() {
         let batch = Batch::new().type_text("A!").type_text("caf\u{e9}");
         let mut sink = RecordingSink::default();
         batch.emit(Point::default(), 24.0, 120.0, &mut sink);
-        let expected = vec![
-            Event::Key(42, true, 0.0),
-            Event::Key(30, true, 0.0),
-            Event::Key(30, false, 0.0),
-            Event::Key(42, false, 0.0),
-            Event::Key(42, true, 0.0),
-            Event::Key(2, true, 0.0),
-            Event::Key(2, false, 0.0),
-            Event::Key(42, false, 0.0),
-            Event::Paste("caf\u{e9}".to_owned(), 0.0),
-        ];
-        assert_eq!(sink.events, expected);
+        assert_eq!(
+            sink.events,
+            vec![
+                Event::Paste("A!".to_owned(), 0.0),
+                Event::Paste("caf\u{e9}".to_owned(), 0.0),
+            ]
+        );
     }
 
     #[test]
@@ -651,14 +633,12 @@ mod tests {
                 (op::KEY_DOWN, 46),
                 (op::KEY_UP, 46),
                 (op::KEY_UP, 29),
-                (op::KEY_DOWN, 42),
-                (op::KEY_DOWN, 30),
-                (op::KEY_UP, 30),
-                (op::KEY_UP, 42),
-                (op::KEY_DOWN, 48),
-                (op::KEY_UP, 48),
+                (op::TEXT, 0),
+                (op::BARRIER, 0),
             ]
         );
+        assert_eq!(ops[4].reserved, 2);
+        assert_eq!(&ops[4].payload[..2], b"Ab");
     }
 
     #[test]
@@ -710,7 +690,7 @@ mod tests {
 
     #[test]
     fn encode_drag_emits_press_and_release() {
-        let batch = Batch::new().drag(Point::new(0.0, 0.0), Point::new(50.0, 0.0));
+        let batch = Batch::new().drag(Point::new(0.0, 0.0), Point::new(50.0, 0.0), Preset::Balanced);
         let mut ops = Vec::new();
         batch.encode(AgentId(1), 1, &mut ops);
         let down = ops
@@ -724,5 +704,34 @@ mod tests {
         assert!(ops[up].timestamp_ns > 0);
         assert_eq!(ops[up].x, 50.0);
         assert_eq!(ops[up].y, 0.0);
+    }
+
+    #[test]
+    fn drag_preset_controls_motion_duration() {
+        let from = Point::new(0.0, 0.0);
+        let to = Point::new(50.0, 0.0);
+        let emit = |preset| {
+            let batch = Batch::new().drag(from, to, preset);
+            let mut sink = RecordingSink::default();
+            batch.emit(from, 24.0, 120.0, &mut sink);
+            sink.events
+        };
+        let instant = emit(Preset::Instant);
+        let fast = emit(Preset::Fast);
+        let balanced = emit(Preset::Balanced);
+        let instant_moves: Vec<&Event> = instant
+            .iter()
+            .filter(|event| matches!(event, Event::Move(..)))
+            .collect();
+        assert_eq!(instant_moves.len(), 2);
+        assert_eq!(*instant_moves[0], Event::Move(from.x, from.y, 0.0));
+        assert_eq!(*instant_moves[1], Event::Move(to.x, to.y, 0.0));
+        assert!(instant.iter().all(|event| event.at() == 0.0));
+        let duration = |events: &[Event]| match events.last().unwrap() {
+            Event::Button(Button::Left, false, at) => *at,
+            other => panic!("unexpected last event: {other:?}"),
+        };
+        assert!(duration(&fast) > 0.0);
+        assert!(duration(&balanced) > duration(&fast));
     }
 }

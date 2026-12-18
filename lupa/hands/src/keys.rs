@@ -327,28 +327,6 @@ pub fn stroke(c: char) -> Option<KeyStroke> {
     Some(stroke)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TextPlan {
-    Keys(Vec<KeyStroke>),
-    Clipboard,
-}
-
-pub const PASTE_THRESHOLD: usize = 64;
-
-pub fn plan_text(text: &str) -> TextPlan {
-    if text.chars().count() > PASTE_THRESHOLD {
-        return TextPlan::Clipboard;
-    }
-    let mut keys = Vec::with_capacity(text.len());
-    for c in text.chars() {
-        match stroke(c) {
-            Some(stroke) => keys.push(stroke),
-            None => return TextPlan::Clipboard,
-        }
-    }
-    TextPlan::Keys(keys)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,28 +477,4 @@ mod tests {
         assert_eq!(stroke('\u{1b}'), None);
     }
 
-    #[test]
-    fn text_plan_routes() {
-        let TextPlan::Keys(keys) = plan_text("Hi!") else {
-            panic!("expected keys");
-        };
-        assert_eq!(
-            keys,
-            vec![
-                KeyStroke::new(35, true),
-                KeyStroke::new(23, false),
-                KeyStroke::new(2, true),
-            ]
-        );
-        assert_eq!(plan_text("caf\u{e9}"), TextPlan::Clipboard);
-        assert!(matches!(
-            plan_text(&"a".repeat(PASTE_THRESHOLD)),
-            TextPlan::Keys(_)
-        ));
-        assert_eq!(
-            plan_text(&"a".repeat(PASTE_THRESHOLD + 1)),
-            TextPlan::Clipboard
-        );
-        assert!(matches!(plan_text(""), TextPlan::Keys(keys) if keys.is_empty()));
-    }
 }

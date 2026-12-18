@@ -13,7 +13,7 @@ pub use client::{
 };
 pub use dictation::{Delta, Dictation};
 pub use keys::{
-    Chord, KeyError, KeyStroke, Mods, PASTE_THRESHOLD, TextPlan, parse_chord, parse_key, plan_text,
+    Chord, KeyError, KeyStroke, Mods, parse_chord, parse_key,
     stroke,
 };
 pub use motion::{Curve, Point, Preset, Sample, Stepper, fitts_ms, min_jerk};

@@ -252,7 +252,7 @@ fn in_memory_pipe_full_round_trip() {
         assert_eq!(batch.ops()[2], Op::Double(Button::Left));
         assert_eq!(
             batch.ops()[3],
-            Op::Drag { from: Point::new(1.0, 2.0), to: Point::new(3.0, 4.0) }
+            Op::Drag { from: Point::new(1.0, 2.0), to: Point::new(3.0, 4.0), preset: Preset::Balanced }
         );
         assert_eq!(batch.ops()[4], Op::Scroll { dx: 5.0, dy: -5.0 });
         assert!(matches!(batch.ops()[5], Op::Key(_)));

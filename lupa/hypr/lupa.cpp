@@ -4,6 +4,7 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/devices/IKeyboard.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/config/values/types/FloatValue.hpp>
@@ -378,15 +379,13 @@ struct AgentState {
     std::set<uint32_t>       heldMods;
     uint32_t                 modsDepressed = 0;
     bool                     pointerInside = false;
-    bool                     handover = false;
-    bool                     deferred = false;
-    bool                     allowDefer = true;
+    WP<CWLSurfaceResource>   fallbackPointerSurface;
+    WP<CWLSurfaceResource>   fallbackKeyboardSurface;
     std::weak_ptr<AgentState> self;
     std::string              pasteBuffer;
 };
 
 static std::vector<std::shared_ptr<AgentState>> g_agents;
-static int g_injectDepth = 0;
 static wl_event_source* g_listenSource = nullptr;
 static int g_listenFd = -1;
 static int g_fifoFd = -1;
@@ -1286,50 +1285,6 @@ static bool decodeUtf8Text(const std::string& text, std::vector<uint32_t>& out) 
     return true;
 }
 
-static Stroke fallbackAsciiStroke(uint32_t cp) {
-    static const uint32_t lowerCodes[] = {16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 30, 31, 32, 33, 34, 35, 36, 37, 38, 44, 45, 46, 47, 48, 49, 50};
-    if (cp >= 'a' && cp <= 'z')
-        return {lowerCodes[cp - 'a'], false, true};
-    if (cp >= 'A' && cp <= 'Z')
-        return {lowerCodes[cp - 'A'], true, true};
-    if (cp >= '1' && cp <= '9')
-        return {static_cast<uint32_t>(2 + (cp - '1')), false, true};
-    if (cp == '0')
-        return {11, false, true};
-    if (cp == ' ')
-        return {57, false, true};
-    if (cp == '\n')
-        return {28, false, true};
-    if (cp == '\t')
-        return {15, false, true};
-    if (cp == '\b')
-        return {14, false, true};
-    return {};
-}
-
-static Stroke strokeForKeymap(xkb_keymap* keymap, uint32_t cp) {
-    if (cp == '\n')
-        return {28, false, true};
-    if (cp == '\t')
-        return {15, false, true};
-    if (cp == '\b')
-        return {14, false, true};
-    if (!keymap)
-        return fallbackAsciiStroke(cp);
-    const xkb_keysym_t wanted = xkb_utf32_to_keysym(cp);
-    if (wanted == XKB_KEY_NoSymbol)
-        return {};
-    for (xkb_keycode_t keycode = 8; keycode <= 255; ++keycode) {
-        for (xkb_level_index_t level = 0; level < 2; ++level) {
-            const xkb_keysym_t* syms = nullptr;
-            const int count = xkb_keymap_key_get_syms_by_level(keymap, keycode, 0, level, &syms);
-            if (count > 0 && syms && syms[0] == wanted)
-                return {static_cast<uint32_t>(keycode - 8), level == 1, true};
-        }
-    }
-    return {};
-}
-
 static xkb_context* g_xkbContext = nullptr;
 static xkb_keymap* g_xkbKeymap = nullptr;
 static int g_keymapFd = -1;
@@ -1584,21 +1539,141 @@ class Injector {
   public:
     virtual ~Injector() = default;
     virtual int apply(AgentState& agent, PHLWINDOW window, const lupa_input_op& op, uint32_t& error) = 0;
+    virtual int applyText(AgentState& agent, PHLWINDOW window, const lupa_input_op& op, const std::string& text, uint32_t& error) = 0;
     virtual void releaseHeld(AgentState& agent, PHLWINDOW window) = 0;
 };
 
-struct DeferredKeyboardContext {
-    SP<CWLSurfaceResource>    target;
-    SP<CWLSurfaceResource>    previous;
-    PHLWINDOWREF               window;
-    lupa_input_op              op{};
-    std::shared_ptr<AgentState> holder;
-    uint32_t                   applyError = 0;
+static constexpr size_t LUPA_MAX_TEMP_KEYS = 200;
+
+static int writeKeymapTextFd(const std::string& text) {
+    const int fd = memfd_create("lupa-keymap", MFD_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    const size_t length = text.size() + 1;
+    if (ftruncate(fd, static_cast<off_t>(length)) != 0) {
+        close(fd);
+        return -1;
+    }
+    size_t offset = 0;
+    while (offset < length) {
+        const ssize_t written = pwrite(fd, text.c_str() + offset, length - offset, static_cast<off_t>(offset));
+        if (written < 0 && errno == EINTR)
+            continue;
+        if (written <= 0) {
+            close(fd);
+            return -1;
+        }
+        offset += static_cast<size_t>(written);
+    }
+    return fd;
+}
+
+static bool codepointKeysymName(uint32_t cp, std::string& out) {
+    xkb_keysym_t keysym = XKB_KEY_NoSymbol;
+    if (cp == '\n' || cp == '\r')
+        keysym = XKB_KEY_Return;
+    else if (cp == '\t')
+        keysym = XKB_KEY_Tab;
+    else if (cp == '\b')
+        keysym = XKB_KEY_BackSpace;
+    else
+        keysym = xkb_utf32_to_keysym(cp);
+    if (keysym == XKB_KEY_NoSymbol)
+        return false;
+    char name[64];
+    const int count = xkb_keysym_get_name(keysym, name, sizeof(name));
+    if (count <= 0 || count >= static_cast<int>(sizeof(name)))
+        return false;
+    out.assign(name, static_cast<size_t>(count));
+    return true;
+}
+
+struct TypingSegment {
+    std::string           keymap;
+    std::vector<uint32_t> evdev;
 };
 
-struct SavedPointerFocus {
-    SP<CWLSurfaceResource> surface;
-    Vector2D               local{0.0, 0.0};
+static bool buildTypingSegments(const std::string& text, std::vector<TypingSegment>& out, uint32_t& error) {
+    out.clear();
+    std::vector<uint32_t> codepoints;
+    if (!decodeUtf8Text(text, codepoints)) {
+        error = LUPA_ERR_BAD_TEXT;
+        return false;
+    }
+    size_t pos = 0;
+    while (pos < codepoints.size()) {
+        std::unordered_map<uint32_t, uint32_t> index;
+        std::vector<uint32_t> unique;
+        std::vector<uint32_t> evdevs;
+        while (pos < codepoints.size()) {
+            const uint32_t cp = codepoints[pos];
+            auto it = index.find(cp);
+            if (it == index.end()) {
+                if (unique.size() >= LUPA_MAX_TEMP_KEYS)
+                    break;
+                const uint32_t idx = static_cast<uint32_t>(unique.size());
+                index.emplace(cp, idx);
+                unique.push_back(cp);
+                it = index.find(cp);
+            }
+            evdevs.push_back(1u + it->second);
+            ++pos;
+        }
+        if (unique.empty()) {
+            error = LUPA_ERR_UNMAPPABLE;
+            return false;
+        }
+        std::string keymap = "xkb_keymap {\n xkb_keycodes \"lupa\" {\n  minimum = 8;\n  maximum = 255;\n";
+        for (size_t i = 0; i < unique.size(); ++i) {
+            char line[64];
+            snprintf(line, sizeof(line), "  <K%03zu> = %zu;\n", i, 9 + i);
+            keymap += line;
+        }
+        keymap += " };\n xkb_types \"lupa\" {\n  type \"ONE_LEVEL\" {\n   modifiers = none;\n   level_name[Level1] = \"Any\";\n  };\n };\n xkb_compatibility \"lupa\" {\n  interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };\n };\n xkb_symbols \"lupa\" {\n";
+        for (size_t i = 0; i < unique.size(); ++i) {
+            std::string name;
+            if (!codepointKeysymName(unique[i], name)) {
+                error = LUPA_ERR_UNMAPPABLE;
+                return false;
+            }
+            char line[512];
+            snprintf(line, sizeof(line), "  key <K%03zu> { [ %s ] };\n", i, name.c_str());
+            keymap += line;
+        }
+        keymap += " };\n};\n";
+        xkb_context* ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        if (!ctx) {
+            error = LUPA_ERR_UNMAPPABLE;
+            return false;
+        }
+        xkb_keymap* compiled = xkb_keymap_new_from_string(ctx, keymap.c_str(), XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        xkb_context_unref(ctx);
+        if (!compiled) {
+            error = LUPA_ERR_UNMAPPABLE;
+            return false;
+        }
+        xkb_keymap_unref(compiled);
+        out.push_back(TypingSegment{std::move(keymap), std::move(evdevs)});
+    }
+    error = 0;
+    return true;
+}
+
+class LupaTempKeyboard : public IKeyboard {
+  public:
+    LupaTempKeyboard(const std::string& text, int fd) {
+        m_xkbKeymapV1String = text;
+        m_xkbKeymapV1FD = CFileDescriptor(fd);
+    }
+    uint32_t getCapabilities() override {
+        return HID_INPUT_CAPABILITY_KEYBOARD;
+    }
+    bool isVirtual() const override {
+        return true;
+    }
+    SP<Aquamarine::IKeyboard> aq() override {
+        return SP<Aquamarine::IKeyboard>{};
+    }
 };
 
 class HandoverInjector : public Injector {
@@ -1612,25 +1687,34 @@ class HandoverInjector : public Injector {
         return surface;
     }
 
-    static Vector2D localOnSurface(const SP<CWLSurfaceResource>& surface, const Vector2D& global) {
-        if (!surface)
-            return {0.0, 0.0};
-        auto wlSurface = Desktop::View::CWLSurface::fromResource(surface);
-        if (!wlSurface)
-            return {0.0, 0.0};
-        auto view = wlSurface->view();
-        if (!view)
-            return {0.0, 0.0};
-        auto box = view->logicalBox();
-        if (!box)
-            return {0.0, 0.0};
-        return global - box->pos();
+    static std::vector<SP<CWLPointerResource>> pointersFor(wl_client* client) {
+        std::vector<SP<CWLPointerResource>> out;
+        if (!g_pSeatManager || !client)
+            return out;
+        auto seat = g_pSeatManager->seatResourceForClient(client);
+        if (!seat)
+            return out;
+        for (auto& weak : seat->m_pointers) {
+            auto ptr = weak.lock();
+            if (ptr && ptr->good())
+                out.push_back(ptr);
+        }
+        return out;
     }
 
-    static Vector2D currentPointerLocal(const SP<CWLSurfaceResource>& surface) {
-        if (!g_pInputManager)
-            return {0.0, 0.0};
-        return localOnSurface(surface, g_pInputManager->getMouseCoordsInternal());
+    static std::vector<SP<CWLKeyboardResource>> keyboardsFor(wl_client* client) {
+        std::vector<SP<CWLKeyboardResource>> out;
+        if (!g_pSeatManager || !client)
+            return out;
+        auto seat = g_pSeatManager->seatResourceForClient(client);
+        if (!seat)
+            return out;
+        for (auto& weak : seat->m_keyboards) {
+            auto keeb = weak.lock();
+            if (keeb && keeb->good())
+                out.push_back(keeb);
+        }
+        return out;
     }
 
     static uint32_t xkbBit(const char* name) {
@@ -1658,10 +1742,37 @@ class HandoverInjector : public Injector {
         return mods;
     }
 
-    static void pushMods(AgentState& agent) {
-        agent.modsDepressed = computeMods(agent);
-        if (g_pSeatManager)
-            g_pSeatManager->sendKeyboardMods(agent.modsDepressed, 0, 0, 0);
+    static void sendMods(AgentState& agent, const std::vector<SP<CWLKeyboardResource>>& keyboards) {
+        const uint32_t mods = computeMods(agent);
+        agent.modsDepressed = mods;
+        for (auto& keyboard : keyboards)
+            keyboard->sendMods(mods, 0, 0, 0);
+    }
+
+    static bool syntheticFocus(const SP<CWLSurfaceResource>& previous, bool keyboard) {
+        if (!previous || !g_pSeatManager)
+            return false;
+        auto focus = keyboard ? g_pSeatManager->m_state.keyboardFocus.lock() : g_pSeatManager->m_state.pointerFocus.lock();
+        if (!focus)
+            return true;
+        return focus->client() != previous->client();
+    }
+
+    static void ensureKeyboardFocus(AgentState& agent, const SP<CWLSurfaceResource>& target, const std::vector<SP<CWLKeyboardResource>>& keyboards) {
+        auto previous = agent.fallbackKeyboardSurface.lock();
+        if (previous == target)
+            return;
+        if (syntheticFocus(previous, true)) {
+            for (auto& old : keyboardsFor(previous->client()))
+                old->sendLeave();
+        }
+        wl_array keys;
+        wl_array_init(&keys);
+        for (auto& keyboard : keyboards)
+            keyboard->sendEnter(target, &keys);
+        wl_array_release(&keys);
+        agent.fallbackKeyboardSurface = target;
+        sendMods(agent, keyboards);
     }
 
     template <typename Fn>
@@ -1671,28 +1782,27 @@ class HandoverInjector : public Injector {
             error = LUPA_ERR_BAD_WINDOW;
             return false;
         }
-        auto& seat = g_pSeatManager;
-        auto  previous = seat->m_state.pointerFocus.lock();
-        const bool changed = previous != target;
-        SavedPointerFocus saved;
-        if (changed) {
-            saved.surface = previous;
-            if (previous)
-                saved.local = currentPointerLocal(previous);
-            ++g_injectDepth;
-            seat->setPointerFocus(target, local);
+        auto pointers = pointersFor(target->client());
+        if (pointers.empty()) {
+            error = LUPA_ERR_NO_FOCUS;
+            return false;
         }
-        seat->sendPointerMotion(nowMs(), local);
-        fn(target);
-        seat->sendPointerFrame();
-        if (changed) {
-            if (saved.surface)
-                seat->setPointerFocus(saved.surface, saved.local);
-            else
-                seat->setPointerFocus(nullptr, Vector2D{0.0, 0.0});
-            seat->resendEnterEvents();
-            --g_injectDepth;
+        auto previous = agent.fallbackPointerSurface.lock();
+        if (previous != target) {
+            if (syntheticFocus(previous, false)) {
+                for (auto& old : pointersFor(previous->client()))
+                    old->sendLeave();
+            }
+            for (auto& pointer : pointers)
+                pointer->sendEnter(target, local);
+            agent.fallbackPointerSurface = target;
         }
+        const uint32_t time = nowMs();
+        for (auto& pointer : pointers)
+            pointer->sendMotion(time, local);
+        fn(pointers, time);
+        for (auto& pointer : pointers)
+            pointer->sendFrame();
         error = 0;
         return true;
     }
@@ -1704,75 +1814,22 @@ class HandoverInjector : public Injector {
             error = LUPA_ERR_BAD_WINDOW;
             return false;
         }
-        auto& seat = g_pSeatManager;
-        auto  previous = seat->m_state.keyboardFocus.lock();
-        const bool changed = previous != target;
-        if (changed) {
-            agent.handover = true;
-            ++g_injectDepth;
-            seat->setKeyboardFocus(target);
-            seat->sendKeyboardMods(agent.modsDepressed, 0, 0, 0);
+        auto keyboards = keyboardsFor(target->client());
+        if (keyboards.empty()) {
+            error = LUPA_ERR_NO_FOCUS;
+            return false;
         }
-        fn(target);
-        if (changed) {
-            if (previous)
-                seat->setKeyboardFocus(previous);
-            else
-                seat->setKeyboardFocus(nullptr);
-            auto keyboard = seat->m_keyboard.lock();
-            if (keyboard) {
-                seat->sendKeyboardMods(keyboard->m_modifiersState.depressed, keyboard->m_modifiersState.latched, keyboard->m_modifiersState.locked,
-                                       keyboard->m_modifiersState.group);
-            }
-            seat->resendEnterEvents();
-            --g_injectDepth;
-        }
+        ensureKeyboardFocus(agent, target, keyboards);
+        fn(keyboards);
         error = 0;
         return true;
     }
 
-    static void sendKeyRaw(AgentState& agent, uint32_t evdev, bool down) {
-        g_pSeatManager->sendKeyboardKey(nowMs(), evdev, down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
-    }
-
-    static bool typeCodepoints(AgentState& agent, const std::vector<uint32_t>& codepoints, uint32_t& error) {
-        auto keyboard = g_pSeatManager ? g_pSeatManager->m_keyboard.lock() : SP<IKeyboard>{};
-        xkb_keymap* keymap = keyboard ? keyboard->m_xkbKeymap : nullptr;
-        if (!keymap)
-            keymap = g_xkbKeymap;
-        std::vector<Stroke> strokes;
-        strokes.reserve(codepoints.size());
-        for (const uint32_t cp : codepoints) {
-            Stroke stroke = strokeForKeymap(keymap, cp);
-            if (!stroke.valid) {
-                error = LUPA_ERR_UNMAPPABLE;
-                return false;
-            }
-            strokes.push_back(stroke);
-        }
-        (void)agent;
-        for (const auto& stroke : strokes) {
-            const bool transientShift = stroke.shift && !agent.keysDown.contains(42) && !agent.keysDown.contains(54);
-            if (transientShift) {
-                sendKeyRaw(agent, 42, true);
-                agent.heldMods.insert(42);
-                pushMods(agent);
-            }
-            sendKeyRaw(agent, stroke.code, true);
-            sendKeyRaw(agent, stroke.code, false);
-            if (transientShift) {
-                sendKeyRaw(agent, 42, false);
-                agent.heldMods.erase(42);
-                pushMods(agent);
-            }
-        }
-        error = 0;
-        return true;
-    }
-
-    static void applyKeyOp(AgentState& agent, const lupa_input_op& op) {
+    static void applyKeyOp(AgentState& agent, const std::vector<SP<CWLKeyboardResource>>& keyboards, const lupa_input_op& op) {
         const bool down = op.kind == LUPA_OP_KEY_DOWN;
-        sendKeyRaw(agent, op.code, down);
+        const uint32_t time = nowMs();
+        for (auto& keyboard : keyboards)
+            keyboard->sendKey(time, op.code, down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
         if (down)
             agent.keysDown.insert(op.code);
         else
@@ -1783,105 +1840,19 @@ class HandoverInjector : public Injector {
                 agent.heldMods.insert(op.code);
             else
                 agent.heldMods.erase(op.code);
-            pushMods(agent);
+            sendMods(agent, keyboards);
         }
     }
 
-    static bool validateCodepoints(const std::vector<uint32_t>& codepoints, uint32_t& error) {
-        auto keyboard = g_pSeatManager ? g_pSeatManager->m_keyboard.lock() : SP<IKeyboard>{};
-        xkb_keymap* keymap = keyboard ? keyboard->m_xkbKeymap : nullptr;
-        if (!keymap)
-            keymap = g_xkbKeymap;
-        for (const uint32_t cp : codepoints) {
-            if (!strokeForKeymap(keymap, cp).valid) {
-                error = LUPA_ERR_UNMAPPABLE;
-                return false;
-            }
+    static void restoreKeymap(const SP<CWLKeyboardResource>& keyboard) {
+        auto real = g_pSeatManager ? g_pSeatManager->m_keyboard.lock() : SP<IKeyboard>{};
+        if (real) {
+            keyboard->sendKeymap(real);
+            return;
         }
-        return true;
-    }
-
-    static bool needsActivationDefer(const AgentState& agent, const PHLWINDOW& window) {
-        if (!agent.allowDefer || agent.deferred || !g_pEventLoopManager || !window)
-            return false;
-        if (window->backend().type() != Desktop::View::eBackendType::WINDOW_BACKEND_WAYLAND)
-            return false;
-        return !(Desktop::focusState() && Desktop::focusState()->window() == window);
-    }
-
-    static int deferKeyboard(AgentState& agent, const PHLWINDOW& window, const lupa_input_op& op, uint32_t& error) {
-        auto target = surfaceFor(window);
-        if (!target) {
-            error = LUPA_ERR_BAD_WINDOW;
-            return 0;
-        }
-        auto holder = agent.self.lock();
-        if (!holder) {
-            error = LUPA_ERR_BAD_WINDOW;
-            return 0;
-        }
-        if (!g_pEventLoopManager) {
-            error = LUPA_ERR_NO_FOCUS;
-            return 0;
-        }
-        auto previous = g_pSeatManager->m_state.keyboardFocus.lock();
-        agent.deferred = true;
-        ++g_injectDepth;
-        g_pSeatManager->setKeyboardFocus(target);
-        g_pSeatManager->sendKeyboardMods(agent.modsDepressed, 0, 0, 0);
-        window->backend().setActive(true);
-        auto context = std::make_shared<DeferredKeyboardContext>();
-        context->target = target;
-        context->previous = previous;
-        context->window = window;
-        context->op = op;
-        context->holder = holder;
-        g_pEventLoopManager->doLater([context]() {
-            auto& seat = g_pSeatManager;
-            auto holder = context->holder;
-            AgentState& a = *holder;
-            const bool alive = !a.dead && a.deferred;
-            if (alive) {
-                if (context->op.kind == LUPA_OP_KEY_DOWN || context->op.kind == LUPA_OP_KEY_UP) {
-                    applyKeyOp(a, context->op);
-                } else {
-                    std::vector<uint32_t> codepoints;
-                    std::string text(reinterpret_cast<const char*>(context->op.payload), context->op.reserved);
-                    if (!decodeUtf8Text(text, codepoints))
-                        context->applyError = LUPA_ERR_BAD_TEXT;
-                    else
-                        typeCodepoints(a, codepoints, context->applyError);
-                }
-            }
-            auto focus = seat ? seat->m_state.keyboardFocus.lock() : SP<CWLSurfaceResource>{};
-            if (seat && focus == context->target) {
-                if (context->previous)
-                    seat->setKeyboardFocus(context->previous);
-                else
-                    seat->setKeyboardFocus(nullptr);
-                auto keyboard = seat->m_keyboard.lock();
-                if (keyboard) {
-                    seat->sendKeyboardMods(keyboard->m_modifiersState.depressed, keyboard->m_modifiersState.latched, keyboard->m_modifiersState.locked,
-                                           keyboard->m_modifiersState.group);
-                }
-                seat->resendEnterEvents();
-            }
-            auto window = context->window.lock();
-            if (window && !(Desktop::focusState() && Desktop::focusState()->window() == window))
-                window->backend().setActive(false);
-            --g_injectDepth;
-            a.deferred = false;
-            if (alive) {
-                if (context->applyError)
-                    emitError(a, context->op.window, context->op.timestamp_ns, context->applyError, context->op.kind);
-                else
-                    emitSimple(a, LUPA_FB_ACK, context->op.window, context->op.timestamp_ns, context->op.kind, 0, static_cast<float>(a.cursor.x),
-                               static_cast<float>(a.cursor.y));
-                drainCommands(holder);
-            }
-        });
-        error = 0;
-        return 2;
+        const int fd = writeKeymapTextFd(g_keymapText);
+        if (fd >= 0)
+            keyboard->sendKeymap(makeShared<LupaTempKeyboard>(g_keymapText, fd));
     }
 
   public:
@@ -1890,63 +1861,59 @@ class HandoverInjector : public Injector {
             case LUPA_OP_MOVE: {
                 const Vector2D local{op.x, op.y};
                 agent.cursor = local;
-                return withPointer(agent, window, local, [&](const SP<CWLSurfaceResource>&) { agent.cursor = local; }, error);
+                return withPointer(agent, window, local, [&](const std::vector<SP<CWLPointerResource>>&, uint32_t) {}, error) ? 1 : 0;
             }
             case LUPA_OP_BUTTON_DOWN:
             case LUPA_OP_BUTTON_UP: {
                 const bool down = op.kind == LUPA_OP_BUTTON_DOWN;
                 const Vector2D local{op.x, op.y};
                 agent.cursor = local;
-                const bool ok = withPointer(
-                    agent, window, local,
-                    [&](const SP<CWLSurfaceResource>&) {
-                        g_pSeatManager->sendPointerButton(nowMs(), op.code, down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
-                        if (down)
-                            agent.buttonsDown.insert(op.code);
-                        else
-                            agent.buttonsDown.erase(op.code);
-                    },
-                    error);
-                return ok;
+                return withPointer(
+                           agent, window, local,
+                           [&](const std::vector<SP<CWLPointerResource>>& pointers, uint32_t time) {
+                               for (auto& pointer : pointers)
+                                   pointer->sendButton(time, op.code, down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+                               if (down)
+                                   agent.buttonsDown.insert(op.code);
+                               else
+                                   agent.buttonsDown.erase(op.code);
+                           },
+                           error)
+                    ? 1
+                    : 0;
             }
             case LUPA_OP_SCROLL: {
                 const Vector2D local = agent.cursor;
                 return withPointer(
-                    agent, window, local,
-                    [&](const SP<CWLSurfaceResource>&) {
-                        const uint32_t time = nowMs();
-                        if (op.y != 0.0f) {
-                            const int32_t discrete = static_cast<int32_t>(std::lround(op.y));
-                            g_pSeatManager->sendPointerAxis(time, WL_POINTER_AXIS_VERTICAL_SCROLL, op.y, discrete, discrete * 120, WL_POINTER_AXIS_SOURCE_WHEEL,
-                                                            WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
-                        }
-                        if (op.x != 0.0f) {
-                            const int32_t discrete = static_cast<int32_t>(std::lround(op.x));
-                            g_pSeatManager->sendPointerAxis(time, WL_POINTER_AXIS_HORIZONTAL_SCROLL, op.x, discrete, discrete * 120, WL_POINTER_AXIS_SOURCE_WHEEL,
-                                                            WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
-                        }
-                    },
-                    error);
+                           agent, window, local,
+                           [&](const std::vector<SP<CWLPointerResource>>& pointers, uint32_t time) {
+                               for (auto& pointer : pointers) {
+                                   if (op.y != 0.0f) {
+                                       const int32_t discrete = static_cast<int32_t>(std::lround(op.y));
+                                       pointer->sendAxisSource(WL_POINTER_AXIS_SOURCE_WHEEL);
+                                       pointer->sendAxis(time, WL_POINTER_AXIS_VERTICAL_SCROLL, op.y);
+                                       pointer->sendAxisDiscrete(WL_POINTER_AXIS_VERTICAL_SCROLL, discrete);
+                                       pointer->sendAxisValue120(WL_POINTER_AXIS_VERTICAL_SCROLL, discrete * 120);
+                                   }
+                                   if (op.x != 0.0f) {
+                                       const int32_t discrete = static_cast<int32_t>(std::lround(op.x));
+                                       pointer->sendAxisSource(WL_POINTER_AXIS_SOURCE_WHEEL);
+                                       pointer->sendAxis(time, WL_POINTER_AXIS_HORIZONTAL_SCROLL, op.x);
+                                       pointer->sendAxisDiscrete(WL_POINTER_AXIS_HORIZONTAL_SCROLL, discrete);
+                                       pointer->sendAxisValue120(WL_POINTER_AXIS_HORIZONTAL_SCROLL, discrete * 120);
+                                   }
+                               }
+                           },
+                           error)
+                    ? 1
+                    : 0;
             }
             case LUPA_OP_KEY_DOWN:
-            case LUPA_OP_KEY_UP: {
-                if (needsActivationDefer(agent, window))
-                    return deferKeyboard(agent, window, op, error);
-                return withKeyboard(agent, window, [&](const SP<CWLSurfaceResource>&) { applyKeyOp(agent, op); }, error) ? 1 : 0;
-            }
+            case LUPA_OP_KEY_UP:
+                return withKeyboard(agent, window, [&](const std::vector<SP<CWLKeyboardResource>>& keyboards) { applyKeyOp(agent, keyboards, op); }, error) ? 1 : 0;
             case LUPA_OP_TEXT: {
-                const uint32_t length = op.reserved;
-                std::string text(reinterpret_cast<const char*>(op.payload), length);
-                std::vector<uint32_t> codepoints;
-                if (!decodeUtf8Text(text, codepoints)) {
-                    error = LUPA_ERR_BAD_TEXT;
-                    return 0;
-                }
-                if (!validateCodepoints(codepoints, error))
-                    return 0;
-                if (needsActivationDefer(agent, window))
-                    return deferKeyboard(agent, window, op, error);
-                return withKeyboard(agent, window, [&](const SP<CWLSurfaceResource>&) { typeCodepoints(agent, codepoints, error); }, error) ? 1 : 0;
+                std::string text(reinterpret_cast<const char*>(op.payload), op.reserved);
+                return applyText(agent, window, op, text, error);
             }
             default:
                 error = 0;
@@ -1954,72 +1921,104 @@ class HandoverInjector : public Injector {
         }
     }
 
+    int applyText(AgentState& agent, PHLWINDOW window, const lupa_input_op&, const std::string& text, uint32_t& error) override {
+        auto target = surfaceFor(window);
+        if (!target) {
+            error = LUPA_ERR_BAD_WINDOW;
+            return 0;
+        }
+        std::vector<TypingSegment> segments;
+        if (!buildTypingSegments(text, segments, error))
+            return 0;
+        if (segments.empty()) {
+            error = 0;
+            return 1;
+        }
+        auto keyboards = keyboardsFor(target->client());
+        if (keyboards.empty()) {
+            error = LUPA_ERR_NO_FOCUS;
+            return 0;
+        }
+        ensureKeyboardFocus(agent, target, keyboards);
+        for (auto& segment : segments) {
+            const int fd = writeKeymapTextFd(segment.keymap);
+            if (fd < 0) {
+                error = LUPA_ERR_UNMAPPABLE;
+                return 0;
+            }
+            auto temp = makeShared<LupaTempKeyboard>(segment.keymap, fd);
+            for (auto& keyboard : keyboards) {
+                keyboard->sendKeymap(temp);
+                keyboard->sendMods(0, 0, 0, 0);
+            }
+            const uint32_t time = nowMs();
+            for (const uint32_t evdev : segment.evdev) {
+                for (auto& keyboard : keyboards) {
+                    keyboard->sendKey(time, evdev, WL_KEYBOARD_KEY_STATE_PRESSED);
+                    keyboard->sendKey(time, evdev, WL_KEYBOARD_KEY_STATE_RELEASED);
+                }
+            }
+            for (auto& keyboard : keyboards)
+                restoreKeymap(keyboard);
+            sendMods(agent, keyboards);
+        }
+        error = 0;
+        return 1;
+    }
+
     void releaseButtons(AgentState& agent, PHLWINDOW window) {
         auto target = surfaceFor(window);
-        if (target && !agent.buttonsDown.empty()) {
-            auto& seat = g_pSeatManager;
-            auto  previous = seat->m_state.pointerFocus.lock();
-            const bool changed = previous != target;
-            SavedPointerFocus saved;
-            if (changed) {
-                saved.surface = previous;
-                if (previous)
-                    saved.local = currentPointerLocal(previous);
-                ++g_injectDepth;
-                seat->setPointerFocus(target, agent.cursor);
-            }
-            for (const uint32_t button : agent.buttonsDown)
-                seat->sendPointerButton(nowMs(), button, WL_POINTER_BUTTON_STATE_RELEASED);
-            seat->sendPointerMotion(nowMs(), agent.cursor);
-            seat->sendPointerFrame();
-            if (changed) {
-                if (saved.surface)
-                    seat->setPointerFocus(saved.surface, saved.local);
-                else
-                    seat->setPointerFocus(nullptr, Vector2D{0.0, 0.0});
-                seat->resendEnterEvents();
-                --g_injectDepth;
+        auto previous = agent.fallbackPointerSurface.lock();
+        auto pointers = target ? pointersFor(target->client()) : std::vector<SP<CWLPointerResource>>{};
+        if (pointers.empty() && previous)
+            pointers = pointersFor(previous->client());
+        if (!agent.buttonsDown.empty() && !pointers.empty()) {
+            const uint32_t time = nowMs();
+            for (auto& pointer : pointers) {
+                for (const uint32_t button : agent.buttonsDown)
+                    pointer->sendButton(time, button, WL_POINTER_BUTTON_STATE_RELEASED);
+                pointer->sendFrame();
             }
         }
+        if (syntheticFocus(previous, false)) {
+            for (auto& pointer : pointers)
+                pointer->sendLeave();
+        }
+        agent.fallbackPointerSurface.reset();
         agent.buttonsDown.clear();
     }
 
     void releaseKeys(AgentState& agent, PHLWINDOW window) {
         auto target = surfaceFor(window);
-        if (target && (!agent.keysDown.empty() || !agent.heldMods.empty())) {
-            auto& seat = g_pSeatManager;
-            auto  previous = seat->m_state.keyboardFocus.lock();
-            const bool changed = previous != target;
-            if (changed) {
-                ++g_injectDepth;
-                seat->setKeyboardFocus(target);
-            }
-            std::set<uint32_t> keys = agent.keysDown;
-            keys.insert(agent.heldMods.begin(), agent.heldMods.end());
-            for (const uint32_t key : keys)
-                sendKeyRaw(agent, key, false);
-            agent.keysDown.clear();
-            agent.heldMods.clear();
-            agent.modsDepressed = 0;
-            seat->sendKeyboardMods(0, 0, 0, 0);
-            if (changed) {
-                if (previous)
-                    seat->setKeyboardFocus(previous);
+        auto previous = agent.fallbackKeyboardSurface.lock();
+        auto keyboards = target ? keyboardsFor(target->client()) : std::vector<SP<CWLKeyboardResource>>{};
+        if (keyboards.empty() && previous)
+            keyboards = keyboardsFor(previous->client());
+        std::set<uint32_t> keys = agent.keysDown;
+        keys.insert(agent.heldMods.begin(), agent.heldMods.end());
+        const auto globalFocus = g_pSeatManager ? g_pSeatManager->m_state.keyboardFocus.lock() : SP<CWLSurfaceResource>{};
+        const auto realKeyboard = g_pSeatManager ? g_pSeatManager->m_keyboard.lock() : SP<IKeyboard>{};
+        const bool restoreRealMods = globalFocus && previous && globalFocus->client() == previous->client() && realKeyboard;
+        if (!keys.empty() && !keyboards.empty()) {
+            const uint32_t time = nowMs();
+            for (auto& keyboard : keyboards) {
+                for (const uint32_t key : keys)
+                    keyboard->sendKey(time, key, WL_KEYBOARD_KEY_STATE_RELEASED);
+                if (restoreRealMods)
+                    keyboard->sendMods(realKeyboard->m_modifiersState.depressed, realKeyboard->m_modifiersState.latched,
+                                       realKeyboard->m_modifiersState.locked, realKeyboard->m_modifiersState.group);
                 else
-                    seat->setKeyboardFocus(nullptr);
-                auto keyboard = seat->m_keyboard.lock();
-                if (keyboard) {
-                    seat->sendKeyboardMods(keyboard->m_modifiersState.depressed, keyboard->m_modifiersState.latched, keyboard->m_modifiersState.locked,
-                                           keyboard->m_modifiersState.group);
-                }
-                seat->resendEnterEvents();
-                --g_injectDepth;
+                    keyboard->sendMods(0, 0, 0, 0);
             }
-        } else {
-            agent.keysDown.clear();
-            agent.heldMods.clear();
-            agent.modsDepressed = 0;
         }
+        if (syntheticFocus(previous, true)) {
+            for (auto& keyboard : keyboards)
+                keyboard->sendLeave();
+        }
+        agent.fallbackKeyboardSurface.reset();
+        agent.keysDown.clear();
+        agent.heldMods.clear();
+        agent.modsDepressed = 0;
     }
 
     void releaseHeld(AgentState& agent, PHLWINDOW window) override {
@@ -2221,6 +2220,7 @@ class MultiSeatInjector : public Injector {
     }
 
     bool applyKeyboard(AgentState& agent, const PHLWINDOW& window, const SP<CWLSurfaceResource>& surface, const lupa_input_op& op, uint32_t& error) {
+        (void)window;
         std::vector<LupaKeyboardResource*> resources;
         collectKeyboards(agent.seatIndex, surface->client(), resources);
         if (resources.empty()) {
@@ -2234,34 +2234,61 @@ class MultiSeatInjector : public Injector {
             error = 0;
             return true;
         }
-        const uint32_t length = op.reserved;
-        std::string text(reinterpret_cast<const char*>(op.payload), length);
-        std::vector<uint32_t> codepoints;
-        if (!decodeUtf8Text(text, codepoints)) {
-            error = LUPA_ERR_BAD_TEXT;
-            return false;
+        error = LUPA_ERR_BAD_KIND;
+        return false;
+    }
+
+    int applyText(AgentState& agent, PHLWINDOW window, const lupa_input_op& op, const std::string& text, uint32_t& error) override {
+        auto surface = targetSurface(window);
+        if (!surface) {
+            error = LUPA_ERR_BAD_WINDOW;
+            return 0;
         }
-        std::vector<Stroke> strokes;
-        strokes.reserve(codepoints.size());
-        for (const uint32_t cp : codepoints) {
-            const Stroke stroke = strokeForKeymap(g_xkbKeymap, cp);
-            if (!stroke.valid) {
+        if (!hasKeyboardBinding(agent.seatIndex, surface->client())) {
+            emitSimple(agent, LUPA_FB_FALLBACK, windowAddress(window), op.timestamp_ns, LUPA_FALLBACK_NO_KEYBOARD, op.kind, 0.0f, 0.0f);
+            return m_fallback.applyText(agent, window, op, text, error) ? 1 : 0;
+        }
+        std::vector<LupaKeyboardResource*> resources;
+        collectKeyboards(agent.seatIndex, surface->client(), resources);
+        if (resources.empty()) {
+            error = LUPA_ERR_BAD_WINDOW;
+            return 0;
+        }
+        std::vector<TypingSegment> segments;
+        if (!buildTypingSegments(text, segments, error))
+            return 0;
+        if (segments.empty()) {
+            error = 0;
+            return 1;
+        }
+        ensureKeymap();
+        enterKeyboards(resources, agent, surface);
+        for (auto& segment : segments) {
+            const int fd = writeKeymapTextFd(segment.keymap);
+            if (fd < 0) {
                 error = LUPA_ERR_UNMAPPABLE;
-                return false;
+                return 0;
             }
-            strokes.push_back(stroke);
-        }
-        for (const auto& stroke : strokes) {
-            const bool transientShift = stroke.shift && !agent.keysDown.contains(42) && !agent.keysDown.contains(54);
-            if (transientShift)
-                sendAgentKey(agent, resources, 42, true, false);
-            sendAgentKey(agent, resources, stroke.code, true, false);
-            sendAgentKey(agent, resources, stroke.code, false, false);
-            if (transientShift)
-                sendAgentKey(agent, resources, 42, false, false);
+            const size_t size = segment.keymap.size() + 1;
+            for (auto* entry : resources) {
+                entry->wl->sendKeymap(WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, static_cast<uint32_t>(size));
+                entry->wl->sendModifiers(nextSerial(), 0, 0, 0, 0);
+            }
+            close(fd);
+            const uint32_t time = nowMs();
+            for (const uint32_t evdev : segment.evdev) {
+                for (auto* entry : resources) {
+                    entry->wl->sendKey(nextSerial(), time, evdev, WL_KEYBOARD_KEY_STATE_PRESSED);
+                    entry->wl->sendKey(nextSerial(), time, evdev, WL_KEYBOARD_KEY_STATE_RELEASED);
+                }
+            }
+            for (auto* entry : resources) {
+                entry->wl->sendKeymap(WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, g_keymapFd, static_cast<uint32_t>(g_keymapText.size() + 1));
+                sendAgentMods(agent, *entry);
+            }
         }
         error = 0;
-        return true;
+        return 1;
     }
 
     void releasePointerBackground(AgentState& agent, const SP<CWLSurfaceResource>& surface, wl_client* client) {
@@ -2328,6 +2355,10 @@ class MultiSeatInjector : public Injector {
         if (!surface) {
             error = LUPA_ERR_BAD_WINDOW;
             return 0;
+        }
+        if (op.kind == LUPA_OP_TEXT) {
+            std::string text(reinterpret_cast<const char*>(op.payload), op.reserved);
+            return applyText(agent, window, op, text, error);
         }
         const bool pointerOp = op.kind == LUPA_OP_MOVE || op.kind == LUPA_OP_BUTTON_DOWN || op.kind == LUPA_OP_BUTTON_UP || op.kind == LUPA_OP_SCROLL;
         if (pointerOp) {
@@ -2486,30 +2517,26 @@ static void processCommand(const std::shared_ptr<AgentState>& holder, const lupa
         emitSimple(agent, LUPA_FB_ACK, op.window, op.timestamp_ns, op.kind, 0, static_cast<float>(agent.cursor.x), static_cast<float>(agent.cursor.y));
         return;
     }
+    if (op.kind == LUPA_OP_TEXT && (op.flags & 1u) == 0) {
+        std::string text(reinterpret_cast<const char*>(op.payload), op.reserved);
+        uint32_t textError = 0;
+        if (g_injector->applyText(agent, window, op, text, textError) == 0) {
+            emitError(agent, op.window, op.timestamp_ns, textError ? textError : LUPA_ERR_BAD_TEXT, op.kind);
+            return;
+        }
+        emitSimple(agent, LUPA_FB_ACK, op.window, op.timestamp_ns, op.kind, 0, static_cast<float>(agent.cursor.x), static_cast<float>(agent.cursor.y));
+        return;
+    }
     if (op.kind == LUPA_OP_BARRIER && !agent.pasteBuffer.empty()) {
         std::string pending = std::move(agent.pasteBuffer);
         agent.pasteBuffer.clear();
-        lupa_input_op textOp = op;
-        textOp.kind = LUPA_OP_TEXT;
-        textOp.flags = 0;
         uint32_t textError = 0;
-        size_t offset = 0;
-        const bool previousAllow = agent.allowDefer;
-        agent.allowDefer = false;
-        while (offset < pending.size() && !textError) {
-            const size_t chunk = std::min<size_t>(24, pending.size() - offset);
-            textOp.reserved = static_cast<uint32_t>(chunk);
-            memset(textOp.payload, 0, sizeof(textOp.payload));
-            memcpy(textOp.payload, pending.data() + offset, chunk);
-            if (g_injector->apply(agent, window, textOp, textError) == 0 && !textError)
-                textError = LUPA_ERR_BAD_TEXT;
-            offset += chunk;
-        }
-        agent.allowDefer = previousAllow;
-        if (textError) {
-            emitError(agent, op.window, op.timestamp_ns, textError, op.kind);
+        if (g_injector->applyText(agent, window, op, pending, textError) == 0) {
+            emitError(agent, op.window, op.timestamp_ns, textError ? textError : LUPA_ERR_BAD_TEXT, op.kind);
             return;
         }
+        emitSimple(agent, LUPA_FB_ACK, op.window, op.timestamp_ns, op.kind, 0, static_cast<float>(agent.cursor.x), static_cast<float>(agent.cursor.y));
+        return;
     }
     if (op.kind == LUPA_OP_WAIT || op.kind == LUPA_OP_BARRIER) {
         emitSimple(agent, LUPA_FB_ACK, op.window, op.timestamp_ns, op.kind, 0, 0.0f, 0.0f);
@@ -2528,7 +2555,7 @@ static void processCommand(const std::shared_ptr<AgentState>& holder, const lupa
 
 static void drainCommands(const std::shared_ptr<AgentState>& holder) {
     lupa_input_op op{};
-    while (!holder->dead && !holder->deferred && ringPop(holder->cmdRing, &op)) {
+    while (!holder->dead && ringPop(holder->cmdRing, &op)) {
         processCommand(holder, op);
         op = lupa_input_op{};
     }
@@ -2913,8 +2940,6 @@ static int onListenerEvent(int fd, uint32_t mask, void* data) {
 }
 
 static void onPhysicalMove(Vector2D pos, Event::SCallbackInfo&) {
-    if (g_injectDepth > 0)
-        return;
     writePosition(pos.x, pos.y);
     lupa_feedback rec{};
     rec.kind = LUPA_FB_PHYS_MOVE;
@@ -2944,8 +2969,6 @@ static void onPhysicalMove(Vector2D pos, Event::SCallbackInfo&) {
 }
 
 static void onPhysicalButton(IPointer::SButtonEvent event, Event::SCallbackInfo&) {
-    if (g_injectDepth > 0)
-        return;
     lupa_feedback rec{};
     rec.kind = LUPA_FB_PHYS_BUTTON;
     rec.timestamp_ns = nowNs();
@@ -2978,8 +3001,6 @@ static void onPhysicalButton(IPointer::SButtonEvent event, Event::SCallbackInfo&
 }
 
 static void onPhysicalAxis(IPointer::SAxisEvent event, Event::SCallbackInfo&) {
-    if (g_injectDepth > 0)
-        return;
     lupa_feedback rec{};
     rec.kind = LUPA_FB_PHYS_AXIS;
     rec.timestamp_ns = nowNs();
@@ -2992,8 +3013,6 @@ static void onPhysicalAxis(IPointer::SAxisEvent event, Event::SCallbackInfo&) {
 static void stopAllAgents();
 
 static void onPhysicalKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo&) {
-    if (g_injectDepth > 0)
-        return;
     lupa_feedback rec{};
     rec.kind = LUPA_FB_PHYS_KEY;
     rec.timestamp_ns = nowNs();
@@ -3024,8 +3043,6 @@ static void onPhysicalKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo&) {
 }
 
 static void onKeyboardFocus(SP<CWLSurfaceResource> surface) {
-    if (g_injectDepth > 0)
-        return;
     uint64_t address = 0;
     if (surface) {
         auto wlSurface = Desktop::View::CWLSurface::fromResource(surface);
@@ -3241,7 +3258,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    g_injectDepth = 0;
     g_lastEscValid = false;
     g_lastEscNs = 0;
     g_escDown = false;

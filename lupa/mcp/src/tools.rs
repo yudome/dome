@@ -369,14 +369,19 @@ fn parse_act(obj: &Map<String, Value>) -> Result<(u64, Batch), String> {
                 batch.double(parse_button(op)?)
             }
             "drag" => {
-                check_keys(op, &["op", "from_x", "from_y", "to_x", "to_y"])?;
+                check_keys(op, &["op", "from_x", "from_y", "to_x", "to_y", "preset"])?;
                 let from_x = number(op, "from_x")?;
                 let from_y = number(op, "from_y")?;
                 let to_x = number(op, "to_x")?;
                 let to_y = number(op, "to_y")?;
+                let preset = match op.get("preset") {
+                    None | Some(Value::Null) => Preset::Balanced,
+                    Some(value) => parse_preset(value.as_str().ok_or_else(|| "preset must be a string".to_owned())?)?,
+                };
                 batch.drag(
                     Point::new(from_x as f32, from_y as f32),
                     Point::new(to_x as f32, to_y as f32),
+                    preset,
                 )
             }
             "scroll" => {
