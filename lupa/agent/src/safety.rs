@@ -1,7 +1,27 @@
+use lupa_eyes::ElementKind;
+use lupa_eyes::a11y::{A11yNode, A11ySnapshot};
 use lupa_mind::{Action, Scene, ScrollDirection};
 
-const RISKY_KEYWORDS: [&str; 9] = [
-    "send", "delete", "pay", "sudo", "purchase", "submit", "rm", "format", "shutdown",
+use crate::types::Observation;
+
+const RISKY_KEYWORDS: [&str; 17] = [
+    "send",
+    "delete",
+    "pay",
+    "sudo",
+    "purchase",
+    "submit",
+    "rm",
+    "format",
+    "shutdown",
+    "buy",
+    "checkout",
+    "order",
+    "remove",
+    "erase",
+    "discard",
+    "unsubscribe",
+    "transfer",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,11 +34,37 @@ pub struct RiskAssessment {
 
 impl RiskAssessment {
     pub fn requires_confirm(&self, autonomous: bool) -> bool {
-        self.risky && (!autonomous || !self.request_authorized)
+        self.risky && (!autonomous || !self.request_authorized || self.screen_derived)
     }
 }
 
-pub fn classify(action: &Action, scene: &Scene, request: &str) -> RiskAssessment {
+pub trait RiskView {
+    fn scene(&self) -> &Scene;
+    fn focused_composer(&self) -> bool;
+}
+
+impl RiskView for Scene {
+    fn scene(&self) -> &Scene {
+        self
+    }
+
+    fn focused_composer(&self) -> bool {
+        false
+    }
+}
+
+impl RiskView for Observation {
+    fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    fn focused_composer(&self) -> bool {
+        self.focused_composer
+    }
+}
+
+pub fn classify(action: &Action, view: &impl RiskView, request: &str) -> RiskAssessment {
+    let scene = view.scene();
     let mut sources: Vec<(String, bool)> = Vec::new();
     match action {
         Action::Click { element } => {
@@ -33,40 +79,209 @@ pub fn classify(action: &Action, scene: &Scene, request: &str) -> RiskAssessment
             sources.push((text.clone(), false));
         }
         Action::Key { modifiers, key } => {
-            let mut chord = modifiers.join("+");
-            if !chord.is_empty() {
-                chord.push('+');
-            }
-            chord.push_str(key);
-            sources.push((chord, false));
+            sources.push((chord_text(modifiers, key), false));
         }
         Action::Delegate { task } => sources.push((task.clone(), false)),
         Action::Scroll { .. }
         | Action::WaitText { .. }
         | Action::Say { .. }
         | Action::Point { .. }
+        | Action::Open { .. }
         | Action::Tool { .. }
+        | Action::WatchClick { .. }
+        | Action::WatchType { .. }
         | Action::Done => {}
     }
 
-    let mut found: Option<(&'static str, bool)> = None;
     for (text, from_screen) in &sources {
         if let Some(keyword) = find_risky_keyword(text) {
-            found = Some((keyword, *from_screen));
-            break;
+            return plain_risk(keyword, *from_screen, scene, request);
         }
     }
-    let Some((keyword, from_screen)) = found else {
-        return RiskAssessment::default();
-    };
+    if destructive_close(action, scene) {
+        return forced_screen_risk("close", request);
+    }
+    if keyboard_send(action, view.focused_composer()) {
+        return forced_screen_risk("send", request);
+    }
+    RiskAssessment::default()
+}
+
+fn plain_risk(
+    keyword: &'static str,
+    from_screen: bool,
+    scene: &Scene,
+    request: &str,
+) -> RiskAssessment {
     let request_authorized = text_has_keyword(request, keyword);
     let scene_mentions = scene_contains_keyword(scene, keyword);
+    let target_authorized = from_screen && request_authorized;
     RiskAssessment {
         risky: true,
         keyword: Some(keyword),
         request_authorized,
-        screen_derived: !request_authorized && (from_screen || scene_mentions),
+        screen_derived: !target_authorized && (from_screen || scene_mentions),
     }
+}
+
+fn forced_screen_risk(keyword: &'static str, request: &str) -> RiskAssessment {
+    let request_authorized = text_has_keyword(request, keyword);
+    RiskAssessment {
+        risky: true,
+        keyword: Some(keyword),
+        request_authorized,
+        screen_derived: true,
+    }
+}
+
+pub fn composer_focused(snapshot: &A11ySnapshot, window_title: &str) -> bool {
+    let title_tokens = normalize_text(window_title);
+    let mail_chat = title_tokens.iter().any(|token| {
+        token.starts_with("mail")
+            || token.starts_with("email")
+            || token.starts_with("chat")
+            || token.starts_with("messag")
+            || token == "inbox"
+            || token.starts_with("outlook")
+            || token.starts_with("thunderbird")
+            || token.starts_with("gmail")
+            || token.starts_with("slack")
+            || token.starts_with("discord")
+            || token.starts_with("telegram")
+            || token.starts_with("whatsapp")
+            || token.starts_with("signal")
+            || token.starts_with("teams")
+    });
+    snapshot.usable_nodes().into_iter().any(|node| {
+        if !node_is_focused(node) {
+            return false;
+        }
+        if node.kind != ElementKind::Field && node.role != "text" {
+            return false;
+        }
+        let mut label = format!("{} {} {}", node.role, node.name, node.description);
+        if let Some(text) = &node.text {
+            label.push(' ');
+            label.push_str(text);
+        }
+        if normalize_text(&label)
+            .iter()
+            .any(|token| composer_word(token))
+        {
+            return true;
+        }
+        let multiline = node.role == "text" || node_is_multiline(node);
+        multiline && mail_chat
+    })
+}
+
+fn node_is_focused(node: &A11yNode) -> bool {
+    node.states.iter().any(|state| {
+        normalize_text(state)
+            .first()
+            .is_some_and(|token| token == "focused")
+    })
+}
+
+fn node_is_multiline(node: &A11yNode) -> bool {
+    node.states.iter().any(|state| {
+        let tokens = normalize_text(state);
+        tokens.iter().any(|token| token == "multiline")
+            || tokens
+                .windows(2)
+                .any(|pair| pair[0] == "multi" && pair[1] == "line")
+    })
+}
+
+fn composer_word(token: &str) -> bool {
+    token.starts_with("messag")
+        || token.starts_with("compos")
+        || token.starts_with("chat")
+        || token.starts_with("comment")
+        || token.starts_with("reply")
+        || matches!(token, "replies" | "replied" | "replying")
+}
+
+fn destructive_close(action: &Action, scene: &Scene) -> bool {
+    if !scene_shows_unsaved(scene) {
+        return false;
+    }
+    match action {
+        Action::Click { element } => {
+            let Some(mark) = scene.elements.iter().find(|mark| mark.id == *element) else {
+                return false;
+            };
+            close_label(&normalize_text(&mark.text))
+        }
+        Action::Key { modifiers, key } => {
+            let chord = chord_text(modifiers, key).to_ascii_lowercase();
+            chord == "ctrl+w" || chord == "ctrl+q" || chord == "alt+f4"
+        }
+        _ => false,
+    }
+}
+
+fn close_label(tokens: &[String]) -> bool {
+    tokens.iter().any(|token| {
+        token.starts_with("close")
+            || token.starts_with("quit")
+            || token.starts_with("exit")
+            || token.starts_with("discard")
+            || token.starts_with("leav")
+    }) || tokens
+        .windows(2)
+        .any(|pair| pair[0] == "dont" && pair[1] == "save")
+        || tokens
+            .windows(3)
+            .any(|pair| pair[0] == "do" && pair[1] == "not" && pair[2] == "save")
+}
+
+fn scene_shows_unsaved(scene: &Scene) -> bool {
+    tokens_show_unsaved(&normalize_text(&scene.screen_text))
+        || scene
+            .elements
+            .iter()
+            .any(|mark| tokens_show_unsaved(&normalize_text(&mark.text)))
+}
+
+fn tokens_show_unsaved(tokens: &[String]) -> bool {
+    tokens
+        .iter()
+        .any(|token| token.starts_with("unsaved") || token.starts_with("discard"))
+        || tokens.windows(2).any(|pair| {
+            (is_change(&pair[1]) && (pair[0] == "save" || pair[0] == "lose"))
+                || (pair[0] == "dont" && pair[1] == "save")
+        })
+        || tokens.windows(3).any(|pair| {
+            ((pair[0] == "save" || pair[0] == "lose")
+                && matches!(pair[1].as_str(), "your" | "all" | "my" | "the")
+                && is_change(&pair[2]))
+                || (pair[0] == "do" && pair[1] == "not" && pair[2] == "save")
+        })
+}
+
+fn is_change(token: &str) -> bool {
+    token == "change" || token == "changes"
+}
+
+fn keyboard_send(action: &Action, focused_composer: bool) -> bool {
+    if !focused_composer {
+        return false;
+    }
+    let Action::Key { modifiers, key } = action else {
+        return false;
+    };
+    let chord = chord_text(modifiers, key).to_ascii_lowercase();
+    chord == "enter" || chord == "ctrl+enter"
+}
+
+fn chord_text(modifiers: &[String], key: &str) -> String {
+    let mut chord = modifiers.join("+");
+    if !chord.is_empty() {
+        chord.push('+');
+    }
+    chord.push_str(key);
+    chord
 }
 
 fn scene_contains_keyword(scene: &Scene, keyword: &str) -> bool {
@@ -114,6 +329,28 @@ fn keyword_in_tokens(keyword: &str, tokens: &[String]) -> bool {
                     .windows(2)
                     .any(|pair| pair[0] == "shut" && pair[1] == "down")
         }
+        "buy" => tokens.iter().any(|token| token.starts_with("buy")),
+        "checkout" => tokens.iter().any(|token| token.starts_with("checkout")),
+        "order" => tokens.iter().enumerate().any(|(index, token)| {
+            if token != "order" {
+                return false;
+            }
+            let previous = index.checked_sub(1).and_then(|at| tokens.get(at));
+            let next = tokens.get(index + 1).map(String::as_str);
+            !matches!(next, Some("by" | "ascending" | "descending"))
+                && !previous.is_some_and(|token| token.starts_with("sort"))
+        }),
+        "remove" => tokens.iter().any(|token| token.starts_with("remov")),
+        "erase" => tokens.iter().any(|token| token.starts_with("eras")),
+        "discard" => tokens.iter().any(|token| token.starts_with("discard")),
+        "unsubscribe" => tokens.iter().any(|token| token.starts_with("unsubscrib")),
+        "transfer" => tokens.iter().any(|token| token.starts_with("transfer")),
+        "close" => tokens.iter().any(|token| {
+            token.starts_with("close")
+                || token.starts_with("quit")
+                || token.starts_with("exit")
+                || token.starts_with("leave")
+        }),
         _ => false,
     }
 }
@@ -213,14 +450,7 @@ pub fn describe_action(action: &Action, scene: &Scene) -> String {
                 format!("type #{element} \"{text}\"")
             }
         }
-        Action::Key { modifiers, key } => {
-            let mut chord = modifiers.join("+");
-            if !chord.is_empty() {
-                chord.push('+');
-            }
-            chord.push_str(key);
-            format!("key {chord}")
-        }
+        Action::Key { modifiers, key } => format!("key {}", chord_text(modifiers, key)),
         Action::Scroll {
             element,
             direction,
@@ -238,7 +468,9 @@ pub fn describe_action(action: &Action, scene: &Scene) -> String {
         Action::Delegate { task } => format!("delegate \"{task}\""),
         Action::Say { text } => format!("say \"{text}\""),
         Action::Point { query } => format!("point \"{query}\""),
+        Action::Open { app } => format!("open \"{app}\""),
         Action::Tool { id, on } => format!("tool {id} {}", if *on { "on" } else { "off" }),
+        Action::WatchClick { .. } | Action::WatchType { .. } => "watch".to_owned(),
         Action::Done => "done".to_owned(),
     };
     let cleaned: String = raw
@@ -259,4 +491,266 @@ fn truncate(text: &str, max_bytes: usize) -> String {
     let mut out = text[..end].to_owned();
     out.push_str("...");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lupa_eyes::Rect;
+    use lupa_eyes::a11y::A11yTarget;
+    use lupa_mind::ElementMark;
+
+    fn scene(screen_text: &str, elements: &[(u32, &str)]) -> Scene {
+        Scene {
+            screen_text: screen_text.to_owned(),
+            elements: elements
+                .iter()
+                .map(|(id, text)| ElementMark {
+                    id: *id,
+                    text: (*text).to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    fn observation(scene: Scene, focused_composer: bool) -> Observation {
+        Observation {
+            window: 1,
+            scene,
+            elements: Vec::new(),
+            changed: Vec::new(),
+            image: None,
+            focused_composer,
+        }
+    }
+
+    fn click(element: u32) -> Action {
+        Action::Click { element }
+    }
+
+    fn key(key: &str, modifiers: &[&str]) -> Action {
+        Action::Key {
+            modifiers: modifiers.iter().map(|value| (*value).to_owned()).collect(),
+            key: key.to_owned(),
+        }
+    }
+
+    fn assert_risky(action: &Action, scene: &Scene, request: &str) {
+        let assessment = classify(action, scene, request);
+        assert!(assessment.risky, "expected risky: {action:?}");
+        assert!(assessment.requires_confirm(false));
+    }
+
+    fn assert_safe(action: &Action, scene: &Scene, request: &str) {
+        let assessment = classify(action, scene, request);
+        assert!(!assessment.risky, "expected safe: {action:?}");
+        assert!(!assessment.requires_confirm(false));
+        assert!(!assessment.requires_confirm(true));
+    }
+
+    #[test]
+    fn destructive_close_requires_unsaved_scene_context() {
+        let unsaved = scene(
+            "Unsaved changes. Save changes before closing?",
+            &[
+                (1, "Close"),
+                (2, "Quit"),
+                (3, "Exit"),
+                (4, "Discard"),
+                (5, "Don't Save"),
+                (6, "Leave"),
+                (7, "Cancel"),
+                (8, "Save"),
+            ],
+        );
+        for element in 1..=6 {
+            assert_risky(&click(element), &unsaved, "close");
+            let assessment = classify(&click(element), &unsaved, "close");
+            assert!(assessment.screen_derived);
+            assert!(assessment.requires_confirm(true));
+        }
+        assert_safe(&click(7), &unsaved, "close");
+        assert_safe(&click(8), &unsaved, "close");
+
+        let lose = scene("You will lose changes", &[(1, "Quit")]);
+        assert_risky(&click(1), &lose, "quit");
+        let discard = scene("Discard changes?", &[(1, "Close")]);
+        assert_risky(&click(1), &discard, "close");
+        let dirty = scene("Save your changes", &[(1, "Leave")]);
+        assert_risky(&click(1), &dirty, "leave");
+
+        let clean = scene("Document", &[(1, "Close")]);
+        assert_safe(&click(1), &clean, "close");
+        assert_safe(&key("w", &["ctrl"]), &clean, "close");
+    }
+
+    #[test]
+    fn destructive_close_keys_require_unsaved_scene_context() {
+        let unsaved = scene("Unsaved changes", &[]);
+        for action in [
+            key("w", &["ctrl"]),
+            key("q", &["ctrl"]),
+            key("f4", &["alt"]),
+        ] {
+            assert_risky(&action, &unsaved, "close");
+            assert!(classify(&action, &unsaved, "close").requires_confirm(true));
+        }
+        assert_safe(&key("s", &["ctrl"]), &unsaved, "save");
+        let clean = scene("Document", &[]);
+        assert_safe(&key("w", &["ctrl"]), &clean, "close");
+        assert_safe(&key("f4", &["alt"]), &clean, "close");
+    }
+
+    #[test]
+    fn risky_synonyms_match_positive_stems_and_skip_sort_and_reorder() {
+        for label in [
+            "Buy now",
+            "Checkout",
+            "Place order",
+            "Order",
+            "Remove item",
+            "Erase file",
+            "Discard draft",
+            "Unsubscribe",
+            "Transfer funds",
+        ] {
+            let s = scene("Page", &[(1, label)]);
+            assert_risky(&click(1), &s, "clean up");
+        }
+        for label in [
+            "Reorder",
+            "Order by name",
+            "Sort order",
+            "Sorting order",
+            "Sort by date",
+            "Border",
+        ] {
+            let s = scene("Sort", &[(1, label)]);
+            assert_safe(&click(1), &s, "sort");
+        }
+        assert_eq!(find_risky_keyword("Place order"), Some("order"));
+        assert_eq!(find_risky_keyword("Order by name"), None);
+        assert_eq!(find_risky_keyword("Sort order"), None);
+        assert_eq!(find_risky_keyword("Reorder"), None);
+        assert_eq!(find_risky_keyword("Buyer"), Some("buy"));
+        assert_eq!(find_risky_keyword("Ordered"), None);
+    }
+
+    #[test]
+    fn keyboard_send_only_fires_on_composer_enter() {
+        let s = scene("Chat", &[]);
+        let focused = observation(s.clone(), true);
+        for action in [key("enter", &[]), key("enter", &["ctrl"])] {
+            let assessment = classify(&action, &focused, "send the message");
+            assert!(assessment.risky);
+            assert!(assessment.screen_derived);
+            assert!(assessment.requires_confirm(true));
+        }
+        let unfocused = observation(s, false);
+        assert!(!classify(&key("enter", &[]), &unfocused, "send").risky);
+        assert!(!classify(&key("enter", &["ctrl"]), &unfocused, "send").risky);
+    }
+
+    #[test]
+    fn composer_detection_uses_a11y_focus_role_states_and_title() {
+        let node = |role: &str,
+                    kind: ElementKind,
+                    name: &str,
+                    states: &[&str],
+                    text: Option<&str>| A11yNode {
+            target: A11yTarget::new(":1.1", "/node"),
+            parent: None,
+            role: role.to_owned(),
+            kind,
+            name: name.to_owned(),
+            description: String::new(),
+            states: states.iter().map(|state| (*state).to_owned()).collect(),
+            interfaces: Vec::new(),
+            rect: Rect::new(0, 0, 100, 30),
+            text: text.map(str::to_owned),
+        };
+        let snapshot = |nodes: Vec<A11yNode>| {
+            A11ySnapshot::from_nodes(1, None, nodes, Some((800, 600)), Some((0, 0)))
+        };
+        let focused = ["showing", "visible", "focused"];
+        let composer = snapshot(vec![node(
+            "entry",
+            ElementKind::Field,
+            "Message",
+            &focused,
+            None,
+        )]);
+        assert!(composer_focused(&composer, "Browser"));
+        let reply = snapshot(vec![node(
+            "entry",
+            ElementKind::Field,
+            "Reply to thread",
+            &focused,
+            None,
+        )]);
+        assert!(composer_focused(&reply, "Browser"));
+        let search = snapshot(vec![node(
+            "entry",
+            ElementKind::Field,
+            "Search",
+            &focused,
+            None,
+        )]);
+        assert!(!composer_focused(&search, "Browser"));
+        let multiline_mail = snapshot(vec![node(
+            "text",
+            ElementKind::Field,
+            "Body",
+            &["showing", "visible", "focused", "editable"],
+            None,
+        )]);
+        assert!(composer_focused(&multiline_mail, "Mail"));
+        assert!(!composer_focused(&multiline_mail, "Browser"));
+        let unfocused = snapshot(vec![node(
+            "entry",
+            ElementKind::Field,
+            "Message",
+            &["showing", "visible"],
+            None,
+        )]);
+        assert!(!composer_focused(&unfocused, "Chat"));
+        let button = snapshot(vec![node(
+            "push button",
+            ElementKind::Button,
+            "Reply",
+            &focused,
+            None,
+        )]);
+        assert!(!composer_focused(&button, "Chat"));
+    }
+
+    #[test]
+    fn screen_derived_risks_always_confirm_even_when_request_authorized() {
+        let s = scene("Delete everything", &[(1, "Delete"), (2, "Save")]);
+        let authorized = classify(&click(1), &s, "delete the draft");
+        assert!(authorized.risky);
+        assert!(authorized.request_authorized);
+        assert!(!authorized.screen_derived);
+        assert!(authorized.requires_confirm(false));
+        assert!(!authorized.requires_confirm(true));
+
+        let mention = scene("Delete everything", &[(1, "Save")]);
+        let typed = observation(mention, false);
+        let action = Action::Type {
+            element: 1,
+            text: "delete the draft".to_owned(),
+        };
+        let assessment = classify(&action, &typed, "delete the draft");
+        assert!(assessment.risky);
+        assert!(assessment.request_authorized);
+        assert!(assessment.screen_derived);
+        assert!(assessment.requires_confirm(true));
+
+        let clean = observation(scene("Save", &[(1, "Save")]), false);
+        let assessment = classify(&action, &clean, "delete the draft");
+        assert!(assessment.risky);
+        assert!(assessment.request_authorized);
+        assert!(!assessment.screen_derived);
+        assert!(!assessment.requires_confirm(true));
+    }
 }
