@@ -658,6 +658,7 @@ fn run(io: std.Io) !void {
 	const activity_provider = try activity.Activity.create(allocator, io, opencode_provider);
 	try activity_provider.start();
 	try cursor_provider.start();
+	lupa_provider.start();
 	try github_provider.start();
 	try tailscale_provider.start();
 	try tray_provider.start();

@@ -2,9 +2,12 @@ const std = @import("std");
 const linux = std.os.linux;
 const hubmod = @import("../../core/hub.zig");
 const json = @import("../../lib/text/json.zig");
+const fmt = @import("../../lib/text/fmt.zig");
 const proc = @import("../../lib/sys/proc.zig");
-const paths = @import("../../lib/sys/paths.zig");
 const sock = @import("../../lib/sys/sock.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const Settings = @import("../../services/settings.zig").Settings;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -25,16 +28,36 @@ const max_action = 128;
 const max_label = 128;
 const max_phrase = 128;
 const max_arg = 16;
+const max_bubbles = 8;
+const max_bubble_text = 280;
+const max_kind = 16;
+const max_tools = 16;
+const max_icon = 32;
+const max_ink_points = 2048;
 const max_transcript = 4096;
 const max_partial = 1024;
 const max_send = 4096;
 const max_coord = 1_000_000.0;
 const palette_count = 6;
+const serve_backoff_base_ms: u64 = 250;
+const serve_backoff_max_ms: u64 = 5000;
+const serve_healthy_ms: i64 = 10_000;
 
 const Cursor = struct {
 	x: f64 = 0,
 	y: f64 = 0,
 	visible: bool = false,
+};
+
+const AgentAction = enum {
+	idle,
+	move,
+	click,
+	hover,
+	@"type",
+	drag,
+	wait,
+	blocked,
 };
 
 const Agent = struct {
@@ -43,8 +66,14 @@ const Agent = struct {
 	color: i64,
 	status: []u8,
 	window: []u8,
+	action: AgentAction = .idle,
 	cursor: Cursor = .{},
 	cursor_set: bool = true,
+};
+
+const StrokeBy = enum {
+	user,
+	lupa,
 };
 
 const Stroke = struct {
@@ -52,6 +81,14 @@ const Stroke = struct {
 	agent: []u8,
 	points: [][2]f64,
 	fading: bool,
+	by: StrokeBy = .lupa,
+};
+
+const Tool = struct {
+	id: []u8 = &.{},
+	label: []u8 = &.{},
+	icon: []u8 = &.{},
+	active: bool = false,
 };
 
 const CommandArg = enum {
@@ -81,10 +118,25 @@ const Confirm = struct {
 	deadline_ms: i64,
 };
 
-const Box = struct {
-	x: i32 = 0,
-	y: i32 = 0,
-	placed: bool = false,
+const BubbleKind = enum {
+	say,
+	status,
+};
+
+const Bubble = struct {
+	id: i64,
+	agent: i64,
+	kind: BubbleKind,
+	text: []u8,
+	ts_ms: i64,
+};
+
+const BubbleOut = struct {
+	id: i64,
+	agent: i64,
+	kind: []const u8,
+	text: []const u8,
+	ts_ms: i64,
 };
 
 const AgentOut = struct {
@@ -93,6 +145,7 @@ const AgentOut = struct {
 	color: i64,
 	status: []const u8,
 	window: []const u8,
+	action: []const u8,
 	cursor: Cursor,
 };
 
@@ -101,6 +154,14 @@ const StrokeOut = struct {
 	agent: []const u8,
 	points: [][2]f64,
 	fading: bool,
+	by: []const u8,
+};
+
+const ToolOut = struct {
+	id: []const u8,
+	label: []const u8,
+	icon: []const u8,
+	active: bool,
 };
 
 const CommandOut = struct {
@@ -120,6 +181,7 @@ const ConfirmOut = struct {
 
 const Out = struct {
 	running: bool,
+	@"error": []const u8,
 	listening: bool,
 	speaking: bool,
 	levels: [level_count]f64,
@@ -129,10 +191,11 @@ const Out = struct {
 	agents: []AgentOut,
 	target: Target,
 	strokes: []StrokeOut,
+	bubbles: []BubbleOut,
 	confirm: ?ConfirmOut,
 	autonomous: bool,
-	box: Box,
 	commands: []CommandOut,
+	tools: []ToolOut,
 };
 
 const CursorUpdate = struct {
@@ -150,7 +213,8 @@ const CommandMethod = enum {
 	stop,
 	kill,
 	invoke,
-	place,
+	tool,
+	ink,
 };
 
 const Update = struct {
@@ -165,10 +229,12 @@ const Update = struct {
 	target_window: ?[]u8 = null,
 	target_agent: ?[]u8 = null,
 	strokes: ?[]Stroke = null,
+	bubbles: ?[]Bubble = null,
 	confirm_set: bool = false,
 	confirm: ?Confirm = null,
 	autonomous: ?bool = null,
 	commands: ?[]Command = null,
+	tools: ?[]Tool = null,
 
 	fn deinit(self: *Update, allocator: Allocator) void {
 		if (self.transcript) |text| freeText(allocator, text);
@@ -177,8 +243,10 @@ const Update = struct {
 		if (self.target_window) |text| freeText(allocator, text);
 		if (self.target_agent) |text| freeText(allocator, text);
 		if (self.strokes) |strokes| freeStrokes(allocator, strokes);
+		if (self.bubbles) |bubbles| freeBubbles(allocator, bubbles);
 		if (self.confirm) |confirm| freeConfirm(allocator, confirm);
 		if (self.commands) |commands| freeCommands(allocator, commands);
+		if (self.tools) |tools| freeTools(allocator, tools);
 	}
 };
 
@@ -189,7 +257,14 @@ pub const Lupa = struct {
 	mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	cmd_path: []const u8 = &.{},
-	state_path: []const u8 = &.{},
+	serve_fd: i32 = -1,
+	serve_started: bool = false,
+	serve_stopping: std.atomic.Value(bool) = .init(false),
+	serve_pid: std.atomic.Value(i32) = .init(0),
+	serve_done: std.atomic.Value(bool) = .init(true),
+	serve_bin: []u8 = &.{},
+	serve_log: []u8 = &.{},
+	serve_error: []u8 = &.{},
 	running: bool = false,
 	listening: bool = false,
 	speaking: bool = false,
@@ -200,10 +275,11 @@ pub const Lupa = struct {
 	agents: []Agent = &.{},
 	target: Target = .{},
 	strokes: []Stroke = &.{},
+	bubbles: []Bubble = &.{},
 	confirm: ?Confirm = null,
 	autonomous: bool = false,
-	box: Box = .{},
 	commands: []Command = &.{},
+	tools: []Tool = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Lupa {
 		const self = try allocator.create(Lupa);
@@ -215,13 +291,158 @@ pub const Lupa = struct {
 			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 		self.cmd_path = try std.fmt.allocPrint(allocator, "{s}/lupa-cmd.sock", .{proc.runtimeDir(io, allocator)});
-		self.state_path = paths.stateFile(io, allocator, "lupa/position.txt");
-		self.loadBox();
 		return self;
 	}
 
 	pub fn provider(self: *Lupa) hubmod.Provider {
 		return hubmod.Provider.of(Lupa, "lupa", self);
+	}
+
+	pub fn start(self: *Lupa) void {
+		if (self.serve_started) return;
+		var enabled = true;
+		if (Settings.load(self.io, self.allocator)) |cfg| {
+			enabled = cfg.flag("lupaEnabled", true);
+			cfg.deinit();
+		}
+		if (!enabled) return;
+		self.startServe() catch |err| self.setServeState(false, @errorName(err));
+	}
+
+	fn startServe(self: *Lupa) !void {
+		if (self.serve_started) return;
+		const fd = linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK);
+		if (sock.failed(fd)) return error.EventFd;
+		if (self.serve_bin.len == 0) self.serve_bin = try resolveServeBin(self.io, self.allocator);
+		if (self.serve_log.len == 0) self.serve_log = try defaultServeLog(self.io, self.allocator);
+		self.serve_fd = @intCast(fd);
+		self.serve_stopping.store(false, .release);
+		self.serve_done.store(false, .release);
+		self.serve_started = true;
+		const thread = std.Thread.spawn(.{}, serveLoop, .{self}) catch |err| {
+			self.serve_started = false;
+			_ = linux.close(self.serve_fd);
+			self.serve_fd = -1;
+			self.serve_done.store(true, .release);
+			return err;
+		};
+		thread.detach();
+	}
+
+	fn serveLoop(self: *Lupa) void {
+		defer self.serve_done.store(true, .release);
+		var backoff: u64 = serve_backoff_base_ms;
+		while (!self.serve_stopping.load(.acquire)) {
+			var child = self.spawnServe() catch |err| {
+				self.setServeState(false, @errorName(err));
+				if (!self.waitBackoff(&backoff)) break;
+				continue;
+			};
+			const started = fmt.nowMs(self.io);
+			self.serve_pid.store(child.id orelse 0, .release);
+			self.setServeState(true, "");
+			const term = child.wait(self.io) catch |err| {
+				self.serve_pid.store(0, .release);
+				if (!self.serve_stopping.load(.acquire)) self.setServeState(false, @errorName(err));
+				if (!self.waitBackoff(&backoff)) break;
+				continue;
+			};
+			self.serve_pid.store(0, .release);
+			if (self.serve_stopping.load(.acquire)) break;
+			if (fmt.nowMs(self.io) - started >= serve_healthy_ms) backoff = serve_backoff_base_ms;
+			var buffer: [64]u8 = undefined;
+			const message = switch (term) {
+				.exited => |code| std.fmt.bufPrint(&buffer, "exited {d}", .{code}) catch "exited",
+				.signal => |signal| std.fmt.bufPrint(&buffer, "signal {d}", .{@intFromEnum(signal)}) catch "signal",
+				else => "stopped",
+			};
+			self.setServeState(false, message);
+			if (!self.waitBackoff(&backoff)) break;
+			backoff = @min(backoff *| 2, serve_backoff_max_ms);
+		}
+		self.setServeState(false, "");
+	}
+
+	fn spawnServe(self: *Lupa) !std.process.Child {
+		try std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(self.serve_log) orelse ".");
+		const terminated = try self.allocator.allocSentinel(u8, self.serve_log.len, 0);
+		defer self.allocator.free(terminated);
+		@memcpy(terminated, self.serve_log);
+		const opened = linux.open(terminated.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true, .CLOEXEC = true }, 0o644);
+		if (sock.failed(opened)) return error.OpenLog;
+		const log_file: std.Io.File = .{ .handle = @intCast(opened), .flags = .{ .nonblocking = false } };
+		defer log_file.close(self.io);
+
+		var argv_buffer: [7][]const u8 = undefined;
+		var count: usize = 0;
+		if (proc.exists(self.io, "/usr/bin/setpriv")) {
+			argv_buffer[count] = "/usr/bin/setpriv";
+			count += 1;
+			argv_buffer[count] = "--pdeathsig";
+			count += 1;
+			argv_buffer[count] = "TERM";
+			count += 1;
+			argv_buffer[count] = "--";
+			count += 1;
+		}
+		argv_buffer[count] = self.serve_bin;
+		count += 1;
+		argv_buffer[count] = "serve";
+		count += 1;
+		return exec.spawn(self.io, .{
+			.argv = argv_buffer[0..count],
+			.stdin = .ignore,
+			.stdout = .{ .file = log_file },
+			.stderr = .{ .file = log_file },
+		});
+	}
+
+	fn waitBackoff(self: *Lupa, backoff: *u64) bool {
+		if (self.serve_stopping.load(.acquire)) return false;
+		var fds = [_]linux.pollfd{.{ .fd = self.serve_fd, .events = linux.POLL.IN, .revents = 0 }};
+		const ready = linux.poll(&fds, 1, @intCast(backoff.*));
+		if (ready > 0 and fds[0].revents & linux.POLL.IN != 0) {
+			var value: u64 = 0;
+			_ = linux.read(self.serve_fd, std.mem.asBytes(&value), 8);
+		}
+		return !self.serve_stopping.load(.acquire);
+	}
+
+	fn wake(self: *Lupa) void {
+		if (self.serve_fd < 0) return;
+		const one: u64 = 1;
+		_ = linux.write(self.serve_fd, std.mem.asBytes(&one), 8);
+	}
+
+	pub fn stopServe(self: *Lupa) void {
+		if (!self.serve_started) return;
+		self.serve_stopping.store(true, .release);
+		self.wake();
+		const pid = self.serve_pid.load(.acquire);
+		if (pid > 0) std.posix.kill(pid, std.posix.SIG.TERM) catch {};
+		var waited: usize = 0;
+		while (!self.serve_done.load(.acquire) and waited < 300) : (waited += 1) sleep.ms(10);
+		if (!self.serve_done.load(.acquire)) {
+			const still = self.serve_pid.load(.acquire);
+			if (still > 0) std.posix.kill(still, std.posix.SIG.KILL) catch {};
+			waited = 0;
+			while (!self.serve_done.load(.acquire) and waited < 300) : (waited += 1) sleep.ms(10);
+		}
+		self.serve_started = false;
+		if (self.serve_fd >= 0) {
+			_ = linux.close(self.serve_fd);
+			self.serve_fd = -1;
+		}
+	}
+
+	fn setServeState(self: *Lupa, running: bool, message: []const u8) void {
+		const copy: []u8 = dupeText(self.allocator, message) catch &.{};
+		self.mutex.lockUncancelable(self.io);
+		self.running = running;
+		freeText(self.allocator, self.serve_error);
+		self.serve_error = copy;
+		self.mutex.unlock(self.io);
+		self.hub.publish();
 	}
 
 	pub fn call(self: *Lupa, method: []const u8, args: json.Value, allocator: Allocator) ![]u8 {
@@ -247,11 +468,9 @@ pub const Lupa = struct {
 		if (value != .object) return error.Invalid;
 		var out: Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
-		var place: ?Box = null;
-		const count = try writeCommand(value, &out.writer, &place);
+		const count = try writeCommand(value, &out.writer);
 		if (count == 0) return;
 		try out.writer.writeByte('\n');
-		if (place) |box| self.setBox(box.x, box.y);
 		if (!self.forward(out.written())) {
 			self.mutex.lockUncancelable(self.io);
 			self.running = false;
@@ -273,6 +492,7 @@ pub const Lupa = struct {
 			.color = agent.color,
 			.status = agent.status,
 			.window = agent.window,
+			.action = @tagName(agent.action),
 			.cursor = agent.cursor,
 		};
 
@@ -282,6 +502,16 @@ pub const Lupa = struct {
 			.agent = stroke.agent,
 			.points = stroke.points,
 			.fading = stroke.fading,
+			.by = @tagName(stroke.by),
+		};
+
+		const bubbles = try arena.alloc(BubbleOut, self.bubbles.len);
+		for (self.bubbles, 0..) |bubble, index| bubbles[index] = .{
+			.id = bubble.id,
+			.agent = bubble.agent,
+			.kind = @tagName(bubble.kind),
+			.text = bubble.text,
+			.ts_ms = bubble.ts_ms,
 		};
 
 		const commands = try arena.alloc(CommandOut, self.commands.len);
@@ -293,8 +523,17 @@ pub const Lupa = struct {
 			.risky = command.risky,
 		};
 
+		const tools = try arena.alloc(ToolOut, self.tools.len);
+		for (self.tools, 0..) |tool, index| tools[index] = .{
+			.id = tool.id,
+			.label = tool.label,
+			.icon = tool.icon,
+			.active = tool.active,
+		};
+
 		const out = Out{
 			.running = self.running,
+			.@"error" = self.serve_error,
 			.listening = self.listening,
 			.speaking = self.speaking,
 			.levels = self.levels,
@@ -304,6 +543,7 @@ pub const Lupa = struct {
 			.agents = agents,
 			.target = self.target,
 			.strokes = strokes,
+			.bubbles = bubbles,
 			.confirm = if (self.confirm) |confirm| ConfirmOut{
 				.id = confirm.id,
 				.agent = confirm.agent,
@@ -311,30 +551,10 @@ pub const Lupa = struct {
 				.deadlineMs = confirm.deadline_ms,
 			} else null,
 			.autonomous = self.autonomous,
-			.box = self.box,
 			.commands = commands,
+			.tools = tools,
 		};
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
-	}
-
-	fn loadBox(self: *Lupa) void {
-		if (self.state_path.len == 0) return;
-		const body = proc.readFileOr(self.io, self.allocator, self.state_path);
-		defer if (body.len > 0) self.allocator.free(body);
-		if (parseBox(body)) |box| self.box = box;
-	}
-
-	fn setBox(self: *Lupa, x: i32, y: i32) void {
-		self.mutex.lockUncancelable(self.io);
-		const same = self.box.placed and self.box.x == x and self.box.y == y;
-		self.box = .{ .x = x, .y = y, .placed = true };
-		self.mutex.unlock(self.io);
-		if (same) return;
-
-		var buffer: [32]u8 = undefined;
-		const body = std.fmt.bufPrint(&buffer, "{d} {d}\n", .{ x, y }) catch return;
-		proc.writeFileAtomic(self.io, self.allocator, self.state_path, body) catch {};
-		self.hub.publish();
 	}
 
 	fn applyState(self: *Lupa, value: json.Value) !void {
@@ -387,6 +607,11 @@ pub const Lupa = struct {
 			self.strokes = strokes;
 			update.strokes = null;
 		}
+		if (update.bubbles) |bubbles| {
+			freeBubbles(self.allocator, self.bubbles);
+			self.bubbles = bubbles;
+			update.bubbles = null;
+		}
 		if (update.confirm_set) {
 			if (self.confirm) |confirm| freeConfirm(self.allocator, confirm);
 			self.confirm = update.confirm;
@@ -396,6 +621,11 @@ pub const Lupa = struct {
 			freeCommands(self.allocator, self.commands);
 			self.commands = commands;
 			update.commands = null;
+		}
+		if (update.tools) |tools| {
+			freeTools(self.allocator, self.tools);
+			self.tools = tools;
+			update.tools = null;
 		}
 		self.mutex.unlock(self.io);
 		self.hub.publish();
@@ -457,35 +687,60 @@ pub const Lupa = struct {
 	}
 
 	fn close(self: *Lupa) void {
+		self.stopServe();
 		self.mutex.lockUncancelable(self.io);
+		freeText(self.allocator, self.serve_bin);
+		freeText(self.allocator, self.serve_log);
+		freeText(self.allocator, self.serve_error);
+		self.serve_bin = &.{};
+		self.serve_log = &.{};
+		self.serve_error = &.{};
 		freeText(self.allocator, self.transcript);
 		freeText(self.allocator, self.partial);
 		freeAgents(self.allocator, self.agents);
 		freeText(self.allocator, self.target.window);
 		freeText(self.allocator, self.target.agent);
 		freeStrokes(self.allocator, self.strokes);
+		freeBubbles(self.allocator, self.bubbles);
 		if (self.confirm) |confirm| freeConfirm(self.allocator, confirm);
 		freeCommands(self.allocator, self.commands);
+		freeTools(self.allocator, self.tools);
 		self.transcript = &.{};
 		self.partial = &.{};
 		self.agents = &.{};
 		self.target = .{};
 		self.strokes = &.{};
+		self.bubbles = &.{};
 		self.confirm = null;
 		self.commands = &.{};
+		self.tools = &.{};
 		self.mutex.unlock(self.io);
 		self.scratch.deinit();
 	}
 };
 
-fn parseBox(body: []const u8) ?Box {
-	var it = std.mem.tokenizeAny(u8, body, " \t\r\n");
-	const x = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
-	const y = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
-	return .{ .x = x, .y = y, .placed = true };
+fn resolveServeBin(io: Io, allocator: Allocator) ![]u8 {
+	if (proc.env(io, allocator, "LUPA_BIN")) |path| {
+		if (path.len > 0) return allocator.dupe(u8, path);
+	}
+	const local = try std.fs.path.join(allocator, &.{ proc.home(io, allocator), ".local", "bin", "lupa" });
+	if (proc.exists(io, local)) return local;
+	allocator.free(local);
+	const repo = proc.repo(io, allocator);
+	const built = try std.fs.path.join(allocator, &.{ repo, "lupa", "target", "release", "lupa" });
+	if (proc.exists(io, built)) return built;
+	allocator.free(built);
+	for ([_][]const u8{ "/usr/local/bin/lupa", "/usr/bin/lupa" }) |path| {
+		if (proc.exists(io, path)) return allocator.dupe(u8, path);
+	}
+	return allocator.dupe(u8, "lupa");
 }
 
-fn writeCommand(value: json.Value, writer: *Writer, place: *?Box) !usize {
+fn defaultServeLog(io: Io, allocator: Allocator) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{s}/lupa/serve.log", .{proc.cacheHome(io, allocator)});
+}
+
+fn writeCommand(value: json.Value, writer: *Writer) !usize {
 	var count: usize = 0;
 	try writer.writeByte('{');
 
@@ -571,23 +826,57 @@ fn writeCommand(value: json.Value, writer: *Writer, place: *?Box) !usize {
 		count += 1;
 	}
 
-	if (json.field(value, "place")) |field| {
+	if (json.field(value, "tool")) |field| {
 		if (field != .object) return error.Invalid;
-		const x = try coordValue(field, "x");
-		const y = try coordValue(field, "y");
+		const id = try requiredText(field, "id", max_id, false);
+		const on = try boolValue(json.field(field, "on") orelse return error.Invalid);
 		if (count > 0) try writer.writeByte(',');
-		try writer.print("\"place\":{{\"x\":{d},\"y\":{d}}}", .{ x, y });
+		try writer.writeAll("\"tool\":{\"id\":");
+		try json.encodeText(writer, id);
+		try writer.writeAll(",\"on\":");
+		try writer.print("{}", .{on});
+		try writer.writeByte('}');
 		count += 1;
-		place.* = .{ .x = x, .y = y, .placed = true };
+	}
+
+	if (json.field(value, "ink")) |field| {
+		if (field != .object) return error.Invalid;
+		const points_field = json.field(field, "points") orelse return error.Invalid;
+		if (points_field != .array) return error.Invalid;
+		const items = points_field.array.items;
+		if (items.len > max_ink_points) return error.Invalid;
+		for (items) |item| _ = try parseInkPoint(item);
+		if (count > 0) try writer.writeByte(',');
+		try writer.writeAll("\"ink\":{\"points\":[");
+		for (items, 0..) |item, index| {
+			if (index > 0) try writer.writeByte(',');
+			const point = try parseInkPoint(item);
+			try writer.print("[{d},{d}]", .{ point[0], point[1] });
+		}
+		try writer.writeAll("]}");
+		count += 1;
 	}
 
 	try writer.writeByte('}');
 	return count;
 }
 
-fn coordValue(field: json.Value, key: []const u8) !i32 {
-	const value = try optNumber(field, key, -max_coord, max_coord) orelse return error.Invalid;
-	return @intFromFloat(@round(value));
+fn parseInkPoint(value: json.Value) ![2]f64 {
+	if (value != .array) return error.Invalid;
+	const items = value.array.items;
+	if (items.len != 2) return error.Invalid;
+	return .{ try finiteNumber(items[0]), try finiteNumber(items[1]) };
+}
+
+fn finiteNumber(value: json.Value) !f64 {
+	return switch (value) {
+		.integer => |integer| @floatFromInt(integer),
+		.float => |float| {
+			if (!std.math.isFinite(float)) return error.Invalid;
+			return float;
+		},
+		else => error.Invalid,
+	};
 }
 
 fn parseUpdate(allocator: Allocator, value: json.Value) !Update {
@@ -612,11 +901,13 @@ fn parseUpdate(allocator: Allocator, value: json.Value) !Update {
 		if (try optString(field, "agent", max_id)) |text| update.target_agent = try dupeText(allocator, text);
 	}
 	if (json.field(value, "strokes")) |field| update.strokes = try parseStrokes(allocator, field);
+	if (json.field(value, "bubbles")) |field| update.bubbles = try parseBubbles(allocator, field);
 	if (json.field(value, "confirm")) |field| {
 		update.confirm_set = true;
 		if (field != .null) update.confirm = try parseConfirm(allocator, field);
 	}
 	if (json.field(value, "commands")) |field| update.commands = try parseCommands(allocator, field);
+	if (json.field(value, "tools")) |field| update.tools = try parseTools(allocator, field);
 
 	return update;
 }
@@ -668,6 +959,7 @@ fn parseAgent(allocator: Allocator, value: json.Value) !Agent {
 	agent.color = try optInt(value, "color", 0, palette_count - 1) orelse 0;
 	if (try optString(value, "status", max_status)) |text| agent.status = try dupeText(allocator, text);
 	if (try optString(value, "window", max_window)) |text| agent.window = try dupeText(allocator, text);
+	if (try optString(value, "action", max_action)) |text| agent.action = std.meta.stringToEnum(AgentAction, text) orelse return error.Invalid;
 	if (json.field(value, "cursor")) |field| {
 		if (field != .object) return error.Invalid;
 		agent.cursor.x = try optNumber(field, "x", -max_coord, max_coord) orelse 0;
@@ -710,6 +1002,7 @@ fn parseStroke(allocator: Allocator, value: json.Value) !Stroke {
 	stroke.id = try dupeText(allocator, try requiredText(value, "id", max_id, false));
 	if (try optString(value, "agent", max_id)) |text| stroke.agent = try dupeText(allocator, text);
 	stroke.fading = try optBool(value, "fading") orelse false;
+	if (try optString(value, "by", max_kind)) |text| stroke.by = std.meta.stringToEnum(StrokeBy, text) orelse return error.Invalid;
 	const points_field = json.field(value, "points") orelse return error.Invalid;
 	if (points_field != .array) return error.Invalid;
 	const items = points_field.array.items;
@@ -794,6 +1087,71 @@ fn parseCommand(allocator: Allocator, value: json.Value) !Command {
 	return command;
 }
 
+fn parseTools(allocator: Allocator, value: json.Value) ![]Tool {
+	if (value != .array) return error.Invalid;
+	const items = value.array.items;
+	if (items.len > max_tools) return error.Invalid;
+	if (items.len == 0) return &.{};
+
+	const list = try allocator.alloc(Tool, items.len);
+	var count: usize = 0;
+	errdefer {
+		for (list[0..count]) |tool| freeTool(allocator, tool);
+		allocator.free(list);
+	}
+	for (items) |item| {
+		list[count] = try parseTool(allocator, item);
+		count += 1;
+	}
+	return list;
+}
+
+fn parseTool(allocator: Allocator, value: json.Value) !Tool {
+	if (value != .object) return error.Invalid;
+	var tool: Tool = .{};
+	errdefer freeTool(allocator, tool);
+
+	tool.id = try dupeText(allocator, try requiredText(value, "id", max_id, false));
+	tool.label = try dupeText(allocator, try requiredText(value, "label", max_label, true));
+	tool.icon = try dupeText(allocator, try requiredText(value, "icon", max_icon, true));
+	tool.active = try boolValue(json.field(value, "active") orelse return error.Invalid);
+	return tool;
+}
+
+fn parseBubbles(allocator: Allocator, value: json.Value) ![]Bubble {
+	if (value != .array) return error.Invalid;
+	const items = value.array.items;
+	if (items.len > max_bubbles) return error.Invalid;
+	if (items.len == 0) return &.{};
+
+	const list = try allocator.alloc(Bubble, items.len);
+	var count: usize = 0;
+	errdefer {
+		for (list[0..count]) |bubble| freeBubble(allocator, bubble);
+		allocator.free(list);
+	}
+	for (items) |item| {
+		if (item != .object) return error.Invalid;
+		var bubble: Bubble = .{
+			.id = 0,
+			.agent = 0,
+			.kind = .say,
+			.text = &.{},
+			.ts_ms = 0,
+		};
+		errdefer freeBubble(allocator, bubble);
+		bubble.id = try requiredInt(item, "id", 0, std.math.maxInt(i64));
+		bubble.agent = try requiredInt(item, "agent", 0, std.math.maxInt(i64));
+		const kind = try requiredText(item, "kind", max_kind, false);
+		bubble.kind = std.meta.stringToEnum(BubbleKind, kind) orelse return error.Invalid;
+		bubble.text = try dupeText(allocator, try requiredText(item, "text", max_bubble_text, true));
+		bubble.ts_ms = try requiredInt(item, "ts_ms", 0, std.math.maxInt(i64));
+		list[count] = bubble;
+		count += 1;
+	}
+	return list;
+}
+
 fn parseConfirm(allocator: Allocator, value: json.Value) !Confirm {
 	if (value != .object) return error.Invalid;
 	var confirm: Confirm = .{
@@ -838,6 +1196,10 @@ fn boolValue(field: json.Value) !bool {
 fn optString(value: json.Value, key: []const u8, max: usize) !?[]const u8 {
 	const field = json.field(value, key) orelse return null;
 	return try textValue(field, max, true);
+}
+
+fn requiredInt(value: json.Value, key: []const u8, min: i64, max: i64) !i64 {
+	return try optInt(value, key, min, max) orelse error.Invalid;
 }
 
 fn requiredText(value: json.Value, key: []const u8, max: usize, allow_empty: bool) ![]const u8 {
@@ -917,6 +1279,15 @@ fn freeStroke(allocator: Allocator, stroke: Stroke) void {
 	if (stroke.points.len > 0) allocator.free(stroke.points);
 }
 
+fn freeBubble(allocator: Allocator, bubble: Bubble) void {
+	freeText(allocator, bubble.text);
+}
+
+fn freeBubbles(allocator: Allocator, bubbles: []Bubble) void {
+	for (bubbles) |bubble| freeBubble(allocator, bubble);
+	if (bubbles.len > 0) allocator.free(bubbles);
+}
+
 fn freeStrokes(allocator: Allocator, strokes: []Stroke) void {
 	for (strokes) |stroke| freeStroke(allocator, stroke);
 	if (strokes.len > 0) allocator.free(strokes);
@@ -932,6 +1303,17 @@ fn freeCommand(allocator: Allocator, command: Command) void {
 fn freeCommands(allocator: Allocator, commands: []Command) void {
 	for (commands) |command| freeCommand(allocator, command);
 	if (commands.len > 0) allocator.free(commands);
+}
+
+fn freeTool(allocator: Allocator, tool: Tool) void {
+	freeText(allocator, tool.id);
+	freeText(allocator, tool.label);
+	freeText(allocator, tool.icon);
+}
+
+fn freeTools(allocator: Allocator, tools: []Tool) void {
+	for (tools) |tool| freeTool(allocator, tool);
+	if (tools.len > 0) allocator.free(tools);
 }
 
 fn freeConfirm(allocator: Allocator, confirm: Confirm) void {
@@ -964,10 +1346,11 @@ test "state merges partial updates and renders the snapshot shape" {
 
 	const first = try json.parse(a,
 		\\{"running":true,"listening":true,"speaking":false,"levels":[0.1,0.2,0.3,0.4,0.5],"ttsLevels":[0.5,0.4,0.3,0.2,0.1],
-		\\"transcript":"hello","partial":"hel","agents":[{"id":"a1","name":"Agent 1","color":2,"status":"working","window":"0x1","cursor":{"x":10.5,"y":20,"visible":true}}],
-		\\"target":{"window":"0x1","agent":"a1"},"strokes":[{"id":"s1","agent":"a1","points":[[1,2],[3,4]],"fading":true}],
+		\\"transcript":"hello","partial":"hel","agents":[{"id":"a1","name":"Agent 1","color":2,"status":"working","window":"0x1","action":"click","cursor":{"x":10.5,"y":20,"visible":true}}],
+		\\"target":{"window":"0x1","agent":"a1"},"strokes":[{"id":"s1","agent":"a1","points":[[1,2],[3,4]],"fading":true,"by":"user"},{"id":"s2","agent":"lupa","points":[[5,6]]}],
 		\\"confirm":{"id":"c1","agent":"a1","action":"send mail","deadlineMs":123456},"autonomous":true,
-		\\"commands":[{"id":"open","label":"Open","phrases":["open it"],"arg":"target","risky":true}]}
+		\\"commands":[{"id":"open","label":"Open","phrases":["open it"],"arg":"target","risky":true}],
+		\\"tools":[{"id":"cursor","label":"Cursor","icon":"cursor","active":true}]}
 	);
 	try std.testing.expectEqualStrings("{}", try lupa.call("state", first.value, a));
 
@@ -995,6 +1378,7 @@ test "state merges partial updates and renders the snapshot shape" {
 	try std.testing.expectEqual(@as(i64, 2), json.field(agents[0], "color").?.integer);
 	try std.testing.expectEqualStrings("working", json.textAt(agents[0], "status"));
 	try std.testing.expectEqualStrings("0x1", json.textAt(agents[0], "window"));
+	try std.testing.expectEqualStrings("click", json.textAt(agents[0], "action"));
 	const cursor = json.field(agents[0], "cursor").?;
 	try std.testing.expectEqual(@as(f64, 10.5), json.numberAt(cursor, "x"));
 	try std.testing.expectEqual(@as(f64, 20), json.numberAt(cursor, "y"));
@@ -1005,26 +1389,38 @@ test "state merges partial updates and renders the snapshot shape" {
 	try std.testing.expectEqualStrings("a1", json.textAt(target, "agent"));
 
 	const strokes = json.listAt(section, "strokes");
-	try std.testing.expectEqual(@as(usize, 1), strokes.len);
+	try std.testing.expectEqual(@as(usize, 2), strokes.len);
 	const points = json.listAt(strokes[0], "points");
 	try std.testing.expectEqual(@as(usize, 2), points.len);
 	try std.testing.expectEqual(@as(f64, 1), json.number(points[0].array.items[0]));
 	try std.testing.expectEqual(@as(f64, 4), json.number(points[1].array.items[1]));
 	try std.testing.expect(json.flag(strokes[0], "fading"));
+	try std.testing.expectEqualStrings("user", json.textAt(strokes[0], "by"));
+	try std.testing.expectEqualStrings("lupa", json.textAt(strokes[1], "by"));
 
 	const confirm = json.field(section, "confirm").?;
 	try std.testing.expectEqualStrings("c1", json.textAt(confirm, "id"));
 	try std.testing.expectEqualStrings("send mail", json.textAt(confirm, "action"));
 	try std.testing.expectEqual(@as(i64, 123456), json.field(confirm, "deadlineMs").?.integer);
 
-	const box = json.field(section, "box").?;
-	try std.testing.expect(!json.flag(box, "placed"));
 	const commands = json.listAt(section, "commands");
 	try std.testing.expectEqual(@as(usize, 1), commands.len);
 	try std.testing.expectEqualStrings("Open", json.textAt(commands[0], "label"));
 	try std.testing.expectEqualStrings("open it", json.listAt(commands[0], "phrases")[0].string);
 	try std.testing.expectEqualStrings("target", json.textAt(commands[0], "arg"));
 	try std.testing.expect(json.flag(commands[0], "risky"));
+
+	const tools = json.listAt(section, "tools");
+	try std.testing.expectEqual(@as(usize, 1), tools.len);
+	try std.testing.expectEqualStrings("cursor", json.textAt(tools[0], "id"));
+	try std.testing.expectEqualStrings("Cursor", json.textAt(tools[0], "label"));
+	try std.testing.expectEqualStrings("cursor", json.textAt(tools[0], "icon"));
+	try std.testing.expect(json.flag(tools[0], "active"));
+
+	const cleared_tools = try json.parse(a, "{\"tools\":[]}");
+	_ = try lupa.call("state", cleared_tools.value, a);
+	const after_clear = json.field((try json.parse(a, try hub.snapshot(a))).value, "lupa").?;
+	try std.testing.expectEqual(@as(usize, 0), json.listAt(after_clear, "tools").len);
 }
 
 test "commands stay until a state push omits them or clears them" {
@@ -1116,8 +1512,26 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 	try writer.writer.writeAll("]}");
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, writer.written())).value, a));
 
+	var tools_writer: Writer.Allocating = .init(a);
+	try tools_writer.writer.writeAll("{\"tools\":[");
+	for (0..max_tools + 1) |index| {
+		if (index > 0) try tools_writer.writer.writeByte(',');
+		try tools_writer.writer.print("{{\"id\":\"t{d}\",\"label\":\"T\",\"icon\":\"i\",\"active\":true}}", .{index});
+	}
+	try tools_writer.writer.writeAll("]}");
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, tools_writer.written())).value, a));
+
+	const long_icon = try a.alloc(u8, max_icon + 1);
+	@memset(long_icon, 'i');
+	const long_icon_body = try std.fmt.allocPrint(a, "{{\"tools\":[{{\"id\":\"t\",\"label\":\"T\",\"icon\":\"{s}\",\"active\":true}}]}}", .{long_icon});
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, long_icon_body)).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"tools\":[{\"id\":\"t\",\"label\":\"T\",\"icon\":\"i\",\"active\":\"yes\"}]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"tools\":[{\"id\":\"t\",\"label\":\"T\",\"icon\":\"i\"}]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"tools\":[{\"label\":\"T\",\"icon\":\"i\",\"active\":true}]}")).value, a));
+
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"levels\":[0,0,0,0,0,0]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"agents\":[{\"id\":\"a1\",\"color\":6}]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"agents\":[{\"id\":\"a1\",\"action\":\"jump\"}]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"transcript\":\"changed\",\"levels\":[0,0,0,0,0,0]}")).value, a));
 
 	var points: Writer.Allocating = .init(a);
@@ -1129,6 +1543,7 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 	try points.writer.writeAll("]}]}");
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, points.written())).value, a));
 
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"strokes\":[{\"id\":\"s\",\"points\":[[0,0]],\"by\":\"other\"}]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("cursor", (try json.parse(a, "{\"id\":\"a1\",\"x\":2000000,\"y\":0}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("cursor", (try json.parse(a, "{\"id\":\"a1\",\"x\":\"bad\",\"y\":0}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("cursor", (try json.parse(a, "{\"cursors\":[{\"id\":\"a1\",\"x\":1,\"y\":2},{\"id\":\"a2\",\"x\":0}]}")).value, a));
@@ -1137,6 +1552,7 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 	const section = json.field((try json.parse(a, body)).value, "lupa").?;
 	try std.testing.expectEqualStrings("keep", json.textAt(section, "transcript"));
 	const agent = json.listAt(section, "agents")[0];
+	try std.testing.expectEqualStrings("idle", json.textAt(agent, "action"));
 	try std.testing.expectEqual(@as(f64, 1), json.numberAt(json.field(agent, "cursor").?, "x"));
 	try std.testing.expectEqual(@as(f64, 2), json.numberAt(json.field(agent, "cursor").?, "y"));
 }
@@ -1159,14 +1575,9 @@ test "commands forward to the app socket and drop with running false when it is 
 	defer lupa.close();
 	try hub.add(lupa.provider());
 
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const state_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/box.txt", .{tmp.sub_path});
-	defer allocator.free(state_path);
 	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-lupa-cmd-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
 	defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
-	lupa.state_path = state_path;
 	lupa.cmd_path = path;
 
 	var server = try sock.Server.init(path);
@@ -1182,7 +1593,8 @@ test "commands forward to the app socket and drop with running false when it is 
 		.{ .input = "{\"stop\":true}", .expected = "{\"stop\":true}" },
 		.{ .input = "{\"kill\":true}", .expected = "{\"kill\":true}" },
 		.{ .input = "{\"invoke\":\"open\"}", .expected = "{\"invoke\":\"open\"}" },
-		.{ .input = "{\"place\":{\"x\":12.4,\"y\":-3.6}}", .expected = "{\"place\":{\"x\":12,\"y\":-4}}" },
+		.{ .input = "{\"tool\":{\"id\":\"cursor\",\"on\":true}}", .expected = "{\"tool\":{\"id\":\"cursor\",\"on\":true}}" },
+		.{ .input = "{\"ink\":{\"points\":[[1.5,-2],[3,4]]}}", .expected = "{\"ink\":{\"points\":[[1.5,-2],[3,4]]}}" },
 	};
 	for (cases) |case| {
 		lupa.onCommand((try json.parse(a, case.input)).value);
@@ -1193,10 +1605,6 @@ test "commands forward to the app socket and drop with running false when it is 
 		const line = (try connection.readLine()) orelse return error.NoLine;
 		try std.testing.expectEqualStrings(case.expected, line);
 	}
-
-	const saved = try proc.readFile(io, allocator, state_path);
-	defer allocator.free(saved);
-	try std.testing.expectEqualStrings("12 -4\n", saved);
 
 	server.close();
 	try std.Io.Dir.cwd().deleteFile(io, path);
@@ -1209,10 +1617,6 @@ test "commands forward to the app socket and drop with running false when it is 
 	const body = try hub.snapshot(a);
 	const section = json.field((try json.parse(a, body)).value, "lupa").?;
 	try std.testing.expect(!json.flag(section, "running"));
-	const box = json.field(section, "box").?;
-	try std.testing.expect(json.flag(box, "placed"));
-	try std.testing.expectEqual(@as(i64, 12), json.field(box, "x").?.integer);
-	try std.testing.expectEqual(@as(i64, -4), json.field(box, "y").?.integer);
 }
 
 test "call forwards ui command methods and rejects unknown ones" {
@@ -1233,14 +1637,9 @@ test "call forwards ui command methods and rejects unknown ones" {
 	defer lupa.close();
 	try hub.add(lupa.provider());
 
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const state_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/box.txt", .{tmp.sub_path});
-	defer allocator.free(state_path);
 	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-lupa-call-ui-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
 	defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
-	lupa.state_path = state_path;
 	lupa.cmd_path = path;
 
 	var server = try sock.Server.init(path);
@@ -1257,7 +1656,8 @@ test "call forwards ui command methods and rejects unknown ones" {
 		.{ .method = "stop", .args = "true", .expected = "{\"stop\":true}" },
 		.{ .method = "kill", .args = "true", .expected = "{\"kill\":true}" },
 		.{ .method = "invoke", .args = "\"open\"", .expected = "{\"invoke\":\"open\"}" },
-		.{ .method = "place", .args = "{\"x\":3,\"y\":4}", .expected = "{\"place\":{\"x\":3,\"y\":4}}" },
+		.{ .method = "tool", .args = "{\"id\":\"cursor\",\"on\":false}", .expected = "{\"tool\":{\"id\":\"cursor\",\"on\":false}}" },
+		.{ .method = "ink", .args = "{\"points\":[[0.5,1.25]]}", .expected = "{\"ink\":{\"points\":[[0.5,1.25]]}}" },
 	};
 	for (cases) |case| {
 		const command_args = (try json.parse(a, case.args)).value;
@@ -1274,15 +1674,35 @@ test "call forwards ui command methods and rejects unknown ones" {
 	try std.testing.expectError(error.UnknownMethod, lupa.call("nope", json.Value{ .bool = true }, a));
 	try std.testing.expectError(error.Invalid, lupa.call("listen", (try json.parse(a, "\"maybe\"")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("send", json.Value{ .integer = 3 }, a));
+	try std.testing.expectError(error.Invalid, lupa.call("tool", (try json.parse(a, "{\"id\":\"cursor\"}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("tool", (try json.parse(a, "{\"id\":\"cursor\",\"on\":\"yes\"}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("ink", (try json.parse(a, "{\"points\":[[1]]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("ink", (try json.parse(a, "{\"points\":[[1e400,0]]}")).value, a));
 
-	const saved = try proc.readFile(io, allocator, state_path);
-	defer allocator.free(saved);
-	try std.testing.expectEqualStrings("3 4\n", saved);
+	var ink_writer: Writer.Allocating = .init(a);
+	try ink_writer.writer.writeAll("{\"points\":[");
+	for (0..max_ink_points + 1) |index| {
+		if (index > 0) try ink_writer.writer.writeByte(',');
+		try ink_writer.writer.writeAll("[0,0]");
+	}
+	try ink_writer.writer.writeAll("]}");
+	try std.testing.expectError(error.Invalid, lupa.call("ink", (try json.parse(a, ink_writer.written())).value, a));
 
 	server.close();
 }
 
-test "box placement persists without state and loads back" {
+fn countLinesStarting(io: Io, allocator: Allocator, path: []const u8, prefix: []const u8) usize {
+	const body = proc.readFileOr(io, allocator, path);
+	defer if (body.len > 0) allocator.free(body);
+	var count: usize = 0;
+	var lines = std.mem.splitScalar(u8, body, '\n');
+	while (lines.next()) |line| {
+		if (std.mem.startsWith(u8, line, prefix)) count += 1;
+	}
+	return count;
+}
+
+test "supervisor starts a fake lupa, restarts after a crash and stops" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
@@ -1291,19 +1711,110 @@ test "box placement persists without state and loads back" {
 		if (hub.last_body) |body| allocator.free(body);
 		allocator.free(hub.last_spans);
 	}
-
 	var tmp = std.testing.tmpDir(.{});
 	defer tmp.cleanup();
-	const state_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/box.txt", .{tmp.sub_path});
-	defer allocator.free(state_path);
+	const dir = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+	defer allocator.free(dir);
+	const script_path = try std.fmt.allocPrint(allocator, "{s}/lupa-fake", .{dir});
+	defer allocator.free(script_path);
+	const runs_path = try std.fmt.allocPrint(allocator, "{s}/runs", .{dir});
+	defer allocator.free(runs_path);
+	const log_path = try std.fmt.allocPrint(allocator, "{s}/serve.log", .{dir});
+
+	const script = try std.fmt.allocPrint(allocator,
+		\\#!/bin/sh
+		\\f="{s}"
+		\\n=0
+		\\[ -f "$f" ] && n=$(wc -l < "$f")
+		\\n=$((n + 1))
+		\\echo "run $$" >> "$f"
+		\\if [ "$n" -lt 2 ]; then
+		\\  sleep 0.05
+		\\  exit 1
+		\\fi
+		\\trap 'echo "stop $$" >> "$f"; exit 0' TERM INT
+		\\while :; do sleep 0.05; done
+	, .{runs_path});
+	defer allocator.free(script);
+	const file = try tmp.dir.createFile(io, "lupa-fake", .{ .truncate = true, .permissions = @enumFromInt(0o755) });
+	try file.writeStreamingAll(io, script);
+	file.close(io);
 
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
 		.hub = &hub,
 		.scratch = std.heap.ArenaAllocator.init(allocator),
-		.state_path = state_path,
-		.cmd_path = "/tmp/yudae-lupa-absent-socket",
+		.serve_bin = try allocator.dupe(u8, script_path),
+		.serve_log = log_path,
+	};
+	defer lupa.close();
+	try hub.add(lupa.provider());
+
+	try lupa.startServe();
+	var waited: usize = 0;
+	while ((countLinesStarting(io, allocator, runs_path, "run ") < 2 or !lupa.running) and waited < 400) : (waited += 1) sleep.ms(10);
+	try std.testing.expect(countLinesStarting(io, allocator, runs_path, "run ") >= 2);
+	try std.testing.expect(lupa.running);
+
+	lupa.stopServe();
+	try std.testing.expect(!lupa.running);
+	waited = 0;
+	while (countLinesStarting(io, allocator, runs_path, "stop ") == 0 and waited < 200) : (waited += 1) sleep.ms(10);
+	try std.testing.expect(countLinesStarting(io, allocator, runs_path, "stop ") >= 1);
+}
+
+test "supervisor publishes the spawn error" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	var hub: Hub = .{ .allocator = allocator, .io = io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const log_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/serve.log", .{tmp.sub_path});
+	var lupa: Lupa = .{
+		.allocator = allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
+		.serve_bin = try allocator.dupe(u8, "/nonexistent/lupa-binary"),
+		.serve_log = log_path,
+	};
+	defer lupa.close();
+	try hub.add(lupa.provider());
+	try lupa.startServe();
+	var waited: usize = 0;
+	while (waited < 200) : (waited += 1) {
+		lupa.mutex.lockUncancelable(io);
+		const failed = lupa.serve_error.len > 0;
+		lupa.mutex.unlock(io);
+		if (failed) break;
+		sleep.ms(10);
+	}
+	lupa.mutex.lockUncancelable(io);
+	try std.testing.expect(lupa.serve_error.len > 0);
+	lupa.mutex.unlock(io);
+	lupa.stopServe();
+}
+
+test "bubbles merge, keep until cleared and validate caps" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	var hub: Hub = .{ .allocator = allocator, .io = io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+	var lupa: Lupa = .{
+		.allocator = allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
 	};
 	defer lupa.close();
 	try hub.add(lupa.provider());
@@ -1312,35 +1823,49 @@ test "box placement persists without state and loads back" {
 	defer arena.deinit();
 	const a = arena.allocator();
 
-	const state_value = try json.parse(a, "{\"transcript\":\"secret\",\"running\":true}");
-	_ = try lupa.call("state", state_value.value, a);
-	lupa.onCommand((try json.parse(a, "{\"place\":{\"x\":40,\"y\":-7}}")).value);
+	const first = try json.parse(a, "{\"bubbles\":[{\"id\":17,\"agent\":1,\"kind\":\"say\",\"text\":\"Reviewing the latest designs with Alex.\",\"ts_ms\":1797530000000},{\"id\":18,\"agent\":0,\"kind\":\"status\",\"text\":\"listening\",\"ts_ms\":1797530001000}]}");
+	_ = try lupa.call("state", first.value, a);
 
-	const saved = try proc.readFile(io, allocator, state_path);
-	defer allocator.free(saved);
-	try std.testing.expectEqualStrings("40 -7\n", saved);
-	try std.testing.expect(std.mem.indexOf(u8, saved, "secret") == null);
-
-	var second: Lupa = .{
-		.allocator = allocator,
-		.io = io,
-		.hub = &hub,
-		.scratch = std.heap.ArenaAllocator.init(allocator),
-		.state_path = state_path,
-	};
-	defer second.close();
-	second.loadBox();
-	try std.testing.expectEqual(Box{ .x = 40, .y = -7, .placed = true }, second.box);
+	const omitted = try json.parse(a, "{\"transcript\":\"kept\"}");
+	_ = try lupa.call("state", omitted.value, a);
 
 	const body = try hub.snapshot(a);
-	const box = json.field(json.field((try json.parse(a, body)).value, "lupa").?, "box").?;
-	try std.testing.expect(json.flag(box, "placed"));
-	try std.testing.expectEqual(@as(i64, 40), json.field(box, "x").?.integer);
-	try std.testing.expectEqual(@as(i64, -7), json.field(box, "y").?.integer);
+	var section = json.field((try json.parse(a, body)).value, "lupa").?;
+	var bubbles = json.listAt(section, "bubbles");
+	try std.testing.expectEqual(@as(usize, 2), bubbles.len);
+	try std.testing.expectEqual(@as(i64, 17), json.field(bubbles[0], "id").?.integer);
+	try std.testing.expectEqual(@as(i64, 1), json.field(bubbles[0], "agent").?.integer);
+	try std.testing.expectEqualStrings("say", json.textAt(bubbles[0], "kind"));
+	try std.testing.expectEqualStrings("Reviewing the latest designs with Alex.", json.textAt(bubbles[0], "text"));
+	try std.testing.expectEqual(@as(i64, 1797530000000), json.field(bubbles[0], "ts_ms").?.integer);
+	try std.testing.expectEqualStrings("status", json.textAt(bubbles[1], "kind"));
+	try std.testing.expectEqual(@as(i64, 0), json.field(bubbles[1], "agent").?.integer);
 
-	try std.testing.expect(parseBox("nonsense") == null);
-	try std.testing.expect(parseBox("12") == null);
-	try std.testing.expect(parseBox("12 -4\n").?.placed);
+	var many: Writer.Allocating = .init(a);
+	try many.writer.writeAll("{\"bubbles\":[");
+	for (0..max_bubbles + 1) |index| {
+		if (index > 0) try many.writer.writeByte(',');
+		try many.writer.print("{{\"id\":{d},\"agent\":0,\"kind\":\"say\",\"text\":\"a\",\"ts_ms\":1}}", .{index});
+	}
+	try many.writer.writeAll("]}");
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, many.written())).value, a));
+
+	const long = try a.alloc(u8, max_bubble_text + 1);
+	@memset(long, 'a');
+	const long_body = try std.fmt.allocPrint(a, "{{\"bubbles\":[{{\"id\":1,\"agent\":0,\"kind\":\"say\",\"text\":\"{s}\",\"ts_ms\":1}}]}}", .{long});
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, long_body)).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"bubbles\":[{\"id\":1,\"agent\":0,\"kind\":\"other\",\"text\":\"a\",\"ts_ms\":1}]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"bubbles\":[{\"id\":1,\"agent\":0,\"kind\":\"say\",\"text\":\"a\"}]}")).value, a));
+
+	section = json.field((try json.parse(a, try hub.snapshot(a))).value, "lupa").?;
+	bubbles = json.listAt(section, "bubbles");
+	try std.testing.expectEqual(@as(usize, 2), bubbles.len);
+
+	const cleared = try json.parse(a, "{\"bubbles\":[]}");
+	_ = try lupa.call("state", cleared.value, a);
+	section = json.field((try json.parse(a, try hub.snapshot(a))).value, "lupa").?;
+	bubbles = json.listAt(section, "bubbles");
+	try std.testing.expectEqual(@as(usize, 0), bubbles.len);
 }
 
 const CallCtx = struct {
