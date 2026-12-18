@@ -42,8 +42,9 @@ SETS = {
 _G = {}
 
 
-def _init(model_dir, fast=False):
-    _G["onx"] = OnnxStream(model_dir, tok_dir=model_dir, threads=1, guess=0)
+def _init(model_dir, fast=False, device="cpu"):
+    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if device == "cuda" else ["CPUExecutionProvider"]
+    _G["onx"] = OnnxStream(model_dir, tok_dir=model_dir, threads=1, guess=0, providers=providers)
     _G["fast"] = fast
 
 
@@ -193,6 +194,7 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--skip-existing", action="store_true")
     ap.add_argument("--fast", action="store_true")
+    ap.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     sets = a.sets.split(",")
@@ -208,7 +210,7 @@ def main():
     from multiprocessing import Pool
     t0 = time.time()
     results = {s: {} for s in sets}
-    with Pool(a.workers, initializer=_init, initargs=(a.model_dir, a.fast)) as pool:
+    with Pool(a.workers, initializer=_init, initargs=(a.model_dir, a.fast, a.device)) as pool:
         done = 0
         for setname, uid, text in pool.imap_unordered(_task, tasks, chunksize=4):
             results[setname][uid] = text

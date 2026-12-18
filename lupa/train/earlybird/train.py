@@ -18,6 +18,20 @@ import torch.nn.functional as F
 PAD = True
 
 
+def raw_model(model):
+    return model.module if hasattr(model, "module") else model
+
+
+def amp_config(a, device):
+    if not str(device).startswith("cuda") or a.amp == "none":
+        return False, None
+    if a.amp == "fp16":
+        return True, torch.float16
+    if a.amp == "bf16":
+        return True, torch.bfloat16
+    return True, torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+
+
 def n_frames(n_samples, frame=80):
     n = n_samples // frame
     n = (n - 1) // 2 + 1
@@ -25,7 +39,7 @@ def n_frames(n_samples, frame=80):
 
 
 def encode(model, wav, n_samples):
-    enc = model.model.encoder
+    enc = raw_model(model).model.encoder
     if PAD:
         wav = F.pad(wav, (0, 16 * enc.embedder.frame_len))
         smask = torch.arange(wav.shape[1], device=wav.device)[None, :] < n_samples[:, None]
@@ -47,9 +61,10 @@ def encode(model, wav, n_samples):
 
 
 def forward(model, wav, n_samples, dec_in, with_enc=False):
-    h, valid = encode(model, wav, n_samples)
-    out = model.model.decoder(input_ids=dec_in, encoder_hidden_states=h.clone(), encoder_attention_mask=valid.long())
-    logits = model.proj_out(out.last_hidden_state)
+    m = raw_model(model)
+    h, valid = encode(m, wav, n_samples)
+    out = m.model.decoder(input_ids=dec_in, encoder_hidden_states=h.clone(), encoder_attention_mask=valid.long())
+    logits = m.proj_out(out.last_hidden_state)
     return (logits, h, valid) if with_enc else logits
 
 
@@ -70,7 +85,7 @@ class Data:
                     continue
                 u = Utt(r, tok, use_lead, cache, use_mh)
                 if u.ok:
-                    u.path = f"{d}/{r['audio']}"
+                    u.path = r["audio"] if os.path.isabs(r["audio"]) else f"{d}/{r['audio']}"
                     u.dur = r["dur"]
                     utts.append(u)
             random.Random(0).shuffle(utts)
@@ -138,7 +153,8 @@ class Loader(torch.utils.data.IterableDataset):
 
     def __iter__(self):
         info = torch.utils.data.get_worker_info()
-        seed = (self.a.seed * 1000 + (info.id if info else 0)) * 1000003 + self.a.first_step
+        rank = int(os.environ.get("RANK", "0"))
+        seed = (self.a.seed * 1000 + rank * 17 + (info.id if info else 0)) * 1000003 + self.a.first_step
         rng = random.Random(seed)
         np.random.seed(seed % 2 ** 32)
         while True:
@@ -167,13 +183,14 @@ def loss_fn(logits, lab, wt):
 @torch.no_grad()
 def evaluate(model, data, a, bos, eos, device):
     model.eval()
+    amp_on, amp_dtype = amp_config(a, device)
     rng = random.Random(1)
     tot = dict(main=0.0, n_main=0, ghost=0.0, n_ghost=0, exact=0, n=0)
     exs = [make_example(u, rng, a, bos, eos, augment=False) for u in data.dev]
     exs.sort(key=lambda e: len(e[0]))
     for i in range(0, len(exs), a.batch):
         wav, ns, ids, lab, wt = collate(exs[i: i + a.batch], device)
-        with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
+        with torch.autocast(device_type=str(device).split(":")[0], dtype=amp_dtype, enabled=amp_on):
             logits = forward(model, wav, ns, ids)
         _, ce = loss_fn(logits, lab, wt)
         main = wt == 1.0
@@ -219,27 +236,56 @@ def main():
     ap.add_argument("--ghost-end", action="store_true")
     ap.add_argument("--gpu-frac", type=float, default=0.0)
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--l2sp", type=float, default=0.0)
+    ap.add_argument("--l2sp-ref", default="")
+    ap.add_argument("--amp", choices=["auto", "fp16", "bf16", "none"], default="auto")
+    ap.add_argument("--dev-per-dir", type=int, default=100)
+    ap.add_argument("--max-seconds", type=float, default=0.0)
     a = ap.parse_args()
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    if world > 1:
+        if str(a.device).startswith("cuda"):
+            torch.distributed.init_process_group("nccl")
+            torch.cuda.set_device(local_rank)
+            a.device = f"cuda:{local_rank}"
+        else:
+            torch.distributed.init_process_group("gloo")
+            a.device = "cpu"
+        print(f"ddp rank {rank}/{world} device {a.device}", flush=True)
     global PAD
     PAD = True
-    if a.gpu_frac and a.device == "cuda":
+    if a.gpu_frac and str(a.device).startswith("cuda"):
         torch.cuda.set_per_process_memory_fraction(a.gpu_frac)
     if a.threads:
         torch.set_num_threads(a.threads)
     from transformers import AutoTokenizer, MoonshineStreamingForConditionalGeneration
     tok = AutoTokenizer.from_pretrained(a.init)
+    os.makedirs(a.out, exist_ok=True)
     state = torch.load(f"{a.out}/state.pt", weights_only=True) if os.path.exists(f"{a.out}/state.pt") else None
     a.first_step = state["step"] if state else 0
     src = f"{a.out}/step{a.first_step}" if state else a.init
     model = MoonshineStreamingForConditionalGeneration.from_pretrained(src).to(a.device).train()
     print(f"model from {src}: {sum(p.numel() for p in model.parameters())/1e6:.1f}M params", flush=True)
     bos, eos = model.config.decoder_start_token_id, model.config.eos_token_id
+    ref_params = {}
+    if a.l2sp > 0:
+        if not a.l2sp_ref:
+            raise SystemExit("--l2sp-ref required when --l2sp > 0")
+        stock = MoonshineStreamingForConditionalGeneration.from_pretrained(a.l2sp_ref)
+        ref_params = {n: p.detach().clone().to(a.device) for n, p in stock.named_parameters()}
+        del stock
+    if world > 1:
+        model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if str(a.device).startswith("cuda") else None)
     import lib
     lib.MIN_HEARD = 0.10
-    data = Data(a.data, tok, a.lead, a.max_dur, command_lead=a.command_lead, command_min_heard=a.command_min_heard)
-    os.makedirs(a.out, exist_ok=True)
-    json.dump(vars(a), open(f"{a.out}/args.json", "w"), indent=1)
+    data = Data(a.data, tok, a.lead, a.max_dur, dev_n=a.dev_per_dir, command_lead=a.command_lead, command_min_heard=a.command_min_heard)
+    if rank == 0:
+        json.dump(vars(a), open(f"{a.out}/args.json", "w"), indent=1)
     if a.first_step >= a.steps:
+        if world > 1:
+            torch.distributed.destroy_process_group()
         return
     dl = torch.utils.data.DataLoader(
         Loader(data, a, bos, eos), batch_size=None, num_workers=a.workers,
@@ -249,53 +295,99 @@ def main():
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1, (s + 1) / a.warmup) * max(0.05, 0.5 * (1 + math.cos(math.pi * min(1, s / a.steps))))
     )
+    amp_on, amp_dtype = amp_config(a, a.device)
+    use_scaler = amp_on and amp_dtype == torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     if state:
         opt.load_state_dict(state["opt"])
         sched.load_state_dict(state["sched"])
+        if use_scaler and "scaler" in state:
+            scaler.load_state_dict(state["scaler"])
         print(f"resuming after step {a.first_step}", flush=True)
-    log = open(f"{a.out}/log.jsonl", "a")
+    log = open(f"{a.out}/log.jsonl", "a") if rank == 0 else None
     t0 = time.time()
     run = state["run"] if state else 0.0
+    amp_ctype = str(a.device).split(":")[0]
+
+    def barrier():
+        if world > 1:
+            torch.distributed.barrier()
 
     def note(d):
+        if rank != 0:
+            return
         log.write(json.dumps(d) + "\n")
         log.flush()
         print(d, flush=True)
 
     def save(step):
+        if rank != 0:
+            return
         import shutil
         d = f"{a.out}/step{step}"
-        model.save_pretrained(d)
+        raw_model(model).save_pretrained(d)
         tok.save_pretrained(d)
         for fn in ("preprocessor_config.json", "processor_config.json"):
             src = os.path.join(a.init, fn)
             if os.path.exists(src):
                 shutil.copy(src, os.path.join(d, fn))
-        torch.save(dict(step=step, opt=opt.state_dict(), sched=sched.state_dict(), run=run), f"{a.out}/state.tmp")
+        torch.save(dict(step=step, opt=opt.state_dict(), sched=sched.state_dict(), run=run, scaler=scaler.state_dict()), f"{a.out}/state.tmp")
         os.replace(f"{a.out}/state.tmp", f"{a.out}/state.pt")
         print(f"saved {d}", flush=True)
 
-    if not state:
-        note(dict(step=0, **evaluate(model, data, a, bos, eos, a.device)))
+    if not state and rank == 0:
+        note(dict(step=0, **evaluate(raw_model(model), data, a, bos, eos, a.device)))
+    barrier()
     for step, exs in enumerate(dl, a.first_step + 1):
         wav, ns, ids, lab, wt = collate(exs, a.device)
-        with torch.autocast(a.device, dtype=torch.bfloat16, enabled=a.device == "cuda"):
+        with torch.autocast(device_type=amp_ctype, dtype=amp_dtype, enabled=amp_on):
             logits = forward(model, wav, ns, ids)
-        loss, _ = loss_fn(logits, lab, wt)
+            task_loss, _ = loss_fn(logits, lab, wt)
+            loss = task_loss
+            pen = None
+            if a.l2sp > 0:
+                total = 0.0
+                for n, p in raw_model(model).named_parameters():
+                    if n in ref_params:
+                        total = total + ((p - ref_params[n]) ** 2).sum()
+                pen = float(total.detach())
+                loss = task_loss + a.l2sp * total
         opt.zero_grad(set_to_none=True)
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step()
+        if use_scaler:
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(opt)
+            scaler.update()
+        else:
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
         sched.step()
-        run = loss.item() if step == 1 else 0.98 * run + 0.02 * loss.item()
-        if step % 50 == 0:
-            print(f"step {step} loss {run:.4f} lr {sched.get_last_lr()[0]:.2e} {time.time()-t0:.0f}s batch_audio {float(ns.sum())/SR/a.batch:.1f}s", flush=True)
+        run = float(task_loss.detach()) if step == 1 else 0.98 * run + 0.02 * float(task_loss.detach())
+        if rank == 0 and step % 50 == 0:
+            print(f"step {step} loss {run:.4f} lr {sched.get_last_lr()[0]:.2e} {time.time()-t0:.0f}s batch_audio {float(ns.sum())/SR/a.batch:.1f}s l2sp {pen if pen is not None else 0:.4f}", flush=True)
+        saved = False
         if step % a.eval_every == 0 or step == a.steps:
-            note(dict(step=step, loss=round(run, 4), secs=round(time.time() - t0), **evaluate(model, data, a, bos, eos, a.device)))
+            if rank == 0:
+                ev = evaluate(raw_model(model), data, a, bos, eos, a.device)
+                note(dict(step=step, loss=round(run, 4), l2sp=None if pen is None else round(pen, 4), secs=round(time.time() - t0), **ev))
+            barrier()
         if step % a.save_every == 0 or step == a.steps:
             save(step)
+            saved = True
+            barrier()
+        if a.max_seconds and (time.time() - t0) >= a.max_seconds:
+            if not saved:
+                save(step)
+                barrier()
+            note(dict(step=step, loss=round(run, 4), stopped_by_time=True, secs=round(time.time() - t0)))
+            break
         if step >= a.steps:
             break
+    barrier()
+    if world > 1:
+        torch.distributed.destroy_process_group()
 
 
 if __name__ == "__main__":
