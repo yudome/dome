@@ -15,6 +15,7 @@ PanelWindow {
 	property bool closed: false
 	property bool shown: false
 	property bool typeOpen: false
+	property bool memoryOpen: false
 	property bool typingHold: false
 	property bool hoverHold: false
 	property real offsetX: 0
@@ -28,8 +29,8 @@ PanelWindow {
 	readonly property bool typing: root.typeOpen || root.typingHold || input.text.length > 0
 	readonly property bool idle: !store.listening && !root.typing && !store.thinking
 	readonly property bool hovered: drag.containsMouse || cardHover.hovered || hitHover.hovered || tools.hovered
-	readonly property bool toolsRevealed: store.hasActiveTool || root.typeOpen || root.hovered || root.hoverHold
-	readonly property bool wanted: root.configured && (root.toggled || root.hasConfirm || root.ownBubble !== null || store.hasActiveTool || root.typeOpen || store.thinking || (root.active && !root.closed))
+	readonly property bool toolsRevealed: store.hasActiveTool || root.typeOpen || root.memoryOpen || root.hovered || root.hoverHold
+	readonly property bool wanted: root.configured && (root.toggled || root.hasConfirm || root.ownBubble !== null || store.hasActiveTool || root.typeOpen || root.memoryOpen || store.thinking || (root.active && !root.closed))
 	readonly property bool fullscreen: Hyprland.focusedWorkspace !== null && Hyprland.focusedWorkspace.hasFullscreen
 
 	readonly property var hyprBorder: Config.hyprBorder || ({})
@@ -73,6 +74,14 @@ PanelWindow {
 			label: Config.lupaTypeLabel,
 			icon: "type",
 			active: root.typeOpen,
+			local: true
+		});
+
+		list.push({
+			id: "memory",
+			label: Config.lupaMemoryLabel,
+			icon: "memory",
+			active: root.memoryOpen,
 			local: true
 		});
 
@@ -132,6 +141,13 @@ PanelWindow {
 			width: root.typeOpen ? typePill.width : 0
 			height: root.typeOpen ? typePill.height : 0
 		}
+
+		Region {
+			x: root.memoryOpen ? memorySurface.x : 0
+			y: root.memoryOpen ? memorySurface.y : 0
+			width: root.memoryOpen ? memorySurface.width : 0
+			height: root.memoryOpen ? memorySurface.height : 0
+		}
 	}
 
 	onWantedChanged: root.syncWanted()
@@ -158,6 +174,7 @@ PanelWindow {
 		if (!root.shown) {
 			root.hoverHold = false;
 			root.typeOpen = false;
+			root.memoryOpen = false;
 			root.typingHold = false;
 			hoverTimer.stop();
 			typingTimer.stop();
@@ -208,6 +225,7 @@ PanelWindow {
 			root.shown = false;
 
 		root.typeOpen = false;
+		root.memoryOpen = false;
 		typePill.clear();
 		input.focus = false;
 		input.text = "";
@@ -231,6 +249,7 @@ PanelWindow {
 		input.text = "";
 		input.focus = false;
 		root.typeOpen = false;
+		root.memoryOpen = false;
 		typePill.clear();
 		root.closed = true;
 		root.toggled = false;
@@ -252,6 +271,7 @@ PanelWindow {
 			return;
 		}
 
+		root.memoryOpen = false;
 		root.typeOpen = true;
 	}
 
@@ -282,6 +302,32 @@ PanelWindow {
 		root.closeType();
 	}
 
+	function openMemory() {
+		if (root.memoryOpen)
+			return;
+
+		root.typeOpen = false;
+		typePill.clear();
+		root.memoryOpen = true;
+	}
+
+	function closeMemory() {
+		if (!root.memoryOpen)
+			return;
+
+		root.memoryOpen = false;
+		root.grabFocus();
+	}
+
+	function toggleMemory() {
+		if (root.memoryOpen) {
+			root.closeMemory();
+			return;
+		}
+
+		root.openMemory();
+	}
+
 	function holdTyping() {
 		root.typingHold = true;
 		typingTimer.restart();
@@ -292,7 +338,10 @@ PanelWindow {
 			return;
 
 		if (tool.local === true) {
-			root.toggleType();
+			if (tool.id === "memory")
+				root.toggleMemory();
+			else
+				root.toggleType();
 			return;
 		}
 
@@ -327,6 +376,16 @@ PanelWindow {
 				event.accepted = true;
 				return;
 			}
+		}
+
+		if (root.memoryOpen && event.key === Qt.Key_Escape) {
+			if (memorySurface.confirmAll)
+				memorySurface.confirmAll = false;
+			else
+				root.closeMemory();
+
+			event.accepted = true;
+			return;
 		}
 
 		if (event.key === Qt.Key_Escape) {
@@ -394,6 +453,30 @@ PanelWindow {
 
 	readonly property var typeGeometry: root.computeTypeLayout()
 
+	function computeMemoryLayout() {
+		const width = root.screen ? root.screen.width : 0;
+		const height = root.screen ? root.screen.height : 0;
+		const margin = Config.lupaBubbleEdge;
+		const gap = Config.lupaBubbleGap;
+		const itemWidth = memorySurface.width;
+		const itemHeight = memorySurface.height;
+		const maxX = Math.max(margin, width - margin - itemWidth);
+		const maxY = Math.max(margin, height - margin - itemHeight);
+		const clampX = (value) => Math.min(Math.max(value, margin), maxX);
+		const clampY = (value) => Math.min(Math.max(value, margin), maxY);
+		const centered = root.boxX + (root.cardWidth - itemWidth) / 2;
+		const below = root.boxY + root.cardHeight + gap;
+		const above = root.boxY - gap - itemHeight;
+		let y = below;
+
+		if (below + itemHeight > height - margin)
+			y = above >= margin ? above : clampY(below);
+
+		return { x: clampX(centered), y: clampY(y) };
+	}
+
+	readonly property var memoryGeometry: root.computeMemoryLayout()
+
 	function overlayPress(globalX, globalY) {
 		if (!root.shown)
 			return false;
@@ -410,6 +493,9 @@ PanelWindow {
 			return true;
 
 		if (root.typeOpen && localX >= typePill.x && localX <= typePill.x + typePill.width && localY >= typePill.y && localY <= typePill.y + typePill.height)
+			return true;
+
+		if (root.memoryOpen && localX >= memorySurface.x && localX <= memorySurface.x + memorySurface.width && localY >= memorySurface.y && localY <= memorySurface.y + memorySurface.height)
 			return true;
 
 		return false;
@@ -574,6 +660,26 @@ PanelWindow {
 		revealed: root.toolsRevealed
 
 		onTriggered: function (tool) { root.triggerTool(tool); }
+	}
+
+	LupaMemory {
+		id: memorySurface
+
+		visible: root.memoryOpen
+		z: 190
+		x: root.memoryGeometry.x
+		y: root.memoryGeometry.y
+		memory: store.memory
+
+		onForgetRequested: function (id) { store.memoryForget(id); }
+		onForgetAllRequested: store.memoryForgetAll()
+		onLearningToggled: function (on) {
+			if (on)
+				store.memoryResume();
+			else
+				store.memoryPause();
+		}
+		onExportRequested: store.memoryExport()
 	}
 
 	TextPill {

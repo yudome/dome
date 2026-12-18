@@ -20,6 +20,7 @@ QtObject {
 	readonly property var bubbles: root.state.bubbles || []
 	readonly property var confirm: root.state.confirm || null
 	readonly property var tools: root.state.tools || []
+	readonly property var memory: root.state.memory || ({ count: 0, paused: false, items: [] })
 	readonly property bool autonomous: root.state.autonomous === true
 	readonly property var commands: root.state.commands || []
 	readonly property color accent: Config.foreground
@@ -137,5 +138,25 @@ QtObject {
 
 	function ink(points) {
 		Yudae.cmd("lupa", { ink: { points: points } });
+	}
+
+	function memoryForget(id) {
+		Yudae.cmd("lupa", { memory_forget: { id: Number(id) } });
+	}
+
+	function memoryForgetAll() {
+		Yudae.cmd("lupa", { memory_forget_all: {} });
+	}
+
+	function memoryPause() {
+		Yudae.cmd("lupa", { memory_pause: {} });
+	}
+
+	function memoryResume() {
+		Yudae.cmd("lupa", { memory_resume: {} });
+	}
+
+	function memoryExport() {
+		Yudae.cmd("lupa", { memory_export: {} });
 	}
 }

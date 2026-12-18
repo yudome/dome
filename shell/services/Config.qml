@@ -402,6 +402,7 @@ QtObject {
 	readonly property var lupaCursorExtents: settings.lupaCursorExtents
 	readonly property var lupaCursorLabelWidth: settings.lupaCursorLabelWidth
 	readonly property var lupaTrailCount: settings.lupaTrailCount
+	readonly property var lupaTrailBreak: settings.lupaTrailBreak
 	readonly property var lupaTrailWidth: settings.lupaTrailWidth
 	readonly property var lupaTrailOpacity: settings.lupaTrailOpacity
 	readonly property var lupaInkWidth: settings.lupaInkWidth
@@ -419,6 +420,26 @@ QtObject {
 	readonly property var lupaBubbleGrowMs: settings.lupaBubbleGrowMs
 	readonly property var lupaBubbleGrowExtra: settings.lupaBubbleGrowExtra
 	readonly property var lupaBubbleSeenMax: settings.lupaBubbleSeenMax
+	readonly property var lupaMemoryLabel: settings.lupaMemoryLabel
+	readonly property var lupaMemoryTitle: settings.lupaMemoryTitle
+	readonly property var lupaMemoryLearning: settings.lupaMemoryLearning
+	readonly property var lupaMemoryPaused: settings.lupaMemoryPaused
+	readonly property var lupaMemoryEmpty: settings.lupaMemoryEmpty
+	readonly property var lupaMemoryExport: settings.lupaMemoryExport
+	readonly property var lupaMemoryExported: settings.lupaMemoryExported
+	readonly property var lupaMemoryForget: settings.lupaMemoryForget
+	readonly property var lupaMemoryForgetAll: settings.lupaMemoryForgetAll
+	readonly property var lupaMemoryForgetAllConfirm: settings.lupaMemoryForgetAllConfirm
+	readonly property var lupaMemoryCancel: settings.lupaMemoryCancel
+	readonly property var lupaMemoryItem: settings.lupaMemoryItem
+	readonly property var lupaMemoryItems: settings.lupaMemoryItems
+	readonly property var lupaMemoryKindFact: settings.lupaMemoryKindFact
+	readonly property var lupaMemoryKindPreference: settings.lupaMemoryKindPreference
+	readonly property var lupaMemoryKindNote: settings.lupaMemoryKindNote
+	readonly property var lupaMemoryWidth: settings.lupaMemoryWidth
+	readonly property var lupaMemoryListHeight: settings.lupaMemoryListHeight
+	readonly property var lupaMemoryEmptyHeight: settings.lupaMemoryEmptyHeight
+	readonly property var lupaMemoryNoteMs: settings.lupaMemoryNoteMs
 	readonly property var textPillTextSize: settings.textPillTextSize
 	readonly property var textPillPaddingX: settings.textPillPaddingX
 	readonly property var textPillPaddingY: settings.textPillPaddingY

@@ -8,6 +8,11 @@ Item {
 	property var bubble: null
 	property bool boxMode: false
 	property point anchor: Qt.point(0, 0)
+	property point cursorExtent: Qt.point(0, 0)
+	property rect nameRect: Qt.rect(0, 0, 0, 0)
+	property bool cursorVisible: false
+	property real topInset: 0
+	property real bottomInset: 0
 	property real boxX: 0
 	property real boxY: 0
 	property real boxWidth: 0
@@ -31,6 +36,10 @@ Item {
 
 	anchors.fill: parent
 	visible: root.showing
+
+	LupaPointer {
+		id: placement
+	}
 
 	onBubbleChanged: root.syncBubble()
 	Component.onCompleted: root.syncBubble()
@@ -132,24 +141,9 @@ Item {
 			return { x: clampX(x), y: clampY(y), growRight: growRight };
 		}
 
-		const left = root.anchor.x - gap - groupW;
-		const right = root.anchor.x + gap;
-		let x = left;
-		let growRight = false;
+		const placed = placement.place(groupW, groupH, width, height, root.anchor, root.cursorExtent, root.nameRect, root.cursorVisible, { top: root.topInset, bottom: root.bottomInset });
 
-		if (left < margin) {
-			x = right;
-			growRight = true;
-		}
-
-		let y = root.anchor.y - groupH / 2;
-
-		if (y < margin)
-			y = root.anchor.y + gap;
-		else if (y + groupH > height - margin)
-			y = root.anchor.y - gap - groupH;
-
-		return { x: clampX(x), y: clampY(y), growRight: growRight };
+		return { x: placed.x, y: placed.y, growRight: placed.growRight };
 	}
 
 	Behavior on easedWidth {

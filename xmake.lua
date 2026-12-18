@@ -50,7 +50,11 @@ target("lupa-cursors")
 	end)
 	on_install(function (target_)
 		local script = path.join(os.scriptdir(), "xmake", "lupa_cursors.py")
-		local destination = path.join(os.getenv("HOME") or "", ".local", "share", "lupa", "cursors")
+		local data = os.getenv("LUPA_DATA")
+		if not data or data == "" then
+			data = path.join(os.getenv("HOME") or "", "lupa-data")
+		end
+		local destination = path.join(data, "cursors")
 		os.execv("python3", { script, destination })
 	end)
 

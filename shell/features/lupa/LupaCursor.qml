@@ -14,6 +14,8 @@ Item {
 	property real originY: 0
 	property color color: Config.foreground
 	property color ink: Config.foreground
+	property real topInset: 0
+	property real bottomInset: 0
 
 	readonly property bool alive: root.agent !== null && root.agent.cursor !== undefined && root.agent.cursor.visible === true
 	readonly property point at: {
@@ -72,12 +74,33 @@ Item {
 		if (last && last.x === point.x && last.y === point.y)
 			return;
 
+		if (last) {
+			const dx = point.x - last.x;
+			const dy = point.y - last.y;
+
+			if (dx * dx + dy * dy > Config.lupaTrailBreak * Config.lupaTrailBreak) {
+				root.trail = [point];
+				return;
+			}
+		}
+
 		next.push(point);
 
 		while (next.length > Config.lupaTrailCount)
 			next.shift();
 
 		root.trail = next;
+	}
+
+	readonly property var labelLayout: root.alive ? root.placeLabel() : ({ x: 0, y: 0 })
+
+	function placeLabel() {
+		return pointerShape.place(label.implicitWidth, label.implicitHeight, root.width, root.height, root.at, root.extent, null, true, {
+			pad: Config.gapsIn,
+			belowFirst: true,
+			top: root.topInset,
+			bottom: root.bottomInset
+		});
 	}
 
 	Shape {
@@ -105,8 +128,8 @@ Item {
 
 		visible: root.alive
 		z: 0
-		x: root.at.x + root.extent.x + Config.gapsIn
-		y: root.at.y + root.extent.y + Config.gapsIn
+		x: root.labelLayout.x
+		y: root.labelLayout.y
 		size: "small"
 		text: root.agent ? (root.agent.name || root.agent.id || "") : ""
 		fill: root.color
@@ -140,5 +163,10 @@ Item {
 		z: 2
 		bubble: root.bubble
 		anchor: root.at
+		cursorExtent: root.alive ? root.extent : Qt.point(0, 0)
+		cursorVisible: root.alive
+		nameRect: root.alive ? Qt.rect(root.labelLayout.x, root.labelLayout.y, label.implicitWidth, label.implicitHeight) : Qt.rect(0, 0, 0, 0)
+		topInset: root.topInset
+		bottomInset: root.bottomInset
 	}
 }

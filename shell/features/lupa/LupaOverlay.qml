@@ -9,6 +9,9 @@ PanelWindow {
 	property var lupa: null
 	readonly property var ownBubble: store.bubbleFor(0)
 	readonly property var pending: store.confirm
+	readonly property var bar: root.lupa ? root.lupa.bar : null
+	readonly property real barTop: root.bar && !root.bar.fullscreen && !root.bar.atBottom ? root.bar.outerMargin + root.bar.implicitHeight : 0
+	readonly property real barBottom: root.bar && !root.bar.fullscreen && root.bar.atBottom ? root.bar.outerMargin + root.bar.implicitHeight : 0
 
 	property bool drawing: false
 	property var livePoints: []
@@ -273,6 +276,8 @@ PanelWindow {
 			originY: root.originY
 			color: agent ? store.color(agent.color) : store.accent
 			ink: agent ? store.variantInk(agent.color) : Config.foreground
+			topInset: root.barTop
+			bottomInset: root.barBottom
 		}
 	}
 
@@ -296,6 +301,8 @@ PanelWindow {
 		boxY: root.lupa ? root.lupa.boxY : 0
 		boxWidth: root.lupa ? root.lupa.boxWidth : 0
 		boxHeight: root.lupa ? root.lupa.boxHeight : 0
+		topInset: root.barTop
+		bottomInset: root.barBottom
 
 		onAnswered: function (id, yes) { store.confirmAction(id, yes); }
 	}

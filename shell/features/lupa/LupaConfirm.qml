@@ -14,6 +14,8 @@ Item {
 	property real boxY: 0
 	property real boxWidth: 0
 	property real boxHeight: 0
+	property real topInset: 0
+	property real bottomInset: 0
 	property point anchor: Qt.point(0, 0)
 	property point cursorExtent: Qt.point(0, 0)
 	property string capturedName: ""
@@ -216,61 +218,14 @@ Item {
 		const clampY = (value) => Math.min(Math.max(value, margin), maxY);
 
 		if (root.cursorAnchored) {
-			const cursor = {
-				x: root.anchor.x,
-				y: root.anchor.y,
-				w: Math.max(0, root.cursorExtent.x),
-				h: Math.max(0, root.cursorExtent.y)
-			};
-			const namePad = Config.gapsIn;
-			const name = {
-				x: cursor.x + cursor.w + namePad,
-				y: cursor.y + cursor.h + namePad,
-				w: Math.min(Config.lupaCursorLabelWidth, Math.ceil(nameMetrics.advanceWidth)) + Config.textPillSmallPaddingX * 2,
-				h: Math.max(Config.textPillSmallTextSize, Math.ceil(nameMetrics.height)) + Config.textPillSmallPaddingY * 2
-			};
-			const obstacles = [
-				{ x: cursor.x, y: cursor.y, w: Math.max(1, cursor.w), h: Math.max(1, cursor.h), pad: gap },
-				{ x: name.x, y: name.y, w: name.w, h: name.h, pad: namePad }
-			];
-			const fits = (x, y) => x >= margin && y >= margin && x + groupW <= width - margin && y + groupH <= height - margin;
-			const free = (x, y) => {
-				for (let i = 0; i < obstacles.length; i++) {
-					const o = obstacles[i];
+			const nameW = Math.min(Config.lupaCursorLabelWidth, Math.ceil(nameMetrics.advanceWidth)) + Config.textPillSmallPaddingX * 2;
+			const nameH = Math.max(Config.textPillSmallTextSize, Math.ceil(nameMetrics.height)) + Config.textPillSmallPaddingY * 2;
+			const opts = { top: root.topInset, bottom: root.bottomInset };
+			const nameSpot = pointerShape.place(nameW, nameH, width, height, root.anchor, root.cursorExtent, null, true, { pad: Config.gapsIn, belowFirst: true, top: root.topInset, bottom: root.bottomInset });
+			const name = { x: nameSpot.x, y: nameSpot.y, width: nameW, height: nameH };
+			const placed = pointerShape.place(groupW, groupH, width, height, root.anchor, root.cursorExtent, name, true, opts);
 
-					if (x < o.x + o.w + o.pad && x + groupW + o.pad > o.x && y < o.y + o.h + o.pad && y + groupH + o.pad > o.y)
-						return false;
-				}
-
-				return true;
-			};
-			const candidates = [
-				[cursor.x + cursor.w + gap, cursor.y + (cursor.h - groupH) / 2],
-				[cursor.x + cursor.w + gap, name.y - namePad - groupH],
-				[cursor.x + cursor.w + gap, name.y + name.h + namePad],
-				[cursor.x - gap - groupW, cursor.y + (cursor.h - groupH) / 2],
-				[cursor.x + (cursor.w - groupW) / 2, cursor.y - gap - groupH],
-				[cursor.x + (cursor.w - groupW) / 2, cursor.y + cursor.h + gap],
-				[cursor.x + (cursor.w - groupW) / 2, name.y + name.h + namePad]
-			];
-
-			for (let i = 0; i < candidates.length; i++) {
-				const x = candidates[i][0];
-				const y = candidates[i][1];
-
-				if (fits(x, y) && free(x, y))
-					return { x: x, y: y };
-			}
-
-			for (let i = 0; i < candidates.length; i++) {
-				const x = clampX(candidates[i][0]);
-				const y = clampY(candidates[i][1]);
-
-				if (free(x, y))
-					return { x: x, y: y };
-			}
-
-			return { x: clampX(candidates[0][0]), y: clampY(candidates[0][1]) };
+			return { x: placed.x, y: placed.y };
 		}
 
 		const right = root.boxX + root.boxWidth + gap;
