@@ -3,11 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use lupa_agent::{ElementInfo, FastCommand, FastPath, Observation};
+use lupa_agent::{ElementInfo, FastPath, Observation, register_app_commands};
 use lupa_core::ids::ElementId;
 use lupa_ears::predictive::PredictiveStt;
 use lupa_eyes::{ElementKind, Rect};
-use lupa_intents::{ArgSpec, CommandId};
 use lupa_mind::Action;
 use serde::Deserialize;
 
@@ -130,6 +129,8 @@ struct CommandCounts {
     correct: usize,
     total: usize,
     exact: usize,
+    planner_correct: usize,
+    planner_false_parse: usize,
     excluded: BTreeMap<String, usize>,
     unresolved: BTreeMap<String, usize>,
 }
@@ -140,6 +141,8 @@ impl CommandCounts {
         self.correct += other.correct;
         self.total += other.total;
         self.exact += other.exact;
+        self.planner_correct += other.planner_correct;
+        self.planner_false_parse += other.planner_false_parse;
         for (name, count) in &other.excluded {
             *self.excluded.entry(name.clone()).or_default() += count;
         }
@@ -179,6 +182,19 @@ impl CommandCounts {
             self.eligible as f64 / self.total as f64
         }
     }
+
+    fn planner_total(&self) -> usize {
+        self.total.saturating_sub(self.eligible)
+    }
+
+    fn planner_ratio(&self) -> f64 {
+        let total = self.planner_total();
+        if total == 0 {
+            0.0
+        } else {
+            self.planner_correct as f64 / total as f64
+        }
+    }
 }
 
 fn format_count_map(map: &BTreeMap<String, usize>) -> String {
@@ -202,6 +218,16 @@ fn command_detail(counts: &CommandCounts) -> String {
         counts.exact_ratio(),
         format_count_map(&counts.excluded),
         format_count_map(&counts.unresolved),
+    )
+}
+
+fn planner_detail(counts: &CommandCounts) -> String {
+    format!(
+        "planner={} correct={} accuracy={:.4} false_parse={} model=foreword-lupa",
+        counts.planner_total(),
+        counts.planner_correct,
+        counts.planner_ratio(),
+        counts.planner_false_parse,
     )
 }
 
@@ -317,10 +343,7 @@ struct RuntimeParser {
 impl RuntimeParser {
     fn new() -> Self {
         let mut fast = FastPath::new();
-        fast.register_command(CommandId(1), "click", ArgSpec::Target, FastCommand::ClickTarget);
-        fast.register_command(CommandId(2), "press", ArgSpec::Number, FastCommand::ClickNumber);
-        fast.register_command(CommandId(3), "type", ArgSpec::Text, FastCommand::TypeText);
-        fast.register_command(CommandId(4), "point", ArgSpec::Text, FastCommand::Point);
+        register_app_commands(|id, key, arg, kind| fast.register_command(id, key, arg, kind));
         let mut elements = Vec::new();
         for (index, line) in VOCAB_TEXT.lines().enumerate() {
             let text = line.trim();
@@ -437,24 +460,42 @@ fn command_worker(
         } else {
             row.command.clone()
         };
-        counts[set].total += 1;
-        if norm_text(&row.text) == norm_text(&hypothesis) {
-            counts[set].exact += 1;
-        }
-        let Some(reference) = parser.parse(&row.text) else {
-            *counts[set].unresolved.entry(label.clone()).or_default() += 1;
-            *counts[set].excluded.entry(label).or_default() += 1;
-            continue;
-        };
-        counts[set].eligible += 1;
-        if parser
-            .parse(&hypothesis)
-            .is_some_and(|actual| actual == reference)
-        {
-            counts[set].correct += 1;
-        }
+        record_transcript(&mut counts[set], &mut parser, &row.text, &label, &hypothesis);
     }
     Ok(counts)
+}
+
+fn record_transcript(
+    counts: &mut CommandCounts,
+    parser: &mut RuntimeParser,
+    reference_text: &str,
+    command_label: &str,
+    hypothesis: &str,
+) {
+    counts.total += 1;
+    let exact = norm_text(reference_text) == norm_text(hypothesis);
+    if exact {
+        counts.exact += 1;
+    }
+    let reference = parser.parse(reference_text);
+    let actual = parser.parse(hypothesis);
+    match reference {
+        Some(reference) => {
+            counts.eligible += 1;
+            if actual.is_some_and(|actual| actual == reference) {
+                counts.correct += 1;
+            }
+        }
+        None => {
+            *counts.unresolved.entry(command_label.to_string()).or_default() += 1;
+            *counts.excluded.entry(command_label.to_string()).or_default() += 1;
+            if actual.is_some() {
+                counts.planner_false_parse += 1;
+            } else if exact {
+                counts.planner_correct += 1;
+            }
+        }
+    }
 }
 
 fn score_commands(
@@ -713,6 +754,19 @@ pub fn run() -> SuiteResult {
         fresh_noisy_total,
         Some(command_detail(&fresh[1])),
     );
+    for (metric, counts) in [
+        ("stt.planner_clean", &clean_noisy[0]),
+        ("stt.planner_noisy", &clean_noisy[1]),
+        ("stt.planner_fresh_clean", &fresh[0]),
+        ("stt.planner_fresh_noisy", &fresh[1]),
+    ] {
+        out.push(
+            metric,
+            counts.planner_ratio(),
+            counts.total,
+            Some(planner_detail(counts)),
+        );
+    }
     for (base, counts) in [
         ("stt.commands_fresh_clean", &fresh[0]),
         ("stt.commands_fresh_noisy", &fresh[1]),
@@ -757,6 +811,12 @@ pub fn run() -> SuiteResult {
                 accuracy,
                 piper_total,
                 Some(command_detail(&counts)),
+            );
+            out.push(
+                "stt.planner_piper",
+                counts.planner_ratio(),
+                piper_total,
+                Some(planner_detail(&counts)),
             );
             out.push(
                 "stt.commands_piper.exact_transcript",
@@ -885,18 +945,48 @@ mod tests {
         assert_eq!(parser.parse("type hello"), parser.parse("write hello"));
         assert!(matches!(parser.parse("press five"), Some(Action::Click { .. })));
         assert_eq!(parser.parse("where is save"), parser.parse("point to save"));
+        assert_eq!(parser.parse("open settings"), parser.parse("launch settings"));
+        assert_eq!(
+            parser.parse("open settings"),
+            parser.parse("bring up settings")
+        );
+        assert!(parser.parse("scroll down").is_some());
         for phrase in [
-            "open settings",
-            "launch gimp",
-            "bring up photos",
+            "delete file",
+            "select about",
             "switch to firefox",
             "select number one",
             "click number ninety",
             "go to seventeen",
             "click deny and type hello",
+            "close music",
+            "search gpu",
+            "drag new tab",
         ] {
             assert!(parser.parse(phrase).is_none(), "{phrase}");
         }
+    }
+
+    #[test]
+    fn planner_rows_score_transcript_and_reject_false_fast_parses() {
+        let mut counts = CommandCounts::default();
+        let mut parser = RuntimeParser::new();
+        record_transcript(&mut counts, &mut parser, "click save", "click", "click save");
+        record_transcript(&mut counts, &mut parser, "click save", "click", "type hello");
+        record_transcript(&mut counts, &mut parser, "delete file", "delete", "delete file");
+        record_transcript(
+            &mut counts,
+            &mut parser,
+            "delete file",
+            "delete",
+            "delete the file",
+        );
+        record_transcript(&mut counts, &mut parser, "delete file", "delete", "type hello");
+        assert_eq!(counts.eligible, 2);
+        assert_eq!(counts.correct, 1);
+        assert_eq!(counts.planner_total(), 3);
+        assert_eq!(counts.planner_correct, 1);
+        assert_eq!(counts.planner_false_parse, 1);
     }
 
     #[test]

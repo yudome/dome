@@ -1133,7 +1133,7 @@ impl MixEngine {
             .map_err(|e| format!("send omni frame {id}: {e}"))?;
         sleep(Duration::from_millis(100));
         self.client
-            .omni_ask_with(id, prompt, Some(grammar), scale)
+            .omni_ask_with(id, prompt, Some(grammar), scale, true)
             .map_err(|e| format!("omni ask {id}: {e}"))?;
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
@@ -1163,7 +1163,7 @@ impl Drop for MixEngine {
 
 fn engine_sampling(config: &lupa_omni::Config, scale: f32) -> String {
     format!(
-        "engine-omni-v1|max_new_tokens={}|n_ctx={}|ground_n_ctx={}|n_batch={}|n_ubatch={}|image_max_tokens={}|lora_scale={scale:.1}",
+        "engine-omni-v2|max_new_tokens={}|n_ctx={}|ground_n_ctx={}|n_batch={}|n_ubatch={}|image_max_tokens={}|lora_scale={scale:.1}",
         config.max_new_tokens,
         config.n_ctx,
         config.ground_n_ctx,
