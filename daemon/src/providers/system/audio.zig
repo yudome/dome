@@ -133,12 +133,23 @@ pub const Audio = struct {
 		return self;
 	}
 
+	const volume_spec = catalog.Spec{
+		.name = "volume",
+		.summary = "Set the volume of the default output or a node",
+		.args = &.{ catalog.opt(catalog.i("id")), catalog.nr("level", 0, 1) },
+		.safety = .safe,
+	};
+
 	pub const commands = [_]catalog.Command(Audio){
-		.{ .spec = .{ .name = "volume", .summary = "Set a node volume", .args = &.{ catalog.i("id"), catalog.nr("level", 0, 1) }, .safety = .safe }, .run = cmdVolume },
+		.{ .spec = volume_spec, .run = cmdVolume },
 		.{ .spec = .{ .name = "mute", .summary = "Mute or unmute a node", .args = &.{ catalog.i("id"), catalog.b("muted") }, .safety = .safe }, .run = cmdMute },
 		.{ .spec = .{ .name = "default", .summary = "Set the default output node", .args = &.{catalog.i("id")}, .safety = .safe }, .run = cmdDefault },
 		.{ .spec = .{ .name = "watch", .summary = "Toggle live volume sampling", .args = &.{catalog.b("on")}, .safety = .safe }, .run = cmdWatch },
 		.{ .spec = .{ .name = "step", .summary = "Nudge the default output volume", .args = &.{catalog.any("step")}, .safety = .safe }, .run = cmdStep },
+	};
+
+	pub const calls = [_]catalog.Call(Audio){
+		.{ .spec = volume_spec, .run = callVolume },
 	};
 
 	pub fn provider(self: *Audio) hubmod.Provider {
@@ -147,11 +158,19 @@ pub const Audio = struct {
 
 	fn cmdVolume(self: *Audio, value: json.Value) void {
 		if (json.field(value, "volume")) |target| {
-			const id = json.integer(json.field(target, "id"));
+			const id = if (json.field(target, "id") != null) json.integer(json.field(target, "id")) else 0;
 			const level = json.numberAt(target, "level");
 
-			if (id > 0) self.setVolume(id, level);
+			self.setVolume(id, level) catch {};
 		}
+	}
+
+	fn callVolume(self: *Audio, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		if (args != .object or json.field(args, "level") == null) return error.Invalid;
+		const id = if (json.field(args, "id") != null) json.integer(json.field(args, "id")) else 0;
+		const level = json.numberAt(args, "level");
+		try self.setVolume(id, level);
+		return allocator.dupe(u8, "{}");
 	}
 
 	fn cmdMute(self: *Audio, value: json.Value) void {
@@ -742,14 +761,34 @@ pub const Audio = struct {
 		self.queueWrite(.{ .id = id, .level = level, .kind = .volume });
 	}
 
-	pub fn setVolume(self: *Audio, id: i64, fraction: f64) void {
+	pub fn setVolume(self: *Audio, id: i64, fraction: f64) !void {
 		const level = std.math.clamp(fraction, 0, 1);
 		const until = std.Io.Clock.real.now(self.io).toMilliseconds() + pending_ms;
 
 		self.mutex.lockUncancelable(self.io);
+		var target = id;
+		if (id == 0) {
+			if (self.sink <= 0) {
+				self.mutex.unlock(self.io);
+				return error.NoDefaultSink;
+			}
+			target = self.sink;
+		} else if (id < 0) {
+			self.mutex.unlock(self.io);
+			return error.InvalidNode;
+		} else {
+			var matched = false;
+			for (self.nodes.items) |*node| {
+				if (node.id != id) continue;
+				matched = true;
+			}
+			if (!matched) {
+				self.mutex.unlock(self.io);
+				return error.UnknownNode;
+			}
+		}
 		for (self.nodes.items) |*node| {
-			if (node.id != id) continue;
-
+			if (node.id != target) continue;
 			node.volume = level;
 			node.pending = level;
 			node.pending_until = until;
@@ -757,7 +796,7 @@ pub const Audio = struct {
 		self.mutex.unlock(self.io);
 
 		self.wakePublish();
-		self.queueWrite(.{ .id = id, .level = level, .kind = .volume });
+		self.queueWrite(.{ .id = target, .level = level, .kind = .volume });
 	}
 
 	pub fn setMute(self: *Audio, id: i64, mute: bool) void {
@@ -1293,6 +1332,49 @@ test "a stream that stops keeps showing until the hold runs out" {
 	try std.testing.expect(audio.expireHolds());
 	try std.testing.expectEqual(@as(i64, 0), audio.nodes.items[0].shown_until);
 	try std.testing.expect(!audio.expireHolds());
+}
+
+test "volume with id zero targets the default sink and unknown ids fail" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const allocator = arena.allocator();
+
+	var audio: Audio = .{
+		.allocator = allocator,
+		.io = std.Io.Threaded.global_single_threaded.io(),
+		.hub = undefined,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
+		.sink = 33,
+	};
+
+	const node = Node{
+		.id = 33,
+		.name = @constCast("speaker"),
+		.app = @constCast(""),
+		.class = @constCast("Audio/Sink"),
+		.description = @constCast(""),
+		.binary = @constCast(""),
+		.pid = @constCast(""),
+		.volume = 1,
+		.mute = false,
+		.is_stream = false,
+		.is_sink = true,
+		.state = @constCast("running"),
+	};
+
+	try audio.nodes.append(allocator, node);
+
+	try std.testing.expectError(error.UnknownNode, audio.setVolume(1, 0.3));
+	try std.testing.expectEqual(@as(f64, 1), audio.nodes.items[0].volume);
+	try std.testing.expect(audio.takeWrite() == null);
+
+	try audio.setVolume(0, 0.3);
+	try std.testing.expectEqual(@as(f64, 0.3), audio.nodes.items[0].volume);
+	const volume = audio.takeWrite().?;
+	try std.testing.expect(volume.kind == .volume);
+	try std.testing.expectEqual(@as(f64, 0.3), volume.level);
+	try std.testing.expectEqual(@as(i64, 33), volume.id);
 }
 
 test "stepping a muted sink unmutes it" {

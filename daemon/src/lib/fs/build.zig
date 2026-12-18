@@ -1037,6 +1037,40 @@ test "a rebuild reuses unchanged folders and picks up changed ones" {
 	try std.testing.expectEqual(@as(usize, 1), changed.search("zed", &hits));
 }
 
+test "reusing an empty folder after the last index entry stays in bounds" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+	defer allocator.free(base);
+	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
+	defer allocator.free(root);
+	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
+	defer allocator.free(index_path);
+	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
+
+	for (0..62) |i| {
+		const name = try std.fmt.allocPrint(allocator, "f{d:0>2}.txt", .{i});
+		defer allocator.free(name);
+		try touch(io, root, name, false);
+	}
+	try touch(io, root, "z", true);
+	try build(io, allocator, root, root, index_path, 1);
+	var first = try index.load(io, index_path);
+	defer first.deinit();
+	try std.testing.expectEqual(@as(u32, 64), first.count);
+
+	try touch(io, root, "new.txt", false);
+	try build(io, allocator, root, root, index_path, 2);
+	var second = try index.load(io, index_path);
+	defer second.deinit();
+	var hits: [8]u32 = undefined;
+	var buffer: [4096]u8 = undefined;
+	try std.testing.expectEqual(@as(usize, 1), second.search("new", &hits));
+	try std.testing.expect(std.mem.endsWith(u8, second.path(&buffer, hits[0]), "/new.txt"));
+}
+
 const Collect = struct {
 	allocator: Allocator,
 	paths: std.ArrayList([]u8) = .empty,

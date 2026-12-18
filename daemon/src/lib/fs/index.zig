@@ -108,10 +108,12 @@ pub const Index = struct {
 	}
 
 	fn cursor(self: *const Index, block: usize) Cursor {
+		if (block + 1 >= self.starts.len) return .{ .bytes = &.{} };
 		return .{ .bytes = self.names[self.starts[block]..self.starts[block + 1]] };
 	}
 
 	pub fn item(self: *const Index, id: u32, buf: *[256]u8) Item {
+		if (id >= self.count) return .{ .name = "", .parent = none, .dir = false };
 		var walk = self.cursor(id / block_size);
 		var at = id - id % block_size;
 		while (walk.next(buf)) |entry| : (at += 1) if (at == id) return entry;
@@ -119,6 +121,7 @@ pub const Index = struct {
 	}
 
 	pub fn children(self: *const Index, first: u32) Range {
+		if (first >= self.count) return .{ .index = self, .block = self.starts.len, .cursor = .{ .bytes = &.{} } };
 		var range: Range = .{ .index = self, .block = first / block_size, .cursor = self.cursor(first / block_size) };
 		var buf: [256]u8 = undefined;
 		for (0..first % block_size) |_| _ = range.cursor.next(&buf);

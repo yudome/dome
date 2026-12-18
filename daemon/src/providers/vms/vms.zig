@@ -576,13 +576,19 @@ pub const Vms = struct {
 		const now = fmt.nowMs(self.io);
 		var changed = false;
 		var doomed: std.ArrayListUnmanaged([]u8) = .empty;
-		defer doomed.deinit(self.allocator);
+		var halts: std.ArrayListUnmanaged([]u8) = .empty;
+		defer {
+			for (halts.items) |name| self.allocator.free(name);
+			halts.deinit(self.allocator);
+			doomed.deinit(self.allocator);
+		}
 
 		self.mutex.lockUncancelable(self.io);
 
 		for (self.list.items) |vm| {
 			if (vm.tier != .off and !proc.running(self.io, self.allocator, vm.pid)) {
-				self.haltVm(vm);
+				const copy = self.allocator.dupe(u8, vm.name) catch continue;
+				halts.append(self.allocator, copy) catch self.allocator.free(copy);
 				changed = true;
 				continue;
 			}
@@ -594,6 +600,12 @@ pub const Vms = struct {
 
 			const target = tiers.next(vm.tier, vm.used_ms, vm.cpu_pct, now);
 			if (target != vm.tier) {
+				if (target == .off) {
+					const copy = self.allocator.dupe(u8, vm.name) catch continue;
+					halts.append(self.allocator, copy) catch self.allocator.free(copy);
+					changed = true;
+					continue;
+				}
 				vm.tier = target;
 				changed = true;
 				switch (target) {
@@ -608,11 +620,7 @@ pub const Vms = struct {
 						}
 					},
 					.parked => if (vm.cgroup) |group| group.park(self.io, self.allocator),
-					.off => {
-						self.haltVm(vm);
-						if (vm.cgroup) |group| group.destroy(self.io);
-						vm.cgroup = null;
-					},
+					.off => unreachable,
 					.hot => {},
 				}
 			}
@@ -625,12 +633,25 @@ pub const Vms = struct {
 
 		self.mutex.unlock(self.io);
 
+		for (halts.items) |name| self.haltNamed(name);
+
 		for (doomed.items) |name| {
 			_ = self.removeVm(name, self.allocator) catch {};
 			self.allocator.free(name);
 		}
 
 		if (changed) self.hub.publish();
+	}
+
+	fn haltNamed(self: *Vms, name: []const u8) void {
+		self.op.lockUncancelable(self.io);
+		defer self.op.unlock(self.io);
+
+		const vm = self.lockVm(name) catch return;
+		self.mutex.unlock(self.io);
+		self.haltVm(vm);
+		if (vm.cgroup) |group| group.destroy(self.io);
+		vm.cgroup = null;
 	}
 
 	fn doctorVm(self: *Vms, allocator: Allocator) ![]u8 {
@@ -1053,14 +1074,34 @@ pub const Vms = struct {
 				continue;
 			};
 
-			const alive = pid > 0 and proc.running(self.io, self.allocator, pid);
+			const alive_pid = pid > 0 and proc.running(self.io, self.allocator, pid);
 			const is_sandbox = record.sandbox;
+			var init_pid = if (is_sandbox and alive_pid) sandbox.initPid(self.io, self.allocator, pid) else 0;
+			const init_alive = init_pid > 0 and proc.running(self.io, self.allocator, init_pid);
+			const stale_sandbox = is_sandbox and alive_pid and !init_alive;
+			const alive = if (is_sandbox) alive_pid and init_alive else alive_pid;
 			const now = fmt.nowMs(self.io);
 			const meta_mtime_ms = fileMtimeMs(self.io, meta_path) orelse 0;
 			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch {
 				arena.deinit();
 				continue;
 			};
+
+			if (stale_sandbox) {
+				var group = cgroup.Cgroup.open(self.allocator, name);
+				group.freeze(self.io, self.allocator, false, "Hyprland");
+				if (init_pid > 0) std.posix.kill(init_pid, std.posix.SIG.KILL) catch {};
+				if (pid > 0) std.posix.kill(pid, std.posix.SIG.KILL) catch {};
+				var spins: usize = 0;
+				while (spins < 100 and proc.running(self.io, self.allocator, pid)) : (spins += 1) sleep.ms(5);
+				self.clearWork(dir_path);
+				if (sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), name)) |sandbox_dir| {
+					defer self.allocator.free(sandbox_dir);
+					std.Io.Dir.cwd().deleteTree(self.io, sandbox_dir) catch {};
+				} else |_| {}
+				group.destroy(self.io);
+				init_pid = 0;
+			}
 
 			vm.* = .{
 				.name = self.allocator.dupe(u8, name) catch {
@@ -1078,7 +1119,7 @@ pub const Vms = struct {
 				.mem_mb = record.mem_mb,
 				.sandbox = is_sandbox,
 				.socket = if (is_sandbox) self.sandboxSocket(name) catch &.{} else &.{},
-				.init_pid = if (is_sandbox and alive) sandbox.initPid(self.io, self.allocator, pid) else 0,
+				.init_pid = if (is_sandbox and alive) init_pid else 0,
 				.gl = record.gl,
 				.nvidia = record.nvidia,
 				.tier = if (alive) .hot else .off,
@@ -1101,7 +1142,10 @@ pub const Vms = struct {
 				} else |_| {}
 			}
 
-			if (alive and is_sandbox) vm.cgroup = cgroup.Cgroup.open(self.allocator, vm.name);
+			if (alive and is_sandbox) {
+				vm.cgroup = cgroup.Cgroup.open(self.allocator, vm.name);
+				vm.cgroup.?.freeze(self.io, self.allocator, false, "Hyprland");
+			}
 
 			if (alive and !is_sandbox) {
 				const socket = std.fs.path.join(self.allocator, &.{ vm.dir, "qmp.sock" }) catch "";
@@ -2417,8 +2461,10 @@ pub const Vms = struct {
 	fn stopSandbox(self: *Vms, vm: *Vm) void {
 		if (!vm.sandbox) return;
 
+		if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
 		const init_pid = if (vm.init_pid > 0) vm.init_pid else sandbox.initPid(self.io, self.allocator, vm.pid);
 		if (init_pid > 0) std.posix.kill(init_pid, std.posix.SIG.KILL) catch {};
+		if (vm.pid > 0) std.posix.kill(vm.pid, std.posix.SIG.KILL) catch {};
 		vm.init_pid = 0;
 
 		if (vm.qemu_child) |*child| {
@@ -2735,6 +2781,51 @@ fn pointer(io: Io, client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, scree
 fn dragPoint(from: [2]f64, to: [2]f64, index: usize, count: usize) [2]f64 {
 	const t: f64 = @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(@max(count, 1)));
 	return .{ from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t };
+}
+
+test "stopping a frozen sandbox thaws and reaps its child" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const name = try std.fmt.allocPrint(a, "test-{d}-{d}", .{ std.os.linux.getpid(), fmt.nowMs(io) });
+	var group = cgroup.Cgroup.create(io, a, name, 0, 0) catch return error.SkipZigTest;
+	defer group.destroy(io);
+
+	const child = exec.spawn(io, .{ .argv = &.{ "sh", "-c", "exec sleep 30" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.SkipZigTest;
+	const pid = child.id orelse return error.NoPid;
+	errdefer std.posix.kill(pid, std.posix.SIG.KILL) catch {};
+
+	group.attach(io, pid);
+	group.freeze(io, a, true, "Hyprland");
+	sleep.ms(30);
+
+	var vms: Vms = .{ .allocator = a, .io = io, .hub = undefined, .limit = .{ .mem_mb = 1, .cores = 1 } };
+	var vm: Vm = .{
+		.name = name,
+		.dir = try a.dupe(u8, ""),
+		.disk = try a.dupe(u8, ""),
+		.agent = try a.dupe(u8, ""),
+		.harness = try a.dupe(u8, ""),
+		.session = try a.dupe(u8, ""),
+		.cid = 3,
+		.cores = 1,
+		.mem_mb = 1,
+		.gl = false,
+		.sandbox = true,
+		.pid = pid,
+		.qemu_child = child,
+		.cgroup = group,
+		.created_ms = 0,
+		.used_ms = 0,
+	};
+
+	const started = fmt.nowMs(io);
+	vms.stopSandbox(&vm);
+	try std.testing.expect(fmt.nowMs(io) - started < 2000);
+	try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, @enumFromInt(0)));
 }
 
 test "a drag walks from the press point to the release point" {
