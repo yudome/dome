@@ -221,6 +221,7 @@ pub struct AskOptions {
     pub grammar: Option<String>,
     pub max_new: u32,
     pub lora_scale: f32,
+    pub grounding: bool,
 }
 
 enum Command {
@@ -242,6 +243,7 @@ enum Command {
         max_new: u32,
         grammar: Option<String>,
         lora_scale: f32,
+        grounding: bool,
         staged: Vec<Staged>,
         reply: mpsc::SyncSender<Result<AskResult, String>>,
     },
@@ -419,7 +421,7 @@ impl LlamaOmni {
 
     pub fn ask_with_usage(&self, question: &str, opts: AskOptions) -> Result<AskResult, String> {
         let (reply, rx) = mpsc::sync_channel(1);
-        let staged = if opts.lora_scale != 0.0 {
+        let staged = if opts.grounding {
             take_staged_images(&self.staged)
         } else {
             Vec::new()
@@ -429,6 +431,7 @@ impl LlamaOmni {
             max_new: opts.max_new,
             grammar: opts.grammar,
             lora_scale: opts.lora_scale,
+            grounding: opts.grounding,
             staged,
             reply,
         })?;
@@ -662,6 +665,7 @@ fn spawn_worker(
                         max_new,
                         grammar,
                         lora_scale,
+                        grounding,
                         staged,
                         reply,
                     } => {
@@ -670,14 +674,18 @@ fn spawn_worker(
                         } else {
                             max_new
                         };
-                        let res = core.ask_with(
-                            &question,
-                            max_new,
-                            None,
-                            grammar.as_deref(),
-                            lora_scale,
-                            staged,
-                        );
+                        let res = if grounding {
+                            core.ask_grounding(
+                                &question,
+                                max_new,
+                                None,
+                                grammar.as_deref(),
+                                lora_scale,
+                                staged,
+                            )
+                        } else {
+                            core.ask_with(&question, max_new, None, grammar.as_deref())
+                        };
                         if let Err(e) = &res {
                             errors.lock().unwrap().push(e.clone());
                         }

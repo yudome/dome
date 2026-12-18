@@ -127,6 +127,7 @@ mod linked {
         batch: *mut llama_batch_ext,
         n_past: i32,
         n_batch: i32,
+        lora_scale: f32,
         can_shift: bool,
         last_image_tokens: u32,
         shared: Arc<Shared>,
@@ -236,6 +237,7 @@ mod linked {
                     batch,
                     n_past: 0,
                     n_batch: n_batch as i32,
+                    lora_scale: scale,
                     can_shift,
                     last_image_tokens: 0,
                     shared: Arc::clone(shared),
@@ -401,6 +403,7 @@ mod linked {
                     batch,
                     n_past: 0,
                     n_batch: config.n_batch as i32,
+                    lora_scale: 0.0,
                     can_shift,
                     last_image_tokens: 0,
                     shared: Arc::clone(&shared),
@@ -644,6 +647,23 @@ mod linked {
             let old = self.sampler;
             self.sampler = sampler;
             unsafe { llama_sampler_free(old) };
+            Ok(())
+        }
+
+        fn set_lora_scale(&mut self, scale: f32) -> Result<(), String> {
+            if scale == self.lora_scale {
+                return Ok(());
+            }
+            unsafe {
+                let mut adapters = [self.shared.adapter];
+                let mut scales = [scale];
+                let rc =
+                    llama_set_adapters_lora(self.ctx, adapters.as_mut_ptr(), 1, scales.as_mut_ptr());
+                if rc != 0 {
+                    return Err(format!("failed to set lora scale: {rc}"));
+                }
+            }
+            self.lora_scale = scale;
             Ok(())
         }
 

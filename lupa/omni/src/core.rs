@@ -126,7 +126,6 @@ struct GenState {
 
 struct LastPrefill {
     ops: Vec<(u64, Modality, Vec<Part>)>,
-    items: Vec<TokenGroupItem>,
 }
 
 pub struct Core<B: Backend> {
@@ -248,40 +247,6 @@ impl<B: Backend> Core<B> {
 
     fn take_last_prefill(&mut self) -> Option<LastPrefill> {
         self.last_prefill.take()
-    }
-
-    fn prefill_stored(&mut self, last: LastPrefill) -> Result<(), String> {
-        self.ensure_prefix()?;
-        let group_start = self.backend.n_past();
-        let mut new_segments = Vec::new();
-        for (t, modality, parts) in &last.ops {
-            match self.backend.eval_parts(parts, false, false) {
-                Ok(range) => {
-                    if range.end > range.start {
-                        new_segments.push(Segment {
-                            t_ns: *t,
-                            modality: *modality,
-                            lo: range.start,
-                            hi: range.end,
-                        });
-                    }
-                }
-                Err(e) => {
-                    let _ = self.rollback_to(group_start, None);
-                    return Err(e);
-                }
-            }
-        }
-        self.segments.extend(new_segments);
-        self.segments.sort_by_key(|s| s.lo);
-        for item in &last.items {
-            self.kv.push(KvEntry {
-                t_ns: item.t_ns,
-                modality: item.modality,
-                tokens: item.tokens,
-            });
-        }
-        Ok(())
     }
 
     fn reset_context(&mut self) -> Result<(), String> {
@@ -492,10 +457,7 @@ impl<B: Backend> Core<B> {
             self.screen_events.drain(..excess);
         }
         if !ops.is_empty() {
-            self.last_prefill = Some(LastPrefill {
-                ops,
-                items: sorted_items,
-            });
+            self.last_prefill = Some(LastPrefill { ops });
         }
         Ok(())
     }
@@ -984,6 +946,76 @@ impl<B: Backend> Core<B> {
         self.ask_raw(question, max_new, cancel, grammar)
     }
 
+    pub fn ask_prompt(
+        &mut self,
+        parts: &[Part],
+        max_new: u32,
+        cancel: Option<&CancelFlag>,
+        grammar: Option<&str>,
+        lora_scale: f32,
+    ) -> Result<AskResult, String> {
+        if self.generation.is_some() {
+            self.finish_gen();
+        }
+        self.reset_context()?;
+        self.backend.set_lora_scale(lora_scale)?;
+        let range = self.backend.eval_parts(parts, true, true)?;
+        let input_tokens = u64::try_from(range.end.saturating_sub(range.start).max(0)).unwrap_or(0);
+        if let Some(grammar) = grammar
+            && let Err(e) = self.backend.set_grammar(Some(grammar))
+        {
+            let _ = self.backend.set_grammar(None);
+            return Err(e);
+        }
+        let mut raw: Vec<u8> = Vec::new();
+        let mut output_tokens = 0u64;
+        let mut err: Option<String> = None;
+        for _ in 0..max_new {
+            if cancel.is_some_and(|c| c.is_cancelled()) {
+                break;
+            }
+            let tok = match self.backend.sample() {
+                Ok(t) => t,
+                Err(e) => {
+                    err = Some(e);
+                    break;
+                }
+            };
+            if self.backend.is_eog(tok) {
+                break;
+            }
+            let piece = self.backend.token_piece(tok);
+            if is_stop_piece(&piece) {
+                break;
+            }
+            raw.extend_from_slice(&piece);
+            output_tokens += 1;
+            if let Err(e) = self.backend.decode_token(tok) {
+                err = Some(e);
+                break;
+            }
+        }
+        if grammar.is_some()
+            && let Err(e) = self.backend.set_grammar(None)
+            && err.is_none()
+        {
+            err = Some(e);
+        }
+        if let Some(e) = err {
+            return Err(e);
+        }
+        let text = clean_answer(&String::from_utf8_lossy(&raw));
+        Ok(AskResult {
+            text,
+            usage: AskUsage {
+                input_tokens,
+                cached_tokens: 0,
+                output_tokens,
+            },
+            rollback_ok: true,
+        })
+    }
+
     fn ask_raw(
         &mut self,
         question: &str,
@@ -1141,33 +1173,47 @@ impl<B: Backend> Cores<B> {
         max_new: u32,
         cancel: Option<&CancelFlag>,
         grammar: Option<&str>,
+    ) -> Result<AskResult, String> {
+        self.main.ask_with(question, max_new, cancel, grammar)
+    }
+
+    pub fn ask_grounding(
+        &mut self,
+        question: &str,
+        max_new: u32,
+        cancel: Option<&CancelFlag>,
+        grammar: Option<&str>,
         lora_scale: f32,
         staged: Vec<Staged>,
     ) -> Result<AskResult, String> {
-        if lora_scale == 0.0 {
-            return self.main.ask_with(question, max_new, cancel, grammar);
-        }
-        self.grounding.reset_context()?;
+        let mut parts = vec![Part::Text("<|turn>user\n".to_string())];
+        let mut images: Vec<(Vec<u8>, u32, u32)> = Vec::new();
         if !staged.is_empty() {
-            let items: Vec<TokenGroupItem> = staged
-                .iter()
-                .map(|s| TokenGroupItem {
-                    t_ns: s.t_ns,
-                    modality: Modality::Vision,
-                    tokens: 1,
-                })
-                .collect();
-            self.grounding.prefill(&items, staged)?;
-        } else if let Some(mut last) = self.main.take_last_prefill() {
-            last.ops
-                .retain(|(_, modality, _)| *modality == Modality::Vision);
-            last.items
-                .retain(|item| item.modality == Modality::Vision);
-            if !last.ops.is_empty() {
-                self.grounding.prefill_stored(last)?;
+            for staged in staged {
+                if let StagedPayload::Image { rgba, w, h } = staged.payload {
+                    images.push((rgba, w, h));
+                }
+            }
+        } else if let Some(last) = self.main.take_last_prefill() {
+            for (_, modality, ops) in last.ops {
+                if modality == Modality::Vision {
+                    for part in ops {
+                        if let Part::Image { rgba, w, h } = part {
+                            images.push((rgba, w, h));
+                        }
+                    }
+                }
             }
         }
-        self.grounding.ask_with(question, max_new, cancel, grammar)
+        for (rgba, w, h) in images {
+            parts.push(Part::Image { rgba, w, h });
+        }
+        parts.push(Part::Text(format!(
+            "{}<turn|>\n<|turn>model\n",
+            question.trim()
+        )));
+        self.grounding
+            .ask_prompt(&parts, max_new, cancel, grammar, lora_scale)
     }
 }
 
@@ -1849,9 +1895,7 @@ mod tests {
             CoreConfig::default(),
         );
         cores.prefill(&items, staged()).unwrap();
-        let result = cores
-            .ask_with("hello", 4, None, None, 0.0, Vec::new())
-            .unwrap();
+        let result = cores.ask_with("hello", 4, None, None).unwrap();
         assert_eq!(result, expected);
         assert_eq!(cores.main.backend().evals, single.backend().evals);
         assert!(cores.main.backend().lora_scales.is_empty());
@@ -1883,7 +1927,7 @@ mod tests {
         let main_past = cores.main.backend().n_past();
         let main_clears = cores.main.backend().clears;
         let result = cores
-            .ask_with("hello", 4, None, None, 1.0, Vec::new())
+            .ask_grounding("hello", 4, None, None, 1.0, Vec::new())
             .unwrap();
         assert_eq!(result.text, "hello world");
         assert_eq!(cores.main.backend().evals.len(), main_evals);
@@ -1891,9 +1935,16 @@ mod tests {
         assert_eq!(cores.main.backend().clears, main_clears);
         assert!(cores.main.backend().lora_scales.is_empty());
         assert_eq!(cores.grounding.backend().clears, 1);
-        assert!(!cores.grounding.backend().evals.is_empty());
-        assert_eq!(cores.grounding.segments().len(), 1);
-        assert_eq!(cores.grounding.segments()[0].modality, Modality::Vision);
+        assert_eq!(cores.grounding.backend().lora_scales, vec![1.0]);
+        let (parts, add_special, logits_last) = cores.grounding.backend().evals.last().unwrap();
+        assert!(*add_special);
+        assert!(*logits_last);
+        assert_eq!(parts[0], Part::Text("<|turn>user\n".to_string()));
+        assert!(matches!(parts[1], Part::Image { .. }));
+        assert_eq!(
+            parts[2],
+            Part::Text("hello<turn|>\n<|turn|model\n".to_string())
+        );
     }
 
     #[test]

@@ -183,6 +183,7 @@ fn gemma4_e2b_grammar_click_or_done_cpu() {
                 grammar: Some(grammar.to_string()),
                 max_new: 8,
                 lora_scale: 0.0,
+                grounding: false,
             },
         )
         .expect("ask");
