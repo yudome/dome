@@ -11,6 +11,7 @@ pub const Kind = enum { string, integer, number, boolean, object, array, any };
 pub const Arg = struct {
 	name: []const u8,
 	kind: Kind,
+	optional: bool = false,
 	values: []const []const u8 = &.{},
 	confirm_values: []const []const u8 = &.{},
 	min: ?f64 = null,
@@ -51,6 +52,12 @@ pub fn a(name: []const u8) Arg {
 
 pub fn any(name: []const u8) Arg {
 	return .{ .name = name, .kind = .any };
+}
+
+pub fn opt(arg: Arg) Arg {
+	var out = arg;
+	out.optional = true;
+	return out;
 }
 
 pub fn e(name: []const u8, values: []const []const u8) Arg {
@@ -139,6 +146,7 @@ fn sameSpec(left: Spec, right: Spec) bool {
 	for (left.args, right.args) |left_arg, right_arg| {
 		if (!std.mem.eql(u8, left_arg.name, right_arg.name)) return false;
 		if (left_arg.kind != right_arg.kind) return false;
+		if (left_arg.optional != right_arg.optional) return false;
 		if (left_arg.min != right_arg.min or left_arg.max != right_arg.max) return false;
 		if (left_arg.values.len != right_arg.values.len) return false;
 		for (left_arg.values, right_arg.values) |x, y| {
@@ -259,6 +267,7 @@ fn writeArgs(writer: *Writer, args: []const Arg) !void {
 		} else if (arg.max) |max| {
 			try writer.print(":<={d}", .{max});
 		}
+		if (arg.optional) try writer.writeByte('?');
 		try writer.writeByte('"');
 	}
 	try writer.writeByte('}');

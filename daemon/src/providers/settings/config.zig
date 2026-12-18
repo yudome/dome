@@ -36,7 +36,7 @@ pub const Config = struct {
 	}
 
 	pub const calls = [_]catalog.Call(Config){
-		.{ .spec = .{ .name = "set", .summary = "Write a setting and its derived keys", .args = &.{ catalog.s("key"), catalog.any("value") }, .safety = .confirm }, .run = callSet },
+		.{ .spec = .{ .name = "set", .summary = "Write a setting and its derived keys", .args = &.{ catalog.s("key"), catalog.any("value") }, .safety = .confirm, .hidden = true }, .run = callSet },
 		.{ .spec = .{ .name = "get", .summary = "Read one setting or the flattened map", .args = &.{catalog.s("key")}, .safety = .safe }, .run = callGet },
 	};
 

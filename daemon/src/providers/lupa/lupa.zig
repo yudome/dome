@@ -333,21 +333,20 @@ pub const Lupa = struct {
 	const specs = struct {
 		const state = catalog.Spec{ .name = "state", .summary = "Update the lupa snapshot from app state", .args = &.{catalog.o("state")}, .safety = .safe, .hidden = true };
 		const cursor = catalog.Spec{ .name = "cursor", .summary = "Update agent cursor positions", .args = &.{ catalog.s("id"), catalog.n("x"), catalog.n("y"), catalog.b("visible") }, .safety = .safe, .hidden = true };
-		const send = catalog.Spec{ .name = "send", .summary = "Send text to the lupa agent", .args = &.{catalog.s("send")}, .safety = .safe };
-		const listen = catalog.Spec{ .name = "listen", .summary = "Set or toggle voice listening", .args = &.{catalog.any("listen")}, .safety = .safe };
-		const confirm = catalog.Spec{ .name = "confirm", .summary = "Confirm or reject a pending action", .args = &.{ catalog.s("id"), catalog.b("yes") }, .safety = .safe };
-		const autonomy = catalog.Spec{ .name = "autonomy", .summary = "Enable or disable autonomous mode", .args = &.{catalog.b("autonomy")}, .safety = .safe };
-		const stop = catalog.Spec{ .name = "stop", .summary = "Stop current agent work", .args = &.{catalog.b("stop")}, .safety = .safe };
-		const kill = catalog.Spec{ .name = "kill", .summary = "Hard kill running agents", .args = &.{catalog.b("kill")}, .safety = .confirm };
-		const invoke = catalog.Spec{ .name = "invoke", .summary = "Invoke a voice UI action", .args = &.{catalog.s("invoke")}, .safety = .confirm };
-		const tool = catalog.Spec{ .name = "tool", .summary = "Toggle a tool button", .args = &.{ catalog.s("id"), catalog.b("on") }, .safety = .safe };
-		const ink = catalog.Spec{ .name = "ink", .summary = "Add a user ink stroke", .args = &.{catalog.a("points")}, .safety = .safe };
-		const memory_forget = catalog.Spec{ .name = "memory_forget", .summary = "Forget one memory item", .args = &.{catalog.ir("id", 0, null)}, .safety = .confirm };
-		const memory_forget_all = catalog.Spec{ .name = "memory_forget_all", .summary = "Forget all memory items", .args = &.{}, .safety = .confirm };
-		const memory_pause = catalog.Spec{ .name = "memory_pause", .summary = "Pause memory capture", .args = &.{}, .safety = .safe };
-		const memory_resume = catalog.Spec{ .name = "memory_resume", .summary = "Resume memory capture", .args = &.{}, .safety = .safe };
-		const memory_export = catalog.Spec{ .name = "memory_export", .summary = "Export memory to a document", .args = &.{}, .safety = .confirm };
-	};
+		const send = catalog.Spec{ .name = "send", .summary = "Send text to the lupa agent", .args = &.{catalog.s("send")}, .safety = .safe, .hidden = true };
+		const listen = catalog.Spec{ .name = "listen", .summary = "Set or toggle voice listening", .args = &.{catalog.any("listen")}, .safety = .safe, .hidden = true };
+		const confirm = catalog.Spec{ .name = "confirm", .summary = "Confirm or reject a pending action", .args = &.{ catalog.s("id"), catalog.b("yes") }, .safety = .safe, .hidden = true };
+		const autonomy = catalog.Spec{ .name = "autonomy", .summary = "Enable or disable autonomous mode", .args = &.{catalog.b("autonomy")}, .safety = .safe, .hidden = true };
+		const stop = catalog.Spec{ .name = "stop", .summary = "Stop current agent work", .args = &.{catalog.b("stop")}, .safety = .safe, .hidden = true };
+		const kill = catalog.Spec{ .name = "kill", .summary = "Hard kill running agents", .args = &.{catalog.b("kill")}, .safety = .confirm, .hidden = true };
+		const invoke = catalog.Spec{ .name = "invoke", .summary = "Invoke a voice UI action", .args = &.{catalog.s("invoke")}, .safety = .confirm, .hidden = true };
+		const tool = catalog.Spec{ .name = "tool", .summary = "Toggle a tool button", .args = &.{ catalog.s("id"), catalog.b("on") }, .safety = .safe, .hidden = true };
+		const ink = catalog.Spec{ .name = "ink", .summary = "Add a user ink stroke", .args = &.{catalog.a("points")}, .safety = .safe, .hidden = true };
+		const memory_forget = catalog.Spec{ .name = "memory_forget", .summary = "Forget one memory item", .args = &.{catalog.ir("id", 0, null)}, .safety = .confirm, .hidden = true };
+		const memory_forget_all = catalog.Spec{ .name = "memory_forget_all", .summary = "Forget all memory items", .args = &.{}, .safety = .confirm, .hidden = true };
+		const memory_pause = catalog.Spec{ .name = "memory_pause", .summary = "Pause memory capture", .args = &.{}, .safety = .safe, .hidden = true };
+		const memory_resume = catalog.Spec{ .name = "memory_resume", .summary = "Resume memory capture", .args = &.{}, .safety = .safe, .hidden = true };
+		const memory_export = catalog.Spec{ .name = "memory_export", .summary = "Export memory to a document", .args = &.{}, .safety = .confirm, .hidden = true };	};
 
 	pub const commands = [_]catalog.Command(Lupa){
 		.{ .spec = specs.send, .run = CommandHandler("send").run },
@@ -1957,11 +1956,8 @@ test "catalogue forwards on app state once and again when providers change" {
 	const line = try readCatalogLine(&server, a);
 	const root = try json.parse(a, line);
 	const list = json.listAt(root.value, "catalog");
-	try std.testing.expectEqual(@as(usize, 14), list.len);
-	try std.testing.expect(std.mem.indexOf(u8, line, "\"name\":\"lupa.send\"") != null);
-	try std.testing.expect(std.mem.indexOf(u8, line, "\"safety\":\"confirm\"") != null);
-	try std.testing.expect(std.mem.indexOf(u8, line, "\"name\":\"lupa.state\"") == null);
-	try std.testing.expect(std.mem.indexOf(u8, line, "\"name\":\"lupa.cursor\"") == null);
+	try std.testing.expectEqual(@as(usize, 0), list.len);
+	try std.testing.expect(std.mem.indexOf(u8, line, "\"lupa.") == null);
 
 	const version = hub.commandsVersion();
 	_ = try lupa.call("state", state.value, a);
@@ -1975,7 +1971,7 @@ test "catalogue forwards on app state once and again when providers change" {
 	const next_line = try readCatalogLine(&server, a);
 	const next_root = try json.parse(a, next_line);
 	const next_list = json.listAt(next_root.value, "catalog");
-	try std.testing.expectEqual(@as(usize, 15), next_list.len);
+	try std.testing.expectEqual(@as(usize, 1), next_list.len);
 	try std.testing.expect(std.mem.indexOf(u8, next_line, "\"name\":\"probe.ping\"") != null);
 
 	server.close();

@@ -98,19 +98,18 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 
 	var expected: std.StringHashMapUnmanaged(void) = .empty;
 	var expected_visible: std.StringHashMapUnmanaged(void) = .empty;
-	var hidden_count: usize = 0;
 	for (list.items) |provider| {
 		const groups = [_][]const catalog.Spec{ provider.catalog_commands, provider.catalog_calls };
 		for (groups) |specs| {
 			for (specs) |spec| {
 				const name = try std.fmt.allocPrint(a, "{s}.{s}", .{ provider.key, spec.name });
 				try expected.put(a, name, {});
-				if (spec.hidden) hidden_count += 1 else try expected_visible.put(a, name, {});
+				if (!spec.hidden) try expected_visible.put(a, name, {});
 			}
 		}
 	}
 
-	try std.testing.expect(hidden_count > 0);
+	try std.testing.expect(expected.count() > expected_visible.count());
 	try std.testing.expectEqual(expected.count(), entries.len);
 	var previous: []const u8 = "";
 	for (entries, 0..) |entry, index| {
@@ -138,8 +137,45 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		try std.testing.expect(expected_visible.contains(json.textAt(entry, "name")));
 		try std.testing.expect(!json.flag(entry, "hidden"));
 	}
+	const excluded = [_][]const u8{
+		"ink.stats",
+		"lockscreen.unlock",
+		"lupa.autonomy",
+		"lupa.confirm",
+		"lupa.cursor",
+		"lupa.ink",
+		"lupa.invoke",
+		"lupa.kill",
+		"lupa.listen",
+		"lupa.memory_export",
+		"lupa.memory_forget",
+		"lupa.memory_forget_all",
+		"lupa.memory_pause",
+		"lupa.memory_resume",
+		"lupa.send",
+		"lupa.state",
+		"lupa.stop",
+		"lupa.tool",
+		"network.inject",
+		"settings.set",
+		"vms.record",
+		"vms.run_scenario",
+		"wallpaper.stats",
+	};
+	try std.testing.expectEqual(excluded.len, expected.count() - expected_visible.count());
+	for (excluded) |name| {
+		try std.testing.expect(expected.contains(name));
+		try std.testing.expect(!expected_visible.contains(name));
+	}
 	try std.testing.expect(std.mem.indexOf(u8, visible_body, "\"name\":\"network.inject\"") == null);
 	try std.testing.expect(std.mem.indexOf(u8, body, "\"name\":\"network.inject\"") != null);
+	var audio_volume: ?json.Value = null;
+	for (entries) |entry| {
+		if (std.mem.eql(u8, json.textAt(entry, "name"), "audio.volume")) audio_volume = entry;
+	}
+	const volume_entry = audio_volume orelse return error.MissingAudioVolume;
+	try std.testing.expectEqualStrings("Set the volume of the default output or a node", json.textAt(volume_entry, "summary"));
+	try std.testing.expectEqualStrings("integer?", json.textAt(json.field(volume_entry, "args").?, "id"));
 }
 
 const Probe = struct {

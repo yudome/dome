@@ -48,7 +48,7 @@ pub const Lockscreen = struct {
 
 	pub const commands = [_]catalog.Command(Lockscreen){
 		.{ .spec = .{ .name = "lock", .summary = "Lock the session", .args = &.{catalog.b("lock")}, .safety = .safe }, .run = cmdLock },
-		.{ .spec = .{ .name = "unlock", .summary = "Unlock the session", .args = &.{catalog.b("unlock")}, .safety = .safe }, .run = cmdUnlock },
+		.{ .spec = .{ .name = "unlock", .summary = "Unlock the session", .args = &.{catalog.b("unlock")}, .safety = .safe, .hidden = true }, .run = cmdUnlock },
 		.{ .spec = .{ .name = "power", .summary = "Suspend, reboot or power off", .args = &.{catalog.e("power", &.{ "suspend", "reboot", "poweroff" })}, .safety = .confirm }, .run = cmdPower },
 	};
 
