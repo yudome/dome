@@ -171,6 +171,13 @@ impl EarsBackend for FakeEars {
             emit(EarsEvent::EotProb { prob: 0.75, t_ns });
             return Ok(());
         }
+        if samples[0] == -3.0 {
+            emit(EarsEvent::Levels {
+                levels: [0.1, 0.2, 0.3, 0.4, 0.5],
+                t_ns,
+            });
+            return Ok(());
+        }
         if !self.is_listening() {
             self.listening = true;
             self.state.ears_listening.store(true, Ordering::Release);
@@ -622,6 +629,14 @@ fn events_flow_audio_screen_pool() {
     match next_event(&events, "eot") {
         EngineEvent::EotProb { prob, .. } => assert!((prob - 0.75).abs() < 1e-6),
         other => panic!("expected EotProb, got {other:?}"),
+    }
+    client.push_audio(120_000_000, &[-3.0; 640]).unwrap();
+    match next_event(&events, "levels") {
+        EngineEvent::Levels { levels, t_ns } => {
+            assert_eq!(levels, [0.1, 0.2, 0.3, 0.4, 0.5]);
+            assert_eq!(t_ns, 120_000_000);
+        }
+        other => panic!("expected Levels, got {other:?}"),
     }
 
     let frame = Rgba::filled(4, 4, [255, 0, 0, 255]);

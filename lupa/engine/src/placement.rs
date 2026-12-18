@@ -7,6 +7,7 @@ use crate::protocol::{Placement, Placements, VramStatus};
 
 pub const DEFAULT_VRAM_BUDGET_MB: u64 = 5632;
 pub const OMNI_FULL_LAYERS: i32 = 999;
+pub const OMNI_PARTIAL_MIN_LAYERS: i32 = 5;
 
 pub type PlacementOverrides = HashMap<Model, Placement>;
 pub type OmniVramEstimator = Arc<dyn Fn(i32) -> Result<VramEstimate, String> + Send + Sync>;
@@ -511,6 +512,13 @@ impl Planner {
                 demote: Vec::new(),
             };
         };
+        if layers < OMNI_PARTIAL_MIN_LAYERS {
+            self.set(Model::Omni, Placement::Cpu);
+            return Admission {
+                placement: Placement::Cpu,
+                demote: Vec::new(),
+            };
+        }
         let placement = if layers >= OMNI_FULL_LAYERS {
             Placement::Gpu
         } else {
@@ -548,6 +556,16 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    const OMNI_MEASURED_MS: [(i32, f64, f64); 7] = [
+        (0, 1069.3, 3299.5),
+        (5, 683.1, 620.1),
+        (10, 628.3, 572.0),
+        (15, 425.6, 584.3),
+        (20, 626.9, 366.4),
+        (25, 377.7, 505.4),
+        (OMNI_FULL_LAYERS, 241.0, 236.3),
+    ];
 
     struct FakeProbe {
         free: Mutex<Option<u64>>,
@@ -659,6 +677,36 @@ mod tests {
         assert_eq!(parse_override("partial:12"), Some(Placement::Partial(12)));
         assert_eq!(parse_override("partial:0"), None);
         assert_eq!(parse_override("bogus"), None);
+    }
+
+    #[test]
+    fn omni_partial_crossover_matches_measured_latencies() {
+        let (_, cpu_answer, cpu_tick) = OMNI_MEASURED_MS[0];
+        let crossover = OMNI_MEASURED_MS
+            .iter()
+            .skip(1)
+            .find(|(_, answer, tick)| *answer < cpu_answer && *tick < cpu_tick)
+            .map(|(layers, _, _)| *layers)
+            .unwrap();
+        assert_eq!(
+            OMNI_PARTIAL_MIN_LAYERS, crossover,
+            "measured (n, answer_ms, tick_ms): {OMNI_MEASURED_MS:?}; CPU n=0; n=0 with GPU mmproj unavailable"
+        );
+        assert_eq!(OMNI_PARTIAL_MIN_LAYERS, 5);
+        let probe = FakeProbe::new(Some(8192));
+        let mut below =
+            Planner::new(808, true, probe).with_estimator(estimator(1, 8192, |layers| {
+                800 + u64::try_from(layers).unwrap() * 2
+            }));
+        assert_eq!(below.admit(Model::Omni).placement, Placement::Cpu);
+        assert_eq!(below.used_mb(), 0);
+
+        let probe = FakeProbe::new(Some(8192));
+        let mut at = Planner::new(810, true, probe).with_estimator(estimator(1, 8192, |layers| {
+            800 + u64::try_from(layers).unwrap() * 2
+        }));
+        assert_eq!(at.admit(Model::Omni).placement, Placement::Partial(5));
+        assert_eq!(at.used_mb(), 810);
     }
 
     #[test]

@@ -7,7 +7,8 @@ use lupa_eyes::{
 use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, OmniModel, TokenGroupItem};
 
 use crate::placement::{
-    OMNI_FULL_LAYERS, OmniVramEstimator, largest_fitting_omni_layers, omni_config_estimator,
+    OMNI_FULL_LAYERS, OMNI_PARTIAL_MIN_LAYERS, OmniVramEstimator, largest_fitting_omni_layers,
+    omni_config_estimator,
 };
 use crate::protocol::{EmbedVectors, Placement, Placements};
 
@@ -31,6 +32,10 @@ pub enum EarsEvent {
     },
     EotProb {
         prob: f32,
+        t_ns: u64,
+    },
+    Levels {
+        levels: [f32; 5],
         t_ns: u64,
     },
 }
@@ -102,6 +107,7 @@ fn map_ears_event(event: lupa_ears::Event) -> EarsEvent {
         lupa_ears::Event::Final { text, t_ns } => EarsEvent::Final { text, t_ns },
         lupa_ears::Event::Wake { score, t_ns } => EarsEvent::Wake { score, t_ns },
         lupa_ears::Event::EotProb { p, t_ns } => EarsEvent::EotProb { prob: p, t_ns },
+        lupa_ears::Event::Levels { levels, t_ns } => EarsEvent::Levels { levels, t_ns },
     }
 }
 
@@ -420,6 +426,9 @@ fn load_omni_layers(
                 let Some((next, _)) = found else {
                     return cpu(base);
                 };
+                if next < OMNI_PARTIAL_MIN_LAYERS {
+                    return cpu(base);
+                }
                 layers = next;
             }
             Err(error) => return Err(error.to_string()),

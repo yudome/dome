@@ -311,6 +311,39 @@ fn map_ears_event(shared: &Shared, event: EarsEvent) -> FeedbackEvent {
             FeedbackEvent::wake(score, t_ns)
         }
         EarsEvent::EotProb { prob, t_ns } => FeedbackEvent::eot_prob(prob, t_ns),
+        EarsEvent::Levels { levels, t_ns } => FeedbackEvent::levels(levels, t_ns),
+    }
+}
+
+const LEVEL_SILENCE: f32 = 0.005;
+const LEVEL_INTERVAL_NS: u64 = 33_333_333;
+
+struct LevelFilter {
+    last_ns: Option<u64>,
+    silent: Option<bool>,
+}
+
+impl LevelFilter {
+    fn new() -> Self {
+        Self {
+            last_ns: None,
+            silent: None,
+        }
+    }
+
+    fn allow(&mut self, t_ns: u64, levels: &[f32; 5]) -> bool {
+        let silent = levels.iter().all(|level| level.abs() < LEVEL_SILENCE);
+        if self.silent == Some(silent) && silent {
+            return false;
+        }
+        if let Some(last) = self.last_ns
+            && t_ns.saturating_sub(last) < LEVEL_INTERVAL_NS
+        {
+            return false;
+        }
+        self.last_ns = Some(t_ns);
+        self.silent = Some(silent);
+        true
     }
 }
 
@@ -326,6 +359,7 @@ fn run_ears(
     omni: OmniBridge,
 ) {
     let mut loaded = false;
+    let mut level_filter = LevelFilter::new();
     loop {
         let queue_fd = queue.fd();
         let mut fds = [
@@ -379,6 +413,11 @@ fn run_ears(
                     continue;
                 }
                 let mut emit = |event: EarsEvent| {
+                    if let EarsEvent::Levels { levels, t_ns } = &event
+                        && !level_filter.allow(*t_ns, levels)
+                    {
+                        return;
+                    }
                     activity.touch_ears();
                     let wire = map_ears_event(&shared, event);
                     emitter.emit(wire);
@@ -1416,5 +1455,34 @@ impl Session {
             }
             _ => Response::error(format!("unknown listen mode {mode}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_filter_caps_rate_and_emits_one_zero_transition() {
+        let mut filter = LevelFilter::new();
+        let loud = [0.2, 0.1, 0.3, 0.4, 0.5];
+        let silent = [0.0; 5];
+        assert!(filter.allow(40_000_000, &loud));
+        assert!(!filter.allow(60_000_000, &loud));
+        assert!(filter.allow(80_000_000, &loud));
+        assert!(filter.allow(120_000_000, &silent));
+        assert!(!filter.allow(160_000_000, &silent));
+        assert!(!filter.allow(200_000_000, &silent));
+        assert!(filter.allow(240_000_000, &loud));
+        assert!(filter.allow(280_000_000, &silent));
+        assert!(!filter.allow(320_000_000, &silent));
+    }
+
+    #[test]
+    fn level_filter_emits_initial_zero_once() {
+        let mut filter = LevelFilter::new();
+        let silent = [0.0; 5];
+        assert!(filter.allow(40_000_000, &silent));
+        assert!(!filter.allow(80_000_000, &silent));
     }
 }

@@ -22,6 +22,7 @@ pub const EVENT_PARTIAL: u32 = 1;
 pub const EVENT_FINAL: u32 = 2;
 pub const EVENT_WAKE: u32 = 4;
 pub const EVENT_EOT_PROB: u32 = 5;
+pub const EVENT_LEVELS: u32 = 6;
 pub const EVENT_DETECTIONS: u32 = 9;
 pub const EVENT_OMNI_ANSWER: u32 = 10;
 pub const EVENT_OMNI_TOKEN: u32 = 11;
@@ -105,6 +106,12 @@ impl FeedbackEvent {
         ev
     }
 
+    pub fn levels(levels: [f32; 5], t_ns: u64) -> Self {
+        let mut ev = Self::base(EVENT_LEVELS, t_ns);
+        ev.vals = levels;
+        ev
+    }
+
     pub fn detection(
         window: u64,
         rect: Rect,
@@ -158,6 +165,10 @@ impl FeedbackEvent {
             },
             EVENT_EOT_PROB => EngineEvent::EotProb {
                 prob: self.vals[0],
+                t_ns: self.t_ns,
+            },
+            EVENT_LEVELS => EngineEvent::Levels {
+                levels: self.vals,
                 t_ns: self.t_ns,
             },
             EVENT_DETECTIONS => {
@@ -233,6 +244,10 @@ pub enum EngineEvent {
     },
     EotProb {
         prob: f32,
+        t_ns: u64,
+    },
+    Levels {
+        levels: [f32; 5],
         t_ns: u64,
     },
     Detections {
@@ -691,6 +706,11 @@ mod tests {
                 prob: 0.9,
                 t_ns: 14
             }
+        );
+        let levels = [0.1, 0.2, 0.3, 0.4, 0.5];
+        assert_eq!(
+            FeedbackEvent::levels(levels, 15).decode().unwrap(),
+            EngineEvent::Levels { levels, t_ns: 15 }
         );
         let detection = FeedbackEvent::detection(
             7,
