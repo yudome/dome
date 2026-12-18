@@ -22,9 +22,6 @@ pub const EVENT_PARTIAL: u32 = 1;
 pub const EVENT_FINAL: u32 = 2;
 pub const EVENT_WAKE: u32 = 4;
 pub const EVENT_EOT_PROB: u32 = 5;
-pub const EVENT_TTS_LEVELS: u32 = 6;
-pub const EVENT_SPEAKING_STARTED: u32 = 7;
-pub const EVENT_SPEAKING_DONE: u32 = 8;
 pub const EVENT_DETECTIONS: u32 = 9;
 pub const EVENT_OMNI_ANSWER: u32 = 10;
 pub const EVENT_OMNI_TOKEN: u32 = 11;
@@ -108,20 +105,6 @@ impl FeedbackEvent {
         ev
     }
 
-    pub fn tts_levels(levels: [f32; 5], t_ns: u64) -> Self {
-        let mut ev = Self::base(EVENT_TTS_LEVELS, t_ns);
-        ev.vals = levels;
-        ev
-    }
-
-    pub fn speaking_started(t_ns: u64) -> Self {
-        Self::base(EVENT_SPEAKING_STARTED, t_ns)
-    }
-
-    pub fn speaking_done(t_ns: u64) -> Self {
-        Self::base(EVENT_SPEAKING_DONE, t_ns)
-    }
-
     pub fn detection(
         window: u64,
         rect: Rect,
@@ -151,9 +134,9 @@ impl FeedbackEvent {
         Self::base(EVENT_OMNI_TOKEN, t_ns).put_text(text)
     }
 
-    pub fn omni_done(cut: bool, t_ns: u64) -> Self {
+    pub fn omni_done(cancelled: bool, t_ns: u64) -> Self {
         let mut ev = Self::base(EVENT_OMNI_DONE, t_ns);
-        ev.flags = u32::from(cut);
+        ev.flags = u32::from(cancelled);
         ev
     }
 
@@ -177,12 +160,6 @@ impl FeedbackEvent {
                 prob: self.vals[0],
                 t_ns: self.t_ns,
             },
-            EVENT_TTS_LEVELS => EngineEvent::TtsLevels {
-                levels: self.vals,
-                t_ns: self.t_ns,
-            },
-            EVENT_SPEAKING_STARTED => EngineEvent::SpeakingStarted { t_ns: self.t_ns },
-            EVENT_SPEAKING_DONE => EngineEvent::SpeakingDone { t_ns: self.t_ns },
             EVENT_DETECTIONS => {
                 let text = if self.text_len == 0 {
                     None
@@ -205,7 +182,7 @@ impl FeedbackEvent {
                 text: self.get_text(),
             },
             EVENT_OMNI_DONE => EngineEvent::OmniDone {
-                cut: self.flags & 1 != 0,
+                cancelled: self.flags & 1 != 0,
             },
             _ => return None,
         })
@@ -258,16 +235,6 @@ pub enum EngineEvent {
         prob: f32,
         t_ns: u64,
     },
-    TtsLevels {
-        levels: [f32; 5],
-        t_ns: u64,
-    },
-    SpeakingStarted {
-        t_ns: u64,
-    },
-    SpeakingDone {
-        t_ns: u64,
-    },
     Detections {
         window: u64,
         rect: [i32; 4],
@@ -283,7 +250,7 @@ pub enum EngineEvent {
         text: String,
     },
     OmniDone {
-        cut: bool,
+        cancelled: bool,
     },
 }
 
@@ -306,13 +273,60 @@ impl Listen {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Placement {
     #[default]
     Off,
     Cpu,
     Gpu,
+    Partial(u32),
+}
+
+impl Placement {
+    pub fn is_gpu(self) -> bool {
+        matches!(self, Self::Gpu | Self::Partial(_))
+    }
+
+    pub fn partial_layers(self) -> Option<u32> {
+        match self {
+            Self::Partial(layers) => Some(layers),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for Placement {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Off => serializer.serialize_str("off"),
+            Self::Cpu => serializer.serialize_str("cpu"),
+            Self::Gpu => serializer.serialize_str("gpu"),
+            Self::Partial(layers) => serializer.serialize_str(&format!("partial:{layers}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Placement {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "off" => Ok(Self::Off),
+            "cpu" => Ok(Self::Cpu),
+            "gpu" => Ok(Self::Gpu),
+            other => match other.strip_prefix("partial:") {
+                Some(text) => {
+                    let layers = text
+                        .parse::<u32>()
+                        .map_err(|_| serde::de::Error::custom(format!("bad placement {value}")))?;
+                    if layers == 0 || layers > i32::MAX as u32 {
+                        return Err(serde::de::Error::custom(format!("bad placement {value}")));
+                    }
+                    Ok(Self::Partial(layers))
+                }
+                None => Err(serde::de::Error::custom(format!("bad placement {value}"))),
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,9 +334,11 @@ pub struct Placements {
     #[serde(default)]
     pub wake: Placement,
     #[serde(default)]
+    pub vad: Placement,
+    #[serde(default)]
     pub stt: Placement,
     #[serde(default)]
-    pub tts: Placement,
+    pub eot: Placement,
     #[serde(default)]
     pub ocr: Placement,
     #[serde(default)]
@@ -350,7 +366,6 @@ pub struct VramStatus {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Residency {
     pub ears: bool,
-    pub voice: bool,
     pub eyes: bool,
     pub omni: bool,
     #[serde(default)]
@@ -380,8 +395,6 @@ pub enum Command {
         #[serde(default)]
         ears: bool,
         #[serde(default)]
-        voice: bool,
-        #[serde(default)]
         eyes: bool,
         #[serde(default)]
         omni: bool,
@@ -392,13 +405,7 @@ pub enum Command {
         #[serde(default)]
         down: bool,
     },
-    Speak {
-        id: u64,
-        text: String,
-        #[serde(default)]
-        end: Option<bool>,
-    },
-    Cut,
+    OmniCancel,
     Ocr {
         window: u64,
     },
@@ -416,6 +423,8 @@ pub enum Command {
     OmniAsk {
         id: u64,
         question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grammar: Option<String>,
     },
     OmniDecode {
         reason: String,
@@ -683,24 +692,6 @@ mod tests {
                 t_ns: 14
             }
         );
-        let levels = FeedbackEvent::tts_levels([0.1, 0.2, 0.3, 0.4, 0.5], 15)
-            .decode()
-            .unwrap();
-        assert_eq!(
-            levels,
-            EngineEvent::TtsLevels {
-                levels: [0.1, 0.2, 0.3, 0.4, 0.5],
-                t_ns: 15
-            }
-        );
-        assert_eq!(
-            FeedbackEvent::speaking_started(16).decode().unwrap(),
-            EngineEvent::SpeakingStarted { t_ns: 16 }
-        );
-        assert_eq!(
-            FeedbackEvent::speaking_done(17).decode().unwrap(),
-            EngineEvent::SpeakingDone { t_ns: 17 }
-        );
         let detection = FeedbackEvent::detection(
             7,
             Rect::new(1, 2, 3, 4),
@@ -736,9 +727,9 @@ mod tests {
         );
         assert_eq!(
             FeedbackEvent::omni_done(true, 21).decode().unwrap(),
-            EngineEvent::OmniDone { cut: true }
+            EngineEvent::OmniDone { cancelled: true }
         );
-        let mut unknown = FeedbackEvent::speaking_done(0);
+        let mut unknown = FeedbackEvent::final_text("", 0);
         unknown.kind = 999;
         assert!(unknown.decode().is_none());
     }
@@ -760,7 +751,6 @@ mod tests {
     fn command_lines_use_tagged_json() {
         let bytes = encode_line(&Command::Warm {
             ears: true,
-            voice: false,
             eyes: true,
             omni: true,
         })
@@ -771,19 +761,61 @@ mod tests {
             parsed,
             Command::Warm {
                 ears: true,
-                voice: false,
                 eyes: true,
                 omni: true
             }
         ));
-        let speak: Command = serde_json::from_str(r#"{"cmd":"speak","id":3,"text":"hi"}"#).unwrap();
-        match speak {
-            Command::Speak { id, text, end } => {
-                assert_eq!(id, 3);
-                assert_eq!(text, "hi");
-                assert_eq!(end, None);
+        let cancel: Command = serde_json::from_str(r#"{"cmd":"omni_cancel"}"#).unwrap();
+        assert!(matches!(cancel, Command::OmniCancel));
+        let ask: Command =
+            serde_json::from_str(r#"{"cmd":"omni_ask","id":5,"question":"hi"}"#).unwrap();
+        match ask {
+            Command::OmniAsk {
+                id,
+                question,
+                grammar,
+            } => {
+                assert_eq!(id, 5);
+                assert_eq!(question, "hi");
+                assert_eq!(grammar, None);
             }
             other => panic!("unexpected {other:?}"),
         }
+        let ask: Command = serde_json::from_str(
+            r#"{"cmd":"omni_ask","id":6,"question":"go","grammar":"root ::= \"done\""}"#,
+        )
+        .unwrap();
+        match ask {
+            Command::OmniAsk {
+                id,
+                question,
+                grammar,
+            } => {
+                assert_eq!(id, 6);
+                assert_eq!(question, "go");
+                assert_eq!(grammar.as_deref(), Some("root ::= \"done\""));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn placement_serializes_partial_layers() {
+        for (placement, text) in [
+            (Placement::Off, "\"off\""),
+            (Placement::Cpu, "\"cpu\""),
+            (Placement::Gpu, "\"gpu\""),
+            (Placement::Partial(17), "\"partial:17\""),
+        ] {
+            let encoded = serde_json::to_string(&placement).unwrap();
+            assert_eq!(encoded, text);
+            let decoded: Placement = serde_json::from_str(text).unwrap();
+            assert_eq!(decoded, placement);
+        }
+        assert_eq!(Placement::Partial(17).partial_layers(), Some(17));
+        assert!(Placement::Partial(17).is_gpu());
+        assert!(!Placement::Cpu.is_gpu());
+        assert!(serde_json::from_str::<Placement>("\"partial:0\"").is_err());
+        assert!(serde_json::from_str::<Placement>("\"partial:x\"").is_err());
     }
 }

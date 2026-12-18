@@ -4,7 +4,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lupa_engine::{EngineClient, EngineEvent, Residency};
+use lupa_engine::{
+    EngineClient, EngineEvent, OmniBackend, Placement, Placements, RealOmni, Residency,
+};
 use lupa_eyes::Rgba;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -124,6 +126,61 @@ fn connect_retry(socket: &Path) -> EngineClient {
 
 #[test]
 #[ignore]
+fn real_omni_load_replans_on_insufficient_vram() {
+    let mut omni = RealOmni::new(lupa_omni::Config::default());
+    let plan = Placements {
+        omni: Placement::Gpu,
+        ..Placements::default()
+    };
+    let actual = omni.load(&plan).expect("InsufficientVram must replan");
+    println!(
+        "replanned placement {}",
+        serde_json::to_string(&actual).unwrap()
+    );
+    assert_ne!(actual.omni, Placement::Off);
+    assert_eq!(actual.omni, omni.load(&plan).unwrap().omni);
+    omni.unload();
+}
+
+#[test]
+#[ignore]
+fn engine_binary_omni_placement_preflight() {
+    let dir = temp_dir("placement");
+    let socket = dir.join("lupa-engine.sock");
+    let bin = std::env::var_os("LUPA_ENGINE_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_lupa-engine")));
+    let mut child = Command::new(bin)
+        .env("LUPA_ENGINE_SOCKET", &socket)
+        .env("LUPA_ENGINE_IDLE_MS", "600000")
+        .env_remove("LUPA_OMNI_GPU_LAYERS")
+        .env_remove("LUPA_PLACEMENT_OMNI")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn lupa-engine");
+    let client = connect_retry(&socket);
+    let residency = client.warm_omni(true).unwrap();
+    let status = client.status().unwrap();
+    println!(
+        "omni placements {}",
+        serde_json::to_string(&residency.placements).unwrap()
+    );
+    println!("omni vram {}", serde_json::to_string(&status.vram).unwrap());
+    assert!(residency.omni);
+    assert!(status.residency.omni);
+    assert_ne!(residency.placements.omni, lupa_engine::Placement::Off);
+    assert_eq!(residency.placements.omni, status.residency.placements.omni);
+    assert_eq!(client.unload().unwrap(), Residency::default());
+    drop(client);
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore]
 fn engine_binary_gemma_audio_crop_question_cpu() {
     let dir = temp_dir("gemma");
     let socket = dir.join("lupa-engine.sock");
@@ -132,7 +189,6 @@ fn engine_binary_gemma_audio_crop_question_cpu() {
         .env("LUPA_ENGINE_IDLE_MS", "600000")
         .env("LUPA_EYES_EP", "cpu")
         .env("LUPA_OMNI_GPU_LAYERS", "0")
-        .env("LUPA_VOICE_MODEL", "linnet")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())

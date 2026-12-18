@@ -20,6 +20,7 @@ fn main() {
     }
     let mut config = EngineConfig {
         ep: lupa_eyes::Ep::from_env(),
+        placement_overrides: lupa_engine::overrides_from_env(),
         ..EngineConfig::default()
     };
     if let Some(path) = std::env::var_os("LUPA_ENGINE_SOCKET") {

@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +20,19 @@ fn spawn_engine(socket: &PathBuf) -> Child {
         .env("LUPA_ENGINE_SOCKET", socket)
         .env("LUPA_ENGINE_IDLE_MS", "60000")
         .env("LUPA_EYES_EP", "cpu")
-        .env("LUPA_VOICE_MODEL", "linnet")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn lupa-engine")
+}
+
+fn spawn_engine_with_worker(socket: &PathBuf, worker: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_lupa-engine"))
+        .env("LUPA_ENGINE_SOCKET", socket)
+        .env("LUPA_ENGINE_IDLE_MS", "60000")
+        .env("LUPA_EYES_EP", "cpu")
+        .env("LUPA_ENGINE_WORKER", worker)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -58,8 +72,7 @@ fn sigterm_clean_shutdown_unlinks_socket() {
     let mut child = spawn_engine(&socket);
     let client = connect_retry(&socket);
     assert_eq!(client.status().unwrap().residency, Residency::default());
-    assert!(client.speak("hello").is_err());
-    assert!(client.cut().is_ok());
+    assert!(client.omni_cancel().is_ok());
     unsafe {
         libc::kill(child.id() as i32, libc::SIGTERM);
     }
@@ -67,6 +80,76 @@ fn sigterm_clean_shutdown_unlinks_socket() {
     assert!(!socket.exists());
     drop(client);
     let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+}
+
+#[test]
+fn worker_abort_restarts_and_retries_command() {
+    let socket = temp_socket("abort");
+    let dir = socket.parent().unwrap().to_path_buf();
+    let script = dir.join("abort-worker.py");
+    fs::write(
+        &script,
+        r#"#!/usr/bin/env python3
+import os
+import signal
+import sys
+import time
+
+base = os.path.dirname(os.path.abspath(__file__))
+marker = os.path.join(base, "invocations")
+pids = os.path.join(base, "pids")
+count = 0
+if os.path.exists(marker):
+    count = int(open(marker).read().strip() or "0")
+count += 1
+open(marker, "w").write(str(count))
+with open(pids, "a") as file:
+    file.write(str(os.getpid()) + "\n")
+commands = 0
+for line in sys.stdin:
+    commands += 1
+    if count == 1 and commands == 2:
+        open(os.path.join(base, "aborted"), "w").write(str(os.getpid()))
+        os.kill(os.getpid(), signal.SIGABRT)
+        time.sleep(1)
+        os._exit(134)
+    sys.stdout.write('{"ok":true,"residency":{"ears":true,"eyes":false,"omni":false,"placements":{}}}\n')
+    sys.stdout.flush()
+"#,
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&script).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&script, permissions).unwrap();
+
+    let mut child = spawn_engine_with_worker(&socket, &script);
+    let client = connect_retry(&socket);
+    client.warm_with(true, false, false).unwrap();
+    let status = client.status().unwrap();
+    assert!(status.residency.ears);
+    assert_eq!(fs::read_to_string(dir.join("invocations")).unwrap(), "2");
+    assert_eq!(
+        fs::read_to_string(dir.join("aborted"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    let pids: Vec<u32> = fs::read_to_string(dir.join("pids"))
+        .unwrap()
+        .lines()
+        .map(|line| line.parse().unwrap())
+        .collect();
+    assert_eq!(pids.len(), 2);
+    assert_ne!(pids[0], pids[1]);
+    assert!(status.residency.ears);
+
+    drop(client);
+    unsafe {
+        libc::kill(child.id() as i32, libc::SIGTERM);
+    }
+    assert!(wait_exit(&mut child, Duration::from_secs(3)));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

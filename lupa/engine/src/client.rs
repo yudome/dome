@@ -94,7 +94,6 @@ pub struct EngineClient {
     screen: Mutex<Producer<MediaDesc>>,
     pool: Mutex<SlotPool>,
     events: Events,
-    next_id: AtomicU64,
     next_frame: AtomicU64,
 }
 
@@ -139,7 +138,6 @@ impl EngineClient {
             screen: Mutex::new(screen.into_producer()),
             pool: Mutex::new(pool),
             events: Events::new(feedback.into_consumer()),
-            next_id: AtomicU64::new(1),
             next_frame: AtomicU64::new(1),
         })
     }
@@ -157,24 +155,19 @@ impl EngineClient {
         }
     }
 
-    pub fn warm(&self, ears: bool, voice: bool, eyes: bool) -> Result<Residency> {
-        self.warm_with(ears, voice, eyes, false)
+    pub fn warm(&self, ears: bool, eyes: bool) -> Result<Residency> {
+        self.warm_with(ears, eyes, false)
     }
 
-    pub fn warm_with(&self, ears: bool, voice: bool, eyes: bool, omni: bool) -> Result<Residency> {
-        let response = self.request(&Command::Warm {
-            ears,
-            voice,
-            eyes,
-            omni,
-        })?;
+    pub fn warm_with(&self, ears: bool, eyes: bool, omni: bool) -> Result<Residency> {
+        let response = self.request(&Command::Warm { ears, eyes, omni })?;
         response
             .residency
             .ok_or_else(|| Error::new("missing residency"))
     }
 
     pub fn warm_omni(&self, omni: bool) -> Result<Residency> {
-        self.warm_with(false, false, false, omni)
+        self.warm_with(false, false, omni)
     }
 
     pub fn unload(&self) -> Result<Residency> {
@@ -193,22 +186,8 @@ impl EngineClient {
         Ok(())
     }
 
-    pub fn speak(&self, text: &str) -> Result<()> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.speak_stream(id, text, true)
-    }
-
-    pub fn speak_stream(&self, id: u64, text: &str, end: bool) -> Result<()> {
-        self.request(&Command::Speak {
-            id,
-            text: text.to_string(),
-            end: Some(end),
-        })?;
-        Ok(())
-    }
-
-    pub fn cut(&self) -> Result<()> {
-        self.request(&Command::Cut)?;
+    pub fn omni_cancel(&self) -> Result<()> {
+        self.request(&Command::OmniCancel)?;
         Ok(())
     }
 
@@ -237,9 +216,14 @@ impl EngineClient {
     }
 
     pub fn omni_ask(&self, id: u64, question: &str) -> Result<()> {
+        self.omni_ask_with(id, question, None)
+    }
+
+    pub fn omni_ask_with(&self, id: u64, question: &str, grammar: Option<&str>) -> Result<()> {
         self.request(&Command::OmniAsk {
             id,
             question: question.to_string(),
+            grammar: grammar.map(str::to_string),
         })?;
         Ok(())
     }

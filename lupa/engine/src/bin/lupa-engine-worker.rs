@@ -26,12 +26,10 @@ fn main() {
 mod tests {
     use lupa_engine::{BackendProvider, RealProvider};
     use lupa_eyes::Ep;
-    use lupa_voice::ModelKind;
 
     #[test]
     fn worker_target_links_real_backends() {
-        let provider: Box<dyn BackendProvider> =
-            Box::new(RealProvider::new(Ep::Cpu, ModelKind::Linnet));
+        let provider: Box<dyn BackendProvider> = Box::new(RealProvider::new(Ep::Cpu));
         let _ = provider.ears();
         let _ = provider.eyes();
         let _ = provider.omni();

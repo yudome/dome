@@ -10,7 +10,7 @@ fn eyes_and_ears_sessions_share_ort_environment() {
     assert!(boxes.len() < 100);
 
     let paths = ModelPaths::default();
-    let mut wake = WakeWord::new(&paths.wake, 0.5).unwrap();
+    let mut wake = WakeWord::new_with_ep(&paths.wake, 0.5, Ep::Cpu).unwrap();
     let score = wake.score(&[0.0f32; 1280]).unwrap();
     assert!(score.is_finite());
     assert!((0.0..=1.0).contains(&score));

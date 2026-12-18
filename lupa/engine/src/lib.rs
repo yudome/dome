@@ -8,10 +8,13 @@ pub mod server;
 
 pub use backends::{
     BackendProvider, EarsBackend, EarsEvent, EyesBackend, OmniBackend, OmniSink, RealOmni,
-    RealProvider, VoiceEngine, VoiceParts,
+    RealProvider,
 };
 pub use client::{EngineClient, Events};
-pub use placement::{GpuProbe, Model, NvidiaProbe, Planner};
+pub use placement::{
+    GpuProbe, Model, NvidiaProbe, OmniVramEstimator, PlacementOverrides, Planner,
+    overrides_from_env,
+};
 pub use process::{ProcessServer, worker_exe};
 pub use protocol::{
     AudioFrame, Command, EmbedVectors, EngineEvent, EngineStatus, FeedbackEvent, Listen, Placement,

@@ -87,14 +87,13 @@ fn engine_binary_ort_and_sherpa_same_process_espeak_final() {
         .env("LUPA_ENGINE_SOCKET", &socket)
         .env("LUPA_ENGINE_IDLE_MS", "1000")
         .env("LUPA_EYES_EP", "cpu")
-        .env("LUPA_VOICE_MODEL", "linnet")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
         .expect("spawn lupa-engine");
     let client = connect_retry(&socket);
-    client.warm(true, false, false).unwrap();
+    client.warm(true, false).unwrap();
     let events = client.events();
     client.listen(Listen::On).unwrap();
     let mut audio = vec![0.0f32; 4800];
@@ -128,7 +127,7 @@ fn engine_binary_ort_and_sherpa_same_process_espeak_final() {
         "parent RSS after unload: {unloaded_rss} kB"
     );
     assert_eq!(client.status().unwrap().residency, Residency::default());
-    client.warm(true, false, false).unwrap();
+    client.warm(true, false).unwrap();
     let idle_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if client.status().unwrap().residency == Residency::default() {

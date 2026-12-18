@@ -1,14 +1,22 @@
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use lupa_omni::{Config as OmniConfig, VramEstimate};
 
 use crate::protocol::{Placement, Placements, VramStatus};
 
 pub const DEFAULT_VRAM_BUDGET_MB: u64 = 5632;
+pub const OMNI_FULL_LAYERS: i32 = 999;
+
+pub type PlacementOverrides = HashMap<Model, Placement>;
+pub type OmniVramEstimator = Arc<dyn Fn(i32) -> Result<VramEstimate, String> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Model {
     Wake,
+    Vad,
     Stt,
-    Tts,
+    Eot,
     Ocr,
     Embed,
     Detector,
@@ -16,43 +24,144 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Wake,
+        Self::Vad,
         Self::Stt,
-        Self::Tts,
+        Self::Eot,
         Self::Ocr,
         Self::Embed,
         Self::Detector,
         Self::Omni,
     ];
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wake => "wake",
+            Self::Vad => "vad",
+            Self::Stt => "stt",
+            Self::Eot => "eot",
+            Self::Ocr => "ocr",
+            Self::Embed => "embed",
+            Self::Detector => "detector",
+            Self::Omni => "omni",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "wake" => Some(Self::Wake),
+            "vad" => Some(Self::Vad),
+            "stt" | "foreword" => Some(Self::Stt),
+            "eot" | "smartturn" | "smart_turn" => Some(Self::Eot),
+            "ocr" => Some(Self::Ocr),
+            "embed" | "embedder" => Some(Self::Embed),
+            "detector" => Some(Self::Detector),
+            "omni" => Some(Self::Omni),
+            _ => None,
+        }
+    }
+
     pub fn priority(self) -> u8 {
         match self {
-            Self::Wake | Self::Stt | Self::Tts => 0,
+            Self::Wake | Self::Vad | Self::Stt | Self::Eot => 0,
             Self::Ocr | Self::Embed | Self::Detector => 1,
             Self::Omni => 2,
         }
     }
 
-    pub fn vram_mb(self) -> u64 {
+    pub fn preferred(self) -> Placement {
         match self {
-            Self::Wake => 128,
-            Self::Stt => 512,
-            Self::Tts => 256,
-            Self::Ocr => 256,
-            Self::Embed => 640,
-            Self::Detector => 256,
-            Self::Omni => 3584,
+            Self::Wake | Self::Vad => Placement::Cpu,
+            Self::Stt | Self::Eot | Self::Ocr | Self::Embed | Self::Detector | Self::Omni => {
+                Placement::Gpu
+            }
         }
     }
+
+    pub fn vram_mb(self) -> u64 {
+        match self {
+            Self::Wake => 190,
+            Self::Vad => 190,
+            Self::Stt => 512,
+            Self::Eot => 128,
+            Self::Ocr => 450,
+            Self::Embed => 774,
+            Self::Detector => 242,
+            Self::Omni => 2731,
+        }
+    }
+}
+
+pub fn parse_override(value: &str) -> Option<Placement> {
+    let value = value.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "gpu" | "cuda" => Some(Placement::Gpu),
+        "cpu" => Some(Placement::Cpu),
+        _ => value
+            .strip_prefix("partial:")
+            .and_then(|text| text.parse::<u32>().ok())
+            .filter(|&layers| layers > 0 && layers <= i32::MAX as u32)
+            .map(Placement::Partial),
+    }
+}
+
+pub fn omni_config_estimator(config: OmniConfig) -> OmniVramEstimator {
+    Arc::new(move |layers| {
+        let mut config = config.clone();
+        config.n_gpu_layers = layers;
+        lupa_omni::estimate_vram(&config).map_err(|error| error.to_string())
+    })
+}
+
+fn default_omni_estimator() -> OmniVramEstimator {
+    Arc::new(|layers| {
+        if layers <= 0 {
+            return Ok(VramEstimate::default());
+        }
+        let margin = lupa_omni::VRAM_MARGIN_BYTES;
+        let full_mb = Model::Omni.vram_mb();
+        let layer_count = u64::try_from(layers)
+            .unwrap_or(1)
+            .min(OMNI_FULL_LAYERS as u64);
+        let needed_mb = 1000 + full_mb.saturating_sub(1000) * layer_count / OMNI_FULL_LAYERS as u64;
+        Ok(VramEstimate {
+            required_bytes: needed_mb
+                .saturating_sub(margin.div_ceil(1 << 20))
+                .saturating_mul(1 << 20),
+            free_bytes: u64::MAX,
+            margin_bytes: margin,
+            devices: 1,
+            n_gpu_layers: layers,
+            ..VramEstimate::default()
+        })
+    })
+}
+
+pub fn overrides_from_env() -> PlacementOverrides {
+    overrides_from_lookup(|name| std::env::var(name).ok())
+}
+
+fn overrides_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> PlacementOverrides {
+    let mut overrides = PlacementOverrides::new();
+    for model in Model::ALL {
+        let key = format!("LUPA_PLACEMENT_{}", model.name().to_ascii_uppercase());
+        if let Some(value) = lookup(&key)
+            && let Some(placement) = parse_override(&value)
+        {
+            overrides.insert(model, placement);
+        }
+    }
+    overrides
 }
 
 impl Placements {
     pub fn get(&self, model: Model) -> Placement {
         match model {
             Model::Wake => self.wake,
+            Model::Vad => self.vad,
             Model::Stt => self.stt,
-            Model::Tts => self.tts,
+            Model::Eot => self.eot,
             Model::Ocr => self.ocr,
             Model::Embed => self.embed,
             Model::Detector => self.detector,
@@ -63,8 +172,9 @@ impl Placements {
     pub fn set(&mut self, model: Model, placement: Placement) {
         match model {
             Model::Wake => self.wake = placement,
+            Model::Vad => self.vad = placement,
             Model::Stt => self.stt = placement,
-            Model::Tts => self.tts = placement,
+            Model::Eot => self.eot = placement,
             Model::Ocr => self.ocr = placement,
             Model::Embed => self.embed = placement,
             Model::Detector => self.detector = placement,
@@ -73,15 +183,13 @@ impl Placements {
     }
 
     pub fn any_gpu(&self) -> bool {
-        Model::ALL
-            .iter()
-            .any(|&model| self.get(model) == Placement::Gpu)
+        Model::ALL.iter().any(|&model| self.get(model).is_gpu())
     }
 
     pub fn cpu_fallback(&self) -> Self {
         let mut placements = *self;
         for model in Model::ALL {
-            if placements.get(model) == Placement::Gpu {
+            if placements.get(model).is_gpu() {
                 placements.set(model, Placement::Cpu);
             }
         }
@@ -116,21 +224,96 @@ pub struct Admission {
     pub demote: Vec<Model>,
 }
 
+pub(crate) fn largest_fitting_omni_layers(
+    max_layers: i32,
+    budget_free_mb: u64,
+    probe_free_mb: u64,
+    mut estimate: impl FnMut(i32) -> Result<VramEstimate, String>,
+) -> Option<(i32, VramEstimate)> {
+    if max_layers <= 0 {
+        return None;
+    }
+    let fits = |estimate: &VramEstimate| {
+        if estimate.devices == 0 {
+            return false;
+        }
+        let needed = estimate.needed_mb();
+        needed <= budget_free_mb && needed <= estimate.free_mb().min(probe_free_mb)
+    };
+    let full = estimate(max_layers).ok()?;
+    if full.devices == 0 {
+        return None;
+    }
+    if fits(&full) {
+        return Some((max_layers, full));
+    }
+    if max_layers <= 1 {
+        return None;
+    }
+    let first = estimate(1).ok()?;
+    if first.devices == 0 || !fits(&first) {
+        return None;
+    }
+    let mut best = (1, first);
+    let mut low = 2;
+    let mut high = max_layers - 1;
+    while low <= high {
+        let middle = low + (high - low) / 2;
+        match estimate(middle) {
+            Ok(found) if found.devices > 0 => {
+                if fits(&found) {
+                    best = (middle, found);
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            Ok(_) => return None,
+            Err(_) => high = middle - 1,
+        }
+    }
+    Some(best)
+}
+
 pub struct Planner {
     budget_mb: u64,
     enabled: bool,
     probe: Arc<dyn GpuProbe>,
+    overrides: PlacementOverrides,
     placements: Placements,
+    omni_estimator: OmniVramEstimator,
+    omni_estimates: HashMap<i32, VramEstimate>,
+    omni_mb: u64,
 }
 
 impl Planner {
     pub fn new(budget_mb: u64, enabled: bool, probe: Arc<dyn GpuProbe>) -> Self {
+        Self::with_overrides(budget_mb, enabled, probe, PlacementOverrides::new())
+    }
+
+    pub fn with_overrides(
+        budget_mb: u64,
+        enabled: bool,
+        probe: Arc<dyn GpuProbe>,
+        overrides: PlacementOverrides,
+    ) -> Self {
         Self {
             budget_mb,
             enabled,
             probe,
+            overrides,
             placements: Placements::default(),
+            omni_estimator: default_omni_estimator(),
+            omni_estimates: HashMap::new(),
+            omni_mb: 0,
         }
+    }
+
+    pub fn with_estimator(mut self, omni_estimator: OmniVramEstimator) -> Self {
+        self.omni_estimator = omni_estimator;
+        self.omni_estimates.clear();
+        self.omni_mb = 0;
+        self
     }
 
     pub fn budget_mb(&self) -> u64 {
@@ -141,42 +324,95 @@ impl Planner {
         self.placements
     }
 
+    fn estimate_omni(&mut self, layers: i32) -> Result<VramEstimate, String> {
+        if let Some(&estimate) = self.omni_estimates.get(&layers) {
+            return Ok(estimate);
+        }
+        let estimate = (self.omni_estimator)(layers)?;
+        self.omni_estimates.insert(layers, estimate);
+        Ok(estimate)
+    }
+
+    fn omni_mb_for(&mut self, placement: Placement) -> u64 {
+        match placement {
+            Placement::Off | Placement::Cpu => 0,
+            Placement::Gpu => self
+                .estimate_omni(OMNI_FULL_LAYERS)
+                .ok()
+                .filter(|estimate| estimate.devices > 0)
+                .map(|estimate| estimate.needed_mb())
+                .unwrap_or(0),
+            Placement::Partial(layers) => i32::try_from(layers)
+                .ok()
+                .and_then(|layers| self.estimate_omni(layers).ok())
+                .filter(|estimate| estimate.devices > 0)
+                .map(|estimate| estimate.needed_mb())
+                .unwrap_or(0),
+        }
+    }
+
     pub fn set(&mut self, model: Model, placement: Placement) {
         self.placements.set(model, placement);
+        if model == Model::Omni {
+            self.omni_mb = self.omni_mb_for(placement);
+        }
     }
 
     pub fn clear(&mut self, models: &[Model]) {
         for &model in models {
-            self.placements.set(model, Placement::Off);
+            self.set(model, Placement::Off);
+        }
+    }
+
+    fn placed_mb(&self, model: Model) -> u64 {
+        if model == Model::Omni {
+            self.omni_mb
+        } else {
+            model.vram_mb()
         }
     }
 
     pub fn used_mb(&self) -> u64 {
         Model::ALL
             .iter()
-            .filter(|&&model| self.placements.get(model) == Placement::Gpu)
-            .map(|&model| model.vram_mb())
+            .filter(|&&model| self.placements.get(model).is_gpu())
+            .map(|&model| self.placed_mb(model))
             .sum()
     }
 
     pub fn admit(&mut self, model: Model) -> Admission {
-        if !self.enabled {
-            self.placements.set(model, Placement::Cpu);
+        let preferred = self
+            .overrides
+            .get(&model)
+            .copied()
+            .unwrap_or_else(|| model.preferred());
+        if !preferred.is_gpu() {
+            self.set(model, Placement::Cpu);
             return Admission {
                 placement: Placement::Cpu,
                 demote: Vec::new(),
             };
         }
+        if !self.enabled {
+            self.set(model, Placement::Cpu);
+            return Admission {
+                placement: Placement::Cpu,
+                demote: Vec::new(),
+            };
+        }
+        if model == Model::Omni {
+            return self.admit_omni(preferred);
+        }
         let Some(free_mb) = self.probe.free_mb() else {
-            self.placements.set(model, Placement::Cpu);
+            self.set(model, Placement::Cpu);
             return Admission {
                 placement: Placement::Cpu,
                 demote: Vec::new(),
             };
         };
-        if self.placements.get(model) == Placement::Gpu {
+        if self.placements.get(model).is_gpu() {
             return Admission {
-                placement: Placement::Gpu,
+                placement: self.placements.get(model),
                 demote: Vec::new(),
             };
         }
@@ -188,13 +424,13 @@ impl Planner {
             .filter(|&candidate| {
                 candidate != model
                     && candidate.priority() > model.priority()
-                    && self.placements.get(candidate) == Placement::Gpu
+                    && self.placements.get(candidate).is_gpu()
             })
             .collect();
         candidates.sort_by_key(|&candidate| {
             (
                 std::cmp::Reverse(candidate.priority()),
-                std::cmp::Reverse(candidate.vram_mb()),
+                std::cmp::Reverse(self.placed_mb(candidate)),
             )
         });
         let mut freed_mb = 0u64;
@@ -206,8 +442,9 @@ impl Planner {
         let mut admitted = fits(remaining_used, freed_mb);
         if !admitted {
             for candidate in candidates {
-                remaining_used = remaining_used.saturating_sub(candidate.vram_mb());
-                freed_mb = freed_mb.saturating_add(candidate.vram_mb());
+                let candidate_mb = self.placed_mb(candidate);
+                remaining_used = remaining_used.saturating_sub(candidate_mb);
+                freed_mb = freed_mb.saturating_add(candidate_mb);
                 demote.push(candidate);
                 if fits(remaining_used, freed_mb) {
                     admitted = true;
@@ -217,19 +454,73 @@ impl Planner {
         }
         if admitted {
             for &candidate in &demote {
-                self.placements.set(candidate, Placement::Off);
+                self.set(candidate, Placement::Off);
             }
-            self.placements.set(model, Placement::Gpu);
+            self.set(model, Placement::Gpu);
             Admission {
                 placement: Placement::Gpu,
                 demote,
             }
         } else {
-            self.placements.set(model, Placement::Cpu);
+            self.set(model, Placement::Cpu);
             Admission {
                 placement: Placement::Cpu,
                 demote: Vec::new(),
             }
+        }
+    }
+
+    fn admit_omni(&mut self, preferred: Placement) -> Admission {
+        let current = self.placements.get(Model::Omni);
+        if current.is_gpu() {
+            return Admission {
+                placement: current,
+                demote: Vec::new(),
+            };
+        }
+        let Some(probe_free_mb) = self.probe.free_mb() else {
+            self.set(Model::Omni, Placement::Cpu);
+            return Admission {
+                placement: Placement::Cpu,
+                demote: Vec::new(),
+            };
+        };
+        let max_layers = match preferred {
+            Placement::Partial(layers) => i32::try_from(layers)
+                .unwrap_or(OMNI_FULL_LAYERS)
+                .min(OMNI_FULL_LAYERS),
+            _ => OMNI_FULL_LAYERS,
+        };
+        let budget_free_mb = self.budget_mb.saturating_sub(self.used_mb());
+        let found = {
+            let estimator = &self.omni_estimator;
+            let cache = &mut self.omni_estimates;
+            largest_fitting_omni_layers(max_layers, budget_free_mb, probe_free_mb, |layers| {
+                if let Some(&estimate) = cache.get(&layers) {
+                    return Ok(estimate);
+                }
+                let estimate = estimator(layers)?;
+                cache.insert(layers, estimate);
+                Ok(estimate)
+            })
+        };
+        let Some((layers, estimate)) = found else {
+            self.set(Model::Omni, Placement::Cpu);
+            return Admission {
+                placement: Placement::Cpu,
+                demote: Vec::new(),
+            };
+        };
+        let placement = if layers >= OMNI_FULL_LAYERS {
+            Placement::Gpu
+        } else {
+            Placement::Partial(layers as u32)
+        };
+        self.omni_estimates.insert(layers, estimate);
+        self.set(Model::Omni, placement);
+        Admission {
+            placement,
+            demote: Vec::new(),
         }
     }
 
@@ -280,10 +571,177 @@ mod tests {
         }
     }
 
+    fn estimator(
+        devices: u32,
+        free_mb: u64,
+        needed: impl Fn(i32) -> u64 + Send + Sync + 'static,
+    ) -> OmniVramEstimator {
+        let free_bytes = free_mb.saturating_mul(1 << 20);
+        let margin = lupa_omni::VRAM_MARGIN_BYTES;
+        let margin_mb = margin.div_ceil(1 << 20);
+        Arc::new(move |layers| {
+            let needed_mb = needed(layers);
+            Ok(VramEstimate {
+                required_bytes: needed_mb.saturating_sub(margin_mb).saturating_mul(1 << 20),
+                free_bytes,
+                margin_bytes: margin,
+                devices,
+                n_gpu_layers: layers,
+                ..VramEstimate::default()
+            })
+        })
+    }
+
+    #[test]
+    fn preferred_devices_follow_measured_speedups() {
+        assert_eq!(
+            Model::Wake.preferred(),
+            Placement::Cpu,
+            "wake p50 0.001 ms on both; p99 CPU 6.1 ms vs CUDA 9.5 ms"
+        );
+        assert_eq!(
+            Model::Vad.preferred(),
+            Placement::Cpu,
+            "Silero VAD 0.19 ms CPU vs 0.50 ms CUDA, plus 170-190 MiB VRAM each"
+        );
+        assert_eq!(
+            Model::Stt.preferred(),
+            Placement::Gpu,
+            "Foreword 72 ms CPU vs 29 ms CUDA per step"
+        );
+        assert_eq!(
+            Model::Eot.preferred(),
+            Placement::Gpu,
+            "SmartTurn 188 ms CPU vs 5 ms CUDA per step"
+        );
+        for model in [Model::Ocr, Model::Embed, Model::Detector, Model::Omni] {
+            assert_eq!(
+                model.preferred(),
+                Placement::Gpu,
+                "eyes and omni are much faster on GPU"
+            );
+        }
+    }
+
+    #[test]
+    fn cpu_preferred_models_never_take_vram_or_demote_gpu_models() {
+        let probe = FakeProbe::new(Some(8192));
+        let mut planner = Planner::new(5632, true, probe);
+        assert_eq!(planner.admit(Model::Omni).placement, Placement::Gpu);
+        let used = planner.used_mb();
+        let wake = planner.admit(Model::Wake);
+        assert_eq!(wake.placement, Placement::Cpu);
+        assert!(wake.demote.is_empty());
+        let vad = planner.admit(Model::Vad);
+        assert_eq!(vad.placement, Placement::Cpu);
+        assert!(vad.demote.is_empty());
+        assert_eq!(planner.placements().wake, Placement::Cpu);
+        assert_eq!(planner.placements().vad, Placement::Cpu);
+        assert_eq!(planner.placements().omni, Placement::Gpu);
+        assert_eq!(planner.used_mb(), used);
+    }
+
+    #[test]
+    fn overrides_choose_per_model_device() {
+        let probe = FakeProbe::new(Some(8192));
+        let mut overrides = PlacementOverrides::new();
+        overrides.insert(Model::Wake, Placement::Gpu);
+        overrides.insert(Model::Stt, Placement::Cpu);
+        overrides.insert(Model::Eot, Placement::Cpu);
+        let mut planner = Planner::with_overrides(5632, true, probe, overrides);
+        assert_eq!(planner.admit(Model::Wake).placement, Placement::Gpu);
+        assert_eq!(planner.used_mb(), Model::Wake.vram_mb());
+        assert_eq!(planner.admit(Model::Stt).placement, Placement::Cpu);
+        assert_eq!(planner.admit(Model::Eot).placement, Placement::Cpu);
+        assert_eq!(planner.used_mb(), Model::Wake.vram_mb());
+        assert_eq!(parse_override("gpu"), Some(Placement::Gpu));
+        assert_eq!(parse_override("CPU"), Some(Placement::Cpu));
+        assert_eq!(parse_override("partial:12"), Some(Placement::Partial(12)));
+        assert_eq!(parse_override("partial:0"), None);
+        assert_eq!(parse_override("bogus"), None);
+    }
+
+    #[test]
+    fn omni_partial_picks_largest_that_fits_budget() {
+        let probe = FakeProbe::new(Some(8192));
+        let mut planner =
+            Planner::new(1200, true, probe).with_estimator(estimator(1, 8192, |layers| {
+                800 + u64::try_from(layers).unwrap() * 2
+            }));
+        let admission = planner.admit(Model::Omni);
+        assert_eq!(admission.placement, Placement::Partial(200));
+        assert!(admission.demote.is_empty());
+        assert_eq!(planner.used_mb(), 1200);
+        assert_eq!(planner.status().free_mb, 0);
+    }
+
+    #[test]
+    fn omni_partial_respects_device_free_and_demotes_for_reflex() {
+        let probe = FakeProbe::new(Some(8192));
+        let mut planner =
+            Planner::new(1200, true, probe).with_estimator(estimator(1, 8192, |layers| {
+                800 + u64::try_from(layers).unwrap() * 2
+            }));
+        assert_eq!(
+            planner.admit(Model::Omni).placement,
+            Placement::Partial(200)
+        );
+        let stt = planner.admit(Model::Stt);
+        assert_eq!(stt.placement, Placement::Gpu);
+        assert_eq!(stt.demote, vec![Model::Omni]);
+        assert_eq!(planner.placements().omni, Placement::Off);
+        assert_eq!(planner.used_mb(), Model::Stt.vram_mb());
+
+        let probe = FakeProbe::new(Some(8192));
+        let mut planner =
+            Planner::new(5632, true, probe).with_estimator(estimator(1, 1000, |layers| {
+                800 + u64::try_from(layers).unwrap() * 2
+            }));
+        assert_eq!(
+            planner.admit(Model::Omni).placement,
+            Placement::Partial(100)
+        );
+        assert_eq!(planner.used_mb(), 1000);
+    }
+
+    #[test]
+    fn omni_partial_falls_back_to_cpu_without_gpu_or_fit() {
+        let probe = FakeProbe::new(Some(8192));
+        let mut planner =
+            Planner::new(5632, true, probe).with_estimator(estimator(0, 8192, |_| 800));
+        assert_eq!(planner.admit(Model::Omni).placement, Placement::Cpu);
+        assert_eq!(planner.used_mb(), 0);
+
+        let probe = FakeProbe::new(Some(8192));
+        let mut planner =
+            Planner::new(5632, true, probe).with_estimator(estimator(1, 801, |layers| {
+                800 + u64::try_from(layers).unwrap() * 2
+            }));
+        assert_eq!(planner.admit(Model::Omni).placement, Placement::Cpu);
+        assert_eq!(planner.used_mb(), 0);
+    }
+
+    #[test]
+    fn env_overrides_are_per_model() {
+        let overrides = overrides_from_lookup(|name| match name {
+            "LUPA_PLACEMENT_WAKE" => Some("gpu".to_string()),
+            "LUPA_PLACEMENT_STT" => Some("cpu".to_string()),
+            "LUPA_PLACEMENT_OMNI" => Some("invalid".to_string()),
+            "LUPA_PLACEMENT_OCR" => Some("partial:12".to_string()),
+            _ => None,
+        });
+        assert_eq!(overrides.get(&Model::Wake), Some(&Placement::Gpu));
+        assert_eq!(overrides.get(&Model::Stt), Some(&Placement::Cpu));
+        assert_eq!(overrides.get(&Model::Omni), None);
+        assert_eq!(overrides.get(&Model::Ocr), Some(&Placement::Partial(12)));
+        assert_eq!(overrides.len(), 3);
+    }
+
     #[test]
     fn priority_admission_demotes_lower_priority_models() {
         let probe = FakeProbe::new(Some(8192));
-        let mut planner = Planner::new(4000, true, probe.clone());
+        let budget = Model::Omni.vram_mb() + Model::Ocr.vram_mb() + 100;
+        let mut planner = Planner::new(budget, true, probe.clone());
         assert_eq!(planner.admit(Model::Omni).placement, Placement::Gpu);
         assert_eq!(planner.used_mb(), Model::Omni.vram_mb());
         let admission = planner.admit(Model::Ocr);
@@ -304,17 +762,18 @@ mod tests {
     #[test]
     fn reflex_admission_demotes_omni_and_never_waits() {
         let probe = FakeProbe::new(Some(8192));
-        let mut planner = Planner::new(4000, true, probe);
+        let budget = Model::Omni.vram_mb() + 100;
+        let mut planner = Planner::new(budget, true, probe);
         assert_eq!(planner.admit(Model::Omni).placement, Placement::Gpu);
-        let wake = planner.admit(Model::Wake);
-        assert_eq!(wake.placement, Placement::Gpu);
-        assert!(wake.demote.is_empty());
         let stt = planner.admit(Model::Stt);
         assert_eq!(stt.placement, Placement::Gpu);
         assert_eq!(stt.demote, vec![Model::Omni]);
+        let eot = planner.admit(Model::Eot);
+        assert_eq!(eot.placement, Placement::Gpu);
+        assert!(eot.demote.is_empty());
         assert_eq!(
             planner.used_mb(),
-            Model::Wake.vram_mb() + Model::Stt.vram_mb()
+            Model::Stt.vram_mb() + Model::Eot.vram_mb()
         );
     }
 

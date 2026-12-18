@@ -4,8 +4,8 @@ use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,18 +14,18 @@ use lupa_core::pool::PoolView;
 use lupa_core::proto::{MediaDesc, media};
 use lupa_core::ring::{Consumer, Producer, Ring};
 use lupa_eyes::{Detected, Ep, Rect, Rgba};
-use lupa_voice::{ModelKind, Sink, Tts, Voice, VoiceEvent};
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
 use rustix::time::Timespec;
 
-use crate::backends::{
-    BackendProvider, EarsBackend, EarsEvent, EyesBackend, RealProvider, VoiceEngine, VoiceParts,
-};
+use crate::backends::{BackendProvider, EarsBackend, EarsEvent, EyesBackend, RealProvider};
 use crate::omni::{OmniBridge, OmniCmd, run_omni};
-use crate::placement::{DEFAULT_VRAM_BUDGET_MB, GpuProbe, Model, NvidiaProbe, Planner};
+use crate::placement::{
+    DEFAULT_VRAM_BUDGET_MB, GpuProbe, Model, NvidiaProbe, PlacementOverrides, Planner,
+    overrides_from_env,
+};
 use crate::protocol::{
     AudioFrame, Command, Control, EmbedVectors, FeedbackEvent, MEDIA_FLAG_OMNI, PROTO_VERSION,
-    Placement, Placements, Residency, Response, fds_to_rings,
+    Placements, Residency, Response, fds_to_rings,
 };
 use crate::{Error, Result};
 
@@ -35,6 +35,7 @@ pub struct EngineConfig {
     pub ep: Ep,
     pub vram_budget_mb: u64,
     pub gpu_probe: Option<Arc<dyn GpuProbe>>,
+    pub placement_overrides: PlacementOverrides,
 }
 
 impl EngineConfig {
@@ -54,6 +55,7 @@ impl Default for EngineConfig {
             ep: Ep::Auto,
             vram_budget_mb: DEFAULT_VRAM_BUDGET_MB,
             gpu_probe: None,
+            placement_overrides: PlacementOverrides::new(),
         }
     }
 }
@@ -62,6 +64,7 @@ pub(crate) struct PlacementConfig {
     pub budget_mb: u64,
     pub enabled: bool,
     pub probe: Arc<dyn GpuProbe>,
+    pub overrides: PlacementOverrides,
 }
 
 struct Stop {
@@ -138,7 +141,6 @@ impl EventEmitter {
 
 pub(crate) struct Activity {
     ears: AtomicU64,
-    voice: AtomicU64,
     eyes: AtomicU64,
     omni: AtomicU64,
 }
@@ -147,7 +149,6 @@ impl Activity {
     pub(crate) fn new(now: u64) -> Self {
         Self {
             ears: AtomicU64::new(now),
-            voice: AtomicU64::new(now),
             eyes: AtomicU64::new(now),
             omni: AtomicU64::new(now),
         }
@@ -155,10 +156,6 @@ impl Activity {
 
     pub(crate) fn touch_ears(&self) {
         self.ears.store(now_ns(), Ordering::Release);
-    }
-
-    pub(crate) fn touch_voice(&self) {
-        self.voice.store(now_ns(), Ordering::Release);
     }
 
     pub(crate) fn touch_eyes(&self) {
@@ -258,8 +255,8 @@ enum EarsCmd {
         SyncSender<std::result::Result<Placements, String>>,
     ),
     Unload(SyncSender<()>),
-    Listen(bool, SyncSender<std::result::Result<(), String>>),
-    Ptt(bool, SyncSender<std::result::Result<(), String>>),
+    Listen(bool, SyncSender<std::result::Result<Placements, String>>),
+    Ptt(bool, SyncSender<std::result::Result<Placements, String>>),
     Shutdown,
 }
 
@@ -280,125 +277,6 @@ enum EyesCmd {
         reply: SyncSender<std::result::Result<EmbedVectors, String>>,
     },
     Shutdown,
-}
-
-struct VoicePlan {
-    requested: Mutex<Placement>,
-    actual: Mutex<Placement>,
-}
-
-impl VoicePlan {
-    fn new() -> Self {
-        Self {
-            requested: Mutex::new(Placement::Off),
-            actual: Mutex::new(Placement::Off),
-        }
-    }
-}
-
-struct VoiceAdapter {
-    inner: Box<dyn VoiceEngine>,
-    plan: Arc<VoicePlan>,
-}
-
-impl lupa_voice::Backend for VoiceAdapter {
-    fn sample_rate(&self) -> u32 {
-        self.inner.sample_rate()
-    }
-
-    fn load(&mut self) -> std::result::Result<(), lupa_voice::Error> {
-        let requested = *self.plan.requested.lock().unwrap();
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.inner.load(requested)))
-                .unwrap_or_else(|_| Err("voice load panicked".to_string()));
-        match result {
-            Ok(actual) => {
-                *self.plan.actual.lock().unwrap() = actual;
-                Ok(())
-            }
-            Err(error) => Err(lupa_voice::Error::new(error)),
-        }
-    }
-
-    fn unload(&mut self) {
-        self.inner.unload();
-        *self.plan.actual.lock().unwrap() = Placement::Off;
-    }
-
-    fn synthesize(
-        &mut self,
-        text: &str,
-        cancel: &dyn Fn() -> bool,
-        on_pcm: &mut dyn FnMut(&[f32]) -> bool,
-    ) -> std::result::Result<(), lupa_voice::Error> {
-        self.inner
-            .synthesize(text, cancel, on_pcm)
-            .map_err(lupa_voice::Error::new)
-    }
-}
-
-struct Speaking {
-    active: AtomicBool,
-}
-
-impl Speaking {
-    fn new() -> Self {
-        Self {
-            active: AtomicBool::new(false),
-        }
-    }
-
-    fn is_active(&self) -> bool {
-        self.active.load(Ordering::Acquire)
-    }
-
-    fn set_active(&self, active: bool) {
-        self.active.store(active, Ordering::Release);
-    }
-}
-
-struct LevelSink {
-    inner: Arc<dyn Sink>,
-    emitter: Arc<EventEmitter>,
-    voice: Arc<OnceLock<Weak<Voice>>>,
-    last_ns: AtomicU64,
-}
-
-impl Sink for LevelSink {
-    fn generation(&self) -> u64 {
-        self.inner.generation()
-    }
-
-    fn push(&self, pcm: &[f32], generation: u64) {
-        self.inner.push(pcm, generation);
-        let now = now_ns();
-        let last = self.last_ns.load(Ordering::Relaxed);
-        if now.saturating_sub(last) < 20_000_000 {
-            return;
-        }
-        if self
-            .last_ns
-            .compare_exchange(last, now, Ordering::AcqRel, Ordering::Relaxed)
-            .is_err()
-        {
-            return;
-        }
-        let Some(voice) = self.voice.get().and_then(Weak::upgrade) else {
-            return;
-        };
-        let levels = voice.levels();
-        if levels.iter().any(|&v| v > 1e-4) {
-            self.emitter.emit(FeedbackEvent::tts_levels(levels, now));
-        }
-    }
-
-    fn cut(&self) {
-        self.inner.cut();
-    }
-
-    fn on_drained(&self, generation: u64, done: Box<dyn FnOnce() + Send + 'static>) {
-        self.inner.on_drained(generation, done);
-    }
 }
 
 fn timespec_from_duration(duration: Duration) -> Timespec {
@@ -745,6 +623,7 @@ impl EngineServer {
             budget_mb: self.config.vram_budget_mb,
             enabled: self.config.ep != Ep::Cpu,
             probe,
+            overrides: self.config.placement_overrides.clone(),
         };
         let mut runtime = Runtime::start(
             self.provider.clone(),
@@ -766,12 +645,9 @@ pub(crate) struct Runtime {
     ears_queue: Arc<CommandQueue<EarsCmd>>,
     eyes_queue: Arc<CommandQueue<EyesCmd>>,
     omni_queue: Arc<CommandQueue<OmniCmd>>,
-    speaking: Arc<Speaking>,
     ears_thread: JoinHandle<()>,
     eyes_thread: JoinHandle<()>,
     omni_thread: JoinHandle<()>,
-    voice_event_thread: JoinHandle<()>,
-    voice: Arc<Voice>,
 }
 
 impl Runtime {
@@ -785,6 +661,7 @@ impl Runtime {
         idle_timeout: Duration,
         placement: PlacementConfig,
     ) -> Result<Self> {
+        let omni_estimator = provider.omni_vram_estimator();
         let audio_event = rustix::io::dup(audio_ring.event_fd())?;
         let audio_consumer = audio_ring.into_consumer();
         let screen_event = rustix::io::dup(screen_ring.event_fd())?;
@@ -793,22 +670,6 @@ impl Runtime {
         let ears_queue = Arc::new(CommandQueue::<EarsCmd>::new()?);
         let eyes_queue = Arc::new(CommandQueue::<EyesCmd>::new()?);
         let omni_queue = Arc::new(CommandQueue::<OmniCmd>::new()?);
-        let VoiceParts { backend, sink } = provider.voice();
-        let voice_plan = Arc::new(VoicePlan::new());
-        let adapter: Box<dyn lupa_voice::Backend> = Box::new(VoiceAdapter {
-            inner: backend,
-            plan: voice_plan.clone(),
-        });
-        let voice_slot: Arc<OnceLock<Weak<Voice>>> = Arc::new(OnceLock::new());
-        let level_sink: Arc<dyn Sink> = Arc::new(LevelSink {
-            inner: sink,
-            emitter: emitter.clone(),
-            voice: voice_slot.clone(),
-            last_ns: AtomicU64::new(0),
-        });
-        let voice = Arc::new(Voice::new(adapter, level_sink));
-        let _ = voice_slot.set(Arc::downgrade(&voice));
-        let speaking = Arc::new(Speaking::new());
         let activity = Arc::new(Activity::new(now_ns()));
         let shared = Arc::new(Shared::new());
         let omni_loaded_flag = Arc::new(AtomicBool::new(false));
@@ -870,27 +731,15 @@ impl Runtime {
                 );
             })
         };
-        let voice_events = voice.subscribe();
-        let voice_event_thread = {
-            let emitter = emitter.clone();
-            let activity = activity.clone();
-            let speaking = speaking.clone();
-            thread::spawn(move || {
-                while let Ok(event) = voice_events.recv() {
-                    match event {
-                        VoiceEvent::SpeakingStarted { .. } => {
-                            speaking.set_active(true);
-                            activity.touch_voice();
-                            emitter.emit(FeedbackEvent::speaking_started(now_ns()));
-                        }
-                        VoiceEvent::SpeakingDone { .. } => {
-                            speaking.set_active(false);
-                            emitter.emit(FeedbackEvent::speaking_done(now_ns()));
-                        }
-                    }
-                }
-            })
-        };
+        let mut planner = Planner::with_overrides(
+            placement.budget_mb,
+            placement.enabled,
+            placement.probe,
+            placement.overrides,
+        );
+        if let Some(estimator) = omni_estimator {
+            planner = planner.with_estimator(estimator);
+        }
         let session = Session {
             idle_timeout,
             activity,
@@ -901,23 +750,16 @@ impl Runtime {
             omni_loaded_flag,
             omni_busy,
             loaded: Residency::default(),
-            voice: voice.clone(),
-            voice_plan,
-            planner: Planner::new(placement.budget_mb, placement.enabled, placement.probe),
-            speaking: speaking.clone(),
-            speak_streams: HashMap::new(),
+            planner,
         };
         Ok(Self {
             session,
             ears_queue,
             eyes_queue,
             omni_queue,
-            speaking,
             ears_thread,
             eyes_thread,
             omni_thread,
-            voice_event_thread,
-            voice,
         })
     }
 
@@ -943,15 +785,11 @@ impl Runtime {
             ears_queue,
             eyes_queue,
             omni_queue,
-            speaking,
             ears_thread,
             eyes_thread,
             omni_thread,
-            voice_event_thread,
-            voice,
         } = self;
         session.unload_ears();
-        session.unload_voice();
         session.unload_eyes();
         session.unload_omni();
         ears_queue.push(EarsCmd::Shutdown);
@@ -961,9 +799,6 @@ impl Runtime {
         let _ = eyes_thread.join();
         let _ = omni_thread.join();
         drop(session);
-        drop(voice);
-        drop(speaking);
-        let _ = voice_event_thread.join();
     }
 }
 
@@ -1012,12 +847,8 @@ pub fn worker_run(idle_timeout: Duration, fds: Vec<RawFd>) -> Result<()> {
         .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
         .collect();
     let (audio_ring, feedback_ring, screen_ring, pool) = fds_to_rings(owned)?;
-    let voice_model = std::env::var("LUPA_VOICE_MODEL")
-        .ok()
-        .and_then(|name| ModelKind::parse(&name))
-        .unwrap_or_default();
     let ep = Ep::from_env();
-    let provider: Arc<dyn BackendProvider> = Arc::new(RealProvider::new(ep, voice_model));
+    let provider: Arc<dyn BackendProvider> = Arc::new(RealProvider::new(ep));
     let budget_mb = std::env::var("LUPA_VRAM_BUDGET_MB")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
@@ -1026,6 +857,7 @@ pub fn worker_run(idle_timeout: Duration, fds: Vec<RawFd>) -> Result<()> {
         budget_mb,
         enabled: ep != Ep::Cpu,
         probe: Arc::new(NvidiaProbe),
+        overrides: overrides_from_env(),
     };
     let mut runtime = Runtime::start(
         provider,
@@ -1112,6 +944,8 @@ fn parse_decode_reason(reason: &str) -> std::result::Result<lupa_stream::DecodeR
     }
 }
 
+const EARS_MODELS: [Model; 4] = [Model::Wake, Model::Vad, Model::Stt, Model::Eot];
+
 struct Session {
     idle_timeout: Duration,
     activity: Arc<Activity>,
@@ -1122,11 +956,7 @@ struct Session {
     omni_loaded_flag: Arc<AtomicBool>,
     omni_busy: Arc<AtomicBool>,
     loaded: Residency,
-    voice: Arc<Voice>,
-    voice_plan: Arc<VoicePlan>,
     planner: Planner,
-    speaking: Arc<Speaking>,
-    speak_streams: HashMap<u64, Sender<String>>,
 }
 
 impl Session {
@@ -1147,11 +977,6 @@ impl Session {
             self.loaded.ears,
             self.shared.active(),
             self.activity.ears.load(Ordering::Acquire),
-        );
-        consider(
-            self.loaded.voice,
-            self.speaking.is_active(),
-            self.activity.voice.load(Ordering::Acquire),
         );
         consider(
             self.loaded.eyes,
@@ -1190,17 +1015,6 @@ impl Session {
                     .saturating_add(idle)
         {
             self.unload_ears();
-        }
-        if self.loaded.voice
-            && !self.speaking.is_active()
-            && now
-                >= self
-                    .activity
-                    .voice
-                    .load(Ordering::Acquire)
-                    .saturating_add(idle)
-        {
-            self.unload_voice();
         }
         if self.loaded.eyes
             && now
@@ -1246,22 +1060,17 @@ impl Session {
             return;
         }
         let mut ears = false;
-        let mut voice = false;
         let mut eyes = false;
         let mut omni = false;
         for &model in models {
             match model {
-                Model::Wake | Model::Stt => ears = true,
-                Model::Tts => voice = true,
+                Model::Wake | Model::Vad | Model::Stt | Model::Eot => ears = true,
                 Model::Ocr | Model::Embed | Model::Detector => eyes = true,
                 Model::Omni => omni = true,
             }
         }
         if ears {
             self.unload_ears();
-        }
-        if voice {
-            self.unload_voice();
         }
         if eyes {
             self.unload_eyes();
@@ -1303,7 +1112,7 @@ impl Session {
         if self.loaded.ears {
             return Ok(());
         }
-        let models = [Model::Wake, Model::Stt];
+        let models = EARS_MODELS;
         let plan = self.admit_models(&models);
         let mut result = self.ears_load(&plan);
         if result.is_err() && plan.any_gpu() {
@@ -1333,7 +1142,7 @@ impl Session {
             crate::trim_heap();
             self.loaded.ears = false;
         }
-        self.clear_models(&[Model::Wake, Model::Stt]);
+        self.clear_models(&EARS_MODELS);
     }
 
     fn load_eyes(&mut self) -> std::result::Result<(), String> {
@@ -1408,85 +1217,24 @@ impl Session {
         self.clear_models(&[Model::Omni]);
     }
 
-    fn try_voice(&self, placement: Placement) -> std::result::Result<Placement, String> {
-        *self.voice_plan.requested.lock().unwrap() = placement;
-        *self.voice_plan.actual.lock().unwrap() = Placement::Off;
-        match self.voice.warm() {
-            Ok(()) => {
-                let actual = *self.voice_plan.actual.lock().unwrap();
-                Ok(if actual == Placement::Off {
-                    placement
-                } else {
-                    actual
-                })
-            }
-            Err(error) => {
-                self.voice.unload();
-                Err(error.to_string())
-            }
-        }
-    }
-
-    fn load_voice(&mut self) -> std::result::Result<(), String> {
-        if self.loaded.voice {
-            return Ok(());
-        }
-        let admission = self.planner.admit(Model::Tts);
-        self.demote(&admission.demote);
-        let result = match self.try_voice(admission.placement) {
-            Ok(actual) => Ok(actual),
-            Err(_) if admission.placement == Placement::Gpu => self.try_voice(Placement::Cpu),
-            Err(error) => Err(error),
-        };
-        match result {
-            Ok(actual) => {
-                self.planner.set(Model::Tts, actual);
-                self.sync_placements();
-                self.loaded.voice = true;
-                self.activity.touch_voice();
-                Ok(())
-            }
-            Err(error) => {
-                self.clear_models(&[Model::Tts]);
-                Err(error)
-            }
-        }
-    }
-
-    fn unload_voice(&mut self) {
-        if self.loaded.voice {
-            self.speak_streams.clear();
-            self.voice.cut();
-            self.speaking.set_active(false);
-            self.voice.unload();
-            crate::trim_heap();
-            self.loaded.voice = false;
-        }
-        self.clear_models(&[Model::Tts]);
-    }
-
     fn ears_command(
         &mut self,
-        cmd: impl FnOnce(SyncSender<std::result::Result<(), String>>) -> EarsCmd,
-    ) -> std::result::Result<(), String> {
+        cmd: impl FnOnce(SyncSender<std::result::Result<Placements, String>>) -> EarsCmd,
+    ) -> std::result::Result<Placements, String> {
         let (ack, reply) = mpsc::sync_channel(1);
         self.ears_queue.push(cmd(ack));
-        reply.recv().map_err(|_| "ears thread closed".to_string())?
+        let actual = reply
+            .recv()
+            .map_err(|_| "ears thread closed".to_string())??;
+        self.commit_models(&EARS_MODELS, actual);
+        Ok(actual)
     }
 
     fn handle(&mut self, command: Command) -> Response {
         match command {
             Command::Hello { .. } => Response::error("already greeted"),
-            Command::Warm {
-                ears,
-                voice,
-                eyes,
-                omni,
-            } => {
+            Command::Warm { ears, eyes, omni } => {
                 if ears && let Err(error) = self.load_ears() {
-                    return Response::error(error);
-                }
-                if voice && let Err(error) = self.load_voice() {
                     return Response::error(error);
                 }
                 if eyes && let Err(error) = self.load_eyes() {
@@ -1501,7 +1249,6 @@ impl Session {
             }
             Command::Unload => {
                 self.unload_ears();
-                self.unload_voice();
                 self.unload_eyes();
                 self.unload_omni();
                 Response::ok()
@@ -1509,12 +1256,7 @@ impl Session {
                     .with_vram(self.planner.status())
             }
             Command::Listen { mode, down } => self.handle_listen(&mode, down),
-            Command::Speak { id, text, end } => self.handle_speak(id, &text, end.unwrap_or(true)),
-            Command::Cut => {
-                self.speak_streams.clear();
-                self.voice.cut();
-                self.speaking.set_active(false);
-                self.activity.touch_voice();
+            Command::OmniCancel => {
                 if self.loaded.omni {
                     self.omni_queue.push(OmniCmd::Cancel);
                     self.activity.touch_omni();
@@ -1577,12 +1319,20 @@ impl Session {
                 self.activity.touch_omni();
                 Response::ok()
             }
-            Command::OmniAsk { id, question } => {
+            Command::OmniAsk {
+                id,
+                question,
+                grammar,
+            } => {
                 if !self.loaded.omni {
                     return Response::error("omni is not loaded");
                 }
                 self.omni_busy.store(true, Ordering::Release);
-                self.omni_queue.push(OmniCmd::Ask { id, question });
+                self.omni_queue.push(OmniCmd::Ask {
+                    id,
+                    question,
+                    grammar,
+                });
                 self.activity.touch_omni();
                 Response::ok()
             }
@@ -1666,31 +1416,5 @@ impl Session {
             }
             _ => Response::error(format!("unknown listen mode {mode}")),
         }
-    }
-
-    fn handle_speak(&mut self, id: u64, text: &str, end: bool) -> Response {
-        if !self.loaded.voice {
-            return Response::error("voice is not loaded");
-        }
-        if !self.speak_streams.contains_key(&id) {
-            let (tx, rx) = mpsc::channel();
-            if let Err(error) = self.voice.speak(rx) {
-                return Response::error(error.to_string());
-            }
-            self.speak_streams.insert(id, tx);
-        }
-        let sent = self
-            .speak_streams
-            .get(&id)
-            .is_some_and(|tx| tx.send(text.to_string()).is_ok());
-        if !sent {
-            self.speak_streams.remove(&id);
-            return Response::error("speak stream closed");
-        }
-        if end {
-            self.speak_streams.remove(&id);
-        }
-        self.activity.touch_voice();
-        Response::ok()
     }
 }

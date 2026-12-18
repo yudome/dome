@@ -9,9 +9,10 @@ use std::time::Duration;
 use lupa_eyes::Ep;
 use rustix::event::{PollFd, PollFlags};
 
-use crate::placement::{GpuProbe, NvidiaProbe};
+use crate::placement::{GpuProbe, NvidiaProbe, PlacementOverrides};
 use crate::protocol::{
-    Command, Control, HAND_FDS, PROTO_VERSION, Residency, Response, VramStatus, encode_line,
+    Command, Control, HAND_FDS, PROTO_VERSION, Placement, Residency, Response, VramStatus,
+    encode_line,
 };
 use crate::server::{EngineConfig, poll_retry};
 use crate::{Error, Result};
@@ -56,7 +57,12 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(fds: &[OwnedFd], idle_timeout: Duration, budget_mb: u64) -> Result<Self> {
+    fn spawn(
+        fds: &[OwnedFd],
+        idle_timeout: Duration,
+        budget_mb: u64,
+        overrides: &PlacementOverrides,
+    ) -> Result<Self> {
         let exe = worker_exe()?;
         let raw: Vec<RawFd> = fds.iter().map(|fd| fd.as_raw_fd()).collect();
         let mut command = ProcessCommand::new(exe);
@@ -67,6 +73,17 @@ impl Worker {
             command.arg(fd.to_string());
         }
         command.env("LUPA_VRAM_BUDGET_MB", budget_mb.to_string());
+        for (model, placement) in overrides {
+            let value = match placement {
+                Placement::Gpu => "gpu".to_string(),
+                Placement::Partial(layers) => format!("partial:{layers}"),
+                _ => "cpu".to_string(),
+            };
+            command.env(
+                format!("LUPA_PLACEMENT_{}", model.name().to_ascii_uppercase()),
+                value,
+            );
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -291,32 +308,18 @@ impl ProcessServer {
                 }
                 response
             }
-            Command::Warm {
-                ears,
-                voice,
-                eyes,
-                omni,
-            } => {
-                if ears || voice || eyes || omni || worker.is_some() {
-                    self.forward_response(
-                        worker,
-                        fds,
-                        Command::Warm {
-                            ears,
-                            voice,
-                            eyes,
-                            omni,
-                        },
-                    )
+            Command::Warm { ears, eyes, omni } => {
+                if ears || eyes || omni || worker.is_some() {
+                    self.forward_response(worker, fds, Command::Warm { ears, eyes, omni })
                 } else {
                     Response::ok()
                         .with_residency(Residency::default())
                         .with_vram(self.idle_vram())
                 }
             }
-            Command::Cut => {
+            Command::OmniCancel => {
                 if worker.is_some() {
-                    self.forward_response(worker, fds, Command::Cut)
+                    self.forward_response(worker, fds, Command::OmniCancel)
                 } else {
                     Response::ok()
                 }
@@ -333,13 +336,6 @@ impl ProcessServer {
                     Response::ok()
                 } else {
                     self.forward_response(worker, fds, Command::Listen { mode, down })
-                }
-            }
-            Command::Speak { id, text, end } => {
-                if worker.is_some() {
-                    self.forward_response(worker, fds, Command::Speak { id, text, end })
-                } else {
-                    Response::error("voice is not loaded")
                 }
             }
             Command::Ocr { window } => {
@@ -375,9 +371,21 @@ impl ProcessServer {
                     Response::error("omni is not loaded")
                 }
             }
-            Command::OmniAsk { id, question } => {
+            Command::OmniAsk {
+                id,
+                question,
+                grammar,
+            } => {
                 if worker.is_some() {
-                    self.forward_response(worker, fds, Command::OmniAsk { id, question })
+                    self.forward_response(
+                        worker,
+                        fds,
+                        Command::OmniAsk {
+                            id,
+                            question,
+                            grammar,
+                        },
+                    )
                 } else {
                     Response::error("omni is not loaded")
                 }
@@ -435,7 +443,12 @@ impl ProcessServer {
         if let Some(mut finished) = worker.take() {
             finished.stop();
         }
-        let next = Worker::spawn(fds, self.config.idle_timeout, self.config.vram_budget_mb)?;
+        let next = Worker::spawn(
+            fds,
+            self.config.idle_timeout,
+            self.config.vram_budget_mb,
+            &self.config.placement_overrides,
+        )?;
         *worker = Some(next);
         Ok(())
     }

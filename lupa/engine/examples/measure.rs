@@ -6,14 +6,11 @@ use lupa_ears::predictive::PredictiveStt;
 use lupa_ears::wake::WakeWord;
 use lupa_eyes::{DfineDetector, EmbedModel, EmbedPaths, Embedder, Ep, Ocr, Rect, Rgba};
 use lupa_omni::{Config as OmniConfig, LlamaOmni};
-use lupa_voice::{Backend as VoiceBackend, Device, Linnet, Phonon};
 use serde_json::{Value, json};
 
-const CASES: [(&str, bool); 8] = [
+const CASES: [(&str, bool); 6] = [
     ("wake", false),
     ("stt", false),
-    ("tts-linnet", false),
-    ("tts-phonon", false),
     ("eyes-ocr", true),
     ("eyes-embed", true),
     ("eyes-detector", true),
@@ -136,37 +133,6 @@ fn run_case(case: &str, gpu: bool) -> Value {
             });
             let vram = vram_for_pid(pid);
             return finish(case, gpu, "cpu", load_ms, p50, p99, vram, cpu, 20);
-        }
-        "tts-linnet" => {
-            let mut backend = Linnet::with_threads(Linnet::default_dir(), 2);
-            backend.load().unwrap();
-            let load_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let (p50, p99, cpu) = measure(2, 5, || {
-                backend
-                    .synthesize("hello world", &|| false, &mut |pcm| {
-                        std::hint::black_box(pcm.len());
-                        true
-                    })
-                    .unwrap();
-            });
-            let vram = vram_for_pid(pid);
-            return finish(case, gpu, "cpu", load_ms, p50, p99, vram, cpu, 5);
-        }
-        "tts-phonon" => {
-            let mut backend =
-                Phonon::with_device(Phonon::default_dir(), Device::Cpu).with_threads(2);
-            backend.load().unwrap();
-            let load_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let (p50, p99, cpu) = measure(2, 5, || {
-                backend
-                    .synthesize("hello world", &|| false, &mut |pcm| {
-                        std::hint::black_box(pcm.len());
-                        true
-                    })
-                    .unwrap();
-            });
-            let vram = vram_for_pid(pid);
-            return finish(case, gpu, "cpu", load_ms, p50, p99, vram, cpu, 5);
         }
         "eyes-ocr" => {
             let ep = if gpu { Ep::Auto } else { Ep::Cpu };

@@ -34,6 +34,7 @@ pub(crate) enum OmniCmd {
     Ask {
         id: u64,
         question: String,
+        grammar: Option<String>,
     },
     Decode(DecodeReason),
     Cancel,
@@ -434,7 +435,7 @@ impl OmniWorker {
         self.apply_report(report, now_wall);
     }
 
-    fn handle_ask(&mut self, id: u64, question: &str) {
+    fn handle_ask(&mut self, id: u64, question: &str, grammar: Option<&str>) {
         if self.scheduler.is_none() {
             return;
         }
@@ -455,7 +456,7 @@ impl OmniWorker {
         }
         self.asking = true;
         self.update_busy();
-        let answer = self.backend.ask(question).unwrap_or_default();
+        let answer = self.backend.ask_with(question, grammar).unwrap_or_default();
         let _ = self.backend.take_errors();
         self.asking = false;
         self.update_busy();
@@ -538,7 +539,11 @@ pub(crate) fn run_omni(
                     height,
                 } => worker.handle_image(t_ns, &rgba, width, height, now),
                 OmniCmd::Text { t_ns, text } => worker.handle_text(t_ns, &text, now),
-                OmniCmd::Ask { id, question } => worker.handle_ask(id, &question),
+                OmniCmd::Ask {
+                    id,
+                    question,
+                    grammar,
+                } => worker.handle_ask(id, &question, grammar.as_deref()),
                 OmniCmd::Decode(reason) => worker.handle_decode(reason),
                 OmniCmd::Cancel => worker.handle_cancel(now),
                 OmniCmd::Shutdown => {
