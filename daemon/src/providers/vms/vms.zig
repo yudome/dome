@@ -2226,11 +2226,15 @@ pub const Vms = struct {
 		const allocator = arena.allocator();
 
 		const runtime = proc.runtimeDir(self.io, allocator);
-		const wayland = proc.env(self.io, allocator, "WAYLAND_DISPLAY") orelse return error.NoHostWayland;
+		const display = proc.env(self.io, allocator, "WAYLAND_DISPLAY") orelse "";
+		const wayland = if (sandbox.waylandLive(self.io, allocator, runtime, display)) display else "";
+		const host_view = wayland.len > 0;
 		const sandbox_dir = try sandbox.dir(allocator, runtime, vm.name);
 
 		std.Io.Dir.cwd().deleteTree(self.io, sandbox_dir) catch {};
 		try std.Io.Dir.cwd().createDirPath(self.io, sandbox_dir);
+		const dir_z = try allocator.dupeSentinel(u8, sandbox_dir, 0);
+		_ = std.os.linux.chmod(dir_z.ptr, 0o700);
 		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
 
 		const repo = proc.repo(self.io, allocator);
@@ -2255,8 +2259,8 @@ pub const Vms = struct {
 		if (group) |value| value.freeze(self.io, allocator, false, "Hyprland");
 		const spawn_argv = if (group) |value| try std.mem.concat(allocator, []const u8, &.{ &.{ "sh", "-c", "echo $$ > \"$0/cgroup.procs\" && exec \"$@\"", value.path }, argv }) else argv;
 
-		hostRule(self.io, allocator, true);
-		defer hostRule(self.io, allocator, false);
+		if (host_view) hostRule(self.io, allocator, true);
+		defer if (host_view) hostRule(self.io, allocator, false);
 
 		const child = exec.spawn(self.io, .{ .argv = spawn_argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.SandboxSpawnFailed;
 		vm.pid = child.id orelse 0;
@@ -2269,10 +2273,12 @@ pub const Vms = struct {
 		}
 		if (vm.init_pid == 0) return error.SandboxSpawnFailed;
 
-		attempt = 0;
-		while (attempt < 200) : (attempt += 1) {
-			if (sandboxWindow(self.io, allocator, vm.init_pid) != 0) break;
-			sleep.ms(50);
+		if (host_view) {
+			attempt = 0;
+			while (attempt < 200) : (attempt += 1) {
+				if (sandboxWindow(self.io, allocator, vm.init_pid) != 0) break;
+				sleep.ms(50);
+			}
 		}
 
 		vm.tier = .hot;

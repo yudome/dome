@@ -29,12 +29,34 @@ pub fn socket(allocator: Allocator, sandbox_dir: []const u8) ![]u8 {
 	return std.fs.path.join(allocator, &.{ sandbox_dir, "yudaemond.sock" });
 }
 
+const headless_script =
+	"/usr/bin/kwin_wayland --virtual --socket headless-host --no-lockscreen --no-global-shortcuts >/dev/null 2>&1 &\n" ++
+	"kwin=$!\n" ++
+	"i=0; while [ ! -S \"$XDG_RUNTIME_DIR/headless-host\" ] && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.05; done\n" ++
+	"trap 'kill $kwin 2>/dev/null; wait $kwin 2>/dev/null' EXIT TERM INT\n" ++
+	"WAYLAND_DISPLAY=headless-host Hyprland -c \"$1\"\n" ++
+	"status=$?\n" ++
+	"kill $kwin 2>/dev/null\n" ++
+	"wait $kwin 2>/dev/null\n" ++
+	"exit $status\n";
+
+pub fn waylandLive(io: Io, allocator: Allocator, runtime: []const u8, display: []const u8) bool {
+	if (display.len == 0) return false;
+	const absolute = std.fs.path.isAbsolute(display);
+	const path = if (absolute) display else std.fmt.allocPrint(allocator, "{s}/{s}", .{ runtime, display }) catch return false;
+	defer if (!absolute) allocator.free(path);
+	const address = std.Io.net.UnixAddress.init(path) catch return false;
+	const stream = address.connect(io) catch return false;
+	stream.close(io);
+	return true;
+}
+
 /// A nested Hyprland, its own dbus and the shell it starts, in a pid namespace
 /// with a private runtime dir and /tmp. The repo stays live; state, cache and
 /// config writes land in the sandbox's own overlays.
 pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	var list: std.ArrayList([]const u8) = .empty;
-	const host_wayland = if (std.fs.path.isAbsolute(paths.wayland)) paths.wayland else try std.fs.path.join(allocator, &.{ paths.runtime, paths.wayland });
+	const headless = paths.wayland.len == 0;
 
 	try list.appendSlice(allocator, &.{ "setsid", "bwrap", "--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--tmpfs", "/tmp" });
 
@@ -50,11 +72,14 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	}
 
 	try list.appendSlice(allocator, &.{ "--bind", paths.dir, paths.runtime });
-	try list.appendSlice(allocator, &.{ "--ro-bind", host_wayland, try std.fs.path.join(allocator, &.{ paths.runtime, "host-wayland" }) });
+	if (!headless) {
+		const host_wayland = if (std.fs.path.isAbsolute(paths.wayland)) paths.wayland else try std.fs.path.join(allocator, &.{ paths.runtime, paths.wayland });
+		try list.appendSlice(allocator, &.{ "--ro-bind", host_wayland, try std.fs.path.join(allocator, &.{ paths.runtime, "host-wayland" }) });
+	}
 
 	const env = [_][2][]const u8{
 		.{ "XDG_RUNTIME_DIR", paths.runtime },
-		.{ "WAYLAND_DISPLAY", "host-wayland" },
+		.{ "WAYLAND_DISPLAY", if (headless) "headless-host" else "host-wayland" },
 		.{ "HYPRLAND_NO_SD_NOTIFY", "1" },
 		.{ "HYPRLAND_NO_CRASHREPORTER", "1" },
 		.{ "YUDAE_SANDBOX", paths.name },
@@ -64,7 +89,11 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	if (paths.bin.len > 0) try list.appendSlice(allocator, &.{ "--setenv", "YUDAE_BIN", paths.bin, "--setenv", "PATH", try std.fmt.allocPrint(allocator, "{s}:{s}", .{ paths.bin, paths.path }) });
 	for ([_][]const u8{ "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY" }) |key| try list.appendSlice(allocator, &.{ "--unsetenv", key });
 
-	try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "Hyprland", "-c", try std.fs.path.join(allocator, &.{ paths.repo, "hypr", "hyprland.lua" }) });
+	if (headless) {
+		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "sh", "-c", headless_script, "sh", try std.fs.path.join(allocator, &.{ paths.repo, "hypr", "hyprland.lua" }) });
+	} else {
+		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "Hyprland", "-c", try std.fs.path.join(allocator, &.{ paths.repo, "hypr", "hyprland.lua" }) });
+	}
 
 	return list.toOwnedSlice(allocator);
 }
@@ -318,4 +347,26 @@ test "sandbox argv binds a private runtime dir over the host one" {
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--unshare-pid --tmpfs /tmp") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--overlay-src /home/user/.config --overlay /home/user/dotfiles/vm/runs/t/upper/config /home/user/dotfiles/vm/runs/t/work/config /home/user/.config") != null);
 	try std.testing.expect(std.mem.endsWith(u8, joined, "Hyprland -c /home/user/dotfiles/hypr/hyprland.lua"));
+}
+
+test "sandbox argv starts a headless host when no host wayland is reachable" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const args = try argv(arena.allocator(), .{
+		.name = "t",
+		.repo = "/home/user/dotfiles",
+		.home = "/home/user",
+		.runtime = "/run/user/1000",
+		.wayland = "",
+		.dir = "/run/user/1000/yudae-sb/t",
+		.state = "/home/user/dotfiles/vm/runs/t",
+	});
+
+	const joined = try std.mem.join(arena.allocator(), " ", args);
+	try std.testing.expect(std.mem.indexOf(u8, joined, "host-wayland") == null);
+	try std.testing.expect(std.mem.indexOf(u8, joined, "kwin_wayland --virtual --socket headless-host") != null);
+	try std.testing.expect(std.mem.indexOf(u8, joined, "WAYLAND_DISPLAY=headless-host Hyprland -c \"$1\"") != null);
+	try std.testing.expect(std.mem.endsWith(u8, joined, " /home/user/dotfiles/hypr/hyprland.lua"));
+	try std.testing.expect(!waylandLive(std.testing.io, arena.allocator(), "/run/user/1000", "missing-wayland"));
 }
