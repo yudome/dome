@@ -1,5 +1,8 @@
 use std::fmt;
 
+use serde_json::Value;
+
+use crate::daemon::{self, Catalog};
 use crate::Grammar;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +38,7 @@ pub enum Action {
     Say { text: String },
     Point { query: String },
     Open { app: String },
+    Daemon { name: String, args: String },
     Tool { id: String, on: bool },
     Done,
 }
@@ -186,6 +190,10 @@ fn parse_key_chord(rest: &str) -> Result<(Vec<String>, String), ParseError> {
 
 impl Action {
     pub fn parse(input: &str) -> Result<Self, ParseError> {
+        Self::parse_with_catalog(input, None)
+    }
+
+    pub fn parse_with_catalog(input: &str, catalog: Option<&Catalog>) -> Result<Self, ParseError> {
         let input = input.trim();
         if input.is_empty() {
             return Err(err("empty action"));
@@ -260,6 +268,29 @@ impl Action {
             require_end(rest)?;
             return Ok(Self::Open { app: require_text(app)? });
         }
+        if let Some(rest) = strip_keyword(input, "daemon") {
+            let (name, rest) = split_word(rest)?;
+            if !daemon::valid_name(name) {
+                return Err(err(format!("invalid daemon command name: {name:?}")));
+            }
+            if rest.trim().is_empty() {
+                return Err(err("daemon requires json args"));
+            }
+            let value: Value = serde_json::from_str(rest.trim())
+                .map_err(|error| err(format!("invalid daemon args json: {error}")))?;
+            if !value.is_object() {
+                return Err(err("daemon args must be a JSON object"));
+            }
+            let args = serde_json::to_string(&value)
+                .map_err(|error| err(format!("invalid daemon args json: {error}")))?;
+            if let Some(catalog) = catalog {
+                catalog.validate(name, &args).map_err(err)?;
+            }
+            return Ok(Self::Daemon {
+                name: name.to_owned(),
+                args,
+            });
+        }
         if let Some(rest) = strip_keyword(input, "tool") {
             let (id, rest) = split_word(rest)?;
             let mut chars = id.chars();
@@ -302,9 +333,16 @@ fn split_word(input: &str) -> Result<(&str, &str), ParseError> {
 const KEY_NAMES: &str = r#""enter" | "esc" | "escape" | "tab" | "space" | "backspace" | "delete" | "insert" | "home" | "end" | "pageup" | "pagedown" | "up" | "down" | "left" | "right" | "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12""#;
 
 pub fn action_grammar() -> Grammar {
+    action_grammar_with_catalog(None)
+}
+
+pub fn action_grammar_with_catalog(catalog: Option<&Catalog>) -> Grammar {
+    let daemon_name = catalog
+        .and_then(Catalog::grammar_names)
+        .unwrap_or_else(|| "[A-Za-z0-9_] [A-Za-z0-9_.-]*".to_owned());
     let gbnf = format!(
         r#"root ::= action
-action ::= watch | click | type | key | scroll | wait | delegate | say | point | open | tool | done
+action ::= watch | click | type | key | scroll | wait | delegate | say | point | open | daemon | tool | done
 watch ::= "watch click " string | "watch type #" id " " string
 click ::= "click #" id
 type ::= "type #" id " " string
@@ -315,6 +353,8 @@ delegate ::= "delegate " string
 say ::= "say " string
 point ::= "point " string
 open ::= "open " string
+daemon ::= "daemon " daemon-name " " jobject
+daemon-name ::= {daemon_name}
 tool ::= "tool " tool-id " " onoff
 done ::= "done"
 tool-id ::= [a-z0-9] [a-z0-9_-]*
@@ -326,6 +366,15 @@ keyname ::= [a-z0-9] | {KEY_NAMES}
 id ::= [1-9] [0-9]*
 string ::= "\"" char* "\""
 char ::= [^"\\\x00-\x1F] | "\\" ["\\nrt]
+jobject ::= "{{" ws (pair (ws "," ws pair)*)? ws "}}"
+pair ::= jstring ws ":" ws json
+jarray ::= "[" ws (json (ws "," ws json)*)? ws "]"
+json ::= jobject | jarray | jstring | jnumber | "true" | "false" | "null"
+jstring ::= "\"" jchar* "\""
+jchar ::= [^"\\\x00-\x1F] | "\\" ["\\/bfnrt] | "\\u" hex hex hex hex
+jnumber ::= "-"? [0-9]+ ("." [0-9]+)?
+hex ::= [0-9a-fA-F]
+ws ::= " "*
 "#
     );
     Grammar(gbnf)
@@ -492,10 +541,60 @@ mod tests {
         let grammar = action_grammar();
         let gbnf = grammar.as_str();
         assert!(gbnf.starts_with("root ::= action\n"));
-        for keyword in ["watch", "click", "type", "key", "scroll", "wait", "delegate", "say", "point", "open", "tool", "done"] {
+        for keyword in ["watch", "click", "type", "key", "scroll", "wait", "delegate", "say", "point", "open", "daemon", "tool", "done"] {
             assert!(gbnf.contains(&format!("\"{keyword}")), "missing {keyword}");
         }
         assert!(gbnf.contains("[1-9] [0-9]*"));
         assert!(gbnf.contains("[^\"\\\\\\x00-\\x1F]"));
+    }
+
+    #[test]
+    fn parses_daemon_action_and_rejects_unknown_with_catalog() {
+        let action = Action::parse(r#"daemon audio.volume {"id": 1, "level": 0.3}"#).unwrap();
+        assert_eq!(
+            action,
+            Action::Daemon {
+                name: "audio.volume".to_owned(),
+                args: r#"{"id":1,"level":0.3}"#.to_owned(),
+            }
+        );
+        assert!(Action::parse(r#"daemon audio.volume []"#).is_err());
+        assert!(Action::parse("daemon audio.volume").is_err());
+        assert!(Action::parse(r#"daemon audio.volume {"id":1"#).is_err());
+
+        let catalog = Catalog::from_json(&serde_json::json!({
+            "catalog": [{
+                "name": "audio.volume",
+                "summary": "Set a node volume",
+                "args": {"id": "integer", "level": "number:0..1"},
+                "safety": "safe"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(
+            Action::parse_with_catalog(r#"daemon audio.volume {"id":1,"level":0.3}"#, Some(&catalog)),
+            Ok(Action::Daemon {
+                name: "audio.volume".to_owned(),
+                args: r#"{"id":1,"level":0.3}"#.to_owned(),
+            })
+        );
+        assert!(Action::parse_with_catalog(r#"daemon audio.volume {"id":1,"level":2}"#, Some(&catalog)).is_err());
+        assert!(Action::parse_with_catalog(r#"daemon audio.missing {}"#, Some(&catalog)).is_err());
+    }
+
+    #[test]
+    fn grammar_constrains_daemon_names_with_catalog() {
+        let catalog = Catalog::from_json(&serde_json::json!({
+            "catalog": [
+                {"name": "audio.volume", "summary": "Set volume", "args": {"id": "integer"}, "safety": "safe"},
+                {"name": "workspaces.focus", "summary": "Focus workspace", "args": {"focus": "integer"}, "safety": "safe"}
+            ]
+        }))
+        .unwrap();
+        let grammar = action_grammar_with_catalog(Some(&catalog));
+        let text = grammar.as_str();
+        assert!(text.contains(r#""audio.volume" | "workspaces.focus""#), "{text}");
+        assert!(text.contains("daemon ::= \"daemon \" daemon-name \" \" jobject"));
+        crate::validate_grammar(text).expect("catalog grammar");
     }
 }

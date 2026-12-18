@@ -357,6 +357,7 @@ pub fn script_to_ops(script: &str, elements: &[Value]) -> Result<Vec<Value>, Str
             Action::Point { .. } => return Err("point is not an act op".to_owned()),
             Action::Tool { .. } => return Err("tool is not an act op".to_owned()),
             Action::Open { .. } => return Err("open is not an act op".to_owned()),
+            Action::Daemon { .. } => return Err("daemon requires an agent".to_owned()),
             Action::WatchClick { .. } | Action::WatchType { .. } => return Err("watch requires an agent".to_owned()),
             Action::Done => return Err("done is not an act op".to_owned()),
         }

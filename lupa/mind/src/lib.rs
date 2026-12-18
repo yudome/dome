@@ -2,6 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod daemon;
 pub mod dsl;
 mod grammar;
 pub mod grounding;
@@ -10,14 +11,19 @@ pub mod llama;
 pub mod opencode;
 pub mod prompt;
 
-pub use dsl::{Action, ParseError, ScrollDirection, action_grammar};
+pub use daemon::{Catalog as DaemonCatalog, Safety as DaemonSafety};
+pub use dsl::{Action, ParseError, ScrollDirection, action_grammar, action_grammar_with_catalog};
 pub use grammar::validate_grammar;
 pub use llama::{
     LlamaServerBackend, LocalServer, LocalServerOptions, default_llama_server_binary,
     default_model_path,
 };
 pub use opencode::{Client, Events, OpencodeBackend, SessionSpec, ensure_free_model};
-pub use prompt::{ElementMark, Scene, build_request, build_user_message, system_prompt};
+pub use prompt::{
+    ElementMark, Scene, build_request, build_request_with_window,
+    build_request_with_window_and_daemon, build_user_message, build_user_message_with_window,
+    system_prompt, system_prompt_with_catalog,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grammar(pub String);

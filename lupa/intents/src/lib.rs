@@ -1219,14 +1219,7 @@ impl Matcher {
                 if phrase_len == 0 || start + phrase_len > len {
                     continue;
                 }
-                if (0..phrase_len).all(|i| {
-                    word_score(
-                        &self.tokens[start + i],
-                        &self.keys[start + i],
-                        &self.phrase_words[i],
-                        &self.phrase_keys[i],
-                    ) >= 0.5
-                }) {
+                if (0..phrase_len).all(|i| self.tokens[start + i] == self.phrase_words[i]) {
                     return true;
                 }
             }
@@ -1299,33 +1292,15 @@ impl Matcher {
     ) -> Option<Candidate> {
         let available = clause_end.saturating_sub(base);
         let phrase_len = self.phrase_words.len();
-        if available == 0 || phrase_len == 0 {
+        if available < phrase_len || phrase_len == 0 {
             return None;
         }
-        let mut matched = 0;
-        let mut min_score = 1.0f32;
-        while matched < available && matched < phrase_len {
-            let score = word_score(
-                &self.tokens[base + matched],
-                &self.keys[base + matched],
-                &self.phrase_words[matched],
-                &self.phrase_keys[matched],
-            );
-            if score < 0.5 {
-                break;
-            }
-            min_score = min_score.min(score);
-            matched += 1;
-        }
-        if matched == 0 {
+        if (0..phrase_len).any(|index| self.tokens[base + index] != self.phrase_words[index]) {
             return None;
         }
-        let full = matched == phrase_len;
-        let mut score = if full {
-            min_score
-        } else {
-            min_score * (matched as f32 / phrase_len as f32)
-        };
+        let matched = phrase_len;
+        let full = true;
+        let mut score = 1.0f32;
         let mut target = None;
         let mut number = None;
         let mut text = None;
@@ -1726,13 +1701,19 @@ mod tests {
         let (pack, registry, mut vocab, _) = setup();
         let send = vocab.insert("Send", VocabKind::Icon, &pack);
 
-        for partial in ["clik send", "click snd", "click sendd"] {
+        for partial in ["click snd", "click sendd"] {
             let mut matcher = Matcher::new();
             let found = correct(matcher.revise(partial, &pack, &vocab, &registry));
             assert_eq!(found.command, CommandId(1), "{partial}");
             assert_eq!(found.target, Some(send), "{partial}");
             assert!(found.unambiguous, "{partial}");
         }
+        let mut matcher = Matcher::new();
+        assert_eq!(
+            matcher.revise("clik send", &pack, &vocab, &registry),
+            Revision::Unresolved("clik".into())
+        );
+        assert!(matcher.last().is_none());
     }
 
     #[test]
@@ -1830,15 +1811,30 @@ mod tests {
     #[test]
     fn short_word_stt_edits_match() {
         let (pack, registry, vocab) = eval_fixture();
+        for utterance in [
+            "opem Settings",
+            "oen Close",
+            "oben Close",
+            "tye Help",
+            "tybe Inbox",
+            "serect Play",
+            "unto",
+            "sop",
+        ] {
+            let mut matcher = Matcher::new();
+            let _ = matcher.revise(utterance, &pack, &vocab, &registry);
+            assert!(
+                matcher.last().is_none(),
+                "mistyped verb matched: {utterance} -> {:?}",
+                matcher.last()
+            );
+        }
         let cases: &[(&str, &str, Option<&str>)] = &[
-            ("opem Settings", "open", Some("Settings")),
-            ("oen Close", "open", Some("Close")),
-            ("oben Close", "open", Some("Close")),
-            ("tye Help", "type", Some("Help")),
-            ("tybe Inbox", "type", Some("Inbox")),
-            ("serect Play", "select", Some("Play")),
-            ("unto", "undo", None),
-            ("sop", "stop", None),
+            ("open Settings", "open", Some("Settings")),
+            ("type Help", "type", Some("Help")),
+            ("select Play", "select", Some("Play")),
+            ("undo", "undo", None),
+            ("stop", "stop", None),
         ];
         for &(utterance, command_key, target) in cases {
             let id = registry
@@ -2163,6 +2159,93 @@ mod tests {
             assert_eq!(found.command, CommandId(1), "{utterance}");
             assert_eq!(found.text.as_deref(), Some(expected), "{utterance}");
             assert!(found.unambiguous, "{utterance}");
+        }
+    }
+
+    #[test]
+    fn command_verbs_match_exact_tokens_or_aliases_only() {
+        let pack = LanguagePack::english();
+        let mut registry = Registry::new();
+        assert!(registry.add_pack_command(
+            CommandId(1),
+            "click",
+            ArgSpec::Target,
+            Source::Core,
+            &pack,
+        ));
+        assert!(registry.add_pack_command(
+            CommandId(2),
+            "press",
+            ArgSpec::Number,
+            Source::Core,
+            &pack,
+        ));
+        assert!(registry.add_pack_command(
+            CommandId(3),
+            "type",
+            ArgSpec::Text,
+            Source::Core,
+            &pack,
+        ));
+        assert!(registry.add_pack_command(
+            CommandId(4),
+            "point",
+            ArgSpec::Text,
+            Source::Core,
+            &pack,
+        ));
+        let mut vocab = Vocabulary::new();
+        vocab.insert("Settings", VocabKind::Ocr, &pack);
+        for utterance in [
+            "close Settings",
+            "search Settings",
+            "drag Settings",
+            "drag to Settings",
+            "open Settings",
+            "delete Settings",
+            "select Settings",
+            "scroll down",
+            "go to Settings",
+            "switch to Settings",
+            "clicking Settings",
+            "cli Settings",
+            "writ hello",
+        ] {
+            let mut matcher = Matcher::new();
+            let _ = matcher.revise(utterance, &pack, &vocab, &registry);
+            assert!(
+                matcher.last().is_none(),
+                "unexpected match for {utterance:?}: {:?}",
+                matcher.last()
+            );
+        }
+        let mut compound = Matcher::new();
+        let found = correct(compound.revise(
+            "type hello and click Settings",
+            &pack,
+            &vocab,
+            &registry,
+        ));
+        assert!(!found.unambiguous);
+
+        for (utterance, expected) in [
+            ("click Settings", 1),
+            ("press 2", 2),
+            ("type hello", 3),
+            ("write hello", 3),
+            ("enter hello", 3),
+            ("say hello", 3),
+            ("where is Settings", 4),
+            ("show me Settings", 4),
+            ("draw a circle around Settings", 4),
+            ("circle Settings", 4),
+            ("point to Settings", 4),
+            ("point at Settings", 4),
+        ] {
+            let mut matcher = Matcher::new();
+            let found = correct(matcher.revise(utterance, &pack, &vocab, &registry));
+            assert!(found.unambiguous, "{utterance}");
+            assert_eq!(found.command, CommandId(expected), "{utterance}");
         }
     }
 
