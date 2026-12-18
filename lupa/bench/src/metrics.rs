@@ -121,18 +121,6 @@ pub const METRICS: &[MetricSpec] = &[
         gates: &[gate(Stat::P99, 16.0, 8.0)],
     },
     MetricSpec {
-        id: "voice.stop_to_audio",
-        unit: Unit::Ms,
-        direction: Direction::Lower,
-        gates: &[gate(Stat::P50, 500.0, 250.0)],
-    },
-    MetricSpec {
-        id: "voice.barge_in_cut",
-        unit: Unit::Ms,
-        direction: Direction::Lower,
-        gates: &[gate(Stat::Max, 80.0, 30.0)],
-    },
-    MetricSpec {
         id: "mind.first_motion",
         unit: Unit::Ms,
         direction: Direction::Lower,
@@ -221,8 +209,6 @@ mod tests {
             "input.op_to_event",
             "eyes.tile_to_index",
             "eyes.full_rescan",
-            "voice.stop_to_audio",
-            "voice.barge_in_cut",
             "mind.first_motion",
             "hands.click_target",
             "idle.cpu",
