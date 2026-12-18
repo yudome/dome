@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
@@ -108,7 +108,7 @@ impl Budget {
     }
 }
 
-fn parse_duration_ms(text: &str) -> Option<u64> {
+pub(crate) fn parse_duration_ms(text: &str) -> Option<u64> {
     let bytes = text.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
@@ -183,6 +183,10 @@ pub trait ToolToggle: Send + Sync {
     fn tool(&self, id: &str, on: bool);
 }
 
+pub trait Opener: Send + Sync {
+    fn open(&self, app: &str, timeout: Duration) -> Result<(), String>;
+}
+
 pub trait Clock: Send + Sync {
     fn now_ns(&self) -> u64;
 }
@@ -199,6 +203,7 @@ impl Clock for SystemClock {
 }
 
 pub type Logger = Arc<dyn Fn(&str) + Send + Sync>;
+pub type TaskFinished = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 pub struct Config {
     pub budget: Budget,
@@ -210,8 +215,11 @@ pub struct Config {
     pub delegator: Option<Arc<dyn Delegator>>,
     pub pointer: Option<Arc<dyn Pointer>>,
     pub tool: Option<Arc<dyn ToolToggle>>,
+    pub opener: Option<Arc<dyn Opener>>,
+    pub open_timeout_ms: u64,
     pub clock: Arc<dyn Clock>,
     pub logger: Option<Logger>,
+    pub task_finished: Option<TaskFinished>,
 }
 
 impl Clone for Config {
@@ -226,8 +234,11 @@ impl Clone for Config {
             delegator: self.delegator.clone(),
             pointer: self.pointer.clone(),
             tool: self.tool.clone(),
+            opener: self.opener.clone(),
+            open_timeout_ms: self.open_timeout_ms,
             clock: self.clock.clone(),
             logger: self.logger.clone(),
+            task_finished: self.task_finished.clone(),
         }
     }
 }
@@ -244,8 +255,11 @@ impl Default for Config {
             delegator: None,
             pointer: None,
             tool: None,
+            opener: None,
+            open_timeout_ms: 10_000,
             clock: Arc::new(SystemClock),
             logger: None,
+            task_finished: None,
         }
     }
 }
@@ -296,6 +310,7 @@ pub struct Observation {
     pub elements: Vec<ElementInfo>,
     pub changed: Vec<Rect>,
     pub image: Option<Arc<Image>>,
+    pub focused_composer: bool,
 }
 
 pub fn observe(index: &ElementIndex, window: u64, screen_text: &str) -> Observation {
@@ -341,6 +356,7 @@ pub fn observe_changed(
         elements,
         changed,
         image: None,
+        focused_composer: false,
     }
 }
 

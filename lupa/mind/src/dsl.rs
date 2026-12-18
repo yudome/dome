@@ -24,6 +24,8 @@ impl ScrollDirection {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    WatchClick { prefix: String },
+    WatchType { element: u32, prefix: String },
     Click { element: u32 },
     Type { element: u32, text: String },
     Key { modifiers: Vec<String>, key: String },
@@ -32,6 +34,7 @@ pub enum Action {
     Delegate { task: String },
     Say { text: String },
     Point { query: String },
+    Open { app: String },
     Tool { id: String, on: bool },
     Done,
 }
@@ -190,6 +193,20 @@ impl Action {
         if input == "done" {
             return Ok(Self::Done);
         }
+        if let Some(rest) = strip_keyword(input, "watch") {
+            if let Some(rest) = strip_keyword(rest, "click") {
+                let (prefix, rest) = parse_string(rest)?;
+                require_end(rest)?;
+                return Ok(Self::WatchClick { prefix: require_text(prefix)? });
+            }
+            if let Some(rest) = strip_keyword(rest, "type") {
+                let (element, rest) = parse_element_and_rest(rest)?;
+                let (prefix, rest) = parse_string(rest)?;
+                require_end(rest)?;
+                return Ok(Self::WatchType { element, prefix });
+            }
+            return Err(err("expected watch click or watch type"));
+        }
         if let Some(rest) = strip_keyword(input, "click") {
             let (element, rest) = parse_element_and_rest(rest)?;
             require_end(rest)?;
@@ -238,6 +255,11 @@ impl Action {
             require_end(rest)?;
             return Ok(Self::Point { query: require_text(query)? });
         }
+        if let Some(rest) = strip_keyword(input, "open") {
+            let (app, rest) = parse_string(rest)?;
+            require_end(rest)?;
+            return Ok(Self::Open { app: require_text(app)? });
+        }
         if let Some(rest) = strip_keyword(input, "tool") {
             let (id, rest) = split_word(rest)?;
             let mut chars = id.chars();
@@ -282,7 +304,8 @@ const KEY_NAMES: &str = r#""enter" | "esc" | "escape" | "tab" | "space" | "backs
 pub fn action_grammar() -> Grammar {
     let gbnf = format!(
         r#"root ::= action
-action ::= click | type | key | scroll | wait | delegate | say | point | tool | done
+action ::= watch | click | type | key | scroll | wait | delegate | say | point | open | tool | done
+watch ::= "watch click " string | "watch type #" id " " string
 click ::= "click #" id
 type ::= "type #" id " " string
 key ::= "key " chord
@@ -291,9 +314,10 @@ wait ::= "wait text " string
 delegate ::= "delegate " string
 say ::= "say " string
 point ::= "point " string
-tool ::= "tool " tool_id " " onoff
+open ::= "open " string
+tool ::= "tool " tool-id " " onoff
 done ::= "done"
-tool_id ::= [a-z0-9] [a-z0-9_-]*
+tool-id ::= [a-z0-9] [a-z0-9_-]*
 onoff ::= "on" | "off"
 direction ::= "up" | "down" | "left" | "right"
 chord ::= modifier "+" chord | keyname
@@ -386,6 +410,10 @@ mod tests {
             Ok(Action::Point { query: "Save".to_owned() })
         );
         assert_eq!(
+            Action::parse(r#"open "text editor""#),
+            Ok(Action::Open { app: "text editor".to_owned() })
+        );
+        assert_eq!(
             Action::parse("tool draw on"),
             Ok(Action::Tool { id: "draw".to_owned(), on: true })
         );
@@ -429,6 +457,10 @@ mod tests {
             "scroll #7 down",
             "scroll #7 side 3",
             "scroll #7 down 3 extra",
+            "watch click \"\"",
+            "watch type #0 \"\"",
+            "watch type #1 \"\" now",
+            "watch key enter",
             "wait text",
             "wait text \"\"",
             "wait text \"Saved\" now",
@@ -440,6 +472,10 @@ mod tests {
             "point \"Save\" extra",
             "point Save",
             "point",
+            "open \"\"",
+            "open \"Editor\" extra",
+            "open Editor",
+            "open",
             "tool",
             "tool draw",
             "tool draw maybe",
@@ -456,7 +492,7 @@ mod tests {
         let grammar = action_grammar();
         let gbnf = grammar.as_str();
         assert!(gbnf.starts_with("root ::= action\n"));
-        for keyword in ["click", "type", "key", "scroll", "wait", "delegate", "say", "point", "tool", "done"] {
+        for keyword in ["watch", "click", "type", "key", "scroll", "wait", "delegate", "say", "point", "open", "tool", "done"] {
             assert!(gbnf.contains(&format!("\"{keyword}")), "missing {keyword}");
         }
         assert!(gbnf.contains("[1-9] [0-9]*"));

@@ -12,17 +12,13 @@ use crate::{Backend, Error, Request, Role, Token, Usage};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 const DEFAULT_READY_TIMEOUT: Duration = Duration::from_secs(60);
-const DEFAULT_BINARY: &str = ".local/share/lupa/runtime/llama-mtmd/build/bin/llama-server";
-const DEFAULT_MODELS: &str = ".local/share/lupa/models/llm";
 
 pub fn default_llama_server_binary() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(DEFAULT_BINARY)
+    lupa_core::paths::llama_mtmd().join("build/bin/llama-server")
 }
 
 pub fn default_model_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let root = home.join(DEFAULT_MODELS);
+    let root = lupa_core::paths::models().join("llm");
     for dir in ["qwen3.5-4b", "minicpm-v-4.7-1b"] {
         let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
             continue;

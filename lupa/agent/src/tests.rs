@@ -11,13 +11,14 @@ use lupa_mind::{Action, Backend, ElementMark, Error as MindError, Request, Scene
 
 use crate::fast::{FastCommand, FastPath};
 use crate::orchestrator::{
-    Orchestrator, PLAN_SYSTEM_PROMPT, op_action, plan_request, status_action,
+    MEMORY_CONTEXT_MARKER, Orchestrator, PLAN_SYSTEM_PROMPT, op_action, plan_request,
+    status_action,
 };
 use crate::safety::{classify, describe_action, find_risky_keyword};
 use crate::state::{AgentAction, AgentState, ConfirmState, LupaState, StateSink};
 use crate::types::{
-    Budget, Clock, Config, CursorState, InputOpSink, Observation, Plan, Pointer, ToolToggle,
-    WorkerPlan, WorkerStatus, observe,
+    Budget, Clock, Config, CursorState, InputOpSink, Observation, Opener, Plan, Pointer,
+    ToolToggle, WorkerPlan, WorkerStatus, observe,
 };
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -171,6 +172,25 @@ where
     }
 }
 
+struct TestOpener {
+    calls: Arc<Mutex<Vec<(String, Duration)>>>,
+    fail: bool,
+}
+
+impl Opener for TestOpener {
+    fn open(&self, app: &str, timeout: Duration) -> Result<(), String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((app.to_owned(), timeout));
+        if self.fail {
+            Err("app window did not appear".to_owned())
+        } else {
+            Ok(())
+        }
+    }
+}
+
 fn observation(window: u64, screen_text: &str, items: &[(&str, Rect)]) -> Observation {
     let kinds: Vec<(&str, Rect, ElementKind)> = items
         .iter()
@@ -218,7 +238,7 @@ fn plan_splits_via_backend_and_falls_back() {
             Err(MindError::Backend("unexpected worker call".to_owned()))
         }
     });
-    let plan = plan_request(&backend, "open mail and search docs", &[11, 22], 8);
+    let plan = plan_request(&backend, "open mail and search docs", &[11, 22], 8, None);
     assert_eq!(
         plan,
         Plan {
@@ -239,7 +259,7 @@ fn plan_splits_via_backend_and_falls_back() {
         Err(MindError::Backend("down".to_owned()))
     });
     assert_eq!(
-        plan_request(&failing, "do the thing", &[7], 8),
+        plan_request(&failing, "do the thing", &[7], 8, None),
         Plan {
             workers: vec![WorkerPlan {
                 request: "do the thing".to_owned(),
@@ -253,7 +273,7 @@ fn plan_splits_via_backend_and_falls_back() {
         Ok(usage())
     });
     assert_eq!(
-        plan_request(&garbage, "single", &[9, 10], 8),
+        plan_request(&garbage, "single", &[9, 10], 8, None),
         Plan {
             workers: vec![WorkerPlan {
                 request: "single".to_owned(),
@@ -261,6 +281,175 @@ fn plan_splits_via_backend_and_falls_back() {
             }]
         }
     );
+}
+
+#[test]
+fn plan_request_places_memory_context_in_defined_spot() {
+    let _serial = test_lock();
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let captured = prompts.clone();
+    let backend = FnBackend(move |req: &Request, sink: &mut dyn FnMut(Token)| {
+        if req.system == PLAN_SYSTEM_PROMPT {
+            let content = req
+                .messages
+                .iter()
+                .map(|message| message.content.clone())
+                .collect::<Vec<_>>()
+                .join("\n");
+            captured.lock().unwrap().push(content);
+            reply("worker 1 do it\n", sink);
+            Ok(usage())
+        } else {
+            Err(MindError::Backend("unexpected".to_owned()))
+        }
+    });
+    let planned = plan_request(&backend, "open mail", &[1], 4, Some("remembered block"));
+    assert_eq!(
+        planned,
+        Plan {
+            workers: vec![WorkerPlan {
+                request: "do it".to_owned(),
+                window: 1,
+            }]
+        }
+    );
+    let plain = plan_request(&backend, "open mail", &[1], 4, None);
+    assert_eq!(plain.workers.len(), 1);
+    let prompts = prompts.lock().unwrap();
+    assert!(
+        prompts[0].contains(&format!(
+            "User request: open mail\n\n{MEMORY_CONTEXT_MARKER}\nremembered block"
+        )),
+        "{}",
+        prompts[0]
+    );
+    assert!(!prompts[1].contains(MEMORY_CONTEXT_MARKER));
+    assert!(prompts[1].contains("User request: open mail"));
+}
+
+#[test]
+fn worker_open_action_uses_opener_and_times_out() {
+    let _serial = test_lock();
+    for (fail, expected, expected_steps) in [
+        (false, WorkerStatus::Done, 1),
+        (true, WorkerStatus::Error, 0),
+    ] {
+        let backend = Arc::new(QueuedBackend::new(&["open \"text editor\""]));
+        let (states, _, _rx) = state_log();
+        let (sink, _) = input_log();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let config = Config {
+            motion: lupa_hands::motion::Preset::Instant,
+            open_timeout_ms: 1234,
+            opener: Some(Arc::new(TestOpener {
+                calls: calls.clone(),
+                fail,
+            })),
+            ..Config::default()
+        };
+        let orch = Orchestrator::new(backend, sink, states, config);
+        orch.start_plan(Plan {
+            workers: vec![WorkerPlan {
+                request: "open the text editor".to_owned(),
+                window: 10,
+            }],
+        });
+        orch.observe(observation(10, "desktop", &[]));
+        let report = orch.join().pop().unwrap();
+        assert_eq!(report.status, expected);
+        assert_eq!(report.steps, expected_steps);
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            &[("text editor".to_owned(), Duration::from_millis(1234))]
+        );
+    }
+    assert!(PLAN_SYSTEM_PROMPT.contains("open \"app\""));
+}
+
+#[test]
+fn task_finished_hook_reports_request_and_outcome_with_trail() {
+    let _serial = test_lock();
+    let steps = Arc::new(Mutex::new(VecDeque::from([
+        "say \"saved the file\"".to_owned(),
+        "done".to_owned(),
+    ])));
+    let backend = FnBackend(move |req: &Request, sink: &mut dyn FnMut(Token)| {
+        if req.system == PLAN_SYSTEM_PROMPT {
+            reply("worker 10 save the file\n", sink);
+        } else {
+            let step = steps
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or_else(|| MindError::Backend("empty".to_owned()))?;
+            sink(Token(step));
+        }
+        Ok(usage())
+    });
+    let (states, _, rx) = state_log();
+    let (sink, _ops) = input_log();
+    let finished = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let record = finished.clone();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        task_finished: Some(Arc::new(move |request: &str, outcome: &str| {
+            record
+                .lock()
+                .unwrap()
+                .push((request.to_owned(), outcome.to_owned()));
+        })),
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let ids = orch.submit_with_memory("save the file", &[10], Some("context"));
+    assert_eq!(ids, vec![AgentId(1)]);
+    orch.observe(observation(10, "Editor", &[]));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "acting"
+    });
+    orch.observe(observation(10, "Editor saved", &[]));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
+    let reports = orch.join();
+    assert_eq!(reports[0].status, WorkerStatus::Done);
+    let finished = finished.lock().unwrap();
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].0, "save the file");
+    assert!(finished[0].1.contains("saved the file"), "{}", finished[0].1);
+    assert!(finished[0].1.contains("said \"saved the file\""), "{}", finished[0].1);
+}
+
+#[test]
+fn task_finished_hook_not_called_on_error() {
+    let _serial = test_lock();
+    let backend = FnBackend(|req: &Request, sink: &mut dyn FnMut(Token)| {
+        if req.system == PLAN_SYSTEM_PROMPT {
+            reply("worker 10 fail\n", sink);
+            Ok(usage())
+        } else {
+            Err(MindError::Backend("boom".to_owned()))
+        }
+    });
+    let (states, _, rx) = state_log();
+    let (sink, _ops) = input_log();
+    let finished = Arc::new(AtomicUsize::new(0));
+    let record = finished.clone();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        task_finished: Some(Arc::new(move |_: &str, _: &str| {
+            record.fetch_add(1, Ordering::SeqCst);
+        })),
+        ..Config::default()
+    };
+    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let _ = orch.submit_with_memory("fail the task", &[10], None);
+    orch.observe(observation(10, "Editor", &[]));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status.starts_with("error")
+    });
+    let _ = orch.join();
+    assert_eq!(finished.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -299,6 +488,74 @@ fn submit_plans_and_starts_worker_thread() {
     let reports = orch.join();
     assert_eq!(reports[0].status, WorkerStatus::Done);
     assert!(ops.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reflex_has_no_benchmark_vocabulary() {
+    for name in ["aim", "balloons", "typing", "2048"] {
+        assert!(!include_str!("reflex.rs").contains(name));
+        assert!(!lupa_mind::system_prompt().contains(name));
+    }
+}
+
+#[test]
+fn reflex_matches_changes_stops_and_rejects_risk() {
+    use crate::reflex::{Decision, Reflex};
+    let rect = Rect::new(10, 10, 30, 30);
+    let rule = Action::parse(r#"watch click "Next""#).unwrap();
+    let mut reflex = Reflex::default();
+    let view = |name| observation(1, "", &[(name, rect)]);
+    assert_eq!(reflex.next(&rule, &view("Next 1"), "", 0), Decision::Done);
+    assert_eq!(reflex.next(&rule, &view("Nextdoor"), "", 1), Decision::Replan);
+    assert_eq!(reflex.next(&rule, &view("NEXT 1"), "", 1), Decision::Act(Action::Click { element: 1 }));
+    assert_eq!(reflex.next(&rule, &view("NEXT 1"), "", 1), Decision::Wait);
+    assert_eq!(reflex.next(&rule, &view("Next delete"), "delete", 1), Decision::Replan);
+    let copy = Action::parse(r#"watch type #1 "Caption""#).unwrap();
+    let source = |label| observation_kinds(1, "", &[
+        ("Editor", rect, ElementKind::Field),
+        (label, Rect::new(20, 60, 90, 20), ElementKind::Text),
+    ]);
+    assert_eq!(reflex.next(&copy, &source("Caption Hello"), "", 1),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() }));
+    assert_eq!(reflex.next(&copy, &source("Caption sudo"), "sudo", 1), Decision::Replan);
+}
+
+#[test]
+fn reflex_handles_ocr_roles_but_rejects_labeled_controls_and_ambiguous_text() {
+    use crate::reflex::{Decision, Reflex};
+    let mut obs = observation_kinds(1, "", &[
+        ("", Rect::new(10, 90, 250, 40), ElementKind::Button),
+        ("Sample", Rect::new(10, 10, 120, 25), ElementKind::Checkbox),
+    ]);
+    obs.elements[1].text = None;
+    let copy = Action::parse(r#"watch type #1 """#).unwrap();
+    let decide = |view: &Observation| Reflex::default().next(&copy, view, "", 1);
+    assert_eq!(decide(&obs), Decision::Replan);
+    obs.changed.push(Rect::new(0, 0, 500, 500));
+    assert_eq!(decide(&obs), Decision::Act(Action::Type { element: 1, text: "Sample".to_owned() }));
+    obs.elements[1].text = Some("Send".to_owned());
+    assert_eq!(decide(&obs), Decision::Replan);
+    obs.elements[1].text = None;
+    obs.elements.push(obs.elements[0].clone());
+    assert_eq!(decide(&obs), Decision::Replan);
+}
+
+#[test]
+fn watch_returns_to_planner_on_surprise() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&[r#"watch click "Next""#, "done"]));
+    let (states, _, rx) = state_log();
+    let (sink, ops) = input_log();
+    let orch = Orchestrator::new(backend, sink, states, Config::default());
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan { request: "advance for 5 seconds".to_owned(), window: 10 }],
+    });
+    orch.observe(observation(10, "", &[("Next", Rect::new(10, 10, 20, 20))]));
+    wait_state(&rx, |state| state.agents[0].action == AgentAction::Wait && state.agents[0].cursor.visible);
+    orch.observe(observation(10, "", &[("Delete", Rect::new(10, 10, 20, 20))]));
+    wait_state(&rx, |state| state.agents[0].status == "done");
+    assert_eq!(orch.join()[0].tokens.input_tokens, 2);
+    assert_eq!(ops.lock().unwrap().iter().filter(|op| op.kind == op::BUTTON_DOWN).count(), 1);
 }
 
 #[test]
@@ -745,7 +1002,7 @@ fn end_session_runs_on_every_worker_exit_path() {
         inner: |_: &Request, _: &mut dyn FnMut(Token)| Err(MindError::Backend("no".to_owned())),
         ends: ends.clone(),
     };
-    let plan = plan_request(&backend, "do it", &[10], 2);
+    let plan = plan_request(&backend, "do it", &[10], 2, None);
     assert_eq!(plan.workers.len(), 1);
     assert_eq!(ends.load(Ordering::SeqCst), 1);
 }

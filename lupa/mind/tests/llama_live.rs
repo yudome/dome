@@ -8,8 +8,7 @@ use lupa_mind::{
 };
 
 fn smallest_model() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let root = home.join(".local/share/lupa/models/llm");
+    let root = lupa_core::paths::models().join("llm");
     let mut models = Vec::new();
     for dir in fs::read_dir(root).ok()? {
         let dir = dir.ok()?.path();

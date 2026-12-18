@@ -76,7 +76,10 @@ pub(crate) fn verify_for(action: &Action) -> Verify {
         Action::Delegate { .. }
         | Action::Say { .. }
         | Action::Point { .. }
+        | Action::Open { .. }
         | Action::Tool { .. }
+        | Action::WatchClick { .. }
+        | Action::WatchType { .. }
         | Action::Done => Verify::None,
     }
 }
@@ -165,7 +168,10 @@ pub fn action_to_batch(
         | Action::Delegate { .. }
         | Action::Say { .. }
         | Action::Point { .. }
+        | Action::Open { .. }
         | Action::Tool { .. }
+        | Action::WatchClick { .. }
+        | Action::WatchType { .. }
         | Action::Done => {
             return Ok(None);
         }

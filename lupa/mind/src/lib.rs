@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod dsl;
+mod grammar;
 pub mod grounding;
 mod http;
 pub mod llama;
@@ -10,6 +11,7 @@ pub mod opencode;
 pub mod prompt;
 
 pub use dsl::{Action, ParseError, ScrollDirection, action_grammar};
+pub use grammar::validate_grammar;
 pub use llama::{
     LlamaServerBackend, LocalServer, LocalServerOptions, default_llama_server_binary,
     default_model_path,
