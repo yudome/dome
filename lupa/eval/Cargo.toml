@@ -9,7 +9,7 @@ lupa-ears = { path = "../ears" }
 lupa-eyes = { path = "../eyes" }
 lupa-intents = { path = "../intents" }
 lupa-mind = { path = "../mind" }
-lupa-voice = { path = "../voice" }
+lupa-omni = { path = "../omni" }
 sha2 = "0.11"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

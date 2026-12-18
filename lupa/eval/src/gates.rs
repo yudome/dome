@@ -72,7 +72,14 @@ pub const GATES: &[GateSpec] = &[
     spec("icon.top1", AccuracyUnit::Ratio, Direction::Higher, 0.70),
     spec("intents.fast_path_accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.95),
     spec("llm.action_accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.80),
-    spec("tts.roundtrip_wer", AccuracyUnit::Percent, Direction::Lower, 5.0),
+    spec("screenspot_v2.gemma.accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.85),
+    spec("screenspot_v2.gemma_vs_uivenus.accuracy", AccuracyUnit::Ratio, Direction::Higher, -0.03),
+    spec("screenspot_pro.gemma.accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.50),
+    spec("screenspot_pro.gemma_vs_uivenus.accuracy", AccuracyUnit::Ratio, Direction::Higher, -0.03),
+    spec("osworld_g.gemma.accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.52),
+    spec("osworld_g.gemma_vs_uivenus.accuracy", AccuracyUnit::Ratio, Direction::Higher, -0.03),
+    spec("ui_vision.gemma.accuracy", AccuracyUnit::Ratio, Direction::Higher, 0.37),
+    spec("ui_vision.gemma_vs_uivenus.accuracy", AccuracyUnit::Ratio, Direction::Higher, -0.03),
 ];
 
 pub fn gate(id: &str) -> Option<&'static GateSpec> {
@@ -102,7 +109,14 @@ mod tests {
             ("icon.top1", 0.70),
             ("intents.fast_path_accuracy", 0.95),
             ("llm.action_accuracy", 0.80),
-            ("tts.roundtrip_wer", 5.0),
+            ("screenspot_v2.gemma.accuracy", 0.85),
+            ("screenspot_v2.gemma_vs_uivenus.accuracy", -0.03),
+            ("screenspot_pro.gemma.accuracy", 0.50),
+            ("screenspot_pro.gemma_vs_uivenus.accuracy", -0.03),
+            ("osworld_g.gemma.accuracy", 0.52),
+            ("osworld_g.gemma_vs_uivenus.accuracy", -0.03),
+            ("ui_vision.gemma.accuracy", 0.37),
+            ("ui_vision.gemma_vs_uivenus.accuracy", -0.03),
         ];
         for (id, bound) in expected {
             let spec = gate(id).unwrap_or_else(|| panic!("missing {id}"));

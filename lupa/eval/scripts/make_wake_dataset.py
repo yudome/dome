@@ -485,7 +485,6 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out")
     parser.add_argument("--phrase", default="hey lupa")
-    parser.add_argument("--extra", action="append", default=[])
     args = parser.parse_args()
 
     out_dir = os.path.abspath(args.out)
@@ -516,16 +515,6 @@ def main():
             if not os.path.exists(os.path.join(snapshot, "voices", voice + ".pt")):
                 raise RuntimeError("missing Kokoro voice: " + voice)
             voices.append({"engine": "kokoro", "voice": voice, "speed": 1.0})
-        extra_bases = {}
-        for spec in args.extra:
-            key, path = spec.split("=", 1)
-            engine, index = key.split(":", 1)
-            extra_bases[(engine, int(index))] = load_audio(path)
-        for engine in ("linnet", "phonon"):
-            for index in range(len(POSITIVE_TEXTS)):
-                if (engine, index) not in extra_bases:
-                    raise RuntimeError(f"missing extra base {engine}:{index}")
-            voices.append({"engine": engine, "voice": engine, "speed": 1.0})
         if len(voices) < 20:
             raise RuntimeError(f"need at least 20 voices, got {len(voices)}")
         from kokoro import KPipeline
@@ -538,10 +527,8 @@ def main():
             for text_index, text in enumerate(POSITIVE_TEXTS):
                 if engine == "piper":
                     speech = synth_piper(voice, text, piper_cache)
-                elif engine == "kokoro":
-                    speech = synth_kokoro(kokoro_pipe, voice["voice"], text)
                 else:
-                    speech = extra_bases[(engine, text_index)]
+                    speech = synth_kokoro(kokoro_pipe, voice["voice"], text)
                 start, end = speech_bounds(speech)
                 bases.append((voice, text_index, text, speech, start, end))
         items = []
@@ -570,8 +557,6 @@ def main():
         adversarial_text = "hey lucas"
         for voice in voices:
             engine = voice["engine"]
-            if engine in ("linnet", "phonon"):
-                continue
             if engine == "piper":
                 speech = synth_piper(voice, adversarial_text, piper_cache)
             else:

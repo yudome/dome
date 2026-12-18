@@ -2,14 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lupa_voice::ModelKind;
 use serde::{Deserialize, Serialize};
 
 use super::{data_dir, ensure_noise, librispeech, noise_clips, root};
 use crate::audio::{self, Rng};
 
 const WAKE_DATASET_VERSION: u32 = 4;
-const WAKE_BASE_TEXTS: [&str; 2] = ["Hey Lupa", "Hey, Lupa!"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WakeItem {
@@ -138,41 +136,16 @@ pub fn ensure_wake(phrase: &str) -> Result<WakeManifest, String> {
         librispeech::ensure(split)
             .map_err(|e| format!("wake speech negatives ({split}): {e}"))?;
     }
-    let mut extra_args = Vec::new();
     if !reuse {
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let bases = dir.join("_bases");
-        fs::create_dir_all(&bases).map_err(|e| format!("{}: {e}", bases.display()))?;
-        for (engine, kind) in [
-            ("linnet", ModelKind::Linnet),
-            ("phonon", ModelKind::Phonon),
-        ] {
-            let mut backend = kind.backend();
-            backend
-                .load()
-                .map_err(|e| format!("load held-out TTS {engine}: {e}"))?;
-            for (index, text) in WAKE_BASE_TEXTS.iter().enumerate() {
-                let audio = lupa_voice::synthesize_16k(backend.as_mut(), text)
-                    .map_err(|e| format!("synthesize {engine} {text:?}: {e}"))?;
-                if audio.is_empty() {
-                    return Err(format!("empty TTS output from {engine} for {text:?}"));
-                }
-                let path = bases.join(format!("{engine}_{index}.wav"));
-                audio::write_wav(&path, &audio)?;
-                extra_args.push(format!("--extra={engine}:{index}={}", path.display()));
-            }
-        }
     }
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/make_wake_dataset.py");
     let python = wake_python();
     let mut command = Command::new(&python);
     command.arg(&script).arg(&dir).arg("--phrase").arg(phrase);
-    for arg in &extra_args {
-        command.arg(arg);
-    }
     let output = command
         .output()
         .map_err(|e| format!("run {}: {e}", python.display()))?;
@@ -182,7 +155,6 @@ pub fn ensure_wake(phrase: &str) -> Result<WakeManifest, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let _ = fs::remove_dir_all(dir.join("_bases"));
     let text = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", manifest_path.display()))

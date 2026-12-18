@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use lupa_eval::{format_table, run, Suite};
 
 fn usage() -> String {
-    "usage: lupa-eval [--suite stt|wake|vad|ocr|detector|icon|intents|llm|tts|all] [--json]".to_string()
+    "usage: lupa-eval [--suite stt|wake|vad|ocr|detector|icon|intents|llm|screenspot-v2|screenspot-pro|osworld-g|ui-vision|grounding|all] [--json]".to_string()
 }
 
 fn main() -> ExitCode {

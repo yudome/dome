@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use lupa_ears::models::ModelPaths;
-use lupa_ears::predictive::PredictiveStt;
 use lupa_ears::vad::Vad;
 use lupa_ears::wake::WakeWord;
 use lupa_ears::EarsConfig;
@@ -22,40 +21,6 @@ fn missing(paths: &[&PathBuf]) -> Vec<String> {
         .filter(|path| !path.is_file())
         .map(|path| path.display().to_string())
         .collect()
-}
-
-pub(crate) enum SttEngine {
-    Predictive(Box<PredictiveStt>),
-}
-
-impl SttEngine {
-    pub(crate) fn transcribe(&mut self, samples: &[f32]) -> Result<String, String> {
-        match self {
-            Self::Predictive(predictive) => {
-                predictive.reset();
-                let mut latest = String::new();
-                for update in predictive.feed(samples).map_err(|e| e.to_string())? {
-                    if !update.text.is_empty() {
-                        latest = update.text;
-                    }
-                }
-                let final_update = predictive.finish().map_err(|e| e.to_string())?;
-                predictive.reset();
-                Ok(if final_update.text.trim().is_empty() {
-                    latest
-                } else {
-                    final_update.text
-                })
-            }
-        }
-    }
-}
-
-pub(crate) fn tts_stt_engine() -> Result<(SttEngine, &'static str), Skip> {
-    let models = ModelPaths::default();
-    let stt = PredictiveStt::new(&models.foreword)
-        .map_err(|e| Skip::new(format!("load STT model foreword: {e}")))?;
-    Ok((SttEngine::Predictive(Box::new(stt)), "foreword"))
 }
 
 const WAKE_FRAME_SAMPLES: usize = 1280;

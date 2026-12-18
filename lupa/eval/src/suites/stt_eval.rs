@@ -92,6 +92,23 @@ impl EvalModel {
     }
 }
 
+#[derive(Clone)]
+struct TranscriptCache {
+    root: PathBuf,
+    model_hash: String,
+}
+
+impl TranscriptCache {
+    fn path_for(&self, utterance_id: &str) -> PathBuf {
+        stt_cache::path_for(
+            &self.root,
+            &self.model_hash,
+            utterance_id,
+            STT_DECODE_CONFIG,
+        )
+    }
+}
+
 enum ModelEngine {
     Predictive(Box<PredictiveStt>),
 }
@@ -332,8 +349,7 @@ fn command_worker(
     chunk: Vec<(usize, Row)>,
     dirs: [PathBuf; 2],
     model: EvalModel,
-    model_hash: String,
-    cache_root: PathBuf,
+    cache: TranscriptCache,
     pack: &LanguagePack,
     registry: &Registry,
     vocab: &Vocabulary,
@@ -341,8 +357,7 @@ fn command_worker(
     let mut engine: Option<ModelEngine> = None;
     let mut counts = CommandCounts::default();
     for (set, row) in chunk {
-        let cache_path =
-            stt_cache::path_for(&cache_root, &model_hash, &row.id, STT_DECODE_CONFIG);
+        let cache_path = cache.path_for(&row.id);
         let hypothesis = if let Some(cached) = stt_cache::read(&cache_path) {
             cached
         } else {
@@ -379,8 +394,7 @@ fn score_commands(
     dirs: [PathBuf; 2],
     rows: [Vec<Row>; 2],
     model: &EvalModel,
-    model_hash: &str,
-    cache_root: &Path,
+    cache: &TranscriptCache,
     pack: &LanguagePack,
     registry: &Registry,
     vocab: &Vocabulary,
@@ -402,19 +416,9 @@ fn score_commands(
             .map(|chunk| {
                 let dirs = dirs.clone();
                 let model = model.clone();
-                let model_hash = model_hash.to_string();
-                let cache_root = cache_root.to_path_buf();
+                let cache = cache.clone();
                 scope.spawn(move || {
-                    command_worker(
-                        chunk,
-                        dirs,
-                        model,
-                        model_hash,
-                        cache_root,
-                        pack,
-                        registry,
-                        vocab,
-                    )
+                    command_worker(chunk, dirs, model, cache, pack, registry, vocab)
                 })
             })
             .collect();
@@ -442,14 +446,12 @@ fn libri_worker(
     rows: Vec<Row>,
     dir: PathBuf,
     model: EvalModel,
-    model_hash: String,
-    cache_root: PathBuf,
+    cache: TranscriptCache,
 ) -> Result<Vec<(String, String)>, Skip> {
     let mut engine: Option<ModelEngine> = None;
     let mut pairs = Vec::with_capacity(rows.len());
     for row in rows {
-        let cache_path =
-            stt_cache::path_for(&cache_root, &model_hash, &row.id, STT_DECODE_CONFIG);
+        let cache_path = cache.path_for(&row.id);
         let hypothesis = if let Some(cached) = stt_cache::read(&cache_path) {
             cached
         } else {
@@ -475,8 +477,7 @@ fn evaluate_libri(
     rows: &[Row],
     dir: &Path,
     model: &EvalModel,
-    model_hash: &str,
-    cache_root: &Path,
+    cache: &TranscriptCache,
 ) -> Result<f64, Skip> {
     let workers = worker_count(rows.len());
     let mut buckets: Vec<Vec<Row>> = (0..workers).map(|_| Vec::new()).collect();
@@ -489,9 +490,8 @@ fn evaluate_libri(
             .map(|chunk| {
                 let dir = dir.to_path_buf();
                 let model = model.clone();
-                let model_hash = model_hash.to_string();
-                let cache_root = cache_root.to_path_buf();
-                scope.spawn(move || libri_worker(chunk, dir, model, model_hash, cache_root))
+                let cache = cache.clone();
+                scope.spawn(move || libri_worker(chunk, dir, model, cache))
             })
             .collect();
         let mut out = Vec::with_capacity(handles.len());
@@ -555,12 +555,15 @@ pub fn run() -> SuiteResult {
     let finetuned_hash = model_hashes[0]
         .as_deref()
         .ok_or_else(|| Skip::new("missing foreword-lupa model hash"))?;
+    let command_cache = TranscriptCache {
+        root: cache_root.clone(),
+        model_hash: finetuned_hash.to_string(),
+    };
     let (eligible, correct) = score_commands(
         [clean_dir.clone(), noisy_dir.clone()],
         [clean_rows, noisy_rows],
         &finetuned,
-        finetuned_hash,
-        &cache_root,
+        &command_cache,
         &pack,
         &registry,
         &vocab,
@@ -622,7 +625,11 @@ pub fn run() -> SuiteResult {
                 let model_hash = model_hashes[model_index]
                     .as_deref()
                     .ok_or_else(|| Skip::new(format!("missing {} model hash", id.name())))?;
-                let wer = evaluate_libri(rows, dir, &model, model_hash, &cache_root)?;
+                let cache = TranscriptCache {
+                    root: cache_root.clone(),
+                    model_hash: model_hash.to_string(),
+                };
+                let wer = evaluate_libri(rows, dir, &model, &cache)?;
                 wer_values[model_index][split_index] = Some(wer);
                 out.push(
                     metric_id,

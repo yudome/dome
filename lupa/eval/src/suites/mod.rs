@@ -1,10 +1,10 @@
 use crate::gates::AccuracyUnit;
 
 pub mod ears_suites;
+pub mod grounding;
 pub mod intents;
 pub mod llm;
 pub mod stt_eval;
-pub mod tts;
 pub mod vision;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +17,11 @@ pub enum Suite {
     Icon,
     Intents,
     Llm,
-    Tts,
+    ScreenSpotV2,
+    ScreenSpotPro,
+    OSworldG,
+    UiVision,
+    Grounding,
     All,
 }
 
@@ -32,7 +36,11 @@ impl Suite {
             "icon" => Self::Icon,
             "intents" => Self::Intents,
             "llm" => Self::Llm,
-            "tts" => Self::Tts,
+            "screenspot-v2" | "screenspot_v2" => Self::ScreenSpotV2,
+            "screenspot-pro" | "screenspot_pro" => Self::ScreenSpotPro,
+            "osworld-g" | "osworld_g" => Self::OSworldG,
+            "ui-vision" | "ui_vision" => Self::UiVision,
+            "grounding" => Self::Grounding,
             "all" => Self::All,
             _ => return None,
         })
@@ -48,7 +56,11 @@ impl Suite {
             Self::Icon => "icon",
             Self::Intents => "intents",
             Self::Llm => "llm",
-            Self::Tts => "tts",
+            Self::ScreenSpotV2 => "screenspot-v2",
+            Self::ScreenSpotPro => "screenspot-pro",
+            Self::OSworldG => "osworld-g",
+            Self::UiVision => "ui-vision",
+            Self::Grounding => "grounding",
             Self::All => "all",
         }
     }
@@ -63,10 +75,20 @@ impl Suite {
             Suite::Icon,
             Suite::Intents,
             Suite::Llm,
-            Suite::Tts,
+            Suite::ScreenSpotV2,
+            Suite::ScreenSpotPro,
+            Suite::OSworldG,
+            Suite::UiVision,
+        ];
+        const GROUNDING: &[Suite] = &[
+            Suite::ScreenSpotV2,
+            Suite::ScreenSpotPro,
+            Suite::OSworldG,
+            Suite::UiVision,
         ];
         match self {
             Self::All => ALL,
+            Self::Grounding => GROUNDING,
             _ => std::slice::from_ref(ALL.iter().find(|suite| **suite == self).unwrap()),
         }
     }
@@ -213,7 +235,11 @@ pub fn run_one(suite: Suite) -> SuiteResult {
         Suite::Icon => vision::run_icon(),
         Suite::Intents => intents::run(),
         Suite::Llm => llm::run(),
-        Suite::Tts => tts::run(),
+        Suite::ScreenSpotV2 => grounding::run_screenspot_v2(),
+        Suite::ScreenSpotPro => grounding::run_screenspot_pro(),
+        Suite::OSworldG => grounding::run_osworld_g(),
+        Suite::UiVision => grounding::run_ui_vision(),
+        Suite::Grounding => unreachable!(),
         Suite::All => unreachable!(),
     }
 }
