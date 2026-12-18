@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
-use lupa_omni::{Config, LlamaOmni};
+use lupa_omni::{AskOptions, Config, LlamaOmni};
 use lupa_stream::{Modality, OmniModel, TokenGroupItem, crop_tokens};
 
 fn parse_wav(path: &Path) -> (u32, Vec<f32>) {
@@ -162,4 +162,35 @@ fn gemma4_e2b_audio_and_crop_question_cpu() {
         "unexpected answer: {answer}"
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore]
+fn gemma4_e2b_grammar_click_or_done_cpu() {
+    let grammar = r#"root ::= "click #" [0-9]+ | "done""#;
+    let config = Config {
+        n_gpu_layers: 0,
+        n_ctx: 512,
+        threads: 4,
+        max_new_tokens: 8,
+        ..Default::default()
+    };
+    let omni = LlamaOmni::new(config).expect("load llama/mtmd");
+    let answer = omni
+        .ask_with(
+            "Reply in the required format: click #<number> for the Save button #3, or done if no click is needed. Which one?",
+            AskOptions {
+                grammar: Some(grammar.to_string()),
+                max_new: 8,
+            },
+        )
+        .expect("ask");
+    let errs = omni.take_errors();
+    assert!(errs.is_empty(), "errors: {errs:?}");
+    println!("grammar answer: {answer}");
+    let valid = answer == "done"
+        || answer
+            .strip_prefix("click #")
+            .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()));
+    assert!(valid, "invalid grammar answer: {answer:?}");
 }

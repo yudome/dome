@@ -12,6 +12,19 @@ pub enum mtmd_bitmap {}
 pub enum mtmd_input_chunks {}
 pub enum mtmd_input_chunk {}
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct lupa_omni_vram {
+    pub required_bytes: u64,
+    pub free_bytes: u64,
+    pub model_bytes: u64,
+    pub context_bytes: u64,
+    pub compute_bytes: u64,
+    pub mmproj_bytes: u64,
+    pub devices: i32,
+    pub rc: i32,
+}
+
 pub type ggml_log_callback = Option<unsafe extern "C" fn(c_int, *const c_char, *mut c_void)>;
 pub type mtmd_helper_post_decode_callback =
     Option<unsafe extern "C" fn(*const c_void, *mut c_void) -> i32>;
@@ -126,8 +139,20 @@ pub const GGML_TYPE_F16: i32 = 1;
 pub const LLAMA_FLASH_ATTN_TYPE_AUTO: i32 = -1;
 pub const LLAMA_PROCESS_TYPE_DECODE: i32 = 1;
 pub const MTMD_INPUT_CHUNK_TYPE_TEXT: i32 = 0;
+pub const MTMD_INPUT_CHUNK_TYPE_IMAGE: i32 = 1;
 
 unsafe extern "C" {
+    pub fn lupa_omni_estimate_vram(
+        model_path: *const c_char,
+        mmproj_path: *const c_char,
+        n_ctx: u32,
+        n_batch: u32,
+        n_ubatch: u32,
+        n_gpu_layers: i32,
+        threads: i32,
+        image_max_tokens: i32,
+        out: *mut lupa_omni_vram,
+    ) -> i32;
     pub fn ggml_backend_load_all();
     pub fn llama_backend_init();
     pub fn llama_log_set(cb: ggml_log_callback, ud: *mut c_void);
@@ -144,12 +169,15 @@ unsafe extern "C" {
     ) -> *mut llama_context;
     pub fn llama_free(ctx: *mut llama_context);
     pub fn llama_n_ctx(ctx: *const llama_context) -> u32;
+    pub fn llama_n_ubatch(ctx: *const llama_context) -> u32;
+    pub fn llama_get_causal_attn(ctx: *const llama_context) -> bool;
     pub fn llama_model_get_vocab(model: *const llama_model) -> *const llama_vocab;
     pub fn llama_model_is_recurrent(model: *const llama_model) -> bool;
     pub fn llama_model_is_hybrid(model: *const llama_model) -> bool;
     pub fn llama_get_memory(ctx: *const llama_context) -> *mut c_void;
     pub fn llama_memory_seq_rm(mem: *mut c_void, seq: i32, p0: i32, p1: i32) -> bool;
     pub fn llama_memory_seq_add(mem: *mut c_void, seq: i32, p0: i32, p1: i32, delta: i32);
+    pub fn llama_memory_seq_pos_max(mem: *mut c_void, seq: i32) -> i32;
     pub fn llama_memory_can_shift(mem: *mut c_void) -> bool;
     pub fn llama_memory_clear(mem: *mut c_void, data: bool);
     pub fn llama_state_seq_get_size(ctx: *mut llama_context, seq: i32) -> usize;
@@ -180,9 +208,13 @@ unsafe extern "C" {
     pub fn llama_sampler_chain_init(params: llama_sampler_chain_params) -> *mut llama_sampler;
     pub fn llama_sampler_chain_add(chain: *mut llama_sampler, smpl: *mut llama_sampler);
     pub fn llama_sampler_init_greedy() -> *mut llama_sampler;
+    pub fn llama_sampler_init_grammar(
+        vocab: *const llama_vocab,
+        grammar_str: *const c_char,
+        grammar_root: *const c_char,
+    ) -> *mut llama_sampler;
     pub fn llama_sampler_sample(smpl: *mut llama_sampler, ctx: *mut llama_context, idx: i32)
     -> i32;
-    pub fn llama_sampler_accept(smpl: *mut llama_sampler, tok: i32);
     pub fn llama_sampler_free(smpl: *mut llama_sampler);
     pub fn llama_vocab_is_eog(vocab: *const llama_vocab, tok: i32) -> bool;
     pub fn llama_token_to_piece(
@@ -201,6 +233,10 @@ unsafe extern "C" {
     ) -> *mut mtmd_context;
     pub fn mtmd_free(ctx: *mut mtmd_context);
     pub fn mtmd_get_audio_sample_rate(ctx: *const mtmd_context) -> i32;
+    pub fn mtmd_decode_use_non_causal(
+        ctx: *const mtmd_context,
+        chunk: *const mtmd_input_chunk,
+    ) -> bool;
     pub fn mtmd_helper_log_set(cb: ggml_log_callback, ud: *mut c_void);
     pub fn mtmd_bitmap_init(nx: u32, ny: u32, data: *const u8) -> *mut mtmd_bitmap;
     pub fn mtmd_bitmap_init_from_audio(n: usize, data: *const f32) -> *mut mtmd_bitmap;
@@ -213,6 +249,7 @@ unsafe extern "C" {
         idx: usize,
     ) -> *const mtmd_input_chunk;
     pub fn mtmd_input_chunk_get_type(chunk: *const mtmd_input_chunk) -> i32;
+    pub fn mtmd_input_chunk_get_n_tokens(chunk: *const mtmd_input_chunk) -> usize;
     pub fn mtmd_tokenize_from_parts(
         ctx: *const mtmd_context,
         out: *mut mtmd_input_chunks,

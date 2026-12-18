@@ -5,9 +5,9 @@ mod linked {
     use std::ptr;
     use std::sync::Once;
 
-    use crate::Config;
     use crate::backend::{Backend, Part, PosRange};
     use crate::ffi::*;
+    use crate::{Config, OmniError, VramEstimate, VRAM_MARGIN_BYTES};
 
     unsafe extern "C" fn quiet_log(level: c_int, text: *const c_char, _ud: *mut c_void) {
         if level >= 3 && !text.is_null() {
@@ -16,6 +16,68 @@ mod linked {
                 libc::write(2, text as *const c_void, len);
             }
         }
+    }
+
+    fn ensure_init() {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| unsafe {
+            ggml_backend_load_all();
+            llama_backend_init();
+            llama_log_set(Some(quiet_log), ptr::null_mut());
+            mtmd_helper_log_set(Some(quiet_log), ptr::null_mut());
+        });
+    }
+
+    pub fn estimate_vram(config: &Config) -> Result<VramEstimate, OmniError> {
+        ensure_init();
+        if config.n_gpu_layers <= 0 {
+            return Ok(VramEstimate {
+                margin_bytes: VRAM_MARGIN_BYTES,
+                n_gpu_layers: config.n_gpu_layers,
+                n_ctx: config.n_ctx,
+                n_ubatch: config.n_ubatch,
+                image_max_tokens: config.image_max_tokens,
+                ..VramEstimate::default()
+            });
+        }
+        let model_path = CString::new(config.model_path.to_string_lossy().as_bytes())
+            .map_err(|_| OmniError::EstimateFailed("model path contains nul".to_string()))?;
+        let mmproj_path = CString::new(config.mmproj_path.to_string_lossy().as_bytes())
+            .map_err(|_| OmniError::EstimateFailed("mmproj path contains nul".to_string()))?;
+        let mut raw = lupa_omni_vram::default();
+        let rc = unsafe {
+            lupa_omni_estimate_vram(
+                model_path.as_ptr(),
+                mmproj_path.as_ptr(),
+                config.n_ctx,
+                config.n_batch,
+                config.n_ubatch,
+                config.n_gpu_layers,
+                config.threads,
+                config.image_max_tokens,
+                &mut raw,
+            )
+        };
+        if rc != 0 || raw.rc != 0 {
+            let code = if raw.rc != 0 { raw.rc } else { rc };
+            return Err(OmniError::EstimateFailed(format!(
+                "vram estimate failed (rc={code})"
+            )));
+        }
+        Ok(VramEstimate {
+            required_bytes: raw.required_bytes,
+            free_bytes: raw.free_bytes,
+            margin_bytes: VRAM_MARGIN_BYTES,
+            model_bytes: raw.model_bytes,
+            context_bytes: raw.context_bytes,
+            compute_bytes: raw.compute_bytes,
+            mmproj_bytes: raw.mmproj_bytes,
+            devices: raw.devices.max(0) as u32,
+            n_gpu_layers: config.n_gpu_layers,
+            n_ctx: config.n_ctx,
+            n_ubatch: config.n_ubatch,
+            image_max_tokens: config.image_max_tokens,
+        })
     }
 
     struct Cleanup {
@@ -49,37 +111,71 @@ mod linked {
         audio_rate: u32,
         can_shift: bool,
         recurrent: bool,
+        last_image_tokens: u32,
     }
 
     unsafe impl Send for LlamaBackend {}
 
+    fn make_sampler(
+        vocab: *const llama_vocab,
+        grammar: Option<&str>,
+    ) -> Result<*mut llama_sampler, String> {
+        unsafe {
+            let sparams = llama_sampler_chain_default_params();
+            let sampler = llama_sampler_chain_init(sparams);
+            if sampler.is_null() {
+                return Err("failed to create sampler".to_string());
+            }
+            if let Some(grammar) = grammar {
+                let grammar_str = match CString::new(grammar) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        llama_sampler_free(sampler);
+                        return Err("grammar contains nul".to_string());
+                    }
+                };
+                let root = CString::new("root").unwrap();
+                let grammar_sampler =
+                    llama_sampler_init_grammar(vocab, grammar_str.as_ptr(), root.as_ptr());
+                if grammar_sampler.is_null() {
+                    llama_sampler_free(sampler);
+                    return Err("failed to parse grammar".to_string());
+                }
+                llama_sampler_chain_add(sampler, grammar_sampler);
+            }
+            llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
+            Ok(sampler)
+        }
+    }
+
     impl LlamaBackend {
-        pub fn load(config: &Config) -> Result<Self, String> {
-            static INIT: Once = Once::new();
-            INIT.call_once(|| unsafe {
-                ggml_backend_load_all();
-                llama_backend_init();
-                llama_log_set(Some(quiet_log), ptr::null_mut());
-                mtmd_helper_log_set(Some(quiet_log), ptr::null_mut());
-            });
+        pub fn load(config: &Config) -> Result<Self, OmniError> {
+            ensure_init();
+            if config.n_gpu_layers > 0 {
+                let estimate = estimate_vram(config)?;
+                if estimate.devices > 0 && !estimate.fits() {
+                    return Err(OmniError::InsufficientVram(estimate));
+                }
+            }
             let model_path = CString::new(config.model_path.to_string_lossy().as_bytes())
-                .map_err(|_| "model path contains nul".to_string())?;
+                .map_err(|_| OmniError::Load("model path contains nul".to_string()))?;
             let mmproj_path = CString::new(config.mmproj_path.to_string_lossy().as_bytes())
-                .map_err(|_| "mmproj path contains nul".to_string())?;
+                .map_err(|_| OmniError::Load("mmproj path contains nul".to_string()))?;
             unsafe {
                 let mut mparams = llama_model_default_params();
                 mparams.n_gpu_layers = config.n_gpu_layers;
                 let model = llama_model_load_from_file(model_path.as_ptr(), mparams);
                 if model.is_null() {
-                    return Err(format!(
+                    return Err(OmniError::Load(format!(
                         "failed to load model {}",
                         config.model_path.display()
-                    ));
+                    )));
                 }
                 let mut cparams = llama_context_default_params();
                 cparams.n_ctx = config.n_ctx;
                 cparams.n_batch = config.n_batch;
                 cparams.n_ubatch = config.n_ubatch;
+                cparams.n_outputs_max = 1;
                 cparams.n_threads = config.threads;
                 cparams.n_threads_batch = config.threads;
                 cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
@@ -92,46 +188,79 @@ mod linked {
                 let ctx = llama_init_from_model(model, cparams);
                 if ctx.is_null() {
                     llama_model_free(model);
-                    return Err("failed to create llama context".to_string());
+                    return Err(OmniError::Load(
+                        "failed to create llama context".to_string(),
+                    ));
                 }
+                let mem = llama_get_memory(ctx);
                 let mut mmparams = mtmd_context_params_default();
                 mmparams.use_gpu = config.n_gpu_layers != 0;
                 mmparams.print_timings = false;
                 mmparams.n_threads = config.threads;
                 mmparams.warmup = config.warmup;
-                let mctx = mtmd_init_from_file(mmproj_path.as_ptr(), model, mmparams);
+                mmparams.image_max_tokens = config.image_max_tokens;
+                let mut mctx = mtmd_init_from_file(mmproj_path.as_ptr(), model, mmparams);
                 if mctx.is_null() {
                     llama_free(ctx);
                     llama_model_free(model);
-                    return Err(format!(
+                    return Err(OmniError::Load(format!(
                         "failed to load mmproj {}",
                         config.mmproj_path.display()
-                    ));
+                    )));
+                }
+                let n_ubatch = llama_n_ubatch(ctx) as i32;
+                let mixed = mem.is_null() || !llama_get_causal_attn(ctx);
+                let non_causal = mtmd_decode_use_non_causal(mctx, ptr::null());
+                if config.image_max_tokens > 0 && (mixed || non_causal) {
+                    let cap = if mixed { n_ubatch / 2 } else { n_ubatch };
+                    if config.image_max_tokens > cap {
+                        eprintln!(
+                            "lupa-omni: cap image_max_tokens (original={}) to {} (n_ubatch={}) because {}",
+                            config.image_max_tokens,
+                            cap,
+                            n_ubatch,
+                            if mixed {
+                                "the model processes the prompt in one ubatch"
+                            } else {
+                                "model needs non-causal attention on image"
+                            }
+                        );
+                        mmparams.image_max_tokens = cap;
+                        mtmd_free(mctx);
+                        mctx = mtmd_init_from_file(mmproj_path.as_ptr(), model, mmparams);
+                        if mctx.is_null() {
+                            llama_free(ctx);
+                            llama_model_free(model);
+                            return Err(OmniError::Load(format!(
+                                "failed to load mmproj {}",
+                                config.mmproj_path.display()
+                            )));
+                        }
+                    }
                 }
                 let vocab = llama_model_get_vocab(model);
-                let mem = llama_get_memory(ctx);
                 let can_shift = llama_memory_can_shift(mem);
                 let recurrent = llama_model_is_recurrent(model) || llama_model_is_hybrid(model);
                 let audio_rate = {
                     let r = mtmd_get_audio_sample_rate(mctx);
                     if r > 0 { r as u32 } else { 16000 }
                 };
-                let sparams = llama_sampler_chain_default_params();
-                let sampler = llama_sampler_chain_init(sparams);
-                if sampler.is_null() {
-                    mtmd_free(mctx);
-                    llama_free(ctx);
-                    llama_model_free(model);
-                    return Err("failed to create sampler".to_string());
-                }
-                llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
+                let sampler = match make_sampler(vocab, None) {
+                    Ok(sampler) => sampler,
+                    Err(error) => {
+                        mtmd_free(mctx);
+                        llama_free(ctx);
+                        llama_model_free(model);
+                        return Err(OmniError::Load(error));
+                    }
+                };
                 let batch = llama_batch_ext_init(ctx);
                 if batch.is_null() {
                     llama_sampler_free(sampler);
                     mtmd_free(mctx);
                     llama_free(ctx);
                     llama_model_free(model);
-                    return Err("failed to create batch".to_string());
+                    return Err(OmniError::Load("failed to create batch".to_string()));
                 }
                 Ok(Self {
                     model,
@@ -146,6 +275,7 @@ mod linked {
                     audio_rate,
                     can_shift,
                     recurrent,
+                    last_image_tokens: 0,
                 })
             }
         }
@@ -170,6 +300,10 @@ mod linked {
 
         fn n_ctx(&self) -> u32 {
             unsafe { llama_n_ctx(self.ctx) }
+        }
+
+        fn last_image_tokens(&self) -> u32 {
+            self.last_image_tokens
         }
 
         fn can_shift(&self) -> bool {
@@ -295,6 +429,9 @@ mod linked {
                 for i in 0..count {
                     let chunk = mtmd_input_chunks_get(chunks, i);
                     let ty = mtmd_input_chunk_get_type(chunk);
+                    if ty == MTMD_INPUT_CHUNK_TYPE_IMAGE {
+                        self.last_image_tokens = mtmd_input_chunk_get_n_tokens(chunk) as u32;
+                    }
                     let mut new_n_past = self.n_past;
                     let rc = if ty == MTMD_INPUT_CHUNK_TYPE_TEXT {
                         mtmd_helper_eval_chunk_single(
@@ -349,6 +486,14 @@ mod linked {
             }
         }
 
+        fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String> {
+            let sampler = make_sampler(self.vocab, grammar)?;
+            let old = self.sampler;
+            self.sampler = sampler;
+            unsafe { llama_sampler_free(old) };
+            Ok(())
+        }
+
         fn token_piece(&self, tok: u32) -> Vec<u8> {
             unsafe {
                 let mut len: usize = 256;
@@ -374,10 +519,6 @@ mod linked {
 
         fn is_eog(&self, tok: u32) -> bool {
             unsafe { llama_vocab_is_eog(self.vocab, tok as i32) }
-        }
-
-        fn accept(&mut self, tok: u32) {
-            unsafe { llama_sampler_accept(self.sampler, tok as i32) }
         }
 
         fn decode_token(&mut self, tok: u32) -> Result<(), String> {
@@ -419,6 +560,10 @@ mod linked {
             self.n_past = pos;
         }
 
+        fn seq_pos_max(&self) -> i32 {
+            unsafe { llama_memory_seq_pos_max(self.mem, 0) }
+        }
+
         fn state_save(&mut self) -> Vec<u8> {
             unsafe {
                 let size = llama_state_seq_get_size(self.ctx, 0);
@@ -449,18 +594,34 @@ mod linked {
 }
 
 #[cfg(all(feature = "llama", lupa_has_llama))]
-pub use linked::LlamaBackend;
+pub use linked::{LlamaBackend, estimate_vram};
 
 #[cfg(not(all(feature = "llama", lupa_has_llama)))]
 mod stub {
-    use crate::Config;
     use crate::backend::{Backend, Part, PosRange};
+    use crate::{Config, OmniError, VramEstimate, VRAM_MARGIN_BYTES};
 
     pub struct LlamaBackend;
 
+    pub fn estimate_vram(config: &Config) -> Result<VramEstimate, OmniError> {
+        if config.n_gpu_layers <= 0 {
+            return Ok(VramEstimate {
+                margin_bytes: VRAM_MARGIN_BYTES,
+                n_gpu_layers: config.n_gpu_layers,
+                n_ctx: config.n_ctx,
+                n_ubatch: config.n_ubatch,
+                image_max_tokens: config.image_max_tokens,
+                ..VramEstimate::default()
+            });
+        }
+        Err(OmniError::EstimateFailed(
+            "lupa-omni built without libllama/libmtmd; set LUPA_LLAMA_MTMD_DIR to the llama-mtmd runtime and enable feature `llama`".to_string(),
+        ))
+    }
+
     impl LlamaBackend {
-        pub fn load(_config: &Config) -> Result<Self, String> {
-            Err("lupa-omni built without libllama/libmtmd; set LUPA_LLAMA_MTMD_DIR to the llama-mtmd runtime and enable feature `llama`".to_string())
+        pub fn load(_config: &Config) -> Result<Self, OmniError> {
+            Err(OmniError::Load("lupa-omni built without libllama/libmtmd; set LUPA_LLAMA_MTMD_DIR to the llama-mtmd runtime and enable feature `llama`".to_string()))
         }
     }
 
@@ -469,6 +630,9 @@ mod stub {
             16000
         }
         fn n_ctx(&self) -> u32 {
+            0
+        }
+        fn last_image_tokens(&self) -> u32 {
             0
         }
         fn can_shift(&self) -> bool {
@@ -488,13 +652,19 @@ mod stub {
         fn sample(&mut self) -> Result<u32, String> {
             Err("llama backend unavailable".to_string())
         }
+        fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String> {
+            if grammar.is_some() {
+                Err("llama backend unavailable".to_string())
+            } else {
+                Ok(())
+            }
+        }
         fn token_piece(&self, _tok: u32) -> Vec<u8> {
             Vec::new()
         }
         fn is_eog(&self, _tok: u32) -> bool {
             true
         }
-        fn accept(&mut self, _tok: u32) {}
         fn decode_token(&mut self, _tok: u32) -> Result<(), String> {
             Err("llama backend unavailable".to_string())
         }
@@ -506,6 +676,9 @@ mod stub {
             0
         }
         fn set_n_past(&mut self, _pos: i32) {}
+        fn seq_pos_max(&self) -> i32 {
+            -1
+        }
         fn state_save(&mut self) -> Vec<u8> {
             Vec::new()
         }
@@ -517,4 +690,4 @@ mod stub {
 }
 
 #[cfg(not(all(feature = "llama", lupa_has_llama)))]
-pub use stub::LlamaBackend;
+pub use stub::{LlamaBackend, estimate_vram};

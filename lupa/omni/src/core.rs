@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use lupa_stream::{CancelFlag, DecodeStatus, KvCache, KvEntry, KvPolicy, Modality, TokenGroupItem};
 
@@ -10,8 +10,10 @@ pub const SUMMARY_PROMPT: &str = "You maintain the rolling memory of a live desk
 
 pub const DEFAULT_SUMMARY_MAX_TOKENS: u32 = 512;
 pub const DEFAULT_SUMMARY_INTERVAL_NS: u64 = 60_000_000_000;
-pub const DEFAULT_COMPACT_FRACTION: f32 = 0.85;
-pub const DEFAULT_COMPACT_RETAIN_NS: u64 = 120_000_000_000;
+pub const DEFAULT_COMPACT_SOFT_FRACTION: f32 = 0.70;
+pub const DEFAULT_COMPACT_HARD_FRACTION: f32 = 0.90;
+pub const DEFAULT_COMPACT_QUIET_NS: u64 = 5_000_000_000;
+pub const DEFAULT_COMPACT_RETAIN_NS: u64 = 60_000_000_000;
 const SUMMARY_PENDING_TOKENS: usize = 1024;
 const SUMMARY_INPUT_CHAR_BUDGET: usize = 6000;
 
@@ -34,7 +36,9 @@ pub struct CoreConfig {
     pub decode_tokens_per_call: u32,
     pub summary_max_tokens: u32,
     pub summary_interval_ns: u64,
-    pub compact_fraction: f32,
+    pub compact_soft_fraction: f32,
+    pub compact_hard_fraction: f32,
+    pub compact_quiet_ns: u64,
     pub compact_retain_ns: u64,
 }
 
@@ -46,7 +50,9 @@ impl Default for CoreConfig {
             decode_tokens_per_call: 1,
             summary_max_tokens: DEFAULT_SUMMARY_MAX_TOKENS,
             summary_interval_ns: DEFAULT_SUMMARY_INTERVAL_NS,
-            compact_fraction: DEFAULT_COMPACT_FRACTION,
+            compact_soft_fraction: DEFAULT_COMPACT_SOFT_FRACTION,
+            compact_hard_fraction: DEFAULT_COMPACT_HARD_FRACTION,
+            compact_quiet_ns: DEFAULT_COMPACT_QUIET_NS,
             compact_retain_ns: DEFAULT_COMPACT_RETAIN_NS,
         }
     }
@@ -60,6 +66,19 @@ pub struct CompactionReport {
     pub retained_items: usize,
     pub summary_chars: usize,
     pub elapsed_ms: f64,
+    pub slices: u32,
+}
+
+struct CompactionState {
+    at_ns: u64,
+    cutoff: u64,
+    initialized: bool,
+    position_before: i32,
+    retained: Vec<HistoryRecord>,
+    next: usize,
+    retained_items: usize,
+    work: Duration,
+    slices: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +134,8 @@ pub struct Core<B: Backend> {
     last_screen_key: Option<String>,
     memory_dirty: bool,
     compactions: Vec<CompactionReport>,
+    compaction: Option<CompactionState>,
+    last_user_transcript_ns: u64,
 }
 
 impl<B: Backend> Core<B> {
@@ -137,6 +158,8 @@ impl<B: Backend> Core<B> {
             last_screen_key: None,
             memory_dirty: false,
             compactions: Vec::new(),
+            compaction: None,
+            last_user_transcript_ns: 0,
         }
     }
 
@@ -150,7 +173,13 @@ impl<B: Backend> Core<B> {
                 .latest_summary
                 .as_ref()
                 .map_or(0, |s| s.text.chars().count()),
+            compacting: self.compaction.is_some(),
+            last_image_tokens: self.backend.last_image_tokens(),
         }
+    }
+
+    pub fn compaction_pending(&self) -> bool {
+        self.compaction.is_some()
     }
 
     pub fn take_compactions(&mut self) -> Vec<CompactionReport> {
@@ -214,14 +243,6 @@ impl<B: Backend> Core<B> {
         {
             self.now_ns = self.now_ns.max(t);
         }
-        let n_ctx = self.backend.n_ctx();
-        if n_ctx > 0 {
-            let fraction = self.config.compact_fraction.clamp(0.1, 0.99);
-            let threshold = (n_ctx as f32 * fraction) as i32;
-            if self.backend.n_past() >= threshold {
-                self.compact()?;
-            }
-        }
         self.ensure_prefix()?;
         let group_start = self.backend.n_past();
 
@@ -261,6 +282,12 @@ impl<B: Backend> Core<B> {
         if let Some(last) = sorted_items.last() {
             self.now_ns = self.now_ns.max(last.t_ns);
         }
+        for (t, text) in &texts {
+            if is_user_transcript(text) {
+                self.last_user_transcript_ns = self.last_user_transcript_ns.max(*t);
+            }
+        }
+        self.maybe_start_compaction();
 
         let first_item = |m: Modality| {
             sorted_items
@@ -365,6 +392,9 @@ impl<B: Backend> Core<B> {
             });
             if is_transcript(text) {
                 self.transcripts.push((*t, text.clone()));
+                if is_user_transcript(text) {
+                    self.last_user_transcript_ns = self.last_user_transcript_ns.max(*t);
+                }
                 self.memory_dirty = true;
             } else {
                 let key = normalize_screen(text);
@@ -450,8 +480,136 @@ impl<B: Backend> Core<B> {
                 }
                 self.pending_summary.extend(newly);
             }
+            self.sync_n_past_to_tail();
         }
         self.maybe_flush_summary()?;
+        self.maybe_start_compaction();
+        Ok(())
+    }
+
+    fn sync_n_past_to_tail(&mut self) {
+        let tail_next = self.backend.seq_pos_max().saturating_add(1);
+        if tail_next < self.backend.n_past() {
+            self.backend.set_n_past(tail_next);
+        }
+    }
+
+    fn maybe_start_compaction(&mut self) {
+        if self.compaction.is_some() {
+            return;
+        }
+        let n_ctx = self.backend.n_ctx();
+        if n_ctx == 0 {
+            return;
+        }
+        let hard = self.config.compact_hard_fraction.clamp(0.1, 0.99);
+        let soft = self.config.compact_soft_fraction.clamp(0.1, hard);
+        let fraction = self.backend.n_past() as f32 / n_ctx as f32;
+        let idle = self.generation.is_none()
+            && self.now_ns.saturating_sub(self.last_user_transcript_ns)
+                >= self.config.compact_quiet_ns;
+        if fraction >= hard || (fraction >= soft && idle) {
+            let at_ns = self.now_ns;
+            let cutoff = at_ns.saturating_sub(self.config.compact_retain_ns);
+            self.compaction = Some(CompactionState {
+                at_ns,
+                cutoff,
+                initialized: false,
+                position_before: self.backend.n_past(),
+                retained: Vec::new(),
+                next: 0,
+                retained_items: 0,
+                work: Duration::ZERO,
+                slices: 0,
+            });
+        }
+    }
+
+    pub fn compaction_slice(&mut self, budget: Duration) -> Result<(), String> {
+        let Some(initialized) = self.compaction.as_ref().map(|s| s.initialized) else {
+            return Ok(());
+        };
+        if !initialized {
+            let slice_start = Instant::now();
+            if self.generation.is_some() {
+                self.finish_gen();
+            }
+            self.refresh_summary(false, false)?;
+            let position_before = self.backend.n_past();
+            let cutoff = self
+                .compaction
+                .as_ref()
+                .map(|s| s.cutoff)
+                .unwrap_or(self.now_ns);
+            let retained: Vec<HistoryRecord> = self
+                .history
+                .iter()
+                .filter(|r| r.t_ns >= cutoff)
+                .cloned()
+                .collect();
+            self.backend.clear();
+            self.segments.clear();
+            self.kv = KvCache::new();
+            self.prefix_evaluated = false;
+            self.ensure_prefix()?;
+            if let Some(summary) = self.latest_summary.clone() {
+                let rendered = render_summary(&summary);
+                self.backend
+                    .eval_parts(&[Part::Text(rendered)], false, false)?;
+            }
+            let state = self.compaction.as_mut().expect("compaction state");
+            state.initialized = true;
+            state.position_before = position_before;
+            state.retained = retained;
+            state.work += slice_start.elapsed();
+            state.slices += 1;
+            return Ok(());
+        }
+        let mut state = self.compaction.take().expect("compaction state");
+        let slice_start = Instant::now();
+        let start_next = state.next;
+        while state.next < state.retained.len() {
+            let rec = state.retained[state.next].clone();
+            let text = format!("\n[sec {:.3}] {}", secs(rec.t_ns), rec.text);
+            match self.backend.eval_parts(&[Part::Text(text)], false, false) {
+                Ok(_) => {
+                    state.next += 1;
+                    state.retained_items += 1;
+                }
+                Err(e) => {
+                    state.work += slice_start.elapsed();
+                    state.slices += 1;
+                    self.last_error = Some(e.clone());
+                    return Err(e);
+                }
+            }
+            if state.next > start_next && slice_start.elapsed() >= budget {
+                break;
+            }
+        }
+        state.work += slice_start.elapsed();
+        state.slices += 1;
+        if state.next >= state.retained.len() {
+            self.segments.sort_by_key(|s| s.lo);
+            let cutoff = state.cutoff;
+            self.history.retain(|r| r.t_ns >= cutoff);
+            let position_after = self.backend.n_past();
+            let summary_chars = self
+                .latest_summary
+                .as_ref()
+                .map_or(0, |s| s.text.chars().count());
+            self.compactions.push(CompactionReport {
+                at_ns: state.at_ns,
+                position_before: state.position_before,
+                position_after,
+                retained_items: state.retained_items,
+                summary_chars,
+                elapsed_ms: state.work.as_secs_f64() * 1000.0,
+                slices: state.slices,
+            });
+        } else {
+            self.compaction = Some(state);
+        }
         Ok(())
     }
 
@@ -459,29 +617,19 @@ impl<B: Backend> Core<B> {
         if self.pending_summary.is_empty() {
             return Ok(());
         }
-        let min_t = self
-            .pending_summary
-            .iter()
-            .map(|p| p.0)
-            .min()
-            .unwrap_or(0);
-        let max_t = self
-            .pending_summary
-            .iter()
-            .map(|p| p.0)
-            .max()
-            .unwrap_or(0);
+        let min_t = self.pending_summary.iter().map(|p| p.0).min().unwrap_or(0);
+        let max_t = self.pending_summary.iter().map(|p| p.0).max().unwrap_or(0);
         let chars: usize = self.pending_summary.iter().map(|p| p.1.len()).sum();
         let due = max_t.saturating_sub(min_t) >= self.config.summary_interval_ns
             || chars.div_ceil(4) >= SUMMARY_PENDING_TOKENS
             || self.config.summary_interval_ns == 0;
         if due {
-            self.refresh_summary(true)?;
+            self.refresh_summary(true, true)?;
         }
         Ok(())
     }
 
-    fn refresh_summary(&mut self, inject_kv: bool) -> Result<(), String> {
+    fn refresh_summary(&mut self, inject_kv: bool, allow_model: bool) -> Result<(), String> {
         let max_chars = (self.config.summary_max_tokens.max(64) as usize) * 4;
         let transcript_budget = max_chars.saturating_mul(2) / 3;
         let transcript_block = build_transcript_block(&self.transcripts, transcript_budget);
@@ -492,7 +640,11 @@ impl<B: Backend> Core<B> {
         let (fit_block, overflow, full_screen) =
             build_screen_block(&self.screen_events, screen_budget);
         let screen_block = if overflow {
-            self.condense_screen_events(&transcript_block, &full_screen, screen_budget)
+            if allow_model {
+                self.condense_screen_events(&transcript_block, &full_screen, screen_budget)
+            } else {
+                truncate_chars_keep_tail(&full_screen, screen_budget)
+            }
         } else {
             fit_block
         };
@@ -561,7 +713,7 @@ impl<B: Backend> Core<B> {
             truncate_chars_keep_tail(&prev, SUMMARY_INPUT_CHAR_BUDGET / 4),
             truncate_chars_keep_tail(full_screen, SUMMARY_INPUT_CHAR_BUDGET),
         );
-        match self.ask_raw(&question, self.config.summary_max_tokens, None) {
+        match self.ask_raw(&question, self.config.summary_max_tokens, None, None) {
             Ok(answer) => {
                 let condensed = truncate_chars(answer.text.trim(), budget);
                 if condensed.is_empty() {
@@ -572,76 +724,6 @@ impl<B: Backend> Core<B> {
             }
             Err(_) => truncate_chars_keep_tail(full_screen, budget),
         }
-    }
-
-    fn compact(&mut self) -> Result<(), String> {
-        let started = Instant::now();
-        let at_ns = self.now_ns;
-        let cutoff = at_ns.saturating_sub(self.config.compact_retain_ns);
-        for rec in self.history.iter_mut() {
-            if rec.t_ns < cutoff {
-                rec.summarized = true;
-            }
-        }
-        self.refresh_summary(false)?;
-        let position_before = self.backend.n_past();
-        if self.generation.is_some() {
-            self.finish_gen();
-        }
-        self.backend.clear();
-        self.segments.clear();
-        self.kv = KvCache::new();
-        self.prefix_evaluated = false;
-        self.ensure_prefix()?;
-        if let Some(summary) = self.latest_summary.clone() {
-            let rendered = render_summary(&summary);
-            self.backend
-                .eval_parts(&[Part::Text(rendered)], false, false)?;
-        }
-        let recent: Vec<HistoryRecord> = self
-            .history
-            .iter()
-            .filter(|r| r.t_ns >= cutoff)
-            .cloned()
-            .collect();
-        let mut retained_items = 0usize;
-        for rec in &recent {
-            let text = format!("\n[sec {:.3}] {}", secs(rec.t_ns), rec.text);
-            let range = self
-                .backend
-                .eval_parts(&[Part::Text(text)], false, false)?;
-            if range.end > range.start {
-                let tokens = (range.end - range.start) as u32;
-                self.segments.push(Segment {
-                    t_ns: rec.t_ns,
-                    modality: Modality::Text,
-                    lo: range.start,
-                    hi: range.end,
-                });
-                self.kv.push(KvEntry {
-                    t_ns: rec.t_ns,
-                    modality: Modality::Text,
-                    tokens,
-                });
-                retained_items += 1;
-            }
-        }
-        self.segments.sort_by_key(|s| s.lo);
-        self.history.retain(|r| r.t_ns >= cutoff);
-        let position_after = self.backend.n_past();
-        let summary_chars = self
-            .latest_summary
-            .as_ref()
-            .map_or(0, |s| s.text.chars().count());
-        self.compactions.push(CompactionReport {
-            at_ns,
-            position_before,
-            position_after,
-            retained_items,
-            summary_chars,
-            elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-        });
-        Ok(())
     }
 
     fn pick_segment(&self, t_ns: u64, modality: Modality, exact_only: bool) -> Option<usize> {
@@ -767,7 +849,6 @@ impl<B: Backend> Core<B> {
                     return DecodeStatus::Done;
                 }
             };
-            self.backend.accept(tok);
             if self.backend.is_eog(tok) {
                 self.finish_gen();
                 return DecodeStatus::Done;
@@ -801,10 +882,20 @@ impl<B: Backend> Core<B> {
         max_new: u32,
         cancel: Option<&CancelFlag>,
     ) -> Result<AskResult, String> {
+        self.ask_with(question, max_new, cancel, None)
+    }
+
+    pub fn ask_with(
+        &mut self,
+        question: &str,
+        max_new: u32,
+        cancel: Option<&CancelFlag>,
+        grammar: Option<&str>,
+    ) -> Result<AskResult, String> {
         if !self.pending_summary.is_empty() || self.memory_dirty {
-            self.refresh_summary(true)?;
+            self.refresh_summary(true, true)?;
         }
-        self.ask_raw(question, max_new, cancel)
+        self.ask_raw(question, max_new, cancel, grammar)
     }
 
     fn ask_raw(
@@ -812,6 +903,7 @@ impl<B: Backend> Core<B> {
         question: &str,
         max_new: u32,
         cancel: Option<&CancelFlag>,
+        grammar: Option<&str>,
     ) -> Result<AskResult, String> {
         if self.generation.is_some() {
             self.finish_gen();
@@ -824,6 +916,12 @@ impl<B: Backend> Core<B> {
             question.trim()
         );
         if let Err(e) = self.backend.eval_parts(&[Part::Text(prompt)], false, true) {
+            let _ = self.rollback_to(base, snap);
+            return Err(e);
+        }
+        if let Some(grammar) = grammar
+            && let Err(e) = self.backend.set_grammar(Some(grammar))
+        {
             let _ = self.rollback_to(base, snap);
             return Err(e);
         }
@@ -841,7 +939,6 @@ impl<B: Backend> Core<B> {
                     break;
                 }
             };
-            self.backend.accept(tok);
             if self.backend.is_eog(tok) {
                 break;
             }
@@ -855,6 +952,12 @@ impl<B: Backend> Core<B> {
                 err = Some(e);
                 break;
             }
+        }
+        if grammar.is_some()
+            && let Err(e) = self.backend.set_grammar(None)
+            && err.is_none()
+        {
+            err = Some(e);
         }
         let rollback_ok = self.rollback_to(base, snap);
         if let Some(e) = err {
@@ -878,6 +981,10 @@ fn is_transcript(text: &str) -> bool {
     ["user:", "lupa:", "assistant:", "voice:", "[voice]"]
         .iter()
         .any(|prefix| lower.starts_with(prefix))
+}
+
+fn is_user_transcript(text: &str) -> bool {
+    text.trim_start().to_ascii_lowercase().starts_with("user:")
 }
 
 fn render_summary(summary: &SummaryRecord) -> String {
@@ -943,6 +1050,16 @@ fn normalize_screen(text: &str) -> String {
         }
     } else {
         trimmed
+    };
+    let rest = if let Some(tail) = rest.strip_prefix('t') {
+        let digits = tail.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            tail[digits..].trim_start()
+        } else {
+            rest
+        }
+    } else {
+        rest
     };
     rest.to_ascii_lowercase()
 }
@@ -1041,6 +1158,8 @@ mod tests {
         gen_idx: usize,
         decoded: Vec<u32>,
         snapshot_mem: Vec<i32>,
+        grammars: Vec<Option<String>>,
+        last_image_tokens: u32,
     }
 
     impl FakeBackend {
@@ -1066,6 +1185,8 @@ mod tests {
                 gen_idx: 0,
                 decoded: Vec::new(),
                 snapshot_mem: Vec::new(),
+                grammars: Vec::new(),
+                last_image_tokens: 0,
             }
         }
 
@@ -1093,6 +1214,9 @@ mod tests {
         fn n_ctx(&self) -> u32 {
             self.n_ctx
         }
+        fn last_image_tokens(&self) -> u32 {
+            self.last_image_tokens
+        }
         fn can_shift(&self) -> bool {
             self.shift
         }
@@ -1106,6 +1230,15 @@ mod tests {
             logits_last: bool,
         ) -> Result<PosRange, String> {
             self.evals.push((parts.to_vec(), add_special, logits_last));
+            if self.pos > 0 && !self.kv.is_empty() {
+                let last = *self.kv.iter().max().expect("kv max");
+                assert_eq!(
+                    last,
+                    self.pos - 1,
+                    "non-consecutive kv tail: last={last} pos={}",
+                    self.pos
+                );
+            }
             if logits_last {
                 self.gen_idx = 0;
             }
@@ -1115,7 +1248,11 @@ mod tests {
                 count += match p {
                     Part::Text(t) => t.len().div_ceil(4).max(1) as i32,
                     Part::Audio(pcm) => (pcm.len() / 640) as i32,
-                    Part::Image { w, h, .. } => (w.div_ceil(14) * h.div_ceil(14)) as i32,
+                    Part::Image { w, h, .. } => {
+                        let tokens = (w.div_ceil(14) * h.div_ceil(14)) as i32;
+                        self.last_image_tokens = tokens as u32;
+                        tokens
+                    }
                 };
             }
             for _ in 0..count {
@@ -1132,13 +1269,16 @@ mod tests {
             self.gen_idx += 1;
             Ok(tok)
         }
+        fn set_grammar(&mut self, grammar: Option<&str>) -> Result<(), String> {
+            self.grammars.push(grammar.map(str::to_string));
+            Ok(())
+        }
         fn token_piece(&self, tok: u32) -> Vec<u8> {
             self.pieces.get(&tok).cloned().unwrap_or_default()
         }
         fn is_eog(&self, tok: u32) -> bool {
             tok == 0
         }
-        fn accept(&mut self, _tok: u32) {}
         fn decode_token(&mut self, tok: u32) -> Result<(), String> {
             self.decoded.push(tok);
             self.kv.push(self.pos);
@@ -1165,6 +1305,9 @@ mod tests {
         }
         fn set_n_past(&mut self, pos: i32) {
             self.pos = pos;
+        }
+        fn seq_pos_max(&self) -> i32 {
+            self.kv.iter().max().copied().unwrap_or(-1)
         }
         fn state_save(&mut self) -> Vec<u8> {
             self.saves += 1;
@@ -1404,7 +1547,7 @@ mod tests {
             )],
         )
         .unwrap();
-        core.refresh_summary(true).unwrap();
+        core.refresh_summary(true, true).unwrap();
         let base = core.backend().n_past();
         let segs_before = core.segments().to_vec();
         let a = core.ask("where is the Save button?", 8, None).unwrap();
@@ -1438,7 +1581,7 @@ mod tests {
             )],
         )
         .unwrap();
-        core.refresh_summary(true).unwrap();
+        core.refresh_summary(true, true).unwrap();
         let base = core.backend().n_past();
         let kv_before = core.backend().kv.clone();
         let a = core.ask("question", 8, None).unwrap();
@@ -1449,6 +1592,24 @@ mod tests {
         assert_eq!(core.backend().n_past(), base);
         assert_eq!(core.backend().kv, kv_before);
         assert!(core.backend().rms.is_empty());
+    }
+
+    #[test]
+    fn ask_with_grammar_sets_clears_and_disables_thinking() {
+        let grammar = r#"root ::= "done""#;
+        let mut core = Core::new(FakeBackend::new(), CoreConfig::default());
+        let result = core.ask_with("press save", 4, None, Some(grammar)).unwrap();
+        assert_eq!(result.text, "hello world");
+        assert!(result.rollback_ok);
+        let backend = core.backend();
+        assert_eq!(backend.grammars, vec![Some(grammar.to_string()), None]);
+        let prompt = backend.last_eval_text();
+        assert!(prompt.contains("<|turn>model\n"));
+        assert!(!prompt.contains("<|think|>"));
+        assert!(!prompt.contains("<|channel>thought"));
+        let plain = core.ask("plain", 4, None).unwrap();
+        assert_eq!(plain.text, "hello world");
+        assert_eq!(core.backend().grammars.len(), 2);
     }
 
     #[test]
@@ -1546,8 +1707,16 @@ mod tests {
             .expect("screen section");
         assert!(tpos < spos, "transcripts must precede screen events");
         assert!(summary.text.contains("user: Project Phoenix"));
-        assert!(summary.text.contains("[sec 1.0] [t=1] screen: Save button bottom right"));
-        assert!(core.transcripts.iter().any(|(_, t)| t == "user: Project Phoenix"));
+        assert!(
+            summary
+                .text
+                .contains("[sec 1.0] [t=1] screen: Save button bottom right")
+        );
+        assert!(
+            core.transcripts
+                .iter()
+                .any(|(_, t)| t == "user: Project Phoenix")
+        );
         let injected = core
             .backend()
             .evals
@@ -1580,14 +1749,17 @@ mod tests {
         .unwrap();
         for i in 0..6u64 {
             let t_ns = (i + 1) * 1_000_000_000;
-            let text = format!("[t={}] screen changed event number {i} with enough words to overflow", i + 1);
+            let text = format!(
+                "[t={}] screen changed event number {i} with enough words to overflow",
+                i + 1
+            );
             core.prefill(
                 &[item(t_ns, Modality::Text, 5)],
                 vec![staged(t_ns, StagedPayload::Text(text))],
             )
             .unwrap();
         }
-        core.refresh_summary(true).unwrap();
+        core.refresh_summary(true, true).unwrap();
         let prompt = core
             .backend()
             .evals
@@ -1615,7 +1787,9 @@ mod tests {
     #[test]
     fn compaction_triggers_and_preserves_summary_and_recent_items() {
         let config = CoreConfig {
-            compact_fraction: 0.5,
+            compact_soft_fraction: 0.5,
+            compact_hard_fraction: 0.99,
+            compact_quiet_ns: 0,
             compact_retain_ns: 5_000_000_000,
             summary_interval_ns: 3_600_000_000_000,
             ..CoreConfig::default()
@@ -1632,7 +1806,14 @@ mod tests {
                 vec![staged(t_ns, StagedPayload::Text(text))],
             )
             .unwrap();
-            if !core.compactions().is_empty() {
+            if core.compaction_pending() {
+                core.compaction_slice(Duration::ZERO).unwrap();
+                assert!(core.compaction_pending());
+                let mid = core.ask("mid compaction", 4, None).unwrap();
+                assert_eq!(mid.text, "hello world");
+                while core.compaction_pending() {
+                    core.compaction_slice(Duration::ZERO).unwrap();
+                }
                 trigger_tick = Some(t);
                 break;
             }
@@ -1641,12 +1822,13 @@ mod tests {
         let report = core.compactions()[0].clone();
         assert!(report.position_before >= 600);
         assert!(report.position_after < report.position_before);
-        assert_eq!(report.retained_items, 5);
+        assert_eq!(report.retained_items, 6);
+        assert!(report.slices > 1);
         assert!(report.summary_chars > 0);
         assert!(report.elapsed_ms >= 0.0);
         assert_eq!(core.backend().clears, 1);
         let summary = core.latest_summary.as_ref().expect("summary");
-        assert!(summary.text.contains(&format!("user: tick {}", trigger - 6)));
+        assert!(summary.text.contains(&format!("user: tick {trigger}")));
         assert_eq!(core.history.len(), 6);
         assert!(
             core.history
@@ -1661,9 +1843,9 @@ mod tests {
             .expect("prefix re-prefill");
         let after_prefix = &core.backend().evals[prefix_idx + 1..];
         assert!(
-            matches!(after_prefix[0].0.first(), Some(Part::Text(t)) if t.contains("[SUMMARY") && t.contains(&format!("user: tick {}", trigger - 6)))
+            matches!(after_prefix[0].0.first(), Some(Part::Text(t)) if t.contains("[SUMMARY") && t.contains(&format!("user: tick {trigger}")))
         );
-        for kept in (trigger - 5)..trigger {
+        for kept in (trigger - 5)..=trigger {
             let needle = format!("[sec {}.000] user: tick {kept}", kept);
             assert!(
                 after_prefix.iter().any(|(parts, _, _)| {
@@ -1673,5 +1855,145 @@ mod tests {
             );
         }
         assert!(core.backend().n_past() < 600);
+    }
+
+    #[test]
+    fn eviction_during_sliced_compaction_keeps_tail_consecutive() {
+        let config = CoreConfig {
+            compact_soft_fraction: 0.3,
+            compact_hard_fraction: 0.99,
+            compact_quiet_ns: 0,
+            compact_retain_ns: 2_000_000_000,
+            summary_interval_ns: 3_600_000_000_000,
+            ..CoreConfig::default()
+        };
+        let mut backend = FakeBackend::new();
+        backend.n_ctx = 400;
+        let mut core = Core::new(backend, config);
+        let policy = KvPolicy {
+            sink_tokens: 0,
+            text_audio_window_ns: 1_000_000_000,
+            vision_window_ns: 1_000_000_000,
+            hard_cap_tokens: 100_000,
+        };
+        let mut t = 0u64;
+        while !core.compaction_pending() && t < 100 {
+            let t_ns = t * 1_000_000_000;
+            let text = format!("screen tick {t}");
+            core.prefill(
+                &[item(t_ns, Modality::Text, 5)],
+                vec![staged(t_ns, StagedPayload::Text(text))],
+            )
+            .unwrap();
+            t += 1;
+        }
+        assert!(core.compaction_pending());
+        core.compaction_slice(Duration::ZERO).unwrap();
+        let mut saw_pending_after_slice = false;
+        while core.compaction_pending() && t < 200 {
+            let t_ns = t * 1_000_000_000;
+            let text = format!("new tick {t}");
+            core.prefill(
+                &[item(t_ns, Modality::Text, 5)],
+                vec![staged(t_ns, StagedPayload::Text(text))],
+            )
+            .unwrap();
+            core.evict_at(t_ns, &policy).unwrap();
+            core.compaction_slice(Duration::ZERO).unwrap();
+            if core.compaction_pending() {
+                saw_pending_after_slice = true;
+            }
+            t += 1;
+        }
+        assert!(saw_pending_after_slice);
+        assert!(!core.compactions().is_empty());
+    }
+
+    #[test]
+    fn soft_compaction_waits_for_idle_and_hard_trigger_ignores_it() {
+        let config = CoreConfig {
+            compact_soft_fraction: 0.3,
+            compact_hard_fraction: 0.9,
+            compact_quiet_ns: 5_000_000_000,
+            compact_retain_ns: 10_000_000_000,
+            ..CoreConfig::default()
+        };
+        let mut backend = FakeBackend::new();
+        backend.n_ctx = 400;
+        let mut core = Core::new(backend, config);
+        let mut saw_soft_blocked = false;
+        let mut triggered_at = None;
+        for t in 0..80u64 {
+            let t_ns = t * 1_000_000_000;
+            let text = format!("user: recent {t}");
+            core.prefill(
+                &[item(t_ns, Modality::Text, 5)],
+                vec![staged(t_ns, StagedPayload::Text(text))],
+            )
+            .unwrap();
+            let pos = core.stats().n_past;
+            if core.compaction_pending() {
+                triggered_at = Some((t, pos));
+                break;
+            }
+            if (120..360).contains(&pos) {
+                saw_soft_blocked = true;
+            }
+        }
+        let (t, pos) = triggered_at.expect("hard trigger");
+        assert!(saw_soft_blocked);
+        assert!(pos >= 360, "hard trigger at {pos} on tick {t}");
+    }
+
+    #[test]
+    fn soft_compaction_waits_for_decode_idle() {
+        let config = CoreConfig {
+            compact_soft_fraction: 0.3,
+            compact_hard_fraction: 0.99,
+            compact_quiet_ns: 0,
+            compact_retain_ns: 10_000_000_000,
+            ..CoreConfig::default()
+        };
+        let mut backend = FakeBackend::new();
+        backend.n_ctx = 400;
+        let mut core = Core::new(backend, config);
+        for t in 0..60u64 {
+            let t_ns = t * 1_000_000_000;
+            let text = format!("screen state {t}");
+            core.prefill(
+                &[item(t_ns, Modality::Text, 5)],
+                vec![staged(t_ns, StagedPayload::Text(text))],
+            )
+            .unwrap();
+            let pos = core.stats().n_past;
+            if pos >= 120 {
+                core.generation = Some(GenState {
+                    base: pos,
+                    snap: None,
+                    remaining: 4,
+                });
+                core.prefill(
+                    &[item(t_ns + 1_000_000_000, Modality::Text, 5)],
+                    vec![staged(
+                        t_ns + 1_000_000_000,
+                        StagedPayload::Text("screen busy".to_string()),
+                    )],
+                )
+                .unwrap();
+                assert!(!core.compaction_pending());
+                core.generation = None;
+                core.prefill(
+                    &[item(t_ns + 2_000_000_000, Modality::Text, 5)],
+                    vec![staged(
+                        t_ns + 2_000_000_000,
+                        StagedPayload::Text("screen idle".to_string()),
+                    )],
+                )
+                .unwrap();
+                assert!(core.compaction_pending());
+                break;
+            }
+        }
+        assert!(core.compaction_pending());
     }
 }
