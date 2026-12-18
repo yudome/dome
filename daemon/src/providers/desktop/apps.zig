@@ -1,9 +1,13 @@
 const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const inotify = @import("../../lib/sys/watch.zig");
 const execmod = @import("../../lib/sys/exec.zig");
+const json = @import("../../lib/text/json.zig");
+const rank = @import("../../lib/text/rank.zig");
+const catalogue = @import("../launcher/catalogue.zig");
 
 const settle_ms = 400;
 
@@ -34,6 +38,11 @@ pub const EntryOut = struct {
 	comment: []const u8,
 };
 
+pub const Launch = struct {
+	ctx: *anyopaque,
+	run: *const fn (*anyopaque, []const u8) void,
+};
+
 pub const Apps = struct {
 	allocator: Allocator,
 	io: Io,
@@ -43,6 +52,8 @@ pub const Apps = struct {
 	entries: std.ArrayListUnmanaged(Entry) = .empty,
 	changed_ctx: ?*anyopaque = null,
 	changed: ?*const fn (*anyopaque) void = null,
+	launch: ?Launch = null,
+	@"error": []u8 = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Apps {
 		const self = try allocator.create(Apps);
@@ -56,8 +67,69 @@ pub const Apps = struct {
 		return self;
 	}
 
+	pub const commands = [_]catalog.Command(Apps){
+		.{ .spec = .{ .name = "open", .summary = "Launch an app by exact name, id or best match", .args = &.{catalog.s("open")}, .safety = .safe }, .run = cmdOpen },
+	};
+
 	pub fn provider(self: *Apps) hubmod.Provider {
 		return hubmod.Provider.of(Apps, "apps", self);
+	}
+
+	pub fn onLaunch(self: *Apps, launch: Launch) void {
+		self.launch = launch;
+	}
+
+	fn cmdOpen(self: *Apps, value: json.Value) void {
+		if (json.field(value, "open") == null) return;
+		self.open(json.textAt(value, "open"));
+	}
+
+	fn open(self: *Apps, query: []const u8) void {
+		const needle = std.mem.trim(u8, query, " \t\r\n");
+		var matched: ?[]u8 = null;
+
+		if (needle.len > 0) {
+			var arena = std.heap.ArenaAllocator.init(self.allocator);
+			defer arena.deinit();
+
+			self.mutex.lockUncancelable(self.io);
+			if (matchApp(arena.allocator(), self.entries.items, needle)) |index| {
+				matched = self.allocator.dupe(u8, self.entries.items[index].id) catch null;
+			}
+			self.mutex.unlock(self.io);
+		}
+
+		if (matched) |id| {
+			defer self.allocator.free(id);
+			if (self.launch) |launch| {
+				self.setError("");
+				launch.run(launch.ctx, id);
+				return;
+			}
+			self.setError("app launcher unavailable");
+			return;
+		}
+
+		if (needle.len == 0) {
+			self.setError("empty app name");
+			return;
+		}
+
+		const message = std.fmt.allocPrint(self.allocator, "no app matching \"{s}\"", .{needle}) catch return;
+		defer self.allocator.free(message);
+		self.setError(message);
+	}
+
+	fn setError(self: *Apps, message: []const u8) void {
+		const copy: []u8 = if (message.len == 0) &.{} else self.allocator.dupe(u8, message) catch &.{};
+
+		self.mutex.lockUncancelable(self.io);
+		const changed = !std.mem.eql(u8, self.@"error", copy);
+		if (self.@"error".len > 0) self.allocator.free(self.@"error");
+		self.@"error" = copy;
+		self.mutex.unlock(self.io);
+
+		if (changed) self.hub.publish();
 	}
 
 
@@ -282,9 +354,60 @@ pub const Apps = struct {
 				.comment = entry.comment,
 			}, .{})});
 		}
-		try writer.writeAll("}}");
+		try writer.writeAll("},\"error\":");
+		try json.encodeText(writer, self.@"error");
+		try writer.writeAll("}");
 	}
 };
+
+const Match = struct {
+	index: usize,
+	exact: bool,
+	score: f64,
+	name: []const u8,
+};
+
+fn betterMatch(a: Match, b: Match) bool {
+	if (a.exact != b.exact) return a.exact;
+	if (a.score != b.score) return a.score > b.score;
+	return std.mem.lessThan(u8, a.name, b.name);
+}
+
+fn matchApp(arena: Allocator, entries: []const Entry, query: []const u8) ?usize {
+	const needle = std.mem.trim(u8, query, " \t\r\n");
+	if (needle.len == 0) return null;
+
+	var best: ?Match = null;
+
+	for (entries, 0..) |entry, index| {
+		if (catalogue.isIgnored(entry.id)) continue;
+		if (catalogue.isDropped(entry.id)) continue;
+
+		const name = catalogue.nameAlias(entry.id, entry.name);
+		const keywords = [_][]const u8{entry.id};
+		const exact = eqlTrimmedIgnoreCase(entry.id, needle) or
+			eqlTrimmedIgnoreCase(entry.name, needle) or
+			eqlTrimmedIgnoreCase(entry.wmclass, needle);
+		const score = rank.rowScore(arena, name, &keywords, needle);
+		if (!exact and score == null) continue;
+
+		const candidate: Match = .{
+			.index = index,
+			.exact = exact,
+			.score = score orelse 0,
+			.name = name,
+		};
+
+		if (best == null or betterMatch(candidate, best.?)) best = candidate;
+	}
+
+	return if (best) |choice| choice.index else null;
+}
+
+fn eqlTrimmedIgnoreCase(text: []const u8, needle: []const u8) bool {
+	const trimmed = std.mem.trim(u8, text, " \t\r\n");
+	return trimmed.len > 0 and std.ascii.eqlIgnoreCase(trimmed, needle);
+}
 
 fn hasId(entries: []const Entry, id: []const u8) bool {
 	for (entries) |entry| {
@@ -292,6 +415,42 @@ fn hasId(entries: []const Entry, id: []const u8) bool {
 	}
 
 	return false;
+}
+
+const LaunchRecorder = struct {
+	buf: [64]u8 = undefined,
+	len: usize = 0,
+	calls: usize = 0,
+
+	fn run(ctx: *anyopaque, id: []const u8) void {
+		const self: *LaunchRecorder = @ptrCast(@alignCast(ctx));
+		self.calls += 1;
+		const n = @min(id.len, self.buf.len);
+		@memcpy(self.buf[0..n], id[0..n]);
+		self.len = n;
+	}
+
+	fn last(self: *const LaunchRecorder) []const u8 {
+		return self.buf[0..self.len];
+	}
+};
+
+fn appendTestEntry(self: *Apps, spec: struct { id: []const u8, name: []const u8, wmclass: []const u8 = "" }) !void {
+	try self.entries.append(self.allocator, .{
+		.id = try self.allocator.dupe(u8, spec.id),
+		.name = try self.allocator.dupe(u8, spec.name),
+		.icon = try self.allocator.dupe(u8, "icon"),
+		.exec = try self.allocator.dupe(u8, "exec"),
+		.command = try self.allocator.dupe(u8, "exec"),
+		.wmclass = if (spec.wmclass.len > 0) try self.allocator.dupe(u8, spec.wmclass) else &.{},
+		.comment = &.{},
+	});
+}
+
+fn sendOpen(apps: *Apps, a: Allocator, query: []const u8) !void {
+	var map: std.json.ObjectMap = .empty;
+	try map.put(a, "open", .{ .string = query });
+	apps.cmdOpen(.{ .object = map });
 }
 
 test "the desktop scan walks nested dirs, skips hidden entries and stops at the depth limit" {
@@ -355,4 +514,72 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 		try std.testing.expectEqualStrings("Top App", entry.name);
 		try std.testing.expectEqualStrings("/bin/top", entry.command);
 	}
+}
+
+test "the apps open command matches exact, fuzzy and ambiguous and reports no match" {
+	const io = std.testing.io;
+	const allocator = std.testing.allocator;
+
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+
+	const self = try Apps.create(allocator, io, &hub);
+	defer {
+		for (self.entries.items) |entry| self.freeEntry(entry);
+		self.entries.deinit(allocator);
+		if (self.@"error".len > 0) allocator.free(self.@"error");
+		self.scratch.deinit();
+		allocator.destroy(self);
+	}
+	try hub.add(self.provider());
+
+	try appendTestEntry(self, .{ .id = "foot", .name = "Foot Terminal", .wmclass = "foot" });
+	try appendTestEntry(self, .{ .id = "firefox", .name = "Mozilla Firefox", .wmclass = "firefox" });
+	try appendTestEntry(self, .{ .id = "image-viewer", .name = "Image Viewer" });
+	try appendTestEntry(self, .{ .id = "davinci", .name = "Davinci" });
+	try appendTestEntry(self, .{ .id = "gedit", .name = "Text Editor", .wmclass = "org.gnome.Example" });
+
+	var recorder: LaunchRecorder = .{};
+	self.onLaunch(.{ .ctx = &recorder, .run = LaunchRecorder.run });
+
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	try sendOpen(self, a, "  FOOT  ");
+	try std.testing.expectEqual(@as(usize, 1), recorder.calls);
+	try std.testing.expectEqualStrings("foot", recorder.last());
+
+	try sendOpen(self, a, "  mozilla firefox ");
+	try std.testing.expectEqual(@as(usize, 2), recorder.calls);
+	try std.testing.expectEqualStrings("firefox", recorder.last());
+
+	try sendOpen(self, a, " ORG.GNOME.EXAMPLE ");
+	try std.testing.expectEqual(@as(usize, 3), recorder.calls);
+	try std.testing.expectEqualStrings("gedit", recorder.last());
+
+	try sendOpen(self, a, "fire");
+	try std.testing.expectEqual(@as(usize, 4), recorder.calls);
+	try std.testing.expectEqualStrings("firefox", recorder.last());
+
+	try sendOpen(self, a, "vi");
+	try std.testing.expectEqual(@as(usize, 5), recorder.calls);
+	try std.testing.expectEqualStrings("image-viewer", recorder.last());
+
+	try sendOpen(self, a, " zzz ");
+	try std.testing.expectEqual(@as(usize, 5), recorder.calls);
+	var body = try hub.syncSnapshot(a);
+	var section = json.field((try json.parse(a, body)).value, "apps").?;
+	try std.testing.expectEqualStrings("no app matching \"zzz\"", json.textAt(section, "error"));
+
+	try sendOpen(self, a, "foot");
+	try std.testing.expectEqual(@as(usize, 6), recorder.calls);
+	try std.testing.expectEqualStrings("foot", recorder.last());
+	body = try hub.syncSnapshot(a);
+	section = json.field((try json.parse(a, body)).value, "apps").?;
+	try std.testing.expectEqualStrings("", json.textAt(section, "error"));
 }

@@ -1,8 +1,10 @@
 const std = @import("std");
 const linux = std.os.linux;
 const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const fmt = @import("../../lib/text/fmt.zig");
+const localtime = @import("../../lib/text/localtime.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const sock = @import("../../lib/sys/sock.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -34,6 +36,7 @@ const max_kind = 16;
 const max_tools = 16;
 const max_icon = 32;
 const max_ink_points = 2048;
+const max_memory_items = 50;
 const max_transcript = 4096;
 const max_partial = 1024;
 const max_send = 4096;
@@ -89,6 +92,25 @@ const Tool = struct {
 	label: []u8 = &.{},
 	icon: []u8 = &.{},
 	active: bool = false,
+};
+
+const MemoryKind = enum {
+	fact,
+	preference,
+	note,
+};
+
+const MemoryItem = struct {
+	id: i64 = 0,
+	kind: MemoryKind = .fact,
+	text: []u8 = &.{},
+	created: i64 = 0,
+};
+
+const Memory = struct {
+	count: i64 = 0,
+	paused: bool = false,
+	items: []MemoryItem = &.{},
 };
 
 const CommandArg = enum {
@@ -197,6 +219,7 @@ const Out = struct {
 	autonomous: bool,
 	commands: []CommandOut,
 	tools: []ToolOut,
+	memory: Memory,
 };
 
 const CursorUpdate = struct {
@@ -216,6 +239,11 @@ const CommandMethod = enum {
 	invoke,
 	tool,
 	ink,
+	memory_forget,
+	memory_forget_all,
+	memory_pause,
+	memory_resume,
+	memory_export,
 };
 
 const Update = struct {
@@ -237,6 +265,7 @@ const Update = struct {
 	autonomous: ?bool = null,
 	commands: ?[]Command = null,
 	tools: ?[]Tool = null,
+	memory: ?Memory = null,
 
 	fn deinit(self: *Update, allocator: Allocator) void {
 		if (self.transcript) |text| freeText(allocator, text);
@@ -247,8 +276,9 @@ const Update = struct {
 		if (self.strokes) |strokes| freeStrokes(allocator, strokes);
 		if (self.bubbles) |bubbles| freeBubbles(allocator, bubbles);
 		if (self.confirm) |confirm| freeConfirm(allocator, confirm);
-		if (self.commands) |commands| freeCommands(allocator, commands);
+		if (self.commands) |list| freeCommands(allocator, list);
 		if (self.tools) |tools| freeTools(allocator, tools);
+		if (self.memory) |memory| freeMemory(allocator, memory);
 	}
 };
 
@@ -281,8 +311,11 @@ pub const Lupa = struct {
 	bubbles: []Bubble = &.{},
 	confirm: ?Confirm = null,
 	autonomous: bool = false,
-	commands: []Command = &.{},
+	fast_commands: []Command = &.{},
 	tools: []Tool = &.{},
+	memory: Memory = .{},
+	catalog_sent: bool = false,
+	catalog_sent_version: u64 = 0,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Lupa {
 		const self = try allocator.create(Lupa);
@@ -295,6 +328,89 @@ pub const Lupa = struct {
 		};
 		self.cmd_path = try std.fmt.allocPrint(allocator, "{s}/lupa-cmd.sock", .{proc.runtimeDir(io, allocator)});
 		return self;
+	}
+
+	const specs = struct {
+		const state = catalog.Spec{ .name = "state", .summary = "Update the lupa snapshot from app state", .args = &.{catalog.o("state")}, .safety = .safe, .hidden = true };
+		const cursor = catalog.Spec{ .name = "cursor", .summary = "Update agent cursor positions", .args = &.{ catalog.s("id"), catalog.n("x"), catalog.n("y"), catalog.b("visible") }, .safety = .safe, .hidden = true };
+		const send = catalog.Spec{ .name = "send", .summary = "Send text to the lupa agent", .args = &.{catalog.s("send")}, .safety = .safe };
+		const listen = catalog.Spec{ .name = "listen", .summary = "Set or toggle voice listening", .args = &.{catalog.any("listen")}, .safety = .safe };
+		const confirm = catalog.Spec{ .name = "confirm", .summary = "Confirm or reject a pending action", .args = &.{ catalog.s("id"), catalog.b("yes") }, .safety = .safe };
+		const autonomy = catalog.Spec{ .name = "autonomy", .summary = "Enable or disable autonomous mode", .args = &.{catalog.b("autonomy")}, .safety = .safe };
+		const stop = catalog.Spec{ .name = "stop", .summary = "Stop current agent work", .args = &.{catalog.b("stop")}, .safety = .safe };
+		const kill = catalog.Spec{ .name = "kill", .summary = "Hard kill running agents", .args = &.{catalog.b("kill")}, .safety = .confirm };
+		const invoke = catalog.Spec{ .name = "invoke", .summary = "Invoke a voice UI action", .args = &.{catalog.s("invoke")}, .safety = .confirm };
+		const tool = catalog.Spec{ .name = "tool", .summary = "Toggle a tool button", .args = &.{ catalog.s("id"), catalog.b("on") }, .safety = .safe };
+		const ink = catalog.Spec{ .name = "ink", .summary = "Add a user ink stroke", .args = &.{catalog.a("points")}, .safety = .safe };
+		const memory_forget = catalog.Spec{ .name = "memory_forget", .summary = "Forget one memory item", .args = &.{catalog.ir("id", 0, null)}, .safety = .confirm };
+		const memory_forget_all = catalog.Spec{ .name = "memory_forget_all", .summary = "Forget all memory items", .args = &.{}, .safety = .confirm };
+		const memory_pause = catalog.Spec{ .name = "memory_pause", .summary = "Pause memory capture", .args = &.{}, .safety = .safe };
+		const memory_resume = catalog.Spec{ .name = "memory_resume", .summary = "Resume memory capture", .args = &.{}, .safety = .safe };
+		const memory_export = catalog.Spec{ .name = "memory_export", .summary = "Export memory to a document", .args = &.{}, .safety = .confirm };
+	};
+
+	pub const commands = [_]catalog.Command(Lupa){
+		.{ .spec = specs.send, .run = CommandHandler("send").run },
+		.{ .spec = specs.listen, .run = CommandHandler("listen").run },
+		.{ .spec = specs.confirm, .run = CommandHandler("confirm").run },
+		.{ .spec = specs.autonomy, .run = CommandHandler("autonomy").run },
+		.{ .spec = specs.stop, .run = CommandHandler("stop").run },
+		.{ .spec = specs.kill, .run = CommandHandler("kill").run },
+		.{ .spec = specs.invoke, .run = CommandHandler("invoke").run },
+		.{ .spec = specs.tool, .run = CommandHandler("tool").run },
+		.{ .spec = specs.ink, .run = CommandHandler("ink").run },
+		.{ .spec = specs.memory_forget, .run = CommandHandler("memory_forget").run },
+		.{ .spec = specs.memory_forget_all, .run = CommandHandler("memory_forget_all").run },
+		.{ .spec = specs.memory_pause, .run = CommandHandler("memory_pause").run },
+		.{ .spec = specs.memory_resume, .run = CommandHandler("memory_resume").run },
+		.{ .spec = specs.memory_export, .run = CommandHandler("memory_export").run },
+	};
+
+	pub const calls = [_]catalog.Call(Lupa){
+		.{ .spec = specs.state, .run = callState },
+		.{ .spec = specs.cursor, .run = callCursor },
+		.{ .spec = specs.send, .run = CallHandler("send").run },
+		.{ .spec = specs.listen, .run = CallHandler("listen").run },
+		.{ .spec = specs.confirm, .run = CallHandler("confirm").run },
+		.{ .spec = specs.autonomy, .run = CallHandler("autonomy").run },
+		.{ .spec = specs.stop, .run = CallHandler("stop").run },
+		.{ .spec = specs.kill, .run = CallHandler("kill").run },
+		.{ .spec = specs.invoke, .run = CallHandler("invoke").run },
+		.{ .spec = specs.tool, .run = CallHandler("tool").run },
+		.{ .spec = specs.ink, .run = CallHandler("ink").run },
+		.{ .spec = specs.memory_forget, .run = CallHandler("memory_forget").run },
+		.{ .spec = specs.memory_forget_all, .run = CallHandler("memory_forget_all").run },
+		.{ .spec = specs.memory_pause, .run = CallHandler("memory_pause").run },
+		.{ .spec = specs.memory_resume, .run = CallHandler("memory_resume").run },
+		.{ .spec = specs.memory_export, .run = CallHandler("memory_export").run },
+	};
+
+	fn CommandHandler(comptime name: []const u8) type {
+		return struct {
+			fn run(self: *Lupa, value: json.Value) void {
+				const field = json.field(value, name) orelse return;
+				self.applySingle(name, field, value) catch {};
+			}
+		};
+	}
+
+	fn CallHandler(comptime name: []const u8) type {
+		return struct {
+			fn run(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+				self.applySingle(name, args, null) catch |err| return err;
+				return allocator.dupe(u8, "{}");
+			}
+		};
+	}
+
+	fn callState(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		try self.applyState(args);
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn callCursor(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		try self.applyCursor(args);
+		return allocator.dupe(u8, "{}");
 	}
 
 	pub fn provider(self: *Lupa) hubmod.Provider {
@@ -343,6 +459,9 @@ pub const Lupa = struct {
 			};
 			const started = fmt.nowMs(self.io);
 			self.serve_pid.store(child.id orelse 0, .release);
+			self.mutex.lockUncancelable(self.io);
+			self.catalog_sent = false;
+			self.mutex.unlock(self.io);
 			self.setServeState(true, "");
 			const term = child.wait(self.io) catch |err| {
 				self.serve_pid.store(0, .release);
@@ -449,29 +568,22 @@ pub const Lupa = struct {
 	}
 
 	pub fn call(self: *Lupa, method: []const u8, args: json.Value, allocator: Allocator) ![]u8 {
-		if (std.mem.eql(u8, method, "state")) {
-			try self.applyState(args);
-		} else if (std.mem.eql(u8, method, "cursor")) {
-			try self.applyCursor(args);
-		} else {
-			const parsed = std.meta.stringToEnum(CommandMethod, method) orelse return error.UnknownMethod;
-			var command: std.json.ObjectMap = .empty;
-			defer command.deinit(allocator);
-			try command.put(allocator, @tagName(parsed), args);
-			try self.applyCommand(.{ .object = command });
+		return catalog.dispatchCall(Lupa, self, Lupa.calls, method, args, allocator);
+	}
+
+	fn applySingle(self: *Lupa, name: []const u8, field: json.Value, outer: ?json.Value) !void {
+		var map: std.json.ObjectMap = .empty;
+		defer map.deinit(self.allocator);
+		try map.put(self.allocator, name, field);
+		if (std.mem.eql(u8, name, "confirm") and field == .string) {
+			if (outer) |whole| if (json.field(whole, "yes")) |yes| try map.put(self.allocator, "yes", yes);
 		}
-		return allocator.dupe(u8, "{}");
-	}
-
-	pub fn onCommand(self: *Lupa, value: json.Value) void {
-		self.applyCommand(value) catch {};
-	}
-
-	fn applyCommand(self: *Lupa, value: json.Value) !void {
-		if (value != .object) return error.Invalid;
+		const value: json.Value = .{ .object = map };
 		var out: Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
-		const count = try writeCommand(value, &out.writer);
+		const export_path = if (json.field(value, "memory_export") != null) try memoryExportPath(self.io, self.allocator) else null;
+		defer if (export_path) |path| self.allocator.free(path);
+		const count = try writeCommand(value, &out.writer, export_path);
 		if (count == 0) return;
 		try out.writer.writeByte('\n');
 		if (!self.forward(out.written())) {
@@ -480,6 +592,27 @@ pub const Lupa = struct {
 			self.mutex.unlock(self.io);
 			self.hub.publish();
 		}
+	}
+
+	fn forwardCatalogue(self: *Lupa) void {
+		if (self.cmd_path.len == 0 or self.cmd_path.len >= 108) return;
+		const version = self.hub.commandsVersion();
+		self.mutex.lockUncancelable(self.io);
+		const already = self.catalog_sent and self.catalog_sent_version == version;
+		self.mutex.unlock(self.io);
+		if (already) return;
+		const body = self.hub.visibleCommands(self.allocator) catch return;
+		defer self.allocator.free(body);
+		var line: Writer.Allocating = .init(self.allocator);
+		defer line.deinit();
+		line.writer.writeAll("{\"catalog\":") catch return;
+		line.writer.writeAll(body) catch return;
+		line.writer.writeAll("}\n") catch return;
+		if (!self.forward(line.written())) return;
+		self.mutex.lockUncancelable(self.io);
+		self.catalog_sent = true;
+		self.catalog_sent_version = version;
+		self.mutex.unlock(self.io);
 	}
 
 	pub fn render(self: *Lupa, writer: *Writer) !void {
@@ -517,8 +650,8 @@ pub const Lupa = struct {
 			.ts_ms = bubble.ts_ms,
 		};
 
-		const commands = try arena.alloc(CommandOut, self.commands.len);
-		for (self.commands, 0..) |command, index| commands[index] = .{
+		const command_rows = try arena.alloc(CommandOut, self.fast_commands.len);
+		for (self.fast_commands, 0..) |command, index| command_rows[index] = .{
 			.id = command.id,
 			.label = command.label,
 			.phrases = command.phrases,
@@ -555,8 +688,9 @@ pub const Lupa = struct {
 				.deadlineMs = confirm.deadline_ms,
 			} else null,
 			.autonomous = self.autonomous,
-			.commands = commands,
+			.commands = command_rows,
 			.tools = tools,
+			.memory = self.memory,
 		};
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
@@ -622,9 +756,9 @@ pub const Lupa = struct {
 			self.confirm = update.confirm;
 			update.confirm = null;
 		}
-		if (update.commands) |commands| {
-			freeCommands(self.allocator, self.commands);
-			self.commands = commands;
+		if (update.commands) |next_commands| {
+			freeCommands(self.allocator, self.fast_commands);
+			self.fast_commands = next_commands;
 			update.commands = null;
 		}
 		if (update.tools) |tools| {
@@ -632,7 +766,13 @@ pub const Lupa = struct {
 			self.tools = tools;
 			update.tools = null;
 		}
+		if (update.memory) |memory| {
+			freeMemory(self.allocator, self.memory);
+			self.memory = memory;
+			update.memory = null;
+		}
 		self.mutex.unlock(self.io);
+		self.forwardCatalogue();
 		self.hub.publish();
 	}
 
@@ -708,8 +848,9 @@ pub const Lupa = struct {
 		freeStrokes(self.allocator, self.strokes);
 		freeBubbles(self.allocator, self.bubbles);
 		if (self.confirm) |confirm| freeConfirm(self.allocator, confirm);
-		freeCommands(self.allocator, self.commands);
+		freeCommands(self.allocator, self.fast_commands);
 		freeTools(self.allocator, self.tools);
+		freeMemory(self.allocator, self.memory);
 		self.transcript = &.{};
 		self.partial = &.{};
 		self.agents = &.{};
@@ -717,8 +858,9 @@ pub const Lupa = struct {
 		self.strokes = &.{};
 		self.bubbles = &.{};
 		self.confirm = null;
-		self.commands = &.{};
+		self.fast_commands = &.{};
 		self.tools = &.{};
+		self.memory = .{};
 		self.mutex.unlock(self.io);
 		self.scratch.deinit();
 	}
@@ -745,7 +887,23 @@ fn defaultServeLog(io: Io, allocator: Allocator) ![]u8 {
 	return std.fmt.allocPrint(allocator, "{s}/lupa/serve.log", .{proc.cacheHome(io, allocator)});
 }
 
-fn writeCommand(value: json.Value, writer: *Writer) !usize {
+fn memoryExportPath(io: Io, allocator: Allocator) ![]u8 {
+	const offset = localtime.offsetMs(io, allocator) orelse 0;
+	const date = try localtime.strftime(allocator, fmt.nowMs(io), offset, "%Y-%m-%d");
+	defer allocator.free(date);
+	return std.fmt.allocPrint(allocator, "{s}/Documents/lupa-memory-{s}.md", .{ proc.home(io, allocator), date });
+}
+
+fn actionField(field: json.Value) !void {
+	switch (field) {
+		.bool => |flag| if (!flag) return error.Invalid,
+		.null => {},
+		.object => |object| if (object.count() != 0) return error.Invalid,
+		else => return error.Invalid,
+	}
+}
+
+fn writeCommand(value: json.Value, writer: *Writer, export_path: ?[]const u8) !usize {
 	var count: usize = 0;
 	try writer.writeByte('{');
 
@@ -862,6 +1020,49 @@ fn writeCommand(value: json.Value, writer: *Writer) !usize {
 		count += 1;
 	}
 
+	if (json.field(value, "memory_forget")) |field| {
+		const id = if (field == .object)
+			try requiredInt(field, "id", 0, std.math.maxInt(i64))
+		else
+			try intValue(field, 0, std.math.maxInt(i64));
+		if (count > 0) try writer.writeByte(',');
+		try writer.writeAll("\"memory.forget\":{\"id\":");
+		try writer.print("{d}", .{id});
+		try writer.writeByte('}');
+		count += 1;
+	}
+
+	if (json.field(value, "memory_forget_all")) |field| {
+		try actionField(field);
+		if (count > 0) try writer.writeByte(',');
+		try writer.writeAll("\"memory.forget_all\":{}");
+		count += 1;
+	}
+
+	if (json.field(value, "memory_pause")) |field| {
+		try actionField(field);
+		if (count > 0) try writer.writeByte(',');
+		try writer.writeAll("\"memory.pause\":{}");
+		count += 1;
+	}
+
+	if (json.field(value, "memory_resume")) |field| {
+		try actionField(field);
+		if (count > 0) try writer.writeByte(',');
+		try writer.writeAll("\"memory.resume\":{}");
+		count += 1;
+	}
+
+	if (json.field(value, "memory_export")) |field| {
+		try actionField(field);
+		const path = export_path orelse return error.Invalid;
+		if (count > 0) try writer.writeByte(',');
+		try writer.writeAll("\"memory.export\":{\"path\":");
+		try json.encodeText(writer, path);
+		try writer.writeByte('}');
+		count += 1;
+	}
+
 	try writer.writeByte('}');
 	return count;
 }
@@ -914,6 +1115,7 @@ fn parseUpdate(allocator: Allocator, value: json.Value) !Update {
 	}
 	if (json.field(value, "commands")) |field| update.commands = try parseCommands(allocator, field);
 	if (json.field(value, "tools")) |field| update.tools = try parseTools(allocator, field);
+	if (json.field(value, "memory")) |field| update.memory = try parseMemory(allocator, field);
 
 	return update;
 }
@@ -1124,6 +1326,49 @@ fn parseTool(allocator: Allocator, value: json.Value) !Tool {
 	return tool;
 }
 
+fn parseMemory(allocator: Allocator, value: json.Value) !Memory {
+	if (value != .object) return error.Invalid;
+	var memory: Memory = .{};
+	errdefer freeMemory(allocator, memory);
+
+	memory.count = try requiredInt(value, "count", 0, std.math.maxInt(i64));
+	memory.paused = try boolValue(json.field(value, "paused") orelse return error.Invalid);
+	memory.items = try parseMemoryItems(allocator, json.field(value, "items") orelse return error.Invalid);
+	return memory;
+}
+
+fn parseMemoryItems(allocator: Allocator, value: json.Value) ![]MemoryItem {
+	if (value != .array) return error.Invalid;
+	const items = value.array.items;
+	if (items.len > max_memory_items) return error.Invalid;
+	if (items.len == 0) return &.{};
+
+	const list = try allocator.alloc(MemoryItem, items.len);
+	var count: usize = 0;
+	errdefer {
+		for (list[0..count]) |item| freeMemoryItem(allocator, item);
+		allocator.free(list);
+	}
+	for (items) |item| {
+		list[count] = try parseMemoryItem(allocator, item);
+		count += 1;
+	}
+	return list;
+}
+
+fn parseMemoryItem(allocator: Allocator, value: json.Value) !MemoryItem {
+	if (value != .object) return error.Invalid;
+	var item: MemoryItem = .{};
+	errdefer freeMemoryItem(allocator, item);
+
+	item.id = try requiredInt(value, "id", 0, std.math.maxInt(i64));
+	const kind = try requiredText(value, "kind", max_kind, false);
+	item.kind = std.meta.stringToEnum(MemoryKind, kind) orelse return error.Invalid;
+	item.text = try dupeText(allocator, try requiredText(value, "text", max_transcript, true));
+	item.created = try requiredInt(value, "created", 0, std.math.maxInt(i64));
+	return item;
+}
+
 fn parseBubbles(allocator: Allocator, value: json.Value) ![]Bubble {
 	if (value != .array) return error.Invalid;
 	const items = value.array.items;
@@ -1230,6 +1475,10 @@ fn checkText(text: []const u8, max: usize, allow_empty: bool) ![]const u8 {
 
 fn optInt(value: json.Value, key: []const u8, min: i64, max: i64) !?i64 {
 	const field = json.field(value, key) orelse return null;
+	return try intValue(field, min, max);
+}
+
+fn intValue(field: json.Value, min: i64, max: i64) !i64 {
 	const number: i64 = switch (field) {
 		.integer => |integer| integer,
 		.float => |float| block: {
@@ -1306,9 +1555,9 @@ fn freeCommand(allocator: Allocator, command: Command) void {
 	if (command.phrases.len > 0) allocator.free(command.phrases);
 }
 
-fn freeCommands(allocator: Allocator, commands: []Command) void {
-	for (commands) |command| freeCommand(allocator, command);
-	if (commands.len > 0) allocator.free(commands);
+fn freeCommands(allocator: Allocator, list: []Command) void {
+	for (list) |command| freeCommand(allocator, command);
+	if (list.len > 0) allocator.free(list);
 }
 
 fn freeTool(allocator: Allocator, tool: Tool) void {
@@ -1320,6 +1569,19 @@ fn freeTool(allocator: Allocator, tool: Tool) void {
 fn freeTools(allocator: Allocator, tools: []Tool) void {
 	for (tools) |tool| freeTool(allocator, tool);
 	if (tools.len > 0) allocator.free(tools);
+}
+
+fn freeMemoryItem(allocator: Allocator, item: MemoryItem) void {
+	freeText(allocator, item.text);
+}
+
+fn freeMemoryItems(allocator: Allocator, items: []MemoryItem) void {
+	for (items) |item| freeMemoryItem(allocator, item);
+	if (items.len > 0) allocator.free(items);
+}
+
+fn freeMemory(allocator: Allocator, memory: Memory) void {
+	freeMemoryItems(allocator, memory.items);
 }
 
 fn freeConfirm(allocator: Allocator, confirm: Confirm) void {
@@ -1410,12 +1672,12 @@ test "state merges partial updates and renders the snapshot shape" {
 	try std.testing.expectEqualStrings("send mail", json.textAt(confirm, "action"));
 	try std.testing.expectEqual(@as(i64, 123456), json.field(confirm, "deadlineMs").?.integer);
 
-	const commands = json.listAt(section, "commands");
-	try std.testing.expectEqual(@as(usize, 1), commands.len);
-	try std.testing.expectEqualStrings("Open", json.textAt(commands[0], "label"));
-	try std.testing.expectEqualStrings("open it", json.listAt(commands[0], "phrases")[0].string);
-	try std.testing.expectEqualStrings("target", json.textAt(commands[0], "arg"));
-	try std.testing.expect(json.flag(commands[0], "risky"));
+	const listed = json.listAt(section, "commands");
+	try std.testing.expectEqual(@as(usize, 1), listed.len);
+	try std.testing.expectEqualStrings("Open", json.textAt(listed[0], "label"));
+	try std.testing.expectEqualStrings("open it", json.listAt(listed[0], "phrases")[0].string);
+	try std.testing.expectEqualStrings("target", json.textAt(listed[0], "arg"));
+	try std.testing.expect(json.flag(listed[0], "risky"));
 
 	const tools = json.listAt(section, "tools");
 	try std.testing.expectEqual(@as(usize, 1), tools.len);
@@ -1428,6 +1690,77 @@ test "state merges partial updates and renders the snapshot shape" {
 	_ = try lupa.call("state", cleared_tools.value, a);
 	const after_clear = json.field((try json.parse(a, try hub.snapshot(a))).value, "lupa").?;
 	try std.testing.expectEqual(@as(usize, 0), json.listAt(after_clear, "tools").len);
+}
+
+test "memory state parses empty, unicode, 50 items and keeps last when missing" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	var hub: Hub = .{ .allocator = allocator, .io = io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+	var lupa: Lupa = .{
+		.allocator = allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
+	};
+	defer lupa.close();
+	try hub.add(lupa.provider());
+
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const empty = try json.parse(a, "{\"memory\":{\"count\":0,\"paused\":false,\"items\":[]}}");
+	_ = try lupa.call("state", empty.value, a);
+	var body = try hub.snapshot(a);
+	var memory = json.field(json.field((try json.parse(a, body)).value, "lupa").?, "memory").?;
+	try std.testing.expectEqual(@as(i64, 0), json.field(memory, "count").?.integer);
+	try std.testing.expect(!json.flag(memory, "paused"));
+	try std.testing.expectEqual(@as(usize, 0), json.listAt(memory, "items").len);
+
+	const unicode = try json.parse(a, "{\"memory\":{\"count\":1,\"paused\":true,\"items\":[{\"id\":7,\"kind\":\"preference\",\"text\":\"Prefers café — 日本語\",\"created\":1797530000}]}}");
+	_ = try lupa.call("state", unicode.value, a);
+	body = try hub.snapshot(a);
+	memory = json.field(json.field((try json.parse(a, body)).value, "lupa").?, "memory").?;
+	try std.testing.expectEqual(@as(i64, 1), json.field(memory, "count").?.integer);
+	try std.testing.expect(json.flag(memory, "paused"));
+	var items = json.listAt(memory, "items");
+	try std.testing.expectEqual(@as(usize, 1), items.len);
+	try std.testing.expectEqual(@as(i64, 7), json.field(items[0], "id").?.integer);
+	try std.testing.expectEqualStrings("preference", json.textAt(items[0], "kind"));
+	try std.testing.expectEqualStrings("Prefers café — 日本語", json.textAt(items[0], "text"));
+	try std.testing.expectEqual(@as(i64, 1797530000), json.field(items[0], "created").?.integer);
+
+	const missing = try json.parse(a, "{\"transcript\":\"no memory here\"}");
+	_ = try lupa.call("state", missing.value, a);
+	body = try hub.snapshot(a);
+	memory = json.field(json.field((try json.parse(a, body)).value, "lupa").?, "memory").?;
+	try std.testing.expectEqual(@as(i64, 1), json.field(memory, "count").?.integer);
+	try std.testing.expectEqual(@as(usize, 1), json.listAt(memory, "items").len);
+
+	var writer: Writer.Allocating = .init(a);
+	try writer.writer.writeAll("{\"memory\":{\"count\":50,\"paused\":false,\"items\":[");
+	for (0..max_memory_items) |index| {
+		if (index > 0) try writer.writer.writeByte(',');
+		const kind = if (index % 3 == 0) "fact" else if (index % 3 == 1) "preference" else "note";
+		try writer.writer.print("{{\"id\":{d},\"kind\":\"{s}\",\"text\":\"note {d}\",\"created\":{d}}}", .{ index + 1, kind, index, 1797530000 + index });
+	}
+	try writer.writer.writeAll("]}}");
+	_ = try lupa.call("state", (try json.parse(a, writer.written())).value, a);
+	body = try hub.snapshot(a);
+	memory = json.field(json.field((try json.parse(a, body)).value, "lupa").?, "memory").?;
+	try std.testing.expectEqual(@as(i64, 50), json.field(memory, "count").?.integer);
+	items = json.listAt(memory, "items");
+	try std.testing.expectEqual(@as(usize, max_memory_items), items.len);
+	try std.testing.expectEqual(@as(i64, 1), json.field(items[0], "id").?.integer);
+	try std.testing.expectEqualStrings("fact", json.textAt(items[0], "kind"));
+	try std.testing.expectEqualStrings("note 0", json.textAt(items[0], "text"));
+	try std.testing.expectEqual(@as(i64, 50), json.field(items[49], "id").?.integer);
+	try std.testing.expectEqualStrings("preference", json.textAt(items[49], "kind"));
 }
 
 test "commands stay until a state push omits them or clears them" {
@@ -1459,25 +1792,25 @@ test "commands stay until a state push omits them or clears them" {
 	_ = try lupa.call("state", omitted.value, a);
 
 	const body = try hub.snapshot(a);
-	var commands = json.listAt(json.field((try json.parse(a, body)).value, "lupa").?, "commands");
-	try std.testing.expectEqual(@as(usize, 2), commands.len);
-	try std.testing.expectEqualStrings("click", json.textAt(commands[0], "id"));
-	try std.testing.expectEqualStrings("target", json.textAt(commands[0], "arg"));
-	try std.testing.expectEqualStrings("type", json.textAt(commands[1], "id"));
-	try std.testing.expectEqualStrings("none", json.textAt(commands[1], "arg"));
-	try std.testing.expect(!json.flag(commands[1], "risky"));
+	var listed = json.listAt(json.field((try json.parse(a, body)).value, "lupa").?, "commands");
+	try std.testing.expectEqual(@as(usize, 2), listed.len);
+	try std.testing.expectEqualStrings("click", json.textAt(listed[0], "id"));
+	try std.testing.expectEqualStrings("target", json.textAt(listed[0], "arg"));
+	try std.testing.expectEqualStrings("type", json.textAt(listed[1], "id"));
+	try std.testing.expectEqualStrings("none", json.textAt(listed[1], "arg"));
+	try std.testing.expect(!json.flag(listed[1], "risky"));
 
 	const invalid = try json.parse(a, "{\"commands\":[{\"id\":\"bad\",\"arg\":\"bogus\"}]}");
 	try std.testing.expectError(error.Invalid, lupa.call("state", invalid.value, a));
 	const unchanged = try hub.snapshot(a);
-	commands = json.listAt(json.field((try json.parse(a, unchanged)).value, "lupa").?, "commands");
-	try std.testing.expectEqual(@as(usize, 2), commands.len);
+	listed = json.listAt(json.field((try json.parse(a, unchanged)).value, "lupa").?, "commands");
+	try std.testing.expectEqual(@as(usize, 2), listed.len);
 
 	const cleared = try json.parse(a, "{\"commands\":[]}");
 	_ = try lupa.call("state", cleared.value, a);
 	const empty = try hub.snapshot(a);
-	commands = json.listAt(json.field((try json.parse(a, empty)).value, "lupa").?, "commands");
-	try std.testing.expectEqual(@as(usize, 0), commands.len);
+	listed = json.listAt(json.field((try json.parse(a, empty)).value, "lupa").?, "commands");
+	try std.testing.expectEqual(@as(usize, 0), listed.len);
 }
 
 test "caps and invalid state or cursor updates are rejected without changing state" {
@@ -1538,6 +1871,18 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"levels\":[0,0,0,0,0,0]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"thinking\":\"yes\"}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"memory\":{\"count\":1,\"paused\":false}}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"memory\":{\"count\":1,\"paused\":false,\"items\":[{\"id\":1,\"kind\":\"episode\",\"text\":\"x\",\"created\":1}]}}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"memory\":{\"count\":1,\"paused\":false,\"items\":[{\"id\":1,\"kind\":\"fact\",\"text\":\"x\"}]}}")).value, a));
+
+	var memory_writer: Writer.Allocating = .init(a);
+	try memory_writer.writer.writeAll("{\"memory\":{\"count\":51,\"paused\":false,\"items\":[");
+	for (0..max_memory_items + 1) |index| {
+		if (index > 0) try memory_writer.writer.writeByte(',');
+		try memory_writer.writer.print("{{\"id\":{d},\"kind\":\"fact\",\"text\":\"x\",\"created\":1}}", .{index + 1});
+	}
+	try memory_writer.writer.writeAll("]}}");
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, memory_writer.written())).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"agents\":[{\"id\":\"a1\",\"color\":6}]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"agents\":[{\"id\":\"a1\",\"action\":\"jump\"}]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"transcript\":\"changed\",\"levels\":[0,0,0,0,0,0]}")).value, a));
@@ -1563,6 +1908,86 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 	try std.testing.expectEqualStrings("idle", json.textAt(agent, "action"));
 	try std.testing.expectEqual(@as(f64, 1), json.numberAt(json.field(agent, "cursor").?, "x"));
 	try std.testing.expectEqual(@as(f64, 2), json.numberAt(json.field(agent, "cursor").?, "y"));
+}
+
+const CatalogProbe = struct {
+	pub const commands = [_]catalog.Command(CatalogProbe){
+		.{ .spec = .{ .name = "ping", .summary = "Probe command", .args = &.{}, .safety = .safe }, .run = run },
+	};
+
+	fn run(_: *CatalogProbe, _: json.Value) void {}
+
+	pub fn render(_: *CatalogProbe, writer: *Writer) !void {
+		try writer.writeAll("{}");
+	}
+};
+
+test "catalogue forwards on app state once and again when providers change" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	var hub: Hub = .{ .allocator = allocator, .io = io };
+	defer {
+		hub.providers.deinit(allocator);
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+	}
+
+	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-lupa-catalog-{d}.sock", .{std.os.linux.getpid()});
+	defer allocator.free(path);
+	defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+
+	var server = try sock.Server.init(path);
+
+	var lupa: Lupa = .{
+		.allocator = allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(allocator),
+		.cmd_path = path,
+	};
+	defer lupa.close();
+	try hub.add(lupa.provider());
+
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const state = try json.parse(a, "{\"running\":true}");
+	_ = try lupa.call("state", state.value, a);
+
+	const line = try readCatalogLine(&server, a);
+	const root = try json.parse(a, line);
+	const list = json.listAt(root.value, "catalog");
+	try std.testing.expectEqual(@as(usize, 14), list.len);
+	try std.testing.expect(std.mem.indexOf(u8, line, "\"name\":\"lupa.send\"") != null);
+	try std.testing.expect(std.mem.indexOf(u8, line, "\"safety\":\"confirm\"") != null);
+	try std.testing.expect(std.mem.indexOf(u8, line, "\"name\":\"lupa.state\"") == null);
+	try std.testing.expect(std.mem.indexOf(u8, line, "\"name\":\"lupa.cursor\"") == null);
+
+	const version = hub.commandsVersion();
+	_ = try lupa.call("state", state.value, a);
+	var fds = [_]std.os.linux.pollfd{.{ .fd = server.fd, .events = std.os.linux.POLL.IN, .revents = 0 }};
+	try std.testing.expectEqual(@as(i32, 0), std.os.linux.poll(&fds, 1, 20));
+
+	var probe: CatalogProbe = .{};
+	try hub.add(hubmod.Provider.of(CatalogProbe, "probe", &probe));
+	try std.testing.expect(hub.commandsVersion() != version);
+	_ = try lupa.call("state", state.value, a);
+	const next_line = try readCatalogLine(&server, a);
+	const next_root = try json.parse(a, next_line);
+	const next_list = json.listAt(next_root.value, "catalog");
+	try std.testing.expectEqual(@as(usize, 15), next_list.len);
+	try std.testing.expect(std.mem.indexOf(u8, next_line, "\"name\":\"probe.ping\"") != null);
+
+	server.close();
+	try std.Io.Dir.cwd().deleteFile(io, path);
+}
+
+fn readCatalogLine(server: *sock.Server, allocator: Allocator) ![]const u8 {
+	const fd = try server.accept();
+	const buffer = try allocator.alloc(u8, 1 << 16);
+	var connection: sock.Connection = .{ .fd = fd, .buffer = buffer };
+	defer connection.close();
+	return allocator.dupe(u8, (try connection.readLine()) orelse return error.NoLine);
 }
 
 test "commands forward to the app socket and drop with running false when it is absent" {
@@ -1593,6 +2018,12 @@ test "commands forward to the app socket and drop with running false when it is 
 	defer arena.deinit();
 	const a = arena.allocator();
 
+	const export_path = try memoryExportPath(io, a);
+	var export_expected: Writer.Allocating = .init(a);
+	try export_expected.writer.writeAll("{\"memory.export\":{\"path\":");
+	try json.encodeText(&export_expected.writer, export_path);
+	try export_expected.writer.writeAll("}}");
+
 	const cases = [_]struct { input: []const u8, expected: []const u8 }{
 		.{ .input = "{\"send\":\"hi \\\"there\\\"\"}", .expected = "{\"send\":\"hi \\\"there\\\"\"}" },
 		.{ .input = "{\"listen\":true}", .expected = "{\"listen\":true}" },
@@ -1603,9 +2034,15 @@ test "commands forward to the app socket and drop with running false when it is 
 		.{ .input = "{\"invoke\":\"open\"}", .expected = "{\"invoke\":\"open\"}" },
 		.{ .input = "{\"tool\":{\"id\":\"cursor\",\"on\":true}}", .expected = "{\"tool\":{\"id\":\"cursor\",\"on\":true}}" },
 		.{ .input = "{\"ink\":{\"points\":[[1.5,-2],[3,4]]}}", .expected = "{\"ink\":{\"points\":[[1.5,-2],[3,4]]}}" },
+		.{ .input = "{\"memory_forget\":17}", .expected = "{\"memory.forget\":{\"id\":17}}" },
+		.{ .input = "{\"memory_forget\":{\"id\":18}}", .expected = "{\"memory.forget\":{\"id\":18}}" },
+		.{ .input = "{\"memory_forget_all\":{}}", .expected = "{\"memory.forget_all\":{}}" },
+		.{ .input = "{\"memory_pause\":true}", .expected = "{\"memory.pause\":{}}" },
+		.{ .input = "{\"memory_resume\":{}}", .expected = "{\"memory.resume\":{}}" },
+		.{ .input = "{\"memory_export\":{}}", .expected = export_expected.written() },
 	};
 	for (cases) |case| {
-		lupa.onCommand((try json.parse(a, case.input)).value);
+		catalog.dispatchCommand(Lupa, &lupa, Lupa.commands, (try json.parse(a, case.input)).value);
 		const fd = try server.accept();
 		var read_buffer: [1024]u8 = undefined;
 		var connection: sock.Connection = .{ .fd = fd, .buffer = &read_buffer };
@@ -1619,7 +2056,7 @@ test "commands forward to the app socket and drop with running false when it is 
 
 	const running = try json.parse(a, "{\"running\":true}");
 	_ = try lupa.call("state", running.value, a);
-	lupa.onCommand((try json.parse(a, "{\"send\":\"lost\"}")).value);
+	catalog.dispatchCommand(Lupa, &lupa, Lupa.commands, (try json.parse(a, "{\"send\":\"lost\"}")).value);
 	try std.testing.expect(!lupa.running);
 
 	const body = try hub.snapshot(a);
@@ -1655,6 +2092,12 @@ test "call forwards ui command methods and rejects unknown ones" {
 	defer arena.deinit();
 	const a = arena.allocator();
 
+	const export_path = try memoryExportPath(io, a);
+	var export_expected: Writer.Allocating = .init(a);
+	try export_expected.writer.writeAll("{\"memory.export\":{\"path\":");
+	try json.encodeText(&export_expected.writer, export_path);
+	try export_expected.writer.writeAll("}}");
+
 	const cases = [_]struct { method: []const u8, args: []const u8, expected: []const u8 }{
 		.{ .method = "listen", .args = "true", .expected = "{\"listen\":true}" },
 		.{ .method = "listen", .args = "\"toggle\"", .expected = "{\"listen\":\"toggle\"}" },
@@ -1666,6 +2109,11 @@ test "call forwards ui command methods and rejects unknown ones" {
 		.{ .method = "invoke", .args = "\"open\"", .expected = "{\"invoke\":\"open\"}" },
 		.{ .method = "tool", .args = "{\"id\":\"cursor\",\"on\":false}", .expected = "{\"tool\":{\"id\":\"cursor\",\"on\":false}}" },
 		.{ .method = "ink", .args = "{\"points\":[[0.5,1.25]]}", .expected = "{\"ink\":{\"points\":[[0.5,1.25]]}}" },
+		.{ .method = "memory_forget", .args = "17", .expected = "{\"memory.forget\":{\"id\":17}}" },
+		.{ .method = "memory_forget_all", .args = "true", .expected = "{\"memory.forget_all\":{}}" },
+		.{ .method = "memory_pause", .args = "{}", .expected = "{\"memory.pause\":{}}" },
+		.{ .method = "memory_resume", .args = "true", .expected = "{\"memory.resume\":{}}" },
+		.{ .method = "memory_export", .args = "{}", .expected = export_expected.written() },
 	};
 	for (cases) |case| {
 		const command_args = (try json.parse(a, case.args)).value;
@@ -1686,6 +2134,10 @@ test "call forwards ui command methods and rejects unknown ones" {
 	try std.testing.expectError(error.Invalid, lupa.call("tool", (try json.parse(a, "{\"id\":\"cursor\",\"on\":\"yes\"}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("ink", (try json.parse(a, "{\"points\":[[1]]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("ink", (try json.parse(a, "{\"points\":[[1e400,0]]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("memory_forget", json.Value{ .integer = -1 }, a));
+	try std.testing.expectError(error.Invalid, lupa.call("memory_forget", json.Value{ .string = "bad" }, a));
+	try std.testing.expectError(error.Invalid, lupa.call("memory_forget_all", json.Value{ .bool = false }, a));
+	try std.testing.expectError(error.Invalid, lupa.call("memory_export", (try json.parse(a, "{\"path\":\"/tmp/x\"}")).value, a));
 
 	var ink_writer: Writer.Allocating = .init(a);
 	try ink_writer.writer.writeAll("{\"points\":[");
