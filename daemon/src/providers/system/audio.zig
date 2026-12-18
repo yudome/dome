@@ -178,7 +178,7 @@ pub const Audio = struct {
 			const id = json.integer(json.field(target, "id"));
 			const muted = json.flag(target, "muted");
 
-			if (id > 0) self.setMute(id, muted);
+			if (id >= 0) self.setMute(id, muted);
 		}
 	}
 
@@ -803,8 +803,13 @@ pub const Audio = struct {
 		const until = std.Io.Clock.real.now(self.io).toMilliseconds() + pending_ms;
 
 		self.mutex.lockUncancelable(self.io);
+		const target = if (id == 0) self.sink else id;
+		if (target <= 0) {
+			self.mutex.unlock(self.io);
+			return;
+		}
 		for (self.nodes.items) |*node| {
-			if (node.id != id) continue;
+			if (node.id != target) continue;
 
 			node.mute = mute;
 			node.pending = -1;
@@ -813,7 +818,7 @@ pub const Audio = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
-		self.queueWrite(.{ .id = id, .mute = mute, .kind = .mute });
+		self.queueWrite(.{ .id = target, .mute = mute, .kind = .mute });
 	}
 
 	pub fn setDefault(self: *Audio, id: i64) void {
