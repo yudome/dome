@@ -2,13 +2,14 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+use ort::memory::{AllocationDevice, AllocatorType, MemoryInfo, MemoryType};
 use ort::session::builder::GraphOptimizationLevel;
-use ort::session::{Session, SessionInputValue, SessionOutputs};
-use ort::value::{Tensor, TensorRef};
+use ort::session::{IoBinding, Session, SessionInputValue, SessionOutputs};
+use ort::value::{DynValue, Tensor, TensorRef};
 
+use crate::ep::{self, Ep};
 use crate::error::EarsError;
 use crate::models::ModelPaths;
-use crate::wake::environment;
 
 const CHUNK: usize = 1280;
 const HIDDEN: usize = 320;
@@ -22,9 +23,42 @@ const EOS: i64 = 2;
 const MIN_S: f32 = 0.24;
 const TOK_PER_S: f32 = 6.5;
 
-type NamedInputs<'a> = Vec<(String, SessionInputValue<'a>)>;
+const FIN_INPUTS: [&str; 7] = ["fin0", "fin1", "fin2", "fin3", "fin4", "fin5", "fin6"];
+const ENCODER_OUTPUTS: [&str; 11] = [
+    "c0_out", "c1_out", "fin0_out", "fin1_out", "fin2_out", "fin3_out", "fin4_out",
+    "fin5_out", "fin6_out", "new_final", "prov",
+];
+const FIN_OUTPUTS: [&str; 7] = [
+    "fin0_out", "fin1_out", "fin2_out", "fin3_out", "fin4_out", "fin5_out", "fin6_out",
+];
+const CROSS_K_INPUTS: [&str; 6] = [
+    "cross_k0", "cross_k1", "cross_k2", "cross_k3", "cross_k4", "cross_k5",
+];
+const CROSS_V_INPUTS: [&str; 6] = [
+    "cross_v0", "cross_v1", "cross_v2", "cross_v3", "cross_v4", "cross_v5",
+];
+const CROSS_OUTPUTS: [&str; 12] = [
+    "k0", "k1", "k2", "k3", "k4", "k5", "v0", "v1", "v2", "v3", "v4", "v5",
+];
+const CROSS_K_OUTPUTS: [&str; 6] = ["k0", "k1", "k2", "k3", "k4", "k5"];
+const CROSS_V_OUTPUTS: [&str; 6] = ["v0", "v1", "v2", "v3", "v4", "v5"];
+const SELF_K_INPUTS: [&str; 6] = [
+    "self_k0", "self_k1", "self_k2", "self_k3", "self_k4", "self_k5",
+];
+const SELF_V_INPUTS: [&str; 6] = [
+    "self_v0", "self_v1", "self_v2", "self_v3", "self_v4", "self_v5",
+];
+const SELF_K_OUTPUTS: [&str; 6] = [
+    "self_k0_out", "self_k1_out", "self_k2_out", "self_k3_out", "self_k4_out",
+    "self_k5_out",
+];
+const SELF_V_OUTPUTS: [&str; 6] = [
+    "self_v0_out", "self_v1_out", "self_v2_out", "self_v3_out", "self_v4_out",
+    "self_v5_out",
+];
+
 type CrossKv = Vec<(Vec<f32>, Vec<f32>)>;
-type DecoderOutputs = (Vec<f32>, Vec<Vec<f32>>, Vec<Vec<f32>>);
+type DecoderOutputs = (DynValue, Vec<DynValue>, Vec<DynValue>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WordPrediction {
@@ -172,21 +206,36 @@ pub struct PredictiveStt {
     enc: Session,
     cross: Session,
     dec: Session,
+    enc_binding: IoBinding,
+    cross_binding: IoBinding,
+    dec_binding: IoBinding,
+    enc_mem: MemoryInfo<'static>,
+    dec_mem: MemoryInfo<'static>,
+    cross_host_mem: MemoryInfo<'static>,
+    dec_host_mem: MemoryInfo<'static>,
     tokenizer: Tokenizer,
     n_samples: usize,
     buf: Vec<f32>,
-    c0: Vec<f32>,
-    c1: Vec<f32>,
-    fins: Vec<Vec<f32>>,
+    c0: DynValue,
+    c1: DynValue,
+    fins: Vec<DynValue>,
     fin_lens: Vec<usize>,
-    cross_kv: Vec<Option<(Vec<f32>, Vec<f32>)>>,
+    cross_kv: Vec<(Vec<f32>, Vec<f32>)>,
+    cross_scratch: Vec<(Vec<f32>, Vec<f32>)>,
     cross_len: usize,
     hyp: Vec<i64>,
     probs: Vec<f32>,
+    ids_scratch: Vec<i64>,
+    run_cpu: bool,
+    ep: Ep,
 }
 
 impl PredictiveStt {
     pub fn new(model_dir: &Path) -> Result<Self, EarsError> {
+        Self::new_with_ep(model_dir, crate::ep::from_env())
+    }
+
+    pub fn new_with_ep(model_dir: &Path, requested: Ep) -> Result<Self, EarsError> {
         for name in [
             "encoder_step.onnx",
             "cross_kv.onnx",
@@ -200,52 +249,96 @@ impl PredictiveStt {
                 )));
             }
         }
-        let env = environment()?;
-        let open = |name: &str| -> Result<Session, EarsError> {
-            Session::builder(&env)
-                .map_err(|e| EarsError::Model(format!("predictive builder: {e}")))?
-                .with_optimization_level(GraphOptimizationLevel::Level3)
-                .map_err(|e| EarsError::Model(format!("predictive opt: {e}")))?
-                .with_intra_threads(1)
-                .map_err(|e| EarsError::Model(format!("predictive threads: {e}")))?
-                .commit_from_file(model_dir.join(name))
-                .map_err(|e| EarsError::Model(format!("predictive {name}: {e}")))
-        };
-        let enc = open("encoder_step.onnx")?;
-        let cross = open("cross_kv.onnx")?;
-        let dec = open("decoder_step.onnx")?;
         let tokenizer = Tokenizer::load(&model_dir.join("tokenizer.json"))?;
+        let load = |name: &str| -> Result<(Session, Ep), EarsError> {
+            let options = lupa_ortenv::LoadOptions {
+                threads: Some(1),
+                optimization: GraphOptimizationLevel::Level3,
+                prefix: "",
+                profiles: &[],
+                tensorrt: false,
+                parallel_execution: None,
+                config_entries: &[],
+            };
+            ep::load_session(requested, options, |mut builder| {
+                builder
+                    .commit_from_file(model_dir.join(name))
+                    .map_err(|error| format!("predictive {name}: {error}"))
+            })
+        };
+        let (enc, enc_ep) = load("encoder_step.onnx")?;
+        let (cross, cross_ep) = load("cross_kv.onnx")?;
+        let (dec, dec_ep) = load("decoder_step.onnx")?;
+        let ep = if enc_ep == cross_ep && cross_ep == dec_ep {
+            enc_ep
+        } else {
+            Ep::Cpu
+        };
+        let run_cpu = ep != Ep::Cuda;
+        let enc_binding = enc.create_binding().map_err(ort_err)?;
+        let cross_binding = cross.create_binding().map_err(ort_err)?;
+        let dec_binding = dec.create_binding().map_err(ort_err)?;
+        let enc_mem = output_memory_info(enc_ep == Ep::Cuda)?;
+        let dec_mem = output_memory_info(dec_ep == Ep::Cuda)?;
+        let cross_host_mem = host_output_memory_info(cross_ep == Ep::Cuda)?;
+        let dec_host_mem = host_output_memory_info(dec_ep == Ep::Cuda)?;
         Ok(Self {
             enc,
             cross,
             dec,
+            enc_binding,
+            cross_binding,
+            dec_binding,
+            enc_mem,
+            dec_mem,
+            cross_host_mem,
+            dec_host_mem,
             tokenizer,
             n_samples: 0,
             buf: Vec::new(),
-            c0: vec![0.0; HIDDEN * 4],
-            c1: vec![0.0; C1 * 4],
-            fins: vec![Vec::new(); 7],
+            c0: zero_c0()?,
+            c1: zero_c1()?,
+            fins: empty_fins()?,
             fin_lens: vec![0; 7],
-            cross_kv: (0..LAYERS).map(|_| None).collect(),
+            cross_kv: (0..LAYERS).map(|_| (Vec::new(), Vec::new())).collect(),
+            cross_scratch: (0..LAYERS).map(|_| (Vec::new(), Vec::new())).collect(),
             cross_len: 0,
             hyp: Vec::new(),
             probs: Vec::new(),
+            ids_scratch: Vec::new(),
+            run_cpu,
+            ep,
         })
+    }
+
+    pub fn ep(&self) -> Ep {
+        self.ep
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot(&self) -> (Vec<i64>, Vec<f32>) {
+        (self.hyp.clone(), self.probs.clone())
     }
 
     pub fn reset(&mut self) {
         self.n_samples = 0;
         self.buf.clear();
-        self.c0.fill(0.0);
-        self.c1.fill(0.0);
-        for fin in &mut self.fins {
-            fin.clear();
-        }
+        self.c0 = zero_c0().expect("reset c0");
+        self.c1 = zero_c1().expect("reset c1");
+        self.fins = empty_fins().expect("reset fins");
         self.fin_lens.fill(0);
-        self.cross_kv.fill(None);
+        for kv in &mut self.cross_kv {
+            kv.0.clear();
+            kv.1.clear();
+        }
+        for kv in &mut self.cross_scratch {
+            kv.0.clear();
+            kv.1.clear();
+        }
         self.cross_len = 0;
         self.hyp.clear();
         self.probs.clear();
+        self.ids_scratch.clear();
     }
 
     pub fn feed(&mut self, samples_16k: &[f32]) -> Result<Vec<PredictiveUpdate>, EarsError> {
@@ -275,10 +368,8 @@ impl PredictiveStt {
 
     fn update(&mut self) -> PredictiveUpdate {
         let time_s = self.n_samples as f32 / 16_000.0;
-        let hyp = self.hyp.clone();
-        let probs = self.probs.clone();
-        let words = self.tokenizer.words(&hyp, &probs);
-        let text = self.tokenizer.decode(&hyp);
+        let words = self.tokenizer.words(&self.hyp, &self.probs);
+        let text = self.tokenizer.decode(&self.hyp);
         PredictiveUpdate {
             time_s,
             text,
@@ -292,95 +383,151 @@ impl PredictiveStt {
         let (new_final_len, new_final, prov_len, prov) = self.encoder_step(chunk)?;
         let fin_prev = self.fin_lens[6] - new_final_len;
         if new_final_len > 0 {
-            let text = self.cross_kv_run(&new_final, fin_prev, new_final_len)?;
-            self.append_cross(&text, new_final_len)?;
+            let kv = self.cross_kv_run(&new_final, fin_prev, new_final_len)?;
+            self.append_cross(kv, new_final_len)?;
         }
         let t = self.n_samples as f32 / 16_000.0;
         if t < MIN_S || self.fin_lens[6] + prov_len == 0 {
             return Ok(());
         }
-        let prov_kv = if prov_len > 0 {
-            Some(self.cross_kv_run(&prov, self.fin_lens[6], prov_len)?)
-        } else {
-            None
-        };
         let cross_len = self.cross_len + prov_len;
-        let cross: Vec<(Vec<f32>, Vec<f32>)> = if let Some(prov_kv) = prov_kv {
-            (0..LAYERS)
-                .map(|i| {
-                    let (pk, pv) = &prov_kv[i];
-                    match &self.cross_kv[i] {
-                        Some((ck, cv)) if self.cross_len > 0 => (
-                            merge_kv(ck, self.cross_len, pk, prov_len),
-                            merge_kv(cv, self.cross_len, pv, prov_len),
-                        ),
-                        _ => (pk.clone(), pv.clone()),
-                    }
-                })
-                .collect()
-        } else {
-            self.cross_kv
-                .iter()
-                .map(|kv| kv.clone().unwrap_or_default())
-                .collect()
-        };
         let max_new = (t * TOK_PER_S) as usize + 4;
-        self.decode(&cross, cross_len, max_new)?;
+        if prov_len > 0 {
+            let prov_kv = self.cross_kv_run(&prov, self.fin_lens[6], prov_len)?;
+            let mut cross = std::mem::take(&mut self.cross_scratch);
+            for i in 0..LAYERS {
+                let (ck, cv) = &self.cross_kv[i];
+                let (pk, pv) = &prov_kv[i];
+                merge_kv_into(&mut cross[i].0, ck, self.cross_len, pk, prov_len);
+                merge_kv_into(&mut cross[i].1, cv, self.cross_len, pv, prov_len);
+            }
+            let result = self.decode(&cross, cross_len, max_new);
+            self.cross_scratch = cross;
+            result?;
+        } else {
+            let cross = std::mem::take(&mut self.cross_kv);
+            let result = self.decode(&cross, cross_len, max_new);
+            self.cross_kv = cross;
+            result?;
+        }
         Ok(())
     }
 
-    fn encoder_step(&mut self, chunk: &[f32]) -> Result<(usize, Vec<f32>, usize, Vec<f32>), EarsError> {
-        let outputs = {
-            let mut inputs: Vec<(String, SessionInputValue)> = Vec::with_capacity(10);
-            inputs.push((
-                "chunk".into(),
-                TensorRef::from_array_view(([1usize, CHUNK], chunk))
-                    .map_err(ort_err)?
-                    .into(),
-            ));
-            inputs.push((
-                "c0".into(),
-                TensorRef::from_array_view((vec![1usize, HIDDEN, 4], self.c0.as_slice()))
-                    .map_err(ort_err)?
-                    .into(),
-            ));
-            inputs.push((
-                "c1".into(),
-                TensorRef::from_array_view((vec![1usize, C1, 4], self.c1.as_slice()))
-                    .map_err(ort_err)?
-                    .into(),
-            ));
-            for i in 0..7 {
-                let shape = vec![1usize, self.fin_lens[i], HIDDEN];
-                inputs.push((
-                    format!("fin{i}"),
-                    TensorRef::from_array_view((shape, self.fins[i].as_slice()))
-                        .map_err(ort_err)?
-                        .into(),
-                ));
-            }
-            self.enc.run(inputs).map_err(ort_err)?
-        };
-        let mut outputs = outputs;
-        let (_, c0) = take_f32(&mut outputs, "c0_out")?;
-        let (_, c1) = take_f32(&mut outputs, "c1_out")?;
-        self.c0 = c0;
-        self.c1 = c1;
-        for i in 0..7 {
-            let (shape, data) = take_f32(&mut outputs, &format!("fin{i}_out"))?;
-            self.fin_lens[i] = shape.get(1).copied().unwrap_or(0);
-            self.fins[i] = data;
+    fn encoder_step(
+        &mut self,
+        chunk: &[f32],
+    ) -> Result<(usize, DynValue, usize, DynValue), EarsError> {
+        if self.run_cpu {
+            self.encoder_step_cpu(chunk)
+        } else {
+            self.encoder_step_bind(chunk)
         }
-        let (nf_shape, new_final) = take_f32(&mut outputs, "new_final")?;
-        let new_len = nf_shape.get(1).copied().unwrap_or(0);
-        let (p_shape, prov) = take_f32(&mut outputs, "prov")?;
-        let prov_len = p_shape.get(1).copied().unwrap_or(0);
+    }
+
+    fn encoder_step_bind(
+        &mut self,
+        chunk: &[f32],
+    ) -> Result<(usize, DynValue, usize, DynValue), EarsError> {
+        let Self {
+            enc,
+            enc_binding,
+            enc_mem,
+            c0,
+            c1,
+            fins,
+            fin_lens,
+            ..
+        } = self;
+        let chunk_tensor = Tensor::from_array((vec![1usize, CHUNK], chunk.to_vec())).map_err(ort_err)?;
+        enc_binding
+            .bind_input("chunk", &chunk_tensor)
+            .map_err(ort_err)?;
+        enc_binding.bind_input("c0", &*c0).map_err(ort_err)?;
+        enc_binding.bind_input("c1", &*c1).map_err(ort_err)?;
+        for i in 0..7 {
+            enc_binding
+                .bind_input(FIN_INPUTS[i], &fins[i])
+                .map_err(ort_err)?;
+        }
+        enc_binding.clear_outputs();
+        for name in ENCODER_OUTPUTS {
+            enc_binding
+                .bind_output_to_device(name, enc_mem)
+                .map_err(ort_err)?;
+        }
+        let mut outputs = {
+            let session = &mut *enc;
+            let binding = &*enc_binding;
+            session.run_binding(binding).map_err(ort_err)?
+        };
+        *c0 = take_value(&mut outputs, "c0_out")?;
+        *c1 = take_value(&mut outputs, "c1_out")?;
+        for i in 0..7 {
+            let value = take_value(&mut outputs, FIN_OUTPUTS[i])?;
+            fin_lens[i] = value_dim(&value, 1);
+            fins[i] = value;
+        }
+        let new_final = take_value(&mut outputs, "new_final")?;
+        let new_len = value_dim(&new_final, 1);
+        let prov = take_value(&mut outputs, "prov")?;
+        let prov_len = value_dim(&prov, 1);
+        Ok((new_len, new_final, prov_len, prov))
+    }
+
+    fn encoder_step_cpu(
+        &mut self,
+        chunk: &[f32],
+    ) -> Result<(usize, DynValue, usize, DynValue), EarsError> {
+        let Self {
+            enc,
+            c0,
+            c1,
+            fins,
+            fin_lens,
+            ..
+        } = self;
+        let mut outputs = {
+            let chunk_tensor =
+                TensorRef::from_array_view(([1usize, CHUNK], chunk)).map_err(ort_err)?;
+            let mut inputs: Vec<(&'static str, SessionInputValue)> = Vec::with_capacity(10);
+            inputs.push(("chunk", chunk_tensor.into()));
+            inputs.push(("c0", SessionInputValue::from(&*c0)));
+            inputs.push(("c1", SessionInputValue::from(&*c1)));
+            for i in 0..7 {
+                inputs.push((FIN_INPUTS[i], SessionInputValue::from(&fins[i])));
+            }
+            enc.run(inputs).map_err(ort_err)?
+        };
+        *c0 = take_value(&mut outputs, "c0_out")?;
+        *c1 = take_value(&mut outputs, "c1_out")?;
+        for i in 0..7 {
+            let value = take_value(&mut outputs, FIN_OUTPUTS[i])?;
+            fin_lens[i] = value_dim(&value, 1);
+            fins[i] = value;
+        }
+        let new_final = take_value(&mut outputs, "new_final")?;
+        let new_len = value_dim(&new_final, 1);
+        let prov = take_value(&mut outputs, "prov")?;
+        let prov_len = value_dim(&prov, 1);
         Ok((new_len, new_final, prov_len, prov))
     }
 
     fn cross_kv_run(
         &mut self,
-        frames: &[f32],
+        frames: &DynValue,
+        start: usize,
+        len: usize,
+    ) -> Result<CrossKv, EarsError> {
+        if self.run_cpu {
+            self.cross_kv_run_cpu(frames, start, len)
+        } else {
+            self.cross_kv_run_bind(frames, start, len)
+        }
+    }
+
+    fn cross_kv_run_bind(
+        &mut self,
+        frames: &DynValue,
         start: usize,
         len: usize,
     ) -> Result<CrossKv, EarsError> {
@@ -388,47 +535,110 @@ impl PredictiveStt {
             return Ok((0..LAYERS).map(|_| (Vec::new(), Vec::new())).collect());
         }
         let positions: Vec<i64> = (start..start + len).map(|p| p as i64).collect();
-        let outputs = {
-            let inputs: NamedInputs = vec![
-                (
-                    "frames".into(),
-                    TensorRef::from_array_view((vec![1usize, len, HIDDEN], frames))
-                        .map_err(ort_err)?
-                        .into(),
-                ),
-                (
-                    "positions".into(),
-                    TensorRef::from_array_view((vec![len], positions.as_slice()))
-                        .map_err(ort_err)?
-                        .into(),
-                ),
-            ];
-            self.cross.run(inputs).map_err(ort_err)?
+        let pos_tensor = Tensor::from_array((vec![len], positions)).map_err(ort_err)?;
+        let Self {
+            cross,
+            cross_binding,
+            cross_host_mem,
+            ..
+        } = self;
+        cross_binding
+            .bind_input("frames", frames)
+            .map_err(ort_err)?;
+        cross_binding
+            .bind_input("positions", &pos_tensor)
+            .map_err(ort_err)?;
+        cross_binding.clear_outputs();
+        for name in CROSS_OUTPUTS {
+            cross_binding
+                .bind_output_to_device(name, cross_host_mem)
+                .map_err(ort_err)?;
+        }
+        let mut outputs = {
+            let session = &mut *cross;
+            let binding = &*cross_binding;
+            session.run_binding(binding).map_err(ort_err)?
         };
-        let mut outputs = outputs;
         let mut out = Vec::with_capacity(LAYERS);
         for i in 0..LAYERS {
-            let (_, k) = take_f32(&mut outputs, &format!("k{i}"))?;
-            let (_, v) = take_f32(&mut outputs, &format!("v{i}"))?;
-            out.push((k, v));
+            let k = take_value(&mut outputs, CROSS_K_OUTPUTS[i])?;
+            let v = take_value(&mut outputs, CROSS_V_OUTPUTS[i])?;
+            out.push((value_to_vec(&k)?, value_to_vec(&v)?));
         }
         Ok(out)
     }
 
-    fn append_cross(&mut self, kv: &[(Vec<f32>, Vec<f32>)], len: usize) -> Result<(), EarsError> {
+    fn cross_kv_run_cpu(
+        &mut self,
+        frames: &DynValue,
+        start: usize,
+        len: usize,
+    ) -> Result<CrossKv, EarsError> {
+        if len == 0 {
+            return Ok((0..LAYERS).map(|_| (Vec::new(), Vec::new())).collect());
+        }
+        let positions: Vec<i64> = (start..start + len).map(|p| p as i64).collect();
+        let pos_tensor =
+            TensorRef::from_array_view((vec![len], positions.as_slice())).map_err(ort_err)?;
+        let mut outputs = {
+            let inputs: Vec<(&'static str, SessionInputValue)> = vec![
+                ("frames", SessionInputValue::from(frames)),
+                ("positions", pos_tensor.into()),
+            ];
+            self.cross.run(inputs).map_err(ort_err)?
+        };
+        let mut out = Vec::with_capacity(LAYERS);
         for i in 0..LAYERS {
-            let (new_k, new_v) = &kv[i];
-            match &mut self.cross_kv[i] {
-                Some((k, v)) if self.cross_len > 0 => {
-                    *k = merge_kv(k, self.cross_len, new_k, len);
-                    *v = merge_kv(v, self.cross_len, new_v, len);
-                }
-                slot => {
-                    *slot = Some((new_k.clone(), new_v.clone()));
-                }
+            let k = take_value(&mut outputs, CROSS_K_OUTPUTS[i])?;
+            let v = take_value(&mut outputs, CROSS_V_OUTPUTS[i])?;
+            out.push((value_to_vec(&k)?, value_to_vec(&v)?));
+        }
+        Ok(out)
+    }
+
+    fn append_cross(&mut self, kv: CrossKv, len: usize) -> Result<(), EarsError> {
+        if self.cross_len == 0 {
+            self.cross_kv = kv;
+        } else {
+            let old_len = self.cross_len;
+            for i in 0..LAYERS {
+                let (new_k, new_v) = &kv[i];
+                extend_kv(&mut self.cross_kv[i].0, old_len, new_k, len);
+                extend_kv(&mut self.cross_kv[i].1, old_len, new_v, len);
             }
         }
         self.cross_len += len;
+        Ok(())
+    }
+
+    fn bind_cross(
+        &mut self,
+        cross: &[(Vec<f32>, Vec<f32>)],
+        cross_len: usize,
+    ) -> Result<(), EarsError> {
+        if self.run_cpu {
+            return Ok(());
+        }
+        self.dec_binding.clear_inputs();
+        for i in 0..LAYERS {
+            let (ck, cv) = &cross[i];
+            let k = Tensor::from_array((
+                vec![1usize, HEADS, cross_len, HEAD_DIM],
+                ck.clone(),
+            ))
+            .map_err(ort_err)?;
+            self.dec_binding
+                .bind_input(CROSS_K_INPUTS[i], &k)
+                .map_err(ort_err)?;
+            let v = Tensor::from_array((
+                vec![1usize, HEADS, cross_len, HEAD_DIM],
+                cv.clone(),
+            ))
+            .map_err(ort_err)?;
+            self.dec_binding
+                .bind_input(CROSS_V_INPUTS[i], &v)
+                .map_err(ort_err)?;
+        }
         Ok(())
     }
 
@@ -441,55 +651,94 @@ impl PredictiveStt {
         if max_new == 0 {
             return Ok(());
         }
-        let prev = self.hyp.clone();
-        let ids: Vec<i64> = std::iter::once(BOS).chain(prev.iter().copied()).collect();
-        let (logits, self_k, self_v) = self.decoder_run(&ids, 0, &[], &[], cross, cross_len)?;
+        let mut prev = std::mem::take(&mut self.hyp);
+        let mut probs = std::mem::take(&mut self.probs);
+        probs.clear();
+        let mut ids = std::mem::take(&mut self.ids_scratch);
+        ids.clear();
+        ids.push(BOS);
+        ids.extend_from_slice(&prev);
+        let result = self.decode_run(&mut prev, &mut probs, &ids, cross, cross_len, max_new);
+        self.hyp = prev;
+        self.probs = probs;
+        self.ids_scratch = ids;
+        result
+    }
+
+    fn decode_run(
+        &mut self,
+        prev: &mut Vec<i64>,
+        probs: &mut Vec<f32>,
+        ids: &[i64],
+        cross: &[(Vec<f32>, Vec<f32>)],
+        cross_len: usize,
+        max_new: usize,
+    ) -> Result<(), EarsError> {
+        self.bind_cross(cross, cross_len)?;
+        let (logits_value, mut cache_k, mut cache_v) =
+            self.decoder_run(ids, 0, None, None, cross, cross_len, false)?;
         let rows = ids.len();
-        if logits.len() != rows * VOCAB {
-            return Err(EarsError::Model("unexpected decoder logits".into()));
-        }
         let mut keep = 0usize;
-        let mut probs = Vec::with_capacity(max_new);
-        while keep < prev.len() && keep < max_new {
-            let row = &logits[keep * VOCAB..(keep + 1) * VOCAB];
-            let best = argmax(row);
-            if best != prev[keep] {
-                break;
+        let (mut next_t, mut next_prob) = {
+            let (_, logits) = logits_value.try_extract_tensor::<f32>().map_err(ort_err)?;
+            if logits.len() != rows * VOCAB {
+                return Err(EarsError::Model("unexpected decoder logits".into()));
             }
-            probs.push(prob_of(row, best));
-            keep += 1;
+            let mut next = None;
+            while keep < prev.len() && keep < max_new {
+                let row = &logits[keep * VOCAB..(keep + 1) * VOCAB];
+                let (best, max_val) = argmax_max(row);
+                if best != prev[keep] {
+                    next = Some((best, max_val));
+                    break;
+                }
+                probs.push(prob_of(row, best, max_val));
+                keep += 1;
+            }
+            let (next_t, max_val) = match next {
+                Some(found) => found,
+                None => argmax_max(&logits[keep * VOCAB..(keep + 1) * VOCAB]),
+            };
+            let next_prob = prob_of(&logits[keep * VOCAB..(keep + 1) * VOCAB], next_t, max_val);
+            (next_t, next_prob)
+        };
+        drop(logits_value);
+        let keep_len = keep + 1;
+        if keep_len != rows {
+            for i in 0..LAYERS {
+                cache_k[i] = trim_value(&cache_k[i], rows, keep_len)?;
+                cache_v[i] = trim_value(&cache_v[i], rows, keep_len)?;
+            }
         }
-        let mut toks = prev[..keep].to_vec();
-        let mut cache_k: Vec<Vec<f32>> = self_k
-            .into_iter()
-            .map(|k| trim_seq(&k, rows, keep + 1))
-            .collect();
-        let mut cache_v: Vec<Vec<f32>> = self_v
-            .into_iter()
-            .map(|v| trim_seq(&v, rows, keep + 1))
-            .collect();
-        let mut next_t = argmax(&logits[keep * VOCAB..(keep + 1) * VOCAB]);
-        let mut next_prob = prob_of(&logits[keep * VOCAB..(keep + 1) * VOCAB], next_t);
-        while toks.len() < max_new {
+        prev.truncate(keep);
+        while prev.len() < max_new {
             if next_t == EOS {
                 break;
             }
-            toks.push(next_t);
+            prev.push(next_t);
             probs.push(next_prob);
-            if toks.len() >= max_new {
+            if prev.len() >= max_new {
                 break;
             }
-            let pos0 = toks.len();
-            let (logits, k_out, v_out) =
-                self.decoder_run(&[next_t], pos0, &cache_k, &cache_v, cross, cross_len)?;
+            let pos0 = prev.len();
+            let (logits_value, k_out, v_out) = self.decoder_run(
+                &[next_t],
+                pos0,
+                Some(&cache_k),
+                Some(&cache_v),
+                cross,
+                cross_len,
+                true,
+            )?;
             cache_k = k_out;
             cache_v = v_out;
+            let (_, logits) = logits_value.try_extract_tensor::<f32>().map_err(ort_err)?;
             let last = logits.len().saturating_sub(VOCAB);
-            next_t = argmax(&logits[last..]);
-            next_prob = prob_of(&logits[last..], next_t);
+            let row = &logits[last..];
+            let (best, max_val) = argmax_max(row);
+            next_t = best;
+            next_prob = prob_of(row, next_t, max_val);
         }
-        self.hyp = toks;
-        self.probs = probs;
         Ok(())
     }
 
@@ -498,79 +747,180 @@ impl PredictiveStt {
         &mut self,
         ids: &[i64],
         pos0: usize,
-        self_k: &[Vec<f32>],
-        self_v: &[Vec<f32>],
+        self_k: Option<&[DynValue]>,
+        self_v: Option<&[DynValue]>,
+        cross: &[(Vec<f32>, Vec<f32>)],
+        cross_len: usize,
+        device_kv: bool,
+    ) -> Result<DecoderOutputs, EarsError> {
+        if self.run_cpu {
+            self.decoder_run_cpu(ids, pos0, self_k, self_v, cross, cross_len)
+        } else {
+            self.decoder_run_bind(ids, pos0, self_k, self_v, device_kv)
+        }
+    }
+
+    fn decoder_run_bind(
+        &mut self,
+        ids: &[i64],
+        pos0: usize,
+        self_k: Option<&[DynValue]>,
+        self_v: Option<&[DynValue]>,
+        device_kv: bool,
+    ) -> Result<DecoderOutputs, EarsError> {
+        let Self {
+            dec,
+            dec_binding,
+            dec_mem,
+            dec_host_mem,
+            ..
+        } = self;
+        let len = ids.len();
+        let positions: Vec<i64> = (pos0..pos0 + len).map(|p| p as i64).collect();
+        let ids_tensor = Tensor::from_array((vec![1usize, len], ids.to_vec())).map_err(ort_err)?;
+        let pos_tensor = Tensor::from_array((vec![len], positions)).map_err(ort_err)?;
+        dec_binding
+            .bind_input("ids", &ids_tensor)
+            .map_err(ort_err)?;
+        dec_binding
+            .bind_input("positions", &pos_tensor)
+            .map_err(ort_err)?;
+        let empty = if self_k.is_none() || self_v.is_none() {
+            Some(
+                Tensor::from_array((
+                    vec![1usize, HEADS, 0usize, HEAD_DIM],
+                    Vec::<f32>::new(),
+                ))
+                .map_err(ort_err)?
+                .into_dyn(),
+            )
+        } else {
+            None
+        };
+        for i in 0..LAYERS {
+            let value = match self_k {
+                Some(values) => &values[i],
+                None => empty.as_ref().unwrap(),
+            };
+            dec_binding
+                .bind_input(SELF_K_INPUTS[i], value)
+                .map_err(ort_err)?;
+        }
+        for i in 0..LAYERS {
+            let value = match self_v {
+                Some(values) => &values[i],
+                None => empty.as_ref().unwrap(),
+            };
+            dec_binding
+                .bind_input(SELF_V_INPUTS[i], value)
+                .map_err(ort_err)?;
+        }
+        dec_binding.clear_outputs();
+        dec_binding
+            .bind_output_to_device("logits", &*dec_host_mem)
+            .map_err(ort_err)?;
+        let kv_mem = if device_kv {
+            &*dec_mem
+        } else {
+            &*dec_host_mem
+        };
+        for i in 0..LAYERS {
+            dec_binding
+                .bind_output_to_device(SELF_K_OUTPUTS[i], kv_mem)
+                .map_err(ort_err)?;
+            dec_binding
+                .bind_output_to_device(SELF_V_OUTPUTS[i], kv_mem)
+                .map_err(ort_err)?;
+        }
+        let mut outputs = {
+            let session = &mut *dec;
+            let binding = &*dec_binding;
+            session.run_binding(binding).map_err(ort_err)?
+        };
+        let logits = take_value(&mut outputs, "logits")?;
+        let mut ks = Vec::with_capacity(LAYERS);
+        let mut vs = Vec::with_capacity(LAYERS);
+        for i in 0..LAYERS {
+            ks.push(take_value(&mut outputs, SELF_K_OUTPUTS[i])?);
+            vs.push(take_value(&mut outputs, SELF_V_OUTPUTS[i])?);
+        }
+        Ok((logits, ks, vs))
+    }
+
+    fn decoder_run_cpu(
+        &mut self,
+        ids: &[i64],
+        pos0: usize,
+        self_k: Option<&[DynValue]>,
+        self_v: Option<&[DynValue]>,
         cross: &[(Vec<f32>, Vec<f32>)],
         cross_len: usize,
     ) -> Result<DecoderOutputs, EarsError> {
         let len = ids.len();
         let positions: Vec<i64> = (pos0..pos0 + len).map(|p| p as i64).collect();
-        let outputs = {
-            let mut inputs: NamedInputs = vec![
-                (
-                    "ids".into(),
-                    Tensor::from_array((vec![1usize, len], ids.to_vec()))
-                        .map_err(ort_err)?
-                        .into(),
-                ),
-                (
-                    "positions".into(),
-                    TensorRef::from_array_view((vec![len], positions.as_slice()))
-                        .map_err(ort_err)?
-                        .into(),
-                ),
-            ];
-            let empty: Vec<f32> = Vec::new();
+        let mut outputs = {
+            let ids_tensor =
+                TensorRef::from_array_view((vec![1usize, len], ids)).map_err(ort_err)?;
+            let pos_tensor = TensorRef::from_array_view((vec![len], positions.as_slice()))
+                .map_err(ort_err)?;
+            let empty = if self_k.is_none() || self_v.is_none() {
+                Some(
+                    Tensor::from_array((
+                        vec![1usize, HEADS, 0usize, HEAD_DIM],
+                        Vec::<f32>::new(),
+                    ))
+                    .map_err(ort_err)?
+                    .into_dyn(),
+                )
+            } else {
+                None
+            };
+            let mut inputs: Vec<(&'static str, SessionInputValue)> = Vec::with_capacity(26);
+            inputs.push(("ids", ids_tensor.into()));
+            inputs.push(("positions", pos_tensor.into()));
             for i in 0..LAYERS {
-                let (k, klen) = match self_k.get(i) {
-                    Some(data) if !data.is_empty() => (data.as_slice(), data.len() / (HEADS * HEAD_DIM)),
-                    _ => (empty.as_slice(), 0usize),
+                let value = match self_k {
+                    Some(values) => &values[i],
+                    None => empty.as_ref().unwrap(),
                 };
-                inputs.push((
-                    format!("self_k{i}"),
-                    TensorRef::from_array_view((vec![1usize, HEADS, klen, HEAD_DIM], k))
-                        .map_err(ort_err)?
-                        .into(),
-                ));
+                inputs.push((SELF_K_INPUTS[i], SessionInputValue::from(value)));
             }
             for i in 0..LAYERS {
-                let (v, vlen) = match self_v.get(i) {
-                    Some(data) if !data.is_empty() => (data.as_slice(), data.len() / (HEADS * HEAD_DIM)),
-                    _ => (empty.as_slice(), 0usize),
+                let value = match self_v {
+                    Some(values) => &values[i],
+                    None => empty.as_ref().unwrap(),
                 };
-                inputs.push((
-                    format!("self_v{i}"),
-                    TensorRef::from_array_view((vec![1usize, HEADS, vlen, HEAD_DIM], v))
-                        .map_err(ort_err)?
-                        .into(),
-                ));
+                inputs.push((SELF_V_INPUTS[i], SessionInputValue::from(value)));
             }
             for i in 0..LAYERS {
-                let (ck, cv) = cross.get(i).ok_or_else(|| EarsError::Model("cross missing".into()))?;
+                let (ck, cv) = &cross[i];
                 inputs.push((
-                    format!("cross_k{i}"),
-                    TensorRef::from_array_view((vec![1usize, HEADS, cross_len, HEAD_DIM], ck.as_slice()))
-                        .map_err(ort_err)?
-                        .into(),
+                    CROSS_K_INPUTS[i],
+                    TensorRef::from_array_view((
+                        vec![1usize, HEADS, cross_len, HEAD_DIM],
+                        ck.as_slice(),
+                    ))
+                    .map_err(ort_err)?
+                    .into(),
                 ));
                 inputs.push((
-                    format!("cross_v{i}"),
-                    TensorRef::from_array_view((vec![1usize, HEADS, cross_len, HEAD_DIM], cv.as_slice()))
-                        .map_err(ort_err)?
-                        .into(),
+                    CROSS_V_INPUTS[i],
+                    TensorRef::from_array_view((
+                        vec![1usize, HEADS, cross_len, HEAD_DIM],
+                        cv.as_slice(),
+                    ))
+                    .map_err(ort_err)?
+                    .into(),
                 ));
             }
             self.dec.run(inputs).map_err(ort_err)?
         };
-        let mut outputs = outputs;
-        let (_, logits) = take_f32(&mut outputs, "logits")?;
+        let logits = take_value(&mut outputs, "logits")?;
         let mut ks = Vec::with_capacity(LAYERS);
         let mut vs = Vec::with_capacity(LAYERS);
         for i in 0..LAYERS {
-            let (_, k) = take_f32(&mut outputs, &format!("self_k{i}_out"))?;
-            let (_, v) = take_f32(&mut outputs, &format!("self_v{i}_out"))?;
-            ks.push(k);
-            vs.push(v);
+            ks.push(take_value(&mut outputs, SELF_K_OUTPUTS[i])?);
+            vs.push(take_value(&mut outputs, SELF_V_OUTPUTS[i])?);
         }
         Ok((logits, ks, vs))
     }
@@ -580,35 +930,113 @@ fn ort_err(error: impl std::fmt::Display) -> EarsError {
     EarsError::Model(format!("predictive ort: {error}"))
 }
 
-fn take_f32(
-    outputs: &mut SessionOutputs<'_>,
-    name: &str,
-) -> Result<(Vec<usize>, Vec<f32>), EarsError> {
-    let value = outputs
-        .remove(name)
-        .ok_or_else(|| EarsError::Model(format!("missing output {name}")))?;
-    let (shape, data) = value.try_extract_tensor::<f32>().map_err(ort_err)?;
-    let dims: Vec<usize> = shape.iter().map(|&d| d.max(0) as usize).collect();
-    Ok((dims, data.to_vec()))
+fn zero_c0() -> Result<DynValue, EarsError> {
+    Ok(
+        Tensor::from_array((vec![1usize, HIDDEN, 4], vec![0.0f32; HIDDEN * 4]))
+            .map_err(ort_err)?
+            .into_dyn(),
+    )
 }
 
-fn merge_kv(old: &[f32], old_len: usize, new: &[f32], new_len: usize) -> Vec<f32> {
-    let mut out = vec![0.0f32; HEADS * (old_len + new_len) * HEAD_DIM];
+fn zero_c1() -> Result<DynValue, EarsError> {
+    Ok(Tensor::from_array((vec![1usize, C1, 4], vec![0.0f32; C1 * 4]))
+        .map_err(ort_err)?
+        .into_dyn())
+}
+
+fn empty_fins() -> Result<Vec<DynValue>, EarsError> {
+    let mut fins = Vec::with_capacity(7);
+    for _ in 0..7 {
+        fins.push(
+            Tensor::from_array((vec![1usize, 0usize, HIDDEN], Vec::<f32>::new()))
+                .map_err(ort_err)?
+                .into_dyn(),
+        );
+    }
+    Ok(fins)
+}
+
+fn output_memory_info(cuda: bool) -> Result<MemoryInfo<'static>, EarsError> {
+    let (device, memory_type) = if cuda {
+        (AllocationDevice::CUDA, MemoryType::Default)
+    } else {
+        (AllocationDevice::CPU, MemoryType::CPUOutput)
+    };
+    MemoryInfo::new(device, 0, AllocatorType::Device, memory_type).map_err(ort_err)
+}
+
+fn host_output_memory_info(cuda: bool) -> Result<MemoryInfo<'static>, EarsError> {
+    let device = if cuda {
+        AllocationDevice::CUDA_PINNED
+    } else {
+        AllocationDevice::CPU
+    };
+    MemoryInfo::new(device, 0, AllocatorType::Device, MemoryType::CPUOutput).map_err(ort_err)
+}
+
+fn take_value(outputs: &mut SessionOutputs<'_>, name: &str) -> Result<DynValue, EarsError> {
+    outputs
+        .remove(name)
+        .ok_or_else(|| EarsError::Model(format!("missing output {name}")))
+}
+
+fn value_dim(value: &DynValue, index: usize) -> usize {
+    value.shape().get(index).copied().unwrap_or(0).max(0) as usize
+}
+
+fn value_to_vec(value: &DynValue) -> Result<Vec<f32>, EarsError> {
+    let (_, data) = value.try_extract_tensor::<f32>().map_err(ort_err)?;
+    Ok(data.to_vec())
+}
+
+fn trim_value(value: &DynValue, seq_len: usize, keep: usize) -> Result<DynValue, EarsError> {
+    let keep = keep.min(seq_len);
+    let (_, data) = value.try_extract_tensor::<f32>().map_err(ort_err)?;
+    let out = trim_seq(data, seq_len, keep);
+    let tensor = Tensor::from_array((vec![1usize, HEADS, keep, HEAD_DIM], out))
+        .map_err(ort_err)?;
+    Ok(tensor.into_dyn())
+}
+
+fn extend_kv(dst: &mut Vec<f32>, old_len: usize, new: &[f32], new_len: usize) {
     let row = HEAD_DIM;
-    for head in 0..HEADS {
+    dst.resize(HEADS * (old_len + new_len) * row, 0.0);
+    for head in (0..HEADS).rev() {
         let old_start = head * old_len * row;
         let new_start = head * new_len * row;
-        let out_start = head * (old_len + new_len) * row;
+        let dst_start = head * (old_len + new_len) * row;
         if old_len > 0 {
-            out[out_start..out_start + old_len * row]
-                .copy_from_slice(&old[old_start..old_start + old_len * row]);
+            dst.copy_within(old_start..old_start + old_len * row, dst_start);
         }
         if new_len > 0 {
-            out[out_start + old_len * row..out_start + (old_len + new_len) * row]
+            dst[dst_start + old_len * row..dst_start + (old_len + new_len) * row]
                 .copy_from_slice(&new[new_start..new_start + new_len * row]);
         }
     }
-    out
+}
+
+fn merge_kv_into(
+    dst: &mut Vec<f32>,
+    old: &[f32],
+    old_len: usize,
+    new: &[f32],
+    new_len: usize,
+) {
+    let row = HEAD_DIM;
+    dst.resize(HEADS * (old_len + new_len) * row, 0.0);
+    for head in 0..HEADS {
+        let old_start = head * old_len * row;
+        let new_start = head * new_len * row;
+        let dst_start = head * (old_len + new_len) * row;
+        if old_len > 0 {
+            dst[dst_start..dst_start + old_len * row]
+                .copy_from_slice(&old[old_start..old_start + old_len * row]);
+        }
+        if new_len > 0 {
+            dst[dst_start + old_len * row..dst_start + (old_len + new_len) * row]
+                .copy_from_slice(&new[new_start..new_start + new_len * row]);
+        }
+    }
 }
 
 fn trim_seq(data: &[f32], seq_len: usize, keep: usize) -> Vec<f32> {
@@ -623,7 +1051,7 @@ fn trim_seq(data: &[f32], seq_len: usize, keep: usize) -> Vec<f32> {
     out
 }
 
-fn argmax(row: &[f32]) -> i64 {
+fn argmax_max(row: &[f32]) -> (i64, f32) {
     let mut best = 0usize;
     let mut best_val = f32::NEG_INFINITY;
     for (i, &value) in row.iter().enumerate() {
@@ -632,16 +1060,10 @@ fn argmax(row: &[f32]) -> i64 {
             best = i;
         }
     }
-    best as i64
+    (best as i64, best_val)
 }
 
-fn prob_of(row: &[f32], token: i64) -> f32 {
-    let mut max_val = f32::NEG_INFINITY;
-    for &value in row {
-        if value > max_val {
-            max_val = value;
-        }
-    }
+fn prob_of(row: &[f32], token: i64, max_val: f32) -> f32 {
     let mut sum = 0.0f64;
     for &value in row {
         sum += f64::from((value - max_val).exp());
@@ -675,4 +1097,44 @@ pub fn transcribe_predictive(
     samples_16k: &[f32],
 ) -> Result<(String, Vec<WordPrediction>), EarsError> {
     transcribe_predictive_with(&ModelPaths::default(), samples_16k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kv_append_and_merge_match_layout() {
+        let old: Vec<f32> = (0..HEADS * 2 * HEAD_DIM).map(|i| i as f32).collect();
+        let new: Vec<f32> = (0..HEADS * 3 * HEAD_DIM)
+            .map(|i| 1000.0 + i as f32)
+            .collect();
+        let mut extended = old.clone();
+        extend_kv(&mut extended, 2, &new, 3);
+        let mut merged = Vec::new();
+        merge_kv_into(&mut merged, &old, 2, &new, 3);
+        assert_eq!(extended, merged);
+        for head in 0..HEADS {
+            let dst = head * 5 * HEAD_DIM;
+            let old_src = head * 2 * HEAD_DIM;
+            let new_src = head * 3 * HEAD_DIM;
+            assert_eq!(
+                &merged[dst..dst + 2 * HEAD_DIM],
+                &old[old_src..old_src + 2 * HEAD_DIM]
+            );
+            assert_eq!(
+                &merged[dst + 2 * HEAD_DIM..dst + 5 * HEAD_DIM],
+                &new[new_src..new_src + 3 * HEAD_DIM]
+            );
+        }
+        let trimmed = trim_seq(&merged, 5, 3);
+        for head in 0..HEADS {
+            let src = head * 5 * HEAD_DIM;
+            let dst = head * 3 * HEAD_DIM;
+            assert_eq!(
+                &trimmed[dst..dst + 3 * HEAD_DIM],
+                &merged[src..src + 3 * HEAD_DIM]
+            );
+        }
+    }
 }

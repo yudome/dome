@@ -8,7 +8,7 @@ use crate::eot::{EotModel, EndOfTurn};
 use crate::models::{ensure_files, ModelPaths, EOT_FILES, VAD_FILES};
 use crate::test_audio::{concat, espeak, read_audio_16k, silence};
 use crate::vad::Vad;
-use crate::{Ears, EarsConfig, Event, wake::WakeWord};
+use crate::{Ears, EarsConfig, Ep, Event, wake::WakeWord};
 
 static HEAVY: Mutex<()> = Mutex::new(());
 
@@ -151,6 +151,240 @@ fn eval_idle_listening_cpu() {
         "idle total: audio={total_audio:.1}s cpu={total_cpu:.3}s cpu%={:.2}%",
         total_cpu / total_audio * 100.0
     );
+}
+
+fn process_vram_mb() -> u64 {
+    let Ok(output) = std::process::Command::new("nvidia-smi")
+        .args([
+            "--query-compute-apps=pid,used_memory",
+            "--format=csv,noheader,nounits",
+        ])
+        .output()
+    else {
+        return 0;
+    };
+    let pid = std::process::id().to_string();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split(',');
+            if parts.next()?.trim() == pid {
+                parts.next()?.trim().parse().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0)
+}
+
+fn report_perf(name: &str, ep: Ep, mut values_ms: Vec<f64>, cpu: f64, wall: f64, vram: u64) {
+    values_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let pct = |q: f64| {
+        values_ms[((q * values_ms.len() as f64).ceil() as usize).saturating_sub(1)]
+    };
+    println!(
+        "perf {name}: ep={ep} n={} p50={:.3}ms p99={:.3}ms cpu%={:.1} vram_mb={vram}",
+        values_ms.len(),
+        pct(0.50),
+        pct(0.99),
+        if wall > 0.0 { cpu / wall * 100.0 } else { 0.0 }
+    );
+}
+
+#[test]
+#[ignore]
+fn eval_ep_performance() {
+    let _guard = heavy();
+    let models = ModelPaths::default();
+    let requested = crate::ep::from_env();
+    let audio = synth_speech();
+    let chunks = pad_to_chunk(&audio);
+
+    let mut wake = WakeWord::new_with_ep(&models.wake, 0.5, requested).unwrap();
+    let wake_ep = wake.ep();
+    let vram = process_vram_mb();
+    let cpu_start = process_cpu_seconds();
+    let wall_start = Instant::now();
+    let mut wake_ms = Vec::new();
+    for chunk in chunks.as_chunks::<CHUNK_SAMPLES>().0.iter() {
+        let start = Instant::now();
+        wake.score(chunk).unwrap();
+        wake_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    let cpu = process_cpu_seconds() - cpu_start;
+    let wall = wall_start.elapsed().as_secs_f64();
+    report_perf("wake", wake_ep, wake_ms, cpu, wall, vram);
+    drop(wake);
+
+    let vad = Vad::new_with_ep(&models.vad, requested).unwrap();
+    let vad_ep = vad.ep();
+    let vram = process_vram_mb();
+    let cpu_start = process_cpu_seconds();
+    let wall_start = Instant::now();
+    let mut vad_ms = Vec::new();
+    for chunk in chunks.as_chunks::<CHUNK_SAMPLES>().0.iter() {
+        let start = Instant::now();
+        vad.accept(chunk);
+        vad_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    let cpu = process_cpu_seconds() - cpu_start;
+    let wall = wall_start.elapsed().as_secs_f64();
+    report_perf("silero", vad_ep, vad_ms, cpu, wall, vram);
+    drop(vad);
+
+    let mut predictive = crate::predictive::PredictiveStt::new_with_ep(&models.foreword, requested).unwrap();
+    let foreword_ep = predictive.ep();
+    let vram = process_vram_mb();
+    let mut padded = audio.clone();
+    padded.resize(padded.len().div_ceil(1280) * 1280, 0.0);
+    let cpu_start = process_cpu_seconds();
+    let wall_start = Instant::now();
+    let mut foreword_ms = Vec::new();
+    for chunk in padded.chunks(1280) {
+        let start = Instant::now();
+        predictive.feed(chunk).unwrap();
+        foreword_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    predictive.finish().unwrap();
+    let cpu = process_cpu_seconds() - cpu_start;
+    let wall = wall_start.elapsed().as_secs_f64();
+    report_perf("foreword", foreword_ep, foreword_ms, cpu, wall, vram);
+    drop(predictive);
+
+    let mut eot = EndOfTurn::new_with_ep(EotModel::SmartTurn, &models.smart_turn, requested).unwrap();
+    let eot_ep = eot.ep();
+    let vram = process_vram_mb();
+    let clip = &audio[..audio.len().min(3 * 16_000)];
+    let cpu_start = process_cpu_seconds();
+    let wall_start = Instant::now();
+    let mut eot_ms = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        eot.probability(clip).unwrap();
+        eot_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    let cpu = process_cpu_seconds() - cpu_start;
+    let wall = wall_start.elapsed().as_secs_f64();
+    report_perf("smart_turn", eot_ep, eot_ms, cpu, wall, vram);
+}
+
+#[test]
+fn mixed_ep_defaults_and_actual_reporting() {
+    let config = EarsConfig::default();
+    assert_eq!(config.wake_ep, Ep::Cpu);
+    assert_eq!(config.vad_ep, Ep::Cpu);
+    assert_eq!(config.predictive_ep, Ep::Cuda);
+    assert_eq!(config.eot_ep, Ep::Cuda);
+    let models = config.models.clone();
+    if !models.wake.is_file()
+        || !models.vad.is_file()
+        || !models.foreword.join("encoder_step.onnx").is_file()
+        || !models.smart_turn.is_file()
+    {
+        return;
+    }
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    let mut ears = Ears::new(config, move |event| sink.lock().unwrap().push(event)).unwrap();
+    assert_eq!(ears.wake_ep(), Ep::Cpu);
+    assert_eq!(ears.vad_ep(), Ep::Cpu);
+    ears.load_full().unwrap();
+    let predictive = ears.predictive_ep().expect("predictive session");
+    let eot = ears.eot_ep().expect("eot session");
+    assert!(matches!(predictive, Ep::Cuda | Ep::Cpu));
+    assert!(matches!(eot, Ep::Cuda | Ep::Cpu));
+    println!(
+        "mixed ep actual wake={:?} vad={:?} predictive={:?} eot={:?}",
+        ears.wake_ep(),
+        ears.vad_ep(),
+        predictive,
+        eot
+    );
+}
+
+#[test]
+#[ignore]
+fn predictive_fixture_matches_baseline() {
+    let _guard = heavy();
+    let models = ModelPaths::default();
+    let mut stt = crate::predictive::PredictiveStt::new_with_ep(
+        &models.foreword,
+        crate::ep::from_env(),
+    )
+    .unwrap();
+    let ep = stt.ep();
+    let baseline_text = match ep {
+        Ep::Cpu => include_str!("../testdata/foreword_baseline_cpu.json"),
+        Ep::Cuda => include_str!("../testdata/foreword_baseline_cuda.json"),
+        other => panic!("unexpected predictive ep {other}"),
+    };
+    let baseline: serde_json::Value = serde_json::from_str(baseline_text).unwrap();
+    let fixtures = [
+        ("lights", "hello world turn on the lights"),
+        ("fox", "the quick brown fox jumps over the lazy dog"),
+        ("browser", "please open the browser and play some music"),
+    ];
+    let max_ulp = if ep == Ep::Cuda { 0 } else { 256 };
+    let mut worst_ulp = 0u32;
+    for (name, phrase) in fixtures {
+        let audio = espeak(phrase);
+        stt.reset();
+        let mut steps = Vec::new();
+        for chunk in audio.chunks(1280) {
+            for update in stt.feed(chunk).unwrap() {
+                let (tokens, probs) = stt.snapshot();
+                steps.push((
+                    update.text,
+                    tokens,
+                    probs.iter().map(|p| p.to_bits()).collect::<Vec<_>>(),
+                ));
+            }
+        }
+        let fin = stt.finish().unwrap();
+        let (tokens, probs) = stt.snapshot();
+        steps.push((
+            fin.text,
+            tokens,
+            probs.iter().map(|p| p.to_bits()).collect::<Vec<_>>(),
+        ));
+        let expected = baseline
+            .get(name)
+            .and_then(serde_json::Value::as_array)
+            .unwrap_or_else(|| panic!("baseline missing {name}"));
+        assert_eq!(steps.len(), expected.len(), "{name} step count");
+        for (index, ((text, tokens, probs), expected)) in
+            steps.iter().zip(expected.iter()).enumerate()
+        {
+            let expected_tokens: Vec<i64> = expected["tokens"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_i64().unwrap())
+                .collect();
+            let expected_probs: Vec<u32> = expected["probs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| u32::from_str_radix(value.as_str().unwrap(), 16).unwrap())
+                .collect();
+            assert_eq!(
+                text.as_str(),
+                expected["text"].as_str().unwrap(),
+                "{name} step {index} transcript"
+            );
+            assert_eq!(*tokens, expected_tokens, "{name} step {index} tokens");
+            assert_eq!(probs.len(), expected_probs.len(), "{name} step {index} probs");
+            for (token_index, (&got, &want)) in probs.iter().zip(expected_probs.iter()).enumerate() {
+                let ulp = got.abs_diff(want);
+                worst_ulp = worst_ulp.max(ulp);
+                assert!(
+                    ulp <= max_ulp,
+                    "{name} step {index} token {token_index} prob {got:08x} vs {want:08x} ulp {ulp} max {max_ulp}"
+                );
+            }
+        }
+    }
+    eprintln!("fixture baseline ep={ep} worst_prob_ulp={worst_ulp}");
 }
 
 #[test]

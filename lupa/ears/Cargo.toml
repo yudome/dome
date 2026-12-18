@@ -8,7 +8,6 @@ lupa-core = { path = "../core" }
 lupa-ortenv = { path = "../ortenv" }
 rustix.workspace = true
 ort.workspace = true
-sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared"] }
 serde_json = "1"
 rustfft = "6.4"
 cpal = "0.18"
@@ -19,3 +18,4 @@ libc = "0.2"
 
 [dev-dependencies]
 hound = "3.5"
+sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared"] }

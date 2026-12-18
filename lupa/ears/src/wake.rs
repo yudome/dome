@@ -1,22 +1,16 @@
 use std::path::Path;
 
-use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor, TensorElementType, TensorRef, ValueType};
 
+use crate::ep::{self, Ep};
 use crate::error::EarsError;
 
 const CHUNK_INPUT: &str = "chunk";
 const SCORE_OUTPUT: &str = "score";
 const FRAME_SAMPLES: usize = 1280;
 const WARMUP_FRAMES: usize = 25;
-
-pub(crate) fn environment() -> Result<Environment, EarsError> {
-    lupa_ortenv::env()
-        .cloned()
-        .map_err(|e| EarsError::Model(format!("ort environment: {e}")))
-}
 
 fn ort_error(error: impl std::fmt::Display) -> EarsError {
     EarsError::Model(format!("ort: {error}"))
@@ -31,22 +25,21 @@ struct StreamingClassifier {
 }
 
 impl StreamingClassifier {
-    fn new(model_path: &Path) -> Result<Self, EarsError> {
-        let env = environment()?;
-        let session = Session::builder(&env)
-            .map_err(ort_error)?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(ort_error)?
-            .with_intra_threads(1)
-            .map_err(ort_error)?
-            .with_inter_threads(1)
-            .map_err(ort_error)?
-            .with_parallel_execution(false)
-            .map_err(ort_error)?
-            .with_config_entry("mlas.disable_kleidiai", "1")
-            .map_err(ort_error)?
-            .commit_from_file(model_path)
-            .map_err(ort_error)?;
+    fn new(model_path: &Path, requested: Ep) -> Result<(Self, Ep), EarsError> {
+        let options = lupa_ortenv::LoadOptions {
+            threads: Some(1),
+            optimization: GraphOptimizationLevel::Level3,
+            prefix: "",
+            profiles: &[],
+            tensorrt: false,
+            parallel_execution: Some(false),
+            config_entries: &[("mlas.disable_kleidiai", "1")],
+        };
+        let (session, actual_ep) = ep::load_session(requested, options, |mut builder| {
+            builder
+                .commit_from_file(model_path)
+                .map_err(|error| format!("{}: {error}", model_path.display()))
+        })?;
 
         let not_streaming = || {
             EarsError::Model(format!(
@@ -94,7 +87,7 @@ impl StreamingClassifier {
             .iter()
             .map(clone_value)
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(classifier)
+        Ok((classifier, actual_ep))
     }
 
     fn reset(&mut self) -> Result<(), EarsError> {
@@ -189,17 +182,27 @@ pub struct WakeWord {
     threshold: f32,
     pending: [f32; FRAME_SAMPLES],
     pending_len: usize,
+    ep: Ep,
 }
 
 impl WakeWord {
     pub fn new(model_path: &Path, threshold: f32) -> Result<Self, EarsError> {
-        let classifier = StreamingClassifier::new(model_path)?;
+        Self::new_with_ep(model_path, threshold, crate::ep::from_env())
+    }
+
+    pub fn new_with_ep(model_path: &Path, threshold: f32, ep: Ep) -> Result<Self, EarsError> {
+        let (classifier, actual_ep) = StreamingClassifier::new(model_path, ep)?;
         Ok(Self {
             classifier,
             threshold,
             pending: [0.0; FRAME_SAMPLES],
             pending_len: 0,
+            ep: actual_ep,
         })
+    }
+
+    pub fn ep(&self) -> Ep {
+        self.ep
     }
 
     pub fn score(&mut self, chunk: &[f32]) -> Result<f32, EarsError> {

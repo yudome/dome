@@ -1,6 +1,7 @@
 pub mod api;
 pub mod capture;
 pub mod eot;
+pub mod ep;
 pub mod error;
 pub mod gate;
 pub mod mel;
@@ -19,6 +20,7 @@ use std::collections::VecDeque;
 
 use capture::{CHUNK_NS, CHUNK_SAMPLES};
 use eot::{EotModel, EndOfTurn};
+pub use ep::Ep;
 use error::EarsError;
 use gate::EnergyGate;
 use models::{ensure_files, EOT_FILES, ModelPaths, VAD_FILES, WAKE_FILES};
@@ -29,6 +31,10 @@ use wake::WakeWord;
 #[derive(Clone, Debug)]
 pub struct EarsConfig {
     pub models: ModelPaths,
+    pub wake_ep: Ep,
+    pub vad_ep: Ep,
+    pub predictive_ep: Ep,
+    pub eot_ep: Ep,
     pub wake_threshold: f32,
     pub wake_activates: bool,
     pub eot_model: Option<EotModel>,
@@ -38,6 +44,10 @@ impl Default for EarsConfig {
     fn default() -> Self {
         Self {
             models: ModelPaths::default(),
+            wake_ep: Ep::Cpu,
+            vad_ep: Ep::Cpu,
+            predictive_ep: Ep::Cuda,
+            eot_ep: Ep::Cuda,
             wake_threshold: 0.5,
             wake_activates: true,
             eot_model: Some(EotModel::SmartTurn),
@@ -125,8 +135,8 @@ impl Ears {
         }
         ensure_files(&config.models.root, VAD_FILES)?;
         let wake_threshold = resolve_wake_threshold(&config)?;
-        let wake = WakeWord::new(&config.models.wake, wake_threshold)?;
-        let vad = Vad::new(&config.models.vad)?;
+        let wake = WakeWord::new_with_ep(&config.models.wake, wake_threshold, config.wake_ep)?;
+        let vad = Vad::new_with_ep(&config.models.vad, config.vad_ep)?;
         let wake_activates = config.wake_activates;
         Ok(Self {
             config,
@@ -188,10 +198,15 @@ impl Ears {
             return Ok(());
         }
         let config = self.config.clone();
-        let predictive = PredictiveStt::new(&config.models.foreword)?;
+        let predictive =
+            PredictiveStt::new_with_ep(&config.models.foreword, config.predictive_ep)?;
         let eot = if let Some(model) = config.eot_model {
             ensure_files(&config.models.root, EOT_FILES)?;
-            Some(EndOfTurn::new(model, &config.models.smart_turn)?)
+            Some(EndOfTurn::new_with_ep(
+                model,
+                &config.models.smart_turn,
+                config.eot_ep,
+            )?)
         } else {
             None
         };
@@ -222,6 +237,22 @@ impl Ears {
 
     pub fn is_listening(&self) -> bool {
         self.toggle || self.ptt
+    }
+
+    pub fn wake_ep(&self) -> Ep {
+        self.wake.ep()
+    }
+
+    pub fn vad_ep(&self) -> Ep {
+        self.vad.ep()
+    }
+
+    pub fn predictive_ep(&self) -> Option<Ep> {
+        self.predictive.as_ref().map(PredictiveStt::ep)
+    }
+
+    pub fn eot_ep(&self) -> Option<Ep> {
+        self.eot.as_ref().map(EndOfTurn::ep)
     }
 
     pub fn push_to_talk(&mut self, down: bool) -> Result<(), EarsError> {
