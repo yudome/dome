@@ -367,6 +367,7 @@ impl OmniBackend for FakeOmni {
         question: &str,
         grammar: Option<&str>,
         _lora_scale: f32,
+        _grounding: bool,
     ) -> Result<(String, AskUsage), String> {
         self.state
             .omni_asks
@@ -903,7 +904,7 @@ fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
 
     let grammar = r#"root ::= "done""#;
     client
-        .omni_ask_with(43, "grammar ask", Some(grammar), 1.0)
+        .omni_ask_with(43, "grammar ask", Some(grammar), 1.0, true)
         .unwrap();
     let answer = collect_event(&events, "omni grammar answer", |event| {
         matches!(event, EngineEvent::OmniAnswer { id: 43, .. })

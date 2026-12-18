@@ -1442,6 +1442,7 @@ impl Session {
                 question,
                 grammar,
                 lora_scale,
+                grounding,
             } => {
                 if !self.loaded.omni {
                     return Response::error("omni is not loaded");
@@ -1452,6 +1453,7 @@ impl Session {
                     question,
                     grammar,
                     lora_scale,
+                    grounding,
                 });
                 self.activity.touch_omni();
                 Response::ok()

@@ -88,6 +88,7 @@ pub trait OmniBackend {
         question: &str,
         grammar: Option<&str>,
         lora_scale: f32,
+        grounding: bool,
     ) -> Result<(String, lupa_omni::AskUsage), String>;
     fn set_token_sink(&mut self, sink: Option<OmniSink>);
     fn take_errors(&mut self) -> Vec<String>;
@@ -379,9 +380,10 @@ impl EyesBackend for RealEyes {
             .unwrap_or(0.0);
         let embed_start = trace.map(|_| Instant::now());
         let mut embed_ms = 0.0;
+        let frame_area = u64::from(frame.width) * u64::from(frame.height);
         let has_icons = detected
             .iter()
-            .any(|d| d.kind == ElementKind::Icon && d.text.is_none() && d.icon_label.is_none());
+            .any(|d| d.text.is_none() && d.icon_label.is_none() && icon_geometry(d, frame_area));
         if has_icons
             && !self.icon_vocab.is_empty()
             && let Some(embedder) = self.embedder.as_mut()
@@ -448,15 +450,16 @@ fn label_icons(
     vocab: &[Vec<f32>],
     detected: &mut [Detected],
 ) -> Result<(), String> {
+    let frame_area = u64::from(frame.width) * u64::from(frame.height);
     let icons: Vec<(usize, Rect)> = detected
         .iter()
         .enumerate()
         .filter_map(|(index, det)| {
-            (det.kind == ElementKind::Icon
-                && det.text.is_none()
+            (det.text.is_none()
                 && det.icon_label.is_none()
-                && det.rect.area() > 0)
-                .then_some((index, det.rect))
+                && icon_geometry(det, frame_area)
+                && icon_visual(det, frame))
+            .then_some((index, det.rect))
         })
         .collect();
     if icons.is_empty() {
@@ -475,6 +478,88 @@ fn label_icons(
         }
     }
     Ok(())
+}
+
+fn icon_geometry(det: &Detected, frame_area: u64) -> bool {
+    if det.rect.area() <= 0
+        || matches!(
+            det.kind,
+            ElementKind::Text
+                | ElementKind::Field
+                | ElementKind::Slider
+                | ElementKind::Link
+        )
+    {
+        return false;
+    }
+    let w = det.rect.w;
+    let h = det.rect.h;
+    let long = w.max(h);
+    let short = w.min(h);
+    long <= 320
+        && short >= 36
+        && (short as i64) * 5 >= (long as i64) * 3
+        && (det.rect.area() as u64).saturating_mul(100) < frame_area.saturating_mul(20)
+}
+
+fn icon_visual(det: &Detected, frame: &Rgba) -> bool {
+    let x0 = det.rect.x.clamp(0, frame.width as i32) as usize;
+    let y0 = det.rect.y.clamp(0, frame.height as i32) as usize;
+    let x1 = det.rect.right().clamp(0, frame.width as i32) as usize;
+    let y1 = det.rect.bottom().clamp(0, frame.height as i32) as usize;
+    if x1 <= x0 || y1 <= y0 {
+        return false;
+    }
+    let width = frame.width as usize;
+    let mut min = u32::MAX;
+    let mut max = 0u32;
+    let mut sum = 0u64;
+    let mut sumsq = 0u64;
+    let mut count = 0u64;
+    let mut edges = 0u64;
+    let mut pairs = 0u64;
+    for y in (y0..y1).step_by(4) {
+        for x in (x0..x1).step_by(4) {
+            let offset = (y * width + x) * 4;
+            let r = frame.data[offset];
+            let g = frame.data[offset + 1];
+            let b = frame.data[offset + 2];
+            let lum = (u32::from(r) * 77 + u32::from(g) * 150 + u32::from(b) * 29) >> 8;
+            min = min.min(lum);
+            max = max.max(lum);
+            sum += u64::from(lum);
+            sumsq += u64::from(lum) * u64::from(lum);
+            count += 1;
+            if x + 4 < x1 {
+                let next = (y * width + x + 4) * 4;
+                let diff = (i32::from(r) - i32::from(frame.data[next]))
+                    .abs()
+                    + (i32::from(g) - i32::from(frame.data[next + 1])).abs()
+                    + (i32::from(b) - i32::from(frame.data[next + 2])).abs();
+                if diff > 40 {
+                    edges += 1;
+                }
+                pairs += 1;
+            }
+            if y + 4 < y1 {
+                let next = ((y + 4) * width + x) * 4;
+                let diff = (i32::from(r) - i32::from(frame.data[next]))
+                    .abs()
+                    + (i32::from(g) - i32::from(frame.data[next + 1])).abs()
+                    + (i32::from(b) - i32::from(frame.data[next + 2])).abs();
+                if diff > 40 {
+                    edges += 1;
+                }
+                pairs += 1;
+            }
+        }
+    }
+    if count < 4 || max - min < 40 || pairs == 0 {
+        return false;
+    }
+    let mean = sum as f64 / count as f64;
+    let variance = (sumsq as f64 / count as f64 - mean * mean).max(0.0);
+    variance.sqrt() >= 20.0 && edges * 10 >= pairs
 }
 
 fn best_icon_labels(texts: &[Vec<f32>], images: &[Vec<f32>]) -> Vec<Option<usize>> {
@@ -646,6 +731,7 @@ impl OmniBackend for RealOmni {
         question: &str,
         grammar: Option<&str>,
         lora_scale: f32,
+        grounding: bool,
     ) -> Result<(String, lupa_omni::AskUsage), String> {
         let result = self
             .model
@@ -657,6 +743,7 @@ impl OmniBackend for RealOmni {
                     grammar: grammar.map(str::to_string),
                     max_new: 0,
                     lora_scale,
+                    grounding,
                 },
             )?;
         Ok((result.text, result.usage))
@@ -781,5 +868,39 @@ mod tests {
             best_icon_labels(&texts, &images),
             vec![Some(0), Some(1), None]
         );
+    }
+
+    fn detected(rect: Rect, kind: ElementKind, text: Option<&str>) -> Detected {
+        Detected {
+            rect,
+            kind,
+            score: 0.3,
+            text: text.map(str::to_owned),
+            icon_label: None,
+        }
+    }
+
+    #[test]
+    fn icon_candidates_require_shape_contrast_and_edges() {
+        let mut frame = Rgba::filled(400, 160, [30, 31, 34, 255]);
+        for y in 20..70 {
+            for x in 20..70 {
+                if ((x - 20) / 4 + (y - 20) / 4) % 2 == 0 {
+                    let offset = (y * 400 + x) * 4;
+                    frame.data[offset..offset + 3].copy_from_slice(&[220, 210, 180]);
+                }
+            }
+        }
+        let frame_area = u64::from(frame.width) * u64::from(frame.height);
+        let patterned = detected(Rect::new(20, 20, 50, 50), ElementKind::Button, None);
+        assert!(icon_geometry(&patterned, frame_area));
+        assert!(icon_visual(&patterned, &frame));
+        let flat = detected(Rect::new(150, 20, 50, 50), ElementKind::Button, None);
+        assert!(icon_geometry(&flat, frame_area));
+        assert!(!icon_visual(&flat, &frame));
+        let wide = detected(Rect::new(220, 20, 140, 60), ElementKind::Button, None);
+        assert!(!icon_geometry(&wide, frame_area));
+        let labeled = detected(Rect::new(20, 20, 50, 50), ElementKind::Button, Some("Save"));
+        assert_eq!(labeled.text.as_deref(), Some("Save"));
     }
 }

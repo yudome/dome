@@ -7,7 +7,7 @@ use lupa_core::proto::MediaDesc;
 use lupa_eyes::{ElementKind, Rect};
 use serde::{Deserialize, Serialize};
 
-pub const PROTO_VERSION: u32 = 3;
+pub const PROTO_VERSION: u32 = 4;
 pub const AUDIO_CHUNK: usize = 640;
 pub const AUDIO_RATE: u32 = 16_000;
 pub const FEEDBACK_CAPACITY: usize = 128;
@@ -441,6 +441,10 @@ fn is_zero_f32(value: &f32) -> bool {
     *value == 0.0
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
@@ -485,6 +489,8 @@ pub enum Command {
         grammar: Option<String>,
         #[serde(default, skip_serializing_if = "is_zero_f32")]
         lora_scale: f32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        grounding: bool,
     },
     OmniDecode {
         reason: String,
@@ -888,16 +894,18 @@ mod tests {
                 question,
                 grammar,
                 lora_scale,
+                grounding,
             } => {
                 assert_eq!(id, 5);
                 assert_eq!(question, "hi");
                 assert_eq!(grammar, None);
                 assert_eq!(lora_scale, 0.0);
+                assert!(!grounding);
             }
             other => panic!("unexpected {other:?}"),
         }
         let ask: Command = serde_json::from_str(
-            r#"{"cmd":"omni_ask","id":6,"question":"go","grammar":"root ::= \"done\"","lora_scale":1.0}"#,
+            r#"{"cmd":"omni_ask","id":6,"question":"go","grammar":"root ::= \"done\"","lora_scale":1.0,"grounding":true}"#,
         )
         .unwrap();
         match ask {
@@ -906,11 +914,13 @@ mod tests {
                 question,
                 grammar,
                 lora_scale,
+                grounding,
             } => {
                 assert_eq!(id, 6);
                 assert_eq!(question, "go");
                 assert_eq!(grammar.as_deref(), Some("root ::= \"done\""));
                 assert_eq!(lora_scale, 1.0);
+                assert!(grounding);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -919,21 +929,25 @@ mod tests {
             question: "ground".to_string(),
             grammar: None,
             lora_scale: 1.0,
+            grounding: true,
         };
         let encoded = encode_line(&grounded).unwrap();
         let decoded: Command = serde_json::from_slice(&encoded[..encoded.len() - 1]).unwrap();
         assert!(matches!(
             decoded,
-            Command::OmniAsk { id: 7, lora_scale, .. } if lora_scale == 1.0
+            Command::OmniAsk { id: 7, lora_scale, grounding, .. }
+                if lora_scale == 1.0 && grounding
         ));
         let plain = Command::OmniAsk {
             id: 8,
             question: "plain".to_string(),
             grammar: None,
             lora_scale: 0.0,
+            grounding: false,
         };
         let encoded = encode_line(&plain).unwrap();
         assert!(!String::from_utf8_lossy(&encoded).contains("lora_scale"));
+        assert!(!String::from_utf8_lossy(&encoded).contains("grounding"));
     }
 
     #[test]

@@ -227,7 +227,7 @@ impl EngineClient {
     }
 
     pub fn omni_ask(&self, id: u64, question: &str) -> Result<()> {
-        self.omni_ask_with(id, question, None, 0.0)
+        self.omni_ask_with(id, question, None, 0.0, false)
     }
 
     pub fn omni_ask_with(
@@ -236,12 +236,14 @@ impl EngineClient {
         question: &str,
         grammar: Option<&str>,
         lora_scale: f32,
+        grounding: bool,
     ) -> Result<()> {
         self.request(&Command::OmniAsk {
             id,
             question: question.to_string(),
             grammar: grammar.map(str::to_string),
             lora_scale,
+            grounding,
         })?;
         Ok(())
     }

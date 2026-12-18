@@ -376,6 +376,7 @@ impl ProcessServer {
                 question,
                 grammar,
                 lora_scale,
+                grounding,
             } => {
                 if worker.is_some() {
                     self.forward_response(
@@ -386,6 +387,7 @@ impl ProcessServer {
                             question,
                             grammar,
                             lora_scale,
+                            grounding,
                         },
                     )
                 } else {

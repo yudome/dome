@@ -36,6 +36,7 @@ pub(crate) enum OmniCmd {
         question: String,
         grammar: Option<String>,
         lora_scale: f32,
+        grounding: bool,
     },
     Decode(DecodeReason),
     Cancel,
@@ -442,6 +443,7 @@ impl OmniWorker {
         question: &str,
         grammar: Option<&str>,
         lora_scale: f32,
+        grounding: bool,
     ) {
         if self.scheduler.is_none() {
             return;
@@ -454,7 +456,7 @@ impl OmniWorker {
         {
             self.handle_cancel(now_ns());
         }
-        if lora_scale == 0.0 && self.has_group() {
+        if !grounding && lora_scale == 0.0 && self.has_group() {
             let forced = self.sched_now.saturating_add(MACRO_WINDOW_NS);
             let report = self.flush_group(Some(forced), now_ns());
             if let Some(report) = report {
@@ -465,7 +467,7 @@ impl OmniWorker {
         self.update_busy();
         let (answer, usage) = self
             .backend
-            .ask_with(question, grammar, lora_scale)
+            .ask_with(question, grammar, lora_scale, grounding)
             .unwrap_or_default();
         let usage = OmniUsage {
             input_tokens: usage.input_tokens,
@@ -559,7 +561,14 @@ pub(crate) fn run_omni(
                     question,
                     grammar,
                     lora_scale,
-                } => worker.handle_ask(id, &question, grammar.as_deref(), lora_scale),
+                    grounding,
+                } => worker.handle_ask(
+                    id,
+                    &question,
+                    grammar.as_deref(),
+                    lora_scale,
+                    grounding,
+                ),
                 OmniCmd::Decode(reason) => worker.handle_decode(reason),
                 OmniCmd::Cancel => worker.handle_cancel(now),
                 OmniCmd::Shutdown => {

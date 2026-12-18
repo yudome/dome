@@ -286,7 +286,7 @@ fn engine_binary_grounding_lora_dev_rows() {
             thread::sleep(Duration::from_millis(150));
             let ask_started = Instant::now();
             client
-                .omni_ask_with(id, prompt, Some(GROUNDING_GRAMMAR), scale)
+                .omni_ask_with(id, prompt, Some(GROUNDING_GRAMMAR), scale, true)
                 .unwrap();
             let deadline = Instant::now() + Duration::from_secs(120);
             let text = loop {
@@ -402,6 +402,7 @@ fn engine_binary_grounding_prefix_cost() {
                 "Look at the screenshot and locate the UI element described by the target. Click the center of the target element. Output only a JSON object {\"x\": <int>, \"y\": <int>} where x and y are normalized coordinates between 0 and 1000 measured from the top-left of the image.\nTarget: Save",
                 Some(GROUNDING_GRAMMAR),
                 1.0,
+                true,
             )
             .unwrap();
         let answer = loop {
