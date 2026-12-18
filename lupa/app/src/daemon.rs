@@ -56,6 +56,17 @@ impl DaemonLink {
         let line = call_line("cursor", args);
         self.inner.mailbox.send(Out::Cursor(line));
     }
+
+    pub fn command(&self, name: &str, body: Value) -> Result<(), String> {
+        let line = json!({ "cmd": { name: body } }).to_string();
+        let fd = connect_unix(&self.inner.path, Duration::from_millis(200))
+            .map_err(|error| error.to_string())?;
+        let stream = UnixStream::from(fd);
+        match send_line(&stream, &line, &self.inner.shutdown)? {
+            true => Ok(()),
+            false => Err("daemon closed".to_owned()),
+        }
+    }
 }
 
 fn call_line(method: &str, args: Value) -> String {
@@ -208,6 +219,7 @@ fn lock_loop(
     let mut retry_at = Instant::now();
     let mut buf: Vec<u8> = Vec::new();
     let mut last_lock: Option<bool> = None;
+    let mut connected_before = false;
     loop {
         if shutdown.is_set() {
             break;
@@ -221,7 +233,10 @@ fn lock_loop(
                         Ok(true) => {
                             stream = Some(candidate);
                             buf.clear();
-                            resync();
+                            if connected_before {
+                                resync();
+                            }
+                            connected_before = true;
                         }
                         _ => {
                             retry_at = Instant::now() + Duration::from_millis(300);

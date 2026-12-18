@@ -158,6 +158,7 @@ pub fn handle_command(ctx: &UiCtx, value: &Value) {
     if object.get("kill").and_then(Value::as_bool) == Some(true) {
         kill_all(ctx);
     }
+    crate::memory::handle_command(&ctx.shared, object);
     if let Some(id) = object.get("invoke").and_then(Value::as_str) {
         match id {
             "stop" => stop_all(ctx),
@@ -220,10 +221,17 @@ fn send(ctx: &UiCtx, text: &str) {
     let windows = ctx.shared.plan_windows();
     let orchestrator = ctx.orchestrator.clone();
     let request = text.to_owned();
+    let shared = ctx.shared.clone();
     let _ = thread::Builder::new()
         .name("lupa-plan".to_owned())
         .spawn(move || {
-            let _ = orchestrator.submit(&request, &windows);
+            let context = shared
+                .memory()
+                .map(|memory| memory.retrieve_block(&request))
+                .unwrap_or_default();
+            let context = context.trim();
+            let memory_context = (!context.is_empty()).then_some(context);
+            let _ = orchestrator.submit_with_memory(&request, &windows, memory_context);
         });
 }
 

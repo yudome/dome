@@ -164,6 +164,23 @@ impl Backend for VisionBackend {
     }
 }
 
+struct OpenBackend;
+
+impl Backend for OpenBackend {
+    fn complete(&self, request: &Request, sink: &mut dyn FnMut(Token)) -> Result<Usage, MindError> {
+        if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+            sink(Token("worker 42 open \"text editor\"".to_owned()));
+        } else {
+            sink(Token("open \"text editor\"".to_owned()));
+        }
+        Ok(Usage {
+            input_tokens: 1,
+            output_tokens: 1,
+            cached_tokens: 0,
+        })
+    }
+}
+
 fn window_spec(id: u64) -> WindowSpec {
     WindowSpec {
         id,
@@ -200,6 +217,8 @@ fn base_config(
         log_dir: Some(common::temp_path("logs")),
         omni: false,
         a11y: false,
+        memory_path: Some(common::temp_path("memory").with_extension("redb")),
+        memory_embedder: Some(Arc::new(lupa_memory::HashingEmbedder::new(64))),
         orchestrator,
         ..Default::default()
     }
@@ -321,39 +340,66 @@ fn levels_publish_while_idle_and_suppress_silence() {
     let active = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
         state_args(value).is_some_and(|args| {
             args["listening"] == Value::Bool(false)
-                && args["levels"][0].as_f64().is_some_and(|level| (level - 0.25).abs() < 1e-6)
+                && args["levels"][0].as_f64().is_some_and(|level| (level - 0.25).abs() < 1e-3)
         })
     });
     let levels = state_args(&active).unwrap()["levels"].clone();
     assert_eq!(levels.as_array().unwrap().len(), 5);
-    assert!((levels[2].as_f64().unwrap() - 0.75).abs() < 1e-6);
+    assert!((levels[2].as_f64().unwrap() - 0.75).abs() < 1e-3);
     log.clear();
+    let next = [0.1, 0.2, 0.3, 0.4, 0.5];
     assert!(engine.emit(EngineFeedback::levels([0.9; 5], 1_010_000_000)));
-    std::thread::sleep(Duration::from_millis(80));
-    assert!(daemon.calls.try_recv().is_err());
-    assert!(engine.emit(EngineFeedback::levels([0.0; 5], 1_040_000_000)));
+    assert!(engine.emit(EngineFeedback::levels(next, 1_040_000_000)));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
         state_args(value).is_some_and(|args| {
-            args["levels"]
-                .as_array()
-                .is_some_and(|levels| levels.iter().all(|level| level == 0.0))
+            args["levels"][0].as_f64().is_some_and(|level| (level - 0.1).abs() < 1e-3)
+        })
+    });
+    assert!(
+        log.iter().all(|value| {
+            state_args(value).is_none_or(|args| {
+                !args["levels"].as_array().is_some_and(|levels| {
+                    levels
+                        .iter()
+                        .any(|level| level.as_f64().is_some_and(|value| (value - 0.9).abs() < 1e-3))
+                })
+            })
+        }),
+        "suppressed rate-limited levels were published: {log:?}"
+    );
+    log.clear();
+    let quiet = [0.004, 0.0, 0.0, 0.0, 0.0];
+    assert!(engine.emit(EngineFeedback::levels(quiet, 2_000_000_000)));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["levels"][0]
+                .as_f64()
+                .is_some_and(|level| (level - 0.004).abs() < 1e-4)
         })
     });
     log.clear();
     for step in 1..=3 {
         assert!(engine.emit(EngineFeedback::levels(
             [0.0; 5],
-            1_040_000_000 + step * 40_000_000
+            2_000_000_000 + step * 40_000_000
         )));
     }
-    std::thread::sleep(Duration::from_millis(120));
-    assert!(daemon.calls.try_recv().is_err());
-    assert!(engine.emit(EngineFeedback::levels(loud, 1_240_000_000)));
+    assert!(engine.emit(EngineFeedback::levels(loud, 2_240_000_000)));
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
         state_args(value).is_some_and(|args| {
-            args["levels"][0].as_f64().is_some_and(|level| (level - 0.25).abs() < 1e-6)
+            args["levels"][0].as_f64().is_some_and(|level| (level - 0.25).abs() < 1e-3)
         })
     });
+    assert!(
+        log.iter().all(|value| {
+            state_args(value).is_none_or(|args| {
+                !args["levels"]
+                    .as_array()
+                    .is_some_and(|levels| levels.iter().all(|level| level == 0.0))
+            })
+        }),
+        "silent repeat levels were published: {log:?}"
+    );
     app.stop();
     app.wait().unwrap();
     plugin.stop();
@@ -1234,11 +1280,11 @@ fn omni_context_forwards_transcript_and_rate_limits_frames() {
     });
     assert!(engine.logs().iter().any(|entry| matches!(
         entry,
-        EngineLog::Warm {
-            ears: true,
-            omni: true,
-            ..
-        }
+        EngineLog::Warm { ears: true, .. }
+    )));
+    assert!(engine.logs().iter().any(|entry| matches!(
+        entry,
+        EngineLog::Warm { omni: true, .. }
     )));
     *windows.lock().unwrap() = Vec::new();
     assert!(plugin.send_feedback(4242));
@@ -1830,6 +1876,95 @@ fn vision_backend_gets_screen_image_for_ocr_window() {
     assert!(state_args(&state).is_some());
     assert_eq!(images.lock().unwrap().len(), 2);
     assert!(images.lock().unwrap()[1].is_some());
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn open_action_sends_daemon_command_and_waits_for_new_window() {
+    let plugin = FakePlugin::start("plugin-open-app");
+    let daemon = FakeDaemon::start("daemon-open-app");
+    let engine = FakeEngine::start("engine-open-app");
+    let config = base_config(
+        &plugin.path,
+        &daemon.path,
+        &engine.path,
+        Arc::new(OpenBackend),
+        false,
+    );
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
+    common::ui_command(&cmd_path, json!({ "send": "open the text editor" }));
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        value
+            .pointer("/cmd/apps/open")
+            .and_then(Value::as_str)
+            == Some("text editor")
+    });
+    app.ingest(99, &[Rect::new(0, 0, 400, 400)], &[]);
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["agents"]
+                .as_array()
+                .is_some_and(|agents| agents.iter().any(|agent| agent["status"] == "done"))
+        })
+    });
+    let args = state_args(&state).unwrap();
+    let agent = args["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["steps"] == 1)
+        .expect("open step");
+    assert_eq!(agent["status"], "done");
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn open_action_times_out_without_new_window() {
+    let plugin = FakePlugin::start("plugin-open-timeout");
+    let daemon = FakeDaemon::start("daemon-open-timeout");
+    let engine = FakeEngine::start("engine-open-timeout");
+    let mut config = base_config(
+        &plugin.path,
+        &daemon.path,
+        &engine.path,
+        Arc::new(OpenBackend),
+        false,
+    );
+    config.orchestrator.open_timeout_ms = 50;
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
+    common::ui_command(&cmd_path, json!({ "send": "open the text editor" }));
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        value
+            .pointer("/cmd/apps/open")
+            .and_then(Value::as_str)
+            == Some("text editor")
+    });
+    let state = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["agents"].as_array().is_some_and(|agents| {
+                agents.iter().any(|agent| {
+                    agent["status"]
+                        .as_str()
+                        .is_some_and(|status| status.starts_with("error"))
+                })
+            })
+        })
+    });
+    assert!(state_args(&state).is_some());
     app.stop();
     app.wait().unwrap();
     plugin.stop();

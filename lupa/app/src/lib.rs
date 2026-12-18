@@ -7,6 +7,7 @@ pub mod daemon;
 pub mod delegates;
 pub mod diag;
 pub mod engine;
+pub mod memory;
 pub mod omni;
 pub mod plugin;
 pub mod point;
@@ -48,11 +49,9 @@ fn default_omni() -> bool {
     if let Some(path) = std::env::var_os("LUPA_OMNI_MODEL").filter(|value| !value.is_empty()) {
         return PathBuf::from(path).exists();
     }
-    let home = std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join(".local/share/lupa/models/omni/gemma-4-E2B-it-Q4_0.gguf")
+    lupa_core::paths::models()
+        .join("omni")
+        .join("gemma-4-E2B-it-Q4_0.gguf")
         .exists()
 }
 
@@ -92,6 +91,9 @@ pub struct Config {
     pub audio_capture: bool,
     pub plugin_timeout: Duration,
     pub engine_timeout: Duration,
+    pub memory_path: Option<PathBuf>,
+    pub memory_embedder: Option<Arc<dyn lupa_memory::Embedder + Send + Sync>>,
+    pub memory_timeout: Duration,
     pub orchestrator: OrchestratorConfig,
 }
 
@@ -122,6 +124,9 @@ impl Default for Config {
             audio_capture: true,
             plugin_timeout: Duration::from_millis(500),
             engine_timeout: Duration::from_millis(1500),
+            memory_path: None,
+            memory_embedder: None,
+            memory_timeout: memory::DEFAULT_TIMEOUT,
             orchestrator: OrchestratorConfig::default(),
         }
     }
@@ -314,10 +319,23 @@ impl App {
                 .map_err(|error| AppError(error.to_string()))?;
             threads.push(handle);
         }
+        let gemma_brain = config.backend.is_none()
+            && matches!(
+                brain::parse_spec(config.brain.as_deref())?,
+                brain::BrainSpec::Gemma
+            );
         let inner_backend = match config.backend.clone() {
             Some(backend) => backend,
             None => brain::from_spec(config.brain.as_deref(), shared.clone())?,
         };
+        let memory = memory::MemoryService::open(
+            &shared,
+            inner_backend.clone(),
+            config.memory_path.clone(),
+            config.memory_embedder.clone(),
+            config.memory_timeout,
+        );
+        shared.set_memory(memory.clone());
         let direct_actions = Arc::new(omni::DirectActions::new());
         shared.set_direct_actions(direct_actions.clone());
         let say_shared = shared.clone();
@@ -329,6 +347,12 @@ impl App {
         );
         shared.set_vision(backend.accepts_images());
         let mut orchestrator_config = config.orchestrator.clone();
+        if orchestrator_config.task_finished.is_none() {
+            let memory_hook = memory.clone();
+            orchestrator_config.task_finished = Some(Arc::new(move |request: &str, outcome: &str| {
+                memory_hook.finished(request, outcome);
+            }));
+        }
         if orchestrator_config.logger.is_none() {
             let log_shared = shared.clone();
             orchestrator_config.logger =
@@ -344,6 +368,10 @@ impl App {
         if orchestrator_config.tool.is_none() {
             let tool: Arc<dyn ToolToggle> = shared.clone();
             orchestrator_config.tool = Some(tool);
+        }
+        if orchestrator_config.opener.is_none() {
+            let opener: Arc<dyn lupa_agent::Opener> = shared.clone();
+            orchestrator_config.opener = Some(opener);
         }
         let input_sink: Arc<dyn InputOpSink> = shared.clone();
         let state_sink: Arc<dyn StateSink> = shared.clone();
@@ -385,6 +413,7 @@ impl App {
             config.engine_bin.clone(),
             engine::EngineSetup {
                 omni: config.omni,
+                preload_omni: gemma_brain,
                 audio_capture: config.audio_capture,
                 timeout: config.engine_timeout,
                 ask_timeout: config.omni_timeout,

@@ -213,6 +213,8 @@ fn base_config(
         a11y: true,
         a11y_timeout: Duration::from_millis(100),
         a11y_provider: Some(provider),
+        memory_path: Some(common::temp_path("a11y-memory").with_extension("redb")),
+        memory_embedder: Some(Arc::new(lupa_memory::HashingEmbedder::new(64))),
         orchestrator: lupa_agent::Config {
             motion: Preset::Instant,
             verify_timeout_ms: 5000,
@@ -500,14 +502,21 @@ fn mixed_canvas_attaches_screen_image() {
     let cmd_path = config.cmd_socket.clone().unwrap();
     let app = App::start(config).unwrap();
     assert!(wait_until(
-        || engine.logs().iter().any(|entry| matches!(
-            entry,
-            common::EngineLog::Ocr {
-                width: 200,
-                height: 100,
-                ..
-            }
-        )) && app.elements(4242).marks.contains("Search"),
+        || {
+            let elements = app.elements(4242).elements;
+            engine.logs().iter().any(|entry| matches!(
+                entry,
+                common::EngineLog::Ocr {
+                    width: 200,
+                    height: 100,
+                    ..
+                }
+            )) && app.elements(4242).marks.contains("Search")
+                && elements.iter().any(|element| {
+                    element.text.as_deref() == Some("Send")
+                        && element.rect == Rect::new(210, 10, 20, 20)
+                })
+        },
         Duration::from_secs(5)
     ));
     common::ui_command(&cmd_path, json!({ "send": "do it" }));

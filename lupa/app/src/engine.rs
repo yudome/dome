@@ -1,18 +1,23 @@
 use std::collections::HashMap;
 use std::env;
+use std::os::fd::BorrowedFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use lupa_agent::Orchestrator;
 use lupa_ears::capture::Capture;
-use lupa_engine::{EngineClient, EngineConfig, EngineEvent, EngineStatus, Listen, Residency};
+use lupa_engine::{
+    EngineClient, EngineConfig, EngineEvent, EngineStatus, Listen, OmniUsage, Residency,
+};
 use lupa_eyes::{ElementKind, Rect, Rgba};
 use lupa_mind::Action;
+use rustix::process::{Pid, Signal, kill_process, set_parent_process_death_signal};
 
 use crate::diag;
 use crate::omni::DirectActions;
@@ -39,7 +44,7 @@ enum AskKind {
         window: u64,
     },
     Completion {
-        reply: SyncSender<Result<String, String>>,
+        reply: SyncSender<Result<(String, OmniUsage), String>>,
     },
 }
 
@@ -55,10 +60,24 @@ enum OmniDecision {
 }
 
 const OMNI_TRIAGE_GRAMMAR: &str = "root ::= \"ACT: \" line | \"SAY: \" line | \"PASS\"\nline ::= [^\\n]+\n";
+const OMNI_LOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OmniLoadState {
+    Idle,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+struct OmniLoadGate {
+    state: Mutex<OmniLoadState>,
+    cv: Condvar,
+}
 
 fn omni_ask_prompt(request: &str, context: Option<&str>) -> String {
     let mut prompt = format!(
-        "User request: {}\n\nReply with exactly one of:\nACT: <action>\nSAY: <text>\nPASS\nUse ACT only for one action in this grammar: click #N, type #N \"...\", key chord, scroll #N direction amount, wait text \"...\", delegate \"...\", say \"...\", point \"target\", tool ID on|off, done. Use SAY for a short spoken reply to a question. Use PASS if the request should go to the slower planner.",
+        "User request: {}\n\nReply with exactly one of:\nACT: <action>\nSAY: <text>\nPASS\nUse ACT only for one action in this grammar: click #N, type #N \"...\", key chord, scroll #N direction amount, wait text \"...\", delegate \"...\", say \"...\", point \"target\", open \"app\", tool ID on|off, done. Use SAY for a short spoken reply to a question. Use PASS if the request should go to the slower planner.",
         request.trim()
     );
     if let Some(context) = context
@@ -90,12 +109,45 @@ enum EngineJob {
     OmniCancel,
 }
 
+struct EngineProcess {
+    pid: Pid,
+    reaper: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl EngineProcess {
+    fn adopt(child: Child) -> Self {
+        let pid = Pid::from_raw(child.id() as i32).expect("engine pid");
+        let reaper = thread::Builder::new()
+            .name("lupa-engine-reap".to_owned())
+            .spawn(move || {
+                let mut child = child;
+                let _ = child.wait();
+            })
+            .ok();
+        Self {
+            pid,
+            reaper: Mutex::new(reaper),
+        }
+    }
+}
+
+impl Drop for EngineProcess {
+    fn drop(&mut self) {
+        let _ = kill_process(self.pid, Signal::KILL);
+        if let Some(handle) = self.reaper.lock().unwrap_or_else(|error| error.into_inner()).take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 struct EngineInner {
-    client: EngineClient,
+    client: Arc<EngineClient>,
     windows: Mutex<HashMap<u64, u32>>,
     next_stream: AtomicU32,
     pending_ocr: Mutex<Option<Arc<PendingOcr>>>,
-    loaded: Mutex<Residency>,
+    loaded: Arc<Mutex<Residency>>,
+    omni_load: Arc<OmniLoadGate>,
+    shared: Weak<Shared>,
     pending_asks: Mutex<HashMap<u64, PendingAsk>>,
     next_ask: AtomicU64,
     ask_timeout: Duration,
@@ -104,6 +156,7 @@ struct EngineInner {
     shutdown: Shutdown,
     job_tx: Sender<EngineJob>,
     log_dir: PathBuf,
+    _process: Option<EngineProcess>,
 }
 
 #[derive(Clone)]
@@ -121,25 +174,53 @@ fn engine_socket(socket: Option<PathBuf>) -> PathBuf {
     EngineConfig::default_socket_path()
 }
 
+fn mark_inherited_fds_cloexec() {
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        for fd in 3..1024 {
+            let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+            let _ = rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC);
+        }
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(fd) = entry.file_name().to_string_lossy().parse::<i32>() else {
+            continue;
+        };
+        if fd <= 2 {
+            continue;
+        }
+        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+        let _ = rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC);
+    }
+}
+
 fn connect_engine(
     path: &Path,
     bin: Option<PathBuf>,
     timeout: Duration,
     shutdown: &Shutdown,
     log_dir: &Path,
-) -> Option<EngineClient> {
+) -> Option<(EngineClient, Option<EngineProcess>)> {
     if let Ok(client) = EngineClient::connect_to(path) {
-        return Some(client);
+        return Some((client, None));
     }
     let bin = bin
         .or_else(|| env::var_os("LUPA_ENGINE_BIN").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("lupa-engine"));
+    mark_inherited_fds_cloexec();
     let mut command = Command::new(&bin);
     command
         .env("LUPA_ENGINE_SOCKET", path)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    unsafe {
+        command.pre_exec(|| {
+            set_parent_process_death_signal(Some(Signal::KILL))
+                .map_err(std::io::Error::from)?;
+            Ok(())
+        });
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -154,19 +235,14 @@ fn connect_engine(
     if let Some(stderr) = child.stderr.take() {
         diag::spawn_pump(stderr, log_path);
     }
-    thread::Builder::new()
-        .name("lupa-engine-reap".to_owned())
-        .spawn(move || {
-            let _ = child.wait();
-        })
-        .ok();
+    let process = EngineProcess::adopt(child);
     let deadline = Instant::now() + timeout;
     loop {
         if shutdown.is_set() {
             return None;
         }
         match EngineClient::connect_to(path) {
-            Ok(client) => return Some(client),
+            Ok(client) => return Some((client, Some(process))),
             Err(_) => {
                 if Instant::now() >= deadline {
                     diag::line(log_dir, "lupa.log", "engine spawn timed out");
@@ -183,16 +259,127 @@ impl EngineInner {
         let loaded = *self.loaded.lock().unwrap();
         let need_ears = ears && !loaded.ears;
         let need_eyes = eyes && !loaded.eyes;
-        let need_omni = omni && !loaded.omni;
-        if !need_ears && !need_eyes && !need_omni {
-            return Ok(());
+        if need_ears || need_eyes {
+            let residency = self
+                .client
+                .warm_with(need_ears, need_eyes, false)
+                .map_err(|error| error.to_string())?;
+            *self.loaded.lock().unwrap() = residency;
         }
-        let residency = self
-            .client
-            .warm_with(need_ears, need_eyes, need_omni)
-            .map_err(|error| error.to_string())?;
-        *self.loaded.lock().unwrap() = residency;
+        if omni && !self.omni_loaded() {
+            self.ensure_omni_ready()?;
+        }
         Ok(())
+    }
+
+    fn start_omni_load(&self) {
+        {
+            let mut state = self.omni_load.state.lock().unwrap();
+            if *state != OmniLoadState::Idle {
+                return;
+            }
+            *state = OmniLoadState::Loading;
+        }
+        let client = self.client.clone();
+        let loaded = self.loaded.clone();
+        let gate = self.omni_load.clone();
+        let shared = self.shared.clone();
+        let shared_thread = shared.clone();
+        let log_dir = self.log_dir.clone();
+        let spawned = thread::Builder::new()
+            .name("lupa-gemma-load".to_owned())
+            .spawn(move || {
+                if let Some(shared) = shared_thread.upgrade() {
+                    shared.gemma_begin();
+                    shared.log_app("gemma load start");
+                } else {
+                    diag::line(&log_dir, "lupa.log", "gemma load start");
+                }
+                let started = Instant::now();
+                let result = client.warm_with(false, false, true);
+                let elapsed_ms = started.elapsed().as_millis();
+                let outcome = match result {
+                    Ok(residency) => {
+                        *loaded.lock().unwrap() = residency;
+                        if let Some(shared) = shared_thread.upgrade() {
+                            shared.update_state(|state| {
+                                state.omni_loaded = true;
+                                state.placements = residency.placements;
+                            });
+                            shared.log_app(&format!("gemma load ready {elapsed_ms}ms"));
+                        } else {
+                            diag::line(
+                                &log_dir,
+                                "lupa.log",
+                                &format!("gemma load ready {elapsed_ms}ms"),
+                            );
+                        }
+                        OmniLoadState::Ready
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        if let Some(shared) = shared_thread.upgrade() {
+                            shared.log_app(&format!("gemma load failed {elapsed_ms}ms: {message}"));
+                        } else {
+                            diag::line(
+                                &log_dir,
+                                "lupa.log",
+                                &format!("gemma load failed {elapsed_ms}ms: {message}"),
+                            );
+                        }
+                        OmniLoadState::Failed(message)
+                    }
+                };
+                {
+                    let mut state = gate.state.lock().unwrap();
+                    *state = outcome;
+                }
+                gate.cv.notify_all();
+                if let Some(shared) = shared_thread.upgrade() {
+                    shared.gemma_end();
+                }
+            });
+        if let Err(error) = spawned {
+            diag::line(
+                &self.log_dir,
+                "lupa.log",
+                &format!("gemma load spawn: {error}"),
+            );
+            if let Some(shared) = shared.upgrade() {
+                shared.log_app(&format!("gemma load spawn: {error}"));
+            }
+            let mut state = self.omni_load.state.lock().unwrap();
+            *state = OmniLoadState::Failed(error.to_string());
+            self.omni_load.cv.notify_all();
+        }
+    }
+
+    fn ensure_omni_ready(&self) -> Result<(), String> {
+        let deadline = Instant::now() + OMNI_LOAD_TIMEOUT;
+        let mut state = self.omni_load.state.lock().unwrap();
+        loop {
+            match state.clone() {
+                OmniLoadState::Ready => return Ok(()),
+                OmniLoadState::Failed(error) => return Err(error),
+                OmniLoadState::Idle => {
+                    drop(state);
+                    self.start_omni_load();
+                    state = self.omni_load.state.lock().unwrap();
+                    continue;
+                }
+                OmniLoadState::Loading => {}
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err("omni load timeout".to_owned());
+            }
+            let (next, _) = self
+                .omni_load
+                .cv
+                .wait_timeout(state, deadline - now)
+                .unwrap();
+            state = next;
+        }
     }
 
     fn omni_loaded(&self) -> bool {
@@ -286,10 +473,8 @@ impl EngineInner {
         question: &str,
         grammar: Option<&str>,
         timeout: Duration,
-    ) -> Result<String, String> {
-        if !self.omni_loaded() {
-            self.ensure_loaded(false, false, true)?;
-        }
+    ) -> Result<(String, OmniUsage), String> {
+        self.ensure_loaded(false, false, true)?;
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
         let (reply, receiver) = mpsc::sync_channel(1);
         let deadline = Instant::now() + timeout;
@@ -456,7 +641,7 @@ impl EngineHandle {
         question: &str,
         grammar: Option<&str>,
         timeout: Duration,
-    ) -> Result<String, String> {
+    ) -> Result<(String, OmniUsage), String> {
         self.inner.ask_completion(question, grammar, timeout)
     }
 
@@ -471,6 +656,7 @@ impl EngineHandle {
 
 pub struct EngineSetup {
     pub omni: bool,
+    pub preload_omni: bool,
     pub audio_capture: bool,
     pub timeout: Duration,
     pub ask_timeout: Duration,
@@ -487,6 +673,7 @@ pub fn start(
 ) -> (Option<EngineHandle>, Vec<JoinHandle<()>>) {
     let EngineSetup {
         omni: omni_enabled,
+        preload_omni,
         audio_capture,
         timeout,
         ask_timeout,
@@ -494,7 +681,7 @@ pub fn start(
     } = setup;
     let path = engine_socket(socket);
     let log_dir = shared.log_dir().to_path_buf();
-    let Some(client) = connect_engine(&path, bin, timeout, &shutdown, &log_dir) else {
+    let Some((client, process)) = connect_engine(&path, bin, timeout, &shutdown, &log_dir) else {
         return (None, Vec::new());
     };
     let initial_status = client.status().ok();
@@ -512,12 +699,22 @@ pub fn start(
         });
     }
     let (job_tx, job_rx) = mpsc::channel();
+    let initial_load_state = if loaded.omni {
+        OmniLoadState::Ready
+    } else {
+        OmniLoadState::Idle
+    };
     let inner = Arc::new(EngineInner {
-        client,
+        client: Arc::new(client),
         windows: Mutex::new(HashMap::new()),
         next_stream: AtomicU32::new(1),
         pending_ocr: Mutex::new(None),
-        loaded: Mutex::new(loaded),
+        loaded: Arc::new(Mutex::new(loaded)),
+        omni_load: Arc::new(OmniLoadGate {
+            state: Mutex::new(initial_load_state),
+            cv: Condvar::new(),
+        }),
+        shared: Arc::downgrade(&shared),
         pending_asks: Mutex::new(HashMap::new()),
         next_ask: AtomicU64::new(1),
         ask_timeout,
@@ -526,10 +723,14 @@ pub fn start(
         shutdown: shutdown.clone(),
         job_tx,
         log_dir,
+        _process: process,
     });
     let handle = EngineHandle {
         inner: inner.clone(),
     };
+    if preload_omni && omni_enabled {
+        inner.start_omni_load();
+    }
     let mut handles = Vec::new();
     {
         let inner = inner.clone();
@@ -653,10 +854,17 @@ fn audio_loop(inner: Arc<EngineInner>, shared: Arc<Shared>, shutdown: Shutdown) 
 fn submit_slow(shared: &Arc<Shared>, orchestrator: &Arc<Orchestrator>, text: String) {
     let windows = shared.plan_windows();
     let orchestrator = orchestrator.clone();
+    let shared = shared.clone();
     let _ = thread::Builder::new()
         .name("lupa-plan".to_owned())
         .spawn(move || {
-            let _ = orchestrator.submit(&text, &windows);
+            let context = shared
+                .memory()
+                .map(|memory| memory.retrieve_block(&text))
+                .unwrap_or_default();
+            let context = context.trim();
+            let memory_context = (!context.is_empty()).then_some(context);
+            let _ = orchestrator.submit_with_memory(&text, &windows, memory_context);
         });
 }
 
@@ -796,13 +1004,13 @@ fn engine_event_loop(
                     pending.cv.notify_all();
                 }
             }
-            EngineEvent::OmniAnswer { id, text } => {
+            EngineEvent::OmniAnswer { id, text, usage } => {
                 let Some(pending) = inner.take_pending_ask(id) else {
                     continue;
                 };
                 match pending.kind {
                     AskKind::Completion { reply } => {
-                        let _ = reply.send(Ok(text));
+                        let _ = reply.send(Ok((text, usage)));
                     }
                     AskKind::Triage { request, window } => {
                         shared.gemma_end();
@@ -831,5 +1039,15 @@ fn engine_event_loop(
             EngineEvent::OmniToken { .. } | EngineEvent::OmniDone { .. } => {}
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triage_grammar_rule_names_are_valid() {
+        lupa_mind::validate_grammar(OMNI_TRIAGE_GRAMMAR).expect("triage grammar");
     }
 }

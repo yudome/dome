@@ -19,7 +19,7 @@ use lupa_engine::protocol::{
     self, Command as EngineCommand, Control as EngineControl, FeedbackEvent as EngineFeedback,
     PROTO_VERSION, Response as EngineResponse, fds_to_rings,
 };
-use lupa_engine::{EmbedVectors, Placements, Residency, VramStatus};
+use lupa_engine::{EmbedVectors, OmniUsage, Placements, Residency, VramStatus};
 use lupa_eyes::{ElementKind, Rect};
 use lupa_hands::{Feedback, Hello, HelloAck, SOCK_MAGIC, SOCK_VERSION, fb};
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
@@ -627,7 +627,9 @@ fn daemon_conn_loop(stream: UnixStream, tx: Sender<Value>, stop: Arc<AtomicBool>
                 let snapshot = "{\"lockscreen\":{\"locked\":false}}\n";
                 let mut writer = &stream;
                 let _ = writer.write_all(snapshot.as_bytes());
-            } else if value.get("call").is_some() && tx.send(value).is_err() {
+            } else if (value.get("call").is_some() || value.get("cmd").is_some())
+                && tx.send(value).is_err()
+            {
                 return;
             }
         }
@@ -780,8 +782,9 @@ pub struct FakeEngine {
     feedback: FeedbackSlot,
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    warm_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-    omni_answer: Arc<std::sync::Mutex<Option<String>>>,
+    omni_answer: Arc<std::sync::Mutex<Option<(String, OmniUsage)>>>,
     placements: Arc<std::sync::Mutex<Placements>>,
     vram: Arc<std::sync::Mutex<VramStatus>>,
     stop: Arc<AtomicBool>,
@@ -799,8 +802,10 @@ impl FakeEngine {
         let feedback: FeedbackSlot = Arc::new(std::sync::Mutex::new(None));
         let detection = Arc::new(std::sync::Mutex::new((10, 10, 40, 20)));
         let listen_gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
+        let warm_gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
         let omni_gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
-        let omni_answer = Arc::new(std::sync::Mutex::new(None));
+        let omni_answer: Arc<std::sync::Mutex<Option<(String, OmniUsage)>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let placements = Arc::new(std::sync::Mutex::new(Placements::default()));
         let vram = Arc::new(std::sync::Mutex::new(VramStatus::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -811,6 +816,7 @@ impl FakeEngine {
         let accept_feedback = feedback.clone();
         let accept_detection = detection.clone();
         let accept_gate = listen_gate.clone();
+        let accept_warm_gate = warm_gate.clone();
         let accept_omni_gate = omni_gate.clone();
         let accept_omni_answer = omni_answer.clone();
         let accept_placements = placements.clone();
@@ -824,6 +830,7 @@ impl FakeEngine {
                     accept_feedback,
                     accept_detection,
                     accept_gate,
+                    accept_warm_gate,
                     accept_omni_gate,
                     accept_omni_answer,
                     accept_placements,
@@ -839,6 +846,7 @@ impl FakeEngine {
             feedback,
             detection,
             listen_gate,
+            warm_gate,
             omni_gate,
             omni_answer,
             placements,
@@ -862,6 +870,15 @@ impl FakeEngine {
         self.listen_gate.1.notify_all();
     }
 
+    pub fn hold_warm(&self) {
+        *self.warm_gate.0.lock().unwrap() = false;
+    }
+
+    pub fn release_warm(&self) {
+        *self.warm_gate.0.lock().unwrap() = true;
+        self.warm_gate.1.notify_all();
+    }
+
     pub fn hold_omni(&self) {
         *self.omni_gate.0.lock().unwrap() = false;
     }
@@ -872,7 +889,11 @@ impl FakeEngine {
     }
 
     pub fn set_omni_answer(&self, text: Option<&str>) {
-        *self.omni_answer.lock().unwrap() = text.map(str::to_owned);
+        *self.omni_answer.lock().unwrap() = text.map(|text| (text.to_owned(), OmniUsage::default()));
+    }
+
+    pub fn set_omni_answer_with_usage(&self, text: &str, usage: OmniUsage) {
+        *self.omni_answer.lock().unwrap() = Some((text.to_owned(), usage));
     }
 
     pub fn set_placements(&self, placements: Placements) {
@@ -928,8 +949,9 @@ fn engine_accept_loop(
     feedback: FeedbackSlot,
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    warm_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-    omni_answer: Arc<std::sync::Mutex<Option<String>>>,
+    omni_answer: Arc<std::sync::Mutex<Option<(String, OmniUsage)>>>,
     placements: Arc<std::sync::Mutex<Placements>>,
     vram: Arc<std::sync::Mutex<VramStatus>>,
     stop: Arc<AtomicBool>,
@@ -965,6 +987,7 @@ fn engine_accept_loop(
                     let connection_feedback = feedback.clone();
                     let connection_detection = detection.clone();
                     let connection_gate = listen_gate.clone();
+                    let connection_warm_gate = warm_gate.clone();
                     let connection_omni_gate = omni_gate.clone();
                     let connection_omni_answer = omni_answer.clone();
                     let connection_placements = placements.clone();
@@ -979,6 +1002,7 @@ fn engine_accept_loop(
                                 connection_feedback,
                                 connection_detection,
                                 connection_gate,
+                                connection_warm_gate,
                                 connection_omni_gate,
                                 connection_omni_answer,
                                 connection_placements,
@@ -1002,8 +1026,9 @@ fn engine_conn_loop(
     feedback: FeedbackSlot,
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    warm_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-    omni_answer: Arc<std::sync::Mutex<Option<String>>>,
+    omni_answer: Arc<std::sync::Mutex<Option<(String, OmniUsage)>>>,
     placements: Arc<std::sync::Mutex<Placements>>,
     vram: Arc<std::sync::Mutex<VramStatus>>,
     stop: Arc<AtomicBool>,
@@ -1072,6 +1097,21 @@ fn engine_conn_loop(
             let response = match command {
                 EngineCommand::Hello { .. } => EngineResponse::error("already greeted"),
                 EngineCommand::Warm { ears, eyes, omni } => {
+                    if omni {
+                        logs.lock()
+                            .unwrap()
+                            .push(EngineLog::Warm { ears, eyes, omni });
+                        {
+                            let mut released = warm_gate.0.lock().unwrap();
+                            while !*released {
+                                let (guard, _) = warm_gate
+                                    .1
+                                    .wait_timeout(released, Duration::from_millis(100))
+                                    .unwrap();
+                                released = guard;
+                            }
+                        }
+                    }
                     if ears {
                         ears_loaded = true;
                     }
@@ -1081,9 +1121,11 @@ fn engine_conn_loop(
                     if omni {
                         omni_loaded = true;
                     }
-                    logs.lock()
-                        .unwrap()
-                        .push(EngineLog::Warm { ears, eyes, omni });
+                    if !omni {
+                        logs.lock()
+                            .unwrap()
+                            .push(EngineLog::Warm { ears, eyes, omni });
+                    }
                     let mut response = EngineResponse::ok();
                     response.residency = Some(Residency {
                         ears: ears_loaded,
@@ -1203,10 +1245,12 @@ fn engine_conn_loop(
                         }
                     }
                     let answer = omni_answer.lock().unwrap().clone();
-                    if let Some(answer) = answer
+                    if let Some((answer, usage)) = answer
                         && let Some(producer) = feedback.lock().unwrap().as_mut()
                     {
-                        let _ = producer.push(EngineFeedback::omni_answer(id, &answer, 1));
+                        let _ = producer.push(EngineFeedback::omni_answer_with_usage(
+                            id, &answer, usage, 1,
+                        ));
                         producer.notify();
                     }
                     EngineResponse::ok()

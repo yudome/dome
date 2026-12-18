@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lupa_agent::{
-    CursorState, HeldInputs, InputOpSink, LupaState, Orchestrator, Pointer, StateSink, ToolToggle,
-    observe_changed,
+    CursorState, HeldInputs, InputOpSink, LupaState, Opener, Orchestrator, Pointer, StateSink,
+    ToolToggle, observe_changed,
 };
 use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
@@ -94,6 +94,9 @@ pub struct AppState {
     pub bubbles: Vec<Bubble>,
     pub active_tools: BTreeSet<String>,
     pub thinking: bool,
+    pub memory_count: usize,
+    pub memory_paused: bool,
+    pub memory_items: Vec<Value>,
 }
 
 impl AppState {
@@ -121,6 +124,9 @@ impl AppState {
             bubbles: Vec::new(),
             active_tools: BTreeSet::new(),
             thinking: false,
+            memory_count: 0,
+            memory_paused: false,
+            memory_items: Vec::new(),
         }
     }
 }
@@ -208,8 +214,10 @@ pub struct Shared {
     pub(crate) shutdown: Shutdown,
     engine: Mutex<Option<EngineHandle>>,
     state: Mutex<AppState>,
+    state_push: Mutex<()>,
     index: IndexShared,
     windows: Mutex<BTreeSet<u64>>,
+    windows_cv: Condvar,
     last_window: AtomicU64,
     held: Mutex<BTreeMap<AgentId, HeldAgent>>,
     next_agent_id: AtomicU16,
@@ -241,6 +249,7 @@ pub struct Shared {
     next_bubble: AtomicU64,
     bubble_tracker: Mutex<BTreeMap<u64, AgentBubbleState>>,
     bubble_status_interval: Mutex<Duration>,
+    memory: Mutex<Option<Arc<crate::memory::MemoryService>>>,
 }
 
 fn terminal_status(status: &str) -> bool {
@@ -352,6 +361,7 @@ impl Shared {
             shutdown,
             engine: Mutex::new(None),
             state: Mutex::new(AppState::new()),
+            state_push: Mutex::new(()),
             index: IndexShared {
                 state: Mutex::new(IndexState {
                     index: ElementIndex::new(),
@@ -361,6 +371,7 @@ impl Shared {
                 cv: Condvar::new(),
             },
             windows: Mutex::new(BTreeSet::new()),
+            windows_cv: Condvar::new(),
             last_window: AtomicU64::new(0),
             held: Mutex::new(BTreeMap::new()),
             next_agent_id: AtomicU16::new(0x8000),
@@ -395,6 +406,7 @@ impl Shared {
             next_bubble: AtomicU64::new(1),
             bubble_tracker: Mutex::new(BTreeMap::new()),
             bubble_status_interval: Mutex::new(Duration::from_millis(1500)),
+            memory: Mutex::new(None),
         }
     }
 
@@ -891,7 +903,7 @@ impl Shared {
             prompt.push_str(&context);
         }
         let _thinking = self.thinking_guard();
-        let answer = engine
+        let (answer, _usage) = engine
             .ask_gemma(
                 &prompt,
                 Some(lupa_mind::grounding::GRAMMAR),
@@ -1069,6 +1081,23 @@ impl Shared {
         out
     }
 
+    pub fn set_memory(&self, service: Arc<crate::memory::MemoryService>) {
+        let count = service.count();
+        let paused = service.paused();
+        let items = service.items_json();
+        {
+            let mut state = self.state.lock().unwrap();
+            state.memory_count = count;
+            state.memory_paused = paused;
+            state.memory_items = items;
+        }
+        *self.memory.lock().unwrap() = Some(service);
+    }
+
+    pub fn memory(&self) -> Option<Arc<crate::memory::MemoryService>> {
+        self.memory.lock().unwrap().clone()
+    }
+
     pub fn set_engine(&self, handle: EngineHandle) {
         *self.engine.lock().unwrap() = Some(handle);
     }
@@ -1189,7 +1218,12 @@ impl Shared {
                 "available_mb": st.vram.available_mb,
                 "device_free_mb": st.vram.device_free_mb
             },
-            "bubbles": bubbles
+            "bubbles": bubbles,
+            "memory": {
+                "count": st.memory_count,
+                "paused": st.memory_paused,
+                "items": st.memory_items.clone()
+            }
         });
         if include_commands && let Some(object) = value.as_object_mut() {
             object.insert("commands".to_owned(), Value::Array(st.commands.clone()));
@@ -1208,6 +1242,7 @@ impl Shared {
     }
 
     pub fn update_state(&self, update: impl FnOnce(&mut AppState)) {
+        let _push = self.state_push.lock().unwrap();
         let json = {
             let mut state = self.state.lock().unwrap();
             update(&mut state);
@@ -1219,6 +1254,7 @@ impl Shared {
     }
 
     pub fn push_state(&self) {
+        let _push = self.state_push.lock().unwrap();
         let json = {
             let mut state = self.state.lock().unwrap();
             let include_commands = state.commands_pending;
@@ -1467,6 +1503,7 @@ impl Shared {
     ) {
         if window != 0 {
             self.windows.lock().unwrap().insert(window);
+            self.windows_cv.notify_all();
             self.last_window.store(window, Ordering::Relaxed);
             self.state
                 .lock()
@@ -1521,6 +1558,7 @@ impl Shared {
             return;
         }
         self.windows.lock().unwrap().insert(window);
+        self.windows_cv.notify_all();
         self.last_window.store(window, Ordering::Relaxed);
         self.state
             .lock()
@@ -1574,6 +1612,7 @@ impl Shared {
                 entry.source = Some(WindowSource::Ocr);
             }
         }
+        self.windows_cv.notify_all();
     }
 
     pub fn begin_window_check(&self, window: u64, generation: u64) {
@@ -1581,6 +1620,7 @@ impl Shared {
             return;
         }
         self.windows.lock().unwrap().insert(window);
+        self.windows_cv.notify_all();
         self.state
             .lock()
             .unwrap()
@@ -1684,6 +1724,7 @@ impl Shared {
         } else {
             None
         };
+        let focused_composer = lupa_agent::safety::composer_focused(&filtered, &query.title);
         let (marks, targets) = {
             let mut state = self.index.state.lock().unwrap();
             if canvas.is_none() {
@@ -1719,6 +1760,7 @@ impl Shared {
             state.generation = state.generation.wrapping_add(1);
             let mut observation = observe_changed(&state.index, window, "", Vec::new());
             observation.image = image;
+            observation.focused_composer = focused_composer;
             let mut marks = String::new();
             state.index.render_marks(window, &mut marks);
             let nodes = filtered.usable_nodes();
@@ -1765,9 +1807,33 @@ impl Shared {
 
     fn set_window_source(&self, window: u64, source: WindowSource) {
         self.windows.lock().unwrap().insert(window);
+        self.windows_cv.notify_all();
         self.update_state(|state| {
             state.window_sources.insert(window, source);
         });
+    }
+
+    fn wait_new_window(&self, existing: &BTreeSet<u64>, timeout: Duration) -> Option<u64> {
+        let deadline = Instant::now() + timeout;
+        let mut windows = self.windows.lock().unwrap();
+        loop {
+            if let Some(window) = windows
+                .iter()
+                .find(|window| !existing.contains(window))
+                .copied()
+            {
+                return Some(window);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let (guard, _) = self
+                .windows_cv
+                .wait_timeout(windows, deadline - now)
+                .ok()?;
+            windows = guard;
+        }
     }
 
     pub(crate) fn perception(&self, window: u64) -> PerceptionView {
@@ -2157,6 +2223,26 @@ impl ToolToggle for Shared {
     }
 }
 
+impl Opener for Shared {
+    fn open(&self, app: &str, timeout: Duration) -> Result<(), String> {
+        let query = app.trim();
+        if query.is_empty() {
+            return Err("empty app name".to_owned());
+        }
+        let existing = self.windows.lock().unwrap().clone();
+        self.daemon.command("apps", json!({ "open": query }))?;
+        self.log_app(&format!("open app: {query}"));
+        if self.wait_new_window(&existing, timeout).is_some() {
+            Ok(())
+        } else {
+            Err(format!(
+                "app window did not appear within {} ms",
+                timeout.as_millis()
+            ))
+        }
+    }
+}
+
 impl StateSink for Shared {
     fn publish(&self, state: &LupaState) {
         for agent in &state.agents {
@@ -2164,6 +2250,7 @@ impl StateSink for Shared {
             self.note_target_window(agent.window);
         }
         let status_bubbles = self.status_bubbles(state);
+        let _push = self.state_push.lock().unwrap();
         let json = {
             let mut current = self.state.lock().unwrap();
             current.orchestrator = state.clone();

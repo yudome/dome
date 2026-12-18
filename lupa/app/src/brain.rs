@@ -113,6 +113,7 @@ impl Backend for EngineBackend {
             .shared
             .engine()
             .ok_or_else(|| MindError::Backend("engine unavailable".to_owned()))?;
+        let _thinking = self.shared.thinking_guard();
         let action_grammar;
         let grammar = if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
             None
@@ -127,8 +128,7 @@ impl Backend for EngineBackend {
             self.shared.log_app(&format!("ink frame: {error}"));
         }
         let context = self.shared.gemma_context_text();
-        let _thinking = self.shared.thinking_guard();
-        let answer = engine
+        let (answer, engine_usage) = engine
             .ask_gemma(
                 &gemma_question(request, context.as_deref()),
                 grammar,
@@ -140,17 +140,11 @@ impl Backend for EngineBackend {
             return Err(MindError::Cancelled);
         }
         let trimmed = answer.trim().to_owned();
-        let input_tokens = request
-            .messages
-            .iter()
-            .map(|message| message.content.split_whitespace().count() as u64)
-            .sum();
-        let output_tokens = trimmed.split_whitespace().count() as u64;
         sink(Token(trimmed));
         Ok(Usage {
-            input_tokens,
-            output_tokens,
-            cached_tokens: 0,
+            input_tokens: engine_usage.input_tokens,
+            output_tokens: engine_usage.output_tokens,
+            cached_tokens: engine_usage.cached_tokens,
         })
     }
 }

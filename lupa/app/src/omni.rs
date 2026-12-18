@@ -107,6 +107,19 @@ impl Backend for DirectActionBackend {
         request: &Request,
         sink: &mut dyn FnMut(Token),
     ) -> Result<Usage, MindError> {
+        if std::env::var_os("LUPA_DUMP_REQUEST").is_some() {
+            let mut text = format!(
+                "image={} bytes={}\nsystem={}\n",
+                request.image.is_some(),
+                request.image.as_ref().map_or(0, |image| image.data.len()),
+                request.system
+            );
+            for message in &request.messages {
+                text.push_str(&message.content);
+                text.push('\n');
+            }
+            let _ = std::fs::write("/tmp/lupa-request.txt", text);
+        }
         if let Some(response) = self.direct.response_for(request) {
             if !request.cancel.is_cancelled() {
                 self.say_action(&response);
