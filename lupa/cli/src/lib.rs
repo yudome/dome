@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const DEFAULT_WAIT_MS: u32 = 5_000;
 
-const USAGE: &str = "usage: lupa [--socket PATH] <command>\n\ncommands:\n  serve\n  act [--window W] <script>\n  elements [--window W] [--json]\n  find [--window W] <query>\n  wait [--window W] [--timeout D] text <text> | text-gone <text> | region <x> <y> <w> <h>\n  windows\n  say <text>\n  stop\n  mcp\n";
+const USAGE: &str = "usage: lupa [--socket PATH] <command>\n\ncommands:\n  serve\n  act [--window W] <script>\n  elements [--window W] [--json]\n  find [--window W] <query>\n  wait [--window W] [--timeout D] text <text> | text-gone <text> | region <x> <y> <w> <h>\n  windows\n  say <text>\n  stop\n  paths [key] [--json]\n  mcp\n";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -18,6 +18,7 @@ pub enum Command {
     Windows,
     Say { text: String },
     Stop,
+    Paths { key: Option<String>, json: bool },
     Mcp,
     Serve,
     Help,
@@ -144,6 +145,22 @@ pub fn parse_args(args: Vec<String>) -> Result<Parsed, String> {
                 return Err("stop takes no arguments".to_owned());
             }
             Command::Stop
+        }
+        "paths" => {
+            let mut json = false;
+            let mut key = None;
+            for arg in tail {
+                if arg == "--json" {
+                    json = true;
+                } else if arg.starts_with('-') {
+                    return Err(format!("unknown option: {arg}"));
+                } else if key.is_some() {
+                    return Err("paths takes at most one key".to_owned());
+                } else {
+                    key = Some(arg.clone());
+                }
+            }
+            Command::Paths { key, json }
         }
         "mcp" => {
             if !tail.is_empty() {
@@ -339,6 +356,8 @@ pub fn script_to_ops(script: &str, elements: &[Value]) -> Result<Vec<Value>, Str
             Action::Say { .. } => return Err("say is not an act op; use `lupa say`".to_owned()),
             Action::Point { .. } => return Err("point is not an act op".to_owned()),
             Action::Tool { .. } => return Err("tool is not an act op".to_owned()),
+            Action::Open { .. } => return Err("open is not an act op".to_owned()),
+            Action::WatchClick { .. } | Action::WatchType { .. } => return Err("watch requires an agent".to_owned()),
             Action::Done => return Err("done is not an act op".to_owned()),
         }
     }
@@ -379,11 +398,59 @@ fn emit_tool(out: &mut dyn Write, result: &Value) -> Result<(), String> {
     out.flush().map_err(io_error)
 }
 
+fn print_paths(key: Option<&str>, json: bool, out: &mut dyn Write) -> Result<(), String> {
+    let entries = [
+        ("data", lupa_core::paths::data()),
+        ("models", lupa_core::paths::models()),
+        ("cache", lupa_core::paths::cache()),
+        ("memory", lupa_core::paths::memory()),
+        ("eval", lupa_core::paths::eval()),
+        ("train", lupa_core::paths::train()),
+        ("runtime", lupa_core::paths::runtime()),
+        ("llama_mtmd", lupa_core::paths::llama_mtmd()),
+    ];
+    if let Some(key) = key {
+        let path = entries
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, path)| path)
+            .ok_or_else(|| {
+                let names: Vec<&str> = entries.iter().map(|(name, _)| *name).collect();
+                format!("unknown path key: {key} (keys: {})", names.join(", "))
+            })?;
+        if json {
+            let text = serde_json::to_string(&path.to_string_lossy()).map_err(|error| error.to_string())?;
+            out.write_all(text.as_bytes()).map_err(io_error)?;
+            out.write_all(b"\n").map_err(io_error)?;
+        } else {
+            writeln!(out, "{}", path.display()).map_err(io_error)?;
+        }
+        return out.flush().map_err(io_error);
+    }
+    if json {
+        let map: serde_json::Map<String, Value> = entries
+            .iter()
+            .map(|(name, path)| ((*name).to_owned(), Value::String(path.to_string_lossy().into_owned())))
+            .collect();
+        let mut text = serde_json::to_string_pretty(&map).map_err(|error| error.to_string())?;
+        text.push('\n');
+        out.write_all(text.as_bytes()).map_err(io_error)?;
+        return out.flush().map_err(io_error);
+    }
+    for (name, path) in entries {
+        writeln!(out, "{name}\t{}", path.display()).map_err(io_error)?;
+    }
+    out.flush().map_err(io_error)
+}
+
 pub fn run(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
     let Parsed { command, socket } = parse_args(args)?;
     if matches!(&command, Command::Help) {
         out.write_all(USAGE.as_bytes()).map_err(io_error)?;
         return out.flush().map_err(io_error);
+    }
+    if let Command::Paths { key, json } = &command {
+        return print_paths(key.as_deref(), *json, out);
     }
     if matches!(&command, Command::Serve) {
         let mut config = lupa_app::Config::default();
@@ -452,7 +519,7 @@ pub fn run(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
         Command::Stop => client
             .call_tool("lupa_stop", json!({}))
             .map_err(|error| error.to_string())?,
-        Command::Mcp | Command::Serve | Command::Help => unreachable!(),
+        Command::Paths { .. } | Command::Mcp | Command::Serve | Command::Help => unreachable!(),
     };
     emit_tool(out, &result)
 }

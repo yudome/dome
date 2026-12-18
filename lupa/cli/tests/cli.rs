@@ -93,6 +93,9 @@ fn parses_other_commands() {
     assert_eq!(parse(&["windows"]).command, Command::Windows);
     assert_eq!(parse(&["say", "hello", "world"]).command, Command::Say { text: "hello world".to_owned() });
     assert_eq!(parse(&["stop"]).command, Command::Stop);
+    assert_eq!(parse(&["paths"]).command, Command::Paths { key: None, json: false });
+    assert_eq!(parse(&["paths", "cache"]).command, Command::Paths { key: Some("cache".to_owned()), json: false });
+    assert_eq!(parse(&["paths", "--json"]).command, Command::Paths { key: None, json: true });
     assert_eq!(parse(&["mcp"]).command, Command::Mcp);
     assert_eq!(parse(&["help"]).command, Command::Help);
     assert_eq!(parse(&["--help"]).command, Command::Help);
