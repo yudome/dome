@@ -184,6 +184,7 @@ const Out = struct {
 	@"error": []const u8,
 	listening: bool,
 	speaking: bool,
+	thinking: bool,
 	levels: [level_count]f64,
 	ttsLevels: [level_count]f64,
 	transcript: []const u8,
@@ -221,6 +222,7 @@ const Update = struct {
 	running: ?bool = null,
 	listening: ?bool = null,
 	speaking: ?bool = null,
+	thinking: ?bool = null,
 	levels: ?[level_count]f64 = null,
 	tts_levels: ?[level_count]f64 = null,
 	transcript: ?[]u8 = null,
@@ -268,6 +270,7 @@ pub const Lupa = struct {
 	running: bool = false,
 	listening: bool = false,
 	speaking: bool = false,
+	thinking: bool = false,
 	levels: [level_count]f64 = @splat(0),
 	tts_levels: [level_count]f64 = @splat(0),
 	transcript: []u8 = &.{},
@@ -536,6 +539,7 @@ pub const Lupa = struct {
 			.@"error" = self.serve_error,
 			.listening = self.listening,
 			.speaking = self.speaking,
+			.thinking = self.thinking,
 			.levels = self.levels,
 			.ttsLevels = self.tts_levels,
 			.transcript = self.transcript,
@@ -565,6 +569,7 @@ pub const Lupa = struct {
 		if (update.running) |flag| self.running = flag;
 		if (update.listening) |flag| self.listening = flag;
 		if (update.speaking) |flag| self.speaking = flag;
+		if (update.thinking) |flag| self.thinking = flag;
 		if (update.autonomous) |flag| self.autonomous = flag;
 		if (update.levels) |levels| self.levels = levels;
 		if (update.tts_levels) |levels| self.tts_levels = levels;
@@ -887,6 +892,7 @@ fn parseUpdate(allocator: Allocator, value: json.Value) !Update {
 	if (try optBool(value, "running")) |flag| update.running = flag;
 	if (try optBool(value, "listening")) |flag| update.listening = flag;
 	if (try optBool(value, "speaking")) |flag| update.speaking = flag;
+	if (try optBool(value, "thinking")) |flag| update.thinking = flag;
 	if (try optBool(value, "autonomous")) |flag| update.autonomous = flag;
 	if (try parseLevels(value, "levels")) |levels| update.levels = levels;
 	if (try parseLevels(value, "ttsLevels")) |levels| update.tts_levels = levels;
@@ -1345,7 +1351,7 @@ test "state merges partial updates and renders the snapshot shape" {
 	const a = arena.allocator();
 
 	const first = try json.parse(a,
-		\\{"running":true,"listening":true,"speaking":false,"levels":[0.1,0.2,0.3,0.4,0.5],"ttsLevels":[0.5,0.4,0.3,0.2,0.1],
+		\\{"running":true,"listening":true,"speaking":false,"thinking":true,"levels":[0.1,0.2,0.3,0.4,0.5],"ttsLevels":[0.5,0.4,0.3,0.2,0.1],
 		\\"transcript":"hello","partial":"hel","agents":[{"id":"a1","name":"Agent 1","color":2,"status":"working","window":"0x1","action":"click","cursor":{"x":10.5,"y":20,"visible":true}}],
 		\\"target":{"window":"0x1","agent":"a1"},"strokes":[{"id":"s1","agent":"a1","points":[[1,2],[3,4]],"fading":true,"by":"user"},{"id":"s2","agent":"lupa","points":[[5,6]]}],
 		\\"confirm":{"id":"c1","agent":"a1","action":"send mail","deadlineMs":123456},"autonomous":true,
@@ -1364,6 +1370,7 @@ test "state merges partial updates and renders the snapshot shape" {
 	try std.testing.expect(json.flag(section, "running"));
 	try std.testing.expect(json.flag(section, "listening"));
 	try std.testing.expect(!json.flag(section, "speaking"));
+	try std.testing.expect(json.flag(section, "thinking"));
 	try std.testing.expectEqualStrings("bye", json.textAt(section, "transcript"));
 	try std.testing.expectEqualStrings("hel", json.textAt(section, "partial"));
 	try std.testing.expect(json.flag(section, "autonomous"));
@@ -1530,6 +1537,7 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"tools\":[{\"label\":\"T\",\"icon\":\"i\",\"active\":true}]}")).value, a));
 
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"levels\":[0,0,0,0,0,0]}")).value, a));
+	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"thinking\":\"yes\"}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"agents\":[{\"id\":\"a1\",\"color\":6}]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"agents\":[{\"id\":\"a1\",\"action\":\"jump\"}]}")).value, a));
 	try std.testing.expectError(error.Invalid, lupa.call("state", (try json.parse(a, "{\"transcript\":\"changed\",\"levels\":[0,0,0,0,0,0]}")).value, a));
