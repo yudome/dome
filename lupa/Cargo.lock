@@ -1185,6 +1185,7 @@ dependencies = [
  "lupa-ink",
  "lupa-intents",
  "lupa-mcp",
+ "lupa-memory",
  "lupa-mind",
  "lupa-stream",
  "png",
@@ -1202,10 +1203,13 @@ dependencies = [
  "lupa-agent",
  "lupa-core",
  "lupa-ears",
+ "lupa-engine",
  "lupa-eyes",
  "lupa-hands",
  "lupa-intents",
+ "lupa-memory",
  "lupa-mind",
+ "lupa-omni",
  "rustix",
  "serde",
  "serde_json",
@@ -1216,6 +1220,7 @@ name = "lupa-cli"
 version = "0.1.0"
 dependencies = [
  "lupa-app",
+ "lupa-core",
  "lupa-mcp",
  "lupa-mind",
  "serde_json",
@@ -1274,11 +1279,14 @@ dependencies = [
 name = "lupa-eval"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "hound",
  "lupa-bench",
+ "lupa-core",
  "lupa-ears",
  "lupa-eyes",
  "lupa-intents",
+ "lupa-memory",
  "lupa-mind",
  "lupa-omni",
  "png",
@@ -1342,11 +1350,15 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "bytemuck",
+ "lupa-core",
+ "lupa-ortenv",
+ "ort",
  "redb",
  "regex",
  "serde",
  "sha2 0.10.9",
  "unicode-normalization",
+ "unicode_categories",
 ]
 
 [[package]]
@@ -1354,6 +1366,7 @@ name = "lupa-mind"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "lupa-core",
  "serde_json",
 ]
 
@@ -1362,6 +1375,8 @@ name = "lupa-omni"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "lupa-core",
+ "lupa-mind",
  "lupa-stream",
 ]
 
@@ -1369,6 +1384,7 @@ dependencies = [
 name = "lupa-ortenv"
 version = "0.1.0"
 dependencies = [
+ "lupa-core",
  "ort",
 ]
 
@@ -2531,6 +2547,12 @@ checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
 dependencies = [
  "tinyvec",
 ]
+
+[[package]]
+name = "unicode_categories"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39ec24b3121d976906ece63c9daad25b85969647682eee313cb5779fdd69e14e"
 
 [[package]]
 name = "untrusted"
