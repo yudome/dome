@@ -337,6 +337,8 @@ pub fn script_to_ops(script: &str, elements: &[Value]) -> Result<Vec<Value>, Str
             }
             Action::Delegate { .. } => return Err("delegate is not an act op".to_owned()),
             Action::Say { .. } => return Err("say is not an act op; use `lupa say`".to_owned()),
+            Action::Point { .. } => return Err("point is not an act op".to_owned()),
+            Action::Tool { .. } => return Err("tool is not an act op".to_owned()),
             Action::Done => return Err("done is not an act op".to_owned()),
         }
     }

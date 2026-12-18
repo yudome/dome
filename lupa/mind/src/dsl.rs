@@ -31,6 +31,8 @@ pub enum Action {
     WaitText { text: String },
     Delegate { task: String },
     Say { text: String },
+    Point { query: String },
+    Tool { id: String, on: bool },
     Done,
 }
 
@@ -231,6 +233,35 @@ impl Action {
             require_end(rest)?;
             return Ok(Self::Say { text: require_text(text)? });
         }
+        if let Some(rest) = strip_keyword(input, "point") {
+            let (query, rest) = parse_string(rest)?;
+            require_end(rest)?;
+            return Ok(Self::Point { query: require_text(query)? });
+        }
+        if let Some(rest) = strip_keyword(input, "tool") {
+            let (id, rest) = split_word(rest)?;
+            let mut chars = id.chars();
+            let valid_id = chars.next().is_some_and(|first| {
+                (first.is_ascii_lowercase() || first.is_ascii_digit())
+                    && chars.all(|ch| {
+                        ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-'
+                    })
+            });
+            if !valid_id {
+                return Err(err(format!("invalid tool id: {id:?}")));
+            }
+            let (state, rest) = split_word(rest)?;
+            let on = match state {
+                "on" => true,
+                "off" => false,
+                _ => return Err(err(format!("expected on or off, got {state:?}"))),
+            };
+            require_end(rest)?;
+            return Ok(Self::Tool {
+                id: id.to_owned(),
+                on,
+            });
+        }
         Err(err(format!("unknown action: {input:?}")))
     }
 }
@@ -251,7 +282,7 @@ const KEY_NAMES: &str = r#""enter" | "esc" | "escape" | "tab" | "space" | "backs
 pub fn action_grammar() -> Grammar {
     let gbnf = format!(
         r#"root ::= action
-action ::= click | type | key | scroll | wait | delegate | say | done
+action ::= click | type | key | scroll | wait | delegate | say | point | tool | done
 click ::= "click #" id
 type ::= "type #" id " " string
 key ::= "key " chord
@@ -259,7 +290,11 @@ scroll ::= "scroll #" id " " direction " " id
 wait ::= "wait text " string
 delegate ::= "delegate " string
 say ::= "say " string
+point ::= "point " string
+tool ::= "tool " tool_id " " onoff
 done ::= "done"
+tool_id ::= [a-z0-9] [a-z0-9_-]*
+onoff ::= "on" | "off"
 direction ::= "up" | "down" | "left" | "right"
 chord ::= modifier "+" chord | keyname
 modifier ::= "ctrl" | "alt" | "shift" | "super"
@@ -346,6 +381,18 @@ mod tests {
             Action::parse(r#"say "Done, saved the file""#),
             Ok(Action::Say { text: "Done, saved the file".to_owned() })
         );
+        assert_eq!(
+            Action::parse(r#"point "Save""#),
+            Ok(Action::Point { query: "Save".to_owned() })
+        );
+        assert_eq!(
+            Action::parse("tool draw on"),
+            Ok(Action::Tool { id: "draw".to_owned(), on: true })
+        );
+        assert_eq!(
+            Action::parse("tool draw off"),
+            Ok(Action::Tool { id: "draw".to_owned(), on: false })
+        );
         assert_eq!(Action::parse("done"), Ok(Action::Done));
     }
 
@@ -389,6 +436,15 @@ mod tests {
             "delegate",
             "say \"ok\" extra",
             "say",
+            "point \"\"",
+            "point \"Save\" extra",
+            "point Save",
+            "point",
+            "tool",
+            "tool draw",
+            "tool draw maybe",
+            "tool Draw on",
+            "tool draw on extra",
             "done now",
         ] {
             assert!(Action::parse(bad).is_err(), "expected error for {bad:?}");
@@ -400,7 +456,7 @@ mod tests {
         let grammar = action_grammar();
         let gbnf = grammar.as_str();
         assert!(gbnf.starts_with("root ::= action\n"));
-        for keyword in ["click", "type", "key", "scroll", "wait", "delegate", "say", "done"] {
+        for keyword in ["click", "type", "key", "scroll", "wait", "delegate", "say", "point", "tool", "done"] {
             assert!(gbnf.contains(&format!("\"{keyword}")), "missing {keyword}");
         }
         assert!(gbnf.contains("[1-9] [0-9]*"));

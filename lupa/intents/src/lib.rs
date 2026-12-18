@@ -36,11 +36,23 @@ pub struct Command {
     pub phrases: Vec<Phrase>,
     pub arg: ArgSpec,
     pub source: Source,
+    pub tool: bool,
 }
 
 impl Command {
     pub fn new(key: &str, arg: ArgSpec, source: Source) -> Self {
-        Self { key: key.into(), phrases: Vec::new(), arg, source }
+        Self {
+            key: key.into(),
+            phrases: Vec::new(),
+            arg,
+            source,
+            tool: false,
+        }
+    }
+
+    pub fn with_tool(mut self, tool: bool) -> Self {
+        self.tool = tool;
+        self
     }
 }
 
@@ -237,6 +249,14 @@ impl LanguagePack {
                 ("scroll", "scroll"),
                 ("drag", "drag"),
                 ("press", "press"),
+                ("point", "where is"),
+                ("point", "show me"),
+                ("point", "draw"),
+                ("point", "circle"),
+                ("point", "point to"),
+                ("point", "point at"),
+                ("draw", "let me draw"),
+                ("draw", "stop drawing"),
                 ("send", "send"),
                 ("search", "search"),
                 ("select", "select"),
@@ -2110,6 +2130,64 @@ mod tests {
         assert_eq!(phrases, ["type", "write", "enter", "say"]);
         assert!(command.phrases.iter().all(|phrase| phrase.lang == "en"));
         assert_eq!(command.arg, ArgSpec::Text);
+    }
+
+    #[test]
+    fn point_phrases_parse_target_text() {
+        let pack = LanguagePack::english();
+        assert_eq!(pack.phrase("point"), Some("where is"));
+        assert_eq!(
+            pack.phrases_for("point").collect::<Vec<_>>(),
+            ["where is", "show me", "draw", "circle", "point to", "point at"]
+        );
+        let mut registry = Registry::new();
+        assert!(registry.add_pack_command(
+            CommandId(1),
+            "point",
+            ArgSpec::Text,
+            Source::Core,
+            &pack,
+        ));
+        let vocab = Vocabulary::new();
+        let cases: &[(&str, &str)] = &[
+            ("where is the Save button", "the Save button"),
+            ("show me Cancel", "Cancel"),
+            ("draw a circle around Send", "a circle around Send"),
+            ("circle Save", "Save"),
+            ("point to Save", "Save"),
+            ("point at Close", "Close"),
+        ];
+        for &(utterance, expected) in cases {
+            let mut matcher = Matcher::new();
+            let found = correct(matcher.revise(utterance, &pack, &vocab, &registry));
+            assert_eq!(found.command, CommandId(1), "{utterance}");
+            assert_eq!(found.text.as_deref(), Some(expected), "{utterance}");
+            assert!(found.unambiguous, "{utterance}");
+        }
+    }
+
+    #[test]
+    fn draw_tool_phrases_are_in_pack() {
+        let pack = LanguagePack::english();
+        assert_eq!(
+            pack.phrases_for("draw").collect::<Vec<_>>(),
+            ["let me draw", "stop drawing"]
+        );
+        let mut registry = Registry::new();
+        assert!(registry.add_pack_command(
+            CommandId(1),
+            "draw",
+            ArgSpec::None,
+            Source::Core,
+            &pack,
+        ));
+        assert!(!registry.get(CommandId(1)).unwrap().tool);
+        registry.insert(
+            CommandId(2),
+            Command::new("draw", ArgSpec::None, Source::Core)
+                .with_tool(true),
+        );
+        assert!(registry.get(CommandId(2)).unwrap().tool);
     }
 
     #[test]

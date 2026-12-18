@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod dsl;
+pub mod grounding;
 mod http;
 pub mod llama;
 pub mod opencode;
