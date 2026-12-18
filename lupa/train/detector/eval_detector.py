@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 import json
-import os
 import sys
 import tempfile
 from collections import Counter
@@ -11,7 +10,10 @@ import torch
 from pycocotools.coco import COCO
 from pycocotools.cocoeval import COCOeval
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+DATA_ROOT = paths.data()
 CLASSES = ["button", "icon", "field", "text", "checkbox", "slider", "link", "other"]
 
 
@@ -37,6 +39,21 @@ def load_state(path, model):
 def build_model(dfine, config, checkpoint=None):
     sys.path.insert(0, str(Path(dfine).resolve()))
     from src.core import YAMLConfig
+    cfg = YAMLConfig(str(config))
+    cfg.yaml_cfg["HGNetv2"]["pretrained"] = False
+    model = cfg.model
+    if checkpoint:
+        load_state(checkpoint, model)
+    deploy_model = model.deploy()
+    post = cfg.postprocessor.deploy()
+    deploy_model.eval()
+    post.eval()
+    return deploy_model, post, cfg
+
+
+def build_model_deim(deim, config, checkpoint=None):
+    sys.path.insert(0, str(Path(deim).resolve()))
+    from engine.core import YAMLConfig
     cfg = YAMLConfig(str(config))
     cfg.yaml_cfg["HGNetv2"]["pretrained"] = False
     model = cfg.model
@@ -108,6 +125,8 @@ def subset_eval(gt_dict, detections, image_ids, name):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dfine", default=str(DATA_ROOT / "train/detector/D-FINE"))
+    ap.add_argument("--deim", default=str(DATA_ROOT / "train/detector/DEIM"))
+    ap.add_argument("--framework", choices=["dfine", "deim"], default="dfine")
     ap.add_argument("--config", required=True)
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--dataset", default=str(DATA_ROOT / "train/detector/data/dataset"))
@@ -116,44 +135,76 @@ def main():
     ap.add_argument("--score-thr", type=float, default=0.01)
     args = ap.parse_args()
     dataset = Path(args.dataset) / args.split
-    from src.data import CocoDetection
-    from src.data.transforms import Compose
-    import src.data.transforms as T
-    model, post, cfg = build_model(args.dfine, args.config, args.checkpoint)
-    dataset_cfg = cfg.yaml_cfg["val_dataloader"]["dataset"]
-    transform_list = []
-    for op in dataset_cfg["transforms"]["ops"]:
-        op = dict(op)
-        cls = getattr(T, op.pop("type"))
-        transform_list.append(cls(**op))
-    transform = Compose(transform_list)
-    ds = CocoDetection(str(dataset / "images"), str(dataset / "annotations" / f"instances_{args.split}.json"), transforms=transform)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model.to(device)
     ann = json.loads((dataset / "annotations" / f"instances_{args.split}.json").read_text())
     gt_counts = Counter(a["category_id"] for a in ann["annotations"])
     detections = []
-    for i in range(len(ds)):
-        img, target = ds[i]
-        with torch.no_grad():
-            outputs = model(img.unsqueeze(0).to(device))
-            lab_t, box_t, score_t = post(outputs, target["orig_size"].unsqueeze(0).to(device))
-        labels = lab_t[0].cpu().tolist()
-        boxes = box_t[0].cpu()
-        scores = score_t[0].cpu().tolist()
-        image_id = int(target["image_id"].item())
-        for label, box, score in zip(labels, boxes, scores):
-            if score < args.score_thr:
-                continue
-            x1, y1, x2, y2 = box.tolist()
-            detections.append({
-                "image_id": image_id,
-                "category_id": int(label),
-                "bbox": [x1, y1, x2 - x1, y2 - y1],
-                "score": float(score),
-            })
-        if (i + 1) % 20 == 0:
-            print(f"infer {i + 1}/{len(ds)}", flush=True)
+    if args.framework == "deim":
+        from PIL import Image
+        from torchvision.transforms import ToTensor
+        import torchvision.transforms.functional as TF
+        model, post, cfg = build_model_deim(args.deim, args.config, args.checkpoint)
+        model.to(device)
+        post.to(device)
+        for i, im_info in enumerate(ann["images"]):
+            im = Image.open(dataset / "images" / im_info["file_name"]).convert("RGB")
+            w, h = im.size
+            tensor = ToTensor()(TF.resize(im, [640, 640])).unsqueeze(0).to(device)
+            size = torch.tensor([[w, h]], dtype=torch.int64, device=device)
+            with torch.no_grad():
+                outputs = model(tensor)
+                lab_t, box_t, score_t = post(outputs, size)
+            labels = lab_t[0].cpu().tolist()
+            boxes = box_t[0].cpu()
+            scores = score_t[0].cpu().tolist()
+            image_id = int(im_info["id"])
+            for label, box, score in zip(labels, boxes, scores):
+                if score < args.score_thr:
+                    continue
+                x1, y1, x2, y2 = box.tolist()
+                detections.append({
+                    "image_id": image_id,
+                    "category_id": int(label),
+                    "bbox": [x1, y1, x2 - x1, y2 - y1],
+                    "score": float(score),
+                })
+            if (i + 1) % 20 == 0:
+                print(f"infer {i + 1}/{len(ann['images'])}", flush=True)
+    else:
+        from src.data import CocoDetection
+        from src.data.transforms import Compose
+        import src.data.transforms as T
+        model, post, cfg = build_model(args.dfine, args.config, args.checkpoint)
+        dataset_cfg = cfg.yaml_cfg["val_dataloader"]["dataset"]
+        transform_list = []
+        for op in dataset_cfg["transforms"]["ops"]:
+            op = dict(op)
+            cls = getattr(T, op.pop("type"))
+            transform_list.append(cls(**op))
+        transform = Compose(transform_list)
+        ds = CocoDetection(str(dataset / "images"), str(dataset / "annotations" / f"instances_{args.split}.json"), transforms=transform)
+        model.to(device)
+        for i in range(len(ds)):
+            img, target = ds[i]
+            with torch.no_grad():
+                outputs = model(img.unsqueeze(0).to(device))
+                lab_t, box_t, score_t = post(outputs, target["orig_size"].unsqueeze(0).to(device))
+            labels = lab_t[0].cpu().tolist()
+            boxes = box_t[0].cpu()
+            scores = score_t[0].cpu().tolist()
+            image_id = int(target["image_id"].item())
+            for label, box, score in zip(labels, boxes, scores):
+                if score < args.score_thr:
+                    continue
+                x1, y1, x2, y2 = box.tolist()
+                detections.append({
+                    "image_id": image_id,
+                    "category_id": int(label),
+                    "bbox": [x1, y1, x2 - x1, y2 - y1],
+                    "score": float(score),
+                })
+            if (i + 1) % 20 == 0:
+                print(f"infer {i + 1}/{len(ds)}", flush=True)
     gt = {"images": ann["images"], "annotations": ann["annotations"], "categories": ann["categories"]}
     overall = eval_coco(gt, detections)
     print(f"overall: images={len(ann['images'])} anns={len(ann['annotations'])} mAP50={overall['map50']:.4f} mAP50:95={overall['map50_95']:.4f}")
@@ -163,7 +214,9 @@ def main():
     public_ids = [im["id"] for im in ann["images"] if im["file_name"].startswith("pub_")]
     vm_ids = [im["id"] for im in ann["images"] if im["file_name"].startswith("vm_")]
     report = {
+        "framework": args.framework,
         "checkpoint": args.checkpoint,
+        "config": args.config,
         "split": args.split,
         "images": len(ann["images"]),
         "annotations": len(ann["annotations"]),

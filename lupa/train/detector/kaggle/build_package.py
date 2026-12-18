@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -9,9 +8,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DETECTOR = HERE.parent
 sys.path.insert(0, str(HERE.parents[1] / "kaggle"))
+sys.path.insert(0, str(HERE.parents[1]))
 from common import copy_tree, link_or_copy
+import paths
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+DATA_ROOT = paths.data()
 WORK_DEFAULT = DATA_ROOT / "train/detector"
 
 

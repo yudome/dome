@@ -3,9 +3,9 @@ import argparse
 import concurrent.futures
 import io
 import json
-import os
 import random
 import struct
+import sys
 import time
 import urllib.request
 import zlib
@@ -14,7 +14,10 @@ from pathlib import Path
 
 from PIL import Image
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+DATA_ROOT = paths.data()
 LINUX_MAP = {
     "push-button": "button",
     "link": "link",

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
-import os
+import sys
 import time
 from pathlib import Path
 
@@ -12,9 +12,12 @@ from PIL import Image
 from torchvision.transforms import ToTensor
 import torchvision.transforms.functional as TF
 
-from eval_detector import build_model
+from eval_detector import build_model, build_model_deim
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+DATA_ROOT = paths.data()
 
 
 def box_iou(a, b):
@@ -32,6 +35,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--onnx", default=str(DATA_ROOT / "models/detector/dfine_n_ui.onnx"))
     ap.add_argument("--dfine", default=str(DATA_ROOT / "train/detector/D-FINE"))
+    ap.add_argument("--deim", default=str(DATA_ROOT / "train/detector/DEIM"))
+    ap.add_argument("--framework", choices=["dfine", "deim"], default="dfine")
     ap.add_argument("--config", required=True)
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--images", default=str(DATA_ROOT / "train/detector/data/dataset/test/images"))
@@ -46,7 +51,10 @@ def main():
     sess = ort.InferenceSession(args.onnx, sess_options=so, providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
     avail = sess.get_providers()
     print("ort providers:", avail)
-    torch_model, torch_post, _ = build_model(args.dfine, args.config, args.checkpoint)
+    if args.framework == "deim":
+        torch_model, torch_post, _ = build_model_deim(args.deim, args.config, args.checkpoint)
+    else:
+        torch_model, torch_post, _ = build_model(args.dfine, args.config, args.checkpoint)
     device = torch.device("cuda")
     torch_model.to(device)
     torch_model.eval()

@@ -2,15 +2,18 @@
 import argparse
 import hashlib
 import json
-import os
 import random
 import re
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from PIL import Image, ImageEnhance
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+DATA_ROOT = paths.data()
 CLASSES = ["button", "icon", "field", "text", "checkbox", "slider", "link", "other"]
 CLASS_ID = {name: i for i, name in enumerate(CLASSES)}
 

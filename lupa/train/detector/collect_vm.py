@@ -12,7 +12,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+sys.path.insert(0, str(HERE.parent))
+import paths
+
+DATA_ROOT = paths.data()
 VM = os.environ.get("LUPA_VM", "detector")
 GUEST = "/tmp/lupa_det"
 

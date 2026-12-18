@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 import argparse
-import os
+import sys
 from pathlib import Path
 
 import torch
 import torch.nn as nn
 
-from eval_detector import build_model
+from eval_detector import build_model, build_model_deim
 
-DATA_ROOT = Path(os.environ.get("LUPA_DATA") or (Path.home() / "lupa-data")).expanduser()
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+DATA_ROOT = paths.data()
 
 
 class ExportModel(nn.Module):
@@ -24,12 +27,17 @@ class ExportModel(nn.Module):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dfine", default=str(DATA_ROOT / "train/detector/D-FINE"))
+    ap.add_argument("--deim", default=str(DATA_ROOT / "train/detector/DEIM"))
+    ap.add_argument("--framework", choices=["dfine", "deim"], default="dfine")
     ap.add_argument("--config", required=True)
     ap.add_argument("--checkpoint", required=True)
     ap.add_argument("--out", default=str(DATA_ROOT / "models/detector/dfine_n_ui.onnx"))
     ap.add_argument("--opset", type=int, default=16)
     args = ap.parse_args()
-    model, post, _ = build_model(args.dfine, args.config, args.checkpoint)
+    if args.framework == "deim":
+        model, post, _ = build_model_deim(args.deim, args.config, args.checkpoint)
+    else:
+        model, post, _ = build_model(args.dfine, args.config, args.checkpoint)
     wrapper = ExportModel(model, post).eval()
     data = torch.rand(1, 3, 640, 640)
     size = torch.tensor([[640, 640]], dtype=torch.int64)
