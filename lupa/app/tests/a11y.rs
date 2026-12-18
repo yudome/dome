@@ -563,7 +563,7 @@ fn point_grounding_fallback_uses_fullres_hidpi_and_snaps_to_element() {
     let engine = FakeEngine::start("engine-point-ground");
     plugin.set_capture_shape(2.0, 800, 600);
     engine.set_detection(360, 240, 160, 120);
-    engine.set_omni_answer(Some("[500,500]"));
+    engine.set_omni_answer(Some("{\"x\": 500, \"y\": 500}"));
     let fake = Arc::new(FakeA11y::new(A11ySnapshot::empty(4242)));
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
     config.omni = true;
@@ -596,7 +596,9 @@ fn point_grounding_fallback_uses_fullres_hidpi_and_snaps_to_element() {
     assert!(logs.iter().any(|entry| matches!(
         entry,
         common::EngineLog::OmniAsk { question, grammar: Some(grammar), .. }
-            if question.contains("Output only [x,y]") && question.contains("Target: Missing") && grammar.contains("coord")
+            if question.contains("Output only a JSON object {\"x\": <int>, \"y\": <int>}")
+                && question.contains("Target: Missing")
+                && grammar.contains("coord")
     )));
     assert!(logs.iter().any(|entry| matches!(
         entry,
@@ -616,7 +618,7 @@ fn point_grounding_point_uses_radius_token() {
     let engine = FakeEngine::start("engine-point-radius");
     plugin.set_capture_shape(1.0, 400, 300);
     engine.set_detection(10, 10, 40, 20);
-    engine.set_omni_answer(Some("[750,500]"));
+    engine.set_omni_answer(Some("{\"x\": 750, \"y\": 500}"));
     let fake = Arc::new(FakeA11y::new(A11ySnapshot::empty(4242)));
     let mut config = base_config(&plugin.path, &daemon.path, &engine.path, fake.clone());
     config.omni = true;

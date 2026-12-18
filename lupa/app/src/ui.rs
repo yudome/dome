@@ -267,6 +267,12 @@ fn apply_listen(ctx: &UiCtx, mode: Listen) {
         Listen::Toggle => !ctx.shared.listening(),
         Listen::Ptt(down) => down,
     };
+    if !fallback {
+        ctx.orchestrator.reset_fast_path();
+        ctx.shared.update_state(|state| {
+            state.partial.clear();
+        });
+    }
     if let Some(engine) = ctx.shared.engine() {
         if let Err(error) = engine.listen_async(mode, ctx.shared.clone(), fallback) {
             ctx.shared.log_app(&format!("engine listen queue: {error}"));

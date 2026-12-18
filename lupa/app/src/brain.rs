@@ -64,6 +64,7 @@ impl Backend for EngineBackend {
             self.shared.log_app(&format!("ink frame: {error}"));
         }
         let context = self.shared.gemma_context_text();
+        let _thinking = self.shared.thinking_guard();
         let answer = engine
             .ask_gemma(
                 &gemma_question(request, context.as_deref()),
@@ -71,6 +72,7 @@ impl Backend for EngineBackend {
                 GEMMA_TIMEOUT,
             )
             .map_err(MindError::Backend)?;
+        drop(_thinking);
         if request.cancel.is_cancelled() {
             return Err(MindError::Cancelled);
         }

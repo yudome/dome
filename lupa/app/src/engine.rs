@@ -236,21 +236,37 @@ impl EngineInner {
         }
     }
 
-    fn ask_omni(&self, request: &str, window: u64, context: Option<&str>) -> Result<u64, String> {
+    fn ask_omni(
+        &self,
+        shared: &Shared,
+        request: &str,
+        window: u64,
+        context: Option<&str>,
+    ) -> Result<u64, String> {
         let id = self.next_ask.fetch_add(1, Ordering::Relaxed);
-        let mut pending = self.pending_asks.lock().unwrap();
-        pending.retain(|_, ask| !matches!(ask.kind, AskKind::Triage { .. }));
-        pending.insert(
-            id,
-            PendingAsk {
-                kind: AskKind::Triage {
-                    request: request.to_owned(),
-                    window,
+        let removed = {
+            let mut pending = self.pending_asks.lock().unwrap();
+            let removed = pending
+                .values()
+                .filter(|ask| matches!(ask.kind, AskKind::Triage { .. }))
+                .count();
+            pending.retain(|_, ask| !matches!(ask.kind, AskKind::Triage { .. }));
+            pending.insert(
+                id,
+                PendingAsk {
+                    kind: AskKind::Triage {
+                        request: request.to_owned(),
+                        window,
+                    },
+                    deadline: Instant::now() + self.ask_timeout,
                 },
-                deadline: Instant::now() + self.ask_timeout,
-            },
-        );
-        drop(pending);
+            );
+            removed
+        };
+        for _ in 0..removed {
+            shared.gemma_end();
+        }
+        shared.gemma_begin();
         match self.client.omni_ask_with(
             id,
             &omni_ask_prompt(request, context),
@@ -259,6 +275,7 @@ impl EngineInner {
             Ok(()) => Ok(id),
             Err(error) => {
                 self.pending_asks.lock().unwrap().remove(&id);
+                shared.gemma_end();
                 Err(error.to_string())
             }
         }
@@ -606,31 +623,6 @@ fn command_loop(
     }
 }
 
-fn mic_levels(samples: &[f32]) -> [f64; 5] {
-    let mut levels = [0.0f64; 5];
-    if samples.is_empty() {
-        return levels;
-    }
-    let segment = (samples.len() / 5).max(1);
-    for (index, level) in levels.iter_mut().enumerate() {
-        let start = index * segment;
-        let end = (start + segment).min(samples.len());
-        if start >= end {
-            continue;
-        }
-        let energy = samples[start..end]
-            .iter()
-            .map(|value| {
-                let value = f64::from(*value);
-                value * value
-            })
-            .sum::<f64>()
-            / (end - start) as f64;
-        *level = energy.sqrt().clamp(0.0, 1.0);
-    }
-    levels
-}
-
 fn audio_loop(inner: Arc<EngineInner>, shared: Arc<Shared>, shutdown: Shutdown) {
     let (capture, mut consumer) = match Capture::start() {
         Ok(capture) => capture,
@@ -645,12 +637,7 @@ fn audio_loop(inner: Arc<EngineInner>, shared: Arc<Shared>, shutdown: Shutdown) 
             break;
         }
         while let Some(chunk) = consumer.pop() {
-            let samples: &[f32] = &chunk.samples;
-            let _ = inner.client.push_audio(chunk.t_ns, samples);
-            let levels = mic_levels(samples);
-            shared.update_state(|state| {
-                state.levels = levels;
-            });
+            let _ = inner.client.push_audio(chunk.t_ns, &chunk.samples);
         }
         if shutdown.is_set() {
             break;
@@ -689,6 +676,7 @@ fn engine_event_loop(
         for ask in inner.expire_asks() {
             match ask.kind {
                 AskKind::Triage { request, .. } => {
+                    shared.gemma_end();
                     diag::line(&inner.log_dir, "lupa.log", "omni ask timed out");
                     submit_slow(&shared, &orchestrator, request);
                 }
@@ -707,6 +695,9 @@ fn engine_event_loop(
                 confidence,
                 ..
             } => {
+                if !shared.listening() {
+                    continue;
+                }
                 if !text.trim().is_empty() {
                     shared.clear_lupa_strokes();
                 }
@@ -719,6 +710,9 @@ fn engine_event_loop(
                 }
             }
             EngineEvent::Final { text, t_ns } => {
+                if !shared.listening() {
+                    continue;
+                }
                 shared.clear_lupa_strokes();
                 shared.update_state(|state| {
                     state.transcript = truncate_bytes(&text, 4000).to_owned();
@@ -759,7 +753,7 @@ fn engine_event_loop(
                                 .send_omni_frame(lupa_core::clock::now_ns(), &frame);
                         }
                         let context = shared.gemma_context_text();
-                        match inner.ask_omni(&text, window, context.as_deref()) {
+                        match inner.ask_omni(&shared, &text, window, context.as_deref()) {
                             Ok(_) => continue,
                             Err(error) => {
                                 diag::line(
@@ -779,6 +773,9 @@ fn engine_event_loop(
                 });
             }
             EngineEvent::EotProb { .. } => {}
+            EngineEvent::Levels { levels, t_ns } => {
+                shared.update_levels(levels, t_ns);
+            }
             EngineEvent::Detections {
                 window,
                 rect,
@@ -808,6 +805,7 @@ fn engine_event_loop(
                         let _ = reply.send(Ok(text));
                     }
                     AskKind::Triage { request, window } => {
+                        shared.gemma_end();
                         match parse_omni_answer(&text) {
                             OmniDecision::Act(action) if Action::parse(&action).is_ok() => {
                                 let window = if window != 0 {

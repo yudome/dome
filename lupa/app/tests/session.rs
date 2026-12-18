@@ -66,6 +66,40 @@ impl Backend for ScriptedBackend {
     }
 }
 
+struct HoldWorkBackend {
+    requests: Arc<Mutex<Vec<String>>>,
+    release: Arc<(Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl Backend for HoldWorkBackend {
+    fn complete(
+        &self,
+        request: &Request,
+        sink: &mut dyn FnMut(Token),
+    ) -> Result<Usage, MindError> {
+        if request.system == lupa_agent::PLAN_SYSTEM_PROMPT {
+            let text = request
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.requests.lock().unwrap().push(text);
+            sink(Token("worker 42 do it".to_owned()));
+            return Ok(Usage {
+                input_tokens: 1,
+                output_tokens: 1,
+            });
+        }
+        let (lock, cv) = &*self.release;
+        let mut released = lock.lock().unwrap();
+        while !*released {
+            released = cv.wait(released).unwrap();
+        }
+        Err(MindError::Backend("done".to_owned()))
+    }
+}
+
 struct SayBackend {
     calls: Arc<AtomicUsize>,
 }
@@ -173,6 +207,7 @@ fn assert_state_contract(state: &Value) {
         "agents",
         "target",
         "tools",
+        "thinking",
         "strokes",
         "confirm",
         "autonomous",
@@ -203,11 +238,142 @@ fn assert_state_contract(state: &Value) {
     assert!(state["target"]["window"].is_string());
     assert!(state["target"]["agent"].is_string());
     assert!(state["tools"].is_array());
+    assert!(state["thinking"].is_boolean());
     assert!(state["strokes"].is_array());
     assert!(state["confirm"].is_null() || state["confirm"].is_object());
     assert!(state["autonomous"].is_boolean());
     assert!(state["commands"].is_array());
     assert!(state["bubbles"].is_array());
+}
+
+#[test]
+fn levels_publish_while_idle_and_suppress_silence() {
+    let plugin = FakePlugin::start("plugin-levels");
+    let daemon = FakeDaemon::start("daemon-levels");
+    let engine = FakeEngine::start("engine-levels");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let config = base_config(
+        &plugin.path,
+        &daemon.path,
+        &engine.path,
+        Arc::new(CountingBackend { calls }),
+        false,
+    );
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["listening"] == Value::Bool(false))
+    });
+    let loud = [0.25, 0.5, 0.75, 0.5, 0.25];
+    assert!(engine.emit(EngineFeedback::levels(loud, 1_000_000_000)));
+    let active = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["listening"] == Value::Bool(false)
+                && args["levels"][0].as_f64().is_some_and(|level| (level - 0.25).abs() < 1e-6)
+        })
+    });
+    let levels = state_args(&active).unwrap()["levels"].clone();
+    assert_eq!(levels.as_array().unwrap().len(), 5);
+    assert!((levels[2].as_f64().unwrap() - 0.75).abs() < 1e-6);
+    log.clear();
+    assert!(engine.emit(EngineFeedback::levels([0.9; 5], 1_010_000_000)));
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(daemon.calls.try_recv().is_err());
+    assert!(engine.emit(EngineFeedback::levels([0.0; 5], 1_040_000_000)));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["levels"]
+                .as_array()
+                .is_some_and(|levels| levels.iter().all(|level| level == 0.0))
+        })
+    });
+    log.clear();
+    for step in 1..=3 {
+        assert!(engine.emit(EngineFeedback::levels(
+            [0.0; 5],
+            1_040_000_000 + step * 40_000_000
+        )));
+    }
+    std::thread::sleep(Duration::from_millis(120));
+    assert!(daemon.calls.try_recv().is_err());
+    assert!(engine.emit(EngineFeedback::levels(loud, 1_240_000_000)));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["levels"][0].as_f64().is_some_and(|level| (level - 0.25).abs() < 1e-6)
+        })
+    });
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn continuous_listen_runs_requests_until_off() {
+    let plugin = FakePlugin::start("plugin-session");
+    let daemon = FakeDaemon::start("daemon-session");
+    let engine = FakeEngine::start("engine-session");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let backend = Arc::new(HoldWorkBackend {
+        requests: requests.clone(),
+        release: release.clone(),
+    });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some()
+    });
+    common::ui_command(&cmd_path, json!({ "listen": "toggle" }));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["listening"] == Value::Bool(true))
+    });
+    app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
+    assert!(engine.emit(EngineFeedback::final_text("first request", 1)));
+    assert!(common::wait_until(
+        || requests.lock().unwrap().len() == 1,
+        Duration::from_secs(5)
+    ));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["thinking"] == Value::Bool(true))
+    });
+    assert!(engine.emit(EngineFeedback::final_text("second request", 2)));
+    assert!(common::wait_until(
+        || requests.lock().unwrap().len() == 2,
+        Duration::from_secs(5)
+    ));
+    {
+        let recorded = requests.lock().unwrap();
+        assert!(recorded[0].contains("first request"));
+        assert!(recorded[1].contains("second request"));
+    }
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["listening"] == Value::Bool(true) && args["transcript"] == "second request"
+        })
+    });
+    *release.0.lock().unwrap() = true;
+    release.1.notify_all();
+    log.clear();
+    common::ui_command(&cmd_path, json!({ "listen": "off" }));
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["listening"] == Value::Bool(false))
+    });
+    assert!(engine.logs().iter().any(|entry| matches!(
+        entry,
+        EngineLog::Listen { mode, down: false } if mode == "off"
+    )));
+    assert!(engine.emit(EngineFeedback::final_text("after off", 3)));
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
 }
 
 #[test]
@@ -1339,6 +1505,7 @@ fn fast_path_partial_moves_then_final_presses() {
             icon_label: None,
         }],
     );
+    assert!(engine.emit(EngineFeedback::wake(0.9, 0)));
     assert!(engine.emit(EngineFeedback::partial("click sea", true, 0.95, 1)));
     common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
         matches!(
@@ -1475,6 +1642,81 @@ fn worker_say_bubbles_once_and_tags_omni() {
         Duration::from_secs(5)
     ));
     assert!(calls.load(Ordering::Relaxed) >= 2);
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+#[test]
+fn thinking_tracks_fake_engine_slow_ask() {
+    let plugin = FakePlugin::start("plugin-thinking");
+    let daemon = FakeDaemon::start("daemon-thinking");
+    let engine = FakeEngine::start("engine-thinking");
+    engine.hold_omni();
+    engine.set_omni_answer(Some("click #1"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(CountingBackend {
+        calls: calls.clone(),
+    });
+    let mut config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    config.backend = None;
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    let mut log = Vec::new();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["thinking"] == Value::Bool(false))
+    });
+    app.ingest(
+        42,
+        &[Rect::new(0, 0, 400, 400)],
+        &[Detection {
+            rect: Rect::new(10, 10, 40, 20),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some("Info"),
+            icon_label: None,
+        }],
+    );
+    common::ui_command(&cmd_path, json!({ "send": "explain the dashboard" }));
+    let asking = wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| args["thinking"] == Value::Bool(true))
+    });
+    assert_eq!(state_args(&asking).unwrap()["thinking"], Value::Bool(true));
+    assert!(
+        common::wait_until(
+            || engine
+                .logs()
+                .iter()
+                .any(|entry| matches!(entry, EngineLog::OmniAsk { .. })),
+            Duration::from_secs(5)
+        )
+    );
+    engine.release_omni();
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { op, .. }
+                if op.kind == op::BUTTON_DOWN
+                    && op.window == 42
+                    && (op.x - 30.0).abs() < 0.1
+                    && (op.y - 20.0).abs() < 0.1
+        )
+    });
+    log.clear();
+    wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
+        state_args(value).is_some_and(|args| {
+            args["thinking"] == Value::Bool(false)
+                && args["agents"].as_array().is_some_and(|agents| {
+                    !agents.is_empty()
+                        && agents
+                            .iter()
+                            .all(|agent| agent["status"] == Value::String("idle".to_owned()))
+                })
+        })
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
     app.stop();
     app.wait().unwrap();
     plugin.stop();

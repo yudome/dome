@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -92,6 +92,7 @@ pub struct AppState {
     pub vram: VramStatus,
     pub bubbles: Vec<Bubble>,
     pub active_tools: BTreeSet<String>,
+    pub thinking: bool,
 }
 
 impl AppState {
@@ -118,6 +119,7 @@ impl AppState {
             vram: VramStatus::default(),
             bubbles: Vec::new(),
             active_tools: BTreeSet::new(),
+            thinking: false,
         }
     }
 }
@@ -131,6 +133,28 @@ struct IndexState {
 pub struct IndexShared {
     state: Mutex<IndexState>,
     cv: Condvar,
+}
+
+struct LevelsGate {
+    last_ns: Option<u64>,
+    silent: Option<bool>,
+}
+
+impl LevelsGate {
+    fn allow(&mut self, t_ns: u64, levels: &[f32; 5]) -> bool {
+        let silent = levels.iter().all(|level| level.abs() < 0.005);
+        if self.silent == Some(silent) && silent {
+            return false;
+        }
+        if let Some(last) = self.last_ns
+            && t_ns.saturating_sub(last) < 33_333_333
+        {
+            return false;
+        }
+        self.last_ns = Some(t_ns);
+        self.silent = Some(silent);
+        true
+    }
 }
 
 struct HeldAgent {
@@ -192,6 +216,8 @@ pub struct Shared {
     log_dir: PathBuf,
     capture_wake: Mailbox<()>,
     ink_wake: Mailbox<()>,
+    gemma_generating: AtomicUsize,
+    levels_gate: Mutex<LevelsGate>,
     ink: Mutex<InkBoard>,
     stroke_ttl: Mutex<Duration>,
     stroke_fade: Mutex<Duration>,
@@ -239,6 +265,23 @@ fn clamp_f32(value: f32) -> f64 {
 
 fn duration_ns(duration: Duration) -> u64 {
     duration.as_nanos().min(u128::from(u64::MAX)) as u64
+}
+
+fn agent_thinking(state: &LupaState) -> bool {
+    state
+        .agents
+        .iter()
+        .any(|agent| matches!(agent.status.as_str(), "thinking" | "verifying"))
+}
+
+pub(crate) struct ThinkingGuard<'a> {
+    shared: &'a Shared,
+}
+
+impl Drop for ThinkingGuard<'_> {
+    fn drop(&mut self) {
+        self.shared.gemma_end();
+    }
 }
 
 fn normalize_phrase_text(text: &str) -> String {
@@ -307,6 +350,11 @@ impl Shared {
             log_dir,
             capture_wake,
             ink_wake,
+            gemma_generating: AtomicUsize::new(0),
+            levels_gate: Mutex::new(LevelsGate {
+                last_ns: None,
+                silent: None,
+            }),
             ink: Mutex::new(InkBoard::new()),
             stroke_ttl: Mutex::new(point::DEFAULT_STROKE_TTL),
             stroke_fade: Mutex::new(point::DEFAULT_STROKE_FADE),
@@ -418,6 +466,42 @@ impl Shared {
         } else {
             Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
         }
+    }
+
+    fn refresh_thinking(&self) {
+        let changed = {
+            let mut state = self.state.lock().unwrap();
+            let next = self.gemma_generating.load(Ordering::Acquire) > 0
+                || agent_thinking(&state.orchestrator);
+            if state.thinking == next {
+                false
+            } else {
+                state.thinking = next;
+                true
+            }
+        };
+        if changed {
+            self.push_state();
+        }
+    }
+
+    pub(crate) fn gemma_begin(&self) {
+        self.gemma_generating.fetch_add(1, Ordering::AcqRel);
+        self.refresh_thinking();
+    }
+
+    pub(crate) fn gemma_end(&self) {
+        let _ = self
+            .gemma_generating
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                Some(count.saturating_sub(1))
+            });
+        self.refresh_thinking();
+    }
+
+    pub(crate) fn thinking_guard(&self) -> ThinkingGuard<'_> {
+        self.gemma_begin();
+        ThinkingGuard { shared: self }
     }
 
     pub fn set_tool_active(&self, id: &str, on: bool) -> bool {
@@ -775,6 +859,7 @@ impl Shared {
             prompt.push_str("\n\n");
             prompt.push_str(&context);
         }
+        let _thinking = self.thinking_guard();
         let answer = engine
             .ask_gemma(
                 &prompt,
@@ -782,6 +867,7 @@ impl Shared {
                 point::GROUND_TIMEOUT,
             )
             .ok()?;
+        drop(_thinking);
         let point = lupa_mind::grounding::parse(&answer)?;
         let (x, y) = lupa_mind::grounding::point_to_window(
             point,
@@ -1066,6 +1152,7 @@ impl Shared {
                 "source": target_source.as_str()
             },
             "windows": windows,
+            "thinking": st.thinking,
             "tools": tools,
             "strokes": st.strokes.clone(),
             "confirm": confirm,
@@ -1085,6 +1172,16 @@ impl Shared {
             object.insert("commands".to_owned(), Value::Array(st.commands.clone()));
         }
         value
+    }
+
+    pub fn update_levels(&self, levels: [f32; 5], t_ns: u64) {
+        if !self.levels_gate.lock().unwrap().allow(t_ns, &levels) {
+            return;
+        }
+        let values = levels.map(|level| f64::from(level.clamp(0.0, 1.0)));
+        self.update_state(|state| {
+            state.levels = values;
+        });
     }
 
     pub fn update_state(&self, update: impl FnOnce(&mut AppState)) {
@@ -2038,6 +2135,8 @@ impl StateSink for Shared {
         let json = {
             let mut current = self.state.lock().unwrap();
             current.orchestrator = state.clone();
+            current.thinking = self.gemma_generating.load(Ordering::Acquire) > 0
+                || agent_thinking(state);
             for (agent, text) in status_bubbles {
                 add_bubble(
                     &mut current.bubbles,

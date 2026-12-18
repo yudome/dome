@@ -780,6 +780,7 @@ pub struct FakeEngine {
     feedback: FeedbackSlot,
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    omni_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_answer: Arc<std::sync::Mutex<Option<String>>>,
     placements: Arc<std::sync::Mutex<Placements>>,
     vram: Arc<std::sync::Mutex<VramStatus>>,
@@ -798,6 +799,7 @@ impl FakeEngine {
         let feedback: FeedbackSlot = Arc::new(std::sync::Mutex::new(None));
         let detection = Arc::new(std::sync::Mutex::new((10, 10, 40, 20)));
         let listen_gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
+        let omni_gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
         let omni_answer = Arc::new(std::sync::Mutex::new(None));
         let placements = Arc::new(std::sync::Mutex::new(Placements::default()));
         let vram = Arc::new(std::sync::Mutex::new(VramStatus::default()));
@@ -809,6 +811,7 @@ impl FakeEngine {
         let accept_feedback = feedback.clone();
         let accept_detection = detection.clone();
         let accept_gate = listen_gate.clone();
+        let accept_omni_gate = omni_gate.clone();
         let accept_omni_answer = omni_answer.clone();
         let accept_placements = placements.clone();
         let accept_vram = vram.clone();
@@ -821,6 +824,7 @@ impl FakeEngine {
                     accept_feedback,
                     accept_detection,
                     accept_gate,
+                    accept_omni_gate,
                     accept_omni_answer,
                     accept_placements,
                     accept_vram,
@@ -835,6 +839,7 @@ impl FakeEngine {
             feedback,
             detection,
             listen_gate,
+            omni_gate,
             omni_answer,
             placements,
             vram,
@@ -855,6 +860,15 @@ impl FakeEngine {
     pub fn release_listen(&self) {
         *self.listen_gate.0.lock().unwrap() = true;
         self.listen_gate.1.notify_all();
+    }
+
+    pub fn hold_omni(&self) {
+        *self.omni_gate.0.lock().unwrap() = false;
+    }
+
+    pub fn release_omni(&self) {
+        *self.omni_gate.0.lock().unwrap() = true;
+        self.omni_gate.1.notify_all();
     }
 
     pub fn set_omni_answer(&self, text: Option<&str>) {
@@ -914,6 +928,7 @@ fn engine_accept_loop(
     feedback: FeedbackSlot,
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    omni_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_answer: Arc<std::sync::Mutex<Option<String>>>,
     placements: Arc<std::sync::Mutex<Placements>>,
     vram: Arc<std::sync::Mutex<VramStatus>>,
@@ -950,6 +965,7 @@ fn engine_accept_loop(
                     let connection_feedback = feedback.clone();
                     let connection_detection = detection.clone();
                     let connection_gate = listen_gate.clone();
+                    let connection_omni_gate = omni_gate.clone();
                     let connection_omni_answer = omni_answer.clone();
                     let connection_placements = placements.clone();
                     let connection_vram = vram.clone();
@@ -963,6 +979,7 @@ fn engine_accept_loop(
                                 connection_feedback,
                                 connection_detection,
                                 connection_gate,
+                                connection_omni_gate,
                                 connection_omni_answer,
                                 connection_placements,
                                 connection_vram,
@@ -985,6 +1002,7 @@ fn engine_conn_loop(
     feedback: FeedbackSlot,
     detection: Arc<std::sync::Mutex<(i32, i32, i32, i32)>>,
     listen_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    omni_gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     omni_answer: Arc<std::sync::Mutex<Option<String>>>,
     placements: Arc<std::sync::Mutex<Placements>>,
     vram: Arc<std::sync::Mutex<VramStatus>>,
@@ -1174,6 +1192,16 @@ fn engine_conn_loop(
                         question: question.clone(),
                         grammar: grammar.clone(),
                     });
+                    {
+                        let mut released = omni_gate.0.lock().unwrap();
+                        while !*released {
+                            let (guard, _) = omni_gate
+                                .1
+                                .wait_timeout(released, Duration::from_millis(100))
+                                .unwrap();
+                            released = guard;
+                        }
+                    }
                     let answer = omni_answer.lock().unwrap().clone();
                     if let Some(answer) = answer
                         && let Some(producer) = feedback.lock().unwrap().as_mut()

@@ -519,7 +519,7 @@ mod tests {
             GroundPoint { x: 500, y: 500 },
             GroundPoint { x: 1000, y: 1000 },
         ] {
-            let answer = format!("[{},{}]", point.x, point.y);
+            let answer = format!("{{\"x\": {}, \"y\": {}}}", point.x, point.y);
             assert_eq!(parse(&answer), Some(point));
         }
         assert!(GRAMMAR.contains("coord"));
