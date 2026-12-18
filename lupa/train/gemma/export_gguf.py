@@ -11,9 +11,10 @@ from pathlib import Path
 import torch
 from safetensors import safe_open
 
-ROOT = Path.home() / "lupa-data" / "train" / "gemma"
-LLAMA = Path.home() / "lupa-data" / "runtime" / "llama-mtmd"
-MODELS_OMNI = Path.home() / "lupa-data" / "models" / "omni"
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
+ROOT = LUPA_DATA / "train" / "gemma"
+LLAMA = LUPA_DATA / "runtime" / "llama-mtmd"
+MODELS_OMNI = LUPA_DATA / "models" / "omni"
 
 
 def parse_args():
@@ -191,6 +192,36 @@ def run(cmd, **kw):
         raise SystemExit(f"command failed rc={r.returncode}: {cmd}")
 
 
+def build_mmproj(merged_dir, out_path, python, llama_dir, model_name):
+    out_path = Path(out_path)
+    tmp = out_path.with_name(out_path.name + ".tmp")
+    for path in (out_path, tmp):
+        if path.exists() or path.is_symlink():
+            path.unlink()
+    conv_env = dict(os.environ)
+    conv_env["LLAMA_DIR"] = str(llama_dir)
+    run([
+        python,
+        str(Path(__file__).with_name("convert_lowmem.py")),
+        str(merged_dir),
+        "--outfile", str(tmp),
+        "--outtype", "q8_0",
+        "--mmproj",
+        "--model-name", model_name,
+    ], env=conv_env)
+    os.replace(tmp, out_path)
+    return out_path
+
+
+def file_sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def main():
     args = parse_args()
     adapter = Path(args.adapter)
@@ -212,7 +243,7 @@ def main():
     del lora, projector
     import gc
     gc.collect()
-    for name in ["config.json", "processor_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "generation_config.json"]:
+    for name in ["config.json", "processor_config.json", "tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "generation_config.json", "README.md"]:
         src = base / name
         if src.exists():
             shutil.copy2(src, merged_dir / name)
@@ -246,23 +277,20 @@ def main():
         run([str(qbin), str(bf16_gguf), str(final_gguf), args.quant], env=env)
         if not args.keep_bf16 and final_gguf.exists():
             bf16_gguf.unlink()
-    mmproj = Path(args.mmproj)
-    if mmproj.exists():
-        linked = work / "mmproj-gemma-4-E2B-it-Q8_0.gguf"
-        if linked != mmproj:
-            if linked.exists() or linked.is_symlink():
-                linked.unlink()
-            linked.symlink_to(mmproj)
-        mmproj_out = str(linked)
+    base_mmproj = Path(args.mmproj)
+    mmproj_out = build_mmproj(merged_dir, work / base_mmproj.name, args.python, llama_dir, base.name)
     manifest = {
         "gguf": str(final_gguf),
-        "mmproj": mmproj_out or str(mmproj),
+        "mmproj": str(mmproj_out),
         "merged_hf": str(merged_dir),
         "adapter": str(adapter),
         "quant": args.quant,
         "projector_trained": projector_trained,
         "vision_tower_trained": vision_trained,
-        "mmproj_reused": mmproj.exists(),
+        "mmproj_rebuilt": True,
+        "mmproj_reused": False,
+        "mmproj_sha256": file_sha256(mmproj_out),
+        "mmproj_matches_base": base_mmproj.is_file() and file_sha256(mmproj_out) == file_sha256(base_mmproj),
     }
     (work / "EXPORT.json").write_text(json.dumps(manifest, indent=2))
     print(json.dumps(manifest, indent=2), flush=True)

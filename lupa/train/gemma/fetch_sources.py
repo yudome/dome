@@ -6,7 +6,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-ROOT = Path.home() / "lupa-data" / "train" / "gemma"
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
+ROOT = LUPA_DATA / "train" / "gemma"
 HF = "https://huggingface.co"
 SOURCES = ROOT / "data" / "raw"
 

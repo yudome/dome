@@ -1,9 +1,11 @@
 import json
+import os
 import sys
 from pathlib import Path
 
 out = Path(sys.argv[1])
-bench = Path.home() / "lupa-data" / "bench" / "gemma"
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
+bench = LUPA_DATA / "bench" / "gemma"
 summary = {}
 
 

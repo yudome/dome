@@ -13,7 +13,8 @@ import torch
 
 from grounding_spec import parse_point
 
-ROOT = Path.home() / "lupa-data" / "train" / "gemma"
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
+ROOT = LUPA_DATA / "train" / "gemma"
 DEFAULT_MODEL = ROOT / "models" / "gemma-4-E2B-it"
 DEFAULT_ACTIONS = ROOT / "data" / "actions" / "train.jsonl"
 DEFAULT_GROUNDING = ROOT / "data" / "grounding" / "train.jsonl"
@@ -35,7 +36,7 @@ def parse_args():
     ap.add_argument("--image-soft-tokens", type=int, default=560)
     ap.add_argument("--image-root", default=str(GROUND_IMG_ROOT))
     ap.add_argument("--projector-lr", type=float, default=1e-4)
-    ap.add_argument("--no-projector", action="store_true")
+    ap.add_argument("--train-projector", action="store_true")
     ap.add_argument("--vision-lora", action="store_true")
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--alpha", type=int, default=32)
@@ -45,7 +46,7 @@ def parse_args():
     ap.add_argument("--warmup-fraction", type=float, default=0.03)
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--grad-accum", type=int, default=2)
-    ap.add_argument("--action-repeat", type=int, default=1)
+    ap.add_argument("--action-repeat", type=int, default=0)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--log-every", type=int, default=10)
     ap.add_argument("--save-every", type=int, default=500)
@@ -57,7 +58,9 @@ def parse_args():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--dry-steps", type=int, default=20)
     ap.add_argument("--heldout-desktop", default="")
+    ap.add_argument("--heldout-image-root", default="")
     ap.add_argument("--heldout-eval-every", type=int, default=0)
+    ap.add_argument("--heldout-eval-at", default="")
     return ap.parse_args()
 
 
@@ -138,7 +141,7 @@ def pad_collate(batch):
         for x in batch:
             t = x[key]
             if t.shape[1] < max_len:
-                pad_val = -100 if key == "labels" else (1 if key == "attention_mask" else 0)
+                pad_val = -100 if key == "labels" else 0
                 pad = torch.full((t.shape[0], max_len - t.shape[1]), pad_val, dtype=t.dtype)
                 t = torch.cat([t, pad], dim=1)
             rows.append(t)
@@ -264,8 +267,8 @@ def load_unsloth_model(args):
     for p in model.parameters():
         p.requires_grad_(False)
     proj = projector_module(model)
-    if proj is not None and not proj.weight.is_floating_point():
-        raise RuntimeError(f"model.embed_vision stayed {proj.weight.dtype}; the Gemma4 embedder needs a 16-bit projection")
+    if proj is not None and proj.weight.dtype != torch.bfloat16:
+        raise RuntimeError(f"model.embed_vision projector must stay bf16, got {proj.weight.dtype}")
     lm = model.model.language_model
     model.model.vision_tower.to("cuda")
     torch.cuda.empty_cache()
@@ -489,6 +492,39 @@ def build_grounding_prompt(processor, row, image_root):
     return out, len(prompt)
 
 
+def _strip_json_fence(text):
+    lines = text.strip().splitlines()
+    if lines and lines[0].strip().startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip() == "```":
+        lines = lines[:-1]
+    return "\n".join(lines).strip()
+
+
+def _grounding_prompt_len(processor, row, image_root):
+    if "width" in row and "height" in row:
+        w, h = row["width"], row["height"]
+    else:
+        from PIL import Image
+        with Image.open(Path(image_root) / row["image"]) as im:
+            w, h = im.size
+    soft = getattr(processor.image_processor, "max_soft_tokens", 560)
+    max_patches = soft * 9
+    factor = math.sqrt(max_patches * 256 / (w * h))
+    side = 48
+    th = max(1, int(math.floor(factor * h / side)))
+    tw = max(1, int(math.floor(factor * w / side)))
+    ids = processor.tokenizer.apply_chat_template(
+        [{"role": "user", "content": [{"type": "text", "text": row["prompt"]}]}],
+        add_generation_prompt=True, tokenize=True,
+    )
+    if hasattr(ids, "keys"):
+        ids = ids["input_ids"]
+    if isinstance(ids, list) and ids and isinstance(ids[0], list):
+        ids = ids[0]
+    return len(ids) + th * tw + 2
+
+
 def eval_heldout_desktop(model, processor, path, image_root, outdir, step):
     import traceback
     t0 = time.time()
@@ -502,35 +538,55 @@ def eval_heldout_desktop(model, processor, path, image_root, outdir, step):
     if cfg is not None:
         cfg.use_cache = True
     model.eval()
+    batch_size = 4
     try:
+        groups = {}
+        for index, row in enumerate(rows):
+            plen = _grounding_prompt_len(processor, row, image_root)
+            groups.setdefault(plen, []).append(index)
+        records = {}
         with torch.no_grad():
-            for row in rows:
-                src = row["source"]
-                rec = {"image": row["image"], "source": src, "instruction": row["instruction"], "answer": None, "inside": False}
-                try:
-                    inp, prompt_len = build_grounding_prompt(processor, row, image_root)
-                    inp = {k: v.to("cuda") for k, v in inp.items()}
-                    gen = model.generate(**inp, max_new_tokens=24, do_sample=False, use_cache=True)
-                    text = tok.decode(gen[0][prompt_len:], skip_special_tokens=False)
-                    rec["answer"] = text
-                    point = parse_point(text.split(EOT, 1)[0])
-                    if point is None:
-                        result["parse_fail"] += 1
-                    else:
-                        x, y = point
-                        px, py = x / 1000.0 * row["width"], y / 1000.0 * row["height"]
-                        bx, by, bw, bh = row["bbox"]
-                        rec["inside"] = bx <= px <= bx + bw and by <= py <= by + bh
-                except Exception as e:
-                    rec["error"] = str(e)
-                    traceback.print_exc()
-                if rec["inside"]:
-                    result["correct"] += 1
-                result["rows"].append(rec)
-                st = result["by_source"].setdefault(src, {"n": 0, "correct": 0})
-                st["n"] += 1
-                if rec["inside"]:
-                    st["correct"] += 1
+            for prompt_len in sorted(groups):
+                indices = groups[prompt_len]
+                for start in range(0, len(indices), batch_size):
+                    chunk_indices = indices[start:start + batch_size]
+                    count = len(chunk_indices)
+                    while len(chunk_indices) < batch_size:
+                        chunk_indices = chunk_indices + [chunk_indices[-1]]
+                    items = []
+                    for index in chunk_indices:
+                        inp, actual = build_grounding_prompt(processor, rows[index], image_root)
+                        if actual != prompt_len:
+                            raise RuntimeError(f"prompt length mismatch {actual} != {prompt_len}")
+                        items.append((index, inp))
+                    batch = {k: torch.cat([it[1][k] for it in items], dim=0).to("cuda") for k in items[0][1]}
+                    gen = model.generate(**batch, max_new_tokens=32, do_sample=False, use_cache=True)
+                    for offset in range(count):
+                        index = chunk_indices[offset]
+                        row = rows[index]
+                        text = tok.decode(gen[offset][prompt_len:], skip_special_tokens=False)
+                        rec = {"image": row["image"], "source": row["source"], "instruction": row["instruction"], "answer": text, "inside": False}
+                        try:
+                            point = parse_point(_strip_json_fence(text.split(EOT, 1)[0]))
+                            if point is None:
+                                result["parse_fail"] += 1
+                            else:
+                                x, y = point
+                                px, py = x / 1000.0 * row["width"], y / 1000.0 * row["height"]
+                                bx, by, bw, bh = row["bbox"]
+                                rec["inside"] = bx <= px <= bx + bw and by <= py <= by + bh
+                        except Exception as e:
+                            rec["error"] = str(e)
+                        records[index] = rec
+        for index in range(len(rows)):
+            rec = records[index]
+            result["rows"].append(rec)
+            if rec["inside"]:
+                result["correct"] += 1
+            st = result["by_source"].setdefault(rec["source"], {"n": 0, "correct": 0})
+            st["n"] += 1
+            if rec["inside"]:
+                st["correct"] += 1
         result["accuracy"] = result["correct"] / max(1, result["n"])
         result["seconds"] = round(time.time() - t0, 1)
         (outdir / f"heldout_desktop_step{step}.json").write_text(json.dumps(result, indent=2))
@@ -556,7 +612,7 @@ def train(args, processor, rows):
     base = model.base_model.model
     proj = projector_module(model)
     proj_params = []
-    if not args.no_projector:
+    if args.train_projector:
         if proj is None:
             raise RuntimeError("embed_vision.embedding_projection module not found")
         for p in proj.parameters():
@@ -572,7 +628,7 @@ def train(args, processor, rows):
     if resume_ckpt is not None:
         loaded = load_adapter_weights(model, resume_ckpt / "adapter_model.safetensors")
         print(f"resuming adapter from {resume_ckpt} ({loaded} tensors)", flush=True)
-        if not args.no_projector:
+        if args.train_projector:
             ppath = resume_ckpt / "projector.safetensors"
             if ppath.exists():
                 load_projector(model, ppath)
@@ -717,13 +773,14 @@ def train(args, processor, rows):
                     ckpt = outdir / f"checkpoint-{step}"
                     ckpt.mkdir(parents=True, exist_ok=True)
                     model.save_pretrained(ckpt)
-                    if not args.no_projector:
+                    if args.train_projector:
                         save_projector(model, ckpt / "projector.safetensors")
                     torch.save({"step": step, "epoch": epoch, "pos": pos_after, "optimizer": opt.state_dict(), "scheduler": sched.state_dict()}, ckpt / "trainer_state.pt")
                     (outdir / "train_stats.json").write_text(json.dumps(write_stats(), indent=2))
                     print(f"saved checkpoint-{step}", flush=True)
-                if args.heldout_desktop and args.heldout_eval_every and step % args.heldout_eval_every == 0:
-                    eval_heldout_desktop(model, processor, args.heldout_desktop, args.image_root, outdir, step)
+                eval_at = {int(v) for v in args.heldout_eval_at.split(",") if v.strip()} if args.heldout_eval_at else set()
+                if args.heldout_desktop and ((args.heldout_eval_every and step % args.heldout_eval_every == 0) or step in eval_at):
+                    eval_heldout_desktop(model, processor, args.heldout_desktop, args.heldout_image_root, outdir, step)
         if stop:
             break
         if epoch + 1 >= args.epochs:
@@ -735,7 +792,7 @@ def train(args, processor, rows):
     stats["peak_nvidia_smi_mib"] = max(mon.samples) if mon.samples else 0
     stats["baseline_nvidia_smi_mib"] = mon.samples[0] if mon.samples else 0
     model.save_pretrained(outdir)
-    if not args.no_projector:
+    if args.train_projector:
         save_projector(model, outdir / "projector.safetensors")
     processor.save_pretrained(outdir)
     (outdir / "train_stats.json").write_text(json.dumps(stats, indent=2))
@@ -743,8 +800,62 @@ def train(args, processor, rows):
     print(json.dumps(stats, indent=2), flush=True)
 
 
+def _expected_soft_tokens(width, height, soft_tokens):
+    max_patches = soft_tokens * 9
+    factor = math.sqrt(max_patches * 256 / (width * height))
+    side = 48
+    th = max(1, int(math.floor(factor * height / side))) * side
+    tw = max(1, int(math.floor(factor * width / side))) * side
+    return (th // side) * (tw // side)
+
+
+def _gguf_chat_template(gguf_path):
+    if not gguf_path.is_file():
+        return None
+    try:
+        import sys
+        sys.path.insert(0, str(LUPA_DATA / "runtime" / "llama-mtmd" / "gguf-py"))
+        import gguf
+        value = gguf.GGUFReader(str(gguf_path)).fields["tokenizer.chat_template"].contents()
+        return value.decode() if isinstance(value, bytes) else value
+    except Exception:
+        return None
+
+
+def assert_processor_contract(processor, args):
+    import hashlib
+    from PIL import Image
+    template = processor.tokenizer.chat_template
+    template_file = (Path(args.model_dir) / "chat_template.jinja").read_text()
+    if template != template_file:
+        raise RuntimeError("processor chat template differs from chat_template.jinja")
+    expected_sha = "0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5"
+    digest = hashlib.sha256(template.encode()).hexdigest()
+    if digest != expected_sha:
+        raise RuntimeError(f"chat template sha256 {digest} != GGUF parity sha {expected_sha}")
+    gguf_template = _gguf_chat_template(LUPA_DATA / "models" / "omni" / "gemma-4-E2B-it-Q4_0.gguf")
+    if gguf_template is not None and gguf_template != template:
+        raise RuntimeError("GGUF chat template differs from processor chat template")
+    width, height = 1600, 900
+    ids = processor.apply_chat_template(
+        [{"role": "user", "content": [{"type": "image", "image": Image.new("RGB", (width, height), (128, 128, 128))}, {"type": "text", "text": "Save"}]}],
+        add_generation_prompt=True, tokenize=True, return_dict=True,
+    )
+    mm = normalize_ids(ids["mm_token_type_ids"])
+    tokens = sum(1 for value in mm if value == 1)
+    expected = _expected_soft_tokens(width, height, args.image_soft_tokens)
+    if tokens != expected or (args.image_soft_tokens == 560 and tokens != 527):
+        raise RuntimeError(f"processor soft-token count {tokens} != {expected} (527 for 560) at {width}x{height}")
+    print(f"processor contract ok: soft_tokens={tokens} at {args.image_soft_tokens} for {width}x{height}; chat_template sha256={digest[:16]}", flush=True)
+
+
 def main():
     args = parse_args()
+    if args.heldout_desktop:
+        if not args.heldout_image_root:
+            raise SystemExit("--heldout-desktop requires explicit --heldout-image-root")
+        if Path(args.heldout_image_root).resolve() == Path(args.image_root).resolve():
+            raise SystemExit("--heldout-image-root must differ from --image-root")
     if not args.dry_run:
         from unsloth import FastVisionModel
     from transformers import AutoProcessor
@@ -754,6 +865,7 @@ def main():
     if args.image_soft_tokens != getattr(processor.image_processor, "max_soft_tokens", 560):
         processor.image_processor.max_soft_tokens = args.image_soft_tokens
         processor.image_seq_length = args.image_soft_tokens
+    assert_processor_contract(processor, args)
     rows = load_rows(args)
     acts = [r for k, r in rows if k == "action"]
     grs = [r for k, r in rows if k == "grounding"]

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-LLAMA_DIR = Path(os.environ.get("LLAMA_DIR", Path.home() / "lupa-data" / "runtime" / "llama-mtmd"))
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
+LLAMA_DIR = Path(os.environ.get("LLAMA_DIR", LUPA_DATA / "runtime" / "llama-mtmd"))
 sys.path.insert(0, str(LLAMA_DIR))
 sys.path.insert(1, str(LLAMA_DIR / "gguf-py"))
 

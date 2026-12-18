@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-BENCH="${BENCH:-$HOME/lupa-data/bench/gemma}"
-ROOT="${ROOT:-$HOME/lupa-data/train/gemma}"
+LUPA_DATA="${LUPA_DATA:-$HOME/lupa-data}"
+BENCH="${BENCH:-$LUPA_DATA/bench/gemma}"
+ROOT="${ROOT:-$LUPA_DATA/train/gemma}"
 DATA="${DATA:-$ROOT/data/grounding}"
 VENV="${VENV:-$ROOT/venv-unsloth/bin/python}"
 GGUF="${GGUF:-$ROOT/runs/export/gemma-4-E2B-it-lupa-Q4_0.gguf}"
-MMPROJ="${MMPROJ:-$HOME/lupa-data/models/omni/mmproj-gemma-4-E2B-it-Q8_0.gguf}"
+MMPROJ="${MMPROJ:-$LUPA_DATA/models/omni/mmproj-gemma-4-E2B-it-Q8_0.gguf}"
 OUT="${OUT:-$ROOT/runs/eval}"
 PORT="${PORT:-8099}"
 BASE="${BASE:-}"
@@ -18,7 +19,7 @@ GEMMA_ANSWER_FORMAT="${GEMMA_ANSWER_FORMAT:-runtime}"
 UBATCH="${UBATCH:-$IMAGE_MAX_TOKENS}"
 if (( UBATCH < IMAGE_MAX_TOKENS )); then echo "UBATCH must be >= IMAGE_MAX_TOKENS" >&2; exit 1; fi
 CHAT_TEMPLATE_KWARGS="${CHAT_TEMPLATE_KWARGS:-{\"enable_thinking\": false, \"thinking\": false}}"
-LLAMA_SERVER="${LLAMA_SERVER:-$HOME/lupa-data/runtime/llama-mtmd/build/bin/llama-server}"
+LLAMA_SERVER="${LLAMA_SERVER:-$LUPA_DATA/runtime/llama-mtmd/build/bin/llama-server}"
 SERVER_PID=""
 cleanup() {
   if [[ -n "$SERVER_PID" ]]; then

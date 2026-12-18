@@ -23,12 +23,13 @@ from grounding_spec import load_runtime_prompt_template, parse_point
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 Image.MAX_IMAGE_PIXELS = 64_000_000
 
-ROOT = Path.home() / "lupa-data" / "train" / "gemma"
+LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
+ROOT = LUPA_DATA / "train" / "gemma"
 RAW = ROOT / "data" / "raw"
 OUT = ROOT / "data" / "grounding"
-BENCH = Path.home() / "lupa-data" / "bench" / "gemma"
-EVAL_ROOT = Path.home() / "lupa-data" / "eval"
-DETECTOR = Path.home() / "lupa-data" / "train" / "detector" / "data"
+BENCH = LUPA_DATA / "bench" / "gemma"
+EVAL_ROOT = LUPA_DATA / "eval"
+DETECTOR = LUPA_DATA / "train" / "detector" / "data"
 MAX_SIDE = 1280
 TARGET_PER_PLATFORM = 17000
 TEST_FRACTION = 0.10
@@ -1295,6 +1296,243 @@ def reformat_json(src, dst):
     print(json.dumps(sha, indent=2), flush=True)
 
 
+def _allocate_rows(counts, total):
+    keys = list(counts)
+    if not keys or total <= 0:
+        return {}
+    weight_sum = sum(counts.values())
+    raw = {k: counts[k] * total / weight_sum for k in keys}
+    out = {k: int(math.floor(v)) for k, v in raw.items()}
+    remaining = total - sum(out.values())
+    for k in sorted(keys, key=lambda k: (-(raw[k] - out[k]), k))[:remaining]:
+        out[k] += 1
+    if total >= len(keys):
+        for k in keys:
+            if out[k] == 0 and counts[k] > 0:
+                donor = max(keys, key=lambda j: (out[j], raw[j] - out[j]))
+                if out[donor] > 1:
+                    out[donor] -= 1
+                    out[k] += 1
+    return out
+
+
+def make_dev(src, dst, total_rows=1000, max_images=200, seed=20261218):
+    import sys
+    import curate_round3 as c3
+    src = Path(src)
+    dst = Path(dst)
+    if src.resolve() == dst.resolve():
+        raise SystemExit("src and dst must differ")
+    rows = [json.loads(line) for line in open(src / "train.jsonl") if line.strip()]
+    boxes = json.loads((src / "boxes.json").read_text())
+    dims = {}
+    candidates = []
+    for row in rows:
+        entry = boxes.get(row["id"])
+        if not entry:
+            continue
+        bb = entry[0]
+        image = src / "images" / row["image"]
+        if row["image"] not in dims:
+            with Image.open(image) as im:
+                dims[row["image"]] = im.size
+        w, h = dims[row["image"]]
+        point = parse_point(row["answer"])
+        if point is None:
+            raise RuntimeError(f"invalid answer for {row['id']}: {row['answer']!r}")
+        px, py = point[0] / 1000.0, point[1] / 1000.0
+        if not (bb[0] - 1e-4 <= px <= bb[2] + 1e-4 and bb[1] - 1e-4 <= py <= bb[3] + 1e-4):
+            continue
+        area = (bb[2] - bb[0]) * (bb[3] - bb[1])
+        kind = c3.kind(dict(row, data_type=row.get("data_type") or ""), bb, w, h)
+        typ = "icon" if kind in ("icon", "icon_proxy") else ("text" if kind == "text" else "other")
+        size = "<0.25%" if area < 0.0025 else "0.25-1%" if area < 0.01 else "1-3%" if area < 0.03 else ">=3%"
+        long_side = max(w, h)
+        res = "<=1280" if long_side <= 1280 else "<=1600" if long_side <= 1600 else ">1600"
+        candidates.append({
+            "row": row, "bb": bb, "w": w, "h": h, "type": typ, "size": size, "res": res,
+        })
+    avail = {p: sum(1 for c in candidates if c["row"]["platform"] == p) for p in ("desktop", "mobile", "web")}
+    if sum(avail.values()) < total_rows:
+        raise RuntimeError(f"only {sum(avail.values())} candidate rows with boxes")
+    platform_weights = {"desktop": 0.60, "mobile": 0.20, "web": 0.20}
+    platform_rows = {p: min(avail[p], int(round(total_rows * platform_weights[p]))) for p in platform_weights}
+    short = total_rows - sum(platform_rows.values())
+    while short > 0:
+        progressed = False
+        for p in ("desktop", "mobile", "web"):
+            if short <= 0:
+                break
+            if platform_rows[p] < avail[p]:
+                platform_rows[p] += 1
+                short -= 1
+                progressed = True
+        if not progressed:
+            raise RuntimeError("not enough rows to satisfy dev split")
+
+    def tie(value):
+        return hashlib.sha1(f"{seed}:{value}".encode()).hexdigest()
+
+    def images_for_platform(platform, quota):
+        sub = [c for c in candidates if c["row"]["platform"] == platform]
+        by_stratum = defaultdict(list)
+        for c in sub:
+            by_stratum[(c["type"], c["size"], c["res"])].append(c)
+        targets = _allocate_rows({k: len(v) for k, v in by_stratum.items()}, quota)
+        deficits = dict(targets)
+        by_image = defaultdict(list)
+        for c in sub:
+            by_image[c["row"]["image"]].append(c)
+        image_strata = {im: Counter((c["type"], c["size"], c["res"]) for c in rs) for im, rs in by_image.items()}
+        used = set()
+        while any(v > 0 for v in deficits.values()):
+            best = None
+            best_key = None
+            for im, counts in image_strata.items():
+                if im in used:
+                    continue
+                gain = sum(min(counts.get(s, 0), need) for s, need in deficits.items() if need > 0)
+                if gain <= 0:
+                    continue
+                key = (-gain, -sum(counts.values()), tie(im))
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best = im
+            if best is None:
+                raise RuntimeError(f"cannot fill {platform} dev strata: {deficits}")
+            used.add(best)
+            for s, n in image_strata[best].items():
+                if deficits.get(s, 0) > 0:
+                    deficits[s] = max(0, deficits[s] - n)
+        chosen = []
+        for s, q in targets.items():
+            if q <= 0:
+                continue
+            pool = sorted((c for c in by_stratum[s] if c["row"]["image"] in used), key=lambda c: tie(c["row"]["id"]))
+            if len(pool) < q:
+                raise RuntimeError(f"stratum {s} short: {len(pool)} < {q}")
+            chosen.extend(pool[:q])
+        return used, chosen, targets
+
+    dev_images = set()
+    dev_entries = []
+    strata = {}
+    for platform in ("desktop", "mobile", "web"):
+        if platform_rows[platform] == 0:
+            continue
+        used, chosen, targets = images_for_platform(platform, platform_rows[platform])
+        dev_images |= used
+        dev_entries.extend(chosen)
+        strata[platform] = {str(k): v for k, v in targets.items()}
+        print(f"dev {platform}: rows={len(chosen)} images={len(used)}", flush=True)
+    if len(dev_entries) != total_rows:
+        raise RuntimeError(f"dev rows {len(dev_entries)} != {total_rows}")
+    if len(dev_images) > max_images:
+        raise RuntimeError(f"dev images {len(dev_images)} > {max_images}")
+    dev_entries.sort(key=lambda c: (c["row"]["platform"], tie(c["row"]["id"])))
+
+    if dst.exists():
+        for name in ("dev.json", "train.jsonl", "stats.json"):
+            p = dst / name
+            if p.exists():
+                p.unlink()
+    dst.mkdir(parents=True, exist_ok=True)
+    dev_out = []
+    for c in dev_entries:
+        row = dict(c["row"])
+        x1, y1, x2, y2 = c["bb"]
+        w, h = c["w"], c["h"]
+        row["width"] = w
+        row["height"] = h
+        row["bbox"] = [x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h]
+        dev_out.append(row)
+    (dst / "dev.json").write_text(json.dumps(dev_out, indent=2))
+    train_rows = [r for r in rows if r["image"] not in dev_images]
+    with open(dst / "train.jsonl", "w") as f:
+        for r in train_rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    dev_images_dir = dst / "images"
+    dev_images_dir.mkdir(parents=True, exist_ok=True)
+    for rel in sorted(dev_images):
+        src_img = src / "images" / rel
+        dst_img = dev_images_dir / rel
+        dst_img.parent.mkdir(parents=True, exist_ok=True)
+        if dst_img.exists() or dst_img.is_symlink():
+            dst_img.unlink()
+        os.link(src_img, dst_img)
+
+    fp = {}
+    for line in open(src / "hashes.jsonl"):
+        path, *values = json.loads(line)
+        if path.startswith("train/gemma/data/grounding_round2_json/images/"):
+            fp[path.split("/images/", 1)[1]] = tuple(values)
+        elif path.startswith(("eval/", "bench/")):
+            fp[path] = tuple(values)
+    for row in rows:
+        if row["image"] not in fp:
+            fp[row["image"]] = c3.fingerprint(src / "images" / row["image"])
+
+    suites = ("screenspot-v2", "screenspot-pro", "osworld-g", "ui-vision")
+    refs = {}
+    for suite in suites:
+        base = EVAL_ROOT / suite
+        manifest = [json.loads(line) for line in open(base / "manifest.jsonl") if line.strip()]
+        mapped = {f"eval/{suite}/{r['image']}" for r in manifest}
+        ref_rows = [{"image": f"eval/{suite}/{r['image']}", "instruction": r.get("instruction", "")} for r in manifest]
+        ref_rows += [{"image": p, "instruction": ""} for p in sorted(p for p in fp if p.startswith(f"eval/{suite}/") and p not in mapped)]
+        refs[suite] = ref_rows
+    refs["screenspot_bench"] = [{"image": p, "instruction": ""} for p in sorted(fp) if p.startswith("bench/gemma/screenspot-v2/")]
+    desktop60 = json.loads((ROOT / "data" / "grounding_round2_json" / "heldout_desktop.json").read_text())
+    ab120 = json.loads((EVAL_ROOT / "ab40_heldout120.json").read_text())
+    refs["desktop60"] = [{"image": r["image"], "instruction": r["instruction"]} for r in desktop60]
+    refs["ab120"] = [{"image": r["image"], "instruction": r["instruction"]} for r in ab120]
+    check_rows = lambda items: [{"image": r["image"], "instruction": r["instruction"]} for r in items]
+
+    def near_report(source_rows, ref_sets, label):
+        report = {}
+        for name, ref_rows in ref_sets.items():
+            banned, _near, result = c3.overlap(check_rows(source_rows), {name: ref_rows}, fp)
+            stats = result[name]
+            report[name] = {
+                "images": stats["images"], "exact_images": stats["exact_images"],
+                "dh_pairs": stats["dh_pairs"], "ph_pairs": stats["ph_pairs"],
+                "union_pairs": stats["union_pairs"], "matched_images": stats["matched_images"],
+                "shared_texts": stats["shared_texts"], "shared_train_rows": stats["shared_train_rows"],
+                "shared_ref_rows": stats["shared_ref_rows"],
+            }
+            if stats["exact_images"] or stats["union_pairs"] or stats["matched_images"]:
+                raise RuntimeError(f"{label} near-dup against {name}: {report[name]}")
+            if name in suites or name in ("desktop60", "ab120"):
+                if stats["shared_texts"] or stats["shared_train_rows"]:
+                    raise RuntimeError(f"{label} instruction overlap with {name}: {report[name]}")
+        return report
+
+    dev_ref_check = near_report(dev_out, refs, "dev")
+    train_vs_test = near_report(train_rows, {k: refs[k] for k in (*suites, "screenspot_bench", "desktop60", "ab120")}, "train")
+    dev_vs_train = near_report(dev_out, {"train_split": check_rows(train_rows)}, "dev-vs-train")
+
+    stats = {
+        "src": str(src), "dst": str(dst), "seed": seed, "total_rows": total_rows, "max_images": max_images,
+        "candidate_rows": len(candidates), "dev_rows": len(dev_out), "dev_images": len(dev_images),
+        "train_rows": len(train_rows), "train_images": len({r["image"] for r in train_rows}),
+        "dropped_rows_on_dev_images": len([r for r in rows if r["image"] in dev_images]) - len(dev_out),
+        "platform": dict(Counter(r["platform"] for r in dev_out)),
+        "source": dict(Counter(r["source"] for r in dev_out)),
+        "type": dict(Counter(c["type"] for c in dev_entries)),
+        "size": dict(Counter(c["size"] for c in dev_entries)),
+        "resolution": dict(Counter(c["res"] for c in dev_entries)),
+        "strata_targets": strata,
+        "near_dups": {"dev_vs_test": dev_ref_check, "train_vs_test": train_vs_test, "dev_vs_train": dev_vs_train},
+        "sha256": {
+            "dev.json": hashlib.sha256((dst / "dev.json").read_bytes()).hexdigest(),
+            "train.jsonl": hashlib.sha256((dst / "train.jsonl").read_bytes()).hexdigest(),
+        },
+    }
+    (dst / "stats.json").write_text(json.dumps(stats, indent=2))
+    print(json.dumps({k: v for k, v in stats.items() if k != "near_dups"}, indent=2), flush=True)
+    print("dev near-dup checks ok", flush=True)
+
+
 def main():
     global OUT, MAX_LABELS, GROUND_PROMPT, IMAGE_PARAMS
     ap = argparse.ArgumentParser()
@@ -1304,6 +1542,10 @@ def main():
     ap.add_argument("--round2", action="store_true")
     ap.add_argument("--max-labels", type=int, default=0)
     ap.add_argument("--reformat-json", default="")
+    ap.add_argument("--make-dev", default="")
+    ap.add_argument("--dev-rows", type=int, default=1000)
+    ap.add_argument("--dev-images", type=int, default=200)
+    ap.add_argument("--dev-seed", type=int, default=20261218)
     ap.add_argument("--desktop-quota", type=int, default=0)
     ap.add_argument("--mobile-quota", type=int, default=0)
     ap.add_argument("--web-quota", type=int, default=0)
@@ -1315,6 +1557,11 @@ def main():
         if not args.out:
             ap.error("--reformat-json requires --out")
         reformat_json(args.reformat_json, args.out)
+        return
+    if args.make_dev:
+        if not args.out:
+            ap.error("--make-dev requires --out")
+        make_dev(args.make_dev, args.out, args.dev_rows, args.dev_images, args.dev_seed)
         return
     if args.out:
         OUT = Path(args.out)
