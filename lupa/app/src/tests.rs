@@ -319,7 +319,13 @@ fn gemma_preload_runs_in_background_and_waits_for_ready() {
     let (tx, rx) = std::sync::mpsc::channel();
     let ask = std::thread::spawn(move || {
         let _ = started_tx.send(());
-        let result = handle.ask_gemma("question", None, 0.0, Duration::from_millis(200));
+        let result = handle.ask_gemma(
+            "question",
+            None,
+            0.0,
+            false,
+            Duration::from_millis(200),
+        );
         let _ = tx.send(result);
     });
     started_rx.recv().unwrap();

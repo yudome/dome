@@ -736,11 +736,12 @@ fn point_grounding_fallback_uses_fullres_hidpi_and_snaps_to_element() {
     let logs = engine.logs();
     assert!(logs.iter().any(|entry| matches!(
         entry,
-        common::EngineLog::OmniAsk { question, grammar: Some(grammar), lora_scale, .. }
+        common::EngineLog::OmniAsk { question, grammar: Some(grammar), lora_scale, grounding, .. }
             if question.contains("Output only a JSON object {\"x\": <int>, \"y\": <int>}")
                 && question.contains("Target: Missing")
                 && grammar.contains("coord")
                 && *lora_scale == 1.0
+                && *grounding
     )));
     assert!(logs.iter().any(|entry| matches!(
         entry,

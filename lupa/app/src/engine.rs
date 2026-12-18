@@ -460,6 +460,7 @@ impl EngineInner {
             &omni_ask_prompt(request, context),
             Some(OMNI_TRIAGE_GRAMMAR),
             0.0,
+            false,
         ) {
             Ok(()) => Ok(id),
             Err(error) => {
@@ -475,6 +476,7 @@ impl EngineInner {
         question: &str,
         grammar: Option<&str>,
         lora_scale: f32,
+        grounding: bool,
         timeout: Duration,
     ) -> Result<(String, OmniUsage), String> {
         self.ensure_loaded(false, false, true)?;
@@ -488,7 +490,10 @@ impl EngineInner {
                 deadline,
             },
         );
-        if let Err(error) = self.client.omni_ask_with(id, question, grammar, lora_scale) {
+        if let Err(error) =
+            self.client
+                .omni_ask_with(id, question, grammar, lora_scale, grounding)
+        {
             self.pending_asks.lock().unwrap().remove(&id);
             return Err(error.to_string());
         }
@@ -649,10 +654,11 @@ impl EngineHandle {
         question: &str,
         grammar: Option<&str>,
         lora_scale: f32,
+        grounding: bool,
         timeout: Duration,
     ) -> Result<(String, OmniUsage), String> {
         self.inner
-            .ask_completion(question, grammar, lora_scale, timeout)
+            .ask_completion(question, grammar, lora_scale, grounding, timeout)
     }
 
     pub fn ocr_frame(

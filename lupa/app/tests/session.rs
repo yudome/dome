@@ -591,7 +591,24 @@ fn fast_path_mcp_and_state_contract() {
     assert_eq!(state["vram"]["available_mb"], 3584);
     assert_eq!(state["vram"]["device_free_mb"], 2048);
     let commands = state["commands"].as_array().unwrap();
-    assert_eq!(commands.len(), 5);
+    assert_eq!(commands.len(), 15);
+    for key in [
+        "open",
+        "workspace",
+        "scroll",
+        "play",
+        "next",
+        "previous",
+        "mute",
+        "unmute",
+        "volume-up",
+        "volume-down",
+    ] {
+        assert!(
+            commands.iter().any(|command| command["id"] == key),
+            "missing fast command {key}"
+        );
+    }
     let click = commands.iter().find(|c| c["id"] == "click").unwrap();
     assert_eq!(click["phrases"], json!(["click"]));
     assert_eq!(click["arg"], "target");
@@ -883,12 +900,16 @@ fn unmatched_fast_path_falls_through_to_planner_with_full_text() {
         "search settings",
         "drag settings",
         "drag to settings",
-        "open settings",
         "delete settings",
         "select settings",
-        "scroll down",
         "go to settings",
+        "go to google.com",
         "switch to settings",
+        "next",
+        "previous",
+        "close spotify",
+        "open",
+        "scroll",
         "type hello and click settings",
     ] {
         let before = requests.lock().unwrap().len();
@@ -919,6 +940,132 @@ fn unmatched_fast_path_falls_through_to_planner_with_full_text() {
             panic!("fast path acted on unmatched transcript: kind={}", op.kind);
         }
     }
+    app.stop();
+    app.wait().unwrap();
+    plugin.stop();
+    daemon.stop();
+    engine.stop();
+}
+
+fn assert_voice_daemon_calls(
+    calls: &mut Vec<Value>,
+    receiver: &Receiver<Value>,
+    predicate: impl Fn(&Value) -> bool,
+) {
+    if calls.iter().any(&predicate) {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .expect("daemon call timeout");
+        let value = receiver
+            .recv_timeout(remaining)
+            .expect("daemon call timeout");
+        calls.push(value);
+        if predicate(calls.last().unwrap()) {
+            return;
+        }
+    }
+}
+
+#[test]
+fn fast_voice_commands_dispatch_and_scroll() {
+    let plugin = FakePlugin::start("plugin-voice-fast");
+    let daemon = FakeDaemon::start("daemon-voice-fast");
+    let engine = FakeEngine::start("engine-voice-fast");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = Arc::new(CountingBackend {
+        calls: calls.clone(),
+    });
+    let config = base_config(&plugin.path, &daemon.path, &engine.path, backend, false);
+    let cmd_path = config.cmd_socket.clone().unwrap();
+    let app = App::start(config).unwrap();
+    common::ui_command(
+        &cmd_path,
+        json!({
+            "catalog": [
+                {"name": "apps.open", "summary": "Launch an app", "args": {"open": "string"}, "safety": "safe"},
+                {"name": "workspaces.focus", "summary": "Focus workspace", "args": {"focus": "integer"}, "safety": "safe"},
+                {"name": "media.playPause", "summary": "Play or pause", "args": {}, "safety": "safe"},
+                {"name": "media.next", "summary": "Next track", "args": {}, "safety": "safe"},
+                {"name": "media.previous", "summary": "Previous track", "args": {}, "safety": "safe"},
+                {"name": "audio.mute", "summary": "Mute or unmute", "args": {"id": "integer", "muted": "boolean"}, "safety": "safe"},
+                {"name": "audio.step", "summary": "Nudge volume", "args": {"step": "any"}, "safety": "safe"}
+            ]
+        }),
+    );
+    std::thread::sleep(Duration::from_millis(50));
+    app.ingest(
+        42,
+        &[Rect::new(0, 0, 400, 400)],
+        &[Detection {
+            rect: Rect::new(10, 10, 40, 20),
+            kind: ElementKind::Button,
+            score: 0.9,
+            text: Some("Settings"),
+            icon_label: None,
+        }],
+    );
+    let mut calls_log = Vec::new();
+    #[allow(clippy::type_complexity)]
+    type Check = (&'static str, fn(&Value) -> bool);
+    let checks: Vec<Check> = vec![
+        (
+            "open firefox",
+            |value: &Value| {
+                value.pointer("/cmd/apps/open").and_then(Value::as_str) == Some("firefox")
+            },
+        ),
+        (
+            "workspace 2",
+            |value: &Value| {
+                value.pointer("/cmd/workspaces/focus").and_then(Value::as_i64) == Some(2)
+            },
+        ),
+        (
+            "volume down",
+            |value: &Value| {
+                value
+                    .pointer("/cmd/audio/step")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|step| (step + 0.1).abs() < 1e-6)
+            },
+        ),
+        (
+            "mute",
+            |value: &Value| {
+                value.pointer("/cmd/audio/mute/id").and_then(Value::as_i64) == Some(0)
+                    && value.pointer("/cmd/audio/mute/muted").and_then(Value::as_bool) == Some(true)
+            },
+        ),
+        (
+            "play",
+            |value: &Value| {
+                value.pointer("/call/target").and_then(Value::as_str) == Some("media")
+                    && value.pointer("/call/method").and_then(Value::as_str) == Some("playPause")
+            },
+        ),
+    ];
+    for (utterance, predicate) in checks {
+        common::ui_command(&cmd_path, json!({ "send": utterance }));
+        assert_voice_daemon_calls(&mut calls_log, &daemon.calls, predicate);
+    }
+    common::ui_command(&cmd_path, json!({ "send": "scroll down" }));
+    common::wait_plugin_event(&plugin.events, Duration::from_secs(5), |event| {
+        matches!(
+            event,
+            PluginEvent::Op { agent, op }
+                if op.kind == op::SCROLL
+                    && op.window == 42
+                    && op.agent == AgentId(1)
+                    && *agent == AgentId(1)
+                    && op.x.abs() < 1e-6
+                    && op.y < 0.0
+        )
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
     app.stop();
     app.wait().unwrap();
     plugin.stop();
@@ -2142,7 +2289,7 @@ fn open_action_sends_daemon_command_and_waits_for_new_window() {
     let cmd_path = config.cmd_socket.clone().unwrap();
     let app = App::start(config).unwrap();
     app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
-    common::ui_command(&cmd_path, json!({ "send": "open the text editor" }));
+    common::ui_command(&cmd_path, json!({ "send": "use the text editor" }));
     let mut log = Vec::new();
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
         value
@@ -2294,7 +2441,7 @@ fn open_action_times_out_without_new_window() {
     let cmd_path = config.cmd_socket.clone().unwrap();
     let app = App::start(config).unwrap();
     app.ingest(42, &[Rect::new(0, 0, 400, 400)], &[]);
-    common::ui_command(&cmd_path, json!({ "send": "open the text editor" }));
+    common::ui_command(&cmd_path, json!({ "send": "use the text editor" }));
     let mut log = Vec::new();
     wait_logged(&daemon.calls, &mut log, Duration::from_secs(5), |value| {
         value

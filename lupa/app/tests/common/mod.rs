@@ -791,6 +791,7 @@ pub enum EngineLog {
         question: String,
         grammar: Option<String>,
         lora_scale: f32,
+        grounding: bool,
     },
     OmniDecode {
         reason: String,
@@ -1259,12 +1260,14 @@ fn engine_conn_loop(
                     question,
                     grammar,
                     lora_scale,
+                    grounding,
                 } => {
                     logs.lock().unwrap().push(EngineLog::OmniAsk {
                         id,
                         question: question.clone(),
                         grammar: grammar.clone(),
                         lora_scale,
+                        grounding,
                     });
                     {
                         let mut released = omni_gate.0.lock().unwrap();

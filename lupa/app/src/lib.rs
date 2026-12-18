@@ -26,12 +26,12 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use lupa_agent::{
-    Config as OrchestratorConfig, FastCommand, InputOpSink, Orchestrator, Pointer, StateSink,
-    ToolToggle,
+    APP_COMMANDS, Config as OrchestratorConfig, InputOpSink, Orchestrator, Pointer, StateSink,
+    ToolToggle, register_app_commands,
 };
 use lupa_eyes::{Detection, Rect};
 use lupa_hands::{ctrl, fb};
-use lupa_intents::{ArgSpec, CommandId, LanguagePack};
+use lupa_intents::{ArgSpec, LanguagePack};
 use lupa_mcp::{ShutdownHandle, UnixServer};
 use lupa_mind::Backend;
 use rustix::event::{EventfdFlags, PollFd, PollFlags, eventfd, poll};
@@ -159,68 +159,12 @@ fn arg_kind(arg: ArgSpec) -> &'static str {
 }
 
 fn register_fast_commands(orchestrator: &Orchestrator) -> Vec<Value> {
-    struct Spec {
-        id: CommandId,
-        key: &'static str,
-        label: &'static str,
-        arg: ArgSpec,
-        kind: Option<FastCommand>,
-        tool: bool,
-        icon: Option<&'static str>,
-    }
     let pack = LanguagePack::english();
-    let specs = [
-        Spec {
-            id: CommandId(1),
-            key: "click",
-            label: "Click",
-            arg: ArgSpec::Target,
-            kind: Some(FastCommand::ClickTarget),
-            tool: false,
-            icon: None,
-        },
-        Spec {
-            id: CommandId(2),
-            key: "press",
-            label: "Press",
-            arg: ArgSpec::Number,
-            kind: Some(FastCommand::ClickNumber),
-            tool: false,
-            icon: None,
-        },
-        Spec {
-            id: CommandId(3),
-            key: "type",
-            label: "Type",
-            arg: ArgSpec::Text,
-            kind: Some(FastCommand::TypeText),
-            tool: false,
-            icon: None,
-        },
-        Spec {
-            id: CommandId(4),
-            key: "point",
-            label: "Point",
-            arg: ArgSpec::Text,
-            kind: Some(FastCommand::Point),
-            tool: false,
-            icon: None,
-        },
-        Spec {
-            id: CommandId(5),
-            key: "draw",
-            label: "Draw",
-            arg: ArgSpec::None,
-            kind: None,
-            tool: true,
-            icon: Some("nf-md-pencil"),
-        },
-    ];
-    let mut commands = Vec::with_capacity(specs.len());
-    for spec in specs {
-        if let Some(kind) = spec.kind {
-            orchestrator.register_fast_command(spec.id, spec.key, spec.arg, kind);
-        }
+    register_app_commands(|id, key, arg, kind| {
+        orchestrator.register_fast_command(id, key, arg, kind);
+    });
+    let mut commands = Vec::with_capacity(APP_COMMANDS.len());
+    for spec in APP_COMMANDS {
         let mut phrases: Vec<String> = pack.phrases_for(spec.key).map(str::to_owned).collect();
         if phrases.is_empty() {
             phrases.push(spec.key.to_owned());

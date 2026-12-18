@@ -133,6 +133,7 @@ impl Backend for EngineBackend {
                 &gemma_question(request, context.as_deref()),
                 grammar,
                 0.0,
+                false,
                 GEMMA_TIMEOUT,
             )
             .map_err(MindError::Backend)?;

@@ -988,6 +988,7 @@ impl Shared {
                 &prompt,
                 Some(lupa_mind::grounding::GRAMMAR),
                 1.0,
+                true,
                 point::GROUND_TIMEOUT,
             )
             .ok()?;
