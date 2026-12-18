@@ -9,13 +9,20 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 
-pub use actions::{ActError, ThinkError, action_to_batch, think};
+pub use actions::{ActError, ThinkError, action_to_batch, think, think_with_catalog};
 pub use fast::{FastCommand, FastHit, FastPath};
-pub use orchestrator::{MEMORY_CONTEXT_MARKER, Orchestrator, PLAN_SYSTEM_PROMPT, plan_request};
-pub use safety::{RiskAssessment, classify, describe_action, find_risky_keyword};
+pub use orchestrator::{
+    MEMORY_CONTEXT_MARKER, Orchestrator, PLAN_SYSTEM_PROMPT, plan_request, plan_request_windows,
+    plan_request_windows_with_catalog,
+};
+pub use safety::{
+    RiskAssessment, classify, classify_with_daemon, classify_with_origin, describe_action,
+    describe_action_with_catalog, find_risky_keyword,
+};
 pub use state::{AgentAction, AgentState, ConfirmState, LupaState, StateSink};
 pub use types::{
-    Budget, Clock, Config, CursorState, Delegator, ElementInfo, HeldInputs, InputOpSink,
-    Observation, Opener, PALETTE_COUNT, Plan, Pointer, SystemClock, TaskFinished, ToolToggle,
-    WorkerPlan, WorkerReport, WorkerStatus, observe, observe_changed,
+    Budget, Clock, Config, CursorState, DaemonBridge, Delegator, ElementInfo, FrameSignal,
+    FrameStamp, HeldInputs, InputOpSink, Observation, Opener, PALETTE_COUNT, Plan, Pointer,
+    SystemClock, TaskFinished, ToolToggle, WindowSummary, WorkerPlan, WorkerReport, WorkerStatus,
+    observe, observe_changed,
 };

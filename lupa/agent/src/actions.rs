@@ -3,7 +3,10 @@ use std::fmt;
 use lupa_eyes::WaitCondition;
 use lupa_hands::batch::{Batch, Button};
 use lupa_hands::motion::Point;
-use lupa_mind::{Action, Backend, CancelToken, ParseError, Token, Usage, build_request};
+use lupa_mind::{
+    Action, Backend, CancelToken, DaemonCatalog, ParseError, Token, Usage,
+    build_request_with_window_and_daemon,
+};
 
 use crate::types::{Config, Observation};
 
@@ -30,7 +33,23 @@ pub fn think<B: Backend + ?Sized>(
     request: &str,
     cancel: CancelToken,
 ) -> Result<(Action, Usage), ThinkError> {
-    let mut req = build_request(&observation.scene, request);
+    think_with_catalog(backend, observation, request, cancel, None)
+}
+
+pub fn think_with_catalog<B: Backend + ?Sized>(
+    backend: &B,
+    observation: &Observation,
+    request: &str,
+    cancel: CancelToken,
+    catalog: Option<&DaemonCatalog>,
+) -> Result<(Action, Usage), ThinkError> {
+    let mut req = build_request_with_window_and_daemon(
+        &observation.scene,
+        request,
+        &observation.window_title,
+        &observation.window_app,
+        catalog,
+    );
     req.cancel = cancel;
     if backend.accepts_images() {
         req.image = observation.image.as_deref().cloned();
@@ -39,7 +58,7 @@ pub fn think<B: Backend + ?Sized>(
     let usage = backend
         .complete(&req, &mut |Token(chunk)| output.push_str(&chunk))
         .map_err(ThinkError::Backend)?;
-    let action = Action::parse(&output).map_err(ThinkError::Parse)?;
+    let action = Action::parse_with_catalog(&output, catalog).map_err(ThinkError::Parse)?;
     Ok((action, usage))
 }
 
@@ -77,6 +96,7 @@ pub(crate) fn verify_for(action: &Action) -> Verify {
         | Action::Say { .. }
         | Action::Point { .. }
         | Action::Open { .. }
+        | Action::Daemon { .. }
         | Action::Tool { .. }
         | Action::WatchClick { .. }
         | Action::WatchType { .. }
@@ -169,6 +189,7 @@ pub fn action_to_batch(
         | Action::Say { .. }
         | Action::Point { .. }
         | Action::Open { .. }
+        | Action::Daemon { .. }
         | Action::Tool { .. }
         | Action::WatchClick { .. }
         | Action::WatchType { .. }

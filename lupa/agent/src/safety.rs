@@ -1,6 +1,6 @@
 use lupa_eyes::ElementKind;
 use lupa_eyes::a11y::{A11yNode, A11ySnapshot};
-use lupa_mind::{Action, Scene, ScrollDirection};
+use lupa_mind::{Action, DaemonCatalog, DaemonSafety, Scene, ScrollDirection};
 
 use crate::types::Observation;
 
@@ -64,7 +64,38 @@ impl RiskView for Observation {
 }
 
 pub fn classify(action: &Action, view: &impl RiskView, request: &str) -> RiskAssessment {
+    classify_with_origin(action, view, Some(request), None)
+}
+
+pub fn classify_with_daemon(
+    action: &Action,
+    view: &impl RiskView,
+    request: &str,
+    catalog: Option<&DaemonCatalog>,
+) -> RiskAssessment {
+    classify_with_origin(action, view, Some(request), catalog)
+}
+
+pub fn classify_with_origin(
+    action: &Action,
+    view: &impl RiskView,
+    origin: Option<&str>,
+    catalog: Option<&DaemonCatalog>,
+) -> RiskAssessment {
     let scene = view.scene();
+    if let Action::Daemon { name, args } = action
+        && matches!(
+            catalog.and_then(|catalog| catalog.effective_safety_json(name, args)),
+            Some(DaemonSafety::Confirm)
+        )
+    {
+        return RiskAssessment {
+            risky: true,
+            keyword: Some("daemon"),
+            request_authorized: false,
+            screen_derived: true,
+        };
+    }
     let mut sources: Vec<(String, bool)> = Vec::new();
     match action {
         Action::Click { element } => {
@@ -82,6 +113,10 @@ pub fn classify(action: &Action, view: &impl RiskView, request: &str) -> RiskAss
             sources.push((chord_text(modifiers, key), false));
         }
         Action::Delegate { task } => sources.push((task.clone(), false)),
+        Action::Daemon { name, args } => {
+            sources.push((name.clone(), false));
+            sources.push((args.clone(), false));
+        }
         Action::Scroll { .. }
         | Action::WaitText { .. }
         | Action::Say { .. }
@@ -95,14 +130,14 @@ pub fn classify(action: &Action, view: &impl RiskView, request: &str) -> RiskAss
 
     for (text, from_screen) in &sources {
         if let Some(keyword) = find_risky_keyword(text) {
-            return plain_risk(keyword, *from_screen, scene, request);
+            return plain_risk(keyword, *from_screen, scene, origin);
         }
     }
     if destructive_close(action, scene) {
-        return forced_screen_risk("close", request);
+        return forced_screen_risk("close", origin);
     }
     if keyboard_send(action, view.focused_composer()) {
-        return forced_screen_risk("send", request);
+        return forced_screen_risk("send", origin);
     }
     RiskAssessment::default()
 }
@@ -111,9 +146,9 @@ fn plain_risk(
     keyword: &'static str,
     from_screen: bool,
     scene: &Scene,
-    request: &str,
+    origin: Option<&str>,
 ) -> RiskAssessment {
-    let request_authorized = text_has_keyword(request, keyword);
+    let request_authorized = origin_authorizes(origin, keyword);
     let scene_mentions = scene_contains_keyword(scene, keyword);
     let target_authorized = from_screen && request_authorized;
     RiskAssessment {
@@ -124,14 +159,77 @@ fn plain_risk(
     }
 }
 
-fn forced_screen_risk(keyword: &'static str, request: &str) -> RiskAssessment {
-    let request_authorized = text_has_keyword(request, keyword);
+fn forced_screen_risk(keyword: &'static str, origin: Option<&str>) -> RiskAssessment {
+    let request_authorized = origin_authorizes(origin, keyword);
     RiskAssessment {
         risky: true,
         keyword: Some(keyword),
         request_authorized,
         screen_derived: true,
     }
+}
+
+const NEGATION_TOKENS: [&str; 24] = [
+    "no",
+    "not",
+    "never",
+    "dont",
+    "doesnt",
+    "didnt",
+    "isnt",
+    "wasnt",
+    "werent",
+    "wont",
+    "cant",
+    "cannot",
+    "couldnt",
+    "shouldnt",
+    "wouldnt",
+    "without",
+    "avoid",
+    "refrain",
+    "neither",
+    "nor",
+    "stop",
+    "cancel",
+    "skip",
+    "unless",
+];
+
+const AMBIGUITY_TOKENS: [&str; 17] = [
+    "maybe",
+    "perhaps",
+    "possibly",
+    "might",
+    "may",
+    "could",
+    "would",
+    "should",
+    "whether",
+    "if",
+    "either",
+    "or",
+    "unsure",
+    "uncertain",
+    "depending",
+    "wonder",
+    "question",
+];
+
+fn origin_authorizes(origin: Option<&str>, keyword: &str) -> bool {
+    let Some(origin) = origin else {
+        return false;
+    };
+    if origin.contains('?') {
+        return false;
+    }
+    let tokens = normalize_text(origin);
+    if !keyword_in_tokens(keyword, &tokens) {
+        return false;
+    }
+    !tokens.iter().any(|token| {
+        NEGATION_TOKENS.contains(&token.as_str()) || AMBIGUITY_TOKENS.contains(&token.as_str())
+    })
 }
 
 pub fn composer_focused(snapshot: &A11ySnapshot, window_title: &str) -> bool {
@@ -438,6 +536,14 @@ fn leet_letter(c: char) -> Option<char> {
 }
 
 pub fn describe_action(action: &Action, scene: &Scene) -> String {
+    describe_action_with_catalog(action, scene, None)
+}
+
+pub fn describe_action_with_catalog(
+    action: &Action,
+    scene: &Scene,
+    catalog: Option<&DaemonCatalog>,
+) -> String {
     let raw = match action {
         Action::Click { element } => match scene.elements.iter().find(|mark| mark.id == *element) {
             Some(mark) => format!("click #{element} \"{}\"", mark.text),
@@ -469,6 +575,10 @@ pub fn describe_action(action: &Action, scene: &Scene) -> String {
         Action::Say { text } => format!("say \"{text}\""),
         Action::Point { query } => format!("point \"{query}\""),
         Action::Open { app } => format!("open \"{app}\""),
+        Action::Daemon { name, args } => catalog
+            .and_then(|catalog| catalog.describe(name, args))
+            .map(|text| format!("{text}?"))
+            .unwrap_or_else(|| format!("daemon {name} {args}")),
         Action::Tool { id, on } => format!("tool {id} {}", if *on { "on" } else { "off" }),
         Action::WatchClick { .. } | Action::WatchType { .. } => "watch".to_owned(),
         Action::Done => "done".to_owned(),
@@ -516,11 +626,14 @@ mod tests {
     fn observation(scene: Scene, focused_composer: bool) -> Observation {
         Observation {
             window: 1,
+            window_title: String::new(),
+            window_app: String::new(),
             scene,
             elements: Vec::new(),
             changed: Vec::new(),
             image: None,
             focused_composer,
+            frame_revision: None,
         }
     }
 
@@ -722,6 +835,106 @@ mod tests {
             None,
         )]);
         assert!(!composer_focused(&button, "Chat"));
+    }
+
+    #[test]
+    fn daemon_confirm_commands_always_confirm_past_autonomy_and_request() {
+        use lupa_mind::daemon::{Arg, ArgKind, Command};
+        let arg = |name: &str, kind: ArgKind, values: &[&str], safe: &[&str], confirm: &[&str]| Arg {
+            name: name.to_owned(),
+            schema: String::new(),
+            kind,
+            optional: false,
+            values: values.iter().map(|value| (*value).to_owned()).collect(),
+            safe_values: safe.iter().map(|value| (*value).to_owned()).collect(),
+            confirm_values: confirm.iter().map(|value| (*value).to_owned()).collect(),
+            min: None,
+            max: None,
+        };
+        let catalog = DaemonCatalog {
+            commands: vec![
+                Command {
+                    name: "disk.delete".to_owned(),
+                    summary: String::new(),
+                    args: Vec::new(),
+                    safety: DaemonSafety::Confirm,
+                },
+                Command {
+                    name: "audio.volume".to_owned(),
+                    summary: String::new(),
+                    args: Vec::new(),
+                    safety: DaemonSafety::Safe,
+                },
+                Command {
+                    name: "network.dns".to_owned(),
+                    summary: String::new(),
+                    args: vec![
+                        arg(
+                            "action",
+                            ArgKind::String,
+                            &["show", "set", "reset"],
+                            &["show"],
+                            &["set", "reset"],
+                        ),
+                        arg("server", ArgKind::String, &[], &[], &[]),
+                    ],
+                    safety: DaemonSafety::Safe,
+                },
+                Command {
+                    name: "disk.purge".to_owned(),
+                    summary: String::new(),
+                    args: vec![arg(
+                        "mode",
+                        ArgKind::String,
+                        &["dry", "live"],
+                        &["dry"],
+                        &["live"],
+                    )],
+                    safety: DaemonSafety::Confirm,
+                },
+            ],
+        };
+        let view = observation(scene("", &[]), false);
+        let confirm = Action::Daemon {
+            name: "disk.delete".to_owned(),
+            args: r#"{"path":"/tmp/x"}"#.to_owned(),
+        };
+        let assessment = classify_with_daemon(&confirm, &view, "delete /tmp/x", Some(&catalog));
+        assert!(assessment.risky);
+        assert!(assessment.requires_confirm(false));
+        assert!(assessment.requires_confirm(true));
+        assert!(assessment.screen_derived);
+
+        let safe = Action::Daemon {
+            name: "audio.volume".to_owned(),
+            args: r#"{"id":1,"level":0.3}"#.to_owned(),
+        };
+        let assessment = classify_with_daemon(&safe, &view, "set volume to 30%", Some(&catalog));
+        assert!(!assessment.requires_confirm(false));
+        assert!(!assessment.requires_confirm(true));
+
+        let dns_safe = Action::Daemon {
+            name: "network.dns".to_owned(),
+            args: r#"{"action":"show","server":"x"}"#.to_owned(),
+        };
+        let assessment = classify_with_daemon(&dns_safe, &view, "show dns", Some(&catalog));
+        assert!(!assessment.requires_confirm(false));
+
+        let dns_confirm = Action::Daemon {
+            name: "network.dns".to_owned(),
+            args: r#"{"action":"set","server":"x"}"#.to_owned(),
+        };
+        let assessment = classify_with_daemon(&dns_confirm, &view, "set dns", Some(&catalog));
+        assert!(assessment.risky);
+        assert!(assessment.requires_confirm(false));
+        assert!(assessment.requires_confirm(true));
+
+        let purge_safe = Action::Daemon {
+            name: "disk.purge".to_owned(),
+            args: r#"{"mode":"dry"}"#.to_owned(),
+        };
+        let assessment = classify_with_daemon(&purge_safe, &view, "dry purge", Some(&catalog));
+        assert!(!assessment.requires_confirm(false));
     }
 
     #[test]

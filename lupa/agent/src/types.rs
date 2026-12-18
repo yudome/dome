@@ -7,7 +7,7 @@ use lupa_core::ids::{AgentId, ElementId};
 use lupa_core::proto::{InputOp, op};
 use lupa_eyes::{ElementIndex, ElementKind, Rect};
 use lupa_hands::motion::Preset;
-use lupa_mind::{ElementMark, Image, Scene, Usage};
+use lupa_mind::{DaemonCatalog, ElementMark, Image, Scene, Usage};
 
 pub const PALETTE_COUNT: u8 = 6;
 
@@ -187,8 +187,23 @@ pub trait Opener: Send + Sync {
     fn open(&self, app: &str, timeout: Duration) -> Result<(), String>;
 }
 
+pub trait DaemonBridge: Send + Sync {
+    fn catalog(&self) -> Arc<DaemonCatalog>;
+    fn execute(&self, name: &str, args: &str) -> Result<(), String>;
+}
+
 pub trait Clock: Send + Sync {
     fn now_ns(&self) -> u64;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameStamp {
+    pub revision: u64,
+    pub quiet_ms: u64,
+}
+
+pub trait FrameSignal: Send + Sync {
+    fn frame_stamp(&self, window: u64) -> Option<FrameStamp>;
 }
 
 pub struct SystemClock;
@@ -216,8 +231,10 @@ pub struct Config {
     pub pointer: Option<Arc<dyn Pointer>>,
     pub tool: Option<Arc<dyn ToolToggle>>,
     pub opener: Option<Arc<dyn Opener>>,
+    pub daemon: Option<Arc<dyn DaemonBridge>>,
     pub open_timeout_ms: u64,
     pub clock: Arc<dyn Clock>,
+    pub frames: Option<Arc<dyn FrameSignal>>,
     pub logger: Option<Logger>,
     pub task_finished: Option<TaskFinished>,
 }
@@ -235,8 +252,10 @@ impl Clone for Config {
             pointer: self.pointer.clone(),
             tool: self.tool.clone(),
             opener: self.opener.clone(),
+            daemon: self.daemon.clone(),
             open_timeout_ms: self.open_timeout_ms,
             clock: self.clock.clone(),
+            frames: self.frames.clone(),
             logger: self.logger.clone(),
             task_finished: self.task_finished.clone(),
         }
@@ -256,8 +275,10 @@ impl Default for Config {
             pointer: None,
             tool: None,
             opener: None,
+            daemon: None,
             open_timeout_ms: 10_000,
             clock: Arc::new(SystemClock),
+            frames: None,
             logger: None,
             task_finished: None,
         }
@@ -266,6 +287,10 @@ impl Default for Config {
 
 pub trait InputOpSink: Send + Sync {
     fn emit(&self, op: InputOp);
+    fn try_emit(&self, op: InputOp) -> Result<(), String> {
+        self.emit(op);
+        Ok(())
+    }
 }
 
 impl<F> InputOpSink for F
@@ -275,6 +300,13 @@ where
     fn emit(&self, op: InputOp) {
         self(op);
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WindowSummary {
+    pub id: u64,
+    pub title: String,
+    pub app: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,11 +338,14 @@ impl ElementInfo {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Observation {
     pub window: u64,
+    pub window_title: String,
+    pub window_app: String,
     pub scene: Scene,
     pub elements: Vec<ElementInfo>,
     pub changed: Vec<Rect>,
     pub image: Option<Arc<Image>>,
     pub focused_composer: bool,
+    pub frame_revision: Option<u64>,
 }
 
 pub fn observe(index: &ElementIndex, window: u64, screen_text: &str) -> Observation {
@@ -349,6 +384,8 @@ pub fn observe_changed(
     }
     Observation {
         window,
+        window_title: String::new(),
+        window_app: String::new(),
         scene: Scene {
             screen_text: scene_text,
             elements: scene_elements,
@@ -357,6 +394,7 @@ pub fn observe_changed(
         changed,
         image: None,
         focused_composer: false,
+        frame_revision: None,
     }
 }
 

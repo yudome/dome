@@ -12,19 +12,33 @@ use lupa_mind::{Action, Backend, ElementMark, Error as MindError, Request, Scene
 use crate::fast::{FastCommand, FastPath};
 use crate::orchestrator::{
     MEMORY_CONTEXT_MARKER, Orchestrator, PLAN_SYSTEM_PROMPT, op_action, plan_request,
-    status_action,
+    plan_request_windows, status_action,
 };
-use crate::safety::{classify, describe_action, find_risky_keyword};
+use crate::safety::{
+    classify, classify_with_origin, describe_action, describe_action_with_catalog,
+    find_risky_keyword,
+};
 use crate::state::{AgentAction, AgentState, ConfirmState, LupaState, StateSink};
 use crate::types::{
-    Budget, Clock, Config, CursorState, InputOpSink, Observation, Opener, Plan, Pointer,
-    ToolToggle, WorkerPlan, WorkerStatus, observe,
+    Budget, Clock, Config, CursorState, DaemonBridge, ElementInfo, InputOpSink, Observation, Opener,
+    Plan, Pointer, ToolToggle, WindowSummary, WorkerPlan, WorkerStatus, observe,
 };
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn test_orchestrator(
+    backend: Arc<dyn Backend + Send + Sync>,
+    input: Arc<dyn InputOpSink>,
+    states: Arc<dyn StateSink>,
+    config: Config,
+) -> Orchestrator {
+    let orch = Orchestrator::new(backend, input, states, config);
+    orch.set_locked_silent(false);
+    orch
 }
 
 struct FakeClock {
@@ -115,6 +129,19 @@ fn input_log() -> (Arc<dyn InputOpSink>, Arc<Mutex<Vec<InputOp>>>) {
     (sink, ops)
 }
 
+struct FailingInput {
+    attempts: AtomicUsize,
+}
+
+impl InputOpSink for FailingInput {
+    fn emit(&self, _op: InputOp) {}
+
+    fn try_emit(&self, _op: InputOp) -> Result<(), String> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        Err("delivery failed".to_owned())
+    }
+}
+
 struct QueuedBackend {
     steps: Mutex<VecDeque<String>>,
 }
@@ -189,6 +216,65 @@ impl Opener for TestOpener {
             Ok(())
         }
     }
+}
+
+struct TestDaemon {
+    catalog: Arc<lupa_mind::DaemonCatalog>,
+    calls: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl DaemonBridge for TestDaemon {
+    fn catalog(&self) -> Arc<lupa_mind::DaemonCatalog> {
+        self.catalog.clone()
+    }
+
+    fn execute(&self, name: &str, args: &str) -> Result<(), String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((name.to_owned(), args.to_owned()));
+        Ok(())
+    }
+}
+
+fn test_daemon_arg(name: &str, kind: lupa_mind::daemon::ArgKind) -> lupa_mind::daemon::Arg {
+    lupa_mind::daemon::Arg {
+        name: name.to_owned(),
+        schema: String::new(),
+        kind,
+        optional: false,
+        values: Vec::new(),
+        safe_values: Vec::new(),
+        confirm_values: Vec::new(),
+        min: None,
+        max: None,
+    }
+}
+
+fn test_daemon_catalog() -> Arc<lupa_mind::DaemonCatalog> {
+    use lupa_mind::daemon::{ArgKind, Command, Safety};
+    let mut id = test_daemon_arg("id", ArgKind::Integer);
+    id.optional = true;
+    id.schema = "integer?".to_owned();
+    let mut level = test_daemon_arg("level", ArgKind::Number);
+    level.min = Some(0.0);
+    level.max = Some(1.0);
+    Arc::new(lupa_mind::DaemonCatalog {
+        commands: vec![
+            Command {
+                name: "audio.volume".to_owned(),
+                summary: "Set a node volume".to_owned(),
+                args: vec![id, level],
+                safety: Safety::Safe,
+            },
+            Command {
+                name: "disk.delete".to_owned(),
+                summary: "Delete a path permanently".to_owned(),
+                args: vec![test_daemon_arg("path", ArgKind::String)],
+                safety: Safety::Confirm,
+            },
+        ],
+    })
 }
 
 fn observation(window: u64, screen_text: &str, items: &[(&str, Rect)]) -> Observation {
@@ -284,6 +370,45 @@ fn plan_splits_via_backend_and_falls_back() {
 }
 
 #[test]
+fn plan_windows_include_titles_and_reject_unknown_window_ids() {
+    let _serial = test_lock();
+    let captured = Arc::new(Mutex::new(String::new()));
+    let sink_text = captured.clone();
+    let backend = FnBackend(move |req: &Request, sink: &mut dyn FnMut(Token)| {
+        if req.system == PLAN_SYSTEM_PROMPT {
+            let content = req
+                .messages
+                .iter()
+                .map(|message| message.content.clone())
+                .collect::<Vec<_>>()
+                .join("\n");
+            *sink_text.lock().unwrap() = content;
+            reply("worker 999 do it\n", sink);
+            Ok(usage())
+        } else {
+            Err(MindError::Backend("unexpected".to_owned()))
+        }
+    });
+    let windows = vec![WindowSummary {
+        id: 77,
+        title: "Balloons".to_owned(),
+        app: "lupa-bench-balloons".to_owned(),
+    }];
+    let plan = plan_request_windows(&backend, "play for 60 seconds", &windows, 4, None);
+    assert_eq!(
+        plan,
+        Plan {
+            workers: vec![WorkerPlan {
+                request: "do it".to_owned(),
+                window: 77,
+            }]
+        }
+    );
+    let prompt = captured.lock().unwrap();
+    assert!(prompt.contains("77 title=\"Balloons\" app=\"lupa-bench-balloons\""), "{prompt}");
+}
+
+#[test]
 fn plan_request_places_memory_context_in_defined_spot() {
     let _serial = test_lock();
     let prompts = Arc::new(Mutex::new(Vec::new()));
@@ -347,7 +472,7 @@ fn worker_open_action_uses_opener_and_times_out() {
             })),
             ..Config::default()
         };
-        let orch = Orchestrator::new(backend, sink, states, config);
+        let orch = test_orchestrator(backend, sink, states, config);
         orch.start_plan(Plan {
             workers: vec![WorkerPlan {
                 request: "open the text editor".to_owned(),
@@ -364,6 +489,196 @@ fn worker_open_action_uses_opener_and_times_out() {
         );
     }
     assert!(PLAN_SYSTEM_PROMPT.contains("open \"app\""));
+}
+
+#[test]
+fn worker_daemon_command_runs_and_confirms_risky_entries() {
+    let _serial = test_lock();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(QueuedBackend::new(&[
+        r#"daemon audio.volume {"id":1,"level":0.3}"#,
+    ]));
+    let (states, _, rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        daemon: Some(Arc::new(TestDaemon {
+            catalog: test_daemon_catalog(),
+            calls: calls.clone(),
+        })),
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, sink, states, config.clone());
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "set volume to 30%".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "desktop", &[]));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[("audio.volume".to_owned(), r#"{"id":1,"level":0.3}"#.to_owned())]
+    );
+    assert!(ops.lock().unwrap().is_empty());
+    assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(QueuedBackend::new(&[
+        r#"daemon disk.delete {"path":"/tmp/x"}"#,
+    ]));
+    let (states, _, rx) = state_log();
+    let (sink, _) = input_log();
+    let config = Config {
+        daemon: Some(Arc::new(TestDaemon {
+            catalog: test_daemon_catalog(),
+            calls: calls.clone(),
+        })),
+        ..config
+    };
+    let orch = test_orchestrator(backend, sink, states, config);
+    orch.set_autonomous(true);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "delete /tmp/x".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "desktop", &[]));
+    let pending = wait_state(&rx, |state| state.confirm.is_some());
+    assert_eq!(pending.agents[0].status, "awaiting_confirm");
+    let confirm_id = pending.confirm.as_ref().unwrap().id.clone();
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(orch.confirm(&confirm_id, true));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[("disk.delete".to_owned(), r#"{"path":"/tmp/x"}"#.to_owned())]
+    );
+    assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+}
+
+#[test]
+fn worker_daemon_command_runs_without_a_window_observation() {
+    let _serial = test_lock();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(QueuedBackend::new(&[
+        r#"daemon audio.volume {"id":1,"level":0.3}"#,
+    ]));
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let config = Config {
+        daemon: Some(Arc::new(TestDaemon {
+            catalog: test_daemon_catalog(),
+            calls: calls.clone(),
+        })),
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "set volume to 30%".to_owned(),
+            window: 0,
+        }],
+    });
+    let report = orch.join().pop().unwrap();
+    assert_eq!(report.status, WorkerStatus::Done);
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[("audio.volume".to_owned(), r#"{"id":1,"level":0.3}"#.to_owned())]
+    );
+}
+
+struct RejectingDaemon {
+    catalog: Arc<lupa_mind::DaemonCatalog>,
+    calls: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl DaemonBridge for RejectingDaemon {
+    fn catalog(&self) -> Arc<lupa_mind::DaemonCatalog> {
+        self.catalog.clone()
+    }
+
+    fn execute(&self, name: &str, args: &str) -> Result<(), String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((name.to_owned(), args.to_owned()));
+        if args.contains("\"id\":99") {
+            return Err("UnknownNode".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn worker_replans_after_daemon_command_failure() {
+    let _serial = test_lock();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let backend = Arc::new(QueuedBackend::new(&[
+        r#"daemon audio.volume {"id":99,"level":0.3}"#,
+        r#"daemon audio.volume {"level":0.3}"#,
+    ]));
+    let (states, _, _rx) = state_log();
+    let (sink, _) = input_log();
+    let config = Config {
+        daemon: Some(Arc::new(RejectingDaemon {
+            catalog: test_daemon_catalog(),
+            calls: calls.clone(),
+        })),
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "set volume to 30%".to_owned(),
+            window: 0,
+        }],
+    });
+    let report = orch.join().pop().unwrap();
+    assert_eq!(report.status, WorkerStatus::Done);
+    assert_eq!(report.steps, 2);
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[
+            ("audio.volume".to_owned(), r#"{"id":99,"level":0.3}"#.to_owned()),
+            ("audio.volume".to_owned(), r#"{"level":0.3}"#.to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn worker_rejects_unknown_daemon_command() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&[r#"daemon missing.command {}"#]));
+    let (states, _, rx) = state_log();
+    let (sink, _) = input_log();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let config = Config {
+        daemon: Some(Arc::new(TestDaemon {
+            catalog: test_daemon_catalog(),
+            calls: calls.clone(),
+        })),
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "do it".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(10, "desktop", &[]));
+    let state = wait_state(&rx, |state| state.agents[0].status.starts_with("error"));
+    assert!(state.agents[0].status.contains("unknown daemon command"), "{}", state.agents[0].status);
+    assert!(calls.lock().unwrap().is_empty());
+    let report = orch.join().pop().unwrap();
+    assert_eq!(report.status, WorkerStatus::Error);
 }
 
 #[test]
@@ -400,7 +715,7 @@ fn task_finished_hook_reports_request_and_outcome_with_trail() {
         })),
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let ids = orch.submit_with_memory("save the file", &[10], Some("context"));
     assert_eq!(ids, vec![AgentId(1)]);
     orch.observe(observation(10, "Editor", &[]));
@@ -442,7 +757,7 @@ fn task_finished_hook_not_called_on_error() {
         })),
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let _ = orch.submit_with_memory("fail the task", &[10], None);
     orch.observe(observation(10, "Editor", &[]));
     wait_state(&rx, |state| {
@@ -469,7 +784,7 @@ fn submit_plans_and_starts_worker_thread() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let ids = orch.submit("click Save", &[10]);
     assert_eq!(ids, vec![AgentId(1)]);
     let state = orch.state();
@@ -505,39 +820,272 @@ fn reflex_matches_changes_stops_and_rejects_risk() {
     let rule = Action::parse(r#"watch click "Next""#).unwrap();
     let mut reflex = Reflex::default();
     let view = |name| observation(1, "", &[(name, rect)]);
-    assert_eq!(reflex.next(&rule, &view("Next 1"), "", 0), Decision::Done);
-    assert_eq!(reflex.next(&rule, &view("Nextdoor"), "", 1), Decision::Replan);
-    assert_eq!(reflex.next(&rule, &view("NEXT 1"), "", 1), Decision::Act(Action::Click { element: 1 }));
-    assert_eq!(reflex.next(&rule, &view("NEXT 1"), "", 1), Decision::Wait);
-    assert_eq!(reflex.next(&rule, &view("Next delete"), "delete", 1), Decision::Replan);
+    assert_eq!(reflex.next(&rule, &view("Next 1"), "", 0, None, 0, 0), Decision::Done);
+    assert!(matches!(reflex.next(&rule, &view("Nextdoor"), "", 1, None, 0, 0), Decision::Replan(_)));
+    assert_eq!(reflex.next(&rule, &view("NEXT 1"), "", 1, None, 0, 0), Decision::Act(Action::Click { element: 1 }));
+    assert_eq!(reflex.next(&rule, &view("NEXT 1"), "", 1, None, 0, 0), Decision::Wait);
+    assert!(matches!(reflex.next(&rule, &view("Next delete"), "delete", 1, None, 0, 0), Decision::Replan(_)));
     let copy = Action::parse(r#"watch type #1 "Caption""#).unwrap();
     let source = |label| observation_kinds(1, "", &[
         ("Editor", rect, ElementKind::Field),
         (label, Rect::new(20, 60, 90, 20), ElementKind::Text),
     ]);
-    assert_eq!(reflex.next(&copy, &source("Caption Hello"), "", 1),
+    let ok = source("Caption Hello");
+    let mut copy_reflex = Reflex::default();
+    assert_eq!(copy_reflex.next(&copy, &ok, "", 1, Some(&ok), 0, 0),
         Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() }));
-    assert_eq!(reflex.next(&copy, &source("Caption sudo"), "sudo", 1), Decision::Replan);
+    let bad = source("Caption sudo");
+    assert!(matches!(copy_reflex.next(&copy, &bad, "sudo", 1, Some(&ok), 100, 1), Decision::Replan(_)));
 }
 
 #[test]
-fn reflex_handles_ocr_roles_but_rejects_labeled_controls_and_ambiguous_text() {
+fn reflex_returns_to_planner_when_click_changes_nothing() {
     use crate::reflex::{Decision, Reflex};
-    let mut obs = observation_kinds(1, "", &[
-        ("", Rect::new(10, 90, 250, 40), ElementKind::Button),
-        ("Sample", Rect::new(10, 10, 120, 25), ElementKind::Checkbox),
+    let rule = Action::parse(r#"watch click "Next""#).unwrap();
+    let view = || observation(1, "", &[("Next 1", Rect::new(10, 10, 30, 30))]);
+    let mut reflex = Reflex::default();
+    assert_eq!(reflex.next(&rule, &view(), "", 1, None, 0, 0),
+        Decision::Act(Action::Click { element: 1 }));
+    assert_eq!(reflex.next(&rule, &view(), "", 1, None, 100, 1), Decision::Wait);
+    assert!(matches!(
+        reflex.next(&rule, &view(), "", 1, None, 3_100_000_000, 2),
+        Decision::Replan("no visible change after click")
+    ));
+}
+
+#[test]
+fn reflex_requires_typed_text_growth_or_source_advance() {
+    use crate::reflex::{Decision, Reflex};
+    let copy = Action::parse(r#"watch type #1 "Caption""#).unwrap();
+    let view = |field: &str, source: &str| {
+        observation_kinds(1, "", &[
+            (field, Rect::new(10, 90, 300, 40), ElementKind::Field),
+            (source, Rect::new(10, 10, 200, 25), ElementKind::Text),
+        ])
+    };
+    let mut reflex = Reflex::default();
+    let first = view("Editor", "Caption Hello");
+    assert_eq!(
+        reflex.next(&copy, &first, "", 1, Some(&first), 100, 0),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+    let mut animated = first.clone();
+    animated.scene.screen_text = "busy".to_owned();
+    animated.changed.push(Rect::new(0, 0, 10, 10));
+    assert_eq!(reflex.next(&copy, &animated, "", 1, Some(&first), 200, 1), Decision::Wait);
+    let mut partial = view("Caption Hel", "Caption Hello");
+    partial.changed.push(Rect::new(0, 0, 10, 10));
+    assert_eq!(reflex.next(&copy, &partial, "", 1, Some(&first), 300, 2), Decision::Wait);
+    assert!(matches!(
+        reflex.next(&copy, &animated, "", 1, Some(&first), 3_100_000_000, 3),
+        Decision::Replan("text did not grow")
+    ));
+
+    let mut advanced = Reflex::default();
+    assert_eq!(
+        advanced.next(&copy, &first, "", 1, Some(&first), 100, 0),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+    let next_source = view("Editor", "Caption World");
+    assert_eq!(
+        advanced.next(&copy, &next_source, "", 1, Some(&first), 200, 1),
+        Decision::Act(Action::Type { element: 1, text: "World".to_owned() })
+    );
+
+    let mut grew = Reflex::default();
+    assert_eq!(
+        grew.next(&copy, &first, "", 1, Some(&first), 100, 0),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+    let grown = view("EditorHello", "Caption Hello");
+    assert_eq!(grew.next(&copy, &grown, "", 1, Some(&first), 200, 1), Decision::Wait);
+    assert_eq!(grew.next(&copy, &grown, "", 1, Some(&first), 400, 2), Decision::Wait);
+    assert_eq!(
+        grew.next(&copy, &first, "", 1, Some(&first), 800_000_000, 3),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+
+    let mut pixels = observation_kinds(1, "", &[
+        ("", Rect::new(10, 90, 300, 40), ElementKind::Button),
+        ("Long source sentence", Rect::new(10, 10, 200, 25), ElementKind::Checkbox),
     ]);
-    obs.elements[1].text = None;
+    pixels.changed.push(Rect::new(0, 0, 500, 500));
+    let mut pixels_reflex = Reflex::default();
+    let copy2 = Action::parse(r#"watch type #1 """#).unwrap();
+    assert_eq!(pixels_reflex.next(&copy2, &pixels, "", 1, Some(&pixels), 100, 0), Decision::Wait);
+    assert_eq!(
+        pixels_reflex.next(&copy2, &pixels, "", 1, Some(&pixels), 150, 1),
+        Decision::Act(Action::Type { element: 1, text: "Long source sentence".to_owned() })
+    );
+    assert_eq!(pixels_reflex.next(&copy2, &pixels, "", 1, Some(&pixels), 200, 2), Decision::Wait);
+    assert_eq!(pixels_reflex.next(&copy2, &pixels, "", 1, Some(&pixels), 3_000_000_000, 3), Decision::Wait);
+    assert!(matches!(
+        pixels_reflex.next(&copy2, &pixels, "", 1, Some(&pixels), 3_100_000_000, 4),
+        Decision::Replan("text did not grow")
+    ));
+}
+
+#[test]
+fn reflex_watch_fixture_two_matching_buttons_stops() {
+    use crate::reflex::{Decision, Reflex};
+    let rule = Action::parse(r#"watch click "Next""#).unwrap();
+    let obs = observation(1, "", &[
+        ("Next 1", Rect::new(10, 10, 30, 30)),
+        ("Next 2", Rect::new(80, 10, 30, 30)),
+    ]);
+    assert_eq!(
+        Reflex::default().next(&rule, &obs, "", 1, Some(&obs), 0, 0),
+        Decision::Replan("ambiguous target")
+    );
     let copy = Action::parse(r#"watch type #1 """#).unwrap();
-    let decide = |view: &Observation| Reflex::default().next(&copy, view, "", 1);
-    assert_eq!(decide(&obs), Decision::Replan);
-    obs.changed.push(Rect::new(0, 0, 500, 500));
-    assert_eq!(decide(&obs), Decision::Act(Action::Type { element: 1, text: "Sample".to_owned() }));
-    obs.elements[1].text = Some("Send".to_owned());
-    assert_eq!(decide(&obs), Decision::Replan);
-    obs.elements[1].text = None;
-    obs.elements.push(obs.elements[0].clone());
-    assert_eq!(decide(&obs), Decision::Replan);
+    let field = observation_kinds(1, "", &[
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+        ("First source", Rect::new(10, 10, 200, 25), ElementKind::Text),
+        ("Second source", Rect::new(10, 40, 200, 25), ElementKind::Text),
+    ]);
+    assert_eq!(
+        Reflex::default().next(&copy, &field, "", 1, Some(&field), 0, 0),
+        Decision::Replan("ambiguous source")
+    );
+}
+
+#[test]
+fn reflex_watch_fixture_replacement_field_stops() {
+    use crate::reflex::{Decision, Reflex};
+    let copy = Action::parse(r#"watch type #9 """#).unwrap();
+    let anchor = observation_kinds(1, "", &[
+        ("Status one", Rect::new(10, 10, 200, 25), ElementKind::Text),
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+    ]);
+    assert_eq!(
+        Reflex::default().next(&copy, &anchor, "", 1, Some(&anchor), 0, 0),
+        Decision::Act(Action::Type { element: 2, text: "Status one".to_owned() })
+    );
+    let copy = Action::parse(r#"watch type #1 "Caption""#).unwrap();
+    let first = observation_kinds(1, "", &[
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+        ("Caption Hello", Rect::new(10, 10, 200, 25), ElementKind::Text),
+    ]);
+    let mut reflex = Reflex::default();
+    assert_eq!(
+        reflex.next(&copy, &first, "", 1, Some(&first), 0, 0),
+        Decision::Act(Action::Type { element: 1, text: "Hello".to_owned() })
+    );
+    let gone = observation_kinds(1, "", &[
+        ("Caption World", Rect::new(10, 10, 200, 25), ElementKind::Text),
+    ]);
+    assert_eq!(
+        reflex.next(&copy, &gone, "", 1, Some(&first), 100, 1),
+        Decision::Replan("field disappeared")
+    );
+    let replaced = observation_kinds(1, "", &[
+        ("Other", Rect::new(400, 400, 300, 40), ElementKind::Field),
+        ("Caption World", Rect::new(10, 10, 200, 25), ElementKind::Text),
+    ]);
+    assert!(matches!(
+        reflex.next(&copy, &replaced, "", 1, Some(&first), 200, 2),
+        Decision::Replan(_)
+    ));
+}
+
+#[test]
+fn reflex_watch_fixture_popup_dialog_mid_watch_stops() {
+    use crate::reflex::{Decision, Reflex};
+    let rule = Action::parse(r#"watch click "Next""#).unwrap();
+    let first = observation(1, "", &[("Next 1", Rect::new(10, 10, 30, 30))]);
+    let mut reflex = Reflex::default();
+    assert_eq!(
+        reflex.next(&rule, &first, "", 1, Some(&first), 0, 0),
+        Decision::Act(Action::Click { element: 1 })
+    );
+    let mut popup = first.clone();
+    popup.window_title = "Dialog".to_owned();
+    assert_eq!(
+        reflex.next(&rule, &popup, "", 1, Some(&first), 100, 1),
+        Decision::Replan("window changed")
+    );
+    let mut role_change = first.clone();
+    role_change.elements.push(ElementInfo {
+        id: ElementId(9),
+        rect: Rect::new(200, 200, 80, 30),
+        kind: ElementKind::Button,
+        text: Some("OK".to_owned()),
+        icon_label: None,
+    });
+    let mut role_reflex = Reflex::default();
+    assert_eq!(
+        role_reflex.next(&rule, &first, "", 1, Some(&first), 0, 0),
+        Decision::Act(Action::Click { element: 1 })
+    );
+    assert_eq!(
+        role_reflex.next(&rule, &role_change, "", 1, Some(&first), 100, 1),
+        Decision::Replan("role tree changed")
+    );
+}
+
+#[test]
+fn reflex_watch_fixture_unrelated_animation_and_click_progress() {
+    use crate::reflex::{Decision, Progress, Reflex};
+    let rule = Action::parse(r#"watch click "Next""#).unwrap();
+    let first = observation(1, "", &[("Next 1", Rect::new(10, 10, 30, 30))]);
+    let mut animated = first.clone();
+    animated.scene.screen_text = "spinner".to_owned();
+    animated.changed.push(Rect::new(0, 0, 5, 5));
+    let mut reflex = Reflex::default();
+    assert_eq!(
+        reflex.next(&rule, &first, "", 1, Some(&first), 0, 0),
+        Decision::Act(Action::Click { element: 1 })
+    );
+    assert_eq!(reflex.progress(&animated), Progress::Pending);
+    assert_eq!(reflex.next(&rule, &animated, "", 1, Some(&first), 100, 1), Decision::Wait);
+    let moved = observation(1, "", &[("Next 1", Rect::new(100, 10, 30, 30))]);
+    assert_eq!(reflex.progress(&moved), Progress::Done);
+    assert_eq!(
+        reflex.next(&rule, &moved, "", 1, Some(&first), 200, 2),
+        Decision::Act(Action::Click { element: 1 })
+    );
+    let gone = observation(1, "", &[("Done", Rect::new(10, 10, 30, 30))]);
+    assert!(matches!(
+        reflex.next(&rule, &gone, "", 1, Some(&first), 300, 3),
+        Decision::Replan("no match")
+    ));
+}
+
+#[test]
+fn reflex_keeps_destination_across_element_reindex() {
+    use crate::reflex::{Decision, Reflex};
+    let copy = Action::parse(r#"watch type #9 """#).unwrap();
+    let mut anchor = observation_kinds(1, "", &[
+        ("Editor", Rect::new(10, 90, 300, 40), ElementKind::Field),
+        ("Long source sentence", Rect::new(10, 10, 200, 25), ElementKind::Checkbox),
+    ]);
+    anchor.elements.iter_mut().find(|e| e.rect.y == 90).unwrap().id = ElementId(9);
+    let mut shifted = observation_kinds(1, "", &[
+        ("Editor", Rect::new(12, 91, 300, 40), ElementKind::Field),
+        ("Long source sentence", Rect::new(10, 10, 200, 25), ElementKind::Checkbox),
+    ]);
+    shifted.changed.push(Rect::new(0, 0, 500, 500));
+    let mut reflex = Reflex::default();
+    assert_eq!(reflex.next(&copy, &shifted, "", 1, Some(&anchor), 0, 0), Decision::Wait);
+    assert_eq!(reflex.next(&copy, &shifted, "", 1, Some(&anchor), 50, 1),
+        Decision::Act(Action::Type { element: 1, text: "Long source sentence".to_owned() }));
+    let prefixed = Action::parse(r#"watch type #9 "Long""#).unwrap();
+    let mut ambiguous = shifted.clone();
+    ambiguous.elements.push(ambient_label("Long other"));
+    let mut ambiguous_anchor = ambiguous.clone();
+    ambiguous_anchor.elements.iter_mut().find(|e| e.kind == ElementKind::Field).unwrap().id = ElementId(9);
+    assert!(matches!(Reflex::default().next(&prefixed, &ambiguous, "", 1, Some(&ambiguous_anchor), 0, 0),
+        Decision::Replan("ambiguous source")));
+}
+
+fn ambient_label(text: &str) -> ElementInfo {
+    ElementInfo {
+        id: ElementId(88),
+        rect: Rect::new(20, 200, 80, 20),
+        kind: ElementKind::Text,
+        text: Some(text.to_owned()),
+        icon_label: None,
+    }
 }
 
 #[test]
@@ -546,14 +1094,16 @@ fn watch_returns_to_planner_on_surprise() {
     let backend = Arc::new(QueuedBackend::new(&[r#"watch click "Next""#, "done"]));
     let (states, _, rx) = state_log();
     let (sink, ops) = input_log();
-    let orch = Orchestrator::new(backend, sink, states, Config::default());
+    let orch = test_orchestrator(backend, sink, states, Config::default());
     orch.start_plan(Plan {
         workers: vec![WorkerPlan { request: "advance for 5 seconds".to_owned(), window: 10 }],
     });
     orch.observe(observation(10, "", &[("Next", Rect::new(10, 10, 20, 20))]));
     wait_state(&rx, |state| state.agents[0].action == AgentAction::Wait && state.agents[0].cursor.visible);
     orch.observe(observation(10, "", &[("Delete", Rect::new(10, 10, 20, 20))]));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     assert_eq!(orch.join()[0].tokens.input_tokens, 2);
     assert_eq!(ops.lock().unwrap().iter().filter(|op| op.kind == op::BUTTON_DOWN).count(), 1);
 }
@@ -568,7 +1118,7 @@ fn worker_act_verify_and_state_snapshot() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     let ids = orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "save the file".to_owned(),
@@ -601,7 +1151,9 @@ fn worker_act_verify_and_state_snapshot() {
         "Saved",
         &[("Saved", Rect::new(10, 10, 20, 20))],
     ));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     let reports = orch.join();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].status, WorkerStatus::Done);
@@ -642,7 +1194,7 @@ fn worker_wait_text_verifies_condition() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "wait for save".to_owned(),
@@ -661,7 +1213,9 @@ fn worker_wait_text_verifies_condition() {
         "Saved",
         &[("Saved", Rect::new(0, 0, 10, 10))],
     ));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     assert_eq!(orch.join()[0].status, WorkerStatus::Done);
     assert!(ops.lock().unwrap().is_empty());
 }
@@ -676,7 +1230,7 @@ fn parallel_workers_use_round_robin_colors_and_own_threads() {
     let (states, _, _rx) = state_log();
     let (sink, _) = input_log();
     let config = Config::default();
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let plan = Plan {
         workers: (0..7)
             .map(|index| WorkerPlan {
@@ -730,7 +1284,7 @@ fn worker_budget_limits_tokens_and_steps() {
         },
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -767,7 +1321,7 @@ fn worker_budget_limits_tokens_and_steps() {
         },
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -843,7 +1397,7 @@ fn worker_logs_step_latency_and_cached_tokens() {
         })),
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -892,7 +1446,7 @@ fn end_session_runs_on_every_worker_exit_path() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -926,7 +1480,7 @@ fn end_session_runs_on_every_worker_exit_path() {
         },
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -952,7 +1506,7 @@ fn end_session_runs_on_every_worker_exit_path() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -983,7 +1537,7 @@ fn end_session_runs_on_every_worker_exit_path() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "click".to_owned(),
@@ -1036,7 +1590,7 @@ fn fast_path_acts_and_cancels_inflight_llm_under_5ms() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Arc::new(Orchestrator::new(Arc::new(backend), sink, states, config));
+    let orch = Arc::new(test_orchestrator(Arc::new(backend), sink, states, config));
     *weak_slot.lock().unwrap() = Some(Arc::downgrade(&orch));
     orch.register_fast_command(
         CommandId(1),
@@ -1091,7 +1645,7 @@ fn fast_path_without_worker_shows_agent_acting_then_idle() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -1150,7 +1704,7 @@ fn expired_confirms_are_pruned_and_newest_live_exposed() {
         clock: clock.clone(),
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -1191,7 +1745,7 @@ fn worker_error_reason_is_carried_in_state() {
     });
     let (states, _, rx) = state_log();
     let (sink, _) = input_log();
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, Config::default());
+    let orch = test_orchestrator(Arc::new(backend), sink, states, Config::default());
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "do it".to_owned(),
@@ -1211,7 +1765,7 @@ fn worker_error_reason_is_carried_in_state() {
     let backend = Arc::new(QueuedBackend::new(&["click #9"]));
     let (states, _, rx) = state_log();
     let (sink, _) = input_log();
-    let orch = Orchestrator::new(
+    let orch = test_orchestrator(
         backend,
         sink,
         states,
@@ -1259,7 +1813,7 @@ fn early_fixture() -> EarlyFixture {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -1476,7 +2030,7 @@ fn fast_type_tracks_last_field_and_uses_batch_text_plan() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -1555,7 +2109,7 @@ fn fast_type_without_field_shows_cursor_and_infers_window() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(CommandId(3), "type", ArgSpec::Text, FastCommand::TypeText);
     orch.observe(observation(10, "ready", &[]));
     assert!(orch.fast_path("type hi"));
@@ -1605,7 +2159,7 @@ fn fast_type_risky_text_requires_confirmation_without_llm_fallback() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(CommandId(3), "type", ArgSpec::Text, FastCommand::TypeText);
     orch.observe(observation(10, "ready", &[]));
     assert!(orch.fast_path_in("type send the report", 10));
@@ -1661,7 +2215,7 @@ fn blocking_type_cancelled(cancel: impl FnOnce(&Orchestrator)) {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Arc::new(Orchestrator::new(Arc::new(backend), input, states, config));
+    let orch = Arc::new(test_orchestrator(Arc::new(backend), input, states, config));
     orch.register_fast_command(CommandId(3), "type", ArgSpec::Text, FastCommand::TypeText);
     orch.observe(observation(10, "ready", &[]));
     let fast_orch = orch.clone();
@@ -1726,7 +2280,7 @@ fn fast_path_risky_hit_requires_confirmation() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -1750,6 +2304,77 @@ fn fast_path_risky_hit_requires_confirmation() {
     );
     assert!(orch.state().confirm.is_none());
     assert!(orch.join().is_empty());
+}
+
+fn fast_path_fixture() -> FastPath {
+    let mut fast = FastPath::new();
+    fast.register_command(
+        CommandId(1),
+        "click",
+        ArgSpec::Target,
+        FastCommand::ClickTarget,
+    );
+    fast.register_command(
+        CommandId(2),
+        "press",
+        ArgSpec::Number,
+        FastCommand::ClickNumber,
+    );
+    fast.register_command(CommandId(3), "type", ArgSpec::Text, FastCommand::TypeText);
+    fast.register_command(CommandId(4), "point", ArgSpec::Text, FastCommand::Point);
+    let obs = observation(10, "Settings", &[("Settings", Rect::new(0, 0, 20, 20))]);
+    fast.update_observation(&obs);
+    fast
+}
+
+#[test]
+fn fast_path_requires_exact_verbs_and_aliases() {
+    let _serial = test_lock();
+    let mut fast = fast_path_fixture();
+    for utterance in [
+        "close settings",
+        "search settings",
+        "drag settings",
+        "drag to settings",
+        "open settings",
+        "delete settings",
+        "select settings",
+        "scroll down",
+        "go to settings",
+        "switch to settings",
+        "type hello and click settings",
+        "clicking settings",
+        "cli settings",
+        "clik settings",
+        "writ hello",
+        "whereis settings",
+    ] {
+        fast.reset();
+        assert!(
+            fast.feed(utterance).is_none(),
+            "unexpected fast hit for {utterance:?}"
+        );
+    }
+    for (utterance, expected) in [
+        ("click settings", 1),
+        ("press 1", 2),
+        ("type hello", 3),
+        ("write hello", 3),
+        ("enter hello", 3),
+        ("say hello", 3),
+        ("where is settings", 4),
+        ("show me settings", 4),
+        ("draw a circle around settings", 4),
+        ("circle settings", 4),
+        ("point to settings", 4),
+        ("point at settings", 4),
+    ] {
+        fast.reset();
+        let hit = fast
+            .feed(utterance)
+            .unwrap_or_else(|| panic!("expected fast hit for {utterance:?}"));
+        assert_eq!(hit.command, CommandId(expected), "{utterance}");
+    }
 }
 
 #[test]
@@ -1978,7 +2603,7 @@ fn confirm_yes_via_voice_and_click_flow() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "send the message".to_owned(),
@@ -2009,7 +2634,9 @@ fn confirm_yes_via_voice_and_click_flow() {
         "Sent",
         &[("Sent", Rect::new(0, 0, 20, 20))],
     ));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     let reports = orch.join();
     assert_eq!(reports[0].status, WorkerStatus::Done);
     assert!(orch.state().confirm.is_none());
@@ -2023,7 +2650,7 @@ fn confirm_yes_via_voice_and_click_flow() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "send the message".to_owned(),
@@ -2043,7 +2670,9 @@ fn confirm_yes_via_voice_and_click_flow() {
         "Sent",
         &[("Sent", Rect::new(0, 0, 20, 20))],
     ));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     assert_eq!(orch.join()[0].status, WorkerStatus::Done);
     assert!(!ops.lock().unwrap().is_empty());
 
@@ -2054,7 +2683,7 @@ fn confirm_yes_via_voice_and_click_flow() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "send the message".to_owned(),
@@ -2084,7 +2713,7 @@ fn confirm_countdown_expires_and_denies() {
         confirm_timeout_ms: 0,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "delete it".to_owned(),
@@ -2120,7 +2749,7 @@ fn autonomous_toggle_and_voice_bypass_but_screen_derived_still_confirms() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     assert!(orch.voice("go autonomous"));
     assert!(orch.autonomous());
     assert!(orch.voice("go autonomous"));
@@ -2129,12 +2758,15 @@ fn autonomous_toggle_and_voice_bypass_but_screen_derived_still_confirms() {
     assert!(!orch.autonomous());
     assert!(orch.toggle_autonomous());
     assert!(orch.autonomous());
-    orch.start_plan(Plan {
-        workers: vec![WorkerPlan {
-            request: "send the message".to_owned(),
-            window: 10,
-        }],
-    });
+    orch.start_plan_with_origin(
+        Plan {
+            workers: vec![WorkerPlan {
+                request: "send the message".to_owned(),
+                window: 10,
+            }],
+        },
+        Some("send the message".to_owned()),
+    );
     orch.observe(observation(
         10,
         "Send",
@@ -2173,7 +2805,7 @@ fn autonomous_toggle_and_voice_bypass_but_screen_derived_still_confirms() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.set_autonomous(true);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
@@ -2272,7 +2904,7 @@ fn user_touch_pauses_only_target_agent_and_resume_continues() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let ids = orch.start_plan(Plan {
         workers: vec![
             WorkerPlan {
@@ -2311,7 +2943,9 @@ fn user_touch_pauses_only_target_agent_and_resume_continues() {
     wait_state(&rx, |state| state.agents[1].status == "done");
     assert!(orch.resume(AgentId(1)));
     orch.observe(observation(10, "go", &[("Go", Rect::new(0, 0, 10, 10))]));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     let reports = orch.join();
     assert_eq!(reports.len(), 2);
     assert_eq!(reports[0].status, WorkerStatus::Done);
@@ -2345,7 +2979,7 @@ fn user_touch_pause_all_config() {
         pause_all_on_touch: true,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let ids = orch.start_plan(Plan {
         workers: vec![
             WorkerPlan {
@@ -2423,7 +3057,7 @@ fn stop_all_releases_held_keys_mid_action() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, input, states, config);
+    let orch = test_orchestrator(backend, input, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "save".to_owned(),
@@ -2471,7 +3105,7 @@ fn stop_then_submit_runs_new_worker() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     let first = orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "old task".to_owned(),
@@ -2516,7 +3150,7 @@ fn hard_kill_then_fast_path_acts() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -2577,7 +3211,7 @@ fn hard_kill_releases_held_keys_mid_action() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, input, states, config);
+    let orch = test_orchestrator(backend, input, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "save".to_owned(),
@@ -2616,7 +3250,7 @@ fn external_agent_hooks_show_in_state() {
     });
     let (states, _, rx) = state_log();
     let (sink, _) = input_log();
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, Config::default());
+    let orch = test_orchestrator(Arc::new(backend), sink, states, Config::default());
     assert!(orch.register_external_agent(AgentId(40), 4));
     let shown = wait_state(&rx, |state| {
         state.agents.iter().any(|agent| agent.id == AgentId(40))
@@ -2649,7 +3283,7 @@ fn hard_kill_is_immediate_and_clears_confirm() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "delete it".to_owned(),
@@ -2679,7 +3313,7 @@ fn lockscreen_blocks_all_actions_until_unlocked() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.set_locked(true);
     orch.register_fast_command(
         CommandId(1),
@@ -2715,7 +3349,9 @@ fn lockscreen_blocks_all_actions_until_unlocked() {
         "Saved",
         &[("Saved", Rect::new(0, 0, 20, 20))],
     ));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     assert_eq!(orch.join()[0].status, WorkerStatus::Done);
 }
 
@@ -2729,7 +3365,7 @@ fn lockscreen_clears_pending_confirmation_without_acting() {
         motion: lupa_hands::motion::Preset::Instant,
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "delete it".to_owned(),
@@ -2765,7 +3401,9 @@ fn lockscreen_clears_pending_confirmation_without_acting() {
         "Deleted",
         &[("Deleted", Rect::new(0, 0, 20, 20))],
     ));
-    wait_state(&rx, |state| state.agents[0].status == "done");
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
     assert_eq!(orch.join()[0].status, WorkerStatus::Done);
 }
 
@@ -2912,7 +3550,7 @@ fn state_action_changes_publish_once_per_action_not_per_tick() {
         motion: lupa_hands::motion::Preset::Fast,
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(
         CommandId(1),
         "click",
@@ -3000,7 +3638,7 @@ fn fast_point_command_moves_hover_without_clicking() {
         })),
         ..Config::default()
     };
-    let orch = Orchestrator::new(Arc::new(backend), sink, states, config);
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
     orch.register_fast_command(CommandId(1), "point", ArgSpec::Text, FastCommand::Point);
     orch.observe(observation(
         10,
@@ -3034,7 +3672,7 @@ fn slow_point_action_moves_hover_without_clicking() {
         })),
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "where is Save".to_owned(),
@@ -3091,7 +3729,7 @@ fn slow_tool_action_toggles_tool_and_finishes() {
         tool: Some(tool.clone()),
         ..Config::default()
     };
-    let orch = Orchestrator::new(backend, sink, states, config);
+    let orch = test_orchestrator(backend, sink, states, config);
     orch.start_plan(Plan {
         workers: vec![WorkerPlan {
             request: "let me draw".to_owned(),
@@ -3109,6 +3747,477 @@ fn slow_tool_action_toggles_tool_and_finishes() {
     assert!(ops.lock().unwrap().is_empty());
     let reports = orch.join();
     assert_eq!(reports[0].status, WorkerStatus::Done);
+}
+
+#[test]
+fn lock_mid_batch_stops_remaining_ops() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&["click #1"]));
+    let (states, _, _rx) = state_log();
+    let weak_slot: Arc<Mutex<Option<std::sync::Weak<Orchestrator>>>> =
+        Arc::new(Mutex::new(None));
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let ops_clone = ops.clone();
+    let slot = weak_slot.clone();
+    let sink: Arc<dyn InputOpSink> = Arc::new(move |op: InputOp| {
+        ops_clone.lock().unwrap().push(op);
+        if let Some(orch) = slot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            orch.set_locked(true);
+        }
+    });
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = Arc::new(test_orchestrator(backend, sink, states, config));
+    *weak_slot.lock().unwrap() = Some(Arc::downgrade(&orch));
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "save".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ops.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "no op emitted");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    {
+        let ops = ops.lock().unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].kind, op::MOVE);
+        assert!(ops.iter().all(|op| op.kind != op::BUTTON_DOWN));
+    }
+    orch.stop_all();
+    assert_eq!(orch.join()[0].status, WorkerStatus::Stopped);
+}
+
+#[test]
+fn authorization_uses_immutable_origin_and_rejects_negation_or_ambiguity() {
+    let _serial = test_lock();
+    let scene = Scene {
+        screen_text: "Delete draft".to_owned(),
+        elements: vec![ElementMark {
+            id: 1,
+            text: "Delete".to_owned(),
+        }],
+    };
+    let action = Action::Click { element: 1 };
+    let missing = classify_with_origin(&action, &scene, None, None);
+    assert!(missing.risky);
+    assert!(!missing.request_authorized);
+    assert!(missing.requires_confirm(true));
+
+    for origin in [
+        "don't delete the draft",
+        "do not delete the draft",
+        "never delete it",
+        "maybe delete the draft",
+        "delete the draft?",
+        "whether to delete the draft",
+    ] {
+        let assessment = classify_with_origin(&action, &scene, Some(origin), None);
+        assert!(
+            !assessment.request_authorized,
+            "expected unauthorized: {origin:?}"
+        );
+        assert!(assessment.requires_confirm(true), "{origin:?}");
+    }
+    let allowed = classify_with_origin(&action, &scene, Some("delete the draft"), None);
+    assert!(allowed.request_authorized);
+    assert!(!allowed.requires_confirm(true));
+
+    let backend = Arc::new(FnBackend(|req: &Request, sink: &mut dyn FnMut(Token)| {
+        if req.system == PLAN_SYSTEM_PROMPT {
+            reply("worker 10 delete the draft\n", sink);
+        } else {
+            reply("click #1", sink);
+        }
+        Ok(usage())
+    }));
+    let (states, _, rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, sink, states, config);
+    orch.set_autonomous(true);
+    orch.submit("don't delete the draft", &[10]);
+    orch.observe(observation(
+        10,
+        "Delete",
+        &[("Delete", Rect::new(0, 0, 20, 20))],
+    ));
+    let pending = wait_state(&rx, |state| state.confirm.is_some());
+    assert!(ops.lock().unwrap().is_empty());
+    let id = pending.confirm.unwrap().id;
+    assert!(orch.confirm(&id, false));
+    let report = orch.join().pop().unwrap();
+    assert_eq!(report.status, WorkerStatus::Denied);
+    assert!(ops.lock().unwrap().is_empty());
+}
+
+#[test]
+fn worker_re_resolves_moved_target_before_emit() {
+    let _serial = test_lock();
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = FnBackend({
+        let entered = entered.clone();
+        let release = release.clone();
+        let calls = calls.clone();
+        move |_: &Request, sink: &mut dyn FnMut(Token)| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                entered.wait();
+                release.wait();
+                reply("click #1", sink);
+            } else {
+                reply("done", sink);
+            }
+            Ok(usage())
+        }
+    });
+    let (states, _, rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "save".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    entered.wait();
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(100, 50, 20, 20))],
+    ));
+    release.wait();
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "verifying"
+    });
+    {
+        let ops = ops.lock().unwrap();
+        let first_move = ops.iter().find(|op| op.kind == op::MOVE).unwrap();
+        assert_eq!(first_move.x, 110.0);
+        assert_eq!(first_move.y, 60.0);
+    }
+    orch.observe(observation(
+        10,
+        "Saved",
+        &[("Saved", Rect::new(100, 50, 20, 20))],
+    ));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
+    assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+}
+
+#[test]
+fn worker_replans_when_target_gone_or_changed() {
+    let _serial = test_lock();
+    let cases = [
+        observation(10, "Gone", &[]),
+        observation_kinds(
+            10,
+            "Save",
+            &[("Save", Rect::new(0, 0, 20, 20), ElementKind::Field)],
+        ),
+    ];
+    for latest in cases {
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let backend = FnBackend({
+            let entered = entered.clone();
+            let release = release.clone();
+            let calls = calls.clone();
+            move |_: &Request, sink: &mut dyn FnMut(Token)| {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    entered.wait();
+                    release.wait();
+                    reply("click #1", sink);
+                } else {
+                    reply("done", sink);
+                }
+                Ok(usage())
+            }
+        });
+        let (states, _, rx) = state_log();
+        let (sink, ops) = input_log();
+        let config = Config {
+            motion: lupa_hands::motion::Preset::Instant,
+            ..Config::default()
+        };
+        let orch = test_orchestrator(Arc::new(backend), sink, states, config);
+        orch.start_plan(Plan {
+            workers: vec![WorkerPlan {
+                request: "save".to_owned(),
+                window: 10,
+            }],
+        });
+        orch.observe(observation(
+            10,
+            "Save",
+            &[("Save", Rect::new(0, 0, 20, 20))],
+        ));
+        entered.wait();
+        orch.observe(latest);
+        release.wait();
+        wait_state(&rx, |state| {
+            !state.agents.is_empty() && state.agents[0].status == "done"
+        });
+        assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(ops.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn confirm_class_target_move_requires_reconfirmation() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&["click #1", "done"]));
+    let (states, _, rx) = state_log();
+    let (sink, ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, sink, states, config);
+    orch.start_plan_with_origin(
+        Plan {
+            workers: vec![WorkerPlan {
+                request: "delete the draft".to_owned(),
+                window: 10,
+            }],
+        },
+        Some("delete the draft".to_owned()),
+    );
+    orch.observe(observation(
+        10,
+        "Delete",
+        &[("Delete", Rect::new(0, 0, 20, 20))],
+    ));
+    let first = wait_state(&rx, |state| state.confirm.is_some())
+        .confirm
+        .unwrap()
+        .id;
+    orch.observe(observation(
+        10,
+        "Delete",
+        &[("Delete", Rect::new(100, 100, 20, 20))],
+    ));
+    assert!(orch.confirm(&first, true));
+    let second = wait_state(&rx, |state| {
+        state
+            .confirm
+            .as_ref()
+            .is_some_and(|confirm| confirm.id != first)
+    })
+    .confirm
+    .unwrap()
+    .id;
+    assert!(ops.lock().unwrap().is_empty());
+    assert!(orch.confirm(&second, true));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "verifying"
+    });
+    {
+        let ops = ops.lock().unwrap();
+        let first_move = ops.iter().find(|op| op.kind == op::MOVE).unwrap();
+        assert_eq!(first_move.x, 110.0);
+        assert_eq!(first_move.y, 110.0);
+    }
+    orch.observe(observation(
+        10,
+        "Deleted",
+        &[("Deleted", Rect::new(100, 100, 20, 20))],
+    ));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
+    assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+}
+
+#[test]
+fn worker_propagates_input_delivery_errors() {
+    let _serial = test_lock();
+    let backend = Arc::new(QueuedBackend::new(&["click #1"]));
+    let (states, _, _rx) = state_log();
+    let input = Arc::new(FailingInput {
+        attempts: AtomicUsize::new(0),
+    });
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = test_orchestrator(backend, input.clone(), states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "save".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    let report = orch.join().pop().unwrap();
+    assert_eq!(report.status, WorkerStatus::Error);
+    assert!(input.attempts.load(Ordering::SeqCst) >= 1);
+    assert!(
+        orch.state().agents[0]
+            .status
+            .contains("delivery failed")
+    );
+}
+
+#[test]
+fn worker_verifies_only_after_post_dispatch_generation() {
+    let _serial = test_lock();
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let backend = FnBackend({
+        let entered = entered.clone();
+        let release = release.clone();
+        let calls = calls.clone();
+        move |_: &Request, sink: &mut dyn FnMut(Token)| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                entered.wait();
+                release.wait();
+                reply("click #1", sink);
+            } else {
+                reply("done", sink);
+            }
+            Ok(usage())
+        }
+    });
+    let (states, _, rx) = state_log();
+    let (sink, _ops) = input_log();
+    let config = Config {
+        motion: lupa_hands::motion::Preset::Instant,
+        ..Config::default()
+    };
+    let orch = test_orchestrator(Arc::new(backend), sink, states, config);
+    orch.start_plan(Plan {
+        workers: vec![WorkerPlan {
+            request: "save".to_owned(),
+            window: 10,
+        }],
+    });
+    orch.observe(observation(
+        10,
+        "Save",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    entered.wait();
+    orch.observe(observation(
+        10,
+        "Pre-dispatch",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    release.wait();
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "verifying"
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(orch.state().agents[0].status, "verifying");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    orch.observe(observation(
+        10,
+        "Saved",
+        &[("Save", Rect::new(0, 0, 20, 20))],
+    ));
+    wait_state(&rx, |state| {
+        !state.agents.is_empty() && state.agents[0].status == "done"
+    });
+    assert_eq!(orch.join()[0].status, WorkerStatus::Done);
+}
+
+#[test]
+fn fast_early_moves_to_new_bounds_when_target_moved() {
+    let _serial = test_lock();
+    let (orch, ops, _rx, _calls) = early_fixture();
+    assert!(orch.fast_path("click sear"));
+    ops.lock().unwrap().clear();
+    orch.observe(observation(
+        10,
+        "Search",
+        &[("Search", Rect::new(100, 50, 20, 20))],
+    ));
+    assert!(orch.fast_path("click search"));
+    {
+        let ops = ops.lock().unwrap();
+        let first_move = ops.iter().find(|op| op.kind == op::MOVE).unwrap();
+        assert_eq!(first_move.x, 110.0);
+        assert_eq!(first_move.y, 60.0);
+        assert!(ops.iter().any(|op| op.kind == op::BUTTON_DOWN));
+    }
+    assert_eq!(orch.state().agents.len(), 1);
+}
+
+#[test]
+fn fast_confirm_target_move_requires_reconfirmation() {
+    let _serial = test_lock();
+    let (orch, ops, rx, _calls) = early_fixture();
+    assert!(orch.fast_path("click delete account"));
+    let first = wait_state(&rx, |state| state.confirm.is_some())
+        .confirm
+        .unwrap()
+        .id;
+    orch.observe(observation(
+        10,
+        "Search Send Settings Delete Account",
+        &[
+            ("Search", Rect::new(0, 0, 20, 20)),
+            ("Send", Rect::new(0, 40, 20, 20)),
+            ("Settings", Rect::new(0, 80, 20, 20)),
+            ("Delete Account", Rect::new(0, 200, 20, 20)),
+        ],
+    ));
+    assert!(orch.confirm(&first, true));
+    let second = wait_state(&rx, |state| {
+        state
+            .confirm
+            .as_ref()
+            .is_some_and(|confirm| confirm.id != first)
+    })
+    .confirm
+    .unwrap()
+    .id;
+    assert!(ops.lock().unwrap().is_empty());
+    assert!(orch.confirm(&second, true));
+    {
+        let ops = ops.lock().unwrap();
+        let first_move = ops.iter().find(|op| op.kind == op::MOVE).unwrap();
+        assert_eq!(first_move.x, 10.0);
+        assert_eq!(first_move.y, 210.0);
+    }
+    assert!(orch.join().is_empty());
 }
 
 #[test]
@@ -3139,4 +4248,50 @@ fn describe_action_has_readable_labels() {
     let described = describe_action(&Action::Say { text: long.clone() }, &scene);
     assert!(described.len() <= 120);
     assert!(described.ends_with("..."));
+}
+
+#[test]
+fn daemon_confirm_description_uses_catalog_summary_and_values() {
+    let catalog = lupa_mind::DaemonCatalog::parse_json(
+        r#"{"catalog": [
+            {"name": "notifications.dismissAll", "summary": "Dismiss every notification", "args": {"dismissAll": "boolean"}, "safety": "confirm"},
+            {"name": "disk.delete", "summary": "Delete a path permanently", "args": {"path": "string"}, "safety": "confirm"},
+            {"name": "network.dns", "summary": "Set DNS", "args": {"server": "string"}, "safety": "confirm"}
+        ]}"#,
+    )
+    .unwrap();
+    let scene = Scene::default();
+    assert_eq!(
+        describe_action_with_catalog(
+            &Action::Daemon {
+                name: "notifications.dismissAll".to_owned(),
+                args: r#"{"dismissAll":true}"#.to_owned(),
+            },
+            &scene,
+            Some(&catalog),
+        ),
+        "Dismiss every notification?"
+    );
+    assert_eq!(
+        describe_action_with_catalog(
+            &Action::Daemon {
+                name: "disk.delete".to_owned(),
+                args: r#"{"path":"/tmp/x"}"#.to_owned(),
+            },
+            &scene,
+            Some(&catalog),
+        ),
+        "Delete a path permanently: /tmp/x?"
+    );
+    assert_eq!(
+        describe_action_with_catalog(
+            &Action::Daemon {
+                name: "network.dns".to_owned(),
+                args: r#"{"server":"1.1.1.1"}"#.to_owned(),
+            },
+            &scene,
+            Some(&catalog),
+        ),
+        "Set DNS: 1.1.1.1?"
+    );
 }
