@@ -12,13 +12,13 @@ from pathlib import Path
 WORK = Path("/kaggle/working")
 INPUT = Path("/kaggle/input")
 SCRATCH = Path("/kaggle/temp") if Path("/kaggle/temp").exists() else WORK / "_scratch"
-MAX_TRAIN_SECONDS = int(os.environ.get("LUPA_MAX_TRAIN_SECONDS", str(3000)))
-TARGET_STEPS = int(os.environ.get("LUPA_TARGET_STEPS", "2000"))
+MAX_TRAIN_SECONDS = int(os.environ.get("LUPA_MAX_TRAIN_SECONDS", str(4200)))
+TARGET_STEPS = int(os.environ.get("LUPA_TARGET_STEPS", "3000"))
 SAVE_EVERY = int(os.environ.get("LUPA_SAVE_EVERY", "250"))
-EVAL_EVERY = int(os.environ.get("LUPA_EVAL_EVERY", "250"))
+EVAL_EVERY = int(os.environ.get("LUPA_EVAL_EVERY", "1000"))
 L2SP = float(os.environ.get("LUPA_L2SP", "0.03"))
-LR = float(os.environ.get("LUPA_LR", "3e-7"))
-OUT = WORK / "output" / "foreword_kaggle_r2"
+LR = float(os.environ.get("LUPA_LR", "4e-7"))
+OUT = WORK / "output" / "foreword_kaggle_r3"
 METRICS = WORK / "metrics.json"
 
 
@@ -291,9 +291,9 @@ def main():
     copy_resume(roots, OUT)
     weights = {
         "kokoro_train": 2, "kokoro_train_aug": 2, "piper_train": 2, "piper_train_aug": 2,
-        "targeted_kokoro_train": 3, "targeted_kokoro_aug": 3, "targeted_piper_train": 3, "targeted_piper_aug": 3,
-        "targeted2_kokoro_train": 5, "targeted2_kokoro_aug": 5, "targeted2_piper_train": 5, "targeted2_piper_aug": 5,
-        "targeted3_kokoro_train": 7, "targeted3_kokoro_aug": 7, "targeted3_piper_train": 7, "targeted3_piper_aug": 7,
+        "targeted_kokoro_train": 2, "targeted_kokoro_aug": 2, "targeted_piper_train": 2, "targeted_piper_aug": 2,
+        "targeted2_kokoro_train": 2, "targeted2_kokoro_aug": 2, "targeted2_piper_train": 2, "targeted2_piper_aug": 2,
+        "targeted3_kokoro_train": 2, "targeted3_kokoro_aug": 2, "targeted3_piper_train": 2, "targeted3_piper_aug": 2,
     }
     data_args = []
     for name, w in weights.items():
@@ -301,6 +301,10 @@ def main():
         if not d.is_dir():
             raise RuntimeError(f"missing command dataset {d}")
         data_args += ["--data", f"{d}:{w}"]
+    gen_clean = find_asset_dir(roots, "gen_kokoro_train", ["manifest.jsonl"])
+    gen_aug = find_asset_dir(roots, "gen_kokoro_aug", ["manifest.jsonl"])
+    for d in (gen_clean, gen_aug):
+        data_args += ["--data", f"{d}:2"]
     for stem, d in libri_dirs:
         w = 2 if "other" in stem else 1
         data_args += ["--data", f"{d}:{w}"]

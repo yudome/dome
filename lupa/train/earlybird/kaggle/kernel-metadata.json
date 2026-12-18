@@ -13,7 +13,8 @@
     "yyyumeniku/lupa-foreword-lupa-data",
     "fredrelec/train-other-500",
     "ujjvalpatel1003/librispeech-100h",
-    "yyyumeniku/lupa-foreword-lupa-r2-init"
+    "yyyumeniku/lupa-foreword-lupa-r2-init",
+    "yyyumeniku/lupa-foreword-lupa-r3-data"
   ],
   "competition_sources": [],
   "kernel_sources": [],
