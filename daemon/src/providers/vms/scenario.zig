@@ -43,6 +43,7 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, repo: []const u8, scena
 		try writer.writeAll(",\"from\":");
 		try std.json.Stringify.encodeJsonString(from, .{}, writer);
 	}
+	if (json.flag(args, "dev") or json.flag(context, "dev")) try writer.writeAll(",\"dev\":true");
 	try writer.writeAll("}");
 
 	_ = try caller.call("create", (try json.parse(allocator, create_args.written())).value, allocator);
@@ -162,9 +163,11 @@ fn failure(allocator: Allocator, index: usize, step: json.Value, err: []const u8
 const Fake = struct {
 	log: std.Io.Writer.Allocating,
 	code: i64,
+	dev: bool = false,
 
 	fn call(context: *anyopaque, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const self: *Fake = @ptrCast(@alignCast(context));
+		if (std.mem.eql(u8, method, "create")) self.dev = json.flag(args, "dev");
 		try self.log.writer.print("{s}:{s};", .{ method, json.textAt(args, "name") });
 		return std.fmt.allocPrint(allocator, "{{\"code\":{d}}}", .{self.code});
 	}
@@ -180,8 +183,30 @@ test "a passing scenario creates, runs its steps and destroys the vm" {
 	const args = (try json.parse(a, "{}")).value;
 
 	const out = try run(std.testing.io, a, caller, "/repo", "demo", args, body);
+	try std.testing.expect(!fake.dev);
 	try std.testing.expectEqualStrings("create:demo;exec:demo;destroy:demo;", fake.log.written());
 	try std.testing.expect(std.mem.indexOf(u8, out, "\"ok\":true,\"kept\":false") != null);
+}
+
+test "a dev scenario passes dev to create like vm create --dev" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var fake: Fake = .{ .log = .init(a), .code = 0 };
+	const caller: Caller = .{ .context = &fake, .callFn = Fake.call };
+	const body = "{\"context\":{\"cores\":2,\"mem\":1024},\"steps\":[]}";
+	const args = (try json.parse(a, "{\"dev\":true}")).value;
+
+	const out = try run(std.testing.io, a, caller, "/repo", "demo", args, body);
+	try std.testing.expect(fake.dev);
+	try std.testing.expectEqualStrings("create:demo;destroy:demo;", fake.log.written());
+	try std.testing.expect(std.mem.indexOf(u8, out, "\"ok\":true,\"kept\":false") != null);
+
+	var context_fake: Fake = .{ .log = .init(a), .code = 0 };
+	const context_caller: Caller = .{ .context = &context_fake, .callFn = Fake.call };
+	const context_args = (try json.parse(a, "{}")).value;
+	_ = try run(std.testing.io, a, context_caller, "/repo", "demo", context_args, "{\"context\":{\"cores\":2,\"mem\":1024,\"dev\":true},\"steps\":[]}");
+	try std.testing.expect(context_fake.dev);
 }
 
 test "a wrong exit code stops the scenario and keeps the vm" {
