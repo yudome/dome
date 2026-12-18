@@ -7,7 +7,7 @@ use lupa_core::proto::MediaDesc;
 use lupa_eyes::{ElementKind, Rect};
 use serde::{Deserialize, Serialize};
 
-pub const PROTO_VERSION: u32 = 1;
+pub const PROTO_VERSION: u32 = 2;
 pub const AUDIO_CHUNK: usize = 640;
 pub const AUDIO_RATE: u32 = 16_000;
 pub const FEEDBACK_CAPACITY: usize = 128;
@@ -38,6 +38,13 @@ pub struct AudioFrame {
 
 const _: () = assert!(std::mem::size_of::<AudioFrame>() == 8 + AUDIO_CHUNK * 4);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OmniUsage {
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FeedbackEvent {
@@ -49,6 +56,7 @@ pub struct FeedbackEvent {
     pub rect: [i32; 4],
     pub text_len: u32,
     pub reserved: u32,
+    pub usage: [u64; 3],
     pub text: [u8; EVENT_TEXT_MAX],
 }
 
@@ -63,6 +71,7 @@ impl FeedbackEvent {
             rect: [0; 4],
             text_len: 0,
             reserved: 0,
+            usage: [0; 3],
             text: [0; EVENT_TEXT_MAX],
         }
     }
@@ -137,6 +146,16 @@ impl FeedbackEvent {
         ev
     }
 
+    pub fn omni_answer_with_usage(id: u64, text: &str, usage: OmniUsage, t_ns: u64) -> Self {
+        let mut ev = Self::omni_answer(id, text, t_ns);
+        ev.usage = [
+            usage.input_tokens,
+            usage.cached_tokens,
+            usage.output_tokens,
+        ];
+        ev
+    }
+
     pub fn omni_token(text: &str, t_ns: u64) -> Self {
         Self::base(EVENT_OMNI_TOKEN, t_ns).put_text(text)
     }
@@ -188,6 +207,11 @@ impl FeedbackEvent {
             EVENT_OMNI_ANSWER => EngineEvent::OmniAnswer {
                 id: self.seq,
                 text: self.get_text(),
+                usage: OmniUsage {
+                    input_tokens: self.usage[0],
+                    cached_tokens: self.usage[1],
+                    output_tokens: self.usage[2],
+                },
             },
             EVENT_OMNI_TOKEN => EngineEvent::OmniToken {
                 text: self.get_text(),
@@ -260,6 +284,7 @@ pub enum EngineEvent {
     OmniAnswer {
         id: u64,
         text: String,
+        usage: OmniUsage,
     },
     OmniToken {
         text: String,
@@ -736,7 +761,31 @@ mod tests {
             FeedbackEvent::omni_answer(7, "yes", 19).decode().unwrap(),
             EngineEvent::OmniAnswer {
                 id: 7,
-                text: "yes".to_string()
+                text: "yes".to_string(),
+                usage: OmniUsage::default(),
+            }
+        );
+        assert_eq!(
+            FeedbackEvent::omni_answer_with_usage(
+                8,
+                "ok",
+                OmniUsage {
+                    input_tokens: 10,
+                    cached_tokens: 4,
+                    output_tokens: 2,
+                },
+                20,
+            )
+            .decode()
+            .unwrap(),
+            EngineEvent::OmniAnswer {
+                id: 8,
+                text: "ok".to_string(),
+                usage: OmniUsage {
+                    input_tokens: 10,
+                    cached_tokens: 4,
+                    output_tokens: 2,
+                },
             }
         );
         assert_eq!(

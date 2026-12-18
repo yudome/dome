@@ -232,7 +232,7 @@ fn engine_binary_gemma_audio_crop_question_cpu() {
     let deadline = Instant::now() + Duration::from_secs(240);
     let answer = loop {
         match events.recv_timeout(Duration::from_millis(500)) {
-            Some(EngineEvent::OmniAnswer { id: 1, text }) => break text,
+            Some(EngineEvent::OmniAnswer { id: 1, text, .. }) => break text,
             Some(_) => {}
             None => assert!(Instant::now() < deadline, "timed out waiting for answer"),
         }

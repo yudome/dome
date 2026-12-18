@@ -144,10 +144,7 @@ fn gpu_free_mb() -> Result<u64, String> {
 }
 
 fn marker_present() -> bool {
-    let home = std::env::var_os("HOME").unwrap_or_else(|| ".".into());
-    Path::new(&home)
-        .join("lupa-data/train/gemma/runs/TRAINING")
-        .exists()
+    lupa_core::paths::train().join("gemma/runs/TRAINING").exists()
 }
 
 fn temp_dir() -> Result<PathBuf, String> {
@@ -237,7 +234,7 @@ fn run_case(
             return Err(format!("ask {id} timed out"));
         }
         match events.recv_timeout(remaining.min(Duration::from_millis(500))) {
-            Some(EngineEvent::OmniAnswer { id: got, text }) if got == id => break text,
+            Some(EngineEvent::OmniAnswer { id: got, text, .. }) if got == id => break text,
             Some(_) => {}
             None if Instant::now() >= deadline => return Err(format!("ask {id} timed out")),
             None => {}

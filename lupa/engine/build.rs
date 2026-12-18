@@ -8,17 +8,8 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed=LUPA_LLAMA_MTMD_DIR");
     println!("cargo:rerun-if-env-changed=LUPA_DATA");
-    let root = std::env::var_os("LUPA_LLAMA_MTMD_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("LUPA_DATA")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                        .join("lupa-data")
-                })
-                .join("runtime/llama-mtmd")
-        });
+    println!("cargo:rerun-if-env-changed=HOME");
+    let root = lupa_core::paths::llama_mtmd();
     let bin = root.join("build/bin");
     if bin.join("libllama.so").exists() {
         println!("cargo:rustc-link-arg=-Wl,--disable-new-dtags");

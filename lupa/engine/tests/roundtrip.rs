@@ -11,7 +11,7 @@ use lupa_engine::{
     Residency, ServerHandle,
 };
 use lupa_eyes::{Detected, ElementKind, Ep, Rect, Rgba};
-use lupa_omni::VramEstimate;
+use lupa_omni::{AskUsage, VramEstimate};
 use lupa_stream::{CancelFlag, DecodeStatus, KvPolicy, TokenGroupItem};
 
 struct FakeOmniVram {
@@ -340,7 +340,11 @@ impl OmniBackend for FakeOmni {
         Ok(())
     }
 
-    fn ask_with(&mut self, question: &str, grammar: Option<&str>) -> Result<String, String> {
+    fn ask_with(
+        &mut self,
+        question: &str,
+        grammar: Option<&str>,
+    ) -> Result<(String, AskUsage), String> {
         self.state
             .omni_asks
             .lock()
@@ -351,7 +355,14 @@ impl OmniBackend for FakeOmni {
             .lock()
             .unwrap()
             .push(grammar.map(str::to_string));
-        Ok(format!("answer:{question}"))
+        Ok((
+            format!("answer:{question}"),
+            AskUsage {
+                input_tokens: 5,
+                cached_tokens: 2,
+                output_tokens: 3,
+            },
+        ))
     }
 
     fn set_token_sink(&mut self, sink: Option<lupa_engine::OmniSink>) {
@@ -784,9 +795,17 @@ fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
         matches!(event, EngineEvent::OmniAnswer { id: 42, .. })
     });
     match answer {
-        EngineEvent::OmniAnswer { id, text } => {
+        EngineEvent::OmniAnswer { id, text, usage } => {
             assert_eq!(id, 42);
             assert_eq!(text, "answer:what is up?");
+            assert_eq!(
+                usage,
+                lupa_engine::OmniUsage {
+                    input_tokens: 5,
+                    cached_tokens: 2,
+                    output_tokens: 3,
+                }
+            );
         }
         other => panic!("expected OmniAnswer, got {other:?}"),
     }
@@ -799,7 +818,7 @@ fn omni_roundtrip_text_image_audio_ask_decode_and_cut() {
         matches!(event, EngineEvent::OmniAnswer { id: 43, .. })
     });
     match answer {
-        EngineEvent::OmniAnswer { id, text } => {
+        EngineEvent::OmniAnswer { id, text, .. } => {
             assert_eq!(id, 43);
             assert_eq!(text, "answer:grammar ask");
         }

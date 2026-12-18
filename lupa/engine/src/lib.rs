@@ -17,8 +17,8 @@ pub use placement::{
 };
 pub use process::{ProcessServer, worker_exe};
 pub use protocol::{
-    AudioFrame, Command, EmbedVectors, EngineEvent, EngineStatus, FeedbackEvent, Listen, Placement,
-    Placements, Residency, Response, VramStatus,
+    AudioFrame, Command, EmbedVectors, EngineEvent, EngineStatus, FeedbackEvent, Listen, OmniUsage,
+    Placement, Placements, Residency, Response, VramStatus,
 };
 pub use server::{EngineConfig, EngineServer, ServerHandle, worker_run};
 

@@ -77,7 +77,11 @@ pub trait OmniBackend {
     fn push_image(&mut self, t_ns: u64, rgba: &[u8], width: u32, height: u32)
     -> Result<(), String>;
     fn push_text(&mut self, t_ns: u64, text: &str) -> Result<(), String>;
-    fn ask_with(&mut self, question: &str, grammar: Option<&str>) -> Result<String, String>;
+    fn ask_with(
+        &mut self,
+        question: &str,
+        grammar: Option<&str>,
+    ) -> Result<(String, lupa_omni::AskUsage), String>;
     fn set_token_sink(&mut self, sink: Option<OmniSink>);
     fn take_errors(&mut self) -> Vec<String>;
 }
@@ -525,17 +529,23 @@ impl OmniBackend for RealOmni {
             .push_text(t_ns, text)
     }
 
-    fn ask_with(&mut self, question: &str, grammar: Option<&str>) -> Result<String, String> {
-        self.model
+    fn ask_with(
+        &mut self,
+        question: &str,
+        grammar: Option<&str>,
+    ) -> Result<(String, lupa_omni::AskUsage), String> {
+        let result = self
+            .model
             .as_ref()
             .ok_or_else(|| "omni is not loaded".to_string())?
-            .ask_with(
+            .ask_with_usage(
                 question,
                 lupa_omni::AskOptions {
                     grammar: grammar.map(str::to_string),
                     max_new: 0,
                 },
-            )
+            )?;
+        Ok((result.text, result.usage))
     }
 
     fn set_token_sink(&mut self, sink: Option<OmniSink>) {

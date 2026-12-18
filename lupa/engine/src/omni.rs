@@ -11,7 +11,7 @@ use lupa_stream::{
 use rustix::event::{PollFd, PollFlags};
 
 use crate::backends::{OmniBackend, OmniSink};
-use crate::protocol::{AUDIO_RATE, AudioFrame, FeedbackEvent, Placements};
+use crate::protocol::{AUDIO_RATE, AudioFrame, FeedbackEvent, OmniUsage, Placements};
 use crate::server::{Activity, CommandQueue, EventEmitter, poll_retry};
 
 pub(crate) enum OmniCmd {
@@ -456,13 +456,18 @@ impl OmniWorker {
         }
         self.asking = true;
         self.update_busy();
-        let answer = self.backend.ask_with(question, grammar).unwrap_or_default();
+        let (answer, usage) = self.backend.ask_with(question, grammar).unwrap_or_default();
+        let usage = OmniUsage {
+            input_tokens: usage.input_tokens,
+            cached_tokens: usage.cached_tokens,
+            output_tokens: usage.output_tokens,
+        };
         let _ = self.backend.take_errors();
         self.asking = false;
         self.update_busy();
         self.activity.touch_omni();
         self.emitter
-            .emit(FeedbackEvent::omni_answer(id, &answer, now_ns()));
+            .emit(FeedbackEvent::omni_answer_with_usage(id, &answer, usage, now_ns()));
     }
 
     fn next_timeout(&self, now: u64) -> Option<Duration> {
