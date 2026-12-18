@@ -244,31 +244,67 @@ The rest of quickshell is the Qt Quick scene graph and its driver: about 35MB NV
 
 ## Hands typing and clicks, measured 2026-12-17
 
-`hands.wpm` types a checked-in 2018-word public-domain excerpt from *Alice's Adventures in Wonderland* (Project Gutenberg #11, ASCII-normalized, `lupa/bench/fixtures/wpm.txt`). WPM is correct characters ÷ 5 per minute, extrapolated to 60s from the elapsed time measured on target key events. `max` submits one text op per sentence in one batch; `deliberate`, `balanced`, `fast` and `instant` split the corpus into per-sentence move+type actions using each lupa `Preset` between two anchors. `hands.wpm.accuracy` gates the worst lupa row at ≥99.9% characters; throughput is reported, never gated. `hands.clicks_per_min` counts complete raw wl_pointer press+release pairs received by the target; the target has no double-click recognizer and no `Op::Double` is used, so rapid clicks are not merged. Its random cases move to uniform targets across the window margin and hit when the press is inside a 48x48 rect; `hands.clicks_per_min.accuracy` gates lupa at 100% hits. wtype is typing-only, wlrctl is the click reference, and ydotool is skipped in the sandbox because uinput would hit the host.
+`hands.wpm` types a checked-in 2018-word public-domain excerpt from *Alice's Adventures in Wonderland* (Project Gutenberg #11, ASCII-normalized, `lupa/bench/fixtures/wpm.txt`). WPM is correct characters ÷ 5 per minute, extrapolated to 60s from the elapsed time measured on target key events. `max` submits one text op per sentence in one batch. lupa-hands exposes `Preset` only for move/drag ops; `Batch::type_text` has no typing-pace option and the plugin drains queued commands without waiting on timestamps, so motion presets do not pace typing and only one lupa WPM row is reported. `hands.wpm.accuracy` gates the worst lupa row at ≥99.9% characters; throughput is reported, never gated. `hands.clicks_per_min` counts complete raw wl_pointer press+release pairs received by the target; the target has no double-click recognizer and no `Op::Double` is used, so rapid clicks are not merged. Realistic random clicks measure wall time from the first op submit to the last release at the target and report mean `move ms` from the first target motion event of each move to its click release. Random targets are uniform in the window margin and hit when the press is inside a 48x48 rect; `hands.clicks_per_min.accuracy` gates lupa at 100% hits. wtype is typing-only, wlrctl is the click reference, and ydotool is skipped in the sandbox because uinput would hit the host.
 
 Rerun: `cargo build --release -p lupa-bench --manifest-path lupa/Cargo.toml`, then in a sandbox (`yudae vm create --sandbox`) run `cd ~/dotfiles/lupa && LUPA_BENCH_SANDBOX=1 ./target/release/lupa-bench --filter hands`, then destroy the sandbox. Sandbox, 10s per lupa WPM row:
 
 | tool | variant | WPM | char accuracy |
 | --- | --- | ---: | ---: |
-| lupa | max | 1,127,329 | 100.00% |
-| lupa | deliberate | 922,896 | 100.00% |
-| lupa | balanced | 958,569 | 100.00% |
-| lupa | fast | 1,158,937 | 100.00% |
-| lupa | instant | 1,214,963 | 100.00% |
-| wtype | max | 2,790 | 100.00% |
-| wlrctl | max | 207,769 | 100.00% |
+| lupa | max | 1425482.7 | 100.00% |
+| wtype | max | 2673.4 | 100.00% |
+| wlrctl | max | 219253.1 | 100.00% |
 | ydotool | max | n/a | skipped (uinput hits host) |
 
-| tool | mode | clicks/min | hit accuracy |
-| --- | --- | ---: | ---: |
-| lupa | fixed max | 5,280,845 | 100.00% |
-| lupa | random deliberate | 95,597 | 100.00% |
-| lupa | random balanced | 144,871 | 100.00% |
-| lupa | random fast | 255,702 | 100.00% |
-| lupa | random instant | 1,697,178 | 100.00% |
-| wlrctl | fixed max | 63,217 | 100.00% |
-| wlrctl | random | 27,298 | 100.00% |
-| wtype | n/a | typing only | - |
+| tool | mode | clicks/min | hit accuracy | move ms |
+| --- | --- | ---: | ---: | ---: |
+| lupa | fixed max | 5746602.6 | 100.00% | - |
+| lupa | random deliberate | 98389.2 | 100.00% | 0.327 |
+| lupa | random balanced | 153127.8 | 100.00% | 0.200 |
+| lupa | random fast | 264321.1 | 100.00% | 0.110 |
+| lupa | random instant | 1572999.5 | 100.00% | 0.011 |
+| wlrctl | fixed max | 58183.5 | 100.00% | - |
+| wlrctl | random | 29887.2 | 100.00% | 1.033 |
+| wtype | n/a | typing only | - | - |
+
+## Agent games, harness built 2026-12-17
+
+`lupa/bench/games/` holds one GTK3/Python harness (window, monotonic clock, JSONL event log, `NO_AT_BRIDGE=1` a11y-dark pixels mode) and four modules: `aim` (60s, 12x12 grid, one lit cell, next lit on hit), `balloons` (four drifting targets, pop/respawn), `2048` (standard arrow rules) and `typing` (sentence read from the window, monkeytype-like WPM, accuracy and perception delay). Bench cases `agent.aim`, `agent.balloons`, `agent.2048` and `agent.typing` run lupa end to end through the typed request path (`yudae call lupa send ...`) in a11y and pixels modes and read the event log; there is no oracle player. They require `LUPA_BENCH_MODEL=opencode/<free model>` and skip otherwise, so local Gemma runs are off until enabled. `LUPA_BENCH_PERCEPTION=a11y|pixels|both` selects modes.
+
+[OpenAI’s Skydive evaluation](https://openai.com/index/meet-skydive/#a-new-era-of-computing) shows a 16×16 grid. The [final scorecard at 1:00](https://player.vimeo.com/video/1255220650?h=bb4965e9e1#t=60s) reports 60-second hit counts and **mean** reaction times:
+
+| player | hits/min | avg reaction |
+| --- | ---: | ---: |
+| Skydive Default | 210 | 276 ms |
+| Skydive Fastest | 322 | 178 ms |
+
+`agent.aim` requires **>322 hits/min**, **≥95%** hits per click and **<178 ms** p50 target-to-hit time. Lupa uses a smaller grid and applies the published mean as a median cutoff, so passing does not establish a faster mean.
+
+`agent.typing` requires **>120 end-to-end WPM** and **≥99%** correct typed characters. I found no Skydive WPM in OpenAI’s evaluation. The human reference comes from [Dhakal et al., CHI 2018](https://doi.org/10.1145/3173574.3174220), whose fastest transcription participants reached 120 WPM or more. Lupa divides correct characters by five and by elapsed minutes summed from sentence display to completion or last input. The separate first-to-last-key rate is diagnostic.
+
+Every selected mode must pass independently. The summary records the lowest rate, or zero if a mode lacks data, fails to run or misses an accuracy or reaction cutoff. Detail rows retain raw rates. Preflight skips produce no gate checks. Balloons and 2048 remain ungated.
+
+For timed work the model can choose `watch click "prefix"` or `watch type #N "prefix"`. The worker checks each new observation in the same window, skips unchanged matches and classifies every concrete action. An ambiguous text source, missing match, timeout or confirmation requirement returns control to the planner. Watches expire after the requested duration or 60 seconds, whichever is shorter. A watch is one planner step, not one hit. The game JSONL is the source of hit and character counts.
+
+Build from `lupa/` with `cargo build --release -p lupa-cli -p lupa-engine -p lupa-bench`. In a fresh sandbox, load the existing Lupa plugin and start the rebuilt `lupa serve` with `LUPA_BRAIN=opencode-go/subq-savant-1.4-free` and the release directory first in `PATH`. Set `LUPA_ENGINE_BIN` and `LUPA_ENGINE_WORKER` to the corresponding release binaries and use a fresh `LUPA_ENGINE_SOCKET`. Run one case per server: a reused window ID exposed a stale accessibility tree in a subsequent pixels run. For example:
+
+```
+LUPA_BENCH_SANDBOX=1 LUPA_BENCH_MODEL=opencode-go/subq-savant-1.4-free \
+  LUPA_BENCH_CMD_SOCKET="$XDG_RUNTIME_DIR/lupa-cmd.sock" LUPA_BENCH_PERCEPTION=a11y \
+  ./target/release/lupa-bench --filter agent.aim --json
+```
+
+Repeat with `pixels` and `agent.typing`. Keep `$TMPDIR/lupa-agent-*.jsonl` before destroying the sandbox. The command socket sends the same typed request directly to the rebuilt app rather than a separately supervised installation.
+
+## Latency gates, measured 2026-12-17
+
+Host RTX 3070 with Gemma 4 E2B Q4_0 (`n_gpu_layers=999`, held under `flock ~/lupa-data/gpu.lock`), and the sandbox GTK harness windows for AT-SPI. `mind.first_motion` is a one-token ask on the slow-path prompt (`lupa_mind::build_request` question + action grammar), `mind.action` is `lupa_agent::think` with the EngineBackend question format, `mind.grounding` is an engine `send_omni_frame` of a rendered 900×650 UI followed by the grounding prompt/grammar, and `a11y.snapshot` is `A11yReader::snapshot` plus `ElementIndex::ingest_accessibility` on the four GTK game windows (15 samples per game, 2 warmups; an earlier quiet-host run measured p50 4.745 ms / p99 57.141 ms, the table keeps the later slower host run). Gates are measured p99 plus margin, rounded up to the next 10 ms: 25% for GPU model steps, 50% for cross-process AT-SPI/D-Bus.
+
+| metric | samples | p50 | p99 | margin | gate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `a11y.snapshot` | 60 | 8.506 ms | 121.846 ms | +50% → 190 ms | <= 190 ms |
+| `mind.first_motion` | 20 | 91.289 ms | 112.078 ms | +25% → 150 ms | <= 150 ms (p99), <= 700 ms (p50 plan gate) |
+| `mind.action` | 20 | 229.875 ms | 288.304 ms | +25% → 370 ms | <= 370 ms |
+| `mind.grounding` | 10 | 810.621 ms | 1133.667 ms | +25% → 1420 ms | <= 1420 ms |
 
 ## Rules
 
