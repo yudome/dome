@@ -55,7 +55,7 @@ def build(n, seed):
             cmd = body.split()[0] if body.split()[0] in VERBS else "click"
         elif kind == "app":
             body = rng.choice(T_APP).format(a=rng.choice(APPS2))
-            cmd = "open"
+            cmd = "close" if body.startswith("close ") else ("switch" if body.startswith("switch to ") else "open")
         elif kind == "type":
             body = rng.choice(T_TYPE).format(x=rng.choice(TYPE2))
             cmd = "type"

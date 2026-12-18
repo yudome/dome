@@ -40,7 +40,7 @@ def build(n, seed):
         elif kind == "app":
             app = rng.choice(["librewolf", "thunderbird", "firefox", "pdf viewer", "browser", "terminal", "chrome", "settings"])
             body = rng.choice(["open {a}", "close {a}", "switch to {a}", "launch {a}", "go back to {a}", "open {a} now"]).format(a=app)
-            cmd = "open"
+            cmd = "close" if body.startswith("close ") else ("switch" if body.startswith("switch to ") else "open")
         elif kind == "type":
             body = rng.choice(["type {x}", "type {x} now", "please type {x}", "write {x}", "type out {x}", "type the text {x}"]).format(x=rng.choice(TYPES))
             cmd = "type"

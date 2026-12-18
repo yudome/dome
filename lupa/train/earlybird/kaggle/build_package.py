@@ -26,6 +26,7 @@ SYNTH = [
     "targeted3_kokoro_train", "targeted3_kokoro_aug", "targeted3_piper_train", "targeted3_piper_aug",
 ]
 GEN = ["gen_kokoro_train", "gen_kokoro_aug"]
+R5 = ["targeted4_kokoro_train", "targeted4_kokoro_aug"]
 HELDOUT = ["lupa_cmd_test", "lupa_cmd_test_noisy", "lupa_cmd_test_piper", "libri_test_clean", "libri_test_other"]
 LIBRI = [
     "libri_train_clean_a", "libri_train_clean_b", "libri_train_clean_c", "libri_train_clean_d", "libri_train_clean_e",
@@ -63,6 +64,8 @@ def build(pkg_dir=PKG):
         entries.append((DATA / name, f"data/{name}"))
     for name in GEN:
         entries.append((WORK / "data_r3" / name, f"data/{name}"))
+    for name in R5:
+        entries.append((WORK / "data_r5" / name, f"data/{name}"))
     entries.append((DATA / "internal_dev", "data/internal_dev"))
     entries.append((DATA / "split.json", "data/split.json"))
     for name in HELDOUT:

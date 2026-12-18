@@ -526,14 +526,14 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--parity-audio", default="")
     ap.add_argument("--bench-audio", default="")
-    ap.add_argument("--no-quantize", action="store_true")
+    ap.add_argument("--quantize", action="store_true")
     a = ap.parse_args()
     export_graphs(a.model, a.out)
     for n in ("encoder_step.onnx", "cross_kv.onnx", "decoder_step.onnx"):
         print(f"{n} {os.path.getsize(os.path.join(a.out, n))/1e6:.2f} MB")
     if a.parity_audio:
         parity_check(a.model, a.out, a.parity_audio)
-    if not a.no_quantize:
+    if a.quantize:
         quantize_models(a.out)
     if a.bench_audio:
         bench(a.out, a.bench_audio)

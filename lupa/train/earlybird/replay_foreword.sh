@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-LUPA_DATA="${LUPA_DATA:-$HOME/lupa-data}"
-ROOT="${LUPA_EARLYBIRD_DIR:-$LUPA_DATA/train/earlybird}"
+lupa_path() {
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths; print(getattr(paths, sys.argv[2])())' "$HERE/.." "$1"
+}
+DATA_ROOT="$(lupa_path data)"
+TRAIN_ROOT="$(lupa_path train)"
+ROOT="${LUPA_EARLYBIRD_DIR:-$TRAIN_ROOT/earlybird}"
 VENV="$ROOT/venv"
 INIT="${LUPA_REPLAY_INIT:-$ROOT/runs/fw_stage8/step500}"
 OUT="${LUPA_REPLAY_OUT:-$ROOT/runs/fw_replay}"
 STEPS="${LUPA_REPLAY_STEPS:-800}"
 LR="${LUPA_REPLAY_LR:-2e-7}"
-export HF_HOME="${HF_HOME:-$LUPA_DATA/train/hf}"
+export HF_HOME="${HF_HOME:-$TRAIN_ROOT/hf}"
 export TOKENIZERS_PARALLELISM=false
-export TMPDIR="${TMPDIR:-$LUPA_DATA/tmp}"
+export TMPDIR="${TMPDIR:-$DATA_ROOT/tmp}"
 exec "$VENV/bin/python" "$HERE/train.py" "$OUT" --init "$INIT" \
   --data "$ROOT/data/kokoro_train:4" --data "$ROOT/data/kokoro_train_aug:4" \
   --data "$ROOT/data/piper_train:4" --data "$ROOT/data/piper_train_aug:4" \

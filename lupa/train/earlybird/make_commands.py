@@ -93,7 +93,12 @@ def build(n, seed, voices_heldout=False):
                 "bring up {a}", "show me {a}", "switch to {a} please",
             ])
             body = templ.format(a=app)
-            command = "switch" if templ.startswith("switch") else "open"
+            if templ.startswith("switch"):
+                command = "switch"
+            elif templ.startswith("close"):
+                command = "close"
+            else:
+                command = "open"
         elif kind == "type":
             text = rng.choice(TYPE_TEXTS)
             templ = rng.choice([

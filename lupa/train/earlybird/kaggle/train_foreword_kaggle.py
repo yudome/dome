@@ -13,12 +13,12 @@ WORK = Path("/kaggle/working")
 INPUT = Path("/kaggle/input")
 SCRATCH = Path("/kaggle/temp") if Path("/kaggle/temp").exists() else WORK / "_scratch"
 MAX_TRAIN_SECONDS = int(os.environ.get("LUPA_MAX_TRAIN_SECONDS", str(2400)))
-TARGET_STEPS = int(os.environ.get("LUPA_TARGET_STEPS", "4000"))
+TARGET_STEPS = int(os.environ.get("LUPA_TARGET_STEPS", "3000"))
 SAVE_EVERY = int(os.environ.get("LUPA_SAVE_EVERY", "250"))
 EVAL_EVERY = int(os.environ.get("LUPA_EVAL_EVERY", "1000"))
 L2SP = float(os.environ.get("LUPA_L2SP", "0.03"))
 LR = float(os.environ.get("LUPA_LR", "4e-7"))
-OUT = WORK / "output" / "foreword_kaggle_r4"
+OUT = WORK / "output" / "foreword_kaggle_r5"
 METRICS = WORK / "metrics.json"
 
 
@@ -272,10 +272,7 @@ def main():
         log("devices", [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())])
     roots = extract_inputs()
     code_dir = find_asset_dir(roots, "code", ["train.py", "lib.py"])
-    try:
-        init_dir = find_asset_dir(roots, "step3000", ["config.json", "model.safetensors"])
-    except RuntimeError:
-        init_dir = find_asset_dir(roots, "init", ["config.json", "model.safetensors"])
+    init_dir = find_asset_dir(roots, "r4-step2000", ["config.json", "model.safetensors"])
     stock_dir = find_asset_dir(roots, "stock", ["config.json", "model.safetensors"])
     libri_dir = find_asset_dir(roots, "libri", ["libri_train_clean_a.jsonl"])
     cmd_data = find_asset_dir(roots, "data", ["kokoro_train/manifest.jsonl"])
@@ -305,6 +302,11 @@ def main():
     gen_aug = find_asset_dir(roots, "gen_kokoro_aug", ["manifest.jsonl"])
     for d in (gen_clean, gen_aug):
         data_args += ["--data", f"{d}:4"]
+    for name, w in {"targeted4_kokoro_train": 6, "targeted4_kokoro_aug": 6}.items():
+        d = cmd_data / name
+        if not d.is_dir():
+            raise RuntimeError(f"missing command dataset {d}")
+        data_args += ["--data", f"{d}:{w}"]
     dev_dir = find_asset_dir(roots, "internal_dev", ["manifest.jsonl"])
     for stem, d in libri_dirs:
         w = 2 if "other" in stem else 1
