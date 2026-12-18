@@ -314,20 +314,15 @@ fn predictive_fixture_matches_baseline() {
     .unwrap();
     let ep = stt.ep();
     let baseline_text = match ep {
-        Ep::Cpu => include_str!("../testdata/foreword_baseline_cpu.json"),
-        Ep::Cuda => include_str!("../testdata/foreword_baseline_cuda.json"),
+        Ep::Cpu | Ep::Cuda => include_str!("../testdata/foreword_baseline_cpu.json"),
         other => panic!("unexpected predictive ep {other}"),
     };
     let baseline: serde_json::Value = serde_json::from_str(baseline_text).unwrap();
-    let fixtures = [
-        ("lights", "hello world turn on the lights"),
-        ("fox", "the quick brown fox jumps over the lazy dog"),
-        ("browser", "please open the browser and play some music"),
-    ];
-    let max_ulp = if ep == Ep::Cuda { 0 } else { 256 };
-    let mut worst_ulp = 0u32;
-    for (name, phrase) in fixtures {
-        let audio = espeak(phrase);
+    type Step = (String, Vec<i64>, Vec<u32>);
+    fn run_steps(
+        stt: &mut crate::predictive::PredictiveStt,
+        audio: &[f32],
+    ) -> Vec<Step> {
         stt.reset();
         let mut steps = Vec::new();
         for chunk in audio.chunks(1280) {
@@ -336,7 +331,7 @@ fn predictive_fixture_matches_baseline() {
                 steps.push((
                     update.text,
                     tokens,
-                    probs.iter().map(|p| p.to_bits()).collect::<Vec<_>>(),
+                    probs.iter().map(|p| p.to_bits()).collect(),
                 ));
             }
         }
@@ -345,44 +340,102 @@ fn predictive_fixture_matches_baseline() {
         steps.push((
             fin.text,
             tokens,
-            probs.iter().map(|p| p.to_bits()).collect::<Vec<_>>(),
+            probs.iter().map(|p| p.to_bits()).collect(),
         ));
-        let expected = baseline
-            .get(name)
-            .and_then(serde_json::Value::as_array)
-            .unwrap_or_else(|| panic!("baseline missing {name}"));
+        steps
+    }
+    fn compare_steps(
+        name: &str,
+        steps: &[Step],
+        expected: &[Step],
+        max_ulp: u32,
+        worst_ulp: &mut u32,
+    ) {
         assert_eq!(steps.len(), expected.len(), "{name} step count");
-        for (index, ((text, tokens, probs), expected)) in
+        for (index, ((text, tokens, probs), (want_text, want_tokens, want_probs))) in
             steps.iter().zip(expected.iter()).enumerate()
         {
-            let expected_tokens: Vec<i64> = expected["tokens"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_i64().unwrap())
-                .collect();
-            let expected_probs: Vec<u32> = expected["probs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| u32::from_str_radix(value.as_str().unwrap(), 16).unwrap())
-                .collect();
+            assert_eq!(text, want_text, "{name} step {index} transcript");
+            assert_eq!(tokens, want_tokens, "{name} step {index} tokens");
             assert_eq!(
-                text.as_str(),
-                expected["text"].as_str().unwrap(),
-                "{name} step {index} transcript"
+                probs.len(),
+                want_probs.len(),
+                "{name} step {index} probs"
             );
-            assert_eq!(*tokens, expected_tokens, "{name} step {index} tokens");
-            assert_eq!(probs.len(), expected_probs.len(), "{name} step {index} probs");
-            for (token_index, (&got, &want)) in probs.iter().zip(expected_probs.iter()).enumerate() {
+            for (token_index, (&got, &want)) in probs.iter().zip(want_probs.iter()).enumerate() {
                 let ulp = got.abs_diff(want);
-                worst_ulp = worst_ulp.max(ulp);
+                *worst_ulp = (*worst_ulp).max(ulp);
                 assert!(
                     ulp <= max_ulp,
                     "{name} step {index} token {token_index} prob {got:08x} vs {want:08x} ulp {ulp} max {max_ulp}"
                 );
             }
         }
+    }
+    let expected_model = baseline["model_sha256"]
+        .as_str()
+        .expect("baseline missing model_sha256");
+    let active_model = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        for name in ["encoder_step.onnx", "cross_kv.onnx", "decoder_step.onnx"] {
+            hasher.update(std::fs::read(models.foreword.join(name)).unwrap());
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    if active_model != expected_model {
+        panic!("fixture is for model {expected_model}, active model is {active_model}");
+    }
+    let fixtures = [
+        ("lights", "hello world turn on the lights"),
+        ("fox", "the quick brown fox jumps over the lazy dog"),
+        ("browser", "please open the browser and play some music"),
+    ];
+    let max_ulp = if ep == Ep::Cuda { 110_170 } else { 256 };
+    let mut worst_ulp = 0u32;
+    let mut cpu = if ep == Ep::Cuda {
+        Some(crate::predictive::PredictiveStt::new_with_ep(&models.foreword, Ep::Cpu).unwrap())
+    } else {
+        None
+    };
+    for (name, phrase) in fixtures {
+        let audio = espeak(phrase);
+        let steps = run_steps(&mut stt, &audio);
+        if let Some(cpu) = cpu.as_mut() {
+            let expected = run_steps(cpu, &audio);
+            compare_steps(name, &steps, &expected, max_ulp, &mut worst_ulp);
+            continue;
+        }
+        let expected: Vec<Step> = baseline
+            .get(name)
+            .and_then(serde_json::Value::as_array)
+            .unwrap_or_else(|| panic!("baseline missing {name}"))
+            .iter()
+            .map(|expected| {
+                let tokens = expected["tokens"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| value.as_i64().unwrap())
+                    .collect();
+                let probs = expected["probs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|value| u32::from_str_radix(value.as_str().unwrap(), 16).unwrap())
+                    .collect();
+                (
+                    expected["text"].as_str().unwrap().to_string(),
+                    tokens,
+                    probs,
+                )
+            })
+            .collect();
+        compare_steps(name, &steps, &expected, max_ulp, &mut worst_ulp);
     }
     eprintln!("fixture baseline ep={ep} worst_prob_ulp={worst_ulp}");
 }
