@@ -2,13 +2,16 @@ import json
 import os
 import random
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
-ROOT = LUPA_DATA / "train" / "gemma"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train() / "gemma"
 DATA = ROOT / "data" / "actions"
-BENCH_TASKS = LUPA_DATA / "bench" / "gemma" / "tasks.json"
+BENCH_TASKS = paths.data() / "bench" / "gemma" / "tasks.json"
 
 SYSTEM_PROMPT = """You are lupa, a computer-use agent. Choose exactly one action that advances the user's request.
 Reply with only that action and nothing else, no explanation, no markdown, no code fences.

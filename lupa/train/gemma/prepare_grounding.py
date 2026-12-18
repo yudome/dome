@@ -9,6 +9,7 @@ import random
 import re
 import shutil
 import struct
+import sys
 import time
 import urllib.request
 import zipfile
@@ -18,18 +19,20 @@ from pathlib import Path
 
 from PIL import Image, ImageFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
 from grounding_spec import load_runtime_prompt_template, parse_point
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 Image.MAX_IMAGE_PIXELS = 64_000_000
 
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
-ROOT = LUPA_DATA / "train" / "gemma"
+ROOT = paths.train() / "gemma"
 RAW = ROOT / "data" / "raw"
 OUT = ROOT / "data" / "grounding"
-BENCH = LUPA_DATA / "bench" / "gemma"
-EVAL_ROOT = LUPA_DATA / "eval"
-DETECTOR = LUPA_DATA / "train" / "detector" / "data"
+BENCH = paths.data() / "bench" / "gemma"
+EVAL_ROOT = paths.eval()
+DETECTOR = paths.train() / "detector" / "data"
 MAX_SIDE = 1280
 TARGET_PER_PLATFORM = 17000
 TEST_FRACTION = 0.10

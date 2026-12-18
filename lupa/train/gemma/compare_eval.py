@@ -1,11 +1,12 @@
 import json
-import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
 out = Path(sys.argv[1])
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
-bench = LUPA_DATA / "bench" / "gemma"
+bench = paths.data() / "bench" / "gemma"
 summary = {}
 
 

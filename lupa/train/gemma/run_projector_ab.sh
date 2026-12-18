@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
-LUPA_DATA="${LUPA_DATA:-$HOME/lupa-data}"
-LUPA_DATA="$(cd "$LUPA_DATA" && pwd)"
-ROOT="$LUPA_DATA/train/gemma"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+lupa_path() {
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths; print(getattr(paths, sys.argv[2])())' "$HERE/.." "$1"
+}
+DATA_ROOT="$(lupa_path data)"
+DATA_ROOT="$(cd "$DATA_ROOT" && pwd)"
+TRAIN_ROOT="$(lupa_path train)"
+MODELS_ROOT="$(lupa_path models)"
+CACHE_ROOT="$(lupa_path cache)"
+ROOT="$TRAIN_ROOT/gemma"
 VENV="${VENV:-$ROOT/venv-unsloth/bin/python}"
-TRAINER="${TRAINER:-$HOME/dotfiles/lupa/train/gemma/train_qlora.py}"
-MODEL="${MODEL:-$ROOT/models/gemma-4-E2B-it}"
+TRAINER="${TRAINER:-$HERE/train_qlora.py}"
+MODEL="${MODEL:-$MODELS_ROOT/gemma-4-E2B-it}"
 DEV="${DEV:-$ROOT/data/grounding_round3_dev}"
 DEV_TRAIN_IMG="${DEV_TRAIN_IMG:-$ROOT/data/grounding_round3/images}"
 STEPS="${1:-${STEPS:-500}}"
 OUT_ROOT="${OUT_ROOT:-$ROOT/runs/round3_proj${STEPS}}"
-LOCK="$LUPA_DATA/gpu.lock"
+LOCK="$DATA_ROOT/gpu.lock"
 MARKER="$ROOT/runs/TRAINING"
 if (( STEPS >= 500 )); then
   SAVE_EVERY=50
@@ -39,13 +46,13 @@ run_arm() {
   free_mb="$(free -m | awk '/^Mem:/ {print $7}')"
   if (( free_mb < 3072 )); then echo "free RAM ${free_mb} MiB < 3072 MiB" >&2; exit 1; fi
   mkdir -p "$out"
-  cd "$LUPA_DATA"
+  cd "$DATA_ROOT"
   systemd-run --user --scope --collect -p MemoryMax=8G -- \
-    env UNSLOTH_COMPILE_LOCATION="$LUPA_DATA/cache/unsloth" \
+    env UNSLOTH_COMPILE_LOCATION="$CACHE_ROOT/unsloth" \
         TORCHINDUCTOR_CACHE_DIR="$HOME/.cache/torchinductor" \
         TRITON_CACHE_DIR="$HOME/.cache/triton" \
         TORCH_EXTENSIONS_DIR="$HOME/.cache/torch_extensions" \
-        TMPDIR="$LUPA_DATA/tmp" \
+        TMPDIR="$DATA_ROOT/tmp" \
     "$VENV" -u "$TRAINER" \
       --model-dir "$MODEL" \
       --actions "$ROOT/data/actions/train.jsonl" \

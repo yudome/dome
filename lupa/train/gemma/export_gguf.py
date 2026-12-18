@@ -11,10 +11,12 @@ from pathlib import Path
 import torch
 from safetensors import safe_open
 
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
-ROOT = LUPA_DATA / "train" / "gemma"
-LLAMA = LUPA_DATA / "runtime" / "llama-mtmd"
-MODELS_OMNI = LUPA_DATA / "models" / "omni"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train() / "gemma"
+LLAMA = paths.llama_mtmd()
+MODELS_OMNI = paths.models() / "omni"
 
 
 def parse_args():

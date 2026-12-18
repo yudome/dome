@@ -4,6 +4,7 @@ import json
 import math
 import os
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -11,10 +12,12 @@ os.environ["UNSLOTH_RETURN_HIDDEN_STATES"] = "1"
 
 import torch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
 from grounding_spec import parse_point
 
-LUPA_DATA = Path(os.environ.get("LUPA_DATA", str(Path.home() / "lupa-data"))).expanduser()
-ROOT = LUPA_DATA / "train" / "gemma"
+ROOT = paths.train() / "gemma"
 DEFAULT_MODEL = ROOT / "models" / "gemma-4-E2B-it"
 DEFAULT_ACTIONS = ROOT / "data" / "actions" / "train.jsonl"
 DEFAULT_GROUNDING = ROOT / "data" / "grounding" / "train.jsonl"
@@ -814,7 +817,7 @@ def _gguf_chat_template(gguf_path):
         return None
     try:
         import sys
-        sys.path.insert(0, str(LUPA_DATA / "runtime" / "llama-mtmd" / "gguf-py"))
+        sys.path.insert(0, str(paths.llama_mtmd() / "gguf-py"))
         import gguf
         value = gguf.GGUFReader(str(gguf_path)).fields["tokenizer.chat_template"].contents()
         return value.decode() if isinstance(value, bytes) else value
@@ -833,7 +836,7 @@ def assert_processor_contract(processor, args):
     digest = hashlib.sha256(template.encode()).hexdigest()
     if digest != expected_sha:
         raise RuntimeError(f"chat template sha256 {digest} != GGUF parity sha {expected_sha}")
-    gguf_template = _gguf_chat_template(LUPA_DATA / "models" / "omni" / "gemma-4-E2B-it-Q4_0.gguf")
+    gguf_template = _gguf_chat_template(paths.models() / "omni" / "gemma-4-E2B-it-Q4_0.gguf")
     if gguf_template is not None and gguf_template != template:
         raise RuntimeError("GGUF chat template differs from processor chat template")
     width, height = 1600, 900
