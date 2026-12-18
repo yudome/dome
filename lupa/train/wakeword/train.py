@@ -13,7 +13,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(os.environ.get("LUPA_TRAIN_DIR", Path.home() / ".local/share/lupa/train"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train()
 os.environ.setdefault("HF_HOME", str(ROOT / "hf"))
 os.environ.setdefault("TMPDIR", str(Path.home() / ".cache/tmp"))
 Path(os.environ["TMPDIR"]).mkdir(parents=True, exist_ok=True)
@@ -52,7 +55,7 @@ DATA = WORK / "dataset"
 PIPER_DIR = TRAIN_ROOT / "piper"
 MODELS_DIR = TRAIN_ROOT / "models"
 PROMPTS_DIR = TRAIN_ROOT / "prompts"
-OUT_DIR = Path(os.environ.get("LUPA_WAKE_OUT", Path.home() / ".local/share/lupa/models/wake"))
+OUT_DIR = Path(os.environ.get("LUPA_WAKE_OUT") or paths.models() / "wake")
 STEPS = int(os.environ.get("LUPA_WAKE_STEPS", "20000"))
 N_POS = int(os.environ.get("LUPA_WAKE_CLIPS", "2500"))
 N_SENT = int(os.environ.get("LUPA_WAKE_SENTENCES", "750"))
@@ -758,7 +761,7 @@ def eval_wake_set(model_path: Path, thresholds: list[float]) -> dict | None:
     import torch
     from livekit.wakeword import WakeWordModel
 
-    base_dir = Path.home() / ".local/share/lupa/eval/wake"
+    base_dir = paths.eval() / "wake"
     manifest_path = base_dir / "manifest.json"
     if not manifest_path.exists():
         return None

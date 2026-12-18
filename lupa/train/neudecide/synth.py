@@ -8,9 +8,12 @@ import soundfile as sf
 import soxr
 from piper_tts import PiperVoice
 
-ROOT = Path.home() / ".local/share/lupa/train/neudecide"
-PIPER = Path.home() / ".local/share/lupa/train/piper/en"
-NOISE_DIR = Path.home() / ".local/share/lupa/eval/noise"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train() / "neudecide"
+PIPER = paths.train() / "piper/en"
+NOISE_DIR = paths.eval() / "noise"
 SR = 16000
 SEED = 20261216
 

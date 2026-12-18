@@ -8,7 +8,10 @@ import numpy as np
 import soundfile as sf
 from faster_whisper import WhisperModel
 
-ROOT = Path.home() / ".local/share/lupa/train/neudecide"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train() / "neudecide"
 sys.path.insert(0, str(Path(__file__).parent))
 import lupa_matcher
 

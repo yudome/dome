@@ -1,7 +1,11 @@
 import json
+import sys
 from pathlib import Path
 
-ROOT = Path.home() / ".local/share/lupa/train/neudecide"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train() / "neudecide"
 OUT = ROOT / "out"
 
 

@@ -7,7 +7,10 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-ROOT = Path.home() / ".local/share/lupa/train/neudecide"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import paths
+
+ROOT = paths.train() / "neudecide"
 sys.path.insert(0, str(ROOT / "code"))
 from neudecide import NeuDecide
 

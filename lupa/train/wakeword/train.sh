@@ -2,7 +2,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TRAIN_ROOT="${LUPA_TRAIN_DIR:-$HOME/.local/share/lupa/train}"
+DATA_ROOT="${LUPA_DATA:-$HOME/lupa-data}"
+TRAIN_ROOT="${LUPA_TRAIN_DIR:-$DATA_ROOT/train}"
 VENV="$TRAIN_ROOT/venv"
 QVENV="$TRAIN_ROOT/qwen-venv"
 CBVENV="$TRAIN_ROOT/chatterbox-venv"
@@ -21,7 +22,7 @@ export LUPA_TRAIN_DIR="$TRAIN_ROOT"
 export LUPA_WAKE_STEPS="${LUPA_WAKE_STEPS:-20000}"
 export LUPA_WAKE_CLIPS="${LUPA_WAKE_CLIPS:-2500}"
 export LUPA_WAKE_SENTENCES="${LUPA_WAKE_SENTENCES:-750}"
-export LUPA_WAKE_OUT="${LUPA_WAKE_OUT:-$HOME/.local/share/lupa/models/wake}"
+export LUPA_WAKE_OUT="${LUPA_WAKE_OUT:-$DATA_ROOT/models/wake}"
 
 if [ ! -x "$VENV/bin/python" ]; then
   python3 -m venv "$VENV"
