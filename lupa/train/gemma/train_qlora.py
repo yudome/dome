@@ -11,6 +11,8 @@ os.environ["UNSLOTH_RETURN_HIDDEN_STATES"] = "1"
 
 import torch
 
+from grounding_spec import parse_point
+
 ROOT = Path.home() / "lupa-data" / "train" / "gemma"
 DEFAULT_MODEL = ROOT / "models" / "gemma-4-E2B-it"
 DEFAULT_ACTIONS = ROOT / "data" / "actions" / "train.jsonl"
@@ -488,7 +490,6 @@ def build_grounding_prompt(processor, row, image_root):
 
 
 def eval_heldout_desktop(model, processor, path, image_root, outdir, step):
-    import re
     import traceback
     t0 = time.time()
     rows = json.loads(Path(path).read_text())
@@ -509,20 +510,17 @@ def eval_heldout_desktop(model, processor, path, image_root, outdir, step):
                 try:
                     inp, prompt_len = build_grounding_prompt(processor, row, image_root)
                     inp = {k: v.to("cuda") for k, v in inp.items()}
-                    gen = model.generate(**inp, max_new_tokens=16, do_sample=False, use_cache=True)
+                    gen = model.generate(**inp, max_new_tokens=24, do_sample=False, use_cache=True)
                     text = tok.decode(gen[0][prompt_len:], skip_special_tokens=False)
                     rec["answer"] = text
-                    m = re.search(r"\[\s*(\d+)\s*,\s*(\d+)\s*\]", text)
-                    if not m:
+                    point = parse_point(text.split(EOT, 1)[0])
+                    if point is None:
                         result["parse_fail"] += 1
                     else:
-                        x, y = int(m.group(1)), int(m.group(2))
-                        if x > 1000 or y > 1000:
-                            result["parse_fail"] += 1
-                        else:
-                            px, py = x / 1000.0 * row["width"], y / 1000.0 * row["height"]
-                            bx, by, bw, bh = row["bbox"]
-                            rec["inside"] = bx <= px <= bx + bw and by <= py <= by + bh
+                        x, y = point
+                        px, py = x / 1000.0 * row["width"], y / 1000.0 * row["height"]
+                        bx, by, bw, bh = row["bbox"]
+                        rec["inside"] = bx <= px <= bx + bw and by <= py <= by + bh
                 except Exception as e:
                     rec["error"] = str(e)
                     traceback.print_exc()
