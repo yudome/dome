@@ -215,24 +215,15 @@ fn bench_memory() {
         }
         mem.flush_access().unwrap();
         let save_t = Instant::now();
-        let saved = {
+        {
             let inner = mem.lock();
-            snapshot::save_if_stale(&inner).unwrap()
-        };
+            snapshot::save_if_stale(&inner).unwrap();
+        }
         {
             let mut inner = mem.lock();
-            let ratio = file_free_ratio(inner.db.as_ref().unwrap(), &path).unwrap();
-            eprintln!("diag before_ratio={ratio:.3} size={}", fs::metadata(&path).unwrap().len());
             if let Some(db) = inner.db.as_mut() {
-                let c = maybe_compact(db, &path, saved).unwrap();
-                eprintln!("diag compact={c}");
+                maybe_compact(db, &path).unwrap();
             }
-            let ratio = file_free_ratio(inner.db.as_ref().unwrap(), &path).unwrap();
-            eprintln!("diag after_ratio={ratio:.3} size={}", fs::metadata(&path).unwrap().len());
-            let wtx = inner.db.as_ref().unwrap().begin_write().unwrap();
-            let st = wtx.stats().unwrap();
-            eprintln!("diag alloc_pages={} frag={} page={} treeh={}", st.allocated_pages(), st.fragmented_bytes(), st.page_size(), st.tree_height());
-            wtx.abort().unwrap();
         }
         let snapshot_save_ms = save_t.elapsed().as_secs_f64() * 1000.0;
         drop(mem);

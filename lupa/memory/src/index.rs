@@ -227,6 +227,29 @@ pub(crate) fn normalize(v: &[f32]) -> Vec<f32> {
     }
 }
 
+pub(crate) fn normalize_in_place(row: &mut [f32]) {
+    let norm_sq = dot(row, row);
+    let inv = if norm_sq > 0.0 && norm_sq.is_finite() {
+        1.0 / norm_sq.sqrt()
+    } else {
+        0.0
+    };
+    let (c8, rem) = row.as_chunks_mut::<8>();
+    for c in c8 {
+        c[0] *= inv;
+        c[1] *= inv;
+        c[2] *= inv;
+        c[3] *= inv;
+        c[4] *= inv;
+        c[5] *= inv;
+        c[6] *= inv;
+        c[7] *= inv;
+    }
+    for x in rem {
+        *x *= inv;
+    }
+}
+
 pub(crate) fn sign_bits(v: &[f32], words: usize) -> Vec<u64> {
     let mut bits = vec![0_u64; words];
     for (i, &x) in v.iter().enumerate() {

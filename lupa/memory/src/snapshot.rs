@@ -163,32 +163,6 @@ fn write_chunks(
     Ok(())
 }
 
-fn read_chunks_into(
-    rtx: &redb::ReadTransaction,
-    def: TableDefinition<u64, &[u8]>,
-    dst: &mut [u8],
-) -> Result<()> {
-    let table = rtx.open_table(def)?;
-    let chunks = if dst.is_empty() {
-        0
-    } else {
-        dst.len().div_ceil(CHUNK)
-    };
-    for i in 0..chunks {
-        let Some(g) = table.get(i as u64)? else {
-            return Err(Error::Codec("missing snapshot chunk".into()));
-        };
-        let bytes = g.value();
-        let start = i * CHUNK;
-        let expected = (dst.len() - start).min(CHUNK);
-        if bytes.len() != expected {
-            return Err(Error::Codec("snapshot chunk size mismatch".into()));
-        }
-        dst[start..start + expected].copy_from_slice(bytes);
-    }
-    Ok(())
-}
-
 pub(crate) fn save_if_stale(inner: &Inner) -> Result<bool> {
     let Some(db) = inner.db.as_ref() else {
         return Ok(false);
@@ -227,8 +201,6 @@ pub(crate) fn save_if_stale(inner: &Inner) -> Result<bool> {
     let meta_bytes = encode(&meta)?;
     drop(meta);
     let postings_bytes = encode_postings(&inner.text.postings);
-    let vec_bytes = bytemuck::cast_slice::<f32, u8>(&inner.slots.vectors);
-    let bits_bytes = bytemuck::cast_slice::<u64, u8>(&inner.slots.bits);
     {
         let wtx = db.begin_write()?;
         {
@@ -238,8 +210,8 @@ pub(crate) fn save_if_stale(inner: &Inner) -> Result<bool> {
         }
         wtx.commit()?;
     }
-    write_chunks(db, SNAPSHOT_VEC, vec_bytes)?;
-    write_chunks(db, SNAPSHOT_BITS, bits_bytes)?;
+    write_chunks(db, SNAPSHOT_VEC, &[])?;
+    write_chunks(db, SNAPSHOT_BITS, &[])?;
     {
         let wtx = db.begin_write()?;
         {
@@ -294,22 +266,45 @@ pub(crate) fn load_snapshot(db: &Database, dim: usize) -> Result<Option<Inner>> 
         decode_postings(g.value())?
     };
 
-    let mut vectors = vec![0.0_f32; count.saturating_mul(dim)];
-    read_chunks_into(
-        &rtx,
-        SNAPSHOT_VEC,
-        bytemuck::cast_slice_mut::<f32, u8>(&mut vectors),
-    )?;
-    let mut bits = vec![0_u64; count.saturating_mul(bit_words)];
-    read_chunks_into(
-        &rtx,
-        SNAPSHOT_BITS,
-        bytemuck::cast_slice_mut::<u64, u8>(&mut bits),
-    )?;
     let next_id = meta.next_id;
     let slot_of = SlotMap {
         slots: meta.slot_of,
     };
+    let mut vectors = vec![0.0_f32; count.saturating_mul(dim)];
+    {
+        let table = rtx.open_table(EMBEDDINGS)?;
+        let mut seen = 0usize;
+        for item in table.iter()? {
+            let (k, v) = item?;
+            let id = k.value();
+            let Some(slot) = slot_of.get(id) else {
+                continue;
+            };
+            if slot >= count {
+                return Err(Error::Codec("snapshot slot out of range".into()));
+            }
+            let raw = v.value();
+            if raw.len() != dim * 4 {
+                return Err(Error::Codec("embedding dimension mismatch".into()));
+            }
+            let row = &mut vectors[slot * dim..(slot + 1) * dim];
+            bytemuck::cast_slice_mut::<f32, u8>(row).copy_from_slice(raw);
+            seen += 1;
+        }
+        if seen != count {
+            return Err(Error::Codec("snapshot embeddings mismatch".into()));
+        }
+    }
+    let mut bits = vec![0_u64; count.saturating_mul(bit_words)];
+    for (row_idx, row) in vectors.chunks_exact_mut(dim).enumerate() {
+        index::normalize_in_place(row);
+        let base = row_idx * bit_words;
+        for (i, &v) in row.iter().enumerate() {
+            if v > 0.0 {
+                bits[base + i / 64] |= 1_u64 << (i % 64);
+            }
+        }
+    }
     let active_hash: HashMap<u64, u64> = meta.active_hash.into_iter().collect();
     let sp_index: HashMap<SpKey, Vec<(u64, String)>> = meta.sp_index.into_iter().collect();
     let tombstones: HashSet<String> = meta.tombstones.into_iter().collect();

@@ -552,9 +552,9 @@ impl Drop for Memory {
         let mut inner = self.lock();
         let _ = flush_access_inner(&mut inner);
         if inner.save_snapshot && inner.db.is_some() {
-            let saved = snapshot::save_if_stale(&inner).unwrap_or(false);
+            let _ = snapshot::save_if_stale(&inner);
             if let Some(db) = inner.db.as_mut() {
-                let _ = maybe_compact(db, &self.path, saved);
+                let _ = maybe_compact(db, &self.path);
             }
         }
     }
@@ -574,8 +574,8 @@ fn file_free_ratio(db: &Database, path: &Path) -> Result<f64> {
     Ok((1.0 - used as f64 / file_bytes as f64).clamp(0.0, 1.0))
 }
 
-fn maybe_compact(db: &mut Database, path: &Path, force: bool) -> Result<bool> {
-    if force || file_free_ratio(db, path)? > 0.25 {
+fn maybe_compact(db: &mut Database, path: &Path) -> Result<bool> {
+    if file_free_ratio(db, path)? > 0.25 {
         Ok(db.compact()?)
     } else {
         Ok(false)
@@ -802,26 +802,7 @@ fn push_slot_raw(
         }
     }
     let row = &mut slots.vectors[vec_start..vec_start + dim];
-    let norm_sq = index::dot(row, row);
-    let inv = if norm_sq > 0.0 && norm_sq.is_finite() {
-        1.0 / norm_sq.sqrt()
-    } else {
-        0.0
-    };
-    let (c8, rem) = row.as_chunks_mut::<8>();
-    for c in c8 {
-        c[0] *= inv;
-        c[1] *= inv;
-        c[2] *= inv;
-        c[3] *= inv;
-        c[4] *= inv;
-        c[5] *= inv;
-        c[6] *= inv;
-        c[7] *= inv;
-    }
-    for x in rem {
-        *x *= inv;
-    }
+    index::normalize_in_place(row);
     let bit_start = slots.bits.len();
     slots.bits.resize(bit_start + bit_words, 0);
     for w in 0..bit_words {
@@ -1496,7 +1477,6 @@ fn file_contains(path: &Path, needle: &[u8]) -> Result<bool> {
 fn db_builder() -> redb::Builder {
     let mut builder = redb::Builder::new();
     builder.set_cache_size(CACHE_BYTES);
-    builder.create_with_file_format_v3(true);
     builder
 }
 
@@ -1993,7 +1973,11 @@ impl Memory {
 
     pub fn flush_access(&self) -> Result<()> {
         let mut inner = self.lock();
-        flush_access_inner(&mut inner)
+        flush_access_inner(&mut inner)?;
+        if let Some(db) = inner.db.as_mut() {
+            maybe_compact(db, &self.path)?;
+        }
+        Ok(())
     }
 
     pub fn profile(&self, max_rows: usize) -> Result<Vec<Hit>> {
@@ -2457,6 +2441,9 @@ impl Memory {
             }
             for (old, new_rec, _) in &changes {
                 inner.index_replace(old, new_rec);
+            }
+            if let Some(db) = inner.db.as_mut() {
+                maybe_compact(db, &self.path)?;
             }
         }
         Ok(report)
