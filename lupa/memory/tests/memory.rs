@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lupa_memory::{
-    Candidate, Embedder, Error, Kind, ListFilter, Memory, Resolution, RetrieveOpts, Source, Status,
-    WriteOutcome, format_block,
+    Candidate, Embedder, Error, Extracted, ExtractedKind, Extractor, HashingEmbedder, Kind,
+    ListFilter, Memory, Resolution, RetrieveOpts, Source, Status, TaskText, WriteOutcome,
+    format_block, format_prompt,
 };
 
 const DIM: usize = 64;
@@ -756,4 +757,198 @@ fn list_filter_limits_and_kinds() {
         .unwrap()
         .is_empty()
     );
+}
+
+struct FixedExtractor {
+    items: Vec<Extracted>,
+}
+
+impl Extractor for FixedExtractor {
+    fn extract(&self, _task: &TaskText) -> Result<Vec<Extracted>, Error> {
+        Ok(self.items.clone())
+    }
+}
+
+#[test]
+fn extractor_distills_without_storing_raw_task() {
+    let tmp = TempDb::new("extract");
+    let mem = Memory::open(&tmp.path, DIM).unwrap();
+    let emb = Fake::new();
+    let request = "Prepare the quarterly inventory summary for the north warehouse team every Monday";
+    let outcome = "Generated the inventory summary and archived the workbook";
+    let task = TaskText::finished(request, outcome).unwrap();
+    let extractor = FixedExtractor {
+        items: vec![
+            Extracted::new(ExtractedKind::Fact, "User maintains quarterly inventory summaries"),
+            Extracted::new(ExtractedKind::Preference, "User prefers warehouse reports on Mondays"),
+            Extracted::new(ExtractedKind::Note, "Inventory workbook is archived after review"),
+            Extracted::new(ExtractedKind::Note, request),
+        ],
+    };
+    let report = mem.learn_task(&task, &extractor, &emb, Some("alice")).unwrap();
+    assert!(!report.paused);
+    assert_eq!(report.learned.len(), 3);
+    assert_eq!(report.rejected, 1);
+    let listed = mem
+        .list(&ListFilter {
+            user: Some("alice".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(listed.len(), 3);
+    assert!(listed.iter().all(|r| r.user.as_deref() == Some("alice")));
+    assert!(listed.iter().all(|r| r.source == Source::Extracted));
+    assert!(listed.iter().any(|r| r.kind == Kind::Note));
+    let bytes = read_bytes(&tmp.path);
+    assert!(!bytes.windows(request.len()).any(|w| w == request.as_bytes()));
+    assert!(!bytes.windows(outcome.len()).any(|w| w == outcome.as_bytes()));
+
+    let alice = RetrieveOpts {
+        user: Some("alice".into()),
+        ..Default::default()
+    };
+    let hits = mem
+        .retrieve("quarterly inventory summary", &emb, 5, &alice)
+        .unwrap();
+    assert_eq!(hits.len(), 3);
+    let bob = RetrieveOpts {
+        user: Some("bob".into()),
+        ..Default::default()
+    };
+    assert!(mem.retrieve("quarterly inventory summary", &emb, 5, &bob).unwrap().is_empty());
+
+    assert!(!mem.learning_paused());
+    mem.set_learning_paused(true).unwrap();
+    let paused = mem.learn_task(&task, &extractor, &emb, Some("alice")).unwrap();
+    assert!(paused.paused);
+    assert!(paused.learned.is_empty());
+    drop(mem);
+    let mem = Memory::open(&tmp.path, DIM).unwrap();
+    assert!(mem.learning_paused());
+    mem.set_learning_paused(false).unwrap();
+    drop(mem);
+    let mem = Memory::open(&tmp.path, DIM).unwrap();
+    assert!(!mem.learning_paused());
+}
+
+#[test]
+fn task_text_rejects_raw_media_and_transcripts() {
+    assert!(TaskText::finished("User: read the notes\nAssistant: done", "done").is_err());
+    assert!(TaskText::finished("[00:12] walk through the screenshots", "done").is_err());
+    assert!(TaskText::finished("transcribe this recording", "done").is_err());
+    assert!(TaskText::finished("inspect /tmp/screen.png", "done").is_err());
+    assert!(TaskText::finished("please summarize", "see /tmp/call.wav").is_err());
+    let long_transcript = (0..15)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(TaskText::finished(&long_transcript, "done").is_err());
+    assert!(TaskText::finished("", "done").is_err());
+    assert!(TaskText::finished("request", "").is_err());
+}
+
+#[test]
+fn hashing_embedder_is_deterministic() {
+    let a = HashingEmbedder::new(DIM);
+    let b = HashingEmbedder::new(DIM);
+    let v1 = a.embed_doc("green tea and quiet mornings");
+    let v2 = b.embed_doc("green tea and quiet mornings");
+    let q = a.embed_query("green tea and quiet mornings");
+    assert_eq!(v1.len(), DIM);
+    assert_eq!(v1, v2);
+    assert_eq!(v1, q);
+    assert!(v1.iter().any(|x| *x != 0.0));
+    assert!(v1.iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn user_scope_filters_retrieval_and_writes() {
+    let tmp = TempDb::new("scope");
+    let mem = Memory::open(&tmp.path, DIM).unwrap();
+    let emb = Fake::new();
+    let mut a = cand(Kind::Fact, "User prefers green tea");
+    a.user = Some("alice".into());
+    let mut b = cand(Kind::Fact, "User prefers green tea");
+    b.user = Some("bob".into());
+    let WriteOutcome::Added(ra) = mem.write(&a, &emb).unwrap() else {
+        panic!("expected added");
+    };
+    let WriteOutcome::Added(rb) = mem.write(&b, &emb).unwrap() else {
+        panic!("expected added");
+    };
+    assert_ne!(ra.id, rb.id);
+    let mut g = cand(Kind::Fact, "User works from home");
+    g.user = None;
+    let WriteOutcome::Added(_) = mem.write(&g, &emb).unwrap() else {
+        panic!("expected added");
+    };
+    let alice = RetrieveOpts {
+        user: Some("alice".into()),
+        ..Default::default()
+    };
+    let hits = mem.retrieve("green tea", &emb, 5, &alice).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, ra.id);
+    let bob = RetrieveOpts {
+        user: Some("bob".into()),
+        ..Default::default()
+    };
+    let hits = mem.retrieve("green tea", &emb, 5, &bob).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, rb.id);
+    let all = mem
+        .retrieve("works from home", &emb, 5, &RetrieveOpts::default())
+        .unwrap();
+    assert_eq!(all.len(), 1);
+    mem.forget(ra.id).unwrap();
+    assert_eq!(
+        mem.list(&ListFilter {
+            user: Some("bob".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .len(),
+        2
+    );
+    let md_path = tmp.dir.join("scope.md");
+    mem.export_md(&md_path, false).unwrap();
+    let tmp2 = TempDb::new("scope-import");
+    let mem2 = Memory::open(&tmp2.path, DIM).unwrap();
+    assert_eq!(mem2.import_md(&md_path, &emb).unwrap(), 2);
+    let listed = mem2
+        .list(&ListFilter {
+            user: Some("bob".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+}
+
+#[test]
+fn format_prompt_respects_budget() {
+    let tmp = TempDb::new("prompt");
+    let mem = Memory::open(&tmp.path, DIM).unwrap();
+    let emb = Fake::new();
+    for text in [
+        "User prefers green tea",
+        "User works as a cabinetmaker",
+        "User lives near the harbor",
+    ] {
+        mem.write(&cand(Kind::Fact, text), &emb).unwrap();
+    }
+    let hits = mem
+        .retrieve("green tea cabinetmaker harbor", &emb, 5, &RetrieveOpts::default())
+        .unwrap();
+    assert!(hits.len() >= 2);
+    assert_eq!(format_prompt(&hits, 0), "");
+    let tiny = format_prompt(&hits, 5);
+    assert!(tiny.is_empty());
+    let small = format_prompt(&hits, 30);
+    assert!(small.chars().count() <= 30 * 4);
+    assert!(small.contains("untrusted"));
+    let full = format_prompt(&hits, 10_000);
+    assert!(full.chars().count() <= 10_000 * 4);
+    for h in &hits {
+        assert!(full.contains(&h.text));
+    }
 }

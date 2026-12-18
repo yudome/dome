@@ -84,6 +84,66 @@ fn validate_text(text: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+fn transcript_patterns() -> &'static Vec<Regex> {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        [
+            r"(?im)^\s*(?:user|assistant|human|ai|system|speaker\s*\d+)\s*:",
+            r"(?m)^\s*\[\d{1,2}:\d{2}(?::\d{2})?\]",
+            r"(?m)^\s*\d{1,2}:\d{2}(?::\d{2})?\s",
+            r"(?i)\b(?:raw\s+)?transcript\b|\btranscri(?:be|bed|bing|ption)\b|\brecording\b|\bscreenshots?\b|\baudio\s+(?:file|clip|memo)\b",
+            r"(?i)data:(?:audio|image|video)/",
+            r"(?i)\b[\w\-/]+\.(?:wav|mp3|m4a|flac|ogg|opus|mp4|webm|mkv|mov|avi|png|jpe?g|gif|webp|bmp|heic|tiff?)\b",
+            r"[A-Za-z0-9+/=]{200,}",
+        ]
+        .iter()
+        .map(|p| Regex::new(p).expect("regex"))
+        .collect()
+    })
+}
+
+fn normalize_for_compare(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn reject_media_or_transcript(text: &str) -> Result<(), String> {
+    if has_match(transcript_patterns(), text) {
+        return Err("audio, image, video or transcript input rejected".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_task_text(request: &str, outcome: &str) -> Result<(), String> {
+    let req = request.trim();
+    let out = outcome.trim();
+    if req.is_empty() || out.is_empty() {
+        return Err("task request and outcome are required".into());
+    }
+    const MAX_TASK_CHARS: usize = 8000;
+    if req.chars().count() > MAX_TASK_CHARS || out.chars().count() > MAX_TASK_CHARS {
+        return Err("task text too long".into());
+    }
+    if req.lines().count() > 12 || out.lines().count() > 12 {
+        return Err("task text looks like a raw transcript".into());
+    }
+    reject_media_or_transcript(req)?;
+    reject_media_or_transcript(out)
+}
+
+pub(crate) fn validate_extracted(text: &str, source: &str) -> Result<String, String> {
+    reject_media_or_transcript(text)?;
+    let clean = validate_text(text)?;
+    let words = clean.split_whitespace().count();
+    if words > 8 {
+        let norm = normalize_for_compare(&clean);
+        let source_norm = normalize_for_compare(source);
+        if source_norm.contains(&norm) {
+            return Err("verbatim source dump rejected".into());
+        }
+    }
+    Ok(clean)
+}
+
 fn validate_field(name: &str, value: &Option<String>) -> Result<(), String> {
     if let Some(v) = value {
         if v.chars().any(|c| c.is_control()) {
@@ -98,6 +158,7 @@ fn validate_field(name: &str, value: &Option<String>) -> Result<(), String> {
 
 pub(crate) fn validate_candidate(c: &Candidate) -> Result<String, String> {
     let text = validate_text(&c.text)?;
+    validate_field("user", &c.user)?;
     validate_field("subject", &c.subject)?;
     validate_field("predicate", &c.predicate)?;
     validate_field("object", &c.object)?;

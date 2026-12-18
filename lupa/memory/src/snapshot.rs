@@ -4,7 +4,7 @@ use redb::{Database, ReadableTable, TableDefinition};
 
 use super::*;
 
-const SNAPSHOT_VERSION: u32 = 1;
+const SNAPSHOT_VERSION: u32 = 2;
 const CHUNK: usize = 1024 * 1024;
 
 #[derive(SerializeDerive, Deserialize)]
@@ -15,6 +15,7 @@ struct SnapshotMeta {
     bit_words: usize,
     next_id: u64,
     ids: Vec<u64>,
+    user: Vec<Option<String>>,
     status: Vec<Status>,
     kind: Vec<Kind>,
     importance: Vec<f32>,
@@ -179,6 +180,7 @@ pub(crate) fn save_if_stale(inner: &Inner) -> Result<bool> {
         bit_words: inner.bit_words,
         next_id: inner.next_id,
         ids: inner.slots.ids.clone(),
+        user: inner.slots.user.clone(),
         status: inner.slots.status.clone(),
         kind: inner.slots.kind.clone(),
         importance: inner.slots.importance.clone(),
@@ -248,6 +250,7 @@ pub(crate) fn load_snapshot(db: &Database, dim: usize) -> Result<Option<Inner>> 
     }
     let count = meta.ids.len();
     if meta.status.len() != count
+        || meta.user.len() != count
         || meta.kind.len() != count
         || meta.importance.len() != count
         || meta.recorded_at.len() != count
@@ -315,6 +318,7 @@ pub(crate) fn load_snapshot(db: &Database, dim: usize) -> Result<Option<Inner>> 
     };
     let slots = Slots {
         ids: meta.ids,
+        user: meta.user,
         status: meta.status,
         kind: meta.kind,
         importance: meta.importance,
@@ -340,6 +344,7 @@ pub(crate) fn load_snapshot(db: &Database, dim: usize) -> Result<Option<Inner>> 
         pending_access: Vec::new(),
         vec_mode: VecMode::for_count(count),
         embedding_model: None,
+        learning_paused: false,
         save_snapshot: true,
     }))
 }

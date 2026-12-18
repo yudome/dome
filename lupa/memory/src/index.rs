@@ -324,13 +324,18 @@ pub(crate) fn top_vector_float(
     dim: usize,
     query: &[f32],
     statuses: &[Status],
+    users: &[Option<String>],
     active_only: bool,
     top_n: usize,
     min_sim: f32,
+    scope: Option<&str>,
 ) -> Vec<(u64, f32)> {
     let mut heap = BinaryHeap::new();
     for (i, &id) in ids.iter().enumerate() {
         if active_only && statuses[i] != Status::Active {
+            continue;
+        }
+        if !crate::user_matches(users[i].as_deref(), scope) {
             continue;
         }
         let row = &vectors[i * dim..(i + 1) * dim];
@@ -352,13 +357,18 @@ pub(crate) fn top_vector_bit(
     query: &[f32],
     query_bits: &[u64],
     statuses: &[Status],
+    users: &[Option<String>],
     active_only: bool,
     top_n: usize,
     min_sim: f32,
+    scope: Option<&str>,
 ) -> Vec<(u64, f32)> {
     let mut coarse: BinaryHeap<Scored> = BinaryHeap::new();
     for i in 0..ids.len() {
         if active_only && statuses[i] != Status::Active {
+            continue;
+        }
+        if !crate::user_matches(users[i].as_deref(), scope) {
             continue;
         }
         let row = &bits[i * bit_words..(i + 1) * bit_words];

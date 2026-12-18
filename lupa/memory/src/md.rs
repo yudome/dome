@@ -7,6 +7,7 @@ pub(crate) struct MdEntry {
     pub status: Status,
     pub source: Source,
     pub text: String,
+    pub user: Option<String>,
     pub subject: Option<String>,
     pub predicate: Option<String>,
     pub object: Option<String>,
@@ -33,6 +34,7 @@ pub(crate) fn render(records: &[MemoryRecord]) -> String {
         let _ = writeln!(out, "importance: {}", rec.importance);
         let _ = writeln!(out, "confidence: {}", rec.confidence);
         let _ = writeln!(out, "pinned: {}", rec.pinned);
+        let _ = writeln!(out, "user: {}", rec.user.as_deref().unwrap_or(""));
         let _ = writeln!(
             out,
             "subject: {}",
@@ -124,6 +126,7 @@ pub(crate) fn parse(content: &str) -> Result<Vec<MdEntry>> {
             status,
             source,
             text,
+            user: opt(get("user")),
             subject: opt(get("subject")),
             predicate: opt(get("predicate")),
             object: opt(get("object")),

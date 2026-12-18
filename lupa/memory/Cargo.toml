@@ -10,4 +10,8 @@ bincode = "1"
 regex = "1"
 sha2 = "0.10"
 unicode-normalization = "0.1"
+unicode_categories = "0.1"
 bytemuck = "1"
+lupa-core = { path = "../core" }
+lupa-ortenv = { path = "../ortenv" }
+ort.workspace = true
