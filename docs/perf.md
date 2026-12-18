@@ -242,6 +242,34 @@ Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (1
 
 The rest of quickshell is the Qt Quick scene graph and its driver: about 35MB NVIDIA mappings, 13MB driver libraries, 45MB Qt code, 8-10MB JS heap. Bar-only (no launcher, picker, power menu, lock) measured 191MB against 204MB for the full shell, so the always-loaded surfaces cost little at idle; the cost is per open surface.
 
+## Hands typing and clicks, measured 2026-12-17
+
+`hands.wpm` types a checked-in 2018-word public-domain excerpt from *Alice's Adventures in Wonderland* (Project Gutenberg #11, ASCII-normalized, `lupa/bench/fixtures/wpm.txt`). WPM is correct characters ÷ 5 per minute, extrapolated to 60s from the elapsed time measured on target key events. `max` submits one text op per sentence in one batch; `deliberate`, `balanced`, `fast` and `instant` split the corpus into per-sentence move+type actions using each lupa `Preset` between two anchors. `hands.wpm.accuracy` gates the worst lupa row at ≥99.9% characters; throughput is reported, never gated. `hands.clicks_per_min` counts complete raw wl_pointer press+release pairs received by the target; the target has no double-click recognizer and no `Op::Double` is used, so rapid clicks are not merged. Its random cases move to uniform targets across the window margin and hit when the press is inside a 48x48 rect; `hands.clicks_per_min.accuracy` gates lupa at 100% hits. wtype is typing-only, wlrctl is the click reference, and ydotool is skipped in the sandbox because uinput would hit the host.
+
+Rerun: `cargo build --release -p lupa-bench --manifest-path lupa/Cargo.toml`, then in a sandbox (`yudae vm create --sandbox`) run `cd ~/dotfiles/lupa && LUPA_BENCH_SANDBOX=1 ./target/release/lupa-bench --filter hands`, then destroy the sandbox. Sandbox, 10s per lupa WPM row:
+
+| tool | variant | WPM | char accuracy |
+| --- | --- | ---: | ---: |
+| lupa | max | 1,127,329 | 100.00% |
+| lupa | deliberate | 922,896 | 100.00% |
+| lupa | balanced | 958,569 | 100.00% |
+| lupa | fast | 1,158,937 | 100.00% |
+| lupa | instant | 1,214,963 | 100.00% |
+| wtype | max | 2,790 | 100.00% |
+| wlrctl | max | 207,769 | 100.00% |
+| ydotool | max | n/a | skipped (uinput hits host) |
+
+| tool | mode | clicks/min | hit accuracy |
+| --- | --- | ---: | ---: |
+| lupa | fixed max | 5,280,845 | 100.00% |
+| lupa | random deliberate | 95,597 | 100.00% |
+| lupa | random balanced | 144,871 | 100.00% |
+| lupa | random fast | 255,702 | 100.00% |
+| lupa | random instant | 1,697,178 | 100.00% |
+| wlrctl | fixed max | 63,217 | 100.00% |
+| wlrctl | random | 27,298 | 100.00% |
+| wtype | n/a | typing only | - |
+
 ## Rules
 
 - An optimization that breaks parity does not count.
