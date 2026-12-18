@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use ort::session::Session;
-use ort::value::TensorRef;
+use ort::value::TensorElementType;
 
+use crate::bound::BoundSession;
 use crate::error::{EyesError, Result};
-use crate::model::{Ep, InputProfile, load_session};
+use crate::model::{Ep, load_bound_session};
 use crate::ocr::model_root;
 use crate::pipeline::{Detected, Detector};
-use crate::rgba::{RGB_UNIT, Rgba, draw_resized};
+use crate::rgba::{RGB_UNIT, ResizeScratch, Rgba, draw_resized};
 use crate::{ElementKind, Rect};
 
 const INPUT: usize = 640;
@@ -18,16 +18,15 @@ pub fn default_model_path() -> PathBuf {
 }
 
 pub struct DfineDetector {
-    session: Session,
+    session: BoundSession,
     ep: Ep,
-    buf: Vec<f32>,
-    sizes: [i64; 2],
     score_threshold: f32,
+    resize: ResizeScratch,
 }
 
 impl DfineDetector {
     pub fn new(ep: Ep) -> Result<Self> {
-        Self::from_path(&default_model_path(), ep, 0.2)
+        Self::from_path(&default_model_path(), ep, 0.15)
     }
 
     pub fn from_default(ep: Ep) -> Result<Option<Self>> {
@@ -35,32 +34,47 @@ impl DfineDetector {
         if !path.exists() {
             return Ok(None);
         }
-        Self::from_path(&path, ep, 0.2).map(Some)
+        Self::from_path(&path, ep, 0.15).map(Some)
     }
 
     pub fn from_path(path: &Path, ep: Ep, score_threshold: f32) -> Result<Self> {
-        let image_profile = format!("1x3x{INPUT}x{INPUT}");
-        let profiles = [
-            InputProfile {
-                name: "images".into(),
-                min: image_profile.clone(),
-                opt: image_profile.clone(),
-                max: image_profile,
-            },
-            InputProfile {
-                name: "orig_target_sizes".into(),
-                min: "1x2".into(),
-                opt: "1x2".into(),
-                max: "1x2".into(),
-            },
-        ];
-        let (session, _) = load_session(path, ep, "dfine", &profiles)?;
+        let (mut session, actual_ep) = load_bound_session(
+            path,
+            ep,
+            "dfine",
+            &[("N", 1)],
+            &[
+                (
+                    "images",
+                    TensorElementType::Float32,
+                    &[1, 3, INPUT, INPUT],
+                ),
+                (
+                    "orig_target_sizes",
+                    TensorElementType::Int64,
+                    &[1, 2],
+                ),
+            ],
+            &[
+                ("labels", TensorElementType::Int64, &[1, NUM_QUERIES]),
+                (
+                    "boxes",
+                    TensorElementType::Float32,
+                    &[1, NUM_QUERIES, 4],
+                ),
+                ("scores", TensorElementType::Float32, &[1, NUM_QUERIES]),
+            ],
+        )?;
+        {
+            let sizes = session.input_i64_mut(1)?;
+            sizes[0] = INPUT as i64;
+            sizes[1] = INPUT as i64;
+        }
         Ok(Self {
             session,
-            ep,
-            buf: vec![0.0; 3 * INPUT * INPUT],
-            sizes: [INPUT as i64, INPUT as i64],
+            ep: actual_ep,
             score_threshold,
+            resize: ResizeScratch::new(),
         })
     }
 
@@ -87,25 +101,23 @@ impl DfineDetector {
         let rh = ((h as f32 * scale).round() as usize).clamp(1, INPUT);
         let pad_x = (INPUT - rw) / 2;
         let pad_y = (INPUT - rh) / 2;
-        self.buf.fill(0.0);
-        draw_resized(
-            frame,
-            Rect::new(0, 0, w as i32, h as i32),
-            rw,
-            rh,
-            INPUT,
-            INPUT * INPUT,
-            pad_y * INPUT + pad_x,
-            &RGB_UNIT,
-            &mut self.buf,
-        );
+        {
+            let input = self.session.input_f32_mut(0)?;
+            draw_resized(
+                frame,
+                Rect::new(0, 0, w as i32, h as i32),
+                rw,
+                rh,
+                INPUT,
+                INPUT * INPUT,
+                pad_y * INPUT + pad_x,
+                &RGB_UNIT,
+                input,
+                &mut self.resize,
+            );
+        }
         let (labels, boxes, scores) = {
-            let images = TensorRef::from_array_view(([1usize, 3, INPUT, INPUT], &self.buf[..]))?;
-            let sizes = TensorRef::from_array_view(([1usize, 2], &self.sizes[..]))?;
-            let outputs = self.session.run(ort::inputs![
-                "images" => images,
-                "orig_target_sizes" => sizes
-            ])?;
+            let outputs = self.session.run()?;
             let labels_val = outputs
                 .get("labels")
                 .ok_or_else(|| EyesError::Model("detector labels output missing".into()))?;

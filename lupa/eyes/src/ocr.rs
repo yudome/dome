@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use ort::session::Session;
-use ort::value::TensorRef;
+use ort::value::TensorElementType;
 
 use crate::Rect;
+use crate::bound::BoundSession;
 use crate::error::{EyesError, Result};
-use crate::model::{Ep, InputProfile, load_session};
-use crate::rgba::{BGR_HALF, BGR_IMAGENET, Rgba, draw_resized};
+use crate::model::{Ep, load_bound_session};
+use crate::rgba::{BGR_HALF, BGR_IMAGENET, ResizeScratch, Rgba, draw_resized};
 
 const REC_H: usize = 48;
 const REC_MAX_W: usize = 1920;
@@ -75,9 +75,15 @@ impl OcrPaths {
             _ => "v6_tiny",
         };
         let root = model_root().join("ocr").join(dir);
+        let rec_fused = root.join("rec_gpu.onnx");
+        let rec = if rec_fused.is_file() {
+            rec_fused
+        } else {
+            root.join("rec.onnx")
+        };
         Self {
             det: root.join("det.onnx"),
-            rec: root.join("rec.onnx"),
+            rec,
             rec_dict: root.join("rec.yml"),
         }
     }
@@ -97,20 +103,13 @@ pub fn model_root() -> PathBuf {
 struct RecBucket {
     width: usize,
     batch: usize,
-    session: Session,
-    buf: Vec<f32>,
+    fused: bool,
+    session: BoundSession,
+    resize: ResizeScratch,
+    dirty: Vec<usize>,
 }
 
 impl RecBucket {
-    fn warm(&mut self) -> Result<()> {
-        let total = self.batch * 3 * REC_H * self.width;
-        self.buf[..total].fill(0.0);
-        let input =
-            TensorRef::from_array_view(([self.batch, 3, REC_H, self.width], &self.buf[..total]))?;
-        let _ = self.session.run(ort::inputs![input])?;
-        Ok(())
-    }
-
     fn run(
         &mut self,
         frame: &Rgba,
@@ -118,31 +117,76 @@ impl RecBucket {
         dict: &[String],
         out: &mut Vec<TextBox>,
     ) -> Result<()> {
-        for chunk in items.chunks(self.batch) {
-            let total = self.batch * 3 * REC_H * self.width;
-            self.buf[..total].fill(0.0);
+        let width = self.width;
+        let batch = self.batch;
+        for chunk in items.chunks(batch) {
+            let total = batch * 3 * REC_H * width;
+            let dirty = &mut self.dirty;
+            let resize = &mut self.resize;
+            let buf = self.session.input_f32_mut(0)?;
+            let buf = &mut buf[..total];
+            for (i, prev) in dirty.iter_mut().enumerate() {
+                let new_tw = chunk
+                    .get(i)
+                    .map(|(_, tw)| (*tw).min(width))
+                    .unwrap_or(0);
+                let prev_tw = *prev;
+                if prev_tw > new_tw {
+                    clear_box_columns(buf, width, i, new_tw, prev_tw);
+                }
+                *prev = new_tw;
+            }
             for (i, (rect, tw)) in chunk.iter().enumerate() {
-                let tw = (*tw).min(self.width);
+                let tw = (*tw).min(width);
                 draw_resized(
                     frame,
                     *rect,
                     tw,
                     REC_H,
-                    self.width,
-                    self.width * REC_H,
-                    i * 3 * REC_H * self.width,
+                    width,
+                    width * REC_H,
+                    i * 3 * REC_H * width,
                     &BGR_HALF,
-                    &mut self.buf,
+                    buf,
+                    resize,
                 );
             }
-            let input = TensorRef::from_array_view((
-                [self.batch, 3, REC_H, self.width],
-                &self.buf[..total],
-            ))?;
-            let outputs = self.session.run(ort::inputs![input])?;
+            let outputs = self.session.run()?;
+            if self.fused {
+                let tokens_val = outputs
+                    .get("rec_tokens")
+                    .ok_or_else(|| EyesError::Model("rec tokens output missing".into()))?;
+                let probs_val = outputs
+                    .get("rec_sums")
+                    .ok_or_else(|| EyesError::Model("rec sums output missing".into()))?;
+                let (tokens_shape, tokens) = tokens_val.try_extract_tensor::<i64>()?;
+                let (probs_shape, sums) = probs_val.try_extract_tensor::<f32>()?;
+                if tokens_shape.len() != 2 || probs_shape.len() != 2 {
+                    return Err(EyesError::Model(format!(
+                        "rec fused shapes tokens={tokens_shape:?} sums={probs_shape:?}"
+                    )));
+                }
+                let t_len = tokens_shape[1] as usize;
+                for (bi, (rect, tw)) in chunk.iter().enumerate() {
+                    let valid_t = ((t_len * *tw).div_ceil(width) + 3).min(t_len);
+                    let base = bi * t_len;
+                    let (text, score) = decode_ctc_fused(
+                        &tokens[base..base + valid_t],
+                        &sums[base..base + valid_t],
+                        dict,
+                    );
+                    if !text.is_empty() {
+                        out.push(TextBox {
+                            rect: *rect,
+                            text,
+                            score,
+                        });
+                    }
+                }
+                continue;
+            }
             let out_val = outputs
-                .values()
-                .next()
+                .get("fetch_name_0")
                 .ok_or_else(|| EyesError::Model("rec output missing".into()))?;
             let (shape, logits) = out_val.try_extract_tensor::<f32>()?;
             if shape.len() != 3 {
@@ -153,7 +197,7 @@ impl RecBucket {
             let is_probs = output_is_probs(logits, classes);
             for (bi, (rect, tw)) in chunk.iter().enumerate() {
                 let base = bi * t_len * classes;
-                let valid_t = ((t_len * *tw).div_ceil(self.width) + 3).min(t_len);
+                let valid_t = ((t_len * *tw).div_ceil(width) + 3).min(t_len);
                 let slice = &logits[base..base + valid_t * classes];
                 let (text, score) = if is_probs {
                     decode_ctc_probs(slice, valid_t, classes, dict)
@@ -173,6 +217,45 @@ impl RecBucket {
     }
 }
 
+fn clear_box_columns(buf: &mut [f32], width: usize, slot: usize, from: usize, to: usize) {
+    if from >= to {
+        return;
+    }
+    let plane = width * REC_H;
+    for c in 0..3 {
+        let base = (slot * 3 + c) * plane;
+        for dy in 0..REC_H {
+            let row = base + dy * width;
+            buf[row + from..row + to].fill(0.0);
+        }
+    }
+}
+
+fn run_rec_group(
+    frame: &Rgba,
+    boxes: &[(Rect, usize)],
+    slots: &mut [Option<RecBucket>],
+    dict: &[String],
+) -> Result<Vec<TextBox>> {
+    let max_batch = slots
+        .len()
+        .checked_sub(1)
+        .filter(|&v| v > 0)
+        .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
+    let mut out = Vec::with_capacity(boxes.len());
+    let mut offset = 0;
+    while offset < boxes.len() {
+        let take = (boxes.len() - offset).min(max_batch);
+        let bucket = slots
+            .get_mut(take)
+            .and_then(Option::as_mut)
+            .ok_or_else(|| EyesError::Model("rec bucket missing".into()))?;
+        bucket.run(frame, &boxes[offset..offset + take], dict, &mut out)?;
+        offset += take;
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Copy)]
 struct DetMap {
     x_scale: f32,
@@ -182,17 +265,18 @@ struct DetMap {
 }
 
 pub struct Ocr {
-    det_full: Session,
-    det_tile: Session,
-    recs: Vec<RecBucket>,
+    det_full: BoundSession,
+    det_tile: BoundSession,
+    recs: Vec<Vec<Option<RecBucket>>>,
+    rec_path: PathBuf,
+    rec_fused: bool,
     dict: Vec<String>,
     ep: Ep,
     params: OcrParams,
-    det_full_buf: Vec<f32>,
-    det_tile_buf: Vec<f32>,
     mask: Vec<u8>,
     stack: Vec<u32>,
     groups: Vec<Vec<(Rect, usize)>>,
+    resize: ResizeScratch,
 }
 
 impl Ocr {
@@ -201,54 +285,133 @@ impl Ocr {
     }
 
     pub fn with_params(paths: &OcrPaths, ep: Ep, params: OcrParams) -> Result<Self> {
-        let full_shape = format!("1x3x{DET_FULL_H}x{DET_FULL_W}");
-        let tile_shape = format!("1x3x{DET_TILE}x{DET_TILE}");
-        let det_full_profiles = [InputProfile {
-            name: "x".into(),
-            min: full_shape.clone(),
-            opt: full_shape.clone(),
-            max: full_shape,
-        }];
-        let det_tile_profiles = [InputProfile {
-            name: "x".into(),
-            min: tile_shape.clone(),
-            opt: tile_shape.clone(),
-            max: tile_shape,
-        }];
-        let (det_full, det_ep) = load_session(&paths.det, ep, "det-full", &det_full_profiles)?;
-        let (det_tile, _) = load_session(&paths.det, ep, "det-tile", &det_tile_profiles)?;
-        let mut recs = Vec::with_capacity(BUCKETS.len());
-        for &(width, batch) in BUCKETS {
-            let shape = format!("{batch}x3x{REC_H}x{width}");
-            let profiles = [InputProfile {
-                name: "x".into(),
-                min: shape.clone(),
-                opt: shape.clone(),
-                max: shape,
-            }];
-            let (session, _) = load_session(&paths.rec, ep, &format!("rec-{width}"), &profiles)?;
-            recs.push(RecBucket {
-                width,
-                batch,
-                session,
-                buf: vec![0.0; batch * 3 * REC_H * width],
-            });
-        }
+        let det_full_dims = [
+            ("DynamicDimension.0", 1),
+            ("DynamicDimension.1", DET_FULL_H as i64),
+            ("DynamicDimension.2", DET_FULL_W as i64),
+        ];
+        let det_tile_dims = [
+            ("DynamicDimension.0", 1),
+            ("DynamicDimension.1", DET_TILE as i64),
+            ("DynamicDimension.2", DET_TILE as i64),
+        ];
         let dict = load_dict(&paths.rec_dict)?;
-        let groups = (0..recs.len()).map(|_| Vec::new()).collect();
+        let (det_full, det_ep) = load_bound_session(
+            &paths.det,
+            ep,
+            "det-full",
+            &det_full_dims,
+            &[(
+                "x",
+                TensorElementType::Float32,
+                &[1, 3, DET_FULL_H, DET_FULL_W],
+            )],
+            &[(
+                "fetch_name_0",
+                TensorElementType::Float32,
+                &[1, 1, DET_FULL_H, DET_FULL_W],
+            )],
+        )?;
+        let (det_tile, _) = load_bound_session(
+            &paths.det,
+            ep,
+            "det-tile",
+            &det_tile_dims,
+            &[(
+                "x",
+                TensorElementType::Float32,
+                &[1, 3, DET_TILE, DET_TILE],
+            )],
+            &[(
+                "fetch_name_0",
+                TensorElementType::Float32,
+                &[1, 1, DET_TILE, DET_TILE],
+            )],
+        )?;
+        let recs = BUCKETS
+            .iter()
+            .map(|&(_, max_batch)| (0..=max_batch).map(|_| None).collect())
+            .collect();
+        let groups = (0..BUCKETS.len()).map(|_| Vec::new()).collect();
+        let rec_fused = paths
+            .rec
+            .file_name()
+            .is_some_and(|name| name == "rec_gpu.onnx");
         Ok(Self {
             det_full,
             det_tile,
             recs,
+            rec_path: paths.rec.clone(),
+            rec_fused,
             dict,
             ep: det_ep,
             params,
-            det_full_buf: vec![0.0; 3 * DET_FULL_H * DET_FULL_W],
-            det_tile_buf: vec![0.0; 3 * DET_TILE * DET_TILE],
             mask: Vec::new(),
             stack: Vec::new(),
             groups,
+            resize: ResizeScratch::new(),
         })
+    }
+
+    fn load_bucket(&mut self, index: usize, batch: usize) -> Result<()> {
+        let (width, max_batch) = BUCKETS[index];
+        if batch == 0 || batch > max_batch {
+            return Err(EyesError::Model(format!(
+                "invalid rec batch {batch} for width {width}"
+            )));
+        }
+        if self.recs[index][batch].is_some() {
+            return Ok(());
+        }
+        let dims = [
+            ("DynamicDimension.0", batch as i64),
+            ("DynamicDimension.1", width as i64),
+        ];
+        let t_len = width / 8;
+        let input: &[(&str, TensorElementType, &[usize])] = &[(
+            "x",
+            TensorElementType::Float32,
+            &[batch, 3, REC_H, width],
+        )];
+        let (mut session, _) = if self.rec_fused {
+            let outputs: &[(&str, TensorElementType, &[usize])] = &[
+                ("rec_tokens", TensorElementType::Int64, &[batch, t_len]),
+                ("rec_sums", TensorElementType::Float32, &[batch, t_len]),
+            ];
+            load_bound_session(
+                &self.rec_path,
+                self.ep,
+                &format!("rec-{width}"),
+                &dims,
+                input,
+                outputs,
+            )?
+        } else {
+            let classes = self.dict.len() + 2;
+            let output_shape = [batch, t_len, classes];
+            load_bound_session(
+                &self.rec_path,
+                self.ep,
+                &format!("rec-{width}"),
+                &dims,
+                input,
+                &[(
+                    "fetch_name_0",
+                    TensorElementType::Float32,
+                    &output_shape,
+                )],
+            )?
+        };
+        session.input_f32_mut(0)?.fill(0.0);
+        self.recs[index][batch] = Some(RecBucket {
+            width,
+            batch,
+            fused: self.rec_fused,
+            session,
+            resize: ResizeScratch::new(),
+            dirty: vec![0; batch],
+        });
+        Ok(())
     }
 
     pub fn default_paths(ep: Ep) -> Result<Self> {
@@ -272,9 +435,6 @@ impl Ocr {
         self.recognize(&blank, Rect::new(0, 0, DET_TILE as i32, DET_TILE as i32))?;
         let small = Rgba::filled(64, 64, [255, 255, 255, 255]);
         self.recognize(&small, Rect::new(0, 0, 64, 64))?;
-        for bucket in &mut self.recs {
-            bucket.warm()?;
-        }
         Ok(())
     }
 
@@ -290,25 +450,24 @@ impl Ocr {
         let rw = clip.w as usize;
         let rh = clip.h as usize;
         let det_boxes = if rw == DET_TILE && rh == DET_TILE {
-            draw_resized(
-                frame,
-                clip,
-                DET_TILE,
-                DET_TILE,
-                DET_TILE,
-                DET_TILE * DET_TILE,
-                0,
-                &BGR_IMAGENET,
-                &mut self.det_tile_buf,
-            );
-            let input = TensorRef::from_array_view((
-                [1usize, 3, DET_TILE, DET_TILE],
-                &self.det_tile_buf[..],
-            ))?;
-            let outputs = self.det_tile.run(ort::inputs![input])?;
+            {
+                let input = self.det_tile.input_f32_mut(0)?;
+                draw_resized(
+                    frame,
+                    clip,
+                    DET_TILE,
+                    DET_TILE,
+                    DET_TILE,
+                    DET_TILE * DET_TILE,
+                    0,
+                    &BGR_IMAGENET,
+                    input,
+                    &mut self.resize,
+                );
+            }
+            let outputs = self.det_tile.run()?;
             let out = outputs
-                .values()
-                .next()
+                .get("fetch_name_0")
                 .ok_or_else(|| EyesError::Model("det output missing".into()))?;
             let (shape, probs) = out.try_extract_tensor::<f32>()?;
             if shape.len() != 4 {
@@ -339,26 +498,25 @@ impl Ocr {
             let fit_h = ((rh as f32 * scale).round() as usize).clamp(1, DET_FULL_H);
             let pad_x = (DET_FULL_W - fit_w) / 2;
             let pad_y = (DET_FULL_H - fit_h) / 2;
-            self.det_full_buf.fill(0.0);
-            draw_resized(
-                frame,
-                clip,
-                fit_w,
-                fit_h,
-                DET_FULL_W,
-                DET_FULL_H * DET_FULL_W,
-                pad_y * DET_FULL_W + pad_x,
-                &BGR_IMAGENET,
-                &mut self.det_full_buf,
-            );
-            let input = TensorRef::from_array_view((
-                [1usize, 3, DET_FULL_H, DET_FULL_W],
-                &self.det_full_buf[..],
-            ))?;
-            let outputs = self.det_full.run(ort::inputs![input])?;
+            {
+                let input = self.det_full.input_f32_mut(0)?;
+                input.fill(0.0);
+                draw_resized(
+                    frame,
+                    clip,
+                    fit_w,
+                    fit_h,
+                    DET_FULL_W,
+                    DET_FULL_H * DET_FULL_W,
+                    pad_y * DET_FULL_W + pad_x,
+                    &BGR_IMAGENET,
+                    input,
+                    &mut self.resize,
+                );
+            }
+            let outputs = self.det_full.run()?;
             let out = outputs
-                .values()
-                .next()
+                .get("fetch_name_0")
                 .ok_or_else(|| EyesError::Model("det output missing".into()))?;
             let (shape, probs) = out.try_extract_tensor::<f32>()?;
             if shape.len() != 4 {
@@ -397,20 +555,81 @@ impl Ocr {
         for r in rects {
             let aspect = r.w as f32 / r.h.max(1) as f32;
             let tw = ((REC_H as f32 * aspect).round() as usize).clamp(16, REC_MAX_W);
-            let mut bi = self.recs.len() - 1;
-            for (i, b) in self.recs.iter().enumerate() {
-                if tw <= b.width {
+            let mut bi = BUCKETS.len() - 1;
+            for (i, &(width, _)) in BUCKETS.iter().enumerate() {
+                if tw <= width {
                     bi = i;
                     break;
                 }
             }
             self.groups[bi].push((*r, tw));
         }
-        let mut out = Vec::with_capacity(rects.len());
-        for (bucket, items) in self.recs.iter_mut().zip(self.groups.iter()) {
-            if !items.is_empty() {
-                bucket.run(frame, items, &self.dict, &mut out)?;
+        for i in 0..self.recs.len() {
+            let n = self.groups[i].len();
+            if n == 0 {
+                continue;
             }
+            let max_batch = BUCKETS[i].1;
+            let mut offset = 0;
+            while offset < n {
+                let take = (n - offset).min(max_batch);
+                self.load_bucket(i, take)?;
+                offset += take;
+            }
+        }
+        let active = self.groups.iter().filter(|g| !g.is_empty()).count();
+        if rects.len() >= 8 && active > 1 {
+            let groups = &self.groups;
+            let dict = &self.dict;
+            let mut slots: Vec<Vec<Option<RecBucket>>> =
+                self.recs.iter_mut().map(std::mem::take).collect();
+            let results = std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for i in 0..slots.len() {
+                    let boxes = &groups[i];
+                    if boxes.is_empty() {
+                        continue;
+                    }
+                    let mut slot = std::mem::take(&mut slots[i]);
+                    handles.push((
+                        i,
+                        scope.spawn(move || {
+                            let result = run_rec_group(frame, boxes, &mut slot, dict);
+                            (slot, result)
+                        }),
+                    ));
+                }
+                let mut results = Vec::with_capacity(handles.len());
+                for (i, handle) in handles {
+                    match handle.join() {
+                        Ok((slot, result)) => results.push((i, slot, result)),
+                        Err(_) => results.push((
+                            i,
+                            Vec::new(),
+                            Err(EyesError::Model("rec worker panicked".into())),
+                        )),
+                    }
+                }
+                results
+            });
+            let mut out = Vec::with_capacity(rects.len());
+            for (i, slot, result) in results {
+                self.recs[i] = slot;
+                out.extend(result?);
+            }
+            return Ok(out);
+        }
+        let mut out = Vec::with_capacity(rects.len());
+        for i in 0..self.recs.len() {
+            if self.groups[i].is_empty() {
+                continue;
+            }
+            out.extend(run_rec_group(
+                frame,
+                &self.groups[i],
+                &mut self.recs[i],
+                &self.dict,
+            )?);
         }
         Ok(out)
     }
@@ -506,6 +725,26 @@ fn output_is_probs(data: &[f32], classes: usize) -> bool {
     m <= 1.0001 && (sum - 1.0).abs() < 0.05
 }
 
+fn decode_ctc_fused(tokens: &[i64], sums: &[f32], dict: &[String]) -> (String, f32) {
+    let mut text = String::new();
+    let mut score = 0.0f32;
+    let mut count = 0u32;
+    let mut last = usize::MAX;
+    for (t, &token) in tokens.iter().enumerate() {
+        let idx = token.max(0) as usize;
+        if idx != last {
+            if idx != 0 {
+                push_ctc_char(&mut text, idx, dict);
+                score += 1.0 / sums[t];
+                count += 1;
+            }
+            last = idx;
+        }
+    }
+    let score = if count > 0 { score / count as f32 } else { 0.0 };
+    (text, score)
+}
+
 fn decode_ctc_probs(data: &[f32], t_len: usize, classes: usize, dict: &[String]) -> (String, f32) {
     let mut text = String::new();
     let mut score = 0.0f32;
@@ -540,7 +779,10 @@ fn decode_ctc_logits(data: &[f32], t_len: usize, classes: usize, dict: &[String]
                 push_ctc_char(&mut text, idx, dict);
                 let mut sum = 0.0f32;
                 for &v in row {
-                    sum += (v - max).exp();
+                    let d = v - max;
+                    if d > -20.0 {
+                        sum += d.exp();
+                    }
                 }
                 score += 1.0 / sum;
                 count += 1;
@@ -684,4 +926,43 @@ fn load_dict(path: &Path) -> Result<Vec<String>> {
         )));
     }
     Ok(dict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REC_H, clear_box_columns, decode_ctc_fused};
+
+    #[test]
+    fn fused_ctc_collapses_blank_and_repeats() {
+        let dict = vec!["a".to_string(), "b".to_string()];
+        let tokens = [1i64, 1, 0, 2, 3];
+        let sums = [4.0f32, 4.0, 1.0, 2.0, 2.0];
+        let (text, score) = decode_ctc_fused(&tokens, &sums, &dict);
+        assert_eq!(text, "ab ");
+        assert!((score - 1.25 / 3.0).abs() < 1e-7);
+    }
+
+    #[test]
+    fn clear_box_columns_only_touches_rectangle() {
+        let width = 16;
+        let batch = 2;
+        let mut buf = vec![1.0f32; batch * 3 * REC_H * width];
+        clear_box_columns(&mut buf, width, 1, 3, 7);
+        let plane = width * REC_H;
+        for slot in 0..batch {
+            for c in 0..3 {
+                for dy in 0..REC_H {
+                    for dx in 0..width {
+                        let i = (slot * 3 + c) * plane + dy * width + dx;
+                        let expected = if slot == 1 && (3..7).contains(&dx) {
+                            0.0
+                        } else {
+                            1.0
+                        };
+                        assert_eq!(buf[i], expected, "slot={slot} c={c} y={dy} x={dx}");
+                    }
+                }
+            }
+        }
+    }
 }

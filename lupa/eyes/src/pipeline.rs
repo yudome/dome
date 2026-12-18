@@ -1,5 +1,5 @@
 use crate::detector::DfineDetector;
-use crate::error::Result;
+use crate::error::{EyesError, Result};
 use crate::ocr::{Ocr, TextBox};
 use crate::rgba::Rgba;
 use crate::{Detection, ElementIndex, ElementKind, Rect, Source};
@@ -101,45 +101,26 @@ impl Pipeline {
         frame: &Rgba,
         changed_tiles: &[Rect],
     ) -> Result<Vec<Detected>> {
-        let fw = frame.width as i32;
-        let fh = frame.height as i32;
-        let mut base: Vec<Detected> = Vec::new();
-        if let Some(detector) = &mut self.detector {
-            for &tile in changed_tiles {
-                let x0 = tile.x.clamp(0, fw);
-                let y0 = tile.y.clamp(0, fh);
-                let x1 = tile.right().clamp(0, fw);
-                let y1 = tile.bottom().clamp(0, fh);
-                if x1 <= x0 || y1 <= y0 {
-                    continue;
-                }
-                if x0 == 0 && y0 == 0 && x1 == fw && y1 == fh {
-                    base.extend(detector.detect(frame)?);
-                } else {
-                    let clip = Rect::new(x0, y0, x1 - x0, y1 - y0);
-                    let crop = frame.crop(clip);
-                    let mut found = detector.detect(&crop)?;
-                    for d in &mut found {
-                        d.rect.x += x0;
-                        d.rect.y += y0;
-                    }
-                    base.extend(found);
-                }
-            }
-            base.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
-            let mut deduped: Vec<Detected> = Vec::with_capacity(base.len());
-            for d in base {
-                if deduped.iter().any(|k| k.rect.iou(&d.rect) >= 0.5) {
-                    continue;
-                }
-                deduped.push(d);
-            }
-            base = deduped;
-        }
-        let mut ocr_boxes: Vec<TextBox> = Vec::new();
-        for &tile in changed_tiles {
-            ocr_boxes.extend(self.ocr.recognize(frame, tile)?);
-        }
+        let (base, ocr_boxes) = if self.detector.is_some() {
+            let detector = self
+                .detector
+                .as_mut()
+                .ok_or_else(|| EyesError::Model("detector missing".into()))?;
+            let ocr = &mut self.ocr;
+            std::thread::scope(|scope| {
+                let detect = scope.spawn(move || detect_tiles(detector, frame, changed_tiles));
+                let ocr_result = recognize_tiles(ocr, frame, changed_tiles);
+                let detect_result = detect
+                    .join()
+                    .map_err(|_| EyesError::Model("detector thread panicked".into()))?;
+                Ok::<_, EyesError>((detect_result?, ocr_result?))
+            })?
+        } else {
+            (
+                Vec::new(),
+                recognize_tiles(&mut self.ocr, frame, changed_tiles)?,
+            )
+        };
         let (mut detected, sources) = if self.detector.is_some() {
             let detector_sources = vec![Source::Detector; base.len()];
             fuse(base, detector_sources, ocr_boxes)
@@ -180,6 +161,54 @@ impl Pipeline {
         let full = Rect::new(0, 0, frame.width as i32, frame.height as i32);
         self.process_tiles(frame, &[full])
     }
+}
+
+fn detect_tiles(
+    detector: &mut Box<dyn Detector + Send>,
+    frame: &Rgba,
+    changed_tiles: &[Rect],
+) -> Result<Vec<Detected>> {
+    let fw = frame.width as i32;
+    let fh = frame.height as i32;
+    let mut base: Vec<Detected> = Vec::new();
+    for &tile in changed_tiles {
+        let x0 = tile.x.clamp(0, fw);
+        let y0 = tile.y.clamp(0, fh);
+        let x1 = tile.right().clamp(0, fw);
+        let y1 = tile.bottom().clamp(0, fh);
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        if x0 == 0 && y0 == 0 && x1 == fw && y1 == fh {
+            base.extend(detector.detect(frame)?);
+        } else {
+            let clip = Rect::new(x0, y0, x1 - x0, y1 - y0);
+            let crop = frame.crop(clip);
+            let mut found = detector.detect(&crop)?;
+            for d in &mut found {
+                d.rect.x += x0;
+                d.rect.y += y0;
+            }
+            base.extend(found);
+        }
+    }
+    base.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
+    let mut deduped: Vec<Detected> = Vec::with_capacity(base.len());
+    for d in base {
+        if deduped.iter().any(|k| k.rect.iou(&d.rect) >= 0.5) {
+            continue;
+        }
+        deduped.push(d);
+    }
+    Ok(deduped)
+}
+
+fn recognize_tiles(ocr: &mut Ocr, frame: &Rgba, changed_tiles: &[Rect]) -> Result<Vec<TextBox>> {
+    let mut boxes = Vec::new();
+    for &tile in changed_tiles {
+        boxes.extend(ocr.recognize(frame, tile)?);
+    }
+    Ok(boxes)
 }
 
 fn contains_center(rect: &Rect, inner: &Rect) -> bool {

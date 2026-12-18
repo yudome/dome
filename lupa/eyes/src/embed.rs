@@ -1,14 +1,14 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use ort::session::Session;
-use ort::value::TensorRef;
+use ort::value::TensorElementType;
 
+use crate::bound::BoundSession;
+use crate::model::{Ep, load_bound_session};
+use crate::ocr::model_root;
 use crate::Rect;
 use crate::error::{EyesError, Result};
-use crate::model::{Ep, InputProfile, load_session};
-use crate::ocr::model_root;
-use crate::rgba::{Norm, RGB_HALF, RGB_UNIT, Rgba, draw_resized, draw_shortest_center_crop};
+use crate::rgba::{Norm, RGB_HALF, RGB_UNIT, ResizeScratch, Rgba, draw_resized, draw_shortest_center_crop};
 use crate::tokenizer::{ClipTokenizer, Tokenizer};
 
 const SIGLIP_LEN: usize = 64;
@@ -87,20 +87,31 @@ pub struct EmbedPaths {
 impl EmbedPaths {
     pub fn for_model(model: EmbedModel) -> Self {
         let dir = model.dir();
-        let text = match model {
-            EmbedModel::Siglip2_224 | EmbedModel::Siglip2_384 => {
-                let fp = dir.join("text_model.onnx");
-                if fp.exists() {
-                    fp
-                } else {
-                    dir.join("text_model_quantized.onnx")
+        let vision_fast = dir.join("vision_model_decomposed.onnx");
+        let vision = if vision_fast.exists() {
+            vision_fast
+        } else {
+            dir.join("vision_model.onnx")
+        };
+        let text_fast = dir.join("text_model_decomposed.onnx");
+        let text = if text_fast.exists() {
+            text_fast
+        } else {
+            match model {
+                EmbedModel::Siglip2_224 | EmbedModel::Siglip2_384 => {
+                    let fp = dir.join("text_model.onnx");
+                    if fp.exists() {
+                        fp
+                    } else {
+                        dir.join("text_model_quantized.onnx")
+                    }
                 }
+                _ => dir.join("text_model.onnx"),
             }
-            _ => dir.join("text_model.onnx"),
         };
         Self {
             model,
-            vision: dir.join("vision_model.onnx"),
+            vision,
             text,
             tokenizer: dir.join("tokenizer.json"),
         }
@@ -119,45 +130,74 @@ enum Tok {
 }
 
 pub struct Embedder {
-    vision: Session,
-    text: Session,
+    vision: BoundSession,
+    text: BoundSession,
     tok: Tok,
     model: EmbedModel,
     ep: Ep,
-    img_buf: Vec<f32>,
-    ids: Vec<i64>,
+    resize: ResizeScratch,
 }
 
 impl Embedder {
     pub fn new(paths: &EmbedPaths, ep: Ep) -> Result<Self> {
         let model = paths.model;
         let size = model.image_size();
-        let vsize = format!("1x3x{size}x{size}");
         let tlen = if model.is_clip() {
             CLIP_LEN
         } else {
             SIGLIP_LEN
         };
-        let tsize = format!("1x{tlen}");
-        let vision_profiles = [InputProfile {
-            name: "pixel_values".into(),
-            min: vsize.clone(),
-            opt: vsize.clone(),
-            max: vsize,
-        }];
-        let text_profiles = [InputProfile {
-            name: "input_ids".into(),
-            min: tsize.clone(),
-            opt: tsize.clone(),
-            max: tsize,
-        }];
-        let (vision, vision_ep) = load_session(
+        let embed_ep = if ep == Ep::Cuda && std::env::var_os("LUPA_EYES_EMBED_CUDA").is_none() {
+            Ep::Auto
+        } else {
+            ep
+        };
+        let vision_out = if model.is_clip() {
+            "image_embeds"
+        } else {
+            "pooler_output"
+        };
+        let text_out = if model.is_clip() {
+            "text_embeds"
+        } else {
+            "pooler_output"
+        };
+        let vision_dims: Vec<(&str, i64)> = if model.is_clip() {
+            vec![("batch", 1)]
+        } else {
+            vec![
+                ("batch_size", 1),
+                ("num_channels", 3),
+                ("height", size as i64),
+                ("width", size as i64),
+            ]
+        };
+        let text_dims: Vec<(&str, i64)> = if model.is_clip() {
+            vec![("batch", 1)]
+        } else {
+            vec![("batch_size", 1), ("sequence_length", tlen as i64)]
+        };
+        let dim = model.dim();
+        let (vision, vision_ep) = load_bound_session(
             &paths.vision,
-            ep,
+            embed_ep,
             &format!("{model}-vision"),
-            &vision_profiles,
+            &vision_dims,
+            &[(
+                "pixel_values",
+                TensorElementType::Float32,
+                &[1, 3, size, size],
+            )],
+            &[(vision_out, TensorElementType::Float32, &[1, dim])],
         )?;
-        let (text, _) = load_session(&paths.text, ep, &format!("{model}-text"), &text_profiles)?;
+        let (text, _) = load_bound_session(
+            &paths.text,
+            embed_ep,
+            &format!("{model}-text"),
+            &text_dims,
+            &[("input_ids", TensorElementType::Int64, &[1, tlen])],
+            &[(text_out, TensorElementType::Float32, &[1, dim])],
+        )?;
         let tok = if model.is_clip() {
             Tok::Clip(Box::new(ClipTokenizer::load(&paths.tokenizer)?))
         } else {
@@ -169,8 +209,7 @@ impl Embedder {
             tok,
             model,
             ep: vision_ep,
-            img_buf: vec![0.0; 3 * size * size],
-            ids: Vec::with_capacity(tlen),
+            resize: ResizeScratch::new(),
         })
     }
 
@@ -193,7 +232,7 @@ impl Embedder {
         Ok(())
     }
 
-    fn preprocess(&mut self, crop: &Rgba) {
+    fn preprocess(&mut self, crop: &Rgba) -> Result<()> {
         let size = self.model.image_size();
         let rect = Rect::new(0, 0, crop.width as i32, crop.height as i32);
         let (norm, center): (&Norm, bool) = if self.model.is_clip() {
@@ -201,8 +240,9 @@ impl Embedder {
         } else {
             (&RGB_HALF, false)
         };
+        let buf = self.vision.input_f32_mut(0)?;
         if center {
-            draw_shortest_center_crop(crop, rect, size, norm, &mut self.img_buf, 0);
+            draw_shortest_center_crop(crop, rect, size, norm, buf, 0);
         } else {
             draw_resized(
                 crop,
@@ -213,25 +253,26 @@ impl Embedder {
                 size * size,
                 0,
                 norm,
-                &mut self.img_buf,
+                buf,
+                &mut self.resize,
             );
         }
+        Ok(())
     }
 
     pub fn image(&mut self, crops: &[Rgba]) -> Result<Vec<Vec<f32>>> {
-        let size = self.model.image_size();
         let dim = self.model.dim();
+        let out_name = if self.model.is_clip() {
+            "image_embeds"
+        } else {
+            "pooler_output"
+        };
         let mut out = Vec::with_capacity(crops.len());
         for crop in crops {
-            self.preprocess(crop);
-            let input = TensorRef::from_array_view((
-                [1usize, 3, size, size],
-                &self.img_buf[..3 * size * size],
-            ))?;
-            let outputs = self.vision.run(ort::inputs![input])?;
+            self.preprocess(crop)?;
+            let outputs = self.vision.run()?;
             let out_val = outputs
-                .get("pooler_output")
-                .or_else(|| outputs.get("image_embeds"))
+                .get(out_name)
                 .ok_or_else(|| EyesError::Model("vision output missing".into()))?;
             let (shape, data) = out_val.try_extract_tensor::<f32>()?;
             if data.len() < dim || shape.len() != 2 {
@@ -249,19 +290,46 @@ impl Embedder {
         self.image(&crops)
     }
 
+    pub fn image_frame_without_text(
+        &mut self,
+        frame: &Rgba,
+        rects: &[Rect],
+        texts: &[Option<&str>],
+    ) -> Result<Vec<(usize, Vec<f32>)>> {
+        let mut indices = Vec::with_capacity(rects.len());
+        let mut crops = Vec::with_capacity(rects.len());
+        for (index, rect) in rects.iter().enumerate() {
+            if !needs_embedding(texts, index) {
+                continue;
+            }
+            indices.push(index);
+            crops.push(frame.crop(*rect));
+        }
+        let images = self.image(&crops)?;
+        Ok(indices.into_iter().zip(images).collect())
+    }
+
     pub fn text<S: AsRef<str>>(&mut self, words: &[S]) -> Result<Vec<Vec<f32>>> {
         let dim = self.model.dim();
+        let out_name = if self.model.is_clip() {
+            "text_embeds"
+        } else {
+            "pooler_output"
+        };
         let mut out = Vec::with_capacity(words.len());
         for word in words {
-            self.ids = match &self.tok {
+            let ids = match &self.tok {
                 Tok::Siglip(t) => t.encode(word.as_ref(), SIGLIP_LEN),
                 Tok::Clip(t) => t.encode(word.as_ref(), CLIP_LEN),
             };
-            let input = TensorRef::from_array_view(([1usize, self.ids.len()], &self.ids[..]))?;
-            let outputs = self.text.run(ort::inputs![input])?;
+            {
+                let input = self.text.input_i64_mut(0)?;
+                let n = input.len().min(ids.len());
+                input[..n].copy_from_slice(&ids[..n]);
+            }
+            let outputs = self.text.run()?;
             let out_val = outputs
-                .get("pooler_output")
-                .or_else(|| outputs.get("text_embeds"))
+                .get(out_name)
                 .ok_or_else(|| EyesError::Model("text output missing".into()))?;
             let (shape, data) = out_val.try_extract_tensor::<f32>()?;
             if data.len() < dim || shape.len() != 2 {
@@ -287,6 +355,13 @@ impl Embedder {
     }
 }
 
+fn needs_embedding(texts: &[Option<&str>], index: usize) -> bool {
+    !texts
+        .get(index)
+        .and_then(|text| *text)
+        .is_some_and(|text| !text.is_empty())
+}
+
 pub fn rank_icons(text_embed: &[f32], images: &[Vec<f32>]) -> Vec<(usize, f32)> {
     images
         .iter()
@@ -310,5 +385,19 @@ fn normalize(v: &mut [f32]) {
         for x in v.iter_mut() {
             *x /= norm;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_embedding;
+
+    #[test]
+    fn skips_elements_with_text() {
+        let texts = [Some("Save"), Some(""), None];
+        assert!(!needs_embedding(&texts, 0));
+        assert!(needs_embedding(&texts, 1));
+        assert!(needs_embedding(&texts, 2));
+        assert!(needs_embedding(&texts, 3));
     }
 }

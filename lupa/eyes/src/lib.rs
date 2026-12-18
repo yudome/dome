@@ -1,6 +1,7 @@
 pub use lupa_core::ids::ElementId;
 
 pub mod a11y;
+mod bound;
 pub mod detector;
 pub mod embed;
 pub mod error;
@@ -13,7 +14,7 @@ mod tokenizer;
 pub use detector::DfineDetector;
 pub use embed::{EmbedModel, EmbedPaths, Embedder, cosine, rank_icons};
 pub use error::{EyesError, Result};
-pub use model::{Ep, InputProfile};
+pub use model::Ep;
 pub use ocr::{Ocr, OcrParams, OcrPaths, TextBox};
 pub use pipeline::{Detected, Detector, Pipeline};
 pub use rgba::Rgba;
