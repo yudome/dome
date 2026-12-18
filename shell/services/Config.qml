@@ -390,9 +390,7 @@ QtObject {
 	readonly property var lupaTypePrompt: settings.lupaTypePrompt
 	readonly property var lupaConfirmYes: settings.lupaConfirmYes
 	readonly property var lupaConfirmNo: settings.lupaConfirmNo
-	readonly property var lupaConfirmEscKey: settings.lupaConfirmEscKey
 	readonly property var lupaConfirmTickMs: settings.lupaConfirmTickMs
-	readonly property var lupaConfirmSuffix: settings.lupaConfirmSuffix
 	readonly property var lupaActionClick: settings.lupaActionClick
 	readonly property var lupaActionHover: settings.lupaActionHover
 	readonly property var lupaActionType: settings.lupaActionType

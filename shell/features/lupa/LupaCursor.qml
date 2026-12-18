@@ -20,28 +20,8 @@ Item {
 		const cursor = root.agent && root.agent.cursor ? root.agent.cursor : null;
 		return Qt.point((cursor ? cursor.x : 0) - root.originX, (cursor ? cursor.y : 0) - root.originY);
 	}
-	readonly property string shape: {
-		const status = root.agent && root.agent.status ? String(root.agent.status) : "";
-		const action = root.agent && root.agent.action ? String(root.agent.action) : "";
-
-		if (status === "paused" || status === "awaiting_confirm" || action === Config.lupaActionBlocked)
-			return "not-allowed";
-
-		if (action === Config.lupaActionDrag || action === Config.lupaActionDrag + "ging")
-			return "grabbing";
-
-		if (action === Config.lupaActionType || action === Config.lupaActionType + "ing")
-			return "xterm";
-
-		if (action === Config.lupaActionClick || action === Config.lupaActionClick + "ing" || action === Config.lupaActionHover || action === Config.lupaActionHover + "ing")
-			return "hand2";
-
-		if (action === Config.lupaActionWait || action === Config.lupaActionWait + "ing" || status === "thinking" || status === "verifying")
-			return "left_ptr_watch";
-
-		return "left_ptr";
-	}
-	readonly property var extent: root.extentFor(root.shape)
+	readonly property string shape: pointerShape.shape
+	readonly property point extent: pointerShape.extent
 	readonly property string source: Paths.dataDir + "/lupa/cursors/" + root.variant + "/" + root.shape + ".png"
 
 	property var trail: []
@@ -50,16 +30,10 @@ Item {
 	anchors.fill: parent
 	visible: root.alive || root.bubble !== null
 
-	function extentFor(shape) {
-		const list = Config.lupaCursorExtents || [];
-		const index = shape === "hand2" ? 1
-			: shape === "xterm" ? 2
-				: shape === "left_ptr_watch" ? 3
-					: shape === "grabbing" ? 4
-						: shape === "not-allowed" ? 5 : 0;
-		const pair = list[index] || [];
+	LupaPointer {
+		id: pointerShape
 
-		return Qt.point(Number(pair[0] || 0), Number(pair[1] || 0));
+		agent: root.agent
 	}
 
 	Component.onCompleted: if (root.alive)
