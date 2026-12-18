@@ -7,6 +7,7 @@ import math
 import os
 import random
 import re
+import shutil
 import struct
 import time
 import urllib.request
@@ -16,6 +17,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from PIL import Image, ImageFile
+
+from grounding_spec import load_runtime_prompt_template, parse_point
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 Image.MAX_IMAGE_PIXELS = 64_000_000
@@ -32,29 +35,8 @@ TEST_FRACTION = 0.10
 DHASH_LIMIT = 6
 IMAGE_PARAMS = {"desktop": (1280, 88), "mobile": (1280, 88), "web": (1280, 88)}
 MAX_LABELS = 0
-ANSWER_FORMAT = "json"
+GROUND_PROMPT = None
 
-GROUND_PROMPT = (
-    "Look at the screenshot and locate the UI element described by the target. "
-    "Click the center of the target element. "
-    'Output only a JSON object {"x": <int>, "y": <int>} where x and y are normalized '
-    "coordinates between 0 and 1000 measured from the top-left of the image.\n"
-    "Target: {instruction}"
-)
-GROUNDING_RS = Path(os.environ.get("GROUNDING_RS", Path(__file__).resolve().parents[2] / "mind" / "src" / "grounding.rs"))
-
-
-def load_runtime_prompt_template():
-    if not GROUNDING_RS.is_file():
-        raise RuntimeError(f"runtime grounding source missing: {GROUNDING_RS}")
-    text = GROUNDING_RS.read_text()
-    m = re.search(r'pub const PROMPT_TEMPLATE: &str = "((?:\\.|[^"\\])*)"', text)
-    if not m:
-        raise RuntimeError(f"PROMPT_TEMPLATE not found in {GROUNDING_RS}")
-    return json.loads('"' + m.group(1) + '"')
-
-
-GROUND_PROMPT_XY = None
 
 SEEK_BASE = "https://huggingface.co/datasets/OS-Copilot/OS-Atlas-data/resolve/main/web_domain/seeclick_web_image_"
 SEEK_PARTS = ["aa", "ab", "ac", "ad"]
@@ -1173,7 +1155,7 @@ def finalize(sink, platform, quota):
                 "source": g["source"],
                 "instruction": r["instruction"],
                 "prompt": GROUND_PROMPT.replace("{instruction}", r["instruction"]),
-                "answer": f"[{r['x1000']},{r['y1000']}]" if ANSWER_FORMAT == "xy" else json.dumps({"x": r["x1000"], "y": r["y1000"]}, ensure_ascii=False),
+                "answer": json.dumps({"x": r["x1000"], "y": r["y1000"]}, ensure_ascii=False),
                 "data_type": r.get("data_type", ""),
             }
             if is_test:
@@ -1258,15 +1240,70 @@ def topup_web(extra):
     print(json.dumps(stats, indent=2), flush=True)
 
 
+def reformat_json(src, dst):
+    template = load_runtime_prompt_template()
+    src = Path(src)
+    dst = Path(dst)
+    if src.resolve() == dst.resolve():
+        raise SystemExit("src and dst must differ")
+    dst.mkdir(parents=True, exist_ok=True)
+    sha = {}
+    for p in sorted(src.glob("*.jsonl")):
+        out_rows = []
+        for line in p.open():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            m = re.fullmatch(r"\[(\d+),(\d+)\]", row["answer"])
+            if not m:
+                raise RuntimeError(f"{p.name}: unexpected answer {row['answer']!r}")
+            x, y = int(m.group(1)), int(m.group(2))
+            if not (0 <= x <= 1000 and 0 <= y <= 1000):
+                raise RuntimeError(f"{p.name}: coordinate out of range {row['answer']!r}")
+            row["prompt"] = template.replace("{instruction}", row["instruction"])
+            answer = json.dumps({"x": x, "y": y}, ensure_ascii=False)
+            if parse_point(answer) != (x, y):
+                raise RuntimeError(f"{p.name}: answer rejected by runtime parser {answer!r}")
+            row["answer"] = answer
+            out_rows.append(row)
+        out_path = dst / p.name
+        with open(out_path, "w") as f:
+            for r in out_rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        sha[p.name] = hashlib.sha256(out_path.read_bytes()).hexdigest()
+        print(f"{p.name}: rows={len(out_rows)} sha256={sha[p.name]}", flush=True)
+    held = src / "heldout_desktop.json"
+    if held.is_file():
+        rows = json.loads(held.read_text())
+        for r in rows:
+            r["prompt"] = template.replace("{instruction}", r["instruction"])
+        (dst / held.name).write_text(json.dumps(rows, indent=2))
+        sha[held.name] = hashlib.sha256((dst / held.name).read_bytes()).hexdigest()
+    for name in ("test_samples.json", "test_samples_desktop.json", "test_samples_mobile.json", "test_samples_web.json", "dedupe.json", "eval_hashes.json"):
+        p = src / name
+        if p.is_file():
+            shutil.copy2(p, dst / name)
+    stats = json.loads((src / "stats.json").read_text())
+    stats["answer_format"] = "json"
+    stats["converted_from"] = str(src)
+    stats["sha256"] = sha
+    (dst / "stats.json").write_text(json.dumps(stats, indent=2))
+    images_src = src / "images"
+    images_dst = dst / "images"
+    if images_src.is_dir() and not images_dst.exists():
+        shutil.copytree(images_src, images_dst, copy_function=os.link)
+    print(json.dumps(sha, indent=2), flush=True)
+
+
 def main():
-    global OUT, MAX_LABELS, ANSWER_FORMAT, GROUND_PROMPT, IMAGE_PARAMS
+    global OUT, MAX_LABELS, GROUND_PROMPT, IMAGE_PARAMS
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--topup-web", type=int, default=0)
     ap.add_argument("--out", default=None)
     ap.add_argument("--round2", action="store_true")
     ap.add_argument("--max-labels", type=int, default=0)
-    ap.add_argument("--answer-format", choices=["json", "xy"], default=None)
+    ap.add_argument("--reformat-json", default="")
     ap.add_argument("--desktop-quota", type=int, default=0)
     ap.add_argument("--mobile-quota", type=int, default=0)
     ap.add_argument("--web-quota", type=int, default=0)
@@ -1274,23 +1311,21 @@ def main():
     ap.add_argument("--macos-remote", type=int, default=1000)
     ap.add_argument("--windows-images", type=int, default=3500)
     args = ap.parse_args()
+    if args.reformat_json:
+        if not args.out:
+            ap.error("--reformat-json requires --out")
+        reformat_json(args.reformat_json, args.out)
+        return
     if args.out:
         OUT = Path(args.out)
+    GROUND_PROMPT = load_runtime_prompt_template()
     if args.round2:
         if args.out is None:
-            OUT = ROOT / "data" / "grounding_round2"
+            OUT = ROOT / "data" / "grounding_round2_json"
         MAX_LABELS = args.max_labels or 10
-        ANSWER_FORMAT = args.answer_format or "xy"
-        if ANSWER_FORMAT == "xy":
-            GROUND_PROMPT = load_runtime_prompt_template()
         IMAGE_PARAMS = {"desktop": (1600, 92), "mobile": (1280, 88), "web": (1280, 88)}
-    else:
-        if args.max_labels:
-            MAX_LABELS = args.max_labels
-        if args.answer_format:
-            ANSWER_FORMAT = args.answer_format
-            if ANSWER_FORMAT == "xy":
-                GROUND_PROMPT = load_runtime_prompt_template()
+    elif args.max_labels:
+        MAX_LABELS = args.max_labels
     OUT.mkdir(parents=True, exist_ok=True)
     if args.topup_web:
         topup_web(args.topup_web)
@@ -1361,7 +1396,7 @@ def main():
         }
     stats = {
         "round2": bool(args.round2),
-        "answer_format": ANSWER_FORMAT,
+        "answer_format": "json",
         "max_labels": MAX_LABELS,
         "image_params": {k: list(v) for k, v in IMAGE_PARAMS.items()},
         "train_total": len(train_all),
