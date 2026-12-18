@@ -1,60 +1,95 @@
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs
+import qs.services
+import qs.surfacekit
 import qs.ui
 
 PanelWindow {
 	id: root
 
+	property var bar: null
 	property bool toggled: false
-	readonly property bool configured: root.screen !== null
+	property bool closed: false
+	property bool shown: false
+	property bool typeOpen: false
+	property bool typingHold: false
+	property bool hoverHold: false
+	property real offsetX: 0
+	property real offsetY: 0
+
+	readonly property bool configured: root.bar !== null && root.screen !== null
 	readonly property bool active: store.running || store.listening
-	readonly property bool shown: root.configured && (root.active || root.toggled)
-
-	property bool haveSeen: false
-	property bool seenPlaced: false
-	property real seenX: 0
-	property real seenY: 0
-	property double nowMs: Date.now()
-
+	readonly property var ownBubble: store.bubbleFor(0)
 	readonly property var pending: store.confirm
-	readonly property real remainingMs: root.pending ? Math.max(0, root.pending.deadlineMs - root.nowMs) : 0
-	readonly property int remainingSeconds: Math.ceil(root.remainingMs / 1000)
-	readonly property string confirmAgent: root.pending && root.pending.agent ? root.pending.agent : ""
-	readonly property string confirmName: {
-		const agent = store.agentById(root.confirmAgent);
-		return agent ? (agent.name || agent.id) : root.confirmAgent;
+	readonly property bool hasConfirm: root.pending !== null
+	readonly property bool typing: root.typeOpen || root.typingHold || input.text.length > 0
+	readonly property bool idle: !store.listening && !root.typing && !store.thinking
+	readonly property bool hovered: drag.containsMouse || cardHover.hovered || hitHover.hovered || tools.hovered
+	readonly property bool toolsRevealed: store.hasActiveTool || root.typeOpen || root.hovered || root.hoverHold
+	readonly property bool wanted: root.configured && (root.toggled || root.hasConfirm || root.ownBubble !== null || store.hasActiveTool || root.typeOpen || store.thinking || (root.active && !root.closed))
+	readonly property bool fullscreen: Hyprland.focusedWorkspace !== null && Hyprland.focusedWorkspace.hasFullscreen
+
+	readonly property var hyprBorder: Config.hyprBorder || ({})
+	readonly property real stripWidth: root.hyprBorder.strip ? Number(root.hyprBorder.strip.width || 0) : 0
+	readonly property real borderThemeWidth: root.hyprBorder.width == null ? Config.borderFallbackWidth : Number(root.hyprBorder.width)
+	readonly property real borderInset: root.stripWidth + root.borderThemeWidth + Config.gapsIn
+	readonly property real pillsRowWidth: Config.lupaPillCount * Config.lupaPillWidth + (Config.lupaPillCount - 1) * Config.lupaPillGap
+	readonly property real contentWidth: pills.width
+	readonly property real contentHeight: pills.height
+	readonly property real cardWidth: root.contentWidth + Config.lupaBoxPadding * 2 + root.borderInset * 2
+	readonly property real cardHeight: root.contentHeight + Config.lupaBoxPadding * 2 + root.borderInset * 2
+	readonly property real baseX: root.screen ? Math.round((root.screen.width - root.cardWidth) / 2) : 0
+	readonly property real baseY: root.screen ? (root.fullscreen ? Config.gapsOut : (root.bar ? root.bar.outerMargin + root.bar.implicitHeight : 0) + Config.tooltipHang) : 0
+	readonly property real boxX: root.baseX + root.offsetX
+	readonly property real boxY: root.baseY + root.offsetY
+	readonly property real boxWidth: root.cardWidth
+	readonly property real boxHeight: root.cardHeight
+	readonly property real toolSurfaceSize: root.cardHeight
+
+	readonly property var sideTools: {
+		const list = [];
+		const appTools = store.tools || [];
+
+		for (let i = 0; i < appTools.length; i++) {
+			const tool = appTools[i];
+
+			if (!tool)
+				continue;
+
+			list.push({
+				id: String(tool.id),
+				label: tool.label !== undefined && tool.label !== "" ? String(tool.label) : String(tool.id),
+				icon: tool.icon !== undefined ? String(tool.icon) : "",
+				active: tool.active === true,
+				local: false
+			});
+		}
+
+		list.push({
+			id: "type",
+			label: Config.lupaTypeLabel,
+			icon: "type",
+			active: root.typeOpen,
+			local: true
+		});
+
+		return list;
 	}
+	readonly property int leftToolCount: Math.ceil(root.sideTools.length / 2)
+	readonly property var leftTools: root.sideTools.slice(0, root.leftToolCount)
+	readonly property var rightTools: root.sideTools.slice(root.leftToolCount)
+	readonly property real leftToolsWidth: root.leftTools.length > 0 ? root.leftTools.length * root.toolSurfaceSize + (root.leftTools.length - 1) * Config.lupaToolSideGap : 0
+	readonly property real rightToolsWidth: root.rightTools.length > 0 ? root.rightTools.length * root.toolSurfaceSize + (root.rightTools.length - 1) * Config.lupaToolSideGap : 0
+	readonly property real barBlock: root.fullscreen ? 0 : (root.bar ? root.bar.outerMargin + root.bar.implicitHeight : 0)
+	readonly property real hitLeft: Math.min(root.boxX - Config.lupaToolProximity, root.boxX - Config.lupaToolGap - root.leftToolsWidth)
+	readonly property real hitRight: Math.max(root.boxX + root.cardWidth + Config.lupaToolProximity, root.boxX + root.cardWidth + Config.lupaToolGap + root.rightToolsWidth)
+	readonly property real hitTop: Math.max(0, root.boxY - Math.min(Config.lupaToolProximity, Math.max(0, root.boxY - root.barBlock)))
+	readonly property real hitBottom: root.boxY + root.cardHeight + Config.lupaToolProximity
 
-	function toggle() {
-		root.toggled = !root.toggled;
-	}
-
-	function syncPlace() {
-		const box = store.box;
-		const placed = box.placed === true;
-		const x = placed ? Number(box.x || 0) : 0;
-		const y = placed ? Number(box.y || 0) : 0;
-
-		if (root.haveSeen && placed === root.seenPlaced && x === root.seenX && y === root.seenY)
-			return;
-
-		root.haveSeen = true;
-		root.seenPlaced = placed;
-		root.seenX = x;
-		root.seenY = y;
-
-		if (placed)
-			card.place(x, y);
-		else
-			card.placed = false;
-	}
-
-	Store {
-		id: store
-	}
+	screen: root.bar ? root.bar.screen : null
 
 	anchors {
 		top: true
@@ -71,7 +106,7 @@ PanelWindow {
 
 	WlrLayershell.layer: WlrLayer.Overlay
 	WlrLayershell.namespace: "lupa-box"
-	WlrLayershell.keyboardFocus: root.shown ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+	WlrLayershell.keyboardFocus: !root.shown ? WlrKeyboardFocus.None : root.pending !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 	WlrLayershell.focusable: true
 
 	mask: root.shown ? boxRegion : emptyRegion
@@ -86,240 +121,480 @@ PanelWindow {
 	Region {
 		id: boxRegion
 
-		item: card
+		x: root.hitLeft
+		y: root.hitTop
+		width: Math.max(0, root.hitRight - root.hitLeft)
+		height: Math.max(0, root.hitBottom - root.hitTop)
+
+		Region {
+			x: root.typeOpen ? typePill.x : 0
+			y: root.typeOpen ? typePill.y : 0
+			width: root.typeOpen ? typePill.width : 0
+			height: root.typeOpen ? typePill.height : 0
+		}
+	}
+
+	onWantedChanged: root.syncWanted()
+	onHoveredChanged: {
+		if (root.hovered) {
+			root.hoverHold = true;
+			hoverTimer.stop();
+			return;
+		}
+
+		hoverTimer.restart();
+	}
+	onTypeOpenChanged: {
+		if (root.typeOpen) {
+			typePill.clear();
+			Qt.callLater(function () {
+				if (root.typeOpen)
+					typePill.focusInput();
+			});
+		}
+	}
+
+	onShownChanged: {
+		if (!root.shown) {
+			root.hoverHold = false;
+			root.typeOpen = false;
+			root.typingHold = false;
+			hoverTimer.stop();
+			typingTimer.stop();
+			typePill.clear();
+			input.focus = false;
+			return;
+		}
+
+		root.grabFocus();
+	}
+
+	Timer {
+		id: hoverTimer
+
+		interval: Config.lupaToolHideDelayMs
+		onTriggered: root.hoverHold = false
+	}
+
+	Timer {
+		id: typingTimer
+
+		interval: Config.lupaTypingIdleMs
+		onTriggered: root.typingHold = false
+	}
+
+	Component.onCompleted: root.syncWanted()
+
+	function grabFocus() {
+		input.forceActiveFocus();
+		Qt.callLater(function () {
+			if (root.shown)
+				input.forceActiveFocus();
+		});
+	}
+
+	function syncWanted() {
+		if (root.wanted) {
+			if (!root.shown) {
+				root.offsetX = 0;
+				root.offsetY = 0;
+				root.shown = true;
+			}
+
+			return;
+		}
+
+		if (root.shown)
+			root.shown = false;
+
+		root.typeOpen = false;
+		typePill.clear();
+		input.focus = false;
+		input.text = "";
+	}
+
+	function toggle() {
+		if (root.shown) {
+			root.closeBox();
+			return;
+		}
+
+		root.closed = false;
+		root.toggled = true;
+		root.syncWanted();
+	}
+
+	function closeBox() {
+		if (store.listening)
+			store.listen(false);
+
+		input.text = "";
+		input.focus = false;
+		root.typeOpen = false;
+		typePill.clear();
+		root.closed = true;
+		root.toggled = false;
+		root.syncWanted();
+	}
+
+	function submit() {
+		const text = input.text.trim();
+
+		if (text !== "")
+			store.send(text);
+
+		input.text = "";
+	}
+
+	function openType() {
+		if (root.typeOpen) {
+			typePill.focusInput();
+			return;
+		}
+
+		root.typeOpen = true;
+	}
+
+	function closeType() {
+		if (!root.typeOpen)
+			return;
+
+		root.typeOpen = false;
+		typePill.clear();
+		root.grabFocus();
+	}
+
+	function toggleType() {
+		if (root.typeOpen) {
+			root.closeType();
+			return;
+		}
+
+		root.openType();
+	}
+
+	function submitType() {
+		const text = typePill.typedText.trim();
+
+		if (text !== "")
+			store.send(text);
+
+		root.closeType();
+	}
+
+	function holdTyping() {
+		root.typingHold = true;
+		typingTimer.restart();
+	}
+
+	function triggerTool(tool) {
+		if (!tool)
+			return;
+
+		if (tool.local === true) {
+			root.toggleType();
+			return;
+		}
+
+		store.tool(tool.id, !(tool.active === true));
+	}
+
+	function handleKey(event) {
+		if (root.typeOpen) {
+			if (event.key === Qt.Key_Escape) {
+				root.closeType();
+				event.accepted = true;
+				return;
+			}
+
+			if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+				root.submitType();
+				event.accepted = true;
+			}
+
+			return;
+		}
+
+		if (root.pending) {
+			if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+				store.confirmAction(root.pending.id, true);
+				event.accepted = true;
+				return;
+			}
+
+			if (event.key === Qt.Key_Escape) {
+				store.confirmAction(root.pending.id, false);
+				event.accepted = true;
+				return;
+			}
+		}
+
+		if (event.key === Qt.Key_Escape) {
+			root.closeBox();
+			event.accepted = true;
+			return;
+		}
+
+		if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+			root.submit();
+			event.accepted = true;
+			return;
+		}
+
+		if (event.key === Qt.Key_Shift || event.key === Qt.Key_Control || event.key === Qt.Key_Alt || event.key === Qt.Key_Meta)
+			return;
+
+		root.holdTyping();
+		pills.kick(event.key);
+	}
+
+	function clampX(value) {
+		const width = root.screen ? root.screen.width : 0;
+		const min = -root.baseX;
+		const max = Math.max(min, width - root.cardWidth - root.baseX);
+		return Math.min(Math.max(value, min), max);
+	}
+
+	function clampY(value) {
+		const height = root.screen ? root.screen.height : 0;
+		const min = -root.baseY;
+		const max = Math.max(min, height - root.cardHeight - root.baseY);
+		return Math.min(Math.max(value, min), max);
+	}
+
+	function computeTypeLayout() {
+		const width = root.screen ? root.screen.width : 0;
+		const height = root.screen ? root.screen.height : 0;
+		const margin = Config.lupaBubbleEdge;
+		const gap = Config.lupaBubbleGap;
+		const itemWidth = typePill.width;
+		const itemHeight = typePill.height;
+		const maxX = Math.max(margin, width - margin - itemWidth);
+		const maxY = Math.max(margin, height - margin - itemHeight);
+		const clampX = (value) => Math.min(Math.max(value, margin), maxX);
+		const clampY = (value) => Math.min(Math.max(value, margin), maxY);
+		const right = root.boxX + root.cardWidth + gap;
+		const left = root.boxX - gap - itemWidth;
+		let x = right;
+		let y = root.boxY + (root.cardHeight - itemHeight) / 2;
+
+		if (right > width - margin) {
+			if (left >= margin) {
+				x = left;
+			} else {
+				x = root.boxX + (root.cardWidth - itemWidth) / 2;
+				const below = root.boxY + root.cardHeight + gap;
+				const above = root.boxY - gap - itemHeight;
+				y = below <= height - margin ? below : above;
+			}
+		}
+
+		return { x: clampX(x), y: clampY(y) };
+	}
+
+	readonly property var typeGeometry: root.computeTypeLayout()
+
+	function overlayPress(globalX, globalY) {
+		if (!root.shown)
+			return false;
+
+		const localX = globalX - (root.screen ? root.screen.x : 0);
+		const localY = globalY - (root.screen ? root.screen.y : 0);
+
+		if (root.toolsRevealed && tools.clickAt(localX, localY))
+			return true;
+
+		const at = card.mapToItem(null, 0, 0);
+
+		if (localX >= at.x && localX <= at.x + card.width && localY >= at.y && localY <= at.y + card.height)
+			return true;
+
+		if (root.typeOpen && localX >= typePill.x && localX <= typePill.x + typePill.width && localY >= typePill.y && localY <= typePill.y + typePill.height)
+			return true;
+
+		return false;
 	}
 
 	Connections {
 		target: store
 
-		function onBoxChanged() {
-			root.syncPlace();
+		function onConfirmChanged() {
+			if (store.confirm !== null) {
+				root.closed = false;
+				root.typeOpen = false;
+				typePill.clear();
+				root.grabFocus();
+			}
+		}
+
+		function onListeningChanged() {
+			if (store.listening)
+				root.closed = false;
 		}
 	}
 
-	Component.onCompleted: root.syncPlace()
+	Item {
+		id: hitArea
 
-	Timer {
-		interval: 100
-		repeat: true
-		running: root.pending !== null
+		x: root.hitLeft
+		y: root.hitTop
+		width: Math.max(0, root.hitRight - root.hitLeft)
+		height: Math.max(0, root.hitBottom - root.hitTop)
 
-		onTriggered: root.nowMs = Date.now()
+		HoverHandler {
+			id: hitHover
+		}
 	}
 
-	MovableBox {
+	Item {
 		id: card
 
-		readonly property real screenWidth: root.screen ? root.screen.width : root.width
-		readonly property real screenHeight: root.screen ? root.screen.height : root.height
-
-		defaultX: Math.round((screenWidth - card.width) / 2)
-		defaultY: Math.round(screenHeight * Config.lupaTop)
-		clampEnabled: root.configured
-		dragModifier: Qt.NoModifier
-		width: Config.lupaWidth
-		height: column.implicitHeight + card.inset * 2
-		padding: Config.lupaPadding
-		backgroundColor: Config.surfaceTranslucent
+		x: root.boxX
+		y: root.boxY
+		width: root.cardWidth
+		height: root.cardHeight
 		opacity: root.shown ? 1 : 0
-		visible: root.configured && (root.shown || opacity > 0)
-
-		onMoved: function (x, y) {
-			store.place(x, y);
-		}
 
 		Fade on opacity {
 		}
 
-		Column {
-			id: column
+		HoverHandler {
+			id: cardHover
+		}
 
+		MouseArea {
+			id: drag
+
+			x: 0
+			y: 0
+			z: 100
 			width: parent.width
-			spacing: Config.lupaGap
+			height: parent.height
+			acceptedButtons: Qt.LeftButton
+			hoverEnabled: true
+			preventStealing: true
 
-			Row {
-				width: parent.width
-				spacing: Config.spacing
+			property real pressX: 0
+			property real pressY: 0
+			property real startX: 0
+			property real startY: 0
 
-				LupaSound {
-					id: sound
+			onPressed: function (mouse) {
+				drag.pressX = card.x + mouse.x;
+				drag.pressY = card.y + mouse.y;
+				drag.startX = root.offsetX;
+				drag.startY = root.offsetY;
 
-					anchors.verticalCenter: parent.verticalCenter
-					listening: store.listening
-					speaking: store.speaking
-					levels: store.levels
-					ttsLevels: store.ttsLevels
-					userAccent: store.accent
-					replyAccent: store.replyAccent
-				}
-
-				Column {
-					anchors.verticalCenter: parent.verticalCenter
-					width: parent.width - sound.width - Config.spacing
-					spacing: Config.gapsIn
-
-					Label {
-						width: parent.width
-						visible: text !== ""
-						wrapMode: Text.WordWrap
-						maximumLineCount: Config.lupaTranscriptLines
-						elide: Text.ElideRight
-						text: store.transcript
-					}
-
-					Label {
-						width: parent.width
-						visible: text !== ""
-						role: "caption"
-						ink: Config.muted
-						elide: Text.ElideRight
-						text: store.partial
-					}
-				}
+				if (root.typeOpen)
+					typePill.focusInput();
+				else
+					root.grabFocus();
 			}
 
-			TextField {
-				id: field
+			onPositionChanged: function (mouse) {
+				if (!drag.pressed)
+					return;
 
-				width: parent.width
-				placeholder: Config.lupaPrompt
-				label: Config.lupaPrompt
-
-				onCommitted: function (text) {
-					if (text.trim() === "")
-						return;
-
-					store.send(text);
-					field.text = "";
-				}
+				root.offsetX = root.clampX(drag.startX + card.x + mouse.x - drag.pressX);
+				root.offsetY = root.clampY(drag.startY + card.y + mouse.y - drag.pressY);
 			}
+		}
 
-			Row {
-				width: parent.width
-				spacing: Config.gapsOut
+		HyprBorder {
+			id: border
 
-				Label {
-					anchors.verticalCenter: parent.verticalCenter
-					ink: Config.muted
-					text: Config.lupaAutonomyLabel
+			anchors.fill: parent
+			padding: Config.gapsIn
+			borderWidth: -1
+			backgroundColor: Config.surfaceTranslucent
+			shadowEnabled: true
+			shadowTopReach: root.fullscreen ? -1 : Math.max(Config.tooltipHang, 0)
+			shadowBottomReach: -1
+
+			FocusScope {
+				id: box
+
+				focus: true
+				width: panel.implicitWidth
+				height: panel.implicitHeight
+
+				TextInput {
+					id: input
+
+					width: 1
+					height: 1
+					opacity: 0
+					clip: true
+					color: "transparent"
+					selectionColor: "transparent"
+					selectedTextColor: "transparent"
+					font.family: Config.fontFamily
+					font.pixelSize: Config.fontSize
+					selectByMouse: false
+					focus: true
+					activeFocusOnPress: false
+					Keys.priority: Keys.BeforeItem
+					Keys.onPressed: function (event) { root.handleKey(event); }
 				}
 
-				Switch {
-					anchors.verticalCenter: parent.verticalCenter
-					checked: store.autonomous
-					label: Config.lupaAutonomyLabel
+				PanelPage {
+					id: panel
 
-					onToggled: function (checked) {
-						store.autonomy(checked);
-					}
-				}
-			}
+					anchors.fill: parent
+					padding: Config.lupaBoxPadding
+					focus: false
+					contentWidth: root.contentWidth
+					contentHeight: root.contentHeight
 
-			Column {
-				id: agents
+					LupaPills {
+						id: pills
 
-				width: parent.width
-				spacing: Config.gapsIn
-				visible: store.agents.length > 0
-
-				Repeater {
-					model: store.agents
-
-					RowLayout {
-						id: agentRow
-
-						required property var modelData
-						required property int index
-
-						width: agents.width
-						height: Config.lupaRowHeight
-						spacing: Config.gapsOut
-
-						Rectangle {
-							Layout.alignment: Qt.AlignVCenter
-							Layout.preferredWidth: Config.lupaDotSize
-							Layout.preferredHeight: Config.lupaDotSize
-							radius: Config.lupaDotSize / 2
-							color: store.color(agentRow.modelData.color)
-						}
-
-						Label {
-							Layout.alignment: Qt.AlignVCenter
-							Layout.fillWidth: true
-							elide: Text.ElideRight
-							text: agentRow.modelData.name || agentRow.modelData.id || ""
-						}
-
-						Label {
-							Layout.alignment: Qt.AlignVCenter
-							Layout.maximumWidth: Math.max(0, agents.width * 0.4)
-							role: "caption"
-							ink: Config.muted
-							elide: Text.ElideRight
-							text: agentRow.modelData.status || ""
-						}
-					}
-				}
-			}
-
-			Rectangle {
-				visible: root.pending !== null
-				width: parent.width
-				height: confirmBody.implicitHeight + Config.gapsOut * 2
-				color: Config.surfaceRaised
-				border.width: Config.popupBorderWidth
-				border.color: Config.rule
-
-				Column {
-					id: confirmBody
-
-					anchors.left: parent.left
-					anchors.right: parent.right
-					anchors.top: parent.top
-					anchors.margins: Config.gapsOut
-					spacing: Config.gapsIn
-
-					Row {
-						width: parent.width
-						spacing: Config.gapsOut
-
-						Label {
-							id: confirmLabel
-
-							width: parent.width - countdown.width - parent.spacing
-							elide: Text.ElideRight
-							text: root.pending ? (root.confirmName !== "" ? root.confirmName + ": " + root.pending.action : root.pending.action) : ""
-						}
-
-						Label {
-							id: countdown
-
-							role: "value"
-							text: root.remainingSeconds + Config.lupaCountdownSuffix
-						}
-					}
-
-					Row {
-						spacing: Config.gapsOut
-
-						Button {
-							text: Config.lupaConfirmYes
-							kind: "primary"
-
-							onClicked: if (root.pending)
-								store.confirmAction(root.pending.id, true)
-						}
-
-						Button {
-							text: Config.lupaConfirmNo
-							kind: "secondary"
-
-							onClicked: if (root.pending)
-								store.confirmAction(root.pending.id, false)
-						}
+						x: Math.round((root.contentWidth - pills.width) / 2)
+						levels: store.levels
+						thinking: store.thinking
+						idle: root.idle
 					}
 				}
 			}
 		}
+	}
+
+	LupaTools {
+		id: tools
+
+		anchors.fill: parent
+		z: 150
+		leftTools: root.leftTools
+		rightTools: root.rightTools
+		boxX: root.boxX
+		boxY: root.boxY
+		boxWidth: root.cardWidth
+		boxHeight: root.cardHeight
+		buttonSize: root.toolSurfaceSize
+		revealed: root.toolsRevealed
+
+		onTriggered: function (tool) { root.triggerTool(tool); }
+	}
+
+	TextPill {
+		id: typePill
+
+		visible: root.typeOpen
+		z: 200
+		x: root.typeGeometry.x
+		y: root.typeGeometry.y
+		editable: true
+		size: "regular"
+		maxWidth: Config.textPillMaxWidth
+		minWidth: Config.lupaTypeWidth
+		placeholder: Config.lupaTypePrompt
+		shadow: true
+
+		onAccepted: root.submitType()
+		onCanceled: root.closeType()
+	}
+
+	Store {
+		id: store
 	}
 }

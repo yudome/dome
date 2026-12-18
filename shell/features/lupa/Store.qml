@@ -8,6 +8,7 @@ QtObject {
 	readonly property var state: Yudae.lupa || ({})
 	readonly property bool running: root.state.running === true
 	readonly property bool listening: root.state.listening === true
+	readonly property bool thinking: root.state.thinking === true
 	readonly property bool speaking: root.state.speaking === true
 	readonly property var levels: root.state.levels || []
 	readonly property var ttsLevels: root.state.ttsLevels || []
@@ -16,12 +17,28 @@ QtObject {
 	readonly property var agents: root.state.agents || []
 	readonly property var target: root.state.target || ({})
 	readonly property var strokes: root.state.strokes || []
+	readonly property var bubbles: root.state.bubbles || []
 	readonly property var confirm: root.state.confirm || null
+	readonly property var tools: root.state.tools || []
 	readonly property bool autonomous: root.state.autonomous === true
-	readonly property var box: root.state.box || ({})
 	readonly property var commands: root.state.commands || []
 	readonly property color accent: Config.foreground
-	readonly property color replyAccent: Config.weatherBase
+
+	readonly property bool hasActiveTool: {
+		for (let i = 0; i < root.tools.length; i++)
+			if (root.tools[i] && root.tools[i].active === true)
+				return true;
+
+		return false;
+	}
+
+	readonly property bool drawActive: {
+		for (let i = 0; i < root.tools.length; i++)
+			if (root.tools[i] && String(root.tools[i].id) === "draw" && root.tools[i].active === true)
+				return true;
+
+		return false;
+	}
 
 	readonly property bool cursorsVisible: {
 		for (let i = 0; i < root.agents.length; i++) {
@@ -32,15 +49,35 @@ QtObject {
 		return false;
 	}
 
-	function color(index) {
-		switch (index) {
-		case 0: return Config.red;
-		case 1: return Config.yellow;
-		case 2: return Config.memoryBase;
-		case 3: return Config.weatherBase;
-		case 4: return Config.cpuBase;
-		default: return Config.foreground;
+	readonly property real micPeak: Math.max(
+		Number(root.levels[0] || 0),
+		Number(root.levels[1] || 0),
+		Number(root.levels[2] || 0),
+		Number(root.levels[3] || 0),
+		Number(root.levels[4] || 0))
+
+	function variant(index) {
+		switch (((Number(index) || 0) % 3 + 3) % 3) {
+		case 0: return "Amber";
+		case 1: return "Classic";
+		default: return "Ice";
 		}
+	}
+
+	function variantColor(index) {
+		switch (root.variant(index)) {
+		case "Amber": return Config.yellow;
+		case "Classic": return Config.surface;
+		default: return Config.weatherBase;
+		}
+	}
+
+	function variantInk(index) {
+		return root.variant(index) === "Classic" ? Config.foreground : Config.surface;
+	}
+
+	function color(index) {
+		return root.variantColor(index);
 	}
 
 	function agentById(id) {
@@ -55,12 +92,35 @@ QtObject {
 		return agent ? root.color(agent.color) : root.accent;
 	}
 
-	function strokeColor(id) {
-		return id ? root.agentColor(id) : root.accent;
+	function strokeColor(stroke) {
+		if (!stroke || stroke.by === "user")
+			return Config.foreground;
+
+		return stroke.agent ? root.agentColor(stroke.agent) : root.accent;
+	}
+
+	function bubbleFor(agent) {
+		let found = null;
+
+		for (let i = 0; i < root.bubbles.length; i++) {
+			const bubble = root.bubbles[i];
+
+			if (!bubble || String(bubble.agent) !== String(agent))
+				continue;
+
+			if (!found || Number(bubble.id) >= Number(found.id))
+				found = bubble;
+		}
+
+		return found;
 	}
 
 	function send(text) {
 		Yudae.cmd("lupa", { send: String(text) });
+	}
+
+	function listen(on) {
+		Yudae.cmd("lupa", { listen: on === true });
 	}
 
 	function confirmAction(id, yes) {
@@ -71,7 +131,11 @@ QtObject {
 		Yudae.cmd("lupa", { autonomy: on === true });
 	}
 
-	function place(x, y) {
-		Yudae.cmd("lupa", { place: { x: Math.round(x), y: Math.round(y) } });
+	function tool(id, on) {
+		Yudae.cmd("lupa", { tool: { id: String(id), on: on === true } });
+	}
+
+	function ink(points) {
+		Yudae.cmd("lupa", { ink: { points: points } });
 	}
 }

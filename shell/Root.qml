@@ -353,9 +353,11 @@ ShellRoot {
 
 	LupaBox {
 		id: lupaBox
+		bar: bars.instances.length > 0 ? bars.instances[0] : null
 	}
 
 	LupaOverlay {
+		lupa: lupaBox
 	}
 
 	ShotThumb {
