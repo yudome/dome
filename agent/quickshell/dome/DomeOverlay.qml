@@ -7,7 +7,7 @@ PanelWindow {
     id: root
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
-    exclusionZone: 0
+    exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "dome"
     mask: Region { item: widget; Region { item: bubbles } }
