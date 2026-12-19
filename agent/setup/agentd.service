@@ -1,0 +1,9 @@
+# ~/.config/systemd/user/agentd.service — exits by itself after 5 idle minutes; the socket starts it again.
+[Unit]
+Description=dome voice agent
+Requires=agentd.socket
+
+[Service]
+ExecStart=%h/.local/bin/agentd
+# Model keys for genai (e.g. OPENROUTER_API_KEY) go here, never in the repo.
+EnvironmentFile=-%h/.config/dome/keys.env

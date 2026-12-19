@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench 2048</title>
+<style>body{font:24px sans-serif;background:#faf8ef;display:grid;place-items:center;height:100vh;margin:0}
+#b{display:grid;grid-template-columns:repeat(4,90px);gap:8px}#b div{height:90px;background:#cdc1b4;display:grid;place-items:center;border-radius:6px}</style>
+<div><p id="s"></p><div id="b"></div></div>
+<script>
+function slide(row) {
+  const t = row.filter(x => x), out = []; let gain = 0;
+  for (let i = 0; i < t.length; i++) if (t[i] === t[i + 1]) { out.push(t[i] * 2); gain += t[i] * 2; i++ } else out.push(t[i]);
+  while (out.length < 4) out.push(0);
+  return [out, gain];
+}
+function move(g, dir) {
+  const rows = [0,1,2,3].map(i => [0,1,2,3].map(j => dir < 2 ? g[i*4+j] : g[j*4+i]));
+  let gain = 0; const n = Array(16);
+  rows.forEach((r, i) => { const rev = dir === 1 || dir === 3; let [o, s] = slide(rev ? r.reverse() : r); if (rev) o.reverse(); gain += s;
+    o.forEach((v, j) => n[dir < 2 ? i*4+j : j*4+i] = v) });
+  return [n, gain];
+}
+function spawn(g, rnd = Math.random) { const e = g.map((v, i) => v ? -1 : i).filter(i => i >= 0); if (e.length) g[e[Math.floor(rnd() * e.length)]] = rnd() < 0.9 ? 2 : 4; return g }
+if (typeof module !== "undefined") module.exports = { slide, move, spawn };
+else {
+  let g = spawn(spawn(Array(16).fill(0))), score = 0, end = Date.now() + 60000;
+  const draw = () => { b.innerHTML = g.map(v => `<div>${v || ""}</div>`).join("");
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)); s.textContent = `score ${score} · ${left}s`;
+    document.title = `dome-bench 2048 score=${score} tile=${Math.max(...g)} left=${left}` };
+  addEventListener("keydown", e => { const d = ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].indexOf(e.key);
+    if (d < 0 || Date.now() > end) return; const [n, gain] = move(g, d);
+    if (n.join() !== g.join()) { g = spawn(n); score += gain } draw() });
+  setInterval(draw, 1000); draw();
+}
+</script>

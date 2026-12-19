@@ -1,0 +1,31 @@
+[package]
+name = "agentd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["voice"]
+voice = ["dep:dome-voice"]
+cuda = ["voice", "dome-voice/cuda"]
+onnx = ["dome-eyes/onnx"]
+ocrs = ["dome-eyes/ocrs"]
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+dome-core.workspace = true
+dome-llm.workspace = true
+dome-memory.workspace = true
+dome-tools.workspace = true
+dome-eyes.workspace = true
+dome-hand.workspace = true
+dome-voice = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+dome-ask = { path = "../dome-ask" }

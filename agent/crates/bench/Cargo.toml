@@ -1,0 +1,17 @@
+[package]
+name = "dome-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+dome-core.workspace = true
+dome-llm.workspace = true
+dome-tools.workspace = true
+dome-ask = { path = "../dome-ask" }
+agentd = { path = "../agentd", default-features = false }

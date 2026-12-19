@@ -1,0 +1,11 @@
+# ~/.config/systemd/user/agentd.socket — agentd starts on the first request and costs nothing while unused.
+[Unit]
+Description=dome agent socket
+
+[Socket]
+ListenStream=%t/dome/agent.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

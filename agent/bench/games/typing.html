@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench typing</title>
+<style>body{font:28px monospace;background:#1e1e2e;color:#6c7086;display:grid;place-items:center;height:100vh;margin:0}
+#w{max-width:900px;line-height:1.6}.ok{color:#cdd6f4}.bad{color:#f38ba8}#s{font-size:18px}</style>
+<div><p id="s"></p><p id="w"></p></div>
+<script>
+const WORDS = "the of and to in is you that it he was for on are as with his they at be this have from or one had by word but not what all were we when your can said there use an each which she do how their if will up other about out many then them these so some her would make like him into time has look two more write go see number no way could people my than first water been call who oil its now find long down day did get come made may part".split(" ");
+function text(n, rnd = Math.random) { return Array.from({ length: n }, () => WORDS[Math.floor(rnd() * WORDS.length)]).join(" ") }
+function stats(target, typed, secs) {
+  let ok = 0; for (let i = 0; i < typed.length; i++) if (typed[i] === target[i]) ok++;
+  return { wpm: Math.round(ok / 5 / (secs / 60)), acc: typed.length ? Math.round(100 * ok / typed.length) : 100 };
+}
+if (typeof module !== "undefined") module.exports = { text, stats };
+else {
+  const target = text(200); let typed = "", start = 0;
+  const draw = () => { const secs = start ? Math.min(60, (Date.now() - start) / 1000) : 0, st = stats(target, typed, Math.max(secs, 1));
+    w.innerHTML = [...target.slice(0, typed.length + 60)].map((c, i) => i < typed.length ? `<span class=${typed[i] === c ? "ok" : "bad"}>${c}</span>` : c).join("");
+    s.textContent = `${st.wpm} wpm · ${st.acc}% · ${Math.ceil(60 - secs)}s`; document.title = `dome-bench typing wpm=${st.wpm} acc=${st.acc} left=${Math.ceil(60 - secs)}` };
+  addEventListener("keydown", e => { if (!start) start = Date.now(); if (Date.now() - start > 60000) return;
+    if (e.key === "Backspace") typed = typed.slice(0, -1); else if (e.key.length === 1) typed += e.key; draw() });
+  setInterval(draw, 1000); draw();
+}
+</script>

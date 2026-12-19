@@ -1,0 +1,161 @@
+# Typed commands and the first tool call each should produce. dome-bench tasks runs them against your configured model.
+# args: every key must match; strings match when the real value contains them (case-insensitive).
+
+[[task]]
+say = "open my newest screenshot"
+tool = "find"
+args = { newest = true }
+
+[[task]]
+say = "put the PDFs in Downloads into Documents/PDFs"
+tool = "move"
+args = { from = "pdf", to = "pdf" }
+
+[[task]]
+say = "undo that"
+tool = "undo"
+
+[[task]]
+say = "what's in my downloads folder"
+tool = "list_dir|find"
+args = { dir = "download" }
+
+[[task]]
+say = "open the Documents folder"
+tool = "open"
+args = { target = "documents" }
+
+[[task]]
+say = "make a folder called receipts in Documents"
+tool = "mkdir"
+args = { path = "receipts" }
+
+[[task]]
+say = "sort my Downloads by file type"
+tool = "organize"
+args = { by = "kind" }
+
+[[task]]
+say = "sort the Pictures folder into months"
+tool = "organize"
+args = { by = "month" }
+
+[[task]]
+say = "throw away the zip files in Downloads"
+tool = "trash"
+args = { paths = "zip" }
+
+[[task]]
+say = "rename notes.txt to todo.txt"
+tool = "rename"
+args = { path = "notes.txt", new_name = "todo.txt" }
+
+[[task]]
+say = "how big is ~/Videos/clip.mp4"
+tool = "stat"
+args = { path = "clip.mp4" }
+
+[[task]]
+say = "what app opens report.pdf"
+tool = "mime"
+args = { path = "report.pdf" }
+
+[[task]]
+say = "open report.pdf with okular"
+tool = "open_with"
+args = { target = "report.pdf", app = "okular" }
+
+[[task]]
+say = "open github.com"
+tool = "open"
+args = { target = "github.com" }
+
+[[task]]
+say = "where is my music folder"
+tool = "user_dir"
+args = { name = "MUSIC" }
+
+[[task]]
+say = "find all the mp3 files in Music"
+tool = "find"
+args = { name = "mp3" }
+
+[[task]]
+say = "find the newest video I recorded"
+tool = "find"
+args = { newest = true }
+
+[[task]]
+say = "move every png on the Desktop into Pictures"
+tool = "move"
+args = { from = "png", to = "pictures" }
+
+[[task]]
+say = "how much disk space is free"
+tool = "bash"
+args = { cmd = "df" }
+
+[[task]]
+say = "what's running that uses the most memory"
+tool = "bash"
+args = { cmd = "ps" }
+
+[[task]]
+say = "how do I paste in kitty again"
+tool = "memory_search"
+args = { q = "paste" }
+
+[[task]]
+say = "remember that I like dark themes"
+tool = "memory_write"
+args = { kind = "preference" }
+
+[[task]]
+say = "what's on my screen"
+tool = "screen"
+
+[[task]]
+say = "click the save button"
+tool = "screen"
+
+[[task]]
+say = "scroll down in this window"
+tool = "scroll|screen"
+
+[[task]]
+say = "press control s"
+tool = "key"
+args = { combo = "s" }
+
+[[task]]
+say = "in dome, make the wallpaper fade faster"
+tool = "code_task"
+args = { project = "dome", prompt = "wallpaper" }
+
+[[task]]
+say = "fix the failing test in my nvim-dotfiles project"
+tool = "code_task"
+args = { project = "nvim-dotfiles" }
+
+[[task]]
+say = "trash the screenshots older than this year in Pictures/Screenshots"
+tool = "find|list_dir"
+
+[[task]]
+say = "list the text files in Documents"
+tool = "find"
+args = { name = "txt" }
+
+[[task]]
+say = "open my last downloaded file"
+tool = "find"
+args = { newest = true }
+
+[[task]]
+say = "put all the images in Downloads into Pictures/Downloads"
+tool = "move|find"
+
+[[task]]
+say = "what time is it"
+tool = "bash"
+args = { cmd = "date" }

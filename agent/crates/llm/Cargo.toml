@@ -1,0 +1,16 @@
+[package]
+name = "dome-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dome-core.workspace = true
+genai = "0.7.7"
+
+[dev-dependencies]
+tokio.workspace = true

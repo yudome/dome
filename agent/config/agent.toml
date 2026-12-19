@@ -1,0 +1,31 @@
+# ~/.config/dome/agent.toml — nothing in agentd is hard-coded; pick your model and thinking level here.
+# agentd needs a model that takes images and calls tools.
+
+[model]
+# Any genai model name. Example only (DeepSeek V4.1 Flash 1214 through OpenRouter, key in OPENROUTER_API_KEY):
+name = "openrouter::deepseek/deepseek-v4.1-flash-1214"
+# none | minimal | low | medium | high, fixed for the whole session. Leave out for the provider default.
+reasoning = "medium"
+# Or any OpenAI-compatible server, e.g. llama-server:
+# endpoint = "http://127.0.0.1:8080/v1/"
+# key_env = "LLAMA_KEY"
+# max_tokens = 4096
+
+[session]
+idle_secs = 300      # close after 5 minutes with nothing to do
+max_steps = 8        # tool rounds per request
+confirm_secs = 10    # how long the mic waits for a spoken yes/no
+recall = 4           # memories put in front of each request
+
+[voice]
+# model = "~/.local/share/dome/models/ggml-large-v3-turbo.bin"
+# vad = "~/.local/share/dome/models/ggml-silero-v5.1.2.bin"
+lang = "en"
+
+[eyes]
+# OmniParser icon_detect_v3 exported to ONNX (build agentd with --features onnx); without it a simple
+# flat-UI detector is used.
+# detector = "~/.local/share/dome/models/icon_detect_v3.onnx"
+# ocr_det = "~/.local/share/dome/models/text-detection.rten"   # with --features ocrs
+# ocr_rec = "~/.local/share/dome/models/text-recognition.rten"
+max_width = 1280     # screenshots sent to the model are downscaled to this width

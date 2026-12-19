@@ -1,0 +1,16 @@
+[package]
+name = "dome-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["mic", "whisper"]
+mic = ["dep:cpal"]
+whisper = ["dep:whisper-rs"]
+cuda = ["whisper", "whisper-rs/cuda"]
+
+[dependencies]
+anyhow.workspace = true
+cpal = { version = "0.18", optional = true }
+whisper-rs = { version = "0.16", optional = true }
