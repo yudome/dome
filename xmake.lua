@@ -45,9 +45,16 @@ target("oculus")
 	set_kind("phony")
 	set_installdir(yudae_prefix())
 	on_build(function ()
+		if not os.isfile(path.join(os.scriptdir(), "apps", "oculus", "xmake.lua")) then
+			print("skipped oculus: apps/oculus is not checked out")
+			return
+		end
 		os.execv("xmake", { "build", "-P", ".", "-y", "oculus" }, { curdir = path.join(os.scriptdir(), "apps", "oculus") })
 	end)
 	on_install(function (target_)
+		if not os.isfile(path.join(os.scriptdir(), "apps", "oculus", "xmake.lua")) then
+			return
+		end
 		os.execv("xmake", { "install", "-P", ".", "-y", "oculus" }, {
 			curdir = path.join(os.scriptdir(), "apps", "oculus"),
 			envs = { PREFIX = target_:installdir() },
