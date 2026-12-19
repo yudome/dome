@@ -8,7 +8,16 @@ use tokio::{io::AsyncWriteExt, net::UnixStream, process::Command};
 
 pub fn hypr_dir() -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    rt.join("hypr").join(std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default())
+    let hypr = rt.join("hypr");
+    match std::env::var("HYPRLAND_INSTANCE_SIGNATURE") {
+        Ok(sig) if !sig.is_empty() => hypr.join(sig),
+        _ => newest_instance(&hypr).unwrap_or(hypr),
+    }
+}
+
+pub fn newest_instance(hypr: &std::path::Path) -> Option<PathBuf> {
+    std::fs::read_dir(hypr).ok()?.flatten().map(|e| e.path()).filter(|p| p.join(".socket.sock").exists())
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }
 pub fn plugin_socket() -> PathBuf { hypr_dir().join(".socket.sock") }
 pub fn event_socket() -> PathBuf { hypr_dir().join(".socket2.sock") }
@@ -147,6 +156,20 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert_eq!(w[0], Window { id: "0x55d1".into(), class: "thunar".into(), title: "Home".into(), at: Rect { x: 10, y: 40, w: 800, h: 600 }, focused: true });
     }
+    #[test]
+    fn finds_hyprland_without_its_env() {
+        let d = tempfile::tempdir().unwrap();
+        for (i, sig) in ["old", "new"].iter().enumerate() {
+            let p = d.path().join(sig);
+            std::fs::create_dir(&p).unwrap();
+            std::fs::write(p.join(".socket.sock"), "").unwrap();
+            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + i as u64);
+            std::fs::File::open(&p).unwrap().set_modified(t).unwrap();
+        }
+        std::fs::create_dir(d.path().join("stale")).unwrap();
+        assert_eq!(newest_instance(d.path()).unwrap(), d.path().join("new"));
+    }
+
     #[test]
     fn combos_for_wtype() {
         assert_eq!(wtype_args("ctrl+shift+v"), ["-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]);

@@ -7,6 +7,11 @@ use anyhow::Result;
 
 pub const RATE: u32 = 16_000;
 
+pub trait Stt: Send + Sync {
+    fn transcribe(&self, pcm: &[f32]) -> Result<String>;
+    fn done(&self, pcm: &[f32], silence: f32) -> bool;
+}
+
 pub fn resample(input: &[f32], channels: usize, rate: u32) -> Vec<f32> {
     let mono: Vec<f32> = input.chunks(channels.max(1)).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
     if rate == RATE || mono.is_empty() { return mono }
@@ -52,6 +57,20 @@ pub fn load_wav_16k(path: &str) -> Result<Vec<f32>> {
     let data = b.windows(4).position(|w| w == b"data").ok_or_else(|| anyhow::anyhow!("no data chunk"))? + 8;
     let s: Vec<f32> = b[data..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
     Ok(resample(&s, ch, rate))
+}
+
+#[cfg(all(test, feature = "mic"))]
+mod mic_test {
+    #[test]
+    fn captures_from_the_default_input() {
+        if std::env::var("DOME_TEST_MIC").is_err() { return }
+        let m = crate::Mic::start().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let pcm = m.stop();
+        assert!(pcm.len() > 30_000, "{}", pcm.len());
+        assert!(crate::level(&pcm[..8000]) < 0.01, "silence first");
+        assert!(crate::level(&pcm[17_000..33_000]) > 0.1, "then speech");
+    }
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 use crate::Daemon;
 use dome_core::{Ask, Event, Front, State};
-use dome_voice::{Ears, Mic, answer, is_stop, level};
+use dome_voice::{Mic, Stt, answer, is_stop, level};
 use std::{sync::{Arc, Mutex, atomic::Ordering}, time::{Duration, Instant}};
 
-pub struct Voice { pub ears: Arc<Ears>, mic: Mutex<Option<Mic>>, secs: u64 }
+pub struct Voice { pub ears: Arc<dyn Stt>, mic: Mutex<Option<Mic>>, secs: u64 }
 
 pub fn action_word(q: &str) -> Option<&'static str> {
     let q = q.to_lowercase();
@@ -11,7 +11,7 @@ pub fn action_word(q: &str) -> Option<&'static str> {
 }
 
 impl Voice {
-    pub fn new(ears: Ears, secs: u64) -> Arc<Self> { Arc::new(Voice { ears: Arc::new(ears), mic: Mutex::new(None), secs }) }
+    pub fn new(ears: Arc<dyn Stt>, secs: u64) -> Arc<Self> { Arc::new(Voice { ears, mic: Mutex::new(None), secs }) }
 
     async fn hear(&self, m: Mic) -> String {
         let pcm = m.stop();

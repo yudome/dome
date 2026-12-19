@@ -24,7 +24,7 @@ static PHLWINDOW window(const std::string& addr) {
 static bool aim(PHLWINDOW w, double x, double y) {
     auto surf = w->resource();
     if (!surf) return false;
-    const Vector2D local = Vector2D{x, y} - w->m_realPosition->goal();
+    const Vector2D local = Vector2D{x, y} - w->getWindowMainSurfaceBox().pos();
     Seat::mgr()->setPointerFocus(surf, local);
     Seat::mgr()->sendPointerMotion(now(), local);
     return true;

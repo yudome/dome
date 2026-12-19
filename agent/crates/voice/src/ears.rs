@@ -5,6 +5,11 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 pub struct Ears { ctx: WhisperContext, vad: Mutex<WhisperVadContext>, lang: String }
 
+impl crate::Stt for Ears {
+    fn transcribe(&self, pcm: &[f32]) -> Result<String> { Ears::transcribe(self, pcm) }
+    fn done(&self, pcm: &[f32], silence: f32) -> bool { Ears::done(self, pcm, silence) }
+}
+
 impl Ears {
     pub fn load(model: &str, vad_model: &str, lang: &str) -> Result<Self> {
         let ctx = WhisperContext::new_with_params(model, WhisperContextParameters::default())?;

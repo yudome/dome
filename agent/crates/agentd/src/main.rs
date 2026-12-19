@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "voice")]
     if let (Some(m), Some(v)) = (&cfg.voice.model, &cfg.voice.vad) {
         let ears = dome_voice::Ears::load(&expand(m).to_string_lossy(), &expand(v).to_string_lossy(), cfg.voice.lang.as_deref().unwrap_or("en"))?;
-        let vo = agentd::voice::Voice::new(ears, cfg.session.confirm_secs);
+        let vo = agentd::voice::Voice::new(Arc::new(ears), cfg.session.confirm_secs);
         let (dv, vc) = (d.clone(), vo.clone());
         let _ = d.confirm.voice.set(Arc::new(move |q| Box::pin(vc.clone().confirm(dv.clone(), q))));
         let _ = d.voice.set(vo);

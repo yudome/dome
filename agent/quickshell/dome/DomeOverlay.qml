@@ -34,11 +34,12 @@ PanelWindow {
         case "status": status = e.text; statusFade.restart(); break
         case "confirm": status = e.q + " yes or no"; break
         case "reply":
-            if (!bubble) bubble = { text: "", general: !e.bubble }
-            bubble.text += e.text
-            if (e.bubble) { bubble.x = e.bubble.x; bubble.y = e.bubble.y; bubble.general = false }
-            bubble = Object.assign({}, bubble)
-            if (e.done) { bubbleFade.interval = bubble.general ? 15000 : 6000; bubbleFade.restart() }
+            const b = bubble || { text: "" }
+            b.text += e.text
+            b.general = !e.bubble
+            if (e.bubble) { b.x = e.bubble.x; b.y = e.bubble.y }
+            bubble = Object.assign({}, b)
+            if (e.done) { bubbleFade.interval = b.general ? 15000 : 6000; bubbleFade.restart() }
             break
         }
     }
