@@ -38,6 +38,7 @@ pub fn command(win: &str, act: &Act) -> Option<String> {
         Act::Key { combo } => format!("dome key {win} {combo}"),
         Act::Focus => format!("dome focus {win}"),
         Act::Border { color } => format!("dome border {win} {}", color.as_deref().unwrap_or("none")),
+        Act::Type { text } if !text.contains('\n') => format!("dome type {win} {text}"),
         Act::Type { .. } => return None,
     })
 }
@@ -108,7 +109,7 @@ impl Desk {
     }
 
     async fn act_now(&self, win: &str, act: Act) -> Result<()> {
-        if let Act::Type { text } = &act && (text.chars().count() > 200 || self.has_plugin().await) { return self.paste(win, text).await }
+        if let Act::Type { text } = &act && (text.chars().count() > 200 || text.contains('\n')) { return self.paste(win, text).await }
         self.send(win, act).await
     }
 

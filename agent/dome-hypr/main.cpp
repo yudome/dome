@@ -4,10 +4,18 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/ipc/s1/S1.hpp>
 #include <hyprland/src/keybinds/Resolver.hpp>
+#if __has_include(<hyprland/src/seat/SeatManager.hpp>)
 #include <hyprland/src/seat/SeatManager.hpp>
+#define SEAT Seat::mgr()
+#else
+#include <hyprland/src/managers/SeatManager.hpp>
+#define SEAT g_pSeatManager
+#endif
 #include <linux/input-event-codes.h>
 #include <chrono>
+#include <cctype>
 #include <sstream>
+#include <unordered_map>
 
 namespace CA = Config::Actions;
 static HANDLE PHANDLE = nullptr;
@@ -25,9 +33,29 @@ static bool aim(PHLWINDOW w, double x, double y) {
     auto surf = w->resource();
     if (!surf) return false;
     const Vector2D local = Vector2D{x, y} - w->getWindowMainSurfaceBox().pos();
-    Seat::mgr()->setPointerFocus(surf, local);
-    Seat::mgr()->sendPointerMotion(now(), local);
+    SEAT->setPointerFocus(surf, local);
+    SEAT->sendPointerMotion(now(), local);
     return true;
+}
+
+static const std::unordered_map<char, std::pair<std::string, bool>> SYMBOLS = {
+    {' ', {"space", false}}, {'.', {"period", false}}, {',', {"comma", false}}, {'-', {"minus", false}}, {'/', {"slash", false}},
+    {';', {"semicolon", false}}, {'\'', {"apostrophe", false}}, {'=', {"equal", false}}, {'[', {"bracketleft", false}},
+    {']', {"bracketright", false}}, {'\\', {"backslash", false}}, {'`', {"grave", false}}, {'!', {"1", true}}, {'@', {"2", true}},
+    {'#', {"3", true}}, {'$', {"4", true}}, {'%', {"5", true}}, {'^', {"6", true}}, {'&', {"7", true}}, {'*', {"8", true}},
+    {'(', {"9", true}}, {')', {"0", true}}, {'_', {"minus", true}}, {'+', {"equal", true}}, {'?', {"slash", true}},
+    {':', {"semicolon", true}}, {'"', {"apostrophe", true}}, {'<', {"comma", true}}, {'>', {"period", true}},
+    {'{', {"bracketleft", true}}, {'}', {"bracketright", true}}, {'|', {"backslash", true}}, {'~', {"grave", true}}};
+
+static bool typeChar(PHLWINDOW w, char c) {
+    std::string name;
+    bool        shift = false;
+    if (std::islower(c) || std::isdigit(c)) name = std::string(1, c);
+    else if (std::isupper(c)) { name = std::string(1, std::tolower(c)); shift = true; }
+    else if (auto it = SYMBOLS.find(c); it != SYMBOLS.end()) { name = it->second.first; shift = it->second.second; }
+    else return false;
+    const auto key = Keybinds::resolver()->resolveKeycode(name);
+    return key && CA::pass(Keybinds::modMaskFromString(shift ? "SHIFT" : ""), *key, w);
 }
 
 static std::string run(const std::string& line) {
@@ -50,6 +78,14 @@ static std::string run(const std::string& line) {
         const bool ok = CA::setProp("active_border_color", color, w) && CA::setProp("inactive_border_color", color, w);
         return ok ? "ok" : "err: border";
     }
+    if (verb == "type") {
+        std::string text;
+        std::getline(in, text);
+        if (!text.empty() && text[0] == ' ') text.erase(0, 1);
+        for (char c : text)
+            if (!typeChar(w, c)) return std::string("err: cannot type ") + c;
+        return "ok";
+    }
     if (verb == "key") {
         std::string combo;
         in >> combo;
@@ -71,18 +107,18 @@ static std::string run(const std::string& line) {
         int b = 0;
         in >> b;
         const uint32_t btn = b == 1 ? BTN_RIGHT : b == 2 ? BTN_MIDDLE : BTN_LEFT;
-        Seat::mgr()->sendPointerButton(now(), btn, WL_POINTER_BUTTON_STATE_PRESSED);
-        Seat::mgr()->sendPointerFrame();
-        Seat::mgr()->sendPointerButton(now(), btn, WL_POINTER_BUTTON_STATE_RELEASED);
-        Seat::mgr()->sendPointerFrame();
+        SEAT->sendPointerButton(now(), btn, WL_POINTER_BUTTON_STATE_PRESSED);
+        SEAT->sendPointerFrame();
+        SEAT->sendPointerButton(now(), btn, WL_POINTER_BUTTON_STATE_RELEASED);
+        SEAT->sendPointerFrame();
         return "ok";
     }
     if (verb == "scroll") {
         int dy = 0;
         in >> dy;
-        Seat::mgr()->sendPointerAxis(now(), WL_POINTER_AXIS_VERTICAL_SCROLL, dy * 15.0, dy, dy * 120, WL_POINTER_AXIS_SOURCE_WHEEL,
+        SEAT->sendPointerAxis(now(), WL_POINTER_AXIS_VERTICAL_SCROLL, dy * 15.0, dy, dy * 120, WL_POINTER_AXIS_SOURCE_WHEEL,
                                      WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
-        Seat::mgr()->sendPointerFrame();
+        SEAT->sendPointerFrame();
         return "ok";
     }
     return "err: unknown " + verb;
