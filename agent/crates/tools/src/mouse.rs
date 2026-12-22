@@ -101,10 +101,11 @@ impl Tool for Mouse {
         if !matches!(self.what, What::Hover | What::Scroll) { crate::type_text::moved() }
         let hit = |e: &dome_core::Element| e.kind != "area" && at.x >= e.at.x && at.y >= e.at.y && at.x < e.at.x + e.at.w && at.y < e.at.y + e.at.h;
         let empty = self.id.is_none() && !matches!(self.what, What::Scroll | What::Drag) && observe::known(&w).is_some_and(|v| !v.els.is_empty() && !v.els.iter().any(hit));
+        let over = observe::known(&w).and_then(|v| v.els.iter().filter(|e| hit(e)).map(|e| e.at).min_by_key(|r| r.w * r.h)).unwrap_or(at);
         cx.input()?.send(&cx, &w, step(self.what, at.center(), to, (self.dx, self.dy))).await?;
         let (mut text, origin) = observe::after(&cx, &w).await;
         if empty { text = format!("There is nothing listed at {},{}, it was an empty spot; use the id of an element. {text}", at.x, at.y) }
-        Ok(Out { text, target: origin.map(|o| Rect { x: at.x + o.x, y: at.y + o.y, ..at }), verified: false })
+        Ok(Out { text, target: origin.map(|o| Rect { x: over.x + o.x, y: over.y + o.y, ..over }), verified: false })
     }
 }
 register!(Mouse);

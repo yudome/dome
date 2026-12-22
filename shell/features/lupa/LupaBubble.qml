@@ -18,9 +18,9 @@ PanelWindow {
 	visible: root.place !== null && root.bubble.text !== "" && !root.hushed && !away.done
 	anchors.top: true
 	anchors.left: true
-	margins.left: root.place ? root.bubble.x - root.place.x : 0
+	margins.left: root.place ? root.bubble.x - root.place.x + (root.bubble.side === "left" ? root.bubble.w - root.implicitWidth : 0) : 0
 	margins.top: root.place ? root.bubble.y - root.place.y : 0
-	implicitWidth: root.bubble ? Math.max(1, root.bubble.w) : 1
+	implicitWidth: root.bubble ? Math.max(1, Math.min(root.bubble.w, Math.ceil(whole.advanceWidth) + Config.gapsOut * 2 + 1)) : 1
 	implicitHeight: Math.max(1, words.implicitHeight + Config.gapsOut * 2)
 	exclusiveZone: -1
 	color: "transparent"
@@ -35,6 +35,13 @@ PanelWindow {
 	onBubbleChanged: {
 		away.done = false;
 		away.restart();
+	}
+
+	TextMetrics {
+		id: whole
+
+		font: words.font
+		text: words.text
 	}
 
 	Timer {

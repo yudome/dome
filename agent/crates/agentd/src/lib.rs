@@ -201,8 +201,8 @@ impl Daemon {
 
     pub fn ui_line(&self, e: &Event) -> String {
         let mut v = serde_json::to_value(e).unwrap();
-        if let Event::Reply { text, at: Some(t), .. } = e {
-            let (w, h) = ui::size(text);
+        if let Event::Reply { at: Some(t), .. } = e {
+            let (w, h) = ui::ROOM;
             let (x, y, side) = ui::place(*t, (w, h), self.screen);
             v["bubble"] = json!({"x": x, "y": y, "w": w, "h": h, "side": side});
         }
