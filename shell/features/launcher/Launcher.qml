@@ -130,6 +130,18 @@ Overlay {
 	readonly property bool grid: Config.launcherGrid && !root.windows && (root.mode === "apps" || root.mode === "group:apps")
 	readonly property real rowGap: root.spotlight ? 0 : Config.launcherGap
 	readonly property bool home: root.forced === "" && root.group === ""
+	readonly property string heard: Yudae.launcher.heard || ""
+	onHeardChanged: {
+		if (!root.shown || root.windows || root.heard === "")
+			return;
+
+		root.query = root.heard;
+		root.historyAt = -1;
+		field.setText(root.heard, false);
+		field.startTyping();
+		list.currentIndex = 0;
+	}
+
 	readonly property bool revealed: root.grid || root.browse || !root.home || (root.query !== "" && !!root.live.intent && root.live.intent.query !== "")
 	readonly property real fontSize: root.spotlight ? Config.launcherSpotlightFontSize : Config.launcherFontSize
 	readonly property real iconSize: root.spotlight ? Math.round(root.fontSize * 1.4) : Config.launcherIconSize
@@ -342,6 +354,9 @@ Overlay {
 	}
 
 	function close() {
+		if (Yudae.speech["for"] === "launcher")
+			Yudae.request("speech", "cancel", {});
+
 		root.setWindowDrag(false);
 		root.heldMode = root.mode;
 		root.heldPage = root.page;
@@ -465,6 +480,12 @@ Overlay {
 	}
 
 	function listKeys(event, typing) {
+		if (event.key === Qt.Key_Space && (event.modifiers & Qt.ControlModifier)) {
+			Yudae.request("speech", "listen", { "for": "launcher", mode: "toggle" });
+			event.accepted = true;
+			return;
+		}
+
 		const paging = event.key === Qt.Key_PageDown ? 1 : event.key === Qt.Key_PageUp ? -1 : typing ? 0 : event.key === Qt.Key_Right ? 1 : event.key === Qt.Key_Left ? -1 : 0;
 		const kill = typing ? event.key === Qt.Key_Delete : event.text === Config.procKillKey;
 

@@ -1,0 +1,5 @@
+{
+  "name": "speech",
+  "daemon": "speech",
+  "surface": "SpeechNotice"
+}

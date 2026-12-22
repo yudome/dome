@@ -1,0 +1,17 @@
+# Speech
+[speech]
+speechModel = "~/.local/share/dome/models/ggml-base.bin"
+speechVad = "~/.local/share/dome/models/ggml-silero-v5.1.2.bin"
+speechLanguage = "auto"  # auto | en | es
+speechLanguages = ["en", "es"]
+speechVocabulary = []
+speechDevice = ""
+speechSilenceMs = 900  # 300..3000
+speechReview = false
+speechPunctuation = true
+speechWidth = 420  # 200..900
+speechDictating = "Dictating"
+speechCaptions = "Captions"
+speechReading = "Reading"
+speechInsert = "Type it here"
+speechDismiss = "Dismiss"

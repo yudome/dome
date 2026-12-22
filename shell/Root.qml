@@ -10,6 +10,7 @@ import "bar"
 import "features/launcher"
 import "features/lupa"
 import "features/screenshot"
+import "features/speech"
 import "features/vmnotice"
 import "lockscreen"
 import "features/wallpaper"
@@ -164,14 +165,14 @@ ShellRoot {
 	}
 
 	Instantiator {
-		model: [["launcher", "launcher"], ["windows", "windows"], ["powerMenu", "powerMenu"]]
+		model: [["launcher", "launcher"], ["windows", "windows"], ["powerMenu", "powerMenu"], ["lupa", "lupa"]]
 
 		delegate: GlobalShortcut {
 			required property var modelData
 
 			name: modelData[0]
 
-			onPressed: modelData[1] === "launcher" ? shellRoot.launcher() : (modelData[1] === "windows" ? shellRoot.windowSwitcher() : shellRoot.powerMenu())
+			onPressed: modelData[1] === "launcher" ? shellRoot.launcher() : (modelData[1] === "windows" ? shellRoot.windowSwitcher() : (modelData[1] === "lupa" ? lupaPanel.toggle() : shellRoot.powerMenu()))
 		}
 	}
 
@@ -300,7 +301,7 @@ ShellRoot {
 		}
 
 		function lupa() {
-			lupaBox.toggle();
+			lupaPanel.toggle();
 		}
 
 	}
@@ -351,16 +352,15 @@ ShellRoot {
 		onPowerRequested: shellRoot.powerMenu()
 	}
 
-	LupaBox {
-		id: lupaBox
+	Lupa {
+		id: lupaPanel
 		bar: bars.instances.length > 0 ? bars.instances[0] : null
 	}
 
-	LupaOverlay {
-		lupa: lupaBox
+	ShotThumb {
 	}
 
-	ShotThumb {
+	SpeechNotice {
 	}
 
 	VmNotice {

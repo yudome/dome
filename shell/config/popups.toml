@@ -44,3 +44,17 @@ tooltipOffsetX = 0
 tooltipGap = 7
 tooltipGapRight = 3
 tooltipHang = 8
+
+[textPill]
+textPillTextSize = 15
+textPillPaddingX = 11
+textPillPaddingY = 7
+textPillRadius = 13
+textPillMaxWidth = 378
+textPillSmallTextSize = 10
+textPillSmallPaddingX = 6
+textPillSmallPaddingY = 3
+textPillSmallRadius = 8
+textPillShadowBlur = 0.45
+textPillShadowOpacity = 0.3
+textPillShadowY = 4
