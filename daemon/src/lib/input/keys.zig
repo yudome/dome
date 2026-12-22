@@ -23,6 +23,10 @@ const hardware = [_]Hardware{
 	.{ .name = "leftarrow", .qcode = "left" },
 	.{ .name = "arrowright", .qcode = "right" },
 	.{ .name = "rightarrow", .qcode = "right" },
+	.{ .name = "pageup", .qcode = "pgup" },
+	.{ .name = "pagedown", .qcode = "pgdn" },
+	.{ .name = "del", .qcode = "delete" },
+	.{ .name = "ins", .qcode = "insert" },
 	.{ .name = "xf86audioraisevolume", .qcode = "volumeup" },
 	.{ .name = "xf86volumeup", .qcode = "volumeup" },
 	.{ .name = "volumeup", .qcode = "volumeup" },
@@ -264,7 +268,7 @@ test "names map to one keysym and back to a qemu key" {
 	var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
 	defer arena.deinit();
 	const a = arena.allocator();
-	const cases = [_][3][]const u8{ .{ "Return", "Return", "ret" }, .{ "XF86AudioRaiseVolume", "XF86AudioRaiseVolume", "volumeup" }, .{ "f9", "F9", "f9" }, .{ "A", "a", "a" }, .{ "Ctrl", "Control_L", "ctrl" }, .{ "super", "Super_L", "meta_l" }, .{ "spc", "space", "spc" }, .{ "arrow-right", "Right", "right" }, .{ "ArrowUp", "Up", "up" }, .{ "left_arrow", "Left", "left" }, .{ "Down", "Down", "down" }, .{ "/", "/", "slash" } };
+	const cases = [_][3][]const u8{ .{ "Return", "Return", "ret" }, .{ "XF86AudioRaiseVolume", "XF86AudioRaiseVolume", "volumeup" }, .{ "f9", "F9", "f9" }, .{ "A", "a", "a" }, .{ "Ctrl", "Control_L", "ctrl" }, .{ "super", "Super_L", "meta_l" }, .{ "spc", "space", "spc" }, .{ "arrow-right", "Right", "right" }, .{ "ArrowUp", "Up", "up" }, .{ "left_arrow", "Left", "left" }, .{ "Down", "Down", "down" }, .{ "PageDown", "Next", "pgdn" }, .{ "Page_Up", "Prior", "pgup" }, .{ "Del", "Delete", "delete" }, .{ "/", "/", "slash" } };
 	for (cases) |case| {
 		try std.testing.expectEqualStrings(case[1], try keysym(a, case[0]));
 		try std.testing.expectEqualStrings(case[2], try qcodeOf(a, case[1]));
