@@ -65,7 +65,7 @@ impl Store {
             let p = e.path();
             if p.extension().is_some_and(|x| x == "md") {
                 let id = p.file_stem().unwrap().to_string_lossy().to_string();
-                if let Some(m) = Memory::parse(&id, &fs::read_to_string(&p)?) { s.add_doc(&m)? }
+                if let Some(m) = Memory::parse(&id, &fs::read_to_string(&p)?) { s.add_doc(&m, false)? }
             }
         }
         s.commit()?;
@@ -74,10 +74,10 @@ impl Store {
 
     pub fn dir(&self) -> &Path { &self.dir }
 
-    fn add_doc(&self, m: &Memory) -> Result<()> {
+    fn add_doc(&self, m: &Memory, replace: bool) -> Result<()> {
         let [id, text, app, kind] = self.f;
         let w = self.writer.lock().unwrap();
-        w.delete_term(Term::from_field_text(id, &m.id));
+        if replace { w.delete_term(Term::from_field_text(id, &m.id)); }
         w.add_document(doc!(id => m.id.clone(), text => format!("{} {} {} {}", m.title, m.app, m.tags, m.body),
             app => m.app.to_lowercase(), kind => m.kind.clone()))?;
         Ok(())
@@ -89,12 +89,11 @@ impl Store {
         Memory::parse(id, &fs::read_to_string(self.dir.join(format!("{id}.md"))).ok()?)
     }
 
-    fn save(&self, m: &Memory) -> Result<()> {
+    fn save_file(&self, m: &Memory) -> Result<()> {
         let p = self.dir.join(format!("{}.md", m.id));
         fs::write(&p, m.to_md())?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&p, fs::Permissions::from_mode(0o600))?; }
-        self.add_doc(m)?;
-        self.commit()
+        Ok(())
     }
 
     pub fn write(&self, mut m: Memory) -> Result<String> {
@@ -111,11 +110,14 @@ impl Store {
             }
         }
         m.updated = now();
-        self.save(&m)?;
+        self.save_file(&m)?;
+        self.add_doc(&m, true)?;
+        self.commit()?;
         Ok(m.id)
     }
 
     pub fn search(&self, q: &str, app: Option<&str>, k: usize) -> Vec<Memory> {
+        if k == 0 { return vec![] }
         let [id, text, appf, _] = self.f;
         let clean: String = q.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
         let mut qs = clean.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -141,7 +143,7 @@ impl Store {
         m.uses += 1;
         m.wins += ok as u32;
         if m.uses >= 4 && m.wins == 0 { return self.remove(id) }
-        self.save(&m)
+        self.save_file(&m)
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
@@ -181,7 +183,10 @@ mod tests {
         let id = s.write(Memory::new("skill", "open screenshot", "", "find newest in Pictures/Screenshots")).unwrap();
         assert!(!s.get(&id).unwrap().trusted());
         s.record(&id, true).unwrap(); s.record(&id, true).unwrap();
-        assert!(s.get(&id).unwrap().trusted());
+        assert!(s.search("screenshot", None, 0).is_empty());
+        let hit = &s.search("screenshot", None, 1)[0];
+        assert!(hit.trusted());
+        assert_eq!((hit.uses, hit.wins), (2, 2));
         let bad = s.write(Memory::new("skill", "broken thing", "", "never works")).unwrap();
         for _ in 0..4 { let _ = s.record(&bad, false); }
         assert!(s.get(&bad).is_none() && s.search("broken", None, 3).is_empty());
