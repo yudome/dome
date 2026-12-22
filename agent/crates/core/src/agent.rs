@@ -23,6 +23,13 @@ pub fn shown(text: &str) -> &str { if text.trim().trim_end_matches(['.', '!']).e
 
 const UNHEARD: &str = "The user did not see that: only say reaches them. If it answers them or tells what was not done, send it with say. Otherwise write only \"Done.\"";
 
+fn owes(cx: &Ctx, from: usize) -> bool {
+    let log = cx.log.lock().unwrap();
+    let new = &log.acts[from.min(log.acts.len())..];
+    let refused = new.iter().rev().take_while(|a| a.tool == FINISH && !a.ok).count();
+    refused > 1 || refused == 1 && new.iter().all(|a| a.reads)
+}
+
 fn unheard(hist: &[Msg]) -> bool { matches!(hist.last(), Some(Msg::User(t)) if t == UNHEARD) }
 
 const QUICK: usize = 300;
@@ -139,7 +146,9 @@ impl Agent {
                 if hist.iter().map(size).sum::<usize>() > room { compact(hist, 0) }
                 fit(hist, room);
             }
-            let quick = if fast < QUICK && !nudged { self.quick(model, cx, hist).await } else { None };
+            let owes = says && owes(cx, begun);
+            let only: Vec<Spec> = if owes { self.specs.iter().filter(|s| s.name == SAY).cloned().collect() } else { vec![] };
+            let quick = if fast < QUICK && !nudged && !owes { self.quick(model, cx, hist).await } else { None };
             if quick.is_some() { fast += 1 } else { steps += 1; all += 1; cx.emit(Event::State { s: State::Thinking }) }
             let thought = quick.is_none();
             let at = target;
@@ -148,7 +157,7 @@ impl Agent {
             let turn = if let Some(t) = quick { Some(Ok(t)) } else { tokio::select! {
                 biased;
                 _ = cx.cancelled() => None,
-                t = model.turn(&self.sys, hist, &self.specs, &on_text) => Some(t),
+                t = model.turn(&self.sys, hist, if owes { &only } else { &self.specs }, &on_text) => Some(t),
             } };
             if nudged { hist.truncate(hist.len() - 2) }
             let turn = match turn {
@@ -171,6 +180,10 @@ impl Agent {
             };
             usage += turn.usage;
             if thought { crate::trace("model", clock, || serde_json::json!({"in": turn.usage.input, "out": turn.usage.output, "cached": turn.usage.cached, "thought": turn.reasoning.as_deref().map_or(0, str::len), "calls": turn.calls.iter().map(|c| &c.name).collect::<Vec<_>>()})); }
+            let (held, most) = (hist.iter().map(size).sum::<usize>(), model.context() as u64);
+            let used = turn.usage.input + turn.usage.output;
+            if turn.stop == Halt::Cut && used * 10 >= most * 9 && room > 2000 { room = room.min(held) / 2; continue }
+            if used * 4 > most * 3 { room = room.min(held * 2 / 3).max(2000) }
             if turn.stop == Halt::Refused {
                 let text = if says || turn.text.is_empty() { "The model declined to answer this.".to_string() } else { turn.text.clone() };
                 note(hist, &text);
@@ -424,6 +437,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_end_without_an_answer_leaves_only_say() {
+        struct Sly(Mutex<Vec<Vec<String>>>);
+        impl Model for Sly {
+            fn turn<'a>(&'a self, _: &'a str, _: &'a [Msg], specs: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
+                Box::pin(async move {
+                    let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
+                    let c = if names == [agent::SAY] { call("2", agent::SAY, serde_json::json!({"text":"391"})) } else { call("1", agent::FINISH, serde_json::json!({})) };
+                    self.0.lock().unwrap().push(names);
+                    Ok(Turn { calls: vec![c], ..Default::default() })
+                })
+            }
+        }
+        struct Fake(&'static str, bool);
+        impl DynTool for Fake {
+            fn spec(&self) -> Spec { Spec { name: self.0.into(), desc: String::new(), schema: serde_json::json!({}) } }
+            fn reads(&self, _: &serde_json::Value) -> bool { true }
+            fn prepare(&self, _: serde_json::Value, _: &Ctx) -> Result<(Tier, String, tool::Run)> { let ok = self.1; Ok((Tier::Auto, String::new(), Box::pin(async move { if ok { Ok(Out::from("said")) } else { anyhow::bail!("nothing was done yet") } }))) }
+        }
+        let (cx, _, _d) = ctx(true);
+        let mut tools = registry();
+        tools.extend([Arc::new(Fake(agent::SAY, true)) as Arc<dyn DynTool>, Arc::new(Fake(agent::FINISH, false))]);
+        let model = Arc::new(Sly(Mutex::new(vec![])));
+        let d = Agent::new(model.clone(), tools, "").run(&cx, &mut vec![], "What is 17 times 23?".into()).await.unwrap();
+        assert_eq!((d.text.as_str(), model.0.lock().unwrap().len()), ("391", 2));
+    }
+
+    #[tokio::test]
     async fn a_first_call_is_made_before_the_model_is_asked() {
         let (cx, _, _d) = ctx(true);
         let model: Arc<dyn Model> = Arc::new(agent::Scripted(Mutex::new((0..2).map(|_| Turn { text: "done".into(), ..Default::default() }).collect())));
@@ -484,23 +524,26 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_that_is_too_long_is_cut_and_sent_again() {
-        struct Small(Mutex<Vec<usize>>);
+        struct Small(Mutex<Vec<usize>>, bool);
         impl Model for Small {
             fn turn<'a>(&'a self, _: &'a str, hist: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
                 Box::pin(async move {
                     let n = hist.iter().map(size).sum();
                     self.0.lock().unwrap().push(n);
+                    if n > 3000 && self.1 { return Ok(Turn { stop: Halt::Cut, usage: Usage { input: self.context() as u64, ..Default::default() }, ..Default::default() }) }
                     if n > 3000 { return Err(Fault::new(crate::Kind::TooLong, "").into()) }
                     Ok(Turn { text: "fine".into(), ..Default::default() })
                 })
             }
         }
-        let (cx, _, _d) = ctx(false);
-        let model = Arc::new(Small(Mutex::new(vec![])));
-        let mut hist = vec![Msg::User("old ".repeat(2000)), Msg::Assistant(Turn { text: "ok".into(), ..Default::default() })];
-        let done = Agent::new(model.clone(), registry(), "").run(&cx, &mut hist, "new".into()).await.unwrap();
-        assert_eq!(done.text, "fine");
-        assert!(model.0.lock().unwrap().len() > 1 && matches!(&hist[0], Msg::User(t) if t == "new"));
+        for full in [false, true] {
+            let (cx, _, _d) = ctx(false);
+            let model = Arc::new(Small(Mutex::new(vec![]), full));
+            let mut hist = vec![Msg::User("old ".repeat(2000)), Msg::Assistant(Turn { text: "ok".into(), ..Default::default() })];
+            let done = Agent::new(model.clone(), registry(), "").run(&cx, &mut hist, "new".into()).await.unwrap();
+            assert_eq!(done.text, "fine");
+            assert!(model.0.lock().unwrap().len() > 1 && matches!(&hist[0], Msg::User(t) if t == "new"));
+        }
     }
 
     #[tokio::test]
