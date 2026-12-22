@@ -25,7 +25,7 @@ impl Agent {
         hist.push(Msg::User(user));
         let (mut target, mut usage, mut did, mut denied) = (None, Usage::default(), false, false);
         let fixed = self.sys.len() + self.specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
-        let room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
+        let mut room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
         let stop = |hist: &mut Vec<Msg>, text: String, usage| {
             note(hist, &text);
             cx.emit(Event::Reply { text: text.clone(), done: true, at: None });
@@ -50,6 +50,10 @@ impl Agent {
                     note(hist, "(cancelled by the user)");
                     cx.emit(Event::State { s: State::Idle });
                     return Ok(Done { text: String::new(), end: End::Cancelled, usage });
+                }
+                Some(Err(e)) if Fault::of(&e).is_some_and(|f| f.kind == crate::Kind::TooLong) && room > 2000 => {
+                    room = room.min(hist.iter().map(size).sum()) / 2;
+                    continue;
                 }
                 Some(Err(e)) => {
                     note(hist, "(no answer)");
@@ -259,6 +263,27 @@ mod tests {
         assert_eq!(whole(&h), RECENT + 1);
         compact(&mut h, 0);
         assert_eq!(whole(&h), 1);
+    }
+
+    #[tokio::test]
+    async fn a_request_that_is_too_long_is_cut_and_sent_again() {
+        struct Small(Mutex<Vec<usize>>);
+        impl Model for Small {
+            fn turn<'a>(&'a self, _: &'a str, hist: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
+                Box::pin(async move {
+                    let n = hist.iter().map(size).sum();
+                    self.0.lock().unwrap().push(n);
+                    if n > 3000 { return Err(Fault::new(crate::Kind::TooLong, "").into()) }
+                    Ok(Turn { text: "fine".into(), ..Default::default() })
+                })
+            }
+        }
+        let (cx, _, _d) = ctx(false);
+        let model = Arc::new(Small(Mutex::new(vec![])));
+        let mut hist = vec![Msg::User("old ".repeat(2000)), Msg::Assistant(Turn { text: "ok".into(), ..Default::default() })];
+        let done = Agent::new(model.clone(), registry(), "").run(&cx, &mut hist, "new".into()).await.unwrap();
+        assert_eq!(done.text, "fine");
+        assert!(model.0.lock().unwrap().len() > 1 && matches!(&hist[0], Msg::User(t) if t == "new"));
     }
 
     #[tokio::test]
