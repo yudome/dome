@@ -39,7 +39,7 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 
 ## Command routing
 
-A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot key, an optional `T.onCommand(value)` takes `{"cmd":{key: value}}` and an optional `T.call(method, args, alloc)` answers `{"call":{"target":key,...}}`. Adding one is `create` plus `hub.add` in `main.zig`. `yudae call <target> <method> [args...]` goes to the target's `call`, or without one is sent as `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. The daemon routes the target to the provider; the provider validates the method.
+A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot key, an optional `T.onCommand(value)` takes `{"cmd":{key: value}}` and an optional `T.call(method, args, alloc)` answers `{"call":{"target":key,...}}`. Adding one is `create` plus `hub.add` in `main.zig`. `yudae call <target> <method> [args...]` goes to the target's `call`; a method that only its command table lists is sent as `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. An args object that already holds the method's own name, like `apps.open {"open":"firefox"}`, is the provider's value as it stands, so the shape the catalogue publishes always works. The daemon routes the target to the provider; the provider validates the method.
 
 ## Launcher menus
 
@@ -136,6 +136,88 @@ Pausing a VM (idle tiers, `vm sleep`, `vm park`) tells a Conduit backend `keep` 
 Images come from `vm/mkosi/build` (see `docs/agent-tooling.md`). When the base of a disk's backing chain sits next to a `vmlinuz` and `cmdline`, the daemon boots that kernel directly (`-kernel`/`-append`); older images without them boot from their own disk.
 
 A governor loop every 5s steps idle VMs hot to warm (5 min), warm to parked (15 min), parked to off (60 min, disk kept). Past the idle destroy budget (default 24h, `YUDAE_VM_IDLE_DESTROY_MS`) it removes the VM and deletes its run dir. Scenario runs delete their VM on success and keep their screenshots.
+
+## Agent actions
+
+A call may carry an `op`: `{"call":{"target","method","args","op":{"id","task","target","generation","confirmedMs","waitMs"}}}`. The shell and CLI send none and never wait. With one, `services/actions.zig` runs it:
+
+- One at a time per target, in arrival order. A target is `host`, `vm:<name>` or `sandbox:<name>`, with `/<window>` when it names a window (`lib/target.zig`). The daemon works the target out from the call and answers `WrongTarget` when the `op` names another.
+- `actions.prepare {target, method, args}` returns the target, its `generation`, whether it needs a yes, whether it only reads, and what blocks it. The generation changes on lock, unlock, human takeover, VM restart and daemon restart, so an older approval ends as `TargetChanged`.
+- Checked again right before running: `TargetGone`, `HumanControl`, `Locked`, `TargetChanged`, `NeedsConfirm`, `ConfirmExpired` (60 s), `Cancelled`.
+- The same `id` returns the first outcome and never runs twice. The last 256 are kept.
+- `lupa.stop`, a lock and a lost agent cancel the open turn's task (`<session>/<turn>`).
+
+A spec with `.reads = true` changes nothing and skips the queue.
+
+## YudStore
+
+`services/store.zig` keeps Lupa's sessions, actions and memories. One daemon writes; `LOCK` refuses a second.
+
+- `$XDG_DATA_HOME/yudae/store`: `MANIFEST` names a generation, `seg-<n>.yud` is its immutable snapshot, `log-<n>.yud` the journal written since. Folder 0700, files 0600.
+- `$XDG_CACHE_HOME/yudae/store/idx-<n>.yud`: time, session, source and word indexes. Safe to delete; it is rebuilt.
+- Integers are little-endian, lengths are bounded, and every header, batch and snapshot has a checksum (`lib/store/`).
+- `commit` writes a batch, syncs it, then shows it. After a crash only whole batches come back. A bad batch in the middle is dropped and the rest kept. A bad snapshot or a newer format is refused and left untouched.
+- `view()` never waits for a write. Compaction swaps in a new generation and the old one stays mapped until its last reader releases it.
+- `forget` hides a record at once and compacts, which removes its content from every file. IDs are never reused.
+- A record with a `source` replaces the earlier one with that source.
+
+The `memory` provider exposes it through hidden calls. Its snapshot says only whether it is ready.
+
+## File actions
+
+`services/files.zig` changes files; `providers/files/files.zig` exposes it as `files`.
+
+- `files.plan` returns a preview and a plan id, valid 5 minutes and at most 2,000 items. `files.apply {plan, risk}` runs it once. Plans outside home or over 20 steps need `risk`.
+- Every step is checked again before it runs. A file is known by device, inode, creation time, size and modification time; inodes alone are reused. Nothing is overwritten (`renameat2 NOREPLACE`).
+- `files.undo` reverses the last action, also after a restart. The journal is an `action` record in YudStore, so without the store nothing is changed.
+- Trash follows the freedesktop spec per mount (`lib/fs/trash.zig`), and `disk.trash` uses it. A failed trash never becomes a delete.
+- `organize` sorts by `kind`, `extension`, `month` or `project`, after any name rules. `project` moves a file into the folder whose whole name it mentions; the longest match wins and the rest are skipped.
+- `files.watch {path, seconds}` waits up to 60 s for a change. `files.thumbnail` makes or reuses the shared freedesktop thumbnail (256 px) of an image or video (`lib/media/thumbnail.zig`).
+- Folder names (`$DOWNLOAD/…`) come from `user-dirs.dirs` (`lib/fs/places.zig`). A folder set to `$HOME` is disabled and refused.
+- Not supported: moving a folder to another filesystem (`CrossDevice`).
+
+## Input
+
+One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses it, `services/input.zig` runs it on Wayland through `c/vinput.c`, and `vms.zig` runs it over QMP. Do not add another way to press a key.
+
+`input.send {window?, steps}`, `input.paste {window, text}` and `vms.input {name, steps}` take steps such as `{"do":"click","x":10,"y":20,"count":2}`. `do` is `move`, `by` (dx, dy), `click`, `down`, `up`, `drag` (toX, toY, steps), `scroll` (dx, dy), `key` (`"keys":"ctrl+Shift+t"`, hold in ms), `text` or `wait` (ms). A list may wait 60 s in total.
+
+- With `window`, points are logical pixels inside that window. The window gets focus first and must keep it: `NotFocused`, `FocusLost`, `Covered`, `OutsideWindow` and `TargetGone` say what stopped the run.
+- The user comes first. If the pointer is not where the last step left it, the run ends with `UserActive`. Stop and lock end it with `Cancelled` and `Locked`. Everything held is released however the run ends.
+- Text uses the current layout. Characters it lacks go on its unused keys in a temporary keymap, as many times as needed.
+- `input.paste` keeps the clipboard, marks its own text as sensitive so it stays out of the history, and puts the old content back only if nobody copied since.
+- `screenshot.frame {window?}` captures one window natively, also when covered, and leaves raw RGBA in `$XDG_RUNTIME_DIR/yudae-frames` (0700, eight files at most). The reader deletes it.
+
+## Apps and default programs
+
+- `lib/desktop/entry.zig` reads desktop entries: language, actions, quoting, field codes. `services/launch.zig` finds one by id and starts it in its own systemd scope, so it outlives the daemon.
+- `apps.launch {target?, app?, action?}` answers `window` with its address, `handed_over` when the process ended without a new window, or `waiting` after 6 s. Errors: `NoHandler`, `NotInstalled`, `LaunchFailed`, `NoApp`, `NoAppAction`, `NoTerminal`.
+- `apps.compose` opens a draft and never sends it. Attachments work only when the default mail app is Thunderbird, Evolution or KMail; others answer `CannotAttach`, because there is no standard way to pass them.
+- `apps.autostart {app, on}` and `apps.startup` keep `$XDG_STATE_HOME/yudae/hypr/autostart.lua`, which `hypr/session/autostart.lua` adds to its own list. Entries in `~/.config/autostart` are not run: this session does not start `xdg-desktop-autostart.target`.
+- `apps.handlers` and `apps.default` use GIO (`c/xdg.c`), so other programs see the same defaults. The repo's list is linked into `~/.local/share/applications`, below the user's own `~/.config/mimeapps.list`.
+- A default for folders, web links or `x-scheme-handler/terminal` is also written to `$XDG_STATE_HOME/yudae/hypr/programs.lua`, which `hypr/session/programs.lua` lays over its own values. Key binds, `$BROWSER` and the launcher follow it (`services/programs.zig`).
+
+## Lupa
+
+`providers/lupa/lupa.zig` is a bridge to `agentd` (`agent/README.md`) and holds no model, speech or tool logic. Nothing connects at start: the first `open`, `send` or `listen` dials `$XDG_RUNTIME_DIR/dome/agent.sock`, which starts `agentd` through its systemd socket. When the agent exits after its idle time the bridge stays closed until the next use.
+
+- `lupa.browse {tab, query?}` picks what `rows` holds: `memory`, `history` or `usage` (`shelf.zig` words them). `memory.pin`, `memory.correct` and `memory.forget` act on a row; forgetting a request also removes the actions, usage and learned steps that came only from it. `memoryKeepDays` in `shell/config/lupa.toml` drops old history, never pinned records or preferences.
+- `lupa.open`, `lupa.send {text, source?, private?}` (`shell` or `voice`; a private message is answered by a local model or not at all), `lupa.model {name}`, `lupa.listen {mode}` (`start` ends on silence, `hold` ends on `stop`, `toggle`, `keep` drops the recording and leaves the text to the user), `lupa.confirm {id, yes}`, `lupa.stop`. All hidden from the visible catalogue, so the agent cannot drive itself.
+- Snapshot `lupa`: `running`, `state`, `busy`, `level`, `paused`, `heard` (what was understood so far), `session`, `status`, `failure`, `draft`, `confirm` `model`, `local`, `models`, `steps` (what the open turn is doing), `control` (Lupa is moving the mouse or typing), `microphone`, `bubble` (a reply placed beside its target), `tab`, `query`, `rows`, `usage` (`session` and `today`: `calls`, `retries`, `input`, `cached`, `output` tokens) and the last 20 `turns` (`id`, `from`, `text`, `reply`, `end`). `end` is empty while the turn runs, then `completed`, `cancelled`, `timed_out`, `refused`, `partial` or `failed`.
+- `launcher.clipboard` reads the clipboard as text. It always asks, and refuses what a password manager marked. `apps.launch {exact}` opens an app only when the name fits exactly one.
+- A message the agent never acknowledged comes back as `draft`; a turn open when the agent dies ends as `failed`. Nothing is resent.
+
+## Speech
+
+`services/speech.zig` owns the microphone and `dome-speech` (`agent/crates/voice`), the only process that runs Whisper. It has nothing to do with the chat model: dictation and transcription work without `agentd`. The worker starts on first use and is dropped after 300 s without a recording, a file, a voice turn or a question.
+
+- One recording at a time. A question (`confirm`) takes the microphone from anything; chat, dictation, launcher and `take` take it from captions and the stop word; anything else is `MicrophoneBusy`. Files wait for the microphone.
+- `speech.listen {for, mode, hold?, language?}` for `dictation`, `launcher` and `captions` (what the speakers play), `speech.pause`, `resume`, `stop`, `cancel`, `speech.take` (returns the words to the caller only), `speech.transcribe {path, language?}`, `speech.devices`, `speech.status`. The snapshot `speech` is the subscription.
+- Dictation types into the window that had focus at the start, never a line break, never into the chat. If the focus moved nothing is typed; the text stays in `kept` until `speech.insert` or `speech.cancel`.
+- A spoken turn listens for "stop" while it runs. A question asked by a spoken turn takes "yes" or "no"; when it deletes, erases, wipes, destroys, empties, kills or powers off, "yes" must come with that word. English and Spanish, `lib/text/spoken.zig`.
+- Worker protocol, JSON lines: in `start`, `pause`, `resume`, `stop`, `cancel`, `file`; out `listening`, `paused`, `reading`, `level`, `partial`, `final`, `ended`, `error`. Exactly one of `final`, `ended` or `error` closes an id.
+- `pw-record` delivers 16 kHz mono, so PipeWire resamples; it is reopened when a device goes away. Long speech is read in parts cut at pauses, so memory stays bounded. WAV at 16 kHz mono needs nothing else; other files need `ffmpeg`.
+- Settings: `shell/config/speech.toml`.
 
 ## File search
 
