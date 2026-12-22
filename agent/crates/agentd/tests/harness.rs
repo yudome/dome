@@ -113,3 +113,31 @@ fn the_example_config_still_loads() {
     assert!(!c.session.shell && !c.session.only_local);
     Models::new(c.model, c.models, false).unwrap();
 }
+
+#[tokio::test]
+async fn stop_ends_thinking_and_tools_at_once() {
+    struct Slow;
+    impl DynTool for Slow {
+        fn spec(&self) -> Spec { Spec { name: "slow".into(), desc: "t".into(), schema: json!({"type":"object"}) } }
+        fn prepare(&self, _: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
+            Ok((Tier::Auto, "t".into(), Box::pin(async { tokio::time::sleep(Duration::from_secs(60)).await; Ok(Out::from("late")) })))
+        }
+    }
+    struct Caller;
+    impl Model for Caller {
+        fn turn<'a>(&'a self, _: &'a str, _: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> BoxFuture<'a, Result<Turn>> {
+            Box::pin(async { Ok(Turn { calls: vec![Call { id: "1".into(), name: "slow".into(), args: json!({}) }], ..Default::default() }) })
+        }
+    }
+    for (name, model, tools) in [("think", fake("far", false, true) as Arc<dyn Model>, vec![]), ("tool", Arc::new(Caller) as _, vec![Arc::new(Slow) as Arc<dyn DynTool>])] {
+        let (d, _t) = daemon(name, model, tools, Budget::default());
+        let going = { let d = d.clone(); tokio::spawn(async move { d.ask(ask("go", false)).await }) };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!going.is_finished());
+        let at = std::time::Instant::now();
+        d.stop();
+        let _ = tokio::time::timeout(Duration::from_secs(5), going).await.expect("stopped").unwrap();
+        println!("{name}: stopped in {:?}", at.elapsed());
+        assert!(at.elapsed() < Duration::from_millis(250), "{name}");
+    }
+}
