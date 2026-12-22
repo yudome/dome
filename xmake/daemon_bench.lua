@@ -22,6 +22,15 @@ function run(root, dir, out)
 	os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
 	local full = path.join(out, "yudaemond")
 	local headless = path.join(out, "yudaemond-headless")
+	if args[1] == "cpu" or (args[1] == "mem" and args[2] == "blame") then
+		local cpu = args[1] == "cpu"
+		local index = cpu and 2 or 3
+		if #args > index then raise("expected at most one surface name") end
+		local cmd = { "mem", cpu and "cpu" or "blame", "--budget", path.join(root, "bench", "mem.json") }
+		if args[index] then cmd[#cmd + 1] = args[index] end
+		os.execv(full, cmd, { curdir = root })
+		return
+	end
 	if args[1] == "mem" then
 		local host = os.execv(full, { "mem", "check", "--profile", "host" }, { curdir = root, try = true })
 		local vm = args[2] == "host" and 0 or os.execv(full, { "vm", "scenario", "mem-budget" }, { curdir = root, try = true })

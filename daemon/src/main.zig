@@ -275,7 +275,7 @@ const verbs = [_]Verb{
 	.{ .name = "state", .run = cli.state },
 	.{ .name = "doctor", .run = cli.doctor },
 	.{ .name = "bench", .run = cli.bench, .hint = " [widgets|disk|files|wallpaper]" },
-	.{ .name = "mem", .run = memVerb, .hint = " [check|leak]" },
+	.{ .name = "mem", .run = memVerb, .hint = " [check|leak|blame|cpu]" },
 	.{ .name = "parity", .run = @import("tools/parity.zig").run },
 	.{ .name = "call", .run = cli.call },
 	.{ .name = "plugin", .run = cli.plugin },

@@ -219,11 +219,28 @@ Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Insta
 `yudae mem` reads `/proc/<pid>/status` and `smaps` of quickshell, Hyprland and yudaemond and splits PSS into heap, js (QML GC heap), gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
 
 - `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `bench/mem.json`; exit 1 over budget or when one of the three is not running.
-- `yudae mem leak [--profile vm]` opens and closes every surface in `bench/mem.json` `leak.surfaces` through `qs ipc`, `warmup` rounds then `rounds` more, and fails when the lowest anonymous memory of the second half of the rounds is more than `growthMb` above the lowest of the first half (a leak raises the floor, garbage-collector noise does not), then waits and runs `check`.
-- `yudae mem blame` opens each surface alone and ranks them by what quickshell grew while it was open, what it kept after close, and the CPU quickshell, Hyprland and yudaemond spent while it showed.
+- `yudae mem leak [--profile vm]` cycles the surfaces in `bench/mem.json` through `qs ipc`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
 - `xmake bench mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `xmake bench mem host` only the host check.
 - The vm profile allows yudaemond 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
 - `xmake lint` fails an `Image` with no `sourceSize` and no `image://tile` source.
+
+### Find expensive surfaces
+
+Run these in a test session with the Dome shell running. They close popups and open each surface in `bench/mem.json`. The session should stay idle while sampling. Use one surface name to repeat a measurement quickly.
+
+| Command | What to inspect |
+| --- | --- |
+| `xmake bench mem blame` | First table ranks RSS kept after close. Second table ranks RSS used while open. |
+| `xmake bench mem blame launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
+| `xmake bench cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
+| `xmake bench cpu powerMenu` | Isolate the power menu and compare Quickshell, Hyprland and daemon CPU changes. |
+| `yudae mem --maps 10 quickshell` | Inspect the largest current mappings by proportional memory size. |
+
+Memory changes are relative to the sample before opening. RSS counts resident pages. The anonymous and shared columns show parts of RSS. The PSS column identifies the category with the largest positive change, weighting shared pages by the number of processes using them. A large `js` change suggests checking QML model lifetimes. For `shm` check window buffers. For `heap` inspect decoded assets and native allocations. Missing smaps data shows as unavailable. Background work and garbage collection can move these process-wide estimates in either direction. Use the leak test to confirm repeated growth.
+
+CPU uses measured process tick rates. Each idle interval and open interval lasts at least three times `stepMs` with a 500 ms minimum. The open interval includes IPC, creation and animations. A 100 point rise costs one core. A dash indicates an unavailable process. Missing IPC replies stop the run. A successful call alone cannot prove that a data-dependent widget was visible.
+
+For scripts use `yudae mem blame [surface] --json` or `yudae mem cpu [surface] --json`. The anonymous deltas remain `openKb` and `keptKb`. RSS and shared changes are `openRssKb`, `keptRssKb` and `keptSharedKb` in KiB. The memory report adds `openPssGrowth` and `keptPssGrowth` with category and KiB. CPU mode skips smaps. Absolute CPU fields retain their previous names. `idleCpu` and `extraCpu` give per-process baselines and changes.
 
 Found and fixed:
 

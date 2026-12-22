@@ -279,7 +279,7 @@ target("daemon-tests")
 task("bench")
 	set_category("action")
 	set_menu {
-		usage = "xmake bench [disk|files|wallpaper|mem [host]|lupa] [--seconds N] [--filter TEXT] [--update]",
+		usage = "xmake bench [disk|files|wallpaper|mem [host|blame [surface]]|cpu [surface]|lupa] [--seconds N] [--filter TEXT] [--update]",
 		description = "build, measure and gate the daemon and lupa",
 		options = {
 			{ nil, "args", "vs", nil, "bench arguments" },
