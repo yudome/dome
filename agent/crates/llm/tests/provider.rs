@@ -173,7 +173,10 @@ async fn a_local_model_is_started_and_its_settings_are_passed() {
     assert!(a.contains("--host 127.0.0.1 --port 5 --jinja -np 1 -c 4096 -ngl 20 --chat-template chatml"), "{a}");
     let c = |l: Local| Config { local: Some(l), name: "m".into(), ..Default::default() };
     assert_eq!(kind(go(c(l.clone())).await).kind, Kind::Unready, "no file");
+    std::fs::write(&gguf, "GGUF qwen35.nextn_predict_layers").unwrap();
+    assert!(server::command(&l, 5, None).join(" ").contains("--spec-type draft-mtp"), "prediction heads are used when the file has them");
     std::fs::write(&gguf, "x").unwrap();
+    assert!(!server::command(&l, 5, None).join(" ").contains("--spec-type"));
     assert_eq!(kind(go(c(Local { server: Some("/nonexistent/llama-server".into()), ..l.clone() })).await).kind, Kind::Unready, "no program");
     let fake = d.path().join("fake-server");
     std::fs::write(&fake, r#"#!/usr/bin/env python3

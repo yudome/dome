@@ -14,11 +14,19 @@ impl Server {
     pub async fn end(mut self) { let _ = self.child.kill().await; }
 }
 
+fn predicts(gguf: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut head = vec![];
+    let read = std::fs::File::open(gguf).and_then(|f| f.take(1 << 16).read_to_end(&mut head));
+    read.is_ok() && head.windows(20).any(|w| w == b"nextn_predict_layers")
+}
+
 pub fn command(l: &Local, port: u16, context: Option<u32>) -> Vec<String> {
     let mut a: Vec<String> = ["-m", &l.gguf.to_string_lossy(), "--host", "127.0.0.1", "--port", &port.to_string(), "--jinja", "-np", "1"].map(String::from).into();
     if let Some(c) = context { a.extend(["-c".into(), c.to_string()]) }
     a.extend(["-ngl".into(), l.gpu_layers.unwrap_or(99).to_string()]);
     if let Some(t) = &l.template { a.extend([if t.contains('/') { "--chat-template-file" } else { "--chat-template" }.into(), t.clone()]) }
+    if !l.args.iter().any(|x| x == "--spec-type") && predicts(&l.gguf) { a.extend(["--spec-type".into(), "draft-mtp".into()]) }
     a.extend(l.args.iter().cloned());
     a
 }
