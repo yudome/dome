@@ -4,6 +4,5 @@
 		<file>bright.frag.qsb</file>
 		<file>blur.frag.qsb</file>
 		<file>composite.frag.qsb</file>
-		<file>lupa-sphere.frag.qsb</file>
 	</qresource>
 </RCC>
