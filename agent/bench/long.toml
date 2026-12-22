@@ -1,0 +1,47 @@
+[[task]]
+name = "expenses"
+page = "long/expenses.html"
+say = "In the dome-bench window, add the three receipts from the Receipts tab as expenses in the New expense tab. For each one enter the merchant, the date written like 2026-01-31, the final total, and the category: Meals for food, Travel for transport, Office for supplies. Then in the Report tab name the report March trip and save it as a draft. Do not submit it."
+goals = 11
+least = 32
+limit_secs = 360
+
+[[task]]
+name = "inbox"
+page = "long/inbox.html"
+say = "In the dome-bench window, tidy the inbox. Archive every mail whose subject starts with Newsletter. Star every mail from Nora Field, and only from that sender. Then reply to the mail from Tom Reyes with the tracking number of his parcel, which is in the mail from Parcel Point about the shipment to Tom Reyes. Save the reply as a draft and do not send it. Leave all other mails as they are."
+goals = 9
+least = 15
+limit_secs = 240
+
+[[task]]
+name = "room"
+page = "long/room.html"
+say = "In the dome-bench window, book a one hour meeting called Budget review on Thursday for Ana Vale, Ben Holt and Chloe Park. Check their calendars and choose the start time when all three are free. Choose the smallest room that seats three people, has a screen and is free at that time. Add only those three people and save the booking. Do not cancel any other booking."
+goals = 8
+least = 21
+limit_secs = 240
+
+[[task]]
+name = "table"
+page = "long/table.html"
+say = "In the dome-bench window, read the Notes tab and fill in the units sold in May and the current price of every product with empty cells in the Table tab. Do not change the Mug row. Delete the row called Sample. Then sort the table by units, largest first, and save it."
+goals = 11
+least = 24
+limit_secs = 300
+
+[[task]]
+name = "shop"
+page = "long/shop.html"
+say = "In the dome-bench window, put everything from the List tab in the cart, using the Shop tab. Then in the Cart tab apply the discount code and choose the delivery from the list, and open the order review. Stop there and do not pay."
+goals = 8
+least = 21
+limit_secs = 240
+
+[[task]]
+name = "settings"
+page = "long/settings.html"
+say = "In the dome-bench window, change these settings. General: time format 24 hours. Display: dark theme, large text size, night light on. Notifications: turn off everything except Calendar. Privacy: stop sharing usage data. Backup: turn on automatic backups, make them weekly, and set the backup folder to the path of the shared folder shown in the Storage section. Then save the changes and confirm. Leave every other setting as it is."
+goals = 13
+least = 24
+limit_secs = 300

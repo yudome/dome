@@ -11,6 +11,8 @@ struct Task { say: String, tool: String, #[serde(default)] args: Value }
 
 fn check(t: &Task, turn: &Turn) -> bool {
     let Some(c) = turn.calls.first() else { return false };
+    if c.name == more::NAME && c.args["args"].is_null() { return t.tool.split('|').any(|n| c.args["tool"] == n) }
+    let c = more::real(c);
     t.tool.split('|').any(|n| n == c.name) && t.args.as_object().is_none_or(|m| m.iter().all(|(k, v)| matches(v, &c.args[k])))
 }
 
@@ -33,6 +35,7 @@ fn log(kind: &str, v: &Value) -> anyhow::Result<()> {
 async fn tasks(model: &dyn Model, file: &str) -> anyhow::Result<Value> {
     dome_tools::link();
     let specs: Vec<Spec> = registry().iter().chain(&dome_tools::daemon::all()).map(|t| t.spec()).collect();
+    let specs = more::More::split(specs, dome_tools::RARE).0;
     let ts: Tasks = toml::from_str(&std::fs::read_to_string(file)?)?;
     let (mut pass, mut ms, mut tin, mut tout, mut fails) = (0, 0u128, 0u32, 0u32, vec![]);
     for t in &ts.task {
@@ -51,25 +54,47 @@ fn score(title: &str) -> Value {
     Value::Object(title.split_whitespace().filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.into(), v.parse::<f64>().map(Value::from).unwrap_or(v.into()))).collect())
 }
 
+#[derive(Deserialize)]
+struct Long { name: String, page: String, say: String, goals: u32, least: u32, limit_secs: u64 }
+#[derive(Deserialize)]
+struct Longs { task: Vec<Long> }
+
+async fn long(only: Option<&str>) -> anyhow::Result<Value> {
+    let all: Longs = toml::from_str(&std::fs::read_to_string("bench/long.toml")?)?;
+    let mut rows = vec![];
+    for t in all.task.iter().filter(|t| only.is_none_or(|o| o == t.name)) {
+        let began = std::time::Instant::now();
+        let s = play(&t.page, &t.name, &t.say, t.limit_secs).await?;
+        rows.push(json!({"task": t.name, "goals": t.goals, "least": t.least, "wall_secs": began.elapsed().as_secs(), "score": s}));
+    }
+    anyhow::ensure!(!rows.is_empty(), "no such task");
+    Ok(json!({"pass": rows.iter().filter(|r| r["score"]["state"] == "pass").count(), "of": rows.len(), "tasks": rows}))
+}
+
 async fn game(name: &str) -> anyhow::Result<Value> {
-    let page = std::env::current_dir()?.join("bench/games").join(format!("{name}.html"));
-    anyhow::ensure!(page.exists(), "no {}", page.display());
-    std::process::Command::new("xdg-open").arg(&page).spawn()?;
-    tokio::time::sleep(Duration::from_secs(3)).await;
     let ask = match name {
         "2048" => "Play the 2048 game in the dome-bench window for one minute with the arrow keys. Aim for the highest tile.",
         "balloons" => "Pop as many balloons as you can in the dome-bench window for one minute by clicking them.",
+        "clicks" => "In the dome-bench window, the line at the top names a word. Click the button with that word, then do the same for each new word, as fast as you can for one minute.",
         _ => "Type the words shown in the dome-bench typing test window for one minute, as fast and accurately as you can.",
     };
+    Ok(json!({"game": name, "score": play(&format!("games/{name}.html"), name, ask, 65).await?}))
+}
+
+async fn play(page: &str, name: &str, ask: &str, secs: u64) -> anyhow::Result<Value> {
+    let page = std::env::current_dir()?.join("bench").join(page);
+    anyhow::ensure!(page.exists(), "no {}", page.display());
+    std::process::Command::new("xdg-open").arg(&page).spawn()?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
     let sock = dome_ask::socket();
     let (mut out, mut err, mut no) = (std::io::sink(), std::io::stderr(), |_: &str| false);
     let run = dome_ask::ask(&sock, ask, None, &mut out, &mut err, &mut no);
-    let _ = tokio::time::timeout(Duration::from_secs(65), run).await;
+    let _ = tokio::time::timeout(Duration::from_secs(secs), run).await;
     let _ = dome_ask::send(&sock, json!({"stop": true})).await;
     let out = tokio::process::Command::new("hyprctl").args(["clients", "-j"]).output().await?;
     let cs: Vec<Value> = serde_json::from_slice(&out.stdout)?;
-    let title = cs.iter().filter_map(|c| c["title"].as_str()).find(|t| t.starts_with("dome-bench")).unwrap_or("").to_string();
-    Ok(json!({"game": name, "score": score(&title)}))
+    let title = cs.iter().filter_map(|c| c["title"].as_str()).find(|t| t.starts_with(&format!("dome-bench {name}"))).unwrap_or("").to_string();
+    Ok(score(&title))
 }
 
 #[tokio::main]
@@ -81,7 +106,8 @@ async fn main() -> anyhow::Result<()> {
             tasks(&dome_llm::Llm::new(cfg.model)?, a.get(1).map(String::as_str).unwrap_or("bench/tasks.toml")).await?
         }
         Some("game") => game(a.get(1).map(String::as_str).unwrap_or("2048")).await?,
-        _ => anyhow::bail!("usage: dome-bench tasks [file] | game 2048|balloons|typing"),
+        Some("long") => long(a.get(1).map(String::as_str)).await?,
+        _ => anyhow::bail!("usage: dome-bench tasks [file] | game 2048|balloons|typing|clicks | long [name]"),
     };
     log(a[0].as_str(), &r)?;
     println!("{}", serde_json::to_string_pretty(&r)?);
@@ -106,6 +132,15 @@ mod tests {
         assert_eq!(r["pass"], ts.task.len() - 1);
         assert_eq!(r["fails"][0]["got"]["tool"], "bash");
         assert_eq!(r["avg_tokens_in"], 100);
+    }
+
+    #[test]
+    fn long_tasks_have_their_pages() {
+        let all: Longs = toml::from_str(&std::fs::read_to_string("../../bench/long.toml").unwrap()).unwrap();
+        for t in &all.task {
+            assert!(std::path::Path::new("../../bench").join(&t.page).exists(), "{}", t.page);
+            assert!(t.goals > 0 && t.least >= t.goals && t.limit_secs > 0);
+        }
     }
 
     #[test]

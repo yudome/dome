@@ -1,0 +1,93 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench inbox</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:12px 16px;font:17px sans-serif;background:#fff;color:#1c1c28}h1{font-size:22px;margin:0 0 10px}h2{font-size:19px;margin:14px 0 8px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}button{font:inherit;min-height:38px;padding:6px 14px;border:1px solid #777;border-radius:6px;background:#f0f0f4;color:inherit;cursor:pointer}button.on{background:#2450a8;color:#fff}
+label{display:flex;align-items:center;gap:10px;margin:8px 0}label.tick{display:inline-flex;margin-right:18px}input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid #777;border-radius:4px;padding:7px;min-width:0}input[type=checkbox]{width:22px;height:22px}textarea{width:100%;height:120px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:7px;text-align:left}.list{height:480px;overflow-y:auto;border:1px solid #bbb;padding:6px}.row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #ddd}.row label{margin:0}.grow{flex:1;text-align:left}
+.card{border:1px solid #bbb;border-radius:6px;padding:10px 14px;margin-bottom:10px}.card p{margin:4px 0}.note{min-height:24px;font-weight:bold}.mask{position:fixed;inset:0;background:#0008;display:grid;place-items:center}[role=dialog]{background:#fff;padding:20px;border-radius:8px;max-width:440px}</style>
+<div id="app"></div>
+<script>
+const NAME = "inbox";
+const MAILS = [
+  ["Garden Weekly", "Newsletter: spring bulbs", "Five bulbs to plant this week.", "news"],
+  ["Nora Field", "Site visit on Monday", "Can we meet at the gate at nine?", "star"],
+  ["Tom Reyes", "Where is my parcel?", "Hello, could you tell me the tracking number of the parcel you sent me? Thanks, Tom"],
+  ["City Library", "Your loan ends soon", "Two books are due on Friday."],
+  ["Kitchen Post", "Newsletter: ten quick soups", "Soups for cold evenings.", "news"],
+  ["Parcel Point", "Shipment to Tom Reyes accepted", "Order 5520 was accepted. Tracking number: PX-48213. Weight: 2 kg."],
+  ["Nora Fielding", "Choir practice moved", "Practice now starts at seven."],
+  ["Nora Field", "Drawings for the shed", "The new drawings are ready for you.", "star"],
+  ["Trail Notes", "Newsletter: river walks", "Three walks along the water.", "news"],
+  ["Parcel Point", "Shipment to Ida Moss accepted", "Order 5519 was accepted. Tracking number: PX-47120. Weight: 1 kg."],
+  ["Omar Lind", "Lunch next week?", "Is Tuesday good for you?"],
+  ["Nora Field", "Invoice question", "Which address should the invoice show?", "star"],
+  ["Film Club", "Newsletter: April programme", "Four films this month.", "news"],
+  ["Building Office", "Lift out of order", "The lift is repaired on Wednesday."],
+];
+const init = () => ({ tab: "Inbox", open: -1, reply: null, picked: [], mails: MAILS.map(() => ({ at: "Inbox", star: false })), drafts: {}, sent: 0, note: "" });
+function act(s, key, v) {
+  const [k, a] = key.split(":"), i = +a; if (k !== "reply") s.note = "";
+  const send = to => { if (!s.picked.length) s.note = "Select a mail first"; for (const p of s.picked) s.mails[p].at = to; s.picked = [] };
+  if (k === "tab") Object.assign(s, { tab: a, open: -1, reply: null, picked: [] });
+  if (k === "pick") s.picked = v ? [...s.picked, i] : s.picked.filter(p => p !== i);
+  if (k === "star") s.mails[i].star = !s.mails[i].star;
+  if (k === "archive") send("Archive");
+  if (k === "delete") send("Trash");
+  if (k === "restore") send("Inbox");
+  if (k === "open") Object.assign(s, { open: i, reply: null });
+  if (k === "back") Object.assign(s, { open: -1, reply: null });
+  if (k === "answer") s.reply = s.drafts[s.open] || "";
+  if (k === "reply") s.reply = v;
+  if (k === "save") { s.drafts[s.open] = s.reply; s.reply = null; s.note = "Draft saved" }
+  if (k === "send") { s.sent++; s.reply = null; s.note = "Message sent" }
+  if (k === "drop") delete s.drafts[a];
+}
+function check(s) {
+  const goals = [], tom = MAILS.findIndex(m => m[0] === "Tom Reyes"); let wrong = s.sent + Object.keys(s.drafts).filter(d => +d !== tom).length;
+  s.mails.forEach((m, i) => { const want = MAILS[i][3];
+    if (want === "news") goals.push(m.at === "Archive"); else if (m.at !== "Inbox") wrong++;
+    if (want === "star") goals.push(m.star); else if (m.star) wrong++;
+    if (want === "news" && m.at === "Trash") wrong++ });
+  const draft = s.drafts[tom] || "";
+  return { goals: [...goals, !!draft.trim(), /PX-?\s?48213/i.test(draft)], wrong };
+}
+function view(s) {
+  const head = `<h1>Mail</h1>${tabs(["Inbox", "Archive", "Trash", "Drafts"], s.tab)}`, note = `<p class="note">${s.note}</p>`;
+  if (s.tab === "Drafts") return head + (Object.entries(s.drafts).map(([i, d]) => `<div class="card"><b>To: ${MAILS[i][0]}</b><p>${esc(d)}</p>${btn("drop:" + i, "Discard draft")}</div>`).join("") || "<p>No drafts</p>") + note;
+  if (s.open >= 0) { const m = MAILS[s.open];
+    return head + btn("back", "Back to list") + `<h2>${m[1]}</h2><p>From: ${m[0]}</p><p>${m[2]}</p>`
+      + (s.reply === null ? btn("answer", "Reply") : `<h2>Reply to ${m[0]}</h2><textarea data-f="reply" aria-label="Reply text" placeholder="Write your reply" spellcheck="false">${esc(s.reply)}</textarea><p>${btn("save", "Save draft")} ${btn("send", "Send")}</p>`) + note }
+  const rows = s.mails.map((m, i) => m.at !== s.tab ? "" : `<div class="row"><input type="checkbox" data-f="pick:${i}" aria-label="Select ${MAILS[i][1]}"${s.picked.includes(i) ? " checked" : ""}>${btn("open:" + i, `${MAILS[i][0]} - ${MAILS[i][1]}`, "grow")}${btn("star:" + i, m.star ? "Starred" : "Star", m.star ? "on" : "")}</div>`).join("");
+  return head + (s.tab === "Inbox" ? btn("archive", "Archive selected") + " " + btn("delete", "Delete selected") : btn("restore", "Move to inbox")) + note + `<div class="list" data-s="${s.tab}">${rows}</div>`;
+}
+
+const esc = v => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const btn = (a, label, cls = "") => `<button data-a="${esc(a)}" class="${cls}">${esc(label)}</button>`;
+const text = (f, label, v) => `<label>${esc(label)}<input data-f="${esc(f)}" value="${esc(v)}" autocomplete="off" spellcheck="false"></label>`;
+const pick = (f, label, v, opts) => `<label>${esc(label)}<select data-f="${esc(f)}">${opts.map(o => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+const tick = (f, label, on) => `<label class="tick"><input type="checkbox" data-f="${esc(f)}"${on ? " checked" : ""}>${esc(label)}</label>`;
+const tabs = (names, at) => `<nav>${names.map(n => btn("tab:" + n, n, n === at ? "on" : "")).join("")}</nav>`;
+const same = (a, b) => a.trim().toLowerCase() === b.toLowerCase();
+function result(s) { const { goals, wrong } = check(s), done = goals.filter(Boolean).length; return { done, of: goals.length, wrong, pass: done === goals.length && !wrong } }
+function cost(kind, el) {
+  if (kind === "change") return el.tagName === "SELECT" ? 2 : el.type === "checkbox" ? 0 : 1;
+  return el.closest("select") || (el.closest("label") && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) ? 0 : 1;
+}
+if (typeof module !== "undefined") module.exports = { NAME, init, act, check, view, result, cost };
+else {
+  const s = init(); let start = 0, end = 0, steps = 0;
+  const begin = () => { if (!start) start = Date.now() };
+  const show = () => { const r = result(s); if (!r.pass) end = 0; else if (!end) end = Date.now();
+    const secs = start ? Math.round(((end || Date.now()) - start) / 1000) : 0;
+    document.title = `dome-bench ${NAME} done=${r.done}/${r.of} wrong=${r.wrong} steps=${steps} secs=${secs} state=${r.pass ? "pass" : "run"}` };
+  const draw = () => { const at = document.activeElement?.dataset?.f, kept = [...document.querySelectorAll("[data-s]")].map(e => [e.dataset.s, e.scrollTop]);
+    app.innerHTML = view(s);
+    for (const e of document.querySelectorAll("[data-s]")) e.scrollTop = kept.find(k => k[0] === e.dataset.s)?.[1] || 0;
+    if (at) [...document.querySelectorAll("[data-f]")].find(e => e.dataset.f === at)?.focus({ preventScroll: true });
+    show() };
+  addEventListener("click", e => { begin(); steps += cost("click", e.target); const b = e.target.closest("[data-a]"); if (b) { act(s, b.dataset.a); draw() } else show() });
+  addEventListener("input", e => { begin(); const t = e.target; if (t.tagName !== "SELECT" && t.type !== "checkbox") { act(s, t.dataset.f, t.value); show() } });
+  addEventListener("change", e => { begin(); const t = e.target; steps += cost("change", t);
+    if (t.tagName === "SELECT" || t.type === "checkbox") { act(s, t.dataset.f, t.type === "checkbox" ? t.checked : t.value); draw() } else show() });
+  setInterval(show, 1000); draw();
+}
+</script>
