@@ -29,13 +29,15 @@ impl Known {
 
 const POLITE: &[&str] = &["please", "por favor", "can you", "could you", "would you", "puedes", "podrías", "hey", "lupa", "again", "otra vez", "de nuevo", "now", "ahora"];
 
-pub fn words(text: &str) -> Vec<String> {
-    let mut t = text.to_lowercase().split_whitespace().map(|w| w.trim_matches(|c: char| ",.!?¡¿;:\"'“”".contains(c))).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+pub fn words(text: &str) -> Vec<String> { typed(text).iter().map(|w| w.to_lowercase()).collect() }
+
+fn typed(text: &str) -> Vec<String> {
+    let mut t = text.split_whitespace().map(|w| w.trim_matches(|c: char| ",.!?¡¿;:\"'“”".contains(c))).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     loop {
         let n = t.len();
         for p in POLITE {
-            if let Some(r) = t.strip_prefix(p).filter(|r| r.is_empty() || r.starts_with(' ')) { t = r.trim().into() }
-            if let Some(r) = t.strip_suffix(p).filter(|r| r.is_empty() || r.ends_with(' ')) { t = r.trim().into() }
+            if let Some(r) = t.get(..p.len()).filter(|h| h.to_lowercase() == *p).map(|_| &t[p.len()..]).filter(|r| r.is_empty() || r.starts_with(' ')) { t = r.trim().into() }
+            if let Some(r) = t.len().checked_sub(p.len()).and_then(|i| t.get(i..).filter(|h| h.to_lowercase() == *p).map(|_| &t[..i])).filter(|r| r.is_empty() || r.ends_with(' ')) { t = r.trim().into() }
         }
         if t.len() == n { break }
     }
@@ -67,22 +69,23 @@ pub fn fill(v: &Value, slots: &[String]) -> Value {
 pub struct Shape { pub say: String, pub steps: Vec<Step>, pub slots: Vec<String> }
 
 pub fn shape(text: &str, steps: &[Step]) -> Option<Shape> {
-    let ws = words(text);
+    let ws = typed(text);
     if ws.is_empty() || ws.len() > 24 || steps.is_empty() || steps.len() > 8 { return None }
     if text.contains(['{', '}']) || steps.iter().any(|s| s.args.to_string().contains("{0}")) { return None }
     let (mut slots, mut say): (Vec<String>, Vec<String>) = (vec![], vec![]);
     for w in &ws {
-        if let Some(i) = slots.iter().position(|s| s == w) { say.push(format!("{{{i}}}")); continue }
-        let mut hit = false;
+        let low = w.to_lowercase();
+        if let Some(i) = slots.iter().position(|s| s.to_lowercase() == low) { say.push(format!("{{{i}}}")); continue }
+        let (mut hit, mut other) = (false, false);
         if w.chars().count() > 1 && w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) {
-            for s in steps { each(&s.args, &mut |a| { hit |= !spans(a, w).is_empty(); String::new() }); }
+            for s in steps { each(&s.args, &mut |a| { for (l, r) in spans(a, &low) { hit = true; other |= a.contains('/') && a[l..r] != **w; } String::new() }); }
         }
-        if hit { say.push(format!("{{{}}}", slots.len())); slots.push(w.clone()) } else { say.push(w.clone()) }
+        if hit && !other { say.push(format!("{{{}}}", slots.len())); slots.push(w.clone()) } else { say.push(low) }
     }
     if say.iter().all(|w| w.starts_with('{')) { return None }
     let steps = steps.iter().map(|s| Step { tool: s.tool.clone(), args: each(&s.args, &mut |a| {
         let mut a = a.to_string();
-        for (i, w) in slots.iter().enumerate() { for (l, r) in spans(&a, w).into_iter().rev() { a.replace_range(l..r, &format!("{{{i}}}")) } }
+        for (i, w) in slots.iter().enumerate() { for (l, r) in spans(&a, &w.to_lowercase()).into_iter().rev() { a.replace_range(l..r, &format!("{{{i}}}")) } }
         a
     }) }).collect();
     Some(Shape { say: say.join(" "), steps, slots })
@@ -96,9 +99,9 @@ pub fn fit(say: &str, ws: &[String]) -> Option<Vec<String>> {
         match p.strip_prefix('{').and_then(|x| x.strip_suffix('}')).and_then(|x| x.parse().ok()) {
             Some(i) => {
                 if !w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) || w.contains("..") { return None }
-                if got.insert(i, w.clone()).is_some_and(|o| o != *w) { return None }
+                if got.insert(i, w.clone()).is_some_and(|o| o.to_lowercase() != w.to_lowercase()) { return None }
             }
-            None if p == w => {}
+            None if *p == w.to_lowercase() => {}
             None => return None,
         }
     }
@@ -119,12 +122,12 @@ impl Store {
     }
 
     pub async fn known(&self, text: &str, cwd: &str) -> Result<Vec<Known>> {
-        let ws = words(text);
+        let (ws, said) = (words(text), typed(text));
         if ws.is_empty() { return Ok(vec![]) }
         let mut v: Vec<Known> = self.experiences(&ws).await?.into_iter().filter_map(|r| {
             let b: Body = serde_json::from_value(r.body.clone()).ok()?;
             if b.cwd != cwd || b.state == "retired" { return None }
-            let slots = b.says.iter().find_map(|s| fit(s, &ws))?;
+            let slots = b.says.iter().find_map(|s| fit(s, &said))?;
             read(r, slots)
         }).collect();
         let open = |k: &Known| k.slots.len();
@@ -296,5 +299,16 @@ mod tests {
         m.corrected(id).await.unwrap();
         assert!(!m.known("hide it all", "/x").await.unwrap()[0].trusted());
         assert!(m.learn("log in with token ghp_a1B2c3D4e5F6g7H8i9J0k1L2", &s, "", 5).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn paths_keep_their_spelling() {
+        let m = Store::ram();
+        let trash = |p: &str| vec![Step { tool: "files".into(), args: json!({"do":"trash","paths":[p]}) }];
+        m.learn("Please trash Notes.txt in my documents folder", &trash("/home/user/Documents/Notes.txt"), "", 1).await.unwrap();
+        let at = async |t: &str| m.known(t, "").await.unwrap().first().map(|k| k.steps()[0].args["paths"][0].as_str().unwrap().to_string());
+        assert_eq!(at("trash Notes.txt in my documents folder").await.unwrap(), "/home/user/Documents/Notes.txt");
+        assert_eq!(at("PLEASE trash Old.txt in my Documents folder").await.unwrap(), "/home/user/Documents/Old.txt");
+        assert!(at("trash Notes.txt in my music folder").await.is_none());
     }
 }
