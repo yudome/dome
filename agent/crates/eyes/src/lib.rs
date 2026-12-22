@@ -193,7 +193,10 @@ impl Engine {
     pub fn new(det: Box<dyn Detector>, ocr: Option<Box<dyn Ocr>>) -> Self { Engine { det, ocr, cache: HashMap::new(), clock: 0 } }
 
     fn read(&self, img: &RgbImage) -> Result<Vec<Element>> {
-        Ok(merge(&self.det.detect(img)?, &match &self.ocr { Some(o) => o.read(img)?, None => vec![] }))
+        let seen = || Ok(merge(&self.det.detect(img)?, &match &self.ocr { Some(o) => o.read(img)?, None => vec![] }));
+        seen().map_err(|e: anyhow::Error| if format!("{e:#}").contains("Failed to allocate memory") {
+            anyhow::anyhow!("the screen cannot be read: the graphics card is out of memory. A smaller model or closing apps frees some; trying again does not")
+        } else { e })
     }
 
     fn region(&self, m: &Memory, now: &[u64], img: &RgbImage) -> Option<Rect> {
@@ -280,6 +283,15 @@ mod tests {
         rect(&mut img, r(280, 140, 100, 30), Rgb([200, 200, 200]), true);
         rect(&mut img, r(20, 20, 24, 24), Rgb([30, 30, 30]), true);
         img
+    }
+
+    #[test]
+    fn a_full_graphics_card_is_said_plainly() {
+        struct Full(&'static str);
+        impl Ocr for Full { fn read(&self, _: &RgbImage) -> Result<Vec<Text>> { anyhow::bail!("{}", self.0) } }
+        let say = |t| Engine::new(Box::new(Blobs), Some(Box::new(Full(t)))).see("w", &dialog()).err().unwrap().to_string();
+        assert!(say("Non-zero status code: bfc_arena.cc:360 Failed to allocate memory for requested buffer of size 38318080").starts_with("the screen cannot be read"));
+        assert_eq!(say("no model"), "no model");
     }
 
     #[test]
