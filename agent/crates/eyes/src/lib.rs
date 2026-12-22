@@ -5,7 +5,7 @@ use std::collections::HashMap;
 pub mod tesseract;
 
 #[cfg(feature = "onnx")] pub mod onnx;
-#[cfg(feature = "ocrs")] pub mod ocr;
+#[cfg(feature = "onnx")] pub mod paddle;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text { pub at: Rect, pub text: String, pub sure: f32 }
@@ -63,7 +63,7 @@ pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
         let mut sure = *sure;
         let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
             .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
-        Element { id: 0, kind: if label.is_empty() { "icon" } else { "btn" }.into(), label: label.join(" "), at: *b, sure, changed: false }
+        Element { id: 0, kind: if !label.is_empty() { "btn" } else if b.w >= b.h * 3 { "box" } else { "icon" }.into(), label: label.join(" "), at: *b, sure, changed: false }
     }).collect();
     els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u)
         .map(|(t, _)| Element { id: 0, kind: "text".into(), label: t.text.clone(), at: t.at, sure: t.sure, changed: false }));
@@ -154,7 +154,7 @@ fn shapes(img: &RgbImage, r: &Rect) -> Vec<Rect> {
         seen[sy * w + sx] = true;
         while let Some((x, y)) = stack.pop() {
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+            for (nx, ny) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)].map(|(dx, dy)| (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))) {
                 if nx < w && ny < h && !seen[ny * w + nx] && ink(nx, ny) { seen[ny * w + nx] = true; stack.push((nx, ny)); }
             }
         }
@@ -172,7 +172,7 @@ impl Detector for Blobs {
                 let large = s.h > 72 || s.w * s.h * 10 > whole.w * whole.h;
                 if !large || deep == 5 { out.push((s, 0.3)); continue }
                 let inner = Rect { x: s.x + 2, y: s.y + 2, w: s.w - 4, h: s.h - 4 };
-                if s.w <= 200 && s.h <= 200 { out.push((s, 0.3)) }
+                if s.h <= 72 || s.w <= 200 && s.h <= 200 { out.push((s, 0.3)) }
                 todo.push((inner, deep + 1));
             }
         }
@@ -304,6 +304,18 @@ mod tests {
             &[t(r(40, 148, 40, 14), "Save", 0.4), t(r(300, 148, 50, 14), "Cancel", 1.0), t(r(60, 24, 80, 14), "Settings", 1.0)]);
         let got: Vec<_> = els.iter().map(|e| format!("{} {} {}", e.kind, e.label, e.sure)).collect();
         assert_eq!(got, ["icon  0.9", "text Settings 1", "btn Save 0.4", "btn Cancel 0.9"]);
+    }
+
+    #[test]
+    fn a_rounded_field_is_found_whole_and_in_a_crop() {
+        let mut img = RgbImage::from_pixel(752, 815, image::Rgb([255; 3]));
+        for x in 41..439 { for y in [140, 179] { img.put_pixel(x, y, image::Rgb([118; 3])) } }
+        for y in 141..179 { for x in [40, 439] { img.put_pixel(x, y, image::Rgb([118; 3])) } }
+        let field = Rect { x: 40, y: 140, w: 400, h: 40 };
+        assert!(Blobs.detect(&img).unwrap().iter().any(|b| b.0 == field));
+        let crop = imageops::crop_imm(&img, 32, 132, 416, 60).to_image();
+        assert!(Blobs.detect(&crop).unwrap().iter().any(|b| b.0 == Rect { x: 8, y: 8, ..field }));
+        assert_eq!(merge(&[(field, 0.3)], &[])[0].kind, "box");
     }
 
     #[test]

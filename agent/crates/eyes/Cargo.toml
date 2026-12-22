@@ -5,10 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# OmniParser icon_detect_v3 through ONNX Runtime (loaded at run time; CUDA if the library has it).
+# PP-OCR and OmniParser icon_detect_v3 on the NVIDIA GPU through ONNX Runtime (loaded at run time).
 onnx = ["dep:ort", "dep:ndarray"]
-# Pure-Rust OCR (ocrs); needs text-detection.rten and text-recognition.rten.
-ocrs = ["dep:ocrs", "dep:rten"]
 
 [dependencies]
 anyhow.workspace = true
@@ -16,5 +14,3 @@ image.workspace = true
 dome-core.workspace = true
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "cuda", "std"], optional = true }
 ndarray = { version = "0.17", optional = true }
-ocrs = { version = "0.12", optional = true }
-rten = { version = "0.24", optional = true }

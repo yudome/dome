@@ -104,7 +104,7 @@ pub trait Model: Send + Sync {
         -> BoxFuture<'a, Result<Turn>>;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Window { pub id: String, pub class: String, pub title: String, pub at: Rect, #[serde(default)] pub focused: bool }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

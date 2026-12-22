@@ -12,7 +12,7 @@ pub struct Server { _child: Child, pub url: String }
 pub fn command(l: &Local, port: u16, context: Option<u32>) -> Vec<String> {
     let mut a: Vec<String> = ["-m", &l.gguf.to_string_lossy(), "--host", "127.0.0.1", "--port", &port.to_string(), "--jinja"].map(String::from).into();
     if let Some(c) = context { a.extend(["-c".into(), c.to_string()]) }
-    if let Some(n) = l.gpu_layers { a.extend(["-ngl".into(), n.to_string()]) }
+    a.extend(["-ngl".into(), l.gpu_layers.unwrap_or(99).to_string()]);
     if let Some(t) = &l.template { a.extend([if t.contains('/') { "--chat-template-file" } else { "--chat-template" }.into(), t.clone()]) }
     a.extend(l.args.iter().cloned());
     a
@@ -25,7 +25,8 @@ pub async fn start(l: &Local, context: Option<u32>, web: &reqwest::Client) -> Re
     if !l.gguf.is_file() { return Err(bad(format!("there is no model file {}", l.gguf.display())).into()) }
     let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     let program = l.server.clone().unwrap_or_else(|| "llama-server".into());
-    let mut child = Command::new(&program).args(command(&l, port, context)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+    let mut run = if cfg!(target_os = "linux") { let mut c = Command::new("setpriv"); c.args(["--pdeathsig", "TERM"]).arg(&program); c } else { Command::new(&program) };
+    let mut child = run.args(command(&l, port, context)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .kill_on_drop(true).spawn().map_err(|e| bad(format!("{}: {e}", program.display())))?;
     let (url, end) = (format!("http://127.0.0.1:{port}"), Instant::now() + Duration::from_secs(l.start_secs.unwrap_or(120)));
     loop {

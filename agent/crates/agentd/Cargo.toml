@@ -6,7 +6,6 @@ license.workspace = true
 
 [features]
 onnx = ["dome-eyes/onnx"]
-ocrs = ["dome-eyes/ocrs"]
 
 [dependencies]
 anyhow.workspace = true

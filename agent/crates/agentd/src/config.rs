@@ -17,7 +17,7 @@ impl Default for Budget { fn default() -> Self { Budget { request_tokens: 300_00
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct Eyes { pub detector: Option<PathBuf>, pub ocr_det: Option<PathBuf>, pub ocr_rec: Option<PathBuf>, pub lang: Option<String> }
+pub struct Eyes { pub detector: Option<PathBuf>, pub ocr: Option<PathBuf>, pub lang: Option<String> }
 
 impl Config {
     pub fn load() -> anyhow::Result<Self> {

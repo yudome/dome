@@ -35,19 +35,22 @@ fn eyes(c: &agentd::config::Eyes) -> anyhow::Result<dome_eyes::Engine> {
         #[cfg(not(feature = "onnx"))] Some(_) => anyhow::bail!("eyes.detector needs agentd built with --features onnx"),
         None => Box::new(dome_eyes::Blobs),
     };
-    #[cfg(feature = "ocrs")]
-    let ocr: Option<Box<dyn dome_eyes::Ocr>> = match (&c.ocr_det, &c.ocr_rec) {
-        (Some(d), Some(r)) => Some(Box::new(dome_eyes::ocr::Ocrs::load(&expand(d).to_string_lossy(), &expand(r).to_string_lossy())?)),
-        _ => None,
+    #[cfg(feature = "onnx")]
+    let ocr = {
+        let dir = c.ocr.as_deref().map(expand).unwrap_or_else(|| data_dir().join("models/ocr"));
+        dome_eyes::paddle::Paddle::load(&dir).map_err(|e| eprintln!("eyes: no text reading, {}: {e:#}", dir.display())).ok().map(|p| Box::new(p) as Box<dyn dome_eyes::Ocr>)
     };
-    #[cfg(not(feature = "ocrs"))]
-    let ocr: Option<Box<dyn dome_eyes::Ocr>> = None;
-    let ocr = ocr.or_else(|| Some(Box::new(dome_eyes::tesseract::Tesseract::find(c.lang.as_deref().unwrap_or("eng+spa"))?) as Box<dyn dome_eyes::Ocr>));
+    #[cfg(not(feature = "onnx"))]
+    let ocr = dome_eyes::tesseract::Tesseract::find(c.lang.as_deref().unwrap_or("eng+spa")).map(|t| Box::new(t) as Box<dyn dome_eyes::Ocr>);
     Ok(dome_eyes::Engine::new(det, ocr))
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    unsafe { std::env::set_var("ORT_DISABLE_TELEMETRY", "1") };
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+async fn run() -> anyhow::Result<()> {
     dome_tools::link();
     let cfg = Config::load()?;
     let mem = dome_memory::Store::daemon(dome_tools::daemon::socket());

@@ -41,10 +41,9 @@ only_local = false   # true never uses a remote model
 shell = false        # true gives the model a bash tool; anything but plain reading still asks
 
 [eyes]
-# Text is read with tesseract by default, in these languages.
+# On an NVIDIA machine text is read on the GPU with PP-OCR: det.onnx, rec.onnx and rec.yml in this folder.
+# ocr = "~/.local/share/dome/models/ocr"
+# Without NVIDIA the build uses tesseract, in these languages.
 # lang = "eng+spa"
-# OmniParser icon_detect_v3 exported to ONNX (build agentd with --features onnx); without it a simple
-# flat-UI detector is used.
+# OmniParser icon_detect_v3 exported to ONNX, also on the GPU; without it a simple flat-UI detector is used.
 # detector = "~/.local/share/dome/models/icon_detect_v3.onnx"
-# ocr_det = "~/.local/share/dome/models/text-detection.rten"   # with --features ocrs
-# ocr_rec = "~/.local/share/dome/models/text-recognition.rten"
