@@ -55,16 +55,21 @@ pub fn decode(out: &[f32], n: usize, conf: f32, scale: f32, pad: (u32, u32)) -> 
     }).collect()
 }
 
+const AREAS: usize = 8;
+
+fn roomy(b: &Rect) -> bool { b.h > 100 && (b.w > 200 || b.h > 200) || b.h > 72 && b.w > 400 }
+
 pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
     let mut used = vec![false; texts.len()];
     let glyph = |b: &Rect| texts.iter().any(|t| inside(b, &t.at) && b.h <= t.at.h * 3 / 2 && b.w <= t.at.w);
     let holds = |b: &Rect| texts.iter().filter(|t| inside(&t.at, b)).count();
-    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| !glyph(b) && holds(b) < 3).map(|(b, sure)| {
+    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| !roomy(b) && !glyph(b) && holds(b) < 3).map(|(b, sure)| {
         let mut sure = *sure;
         let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
             .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
         Element { id: 0, kind: if !label.is_empty() { "btn" } else if b.w >= b.h * 3 { "field" } else { "icon" }.into(), label: label.join(" "), at: *b, sure, changed: false }
     }).collect();
+    els.extend(icons.iter().filter(|(b, _)| roomy(b)).take(AREAS).map(|(b, sure)| Element { id: 0, kind: "area".into(), label: String::new(), at: *b, sure: *sure, changed: false }));
     els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u)
         .map(|(t, _)| Element { id: 0, kind: "text".into(), label: t.text.clone(), at: t.at, sure: t.sure, changed: false }));
     order(&mut els);
@@ -92,6 +97,21 @@ fn join(a: Rect, b: Rect) -> Rect {
     Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
 }
 
+fn edged(img: &RgbImage, r: &Rect) -> bool {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let across = (r.x..r.x + r.w).step_by(8).flat_map(|x| [((x, r.y - 2), (x, r.y + 2)), ((x, r.y + r.h + 1), (x, r.y + r.h - 3))]);
+    let down = (r.y..r.y + r.h).step_by(8).flat_map(|y| [((r.x - 2, y), (r.x + 2, y)), ((r.x + r.w + 1, y), (r.x + r.w - 3, y))]);
+    let (mut all, mut cut) = (0, 0);
+    for ((ox, oy), (ix, iy)) in across.chain(down) {
+        if [ox, ix].iter().any(|x| *x < 0 || *x >= w) || [oy, iy].iter().any(|y| *y < 0 || *y >= h) { continue }
+        all += 1;
+        cut += (img.get_pixel(ox as u32, oy as u32) != img.get_pixel(ix as u32, iy as u32)) as i32;
+    }
+    all > 0 && cut * 10 >= all * 7
+}
+
+fn around(e: &Element, r: &Rect) -> bool { e.kind == "area" && r.x > e.at.x && r.y > e.at.y && r.x + r.w < e.at.x + e.at.w && r.y + r.h < e.at.y + e.at.h }
+
 fn clamp(r: Rect, w: i32, h: i32) -> Rect {
     let (x, y) = (r.x.clamp(0, w), r.y.clamp(0, h));
     Rect { x, y, w: (r.x + r.w).clamp(x, w) - x, h: (r.y + r.h).clamp(y, h) - y }
@@ -104,6 +124,12 @@ fn dirty(old: &[u64], new: &[u64], across: i32) -> Vec<Rect> {
 }
 
 fn shifted(r: &Rect, d: (i32, i32)) -> Rect { Rect { x: r.x + d.0, y: r.y + d.1, ..*r } }
+
+fn reread(a: &str, b: &str) -> bool {
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    let caret = |long: &str, short: &str| !short.is_empty() && ['l', 'i', '|'].iter().any(|c| long.strip_prefix(*c) == Some(short) || long.strip_suffix(*c) == Some(short));
+    a == b || caret(&a, &b) || caret(&b, &a)
+}
 
 pub fn track(old: &[Element], new: &mut [Element], next: &mut u32) {
     let mut taken = vec![false; old.len()];
@@ -123,6 +149,7 @@ pub fn track(old: &[Element], new: &mut [Element], next: &mut u32) {
     for n in copy.iter().filter(|n| n.id == 0) { for o in old.iter().filter(|o| lone(o, n)) { *moves.entry((n.at.x - o.at.x, n.at.y - o.at.y)).or_default() += 1 } }
     best(new, &|o, n| lone(o, n).then_some(1.0));
     if let Some((d, _)) = moves.into_iter().filter(|(_, n)| *n > 1).max_by_key(|(_, n)| *n) { best(new, &|o, n| near(o, n, d, 0.6)) }
+    best(new, &|o, n| Some(iou(&o.at, &n.at)).filter(|s| o.kind == n.kind && reread(&o.label, &n.label) && *s > 0.9));
     for n in new.iter_mut().filter(|n| n.id == 0) { n.id = *next; *next += 1; }
 }
 
@@ -142,8 +169,7 @@ fn common(img: &RgbImage, r: &Rect) -> image::Rgb<u8> {
     image::Rgb(n.into_iter().max_by_key(|(c, n)| (*n, *c)).map_or([0; 3], |(c, _)| c))
 }
 
-fn shapes(img: &RgbImage, r: &Rect) -> Vec<Rect> {
-    let bg = common(img, r);
+fn shapes(img: &RgbImage, r: &Rect, bg: image::Rgb<u8>) -> Vec<Rect> {
     let (w, h) = (r.w as usize, r.h as usize);
     let (mut seen, mut out, mut stack) = (vec![false; w * h], vec![], vec![]);
     let ink = |x: usize, y: usize| *img.get_pixel(r.x as u32 + x as u32, r.y as u32 + y as u32) != bg;
@@ -163,17 +189,24 @@ fn shapes(img: &RgbImage, r: &Rect) -> Vec<Rect> {
     out
 }
 
+fn rounded(img: &RgbImage, r: &Rect, s: &Rect, around: image::Rgb<u8>) -> bool {
+    [(r.x, r.y), (r.x + r.w - 1, r.y), (r.x, r.y + r.h - 1), (r.x + r.w - 1, r.y + r.h - 1)].into_iter()
+        .any(|(x, y)| x >= s.x && y >= s.y && x < s.x + s.w && y < s.y + s.h && s.w * 2 < r.w && s.h * 2 < r.h && *img.get_pixel(x as u32, y as u32) == around)
+}
+
 impl Detector for Blobs {
     fn detect(&self, img: &RgbImage) -> Result<Vec<(Rect, f32)>> {
         let whole = Rect { x: 0, y: 0, w: img.width() as i32, h: img.height() as i32 };
-        let (mut todo, mut out) = (vec![(whole, 0)], vec![]);
-        while let Some((r, deep)) = todo.pop() {
-            for s in shapes(img, &r) {
+        let (mut todo, mut out) = (vec![(whole, 0, None)], vec![]);
+        while let Some((r, deep, around)) = todo.pop() {
+            let bg = common(img, &r);
+            for s in shapes(img, &r, bg) {
+                if around.is_some_and(|c| rounded(img, &r, &s, c)) { continue }
                 let large = s.h > 72 || s.w * s.h * 10 > whole.w * whole.h;
                 if !large || deep == 5 { out.push((s, 0.3)); continue }
                 let inner = Rect { x: s.x + 2, y: s.y + 2, w: s.w - 4, h: s.h - 4 };
-                if s.h <= 72 || s.w <= 200 && s.h <= 200 { out.push((s, 0.3)) }
-                todo.push((inner, deep + 1));
+                if !roomy(&s) || s.w >= 100 && (s.w + 4 < whole.w || s.h + 4 < whole.h) { out.push((s, 0.3)) }
+                todo.push((inner, deep + 1, Some(bg)));
             }
         }
         Ok(nms(out, 0.6))
@@ -204,7 +237,7 @@ impl Engine {
         let (w, h) = (img.width() as i32, img.height() as i32);
         let mut area = dirty(&m.tiles, now, img.width().div_ceil(TILE) as i32).into_iter().reduce(join)?;
         loop {
-            let wider = m.els.iter().filter(|e| meets(&e.at, &area)).fold(area, |a, e| join(a, Rect { x: e.at.x - 4, y: e.at.y - 4, w: e.at.w + 8, h: e.at.h + 8 }));
+            let wider = m.els.iter().filter(|e| !around(e, &area) && meets(&e.at, &area)).fold(area, |a, e| join(a, Rect { x: e.at.x - 4, y: e.at.y - 4, w: e.at.w + 8, h: e.at.h + 8 }));
             let wider = clamp(wider, w, h);
             if wider == area { break }
             area = wider;
@@ -236,8 +269,11 @@ impl Engine {
         let mut els = match (area, old) {
             (Some(a), Some(m)) => {
                 let part = imageops::crop_imm(img, a.x as u32, a.y as u32, a.w as u32, a.h as u32).to_image();
-                let mut els: Vec<Element> = m.els.iter().filter(|e| !meets(&e.at, &a)).map(|e| Element { id: 0, changed: false, ..e.clone() }).collect();
+                let mut els: Vec<Element> = m.els.iter().filter(|e| !meets(&e.at, &a) || around(e, &a)).map(|e| Element { id: 0, changed: false, ..e.clone() }).collect();
                 els.extend(self.read(&part)?.into_iter().map(|e| Element { at: shifted(&e.at, (a.x, a.y)), ..e }));
+                for e in m.els.iter().filter(|e| e.kind == "area" && meets(&e.at, &a) && !around(e, &a)) {
+                    if edged(img, &e.at) && !els.iter().any(|n| iou(&n.at, &e.at) > 0.7) { els.push(Element { id: 0, changed: false, ..e.clone() }) }
+                }
                 order(&mut els);
                 els
             }
@@ -336,10 +372,46 @@ mod tests {
         rect(&mut img, r(0, 100, 800, 500), Rgb([230, 230, 230]), true);
         rect(&mut img, r(40, 200, 90, 30), Rgb([60, 120, 220]), true);
         rect(&mut img, r(300, 200, 90, 30), Rgb([60, 120, 220]), true);
-        assert_eq!(Blobs.detect(&img).unwrap().into_iter().map(|b| b.0).collect::<Vec<_>>(), [r(40, 200, 90, 30), r(300, 200, 90, 30)]);
+        assert_eq!(Blobs.detect(&img).unwrap().into_iter().map(|b| b.0).collect::<Vec<_>>(), [r(0, 0, 800, 100), r(40, 200, 90, 30), r(300, 200, 90, 30)]);
+        assert_eq!(merge(&[(r(0, 100, 800, 500), 0.3)], &[])[0].kind, "area");
         let t = |x, s: &str| Text { at: r(x, 10, 60, 16), text: s.into(), sure: 1.0 };
         let els = merge(&[(r(12, 12, 10, 12), 0.3), (r(0, 0, 400, 60), 0.3)], &[t(10, "One"), t(100, "Two"), t(200, "Three")]);
         assert_eq!(els.iter().map(|e| (e.kind.as_str(), e.label.as_str())).collect::<Vec<_>>(), [("text", "One"), ("text", "Two"), ("text", "Three")]);
+    }
+
+    #[test]
+    fn a_field_comes_back_when_the_menu_over_it_closes() {
+        let mut img = RgbImage::from_pixel(700, 600, Rgb([250, 250, 250]));
+        rect(&mut img, r(40, 140, 400, 40), Rgb([118, 118, 118]), true);
+        let (plain, mut e) = (img.clone(), Engine::new(Box::new(Blobs), None));
+        let first = e.see("w", &img).unwrap().els;
+        rect(&mut img, r(300, 80, 70, 110), Rgb([118, 118, 118]), true);
+        assert_eq!(e.see("w", &img).unwrap().els[0].kind, "area");
+        let last = e.see("w", &plain).unwrap().els;
+        assert_eq!(last.iter().map(|e| (e.kind.clone(), e.at)).collect::<Vec<_>>(), first.iter().map(|e| (e.kind.clone(), e.at)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_panel_stays_when_what_is_in_it_scrolls() {
+        let mut img = RgbImage::from_pixel(700, 700, Rgb([250, 250, 250]));
+        rect(&mut img, r(40, 220, 300, 150), Rgb([221, 221, 221]), true);
+        rect(&mut img, r(60, 226, 12, 17), Rgb([0, 0, 0]), true);
+        let mut e = Engine::new(Box::new(Blobs), None);
+        let panel = |s: Seen| s.els.into_iter().find(|e| e.kind == "area").map(|e| (e.id, e.at));
+        let first = panel(e.see("w", &img).unwrap());
+        assert_eq!(first.unwrap().1, r(40, 220, 300, 150));
+        rect(&mut img, r(60, 226, 12, 17), Rgb([221, 221, 221]), true);
+        rect(&mut img, r(332, 230, 7, 60), Rgb([90, 90, 90]), true);
+        assert_eq!(panel(e.see("w", &img).unwrap()), first);
+        rect(&mut img, r(40, 220, 300, 150), Rgb([250, 250, 250]), true);
+        assert_eq!(panel(e.see("w", &img).unwrap()), None);
+    }
+
+    #[test]
+    fn the_corners_of_a_round_shape_are_not_shapes() {
+        let mut img = RgbImage::from_pixel(400, 300, Rgb([190, 220, 250]));
+        for (x, y, p) in img.enumerate_pixels_mut() { if ((x as f32 - 135.0) / 35.0).powi(2) + ((y as f32 - 143.0) / 43.0).powi(2) <= 1.0 { *p = Rgb([220, 60, 90]) } }
+        assert_eq!(Blobs.detect(&img).unwrap().len(), 1);
     }
 
     fn el(id: u32, label: &str, at: Rect) -> Element { Element { id, kind: "btn".into(), label: label.into(), at, sure: 1.0, changed: false } }
@@ -358,6 +430,14 @@ mod tests {
         assert_eq!(ids(&old, &[("Open", r(0, 75, 50, 20))]), [100], "with twins an unclear match gets no old id");
         let up = [("Save", r(0, -30, 50, 20)), ("Open", r(0, 20, 50, 20)), ("Open", r(0, 70, 50, 20)), ("Quit", r(0, 120, 50, 20)), ("Open", r(0, 170, 50, 20))];
         assert_eq!(ids(&old, &up), [1, 2, 3, 4, 100], "twins scroll along with their neighbours");
+    }
+
+    #[test]
+    fn a_blinking_cursor_does_not_make_a_new_field() {
+        let (field, item) = (r(40, 105, 420, 50), r(40, 205, 420, 50));
+        let old = [el(1, "To", field), el(2, "Item 1", item)];
+        for now in ["TO", "lTo", "To|"] { assert_eq!(ids(&old, &[(now, r(41, 105, 419, 50))]), [1], "{now}") }
+        assert_eq!(ids(&old, &[("Tom", field), ("Item 2", item)]), [100, 101], "other words are other things");
     }
 
     #[test]
