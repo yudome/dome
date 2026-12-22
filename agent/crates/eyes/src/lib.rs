@@ -76,6 +76,25 @@ pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
     els
 }
 
+fn apart(img: &RgbImage, boxes: &[(Rect, f32)], texts: Vec<Text>, read: &dyn Fn(&RgbImage) -> Result<Vec<Text>>) -> Result<Vec<Text>> {
+    let mut out = vec![];
+    for t in texts {
+        let mid = t.at.center().1;
+        let cut = boxes.iter().map(|(b, _)| b).filter(|b| !roomy(b) && b.w >= b.h * 2 && b.h >= t.at.h && b.y < mid && b.y + b.h > mid && t.at.x + 12 < b.x && t.at.x + t.at.w > b.x + 12).min_by_key(|b| b.x);
+        let Some(b) = cut else { out.push(t); continue };
+        let end = (t.at.x + t.at.w + 4).min(b.x + b.w - 3).max(b.x + 16);
+        let mut parts = vec![];
+        for (from, to) in [(t.at.x - 4, b.x - 2), (b.x + 3, end)] {
+            let r = clamp(Rect { x: from, y: t.at.y - 3, w: to - from, h: t.at.h + 6 }, img.width() as i32, img.height() as i32);
+            if r.w < 8 || r.h < 8 { continue }
+            let part = imageops::crop_imm(img, r.x as u32, r.y as u32, r.w as u32, r.h as u32).to_image();
+            parts.extend(read(&part)?.into_iter().map(|p| Text { at: shifted(&p.at, (r.x, r.y)), ..p }));
+        }
+        if parts.is_empty() { out.push(t) } else { out.append(&mut parts) }
+    }
+    Ok(out)
+}
+
 fn order(els: &mut [Element]) { els.sort_by_key(|e| (e.at.y / 12, e.at.x)) }
 
 const TILE: u32 = 32;
@@ -95,6 +114,34 @@ fn meets(a: &Rect, b: &Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y
 fn join(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+fn opens(img: &RgbImage, r: &Rect) -> bool {
+    let (l, t) = (r.x + r.w - 40, r.y + 4);
+    if r.w < 48 || !(18..=72).contains(&r.h) || l < 0 || t < 0 || r.x + r.w > img.width() as i32 || r.y + r.h > img.height() as i32 { return false }
+    let band = Rect { x: l, y: t, w: 36, h: r.h - 8 };
+    let bg = common(img, &band);
+    let ink = |x: i32, y: i32| img.get_pixel(x as u32, y as u32).0.iter().zip(bg.0).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>() > 150;
+    let column = |x: i32| (band.y..band.y + band.h).any(|y| ink(x, y));
+    let Some(right) = (l..l + band.w).rev().find(|x| column(*x)) else { return false };
+    let left = (l..=right).rev().take_while(|x| column(*x)).last().unwrap_or(right);
+    if !(6..=16).contains(&(right - left + 1)) || left - 6 < l || (left - 6..left).any(column) { return false }
+    let rows: Vec<(i32, i32, i32)> = (band.y..band.y + band.h).filter_map(|y| { let a = (left..=right).find(|x| ink(*x, y))?; Some((y, a, (left..=right).rev().find(|x| ink(*x, y))?)) }).collect();
+    let (Some(top), Some(low)) = (rows.first(), rows.last()) else { return false };
+    let (w, h, mid) = (right - left + 1, low.0 - top.0 + 1, (left + right) / 2);
+    (3..=11).contains(&h) && rows.len() as i32 == h && h <= w && (top.2 - top.1 + 1) * 5 >= w * 3 && (low.2 - low.1 + 1) * 2 <= w && ((low.1 + low.2) / 2 - mid).abs() <= 1
+        && ((top.0 + low.0) / 2 - (r.y + r.h / 2)).abs() <= 5 && rows.windows(2).all(|p| p[1].1 + 1 >= p[0].1 && p[1].2 <= p[0].2 + 1)
+}
+
+fn ticked(img: &RgbImage, r: &Rect) -> Option<bool> {
+    let square = (10..=26).contains(&r.w) && (r.w - r.h).abs() <= 2 && r.x > 2 && r.y > 2 && r.x + r.w + 2 < img.width() as i32 && r.y + r.h + 2 < img.height() as i32;
+    let out = img.get_pixel((r.x - 2).max(0) as u32, (r.y - 2).max(0) as u32).0;
+    let ink = |x: i32, y: i32| img.get_pixel(x as u32, y as u32).0.iter().zip(out).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>() > 60;
+    if !square { return None }
+    let side = |f: &dyn Fn(i32) -> (i32, i32), n: i32| (3..n - 3).all(|i| { let (x, y) = f(i); ink(x, y) });
+    let framed = side(&|i| (r.x + i, r.y), r.w) && side(&|i| (r.x + i, r.y + r.h - 1), r.w) && side(&|i| (r.x, r.y + i), r.h) && side(&|i| (r.x + r.w - 1, r.y + i), r.h);
+    let inner: Vec<bool> = (r.y + 3..r.y + r.h - 3).flat_map(|y| (r.x + 3..r.x + r.w - 3).map(move |x| (x, y))).map(|(x, y)| ink(x, y)).collect();
+    framed.then(|| inner.iter().filter(|i| **i).count() * 5 > inner.len())
 }
 
 fn edged(img: &RgbImage, r: &Rect) -> bool {
@@ -150,6 +197,9 @@ pub fn track(old: &[Element], new: &mut [Element], next: &mut u32) {
     best(new, &|o, n| lone(o, n).then_some(1.0));
     if let Some((d, _)) = moves.into_iter().filter(|(_, n)| *n > 1).max_by_key(|(_, n)| *n) { best(new, &|o, n| near(o, n, d, 0.6)) }
     best(new, &|o, n| Some(iou(&o.at, &n.at)).filter(|s| o.kind == n.kind && reread(&o.label, &n.label) && *s > 0.9));
+    let box_of = |o: &Element, n: &Element| o.kind == "dropdown" && n.kind == "dropdown" || o.kind == "field" && ["field", "btn"].contains(&n.kind.as_str());
+    best(new, &|o, n| Some(iou(&o.at, &n.at)).filter(|s| box_of(o, n) && *s > 0.9));
+    for n in new.iter_mut().filter(|n| n.kind == "btn") { if old.iter().any(|o| o.id == n.id && o.kind == "field") { n.kind = "field".into() } }
     for n in new.iter_mut().filter(|n| n.id == 0) { n.id = *next; *next += 1; }
 }
 
@@ -226,7 +276,14 @@ impl Engine {
     pub fn new(det: Box<dyn Detector>, ocr: Option<Box<dyn Ocr>>) -> Self { Engine { det, ocr, cache: HashMap::new(), clock: 0 } }
 
     fn read(&self, img: &RgbImage) -> Result<Vec<Element>> {
-        let seen = || Ok(merge(&self.det.detect(img)?, &match &self.ocr { Some(o) => o.read(img)?, None => vec![] }));
+        let seen = || {
+            let boxes = self.det.detect(img)?;
+            let texts = match &self.ocr { Some(o) => apart(img, &boxes, o.read(img)?, &|i| o.read(i))?, None => vec![] };
+            let mut els = merge(&boxes, &texts);
+            for e in els.iter_mut().filter(|e| e.kind != "area" && opens(img, &e.at)) { e.kind = "dropdown".into() }
+            for e in els.iter_mut().filter(|e| e.kind == "icon") { if let Some(on) = ticked(img, &e.at) { (e.kind, e.label) = ("checkbox".into(), if on { "on" } else { "off" }.into()) } }
+            Ok(els)
+        };
         seen().map_err(|e: anyhow::Error| if format!("{e:#}").contains("Failed to allocate memory") {
             anyhow::anyhow!("the screen cannot be read: the graphics card is out of memory. A smaller model or closing apps frees some; trying again does not")
         } else { e })
@@ -319,6 +376,61 @@ mod tests {
         rect(&mut img, r(280, 140, 100, 30), Rgb([200, 200, 200]), true);
         rect(&mut img, r(20, 20, 24, 24), Rgb([30, 30, 30]), true);
         img
+    }
+
+    #[test]
+    fn a_field_stays_itself_when_it_is_filled_and_emptied() {
+        let e = |kind: &str, label: &str| Element { id: 0, kind: kind.into(), label: label.into(), at: r(100, 100, 240, 36), sure: 1.0, changed: false };
+        let (mut a, mut next) = (vec![e("field", "")], 1);
+        track(&[], &mut a, &mut next);
+        for label in ["Harbor", "Harbor Cafe", ""] {
+            let mut b = vec![e(if label.is_empty() { "field" } else { "btn" }, label)];
+            track(&a, &mut b, &mut next);
+            assert_eq!((b[0].id, b[0].kind.as_str()), (a[0].id, "field"), "{label}");
+            a = b;
+        }
+    }
+
+    #[test]
+    fn a_small_frame_is_a_checkbox_and_says_its_state() {
+        let mut img = RgbImage::from_pixel(120, 40, Rgb([255; 3]));
+        rect(&mut img, r(10, 10, 14, 14), Rgb([110; 3]), false);
+        rect(&mut img, r(40, 10, 14, 14), Rgb([0, 100, 220]), true);
+        for i in 0..14 { img.put_pixel(70 + i, 10 + i, Rgb([0; 3])); img.put_pixel(83 - i, 10 + i, Rgb([0; 3])) }
+        assert_eq!([10, 40, 70].map(|x| ticked(&img, &r(x, 10, 14, 14))), [Some(false), Some(true), None]);
+    }
+
+    #[test]
+    fn a_label_and_its_field_are_read_apart() {
+        let img = RgbImage::from_pixel(400, 100, Rgb([255; 3]));
+        let field = r(100, 30, 200, 36);
+        let one = |at, text: &str| Text { at, text: text.into(), sure: 1.0 };
+        let read = |i: &RgbImage| Ok(vec![one(r(4, 4, 40, 16), if i.width() < 95 { "Merchant" } else { "Harbor Cafe" })]);
+        let got = apart(&img, &[(field, 0.3)], vec![one(r(12, 38, 190, 20), "MerchantHarbor Cafel"), one(r(120, 40, 60, 16), "inside")], &read).unwrap();
+        assert_eq!(got.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["Merchant", "Harbor Cafe", "inside"]);
+        assert!(inside(&got[1].at, &field) && !inside(&got[0].at, &field));
+    }
+
+    #[test]
+    fn a_box_with_an_arrow_is_a_dropdown() {
+        let at = r(20, 20, 120, 40);
+        let draw = |arrow: &[(i32, i32)]| {
+            let mut img = RgbImage::from_pixel(200, 80, Rgb([255; 3]));
+            rect(&mut img, at, Rgb([90; 3]), false);
+            rect(&mut img, r(30, 34, 40, 12), Rgb([0; 3]), true);
+            for (x, y) in arrow { for d in 0..2 { img.put_pixel((122 + x) as u32, (37 + y + d) as u32, Rgb([0; 3])) } }
+            opens(&img, &at)
+        };
+        let down: Vec<(i32, i32)> = (0..5).flat_map(|i| [(i, i), (9 - i, i)]).collect();
+        let up: Vec<(i32, i32)> = down.iter().map(|(x, y)| (*x, 4 - y)).collect();
+        let cross: Vec<(i32, i32)> = (0..10).flat_map(|i| [(i, i - 2), (9 - i, i - 2)]).collect();
+        assert!(draw(&down));
+        let seen = [[255, 128, 223, 255, 255, 255, 223, 159, 255], [128, 0, 32, 223, 255, 223, 64, 0, 159], [223, 32, 0, 32, 223, 64, 0, 32, 255], [255, 223, 32, 0, 32, 0, 32, 255, 255], [255, 255, 223, 32, 0, 32, 255, 255, 255], [255, 255, 255, 223, 32, 255, 255, 255, 255]];
+        let mut img = RgbImage::from_pixel(200, 80, Rgb([255; 3]));
+        rect(&mut img, at, Rgb([118; 3]), false);
+        for (y, row) in seen.iter().enumerate() { for (x, v) in row.iter().enumerate() { img.put_pixel(123 + x as u32, 37 + y as u32, Rgb([*v; 3])) } }
+        assert!(opens(&img, &at), "with soft edges, as a browser draws it");
+        assert!(!draw(&up) && !draw(&cross) && !draw(&[]));
     }
 
     #[test]
