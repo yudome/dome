@@ -157,7 +157,7 @@ pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front, pub sinc
 pub struct Act { pub tool: String, pub args: serde_json::Value, pub out: String, pub ok: bool, pub verified: bool, pub denied: bool, pub reads: bool, pub at: i64, pub ms: u64 }
 
 #[derive(Debug, Default)]
-pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64> }
+pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String> }
 
 impl Ctx {
     #[allow(clippy::too_many_arguments)]
@@ -190,6 +190,19 @@ pub fn state_dir() -> PathBuf { xdg("XDG_STATE_HOME", ".local/state").join("dome
 pub fn config_dir() -> PathBuf { xdg("XDG_CONFIG_HOME", ".config").join("dome") }
 pub fn runtime_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("dome")
+}
+
+pub fn trace(phase: &str, since: std::time::Instant, more: impl FnOnce() -> serde_json::Value) {
+    static ON: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
+    let on = ON.get_or_init(|| {
+        std::env::var_os("DOME_TRACE")?;
+        std::fs::create_dir_all(state_dir()).ok()?;
+        std::fs::OpenOptions::new().create(true).append(true).open(state_dir().join("trace.jsonl")).ok().map(Into::into)
+    });
+    if let Some(f) = on {
+        let line = serde_json::json!({"phase": phase, "ms": (since.elapsed().as_secs_f64() * 1e4).round() / 10.0, "at": dome_memory::now_ms(), "more": more()});
+        let _ = std::io::Write::write_all(&mut *f.lock().unwrap(), format!("{line}\n").as_bytes());
+    }
 }
 
 pub fn clip(s: &str, max: usize) -> String {

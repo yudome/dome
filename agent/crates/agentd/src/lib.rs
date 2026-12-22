@@ -152,7 +152,7 @@ impl Daemon {
         cx.emit(Event::State { s: State::Acting });
         let (text, end) = match self.agent.call(cx, d.tool, d.args).await {
             _ if cx.stopped() => (String::new(), End::Cancelled),
-            Ok(o) if o.text == agent::DENIED => ("Not done: you said no.".into(), End::Refused),
+            Ok(o) if o.text == agent::DENIED => (agent::REFUSED.into(), End::Refused),
             Ok(o) => (if d.reply.is_empty() { o.text } else { d.reply }, End::Completed),
             Err(e) if d.tool == "open" && e.to_string().contains("NoApp") => return None,
             Err(e) => (format!("That did not work: {e}"), End::Failed),
@@ -179,6 +179,7 @@ impl Daemon {
         let app = match &self.s.screen { Some(sc) => sc.windows().await.ok().and_then(|w| w.into_iter().find(|w| w.focused)).map(|w| w.class), None => None };
         let text = format!("{}{}{note}", a.text, self.context(&a.text, app.as_deref()).await);
         let mut work = if a.local { h.all.clone() } else { h.open.clone() };
+        if a.text.split_whitespace().count() > 2 { asked_before(&mut work, &a.text) }
         let start = work.len();
         let r = self.agent.run_on(&model, &cx, &mut work, text).await;
         let fresh = work.iter().rposition(|m| matches!(m, Msg::User(_))).unwrap_or(start.min(work.len()));
@@ -207,6 +208,14 @@ impl Daemon {
         }
         v.to_string()
     }
+}
+
+fn asked_before(work: &mut Vec<Msg>, text: &str) {
+    let mut same = false;
+    work.retain(|m| {
+        if let Msg::User(t) = m { same = t.strip_prefix(text).is_some_and(|r| r.is_empty() || r.starts_with('\n')) }
+        !same
+    });
 }
 
 async fn send(w: &tokio::sync::Mutex<OwnedWriteHalf>, line: String) -> bool { w.lock().await.write_all(format!("{line}\n").as_bytes()).await.is_ok() }
@@ -264,4 +273,17 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
 pub async fn serve(d: Arc<Daemon>, l: UnixListener) {
     let accept = { let d = d.clone(); async move { while let Ok((s, _)) = l.accept().await { tokio::spawn(conn(d.clone(), s)); } } };
     tokio::select! { _ = accept => {}, _ = d.idle_close() => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_repeated_request_does_not_see_its_old_answer() {
+        let u = |t: &str| Msg::User(t.into());
+        let said = |t: &str| Msg::Assistant(Turn { text: t.into(), ..Default::default() });
+        let mut w = vec![u("move a.txt to trash\n(now: Monday)"), said("Done"), u("move a.txt to trash and b.txt"), said("Both"), u("hi"), said("Hello")];
+        asked_before(&mut w, "move a.txt to trash");
+        assert_eq!(w.iter().map(|m| match m { Msg::User(t) => t.as_str(), Msg::Assistant(t) => t.text.as_str(), _ => "" }).collect::<Vec<_>>(), ["move a.txt to trash and b.txt", "Both", "hi", "Hello"]);
+    }
 }

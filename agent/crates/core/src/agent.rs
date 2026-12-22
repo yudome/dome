@@ -5,11 +5,21 @@ use std::sync::Arc;
 const QUIET: &[&str] = &["memory", "mouse", "keyboard", "type", "wait"];
 pub const BROKEN: &str = "_broken";
 pub const DENIED: &str = "cancelled by user";
+pub const REFUSED: &str = "Not done: I did not get a yes.";
 
 pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub sys: String, pub max_steps: usize, pub max_tokens: u64 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Done { pub text: String, pub end: End, pub usage: Usage }
+
+const TRIES: usize = 2;
+const SAME: &str = "not tried again, this exact call already failed, change it: ";
+
+fn failed(cx: &Ctx, name: &str, args: &serde_json::Value) -> Option<(usize, String)> {
+    let log = cx.log.lock().unwrap();
+    let same: Vec<&Act> = log.acts.iter().rev().take_while(|a| !a.ok && !a.denied).filter(|a| a.tool == name && a.args == *args).collect();
+    same.last().map(|a| (same.len(), a.out.clone()))
+}
 
 fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
 
@@ -23,7 +33,7 @@ impl Agent {
 
     pub async fn run_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> {
         hist.push(Msg::User(user));
-        let (mut target, mut usage, mut did, mut denied) = (None, Usage::default(), false, false);
+        let (mut target, mut usage) = (None, Usage::default());
         let fixed = self.sys.len() + self.specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
         let mut room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
         let stop = |hist: &mut Vec<Msg>, text: String, usage| {
@@ -34,11 +44,12 @@ impl Agent {
         };
         for _ in 0..self.max_steps {
             if self.max_tokens > 0 && usage.total() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
-            compact(hist, RECENT);
+            if long(hist) >= RECENT + BATCH { compact(hist, RECENT) }
             if hist.iter().map(size).sum::<usize>() > room { compact(hist, 0) }
             fit(hist, room);
             cx.emit(Event::State { s: State::Thinking });
             let at = target;
+            let clock = std::time::Instant::now();
             let on_text = move |t: &str| cx.emit(Event::Reply { text: t.into(), done: false, at });
             let turn = tokio::select! {
                 biased;
@@ -64,6 +75,7 @@ impl Agent {
                 Some(Ok(t)) => t,
             };
             usage += turn.usage;
+            crate::trace("model", clock, || serde_json::json!({"in": turn.usage.input, "out": turn.usage.output, "cached": turn.usage.cached, "thought": turn.reasoning.as_deref().map_or(0, str::len), "calls": turn.calls.iter().map(|c| &c.name).collect::<Vec<_>>()}));
             if turn.stop == Halt::Refused {
                 let text = if turn.text.is_empty() { "The model declined to answer this.".to_string() } else { turn.text.clone() };
                 note(hist, &text);
@@ -77,16 +89,21 @@ impl Agent {
                 compact(hist, 0);
                 cx.emit(Event::Reply { text: String::new(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
-                return Ok(Done { text: turn.text, end: if denied && !did { End::Refused } else { End::Completed }, usage });
+                return Ok(Done { text: turn.text, end: End::Completed, usage });
             }
             hist.push(Msg::Assistant(turn.clone()));
             cx.emit(Event::State { s: State::Acting });
             let outs = self.batch(cx, &turn.calls).await;
+            let mut denied = false;
             for (c, o) in turn.calls.iter().zip(outs) {
                 let o = o.unwrap_or_else(|e| Out::from(format!("error: {e}")));
-                if o.text.trim_start_matches("error: ") == DENIED { denied = true } else if !o.text.starts_with("error: ") && !self.reads(c) { did = true }
+                denied |= o.text.trim_start_matches("error: ") == DENIED;
                 target = o.target.or(target);
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
+            }
+            if denied { return stop(hist, REFUSED.into(), usage).map(|d| Done { end: End::Refused, ..d }) }
+            if let Some(why) = turn.calls.iter().find_map(|c| failed(cx, &c.name, &c.args).filter(|f| f.0 > TRIES + 1)).map(|f| f.1) {
+                return stop(hist, format!("I kept trying the same thing and it did not work: {why}"), usage)
             }
         }
         stop(hist, format!("I stopped after {} steps, so this is not finished. Say continue to go on.", self.max_steps), usage)
@@ -119,6 +136,7 @@ impl Agent {
         let r = self.perform(cx, name, args.clone()).await;
         let (out, ok, verified) = match &r { Ok(o) => (o.text.clone(), o.text != DENIED, o.verified), Err(e) => (e.to_string(), false, false) };
         let (denied, ms) = (out == DENIED, clock.elapsed().as_millis() as u64);
+        crate::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(160).collect::<String>()}));
         if keep { cx.remember(name, &args, n, at, if denied { "denied" } else if verified { "verified" } else if ok { "sent" } else { "failed" }, &out, ms).await }
         cx.log.lock().unwrap().acts.push(Act { tool: name.into(), args, out, ok, verified, denied, reads, at, ms });
         r
@@ -126,6 +144,7 @@ impl Agent {
 
     async fn perform(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
         if cx.stopped() { anyhow::bail!("stopped") }
+        if let Some((n, why)) = failed(cx, name, &args) && n >= TRIES { anyhow::bail!("{}{}", if why.starts_with(SAME) { "" } else { SAME }, why) }
         let t = self.tools.iter().find(|t| t.spec().name == name).ok_or_else(|| anyhow::anyhow!("no tool {name}"))?;
         anyhow::ensure!(args.get(BROKEN).is_none(), "the arguments were not a JSON object");
         let (tier, say, run) = t.prepare(args, cx)?;
@@ -141,6 +160,9 @@ impl Agent {
 }
 
 const RECENT: usize = 4;
+const BATCH: usize = 8;
+
+fn long(hist: &[Msg]) -> usize { hist.iter().filter(|m| matches!(m, Msg::Tool { out, .. } if out.contains('\n'))).count() }
 
 pub fn compact(hist: &mut [Msg], recent: usize) {
     let Some(last) = hist.iter().enumerate().rev().filter(|(_, m)| matches!(m, Msg::Assistant(_))).nth(recent).map(|(i, _)| i) else { return };
@@ -252,6 +274,20 @@ mod tests {
         let mut saw_reply = false;
         while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { saw_reply |= text == "done" } }
         assert!(saw_reply);
+    }
+
+    #[tokio::test]
+    async fn the_same_failing_call_is_not_repeated_until_the_steps_run_out() {
+        let (cx, _, _d) = ctx(true);
+        let turns: Vec<Turn> = (0..8).map(|i| Turn { calls: vec![call(&i.to_string(), "nothing", serde_json::json!({"a":1}))], ..Default::default() }).collect();
+        let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), registry(), "");
+        let mut h = vec![];
+        let d = a.run(&cx, &mut h, "go".into()).await.unwrap();
+        assert_eq!(d.end, End::Partial);
+        assert!(d.text.contains("no tool nothing"), "{}", d.text);
+        let outs: Vec<&String> = h.iter().filter_map(|m| if let Msg::Tool { out, .. } = m { Some(out) } else { None }).collect();
+        assert_eq!(outs.len(), 4);
+        assert!(!outs[1].contains("not tried again") && outs[2].contains("not tried again"), "{outs:?}");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use futures::future::BoxFuture;
 use image::RgbImage;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use yudae_client::{Client, Reply};
 
 pub fn hypr_dir() -> PathBuf {
@@ -60,7 +60,10 @@ impl Desk {
     }
 
     async fn see(&self, win: Option<&str>) -> Result<View> {
+        let clock = Instant::now();
         let (mut f, mut img) = self.frame(win).await?;
+        dome_core::trace("frame", clock, || json!({}));
+        let clock = Instant::now();
         let mut moving = self.engine().moving(&f.window.id, None, &img);
         for _ in 0..SETTLE {
             if !moving { break }
@@ -69,9 +72,12 @@ impl Desk {
             moving = self.engine().moving(&f.window.id, Some(&img), &next);
             (f, img) = (nf, next);
         }
+        dome_core::trace("settle", clock, || json!({}));
         let engine = self.engine.clone();
         tokio::task::spawn_blocking(move || {
+            let clock = Instant::now();
             let seen = engine.lock().unwrap_or_else(|e| e.into_inner()).see(&f.window.id, &img)?;
+            dome_core::trace("read", clock, || json!({"changed": seen.changed, "elements": seen.els.len()}));
             Ok(View { frame: f.frame, els: logical(seen.els, img.dimensions(), &f.window.at), win: f.window, changed: seen.changed })
         }).await?
     }

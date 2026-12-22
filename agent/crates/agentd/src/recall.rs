@@ -1,5 +1,5 @@
 use crate::{Daemon, Hist};
-use dome_core::{agent::DENIED, *};
+use dome_core::{agent::{DENIED, REFUSED}, *};
 use dome_memory::{Find, Record, learn::{Known, Step, told, words}, now_ms};
 use serde_json::json;
 
@@ -154,7 +154,7 @@ impl Daemon {
         for s in &steps {
             match self.agent.call(cx, &s.tool, s.args.clone()).await {
                 _ if cx.stopped() => return Replay::Done(self.said(cx, h, text, String::new(), End::Cancelled)),
-                Ok(o) if o.text == DENIED => return Replay::Done(self.said(cx, h, text, "Not done: you said no.".into(), End::Refused)),
+                Ok(o) if o.text == DENIED => return Replay::Done(self.said(cx, h, text, REFUSED.into(), End::Refused)),
                 Ok(o) => { sure &= o.verified; said.push(o.text) }
                 Err(e) => {
                     let _ = self.s.mem.lost(k, &e.to_string()).await;

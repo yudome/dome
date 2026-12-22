@@ -25,7 +25,6 @@ async fn v0_session_over_socket() {
         call("bash", json!({"cmd":"touch made.txt"})),
         say("Made it."),
         call("bash", json!({"cmd":"touch nope.txt"})),
-        say("Cancelled."),
         call("memory", json!({"do":"save","kind":"skill","title":"move pdfs","body":"move $DOWNLOAD/*.pdf to $DOCUMENTS/PDFs"})),
         say("done"),
     ])));

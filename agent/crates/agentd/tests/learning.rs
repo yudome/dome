@@ -138,7 +138,7 @@ fn ask() -> Ask { Ask { text: "tidy the pdfs".into(), from: Front::Shell, cwd: S
 async fn trust_never_skips_a_permission_that_is_needed_now() {
     let ran = Arc::new(Mutex::new(0));
     let (d, model) = with(trusted().await, vec![Arc::new(Gate { ran: ran.clone() })], vec![], false);
-    assert_eq!(d.ask(ask()).await.unwrap(), "Not done: you said no.");
+    assert_eq!(d.ask(ask()).await.unwrap(), agent::REFUSED);
     assert_eq!((*ran.lock().unwrap(), model.1.lock().unwrap().len()), (0, 0));
 }
 
