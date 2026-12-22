@@ -62,7 +62,12 @@ target("lupa-agent")
 			print("skipped lupa-agent: cargo is not installed")
 			return
 		end
-		os.execv("cargo", { "build", "--release", "--locked", "-p", "agentd", "-p", "dome-ask", "-p", "dome-voice" }, { curdir = agent_dir, envs = { CARGO_TARGET_DIR = agent_out } })
+		local args = { "build", "--release", "--locked", "-p", "agentd", "-p", "dome-ask", "-p", "dome-voice" }
+		local envs = { CARGO_TARGET_DIR = agent_out }
+		if os.isfile("/usr/bin/nvidia-smi") then
+			table.join2(args, { "--features", "agentd/onnx" })
+		end
+		os.execv("cargo", args, { curdir = agent_dir, envs = envs })
 	end)
 	on_install(function (target_)
 		for _, name in ipairs({ "agentd", "dome-ask", "dome-speech" }) do
@@ -80,6 +85,27 @@ target("lupa-agent")
 			return true
 		end
 		return os.execv("cargo", { "test", "--locked", "--workspace" }, { try = true, curdir = agent_dir, envs = { CARGO_TARGET_DIR = agent_out } }) == 0
+	end)
+
+target("lupa-speech")
+	set_kind("phony")
+	set_default(false)
+	on_build(function ()
+		local data = os.getenv("XDG_DATA_HOME") or path.join(os.getenv("HOME"), ".local", "share")
+		local venv = path.join(data, "dome", "speech")
+		os.execv("python3", { "-m", "venv", venv })
+		os.execv(path.join(venv, "bin", "pip"), { "install", "faster-whisper==1.2.1", "nvidia-cublas-cu12" })
+		os.execv(path.join(venv, "bin", "pip"), { "install", "--force-reinstall", "--no-deps", "onnxruntime-gpu" })
+	end)
+
+target("lupa-cursors")
+	set_kind("phony")
+	set_installdir(yudae_prefix())
+	on_build(function ()
+	end)
+	on_install(function ()
+		local data = os.getenv("XDG_DATA_HOME") or path.join(os.getenv("HOME"), ".local", "share")
+		os.execv("python3", { path.join(os.scriptdir(), "xmake", "lupa_cursors.py"), path.join(data, "yudae", "lupa-cursors") })
 	end)
 
 target("hypr-check")

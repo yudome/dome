@@ -13,13 +13,12 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/client` | `yudae-client`, the one way to talk to yudaemond |
 | `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
-| `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (`tesseract`, or ocrs), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
+| `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (PP-OCR on the GPU, or `tesseract` in a build without CUDA), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
 | `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
-| `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (whisper.cpp, Silero VAD, `pw-record`) |
+| `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (faster-whisper on the GPU, Silero VAD, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/dome-ask` | the CLI, equal to voice |
 | `crates/bench` | `dome-bench tasks` and `dome-bench game 2048\|balloons\|typing` |
-| `dome-hypr/` | Hyprland plugin (C++, hyprpm): a `dome` hyprctl command for input to one window and borders |
 | `config/agent.toml` | example config: model, thinking level and eye models |
 
 A new tool is one file:
@@ -46,7 +45,7 @@ dome-ask --private "what is in my notes folder"   # only a local model may see i
 dome-ask --model home                             # switch; --stop cancels, --sub prints events
 ```
 
-`cargo build --release -p agentd --features cuda` runs whisper on CUDA; add `onnx,ocrs` for the full element engine.
+`xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
 ## Socket
 
@@ -63,9 +62,11 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 
 Every turn is an `ask` event and one `end` event: `completed`, `cancelled`, `timed_out` (the model went silent), `refused` (by the user, the model or the day's budget), `partial` (step, token or length limit) or `failed`. A turn that used a model also sends `usage` for the turn, the session and the day, retries included.
 
-Models to download yourself (paths go in `agent.toml`): whisper `ggml-large-v3-turbo.bin` and
-`ggml-silero-v5.1.2.bin`; optionally OmniParser `icon_detect` exported to ONNX
-(`yolo export model=icon_detect/model.pt format=onnx`) and ocrs' `text-detection.rten` / `text-recognition.rten`.
+Models to download yourself:
+
+- Speech: `xmake build lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
+- Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
+- Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
 
 ## Tests
 
