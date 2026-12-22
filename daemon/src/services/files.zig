@@ -430,7 +430,7 @@ const Builder = struct {
 		}
 		var kept: std.ArrayList([]const u8) = .empty;
 		outer: for (out.items) |path| {
-			for (request.except) |pattern| if (matches(self.scratch, pattern, std.fs.path.basename(path))) continue :outer;
+			for (request.except) |pattern| if (excepts(self.scratch, pattern, std.fs.path.basename(path))) continue :outer;
 			for (kept.items) |other| if (std.mem.eql(u8, other, path)) continue :outer;
 			try kept.append(self.arena, path);
 		}
@@ -568,7 +568,7 @@ const Builder = struct {
 		outer: for (try self.children(root)) |name| {
 			if (name[0] == '.') continue;
 			const path = try join(self.arena, root, name);
-			for (request.except) |pattern| if (matches(self.scratch, pattern, name)) {
+			for (request.except) |pattern| if (excepts(self.scratch, pattern, name)) {
 				try self.skip(path, "Excepted");
 				continue :outer;
 			};
@@ -675,6 +675,11 @@ fn copyName(arena: Allocator, path: []const u8, index: usize) ![]const u8 {
 	const extension = std.fs.path.extension(path);
 	const stem = path[0 .. path.len - extension.len];
 	return if (index == 1) std.fmt.allocPrint(arena, "{s} copy{s}", .{ stem, extension }) else std.fmt.allocPrint(arena, "{s} copy {d}{s}", .{ stem, index, extension });
+}
+
+fn excepts(arena: Allocator, pattern: []const u8, name: []const u8) bool {
+	const extension = std.mem.trimStart(u8, std.fs.path.extension(name), ".");
+	return matches(arena, pattern, name) or (extension.len > 0 and std.ascii.eqlIgnoreCase(std.mem.trimStart(u8, pattern, "."), extension));
 }
 
 fn matches(arena: Allocator, pattern: []const u8, name: []const u8) bool {
@@ -894,4 +899,12 @@ test "trash keeps the exact file, lists it for others and brings it back" {
 	try std.testing.expect(bench.has("moved copy.txt"));
 	_ = try bench.undo();
 	try std.testing.expect(!bench.has("moved copy.txt") and bench.has("moved.txt"));
+}
+
+test "an exception is a name, a glob or an extension" {
+	var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	for ([_][]const u8{ "iso", ".ISO", "*.iso", "arch.iso" }) |pattern| try std.testing.expect(excepts(a, pattern, "arch.iso"));
+	try std.testing.expect(!excepts(a, "iso", "iso.txt") and !excepts(a, "", "notes") and !excepts(a, "arch", "arch.iso"));
 }
