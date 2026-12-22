@@ -115,6 +115,7 @@ pub struct View { pub frame: u64, pub win: Window, pub els: Vec<Element>, pub ch
 
 pub trait Screen: Send + Sync {
     fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>>;
+    fn find<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Window>>;
     fn look<'a>(&'a self, win: Option<&'a str>) -> BoxFuture<'a, Result<View>>;
 }
 

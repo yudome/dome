@@ -81,6 +81,7 @@ impl Desk {
 
 impl Screen for Desk {
     fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>> { Box::pin(async { Ok(serde_json::from_value(self.read("windows.list", json!({})).await?)?) }) }
+    fn find<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Window>> { Box::pin(async move { Ok(serde_json::from_value(self.read("windows.find", json!({"name": name})).await?)?) }) }
     fn look<'a>(&'a self, win: Option<&'a str>) -> BoxFuture<'a, Result<View>> { Box::pin(self.see(win)) }
 }
 

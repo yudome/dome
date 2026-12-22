@@ -4,6 +4,7 @@ const catalog = @import("../../core/catalog.zig");
 const capture = @import("../../lib/desktop/capture.zig");
 const glyphs = @import("../../lib/desktop/glyphs.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const windowname = @import("../../lib/desktop/windowname.zig");
 const shotlayer = @import("../../lib/desktop/shotlayer.zig");
 const png = @import("../../lib/media/png.zig");
 const clipboard = @import("../../lib/sys/clipboard.zig");
@@ -300,7 +301,7 @@ pub const Screenshot = struct {
 		defer arena.deinit();
 		const a = arena.allocator();
 		if (hypr.locked(self.io, a)) return error.Locked;
-		const client = pickWindow(try hypr.clients(self.io, a), json.textAt(args, "window")) orelse return error.TargetGone;
+		const client = try pickWindow(try hypr.clients(self.io, a), json.textAt(args, "window"));
 		const id = json.textAt(client, "stableId");
 		const image = try capture.toplevel(a, id, json.textAt(client, "title"), json.textAt(client, "class"), capture_timeout_ms);
 		if (hypr.locked(self.io, a)) return error.Locked;
@@ -819,14 +820,10 @@ fn loadWindows(io: Io, allocator: Allocator, monitors: []const Monitor) ![]shotl
 	return found.toOwnedSlice(allocator);
 }
 
-fn pickWindow(list: []const json.Value, wanted: []const u8) ?json.Value {
-	for (list) |client| {
-		if (!json.flag(client, "mapped")) continue;
-		const found = if (wanted.len == 0) json.integer(json.field(client, "focusHistoryID")) == 0 else std.mem.eql(u8, json.textAt(client, "address"), wanted);
-		if (found) return client;
-	}
-	for (list) |client| if (wanted.len > 0 and json.flag(client, "mapped") and std.mem.eql(u8, json.textAt(client, "class"), wanted)) return client;
-	return null;
+fn pickWindow(list: []const json.Value, wanted: []const u8) !json.Value {
+	if (wanted.len > 0) return windowname.find(list, wanted);
+	for (list) |client| if (json.flag(client, "mapped") and json.integer(json.field(client, "focusHistoryID")) == 0) return client;
+	return error.TargetGone;
 }
 
 fn focusedOutput(io: Io, allocator: Allocator) ![]u8 {

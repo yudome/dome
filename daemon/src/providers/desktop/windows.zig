@@ -3,6 +3,7 @@ const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const windowname = @import("../../lib/desktop/windowname.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const looper = @import("../../services/loop.zig");
@@ -68,6 +69,7 @@ pub const Windows = struct {
 
 	pub const calls = [_]catalog.Call(Windows){
 		.{ .spec = .{ .name = "list", .summary = "Open windows with id, class, title and place", .args = &.{}, .safety = .safe, .reads = true }, .run = callList },
+		.{ .spec = .{ .name = "find", .summary = "The one open window with this name, app or id", .args = &.{catalog.s("name")}, .safety = .safe, .reads = true }, .run = callFind },
 	};
 
 	pub const commands = [_]catalog.Command(Windows){
@@ -86,6 +88,13 @@ pub const Windows = struct {
 		var out: std.ArrayList(hypr.Client) = .empty;
 		for (try hypr.clients(self.io, arena.allocator())) |value| if (hypr.Client.of(value)) |client| try out.append(arena.allocator(), client);
 		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(out.items, .{})});
+	}
+
+	fn callFind(self: *Windows, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const client = try windowname.find(try hypr.clients(self.io, arena.allocator()), json.textAt(args, "name"));
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(hypr.Client.of(client) orelse return error.TargetGone, .{})});
 	}
 
 	fn cmdQuery(self: *Windows, value: json.Value) void {
@@ -332,14 +341,12 @@ pub const Windows = struct {
 		var rows: std.ArrayListUnmanaged(Out) = .empty;
 
 		for (self.list) |window| {
-			if (!matches(window.title, self.query) and !matches(window.app_id, self.query)) continue;
-
-			const name = if (window.title.len > 0) window.title else window.app_id;
+			if (!windowname.has(window.title, window.app_id, self.query)) continue;
 
 			try rows.append(arena, .{
 				.id = try std.fmt.allocPrint(arena, "win:{s}", .{window.address}),
 				.kind = "window",
-				.name = name,
+				.name = windowname.of(window.title, window.app_id),
 				.title = window.title,
 				.appId = window.app_id,
 				.address = window.address,
@@ -353,19 +360,6 @@ pub const Windows = struct {
 		try writer.print("{f}", .{std.json.fmt(.{ .list = rows.items, .empty = "No windows open" }, .{})});
 	}
 };
-
-fn matches(text: []const u8, needle: []const u8) bool {
-	if (needle.len == 0) return true;
-	if (needle.len > text.len) return false;
-
-	var index: usize = 0;
-
-	while (index + needle.len <= text.len) : (index += 1) {
-		if (std.ascii.eqlIgnoreCase(text[index .. index + needle.len], needle)) return true;
-	}
-
-	return false;
-}
 
 pub fn commandWord(title: []const u8) []const u8 {
 	const end = std.mem.indexOfScalar(u8, title, ' ') orelse title.len;
