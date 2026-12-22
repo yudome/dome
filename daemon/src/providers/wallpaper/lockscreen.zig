@@ -38,6 +38,8 @@ pub const Lockscreen = struct {
 	mutex: std.Io.Mutex = .init,
 	profile: []u8 = &.{},
 	generation: std.atomic.Value(u64) = .init(0),
+	switches: std.atomic.Value(u64) = .init(0),
+	on_lock: ?stills.Hook = null,
 	sleep_watch: SleepWatch = undefined,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Lockscreen {
@@ -103,7 +105,10 @@ pub const Lockscreen = struct {
 			if (on) proc.writeFile(self.io, flag, "locked\n") catch {} else std.Io.Dir.cwd().deleteFile(self.io, flag) catch {};
 		}
 		if (self.terminal) |engine| engine.lock(on);
-		if (self.locked.swap(on, .monotonic) != on) self.hub.publish();
+		if (self.locked.swap(on, .monotonic) == on) return;
+		_ = self.switches.fetchAdd(1, .monotonic);
+		if (on) if (self.on_lock) |hook| hook.run(hook.ctx);
+		self.hub.publish();
 	}
 
 	/// A terminal wallpaper settled or the lock changed: the greeter's grid snapshot follows.

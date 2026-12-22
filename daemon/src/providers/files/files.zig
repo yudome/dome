@@ -1,0 +1,273 @@
+const std = @import("std");
+const hubmod = @import("../../core/hub.zig");
+const catalog = @import("../../core/catalog.zig");
+const guardmod = @import("../../lib/fs/guard.zig");
+const json = @import("../../lib/text/json.zig");
+const proc = @import("../../lib/sys/proc.zig");
+const fmt = @import("../../lib/text/fmt.zig");
+const paths = @import("../../lib/sys/paths.zig");
+const service = @import("../../services/files.zig");
+const spotmod = @import("../../lib/fs/spot.zig");
+const storemod = @import("../../services/store.zig");
+const trashmod = @import("../../lib/fs/trash.zig");
+
+const thumbnail = @import("../../lib/media/thumbnail.zig");
+const watchmod = @import("../../lib/sys/watch.zig");
+const launcher = @import("../launcher/launcher.zig");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const max_rows = 200;
+const shown = 12;
+const settle_ms = 300;
+
+pub const Files = struct {
+	io: Io,
+	service: service.Files,
+	launcher: ?*launcher.Launcher = null,
+
+	pub const calls = [_]catalog.Call(Files){
+		.{ .spec = .{ .name = "plan", .summary = "Preview a file change without making it", .args = &.{
+			catalog.e("action", std.meta.fieldNames(service.Action)), catalog.opt(catalog.a("paths")), catalog.opt(catalog.s("to")), catalog.opt(catalog.s("name")), catalog.opt(catalog.s("text")),
+			catalog.opt(catalog.e("by", std.meta.fieldNames(service.By))), catalog.opt(catalog.a("rules")), catalog.opt(catalog.a("except")),
+		}, .safety = .safe, .reads = true }, .run = callPlan },
+		.{ .spec = .{ .name = "apply", .summary = "Make a previewed file change", .args = &.{ catalog.i("plan"), catalog.ev("risk", &.{ "undoable", "risky" }, &.{"risky"}) }, .safety = .confirm }, .run = callApply },
+		.{ .spec = .{ .name = "undo", .summary = "Undo the last file change, or one by its number", .args = &.{catalog.opt(catalog.i("id"))}, .safety = .safe }, .run = callUndo },
+		.{ .spec = .{ .name = "search", .summary = "Find files and folders by name in the index", .args = &.{ catalog.s("query"), catalog.opt(catalog.ir("limit", 1, max_rows)) }, .safety = .safe, .reads = true }, .run = callSearch },
+		.{ .spec = .{ .name = "recent", .summary = "List files that appeared or changed lately, newest first", .args = &.{catalog.opt(catalog.ir("limit", 1, max_rows))}, .safety = .safe, .reads = true }, .run = callRecent },
+		.{ .spec = .{ .name = "list", .summary = "List a folder", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("hidden")) }, .safety = .safe, .reads = true }, .run = callList },
+		.{ .spec = .{ .name = "info", .summary = "Describe a file or folder", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callInfo },
+		.{ .spec = .{ .name = "watch", .summary = "Wait until something changes at a path and name it", .args = &.{ catalog.s("path"), catalog.opt(catalog.ir("seconds", 1, 60)) }, .safety = .safe, .reads = true }, .run = callWatch },
+		.{ .spec = .{ .name = "thumbnail", .summary = "Make a small picture of an image or video", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callThumbnail },
+		.{ .spec = .{ .name = "trashed", .summary = "List what is in the Trash", .args = &.{}, .safety = .safe, .reads = true }, .run = callTrashed },
+	};
+
+	pub fn create(allocator: Allocator, io: Io, store: ?*storemod.Store) !*Files {
+		const self = try allocator.create(Files);
+		const private = try allocator.alloc([]const u8, 2);
+		private[0] = paths.dataFile(io, allocator, "store");
+		private[1] = try std.fmt.allocPrint(allocator, "{s}/dome", .{proc.dataHome(io, allocator)});
+		for (private) |*path| path.* = Io.Dir.cwd().realPathFileAlloc(io, path.*, allocator) catch path.*;
+		const home = proc.home(io, allocator);
+		self.* = .{ .io = io, .service = .init(allocator, io, Io.Dir.cwd().realPathFileAlloc(io, home, allocator) catch home, store, private, try trashmod.homeRoot(io, allocator)) };
+		return self;
+	}
+
+	pub fn provider(self: *Files) hubmod.Provider {
+		return hubmod.Provider.of(Files, "files", self);
+	}
+
+	pub fn render(_: *Files, writer: *Io.Writer) !void {
+		try writer.writeAll("{}");
+	}
+
+	pub fn trash(self: *Files, path: []const u8, arena: Allocator) ![]const u8 {
+		const plan = try self.service.plan(.{ .action = .trash, .paths = &.{path} }, arena);
+		if (plan.steps.items.len == 0) return error.NotTrashed;
+		const file = try arena.dupe(u8, plan.steps.items[0].change.to);
+		const result = try self.service.apply(plan.id, true, arena);
+		return if (result.done == 1) file else error.NotTrashed;
+	}
+
+	fn callPlan(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		var rules: std.ArrayList(service.Rule) = .empty;
+		for (json.listAt(args, "rules")) |rule| {
+			if (json.textAt(rule, "match").len == 0 or json.textAt(rule, "to").len == 0) return error.BadRule;
+			try rules.append(a, .{ .match = json.textAt(rule, "match"), .to = json.textAt(rule, "to") });
+		}
+		const by = json.textAt(args, "by");
+		const plan = try self.service.plan(.{
+			.action = std.meta.stringToEnum(service.Action, json.textAt(args, "action")) orelse return error.BadAction,
+			.paths = try texts(a, args, "paths"),
+			.to = json.textAt(args, "to"),
+			.name = json.textAt(args, "name"),
+			.text = json.textAt(args, "text"),
+			.by = if (by.len == 0) .kind else std.meta.stringToEnum(service.By, by) orelse return error.BadRule,
+			.rules = rules.items,
+			.except = try texts(a, args, "except"),
+		}, a);
+
+		var folders: std.StringArrayHashMapUnmanaged(usize) = .empty;
+		var moves: usize = 0;
+		for (plan.steps.items) |step| {
+			if (step.change.op == .made) continue;
+			moves += 1;
+			const entry = try folders.getOrPut(a, if (step.change.op == .trashed) "Trash" else std.fs.path.dirname(step.change.to) orelse "/");
+			entry.value_ptr.* = if (entry.found_existing) entry.value_ptr.* + 1 else 1;
+		}
+		var out: Io.Writer.Allocating = .init(allocator);
+		errdefer out.deinit();
+		try out.writer.print("{{\"plan\":{d},\"action\":\"{s}\",\"risk\":\"{s}\",\"items\":{d},\"folders\":[", .{ plan.id, @tagName(plan.action), if (plan.risky) "risky" else "undoable", moves });
+		for (folders.keys(), folders.values(), 0..) |folder, count, index| {
+			if (index == max_rows) break;
+			try out.writer.print("{s}{{\"to\":{f},\"count\":{d}}}", .{ if (index > 0) "," else "", std.json.fmt(folder, .{}), count });
+		}
+		try out.writer.writeAll("],\"first\":[");
+		var written: usize = 0;
+		for (plan.steps.items) |step| {
+			if (step.change.op == .made and moves > 0) continue;
+			if (written == shown) break;
+			try out.writer.print("{s}{{\"from\":{f},\"to\":{f}}}", .{ if (written > 0) "," else "", std.json.fmt(step.change.from, .{}), std.json.fmt(if (step.change.op == .trashed) "Trash" else step.change.to, .{}) });
+			written += 1;
+		}
+		try out.writer.print("],\"skipped\":{d},\"why\":{f}}}", .{ plan.skipped.items.len, std.json.fmt(plan.skipped.items[0..@min(shown, plan.skipped.items.len)], .{}) });
+		return out.toOwnedSlice();
+	}
+
+	fn callApply(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const id = std.math.cast(u64, json.integer(json.field(args, "plan"))) orelse return error.NoPlan;
+		return outcome(allocator, try self.service.apply(id, std.mem.eql(u8, json.textAt(args, "risk"), "risky"), arena.allocator()));
+	}
+
+	fn callUndo(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const id = std.math.cast(u64, json.integer(json.field(args, "id"))) orelse return error.NothingToUndo;
+		return outcome(allocator, try self.service.undo(id, arena.allocator()));
+	}
+
+	fn callSearch(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const query = std.mem.trim(u8, json.textAt(args, "query"), " ");
+		if (query.len == 0 or query.len > 200) return error.BadQuery;
+		const hits = try (self.launcher orelse return error.NoIndex).findFiles(a, query, limitOf(args, 30));
+		var found: std.ArrayList([]const u8) = .empty;
+		for (hits) |hit| {
+			const path = hit.id["file:".len..];
+			if (self.service.hidden(path) or !proc.exists(self.io, path)) continue;
+			try found.append(a, path);
+		}
+		return std.fmt.allocPrint(allocator, "{{\"paths\":{f}}}", .{std.json.fmt(found.items, .{})});
+	}
+
+	fn callRecent(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const recent = (self.launcher orelse return error.NoIndex).file_search.recent orelse return error.NoIndex;
+		var found: std.ArrayList(struct { path: []const u8, at: i64 }) = .empty;
+		const limit = limitOf(args, 30);
+		for (try recent.latest(a, limit * 4)) |fresh| {
+			if (found.items.len == limit) break;
+			if (self.service.hidden(fresh.path) or !proc.exists(self.io, fresh.path)) continue;
+			try found.append(a, .{ .path = fresh.path, .at = fresh.at });
+		}
+		return std.fmt.allocPrint(allocator, "{{\"items\":{f}}}", .{std.json.fmt(found.items, .{})});
+	}
+
+	fn callList(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = try self.service.resolve(a, json.textAt(args, "path"));
+		if (self.service.hidden(Io.Dir.cwd().realPathFileAlloc(self.io, path, a) catch path)) return error.Protected;
+		var dir = try Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+		defer dir.close(self.io);
+		const Row = struct { name: []const u8, kind: []const u8 };
+		var rows: std.ArrayList(Row) = .empty;
+		var total: usize = 0;
+		var names = dir.iterate();
+		while (try names.next(self.io)) |entry| {
+			if (entry.name[0] == '.' and !json.flag(args, "hidden")) continue;
+			total += 1;
+			if (rows.items.len < 5000) try rows.append(a, .{ .name = try a.dupe(u8, entry.name), .kind = switch (entry.kind) {
+				.directory => "folder",
+				.sym_link => "link",
+				.file => "file",
+				else => "other",
+			} });
+		}
+		std.mem.sort(Row, rows.items, {}, struct {
+			fn less(_: void, x: Row, y: Row) bool {
+				return std.ascii.lessThanIgnoreCase(x.name, y.name);
+			}
+		}.less);
+		return std.fmt.allocPrint(allocator, "{{\"path\":{f},\"total\":{d},\"items\":{f}}}", .{ std.json.fmt(path, .{}), total, std.json.fmt(rows.items[0..@min(max_rows, rows.items.len)], .{}) });
+	}
+
+	fn callInfo(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const spot = try spotmod.Spot.open(self.io, a, try self.service.resolve(a, json.textAt(args, "path")));
+		defer spot.close(self.io);
+		const seen = try spot.identity();
+		self.service.mime.warm();
+		const mime = if (seen.kind == .dir) "inode/directory" else self.service.mime.typeOf(a, spot.name) orelse "application/octet-stream";
+		return std.fmt.allocPrint(allocator, "{{\"path\":{f},\"kind\":\"{s}\",\"size\":{d},\"changed\":{d},\"mime\":{f}}}", .{ std.json.fmt(spot.path, .{}), @tagName(seen.kind), seen.size, @divFloor(seen.mtime_ns, std.time.ns_per_ms), std.json.fmt(mime, .{}) });
+	}
+
+	fn callWatch(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		if (self.service.hidden(path)) return error.Protected;
+		const folder = (try Io.Dir.cwd().statFile(self.io, path, .{})).kind == .directory;
+		var watcher = try watchmod.Watcher.init();
+		defer watcher.close();
+		try watcher.add(if (folder) path else try a.dupeSentinel(u8, std.fs.path.dirname(path) orelse "/", 0));
+		const asked = json.integer(json.field(args, "seconds"));
+		const until = fmt.nowMs(self.io) + 1000 * (if (asked > 0) @min(asked, 60) else 30);
+		var names: std.StringArrayHashMapUnmanaged(void) = .empty;
+		while (names.count() < max_rows) {
+			const left = if (names.count() > 0) settle_ms else until - fmt.nowMs(self.io);
+			if (left <= 0 or (!watcher.pending() and !watcher.wait(@intCast(left)))) break;
+			const name = try watcher.next();
+			if (folder or std.mem.eql(u8, name, std.fs.path.basename(path))) try names.put(a, try a.dupe(u8, name), {});
+			if (fmt.nowMs(self.io) >= until) break;
+		}
+		return std.fmt.allocPrint(allocator, "{{\"path\":{f},\"changed\":{f},\"exists\":{}}}", .{ std.json.fmt(path, .{}), std.json.fmt(names.keys(), .{}), proc.exists(self.io, path) });
+	}
+
+	fn callThumbnail(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		if (self.service.hidden(path)) return error.Protected;
+		const stat = try Io.Dir.cwd().statFile(self.io, path, .{});
+		if (stat.kind != .file) return error.NoThumbnail;
+		const cache = try std.fmt.allocPrint(a, "{s}/thumbnails", .{proc.cacheHome(self.io, a)});
+		return std.fmt.allocPrint(allocator, "{{\"path\":{f}}}", .{std.json.fmt(try thumbnail.get(self.io, a, cache, path, stat.mtime.toSeconds()), .{})});
+	}
+
+	fn callTrashed(self: *Files, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		var mounts = try guardmod.Guard.init(a, self.io, &.{});
+		var items: std.ArrayList(trashmod.Item) = .empty;
+		try service.allTrash(self.io, a, &mounts, self.service.trash, &items);
+		std.mem.sort(trashmod.Item, items.items, {}, struct {
+			fn later(_: void, x: trashmod.Item, y: trashmod.Item) bool {
+				return std.mem.lessThan(u8, y.deleted, x.deleted);
+			}
+		}.later);
+		return std.fmt.allocPrint(allocator, "{{\"total\":{d},\"items\":{f}}}", .{ items.items.len, std.json.fmt(items.items[0..@min(max_rows, items.items.len)], .{}) });
+	}
+};
+
+fn limitOf(args: json.Value, fallback: usize) usize {
+	const limit = json.integer(json.field(args, "limit"));
+	return if (limit > 0) @intCast(@min(limit, max_rows)) else fallback;
+}
+
+fn texts(arena: Allocator, args: json.Value, key: []const u8) ![]const []const u8 {
+	const items = json.listAt(args, key);
+	const out = try arena.alloc([]const u8, items.len);
+	for (items, out) |item, *text| text.* = json.text(item);
+	return out;
+}
+
+fn outcome(allocator: Allocator, result: service.Outcome) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{{\"undo\":{d},\"done\":{d},\"failed\":{d},\"why\":{f}}}", .{ result.undo, result.done, result.failed.len, std.json.fmt(result.failed[0..@min(shown, result.failed.len)], .{}) });
+}

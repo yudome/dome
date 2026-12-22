@@ -1,0 +1,897 @@
+const std = @import("std");
+const exec = @import("../lib/sys/exec.zig");
+const fmt = @import("../lib/text/fmt.zig");
+const guardmod = @import("../lib/fs/guard.zig");
+const localtime = @import("../lib/text/localtime.zig");
+const mimemod = @import("../lib/text/mime.zig");
+const places = @import("../lib/fs/places.zig");
+const proc = @import("../lib/sys/proc.zig");
+const paths = @import("../lib/sys/paths.zig");
+const spotmod = @import("../lib/fs/spot.zig");
+const storemod = @import("store.zig");
+const trashmod = @import("../lib/fs/trash.zig");
+const terms = @import("../lib/text/terms.zig");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const Identity = spotmod.Identity;
+const Spot = spotmod.Spot;
+
+const max_items = 2000;
+const max_plans = 16;
+const plan_ms = 5 * 60_000;
+const many = 20;
+
+extern "c" fn fnmatch(pattern: [*:0]const u8, string: [*:0]const u8, flags: c_int) c_int;
+const match_flags = 4 | 16;
+
+pub const Action = enum { move, copy, rename, duplicate, folder, file, merge, trash, restore, archive, extract, organize };
+pub const By = enum { kind, extension, month, project };
+pub const Rule = struct { match: []const u8, to: []const u8 };
+
+pub const Request = struct {
+	action: Action,
+	paths: []const []const u8 = &.{},
+	to: []const u8 = "",
+	name: []const u8 = "",
+	text: []const u8 = "",
+	by: By = .kind,
+	rules: []const Rule = &.{},
+	except: []const []const u8 = &.{},
+};
+
+const Op = enum { moved, copied, made, wrote, trashed, restored, archived, extracted };
+
+const Change = struct {
+	op: Op,
+	from: []const u8 = "",
+	to: []const u8,
+	dev: u64 = 0,
+	ino: u64 = 0,
+	born_ns: i64 = 0,
+};
+
+const Step = struct {
+	change: Change,
+	seen: Identity = .{},
+	slot: ?trashmod.Slot = null,
+	text: []const u8 = "",
+	sources: []const []const u8 = &.{},
+};
+
+pub const Note = struct { path: []const u8, why: []const u8 };
+
+pub const Plan = struct {
+	id: u64,
+	arena: std.heap.ArenaAllocator,
+	action: Action,
+	made_ms: i64,
+	risky: bool = false,
+	steps: std.ArrayList(Step) = .empty,
+	skipped: std.ArrayList(Note) = .empty,
+
+	fn free(self: *Plan) void {
+		const allocator = self.arena.child_allocator;
+		self.arena.deinit();
+		allocator.destroy(self);
+	}
+};
+
+pub const Outcome = struct { undo: u64 = 0, done: usize = 0, failed: []const Note = &.{} };
+
+const Journal = struct { state: []const u8, items: []const Change };
+
+pub const Files = struct {
+	allocator: Allocator,
+	io: Io,
+	home: []const u8,
+	store: ?*storemod.Store,
+	private: []const []const u8,
+	trash: []const u8,
+	mutex: Io.Mutex = .init,
+	plans: std.ArrayList(*Plan) = .empty,
+	next_plan: u64,
+	mime: mimemod.Mime,
+
+	pub fn init(allocator: Allocator, io: Io, home: []const u8, store: ?*storemod.Store, private: []const []const u8, trash: []const u8) Files {
+		return .{ .allocator = allocator, .io = io, .home = home, .store = store, .private = private, .trash = trash, .next_plan = @intCast(fmt.nowMs(io)), .mime = .init(allocator, io) };
+	}
+
+	pub fn deinit(self: *Files) void {
+		for (self.plans.items) |item| item.free();
+		self.plans.deinit(self.allocator);
+		self.mime.arena.deinit();
+	}
+
+	pub fn resolve(self: *Files, arena: Allocator, text: []const u8) ![]const u8 {
+		const raw = try places.resolve(arena, places.load(self.io, arena), self.home, text);
+		return guardmod.clean(raw, try arena.alloc(u8, raw.len + 1));
+	}
+
+	pub fn hidden(self: *const Files, path: []const u8) bool {
+		for (self.private) |entry| if (guardmod.hasPrefix(path, entry)) return true;
+		return false;
+	}
+
+	pub fn plan(self: *Files, request: Request, arena: Allocator) !*const Plan {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const made = try self.allocator.create(Plan);
+		made.* = .{ .id = self.next_plan, .arena = .init(self.allocator), .action = request.action, .made_ms = fmt.nowMs(self.io) };
+		errdefer made.free();
+		var mounts = try guardmod.Guard.init(self.allocator, self.io, self.private);
+		defer mounts.deinit(self.allocator);
+		var builder: Builder = .{ .files = self, .plan = made, .mounts = &mounts, .arena = made.arena.allocator(), .scratch = arena };
+		try builder.build(request);
+		if (made.steps.items.len > many) made.risky = true;
+		if (self.plans.items.len == max_plans) self.plans.orderedRemove(0).free();
+		try self.plans.append(self.allocator, made);
+		self.next_plan += 1;
+		return made;
+	}
+
+	fn take(self: *Files, id: u64) !*Plan {
+		for (self.plans.items, 0..) |candidate, index| {
+			if (candidate.id != id) continue;
+			_ = self.plans.orderedRemove(index);
+			if (fmt.nowMs(self.io) - candidate.made_ms > plan_ms) {
+				candidate.free();
+				return error.PlanExpired;
+			}
+			return candidate;
+		}
+		return error.NoPlan;
+	}
+
+	pub fn apply(self: *Files, id: u64, accepted_risk: bool, arena: Allocator) !Outcome {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const chosen = try self.take(id);
+		defer chosen.free();
+		if (chosen.risky and !accepted_risk) return error.NeedsConfirm;
+		const store = self.store orelse return error.MemoryUnavailable;
+		if (chosen.steps.items.len == 0) return .{};
+
+		const changes = try arena.alloc(Change, chosen.steps.items.len);
+		for (chosen.steps.items, changes) |step, *change| change.* = step.change;
+		const record = try self.write(store, arena, 0, chosen.action, "running", changes);
+
+		var done: std.ArrayList(Change) = .empty;
+		var failed: std.ArrayList(Note) = .empty;
+		for (chosen.steps.items) |step| {
+			var temp: std.heap.ArenaAllocator = .init(self.allocator);
+			defer temp.deinit();
+			const change = self.run(step, temp.allocator()) catch |err| {
+				try failed.append(arena, .{ .path = try arena.dupe(u8, if (step.change.from.len > 0) step.change.from else step.change.to), .why = @errorName(err) });
+				if (err == error.NoSpaceLeft or err == error.InputOutput) break;
+				continue;
+			};
+			try done.append(arena, change);
+		}
+		_ = try self.write(store, arena, record, chosen.action, if (done.items.len > 0) "done" else "failed", done.items);
+		return .{ .undo = if (done.items.len > 0) record else 0, .done = done.items.len, .failed = failed.items };
+	}
+
+	fn run(self: *Files, step: Step, arena: Allocator) !Change {
+		var change = step.change;
+		if (change.op == .restored) {
+			try trashmod.restore(self.io, arena, change.from, change.to);
+			return change;
+		}
+		if (change.op == .trashed) {
+			const from = try self.checked(arena, step);
+			defer from.close(self.io);
+			try trashmod.put(self.io, arena, from, step.slot.?);
+			return change;
+		}
+		const to = try Spot.exact(arena, change.to);
+		defer to.close(self.io);
+		switch (change.op) {
+			.made => to.dir.createDir(self.io, to.name, .default_dir) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err,
+			.wrote => {
+				var file = to.dir.createFile(self.io, to.name, .{ .exclusive = true }) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err;
+				defer file.close(self.io);
+				try file.writeStreamingAll(self.io, step.text);
+			},
+			.moved => {
+				const from = try self.checked(arena, step);
+				defer from.close(self.io);
+				from.moveTo(to) catch |err| {
+					if (err != error.CrossDevice or step.seen.kind != .file) return err;
+					try from.copyTo(self.io, to);
+					if (!(try from.identity()).same(step.seen)) return error.TargetChanged;
+					try from.dir.deleteFile(self.io, from.name);
+				};
+			},
+			.copied => {
+				const from = try self.checked(arena, step);
+				defer from.close(self.io);
+				try from.copyTo(self.io, to);
+			},
+			.archived => {
+				if (to.identity()) |_| return error.AlreadyExists else |err| if (err != error.NotFound) return err;
+				var argv: std.ArrayList([]const u8) = .empty;
+				try argv.appendSlice(arena, &.{ "tar", "--create", "--auto-compress", "--file", change.to });
+				for (step.sources) |source| try argv.appendSlice(arena, &.{ "--directory", std.fs.path.dirname(source).?, try std.fmt.allocPrint(arena, "./{s}", .{std.fs.path.basename(source)}) });
+				try self.tar(arena, argv.items);
+			},
+			.extracted => {
+				const from = try self.checked(arena, step);
+				defer from.close(self.io);
+				to.dir.createDir(self.io, to.name, .default_dir) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err;
+				try self.tar(arena, &.{ "tar", "--extract", "--no-same-owner", "--no-same-permissions", "--keep-old-files", "--file", change.from, "--directory", change.to });
+			},
+			.trashed, .restored => unreachable,
+		}
+		const now = try to.identity();
+		change.dev = now.dev;
+		change.ino = now.ino;
+		change.born_ns = now.born_ns;
+		return change;
+	}
+
+	fn tar(self: *Files, arena: Allocator, argv: []const []const u8) !void {
+		const result = try exec.run(self.io, arena, argv);
+		if (result.code != 0) return error.ArchiveFailed;
+	}
+
+	fn checked(self: *Files, arena: Allocator, step: Step) !Spot {
+		const from = try Spot.exact(arena, step.change.from);
+		errdefer from.close(self.io);
+		if (!(try from.identity()).same(step.seen)) return error.TargetChanged;
+		return from;
+	}
+
+	pub fn undo(self: *Files, wanted: u64, arena: Allocator) !Outcome {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const store = self.store orelse return error.MemoryUnavailable;
+		const view = store.view();
+		defer view.release();
+		const record = if (wanted != 0) try view.get(wanted) orelse return error.NothingToUndo else blk: {
+			for (try view.timeline(arena, .{ .kinds = .initOne(.action), .app = "files", .limit = storemod.max_results })) |candidate| {
+				if (!std.mem.eql(u8, candidate.app, "files")) continue;
+				const state = (try read(arena, candidate)).state;
+				if (std.mem.eql(u8, state, "done") or std.mem.eql(u8, state, "running")) break :blk candidate;
+			}
+			return error.NothingToUndo;
+		};
+		if (record.kind != .action or !std.mem.eql(u8, record.app, "files")) return error.NothingToUndo;
+		const journal = try read(arena, record);
+		if (journal.items.len == 0) return error.NothingToUndo;
+
+		var left: std.ArrayList(Change) = .empty;
+		var failed: std.ArrayList(Note) = .empty;
+		var done: usize = 0;
+		var at = journal.items.len;
+		while (at > 0) {
+			at -= 1;
+			const change = journal.items[at];
+			var temp: std.heap.ArenaAllocator = .init(self.allocator);
+			defer temp.deinit();
+			self.reverse(change, temp.allocator()) catch |err| {
+				try left.insert(arena, 0, change);
+				try failed.append(arena, .{ .path = change.to, .why = @errorName(err) });
+				continue;
+			};
+			done += 1;
+		}
+		const action = std.meta.stringToEnum(Action, record.title) orelse return error.NothingToUndo;
+		_ = try self.write(store, arena, record.id, action, if (left.items.len == 0 or done == 0) "undone" else "partly undone", left.items);
+		return .{ .undo = record.id, .done = done, .failed = failed.items };
+	}
+
+	fn reverse(self: *Files, change: Change, arena: Allocator) !void {
+		if (change.op == .trashed) {
+			const file = try Spot.exact(arena, change.to);
+			defer file.close(self.io);
+			try sameNode(try file.identity(), change);
+			return trashmod.restore(self.io, arena, change.to, change.from);
+		}
+		const now = try Spot.exact(arena, change.to);
+		defer now.close(self.io);
+		const seen = try now.identity();
+		switch (change.op) {
+			.made => return now.dir.deleteDir(self.io, now.name) catch |err| if (err == error.DirNotEmpty) error.FolderNotEmpty else err,
+			.moved => {
+				try sameNode(seen, change);
+				const back = try Spot.exact(arena, change.from);
+				defer back.close(self.io);
+				now.moveTo(back) catch |err| {
+					if (err != error.CrossDevice or seen.kind != .file) return err;
+					try now.copyTo(self.io, back);
+					try now.dir.deleteFile(self.io, now.name);
+				};
+			},
+			.copied, .wrote, .archived, .extracted, .restored => {
+				if (change.op != .restored) try sameNode(seen, change);
+				var mounts = try guardmod.Guard.init(self.allocator, self.io, &.{});
+				defer mounts.deinit(self.allocator);
+				try trashmod.put(self.io, arena, now, try trashmod.plan(self.io, arena, &mounts, self.trash, now.path, seen.dev, try self.tag(arena, 0)));
+			},
+			.trashed => unreachable,
+		}
+	}
+
+	fn tag(self: *Files, arena: Allocator, index: usize) ![]const u8 {
+		return std.fmt.allocPrint(arena, "{x}-{d}", .{ @as(u64, @intCast(Io.Clock.real.now(self.io).nanoseconds & std.math.maxInt(i64))), index });
+	}
+
+	fn write(self: *Files, store: *storemod.Store, arena: Allocator, id: u64, action: Action, state: []const u8, items: []const Change) !u64 {
+		const now = fmt.nowMs(self.io);
+		var one = [_]storemod.Record{.{
+			.id = id,
+			.kind = .action,
+			.at_ms = now,
+			.zone_min = @intCast(@divTrunc(localtime.offsetAt(now), 60_000)),
+			.app = "files",
+			.title = @tagName(action),
+			.body = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(Journal{ .state = state, .items = items }, .{})}),
+		}};
+		try store.commit(&one);
+		return one[0].id;
+	}
+};
+
+fn read(arena: Allocator, record: storemod.Record) !Journal {
+	return std.json.parseFromSliceLeaky(Journal, arena, record.body, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+}
+
+fn sameNode(seen: Identity, change: Change) !void {
+	if (change.ino == 0 or seen.ino != change.ino or seen.dev != change.dev or seen.born_ns != change.born_ns) return error.TargetChanged;
+}
+
+const Builder = struct {
+	files: *Files,
+	plan: *Plan,
+	mounts: *const guardmod.Guard,
+	arena: Allocator,
+	scratch: Allocator,
+	taken: std.StringHashMapUnmanaged(void) = .empty,
+
+	fn build(self: *Builder, request: Request) !void {
+		switch (request.action) {
+			.move, .copy => {
+				const to = try self.folder(request.to);
+				for (try self.sources(request)) |from| try self.transfer(if (request.action == .move) .moved else .copied, from, try join(self.arena, to, std.fs.path.basename(from)));
+			},
+			.rename => {
+				const from = try self.single(request);
+				if (!plainName(request.name)) return error.BadName;
+				try self.transfer(.moved, from, try join(self.arena, std.fs.path.dirname(from).?, request.name));
+			},
+			.duplicate => for (try self.sources(request)) |from| {
+				for (1..100) |index| {
+					const to = try copyName(self.arena, from, index);
+					if (try self.free(to)) {
+						try self.transfer(.copied, from, to);
+						break;
+					}
+				} else try self.skip(from, "TooManyCopies");
+			},
+			.folder => _ = try self.folder(request.to),
+			.file => {
+				const to = try self.files.resolve(self.arena, request.to);
+				const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
+				try self.add(.{ .change = .{ .op = .wrote, .to = try join(self.arena, dir, std.fs.path.basename(to)) }, .text = try self.arena.dupe(u8, request.text) });
+			},
+			.merge => {
+				const to = try self.folder(request.to);
+				for (try self.sources(request)) |from| try self.merge(from, to, 0);
+			},
+			.trash => for (try self.sources(request), 0..) |from, index| {
+				const seen = try self.see(from) orelse continue;
+				const slot = trashmod.plan(self.files.io, self.arena, self.mounts, self.files.trash, from, seen.dev, try self.files.tag(self.arena, index)) catch {
+					try self.skip(from, "NoTrash");
+					continue;
+				};
+				try self.add(.{ .change = .{ .op = .trashed, .from = from, .to = try slot.file(self.arena), .dev = seen.dev, .ino = seen.ino, .born_ns = seen.born_ns }, .seen = seen, .slot = slot });
+			},
+			.restore => try self.restore(request.paths),
+			.archive => {
+				const from = try self.sources(request);
+				const to = try self.files.resolve(self.arena, request.to);
+				if (std.mem.indexOf(u8, std.fs.path.basename(to), ".tar") == null) return error.ArchiveType;
+				const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
+				for (from) |source| _ = try self.see(source) orelse return error.NotFound;
+				if (from.len == 0) return error.NothingMatches;
+				try self.add(.{ .change = .{ .op = .archived, .to = try join(self.arena, dir, std.fs.path.basename(to)) }, .sources = from });
+			},
+			.extract => {
+				const from = try self.single(request);
+				const seen = try self.see(from) orelse return error.NotFound;
+				const to = try self.files.resolve(self.arena, request.to);
+				const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
+				try self.add(.{ .change = .{ .op = .extracted, .from = from, .to = try join(self.arena, dir, std.fs.path.basename(to)) }, .seen = seen });
+			},
+			.organize => try self.organize(request),
+		}
+	}
+
+	fn single(self: *Builder, request: Request) ![]const u8 {
+		const found = try self.sources(request);
+		if (found.len != 1) return error.NeedsOnePath;
+		return found[0];
+	}
+
+	fn sources(self: *Builder, request: Request) ![]const []const u8 {
+		var out: std.ArrayList([]const u8) = .empty;
+		for (request.paths) |text| {
+			const path = try self.files.resolve(self.arena, text);
+			const base = std.fs.path.basename(path);
+			if (std.mem.indexOfAny(u8, base, "*?[") == null or proc.exists(self.files.io, path)) {
+				try out.append(self.arena, try self.real(path));
+				continue;
+			}
+			const parent = try Io.Dir.cwd().realPathFileAlloc(self.files.io, std.fs.path.dirname(path).?, self.arena);
+			const start = out.items.len;
+			for (try self.children(parent)) |name| if (matches(self.scratch, base, name)) try out.append(self.arena, try join(self.arena, parent, name));
+			if (out.items.len == start) return error.NothingMatches;
+		}
+		var kept: std.ArrayList([]const u8) = .empty;
+		outer: for (out.items) |path| {
+			for (request.except) |pattern| if (matches(self.scratch, pattern, std.fs.path.basename(path))) continue :outer;
+			for (kept.items) |other| if (std.mem.eql(u8, other, path)) continue :outer;
+			try kept.append(self.arena, path);
+		}
+		if (kept.items.len > max_items) return error.TooManyItems;
+		return kept.items;
+	}
+
+	fn children(self: *Builder, path: []const u8) ![]const []const u8 {
+		var dir = try Io.Dir.cwd().openDir(self.files.io, path, .{ .iterate = true });
+		defer dir.close(self.files.io);
+		var out: std.ArrayList([]const u8) = .empty;
+		var names = dir.iterate();
+		while (try names.next(self.files.io)) |entry| {
+			if (out.items.len > max_items * 4) return error.TooManyItems;
+			try out.append(self.arena, try self.arena.dupe(u8, entry.name));
+		}
+		std.mem.sort([]const u8, out.items, {}, struct {
+			fn less(_: void, a: []const u8, b: []const u8) bool {
+				return std.mem.lessThan(u8, a, b);
+			}
+		}.less);
+		return out.items;
+	}
+
+	fn real(self: *Builder, path: []const u8) ![]const u8 {
+		const spot = try Spot.open(self.files.io, self.arena, path);
+		spot.close(self.files.io);
+		return spot.path;
+	}
+
+	fn see(self: *Builder, path: []const u8) !?Identity {
+		if (self.mounts.isRemoveProtected(path) or guardmod.hasPrefix(self.files.home, path)) {
+			try self.skip(path, "Protected");
+			return null;
+		}
+		for (self.mounts.mounts) |mount| if (guardmod.hasPrefix(mount, path)) {
+			try self.skip(path, "MountPoint");
+			return null;
+		};
+		const spot = try Spot.exact(self.arena, path);
+		defer spot.close(self.files.io);
+		const seen = spot.identity() catch |err| {
+			try self.skip(path, @errorName(err));
+			return null;
+		};
+		if (seen.kind == .other) {
+			try self.skip(path, "SpecialFile");
+			return null;
+		}
+		if (!guardmod.hasPrefix(path, self.files.home)) self.plan.risky = true;
+		return seen;
+	}
+
+	fn folder(self: *Builder, text: []const u8) ![]const u8 {
+		const path = try self.files.resolve(self.arena, text);
+		var missing: std.ArrayList([]const u8) = .empty;
+		var at = path;
+		while (!proc.exists(self.files.io, at)) {
+			try missing.append(self.arena, std.fs.path.basename(at));
+			at = std.fs.path.dirname(at) orelse return error.BadPath;
+		}
+		var real_path: []const u8 = try Io.Dir.cwd().realPathFileAlloc(self.files.io, at, self.arena);
+		if ((try Io.Dir.cwd().statFile(self.files.io, real_path, .{})).kind != .directory) return error.NotFolder;
+		if (self.mounts.isRemoveProtected(real_path)) return error.Protected;
+		if (!guardmod.hasPrefix(real_path, self.files.home)) self.plan.risky = true;
+		while (missing.pop()) |name| {
+			real_path = try join(self.arena, real_path, name);
+			if (self.taken.contains(real_path)) continue;
+			try self.taken.put(self.arena, real_path, {});
+			try self.add(.{ .change = .{ .op = .made, .to = real_path } });
+		}
+		if (self.mounts.isRemoveProtected(real_path)) return error.Protected;
+		return real_path;
+	}
+
+	fn free(self: *Builder, path: []const u8) !bool {
+		if (self.taken.contains(path)) return false;
+		if (Io.Dir.cwd().statFile(self.files.io, path, .{ .follow_symlinks = false })) |_| return false else |err| return err == error.FileNotFound;
+	}
+
+	fn transfer(self: *Builder, op: Op, from: []const u8, to: []const u8) !void {
+		if (std.mem.eql(u8, from, to)) return self.skip(from, "SamePlace");
+		if (guardmod.hasPrefix(to, from)) return self.skip(from, "InsideItself");
+		const seen = try self.see(from) orelse return;
+		if (!try self.free(to)) return self.skip(to, "AlreadyExists");
+		try self.taken.put(self.arena, to, {});
+		try self.add(.{ .change = .{ .op = op, .from = from, .to = to, .dev = if (op == .moved) seen.dev else 0, .ino = if (op == .moved) seen.ino else 0, .born_ns = if (op == .moved) seen.born_ns else 0 }, .seen = seen });
+	}
+
+	fn merge(self: *Builder, from: []const u8, to: []const u8, depth: usize) !void {
+		if (depth > 32) return error.TooDeep;
+		if (guardmod.hasPrefix(to, from)) return self.skip(from, "InsideItself");
+		for (try self.children(from)) |name| {
+			const source = try join(self.arena, from, name);
+			const target = try join(self.arena, to, name);
+			const both = isFolder(self.files.io, source) and isFolder(self.files.io, target);
+			if (both) try self.merge(source, target, depth + 1) else try self.transfer(.moved, source, target);
+		}
+	}
+
+	fn restore(self: *Builder, wanted: []const []const u8) !void {
+		var items: std.ArrayList(trashmod.Item) = .empty;
+		try allTrash(self.files.io, self.arena, self.mounts, self.files.trash, &items);
+		for (wanted) |file| {
+			for (items.items) |item| {
+				if (!std.mem.eql(u8, item.file, file)) continue;
+				const parent = std.fs.path.dirname(item.path) orelse break;
+				const to = try join(self.arena, try self.folder(parent), std.fs.path.basename(item.path));
+				if (try self.free(to)) try self.add(.{ .change = .{ .op = .restored, .from = item.file, .to = to } }) else try self.skip(to, "AlreadyExists");
+				break;
+			} else try self.skip(try self.arena.dupe(u8, file), "NotInTrash");
+		}
+	}
+
+	fn organize(self: *Builder, request: Request) !void {
+		if (request.paths.len != 1) return error.NeedsOnePath;
+		const root = try Io.Dir.cwd().realPathFileAlloc(self.files.io, try self.files.resolve(self.arena, request.paths[0]), self.arena);
+		if (std.mem.eql(u8, root, self.files.home)) return error.HomeFolder;
+		var up: ?[]const u8 = root;
+		while (up) |dir| : (up = std.fs.path.dirname(dir)) {
+			if (std.mem.eql(u8, dir, self.files.home)) break;
+			for (project_marks) |mark| if (proc.exists(self.files.io, try join(self.scratch, dir, mark))) return error.ProjectFolder;
+		}
+		self.files.mime.warm();
+		var projects: std.ArrayList([]const u8) = .empty;
+		if (request.by == .project) {
+			const base = if (request.to.len > 0) try self.files.resolve(self.arena, request.to) else root;
+			var dir = try Io.Dir.cwd().openDir(self.files.io, base, .{ .iterate = true });
+			defer dir.close(self.files.io);
+			var names = dir.iterate();
+			while (try names.next(self.files.io)) |item| {
+				if (item.kind == .directory and item.name[0] != '.') try projects.append(self.arena, try self.folder(try join(self.arena, base, item.name)));
+			}
+		}
+		outer: for (try self.children(root)) |name| {
+			if (name[0] == '.') continue;
+			const path = try join(self.arena, root, name);
+			for (request.except) |pattern| if (matches(self.scratch, pattern, name)) {
+				try self.skip(path, "Excepted");
+				continue :outer;
+			};
+			const stat = Io.Dir.cwd().statFile(self.files.io, path, .{ .follow_symlinks = false }) catch continue;
+			if (stat.kind != .file) continue;
+			for (unfinished) |suffix| if (std.ascii.endsWithIgnoreCase(name, suffix)) {
+				try self.skip(path, "StillDownloading");
+				continue :outer;
+			};
+			const target = for (request.rules) |rule| {
+				if (matches(self.scratch, rule.match, name)) break try self.folder(rule.to);
+			} else if (request.by == .project) projectOf(projects.items, name) orelse {
+				try self.skip(path, "NoProject");
+				continue :outer;
+			} else try self.folder(try join(self.arena, root, switch (request.by) {
+				.kind => kindFolder(self.files.mime.typeOf(self.scratch, name) orelse ""),
+				.project => unreachable,
+				.extension => if (std.fs.path.extension(name).len > 1) try std.ascii.allocLowerString(self.arena, std.fs.path.extension(name)[1..]) else "other",
+				.month => try localtime.strftime(self.arena, stat.mtime.toMilliseconds(), localtime.offsetAt(stat.mtime.toMilliseconds()), "%Y-%m"),
+			}));
+			try self.transfer(.moved, path, try join(self.arena, target, name));
+		}
+	}
+
+	fn add(self: *Builder, step: Step) !void {
+		if (self.plan.steps.items.len == max_items) return error.TooManyItems;
+		try self.plan.steps.append(self.arena, step);
+	}
+
+	fn skip(self: *Builder, path: []const u8, why: []const u8) !void {
+		try self.plan.skipped.append(self.arena, .{ .path = path, .why = why });
+	}
+};
+
+fn projectOf(folders: []const []const u8, name: []const u8) ?[]const u8 {
+	var best: ?[]const u8 = null;
+	var best_len: usize = 2;
+	for (folders) |folder| {
+		const wanted = std.fs.path.basename(folder);
+		if (wanted.len > best_len and namesIt(name, wanted)) {
+			best = folder;
+			best_len = wanted.len;
+		}
+	}
+	return best;
+}
+
+fn namesIt(name: []const u8, project: []const u8) bool {
+	var from = terms.of(name);
+	while (true) {
+		var here = from;
+		var wanted = terms.of(project);
+		var some = false;
+		while (wanted.next()) |word| : (some = true) {
+			if (!std.mem.eql(u8, word, here.next() orelse return false)) break;
+		} else return some;
+		_ = from.next() orelse return false;
+	}
+}
+
+const project_marks = [_][]const u8{ ".git", ".hg", "Cargo.toml", "package.json", "pyproject.toml", "go.mod", "CMakeLists.txt", "Makefile", "build.zig" };
+const unfinished = [_][]const u8{ ".part", ".crdownload", ".aria2", ".tmp" };
+
+pub fn allTrash(io: Io, arena: Allocator, mounts: *const guardmod.Guard, trash: []const u8, out: *std.ArrayList(trashmod.Item)) !void {
+	try trashmod.list(io, arena, trash, "", out);
+	for (mounts.mounts) |mount| {
+		try trashmod.list(io, arena, try std.fmt.allocPrint(arena, "{s}/.Trash-{d}", .{ if (mount.len == 1) "" else mount, std.os.linux.getuid() }), mount, out);
+	}
+}
+
+pub fn kindFolder(mime: []const u8) []const u8 {
+	const rows = [_]struct { []const u8, []const u8 }{
+		.{ "image/", "Images" },              .{ "video/", "Videos" },                .{ "audio/", "Music" },
+		.{ "application/pdf", "Documents" },  .{ "application/epub", "Documents" },   .{ "application/msword", "Documents" },
+		.{ "application/rtf", "Documents" },  .{ "text/csv", "Sheets" },              .{ "text/", "Documents" },
+		.{ "application/zip", "Archives" },   .{ "application/gzip", "Archives" },    .{ "application/zstd", "Archives" },
+		.{ "application/vnd.rar", "Archives" }, .{ "application/vnd.efi", "Installers" },
+	};
+	for (rows) |row| if (std.mem.startsWith(u8, mime, row[0])) return row[1];
+	const parts = [_]struct { []const u8, []const u8 }{
+		.{ "spreadsheet", "Sheets" },         .{ "ms-excel", "Sheets" },              .{ "wordprocessing", "Documents" },
+		.{ "opendocument", "Documents" },     .{ "presentation", "Documents" },       .{ "compressed", "Archives" },
+		.{ "x-tar", "Archives" },             .{ "x-xz", "Archives" },                .{ "x-bzip", "Archives" },
+		.{ "cd-image", "Installers" },        .{ "raw-disk-image", "Installers" },    .{ "x-rpm", "Installers" },
+		.{ "debian.binary-package", "Installers" }, .{ "appimage", "Installers" },
+	};
+	for (parts) |part| if (std.mem.indexOf(u8, mime, part[0]) != null) return part[1];
+	return "Other";
+}
+
+fn isFolder(io: Io, path: []const u8) bool {
+	return (Io.Dir.cwd().statFile(io, path, .{ .follow_symlinks = false }) catch return false).kind == .directory;
+}
+
+fn plainName(name: []const u8) bool {
+	return name.len > 0 and name.len <= 255 and std.mem.indexOfAny(u8, name, "/\x00") == null and !std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..");
+}
+
+fn join(arena: Allocator, dir: []const u8, name: []const u8) ![]const u8 {
+	return std.fmt.allocPrint(arena, "{s}/{s}", .{ if (dir.len == 1) "" else dir, name });
+}
+
+fn copyName(arena: Allocator, path: []const u8, index: usize) ![]const u8 {
+	const extension = std.fs.path.extension(path);
+	const stem = path[0 .. path.len - extension.len];
+	return if (index == 1) std.fmt.allocPrint(arena, "{s} copy{s}", .{ stem, extension }) else std.fmt.allocPrint(arena, "{s} copy {d}{s}", .{ stem, index, extension });
+}
+
+fn matches(arena: Allocator, pattern: []const u8, name: []const u8) bool {
+	const wanted = arena.dupeSentinel(u8, pattern, 0) catch return false;
+	const given = arena.dupeSentinel(u8, name, 0) catch return false;
+	return fnmatch(wanted, given, match_flags) == 0;
+}
+
+const Bench = struct {
+	tmp: std.testing.TmpDir,
+	arena: std.heap.ArenaAllocator,
+	root: []const u8,
+	store: *storemod.Store,
+	files: Files,
+
+	fn init(self: *Bench) !void {
+		const io = std.testing.io;
+		self.tmp = std.testing.tmpDir(.{});
+		self.arena = .init(std.testing.allocator);
+		const a = self.arena.allocator();
+		self.root = try self.tmp.dir.realPathFileAlloc(io, ".", a);
+		self.store = try .open(io, std.testing.allocator, try join(a, self.root, "store"), try join(a, self.root, "cache"));
+		const private = try a.alloc([]const u8, 1);
+		private[0] = try join(a, self.root, "store");
+		try self.tmp.dir.createDirPath(io, "home/box");
+		self.files = .init(std.testing.allocator, io, try join(a, self.root, "home"), self.store, private, try join(a, self.root, "data/Trash"));
+	}
+
+	fn deinit(self: *Bench) void {
+		self.files.deinit();
+		self.store.close();
+		self.arena.deinit();
+		self.tmp.cleanup();
+	}
+
+	fn put(self: *Bench, name: []const u8, text: []const u8) !void {
+		try self.tmp.dir.writeFile(std.testing.io, .{ .sub_path = try join(self.arena.allocator(), "home/box", name), .data = text });
+	}
+
+	fn has(self: *Bench, name: []const u8) bool {
+		_ = self.tmp.dir.statFile(std.testing.io, std.fmt.allocPrint(self.arena.allocator(), "home/box/{s}", .{name}) catch return false, .{ .follow_symlinks = false }) catch return false;
+		return true;
+	}
+
+	fn go(self: *Bench, request: Request) !Outcome {
+		const made = try self.files.plan(request, self.arena.allocator());
+		return self.files.apply(made.id, false, self.arena.allocator());
+	}
+
+	fn undo(self: *Bench) !Outcome {
+		return self.files.undo(0, self.arena.allocator());
+	}
+};
+
+test "a preview changes nothing, applies once and undoes exactly" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	for ([_][]const u8{ "one.iso", "two.txt", ".hidden", "three.part" }) |name| try bench.put(name, name);
+	const request: Request = .{ .action = .organize, .paths = &.{"~/box"}, .by = .extension, .except = &.{"*.ISO"} };
+	const made = try bench.files.plan(request, a);
+	try std.testing.expect(!made.risky);
+	try std.testing.expectEqual(@as(usize, 2), made.steps.items.len);
+	try std.testing.expectEqual(@as(usize, 2), made.skipped.items.len);
+	try std.testing.expect(bench.has("two.txt") and !bench.has("txt"));
+	const id = made.id;
+	try std.testing.expectEqual(@as(usize, 2), (try bench.files.apply(id, false, a)).done);
+	try std.testing.expectError(error.NoPlan, bench.files.apply(id, false, a));
+	try std.testing.expect(bench.has("txt/two.txt") and bench.has("one.iso") and bench.has(".hidden") and bench.has("three.part"));
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
+	try std.testing.expect(bench.has("two.txt") and !bench.has("txt"));
+	try std.testing.expectError(error.NothingToUndo, bench.undo());
+	try bench.put("Makefile", "");
+	try std.testing.expectError(error.ProjectFolder, bench.files.plan(request, a));
+}
+
+test "nothing is overwritten and a file changed after the preview is left alone" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	try bench.put("a.txt", "a");
+	try bench.put("b.txt", "b");
+	const taken = try bench.files.plan(.{ .action = .rename, .paths = &.{"~/box/a.txt"}, .name = "b.txt" }, a);
+	try std.testing.expectEqualStrings("AlreadyExists", taken.skipped.items[0].why);
+
+	const made = try bench.files.plan(.{ .action = .move, .paths = &.{"~/box/*.txt"}, .to = "~/box/new" }, a);
+	const id = made.id;
+	try bench.put("a.txt", "changed since");
+	try bench.tmp.dir.createDirPath(std.testing.io, "home/box/new");
+	try bench.put("new/b.txt", "late arrival");
+	const result = try bench.files.apply(id, false, a);
+	try std.testing.expectEqual(@as(usize, 0), result.done);
+	try std.testing.expectEqual(@as(usize, 3), result.failed.len);
+	try std.testing.expect(bench.has("a.txt") and bench.has("b.txt"));
+
+	try std.testing.expectEqual(@as(usize, 1), (try bench.go(.{ .action = .rename, .paths = &.{"~/box/a.txt"}, .name = "c.txt" })).done);
+	try bench.tmp.dir.deleteFile(std.testing.io, "home/box/c.txt");
+	try bench.put("c.txt", "a different file");
+	const back = try bench.undo();
+	try std.testing.expectEqual(@as(usize, 0), back.done);
+	try std.testing.expect(bench.has("c.txt") and !bench.has("a.txt"));
+}
+
+test "a batch that half fails undoes only what it did, even after a restart" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	for ([_][]const u8{ "a.txt", "b.txt", "c.md" }) |name| try bench.put(name, name);
+	const made = try bench.files.plan(.{ .action = .move, .paths = &.{"~/box/*.txt"}, .to = "~/box/new" }, a);
+	try bench.put("b.txt", "changed since");
+	const result = try bench.files.apply(made.id, false, a);
+	try std.testing.expectEqual(@as(usize, 2), result.done);
+	try std.testing.expectEqualStrings("TargetChanged", result.failed[0].why);
+	try std.testing.expect(bench.has("new/a.txt") and bench.has("b.txt") and bench.has("c.md"));
+
+	bench.store.close();
+	bench.store = try .open(std.testing.io, std.testing.allocator, try join(a, bench.root, "store"), try join(a, bench.root, "cache"));
+	bench.files.store = bench.store;
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
+	try std.testing.expect(bench.has("a.txt") and bench.has("b.txt") and !bench.has("new"));
+	try std.testing.expectError(error.NothingToUndo, bench.undo());
+}
+
+test "links, private folders, mounts and system paths are not a way around the rules" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	try bench.put("a.txt", "a");
+	try bench.tmp.dir.symLink(std.testing.io, bench.files.private[0], "home/box/door", .{});
+	try std.testing.expectError(error.Protected, bench.files.plan(.{ .action = .move, .paths = &.{"~/box/a.txt"}, .to = "~/box/door" }, a));
+	const inside = try bench.files.plan(.{ .action = .trash, .paths = &.{ "~/box/door/MANIFEST", "~", "/proc", "/usr/bin/env" } }, a);
+	try std.testing.expectEqual(@as(usize, 0), inside.steps.items.len);
+	try std.testing.expectEqual(@as(usize, 4), inside.skipped.items.len);
+	try bench.tmp.dir.createDirPath(std.testing.io, "out");
+	const outside = try bench.files.plan(.{ .action = .move, .paths = &.{"~/box/a.txt"}, .to = try join(a, bench.root, "out") }, a);
+	try std.testing.expect(outside.risky);
+	try std.testing.expectError(error.NeedsConfirm, bench.files.apply(outside.id, false, a));
+
+	const swapped = try bench.files.plan(.{ .action = .move, .paths = &.{"~/box/a.txt"}, .to = "~/box/real" }, a);
+	try bench.tmp.dir.symLink(std.testing.io, bench.files.private[0], "home/box/real", .{});
+	try std.testing.expectEqual(@as(usize, 0), (try bench.files.apply(swapped.id, false, a)).done);
+	try std.testing.expect(bench.has("a.txt"));
+}
+
+test "copies, merges, new files and archives come and go" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	for ([_][]const u8{ "home/box/src/deep", "home/box/dst/deep" }) |dir| try bench.tmp.dir.createDirPath(std.testing.io, dir);
+	try bench.put("src/x", "x");
+	try bench.put("src/deep/y", "y");
+	try bench.put("dst/deep/z", "z");
+	try bench.put("dst/x", "kept");
+	try std.testing.expectEqual(@as(usize, 1), (try bench.go(.{ .action = .merge, .paths = &.{"~/box/src"}, .to = "~/box/dst" })).done);
+	try std.testing.expect(bench.has("dst/deep/y") and bench.has("dst/deep/z") and bench.has("src/x"));
+	_ = try bench.undo();
+	try std.testing.expect(bench.has("src/deep/y"));
+
+	_ = try bench.go(.{ .action = .duplicate, .paths = &.{"~/box/src"} });
+	try std.testing.expect(bench.has("src copy/deep/y"));
+	_ = try bench.go(.{ .action = .file, .to = "~/box/n/note.md", .text = "hi" });
+	try std.testing.expect(bench.has("n/note.md"));
+	_ = try bench.go(.{ .action = .archive, .paths = &.{"~/box/src"}, .to = "~/box/src.tar.gz" });
+	_ = try bench.go(.{ .action = .extract, .paths = &.{"~/box/src.tar.gz"}, .to = "~/box/out" });
+	try std.testing.expect(bench.has("out/src/deep/y"));
+}
+
+test "files join the project their name mentions and the rest stay" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	for ([_][]const u8{ "Acme", "Acme Site", "ab" }) |name| try bench.tmp.dir.createDirPath(std.testing.io, try join(bench.arena.allocator(), "home/box", name));
+	for ([_][]const u8{ "2026 acme-invoice.pdf", "ACME_site logo.png", "acmeish.txt", "ab.txt" }) |name| try bench.put(name, name);
+	const result = try bench.go(.{ .action = .organize, .paths = &.{"~/box"}, .by = .project });
+	try std.testing.expectEqual(@as(usize, 2), result.done);
+	try std.testing.expect(bench.has("Acme/2026 acme-invoice.pdf") and bench.has("Acme Site/ACME_site logo.png") and bench.has("acmeish.txt") and bench.has("ab.txt"));
+}
+
+test "trash keeps the exact file, lists it for others and brings it back" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	try bench.put("same ñ.txt", "first");
+	_ = try bench.go(.{ .action = .trash, .paths = &.{"~/box/same ñ.txt"} });
+	try bench.put("same ñ.txt", "second");
+	_ = try bench.go(.{ .action = .trash, .paths = &.{"~/box/same ñ.txt"} });
+	try std.testing.expect(!bench.has("same ñ.txt"));
+
+	var mounts = try guardmod.Guard.init(a, std.testing.io, &.{});
+	var items: std.ArrayList(trashmod.Item) = .empty;
+	try allTrash(std.testing.io, a, &mounts, bench.files.trash, &items);
+	var mine: usize = 0;
+	for (items.items) |item| mine += @intFromBool(std.mem.startsWith(u8, item.path, bench.files.home) and item.deleted.len == 19);
+	try std.testing.expectEqual(@as(usize, 2), mine);
+
+	try std.testing.expectEqual(@as(usize, 1), (try bench.undo()).done);
+	try std.testing.expectEqualStrings("second", try bench.tmp.dir.readFileAlloc(std.testing.io, "home/box/same ñ.txt", a, .unlimited));
+	const blocked = try bench.undo();
+	try std.testing.expectEqualStrings("AlreadyExists", blocked.failed[0].why);
+	try std.testing.expectEqualStrings("second", try bench.tmp.dir.readFileAlloc(std.testing.io, "home/box/same ñ.txt", a, .unlimited));
+
+	items = .empty;
+	try allTrash(std.testing.io, a, &mounts, bench.files.trash, &items);
+	const left = for (items.items) |item| {
+		if (std.mem.startsWith(u8, item.path, bench.files.home)) break item.file;
+	} else return error.Lost;
+	try bench.tmp.dir.rename("home/box/same ñ.txt", bench.tmp.dir, "home/box/moved.txt", std.testing.io);
+	try std.testing.expectEqual(@as(usize, 1), (try bench.go(.{ .action = .restore, .paths = &.{left} })).done);
+	try std.testing.expectEqualStrings("first", try bench.tmp.dir.readFileAlloc(std.testing.io, "home/box/same ñ.txt", a, .unlimited));
+
+	_ = try bench.go(.{ .action = .duplicate, .paths = &.{"~/box/moved.txt"} });
+	try std.testing.expect(bench.has("moved copy.txt"));
+	_ = try bench.undo();
+	try std.testing.expect(!bench.has("moved copy.txt") and bench.has("moved.txt"));
+}

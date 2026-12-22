@@ -20,13 +20,15 @@ pub const Hooks = struct {
 	refresh: ?*const fn (ctx: *anyopaque) void = null,
 	command: ?*const fn (ctx: *anyopaque, value: json.Value) void = null,
 	call: ?*const fn (ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) anyerror![]u8 = null,
+	act: ?*const fn (ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, op: json.Value, allocator: Allocator) anyerror![]u8 = null,
 };
 
 pub const Client = struct {
 	fd: i32,
 	connection: *sock.Connection,
 	write_mutex: std.Io.Mutex = .init,
-	alive: bool = true,
+	alive: std.atomic.Value(bool) = .init(true),
+	users: usize = 1,
 	gaze: bool = false,
 	push: bool = true,
 	delta: bool = false,
@@ -76,7 +78,7 @@ pub const Ipc = struct {
 	fn acceptLoop(self: *Ipc, comptime is_vsock: bool) void {
 		while (true) {
 			const fd = (if (is_vsock) self.vsock.?.accept() else self.server.?.accept()) catch continue;
-			self.adopt(fd, if (is_vsock) 4 * 1024 * 1024 else 4096, !is_vsock) catch {
+			self.adopt(fd, if (is_vsock) 4 * 1024 * 1024 else 64 * 1024, !is_vsock) catch {
 				_ = std.os.linux.close(fd);
 			};
 		}
@@ -185,7 +187,12 @@ pub const Ipc = struct {
 			const method = json.textAt(request, "method");
 			const args = json.field(request, "args") orelse json.Value{ .null = {} };
 
-			const result = hook(self.hooks.ctx, target, method, args, arena.allocator()) catch |err| {
+			const op = json.field(request, "op");
+			const outcome = if (op) |value|
+				if (self.hooks.act) |act| act(self.hooks.ctx, target, method, args, value, arena.allocator()) else error.NoActions
+			else
+				hook(self.hooks.ctx, target, method, args, arena.allocator());
+			const result = outcome catch |err| {
 				var out: std.Io.Writer.Allocating = .init(arena.allocator());
 				out.writer.print("{{\"ok\":false,\"error\":\"{s}\"}}", .{@errorName(err)}) catch {};
 				sendLine(self.io, client, out.written());
@@ -216,7 +223,7 @@ pub const Ipc = struct {
 	fn markDead(self: *Ipc, client: *Client) void {
 		self.mutex.lockUncancelable(self.io);
 
-		client.alive = false;
+		client.alive.store(false, .monotonic);
 
 		var index: usize = 0;
 		while (index < self.clients.items.len) : (index += 1) {
@@ -227,6 +234,17 @@ pub const Ipc = struct {
 		}
 
 		self.mutex.unlock(self.io);
+
+		_ = std.os.linux.shutdown(client.fd, std.os.linux.SHUT.RDWR);
+		self.release(client);
+	}
+
+	fn release(self: *Ipc, client: *Client) void {
+		self.mutex.lockUncancelable(self.io);
+		client.users -= 1;
+		const last = client.users == 0;
+		self.mutex.unlock(self.io);
+		if (!last) return;
 
 		_ = std.os.linux.close(client.fd);
 		retire(self.allocator, client, &self.gaze_count);
@@ -259,10 +277,11 @@ pub const Ipc = struct {
 
 		for (self.clients.items) |client| {
 			if (count == targets.len) break;
-			if (!client.alive) continue;
+			if (!client.alive.load(.monotonic)) continue;
 			if (!client.push) continue;
 			if (gaze_only and !client.gaze) continue;
 
+			client.users += 1;
 			targets[count] = client;
 			count += 1;
 		}
@@ -270,7 +289,8 @@ pub const Ipc = struct {
 		self.mutex.unlock(self.io);
 
 		for (targets[0..count]) |client| {
-			if (!client.alive) continue;
+			defer self.release(client);
+			if (!client.alive.load(.monotonic)) continue;
 
 			sendLine(self.io, client, if (client.delta) delta else line);
 		}
@@ -307,7 +327,7 @@ pub fn bodyRev(line: []const u8) ?u64 {
 }
 
 fn drop(client: *Client) void {
-	client.alive = false;
+	client.alive.store(false, .monotonic);
 	_ = std.os.linux.shutdown(client.fd, std.os.linux.SHUT.RDWR);
 }
 
@@ -370,6 +390,41 @@ test "a fresh connection is answered after the commands it sent" {
 
 	const line = (try connection.readLine()) orelse return error.NoReply;
 	try std.testing.expectEqualStrings("{\"rev\":1,\"bumped\":7}", line);
+}
+
+test "a client that leaves during a broadcast outlives it" {
+	const io = std.testing.io;
+	const allocator = std.heap.smp_allocator;
+	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-leave-{d}.sock", .{std.os.linux.getpid()});
+	defer allocator.free(path);
+	const server = try Ipc.init(allocator, io, path, .{ .ctx = @ptrFromInt(1), .snapshot = probeSnapshot });
+	try server.start();
+
+	var buffer: [256]u8 = undefined;
+	var connection = try sock.Connection.connect(path, &buffer);
+	try connection.writeLine(sock.sync);
+	_ = (try connection.readLine()) orelse return error.NoReply;
+
+	const client = server.clients.items[0];
+	while (!client.write_mutex.tryLock()) try io.sleep(.fromMilliseconds(1), .awake);
+	const thread = try std.Thread.spawn(.{}, Ipc.broadcast, .{ server, "{}" });
+	while (client.write_mutex.state.load(.acquire) != .contended) try io.sleep(.fromMilliseconds(1), .awake);
+
+	connection.close();
+	while (true) {
+		server.mutex.lockUncancelable(io);
+		const left = server.clients.items.len;
+		server.mutex.unlock(io);
+		if (left == 0) break;
+		try io.sleep(.fromMilliseconds(1), .awake);
+	}
+	try io.sleep(.fromMilliseconds(50), .awake);
+	server.mutex.lockUncancelable(io);
+	const users = client.users;
+	server.mutex.unlock(io);
+	try std.testing.expectEqual(1, users);
+	client.write_mutex.unlock(io);
+	thread.join();
 }
 
 test "a socket client receives the broadcasts" {

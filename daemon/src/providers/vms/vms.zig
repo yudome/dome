@@ -21,7 +21,9 @@ const audio = @import("audio.zig");
 const inotify = @import("../../lib/sys/watch.zig");
 const images = @import("images.zig");
 const budget = @import("budget.zig");
-const input = @import("input.zig");
+const keys = @import("../../lib/input/keys.zig");
+const stepsmod = @import("../../lib/input/steps.zig");
+const inputmod = @import("../../services/input.zig");
 const meta = @import("meta.zig");
 const cgroup = @import("cgroup.zig");
 const sandbox = @import("sandbox.zig");
@@ -46,6 +48,7 @@ const Vm = struct {
 	disk: []u8,
 	agent: []u8,
 	controller: []const u8 = "agent",
+	takeovers: u64 = 0,
 	harness: []u8,
 	session: []u8,
 	session_title: []u8 = &.{},
@@ -323,15 +326,15 @@ pub const Vms = struct {
 	const verbs = [_]Verb{
 		.{ .spec = .{ .name = "create", .summary = "Create and start a VM", .args = &.{ catalog.s("name"), catalog.s("from"), catalog.s("session"), catalog.s("backend"), catalog.s("agent"), catalog.s("harness"), catalog.i("mem"), catalog.i("cores"), catalog.b("gl"), catalog.b("nvidia") }, .safety = .safe }, .method = "createVm", .wake = false },
 		.{ .spec = .{ .name = "start", .summary = "Boot a stopped VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "startVm", .wake = false },
-		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe }, .method = "listCall", .wake = false },
-		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe }, .method = "doctorCall", .wake = false },
+		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe, .reads = true }, .method = "listCall", .wake = false },
+		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe, .reads = true }, .method = "doctorCall", .wake = false },
 		.{ .spec = .{ .name = "destroy", .summary = "Destroy a VM and delete its files", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "destroyVm", .wake = false },
 		.{ .spec = .{ .name = "stop", .summary = "Shut down a VM", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "stopVm", .wake = false },
 		.{ .spec = .{ .name = "sleep", .summary = "Put a VM to sleep", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "sleepVm", .wake = false },
 		.{ .spec = .{ .name = "park", .summary = "Park a VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "parkVm", .wake = false },
 		.{ .spec = .{ .name = "wake", .summary = "Wake a sleeping VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "wakeVm", .wake = true },
 		.{ .spec = .{ .name = "exec", .summary = "Run a command inside the VM", .args = &.{ catalog.s("name"), catalog.s("cmd"), catalog.a("argv") }, .safety = .confirm }, .method = "execVm", .wake = true },
-		.{ .spec = .{ .name = "state", .summary = "Read the guest state", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "stateVm", .wake = true },
+		.{ .spec = .{ .name = "state", .summary = "Read the guest state", .args = &.{catalog.s("name")}, .safety = .safe, .reads = true }, .method = "stateVm", .wake = true },
 		.{ .spec = .{ .name = "screenshot", .summary = "Capture the VM display to a PNG", .args = &.{ catalog.s("name"), catalog.s("path") }, .safety = .confirm }, .method = "screenshotVm", .wake = true },
 		.{ .spec = .{ .name = "key", .summary = "Send keys to the VM", .args = &.{ catalog.s("name"), catalog.a("keys"), catalog.i("hold") }, .safety = .safe }, .method = "keyVm", .wake = true },
 		.{ .spec = .{ .name = "type", .summary = "Type text in the VM", .args = &.{ catalog.s("name"), catalog.s("text") }, .safety = .safe }, .method = "typeVm", .wake = true },
@@ -348,11 +351,12 @@ pub const Vms = struct {
 		.{ .spec = .{ .name = "ui", .summary = "Open a shell panel inside the VM", .args = &.{ catalog.s("name"), catalog.e("action", &.{ "clipboard", "windows", "launcher" }) }, .safety = .safe }, .method = "uiVm", .wake = false },
 		.{ .spec = .{ .name = "gui", .summary = "Launch an app inside the VM", .args = &.{ catalog.s("name"), catalog.s("app") }, .safety = .safe }, .method = "guiVm", .wake = true },
 		.{ .spec = .{ .name = "config", .summary = "Change VM cores or memory", .args = &.{ catalog.s("name"), catalog.ir("cores", 1, 32), catalog.ir("mem", 512, 65536) }, .safety = .confirm }, .method = "configVm", .wake = false },
+		.{ .spec = .{ .name = "input", .summary = "Run a list of pointer and keyboard steps in the VM", .args = &.{ catalog.s("name"), catalog.a("steps") }, .safety = .safe }, .method = "inputVm", .wake = true },
 		.{ .spec = .{ .name = "scroll", .summary = "Scroll the pointer in the VM", .args = &.{ catalog.s("name"), catalog.ir("dy", -20, 20), catalog.n("x"), catalog.n("y") }, .safety = .safe }, .method = "scrollVm", .wake = true },
 		.{ .spec = .{ .name = "release", .summary = "Return a VM from human to agent control", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "releaseVm", .wake = false },
 		.{ .spec = .{ .name = "push", .summary = "Copy a host file into the VM", .args = &.{ catalog.s("name"), catalog.s("path"), catalog.s("to") }, .safety = .confirm }, .method = "pushVm", .wake = false },
 		.{ .spec = .{ .name = "pull", .summary = "Copy a VM file to the host", .args = &.{ catalog.s("name"), catalog.s("path"), catalog.s("to") }, .safety = .confirm }, .method = "pullVm", .wake = false },
-		.{ .spec = .{ .name = "ui_tree", .summary = "Read the guest UI tree", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "uiTreeVm", .wake = false },
+		.{ .spec = .{ .name = "ui_tree", .summary = "Read the guest UI tree", .args = &.{catalog.s("name")}, .safety = .safe, .reads = true }, .method = "uiTreeVm", .wake = false },
 		.{ .spec = .{ .name = "record", .summary = "Start or stop a VM video recording", .args = &.{ catalog.s("name"), catalog.e("action", &.{ "start", "stop" }), catalog.s("to") }, .safety = .confirm, .hidden = true }, .method = "recordVm", .wake = false },
 		.{ .spec = .{ .name = "run_scenario", .summary = "Run a named VM scenario", .args = &.{catalog.s("scenario")}, .safety = .confirm, .hidden = true }, .method = "scenarioVm", .wake = false },
 	};
@@ -1686,6 +1690,22 @@ pub const Vms = struct {
 		return self.call(method, args, allocator);
 	}
 
+	pub const Identity = struct { human: bool, sandbox: bool, epoch: u64 };
+
+	pub fn identity(self: *Vms, name: []const u8) ?Identity {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		const vm = self.findLocked(name) orelse return null;
+		var hash = std.hash.Wyhash.init(vm.cid);
+		hash.update(vm.name);
+		hash.update(vm.controller);
+		hash.update(std.mem.asBytes(&vm.pid));
+		hash.update(std.mem.asBytes(&vm.init_pid));
+		hash.update(std.mem.asBytes(&vm.takeovers));
+		return .{ .human = std.mem.eql(u8, vm.controller, "human"), .sandbox = vm.sandbox, .epoch = hash.final() };
+	}
+
 	fn humanHolds(self: *Vms, name: []const u8) bool {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -1770,6 +1790,7 @@ pub const Vms = struct {
 
 		const vm = try self.lockVm(name);
 		vm.controller = "human";
+		vm.takeovers += 1;
 		self.touchUsed(vm, fmt.nowMs(self.io));
 		self.allocator.free(self.selected);
 		self.selected = try self.allocator.dupe(u8, vm.name);
@@ -1854,38 +1875,16 @@ pub const Vms = struct {
 	}
 
 	fn scrollVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
+		var steps: std.ArrayList(stepsmod.Step) = .empty;
+		const at = [2]f64{ json.numberAt(args, "x"), json.numberAt(args, "y") };
+		if (at[0] > 0 or at[1] > 0) try stepsmod.move(allocator, &steps, at);
+		const dx = json.integer(json.field(args, "dx"));
 		const dy = json.integer(json.field(args, "dy"));
-		if (dy == 0) return error.MissingArgs;
-
-		const x = json.numberAt(args, "x");
-		const y = json.numberAt(args, "y");
-
-		if (self.sandboxCid(name)) |cid| {
-			const steps: i32 = @intCast(std.math.clamp(dy, -20, 20));
-			var ops: std.ArrayList(sandbox.Op) = .empty;
-			if (x > 0 or y > 0) try ops.append(allocator, .{ .kind = .move, .x = @intFromFloat(@round(x)), .y = @intFromFloat(@round(y)) });
-			for (0..@abs(steps)) |_| try ops.appendSlice(allocator, &.{ .{ .kind = .scroll, .value = if (steps < 0) -1 else 1 }, .{ .kind = .wait, .value = 30 } });
-			try self.sandboxPointer(cid, ops.items, allocator);
-			return std.fmt.allocPrint(allocator, "{{\"scrolled\":{d}}}", .{@abs(steps)});
-		}
-
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-		if (x > 0 or y > 0) try pointer(self.io, client, allocator, x, y, self.screenOf(name));
-
-		const up = dy < 0;
-		var count: usize = @intCast(if (up) -dy else dy);
-		if (count > 20) count = 20;
-
-		for (0..count) |_| {
-			try buttonEvent(client, allocator, if (up) "wheel-up" else "wheel-down", true);
-			try buttonEvent(client, allocator, if (up) "wheel-up" else "wheel-down", false);
-			sleep.ms(30);
-		}
-
-		return std.fmt.allocPrint(allocator, "{{\"scrolled\":{d}}}", .{count});
+		try stepsmod.scroll(allocator, &steps, dx, dy);
+		try self.sendSteps(args, steps.items, allocator);
+		return std.fmt.allocPrint(allocator, "{{\"scrolled\":{d}}}", .{@min(20, @max(@abs(dx), @abs(dy)))});
 	}
+
 
 	fn uiVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
@@ -1946,173 +1945,66 @@ pub const Vms = struct {
 	}
 
 	fn keyVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const keys = json.listAt(args, "keys");
-
-		if (keys.len == 0) return error.MissingArgs;
-
-		const asked = json.integer(json.field(args, "hold"));
-		const hold = std.math.clamp(if (asked == 0) 30 else asked, 10, 10000);
-
-		if (self.sandboxCid(name)) |cid| {
-			const names = try allocator.alloc([]const u8, keys.len);
-			for (keys, 0..) |item, index| names[index] = json.text(item);
-			try self.sandboxRun(cid, try sandbox.keyArgv(allocator, names, hold), allocator);
-			return allocator.dupe(u8, "{\"ok\":true}");
-		}
-
-		var body: std.Io.Writer.Allocating = .init(allocator);
-		const writer = &body.writer;
-		try writer.writeAll("{\"keys\":[");
-
-		for (keys, 0..) |item, index| {
-			if (index > 0) try writer.writeAll(",");
-
-			const key = input.hardwareOf(json.text(item)) orelse blk: {
-				break :blk try std.ascii.allocLowerString(allocator, json.text(item));
-			};
-
-			try writer.writeAll("{\"type\":\"qcode\",\"data\":");
-			try std.json.Stringify.encodeJsonString(key, .{}, writer);
-			try writer.writeAll("}");
-		}
-
-		try writer.print("],\"hold-time\":{d}}}", .{hold});
-
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-		_ = client.execute(allocator, "send-key", body.written()) catch return error.KeyFailed;
-
+		const list = json.listAt(args, "keys");
+		if (list.len == 0) return error.MissingArgs;
+		const names = try allocator.alloc([]const u8, list.len);
+		for (list, names) |item, *name| name.* = json.text(item);
+		var steps: std.ArrayList(stepsmod.Step) = .empty;
+		try stepsmod.chord(allocator, &steps, names, json.integer(json.field(args, "hold")));
+		try self.sendSteps(args, steps.items, allocator);
 		return allocator.dupe(u8, "{\"ok\":true}");
 	}
+
 
 	fn typeVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const text = json.textAt(args, "text");
-
-		if (self.sandboxCid(name)) |cid| {
-			try self.sandboxRun(cid, &.{ "wtype", "--", text }, allocator);
-			return std.fmt.allocPrint(allocator, "{{\"typed\":{d}}}", .{text.len});
-		}
-
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-
-		var count: usize = 0;
-
-		for (text) |char| {
-			const key = input.keyOf(char) orelse continue;
-
-			var body: std.Io.Writer.Allocating = .init(allocator);
-			const writer = &body.writer;
-			try writer.writeAll("{\"keys\":[");
-
-			if (key.shift) try writer.writeAll("{\"type\":\"qcode\",\"data\":\"shift\"},");
-
-			try writer.writeAll("{\"type\":\"qcode\",\"data\":");
-			try std.json.Stringify.encodeJsonString(key.code, .{}, writer);
-			try writer.writeAll("}],\"hold-time\":15}");
-
-			_ = client.execute(allocator, "send-key", body.written()) catch continue;
-			count += 1;
-			sleep.ms(8);
-		}
-
-		return std.fmt.allocPrint(allocator, "{{\"typed\":{d}}}", .{count});
+		const body = json.textAt(args, "text");
+		var steps: std.ArrayList(stepsmod.Step) = .empty;
+		try stepsmod.text(allocator, &steps, body);
+		try self.sendSteps(args, steps.items, allocator);
+		return std.fmt.allocPrint(allocator, "{{\"typed\":{d}}}", .{try std.unicode.utf8CountCodepoints(body)});
 	}
+
 
 	fn clickVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const x = json.numberAt(args, "x");
-		const y = json.numberAt(args, "y");
-		const button = if (std.mem.eql(u8, json.textAt(args, "button"), "right")) "right" else "left";
-
-		if (self.sandboxCid(name)) |cid| {
-			const code = sandbox.buttonCode(button);
-			try self.sandboxPointer(cid, &.{
-				.{ .kind = .move, .x = @intFromFloat(@round(x)), .y = @intFromFloat(@round(y)) },
-				.{ .kind = .wait, .value = 40 },
-				.{ .kind = .down, .value = code },
-				.{ .kind = .wait, .value = 40 },
-				.{ .kind = .up, .value = code },
-			}, allocator);
-			return allocator.dupe(u8, "{\"ok\":true}");
-		}
-
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-
-		try pointer(self.io, client, allocator, x, y, self.screenOf(name));
-		try buttonEvent(client, allocator, button, true);
-		sleep.ms(40);
-		try buttonEvent(client, allocator, button, false);
-
+		var steps: std.ArrayList(stepsmod.Step) = .empty;
+		try stepsmod.move(allocator, &steps, .{ json.numberAt(args, "x"), json.numberAt(args, "y") });
+		try stepsmod.click(allocator, &steps, buttonOf(args), 1);
+		try self.sendSteps(args, steps.items, allocator);
 		return allocator.dupe(u8, "{\"ok\":true}");
 	}
+
 
 	fn moveVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-
-		if (self.sandboxCid(name)) |cid| {
-			try self.sandboxPointer(cid, &.{.{ .kind = .move, .x = @intFromFloat(@round(json.numberAt(args, "x"))), .y = @intFromFloat(@round(json.numberAt(args, "y"))) }}, allocator);
-			return allocator.dupe(u8, "{\"ok\":true}");
-		}
-
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-
-		try pointer(self.io, client, allocator, json.numberAt(args, "x"), json.numberAt(args, "y"), self.screenOf(name));
-
+		try self.sendSteps(args, &.{.{ .move = .{ json.numberAt(args, "x"), json.numberAt(args, "y") } }}, allocator);
 		return allocator.dupe(u8, "{\"ok\":true}");
 	}
+
 
 	fn dragVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
-		const from = [2]f64{ json.numberAt(args, "x"), json.numberAt(args, "y") };
-		const to = [2]f64{ json.numberAt(args, "toX"), json.numberAt(args, "toY") };
-		const steps: usize = @intCast(std.math.clamp(json.integer(json.field(args, "steps")), 0, 200));
-		const button = if (std.mem.eql(u8, json.textAt(args, "button"), "right")) "right" else "left";
-
-		if (self.sandboxCid(name)) |cid| {
-			const code = sandbox.buttonCode(button);
-			const count = if (steps > 0) steps else 16;
-			var ops: std.ArrayList(sandbox.Op) = .empty;
-			try ops.appendSlice(allocator, &.{
-				.{ .kind = .move, .x = @intFromFloat(@round(from[0])), .y = @intFromFloat(@round(from[1])) },
-				.{ .kind = .wait, .value = 40 },
-				.{ .kind = .down, .value = code },
-				.{ .kind = .wait, .value = 60 },
-			});
-			for (1..count + 1) |index| {
-				const at = dragPoint(from, to, index, count);
-				try ops.appendSlice(allocator, &.{ .{ .kind = .move, .x = @intFromFloat(@round(at[0])), .y = @intFromFloat(@round(at[1])) }, .{ .kind = .wait, .value = 16 } });
-			}
-			try ops.appendSlice(allocator, &.{ .{ .kind = .wait, .value = 60 }, .{ .kind = .up, .value = code } });
-			try self.sandboxPointer(cid, ops.items, allocator);
-			return allocator.dupe(u8, "{\"ok\":true}");
-		}
-
-		const client = self.qmpOf(name) orelse return error.NotRunning;
-		const screen = self.screenOf(name);
-
-		try pointer(self.io, client, allocator, from[0], from[1], screen);
-		sleep.ms(40);
-		try buttonEvent(client, allocator, button, true);
-		sleep.ms(60);
-
-		const count = if (steps > 0) steps else 16;
-		for (1..count + 1) |index| {
-			const at = dragPoint(from, to, index, count);
-			try pointer(self.io, client, allocator, at[0], at[1], screen);
-			sleep.ms(16);
-		}
-
-		sleep.ms(60);
-		try buttonEvent(client, allocator, button, false);
-
+		var steps: std.ArrayList(stepsmod.Step) = .empty;
+		try stepsmod.drag(allocator, &steps, .{ json.numberAt(args, "x"), json.numberAt(args, "y") }, .{ json.numberAt(args, "toX"), json.numberAt(args, "toY") }, json.integer(json.field(args, "steps")), buttonOf(args));
+		try self.sendSteps(args, steps.items, allocator);
 		return allocator.dupe(u8, "{\"ok\":true}");
 	}
+
+	fn inputVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
+		try self.sendSteps(args, try stepsmod.parse(allocator, json.listAt(args, "steps")), allocator);
+		return allocator.dupe(u8, "{\"ok\":true}");
+	}
+
+	fn sendSteps(self: *Vms, args: json.Value, steps: []const stepsmod.Step, allocator: Allocator) !void {
+		const name = json.textAt(args, "name");
+		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
+		if (self.sandboxCid(name)) |cid| return self.guestSteps(cid, steps, allocator);
+		const client = self.qmpOf(name) orelse return error.NotRunning;
+		for (steps) |step| if (step == .text) for (step.text) |char| if (keys.keyOf(char) == null) {
+			return self.guestSteps(self.cidOf(name) orelse return error.NotFound, steps, allocator);
+		};
+		var machine: Machine = .{ .vms = self, .client = client, .allocator = allocator, .screen = self.screenOf(name) };
+		defer machine.letGo();
+		for (steps) |step| try machine.run(step, if (humanRequest(args)) "" else name);
+	}
+
 
 	fn waitVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
@@ -2496,17 +2388,20 @@ pub const Vms = struct {
 		if (result.code != 0) return error.InputFailed;
 	}
 
-	fn sandboxPointer(self: *Vms, cid: u32, ops: []const sandbox.Op, allocator: Allocator) !void {
+	fn guestSteps(self: *Vms, cid: u32, steps: []const stepsmod.Step, allocator: Allocator) !void {
 		var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-		const exe = try allocator.dupe(u8, proc.selfExe(self.io, &exe_buffer));
-		try self.sandboxRun(cid, try sandbox.pointerArgv(allocator, exe, ops), allocator);
+		const own = if (self.targetOf(cid) == .path) try allocator.dupe(u8, proc.selfExe(self.io, &exe_buffer)) else "yudaemond";
+		const result = self.guestExec(cid, &.{ own, "input", try inputmod.encode(allocator, steps) }, allocator) catch return error.GuestUnreachable;
+		if (result.code != 0) return error.InputFailed;
 	}
+
 
 	/// The sandbox's nested Hyprland is one window on the host: view moves it
 	/// onto the active workspace and focuses it, release hides it again.
 	fn sandboxView(self: *Vms, name: []const u8, show: bool, allocator: Allocator) ![]u8 {
 		const vm = try self.lockVm(name);
 		vm.controller = if (show) "human" else "agent";
+		if (show) vm.takeovers += 1;
 		self.touchUsed(vm, fmt.nowMs(self.io));
 		const init_pid = vm.init_pid;
 		self.mutex.unlock(self.io);
@@ -2764,8 +2659,7 @@ fn destroyIdleOf(args: json.Value) i64 {
 	return idleDestroyDefault();
 }
 
-fn pointer(io: Io, client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, screen: [2]u32) !void {
-	_ = io;
+fn pointer(client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, screen: [2]u32) !void {
 	const width: f64 = @floatFromInt(if (screen[0] > 0) screen[0] else 2560);
 	const height: f64 = @floatFromInt(if (screen[1] > 0) screen[1] else 1440);
 	const px: i64 = @intFromFloat(@max(0, @min(32767, x / width * 32767.0)));
@@ -2776,11 +2670,6 @@ fn pointer(io: Io, client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, scree
 	try writer.print("{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{d}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{d}}}}}]}}", .{ px, py });
 
 	_ = client.execute(allocator, "input-send-event", body.written()) catch return error.InputFailed;
-}
-
-fn dragPoint(from: [2]f64, to: [2]f64, index: usize, count: usize) [2]f64 {
-	const t: f64 = @as(f64, @floatFromInt(index)) / @as(f64, @floatFromInt(@max(count, 1)));
-	return .{ from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t };
 }
 
 test "stopping a frozen sandbox thaws and reaps its child" {
@@ -2828,13 +2717,90 @@ test "stopping a frozen sandbox thaws and reaps its child" {
 	try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, @enumFromInt(0)));
 }
 
-test "a drag walks from the press point to the release point" {
-	const first = dragPoint(.{ 10, 20 }, .{ 110, 220 }, 1, 4);
-	try std.testing.expectEqual(@as(f64, 35), first[0]);
-	try std.testing.expectEqual(@as(f64, 70), first[1]);
-	const last = dragPoint(.{ 10, 20 }, .{ 110, 220 }, 4, 4);
-	try std.testing.expectEqual(@as(f64, 110), last[0]);
-	try std.testing.expectEqual(@as(f64, 220), last[1]);
+fn buttonOf(args: json.Value) stepsmod.Button {
+	return if (std.mem.eql(u8, json.textAt(args, "button"), "right")) .right else .left;
+}
+
+const Machine = struct {
+	vms: *Vms,
+	client: *qmp.Qmp,
+	allocator: Allocator,
+	screen: [2]u32,
+	at: ?[2]f64 = null,
+	buttons: std.ArrayList(stepsmod.Button) = .empty,
+	pressed: std.ArrayList([]const u8) = .empty,
+
+	fn run(self: *Machine, step: stepsmod.Step, watched: []const u8) !void {
+		if (watched.len > 0 and self.vms.humanHolds(watched)) return error.HumanControl;
+		switch (step) {
+			.move => |to| {
+				try pointer(self.client, self.allocator, to[0], to[1], self.screen);
+				self.at = to;
+			},
+			.by => |by| {
+				const from = self.at orelse return error.NoPosition;
+				try self.run(.{ .move = .{ from[0] + by[0], from[1] + by[1] } }, "");
+			},
+			.down => |button| {
+				try self.buttons.append(self.allocator, button);
+				try buttonEvent(self.client, self.allocator, @tagName(button), true);
+			},
+			.up => |button| {
+				for (self.buttons.items, 0..) |held, index| if (held == button) {
+					_ = self.buttons.orderedRemove(index);
+					break;
+				};
+				try buttonEvent(self.client, self.allocator, @tagName(button), false);
+			},
+			.scroll => |amount| {
+				for ([_]struct { i32, []const u8, []const u8 }{ .{ amount[1], "wheel-up", "wheel-down" }, .{ amount[0], "wheel-left", "wheel-right" } }) |axis| {
+					for (0..@abs(axis[0])) |_| for ([_]bool{ true, false }) |down| try buttonEvent(self.client, self.allocator, if (axis[0] < 0) axis[1] else axis[2], down);
+				}
+			},
+			.press => |sym| {
+				const code = try keys.qcodeOf(self.allocator, sym);
+				try keyEvent(self.client, self.allocator, code, true);
+				try self.pressed.append(self.allocator, code);
+			},
+			.release => |sym| {
+				const code = try keys.qcodeOf(self.allocator, sym);
+				for (self.pressed.items, 0..) |held, index| if (std.mem.eql(u8, held, code)) {
+					_ = self.pressed.orderedRemove(index);
+					break;
+				};
+				try keyEvent(self.client, self.allocator, code, false);
+			},
+			.text => |body| for (body, 0..) |char, index| {
+				if (index % 16 == 0 and watched.len > 0 and self.vms.humanHolds(watched)) return error.HumanControl;
+				const key = keys.keyOf(char) orelse return error.UnsupportedText;
+				if (key.shift) try keyEvent(self.client, self.allocator, "shift", true);
+				defer if (key.shift) keyEvent(self.client, self.allocator, "shift", false) catch {};
+				try keyEvent(self.client, self.allocator, key.code, true);
+				sleep.ms(8);
+				try keyEvent(self.client, self.allocator, key.code, false);
+				sleep.ms(8);
+			},
+			.wait => |ms| {
+				var left = ms;
+				while (left > 0) {
+					const slice = @min(left, 50);
+					sleep.ms(slice);
+					left -= slice;
+					if (watched.len > 0 and self.vms.humanHolds(watched)) return error.HumanControl;
+				}
+			},
+		}
+	}
+
+	fn letGo(self: *Machine) void {
+		for (self.buttons.items) |button| buttonEvent(self.client, self.allocator, @tagName(button), false) catch {};
+		while (self.pressed.pop()) |code| keyEvent(self.client, self.allocator, code, false) catch {};
+	}
+};
+
+fn keyEvent(client: *qmp.Qmp, allocator: Allocator, code: []const u8, down: bool) !void {
+	const body = try std.fmt.allocPrint(allocator, "{{\"events\":[{{\"type\":\"key\",\"data\":{{\"down\":{},\"key\":{{\"type\":\"qcode\",\"data\":{f}}}}}}}]}}", .{ down, std.json.fmt(code, .{}) });
+	_ = client.execute(allocator, "input-send-event", body) catch return error.KeyFailed;
 }
 
 fn buttonEvent(client: *qmp.Qmp, allocator: Allocator, button: []const u8, down: bool) !void {

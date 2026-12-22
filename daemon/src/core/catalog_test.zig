@@ -37,6 +37,11 @@ const media = @import("../providers/desktop/media.zig");
 const calendar = @import("../providers/desktop/calendar.zig");
 const vms = @import("../providers/vms/vms.zig");
 const disk = @import("../providers/disk/disk.zig");
+const actions = @import("../providers/system/actions.zig");
+const host_input = @import("../providers/system/input.zig");
+const speech = @import("../providers/speech/speech.zig");
+const memory = @import("../providers/system/memory.zig");
+const files = @import("../providers/files/files.zig");
 
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -86,6 +91,11 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 	try appendProvider(&list, a, calendar.Calendar);
 	try appendProvider(&list, a, vms.Vms);
 	try appendProvider(&list, a, disk.Disk);
+	try appendProvider(&list, a, actions.Actions);
+	try appendProvider(&list, a, host_input.Input);
+	try appendProvider(&list, a, speech.Speech);
+	try appendProvider(&list, a, memory.Memory);
+	try appendProvider(&list, a, files.Files);
 
 	try catalog.validate(std.testing.allocator, list.items);
 	const body = try catalog.buildJson(list.items, std.testing.allocator);
@@ -138,26 +148,36 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		try std.testing.expect(!json.flag(entry, "hidden"));
 	}
 	const excluded = [_][]const u8{
+		"actions.cancel",
+		"actions.prepare",
 		"ink.stats",
 		"lockscreen.unlock",
-		"lupa.autonomy",
+		"lupa.browse",
 		"lupa.confirm",
-		"lupa.cursor",
-		"lupa.ink",
-		"lupa.invoke",
-		"lupa.kill",
 		"lupa.listen",
-		"lupa.memory_export",
-		"lupa.memory_forget",
-		"lupa.memory_forget_all",
-		"lupa.memory_pause",
-		"lupa.memory_resume",
+		"lupa.model",
+		"lupa.open",
 		"lupa.send",
-		"lupa.state",
 		"lupa.stop",
-		"lupa.tool",
+		"memory.add",
+		"memory.correct",
+		"memory.export",
+		"memory.forget",
+		"memory.get",
+		"memory.import",
+		"memory.list",
+		"memory.pin",
+		"memory.search",
+		"memory.stats",
 		"network.inject",
 		"settings.set",
+		"speech.cancel",
+		"speech.insert",
+		"speech.listen",
+		"speech.pause",
+		"speech.resume",
+		"speech.stop",
+		"speech.take",
 		"vms.record",
 		"vms.run_scenario",
 		"wallpaper.stats",
@@ -267,4 +287,81 @@ test "dispatch only reaches table commands and catalogue lists exactly those" {
 	try std.testing.expectEqualStrings("safe", json.textAt(entries[0], "safety"));
 	try std.testing.expectEqualStrings("probe.pong", json.textAt(entries[1], "name"));
 	try std.testing.expectEqualStrings("confirm", json.textAt(entries[1], "safety"));
+}
+
+const Mixed = struct {
+	last: []const u8 = "",
+
+	pub const commands = [_]catalog.Command(Mixed){
+		.{ .spec = .{ .name = "open", .summary = "Open", .args = &.{catalog.s("open")}, .safety = .safe }, .run = cmdOpen },
+		.{ .spec = .{ .name = "default", .summary = "Default", .args = &.{catalog.s("id")}, .safety = .safe }, .run = cmdDefault },
+	};
+	pub const calls = [_]catalog.Call(Mixed){
+		.{ .spec = .{ .name = "read", .summary = "Read", .args = &.{}, .safety = .safe }, .run = callRead },
+	};
+
+	fn cmdOpen(self: *Mixed, value: json.Value) void {
+		self.last = json.textAt(value, "open");
+	}
+
+	fn cmdDefault(self: *Mixed, value: json.Value) void {
+		self.last = json.textAt(json.field(value, "default").?, "id");
+	}
+
+	fn callRead(_: *Mixed, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		return allocator.dupe(u8, "1");
+	}
+
+	pub fn render(_: *Mixed, writer: *Writer) !void {
+		try writer.writeAll("{}");
+	}
+};
+
+test "a call with the catalogue's own argument shape reaches a command" {
+	var mixed: Mixed = .{};
+	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	defer hub.providers.deinit(std.testing.allocator);
+	try hub.add(hubmod.Provider.of(Mixed, "mixed", &mixed));
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	for ([_][3][]const u8{
+		.{ "open", "{\"open\":\"firefox\"}", "firefox" },
+		.{ "open", "\"ghostty\"", "ghostty" },
+		.{ "default", "{\"id\":\"sink\"}", "sink" },
+	}) |case| {
+		const args = (try json.parse(a, case[1])).value;
+		try std.testing.expect(try hub.call("mixed", case[0], args, a) == null);
+		hub.command(try hubmod.Hub.asCommand("mixed", case[0], args, a));
+		try std.testing.expectEqualStrings(case[2], mixed.last);
+	}
+	try std.testing.expectEqualStrings("1", (try hub.call("mixed", "read", .null, a)).?);
+	try std.testing.expectError(error.UnknownMethod, hub.call("mixed", "nope", .null, a));
+}
+
+const Contract = struct {
+	pub const calls = [_]catalog.Call(Contract){
+		.{ .spec = .{ .name = "search", .summary = "Search \"quoted\"", .args = &.{catalog.s("query")}, .safety = .safe, .reads = true }, .run = none },
+		.{ .spec = .{ .name = "bounds", .summary = "Ranges", .args = &.{ catalog.ir("steps", 0, 200), catalog.ir("least", 1, null), catalog.nr("most", null, 0.5), catalog.opt(catalog.nr("level", 0, 1)) }, .safety = .safe }, .run = none },
+		.{ .spec = .{ .name = "dns", .summary = "Per value rules", .args = &.{ catalog.ev("action", &.{ "show", "set" }, &.{"set"}), catalog.opt(catalog.e("mode", &.{ "a", "b" })) }, .safety = .confirm }, .run = none },
+		.{ .spec = .{ .name = "clean", .summary = "Confirm flag", .args = &.{ catalog.a("paths"), catalog.b("confirm") }, .safety = .confirm }, .run = none },
+		.{ .spec = .{ .name = "shapes", .summary = "Every kind", .args = &.{ catalog.o("layout"), catalog.any("value"), catalog.opt(catalog.n("ratio")), catalog.opt(catalog.i("count")) }, .safety = .safe }, .run = none },
+		.{ .spec = .{ .name = "secret", .summary = "Hidden", .args = &.{}, .safety = .safe, .hidden = true }, .run = none },
+	};
+
+	fn none(_: *Contract, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		return allocator.dupe(u8, "{}");
+	}
+
+	pub fn render(_: *Contract, writer: *Writer) !void {
+		try writer.writeAll("{}");
+	}
+};
+
+test "the catalogue fixture the agent client is tested against is what the daemon writes" {
+	var contract: Contract = .{};
+	const body = try catalog.buildJson(&[_]hubmod.Provider{hubmod.Provider.of(Contract, "disk", &contract)}, std.testing.allocator);
+	defer std.testing.allocator.free(body);
+	try std.testing.expectEqualStrings(std.mem.trim(u8, @embedFile("fixtures/catalog.json"), "\n"), body);
 }

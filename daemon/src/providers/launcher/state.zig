@@ -110,29 +110,6 @@ pub fn formatSaved(allocator: Allocator, items: []const Saved) ![]u8 {
 	return out.toOwnedSlice(allocator);
 }
 
-pub fn parseTerminal(body: []const u8) []const u8 {
-	var name: []const u8 = "";
-
-	var lines = std.mem.splitScalar(u8, body, '\n');
-	while (lines.next()) |raw| {
-		const line = std.mem.trim(u8, raw, " \t\r");
-
-		if (!std.mem.startsWith(u8, line, "terminal")) continue;
-
-		const at = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-
-		var value = std.mem.trim(u8, line[at + 1 ..], " \t");
-		while (value.len > 0 and (value[0] == '"' or value[0] == '\'')) value = value[1..];
-
-		const stop = std.mem.indexOfAny(u8, value, " \t\"'") orelse value.len;
-		value = value[0..stop];
-
-		if (value.len > 0) name = value;
-	}
-
-	return name;
-}
-
 test "history moves a repeat to the end, skips blanks and multi-line, and round-trips" {
 	const allocator = std.testing.allocator;
 
@@ -212,10 +189,4 @@ test "saved entries parse with a name-only fallback and round-trip" {
 	const text = try formatSaved(allocator, saved.items);
 	defer allocator.free(text);
 	try std.testing.expectEqualStrings("ls\tls\nbuild\tmake -j", text);
-}
-
-test "terminal name is read from the last terminal assignment" {
-	try std.testing.expectEqualStrings("foot", parseTerminal("terminal = \"foot --x\"\n"));
-	try std.testing.expectEqualStrings("kitty", parseTerminal("terminal = 'foot'\nterminal = kitty\n"));
-	try std.testing.expectEqualStrings("", parseTerminal("other = 1\n"));
 }

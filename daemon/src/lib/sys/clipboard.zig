@@ -20,6 +20,61 @@ pub fn copyImage(io: Io, png: []const u8) void {
 	send(io, image_argv, png);
 }
 
+pub const Kept = struct { kind: []const u8 = "", data: []const u8 = "" };
+
+pub fn keep(io: Io, arena: Allocator) !Kept {
+	const listed = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
+	if (listed.code != 0) return .{};
+	const kind = best(listed.out);
+	const got = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
+	if (got.code != 0) return error.ClipboardNotKept;
+	return .{ .kind = kind, .data = got.out };
+}
+
+pub fn readText(io: Io, arena: Allocator) ![]const u8 {
+	const listed = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
+	if (listed.code != 0) return "";
+	const kind = try readable(listed.out);
+	const got = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
+	if (got.code != 0 or !std.unicode.utf8ValidateSlice(got.out)) return error.ClipboardNotText;
+	return got.out;
+}
+
+fn readable(types: []const u8) ![]const u8 {
+	if (std.mem.indexOf(u8, types, "x-kde-passwordManagerHint") != null) return error.ClipboardIsSecret;
+	const kind = best(types);
+	if (std.mem.eql(u8, kind, "UTF8_STRING") or std.mem.startsWith(u8, kind, "text/")) return kind;
+	return error.ClipboardNotText;
+}
+
+test "only plain text that no password manager marked can be read" {
+	try std.testing.expectEqualStrings("text/plain", try readable("text/plain\nSTRING\n"));
+	try std.testing.expectError(error.ClipboardNotText, readable("image/png\n"));
+	try std.testing.expectError(error.ClipboardIsSecret, readable("text/plain\nx-kde-passwordManagerHint\n"));
+}
+
+fn best(types: []const u8) []const u8 {
+	for ([_][]const u8{ "text/uri-list", "image/png", "text/plain;charset=utf-8", "UTF8_STRING", "text/plain" }) |wanted| {
+		var lines = std.mem.tokenizeScalar(u8, types, '\n');
+		while (lines.next()) |line| if (std.mem.eql(u8, line, wanted)) return wanted;
+	}
+	var lines = std.mem.tokenizeScalar(u8, types, '\n');
+	return lines.next() orelse "text/plain";
+}
+
+pub fn lend(io: Io, text: []const u8) void {
+	send(io, &.{ "wl-copy", "--sensitive", "--type", "text/plain;charset=utf-8" }, text);
+}
+
+pub fn giveBack(io: Io, arena: Allocator, lent: []const u8, kept: Kept) !bool {
+	const now = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline" }, .{ .limit = decode_limit });
+	if (now.code != 0 or !std.mem.eql(u8, now.out, lent)) return false;
+	if (kept.kind.len == 0) {
+		_ = try exec.run(io, arena, &.{ "wl-copy", "--clear" });
+	} else send(io, &.{ "wl-copy", "--type", kept.kind }, kept.data);
+	return true;
+}
+
 pub fn copyDetached(allocator: Allocator, io: Io, text: []const u8) void {
 	detachOwned(io, allocator, text, copyOwned);
 }
@@ -193,6 +248,12 @@ fn testScript(tmp: *std.testing.TmpDir, name: []const u8, body: []const u8) ![]u
 	const len = try tmp.dir.realPathFile(io, name, &buffer);
 
 	return std.testing.allocator.dupe(u8, buffer[0..len]);
+}
+
+test "files and images outrank their text form" {
+	try std.testing.expectEqualStrings("text/uri-list", best("text/plain\ntext/uri-list\n"));
+	try std.testing.expectEqualStrings("image/png", best("text/html\nimage/png\n"));
+	try std.testing.expectEqualStrings("application/x-odd", best("application/x-odd\n"));
 }
 
 test "the clipboard receives the whole text on its stdin" {

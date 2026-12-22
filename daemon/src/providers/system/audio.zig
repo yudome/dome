@@ -326,7 +326,7 @@ pub const Audio = struct {
 
 	fn follow(self: *Audio) void {
 		var child = exec.spawn(self.io, .{
-			.argv = &.{ "stdbuf", "-oL", "pactl", "subscribe" },
+			.argv = &.{ "setpriv", "--pdeathsig", "TERM", "stdbuf", "-oL", "pactl", "subscribe" },
 			.stdin = .ignore,
 			.stdout = .pipe,
 			.stderr = .ignore,
@@ -831,6 +831,14 @@ pub const Audio = struct {
 		self.dirty.store(true, .monotonic);
 	}
 
+	pub fn microphones(self: *Audio, allocator: Allocator) ![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try deviceList(arena.allocator(), self.nodes.items, false, self.source), .{})});
+	}
+
 	pub fn render(self: *Audio, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -921,6 +929,7 @@ fn deviceList(arena: Allocator, nodes: []const Node, sink: bool, active: i64) ![
 
 	for (nodes) |node| {
 		if (node.is_stream or node.is_sink != sink) continue;
+		if (std.mem.startsWith(u8, node.class, "Midi/")) continue;
 		if (std.mem.startsWith(u8, node.name, "yudae-")) continue;
 
 		try list.append(arena, .{

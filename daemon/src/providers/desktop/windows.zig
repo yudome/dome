@@ -8,6 +8,12 @@ const paths = @import("../../lib/sys/paths.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const exec = @import("../../lib/sys/exec.zig");
+const launching = @import("../../services/launch.zig");
+const programs = @import("../../services/programs.zig");
+
+const open_step_ms = 125;
+const open_checks = 48;
+const handed_checks = 8;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -39,11 +45,6 @@ const Out = struct {
 	focus: i64,
 };
 
-const Desktop = struct {
-	exec: []const u8,
-	terminal: bool,
-};
-
 pub const Windows = struct {
 	allocator: Allocator,
 	io: Io,
@@ -65,6 +66,10 @@ pub const Windows = struct {
 		return self;
 	}
 
+	pub const calls = [_]catalog.Call(Windows){
+		.{ .spec = .{ .name = "list", .summary = "Open windows with id, class, title and place", .args = &.{}, .safety = .safe, .reads = true }, .run = callList },
+	};
+
 	pub const commands = [_]catalog.Command(Windows){
 		.{ .spec = .{ .name = "query", .summary = "Filter the window list", .args = &.{catalog.s("query")}, .safety = .safe }, .run = cmdQuery },
 		.{ .spec = .{ .name = "focus", .summary = "Focus a window by address", .args = &.{catalog.s("focus")}, .safety = .safe }, .run = cmdFocus },
@@ -73,6 +78,14 @@ pub const Windows = struct {
 
 	pub fn provider(self: *Windows) hubmod.Provider {
 		return hubmod.Provider.of(Windows, "windows", self);
+	}
+
+	fn callList(self: *Windows, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		var out: std.ArrayList(hypr.Client) = .empty;
+		for (try hypr.clients(self.io, arena.allocator())) |value| if (hypr.Client.of(value)) |client| try out.append(arena.allocator(), client);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(out.items, .{})});
 	}
 
 	fn cmdQuery(self: *Windows, value: json.Value) void {
@@ -170,6 +183,16 @@ pub const Windows = struct {
 		self.hub.publish();
 	}
 
+	pub fn has(self: *Windows, address: []const u8) bool {
+		const bare = if (std.mem.startsWith(u8, address, "0x")) address[2..] else address;
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		for (self.list) |window| {
+			if (std.mem.eql(u8, if (std.mem.startsWith(u8, window.address, "0x")) window.address[2..] else window.address, bare)) return true;
+		}
+		return false;
+	}
+
 	pub fn focus(self: *Windows, address: []const u8) void {
 		if (address.len == 0) return;
 
@@ -259,94 +282,44 @@ pub const Windows = struct {
 
 		const allocator = arena.allocator();
 		const app_id = if (std.mem.startsWith(u8, id, "app:")) id["app:".len..] else id;
-		const desktop = self.desktopEntry(allocator, app_id) orelse return;
-
-		var argv: std.ArrayListUnmanaged([]const u8) = .empty;
-		argv.appendSlice(allocator, &.{ "systemd-run", "--user", "--scope", "--collect", "--quiet", "--" }) catch return;
-
-		if (desktop.terminal) {
-			const terminal = self.terminalName(allocator) orelse return;
-			const quoted = shellQuote(allocator, desktop.exec) catch return;
-			const line = std.fmt.allocPrint(allocator, "{s} -e sh -c {s}", .{ terminal, quoted }) catch return;
-
-			argv.appendSlice(allocator, &.{ "sh", "-c", line }) catch return;
-		} else {
-			argv.appendSlice(allocator, &.{ "sh", "-c", desktop.exec }) catch return;
-		}
-
-		var child = exec.spawn(self.io, .{
-			.argv = argv.items,
-			.stdin = .ignore,
-			.stdout = .ignore,
-			.stderr = .ignore,
-		}) catch return;
-
-		_ = child.wait(self.io) catch {};
+		const dirs = launching.appDirs(self.io, allocator) catch return;
+		const found = launching.find(self.io, allocator, dirs, app_id) catch return;
+		const argv = launching.command(allocator, found, .{}, programs.get(self.io, allocator, .terminal)) catch return;
+		exec.detach(self.io, argv) catch return;
 	}
 
-	fn terminalName(self: *Windows, allocator: Allocator) ?[]const u8 {
-		const path = std.fmt.allocPrint(allocator, "{s}/.config/hypr/session/programs.lua", .{proc.home(self.io, self.allocator)}) catch return null;
-		const body = proc.readFile(self.io, allocator, path) catch return null;
+	pub const Opened = struct { state: enum { window, handed_over, waiting }, window: []const u8 = "", title: []const u8 = "" };
 
-		return programValue(body, "terminal");
-	}
-
-	fn desktopEntry(self: *Windows, allocator: Allocator, id: []const u8) ?Desktop {
-		const file = std.fmt.allocPrint(allocator, "{s}.desktop", .{id}) catch return null;
-		const path = self.desktopPath(allocator, file) orelse return null;
-		const body = proc.readFile(self.io, allocator, path) catch return null;
-
-		var line_exec: []const u8 = "";
-		var terminal = false;
-		var in_entry = false;
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-
-		while (lines.next()) |raw| {
-			const line = std.mem.trim(u8, raw, " \t\r");
-			if (line.len == 0 or line[0] == '#') continue;
-
-			if (line[0] == '[') {
-				in_entry = std.mem.eql(u8, line, "[Desktop Entry]");
-				continue;
+	pub fn open(self: *Windows, arena: Allocator, argv: []const []const u8) !Opened {
+		self.refresh();
+		const before = try self.addresses(arena);
+		const running = try launching.Running.start(self.io, self.allocator, argv);
+		defer running.release();
+		var idle: usize = 0;
+		for (0..open_checks) |_| {
+			sleep.ms(open_step_ms);
+			self.refresh();
+			for (try self.addresses(arena)) |now| {
+				for (before) |old| {
+					if (std.mem.eql(u8, old.address, now.address)) break;
+				} else return .{ .state = .window, .window = now.address, .title = now.title };
 			}
-
-			if (!in_entry) continue;
-
-			const at = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-			const key = std.mem.trim(u8, line[0..at], " \t");
-			const value = std.mem.trim(u8, line[at + 1 ..], " \t");
-
-			if (std.mem.eql(u8, key, "Exec")) line_exec = value;
-			if (std.mem.eql(u8, key, "Terminal")) terminal = std.mem.eql(u8, value, "true");
+			const code = running.code.load(.acquire);
+			if (code > 0) return error.LaunchFailed;
+			if (code == 0) idle += 1;
+			if (idle == handed_checks) return .{ .state = .handed_over };
 		}
-
-		if (line_exec.len == 0) return null;
-
-		return .{ .exec = exec.line(allocator, line_exec) catch return null, .terminal = terminal };
+		return .{ .state = .waiting };
 	}
 
-	fn desktopPath(self: *Windows, allocator: Allocator, file: []const u8) ?[]const u8 {
-		const home = proc.home(self.io, self.allocator);
-		const user = std.fmt.allocPrint(allocator, "{s}/.local/share/applications", .{home}) catch return null;
-		if (findFile(self.io, allocator, user, file, 0)) |path| return path;
+	const Seen = struct { address: []const u8, title: []const u8 };
 
-		const flatpak_user = std.fmt.allocPrint(allocator, "{s}/.local/share/flatpak/exports/share/applications", .{home}) catch return null;
-		if (findFile(self.io, allocator, flatpak_user, file, 0)) |path| return path;
-
-		if (findFile(self.io, allocator, "/var/lib/flatpak/exports/share/applications", file, 0)) |path| return path;
-
-		const data_dirs = proc.env(self.io, self.allocator, "XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
-		var dirs = std.mem.splitScalar(u8, data_dirs, ':');
-
-		while (dirs.next()) |dir| {
-			if (dir.len == 0) continue;
-
-			const path = std.fmt.allocPrint(allocator, "{s}/applications", .{dir}) catch continue;
-			if (findFile(self.io, allocator, path, file, 0)) |found| return found;
-		}
-
-		return null;
+	fn addresses(self: *Windows, arena: Allocator) ![]const Seen {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const out = try arena.alloc(Seen, self.list.len);
+		for (self.list, out) |window, *pair| pair.* = .{ .address = try arena.dupe(u8, window.address), .title = try arena.dupe(u8, window.title) };
+		return out;
 	}
 
 	pub fn render(self: *Windows, writer: *Writer) !void {
@@ -392,76 +365,6 @@ fn matches(text: []const u8, needle: []const u8) bool {
 	}
 
 	return false;
-}
-
-fn findFile(io: Io, allocator: Allocator, dir_path: []const u8, file: []const u8, depth: usize) ?[]const u8 {
-	var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return null;
-	defer dir.close(io);
-
-	var it = dir.iterate();
-
-	while (it.next(io) catch null) |item| {
-		const child = std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir_path, item.name }) catch continue;
-
-		if (item.kind == .directory) {
-			if (depth < 4) {
-				if (findFile(io, allocator, child, file, depth + 1)) |path| return path;
-			}
-			continue;
-		}
-
-		if (item.kind != .file and item.kind != .sym_link) continue;
-		if (!std.mem.eql(u8, item.name, file)) continue;
-
-		return child;
-	}
-
-	return null;
-}
-
-fn shellQuote(allocator: Allocator, text: []const u8) ![]const u8 {
-	var out: std.ArrayList(u8) = .empty;
-
-	try out.append(allocator, '\'');
-
-	for (text) |byte| {
-		if (byte == '\'') {
-			try out.appendSlice(allocator, "'\\''");
-			continue;
-		}
-
-		try out.append(allocator, byte);
-	}
-
-	try out.append(allocator, '\'');
-
-	return out.toOwnedSlice(allocator);
-}
-
-fn programValue(body: []const u8, key: []const u8) ?[]const u8 {
-	var name: ?[]const u8 = null;
-	var lines = std.mem.splitScalar(u8, body, '\n');
-
-	while (lines.next()) |raw| {
-		const line = std.mem.trim(u8, raw, " \t\r");
-		if (!std.mem.startsWith(u8, line, key)) continue;
-
-		const at = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-		var value = std.mem.trimStart(u8, line[at + 1 ..], " \t");
-
-		if (value.len > 0 and (value[0] == '"' or value[0] == '\'')) {
-			const quote = value[0];
-			value = value[1..];
-			value = value[0 .. std.mem.indexOfScalar(u8, value, quote) orelse value.len];
-		} else {
-			const stop = std.mem.indexOfScalar(u8, value, ',') orelse value.len;
-			value = std.mem.trimEnd(u8, value[0..stop], " \t");
-		}
-
-		if (value.len > 0) name = value;
-	}
-
-	return name;
 }
 
 pub fn commandWord(title: []const u8) []const u8 {
@@ -665,28 +568,6 @@ test "windows on another version of a slot are dropped" {
 	try std.testing.expectEqualStrings("firefox", list[0].app_id);
 	try std.testing.expectEqualStrings("nvim", list[1].app_id);
 	try std.testing.expectEqual(@as(i64, 1), list[1].slot);
-}
-
-test "a shell word survives a single quote in the exec line" {
-	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-	defer arena.deinit();
-
-	const quoted = try shellQuote(arena.allocator(), "sh -c 'hi'");
-	try std.testing.expectEqualStrings("'sh -c '\\''hi'\\'''", quoted);
-}
-
-test "the terminal command keeps the arguments after its name" {
-	const body =
-		\\return {
-		\\    terminal       = "alacritty msg -s $XDG_RUNTIME_DIR/alacritty.sock create-window",
-		\\    -- terminal    = "footclient",
-		\\}
-	;
-
-	try std.testing.expectEqualStrings(
-		"alacritty msg -s $XDG_RUNTIME_DIR/alacritty.sock create-window",
-		programValue(body, "terminal").?,
-	);
 }
 
 test "the change check notices a retitled window" {

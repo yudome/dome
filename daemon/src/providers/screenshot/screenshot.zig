@@ -24,6 +24,7 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const capture_timeout_ms: u32 = 5000;
+const kept_frames = 8;
 const select_timeout_ms: c_int = 120_000;
 
 const fallback_ink_dim: color.Rgb = .{ 0x10, 0x10, 0x10 };
@@ -152,6 +153,7 @@ pub const Screenshot = struct {
 	hub: *Hub,
 	notes: ?Notes = null,
 	mutex: Io.Mutex = .init,
+	frames: std.atomic.Value(u32) = .init(0),
 	runner: looper.Loop = .{ .interval_ms = 0 },
 	pending: std.atomic.Value(u8) = .init(0),
 	latest: ?Latest = null,
@@ -177,6 +179,10 @@ pub const Screenshot = struct {
 		self.* = .{ .allocator = allocator, .io = io, .hub = hub };
 		return self;
 	}
+
+	pub const calls = [_]catalog.Call(Screenshot){
+		.{ .spec = .{ .name = "frame", .summary = "Capture one window for local perception", .args = &.{catalog.opt(catalog.s("window"))}, .safety = .safe, .reads = true }, .run = callFrame },
+	};
 
 	pub const commands = [_]catalog.Command(Screenshot){
 		.{ .spec = .{ .name = "open", .summary = "Open the latest screenshot", .args = &.{catalog.b("open")}, .safety = .safe }, .run = cmdOpen },
@@ -287,6 +293,32 @@ pub const Screenshot = struct {
 		defer image.deinit(self.allocator);
 
 		self.finish(config, image.pixels, image.width, image.height, name);
+	}
+
+	fn callFrame(self: *Screenshot, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		if (hypr.locked(self.io, a)) return error.Locked;
+		const client = pickWindow(try hypr.clients(self.io, a), json.textAt(args, "window")) orelse return error.TargetGone;
+		const id = json.textAt(client, "stableId");
+		const image = try capture.toplevel(a, id, json.textAt(client, "title"), json.textAt(client, "class"), capture_timeout_ms);
+		if (hypr.locked(self.io, a)) return error.Locked;
+		const folder = try std.fmt.allocPrint(a, "{s}/yudae-frames", .{proc.runtimeDir(self.io, a)});
+		const cwd = std.Io.Dir.cwd();
+		cwd.createDir(self.io, folder, @enumFromInt(0o700)) catch |err| if (err != error.PathAlreadyExists) return err;
+		const frame = self.frames.fetchAdd(1, .monotonic) + 1;
+		const path = try std.fmt.allocPrint(a, "{s}/{d}.rgba", .{ folder, frame % kept_frames });
+		cwd.deleteFile(self.io, path) catch {};
+		{
+			const file = try cwd.createFile(self.io, path, .{ .exclusive = true, .permissions = @enumFromInt(0o600) });
+			defer file.close(self.io);
+			try file.writeStreamingAll(self.io, image.pixels);
+		}
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
+			.path = path, .width = image.width, .height = image.height, .frame = frame,
+			.window = hypr.Client.of(client) orelse return error.TargetGone,
+		}, .{})});
 	}
 
 	fn region(self: *Screenshot, ocr: bool) void {
@@ -785,6 +817,16 @@ fn loadWindows(io: Io, allocator: Allocator, monitors: []const Monitor) ![]shotl
 	}
 
 	return found.toOwnedSlice(allocator);
+}
+
+fn pickWindow(list: []const json.Value, wanted: []const u8) ?json.Value {
+	for (list) |client| {
+		if (!json.flag(client, "mapped")) continue;
+		const found = if (wanted.len == 0) json.integer(json.field(client, "focusHistoryID")) == 0 else std.mem.eql(u8, json.textAt(client, "address"), wanted);
+		if (found) return client;
+	}
+	for (list) |client| if (wanted.len > 0 and json.flag(client, "mapped") and std.mem.eql(u8, json.textAt(client, "class"), wanted)) return client;
+	return null;
 }
 
 fn focusedOutput(io: Io, allocator: Allocator) ![]u8 {

@@ -1,4 +1,5 @@
 const std = @import("std");
+const json = @import("../text/json.zig");
 const proc = @import("../sys/proc.zig");
 const exec = @import("../sys/exec.zig");
 
@@ -9,6 +10,40 @@ pub fn request(io: Io, allocator: Allocator, command: []const u8) ![]u8 {
 	const signature = try findSignature(io, allocator);
 
 	return requestSigned(io, allocator, signature, command);
+}
+
+pub const Client = struct {
+	id: []const u8,
+	class: []const u8,
+	title: []const u8,
+	focused: bool,
+	at: struct { x: i64, y: i64, w: i64, h: i64 },
+
+	pub fn of(value: json.Value) ?Client {
+		const at = json.listAt(value, "at");
+		const size = json.listAt(value, "size");
+		if (!json.flag(value, "mapped") or at.len != 2 or size.len != 2) return null;
+		return .{
+			.id = json.textAt(value, "address"),
+			.class = json.textAt(value, "class"),
+			.title = json.textAt(value, "title"),
+			.focused = json.integer(json.field(value, "focusHistoryID")) == 0,
+			.at = .{ .x = json.integer(at[0]), .y = json.integer(at[1]), .w = json.integer(size[0]), .h = json.integer(size[1]) },
+		};
+	}
+};
+
+pub fn clients(io: Io, arena: Allocator) ![]const json.Value {
+	return switch ((try json.parse(arena, try request(io, arena, "j/clients"))).value) {
+		.array => |list| list.items,
+		else => error.NoWindows,
+	};
+}
+
+pub fn locked(io: Io, allocator: Allocator) bool {
+	const body = request(io, allocator, "j/locked") catch return false;
+	defer allocator.free(body);
+	return std.mem.indexOf(u8, body, "\"locked\": true") != null;
 }
 
 pub fn findSignature(io: Io, allocator: Allocator) ![]const u8 {

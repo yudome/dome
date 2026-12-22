@@ -49,7 +49,7 @@ pub const Daemon = struct {
 	}
 
 	pub const calls = [_]catalog.Call(Daemon){
-		.{ .spec = .{ .name = "commands", .summary = "List every provider command with args and safety", .args = &.{}, .safety = .safe }, .run = callCommands },
+		.{ .spec = .{ .name = "commands", .summary = "List every provider command with args and safety", .args = &.{}, .safety = .safe, .reads = true }, .run = callCommands },
 	};
 
 	pub fn provider(self: *Daemon) hubmod.Provider {

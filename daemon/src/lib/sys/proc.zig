@@ -94,6 +94,12 @@ pub fn home(io: Io, allocator: Allocator) []const u8 {
 	return envOr(io, allocator, "HOME", "/home");
 }
 
+pub fn expand(allocator: Allocator, base: []const u8, dir: []const u8) ![]u8 {
+	if (std.mem.startsWith(u8, dir, "~/")) return std.fmt.allocPrint(allocator, "{s}/{s}", .{ base, dir[2..] });
+
+	return allocator.dupe(u8, dir);
+}
+
 pub fn repo(io: Io, allocator: Allocator) []const u8 {
 	if (env(io, allocator, "DOTFILES_REPO")) |dir| {
 		if (dir.len > 0) return dir;
@@ -146,6 +152,16 @@ pub fn socketPath(io: Io, allocator: Allocator) ![]u8 {
 pub fn stateHome(io: Io, allocator: Allocator) []const u8 {
 	if (env(io, allocator, "XDG_STATE_HOME")) |dir| return dir;
 	return std.fmt.allocPrint(allocator, "{s}/.local/state", .{home(io, allocator)}) catch "/tmp";
+}
+
+pub fn configHome(io: Io, allocator: Allocator) []const u8 {
+	if (env(io, allocator, "XDG_CONFIG_HOME")) |dir| return dir;
+	return std.fmt.allocPrint(allocator, "{s}/.config", .{home(io, allocator)}) catch "/tmp";
+}
+
+pub fn dataHome(io: Io, allocator: Allocator) []const u8 {
+	if (env(io, allocator, "XDG_DATA_HOME")) |dir| return dir;
+	return std.fmt.allocPrint(allocator, "{s}/.local/share", .{home(io, allocator)}) catch "/tmp";
 }
 
 pub fn cacheHome(io: Io, allocator: Allocator) []const u8 {

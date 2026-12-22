@@ -115,11 +115,33 @@ pub const Hub = struct {
 		}
 	}
 
-	/// Null when `target` has no `call`; the caller then sends it as a command.
+	/// Null when `target` answers `method` as a command; the caller then sends `asCommand`.
 	pub fn call(self: *Hub, target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) !?[]u8 {
 		const provider = self.find(target) orelse return null;
 		const run = provider.call orelse return null;
+		if (!listed(provider.catalog_calls, method) and listed(provider.catalog_commands, method)) return null;
 		return try run(provider.ctx, method, args, allocator);
+	}
+
+	pub fn spec(self: *Hub, target: []const u8, method: []const u8) ?catalog.Spec {
+		const provider = self.find(target) orelse return null;
+		for ([_][]const catalog.Spec{ provider.catalog_calls, provider.catalog_commands }) |specs| {
+			for (specs) |item| if (std.mem.eql(u8, item.name, method)) return item;
+		}
+		return null;
+	}
+
+	fn listed(specs: []const catalog.Spec, method: []const u8) bool {
+		for (specs) |item| if (std.mem.eql(u8, item.name, method)) return true;
+		return false;
+	}
+
+	pub fn asCommand(target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) !json.Value {
+		var inner: std.json.ObjectMap = .empty;
+		try inner.put(allocator, method, args);
+		var outer: std.json.ObjectMap = .empty;
+		try outer.put(allocator, target, if (args == .object and args.object.contains(method)) args else .{ .object = inner });
+		return .{ .object = outer };
 	}
 
 	pub fn snapshot(self: *Hub, allocator: Allocator) ![]u8 {

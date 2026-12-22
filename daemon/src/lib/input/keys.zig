@@ -182,6 +182,87 @@ fn digit(char: u8) []const u8 {
 	};
 }
 
+const Sym = struct { qcode: []const u8, sym: []const u8 };
+
+const syms = [_]Sym{
+	.{ .qcode = "ctrl", .sym = "Control_L" },
+	.{ .qcode = "control", .sym = "Control_L" },
+	.{ .qcode = "ctrl_r", .sym = "Control_R" },
+	.{ .qcode = "alt", .sym = "Alt_L" },
+	.{ .qcode = "alt_r", .sym = "Alt_R" },
+	.{ .qcode = "shift", .sym = "Shift_L" },
+	.{ .qcode = "shift_r", .sym = "Shift_R" },
+	.{ .qcode = "meta_l", .sym = "Super_L" },
+	.{ .qcode = "logo", .sym = "Super_L" },
+	.{ .qcode = "win", .sym = "Super_L" },
+	.{ .qcode = "meta", .sym = "Super_L" },
+	.{ .qcode = "meta_r", .sym = "Super_R" },
+	.{ .qcode = "ret", .sym = "Return" },
+	.{ .qcode = "esc", .sym = "Escape" },
+	.{ .qcode = "spc", .sym = "space" },
+	.{ .qcode = "tab", .sym = "Tab" },
+	.{ .qcode = "backspace", .sym = "BackSpace" },
+	.{ .qcode = "delete", .sym = "Delete" },
+	.{ .qcode = "insert", .sym = "Insert" },
+	.{ .qcode = "home", .sym = "Home" },
+	.{ .qcode = "end", .sym = "End" },
+	.{ .qcode = "pgup", .sym = "Prior" },
+	.{ .qcode = "pgdn", .sym = "Next" },
+	.{ .qcode = "up", .sym = "Up" },
+	.{ .qcode = "down", .sym = "Down" },
+	.{ .qcode = "left", .sym = "Left" },
+	.{ .qcode = "right", .sym = "Right" },
+	.{ .qcode = "minus", .sym = "minus" },
+	.{ .qcode = "equal", .sym = "equal" },
+	.{ .qcode = "comma", .sym = "comma" },
+	.{ .qcode = "dot", .sym = "period" },
+	.{ .qcode = "slash", .sym = "slash" },
+	.{ .qcode = "semicolon", .sym = "semicolon" },
+	.{ .qcode = "apostrophe", .sym = "apostrophe" },
+	.{ .qcode = "bracket_left", .sym = "bracketleft" },
+	.{ .qcode = "bracket_right", .sym = "bracketright" },
+	.{ .qcode = "backslash", .sym = "backslash" },
+	.{ .qcode = "grave_accent", .sym = "grave" },
+	.{ .qcode = "volumeup", .sym = "XF86AudioRaiseVolume" },
+	.{ .qcode = "volumedown", .sym = "XF86AudioLowerVolume" },
+	.{ .qcode = "audiomute", .sym = "XF86AudioMute" },
+	.{ .qcode = "audionext", .sym = "XF86AudioNext" },
+	.{ .qcode = "audioprev", .sym = "XF86AudioPrev" },
+	.{ .qcode = "audioplay", .sym = "XF86AudioPlay" },
+	.{ .qcode = "audiostop", .sym = "XF86AudioStop" },
+	.{ .qcode = "mail", .sym = "XF86Mail" },
+	.{ .qcode = "calculator", .sym = "XF86Calculator" },
+	.{ .qcode = "forward", .sym = "XF86Forward" },
+	.{ .qcode = "print", .sym = "Print" },
+	.{ .qcode = "sysrq", .sym = "Sys_Req" },
+	.{ .qcode = "compose", .sym = "Multi_key" },
+};
+
+pub fn keysym(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
+	const lower = try std.ascii.allocLowerString(allocator, name);
+	const qcode = hardwareOf(name) orelse lower;
+	for (syms) |entry| if (std.mem.eql(u8, entry.qcode, qcode)) return entry.sym;
+	if (qcode.len >= 2 and qcode[0] == 'f' and std.ascii.isDigit(qcode[1])) return std.fmt.allocPrint(allocator, "F{s}", .{qcode[1..]});
+	return if (qcode.len == 1) qcode else name;
+}
+
+pub fn qcodeOf(allocator: std.mem.Allocator, sym: []const u8) ![]const u8 {
+	for (syms) |entry| if (std.mem.eql(u8, entry.sym, sym)) return entry.qcode;
+	if (sym.len == 1) if (keyOf(sym[0])) |key| return key.code;
+	return std.ascii.allocLowerString(allocator, sym);
+}
+
+test "names map to one keysym and back to a qemu key" {
+	var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const cases = [_][3][]const u8{ .{ "Return", "Return", "ret" }, .{ "XF86AudioRaiseVolume", "XF86AudioRaiseVolume", "volumeup" }, .{ "f9", "F9", "f9" }, .{ "A", "a", "a" }, .{ "Ctrl", "Control_L", "ctrl" }, .{ "super", "Super_L", "meta_l" }, .{ "spc", "space", "spc" }, .{ "/", "/", "slash" } };
+	for (cases) |case| {
+		try std.testing.expectEqualStrings(case[1], try keysym(a, case[0]));
+		try std.testing.expectEqualStrings(case[2], try qcodeOf(a, case[1]));
+	}
+}
+
 test "shifted punctuation carries the shift" {
 	try std.testing.expectEqualStrings("1", keyOf('!').?.code);
 	try std.testing.expect(keyOf('!').?.shift);

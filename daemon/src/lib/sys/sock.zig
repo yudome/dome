@@ -104,7 +104,7 @@ pub const Server = struct {
 	}
 };
 
-fn tune(fd: i32) void {
+pub fn tune(fd: i32) void {
 	const timeout: linux.timeval = .{ .sec = 0, .usec = 100_000 };
 	const size: i32 = 1 << 20;
 
@@ -168,6 +168,7 @@ pub const Connection = struct {
 		if (failed(result)) return error.SocketFailed;
 
 		const fd: i32 = @intCast(result);
+		errdefer _ = linux.close(fd);
 
 		var address: linux.sockaddr.un = .{ .path = undefined };
 		@memset(&address.path, 0);

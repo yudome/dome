@@ -3,7 +3,7 @@ const std = @import("std");
 pub const stills = [_][]const u8{ ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".jxl", ".tiff" };
 pub const videos = [_][]const u8{ ".mp4", ".webm", ".mkv", ".mov" };
 
-const Raw = extern struct {
+pub const Raw = extern struct {
 	px: ?[*]u8 = null,
 	w: c_int = 0,
 	h: c_int = 0,
