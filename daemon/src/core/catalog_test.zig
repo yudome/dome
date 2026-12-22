@@ -151,6 +151,7 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"actions.cancel",
 		"actions.prepare",
 		"ink.stats",
+		"input.stop",
 		"lockscreen.unlock",
 		"lupa.browse",
 		"lupa.confirm",

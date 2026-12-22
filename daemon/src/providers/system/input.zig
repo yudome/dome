@@ -37,6 +37,7 @@ pub const Input = struct {
 	pub const calls = [_]catalog.Call(Input){
 		.{ .spec = .{ .name = "send", .summary = "Run pointer and keyboard steps on the host, inside one window when named", .args = &.{ catalog.opt(catalog.s("window")), catalog.a("steps") }, .safety = .safe }, .run = callSend },
 		.{ .spec = .{ .name = "paste", .summary = "Paste text into a window and give the clipboard back", .args = &.{ catalog.s("window"), catalog.s("text") }, .safety = .safe }, .run = callPaste },
+		.{ .spec = .{ .name = "stop", .summary = "End the running steps and let go of every key and button", .args = &.{}, .safety = .safe, .hidden = true }, .run = callStop },
 	};
 
 	pub fn create(allocator: Allocator, io: Io, hub: *hubmod.Hub, windows: *windowsmod.Windows, locked: *const std.atomic.Value(bool)) !*Input {
@@ -87,6 +88,11 @@ pub const Input = struct {
 		const a = arena.allocator();
 		try self.perform(a, json.textAt(args, "window"), try a.dupe(Step, try stepsmod.parse(a, json.listAt(args, "steps"))), true);
 		return allocator.dupe(u8, "{\"done\":true}");
+	}
+
+	fn callStop(self: *Input, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		halt(self);
+		return allocator.dupe(u8, "{}");
 	}
 
 	fn callPaste(self: *Input, args: json.Value, allocator: Allocator) anyerror![]u8 {
