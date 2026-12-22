@@ -16,7 +16,7 @@ pub const KINDS: &[Kind] = &[
     Kind { name: "system", desc: "Sound (ids from audio.list), media, network, power, disk space and transcribing files.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
         "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
     Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "plugins.theme", "settings.get", "wallpaper.apply"] },
-    Kind { name: "vm", desc: "Virtual machines and sandboxes.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
+    Kind { name: "vm", desc: "Virtual machines, not windows.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
 ];
 const READS: &[&str] = &["apps.handlers", "apps.startup", "audio.list", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "vms.list", "vms.state", "windows.list"];
 
@@ -36,7 +36,7 @@ impl DynTool for Group {
     fn spec(&self) -> Spec {
         Spec {
             name: self.1.name.into(),
-            desc: format!("{} Without args it answers what the action takes; an action that takes none needs args {{}}.", self.1.desc),
+            desc: format!("{} Without args it says what the action takes; {{}} if nothing.", self.1.desc),
             schema: json!({"type":"object","properties":{"action":{"enum":self.1.actions},"args":{"type":"object"}},"required":["action"]}),
         }
     }
@@ -118,12 +118,31 @@ pub struct Hands(Client);
 impl Hands {
     pub fn new(sock: PathBuf) -> Self { Hands(Client::new(sock)) }
     async fn go(&self, cx: &Ctx, action: &str, args: Value) -> Result<()> {
-        match perform(&self.0, cx, action, args, None).await? { Done::Denied => anyhow::bail!(DENIED), Done::Reply(_) => Ok(()) }
+        let mut held = LetGo(Some(&self.0));
+        let done = perform(&self.0, cx, action, args, None).await;
+        held.0 = None;
+        match done? { Done::Denied => anyhow::bail!(DENIED), Done::Reply(_) => Ok(()) }
+    }
+}
+
+struct LetGo<'a>(Option<&'a Client>);
+
+impl Drop for LetGo<'_> {
+    fn drop(&mut self) {
+        let Some(client) = self.0.cloned() else { return };
+        tokio::spawn(async move { if let Err(e) = client.internal("input", "stop", &json!({})).await { eprintln!("input: could not be stopped: {e}") } });
     }
 }
 
 impl Input for Hands {
-    fn send<'a>(&'a self, cx: &'a Ctx, win: &'a str, steps: Value) -> BoxFuture<'a, Result<()>> { Box::pin(self.go(cx, "input.send", json!({"window": win, "steps": steps}))) }
+    fn send<'a>(&'a self, cx: &'a Ctx, win: &'a str, steps: Value) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let clock = std::time::Instant::now();
+            let r = self.go(cx, "input.send", json!({"window": win, "steps": steps})).await;
+            dome_core::trace("input", clock, || json!({}));
+            r
+        })
+    }
     fn paste<'a>(&'a self, cx: &'a Ctx, win: &'a str, text: &'a str) -> BoxFuture<'a, Result<()>> { Box::pin(self.go(cx, "input.paste", json!({"window": win, "text": text}))) }
 }
 
@@ -257,5 +276,35 @@ mod tests {
         let sys = Group::with(Client { connect: Duration::from_millis(100), ..Client::new(d.path().join("none.sock")) }, "system");
         let e = go(&sys, &crate::testing::cx("daemon-gone"), json!({"action":"disk.caches","args":{}})).await.unwrap_err();
         assert!(e.to_string().contains("nothing was sent"));
+    }
+
+    #[tokio::test]
+    async fn dropping_a_running_input_releases_it() {
+        let d = tempfile::tempdir().unwrap();
+        let sock = d.path().join("s");
+        let l = UnixListener::bind(&sock).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move { loop {
+            let (s, tx) = (l.accept().await.unwrap().0, tx.clone());
+            tokio::spawn(async move {
+                let (r, mut w) = s.into_split();
+                let mut line = String::new();
+                BufReader::new(r).read_line(&mut line).await.unwrap();
+                let c = serde_json::from_str::<Value>(&line).unwrap()["call"].clone();
+                tx.send(c["method"].as_str().unwrap().to_string()).unwrap();
+                let out = match c["method"].as_str().unwrap() {
+                    "commands" => json!([entry("input.send", json!({"window":"string?","steps":"array"}), "safe", false)]),
+                    "prepare" => json!({"target":"host","generation":5,"confirm":false,"reads":false,"blocked":""}),
+                    "send" => { tokio::time::sleep(Duration::from_secs(30)).await; json!({}) }
+                    _ => json!({}),
+                };
+                w.write_all(format!("{}\n", json!({"ok":true,"result":out})).as_bytes()).await.unwrap();
+            });
+        }});
+        let (h, cx) = (Hands::new(sock), crate::testing::cx("letgo"));
+        assert!(tokio::time::timeout(Duration::from_millis(300), h.send(&cx, "0x1", json!([]))).await.is_err());
+        let mut got = vec![];
+        while !got.contains(&"stop".to_string()) { got.push(tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap()); }
+        assert!(got.contains(&"send".to_string()));
     }
 }

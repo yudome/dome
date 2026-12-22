@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use yudae_client::{Client, Reply};
 
 const LOOK: &[&str] = &["search", "recent", "list", "info", "watch", "trashed"];
-const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "merge", "trash", "restore", "archive", "extract"];
+const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "merge", "trash", "delete", "restore", "archive", "extract"];
 
 #[derive(Clone, Deserialize)]
 struct Args { r#do: String, #[serde(default)] preview: bool, #[serde(flatten)] rest: Map<String, Value> }
@@ -20,7 +20,7 @@ impl DynTool for Files {
         let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
         Spec {
             name: "files".into(),
-            desc: "Files and folders. Changes never overwrite and can be undone; preview=true only shows what would happen. search uses query; list, info, watch use paths[0]; watch waits up to 60 seconds for a change; rename uses name; file uses to and text; restore takes files from trashed; archive needs a .tar.* name in to.".into(),
+            desc: "Files and folders. Nothing is overwritten and changes can be undone. To delete something use trash; delete is final, only when the user wants it gone for good; preview=true shows what would happen. search uses query; list, info, watch use paths[0]; watch waits up to 60 s; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
             schema: json!({"type":"object","required":["do"],"properties":{
                 "do":{"enum":all},
                 "paths":{"type":"array","items":{"type":"string"},"description":"The last part may be a glob: $DOWNLOAD/*.pdf"},
@@ -74,6 +74,7 @@ impl DynTool for Undo {
 }
 
 pub fn full(cx: &Ctx, s: &str) -> String {
+    let s = ['"', '\''].iter().find_map(|q| s.strip_prefix(*q)?.strip_suffix(*q)).unwrap_or(s);
     if s.starts_with(['/', '~', '$']) { s.into() } else { cx.cwd.join(s).display().to_string() }
 }
 
@@ -91,6 +92,16 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         for p in ps { if let Some(s) = p.as_str() { *p = full(cx, s).into() } }
     }
     if let Some(s) = m.get("to").and_then(Value::as_str) { let s = full(cx, s); m.insert("to".into(), s.into()); }
+    if ["folder", "file"].contains(&a.r#do.as_str()) && !m.contains_key("to") && let Some(Value::Array(ps)) = m.get("paths") {
+        anyhow::ensure!(ps.len() == 1, "{} makes one at a time, its path goes in to", a.r#do);
+        let to = ps[0].clone();
+        m.remove("paths");
+        m.insert("to".into(), to);
+    }
+    if a.r#do == "folder" && let Some(Value::String(name)) = m.remove("name") && let Some(to) = m.get("to").and_then(Value::as_str) {
+        let to = std::path::Path::new(to);
+        if !to.ends_with(&name) { let to = to.join(name).display().to_string(); m.insert("to".into(), to.into()); }
+    }
     for r in m.get_mut("rules").and_then(Value::as_array_mut).into_iter().flatten() {
         if let Some(s) = r["to"].as_str() { r["to"] = full(cx, s).into() }
     }
@@ -130,7 +141,7 @@ async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: boo
     let Some(plan) = value(client, cx, "files.plan", args, None).await? else { return Ok(DENIED.into()) };
     let shown = describe(cx, what, &plan);
     if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) { return Ok(shown.into()) }
-    let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(format!("{shown}?"))).await?;
+    let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(if what == "delete" { format!("{shown}? This cannot be undone.") } else { format!("{shown}?") })).await?;
     let Some(done) = done else { return Ok(DENIED.into()) };
     let left = if plan["skipped"].as_u64().unwrap_or(0) > 0 { format!("; {}", reasons("skipped", &plan)) } else { String::new() };
     let text = format!("{}{left}", outcome(&format!("{what}:"), &done));
@@ -143,7 +154,7 @@ fn describe(cx: &Ctx, what: &str, plan: &Value) -> String {
         .map(|f| format!("{} {}", crate::rel(cx, std::path::Path::new(f["to"].as_str().unwrap_or(""))), f["count"])).collect();
     let some: Vec<_> = plan["first"].as_array().into_iter().flatten().take(3)
         .map(|f| f["from"].as_str().filter(|s| !s.is_empty()).or(f["to"].as_str()).unwrap_or("")).map(|s| crate::rel(cx, std::path::Path::new(s))).collect();
-    let mut s = if n == 0 && some.is_empty() { format!("nothing to {what}") } else { format!("{what} {n} into {} (such as {})", to.join(", "), some.join(", ")) };
+    let mut s = if n == 0 && some.is_empty() { if what == "folder" { "that folder is already there, nothing was made; to is the whole path of the new one".into() } else { format!("nothing to {what}") } } else if what == "delete" { format!("delete {n} for good ({}{})", some.join(", "), if n as usize > some.len() { ", …" } else { "" }) } else { format!("{what} {n} into {} (such as {})", to.join(", "), some.join(", ")) };
     if plan["skipped"].as_u64().unwrap_or(0) > 0 { s += &format!("; {}", reasons("skipped", plan)) }
     s
 }
@@ -155,7 +166,8 @@ fn reasons(key: &str, v: &Value) -> String {
 }
 
 fn outcome(what: &str, v: &Value) -> String {
-    let s = format!("{what} {} done", v["done"]);
+    let mut s = format!("{what} {} done", v["done"]);
+    if what == "trash:" && v["done"].as_u64().unwrap_or(0) > 0 { s += ", now in the trash, where it can be restored" }
     if v["failed"].as_u64().unwrap_or(0) > 0 { format!("{s}, {}", reasons("failed", v)) } else { s }
 }
 
@@ -178,7 +190,7 @@ mod tests {
                 ("daemon", _) => json!([entry("files.plan", json!({"action":"string","paths":"array?","to":"string?"}), "safe", true),
                     entry("files.apply", json!({"plan":"integer","risk":"string:undoable=safe|risky=confirm"}), "confirm", false)]),
                 ("actions", _) => json!({"target":"host","generation":5,"confirm":call["args"]["args"]["risk"] == "risky","reads":call["args"]["method"] == "plan","blocked":""}),
-                (_, "plan") => { let risky = call["args"]["to"] == "/mnt/x";
+                (_, "plan") => { let risky = call["args"]["to"] == "/mnt/x" || call["args"]["action"] == "delete";
                     json!({"plan":9,"risk":if risky { "risky" } else { "undoable" },"items":2,"folders":[{"to":"/mnt/x","count":2}],"first":[{"from":"/a/b.pdf","to":"/mnt/x/b.pdf"}],
                         "skipped":1,"why":[{"path":"/a/c.pdf","why":"AlreadyExists"}]}) }
                 _ => json!({"undo":4,"done":1,"failed":1,"why":[{"path":"/a/d.pdf","why":"TargetChanged"}]}),
@@ -200,12 +212,17 @@ mod tests {
         let no = crate::testing::answering("files-no", false);
         assert_eq!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x"})).await, DENIED);
         assert!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x","preview":true})).await.starts_with("move 2 into /mnt/x 2 (such as /a/b.pdf)"));
+        assert_eq!(go(no.clone(), json!({"do":"delete","paths":["b.pdf"]})).await, DENIED);
+        assert!(go(no.clone(), json!({"do":"delete","paths":["b.pdf"],"preview":true})).await.starts_with("delete 2 for good (/a/b.pdf, …)"));
         assert_eq!(applied(), 0);
         assert_eq!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"sub"})).await,
             "move: 1 done, failed 1: d.pdf (TargetChanged); skipped 1: c.pdf (AlreadyExists)");
         assert_eq!(applied(), 1);
         let plan = seen.lock().unwrap().iter().rfind(|c| c["method"] == "plan").unwrap().clone();
         assert_eq!(plan["args"]["paths"][0], no.cwd.join("*.pdf").display().to_string());
+        go(no.clone(), json!({"do":"folder","paths":["a"],"name":"new"})).await;
+        let plan = seen.lock().unwrap().iter().rfind(|c| c["method"] == "plan").unwrap().clone();
+        assert_eq!(plan["args"], json!({"action":"folder","to":no.cwd.join("a/new").display().to_string()}));
         assert!(t.prepare(json!({"do":"shred"}), &no).is_err());
     }
 }

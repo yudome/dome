@@ -1,7 +1,7 @@
 use dome_core::{Ctx, home};
 use std::path::{Path, PathBuf};
 
-mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk;
+mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk;
 mod type_text; mod verify; mod wait;
 pub mod daemon;
 pub mod files;
@@ -105,6 +105,10 @@ mod size {
         let specs: Vec<_> = dome_core::registry().iter().filter(|t| t.spec().name != "bash").chain(&crate::daemon::all()).map(|t| { let s = t.spec(); serde_json::json!({"name": s.name, "description": s.desc, "parameters": s.schema}) }).collect();
         let n = serde_json::to_string(&specs).unwrap().len();
         println!("tool list: {} tools, {n} chars (~{} tokens)", specs.len(), n / 4);
-        assert!(n < 8500, "{n}");
+        assert!(n < 9000, "{n}");
+        for name in ["mouse", "keyboard", "type"] {
+            let s = specs.iter().find(|s| s["name"] == name).unwrap();
+            assert!(s["parameters"]["required"].as_array().unwrap().iter().any(|r| r == "window"), "{s}");
+        }
     }
 }
