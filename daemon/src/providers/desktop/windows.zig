@@ -72,7 +72,7 @@ pub const Windows = struct {
 
 	pub const commands = [_]catalog.Command(Windows){
 		.{ .spec = .{ .name = "query", .summary = "Filter the window list", .args = &.{catalog.s("query")}, .safety = .safe }, .run = cmdQuery },
-		.{ .spec = .{ .name = "focus", .summary = "Focus a window by address", .args = &.{catalog.s("focus")}, .safety = .safe }, .run = cmdFocus },
+		.{ .spec = .{ .name = "focus", .summary = "Focus a window; focus is its id", .args = &.{catalog.s("focus")}, .safety = .safe }, .run = cmdFocus },
 		.{ .spec = .{ .name = "launch", .summary = "Launch a terminal window", .args = &.{catalog.s("launch")}, .safety = .safe }, .run = cmdLaunch },
 	};
 

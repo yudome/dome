@@ -44,7 +44,8 @@ impl Tool for Memory {
             Do::Save => {}
         }
         anyhow::ensure!(!cx.private, "this request stays private, so nothing from it is saved");
-        let (Some(kind), Some(title), Some(body)) = (self.kind, self.title, self.body) else { anyhow::bail!("save needs kind, title and body") };
+        let (Some(kind), Some(body)) = (self.kind, self.body.filter(|b| !b.trim().is_empty())) else { anyhow::bail!("save needs kind and body") };
+        let title = self.title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| body.trim().lines().next().unwrap_or_default().chars().take(60).collect());
         let k = match kind { Kind::Skill => "skill", Kind::Lesson => "lesson", Kind::Preference => "preference" };
         let id = cx.s.mem.note(k, &title, &self.app.unwrap_or_default(), &body, false).await?;
         Ok(format!("saved {id}").into())
@@ -68,6 +69,9 @@ mod tests {
         let save = json!({"do":"save","kind":"lesson","title":"kitty paste","app":"Kitty","body":"Ctrl+Shift+V"});
         assert_eq!(run(&cx, "memory", save.clone()).await.unwrap().1.text, "saved 1");
         assert_eq!(run(&cx, "memory", json!({"do":"search","q":"paste","app":"kitty"})).await.unwrap().1.text, "1 lesson kitty paste [kitty]: Ctrl+Shift+V");
+        assert_eq!(run(&cx, "memory", json!({"do":"save","kind":"preference","body":"ISO files stay in Downloads\nalways"})).await.unwrap().1.text, "saved 2");
+        assert!(run(&cx, "memory", json!({"do":"search","q":"ISO"})).await.unwrap().1.text.starts_with("2 preference ISO files stay in Downloads:"));
+        assert!(run(&cx, "memory", json!({"do":"save","kind":"preference"})).await.is_err());
         assert!(run(&dome_core::Ctx { private: true, ..cx }, "memory", save).await.is_err());
     }
 }

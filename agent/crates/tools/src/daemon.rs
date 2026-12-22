@@ -1,3 +1,4 @@
+use crate::ids;
 use dome_core::{agent::DENIED, Ctx, DynTool, Input, Out, Result, Run, Spec, Tier};
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -12,12 +13,12 @@ pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'sta
 
 pub const KINDS: &[Kind] = &[
     Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots, email drafts and the lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
-    Kind { name: "system", desc: "Sound, media, network, power, disk space and transcribing files.", actions: &["audio.default", "audio.mute", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
+    Kind { name: "system", desc: "Sound (ids from audio.list), media, network, power, disk space and transcribing files.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
         "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
     Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "plugins.theme", "settings.get", "wallpaper.apply"] },
     Kind { name: "vm", desc: "Virtual machines and sandboxes.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
 ];
-const READS: &[&str] = &["apps.handlers", "apps.startup", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "vms.list", "vms.state", "windows.list"];
+const READS: &[&str] = &["apps.handlers", "apps.startup", "audio.list", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "vms.list", "vms.state", "windows.list"];
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().parent().unwrap().join("yudaemond.sock") }
 
@@ -129,10 +130,15 @@ impl Input for Hands {
 pub enum Done { Denied, Reply(Reply) }
 
 async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
-    let Some(args) = a.args else { return Ok(command(client, &a.action).await?.help().to_string().into()) };
+    let mut args = match a.args {
+        Some(args) => args,
+        None => { let cmd = command(client, &a.action).await?; if cmd.reads && cmd.args.is_empty() { json!({}) } else { return Ok(cmd.help().to_string().into()) } }
+    };
+    let windows = a.action.starts_with("windows.");
+    if windows && let Some(w) = args["focus"].as_str() { args["focus"] = ids::find(cx, w).await?.into() }
     Ok(match perform(client, cx, &a.action, args, None).await? {
         Done::Denied => DENIED.into(),
-        Done::Reply(Reply::Value(v)) => Out::sure(v.to_string()),
+        Done::Reply(Reply::Value(mut v)) => { if windows { ids::each(&mut v, &|s| Ok(ids::short(s)))? } Out::sure(v.to_string()) }
         Done::Reply(Reply::Acknowledged) => "yudaemond accepted the command. That does not show it took effect: check before saying it is done.".into(),
     })
 }

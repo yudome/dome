@@ -43,7 +43,7 @@ impl DynTool for Open {
 fn said(v: &Value) -> String {
     let name = v["name"].as_str().unwrap_or("the app");
     match v["state"].as_str() {
-        Some("window") => format!("{name} opened window {} \"{}\"", v["window"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or("")),
+        Some("window") => format!("{name} opened window {} \"{}\"", crate::ids::short(v["window"].as_str().unwrap_or("")), v["title"].as_str().unwrap_or("")),
         Some("handed_over") => format!("{name} took it without a new window; it may have used an open one"),
         _ => format!("{name} started, but no window has appeared yet"),
     }
@@ -54,7 +54,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_window_counts_as_opened() {
-        assert_eq!(said(&json!({"name":"Files","state":"window","window":"0x1","title":"Home"})), "Files opened window 0x1 \"Home\"");
+        assert_eq!(said(&json!({"name":"Files","state":"window","window":"0x1","title":"Home"})), format!("Files opened window {} \"Home\"", crate::ids::short("0x1")));
         assert!(said(&json!({"name":"Files","state":"handed_over"})).contains("without a new window"));
         assert!(said(&json!({"name":"Files","state":"waiting"})).contains("no window"));
     }

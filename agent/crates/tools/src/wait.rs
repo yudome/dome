@@ -17,7 +17,7 @@ impl Tool for Wait {
     const DESC: &'static str = "Watch a window until text appears, disappears, or anything changes.";
     fn say(&self) -> String { "waiting".into() }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        let w = observe::window(self.window)?;
+        let w = observe::window(&cx, self.window).await?;
         let end = Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60));
         let start = observe::take(&cx, Some(&w)).await?;
         let mut v = start.clone();

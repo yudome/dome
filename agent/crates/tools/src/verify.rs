@@ -35,9 +35,9 @@ impl DynTool for Verify {
                     _ => anyhow::bail!("files.info gave no result"),
                 }
             } else if let Some(t) = &a.text {
-                observe::take(&cx, a.window.as_deref()).await?.els.iter().any(|e| observe::has(&e.label, t))
+                observe::take(&cx, match &a.window { Some(w) => Some(crate::ids::find(&cx, w).await?), None => None }.as_deref()).await?.els.iter().any(|e| observe::has(&e.label, t))
             } else {
-                let w = a.window.clone().unwrap_or_default();
+                let w = crate::ids::long(a.window.as_deref().unwrap_or_default())?;
                 cx.screen()?.windows().await?.iter().any(|x| x.id == w || observe::has(&x.class, &w) || observe::has(&x.title, &w))
             };
             Ok(if there != a.gone { dome_core::Out::sure("yes, verified") } else { "no, it is not so".into() })

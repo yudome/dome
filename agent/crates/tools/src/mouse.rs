@@ -66,7 +66,7 @@ impl Tool for Mouse {
     const DESC: &'static str = "Use the mouse in a window, on an element id from screen or a point x,y in the window. follow keeps the pointer on a moving element. Answers with what changed.";
     fn say(&self) -> String { format!("{:?} {}", self.what, self.id.map(|i| i.to_string()).unwrap_or_default()).to_lowercase() }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        let w = observe::window(self.window.clone())?;
+        let w = observe::window(&cx, self.window.clone()).await?;
         if self.what == What::Follow { return self.follow(cx, w).await }
         let at = if self.what == What::Scroll && self.id.is_none() && self.x.is_none() {
             let r = observe::bounds(&cx, &w).await?;

@@ -85,7 +85,7 @@ impl Command {
     pub fn check(&self, args: &Value) -> Result<()> {
         let bad = |e: String| Error::Invalid(format!("{}: {e}", self.name()));
         let m = args.as_object().ok_or_else(|| bad("arguments must be an object".into()))?;
-        if let Some(k) = m.keys().find(|k| !self.args.contains_key(*k)) { return Err(bad(format!("unknown argument {k}"))) }
+        if let Some(k) = m.keys().find(|k| !self.args.contains_key(*k)) { return Err(bad(format!("unknown argument {k}, it takes {}", self.args.keys().cloned().collect::<Vec<_>>().join(", ")))) }
         for (k, a) in &self.args {
             match m.get(k) {
                 Some(v) => a.check(v).map_err(|e| bad(format!("{k} {e}")))?,
