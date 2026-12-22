@@ -110,6 +110,10 @@ Everything that is not an app window: bar popups, full-screen overlays (launcher
 
 `PanelPage` (padding, content width, `closeRequested`), `PanelHeader` (title, value, trailing slot), `PanelBand` (section title on a raised surface, bleeds to the panel edges), `PanelRow`, `PanelFooter`, `ProcessPanel` (header, detail, viz).
 
+### Lupa cursor
+
+`features/lupa/LupaCursor.qml` draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: `xmake install` converts the installed `bibata-cursor-theme` with `xmake/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
+
 ## Sizes
 
 `Metrics.sizeClass(width)`: compact below `appCompactWidth`, wide above `appWideWidth`. Only layout changes with width, never text size. Apps are checked at 480, 720, 960 and 1280 in the gallery.

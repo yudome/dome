@@ -27,6 +27,7 @@ QtObject {
 		property var github
 		property var icons
 		property var ink
+		property var input
 		property var launcher
 		property var lockscreen
 		property var lupa
@@ -108,6 +109,7 @@ QtObject {
 	readonly property var ink: root.parts.ink || ({})
 	readonly property var lockscreen: root.parts.lockscreen || ({})
 	readonly property var lupa: root.parts.lupa || ({})
+	readonly property var lupaPointer: root.parts.input ? root.parts.input.pointer || null : null
 	readonly property var speech: root.parts.speech || ({})
 	readonly property bool locked: root.lockscreen.locked === true
 	readonly property var windows: root.parts.windows ? (root.parts.windows.list || []) : []

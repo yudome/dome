@@ -387,6 +387,14 @@ QtObject {
 	readonly property var lupaForget: settings.lupaForget
 	readonly property var lupaForgetSure: settings.lupaForgetSure
 	readonly property var lupaBubbleMs: settings.lupaBubbleMs
+	readonly property var lupaName: settings.lupaName
+	readonly property var lupaCursorVariant: settings.lupaCursorVariant
+	readonly property var lupaCursorSize: settings.lupaCursorSize
+	readonly property var lupaCursorHotspot: settings.lupaCursorHotspot
+	readonly property var lupaCursorMs: settings.lupaCursorMs
+	readonly property var lupaTrailCount: settings.lupaTrailCount
+	readonly property var lupaTrailWidth: settings.lupaTrailWidth
+	readonly property var lupaTrailOpacity: settings.lupaTrailOpacity
 
 	// dictation and captions
 	readonly property var speechWidth: settings.speechWidth

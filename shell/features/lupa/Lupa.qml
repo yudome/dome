@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs
 import qs.appkit
+import qs.services
 import qs.surfacekit
 import qs.ui
 
@@ -84,6 +85,10 @@ PanelWindow {
 	LupaBubble {
 		bubble: store.bubble
 		hushed: root.shown
+	}
+
+	LupaCursor {
+		pointer: Yudae.lupaPointer
 	}
 
 	HyprBorder {
