@@ -114,23 +114,32 @@ pub const Input = struct {
 		const stops = self.stops.load(.monotonic);
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
+		var rest = steps;
 		if (window.len > 0) {
 			const list = try hypr.clients(self.io, a);
 			const box = try geometry(list, window);
 			try place(steps, box);
-			if (apart and self.reaches(a, window, steps)) return self.reach(a, window, steps, box, onScreen(self.io, a, list, window), stops);
+			if (apart and self.reaches(a, window, steps)) {
+				rest = steps[try self.reach(a, window, steps, box, onScreen(self.io, a, list, window), stops)..];
+				if (rest.len == 0) return;
+			}
 		}
 		self.busy.store(true, .monotonic);
 		defer self.busy.store(false, .monotonic);
 		if (window.len > 0) try self.focus(a, window);
-		var run: Run = .{ .input = self, .steps = steps, .window = window, .stops = stops, .arena = .init(self.allocator) };
+		var run: Run = .{ .input = self, .steps = rest, .window = window, .stops = stops, .arena = .init(self.allocator) };
 		defer run.arena.deinit();
-		try service.run(a, steps, try service.area(self.io, a), .{ .ctx = &run, .check = Run.check });
+		try service.run(a, rest, try service.area(self.io, a), .{ .ctx = &run, .check = Run.check });
 	}
 
 	fn reaches(self: *Input, a: Allocator, window: []const u8, steps: []const Step) bool {
-		for (steps) |step| if (step == .by) return false;
-		self.tell(a, "can {s}", .{window}) catch return false;
+		var pointer = false;
+		for (steps) |step| switch (step) {
+			.by => return false,
+			.move, .down, .up, .scroll => pointer = true,
+			else => {},
+		};
+		self.tell(a, "can {s} {s}", .{ window, if (pointer) "pointer" else "keyboard" }) catch return false;
 		return true;
 	}
 
@@ -140,15 +149,16 @@ pub const Input = struct {
 		if (std.mem.eql(u8, reply, "no window")) return error.TargetGone;
 		if (std.mem.eql(u8, reply, "unknown key")) return error.UnknownKey;
 		if (std.mem.eql(u8, reply, "too many characters")) return error.TooManyCharacters;
+		if (std.mem.eql(u8, reply, "drag")) return error.NeedsPointer;
 		return error.InputFailed;
 	}
 
-	fn reach(self: *Input, a: Allocator, window: []const u8, steps: []const Step, box: [4]f64, visible: bool, stops: u32) !void {
+	fn reach(self: *Input, a: Allocator, window: []const u8, steps: []const Step, box: [4]f64, visible: bool, stops: u32) !usize {
 		errdefer self.tell(a, "end", .{}) catch {};
 		self.reached.store(true, .monotonic);
 		var at = self.resting(box);
 		var held = false;
-		for (steps) |step| {
+		for (steps, 0..) |step, i| {
 			try self.allowed(stops);
 			switch (step) {
 				.move => |to| {
@@ -158,7 +168,11 @@ pub const Input = struct {
 				.by => unreachable,
 				.down, .up => |button| {
 					held = step == .down;
-					try self.tell(a, "{t} {s} {d}", .{ step, window, @intFromEnum(button) });
+					self.tell(a, "{t} {s} {d}", .{ step, window, @intFromEnum(button) }) catch |err| {
+						if (err != error.NeedsPointer) return err;
+						try self.tell(a, "end", .{});
+						return dragStart(steps[0..i]);
+					};
 				},
 				.scroll => |amount| try self.tell(a, "scroll {s} {d} {d}", .{ window, amount[0], amount[1] }),
 				.press, .release => |name| try self.tell(a, "{t} {s} {s}", .{ step, window, name }),
@@ -180,6 +194,14 @@ pub const Input = struct {
 			self.show(if (visible) .{ .x = at[0], .y = at[1], .shape = shape } else null);
 		}
 		try self.tell(a, "rest", .{});
+		return steps.len;
+	}
+
+	fn dragStart(steps: []const Step) usize {
+		var i = steps.len;
+		while (i > 0 and steps[i - 1] != .down) i -= 1;
+		while (i > 0 and steps[i - 1] != .move) i -= 1;
+		return i -| 1;
 	}
 
 	fn resting(self: *Input, box: [4]f64) [2]f64 {
@@ -360,4 +382,10 @@ test "Lupa's pointer shows only over a window that is on screen, and text goes o
 	try std.testing.expect(shownOn(monitors, list, "0x1") and shownOn(monitors, list, "0x3"));
 	try std.testing.expect(!shownOn(monitors, list, "0x2") and !shownOn(monitors, list, "0x9"));
 	try std.testing.expectEqualStrings("00000061000000f10000000a", try codepoints(a, "a\u{f1}\n"));
+}
+
+test "a drag that needs the real pointer starts again from its own first move" {
+	const steps = [_]Step{ .{ .move = .{ 1, 1 } }, .{ .down = .left }, .{ .up = .left }, .{ .move = .{ 5, 5 } }, .{ .down = .left }, .{ .move = .{ 9, 9 } } };
+	try std.testing.expectEqual(@as(usize, 3), Input.dragStart(&steps));
+	try std.testing.expectEqual(@as(usize, 0), Input.dragStart(steps[1..2]));
 }

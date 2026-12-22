@@ -29,6 +29,8 @@ using Surface = SP<CWLSurfaceResource>;
 static HANDLE         handle_ = nullptr;
 static CFunctionHook* grabHook = nullptr;
 static CFunctionHook* dragHook = nullptr;
+static CFunctionHook* wakeHook = nullptr;
+static bool           dragged  = false;
 
 static SP<IDataDevice> (CWLDataDeviceProtocol::*deviceFor)(wl_client*)                            = nullptr;
 static void (CWLDataDeviceProtocol::*sendSelection)(SP<IDataDevice>, SP<IDataSource>) = nullptr;
@@ -262,6 +264,15 @@ class TextKeyboard : public IKeyboard {
     SP<Aquamarine::IKeyboard> aq() override { return nullptr; }
 };
 
+class OwnPointer : public IPointer {
+  public:
+    OwnPointer() { m_deviceName = "lupa-hands"; }
+    bool                     isVirtual() const override { return true; }
+    SP<Aquamarine::IPointer> aq() override { return nullptr; }
+};
+
+static SP<IPointer> own;
+
 static SP<TextKeyboard> keymapFor(const std::vector<uint32_t>& chars) {
     std::ostringstream codes, syms;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -342,7 +353,12 @@ static std::string run(const std::string& line) {
         return "no window";
     if (w->backend().isX11())
         return "x11";
-    std::string bad = verb == "can" ? "" : "unknown step";
+    std::string bad = "unknown step";
+    if (verb == "can") {
+        std::string need;
+        in >> need;
+        bad = need == "pointer" && !pointers(w->resource(), [](auto&) {}) ? "no pointer" : "";
+    }
     if (verb == "move") {
         Vector2D at;
         in >> at.x >> at.y;
@@ -362,7 +378,8 @@ static std::string run(const std::string& line) {
             hand.buttons.insert(button);
         else
             hand.buttons.erase(button);
-        bad = "";
+        bad = !down && dragged ? "drag" : "";
+        dragged = false;
     } else if (verb == "scroll") {
         int dx = 0, dy = 0;
         in >> dx >> dy;
@@ -393,7 +410,7 @@ static std::string run(const std::string& line) {
 }
 
 static bool mine(const Surface& s) {
-    return s && !userHolds(s) && (same(s, hand.pointer.lock()) || same(s, hand.keyboard.lock()));
+    return s && !same(s, g_pSeatManager->m_state.keyboardFocus.lock()) && (same(s, hand.pointer.lock()) || same(s, hand.keyboard.lock()));
 }
 
 static void grab(CXDGShellProtocol* self, SP<CXDGPopupResource> popup) {
@@ -404,12 +421,18 @@ static void grab(CXDGShellProtocol* self, SP<CXDGPopupResource> popup) {
 }
 
 static void drag(CWLDataDeviceProtocol* self, WP<CWLDataSourceResource> source, Surface icon, Surface origin) {
-    if (mine(origin)) {
+    if (!hand.buttons.empty() && same(origin, hand.pointer.lock())) {
         if (const auto live = source.lock())
             live->cancelled();
+        dragged = true;
         return;
     }
     reinterpret_cast<decltype(&drag)>(dragHook->m_original)(self, source, icon, origin);
+}
+
+static void wake(Desktop::View::CWindow* self, bool force) {
+    if (!mine(self->resource()))
+        reinterpret_cast<decltype(&wake)>(wakeHook->m_original)(self, force);
 }
 
 static void* find(const std::string& name) {
@@ -443,8 +466,12 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("[lupa-hands] built for another Hyprland");
     grabHook = hook("CXDGShellProtocol::addOrStartGrab", reinterpret_cast<void*>(&grab));
     dragHook = hook("CWLDataDeviceProtocol::initiateDrag", reinterpret_cast<void*>(&drag));
-    if (!grabHook || !dragHook || !bind(deviceFor, "CWLDataDeviceProtocol::dataDeviceForClient") || !bind(sendSelection, "CWLDataDeviceProtocol::sendSelectionToDevice"))
+    wakeHook = hook("Desktop::View::CWindow::activate", reinterpret_cast<void*>(&wake));
+    if (!grabHook || !dragHook || !wakeHook || !bind(deviceFor, "CWLDataDeviceProtocol::dataDeviceForClient") || !bind(sendSelection, "CWLDataDeviceProtocol::sendSelectionToDevice"))
         throw std::runtime_error("[lupa-hands] this Hyprland is not supported");
+    own         = makeShared<OwnPointer>();
+    own->m_self = own;
+    g_pInputManager->newMouse(own);
     static auto focus = Event::bus()->m_events.input.keyboard.focus.listen([](Surface s) {
         if (same(s, hand.keyboard.lock()))
             dropKeys();
@@ -457,4 +484,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
 APICALL EXPORT void PLUGIN_EXIT() {
     finish();
+    if (own)
+        g_pInputManager->destroyPointer(own);
+    own.reset();
 }
