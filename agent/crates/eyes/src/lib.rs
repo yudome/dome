@@ -1,12 +1,17 @@
 use dome_core::{Element, Rect, Result};
-use image::{Rgb, RgbImage, imageops};
+use image::{RgbImage, imageops};
 use std::collections::HashMap;
+
+pub mod tesseract;
 
 #[cfg(feature = "onnx")] pub mod onnx;
 #[cfg(feature = "ocrs")] pub mod ocr;
 
-pub trait Detector: Send + Sync { fn detect(&self, img: &RgbImage) -> Result<Vec<Rect>>; }
-pub trait Ocr: Send + Sync { fn read(&self, img: &RgbImage) -> Result<Vec<(Rect, String)>>; }
+#[derive(Clone, Debug, PartialEq)]
+pub struct Text { pub at: Rect, pub text: String, pub sure: f32 }
+
+pub trait Detector: Send + Sync { fn detect(&self, img: &RgbImage) -> Result<Vec<(Rect, f32)>>; }
+pub trait Ocr: Send + Sync { fn read(&self, img: &RgbImage) -> Result<Vec<Text>>; }
 
 pub fn iou(a: &Rect, b: &Rect) -> f32 {
     let (x1, y1) = (a.x.max(b.x), a.y.max(b.y));
@@ -20,10 +25,10 @@ fn inside(t: &Rect, b: &Rect) -> bool {
     cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h
 }
 
-pub fn nms(mut v: Vec<(Rect, f32)>, thr: f32) -> Vec<Rect> {
+pub fn nms(mut v: Vec<(Rect, f32)>, thr: f32) -> Vec<(Rect, f32)> {
     v.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let mut keep: Vec<Rect> = vec![];
-    for (r, _) in v { if keep.iter().all(|k| iou(k, &r) < thr) { keep.push(r) } }
+    let mut keep: Vec<(Rect, f32)> = vec![];
+    for r in v { if keep.iter().all(|k| iou(&k.0, &r.0) < thr) { keep.push(r) } }
     keep
 }
 
@@ -50,124 +55,222 @@ pub fn decode(out: &[f32], n: usize, conf: f32, scale: f32, pad: (u32, u32)) -> 
     }).collect()
 }
 
-pub fn merge(icons: &[Rect], texts: &[(Rect, String)]) -> Vec<Element> {
+pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
     let mut used = vec![false; texts.len()];
-    let mut els: Vec<(Rect, &str, String)> = icons.iter().map(|b| {
-        let label: Vec<&str> = texts.iter().enumerate().filter(|(_, (t, _))| inside(t, b))
-            .map(|(i, (_, s))| { used[i] = true; s.as_str() }).collect();
-        (*b, if label.is_empty() { "icon" } else { "btn" }, label.join(" "))
+    let glyph = |b: &Rect| texts.iter().any(|t| inside(b, &t.at) && b.h <= t.at.h * 3 / 2 && b.w <= t.at.w);
+    let holds = |b: &Rect| texts.iter().filter(|t| inside(&t.at, b)).count();
+    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| !glyph(b) && holds(b) < 3).map(|(b, sure)| {
+        let mut sure = *sure;
+        let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
+            .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
+        Element { id: 0, kind: if label.is_empty() { "icon" } else { "btn" }.into(), label: label.join(" "), at: *b, sure, changed: false }
     }).collect();
-    els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u).map(|((r, s), _)| (*r, "text", s.clone())));
-    els.sort_by_key(|(r, ..)| (r.y / 12, r.x));
-    els.into_iter().enumerate().map(|(i, (at, k, label))| Element { id: i as u32 + 1, kind: k.into(), label, at }).collect()
+    els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u)
+        .map(|(t, _)| Element { id: 0, kind: "text".into(), label: t.text.clone(), at: t.at, sure: t.sure, changed: false }));
+    order(&mut els);
+    els
 }
 
-const DIGITS: [u16; 10] = [0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF];
+fn order(els: &mut [Element]) { els.sort_by_key(|e| (e.at.y / 12, e.at.x)) }
 
-fn rect(img: &mut RgbImage, r: Rect, c: Rgb<u8>, fill: bool) {
-    let (w, h) = (img.width() as i32, img.height() as i32);
-    for y in r.y.max(0)..(r.y + r.h).min(h) {
-        for x in r.x.max(0)..(r.x + r.w).min(w) {
-            if fill || x - r.x < 2 || y - r.y < 2 || r.x + r.w - x <= 2 || r.y + r.h - y <= 2 { img.put_pixel(x as u32, y as u32, c) }
-        }
-    }
-}
-
-pub fn mark(img: &RgbImage, els: &[Element]) -> RgbImage {
-    let mut m = img.clone();
-    let pal = [Rgb([255, 64, 129]), Rgb([0, 176, 255]), Rgb([255, 171, 0]), Rgb([0, 200, 83])];
-    for e in els {
-        let c = pal[e.id as usize % pal.len()];
-        rect(&mut m, e.at, c, false);
-        let s = e.id.to_string();
-        let tag = Rect { x: e.at.x, y: (e.at.y - 14).max(0), w: s.len() as i32 * 8 + 4, h: 14 };
-        rect(&mut m, tag, c, true);
-        for (k, ch) in s.bytes().enumerate() {
-            let bits = DIGITS[(ch - b'0') as usize];
-            for py in 0..5 { for px in 0..3 {
-                if bits >> (14 - (py * 3 + px)) & 1 == 1 {
-                    rect(&mut m, Rect { x: tag.x + 2 + k as i32 * 8 + px * 2, y: tag.y + 2 + py * 2, w: 2, h: 2 }, Rgb([0, 0, 0]), true);
-                }
-            }}
-        }
-    }
-    m
-}
+const TILE: u32 = 32;
 
 pub fn tiles(img: &RgbImage) -> Vec<u64> {
-    let (tw, th) = (img.width().div_ceil(32), img.height().div_ceil(32));
+    let (tw, th) = (img.width().div_ceil(TILE), img.height().div_ceil(TILE));
     let mut h = vec![0xcbf29ce484222325u64; (tw * th) as usize];
     for (x, y, p) in img.enumerate_pixels() {
-        let t = &mut h[((y / 32) * tw + x / 32) as usize];
+        let t = &mut h[((y / TILE) * tw + x / TILE) as usize];
         for b in p.0 { *t = (*t ^ b as u64).wrapping_mul(0x100000001b3) }
     }
     h
 }
 
+fn meets(a: &Rect, b: &Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+fn join(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+fn clamp(r: Rect, w: i32, h: i32) -> Rect {
+    let (x, y) = (r.x.clamp(0, w), r.y.clamp(0, h));
+    Rect { x, y, w: (r.x + r.w).clamp(x, w) - x, h: (r.y + r.h).clamp(y, h) - y }
+}
+
+fn dirty(old: &[u64], new: &[u64], across: i32) -> Vec<Rect> {
+    let t = TILE as i32;
+    old.iter().zip(new).enumerate().filter(|(_, (a, b))| a != b)
+        .map(|(i, _)| Rect { x: i as i32 % across * t, y: i as i32 / across * t, w: t, h: t }).collect()
+}
+
+fn shifted(r: &Rect, d: (i32, i32)) -> Rect { Rect { x: r.x + d.0, y: r.y + d.1, ..*r } }
+
+pub fn track(old: &[Element], new: &mut [Element], next: &mut u32) {
+    let mut taken = vec![false; old.len()];
+    let same = |a: &Element, b: &Element| a.kind == b.kind && a.label == b.label;
+    let mut best = |new: &mut [Element], fits: &dyn Fn(&Element, &Element) -> Option<f32>| {
+        for n in new.iter_mut().filter(|n| n.id == 0) {
+            let hit = old.iter().enumerate().filter(|(i, _)| !taken[*i]).filter_map(|(i, o)| fits(o, n).map(|s| (i, s))).max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, _)) = hit { taken[i] = true; n.id = old[i].id; }
+        }
+    };
+    let near = |o: &Element, n: &Element, d: (i32, i32), least: f32| Some(iou(&shifted(&o.at, d), &n.at)).filter(|s| same(o, n) && *s > least);
+    best(new, &|o, n| near(o, n, (0, 0), 0.7));
+    let once = |v: &[Element], e: &Element| v.iter().filter(|x| same(x, e)).count() == 1;
+    let copy = new.to_vec();
+    let lone = |o: &Element, n: &Element| !n.label.is_empty() && same(o, n) && once(old, o) && once(&copy, n);
+    let mut moves: HashMap<(i32, i32), usize> = HashMap::new();
+    for n in copy.iter().filter(|n| n.id == 0) { for o in old.iter().filter(|o| lone(o, n)) { *moves.entry((n.at.x - o.at.x, n.at.y - o.at.y)).or_default() += 1 } }
+    best(new, &|o, n| lone(o, n).then_some(1.0));
+    if let Some((d, _)) = moves.into_iter().filter(|(_, n)| *n > 1).max_by_key(|(_, n)| *n) { best(new, &|o, n| near(o, n, d, 0.6)) }
+    for n in new.iter_mut().filter(|n| n.id == 0) { n.id = *next; *next += 1; }
+}
+
+fn print(img: &RgbImage, r: &Rect) -> u64 {
+    let r = clamp(*r, img.width() as i32, img.height() as i32);
+    let mut h = 0xcbf29ce484222325u64;
+    for y in r.y..r.y + r.h { for x in r.x..r.x + r.w { for b in img.get_pixel(x as u32, y as u32).0 { h = (h ^ b as u64).wrapping_mul(0x100000001b3) } } }
+    h
+}
+
 pub struct Blobs;
 
-impl Detector for Blobs {
-    fn detect(&self, img: &RgbImage) -> Result<Vec<Rect>> {
-        let bg = *img.get_pixel(0, 0);
-        let (w, h) = img.dimensions();
-        let mut seen = vec![false; (w * h) as usize];
-        let mut out = vec![];
-        for sy in 0..h { for sx in 0..w {
-            let i = (sy * w + sx) as usize;
-            if seen[i] || *img.get_pixel(sx, sy) == bg { continue }
-            let (mut x0, mut y0, mut x1, mut y1) = (sx, sy, sx, sy);
-            let mut stack = vec![(sx, sy)];
-            seen[i] = true;
-            while let Some((x, y)) = stack.pop() {
-                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-                for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
-                    if nx < w && ny < h && !seen[(ny * w + nx) as usize] && *img.get_pixel(nx, ny) != bg {
-                        seen[(ny * w + nx) as usize] = true; stack.push((nx, ny));
-                    }
-                }
+fn common(img: &RgbImage, r: &Rect) -> image::Rgb<u8> {
+    let mut n: HashMap<[u8; 3], u32> = HashMap::new();
+    let step = ((r.w * r.h / 4000) as f32).sqrt().max(1.0) as usize;
+    for y in (r.y..r.y + r.h).step_by(step) { for x in (r.x..r.x + r.w).step_by(step) { *n.entry(img.get_pixel(x as u32, y as u32).0).or_default() += 1 } }
+    image::Rgb(n.into_iter().max_by_key(|(c, n)| (*n, *c)).map_or([0; 3], |(c, _)| c))
+}
+
+fn shapes(img: &RgbImage, r: &Rect) -> Vec<Rect> {
+    let bg = common(img, r);
+    let (w, h) = (r.w as usize, r.h as usize);
+    let (mut seen, mut out, mut stack) = (vec![false; w * h], vec![], vec![]);
+    let ink = |x: usize, y: usize| *img.get_pixel(r.x as u32 + x as u32, r.y as u32 + y as u32) != bg;
+    for sy in 0..h { for sx in 0..w {
+        if seen[sy * w + sx] || !ink(sx, sy) { continue }
+        let (mut x0, mut y0, mut x1, mut y1) = (sx, sy, sx, sy);
+        stack.push((sx, sy));
+        seen[sy * w + sx] = true;
+        while let Some((x, y)) = stack.pop() {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx < w && ny < h && !seen[ny * w + nx] && ink(nx, ny) { seen[ny * w + nx] = true; stack.push((nx, ny)); }
             }
-            if x1 - x0 >= 8 && y1 - y0 >= 8 { out.push(Rect { x: x0 as i32, y: y0 as i32, w: (x1 - x0 + 1) as i32, h: (y1 - y0 + 1) as i32 }) }
-        }}
-        Ok(out)
+        }
+        if x1 - x0 >= 8 && y1 - y0 >= 8 { out.push(Rect { x: r.x + x0 as i32, y: r.y + y0 as i32, w: (x1 - x0 + 1) as i32, h: (y1 - y0 + 1) as i32 }) }
+    }}
+    out
+}
+
+impl Detector for Blobs {
+    fn detect(&self, img: &RgbImage) -> Result<Vec<(Rect, f32)>> {
+        let whole = Rect { x: 0, y: 0, w: img.width() as i32, h: img.height() as i32 };
+        let (mut todo, mut out) = (vec![(whole, 0)], vec![]);
+        while let Some((r, deep)) = todo.pop() {
+            for s in shapes(img, &r) {
+                let large = s.h > 72 || s.w * s.h * 10 > whole.w * whole.h;
+                if !large || deep == 5 { out.push((s, 0.3)); continue }
+                let inner = Rect { x: s.x + 2, y: s.y + 2, w: s.w - 4, h: s.h - 4 };
+                if s.w <= 200 && s.h <= 200 { out.push((s, 0.3)) }
+                todo.push((inner, deep + 1));
+            }
+        }
+        Ok(nms(out, 0.6))
     }
 }
 
-pub struct Engine { pub det: Box<dyn Detector>, pub ocr: Option<Box<dyn Ocr>>, pub max_w: u32, cache: HashMap<String, (Vec<u64>, Vec<Element>)> }
+const FULL_EVERY: u32 = 12;
+const KEEP: usize = 8;
 
-pub struct Seen { pub marked: RgbImage, pub els: Vec<Element>, pub changed: bool }
+struct Memory { size: (u32, u32), tiles: Vec<u64>, els: Vec<Element>, prints: HashMap<u32, u64>, next: u32, partial: u32, used: u64 }
+
+pub struct Engine { pub det: Box<dyn Detector>, pub ocr: Option<Box<dyn Ocr>>, cache: HashMap<String, Memory>, clock: u64 }
+
+pub struct Seen { pub els: Vec<Element>, pub changed: bool }
 
 impl Engine {
-    pub fn new(det: Box<dyn Detector>, ocr: Option<Box<dyn Ocr>>) -> Self { Engine { det, ocr, max_w: 1280, cache: HashMap::new() } }
+    pub fn new(det: Box<dyn Detector>, ocr: Option<Box<dyn Ocr>>) -> Self { Engine { det, ocr, cache: HashMap::new(), clock: 0 } }
+
+    fn read(&self, img: &RgbImage) -> Result<Vec<Element>> {
+        Ok(merge(&self.det.detect(img)?, &match &self.ocr { Some(o) => o.read(img)?, None => vec![] }))
+    }
+
+    fn region(&self, m: &Memory, now: &[u64], img: &RgbImage) -> Option<Rect> {
+        if m.size != img.dimensions() || m.partial >= FULL_EVERY { return None }
+        let (w, h) = (img.width() as i32, img.height() as i32);
+        let mut area = dirty(&m.tiles, now, img.width().div_ceil(TILE) as i32).into_iter().reduce(join)?;
+        loop {
+            let wider = m.els.iter().filter(|e| meets(&e.at, &area)).fold(area, |a, e| join(a, Rect { x: e.at.x - 4, y: e.at.y - 4, w: e.at.w + 8, h: e.at.h + 8 }));
+            let wider = clamp(wider, w, h);
+            if wider == area { break }
+            area = wider;
+        }
+        (area.w * area.h * 5 < w * h * 2).then_some(area)
+    }
+
+    pub fn moving(&self, win: &str, last: Option<&RgbImage>, img: &RgbImage) -> bool {
+        let now = tiles(img);
+        let was = match (last, self.cache.get(win)) {
+            (Some(l), _) if l.dimensions() == img.dimensions() => tiles(l),
+            (None, Some(m)) if m.size == img.dimensions() => m.tiles.clone(),
+            (None, None) => return false,
+            _ => return true,
+        };
+        was.iter().zip(&now).filter(|(a, b)| a != b).count() * 4 > now.len()
+    }
 
     pub fn see(&mut self, win: &str, img: &RgbImage) -> Result<Seen> {
-        let t = tiles(img);
-        let (els, changed) = match self.cache.get(win) {
-            Some((old, els)) if *old == t => (els.clone(), false),
-            _ => {
-                let icons = self.det.detect(img)?;
-                let texts = match &self.ocr { Some(o) => o.read(img)?, None => vec![] };
-                (merge(&icons, &texts), true)
-            }
-        };
-        self.cache.insert(win.into(), (t, els.clone()));
-        let mut marked = mark(img, &els);
-        if marked.width() > self.max_w {
-            let h = marked.height() * self.max_w / marked.width();
-            marked = imageops::resize(&marked, self.max_w, h, imageops::FilterType::Triangle);
+        let now = tiles(img);
+        self.clock += 1;
+        if let Some(m) = self.cache.get_mut(win) && m.size == img.dimensions() && m.tiles == now {
+            m.used = self.clock;
+            m.els.iter_mut().for_each(|e| e.changed = false);
+            return Ok(Seen { els: m.els.clone(), changed: false });
         }
-        Ok(Seen { marked, els, changed })
+        let old = self.cache.get(win);
+        let area = old.and_then(|m| self.region(m, &now, img));
+        let mut els = match (area, old) {
+            (Some(a), Some(m)) => {
+                let part = imageops::crop_imm(img, a.x as u32, a.y as u32, a.w as u32, a.h as u32).to_image();
+                let mut els: Vec<Element> = m.els.iter().filter(|e| !meets(&e.at, &a)).map(|e| Element { id: 0, changed: false, ..e.clone() }).collect();
+                els.extend(self.read(&part)?.into_iter().map(|e| Element { at: shifted(&e.at, (a.x, a.y)), ..e }));
+                order(&mut els);
+                els
+            }
+            _ => self.read(img)?,
+        };
+        let mut next = old.map_or(1, |m| m.next);
+        track(old.map_or(&[], |m| &m.els), &mut els, &mut next);
+        let mut prints = HashMap::new();
+        for e in &mut els {
+            let p = print(img, &e.at);
+            e.changed = old.is_some_and(|m| {
+                let (was, before) = (m.prints.get(&e.id), m.els.iter().find(|o| o.id == e.id));
+                was != Some(&p) && before.is_none_or(|b| was != Some(&print(img, &b.at)))
+            });
+            prints.insert(e.id, p);
+        }
+        let partial = if area.is_some() { old.map_or(0, |m| m.partial) + 1 } else { 0 };
+        self.cache.insert(win.into(), Memory { size: img.dimensions(), tiles: now, els: els.clone(), prints, next, partial, used: self.clock });
+        if self.cache.len() > KEEP && let Some(k) = self.cache.iter().min_by_key(|(_, m)| m.used).map(|(k, _)| k.clone()) { self.cache.remove(&k); }
+        Ok(Seen { els, changed: true })
     }
-}
-
-pub fn png(img: &RgbImage) -> Result<Vec<u8>> {
-    let mut v = std::io::Cursor::new(vec![]);
-    img.write_to(&mut v, image::ImageFormat::Png)?;
-    Ok(v.into_inner())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgb;
+
+    fn rect(img: &mut RgbImage, r: Rect, c: Rgb<u8>, fill: bool) {
+        let (w, h) = (img.width() as i32, img.height() as i32);
+        for y in r.y.max(0)..(r.y + r.h).min(h) {
+            for x in r.x.max(0)..(r.x + r.w).min(w) {
+                if fill || x - r.x < 2 || y - r.y < 2 || r.x + r.w - x <= 2 || r.y + r.h - y <= 2 { img.put_pixel(x as u32, y as u32, c) }
+            }
+        }
+    }
 
     fn r(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
 
@@ -182,7 +285,7 @@ mod tests {
     #[test]
     fn nms_and_iou() {
         assert!((iou(&r(0, 0, 10, 10), &r(5, 0, 10, 10)) - 1.0 / 3.0).abs() < 1e-3);
-        assert_eq!(nms(vec![(r(0, 0, 10, 10), 0.5), (r(1, 0, 10, 10), 0.9), (r(50, 50, 5, 5), 0.3)], 0.5), [r(1, 0, 10, 10), r(50, 50, 5, 5)]);
+        assert_eq!(nms(vec![(r(0, 0, 10, 10), 0.5), (r(1, 0, 10, 10), 0.9), (r(50, 50, 5, 5), 0.3)], 0.5), [(r(1, 0, 10, 10), 0.9), (r(50, 50, 5, 5), 0.3)]);
     }
 
     #[test]
@@ -196,28 +299,74 @@ mod tests {
 
     #[test]
     fn merge_labels_buttons_and_orders() {
-        let els = merge(&[r(280, 140, 100, 30), r(20, 140, 100, 30), r(20, 20, 24, 24)],
-            &[(r(40, 148, 40, 14), "Save".into()), (r(300, 148, 50, 14), "Cancel".into()), (r(60, 24, 80, 14), "Settings".into())]);
-        let got: Vec<_> = els.iter().map(|e| format!("{} {} {}", e.id, e.kind, e.label)).collect();
-        assert_eq!(got, ["1 icon ", "2 text Settings", "3 btn Save", "4 btn Cancel"]);
+        let t = |at, text: &str, sure| Text { at, text: text.into(), sure };
+        let els = merge(&[(r(280, 140, 100, 30), 0.9), (r(20, 140, 100, 30), 0.9), (r(20, 20, 24, 24), 0.9)],
+            &[t(r(40, 148, 40, 14), "Save", 0.4), t(r(300, 148, 50, 14), "Cancel", 1.0), t(r(60, 24, 80, 14), "Settings", 1.0)]);
+        let got: Vec<_> = els.iter().map(|e| format!("{} {} {}", e.kind, e.label, e.sure)).collect();
+        assert_eq!(got, ["icon  0.9", "text Settings 1", "btn Save 0.4", "btn Cancel 0.9"]);
     }
 
     #[test]
-    fn engine_on_synthetic_screenshot_with_cache_and_marks() {
+    fn a_panel_is_not_a_button_and_a_letter_is_not_an_icon() {
+        let mut img = RgbImage::from_pixel(800, 600, Rgb([250, 250, 250]));
+        rect(&mut img, r(0, 100, 800, 500), Rgb([230, 230, 230]), true);
+        rect(&mut img, r(40, 200, 90, 30), Rgb([60, 120, 220]), true);
+        rect(&mut img, r(300, 200, 90, 30), Rgb([60, 120, 220]), true);
+        assert_eq!(Blobs.detect(&img).unwrap().into_iter().map(|b| b.0).collect::<Vec<_>>(), [r(40, 200, 90, 30), r(300, 200, 90, 30)]);
+        let t = |x, s: &str| Text { at: r(x, 10, 60, 16), text: s.into(), sure: 1.0 };
+        let els = merge(&[(r(12, 12, 10, 12), 0.3), (r(0, 0, 400, 60), 0.3)], &[t(10, "One"), t(100, "Two"), t(200, "Three")]);
+        assert_eq!(els.iter().map(|e| (e.kind.as_str(), e.label.as_str())).collect::<Vec<_>>(), [("text", "One"), ("text", "Two"), ("text", "Three")]);
+    }
+
+    fn el(id: u32, label: &str, at: Rect) -> Element { Element { id, kind: "btn".into(), label: label.into(), at, sure: 1.0, changed: false } }
+
+    fn ids(old: &[Element], new: &[(&str, Rect)]) -> Vec<u32> {
+        let mut new: Vec<_> = new.iter().map(|(l, a)| el(0, l, *a)).collect();
+        track(old, &mut new, &mut 100);
+        new.iter().map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn ids_follow_things_and_never_pass_to_another() {
+        let old = [el(1, "Save", r(0, 0, 50, 20)), el(2, "Open", r(0, 50, 50, 20)), el(3, "Open", r(0, 100, 50, 20)), el(4, "Quit", r(0, 150, 50, 20))];
+        assert_eq!(ids(&old, &[("Delete", r(0, 0, 50, 20)), ("Open", r(0, 50, 50, 20))]), [100, 2], "a new label in the same place is a new thing");
+        assert_eq!(ids(&old, &[("Save", r(300, 9, 50, 20))]), [1], "the only one with its label may move anywhere");
+        assert_eq!(ids(&old, &[("Open", r(0, 75, 50, 20))]), [100], "with twins an unclear match gets no old id");
+        let up = [("Save", r(0, -30, 50, 20)), ("Open", r(0, 20, 50, 20)), ("Open", r(0, 70, 50, 20)), ("Quit", r(0, 120, 50, 20)), ("Open", r(0, 170, 50, 20))];
+        assert_eq!(ids(&old, &up), [1, 2, 3, 4, 100], "twins scroll along with their neighbours");
+    }
+
+    #[test]
+    fn only_the_changed_part_is_read_again() {
+        struct Count(std::sync::Arc<std::sync::Mutex<Vec<(u32, u32)>>>);
+        impl Detector for Count { fn detect(&self, img: &RgbImage) -> Result<Vec<(Rect, f32)>> { self.0.lock().unwrap().push(img.dimensions()); Blobs.detect(img) } }
+        let log = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let mut e = Engine::new(Box::new(Count(log.clone())), None);
+        let mut img = dialog();
+        let first = e.see("w", &img).unwrap().els;
+        rect(&mut img, r(24, 24, 8, 8), Rgb([250, 0, 0]), true);
+        let second = e.see("w", &img).unwrap().els;
+        assert_eq!(first.iter().map(|e| e.id).collect::<Vec<_>>(), second.iter().map(|e| e.id).collect::<Vec<_>>());
+        assert_eq!(second.iter().map(|e| e.changed).collect::<Vec<_>>(), [true, false, false], "a toggled box is reported with the same label");
+        let sizes = log.lock().unwrap().clone();
+        assert!(sizes.len() == 2 && sizes[1].0 * sizes[1].1 < sizes[0].0 * sizes[0].1 * 2 / 5, "{sizes:?}");
+        for i in 0..FULL_EVERY as i32 { rect(&mut img, r(24, 24, 8, 8), Rgb([i as u8, 0, 0]), true); e.see("w", &img).unwrap(); }
+        assert_eq!(*log.lock().unwrap().last().unwrap(), (400, 200), "a full look comes back regularly");
+    }
+
+    #[test]
+    fn engine_on_synthetic_screenshot_with_cache() {
         let img = dialog();
         let mut e = Engine::new(Box::new(Blobs), None);
-        e.max_w = 200;
         let s = e.see("w1", &img).unwrap();
         assert_eq!(s.els.iter().map(|e| e.at).collect::<Vec<_>>(), [r(20, 20, 24, 24), r(20, 140, 100, 30), r(280, 140, 100, 30)]);
-        assert!(s.changed && s.marked.width() == 200 && s.marked.height() == 100);
-        let full = mark(&img, &s.els);
-        assert_ne!(full.get_pixel(20, 140), img.get_pixel(20, 140), "box drawn");
-        assert_eq!(full.get_pixel(70, 155), img.get_pixel(70, 155), "inside untouched");
+        assert!(s.changed);
         assert!(!e.see("w1", &img).unwrap().changed, "unchanged pixels reuse elements");
+        let other = RgbImage::from_pixel(400, 200, Rgb([0, 0, 0]));
+        assert!(e.moving("w1", None, &other) && !e.moving("w1", Some(&other), &other) && !e.moving("w1", None, &img) && !e.moving("new", None, &img));
         let mut img2 = img.clone();
         rect(&mut img2, r(200, 60, 40, 40), Rgb([0, 0, 0]), true);
         let s2 = e.see("w1", &img2).unwrap();
         assert!(s2.changed && s2.els.len() == 4);
-        assert!(png(&s2.marked).unwrap().starts_with(b"\x89PNG"));
     }
 }

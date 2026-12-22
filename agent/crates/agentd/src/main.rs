@@ -41,53 +41,44 @@ fn eyes(c: &agentd::config::Eyes) -> anyhow::Result<dome_eyes::Engine> {
         _ => None,
     };
     #[cfg(not(feature = "ocrs"))]
-    let ocr = None;
-    let mut e = dome_eyes::Engine::new(det, ocr);
-    if let Some(w) = c.max_width { e.max_w = w }
-    Ok(e)
+    let ocr: Option<Box<dyn dome_eyes::Ocr>> = None;
+    let ocr = ocr.or_else(|| Some(Box::new(dome_eyes::tesseract::Tesseract::find(c.lang.as_deref().unwrap_or("eng+spa"))?) as Box<dyn dome_eyes::Ocr>));
+    Ok(dome_eyes::Engine::new(det, ocr))
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dome_tools::link();
     let cfg = Config::load()?;
-    let mem = Arc::new(dome_memory::Store::open(cfg.memory_dir.as_deref().map(expand).unwrap_or_else(|| data_dir().join("memory")))?);
-    let model: Arc<dyn Model> = Arc::new(dome_llm::Llm::new(cfg.model.clone())?);
+    let mem = dome_memory::Store::daemon(dome_tools::daemon::socket());
+    let notes = cfg.memory_dir.as_deref().map(expand).unwrap_or_else(|| data_dir().join("memory"));
+    let imported = state_dir().join("memory-imported");
+    if notes.is_dir() && !imported.exists() {
+        match mem.import(&notes).await {
+            Ok(v) => { std::fs::create_dir_all(state_dir())?; std::fs::write(&imported, v.to_string())? }
+            Err(e) => eprintln!("memory: the old notes were not copied yet: {e}"),
+        }
+    }
+    let model: Arc<dyn Model> = Arc::new(dome_llm::Models::new(cfg.model.clone(), cfg.models.clone(), cfg.session.only_local)?);
     let mut tools = registry();
-    tools.extend(dome_tools::daemon::load(dome_tools::daemon::socket()).await);
-    let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?));
+    if !cfg.session.shell { tools.retain(|t| t.spec().name != "bash") }
+    tools.extend(dome_tools::daemon::all());
+    let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?, dome_tools::daemon::socket()));
     let l = listener()?;
-    let d = Daemon::new(cfg.session.clone(), Parts { model, tools, mem, screen: Some(desk.clone()), input: Some(desk), screen_rect: monitor().await });
+    let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screen_rect: monitor().await });
 
-    #[cfg(feature = "voice")]
-    if let (Some(m), Some(v)) = (&cfg.voice.model, &cfg.voice.vad) {
-        let ears = dome_voice::Ears::load(&expand(m).to_string_lossy(), &expand(v).to_string_lossy(), cfg.voice.lang.as_deref().unwrap_or("en"))?;
-        let vo = agentd::voice::Voice::new(Arc::new(ears), cfg.session.confirm_secs);
-        let (dv, vc) = (d.clone(), vo.clone());
-        let _ = d.confirm.voice.set(Arc::new(move |q| Box::pin(vc.clone().confirm(dv.clone(), q))));
-        let _ = d.voice.set(vo);
-    }
-
-    for (sock, hypr) in [(dome_hand::event_socket(), true), (dome_tools::daemon::socket(), false)] {
-        let ev = d.s.events.clone();
-        tokio::spawn(async move {
-            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-            let Ok(mut s) = tokio::net::UnixStream::connect(&sock).await else { return };
-            if !hypr && s.write_all(b"{\"sub\":true}\n").await.is_err() { return }
-            let mut lines = BufReader::new(s).lines();
-            while let Ok(Some(l)) = lines.next_line().await {
-                let e = if hypr {
-                    let Some((kind, rest)) = l.split_once(">>") else { continue };
-                    if !["openwindow", "closewindow", "activewindowv2", "movewindowv2"].contains(&kind) { continue }
-                    Event::Window { kind: kind.into(), id: format!("0x{}", rest.split(',').next().unwrap_or("")) }
-                } else {
-                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) else { continue };
-                    Event::Daemon { name: v["event"].as_str().unwrap_or("").into(), data: v }
-                };
-                let _ = ev.send(e);
-            }
-        });
-    }
+    d.resume().await;
+    let ev = d.s.events.clone();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let Ok(s) = tokio::net::UnixStream::connect(dome_hand::event_socket()).await else { return };
+        let mut lines = BufReader::new(s).lines();
+        while let Ok(Some(l)) = lines.next_line().await {
+            let Some((kind, rest)) = l.split_once(">>") else { continue };
+            if !["openwindow", "closewindow", "activewindowv2", "movewindowv2"].contains(&kind) { continue }
+            let _ = ev.send(Event::Window { kind: kind.into(), id: format!("0x{}", rest.split(',').next().unwrap_or("")) });
+        }
+    });
     agentd::serve(d, l).await;
     Ok(())
 }

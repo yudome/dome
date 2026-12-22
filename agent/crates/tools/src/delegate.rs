@@ -1,18 +1,18 @@
-use dome_core::{Act, Ctx, Out, Result, Tier, Tool, register};
+use dome_core::{Ctx, Out, Result, Tier, Tool, register};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::time::Duration;
 
 #[derive(Deserialize, JsonSchema)]
-pub struct CodeTask {
+pub struct Delegate {
     #[schemars(description = "Project folder.")]
     project: String,
     #[schemars(description = "The request, keeping the user's words.")]
     prompt: String,
 }
 
-impl Tool for CodeTask {
-    const NAME: &'static str = "code_task";
+impl Tool for Delegate {
+    const NAME: &'static str = "delegate";
     const DESC: &'static str = "Hand a coding request to the harness terminal for a project. You never write code yourself.";
     fn tier(&self, _: &Ctx) -> Tier { Tier::Confirm }
     fn say(&self) -> String { "Send to Pi".into() }
@@ -23,14 +23,14 @@ impl Tool for CodeTask {
         let find = || async { Ok::<_, anyhow::Error>(cx.screen()?.windows().await?.into_iter().find(|w| w.class == app_id)) };
         let mut win = find().await?;
         if win.is_none() {
-            crate::open::spawn("xdg-terminal-exec", &[&format!("--app-id={app_id}"), &format!("--dir={}", dir.display()), "pi"])?;
+            use std::process::Stdio;
+            tokio::process::Command::new("xdg-terminal-exec").args([&format!("--app-id={app_id}"), &format!("--dir={}", dir.display()), "pi"])
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
             for _ in 0..50 { tokio::time::sleep(Duration::from_millis(100)).await; win = find().await?; if win.is_some() { break } }
         }
         let w = win.ok_or_else(|| anyhow::anyhow!("harness window {app_id} did not open"))?;
-        let i = cx.input()?;
-        i.act(&w.id, Act::Type { text: self.prompt }).await?;
-        i.act(&w.id, Act::Key { combo: "Return".into() }).await?;
-        Ok(Out { text: format!("sent to {app_id}"), image: None, target: Some(w.at) })
+        crate::type_text::write(&cx, &w.id, &self.prompt, true).await?;
+        Ok(Out { text: format!("sent to {app_id}"), target: Some(w.at), verified: false })
     }
 }
-register!(CodeTask);
+register!(Delegate);

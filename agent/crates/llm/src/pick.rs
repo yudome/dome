@@ -1,0 +1,51 @@
+use crate::{Config, Llm};
+use dome_core::{Fault, Kind, Model, Msg, Result, Spec, Turn};
+use futures::future::BoxFuture;
+use std::{collections::BTreeMap, sync::{Arc, RwLock}};
+
+pub struct Models { all: BTreeMap<String, Arc<dyn Model>>, now: RwLock<String>, only_local: bool }
+
+impl Models {
+    pub fn new(first: Config, more: BTreeMap<String, Config>, only_local: bool) -> Result<Self> {
+        let mut all: BTreeMap<String, Arc<dyn Model>> = BTreeMap::new();
+        if !first.name.is_empty() || first.local.is_some() { all.insert("default".into(), Arc::new(Llm::new(first)?)); }
+        for (name, c) in more { let m = Llm::new(c).map_err(|e| anyhow::anyhow!("models.{name}: {e}"))?; all.insert(name, Arc::new(m)); }
+        Self::of(all, only_local)
+    }
+
+    pub fn of(all: BTreeMap<String, Arc<dyn Model>>, only_local: bool) -> Result<Self> {
+        let fits = |m: &Arc<dyn Model>| !only_local || m.local();
+        let now = if all.get("default").is_some_and(fits) { "default".into() } else {
+            all.iter().find(|(_, m)| fits(m)).map(|(n, _)| n.clone()).ok_or_else(|| anyhow::anyhow!("no {}model is set", if only_local { "local " } else { "" }))?
+        };
+        Ok(Models { all, now: RwLock::new(now), only_local })
+    }
+
+    fn at(&self) -> Arc<dyn Model> { self.all[&*self.now.read().unwrap()].clone() }
+}
+
+impl Model for Models {
+    fn id(&self) -> String { self.at().id() }
+    fn local(&self) -> bool { self.at().local() }
+    fn context(&self) -> u32 { self.at().context() }
+    fn cost(&self, u: &dome_core::Usage) -> Option<f64> { self.at().cost(u) }
+    fn list(&self) -> (String, Vec<String>) { (self.now.read().unwrap().clone(), self.all.iter().filter(|(_, m)| !self.only_local || m.local()).map(|(n, _)| n.clone()).collect()) }
+
+    fn choose(&self, name: &str) -> Result<()> {
+        let m = self.all.get(name).ok_or_else(|| anyhow::anyhow!("no model {name}"))?;
+        if self.only_local && !m.local() { return Err(Fault::new(Kind::LocalOnly, "").into()) }
+        *self.now.write().unwrap() = name.into();
+        Ok(())
+    }
+
+    fn pick(&self, local: bool) -> Result<Arc<dyn Model>> {
+        let m = self.at();
+        if m.local() || !(local || self.only_local) { return Ok(m) }
+        self.all.values().find(|m| m.local()).cloned().ok_or_else(|| Fault::new(Kind::LocalOnly, "").into())
+    }
+
+    fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync)) -> BoxFuture<'a, Result<Turn>> {
+        let m = self.at();
+        Box::pin(async move { m.turn(sys, hist, tools, on_text).await })
+    }
+}

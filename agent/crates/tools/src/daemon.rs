@@ -1,85 +1,254 @@
-use dome_core::{Ctx, DynTool, Run, Spec, Tier, Result};
+use dome_core::{agent::DENIED, Ctx, DynTool, Input, Out, Result, Run, Spec, Tier};
+use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
-use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::UnixStream};
+use std::{path::PathBuf, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{SystemTime, UNIX_EPOCH}};
+use yudae_client::{Client, Command, Op, Reply};
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 }
+
+pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'static [&'static str] }
+
+pub const KINDS: &[Kind] = &[
+    Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots, email drafts and the lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
+    Kind { name: "system", desc: "Sound, media, network, power, disk space and transcribing files.", actions: &["audio.default", "audio.mute", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
+        "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
+    Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "plugins.theme", "settings.get", "wallpaper.apply"] },
+    Kind { name: "vm", desc: "Virtual machines and sandboxes.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
+];
+const READS: &[&str] = &["apps.handlers", "apps.startup", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "vms.list", "vms.state", "windows.list"];
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().parent().unwrap().join("yudaemond.sock") }
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct Action { pub area: String, pub name: String, pub desc: String, #[serde(default)] pub args: Vec<String>, pub tier: Tier }
+#[derive(Clone, Deserialize)]
+struct Args { action: String, #[serde(default)] args: Option<Value> }
 
-pub async fn request(sock: &PathBuf, msg: Value) -> Result<String> {
-    let mut s = UnixStream::connect(sock).await?;
-    s.write_all(format!("{msg}\n").as_bytes()).await?;
-    let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).await?;
-    Ok(line.trim().to_string())
+pub struct Group(Arc<Client>, &'static Kind);
+
+impl Group {
+    pub fn new(sock: PathBuf, name: &str) -> Self { Self::with(Client::new(sock), name) }
+    pub fn with(client: Client, name: &str) -> Self { Group(Arc::new(client), KINDS.iter().find(|k| k.name == name).unwrap()) }
 }
 
-pub async fn load(sock: PathBuf) -> Vec<Arc<dyn DynTool>> {
-    let Ok(r) = request(&sock, json!({"describe": true})).await else { return vec![] };
-    let acts: Vec<Action> = serde_json::from_str(&r).unwrap_or_default();
-    let mut areas: Vec<String> = acts.iter().map(|a| a.area.clone()).collect();
-    areas.sort(); areas.dedup();
-    areas.into_iter().map(|area| Arc::new(DaemonTool {
-        actions: acts.iter().filter(|a| a.area == area).cloned().collect(), area, sock: sock.clone() }) as Arc<dyn DynTool>).collect()
-}
-
-pub struct DaemonTool { area: String, sock: PathBuf, actions: Vec<Action> }
-
-impl DynTool for DaemonTool {
+impl DynTool for Group {
     fn spec(&self) -> Spec {
-        let names: Vec<&str> = self.actions.iter().map(|a| a.name.as_str()).collect();
-        let mut props = serde_json::Map::new();
-        props.insert("action".into(), json!({"enum": names}));
-        for a in self.actions.iter().flat_map(|a| &a.args) { props.insert(a.clone(), json!({"type":"string"})); }
-        let desc = self.actions.iter().map(|a| format!("{}: {}", a.name, a.desc)).collect::<Vec<_>>().join("; ");
-        Spec { name: self.area.clone(), desc, schema: json!({"type":"object","properties":props,"required":["action"]}) }
+        Spec {
+            name: self.1.name.into(),
+            desc: format!("{} Without args it answers what the action takes; an action that takes none needs args {{}}.", self.1.desc),
+            schema: json!({"type":"object","properties":{"action":{"enum":self.1.actions},"args":{"type":"object"}},"required":["action"]}),
+        }
     }
+
+    fn reads(&self, args: &Value) -> bool { args["args"].is_null() || args["action"].as_str().is_some_and(|a| READS.contains(&a)) }
+
+    fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+        let a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
+        anyhow::ensure!(self.1.actions.contains(&a.action.as_str()), "no action {} in {}", a.action, self.1.name);
+        let (say, client, cx) = (a.action.clone(), self.0.clone(), cx.clone());
+        Ok((Tier::Auto, say, Box::pin(async move { run(&client, &cx, a).await })))
+    }
+}
+
+pub struct Discover(Arc<Client>);
+
+impl Discover { pub fn new(sock: PathBuf) -> Self { Discover(Arc::new(Client::new(sock))) } }
+
+impl DynTool for Discover {
+    fn spec(&self) -> Spec {
+        Spec { name: "discover".into(), desc: "Find which desktop, system, settings or vm action does something, and what it takes.".into(),
+            schema: json!({"type":"object","properties":{"words":{"type":"string"}},"required":["words"]}) }
+    }
+    fn reads(&self, _: &Value) -> bool { true }
     fn prepare(&self, args: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
-        let name = args["action"].as_str().unwrap_or_default().to_string();
-        let a = self.actions.iter().find(|a| a.name == name).ok_or_else(|| anyhow::anyhow!("no action {name}"))?;
-        let mut rest = args.clone();
-        rest.as_object_mut().map(|m| m.remove("action"));
-        let say = format!("{} {name} {}", self.area, rest.as_object().map(|m| m.values().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).unwrap_or_default());
-        let (sock, msg) = (self.sock.clone(), json!({"call": {"area": self.area, "action": name, "args": rest}}));
-        Ok((a.tier, say.trim().into(), Box::pin(async move { Ok(request(&sock, msg).await?.into()) })))
+        let words = args["words"].as_str().ok_or_else(|| anyhow::anyhow!("give words"))?.to_lowercase();
+        let client = self.0.clone();
+        Ok((Tier::Auto, "looking for a way".into(), Box::pin(async move {
+            let catalog = client.commands().await?;
+            let words: Vec<&str> = words.split_whitespace().filter(|w| w.len() > 2).collect();
+            let mut hits: Vec<(usize, String)> = KINDS.iter().flat_map(|k| k.actions.iter().map(move |a| (k, a))).filter_map(|(k, a)| {
+                let c = catalog.commands.get(*a)?;
+                let text = format!("{a} {} {}", c.summary, k.desc).to_lowercase();
+                let n = words.iter().filter(|w| text.contains(*w)).count();
+                (n > 0).then(|| (n, format!("{} {}", k.name, c.help())))
+            }).collect();
+            hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+            Ok(if hits.is_empty() { "nothing matches".into() } else { hits.into_iter().take(6).map(|h| h.1).collect::<Vec<_>>().join("\n").into() })
+        })))
     }
+}
+
+pub struct Clipboard(Arc<Client>);
+
+impl Clipboard { pub fn new(sock: PathBuf) -> Self { Clipboard(Arc::new(Client::new(sock))) } }
+
+impl DynTool for Clipboard {
+    fn spec(&self) -> Spec {
+        Spec { name: "clipboard".into(), desc: "Copy text, or read the clipboard, which asks the user first.".into(),
+            schema: json!({"type":"object","properties":{"do":{"enum":["copy","read"]},"text":{"type":"string"}},"required":["do"]}) }
+    }
+    fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+        let (client, cx) = (self.0.clone(), cx.clone());
+        let (action, args) = match (args["do"].as_str(), args["text"].as_str()) {
+            (Some("copy"), Some(t)) => ("launcher.copyText", json!({"copyText": t})),
+            (Some("read"), _) => ("launcher.clipboard", json!({})),
+            _ => anyhow::bail!("do is copy with a text, or read"),
+        };
+        Ok((Tier::Auto, "clipboard".into(), Box::pin(async move {
+            Ok(match perform(&client, &cx, action, args, Some("Let Lupa read the clipboard?".into())).await? {
+                Done::Denied => DENIED.into(),
+                Done::Reply(Reply::Value(v)) if v["text"].is_string() => dome_core::clip(v["text"].as_str().unwrap(), 80).into(),
+                Done::Reply(_) => "copied".into(),
+            })
+        })))
+    }
+}
+
+pub fn all() -> Vec<Arc<dyn DynTool>> {
+    use crate::{files::{Files, Organize, Undo}, open::Open, verify::Verify};
+    let mut v: Vec<Arc<dyn DynTool>> = vec![Arc::new(Open::new(socket())), Arc::new(Files::new(socket())), Arc::new(Organize::new(socket())), Arc::new(Undo::new(socket())),
+        Arc::new(Verify::new(socket())), Arc::new(Clipboard::new(socket())), Arc::new(Discover::new(socket()))];
+    v.extend(KINDS.iter().map(|k| Arc::new(Group::new(socket(), k.name)) as Arc<dyn DynTool>));
+    v
+}
+
+pub struct Hands(Client);
+
+impl Hands {
+    pub fn new(sock: PathBuf) -> Self { Hands(Client::new(sock)) }
+    async fn go(&self, cx: &Ctx, action: &str, args: Value) -> Result<()> {
+        match perform(&self.0, cx, action, args, None).await? { Done::Denied => anyhow::bail!(DENIED), Done::Reply(_) => Ok(()) }
+    }
+}
+
+impl Input for Hands {
+    fn send<'a>(&'a self, cx: &'a Ctx, win: &'a str, steps: Value) -> BoxFuture<'a, Result<()>> { Box::pin(self.go(cx, "input.send", json!({"window": win, "steps": steps}))) }
+    fn paste<'a>(&'a self, cx: &'a Ctx, win: &'a str, text: &'a str) -> BoxFuture<'a, Result<()>> { Box::pin(self.go(cx, "input.paste", json!({"window": win, "text": text}))) }
+}
+
+pub enum Done { Denied, Reply(Reply) }
+
+async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
+    let Some(args) = a.args else { return Ok(command(client, &a.action).await?.help().to_string().into()) };
+    Ok(match perform(client, cx, &a.action, args, None).await? {
+        Done::Denied => DENIED.into(),
+        Done::Reply(Reply::Value(v)) => Out::sure(v.to_string()),
+        Done::Reply(Reply::Acknowledged) => "yudaemond accepted the command. That does not show it took effect: check before saying it is done.".into(),
+    })
+}
+
+async fn command(client: &Client, action: &str) -> Result<Command> {
+    let mut catalog = client.commands().await?;
+    if let Some(why) = catalog.rejected.get(action) { anyhow::bail!("{action} is unavailable: {why}") }
+    catalog.commands.remove(action).ok_or_else(|| anyhow::anyhow!("{action} is unavailable in this yudaemond"))
+}
+
+pub async fn perform(client: &Client, cx: &Ctx, action: &str, mut args: Value, question: Option<String>) -> Result<Done> {
+    let cmd = &command(client, action).await?;
+    if cmd.wants_flag() {
+        anyhow::ensure!(args.get("confirm").is_none(), "confirm is the user's to give, leave it out");
+        if let Some(m) = args.as_object_mut() { m.insert("confirm".into(), true.into()); }
+    }
+    let at = client.prepare(cmd, &args).await?;
+    anyhow::ensure!(at.blocked.is_empty() || at.reads, "{} cannot be used now: {}", at.target, at.blocked);
+    let mut confirmed_ms = 0;
+    if at.confirm || cmd.needs_confirm(&args) {
+        let ask = question.unwrap_or_else(|| {
+            let mut shown = args.clone();
+            if cmd.wants_flag() && let Some(m) = shown.as_object_mut() { m.remove("confirm"); }
+            format!("{} on {} ({}) {shown}?", cmd.summary, at.target, cmd.name())
+        });
+        if !cx.confirm(&ask).await { return Ok(Done::Denied) }
+        confirmed_ms = now_ms();
+    }
+    anyhow::ensure!(!cx.stopped(), "stopped");
+    let op = Op { id: format!("{}/{}/{}", cx.task, now_ms(), NEXT.fetch_add(1, Ordering::Relaxed)), task: cx.task.clone(), at, confirmed_ms };
+    Ok(Done::Reply(if op.at.reads { client.call(cmd, &args).await? } else { client.act(cmd, &args, &op).await? }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::net::UnixListener;
+    use std::{sync::Mutex, time::Duration};
+    use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::UnixListener};
 
-    #[tokio::test]
-    async fn wraps_daemon_actions_as_area_tools() {
-        let d = tempfile::tempdir().unwrap();
-        let sock = d.path().join("yd.sock");
-        let l = UnixListener::bind(&sock).unwrap();
+    fn entry(name: &str, args: Value, safety: &str, hidden: bool) -> Value { json!({"name":name,"summary":name,"args":args,"safety":safety,"hidden":hidden}) }
+
+    fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {
+        let (l, seen) = (UnixListener::bind(sock).unwrap(), Arc::new(Mutex::new(vec![])));
+        let log = seen.clone();
         tokio::spawn(async move { loop {
-            let (s, _) = l.accept().await.unwrap();
-            let (r, mut w) = s.into_split();
+            let (r, mut w) = l.accept().await.unwrap().0.into_split();
             let mut line = String::new();
             BufReader::new(r).read_line(&mut line).await.unwrap();
             let v: Value = serde_json::from_str(&line).unwrap();
-            let out = if v["describe"] == true { json!([
-                {"area":"vm","name":"open","desc":"start or show a VM","args":["name"],"tier":"auto"},
-                {"area":"vm","name":"destroy","desc":"delete a VM","args":["name"],"tier":"confirm"},
-                {"area":"win","name":"switch","desc":"focus a window","args":["target"],"tier":"auto"}]).to_string()
-            } else { format!("ok {}", v["call"]["action"].as_str().unwrap()) };
-            w.write_all(format!("{out}\n").as_bytes()).await.unwrap();
+            let call = v["call"].clone();
+            let out = if call["target"] == "daemon" { json!({"ok":true,"result":[
+                entry("disk.search", json!({"query":"string"}), "safe", false),
+                entry("disk.clean", json!({"id":"string","confirm":"boolean"}), "confirm", false),
+                entry("network.dns", json!({"action":"string:show=safe|set=confirm","server":"string?"}), "confirm", false),
+                entry("windows.focus", json!({"focus":"string"}), "safe", false),
+                entry("vms.stop", json!({"name":"text"}), "confirm", false),
+                entry("vms.view", json!({"name":"string"}), "safe", true)]}) }
+            else if call["target"] == "actions" {
+                let (m, a) = (&call["args"]["method"], &call["args"]["args"]);
+                json!({"ok":true,"result":{"target":"host","generation":5,"confirm":m == "clean" || a["action"] == "set","reads":m == "search",
+                    "blocked":if a["focus"] == "locked-out" { "Locked" } else { "" },"capabilities":[]}})
+            } else {
+                let mut call = call;
+                if let Some(op) = call.as_object_mut().unwrap().remove("op") {
+                    assert_eq!((&op["target"], &op["generation"], &op["task"]), (&json!("host"), &json!(5), &json!("t/1")));
+                    assert_eq!(op["confirmedMs"].as_u64().unwrap() > 0, call["method"] == "clean");
+                } else { assert_eq!(call["method"], "search", "only reads skip the queue") }
+                log.lock().unwrap().push(call.clone());
+                if call["method"] == "search" { json!({"ok":true,"result":{"rows":["report.pdf"]}}) } else { json!({"ok":true,"result":{}}) }
+            };
+            w.write_all(format!("{{\"rev\":3,\"ts\":1,\"disk\":{{}}}}\n{out}\n").as_bytes()).await.unwrap();
         }});
-        let tools = load(sock).await;
-        let specs: Vec<Spec> = tools.iter().map(|t| t.spec()).collect();
-        assert_eq!(specs[0].name, "vm");
-        assert_eq!(specs[0].schema["properties"]["action"]["enum"], json!(["open", "destroy"]));
-        assert_eq!(specs[1].name, "win");
-        let cx = crate::testing::cx("daemon");
-        let (tier, say, run) = tools[0].prepare(json!({"action":"destroy","name":"playground"}), &cx).unwrap();
-        assert_eq!((tier, say.as_str()), (Tier::Confirm, "vm destroy playground"));
-        assert_eq!(run.await.unwrap().text, "ok destroy");
-        assert!(load(d.path().join("missing.sock")).await.is_empty());
+        seen
+    }
+
+    async fn go(t: &Group, cx: &Ctx, v: Value) -> Result<String> { Ok(t.prepare(v, cx)?.2.await?.text) }
+
+    #[tokio::test]
+    async fn typed_calls_reach_the_target_and_permissions_hold() {
+        let d = tempfile::tempdir().unwrap();
+        let sock = d.path().join("yd.sock");
+        let seen = daemon(&sock);
+        let (sys, desk, vm) = (Group::new(sock.clone(), "system"), Group::new(sock.clone(), "desktop"), Group::new(sock.clone(), "vm"));
+        let yes = crate::testing::cx("daemon");
+        let no = crate::testing::answering("daemon-no", false);
+
+        assert!(go(&sys, &yes, json!({"action":"disk.search"})).await.unwrap().contains("\"query\":\"string\""));
+        assert!(go(&sys, &yes, json!({"action":"disk.search","args":{"query":7}})).await.is_err());
+        assert!(go(&vm, &yes, json!({"action":"vms.view","args":{"name":"a"}})).await.is_err(), "hidden");
+        assert!(go(&vm, &yes, json!({"action":"vms.stop","args":{"name":"a"}})).await.is_err(), "unreadable rule");
+        assert!(sys.prepare(json!({"action":"windows.focus","args":{}}), &yes).is_err(), "another tool's action");
+        assert!(sys.prepare(json!({"action":"disk.delete","args":{"path":"/"}}), &yes).is_err(), "not exposed");
+        assert!(go(&sys, &yes, json!({"action":"disk.clean","args":{"id":"npm","confirm":true}})).await.is_err(), "the model cannot confirm");
+        assert_eq!(go(&sys, &no, json!({"action":"disk.clean","args":{"id":"npm"}})).await.unwrap(), "cancelled by user");
+        assert_eq!(go(&sys, &no, json!({"action":"network.dns","args":{"action":"set","server":"1.1.1.1"}})).await.unwrap(), "cancelled by user");
+        assert!(go(&desk, &yes, json!({"action":"windows.focus","args":{"focus":"locked-out"}})).await.unwrap_err().to_string().contains("Locked"));
+        assert!(seen.lock().unwrap().is_empty(), "nothing refused was sent");
+
+        assert_eq!(go(&sys, &yes, json!({"action":"disk.search","args":{"query":"report"}})).await.unwrap(), "{\"rows\":[\"report.pdf\"]}");
+        let found = Discover::new(d.path().join("yd.sock")).prepare(json!({"words":"focus a window"}), &yes).unwrap().2.await.unwrap().text;
+        assert!(found.starts_with("desktop") && found.contains("windows.focus") && !found.contains("vms.view"), "{found}");
+        go(&sys, &no, json!({"action":"network.dns","args":{"action":"show"}})).await.unwrap();
+        go(&sys, &yes, json!({"action":"disk.clean","args":{"id":"npm"}})).await.unwrap();
+        assert!(go(&desk, &yes, json!({"action":"windows.focus","args":{"focus":"0x1"}})).await.unwrap().contains("does not show it took effect"));
+        assert_eq!(*seen.lock().unwrap(), [
+            json!({"target":"disk","method":"search","args":{"query":"report"}}),
+            json!({"target":"network","method":"dns","args":{"action":"show"}}),
+            json!({"target":"disk","method":"clean","args":{"id":"npm","confirm":true}}),
+            json!({"target":"windows","method":"focus","args":{"focus":"0x1"}})]);
+    }
+
+    #[tokio::test]
+    async fn a_missing_daemon_only_fails_the_action() {
+        let d = tempfile::tempdir().unwrap();
+        let sys = Group::with(Client { connect: Duration::from_millis(100), ..Client::new(d.path().join("none.sock")) }, "system");
+        let e = go(&sys, &crate::testing::cx("daemon-gone"), json!({"action":"disk.caches","args":{}})).await.unwrap_err();
+        assert!(e.to_string().contains("nothing was sent"));
     }
 }

@@ -8,13 +8,13 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+yudae-client = { path = "crates/client" }
 dome-core = { path = "crates/core" }
 dome-llm = { path = "crates/llm" }
 dome-memory = { path = "crates/memory" }
 dome-tools = { path = "crates/tools" }
 dome-eyes = { path = "crates/eyes" }
 dome-hand = { path = "crates/hand" }
-dome-voice = { path = "crates/voice" }
 anyhow = "1"
 futures = "0.3"
 inventory = "0.3"
@@ -23,7 +23,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "fs", "signal"] }
 toml = "0.9"
-base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile = "3"
 

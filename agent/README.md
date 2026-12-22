@@ -1,6 +1,6 @@
-# dome agent
+# Lupa
 
-dome's voice agent: a lean Rust daemon you talk to (or type to), which works your Hyprland desktop with
+Lupa, dome's agent: a lean Rust daemon you talk to (or type to), which works your Hyprland desktop with
 keyboard and mouse, opens and organizes files through XDG, and learns from every task. Built from the
 "dome voice agent plan".
 
@@ -9,44 +9,59 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | Part | What it is |
 |---|---|
 | `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`, and the agent loop |
-| `crates/llm` | `Model` over [genai]: any provider or OpenAI-compatible endpoint, from config |
-| `crates/tools` | one file per tool (22), the undo log, and yudaemond actions as tools |
+| `crates/llm` | `Model` over [genai]: a profile per provider (OpenAI, Anthropic, Gemini, OpenRouter, compatible, llama), retries, keys, the local `llama-server`, checked JSON for models without tool calls, and the choice between models |
+| `crates/client` | `yudae-client`, the one way to talk to yudaemond |
+| `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
-| `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (ocrs), numbered marks, per-window cache |
-| `crates/hand` | windows (`hyprctl`), capture (`grim`), input through dome-hypr, `wtype` fallback, clipboard paste |
-| `crates/voice` | push-to-talk mic (cpal), whisper + Silero VAD (whisper-rs), spoken yes/no |
-| `crates/agentd` | the session daemon: socket protocol, confirms, recall, idle close with memory review |
+| `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (`tesseract`, or ocrs), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
+| `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
+| `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (whisper.cpp, Silero VAD, `pw-record`) |
+| `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/dome-ask` | the CLI, equal to voice |
 | `crates/bench` | `dome-bench tasks` and `dome-bench game 2048\|balloons\|typing` |
 | `dome-hypr/` | Hyprland plugin (C++, hyprpm): a `dome` hyprctl command for input to one window and borders |
-| `quickshell/dome/` | the widget under the clock, the status line and reply bubbles |
-| `setup/` | systemd user socket + service, Hyprland binds |
-| `config/agent.toml` | example config: model, thinking level, voice and eye models |
+| `config/agent.toml` | example config: model, thinking level and eye models |
 
 A new tool is one file:
 
 ```rust
 #[derive(Deserialize, JsonSchema)]
-pub struct Open { target: String }
-impl Tool for Open {
-    const NAME: &'static str = "open";
-    const DESC: &'static str = "Open a path or URL with its default app.";
-    async fn run(self, cx: Ctx) -> Result<Out> { /* … */ Ok("opened".into()) }
+pub struct Roll { sides: u64 }
+impl Tool for Roll {
+    const NAME: &'static str = "roll";
+    const DESC: &'static str = "Roll a die.";
+    async fn run(self, cx: Ctx) -> Result<Out> { /* … */ Ok("4".into()) }
 }
-register!(Open);
+register!(Roll);
 ```
 
 ## Build and set up
 
 ```sh
-cargo build --release -p agentd -p dome-ask --features agentd/cuda          # whisper on CUDA; add agentd/onnx,agentd/ocrs for the full element engine
-install -Dm755 target/release/{agentd,dome-ask} -t ~/.local/bin
-install -Dm644 config/agent.toml ~/.config/dome/agent.toml   # pick your model here
-install -Dm644 setup/agentd.{socket,service} -t ~/.config/systemd/user && systemctl --user enable --now agentd.socket
-# hyprland.conf: source = <repo>/setup/hyprland.conf ; plugin: hyprpm add <repo> && hyprpm enable dome-hypr
-# quickshell: copy quickshell/dome next to your shell.qml and add `DomeOverlay {}`
+xmake build lupa-agent && xmake install lupa-agent
+xmake link && systemctl --user enable --now agentd.socket
+install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
 dome-ask "open my newest screenshot"
+dome-ask --private "what is in my notes folder"   # only a local model may see it
+dome-ask --model home                             # switch; --stop cancels, --sub prints events
 ```
+
+`cargo build --release -p agentd --features cuda` runs whisper on CUDA; add `onnx,ocrs` for the full element engine.
+
+## Socket
+
+`$XDG_RUNTIME_DIR/dome/agent.sock`, one JSON object per line. The shell never opens it: yudaemond's `lupa` provider
+does, connects on the first use and publishes the `lupa` snapshot key.
+
+| Line in | Does |
+|---|---|
+| `{"sub":true}` | answers `session` (id and recent turns), then streams every event; `ask` on the same connection adds no second copy |
+| `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
+| `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
+| `{"confirm":{"id","yes"}}` | answer the pending confirmation, spoken or typed |
+| `{"stop":true}` | the one way to cancel: drops the recording, interrupts the model and tools, ends queued turns, refuses the confirmation |
+
+Every turn is an `ask` event and one `end` event: `completed`, `cancelled`, `timed_out` (the model went silent), `refused` (by the user, the model or the day's budget), `partial` (step, token or length limit) or `failed`. A turn that used a model also sends `usage` for the turn, the session and the day, retries included.
 
 Models to download yourself (paths go in `agent.toml`): whisper `ggml-large-v3-turbo.bin` and
 `ggml-silero-v5.1.2.bin`; optionally OmniParser `icon_detect` exported to ONNX
@@ -54,11 +69,18 @@ Models to download yourself (paths go in `agent.toml`): whisper `ggml-large-v3-t
 
 ## Tests
 
-`cargo test --workspace` (44 tests, including an end-to-end session over the socket with the real CLI) and
+`cargo test --workspace` (including an end-to-end session over the socket with the real CLI) and
 `node bench/games/games.test.js`. `bench/mock_model.py` is a fake OpenAI-compatible server for running the real
 binaries without a key.
 
-## Placeholders
+## yudaemond
 
-yudaemond's socket path, its `describe`/`call` messages and its action names (`crates/tools/src/daemon.rs`)
-are placeholders until checked against yudaemond's hub.
+`crates/client` speaks yudaemond's own protocol: discovery through `daemon.commands`, typed calls, and `Watch` for
+snapshots and deltas. Its tests read `daemon/src/core/fixtures/catalog.json`, which a Zig test compares with what
+the daemon writes, so the two sides cannot drift apart. A change carries an operation ID (`docs/daemon.md`, Agent
+actions): when the answer is lost it is asked for again under the same ID, at most three times, and never runs twice.
+
+The model gets the actions listed in `KINDS`, as `desktop`, `system`, `settings` and `vm`, in `crates/tools/src/daemon.rs`. Safety, ranges and hidden flags
+come from the live catalogue on every use. A command with an unreadable rule is unavailable.
+
+`XDG_RUNTIME_DIR=... cargo test -p yudae-client -- --ignored` checks a running yudaemond in a VM or sandbox.

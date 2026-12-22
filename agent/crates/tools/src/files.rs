@@ -1,0 +1,211 @@
+use crate::daemon::{Done, perform};
+use dome_core::{agent::DENIED, Ctx, DynTool, Out, Result, Run, Spec, Tier, clip};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{path::PathBuf, sync::Arc};
+use yudae_client::{Client, Reply};
+
+const LOOK: &[&str] = &["search", "recent", "list", "info", "watch", "trashed"];
+const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "merge", "trash", "restore", "archive", "extract"];
+
+#[derive(Clone, Deserialize)]
+struct Args { r#do: String, #[serde(default)] preview: bool, #[serde(flatten)] rest: Map<String, Value> }
+
+pub struct Files(Arc<Client>);
+
+impl Files { pub fn new(sock: PathBuf) -> Self { Files(Arc::new(Client::new(sock))) } }
+
+impl DynTool for Files {
+    fn spec(&self) -> Spec {
+        let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
+        Spec {
+            name: "files".into(),
+            desc: "Files and folders. Changes never overwrite and can be undone; preview=true only shows what would happen. search uses query; list, info, watch use paths[0]; watch waits up to 60 seconds for a change; rename uses name; file uses to and text; restore takes files from trashed; archive needs a .tar.* name in to.".into(),
+            schema: json!({"type":"object","required":["do"],"properties":{
+                "do":{"enum":all},
+                "paths":{"type":"array","items":{"type":"string"},"description":"The last part may be a glob: $DOWNLOAD/*.pdf"},
+                "to":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"seconds":{"type":"integer"},
+                "preview":{"type":"boolean"}}}),
+        }
+    }
+
+    fn reads(&self, args: &Value) -> bool { args["preview"] == true || args["do"].as_str().is_some_and(|d| LOOK.contains(&d)) }
+
+    fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+        let a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
+        anyhow::ensure!(LOOK.contains(&a.r#do.as_str()) || CHANGE.contains(&a.r#do.as_str()), "no file action {}", a.r#do);
+        let (say, client, cx) = (format!("files {}", a.r#do), self.0.clone(), cx.clone());
+        Ok((Tier::Auto, say, Box::pin(async move { run(&client, &cx, a).await })))
+    }
+}
+
+pub struct Organize(Arc<Client>);
+impl Organize { pub fn new(sock: PathBuf) -> Self { Organize(Arc::new(Client::new(sock))) } }
+
+impl DynTool for Organize {
+    fn spec(&self) -> Spec {
+        let list = json!({"type":"array","items":{"type":"string"}});
+        Spec {
+            name: "organize".into(),
+            desc: "Sort the files of folders into subfolders. Shows a preview with preview=true; can be undone. by project puts files into the folders in to whose name they mention.".into(),
+            schema: json!({"type":"object","required":["paths"],"properties":{"paths":list,"to":{"type":"string"},"by":{"enum":["kind","extension","month","project"]},"except":list,
+                "rules":{"type":"array","description":"names matching go to a folder","items":{"type":"object","properties":{"match":{"type":"string"},"to":{"type":"string"}}}},"preview":{"type":"boolean"}}}),
+        }
+    }
+    fn reads(&self, args: &Value) -> bool { args["preview"] == true }
+    fn prepare(&self, mut args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+        args.as_object_mut().ok_or_else(|| anyhow::anyhow!("bad args"))?.insert("do".into(), "organize".into());
+        let a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
+        let (client, cx) = (self.0.clone(), cx.clone());
+        Ok((Tier::Auto, "organizing".into(), Box::pin(async move { run(&client, &cx, a).await })))
+    }
+}
+
+pub struct Undo(Arc<Client>);
+impl Undo { pub fn new(sock: PathBuf) -> Self { Undo(Arc::new(Client::new(sock))) } }
+
+impl DynTool for Undo {
+    fn spec(&self) -> Spec { Spec { name: "undo".into(), desc: "Take back the last file change, or one by its number.".into(), schema: json!({"type":"object","properties":{"id":{"type":"integer"}}}) } }
+    fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+        let (client, cx) = (self.0.clone(), cx.clone());
+        let args = args["id"].as_i64().map_or(json!({}), |id| json!({"id": id}));
+        Ok((Tier::Auto, "undoing".into(), Box::pin(async move { Ok(match value(&client, &cx, "files.undo", args, None).await? { Some(v) => outcome("undid", &v), None => DENIED.into() }.into()) })))
+    }
+}
+
+pub fn full(cx: &Ctx, s: &str) -> String {
+    if s.starts_with(['/', '~', '$']) { s.into() } else { cx.cwd.join(s).display().to_string() }
+}
+
+async fn value(client: &Client, cx: &Ctx, action: &str, args: Value, ask: Option<String>) -> Result<Option<Value>> {
+    match perform(client, cx, action, args, ask).await? {
+        Done::Denied => Ok(None),
+        Done::Reply(Reply::Value(v)) => Ok(Some(v)),
+        Done::Reply(Reply::Acknowledged) => anyhow::bail!("{action} gave no result"),
+    }
+}
+
+async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
+    let mut m = a.rest;
+    if let Some(ps) = m.get_mut("paths").and_then(Value::as_array_mut) {
+        for p in ps { if let Some(s) = p.as_str() { *p = full(cx, s).into() } }
+    }
+    if let Some(s) = m.get("to").and_then(Value::as_str) { let s = full(cx, s); m.insert("to".into(), s.into()); }
+    for r in m.get_mut("rules").and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(s) = r["to"].as_str() { r["to"] = full(cx, s).into() }
+    }
+    let first = m.get("paths").and_then(|p| p[0].as_str()).map(String::from).unwrap_or_else(|| cx.cwd.display().to_string());
+    let args = match a.r#do.as_str() {
+        "search" | "recent" => { m.retain(|k, _| k == "query" || k == "limit"); Value::Object(m.clone()) }
+        "list" | "info" => json!({"path": first}),
+        "watch" => json!({"path": first, "seconds": m.get("seconds").and_then(Value::as_i64).unwrap_or(30).clamp(1, 60)}),
+        "trashed" => json!({}),
+        _ => {
+            m.retain(|k, _| ["paths", "to", "name", "text", "by", "rules", "except"].contains(&k.as_str()));
+            m.insert("action".into(), a.r#do.clone().into());
+            return change(client, cx, &a.r#do, Value::Object(m), a.preview).await;
+        }
+    };
+    let v = value(client, cx, &format!("files.{}", a.r#do), args, None).await?.unwrap_or_default();
+    Ok(clip(&look(cx, &a.r#do, &v), 80).into())
+}
+
+fn look(cx: &Ctx, what: &str, v: &Value) -> String {
+    let lines = |items: &Value, f: &dyn Fn(&Value) -> String| {
+        let s = items.as_array().map(|a| a.iter().map(f).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+        if s.is_empty() { "none".into() } else { s }
+    };
+    let short = |v: &Value| crate::rel(cx, std::path::Path::new(v.as_str().unwrap_or("")));
+    match what {
+        "search" => lines(&v["paths"], &short),
+        "recent" => lines(&v["items"], &|i| short(&i["path"])),
+        "list" => lines(&v["items"], &|i| format!("{}{}", i["name"].as_str().unwrap_or(""), if i["kind"] == "folder" { "/" } else { "" })),
+        "watch" => match v["changed"].as_array() { Some(c) if !c.is_empty() => format!("changed: {}", c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")), _ => "nothing changed".into() },
+        "trashed" => lines(&v["items"], &|i| format!("{} was {} ({})", i["file"].as_str().unwrap_or(""), short(&i["path"]), i["deleted"].as_str().unwrap_or(""))),
+        _ => v.to_string(),
+    }
+}
+
+async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: bool) -> Result<Out> {
+    let Some(plan) = value(client, cx, "files.plan", args, None).await? else { return Ok(DENIED.into()) };
+    let shown = describe(cx, what, &plan);
+    if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) { return Ok(shown.into()) }
+    let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(format!("{shown}?"))).await?;
+    let Some(done) = done else { return Ok(DENIED.into()) };
+    let left = if plan["skipped"].as_u64().unwrap_or(0) > 0 { format!("; {}", reasons("skipped", &plan)) } else { String::new() };
+    let text = format!("{}{left}", outcome(&format!("{what}:"), &done));
+    Ok(if done["failed"].as_u64().unwrap_or(0) == 0 && done["done"].as_u64().unwrap_or(0) > 0 { Out::sure(text) } else { text.into() })
+}
+
+fn describe(cx: &Ctx, what: &str, plan: &Value) -> String {
+    let n = plan["items"].as_u64().unwrap_or(0);
+    let to: Vec<_> = plan["folders"].as_array().into_iter().flatten().take(12)
+        .map(|f| format!("{} {}", crate::rel(cx, std::path::Path::new(f["to"].as_str().unwrap_or(""))), f["count"])).collect();
+    let some: Vec<_> = plan["first"].as_array().into_iter().flatten().take(3)
+        .map(|f| f["from"].as_str().filter(|s| !s.is_empty()).or(f["to"].as_str()).unwrap_or("")).map(|s| crate::rel(cx, std::path::Path::new(s))).collect();
+    let mut s = if n == 0 && some.is_empty() { format!("nothing to {what}") } else { format!("{what} {n} into {} (such as {})", to.join(", "), some.join(", ")) };
+    if plan["skipped"].as_u64().unwrap_or(0) > 0 { s += &format!("; {}", reasons("skipped", plan)) }
+    s
+}
+
+fn reasons(key: &str, v: &Value) -> String {
+    let why: Vec<_> = v["why"].as_array().into_iter().flatten().take(5)
+        .map(|w| format!("{} ({})", std::path::Path::new(w["path"].as_str().unwrap_or("")).file_name().unwrap_or_default().to_string_lossy(), w["why"].as_str().unwrap_or(""))).collect();
+    format!("{key} {}: {}", v[key], why.join(", "))
+}
+
+fn outcome(what: &str, v: &Value) -> String {
+    let s = format!("{what} {} done", v["done"]);
+    if v["failed"].as_u64().unwrap_or(0) > 0 { format!("{s}, {}", reasons("failed", v)) } else { s }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::UnixListener};
+
+    fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {
+        let (l, seen) = (UnixListener::bind(sock).unwrap(), Arc::new(Mutex::new(vec![])));
+        let log = seen.clone();
+        tokio::spawn(async move { loop {
+            let (r, mut w) = l.accept().await.unwrap().0.into_split();
+            let mut line = String::new();
+            BufReader::new(r).read_line(&mut line).await.unwrap();
+            let call = serde_json::from_str::<Value>(&line).unwrap()["call"].clone();
+            let entry = |n: &str, args: Value, s: &str, r: bool| json!({"name":n,"summary":n,"args":args,"safety":s,"hidden":false,"reads":r});
+            let out = match (call["target"].as_str().unwrap(), call["method"].as_str().unwrap()) {
+                ("daemon", _) => json!([entry("files.plan", json!({"action":"string","paths":"array?","to":"string?"}), "safe", true),
+                    entry("files.apply", json!({"plan":"integer","risk":"string:undoable=safe|risky=confirm"}), "confirm", false)]),
+                ("actions", _) => json!({"target":"host","generation":5,"confirm":call["args"]["args"]["risk"] == "risky","reads":call["args"]["method"] == "plan","blocked":""}),
+                (_, "plan") => { let risky = call["args"]["to"] == "/mnt/x";
+                    json!({"plan":9,"risk":if risky { "risky" } else { "undoable" },"items":2,"folders":[{"to":"/mnt/x","count":2}],"first":[{"from":"/a/b.pdf","to":"/mnt/x/b.pdf"}],
+                        "skipped":1,"why":[{"path":"/a/c.pdf","why":"AlreadyExists"}]}) }
+                _ => json!({"undo":4,"done":1,"failed":1,"why":[{"path":"/a/d.pdf","why":"TargetChanged"}]}),
+            };
+            log.lock().unwrap().push(call);
+            w.write_all(format!("{}\n", json!({"ok":true,"result":out})).as_bytes()).await.unwrap();
+        }});
+        seen
+    }
+
+    #[tokio::test]
+    async fn a_risky_change_shows_its_preview_and_a_denied_one_is_never_applied() {
+        let d = tempfile::tempdir().unwrap();
+        let sock = d.path().join("s");
+        let seen = daemon(&sock);
+        let t = Files::new(sock);
+        let applied = || seen.lock().unwrap().iter().filter(|c| c["method"] == "apply").count();
+        let go = |cx: Ctx, v: Value| { let r = t.prepare(v, &cx).unwrap().2; async move { r.await.unwrap().text } };
+        let no = crate::testing::answering("files-no", false);
+        assert_eq!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x"})).await, DENIED);
+        assert!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x","preview":true})).await.starts_with("move 2 into /mnt/x 2 (such as /a/b.pdf)"));
+        assert_eq!(applied(), 0);
+        assert_eq!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"sub"})).await,
+            "move: 1 done, failed 1: d.pdf (TargetChanged); skipped 1: c.pdf (AlreadyExists)");
+        assert_eq!(applied(), 1);
+        let plan = seen.lock().unwrap().iter().rfind(|c| c["method"] == "plan").unwrap().clone();
+        assert_eq!(plan["args"]["paths"][0], no.cwd.join("*.pdf").display().to_string());
+        assert!(t.prepare(json!({"do":"shred"}), &no).is_err());
+    }
+}

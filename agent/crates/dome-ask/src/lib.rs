@@ -17,8 +17,11 @@ pub async fn connect(sock: &Path) -> anyhow::Result<UnixStream> {
 
 pub async fn ask(sock: &Path, text: &str, cwd: Option<PathBuf>, out: &mut dyn Write, err: &mut dyn Write,
     yes: &mut dyn FnMut(&str) -> bool) -> anyhow::Result<String> {
+    turn(sock, Ask { text: text.into(), from: Front::Cli, cwd, local: false }, out, err, yes).await
+}
+
+pub async fn turn(sock: &Path, a: Ask, out: &mut dyn Write, err: &mut dyn Write, yes: &mut dyn FnMut(&str) -> bool) -> anyhow::Result<String> {
     let (r, mut w) = connect(sock).await?.into_split();
-    let a = Ask { text: text.into(), from: Front::Cli, cwd };
     w.write_all(format!("{}\n", json!({"ask": a})).as_bytes()).await?;
     let mut lines = BufReader::new(r).lines();
     while let Some(l) = lines.next_line().await? {

@@ -16,7 +16,7 @@ impl Yolo {
 }
 
 impl Detector for Yolo {
-    fn detect(&self, img: &RgbImage) -> Result<Vec<Rect>> {
+    fn detect(&self, img: &RgbImage) -> Result<Vec<(Rect, f32)>> {
         let (t, scale, pad) = letterbox(img, self.size);
         let input = Tensor::from_array(([1usize, 3, self.size as usize, self.size as usize], t))?;
         let mut s = self.s.lock().unwrap();

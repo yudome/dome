@@ -1,0 +1,166 @@
+use agentd::{Daemon, Parts, config::Session};
+use dome_core::*;
+use dome_memory::{Find, Store};
+use futures::future::BoxFuture;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+struct Fake(Mutex<Vec<Turn>>, Mutex<Vec<String>>);
+impl Model for Fake {
+    fn turn<'a>(&'a self, _: &'a str, h: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> BoxFuture<'a, Result<Turn>> {
+        self.1.lock().unwrap().push(format!("{h:?}"));
+        let t = self.0.lock().unwrap().remove(0);
+        Box::pin(async move { Ok(t) })
+    }
+}
+
+struct Files { did: Mutex<Vec<Value>>, fail: Mutex<bool>, sure: bool }
+impl DynTool for Files {
+    fn spec(&self) -> Spec { Spec { name: "files".into(), desc: "f".into(), schema: json!({"type":"object"}) } }
+    fn prepare(&self, args: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
+        let r = if *self.fail.lock().unwrap() { Err(anyhow::anyhow!("NotFound")) } else { self.did.lock().unwrap().push(args); Ok(Out { text: "move: 2 done".into(), verified: self.sure, ..Default::default() }) };
+        Ok((Tier::Auto, "f".into(), Box::pin(async move { r })))
+    }
+}
+
+struct World { d: Arc<Daemon>, model: Arc<Fake>, files: Arc<Files>, mem: Store, asked: Arc<Mutex<Vec<String>>>, yes: Arc<Mutex<bool>> }
+fn world(mem: Store, turns: Vec<Turn>, sure: bool) -> World {
+    static DIR: std::sync::LazyLock<tempfile::TempDir> = std::sync::LazyLock::new(|| { let d = tempfile::tempdir().unwrap(); unsafe { std::env::set_var("XDG_STATE_HOME", d.path()) } d });
+    let _ = DIR.path();
+    let model = Arc::new(Fake(Mutex::new(turns), Default::default()));
+    let files = Arc::new(Files { did: Default::default(), fail: Mutex::new(false), sure });
+    let d = Daemon::new(Session::default(), Parts { budget: Default::default(), model: model.clone(), tools: vec![files.clone()], mem: mem.clone(), screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 9, h: 9 } });
+    let (asked, yes) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(true)));
+    let (mut rx, a, y, c) = (d.s.events.subscribe(), asked.clone(), yes.clone(), d.confirm.clone());
+    tokio::spawn(async move { while let Ok(e) = rx.recv().await { if let Event::Confirm { id, q, .. } = e { a.lock().unwrap().push(q); tokio::task::yield_now().await; tokio::time::sleep(std::time::Duration::from_millis(5)).await; c.answer(id, *y.lock().unwrap()) } } });
+    World { d, model, files, mem, asked, yes }
+}
+impl World {
+    async fn ask(&self, t: &str) -> String { self.d.ask(Ask { text: t.into(), from: Front::Shell, cwd: Some("/h".into()), local: false }).await.unwrap() }
+    fn calls(&self) -> usize { self.model.1.lock().unwrap().len() }
+}
+fn mv(to: &str) -> Turn { Turn { calls: vec![Call { id: "1".into(), name: "files".into(), args: json!({"do":"move","paths":["$DOWNLOAD/*.pdf"],"to":to}) }], ..Default::default() } }
+fn say(t: &str) -> Turn { Turn { text: t.into(), ..Default::default() } }
+
+#[tokio::test]
+async fn saved_then_supervised_then_automatic_without_a_model() {
+    let mem = Store::ram();
+    let w = world(mem.clone(), vec![mv("$DOCUMENTS/papers"), say("Moved.")], true);
+    w.ask("tidy the pdfs").await;
+    assert_eq!((w.calls(), w.asked.lock().unwrap().len()), (2, 0));
+    assert_eq!(w.ask("tidy the pdfs").await, "move: 2 done");
+    assert_eq!((w.calls(), w.asked.lock().unwrap().len()), (2, 1), "the second time asks, without a model");
+    assert!(w.asked.lock().unwrap()[0].contains("$DOCUMENTS/papers"));
+    let w = world(mem.clone(), vec![], true);
+    w.d.resume().await;
+    w.ask("Please tidy the PDFs!").await;
+    w.ask("do that again").await;
+    assert_eq!((w.calls(), w.asked.lock().unwrap().len(), w.files.did.lock().unwrap().len()), (0, 0, 2), "after a restart it just runs");
+    assert!(mem.list(Find { kinds: &["usage"], limit: 9, ..Default::default() }).await.unwrap().is_empty() || w.calls() == 0);
+}
+
+#[tokio::test]
+async fn an_unproven_result_is_never_learned() {
+    let w = world(Store::ram(), vec![mv("/a"), say("Moved.")], false);
+    w.ask("tidy the pdfs").await;
+    assert!(w.mem.list(Find { kinds: &["experience"], limit: 9, ..Default::default() }).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failure_falls_back_to_the_model_and_a_correction_starts_over() {
+    let w = world(Store::ram(), vec![mv("/a"), say("Moved."), say("The folder is gone."), mv("/b"), say("Moved to b.")], true);
+    w.ask("tidy the pdfs").await;
+    w.ask("tidy the pdfs").await;
+    *w.files.fail.lock().unwrap() = true;
+    assert_eq!(w.ask("tidy the pdfs").await, "The folder is gone.");
+    assert!(w.model.1.lock().unwrap()[2].contains("What worked before failed"));
+    *w.files.fail.lock().unwrap() = false;
+    w.ask("tidy the pdfs").await;
+    w.ask("no, into b").await;
+    *w.yes.lock().unwrap() = false;
+    w.model.0.lock().unwrap().push(say("What instead?"));
+    assert_eq!(w.ask("tidy the pdfs").await, "What instead?", "after a correction it asks again and takes no for an answer");
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_comes_back_as_unfinished_and_nothing_runs() {
+    let mem = Store::ram();
+    let now = dome_memory::now_ms() as u64;
+    mem.add(dome_memory::Record { kind: "message".into(), session: now, source: format!("turn:s{now}/4"), text: "tidy up".into(), body: json!({"from":"voice","end":""}), ..Default::default() }).await.unwrap();
+    let w = world(mem.clone(), vec![say("ok")], true);
+    w.d.resume().await;
+    let (Event::Session { session, turns }, _) = w.d.subscribe() else { panic!() };
+    assert_eq!((session, turns.len(), turns[0].id, turns[0].end), (format!("s{now}"), 1, 4, Some(End::Failed)));
+    assert!(w.files.did.lock().unwrap().is_empty() && w.calls() == 0);
+    w.ask("continue").await;
+    assert!(w.model.1.lock().unwrap()[0].contains("tidy up"));
+}
+
+#[tokio::test]
+async fn private_turns_and_secrets_are_not_kept() {
+    let w = world(Store::ram(), vec![say("ok")], true);
+    let _ = w.d.ask(Ask { text: "my private matter".into(), from: Front::Shell, cwd: None, local: true }).await;
+    w.ask("the password is hunter2!").await;
+    let all = format!("{:?}", w.mem.list(Find { limit: 99, ..Default::default() }).await.unwrap());
+    assert!(!all.contains("private matter") && !all.contains("hunter2") && all.contains("[hidden]"), "{all}");
+    w.ask("Remember that I like dark themes at night").await;
+    assert_eq!(w.calls(), 1, "a stated preference needs no model");
+    let w = world(w.mem.clone(), vec![say("ok")], true);
+    w.ask("pick one of the themes").await;
+    assert!(w.model.1.lock().unwrap()[0].contains("dark themes"));
+}
+
+struct Gate { ran: Arc<Mutex<usize>> }
+impl DynTool for Gate {
+    fn spec(&self) -> Spec { Spec { name: "files".into(), desc: "f".into(), schema: json!({"type":"object"}) } }
+    fn prepare(&self, _: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
+        let ran = self.ran.clone();
+        Ok((Tier::Confirm, "move the files".into(), Box::pin(async move { *ran.lock().unwrap() += 1; Ok(Out::sure("moved")) })))
+    }
+}
+fn with(mem: Store, tools: Vec<Arc<dyn DynTool>>, turns: Vec<Turn>, yes: bool) -> (Arc<Daemon>, Arc<Fake>) {
+    let model = Arc::new(Fake(Mutex::new(turns), Default::default()));
+    let d = Daemon::new(Session::default(), Parts { budget: Default::default(), model: model.clone(), tools, mem, screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 9, h: 9 } });
+    let (mut rx, c) = (d.s.events.subscribe(), d.confirm.clone());
+    tokio::spawn(async move { while let Ok(e) = rx.recv().await { if let Event::Confirm { id, .. } = e { tokio::time::sleep(std::time::Duration::from_millis(5)).await; c.answer(id, yes) } } });
+    (d, model)
+}
+async fn trusted() -> Store {
+    let mem = Store::ram();
+    let w = world(mem.clone(), vec![mv("/a"), say("Moved.")], true);
+    w.ask("tidy the pdfs").await;
+    w.ask("tidy the pdfs").await;
+    mem
+}
+fn ask() -> Ask { Ask { text: "tidy the pdfs".into(), from: Front::Shell, cwd: Some("/h".into()), local: false } }
+
+#[tokio::test]
+async fn trust_never_skips_a_permission_that_is_needed_now() {
+    let ran = Arc::new(Mutex::new(0));
+    let (d, model) = with(trusted().await, vec![Arc::new(Gate { ran: ran.clone() })], vec![], false);
+    assert_eq!(d.ask(ask()).await.unwrap(), "Not done: you said no.");
+    assert_eq!((*ran.lock().unwrap(), model.1.lock().unwrap().len()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_tool_that_is_gone_leaves_the_request_to_the_model() {
+    let (d, model) = with(trusted().await, vec![], vec![say("I cannot move files now.")], true);
+    assert_eq!(d.ask(ask()).await.unwrap(), "I cannot move files now.");
+    assert_eq!(model.1.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn failing_twice_retires_the_steps_but_not_what_the_user_said() {
+    let mem = trusted().await;
+    let w = world(mem.clone(), vec![say("a"), say("b"), say("c")], true);
+    w.ask("remember that I prefer dark themes").await;
+    *w.files.fail.lock().unwrap() = true;
+    w.ask("tidy the pdfs").await;
+    w.ask("tidy the pdfs").await;
+    *w.files.fail.lock().unwrap() = false;
+    w.ask("tidy the pdfs").await;
+    assert!(w.files.did.lock().unwrap().is_empty(), "retired steps do not run");
+    assert_eq!(w.calls(), 3);
+    let kept = mem.list(Find { kinds: &["preference"], limit: 9, ..Default::default() }).await.unwrap();
+    assert!(kept.len() == 1 && !dome_memory::retired(&kept[0]));
+}

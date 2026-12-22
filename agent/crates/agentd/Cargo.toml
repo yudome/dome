@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["voice"]
-voice = ["dep:dome-voice"]
-cuda = ["voice", "dome-voice/cuda"]
 onnx = ["dome-eyes/onnx"]
 ocrs = ["dome-eyes/ocrs"]
 
@@ -24,7 +21,6 @@ dome-memory.workspace = true
 dome-tools.workspace = true
 dome-eyes.workspace = true
 dome-hand.workspace = true
-dome-voice = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

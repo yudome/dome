@@ -1,0 +1,300 @@
+use crate::{Find, Record, Store, now_ms, redact, slug};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+pub const TRUST: u32 = 2;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step { pub tool: String, pub args: Value }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Body {
+    pub steps: Vec<Step>, pub says: Vec<String>, pub seen: Vec<Vec<String>>, pub cwd: String,
+    pub wins: u32, pub losses: u32, pub row: u32, pub corrections: u32, pub state: String, pub version: u32,
+    pub last_ok: i64, pub last_bad: i64, pub from: Vec<u64>, pub pinned: bool, pub why: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Known { pub id: u64, pub record: Record, pub body: Body, pub slots: Vec<String> }
+
+impl Known {
+    pub fn trusted(&self) -> bool {
+        self.body.wins >= TRUST && self.body.state != "retired" && (self.slots.is_empty() || self.body.seen.contains(&self.slots) || self.body.seen.len() >= TRUST as usize)
+    }
+    pub fn steps(&self) -> Vec<Step> { self.body.steps.iter().map(|s| Step { tool: s.tool.clone(), args: fill(&s.args, &self.slots) }).collect() }
+}
+
+const POLITE: &[&str] = &["please", "por favor", "can you", "could you", "would you", "puedes", "podrías", "hey", "lupa", "again", "otra vez", "de nuevo", "now", "ahora"];
+
+pub fn words(text: &str) -> Vec<String> {
+    let mut t = text.to_lowercase().split_whitespace().map(|w| w.trim_matches(|c: char| ",.!?¡¿;:\"'“”".contains(c))).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    loop {
+        let n = t.len();
+        for p in POLITE {
+            if let Some(r) = t.strip_prefix(p).filter(|r| r.is_empty() || r.starts_with(' ')) { t = r.trim().into() }
+            if let Some(r) = t.strip_suffix(p).filter(|r| r.is_empty() || r.ends_with(' ')) { t = r.trim().into() }
+        }
+        if t.len() == n { break }
+    }
+    t.split(' ').filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+fn spans(text: &str, word: &str) -> Vec<(usize, usize)> {
+    let low = text.to_lowercase();
+    if low.len() != text.len() { return vec![] }
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    low.match_indices(word).filter(|(i, w)| edge(low[..*i].chars().next_back()) && edge(low[i + w.len()..].chars().next())).map(|(i, w)| (i, i + w.len())).collect()
+}
+
+const FIXED: &[&str] = &["do", "action", "exact", "preview"];
+
+fn each(v: &Value, f: &mut dyn FnMut(&str) -> String) -> Value {
+    match v {
+        Value::String(s) => f(s).into(),
+        Value::Array(a) => a.iter().map(|x| each(x, f)).collect(),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), if FIXED.contains(&k.as_str()) { x.clone() } else { each(x, f) })).collect()),
+        v => v.clone(),
+    }
+}
+
+pub fn fill(v: &Value, slots: &[String]) -> Value {
+    each(v, &mut |s| slots.iter().enumerate().fold(s.to_string(), |s, (i, w)| s.replace(&format!("{{{i}}}"), w)))
+}
+
+pub struct Shape { pub say: String, pub steps: Vec<Step>, pub slots: Vec<String> }
+
+pub fn shape(text: &str, steps: &[Step]) -> Option<Shape> {
+    let ws = words(text);
+    if ws.is_empty() || ws.len() > 24 || steps.is_empty() || steps.len() > 8 { return None }
+    if text.contains(['{', '}']) || steps.iter().any(|s| s.args.to_string().contains("{0}")) { return None }
+    let (mut slots, mut say): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    for w in &ws {
+        if let Some(i) = slots.iter().position(|s| s == w) { say.push(format!("{{{i}}}")); continue }
+        let mut hit = false;
+        if w.chars().count() > 1 && w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) {
+            for s in steps { each(&s.args, &mut |a| { hit |= !spans(a, w).is_empty(); String::new() }); }
+        }
+        if hit { say.push(format!("{{{}}}", slots.len())); slots.push(w.clone()) } else { say.push(w.clone()) }
+    }
+    if say.iter().all(|w| w.starts_with('{')) { return None }
+    let steps = steps.iter().map(|s| Step { tool: s.tool.clone(), args: each(&s.args, &mut |a| {
+        let mut a = a.to_string();
+        for (i, w) in slots.iter().enumerate() { for (l, r) in spans(&a, w).into_iter().rev() { a.replace_range(l..r, &format!("{{{i}}}")) } }
+        a
+    }) }).collect();
+    Some(Shape { say: say.join(" "), steps, slots })
+}
+
+pub fn fit(say: &str, ws: &[String]) -> Option<Vec<String>> {
+    let p: Vec<&str> = say.split(' ').collect();
+    if p.len() != ws.len() { return None }
+    let mut got: BTreeMap<usize, String> = BTreeMap::new();
+    for (p, w) in p.iter().zip(ws) {
+        match p.strip_prefix('{').and_then(|x| x.strip_suffix('}')).and_then(|x| x.parse().ok()) {
+            Some(i) => {
+                if !w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) || w.contains("..") { return None }
+                if got.insert(i, w.clone()).is_some_and(|o| o != *w) { return None }
+            }
+            None if p == w => {}
+            None => return None,
+        }
+    }
+    Some(got.into_values().collect())
+}
+
+fn source(steps: &[Step], cwd: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in json!([steps, cwd]).to_string().bytes() { h = (h ^ b as u64).wrapping_mul(0x100000001b3) }
+    format!("exp:{h:016x}")
+}
+
+fn read(r: Record, slots: Vec<String>) -> Option<Known> { Some(Known { id: r.id, body: serde_json::from_value(r.body.clone()).ok()?, record: r, slots }) }
+
+impl Store {
+    async fn experiences(&self, ws: &[String]) -> Result<Vec<Record>> {
+        self.search(&ws.join(" "), Find { kinds: &["experience"], limit: 50, ..Default::default() }).await
+    }
+
+    pub async fn known(&self, text: &str, cwd: &str) -> Result<Vec<Known>> {
+        let ws = words(text);
+        if ws.is_empty() { return Ok(vec![]) }
+        let mut v: Vec<Known> = self.experiences(&ws).await?.into_iter().filter_map(|r| {
+            let b: Body = serde_json::from_value(r.body.clone()).ok()?;
+            if b.cwd != cwd || b.state == "retired" { return None }
+            let slots = b.says.iter().find_map(|s| fit(s, &ws))?;
+            read(r, slots)
+        }).collect();
+        let open = |k: &Known| k.slots.len();
+        let least = v.iter().map(open).min().unwrap_or(0);
+        v.retain(|k| open(k) == least);
+        v.sort_by_key(|k| std::cmp::Reverse((k.body.pinned, k.body.wins.saturating_sub(k.body.losses + k.body.corrections * 2), k.body.last_ok)));
+        Ok(v)
+    }
+
+    async fn put(&self, k: &Known) -> Result<u64> {
+        let mut r = k.record.clone();
+        r.at = now_ms();
+        r.text = k.body.says.join("\n");
+        r.body = serde_json::to_value(&k.body)?;
+        self.add(r).await
+    }
+
+    pub async fn learn(&self, text: &str, steps: &[Step], cwd: &str, turn: u64) -> Result<Option<u64>> {
+        let Some(sh) = shape(text, steps) else { return Ok(None) };
+        if redact(text) != text || redact(&json!(steps).to_string()) != json!(steps).to_string() { return Ok(None) }
+        let source = source(&sh.steps, cwd);
+        let near = self.experiences(&words(text)).await?;
+        for r in &near {
+            if r.source == source { continue }
+            let Some(mut k) = read(r.clone(), vec![]) else { continue };
+            if k.body.cwd != cwd || !k.body.says.contains(&sh.say) || k.body.pinned { continue }
+            k.body.says.retain(|s| *s != sh.say);
+            k.body.corrections += 1;
+            if k.body.says.is_empty() { k.body.says.push(sh.say.clone()); k.body.state = "retired".into() }
+            self.put(&k).await?;
+        }
+        let same = self.list(Find { kinds: &["experience"], limit: 200, ..Default::default() }).await?.into_iter().find(|r| r.source == source);
+        let mut k = match same.and_then(|r| read(r, vec![])) {
+            Some(k) => k,
+            None => Known { id: 0, slots: vec![], body: Body { steps: sh.steps.clone(), cwd: cwd.into(), version: 1, ..Default::default() },
+                record: Record { kind: "experience".into(), title: words(text).join(" "), source, ..Default::default() } },
+        };
+        if !k.body.says.contains(&sh.say) { k.body.says.push(sh.say.clone()) }
+        win(&mut k.body, &sh.slots, turn);
+        Ok(Some(self.put(&k).await?))
+    }
+
+    pub async fn won(&self, k: &Known, turn: u64) -> Result<()> { let mut k = self.again(k).await?; let s = k.slots.clone(); win(&mut k.body, &s, turn); self.put(&k).await.map(|_| ()) }
+
+    pub async fn lost(&self, k: &Known, why: &str) -> Result<()> {
+        let mut k = self.again(k).await?;
+        k.body.losses += 1;
+        k.body.row += 1;
+        k.body.last_bad = now_ms();
+        k.body.why = why.chars().take(200).collect();
+        if k.body.row >= 2 && !k.body.pinned { k.body.state = "retired".into() }
+        self.put(&k).await.map(|_| ())
+    }
+
+    pub async fn corrected(&self, id: u64) -> Result<()> {
+        let Some(mut k) = read(self.get(id).await?, vec![]) else { return Ok(()) };
+        k.body.corrections += 1;
+        k.body.wins = 0;
+        k.body.seen.clear();
+        k.body.state = if k.body.corrections >= 2 && !k.body.pinned { "retired" } else { "trial" }.into();
+        self.put(&k).await.map(|_| ())
+    }
+
+    pub async fn alias(&self, say: &str, means: &str, cwd: &str) -> Result<bool> {
+        let Some(mut k) = self.known(means, cwd).await?.into_iter().next() else { return Ok(false) };
+        if !k.slots.is_empty() {
+            let steps = k.steps();
+            let source = source(&steps, cwd);
+            k.body = Body { steps, cwd: cwd.into(), version: 1, wins: k.body.wins, state: k.body.state, last_ok: k.body.last_ok, from: k.body.from, ..Default::default() };
+            k.record = Record { kind: "experience".into(), title: words(say).join(" "), source, ..Default::default() };
+        }
+        let say = words(say).join(" ");
+        if say.is_empty() { return Ok(false) }
+        if !k.body.says.contains(&say) { k.body.says.push(say) }
+        self.put(&k).await?;
+        Ok(true)
+    }
+
+    async fn again(&self, k: &Known) -> Result<Known> { Ok(read(self.get(k.id).await?, k.slots.clone()).unwrap_or_else(|| k.clone())) }
+}
+
+fn win(b: &mut Body, slots: &[String], turn: u64) {
+    b.wins += 1;
+    b.row = 0;
+    b.last_ok = now_ms();
+    b.state = if b.wins >= TRUST { "trusted" } else { "trial" }.into();
+    if !slots.is_empty() && !b.seen.iter().any(|s| s == slots) { b.seen.push(slots.to_vec()); if b.seen.len() > 20 { b.seen.remove(0); } }
+    if turn != 0 && !b.from.contains(&turn) { b.from.push(turn); if b.from.len() > 20 { b.from.remove(0); } }
+}
+
+pub fn told(text: &str) -> Option<(String, String)> {
+    let low = text.trim().to_lowercase();
+    for (p, mid) in [("when i say ", ","), ("cuando diga ", ","), ("cuando digo ", ",")] {
+        if let Some((a, b)) = low.strip_prefix(p).and_then(|r| r.split_once(mid)) {
+            let clean = |s: &str| s.trim().trim_matches(|c: char| "\"'“”.".contains(c)).to_string();
+            let b = clean(b);
+            let b = ["i mean ", "do ", "quiero decir ", "haz "].iter().find_map(|x| b.strip_prefix(x)).unwrap_or(&b).to_string();
+            if !clean(a).is_empty() && !b.is_empty() { return Some((clean(a), b)) }
+        }
+    }
+    None
+}
+
+pub fn title_of(text: &str) -> String { slug(text).replace('-', " ") }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn mv(what: &str, to: &str) -> Vec<Step> { vec![Step { tool: "files".into(), args: json!({"do":"move","paths":[format!("$DOWNLOAD/*{what}*")],"to":format!("$DOCUMENTS/{to}")}) }] }
+
+    #[test]
+    fn words_shared_with_the_action_become_slots() {
+        let s = shape("Please move my invoices to taxes!", &mv("invoices", "taxes")).unwrap();
+        assert_eq!((s.say.as_str(), s.slots.as_slice()), ("move my {0} to {1}", &["invoices".to_string(), "taxes".into()][..]));
+        assert_eq!(s.steps[0].args["to"], "$DOCUMENTS/{1}");
+        assert_eq!(fit(&s.say, &words("move my receipts to archive")), Some(vec!["receipts".into(), "archive".into()]));
+        assert!(fit(&s.say, &words("move my receipts to archive tomorrow")).is_none());
+        assert!(fit(&s.say, &words("move my ../.. to archive")).is_none());
+        assert_eq!(fill(&s.steps[0].args, &["a".into(), "b".into()])["paths"][0], "$DOWNLOAD/*a*");
+        assert!(fit(&s.say, &words("trash my invoices to taxes")).is_none(), "the verb never varies");
+        assert!(shape("firefox", &[Step { tool: "open".into(), args: json!({"app":"firefox"}) }]).is_none());
+    }
+
+    #[tokio::test]
+    async fn two_wins_make_it_trusted_and_new_values_need_their_own_proof() {
+        let m = Store::ram();
+        m.learn("move my invoices to taxes", &mv("invoices", "taxes"), "/h", 1).await.unwrap().unwrap();
+        let k = m.known("move my invoices to taxes", "/h").await.unwrap().remove(0);
+        assert!(!k.trusted() && k.steps() == mv("invoices", "taxes"));
+        assert!(m.known("move my invoices to taxes", "/elsewhere").await.unwrap().is_empty());
+        m.won(&k, 2).await.unwrap();
+        assert!(m.known("move my invoices to taxes again", "/h").await.unwrap()[0].trusted());
+        let other = m.known("move my receipts to archive", "/h").await.unwrap().remove(0);
+        assert!(!other.trusted(), "values never tried still ask");
+        m.won(&other, 3).await.unwrap();
+        assert!(m.known("move my photos to trips", "/h").await.unwrap()[0].trusted());
+        assert_eq!(m.known("move my photos to trips", "/h").await.unwrap()[0].body.from, [1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn another_way_to_say_it_joins_the_same_experience_and_a_changed_one_starts_over() {
+        let m = Store::ram();
+        let open = |a: &str| vec![Step { tool: "open".into(), args: json!({"app": a}) }];
+        let a = m.learn("start the music", &open("spotify"), "", 1).await.unwrap().unwrap();
+        let b = m.learn("pon la música", &open("spotify"), "", 2).await.unwrap().unwrap();
+        assert_eq!(a, b);
+        assert!(m.known("pon la música", "").await.unwrap()[0].trusted());
+        m.learn("start the music", &open("rhythmbox"), "", 3).await.unwrap();
+        let k = m.known("start the music", "").await.unwrap();
+        assert_eq!((k.len(), k[0].trusted(), &k[0].steps()[0].args["app"]), (1, false, &json!("rhythmbox")));
+        assert!(m.known("pon la música", "").await.unwrap()[0].trusted(), "the other phrase keeps its meaning");
+        assert!(m.alias("tunes", "pon la música", "").await.unwrap());
+        assert!(m.known("tunes", "").await.unwrap()[0].trusted());
+        assert_eq!(told("When I say \"tunes\", play some music."), Some(("tunes".into(), "play some music".into())));
+    }
+
+    #[tokio::test]
+    async fn failures_and_corrections_take_trust_away() {
+        let m = Store::ram();
+        let s = vec![Step { tool: "desktop".into(), args: json!({"action":"workspaces.focus","args":{"focus":4}}) }];
+        for t in 1..3 { m.learn("show my mail", &s, "", t).await.unwrap(); }
+        let k = m.known("show my mail", "").await.unwrap().remove(0);
+        m.lost(&k, "TargetGone").await.unwrap();
+        assert!(m.known("show my mail", "").await.unwrap()[0].trusted(), "one failure is not the end");
+        m.lost(&k, "TargetGone").await.unwrap();
+        assert!(m.known("show my mail", "").await.unwrap().is_empty());
+        assert_eq!(m.get(k.id).await.unwrap().body["state"], "retired", "kept for review");
+        let id = m.learn("hide it all", &s, "/x", 4).await.unwrap().unwrap();
+        m.corrected(id).await.unwrap();
+        assert!(!m.known("hide it all", "/x").await.unwrap()[0].trusted());
+        assert!(m.learn("log in with token ghp_a1B2c3D4e5F6g7H8i9J0k1L2", &s, "", 5).await.unwrap().is_none());
+    }
+}

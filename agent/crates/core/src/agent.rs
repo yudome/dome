@@ -1,61 +1,142 @@
-use crate::{Ctx, DynTool, Event, Model, Msg, Out, Result, Spec, State, Tier, Turn};
+use crate::{Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
 use futures::future::join_all;
 use std::sync::Arc;
 
-pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub sys: String, pub max_steps: usize }
+const QUIET: &[&str] = &["memory", "mouse", "keyboard", "type", "wait"];
+pub const BROKEN: &str = "_broken";
+pub const DENIED: &str = "cancelled by user";
+
+pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub sys: String, pub max_steps: usize, pub max_tokens: u64 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Done { pub text: String, pub end: End, pub usage: Usage }
+
+fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
 
 impl Agent {
     pub fn new(model: Arc<dyn Model>, tools: Vec<Arc<dyn DynTool>>, sys: impl Into<String>) -> Self {
         let specs = tools.iter().map(|t| t.spec()).collect();
-        Agent { model, tools, specs, sys: sys.into(), max_steps: 8 }
+        Agent { model, tools, specs, sys: sys.into(), max_steps: 8, max_tokens: 0 }
     }
 
-    pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<String> {
+    pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_on(&self.model, cx, hist, user).await }
+
+    pub async fn run_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> {
         hist.push(Msg::User(user));
-        let mut target = None;
+        let (mut target, mut usage, mut did, mut denied) = (None, Usage::default(), false, false);
+        let fixed = self.sys.len() + self.specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
+        let room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
+        let stop = |hist: &mut Vec<Msg>, text: String, usage| {
+            note(hist, &text);
+            cx.emit(Event::Reply { text: text.clone(), done: true, at: None });
+            cx.emit(Event::State { s: State::Idle });
+            Ok(Done { text, end: End::Partial, usage })
+        };
         for _ in 0..self.max_steps {
+            if self.max_tokens > 0 && usage.total() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
             compact(hist);
+            fit(hist, room);
             cx.emit(Event::State { s: State::Thinking });
             let at = target;
             let on_text = move |t: &str| cx.emit(Event::Reply { text: t.into(), done: false, at });
-            let turn = self.model.turn(&self.sys, hist, &self.specs, &on_text).await?;
-            hist.push(Msg::Assistant(turn.clone()));
+            let turn = tokio::select! {
+                biased;
+                _ = cx.cancelled() => None,
+                t = model.turn(&self.sys, hist, &self.specs, &on_text) => Some(t),
+            };
+            let turn = match turn {
+                None => {
+                    note(hist, "(cancelled by the user)");
+                    cx.emit(Event::State { s: State::Idle });
+                    return Ok(Done { text: String::new(), end: End::Cancelled, usage });
+                }
+                Some(Err(e)) => {
+                    note(hist, "(no answer)");
+                    let mut f = Fault::of(&e).cloned().unwrap_or_else(|| Fault::new(crate::Kind::Outage, e.to_string()));
+                    f.usage += usage;
+                    return Err(f.into());
+                }
+                Some(Ok(t)) => t,
+            };
+            usage += turn.usage;
+            if turn.stop == Halt::Refused {
+                let text = if turn.text.is_empty() { "The model declined to answer this.".to_string() } else { turn.text.clone() };
+                note(hist, &text);
+                cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
+                cx.emit(Event::State { s: State::Idle });
+                return Ok(Done { text, end: End::Refused, usage });
+            }
+            if turn.stop == Halt::Cut { return stop(hist, format!("{}\n(The answer was cut off by the model's length limit.)", turn.text).trim_start().into(), usage) }
             if turn.calls.is_empty() {
+                hist.push(Msg::Assistant(turn.clone()));
                 compact(hist);
                 cx.emit(Event::Reply { text: String::new(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
-                return Ok(turn.text);
+                return Ok(Done { text: turn.text, end: if denied && !did { End::Refused } else { End::Completed }, usage });
             }
+            hist.push(Msg::Assistant(turn.clone()));
             cx.emit(Event::State { s: State::Acting });
-            let outs = join_all(turn.calls.iter().map(|c| self.call(cx, &c.name, c.args.clone()))).await;
-            let mut shots = vec![];
+            let outs = self.batch(cx, &turn.calls).await;
             for (c, o) in turn.calls.iter().zip(outs) {
                 let o = o.unwrap_or_else(|e| Out::from(format!("error: {e}")));
+                if o.text.trim_start_matches("error: ") == DENIED { denied = true } else if !o.text.starts_with("error: ") && !self.reads(c) { did = true }
                 target = o.target.or(target);
-                shots.extend(o.image);
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
             }
-            hist.extend(shots.into_iter().map(Msg::Shot));
         }
-        cx.emit(Event::State { s: State::Idle });
-        Ok("I stopped after the step limit.".into())
+        stop(hist, format!("I stopped after {} steps, so this is not finished. Say continue to go on.", self.max_steps), usage)
+    }
+
+    fn reads(&self, c: &Call) -> bool { self.tools.iter().find(|t| t.spec().name == c.name).is_some_and(|t| t.reads(&c.args)) }
+
+    async fn batch(&self, cx: &Ctx, calls: &[Call]) -> Vec<Result<Out>> {
+        let reads = |c: &Call| self.reads(c);
+        let (mut outs, mut broken) = (vec![], false);
+        for group in calls.chunk_by(|a, b| reads(a) && reads(b)) {
+            if reads(&group[0]) {
+                outs.extend(join_all(group.iter().map(|c| self.call(cx, &c.name, c.args.clone()))).await);
+            } else if broken {
+                outs.push(Err(anyhow::anyhow!("skipped: an earlier action in this step did not go through")));
+            } else {
+                let r = self.call(cx, &group[0].name, group[0].args.clone()).await;
+                broken = !r.as_ref().is_ok_and(|o| o.text != DENIED);
+                outs.push(r);
+            }
+        }
+        outs
     }
 
     pub async fn call(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
+        let reads = self.tools.iter().find(|t| t.spec().name == name).is_some_and(|t| t.reads(&args));
+        let (at, clock, n) = (dome_memory::now_ms(), std::time::Instant::now(), cx.log.lock().unwrap().acts.len());
+        let keep = !reads && !cx.private && !QUIET.contains(&name);
+        if keep { cx.remember(name, &args, n, at, "running", "", 0).await }
+        let r = self.perform(cx, name, args.clone()).await;
+        let (out, ok, verified) = match &r { Ok(o) => (o.text.clone(), o.text != DENIED, o.verified), Err(e) => (e.to_string(), false, false) };
+        let (denied, ms) = (out == DENIED, clock.elapsed().as_millis() as u64);
+        if keep { cx.remember(name, &args, n, at, if denied { "denied" } else if verified { "verified" } else if ok { "sent" } else { "failed" }, &out, ms).await }
+        cx.log.lock().unwrap().acts.push(Act { tool: name.into(), args, out, ok, verified, denied, reads, at, ms });
+        r
+    }
+
+    async fn perform(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
         if cx.stopped() { anyhow::bail!("stopped") }
         let t = self.tools.iter().find(|t| t.spec().name == name).ok_or_else(|| anyhow::anyhow!("no tool {name}"))?;
+        anyhow::ensure!(args.get(BROKEN).is_none(), "the arguments were not a JSON object");
         let (tier, say, run) = t.prepare(args, cx)?;
         cx.status(say.clone());
-        if tier == Tier::Confirm && !cx.confirm(&format!("{say}?")).await { return Ok("cancelled by user".into()) }
-        run.await
+        if tier == Tier::Confirm {
+            let q = format!("{say}?");
+            let yes = tokio::select! { biased; _ = cx.cancelled() => false, y = cx.confirm(&q) => y };
+            if !yes { return Ok(DENIED.into()) }
+            if cx.stopped() { anyhow::bail!("stopped") }
+        }
+        tokio::select! { biased; _ = cx.cancelled() => anyhow::bail!("stopped; the action may be incomplete"), r = run => r }
     }
 }
 
 pub fn compact(hist: &mut Vec<Msg>) {
     let Some(last) = hist.iter().rposition(|m| matches!(m, Msg::Assistant(_))) else { return };
-    let mut i = 0;
-    hist.retain(|m| { i += 1; !(i - 1 < last && matches!(m, Msg::Shot(_))) });
-    let last = hist.iter().rposition(|m| matches!(m, Msg::Assistant(_))).unwrap();
     for m in &mut hist[..last] {
         if let Msg::Tool { out, .. } = m {
             let first = out.lines().next().unwrap_or("");
@@ -63,6 +144,21 @@ pub fn compact(hist: &mut Vec<Msg>) {
                 *out = format!("{}…", first.chars().take(120).collect::<String>());
             }
         }
+    }
+}
+
+fn size(m: &Msg) -> usize {
+    match m {
+        Msg::User(t) => t.len(),
+        Msg::Tool { out, .. } => out.len(),
+        Msg::Assistant(t) => t.text.len() + t.reasoning.as_ref().map_or(0, String::len) + t.calls.iter().map(|c| c.name.len() + c.args.to_string().len()).sum::<usize>(),
+    }
+}
+
+pub fn fit(hist: &mut Vec<Msg>, room: usize) {
+    while hist.iter().map(size).sum::<usize>() > room {
+        let Some(next) = hist.iter().skip(1).position(|m| matches!(m, Msg::User(_))).map(|i| i + 1) else { return };
+        hist.drain(..next);
     }
 }
 
@@ -85,7 +181,7 @@ mod tests {
     use crate::*;
     use schemars::JsonSchema;
     use serde::Deserialize;
-    use std::sync::{Mutex, atomic::AtomicBool};
+    use std::sync::Mutex;
     use tokio::sync::broadcast;
 
     #[derive(Deserialize, JsonSchema)]
@@ -118,9 +214,9 @@ mod tests {
     fn ctx(yes: bool) -> (Ctx, Arc<Answer>, tempfile_dir::Dir) {
         let d = tempfile_dir::Dir::new();
         let ans = Arc::new(Answer(yes, Mutex::new(vec![])));
-        let s = Shared { mem: Arc::new(dome_memory::Store::open(&d.0).unwrap()), events: broadcast::channel(64).0,
-            confirm: ans.clone(), screen: None, input: None, state_dir: d.0.clone(), stop: AtomicBool::new(false) };
-        (Ctx { s: Arc::new(s), cwd: d.0.clone(), from: Front::Cli }, ans, d)
+        let s = Shared { mem: dome_memory::Store::ram(), events: broadcast::channel(64).0,
+            confirm: ans.clone(), screen: None, input: None, state_dir: d.0.clone(), stop: Default::default() };
+        (Ctx { s: Arc::new(s), cwd: d.0.clone(), from: Front::Cli, since: 0, task: "t/1".into(), private: false, log: Default::default() }, ans, d)
     }
 
     mod tempfile_dir {
@@ -143,7 +239,8 @@ mod tests {
         ])));
         let a = Agent::new(model, registry(), "sys");
         let mut h = vec![];
-        assert_eq!(a.run(&cx, &mut h, "go".into()).await.unwrap(), "done");
+        let d = a.run(&cx, &mut h, "go".into()).await.unwrap();
+        assert_eq!((d.text.as_str(), d.end), ("done", End::Completed));
         assert!(matches!(&h[2], Msg::Tool { out, .. } if out == "a…"), "used results are compacted: {:?}", h[2]);
         let mut saw_reply = false;
         while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { saw_reply |= text == "done" } }
@@ -160,8 +257,107 @@ mod tests {
         let o = a.call(&cx, "echo", serde_json::json!({"text":"x"})).await.unwrap();
         assert!(o.text.starts_with('x'), "auto tier never asks");
         assert!(a.call(&cx, "echo", serde_json::json!({})).await.unwrap_err().to_string().contains("bad args"));
-        cx.s.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        cx.s.stop.all();
         assert!(a.call(&cx, "echo", serde_json::json!({"text":"x"})).await.is_err(), "stop halts tools");
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Slow { ms: u64, mark: String, #[serde(default)] fail: bool, #[serde(default)] read: bool }
+    static LOG: Mutex<Vec<String>> = Mutex::new(vec![]);
+    impl Tool for Slow {
+        const NAME: &'static str = "slow"; const DESC: &'static str = "";
+        fn reads(&self) -> bool { self.read }
+        async fn run(self, _: Ctx) -> Result<Out> {
+            LOG.lock().unwrap().push(format!("+{}", self.mark));
+            tokio::time::sleep(std::time::Duration::from_millis(self.ms)).await;
+            LOG.lock().unwrap().push(format!("-{}", self.mark));
+            anyhow::ensure!(!self.fail, "broke");
+            Ok("ok".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn changes_keep_their_order_and_reads_overlap() {
+        let (cx, _, _d) = ctx(true);
+        let a = Agent::new(Arc::new(Hang), vec![tool::stat::<Slow>()], "");
+        let go = |mark: &str, ms: u64, fail: bool, read: bool| call(mark, "slow", serde_json::json!({"ms":ms,"mark":mark,"fail":fail,"read":read}));
+        let outs = a.batch(&cx, &[go("click", 30, false, false), go("type", 1, false, false), go("r1", 30, false, true), go("r2", 1, false, true),
+            go("bad", 1, true, false), go("after", 1, false, false), go("r3", 1, false, true)]).await;
+        assert_eq!(*LOG.lock().unwrap(), ["+click", "-click", "+type", "-type", "+r1", "+r2", "-r2", "-r1", "+bad", "-bad", "+r3", "-r3"]);
+        assert_eq!(outs.iter().map(|o| o.is_ok()).collect::<Vec<_>>(), [true, true, true, true, false, false, true]);
+    }
+
+    struct Hang;
+    impl Model for Hang {
+        fn turn<'a>(&'a self, _: &'a str, _: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_the_model_and_keeps_history_valid() {
+        let (cx, _, _d) = ctx(true);
+        let (a, mut h) = (Agent::new(Arc::new(Hang), registry(), ""), vec![]);
+        let s = cx.s.clone();
+        let (r, _) = tokio::join!(a.run(&cx, &mut h, "go".into()), async { tokio::task::yield_now().await; s.stop.all() });
+        assert_eq!(r.unwrap().end, End::Cancelled);
+        assert!(matches!(h.last(), Some(Msg::Assistant(_))));
+    }
+
+    #[tokio::test]
+    async fn step_limit_is_partial() {
+        let (cx, _, _d) = ctx(true);
+        let looping = (0..2).map(|_| Turn { calls: vec![call("1", "echo", serde_json::json!({"text":"a"}))], ..Default::default() }).collect();
+        let mut a = Agent::new(Arc::new(agent::Scripted(Mutex::new(looping))), registry(), "");
+        a.max_steps = 2;
+        assert_eq!(a.run(&cx, &mut vec![], "go".into()).await.unwrap().end, End::Partial);
+    }
+
+    async fn play(yes: bool, turns: Vec<Turn>, max_tokens: u64) -> (Done, Vec<Msg>) {
+        let ((cx, _, _d), mut h) = (ctx(yes), vec![]);
+        let mut a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), registry(), "");
+        a.max_tokens = max_tokens;
+        (a.run(&cx, &mut h, "go".into()).await.unwrap(), h)
+    }
+
+    #[tokio::test]
+    async fn each_way_to_end_has_its_own_name() {
+        let ask = || Turn { calls: vec![call("1", "danger", serde_json::json!({}))], ..Default::default() };
+        let say = |t: &str| Turn { text: t.into(), ..Default::default() };
+        assert_eq!(play(false, vec![ask(), say("ok, not doing it")], 0).await.0.end, End::Refused);
+        assert_eq!(play(true, vec![ask(), say("deleted")], 0).await.0.end, End::Completed);
+        assert_eq!(play(true, vec![Turn { stop: Halt::Refused, ..Default::default() }], 0).await.0.end, End::Refused);
+        let (d, h) = play(true, vec![Turn { calls: ask().calls, ..Turn { stop: Halt::Cut, ..say("half") } }], 0).await;
+        assert!(d.end == End::Partial && d.text.starts_with("half") && h.len() == 2, "a cut answer runs nothing: {h:?}");
+        let heavy = Turn { usage: Usage { input: 900, output: 200, ..Default::default() }, ..ask() };
+        let (d, _) = play(true, vec![heavy], 1000).await;
+        assert!(d.end == End::Partial && d.usage.total() == 1100 && d.text.contains("token limit"));
+    }
+
+    struct Down;
+    impl Model for Down {
+        fn turn<'a>(&'a self, _: &'a str, _: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
+            Box::pin(async { Err(Fault::new(Kind::Outage, "HTTP 503").into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_outage_leaves_a_history_that_can_go_on() {
+        let ((cx, _, _d), mut h) = (ctx(true), vec![]);
+        let e = Agent::new(Arc::new(Down), registry(), "").run(&cx, &mut h, "go".into()).await.unwrap_err();
+        assert_eq!(Fault::of(&e).unwrap().kind, Kind::Outage);
+        assert!(matches!(h.last(), Some(Msg::Assistant(_))));
+        let bad = Agent::new(Arc::new(Down), registry(), "").call(&cx, "danger", serde_json::json!({agent::BROKEN: "{"})).await;
+        assert!(bad.unwrap_err().to_string().contains("not a JSON object"));
+    }
+
+    #[test]
+    fn old_turns_leave_first_and_whole() {
+        let mut h: Vec<Msg> = (0..4).flat_map(|i| [Msg::User(format!("{i}{}", "x".repeat(99))), Msg::Assistant(Turn { text: "y".repeat(100), ..Default::default() })]).collect();
+        agent::fit(&mut h, 450);
+        assert!(h.len() == 4 && matches!(&h[0], Msg::User(t) if t.starts_with('2')));
+        agent::fit(&mut h, 1);
+        assert_eq!(h.len(), 2, "the current turn always stays");
     }
 
     #[test]
@@ -170,14 +366,5 @@ mod tests {
         assert_eq!(names, ["danger", "echo"]);
         let s = tool::schema::<Echo>();
         assert_eq!(s, serde_json::json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}));
-    }
-
-    #[test]
-    fn compact_drops_seen_screenshots() {
-        let img = Img { mime: "image/png".into(), b64: "x".into() };
-        let mut h = vec![Msg::User("u".into()), Msg::Shot(img.clone()), Msg::Assistant(Turn::default()), Msg::Shot(img.clone())];
-        compact(&mut h);
-        assert_eq!(h.len(), 3);
-        assert_eq!(h[2], Msg::Shot(img));
     }
 }

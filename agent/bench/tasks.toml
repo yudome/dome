@@ -3,13 +3,12 @@
 
 [[task]]
 say = "open my newest screenshot"
-tool = "find"
-args = { newest = true }
+tool = "files"
 
 [[task]]
 say = "put the PDFs in Downloads into Documents/PDFs"
-tool = "move"
-args = { from = "pdf", to = "pdf" }
+tool = "files"
+args = { do = "move", paths = "pdf", to = "pdf" }
 
 [[task]]
 say = "undo that"
@@ -17,8 +16,8 @@ tool = "undo"
 
 [[task]]
 say = "what's in my downloads folder"
-tool = "list_dir|find"
-args = { dir = "download" }
+tool = "files"
+args = { do = "list", paths = "download" }
 
 [[task]]
 say = "open the Documents folder"
@@ -27,13 +26,13 @@ args = { target = "documents" }
 
 [[task]]
 say = "make a folder called receipts in Documents"
-tool = "mkdir"
-args = { path = "receipts" }
+tool = "files"
+args = { do = "folder", to = "receipts" }
 
 [[task]]
 say = "sort my Downloads by file type"
 tool = "organize"
-args = { by = "kind" }
+args = { paths = "download" }
 
 [[task]]
 say = "sort the Pictures folder into months"
@@ -42,27 +41,27 @@ args = { by = "month" }
 
 [[task]]
 say = "throw away the zip files in Downloads"
-tool = "trash"
-args = { paths = "zip" }
+tool = "files"
+args = { do = "trash", paths = "zip" }
 
 [[task]]
 say = "rename notes.txt to todo.txt"
-tool = "rename"
-args = { path = "notes.txt", new_name = "todo.txt" }
+tool = "files"
+args = { do = "rename", paths = "notes.txt", name = "todo.txt" }
 
 [[task]]
 say = "how big is ~/Videos/clip.mp4"
-tool = "stat"
-args = { path = "clip.mp4" }
+tool = "files"
+args = { do = "info", paths = "clip.mp4" }
 
 [[task]]
 say = "what app opens report.pdf"
-tool = "mime"
-args = { path = "report.pdf" }
+tool = "settings"
+args = { action = "apps.handlers" }
 
 [[task]]
 say = "open report.pdf with okular"
-tool = "open_with"
+tool = "open"
 args = { target = "report.pdf", app = "okular" }
 
 [[task]]
@@ -72,28 +71,27 @@ args = { target = "github.com" }
 
 [[task]]
 say = "where is my music folder"
-tool = "user_dir"
-args = { name = "MUSIC" }
+tool = "files"
+args = { paths = "music" }
 
 [[task]]
 say = "find all the mp3 files in Music"
-tool = "find"
-args = { name = "mp3" }
+tool = "files"
+args = { query = "mp3" }
 
 [[task]]
 say = "find the newest video I recorded"
-tool = "find"
-args = { newest = true }
+tool = "files"
 
 [[task]]
 say = "move every png on the Desktop into Pictures"
-tool = "move"
-args = { from = "png", to = "pictures" }
+tool = "files"
+args = { do = "move", paths = "png", to = "pictures" }
 
 [[task]]
 say = "how much disk space is free"
-tool = "bash"
-args = { cmd = "df" }
+tool = "system"
+args = { action = "disk" }
 
 [[task]]
 say = "what's running that uses the most memory"
@@ -102,58 +100,57 @@ args = { cmd = "ps" }
 
 [[task]]
 say = "how do I paste in kitty again"
-tool = "memory_search"
-args = { q = "paste" }
+tool = "memory"
+args = { do = "search", q = "paste" }
 
 [[task]]
 say = "remember that I like dark themes"
-tool = "memory_write"
-args = { kind = "preference" }
+tool = "memory"
+args = { do = "save", kind = "preference" }
 
 [[task]]
 say = "what's on my screen"
-tool = "screen"
+tool = "observe"
 
 [[task]]
 say = "click the save button"
-tool = "screen"
+tool = "observe"
 
 [[task]]
 say = "scroll down in this window"
-tool = "scroll|screen"
+tool = "mouse|observe"
 
 [[task]]
 say = "press control s"
-tool = "key"
+tool = "keyboard"
 args = { combo = "s" }
 
 [[task]]
 say = "in dome, make the wallpaper fade faster"
-tool = "code_task"
+tool = "delegate"
 args = { project = "dome", prompt = "wallpaper" }
 
 [[task]]
 say = "fix the failing test in my nvim-dotfiles project"
-tool = "code_task"
+tool = "delegate"
 args = { project = "nvim-dotfiles" }
 
 [[task]]
 say = "trash the screenshots older than this year in Pictures/Screenshots"
-tool = "find|list_dir"
+tool = "files"
 
 [[task]]
 say = "list the text files in Documents"
-tool = "find"
-args = { name = "txt" }
+tool = "files"
 
 [[task]]
 say = "open my last downloaded file"
-tool = "find"
-args = { newest = true }
+tool = "files"
+args = { do = "recent" }
 
 [[task]]
 say = "put all the images in Downloads into Pictures/Downloads"
-tool = "move|find"
+tool = "files"
 
 [[task]]
 say = "what time is it"

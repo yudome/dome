@@ -1,0 +1,37 @@
+use crate::observe;
+use dome_core::{Ctx, Out, Result, Tool, register};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::time::{Duration, Instant};
+
+#[derive(Deserialize, JsonSchema)]
+pub struct Wait {
+    #[schemars(description = "Text to wait for; without it, any change counts.")] text: Option<String>,
+    #[schemars(description = "Wait until the text is gone.")] #[serde(default)] gone: bool,
+    #[schemars(description = "At most this long, up to 60.")] seconds: Option<u64>,
+    window: Option<String>,
+}
+
+impl Tool for Wait {
+    const NAME: &'static str = "wait";
+    const DESC: &'static str = "Watch a window until text appears, disappears, or anything changes.";
+    fn say(&self) -> String { "waiting".into() }
+    async fn run(self, cx: Ctx) -> Result<Out> {
+        let w = observe::window(self.window)?;
+        let end = Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60));
+        let start = observe::take(&cx, Some(&w)).await?;
+        let mut v = start.clone();
+        loop {
+            anyhow::ensure!(!cx.stopped(), "stopped");
+            let met = match &self.text {
+                Some(t) => v.els.iter().any(|e| observe::has(&e.label, t)) != self.gone,
+                None => v.frame != start.frame && v.changed,
+            };
+            if met { return Ok(format!("yes\n{}", observe::list(&v)).into()) }
+            if Instant::now() >= end { return Ok(format!("no, it did not happen in time\n{}", observe::list(&v)).into()) }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            v = observe::take(&cx, Some(&w)).await?;
+        }
+    }
+}
+register!(Wait);

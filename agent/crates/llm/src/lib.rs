@@ -1,52 +1,220 @@
-use dome_core::{Msg, Result, Spec, Turn, Call, Model};
+pub mod key;
+pub mod pick;
+pub mod server;
+pub mod typed;
+
+pub use pick::Models;
+
+use dome_core::{Call, Fault, Halt, Kind, Model, Msg, Result, Spec, Turn, Usage};
 use futures::{StreamExt, future::BoxFuture};
 use genai::{Client, ModelIden, ServiceTarget, adapter::AdapterKind,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, Tool, ToolCall, ToolResponse},
+    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolResponse},
     resolver::{AuthData, Endpoint, ServiceTargetResolver}};
 use serde::Deserialize;
+use std::time::Duration;
 
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct Config {
-    pub name: String,
-    pub reasoning: Option<String>,
-    pub endpoint: Option<String>,
-    pub key_env: Option<String>,
-    pub max_tokens: Option<u32>,
-}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider { OpenAI, Anthropic, Gemini, OpenRouter, Compatible, Llama }
 
-pub struct Llm { client: Client, cfg: Config, opts: ChatOptions }
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Calls { Native, Json }
 
-impl Llm {
-    pub fn new(cfg: Config) -> Result<Self> {
-        let mut b = Client::builder();
-        if let Some(ep) = cfg.endpoint.clone() {
-            let key = cfg.key_env.clone();
-            b = b.with_service_target_resolver(ServiceTargetResolver::from_resolver_fn(move |t: ServiceTarget| {
-                Ok(ServiceTarget {
-                    endpoint: Endpoint::from_owned(ep.clone()),
-                    auth: key.clone().map(AuthData::from_env).unwrap_or_else(|| AuthData::from_single("none")),
-                    model: ModelIden::new(AdapterKind::OpenAI, t.model.model_name),
-                })
-            }));
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Profile { pub name: &'static str, pub adapter: AdapterKind, pub calls: Calls, pub reasoning: bool, pub parallel: bool, pub needs_key: bool, pub context: u32 }
+
+impl Provider {
+    pub fn profile(self) -> Profile {
+        let p = |name, adapter, reasoning, parallel, needs_key, context| Profile { name, adapter, calls: Calls::Native, reasoning, parallel, needs_key, context };
+        match self {
+            Provider::OpenAI => p("openai", AdapterKind::OpenAI, true, true, true, 128_000),
+            Provider::Anthropic => p("anthropic", AdapterKind::Anthropic, true, true, true, 200_000),
+            Provider::Gemini => p("gemini", AdapterKind::Gemini, true, true, true, 1_000_000),
+            Provider::OpenRouter => p("openrouter", AdapterKind::OpenRouter, true, true, true, 128_000),
+            Provider::Compatible => p("compatible", AdapterKind::OpenAI, true, true, false, 32_000),
+            Provider::Llama => p("llama", AdapterKind::OpenAI, false, false, false, 8_192),
         }
-        let mut opts = ChatOptions::default().with_capture_tool_calls(true).with_capture_content(true)
-            .with_capture_reasoning_content(true).with_capture_usage(true).with_normalize_reasoning_content(true);
-        if let Some(r) = cfg.reasoning.as_deref() {
-            opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
-        }
-        if let Some(m) = cfg.max_tokens { opts = opts.with_max_tokens(m) }
-        Ok(Llm { client: b.build()?, cfg, opts })
     }
 }
 
-pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec]) -> ChatRequest {
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub provider: Option<Provider>,
+    pub name: String,
+    pub reasoning: Option<String>,
+    pub endpoint: Option<String>,
+    pub key: Option<String>,
+    pub key_env: Option<String>,
+    pub max_tokens: Option<u32>,
+    pub context: Option<u32>,
+    pub calls: Option<Calls>,
+    pub retries: Option<u32>,
+    pub stall_secs: Option<u64>,
+    pub local: Option<server::Local>,
+    pub price: Option<[f64; 2]>,
+}
+
+impl Config {
+    fn split(&self) -> Result<(Provider, String)> {
+        if let Some(p) = self.provider { return Ok((p, self.name.clone())) }
+        if self.local.is_some() { return Ok((Provider::Llama, self.name.clone())) }
+        if self.endpoint.is_some() { return Ok((Provider::Compatible, self.name.clone())) }
+        let (p, name) = self.name.split_once("::").ok_or_else(|| anyhow::anyhow!("model {}: say which provider it is from", self.name))?;
+        Ok((match p {
+            "openai" => Provider::OpenAI, "anthropic" => Provider::Anthropic, "gemini" => Provider::Gemini, "openrouter" | "open_router" => Provider::OpenRouter,
+            _ => anyhow::bail!("unknown provider {p}; use an endpoint for a compatible one"),
+        }, name.into()))
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.local.is_some() || self.endpoint.as_deref().and_then(|e| reqwest::Url::parse(e).ok()).is_some_and(|u| match u.host_str() {
+            Some("localhost") => true,
+            Some(h) => h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback()),
+            None => false,
+        })
+    }
+}
+
+pub struct Llm {
+    cfg: Config, model: String, opts: ChatOptions, web: reqwest::Client, pub profile: Profile, pub local: bool, pub id: String,
+    client: tokio::sync::Mutex<Option<(Client, Option<server::Server>)>>,
+}
+
+impl Llm {
+    pub fn new(cfg: Config) -> Result<Self> {
+        let (provider, model) = cfg.split()?;
+        let mut profile = provider.profile();
+        if let Some(c) = cfg.calls { profile.calls = c }
+        if let Some(c) = cfg.context { profile.context = c }
+        let local = cfg.is_local();
+        anyhow::ensure!(provider != Provider::Llama || local, "a llama model needs [local] with a gguf, or an endpoint on this computer");
+        anyhow::ensure!(cfg.local.is_none() || cfg.endpoint.is_none(), "give local or endpoint, not both");
+        let mut web = reqwest::Client::builder().connect_timeout(Duration::from_secs(10));
+        if local { web = web.no_proxy().redirect(reqwest::redirect::Policy::none()) }
+        let mut opts = ChatOptions::default().with_capture_tool_calls(true).with_capture_content(true)
+            .with_capture_reasoning_content(true).with_capture_usage(true).with_normalize_reasoning_content(true);
+        if let Some(r) = cfg.reasoning.as_deref().filter(|_| profile.reasoning) {
+            opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
+        }
+        if let Some(m) = cfg.max_tokens { opts = opts.with_max_tokens(m) }
+        let id = format!("{}/{model}", profile.name);
+        Ok(Llm { web: web.build()?, cfg, model, opts, profile, local, id, client: Default::default() })
+    }
+
+    async fn client(&self) -> Result<Client> {
+        let mut slot = self.client.lock().await;
+        if let Some((c, _)) = &*slot { return Ok(c.clone()) }
+        let server = match &self.cfg.local { Some(l) => Some(server::start(l, Some(self.profile.context), &self.web).await?), None => None };
+        let (name, env) = (self.cfg.key.clone().unwrap_or_else(|| self.profile.name.into()), self.cfg.key_env.clone().unwrap_or_else(|| key::env_name(self.profile.name).into()));
+        let found = tokio::task::spawn_blocking(move || key::find(&name, &env)).await?;
+        if found.is_none() && self.profile.needs_key { return Err(Fault::new(Kind::Key, format!("there is no key for {}", self.profile.name)).into()) }
+        let endpoint = server.as_ref().map(|s| s.url.clone()).or_else(|| self.cfg.endpoint.clone()).map(|e| if e.ends_with('/') { e } else { e + "/" });
+        let (adapter, auth) = (self.profile.adapter, AuthData::from_single(found.unwrap_or_else(|| "none".into())));
+        let c = Client::builder().with_reqwest(self.web.clone()).with_service_target_resolver(ServiceTargetResolver::from_resolver_fn(move |t: ServiceTarget| {
+            Ok(ServiceTarget { endpoint: endpoint.clone().map(Endpoint::from_owned).unwrap_or(t.endpoint), auth: auth.clone(), model: ModelIden::new(adapter, t.model.model_name) })
+        })).build()?;
+        *slot = Some((c.clone(), server));
+        Ok(c)
+    }
+
+    async fn once(&self, client: &Client, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spoke: &mut bool) -> std::result::Result<Turn, (Fault, Option<Duration>)> {
+        let stall = Duration::from_secs(self.cfg.stall_secs.unwrap_or(60));
+        let late = || (Fault::new(Kind::TimedOut, ""), None);
+        let model = ModelIden::new(self.profile.adapter, self.model.clone());
+        let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&self.opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
+        let (mut t, mut ended) = (Turn { by: self.id.clone(), ..Default::default() }, false);
+        while let Some(ev) = tokio::time::timeout(stall, s.next()).await.map_err(|_| late())? {
+            match ev.map_err(fault)? {
+                ChatStreamEvent::Chunk(c) => { *spoke |= !c.content.is_empty(); on_text(&c.content); t.text.push_str(&c.content) }
+                ChatStreamEvent::End(end) => {
+                    ended = true;
+                    t.reasoning = end.captured_reasoning_content;
+                    if let Some(u) = &end.captured_usage {
+                        let n = |v: Option<i32>| v.unwrap_or(0).max(0) as u64;
+                        t.usage = Usage { input: n(u.prompt_tokens), output: n(u.completion_tokens), cached: u.prompt_tokens_details.as_ref().map_or(0, |d| n(d.cached_tokens)), ..Default::default() };
+                    }
+                    t.stop = match end.captured_stop_reason { Some(StopReason::MaxTokens(_)) => Halt::Cut, Some(StopReason::ContentFilter(_)) => Halt::Refused, _ => Halt::Done };
+                    for p in end.captured_content.map(|c| c.into_parts()).unwrap_or_default() {
+                        match p {
+                            ContentPart::ToolCall(c) => t.calls.push(Call { id: c.call_id, name: c.fn_name, args: c.fn_arguments }),
+                            ContentPart::ThoughtSignature(x) => t.thoughts.push(x),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !ended { return Err((Fault::new(Kind::Outage, "the answer broke off"), None)) }
+        Ok(t)
+    }
+
+    async fn tries(&self, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spent: &mut Usage) -> std::result::Result<Turn, Fault> {
+        let client = self.client().await.map_err(|e| Fault::of(&e).cloned().unwrap_or_else(|| Fault::new(Kind::Unready, e.to_string())))?;
+        let most = self.cfg.retries.unwrap_or(2);
+        for n in 0.. {
+            let mut spoke = false;
+            spent.calls += 1;
+            let (f, wait) = match self.once(&client, req.clone(), on_text, &mut spoke).await {
+                Ok(t) => { *spent += t.usage; return Ok(t) }
+                Err(e) => e,
+            };
+            let again = matches!(f.kind, Kind::Limit | Kind::Outage | Kind::Offline) && !spoke && n < most;
+            if f.kind == Kind::Key && self.cfg.local.is_none() { *self.client.lock().await = None }
+            if !again || wait.is_some_and(|w| w > Duration::from_secs(20)) { return Err(f) }
+            spent.retries += 1;
+            tokio::time::sleep(wait.unwrap_or(Duration::from_millis(400 << n))).await;
+        }
+        unreachable!()
+    }
+}
+
+fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
+    let e = match e {
+        genai::Error::WebStream { model_iden, cause, error } => match error.downcast::<genai::Error>() {
+            Ok(inner) => return fault(*inner),
+            Err(error) => genai::Error::WebStream { model_iden, cause, error },
+        },
+        e => e,
+    };
+    let text = e.to_string();
+    let low = text.to_lowercase();
+    let wait = e.headers().and_then(|h| h.get("retry-after")).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).map(Duration::from_secs);
+    let code = e.status().map(|s| s.as_u16());
+    let kind = match code {
+        Some(401 | 403) => Kind::Key,
+        Some(408 | 409 | 425 | 500..) => Kind::Outage,
+        Some(429) => Kind::Limit,
+        Some(413) => Kind::TooLong,
+        Some(_) if ["context length", "context_length", "too long", "maximum context", "exceed_context"].iter().any(|w| low.contains(w)) => Kind::TooLong,
+        Some(_) => Kind::Rejected,
+        None => match e {
+            genai::Error::RequiresApiKey { .. } | genai::Error::NoAuthData { .. } | genai::Error::NoAuthResolver { .. } => Kind::Key,
+            genai::Error::StreamParse { .. } | genai::Error::InvalidJsonResponseElement { .. } | genai::Error::SerdeJson(_) => Kind::BadReply,
+            genai::Error::ChatResponse { .. } => if low.contains("rate") { Kind::Limit } else { Kind::Outage },
+            _ => Kind::Offline,
+        },
+    };
+    (Fault::new(kind, code.map(|c| format!("HTTP {c}")).unwrap_or_default()), wait)
+}
+
+pub fn tidy(calls: &mut Vec<Call>) {
+    let mut seen = std::collections::HashSet::new();
+    for (i, c) in calls.iter_mut().enumerate() {
+        if c.id.is_empty() { c.id = format!("call{i}") }
+        if let Some(s) = c.args.as_str() { c.args = serde_json::from_str(s).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({dome_core::agent::BROKEN: s})) }
+        if c.args.is_null() { c.args = serde_json::json!({}) }
+    }
+    calls.retain(|c| seen.insert(c.id.clone()));
+}
+
+pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec], by: &str) -> ChatRequest {
     let mut msgs = vec![];
     for m in hist {
         msgs.push(match m {
             Msg::User(t) => ChatMessage::user(t.as_str()),
-            Msg::Shot(i) => ChatMessage::user(MessageContent::from_parts(vec![
-                ContentPart::from_text("screenshot:"),
-                ContentPart::from_binary_base64(i.mime.clone(), i.b64.as_str(), None)])),
             Msg::Tool { id, name, out } => ChatMessage::from(ToolResponse::new(id.clone(), out.clone()).with_fn_name(name.clone())),
             Msg::Assistant(t) => {
                 let calls: Vec<ToolCall> = t.calls.iter().map(|c| ToolCall {
@@ -54,43 +222,48 @@ pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec]) -> ChatRequest {
                 }).collect();
                 let mut parts = vec![];
                 if !t.text.is_empty() { parts.push(ContentPart::from_text(t.text.clone())) }
-                parts.extend(t.thoughts.iter().cloned().map(ContentPart::ThoughtSignature));
+                parts.extend(t.thoughts.iter().filter(|_| t.by == by).cloned().map(ContentPart::ThoughtSignature));
                 parts.extend(calls.into_iter().map(ContentPart::ToolCall));
-                ChatMessage::assistant(MessageContent::from_parts(parts)).with_reasoning_content(t.reasoning.clone())
+                ChatMessage::assistant(MessageContent::from_parts(parts)).with_reasoning_content(t.reasoning.clone().filter(|_| t.by == by))
             }
         });
     }
-    ChatRequest::new(msgs).with_system(sys).with_tools(tools.iter().map(|s|
-        Tool::new(s.name.clone()).with_description(s.desc.clone()).with_schema(s.schema.clone())))
+    let req = ChatRequest::new(msgs).with_system(sys);
+    if tools.is_empty() { return req }
+    req.with_tools(tools.iter().map(|s| Tool::new(s.name.clone()).with_description(s.desc.clone()).with_schema(s.schema.clone())))
 }
 
 impl Model for Llm {
+    fn id(&self) -> String { self.id.clone() }
+    fn local(&self) -> bool { self.local }
+    fn context(&self) -> u32 { self.profile.context }
+    fn cost(&self, u: &Usage) -> Option<f64> { self.cfg.price.map(|[i, o]| (u.input as f64 * i + u.output as f64 * o) / 1e6) }
+
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>> {
         Box::pin(async move {
-            let req = to_genai(sys, hist, tools);
-            let mut s = self.client.exec_chat_stream(&self.cfg.name, req, Some(&self.opts)).await?.stream;
-            let mut t = Turn::default();
-            while let Some(ev) = s.next().await {
-                match ev? {
-                    ChatStreamEvent::Chunk(c) => { on_text(&c.content); t.text.push_str(&c.content) }
-                    ChatStreamEvent::End(end) => {
-                        t.reasoning = end.captured_reasoning_content;
-                        if let Some(u) = &end.captured_usage {
-                            t.tokens = (u.prompt_tokens.unwrap_or(0) as u32, u.completion_tokens.unwrap_or(0) as u32);
-                        }
-                        for p in end.captured_content.map(|c| c.into_parts()).unwrap_or_default() {
-                            match p {
-                                ContentPart::ToolCall(c) => t.calls.push(Call { id: c.call_id, name: c.fn_name, args: c.fn_arguments }),
-                                ContentPart::ThoughtSignature(x) => t.thoughts.push(x),
-                                _ => {}
+            let mut spent = Usage::default();
+            let r = if self.profile.calls == Calls::Native {
+                self.tries(to_genai(sys, hist, tools, &self.id), on_text, &mut spent).await.map(|mut t| { tidy(&mut t.calls); t })
+            } else {
+                let (sys, mut hist, mut n) = (typed::sys(sys, tools), typed::history(hist), 0);
+                loop {
+                    match self.tries(to_genai(&sys, &hist, &[], &self.id), &|_| {}, &mut spent).await {
+                        Err(f) => break Err(f),
+                        Ok(raw) if raw.stop == Halt::Refused => break Ok(raw),
+                        Ok(raw) => match typed::read(&raw.text, tools, hist.len()) {
+                            Ok(t) => { if !t.text.is_empty() { on_text(&t.text) } break Ok(Turn { by: raw.by, reasoning: raw.reasoning, ..t }) }
+                            Err(why) if n == 2 => break Err(Fault::new(Kind::BadReply, why)),
+                            Err(why) => {
+                                n += 1;
+                                hist.push(Msg::Assistant(Turn { text: raw.text, ..Default::default() }));
+                                hist.push(Msg::User(format!("That could not be used: {why}. Answer again with one JSON object.")));
                             }
-                        }
+                        },
                     }
-                    _ => {}
                 }
-            }
-            Ok(t)
+            };
+            match r { Ok(mut t) => { t.usage = spent; Ok(t) } Err(mut f) => { f.usage = spent; Err(f.into()) } }
         })
     }
 }
@@ -98,7 +271,6 @@ impl Model for Llm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dome_core::Img;
     use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
 
     async fn mock() -> (String, tokio::sync::mpsc::UnboundedReceiver<serde_json::Value>) {
@@ -154,12 +326,11 @@ mod tests {
 
         hist.push(Msg::Assistant(t.clone()));
         hist.push(Msg::Tool { id: "c1".into(), name: "open".into(), out: "ok".into() });
-        hist.push(Msg::Shot(Img { mime: "image/png".into(), b64: "iVBORw0KGgo=".into() }));
         let seen = std::sync::Mutex::new(String::new());
         let t2 = m.turn("sys", &hist, &[spec], &|s| seen.lock().unwrap().push_str(s)).await.unwrap();
         assert_eq!((t2.text.as_str(), seen.lock().unwrap().as_str()), ("Opened it.", "Opened it."));
         let req = rx.recv().await.unwrap().to_string();
         assert!(req.contains(r#""tool_call_id":"c1""#), "tool result sent back: {req}");
-        assert!(req.contains("data:image/png;base64,iVBORw0KGgo="), "screenshot sent as image part");
+        assert!(!req.contains("image"), "nothing visual is sent: {req}");
     }
 }

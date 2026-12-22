@@ -1,14 +1,16 @@
 pub mod agent;
+pub mod fault;
 pub mod tool;
 
-pub use agent::{Agent, compact};
+pub use agent::{Agent, DENIED, Done, compact};
+pub use fault::{Fault, Kind};
 pub use tool::{DynTool, Reg, Run, Spec, Tool, registry, stat};
 pub use {inventory, schemars, serde_json};
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}};
-use tokio::sync::broadcast;
+use std::{path::PathBuf, sync::Arc};
+use tokio::sync::{broadcast, watch};
 
 pub type Result<T> = anyhow::Result<T>;
 
@@ -23,49 +25,81 @@ impl Rect {
     pub fn center(&self) -> (i32, i32) { (self.x + self.w / 2, self.y + self.h / 2) }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Img { pub mime: String, pub b64: String }
-
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Out { pub text: String, pub image: Option<Img>, pub target: Option<Rect> }
+pub struct Out { pub text: String, pub target: Option<Rect>, pub verified: bool }
+
+impl Out { pub fn sure(text: impl Into<String>) -> Self { Out { text: text.into(), verified: true, ..Default::default() } } }
 
 impl<S: Into<String>> From<S> for Out { fn from(s: S) -> Self { Out { text: s.into(), ..Default::default() } } }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Front { Cli, Voice }
+pub enum Front { Cli, Voice, Shell }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Ask { pub text: String, pub from: Front, #[serde(default)] pub cwd: Option<PathBuf> }
+pub struct Ask { pub text: String, pub from: Front, #[serde(default)] pub cwd: Option<PathBuf>, #[serde(default)] pub local: bool }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum State { Idle, Listening, Thinking, Acting, Closed }
+pub enum State { Idle, Thinking, Looking, Acting, Closed }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum End { Completed, Cancelled, TimedOut, Refused, Partial, Failed }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TurnLog { pub id: u64, pub from: Front, pub text: String, pub reply: String, pub end: Option<End> }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum Event {
     State { s: State },
-    Level { v: f32 },
     Reply { text: String, done: bool, #[serde(skip_serializing_if = "Option::is_none")] at: Option<Rect> },
     Status { text: String },
+    Error { text: String },
     Confirm { id: u64, q: String, from: Front },
-    Ask { ask: Ask },
+    Answered { id: u64, yes: bool },
+    Session { session: String, turns: Vec<TurnLog> },
+    Ask { id: u64, from: Front, text: String },
+    End { id: u64, end: End, text: String },
+    Usage { turn: Usage, session: Usage, today: Usage },
+    Models { now: String, local: bool, list: Vec<String> },
     Job { id: u64, text: String, done: bool },
     Window { kind: String, id: String },
-    Daemon { name: String, data: serde_json::Value },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call { pub id: String, pub name: String, pub args: serde_json::Value }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Turn { pub text: String, pub calls: Vec<Call>, pub reasoning: Option<String>, pub thoughts: Vec<String>, pub tokens: (u32, u32) }
+pub struct Turn { pub text: String, pub calls: Vec<Call>, pub reasoning: Option<String>, pub thoughts: Vec<String>, pub usage: Usage, pub by: String, pub stop: Halt }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Halt { #[default] Done, Cut, Refused }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage { pub calls: u32, pub retries: u32, pub input: u64, pub cached: u64, pub output: u64 }
+
+impl Usage {
+    pub fn total(&self) -> u64 { self.input + self.output }
+}
+
+impl std::ops::AddAssign for Usage {
+    fn add_assign(&mut self, o: Self) { self.calls += o.calls; self.retries += o.retries; self.input += o.input; self.cached += o.cached; self.output += o.output }
+}
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Msg { User(String), Assistant(Turn), Tool { id: String, name: String, out: String }, Shot(Img) }
+pub enum Msg { User(String), Assistant(Turn), Tool { id: String, name: String, out: String } }
 
 pub trait Model: Send + Sync {
+    fn id(&self) -> String { String::new() }
+    fn local(&self) -> bool { false }
+    fn context(&self) -> u32 { 128_000 }
+    fn cost(&self, _: &Usage) -> Option<f64> { None }
+    fn list(&self) -> (String, Vec<String>) { ("default".into(), vec!["default".into()]) }
+    fn choose(&self, name: &str) -> Result<()> { anyhow::bail!("no model {name}") }
+    fn pick(&self, _local: bool) -> Result<Arc<dyn Model>> { anyhow::bail!("one model") }
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>>;
 }
@@ -74,52 +108,71 @@ pub trait Model: Send + Sync {
 pub struct Window { pub id: String, pub class: String, pub title: String, pub at: Rect, #[serde(default)] pub focused: bool }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Element { pub id: u32, pub kind: String, pub label: String, pub at: Rect }
+pub struct Element { pub id: u32, pub kind: String, pub label: String, pub at: Rect, pub sure: f32, #[serde(default)] pub changed: bool }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct View { pub frame: u64, pub win: Window, pub els: Vec<Element>, pub changed: bool }
 
 pub trait Screen: Send + Sync {
     fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>>;
-    fn look<'a>(&'a self, win: Option<&'a str>) -> BoxFuture<'a, Result<(Img, Vec<Element>, Window)>>;
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case")]
-pub enum Act {
-    Click { x: i32, y: i32, #[serde(default)] button: u8 },
-    Type { text: String },
-    Key { combo: String },
-    Scroll { x: i32, y: i32, dy: i32 },
-    Focus,
-    Border { color: Option<String> },
+    fn look<'a>(&'a self, win: Option<&'a str>) -> BoxFuture<'a, Result<View>>;
 }
 
 pub trait Input: Send + Sync {
-    fn act<'a>(&'a self, win: &'a str, act: Act) -> BoxFuture<'a, Result<()>>;
+    fn send<'a>(&'a self, cx: &'a Ctx, win: &'a str, steps: serde_json::Value) -> BoxFuture<'a, Result<()>>;
+    fn paste<'a>(&'a self, cx: &'a Ctx, win: &'a str, text: &'a str) -> BoxFuture<'a, Result<()>>;
 }
 
 pub trait Confirm: Send + Sync {
     fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool>;
 }
 
+pub struct Stop(watch::Sender<u64>);
+impl Default for Stop { fn default() -> Self { Stop(watch::Sender::new(0)) } }
+impl Stop {
+    pub fn now(&self) -> u64 { *self.0.borrow() }
+    pub fn all(&self) { self.0.send_modify(|n| *n += 1) }
+    pub async fn after(&self, since: u64) { let _ = self.0.subscribe().wait_for(|n| *n != since).await; }
+}
+
 pub struct Shared {
-    pub mem: Arc<dome_memory::Store>,
+    pub mem: dome_memory::Store,
     pub events: broadcast::Sender<Event>,
     pub confirm: Arc<dyn Confirm>,
     pub screen: Option<Arc<dyn Screen>>,
     pub input: Option<Arc<dyn Input>>,
     pub state_dir: PathBuf,
-    pub stop: AtomicBool,
+    pub stop: Stop,
 }
 
 #[derive(Clone)]
-pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front }
+pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front, pub since: u64, pub task: String, pub private: bool, pub log: Arc<std::sync::Mutex<Log>> }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Act { pub tool: String, pub args: serde_json::Value, pub out: String, pub ok: bool, pub verified: bool, pub denied: bool, pub reads: bool, pub at: i64, pub ms: u64 }
+
+#[derive(Debug, Default)]
+pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64> }
 
 impl Ctx {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn remember(&self, tool: &str, args: &serde_json::Value, n: usize, at: i64, state: &str, out: &str, ms: u64) {
+        let what = args["do"].as_str().or(args["action"].as_str()).unwrap_or("");
+        let shown = if tool == "clipboard" { serde_json::json!({"do": what}) } else { args.clone() };
+        let r = dome_memory::Record {
+            kind: "action".into(), app: "lupa".into(), at, title: format!("{tool} {what}").trim().into(), text: shown.to_string().chars().take(2000).collect(),
+            source: format!("act:{}/{n}", self.task), session: self.task.split('/').next().and_then(|s| s.trim_start_matches('s').parse().ok()).unwrap_or(0),
+            body: serde_json::json!({"state": state, "out": if tool == "clipboard" { String::new() } else { out.chars().take(1000).collect() }, "ms": ms, "task": self.task}), ..Default::default()
+        };
+        if let Err(e) = self.s.mem.add(r).await { eprintln!("memory: {e}") }
+    }
     pub fn emit(&self, e: Event) { let _ = self.s.events.send(e); }
     pub fn status(&self, t: impl Into<String>) { self.emit(Event::Status { text: t.into() }) }
     pub async fn confirm(&self, q: &str) -> bool { self.s.confirm.ask(self.from, q).await }
-    pub fn stopped(&self) -> bool { self.s.stop.load(Ordering::Relaxed) }
-    pub fn screen(&self) -> Result<&Arc<dyn Screen>> { self.s.screen.as_ref().ok_or_else(|| anyhow::anyhow!("no screen: dome-hypr not loaded")) }
-    pub fn input(&self) -> Result<&Arc<dyn Input>> { self.s.input.as_ref().ok_or_else(|| anyhow::anyhow!("no input: dome-hypr not loaded")) }
+    pub fn stopped(&self) -> bool { self.s.stop.now() != self.since }
+    pub async fn cancelled(&self) { self.s.stop.after(self.since).await }
+    pub fn screen(&self) -> Result<&Arc<dyn Screen>> { self.s.screen.as_ref().ok_or_else(|| anyhow::anyhow!("the screen cannot be seen here")) }
+    pub fn input(&self) -> Result<&Arc<dyn Input>> { self.s.input.as_ref().ok_or_else(|| anyhow::anyhow!("there is no input here")) }
 }
 
 pub fn xdg(var: &str, fallback: &str) -> PathBuf {
@@ -154,7 +207,5 @@ mod tests {
     fn events_are_compact_json() {
         let e = Event::Reply { text: "hi".into(), done: false, at: None };
         assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"ev":"reply","text":"hi","done":false}"#);
-        let a: Act = serde_json::from_str(r#"{"do":"click","x":3,"y":4}"#).unwrap();
-        assert_eq!(a, Act::Click { x: 3, y: 4, button: 0 });
     }
 }

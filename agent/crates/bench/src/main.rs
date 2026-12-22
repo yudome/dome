@@ -32,14 +32,14 @@ fn log(kind: &str, v: &Value) -> anyhow::Result<()> {
 
 async fn tasks(model: &dyn Model, file: &str) -> anyhow::Result<Value> {
     dome_tools::link();
-    let specs: Vec<Spec> = registry().iter().map(|t| t.spec()).collect();
+    let specs: Vec<Spec> = registry().iter().chain(&dome_tools::daemon::all()).map(|t| t.spec()).collect();
     let ts: Tasks = toml::from_str(&std::fs::read_to_string(file)?)?;
     let (mut pass, mut ms, mut tin, mut tout, mut fails) = (0, 0u128, 0u32, 0u32, vec![]);
     for t in &ts.task {
         let start = Instant::now();
         let turn = model.turn(agentd::SYS, &[Msg::User(t.say.clone())], &specs, &|_| {}).await?;
         ms += start.elapsed().as_millis();
-        (tin, tout) = (tin + turn.tokens.0, tout + turn.tokens.1);
+        (tin, tout) = (tin + turn.usage.input as u32, tout + turn.usage.output as u32);
         if check(t, &turn) { pass += 1 } else { fails.push(json!({"say": t.say, "got": turn.calls.first().map(|c| json!({"tool": c.name, "args": c.args}))})) }
     }
     let n = ts.task.len().max(1);
@@ -94,7 +94,7 @@ mod tests {
     use dome_core::agent::Scripted;
     use std::sync::Mutex;
 
-    fn turn(name: &str, args: Value) -> Turn { Turn { calls: vec![Call { id: "1".into(), name: name.into(), args }], tokens: (100, 10), ..Default::default() } }
+    fn turn(name: &str, args: Value) -> Turn { Turn { calls: vec![Call { id: "1".into(), name: name.into(), args }], usage: Usage { input: 100, output: 10, ..Default::default() }, ..Default::default() } }
 
     #[tokio::test]
     async fn scores_task_set() {

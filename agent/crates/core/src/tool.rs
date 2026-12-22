@@ -9,6 +9,7 @@ pub trait Tool: DeserializeOwned + JsonSchema + Send + 'static {
     const NAME: &'static str;
     const DESC: &'static str;
     fn tier(&self, _cx: &Ctx) -> Tier { Tier::Auto }
+    fn reads(&self) -> bool { false }
     fn say(&self) -> String { Self::NAME.into() }
     fn run(self, cx: Ctx) -> impl Future<Output = Result<Out>> + Send;
 }
@@ -20,6 +21,7 @@ pub type Run = BoxFuture<'static, Result<Out>>;
 
 pub trait DynTool: Send + Sync {
     fn spec(&self) -> Spec;
+    fn reads(&self, _args: &Value) -> bool { false }
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)>;
 }
 
@@ -27,6 +29,7 @@ pub struct Static<T>(PhantomData<fn() -> T>);
 
 impl<T: Tool> DynTool for Static<T> {
     fn spec(&self) -> Spec { Spec { name: T::NAME.into(), desc: T::DESC.into(), schema: schema::<T>() } }
+    fn reads(&self, args: &Value) -> bool { serde_json::from_value::<T>(args.clone()).is_ok_and(|t| t.reads()) }
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
         let t: T = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
         let c = cx.clone();

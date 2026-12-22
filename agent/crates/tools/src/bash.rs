@@ -18,6 +18,7 @@ pub fn read_only(cmd: &str) -> bool {
 impl Tool for Bash {
     const NAME: &'static str = "bash";
     const DESC: &'static str = "Run a bash command in the current folder (30 s timeout, output clipped).";
+    fn reads(&self) -> bool { read_only(&self.cmd) }
     fn tier(&self, _: &Ctx) -> Tier { if read_only(&self.cmd) { Tier::Auto } else { Tier::Confirm } }
     fn say(&self) -> String { format!("Run `{}`", self.cmd) }
     async fn run(self, cx: Ctx) -> Result<Out> {
@@ -46,7 +47,7 @@ mod tests {
     async fn runs_with_cap_and_timeout() {
         let cx = cx("bash");
         let (t, o) = run(&cx, "bash", serde_json::json!({"cmd":"pwd"})).await.unwrap();
-        assert_eq!((t, o.text.trim()), (Tier::Auto, cx.cwd.to_str().unwrap()));
+        assert_eq!((t, o.text.trim()), (Tier::Auto, cx.cwd.canonicalize().unwrap().to_str().unwrap()));
         let (t, o) = run(&cx, "bash", serde_json::json!({"cmd":"seq 1 200; exit 3"})).await.unwrap();
         assert_eq!(t, Tier::Confirm);
         assert!(o.text.starts_with("exit 3\n1\n") && o.text.contains("140 lines hidden"), "{}", o.text);

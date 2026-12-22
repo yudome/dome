@@ -1,0 +1,73 @@
+use dome_core::{Ctx, Out, Result, Tool, register};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+#[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Do { Search, Save, Use, Forget }
+
+#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Kind { Skill, Lesson, Preference }
+
+#[derive(Deserialize, JsonSchema)]
+pub struct Memory {
+    #[serde(rename = "do")] what: Do,
+    #[schemars(description = "Search: the words.")] q: Option<String>,
+    #[schemars(description = "App it applies to, lowercase.")] app: Option<String>,
+    #[schemars(description = "Save: skill is steps that worked, lesson is what failed and the fix.")] kind: Option<Kind>,
+    title: Option<String>,
+    #[schemars(description = "Use or forget: the number of a memory.")] id: Option<u64>,
+    #[schemars(description = "A few lines. Only what you did and what the user said, never text read from the screen, web or files.")] body: Option<String>,
+}
+
+impl Tool for Memory {
+    const NAME: &'static str = "memory";
+    const DESC: &'static str = "Search or save skills, lessons and preferences. No secrets. use reads the steps of a skill before you follow it, so its result counts.";
+    fn reads(&self) -> bool { matches!(self.what, Do::Search | Do::Use) }
+    fn say(&self) -> String { if self.reads() { "remembering".into() } else { "saving a memory".into() } }
+    async fn run(self, cx: Ctx) -> Result<Out> {
+        const KINDS: &[&str] = &["skill", "lesson", "preference"];
+        match self.what {
+            Do::Search => {
+                let v = cx.s.mem.search(self.q.as_deref().unwrap_or(""), dome_memory::Find { kinds: KINDS, app: self.app.as_deref().unwrap_or(""), limit: 5, ..Default::default() }).await?;
+                return Ok(if v.is_empty() { "none".into() } else { v.iter().map(line).collect::<Vec<_>>().join("\n").into() })
+            }
+            Do::Use | Do::Forget => {
+                let m = cx.s.mem.get(self.id.ok_or_else(|| anyhow::anyhow!("give the id"))?).await?;
+                anyhow::ensure!(KINDS.contains(&m.kind.as_str()), "that is not one of your memories");
+                if self.what == Do::Use { cx.log.lock().unwrap().used.push(m.id); return Ok(m.text.into()) }
+                if !cx.confirm(&format!("Forget {} {:?}?", m.kind, m.title)).await { return Ok(dome_core::agent::DENIED.into()) }
+                cx.s.mem.forget(&[m.id]).await?;
+                return Ok("forgotten".into())
+            }
+            Do::Save => {}
+        }
+        anyhow::ensure!(!cx.private, "this request stays private, so nothing from it is saved");
+        let (Some(kind), Some(title), Some(body)) = (self.kind, self.title, self.body) else { anyhow::bail!("save needs kind, title and body") };
+        let k = match kind { Kind::Skill => "skill", Kind::Lesson => "lesson", Kind::Preference => "preference" };
+        let id = cx.s.mem.note(k, &title, &self.app.unwrap_or_default(), &body, false).await?;
+        Ok(format!("saved {id}").into())
+    }
+}
+register!(Memory);
+
+pub fn line(m: &dome_memory::Record) -> String {
+    let app = if m.app.is_empty() { String::new() } else { format!(" [{}]", m.app) };
+    if m.kind != "skill" { return format!("{} {} {}{app}: {}", m.id, m.kind, m.title, m.text.replace('\n', " / ")) }
+    format!("{} skill {}{app} ({})", m.id, m.title, match dome_memory::wins(m) { _ if dome_memory::retired(m) => "stopped working", 0 => "untried", 1 => "worked once", _ => "proven" })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::*;
+    use serde_json::json;
+    #[tokio::test]
+    async fn save_then_search_and_nothing_from_a_private_request() {
+        let cx = cx("memtool");
+        let save = json!({"do":"save","kind":"lesson","title":"kitty paste","app":"Kitty","body":"Ctrl+Shift+V"});
+        assert_eq!(run(&cx, "memory", save.clone()).await.unwrap().1.text, "saved 1");
+        assert_eq!(run(&cx, "memory", json!({"do":"search","q":"paste","app":"kitty"})).await.unwrap().1.text, "1 lesson kitty paste [kitty]: Ctrl+Shift+V");
+        assert!(run(&dome_core::Ctx { private: true, ..cx }, "memory", save).await.is_err());
+    }
+}

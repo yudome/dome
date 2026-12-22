@@ -1,0 +1,177 @@
+use crate::{Hint, RATE, Spans};
+use serde::Deserialize;
+
+const CHECK: usize = RATE * 3 / 10;
+const PARTIAL: usize = RATE * 7 / 10;
+const ROLL: usize = RATE;
+const LAP: usize = RATE * 3 / 2;
+const LONG: usize = RATE * 24;
+pub const FULL: usize = RATE * 28;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Opts { pub id: u64, pub hold: bool, pub silence: f32, pub wait: f32, pub max: f32, pub device: String, pub output: bool, #[serde(flatten)] pub hint: Hint }
+
+#[derive(Debug, PartialEq)]
+pub enum Job { Spans(Vec<f32>), Text { pcm: Vec<f32>, last: bool, cut: usize } }
+
+#[derive(Debug, PartialEq)]
+pub enum Say { Partial(String), Final(String) }
+
+pub struct Take {
+    pub o: Opts, buf: Vec<f32>, done: String, total: usize, checked: usize, read: usize,
+    spans: Spans, seen: usize, ready: bool, heard: bool, quiet: usize, ending: bool, working: bool, pub paused: bool, pub lang: String, partials: bool,
+}
+
+pub fn cut(spans: &Spans, len: usize) -> usize {
+    let at = |s: f32| ((s * RATE as f32) as usize).min(len);
+    let ends = spans.windows(2).map(|w| (w[1].0 - w[0].1, at((w[0].1 + w[1].0) / 2.0))).chain(spans.last().map(|l| (len as f32 / RATE as f32 - l.1, len)));
+    ends.filter(|(gap, end)| *gap > 0.15 && *end > RATE * 8).max_by(|a, b| a.0.total_cmp(&b.0)).map_or(len, |g| g.1)
+}
+
+fn glue(a: &str, b: &str) -> String { if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a} {b}") } }
+
+impl Take {
+    pub fn new(o: Opts, partials: bool) -> Self {
+        Take { o, buf: vec![], done: String::new(), total: 0, checked: 0, read: 0, spans: vec![], seen: 0, ready: false, heard: false, quiet: 0, ending: false, working: false, paused: false, lang: String::new(), partials }
+    }
+
+    pub fn push(&mut self, pcm: &[f32]) {
+        if self.paused || self.ending { return }
+        self.buf.extend_from_slice(pcm);
+        self.total += pcm.len();
+        if self.buf.len() > FULL + RATE * 30 { self.drop_front(self.buf.len() - FULL - RATE * 30); }
+    }
+
+    fn drop_front(&mut self, n: usize) {
+        let n = n.min(self.buf.len());
+        let by = n as f32 / RATE as f32;
+        self.buf.drain(..n);
+        self.seen = self.seen.saturating_sub(n);
+        self.spans.retain_mut(|s| { *s = ((s.0 - by).max(0.0), s.1 - by); s.1 > 0.0 });
+    }
+
+    fn from(&self) -> usize { self.seen.saturating_sub(LAP) }
+
+    pub fn room(&self) -> bool { self.buf.len() < FULL }
+    pub fn held(&self) -> usize { self.buf.len() }
+    pub fn finish(&mut self) { self.ending = true }
+    pub fn ending(&self) -> bool { self.ending }
+    pub fn heard(&self) -> bool { self.heard }
+    pub fn hint(&self) -> Hint { Hint { lang: if self.lang.is_empty() || self.ending { self.o.hint.lang.clone() } else { self.lang.clone() }, ..self.o.hint.clone() } }
+
+    pub fn next(&mut self) -> Option<Job> {
+        if self.working { return None }
+        if self.o.max > 0.0 && self.total as f32 / RATE as f32 >= self.o.max { self.ending = true }
+        let n = self.buf.len();
+        let job = if !self.ready {
+            if !self.ending && self.total - self.checked < CHECK { return None }
+            self.checked = self.total;
+            Job::Spans(self.buf[self.from()..n].to_vec())
+        } else if n >= LONG { let c = cut(&self.spans, n.min(FULL)); Job::Text { pcm: self.buf[..c].to_vec(), last: false, cut: c } }
+        else { Job::Text { pcm: self.buf.clone(), last: self.ending, cut: if self.ending { n } else { 0 } } };
+        self.working = true;
+        Some(job)
+    }
+
+    pub fn spans(&mut self, fresh: Spans, len: usize) -> Option<Say> {
+        self.working = false;
+        let secs = |n: usize| n as f32 / RATE as f32;
+        let from = self.from();
+        let (cut, len) = (secs(from), from + len);
+        self.spans.retain_mut(|s| { s.1 = s.1.min(cut); s.0 < cut });
+        for (a, b) in fresh.into_iter().map(|(a, b)| (a + cut, b + cut)) {
+            match self.spans.last_mut() { Some(l) if a - l.1 < 0.1 => l.1 = b, _ => self.spans.push((a, b)) }
+        }
+        self.seen = len;
+        let known = self.total - self.buf.len().saturating_sub(len);
+        let Some(last) = self.spans.last().copied() else {
+            let keep = if self.ending { 0 } else { ROLL };
+            self.drop_front(len.min(self.buf.len()).saturating_sub(keep));
+            if self.ending && self.buf.is_empty() { return Some(Say::Final(std::mem::take(&mut self.done))) }
+            if self.ending { return None }
+            let still = secs(known.saturating_sub(self.quiet));
+            if !self.o.hold && ((!self.heard && still >= self.o.wait && self.o.wait > 0.0) || (self.heard && still >= self.o.silence)) { return Some(Say::Final(std::mem::take(&mut self.done))) }
+            return None;
+        };
+        self.heard = true;
+        self.quiet = known - len.saturating_sub((last.1 * RATE as f32) as usize).min(known);
+        if !self.o.hold && self.o.silence > 0.0 && secs(known - self.quiet) >= self.o.silence { self.ending = true }
+        if self.ending || self.buf.len() >= LONG || (self.partials && self.total - self.read >= PARTIAL) { self.read = self.total; self.ready = true; }
+        None
+    }
+
+    pub fn text(&mut self, text: String, lang: String, last: bool, cut: usize) -> Option<Say> {
+        (self.working, self.ready) = (false, false);
+        if !lang.is_empty() { self.lang = lang }
+        let all = glue(&self.done, &text);
+        if cut > 0 { self.drop_front(cut); self.done = all.clone(); }
+        if last && self.buf.is_empty() { return Some(Say::Final(std::mem::take(&mut self.done))) }
+        (self.partials && !all.is_empty()).then_some(Say::Partial(all))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(o: Opts, secs: &[(f32, bool)], stop: bool) -> (Vec<String>, Option<String>, usize) {
+        let (mut t, mut parts, mut most, mut chunks, mut longest) = (Take::new(o, true), vec![], 0, vec![], 0);
+        for (s, loud) in secs { for _ in 0..(s * 50.0) as usize { chunks.push(vec![if *loud { 0.5 } else { 0.0 }; RATE / 50]) } }
+        let mut feed = chunks.into_iter();
+        loop {
+            match feed.next() { Some(c) => t.push(&c), None if stop => t.finish(), None => { assert!(longest <= RATE * 2, "voice detection reads only what is new"); return (parts, None, most) } }
+            most = most.max(t.held());
+            while let Some(j) = t.next() {
+                let say = match j {
+                    Job::Spans(p) => { longest = longest.max(p.len()); let s = fake(&p); t.spans(s, p.len()) }
+                    Job::Text { pcm, last, cut } => t.text(format!("{:.0}", pcm.iter().filter(|x| **x > 0.0).count() as f32 / RATE as f32), "en".into(), last, cut),
+                };
+                match say { Some(Say::Final(f)) => return (parts, Some(f), most), Some(Say::Partial(p)) => parts.push(p), None => {} }
+            }
+        }
+    }
+
+    fn fake(p: &[f32]) -> Spans {
+        let mut out: Spans = vec![];
+        for (i, c) in p.chunks(RATE / 50).enumerate() {
+            if c[0] == 0.0 { continue }
+            let (a, b) = (i as f32 / 50.0, (i + 1) as f32 / 50.0);
+            match out.last_mut() { Some(l) if a - l.1 < 0.1 => l.1 = b, _ => out.push((a, b)) }
+        }
+        out
+    }
+
+    fn o(hold: bool) -> Opts { Opts { hold, silence: 0.8, wait: 5.0, max: 600.0, ..Default::default() } }
+
+    #[test]
+    fn speech_ends_after_a_pause_and_silence_sends_nothing() {
+        let (parts, end, _) = run(o(false), &[(1.0, false), (3.0, true), (5.0, false)], false);
+        assert_eq!(end.as_deref(), Some("3"));
+        assert!(!parts.is_empty(), "it shows text while listening");
+        assert_eq!(run(o(false), &[(9.0, false)], false).1.as_deref(), Some(""), "it gives up on silence");
+    }
+
+    #[test]
+    fn holding_waits_for_release() {
+        assert_eq!(run(o(true), &[(2.0, true), (6.0, false)], false).1, None);
+        assert_eq!(run(o(true), &[(2.0, true), (6.0, false), (2.0, true)], true).1.as_deref(), Some("4"));
+        assert_eq!(run(o(true), &[], true).1.as_deref(), Some(""), "a tap says nothing");
+        assert_eq!(run(o(true), &[(0.2, true)], true).1.as_deref(), Some("0"), "a short word is still read");
+    }
+
+    #[test]
+    fn long_speech_is_read_in_bounded_parts() {
+        let (_, end, most) = run(o(true), &[(15.0, true), (0.5, false), (15.0, true), (0.5, false), (15.0, true), (0.5, false), (15.0, true)], true);
+        assert_eq!(end.unwrap().split(' ').map(|n| n.parse::<u32>().unwrap()).sum::<u32>(), 60);
+        assert!(most <= FULL, "{most}");
+        let (_, end, _) = run(Opts { max: 5.0, ..o(true) }, &[(30.0, true)], false);
+        assert_eq!(end.as_deref(), Some("5"), "the limit ends it");
+    }
+
+    #[test]
+    fn the_cut_falls_in_the_widest_pause() {
+        assert_eq!(cut(&vec![(0.0, 10.0), (10.4, 15.0), (16.0, 25.0)], RATE * 25), (15.5 * RATE as f32) as usize);
+        assert_eq!(cut(&vec![(0.0, 25.0)], RATE * 25), RATE * 25);
+    }
+}
