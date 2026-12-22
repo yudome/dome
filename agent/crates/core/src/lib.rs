@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod more;
 pub mod fault;
 pub mod tool;
 
@@ -104,6 +105,7 @@ pub trait Model: Send + Sync {
     fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async { Ok(()) }) }
     fn unload(&self) -> BoxFuture<'_, ()> { Box::pin(async {}) }
     fn pick(&self, _local: bool) -> Result<Arc<dyn Model>> { anyhow::bail!("one model") }
+    fn guess<'a>(&'a self, _sys: &'a str, _text: &'a str, _lead: &'a str) -> BoxFuture<'a, Result<Option<(String, f64)>>> { Box::pin(async { Ok(None) }) }
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>>;
 }
@@ -157,7 +159,7 @@ pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front, pub sinc
 pub struct Act { pub tool: String, pub args: serde_json::Value, pub out: String, pub ok: bool, pub verified: bool, pub denied: bool, pub reads: bool, pub at: i64, pub ms: u64 }
 
 #[derive(Debug, Default)]
-pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String> }
+pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String>, pub did: Vec<String>, pub read: Vec<String>, pub asks: Vec<String> }
 
 impl Ctx {
     #[allow(clippy::too_many_arguments)]

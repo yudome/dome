@@ -1,4 +1,4 @@
-use crate::{Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
+use crate::{more::{More, real}, Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
 use futures::future::join_all;
 use std::sync::Arc;
 
@@ -7,7 +7,26 @@ pub const BROKEN: &str = "_broken";
 pub const DENIED: &str = "cancelled by user";
 pub const REFUSED: &str = "Not done: I did not get a yes.";
 
-pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub sys: String, pub max_steps: usize, pub max_tokens: u64 }
+pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub sys: String, pub max_steps: usize, pub max_tokens: u64, pub quick: Option<Quick> }
+
+pub struct Quick { pub sys: &'static str, pub lead: &'static str, pub scene: fn(&Ctx) -> Option<String>, pub pick: fn(&Ctx, &str, &str, f64) -> Option<Next>, pub text: &'static str, pub typing: fn(&Ctx) -> bool, pub write: fn(&Ctx, &str, &str, f64) -> Option<Call> }
+
+pub enum Next { Do(Call), Write, End }
+
+const DONE: &str = "Done.";
+pub const SAY: &str = "say";
+pub const FINISH: &str = "done";
+
+fn acted(cx: &Ctx, from: usize) -> bool { let log = cx.log.lock().unwrap(); let new = &log.acts[from.min(log.acts.len())..]; new.iter().any(|a| !a.reads) && new.last().is_some_and(|a| a.ok) }
+
+pub fn shown(text: &str) -> &str { if text.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("done") { "" } else { text } }
+
+const UNHEARD: &str = "The user did not see that: only say reaches them. If it answers them or tells what was not done, send it with say. Otherwise write only \"Done.\"";
+
+fn unheard(hist: &[Msg]) -> bool { matches!(hist.last(), Some(Msg::User(t)) if t == UNHEARD) }
+
+const QUICK: usize = 300;
+const FAR: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Done { pub text: String, pub end: End, pub usage: Usage }
@@ -21,18 +40,85 @@ fn failed(cx: &Ctx, name: &str, args: &serde_json::Value) -> Option<(usize, Stri
     same.last().map(|a| (same.len(), a.out.clone()))
 }
 
+fn unlike(args: &serde_json::Value, schema: &serde_json::Value) -> Result<()> {
+    let (given, takes) = (args.as_object(), schema["properties"].as_object());
+    let extra = given.into_iter().flatten().map(|(k, _)| k).find(|k| takes.is_none_or(|t| !t.contains_key(*k)));
+    let missing = schema["required"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).find(|k| args.get(k).is_none());
+    let odd = given.into_iter().flatten().find(|(k, v)| schema["properties"][k.as_str()]["enum"].as_array().is_some_and(|e| !e.contains(v))).map(|(k, _)| k);
+    let why = match (extra, missing, odd) {
+        (Some(k), ..) => format!("there is no {k}"),
+        (_, Some(k), _) => format!("{k} is missing"),
+        (.., Some(k)) => format!("{k} cannot be that"),
+        _ => return Ok(()),
+    };
+    anyhow::bail!("nothing was done: {why}. It takes: {schema}")
+}
+
 fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
 
 impl Agent {
     pub fn new(model: Arc<dyn Model>, tools: Vec<Arc<dyn DynTool>>, sys: impl Into<String>) -> Self {
         let specs = tools.iter().map(|t| t.spec()).collect();
-        Agent { model, tools, specs, sys: sys.into(), max_steps: 8, max_tokens: 0 }
+        Agent { model, tools, specs, sys: sys.into(), max_steps: 8, max_tokens: 0, quick: None }
     }
+
+    async fn quick(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &[Msg]) -> Option<Turn> {
+        let q = self.quick.as_ref()?;
+        let scene = (q.scene)(cx)?;
+        let plain = |t: &str| t.lines().filter(|l| !l.starts_with("(now: ") && !l.starts_with("(focused app: ")).collect::<Vec<_>>().join("\n");
+        let asks: Vec<String> = hist.iter().filter_map(|m| match m { Msg::User(t) => Some(plain(t)), _ => None }).collect();
+        let ask = asks.iter().rev().find(|t| t.split_whitespace().count() > 2).or(asks.last())?;
+        let did = cx.log.lock().unwrap().did.iter().rev().take(12).rev().cloned().collect::<Vec<_>>().join(", ");
+        let text = format!("Request: {ask}\nDone so far: {}\nOn screen now:\n{scene}", if did.is_empty() { "nothing" } else { &did });
+        let clock = std::time::Instant::now();
+        let ask_for = async |lead: &str| -> Option<(String, f64)> { tokio::select! { biased; _ = cx.cancelled() => None, g = model.guess(q.sys, &text, lead) => g.ok()? } };
+        if (q.typing)(cx) && let Some((words, sure)) = ask_for(q.text).await {
+            let call = (q.write)(cx, ask, &words, sure);
+            crate::trace("quick", clock, || serde_json::json!({"label": format!("type {words}"), "sure": sure, "used": call.is_some()}));
+            if let Some(c) = call { return Some(Turn { calls: vec![Call { id: format!("quick{}", hist.len()), ..c }], ..Default::default() }) }
+        }
+        let clock = std::time::Instant::now();
+        let (label, sure) = ask_for(q.lead).await?;
+        let next = (q.pick)(cx, ask, &label, sure);
+        if let Some(Next::End) = next {
+            crate::trace("quick", clock, || serde_json::json!({"label": label, "sure": sure, "used": true}));
+            return Some(Turn { text: DONE.into(), ..Default::default() })
+        }
+        let call = match next {
+            Some(Next::Do(c)) => Some(c),
+            Some(Next::Write) => {
+                let (words, sure) = ask_for(q.text).await?;
+                (q.write)(cx, ask, &words, sure)
+            }
+            _ => None,
+        };
+        let before = hist.iter().rev().find_map(|m| match m { Msg::Assistant(t) => t.calls.last(), _ => None });
+        let call = call.filter(|c| before.is_none_or(|b| b.name != c.name || b.args != c.args));
+        crate::trace("quick", clock, || serde_json::json!({"label": label, "sure": sure, "used": call.is_some(), "text": text}));
+        let c = call?;
+        Some(Turn { calls: vec![Call { id: format!("quick{}", hist.len()), ..c }], ..Default::default() })
+    }
+
+    pub fn rare(mut self, rare: &[(&str, &str)]) -> Self {
+        let (shown, more) = More::split(self.specs, rare);
+        self.specs = shown;
+        self.tools.push(Arc::new(more));
+        self
+    }
+
+    pub fn has(&self, name: &str) -> bool { self.tools.iter().any(|t| t.spec().name == name) }
 
     pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_on(&self.model, cx, hist, user).await }
 
-    pub async fn run_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> {
+    pub async fn run_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_after(model, cx, hist, user, None).await }
+
+    pub async fn run_after(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String, first: Option<Call>) -> Result<Done> {
+        cx.log.lock().unwrap().asks = hist.iter().filter_map(|m| match m { Msg::User(t) => Some(t), _ => None }).chain([&user]).cloned().collect();
         hist.push(Msg::User(user));
+        if let Some(c) = first && let Ok(o) = self.call(cx, &c.name, c.args.clone()).await {
+            hist.push(Msg::Assistant(Turn { calls: vec![c.clone()], ..Default::default() }));
+            hist.push(Msg::Tool { id: c.id, name: c.name, out: o.text });
+        }
         let (mut target, mut usage) = (None, Usage::default());
         let fixed = self.sys.len() + self.specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
         let mut room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
@@ -42,20 +128,29 @@ impl Agent {
             cx.emit(Event::State { s: State::Idle });
             Ok(Done { text, end: End::Partial, usage })
         };
-        for _ in 0..self.max_steps {
-            if self.max_tokens > 0 && usage.total() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
-            if long(hist) >= RECENT + BATCH { compact(hist, RECENT) }
-            if hist.iter().map(size).sum::<usize>() > room { compact(hist, 0) }
-            fit(hist, room);
-            cx.emit(Event::State { s: State::Thinking });
+        let begun = cx.log.lock().unwrap().acts.len();
+        let says = self.tools.iter().any(|t| t.spec().name == SAY);
+        let (mut steps, mut fast, mut all) = (0, 0, 0);
+        while steps < self.max_steps && all < self.max_steps * FAR {
+            if self.max_tokens > 0 && !model.local() && usage.total() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
+            let nudged = unheard(hist);
+            if !nudged {
+                if long(hist) >= RECENT + BATCH { compact(hist, RECENT) }
+                if hist.iter().map(size).sum::<usize>() > room { compact(hist, 0) }
+                fit(hist, room);
+            }
+            let quick = if fast < QUICK && !nudged { self.quick(model, cx, hist).await } else { None };
+            if quick.is_some() { fast += 1 } else { steps += 1; all += 1; cx.emit(Event::State { s: State::Thinking }) }
+            let thought = quick.is_none();
             let at = target;
             let clock = std::time::Instant::now();
-            let on_text = move |t: &str| cx.emit(Event::Reply { text: t.into(), done: false, at });
-            let turn = tokio::select! {
+            let on_text = |t: &str| if !says { cx.emit(Event::Reply { text: t.into(), done: false, at }) };
+            let turn = if let Some(t) = quick { Some(Ok(t)) } else { tokio::select! {
                 biased;
                 _ = cx.cancelled() => None,
                 t = model.turn(&self.sys, hist, &self.specs, &on_text) => Some(t),
-            };
+            } };
+            if nudged { hist.truncate(hist.len() - 2) }
             let turn = match turn {
                 None => {
                     note(hist, "(cancelled by the user)");
@@ -75,38 +170,55 @@ impl Agent {
                 Some(Ok(t)) => t,
             };
             usage += turn.usage;
-            crate::trace("model", clock, || serde_json::json!({"in": turn.usage.input, "out": turn.usage.output, "cached": turn.usage.cached, "thought": turn.reasoning.as_deref().map_or(0, str::len), "calls": turn.calls.iter().map(|c| &c.name).collect::<Vec<_>>()}));
+            if thought { crate::trace("model", clock, || serde_json::json!({"in": turn.usage.input, "out": turn.usage.output, "cached": turn.usage.cached, "thought": turn.reasoning.as_deref().map_or(0, str::len), "calls": turn.calls.iter().map(|c| &c.name).collect::<Vec<_>>()})); }
             if turn.stop == Halt::Refused {
-                let text = if turn.text.is_empty() { "The model declined to answer this.".to_string() } else { turn.text.clone() };
+                let text = if says || turn.text.is_empty() { "The model declined to answer this.".to_string() } else { turn.text.clone() };
                 note(hist, &text);
                 cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
                 return Ok(Done { text, end: End::Refused, usage });
             }
-            if turn.stop == Halt::Cut { return stop(hist, format!("{}\n(The answer was cut off by the model's length limit.)", turn.text).trim_start().into(), usage) }
+            if turn.stop == Halt::Cut { return stop(hist, format!("{}\n(The answer was cut off by the model's length limit.)", if says { "" } else { &turn.text }).trim_start().into(), usage) }
             if turn.calls.is_empty() {
+                let went = acted(cx, begun);
                 hist.push(Msg::Assistant(turn.clone()));
+                if says && !nudged && !(went && shown(&turn.text).is_empty()) { hist.push(Msg::User(UNHEARD.into())); continue }
                 compact(hist, 0);
-                cx.emit(Event::Reply { text: String::new(), done: true, at: target });
+                if says && !went {
+                    let tried = cx.log.lock().unwrap().acts[begun..].iter().any(|a| !a.reads);
+                    return stop(hist, if tried { "The last step did not work, so this may not be finished." } else { "I have no answer for that." }.into(), usage)
+                }
+                let text = if says { "" } else { shown(&turn.text) }.to_string();
+                cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
-                return Ok(Done { text: turn.text, end: End::Completed, usage });
+                return Ok(Done { text, end: End::Completed, usage });
             }
             hist.push(Msg::Assistant(turn.clone()));
             cx.emit(Event::State { s: State::Acting });
-            let outs = self.batch(cx, &turn.calls).await;
+            let calls: Vec<Call> = turn.calls.iter().map(real).collect();
+            let outs = self.batch(cx, &calls).await;
             let mut denied = false;
+            if calls.iter().zip(&outs).any(|(c, o)| !self.reads(c) && o.as_ref().is_ok_and(|o| o.text.contains("The window changed"))) { steps = 0 }
+            let ends = calls.iter().all(|c| [SAY, FINISH].contains(&c.name.as_str())) && outs.iter().all(|o| o.is_ok());
             for (c, o) in turn.calls.iter().zip(outs) {
                 let o = o.unwrap_or_else(|e| Out::from(format!("error: {e}")));
                 denied |= o.text.trim_start_matches("error: ") == DENIED;
                 target = o.target.or(target);
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
             }
+            if !denied && ends {
+                let text = calls.iter().filter_map(|c| c.args["text"].as_str()).collect::<Vec<_>>().join("\n");
+                note(hist, &text);
+                cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
+                cx.emit(Event::State { s: State::Idle });
+                return Ok(Done { text, end: End::Completed, usage });
+            }
             if denied { return stop(hist, REFUSED.into(), usage).map(|d| Done { end: End::Refused, ..d }) }
-            if let Some(why) = turn.calls.iter().find_map(|c| failed(cx, &c.name, &c.args).filter(|f| f.0 > TRIES + 1)).map(|f| f.1) {
+            if let Some(why) = calls.iter().find_map(|c| failed(cx, &c.name, &c.args).filter(|f| f.0 > TRIES + 1)).map(|f| f.1) {
                 return stop(hist, format!("I kept trying the same thing and it did not work: {why}"), usage)
             }
         }
-        stop(hist, format!("I stopped after {} steps, so this is not finished. Say continue to go on.", self.max_steps), usage)
+        stop(hist, format!("I stopped after {all} steps, so this is not finished. Say continue to go on."), usage)
     }
 
     fn reads(&self, c: &Call) -> bool { self.tools.iter().find(|t| t.spec().name == c.name).is_some_and(|t| t.reads(&c.args)) }
@@ -136,7 +248,7 @@ impl Agent {
         let r = self.perform(cx, name, args.clone()).await;
         let (out, ok, verified) = match &r { Ok(o) => (o.text.clone(), o.text != DENIED, o.verified), Err(e) => (e.to_string(), false, false) };
         let (denied, ms) = (out == DENIED, clock.elapsed().as_millis() as u64);
-        crate::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(160).collect::<String>()}));
+        crate::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(1200).collect::<String>()}));
         if keep { cx.remember(name, &args, n, at, if denied { "denied" } else if verified { "verified" } else if ok { "sent" } else { "failed" }, &out, ms).await }
         cx.log.lock().unwrap().acts.push(Act { tool: name.into(), args, out, ok, verified, denied, reads, at, ms });
         r
@@ -147,6 +259,7 @@ impl Agent {
         if let Some((n, why)) = failed(cx, name, &args) && n >= TRIES { anyhow::bail!("{}{}", if why.starts_with(SAME) { "" } else { SAME }, why) }
         let t = self.tools.iter().find(|t| t.spec().name == name).ok_or_else(|| anyhow::anyhow!("no tool {name}"))?;
         anyhow::ensure!(args.get(BROKEN).is_none(), "the arguments were not a JSON object");
+        if !self.specs.iter().any(|s| s.name == name) { unlike(&args, &t.spec().schema)? }
         let (tier, say, run) = t.prepare(args, cx)?;
         cx.status(say.clone());
         if tier == Tier::Confirm {
@@ -264,16 +377,84 @@ mod tests {
         let mut rx = cx.s.events.subscribe();
         let model = Arc::new(agent::Scripted(Mutex::new(vec![
             Turn { calls: vec![call("1", "echo", serde_json::json!({"text":"a"})), call("2", "echo", serde_json::json!({"text":"b"}))], ..Default::default() },
-            Turn { text: "done".into(), ..Default::default() },
+            Turn { text: "both said".into(), ..Default::default() },
         ])));
         let a = Agent::new(model, registry(), "sys");
         let mut h = vec![];
         let d = a.run(&cx, &mut h, "go".into()).await.unwrap();
-        assert_eq!((d.text.as_str(), d.end), ("done", End::Completed));
+        assert_eq!((d.text.as_str(), d.end), ("both said", End::Completed));
         assert!(matches!(&h[2], Msg::Tool { out, .. } if out == "a…"), "used results are compacted: {:?}", h[2]);
         let mut saw_reply = false;
-        while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { saw_reply |= text == "done" } }
-        assert!(saw_reply);
+        while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { saw_reply |= text == "both said" } }
+        assert!(saw_reply, "without the say tool, text is the answer");
+    }
+
+    #[tokio::test]
+    async fn after_acting_only_say_is_heard() {
+        async fn run(turns: Vec<Turn>) -> (String, String) {
+            let (cx, _, _d) = ctx(true);
+            let mut rx = cx.s.events.subscribe();
+            let mut tools = registry();
+            struct Say;
+            impl DynTool for Say {
+                fn spec(&self) -> Spec { Spec { name: agent::SAY.into(), desc: String::new(), schema: serde_json::json!({}) } }
+                fn reads(&self, _: &serde_json::Value) -> bool { true }
+                fn prepare(&self, _: serde_json::Value, _: &Ctx) -> Result<(Tier, String, tool::Run)> { Ok((Tier::Auto, String::new(), Box::pin(async { Ok(Out::from("said")) }))) }
+            }
+            tools.push(Arc::new(Say));
+            let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), tools, "");
+            let d = a.run(&cx, &mut vec![], "go".into()).await.unwrap();
+            let mut heard = String::new();
+            while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { heard += &text } }
+            (d.text, heard)
+        }
+        let act = || Turn { calls: vec![call("1", "echo", serde_json::json!({"text":"a"}))], ..Default::default() };
+        let text = |t: &str| Turn { text: t.into(), ..Default::default() };
+        let say = Turn { calls: vec![call("2", agent::SAY, serde_json::json!({"text":"One is missing."}))], ..Default::default() };
+        let answer = Turn { calls: vec![call("3", agent::SAY, serde_json::json!({"text":"It is 4 pm."}))], ..Default::default() };
+        let bad = || Turn { calls: vec![call("4", "absent", serde_json::json!({}))], ..Default::default() };
+        let none = (String::new(), String::new());
+        let both = |t: &str| (t.to_string(), t.to_string());
+        assert_eq!(run(vec![act(), text("Done.")]).await, none, "ends at once");
+        assert_eq!(run(vec![act(), text("I did it all!"), text("Done.")]).await, none);
+        assert_eq!(run(vec![text("It is 4 pm."), answer]).await, both("It is 4 pm."), "she is told to use the tool");
+        assert_eq!(run(vec![text("It is 4 pm."), text("It is 4 pm.")]).await, both("I have no answer for that."), "text is never shown");
+        assert_eq!(run(vec![act(), bad(), text("Done."), text("Done.")]).await, both("The last step did not work, so this may not be finished."));
+        assert_eq!(run(vec![act(), say]).await, ("One is missing.".into(), "One is missing.".into()));
+    }
+
+    #[tokio::test]
+    async fn a_first_call_is_made_before_the_model_is_asked() {
+        let (cx, _, _d) = ctx(true);
+        let model: Arc<dyn Model> = Arc::new(agent::Scripted(Mutex::new((0..2).map(|_| Turn { text: "done".into(), ..Default::default() }).collect())));
+        let (a, mut h) = (Agent::new(model.clone(), registry(), ""), vec![]);
+        a.run_after(&model, &cx, &mut h, "go".into(), Some(call("first", "echo", serde_json::json!({"text":"seen"})))).await.unwrap();
+        assert!(matches!(&h[..3], [Msg::User(_), Msg::Assistant(t), Msg::Tool { id, .. }] if t.calls[0].id == *id), "{h:?}");
+        a.run_after(&model, &cx, &mut h, "go".into(), Some(call("first", "absent", serde_json::json!({})))).await.ok();
+        assert_eq!(h.iter().filter(|m| matches!(m, Msg::Tool { .. })).count(), 1, "one that fails leaves no trace");
+    }
+
+    #[tokio::test]
+    async fn a_rare_tool_is_described_when_asked_and_runs_as_itself() {
+        let (cx, _, _d) = ctx(true);
+        let more = |args| Turn { calls: vec![call("1", "more", args)], ..Default::default() };
+        let turns = vec![more(serde_json::json!({"tool":"echo"})), more(serde_json::json!({"tool":"echo","args":{"text":"hey"}})), Turn { text: "done".into(), ..Default::default() }];
+        let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), registry(), "").rare(&[("echo", "says it back"), ("absent", "x")]);
+        let shown: Vec<&str> = a.specs.iter().map(|s| s.name.as_str()).collect();
+        assert!(!shown.contains(&"echo") && shown.contains(&"more") && a.has("echo"), "{shown:?}");
+        assert!(!a.specs.last().unwrap().desc.contains("absent"));
+        a.run(&cx, &mut vec![], "go".into()).await.unwrap();
+        let log = cx.log.lock().unwrap();
+        assert!(log.acts[0].tool == "more" && log.acts[0].out.contains("text"), "{}", log.acts[0].out);
+        assert!(log.acts[1].tool == "echo" && log.acts[1].ok && log.acts[1].args["text"] == "hey");
+        drop(log);
+        let e = a.call(&cx, "echo", serde_json::json!({"wrong":1})).await.unwrap_err().to_string();
+        assert!(e.contains("no wrong") && e.contains("It takes") && e.contains("text"), "{e}");
+        let by = serde_json::json!({"properties":{"by":{"enum":["kind"]},"paths":{}},"required":["paths"]});
+        let why = |args| unlike(&args, &by).map_err(|e| e.to_string());
+        assert!(why(serde_json::json!({"by":"kind"})).unwrap_err().contains("paths is missing"));
+        assert!(why(serde_json::json!({"paths":[],"by":"type"})).unwrap_err().contains("by cannot be that"));
+        assert!(why(serde_json::json!({"paths":[],"by":"kind"})).is_ok());
     }
 
     #[tokio::test]

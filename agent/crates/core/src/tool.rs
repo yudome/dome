@@ -64,7 +64,8 @@ pub fn schema<T: JsonSchema>() -> Value {
 fn strip(v: &mut Value) {
     match v {
         Value::Object(m) => {
-            m.remove("title"); m.remove("$schema"); m.remove("format");
+            for k in ["title", "format"] { if m.get(k).is_some_and(Value::is_string) { m.remove(k); } }
+            m.remove("$schema");
             if m.get("default").is_some_and(Value::is_null) { m.remove("default"); }
             if let Some(Value::Array(t)) = m.get_mut("type") {
                 t.retain(|x| x != "null");
