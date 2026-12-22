@@ -66,13 +66,13 @@ fn buttonOf(item: json.Value) !Button {
 }
 
 pub fn move(arena: Allocator, out: *std.ArrayList(Step), at: [2]f64) !void {
-	try out.appendSlice(arena, &.{ .{ .move = at }, .{ .wait = 40 } });
+	try out.appendSlice(arena, &.{ .{ .move = at }, .{ .wait = 10 } });
 }
 
 pub fn click(arena: Allocator, out: *std.ArrayList(Step), button: Button, count: i64) !void {
 	for (0..@intCast(count)) |index| {
 		if (index > 0) try out.append(arena, .{ .wait = 60 });
-		try out.appendSlice(arena, &.{ .{ .down = button }, .{ .wait = 40 }, .{ .up = button } });
+		try out.appendSlice(arena, &.{ .{ .down = button }, .{ .wait = 20 }, .{ .up = button } });
 	}
 }
 
