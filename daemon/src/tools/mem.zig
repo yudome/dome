@@ -432,6 +432,8 @@ const Blame = struct {
 	surface: []const u8,
 	openKb: i64,
 	keptKb: i64,
+	rssKbWhileOpen: i64,
+	rssKbAfterClose: i64,
 	openRssKb: i64,
 	keptRssKb: i64,
 	keptSharedKb: i64,
@@ -481,22 +483,22 @@ fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 		if (first.extraCpu.total() > 0) try w.print("Largest increase while open  {s}  +{d:.1} points\n", .{ first.surface, first.extraCpu.total() });
 		return;
 	}
-	try w.writeAll("Quickshell memory changes in MiB. PSS shows the largest growing category.\n");
-	try w.writeAll("After close      RSS kept  anon kept  shm kept    PSS growth\n");
+	try w.writeAll("Quickshell memory in MiB. PSS shows the largest growing category.\n");
+	try w.writeAll("After close     total RSS   RSS kept  anon kept  shm kept    PSS growth\n");
 	for (rows) |r| {
-		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>9.1}", .{ r.surface, mb(r.keptRssKb), mb(r.keptKb), mb(r.keptSharedKb) });
+		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1} {d:>9.1}", .{ r.surface, mb(r.rssKbAfterClose), mb(r.keptRssKb), mb(r.keptKb), mb(r.keptSharedKb) });
 		try showGrowth(w, r.keptPssGrowth);
 		try w.writeAll("\n");
 	}
-	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'xmake bench mem blame {s}' to check for cache warmup.\n", .{rows[0].surface});
+	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'xmake blame mem {s}' to check for cache warmup.\n", .{rows[0].surface});
 	std.mem.sort(Blame, rows, {}, struct {
 		fn more(_: void, a: Blame, b: Blame) bool {
 			return a.openRssKb > b.openRssKb;
 		}
 	}.more);
-	try w.writeAll("\nWhile open       RSS open  anon open    PSS growth\n");
+	try w.writeAll("\nWhile open      total RSS  RSS delta  anon delta    PSS growth\n");
 	for (rows) |r| {
-		try w.print("{s:<15} {d:>9.1} {d:>10.1}", .{ r.surface, mb(r.openRssKb), mb(r.openKb) });
+		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1}", .{ r.surface, mb(r.rssKbWhileOpen), mb(r.openRssKb), mb(r.openKb) });
 		try showGrowth(w, r.openPssGrowth);
 		try w.writeAll("\n");
 	}
@@ -545,6 +547,8 @@ fn blame(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value, options:
 			.surface = surface,
 			.openKb = active.memory.anon_kb - before.memory.anon_kb,
 			.keptKb = after.memory.anon_kb - before.memory.anon_kb,
+			.rssKbWhileOpen = active.memory.rss_kb,
+			.rssKbAfterClose = after.memory.rss_kb,
 			.openRssKb = active.memory.rss_kb - before.memory.rss_kb,
 			.keptRssKb = after.memory.rss_kb - before.memory.rss_kb,
 			.keptSharedKb = after.memory.shared_kb - before.memory.shared_kb,

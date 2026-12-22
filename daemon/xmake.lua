@@ -276,6 +276,19 @@ target("daemon-tests")
 		return true
 	end)
 
+task("blame")
+	set_category("action")
+	set_menu {
+		usage = "xmake blame [mem|cpu] [surface]",
+		description = "rank shell surfaces by memory (default) or CPU above idle",
+		options = {
+			{ nil, "args", "vs", nil, "metric and optional surface name" },
+		}
+	}
+	on_run(function ()
+		import("daemon_bench").run(path.directory(dir), dir, out, true)
+	end)
+
 task("bench")
 	set_category("action")
 	set_menu {

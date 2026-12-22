@@ -1,6 +1,12 @@
-function run(root, dir, out)
+function run(root, dir, out, blame)
 	import("core.base.option")
 	local args = table.wrap(option.get("args") or {})
+	if blame then
+		local metric = args[1] or "mem"
+		if metric ~= "mem" and metric ~= "cpu" then raise("usage: xmake blame [mem|cpu] [surface]") end
+		if #args > 2 then raise("expected at most one surface name") end
+		if metric == "mem" then args = { "mem", "blame", args[2] } end
+	end
 	local seconds = tostring(option.get("seconds") or "5")
 	local function lupa(rest)
 		local lupa_dir = os.getenv("LUPA_DIR")
