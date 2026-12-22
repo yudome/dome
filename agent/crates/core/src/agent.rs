@@ -34,7 +34,8 @@ impl Agent {
         };
         for _ in 0..self.max_steps {
             if self.max_tokens > 0 && usage.total() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
-            compact(hist);
+            compact(hist, RECENT);
+            if hist.iter().map(size).sum::<usize>() > room { compact(hist, 0) }
             fit(hist, room);
             cx.emit(Event::State { s: State::Thinking });
             let at = target;
@@ -69,7 +70,7 @@ impl Agent {
             if turn.stop == Halt::Cut { return stop(hist, format!("{}\n(The answer was cut off by the model's length limit.)", turn.text).trim_start().into(), usage) }
             if turn.calls.is_empty() {
                 hist.push(Msg::Assistant(turn.clone()));
-                compact(hist);
+                compact(hist, 0);
                 cx.emit(Event::Reply { text: String::new(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
                 return Ok(Done { text: turn.text, end: if denied && !did { End::Refused } else { End::Completed }, usage });
@@ -135,8 +136,10 @@ impl Agent {
     }
 }
 
-pub fn compact(hist: &mut Vec<Msg>) {
-    let Some(last) = hist.iter().rposition(|m| matches!(m, Msg::Assistant(_))) else { return };
+const RECENT: usize = 4;
+
+pub fn compact(hist: &mut [Msg], recent: usize) {
+    let Some(last) = hist.iter().enumerate().rev().filter(|(_, m)| matches!(m, Msg::Assistant(_))).nth(recent).map(|(i, _)| i) else { return };
     for m in &mut hist[..last] {
         if let Msg::Tool { out, .. } = m {
             let first = out.lines().next().unwrap_or("");
@@ -245,6 +248,17 @@ mod tests {
         let mut saw_reply = false;
         while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { saw_reply |= text == "done" } }
         assert!(saw_reply);
+    }
+
+    #[test]
+    fn what_was_just_seen_survives_a_few_steps() {
+        let mut h = vec![Msg::User("go".into())];
+        for i in 0..7 { h.push(Msg::Assistant(Turn::default())); h.push(Msg::Tool { id: i.to_string(), name: "look".into(), out: format!("{i}\nlist") }); }
+        let whole = |h: &[Msg]| h.iter().filter(|m| matches!(m, Msg::Tool { out, .. } if out.ends_with("list"))).count();
+        compact(&mut h, RECENT);
+        assert_eq!(whole(&h), RECENT + 1);
+        compact(&mut h, 0);
+        assert_eq!(whole(&h), 1);
     }
 
     #[tokio::test]

@@ -14,7 +14,7 @@ fn library() -> PathBuf {
 
 pub fn open(path: &str) -> Result<Session> {
     let e = |e: ort::Error| anyhow::anyhow!("{path} on the GPU: {e}");
-    let gpu = ep::CUDA::default().with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic).build().error_on_failure();
+    let gpu = ep::CUDA::default().with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic).with_conv_max_workspace(false).with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested).build().error_on_failure();
     static ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
     let env = match ENV.get() {
         Some(env) => env,
