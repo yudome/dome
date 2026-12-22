@@ -59,7 +59,14 @@ pub async fn take(cx: &Ctx, win: Option<&str>) -> Result<View> {
     Ok(v)
 }
 
+fn idle(cx: &Ctx) -> bool {
+    let log = cx.log.lock().unwrap();
+    let last: Vec<_> = log.acts.iter().rev().filter(|a| !a.reads).take(3).collect();
+    last.len() == 3 && last.iter().all(|a| a.out.ends_with(SAME))
+}
+
 pub async fn window(cx: &Ctx, w: Option<String>) -> Result<String> {
+    if idle(cx) { anyhow::bail!("nothing was done: the last 3 actions changed nothing, so this may be the wrong window or the wrong way. Open:{}", others(cx, "").await) }
     if let Some(w) = w.filter(|w| !w.is_empty()) {
         let id = find(cx, &w).await?;
         if seen(Some(&id)).is_none_or(|(task, _)| task != cx.task) { let _ = take(cx, Some(&id)).await; }
@@ -269,6 +276,20 @@ pub mod tests {
         say(&cx, "type", json!({"text":"Lunch","id":1})).await.expect("another click, not the same word");
         f.deaf.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(say(&cx, "type", json!({"text":" lost"})).await.unwrap_err().to_string().contains("did not show up"));
+    }
+
+    #[tokio::test]
+    async fn three_actions_without_effect_stop_the_fourth_once() {
+        let _one = ONE.lock().await;
+        let (cx, f) = fake("idle", vec![vec![el(1, "Open", 0)]]);
+        say(&cx, "observe", json!({})).await.unwrap();
+        let act = |out: &str| dome_core::Act { tool: "keyboard".into(), args: json!({}), out: out.into(), ok: true, verified: false, denied: false, reads: false, at: 0, ms: 0 };
+        for _ in 0..3 { let out = say(&cx, "keyboard", json!({"keys":["Up"]})).await.unwrap().text; cx.log.lock().unwrap().acts.push(act(&out)); }
+        let e = say(&cx, "keyboard", json!({"keys":["Up"]})).await.unwrap_err().to_string();
+        assert!(e.contains("wrong window") && e.contains("foot"), "{e}");
+        cx.log.lock().unwrap().acts.push(act(&e));
+        say(&cx, "keyboard", json!({"keys":["Up"]})).await.unwrap();
+        assert_eq!(f.acts.lock().unwrap().len(), 4);
     }
 
     #[tokio::test]
