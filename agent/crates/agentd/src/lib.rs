@@ -80,7 +80,20 @@ impl Daemon {
 
     pub fn models(&self) -> Event {
         let (now, list) = self.agent.model.list();
-        Event::Models { now, local: self.agent.model.local(), list }
+        Event::Models { now, local: self.agent.model.local(), loaded: self.agent.model.loaded(), list }
+    }
+
+    pub async fn load(&self, name: Option<String>) {
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        {
+            let _turn = self.hist.lock().await;
+            let model = &self.agent.model;
+            let r = match name.as_deref() { Some(n) => match model.choose(n) { Ok(()) => { let _ = self.s.events.send(self.models()); model.load().await } e => e }, None => { model.unload().await; Ok(()) } };
+            if let Err(e) = r { let _ = self.s.events.send(Event::Error { text: e.to_string() }); }
+        }
+        self.touch();
+        self.busy.fetch_sub(1, Ordering::SeqCst);
+        let _ = self.s.events.send(self.models());
     }
 
     pub fn subscribe(&self) -> (Event, broadcast::Receiver<Event>) {
@@ -123,6 +136,7 @@ impl Daemon {
         self.finish(id, end, text);
         self.busy.fetch_sub(1, Ordering::SeqCst);
         self.touch();
+        let _ = self.s.events.send(self.models());
         let _ = self.s.events.send(Event::State { s: State::Idle });
         r.map(|d| d.text)
     }
@@ -161,6 +175,7 @@ impl Daemon {
             let _ = self.s.events.send(Event::Reply { text: text.clone(), done: true, at: None });
             return Ok(Done { text, end: End::Refused, usage: Usage::default() });
         }
+        self.agent.model.room().await;
         let app = match &self.s.screen { Some(sc) => sc.windows().await.ok().and_then(|w| w.into_iter().find(|w| w.focused)).map(|w| w.class), None => None };
         let text = format!("{}{}{note}", a.text, self.context(&a.text, app.as_deref()).await);
         let mut work = if a.local { h.all.clone() } else { h.open.clone() };
@@ -234,6 +249,9 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
                     Err(_) => break,
                 }}
             });
+        } else if let Some(m) = v.get("load") {
+            let (d, name) = (d.clone(), m.as_str().map(String::from));
+            tokio::spawn(async move { d.load(name).await });
         } else if let Some(m) = v.get("model") {
             if let Some(name) = m.as_str() && let Err(e) = d.agent.model.choose(name) { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
             let _ = d.s.events.send(d.models());

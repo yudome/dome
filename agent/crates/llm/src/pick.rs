@@ -31,6 +31,19 @@ impl Model for Models {
     fn cost(&self, u: &dome_core::Usage) -> Option<f64> { self.at().cost(u) }
     fn list(&self) -> (String, Vec<String>) { (self.now.read().unwrap().clone(), self.all.iter().filter(|(_, m)| !self.only_local || m.local()).map(|(n, _)| n.clone()).collect()) }
 
+    fn loaded(&self) -> bool { self.at().loaded() }
+
+    fn room(&self) -> BoxFuture<'_, ()> {
+        let now = self.at();
+        Box::pin(async move {
+            if !now.local() { return }
+            for m in self.all.values().filter(|m| !Arc::ptr_eq(m, &now)) { m.unload().await }
+        })
+    }
+
+    fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async move { self.room().await; self.at().load().await }) }
+    fn unload(&self) -> BoxFuture<'_, ()> { Box::pin(async move { for m in self.all.values() { m.unload().await } }) }
+
     fn choose(&self, name: &str) -> Result<()> {
         let m = self.all.get(name).ok_or_else(|| anyhow::anyhow!("no model {name}"))?;
         if self.only_local && !m.local() { return Err(Fault::new(Kind::LocalOnly, "").into()) }
@@ -41,7 +54,7 @@ impl Model for Models {
     fn pick(&self, local: bool) -> Result<Arc<dyn Model>> {
         let m = self.at();
         if m.local() || !(local || self.only_local) { return Ok(m) }
-        self.all.values().find(|m| m.local()).cloned().ok_or_else(|| Fault::new(Kind::LocalOnly, "").into())
+        self.all.values().find(|m| m.loaded()).or_else(|| self.all.values().find(|m| m.local())).cloned().ok_or_else(|| Fault::new(Kind::LocalOnly, "").into())
     }
 
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync)) -> BoxFuture<'a, Result<Turn>> {

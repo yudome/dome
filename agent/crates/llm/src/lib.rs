@@ -105,7 +105,8 @@ impl Llm {
 
     async fn client(&self) -> Result<Client> {
         let mut slot = self.client.lock().await;
-        if let Some((c, _)) = &*slot { return Ok(c.clone()) }
+        if let Some((c, s)) = &mut *slot && s.as_mut().is_none_or(|s| s.alive()) { return Ok(c.clone()) }
+        *slot = None;
         let server = match &self.cfg.local { Some(l) => Some(server::start(l, Some(self.profile.context), &self.web).await?), None => None };
         let (name, env) = (self.cfg.key.clone().unwrap_or_else(|| self.profile.name.into()), self.cfg.key_env.clone().unwrap_or_else(|| key::env_name(self.profile.name).into()));
         let found = tokio::task::spawn_blocking(move || key::find(&name, &env)).await?;
@@ -237,6 +238,9 @@ impl Model for Llm {
     fn id(&self) -> String { self.id.clone() }
     fn local(&self) -> bool { self.local }
     fn context(&self) -> u32 { self.profile.context }
+    fn loaded(&self) -> bool { self.client.try_lock().is_ok_and(|mut s| s.as_mut().and_then(|(_, s)| s.as_mut()).is_some_and(|s| s.alive())) }
+    fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async move { if self.cfg.local.is_some() { self.client().await?; } Ok(()) }) }
+    fn unload(&self) -> BoxFuture<'_, ()> { Box::pin(async move { if let Some((_, Some(s))) = self.client.lock().await.take() { s.end().await } }) }
     fn cost(&self, u: &Usage) -> Option<f64> { self.cfg.price.map(|[i, o]| (u.input as f64 * i + u.output as f64 * o) / 1e6) }
 
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))

@@ -63,7 +63,7 @@ pub enum Event {
     Ask { id: u64, from: Front, text: String },
     End { id: u64, end: End, text: String },
     Usage { turn: Usage, session: Usage, today: Usage },
-    Models { now: String, local: bool, list: Vec<String> },
+    Models { now: String, local: bool, loaded: bool, list: Vec<String> },
     Job { id: u64, text: String, done: bool },
     Window { kind: String, id: String },
 }
@@ -99,6 +99,10 @@ pub trait Model: Send + Sync {
     fn cost(&self, _: &Usage) -> Option<f64> { None }
     fn list(&self) -> (String, Vec<String>) { ("default".into(), vec!["default".into()]) }
     fn choose(&self, name: &str) -> Result<()> { anyhow::bail!("no model {name}") }
+    fn loaded(&self) -> bool { false }
+    fn room(&self) -> BoxFuture<'_, ()> { Box::pin(async {}) }
+    fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async { Ok(()) }) }
+    fn unload(&self) -> BoxFuture<'_, ()> { Box::pin(async {}) }
     fn pick(&self, _local: bool) -> Result<Arc<dyn Model>> { anyhow::bail!("one model") }
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>>;

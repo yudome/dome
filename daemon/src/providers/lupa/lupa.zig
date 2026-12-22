@@ -81,6 +81,7 @@ pub const Lupa = struct {
 	draft: []u8 = &.{},
 	unsent: []u8 = &.{},
 	model: []u8 = &.{},
+	loaded: bool = false,
 	models: std.ArrayList([]u8) = .empty,
 	local: bool = false,
 	spent: Usage = .{},
@@ -105,6 +106,8 @@ pub const Lupa = struct {
 		.{ .spec = .{ .name = "confirm", .summary = "Answer the action Lupa is waiting on", .args = &.{ catalog.i("id"), catalog.b("yes") }, .safety = .safe, .hidden = true }, .run = callConfirm },
 		.{ .spec = .{ .name = "browse", .summary = "Show the chat, what Lupa knows, past requests or model usage", .args = &.{ catalog.e("tab", &.{ "chat", "memory", "history", "usage" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true }, .run = callBrowse },
 		.{ .spec = .{ .name = "model", .summary = "Choose the model Lupa thinks with", .args = &.{catalog.s("name")}, .safety = .safe, .hidden = true }, .run = callModel },
+		.{ .spec = .{ .name = "load", .summary = "Load a local model and think with it, unloading the one before", .args = &.{catalog.s("name")}, .safety = .safe, .hidden = true }, .run = callLoad },
+		.{ .spec = .{ .name = "unload", .summary = "Unload the local model and free its memory", .args = &.{}, .safety = .safe, .hidden = true }, .run = callUnload },
 		.{ .spec = .{ .name = "stop", .summary = "Stop everything Lupa is doing", .args = &.{}, .safety = .safe, .hidden = true }, .run = callStop },
 	};
 
@@ -166,6 +169,20 @@ pub const Lupa = struct {
 		if (name.len == 0) return error.NoModel;
 		try self.connect();
 		try self.write(allocator, .{ .model = name });
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn callLoad(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const name = json.textAt(args, "name");
+		if (name.len == 0) return error.NoModel;
+		try self.connect();
+		try self.write(allocator, .{ .load = name });
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn callUnload(self: *Lupa, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		try self.connect();
+		try self.write(allocator, .{ .load = null });
 		return allocator.dupe(u8, "{}");
 	}
 
@@ -606,6 +623,7 @@ pub const Lupa = struct {
 			.models => {
 				try setStr(self.allocator, &self.model, json.textAt(value, "now"));
 				self.local = json.flag(value, "local");
+				self.loaded = json.flag(value, "loaded");
 				self.dropModels();
 				for (json.listAt(value, "list")) |item| {
 					try self.models.ensureUnusedCapacity(self.allocator, 1);
@@ -643,7 +661,7 @@ pub const Lupa = struct {
 		} else try writer.writeAll("null");
 		try writer.writeAll(",\"model\":");
 		try json.encodeText(writer, self.model);
-		try writer.print(",\"local\":{},\"models\":{f},\"usage\":{f}", .{ self.local, std.json.fmt(self.models.items, .{}), std.json.fmt(.{ .session = self.spent, .today = self.today }, .{}) });
+		try writer.print(",\"local\":{},\"loaded\":{},\"models\":{f},\"usage\":{f}", .{ self.local, self.loaded, std.json.fmt(self.models.items, .{}), std.json.fmt(.{ .session = self.spent, .today = self.today }, .{}) });
 		try writer.print(",\"steps\":{f},\"control\":{},\"microphone\":{},\"bubble\":", .{ std.json.fmt(if (self.active() != null) self.steps.items[0..self.steps.items.len -| 1] else &.{}, .{}), if (self.hands) |hands| hands.busy.load(.monotonic) else false, ear.use != null });
 		if (self.bubble) |bubble| {
 			const reply = if (self.turns.items.len > 0) self.turns.items[self.turns.items.len - 1].reply.items else "";
@@ -693,7 +711,7 @@ test "typed and spoken turns land in one transcript" {
 	defer lupa.deinit();
 	for ([_][]const u8{
 		"{\"ev\":\"session\",\"session\":\"s1\",\"turns\":[]}",
-		"{\"ev\":\"models\",\"now\":\"home\",\"local\":true,\"list\":[\"default\",\"home\"]}",
+		"{\"ev\":\"models\",\"now\":\"home\",\"local\":true,\"loaded\":true,\"list\":[\"default\",\"home\"]}",
 		"{\"ev\":\"usage\",\"turn\":{},\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"output\":7},\"today\":{\"calls\":3}}",
 		"{\"ev\":\"ask\",\"id\":1,\"from\":\"shell\",\"text\":\"organize Downloads\"}",
 		"{\"ev\":\"reply\",\"text\":\"Sor\",\"done\":false}",
@@ -702,7 +720,7 @@ test "typed and spoken turns land in one transcript" {
 		"{\"ev\":\"ask\",\"id\":2,\"from\":\"voice\",\"text\":\"except ISOs\"}",
 		"{\"ev\":\"reply\",\"text\":\"Kept\",\"done\":false}",
 	}) |line| try std.testing.expect(try lupa.apply(line));
-	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":null,\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
+	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":null,\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
 		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"reply\":\"Sorted.\"}," ++
 		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"reply\":\"Kept\"}]}");
 	try std.testing.expect(!try lupa.apply("{\"ev\":\"window\",\"kind\":\"openwindow\",\"id\":\"0x1\"}"));

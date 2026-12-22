@@ -170,7 +170,7 @@ async fn a_local_model_is_started_and_its_settings_are_passed() {
     let gguf = d.path().join("m.gguf");
     let l = Local { gguf: gguf.clone(), gpu_layers: Some(20), template: Some("chatml".into()), start_secs: Some(10), ..Default::default() };
     let a = server::command(&l, 5, Some(4096)).join(" ");
-    assert!(a.contains("--host 127.0.0.1 --port 5 --jinja -c 4096 -ngl 20 --chat-template chatml"), "{a}");
+    assert!(a.contains("--host 127.0.0.1 --port 5 --jinja -np 1 -c 4096 -ngl 20 --chat-template chatml"), "{a}");
     let c = |l: Local| Config { local: Some(l), name: "m".into(), ..Default::default() };
     assert_eq!(kind(go(c(l.clone())).await).kind, Kind::Unready, "no file");
     std::fs::write(&gguf, "x").unwrap();
@@ -193,4 +193,24 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let t = go(c(Local { server: Some(fake), ..l })).await.unwrap();
     assert_eq!((t.text.as_str(), t.by.as_str()), ("from here", "llama/m"));
+}
+
+#[tokio::test]
+async fn only_one_local_model_is_loaded_at_a_time() {
+    struct Slot(std::sync::atomic::AtomicBool);
+    impl Model for Slot {
+        fn local(&self) -> bool { true }
+        fn loaded(&self) -> bool { self.0.load(std::sync::atomic::Ordering::SeqCst) }
+        fn load(&self) -> futures::future::BoxFuture<'_, dome_core::Result<()>> { Box::pin(async { self.0.store(true, std::sync::atomic::Ordering::SeqCst); Ok(()) }) }
+        fn unload(&self) -> futures::future::BoxFuture<'_, ()> { Box::pin(async { self.0.store(false, std::sync::atomic::Ordering::SeqCst) }) }
+        fn turn<'a>(&'a self, _: &'a str, _: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, dome_core::Result<dome_core::Turn>> { Box::pin(async { Ok(Default::default()) }) }
+    }
+    let (a, b) = (std::sync::Arc::new(Slot(Default::default())), std::sync::Arc::new(Slot(Default::default())));
+    let all = Models::of(BTreeMap::from([("a".into(), a.clone() as std::sync::Arc<dyn Model>), ("b".into(), b.clone() as _)]), false).unwrap();
+    all.load().await.unwrap();
+    all.choose("b").unwrap();
+    all.load().await.unwrap();
+    assert_eq!((a.loaded(), b.loaded(), all.loaded()), (false, true, true));
+    all.unload().await;
+    assert!(!b.loaded());
 }

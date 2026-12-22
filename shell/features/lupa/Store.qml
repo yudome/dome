@@ -25,6 +25,8 @@ QtObject {
 	readonly property var rows: root.state.rows || []
 	readonly property string model: root.state.model || ""
 	readonly property var models: root.state.models || []
+	readonly property bool local: root.state.local === true
+	readonly property bool loaded: root.state.loaded === true
 
 	property bool hidden: false
 
@@ -42,6 +44,13 @@ QtObject {
 
 	function use(name) {
 		Yudae.request("lupa", "model", { name: name });
+	}
+
+	function load() {
+		if (root.loaded)
+			Yudae.request("lupa", "unload", {});
+		else
+			Yudae.request("lupa", "load", { name: root.model });
 	}
 
 	function pin(id, pinned) {

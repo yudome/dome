@@ -28,6 +28,10 @@ reasoning = "medium"
 # context = 8192
 # local = { gguf = "~/models/model.gguf", gpu_layers = 99, template = "chatml", args = ["-fa", "on"] }
 
+# Every other .gguf file in this folder can be picked too, with the server, args and context of the first [local] model.
+# models_dir belongs at the top of the file, above [model].
+# models_dir = "~/.local/share/dome/models/llm"
+
 [budget]
 request_tokens = 300000    # one request stops here; 0 is no limit
 day_tokens = 0             # remote models stop here for the day; 0 is no limit

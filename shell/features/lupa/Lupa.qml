@@ -128,13 +128,23 @@ PanelWindow {
 						}
 					}
 
-					Select {
+					Row {
 						anchors.right: parent.right
-						visible: store.models.length > 1
-						label: Config.lupaModel
-						options: store.models.map(function (name) { return { label: name, value: name }; })
-						value: store.model
-						onPicked: function (value) { store.use(value); }
+						spacing: Config.gapsOut
+
+						Select {
+							visible: store.models.length > 1
+							label: Config.lupaModel
+							options: store.models.map(function (name) { return { label: name, value: name }; })
+							value: store.model
+							onPicked: function (value) { store.use(value); }
+						}
+
+						Button {
+							visible: store.local
+							text: store.loaded ? Config.lupaUnload : Config.lupaLoad
+							onClicked: store.load()
+						}
 					}
 				}
 

@@ -57,6 +57,7 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 | `{"sub":true}` | answers `session` (id and recent turns), then streams every event; `ask` on the same connection adds no second copy |
 | `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
+| `{"load":"name"}` or `{"load":null}` | load a local model now and use it, or unload it; waits for the open turn, and only one local model is loaded at a time |
 | `{"confirm":{"id","yes"}}` | answer the pending confirmation, spoken or typed |
 | `{"stop":true}` | the one way to cancel: drops the recording, interrupts the model and tools, ends queued turns, refuses the confirmation |
 
@@ -64,6 +65,7 @@ Every turn is an `ask` event and one `end` event: `completed`, `cancelled`, `tim
 
 Models to download yourself:
 
+- Language models: any `.gguf` in `~/.local/share/dome/models/llm` (`models_dir`) can be picked, loaded and unloaded by its file name.
 - Speech: `xmake build lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
 - Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
