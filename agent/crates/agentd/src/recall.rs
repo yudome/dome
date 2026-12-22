@@ -87,11 +87,14 @@ impl Daemon {
         }
     }
 
-    pub(crate) fn said(&self, cx: &Ctx, h: &mut Hist, asked: &str, text: String, end: End) -> Done {
+    pub(crate) fn said(&self, cx: &Ctx, h: &mut Hist, asked: &str, text: String, end: End) -> Done { self.noted(cx, h, asked, &text.clone(), text, end) }
+
+    pub(crate) fn noted(&self, cx: &Ctx, h: &mut Hist, asked: &str, note: &str, text: String, end: End) -> Done {
         for v in [Some(&mut h.all), (!cx.private).then_some(&mut h.open)].into_iter().flatten() {
             v.push(Msg::User(asked.into()));
-            v.push(Msg::Assistant(Turn { text: if text.is_empty() { "(cancelled by the user)".into() } else { text.clone() }, ..Default::default() }));
+            v.push(Msg::Assistant(Turn { text: if note.is_empty() { "(cancelled by the user)".into() } else { note.into() }, ..Default::default() }));
         }
+        let text = agent::shown(&text).to_string();
         cx.emit(Event::Reply { text: text.clone(), done: true, at: None });
         Done { text, end, usage: Usage::default() }
     }
@@ -142,7 +145,7 @@ impl Daemon {
             return Replay::Done(self.said(cx, h, text, format!("Which one do you mean? {}", v.iter().take(3).enumerate().map(|(i, k)| format!("{}) {}", i + 1, show(k))).collect::<Vec<_>>().join("  ")), End::Completed))
         }
         let steps = k.steps();
-        if steps.iter().any(|s| !REPLAY.contains(&s.tool.as_str()) || !self.agent.specs.iter().any(|t| t.name == s.tool)) { return Replay::None }
+        if steps.iter().any(|s| !REPLAY.contains(&s.tool.as_str()) || !self.agent.has(&s.tool)) { return Replay::None }
         if !k.trusted() {
             let q = format!("Do what worked before: {}?", show(k));
             let yes = tokio::select! { biased; _ = cx.cancelled() => false, y = cx.confirm(&q) => y };
@@ -165,7 +168,8 @@ impl Daemon {
         }
         if sure && !cx.private { let _ = self.s.mem.won(k, row).await; }
         self.prev.lock().unwrap().exp = Some(k.id);
-        Replay::Done(self.said(cx, h, text, said.join("\n"), End::Completed))
+        let said = said.join("\n");
+        Replay::Done(self.noted(cx, h, text, &said, if sure { String::new() } else { said.clone() }, End::Completed))
     }
 
     pub(crate) async fn learn(&self, cx: &Ctx, text: &str, end: End, row: u64, tried: bool) {

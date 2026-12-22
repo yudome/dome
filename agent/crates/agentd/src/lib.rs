@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::{UnixListener, UnixStream, unix::OwnedWriteHalf}, sync::{broadcast, oneshot}};
 
-pub const SYS: &str = "You are Lupa, the assistant on the user's Linux desktop (Hyprland). Messages are typed or spoken; spoken ones may contain misheard words. You act with tools; reply in one or two short sentences.
+pub const SYS: &str = "You are Lupa, the assistant on the user's Linux desktop (Hyprland). Messages are typed or spoken; spoken ones may contain misheard words. You act with tools. The user sees only what you pass to say: use it to answer a question or to tell what could not be done, never to report success. When everything asked is done, call done.
 - Paths accept ~ and $DOWNLOAD, $DOCUMENTS, $PICTURES, $MUSIC, $VIDEOS, $DESKTOP. Prefer one tool call with a glob over many.
 - To use an app: observe to see its elements, then mouse, type or keyboard. Each answers with what changed. Use desktop, system, settings and vm actions instead of clicking when one fits; discover finds them.
 - Never write code: hand coding requests to delegate with the user's words.
@@ -61,7 +61,8 @@ impl Daemon {
         let confirm = Arc::new(Confirmer { next: AtomicU64::new(1), pending: Default::default(), events: events.clone(), secs: cfg.confirm_secs });
         let s = Arc::new(Shared { mem: p.mem, events, confirm: confirm.clone(), screen: p.screen, input: p.input,
             state_dir: state_dir(), stop: Default::default() });
-        let mut agent = Agent::new(p.model, p.tools, SYS);
+        let mut agent = Agent::new(p.model, p.tools, SYS).rare(dome_tools::RARE);
+        agent.quick = Some(dome_tools::QUICK);
         agent.max_steps = cfg.max_steps;
         agent.max_tokens = p.budget.request_tokens;
         let spend = spend::Spend::open(s.state_dir.join("usage.json"));
@@ -148,17 +149,21 @@ impl Daemon {
     }
 
     async fn direct(&self, cx: &Ctx, h: &mut Hist, asked: &str, d: direct::Direct) -> Option<Done> {
-        if !self.agent.specs.iter().any(|s| s.name == d.tool) { return None }
+        if !self.agent.has(d.tool) { return None }
         cx.emit(Event::State { s: State::Acting });
+        let (focus, quiet) = (d.args["action"] == direct::FOCUS, !d.reply.is_empty());
         let (text, end) = match self.agent.call(cx, d.tool, d.args).await {
             _ if cx.stopped() => (String::new(), End::Cancelled),
             Ok(o) if o.text == agent::DENIED => (agent::REFUSED.into(), End::Refused),
+            Ok(o) if focus && !o.verified => return None,
+            Err(_) if focus => return None,
             Ok(o) => (if d.reply.is_empty() { o.text } else { d.reply }, End::Completed),
             Err(e) if d.tool == "open" && e.to_string().contains("NoApp") => return None,
-            Err(e) => (format!("That did not work: {e}"), End::Failed),
+            Err(e) => (format!("That did not work: {}", direct::worded(&e.to_string())), End::Failed),
         };
         if d.tool == "undo" && end == End::Completed { self.wrong().await }
-        Some(self.said(cx, h, asked, text, end))
+        let shown = if quiet && end == End::Completed { String::new() } else { text.clone() };
+        Some(self.noted(cx, h, asked, &text, shown, end))
     }
 
     async fn turn(&self, a: Ask, since: u64, task: String, row: u64) -> Result<Done> {
@@ -167,6 +172,7 @@ impl Daemon {
         if cx.stopped() { return Ok(Done { text: String::new(), end: End::Cancelled, usage: Usage::default() }) }
         let private = a.local || self.cfg.only_local;
         if let Some(done) = self.taught(&cx, &mut h, &a.text).await { return Ok(done) }
+        if let Some(name) = direct::focus(&a.text) && let Some(w) = dome_tools::named(&cx, &name).await && let Some(done) = self.direct(&cx, &mut h, &a.text, direct::focused(w)).await { return Ok(done) }
         if let Some(d) = direct::read(&a.text) && let Some(done) = self.direct(&cx, &mut h, &a.text, d).await { return Ok(done) }
         let (tried, note) = match self.replay(&cx, &mut h, &a.text, row).await { recall::Replay::Done(d) => return Ok(d), recall::Replay::Failed(n) => (true, n), recall::Replay::None => (false, String::new()) };
         let model = if private { self.agent.model.pick(true)? } else { self.agent.model.pick(false).unwrap_or_else(|_| self.agent.model.clone()) };
@@ -181,7 +187,8 @@ impl Daemon {
         let mut work = if a.local { h.all.clone() } else { h.open.clone() };
         if a.text.split_whitespace().count() > 2 { asked_before(&mut work, &a.text) }
         let start = work.len();
-        let r = self.agent.run_on(&model, &cx, &mut work, text).await;
+        let first = dome_tools::named(&cx, &a.text).await.map(|w| dome_core::Call { id: format!("first{row}"), name: "observe".into(), args: json!({"window": w}) });
+        let r = self.agent.run_after(&model, &cx, &mut work, text, first).await;
         let fresh = work.iter().rposition(|m| matches!(m, Msg::User(_))).unwrap_or(start.min(work.len()));
         if let Ok(d) = &r { self.learn(&cx, &a.text, d.end, row, tried).await }
         if a.local { h.all = work } else { h.all.extend_from_slice(&work[fresh..]); h.open = work }

@@ -48,7 +48,7 @@ async fn saved_then_supervised_then_automatic_without_a_model() {
     let w = world(mem.clone(), vec![mv("$DOCUMENTS/papers"), say("Moved.")], true);
     w.ask("tidy the pdfs").await;
     assert_eq!((w.calls(), w.asked.lock().unwrap().len()), (2, 0));
-    assert_eq!(w.ask("tidy the pdfs").await, "move: 2 done");
+    assert_eq!(w.ask("tidy the pdfs").await, "");
     assert_eq!((w.calls(), w.asked.lock().unwrap().len()), (2, 1), "the second time asks, without a model");
     assert!(w.asked.lock().unwrap()[0].contains("$DOCUMENTS/papers"));
     let w = world(mem.clone(), vec![], true);

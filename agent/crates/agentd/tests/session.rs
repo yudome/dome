@@ -21,9 +21,9 @@ async fn v0_session_over_socket() {
     }
     let model = Arc::new(Scripted(Mutex::new(vec![
         call("bash", json!({"cmd":"echo hello"})),
-        say("It says hello."),
+        call("say", json!({"text":"It says hello."})),
         call("bash", json!({"cmd":"touch made.txt"})),
-        say("Made it."),
+        say("Done."),
         call("bash", json!({"cmd":"touch nope.txt"})),
         call("memory", json!({"do":"save","kind":"skill","title":"move pdfs","body":"move $DOWNLOAD/*.pdf to $DOCUMENTS/PDFs"})),
         say("done"),

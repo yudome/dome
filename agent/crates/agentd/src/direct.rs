@@ -16,6 +16,17 @@ fn plain(text: &str) -> String {
     }
 }
 
+pub fn focus(text: &str) -> Option<String> {
+    let t = plain(text);
+    let name = ["focus on ", "focus ", "switch to ", "enfoca "].iter().find_map(|p| t.strip_prefix(p))?.to_string();
+    let more = [" and ", " then ", " y ", "workspace", "space ", ","].iter().any(|w| name.contains(w));
+    (!more && name.split(' ').count() <= 5).then_some(name)
+}
+
+pub fn focused(window: String) -> Direct { Direct { tool: "desktop", args: json!({"action": FOCUS, "args": {"window": window}}), reply: "It has the focus.".into() } }
+
+pub const FOCUS: &str = "windows.focus";
+
 pub fn read(text: &str) -> Option<Direct> {
     let t = plain(text);
     let act = |tool, action: &str, args: Value, reply: &str| Some(Direct { tool, args: json!({"action": action, "args": args}), reply: reply.into() });
@@ -32,6 +43,8 @@ pub fn read(text: &str) -> Option<Direct> {
     for p in ["go to workspace ", "switch to workspace ", "workspace ", "ve al espacio "] {
         if let Some(n) = t.strip_prefix(p).and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=99).contains(n)) { return act("desktop", "workspaces.focus", json!({"focus": n}), &format!("Workspace {n}.")) }
     }
+    let percent = ["set the volume to ", "set volume to ", "volume to ", "volume ", "pon el volumen al "].iter().find_map(|p| t.strip_prefix(p)).map(|n| n.trim_end_matches(" percent").trim_end_matches('%').trim());
+    if let Some(n) = percent.and_then(|n| n.parse::<u32>().ok()).filter(|n| *n <= 100) { return act("system", "audio.volume", json!({"level": n as f64 / 100.0}), &format!("Volume at {n}%.")) }
     for p in ["open ", "launch ", "start ", "abre ", "abrir "] {
         if let Some(app) = t.strip_prefix(p).map(str::trim).filter(|a| !a.is_empty() && a.split(' ').count() <= 4 && !a.contains(['/', '~', '$', ',', ':'])) {
             return Some(Direct { tool: "open", args: json!({"app": app, "exact": true}), reply: String::new() })
@@ -40,15 +53,37 @@ pub fn read(text: &str) -> Option<Direct> {
     None
 }
 
+pub fn worded(e: &str) -> String {
+    let e = e.strip_prefix("yudaemond refused: ").unwrap_or(e);
+    if e == "NoDefaultSink" { return "there is no sound output".into() }
+    if e.contains(' ') || !e.chars().skip(1).any(char::is_uppercase) { return e.into() }
+    let mut out = String::new();
+    for c in e.chars() { if c.is_uppercase() && !out.is_empty() { out.push(' ') } out.extend(c.to_lowercase()) }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_error_is_told_in_words() {
+        for (e, told) in [("yudaemond refused: NoDefaultSink", "there is no sound output"), ("yudaemond refused: TargetChanged", "target changed"), ("no window 4", "no window 4")] { assert_eq!(worded(e), told) }
+    }
+
+    #[test]
+    fn only_a_plain_focus_names_a_window() {
+        assert_eq!(focus("Focus the foot terminal window.").as_deref(), Some("the foot terminal window"));
+        for t in ["focus the terminal and type ls", "switch to workspace 3", "why did it lose focus", "focus on the terminal, then close it"] { assert!(focus(t).is_none(), "{t}") }
+    }
+
     #[test]
     fn only_whole_plain_commands_skip_the_model() {
         let tool = |t: &str| read(t).map(|d| (d.tool, d.args));
         assert_eq!(tool("Volume up, please."), Some(("system", json!({"action":"audio.step","args":{"step":0.05}}))));
         assert_eq!(tool("Lupa, abre Firefox"), Some(("open", json!({"app":"firefox","exact":true}))));
         assert_eq!(tool("go to workspace 3").unwrap().1["args"]["focus"], 3);
+        assert_eq!(tool("Set the volume to 30%.").unwrap().1["args"]["level"], 0.3);
+        assert!(tool("set the volume to 300%").is_none() && tool("set the volume to 30% and play music").is_none());
         assert_eq!(tool("Undo that!").unwrap().0, "undo");
         for t in ["open the pdf I got yesterday, then print it", "open ~/a.pdf", "undo the last commit", "workspace 3 and open kitty", "turn the volume up when the call ends", "ok", ""] {
             assert!(tool(t).is_none(), "{t}");
