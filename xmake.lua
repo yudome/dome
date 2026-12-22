@@ -29,18 +29,6 @@ add_moduledirs("xmake")
 
 includes("daemon", "shell", "plugins", "vm")
 
-function lupa_dir()
-	local dir = os.getenv("LUPA_DIR")
-	if not dir or dir == "" then
-		dir = path.join(os.getenv("HOME") or "", "lupa")
-	end
-	return dir
-end
-
-if os.isfile(path.join(lupa_dir(), "xmake.lua")) then
-	includes(path.join(lupa_dir(), "xmake.lua"))
-end
-
 target("oculus")
 	set_kind("phony")
 	set_installdir(yudae_prefix())
@@ -61,20 +49,37 @@ target("oculus")
 		})
 	end)
 
-target("lupa-cursors")
+local agent_dir = path.join(os.scriptdir(), "agent")
+local agent_out = path.join(os.scriptdir(), "build", "agent")
+
+target("lupa-agent")
 	set_kind("phony")
-	set_default(true)
 	set_installdir(yudae_prefix())
+	add_tests("cargo")
 	on_build(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("skipped lupa-agent: cargo is not installed")
+			return
+		end
+		os.execv("cargo", { "build", "--release", "--locked", "-p", "agentd", "-p", "dome-ask", "-p", "dome-voice" }, { curdir = agent_dir, envs = { CARGO_TARGET_DIR = agent_out } })
 	end)
 	on_install(function (target_)
-		local script = path.join(os.scriptdir(), "xmake", "lupa_cursors.py")
-		local data = os.getenv("LUPA_DATA")
-		if not data or data == "" then
-			data = path.join(os.getenv("HOME") or "", "lupa-data")
+		for _, name in ipairs({ "agentd", "dome-ask", "dome-speech" }) do
+			local binary = path.join(agent_out, "release", name)
+			if os.isfile(binary) then
+				os.mkdir(target_:installdir("bin"))
+				os.execv("install", { "-m", "0755", binary, path.join(target_:installdir("bin"), name) })
+			end
 		end
-		local destination = path.join(data, "cursors")
-		os.execv("python3", { script, destination })
+	end)
+	on_test(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("lupa-agent tests skipped: cargo is not installed")
+			return true
+		end
+		return os.execv("cargo", { "test", "--locked", "--workspace" }, { try = true, curdir = agent_dir, envs = { CARGO_TARGET_DIR = agent_out } }) == 0
 	end)
 
 target("hypr-check")

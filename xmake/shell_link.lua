@@ -23,14 +23,22 @@ function run(root)
 	if os.exists(path.join(root, "config", ".claude")) then
 		entries[#entries + 1] = path.join(root, "config", ".claude")
 	end
-	for _, entry in ipairs(entries) do
-		link_one(entry, path.join(home, ".config", path.filename(entry)))
+	local mimeapps = path.join(root, "config", "hyprland-mimeapps.list")
+	local old_mimeapps = path.join(home, ".config", "hyprland-mimeapps.list")
+	if os.islink(old_mimeapps) and os.readlink(old_mimeapps) == mimeapps then
+		os.rm(old_mimeapps)
 	end
+	for _, entry in ipairs(entries) do
+		if entry ~= mimeapps then
+			link_one(entry, path.join(home, ".config", path.filename(entry)))
+		end
+	end
+	link_one(mimeapps, path.join(home, ".local", "share", "applications", "hyprland-mimeapps.list"))
 	link_one(path.join(root, "hypr"), path.join(home, ".config", "hypr"))
 	if os.isdir(path.join(root, ".git")) then
 		os.execv("git", { "-C", root, "config", "core.hooksPath", ".githooks" })
 	end
-	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path" }) do
+	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path", "agentd.service", "agentd.socket" }) do
 		link_one(path.join(root, "systemd", "user", unit), path.join(home, ".config", "systemd", "user", unit))
 	end
 	local files = {
