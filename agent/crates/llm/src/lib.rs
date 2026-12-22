@@ -1,3 +1,4 @@
+mod guess;
 pub mod key;
 pub mod pick;
 pub mod server;
@@ -8,7 +9,7 @@ pub use pick::Models;
 use dome_core::{Call, Fault, Halt, Kind, Model, Msg, Result, Spec, Turn, Usage};
 use futures::{StreamExt, future::BoxFuture};
 use genai::{Client, ModelIden, ServiceTarget, adapter::AdapterKind,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolResponse},
+    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolChoice, ToolResponse},
     resolver::{AuthData, Endpoint, ServiceTargetResolver}};
 use serde::Deserialize;
 use std::time::Duration;
@@ -124,7 +125,9 @@ impl Llm {
         let stall = Duration::from_secs(self.cfg.stall_secs.unwrap_or(60));
         let late = || (Fault::new(Kind::TimedOut, ""), None);
         let model = ModelIden::new(self.profile.adapter, self.model.clone());
-        let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&self.opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
+        let mut opts = self.opts.clone();
+        if speaks(&req) && (self.local || self.cfg.reasoning.is_none()) { opts = opts.with_tool_choice(ToolChoice::Required) }
+        let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
         let (mut t, mut ended) = (Turn { by: self.id.clone(), ..Default::default() }, false);
         while let Some(ev) = tokio::time::timeout(stall, s.next()).await.map_err(|_| late())? {
             match ev.map_err(fault)? {
@@ -171,6 +174,8 @@ impl Llm {
         unreachable!()
     }
 }
+
+fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| t.name.as_str() == dome_core::agent::SAY) }
 
 fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
     let e = match e {
@@ -242,6 +247,15 @@ impl Model for Llm {
     fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async move { if self.cfg.local.is_some() { self.client().await?; } Ok(()) }) }
     fn unload(&self) -> BoxFuture<'_, ()> { Box::pin(async move { if let Some((_, Some(s))) = self.client.lock().await.take() { s.end().await } }) }
     fn cost(&self, u: &Usage) -> Option<f64> { self.cfg.price.map(|[i, o]| (u.input as f64 * i + u.output as f64 * o) / 1e6) }
+
+    fn guess<'a>(&'a self, sys: &'a str, text: &'a str, lead: &'a str) -> BoxFuture<'a, Result<Option<(String, f64)>>> {
+        Box::pin(async move {
+            if self.cfg.local.is_none() || self.profile.calls != Calls::Native { return Ok(None) }
+            self.client().await?;
+            let Some(url) = self.client.lock().await.as_ref().and_then(|(_, s)| s.as_ref().map(|s| s.url.clone())) else { return Ok(None) };
+            guess::ask(&self.web, &url, sys, text, lead).await.map(Some)
+        })
+    }
 
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>> {

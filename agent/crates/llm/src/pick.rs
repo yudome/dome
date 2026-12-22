@@ -57,6 +57,11 @@ impl Model for Models {
         self.all.values().find(|m| m.loaded()).or_else(|| self.all.values().find(|m| m.local())).cloned().ok_or_else(|| Fault::new(Kind::LocalOnly, "").into())
     }
 
+    fn guess<'a>(&'a self, sys: &'a str, text: &'a str, lead: &'a str) -> BoxFuture<'a, Result<Option<(String, f64)>>> {
+        let m = self.at();
+        Box::pin(async move { m.guess(sys, text, lead).await })
+    }
+
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync)) -> BoxFuture<'a, Result<Turn>> {
         let m = self.at();
         Box::pin(async move { m.turn(sys, hist, tools, on_text).await })

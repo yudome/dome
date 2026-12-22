@@ -170,7 +170,7 @@ async fn a_local_model_is_started_and_its_settings_are_passed() {
     let gguf = d.path().join("m.gguf");
     let l = Local { gguf: gguf.clone(), gpu_layers: Some(20), template: Some("chatml".into()), start_secs: Some(10), ..Default::default() };
     let a = server::command(&l, 5, Some(4096)).join(" ");
-    assert!(a.contains("--host 127.0.0.1 --port 5 --jinja -np 1 -c 4096 -ngl 20 --chat-template chatml"), "{a}");
+    assert!(a.contains("--host 127.0.0.1 --port 5 --jinja -np 2 -kvu -c 4096 -ngl 20 --chat-template chatml"), "{a}");
     let c = |l: Local| Config { local: Some(l), name: "m".into(), ..Default::default() };
     assert_eq!(kind(go(c(l.clone())).await).kind, Kind::Unready, "no file");
     std::fs::write(&gguf, "GGUF qwen35.nextn_predict_layers").unwrap();
@@ -216,4 +216,15 @@ async fn only_one_local_model_is_loaded_at_a_time() {
     assert_eq!((a.loaded(), b.loaded(), all.loaded()), (false, true, true));
     all.unload().await;
     assert!(!b.loaded());
+}
+
+#[tokio::test]
+async fn with_say_every_answer_is_a_tool_call() {
+    let (url, seen) = mock(vec![said("a"), said("b")]).await;
+    let spec = |name: &str| Spec { name: name.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
+    let m = Llm::new(cfg(&url)).unwrap();
+    m.turn("s", &hist(), &[spec("open"), spec(agent::SAY)], &|_| {}).await.unwrap();
+    m.turn("s", &hist(), &[spec("open")], &|_| {}).await.unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!((&seen[0]["tool_choice"], seen[1].get("tool_choice")), (&json!("required"), None));
 }
