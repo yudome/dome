@@ -46,6 +46,13 @@ pub fn answer(text: []const u8, question: []const u8) ?bool {
 	return if (risk == null or named) true else null;
 }
 
+pub fn typed(text: []const u8) ?bool {
+	var each = words(text);
+	var count: usize = 0;
+	while (each.next()) |_| count += 1;
+	return if (count <= 3) answer(text, "") else null;
+}
+
 pub fn isStop(text: []const u8) bool {
 	var each = words(text);
 	var count: usize = 0;
@@ -84,6 +91,9 @@ test "spoken answers in two languages, and a risky one must name the act" {
 	try std.testing.expect(answer("yes", "Delete 3 files?") == null);
 	try std.testing.expectEqual(true, answer("Yes, delete!", "Delete 3 files?").?);
 	try std.testing.expectEqual(true, answer("sí, borra", "Delete 3 files?").?);
+	try std.testing.expectEqual(true, typed("yes").?);
+	try std.testing.expectEqual(false, typed("No thanks").?);
+	try std.testing.expect(typed("yes but send it to Ana instead") == null and typed("what?") == null);
 	try std.testing.expect(isStop("Stop!") and isStop("para, para") and !isStop("stopwatch"));
 	try std.testing.expect(!isStop("then go to the next stop on the list"));
 }

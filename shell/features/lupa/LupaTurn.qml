@@ -42,6 +42,21 @@ Column {
 		}
 	}
 
+	Repeater {
+		model: root.turn.asked
+
+		Label {
+			required property var modelData
+
+			width: root.width
+			wrapMode: Text.Wrap
+			elide: Text.ElideNone
+			textFormat: Text.PlainText
+			ink: Config.muted
+			text: modelData.text + " " + (modelData.yes ? Config.lupaYes : Config.lupaNo)
+		}
+	}
+
 	Label {
 		width: root.width
 		visible: root.turn.reply !== ""

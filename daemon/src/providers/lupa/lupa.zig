@@ -46,16 +46,21 @@ const Usage = struct {
 	}
 };
 
+const Asked = struct { text: []u8, yes: bool };
+
 const Turn = struct {
 	id: i64,
 	from: Source,
 	text: []u8,
 	reply: std.ArrayList(u8) = .empty,
+	asked: std.ArrayList(Asked) = .empty,
 	end: ?End = null,
 
 	fn deinit(self: *Turn, allocator: Allocator) void {
 		allocator.free(self.text);
 		self.reply.deinit(allocator);
+		for (self.asked.items) |item| allocator.free(item.text);
+		self.asked.deinit(allocator);
 	}
 };
 
@@ -143,8 +148,19 @@ pub const Lupa = struct {
 		if (text.len > max_text) return error.TooLong;
 		const named = json.textAt(args, "source");
 		const source: Source = if (named.len == 0) .shell else std.meta.stringToEnum(Source, named) orelse return error.BadSource;
+		if (self.pendingId()) |id| {
+			const yes = spoken.typed(text);
+			try self.write(allocator, .{ .confirm = .{ .id = id, .yes = yes orelse false } });
+			if (yes != null) return allocator.dupe(u8, "{}");
+		}
 		try self.deliver(text, source, json.flag(args, "private"));
 		return allocator.dupe(u8, "{}");
+	}
+
+	fn pendingId(self: *Lupa) ?i64 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return if (self.confirm) |pending| pending.id else null;
 	}
 
 	fn callBrowse(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
@@ -611,10 +627,15 @@ pub const Lupa = struct {
 				const text = try self.allocator.dupe(u8, json.textAt(value, "q"));
 				self.dropConfirm();
 				self.confirm = .{ .id = json.integer(json.field(value, "id")), .text = text, .spoken = std.mem.eql(u8, json.textAt(value, "from"), "voice") };
+				self.tab = .chat;
 			},
 			.answered => {
 				const pending = self.confirm orelse return false;
-				if (pending.id == json.integer(json.field(value, "id"))) self.dropConfirm();
+				if (pending.id != json.integer(json.field(value, "id"))) return true;
+				if (self.active()) |turn| {
+					try turn.asked.append(self.allocator, .{ .text = pending.text, .yes = json.flag(value, "yes") });
+					self.confirm = null;
+				} else self.dropConfirm();
 			},
 			.usage => {
 				self.spent = .of(json.field(value, "session"));
@@ -675,6 +696,7 @@ pub const Lupa = struct {
 			if (index > 0) try writer.writeByte(',');
 			try writer.print("{{\"id\":{d},\"from\":\"{s}\",\"end\":\"{s}\",\"text\":", .{ turn.id, @tagName(turn.from), if (turn.end) |end| @tagName(end) else "" });
 			try json.encodeText(writer, turn.text);
+			try writer.print(",\"asked\":{f}", .{std.json.fmt(turn.asked.items, .{})});
 			try writer.writeAll(",\"reply\":");
 			try json.encodeText(writer, turn.reply.items);
 			try writer.writeByte('}');
@@ -721,8 +743,8 @@ test "typed and spoken turns land in one transcript" {
 		"{\"ev\":\"reply\",\"text\":\"Kept\",\"done\":false}",
 	}) |line| try std.testing.expect(try lupa.apply(line));
 	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":null,\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
-		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"reply\":\"Sorted.\"}," ++
-		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"reply\":\"Kept\"}]}");
+		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"asked\":[],\"reply\":\"Sorted.\"}," ++
+		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"asked\":[],\"reply\":\"Kept\"}]}");
 	try std.testing.expect(!try lupa.apply("{\"ev\":\"window\",\"kind\":\"openwindow\",\"id\":\"0x1\"}"));
 }
 
@@ -740,6 +762,24 @@ test "a stale or answered confirmation cannot be answered" {
 	try std.testing.expectError(error.StaleConfirm, lupa.call("confirm", answer, a));
 	_ = try lupa.apply("{\"ev\":\"answered\",\"id\":8,\"yes\":false}");
 	try std.testing.expect(lupa.confirm == null);
+}
+
+test "a question and its answer stay in the chat" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	var lupa = testLupa(&hub, "");
+	defer lupa.deinit();
+	lupa.tab = .history;
+	for ([_][]const u8{
+		"{\"ev\":\"ask\",\"id\":1,\"from\":\"shell\",\"text\":\"write to Ana\"}",
+		"{\"ev\":\"confirm\",\"id\":8,\"q\":\"Send it to Ana?\",\"from\":\"shell\"}",
+	}) |line| _ = try lupa.apply(line);
+	try std.testing.expectEqual(shelf.Tab.chat, lupa.tab);
+	try std.testing.expectEqual(@as(?i64, 8), lupa.pendingId());
+	_ = try lupa.apply("{\"ev\":\"answered\",\"id\":8,\"yes\":true}");
+	try std.testing.expectEqual(@as(?i64, null), lupa.pendingId());
+	const asked = lupa.turns.items[0].asked.items[0];
+	try std.testing.expect(asked.yes);
+	try std.testing.expectEqualStrings("Send it to Ana?", asked.text);
 }
 
 test "a lost agent fails the open turn and hands the unsent text back" {

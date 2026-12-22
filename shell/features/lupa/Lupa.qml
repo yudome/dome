@@ -71,13 +71,10 @@ PanelWindow {
 
 		onListeningChanged: if (store.listening) root.reveal()
 		onConfirmChanged: {
-			if (store.confirm === null) {
+			if (store.confirm === null)
 				composer.focusInput();
-				return;
-			}
-
-			root.shown = true;
-			no.forceActiveFocus();
+			else
+				root.reveal();
 		}
 		onDraftChanged: if (store.draft !== "" && composer.text === "") composer.text = store.draft
 	}
@@ -197,7 +194,7 @@ PanelWindow {
 
 					width: parent.width
 					height: Math.min(turns.height, Config.lupaTranscriptHeight)
-					visible: store.tab === "chat" && store.turns.length > 0
+					visible: store.tab === "chat" && (store.turns.length > 0 || store.confirm !== null)
 					onContentHeightChanged: transcript.contentY = Math.max(0, transcript.contentHeight - transcript.height)
 
 					Column {
@@ -214,6 +211,43 @@ PanelWindow {
 
 								width: turns.width
 								turn: modelData
+							}
+						}
+
+						Column {
+							visible: store.confirm !== null
+							width: parent.width
+							spacing: Config.gapsOut
+
+							Label {
+								width: parent.width
+								wrapMode: Text.Wrap
+								elide: Text.ElideNone
+								textFormat: Text.PlainText
+								text: store.confirm ? store.confirm.text : ""
+							}
+
+							Row {
+								spacing: Config.gapsOut
+
+								Button {
+									id: no
+
+									text: Config.lupaNo
+									KeyNavigation.tab: yes
+									Keys.onEscapePressed: store.answer(false)
+									onClicked: store.answer(false)
+								}
+
+								Button {
+									id: yes
+
+									kind: "primary"
+									text: Config.lupaYes
+									KeyNavigation.tab: no
+									Keys.onEscapePressed: store.answer(false)
+									onClicked: store.answer(true)
+								}
 							}
 						}
 					}
@@ -292,43 +326,6 @@ PanelWindow {
 					}
 				}
 
-				Column {
-					visible: store.confirm !== null
-					width: parent.width
-					spacing: Config.gapsOut
-
-					Label {
-						width: parent.width
-						wrapMode: Text.Wrap
-						elide: Text.ElideNone
-						textFormat: Text.PlainText
-						text: store.confirm ? store.confirm.text : ""
-					}
-
-					Row {
-						spacing: Config.gapsOut
-
-						Button {
-							id: no
-
-							text: Config.lupaNo
-							KeyNavigation.tab: yes
-							Keys.onEscapePressed: store.answer(false)
-							onClicked: store.answer(false)
-						}
-
-						Button {
-							id: yes
-
-							kind: "primary"
-							text: Config.lupaYes
-							KeyNavigation.tab: no
-							Keys.onEscapePressed: store.answer(false)
-							onClicked: store.answer(true)
-						}
-					}
-				}
-
 				LupaComposer {
 					id: composer
 
@@ -343,7 +340,7 @@ PanelWindow {
 					onStopRequested: store.stop()
 					onPauseRequested: store.pause()
 					onKeepRequested: store.keep()
-					onCloseRequested: root.dismiss()
+					onCloseRequested: store.confirm !== null ? store.answer(false) : root.dismiss()
 					hidden: store.hidden
 					onHideRequested: store.hidden = !store.hidden
 				}
