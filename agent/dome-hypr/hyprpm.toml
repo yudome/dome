@@ -1,9 +1,0 @@
-[repository]
-name = "dome"
-authors = ["yyyumeniku"]
-
-[dome-hypr]
-description = "dome's eyes and hands: input to one window and agent borders"
-authors = ["yyyumeniku"]
-output = "dome-hypr.so"
-build = ["make -C agent/dome-hypr"]
