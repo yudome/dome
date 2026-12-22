@@ -2625,7 +2625,7 @@ fn humanRequest(args: json.Value) bool {
 }
 
 fn validName(name: []const u8) bool {
-	if (name.len == 0 or name.len > 64) return false;
+	if (name.len == 0 or name.len > 64 or name[0] == '-') return false;
 
 	for (name) |char| {
 		if (std.ascii.isAlphanumeric(char)) continue;
