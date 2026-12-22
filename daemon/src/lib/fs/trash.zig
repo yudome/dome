@@ -75,8 +75,13 @@ pub fn restore(io: Io, arena: Allocator, file: []const u8, to_path: []const u8) 
 	const to = try Spot.open(io, arena, to_path);
 	defer to.close(io);
 	try from.moveTo(to);
-	const files = std.fs.path.dirname(from.path).?;
-	const info = try std.fmt.allocPrint(arena, "{s}/info/{s}.trashinfo", .{ std.fs.path.dirname(files).?, from.name });
+	try forget(io, arena, from.path);
+}
+
+pub fn forget(io: Io, arena: Allocator, file: []const u8) !void {
+	const files = std.fs.path.dirname(file) orelse return;
+	if (!std.mem.eql(u8, std.fs.path.basename(files), "files")) return;
+	const info = try std.fmt.allocPrint(arena, "{s}/info/{s}.trashinfo", .{ std.fs.path.dirname(files).?, std.fs.path.basename(file) });
 	Io.Dir.cwd().deleteFile(io, info) catch {};
 }
 

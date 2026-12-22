@@ -25,7 +25,7 @@ const many = 20;
 extern "c" fn fnmatch(pattern: [*:0]const u8, string: [*:0]const u8, flags: c_int) c_int;
 const match_flags = 4 | 16;
 
-pub const Action = enum { move, copy, rename, duplicate, folder, file, merge, trash, restore, archive, extract, organize };
+pub const Action = enum { move, copy, rename, duplicate, folder, file, merge, trash, delete, restore, archive, extract, organize };
 pub const By = enum { kind, extension, month, project };
 pub const Rule = struct { match: []const u8, to: []const u8 };
 
@@ -40,7 +40,7 @@ pub const Request = struct {
 	except: []const []const u8 = &.{},
 };
 
-const Op = enum { moved, copied, made, wrote, trashed, restored, archived, extracted };
+const Op = enum { moved, copied, made, wrote, trashed, deleted, restored, archived, extracted };
 
 const Change = struct {
 	op: Op,
@@ -123,7 +123,7 @@ pub const Files = struct {
 		defer mounts.deinit(self.allocator);
 		var builder: Builder = .{ .files = self, .plan = made, .mounts = &mounts, .arena = made.arena.allocator(), .scratch = arena };
 		try builder.build(request);
-		if (made.steps.items.len > many) made.risky = true;
+		if (made.steps.items.len > many or request.action == .delete) made.risky = true;
 		if (self.plans.items.len == max_plans) self.plans.orderedRemove(0).free();
 		try self.plans.append(self.allocator, made);
 		self.next_plan += 1;
@@ -154,7 +154,7 @@ pub const Files = struct {
 
 		const changes = try arena.alloc(Change, chosen.steps.items.len);
 		for (chosen.steps.items, changes) |step, *change| change.* = step.change;
-		const record = try self.write(store, arena, 0, chosen.action, "running", changes);
+		const record = try self.write(store, arena, 0, chosen.action, if (chosen.action == .delete) "deleting" else "running", changes);
 
 		var done: std.ArrayList(Change) = .empty;
 		var failed: std.ArrayList(Note) = .empty;
@@ -168,8 +168,8 @@ pub const Files = struct {
 			};
 			try done.append(arena, change);
 		}
-		_ = try self.write(store, arena, record, chosen.action, if (done.items.len > 0) "done" else "failed", done.items);
-		return .{ .undo = if (done.items.len > 0) record else 0, .done = done.items.len, .failed = failed.items };
+		_ = try self.write(store, arena, record, chosen.action, if (done.items.len == 0) "failed" else if (chosen.action == .delete) "deleted" else "done", done.items);
+		return .{ .undo = if (done.items.len > 0 and chosen.action != .delete) record else 0, .done = done.items.len, .failed = failed.items };
 	}
 
 	fn run(self: *Files, step: Step, arena: Allocator) !Change {
@@ -182,6 +182,13 @@ pub const Files = struct {
 			const from = try self.checked(arena, step);
 			defer from.close(self.io);
 			try trashmod.put(self.io, arena, from, step.slot.?);
+			return change;
+		}
+		if (change.op == .deleted) {
+			const from = try self.checked(arena, step);
+			defer from.close(self.io);
+			try from.dir.deleteTree(self.io, from.name);
+			try trashmod.forget(self.io, arena, from.path);
 			return change;
 		}
 		const to = try Spot.exact(arena, change.to);
@@ -221,7 +228,7 @@ pub const Files = struct {
 				to.dir.createDir(self.io, to.name, .default_dir) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err;
 				try self.tar(arena, &.{ "tar", "--extract", "--no-same-owner", "--no-same-permissions", "--keep-old-files", "--file", change.from, "--directory", change.to });
 			},
-			.trashed, .restored => unreachable,
+			.trashed, .deleted, .restored => unreachable,
 		}
 		const now = try to.identity();
 		change.dev = now.dev;
@@ -282,6 +289,7 @@ pub const Files = struct {
 	}
 
 	fn reverse(self: *Files, change: Change, arena: Allocator) !void {
+		if (change.op == .deleted) return error.NothingToUndo;
 		if (change.op == .trashed) {
 			const file = try Spot.exact(arena, change.to);
 			defer file.close(self.io);
@@ -309,7 +317,7 @@ pub const Files = struct {
 				defer mounts.deinit(self.allocator);
 				try trashmod.put(self.io, arena, now, try trashmod.plan(self.io, arena, &mounts, self.trash, now.path, seen.dev, try self.tag(arena, 0)));
 			},
-			.trashed => unreachable,
+			.trashed, .deleted => unreachable,
 		}
 	}
 
@@ -386,6 +394,10 @@ const Builder = struct {
 					continue;
 				};
 				try self.add(.{ .change = .{ .op = .trashed, .from = from, .to = try slot.file(self.arena), .dev = seen.dev, .ino = seen.ino, .born_ns = seen.born_ns }, .seen = seen, .slot = slot });
+			},
+			.delete => for (try self.sources(request)) |from| {
+				const seen = try self.see(from) orelse continue;
+				try self.add(.{ .change = .{ .op = .deleted, .from = from, .to = "" }, .seen = seen });
 			},
 			.restore => try self.restore(request.paths),
 			.archive => {
@@ -907,4 +919,41 @@ test "an exception is a name, a glob or an extension" {
 	const a = arena.allocator();
 	for ([_][]const u8{ "iso", ".ISO", "*.iso", "arch.iso" }) |pattern| try std.testing.expect(excepts(a, pattern, "arch.iso"));
 	try std.testing.expect(!excepts(a, "iso", "iso.txt") and !excepts(a, "", "notes") and !excepts(a, "arch", "arch.iso"));
+}
+
+test "delete needs a yes, is final and clears the trash entry" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	try bench.tmp.dir.createDirPath(std.testing.io, "home/box/dir/deep");
+	try bench.put("a.txt", "a");
+	try bench.put("dir/deep/b.txt", "b");
+	try bench.put("kept.txt", "kept");
+	try bench.tmp.dir.symLink(std.testing.io, "../kept.txt", "home/box/dir/link", .{});
+	const request: Request = .{ .action = .delete, .paths = &.{ "~/box/a.txt", "~/box/dir" } };
+	const refused = try bench.files.plan(request, a);
+	try std.testing.expect(refused.risky);
+	try std.testing.expectError(error.NeedsConfirm, bench.files.apply(refused.id, false, a));
+	try std.testing.expect(bench.has("a.txt") and bench.has("dir/deep/b.txt"));
+	const made = try bench.files.plan(request, a);
+	const result = try bench.files.apply(made.id, true, a);
+	try std.testing.expectEqual(@as(usize, 2), result.done);
+	try std.testing.expectEqual(@as(u64, 0), result.undo);
+	try std.testing.expect(!bench.has("a.txt") and !bench.has("dir") and bench.has("kept.txt"));
+	try std.testing.expectError(error.NothingToUndo, bench.undo());
+
+	_ = try bench.go(.{ .action = .trash, .paths = &.{"~/box/kept.txt"} });
+	var items: std.ArrayList(trashmod.Item) = .empty;
+	try trashmod.list(std.testing.io, a, bench.files.trash, "", &items);
+	const gone = try bench.files.plan(.{ .action = .delete, .paths = &.{items.items[0].file} }, a);
+	try std.testing.expectEqual(@as(usize, 1), (try bench.files.apply(gone.id, true, a)).done);
+	const info = try join(a, bench.files.trash, "info");
+	var dir = try Io.Dir.cwd().openDir(std.testing.io, info, .{ .iterate = true });
+	defer dir.close(std.testing.io);
+	var names = dir.iterate();
+	try std.testing.expect(try names.next(std.testing.io) == null);
+
+	const home = try bench.files.plan(.{ .action = .delete, .paths = &.{ "~", "/usr/bin/env" } }, a);
+	try std.testing.expectEqual(@as(usize, 0), home.steps.items.len);
 }
