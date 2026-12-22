@@ -6,6 +6,8 @@ import qs
 PanelWindow {
 	id: root
 
+	required property Store store
+
 	property var lupa: null
 	readonly property var ownBubble: store.bubbleFor(0)
 	readonly property var pending: store.confirm
@@ -39,10 +41,6 @@ PanelWindow {
 	readonly property bool shown: root.configured && (root.drawActive || root.activeContent)
 	readonly property real confirmWidth: confirm.groupWidth
 	readonly property real confirmHeight: confirm.groupHeight
-
-	Store {
-		id: store
-	}
 
 	screen: root.targetScreen
 

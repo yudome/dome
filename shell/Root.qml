@@ -8,7 +8,7 @@ import qs.ui
 import qs.services
 import "bar"
 import "features/launcher"
-import "features/lupa"
+import "features/lupa" as Lupa
 import "features/screenshot"
 import "features/vmnotice"
 import "lockscreen"
@@ -301,7 +301,8 @@ ShellRoot {
 		}
 
 		function lupa() {
-			lupaBox.toggle();
+			lupaWindows.active = true;
+			lupaWindows.item.toggle();
 		}
 
 	}
@@ -352,13 +353,33 @@ ShellRoot {
 		onPowerRequested: shellRoot.powerMenu()
 	}
 
-	LupaBox {
-		id: lupaBox
-		bar: bars.instances.length > 0 ? bars.instances[0] : null
+	Lupa.Store {
+		id: lupaStore
 	}
 
-	LupaOverlay {
-		lupa: lupaBox
+	LazyLoader {
+		id: lupaWindows
+
+		readonly property bool needed: lupaStore.running || lupaStore.listening || lupaStore.thinking || lupaStore.hasActiveTool
+			|| lupaStore.confirm !== null || lupaStore.cursorsVisible || lupaStore.bubbles.length > 0 || lupaStore.strokes.length > 0
+
+		onNeededChanged: if (needed) active = true
+		Component.onCompleted: if (needed) active = true
+
+		Scope {
+			function toggle() { lupaBox.toggle(); }
+
+			Lupa.LupaBox {
+				id: lupaBox
+				bar: bars.instances.length > 0 ? bars.instances[0] : null
+				store: lupaStore
+			}
+
+			Lupa.LupaOverlay {
+				lupa: lupaBox
+				store: lupaStore
+			}
+		}
 	}
 
 	ShotThumb {

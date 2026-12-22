@@ -21,7 +21,7 @@ dotfiles/
     appkit/          app chrome: AppWindow, AppScaffold, AppHeader, AppSidebar, AppPage, Metrics, Motion
     surfacekit/      every non-app surface: Overlay window, popup chrome (PanelPage, PanelHeader, PanelRow, PanelFooter, ProcessPanel)
     app-<name>.qml   one entry per app (gallery); `yudae app open <name>` runs it
-    native/          Yudae.Native C++ QML module (WallVideo, GridSource) + yudae-pump
+    native/          Yudae.Native, on-demand Yudae.Video decoder and yudae-pump
     lockscreen ->    symlink to ../lockscreen so its QML resolves `qs`
     config/          one TOML per settings category; icons.toml holds every glyph
   lockscreen/        the lock screen and the greeter: one Surface, PAM or greetd auth, video backdrop, greeter Hyprland config

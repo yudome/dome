@@ -10,6 +10,8 @@ import qs.ui
 PanelWindow {
 	id: root
 
+	required property Store store
+
 	property var bar: null
 	property bool toggled: false
 	property bool closed: false
@@ -698,9 +700,5 @@ PanelWindow {
 
 		onAccepted: root.submitType()
 		onCanceled: root.closeType()
-	}
-
-	Store {
-		id: store
 	}
 }

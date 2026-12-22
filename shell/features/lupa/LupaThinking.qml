@@ -23,7 +23,7 @@ Item {
 		to: 360
 		duration: Config.lupaThinkMs
 		loops: Animation.Infinite
-		running: true
+		running: root.visible && root.Window.window !== null && root.Window.window.visible
 		easing.type: Easing.Linear
 	}
 

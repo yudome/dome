@@ -42,7 +42,7 @@ Item {
 	SequentialAnimation {
 		id: idleBreath
 
-		running: root.idle && !root.thinking
+		running: root.idle && !root.thinking && root.Window.window !== null && root.Window.window.visible
 		loops: Animation.Infinite
 
 		NumberAnimation {

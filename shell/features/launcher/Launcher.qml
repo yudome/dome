@@ -74,7 +74,7 @@ Overlay {
 	// that mid-fade flashed the wrong screen on the way out.
 	property string heldMode: ""
 	property string heldPage: ""
-	property var heldResults: []
+	readonly property bool presenting: root.shown || card.opacity > 0
 
 	property var live: ({})
 	property string ghostName: ""
@@ -88,10 +88,10 @@ Overlay {
 	readonly property var pages: ({ "appearance/wallpaper/images": carouselPage, "appearance/wallpaper/live": carouselPage, "appearance/theme": carouselPage, "appearance/colors": colorsPage, "appearance/fonts": fontsPage })
 	readonly property Item pageItem: pageLoader.item
 	readonly property string empty: root.windows ? Yudae.windowsEmpty : (root.live.empty || "")
-	readonly property var liveResults: root.windows ? (Yudae.windows || []) : (root.shown ? (root.live.results || []) : root.heldResults)
-	readonly property var results: root.liveResults
-	readonly property var clipPages: root.state.clip && root.state.clip.pages ? root.state.clip.pages : []
-	readonly property bool clipMore: root.state.clip ? root.state.clip.more === true : false
+	readonly property var results: !root.presenting ? [] : root.windows ? Yudae.windows : (root.live.results || [])
+	readonly property bool previewing: root.presenting && root.isClipboard
+	readonly property var clipPages: root.previewing && root.state.clip && root.state.clip.pages ? root.state.clip.pages : []
+	readonly property bool clipMore: root.previewing && root.state.clip ? root.state.clip.more === true : false
 	readonly property string clipPagesId: root.state.clip ? String(root.state.clip.id || "") : ""
 	property string shownId: ""
 	property int moreAsked: -1
@@ -115,7 +115,7 @@ Overlay {
 	onClipPagesChanged: root.syncPages()
 	readonly property real clipTime: root.state.clip && root.state.clip.time ? root.state.clip.time : 0
 	readonly property int clipWords: root.state.clip && root.state.clip.words ? root.state.clip.words : 0
-	readonly property string clipPreviewPath: root.state.clip && root.state.clip.path ? "file://" + root.state.clip.path : ""
+	readonly property string clipPreviewPath: root.previewing && root.state.clip && root.state.clip.path ? "file://" + root.state.clip.path : ""
 
 	readonly property int selectedIndex: root.results.length === 0 ? -1 : Calc.clamp(list.currentIndex < 0 ? 0 : list.currentIndex, 0, root.results.length - 1)
 	readonly property var selectedRow: root.selectedIndex >= 0 ? root.results[root.selectedIndex] : null
@@ -345,10 +345,16 @@ Overlay {
 		root.setWindowDrag(false);
 		root.heldMode = root.mode;
 		root.heldPage = root.page;
-		root.heldResults = root.results;
 		root.shown = false;
 		root.anchorId = "";
 		root.anchorKey = "";
+	}
+
+	onPresentingChanged: {
+		if (!root.presenting) {
+			root.live = ({});
+			root.heldPage = "";
+		}
 	}
 
 	function settle() {
@@ -887,7 +893,7 @@ Overlay {
 		padding: Config.launcherPadding
 		backgroundColor: Config.surfaceTranslucent
 		opacity: root.shown && root.settled ? 1 : 0
-		visible: root.configured && (root.shown || opacity > 0)
+		visible: root.configured && root.presenting
 
 		onMoved: function (x, y) {
 			if (Config.launcherMove === "forget")
@@ -1002,6 +1008,7 @@ Overlay {
 									required property string tail
 
 									width: pageColumn.width
+									opacity: y + height >= previewFlick.contentY && y <= previewFlick.contentY + previewFlick.height ? 1 : 0
 									readOnly: true
 									selectByMouse: false
 									selectByKeyboard: false
@@ -1126,7 +1133,7 @@ Overlay {
 						byRow: true
 						rowHeight: root.rowHeight
 						rowSpacing: root.rowGap
-						model: root.grid ? [] : root.results
+						model: root.windows || root.grid || root.pageItem ? [] : root.results
 
 						onOffsetChanged: root.moreFiles()
 						onCurrentIndexChanged: root.moreFiles()

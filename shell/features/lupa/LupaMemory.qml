@@ -218,7 +218,7 @@ HyprBorder {
 						spacing: 0
 
 						Repeater {
-							model: root.items
+							model: root.visible ? root.items : []
 
 							delegate: MemoryRow {
 								required property var modelData

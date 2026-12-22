@@ -12,11 +12,13 @@ timezone=$(cat /etc/timezone 2>/dev/null || true)
 [ -n "$timezone" ] || timezone=$(readlink -f /etc/localtime | sed 's|.*/zoneinfo/||')
 printf '%s\n' "$timezone" > "$STATE/timezone"
 
-native=$ROOT/shell/native/qml/Yudae/Native
-if [ -d "$native" ]; then
-	mkdir -p "$BIN/yudae-native/Yudae/Native"
-	cp -f "$native"/* "$BIN/yudae-native/Yudae/Native/"
-fi
+for module in Native Video; do
+	native=$ROOT/shell/native/qml/Yudae/$module
+	if [ -d "$native" ]; then
+		mkdir -p "$BIN/yudae-native/Yudae/$module"
+		cp -f "$native"/* "$BIN/yudae-native/Yudae/$module/"
+	fi
+done
 
 settings=${XDG_STATE_HOME:-$HOME/.local/state}/yudae/settings.lua
 wallpaper=""
