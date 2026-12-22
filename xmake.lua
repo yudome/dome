@@ -41,6 +41,19 @@ if os.isfile(path.join(lupa_dir(), "xmake.lua")) then
 	includes(path.join(lupa_dir(), "xmake.lua"))
 end
 
+local function rust_dev(name, workspace, packages, enabled)
+	if not os.isfile(path.join(workspace, "Cargo.toml")) then return end
+	target(name .. "-dev")
+		set_kind("phony")
+		set_default(enabled)
+		on_build(function ()
+			import("rust_dev").run(workspace, name, packages)
+		end)
+end
+
+rust_dev("agent", path.join(os.scriptdir(), "agent"), {}, not has_config("headless"))
+rust_dev("lupa", lupa_dir(), { "lupa-cli", "lupa-engine" }, false)
+
 target("oculus")
 	set_kind("phony")
 	set_installdir(yudae_prefix())
