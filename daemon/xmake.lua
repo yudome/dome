@@ -115,7 +115,7 @@ target("daemon-deps")
 		for _, protocol in ipairs(protocols) do
 			local header = path.join(gen, protocol[1] .. "-client-protocol.h")
 			local code = path.join(gen, protocol[1] .. "-protocol.c")
-			if not os.isfile(code) or os.mtime(protocol[2]) > os.mtime(code) then
+			if not os.isfile(header) or not os.isfile(code) or os.mtime(protocol[2]) > os.mtime(code) then
 				os.execv("wayland-scanner", { "client-header", protocol[2], header })
 				os.execv("wayland-scanner", { "private-code", protocol[2], code })
 			end
@@ -184,15 +184,31 @@ local function log_build(target)
 	os.mkdir(bench)
 	io.writefile(bench_log, (os.isfile(bench_log) and io.readfile(bench_log) or "") .. line)
 	print(string.format("build %dms  binary %dB  cache %dMB", ms, size, cache_mb))
-	if cache_mb > cap then
-		os.rm(cache)
+	if cap and cap > 0 and cache_mb > cap then
+		for _, entry in ipairs({ "o", "h", "z", "tmp" }) do os.rm(path.join(cache, entry)) end
 		print(string.format("pruned cache over %dMB", cap))
 	end
 end
 
-local function build_shim(os)
-	os.mkdir(libout)
-	os.execv("zig", { "build-lib", "-dynamic", optimize(), "-lc", "-lm", "--cache-dir", cache, "-femit-bin=" .. path.join(libout, "yudae-clock.so"), path.join(dir, "src", "c", "clockshim.c") })
+local shim_src = path.join(dir, "src", "c", "clockshim.c")
+local shim_out = path.join(libout, "yudae-clock.so")
+
+local function shim_argv()
+	return { "build-lib", "-dynamic", optimize(), "-lc", "-lm", "--cache-dir", cache, "-femit-bin=" .. shim_out, shim_src }
+end
+
+local function daemon_files(os, with_c)
+	local files = {}
+	for _, file in ipairs(os.files(path.join(dir, "src", "**"))) do
+		if file ~= shim_src and (with_c or not file:find(path.join(dir, "src", "c") .. "/", 1, true)) then
+			table.insert(files, file)
+		end
+	end
+	if with_c then
+		for _, file in ipairs(os.files(path.join(deps, "**"))) do table.insert(files, file) end
+	end
+	table.sort(files)
+	return files
 end
 
 local function daemon_target(name, source, with_c, link_yudae, deps)
@@ -208,15 +224,45 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 		local function build(target_)
 			os.mkdir(out)
 			local binary = path.join(out, name)
-			built[target_:name()] = binary
 			local argv = zig_argv(path.join(dir, source), binary)
 			if with_c then add_c(argv) end
-			os.execv("zig", argv)
-			if with_c then build_shim(os) end
+			if os.getenv("YUDA_ZIG_SERIAL") ~= "0" then table.insert(argv, 2, "-j1") end
+			local fast = os.getenv("YUDA_FAST_BUILD") ~= "0"
+			local common = fast and table.concat({
+				os.iorunv("zig", { "version" }), os.getenv("ZIG_LIB_DIR") or "", os.getenv("PATH") or "",
+				hash.sha256(path.join(dir, "xmake.lua")), hash.sha256(path.join(root, "xmake.lua")),
+			}, "\n")
+			local function compile(output, args, files)
+				local stamp = path.join(cache, path.filename(output) .. ".inputs")
+				local inputs
+				if fast then
+					local parts = { common, table.concat(args, "\n") }
+					for _, file in ipairs(files) do
+						table.insert(parts, file .. " " .. hash.sha256(file))
+					end
+					inputs = table.concat(parts, "\n") .. "\n"
+					if not target_:is_rebuilt() and os.isfile(stamp) and os.isfile(output)
+						and io.readfile(stamp) == inputs .. hash.sha256(output) then return end
+				end
+				os.rm(stamp)
+				if fast and output == binary then os.rm(path.join(cache, "z")) end
+				os.execv("zig", args)
+				built[target_:name()] = binary
+				if fast then
+					os.mkdir(cache)
+					io.writefile(stamp, inputs .. hash.sha256(output))
+				end
+			end
+			compile(binary, argv, fast and daemon_files(os, with_c))
+			if with_c then
+				os.mkdir(libout)
+				compile(shim_out, shim_argv(), { shim_src })
+			end
 		end
 		on_build(build)
 		after_build(log_build)
 		before_install(function (target_)
+			if os.getenv("YUDA_FAST_BUILD") ~= "0" then return build(target_) end
 			local binary = path.join(out, name)
 			local stamp = os.isfile(binary) and os.mtime(binary) or 0
 			for _, file in ipairs(os.files(path.join(dir, "src", "**"))) do
@@ -274,7 +320,8 @@ target("daemon-tests")
 		end
 		table.insert(argv, path.join(dir, "src", "tests.zig"))
 		add_c(argv)
-		build_shim(os)
+		os.mkdir(libout)
+		os.execv("zig", shim_argv())
 		os.mkdir(build)
 		os.execv("zig", argv, { curdir = build })
 		return true

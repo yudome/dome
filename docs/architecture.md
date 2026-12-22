@@ -80,3 +80,16 @@ xmake orchestrates, it does not replace the real builders.
 `xmake` drives Zig directly for the daemon, the launcher index and the cover tool, and the system `make` for hypr plugins. The build time, binary size and cache size go to `.bench/build.jsonl` in `after_build`, and the daemon cache is pruned over `YUDA_BUILD_CACHE_MB` (300). `xmake f --headless=y` builds `yudaemond-headless`, the minimal control-plane daemon that carries the performance gates.
 
 There is no wrapper: `/usr/bin/xmake` runs the real thing. `shell/native` builds the Quickshell native module and the VM pump; the daemon runs `qemu-system-x86_64` from `PATH`, or the NVIDIA path (`~/qemu-linux/install`, Conduit) when `backend=auto` selects it. `YUDAE_QEMU` and `YUDAE_NVIDIA_QEMU` override both.
+
+## Build caches
+
+Run `xmake` normally. The daemon build hashes project sources, generated dependencies, build recipes, Zig version, command arguments and output files. A match skips Zig. A miss refreshes Zig's local parsed sources so that an edit with the same timestamp and size is still compiled. The desktop and headless builds have separate caches. The launcher and Qt targets keep their existing build rules.
+
+- After changing system headers, libraries or the compiler in place, force a rebuild with `xmake build -r yudaemond`. System files outside the project are not hashed.
+- `YUDA_FAST_BUILD=0` disables the daemon shortcut. `YUDA_ZIG_SERIAL=0` allows parallel Zig code generation. The daemon defaults to `-j1` for repeatable output.
+- `YUDA_BUILD_CACHE_MB` defaults to 300 MiB per local Zig cache. A successful compile over budget drops local compiler intermediates and keeps the validated build record.
+- When `agent/Cargo.toml` exists, desktop builds include `xmake build agent-dev`. This leaves the external release and install recipes intact.
+- The Rust dev targets run Cargo with incremental compilation and limited debug information by default. Cargo handles crate freshness. Override with `CARGO_INCREMENTAL` or `CARGO_PROFILE_DEV_DEBUG`. Use Cargo with build-dir support to keep intermediates in `build/cargo-cache/<name>` and binaries in `build/rust/<name>/debug`.
+- `YUDA_RUST_CACHE_MB` defaults to 4096 MiB per Rust workspace. After success, an over-budget build drops incremental state first, then the dedicated intermediate directory if still over budget. The next build may need to compile dependencies again. The limits exclude final outputs and global tool caches. Set either limit to 0 to disable its cleanup.
+
+Run `bash tests/build-cache.sh` for isolated cache checks. It requires Xmake, Zig, Cargo and the daemon link libraries.

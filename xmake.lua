@@ -29,6 +29,18 @@ add_moduledirs("xmake")
 
 includes("daemon", "shell", "plugins", "vm")
 
+local function rust_dev(name, workspace, packages, enabled)
+	if not os.isfile(path.join(workspace, "Cargo.toml")) then return end
+	target(name .. "-dev")
+		set_kind("phony")
+		set_default(enabled)
+		on_build(function ()
+			import("rust_dev").run(workspace, name, packages)
+		end)
+end
+
+rust_dev("agent", path.join(os.scriptdir(), "agent"), {}, not has_config("headless"))
+
 target("oculus")
 	set_kind("phony")
 	set_installdir(yudae_prefix())
