@@ -1,7 +1,6 @@
 # Speech
 [speech]
-speechModel = "~/.local/share/dome/models/ggml-base.bin"
-speechVad = "~/.local/share/dome/models/ggml-silero-v5.1.2.bin"
+speechModel = "~/.local/share/dome/models/crisper2-medium"
 speechLanguage = "auto"  # auto | en | es
 speechLanguages = ["en", "es"]
 speechVocabulary = []

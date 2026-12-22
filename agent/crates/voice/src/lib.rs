@@ -1,4 +1,4 @@
-#[cfg(feature = "whisper")] pub mod ears;
+pub mod ears;
 pub mod audio;
 pub mod take;
 pub mod work;

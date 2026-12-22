@@ -388,12 +388,11 @@ fn worker(io: Io, a: Allocator) !std.process.Child {
 	defer cfg.deinit();
 	const home = pathmod.home(io, a);
 	const model = try pathmod.expand(a, home, cfg.text("speechModel", a) orelse "");
-	const vad = try pathmod.expand(a, home, cfg.text("speechVad", a) orelse "");
-	if (!pathmod.exists(io, model) or !pathmod.exists(io, vad)) return error.NoSpeechModel;
+	if (!pathmod.exists(io, model)) return error.NoSpeechModel;
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
 	const beside = try std.fmt.allocPrint(a, "{s}/dome-speech", .{std.fs.path.dirname(pathmod.selfExe(io, &buffer)) orelse "."});
 	const program = if (pathmod.exists(io, beside)) beside else "dome-speech";
-	return exec.spawn(io, .{ .argv = &.{ program, model, vad }, .stdin = .pipe, .stdout = .pipe, .stderr = .inherit });
+	return exec.spawn(io, .{ .argv = &.{ program, model }, .stdin = .pipe, .stdout = .pipe, .stderr = .inherit });
 }
 
 const Log = struct {

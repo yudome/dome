@@ -84,7 +84,7 @@ pub const Speech = struct {
 			self.set(&self.failure, switch (err) {
 				error.NoWindow => "No window to type into",
 				error.MicrophoneBusy => "The microphone is in use",
-				error.NoSpeechModel => "Voice needs a speech model: set speechModel and speechVad",
+				error.NoSpeechModel => "Voice needs a speech model: run xmake build lupa-speech and set speechModel",
 				else => "Voice could not start",
 			});
 			self.hub.publishOne("speech");
