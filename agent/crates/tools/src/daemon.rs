@@ -135,6 +135,7 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         None => { let cmd = command(client, &a.action).await?; if cmd.reads && cmd.args.is_empty() { json!({}) } else { return Ok(cmd.help().to_string().into()) } }
     };
     let windows = a.action.starts_with("windows.");
+    if a.action == "windows.focus" && let Some(m) = args.as_object_mut() && let Some(w) = m.remove("window") { m.insert("focus".into(), w); }
     if windows && let Some(w) = args["focus"].as_str() { args["focus"] = ids::find(cx, w).await?.into() }
     Ok(match perform(client, cx, &a.action, args, None).await? {
         Done::Denied => DENIED.into(),
@@ -242,7 +243,7 @@ mod tests {
         assert!(found.starts_with("desktop") && found.contains("windows.focus") && !found.contains("vms.view"), "{found}");
         go(&sys, &no, json!({"action":"network.dns","args":{"action":"show"}})).await.unwrap();
         go(&sys, &yes, json!({"action":"disk.clean","args":{"id":"npm"}})).await.unwrap();
-        assert!(go(&desk, &yes, json!({"action":"windows.focus","args":{"focus":"0x1"}})).await.unwrap().contains("does not show it took effect"));
+        assert!(go(&desk, &yes, json!({"action":"windows.focus","args":{"window":"0x1"}})).await.unwrap().contains("does not show it took effect"));
         assert_eq!(*seen.lock().unwrap(), [
             json!({"target":"disk","method":"search","args":{"query":"report"}}),
             json!({"target":"network","method":"dns","args":{"action":"show"}}),

@@ -63,7 +63,7 @@ pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
         let mut sure = *sure;
         let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
             .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
-        Element { id: 0, kind: if !label.is_empty() { "btn" } else if b.w >= b.h * 3 { "box" } else { "icon" }.into(), label: label.join(" "), at: *b, sure, changed: false }
+        Element { id: 0, kind: if !label.is_empty() { "btn" } else if b.w >= b.h * 3 { "field" } else { "icon" }.into(), label: label.join(" "), at: *b, sure, changed: false }
     }).collect();
     els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u)
         .map(|(t, _)| Element { id: 0, kind: "text".into(), label: t.text.clone(), at: t.at, sure: t.sure, changed: false }));
@@ -315,7 +315,7 @@ mod tests {
         assert!(Blobs.detect(&img).unwrap().iter().any(|b| b.0 == field));
         let crop = imageops::crop_imm(&img, 32, 132, 416, 60).to_image();
         assert!(Blobs.detect(&crop).unwrap().iter().any(|b| b.0 == Rect { x: 8, y: 8, ..field }));
-        assert_eq!(merge(&[(field, 0.3)], &[])[0].kind, "box");
+        assert_eq!(merge(&[(field, 0.3)], &[])[0].kind, "field");
     }
 
     #[test]
