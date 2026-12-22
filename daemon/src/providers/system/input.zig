@@ -146,6 +146,7 @@ pub const Input = struct {
 		if (std.mem.eql(u8, reply, "ok")) return;
 		if (std.mem.eql(u8, reply, "slow")) return sleep.ms(x11_reads_map_ms);
 		if (std.mem.eql(u8, reply, "no window")) return error.TargetGone;
+		if (std.mem.eql(u8, reply, "off screen")) return error.PartOffScreen;
 		if (std.mem.eql(u8, reply, "unknown key")) return error.UnknownKey;
 		return error.InputFailed;
 	}

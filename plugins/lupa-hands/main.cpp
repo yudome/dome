@@ -3,6 +3,7 @@
 #include <any>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -13,6 +14,7 @@
 #define private public
 #include <hyprland/src/xwayland/XWayland.hpp>
 #include <hyprland/src/protocols/core/DataDevice.hpp>
+#include <hyprland/src/protocols/core/Seat.hpp>
 #undef private
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/Compositor.hpp>
@@ -27,8 +29,8 @@
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/managers/XWaylandManager.hpp>
 #include <hyprland/src/protocols/XDGShell.hpp>
+#include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
-#include <hyprland/src/protocols/core/Seat.hpp>
 
 using Surface = SP<CWLSurfaceResource>;
 
@@ -36,6 +38,8 @@ static HANDLE         handle_ = nullptr;
 static CFunctionHook* grabHook = nullptr;
 static CFunctionHook* dragHook = nullptr;
 static CFunctionHook* wakeHook = nullptr;
+static CFunctionHook* aimHook  = nullptr;
+static CFunctionHook* keysHook = nullptr;
 
 static SP<IDataDevice> (CWLDataDeviceProtocol::*deviceFor)(wl_client*)                            = nullptr;
 static void (CWLDataDeviceProtocol::*sendSelection)(SP<IDataDevice>, SP<IDataSource>) = nullptr;
@@ -48,6 +52,7 @@ static struct {
     xkb_state*             state  = nullptr;
     bool                   xTaken = false;
     bool                   mapped = false;
+    WP<CWLSurfaceResource> parked;
     double                 scale  = 1;
 } hand;
 
@@ -56,6 +61,8 @@ static struct {
     WP<IDataDevice>           device;
     WP<CWLSurfaceResource>    surface;
 } carry;
+
+static WP<CWLDataSourceResource> given;
 
 static uint32_t now() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -94,7 +101,7 @@ static bool keyboards(const Surface& s, F&& f) {
 }
 
 static bool userHolds(const Surface& s) {
-    return same(s, g_pSeatManager->m_state.keyboardFocus.lock()) || same(s, g_pSeatManager->m_state.pointerFocus.lock());
+    return same(s, g_pSeatManager->m_state.keyboardFocus.lock()) || same(s, g_pSeatManager->m_state.pointerFocus.lock()) || same(s, hand.parked.lock());
 }
 
 static void sendMods(const Surface& s) {
@@ -131,19 +138,20 @@ static void raiseX(const Surface& surface) {
     settleX();
 }
 
-static void reenter() {
-    const auto real = g_pSeatManager->m_state.pointerFocus.lock();
-    const auto view = real ? Desktop::View::CWLSurface::fromResource(real) : nullptr;
+static void unpark() {
+    const auto real = hand.parked.lock();
+    hand.parked.reset();
+    if (!real || g_pSeatManager->m_state.pointerFocus)
+        return;
+    const auto view = Desktop::View::CWLSurface::fromResource(real);
     const auto box  = view ? view->getSurfaceBoxGlobal() : std::nullopt;
     if (!box)
         return;
     const auto w     = Desktop::View::CWindow::fromView(view->view());
     const auto scale = w ? w->backend().surfaceScale() : 1.0;
     raiseX(real);
-    pointers(real, [&](auto& p) {
-        p->sendEnter(real, (g_pInputManager->getMouseCoordsInternal() - box->pos()) * scale);
-        p->sendFrame();
-    });
+    g_pSeatManager->setPointerFocus(real, (g_pInputManager->getMouseCoordsInternal() - box->pos()) * scale);
+    g_pSeatManager->sendPointerFrame();
 }
 
 static void letGo() {
@@ -152,7 +160,7 @@ static void letGo() {
     if (const auto source = carry.source.lock())
         source->cancelled();
     carry = {};
-    reenter();
+    unpark();
 }
 
 static void carryTo(const Surface& target, const Vector2D& at) {
@@ -210,8 +218,7 @@ static void drop() {
     device->sendDrop();
     device->sendLeave();
     data->cleanupDndState(x11, x11, x11);
-    if (!x11)
-        reenter();
+    unpark();
 }
 
 static void leavePointer() {
@@ -224,10 +231,9 @@ static void leavePointer() {
         p->sendLeave();
         p->sendFrame();
     });
-    if (same(old, g_pSeatManager->m_state.pointerFocus.lock()))
-        reenter();
     hand.buttons.clear();
     hand.pointer.reset();
+    unpark();
 }
 
 static void dropKeys() {
@@ -294,6 +300,8 @@ static std::string point(const PHLWINDOW& w, const Vector2D& local) {
         return "no surface";
     const Vector2D base   = w->getWindowMainSurfaceBox().pos();
     const Vector2D global = base + local;
+    if (w->backend().isX11() && std::ranges::none_of(State::monitorState()->monitors(), [&](const auto& m) { return m->logicalBox().containsPoint(global); }))
+        return "off screen";
     Surface        target = hand.pointer.lock();
     if (hand.buttons.empty() || !target || carry.source) {
         Vector2D origin = base;
@@ -326,12 +334,11 @@ static std::string point(const PHLWINDOW& w, const Vector2D& local) {
     if (hand.pointer.lock() != target) {
         leavePointer();
         raiseX(target);
-        const bool shared = same(target, g_pSeatManager->m_state.pointerFocus.lock());
-        if (!pointers(target, [&](auto& p) {
-                if (shared)
-                    p->sendLeave();
-                p->sendEnter(target, hand.at * hand.scale);
-            }))
+        if (const auto real = g_pSeatManager->m_state.pointerFocus.lock(); same(target, real)) {
+            g_pSeatManager->setPointerFocus(nullptr, {});
+            hand.parked = real;
+        }
+        if (!pointers(target, [&](auto& p) { p->sendEnter(target, hand.at * hand.scale); }))
             return "no pointer";
         hand.pointer = target;
     }
@@ -347,8 +354,11 @@ static std::string hold(const PHLWINDOW& w) {
     if (!target)
         return "no surface";
     unmap();
-    if (hand.keyboard.lock() == target)
+    if (hand.keyboard.lock() == target) {
+        if (const auto x = xOf(target); x && g_pXWayland->m_wm->m_focusedSurface != x)
+            focusX(x);
         return "";
+    }
     leaveKeyboard();
     const auto dev = g_pSeatManager->m_keyboard.lock();
     if (!dev || !dev->m_xkbKeymap)
@@ -655,6 +665,7 @@ static void drag(CWLDataDeviceProtocol* self, WP<CWLDataSourceResource> source, 
             live->markUsed();
             live->m_used = true;
             carry.source = source;
+            given        = source;
             self->m_dnd.currentSource = source;
             pointers(from, [](auto& p) {
                 p->sendLeave();
@@ -673,6 +684,53 @@ static void drag(CWLDataDeviceProtocol* self, WP<CWLDataSourceResource> source, 
 static void wake(Desktop::View::CWindow* self, bool force) {
     if (!mine(self->resource()))
         reinterpret_cast<decltype(&wake)>(wakeHook->m_original)(self, force);
+}
+
+template <typename F>
+static void shield(auto&& each, const Surface& busy, F&& change) {
+    std::vector<std::function<void()>> back;
+    each(busy, [&](auto& r) {
+        back.emplace_back([r, on = r->m_currentSurface] { r->m_currentSurface = on; });
+        r->m_currentSurface.reset();
+    });
+    change();
+    for (const auto& f : back)
+        f();
+}
+
+static void aim(CSeatManager* self, Surface surface, const Vector2D& local) {
+    const auto real = [&](const Surface& to) {
+        std::vector<SP<CWLDataOfferResource>> open;
+        const auto                            source = given.lock();
+        for (const auto& o : PROTO::data->m_offers)
+            if (source && o->m_source.lock() == source && !o->m_dead)
+                open.push_back(o);
+        auto&      current = PROTO::data->m_dnd.currentSource;
+        const bool hers    = source && current.lock() == source;
+        if (hers)
+            current.reset();
+        reinterpret_cast<decltype(&aim)>(aimHook->m_original)(self, to, local);
+        if (hers)
+            current = given;
+        for (const auto& o : open)
+            o->m_dead = false;
+    };
+    const auto busy = hand.pointer.lock();
+    if (!busy)
+        return real(surface);
+    const bool both = same(surface, busy);
+    hand.parked.reset();
+    if (both)
+        hand.parked = surface;
+    shield([](auto&&... a) { pointers(a...); }, busy, [&] { real(both ? nullptr : surface); });
+}
+
+static void aimKeys(CSeatManager* self, Surface surface) {
+    const auto real = [&] { reinterpret_cast<decltype(&aimKeys)>(keysHook->m_original)(self, surface); };
+    const auto busy = hand.keyboard.lock();
+    if (!busy || same(surface, busy))
+        return real();
+    shield([](auto&&... a) { keyboards(a...); }, busy, real);
 }
 
 static void* find(const std::string& name) {
@@ -707,7 +765,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     grabHook = hook("CXDGShellProtocol::addOrStartGrab", reinterpret_cast<void*>(&grab));
     dragHook = hook("CWLDataDeviceProtocol::initiateDrag", reinterpret_cast<void*>(&drag));
     wakeHook = hook("Desktop::View::CWindow::activate", reinterpret_cast<void*>(&wake));
-    if (!grabHook || !dragHook || !wakeHook || !bind(deviceFor, "CWLDataDeviceProtocol::dataDeviceForClient") || !bind(sendSelection, "CWLDataDeviceProtocol::sendSelectionToDevice"))
+    aimHook  = hook("CSeatManager::setPointerFocus", reinterpret_cast<void*>(&aim));
+    keysHook = hook("CSeatManager::setKeyboardFocus", reinterpret_cast<void*>(&aimKeys));
+    if (!grabHook || !dragHook || !wakeHook || !aimHook || !keysHook || !bind(deviceFor, "CWLDataDeviceProtocol::dataDeviceForClient") || !bind(sendSelection, "CWLDataDeviceProtocol::sendSelectionToDevice"))
         throw std::runtime_error("[lupa-hands] this Hyprland is not supported");
     own         = makeShared<OwnPointer>();
     own->m_self = own;
