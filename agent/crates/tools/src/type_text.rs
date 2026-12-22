@@ -1,5 +1,5 @@
 use crate::observe;
-use dome_core::{Ctx, Out, Result, Tool, register};
+use dome_core::{Ctx, Element, Out, Result, Tool, register};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
@@ -31,8 +31,33 @@ fn slip(w: &str, text: &str) -> Option<String> {
     Some(why)
 }
 
+fn ahead(typed: &str, els: &[Element]) -> Option<String> {
+    let done: Vec<&str> = typed.split_whitespace().collect();
+    let lines: Vec<&Element> = els.iter().filter(|e| e.kind == "text").collect();
+    let words: Vec<(usize, &str)> = lines.iter().enumerate().flat_map(|(i, e)| e.label.split_whitespace().map(move |w| (i, w))).collect();
+    let (n, at) = (3..=done.len().min(8)).rev().find_map(|n| words.windows(n).rposition(|w| w.iter().map(|w| w.1).eq(done[done.len() - n..].iter().copied())).map(|at| (n, at)))?;
+    let line = lines[words[at + n - 1].0].at;
+    let next: Vec<&str> = words[at + n..].iter().take_while(|(i, _)| (lines[*i].at.h - line.h).abs() * 3 <= line.h).take(12).map(|w| w.1).collect();
+    (!next.is_empty()).then(|| next.join(" "))
+}
+
+fn copied(w: &str, text: &str, els: &[Element]) -> Option<std::result::Result<String, String>> {
+    let mut last = LAST.lock().unwrap();
+    let l = last.as_mut().filter(|l| l.win == w && l.at.elapsed() < Duration::from_secs(60))?;
+    if l.held.as_deref() == Some(text) { return None }
+    let next = ahead(&l.text, els)?;
+    let (next, new): (Vec<&str>, Vec<&str>) = (next.split(' ').collect(), text.split_whitespace().collect());
+    let n = new.len().min(3);
+    if n < 2 { return None }
+    match next.windows(n).position(|x| x == &new[..n])? {
+        0 if !l.text.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace) => Some(Ok(format!(" {text}"))),
+        0 => None,
+        at => { l.held = Some(text.into()); Some(Err(format!("it skips {:?}, which comes first on screen", next[..at].join(" ")))) }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
-pub struct Type { text: String, #[schemars(description = "Field to click first.")] id: Option<u32>, #[schemars(required)] window: Option<String>, #[schemars(skip)] #[serde(default)] enter: bool }
+pub struct Type { text: String, #[schemars(required, description = "The field; 0 for where the cursor is.")] id: Option<u32>, #[schemars(required)] window: Option<String>, #[schemars(skip)] #[serde(default)] enter: bool }
 
 pub async fn write(cx: &Ctx, w: &str, text: &str, enter: bool) -> Result<()> {
     let i = cx.input()?;
@@ -51,9 +76,10 @@ fn typed(w: &str, text: &str, enter: bool) {
 
 impl Tool for Type {
     const NAME: &'static str = "type";
-    const DESC: &'static str = "Type exactly this text into the field id, or at the window's cursor, right after what is there; start a new word with a space. A final line break presses Enter.";
+    const DESC: &'static str = "Type exactly this text into field id (a filled form field is replaced); start new words with a space. A final newline presses Enter.";
     fn say(&self) -> String { "typing".into() }
-    async fn run(self, cx: Ctx) -> Result<Out> {
+    async fn run(mut self, cx: Ctx) -> Result<Out> {
+        self.id = self.id.filter(|i| *i > 0);
         let w = observe::window(&cx, self.window).await?;
         let (text, enter) = match self.text.strip_suffix('\n') { Some(t) => (t, true), None => (self.text.as_str(), self.enter) };
         if let Some(id) = self.id {
@@ -61,19 +87,32 @@ impl Tool for Type {
             let (x, y) = (at.x + at.w / 2, at.y + at.h / 2);
             crate::risk::click(&cx, &w, (x, y), None).await?;
             cx.input()?.send(&cx, &w, json!([{"do":"click","x":x,"y":y},{"do":"wait","ms":60}])).await?;
+            if observe::known(&w).is_some_and(|v| observe::form(&v) && v.els.iter().any(|e| e.id == id && e.kind == "field" && !e.label.is_empty())) { cx.input()?.send(&cx, &w, json!([{"do":"key","keys":"ctrl+a"}])).await? }
             moved();
         }
         crate::risk::text(&cx, &w, text, enter).await?;
+        if let Some(v) = observe::known(&w) && let Some(word) = observe::unread(&cx, &v, text) && !cx.log.lock().unwrap().acts.last().is_some_and(|a| a.tool == "type" && !a.ok && a.args["text"] == self.text.as_str()) {
+            anyhow::bail!("nothing was typed: {word:?} is neither in the request nor on anything read so far. Use what was read, or send it again unchanged if you mean it.{}", observe::notes(&cx, &v))
+        }
+        let fitted = match observe::known(&w).and_then(|v| copied(&w, text, &v.els)) {
+            Some(Err(why)) => anyhow::bail!("nothing was typed: {why}. If you mean it, send it again unchanged"),
+            Some(Ok(t)) => Some(t),
+            None => None,
+        };
+        let text = fitted.as_deref().unwrap_or(text);
         if let Some(why) = slip(&w, text) { anyhow::bail!("nothing was typed: {why}. If you mean it, send it again unchanged") }
         write(&cx, &w, text, enter).await?;
         typed(&w, text, enter);
-        let now = observe::after(&cx, &w).await.0;
-        if !text.is_empty() && !enter && now.ends_with(observe::SAME) {
+        observe::did(&cx, format!("typed {:?}{}", text.chars().take(80).collect::<String>(), if enter { " and pressed Enter" } else { "" }));
+        let mut now = observe::after(&cx, &w).await.0;
+        if !text.is_empty() && !enter && (now.ends_with(observe::SAME) || now.contains(observe::ONLY)) {
             moved();
             let others: Vec<String> = observe::known(&w).map(|v| v.els.iter().filter(|e| Some(e.id) != self.id).map(observe::row).collect()).unwrap_or_default();
             let what = self.id.map_or("Nothing with a cursor there".into(), |id| format!("{id} is not a text field"));
             anyhow::bail!("the text did not show up. {what}, unless it hides its text; give the id of the field, one of these:\n{}", others.join("\n"))
         }
+        let so_far = LAST.lock().unwrap().as_ref().map(|l| l.text.clone());
+        if let Some(next) = so_far.zip(observe::known(&w)).and_then(|(t, v)| ahead(&t, &v.els)) { now += &format!("\nOn screen right after what you typed: {next:?}") }
         let unsent = !enter && observe::known(&w).is_some_and(|v| crate::risk::chat(&v.win));
         Ok(if unsent { format!("{now}\nThis is typed but not sent yet; Return sends it.") } else { now }.into())
     }
@@ -83,6 +122,27 @@ register!(Type);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_follows_the_typed_words_is_said_only_for_text_on_screen() {
+        let el = |kind: &str, label: &str, h: i32| Element { id: 1, kind: kind.into(), label: label.into(), at: dome_core::Rect { x: 0, y: 0, w: 100, h }, sure: 1.0, changed: false };
+        let page = [el("text", "12 wpm", 20), el("text", "make write her it up first be", 35), el("text", "so use of the", 34), el("text", "Privacy", 12)];
+        assert_eq!(ahead("what this make write her it up", &page).as_deref(), Some("first be so use of the"));
+        assert_eq!(ahead("it up first be", &page).as_deref(), Some("so use of the"));
+        assert_eq!(ahead("be so use of the", &page), None);
+        assert_eq!(ahead("see you at one", &[el("btn", "see you at one", 40), el("text", "Send", 40)]), None);
+    }
+    #[test]
+    fn copying_from_the_screen_gets_its_space_and_no_word_is_skipped() {
+        let w = "copying";
+        let el = |label: &str| Element { id: 1, kind: "text".into(), label: label.into(), at: dome_core::Rect { x: 0, y: 0, w: 100, h: 30 }, sure: 1.0, changed: false };
+        let page = [el("have word water had all these"), el("said down go there")];
+        typed(w, "have word water had", false);
+        assert_eq!(copied(w, "all these said", &page), Some(Ok(" all these said".into())));
+        assert_eq!(copied(w, " all these said", &page), None);
+        assert!(copied(w, "said down go", &page).unwrap().unwrap_err().contains("all these"));
+        assert_eq!(copied(w, "said down go", &page), None, "unchanged means it");
+        assert_eq!(copied(w, "something else", &page), None);
+    }
     #[test]
     fn a_first_space_is_questioned_once() {
         let w = "first-space";

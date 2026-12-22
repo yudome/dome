@@ -1,5 +1,6 @@
 use dome_core::{Ctx, Element, Event, Out, Rect, Result, State, Tool, View, register};
 use crate::ids::{find, short};
+use dome_core::agent::Next;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Mutex, time::Duration};
@@ -12,7 +13,7 @@ pub struct Observe { window: Option<String> }
 
 impl Tool for Observe {
     const NAME: &'static str = "observe";
-    const DESC: &'static str = "Look at a window by name or id (default focused): elements with id, kind, label, middle x,y and size wxh inside the window. Ids stay with their element. A * marks what changed since the last look, a ? an unsure reading. A field is an empty wide control, most often for text; an area is a panel, scroll it by its id. No label otherwise means unreadable: say so.";
+    const DESC: &'static str = "Look at a window by name or id (default focused): elements with id, kind, label, middle x,y and size wxh. Ids stay with their element. A * marks what changed, a ? an unsure reading. A field takes text; an area is a panel, scroll it by its id. No label means unreadable: say so.";
     fn say(&self) -> String { "look".into() }
     async fn run(self, cx: Ctx) -> Result<Out> {
         let win = match self.window.as_ref().filter(|w| !w.is_empty()) { Some(w) => Some(find(&cx, w).await?), None => None };
@@ -25,6 +26,69 @@ impl Tool for Observe {
     }
 }
 register!(Observe);
+
+const BROWSERS: &[&str] = &["chrom", "firefox", "helium", "brave", "zen", "librewolf", "vivaldi", "edge", "opera"];
+
+pub async fn named(cx: &Ctx, text: &str) -> Option<String> {
+    let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 3 && !["window", "windows", "home", "html", "default", "with", "this", "that", "from"].contains(w)).map(String::from).collect::<Vec<_>>();
+    let (asked, screen) = (words(text), cx.screen().ok()?);
+    let hits: Vec<_> = screen.windows().await.ok()?.into_iter().filter(|w| words(&format!("{} {}", w.class, w.title)).iter().any(|t| asked.contains(t))).collect();
+    if let [w] = &hits[..] { return Some(short(&w.id)) }
+    if !hits.is_empty() || !asked.iter().any(|w| w == "browser") { return None }
+    let all = screen.windows().await.ok()?;
+    match all.iter().filter(|w| BROWSERS.iter().any(|b| w.class.to_lowercase().contains(b))).collect::<Vec<_>>()[..] { [w] => Some(short(&w.id)), _ => None }
+}
+
+pub const QUICK: dome_core::agent::Quick = dome_core::agent::Quick { sys: "You click for the user. Say what to click next.", lead: "Next I click the one labelled \"", scene, pick, text: "Next I type the text \"", typing, write };
+
+fn typing(cx: &Ctx) -> bool { cx.log.lock().unwrap().did.last().is_some_and(|d| d.starts_with("clicked the field ")) }
+
+fn parts(ask: &str) -> usize { ask.split("\n\n").next().unwrap_or("").to_lowercase().replace(", then ", ",").replace(", and ", ",").replace(" and then ", ",").replace(" then ", ",").replace(" and ", ",").split(',').filter(|p| !p.trim().is_empty()).count() }
+
+fn last_words(cx: &Ctx, ask: &str) -> bool {
+    let log = cx.log.lock().unwrap();
+    let typed = log.did.last().and_then(|d| d.strip_prefix("typed ")).and_then(|d| serde_json::from_str::<String>(d).ok());
+    typed.is_some_and(|t| !t.trim().is_empty() && ask.split("\n\n").next().unwrap_or("").trim_end_matches(|c: char| c.is_whitespace() || ".!'\"".contains(c)).ends_with(t.trim()))
+}
+
+const FIELD: &str = "text field";
+
+fn bare(v: &View) -> Option<&Element> { match v.els.iter().filter(|e| e.kind == "field" && e.label.is_empty() && name(e, &v.els).is_none()).collect::<Vec<_>>()[..] { [e] => Some(e), _ => None } }
+
+pub fn called(e: &Element, v: &View) -> Option<String> { if bare(v).is_some_and(|b| b.id == e.id) { Some(FIELD.into()) } else { name(e, &v.els) } }
+
+pub fn did(cx: &Ctx, what: String) { cx.log.lock().unwrap().did.push(what) }
+
+fn scene(cx: &Ctx) -> Option<String> {
+    let ready = |a: &dome_core::Act| a.ok && ["observe", "mouse", "type"].contains(&a.tool.as_str()) && !useless(&a.out);
+    if !cx.log.lock().unwrap().acts.last().is_some_and(ready) { return None }
+    let v = seen(None).filter(|(task, _)| *task == cx.task)?.1;
+    Some(v.els.iter().filter(|e| !e.label.is_empty() || called(e, &v).is_some()).map(|e| match called(e, &v) { Some(n) => format!("{} {n:?} holding {:?}", e.kind, e.label), None => format!("{} {:?}", e.kind, e.label) }).chain(["finished", "type text", "not here"].map(|w| format!("choice {w:?}"))).collect::<Vec<_>>().join("\n"))
+}
+
+fn names(text: &str, label: &str) -> bool { format!(" {} ", crate::risk::words(text).join(" ")).contains(&format!(" {} ", crate::risk::words(label).join(" "))) }
+
+fn pick(cx: &Ctx, ask: &str, label: &str, sure: f64) -> Option<Next> {
+    let deeds = cx.log.lock().unwrap().did.len();
+    if label == "finished" { return ((sure >= 0.8 || sure >= 0.3 && last_words(cx, ask)) && (parts(ask).max(1)..=6).contains(&deeds)).then_some(Next::End) }
+    if label == "type text" { return (sure >= 0.5 && deeds > 0).then_some(Next::Write) }
+    let v = seen(None).filter(|(task, _)| *task == cx.task && !label.trim().is_empty())?.1;
+    let same: Vec<_> = v.els.iter().filter(|e| e.kind != "area" && (e.label.trim().eq_ignore_ascii_case(label.trim()) || called(e, &v).is_some_and(|n| n.trim().eq_ignore_ascii_case(label.trim())))).collect();
+    let solid: Vec<_> = same.iter().filter(|e| e.kind != "text").collect();
+    let e = match (&solid[..], &same[..]) { ([e], _) => **e, ([], [e]) => *e, _ => return None };
+    let done = cx.log.lock().unwrap().did.iter().any(|d| names(d, label));
+    let shown = v.els.iter().any(|o| o.id != e.id && o.kind == "text" && !o.label.trim().eq_ignore_ascii_case(label.trim()) && names(&o.label, label));
+    if sure < if shown || names(ask, label) && !done { 0.5 } else if done { return None } else { 0.8 } { return None }
+    Some(Next::Do(dome_core::Call { id: String::new(), name: "mouse".into(), args: serde_json::json!({"do": "click", "id": e.id, "window": short(&v.win.id)}) }))
+}
+
+fn write(cx: &Ctx, ask: &str, text: &str, sure: f64) -> Option<dome_core::Call> {
+    let v = seen(None).filter(|(task, _)| *task == cx.task)?.1;
+    let typing = typing(cx);
+    let log = cx.log.lock().unwrap();
+    let fresh = !log.did.iter().any(|d| d.starts_with("typed ") && d.contains(text));
+    (sure >= 0.5 && typing && fresh && !text.trim().is_empty() && names(ask, text) && ask.contains(text)).then(|| dome_core::Call { id: String::new(), name: "type".into(), args: serde_json::json!({"text": text, "id": 0, "window": short(&v.win.id)}) })
+}
 
 async fn others(cx: &Ctx, shown: &str) -> String {
     let all = match cx.screen() { Ok(s) => s.windows().await.unwrap_or_default(), Err(_) => vec![] };
@@ -45,13 +109,36 @@ pub fn row(e: &Element) -> String {
     format!("{}{} {} {:?}{} {},{} {}x{}", e.id, if e.changed { "*" } else { "" }, e.kind, e.label, if e.sure < 0.5 && !e.label.is_empty() { "?" } else { "" }, e.at.center().0, e.at.center().1, e.at.w, e.at.h)
 }
 
-pub fn list(v: &View) -> String { v.els.iter().map(row).collect::<Vec<_>>().join("\n") }
+pub fn list(v: &View) -> String { v.els.iter().map(|e| line(e, &v.els)).collect::<Vec<_>>().join("\n") }
+
+fn line(e: &Element, els: &[Element]) -> String { name(e, els).map_or_else(|| row(e), |n| format!("{} for {n:?}", row(e))) }
+
+pub fn name(e: &Element, els: &[Element]) -> Option<String> {
+    if e.kind == "btn" {
+        if els.iter().filter(|o| o.kind == "btn" && o.label == e.label).count() < 2 { return None }
+        let row: Vec<&str> = els.iter().filter(|o| o.kind == "text" && o.at.x + o.at.w <= e.at.x + 4 && (e.at.y - 6..=e.at.y + e.at.h + 6).contains(&o.at.center().1)).map(|o| o.label.as_str()).collect();
+        return (!row.is_empty()).then(|| row.join(" ").chars().take(80).collect())
+    }
+    let small = ["icon", "checkbox"].contains(&e.kind.as_str()) && e.at.w <= 30 && e.at.h <= 30;
+    if !small && !["field", "dropdown"].contains(&e.kind.as_str()) { return None }
+    let (_, mid) = e.at.center();
+    let level = |o: &&Element| o.id != e.id && o.kind != "area" && o.at.y <= mid && o.at.y + o.at.h >= mid;
+    let words = |o: &&Element| o.kind == "text" && !o.label.is_empty();
+    let right = || els.iter().filter(level).filter(|o| o.at.x >= e.at.x + e.at.w - 4).min_by_key(|o| o.at.x).filter(|o| words(o) && o.at.x - e.at.x - e.at.w < 40);
+    let left = || els.iter().filter(level).filter(|o| o.at.x + o.at.w <= e.at.x + 4).max_by_key(|o| o.at.x + o.at.w).filter(|o| words(o) && e.at.x - o.at.x - o.at.w < 240);
+    let above = || els.iter().filter(|o| words(o) && (o.at.x - e.at.x).abs() < 24 && o.at.y < e.at.y && e.at.y - o.at.y - o.at.h < 24).max_by_key(|o| o.at.y);
+    if small { right() } else { left().or_else(above) }.map(|o| o.label.clone())
+}
 
 pub fn has(label: &str, text: &str) -> bool { label.to_lowercase().contains(&text.to_lowercase()) }
 
 pub async fn take(cx: &Ctx, win: Option<&str>) -> Result<View> {
     cx.emit(Event::State { s: State::Looking });
     let v = cx.screen()?.look(win).await?;
+    {
+        let mut log = cx.log.lock().unwrap();
+        for e in v.els.iter().filter(|e| e.kind == "text" && e.label.chars().count() > 3) { if !log.read.contains(&e.label) { log.read.push(e.label.clone()) } }
+    }
     let mut g = SEEN.lock().unwrap();
     let (cur, map) = g.get_or_insert_with(Default::default);
     *cur = v.win.id.clone();
@@ -59,10 +146,17 @@ pub async fn take(cx: &Ctx, win: Option<&str>) -> Result<View> {
     Ok(v)
 }
 
+fn useless(out: &str) -> bool { out.ends_with(SAME) || out.contains(ONLY) }
+
+pub fn dead(cx: &Ctx, id: Option<u32>) -> bool {
+    let log = cx.log.lock().unwrap();
+    id.is_some() && log.acts.iter().rev().find(|a| !a.reads && !(a.tool == "mouse" && a.out.contains("nothing was done"))).is_some_and(|a| a.ok && a.tool == "mouse" && a.args["do"] == "click" && a.args["id"].as_u64() == id.map(u64::from) && useless(&a.out))
+}
+
 fn idle(cx: &Ctx) -> bool {
     let log = cx.log.lock().unwrap();
     let last: Vec<_> = log.acts.iter().rev().filter(|a| !a.reads).take(3).collect();
-    last.len() == 3 && last.iter().all(|a| a.out.ends_with(SAME))
+    last.len() == 3 && last.iter().all(|a| useless(&a.out))
 }
 
 pub async fn window(cx: &Ctx, w: Option<String>) -> Result<String> {
@@ -81,28 +175,64 @@ pub async fn bounds(cx: &Ctx, win: &str) -> Result<Rect> {
 }
 
 pub async fn fresh(cx: &Ctx, win: &str, id: u32) -> Result<Rect> {
-    let known = seen(Some(win)).and_then(|(_, v)| v.els.into_iter().find(|e| e.id == id)).ok_or_else(|| anyhow::anyhow!("no element {id}; look again"))?;
+    let known = seen(Some(win)).and_then(|(_, v)| v.els.into_iter().find(|e| e.id == id));
     let v = take(cx, Some(win)).await?;
-    match v.els.iter().find(|e| e.id == id) {
+    let Some(known) = known else { anyhow::bail!("no element {id}, nothing was done. Now:\n{}", list(&v)) };
+    match v.els.iter().find(|e| e.id == id).or_else(|| v.els.iter().find(|e| ["field", "dropdown"].contains(&e.kind.as_str()) && e.kind == known.kind && (e.at.x - known.at.x).abs() < 12 && (e.at.y - known.at.y).abs() < 12 && (e.at.w - known.at.w).abs() < 24)) {
         Some(e) => Ok(e.at),
         None => anyhow::bail!("{id} {:?} is not there any more, nothing was done. Now:\n{}", known.label, list(&v)),
     }
 }
 
+pub fn form(v: &View) -> bool { v.els.iter().filter(|e| e.kind == "field" && name(e, &v.els).is_some()).count() > 1 }
+
+pub fn notes(cx: &Ctx, v: &View) -> String {
+    let log = cx.log.lock().unwrap();
+    let mut left = 1200;
+    let mut old: Vec<&str> = log.read.iter().rev().filter(|t| !v.els.iter().any(|e| e.label.contains(t.as_str()))).take_while(|t| { let fits = t.len() < left; left -= t.len().min(left); fits }).map(String::as_str).collect();
+    old.reverse();
+    let mut left = 900;
+    let mut did: Vec<&str> = log.did.iter().rev().take_while(|t| { let fits = t.len() < left; left -= t.len().min(left); fits }).map(String::as_str).collect();
+    did.reverse();
+    let part = |head: &str, all: &[&str], by: &str| if all.is_empty() { String::new() } else { format!("\n{head}: {}", all.join(by)) };
+    part("Read earlier in this task", &old, "; ") + &part("Done so far, in order", &did, ", ")
+}
+
+const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+pub fn unread(cx: &Ctx, v: &View, text: &str) -> Option<String> {
+    let new = crate::risk::words(text);
+    if !form(v) || new.len() > 6 { return None }
+    let log = cx.log.lock().unwrap();
+    let mut shape = false;
+    let ask = log.asks.join("\n");
+    let ask = ask.split_whitespace().filter(|w| !std::mem::replace(&mut shape, ["like", "example", "e.g."].contains(&w.to_lowercase().trim_matches([',', '(', ':'])))).collect::<Vec<_>>().join(" ");
+    let mut known: std::collections::HashSet<String> = log.read.iter().chain([&ask]).chain(v.els.iter().map(|e| &e.label)).flat_map(|t| crate::risk::words(t)).collect();
+    for (i, m) in MONTHS.iter().enumerate() { if known.contains(*m) || known.contains(&m[..3]) { known.insert(format!("{}", i + 1)); } }
+    let bare = |w: &str| if w.bytes().all(|b| b.is_ascii_digit()) { w.trim_start_matches('0').to_string() } else { w.to_string() };
+    let known: std::collections::HashSet<String> = known.iter().map(|w| bare(w)).collect();
+    new.into_iter().find(|w| (w.chars().count() > 2 || w.bytes().all(|b| b.is_ascii_digit())) && !known.contains(&bare(w)))
+}
+
 pub const SAME: &str = "Nothing changed in the window";
+pub const ONLY: &str = "Only the title changed, to ";
 
 pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
     let Some((_, old)) = seen(Some(win)) else { return ("sent. Look to see the result".into(), None) };
-    for wait in [120, 250, 500] {
+    let mut title = old.win.title.clone();
+    for wait in [30, 60, 120, 250, 400] {
         tokio::time::sleep(Duration::from_millis(wait)).await;
         let Ok(v) = take(cx, Some(win)).await else { return ("sent. The window is gone or cannot be seen now".into(), Some(old.win.at)) };
-        if !v.changed && v.win.title == old.win.title { continue }
-        let now: Vec<String> = v.els.iter().filter(|e| e.changed || !old.els.iter().any(|o| o.id == e.id)).map(row).collect();
+        title = v.win.title.clone();
+        if !v.changed { continue }
+        let now: Vec<String> = v.els.iter().filter(|e| e.changed || !old.els.iter().any(|o| o.id == e.id)).map(|e| line(e, &v.els)).collect();
         let gone: Vec<String> = old.els.iter().filter(|o| !v.els.iter().any(|e| e.id == o.id)).map(|o| format!("{} {:?}", o.id, o.label)).collect();
         let title = if v.win.title == old.win.title { String::new() } else { format!(" Title {:?}.", v.win.title) };
         let part = |name: &str, v: &[String], sep: &str| if v.is_empty() { String::new() } else { format!("\n{name}{}", v.join(sep)) };
-        return (format!("sent. The window changed.{title}{}{}", part("", &now, "\n"), part("gone: ", &gone, ", ")), Some(v.win.at));
+        let notes = if gone.len() > 3 { notes(cx, &v) } else { String::new() };
+        return (format!("sent. The window changed.{title}{}{}{notes}", part("", &now, "\n"), part("gone: ", &gone, ", ")), Some(v.win.at));
     }
+    if title != old.win.title { return (format!("sent. {ONLY}{title:?}"), Some(old.win.at)) }
     (format!("sent. {SAME}"), Some(old.win.at))
 }
 
@@ -133,6 +263,80 @@ pub mod tests {
         fn paste<'a>(&'a self, _: &'a Ctx, _: &'a str, t: &'a str) -> BoxFuture<'a, Result<()>> { self.acts.lock().unwrap().push(json!({"paste": t})); Box::pin(async { Ok(()) }) }
     }
     fn el(id: u32, label: &str, x: i32) -> Element { Element { id, kind: "btn".into(), label: label.into(), at: Rect { x, y: 0, w: 10, h: 10 }, sure: 1.0, changed: false } }
+
+    #[test]
+    fn a_dead_click_stays_refused() {
+        let (cx, _) = fake("dead", vec![vec![]]);
+        let act = |out: &str, ok, id: u32| dome_core::Act { tool: "mouse".into(), args: json!({"do":"click","id":id}), out: out.into(), ok, verified: false, denied: false, reads: false, at: 0, ms: 0 };
+        let push = |a| cx.log.lock().unwrap().acts.push(a);
+        push(act(SAME, true, 7));
+        push(act("nothing was done: this same click", false, 7));
+        assert!(dead(&cx, Some(7)) && !dead(&cx, Some(8)), "a refusal does not clear it");
+        push(act("sent. The window changed.", true, 8));
+        assert!(!dead(&cx, Some(7)));
+    }
+
+    #[test]
+    fn a_form_takes_only_what_was_read_or_asked() {
+        let (cx, _) = fake("form", vec![vec![]]);
+        let e = |id, kind: &str, label: &str, x, y, w| Element { id, kind: kind.into(), label: label.into(), at: Rect { x, y, w, h: 30 }, sure: 1.0, changed: false };
+        let v = |els| View { frame: 1, els, changed: true, win: Window::default() };
+        let page = v(vec![e(1, "text", "Merchant", 10, 10, 70), e(2, "field", "", 90, 10, 200), e(3, "text", "Date", 10, 60, 70), e(4, "field", "", 90, 60, 200)]);
+        { let mut log = cx.log.lock().unwrap(); log.read = vec!["Harbor Cafe".into(), "Date: 12 March 2026".into(), "TOTAL 24.30".into()]; log.asks = vec!["write dates like 2026-01-31 and call it March trip".into()]; }
+        for fine in ["Harbor Cafe", "2026-03-12", "24.30", "March trip"] { assert_eq!(unread(&cx, &page, fine), None, "{fine}") }
+        for made_up in ["The Travel Agency", "2026-01-31", "89.50"] { assert!(unread(&cx, &page, made_up).is_some(), "{made_up}") }
+        assert!(notes(&cx, &page).contains("Harbor Cafe; Date: 12 March 2026"));
+        did(&cx, "clicked \"Add expense\"".into());
+        assert!(notes(&cx, &page).ends_with("Done so far, in order: clicked \"Add expense\""));
+        assert_eq!(unread(&cx, &v(vec![]), "anything new"), None, "only in a form");
+    }
+
+    #[test]
+    fn a_control_is_named_by_the_words_beside_it() {
+        let e = |id, kind: &str, label: &str, x, y, w, h| Element { id, kind: kind.into(), label: label.into(), at: Rect { x, y, w, h }, sure: 1.0, changed: false };
+        let els = [e(1, "text", "Merchant", 12, 104, 79, 22), e(2, "field", "", 97, 98, 237, 36), e(3, "text", "Your name", 100, 200, 80, 20), e(4, "field", "Ann", 97, 224, 237, 36),
+            e(5, "icon", "", 20, 300, 18, 18), e(6, "text", "Night light", 46, 299, 80, 20), e(7, "btn", "Save", 200, 300, 80, 30), e(8, "field", "", 97, 500, 237, 36)];
+        let got: Vec<_> = els.iter().map(|x| name(x, &els)).collect();
+        assert_eq!(got.iter().map(Option::as_deref).collect::<Vec<_>>(), [None, Some("Merchant"), None, Some("Your name"), Some("Night light"), None, None, None]);
+        let shop = [e(1, "text", "Tern K1", 27, 151, 70, 22), e(2, "text", "wired", 27, 177, 60, 21), e(3, "btn", "Add", 609, 159, 112, 38), e(4, "text", "Tern K2", 27, 231, 70, 22), e(5, "btn", "Add", 609, 239, 112, 38)];
+        assert_eq!([name(&shop[2], &shop).as_deref(), name(&shop[4], &shop).as_deref()], [Some("Tern K1 wired"), Some("Tern K2")]);
+        assert!(line(&els[1], &els).ends_with("for \"Merchant\""));
+    }
+
+    #[tokio::test]
+    async fn a_quick_click_needs_one_clear_target() {
+        let _g = ONE.lock().await;
+        let text = |id, label: &str| Element { kind: "text".into(), ..el(id, label, 40) };
+        let (cx, _) = fake("quick", vec![vec![el(1, "Save", 0), el(2, "Open", 20), el(3, "Open", 30), text(4, "save"), text(5, "Click: Save"), el(6, "Help", 60)]]);
+        let act = |tool: &str, out: &str| cx.log.lock().unwrap().acts.push(dome_core::Act { tool: tool.into(), args: json!({}), out: out.into(), ok: true, verified: false, denied: false, reads: false, at: 0, ms: 0 });
+        assert!(pick(&cx, "Press save", "Save", 0.9).is_none() && scene(&cx).is_none(), "nothing was looked at");
+        take(&cx, None).await.unwrap();
+        act("observe", "");
+        assert!(scene(&cx).unwrap().starts_with("btn \"Save\"\nbtn \"Open\""));
+        assert!(matches!(pick(&cx, "go", "save", 0.6), Some(Next::Do(c)) if c.args["id"] == 1), "the screen names it");
+        assert!(pick(&cx, "go", "finished", 0.99).is_none() && pick(&cx, "go", "type text", 0.9).is_none(), "nothing was done yet");
+        for none in ["Open", "Cancel", ""] { assert!(pick(&cx, "open cancel", none, 0.99).is_none(), "{none}") }
+        assert!(pick(&cx, "go", "Help", 0.7).is_none() && pick(&cx, "go", "Help", 0.9).is_some(), "one nobody named has to be surer");
+        assert!(pick(&cx, "press help", "Help", 0.6).is_some());
+        did(&cx, "clicked \"Help\"".into());
+        assert!(pick(&cx, "press help", "Help", 0.99).is_none(), "it was done already");
+        assert!(matches!(pick(&cx, "go", "finished", 0.9), Some(Next::End)) && pick(&cx, "go", "finished", 0.7).is_none());
+        assert!(write(&cx, "type hi there", "hi there", 0.9).is_none(), "no field was clicked");
+        did(&cx, "clicked the field \"text field\"".into());
+        assert_eq!(write(&cx, "type hi there", "hi there", 0.9).unwrap().args["text"], "hi there");
+        assert!(write(&cx, "type hi there", "hello", 0.99).is_none(), "only words of the request");
+        did(&cx, "typed \"hi there\"".into());
+        assert!(write(&cx, "type hi there", "hi there", 0.9).is_none(), "not twice");
+        assert!(matches!(pick(&cx, "click it and type hi there.\n\nMemories:\n- x", "finished", 0.4), Some(Next::End)), "the request ends with it");
+        assert!(pick(&cx, "type hi there and save", "finished", 0.4).is_none());
+        assert_eq!(parts("choose 'three' in the dropdown, then click the text field and type hello."), 3);
+        let more = "choose three, press go, click save, then click the field and type hi there";
+        assert!(pick(&cx, more, "finished", 0.95).is_none(), "fewer things were done than asked");
+        act("mouse", &format!("sent. {SAME}"));
+        assert!(scene(&cx).is_none(), "the last action did nothing");
+        act("bash", "");
+        assert!(scene(&cx).is_none(), "only after looking, clicking or typing");
+    }
 
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -169,7 +373,7 @@ pub mod tests {
         assert_eq!(f.acts.lock().unwrap().remove(0), json!({"do":"click","x":45,"y":5,"count":1}), "it moved between the look and the click");
         assert_eq!(o.target, Some(Rect { x: 540, y: 0, w: 10, h: 10 }), "reply bubbles go next to it on the desktop");
         assert_eq!(o.text, "sent. The window changed.\n5 btn \"Really?\" 65,5 10x10\ngone: 2 \"Quit\"");
-        assert!(say(&cx, "mouse", json!({"do":"click","id":2})).await.unwrap_err().to_string().contains("look again"));
+        assert!(say(&cx, "mouse", json!({"do":"click","id":2})).await.unwrap_err().to_string().contains("no element 2"));
         f.looks.lock().unwrap().push(vec![el(9, "Other", 0)]);
         f.looks.lock().unwrap().remove(0);
         assert!(say(&cx, "mouse", json!({"do":"click","id":1})).await.unwrap_err().to_string().contains("nothing was done"));

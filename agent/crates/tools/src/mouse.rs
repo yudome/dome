@@ -12,7 +12,7 @@ enum What { Click, Double, Right, Middle, Hover, Drag, Scroll, Follow, Each }
 #[derive(Deserialize, JsonSchema)]
 pub struct Mouse {
     #[serde(rename = "do")] what: What,
-    id: Option<u32>,
+    #[schemars(required, description = "0 with x,y.")] id: Option<u32>,
     x: Option<i32>, y: Option<i32>,
     #[schemars(description = "Drag end: element id, or to_x and to_y.")] to_id: Option<u32>,
     to_x: Option<i32>, to_y: Option<i32>,
@@ -86,9 +86,11 @@ impl Mouse {
 
 impl Tool for Mouse {
     const NAME: &'static str = "mouse";
-    const DESC: &'static str = "Use the mouse on an element id; x,y only for a spot that is not listed. follow keeps the pointer on a moving element. each keeps clicking everything that looks like id, also new ones, until time is up: for games and repeated buttons.";
+    const DESC: &'static str = "Use the mouse on an element id; x,y only for a spot that is not listed. follow keeps the pointer on a moving element. each clicks everything like id, also new ones, until time is up: for games and repeated buttons.";
     fn say(&self) -> String { format!("{:?} {}", self.what, self.id.map(|i| i.to_string()).unwrap_or_default()).to_lowercase() }
-    async fn run(self, cx: Ctx) -> Result<Out> {
+    async fn run(mut self, cx: Ctx) -> Result<Out> {
+        self.id = self.id.filter(|i| *i > 0);
+        anyhow::ensure!(self.what != What::Click || !observe::dead(&cx, self.id), "nothing was done: this same click changed nothing just now. It may be the wrong thing or already chosen; do something else");
         let w = observe::window(&cx, self.window.clone()).await?;
         if self.what == What::Follow { return self.follow(cx, w).await }
         if self.what == What::Each { return self.each(cx, w).await }
@@ -103,6 +105,8 @@ impl Tool for Mouse {
         let empty = self.id.is_none() && !matches!(self.what, What::Scroll | What::Drag) && observe::known(&w).is_some_and(|v| !v.els.is_empty() && !v.els.iter().any(hit));
         let over = observe::known(&w).and_then(|v| v.els.iter().filter(|e| hit(e)).map(|e| e.at).min_by_key(|r| r.w * r.h)).unwrap_or(at);
         cx.input()?.send(&cx, &w, step(self.what, at.center(), to, (self.dx, self.dy))).await?;
+        let name = observe::known(&w).and_then(|v| v.els.iter().filter(|e| hit(e)).min_by_key(|e| e.at.w * e.at.h).map(|e| match observe::called(e, &v) { Some(n) => format!("the {} {n:?}", e.kind), None if e.label.is_empty() => format!("the {}", e.kind), None => format!("{:?}", e.label) })).unwrap_or_else(|| "a spot".into());
+        observe::did(&cx, format!("{} {name}", match self.what { What::Click => "clicked", What::Double => "double clicked", What::Right => "right clicked", What::Middle => "middle clicked", What::Hover => "pointed at", What::Drag => "dragged", _ => "scrolled" }));
         let (mut text, origin) = observe::after(&cx, &w).await;
         if empty { text = format!("There is nothing listed at {},{}, it was an empty spot; use the id of an element. {text}", at.x, at.y) }
         Ok(Out { text, target: origin.map(|o| Rect { x: over.x + o.x, y: over.y + o.y, ..over }), verified: false })

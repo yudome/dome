@@ -153,14 +153,39 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         Some(args) => args,
         None => { let cmd = command(client, &a.action).await?; if cmd.reads && cmd.args.is_empty() { json!({}) } else { return Ok(cmd.help().to_string().into()) } }
     };
+    if a.action == "audio.volume" && let Some(m) = args.as_object_mut() {
+        if let Some(v) = m.remove("volume") { m.entry("level").or_insert(v); }
+        if let Some(v) = m.get("level").and_then(Value::as_f64).filter(|v| *v > 1.0 && *v <= 100.0) { m.insert("level".into(), (v / 100.0).into()); }
+    }
     let windows = a.action.starts_with("windows.");
     if a.action == "windows.focus" && let Some(m) = args.as_object_mut() && let Some(w) = m.remove("window") { m.insert("focus".into(), w); }
     if windows && let Some(w) = args["focus"].as_str() { args["focus"] = ids::find(cx, w).await?.into() }
+    let want = args.clone();
     Ok(match perform(client, cx, &a.action, args, None).await? {
+        Done::Reply(Reply::Acknowledged) if let Some(now) = took(client, cx, &a.action, &want).await => Out::sure(now),
         Done::Denied => DENIED.into(),
         Done::Reply(Reply::Value(mut v)) => { if windows { ids::each(&mut v, &|s| Ok(ids::short(s)))? } Out::sure(v.to_string()) }
         Done::Reply(Reply::Acknowledged) => "yudaemond accepted the command. That does not show it took effect: check before saying it is done.".into(),
     })
+}
+
+async fn took(client: &Client, cx: &Ctx, action: &str, want: &Value) -> Option<String> {
+    for wait in [40, 120, 300] {
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        match action {
+            "windows.focus" => {
+                let id = want["focus"].as_str()?;
+                if let Some(w) = cx.screen().ok()?.windows().await.ok()?.into_iter().find(|w| w.id == id && w.focused) { return Some(format!("done: {} {:?} has the focus now", ids::short(&w.id), w.title)) }
+            }
+            "audio.volume" if want["id"].is_null() => {
+                let Done::Reply(Reply::Value(v)) = perform(client, cx, "audio.list", json!({}), None).await.ok()? else { return None };
+                let now = v["outputs"].as_array()?.iter().find(|o| o["default"] == true)?["volume"].as_f64()?;
+                if (now - want["level"].as_f64()?).abs() < 0.011 { return Some(format!("done: the volume is {:.0}% now", now * 100.0)) }
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 async fn command(client: &Client, action: &str) -> Result<Command> {

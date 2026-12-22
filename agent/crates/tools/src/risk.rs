@@ -8,11 +8,29 @@ const TERMINALS: &[&str] = &["kitty", "foot", "alacritty", "ghostty", "wezterm",
 const CHATS: &[&str] = &["whatsapp", "telegram", "signal", "discord", "vesktop", "slack", "messenger", "messages", "element", "teams", "instagram", "gmail", "outlook", "thunderbird"];
 const SENDS: &[&str] = &["send", "message", "reply", "enviar", "mensaje"];
 
-fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
+pub fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
 
 fn has(words: &[String], term: &str) -> bool { let t: Vec<&str> = term.split(' ').collect(); words.windows(t.len()).any(|w| w == t) }
 
 fn terms(label: &str) -> Vec<&'static str> { let w = words(label); RISKY.iter().copied().filter(|r| w.len() <= 6 && has(&w, r)).collect() }
+
+fn forbids(ask: &str, term: &str) -> bool {
+    ask.to_lowercase().replace('’', "'").replace("don't", "do not").replace("dont ", "do not ").split(['.', ';', '\n', '!', '?']).any(|s| {
+        let w = words(s);
+        (0..w.len()).any(|i| {
+            let after = if w[i] == "do" && w.get(i + 1).is_some_and(|n| n == "not") { i + 2 } else if ["never", "without", "sin", "no"].contains(&w[i].as_str()) { i + 1 } else { return false };
+            let rest = &w[after.min(w.len())..w.len().min(after + 5)];
+            !rest.first().is_some_and(|f| ["forget", "hesitate", "olvides"].contains(&f.as_str())) && rest.iter().any(|r| *r == term || r.starts_with(term) && r.ends_with("ing"))
+        })
+    })
+}
+
+fn forbidden(cx: &Ctx, terms: &[&'static str]) -> Option<&'static str> {
+    let log = cx.log.lock().unwrap();
+    let ask = log.asks.iter().rev().find(|a| a.lines().next().is_some_and(|l| l.split_whitespace().count() > 2))?;
+    let said = ask.split("\n\n").next().unwrap_or("");
+    terms.iter().copied().find(|t| forbids(said, t))
+}
 
 pub fn risky(label: &str) -> bool { !terms(label).is_empty() }
 
@@ -37,7 +55,9 @@ async fn ask(cx: &Ctx, q: String, about: &[&str]) -> Result<()> {
 pub async fn click(cx: &Ctx, w: &str, at: (i32, i32), to: Option<(i32, i32)>) -> Result<()> {
     let v = view(cx, w).await?;
     let on = |(x, y): (i32, i32)| v.els.iter().filter(|e| x >= e.at.x && y >= e.at.y && x < e.at.x + e.at.w && y < e.at.y + e.at.h && risky(&e.label)).min_by_key(|e| e.at.w * e.at.h);
-    match on(at).or_else(|| to.and_then(on)) { Some(e) => ask(cx, format!("Press {:?} in {}?", e.label, name(&v.win)), &terms(&e.label)).await, None => Ok(()) }
+    let hit = on(at).or_else(|| to.and_then(on));
+    if let Some((e, t)) = hit.and_then(|e| forbidden(cx, &terms(&e.label)).map(|t| (e, t))) { anyhow::bail!("nothing was done: the user said not to {t}, so {:?} is not pressed", e.label) }
+    match hit { Some(e) => ask(cx, format!("Press {:?} in {}?", e.label, name(&v.win)), &terms(&e.label)).await, None => Ok(()) }
 }
 
 fn parts(combo: &str) -> Vec<String> { combo.to_lowercase().split('+').map(|k| k.trim().to_string()).collect() }
@@ -79,6 +99,12 @@ pub async fn text(cx: &Ctx, w: &str, text: &str, enter: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_the_request_forbids_is_seen() {
+        for (ask, term) in [("Save it as a draft. Do not submit it.", "submit"), ("stop there and don't pay", "pay"), ("write it without sending", "send"), ("Never delete it", "delete")] { assert!(forbids(ask, term), "{ask}") }
+        for (ask, term) in [("Do not archive it. Then send it", "send"), ("don't forget to send it", "send"), ("submit it", "submit")] { assert!(!forbids(ask, term), "{ask}") }
+    }
+
     #[test]
     fn labels_are_judged_by_whole_words() {
         for bad in ["Delete", "Send now", "Empty Trash…", "Vaciar papelera", "Pay $20", "Cerrar sesión"] { assert!(risky(bad), "{bad}") }

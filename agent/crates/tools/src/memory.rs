@@ -23,7 +23,7 @@ pub struct Memory {
 
 impl Tool for Memory {
     const NAME: &'static str = "memory";
-    const DESC: &'static str = "Search or save skills, lessons and preferences. No secrets. use reads the steps of a skill before you follow it, so its result counts.";
+    const DESC: &'static str = "Search or save skills, lessons and preferences. No secrets. use reads a skill before you follow it.";
     fn reads(&self) -> bool { matches!(self.what, Do::Search | Do::Use) }
     fn say(&self) -> String { if self.reads() { "remembering".into() } else { "saving a memory".into() } }
     async fn run(self, cx: Ctx) -> Result<Out> {

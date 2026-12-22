@@ -1,7 +1,7 @@
 use dome_core::{Ctx, home};
 use std::path::{Path, PathBuf};
 
-mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk;
+mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk; mod say;
 mod type_text; mod verify; mod wait;
 pub mod daemon;
 pub mod files;
@@ -9,6 +9,10 @@ pub mod open;
 
 pub fn link() {}
 pub use memory::line as memory_line;
+pub use observe::{QUICK, named};
+
+pub const RARE: &[(&str, &str)] = &[("memory", "find or save lessons, skills and preferences"), ("wait", "until something appears or is gone"),
+    ("verify", "check a file, a text or a window"), ("settings", "default and startup apps, themes, wallpaper"), ("vm", "virtual machines"), ("delegate", "coding requests"), ("clipboard", "copy or read it"), ("undo", "take back a file change")];
 
 pub fn path(cx: &Ctx, s: &str) -> PathBuf {
     let s = s.trim();
@@ -103,9 +107,10 @@ mod size {
     #[test]
     fn tool_list_is_compact() {
         let specs: Vec<_> = dome_core::registry().iter().filter(|t| t.spec().name != "bash").chain(&crate::daemon::all()).map(|t| { let s = t.spec(); serde_json::json!({"name": s.name, "description": s.desc, "parameters": s.schema}) }).collect();
-        let n = serde_json::to_string(&specs).unwrap().len();
+        let n = specs.iter().filter(|s| !crate::RARE.iter().any(|r| s["name"] == r.0)).map(|s| s.to_string().len()).sum::<usize>();
         println!("tool list: {} tools, {n} chars (~{} tokens)", specs.len(), n / 4);
-        assert!(n < 9000, "{n}");
+        assert!(n < 6000, "{n}");
+        assert!(specs.iter().find(|s| s["name"] == "memory").unwrap()["parameters"]["properties"]["title"].is_object(), "an input called title stays");
         for name in ["mouse", "keyboard", "type"] {
             let s = specs.iter().find(|s| s["name"] == name).unwrap();
             assert!(s["parameters"]["required"].as_array().unwrap().iter().any(|r| r == "window"), "{s}");
