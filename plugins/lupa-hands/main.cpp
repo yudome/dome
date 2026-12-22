@@ -1,20 +1,6 @@
 #define WLR_USE_UNSTABLE
 
-#include <hyprland/src/plugins/PluginAPI.hpp>
-#include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/devices/IKeyboard.hpp>
-#include <hyprland/src/desktop/state/ViewState.hpp>
-#include <hyprland/src/desktop/view/Popup.hpp>
-#include <hyprland/src/desktop/view/WLSurface.hpp>
-#include <hyprland/src/desktop/view/window/Window.hpp>
-#include <hyprland/src/ipc/s1/S1.hpp>
-#include <hyprland/src/managers/SeatManager.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/protocols/XDGShell.hpp>
-#include <hyprland/src/protocols/core/Compositor.hpp>
-#include <hyprland/src/protocols/core/DataDevice.hpp>
-#include <hyprland/src/protocols/core/Seat.hpp>
-
+#include <any>
 #include <chrono>
 #include <cstring>
 #include <map>
@@ -24,13 +10,32 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
 
+#define private public
+#include <hyprland/src/xwayland/XWayland.hpp>
+#include <hyprland/src/protocols/core/DataDevice.hpp>
+#undef private
+#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/Compositor.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/devices/IKeyboard.hpp>
+#include <hyprland/src/desktop/state/ViewState.hpp>
+#include <hyprland/src/desktop/view/Popup.hpp>
+#include <hyprland/src/desktop/view/WLSurface.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/ipc/s1/S1.hpp>
+#include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
+#include <hyprland/src/managers/XWaylandManager.hpp>
+#include <hyprland/src/protocols/XDGShell.hpp>
+#include <hyprland/src/protocols/core/Compositor.hpp>
+#include <hyprland/src/protocols/core/Seat.hpp>
+
 using Surface = SP<CWLSurfaceResource>;
 
 static HANDLE         handle_ = nullptr;
 static CFunctionHook* grabHook = nullptr;
 static CFunctionHook* dragHook = nullptr;
 static CFunctionHook* wakeHook = nullptr;
-static bool           dragged  = false;
 
 static SP<IDataDevice> (CWLDataDeviceProtocol::*deviceFor)(wl_client*)                            = nullptr;
 static void (CWLDataDeviceProtocol::*sendSelection)(SP<IDataDevice>, SP<IDataSource>) = nullptr;
@@ -41,7 +46,16 @@ static struct {
     std::set<uint32_t>     buttons, keys;
     xkb_keymap*            keymap = nullptr;
     xkb_state*             state  = nullptr;
+    bool                   xTaken = false;
+    bool                   mapped = false;
+    double                 scale  = 1;
 } hand;
+
+static struct {
+    WP<CWLDataSourceResource> source;
+    WP<IDataDevice>           device;
+    WP<CWLSurfaceResource>    surface;
+} carry;
 
 static uint32_t now() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -89,6 +103,117 @@ static void sendMods(const Surface& s) {
     });
 }
 
+static SP<CXWaylandSurface> xOf(const Surface& s) {
+    return s && g_pXWayland && g_pXWayland->m_wm ? g_pXWayland->m_wm->windowForWayland(s) : nullptr;
+}
+
+static void settleX() {
+    const auto conn = g_pXWayland->m_wm->getConnection();
+    free(xcb_get_input_focus_reply(conn, xcb_get_input_focus(conn), nullptr));
+}
+
+static std::vector<SP<CXWaylandSurface>> xPopups(const SP<CXWaylandSurface>& of) {
+    std::vector<SP<CXWaylandSurface>> out;
+    for (const auto& s : g_pXWayland->m_wm->m_surfaces)
+        if (s != of && s->m_overrideRedirect && s->m_mapped && s->m_pid == of->m_pid && s->m_surface)
+            out.push_back(s);
+    return out;
+}
+
+static void raiseX(const Surface& surface) {
+    const auto x = xOf(surface);
+    if (!x)
+        return;
+    if (!x->m_overrideRedirect)
+        x->restackToTop();
+    for (const auto& s : xPopups(x))
+        s->restackToTop();
+    settleX();
+}
+
+static void reenter() {
+    const auto real = g_pSeatManager->m_state.pointerFocus.lock();
+    const auto view = real ? Desktop::View::CWLSurface::fromResource(real) : nullptr;
+    const auto box  = view ? view->getSurfaceBoxGlobal() : std::nullopt;
+    if (!box)
+        return;
+    const auto w     = Desktop::View::CWindow::fromView(view->view());
+    const auto scale = w ? w->backend().surfaceScale() : 1.0;
+    raiseX(real);
+    pointers(real, [&](auto& p) {
+        p->sendEnter(real, (g_pInputManager->getMouseCoordsInternal() - box->pos()) * scale);
+        p->sendFrame();
+    });
+}
+
+static void letGo() {
+    if (const auto device = carry.device.lock())
+        device->sendLeave();
+    if (const auto source = carry.source.lock())
+        source->cancelled();
+    carry = {};
+    reenter();
+}
+
+static void carryTo(const Surface& target, const Vector2D& at) {
+    auto& data = PROTO::data;
+    if (carry.surface.lock() != target) {
+        if (const auto device = carry.device.lock())
+            device->sendLeave();
+        for (const auto& o : data->m_offers)
+            if (o->m_source == carry.source)
+                o->m_dead = true;
+        carry.surface     = target;
+        const auto device = data->dataDeviceForClient(target->client());
+        carry.device      = device;
+        if (!device)
+            return;
+        SP<IDataOffer> offer;
+        if (const auto wl = device->getWayland()) {
+            const auto made = data->m_offers.emplace_back(
+                makeShared<CWLDataOfferResource>(makeShared<CWlDataOffer>(wl->m_resource->client(), wl->m_resource->version(), 0), carry.source.lock()));
+            if (!made->good()) {
+                data->m_offers.pop_back();
+                carry.device.reset();
+                return;
+            }
+            made->m_self = made;
+            offer        = made;
+        } else if (g_pXWayland && g_pXWayland->m_wm)
+            offer = g_pXWayland->m_wm->createX11DataOffer(target, carry.source.lock());
+        if (!offer)
+            return;
+        device->sendDataOffer(offer);
+        if (const auto wl = offer->getWayland())
+            wl->sendData();
+        device->sendEnter(wl_display_next_serial(g_pCompositor->m_wlDisplay), target, at, offer);
+    }
+    if (const auto device = carry.device.lock())
+        device->sendMotion(now(), at);
+}
+
+static void drop() {
+    auto&      data   = PROTO::data;
+    const auto device = carry.device.lock();
+    if (!device || data->dndActive()) {
+        letGo();
+        return;
+    }
+    data->m_dnd.currentSource = carry.source;
+    data->m_dnd.focusedDevice = carry.device;
+    carry                     = {};
+    if (!data->wasDragSuccessful()) {
+        data->abortDrag();
+        return;
+    }
+    const bool x11 = !!device->getX11();
+    device->sendDrop();
+    device->sendLeave();
+    data->cleanupDndState(x11, x11, x11);
+    if (!x11)
+        reenter();
+}
+
 static void leavePointer() {
     const auto old = hand.pointer.lock();
     if (!old)
@@ -97,12 +222,10 @@ static void leavePointer() {
         for (auto b : hand.buttons)
             p->sendButton(now(), b, WL_POINTER_BUTTON_STATE_RELEASED);
         p->sendLeave();
+        p->sendFrame();
     });
-    if (const auto real = g_pSeatManager->m_state.pointerFocus.lock(); same(old, real))
-        if (const auto view = Desktop::View::CWLSurface::fromResource(real))
-            if (const auto box = view->getSurfaceBoxGlobal())
-                pointers(real, [&](auto& p) { p->sendEnter(real, g_pInputManager->getMouseCoordsInternal() - box->pos()); });
-    pointers(old, [](auto& p) { p->sendFrame(); });
+    if (same(old, g_pSeatManager->m_state.pointerFocus.lock()))
+        reenter();
     hand.buttons.clear();
     hand.pointer.reset();
 }
@@ -118,8 +241,22 @@ static void dropKeys() {
     hand.keyboard.reset();
 }
 
+static void focusX(const SP<CXWaylandSurface>& to) {
+    auto& wm = g_pXWayland->m_wm;
+    wm->activateSurface(to, !!to);
+    settleX();
+}
+
+static void unmap() {
+    const auto real = g_pSeatManager->m_keyboard.lock();
+    if (hand.mapped && real)
+        keyboards(hand.keyboard.lock(), [&](auto& k) { k->sendKeymap(real); });
+    hand.mapped = false;
+}
+
 static void leaveKeyboard() {
     const auto old = hand.keyboard.lock();
+    unmap();
     if (old)
         keyboards(old, [&](auto& k) {
             for (auto key : hand.keys)
@@ -127,6 +264,9 @@ static void leaveKeyboard() {
             k->sendMods(0, 0, 0, 0);
             k->sendLeave();
         });
+    if (hand.xTaken && g_pXWayland && g_pXWayland->m_wm)
+        focusX(xOf(g_pSeatManager->m_state.keyboardFocus.lock()));
+    hand.xTaken = false;
     if (const auto real = g_pSeatManager->m_state.keyboardFocus.lock(); same(old, real)) {
         const auto dev = g_pSeatManager->m_keyboard.lock();
         wl_array   none;
@@ -142,6 +282,8 @@ static void leaveKeyboard() {
 }
 
 static void finish() {
+    if (carry.source)
+        letGo();
     leavePointer();
     leaveKeyboard();
 }
@@ -153,7 +295,7 @@ static std::string point(const PHLWINDOW& w, const Vector2D& local) {
     const Vector2D base   = w->getWindowMainSurfaceBox().pos();
     const Vector2D global = base + local;
     Surface        target = hand.pointer.lock();
-    if (hand.buttons.empty() || !target) {
+    if (hand.buttons.empty() || !target || carry.source) {
         Vector2D origin = base;
         target          = main;
         if (const auto head = w->popupHead())
@@ -161,26 +303,40 @@ static std::string point(const PHLWINDOW& w, const Vector2D& local) {
                 target = popup->resource();
                 origin = popup->coordsGlobal();
             }
+        if (const auto x = xOf(main))
+            for (const auto& s : xPopups(x)) {
+                const auto box = CBox{g_pXWaylandManager->xwaylandToWaylandCoords(s->m_geometry.pos()), s->m_geometry.size() / w->backend().surfaceScale()};
+                if (box.containsPoint(global)) {
+                    target = s->m_surface.lock();
+                    origin = box.pos();
+                }
+            }
         if (const auto [sub, inner] = target->at(global - origin, true); sub) {
             origin = global - inner;
             target = sub;
         }
         hand.origin = origin;
     }
-    hand.at = global - hand.origin;
+    hand.at    = global - hand.origin;
+    if (carry.source) {
+        carryTo(target, hand.at);
+        return "";
+    }
+    hand.scale = w->backend().surfaceScale();
     if (hand.pointer.lock() != target) {
         leavePointer();
+        raiseX(target);
         const bool shared = same(target, g_pSeatManager->m_state.pointerFocus.lock());
         if (!pointers(target, [&](auto& p) {
                 if (shared)
                     p->sendLeave();
-                p->sendEnter(target, hand.at);
+                p->sendEnter(target, hand.at * hand.scale);
             }))
             return "no pointer";
         hand.pointer = target;
     }
     pointers(target, [&](auto& p) {
-        p->sendMotion(now(), hand.at);
+        p->sendMotion(now(), hand.at * hand.scale);
         p->sendFrame();
     });
     return "";
@@ -190,12 +346,17 @@ static std::string hold(const PHLWINDOW& w) {
     const auto target = w->resource();
     if (!target)
         return "no surface";
+    unmap();
     if (hand.keyboard.lock() == target)
         return "";
     leaveKeyboard();
     const auto dev = g_pSeatManager->m_keyboard.lock();
     if (!dev || !dev->m_xkbKeymap)
         return "no keymap";
+    if (w->backend().isX11() && g_pXWayland && g_pXWayland->m_wm) {
+        hand.xTaken = true;
+        focusX(xOf(target));
+    }
     const bool shared = same(target, g_pSeatManager->m_state.keyboardFocus.lock());
     wl_array   none;
     wl_array_init(&none);
@@ -273,20 +434,35 @@ class OwnPointer : public IPointer {
 
 static SP<IPointer> own;
 
-static SP<TextKeyboard> keymapFor(const std::vector<uint32_t>& chars) {
+static xkb_keysym_t symFor(uint32_t c) {
+    return c == '\n' ? XKB_KEY_Return : c == '\t' ? XKB_KEY_Tab : xkb_utf32_to_keysym(c);
+}
+
+static SP<TextKeyboard> keymapFor(const std::map<uint32_t, uint32_t>& chars) {
     std::ostringstream codes, syms;
-    for (size_t i = 0; i < chars.size(); ++i) {
-        const auto sym = chars[i] == '\n' ? XKB_KEY_Return : chars[i] == '\t' ? XKB_KEY_Tab : xkb_utf32_to_keysym(chars[i]);
+    for (const auto& [c, code] : chars) {
+        const auto sym = symFor(c);
         char       name[64];
         if (sym == XKB_KEY_NoSymbol || xkb_keysym_get_name(sym, name, sizeof(name)) <= 0)
             return nullptr;
-        codes << "<K" << i << "> = " << i + 9 << ";";
-        syms << "key <K" << i << "> { [ " << name << " ] };";
+        codes << "<K" << code << "> = " << code + 8 << ";";
+        syms << "key <K" << code << "> { [ " << name << " ] };";
     }
-    const std::string text = "xkb_keymap { xkb_keycodes \"lupa\" { minimum = 8; maximum = 255; " + codes.str() +
-        " }; xkb_types \"lupa\" { type \"ONE_LEVEL\" { modifiers = none; level_name[Level1] = \"Any\"; }; }; xkb_compatibility \"lupa\" { interpret Any+AnyOf(all) { action = "
-        "SetMods(modifiers=modMapMods,clearLocks); }; }; xkb_symbols \"lupa\" { " +
-        syms.str() + " }; };";
+    const std::string text = "xkb_keymap { xkb_keycodes \"lupa\" { minimum = 8; maximum = 255; <LFSH> = 50; " + codes.str() +
+        R"( indicator 1 = "Caps Lock"; };
+xkb_types "lupa" {
+    virtual_modifiers NumLock;
+    type "ONE_LEVEL" { modifiers = none; level_name[Level1] = "Any"; };
+    type "TWO_LEVEL" { modifiers = Shift; map[Shift] = Level2; level_name[Level1] = "Base"; level_name[Level2] = "Shift"; };
+    type "ALPHABETIC" { modifiers = Shift+Lock; map[Shift] = Level2; map[Lock] = Level2; level_name[Level1] = "Base"; level_name[Level2] = "Caps"; };
+    type "KEYPAD" { modifiers = Shift+NumLock; map[Shift] = Level2; map[NumLock] = Level2; level_name[Level1] = "Base"; level_name[Level2] = "Number"; };
+};
+xkb_compatibility "lupa" {
+    virtual_modifiers NumLock;
+    interpret Any+AnyOf(all) { action = SetMods(modifiers=modMapMods,clearLocks); };
+    indicator "Caps Lock" { whichModState = locked; modifiers = Lock; };
+};
+xkb_symbols "lupa" { key <LFSH> { [ Shift_L ] }; modifier_map Shift { <LFSH> }; )" + syms.str() + " }; };";
     const int fd = memfd_create("lupa-keymap", MFD_CLOEXEC);
     if (fd < 0)
         return nullptr;
@@ -297,6 +473,40 @@ static SP<TextKeyboard> keymapFor(const std::vector<uint32_t>& chars) {
     return makeShared<TextKeyboard>(text, fd);
 }
 
+static bool typeKeys(const Surface& target, const std::vector<uint32_t>& text) {
+    std::vector<std::pair<uint32_t, bool>> plan;
+    const auto                             shift = codeFor("Shift_L");
+    for (auto c : text) {
+        const auto want = symFor(c);
+        bool       got  = false;
+        for (auto code = xkb_keymap_min_keycode(hand.keymap); code <= xkb_keymap_max_keycode(hand.keymap) && !got; ++code)
+            for (xkb_level_index_t level = 0; level < 2 && !got; ++level) {
+                const auto          layout = xkb_state_key_get_layout(hand.state, code);
+                const xkb_keysym_t* syms   = nullptr;
+                if (layout != XKB_LAYOUT_INVALID && xkb_keymap_key_get_syms_by_level(hand.keymap, code, layout, level, &syms) == 1 && syms[0] == want) {
+                    plan.emplace_back(code, level == 1);
+                    got = true;
+                }
+            }
+        if (!got || !shift)
+            return false;
+    }
+    const auto press = [&](uint32_t code, bool down) {
+        keyboards(target, [&](auto& k) { k->sendKey(now(), code - 8, down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED); });
+        if (xkb_state_update_key(hand.state, code, down ? XKB_KEY_DOWN : XKB_KEY_UP))
+            sendMods(target);
+    };
+    for (const auto& [code, shifted] : plan) {
+        if (shifted)
+            press(shift, true);
+        press(code, true);
+        press(code, false);
+        if (shifted)
+            press(shift, false);
+    }
+    return true;
+}
+
 static std::string type(const PHLWINDOW& w, const std::string& hex) {
     std::vector<uint32_t> text;
     if (hex.empty() || hex.size() % 8)
@@ -305,17 +515,26 @@ static std::string type(const PHLWINDOW& w, const std::string& hex) {
         text.push_back(std::stoul(hex.substr(i, 8), nullptr, 16));
     if (const auto bad = hold(w); !bad.empty())
         return bad;
-    const auto            target = hand.keyboard.lock();
-    std::vector<uint32_t> chars;
-    std::map<uint32_t, uint32_t> code;
-    for (auto c : text)
-        if (code.emplace(c, chars.size() + 1).second)
-            chars.push_back(c);
-    if (chars.size() > 200)
-        return "too many characters";
-    const auto map  = keymapFor(chars);
+    const auto target = hand.keyboard.lock();
+    if (typeKeys(target, text))
+        return "";
+    std::vector<uint32_t> free;
+    for (const auto& [from, to] : {std::pair{2, 13}, {16, 27}, {30, 41}, {43, 53}})
+        for (int code = from; code <= to; ++code)
+            free.push_back(code);
     const auto real = g_pSeatManager->m_keyboard.lock();
-    if (!map || !real)
+    if (!real)
+        return "no keymap";
+    std::map<uint32_t, uint32_t> code;
+    size_t                       used = 0;
+    for (auto c : text)
+        if (!code.contains(c)) {
+            if (c != '\n' && c != '\t' && used == free.size())
+                return "too many characters";
+            code[c] = c == '\n' ? 28 : c == '\t' ? 15 : free[used++];
+        }
+    const auto map = keymapFor(code);
+    if (!map)
         return "cannot type that";
     keyboards(target, [&](auto& k) {
         k->sendKeymap(map);
@@ -324,8 +543,11 @@ static std::string type(const PHLWINDOW& w, const std::string& hex) {
             k->sendKey(now(), code[c], WL_KEYBOARD_KEY_STATE_PRESSED);
             k->sendKey(now(), code[c], WL_KEYBOARD_KEY_STATE_RELEASED);
         }
-        k->sendKeymap(real);
     });
+    hand.mapped = true;
+    if (w->backend().isX11())
+        return "slow";
+    unmap();
     sendMods(target);
     return "";
 }
@@ -343,7 +565,7 @@ static std::string run(const std::string& line) {
     if (verb == "rest") {
         if (userHolds(hand.pointer.lock()) || !hand.buttons.empty())
             leavePointer();
-        if (userHolds(hand.keyboard.lock()) || !hand.keys.empty())
+        if (userHolds(hand.keyboard.lock()) || !hand.keys.empty() || hand.xTaken)
             leaveKeyboard();
         return "ok";
     }
@@ -351,8 +573,6 @@ static std::string run(const std::string& line) {
     const auto w = Desktop::viewState()->query().selector("address:" + addr).runWindow();
     if (!w || !w->mapped())
         return "no window";
-    if (w->backend().isX11())
-        return "x11";
     std::string bad = "unknown step";
     if (verb == "can") {
         std::string need;
@@ -366,6 +586,11 @@ static std::string run(const std::string& line) {
     } else if (verb == "down" || verb == "up") {
         uint32_t button = 0;
         in >> button;
+        if (carry.source) {
+            if (verb == "up")
+                drop();
+            return "ok";
+        }
         const auto target = hand.pointer.lock();
         if (!target)
             return "no pointer";
@@ -378,8 +603,7 @@ static std::string run(const std::string& line) {
             hand.buttons.insert(button);
         else
             hand.buttons.erase(button);
-        bad = !down && dragged ? "drag" : "";
-        dragged = false;
+        bad = "";
     } else if (verb == "scroll") {
         int dx = 0, dy = 0;
         in >> dx >> dy;
@@ -410,7 +634,7 @@ static std::string run(const std::string& line) {
 }
 
 static bool mine(const Surface& s) {
-    return s && !same(s, g_pSeatManager->m_state.keyboardFocus.lock()) && (same(s, hand.pointer.lock()) || same(s, hand.keyboard.lock()));
+    return s && !same(s, g_pSeatManager->m_state.keyboardFocus.lock()) && (same(s, hand.pointer.lock()) || same(s, hand.keyboard.lock()) || same(s, carry.surface.lock()));
 }
 
 static void grab(CXDGShellProtocol* self, SP<CXDGPopupResource> popup) {
@@ -422,9 +646,25 @@ static void grab(CXDGShellProtocol* self, SP<CXDGPopupResource> popup) {
 
 static void drag(CWLDataDeviceProtocol* self, WP<CWLDataSourceResource> source, Surface icon, Surface origin) {
     if (!hand.buttons.empty() && same(origin, hand.pointer.lock())) {
-        if (const auto live = source.lock())
+        const auto live = source.lock();
+        if (live && self->dndActive())
             live->cancelled();
-        dragged = true;
+        else if (live) {
+            const auto from = hand.pointer.lock();
+            const auto at   = hand.at;
+            live->markUsed();
+            live->m_used = true;
+            carry.source = source;
+            self->m_dnd.currentSource = source;
+            pointers(from, [](auto& p) {
+                p->sendLeave();
+                p->sendFrame();
+            });
+            self->m_dnd.currentSource.reset();
+            hand.buttons.clear();
+            hand.pointer.reset();
+            carryTo(from, at);
+        }
         return;
     }
     reinterpret_cast<decltype(&drag)>(dragHook->m_original)(self, source, icon, origin);
