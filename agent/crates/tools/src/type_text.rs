@@ -17,7 +17,11 @@ fn again(before: &str, text: &str) -> Option<String> {
 
 fn slip(w: &str, text: &str) -> Option<String> {
     let mut last = LAST.lock().unwrap();
-    let l = last.as_mut().filter(|l| l.win == w && l.at.elapsed() < Duration::from_secs(60))?;
+    let Some(l) = last.as_mut().filter(|l| l.win == w && l.at.elapsed() < Duration::from_secs(60)) else {
+        if !text.starts_with(' ') || text.trim().is_empty() { return None }
+        *last = Some(Typed { win: w.into(), text: String::new(), held: Some(text.into()), at: Instant::now() });
+        return Some("it starts with a space, but you typed nothing here yet; leave the space out unless there is text before the cursor".into())
+    };
     if l.held.as_deref() == Some(text) { return None }
     let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
     let why = if let Some(same) = again(&l.text, text) { format!("{same:?} was typed just before; send only what comes after it") }
@@ -75,3 +79,18 @@ impl Tool for Type {
     }
 }
 register!(Type);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_first_space_is_questioned_once() {
+        let w = "first-space";
+        assert!(slip(w, " two").unwrap().contains("starts with a space"));
+        assert_eq!(slip(w, " two"), None, "unchanged means it");
+        typed(w, " two", false);
+        assert_eq!(slip(w, " three"), None, "a space between words is right");
+        moved();
+        assert_eq!(slip(w, "two"), None);
+    }
+}
