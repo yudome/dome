@@ -1593,11 +1593,7 @@ test "state merges partial updates and renders the snapshot shape" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
@@ -1695,11 +1691,7 @@ test "memory state parses empty, unicode, 50 items and keeps last when missing" 
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
@@ -1766,11 +1758,7 @@ test "commands stay until a state push omits them or clears them" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
@@ -1816,11 +1804,7 @@ test "caps and invalid state or cursor updates are rejected without changing sta
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
@@ -1925,11 +1909,7 @@ test "catalogue forwards on app state once and again when providers change" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 
 	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-lupa-catalog-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
@@ -1990,11 +1970,7 @@ test "commands forward to the app socket and drop with running false when it is 
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
@@ -2064,11 +2040,7 @@ test "call forwards ui command methods and rejects unknown ones" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
@@ -2162,11 +2134,7 @@ test "supervisor starts a fake lupa, restarts after a crash and stops" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var tmp = std.testing.tmpDir(.{});
 	defer tmp.cleanup();
 	const dir = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
@@ -2224,11 +2192,7 @@ test "supervisor publishes the spawn error" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var tmp = std.testing.tmpDir(.{});
 	defer tmp.cleanup();
 	const log_path = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/serve.log", .{tmp.sub_path});
@@ -2261,11 +2225,7 @@ test "bubbles merge, keep until cleared and validate caps" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 	var hub: Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var lupa: Lupa = .{
 		.allocator = allocator,
 		.io = io,
