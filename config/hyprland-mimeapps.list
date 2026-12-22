@@ -1,4 +1,8 @@
 [Default Applications]
+inode/directory=org.gnome.Nautilus.desktop
+text/html=helium-browser.desktop;helium.desktop
+x-scheme-handler/http=helium-browser.desktop;helium.desktop
+x-scheme-handler/https=helium-browser.desktop;helium.desktop
 video/mp4=oculus.desktop
 video/x-m4v=oculus.desktop
 video/x-matroska=oculus.desktop
