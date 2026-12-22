@@ -7,6 +7,7 @@ const proc = @import("../../lib/sys/proc.zig");
 const sock = @import("../../lib/sys/sock.zig");
 const spoken = @import("../../lib/text/spoken.zig");
 const Settings = @import("../../services/settings.zig").Settings;
+const inputmod = @import("../system/input.zig");
 const shelf = @import("shelf.zig");
 const storemod = @import("../../services/store.zig");
 const fmt = @import("../../lib/text/fmt.zig");
@@ -87,7 +88,7 @@ pub const Lupa = struct {
 	steps: std.ArrayList([]u8) = .empty,
 	bubble: ?Bubble = null,
 	store: ?*storemod.Store = null,
-	hands: ?*const std.atomic.Value(bool) = null,
+	hands: ?*inputmod.Input = null,
 	tab: shelf.Tab = .chat,
 	query: []u8 = &.{},
 	shown: i64 = 0,
@@ -199,7 +200,7 @@ pub const Lupa = struct {
 		self.hear("");
 		_ = speech.listen(.{ .use = .chat, .hold = mode == .hold }, .{ .ctx = self, .run = onChat }) catch |err| {
 			self.fail(switch (err) {
-				error.NoSpeechModel => "Voice needs a speech model: set speechModel and speechVad",
+				error.NoSpeechModel => "Voice needs a speech model: run xmake build lupa-speech and set speechModel",
 				error.MicrophoneBusy => "The microphone is in use",
 				else => "Voice could not start",
 			});
@@ -397,6 +398,7 @@ pub const Lupa = struct {
 				break :blk false;
 			};
 			if (changed and !self.soon()) {
+				self.release();
 				self.hub.publish();
 				self.earLater();
 			}
@@ -410,7 +412,18 @@ pub const Lupa = struct {
 			connection.close();
 		}
 		self.allocator.free(connection.buffer);
+		self.release();
 		self.hub.publish();
+	}
+
+	fn release(self: *Lupa) void {
+		const hands = self.hands orelse return;
+		{
+			self.mutex.lockUncancelable(self.io);
+			defer self.mutex.unlock(self.io);
+			if (self.active() != null) return;
+		}
+		hands.leave();
 	}
 
 	fn soon(self: *Lupa) bool {
@@ -631,7 +644,7 @@ pub const Lupa = struct {
 		try writer.writeAll(",\"model\":");
 		try json.encodeText(writer, self.model);
 		try writer.print(",\"local\":{},\"models\":{f},\"usage\":{f}", .{ self.local, std.json.fmt(self.models.items, .{}), std.json.fmt(.{ .session = self.spent, .today = self.today }, .{}) });
-		try writer.print(",\"steps\":{f},\"control\":{},\"microphone\":{},\"bubble\":", .{ std.json.fmt(if (self.active() != null) self.steps.items[0..self.steps.items.len -| 1] else &.{}, .{}), if (self.hands) |hands| hands.load(.monotonic) else false, ear.use != null });
+		try writer.print(",\"steps\":{f},\"control\":{},\"microphone\":{},\"bubble\":", .{ std.json.fmt(if (self.active() != null) self.steps.items[0..self.steps.items.len -| 1] else &.{}, .{}), if (self.hands) |hands| hands.busy.load(.monotonic) else false, ear.use != null });
 		if (self.bubble) |bubble| {
 			const reply = if (self.turns.items.len > 0) self.turns.items[self.turns.items.len - 1].reply.items else "";
 			try writer.print("{{\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d},\"side\":\"{s}\",\"text\":", .{ bubble.x, bubble.y, bubble.w, bubble.h, bubble.side });

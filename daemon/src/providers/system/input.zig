@@ -24,15 +24,22 @@ pub const Input = struct {
 	stops: std.atomic.Value(u32) = .init(0),
 	mutex: Io.Mutex = .init,
 	busy: std.atomic.Value(bool) = .init(false),
+	hub: *hubmod.Hub,
+	pointer_mutex: Io.Mutex = .init,
+	pointer: ?Pointer = null,
+	reached: std.atomic.Value(bool) = .init(false),
+
+	pub const Shape = enum { left_ptr, hand2, grabbing, xterm };
+	pub const Pointer = struct { x: f64, y: f64, shape: Shape };
 
 	pub const calls = [_]catalog.Call(Input){
 		.{ .spec = .{ .name = "send", .summary = "Run pointer and keyboard steps on the host, inside one window when named", .args = &.{ catalog.opt(catalog.s("window")), catalog.a("steps") }, .safety = .safe }, .run = callSend },
 		.{ .spec = .{ .name = "paste", .summary = "Paste text into a window and give the clipboard back", .args = &.{ catalog.s("window"), catalog.s("text") }, .safety = .safe }, .run = callPaste },
 	};
 
-	pub fn create(allocator: Allocator, io: Io, windows: *windowsmod.Windows, locked: *const std.atomic.Value(bool)) !*Input {
+	pub fn create(allocator: Allocator, io: Io, hub: *hubmod.Hub, windows: *windowsmod.Windows, locked: *const std.atomic.Value(bool)) !*Input {
 		const self = try allocator.create(Input);
-		self.* = .{ .allocator = allocator, .io = io, .windows = windows, .locked = locked };
+		self.* = .{ .allocator = allocator, .io = io, .hub = hub, .windows = windows, .locked = locked };
 		return self;
 	}
 
@@ -40,8 +47,24 @@ pub const Input = struct {
 		return hubmod.Provider.of(Input, "input", self);
 	}
 
-	pub fn render(_: *Input, writer: *Io.Writer) !void {
-		try writer.writeAll("{}");
+	pub fn render(self: *Input, writer: *Io.Writer) !void {
+		self.pointer_mutex.lockUncancelable(self.io);
+		defer self.pointer_mutex.unlock(self.io);
+		try writer.print("{{\"pointer\":{f}}}", .{std.json.fmt(self.pointer, .{})});
+	}
+
+	pub fn leave(self: *Input) void {
+		if (!self.reached.swap(false, .monotonic)) return;
+		self.show(null);
+		self.allocator.free(hypr.request(self.io, self.allocator, "lupa end") catch return);
+	}
+
+	fn show(self: *Input, pointer: ?Pointer) void {
+		self.pointer_mutex.lockUncancelable(self.io);
+		const same = std.meta.eql(self.pointer, pointer);
+		self.pointer = pointer;
+		self.pointer_mutex.unlock(self.io);
+		if (!same) self.hub.publishOne("input");
 	}
 
 	pub fn halt(ctx: *anyopaque) void {
@@ -53,14 +76,14 @@ pub const Input = struct {
 		if (window.len == 0) return error.NoWindow;
 		var steps: std.ArrayList(Step) = .empty;
 		try stepsmod.text(a, &steps, text);
-		try self.perform(a, window, steps.items);
+		try self.perform(a, window, steps.items, false);
 	}
 
 	fn callSend(self: *Input, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		var arena: std.heap.ArenaAllocator = .init(self.allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		try self.perform(a, json.textAt(args, "window"), try a.dupe(Step, try stepsmod.parse(a, json.listAt(args, "steps"))));
+		try self.perform(a, json.textAt(args, "window"), try a.dupe(Step, try stepsmod.parse(a, json.listAt(args, "steps"))), true);
 		return allocator.dupe(u8, "{\"done\":true}");
 	}
 
@@ -80,26 +103,95 @@ pub const Input = struct {
 		var steps: std.ArrayList(Step) = .empty;
 		try stepsmod.chord(a, &steps, if (terminal) &.{ "ctrl", "shift", "v" } else &.{ "ctrl", "v" }, 0);
 		try steps.append(a, .{ .wait = 400 });
-		const result = self.perform(a, window, steps.items);
+		const result = self.perform(a, window, steps.items, true);
 		const restored = clipboard.giveBack(self.io, a, lent, kept) catch false;
 		try result;
 		return std.fmt.allocPrint(allocator, "{{\"done\":true,\"clipboardRestored\":{}}}", .{restored});
 	}
 
-	fn perform(self: *Input, a: Allocator, window: []const u8, steps: []Step) !void {
+	fn perform(self: *Input, a: Allocator, window: []const u8, steps: []Step, apart: bool) !void {
 		if (hypr.locked(self.io, a)) return error.Locked;
 		const stops = self.stops.load(.monotonic);
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
+		if (window.len > 0) {
+			const list = try hypr.clients(self.io, a);
+			const box = try geometry(list, window);
+			try place(steps, box);
+			if (apart and self.reaches(a, window, steps)) return self.reach(a, window, steps, box, onScreen(self.io, a, list, window), stops);
+		}
 		self.busy.store(true, .monotonic);
 		defer self.busy.store(false, .monotonic);
-		if (window.len > 0) {
-			try place(steps, try geometry(try hypr.clients(self.io, a), window));
-			try self.focus(a, window);
-		}
+		if (window.len > 0) try self.focus(a, window);
 		var run: Run = .{ .input = self, .steps = steps, .window = window, .stops = stops, .arena = .init(self.allocator) };
 		defer run.arena.deinit();
 		try service.run(a, steps, try service.area(self.io, a), .{ .ctx = &run, .check = Run.check });
+	}
+
+	fn reaches(self: *Input, a: Allocator, window: []const u8, steps: []const Step) bool {
+		for (steps) |step| if (step == .by) return false;
+		self.tell(a, "can {s}", .{window}) catch return false;
+		return true;
+	}
+
+	fn tell(self: *Input, a: Allocator, comptime what: []const u8, args: anytype) !void {
+		const reply = try hypr.request(self.io, a, try std.fmt.allocPrint(a, "lupa " ++ what, args));
+		if (std.mem.eql(u8, reply, "ok")) return;
+		if (std.mem.eql(u8, reply, "no window")) return error.TargetGone;
+		if (std.mem.eql(u8, reply, "unknown key")) return error.UnknownKey;
+		if (std.mem.eql(u8, reply, "too many characters")) return error.TooManyCharacters;
+		return error.InputFailed;
+	}
+
+	fn reach(self: *Input, a: Allocator, window: []const u8, steps: []const Step, box: [4]f64, visible: bool, stops: u32) !void {
+		errdefer self.tell(a, "end", .{}) catch {};
+		self.reached.store(true, .monotonic);
+		var at = self.resting(box);
+		var held = false;
+		for (steps) |step| {
+			try self.allowed(stops);
+			switch (step) {
+				.move => |to| {
+					try self.tell(a, "move {s} {d} {d}", .{ window, to[0] - box[0], to[1] - box[1] });
+					at = to;
+				},
+				.by => unreachable,
+				.down, .up => |button| {
+					held = step == .down;
+					try self.tell(a, "{t} {s} {d}", .{ step, window, @intFromEnum(button) });
+				},
+				.scroll => |amount| try self.tell(a, "scroll {s} {d} {d}", .{ window, amount[0], amount[1] }),
+				.press, .release => |name| try self.tell(a, "{t} {s} {s}", .{ step, window, name }),
+				.text => |body| try self.tell(a, "text {s} {s}", .{ window, try codepoints(a, body) }),
+				.wait => |ms| {
+					var left = ms;
+					while (left > 0) : (left -= @min(left, 20)) {
+						try self.allowed(stops);
+						sleep.ms(@min(left, 20));
+					}
+				},
+			}
+			const shape: Shape = switch (step) {
+				.down => .hand2,
+				.move => if (held) .grabbing else .left_ptr,
+				.press, .text => .xterm,
+				else => continue,
+			};
+			self.show(if (visible) .{ .x = at[0], .y = at[1], .shape = shape } else null);
+		}
+		try self.tell(a, "rest", .{});
+	}
+
+	fn resting(self: *Input, box: [4]f64) [2]f64 {
+		self.pointer_mutex.lockUncancelable(self.io);
+		defer self.pointer_mutex.unlock(self.io);
+		if (self.pointer) |was| if (was.x >= box[0] and was.y >= box[1] and was.x < box[0] + box[2] and was.y < box[1] + box[3]) return .{ was.x, was.y };
+		return .{ box[0] + box[2] / 2, box[1] + box[3] / 2 };
+	}
+
+	fn allowed(self: *Input, stops: u32) !void {
+		if (self.stops.load(.monotonic) != stops) return error.Cancelled;
+		if (self.locked.load(.monotonic)) return error.Locked;
 	}
 
 	fn focus(self: *Input, arena: Allocator, window: []const u8) !void {
@@ -167,6 +259,31 @@ fn geometry(list: []const json.Value, window: []const u8) ![4]f64 {
 	return error.TargetGone;
 }
 
+fn codepoints(arena: Allocator, body: []const u8) ![]const u8 {
+	var out: std.ArrayList(u8) = .empty;
+	var it = (try std.unicode.Utf8View.init(body)).iterator();
+	while (it.nextCodepoint()) |point| try out.print(arena, "{x:0>8}", .{point});
+	return out.items;
+}
+
+fn onScreen(io: Io, arena: Allocator, list: []const json.Value, window: []const u8) bool {
+	const parsed = json.parse(arena, hypr.request(io, arena, "j/monitors") catch return false) catch return false;
+	if (parsed.value != .array) return false;
+	return shownOn(parsed.value.array.items, list, window);
+}
+
+fn shownOn(monitors: []const json.Value, list: []const json.Value, window: []const u8) bool {
+	const own = for (list) |client| {
+		if (std.mem.eql(u8, json.textAt(client, "address"), window)) break client;
+	} else return false;
+	if (json.flag(own, "pinned")) return true;
+	const home = json.integer(json.field(json.field(own, "workspace") orelse return false, "id"));
+	for (monitors) |monitor| for ([_][]const u8{ "activeWorkspace", "specialWorkspace" }) |key| {
+		if (json.field(monitor, key)) |space| if (home != 0 and json.integer(json.field(space, "id")) == home) return true;
+	};
+	return false;
+}
+
 fn covered(list: []const json.Value, window: []const u8, at: [2]f64) bool {
 	const mine = for (list, 0..) |client, index| {
 		if (std.mem.eql(u8, json.textAt(client, "address"), window)) break index;
@@ -232,4 +349,15 @@ test "points stay inside their window and a missing one is refused" {
 	var outside = [_]Step{.{ .move = .{ 200, 0 } }};
 	try std.testing.expectError(error.OutsideWindow, place(&outside, box));
 	try std.testing.expectError(error.TargetGone, geometry(list, "0x2"));
+}
+
+test "Lupa's pointer shows only over a window that is on screen, and text goes out as code points" {
+	var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const list = (try json.parse(a, "[{\"address\":\"0x1\",\"workspace\":{\"id\":1}},{\"address\":\"0x2\",\"workspace\":{\"id\":2}},{\"address\":\"0x3\",\"pinned\":true,\"workspace\":{\"id\":2}}]")).value.array.items;
+	const monitors = (try json.parse(a, "[{\"activeWorkspace\":{\"id\":1},\"specialWorkspace\":{\"id\":0}}]")).value.array.items;
+	try std.testing.expect(shownOn(monitors, list, "0x1") and shownOn(monitors, list, "0x3"));
+	try std.testing.expect(!shownOn(monitors, list, "0x2") and !shownOn(monitors, list, "0x9"));
+	try std.testing.expectEqualStrings("00000061000000f10000000a", try codepoints(a, "a\u{f1}\n"));
 }

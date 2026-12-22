@@ -623,10 +623,10 @@ fn run(io: std.Io) !void {
 	context.actions = try actions.Actions.create(allocator, io, hub, .{ .ctx = context, .state = targetState }, .{ .ctx = context, .of = targetOf });
 	try hub.add(context.actions.provider());
 
-	const input_provider = try host_input.Input.create(allocator, io, windows_provider, &lockscreen_provider.locked);
+	const input_provider = try host_input.Input.create(allocator, io, hub, windows_provider, &lockscreen_provider.locked);
 	try hub.add(input_provider.provider());
 	context.actions.halt = .{ .ctx = input_provider, .run = host_input.Input.halt };
-	lupa_provider.hands = &input_provider.busy;
+	lupa_provider.hands = input_provider;
 	const ears = try allocator.create(speech_service.Speech);
 	ears.* = .{ .allocator = allocator, .io = io };
 	try ears.start();
