@@ -165,7 +165,7 @@ pub const Lupa = struct {
 	}
 
 	fn callModel(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
-		const name = json.textAt(args, "name");
+		const name = if (args == .string) args.string else json.textAt(args, "name");
 		if (name.len == 0) return error.NoModel;
 		try self.connect();
 		try self.write(allocator, .{ .model = name });
@@ -173,7 +173,7 @@ pub const Lupa = struct {
 	}
 
 	fn callLoad(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
-		const name = json.textAt(args, "name");
+		const name = if (args == .string) args.string else json.textAt(args, "name");
 		if (name.len == 0) return error.NoModel;
 		try self.connect();
 		try self.write(allocator, .{ .load = name });
