@@ -23,6 +23,10 @@ xmake build yudaemond-headless
 first=$(stat -c %y "$daemon")
 xmake build yudaemond-headless
 test "$first" = "$(stat -c %y "$daemon")"
+mkdir -p daemon/src/c
+printf 'int probe(void) { return 1; }\n' >daemon/src/c/clockshim.c
+xmake build yudaemond-headless
+test "$first" = "$(stat -c %y "$daemon")"
 touch -r daemon/src/headless.zig timestamp
 sed -i 's/one/two/' daemon/src/headless.zig
 touch -r timestamp daemon/src/headless.zig
