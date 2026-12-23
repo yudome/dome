@@ -18,6 +18,18 @@ pub fn long(id: &str) -> Result<String> {
     IDS.lock().unwrap().get(n.wrapping_sub(1)).cloned().ok_or_else(|| anyhow::anyhow!("no window {id}; look again"))
 }
 
+pub async fn front(cx: &Ctx, name: &str) -> Result<String> {
+    match find(cx, name).await {
+        Err(e) if e.to_string().starts_with(SEVERAL) => {
+            let has = |s: &str| s.to_lowercase().contains(&name.to_lowercase());
+            cx.screen()?.windows().await?.into_iter().find(|w| w.focused && (has(&w.class) || has(&w.title))).map(|w| w.id).ok_or(e)
+        }
+        found => found,
+    }
+}
+
+pub const SEVERAL: &str = "several windows have that name, use an id";
+
 pub async fn find(cx: &Ctx, name: &str) -> Result<String> {
     let id = long(name)?;
     if id.starts_with("0x") { return Ok(id) }
@@ -26,7 +38,7 @@ pub async fn find(cx: &Ctx, name: &str) -> Result<String> {
         Ok(w) => Ok(w.id),
         Err(e) => {
             let open = screen.windows().await?.iter().map(|w| format!("{} {:?} {}", short(&w.id), w.title, w.class)).collect::<Vec<_>>().join(", ");
-            anyhow::bail!("{}: {name:?}. Open: {open}", if e.to_string().contains("SeveralWindows") { "several windows have that name, use an id" } else { "no such window" })
+            anyhow::bail!("{}: {name:?}. Open: {open}", if e.to_string().contains("SeveralWindows") { SEVERAL } else { "no such window" })
         }
     }
 }

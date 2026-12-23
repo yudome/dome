@@ -8,6 +8,11 @@ use yudae_client::{Client, Reply};
 #[derive(Clone, Deserialize)]
 struct Args { path: Option<String>, text: Option<String>, window: Option<String>, #[serde(default)] gone: bool }
 
+fn confirmed(acts: &[dome_core::Act], path: &str) -> bool { acts.iter().any(|x| x.tool == "verify" && x.out == YES && x.args["path"] == path && x.args["text"].is_string() && x.args["gone"] != true) }
+
+const YES: &str = "yes, verified";
+const NO: &str = "no, it is not so";
+
 pub struct Verify(Arc<Client>);
 
 impl Verify { pub fn new(sock: PathBuf) -> Self { Verify(Arc::new(Client::new(sock))) } }
@@ -42,7 +47,19 @@ impl DynTool for Verify {
                 let w = crate::ids::long(a.window.as_deref().unwrap_or_default())?;
                 cx.screen()?.windows().await?.iter().any(|x| x.id == w || observe::has(&x.class, &w) || observe::has(&x.title, &w))
             };
-            Ok(if there != a.gone { dome_core::Out::sure("yes, verified") } else { "no, it is not so".into() })
+            let known = !a.gone && a.path.as_deref().is_some_and(|p| confirmed(&cx.log.lock().unwrap().acts, p));
+            Ok(if there != a.gone { dome_core::Out::sure(YES) } else if known { format!("{NO}. Other text you checked is in this file, so it was written; an app may write this one in its own words. Check it on the window or leave it").into() } else { NO.into() })
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_found_text_counts_for_its_file() {
+        let act = |args: Value, out: &str| [dome_core::Act { tool: "verify".into(), args, out: out.into(), ok: true, verified: false, denied: false, reads: true, at: 0, ms: 0 }];
+        assert!(confirmed(&act(json!({"path":"a","text":"x"}), YES), "a"));
+        for (args, out, path) in [(json!({"path":"a","text":"x"}), NO, "a"), (json!({"path":"a","text":"x"}), YES, "b"), (json!({"path":"a"}), YES, "a"), (json!({"path":"a","text":"x","gone":true}), YES, "a")] { assert!(!confirmed(&act(args, out), path)) }
     }
 }

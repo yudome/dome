@@ -1,11 +1,26 @@
 use crate::observe;
 use dome_core::{Ctx, Out, Result, Tool, register};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Keyboard { keys: Vec<String>, #[schemars(description = "Hold, ms.")] #[serde(default)] hold: u32, #[schemars(required)] window: Option<String> }
+pub struct Keyboard { #[serde(deserialize_with = "chords")] keys: Vec<String>, #[schemars(description = "Hold, ms.")] #[serde(default)] hold: u32, #[schemars(required)] window: Option<String> }
+
+fn chords<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> { Vec::deserialize(d).map(joined) }
+
+fn joined(keys: Vec<String>) -> Vec<String> {
+    let held = |k: &str| k.split('+').all(|p| ["ctrl", "control", "shift", "alt", "super"].contains(&p.trim().to_lowercase().as_str()));
+    keys.into_iter().fold(vec![], |mut out: Vec<String>, k| {
+        match out.last_mut() { Some(last) if held(last) => { last.push('+'); last.push_str(&k) } _ => out.push(k) }
+        out
+    })
+}
+
+fn step(k: &str, hold: u32) -> serde_json::Value {
+    let sign = match k { "asterisk" => "*", "plus" => "+", _ => k };
+    if hold == 0 && sign.len() == 1 && sign.chars().all(|c| c.is_ascii_punctuation()) { json!({"do":"text","text":sign}) } else { json!({"do":"key","keys":k,"hold":hold}) }
+}
 
 impl Tool for Keyboard {
     const NAME: &'static str = "keyboard";
@@ -24,12 +39,12 @@ impl Tool for Keyboard {
                 observe::after(&cx, &w).await;
             }
             crate::risk::key(&cx, &w, k).await?;
-            steps.push(json!({"do":"key","keys":k,"hold":self.hold}));
+            steps.push(step(k, self.hold));
         }
         cx.input()?.send(&cx, &w, steps.into()).await?;
         let mut now = observe::after(&cx, &w).await.0;
         if self.keys.iter().any(|k| k.eq_ignore_ascii_case("ctrl+s")) && let Ok(list) = cx.screen()?.windows().await && let Some(win) = list.iter().find(|x| x.id == w)
-            && let Some(p) = crate::daemon::written(begun, &win.title).await { now = format!("Saved: {p} was written just now.\n{now}") }
+            && let Some(p) = crate::daemon::written(begun, &win.title).await { now = format!("{p}\n{now}") }
         let copies = self.keys.iter().any(|k| ["ctrl+c", "ctrl+x", "ctrl+insert", "ctrl+shift+c"].contains(&k.to_lowercase().as_str()));
         Ok(match if copies { crate::daemon::copied(begun).await } else { None } {
             Some(Some(0)) => format!("The app copied an empty text, trying again will not help. If the text is on the screen, put it on the clipboard with clipboard do=copy. {now}"),
@@ -40,3 +55,22 @@ impl Tool for Keyboard {
     }
 }
 register!(Keyboard);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_held_key_joins_the_next_one() {
+        let keys = |k: &str| serde_json::from_value::<Keyboard>(json!({"keys": k.split(' ').collect::<Vec<_>>(), "window": null})).unwrap().keys.join(" ");
+        assert_eq!(keys("ctrl h"), "ctrl+h");
+        assert_eq!(keys("Ctrl shift s Return"), "Ctrl+shift+s Return");
+        assert_eq!(keys("ctrl+a Delete"), "ctrl+a Delete");
+        assert_eq!(keys("Down alt"), "Down alt");
+    }
+
+    #[test]
+    fn a_sign_that_needs_shift_is_typed() {
+        for k in ["*", "asterisk"] { assert_eq!(step(k, 0), json!({"do":"text","text":"*"})) }
+        for k in ["ctrl+plus", "5", "Return"] { assert_eq!(step(k, 0)["do"], "key", "{k}") }
+    }
+}

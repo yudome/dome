@@ -10,7 +10,13 @@ pub enum About { #[default] AskedFor, NotDone, DoneReport }
 pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: About }
 
 fn finished(cx: &Ctx) -> Result<()> {
-    let last = cx.log.lock().unwrap().acts.iter().rev().find(|a| !a.reads).map(|a| a.ok);
+    let last = {
+        let log = cx.log.lock().unwrap();
+        let mut acts = log.acts.iter().rev().filter(|a| !a.reads);
+        let last = acts.next();
+        let note = last.is_some_and(|a| !a.ok && a.tool == "memory" && ["skill", "lesson"].contains(&a.args["kind"].as_str().unwrap_or("")));
+        if note { acts.find(|a| a.tool != "memory").or(last) } else { last }.map(|a| a.ok)
+    };
     anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done yet; use say to answer" } else { "the last step did not work; do it another way or say what was not done" });
     anyhow::ensure!(!crate::observe::idled(cx), "the last step changed nothing; check it, do it another way or say what was not done");
     Ok(())
@@ -61,5 +67,13 @@ mod tests {
         assert!(run(&cx, "done", json!({})).await.is_err(), "it changed nothing");
         act(false);
         assert!(run(&cx, "done", json!({})).await.is_err());
+        let note = |kind: &str| cx.log.lock().unwrap().acts.push(dome_core::Act { tool: "memory".into(), args: json!({"kind": kind}), out: String::new(), ok: false, verified: false, denied: false, reads: false, at: 0, ms: 0 });
+        note("lesson");
+        assert!(run(&cx, "done", json!({})).await.is_err(), "the step before the note failed");
+        act(true);
+        note("lesson");
+        assert!(run(&cx, "done", json!({})).await.is_ok(), "her own note is not the job");
+        note("preference");
+        assert!(run(&cx, "done", json!({})).await.is_err(), "the user asked for that one");
     }
 }

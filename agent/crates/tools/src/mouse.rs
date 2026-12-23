@@ -13,6 +13,7 @@ enum What { Click, Double, Right, Middle, Hover, Drag, Scroll, Follow, Each }
 pub struct Mouse {
     #[serde(rename = "do")] what: What,
     #[schemars(required, description = "0 with x,y.")] id: Option<u32>,
+    #[schemars(description = "Only this word in it.")] word: Option<String>,
     x: Option<i32>, y: Option<i32>,
     #[schemars(description = "Drag end, or to_x, to_y.")] to_id: Option<u32>,
     to_x: Option<i32>, to_y: Option<i32>,
@@ -29,6 +30,12 @@ async fn spot(cx: &Ctx, w: &str, id: Option<u32>, x: Option<i32>, y: Option<i32>
         (None, Some(x), Some(y)) => Ok(Rect { x, y, w: 1, h: 1 }),
         _ => anyhow::bail!("give id or x and y"),
     }
+}
+
+fn inside(line: Rect, label: &str, word: &str) -> Option<Rect> {
+    let at = label.match_indices(word).find(|(i, m)| !label[..*i].ends_with(char::is_alphanumeric) && !label[i + m.len()..].starts_with(char::is_alphanumeric)).map(|m| m.0).or_else(|| label.find(word))?;
+    let (all, before, len) = (label.chars().count() as i32, label[..at].chars().count() as i32, word.chars().count() as i32);
+    (len > 0).then(|| Rect { x: line.x + line.w * before / all, w: (line.w * len / all).max(1), ..line })
 }
 
 fn step(what: What, at: (i32, i32), to: Option<(i32, i32)>, d: (i32, i32)) -> Value {
@@ -86,7 +93,7 @@ impl Mouse {
 
 impl Tool for Mouse {
     const NAME: &'static str = "mouse";
-    const DESC: &'static str = "Mouse on an element id; x,y only for an unlisted spot. follow keeps the pointer on a moving element. each clicks everything like id, also new ones, until time is up: for games.";
+    const DESC: &'static str = "Mouse on an element id; x,y only for an unlisted spot. follow keeps the pointer on a moving element. each clicks all like id, new ones too, until time is up.";
     fn say(&self) -> String { format!("{:?} {}", self.what, self.id.map(|i| i.to_string()).unwrap_or_default()).to_lowercase() }
     async fn run(mut self, cx: Ctx) -> Result<Out> {
         self.id = self.id.filter(|i| *i > 0);
@@ -98,6 +105,13 @@ impl Tool for Mouse {
             let r = observe::bounds(&cx, &w).await?;
             Rect { x: 0, y: 0, w: r.w, h: r.h }
         } else { spot(&cx, &w, self.id, self.x, self.y).await? };
+        let at = match (self.id, self.word.as_deref().filter(|t| !t.is_empty())) {
+            (Some(id), Some(word)) => {
+                let label = observe::known(&w).and_then(|v| v.els.into_iter().find(|e| e.id == id)).map(|e| e.label).unwrap_or_default();
+                inside(at, &label, word).ok_or_else(|| anyhow::anyhow!("nothing was done: {word:?} is not in {id} {label:?}"))?
+            }
+            _ => at,
+        };
         let to = if self.what == What::Drag { Some(spot(&cx, &w, self.to_id, self.to_x, self.to_y).await?.center()) } else { None };
         if !matches!(self.what, What::Hover | What::Scroll) { crate::risk::click(&cx, &w, at.center(), to).await? }
         if !matches!(self.what, What::Hover | What::Scroll) { crate::type_text::moved() }
@@ -113,3 +127,15 @@ impl Tool for Mouse {
     }
 }
 register!(Mouse);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_word_is_found_inside_its_line() {
+        let line = Rect { x: 100, y: 10, w: 140, h: 20 };
+        assert_eq!(inside(line, "let total = 0;", "total"), Some(Rect { x: 140, y: 10, w: 50, h: 20 }));
+        assert_eq!(inside(line, "subtotal total", "total").unwrap().x, 190, "a whole word goes first");
+        assert_eq!(inside(line, "let total = 0;", "sum"), None);
+    }
+}

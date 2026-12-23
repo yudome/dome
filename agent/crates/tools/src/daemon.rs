@@ -3,7 +3,7 @@ use dome_core::{agent::DENIED, Ctx, DynTool, Input, Out, Result, Run, Spec, Tier
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::{SystemTime, UNIX_EPOCH}};
 use yudae_client::{Client, Command, Op, Reply};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -151,18 +151,53 @@ fn named(title: &str) -> Vec<String> {
     bare.split(" - ").filter_map(|p| p.trim().rsplit('/').next()).map(|n| n.trim_end_matches(')').trim()).filter(|n| n.rsplit_once('.').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains(' '))).map(Into::into).collect()
 }
 
-pub async fn written(since: u64, title: &str) -> Option<String> {
-    let client = Client::new(socket());
-    let cat = client.commands().await.ok()?;
-    let (search, info) = (cat.commands.get("files.search")?, cat.commands.get("files.info")?);
+async fn paths(client: &Client, search: &Command, title: &str) -> Vec<String> {
     let mut paths = vec![];
     for n in named(title) {
         let Ok(Reply::Value(v)) = client.call(search, &json!({"query": n, "limit": 20})).await else { continue };
         paths.extend(v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| p.rsplit('/').next() == Some(&n)).map(String::from));
     }
+    paths
+}
+
+pub fn keep(cx: &Ctx, title: &str) {
+    static KEPT: Mutex<(String, Vec<String>)> = Mutex::new((String::new(), vec![]));
+    let names = named(title);
+    {
+        let mut kept = KEPT.lock().unwrap();
+        if kept.0 != cx.task { *kept = (cx.task.clone(), vec![]) }
+        if names.is_empty() || kept.1.contains(&names[0]) { return }
+        kept.1.push(names[0].clone());
+    }
+    let title = title.to_string();
+    tokio::spawn(async move {
+        let client = Client::new(socket());
+        let Ok(cat) = client.commands().await else { return };
+        let (Some(search), Some(changed)) = (cat.commands.get("files.search"), cat.commands.get("files.changed")) else { return };
+        for p in paths(&client, search, &title).await.iter().take(4) { client.call(changed, &json!({"path": p, "keep": true})).await.ok(); }
+    });
+}
+
+fn lines(v: &Value) -> Option<String> {
+    let side = |k: &str, sign: char| v[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(|l| if l.trim().is_empty() { format!("{sign} (an empty line)") } else { format!("{sign} {:?}", l.chars().take(160).collect::<String>()) }).collect::<Vec<_>>();
+    let all = [side("removed", '-'), side("added", '+')].concat();
+    if all.is_empty() { return None }
+    let more = v["more"].as_u64().filter(|n| *n > 0).map(|n| format!("\n({n} more)")).unwrap_or_default();
+    Some(format!("Changed in the file since you started, from line {}:\n{}{more}", v["line"], all.join("\n")))
+}
+
+pub async fn written(since: u64, title: &str) -> Option<String> {
+    let client = Client::new(socket());
+    let cat = client.commands().await.ok()?;
+    let (search, info) = (cat.commands.get("files.search")?, cat.commands.get("files.info")?);
+    let paths = paths(&client, search, title).await;
     for _ in 0..5 {
         for p in &paths {
-            if let Ok(Reply::Value(v)) = client.call(info, &json!({"path": p})).await && v["changed"].as_u64().is_some_and(|at| at >= since) { return Some(p.clone()) }
+            if let Ok(Reply::Value(v)) = client.call(info, &json!({"path": p})).await && v["changed"].as_u64().is_some_and(|at| at >= since) {
+                let told = match cat.commands.get("files.changed") { Some(c) => client.call(c, &json!({"path": p})).await.ok(), None => None };
+                let told = match told { Some(Reply::Value(v)) => lines(&v), _ => None };
+                return Some(format!("Saved: {p} was written just now.{}", told.map(|t| format!(" {t}")).unwrap_or_default()))
+            }
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
@@ -256,7 +291,7 @@ pub async fn perform(client: &Client, cx: &Ctx, action: &str, mut args: Value, q
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Mutex, time::Duration};
+    use std::time::Duration;
     use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::UnixListener};
 
     fn entry(name: &str, args: Value, safety: &str, hidden: bool) -> Value { json!({"name":name,"summary":name,"args":args,"safety":safety,"hidden":hidden}) }
@@ -269,7 +304,14 @@ mod tests {
         assert!(named("Settings - Mozilla Firefox").is_empty());
     }
 
-        fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {
+    #[test]
+    fn a_save_tells_the_lines_it_changed() {
+        let v = json!({"line":2,"removed":[],"added":["","555"],"more":0});
+        assert_eq!(lines(&v).unwrap(), "Changed in the file since you started, from line 2:\n+ (an empty line)\n+ \"555\"");
+        assert!(lines(&json!({"line":3,"removed":[],"added":[],"more":0})).is_none());
+    }
+
+    fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {
         let (l, seen) = (UnixListener::bind(sock).unwrap(), Arc::new(Mutex::new(vec![])));
         let log = seen.clone();
         tokio::spawn(async move { loop {
