@@ -1000,11 +1000,24 @@ fn distro(name: []const u8, games: []const u8, data: []const u8) void {
     check(fmt("{s}'s fortune runs and prints a fortune", .{name}), f.code == 0 and std.mem.trim(u8, f.out, " \n").len > 0);
     check(fmt("{s}'s fortune misses no shared library", .{name}), !has(out(&.{ "ldd", fortune }), "not found"));
     o = out(&.{ "m", "-y", "install", fmt("{s}/sl", .{name}) });
-    checkLog(fmt("{s} sl installed", .{name}), code(&.{ "pacman", "-Q", "sl" }) == 0, o);
-    var mixed = false;
-    for ([_][]const u8{ "debian", "ubuntu", "fedora" }) |other| mixed = mixed or (!std.mem.eql(u8, other, name) and (has(o, fmt("{s} (deb repo)", .{other})) or has(o, fmt("{s} (rpm repo)", .{other}))));
-    check(fmt("{s}'s chain takes nothing from the other distros", .{name}), !mixed);
-    check(fmt("{s}'s sl misses no shared library", .{name}), !has(out(&.{ "ldd", fmt("{s}sl", .{games}) }), "not found"));
-    _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
-    check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
+    const sl_installed = code(&.{ "pacman", "-Q", "sl" }) == 0;
+    if (eql(u8, name, "ubuntu")) {
+        checkLog("ubuntu's sl is refused because Arch's libtinfo lacks NCURSES6_TINFO_6.6.current", !sl_installed and has(o, "can't install sl") and has(o, "libtinfo.so.6") and has(o, "NCURSES6_TINFO_6.6.current") and has(o, "ncurses") and has(o, "newer than Arch") and code(&.{ "pacman", "-Q", "libncurses6" }) != 0, o);
+    } else {
+        checkLog(fmt("{s} sl installed", .{name}), sl_installed, o);
+        var mixed = false;
+        for ([_][]const u8{ "debian", "ubuntu", "fedora" }) |other| mixed = mixed or (!std.mem.eql(u8, other, name) and (has(o, fmt("{s} (deb repo)", .{other})) or has(o, fmt("{s} (rpm repo)", .{other}))));
+        check(fmt("{s}'s chain takes nothing from the other distros", .{name}), !mixed);
+        const missed = out(&.{ "ldd", fmt("{s}sl", .{games}) });
+        checkLog(fmt("{s}'s sl misses no shared library", .{name}), !has(missed, "not found"), missed);
+        const started = run(null, &.{ "env", "TERM=xterm-256color", "script", "-qec", fmt("timeout 1 {s}sl", .{games}), "/dev/null" });
+        checkLog(fmt("{s}'s sl starts (exit {d})", .{ name, started.code }), started.code == 124, started.out);
+    }
+    if (eql(u8, name, "ubuntu")) {
+        _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data });
+        check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data }));
+    } else {
+        _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
+        check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
+    }
 }

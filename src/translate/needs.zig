@@ -201,25 +201,140 @@ pub fn shebang(head: []const u8) ?[]const u8 {
     return interp;
 }
 
-pub fn needed(io: Io, gpa: Allocator, f: Io.File, base: u64, max: u64) ![]const []const u8 {
+fn inRange(off: u64, len: u64, max: u64) bool {
+    return off <= max and len <= max - off;
+}
+
+fn at(base: u64, off: u64) !u64 {
+    return std.math.add(u64, base, off) catch error.Malformed;
+}
+
+fn sections(io: Io, gpa: Allocator, f: Io.File, base: u64, max: u64) !?[]const std.elf.Elf64_Shdr {
     var eh: [64]u8 = undefined;
-    if (try f.readPositionalAll(io, &eh, base) != eh.len or !isElf(&eh) or eh[std.elf.EI.CLASS] != std.elf.ELFCLASS64 or eh[std.elf.EI.DATA] != std.elf.ELFDATA2LSB) return &.{};
+    if (try f.readPositionalAll(io, &eh, base) != eh.len or !isElf(&eh) or eh[std.elf.EI.CLASS] != std.elf.ELFCLASS64 or eh[std.elf.EI.DATA] != std.elf.ELFDATA2LSB) return null;
     const shoff = mem.readInt(u64, eh[0x28..0x30], .little);
     const shnum = mem.readInt(u16, eh[0x3c..0x3e], .little);
-    if (shnum == 0 or shoff >= max or shnum > 4096) return &.{};
+    if (shnum == 0 or shnum > 4096) return null;
+    const size = @as(u64, shnum) * @sizeOf(std.elf.Elf64_Shdr);
+    if (!inRange(shoff, size, max)) return null;
     const shdrs = try gpa.alloc(std.elf.Elf64_Shdr, shnum);
-    if (try f.readPositionalAll(io, mem.sliceAsBytes(shdrs), base + shoff) != shnum * @sizeOf(std.elf.Elf64_Shdr)) return &.{};
+    if (try f.readPositionalAll(io, mem.sliceAsBytes(shdrs), try at(base, shoff)) != size) return null;
+    return shdrs;
+}
+
+const Section = struct { raw: []const u8, strs: []const u8 };
+
+fn section(io: Io, gpa: Allocator, f: Io.File, base: u64, max: u64, sh: std.elf.Elf64_Shdr, shdrs: []const std.elf.Elf64_Shdr) !?Section {
+    if (sh.sh_link >= shdrs.len) return null;
+    const st = shdrs[sh.sh_link];
+    if (sh.sh_size == 0 or sh.sh_size > 1 << 20 or st.sh_size > 1 << 24) return null;
+    if (!inRange(sh.sh_offset, sh.sh_size, max) or !inRange(st.sh_offset, st.sh_size, max)) return null;
+    const raw = try gpa.alloc(u8, @intCast(sh.sh_size));
+    if (try f.readPositionalAll(io, raw, try at(base, sh.sh_offset)) != raw.len) return null;
+    const strs = try gpa.alloc(u8, @intCast(st.sh_size));
+    if (try f.readPositionalAll(io, strs, try at(base, st.sh_offset)) != strs.len) return null;
+    return .{ .raw = raw, .strs = strs };
+}
+
+pub fn needed(io: Io, gpa: Allocator, f: Io.File, base: u64, max: u64) ![]const []const u8 {
+    const shdrs = (try sections(io, gpa, f, base, max)) orelse return &.{};
     var out: std.ArrayList([]const u8) = .empty;
     for (shdrs) |sh| {
-        if (sh.sh_type != std.elf.SHT_DYNAMIC or sh.sh_link >= shdrs.len or sh.sh_size > 1 << 20 or shdrs[sh.sh_link].sh_size > 1 << 24) continue;
-        if (sh.sh_offset + sh.sh_size > max or shdrs[sh.sh_link].sh_offset + shdrs[sh.sh_link].sh_size > max) continue;
-        const dyn = try gpa.alloc(std.elf.Elf64_Dyn, sh.sh_size / @sizeOf(std.elf.Elf64_Dyn));
-        _ = try f.readPositionalAll(io, mem.sliceAsBytes(dyn), base + sh.sh_offset);
-        const strs = try gpa.alloc(u8, shdrs[sh.sh_link].sh_size);
-        _ = try f.readPositionalAll(io, strs, base + shdrs[sh.sh_link].sh_offset);
-        for (dyn) |d| if (d.d_tag == std.elf.DT_NEEDED and d.d_val < strs.len) try out.append(gpa, mem.sliceTo(strs[d.d_val..], 0));
+        if (sh.sh_type != std.elf.SHT_DYNAMIC) continue;
+        const s = (try section(io, gpa, f, base, max, sh, shdrs)) orelse continue;
+        var i: usize = 0;
+        while (i + 16 <= s.raw.len) : (i += 16) {
+            const tag = mem.readInt(u64, s.raw[i..][0..8], .little);
+            const val = mem.readInt(u64, s.raw[i + 8 ..][0..8], .little);
+            if (tag == std.elf.DT_NEEDED and val < s.strs.len) try out.append(gpa, mem.sliceTo(s.strs[@intCast(val)..], 0));
+        }
     }
     return out.items;
+}
+
+pub const LibVersions = struct { lib: []const u8, versions: []const []const u8 };
+
+fn strAt(strs: []const u8, off: u32) ![]const u8 {
+    if (off >= strs.len) return error.Malformed;
+    return mem.sliceTo(strs[off..], 0);
+}
+
+pub fn parseVerneed(gpa: Allocator, raw: []const u8, strs: []const u8) ![]const LibVersions {
+    var out: std.ArrayList(LibVersions) = .empty;
+    var off: usize = 0;
+    while (off < raw.len) {
+        if (off + 16 > raw.len) return error.Malformed;
+        if (mem.readInt(u16, raw[off..][0..2], .little) != 1) return error.Malformed;
+        const cnt = mem.readInt(u16, raw[off + 2 ..][0..2], .little);
+        const lib = try strAt(strs, mem.readInt(u32, raw[off + 4 ..][0..4], .little));
+        const aux = mem.readInt(u32, raw[off + 8 ..][0..4], .little);
+        const next = mem.readInt(u32, raw[off + 12 ..][0..4], .little);
+        var aoff = std.math.add(usize, off, aux) catch return error.Malformed;
+        var versions: std.ArrayList([]const u8) = .empty;
+        var n: u16 = 0;
+        while (n < cnt) : (n += 1) {
+            if (aoff + 16 > raw.len) return error.Malformed;
+            const flags = mem.readInt(u16, raw[aoff + 4 ..][0..2], .little);
+            const name = try strAt(strs, mem.readInt(u32, raw[aoff + 8 ..][0..4], .little));
+            const anext = mem.readInt(u32, raw[aoff + 12 ..][0..4], .little);
+            if (flags & 0x2 == 0 and name.len > 0) try versions.append(gpa, name);
+            if (n + 1 == cnt) break;
+            if (anext < 16) return error.Malformed;
+            aoff = std.math.add(usize, aoff, anext) catch return error.Malformed;
+        }
+        if (lib.len > 0 and versions.items.len > 0) try out.append(gpa, .{ .lib = lib, .versions = versions.items });
+        if (next == 0) return out.items;
+        if (next < 16) return error.Malformed;
+        off = std.math.add(usize, off, next) catch return error.Malformed;
+    }
+    return out.items;
+}
+
+pub fn parseVerdef(gpa: Allocator, raw: []const u8, strs: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var off: usize = 0;
+    while (off < raw.len) {
+        if (off + 20 > raw.len) return error.Malformed;
+        if (mem.readInt(u16, raw[off..][0..2], .little) != 1) return error.Malformed;
+        const cnt = mem.readInt(u16, raw[off + 6 ..][0..2], .little);
+        const aux = mem.readInt(u32, raw[off + 12 ..][0..4], .little);
+        const next = mem.readInt(u32, raw[off + 16 ..][0..4], .little);
+        var aoff = std.math.add(usize, off, aux) catch return error.Malformed;
+        var n: u16 = 0;
+        while (n < cnt) : (n += 1) {
+            if (aoff + 8 > raw.len) return error.Malformed;
+            const name = try strAt(strs, mem.readInt(u32, raw[aoff..][0..4], .little));
+            const anext = mem.readInt(u32, raw[aoff + 4 ..][0..4], .little);
+            if (name.len > 0) try out.append(gpa, name);
+            if (n + 1 == cnt) break;
+            if (anext < 8) return error.Malformed;
+            aoff = std.math.add(usize, aoff, anext) catch return error.Malformed;
+        }
+        if (next == 0) return out.items;
+        if (next < 20) return error.Malformed;
+        off = std.math.add(usize, off, next) catch return error.Malformed;
+    }
+    return out.items;
+}
+
+pub fn verneeds(io: Io, gpa: Allocator, f: Io.File, base: u64, max: u64) ![]const LibVersions {
+    const shdrs = (try sections(io, gpa, f, base, max)) orelse return &.{};
+    for (shdrs) |sh| {
+        if (sh.sh_type != std.elf.SHT_GNU_VERNEED) continue;
+        const s = (try section(io, gpa, f, base, max, sh, shdrs)) orelse continue;
+        return parseVerneed(gpa, s.raw, s.strs);
+    }
+    return &.{};
+}
+
+pub fn definitions(io: Io, gpa: Allocator, f: Io.File, base: u64, max: u64) ![]const []const u8 {
+    const shdrs = (try sections(io, gpa, f, base, max)) orelse return &.{};
+    for (shdrs) |sh| {
+        if (sh.sh_type != std.elf.SHT_GNU_VERDEF) continue;
+        const s = (try section(io, gpa, f, base, max, sh, shdrs)) orelse continue;
+        return parseVerdef(gpa, s.raw, s.strs);
+    }
+    return &.{};
 }
 
 test "library names and sonames meet in one normal form" {
@@ -293,4 +408,130 @@ test "shebangs name their interpreter" {
     try std.testing.expectEqualStrings("python3", shebang("#!/usr/bin/env python3\n").?);
     try std.testing.expectEqualStrings("bash", shebang("#! /usr/bin/env -S bash -e\n").?);
     try std.testing.expect(shebang("echo") == null);
+}
+
+fn put16(b: []u8, off: usize, v: u16) void {
+    mem.writeInt(u16, b[off..][0..2], v, .little);
+}
+
+fn put32(b: []u8, off: usize, v: u32) void {
+    mem.writeInt(u32, b[off..][0..4], v, .little);
+}
+
+fn elfFixture(gpa: Allocator, sh_type: u32, sect: []const u8, strs: []const u8) ![]u8 {
+    var b: std.ArrayList(u8) = .empty;
+    errdefer b.deinit(gpa);
+    try b.appendNTimes(gpa, 0, 64);
+    const str_off = b.items.len;
+    try b.appendSlice(gpa, strs);
+    const sect_off = b.items.len;
+    try b.appendSlice(gpa, sect);
+    const sh_off = mem.alignForward(usize, b.items.len, 8);
+    try b.appendNTimes(gpa, 0, sh_off - b.items.len + 3 * 64);
+    const eh = b.items[0..64];
+    eh[0] = 0x7f;
+    eh[1] = 'E';
+    eh[2] = 'L';
+    eh[3] = 'F';
+    eh[4] = 2;
+    eh[5] = 1;
+    eh[6] = 1;
+    mem.writeInt(u64, eh[0x28..0x30], sh_off, .little);
+    mem.writeInt(u16, eh[0x3a..0x3c], 64, .little);
+    mem.writeInt(u16, eh[0x3c..0x3e], 3, .little);
+    const strsh = b.items[sh_off + 64 .. sh_off + 128];
+    mem.writeInt(u32, strsh[4..8], std.elf.SHT_STRTAB, .little);
+    mem.writeInt(u64, strsh[24..32], str_off, .little);
+    mem.writeInt(u64, strsh[32..40], strs.len, .little);
+    const sectsh = b.items[sh_off + 128 .. sh_off + 192];
+    mem.writeInt(u32, sectsh[4..8], sh_type, .little);
+    mem.writeInt(u64, sectsh[24..32], sect_off, .little);
+    mem.writeInt(u64, sectsh[32..40], sect.len, .little);
+    mem.writeInt(u32, sectsh[40..44], 1, .little);
+    return b.toOwnedSlice(gpa);
+}
+
+test "version needs and definitions parse with bounds" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const strs = "\x00libtinfo.so.6\x00NCURSES6_TINFO_6.6.current\x00";
+    var vn: [32]u8 = @splat(0);
+    put16(&vn, 0, 1);
+    put16(&vn, 2, 1);
+    put32(&vn, 4, 1);
+    put32(&vn, 8, 16);
+    put32(&vn, 24, 15);
+    const reqs = try parseVerneed(a, &vn, strs);
+    try std.testing.expectEqual(@as(usize, 1), reqs.len);
+    try std.testing.expectEqualStrings("libtinfo.so.6", reqs[0].lib);
+    try std.testing.expectEqualStrings("NCURSES6_TINFO_6.6.current", reqs[0].versions[0]);
+    try std.testing.expectError(error.Malformed, parseVerneed(a, vn[0..10], strs));
+    var bad = vn;
+    put32(&bad, 8, 100);
+    try std.testing.expectError(error.Malformed, parseVerneed(a, &bad, strs));
+    bad = vn;
+    put32(&bad, 24, 999);
+    try std.testing.expectError(error.Malformed, parseVerneed(a, &bad, strs));
+    bad = vn;
+    put32(&bad, 12, 1);
+    try std.testing.expectError(error.Malformed, parseVerneed(a, &bad, strs));
+
+    const def_strs = "\x00NCURSES6_TINFO_6.6.20251230\x00";
+    var vd: [28]u8 = @splat(0);
+    put16(&vd, 0, 1);
+    put16(&vd, 6, 1);
+    put32(&vd, 12, 20);
+    put32(&vd, 20, 1);
+    const defs = try parseVerdef(a, &vd, def_strs);
+    try std.testing.expectEqual(@as(usize, 1), defs.len);
+    try std.testing.expectEqualStrings("NCURSES6_TINFO_6.6.20251230", defs[0]);
+    try std.testing.expectError(error.Malformed, parseVerdef(a, vd[0..10], def_strs));
+    var bad_vd: [20]u8 = @splat(0);
+    put16(&bad_vd, 0, 1);
+    put16(&bad_vd, 6, 1);
+    put32(&bad_vd, 12, 100);
+    try std.testing.expectError(error.Malformed, parseVerdef(a, &bad_vd, def_strs));
+}
+
+test "version sections are found in an ELF" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const strs = "\x00libtinfo.so.6\x00NCURSES6_TINFO_6.6.current\x00";
+    var vn: [32]u8 = @splat(0);
+    put16(&vn, 0, 1);
+    put16(&vn, 2, 1);
+    put32(&vn, 4, 1);
+    put32(&vn, 8, 16);
+    put32(&vn, 24, 15);
+    const bytes = try elfFixture(a, std.elf.SHT_GNU_VERNEED, &vn, strs);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/vn.elf", .{tmp.sub_path});
+    defer std.testing.allocator.free(path);
+    try Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+    const f = try Io.Dir.cwd().openFile(std.testing.io, path, .{});
+    defer f.close(std.testing.io);
+    const reqs = try verneeds(std.testing.io, a, f, 0, bytes.len);
+    try std.testing.expectEqual(@as(usize, 1), reqs.len);
+    try std.testing.expectEqualStrings("libtinfo.so.6", reqs[0].lib);
+    try std.testing.expectEqualStrings("NCURSES6_TINFO_6.6.current", reqs[0].versions[0]);
+
+    const def_strs = "\x00NCURSES6_TINFO_6.6.20251230\x00";
+    var vd: [28]u8 = @splat(0);
+    put16(&vd, 0, 1);
+    put16(&vd, 6, 1);
+    put32(&vd, 12, 20);
+    put32(&vd, 20, 1);
+    const defs_bytes = try elfFixture(a, std.elf.SHT_GNU_VERDEF, &vd, def_strs);
+    const def_path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/vd.elf", .{tmp.sub_path});
+    defer std.testing.allocator.free(def_path);
+    try Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = def_path, .data = defs_bytes });
+    const df = try Io.Dir.cwd().openFile(std.testing.io, def_path, .{});
+    defer df.close(std.testing.io);
+    const defs = try definitions(std.testing.io, a, df, 0, defs_bytes.len);
+    try std.testing.expectEqual(@as(usize, 1), defs.len);
+    try std.testing.expectEqualStrings("NCURSES6_TINFO_6.6.20251230", defs[0]);
 }

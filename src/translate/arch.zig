@@ -281,6 +281,10 @@ pub const Arch = struct {
         return null;
     }
 
+    pub fn versionMismatch(_: *Arch, _: []const u8, _: []const []const u8) !?pkgw.VersionMismatch {
+        return null;
+    }
+
     pub fn layout(self: *Arch) pkgw.Layout {
         return .{ .python = self.pythonDir() };
     }

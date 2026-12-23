@@ -173,6 +173,9 @@ const NoResolver = struct {
     pub fn resolve(_: NoResolver, _: pkg.Want) !?[]const u8 {
         return null;
     }
+    pub fn versionMismatch(_: NoResolver, _: []const u8, _: []const []const u8) !?pkg.VersionMismatch {
+        return null;
+    }
 };
 
 pub fn readControl(io: Io, gpa: Allocator, deb_path: []const u8) !Opened {

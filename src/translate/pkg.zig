@@ -51,6 +51,8 @@ pub const Meta = struct {
     provides: []const []const u8 = &.{},
 };
 
+pub const VersionMismatch = struct { library: []const u8, version: []const u8, arch_package: []const u8 };
+
 pub const Result = struct {
     path: []const u8,
     name: []const u8,
@@ -60,6 +62,7 @@ pub const Result = struct {
     had_scripts: bool,
     skipped_scripts: []const []const u8,
     present: usize = 0,
+    mismatch: ?VersionMismatch = null,
 };
 
 pub const Layout = struct {
@@ -215,10 +218,22 @@ pub fn write(io: Io, gpa: Allocator, out_dir: []const u8, src: anytype, meta: Me
     var depends: std.ArrayList([]const u8) = .empty;
     var unmatched: std.ArrayList([]const u8) = .empty;
     var sonames: std.ArrayList([]const u8) = .empty;
-    for (elfs.items) |el| for (try needs.needed(io, gpa, out, el[0], el[1])) |so| {
-        if (shipped.contains(so) or has(sonames.items, so)) continue;
-        try sonames.append(gpa, try gpa.dupe(u8, so));
-    };
+    var mismatch: ?VersionMismatch = null;
+    for (elfs.items) |el| {
+        for (try needs.needed(io, gpa, out, el[0], el[1])) |so| {
+            if (shipped.contains(so) or has(sonames.items, so)) continue;
+            try sonames.append(gpa, try gpa.dupe(u8, so));
+        }
+        if (mismatch != null) continue;
+        const reqs = needs.verneeds(io, gpa, out, el[0], el[1]) catch &.{};
+        for (reqs) |r| {
+            if (shipped.contains(r.lib)) continue;
+            if (try resolver.versionMismatch(r.lib, r.versions)) |m| {
+                mismatch = m;
+                break;
+            }
+        }
+    }
     for (sonames.items) |so| {
         const keys = [_][]const u8{ try needs.soKey(gpa, so), try needs.normLib(gpa, so) };
         try add(gpa, &depends, &unmatched, meta.name, so, try resolver.resolve(.{ .raw = so, .keys = &keys }));
@@ -258,7 +273,7 @@ pub fn write(io: Io, gpa: Allocator, out_dir: []const u8, src: anytype, meta: Me
     if (install.len > 0) try tw.writeFileBytes(".INSTALL", install, .{ .mode = 0o644, .mtime = mtime });
     try tw.finishPedantically();
     try fw.interface.flush();
-    return .{ .path = out_path, .name = meta.name, .version = meta.version, .depends = depends.items, .unmatched = unmatched.items, .had_scripts = install.len > 0, .skipped_scripts = skipped.items, .present = present };
+    return .{ .path = out_path, .name = meta.name, .version = meta.version, .depends = depends.items, .unmatched = unmatched.items, .had_scripts = install.len > 0, .skipped_scripts = skipped.items, .present = present, .mismatch = mismatch };
 }
 
 fn add(gpa: Allocator, depends: *std.ArrayList([]const u8), unmatched: *std.ArrayList([]const u8), self_name: []const u8, raw: []const u8, r: ?[]const u8) !void {
