@@ -110,6 +110,16 @@ Everything that is not an app window: bar popups, full-screen overlays (launcher
 
 `PanelPage` (padding, content width, `closeRequested`), `PanelHeader` (title, value, trailing slot), `PanelBand` (section title on a raised surface, bleeds to the panel edges), `PanelRow`, `PanelFooter`, `ProcessPanel` (header, detail, viz).
 
+### Lupa
+
+`features/lupa/Lupa.qml` is the face in the middle of the screen with one pill under it. The pill is the input when Lupa is ready and one line of what it is doing otherwise. Lupa moves to the corner when a target, a bubble or its own pointer would be under it.
+
+- `LupaTalk` is every message and question: a pill, or a rounded card when the text and its buttons do not fit one line. `LupaBubble` puts one beside its target, on the side `agentd` chose; without a target it hangs under the centre pill. No tails.
+- `LupaMark` outlines a target: flat, no glow, nothing on top of it, click-through.
+- `LupaPanel` holds the chat, memory, history, usage, model and private switch, opened from the pill.
+- A question takes the keyboard but focuses no button: Escape is no, and Enter never says yes by accident.
+- Colours come from `lupa.look`, never from the theme: `say` and `ink` for bubbles, `pill` and `dark` for the pill, `mark` for outlines and strokes.
+
 ### Lupa cursor
 
 `features/lupa/LupaCursor.qml` draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: `xmake install` converts the installed `bibata-cursor-theme` with `xmake/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.

@@ -2,45 +2,33 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs
-import qs.appkit
+import qs.features.agent
 import qs.services
-import qs.surfacekit
 import qs.ui
 
-PanelWindow {
+Scope {
 	id: root
 
 	required property Store store
 
 	property var bar: null
 	property bool shown: false
+	property bool stays: false
 
-	readonly property real barEdge: root.bar ? root.bar.outerMargin + root.bar.implicitHeight : 0
-
-	screen: root.bar ? root.bar.screen : null
-	anchors.top: true
-	anchors.left: true
-	anchors.bottom: true
-	anchors.right: true
-	exclusiveZone: -1
-	color: "transparent"
-	visible: root.shown || card.opacity > 0
-
-	WlrLayershell.layer: WlrLayer.Overlay
-	WlrLayershell.namespace: "lupa"
-	WlrLayershell.keyboardFocus: !root.shown ? WlrKeyboardFocus.None : store.confirm !== null ? WlrKeyboardFocus.Exclusive : store.acting ? WlrKeyboardFocus.None : store.busy ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
-
-	mask: Region {
-		item: root.shown ? card : null
-	}
+	readonly property var pointer: Yudae.lupaPointer
+	readonly property var place: root.bar ? root.bar.screen : null
+	readonly property var note: store.bubble
+	readonly property bool notes: root.note !== null && root.note.text !== "" && !hush.done && store.confirm === null
+	readonly property bool centred: store.confirm !== null ? !store.confirm.box && !(store.confirm.want === "pick" && store.confirm.loose.length === 0 && store.line !== "") : root.notes && !root.note.box
 
 	function toggle() {
-		if (root.shown) {
+		if (root.shown && root.stays) {
 			root.dismiss();
 			return;
 		}
 
 		store.open();
+		root.stays = true;
 		root.reveal();
 	}
 
@@ -49,23 +37,47 @@ PanelWindow {
 			store.keep();
 
 		root.shown = false;
+		root.stays = false;
 	}
 
 	function reveal() {
 		root.shown = true;
-		composer.focusInput();
+		pill.focusInput();
 	}
 
 	function submit() {
-		const text = composer.text;
+		const text = pill.text;
 
 		if (text.trim() === "")
 			return;
 
 		store.send(text, function (result) {
-			if (result !== null && composer.text === text)
-				composer.text = "";
+			if (result !== null && pill.text === text)
+				pill.text = "";
 		});
+		root.stays = false;
+	}
+
+	function meets(spot) {
+		if (!spot || !root.place)
+			return false;
+
+		const half = Config.lupaFaceSize * 0.3;
+		const x = root.place.x + root.place.width / 2;
+		const y = root.place.y + root.place.height / 2;
+		const w = Math.max(half, stage.pillReach);
+
+		return spot.x < x + w && spot.x + (spot.w || 1) > x - w && spot.y < y + half + Config.lupaPillHeight * 2 && spot.y + (spot.h || 1) > y - half;
+	}
+
+	readonly property bool tucked: {
+		const spots = store.marks.concat([root.pointer, root.note ? root.note.box : null, root.note ? root.note.to : null, store.confirm ? store.confirm.box : null]);
+
+		if (store.confirm)
+			for (const choice of store.confirm.placed)
+				spots.push(choice.bubble);
+
+		return spots.some(root.meets);
 	}
 
 	Connections {
@@ -77,286 +89,208 @@ PanelWindow {
 		}
 
 		function onConfirmChanged() {
-			if (root.store.confirm === null)
-				composer.focusInput();
-			else
+			if (root.store.confirm !== null)
 				root.reveal();
 		}
 
+		function onBusyChanged() {
+			if (root.store.busy)
+				root.reveal();
+		}
+
+		function onFaceChanged() {
+			if (root.store.face === "idle" && root.shown && !root.stays && !root.notes && !over.held)
+				root.dismiss();
+		}
+
+		function onBubbleChanged() {
+			hush.done = false;
+			hush.restart();
+		}
+
 		function onDraftChanged() {
-			if (root.store.draft !== "" && composer.text === "")
-				composer.text = root.store.draft;
+			if (root.store.draft !== "" && pill.text === "")
+				pill.text = root.store.draft;
 		}
 	}
 
-	Component.onCompleted: if (store.listening || store.confirm !== null) root.reveal()
+	Component.onCompleted: if (store.busy || store.listening || store.confirm !== null) root.reveal()
+
+	Timer {
+		id: hush
+
+		property bool done: false
+
+		interval: Config.lupaBubbleMs
+		onTriggered: hush.done = true
+	}
+
+	Timer {
+		interval: Config.lupaBubbleMs
+		running: root.shown && !root.stays && !store.busy && !store.listening && store.confirm === null && !over.held
+		onTriggered: root.dismiss()
+	}
+
+	LupaPanel {
+		id: panel
+
+		store: root.store
+		bar: root.bar
+	}
+
+	Variants {
+		model: root.store.marks
+
+		LupaMark {
+			required property var modelData
+
+			spot: modelData
+			ink: root.store.look.mark || Config.foreground
+			edge: root.store.look.say || Config.foreground
+			shown: root.store.confirm !== null || root.notes
+		}
+	}
+
+	Variants {
+		model: root.store.confirm ? root.store.confirm.placed : []
+
+		LupaBubble {
+			required property var modelData
+
+			store: root.store
+			box: modelData.bubble
+			label: modelData.label
+			holds: root.store.confirm !== null && root.store.confirm.placed.length > 0 && modelData.label === root.store.confirm.placed[0].label && root.store.confirm.loose.length === 0
+		}
+	}
 
 	LupaBubble {
-		bubble: store.bubble
-		hushed: root.shown
+		store: root.store
+		box: root.store.confirm ? root.store.confirm.box : root.note ? root.note.box : null
+		text: root.store.confirm ? root.store.confirm.text : root.note ? root.note.text : ""
+		want: root.store.confirm ? root.store.confirm.want : ""
+		retry: root.store.confirm === null && root.store.retry
+		shown: root.store.confirm !== null ? root.store.confirm.want !== "pick" : root.notes
+		holds: root.store.confirm !== null
 	}
 
 	LupaCursor {
-		pointer: Yudae.lupaPointer
+		pointer: root.pointer || root.guide
+		stroke: root.notes && root.note.guide && root.note.to ? root.note : null
+		ink: root.store.look.mark || Config.foreground
 	}
 
-	HyprBorder {
-		id: card
+	readonly property var guide: root.notes && root.note.guide && root.note.target ? ({ x: root.note.target.x + root.note.target.w * 0.6, y: root.note.target.y + root.note.target.h * 0.6, shape: "left_ptr" }) : null
 
-		anchors.horizontalCenter: parent.horizontalCenter
-		y: root.barEdge + Config.tooltipHang
-		width: Math.min(Config.lupaWidth, parent.width - Config.gapsOut * 2)
-		height: page.implicitHeight + card.inset * 2
-		opacity: root.shown ? 1 : 0
+	PanelWindow {
+		id: window
 
-		Fade on opacity {
+		readonly property real size: root.tucked ? Config.lupaTuckedSize : Config.lupaFaceSize
+		readonly property real pad: Config.lupaShadowY * 3
+
+		screen: root.place
+		visible: root.shown || stage.opacity > 0
+		anchors.top: true
+		anchors.left: true
+		margins.left: root.place ? (root.tucked ? root.place.width - width - Config.gapsOut : (root.place.width - width) / 2) : 0
+		margins.top: root.place ? (root.tucked ? root.place.height - height - Config.gapsOut : root.place.height / 2 - Config.lupaFaceSize / 2) : 0
+		implicitWidth: Config.lupaWidth + window.pad * 2
+		implicitHeight: Math.ceil(window.size * 0.72 + Config.lupaPillHeight + window.pad + (talk.visible ? talk.implicitHeight + Config.spacing : 0))
+		exclusiveZone: -1
+		color: "transparent"
+
+		WlrLayershell.layer: WlrLayer.Overlay
+		WlrLayershell.namespace: "lupa"
+		WlrLayershell.keyboardFocus: !root.shown || panel.shown ? WlrKeyboardFocus.None : store.confirm !== null ? (root.centred ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None) : store.acting ? WlrKeyboardFocus.None : store.busy && !store.listening ? WlrKeyboardFocus.OnDemand : root.stays || store.listening ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+
+		mask: Region {
+			item: root.shown ? pill : null
+
+			Region {
+				item: root.shown && talk.visible && (root.store.confirm !== null || talk.retry) ? talk : null
+			}
 		}
 
-		PanelPage {
-			id: page
+		Item {
+			id: stage
 
-			padding: Config.panelPadding
-			contentWidth: card.width - card.inset * 2 - page.padding * 2
+			readonly property real pillReach: pill.width / 2
 
-			Column {
-				width: page.contentWidth
-				spacing: Config.spacing
+			anchors.fill: parent
+			opacity: root.shown ? 1 : 0
 
-				Item {
-					width: parent.width
-					height: tabs.height
+			Fade on opacity {
+			}
 
-					Tabs {
-						id: tabs
+			HoverHandler {
+				id: over
 
-						model: [{ label: Config.lupaTabChat, value: "chat" }, { label: Config.lupaTabMemory, value: "memory" }, { label: Config.lupaTabHistory, value: "history" }, { label: Config.lupaTabUsage, value: "usage" }]
-						current: store.tab
-						onPicked: function (value) {
-							find.setText("");
-							store.browse(value, "");
-						}
-					}
+				property var rest: null
+				property bool held: false
 
-					Row {
-						anchors.right: parent.right
-						spacing: Config.gapsOut
-
-						Select {
-							visible: store.models.length > 1
-							label: Config.lupaModel
-							options: store.models.map(function (name) { return { label: name, value: name }; })
-							value: store.model
-							onPicked: function (value) { store.use(value); }
-						}
-
-						Button {
-							visible: store.local
-							text: store.loaded ? Config.lupaUnload : Config.lupaLoad
-							onClicked: store.load()
-						}
-					}
+				onHoveredChanged: {
+					over.rest = null;
+					over.held = false;
 				}
 
-				SearchField {
-					id: find
+				onPointChanged: {
+					const at = over.point.scenePosition;
 
-					width: parent.width
-					visible: store.tab === "memory" || store.tab === "history"
-					size: Config.fontSize
-					placeholder: Config.lupaFind
-					onEdited: store.browse(store.tab, find.text)
+					if (over.rest !== null && (at.x !== over.rest.x || at.y !== over.rest.y))
+						over.held = over.hovered;
+
+					over.rest = at;
 				}
+			}
 
-				AppScroll {
-					width: parent.width
-					height: Math.min(rows.height, Config.lupaTranscriptHeight)
-					visible: store.tab !== "chat" && store.rows.length > 0
+			AgentFace {
+				id: face
 
-					Column {
-						id: rows
+				anchors.horizontalCenter: parent.horizontalCenter
+				width: window.size
+				height: window.size
+				shadow: true
+				mood: root.store.face
+				voice: root.store.level
+				paused: !window.visible
+				followCursor: root.aim !== null
+				gazeX: root.aim ? Math.tanh((root.aim.x - root.eyes.x) / Config.lupaGaze) : 0
+				gazeY: root.aim ? Math.tanh((root.aim.y - root.eyes.y) / (Config.lupaGaze * 2)) : 0
+			}
 
-						width: parent.width - Config.scrollbarHoverWidth
-						spacing: Config.spacing
+			LupaPill {
+				id: pill
 
-						Repeater {
-							model: store.rows
+				anchors.horizontalCenter: parent.horizontalCenter
+				y: window.size * 0.72
+				store: root.store
+				focus: !root.centred || root.store.confirm === null
+				onEdited: root.stays = true
+				onSubmitted: root.submit()
+				onCloseRequested: root.dismiss()
+				onMoreRequested: panel.open()
+			}
 
-							LupaRow {
-								required property var modelData
+			LupaTalk {
+				id: talk
 
-								width: rows.width
-								row: modelData
-								keepable: store.tab !== "usage"
-								onPinRequested: store.pin(modelData.id, !modelData.pinned)
-								onCorrected: function (text) { store.correct(modelData.id, text); }
-								onForgetRequested: store.forget(modelData.id)
-							}
-						}
-					}
-				}
-
-				EmptyState {
-					anchors.horizontalCenter: parent.horizontalCenter
-					visible: store.tab !== "chat" && store.rows.length === 0
-					text: Config.lupaNothing
-				}
-
-				AppScroll {
-					id: transcript
-
-					width: parent.width
-					height: Math.min(turns.height, Config.lupaTranscriptHeight)
-					visible: store.tab === "chat" && (store.turns.length > 0 || store.confirm !== null)
-					onContentHeightChanged: transcript.contentY = Math.max(0, transcript.contentHeight - transcript.height)
-
-					Column {
-						id: turns
-
-						width: transcript.width - Config.scrollbarHoverWidth
-						spacing: Config.spacing
-
-						Repeater {
-							model: store.turns
-
-							LupaTurn {
-								required property var modelData
-
-								width: turns.width
-								turn: modelData
-							}
-						}
-
-						Column {
-							visible: store.confirm !== null
-							width: parent.width
-							spacing: Config.gapsOut
-
-							Label {
-								width: parent.width
-								wrapMode: Text.Wrap
-								elide: Text.ElideNone
-								textFormat: Text.PlainText
-								text: store.confirm ? store.confirm.text : ""
-							}
-
-							Row {
-								spacing: Config.gapsOut
-
-								Button {
-									id: no
-
-									text: Config.lupaNo
-									KeyNavigation.tab: yes
-									Keys.onEscapePressed: store.answer(false)
-									onClicked: store.answer(false)
-								}
-
-								Button {
-									id: yes
-
-									kind: "primary"
-									text: Config.lupaYes
-									KeyNavigation.tab: no
-									Keys.onEscapePressed: store.answer(false)
-									onClicked: store.answer(true)
-								}
-							}
-						}
-					}
-				}
-
-				Label {
-					width: parent.width
-					visible: store.failure !== ""
-					ink: Config.red
-					wrapMode: Text.Wrap
-					text: store.failure
-				}
-
-				Column {
-					width: parent.width
-					visible: store.steps.length > 0 && store.confirm === null
-					spacing: Config.gapsIn
-
-					Repeater {
-						model: store.steps
-
-						Label {
-							required property var modelData
-
-							width: parent.width
-							role: "caption"
-							textFormat: Text.PlainText
-							text: modelData
-						}
-					}
-				}
-
-				Row {
-					visible: store.microphone || store.looking
-					spacing: Config.gapsOut
-
-					Badge {
-						visible: store.microphone
-						tone: "danger"
-						text: Config.lupaMicrophone
-					}
-
-					Badge {
-						visible: store.looking
-						tone: "warning"
-						text: Config.lupaLooking
-					}
-				}
-
-				Label {
-					width: parent.width
-					visible: store.control
-					ink: Config.yellow
-					wrapMode: Text.Wrap
-					elide: Text.ElideNone
-					text: Config.lupaControl
-				}
-
-				Row {
-					visible: store.busy && store.confirm === null
-					width: parent.width
-					spacing: Config.gapsOut
-
-					Braille {
-						id: spinner
-
-						anchors.verticalCenter: parent.verticalCenter
-						running: store.busy && root.shown
-						ink: Config.foreground
-					}
-
-					Label {
-						width: parent.width - spinner.width - parent.spacing
-						role: "caption"
-						text: store.listening ? (composer.text !== "" && store.heard !== "" ? store.heard : store.paused ? Config.lupaPaused : Config.lupaListening) : store.status !== "" ? store.status : Config.lupaThinking
-					}
-				}
-
-				LupaComposer {
-					id: composer
-
-					width: parent.width
-					listening: store.listening
-					busy: store.busy
-					paused: store.paused
-					heard: store.heard
-					level: store.level
-					onSubmitted: root.submit()
-					onListenRequested: store.listen()
-					onStopRequested: store.stop()
-					onPauseRequested: store.pause()
-					onKeepRequested: store.keep()
-					onCloseRequested: store.confirm !== null ? store.answer(false) : root.dismiss()
-					hidden: store.hidden
-					onHideRequested: store.hidden = !store.hidden
-				}
+				anchors.horizontalCenter: parent.horizontalCenter
+				y: pill.y + pill.height + Config.spacing
+				width: implicitWidth
+				height: implicitHeight
+				visible: root.centred
+				look: root.store.look
+				text: root.store.confirm ? (root.store.confirm.want === "pick" && root.store.line !== "" ? "" : root.store.confirm.text) : root.note ? root.note.text : ""
+				want: root.store.confirm ? root.store.confirm.want : ""
+				choices: root.store.confirm ? root.store.confirm.loose : []
+				retry: root.store.confirm === null && root.store.retry
+				onVisibleChanged: if (visible && root.store.confirm !== null) talk.take()
+				onAnswered: function (yes, text) { root.store.answer(yes, text); }
+				onRetried: root.store.again()
 			}
 		}
 	}
+
+	readonly property var aim: root.pointer || root.guide || (store.marks.length > 0 && (store.confirm !== null || root.notes) ? Qt.point(store.marks[0].x + store.marks[0].w / 2, store.marks[0].y + store.marks[0].h / 2) : null)
+	readonly property point eyes: root.place ? Qt.point(root.place.x + window.margins.left + window.width / 2, root.place.y + window.margins.top + window.size / 2) : Qt.point(0, 0)
 }

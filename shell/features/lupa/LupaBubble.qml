@@ -2,72 +2,61 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import qs
-import qs.ui
 
 PanelWindow {
 	id: root
 
-	property var bubble: null
-	property bool hushed: false
+	required property Store store
+	required property var box
+	property string text: ""
+	property string want: ""
+	property string label: ""
+	property bool retry: false
+	property bool shown: true
+	property bool holds: false
 
-	readonly property var place: root.bubble ? Quickshell.screens.find(function (s) {
-		return root.bubble.x >= s.x && root.bubble.x < s.x + s.width && root.bubble.y >= s.y && root.bubble.y < s.y + s.height;
-	}) || null : null
+	readonly property var place: Yard.screenAt(root.box)
+	readonly property bool live: root.want !== "" || root.retry || root.label !== ""
+	readonly property real pad: Config.lupaShadowY * 3
+	readonly property bool leans: root.box && root.box.side === "left"
 
 	screen: root.place
-	visible: root.place !== null && root.bubble.text !== "" && !root.hushed && !away.done
+	visible: root.shown && root.place !== null && (root.text !== "" || root.label !== "")
 	anchors.top: true
 	anchors.left: true
-	margins.left: root.place ? root.bubble.x - root.place.x + (root.bubble.side === "left" ? root.bubble.w - root.implicitWidth : 0) : 0
-	margins.top: root.place ? root.bubble.y - root.place.y : 0
-	implicitWidth: root.bubble ? Math.max(1, Math.min(root.bubble.w, Math.ceil(whole.advanceWidth) + Config.gapsOut * 2 + 1)) : 1
-	implicitHeight: Math.max(1, words.implicitHeight + Config.gapsOut * 2)
+	margins.left: root.place ? root.box.x - root.place.x - root.pad : 0
+	margins.top: root.place ? root.box.y - root.place.y - root.pad : 0
+	implicitWidth: root.box ? root.box.w + root.pad * 2 : 1
+	implicitHeight: root.box ? root.box.h + root.pad * 2 : 1
 	exclusiveZone: -1
 	color: "transparent"
 
 	WlrLayershell.layer: WlrLayer.Overlay
 	WlrLayershell.namespace: "lupa-bubble"
-	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+	WlrLayershell.keyboardFocus: root.holds && root.visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
 	mask: Region {
+		item: root.live ? talk : null
 	}
 
-	onBubbleChanged: {
-		away.done = false;
-		away.restart();
-	}
+	onVisibleChanged: if (visible && root.holds) talk.take()
 
-	TextMetrics {
-		id: whole
+	LupaTalk {
+		id: talk
 
-		font: words.font
-		text: words.text
-	}
-
-	Timer {
-		id: away
-
-		property bool done: false
-
-		interval: Config.lupaBubbleMs
-		onTriggered: away.done = true
-	}
-
-	Rectangle {
-		anchors.fill: parent
-		color: Config.surface
-		border.width: Config.popupBorderWidth
-		border.color: Config.foreground
-
-		Label {
-			id: words
-
-			anchors.fill: parent
-			anchors.margins: Config.gapsOut
-			wrapMode: Text.Wrap
-			maximumLineCount: 6
-			textFormat: Text.PlainText
-			text: root.bubble ? root.bubble.text : ""
-		}
+		x: root.leans ? root.width - root.pad - width : root.box && (root.box.side === "above" || root.box.side === "below") ? (root.width - width) / 2 : root.pad
+		y: root.box && root.box.side === "below" ? root.pad : root.box && root.box.side === "above" ? root.height - root.pad - height : (root.height - height) / 2
+		width: implicitWidth
+		height: implicitHeight
+		focus: true
+		origin: root.leans ? Item.Right : Item.Left
+		look: root.store.look
+		room: root.box ? root.box.w : Config.lupaWidth
+		text: root.label === "" ? root.text : ""
+		want: root.label !== "" ? "pick" : root.want
+		choices: root.label !== "" ? [{ label: root.label }] : []
+		retry: root.retry
+		onAnswered: function (yes, text) { root.store.answer(yes, text); }
+		onRetried: root.store.again()
 	}
 }

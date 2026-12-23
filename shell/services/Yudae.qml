@@ -59,7 +59,7 @@ QtObject {
 	readonly property var opencode: root.parts.opencode || ({})
 	readonly property var codex: root.parts.codex || ({})
 
-	readonly property string state: root.opencode.state || "idle"
+	readonly property string state: root.lupa.bar || root.opencode.state || "idle"
 	readonly property string detailText: root.opencode.detail || ""
 	readonly property string usageError: root.opencode.usageError || ""
 	readonly property string codexError: root.codex.failure || ""
