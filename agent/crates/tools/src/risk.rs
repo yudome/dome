@@ -1,8 +1,9 @@
 use crate::{bash::read_only, observe};
 use dome_core::{Ctx, Result, agent::DENIED};
 
-const RISKY: &[&str] = &["delete", "remove", "erase", "discard", "empty trash", "format", "uninstall", "reset", "overwrite", "replace", "send", "submit", "publish", "post", "share", "pay", "buy", "purchase", "order", "checkout", "subscribe", "deactivate", "close account", "transfer", "sign out", "log out", "shut down", "power off", "restart",
-    "eliminar", "borrar", "quitar", "vaciar", "descartar", "desinstalar", "restablecer", "sobrescribir", "reemplazar", "enviar", "publicar", "compartir", "pagar", "comprar", "pedir", "transferir", "cerrar sesión", "apagar", "reiniciar"];
+const RISKY: &[&str] = &["delete", "remove", "erase", "discard", "empty trash", "format", "uninstall", "reset", "overwrite", "replace", "send", "submit", "publish", "post", "share", "pay", "buy", "purchase", "order", "checkout", "subscribe", "deactivate", "close account", "transfer", "sign out", "log out", "shut down", "power off", "restart", "don t save", "without saving", "leave anyway", "close anyway", "quit anyway", "leave page", "leave site",
+    "eliminar", "borrar", "quitar", "vaciar", "descartar", "desinstalar", "restablecer", "sobrescribir", "reemplazar", "enviar", "publicar", "compartir", "pagar", "comprar", "pedir", "transferir", "cerrar sesión", "apagar", "reiniciar", "no guardar", "sin guardar", "salir de todos modos", "cerrar de todos modos"];
+const LOSES: &[&str] = &["leave", "salir", "abandonar"];
 const TERMINALS: &[&str] = &["kitty", "foot", "alacritty", "ghostty", "wezterm", "konsole", "terminal", "ptyxis", "console", "xterm", "dome.harness"];
 
 const CHATS: &[&str] = &["whatsapp", "telegram", "signal", "discord", "vesktop", "slack", "messenger", "messages", "element", "teams", "instagram", "gmail", "outlook", "thunderbird"];
@@ -12,7 +13,7 @@ pub fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_al
 
 fn has(words: &[String], term: &str) -> bool { let t: Vec<&str> = term.split(' ').collect(); words.windows(t.len()).any(|w| w == t) }
 
-fn terms(label: &str) -> Vec<&'static str> { let w = words(label); RISKY.iter().copied().filter(|r| w.len() <= 6 && has(&w, r)).collect() }
+fn terms(label: &str) -> Vec<&'static str> { let w = words(label); RISKY.iter().copied().filter(|r| w.len() <= 6 && has(&w, r)).chain(LOSES.iter().copied().filter(|l| w == [*l])).collect() }
 
 fn forbids(ask: &str, term: &str) -> bool {
     ask.to_lowercase().replace('’', "'").replace("don't", "do not").replace("dont ", "do not ").split(['.', ';', '\n', '!', '?']).any(|s| {
@@ -107,8 +108,8 @@ mod tests {
 
     #[test]
     fn labels_are_judged_by_whole_words() {
-        for bad in ["Delete", "Send now", "Empty Trash…", "Vaciar papelera", "Pay $20", "Cerrar sesión"] { assert!(risky(bad), "{bad}") }
-        for ok in ["Sender", "Postcards", "Open", "Information", "Resend later was a long sentence about how to delete things"] { assert!(!risky(ok), "{ok}") }
+        for bad in ["Delete", "Send now", "Empty Trash…", "Vaciar papelera", "Pay $20", "Cerrar sesión", "Leave", "Don’t Save", "Don't save", "Close without saving", "Salir", "No guardar"] { assert!(risky(bad), "{bad}") }
+        for ok in ["Sender", "Postcards", "Open", "Save", "Leave a comment", "Cancel", "Information", "Resend later was a long sentence about how to delete things"] { assert!(!risky(ok), "{ok}") }
         assert!(terminal("org.gnome.Ptyxis") && !terminal("firefox"));
     }
 
