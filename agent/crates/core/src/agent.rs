@@ -47,9 +47,9 @@ fn failed(cx: &Ctx, name: &str, args: &serde_json::Value) -> Option<(usize, Stri
     same.last().map(|a| (same.len(), a.out.clone()))
 }
 
-const NEAR: &[(&str, &str)] = &[("file", "path"), ("paths", "path"), ("action", "do"), ("q", "query"), ("query", "q"), ("contains", "text")];
+const NEAR: &[(&str, &str)] = &[("file", "path"), ("paths", "path"), ("action", "do"), ("q", "query"), ("query", "q"), ("contains", "text"), ("text", "body"), ("content", "body"), ("name", "title")];
 
-fn mend(mut args: serde_json::Value, schema: &serde_json::Value) -> serde_json::Value {
+fn mend(mut args: serde_json::Value, schema: &serde_json::Value, tool: &str, reads: bool) -> serde_json::Value {
     let takes = |k: &str| schema["properties"].get(k).is_some();
     let Some(given) = args.as_object_mut() else { return args };
     for (from, to) in NEAR {
@@ -60,6 +60,8 @@ fn mend(mut args: serde_json::Value, schema: &serde_json::Value) -> serde_json::
         given.remove(*from);
         given.insert(to.to_string(), v);
     }
+    let named = |v: &serde_json::Value| v.is_boolean() || v.as_str().is_some_and(|v| v == tool || v == "file" || takes(v));
+    if reads { given.retain(|k, v| takes(k) || !["do", "action", "check", "preview"].contains(&k.as_str()) || !named(v)) }
     args
 }
 
@@ -278,7 +280,7 @@ impl Agent {
     }
 
     pub async fn call(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
-        let args = match self.tools.iter().find(|t| t.spec().name == name) { Some(t) => mend(args, &t.spec().schema), None => args };
+        let args = match self.tools.iter().find(|t| t.spec().name == name) { Some(t) => { let reads = t.reads(&args); mend(args, &t.spec().schema, name, reads) } None => args };
         let reads = self.tools.iter().find(|t| t.spec().name == name).is_some_and(|t| t.reads(&args));
         let (at, clock, n) = (dome_memory::now_ms(), std::time::Instant::now(), cx.log.lock().unwrap().acts.len());
         let keep = !reads && !cx.private && !QUIET.contains(&name);
@@ -509,10 +511,16 @@ mod tests {
     #[test]
     fn a_near_miss_of_an_argument_name_is_mended_and_nothing_else_is() {
         let by = serde_json::json!({"properties": {"path": {"type": "string"}, "text": {"type": "string"}}});
-        let to = |a| mend(a, &by);
+        let to = |a| mend(a, &by, "verify", true);
         assert_eq!(to(serde_json::json!({"file": "a", "contains": "b"})), serde_json::json!({"path": "a", "text": "b"}));
         assert_eq!(to(serde_json::json!({"paths": ["a"]})), serde_json::json!({"path": "a"}));
-        for same in [serde_json::json!({"paths": ["a", "b"]}), serde_json::json!({"path": "a", "file": "b"}), serde_json::json!({"action": "x"})] { assert_eq!(to(same.clone()), same) }
+        for same in [serde_json::json!({"paths": ["a", "b"]}), serde_json::json!({"path": "a", "file": "b"}), serde_json::json!({"action": "x"}), serde_json::json!({"path": "a", "check": "total"})] { assert_eq!(to(same.clone()), same) }
+        for (odd, plain) in [(serde_json::json!({"do": "file", "path": "a"}), serde_json::json!({"path": "a"})), (serde_json::json!({"check": "text", "text": "b"}), serde_json::json!({"text": "b"}))] { assert_eq!(to(odd), plain) }
+        assert_eq!(mend(serde_json::json!({"do": "text"}), &by, "x", false), serde_json::json!({"do": "text"}), "only a tool that reads may ignore one");
+        let wrapped = |args| { let c = more::real(&call("1", "more", args)); (c.name, c.args) };
+        for args in [serde_json::json!({"tool":"verify","args":{"path":"a"}}), serde_json::json!({"tool":"verify","args":{"tool":"verify","args":{"path":"a"}}}), serde_json::json!({"tool":"verify","path":"a"}), serde_json::json!({"tool":"verify","args":{"tool":"verify","path":"a"}})] { assert_eq!(wrapped(args), ("verify".into(), serde_json::json!({"path":"a"}))) }
+        assert_eq!(wrapped(serde_json::json!({"tool":"undo","args":{}})).0, "undo");
+        assert_eq!(wrapped(serde_json::json!({"tool":"verify"})).0, "more");
     }
 
     #[tokio::test]

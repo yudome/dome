@@ -16,10 +16,15 @@ impl More {
 }
 
 pub fn real(c: &Call) -> Call {
-    match (c.name.as_str(), c.args["tool"].as_str(), c.args["args"].as_object()) {
-        (NAME, Some(tool), Some(args)) => Call { id: c.id.clone(), name: tool.into(), args: Value::Object(args.clone()) },
-        _ => c.clone(),
+    let Some(tool) = c.args["tool"].as_str().filter(|_| c.name == NAME) else { return c.clone() };
+    let mut args = c.args.clone();
+    while args["tool"] == tool {
+        let Some(given) = args.as_object_mut() else { break };
+        given.remove("tool");
+        if given.len() == 1 && let Some(inner) = given.get("args").filter(|a| a.is_object()) { args = inner.clone() }
     }
+    if args.as_object().is_none_or(|a| a.is_empty()) && c.args["args"].is_null() { return c.clone() }
+    Call { id: c.id.clone(), name: tool.into(), args }
 }
 
 impl DynTool for More {
