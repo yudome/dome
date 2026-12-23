@@ -367,6 +367,7 @@ pub const Launcher = struct {
 
 	pub const calls = [_]catalog.Call(Launcher){
 		.{ .spec = .{ .name = "clipboard", .summary = "Read the text on the clipboard", .args = &.{}, .safety = .confirm }, .run = callClipboard },
+		.{ .spec = .{ .name = "copied", .summary = "When something was last copied and how many characters it has, never what it is", .args = &.{}, .safety = .safe, .reads = true }, .run = callCopied },
 	};
 
 	pub const commands = [_]catalog.Command(Launcher){
@@ -442,6 +443,14 @@ pub const Launcher = struct {
 		var arena: std.heap.ArenaAllocator = .init(self.allocator);
 		defer arena.deinit();
 		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .text = try clipboard.readText(self.io, arena.allocator()) }, .{})});
+	}
+
+	fn callCopied(self: *Launcher, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const at = if (self.watch) |watch| watch.copied_ms.load(.monotonic) else 0;
+		const text = clipboard.readText(self.io, arena.allocator()) catch "";
+		return std.fmt.allocPrint(allocator, "{{\"at\":{d},\"characters\":{d}}}", .{ at, std.unicode.utf8CountCodepoints(text) catch 0 });
 	}
 
 	fn cmdCopyText(self: *Launcher, value: json.Value) void {

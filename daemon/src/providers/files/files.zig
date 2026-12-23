@@ -18,6 +18,7 @@ const launcher = @import("../launcher/launcher.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
+const max_text = 8 * 1024 * 1024;
 const max_rows = 200;
 const shown = 12;
 const settle_ms = 300;
@@ -38,6 +39,7 @@ pub const Files = struct {
 		.{ .spec = .{ .name = "recent", .summary = "List files that appeared or changed lately, newest first", .args = &.{catalog.opt(catalog.ir("limit", 1, max_rows))}, .safety = .safe, .reads = true }, .run = callRecent },
 		.{ .spec = .{ .name = "list", .summary = "List a folder", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("hidden")) }, .safety = .safe, .reads = true }, .run = callList },
 		.{ .spec = .{ .name = "info", .summary = "Describe a file or folder", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callInfo },
+		.{ .spec = .{ .name = "contains", .summary = "Whether a text file contains a text, never what else is in it", .args = &.{ catalog.s("path"), catalog.s("text") }, .safety = .safe, .reads = true }, .run = callContains },
 		.{ .spec = .{ .name = "watch", .summary = "Wait until something changes at a path and name it", .args = &.{ catalog.s("path"), catalog.opt(catalog.ir("seconds", 1, 60)) }, .safety = .safe, .reads = true }, .run = callWatch },
 		.{ .spec = .{ .name = "thumbnail", .summary = "Make a small picture of an image or video", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callThumbnail },
 		.{ .spec = .{ .name = "trashed", .summary = "List what is in the Trash", .args = &.{}, .safety = .safe, .reads = true }, .run = callTrashed },
@@ -203,6 +205,51 @@ pub const Files = struct {
 		self.service.mime.warm();
 		const mime = if (seen.kind == .dir) "inode/directory" else self.service.mime.typeOf(a, spot.name) orelse "application/octet-stream";
 		return std.fmt.allocPrint(allocator, "{{\"path\":{f},\"kind\":\"{s}\",\"size\":{d},\"changed\":{d},\"mime\":{f}}}", .{ std.json.fmt(spot.path, .{}), @tagName(seen.kind), seen.size, @divFloor(seen.mtime_ns, std.time.ns_per_ms), std.json.fmt(mime, .{}) });
+	}
+
+	fn callContains(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		if (self.service.hidden(path)) return error.Protected;
+		return std.fmt.allocPrint(allocator, "{{\"found\":{}}}", .{try holds(try proc.readFileLimit(self.io, a, path, max_text), json.textAt(args, "text"))});
+	}
+
+	fn holds(body: []const u8, text: []const u8) !bool {
+		if (text.len == 0) return error.EmptyText;
+		if (std.mem.indexOfScalar(u8, body, 0) != null or !std.unicode.utf8ValidateSlice(body)) return error.NotText;
+		if (std.mem.indexOf(u8, body, text) != null) return true;
+		var at: usize = 0;
+		while (at < body.len) : (at += 1) if (matches(body[at..], text)) return true;
+		return false;
+	}
+
+	fn matches(body: []const u8, text: []const u8) bool {
+		var i: usize = 0;
+		var hit = false;
+		for (text) |c| {
+			if (loose(c)) continue;
+			while (i < body.len and loose(body[i])) i += 1;
+			if (i == body.len or body[i] != c) return false;
+			i += 1;
+			hit = true;
+		}
+		return hit;
+	}
+
+	fn loose(c: u8) bool {
+		return c == '"' or c == '\'';
+	}
+
+	test "a text is looked for only in text" {
+		try std.testing.expect(try holds("Lunch on Thursday\n", "Thursday"));
+		try std.testing.expect(!try holds("Lunch on Thursday\n", "Tuesday"));
+		try std.testing.expect(try holds("Item,Amount\n\"Internet\",55\n", "Internet,55"));
+		try std.testing.expect(!try holds("\"Internet\",555\n", "Internet,55\n"));
+		try std.testing.expect(!try holds("abc", "\""));
+		try std.testing.expectError(error.NotText, holds("PK\x00\x03", "PK"));
+		try std.testing.expectError(error.EmptyText, holds("a", ""));
 	}
 
 	fn callWatch(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {

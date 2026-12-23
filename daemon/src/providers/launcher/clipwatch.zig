@@ -18,6 +18,7 @@ pub const Watch = struct {
 	ctx: *anyopaque,
 	changed: *const fn (*anyopaque) void,
 	self_at: std.atomic.Value(i64) = .init(0),
+	copied_ms: std.atomic.Value(i64) = .init(0),
 
 	pub fn create(allocator: Allocator, io: Io, ctx: *anyopaque, changed: *const fn (*anyopaque) void) !*Watch {
 		const self = try allocator.create(Watch);
@@ -66,6 +67,7 @@ pub const Watch = struct {
 			for (chunk[0..count]) |byte| {
 				if (byte != '\n') continue;
 
+				if (!replay) self.copied_ms.store(std.Io.Clock.real.now(self.io).toMilliseconds(), .monotonic);
 				self.record(replay);
 				replay = false;
 			}
