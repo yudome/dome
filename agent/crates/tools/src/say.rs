@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 #[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum About { #[default] Answer, NotDone, Finished }
+pub enum About { #[default] AskedFor, NotDone, DoneReport }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: About }
@@ -21,7 +21,7 @@ impl Tool for Say {
     const DESC: &'static str = "Tell the user an answer or what was not done. Ends it.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        if let About::Finished = self.about { finished(&cx)? }
+        if let About::DoneReport = self.about { finished(&cx)? }
         anyhow::ensure!(!self.text.trim().is_empty(), "nothing was said: text is empty");
         Ok("said".into())
     }
@@ -52,7 +52,7 @@ mod tests {
         let cx = cx("finish");
         let act = |ok| cx.log.lock().unwrap().acts.push(dome_core::Act { tool: "mouse".into(), args: json!({}), out: String::new(), ok, verified: false, denied: false, reads: false, at: 0, ms: 0 });
         assert!(run(&cx, "done", json!({})).await.is_err());
-        let report = json!({"text": "I did it.", "about": "finished"});
+        let report = json!({"text": "I did it.", "about": "done_report"});
         assert!(run(&cx, "say", report.clone()).await.is_err(), "a report needs the same proof");
         assert!(run(&cx, "say", json!({"text": "391"})).await.is_ok());
         act(true);

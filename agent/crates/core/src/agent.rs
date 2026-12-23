@@ -61,6 +61,11 @@ fn unlike(args: &serde_json::Value, schema: &serde_json::Value) -> Result<()> {
     anyhow::bail!("nothing was done: {why}. It takes: {schema}")
 }
 
+fn report(args: &serde_json::Value) -> bool {
+    let text = args["text"].as_str().unwrap_or("").trim_start().to_lowercase();
+    args["about"] == "done_report" || args["about"].is_null() && ["done", "hecho", "listo"].iter().any(|w| text.starts_with(w))
+}
+
 fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
 
 impl Agent {
@@ -220,7 +225,7 @@ impl Agent {
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
             }
             if !denied && ends {
-                let text = calls.iter().filter(|c| c.args["about"] != "finished").filter_map(|c| c.args["text"].as_str()).collect::<Vec<_>>().join("\n");
+                let text = calls.iter().filter(|c| !report(&c.args)).filter_map(|c| c.args["text"].as_str()).collect::<Vec<_>>().join("\n");
                 note(hist, &text);
                 cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
@@ -437,8 +442,13 @@ mod tests {
         assert_eq!(run(vec![text("It is 4 pm."), text("It is 4 pm.")]).await, both("I have no answer for that."), "text is never shown");
         assert_eq!(run(vec![act(), bad(), text("Done."), text("Done.")]).await, both("The last step did not work, so this may not be finished."));
         assert_eq!(run(vec![act(), say]).await, ("One is missing.".into(), "One is missing.".into()));
-        let report = Turn { calls: vec![call("5", agent::SAY, serde_json::json!({"text":"Done: I did it.", "about":"finished"}))], ..Default::default() };
+        let report = Turn { calls: vec![call("5", agent::SAY, serde_json::json!({"text":"Done: I did it.", "about":"done_report"}))], ..Default::default() };
         assert_eq!(run(vec![act(), report]).await, (String::new(), String::new()), "success is silent");
+        let bare = |t: &str| Turn { calls: vec![call("6", agent::SAY, serde_json::json!({"text":t}))], ..Default::default() };
+        assert_eq!(run(vec![act(), bare("Done. I did it.")]).await, (String::new(), String::new()));
+        assert_eq!(run(vec![act(), bare("It costs 4.")]).await, both("It costs 4."));
+        let asked = Turn { calls: vec![call("7", agent::SAY, serde_json::json!({"text":"Done, it costs 4.", "about":"asked_for"}))], ..Default::default() };
+        assert_eq!(run(vec![act(), asked]).await, both("Done, it costs 4."));
     }
 
     #[tokio::test]

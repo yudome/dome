@@ -20,7 +20,7 @@ impl DynTool for Files {
         let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
         Spec {
             name: "files".into(),
-            desc: "Files and folders. Nothing is overwritten; changes can be undone. To delete use trash; delete is final, only if the user wants it gone for good; preview=true only shows. search uses query; list, info, watch (60 s) use paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
+            desc: "Files and folders. Nothing is overwritten; changes can be undone. To delete use trash; delete is final, only if the user wants it gone for good; preview=true only shows. search uses query; list, info, watch use paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
             schema: json!({"type":"object","required":["do"],"properties":{
                 "do":{"enum":all},
                 "paths":{"type":"array","items":{"type":"string"},"description":"May end in a glob: $DOWNLOAD/*.pdf"},
@@ -166,7 +166,7 @@ fn reasons(key: &str, v: &Value) -> String {
 }
 
 fn outcome(what: &str, v: &Value) -> String {
-    let mut s = format!("{what} {} done", v["done"]);
+    let mut s = if what == "undid" { format!("undid {} change{}", v["done"], if v["done"] == 1 { "" } else { "s" }) } else { format!("{what} {} done", v["done"]) };
     if what == "trash:" && v["done"].as_u64().unwrap_or(0) > 0 { s += ", now in the trash, where it can be restored" }
     if v["failed"].as_u64().unwrap_or(0) > 0 { format!("{s}, {}", reasons("failed", v)) } else { s }
 }
