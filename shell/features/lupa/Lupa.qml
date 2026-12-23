@@ -33,6 +33,11 @@ Scope {
 	}
 
 	function dismiss() {
+		if (store.confirm !== null) {
+			store.answer(false, "");
+			return;
+		}
+
 		if (store.listening)
 			store.keep();
 
@@ -41,8 +46,19 @@ Scope {
 	}
 
 	function reveal() {
+		if (!root.shown) {
+			grip.placed = false;
+
+			if (Config.lupaMove !== "forget" && store.place !== null)
+				grip.place(store.place.x, store.place.y);
+		}
+
 		root.shown = true;
-		pill.focusInput();
+
+		if (store.confirm !== null && root.centred)
+			talk.take();
+		else
+			pill.focusInput();
 	}
 
 	function submit() {
@@ -58,26 +74,36 @@ Scope {
 		root.stays = false;
 	}
 
-	function meets(spot) {
+	function meets(spot, x, y, size) {
 		if (!spot || !root.place)
 			return false;
 
-		const half = Config.lupaFaceSize * 0.3;
-		const x = root.place.x + root.place.width / 2;
-		const y = root.place.y + root.place.height / 2;
-		const w = Math.max(half, stage.pillReach);
+		const reach = Math.max(size * grip.wide, pill.width) / 2 + Config.spacing;
+		const middle = root.place.x + x + size * grip.wide / 2;
+		const top = root.place.y + y - Config.spacing;
+		const bottom = top + size * grip.tall + Config.lupaPillHeight + Config.spacing * 2;
 
-		return spot.x < x + w && spot.x + (spot.w || 1) > x - w && spot.y < y + half + Config.lupaPillHeight * 2 && spot.y + (spot.h || 1) > y - half;
+		return spot.x < middle + reach && spot.x + (spot.w || 1) > middle - reach && spot.y < bottom && spot.y + (spot.h || 1) > top;
 	}
 
-	readonly property bool tucked: {
+	readonly property var corner: {
 		const spots = store.marks.concat([root.pointer, root.note ? root.note.box : null, root.note ? root.note.to : null, store.confirm ? store.confirm.box : null]);
 
 		if (store.confirm)
 			for (const choice of store.confirm.placed)
 				spots.push(choice.bubble);
 
-		return spots.some(root.meets);
+		if (grip.dragging || !spots.some(function (spot) { return root.meets(spot, grip.homeX, grip.homeY, Config.lupaFaceSize); }))
+			return null;
+
+		const size = Config.lupaTuckedSize;
+		const side = pill.width / 2 + Config.gapsOut;
+		const left = side - size * grip.wide / 2;
+		const right = window.width - side - size * grip.wide / 2;
+		const low = window.height - size * grip.tall - Config.lupaPillHeight - Config.gapsOut * 2;
+		const corners = [Qt.point(right, low), Qt.point(left, low), Qt.point(right, grip.defaultY), Qt.point(left, grip.defaultY)];
+
+		return corners.find(function (at) { return !spots.some(function (spot) { return root.meets(spot, at.x, at.y, size); }); }) || corners[0];
 	}
 
 	Connections {
@@ -136,6 +162,7 @@ Scope {
 
 		store: root.store
 		bar: root.bar
+		beside: Qt.rect(grip.x + pill.x, grip.y, pill.width, grip.height)
 	}
 
 	Variants {
@@ -185,36 +212,44 @@ Scope {
 	PanelWindow {
 		id: window
 
-		readonly property real size: root.tucked ? Config.lupaTuckedSize : Config.lupaFaceSize
-		readonly property real pad: Config.lupaShadowY * 3
-
 		screen: root.place
 		visible: root.shown || stage.opacity > 0
 		anchors.top: true
 		anchors.left: true
-		margins.left: root.place ? (root.tucked ? root.place.width - width - Config.gapsOut : (root.place.width - width) / 2) : 0
-		margins.top: root.place ? (root.tucked ? root.place.height - height - Config.gapsOut : root.place.height / 2 - Config.lupaFaceSize / 2) : 0
-		implicitWidth: Config.lupaWidth + window.pad * 2
-		implicitHeight: Math.ceil(window.size * 0.72 + Config.lupaPillHeight + window.pad + (talk.visible ? talk.implicitHeight + Config.spacing : 0))
+		anchors.bottom: true
+		anchors.right: true
 		exclusiveZone: -1
 		color: "transparent"
 
 		WlrLayershell.layer: WlrLayer.Overlay
 		WlrLayershell.namespace: "lupa"
-		WlrLayershell.keyboardFocus: !root.shown || panel.shown ? WlrKeyboardFocus.None : store.confirm !== null ? (root.centred ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None) : store.acting ? WlrKeyboardFocus.None : store.busy && !store.listening ? WlrKeyboardFocus.OnDemand : root.stays || store.listening ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+		WlrLayershell.keyboardFocus: !root.shown || panel.shown ? WlrKeyboardFocus.None : store.confirm !== null ? (root.centred ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None) : store.acting && !over.held ? WlrKeyboardFocus.None : store.busy && !store.listening ? WlrKeyboardFocus.OnDemand : root.stays || store.listening ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
 		mask: Region {
-			item: root.shown ? pill : null
+			x: grip.x
+			y: grip.y
+			width: root.shown ? grip.width : 0
+			height: root.shown ? grip.height : 0
 
 			Region {
-				item: root.shown && talk.visible && (root.store.confirm !== null || talk.retry) ? talk : null
+				x: grip.x + pill.x
+				y: grip.y + pill.y
+				width: root.shown ? pill.width : 0
+				height: root.shown ? pill.height : 0
+			}
+
+			Region {
+				readonly property bool live: root.shown && talk.visible && (root.store.confirm !== null || talk.retry)
+
+				x: grip.x + talk.x
+				y: grip.y + talk.y
+				width: live ? talk.width : 0
+				height: live ? talk.height : 0
 			}
 		}
 
 		Item {
 			id: stage
-
-			readonly property real pillReach: pill.width / 2
 
 			anchors.fill: parent
 			opacity: root.shown ? 1 : 0
@@ -225,8 +260,11 @@ Scope {
 			HoverHandler {
 				id: over
 
+				readonly property bool on: over.hovered && root.shown
 				property var rest: null
 				property bool held: false
+
+				onOnChanged: root.store.hover(over.on || grip.dragging)
 
 				onHoveredChanged: {
 					over.rest = null;
@@ -243,54 +281,86 @@ Scope {
 				}
 			}
 
-			AgentFace {
-				id: face
+			Movable {
+				id: grip
 
-				anchors.horizontalCenter: parent.horizontalCenter
-				width: window.size
-				height: window.size
-				shadow: true
-				mood: root.store.face
-				voice: root.store.level
-				paused: !window.visible
-				followCursor: root.aim !== null
-				gazeX: root.aim ? Math.tanh((root.aim.x - root.eyes.x) / Config.lupaGaze) : 0
-				gazeY: root.aim ? Math.tanh((root.aim.y - root.eyes.y) / (Config.lupaGaze * 2)) : 0
-			}
+				readonly property real wide: 0.52
+				readonly property real tall: 0.46
+				readonly property real size: root.corner ? Config.lupaTuckedSize : Config.lupaFaceSize
+				readonly property real homeX: grip.placed ? grip.placeX : grip.defaultX
+				readonly property real homeY: grip.placed ? grip.placeY : grip.defaultY
 
-			LupaPill {
-				id: pill
+				defaultX: Math.round((window.width - Config.lupaFaceSize * grip.wide) / 2)
+				defaultY: (root.bar ? root.bar.outerMargin + root.bar.implicitHeight : 0) + Config.spacing
+				x: root.corner ? root.corner.x : grip.homeX
+				y: root.corner ? root.corner.y : grip.homeY
+				width: grip.size * grip.wide
+				height: grip.size * grip.tall + Config.lupaPillHeight
 
-				anchors.horizontalCenter: parent.horizontalCenter
-				y: window.size * 0.72
-				store: root.store
-				focus: !root.centred || root.store.confirm === null
-				onEdited: root.stays = true
-				onSubmitted: root.submit()
-				onCloseRequested: root.dismiss()
-				onMoreRequested: panel.open()
-			}
+				onMoved: function (x, y) {
+					if (!over.on)
+						root.store.hover(false);
 
-			LupaTalk {
-				id: talk
+					if (Config.lupaMove !== "forget")
+						root.store.keepAt(Math.round(x), Math.round(y));
+				}
 
-				anchors.horizontalCenter: parent.horizontalCenter
-				y: pill.y + pill.height + Config.spacing
-				width: implicitWidth
-				height: implicitHeight
-				visible: root.centred
-				look: root.store.look
-				text: root.store.confirm ? (root.store.confirm.want === "pick" && root.store.line !== "" ? "" : root.store.confirm.text) : root.note ? root.note.text : ""
-				want: root.store.confirm ? root.store.confirm.want : ""
-				choices: root.store.confirm ? root.store.confirm.loose : []
-				retry: root.store.confirm === null && root.store.retry
-				onVisibleChanged: if (visible && root.store.confirm !== null) talk.take()
-				onAnswered: function (yes, text) { root.store.answer(yes, text); }
-				onRetried: root.store.again()
+				function within(width) {
+					return Math.max(Config.gapsOut - grip.x, Math.min((grip.width - width) / 2, window.width - Config.gapsOut - width - grip.x));
+				}
+
+				AgentFace {
+					id: face
+
+					anchors.horizontalCenter: parent.horizontalCenter
+					y: grip.size * (grip.tall - 0.72)
+					width: grip.size
+					height: grip.size
+					shadow: true
+					mood: root.store.face
+					voice: root.store.level
+					paused: !window.visible
+					followCursor: root.aim !== null
+					gazeX: root.aim ? Math.tanh((root.aim.x - root.eyes.x) / Config.lupaGaze) : 0
+					gazeY: root.aim ? Math.tanh((root.aim.y - root.eyes.y) / (Config.lupaGaze * 2)) : 0
+				}
+
+				LupaPill {
+					id: pill
+
+					x: grip.within(pill.width)
+					y: grip.size * grip.tall
+					store: root.store
+					focus: !root.centred || root.store.confirm === null
+					onEdited: root.stays = true
+					onSubmitted: root.submit()
+					onCloseRequested: root.dismiss()
+					onMoreRequested: panel.open()
+				}
+
+				LupaTalk {
+					id: talk
+
+					readonly property real below: pill.y + pill.height + Config.spacing
+
+					x: grip.within(talk.width)
+					y: grip.y + below + height > window.height ? -height - Config.spacing : below
+					width: implicitWidth
+					height: implicitHeight
+					visible: root.centred
+					look: root.store.look
+					text: root.store.confirm ? (root.store.confirm.want === "pick" && root.store.line !== "" ? "" : root.store.confirm.text) : root.note ? root.note.text : ""
+					want: root.store.confirm ? root.store.confirm.want : ""
+					choices: root.store.confirm ? root.store.confirm.loose : []
+					retry: root.store.confirm === null && root.store.retry
+					onVisibleChanged: if (visible && root.store.confirm !== null) talk.take()
+					onAnswered: function (yes, text) { root.store.answer(yes, text); }
+					onRetried: root.store.again()
+				}
 			}
 		}
 	}
 
 	readonly property var aim: root.pointer || root.guide || (store.marks.length > 0 && (store.confirm !== null || root.notes) ? Qt.point(store.marks[0].x + store.marks[0].w / 2, store.marks[0].y + store.marks[0].h / 2) : null)
-	readonly property point eyes: root.place ? Qt.point(root.place.x + window.margins.left + window.width / 2, root.place.y + window.margins.top + window.size / 2) : Qt.point(0, 0)
+	readonly property point eyes: root.place ? Qt.point(root.place.x + grip.x + grip.width / 2, root.place.y + grip.y + face.y + grip.size / 2) : Qt.point(0, 0)
 }

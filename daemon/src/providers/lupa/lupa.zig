@@ -5,6 +5,8 @@ const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const sock = @import("../../lib/sys/sock.zig");
+const hypr = @import("../../lib/desktop/hypr.zig");
+const Place = @import("../../lib/store/place.zig").Place;
 const spoken = @import("../../lib/text/spoken.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const inputmod = @import("../system/input.zig");
@@ -29,6 +31,7 @@ const line_limit = 4 * 1024 * 1024;
 const cheer_ms = 2600;
 const sorry_ms = 9000;
 const pill_len = 38;
+const place_file = "lupa/position.txt";
 
 const Source = enum { shell, voice, cli };
 const State = enum { idle, thinking, looking, acting, closed };
@@ -156,11 +159,12 @@ pub const Lupa = struct {
 	mood: Face = .idle,
 	mood_until: i64 = 0,
 	look: lookmod.Look = .{},
+	place: ?Place = null,
 	harness: ?Harness = null,
 	save: ?Save = null,
 	store: ?*storemod.Store = null,
 	hands: ?*inputmod.Input = null,
-	tab: shelf.Tab = .chat,
+	tab: shelf.Tab = .closed,
 	query: []u8 = &.{},
 	shown: i64 = 0,
 	streaming: bool = false,
@@ -175,12 +179,14 @@ pub const Lupa = struct {
 		.{ .spec = .{ .name = "send", .summary = "Send a finished message to Lupa", .args = &.{ catalog.s("text"), catalog.opt(catalog.e("source", &.{ "shell", "voice" })), catalog.opt(catalog.b("private")) }, .safety = .safe, .hidden = true }, .run = callSend },
 		.{ .spec = .{ .name = "listen", .summary = "Start, stop or toggle Lupa voice input", .args = &.{catalog.e("mode", &.{ "start", "hold", "stop", "toggle", "keep" })}, .safety = .safe, .hidden = true }, .run = callListen },
 		.{ .spec = .{ .name = "confirm", .summary = "Answer the action Lupa is waiting on", .args = &.{ catalog.i("id"), catalog.b("yes"), catalog.opt(catalog.s("text")) }, .safety = .safe, .hidden = true }, .run = callConfirm },
-		.{ .spec = .{ .name = "browse", .summary = "Show the chat, what Lupa knows, past requests or model usage", .args = &.{ catalog.e("tab", &.{ "chat", "memory", "history", "usage" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true }, .run = callBrowse },
+		.{ .spec = .{ .name = "browse", .summary = "Show what Lupa knows, past requests or model usage, or nothing", .args = &.{ catalog.e("tab", &.{ "closed", "memory", "history", "usage" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true }, .run = callBrowse },
 		.{ .spec = .{ .name = "model", .summary = "Choose the model Lupa thinks with", .args = &.{catalog.s("name")}, .safety = .safe, .hidden = true }, .run = callModel },
 		.{ .spec = .{ .name = "load", .summary = "Load a local model and think with it, unloading the one before", .args = &.{catalog.s("name")}, .safety = .safe, .hidden = true }, .run = callLoad },
 		.{ .spec = .{ .name = "unload", .summary = "Unload the local model and free its memory", .args = &.{}, .safety = .safe, .hidden = true }, .run = callUnload },
 		.{ .spec = .{ .name = "look", .summary = "Change the colours of Lupa itself: the scheme of its face, or its bubbles", .args = &.{ catalog.opt(catalog.e("scheme", &lookmod.scheme_names)), catalog.opt(catalog.e("bubble", &lookmod.bubble_names)) }, .safety = .safe }, .run = callLook },
 		.{ .spec = .{ .name = "retry", .summary = "Send the last message that failed again", .args = &.{}, .safety = .safe, .hidden = true }, .run = callRetry },
+		.{ .spec = .{ .name = "place", .summary = "Keep where the user moved Lupa to", .args = &.{ catalog.i("x"), catalog.i("y") }, .safety = .safe, .hidden = true }, .run = callPlace },
+		.{ .spec = .{ .name = "over", .summary = "The mouse is on Lupa, so Super and a drag move Lupa and not a window", .args = &.{catalog.b("on")}, .safety = .safe, .hidden = true }, .run = callOver },
 		.{ .spec = .{ .name = "stop", .summary = "Stop everything Lupa is doing", .args = &.{}, .safety = .safe, .hidden = true }, .run = callStop },
 	};
 
@@ -192,6 +198,7 @@ pub const Lupa = struct {
 			.io = io,
 			.hub = hub,
 			.path = try std.fmt.allocPrint(allocator, "{s}/dome/agent.sock", .{proc.runtimeDir(io, allocator)}),
+			.place = Place.load(io, allocator, place_file),
 		};
 		return self;
 	}
@@ -246,6 +253,23 @@ pub const Lupa = struct {
 		const outside = if (bubble.len == 0) null else lookmod.known(bubble, &lookmod.bubble_names) orelse return error.NoSuchColour;
 		if (inside) |name| try save.run(save.ctx, allocator, "lupaScheme", name);
 		if (outside) |name| try save.run(save.ctx, allocator, "lupaBubble", name);
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn callPlace(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const at: Place = .of(args);
+		{
+			self.mutex.lockUncancelable(self.io);
+			defer self.mutex.unlock(self.io);
+			self.place = at;
+		}
+		try at.save(self.io, allocator, place_file);
+		self.hub.publishOne("lupa");
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn callOver(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		try hypr.windowDrag(self.io, allocator, !json.flag(args, "on"));
 		return allocator.dupe(u8, "{}");
 	}
 
@@ -310,7 +334,7 @@ pub const Lupa = struct {
 
 	pub fn refresh(ctx: *anyopaque) void {
 		const self: *Lupa = @ptrCast(@alignCast(ctx));
-		if (self.tab != .chat) self.hub.publishOne("lupa");
+		if (self.tab != .closed) self.hub.publishOne("lupa");
 	}
 
 	fn callModel(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
@@ -716,7 +740,7 @@ pub const Lupa = struct {
 		try writer.print(",\"tab\":\"{s}\",\"query\":", .{@tagName(self.tab)});
 		try json.encodeText(writer, self.query);
 		try writer.writeAll(",\"rows\":");
-		const store = if (self.tab == .chat) null else self.store;
+		const store = if (self.tab == .closed) null else self.store;
 		if (store) |open| {
 			var arena: std.heap.ArenaAllocator = .init(self.allocator);
 			defer arena.deinit();
@@ -856,7 +880,7 @@ pub const Lupa = struct {
 					.want = if (json.listAt(value, "choices").len > 0) .pick else if (json.flag(value, "fill")) .fill else .yes,
 					.spoken = std.mem.eql(u8, json.textAt(value, "from"), "voice"),
 				};
-				self.tab = .chat;
+				self.tab = .closed;
 			},
 			.answered => {
 				const pending = self.confirm orelse return false;
@@ -958,6 +982,7 @@ pub const Lupa = struct {
 		try json.encodeText(writer, self.caption(shown));
 		try writer.writeAll(",\"look\":");
 		try self.look.render(writer);
+		try writer.print(",\"place\":{f}", .{std.json.fmt(self.place, .{})});
 		try self.writeShelf(writer);
 		try writer.writeAll(",\"turns\":[");
 		for (self.turns.items, 0..) |turn, index| {
@@ -1010,7 +1035,7 @@ test "typed and spoken turns land in one transcript" {
 		"{\"ev\":\"ask\",\"id\":2,\"from\":\"voice\",\"text\":\"except ISOs\"}",
 		"{\"ev\":\"reply\",\"text\":\"Kept\",\"done\":false}",
 	}) |line| try std.testing.expect(try lupa.apply(line));
-	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":{\"text\":\"Kept\",\"guide\":false,\"box\":null,\"target\":null,\"to\":null},\"marks\":[],\"face\":\"thinking\",\"bar\":\"thinking\",\"retry\":false,\"line\":\"\",\"look\":{\"scheme\":\"violet\",\"top\":\"#f2b4ff\",\"low\":\"#9168ff\",\"spot\":\"#6242fa\",\"dark\":\"#1a0349\",\"pill\":\"#f3e6ff\",\"bubble\":\"white\",\"say\":\"#ffffff\",\"ink\":\"#101010\",\"mark\":\"#9168ff\",\"tinted\":false},\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
+	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":{\"text\":\"Kept\",\"guide\":false,\"box\":null,\"target\":null,\"to\":null},\"marks\":[],\"face\":\"thinking\",\"bar\":\"thinking\",\"retry\":false,\"line\":\"\",\"look\":{\"scheme\":\"violet\",\"top\":\"#f2b4ff\",\"low\":\"#9168ff\",\"spot\":\"#6242fa\",\"dark\":\"#1a0349\",\"pill\":\"#f3e6ff\",\"bubble\":\"white\",\"say\":\"#ffffff\",\"ink\":\"#101010\",\"mark\":\"#9168ff\",\"tinted\":false},\"place\":null,\"tab\":\"closed\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
 		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"asked\":[],\"reply\":\"Sorted.\"}," ++
 		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"asked\":[],\"reply\":\"Kept\"}]}");
 	try std.testing.expect(!try lupa.apply("{\"ev\":\"window\",\"kind\":\"openwindow\",\"id\":\"0x1\"}"));
@@ -1041,7 +1066,7 @@ test "a question and its answer stay in the chat" {
 		"{\"ev\":\"ask\",\"id\":1,\"from\":\"shell\",\"text\":\"write to Ana\"}",
 		"{\"ev\":\"confirm\",\"id\":8,\"q\":\"Send it to Ana?\",\"from\":\"shell\"}",
 	}) |line| _ = try lupa.apply(line);
-	try std.testing.expectEqual(shelf.Tab.chat, lupa.tab);
+	try std.testing.expectEqual(shelf.Tab.closed, lupa.tab);
 	try std.testing.expectEqual(@as(?i64, 8), lupa.pendingId());
 	_ = try lupa.apply("{\"ev\":\"answered\",\"id\":8,\"yes\":true}");
 	try std.testing.expectEqual(@as(?i64, null), lupa.pendingId());

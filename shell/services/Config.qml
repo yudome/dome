@@ -357,6 +357,7 @@ QtObject {
 
 	// lupa, its pill, bubbles and panel
 	readonly property var lupaFaceSize: settings.lupaFaceSize
+	readonly property var lupaMove: settings.lupaMove
 	readonly property var lupaTuckedSize: settings.lupaTuckedSize
 	readonly property var lupaPillHeight: settings.lupaPillHeight
 	readonly property var lupaTextSize: settings.lupaTextSize
@@ -395,7 +396,6 @@ QtObject {
 	readonly property var lupaSend: settings.lupaSend
 	readonly property var lupaYes: settings.lupaYes
 	readonly property var lupaNo: settings.lupaNo
-	readonly property var lupaTabChat: settings.lupaTabChat
 	readonly property var lupaTabMemory: settings.lupaTabMemory
 	readonly property var lupaTabHistory: settings.lupaTabHistory
 	readonly property var lupaTabUsage: settings.lupaTabUsage

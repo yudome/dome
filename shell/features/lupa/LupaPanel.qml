@@ -14,8 +14,7 @@ PanelWindow {
 
 	property var bar: null
 	property bool shown: false
-
-	readonly property real barEdge: root.bar ? root.bar.outerMargin + root.bar.implicitHeight : 0
+	property rect beside
 
 	screen: root.bar ? root.bar.screen : null
 	anchors.top: true
@@ -41,9 +40,20 @@ PanelWindow {
 		onClicked: root.shown = false
 	}
 
+	onShownChanged: if (!root.shown && store.tab !== "closed") store.browse("closed", "")
+
+	Connections {
+		target: root.store
+
+		function onTabChanged() {
+			if (root.store.tab === "closed")
+				root.shown = false;
+		}
+	}
+
 	function open() {
-		if (store.tab !== "chat")
-			store.browse("chat", "");
+		if (store.tab === "closed")
+			store.browse("memory", "");
 
 		root.shown = true;
 		page.forceActiveFocus();
@@ -52,8 +62,11 @@ PanelWindow {
 	HyprBorder {
 		id: card
 
-		anchors.horizontalCenter: parent.horizontalCenter
-		y: root.barEdge + Config.tooltipHang
+		readonly property real below: root.beside.y + root.beside.height + Config.spacing
+		readonly property real above: root.beside.y - Config.spacing - height
+
+		x: Math.max(Config.gapsOut, Math.min(root.beside.x + (root.beside.width - width) / 2, parent.width - width - Config.gapsOut))
+		y: below + height <= parent.height || above < 0 ? Math.max(0, Math.min(below, parent.height - height)) : above
 		width: Math.min(Config.lupaWidth, parent.width - Config.gapsOut * 2)
 		height: page.implicitHeight + card.inset * 2
 		opacity: root.shown ? 1 : 0
@@ -80,7 +93,7 @@ PanelWindow {
 					Tabs {
 						id: tabs
 
-						model: [{ label: Config.lupaTabChat, value: "chat" }, { label: Config.lupaTabMemory, value: "memory" }, { label: Config.lupaTabHistory, value: "history" }, { label: Config.lupaTabUsage, value: "usage" }]
+						model: [{ label: Config.lupaTabMemory, value: "memory" }, { label: Config.lupaTabHistory, value: "history" }, { label: Config.lupaTabUsage, value: "usage" }]
 						current: store.tab
 						onPicked: function (value) {
 							find.setText("");
@@ -121,7 +134,7 @@ PanelWindow {
 				AppScroll {
 					width: parent.width
 					height: Math.min(rows.height, Config.lupaTranscriptHeight)
-					visible: store.tab !== "chat" && store.rows.length > 0
+					visible: store.rows.length > 0
 
 					Column {
 						id: rows
@@ -148,35 +161,8 @@ PanelWindow {
 
 				EmptyState {
 					anchors.horizontalCenter: parent.horizontalCenter
-					visible: store.tab !== "chat" && store.rows.length === 0
+					visible: store.tab !== "closed" && store.rows.length === 0
 					text: Config.lupaNothing
-				}
-
-				AppScroll {
-					id: transcript
-
-					width: parent.width
-					height: Math.min(turns.height, Config.lupaTranscriptHeight)
-					visible: store.tab === "chat" && store.turns.length > 0
-					onContentHeightChanged: transcript.contentY = Math.max(0, transcript.contentHeight - transcript.height)
-
-					Column {
-						id: turns
-
-						width: transcript.width - Config.scrollbarHoverWidth
-						spacing: Config.spacing
-
-						Repeater {
-							model: store.turns
-
-							LupaTurn {
-								required property var modelData
-
-								width: turns.width
-								turn: modelData
-							}
-						}
-					}
 				}
 
 				Label {

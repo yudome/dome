@@ -11,6 +11,7 @@ QtObject {
 	readonly property string face: root.state.face || "idle"
 	readonly property string line: root.state.line || ""
 	readonly property var look: root.state.look || ({})
+	readonly property var place: root.state.place || null
 	readonly property var marks: root.state.marks || []
 	readonly property bool retry: root.state.retry === true
 	readonly property bool paused: root.state.paused === true
@@ -19,9 +20,8 @@ QtObject {
 	readonly property string failure: root.state.failure || ""
 	readonly property string draft: root.state.draft || ""
 	readonly property var confirm: root.state.confirm || null
-	readonly property var turns: root.state.turns || []
 	readonly property var bubble: root.state.bubble || null
-	readonly property string tab: root.state.tab || "chat"
+	readonly property string tab: root.state.tab || "closed"
 	readonly property var rows: root.state.rows || []
 	readonly property string model: root.state.model || ""
 	readonly property var models: root.state.models || []
@@ -79,6 +79,14 @@ QtObject {
 
 	function stop() {
 		Yudae.request("lupa", "stop", {});
+	}
+
+	function keepAt(x, y) {
+		Yudae.request("lupa", "place", { x: x, y: y });
+	}
+
+	function hover(on) {
+		Yudae.request("lupa", "over", { on: on });
 	}
 
 	function again() {

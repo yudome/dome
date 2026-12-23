@@ -160,6 +160,8 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"lupa.model",
 		"lupa.unload",
 		"lupa.open",
+		"lupa.over",
+		"lupa.place",
 		"lupa.retry",
 		"lupa.send",
 		"lupa.stop",

@@ -110,13 +110,15 @@ Everything that is not an app window: bar popups, full-screen overlays (launcher
 
 `PanelPage` (padding, content width, `closeRequested`), `PanelHeader` (title, value, trailing slot), `PanelBand` (section title on a raised surface, bleeds to the panel edges), `PanelRow`, `PanelFooter`, `ProcessPanel` (header, detail, viz).
 
+`ui/Movable` is any item the user moves with Super and a drag: `defaultX`, `defaultY`, `place(x, y)`, `dragging`, `moved(x, y)`, kept inside its parent. `ui/MovableBox` is the same with the panel frame (launcher). Hyprland drags windows with the same keys, so the surface asks the daemon to release them first (`hypr.windowDrag`).
+
 ### Lupa
 
-`features/lupa/Lupa.qml` is the face in the middle of the screen with one pill under it. The pill is the input when Lupa is ready and one line of what it is doing otherwise. Lupa moves to the corner when a target, a bubble or its own pointer would be under it.
+`features/lupa/Lupa.qml` is the face at the top of the screen with one pill under it. The pill is the input when Lupa is ready and one line of what it is doing otherwise. Lupa moves to a free corner when a target, a bubble or its own pointer would be under it. Super and a drag move it, and `lupaMove` keeps the spot (`remember`) or starts at the top each time (`forget`).
 
-- `LupaTalk` is every message and question: a pill, or a rounded card when the text and its buttons do not fit one line. `LupaBubble` puts one beside its target, on the side `agentd` chose; without a target it hangs under the centre pill. No tails.
+- `LupaTalk` is every message and question: a pill, or a rounded card when the text and its buttons do not fit one line. `LupaBubble` puts one beside its target, on the side `agentd` chose; without a target it hangs under the pill of Lupa. No tails.
 - `LupaMark` outlines a target: flat, no glow, nothing on top of it, click-through.
-- `LupaPanel` holds the chat, memory, history, usage, model and private switch, opened from the pill.
+- `LupaPanel` holds memory, history, usage, model and private switch, opened from the pill.
 - A question takes the keyboard but focuses no button: Escape is no, and Enter never says yes by accident.
 - Colours come from `lupa.look`, never from the theme: `say` and `ink` for bubbles, `pill` and `dark` for the pill, `mark` for outlines and strokes.
 
