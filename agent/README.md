@@ -46,7 +46,7 @@ lupa --private "what is in my notes folder"   # only a local model may see it
 lupa --model home                             # switch; --stop cancels, --sub prints events
 ```
 
-In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `memory.*`); the rest goes to the agent socket below.
+In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`); the rest goes to the agent socket below.
 
 `xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 

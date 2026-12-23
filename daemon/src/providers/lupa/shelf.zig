@@ -6,10 +6,11 @@ const storemod = @import("../../services/store.zig");
 const Allocator = std.mem.Allocator;
 const Record = storemod.Record;
 
-pub const Tab = enum { memory, history, usage };
+pub const Tab = enum { memory, history };
 pub const max_rows = 60;
 const max_text = 400;
-const month_ms = 30 * 86_400_000;
+const day_ms = 86_400_000;
+const hour_ms = 3_600_000;
 
 pub const Row = struct {
 	id: u64 = 0,
@@ -20,9 +21,8 @@ pub const Row = struct {
 	editable: bool = false,
 };
 
-pub fn rows(arena: Allocator, view: storemod.View, tab: Tab, query: []const u8, now: i64) ![]Row {
+pub fn rows(arena: Allocator, view: storemod.View, tab: Tab, query: []const u8) ![]Row {
 	return switch (tab) {
-		.usage => usage(arena, view, now),
 		.memory => list(arena, view, query, &.{ .preference, .lesson, .skill, .experience }),
 		.history => list(arena, view, query, &.{.message}),
 	};
@@ -93,38 +93,58 @@ fn say(arena: Allocator, out: *std.ArrayList(u8), key: []const u8, value: json.V
 	}
 }
 
-const Sum = struct { calls: i64 = 0, retries: i64 = 0, input: i64 = 0, cached: i64 = 0, output: i64 = 0, turns: i64 = 0, done: i64 = 0, cost: f64 = 0 };
+const Sum = struct {
+	name: []const u8 = "",
+	calls: i64 = 0,
+	retries: i64 = 0,
+	input: i64 = 0,
+	cached: i64 = 0,
+	output: i64 = 0,
+	requests: i64 = 0,
+	finished: i64 = 0,
+	cost: f64 = 0,
 
-fn usage(arena: Allocator, view: storemod.View, now: i64) ![]Row {
-	var sums: std.StringArrayHashMapUnmanaged(Sum) = .empty;
+	fn add(self: *Sum, body: json.Value) void {
+		inline for (.{ "calls", "retries", "input", "cached", "output" }) |name| @field(self, name) += json.integer(json.field(body, name));
+		self.requests += 1;
+		self.finished += @intFromBool(std.mem.eql(u8, json.textAt(body, "end"), "completed"));
+		self.cost += json.number(json.field(body, "cost"));
+	}
+
+	fn more(_: void, a: Sum, b: Sum) bool {
+		return a.input + a.output > b.input + b.output;
+	}
+};
+
+const Bar = struct { label: []const u8, tokens: i64 = 0 };
+pub const Usage = struct { days: i64, total: Sum, bars: []Bar, models: []Sum };
+
+pub fn usage(arena: Allocator, view: storemod.View, days: i64, now: i64) !Usage {
+	const hourly = days <= 1;
+	const step: i64 = if (hourly) hour_ms else day_ms;
+	const today = @divFloor(now + localtime.offsetAt(now), day_ms);
+	const first = if (hourly) today * 24 else today - days + 1;
+	const bars = try arena.alloc(Bar, if (hourly) 24 else @intCast(days));
+	for (bars, 0..) |*bar, at| bar.* = .{ .label = try localtime.strftime(arena, (first + @as(i64, @intCast(at))) * step, 0, if (hourly) "%H:00" else "%m-%d") };
+	var total: Sum = .{};
+	var models: std.StringArrayHashMapUnmanaged(Sum) = .empty;
 	var records = try view.each(arena);
 	while (try records.next()) |record| {
-		if (record.kind != .usage or record.at_ms < now - month_ms) continue;
+		if (record.kind != .usage) continue;
+		const at = @divFloor(record.at_ms + localtime.offsetAt(record.at_ms), step) - first;
+		if (at < 0 or at >= bars.len) continue;
 		const body = (json.parse(arena, record.body) catch continue).value;
-		const entry = try sums.getOrPut(arena, record.title);
+		const entry = try models.getOrPut(arena, record.title);
 		if (!entry.found_existing) {
 			entry.key_ptr.* = try arena.dupe(u8, record.title);
-			entry.value_ptr.* = .{};
+			entry.value_ptr.* = .{ .name = if (record.title.len > 0) entry.key_ptr.* else "unknown model" };
 		}
-		const sum = entry.value_ptr;
-		inline for (.{ "calls", "retries", "input", "cached", "output" }) |name| @field(sum, name) += json.integer(json.field(body, name));
-		sum.turns += 1;
-		sum.done += @intFromBool(std.mem.eql(u8, json.textAt(body, "end"), "completed"));
-		sum.cost += json.number(json.field(body, "cost"));
+		entry.value_ptr.add(body);
+		total.add(body);
+		bars[@intCast(at)].tokens += json.integer(json.field(body, "input")) + json.integer(json.field(body, "output"));
 	}
-	var out: std.ArrayList(Row) = .empty;
-	for (sums.keys(), sums.values()) |model, sum| {
-		const total = sum.input + sum.output;
-		try out.append(arena, .{
-			.title = if (model.len > 0) model else "unknown model",
-			.text = try std.fmt.allocPrint(arena, "{d} tokens in, {d} of them cached, {d} out. {d} per finished request.", .{ sum.input, sum.cached, sum.output, if (sum.done > 0) @divTrunc(total, sum.done) else total }),
-			.note = if (sum.cost > 0)
-				try std.fmt.allocPrint(arena, "Last 30 days: {d} requests, {d} calls, {d} retried, about ${d:.2}", .{ sum.turns, sum.calls, sum.retries, sum.cost })
-			else
-				try std.fmt.allocPrint(arena, "Last 30 days: {d} requests, {d} calls, {d} retried", .{ sum.turns, sum.calls, sum.retries }),
-		});
-	}
-	return out.items;
+	std.mem.sort(Sum, models.values(), {}, Sum.more);
+	return .{ .days = days, .total = total, .bars = bars, .models = models.values() };
 }
 
 test "rows say what is known, where it came from and what it cost" {
@@ -145,20 +165,29 @@ test "rows say what is known, where it came from and what it cost" {
 		.{ .kind = .message, .at_ms = now, .text = "tidy", .body = "{\"end\":\"timed_out\",\"reply\":\"hm\"}" },
 		.{ .kind = .usage, .at_ms = now, .title = "openai/x", .body = "{\"calls\":2,\"input\":90,\"output\":10,\"cost\":0.5,\"end\":\"completed\"}" },
 		.{ .kind = .usage, .at_ms = now, .title = "openai/x", .body = "{\"calls\":1,\"input\":100,\"output\":0,\"cost\":0.25,\"end\":\"failed\"}" },
-		.{ .kind = .usage, .at_ms = now - month_ms - 1, .title = "old", .body = "{}" },
+		.{ .kind = .usage, .at_ms = now - 3 * day_ms, .title = "local", .body = "{\"calls\":1,\"input\":1000,\"output\":5}" },
+		.{ .kind = .usage, .at_ms = now - 40 * day_ms, .title = "old", .body = "{\"input\":7}" },
 	};
 	try store.commit(&records);
 	const view = store.view();
 	defer view.release();
-	const known = try rows(a, view, .memory, "", now);
+	const known = try rows(a, view, .memory, "");
 	try std.testing.expectEqual(@as(usize, 2), known.len);
 	try std.testing.expect(known[0].pinned and known[0].editable and std.mem.startsWith(u8, known[0].note, "preference, you said so"));
 	try std.testing.expectEqualStrings("files move a.pdf to b", known[1].text);
 	try std.testing.expect(std.mem.startsWith(u8, known[1].note, "Learned from 2 requests, runs by itself"));
-	try std.testing.expectEqual(@as(usize, 1), (try rows(a, view, .memory, "themes", now)).len);
-	try std.testing.expect(std.mem.endsWith(u8, (try rows(a, view, .history, "", now))[0].note, "timed out"));
-	const spent = try rows(a, view, .usage, "", now);
-	try std.testing.expectEqual(@as(usize, 1), spent.len);
-	try std.testing.expectEqualStrings("190 tokens in, 0 of them cached, 10 out. 200 per finished request.", spent[0].text);
-	try std.testing.expectEqualStrings("Last 30 days: 2 requests, 3 calls, 0 retried, about $0.75", spent[0].note);
+	try std.testing.expectEqual(@as(usize, 1), (try rows(a, view, .memory, "themes")).len);
+	try std.testing.expect(std.mem.endsWith(u8, (try rows(a, view, .history, ""))[0].note, "timed out"));
+	const today = try usage(a, view, 1, now);
+	try std.testing.expectEqual(@as(usize, 24), today.bars.len);
+	try std.testing.expectEqual(@as(usize, 1), today.models.len);
+	try std.testing.expectEqualStrings("openai/x", today.models[0].name);
+	try std.testing.expectEqual(Sum{ .calls = 3, .input = 190, .output = 10, .requests = 2, .finished = 1, .cost = 0.75 }, today.total);
+	const month = try usage(a, view, 30, now);
+	try std.testing.expectEqual(@as(usize, 30), month.bars.len);
+	try std.testing.expectEqual(@as(i64, 200), month.bars[29].tokens);
+	for (month.bars) |bar| try std.testing.expect(bar.label.len == 5 and bar.label[2] == '-');
+	try std.testing.expectEqual(@as(i64, 1005), month.bars[26].tokens);
+	try std.testing.expectEqualStrings("local", month.models[0].name);
+	try std.testing.expectEqual(@as(i64, 3), month.total.requests);
 }

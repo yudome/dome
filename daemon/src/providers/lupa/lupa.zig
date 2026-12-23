@@ -158,7 +158,8 @@ pub const Lupa = struct {
 		.{ .spec = .{ .name = "send", .summary = "Send a finished message to Lupa", .args = &.{ catalog.s("text"), catalog.opt(catalog.e("source", &.{ "shell", "voice" })), catalog.opt(catalog.b("private")) }, .safety = .safe, .hidden = true }, .run = callSend },
 		.{ .spec = .{ .name = "listen", .summary = "Start, stop or toggle Lupa voice input", .args = &.{catalog.e("mode", &.{ "start", "hold", "stop", "toggle", "keep" })}, .safety = .safe, .hidden = true }, .run = callListen },
 		.{ .spec = .{ .name = "confirm", .summary = "Answer the action Lupa is waiting on", .args = &.{ catalog.i("id"), catalog.b("yes"), catalog.opt(catalog.s("text")) }, .safety = .safe, .hidden = true }, .run = callConfirm },
-		.{ .spec = .{ .name = "shelf", .summary = "List what Lupa knows, past requests or model usage", .args = &.{ catalog.e("tab", &.{ "memory", "history", "usage" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true, .reads = true }, .run = callShelf },
+		.{ .spec = .{ .name = "shelf", .summary = "List what Lupa knows, or past requests", .args = &.{ catalog.e("tab", &.{ "memory", "history" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true, .reads = true }, .run = callShelf },
+		.{ .spec = .{ .name = "usage", .summary = "Add up the tokens and cost of the last days, by day and by model", .args = &.{catalog.ir("days", 1, 90)}, .safety = .safe, .hidden = true, .reads = true }, .run = callUsage },
 		.{ .spec = .{ .name = "look", .summary = "Change the colours of Lupa itself: the scheme of its face, or its bubbles", .args = &.{ catalog.opt(catalog.e("scheme", &lookmod.scheme_names)), catalog.opt(catalog.e("bubble", &lookmod.bubble_names)) }, .safety = .safe }, .run = callLook },
 		.{ .spec = .{ .name = "retry", .summary = "Send the last message that failed again", .args = &.{}, .safety = .safe, .hidden = true }, .run = callRetry },
 		.{ .spec = .{ .name = "place", .summary = "Keep where the user moved Lupa to", .args = &.{ catalog.i("x"), catalog.i("y") }, .safety = .safe, .hidden = true }, .run = callPlace },
@@ -303,9 +304,21 @@ pub const Lupa = struct {
 		defer arena.deinit();
 		const view = store.view();
 		defer view.release();
-		const rows = try shelf.rows(arena.allocator(), view, tab, json.textAt(args, "query"), fmt.nowMs(self.io));
+		const rows = try shelf.rows(arena.allocator(), view, tab, json.textAt(args, "query"));
 		return std.fmt.allocPrint(allocator, "{{\"rows\":{f}}}", .{std.json.fmt(rows, .{})});
 	}
+
+	fn callUsage(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const days = json.integer(json.field(args, "days"));
+		if (days < 1 or days > 90) return error.BadDays;
+		const store = self.store orelse return error.NoStore;
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const view = store.view();
+		defer view.release();
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try shelf.usage(arena.allocator(), view, days, fmt.nowMs(self.io)), .{})});
+	}
+
 
 	fn deliver(self: *Lupa, text: []const u8, source: Source, private: bool) !void {
 		try self.connect();

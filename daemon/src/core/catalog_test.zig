@@ -162,6 +162,7 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"lupa.send",
 		"lupa.shelf",
 		"lupa.stop",
+		"lupa.usage",
 		"memory.add",
 		"memory.correct",
 		"memory.export",
