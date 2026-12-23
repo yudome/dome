@@ -25,6 +25,7 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const capture_timeout_ms: u32 = 5000;
+const max_wait_ms = 2000;
 const kept_frames = 8;
 const select_timeout_ms: c_int = 120_000;
 
@@ -182,7 +183,7 @@ pub const Screenshot = struct {
 	}
 
 	pub const calls = [_]catalog.Call(Screenshot){
-		.{ .spec = .{ .name = "frame", .summary = "Capture one window for local perception", .args = &.{catalog.opt(catalog.s("window"))}, .safety = .safe, .reads = true }, .run = callFrame },
+		.{ .spec = .{ .name = "frame", .summary = "Capture one window for local perception", .args = &.{ catalog.opt(catalog.s("window")), catalog.opt(catalog.s("since")), catalog.opt(catalog.n("wait")) }, .safety = .safe, .reads = true }, .run = callFrame },
 	};
 
 	pub const commands = [_]catalog.Command(Screenshot){
@@ -303,7 +304,10 @@ pub const Screenshot = struct {
 		if (hypr.locked(self.io, a)) return error.Locked;
 		const client = try pickWindow(try hypr.clients(self.io, a), json.textAt(args, "window"));
 		const id = json.textAt(client, "stableId");
-		const image = try capture.toplevel(a, id, json.textAt(client, "title"), json.textAt(client, "class"), capture_timeout_ms);
+		const image = try capture.toplevel(a, id, json.textAt(client, "title"), json.textAt(client, "class"), .{
+			.since = std.fmt.parseInt(u64, json.textAt(args, "since"), 16) catch 0,
+			.wait_ms = @intFromFloat(std.math.clamp(json.numberAt(args, "wait"), 0, max_wait_ms)),
+		}, capture_timeout_ms);
 		if (hypr.locked(self.io, a)) return error.Locked;
 		const folder = try std.fmt.allocPrint(a, "{s}/yudae-frames", .{proc.runtimeDir(self.io, a)});
 		const cwd = std.Io.Dir.cwd();
@@ -317,7 +321,8 @@ pub const Screenshot = struct {
 			try file.writeStreamingAll(self.io, image.pixels);
 		}
 		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
-			.path = path, .width = image.width, .height = image.height, .frame = frame,
+			.path = path, .width = image.width, .height = image.height, .frame = frame, .mark = try std.fmt.allocPrint(a, "{x}", .{image.mark}),
+			.pid = json.integer(json.field(client, "pid")),
 			.window = hypr.Client.of(client) orelse return error.TargetGone,
 		}, .{})});
 	}
@@ -383,7 +388,7 @@ pub const Screenshot = struct {
 		if (shot.window) |index| {
 			if (index < windows.len) {
 				const window = windows[index];
-				const captured = capture.toplevel(self.allocator, std.mem.sliceTo(window.identifier, 0), std.mem.sliceTo(window.title, 0), std.mem.sliceTo(window.app_id, 0), capture_timeout_ms) catch null;
+				const captured = capture.toplevel(self.allocator, std.mem.sliceTo(window.identifier, 0), std.mem.sliceTo(window.title, 0), std.mem.sliceTo(window.app_id, 0), .{}, capture_timeout_ms) catch null;
 				if (captured) |image| {
 					defer image.deinit(self.allocator);
 					self.completeRegion(ocr, config, image.pixels, image.width, image.height, shot.output);

@@ -191,7 +191,7 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 - On the user's own pointer the user comes first. If it is not where the last step left it, the run ends with `UserActive`. Stop and lock end it with `Cancelled` and `Locked`. Everything held is released however the run ends.
 - Text uses the current layout. Characters it lacks go on its unused keys in a temporary keymap, as many times as needed.
 - `input.paste` keeps the clipboard, marks its own text as sensitive so it stays out of the history, and puts the old content back only if nobody copied since.
-- `screenshot.frame {window?}` captures one window natively, also when covered, and leaves raw RGBA in `$XDG_RUNTIME_DIR/yudae-frames` (0700, eight files at most). The reader deletes it.
+- `screenshot.frame {window?, since?, wait?}` captures one window natively, also when covered, and leaves raw RGBA in `$XDG_RUNTIME_DIR/yudae-frames` (0700, eight files at most). The reader deletes it. `pid` is the window's process. `mark` names the picture; with `since` (a mark) and `wait` (ms, 2000 at most) the answer comes when the compositor has drawn another picture and 50 ms pass without a new one, or when the wait is over.
 
 ## Apps and default programs
 
