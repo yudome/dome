@@ -53,6 +53,10 @@ fn main() -> anyhow::Result<()> {
 async fn run() -> anyhow::Result<()> {
     dome_tools::link();
     let cfg = Config::load()?;
+    if std::env::args().nth(1).is_some_and(|a| a == "models") {
+        print!("{}", dome_llm::models::list(&cfg.model).await?);
+        return Ok(());
+    }
     let mem = dome_memory::Store::daemon(dome_tools::daemon::socket());
     let notes = cfg.memory_dir.as_deref().map(expand).unwrap_or_else(|| data_dir().join("memory"));
     let imported = state_dir().join("memory-imported");
