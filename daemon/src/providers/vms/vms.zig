@@ -493,7 +493,8 @@ pub const Vms = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const allocator = arena.allocator();
-		const command = std.fmt.allocPrint(allocator, "sudo -n date -s \"@{d}\" >/dev/null 2>&1 || true", .{@divTrunc(fmt.nowMs(self.io), 1000)}) catch return;
+		const now: u64 = @intCast(fmt.nowMs(self.io));
+		const command = std.fmt.allocPrint(allocator, "sudo -n date -s \"@{d}.{d:0>3}\" >/dev/null 2>&1 || true", .{ now / 1000, now % 1000 }) catch return;
 
 		_ = self.guestExec(cid, &.{ "sh", "-lc", command }, allocator) catch return;
 	}
