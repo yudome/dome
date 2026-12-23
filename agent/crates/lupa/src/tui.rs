@@ -372,7 +372,9 @@ impl App {
             let (eyes, _, ink) = self.face();
             out.push(Line::from("╭─────╮").fg(ink));
             out.push(Line::from(vec![Span::raw(format!("│ {eyes} │  ")).fg(ink), Span::raw("Lupa").bold()]));
-            out.push(Line::from(vec![Span::raw("╰─────╯  ").fg(ink), Span::raw("Ask for anything on this desktop, or type / for commands").dark_gray()]));
+            for (i, row) in wrap("Ask for anything on this desktop, or type / for commands", room.saturating_sub(9)).into_iter().enumerate() {
+                out.push(Line::from(vec![Span::raw(if i == 0 { "╰─────╯  " } else { "         " }).fg(ink), Span::raw(row).dark_gray()]));
+            }
         }
         for t in &self.turns {
             if !out.is_empty() { out.push(Line::default()) }
@@ -474,7 +476,7 @@ impl App {
         if let Some(s) = &self.shelf {
             let words = if s.sure { "^X again to forget it for good" } else if s.edit.is_some() { "Enter save  Esc back" } else { match s.tab { "memory" => "^K keep  ^R correct  ^X forget  Esc close", "history" => "Enter ask again  ^K keep  ^X forget  Esc close", _ => "Esc close" } };
             left = vec![Span::raw(format!(" {words}")).fg(if s.sure { Color::Red } else { Color::DarkGray })];
-            if !s.said.is_empty() { left.push(Span::raw(format!("  {}", s.said)).red()) }
+            if !s.said.is_empty() && !s.rows.is_empty() { left.push(Span::raw(format!("  {}", s.said)).red()) }
         }
         let foot_line = if self.error.is_empty() { Line::from(left) } else { Line::from(format!(" {}", clean(&self.error).replace('\n', " "))).red() };
         let keys = Line::from(if self.shelf.is_some() { "" } else if self.busy() { "Esc stop  ^C quit " } else { "/ commands  ^C quit " }).dark_gray();
@@ -725,6 +727,16 @@ mod tests {
         hold(&mut a, 'o');
         press(&mut a, KeyCode::Down);
         assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"model": "home"}))));
+    }
+
+    #[test]
+    fn a_narrow_welcome_wraps_and_an_error_is_said_once() {
+        let mut a = App::default();
+        let s = screen(&mut a, 40, 14);
+        for word in ["anything", "desktop", "commands"] { assert!(s.contains(word), "{word} in {s}") }
+        a.browse("memory", "");
+        a.fill(a.asks, Err("no daemon".into()));
+        assert_eq!(screen(&mut a, 90, 12).matches("no daemon").count(), 1);
     }
 
     #[test]
