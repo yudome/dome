@@ -261,29 +261,23 @@ static void unmap() {
 }
 
 static void leaveKeyboard() {
-    const auto old = hand.keyboard.lock();
+    const auto old    = hand.keyboard.lock();
+    const auto real   = g_pSeatManager->m_state.keyboardFocus.lock();
+    const bool shared = old && same(old, real);
     unmap();
     if (old)
         keyboards(old, [&](auto& k) {
             for (auto key : hand.keys)
                 k->sendKey(now(), key, WL_KEYBOARD_KEY_STATE_RELEASED);
             k->sendMods(0, 0, 0, 0);
-            k->sendLeave();
+            if (!shared)
+                k->sendLeave();
         });
     if (hand.xTaken && g_pXWayland && g_pXWayland->m_wm)
-        focusX(xOf(g_pSeatManager->m_state.keyboardFocus.lock()));
+        focusX(xOf(real));
     hand.xTaken = false;
-    if (const auto real = g_pSeatManager->m_state.keyboardFocus.lock(); same(old, real)) {
-        const auto dev = g_pSeatManager->m_keyboard.lock();
-        wl_array   none;
-        wl_array_init(&none);
-        keyboards(real, [&](auto& k) {
-            k->sendEnter(real, &none);
-            if (dev)
-                k->sendMods(dev->m_modifiersState.depressed, dev->m_modifiersState.latched, dev->m_modifiersState.locked, dev->m_modifiersState.group);
-        });
-        wl_array_release(&none);
-    }
+    if (const auto dev = g_pSeatManager->m_keyboard.lock(); shared && dev)
+        keyboards(real, [&](auto& k) { k->sendMods(dev->m_modifiersState.depressed, dev->m_modifiersState.latched, dev->m_modifiersState.locked, dev->m_modifiersState.group); });
     dropKeys();
 }
 
@@ -371,9 +365,8 @@ static std::string hold(const PHLWINDOW& w) {
     wl_array   none;
     wl_array_init(&none);
     const bool any = keyboards(target, [&](auto& k) {
-        if (shared)
-            k->sendLeave();
-        k->sendEnter(target, &none);
+        if (!shared)
+            k->sendEnter(target, &none);
         k->sendMods(0, 0, 0, dev->m_modifiersState.group);
     });
     wl_array_release(&none);
