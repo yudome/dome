@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const hookmod = @import("../../lib/sys/hook.zig");
 const json = @import("../../lib/text/json.zig");
 const clipboard = @import("../../lib/sys/clipboard.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -29,6 +30,7 @@ pub const Input = struct {
 	hub: *hubmod.Hub,
 	pointer_mutex: Io.Mutex = .init,
 	pointer: ?Pointer = null,
+	held: ?hookmod.Hook = null,
 	reached: std.atomic.Value(bool) = .init(false),
 
 	pub const Shape = enum { left_ptr, hand2, grabbing, xterm };
@@ -65,9 +67,17 @@ pub const Input = struct {
 	fn show(self: *Input, pointer: ?Pointer) void {
 		self.pointer_mutex.lockUncancelable(self.io);
 		const same = std.meta.eql(self.pointer, pointer);
+		const turned = (self.pointer == null) != (pointer == null);
 		self.pointer = pointer;
 		self.pointer_mutex.unlock(self.io);
 		if (!same) self.hub.publishOne("input");
+		if (turned) if (self.held) |hook| hook.run(hook.ctx);
+	}
+
+	pub fn holding(self: *Input) bool {
+		self.pointer_mutex.lockUncancelable(self.io);
+		defer self.pointer_mutex.unlock(self.io);
+		return self.pointer != null or self.busy.load(.monotonic);
 	}
 
 	pub fn halt(ctx: *anyopaque) void {

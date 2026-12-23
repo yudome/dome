@@ -206,6 +206,11 @@ fn opencodeWorking(ctx: *anyopaque) bool {
 	return std.mem.eql(u8, source.faceState(), "working");
 }
 
+fn harnessFace(ctx: *anyopaque) []const u8 {
+	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
+	return source.faceState();
+}
+
 fn opencodeTitle(ctx: *anyopaque, alloc: std.mem.Allocator, session: []const u8) anyerror![]u8 {
 	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
 	return source.sessionTitle(alloc, session);
@@ -627,6 +632,10 @@ fn run(io: std.Io) !void {
 	try hub.add(input_provider.provider());
 	context.actions.halt = .{ .ctx = input_provider, .run = host_input.Input.halt };
 	lupa_provider.hands = input_provider;
+	input_provider.held = .{ .ctx = lupa_provider, .run = lupa.Lupa.repaint };
+	lupa_provider.harness = .{ .ctx = opencode_provider, .run = harnessFace };
+	lupa_provider.save = .{ .ctx = config_settings, .run = config_provider.Config.save };
+	settings_service.onChange(.{ .ctx = lupa_provider, .run = lupa.Lupa.relook });
 	const ears = try allocator.create(speech_service.Speech);
 	ears.* = .{ .allocator = allocator, .io = io };
 	try ears.start();

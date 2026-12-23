@@ -46,6 +46,18 @@ pub fn answer(text: []const u8, question: []const u8) ?bool {
 	return if (risk == null or named) true else null;
 }
 
+pub fn within(few: []const u8, many: []const u8) bool {
+	var each = words(few);
+	var count: usize = 0;
+	while (each.next()) |word| : (count += 1) {
+		var rest = words(many);
+		while (rest.next()) |other| {
+			if (std.ascii.eqlIgnoreCase(word, other)) break;
+		} else return false;
+	}
+	return count > 0;
+}
+
 pub fn typed(text: []const u8) ?bool {
 	var each = words(text);
 	var count: usize = 0;
@@ -96,6 +108,11 @@ test "spoken answers in two languages, and a risky one must name the act" {
 	try std.testing.expect(typed("yes but send it to Ana instead") == null and typed("what?") == null);
 	try std.testing.expect(isStop("Stop!") and isStop("para, para") and !isStop("stopwatch"));
 	try std.testing.expect(!isStop("then go to the next stop on the list"));
+}
+
+test "words are found whole and in any order" {
+	try std.testing.expect(within("final", "Final, today") and within("today final", "Final, today"));
+	try std.testing.expect(!within("fin", "Final, today") and !within("", "Final") and !within("final draft", "Final, today"));
 }
 
 test "dictated text never holds a line break" {

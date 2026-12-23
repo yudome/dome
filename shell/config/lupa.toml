@@ -1,5 +1,25 @@
 # Lupa
 [lupa]
+lupaScheme = "violet"  # violet | sunset | rose | mint | blue | ember | peach | lemon | lime | aurora | candy | lagoon | berry | pearl | graphite | midnight
+lupaBubble = "white"  # white | green | pink | yellow | violet
+lupaFaceSize = 300  # 120..600
+lupaTuckedSize = 190  # 80..400
+lupaPillHeight = 50  # 32..96
+lupaTextSize = 18  # 10..32
+lupaFieldWidth = 210  # 100..400
+lupaBubbleHeight = 46  # 28..96
+lupaShadowOpacity = 0.3  # 0..1
+lupaShadowBlur = 0.6  # 0..1
+lupaShadowY = 8  # 0..40
+lupaSoftOpacity = 0.1  # 0..1
+lupaGaze = 417  # 100..2000
+lupaPopMs = 340  # 0..1000
+lupaMarkRadius = 9  # 0..32
+lupaMarkGap = 4  # 0..24
+lupaMarkWidth = 3  # 1..8
+lupaStrokeWidth = 26  # 2..80
+lupaStrokeOpacity = 0.55  # 0..1
+lupaStrokeMs = 1300  # 0..5000
 lupaWidth = 520  # 320..900
 lupaTranscriptHeight = 420  # 120..900
 lupaComposerHeight = 140  # 40..400

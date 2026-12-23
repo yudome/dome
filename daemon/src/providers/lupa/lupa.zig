@@ -9,9 +9,11 @@ const spoken = @import("../../lib/text/spoken.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const inputmod = @import("../system/input.zig");
 const shelf = @import("shelf.zig");
+const lookmod = @import("look.zig");
 const storemod = @import("../../services/store.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const speechmod = @import("../../services/speech.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
@@ -24,13 +26,33 @@ const max_text = 8 * 1024;
 const max_steps = 6;
 const reply_ms = 40;
 const line_limit = 4 * 1024 * 1024;
+const cheer_ms = 2600;
+const sorry_ms = 9000;
+const pill_len = 38;
 
 const Source = enum { shell, voice, cli };
 const State = enum { idle, thinking, looking, acting, closed };
 const End = enum { completed, cancelled, timed_out, refused, partial, failed };
-const Kind = enum { session, state, status, @"error", ask, reply, end, confirm, answered, usage, models };
+const Kind = enum { session, state, status, @"error", ask, reply, end, confirm, answered, usage, models, show };
+const Face = enum { idle, listening, thinking, working, blocked, @"error", done, controlling };
 
-const Bubble = struct { x: i64, y: i64, w: i64, h: i64, side: []u8 };
+const Note = struct {
+	arena: std.heap.ArenaAllocator,
+	value: json.Value,
+	text: []const u8 = "",
+	guide: bool = false,
+
+	fn keep(allocator: Allocator, line: []const u8) !Note {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		errdefer arena.deinit();
+		const own = try arena.allocator().dupe(u8, line);
+		return .{ .value = (try json.parse(arena.allocator(), own)).value, .arena = arena };
+	}
+
+	fn part(self: Note, key: []const u8) json.Value {
+		return json.field(self.value, key) orelse .null;
+	}
+};
 
 const Usage = struct {
 	calls: i64 = 0,
@@ -64,7 +86,45 @@ const Turn = struct {
 	}
 };
 
-const Confirm = struct { id: i64, text: []u8, spoken: bool = false, tries: u8 = 0 };
+const Want = enum { yes, pick, fill };
+
+const Confirm = struct {
+	id: i64,
+	text: []u8,
+	note: Note,
+	want: Want = .yes,
+	spoken: bool = false,
+	tries: u8 = 0,
+
+	fn read(self: Confirm, text: []const u8, spoken_words: bool) ?Answer {
+		switch (self.want) {
+			.yes => {
+				const yes = (if (spoken_words) spoken.answer(text, self.text) else spoken.typed(text)) orelse return null;
+				return if (yes) .{ .yes = "" } else .no;
+			},
+			.pick => {
+				const said = std.mem.trim(u8, text, " \t\r\n.,!?");
+				if (said.len == 0) return null;
+				var hit: ?[]const u8 = null;
+				for (json.listAt(self.note.value, "choices")) |choice| {
+					const label = json.textAt(choice, "label");
+					if (std.ascii.eqlIgnoreCase(label, said)) return .{ .yes = label };
+					if (!spoken.within(said, label) and !spoken.within(label, said)) continue;
+					if (hit != null) return null;
+					hit = label;
+				}
+				if (hit) |label| return .{ .yes = label };
+				return if (spoken.isStop(said) or spoken.typed(said) == false) .no else null;
+			},
+			.fill => return if (spoken.isStop(text)) .no else .{ .yes = std.mem.trim(u8, text, " \t\r\n") },
+		}
+	}
+};
+
+const Answer = union(enum) { yes: []const u8, no };
+
+pub const Harness = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque) []const u8 };
+pub const Save = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque, allocator: Allocator, key: []const u8, value: []const u8) anyerror!void };
 
 pub const Cancel = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque, task: []const u8) void };
 
@@ -92,13 +152,19 @@ pub const Lupa = struct {
 	spent: Usage = .{},
 	today: Usage = .{},
 	steps: std.ArrayList([]u8) = .empty,
-	bubble: ?Bubble = null,
+	note: ?Note = null,
+	mood: Face = .idle,
+	mood_until: i64 = 0,
+	look: lookmod.Look = .{},
+	harness: ?Harness = null,
+	save: ?Save = null,
 	store: ?*storemod.Store = null,
 	hands: ?*inputmod.Input = null,
 	tab: shelf.Tab = .chat,
 	query: []u8 = &.{},
 	shown: i64 = 0,
 	streaming: bool = false,
+	settling: bool = false,
 	turns: std.ArrayList(Turn) = .empty,
 	confirm: ?Confirm = null,
 	cancel: ?Cancel = null,
@@ -108,11 +174,13 @@ pub const Lupa = struct {
 		.{ .spec = .{ .name = "open", .summary = "Connect to the Lupa agent", .args = &.{}, .safety = .safe, .hidden = true }, .run = callOpen },
 		.{ .spec = .{ .name = "send", .summary = "Send a finished message to Lupa", .args = &.{ catalog.s("text"), catalog.opt(catalog.e("source", &.{ "shell", "voice" })), catalog.opt(catalog.b("private")) }, .safety = .safe, .hidden = true }, .run = callSend },
 		.{ .spec = .{ .name = "listen", .summary = "Start, stop or toggle Lupa voice input", .args = &.{catalog.e("mode", &.{ "start", "hold", "stop", "toggle", "keep" })}, .safety = .safe, .hidden = true }, .run = callListen },
-		.{ .spec = .{ .name = "confirm", .summary = "Answer the action Lupa is waiting on", .args = &.{ catalog.i("id"), catalog.b("yes") }, .safety = .safe, .hidden = true }, .run = callConfirm },
+		.{ .spec = .{ .name = "confirm", .summary = "Answer the action Lupa is waiting on", .args = &.{ catalog.i("id"), catalog.b("yes"), catalog.opt(catalog.s("text")) }, .safety = .safe, .hidden = true }, .run = callConfirm },
 		.{ .spec = .{ .name = "browse", .summary = "Show the chat, what Lupa knows, past requests or model usage", .args = &.{ catalog.e("tab", &.{ "chat", "memory", "history", "usage" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true }, .run = callBrowse },
 		.{ .spec = .{ .name = "model", .summary = "Choose the model Lupa thinks with", .args = &.{catalog.s("name")}, .safety = .safe, .hidden = true }, .run = callModel },
 		.{ .spec = .{ .name = "load", .summary = "Load a local model and think with it, unloading the one before", .args = &.{catalog.s("name")}, .safety = .safe, .hidden = true }, .run = callLoad },
 		.{ .spec = .{ .name = "unload", .summary = "Unload the local model and free its memory", .args = &.{}, .safety = .safe, .hidden = true }, .run = callUnload },
+		.{ .spec = .{ .name = "look", .summary = "Change the colours of Lupa itself: the scheme of its face, or its bubbles", .args = &.{ catalog.opt(catalog.e("scheme", &lookmod.scheme_names)), catalog.opt(catalog.e("bubble", &lookmod.bubble_names)) }, .safety = .safe }, .run = callLook },
+		.{ .spec = .{ .name = "retry", .summary = "Send the last message that failed again", .args = &.{}, .safety = .safe, .hidden = true }, .run = callRetry },
 		.{ .spec = .{ .name = "stop", .summary = "Stop everything Lupa is doing", .args = &.{}, .safety = .safe, .hidden = true }, .run = callStop },
 	};
 
@@ -148,13 +216,78 @@ pub const Lupa = struct {
 		if (text.len > max_text) return error.TooLong;
 		const named = json.textAt(args, "source");
 		const source: Source = if (named.len == 0) .shell else std.meta.stringToEnum(Source, named) orelse return error.BadSource;
-		if (self.pendingId()) |id| {
-			const yes = spoken.typed(text);
-			try self.write(allocator, .{ .confirm = .{ .id = id, .yes = yes orelse false } });
-			if (yes != null) return allocator.dupe(u8, "{}");
+		if (try self.reading(allocator, text)) |pending| {
+			const said = pending.said orelse Answer.no;
+			try self.tell(allocator, pending.id, said);
+			if (pending.said != null) return allocator.dupe(u8, "{}");
 		}
 		try self.deliver(text, source, json.flag(args, "private"));
 		return allocator.dupe(u8, "{}");
+	}
+
+	fn reading(self: *Lupa, allocator: Allocator, text: []const u8) !?struct { id: i64, said: ?Answer } {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const pending = self.confirm orelse return null;
+		const said = pending.read(text, false) orelse return .{ .id = pending.id, .said = null };
+		return .{ .id = pending.id, .said = if (said == .yes) .{ .yes = try allocator.dupe(u8, said.yes) } else said };
+	}
+
+	fn tell(self: *Lupa, allocator: Allocator, id: i64, said: Answer) !void {
+		try self.write(allocator, .{ .confirm = .{ .id = id, .yes = said == .yes, .text = if (said == .yes) said.yes else "" } });
+	}
+
+	fn callLook(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const save = self.save orelse return error.NoSettings;
+		const scheme = json.textAt(args, "scheme");
+		const bubble = json.textAt(args, "bubble");
+		if (scheme.len == 0 and bubble.len == 0) return error.NoColour;
+		const inside = if (scheme.len == 0) null else lookmod.known(scheme, &lookmod.scheme_names) orelse return error.NoSuchColour;
+		const outside = if (bubble.len == 0) null else lookmod.known(bubble, &lookmod.bubble_names) orelse return error.NoSuchColour;
+		if (inside) |name| try save.run(save.ctx, allocator, "lupaScheme", name);
+		if (outside) |name| try save.run(save.ctx, allocator, "lupaBubble", name);
+		return allocator.dupe(u8, "{}");
+	}
+
+	pub fn relook(ctx: *anyopaque) void {
+		const self: *Lupa = @ptrCast(@alignCast(ctx));
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const cfg = Settings.load(self.io, a) orelse return;
+		const next = lookmod.Look.of(cfg.text("lupaScheme", a) orelse "", cfg.text("lupaBubble", a) orelse "");
+		{
+			self.mutex.lockUncancelable(self.io);
+			defer self.mutex.unlock(self.io);
+			if (std.meta.eql(self.look, next)) return;
+			self.look = next;
+		}
+		self.hub.publishOne("lupa");
+	}
+
+	pub fn repaint(ctx: *anyopaque) void {
+		const self: *Lupa = @ptrCast(@alignCast(ctx));
+		self.hub.publishOne("lupa");
+	}
+
+	fn callRetry(self: *Lupa, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var source: Source = .shell;
+		const text = blk: {
+			self.mutex.lockUncancelable(self.io);
+			defer self.mutex.unlock(self.io);
+			const turn = self.broken() orelse return error.NothingToRetry;
+			source = turn.from;
+			break :blk try allocator.dupe(u8, turn.text);
+		};
+		try self.deliver(text, source, false);
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn broken(self: *Lupa) ?*Turn {
+		if (self.turns.items.len == 0) return null;
+		const turn = &self.turns.items[self.turns.items.len - 1];
+		const end = turn.end orelse return null;
+		return if (end == .failed or end == .timed_out) turn else null;
 	}
 
 	fn pendingId(self: *Lupa) ?i64 {
@@ -260,7 +393,7 @@ pub const Lupa = struct {
 			.partial => |text| self.hear(text),
 			.final => |text| {
 				self.hear("");
-				if (text.len > 0) self.said(text);
+				if (text.len > 0) self.spoke(text);
 			},
 			.ended => self.hear(""),
 			.failed => |why| {
@@ -272,7 +405,7 @@ pub const Lupa = struct {
 		self.hub.publishOne("lupa");
 	}
 
-	fn said(self: *Lupa, text: []const u8) void {
+	fn spoke(self: *Lupa, text: []const u8) void {
 		var arena: std.heap.ArenaAllocator = .init(self.allocator);
 		defer arena.deinit();
 		const review = if (Settings.load(self.io, arena.allocator())) |cfg| cfg.flag("speechReview", false) else false;
@@ -315,20 +448,24 @@ pub const Lupa = struct {
 	fn onConfirm(ctx: *anyopaque, _: u64, event: speechmod.Event) void {
 		const self: *Lupa = @ptrCast(@alignCast(ctx));
 		if (event != .final) return;
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
 		var id: i64 = 0;
-		var yes: ?bool = null;
+		var said: ?Answer = null;
 		{
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);
 			if (self.confirm) |*pending| {
-				yes = spoken.answer(event.final, pending.text);
+				said = pending.read(event.final, true);
+				if (said) |heard| if (heard == .yes) {
+					said = .{ .yes = arena.allocator().dupe(u8, heard.yes) catch return };
+				};
 				id = pending.id;
 				pending.tries += 1;
-				if (yes == null) setStr(self.allocator, &self.status, "Say yes or no") catch {};
-				if (yes == null and spoken.riskOf(pending.text) != null) setStr(self.allocator, &self.status, "Say yes and what it does, or no") catch {};
+				if (said == null) setStr(self.allocator, &self.status, if (pending.want == .pick) "Say one of them, or cancel" else if (spoken.riskOf(pending.text) != null) "Say yes and what it does, or no" else "Say yes or no") catch {};
 			} else return;
 		}
-		if (yes) |answer| self.write(self.allocator, .{ .confirm = .{ .id = id, .yes = answer } }) catch {} else self.earLater();
+		if (said) |heard| self.tell(self.allocator, id, heard) catch {} else self.earLater();
 		self.hub.publishOne("lupa");
 	}
 
@@ -341,8 +478,9 @@ pub const Lupa = struct {
 			defer self.mutex.unlock(self.io);
 			const pending = self.confirm orelse return error.NothingToConfirm;
 			if (pending.id != id) return error.StaleConfirm;
+			if (yes.bool and pending.want != .yes and json.textAt(args, "text").len == 0) return error.NoAnswer;
 		}
-		try self.write(allocator, .{ .confirm = .{ .id = id, .yes = yes.bool } });
+		try self.tell(allocator, id, if (yes.bool) .{ .yes = json.textAt(args, "text") } else .no);
 		return allocator.dupe(u8, "{}");
 	}
 
@@ -434,6 +572,7 @@ pub const Lupa = struct {
 				self.release();
 				self.hub.publish();
 				self.earLater();
+				self.settleLater();
 			}
 		}
 
@@ -447,6 +586,65 @@ pub const Lupa = struct {
 		self.allocator.free(connection.buffer);
 		self.release();
 		self.hub.publish();
+		self.settleLater();
+	}
+
+	fn feel(self: *Lupa, mood: Face, ms: i64) void {
+		self.mood = mood;
+		self.mood_until = fmt.nowMs(self.io) + ms;
+	}
+
+	fn settleLater(self: *Lupa) void {
+		if (self.hub.ipc == null) return;
+		self.mutex.lockUncancelable(self.io);
+		const left = self.mood_until - fmt.nowMs(self.io);
+		const waits = self.mood != .idle and left > 0 and !self.settling;
+		if (waits) self.settling = true;
+		self.mutex.unlock(self.io);
+		if (!waits) return;
+		const thread = std.Thread.spawn(.{}, settle, .{self}) catch {
+			self.settling = false;
+			return;
+		};
+		thread.detach();
+	}
+
+	fn settle(self: *Lupa) void {
+		while (true) {
+			self.mutex.lockUncancelable(self.io);
+			const left = self.mood_until - fmt.nowMs(self.io);
+			if (left <= 0) {
+				self.mood = .idle;
+				self.settling = false;
+			}
+			self.mutex.unlock(self.io);
+			if (left <= 0) break;
+			sleep.ms(@intCast(left));
+		}
+		self.hub.publishOne("lupa");
+	}
+
+	fn guiding(self: *Lupa) bool {
+		return if (self.note) |note| note.guide else false;
+	}
+
+	fn face(self: *Lupa, listening: bool) Face {
+		if (listening) return .listening;
+		if (self.confirm != null) return .blocked;
+		if (self.active() != null) return switch (self.state) {
+			.acting, .looking => if (self.guiding() or if (self.hands) |hands| hands.holding() else false) .controlling else .working,
+			else => .thinking,
+		};
+		return if (fmt.nowMs(self.io) < self.mood_until) self.mood else .idle;
+	}
+
+	fn caption(self: *Lupa, shown: Face) []const u8 {
+		return switch (shown) {
+			.listening => self.heard,
+			.blocked => if (self.confirm.?.want == .pick and self.confirm.?.text.len <= pill_len) self.confirm.?.text else "",
+			.thinking, .working, .controlling => self.status,
+			.idle, .done, .@"error" => "",
+		};
 	}
 
 	fn release(self: *Lupa) void {
@@ -485,28 +683,33 @@ pub const Lupa = struct {
 			cut = true;
 		}
 		setStr(self.allocator, &self.failure, if (cut or !finished) "Lupa stopped before it finished" else "") catch {};
+		if (cut or !finished) self.feel(.@"error", sorry_ms);
 	}
 
 	fn fail(self: *Lupa, text: []const u8) void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 		setStr(self.allocator, &self.failure, text) catch {};
+		self.feel(.@"error", sorry_ms);
 	}
 
 	fn dropConfirm(self: *Lupa) void {
-		if (self.confirm) |pending| self.allocator.free(pending.text);
+		if (self.confirm) |pending| {
+			self.allocator.free(pending.text);
+			pending.note.arena.deinit();
+		}
 		self.confirm = null;
 	}
 
 	fn dropSteps(self: *Lupa) void {
 		for (self.steps.items) |text| self.allocator.free(text);
 		self.steps.clearRetainingCapacity();
-		self.dropBubble();
+		self.dropNote();
 	}
 
-	fn dropBubble(self: *Lupa) void {
-		if (self.bubble) |bubble| self.allocator.free(bubble.side);
-		self.bubble = null;
+	fn dropNote(self: *Lupa) void {
+		if (self.note) |note| note.arena.deinit();
+		self.note = null;
 	}
 
 	fn writeShelf(self: *Lupa, writer: *Writer) !void {
@@ -599,9 +802,13 @@ pub const Lupa = struct {
 					self.steps.appendAssumeCapacity(try self.allocator.dupe(u8, text));
 				}
 			},
-			.@"error" => try setStr(self.allocator, &self.failure, json.textAt(value, "text")),
+			.@"error" => {
+				try setStr(self.allocator, &self.failure, json.textAt(value, "text"));
+				self.feel(.@"error", sorry_ms);
+			},
 			.ask => {
 				try setStr(self.allocator, &self.failure, "");
+				self.feel(.idle, 0);
 				if (self.active() == null) self.dropSteps();
 				_ = try self.addTurn(value);
 				if (std.mem.eql(u8, self.unsent, std.mem.trim(u8, json.textAt(value, "text"), " \t\r\n"))) try setStr(self.allocator, &self.unsent, "");
@@ -609,11 +816,18 @@ pub const Lupa = struct {
 			.reply => {
 				const turn = self.active() orelse return false;
 				try turn.reply.appendSlice(self.allocator, json.textAt(value, "text"));
-				if (json.field(value, "bubble")) |at| {
-					const side = try self.allocator.dupe(u8, json.textAt(at, "side"));
-					self.dropBubble();
-					self.bubble = .{ .x = json.integer(json.field(at, "x")), .y = json.integer(json.field(at, "y")), .w = json.integer(json.field(at, "w")), .h = json.integer(json.field(at, "h")), .side = side };
+				if (self.note == null or self.note.?.guide or json.field(value, "bubble") != null) {
+					const note = try Note.keep(self.allocator, line);
+					self.dropNote();
+					self.note = note;
 				}
+			},
+			.show => {
+				var note = try Note.keep(self.allocator, line);
+				note.text = json.textAt(note.value, "text");
+				note.guide = true;
+				self.dropNote();
+				self.note = note;
 			},
 			.end => {
 				const turn = self.find(json.integer(json.field(value, "id"))) orelse return false;
@@ -622,19 +836,37 @@ pub const Lupa = struct {
 				if (end != .cancelled) try self.setReply(turn, text);
 				turn.end = end;
 				try setStr(self.allocator, &self.status, "");
+				switch (end) {
+					.completed => self.feel(.done, cheer_ms),
+					.failed, .timed_out => self.feel(.@"error", sorry_ms),
+					.cancelled, .refused, .partial => self.feel(.idle, 0),
+				}
+				if (end == .cancelled) self.dropNote();
 			},
 			.confirm => {
+				var note = try Note.keep(self.allocator, line);
+				errdefer note.arena.deinit();
 				const text = try self.allocator.dupe(u8, json.textAt(value, "q"));
 				self.dropConfirm();
-				self.confirm = .{ .id = json.integer(json.field(value, "id")), .text = text, .spoken = std.mem.eql(u8, json.textAt(value, "from"), "voice") };
+				self.dropNote();
+				self.confirm = .{
+					.id = json.integer(json.field(value, "id")),
+					.text = text,
+					.note = note,
+					.want = if (json.listAt(value, "choices").len > 0) .pick else if (json.flag(value, "fill")) .fill else .yes,
+					.spoken = std.mem.eql(u8, json.textAt(value, "from"), "voice"),
+				};
 				self.tab = .chat;
 			},
 			.answered => {
 				const pending = self.confirm orelse return false;
 				if (pending.id != json.integer(json.field(value, "id"))) return true;
 				if (self.active()) |turn| {
-					try turn.asked.append(self.allocator, .{ .text = pending.text, .yes = json.flag(value, "yes") });
-					self.confirm = null;
+					const said = json.textAt(value, "text");
+					const text = if (said.len > 0) try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ pending.text, said }) else try self.allocator.dupe(u8, pending.text);
+					errdefer self.allocator.free(text);
+					try turn.asked.append(self.allocator, .{ .text = text, .yes = json.flag(value, "yes") });
+					self.dropConfirm();
 				} else self.dropConfirm();
 			},
 			.usage => {
@@ -658,7 +890,27 @@ pub const Lupa = struct {
 		return true;
 	}
 
+	fn split(arena: Allocator, value: json.Value, placed: bool) ![]const json.Value {
+		var out: std.ArrayList(json.Value) = .empty;
+		for (json.listAt(value, "choices")) |choice| {
+			const box = json.field(choice, "bubble") orelse .null;
+			if ((box != .null) == placed) try out.append(arena, choice);
+		}
+		return out.items;
+	}
+
+	fn marks(self: *Lupa, arena: Allocator) ![]const json.Value {
+		var out: std.ArrayList(json.Value) = .empty;
+		const note = if (self.confirm) |pending| pending.note else self.note orelse return out.items;
+		if (note.part("at") != .null) try out.append(arena, note.part("at"));
+		for (json.listAt(note.value, "choices")) |choice| if (json.field(choice, "at")) |at| if (at != .null) try out.append(arena, at);
+		return out.items;
+	}
+
 	pub fn render(self: *Lupa, writer: *Writer) !void {
+		var scratch: std.heap.ArenaAllocator = .init(self.allocator);
+		defer scratch.deinit();
+		const arena = scratch.allocator();
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
@@ -676,20 +928,36 @@ pub const Lupa = struct {
 		try json.encodeText(writer, self.draft);
 		try writer.writeAll(",\"confirm\":");
 		if (self.confirm) |pending| {
-			try writer.print("{{\"id\":{d},\"text\":", .{pending.id});
-			try json.encodeText(writer, pending.text);
-			try writer.writeByte('}');
+			try writer.print("{f}", .{std.json.fmt(.{
+				.id = pending.id,
+				.text = pending.text,
+				.want = pending.want,
+				.box = pending.note.part("bubble"),
+				.target = pending.note.part("at"),
+				.placed = try split(arena, pending.note.value, true),
+				.loose = try split(arena, pending.note.value, false),
+			}, .{})});
 		} else try writer.writeAll("null");
 		try writer.writeAll(",\"model\":");
 		try json.encodeText(writer, self.model);
 		try writer.print(",\"local\":{},\"loaded\":{},\"models\":{f},\"usage\":{f}", .{ self.local, self.loaded, std.json.fmt(self.models.items, .{}), std.json.fmt(.{ .session = self.spent, .today = self.today }, .{}) });
 		try writer.print(",\"steps\":{f},\"control\":{},\"microphone\":{},\"bubble\":", .{ std.json.fmt(if (self.active() != null) self.steps.items[0..self.steps.items.len -| 1] else &.{}, .{}), if (self.hands) |hands| hands.busy.load(.monotonic) else false, ear.use != null });
-		if (self.bubble) |bubble| {
+		if (self.note) |note| {
 			const reply = if (self.turns.items.len > 0) self.turns.items[self.turns.items.len - 1].reply.items else "";
-			try writer.print("{{\"x\":{d},\"y\":{d},\"w\":{d},\"h\":{d},\"side\":\"{s}\",\"text\":", .{ bubble.x, bubble.y, bubble.w, bubble.h, bubble.side });
-			try json.encodeText(writer, reply);
-			try writer.writeByte('}');
+			try writer.print("{f}", .{std.json.fmt(.{
+				.text = if (note.guide) note.text else reply,
+				.guide = note.guide,
+				.box = note.part("bubble"),
+				.target = note.part("at"),
+				.to = note.part("to"),
+			}, .{})});
 		} else try writer.writeAll("null");
+		try writer.print(",\"marks\":{f}", .{std.json.fmt(try self.marks(arena), .{})});
+		const shown = self.face(listening);
+		try writer.print(",\"face\":\"{s}\",\"bar\":\"{s}\",\"retry\":{},\"line\":", .{ @tagName(shown), if (shown != .idle) @tagName(shown) else if (self.harness) |harness| harness.run(harness.ctx) else "idle", self.broken() != null });
+		try json.encodeText(writer, self.caption(shown));
+		try writer.writeAll(",\"look\":");
+		try self.look.render(writer);
 		try self.writeShelf(writer);
 		try writer.writeAll(",\"turns\":[");
 		for (self.turns.items, 0..) |turn, index| {
@@ -742,7 +1010,7 @@ test "typed and spoken turns land in one transcript" {
 		"{\"ev\":\"ask\",\"id\":2,\"from\":\"voice\",\"text\":\"except ISOs\"}",
 		"{\"ev\":\"reply\",\"text\":\"Kept\",\"done\":false}",
 	}) |line| try std.testing.expect(try lupa.apply(line));
-	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":null,\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
+	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":{\"text\":\"Kept\",\"guide\":false,\"box\":null,\"target\":null,\"to\":null},\"marks\":[],\"face\":\"thinking\",\"bar\":\"thinking\",\"retry\":false,\"line\":\"\",\"look\":{\"scheme\":\"violet\",\"top\":\"#f2b4ff\",\"low\":\"#9168ff\",\"spot\":\"#6242fa\",\"dark\":\"#1a0349\",\"pill\":\"#f3e6ff\",\"bubble\":\"white\",\"say\":\"#ffffff\",\"ink\":\"#101010\",\"mark\":\"#9168ff\",\"tinted\":false},\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
 		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"asked\":[],\"reply\":\"Sorted.\"}," ++
 		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"asked\":[],\"reply\":\"Kept\"}]}");
 	try std.testing.expect(!try lupa.apply("{\"ev\":\"window\",\"kind\":\"openwindow\",\"id\":\"0x1\"}"));
@@ -780,6 +1048,66 @@ test "a question and its answer stay in the chat" {
 	const asked = lupa.turns.items[0].asked.items[0];
 	try std.testing.expect(asked.yes);
 	try std.testing.expectEqualStrings("Send it to Ana?", asked.text);
+}
+
+fn faceIs(lupa: *Lupa, expected: Face) !void {
+	try std.testing.expectEqual(expected, lupa.face(false));
+}
+
+test "the face follows the turn and settles by itself" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	var lupa = testLupa(&hub, "");
+	defer lupa.deinit();
+	_ = try lupa.apply("{\"ev\":\"session\",\"session\":\"s1\",\"turns\":[]}");
+	try faceIs(&lupa, .idle);
+	try std.testing.expectEqual(Face.listening, lupa.face(true));
+	_ = try lupa.apply("{\"ev\":\"ask\",\"id\":1,\"from\":\"shell\",\"text\":\"one\"}");
+	_ = try lupa.apply("{\"ev\":\"state\",\"s\":\"thinking\"}");
+	try faceIs(&lupa, .thinking);
+	_ = try lupa.apply("{\"ev\":\"state\",\"s\":\"looking\"}");
+	try faceIs(&lupa, .working);
+	_ = try lupa.apply("{\"ev\":\"state\",\"s\":\"acting\"}");
+	try faceIs(&lupa, .working);
+	_ = try lupa.apply("{\"ev\":\"show\",\"text\":\"This one\",\"at\":{\"x\":1,\"y\":2,\"w\":3,\"h\":4}}");
+	try faceIs(&lupa, .controlling);
+	_ = try lupa.apply("{\"ev\":\"state\",\"s\":\"looking\"}");
+	try faceIs(&lupa, .controlling);
+	_ = try lupa.apply("{\"ev\":\"confirm\",\"id\":3,\"q\":\"Send it?\",\"from\":\"shell\"}");
+	try faceIs(&lupa, .blocked);
+	_ = try lupa.apply("{\"ev\":\"answered\",\"id\":3,\"yes\":true}");
+	_ = try lupa.apply("{\"ev\":\"end\",\"id\":1,\"end\":\"completed\",\"text\":\"\"}");
+	try faceIs(&lupa, .done);
+	lupa.mood_until = 0;
+	try faceIs(&lupa, .idle);
+	_ = try lupa.apply("{\"ev\":\"ask\",\"id\":2,\"from\":\"shell\",\"text\":\"two\"}");
+	_ = try lupa.apply("{\"ev\":\"end\",\"id\":2,\"end\":\"failed\",\"text\":\"No connection\"}");
+	try faceIs(&lupa, .@"error");
+	try std.testing.expectEqualStrings("two", lupa.broken().?.text);
+	_ = try lupa.apply("{\"ev\":\"ask\",\"id\":3,\"from\":\"shell\",\"text\":\"three\"}");
+	try std.testing.expect(lupa.broken() == null and lupa.face(false) != .@"error");
+	_ = try lupa.apply("{\"ev\":\"end\",\"id\":3,\"end\":\"cancelled\",\"text\":\"\"}");
+	try faceIs(&lupa, .idle);
+}
+
+test "a pick takes one label by name and a fill takes the words" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	var lupa = testLupa(&hub, "");
+	defer lupa.deinit();
+	_ = try lupa.apply("{\"ev\":\"confirm\",\"id\":1,\"q\":\"Which report?\",\"from\":\"shell\",\"choices\":[{\"label\":\"Final, today\",\"at\":{\"x\":1,\"y\":2,\"w\":3,\"h\":4}},{\"label\":\"Draft, Monday\"}]}");
+	const pick = lupa.confirm.?;
+	try std.testing.expectEqualStrings("Which report?", lupa.caption(.blocked));
+	try std.testing.expectEqualStrings("Final, today", pick.read("Final.", true).?.yes);
+	try std.testing.expectEqualStrings("Draft, Monday", pick.read("draft", false).?.yes);
+	try std.testing.expect(pick.read("cancel", true).? == .no and pick.read("maybe later", false) == null and pick.read("yes", true) == null);
+	try std.testing.expect(pick.read("a", true) == null);
+	_ = try lupa.apply("{\"ev\":\"confirm\",\"id\":2,\"q\":\"What subject?\",\"from\":\"shell\",\"fill\":true}");
+	const fill = lupa.confirm.?;
+	try std.testing.expectEqualStrings("Q4 report", fill.read(" Q4 report ", false).?.yes);
+	try std.testing.expect(fill.read("cancel", true).? == .no);
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	try std.testing.expectError(error.NoAnswer, lupa.call("confirm", (try json.parse(a, "{\"id\":2,\"yes\":true}")).value, a));
 }
 
 test "a lost agent fails the open turn and hands the unsent text back" {
