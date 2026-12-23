@@ -100,9 +100,6 @@ impl Llm {
             opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
         }
         if let Some(m) = cfg.max_tokens { opts = opts.with_max_tokens(m) }
-        if cfg.endpoint.as_deref().is_some_and(|e| e.contains("opencode.ai/")) {
-            opts = opts.with_extra_headers([("x-opencode-session".to_string(), format!("dome-{}", std::process::id()))]);
-        }
         let id = format!("{}/{model}", profile.name);
         Ok(Llm { web: web.build()?, cfg, model, opts, profile, local, id, client: Default::default() })
     }
