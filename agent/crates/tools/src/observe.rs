@@ -148,10 +148,18 @@ pub async fn take(cx: &Ctx, win: Option<&str>) -> Result<View> {
 
 fn useless(out: &str) -> bool { out.ends_with(SAME) || out.contains(ONLY) }
 
+fn labels(out: &str) -> Vec<&str> { out.lines().skip(1).filter_map(|l| l.split_once('"')?.1.split('"').next()).collect() }
+
 pub fn dead(cx: &Ctx, id: Option<u32>) -> bool {
+    let Some(id) = id else { return false };
     let log = cx.log.lock().unwrap();
-    id.is_some() && log.acts.iter().rev().find(|a| !a.reads && !(a.tool == "mouse" && a.out.contains("nothing was done"))).is_some_and(|a| a.ok && a.tool == "mouse" && a.args["do"] == "click" && a.args["id"].as_u64() == id.map(u64::from) && useless(&a.out))
+    let mut last = log.acts.iter().rev().filter(|a| !a.reads && !(a.tool == "mouse" && a.out.contains("nothing was done")));
+    let mut same = || last.next().filter(|a| a.ok && a.tool == "mouse" && a.args["do"] == "click" && a.args["id"] == id);
+    let Some(one) = same() else { return false };
+    useless(&one.out) || same().is_some_and(|two| labels(&one.out) == labels(&two.out)) && same().is_some_and(|three| labels(&one.out) == labels(&three.out))
 }
+
+pub fn idled(cx: &Ctx) -> bool { cx.log.lock().unwrap().acts.iter().rev().find(|a| !a.reads).is_some_and(|a| useless(&a.out)) }
 
 fn idle(cx: &Ctx) -> bool {
     let log = cx.log.lock().unwrap();
@@ -274,6 +282,11 @@ pub mod tests {
         assert!(dead(&cx, Some(7)) && !dead(&cx, Some(8)), "a refusal does not clear it");
         push(act("sent. The window changed.", true, 8));
         assert!(!dead(&cx, Some(7)));
+        let same = |label: &str| act(&format!("sent. The window changed.\n9* area \"\" 1,1 9x9\n8* text \"{label}\" 1,1 9x9"), true, 9);
+        for n in ["1", "2", "3"] { push(same(n)) }
+        assert!(!dead(&cx, Some(9)), "a counter goes on");
+        for _ in 0..2 { push(same("3")) }
+        assert!(dead(&cx, Some(9)), "only a cursor blinked");
     }
 
     #[test]
@@ -338,7 +351,7 @@ pub mod tests {
         assert!(scene(&cx).is_none(), "only after looking, clicking or typing");
     }
 
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn fake(name: &str, looks: Vec<Vec<Element>>) -> (Ctx, Arc<Fake>) {
         let c = cx(name);

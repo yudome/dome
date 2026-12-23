@@ -2,14 +2,26 @@ use dome_core::{Ctx, Out, Result, Tool, register};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+#[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum About { #[default] Answer, NotDone, Finished }
+
 #[derive(Deserialize, JsonSchema)]
-pub struct Say { text: String }
+pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: About }
+
+fn finished(cx: &Ctx) -> Result<()> {
+    let last = cx.log.lock().unwrap().acts.iter().rev().find(|a| !a.reads).map(|a| a.ok);
+    anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done yet; use say to answer" } else { "the last step did not work; do it another way or say what was not done" });
+    anyhow::ensure!(!crate::observe::idled(cx), "the last step changed nothing; check it, do it another way or say what was not done");
+    Ok(())
+}
 
 impl Tool for Say {
     const NAME: &'static str = dome_core::agent::SAY;
-    const DESC: &'static str = "Tell the user an answer, a question or what was not done. Ends it.";
+    const DESC: &'static str = "Tell the user an answer or what was not done. Ends it.";
     fn reads(&self) -> bool { true }
-    async fn run(self, _: Ctx) -> Result<Out> {
+    async fn run(self, cx: Ctx) -> Result<Out> {
+        if let About::Finished = self.about { finished(&cx)? }
         anyhow::ensure!(!self.text.trim().is_empty(), "nothing was said: text is empty");
         Ok("said".into())
     }
@@ -21,11 +33,10 @@ pub struct Finish {}
 
 impl Tool for Finish {
     const NAME: &'static str = dome_core::agent::FINISH;
-    const DESC: &'static str = "All is done. Ends the request.";
+    const DESC: &'static str = "All is done.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        let last = cx.log.lock().unwrap().acts.iter().rev().find(|a| !a.reads).map(|a| a.ok);
-        anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done yet; use say to answer" } else { "the last step did not work; do it another way or say what was not done" });
+        finished(&cx)?;
         Ok("done".into())
     }
 }
@@ -41,8 +52,13 @@ mod tests {
         let cx = cx("finish");
         let act = |ok| cx.log.lock().unwrap().acts.push(dome_core::Act { tool: "mouse".into(), args: json!({}), out: String::new(), ok, verified: false, denied: false, reads: false, at: 0, ms: 0 });
         assert!(run(&cx, "done", json!({})).await.is_err());
+        let report = json!({"text": "I did it.", "about": "finished"});
+        assert!(run(&cx, "say", report.clone()).await.is_err(), "a report needs the same proof");
+        assert!(run(&cx, "say", json!({"text": "391"})).await.is_ok());
         act(true);
-        assert!(run(&cx, "done", json!({})).await.is_ok());
+        assert!(run(&cx, "done", json!({})).await.is_ok() && run(&cx, "say", report).await.is_ok());
+        cx.log.lock().unwrap().acts.last_mut().unwrap().out = format!("sent. {}", crate::observe::SAME);
+        assert!(run(&cx, "done", json!({})).await.is_err(), "it changed nothing");
         act(false);
         assert!(run(&cx, "done", json!({})).await.is_err());
     }
