@@ -1,4 +1,4 @@
-use std::io::{BufRead, IsTerminal, Read, Write};
+use std::io::{BufRead, IsTerminal, Read};
 
 fn yes(q: &str) -> bool {
     eprint!("{q} [y/N] ");
@@ -11,13 +11,13 @@ fn yes(q: &str) -> bool {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let sock = dome_ask::socket();
+    let sock = lupa::socket();
     match args.first().map(String::as_str) {
-        Some("--stop") => return dome_ask::send(&sock, serde_json::json!({"stop": true})).await,
-        Some("--model") => return dome_ask::send(&sock, serde_json::json!({"model": args.get(1)})).await,
+        Some("--stop") => return lupa::send(&sock, serde_json::json!({"stop": true})).await,
+        Some("--model") => return lupa::send(&sock, serde_json::json!({"model": args.get(1)})).await,
         Some("--sub") => {
             use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-            let mut s = dome_ask::connect(&sock).await?;
+            let mut s = lupa::connect(&sock).await?;
             s.write_all(b"{\"sub\":true}\n").await?;
             let mut l = tokio::io::BufReader::new(s).lines();
             while let Some(x) = l.next_line().await? { println!("{x}") }
@@ -29,20 +29,13 @@ async fn main() -> anyhow::Result<()> {
     if local { args.remove(0); }
     let cwd = std::env::current_dir().ok();
     let one = |t: String| { let (sock, cwd) = (sock.clone(), cwd.clone());
-        async move { dome_ask::turn(&sock, dome_core::Ask { text: t, from: dome_core::Front::Cli, cwd, local }, &mut std::io::stdout(), &mut std::io::stderr(), &mut yes).await } };
+        async move { lupa::turn(&sock, dome_core::Ask { text: t, from: dome_core::Front::Cli, cwd, local }, &mut std::io::stdout(), &mut std::io::stderr(), &mut yes).await } };
     if !args.is_empty() { one(args.join(" ")).await?; return Ok(()) }
-    if !std::io::stdin().is_terminal() {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         let mut t = String::new();
         std::io::stdin().read_to_string(&mut t)?;
         if !t.trim().is_empty() { one(t).await?; }
         return Ok(());
     }
-    loop {
-        eprint!("› ");
-        std::io::stderr().flush()?;
-        let mut t = String::new();
-        if std::io::stdin().read_line(&mut t)? == 0 { return Ok(()) }
-        if t.trim().is_empty() { continue }
-        if let Err(e) = one(t).await { eprintln!("{e}") }
-    }
+    lupa::tui::run(&sock, local).await
 }

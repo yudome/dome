@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use std::{io::Write, path::{Path, PathBuf}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::UnixStream};
 
+pub mod tui;
+
 pub fn socket() -> PathBuf { dome_core::runtime_dir().join("agent.sock") }
 
 pub async fn connect(sock: &Path) -> anyhow::Result<UnixStream> {

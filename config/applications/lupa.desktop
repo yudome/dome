@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lupa
+GenericName=Desktop agent
+Comment=Talk to Lupa in a terminal
+Exec=lupa
+Icon=utilities-terminal
+Terminal=true
+Categories=Utility;
+StartupNotify=false

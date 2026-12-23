@@ -107,6 +107,17 @@ impl Daemon {
         (Event::Session { session: self.session.lock().unwrap().clone(), turns: t.clone() }, self.s.events.subscribe())
     }
 
+    pub async fn renew(&self) {
+        let mut h = self.hist.lock().await;
+        *h = Hist::default();
+        *self.prev.lock().unwrap() = Default::default();
+        let mut t = self.turns.lock().unwrap();
+        t.clear();
+        let mut s = self.session.lock().unwrap();
+        *s = format!("s{}", dome_memory::now_ms());
+        let _ = self.s.events.send(Event::Session { session: s.clone(), turns: vec![] });
+    }
+
     fn begin(&self, a: &Ask) -> u64 {
         let mut t = self.turns.lock().unwrap();
         let id = t.last().map_or(1, |l| l.id + 1);
@@ -280,6 +291,9 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
         } else if let Some(m) = v.get("model") {
             if let Some(name) = m.as_str() && let Err(e) = d.agent.model.choose(name) { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
             let _ = d.s.events.send(d.models());
+        } else if v.get("new").is_some() {
+            let d = d.clone();
+            tokio::spawn(async move { d.renew().await });
         } else if v.get("stop").is_some() {
             d.stop();
         }

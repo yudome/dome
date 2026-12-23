@@ -23,4 +23,4 @@ dome-hand.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-dome-ask = { path = "../dome-ask" }
+lupa = { path = "../lupa" }

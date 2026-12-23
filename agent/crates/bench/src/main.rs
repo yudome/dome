@@ -86,11 +86,11 @@ async fn play(page: &str, name: &str, ask: &str, secs: u64) -> anyhow::Result<Va
     anyhow::ensure!(page.exists(), "no {}", page.display());
     std::process::Command::new("xdg-open").arg(&page).spawn()?;
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let sock = dome_ask::socket();
+    let sock = lupa::socket();
     let (mut out, mut err, mut no) = (std::io::sink(), std::io::stderr(), |_: &str| false);
-    let run = dome_ask::ask(&sock, ask, None, &mut out, &mut err, &mut no);
+    let run = lupa::ask(&sock, ask, None, &mut out, &mut err, &mut no);
     let _ = tokio::time::timeout(Duration::from_secs(secs), run).await;
-    let _ = dome_ask::send(&sock, json!({"stop": true})).await;
+    let _ = lupa::send(&sock, json!({"stop": true})).await;
     let out = tokio::process::Command::new("hyprctl").args(["clients", "-j"]).output().await?;
     let cs: Vec<Value> = serde_json::from_slice(&out.stdout)?;
     let title = cs.iter().filter_map(|c| c["title"].as_str()).find(|t| t.starts_with(&format!("dome-bench {name}"))).unwrap_or("").to_string();
