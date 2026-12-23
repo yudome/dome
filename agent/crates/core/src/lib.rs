@@ -124,6 +124,8 @@ pub trait Screen: Send + Sync {
     fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>>;
     fn find<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Window>>;
     fn look<'a>(&'a self, win: Option<&'a str>) -> BoxFuture<'a, Result<View>>;
+    fn next<'a>(&'a self, win: &'a str, _wait: u64, _settled: bool) -> BoxFuture<'a, Result<View>> { self.look(Some(win)) }
+    fn appears(&self, _wait: u64) -> BoxFuture<'_, ()> { Box::pin(async {}) }
 }
 
 pub trait Input: Send + Sync {

@@ -148,6 +148,60 @@ fn ticked(img: &RgbImage, r: &Rect) -> Option<bool> {
     framed.then(|| inner.iter().filter(|i| **i).count() * 5 > inner.len())
 }
 
+fn option(img: &RgbImage, t: &Rect) -> Option<(Rect, bool)> {
+    if !(12..=36).contains(&t.h) { return None }
+    [11, 10, 9].iter().find_map(|half| beside(img, t, *half))
+}
+
+fn beside(img: &RgbImage, t: &Rect, half: i32) -> Option<(Rect, bool)> {
+    let band = clamp(Rect { x: t.x - 28, y: t.y + t.h / 2 - half, w: 28 + t.w.min(48), h: half * 2 }, img.width() as i32, img.height() as i32);
+    if band.w < 16 || band.h < 12 { return None }
+    let bg = common(img, &band);
+    let far = |x: i32, y: i32| away(img.get_pixel(x as u32, y as u32), &bg);
+    let rows = |x: i32| (band.y..band.y + band.h).filter(|y| far(x, *y) > 40).collect::<Vec<_>>();
+    let mut runs: Vec<(i32, i32)> = vec![];
+    for x in (band.x..band.x + band.w).filter(|x| !rows(*x).is_empty()) {
+        match runs.last_mut() { Some((_, end)) if x - *end < 2 => *end = x, _ => runs.push((x, x)) }
+    }
+    runs.windows(2).enumerate().filter(|(i, w)| w[1].0 - w[0].1 > 3 && w[1].0 >= t.x && w[1].0 - w[0].1 <= t.h && (*i == 0 || w[0].0 - runs[i - 1].1 > 3)).find_map(|(_, w)| {
+        let (x, end) = w[0];
+        let ys: Vec<i32> = (x..=end).flat_map(rows).collect();
+        let (y, w) = (*ys.iter().min()?, end - x + 1);
+        let h = ys.iter().max()? - y + 1;
+        if !(12..=20).contains(&w) || (w - h).abs() > 2 || y == band.y || y + h == band.y + band.h { return None }
+        let edge = |x: i32, y: i32| far(x, y) > 40;
+        let sides = (-1..=1).all(|i| edge(x + w / 2 + i, y) && edge(x + w / 2 + i, y + h - 1) && edge(x, y + h / 2 + i) && edge(end, y + h / 2 + i));
+        if !sides { return None }
+        let core: Vec<&image::Rgb<u8>> = (y + h / 4..y + h - h / 4).flat_map(|y| (x + w / 4..end + 1 - w / 4).map(move |x| (x, y))).map(|(x, y)| img.get_pixel(x as u32, y as u32)).collect();
+        let fill = common(img, &Rect { x: x + 3, y: y + 3, w: w - 6, h: h - 6 });
+        let shape = Rect { x, y, w, h };
+        let rim: Vec<&image::Rgb<u8>> = (-2..=2).flat_map(|i| [(x + w / 2 + i, y + 2), (x + w / 2 + i, y + h - 3), (x + 2, y + h / 2 + i), (end - 2, y + h / 2 + i)]).map(|(x, y)| img.get_pixel(x as u32, y as u32)).collect();
+        let paint = rim.iter().max_by_key(|a| rim.iter().filter(|b| away(a, b) < 100).count())?;
+        let clean = rim.iter().filter(|c| away(c, paint) < 100).count() * 10 > rim.len() * 8;
+        let marks = core.iter().filter(|c| away(c, paint) > 150).count() * 10;
+        if core.iter().all(|c| away(c, &fill) < 100) { return (away(&fill, &bg) < 150).then_some((shape, false)) }
+        (marks > core.len() && clean).then_some((shape, true))
+    })
+}
+
+fn options(img: &RgbImage, els: &mut Vec<Element>) {
+    let mut found = vec![];
+    for e in els.iter_mut().filter(|e| ["text", "btn"].contains(&e.kind.as_str())) {
+        let Some((at, on)) = option(img, &e.at) else { continue };
+        let end = at.x + at.w + 3;
+        if e.at.x < end {
+            let rest = e.label.trim_start_matches(['O', '0', 'o', 'Q', '○', '◯', '●', '◎', '□', '☐', '☑', '口', '回']).trim_start();
+            if rest.chars().next().is_some_and(char::is_uppercase) { e.label = rest.into() }
+            (e.at.w, e.at.x) = (e.at.x + e.at.w - end, end);
+        }
+        e.kind = "text".into();
+        found.push(Element { id: 0, kind: "checkbox".into(), label: if on { "on" } else { "off" }.into(), at, sure: 1.0, changed: false });
+    }
+    els.retain(|e| !["icon", "checkbox"].contains(&e.kind.as_str()) || !found.iter().any(|f| iou(&f.at, &e.at) > 0.4));
+    els.extend(found);
+    order(els);
+}
+
 fn edged(img: &RgbImage, r: &Rect) -> bool {
     let (w, h) = (img.width() as i32, img.height() as i32);
     let across = (r.x..r.x + r.w).step_by(8).flat_map(|x| [((x, r.y - 2), (x, r.y + 2)), ((x, r.y + r.h + 1), (x, r.y + r.h - 3))]);
@@ -287,9 +341,11 @@ impl Detector for Blobs {
 }
 
 const FULL_EVERY: u32 = 12;
+const CARET: usize = 2;
 const KEEP: usize = 8;
 
 struct Memory { size: (u32, u32), tiles: Vec<u64>, els: Vec<Element>, prints: HashMap<u32, u64>, next: u32, partial: u32, used: u64 }
+
 
 pub struct Engine { pub det: Box<dyn Detector>, pub ocr: Option<Box<dyn Ocr>>, cache: HashMap<String, Memory>, clock: u64 }
 
@@ -308,6 +364,7 @@ impl Engine {
                 e.label = e.label.split(' ').filter(|w| !["v", "V"].contains(w)).collect::<Vec<_>>().join(" ");
             }
             for e in els.iter_mut().filter(|e| e.kind == "icon") { if let Some(on) = ticked(img, &e.at) { (e.kind, e.label) = ("checkbox".into(), if on { "on" } else { "off" }.into()) } }
+            options(img, &mut els);
             Ok(els)
         };
         seen().map_err(|e: anyhow::Error| if format!("{e:#}").contains("Failed to allocate memory") {
@@ -336,7 +393,14 @@ impl Engine {
             (None, None) => return false,
             _ => return true,
         };
-        was.iter().zip(&now).filter(|(a, b)| a != b).count() * 4 > now.len()
+        let off = was.iter().zip(&now).filter(|(a, b)| a != b).count();
+        off * 4 > now.len()
+    }
+
+    pub fn blinked(&self, win: &str, img: &RgbImage) -> Option<Seen> {
+        let m = self.cache.get(win).filter(|m| m.size == img.dimensions())?;
+        let off = m.tiles.iter().zip(tiles(img)).filter(|(a, b)| *a != b).count();
+        (off <= CARET).then(|| Seen { els: m.els.iter().map(|e| Element { changed: false, ..e.clone() }).collect(), changed: false })
     }
 
     pub fn see(&mut self, win: &str, img: &RgbImage) -> Result<Seen> {
@@ -444,6 +508,25 @@ mod tests {
         let kinds = |texts: &[Text]| merge(&[(r(40, 60, 160, 49), 0.3)], texts).into_iter().map(|e| (e.kind, e.label)).collect::<Vec<_>>();
         assert_eq!(kinds(&[t(50, 62, "Backup"), t(50, 86, "New site")]), [("text".into(), "Backup".into()), ("text".into(), "New site".into())]);
         assert_eq!(kinds(&[t(50, 72, "Save"), t(115, 75, "as")]), [("btn".into(), "Save as".to_string())]);
+    }
+
+    #[test]
+    fn a_choice_beside_its_text_says_if_it_is_on() {
+        let mut img = RgbImage::from_pixel(300, 120, Rgb([246, 245, 244]));
+        for (y, on) in [(20, true), (50, false)] {
+            for a in -8i32..=8 { for b in -8i32..=8 {
+                let d = a * a + b * b;
+                let c = if d > 68 { continue } else if on && d > 12 { [53, 132, 228] } else if !on && d > 50 { [190, 185, 180] } else { [255, 255, 255] };
+                img.put_pixel((30 + a) as u32, (y + b) as u32, Rgb(c));
+            } }
+            for i in 0..5 { rect(&mut img, r(46 + i * 12, y - 6, 8, 12), Rgb([30, 30, 30]), false) }
+        }
+        rect(&mut img, r(22, 84, 16, 14), Rgb([90, 150, 220]), true);
+        for i in 0..5 { rect(&mut img, r(46 + i * 12, 84, 8, 12), Rgb([30, 30, 30]), false) }
+        assert_eq!([20, 50, 90].map(|y| option(&img, &r(46, y - 10, 60, 20)).map(|o| o.1)), [Some(true), Some(false), None]);
+        let mut els = vec![Element { id: 0, kind: "btn".into(), label: "O Do not save".into(), at: r(20, 40, 86, 20), sure: 1.0, changed: false }];
+        options(&img, &mut els);
+        assert_eq!(els.iter().map(|e| (e.kind.as_str(), e.label.as_str())).collect::<Vec<_>>(), [("checkbox", "off"), ("text", "Do not save")]);
     }
 
     #[test]
@@ -635,6 +718,11 @@ mod tests {
         assert!(!e.see("w1", &img).unwrap().changed, "unchanged pixels reuse elements");
         let other = RgbImage::from_pixel(400, 200, Rgb([0, 0, 0]));
         assert!(e.moving("w1", None, &other) && !e.moving("w1", Some(&other), &other) && !e.moving("w1", None, &img) && !e.moving("new", None, &img));
+        let mut caret = img.clone();
+        rect(&mut caret, r(200, 66, 2, 20), Rgb([0, 0, 0]), true);
+        assert!(e.blinked("w1", &caret).is_some_and(|s| !s.changed) && e.blinked("w1", &other).is_none() && e.blinked("new", &caret).is_none());
+        assert!(e.see("w1", &caret).unwrap().changed, "a later look still reads it");
+        e.see("w1", &img).unwrap();
         let mut img2 = img.clone();
         rect(&mut img2, r(200, 60, 40, 40), Rgb([0, 0, 0]), true);
         let s2 = e.see("w1", &img2).unwrap();
