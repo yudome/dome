@@ -317,6 +317,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         try w.reloadLocal();
         try installAdded(ctx, &w, opened, added.items);
     }
+    if (!ctx.dry_run) try w.reloadLocal();
 }
 
 fn installAdded(ctx: *const Ctx, w: *World, opened: []const repos.Opened, targets: []const repos.Rec) !void {
