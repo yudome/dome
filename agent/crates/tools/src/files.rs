@@ -20,10 +20,10 @@ impl DynTool for Files {
         let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
         Spec {
             name: "files".into(),
-            desc: "Files and folders. Nothing is overwritten and changes can be undone. To delete something use trash; delete is final, only when the user wants it gone for good; preview=true shows what would happen. search uses query; list, info, watch use paths[0]; watch waits up to 60 s; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
+            desc: "Files and folders. Nothing is overwritten; changes can be undone. To delete use trash; delete is final, only if the user wants it gone for good; preview=true only shows. search uses query; list, info, watch (60 s) use paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
             schema: json!({"type":"object","required":["do"],"properties":{
                 "do":{"enum":all},
-                "paths":{"type":"array","items":{"type":"string"},"description":"The last part may be a glob: $DOWNLOAD/*.pdf"},
+                "paths":{"type":"array","items":{"type":"string"},"description":"May end in a glob: $DOWNLOAD/*.pdf"},
                 "to":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"seconds":{"type":"integer"},
                 "preview":{"type":"boolean"}}}),
         }
@@ -47,9 +47,9 @@ impl DynTool for Organize {
         let list = json!({"type":"array","items":{"type":"string"}});
         Spec {
             name: "organize".into(),
-            desc: "Sort the files of folders into subfolders. Shows a preview with preview=true; can be undone. by project puts files into the folders in to whose name they mention.".into(),
+            desc: "Sort files into subfolders; preview=true only shows; can be undone. by project: into the folders in to whose name they mention.".into(),
             schema: json!({"type":"object","required":["paths"],"properties":{"paths":list,"to":{"type":"string"},"by":{"enum":["kind","extension","month","project"]},"except":list,
-                "rules":{"type":"array","description":"names matching go to a folder","items":{"type":"object","properties":{"match":{"type":"string"},"to":{"type":"string"}}}},"preview":{"type":"boolean"}}}),
+                "rules":{"type":"array","items":{"type":"object","properties":{"match":{"type":"string"},"to":{"type":"string"}}}},"preview":{"type":"boolean"}}}),
         }
     }
     fn reads(&self, args: &Value) -> bool { args["preview"] == true }

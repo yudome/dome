@@ -139,7 +139,7 @@ impl Agent {
         let says = self.tools.iter().any(|t| t.spec().name == SAY);
         let (mut steps, mut fast, mut all) = (0, 0, 0);
         while steps < self.max_steps && all < self.max_steps * FAR {
-            if self.max_tokens > 0 && !model.local() && usage.total() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
+            if self.max_tokens > 0 && !model.local() && usage.charged() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
             let nudged = unheard(hist);
             if !nudged {
                 if long(hist) >= RECENT + BATCH { compact(hist, RECENT) }
@@ -215,19 +215,20 @@ impl Agent {
             let ends = calls.iter().all(|c| [SAY, FINISH].contains(&c.name.as_str())) && outs.iter().all(|o| o.is_ok());
             for (c, o) in turn.calls.iter().zip(outs) {
                 let o = o.unwrap_or_else(|e| Out::from(format!("error: {e}")));
-                denied |= o.text.trim_start_matches("error: ") == DENIED;
+                denied |= o.text.trim_start_matches("error: ").lines().next() == Some(DENIED);
                 target = o.target.or(target);
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
             }
             if !denied && ends {
-                let text = calls.iter().filter_map(|c| c.args["text"].as_str()).collect::<Vec<_>>().join("\n");
+                let text = calls.iter().filter(|c| c.args["about"] != "finished").filter_map(|c| c.args["text"].as_str()).collect::<Vec<_>>().join("\n");
                 note(hist, &text);
                 cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
                 return Ok(Done { text, end: End::Completed, usage });
             }
             if denied { return stop(hist, REFUSED.into(), usage).map(|d| Done { end: End::Refused, ..d }) }
-            if let Some(why) = calls.iter().find_map(|c| failed(cx, &c.name, &c.args).filter(|f| f.0 > TRIES + 1)).map(|f| f.1) {
+            let last = cx.log.lock().unwrap().acts.last().map(|a| (a.tool.clone(), a.args.clone()));
+            if let Some(why) = calls.iter().map(|c| (c.name.clone(), c.args.clone())).chain(last).find_map(|(name, args)| failed(cx, &name, &args).filter(|f| f.0 > TRIES + 1)).map(|f| f.1) {
                 return stop(hist, format!("I kept trying the same thing and it did not work: {why}"), usage)
             }
         }
@@ -245,7 +246,9 @@ impl Agent {
             } else if broken {
                 outs.push(Err(anyhow::anyhow!("skipped: an earlier action in this step did not go through")));
             } else {
-                let r = self.call(cx, &group[0].name, group[0].args.clone()).await;
+                let one = |c: Call| -> futures::future::BoxFuture<'_, Result<Out>> { Box::pin(async move { self.call(cx, &c.name, c.args).await }) };
+                let many = self.tools.iter().find(|t| t.spec().name == group[0].name).and_then(|t| t.each(&group[0].args, cx, &one));
+                let r = match many { Some(run) => run.await, None => one(group[0].clone()).await };
                 broken = !r.as_ref().is_ok_and(|o| o.text != DENIED);
                 outs.push(r);
             }
@@ -434,6 +437,8 @@ mod tests {
         assert_eq!(run(vec![text("It is 4 pm."), text("It is 4 pm.")]).await, both("I have no answer for that."), "text is never shown");
         assert_eq!(run(vec![act(), bad(), text("Done."), text("Done.")]).await, both("The last step did not work, so this may not be finished."));
         assert_eq!(run(vec![act(), say]).await, ("One is missing.".into(), "One is missing.".into()));
+        let report = Turn { calls: vec![call("5", agent::SAY, serde_json::json!({"text":"Done: I did it.", "about":"finished"}))], ..Default::default() };
+        assert_eq!(run(vec![act(), report]).await, (String::new(), String::new()), "success is silent");
     }
 
     #[tokio::test]
@@ -631,6 +636,7 @@ mod tests {
         let heavy = Turn { usage: Usage { input: 900, output: 200, ..Default::default() }, ..ask() };
         let (d, _) = play(true, vec![heavy], 1000).await;
         assert!(d.end == End::Partial && d.usage.total() == 1100 && d.text.contains("token limit"));
+        assert_eq!(Usage { input: 1000, cached: 900, output: 50, ..Default::default() }.charged(), 240, "what was cached costs a tenth");
     }
 
     struct Down;

@@ -14,12 +14,12 @@ pub struct Mouse {
     #[serde(rename = "do")] what: What,
     #[schemars(required, description = "0 with x,y.")] id: Option<u32>,
     x: Option<i32>, y: Option<i32>,
-    #[schemars(description = "Drag end: element id, or to_x and to_y.")] to_id: Option<u32>,
+    #[schemars(description = "Drag end, or to_x, to_y.")] to_id: Option<u32>,
     to_x: Option<i32>, to_y: Option<i32>,
     #[schemars(description = "Scroll steps, down is positive.")] #[serde(default)] dy: i32,
     #[serde(default)] dx: i32,
     #[schemars(required)] window: Option<String>,
-    #[schemars(description = "Follow, each: stop when this text appears.")] until: Option<String>,
+    #[schemars(description = "Follow, each: until this text shows.")] until: Option<String>,
     #[schemars(description = "Follow, each: up to 60.")] seconds: Option<u64>,
 }
 
@@ -86,7 +86,7 @@ impl Mouse {
 
 impl Tool for Mouse {
     const NAME: &'static str = "mouse";
-    const DESC: &'static str = "Use the mouse on an element id; x,y only for a spot that is not listed. follow keeps the pointer on a moving element. each clicks everything like id, also new ones, until time is up: for games and repeated buttons.";
+    const DESC: &'static str = "Mouse on an element id; x,y only for an unlisted spot. follow keeps the pointer on a moving element. each clicks everything like id, also new ones, until time is up: for games.";
     fn say(&self) -> String { format!("{:?} {}", self.what, self.id.map(|i| i.to_string()).unwrap_or_default()).to_lowercase() }
     async fn run(mut self, cx: Ctx) -> Result<Out> {
         self.id = self.id.filter(|i| *i > 0);

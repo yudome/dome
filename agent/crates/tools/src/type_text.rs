@@ -57,7 +57,7 @@ fn copied(w: &str, text: &str, els: &[Element]) -> Option<std::result::Result<St
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Type { text: String, #[schemars(required, description = "The field; 0 for where the cursor is.")] id: Option<u32>, #[schemars(required)] window: Option<String>, #[schemars(skip)] #[serde(default)] enter: bool }
+pub struct Type { text: String, #[schemars(required, description = "0 for where the cursor is.")] id: Option<u32>, #[schemars(required)] window: Option<String>, #[schemars(skip)] #[serde(default)] enter: bool }
 
 pub async fn write(cx: &Ctx, w: &str, text: &str, enter: bool) -> Result<()> {
     let i = cx.input()?;

@@ -16,8 +16,8 @@ impl DynTool for Open {
     fn spec(&self) -> Spec {
         Spec {
             name: "open".into(),
-            desc: "Open a path, address (https, mailto) or app. app picks what opens the target, by name; without a target it starts the app.".into(),
-            schema: json!({"type":"object","properties":{"target":{"type":"string"},"app":{"type":"string"},"action":{"type":"string","description":"One of the app's own menu actions"}}}),
+            desc: "Open a path, address (https, mailto) or app. app, by name, opens the target; alone it starts.".into(),
+            schema: json!({"type":"object","properties":{"target":{"type":"string"},"app":{"type":"string"},"action":{"type":"string","description":"An action in the app's menu"}}}),
         }
     }
 

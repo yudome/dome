@@ -1,4 +1,4 @@
-use crate::{Ctx, Out, Result, Tier};
+use crate::{Call, Ctx, Out, Result, Tier};
 use futures::future::BoxFuture;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -18,11 +18,13 @@ pub trait Tool: DeserializeOwned + JsonSchema + Send + 'static {
 pub struct Spec { pub name: String, pub desc: String, pub schema: Value }
 
 pub type Run = BoxFuture<'static, Result<Out>>;
+pub type Each<'a> = dyn Fn(Call) -> BoxFuture<'a, Result<Out>> + Send + Sync + 'a;
 
 pub trait DynTool: Send + Sync {
     fn spec(&self) -> Spec;
     fn reads(&self, _args: &Value) -> bool { false }
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)>;
+    fn each<'a>(&'a self, _args: &Value, _cx: &'a Ctx, _call: &'a Each<'a>) -> Option<BoxFuture<'a, Result<Out>>> { None }
 }
 
 pub struct Static<T>(PhantomData<fn() -> T>);
@@ -66,7 +68,8 @@ fn strip(v: &mut Value) {
         Value::Object(m) => {
             for k in ["title", "format"] { if m.get(k).is_some_and(Value::is_string) { m.remove(k); } }
             m.remove("$schema");
-            if m.get("default").is_some_and(Value::is_null) { m.remove("default"); }
+            if m.get("default").is_some_and(|d| d.is_null() || *d == 0) { m.remove("default"); }
+            if m.get("minimum").is_some_and(|d| *d == 0) { m.remove("minimum"); }
             if let Some(Value::Array(t)) = m.get_mut("type") {
                 t.retain(|x| x != "null");
                 if t.len() == 1 { let x = t.remove(0); m.insert("type".into(), x); }

@@ -33,7 +33,7 @@ reasoning = "medium"
 # models_dir = "~/.local/share/dome/models/llm"
 
 [budget]
-request_tokens = 300000    # one request stops here; 0 is no limit
+request_tokens = 300000    # one request stops here, cached input counts a tenth; 0 is no limit
 day_tokens = 0             # remote models stop here for the day; 0 is no limit
 
 [session]

@@ -5,7 +5,7 @@ pub mod tool;
 
 pub use agent::{Agent, DENIED, Done, compact};
 pub use fault::{Fault, Kind};
-pub use tool::{DynTool, Reg, Run, Spec, Tool, registry, stat};
+pub use tool::{DynTool, Each, Reg, Run, Spec, Tool, registry, stat};
 pub use {inventory, schemars, serde_json};
 
 use futures::future::BoxFuture;
@@ -84,6 +84,7 @@ pub struct Usage { pub calls: u32, pub retries: u32, pub input: u64, pub cached:
 
 impl Usage {
     pub fn total(&self) -> u64 { self.input + self.output }
+    pub fn charged(&self) -> u64 { self.total() - self.cached.min(self.input) * 9 / 10 }
 }
 
 impl std::ops::AddAssign for Usage {

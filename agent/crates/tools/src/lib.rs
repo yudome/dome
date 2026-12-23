@@ -1,7 +1,7 @@
 use dome_core::{Ctx, home};
 use std::path::{Path, PathBuf};
 
-mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk; mod say;
+mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk; mod say; mod steps;
 mod type_text; mod verify; mod wait;
 pub mod daemon;
 pub mod files;
