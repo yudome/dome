@@ -7,7 +7,8 @@ use std::{path::Path, sync::Mutex};
 const TALL: u32 = 48;
 const WIDTHS: [u32; 5] = [128, 256, 512, 1024, 1920];
 const BATCH: usize = 8;
-const LONG: u32 = 1920;
+const PIECE: u32 = 1600;
+const OVER: u32 = 64;
 
 pub struct Paddle { det: Mutex<Session>, rec: Mutex<Session>, chars: Vec<String> }
 
@@ -18,19 +19,39 @@ impl Paddle {
     }
 
     fn lines(&self, img: &RgbImage) -> Result<Vec<Rect>> {
-        let s = (LONG as f32 / img.width().max(img.height()) as f32).min(1.0);
-        let small = (s < 1.0).then(|| imageops::resize(img, (img.width() as f32 * s) as u32, (img.height() as f32 * s) as u32, imageops::FilterType::Triangle));
-        let img = small.as_ref().unwrap_or(img);
+        let (across, down) = (cuts(img.width(), 0), cuts(img.height(), OVER));
+        let mut out: Vec<Rect> = vec![];
+        for (top, tall) in &down {
+            let mut row: Vec<Rect> = vec![];
+            for (left, wide) in &across {
+                let part = imageops::crop_imm(img, *left, *top, *wide, *tall).to_image();
+                let core = |r: &Rect| { let y = r.center().1; (*top == 0 || y >= (OVER / 2) as i32) && (top + tall == img.height() || y < (tall - OVER / 2) as i32) };
+                for r in self.find(&part)?.into_iter().filter(core) { seam(&mut row, crate::shifted(&r, (*left as i32, *top as i32)), *left as i32) }
+            }
+            out.append(&mut row);
+        }
+        Ok(out)
+    }
+
+    fn find(&self, img: &RgbImage) -> Result<Vec<Rect>> {
         let (w, h) = (img.width().next_multiple_of(128), img.height().next_multiple_of(128));
         let input = planes(img, w, h, |v, c| (v / 255.0 - [0.485, 0.456, 0.406][c]) / [0.229, 0.224, 0.225][c]);
         let mut det = self.det.lock().unwrap();
         let out = det.run(ort::inputs![Tensor::from_array(([1usize, 3, h as usize, w as usize], input))?])?;
         let (_, heat) = out[0].try_extract_tensor::<f32>()?;
-        Ok(boxes(heat, w as usize, h as usize).into_iter().map(|r| {
-            let f = |v: i32| (v as f32 / s) as i32;
-            Rect { x: f(r.x), y: f(r.y), w: f(r.w), h: f(r.h) }
-        }).collect())
+        Ok(boxes(heat, w as usize, h as usize))
     }
+}
+
+fn cuts(long: u32, over: u32) -> Vec<(u32, u32)> {
+    let n = long.div_ceil(PIECE).max(1);
+    let step = long.div_ceil(n);
+    (0..n).map(|i| (i * step, (step + over).min(long - i * step))).collect()
+}
+
+fn seam(row: &mut Vec<Rect>, r: Rect, at: i32) {
+    let level = |o: &Rect| (o.y + o.h).min(r.y + r.h) - o.y.max(r.y) > o.h.min(r.h) / 2;
+    match row.iter_mut().find(|o| at > 0 && r.x <= at + 4 && o.x + o.w >= at - 4 && o.x < at && level(o)) { Some(o) => *o = crate::join(*o, r), None => row.push(r) }
 }
 
 fn planes(img: &RgbImage, w: u32, h: u32, f: impl Fn(f32, usize) -> f32) -> Vec<f32> {
@@ -95,8 +116,7 @@ impl Ocr for Paddle {
     fn read(&self, img: &RgbImage) -> Result<Vec<Text>> {
         let mut out = vec![];
         let mut groups: Vec<Vec<(Rect, RgbImage)>> = vec![vec![]; WIDTHS.len()];
-        for at in self.lines(img)? {
-            let at = crate::clamp(at, img.width() as i32, img.height() as i32);
+        for at in self.lines(img)?.into_iter().map(|at| crate::clamp(at, img.width() as i32, img.height() as i32)).filter(|at| at.w > 1 && at.h > 1).flat_map(|at| crate::spans(img, at)) {
             if at.w < 2 || at.h < 2 { continue }
             let part = imageops::crop_imm(img, at.x as u32, at.y as u32, at.w as u32, at.h as u32);
             let wide = (at.w as u32 * TALL).div_ceil(at.h as u32).clamp(8, WIDTHS[WIDTHS.len() - 1]);
@@ -123,6 +143,16 @@ impl Ocr for Paddle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_picture_is_cut_and_a_line_over_the_cut_is_one() {
+        assert_eq!((cuts(1516, 0), cuts(2540, 0), cuts(1700, OVER)), (vec![(0, 1516)], vec![(0, 1270), (1270, 1270)], vec![(0, 914), (850, 850)]));
+        let r = |x, y, w| Rect { x, y, w, h: 20 };
+        let mut row = vec![r(1200, 10, 70), r(1200, 60, 40)];
+        seam(&mut row, r(1270, 12, 50), 1270);
+        seam(&mut row, r(1270, 60, 50), 1270);
+        assert_eq!(row, [Rect { x: 1200, y: 10, w: 120, h: 22 }, r(1200, 60, 40), r(1270, 60, 50)]);
+    }
 
     #[test]
     fn heat_becomes_grown_boxes_and_rows_become_text() {

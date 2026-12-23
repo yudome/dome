@@ -63,7 +63,11 @@ pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
     let mut used = vec![false; texts.len()];
     let glyph = |b: &Rect| texts.iter().any(|t| inside(b, &t.at) && b.h <= t.at.h * 3 / 2 && b.w <= t.at.w);
     let holds = |b: &Rect| texts.iter().filter(|t| inside(&t.at, b)).count();
-    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| !roomy(b) && !glyph(b) && holds(b) < 3).map(|(b, sure)| {
+    let stacked = |b: &Rect| {
+        let rows: Vec<&Rect> = texts.iter().map(|t| &t.at).filter(|t| inside(t, b)).collect();
+        rows.iter().enumerate().any(|(i, a)| rows[i + 1..].iter().any(|o| (a.center().1 - o.center().1).abs() * 2 > a.h.min(o.h)))
+    };
+    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| !roomy(b) && !glyph(b) && holds(b) < 3 && !stacked(b)).map(|(b, sure)| {
         let mut sure = *sure;
         let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
             .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
@@ -219,10 +223,29 @@ fn common(img: &RgbImage, r: &Rect) -> image::Rgb<u8> {
     image::Rgb(n.into_iter().max_by_key(|(c, n)| (*n, *c)).map_or([0; 3], |(c, _)| c))
 }
 
+const SHADOW: i32 = 18;
+
+fn away(a: &image::Rgb<u8>, b: &image::Rgb<u8>) -> i32 { a.0.iter().zip(b.0).map(|(a, b)| a.abs_diff(b) as i32).sum() }
+
+pub fn spans(img: &RgbImage, r: Rect) -> Vec<Rect> {
+    let bg = common(img, &r);
+    let ink = |x: i32, y: i32| away(img.get_pixel(x as u32, y as u32), &bg) > 90;
+    let rows: Vec<i32> = (r.y..r.y + r.h).filter(|y| { let n = (r.x..r.x + r.w).filter(|x| ink(*x, *y)).count() as i32; n > 0 && n * 10 < r.w * 9 }).collect();
+    let (Some(top), Some(low)) = (rows.first(), rows.last()) else { return vec![r] };
+    let wide = (low - top).max(10);
+    let inked = |x: i32| rows.iter().any(|y| ink(x, *y));
+    let mut runs: Vec<(i32, i32)> = vec![];
+    for x in (r.x..r.x + r.w).filter(|x| inked(*x)) {
+        match runs.last_mut() { Some(l) if x - l.1 <= wide => l.1 = x, _ => runs.push((x, x)) }
+    }
+    if runs.len() < 2 { return vec![r] }
+    runs.into_iter().map(|(a, b)| { let x = (a - 4).max(r.x); Rect { x, w: (b + 5).min(r.x + r.w) - x, ..r } }).collect()
+}
+
 fn shapes(img: &RgbImage, r: &Rect, bg: image::Rgb<u8>) -> Vec<Rect> {
     let (w, h) = (r.w as usize, r.h as usize);
     let (mut seen, mut out, mut stack) = (vec![false; w * h], vec![], vec![]);
-    let ink = |x: usize, y: usize| *img.get_pixel(r.x as u32 + x as u32, r.y as u32 + y as u32) != bg;
+    let ink = |x: usize, y: usize| away(img.get_pixel(r.x as u32 + x as u32, r.y as u32 + y as u32), &bg) > SHADOW;
     for sy in 0..h { for sx in 0..w {
         if seen[sy * w + sx] || !ink(sx, sy) { continue }
         let (mut x0, mut y0, mut x1, mut y1) = (sx, sy, sx, sy);
@@ -280,7 +303,10 @@ impl Engine {
             let boxes = self.det.detect(img)?;
             let texts = match &self.ocr { Some(o) => apart(img, &boxes, o.read(img)?, &|i| o.read(i))?, None => vec![] };
             let mut els = merge(&boxes, &texts);
-            for e in els.iter_mut().filter(|e| e.kind != "area" && opens(img, &e.at)) { e.kind = "dropdown".into() }
+            for e in els.iter_mut().filter(|e| e.kind != "area" && opens(img, &e.at)) {
+                e.kind = "dropdown".into();
+                e.label = e.label.split(' ').filter(|w| !["v", "V"].contains(w)).collect::<Vec<_>>().join(" ");
+            }
             for e in els.iter_mut().filter(|e| e.kind == "icon") { if let Some(on) = ticked(img, &e.at) { (e.kind, e.label) = ("checkbox".into(), if on { "on" } else { "off" }.into()) } }
             Ok(els)
         };
@@ -389,6 +415,35 @@ mod tests {
             assert_eq!((b[0].id, b[0].kind.as_str()), (a[0].id, "field"), "{label}");
             a = b;
         }
+    }
+
+    #[test]
+    fn a_soft_shadow_does_not_join_two_fields() {
+        let mut img = RgbImage::from_pixel(400, 120, Rgb([246, 245, 244]));
+        for y in [10, 48] {
+            rect(&mut img, r(130, y, 240, 33), Rgb([255; 3]), true);
+            rect(&mut img, r(130, y, 240, 33), Rgb([205, 199, 194]), false);
+            rect(&mut img, r(132, y + 33, 236, 5), Rgb([242, 241, 240]), true);
+        }
+        assert_eq!(Blobs.detect(&img).unwrap().into_iter().map(|b| b.0).collect::<Vec<_>>(), [r(130, 10, 240, 33), r(130, 48, 240, 33)]);
+    }
+
+    #[test]
+    fn a_wide_gap_parts_a_line_and_a_space_does_not() {
+        let mut img = RgbImage::from_pixel(300, 30, Rgb([240; 3]));
+        for x in [10, 26, 62, 110] { rect(&mut img, r(x, 8, 10, 12), Rgb([40; 3]), true) }
+        rect(&mut img, r(0, 22, 300, 2), Rgb([120; 3]), true);
+        let got = spans(&img, r(4, 4, 130, 20));
+        assert_eq!(got.iter().map(|s| (s.x, s.w)).collect::<Vec<_>>(), [(6, 34), (58, 18), (106, 18)]);
+        assert_eq!(spans(&img, r(4, 4, 40, 20)), [r(4, 4, 40, 20)]);
+    }
+
+    #[test]
+    fn rows_in_one_box_stay_apart_and_a_row_does_not() {
+        let t = |x, y, text: &str| Text { at: r(x, y, 60, 20), text: text.into(), sure: 1.0 };
+        let kinds = |texts: &[Text]| merge(&[(r(40, 60, 160, 49), 0.3)], texts).into_iter().map(|e| (e.kind, e.label)).collect::<Vec<_>>();
+        assert_eq!(kinds(&[t(50, 62, "Backup"), t(50, 86, "New site")]), [("text".into(), "Backup".into()), ("text".into(), "New site".into())]);
+        assert_eq!(kinds(&[t(50, 72, "Save"), t(115, 75, "as")]), [("btn".into(), "Save as".to_string())]);
     }
 
     #[test]
