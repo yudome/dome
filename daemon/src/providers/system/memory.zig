@@ -15,7 +15,6 @@ const Io = std.Io;
 const Record = storemod.Record;
 const Kind = storemod.Kind;
 
-pub const Hook = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque) void };
 
 const import_marker = "import:agent-memory";
 const max_note = 256 * 1024;
@@ -26,7 +25,6 @@ pub const Memory = struct {
 	io: Io,
 	store: ?*storemod.Store = null,
 	failure: []const u8 = "",
-	changed: ?Hook = null,
 
 	const filters = [_]catalog.Arg{ catalog.opt(catalog.a("kinds")), catalog.opt(catalog.s("app")), catalog.opt(catalog.ir("session", 0, null)), catalog.opt(catalog.i("before")), catalog.opt(catalog.e("when", &.{ "today", "yesterday", "week" })), catalog.opt(catalog.ir("limit", 1, storemod.max_results)) };
 
@@ -163,7 +161,6 @@ pub const Memory = struct {
 		const all = try self.derived(arena.allocator(), ids);
 		try store.forget(all);
 		try store.compact();
-		if (self.changed) |hook| hook.run(hook.ctx);
 		return std.fmt.allocPrint(allocator, "{{\"forgotten\":{d}}}", .{all.len});
 	}
 
@@ -217,7 +214,6 @@ pub const Memory = struct {
 		try edit(temp, &one[0], &body, args);
 		one[0].body = try std.fmt.allocPrint(temp, "{f}", .{std.json.fmt(json.Value{ .object = body }, .{})});
 		try store.commit(&one);
-		if (self.changed) |hook| hook.run(hook.ctx);
 		return self.allocator.dupe(u8, "{}");
 	}
 

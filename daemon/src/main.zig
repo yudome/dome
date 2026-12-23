@@ -647,7 +647,6 @@ fn run(io: std.Io) !void {
 	try hub.add(memory_provider.provider());
 	try memory_provider.start();
 	lupa_provider.store = memory_provider.store;
-	memory_provider.changed = .{ .ctx = lupa_provider, .run = lupa.Lupa.refresh };
 	const files_provider = try file_ops.Files.create(allocator, io, memory_provider.store);
 	try hub.add(files_provider.provider());
 	disk_provider.files = files_provider;
