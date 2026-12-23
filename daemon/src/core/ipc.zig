@@ -31,7 +31,7 @@ pub const Client = struct {
 	users: usize = 1,
 	gaze: bool = false,
 	push: bool = true,
-	delta: bool = false,
+	delta: std.atomic.Value(bool) = .init(false),
 	rev: u64 = 0,
 };
 
@@ -211,8 +211,8 @@ pub const Ipc = struct {
 
 		if (json.flag(root, "sync")) {
 			const body = if (self.hooks.snapshots) |snaps| blk: {
-				if (json.flag(root, "delta")) client.delta = true;
-				break :blk (if (client.delta) snaps.base(snaps.ctx, self.allocator) else snaps.sync(snaps.ctx, self.allocator)) catch return;
+				if (json.flag(root, "delta")) client.delta.store(true, .monotonic);
+				break :blk (if (client.delta.load(.monotonic)) snaps.base(snaps.ctx, self.allocator) else snaps.sync(snaps.ctx, self.allocator)) catch return;
 			} else (self.hooks.snapshot orelse return)(self.hooks.ctx, self.allocator) catch return;
 			defer self.allocator.free(body);
 
@@ -258,6 +258,15 @@ pub const Ipc = struct {
 		self.sendAll(line, line, false);
 	}
 
+	pub fn wantsDelta(self: *Ipc) bool {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		for (self.clients.items) |client| {
+			if (client.push and client.delta.load(.monotonic)) return true;
+		}
+		return false;
+	}
+
 	pub fn broadcastPair(self: *Ipc, full: []const u8, delta: []const u8) void {
 		self.sendAll(full, delta, false);
 	}
@@ -292,7 +301,7 @@ pub const Ipc = struct {
 			defer self.release(client);
 			if (!client.alive.load(.monotonic)) continue;
 
-			sendLine(self.io, client, if (client.delta) delta else line);
+			sendLine(self.io, client, if (client.delta.load(.monotonic)) delta else line);
 		}
 	}
 };
@@ -301,7 +310,7 @@ fn sendLine(io: Io, client: *Client, line: []const u8) void {
 	client.write_mutex.lockUncancelable(io);
 	defer client.write_mutex.unlock(io);
 
-	if (!client.delta) {
+	if (!client.delta.load(.monotonic)) {
 		if (bodyRev(line)) |rev| {
 			if (rev < client.rev) return;
 			client.rev = rev;
@@ -452,4 +461,17 @@ test "a socket client receives the broadcasts" {
 
 	const line = (try connection.readLine()) orelse return error.NoPush;
 	try std.testing.expectEqualStrings("{\"pushed\":true}", line);
+}
+
+test "only push clients requesting deltas need a delta render" {
+	const allocator = std.testing.allocator;
+	var server: Ipc = .{ .allocator = allocator, .io = std.testing.io, .server = null, .hooks = .{ .ctx = @ptrFromInt(1) } };
+	defer server.clients.deinit(allocator);
+	var client: Client = .{ .fd = -1, .connection = undefined };
+	try server.clients.append(allocator, &client);
+	try std.testing.expect(!server.wantsDelta());
+	client.delta.store(true, .monotonic);
+	try std.testing.expect(server.wantsDelta());
+	client.push = false;
+	try std.testing.expect(!server.wantsDelta());
 }
