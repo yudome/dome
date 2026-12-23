@@ -225,15 +225,32 @@ pub fn unread(cx: &Ctx, v: &View, text: &str) -> Option<String> {
 pub const SAME: &str = "Nothing changed in the window";
 pub const ONLY: &str = "Only the title changed, to ";
 
+const SETTLE: [u64; 5] = [60, 80, 100, 120, 160];
+
+pub fn news(old: &[Element], new: &[Element], touched: &[u32]) -> Vec<String> {
+    let still = |e: &Element, els: &[Element]| line(&Element { changed: false, ..e.clone() }, els);
+    let was: std::collections::HashSet<String> = old.iter().map(|e| still(e, old)).collect();
+    new.iter().filter(|e| touched.contains(&e.id) || !was.contains(&still(e, new))).map(|e| line(e, new)).collect()
+}
+
 pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
     let Some((_, old)) = seen(Some(win)) else { return ("sent. Look to see the result".into(), None) };
     let mut title = old.win.title.clone();
     for wait in [30, 60, 120, 250, 400] {
         tokio::time::sleep(Duration::from_millis(wait)).await;
-        let Ok(v) = take(cx, Some(win)).await else { return ("sent. The window is gone or cannot be seen now".into(), Some(old.win.at)) };
+        let Ok(mut v) = take(cx, Some(win)).await else { return ("sent. The window is gone or cannot be seen now".into(), Some(old.win.at)) };
         title = v.win.title.clone();
         if !v.changed { continue }
-        let now: Vec<String> = v.els.iter().filter(|e| e.changed || !old.els.iter().any(|o| o.id == e.id)).map(|e| line(e, &v.els)).collect();
+        let mut touched: Vec<u32> = v.els.iter().filter(|e| e.changed).map(|e| e.id).collect();
+        for wait in SETTLE {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let Ok(next) = take(cx, Some(win)).await else { break };
+            let calm = !next.changed || plain(&next.els) == plain(&v.els);
+            touched.extend(next.els.iter().filter(|e| e.changed).map(|e| e.id));
+            v = next;
+            if calm { break }
+        }
+        let now = news(&old.els, &v.els, &touched);
         let gone: Vec<String> = old.els.iter().filter(|o| !v.els.iter().any(|e| e.id == o.id)).map(|o| format!("{} {:?}", o.id, o.label)).collect();
         let title = if v.win.title == old.win.title { String::new() } else { format!(" Title {:?}.", v.win.title) };
         let part = |name: &str, v: &[String], sep: &str| if v.is_empty() { String::new() } else { format!("\n{name}{}", v.join(sep)) };
@@ -271,6 +288,14 @@ pub mod tests {
         fn paste<'a>(&'a self, _: &'a Ctx, _: &'a str, t: &'a str) -> BoxFuture<'a, Result<()>> { self.acts.lock().unwrap().push(json!({"paste": t})); Box::pin(async { Ok(()) }) }
     }
     fn el(id: u32, label: &str, x: i32) -> Element { Element { id, kind: "btn".into(), label: label.into(), at: Rect { x, y: 0, w: 10, h: 10 }, sure: 1.0, changed: false } }
+
+    #[test]
+    fn a_kept_button_in_a_new_row_is_news() {
+        let e = |id: u32, kind: &str, label: &str, x: i32, y: i32| Element { id, kind: kind.into(), label: label.into(), at: Rect { x, y, w: 60, h: 20 }, sure: 1.0, changed: false };
+        let page = |a: &str, n: u32| vec![e(n, "text", a, 0, 0), e(2, "btn", "Add", 100, 0), e(3, "text", "Lamp", 0, 40), e(4, "btn", "Add", 100, 40)];
+        let said = news(&page("Chair", 1), &page("Desk", 9), &[]);
+        assert!(said.len() == 2 && said[1].starts_with("2 btn") && said[1].contains("Desk"), "{said:?}");
+    }
 
     #[test]
     fn a_dead_click_stays_refused() {
