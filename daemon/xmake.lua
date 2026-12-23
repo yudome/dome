@@ -331,7 +331,7 @@ target("daemon-tests")
 task("bench")
 	set_category("action")
 	set_menu {
-		usage = "xmake bench [disk|files|wallpaper|mem [host]] [--seconds N]",
+		usage = "xmake bench [disk|files|wallpaper|mem [host|blame [surface]]|cpu [surface]] [--seconds N]",
 		description = "build, measure and gate the daemon",
 		options = {
 			{ nil, "args", "vs", nil, "bench arguments" },
