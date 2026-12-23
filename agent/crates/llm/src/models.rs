@@ -30,8 +30,8 @@ pub async fn list(cfg: &Config) -> Result<String> {
     let catalog: Value = serde_json::from_str(&http.get(CATALOG).send().await?.error_for_status()?.text().await?)?;
     let (kind, _) = cfg.split()?;
     let profile = kind.profile();
-    let entry = catalog_entry(cfg, &catalog).ok_or_else(|| anyhow::anyhow!("provider not on models.dev: set endpoint or key_env in [model]"))?;
-    let base = cfg.endpoint.as_deref().or(entry["api"].as_str()).ok_or_else(|| anyhow::anyhow!("set endpoint in [model]"))?;
+    let entry = catalog_entry(cfg, &catalog).ok_or_else(|| anyhow::anyhow!("provider not on models.dev: set endpoint in [model]"))?;
+    let base = cfg.endpoint.as_deref().ok_or_else(|| anyhow::anyhow!("set endpoint in [model]"))?;
     let (name, env) = (cfg.key.clone().unwrap_or_else(|| profile.name.into()), cfg.key_env.clone().unwrap_or_else(|| key::env_name(profile.name).into()));
     let secret = tokio::task::spawn_blocking(move || key::find(&name, &env)).await?.ok_or_else(|| anyhow::anyhow!("there is no key for {}", profile.name))?;
     let mine: Value = serde_json::from_str(&http.get(format!("{}/models", base.trim_end_matches('/'))).bearer_auth(secret).send().await?.error_for_status()?.text().await?)?;
