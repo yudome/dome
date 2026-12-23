@@ -1,4 +1,4 @@
-use agentd::{Daemon, Parts, config::Config};
+use agentd::{Daemon, Parts, config::{Config, Mode}};
 use dome_core::*;
 use std::{path::PathBuf, sync::Arc};
 use tokio::net::UnixListener;
@@ -51,8 +51,12 @@ fn eyes(c: &agentd::config::Eyes) -> anyhow::Result<dome_eyes::Engine> {
 async fn main() -> anyhow::Result<()> {
     dome_tools::link();
     let cfg = Config::load()?;
+    if std::env::args().nth(1).is_some_and(|a| a == "models") {
+        print!("{}", dome_llm::models::list(&cfg.model).await?);
+        return Ok(());
+    }
     let mem = Arc::new(dome_memory::Store::open(cfg.memory_dir.as_deref().map(expand).unwrap_or_else(|| data_dir().join("memory")))?);
-    let model: Arc<dyn Model> = Arc::new(dome_llm::Llm::new(cfg.model.clone())?);
+    let model: Arc<dyn Model> = Arc::new(dome_llm::Llm::new(cfg.model.clone())?.deciding(cfg.mode == Mode::Decide));
     let mut tools = registry();
     tools.extend(dome_tools::daemon::load(dome_tools::daemon::socket()).await);
     let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?));

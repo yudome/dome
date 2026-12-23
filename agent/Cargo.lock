@@ -673,6 +673,7 @@ dependencies = [
  "dome-core",
  "futures",
  "genai",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

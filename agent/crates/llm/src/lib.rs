@@ -1,7 +1,8 @@
+pub mod models;
 use dome_core::{Msg, Result, Spec, Turn, Call, Model};
 use futures::{StreamExt, future::BoxFuture};
 use genai::{Client, ModelIden, ServiceTarget, adapter::AdapterKind,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, Tool, ToolCall, ToolResponse},
+    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, Tool, ToolCall, ToolChoice, ToolResponse},
     resolver::{AuthData, Endpoint, ServiceTargetResolver}};
 use serde::Deserialize;
 
@@ -14,7 +15,7 @@ pub struct Config {
     pub max_tokens: Option<u32>,
 }
 
-pub struct Llm { client: Client, cfg: Config, opts: ChatOptions }
+pub struct Llm { client: Client, cfg: Config, opts: ChatOptions, fast: bool }
 
 impl Llm {
     pub fn new(cfg: Config) -> Result<Self> {
@@ -35,7 +36,46 @@ impl Llm {
             opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
         }
         if let Some(m) = cfg.max_tokens { opts = opts.with_max_tokens(m) }
-        Ok(Llm { client: b.build()?, cfg, opts })
+        if go(cfg.endpoint.as_deref()) {
+            opts = opts.with_extra_headers([("x-opencode-session".to_string(), format!("dome-{}", std::process::id()))]);
+        }
+        Ok(Llm { client: b.build()?, cfg, opts, fast: false })
+    }
+
+    pub fn deciding(mut self, on: bool) -> Self {
+        if on {
+            self.opts = self.opts.with_reasoning_effort(ReasoningEffort::Zero).with_tool_choice(ToolChoice::Required);
+            if go(self.cfg.endpoint.as_deref()) {
+                self.opts = self.opts.with_extra_body(serde_json::json!({"thinking": {"type": "disabled"}}));
+            }
+            self.fast = true;
+        }
+        self
+    }
+
+    async fn stream(&self, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync)) -> Result<Turn> {
+        let mut s = self.client.exec_chat_stream(&self.cfg.name, req, Some(&self.opts)).await?.stream;
+        let mut t = Turn::default();
+        while let Some(ev) = s.next().await {
+            match ev? {
+                ChatStreamEvent::Chunk(c) => { on_text(&c.content); t.text.push_str(&c.content) }
+                ChatStreamEvent::End(end) => {
+                    t.reasoning = end.captured_reasoning_content;
+                    if let Some(u) = &end.captured_usage {
+                        t.tokens = (u.prompt_tokens.unwrap_or(0) as u32, u.completion_tokens.unwrap_or(0) as u32);
+                    }
+                    for p in end.captured_content.map(|c| c.into_parts()).unwrap_or_default() {
+                        match p {
+                            ContentPart::ToolCall(c) => t.calls.push(Call { id: c.call_id, name: c.fn_name, args: c.fn_arguments }),
+                            ContentPart::ThoughtSignature(x) => t.thoughts.push(x),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(t)
     }
 }
 
@@ -65,35 +105,15 @@ pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec]) -> ChatRequest {
 }
 
 impl Model for Llm {
+    fn decides(&self) -> bool { self.fast }
+
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>> {
-        Box::pin(async move {
-            let req = to_genai(sys, hist, tools);
-            let mut s = self.client.exec_chat_stream(&self.cfg.name, req, Some(&self.opts)).await?.stream;
-            let mut t = Turn::default();
-            while let Some(ev) = s.next().await {
-                match ev? {
-                    ChatStreamEvent::Chunk(c) => { on_text(&c.content); t.text.push_str(&c.content) }
-                    ChatStreamEvent::End(end) => {
-                        t.reasoning = end.captured_reasoning_content;
-                        if let Some(u) = &end.captured_usage {
-                            t.tokens = (u.prompt_tokens.unwrap_or(0) as u32, u.completion_tokens.unwrap_or(0) as u32);
-                        }
-                        for p in end.captured_content.map(|c| c.into_parts()).unwrap_or_default() {
-                            match p {
-                                ContentPart::ToolCall(c) => t.calls.push(Call { id: c.call_id, name: c.fn_name, args: c.fn_arguments }),
-                                ContentPart::ThoughtSignature(x) => t.thoughts.push(x),
-                                _ => {}
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Ok(t)
-        })
+        Box::pin(async move { self.stream(to_genai(sys, hist, tools), on_text).await })
     }
 }
+
+fn go(endpoint: Option<&str>) -> bool { endpoint.is_some_and(|e| e.contains("opencode.ai/")) }
 
 #[cfg(test)]
 mod tests {
@@ -137,6 +157,16 @@ mod tests {
             }
         });
         (url, rx)
+    }
+
+    #[tokio::test]
+    async fn decide_mode_forces_a_tool_call_without_thinking() {
+        let (url, mut rx) = mock().await;
+        let m = Llm::new(Config { name: "deepseek-v4.1-flash".into(), endpoint: Some(url), reasoning: Some("high".into()), ..Default::default() }).unwrap().deciding(true);
+        m.turn("sys", &[Msg::User("hi".into())], &[], &|_| {}).await.unwrap();
+        let req = rx.recv().await.unwrap();
+        println!("sent: tool_choice={} reasoning_effort={} thinking={}", req["tool_choice"], req["reasoning_effort"], req["thinking"]);
+        assert_eq!((&req["tool_choice"], &req["reasoning_effort"]), (&"required".into(), &"none".into()));
     }
 
     #[tokio::test]

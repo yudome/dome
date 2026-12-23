@@ -3,7 +3,11 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct Config { pub model: dome_llm::Config, pub session: Session, pub voice: Voice, pub eyes: Eyes, pub memory_dir: Option<PathBuf> }
+pub struct Config { pub mode: Mode, pub model: dome_llm::Config, pub session: Session, pub voice: Voice, pub eyes: Eyes, pub memory_dir: Option<PathBuf> }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode { #[default] Think, Decide }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
@@ -33,5 +37,8 @@ mod tests {
         let c: super::Config = toml::from_str(include_str!("../../../config/agent.toml")).unwrap();
         assert!(!c.model.name.is_empty());
         assert_eq!(c.session.idle_secs, 300);
+        assert_eq!(c.mode, super::Mode::Think);
+        let d: super::Config = toml::from_str("mode = \"decide\"").unwrap();
+        assert_eq!(d.mode, super::Mode::Decide);
     }
 }

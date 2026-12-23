@@ -1,6 +1,10 @@
 # ~/.config/dome/agent.toml — nothing in agentd is hard-coded; pick your model and thinking level here.
 # agentd needs a model that takes images and calls tools.
 
+# "think" (default), or "decide": thinking off, every turn a tool call, replies through `talk`.
+# `agentd models` lists which models on your key can run it.
+mode = "think"
+
 [model]
 # Any genai model name. Example only (DeepSeek V4.1 Flash 1214 through OpenRouter, key in OPENROUTER_API_KEY):
 name = "openrouter::deepseek/deepseek-v4.1-flash-1214"

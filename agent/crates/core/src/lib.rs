@@ -66,6 +66,7 @@ pub struct Turn { pub text: String, pub calls: Vec<Call>, pub reasoning: Option<
 pub enum Msg { User(String), Assistant(Turn), Tool { id: String, name: String, out: String }, Shot(Img) }
 
 pub trait Model: Send + Sync {
+    fn decides(&self) -> bool { false }
     fn turn<'a>(&'a self, sys: &'a str, hist: &'a [Msg], tools: &'a [Spec], on_text: &'a (dyn Fn(&str) + Sync))
         -> BoxFuture<'a, Result<Turn>>;
 }

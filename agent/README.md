@@ -9,7 +9,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | Part | What it is |
 |---|---|
 | `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`, and the agent loop |
-| `crates/llm` | `Model` over [genai]: any provider or OpenAI-compatible endpoint, from config |
+| `crates/llm` | `Model` over [genai]: any provider or OpenAI-compatible endpoint, from config; `agentd models` lists which can run `mode = "decide"` |
 | `crates/tools` | one file per tool (22), the undo log, and yudaemond actions as tools |
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
 | `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (ocrs), numbered marks, per-window cache |
