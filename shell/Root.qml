@@ -98,6 +98,11 @@ ShellRoot {
 		Handoff.run(shellRoot.closeWidgetsUnderLauncher);
 	}
 
+	function lupa() {
+		lupaWindow.active = true;
+		lupaWindow.item.toggle();
+	}
+
 	function powerMenu() {
 		if (powerMenuWindow.shown)
 			return;
@@ -302,10 +307,8 @@ ShellRoot {
 		}
 
 		function lupa() {
-			lupaWindow.active = true;
-			lupaWindow.item.toggle();
+			shellRoot.lupa();
 		}
-
 	}
 
 	Connections {
