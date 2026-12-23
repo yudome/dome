@@ -55,6 +55,7 @@ pub struct Config {
     pub stall_secs: Option<u64>,
     pub local: Option<server::Local>,
     pub price: Option<[f64; 2]>,
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 impl Config {
@@ -100,6 +101,10 @@ impl Llm {
             opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
         }
         if let Some(m) = cfg.max_tokens { opts = opts.with_max_tokens(m) }
+        if !cfg.headers.is_empty() {
+            let session = format!("{:x}-{:x}", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos());
+            opts = opts.with_extra_headers(cfg.headers.iter().map(|(k, v)| (k.clone(), v.replace("{session}", &session))).collect::<Vec<_>>());
+        }
         let id = format!("{}/{model}", profile.name);
         Ok(Llm { web: web.build()?, cfg, model, opts, profile, local, id, client: Default::default() })
     }
@@ -121,12 +126,11 @@ impl Llm {
         Ok(c)
     }
 
-    async fn once(&self, client: &Client, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spoke: &mut bool) -> std::result::Result<Turn, (Fault, Option<Duration>)> {
-        let stall = Duration::from_secs(self.cfg.stall_secs.unwrap_or(60));
+    async fn once(&self, client: &Client, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spoke: &mut bool, stall: Duration) -> std::result::Result<Turn, (Fault, Option<Duration>)> {
         let late = || (Fault::new(Kind::TimedOut, ""), None);
         let model = ModelIden::new(self.profile.adapter, self.model.clone());
         let mut opts = self.opts.clone();
-        if speaks(&req) && (self.local || self.cfg.reasoning.is_none()) { opts = opts.with_tool_choice(ToolChoice::Required) }
+        if speaks(&req) && (self.local || self.cfg.reasoning.as_deref().is_none_or(|r| r == "none")) { opts = opts.with_tool_choice(ToolChoice::Required) }
         let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
         let (mut t, mut ended) = (Turn { by: self.id.clone(), ..Default::default() }, false);
         while let Some(ev) = tokio::time::timeout(stall, s.next()).await.map_err(|_| late())? {
@@ -161,14 +165,16 @@ impl Llm {
         for n in 0.. {
             let mut spoke = false;
             spent.calls += 1;
-            let (f, wait) = match self.once(&client, req.clone(), on_text, &mut spoke).await {
+            let stall = self.cfg.stall_secs.filter(|_| n < most || most == 0).unwrap_or(60);
+            let (f, wait) = match self.once(&client, req.clone(), on_text, &mut spoke, Duration::from_secs(stall)).await {
                 Ok(t) => { *spent += t.usage; return Ok(t) }
                 Err(e) => e,
             };
-            let again = matches!(f.kind, Kind::Limit | Kind::Outage | Kind::Offline) && !spoke && n < most;
+            let again = (matches!(f.kind, Kind::Limit | Kind::Outage | Kind::Offline) || f.kind == Kind::TimedOut && self.cfg.stall_secs.is_some()) && !spoke && n < most;
             if f.kind == Kind::Key && self.cfg.local.is_none() { *self.client.lock().await = None }
             if !again || wait.is_some_and(|w| w > Duration::from_secs(20)) { return Err(f) }
             spent.retries += 1;
+            if f.kind == Kind::TimedOut { continue }
             tokio::time::sleep(wait.unwrap_or(Duration::from_millis(400 << n))).await;
         }
         unreachable!()

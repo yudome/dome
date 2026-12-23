@@ -28,7 +28,9 @@ async fn mock(script: Vec<Say>) -> (String, Arc<Mutex<Vec<Value>>>) {
                     if b.len() >= len { break b.to_string() }
                 }
             };
-            log.lock().unwrap().push(serde_json::from_str(&body).unwrap_or(Value::Null));
+            let mut body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            if let Some(b) = body.as_object_mut() { b.insert("head".into(), String::from_utf8_lossy(&buf).split("\r\n\r\n").next().unwrap_or("").to_lowercase().into()); }
+            log.lock().unwrap().push(body);
             let sse = |v: &[Value]| v.iter().map(|c| format!("data: {c}\n\n")).collect::<String>();
             let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n";
             let out = match &s {
@@ -82,7 +84,10 @@ async fn text_already_shown_is_never_sent_twice() {
 #[tokio::test]
 async fn a_silent_provider_times_out() {
     let (url, _) = mock(vec![Say::Hang]).await;
-    assert_eq!(kind(go(Config { stall_secs: Some(1), ..cfg(&url) }).await).kind, Kind::TimedOut);
+    assert_eq!(kind(go(Config { stall_secs: Some(1), retries: Some(0), ..cfg(&url) }).await).kind, Kind::TimedOut);
+    let (url, seen) = mock(vec![Say::Hang, said("back")]).await;
+    let t = go(Config { stall_secs: Some(1), ..cfg(&url) }).await.unwrap();
+    assert_eq!((t.text.as_str(), t.usage.retries, seen.lock().unwrap().len()), ("back", 1, 2), "asked again");
 }
 
 #[tokio::test]
@@ -227,4 +232,25 @@ async fn with_say_every_answer_is_a_tool_call() {
     m.turn("s", &hist(), &[spec("open")], &|_| {}).await.unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!((&seen[0]["tool_choice"], seen[1].get("tool_choice")), (&json!("required"), None));
+}
+
+#[tokio::test]
+async fn thinking_can_be_off_and_tools_still_forced() {
+    let (url, seen) = mock(vec![said("a")]).await;
+    let say = Spec { name: agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
+    Llm::new(Config { reasoning: Some("none".into()), ..cfg(&url) }).unwrap().turn("s", &hist(), &[say], &|_| {}).await.unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!((&seen[0]["tool_choice"], &seen[0]["reasoning_effort"]), (&json!("required"), &json!("none")));
+}
+
+#[tokio::test]
+async fn a_provider_gets_its_own_headers_and_one_session() {
+    let (url, seen) = mock(vec![said("a"), said("b")]).await;
+    let headers = [("user-agent", "desktop-agent/1.0"), ("x-session", "{session}")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+    let m = Llm::new(Config { headers, ..cfg(&url) }).unwrap();
+    for _ in 0..2 { m.turn("s", &hist(), &[], &|_| {}).await.unwrap(); }
+    let seen = seen.lock().unwrap();
+    let line = |i: usize, k: &str| seen[i]["head"].as_str().unwrap().lines().filter(|l| l.starts_with(k)).map(String::from).collect::<Vec<_>>();
+    assert_eq!(line(0, "user-agent:"), ["user-agent: desktop-agent/1.0"]);
+    assert!(line(0, "x-session:")[0].len() > 15 && line(0, "x-session:") == line(1, "x-session:") && !line(0, "x-session:")[0].contains("{"));
 }
