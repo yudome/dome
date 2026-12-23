@@ -323,7 +323,7 @@ pub const Windows = struct {
 	pub fn open(self: *Windows, arena: Allocator, argv: []const []const u8) !Opened {
 		self.refresh();
 		const before = try self.addresses(arena);
-		const running = try launching.Running.start(self.io, self.allocator, argv);
+		const running = try launching.Running.start(self.io, self.allocator, try launching.withControls(arena, argv));
 		defer running.release();
 		var idle: usize = 0;
 		for (0..open_checks) |_| {

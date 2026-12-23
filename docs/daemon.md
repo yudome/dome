@@ -196,7 +196,7 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 ## Apps and default programs
 
 - `lib/desktop/entry.zig` reads desktop entries: language, actions, quoting, field codes. `services/launch.zig` finds one by id and starts it in its own systemd scope, so it outlives the daemon.
-- `apps.launch {target?, app?, action?}` answers `window` with its address, `handed_over` when the process ended without a new window, or `waiting` after 6 s. Errors: `NoHandler`, `NotInstalled`, `LaunchFailed`, `NoApp`, `NoAppAction`, `NoTerminal`.
+- `apps.launch {target?, app?, action?}` answers `window` with its address, `handed_over` when the process ended without a new window, or `waiting` after 6 s. The app gets environment variables that make Qt, Firefox and Chromium offer their accessibility tree, for that start only; `windows.launch` does not set them. Errors: `NoHandler`, `NotInstalled`, `LaunchFailed`, `NoApp`, `NoAppAction`, `NoTerminal`.
 - `apps.compose` opens a draft and never sends it. Attachments work only when the default mail app is Thunderbird, Evolution or KMail; others answer `CannotAttach`, because there is no standard way to pass them.
 - `apps.autostart {app, on}` and `apps.startup` keep `$XDG_STATE_HOME/yudae/hypr/autostart.lua`, which `hypr/session/autostart.lua` adds to its own list. Entries in `~/.config/autostart` are not run: this session does not start `xdg-desktop-autostart.target`.
 - `apps.handlers` and `apps.default` use GIO (`c/xdg.c`), so other programs see the same defaults. The repo's list is linked into `~/.local/share/applications`, below the user's own `~/.config/mimeapps.list`.

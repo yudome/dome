@@ -82,6 +82,12 @@ pub fn command(arena: Allocator, found: Found, request: Request, terminal: []con
 	return out.items;
 }
 
+const readable = [_][]const u8{ "env", "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1", "GNOME_ACCESSIBILITY=1", "ACCESSIBILITY_ENABLED=1" };
+
+pub fn withControls(arena: Allocator, argv: []const []const u8) ![]const []const u8 {
+	return std.mem.concat(arena, []const u8, &.{ &readable, argv });
+}
+
 pub const Running = struct {
 	allocator: Allocator,
 	refs: std.atomic.Value(u32) = .init(2),
@@ -140,6 +146,10 @@ test "an app id finds the nearest entry, and a deleted one hides the rest" {
 	try std.testing.expectEqualStrings("/a b", opened[scope.len + 1]);
 	try std.testing.expectEqualStrings("--new", (try command(a, view, .{ .action = "new" }, ""))[scope.len + 1]);
 	try std.testing.expectError(error.NoAppAction, command(a, view, .{ .action = "old" }, ""));
+
+	const shown = try withControls(a, opened);
+	try std.testing.expectEqualStrings("env", shown[0]);
+	try std.testing.expectEqualStrings("my view", shown[readable.len + scope.len]);
 
 	const top = try command(a, try find(io, a, &dirs, "top"), .{}, "ghostty +new-window");
 	for ([_][]const u8{ "ghostty", "+new-window", "-e", "top" }, top[scope.len..]) |want, got| try std.testing.expectEqualStrings(want, got);
