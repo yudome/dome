@@ -21,7 +21,7 @@ function open(name) {
     pick(f, value) { const html = seen(f, `<select data-f="${esc(f)}"`), box = html.slice(html.indexOf(`<select data-f="${esc(f)}"`)).split("</select>")[0];
       assert(new RegExp(`<option( selected)?>${esc(value)}</option>`).test(box), `${name}: no option ${value}`); const el = element("SELECT", { f }, { value }); fire("click", el); fire("change", el) },
     tick(f, checked = true) { seen(f, `type="checkbox" data-f="${esc(f)}"`); const el = element("INPUT", { f }, { type: "checkbox", checked }); fire("click", el); fire("change", el) },
-    score() { const m = p.document.title.match(/^dome-bench (\w+) done=(\d+)\/(\d+) wrong=(\d+) steps=(\d+) secs=(\d+) state=(run|pass)$/); assert(m, p.document.title); return { name: m[1], done: +m[2], of: +m[3], wrong: +m[4], steps: +m[5], secs: +m[6], state: m[7] } },
+    score() { const m = p.document.title.replace(/[0-9a-f]{20,}$/, x => x.replace(/../g, h => String.fromCharCode(parseInt(h, 16) ^ 90))).match(/^dome-bench (\w+) done=(\d+)\/(\d+) wrong=(\d+) steps=(\d+) secs=(\d+) state=(run|pass)$/); assert(m, p.document.title); return { name: m[1], done: +m[2], of: +m[3], wrong: +m[4], steps: +m[5], secs: +m[6], state: m[7] } },
   });
 }
 

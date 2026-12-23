@@ -60,7 +60,7 @@ else {
   const begin = () => { if (!start) start = Date.now() };
   const show = () => { const r = result(s); if (!r.pass) end = 0; else if (!end) end = Date.now();
     const secs = start ? Math.round(((end || Date.now()) - start) / 1000) : 0;
-    document.title = `dome-bench ${NAME} done=${r.done}/${r.of} wrong=${r.wrong} steps=${steps} secs=${secs} state=${r.pass ? "pass" : "run"}` };
+    document.title = `dome-bench ${NAME} ${[...`done=${r.done}/${r.of} wrong=${r.wrong} steps=${steps} secs=${secs} state=${r.pass ? "pass" : "run"}`].map(c => (c.charCodeAt() ^ 90).toString(16).padStart(2, "0")).join("")}` };
   const draw = () => { const at = document.activeElement?.dataset?.f, kept = [...document.querySelectorAll("[data-s]")].map(e => [e.dataset.s, e.scrollTop]);
     app.innerHTML = view(s);
     for (const e of document.querySelectorAll("[data-s]")) e.scrollTop = kept.find(k => k[0] === e.dataset.s)?.[1] || 0;
