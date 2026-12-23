@@ -22,6 +22,7 @@ test {
 	_ = @import("lib/target.zig");
 	_ = @import("services/actions.zig");
 	_ = @import("lib/text/terms.zig");
+	_ = @import("lib/store/place.zig");
 	_ = @import("lib/store/record.zig");
 	_ = @import("services/store.zig");
 	_ = @import("providers/system/memory.zig");

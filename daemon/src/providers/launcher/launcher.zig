@@ -67,12 +67,11 @@ const usage_svc = @import("../../services/usage.zig");
 const persist = @import("../../services/persist.zig");
 const programs = @import("../../services/programs.zig");
 const Saved = state_mod.Saved;
-const Place = state_mod.Place;
+const Place = @import("../../lib/store/place.zig").Place;
 const history_max = state_mod.history_max;
 const usage_max = state_mod.usage_max;
 const UsageEntry = state_mod.UsageEntry;
 const pushHistory = state_mod.pushHistory;
-const parsePlace = state_mod.parsePlace;
 const dropGoneFiles = state_mod.dropGoneFiles;
 const actions = @import("actions.zig");
 const Wake = actions.Wake;
@@ -416,7 +415,7 @@ pub const Launcher = struct {
 	}
 
 	fn cmdPlace(self: *Launcher, value: json.Value) void {
-		if (json.field(value, "place")) |at| self.setPlace(std.math.lossyCast(i32, @round(json.numberAt(at, "x"))), std.math.lossyCast(i32, @round(json.numberAt(at, "y"))));
+		if (json.field(value, "place")) |at| self.setPlace(Place.of(at));
 	}
 
 	fn cmdRemember(self: *Launcher, value: json.Value) void {
@@ -791,33 +790,20 @@ pub const Launcher = struct {
 	}
 
 	fn loadPlace(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "position.txt") catch return;
-		defer self.allocator.free(path);
-
-		const body = proc.readFile(self.io, self.allocator, path) catch return;
-		defer self.allocator.free(body);
-
+		const at = Place.load(self.io, self.allocator, "launcher/position.txt");
 		self.mutex.lockUncancelable(self.io);
-		self.place = parsePlace(body);
+		self.place = at;
 		self.mutex.unlock(self.io);
 	}
 
-	pub fn setPlace(self: *Launcher, x: i32, y: i32) void {
-		const at: Place = .{ .x = x, .y = y };
-
+	pub fn setPlace(self: *Launcher, at: Place) void {
 		self.mutex.lockUncancelable(self.io);
-		const same = if (self.place) |old| old.x == at.x and old.y == at.y else false;
+		const same = std.meta.eql(self.place, at);
 		self.place = at;
 		self.mutex.unlock(self.io);
-
 		if (same) return;
 
-		const path = self.statePath(self.allocator, "position.txt") catch return;
-		defer self.allocator.free(path);
-
-		var buf: [32]u8 = undefined;
-		const body = std.fmt.bufPrint(&buf, "{d} {d}\n", .{ at.x, at.y }) catch return;
-		proc.writeFileAtomic(self.io, self.allocator, path, body) catch {};
+		at.save(self.io, self.allocator, "launcher/position.txt") catch {};
 		self.hub.publish();
 	}
 
@@ -913,9 +899,7 @@ pub const Launcher = struct {
 	}
 
 	fn dragThread(self: *Launcher, open: bool) void {
-		const script = if (open) "require('actions').launcherDrag(true)" else "require('actions').launcherDrag(false)";
-		const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-		result.deinit(self.allocator);
+		hypr.windowDrag(self.io, self.allocator, !open) catch {};
 	}
 
 	pub fn activate(self: *Launcher, id: []const u8) void {
@@ -2007,12 +1991,6 @@ test "only launcher entries are remembered" {
 	try std.testing.expect(!rememberable("win:0xaa"));
 	try std.testing.expect(!rememberable("calc"));
 	try std.testing.expect(!rememberable(""));
-}
-
-test "launcher position parses two integers and rejects junk" {
-	try std.testing.expectEqual(Place{ .x = 12, .y = -4 }, parsePlace("12 -4\n").?);
-	try std.testing.expect(parsePlace("12") == null);
-	try std.testing.expect(parsePlace("a b") == null);
 }
 
 test "launcher history moves a repeat to the end and keeps the newest hundred" {
