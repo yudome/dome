@@ -19,6 +19,9 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const max_text = 8 * 1024 * 1024;
+const max_kept = 512 * 1024;
+const max_copies = 8;
+const max_lines = 10;
 const max_rows = 200;
 const shown = 12;
 const settle_ms = 300;
@@ -27,6 +30,10 @@ pub const Files = struct {
 	io: Io,
 	service: service.Files,
 	launcher: ?*launcher.Launcher = null,
+	copies: std.ArrayList(Copy) = .empty,
+	copies_mutex: Io.Mutex = .init,
+
+	const Copy = struct { path: []const u8, body: []const u8 };
 
 	pub const calls = [_]catalog.Call(Files){
 		.{ .spec = .{ .name = "plan", .summary = "Preview a file change without making it", .args = &.{
@@ -40,6 +47,7 @@ pub const Files = struct {
 		.{ .spec = .{ .name = "list", .summary = "List a folder", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("hidden")) }, .safety = .safe, .reads = true }, .run = callList },
 		.{ .spec = .{ .name = "info", .summary = "Describe a file or folder", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callInfo },
 		.{ .spec = .{ .name = "contains", .summary = "Whether a text file contains a text, never what else is in it", .args = &.{ catalog.s("path"), catalog.s("text") }, .safety = .safe, .reads = true }, .run = callContains },
+		.{ .spec = .{ .name = "changed", .summary = "Which lines of a text file differ since it was last called with keep", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("keep")) }, .safety = .safe, .reads = true }, .run = callChanged },
 		.{ .spec = .{ .name = "watch", .summary = "Wait until something changes at a path and name it", .args = &.{ catalog.s("path"), catalog.opt(catalog.ir("seconds", 1, 60)) }, .safety = .safe, .reads = true }, .run = callWatch },
 		.{ .spec = .{ .name = "thumbnail", .summary = "Make a small picture of an image or video", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callThumbnail },
 		.{ .spec = .{ .name = "trashed", .summary = "List what is in the Trash", .args = &.{}, .safety = .safe, .reads = true }, .run = callTrashed },
@@ -250,6 +258,84 @@ pub const Files = struct {
 		try std.testing.expect(!try holds("abc", "\""));
 		try std.testing.expectError(error.NotText, holds("PK\x00\x03", "PK"));
 		try std.testing.expectError(error.EmptyText, holds("a", ""));
+	}
+
+	fn callChanged(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		if (self.service.hidden(path)) return error.Protected;
+		const body = try proc.readFileLimit(self.io, a, path, max_kept);
+		if (std.mem.indexOfScalar(u8, body, 0) != null or !std.unicode.utf8ValidateSlice(body)) return error.NotText;
+		self.copies_mutex.lockUncancelable(self.io);
+		defer self.copies_mutex.unlock(self.io);
+		if (json.flag(args, "keep")) {
+			try self.keep(path, body);
+			return allocator.dupe(u8, "{\"kept\":true}");
+		}
+		for (self.copies.items) |copy| if (std.mem.eql(u8, copy.path, path)) return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try differ(a, copy.body, body), .{})});
+		return error.NotKept;
+	}
+
+	fn keep(self: *Files, path: []const u8, body: []const u8) !void {
+		const gpa = self.service.allocator;
+		try self.copies.ensureTotalCapacity(gpa, max_copies);
+		const name = try gpa.dupe(u8, path);
+		errdefer gpa.free(name);
+		const text = try gpa.dupe(u8, body);
+		for (self.copies.items, 0..) |copy, i| {
+			if (!std.mem.eql(u8, copy.path, path)) continue;
+			self.drop(i);
+			break;
+		}
+		if (self.copies.items.len == max_copies) self.drop(0);
+		self.copies.appendAssumeCapacity(.{ .path = name, .body = text });
+	}
+
+	fn drop(self: *Files, index: usize) void {
+		const old = self.copies.orderedRemove(index);
+		self.service.allocator.free(old.path);
+		self.service.allocator.free(old.body);
+	}
+
+	const Difference = struct { line: usize, removed: []const []const u8, added: []const []const u8, more: usize };
+
+	fn differ(a: Allocator, before: []const u8, after: []const u8) !Difference {
+		const old = try linesOf(a, before);
+		const new = try linesOf(a, after);
+		const short = @min(old.len, new.len);
+		var head: usize = 0;
+		while (head < short and std.mem.eql(u8, old[head], new[head])) head += 1;
+		var tail: usize = 0;
+		while (tail < short - head and std.mem.eql(u8, old[old.len - 1 - tail], new[new.len - 1 - tail])) tail += 1;
+		const removed = old[head .. old.len - tail];
+		const added = new[head .. new.len - tail];
+		return .{ .line = head + 1, .removed = removed[0..@min(removed.len, max_lines)], .added = added[0..@min(added.len, max_lines)], .more = (removed.len -| max_lines) + (added.len -| max_lines) };
+	}
+
+	fn linesOf(a: Allocator, body: []const u8) ![]const []const u8 {
+		var out: std.ArrayList([]const u8) = .empty;
+		var rest = std.mem.splitScalar(u8, std.mem.cutSuffix(u8, body, "\n") orelse body, '\n');
+		if (body.len > 0) while (rest.next()) |line| try out.append(a, line);
+		return out.items;
+	}
+
+	test "only the lines between what stayed the same are told" {
+		var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const blank = try differ(a, "Call:\n", "Call:\n\n555\n");
+		try std.testing.expectEqual(@as(usize, 2), blank.line);
+		try std.testing.expectEqual(@as(usize, 0), blank.removed.len);
+		try std.testing.expectEqual(@as(usize, 2), blank.added.len);
+		try std.testing.expectEqualStrings("", blank.added[0]);
+		const spaces = try differ(a, "a\n x = 0\nb\n", "a\n x= 0\nb");
+		try std.testing.expectEqualStrings(" x = 0", spaces.removed[0]);
+		try std.testing.expectEqualStrings(" x= 0", spaces.added[0]);
+		const none = try differ(a, "a\na\n", "a\na\n");
+		try std.testing.expectEqual(@as(usize, 0), none.removed.len + none.added.len);
+		try std.testing.expectEqual(@as(usize, 1), (try differ(a, "a\na\n", "a\n")).removed.len);
 	}
 
 	fn callWatch(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
