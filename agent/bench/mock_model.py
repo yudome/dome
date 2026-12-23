@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 script = [l.rstrip("\n") for l in open(sys.argv[2]) if l.strip()]
 log = open(sys.argv[3] if len(sys.argv) > 3 else "requests.jsonl", "a")
@@ -26,4 +26,4 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out.encode())
 
-HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
