@@ -86,12 +86,14 @@ pub const Running = struct {
 	allocator: Allocator,
 	refs: std.atomic.Value(u32) = .init(2),
 	code: std.atomic.Value(i32) = .init(-1),
+	pid: i32 = 0,
 
 	pub fn start(io: Io, allocator: Allocator, argv: []const []const u8) !*Running {
 		const self = try allocator.create(Running);
 		errdefer allocator.destroy(self);
 		self.* = .{ .allocator = allocator };
 		const child = try exec.spawn(io, .{ .argv = argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
+		self.pid = child.id orelse 0;
 		const thread = std.Thread.spawn(.{}, wait, .{ self, io, child }) catch {
 			self.release();
 			return self;

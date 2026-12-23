@@ -15,6 +15,7 @@ const programs = @import("../../services/programs.zig");
 const open_step_ms = 125;
 const open_checks = 48;
 const handed_checks = 8;
+const close_checks = 24;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -31,6 +32,7 @@ pub const Window = struct {
 	slot: i64,
 	version: i64,
 	focus: i64,
+	pid: i32 = 0,
 };
 
 const Out = struct {
@@ -70,6 +72,7 @@ pub const Windows = struct {
 	pub const calls = [_]catalog.Call(Windows){
 		.{ .spec = .{ .name = "list", .summary = "Open windows with id, class, title and place", .args = &.{}, .safety = .safe, .reads = true }, .run = callList },
 		.{ .spec = .{ .name = "find", .summary = "The one open window with this name, app or id", .args = &.{catalog.s("name")}, .safety = .safe, .reads = true }, .run = callFind },
+		.{ .spec = .{ .name = "close", .summary = "Ask one window to close, as its close button does; window is its id or name", .args = &.{catalog.s("window")}, .safety = .safe }, .run = callClose },
 	};
 
 	pub const commands = [_]catalog.Command(Windows){
@@ -95,6 +98,24 @@ pub const Windows = struct {
 		defer arena.deinit();
 		const client = try windowname.find(try hypr.clients(self.io, arena.allocator()), json.textAt(args, "name"));
 		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(hypr.Client.of(client) orelse return error.TargetGone, .{})});
+	}
+
+	fn callClose(self: *Windows, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const client = try windowname.find(try hypr.clients(self.io, a), json.textAt(args, "window"));
+		const address = json.textAt(client, "address");
+		if (self.usingLua()) {
+			const done = try hypr.ctl(self.io, a, &.{ "eval", try std.fmt.allocPrint(a, "hl.dispatch(hl.dsp.window.close({{window = \"address:{s}\"}}))", .{address}) });
+			done.deinit(a);
+		} else _ = try hypr.request(self.io, a, try std.fmt.allocPrint(a, "dispatch closewindow address:{s}", .{address}));
+		const closed = for (0..close_checks) |_| {
+			sleep.ms(open_step_ms);
+			_ = windowname.find(try hypr.clients(self.io, a), address) catch break true;
+		} else false;
+		self.refresh();
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .window = address, .title = json.textAt(client, "title"), .closed = closed }, .{})});
 	}
 
 	fn cmdQuery(self: *Windows, value: json.Value) void {
@@ -307,13 +328,13 @@ pub const Windows = struct {
 		var idle: usize = 0;
 		for (0..open_checks) |_| {
 			sleep.ms(open_step_ms);
+			const code = running.code.load(.acquire);
 			self.refresh();
 			for (try self.addresses(arena)) |now| {
 				for (before) |old| {
-					if (std.mem.eql(u8, old.address, now.address)) break;
-				} else return .{ .state = .window, .window = now.address, .title = now.title };
+					if (old.pid == now.pid and std.mem.eql(u8, old.address, now.address)) break;
+				} else if (code == 0 or proc.descends(self.io, arena, running.pid, now.pid)) return .{ .state = .window, .window = now.address, .title = now.title };
 			}
-			const code = running.code.load(.acquire);
 			if (code > 0) return error.LaunchFailed;
 			if (code == 0) idle += 1;
 			if (idle == handed_checks) return .{ .state = .handed_over };
@@ -321,13 +342,13 @@ pub const Windows = struct {
 		return .{ .state = .waiting };
 	}
 
-	const Seen = struct { address: []const u8, title: []const u8 };
+	const Seen = struct { address: []const u8, title: []const u8, pid: i32 };
 
 	fn addresses(self: *Windows, arena: Allocator) ![]const Seen {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 		const out = try arena.alloc(Seen, self.list.len);
-		for (self.list, out) |window, *pair| pair.* = .{ .address = try arena.dupe(u8, window.address), .title = try arena.dupe(u8, window.title) };
+		for (self.list, out) |window, *pair| pair.* = .{ .address = try arena.dupe(u8, window.address), .title = try arena.dupe(u8, window.title), .pid = window.pid };
 		return out;
 	}
 
@@ -444,6 +465,7 @@ fn parseClients(allocator: Allocator, body: []const u8, versions: std.json.Value
 			.title = try allocator.dupe(u8, title),
 			.app_id = try allocator.dupe(u8, appIdOf(class, title)),
 			.workspace = try allocator.dupe(u8, workspace),
+			.pid = std.math.cast(i32, json.integer(json.field(client, "pid"))) orelse 0,
 			.slot = place.slot,
 			.version = place.version,
 			.focus = blk: {
@@ -492,6 +514,7 @@ fn cloneList(allocator: Allocator, next: []const Window) ![]Window {
 			.slot = window.slot,
 			.version = window.version,
 			.focus = window.focus,
+			.pid = window.pid,
 		};
 		filled = index + 1;
 	}

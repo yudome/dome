@@ -185,7 +185,7 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 - With `window`, points are logical pixels inside that window. `OutsideWindow` and `TargetGone` say what stopped the run.
 - `input.send` and `input.paste` with a `window` go through the `lupa-hands` Hyprland plugin when it is loaded: its own pointer and keys, sent to that window only. The window needs no focus, may be covered or on another workspace, and the user's pointer, focus and keys stay theirs. `hyprctl lupa <verb> <address> ...` is the wire. Snapshot `input.pointer` is `{x, y, shape}` while that window is on screen, and the shell draws it.
 - X11 windows, `by` steps, dictation and a session without the plugin use the user's own pointer. That window gets focus first and must keep it: `NotFocused`, `FocusLost`, `Covered`.
-- `windows.focus` gives a window focus on purpose.
+- `windows.focus` gives a window focus on purpose. `windows.close {window}` asks one window to close, as its close button does, and says whether it is gone after 3 s.
 - `lib/desktop/windowname.zig` is the one place that names a window (its title, else its app, as Super+Tab shows it) and finds one by address, whole name or part of it. `windows.find {name}` is the call; two matches are `SeveralWindows`, never a guess.
 - On the user's own pointer the user comes first. If it is not where the last step left it, the run ends with `UserActive`. Stop and lock end it with `Cancelled` and `Locked`. Everything held is released however the run ends.
 - Text uses the current layout. Characters it lacks go on its unused keys in a temporary keymap, as many times as needed.

@@ -110,28 +110,9 @@ pub fn initPid(io: Io, allocator: Allocator, pid: i32) i32 {
 	return std.fmt.parseInt(i32, first, 10) catch 0;
 }
 
-fn parentPid(io: Io, allocator: Allocator, pid: i32) i32 {
-	var buffer: [64]u8 = undefined;
-	const path = std.fmt.bufPrint(&buffer, "/proc/{d}/stat", .{pid}) catch return 0;
-	const body = proc.readFile(io, allocator, path) catch return 0;
-	defer allocator.free(body);
-
-	const close = std.mem.lastIndexOfScalar(u8, body, ')') orelse return 0;
-	var fields = std.mem.tokenizeScalar(u8, body[close + 1 ..], ' ');
-	_ = fields.next();
-	return std.fmt.parseInt(i32, fields.next() orelse return 0, 10) catch 0;
-}
-
 /// Whether `pid` runs inside the sandbox whose namespace init is `init_pid`.
 pub fn owns(io: Io, allocator: Allocator, init_pid: i32, pid: i32) bool {
-	if (init_pid <= 0) return false;
-	var current = pid;
-	var depth: usize = 0;
-	while (current > 1 and depth < 64) : (depth += 1) {
-		if (current == init_pid) return true;
-		current = parentPid(io, allocator, current);
-	}
-	return false;
+	return proc.descends(io, allocator, init_pid, pid);
 }
 
 /// A path inside the sandbox, seen from the host through its init's root.
