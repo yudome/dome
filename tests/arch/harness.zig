@@ -821,7 +821,7 @@ fn fileRepos() !void {
     o = out(&.{ "m", "repo", "sync", "filed" });
     check("an unchanged signed index skips the rebuild", has(o, "synced filed (3 packages)") and std.mem.eql(u8, before, out(&.{ "stat", "-c", "%Y %i", st })));
     o = out(&.{ "m", "repo", "remove", "filed" });
-    check("remove points to the repos file instead", has(o, "edit or delete its line there") and added("filed"));
+    check("remove points to the repos file instead", has(o, "filed comes from " ++ home ++ "/.config/malta/repos") and added("filed"));
     check("add refuses a name the repos file uses", has(out(&.{ "m", "-y", "repo", "add", "filed", "file:///srv/apt", "stable", "main", "--key", "/srv/a.asc" }), "comes from"));
     try write(list, "filed  apt  file:///srv/apt  stable main  key=b.asc\n");
     try must(null, &.{ "cp", "/srv/b.asc", home ++ "/.config/malta/b.asc" });
@@ -839,7 +839,7 @@ fn builtIn() !void {
     check("built-in repos are off with default_repos = no", !has(out(&.{ "m", "repo", "list" }), "built in"));
     try settings("# malta\ndefault_repos = yes\n");
     const o = out(&.{ "m", "repo", "list" });
-    check("default_repos = yes lists debian, ubuntu and fedora", has(o, "debian  deb  https://deb.debian.org/debian stable main") and has(o, "ubuntu  deb  http://archive.ubuntu.com/ubuntu noble main universe") and has(o, "fedora  rpm") and has(o, "built in"));
+    check("default_repos = yes lists debian, ubuntu and fedora", has(o, "debian  deb  https://deb.debian.org/debian stable main") and has(o, "ubuntu  deb  http://archive.ubuntu.com/ubuntu stonking main universe") and has(o, "fedora  rpm") and has(o, "built in"));
     check("they say they need a sync first", has(o, "not synced yet: debian, ubuntu, fedora"));
     check("remove explains how to turn them off", has(out(&.{ "m", "repo", "remove", "debian" }), "default_repos = no"));
     check("add refuses a built-in name", has(out(&.{ "m", "-y", "repo", "add", "ubuntu", "http://x.invalid", "noble", "main", "--key", "/srv/a.asc" }), "comes built in"));
