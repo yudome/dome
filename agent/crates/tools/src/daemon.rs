@@ -7,7 +7,7 @@ use std::{path::PathBuf, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{Syst
 use yudae_client::{Client, Command, Op, Reply};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
-fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 }
+pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 }
 
 pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'static [&'static str] }
 
@@ -146,6 +146,41 @@ impl Input for Hands {
     fn paste<'a>(&'a self, cx: &'a Ctx, win: &'a str, text: &'a str) -> BoxFuture<'a, Result<()>> { Box::pin(self.go(cx, "input.paste", json!({"window": win, "text": text}))) }
 }
 
+fn named(title: &str) -> Vec<String> {
+    let bare = title.replace(['*', '●'], "").replace("[modified]", "").replace(" (", " - ").replace(" — ", " - ").replace(" – ", " - ");
+    bare.split(" - ").filter_map(|p| p.trim().rsplit('/').next()).map(|n| n.trim_end_matches(')').trim()).filter(|n| n.rsplit_once('.').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains(' '))).map(Into::into).collect()
+}
+
+pub async fn written(since: u64, title: &str) -> Option<String> {
+    let client = Client::new(socket());
+    let cat = client.commands().await.ok()?;
+    let (search, info) = (cat.commands.get("files.search")?, cat.commands.get("files.info")?);
+    let mut paths = vec![];
+    for n in named(title) {
+        let Ok(Reply::Value(v)) = client.call(search, &json!({"query": n, "limit": 20})).await else { continue };
+        paths.extend(v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| p.rsplit('/').next() == Some(&n)).map(String::from));
+    }
+    for _ in 0..5 {
+        for p in &paths {
+            if let Ok(Reply::Value(v)) = client.call(info, &json!({"path": p})).await && v["changed"].as_u64().is_some_and(|at| at >= since) { return Some(p.clone()) }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    None
+}
+
+pub async fn copied(since: u64) -> Option<Option<u64>> {
+    let client = Client::new(socket());
+    let cat = client.commands().await.ok()?;
+    let cmd = cat.commands.get("launcher.copied")?;
+    for _ in 0..5 {
+        let Ok(Reply::Value(v)) = client.call(cmd, &json!({})).await else { return None };
+        if v["at"].as_u64()? >= since { return Some(v["characters"].as_u64()) }
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    }
+    Some(None)
+}
+
 pub enum Done { Denied, Reply(Reply) }
 
 async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
@@ -226,7 +261,15 @@ mod tests {
 
     fn entry(name: &str, args: Value, safety: &str, hidden: bool) -> Value { json!({"name":name,"summary":name,"args":args,"safety":safety,"hidden":hidden}) }
 
-    fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {
+    #[test]
+    fn a_title_names_its_file() {
+        for (title, want) in [("*~/Documents/notes.txt - Mousepad", "notes.txt"), ("price.js - Code - OSS", "price.js"), ("budget.csv — LibreOffice Calc", "budget.csv"), ("sum.py - /home/user/Documents/sum.py (3.14.10)", "sum.py"), ("call.txt * — Kate", "call.txt"), ("my list.txt (~/Documents) - Text Editor", "my list.txt")] {
+            assert_eq!(named(title).first().map(String::as_str), Some(want), "{title}");
+        }
+        assert!(named("Settings - Mozilla Firefox").is_empty());
+    }
+
+        fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {
         let (l, seen) = (UnixListener::bind(sock).unwrap(), Arc::new(Mutex::new(vec![])));
         let log = seen.clone();
         tokio::spawn(async move { loop {

@@ -16,7 +16,7 @@ impl DynTool for Verify {
     fn spec(&self) -> Spec {
         Spec {
             name: "verify".into(),
-            desc: "Check that something is true now, before saying it is done: a path exists, a text is on a window, or a window is open. gone=true checks the opposite.".into(),
+            desc: "Check that something is true now, before saying it is done: a path exists or has a text, a text is on a window, or a window is open. gone=true checks the opposite.".into(),
             schema: json!({"type":"object","properties":{"path":{"type":"string"},"text":{"type":"string"},"window":{"type":"string","description":"Window id, or part of its app or title"},"gone":{"type":"boolean"}}}),
         }
     }
@@ -28,8 +28,10 @@ impl DynTool for Verify {
         Ok((Tier::Auto, "checking".into(), Box::pin(async move {
             let there = if let Some(p) = &a.path {
                 let p = full(&cx, p);
-                match perform(&client, &cx, "files.info", json!({"path": p}), None).await {
-                    Ok(Done::Reply(Reply::Value(_))) => true,
+                let ask = match &a.text { Some(t) => perform(&client, &cx, "files.contains", json!({"path": p, "text": t}), None).await, None => perform(&client, &cx, "files.info", json!({"path": p}), None).await };
+                match ask {
+                    Ok(Done::Reply(Reply::Value(v))) => a.text.is_none() || v["found"] == true,
+                    Err(e) if e.to_string().contains("NotText") => anyhow::bail!("{p} is not a plain text file; check the text on its window"),
                     Err(e) if ["FileNotFound", "NotFound"].iter().any(|w| e.to_string().contains(w)) => false,
                     Err(e) => return Err(e),
                     _ => anyhow::bail!("files.info gave no result"),
