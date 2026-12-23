@@ -3,7 +3,7 @@
 speechModel = "~/.local/share/dome/models/crisper2-medium"
 speechLanguage = "auto"  # auto | en | es
 speechLanguages = ["en", "es"]
-speechVocabulary = []
+speechVocabulary = ["Lupa", "Yudae", "Hyprland", "Ghostty", "Nautilus"]
 speechDevice = ""
 speechSilenceMs = 900  # 300..3000
 speechReview = false

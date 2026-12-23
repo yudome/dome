@@ -41,7 +41,7 @@ def answer(model, ask, audio):
     if ask["do"] == "spans":
         return {"spans": [[s["start"] / RATE, s["end"] / RATE] for s in get_speech_timestamps(audio)]}
     lang = language(model, audio, ask)
-    parts, _ = model.transcribe(audio, language=lang, beam_size=1, without_timestamps=True, condition_on_previous_text=False, initial_prompt=ask["words"] or None)
+    parts, _ = model.transcribe(audio, language=lang, beam_size=1, without_timestamps=True, condition_on_previous_text=False, hotwords=ask["words"] or None)
     return {"text": " ".join(" ".join(p.text for p in parts if p.no_speech_prob < 0.7).split()), "lang": lang}
 
 
