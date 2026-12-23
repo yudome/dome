@@ -199,6 +199,13 @@ fn reported(args: &str) -> bool { args.split_whitespace().collect::<String>().st
 
 fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| t.name.as_str() == dome_core::agent::SAY) }
 
+fn reason(text: &str) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_str(text.split_once("ody:")?.1.trim()).ok()?;
+    let said = ["/error/message", "/message", "/detail", "/error"].iter().find_map(|p| body.pointer(p)?.as_str())?;
+    let line: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+    (!line.is_empty()).then_some(line)
+}
+
 fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
     let e = match e {
         genai::Error::WebStream { model_iden, cause, error } => match error.downcast::<genai::Error>() {
@@ -225,7 +232,7 @@ fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
             _ => Kind::Offline,
         },
     };
-    (Fault::new(kind, code.map(|c| format!("HTTP {c}")).unwrap_or_default()), wait)
+    (Fault::new(kind, code.map(|c| reason(&text).map_or(format!("HTTP {c}"), |r| format!("{r} (HTTP {c})"))).unwrap_or_default()), wait)
 }
 
 pub fn tidy(calls: &mut Vec<Call>) {

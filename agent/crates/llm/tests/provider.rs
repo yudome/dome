@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::{Arc, Mutex}, time::Duration};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
 
 #[derive(Clone)]
-enum Say { Sse(Vec<Value>), Broken(Vec<Value>), Http(u16, &'static str), Hang }
+enum Say { Sse(Vec<Value>), Broken(Vec<Value>), Http(u16, &'static str), No(u16, &'static str), Hang }
 
 fn text(t: &str) -> Value { json!({"choices":[{"index":0,"delta":{"content":t}}]}) }
 fn end(why: &str) -> Value { json!({"choices":[{"index":0,"delta":{},"finish_reason":why}],"usage":{"prompt_tokens":100,"completion_tokens":7,"total_tokens":107,"prompt_tokens_details":{"cached_tokens":40}}}) }
@@ -37,6 +37,7 @@ async fn mock(script: Vec<Say>) -> (String, Arc<Mutex<Vec<Value>>>) {
                 Say::Sse(v) => { let b = sse(v) + "data: [DONE]\n\n"; format!("{head}content-length: {}\r\n\r\n{b}", b.len()) }
                 Say::Broken(v) => format!("{head}content-length: 99999\r\n\r\n{}", sse(v)),
                 Say::Http(code, extra) => format!("HTTP/1.1 {code} X\r\ncontent-type: application/json\r\n{extra}connection: close\r\ncontent-length: 2\r\n\r\n{{}}"),
+                Say::No(code, b) => format!("HTTP/1.1 {code} X\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{b}", b.len()),
                 Say::Hang => { tokio::spawn(async move { tokio::time::sleep(Duration::from_secs(30)).await; drop(c) }); continue }
             };
             c.write_all(out.as_bytes()).await.unwrap();
@@ -70,6 +71,19 @@ async fn errors_that_cannot_pass_are_not_tried_again() {
     drop(url);
     let f = kind(go(Config { retries: Some(0), ..cfg("http://127.0.0.1:9/v1/") }).await);
     assert_eq!(f.kind, Kind::Offline);
+}
+
+#[tokio::test]
+async fn a_refusal_says_what_the_provider_said() {
+    for (code, body, want) in [
+        (401, r#"{"error":{"type":"authentication_error","message":"Invalid\n credential"}}"#, "The model provider did not accept the key: Invalid credential (HTTP 401)"),
+        (400, r#"{"message":"unknown model"}"#, "The model provider rejected the request: unknown model (HTTP 400)"),
+        (400, r#"{"error":"bad field"}"#, "The model provider rejected the request: bad field (HTTP 400)"),
+        (400, "<html>no</html>", "The model provider rejected the request: HTTP 400"),
+    ] {
+        let (url, _) = mock(vec![Say::No(code, body)]).await;
+        assert_eq!(kind(go(cfg(&url)).await).to_string(), want);
+    }
 }
 
 #[tokio::test]
