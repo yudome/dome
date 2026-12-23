@@ -103,6 +103,21 @@ pub fn clearPending(ctx: *const Ctx) void {
     savePending(ctx, &.{});
 }
 
+pub fn removePending(ctx: *const Ctx, done: []const []const u8) void {
+    if (done.len == 0) return;
+    const cur = pendingUpdates(ctx);
+    var keep: std.ArrayList(App) = .empty;
+    for (cur) |a| {
+        var hit = false;
+        for (done) |d| if (std.mem.eql(u8, a.id, d)) {
+            hit = true;
+            break;
+        };
+        if (!hit) keep.append(ctx.arena, a) catch return;
+    }
+    savePending(ctx, keep.items);
+}
+
 pub fn searchArgv(term: []const u8) [4][]const u8 {
     return .{ "flatpak", "search", "--columns=application,version,name,description", term };
 }

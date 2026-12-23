@@ -14,43 +14,66 @@ const repocli = @import("repo.zig");
 
 pub const Upgrade = struct { name: []const u8, from: []const u8, to: []const u8, source: []const u8 };
 
-pub const Pending = struct { ups: []Upgrade, n_repo: usize, targets: []aur.Pkg };
-
-const Opts = struct {
-    repo: bool = true,
-    flatpak: bool = true,
-    aur: bool = false,
-    only: bool = false,
-    check: bool = false,
-    skip_review: bool = false,
-    unknown: ?[]const u8 = null,
-
-    fn restrict(o: *Opts, repo: bool) void {
-        if (!o.only) {
-            o.repo = false;
-            o.flatpak = false;
-            o.only = true;
-        }
-        if (repo) o.repo = true else o.flatpak = true;
-    }
+pub const Pending = struct {
+    ups: []Upgrade = &.{},
+    n_repo: usize = 0,
+    targets: []aur.Pkg = &.{},
+    fp: []const flatpak.App = &.{},
 };
 
-fn parse(args: []const []const u8) Opts {
+pub const Applied = struct {
+    repo: usize = 0,
+    flatpak: usize = 0,
+    aur: usize = 0,
+    skipped_repo: usize = 0,
+    skipped_flatpak: usize = 0,
+    skipped_aur: usize = 0,
+};
+
+const Opts = struct {
+    sel: Sources = .{},
+    with_aur: bool = false,
+    check: bool = false,
+    skip_review: bool = false,
+    names: []const []const u8 = &.{},
+    bad: ?[]const u8 = null,
+};
+
+fn parse(arena: std.mem.Allocator, args: []const []const u8) !Opts {
     var o: Opts = .{};
+    var names: std.ArrayList([]const u8) = .empty;
     for (args) |a| {
         if (std.mem.eql(u8, a, "--check") or std.mem.eql(u8, a, "-c")) {
             o.check = true;
         } else if (std.mem.eql(u8, a, "--skip-review")) {
             o.skip_review = true;
-        } else if (std.meta.stringToEnum(enum { @"--repo", @"--aur", @"--flatpak" }, a)) |which| {
-            switch (which) {
-                .@"--repo" => o.restrict(true),
-                .@"--flatpak" => o.restrict(false),
-                .@"--aur" => o.aur = true,
-            }
-        } else if (o.unknown == null) o.unknown = a;
+        } else if (std.mem.eql(u8, a, "--with-aur")) {
+            o.with_aur = true;
+        } else if (o.sel.parse(a)) {} else if (a.len > 0 and a[0] == '-') {
+            if (o.bad == null) o.bad = a;
+        } else {
+            try names.append(arena, a);
+        }
     }
+    o.names = names.items;
     return o;
+}
+
+fn baseWant(o: Opts, for_check: bool) Sources {
+    if (o.sel.only) {
+        var w = o.sel;
+        if (o.with_aur) w.aur = true;
+        return w;
+    }
+    return .{
+        .repo = true,
+        .flatpak = true,
+        .aur = o.with_aur or (!for_check and o.names.len > 0),
+    };
+}
+
+fn flatpakOn(ctx: *const Ctx) bool {
+    return ctx.env.get("MALTA_NO_FLATPAK") == null and flatpak.available(ctx);
 }
 
 fn plural(n: usize) []const u8 {
@@ -63,12 +86,19 @@ pub fn pending(ctx: *const Ctx, w: *World, want: Sources) !Pending {
     if (want.repo) try repoUpgrades(w, &ups);
     const n_repo = ups.items.len;
     if (want.aur) try aurUpgrades(ctx, w, &ups, &targets);
-    return .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items };
+    const fp: []const flatpak.App = if (want.flatpak and flatpakOn(ctx))
+        flatpak.updates(ctx) catch &.{}
+    else
+        &.{};
+    return .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items, .fp = fp };
 }
 
 pub fn only(ctx: *const Ctx, names: []const []const u8) !void {
-    var want: Sources = .{};
-    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) want.flatpak = false;
+    const want: Sources = .{
+        .repo = true,
+        .aur = true,
+        .flatpak = flatpakOn(ctx),
+    };
     var w = try World.load(ctx);
     const syncing = try startSync(ctx);
     defer if (syncing) |s| {
@@ -77,49 +107,70 @@ pub fn only(ctx: *const Ctx, names: []const []const u8) !void {
     var none: [0]Job = .{};
     try syncUp(ctx, &w, &none);
     const p = try pending(ctx, &w, want);
-    const items = try toItems(ctx, p.ups);
-    for (items) |*it| it.on = for (names) |n| {
-        if (std.mem.eql(u8, n, it.label)) break true;
-    } else false;
-    const skipped = try apply(ctx, &w, want, p, items, false);
+    if (p.ups.len == 0 and p.fp.len == 0) {
+        if (syncing) |s| _ = s.finish();
+        if (ctx.dry_run) return;
+        return ui.success("everything is up to date", .{});
+    }
+    const items = try toItems(ctx, p);
+    try selectNames(ctx, items, names);
+    var applied: Applied = .{};
+    const result = apply(ctx, &w, p, items, want, false, names.len > 0, &applied);
     if (syncing) |s| _ = s.finish();
+    result catch |e| {
+        if (!ctx.dry_run) report(ctx, applied);
+        return e;
+    };
     if (ctx.dry_run) return;
-    if (skipped > 0) ui.success("done, {d} update{s} skipped", .{ skipped, plural(skipped) }) else ui.success("system is up to date", .{});
+    report(ctx, applied);
 }
 
-pub fn toItems(ctx: *const Ctx, ups: []const Upgrade) ![]tui.Item {
-    const items = try ctx.arena.alloc(tui.Item, ups.len);
-    for (ups, items) |u, *it| it.* = .{
+pub fn toItems(ctx: *const Ctx, p: Pending) ![]tui.Item {
+    const items = try ctx.arena.alloc(tui.Item, p.ups.len + p.fp.len);
+    for (p.ups, items[0..p.ups.len]) |u, *it| it.* = .{
         .label = u.name,
         .tag = u.source,
         .detail = try std.fmt.allocPrint(ctx.arena, "{s} -> {s}", .{ u.from, u.to }),
+        .on = true,
+    };
+    for (p.fp, items[p.ups.len..]) |a, *it| it.* = .{
+        .label = a.id,
+        .tag = "flatpak",
+        .detail = "",
         .on = true,
     };
     return items;
 }
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
-    var o = parse(args);
-    if (o.unknown) |a| {
+    const o = try parse(ctx.arena, args);
+    if (o.bad) |a| {
         ui.err("unknown option for update: {s}", .{a});
         return error.BadArgs;
     }
-    if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) o.flatpak = false;
+    if (o.check) {
+        if (o.names.len > 0) {
+            ui.err("update --check takes no package names", .{});
+            return error.BadArgs;
+        }
+        var want = baseWant(o, true);
+        if (!flatpakOn(ctx)) want.flatpak = false;
+        return check(ctx, o, want);
+    }
+    var want = baseWant(o, false);
+    if (!o.sel.only and !o.with_aur and o.names.len == 0) want.aur = true;
+    if (!flatpakOn(ctx)) want.flatpak = false;
+    const ask_aur = !o.sel.only and !o.with_aur and o.names.len == 0;
 
     var w = try World.loadInstant(ctx);
-    if (o.check) return check(ctx, &w, o);
-    defer {
-        if (!ctx.dry_run and (o.aur or !o.only)) aur.refreshInBackground(ctx);
-    }
+    try w.reloadLocal();
+    const refresh: ?*AurRefresh = if (want.aur and !ctx.dry_run) AurRefresh.start(ctx) else null;
+    defer if (refresh) |j| {
+        _ = j.join();
+    };
 
-    const want: Sources = .{ .repo = o.repo, .aur = o.aur or !o.only };
     const foreign: []const []const u8 = if (want.aur) try foreignNames(ctx, &w) else &.{};
-
-    const cached = try cachedPending(&w, want);
-    const cached_fp: []const flatpak.App = if (o.flatpak) flatpak.pendingUpdates(ctx) else &.{};
-    if (cached.ups.len + cached_fp.len > 0) listUpdates(ctx, cached, cached_fp, true);
-
-    const syncing: ?*repocli.Sync = if (o.repo) try startSync(ctx) else null;
+    const syncing: ?*repocli.Sync = if (want.repo) try startSync(ctx) else null;
     defer if (syncing) |s| {
         _ = s.finish();
     };
@@ -130,46 +181,80 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     };
     defer for (&scans) |*j| j.arena.deinit();
     for (&scans) |*j| j.ctx.arena = j.arena.allocator();
-    if (o.flatpak) scans[0].start();
+    if (want.flatpak) scans[0].start();
     if (foreign.len > 0) scans[1].start();
 
-    if (o.repo) {
+    if (want.repo) {
         try syncUp(ctx, &w, &scans);
     } else {
         try joinScans(&scans);
         try w.reloadLocal();
     }
+    if (refresh) |j| {
+        if (j.join()) w.aur = aur.loadIndex(ctx);
+    }
 
-    const found = try listStep(ctx, &w, want, &scans, foreign);
-    const p = found.pending;
-    if (p.ups.len == 0 and found.flatpak.len == 0 and !(ctx.dry_run and o.flatpak)) {
+    const p = try listStep(ctx, &w, want, &scans, foreign);
+    if (p.ups.len == 0 and p.fp.len == 0 and !(ctx.dry_run and want.flatpak)) {
         if (syncing) |s| _ = s.finish();
         return ui.success("everything is up to date", .{});
     }
-    if (cached.ups.len + cached_fp.len == 0) {
-        listUpdates(ctx, p, found.flatpak, true);
-    } else announceNew(ctx, cached, cached_fp, p, found.flatpak);
+    listUpdates(ctx, p, true);
 
-    const build_aur = askAur(ctx, o, p);
-    var applied: usize = 0;
-    if (o.repo and p.n_repo > 0) {
-        try upgradeStep(ctx, &w, &.{});
-        applied += p.n_repo;
+    const items = try toItems(ctx, p);
+    if (o.names.len > 0) {
+        try selectNames(ctx, items, o.names);
+    } else if (ask_aur and p.targets.len > 0) {
+        if (!askAur(ctx, p.targets.len)) {
+            for (items[p.n_repo .. p.n_repo + p.targets.len]) |*it| it.on = false;
+        }
     }
-    if (o.flatpak) {
-        try flatpakPhase(ctx);
-        applied += found.flatpak.len;
-    }
-    if (build_aur) {
-        try aurPhase(ctx, &w, p.targets, o.skip_review);
-        applied += p.targets.len;
-    }
+
+    var applied: Applied = .{};
+    const result = apply(ctx, &w, p, items, want, o.skip_review, o.names.len == 0, &applied);
     if (syncing) |s| _ = s.finish();
+    result catch |e| {
+        if (!ctx.dry_run) report(ctx, applied);
+        return e;
+    };
     if (ctx.dry_run) return;
-    if (applied > 0) return ui.success("{d} update{s} applied", .{ applied, plural(applied) });
-    if (p.targets.len > 0) return ui.success("nothing updated, {d} AUR update{s} left (mt update --aur)", .{ p.targets.len, plural(p.targets.len) });
-    ui.success("nothing updated", .{});
+    report(ctx, applied);
 }
+
+const AurRefresh = struct {
+    arena: std.heap.ArenaAllocator,
+    ctx: Ctx,
+    thread: ?std.Thread = null,
+    failed: bool = false,
+    joined: bool = false,
+
+    fn start(ctx: *const Ctx) ?*AurRefresh {
+        const self = ctx.arena.create(AurRefresh) catch return null;
+        self.* = .{ .arena = .init(ctx.gpa), .ctx = ctx.* };
+        self.ctx.arena = self.arena.allocator();
+        self.thread = std.Thread.spawn(.{}, AurRefresh.work, .{self}) catch {
+            self.arena.deinit();
+            return null;
+        };
+        return self;
+    }
+
+    fn work(self: *AurRefresh) void {
+        aur.refreshIndex(&self.ctx) catch {
+            self.failed = true;
+        };
+    }
+
+    fn join(self: *AurRefresh) bool {
+        if (!self.joined) {
+            self.joined = true;
+            if (self.thread) |t| t.join();
+            self.thread = null;
+            self.arena.deinit();
+        }
+        return !self.failed;
+    }
+};
 
 fn startSync(ctx: *const Ctx) !?*repocli.Sync {
     if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
@@ -219,9 +304,7 @@ fn joinScans(scans: []Job) !void {
     if (err) |e| return e;
 }
 
-const Listed = struct { pending: Pending, flatpak: []const flatpak.App };
-
-fn listStep(ctx: *const Ctx, w: *World, want: Sources, scans: []Job, foreign: []const []const u8) !Listed {
+fn listStep(ctx: *const Ctx, w: *World, want: Sources, scans: []Job, foreign: []const []const u8) !Pending {
     var ups: std.ArrayList(Upgrade) = .empty;
     var targets: std.ArrayList(aur.Pkg) = .empty;
     if (want.repo) try repoUpgrades(w, &ups);
@@ -229,15 +312,7 @@ fn listStep(ctx: *const Ctx, w: *World, want: Sources, scans: []Job, foreign: []
     if (foreign.len > 0) {
         if (scans[1].failed) ui.warn("couldn't reach the AUR, skipping AUR updates", .{}) else try aurAppend(ctx, w, scans[1].found, &ups, &targets);
     }
-    return .{ .pending = .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items }, .flatpak = scans[0].fp };
-}
-
-fn cachedPending(w: *World, want: Sources) !Pending {
-    var ups: std.ArrayList(Upgrade) = .empty;
-    if (want.repo) try repoUpgrades(w, &ups);
-    const n_repo = ups.items.len;
-    if (want.aur) try aurCached(w, &ups);
-    return .{ .ups = ups.items, .n_repo = n_repo, .targets = &.{} };
+    return .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items, .fp = scans[0].fp };
 }
 
 fn aurCached(w: *World, ups: *std.ArrayList(Upgrade)) !void {
@@ -253,40 +328,29 @@ fn aurCached(w: *World, ups: *std.ArrayList(Upgrade)) !void {
     }
 }
 
-fn announceNew(ctx: *const Ctx, before: Pending, before_fp: []const flatpak.App, after: Pending, after_fp: []const flatpak.App) void {
-    var ups: std.ArrayList(Upgrade) = .empty;
-    for (after.ups) |u| {
-        var seen = false;
-        for (before.ups) |b| if (std.mem.eql(u8, u.name, b.name) and std.mem.eql(u8, u.source, b.source) and std.mem.eql(u8, u.to, b.to)) {
-            seen = true;
-            break;
-        };
-        if (!seen) ups.append(ctx.arena, u) catch return;
+fn selectNames(ctx: *const Ctx, items: []tui.Item, names: []const []const u8) !void {
+    const found = try ctx.arena.alloc(bool, names.len);
+    @memset(found, false);
+    for (items) |*it| {
+        it.on = false;
+        for (names, 0..) |n, i| {
+            if (std.mem.eql(u8, n, it.label)) {
+                it.on = true;
+                found[i] = true;
+            }
+        }
     }
-    var fp: std.ArrayList(flatpak.App) = .empty;
-    for (after_fp) |a| {
-        var seen = false;
-        for (before_fp) |b| if (std.mem.eql(u8, a.id, b.id)) {
-            seen = true;
-            break;
-        };
-        if (!seen) fp.append(ctx.arena, a) catch return;
-    }
-    const n = ups.items.len + fp.items.len;
-    if (n == 0) return;
-    ui.info("{d} more after sync", .{n});
-    listUpdates(ctx, .{ .ups = ups.items, .n_repo = ups.items.len, .targets = &.{} }, fp.items, false);
+    for (names, found) |n, f| if (!f) ui.warn("{s} has no update", .{n});
 }
 
-fn askAur(ctx: *const Ctx, o: Opts, p: Pending) bool {
-    var build = o.aur;
-    if (!build and !o.only and p.targets.len > 0) build = if (ctx.yes)
+fn askAur(ctx: *const Ctx, n: usize) bool {
+    const build = if (ctx.yes)
         true
     else if (ui.stdinIsInteractive())
-        ctx.confirm("Update {d} AUR package{s}?", .{ p.targets.len, plural(p.targets.len) }, true)
+        ctx.confirm("Update {d} AUR package{s}?", .{ n, plural(n) }, true)
     else
         false;
-    if (!build and p.targets.len > 0) ui.dim("{d} AUR update{s} skipped (mt update --aur)", .{ p.targets.len, plural(p.targets.len) });
+    if (!build) ui.dim("{d} AUR update{s} skipped (mt update --aur)", .{ n, plural(n) });
     return build;
 }
 
@@ -330,19 +394,31 @@ fn prefetch(ctx: *const Ctx, up: *tui.Progress, held: []const []const u8) void {
     d.copyToCache(ctx, .all);
 }
 
-fn listUpdates(ctx: *const Ctx, p: Pending, fp: []const flatpak.App, show_total: bool) void {
+fn listUpdates(ctx: *const Ctx, p: Pending, show_total: bool) void {
     var out = Out.init(ctx.arena);
-    renderUpdates(&out, p.ups, fp, ui.termWidth(), show_total);
+    renderUpdates(&out, p.ups, p.fp, ui.termWidth(), show_total);
     out.flush();
 }
 
-fn check(ctx: *const Ctx, w: *World, o: Opts) !void {
-    const p = try cachedPending(w, .{ .repo = o.repo, .aur = o.aur });
-    const fp: []const flatpak.App = if (o.flatpak) flatpak.pendingUpdates(ctx) else &.{};
-    defer if (!ctx.dry_run and o.aur) aur.refreshInBackground(ctx);
+fn check(ctx: *const Ctx, o: Opts, want: Sources) !void {
+    const refresh: ?*AurRefresh = if (want.aur and !ctx.dry_run) AurRefresh.start(ctx) else null;
+    defer if (refresh) |j| {
+        _ = j.join();
+    };
+    var w = try World.loadInstant(ctx);
+    try w.reloadLocal();
+    var ups: std.ArrayList(Upgrade) = .empty;
+    if (want.repo) try repoUpgrades(&w, &ups);
+    const n_repo = ups.items.len;
+    const fp: []const flatpak.App = if (want.flatpak) flatpak.pendingUpdates(ctx) else &.{};
+    if (refresh) |j| {
+        if (j.join()) w.aur = aur.loadIndex(ctx);
+    }
+    if (want.aur) try aurCached(&w, &ups);
+    const p: Pending = .{ .ups = ups.items, .n_repo = n_repo, .fp = fp };
     if (p.ups.len + fp.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
-    listUpdates(ctx, p, fp, true);
-    if (!o.aur and !o.only) ui.dim("    AUR updates are checked only with --aur", .{});
+    listUpdates(ctx, p, true);
+    if (!want.aur and !o.sel.only) ui.dim("    AUR updates are checked only with --with-aur", .{});
     ui.dim("    run: mt update", .{});
 }
 
@@ -425,15 +501,18 @@ fn renderUpdates(out: *Out, ups: []const Upgrade, fpk: []const flatpak.App, widt
     }
 }
 
-fn flatpakPhase(ctx: *const Ctx) !void {
+fn flatpakPhase(ctx: *const Ctx, ids: []const []const u8) !void {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.arena, &.{ "flatpak", "update", "-y", "--noninteractive" });
+    try argv.appendSlice(ctx.arena, ids);
     var p = tui.Progress.begin(ctx, "updating Flatpak apps", 0);
-    p.runQuiet(&.{ "flatpak", "update", "-y", "--noninteractive" }) catch |e| {
+    p.runQuiet(argv.items) catch |e| {
         if (e == error.CommandFailed) p.fail();
         return e;
     };
     p.end();
     if (!ctx.dry_run) {
-        flatpak.clearPending(ctx);
+        if (ids.len == 0) flatpak.clearPending(ctx) else flatpak.removePending(ctx, ids);
         flatpak.gcIfNeeded(ctx);
     }
 }
@@ -444,25 +523,83 @@ fn aurPhase(ctx: *const Ctx, w: *World, chosen: []const aur.Pkg, skip_review: bo
     try w.reloadLocal();
 }
 
-fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const tui.Item, skip_review: bool) !usize {
+fn apply(ctx: *const Ctx, w: *World, p: Pending, items: []const tui.Item, want: Sources, skip_review: bool, empty_flatpak: bool, out: *Applied) !void {
+    out.* = .{};
     const n_repo = p.n_repo;
-    var skipped: usize = 0;
-    for (items) |it| skipped += @intFromBool(!it.on);
+    const n_aur = p.targets.len;
+    std.debug.assert(p.ups.len == n_repo + n_aur);
+    std.debug.assert(items.len == p.ups.len + p.fp.len);
 
     var held: std.ArrayList([]const u8) = .empty;
-    for (items[0..n_repo]) |it| if (!it.on) try held.append(ctx.arena, it.label);
-    if (want.repo and held.items.len < n_repo) {
+    var on_repo: usize = 0;
+    for (items[0..n_repo]) |it| {
+        if (it.on) {
+            on_repo += 1;
+        } else {
+            out.skipped_repo += 1;
+            try held.append(ctx.arena, it.label);
+        }
+    }
+    for (items[n_repo..p.ups.len]) |it| if (!it.on) {
+        out.skipped_aur += 1;
+    };
+    for (items[p.ups.len..]) |it| if (!it.on) {
+        out.skipped_flatpak += 1;
+    };
+
+    if (want.repo and on_repo > 0) {
         if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
         try upgradeStep(ctx, w, held.items);
+        out.repo = on_repo;
     }
 
-    if (want.flatpak) try flatpakPhase(ctx);
+    if (want.flatpak) {
+        if (p.fp.len == 0) {
+            if (empty_flatpak) try flatpakPhase(ctx, &.{});
+        } else {
+            var chosen: std.ArrayList([]const u8) = .empty;
+            for (items[p.ups.len..]) |it| if (it.on) try chosen.append(ctx.arena, it.label);
+            if (chosen.items.len > 0) {
+                try flatpakPhase(ctx, if (chosen.items.len == p.fp.len) &.{} else chosen.items);
+                out.flatpak = chosen.items.len;
+            }
+        }
+    }
 
     var chosen: std.ArrayList(aur.Pkg) = .empty;
-    for (items[n_repo..], p.targets) |it, t| if (it.on) try chosen.append(ctx.arena, t);
-    try aurPhase(ctx, w, chosen.items, skip_review);
+    for (p.targets, 0..) |t, j| if (items[n_repo + j].on) try chosen.append(ctx.arena, t);
+    if (chosen.items.len > 0) {
+        try aurPhase(ctx, w, chosen.items, skip_review);
+        out.aur = chosen.items.len;
+    }
+}
 
-    return skipped;
+fn addCounts(out: *std.ArrayList(u8), gpa: std.mem.Allocator, repo: usize, flatpak_n: usize, aur_n: usize) !void {
+    const entries = [_]struct { n: usize, name: []const u8 }{
+        .{ .n = repo, .name = "pacman" },
+        .{ .n = flatpak_n, .name = "flatpak" },
+        .{ .n = aur_n, .name = "aur" },
+    };
+    for (entries) |e| if (e.n > 0) {
+        if (out.items.len > 0) try out.appendSlice(gpa, ", ");
+        try out.print(gpa, "{d} {s}", .{ e.n, e.name });
+    };
+}
+
+fn summary(gpa: std.mem.Allocator, a: Applied) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var upd: std.ArrayList(u8) = .empty;
+    var sk: std.ArrayList(u8) = .empty;
+    try addCounts(&upd, gpa, a.repo, a.flatpak, a.aur);
+    try addCounts(&sk, gpa, a.skipped_repo, a.skipped_flatpak, a.skipped_aur);
+    if (upd.items.len > 0) try out.print(gpa, "updated {s}", .{upd.items}) else try out.appendSlice(gpa, "nothing updated");
+    if (sk.items.len > 0) try out.print(gpa, "; skipped {s}", .{sk.items});
+    return out.items;
+}
+
+fn report(ctx: *const Ctx, a: Applied) void {
+    const text = summary(ctx.arena, a) catch return;
+    ui.success("{s}", .{text});
 }
 
 fn repoUpgrades(w: *World, ups: *std.ArrayList(Upgrade)) !void {
@@ -550,16 +687,51 @@ const Job = struct {
 };
 
 test "update options" {
-    const d = parse(&.{});
-    try std.testing.expect(d.repo and d.flatpak and !d.aur and !d.check and !d.only and d.unknown == null);
-    const a = parse(&.{"--aur"});
-    try std.testing.expect(a.repo and a.flatpak and a.aur and !a.only);
-    const r = parse(&.{"--repo"});
-    try std.testing.expect(r.repo and !r.flatpak and !r.aur and r.only);
-    const f = parse(&.{"--flatpak"});
-    try std.testing.expect(!f.repo and f.flatpak and !f.aur and f.only);
-    const rf = parse(&.{ "--repo", "--flatpak" });
-    try std.testing.expect(rf.repo and rf.flatpak and !rf.aur and rf.only);
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
+    const d = try parse(gpa, &.{});
+    try std.testing.expect(!d.check and !d.with_aur and d.names.len == 0 and d.bad == null and !d.sel.only);
+    const r = try parse(gpa, &.{"--repo"});
+    try std.testing.expect(r.sel.only and r.sel.repo and !r.sel.flatpak and !r.sel.aur);
+    const f = try parse(gpa, &.{"--flatpak"});
+    try std.testing.expect(f.sel.only and f.sel.flatpak and !f.sel.repo and !f.sel.aur);
+    const au = try parse(gpa, &.{"--aur"});
+    try std.testing.expect(au.sel.only and au.sel.aur and !au.sel.repo and !au.sel.flatpak);
+    const rf = try parse(gpa, &.{ "--repo", "--flatpak" });
+    try std.testing.expect(rf.sel.only and rf.sel.repo and rf.sel.flatpak and !rf.sel.aur);
+    const names = try parse(gpa, &.{ "vim", "paru-bin", "--with-aur" });
+    try std.testing.expect(names.names.len == 2 and names.with_aur and !names.sel.only);
+    const bad = try parse(gpa, &.{"--nope"});
+    try std.testing.expectEqualStrings("--nope", bad.bad.?);
+}
+
+test "update sources default and selectors" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
+    const d = try parse(gpa, &.{});
+    const w = baseWant(d, false);
+    try std.testing.expect(w.repo and w.flatpak and !w.aur);
+    const c = baseWant(d, true);
+    try std.testing.expect(c.repo and c.flatpak and !c.aur);
+    const wa = try parse(gpa, &.{"--with-aur"});
+    try std.testing.expect(baseWant(wa, true).aur and baseWant(wa, false).aur);
+    const a = try parse(gpa, &.{"--aur"});
+    const aw = baseWant(a, false);
+    try std.testing.expect(aw.aur and !aw.repo and !aw.flatpak);
+    const named = try parse(gpa, &.{"vim"});
+    try std.testing.expect(baseWant(named, false).aur and baseWant(named, false).repo);
+}
+
+test "update summaries name each source" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const gpa = arena_state.allocator();
+    try std.testing.expectEqualStrings("updated 2 pacman, 1 flatpak, 1 aur", try summary(gpa, .{ .repo = 2, .flatpak = 1, .aur = 1 }));
+    try std.testing.expectEqualStrings("updated 1 pacman; skipped 1 aur", try summary(gpa, .{ .repo = 1, .skipped_aur = 1 }));
+    try std.testing.expectEqualStrings("nothing updated", try summary(gpa, .{}));
+    try std.testing.expectEqualStrings("nothing updated; skipped 2 flatpak", try summary(gpa, .{ .skipped_flatpak = 2 }));
 }
 
 fn columns(s: []const u8) usize {

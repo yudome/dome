@@ -17,8 +17,10 @@ mt search obs studio        # repos, AUR and Flathub at once; tick to install
 mt info neovim
 mt list                     # what you installed, with where it came from
 mt update                   # repos and Flatpak, then asks about the AUR
-mt update --check           # what has updates (--aur to include the AUR)
-mt update --aur             # also rebuild AUR packages, no question
+mt update --check           # what has updates (--with-aur includes the AUR)
+mt update --with-aur        # repos, Flatpak and the AUR, no question
+mt update --aur             # AUR only
+mt update vim               # update just vim
 mt uninstall discord        # remove and rm do the same
 mt uninstall                # pick from everything you installed
 mt tui                      # tabs: Updates, Installed, Search
@@ -32,9 +34,10 @@ mt repo list | sync | remove ms
 
 In a terminal, `search` and `uninstall` open a full-screen menu: arrow keys or
 j/k to move, space to tick, `a` for all, enter to go, q to cancel. `mt update`
-has no picker: it syncs the repo lists, shows what will change, updates the
-repos and Flatpak, then asks once whether to rebuild AUR packages (`--aur`
-answers yes up front).
+syncs the repo lists, shows one final list of what will change, updates repos
+and Flatpak, then asks once whether to rebuild AUR packages (`--with-aur`
+answers yes up front; `--repo`, `--flatpak` and `--aur` pick sources, so `--aur`
+alone is AUR only).
 AUR builds, repo installs, removals and updates show a progress screen with a
 bar and the live log. `mt tui` (also `mt menu`) has three tabs, switched with tab, 1-3 or
 h/l: Updates (tick and update), Installed (tick and remove) and Search (repos,
@@ -45,8 +48,8 @@ list in Updates and Installed. The layout fits the window and follows resizes. `
 You don't have to say where something lives: malta looks in the repos first,
 then Flathub for app ids like `org.gimp.GIMP`, then the AUR. Name the source
 when you want to: `aur/fastfetch`, `flatpak/org.gimp.GIMP`, `fedora/fastfetch`.
-The old `--repo`, `--aur` and `--flatpak` flags still work; on `mt update`,
-`--aur` adds the AUR to the run instead of restricting to it. Global flags: `-y`
+The `--repo`, `--aur` and `--flatpak` flags select those sources everywhere
+(`--with-aur` adds the AUR to a regular update without asking). Global flags: `-y`
 (don't ask), `--dry-run` (print the commands, change nothing), `-v`, `-q`.
 
 ## Where things go
