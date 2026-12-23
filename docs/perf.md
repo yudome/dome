@@ -230,17 +230,18 @@ Run these in a test session with the Dome shell running. They close popups and o
 
 | Command | What to inspect |
 | --- | --- |
-| `xmake bench mem blame` | First table ranks RSS kept after close. Second table ranks RSS used while open. |
-| `xmake bench mem blame launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
-| `xmake bench cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
-| `xmake bench cpu powerMenu` | Isolate the power menu and compare Quickshell, Hyprland and daemon CPU changes. |
+| `xmake blame` | First table ranks RSS kept after close. Second table ranks RSS growth while open. Each total RSS column shows the whole Quickshell process at that sample. |
+| `xmake blame mem launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
+| `xmake blame cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
+| `xmake blame cpu powerMenu` | Isolate the power menu and compare Quickshell, Hyprland and daemon CPU changes. |
 | `yudae mem --maps 10 quickshell` | Inspect the largest current mappings by proportional memory size. |
+
 
 Memory changes are relative to the sample before opening. RSS counts resident pages. The anonymous and shared columns show parts of RSS. The PSS column identifies the category with the largest positive change, weighting shared pages by the number of processes using them. A large `js` change suggests checking QML model lifetimes. For `shm` check window buffers. For `heap` inspect decoded assets and native allocations. Missing smaps data shows as unavailable. Background work and garbage collection can move these process-wide estimates in either direction. Use the leak test to confirm repeated growth.
 
 CPU uses measured process tick rates. Each idle interval and open interval lasts at least three times `stepMs` with a 500 ms minimum. The open interval includes IPC, creation and animations. A 100 point rise costs one core. A dash indicates an unavailable process. Missing IPC replies stop the run. A successful call alone cannot prove that a data-dependent widget was visible.
 
-For scripts use `yudae mem blame [surface] --json` or `yudae mem cpu [surface] --json`. The anonymous deltas remain `openKb` and `keptKb`. RSS and shared changes are `openRssKb`, `keptRssKb` and `keptSharedKb` in KiB. The memory report adds `openPssGrowth` and `keptPssGrowth` with category and KiB. CPU mode skips smaps. Absolute CPU fields retain their previous names. `idleCpu` and `extraCpu` give per-process baselines and changes.
+For scripts use `yudae mem blame [surface] --json` or `yudae mem cpu [surface] --json`. Absolute process RSS in KiB is available as `rssKbWhileOpen` and `rssKbAfterClose`. The anonymous deltas remain `openKb` and `keptKb`. RSS and shared changes are `openRssKb`, `keptRssKb` and `keptSharedKb` in KiB. The memory report adds `openPssGrowth` and `keptPssGrowth` with category and KiB. CPU mode skips smaps. Absolute CPU fields retain their previous names. `idleCpu` and `extraCpu` give per-process baselines and changes.
 
 Found and fixed:
 
