@@ -264,6 +264,7 @@ ShellRoot {
 		}
 
 		function killPopups() {
+			powerMenuWindow.close();
 			shellRoot.closeWidgets();
 			launcherWindow.close();
 		}
