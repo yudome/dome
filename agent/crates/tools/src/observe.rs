@@ -261,6 +261,20 @@ pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
     (format!("sent. {SAME}"), Some(old.win.at))
 }
 
+pub fn labelled(v: &View, on: &str, before: &[u32], typing: bool) -> Result<u32> {
+    let same = |t: &str| t.trim().eq_ignore_ascii_case(on.trim()) || t.trim().to_lowercase() == on.trim().to_lowercase();
+    let control = |e: &&Element| ["field", "dropdown", "checkbox", "icon"].contains(&e.kind.as_str());
+    let named: Vec<&Element> = v.els.iter().filter(control).filter(|e| (!typing || e.kind == "field") && name(e, &v.els).is_some_and(|n| same(&n))).collect();
+    let shown: Vec<&Element> = v.els.iter().filter(|e| !typing && same(&e.label)).collect();
+    let fresh: Vec<&Element> = shown.iter().copied().filter(|e| !before.contains(&e.id)).collect();
+    let hits = if fresh.len() == 1 { fresh } else if !named.is_empty() { named } else { shown };
+    match &hits[..] {
+        [e] => Ok(e.id),
+        [] => anyhow::bail!("nothing is called {on:?} here"),
+        many => anyhow::bail!("{} things are called {on:?}, give an id", many.len()),
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -288,6 +302,22 @@ pub mod tests {
         fn paste<'a>(&'a self, _: &'a Ctx, _: &'a str, t: &'a str) -> BoxFuture<'a, Result<()>> { self.acts.lock().unwrap().push(json!({"paste": t})); Box::pin(async { Ok(()) }) }
     }
     fn el(id: u32, label: &str, x: i32) -> Element { Element { id, kind: "btn".into(), label: label.into(), at: Rect { x, y: 0, w: 10, h: 10 }, sure: 1.0, changed: false } }
+
+    #[test]
+    fn a_label_finds_what_just_appeared_and_doubt_stops() {
+        let e = |id: u32, kind: &str, label: &str, x: i32, y: i32, w: i32| Element { id, kind: kind.into(), label: label.into(), at: Rect { x, y, w, h: 20 }, sure: 1.0, changed: false };
+        let shut = vec![e(1, "text", "Merchant", 0, 0, 60), e(2, "field", "", 80, 0, 200), e(3, "text", "Category", 0, 40, 60), e(4, "dropdown", "Meals", 80, 40, 200), e(5, "btn", "Buy", 0, 300, 40), e(6, "btn", "Buy", 90, 300, 40)];
+        let mut open = shut.clone();
+        open.extend([e(7, "text", "Meals", 80, 70, 60), e(8, "text", "Office", 80, 100, 60)]);
+        let view = |els: &[Element]| View { frame: 1, els: els.to_vec(), changed: false, win: Window::default() };
+        let old: Vec<u32> = shut.iter().map(|e| e.id).collect();
+        assert_eq!(labelled(&view(&shut), "merchant", &old, true).unwrap(), 2);
+        assert_eq!(labelled(&view(&shut), "Category", &old, false).unwrap(), 4, "the control, not the words beside it");
+        assert_eq!(labelled(&view(&open), "Meals", &old, false).unwrap(), 7, "the option that just opened, not the value shown before");
+        assert!(labelled(&view(&open), "Travel", &old, false).is_err() && labelled(&view(&open), "Buy", &old, false).is_err());
+        assert!(labelled(&view(&shut), "Buy", &old, true).is_err(), "a button takes no text");
+        assert_eq!(news(&shut, &open, &[]).len(), 2);
+    }
 
     #[test]
     fn a_kept_button_in_a_new_row_is_news() {

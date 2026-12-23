@@ -10,7 +10,7 @@ struct Args { steps: Vec<Step>, #[serde(default)] window: Option<String> }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Step { id: Option<u32>, text: Option<String>, key: Option<String> }
+struct Step { id: Option<u32>, on: Option<String>, text: Option<String>, key: Option<String> }
 
 pub struct Steps;
 
@@ -18,20 +18,26 @@ fn parse(args: &Value) -> Result<(Vec<Call>, Option<String>)> {
     let a: Args = serde_json::from_value(args.clone()).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
     let mut calls = vec![];
     for s in a.steps {
-        let (id, n) = (s.id.unwrap_or(0), calls.len());
+        let n = calls.len();
+        let at = match (s.id, s.on.filter(|o| !o.trim().is_empty())) { (Some(id), _) if id > 0 => Some(json!({"id": id})), (_, Some(on)) => Some(json!({"on": on})), _ => None };
         let mut add = |name: &str, args| calls.push(Call { id: String::new(), name: name.into(), args });
-        if let Some(t) = s.text { add("type", json!({"id": id, "text": t})) } else if id > 0 { add("mouse", json!({"do": "click", "id": id})) }
+        match (s.text, at) {
+            (Some(t), at) => { let mut a = at.unwrap_or_else(|| json!({"id": 0})); a["text"] = t.into(); add("type", a) }
+            (None, Some(mut a)) => { a["do"] = "click".into(); add("mouse", a) }
+            _ => {}
+        }
         if let Some(k) = s.key { add("keyboard", json!({"keys": [k]})) }
-        anyhow::ensure!(calls.len() > n, "nothing was done: a step needs an id, a text or a key");
+        anyhow::ensure!(calls.len() > n, "nothing was done: a step needs an id, on, a text or a key");
     }
     anyhow::ensure!(!calls.is_empty(), "nothing was done: give at least one step");
     Ok((calls, a.window))
 }
 
 fn told(calls: &[Call]) -> String {
+    let on = |c: &Call| if c.args["on"].is_string() { c.args["on"].to_string() } else { c.args["id"].to_string() };
     calls.iter().map(|c| match c.name.as_str() {
-        "type" => format!("type {} in {}", c.args["text"], c.args["id"]),
-        "mouse" => format!("click {}", c.args["id"]),
+        "type" => format!("type {} in {}", c.args["text"], on(c)),
+        "mouse" => format!("click {}", on(c)),
         _ => format!("press {}", c.args["keys"][0].as_str().unwrap_or("")),
     }).collect::<Vec<_>>().join(", ")
 }
@@ -45,10 +51,16 @@ async fn all(cx: &Ctx, mut calls: Vec<Call>, window: Option<String>, call: &Each
     let w = observe::window(cx, window.clone()).await.ok().or(window).unwrap_or_default();
     for c in &mut calls { c.args["window"] = json!(w) }
     let before = observe::known(&w).map(|v| observe::list(&v)).unwrap_or_default();
-    let (mut last, mut idle) = (Out::default(), vec![]);
+    let ids = |w: &str| observe::known(w).map(|v| v.els.iter().map(|e| e.id).collect::<Vec<_>>()).unwrap_or_default();
+    let (mut last, mut idle, mut had) = (Out::default(), vec![], ids(&w));
     for i in 0..calls.len() {
         let next = if i == 0 { 0 } else { i + lost(&w, &calls[i..]).unwrap_or(0) };
-        match call(calls[next].clone()).await {
+        let mut c = calls[next].clone();
+        let on = c.args.as_object_mut().and_then(|a| a.remove("on")).and_then(|o| o.as_str().map(String::from));
+        let found = match (&on, observe::known(&w)) { (Some(on), Some(v)) => observe::labelled(&v, on, &had, c.name == "type").map(Some), (Some(_), None) => Err(anyhow::anyhow!("look first")), _ => Ok(None) };
+        had = ids(&w);
+        let ran = match found { Ok(id) => { if let Some(id) = id { c.args["id"] = id.into() } call(c).await } Err(e) => Err(e) };
+        match ran {
             Ok(o) => last = o,
             Err(e) => {
                 let e = e.to_string();
@@ -68,8 +80,8 @@ impl DynTool for Steps {
     fn spec(&self) -> Spec {
         Spec {
             name: "steps".into(),
-            desc: "Several steps in one call, like a form: id clicks, id with text types, key presses.".into(),
-            schema: json!({"type":"object","required":["steps","window"],"properties":{"window":{"type":"string"},"steps":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"text":{"type":"string"},"key":{"type":"string"}}}}}}),
+            desc: "Several steps in one call: id clicks, id and text types, key presses.".into(),
+            schema: json!({"type":"object","required":["steps","window"],"properties":{"window":{"type":"string"},"steps":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"on":{"type":"string","description":"Or its label, even one that earlier steps bring up"},"text":{"type":"string"},"key":{"type":"string"}}}}}}),
         }
     }
     fn prepare(&self, args: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
@@ -152,6 +164,16 @@ mod tests {
         assert!(out.starts_with("All done: type \"Ana\" in 1, type \"Vale\" in 2, press Tab, click 4. sent. The window changed"), "{out}");
         assert!(out.contains("field \"Ana\"") && out.contains("Changed nothing: press Tab"), "{out}");
         assert_eq!((done.text.as_str(), done.end), ("", End::Completed));
+    }
+
+    #[tokio::test]
+    async fn a_step_can_name_its_target() {
+        let (cx, page, _, out) = go("named", "Keep", false, true, json!([{"id": 1, "text": "Ana"}, {"on": "keep"}, {"on": "Next"}])).await;
+        assert_eq!(*page.sent.lock().unwrap(), ["click 1", "text Ana", "click 4", "click 5"], "{out}");
+        assert_eq!(cx.log.lock().unwrap().acts.iter().filter(|a| a.tool == "mouse").map(|a| a.args["id"].clone()).collect::<Vec<_>>(), [json!(4), json!(5)]);
+        let (_, page, _, out) = go("noname", "Keep", false, true, json!([{"id": 1, "text": "Ana"}, {"on": "Meals"}, {"on": "Next"}])).await;
+        assert_eq!(page.sent.lock().unwrap().len(), 2);
+        assert!(out.contains("nothing is called \"Meals\" here") && out.contains("Now:\n"), "{out}");
     }
 
     #[tokio::test]

@@ -12,8 +12,8 @@ fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_mi
 pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'static [&'static str] }
 
 pub const KINDS: &[Kind] = &[
-    Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots, drafts, lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.close", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
-    Kind { name: "system", desc: "Sound (ids from audio.list), media, network, power, disk space and transcribing files.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
+    Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots, lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.close", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
+    Kind { name: "system", desc: "Sound, media, network, power, disk space, transcribing.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
         "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
     Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "plugins.theme", "settings.get", "wallpaper.apply"] },
     Kind { name: "vm", desc: "Virtual machines, not windows.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
@@ -36,7 +36,7 @@ impl DynTool for Group {
     fn spec(&self) -> Spec {
         Spec {
             name: self.1.name.into(),
-            desc: format!("{} Without args it says what the action takes; {{}} if nothing.", self.1.desc),
+            desc: format!("{} Without args it says what it takes; {{}} if nothing.", self.1.desc),
             schema: json!({"type":"object","properties":{"action":{"enum":self.1.actions},"args":{"type":"object"}},"required":["action"]}),
         }
     }

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Keyboard { keys: Vec<String>, #[schemars(description = "Rare: hold, ms.")] #[serde(default)] hold: u32, #[schemars(required)] window: Option<String> }
+pub struct Keyboard { keys: Vec<String>, #[schemars(description = "Hold, ms.")] #[serde(default)] hold: u32, #[schemars(required)] window: Option<String> }
 
 impl Tool for Keyboard {
     const NAME: &'static str = "keyboard";

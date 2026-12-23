@@ -19,7 +19,7 @@ fn open_ended(q: &str) -> bool {
 
 impl Tool for Ask {
     const NAME: &'static str = "ask";
-    const DESC: &'static str = "Ask the user yes or no right before you send a message or email, post, pay, or delete or change an account. files and system ask by themselves.";
+    const DESC: &'static str = "Ask the user yes or no right before you send a message, post, pay, or delete or change an account. files and system ask by themselves.";
     fn say(&self) -> String { "asking".into() }
     async fn run(self, cx: Ctx) -> Result<Out> {
         anyhow::ensure!(!self.question.trim().is_empty(), "say what you want to do");

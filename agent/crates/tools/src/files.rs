@@ -20,7 +20,7 @@ impl DynTool for Files {
         let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
         Spec {
             name: "files".into(),
-            desc: "Files and folders. Nothing is overwritten; changes can be undone. To delete use trash; delete is final, only if the user wants it gone for good; preview=true only shows. search uses query; list, info, watch use paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
+            desc: "Nothing is overwritten; undo works. To delete use trash; delete is final, only when asked for good; preview=true only shows. search uses query; list, info, watch use paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
             schema: json!({"type":"object","required":["do"],"properties":{
                 "do":{"enum":all},
                 "paths":{"type":"array","items":{"type":"string"},"description":"May end in a glob: $DOWNLOAD/*.pdf"},
@@ -47,7 +47,7 @@ impl DynTool for Organize {
         let list = json!({"type":"array","items":{"type":"string"}});
         Spec {
             name: "organize".into(),
-            desc: "Sort files into subfolders; preview=true only shows; can be undone. by project: into the folders in to whose name they mention.".into(),
+            desc: "Sort files into subfolders; preview=true only shows. by project: into the folders in to whose name they mention.".into(),
             schema: json!({"type":"object","required":["paths"],"properties":{"paths":list,"to":{"type":"string"},"by":{"enum":["kind","extension","month","project"]},"except":list,
                 "rules":{"type":"array","items":{"type":"object","properties":{"match":{"type":"string"},"to":{"type":"string"}}}},"preview":{"type":"boolean"}}}),
         }
