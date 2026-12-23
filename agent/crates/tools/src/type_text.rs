@@ -77,7 +77,7 @@ fn typed(w: &str, text: &str, enter: bool) {
 impl Tool for Type {
     const NAME: &'static str = "type";
     const DESC: &'static str = "Type exactly this text into field id (a filled form field is replaced); start new words with a space. A final newline presses Enter.";
-    fn say(&self) -> String { "typing".into() }
+    fn say(&self) -> String { "Typing".into() }
     async fn run(mut self, cx: Ctx) -> Result<Out> {
         self.id = self.id.filter(|i| *i > 0);
         let w = observe::window(&cx, self.window).await?;

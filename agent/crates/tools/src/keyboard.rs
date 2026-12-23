@@ -10,7 +10,7 @@ pub struct Keyboard { keys: Vec<String>, #[schemars(description = "Hold, ms.")] 
 impl Tool for Keyboard {
     const NAME: &'static str = "keyboard";
     const DESC: &'static str = "Press keys in order, like ctrl+s, Return, Down.";
-    fn say(&self) -> String { format!("key {}", self.keys.join(" ")) }
+    fn say(&self) -> String { "Using your keyboard".into() }
     async fn run(self, cx: Ctx) -> Result<Out> {
         let w = observe::window(&cx, self.window).await?;
         anyhow::ensure!(self.hold <= 5000, "hold is at most 5000 ms; nothing was pressed");

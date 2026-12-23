@@ -43,12 +43,14 @@ fn terminal(class: &str) -> bool { let c = class.to_lowercase(); TERMINALS.iter(
 
 async fn view(cx: &Ctx, w: &str) -> Result<dome_core::View> { match observe::known(w) { Some(v) => Ok(v), None => observe::take(cx, Some(w)).await } }
 
-async fn ask(cx: &Ctx, q: String, about: &[&str]) -> Result<()> {
+async fn ask(cx: &Ctx, q: String, about: &[&str]) -> Result<()> { ask_at(cx, q, about, None).await }
+
+async fn ask_at(cx: &Ctx, q: String, about: &[&str], at: Option<dome_core::Rect>) -> Result<()> {
     {
         let mut log = cx.log.lock().unwrap();
         if log.leave.as_deref().is_some_and(|l| { let l = words(l); about.iter().any(|t| has(&l, t)) }) { log.leave = None; return Ok(()) }
     }
-    anyhow::ensure!(cx.confirm(&q).await, DENIED);
+    anyhow::ensure!(cx.query(dome_core::Query { q, at, ..Default::default() }).await.is_some(), DENIED);
     anyhow::ensure!(!cx.stopped(), "stopped");
     Ok(())
 }
@@ -58,7 +60,7 @@ pub async fn click(cx: &Ctx, w: &str, at: (i32, i32), to: Option<(i32, i32)>) ->
     let on = |(x, y): (i32, i32)| v.els.iter().filter(|e| x >= e.at.x && y >= e.at.y && x < e.at.x + e.at.w && y < e.at.y + e.at.h && risky(&e.label)).min_by_key(|e| e.at.w * e.at.h);
     let hit = on(at).or_else(|| to.and_then(on));
     if let Some((e, t)) = hit.and_then(|e| forbidden(cx, &terms(&e.label)).map(|t| (e, t))) { anyhow::bail!("nothing was done: the user said not to {t}, so {:?} is not pressed", e.label) }
-    match hit { Some(e) => ask(cx, format!("Press {:?} in {}?", e.label, name(&v.win)), &terms(&e.label)).await, None => Ok(()) }
+    match hit { Some(e) => ask_at(cx, format!("Press {:?} in {}?", e.label, name(&v.win)), &terms(&e.label), Some(e.at.on(v.win.at))).await, None => Ok(()) }
 }
 
 fn parts(combo: &str) -> Vec<String> { combo.to_lowercase().split('+').map(|k| k.trim().to_string()).collect() }

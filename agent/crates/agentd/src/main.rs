@@ -20,13 +20,16 @@ fn listener() -> anyhow::Result<UnixListener> {
     Ok(UnixListener::bind(p)?)
 }
 
-async fn monitor() -> Rect {
+async fn monitors() -> Vec<Rect> {
     let o = tokio::process::Command::new("hyprctl").args(["monitors", "-j"]).output().await.ok();
     let v: Vec<serde_json::Value> = o.and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or_default();
-    v.iter().find(|m| m["focused"] == true).map(|m| Rect { x: m["x"].as_i64().unwrap_or(0) as i32, y: m["y"].as_i64().unwrap_or(0) as i32,
-        w: (m["width"].as_f64().unwrap_or(1920.0) / m["scale"].as_f64().unwrap_or(1.0)) as i32,
-        h: (m["height"].as_f64().unwrap_or(1080.0) / m["scale"].as_f64().unwrap_or(1.0)) as i32 })
-        .unwrap_or(Rect { x: 0, y: 0, w: 1920, h: 1080 })
+    let all: Vec<Rect> = v.iter().map(|m| {
+        let (scale, turned) = (m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0), m["transform"].as_i64().unwrap_or(0) % 2 == 1);
+        let size = |key: &str, or: f64| (m[key].as_f64().unwrap_or(or) / scale) as i32;
+        let (w, h) = (size("width", 1920.0), size("height", 1080.0));
+        Rect { x: m["x"].as_i64().unwrap_or(0) as i32, y: m["y"].as_i64().unwrap_or(0) as i32, w: if turned { h } else { w }, h: if turned { w } else { h } }
+    }).collect();
+    if all.is_empty() { vec![Rect { x: 0, y: 0, w: 1920, h: 1080 }] } else { all }
 }
 
 fn eyes(c: &agentd::config::Eyes) -> anyhow::Result<dome_eyes::Engine> {
@@ -72,7 +75,7 @@ async fn run() -> anyhow::Result<()> {
     tools.extend(dome_tools::daemon::all());
     let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?, dome_tools::daemon::socket()));
     let l = listener()?;
-    let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screen_rect: monitor().await });
+    let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screens: monitors().await });
 
     d.resume().await;
     let ev = d.s.events.clone();

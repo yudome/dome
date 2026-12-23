@@ -43,7 +43,7 @@ async fn shell_peer_chats_cancels_confirms_and_resyncs() {
     let bash = Some(Turn { calls: vec![Call { id: "1".into(), name: "bash".into(), args: json!({"cmd": "touch nope"}) }], ..Default::default() });
     let model = Arc::new(Fake(Mutex::new(vec![say("Hello."), None, bash, say("Left it.")])));
     let d = Daemon::new(Session { idle_secs: 60, ..Default::default() }, Parts { budget: Default::default(), model, tools: registry(),
-        mem: dome_memory::Store::ram(), screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 1920, h: 1080 } });
+        mem: dome_memory::Store::ram(), screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 1920, h: 1080 }] });
     let sock = dir.path().join("agent.sock");
     tokio::spawn(agentd::serve(d, UnixListener::bind(&sock).unwrap()));
     let mut p = Peer::new(&sock).await;

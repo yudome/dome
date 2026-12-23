@@ -11,7 +11,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`, and the agent loop |
 | `crates/llm` | `Model` over [genai]: a profile per provider (OpenAI, Anthropic, Gemini, OpenRouter, compatible, llama), retries, keys, the local `llama-server`, checked JSON for models without tool calls, and the choice between models; `agentd models` lists the models on your key and whether thinking can be off |
 | `crates/client` | `yudae-client`, the one way to talk to yudaemond |
-| `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
+| `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate choose show`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
 | `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (PP-OCR on the GPU, or `tesseract` in a build without CUDA), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
 | `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
@@ -58,10 +58,12 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 | `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
 | `{"load":"name"}` or `{"load":null}` | load a local model now and use it, or unload it; waits for the open turn, and only one local model is loaded at a time |
-| `{"confirm":{"id","yes"}}` | answer the pending confirmation, spoken or typed |
+| `{"confirm":{"id","yes","text"?}}` | answer the pending question; `text` is the picked choice or the typed answer |
 | `{"stop":true}` | the one way to cancel: drops the recording, interrupts the model and tools, ends queued turns, refuses the confirmation |
 
 Every turn is an `ask` event and one `end` event: `completed`, `cancelled`, `timed_out` (the model went silent), `refused` (by the user, the model or the day's budget), `partial` (step, token or length limit) or `failed`. A turn that used a model also sends `usage` for the turn, the session and the day, retries included.
+
+A `confirm` event is a yes or no, a pick (`choices`, each with `label` and maybe `at`) or a text (`fill`). A `show` event points at an element and may carry a stroke (`to`). What has a place on the screen gets a `bubble` box beside it (`crates/agentd/src/ui.rs`), on the monitor of its target and never over another choice. Only a yes to `ask` lets an action through; a pick or a text never does.
 
 Models to download yourself:
 

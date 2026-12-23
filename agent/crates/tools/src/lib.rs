@@ -1,7 +1,7 @@
 use dome_core::{Ctx, home};
 use std::path::{Path, PathBuf};
 
-mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk; mod say; mod steps;
+mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; mod observe; mod risk; mod say; mod show; mod steps;
 mod type_text; mod verify; mod wait;
 pub mod daemon;
 pub mod files;
@@ -12,7 +12,7 @@ pub use memory::line as memory_line;
 pub use observe::{QUICK, named};
 
 pub const RARE: &[(&str, &str)] = &[("memory", "find or save lessons, skills and preferences"), ("wait", "until something appears or is gone"),
-    ("verify", "check a file, a text or a window"), ("settings", "default and startup apps, themes, wallpaper"), ("vm", "virtual machines"), ("delegate", "coding requests"), ("clipboard", "copy or read it"), ("undo", "take back a file change")];
+    ("verify", "check a file, a text or a window"), ("settings", "default and startup apps, themes, wallpaper"), ("vm", "virtual machines"), ("delegate", "coding requests"), ("choose", "let the user pick one of a few things, or type an answer, when you cannot tell"), ("show", "teach the user where things are by pointing at them"), ("clipboard", "copy or read it"), ("undo", "take back a file change")];
 
 pub fn path(cx: &Ctx, s: &str) -> PathBuf {
     let s = s.trim();

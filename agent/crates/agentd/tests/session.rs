@@ -30,7 +30,7 @@ async fn v0_session_over_socket() {
     ])));
     let mem = dome_memory::Store::ram();
     let d = Daemon::new(Session { idle_secs: 1, ..Default::default() },
-        Parts { budget: Default::default(), model, tools: registry(), mem: mem.clone(), screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 1920, h: 1080 } });
+        Parts { budget: Default::default(), model, tools: registry(), mem: mem.clone(), screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 1920, h: 1080 }] });
     let sock = h.join("agent.sock");
     let server = tokio::spawn(agentd::serve(d.clone(), tokio::net::UnixListener::bind(&sock).unwrap()));
 
