@@ -7,6 +7,7 @@ const alpmdb = @import("../core/alpmdb.zig");
 const aur = @import("../core/aur.zig");
 const vercmp = @import("../core/vercmp.zig").vercmp;
 const flatpak = @import("../core/flatpak.zig");
+const install = @import("install.zig");
 const ui = @import("../ui/mod.zig");
 const tui = @import("../tui/mod.zig");
 const repocli = @import("repo.zig");
@@ -74,8 +75,7 @@ pub fn only(ctx: *const Ctx, names: []const []const u8) !void {
         _ = s.finish();
     };
     var none: [0]Job = .{};
-    try syncStep(ctx, &none);
-    try w.reloadSync();
+    try syncUp(ctx, &w, &none);
     const p = try pending(ctx, &w, want);
     const items = try toItems(ctx, p.ups);
     for (items) |*it| it.on = for (names) |n| {
@@ -106,17 +106,18 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
     if (ctx.env.get("MALTA_NO_FLATPAK") != null or !flatpak.available(ctx)) o.flatpak = false;
 
-    var w = try World.load(ctx);
-    if (o.check) {
-        if (!ctx.dry_run and o.aur) aur.refreshInBackground(ctx);
-        return check(ctx, &w, o);
-    }
+    var w = try World.loadInstant(ctx);
+    if (o.check) return check(ctx, &w, o);
     defer {
         if (!ctx.dry_run and (o.aur or !o.only)) aur.refreshInBackground(ctx);
     }
 
     const want: Sources = .{ .repo = o.repo, .aur = o.aur or !o.only };
     const foreign: []const []const u8 = if (want.aur) try foreignNames(ctx, &w) else &.{};
+
+    const cached = try cachedPending(&w, want);
+    const cached_fp: []const flatpak.App = if (o.flatpak) flatpak.pendingUpdates(ctx) else &.{};
+    if (cached.ups.len + cached_fp.len > 0) listUpdates(ctx, cached, cached_fp, true);
 
     const syncing: ?*repocli.Sync = if (o.repo) try startSync(ctx) else null;
     defer if (syncing) |s| {
@@ -132,9 +133,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     if (o.flatpak) scans[0].start();
     if (foreign.len > 0) scans[1].start();
 
-    if (o.repo) try syncStep(ctx, &scans);
-    try joinScans(&scans);
-    if (o.repo) try w.reloadSync();
+    if (o.repo) {
+        try syncUp(ctx, &w, &scans);
+    } else {
+        try joinScans(&scans);
+        try w.reloadLocal();
+    }
 
     const found = try listStep(ctx, &w, want, &scans, foreign);
     const p = found.pending;
@@ -142,12 +146,14 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         if (syncing) |s| _ = s.finish();
         return ui.success("everything is up to date", .{});
     }
-    listUpdates(ctx, p, found.flatpak);
+    if (cached.ups.len + cached_fp.len == 0) {
+        listUpdates(ctx, p, found.flatpak, true);
+    } else announceNew(ctx, cached, cached_fp, p, found.flatpak);
 
     const build_aur = askAur(ctx, o, p);
     var applied: usize = 0;
     if (o.repo and p.n_repo > 0) {
-        try upgradeStep(ctx, &w, &.{ ctx.pacman, "-Su", "--noconfirm" });
+        try upgradeStep(ctx, &w, &.{});
         applied += p.n_repo;
     }
     if (o.flatpak) {
@@ -169,6 +175,13 @@ fn startSync(ctx: *const Ctx) !?*repocli.Sync {
     if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
     if (ctx.dry_run) return null;
     return repocli.Sync.startBackground(ctx) catch null;
+}
+
+fn syncUp(ctx: *const Ctx, w: *World, scans: []Job) !void {
+    try syncStep(ctx, scans);
+    try joinScans(scans);
+    try w.reloadSync();
+    try w.reloadLocal();
 }
 
 fn syncStep(ctx: *const Ctx, scans: []Job) !void {
@@ -219,6 +232,52 @@ fn listStep(ctx: *const Ctx, w: *World, want: Sources, scans: []Job, foreign: []
     return .{ .pending = .{ .ups = ups.items, .n_repo = n_repo, .targets = targets.items }, .flatpak = scans[0].fp };
 }
 
+fn cachedPending(w: *World, want: Sources) !Pending {
+    var ups: std.ArrayList(Upgrade) = .empty;
+    if (want.repo) try repoUpgrades(w, &ups);
+    const n_repo = ups.items.len;
+    if (want.aur) try aurCached(w, &ups);
+    return .{ .ups = ups.items, .n_repo = n_repo, .targets = &.{} };
+}
+
+fn aurCached(w: *World, ups: *std.ArrayList(Upgrade)) !void {
+    const idx = w.aur orelse return;
+    var it = w.local.lines();
+    while (it.next()) |line| {
+        const p = alpmdb.parseLine(line) orelse continue;
+        if (w.sync.get(p.name) != null) continue;
+        if (w.origins.get(p.name)) |e| if (e.source != .aur) continue;
+        const a = idx.get(p.name) orelse continue;
+        if (vercmp(a.version, p.version) <= 0) continue;
+        try ups.append(w.ctx.arena, .{ .name = p.name, .from = p.version, .to = a.version, .source = "aur" });
+    }
+}
+
+fn announceNew(ctx: *const Ctx, before: Pending, before_fp: []const flatpak.App, after: Pending, after_fp: []const flatpak.App) void {
+    var ups: std.ArrayList(Upgrade) = .empty;
+    for (after.ups) |u| {
+        var seen = false;
+        for (before.ups) |b| if (std.mem.eql(u8, u.name, b.name) and std.mem.eql(u8, u.source, b.source) and std.mem.eql(u8, u.to, b.to)) {
+            seen = true;
+            break;
+        };
+        if (!seen) ups.append(ctx.arena, u) catch return;
+    }
+    var fp: std.ArrayList(flatpak.App) = .empty;
+    for (after_fp) |a| {
+        var seen = false;
+        for (before_fp) |b| if (std.mem.eql(u8, a.id, b.id)) {
+            seen = true;
+            break;
+        };
+        if (!seen) fp.append(ctx.arena, a) catch return;
+    }
+    const n = ups.items.len + fp.items.len;
+    if (n == 0) return;
+    ui.info("{d} more after sync", .{n});
+    listUpdates(ctx, .{ .ups = ups.items, .n_repo = ups.items.len, .targets = &.{} }, fp.items, false);
+}
+
 fn askAur(ctx: *const Ctx, o: Opts, p: Pending) bool {
     var build = o.aur;
     if (!build and !o.only and p.targets.len > 0) build = if (ctx.yes)
@@ -231,9 +290,13 @@ fn askAur(ctx: *const Ctx, o: Opts, p: Pending) bool {
     return build;
 }
 
-fn upgradeStep(ctx: *const Ctx, w: *World, argv: []const []const u8) !void {
+fn upgradeStep(ctx: *const Ctx, w: *World, held: []const []const u8) !void {
     var up = tui.Progress.begin(ctx, "updating packages", 0);
-    up.runPacman(argv) catch |e| {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Su", "--noconfirm" });
+    if (held.len > 0) try argv.appendSlice(ctx.arena, &.{ "--ignore", try std.mem.join(ctx.arena, ",", held) });
+    prefetch(ctx, &up, held);
+    up.runPacman(argv.items) catch |e| {
         if (e == error.CommandFailed) up.fail();
         return e;
     };
@@ -241,17 +304,44 @@ fn upgradeStep(ctx: *const Ctx, w: *World, argv: []const []const u8) !void {
     try w.reloadLocal();
 }
 
-fn listUpdates(ctx: *const Ctx, p: Pending, fp: []const flatpak.App) void {
+fn prefetch(ctx: *const Ctx, up: *tui.Progress, held: []const []const u8) void {
+    if (!up.live) return;
+    var argv: std.ArrayList([]const u8) = .empty;
+    argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Sup", "--noconfirm", "--print-format", "%n %v %s %r %f" }) catch return;
+    if (held.len > 0) argv.appendSlice(ctx.arena, &.{ "--ignore", std.mem.join(ctx.arena, ",", held) catch return }) catch return;
+    const rows = install.resolve(ctx, argv.items, &.{}) catch return;
+    const got = install.Download.plan(ctx, rows) catch return;
+    var d = got orelse return;
+    defer for (d.fetched.items) |file| std.Io.Dir.cwd().deleteFile(ctx.io, file) catch {};
+    d.start(ctx) catch return;
+    if (d.job_total > 0) {
+        up.downloading(d.dls.items, d.job_total);
+    } else {
+        up.downloading(d.dls.items, 0);
+        up.downloaded(true);
+    }
+    while (!d.finished()) {
+        up.tick();
+        std.Io.sleep(ctx.io, .fromMilliseconds(50), .awake) catch {};
+    }
+    const ok = d.wait(ctx);
+    if (d.job_total > 0) up.downloaded(ok);
+    if (d.kept.items.len > 0) up.note("caching packages", .{});
+    d.copyToCache(ctx, .all);
+}
+
+fn listUpdates(ctx: *const Ctx, p: Pending, fp: []const flatpak.App, show_total: bool) void {
     var out = Out.init(ctx.arena);
-    renderUpdates(&out, p.ups, fp, ui.termWidth());
+    renderUpdates(&out, p.ups, fp, ui.termWidth(), show_total);
     out.flush();
 }
 
 fn check(ctx: *const Ctx, w: *World, o: Opts) !void {
-    const p = try pending(ctx, w, .{ .repo = o.repo, .aur = o.aur });
-    const fp: []const flatpak.App = if (o.flatpak) try flatpak.updates(ctx) else &.{};
+    const p = try cachedPending(w, .{ .repo = o.repo, .aur = o.aur });
+    const fp: []const flatpak.App = if (o.flatpak) flatpak.pendingUpdates(ctx) else &.{};
+    defer if (!ctx.dry_run and o.aur) aur.refreshInBackground(ctx);
     if (p.ups.len + fp.len == 0) return ui.success("everything is up to date (as of your last sync)", .{});
-    listUpdates(ctx, p, fp);
+    listUpdates(ctx, p, fp, true);
     if (!o.aur and !o.only) ui.dim("    AUR updates are checked only with --aur", .{});
     ui.dim("    run: mt update", .{});
 }
@@ -297,7 +387,7 @@ fn upgradeRow(out: *Out, name: []const u8, from: []const u8, to: []const u8, nam
     out.print("\n", .{});
 }
 
-fn renderUpdates(out: *Out, ups: []const Upgrade, fpk: []const flatpak.App, width: usize) void {
+fn renderUpdates(out: *Out, ups: []const Upgrade, fpk: []const flatpak.App, width: usize, show_total: bool) void {
     var n_pacman: usize = 0;
     var n_aur: usize = 0;
     var ow: usize = 0;
@@ -316,9 +406,11 @@ fn renderUpdates(out: *Out, ups: []const Upgrade, fpk: []const flatpak.App, widt
 
     const total = ups.len + fpk.len;
     var head: [64]u8 = undefined;
-    out.print("  ", .{});
-    out.styled(.bold, std.fmt.bufPrint(&head, "{d} update{s}", .{ total, plural(total) }) catch "");
-    out.print("\n", .{});
+    if (show_total) {
+        out.print("  ", .{});
+        out.styled(.bold, std.fmt.bufPrint(&head, "{d} update{s}", .{ total, plural(total) }) catch "");
+        out.print("\n", .{});
+    }
     if (n_pacman > 0) {
         heading(out, "pacman", n_pacman);
         for (ups) |u| if (std.mem.eql(u8, groupOf(u.source), "pacman")) upgradeRow(out, u.name, u.from, u.to, namew, ow, nw);
@@ -340,12 +432,16 @@ fn flatpakPhase(ctx: *const Ctx) !void {
         return e;
     };
     p.end();
-    if (!ctx.dry_run) flatpak.gcIfNeeded(ctx);
+    if (!ctx.dry_run) {
+        flatpak.clearPending(ctx);
+        flatpak.gcIfNeeded(ctx);
+    }
 }
 
 fn aurPhase(ctx: *const Ctx, w: *World, chosen: []const aur.Pkg, skip_review: bool) !void {
     if (chosen.len == 0) return;
     try aur.buildAll(ctx, w, try aur.resolve(ctx, w, chosen), skip_review);
+    try w.reloadLocal();
 }
 
 fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const tui.Item, skip_review: bool) !usize {
@@ -356,11 +452,8 @@ fn apply(ctx: *const Ctx, w: *World, want: Sources, p: Pending, items: []const t
     var held: std.ArrayList([]const u8) = .empty;
     for (items[0..n_repo]) |it| if (!it.on) try held.append(ctx.arena, it.label);
     if (want.repo and held.items.len < n_repo) {
-        var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(ctx.arena, &.{ ctx.pacman, "-Su", "--noconfirm" });
-        if (held.items.len > 0) try argv.appendSlice(ctx.arena, &.{ "--ignore", try std.mem.join(ctx.arena, ",", held.items) });
         if (tui.screenAvailable(ctx)) try ctx.cacheSudo();
-        try upgradeStep(ctx, w, argv.items);
+        try upgradeStep(ctx, w, held.items);
     }
 
     if (want.flatpak) try flatpakPhase(ctx);
@@ -488,7 +581,7 @@ test "renderUpdates groups, columns and width" {
         .{ .name = "vim", .from = "9.0-1", .to = "9.1-1", .source = "extra" },
         .{ .name = long, .from = "1:1.0-1", .to = "1:1.0-2", .source = "core" },
         .{ .name = "paru-bin", .from = "2.0.3", .to = "2.0.4", .source = "aur" },
-    }, &.{ .{ .id = "org.gimp.GIMP" }, .{ .id = "com.spotify.Client" } }, width);
+    }, &.{ .{ .id = "org.gimp.GIMP" }, .{ .id = "com.spotify.Client" } }, width, true);
     var it = std.mem.splitScalar(u8, out.buf.items, '\n');
     try std.testing.expectEqualStrings("  5 updates", it.next().?);
     try std.testing.expectEqualStrings("", it.next().?);
@@ -515,6 +608,14 @@ test "renderUpdates groups, columns and width" {
 test "renderUpdates bolds the total and skips empty groups" {
     var out: Out = .{ .gpa = std.testing.allocator, .colorize = true };
     defer out.buf.deinit(std.testing.allocator);
-    renderUpdates(&out, &.{}, &.{}, 80);
+    renderUpdates(&out, &.{}, &.{}, 80, true);
     try std.testing.expectEqualStrings("  \x1b[1m0 updates\x1b[0m\n", out.buf.items);
+}
+
+test "renderUpdates can omit the total line" {
+    var out: Out = .{ .gpa = std.testing.allocator, .colorize = false };
+    defer out.buf.deinit(std.testing.allocator);
+    renderUpdates(&out, &.{.{ .name = "vim", .from = "9.0-1", .to = "9.1-1", .source = "extra" }}, &.{}, 80, false);
+    try std.testing.expect(std.mem.find(u8, out.buf.items, "update") == null);
+    try std.testing.expect(std.mem.find(u8, out.buf.items, "\n  pacman 1\n  vim") != null);
 }

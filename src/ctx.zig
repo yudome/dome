@@ -105,7 +105,7 @@ pub const Ctx = struct {
     }
 
     fn echo(self: *const Ctx, argv: []const []const u8) void {
-        ui.dim("$ {s}", .{std.mem.join(self.arena, " ", argv) catch return});
+        ui.command("$ {s}", .{std.mem.join(self.arena, " ", argv) catch return});
     }
 
     pub fn run(self: *const Ctx, argv: []const []const u8) !void {

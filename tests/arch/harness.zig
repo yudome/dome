@@ -44,7 +44,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (eql(u8, name, "testapp") or std.mem.endsWith(u8, name, ".AppImage")) return appimage(args[1..]);
     if (eql(u8, name, "m")) {
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), fmt("MALTA_AUR_MIRROR={s}/mirror/", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/mt" });
+        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), fmt("MALTA_AUR_MIRROR={s}/mirror/", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "FLATPAK_SYSTEM_DIR=" ++ home ++ "/.flatpak-stub/system", "NO_COLOR=1", "/usr/local/bin/mt" });
         try argv.appendSlice(gpa, args[1..]);
         return exec(argv.items);
     }
@@ -194,6 +194,7 @@ fn flatpak(args: []const []const u8) !u8 {
             if (!startsWith(u8, l, id)) return say0(fmt("error: {s} not found\n", .{id})) + 1;
             apps = fmt("{s}{s}\n", .{ apps, l[0..std.mem.lastIndexOfScalar(u8, l, '\t').?] });
             try write(apps_path, apps);
+            try flatpakDeploy(id, true);
             _ = say0(fmt("Installing {s}... done\n", .{id}));
         }
         return 0;
@@ -205,6 +206,7 @@ fn flatpak(args: []const []const u8) !u8 {
             while (it.next()) |l| if (!startsWith(u8, l, fmt("{s}\t", .{id}))) try kept.print(gpa, "{s}\n", .{l});
             apps = kept.items;
             try write(apps_path, apps);
+            try flatpakDeploy(id, false);
         }
         return 0;
     }
@@ -212,6 +214,15 @@ fn flatpak(args: []const []const u8) !u8 {
     if (eql(u8, cmd, "remote-ls")) return say0("");
     if (eql(u8, cmd, "info") or eql(u8, cmd, "remote-info")) return say0(fmt("Ref: app/{s}/x86_64/stable\n", .{p[p.len - 1]}));
     return say0(fmt("stub: unsupported {s}\n", .{cmd})) + 1;
+}
+
+fn flatpakDeploy(id: []const u8, on: bool) !void {
+    const base = env.get("FLATPAK_SYSTEM_DIR") orelse "/var/lib/flatpak";
+    const dir = fmt("{s}/app/{s}", .{ base, id });
+    if (!on) return Io.Dir.cwd().deleteTree(io, dir);
+    try Io.Dir.cwd().createDirPath(io, fmt("{s}/x86_64/stable", .{dir}));
+    Io.Dir.cwd().deleteFile(io, fmt("{s}/current", .{dir})) catch {};
+    try Io.Dir.cwd().symLink(io, "x86_64/stable", fmt("{s}/current", .{dir}), .{});
 }
 
 fn appimage(args: []const []const u8) !u8 {
@@ -510,7 +521,7 @@ fn e2e() !void {
 
     say("dry run changes nothing");
     const dry = out(&.{ "m", "-y", "--dry-run", "install", "hello-malta" });
-    check("dry run shows the pacman command", has(dry, "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/libdep-malta-1.0-1-any.pkg.tar.zst " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
+    checkLog("dry run shows the pacman command", has(dry, "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/libdep-malta-1.0-1-any.pkg.tar.zst " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"), dry);
     check("dry run installed nothing", code(&.{ "pacman", "-Q", "hello-malta" }) != 0);
 
     say("install from the repo");
@@ -586,18 +597,34 @@ fn e2e() !void {
     check("nothing to update at first", has(out(&.{ "m", "update", "--check" }), "up to date"));
     try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.1"), "/srv/repo") });
     try must(null, &.{ "pacman", "-Sy" });
+    check("a package command refreshes the sync cache", code(&.{ "m", "list", "--names" }) == 0);
     try must(null, &.{ "curl", "-fsS", fmt("{s}/_set?name=malta-aur-lib&version=1.1-1", .{env.get("MALTA_AUR_URL").?}) });
+    check("AUR index picked up the new version", code(&.{ "m", "refresh-aur-index" }) == 0);
     o = out(&.{ "m", "update", "--check" });
     check("check sees the repo update", has(o, "  hello-malta") and has(o, "1.0-1  →  1.1-1"));
     check("check leaves the AUR out unless asked", !has(o, "  malta-aur-lib"));
     o = out(&.{ "m", "update", "--check", "--aur" });
     check("check sees the AUR update with --aur", has(o, "  aur 1\n  malta-aur-lib"));
-    _ = out(&.{ "m", "-y", "update" });
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("libdep-malta", setVar(recipe("libdep-malta"), "pkgver", "1.1"), "/srv/repo") });
+    o = out(&.{ "m", "-y", "update" });
+    const list_at = std.mem.indexOf(u8, o, "  hello-malta") orelse o.len;
+    const sync_at = std.mem.indexOf(u8, o, "syncing repos") orelse 0;
+    checkLog("the update list is shown before the sync", list_at < sync_at, o);
+    checkLog("a repo update found only after sync is announced", has(o, "1 more after sync") and has(o, "  libdep-malta"), o);
     check("repo package updated", has(out(&.{ "pacman", "-Q", "hello-malta" }), "1.1-1"));
+    check("the update found only after sync was installed", has(out(&.{ "pacman", "-Q", "libdep-malta" }), "1.1-1"));
     check("AUR package rebuilt and updated", has(out(&.{ "pacman", "-Q", "malta-aur-lib" }), "1.1-1"));
     check("update kept it a dependency", has(out(&.{ "pacman", "-Qi", "malta-aur-lib" }), "Installed as a dependency"));
     check("flatpak update ran", has(read(home ++ "/.flatpak-stub/log"), "flatpak update -y"));
     check("all up to date afterwards", has(out(&.{ "m", "update", "--check", "--aur" }), "up to date"));
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.2"), "/srv/repo") });
+    try must(null, &.{ "pacman", "-Sy" });
+    check("a package command refreshes the sync cache after the bump", code(&.{ "m", "list", "--names" }) == 0);
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.3"), "/srv/repo") });
+    o = out(&.{ "m", "-y", "update" });
+    checkLog("a post-sync version bump is shown", has(o, "1 more after sync") and has(o, "1.1-1  →  1.3-1"), o);
+    check("the bumped version was installed", has(out(&.{ "pacman", "-Q", "hello-malta" }), "1.3-1"));
+    check("all up to date after the bump", has(out(&.{ "m", "update", "--check", "--aur" }), "up to date"));
 
     say("remove from every source");
     check("removing something absent explains", has(out(&.{ "m", "-y", "remove", "not-installed-thing" }), "isn't installed"));

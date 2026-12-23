@@ -64,7 +64,43 @@ pub fn updates(ctx: *const Ctx) ![]App {
     if (ctx.dry_run or !available(ctx)) return &.{};
     const r = ctx.capture(&.{ "flatpak", "remote-ls", "--updates", "--app", "--columns=application" }, null) catch return &.{};
     if (r.code != 0) return &.{};
-    return parseColumns(ctx.arena, r.stdout, false);
+    const apps = try parseColumns(ctx.arena, r.stdout, false);
+    savePending(ctx, apps);
+    return apps;
+}
+
+fn pendingPath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/flatpak.pending", .{ctx.cache_dir});
+}
+
+pub fn pendingUpdates(ctx: *const Ctx) []const App {
+    const text = Io.Dir.cwd().readFileAlloc(ctx.io, pendingPath(ctx) catch return &.{}, ctx.arena, .limited(1 << 20)) catch return &.{};
+    return parsePending(ctx.arena, text) catch &.{};
+}
+
+pub fn parsePending(gpa: Allocator, text: []const u8) ![]App {
+    var out: std.ArrayList(App) = .empty;
+    var it = std.mem.tokenizeScalar(u8, text, '\n');
+    while (it.next()) |line| {
+        const id = std.mem.trim(u8, line, " \t\r");
+        if (id.len == 0) continue;
+        try out.append(gpa, .{ .id = id });
+    }
+    return out.toOwnedSlice(gpa);
+}
+
+fn savePending(ctx: *const Ctx, apps: []const App) void {
+    const path = pendingPath(ctx) catch return;
+    var text: std.ArrayList(u8) = .empty;
+    for (apps) |a| text.print(ctx.arena, "{s}\n", .{a.id}) catch return;
+    if (std.fs.path.dirname(path)) |d| Io.Dir.cwd().createDirPath(ctx.io, d) catch return;
+    const tmp = ctx.path("{s}.{d}.tmp", .{ path, std.os.linux.getpid() }) catch return;
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = tmp, .data = text.items }) catch return;
+    Io.Dir.rename(Io.Dir.cwd(), tmp, Io.Dir.cwd(), path, ctx.io) catch {};
+}
+
+pub fn clearPending(ctx: *const Ctx) void {
+    savePending(ctx, &.{});
 }
 
 pub fn searchArgv(term: []const u8) [4][]const u8 {
@@ -701,4 +737,12 @@ test "indexAppstream reads ids, untranslated names, summaries and the newest rel
     try std.testing.expectEqualStrings("org.old.App", b.name);
     try std.testing.expectEqualStrings("Old", b.desc);
     try std.testing.expect(it.next() == null);
+}
+
+test "parsePending keeps one app id per line" {
+    const apps = try parsePending(std.testing.allocator, "org.gimp.GIMP\n\ncom.spotify.Client \r\n");
+    defer std.testing.allocator.free(apps);
+    try std.testing.expectEqual(@as(usize, 2), apps.len);
+    try std.testing.expectEqualStrings("org.gimp.GIMP", apps[0].id);
+    try std.testing.expectEqualStrings("com.spotify.Client", apps[1].id);
 }

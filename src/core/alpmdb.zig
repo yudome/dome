@@ -227,6 +227,27 @@ pub fn loadSyncIndex(
     repos: []const []const u8,
     cache_path: []const u8,
 ) !Index {
+    return loadSync(io, gpa, dbpath, repos, cache_path, false);
+}
+
+pub fn loadSyncIndexInstant(
+    io: Io,
+    gpa: Allocator,
+    dbpath: []const u8,
+    repos: []const []const u8,
+    cache_path: []const u8,
+) !Index {
+    return loadSync(io, gpa, dbpath, repos, cache_path, true);
+}
+
+fn loadSync(
+    io: Io,
+    gpa: Allocator,
+    dbpath: []const u8,
+    repos: []const []const u8,
+    cache_path: []const u8,
+    instant: bool,
+) !Index {
     var sig: std.ArrayList(u8) = .empty;
     defer sig.deinit(gpa);
     for (repos) |repo| {
@@ -239,7 +260,9 @@ pub fn loadSyncIndex(
         try sig.print(gpa, "{s}:{d}:{d};", .{ repo, st.size, st.mtime.toNanoseconds() });
     }
 
-    if (openCache(io, cache_path, index_magic, sig.items)) |idx| return idx;
+    if (openCacheStale(io, cache_path, index_magic, sig.items)) |c| {
+        if (!c.stale or instant) return c.index;
+    }
 
     const parts = try gpa.alloc(std.ArrayList(u8), repos.len);
     defer gpa.free(parts);
@@ -257,13 +280,23 @@ pub fn loadSyncIndex(
 }
 
 pub fn loadLocalIndex(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []const u8) !Index {
+    return loadLocal(io, gpa, dbpath, cache_path, false);
+}
+
+pub fn loadLocalIndexInstant(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []const u8) !Index {
+    return loadLocal(io, gpa, dbpath, cache_path, true);
+}
+
+fn loadLocal(io: Io, gpa: Allocator, dbpath: []const u8, cache_path: []const u8, instant: bool) !Index {
     var lbuf: [Io.Dir.max_path_bytes]u8 = undefined;
     const local = try std.fmt.bufPrint(&lbuf, "{s}/local", .{dbpath});
     const st = try Io.Dir.cwd().statFile(io, local, .{});
     var sig_buf: [96]u8 = undefined;
     const sig = try std.fmt.bufPrint(&sig_buf, "{d}:{d}", .{ st.inode, st.mtime.toNanoseconds() });
 
-    if (openCache(io, cache_path, local_magic, sig)) |idx| return idx;
+    if (openCacheStale(io, cache_path, local_magic, sig)) |c| {
+        if (!c.stale or instant) return c.index;
+    }
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
@@ -327,7 +360,14 @@ pub fn finish(io: Io, gpa: Allocator, out: *std.ArrayList(u8), cache_path: []con
     return .{ .data = (try out.toOwnedSlice(gpa))[0..text_len], .slots = slots };
 }
 
+pub const Cached = struct { index: Index, stale: bool };
+
 pub fn openCache(io: Io, path: []const u8, magic: []const u8, sig: ?[]const u8) ?Index {
+    const c = openCacheStale(io, path, magic, sig) orelse return null;
+    return if (c.stale) null else c.index;
+}
+
+pub fn openCacheStale(io: Io, path: []const u8, magic: []const u8, sig: ?[]const u8) ?Cached {
     const f = Io.Dir.cwd().openFile(io, path, .{}) catch return null;
     defer f.close(io);
     const len: usize = @intCast(f.length(io) catch return null);
@@ -336,11 +376,14 @@ pub fn openCache(io: Io, path: []const u8, magic: []const u8, sig: ?[]const u8) 
     const n: usize = std.mem.readInt(u32, mm.memory[len - 4 ..][0..4], .native);
     const table = len - 4 -| n * 4;
     const data = std.mem.trimEnd(u8, mm.memory[0..table], "\x00");
-    if (n > (len - 4) / 4 or !std.math.isPowerOfTwo(n) or !headerMatches(data, magic, sig)) {
+    if (n > (len - 4) / 4 or !std.math.isPowerOfTwo(n) or !headerMatches(data, magic, null)) {
         mm.destroy(io);
         return null;
     }
-    return .{ .data = data, .slots = @alignCast(std.mem.bytesAsSlice(u32, mm.memory[table .. len - 4])) };
+    return .{
+        .index = .{ .data = data, .slots = @alignCast(std.mem.bytesAsSlice(u32, mm.memory[table .. len - 4])) },
+        .stale = if (sig) |s| !headerMatches(data, magic, s) else false,
+    };
 }
 
 fn headerMatches(data: []const u8, magic: []const u8, sig: ?[]const u8) bool {
@@ -448,6 +491,25 @@ test "index lookups find the first package of a name, built or cached" {
         try std.testing.expect(idx.get("fo") == null and idx.get("zz") == null and idx.get("") == null);
         try std.testing.expectEqualStrings(built.data, idx.data);
     }
+}
+
+test "stale caches open with stale reported" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}/s.idx", .{tmp.sub_path});
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(gpa, "{s}old\n", .{index_magic});
+    try appendLine(&out, gpa, .{ .repo = "core", .name = "foo", .version = "1" });
+    const built = try finish(std.testing.io, gpa, &out, path);
+    const stale = openCacheStale(std.testing.io, path, index_magic, "new").?;
+    try std.testing.expect(stale.stale);
+    try std.testing.expectEqualStrings("foo", stale.index.get("foo").?.name);
+    try std.testing.expectEqualStrings(built.data, stale.index.data);
+    try std.testing.expect(!openCacheStale(std.testing.io, path, index_magic, "old").?.stale);
+    try std.testing.expect(openCacheStale(std.testing.io, path, local_magic, "new") == null);
 }
 
 test "matches is case-insensitive and needs every term" {

@@ -110,11 +110,11 @@ pub const Progress = struct {
     }
 
     pub fn runPacman(self: *Progress, argv: []const []const u8) !void {
+        if (!self.live) return self.ctx.runIn(try self.ctx.rootArgv(argv), null);
         const a = try self.ctx.arena.alloc([]const u8, argv.len + 1);
         a[0] = argv[0];
         a[1] = "--noprogressbar";
         @memcpy(a[2..], argv[1..]);
-        if (!self.live) return self.ctx.runIn(try self.ctx.rootArgv(a), null);
         self.auto = true;
         defer self.auto = false;
         self.log_off = 0;
@@ -182,6 +182,33 @@ pub const Progress = struct {
         ui.writeStderrAll(std.fmt.bufPrint(&line, "  {s} {s}\n", .{ glyph, s[0..@min(s.len, termWidth() -| 5)] }) catch return);
     }
 
+    fn observe(self: *Progress, finished: bool) void {
+        const now = Io.Timestamp.now(self.ctx.io, .awake).toMilliseconds();
+        var got_sum: u64 = 0;
+        for (self.dls) |*d| {
+            if (d.announced) {
+                got_sum += d.size;
+                continue;
+            }
+            d.got = if (finished) d.size else @min(mirrors.bytesOnDisk(self.ctx.io, d.path), d.size);
+            got_sum += d.got;
+            if (finished or (d.size > 0 and d.got >= d.size)) {
+                d.announced = true;
+                var sb: [32]u8 = undefined;
+                self.say("\x1b[32m✓\x1b[0m", "{s} {s}", .{ d.name, ui.size(&sb, d.size) });
+                continue;
+            }
+            if (d.got > 0) {
+                if (d.start == 0) d.start = now;
+                const ms = now - d.start;
+                if (ms > 0) d.rate = d.got * 1000 / @as(u64, @intCast(ms));
+            }
+            d.est.sample(d.got, now);
+        }
+        self.g_got = got_sum;
+        self.g_est.sample(got_sum, now);
+    }
+
     fn draw(self: *Progress) !void {
         if (!self.live) return;
         if (self.auto) {
@@ -194,15 +221,19 @@ pub const Progress = struct {
         var out: Io.Writer.Allocating = .init(self.ctx.gpa);
         defer out.deinit();
         const w = &out.writer;
+        if (self.dls.len > 0) self.observe(finished);
         if (self.area > 0) try w.print("\x1b[{d}A", .{self.area});
         var rows: usize = 0;
         if (self.dls.len > 0) {
-            const now = Io.Timestamp.now(self.ctx.io, .awake).toMilliseconds();
             var pad: usize = 0;
             for (self.dls) |d| pad = @max(pad, d.name.len);
             pad = @min(pad, width / 3);
             const bw = std.math.clamp(width -| (pad + 45), 4, 36);
-            if (!finished and self.g_total > 0) {
+            const header: usize = @intFromBool(!finished and self.g_total > 0);
+            const label: usize = @intFromBool(self.label.len > 0 and (self.dls.len == 0 or self.auto));
+            var slots = (ui.termHeight() -| 3) -| header -| label -| 1;
+            var queued: usize = 0;
+            if (header > 0) {
                 var tb: [32]u8 = undefined;
                 var eb: [16]u8 = undefined;
                 const pct = @min(self.g_got * 100 / self.g_total, 100);
@@ -219,38 +250,32 @@ pub const Progress = struct {
                 try w.writeAll("\x1b[0m\n");
                 rows += 1;
             }
-            var got_sum: u64 = 0;
             for (self.dls) |*d| {
-                const got = if (finished) d.size else @min(mirrors.bytesOnDisk(self.ctx.io, d.path), d.size);
-                got_sum += got;
-                const done = finished or (d.size > 0 and got >= d.size);
-                if (!done) {
-                    if (got > 0) {
-                        if (d.start == 0) d.start = now;
-                        const ms = now - d.start;
-                        if (ms > 0) d.rate = got * 1000 / @as(u64, @intCast(ms));
-                    }
-                    d.est.sample(got, now);
+                if (d.announced) continue;
+                if (slots == 0) {
+                    queued += 1;
+                    continue;
                 }
+                slots -= 1;
                 const name = d.name[0..@min(d.name.len, pad)];
-                try w.print("\r\x1b[2K  {s}{s}\x1b[0m {s}", .{ if (done) "\x1b[32m" else "\x1b[34m", if (done) "✓" else glyph, name });
+                try w.print("\r\x1b[2K  \x1b[34m{s}\x1b[0m {s}", .{ glyph, name });
                 try w.splatByteAll(' ', pad - name.len + 1);
-                const target = if (d.size == 0) 0 else @as(f64, @floatFromInt(got)) / @as(f64, @floatFromInt(d.size));
-                const ratio = if (finished) 1 else approach(&d.shown, target);
-                try bar.draw(w, .{ .width = bw, .ratio = ratio });
+                const target = if (d.size == 0) 0 else @as(f64, @floatFromInt(d.got)) / @as(f64, @floatFromInt(d.size));
+                try bar.draw(w, .{ .width = bw, .ratio = approach(&d.shown, target) });
                 var a: [32]u8 = undefined;
                 var b: [32]u8 = undefined;
                 var r: [32]u8 = undefined;
-                try w.print("\x1b[0m {d: >3}% \x1b[2m({s}/{s}", .{ if (d.size == 0) 0 else got * 100 / d.size, ui.size(&a, got), ui.size(&b, d.size) });
+                try w.print("\x1b[0m {d: >3}% \x1b[2m({s}/{s}", .{ if (d.size == 0) 0 else d.got * 100 / d.size, ui.size(&a, d.got), ui.size(&b, d.size) });
                 if (d.rate > 0) try w.print(" | {s}/s", .{ui.size(&r, d.rate)});
                 var e: [16]u8 = undefined;
-                if (!done) if (d.est.remaining(got, d.size)) |ms|
-                    try w.print(" | ETA {s}", .{eta.format(&e, ms)});
+                if (d.est.remaining(d.got, d.size)) |ms| try w.print(" | ETA {s}", .{eta.format(&e, ms)});
                 try w.writeAll(")\x1b[0m\n");
                 rows += 1;
             }
-            self.g_got = got_sum;
-            self.g_est.sample(got_sum, now);
+            if (queued > 0) {
+                try w.print("\r\x1b[2K  \x1b[2m+{d} queued\x1b[0m\n", .{queued});
+                rows += 1;
+            }
         }
         if (self.label.len > 0 and (self.dls.len == 0 or self.auto)) {
             var sb: [24]u8 = undefined;
@@ -360,7 +385,7 @@ pub const Progress = struct {
     }
 };
 
-pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0, est: eta.Estimator = .{}, shown: f64 = 0 };
+pub const Dl = struct { name: []const u8, path: []const u8, size: u64, start: i64 = 0, rate: u64 = 0, est: eta.Estimator = .{}, shown: f64 = 0, got: u64 = 0, announced: bool = false };
 
 fn pacmanLabel(argv: []const []const u8) []const u8 {
     var l: []const u8 = "working";
@@ -418,7 +443,7 @@ test "parse line" {
     defer arena.deinit();
     var c: Ctx = undefined;
     c.arena = arena.allocator();
-    var p: Progress = .{ .ctx = &c, .title = "" };
+    var p: Progress = .{ .ctx = &c, .title = "", .total = 0 };
 
     p.parseLine("Packages (4) a-1 b-2 c-3 d-4");
     try std.testing.expectEqual(@as(usize, 4), p.total);

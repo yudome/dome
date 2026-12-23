@@ -177,10 +177,14 @@ pub fn buildIndex(io: Io, gpa: Allocator, raw: *Io.Reader, out_path: []const u8)
 }
 
 pub fn refreshIndex(ctx: *const Ctx) !void {
+    try downloadIndex(ctx);
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try stampPath(ctx), .data = "" });
+}
+
+fn downloadIndex(ctx: *const Ctx) !void {
     const gz = try ctx.path("{s}/aur-meta.json.gz", .{ctx.cache_dir});
     const tmp = try ctx.path("{s}.{d}.part", .{ gz, std.os.linux.getpid() });
     try Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir);
-    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try stampPath(ctx), .data = "" });
     Io.Dir.cwd().deleteFile(ctx.io, tmp) catch {};
     const had = if (Io.Dir.cwd().access(ctx.io, gz, .{})) true else |_| false;
     var argv: std.ArrayList([]const u8) = .empty;
@@ -207,7 +211,6 @@ pub fn refreshInBackground(ctx: *const Ctx) void {
     const stamp = stampPath(ctx) catch return;
     if (isFresh(ctx.io, stamp, 3600)) return;
     Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir) catch return;
-    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = stamp, .data = "" }) catch return;
     const exe = std.process.executablePathAlloc(ctx.io, ctx.arena) catch return;
     _ = std.process.spawn(ctx.io, .{ .argv = &.{ exe, "refresh-aur-index" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore, .pgid = 0 }) catch {};
 }
