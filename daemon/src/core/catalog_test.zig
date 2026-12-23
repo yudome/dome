@@ -232,11 +232,7 @@ test "daemon commands call returns the catalogue" {
 	const a = arena.allocator();
 
 	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
-	defer {
-		hub.providers.deinit(std.testing.allocator);
-		if (hub.last_body) |body| std.testing.allocator.free(body);
-		std.testing.allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	const provider = try a.create(daemon.Daemon);
 	provider.* = .{
 		.allocator = a,
@@ -260,11 +256,7 @@ test "daemon commands call returns the catalogue" {
 test "dispatch only reaches table commands and catalogue lists exactly those" {
 	var probe: Probe = .{};
 	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
-	defer {
-		hub.providers.deinit(std.testing.allocator);
-		if (hub.last_body) |body| std.testing.allocator.free(body);
-		std.testing.allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	try hub.add(hubmod.Provider.of(Probe, "probe", &probe));
 
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

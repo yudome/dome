@@ -698,11 +698,7 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	const allocator = std.testing.allocator;
 
 	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 
 	const self = try Apps.create(allocator, io, &hub);
 	defer {

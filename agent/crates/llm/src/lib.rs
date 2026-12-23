@@ -1,5 +1,6 @@
 mod guess;
 pub mod key;
+pub mod models;
 pub mod pick;
 pub mod server;
 pub mod typed;

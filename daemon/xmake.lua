@@ -328,6 +328,26 @@ target("daemon-tests")
 		return true
 	end)
 
+task("blame")
+	set_category("action")
+	set_menu {
+		usage = "xmake blame [mem|cpu] [surface]",
+		description = "rank shell surfaces by memory (default) or CPU above idle",
+		options = {
+			{ nil, "args", "vs", nil, "metric and optional surface name" },
+		}
+	}
+	on_run(function ()
+		import("core.base.option")
+		local args = table.wrap(option.get("args") or {})
+		local metric = args[1] or "mem"
+		if (metric ~= "mem" and metric ~= "cpu") or #args > 2 then raise("usage: xmake blame [mem|cpu] [surface]") end
+		local cmd = { "mem", metric == "cpu" and "cpu" or "blame", "--budget", path.join(root, "bench", "mem.json") }
+		if args[2] then cmd[#cmd + 1] = args[2] end
+		os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
+		os.execv(path.join(out, "yudaemond"), cmd, { curdir = root })
+	end)
+
 task("bench")
 	set_category("action")
 	set_menu {

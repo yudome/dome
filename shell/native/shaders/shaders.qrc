@@ -5,4 +5,8 @@
 		<file>blur.frag.qsb</file>
 		<file>composite.frag.qsb</file>
 	</qresource>
+	<qresource prefix="/yudae/video">
+		<file alias="WallVideo.qml">../video/WallVideo.qml</file>
+		<file alias="Decoder.qml">../video/Decoder.qml</file>
+	</qresource>
 </RCC>

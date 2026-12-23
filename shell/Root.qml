@@ -8,7 +8,7 @@ import qs.ui
 import qs.services
 import "bar"
 import "features/launcher"
-import "features/lupa"
+import "features/lupa" as Lupa
 import "features/screenshot"
 import "features/speech"
 import "features/vmnotice"
@@ -172,7 +172,7 @@ ShellRoot {
 
 			name: modelData[0]
 
-			onPressed: modelData[1] === "launcher" ? shellRoot.launcher() : (modelData[1] === "windows" ? shellRoot.windowSwitcher() : (modelData[1] === "lupa" ? lupaPanel.toggle() : shellRoot.powerMenu()))
+			onPressed: modelData[1] === "launcher" ? shellRoot.launcher() : (modelData[1] === "windows" ? shellRoot.windowSwitcher() : (modelData[1] === "lupa" ? shellRoot.lupa() : shellRoot.powerMenu()))
 		}
 	}
 
@@ -264,6 +264,7 @@ ShellRoot {
 		}
 
 		function killPopups() {
+			powerMenuWindow.close();
 			shellRoot.closeWidgets();
 			launcherWindow.close();
 		}
@@ -301,7 +302,8 @@ ShellRoot {
 		}
 
 		function lupa() {
-			lupaPanel.toggle();
+			lupaWindow.active = true;
+			lupaWindow.item.toggle();
 		}
 
 	}
@@ -352,9 +354,22 @@ ShellRoot {
 		onPowerRequested: shellRoot.powerMenu()
 	}
 
-	Lupa {
-		id: lupaPanel
-		bar: bars.instances.length > 0 ? bars.instances[0] : null
+	Lupa.Store {
+		id: lupaStore
+	}
+
+	LazyLoader {
+		id: lupaWindow
+
+		readonly property bool needed: lupaStore.busy || lupaStore.listening || lupaStore.confirm !== null || lupaStore.bubble !== null
+
+		onNeededChanged: if (needed) active = true
+		Component.onCompleted: if (needed) active = true
+
+		Lupa.Lupa {
+			bar: bars.instances.length > 0 ? bars.instances[0] : null
+			store: lupaStore
+		}
 	}
 
 	ShotThumb {

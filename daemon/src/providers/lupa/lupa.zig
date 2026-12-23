@@ -854,10 +854,7 @@ fn waitClosed(lupa: *Lupa) !void {
 test "the bridge reports a missing agent, then talks to one over its socket" {
 	const allocator = std.testing.allocator;
 	var hub: Hub = .{ .allocator = allocator, .io = std.testing.io };
-	defer {
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	const path = try std.fmt.allocPrint(allocator, "/tmp/lupa-{d}.sock", .{linux.getpid()});
 	defer allocator.free(path);
 	defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};

@@ -3,6 +3,11 @@ function run(root, dir, out)
 	local args = table.wrap(option.get("args") or {})
 	local seconds = tostring(option.get("seconds") or "5")
 	local verb = (args[1] == "disk" or args[1] == "files" or args[1] == "wallpaper") and args[1] or nil
+	if args[1] == "mem" then
+		if #args > 2 or (args[2] and args[2] ~= "host") then raise("usage: xmake bench mem [host]") end
+	elseif args[1] and not verb then
+		raise("unknown benchmark: " .. args[1])
+	end
 	os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
 	local full = path.join(out, "yudaemond")
 	local headless = path.join(out, "yudaemond-headless")
