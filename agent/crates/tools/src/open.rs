@@ -22,7 +22,8 @@ impl DynTool for Open {
     }
 
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
-        let a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
+        let mut a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
+        if a.app.is_none() && a.target.as_deref().is_some_and(|t| bare(t) && !cx.cwd.join(t).exists()) { a.app = a.target.take(); }
         let mut m = serde_json::Map::new();
         if let Some(t) = &a.target { m.insert("target".into(), if cx.cwd.join(t).exists() { full(cx, t) } else { t.clone() }.into()); }
         if let Some(v) = &a.app { m.insert("app".into(), v.clone().into()); }
@@ -40,6 +41,8 @@ impl DynTool for Open {
     }
 }
 
+fn bare(t: &str) -> bool { !t.trim().is_empty() && !t.starts_with(['~', '$']) && !t.contains(['/', ':', '.', '@']) }
+
 fn said(v: &Value) -> String {
     let name = v["name"].as_str().unwrap_or("the app");
     match v["state"].as_str() {
@@ -52,6 +55,12 @@ fn said(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_bare_name_is_an_app() {
+        for t in ["firefox", "Text Editor"] { assert!(bare(t), "{t}") }
+        for t in ["~", "$DOWNLOAD", "/etc", "a.pdf", "example.com", "mailto:a@example.com", " "] { assert!(!bare(t), "{t}") }
+    }
+
     #[test]
     fn only_a_window_counts_as_opened() {
         assert_eq!(said(&json!({"name":"Files","state":"window","window":"0x1","title":"Home"})), format!("Files opened window {} \"Home\"", crate::ids::short("0x1")));
