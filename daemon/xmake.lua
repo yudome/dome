@@ -286,13 +286,20 @@ task("blame")
 		}
 	}
 	on_run(function ()
-		import("daemon_bench").run(path.directory(dir), dir, out, true)
+		import("core.base.option")
+		local args = table.wrap(option.get("args") or {})
+		local metric = args[1] or "mem"
+		if (metric ~= "mem" and metric ~= "cpu") or #args > 2 then raise("usage: xmake blame [mem|cpu] [surface]") end
+		local cmd = { "mem", metric == "cpu" and "cpu" or "blame", "--budget", path.join(root, "bench", "mem.json") }
+		if args[2] then cmd[#cmd + 1] = args[2] end
+		os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
+		os.execv(path.join(out, "yudaemond"), cmd, { curdir = root })
 	end)
 
 task("bench")
 	set_category("action")
 	set_menu {
-		usage = "xmake bench [disk|files|wallpaper|mem [host|blame [surface]]|cpu [surface]|lupa] [--seconds N] [--filter TEXT] [--update]",
+		usage = "xmake bench [disk|files|wallpaper|mem [host]|lupa] [--seconds N] [--filter TEXT] [--update]",
 		description = "build, measure and gate the daemon and lupa",
 		options = {
 			{ nil, "args", "vs", nil, "bench arguments" },

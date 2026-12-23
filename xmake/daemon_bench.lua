@@ -1,12 +1,6 @@
-function run(root, dir, out, blame)
+function run(root, dir, out)
 	import("core.base.option")
 	local args = table.wrap(option.get("args") or {})
-	if blame then
-		local metric = args[1] or "mem"
-		if metric ~= "mem" and metric ~= "cpu" then raise("usage: xmake blame [mem|cpu] [surface]") end
-		if #args > 2 then raise("expected at most one surface name") end
-		if metric == "mem" then args = { "mem", "blame", args[2] } end
-	end
 	local seconds = tostring(option.get("seconds") or "5")
 	local function lupa(rest)
 		local lupa_dir = os.getenv("LUPA_DIR")
@@ -25,18 +19,14 @@ function run(root, dir, out, blame)
 		return
 	end
 	local verb = (args[1] == "disk" or args[1] == "files" or args[1] == "wallpaper") and args[1] or nil
+	if args[1] == "mem" then
+		if #args > 2 or (args[2] and args[2] ~= "host") then raise("usage: xmake bench mem [host]") end
+	elseif args[1] and not verb then
+		raise("unknown benchmark: " .. args[1])
+	end
 	os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
 	local full = path.join(out, "yudaemond")
 	local headless = path.join(out, "yudaemond-headless")
-	if args[1] == "cpu" or (args[1] == "mem" and args[2] == "blame") then
-		local cpu = args[1] == "cpu"
-		local index = cpu and 2 or 3
-		if #args > index then raise("expected at most one surface name") end
-		local cmd = { "mem", cpu and "cpu" or "blame", "--budget", path.join(root, "bench", "mem.json") }
-		if args[index] then cmd[#cmd + 1] = args[index] end
-		os.execv(full, cmd, { curdir = root })
-		return
-	end
 	if args[1] == "mem" then
 		local host = os.execv(full, { "mem", "check", "--profile", "host" }, { curdir = root, try = true })
 		local vm = args[2] == "host" and 0 or os.execv(full, { "vm", "scenario", "mem-budget" }, { curdir = root, try = true })

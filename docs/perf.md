@@ -236,7 +236,6 @@ Run these in a test session with the Dome shell running. They close popups and o
 | `xmake blame cpu powerMenu` | Isolate the power menu and compare Quickshell, Hyprland and daemon CPU changes. |
 | `yudae mem --maps 10 quickshell` | Inspect the largest current mappings by proportional memory size. |
 
-The existing `xmake bench mem blame` and `xmake bench cpu` forms still work.
 
 Memory changes are relative to the sample before opening. RSS counts resident pages. The anonymous and shared columns show parts of RSS. The PSS column identifies the category with the largest positive change, weighting shared pages by the number of processes using them. A large `js` change suggests checking QML model lifetimes. For `shm` check window buffers. For `heap` inspect decoded assets and native allocations. Missing smaps data shows as unavailable. Background work and garbage collection can move these process-wide estimates in either direction. Use the leak test to confirm repeated growth.
 
