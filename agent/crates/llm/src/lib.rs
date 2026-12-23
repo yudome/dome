@@ -13,7 +13,7 @@ use genai::{Client, ModelIden, ServiceTarget, adapter::AdapterKind,
     chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolChoice, ToolResponse},
     resolver::{AuthData, Endpoint, ServiceTargetResolver}};
 use serde::Deserialize;
-use std::time::Duration;
+use std::{sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -82,7 +82,7 @@ impl Config {
 
 pub struct Llm {
     cfg: Config, model: String, opts: ChatOptions, web: reqwest::Client, pub profile: Profile, pub local: bool, pub id: String,
-    client: tokio::sync::Mutex<Option<(Client, Option<server::Server>)>>,
+    client: tokio::sync::Mutex<Option<(Client, Option<server::Server>)>>, unforced: AtomicBool,
 }
 
 impl Llm {
@@ -107,7 +107,7 @@ impl Llm {
             opts = opts.with_extra_headers(cfg.headers.iter().map(|(k, v)| (k.clone(), v.replace("{session}", &session))).collect::<Vec<_>>());
         }
         let id = format!("{}/{model}", profile.name);
-        Ok(Llm { web: web.build()?, cfg, model, opts, profile, local, id, client: Default::default() })
+        Ok(Llm { web: web.build()?, cfg, model, opts, profile, local, id, client: Default::default(), unforced: Default::default() })
     }
 
     async fn client(&self) -> Result<Client> {
@@ -131,7 +131,7 @@ impl Llm {
         let late = || (Fault::new(Kind::TimedOut, ""), None);
         let model = ModelIden::new(self.profile.adapter, self.model.clone());
         let mut opts = self.opts.clone();
-        if speaks(&req) && (self.local || self.cfg.reasoning.as_deref().is_none_or(|r| r == "none")) { opts = opts.with_tool_choice(ToolChoice::Required) }
+        if speaks(&req) && !self.unforced.load(Relaxed) { opts = opts.with_tool_choice(ToolChoice::Required) }
         let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
         let (mut t, mut ended) = (Turn { by: self.id.clone(), ..Default::default() }, false);
         let (mut first, mut thought) = (String::new(), String::new());
@@ -183,6 +183,7 @@ impl Llm {
                 Err(e) => e,
             };
             let again = (matches!(f.kind, Kind::Limit | Kind::Outage | Kind::Offline) || f.kind == Kind::TimedOut && self.cfg.stall_secs.is_some()) && !spoke && n < most;
+            if f.kind == Kind::Rejected && speaks(&req) && !self.unforced.swap(true, Relaxed) { continue }
             if f.kind == Kind::Key && self.cfg.local.is_none() { *self.client.lock().await = None }
             if !again || wait.is_some_and(|w| w > Duration::from_secs(20)) { return Err(f) }
             spent.retries += 1;

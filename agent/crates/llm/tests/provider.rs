@@ -250,6 +250,16 @@ async fn a_success_report_is_not_waited_for_unless_something_else_was_called() {
 }
 
 #[tokio::test]
+async fn a_provider_that_refuses_a_forced_call_is_asked_without_it_from_then_on() {
+    let (url, seen) = mock(vec![Say::Http(400, ""), said("a"), said("b")]).await;
+    let say = [Spec { name: agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) }];
+    let m = Llm::new(Config { reasoning: Some("low".into()), ..cfg(&url) }).unwrap();
+    for _ in 0..2 { m.turn("s", &hist(), &say, &|_| {}).await.unwrap(); }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.iter().map(|s| s["tool_choice"].clone()).collect::<Vec<_>>(), [json!("required"), Value::Null, Value::Null]);
+}
+
+#[tokio::test]
 async fn thinking_can_be_off_and_tools_still_forced() {
     let (url, seen) = mock(vec![said("a")]).await;
     let say = Spec { name: agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
