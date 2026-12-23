@@ -27,7 +27,7 @@ impl Tool for Memory {
     fn reads(&self) -> bool { matches!(self.what, Do::Search | Do::Use) }
     fn say(&self) -> String { if self.reads() { "remembering".into() } else { "saving a memory".into() } }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        const KINDS: &[&str] = &["skill", "lesson", "preference"];
+        const KINDS: &[&str] = &["skill", "lesson", "preference", "experience"];
         match self.what {
             Do::Search => {
                 let v = cx.s.mem.search(self.q.as_deref().unwrap_or(""), dome_memory::Find { kinds: KINDS, app: self.app.as_deref().unwrap_or(""), limit: 5, ..Default::default() }).await?;
@@ -36,8 +36,8 @@ impl Tool for Memory {
             Do::Use | Do::Forget => {
                 let m = cx.s.mem.get(self.id.ok_or_else(|| anyhow::anyhow!("give the id"))?).await?;
                 anyhow::ensure!(KINDS.contains(&m.kind.as_str()), "that is not one of your memories");
-                if self.what == Do::Use { cx.log.lock().unwrap().used.push(m.id); return Ok(m.text.into()) }
-                if !cx.confirm(&format!("Forget {} {:?}?", m.kind, m.title)).await { return Ok(dome_core::agent::DENIED.into()) }
+                if self.what == Do::Use { if m.kind == "experience" { return Ok(m.body["steps"].to_string().into()) } cx.log.lock().unwrap().used.push(m.id); return Ok(m.text.into()) }
+                if !cx.confirm(&format!("Forget {} {:?}?", if m.kind == "experience" { "how to" } else { &m.kind }, m.title)).await { return Ok(dome_core::agent::DENIED.into()) }
                 cx.s.mem.forget(&[m.id]).await?;
                 return Ok("forgotten".into())
             }
@@ -55,6 +55,7 @@ register!(Memory);
 
 pub fn line(m: &dome_memory::Record) -> String {
     let app = if m.app.is_empty() { String::new() } else { format!(" [{}]", m.app) };
+    if m.kind == "experience" { return format!("{} habit {:?}{}", m.id, m.title, if dome_memory::retired(m) { " (stopped working)" } else { "" }) }
     if m.kind != "skill" { return format!("{} {} {}{app}: {}", m.id, m.kind, m.title, m.text.replace('\n', " / ")) }
     format!("{} skill {}{app} ({})", m.id, m.title, match dome_memory::wins(m) { _ if dome_memory::retired(m) => "stopped working", 0 => "untried", 1 => "worked once", _ => "proven" })
 }
@@ -72,6 +73,10 @@ mod tests {
         assert_eq!(run(&cx, "memory", json!({"do":"save","kind":"preference","body":"ISO files stay in Downloads\nalways"})).await.unwrap().1.text, "saved 2");
         assert!(run(&cx, "memory", json!({"do":"search","q":"ISO"})).await.unwrap().1.text.starts_with("2 preference ISO files stay in Downloads:"));
         assert!(run(&cx, "memory", json!({"do":"save","kind":"preference"})).await.is_err());
+        let steps = [dome_memory::learn::Step { tool: "files".into(), args: json!({"do":"trash","paths":["$DOWNLOAD/*.iso"]}) }];
+        cx.s.mem.learn("trash the iso files", &steps, "/", 1).await.unwrap();
+        let found = run(&cx, "memory", json!({"do":"search","q":"trash iso files"})).await.unwrap().1.text;
+        assert!(found.contains("habit \"trash the iso files\""), "{found}");
         assert!(run(&dome_core::Ctx { private: true, ..cx }, "memory", save).await.is_err());
     }
 }

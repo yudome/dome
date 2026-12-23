@@ -155,12 +155,14 @@ impl Daemon {
         cx.emit(Event::State { s: State::Acting });
         let (mut said, mut sure) = (vec![], true);
         for s in &steps {
-            match self.agent.call(cx, &s.tool, s.args.clone()).await {
+            let did = self.agent.call(cx, &s.tool, s.args.clone()).await;
+            let idle = did.as_ref().is_ok_and(|o| o.text.starts_with("nothing to ") && !o.text.contains("skipped"));
+            match did.and_then(|o| if o.verified || o.text == DENIED || cx.stopped() || !["files", "organize"].contains(&s.tool.as_str()) { Ok(o) } else { Err(anyhow::anyhow!("{}", o.text)) }) {
                 _ if cx.stopped() => return Replay::Done(self.said(cx, h, text, String::new(), End::Cancelled)),
                 Ok(o) if o.text == DENIED => return Replay::Done(self.said(cx, h, text, REFUSED.into(), End::Refused)),
                 Ok(o) => { sure &= o.verified; said.push(o.text) }
                 Err(e) => {
-                    let _ = self.s.mem.lost(k, &e.to_string()).await;
+                    if !idle { let _ = self.s.mem.lost(k, &e.to_string()).await; }
                     let done = if said.is_empty() { "nothing was changed".into() } else { format!("already done: {}", said.join("; ")) };
                     return Replay::Failed(format!("\n(What worked before failed at {} {}: {e}; {done}.)", s.tool, s.args))
                 }

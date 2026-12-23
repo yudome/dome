@@ -66,6 +66,18 @@ pub fn fill(v: &Value, slots: &[String]) -> Value {
     each(v, &mut |s| slots.iter().enumerate().fold(s.to_string(), |s, (i, w)| s.replace(&format!("{{{i}}}"), w)))
 }
 
+fn unsaid(text: &str, steps: &[Step]) -> bool {
+    let said = split(text);
+    steps.iter().filter(|s| s.tool == "files").flat_map(|s| s.args["paths"].as_array().into_iter().flatten()).filter_map(Value::as_str).any(|p| {
+        let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        if name.contains(['*', '?', '$', '~']) { return false }
+        let stem = match name.rsplit_once('.') { Some((s, _)) if !s.is_empty() => s, _ => name };
+        !split(stem).iter().all(|w| said.contains(w))
+    })
+}
+
+fn split(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
+
 pub struct Shape { pub say: String, pub steps: Vec<Step>, pub slots: Vec<String> }
 
 pub fn shape(text: &str, steps: &[Step]) -> Option<Shape> {
@@ -146,6 +158,7 @@ impl Store {
     }
 
     pub async fn learn(&self, text: &str, steps: &[Step], cwd: &str, turn: u64) -> Result<Option<u64>> {
+        if unsaid(text, steps) { return Ok(None) }
         let Some(sh) = shape(text, steps) else { return Ok(None) };
         if redact(text) != text || redact(&json!(steps).to_string()) != json!(steps).to_string() { return Ok(None) }
         let source = source(&sh.steps, cwd);
@@ -237,6 +250,13 @@ pub fn title_of(text: &str) -> String { slug(text).replace('-', " ") }
 mod tests {
     use super::*;
     fn mv(what: &str, to: &str) -> Vec<Step> { vec![Step { tool: "files".into(), args: json!({"do":"move","paths":[format!("$DOWNLOAD/*{what}*")],"to":format!("$DOCUMENTS/{to}")}) }] }
+
+    #[test]
+    fn a_file_the_user_did_not_name_is_not_a_habit() {
+        let step = |p: &str| [Step { tool: "files".into(), args: json!({"do":"move","paths":[p],"to":"~/Papers"}) }];
+        for (t, p) in [("move the pdf files in downloads to papers", "$DOWNLOAD/p0.pdf"), ("put my invoice away", "/home/user/invoice-7.pdf")] { assert!(unsaid(t, &step(p)), "{p}") }
+        for (t, p) in [("move the pdf files in downloads to papers", "$DOWNLOAD/*.pdf"), ("move report-may.pdf to papers", "~/report-may.pdf"), ("move the build folder", "~/x/build/"), ("move my downloads", "$DOWNLOAD")] { assert!(!unsaid(t, &step(p)), "{p}") }
+    }
 
     #[test]
     fn words_shared_with_the_action_become_slots() {
