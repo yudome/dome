@@ -1,29 +1,35 @@
-use crate::{connect, usage::{self, PERIODS, Usage}};
+use crate::{connect, paper::{self, Paper}, usage::{self, PERIODS, Usage}};
 use dome_core::{Ask, End, Event, Front, State};
-use ratatui::{Frame, Terminal, backend::Backend, crossterm::{event::{self, DisableBracketedPaste, EnableBracketedPaste, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind}, execute, style::Print},
-    layout::{Constraint, Layout, Position, Rect}, style::{Color, Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState}};
+use ratatui::{Frame, Terminal, backend::CrosstermBackend, buffer::Buffer, crossterm::{cursor, event::{self, DisableBracketedPaste, EnableBracketedPaste, KeyCode, KeyEvent, KeyEventKind, KeyModifiers}, execute, style::Print, terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size}},
+    layout::{Constraint, Layout, Position, Rect}, style::{Color, Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use yudae_client::Client;
-use std::{path::Path, time::{Duration, Instant}};
+use std::{io::Write, path::Path, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines}, net::unix::{OwnedReadHalf, OwnedWriteHalf}};
 
 const INK: Color = Color::Magenta;
 const LONGEST: usize = 6;
-const WHEEL: usize = 3;
-const MOUSE: (&str, &str) = ("\x1b[?1000h\x1b[?1006h", "\x1b[?1006l\x1b[?1000l");
+const FRAME: Duration = Duration::from_millis(33);
+const STILL: Duration = Duration::from_millis(100);
 const COMMANDS: [(&str, &str); 12] = [
     ("help", "every command and key"), ("new", "start over with nothing said"), ("memory", "what Lupa knows; add words to search"),
     ("history", "what you asked before; add words to search"), ("usage", "tokens and cost, by day and by model"), ("model", "switch model"),
     ("load", "load the local model now"), ("unload", "free the local model's memory"), ("private", "only a local model, nothing sent away"),
     ("stop", "stop everything Lupa is doing"), ("clear", "empty the screen, keep the talk"), ("quit", "leave; Lupa keeps running"),
 ];
-const KEYS: [(&str, &str); 8] = [
-    ("Enter", "send"), ("Alt+Enter, ^J", "new line"), ("Up, Down", "older requests"), ("Wheel, PgUp/Dn", "scroll; ^Home and ^End jump"), ("Shift+drag", "select text"), ("Esc", "stop, or no to a question"), ("^O  ^P", "model, private"), ("^C", "leave"),
+const KEYS: [(&str, &str); 7] = [
+    ("Enter", "send"), ("Alt+Enter, ^J", "new line"), ("Up, Down", "older requests"), ("PgUp, PgDn", "scroll memory, history and usage"), ("Esc", "stop, or no to a question"), ("^O  ^P", "model, private"), ("^C", "leave"),
 ];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Card { Hello, Help }
+
+#[derive(Debug, PartialEq)]
+enum Part { Note(String), Said(String) }
+
 #[derive(Default)]
-struct Turn { session: String, id: u64, voice: bool, text: String, notes: Vec<String>, reply: String, end: Option<End> }
+struct Turn { session: String, id: u64, voice: bool, text: String, parts: Vec<Part>, cut: bool, shown: usize, end: Option<End>, card: Option<Card> }
 
 struct Question { id: u64, q: String, choices: Vec<String>, fill: bool, on: Option<usize>, draft: String }
 
@@ -41,7 +47,7 @@ enum Found { Rows(Vec<Row>), Spent(Usage) }
 #[derive(Default)]
 struct App {
     session: String, turns: Vec<Turn>, state: Option<State>, question: Option<Question>, input: String, at: usize, back: Option<usize>,
-    models: Vec<String>, model: String, local: bool, menu: Option<usize>, private: bool, tokens: u64, loaded: bool, error: String, shelf: Option<Shelf>, pick: usize, help: bool, since: Option<Instant>, asks: u64, top: Option<usize>, seen: (usize, usize),
+    models: Vec<String>, model: String, local: bool, menu: Option<usize>, private: bool, tokens: u64, loaded: bool, error: String, shelf: Option<Shelf>, pick: usize, since: Option<Instant>, asks: u64, seen: (usize, usize), done: usize, part: usize, mark: usize, wide: usize, wipe: bool,
 }
 
 fn width(text: &str) -> usize { Span::raw(text).width() }
@@ -88,17 +94,81 @@ fn ending(end: Option<End>) -> Option<(&'static str, Color)> {
     }
 }
 
+impl Turn {
+    fn card(card: Card) -> Self { Turn { card: Some(card), end: Some(End::Completed), ..Default::default() } }
+
+    fn left(&self) -> usize { self.parts.iter().map(|p| if let Part::Said(s) = p { s.chars().count() } else { 0 }).sum::<usize>().saturating_sub(self.shown) }
+
+    fn settled(&self) -> bool { self.end.is_some() && self.left() == 0 }
+
+    fn say(&mut self, text: &str) {
+        match self.parts.last_mut() { Some(Part::Said(s)) if !self.cut => s.push_str(text), _ => self.parts.push(Part::Said(text.into())) }
+        self.cut = false;
+    }
+
+    fn finish(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() || self.parts.iter().any(|p| matches!(p, Part::Said(s) if s.trim() == text)) { return }
+        match self.parts.last_mut() { Some(Part::Said(s)) if text.starts_with(s.trim()) => *s = text.into(), _ => self.parts.push(Part::Said(text.into())) }
+    }
+
+    fn lines(&self, room: usize) -> Vec<Line<'static>> {
+        match self.card { Some(Card::Hello) => return hello(room), Some(Card::Help) => return help(), None => {} }
+        let mut out = vec![];
+        for (i, row) in wrap(&self.text, room.saturating_sub(2)).into_iter().enumerate() {
+            out.push(Line::from(vec![Span::raw(if i > 0 { "  " } else if self.voice { "♪ " } else { "› " }).fg(INK), Span::raw(row).bold()]));
+        }
+        let (mut budget, mut said) = (self.shown, false);
+        for part in &self.parts {
+            match part {
+                Part::Note(note) => out.extend(wrap(note, room.saturating_sub(4)).into_iter().enumerate().map(|(i, row)| Line::from(format!("{}{row}", if i == 0 { "  ● " } else { "    " })).dark_gray())),
+                Part::Said(text) => {
+                    let all = text.chars().count();
+                    let shown: String = text.chars().take(budget).collect();
+                    if !shown.trim().is_empty() { said = true; out.extend(wrap(shown.trim(), room.saturating_sub(2)).into_iter().map(|row| Line::from(format!("  {row}")))) }
+                    if all > budget { return out }
+                    budget -= all;
+                }
+            }
+        }
+        if self.end == Some(End::Completed) && !said { out.push(Line::from("  Done").fg(Color::Green)) }
+        if let Some((word, ink)) = ending(self.end) { out.push(Line::from(format!("  {word}")).fg(ink)) }
+        out
+    }
+}
+
+fn hello(room: usize) -> Vec<Line<'static>> {
+    let mut out = vec![Line::from("╭─────╮").fg(INK), Line::from(vec![Span::raw("│ ▮ ▮ │  ").fg(INK), Span::raw("Lupa").bold()])];
+    for (i, row) in wrap("Ask for anything on this desktop, or type / for commands", room.saturating_sub(9)).into_iter().enumerate() {
+        out.push(Line::from(vec![Span::raw(if i == 0 { "╰─────╯  " } else { "         " }).fg(INK), Span::raw(row).dark_gray()]));
+    }
+    out
+}
+
+fn help() -> Vec<Line<'static>> {
+    let row = |name: String, what: &str| Line::from(vec![Span::raw(format!("  {name:<16}")).fg(INK), Span::raw(what.to_string())]);
+    COMMANDS.iter().map(|c| row(format!("/{}", c.0), c.1)).chain([Line::default()]).chain(KEYS.iter().map(|k| row(k.0.into(), k.1))).collect()
+}
+
+fn solid(line: &Line) -> usize { line.spans.iter().flat_map(|s| s.content.chars()).filter(|c| !c.is_whitespace()).count() }
+
 impl App {
+    fn fresh(private: bool) -> Self { App { private, turns: vec![Turn::card(Card::Hello)], ..Default::default() } }
+
+    fn behind(&self) -> bool { self.turns[self.done.min(self.turns.len())..].iter().any(|t| t.left() > 0) }
+
+    fn step(&mut self) { for t in &mut self.turns { let left = t.left(); t.shown += left.div_ceil(8).max(3).min(left) } }
+
     fn busy(&self) -> bool { self.turns.iter().any(|t| t.end.is_none()) }
 
     fn open(&mut self) -> Option<&mut Turn> { self.turns.iter_mut().find(|t| t.end.is_none()) }
 
-    fn note(&mut self, text: String) { if let Some(t) = self.open() && !text.is_empty() && text != "say" && t.notes.last() != Some(&text) { t.notes.push(text) } }
+    fn note(&mut self, text: String) { if let Some(t) = self.open() && !text.is_empty() && text != "say" && !matches!(t.parts.iter().rev().find(|p| matches!(p, Part::Note(_))), Some(Part::Note(n)) if *n == text) { t.parts.push(Part::Note(text)) } }
 
-    fn lost(&mut self) {
+    fn lost(&mut self, end: End) {
         self.settle();
         self.state = None;
-        for t in self.turns.iter_mut().filter(|t| t.end.is_none()) { t.end = Some(End::Failed) }
+        for t in self.turns.iter_mut().filter(|t| t.end.is_none()) { t.end = Some(end) }
     }
 
     fn settle(&mut self) {
@@ -110,23 +180,24 @@ impl App {
     fn apply(&mut self, e: Event) {
         match e {
             Event::Session { session, turns } => {
-                self.turns.retain(|t| t.session != session);
-                self.turns.extend(turns.into_iter().map(|t| Turn { session: session.clone(), id: t.id, voice: t.from == Front::Voice, text: t.text, reply: t.reply, end: t.end, notes: vec![] }));
+                for t in turns {
+                    let (new, seen) = (Turn { session: session.clone(), id: t.id, voice: t.from == Front::Voice, text: t.text, shown: usize::MAX, end: t.end, parts: if t.reply.trim().is_empty() { vec![] } else { vec![Part::Said(t.reply)] }, ..Default::default() }, self.turns.iter().position(|o| o.session == session && o.id == t.id));
+                    match seen { None => self.turns.push(new), Some(i) if i > self.done || i == self.done && self.part == 0 => self.turns[i] = new, Some(_) => {} }
+                }
                 self.session = session;
             }
             Event::Ask { id, from, text } => {
                 self.error.clear();
-                self.help = false;
                 if !self.busy() { self.since = Some(Instant::now()) }
                 self.turns.push(Turn { session: self.session.clone(), id, voice: from == Front::Voice, text, ..Default::default() });
             }
-            Event::Reply { text, .. } => if let Some(t) = self.open() { t.reply.push_str(&text) },
+            Event::Reply { text, done, .. } => if let Some(t) = self.open() { if done { t.finish(&text); t.cut = true } else { t.say(&text) } },
             Event::Status { text } | Event::Show { text, .. } => self.note(text),
             Event::Job { text, .. } => self.note(text),
             Event::End { id, end, text } => {
                 let session = self.session.clone();
                 if let Some(t) = self.turns.iter_mut().find(|t| t.session == session && t.id == id) {
-                    if end != End::Cancelled { t.reply = text }
+                    if end != End::Cancelled { t.finish(&text) }
                     t.end = Some(end);
                 }
             }
@@ -138,7 +209,6 @@ impl App {
                 if fill { self.at = 0 }
                 let choices = if fill { vec![] } else if choices.is_empty() { vec!["Yes".into(), "No".into()] } else { choices.into_iter().map(|c| c.label).collect() };
                 self.question = Some(Question { id, q, on: None, fill, draft, choices });
-                self.top = None;
             }
             Event::Answered { id, yes, text } => if self.question.as_ref().is_some_and(|q| q.id == id) {
                 let q = self.question.as_ref().unwrap().q.clone();
@@ -147,7 +217,7 @@ impl App {
             },
             Event::Models { now, local, loaded, list } => { (self.model, self.local, self.loaded) = (now, local, loaded); self.models = list }
             Event::Usage { today, .. } => self.tokens = today.total(),
-            Event::State { s } => self.state = Some(s),
+            Event::State { s } => { self.state = Some(s); if s == State::Acting && let Some(t) = self.open() { t.cut = true } }
             Event::Error { text } => self.error = text,
             Event::Window { .. } => {}
         }
@@ -185,11 +255,11 @@ impl App {
         let (word, rest) = text.strip_prefix('/')?.split_once(char::is_whitespace).unwrap_or((&text[1..], ""));
         let (name, rest) = (COMMANDS.iter().find(|c| c.0 == word)?.0, rest.trim());
         self.write(String::new());
-        (self.help, self.top, self.pick) = (false, None, 0);
+        self.pick = 0;
         self.error.clear();
         Some(match name {
-            "help" => { self.help = true; None }
-            "new" => { self.turns.clear(); Some(Act::Send(json!({"new": true}))) }
+            "help" => { self.turns.push(Turn::card(Card::Help)); None }
+            "new" => { self.lost(End::Cancelled); self.turns.push(Turn::card(Card::Hello)); Some(Act::Send(json!({"new": true}))) }
             "memory" | "history" | "usage" => self.browse(name, rest),
             "model" if !rest.is_empty() => Some(Act::Send(json!({"model": rest}))),
             "model" => { self.choose(); None }
@@ -197,7 +267,7 @@ impl App {
             "unload" => Some(Act::Send(json!({"load": null}))),
             "private" => { self.private = !self.private; None }
             "stop" => Some(Act::Send(json!({"stop": true}))),
-            "clear" => { self.turns.retain(|t| t.end.is_none()); None }
+            "clear" => { self.turns.retain(|t| t.end.is_none()); (self.done, self.part, self.mark, self.wipe) = (0, 0, 0, true); None }
             _ => Some(Act::Quit),
         })
     }
@@ -252,7 +322,7 @@ impl App {
         self.at += text.len();
     }
 
-    fn step(&self, forward: bool) -> usize {
+    fn hop(&self, forward: bool) -> usize {
         if forward { self.input[self.at..].chars().next().map_or(self.at, |c| self.at + c.len_utf8()) } else { self.input[..self.at].char_indices().next_back().map_or(0, |(i, _)| i) }
     }
 
@@ -261,7 +331,7 @@ impl App {
     fn cut(&mut self, from: usize, to: usize) { self.input.replace_range(from..to, ""); self.at = from }
 
     fn recall(&mut self, older: bool) {
-        let said: Vec<&str> = self.turns.iter().map(|t| t.text.as_str()).collect();
+        let said: Vec<&str> = self.turns.iter().map(|t| t.text.as_str()).filter(|t| !t.is_empty()).collect();
         let next = match (self.back, older) { (None, true) => said.len().checked_sub(1), (Some(i), true) => Some(i.saturating_sub(1)), (Some(i), false) if i + 1 < said.len() => Some(i + 1), _ => None };
         if next.is_none() && self.back.is_none() { return }
         let text = next.map_or(String::new(), |i| said[i].to_string());
@@ -270,23 +340,12 @@ impl App {
     }
 
     fn roll(&mut self, up: bool, by: usize) {
-        let (total, height) = self.seen;
-        let last = total.saturating_sub(height);
-        let go = |now: usize| if up { now.saturating_sub(by) } else { now.saturating_add(by).min(last) };
+        let last = self.seen.0.saturating_sub(self.seen.1);
+        let go = |now: usize, by: usize, last: usize| if up { now.saturating_sub(by) } else { now.saturating_add(by).min(last) };
         match &mut self.shelf {
-            Some(s) if s.tab == "usage" => s.top = go(s.top.min(last)),
-            Some(s) => {
-                let by = by.div_ceil(WHEEL);
-                (s.sure, s.on) = (false, if s.edit.is_some() { s.on } else if up { s.on.saturating_sub(by) } else { s.on.saturating_add(by).min(s.rows.len().saturating_sub(1)) });
-            }
-            None => { let next = go(self.top.unwrap_or(last).min(last)); self.top = (next < last).then_some(next) }
-        }
-    }
-
-    fn wheel(&mut self, up: bool) {
-        match self.menu {
-            Some(on) => self.menu = Some(if up { on.saturating_sub(1) } else { (on + 1).min(self.models.len().saturating_sub(1)) }),
-            None => self.roll(up, WHEEL),
+            Some(s) if s.tab == "usage" => s.top = go(s.top.min(last), by, last),
+            Some(s) if s.edit.is_none() => (s.sure, s.on) = (false, go(s.on, by.div_ceil(3), s.rows.len().saturating_sub(1))),
+            _ => {}
         }
     }
 
@@ -351,11 +410,11 @@ impl App {
                 if self.question.is_some() { return self.answer(Some(text)) }
                 if let Some(done) = self.command(&text) { return done }
                 self.write(String::new());
-                (self.back, self.top) = (None, None);
+                self.back = None;
                 return Some(Act::Send(json!({"ask": Ask { text, from: Front::Cli, cwd: cwd.map(Path::to_path_buf), local: self.private }})));
             }
             KeyCode::Esc if self.busy() => return Some(Act::Send(json!({"stop": true}))),
-            KeyCode::Esc => { (self.back, self.help) = (None, false); self.write(String::new()) }
+            KeyCode::Esc => { self.back = None; self.write(String::new()) }
             KeyCode::Char('o') if ctrl => self.choose(),
             KeyCode::Char('p') if ctrl => self.private = !self.private,
             KeyCode::Char('a') if ctrl => self.at = 0,
@@ -363,10 +422,10 @@ impl App {
             KeyCode::Char('u') if ctrl => self.cut(0, self.at),
             KeyCode::Char('w') if ctrl => self.cut(self.word(), self.at),
             KeyCode::Char(c) if !ctrl => self.insert(c.encode_utf8(&mut [0; 4])),
-            KeyCode::Backspace => self.cut(self.step(false), self.at),
-            KeyCode::Delete => { let to = self.step(true); self.cut(self.at, to) }
-            KeyCode::Left => self.at = self.step(false),
-            KeyCode::Right => self.at = self.step(true),
+            KeyCode::Backspace => self.cut(self.hop(false), self.at),
+            KeyCode::Delete => { let to = self.hop(true); self.cut(self.at, to) }
+            KeyCode::Left => self.at = self.hop(false),
+            KeyCode::Right => self.at = self.hop(true),
             KeyCode::Home => self.at = 0,
             KeyCode::End => self.at = self.input.len(),
             KeyCode::Up if self.question.is_none() && self.shelf.is_none() => self.recall(true),
@@ -387,36 +446,6 @@ impl App {
         match self.state { Some(State::Looking) => ("▮ ▮", "Looking", INK), Some(State::Acting) => ("▬ ▬", "Working", INK), _ => ("▀ ▀", "Thinking", INK) }
     }
 
-    fn lines(&self, room: usize) -> Vec<Line<'static>> {
-        let mut out = vec![];
-        if self.turns.is_empty() && !self.help {
-            let (eyes, _, ink) = self.face();
-            out.push(Line::from("╭─────╮").fg(ink));
-            out.push(Line::from(vec![Span::raw(format!("│ {eyes} │  ")).fg(ink), Span::raw("Lupa").bold()]));
-            for (i, row) in wrap("Ask for anything on this desktop, or type / for commands", room.saturating_sub(9)).into_iter().enumerate() {
-                out.push(Line::from(vec![Span::raw(if i == 0 { "╰─────╯  " } else { "         " }).fg(ink), Span::raw(row).dark_gray()]));
-            }
-        }
-        for t in &self.turns {
-            if !out.is_empty() { out.push(Line::default()) }
-            for (i, row) in wrap(&t.text, room.saturating_sub(2)).into_iter().enumerate() {
-                out.push(Line::from(vec![Span::raw(if i > 0 { "  " } else if t.voice { "♪ " } else { "› " }).fg(INK), Span::raw(row).bold()]));
-            }
-            for note in &t.notes { out.extend(wrap(note, room.saturating_sub(4)).into_iter().enumerate().map(|(i, row)| if i == 0 { format!("  ● {row}") } else { format!("    {row}") }).map(|row| Line::from(row).dark_gray())) }
-            if !t.reply.trim().is_empty() { out.extend(wrap(t.reply.trim(), room.saturating_sub(2)).into_iter().map(|row| Line::from(format!("  {row}")))) }
-            else if t.end == Some(End::Completed) { out.push(Line::from("  Done").fg(Color::Green)) }
-            if let Some((word, ink)) = ending(t.end) { out.push(Line::from(format!("  {word}")).fg(ink)) }
-        }
-        if self.help {
-            if !out.is_empty() { out.push(Line::default()) }
-            let row = |name: String, what: &str| Line::from(vec![Span::raw(format!("  {name:<16}")).fg(INK), Span::raw(what.to_string())]);
-            out.extend(COMMANDS.iter().map(|c| row(format!("/{}", c.0), c.1)));
-            out.push(Line::default());
-            out.extend(KEYS.iter().map(|k| row(k.0.into(), k.1)));
-        }
-        out
-    }
-
     fn shelving(&self, s: &Shelf, room: usize) -> (Vec<Line<'static>>, (usize, usize)) {
         let (mut out, mut spot) = (vec![], (0, 0));
         for (i, r) in s.rows.iter().enumerate() {
@@ -434,15 +463,22 @@ impl App {
         (out, spot)
     }
 
-    fn popup(&self, f: &mut Frame, above: Rect, title: &str, rows: Vec<String>, on: usize) {
-        let area = f.area();
+    fn choices(&self) -> Option<(&'static str, Vec<String>, usize)> {
+        if let Some(on) = self.menu { return Some((" Model ", self.models.iter().map(|m| format!("{} {m}", if *m == self.model { "●" } else { " " })).collect(), on)) }
+        let found = self.matches();
+        (!found.is_empty()).then(|| (" Commands ", found.iter().map(|c| format!("/{:<9}{}", c.0, c.1)).collect(), self.pick.min(found.len() - 1)))
+    }
+
+    fn popup(&self, buf: &mut Buffer, above: Rect) {
+        let Some((title, rows, on)) = self.choices() else { return };
+        let area = buf.area;
         let wide = (rows.iter().map(|r| width(r)).max().unwrap_or(0) as u16 + 4).max(12).min(area.width);
         let high = (rows.len() as u16 + 2).min(above.y.max(3)).min(area.height);
         let spot = Rect { x: area.x, y: above.y.saturating_sub(high), width: wide, height: high };
         let from = (on + 1).saturating_sub(high.saturating_sub(2) as usize);
         let list: Vec<Line> = rows.into_iter().enumerate().skip(from).map(|(i, r)| { let row = Line::from(format!(" {r} ")); if i == on { row.reversed() } else { row } }).collect();
-        f.render_widget(Clear, spot);
-        f.render_widget(Paragraph::new(list).block(Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(INK)).title(title.to_string())), spot);
+        Clear.render(spot, buf);
+        Paragraph::new(list).block(Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(INK)).title(title)).render(spot, buf);
     }
 
     fn asking(&self, room: usize) -> Vec<Line<'static>> {
@@ -459,29 +495,88 @@ impl App {
         out
     }
 
+    fn tall(&self, wide: u16) -> u16 {
+        let room = wide.saturating_sub(4) as usize;
+        let ask = self.asking(room).len() as u16;
+        rows(&self.input, self.at, room.saturating_sub(1)).0.len().min(LONGEST) as u16 + 3 + if ask > 0 { ask + 2 } else { 0 }
+    }
+
+    fn page(&mut self, wide: u16, high: u16, floor: usize) -> (Vec<paper::Row>, Buffer, Option<Position>) {
+        let inner = wide.saturating_sub(2) as usize;
+        let dock = self.tall(wide).min(high) as usize;
+        let gap = usize::from(high as usize > dock + 1);
+        let room = high as usize - dock - gap;
+        let turns: Vec<_> = self.turns.iter().enumerate().skip(self.done).map(|(i, t)| {
+            let mut lines = if i > 0 { vec![Line::default()] } else { vec![] };
+            lines.extend(t.lines(inner));
+            (lines, t.settled())
+        }).collect();
+        if self.wide != inner {
+            let mut sum = 0;
+            if self.part > 0 { self.part = turns.first().map_or(0, |(lines, _)| lines.iter().take_while(|l| { sum += solid(l); sum <= self.mark }).count()) }
+            self.wide = inner;
+        }
+        let live: usize = turns.iter().map(|t| t.0.len()).sum::<usize>() - self.part;
+        let (mut over, mut moving, mut past, mut rest) = (live.saturating_sub(room), true, vec![], vec![]);
+        for (lines, settled) in turns {
+            let (all, from) = (lines.len(), if moving { self.part.min(lines.len()) } else { 0 });
+            let go = if moving { over.min((all - usize::from(!settled)).saturating_sub(from)) } else { 0 };
+            let mut lines = lines.into_iter().skip(from);
+            for line in lines.by_ref().take(go) { self.mark += solid(&line); past.push(line) }
+            rest.extend(lines);
+            over -= go;
+            if !moving { continue }
+            if settled && from + go == all { (self.done, self.part, self.mark) = (self.done + 1, 0, 0) } else { (self.part, moving) = (from + go, false) }
+        }
+        rest.drain(..rest.len().saturating_sub(room));
+        let list = self.choices().map_or(0, |c| c.1.len() + 2).min(room);
+        let all = (rest.len().max(list) + gap + dock).max(floor.saturating_sub(past.len())).min(high as usize) as u16;
+        let mut buf = Buffer::empty(Rect::new(0, 0, wide, all));
+        Paragraph::new(rest).render(Rect::new(1.min(wide), 0, inner as u16, all - dock as u16), &mut buf);
+        let spot = self.base(&mut buf, Rect::new(0, all - dock as u16, wide, dock as u16));
+        (paper::sheet(past, wide), buf, spot)
+    }
+
+    fn leave(&mut self, paper: &mut Paper, wide: u16) -> String {
+        let inner = wide.saturating_sub(2) as usize;
+        let mut rest = vec![];
+        for (i, t) in self.turns.iter_mut().enumerate().skip(self.done) {
+            t.shown = usize::MAX;
+            if i > 0 { rest.push(Line::default()) }
+            rest.extend(t.lines(inner));
+        }
+        let past = paper::sheet(rest.into_iter().skip(self.part).collect(), wide);
+        paper.write(past, vec![paper::Row::default()], Some((0, 0)))
+    }
+
     fn draw(&mut self, f: &mut Frame) {
         let area = f.area();
+        let below = self.tall(area.width).min(area.height);
+        let [talk, base] = Layout::vertical([Constraint::Min(0), Constraint::Length(below)]).areas(area);
+        let inner = talk.width.saturating_sub(2) as usize;
+        let Some(s) = &self.shelf else { return };
+        let (lines, (from, to)) = if s.tab == "usage" && s.ready && s.said.is_empty() { (usage::lines(&s.usage, s.days, inner), (s.top, s.top)) } else { self.shelving(s, inner) };
+        let high = talk.height as usize;
+        let last = lines.len().saturating_sub(high);
+        let top = if s.tab == "usage" { from } else { to.saturating_sub(high).min(from) }.min(last);
+        self.seen = (lines.len(), high);
+        let shown: Vec<Line> = lines.into_iter().skip(top).take(high).collect();
+        f.render_widget(Paragraph::new(shown), Rect { x: talk.x + 1, width: inner as u16, ..talk });
+        if last > 0 {
+            let mut bar = ScrollbarState::new(last + 1).position(top).viewport_content_length(high);
+            Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).track_symbol(None).thumb_symbol("▐").thumb_style(Style::new().fg(Color::DarkGray)).render(talk, f.buffer_mut(), &mut bar);
+        }
+        if let Some(spot) = self.base(f.buffer_mut(), base) { f.set_cursor_position(spot) }
+    }
+
+    fn base(&self, buf: &mut Buffer, area: Rect) -> Option<Position> {
         let room = area.width.saturating_sub(4) as usize;
         let ask = self.asking(room);
         let (typed, spot) = rows(&self.input, self.at, room.saturating_sub(1));
         let tall = typed.len().min(LONGEST);
-        let [talk, question, field, foot] = Layout::vertical([Constraint::Min(1), Constraint::Length(if ask.is_empty() { 0 } else { ask.len() as u16 + 2 }), Constraint::Length(tall as u16 + 2), Constraint::Length(1)]).areas(area);
-
-        let inner = talk.width.saturating_sub(2) as usize;
-        let (lines, held) = match &self.shelf { Some(s) if s.tab == "usage" && s.ready && s.said.is_empty() => (usage::lines(&s.usage, s.days, inner), Some((s.top, s.top))), Some(s) => { let (l, at) = self.shelving(s, inner); (l, Some(at)) } None => (self.lines(inner), None) };
-        self.seen = (lines.len(), talk.height as usize);
-        let last = lines.len().saturating_sub(talk.height as usize);
-        let top = match (held, &self.shelf) { (Some((from, _)), Some(s)) if s.tab == "usage" => from, (Some((from, to)), _) => to.saturating_sub(talk.height as usize).min(from), _ => self.top.unwrap_or(last) }.min(last);
-        let shown: Vec<Line> = lines.into_iter().skip(top).take(talk.height as usize).collect();
-        let gap = if held.is_some() { 0 } else { talk.height.saturating_sub(shown.len() as u16) };
-        f.render_widget(Paragraph::new(shown), Rect { x: talk.x + 1, y: talk.y + gap, width: talk.width.saturating_sub(2), height: talk.height - gap });
-        if last > 0 {
-            let mut bar = ScrollbarState::new(last + 1).position(top).viewport_content_length(talk.height as usize);
-            f.render_stateful_widget(Scrollbar::new(ScrollbarOrientation::VerticalRight).begin_symbol(None).end_symbol(None).track_symbol(None).thumb_symbol("▐").thumb_style(Style::new().fg(Color::DarkGray)), talk, &mut bar);
-        }
-
+        let [question, field, foot] = Layout::vertical([Constraint::Length(if ask.is_empty() { 0 } else { ask.len() as u16 + 2 }), Constraint::Length(tall as u16 + 2), Constraint::Length(1)]).areas(area);
         let frame = |ink| Block::bordered().border_type(BorderType::Rounded).border_style(Style::new().fg(ink));
-        if !ask.is_empty() { f.render_widget(Paragraph::new(ask).block(frame(Color::Yellow).padding(ratatui::widgets::Padding::horizontal(1))), question) }
+        if !ask.is_empty() { Paragraph::new(ask).block(frame(Color::Yellow).padding(Padding::horizontal(1))).render(question, buf) }
 
         let (face, word, ink) = self.face();
         let secs = self.since.filter(|_| self.busy() && self.question.is_none()).map_or(0, |t| t.elapsed().as_secs());
@@ -491,13 +586,11 @@ impl App {
         let from = (spot.1 + 1).saturating_sub(tall);
         let body: Vec<Line> = if self.input.is_empty() { vec![Line::from(if picks { "Arrows to choose, Enter to answer, Esc for no" } else if self.question.is_some() { "Type the answer" } else if let Some(s) = &self.shelf { if s.tab == "usage" { "Left and Right change the time" } else { "Type to search" } } else { "Ask Lupa" }).dark_gray()] }
             else { typed.into_iter().skip(from).take(tall).map(Line::from).collect() };
-        f.render_widget(Paragraph::new(body).block(frame(if picks { Color::DarkGray } else { ink }).padding(ratatui::widgets::Padding::horizontal(1)).title(Line::from(title).fg(ink).bold())), field);
-        if !picks && self.menu.is_none() && self.shelf.as_ref().is_none_or(|s| s.tab != "usage") { f.set_cursor_position(Position::new((field.x + 2 + spot.0 as u16).min(field.right().saturating_sub(2)), field.y + 1 + (spot.1 - from) as u16)) }
+        Paragraph::new(body).block(frame(if picks { Color::DarkGray } else { ink }).padding(Padding::horizontal(1)).title(Line::from(title).fg(ink).bold())).render(field, buf);
 
         let mut left = vec![Span::raw(format!(" {}", self.model)).fg(INK)];
         if self.private { left.push(Span::raw("  private").fg(Color::Yellow)) } else if self.local { left.push(Span::raw(if self.loaded { "  local, loaded" } else { "  local" }).dark_gray()) }
         if self.tokens > 0 { left.push(Span::raw(format!("  {} tokens today", self.tokens)).dark_gray()) }
-        if self.top.is_some() { left.push(Span::raw("  PgDn for newer").fg(Color::Yellow)) }
         if let Some(s) = &self.shelf {
             let words = if s.sure { "^X again to forget it for good" } else if s.edit.is_some() { "Enter save  Esc back" } else { match s.tab { "memory" => "^K keep  ^R correct  ^X forget  Esc close", "history" => "Enter ask again  ^K keep  ^X forget  Esc close", _ => "Up/Down scroll  Esc close" } };
             left = vec![Span::raw(format!(" {words}")).fg(if s.sure { Color::Red } else { Color::DarkGray })];
@@ -505,15 +598,12 @@ impl App {
         }
         let foot_line = if self.error.is_empty() { Line::from(left) } else { Line::from(format!(" {}", clean(&self.error).replace('\n', " "))).red() };
         let keys = Line::from(if self.shelf.is_some() { "" } else if self.busy() { "Esc stop  ^C quit " } else { "/ commands  ^C quit " }).dark_gray();
-        if foot_line.width() + keys.width() < foot.width as usize { f.render_widget(Paragraph::new(keys).right_aligned(), foot) }
-        f.render_widget(Paragraph::new(foot_line), foot);
+        if foot_line.width() + keys.width() < foot.width as usize { Paragraph::new(keys).right_aligned().render(foot, buf) }
+        Paragraph::new(foot_line).render(foot, buf);
 
-        let found = self.matches();
-        if let Some(on) = self.menu {
-            self.popup(f, field, " Model ", self.models.iter().map(|m| format!("{} {m}", if *m == self.model { "●" } else { " " })).collect(), on);
-        } else if !found.is_empty() {
-            self.popup(f, field, " Commands ", found.iter().map(|c| format!("/{:<9}{}", c.0, c.1)).collect(), self.pick.min(found.len() - 1));
-        }
+        self.popup(buf, field);
+        if picks || self.menu.is_some() || self.shelf.as_ref().is_some_and(|s| s.tab == "usage") { return None }
+        Some(Position::new((field.x + 2 + spot.0 as u16).min(field.right().saturating_sub(2)), field.y + 1 + (spot.1 - from) as u16))
     }
 }
 
@@ -553,16 +643,46 @@ async fn list(desk: &Client, tab: &str, query: &str, days: u32) -> Result<Found,
     serde_json::from_value(v["rows"].clone()).map(Found::Rows).map_err(|e| e.to_string())
 }
 
-async fn drive<B: Backend>(term: &mut Terminal<B>, sock: &Path, link: Link, private: bool) -> anyhow::Result<()> where B::Error: Send + Sync + 'static {
+fn show(app: &mut App, paper: &mut Paper, wide: u16, high: u16) -> String {
+    let mut out = if std::mem::take(&mut app.wipe) { paper.clear().to_string() } else { String::new() };
+    let (past, buf, spot) = app.page(wide, high, paper.floor());
+    out.push_str(&paper.write(past, paper::rows(&buf), spot.map(|p| (p.x as usize, p.y as usize))));
+    out
+}
+
+fn print(text: &str) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes())?;
+    out.flush()
+}
+
+async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
+    let (mut wide, mut high) = size()?;
+    let (x, y) = cursor::position().unwrap_or((0, high.saturating_sub(1)));
+    if x > 0 { print("\r\n")? }
+    let mut paper = Paper::new((y as usize + usize::from(x > 0)).min(high.saturating_sub(1) as usize), high as usize);
+    let mut full = None;
     let (tx, mut keys) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || while let Ok(e) = event::read() { if tx.send(e).is_err() { break } });
     let (found, mut lists) = tokio::sync::mpsc::unbounded_channel();
     let desk = Client::new(dome_core::runtime_dir().with_file_name("yudaemond.sock"));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut frame = tokio::time::interval(FRAME);
+    frame.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut moved: Option<tokio::time::Instant> = None;
     let cwd = std::env::current_dir().ok();
-    let (mut app, mut link) = (App { private, ..Default::default() }, Some(link));
+    let (mut app, mut link) = (App::fresh(private), Some(link));
     loop {
-        term.draw(|f| app.draw(f))?;
+        if app.shelf.is_some() {
+            if full.is_none() {
+                execute!(std::io::stdout(), EnterAlternateScreen, Print("\x1b[?1007h"))?;
+                full = Some(Terminal::new(CrosstermBackend::new(std::io::stdout()))?);
+            }
+            if let Some(term) = &mut full { term.draw(|f| app.draw(f))?; }
+        } else {
+            if full.take().is_some() { execute!(std::io::stdout(), LeaveAlternateScreen)? }
+            if moved.is_none() { print(&show(&mut app, &mut paper, wide, high))? }
+        }
         let mut act = None;
         tokio::select! {
             key = keys.recv() => match key {
@@ -572,19 +692,28 @@ async fn drive<B: Backend>(term: &mut Terminal<B>, sock: &Path, link: Link, priv
                     if app.shelf.as_ref().is_some_and(|s| s.edit.is_none()) { act = app.list() }
                 },
                 Some(event::Event::Key(k)) if k.kind != KeyEventKind::Release => act = app.key(k, cwd.as_deref()),
-                Some(event::Event::Mouse(m)) => match m.kind { MouseEventKind::ScrollUp => app.wheel(true), MouseEventKind::ScrollDown => app.wheel(false), _ => {} },
+                Some(event::Event::Resize(..)) => moved = Some(tokio::time::Instant::now() + STILL),
                 Some(_) => {}
             },
             Some((asked, got)) = lists.recv() => app.fill(asked, got),
             _ = tick.tick(), if app.busy() => {}
+            _ = frame.tick(), if app.behind() => app.step(),
+            _ = async { tokio::time::sleep_until(moved.unwrap()).await }, if moved.is_some() => {
+                moved = None;
+                (wide, high) = size()?;
+                paper.resize(wide as usize, high as usize);
+            }
             line = hear(&mut link) => match line {
                 Some(l) => if let Ok(e) = serde_json::from_str(&l) { app.apply(e) },
-                None => { link = None; app.lost() }
+                None => { link = None; app.lost(End::Failed) }
             },
         }
         match act {
             None => {}
-            Some(Act::Quit) => return Ok(()),
+            Some(Act::Quit) => {
+                if full.take().is_some() { execute!(std::io::stdout(), LeaveAlternateScreen)? }
+                return Ok(print(&app.leave(&mut paper, wide))?);
+            }
             Some(Act::Send(v)) => if let Err(e) = deliver(sock, &mut link, &v).await {
                 app.error = e.to_string();
                 if let Some(text) = v["ask"]["text"].as_str() { app.write(text.into()) }
@@ -602,11 +731,13 @@ async fn drive<B: Backend>(term: &mut Terminal<B>, sock: &Path, link: Link, priv
 
 pub async fn run(sock: &Path, private: bool) -> anyhow::Result<()> {
     let link = Link::open(sock).await?;
-    let mut term = ratatui::try_init()?;
-    let _ = execute!(std::io::stdout(), EnableBracketedPaste, Print(MOUSE.0));
-    let r = drive(&mut term, sock, link, private).await;
-    let _ = execute!(std::io::stdout(), Print(MOUSE.1), DisableBracketedPaste);
-    ratatui::restore();
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| { ratatui::restore(); hook(p) }));
+    enable_raw_mode()?;
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    let r = drive(sock, link, private).await;
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste, cursor::Show);
+    disable_raw_mode()?;
     r
 }
 
@@ -620,9 +751,72 @@ mod tests {
     fn hold(app: &mut App, c: char) -> Option<Act> { app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL), None) }
     fn typed(app: &mut App, text: &str) { for c in text.chars() { press(app, KeyCode::Char(c)); } }
     fn screen(app: &mut App, w: u16, h: u16) -> String {
+        if app.shelf.is_none() { let mut term = Term::new(w as usize, h as usize); term.feed(&show(app, &mut Paper::new(0, h as usize), w, h)); return term.all().join("\n") }
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| app.draw(f)).unwrap();
         t.backend().to_string()
+    }
+    fn caught(app: &mut App) { while app.behind() { app.step() } }
+    fn notes(t: &Turn) -> Vec<&str> { t.parts.iter().filter_map(|p| if let Part::Note(n) = p { Some(n.as_str()) } else { None }).collect() }
+
+    struct Term { w: usize, h: usize, past: Vec<Vec<char>>, grid: Vec<Vec<char>>, x: usize, y: usize, shows: bool, sync: bool }
+
+    impl Term {
+        fn new(w: usize, h: usize) -> Self { Self { w, h, past: vec![], grid: vec![vec![]; h], x: 0, y: 0, shows: true, sync: false } }
+        fn all(&self) -> Vec<String> { self.past.iter().chain(&self.grid).map(|r| r.iter().filter(|c| **c != '\0').collect::<String>().trim_end().to_string()).collect() }
+        fn feed(&mut self, s: &str) {
+            let mut it = s.chars().peekable();
+            while let Some(c) = it.next() {
+                match c {
+                    '\x1b' => {
+                        assert_eq!(it.next(), Some('['));
+                        let mut arg = String::new();
+                        let end = loop { let c = it.next().unwrap(); if c.is_ascii_alphabetic() { break c } arg.push(c) };
+                        let n = arg.parse().unwrap_or(1);
+                        match (end, arg.as_str()) {
+                            ('A', _) => self.y = self.y.saturating_sub(n),
+                            ('C', _) => { self.x += n; assert!(self.x < self.w.max(1)) }
+                            ('H', _) => (self.x, self.y) = (0, 0),
+                            ('K', "2") => self.grid[self.y].clear(),
+                            ('J', "2") => for r in &mut self.grid { r.clear() },
+                            ('J', "") => { assert_eq!(self.x, 0); for r in &mut self.grid[self.y..] { r.clear() } }
+                            ('m', _) => {}
+                            (c @ ('h' | 'l'), "?2026") => self.sync = c == 'h',
+                            (c @ ('h' | 'l'), "?25") => self.shows = c == 'h',
+                            ('h' | 'l', "?7") => {}
+                            other => panic!("{other:?}"),
+                        }
+                    }
+                    '\r' => self.x = 0,
+                    '\n' => if self.y + 1 < self.h { self.y += 1 } else { let r = self.grid.remove(0); self.past.push(r); self.grid.push(vec![]) },
+                    c => {
+                        assert!(self.sync && c >= ' ');
+                        let row = &mut self.grid[self.y];
+                        while row.len() < self.x { row.push(' ') }
+                        row.truncate(self.x);
+                        row.push(c);
+                        for _ in 1..width(c.encode_utf8(&mut [0; 4])) { row.push('\0') }
+                        self.x = row.len();
+                        assert!(self.x <= self.w, "a row is never wider than the terminal");
+                    }
+                }
+            }
+        }
+        fn resize(&mut self, w: usize, h: usize) {
+            let (at, mut spot, mut rows) = (self.past.len() + self.y, 0, vec![]);
+            for (i, r) in self.past.drain(..).chain(self.grid.drain(..)).enumerate() {
+                if i == at { spot = rows.len() + self.x / w }
+                let mut r = r;
+                while r.last() == Some(&' ') { r.pop(); }
+                if r.is_empty() { rows.push(r) } else { rows.extend(r.chunks(w).map(<[char]>::to_vec)) }
+            }
+            while rows.len() > spot + 1 && rows.last().is_some_and(Vec::is_empty) { rows.pop(); }
+            let cut = rows.len().saturating_sub(h).min(spot);
+            self.grid = rows.split_off(cut);
+            self.past = rows;
+            self.grid.resize(h, vec![]);
+            (self.x, self.y, self.w, self.h) = (self.x % w, spot - cut, w, h);
+        }
     }
     fn started() -> App {
         let mut a = App::default();
@@ -639,14 +833,17 @@ mod tests {
         let mut a = started();
         a.apply(Event::Status { text: "reading mail".into() });
         a.apply(Event::Status { text: "say".into() });
-        assert_eq!(a.turns[0].notes, ["reading mail"]);
+        assert_eq!(notes(&a.turns[0]), ["reading mail"]);
         a.apply(Event::Reply { text: "Sen".into(), done: false, at: None });
         a.apply(Event::Reply { text: "t.".into(), done: false, at: None });
+        caught(&mut a);
         let s = screen(&mut a, 60, 14);
         for part in ["› send it", "reading mail", "Sent.", "Thinking", "Esc stop"] { assert!(s.contains(part), "{part} in {s}") }
+        a.apply(Event::Reply { text: "Sent. Bye.".into(), done: true, at: None });
         a.apply(Event::End { id: 1, end: End::Failed, text: "No mail app.".into() });
+        caught(&mut a);
         let s = screen(&mut a, 60, 14);
-        assert!(s.contains("No mail app.") && s.contains("failed") && !s.contains("Sent."), "{s}");
+        assert!(s.contains("No mail app.") && s.contains("failed") && s.matches("Sent.").count() == 1, "{s}");
     }
 
     #[test]
@@ -666,7 +863,7 @@ mod tests {
         press(&mut a, KeyCode::Left);
         assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"confirm": {"id": 8, "yes": true, "text": "Friday"}}))));
         a.apply(Event::Answered { id: 8, yes: true, text: "Friday".into() });
-        assert!(a.question.is_none() && a.turns[0].notes == ["Send it to Ana? Friday"]);
+        assert!(a.question.is_none() && notes(&a.turns[0]) == ["Send it to Ana? Friday"]);
     }
 
     #[test]
@@ -708,7 +905,7 @@ mod tests {
         a.apply(Event::Session { session: "s2".into(), turns: vec![] });
         a.apply(Event::Ask { id: 1, from: Front::Voice, text: "second".into() });
         a.apply(Event::End { id: 1, end: End::Completed, text: "Two.".into() });
-        assert_eq!((a.turns.len(), a.turns[0].reply.as_str(), a.turns[1].reply.as_str()), (2, "", "Two."), "a new session keeps the old one on screen");
+        assert_eq!((a.turns.len(), &a.turns[0].parts[..], &a.turns[1].parts[..]), (2, &[][..], &[Part::Said("Two.".into())][..]), "a new session keeps the old one on screen");
         press(&mut a, KeyCode::Up);
         press(&mut a, KeyCode::Up);
         assert_eq!(a.input, "send it");
@@ -721,23 +918,16 @@ mod tests {
     fn a_lost_agent_ends_the_turn_and_drops_its_question() {
         let mut a = started();
         a.apply(confirm(1, &[], false));
-        a.lost();
+        a.lost(End::Failed);
         assert!(!a.busy() && a.question.is_none());
     }
 
     #[test]
-    fn long_text_wraps_and_scrolls() {
+    fn long_text_wraps() {
         assert_eq!(wrap("one two three", 7), ["one two", "three"]);
         assert_eq!(wrap("abcdefgh", 3), ["abc", "def", "gh"]);
         assert_eq!(wrap("界界界", 4), ["界界", "界"]);
         assert_eq!(rows("abc\n", 4, 3).1, (0, 1));
-        let mut a = started();
-        a.apply(Event::Reply { text: (0..80).map(|i| format!("line {i}\n")).collect(), done: true, at: None });
-        assert!(screen(&mut a, 40, 20).contains("line 79"));
-        press(&mut a, KeyCode::PageUp);
-        assert!(!screen(&mut a, 40, 20).contains("line 79"));
-        for _ in 0..9 { press(&mut a, KeyCode::PageDown); }
-        assert!(a.top.is_none());
     }
 
     #[test]
@@ -761,7 +951,7 @@ mod tests {
 
     #[test]
     fn a_narrow_welcome_wraps_and_an_error_is_said_once() {
-        let mut a = App::default();
+        let mut a = App::fresh(false);
         let s = screen(&mut a, 40, 14);
         for word in ["anything", "desktop", "commands"] { assert!(s.contains(word), "{word} in {s}") }
         a.browse("memory", "");
@@ -817,23 +1007,92 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_scrolls_what_is_shown() {
-        let mut a = started();
-        a.apply(Event::Reply { text: (0..80).map(|i| format!("line {i}\n")).collect(), done: true, at: None });
-        screen(&mut a, 40, 20);
-        a.wheel(true);
-        assert!(!screen(&mut a, 40, 20).contains("line 79") && screen(&mut a, 40, 20).contains("line 76"));
-        a.wheel(false);
-        assert!(a.top.is_none(), "the end follows new text again");
-        a.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL), None);
-        assert!(screen(&mut a, 40, 20).contains("send it"));
+    fn lists_scroll_by_page() {
+        let mut a = App::default();
         a.browse("history", "");
         a.fill(a.asks, Ok(Found::Rows((0..30).map(|i| Row { id: i, title: format!("ask {i}"), ..Default::default() }).collect())));
         screen(&mut a, 40, 20);
-        a.wheel(false);
-        assert_eq!(a.shelf.as_ref().unwrap().on, 1);
         press(&mut a, KeyCode::PageDown);
         assert!(a.shelf.as_ref().unwrap().on > 3);
+        a.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL), None);
+        assert_eq!(a.shelf.as_ref().unwrap().on, 0);
+    }
+
+    #[test]
+    fn the_log_is_written_once_and_in_order() {
+        let mut seed = 7u64;
+        let mut roll = move |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };
+        for round in 0..60 {
+            let (w, h) = (24 + roll(60) as u16, 6 + roll(24) as u16);
+            let mut term = Term::new(w as usize, h as usize);
+            let start = roll(h as u64) as usize;
+            for i in 0..start { term.feed(&format!("\x1b[?2026hold {i}\r\n\x1b[?2026l")) }
+            let (mut a, mut paper) = (App::fresh(false), Paper::new(start, h as usize));
+            a.apply(Event::Session { session: "s".into(), turns: vec![] });
+            let mut word = 0;
+            for id in 0..4 {
+                a.apply(Event::Ask { id, from: Front::Cli, text: format!("ask{id}.") });
+                for _ in 0..roll(40) {
+                    match roll(8) {
+                        0 => { word += 1; a.apply(Event::Status { text: format!("w{word}. note") }) }
+                        1 => a.apply(confirm(9, &["One", "Two"], false)),
+                        2 => a.settle(),
+                        3 => a.insert("/"),
+                        4 => a.write(String::new()),
+                        _ => a.apply(Event::Reply { text: (0..roll(9)).map(|i| { word += 1; format!("w{word}.{}", if i % 3 == 2 { "\n" } else { " " }) }).collect(), done: false, at: None }),
+                    }
+                    a.step();
+                    term.feed(&show(&mut a, &mut paper, w, h));
+                    assert!(!term.sync && term.all().iter().filter(|r| r.contains("╰") && r.contains("╯") && r.len() > 40).count() < 5);
+                }
+                a.settle();
+                word += 1;
+                a.apply(Event::End { id, end: End::Completed, text: format!("w{word}. end") });
+            }
+            term.feed(&a.leave(&mut paper, w));
+            let all = term.all().join(" ");
+            let said: Vec<&str> = all.split_whitespace().filter(|s| s.ends_with('.') && (s.starts_with('w') || s.starts_with("ask"))).collect();
+            let words: Vec<usize> = said.iter().filter_map(|s| s.strip_prefix('w')?.trim_end_matches('.').parse().ok()).collect();
+            assert_eq!(words, (1..=word).collect::<Vec<_>>(), "round {round} at {w}x{h}\n{}", term.all().join("\n"));
+            assert_eq!(said.iter().filter(|s| s.starts_with("ask")).count(), 4);
+            assert_eq!(all.matches("old ").count(), start, "what was in the terminal stays");
+            assert!(!all.contains("Ready") && !all.contains("Ask Lupa"), "the box leaves with it\n{all}");
+        }
+    }
+
+    #[test]
+    fn a_resize_loses_nothing() {
+        for (w, h) in [(40, 20), (100, 20), (61, 9), (30, 40), (80, 30)] {
+            let (mut a, mut paper, mut term) = (App::fresh(false), Paper::new(0, 20), Term::new(80, 20));
+            a.apply(Event::Ask { id: 1, from: Front::Cli, text: "go".into() });
+            a.apply(Event::Reply { text: (0..150).map(|i| format!("w{i}. ")).collect(), done: false, at: None });
+            caught(&mut a);
+            term.feed(&show(&mut a, &mut paper, 80, 20));
+            term.resize(w, h);
+            paper.resize(w, h);
+            a.apply(Event::Reply { text: (150..300).map(|i| format!("w{i}. ")).collect(), done: false, at: None });
+            caught(&mut a);
+            term.feed(&show(&mut a, &mut paper, w as u16, h as u16));
+            term.feed(&a.leave(&mut paper, w as u16));
+            let all = format!("{} ", term.all().join(" "));
+            for i in 0..300 { assert!(all.contains(&format!("w{i}. ")), "w{i} is gone at {w}x{h}\n{}", term.all().join("\n")) }
+            assert_eq!(all.matches("Thinking").count(), 0, "{w}x{h}\n{}", term.all().join("\n"));
+        }
+    }
+
+    #[test]
+    fn text_flows_in_and_nothing_is_drawn_twice() {
+        let (mut a, mut paper) = (started(), Paper::new(0, 20));
+        a.apply(Event::Reply { text: "x".repeat(400), done: false, at: None });
+        assert!(!show(&mut a, &mut paper, 100, 20).contains('x'));
+        assert_eq!(show(&mut a, &mut paper, 100, 20), "", "the same frame writes nothing");
+        a.step();
+        assert_eq!(show(&mut a, &mut paper, 100, 20).matches('x').count(), 50);
+        a.step();
+        let next = show(&mut a, &mut paper, 100, 20);
+        assert!(next.matches('x').count() == 94 && !next.contains("Thinking"), "only the changed row is written");
+        for _ in 0..40 { a.step() }
+        assert!(!a.behind());
     }
 
     #[test]
@@ -846,9 +1105,9 @@ mod tests {
         let s = screen(&mut a, 80, 16);
         for part in ["10.0K", "75% finished", "$0.50", "Tokens by day"] { assert!(s.contains(part), "{part} in {s}") }
         assert!(!s.contains("tiny"));
-        for _ in 0..9 { a.wheel(false); screen(&mut a, 80, 16); }
+        for _ in 0..27 { press(&mut a, KeyCode::Down); screen(&mut a, 80, 16); }
         assert!(screen(&mut a, 80, 16).contains("tiny"));
-        a.wheel(true);
+        press(&mut a, KeyCode::Up);
         assert!(a.shelf.as_ref().unwrap().top > 0);
         assert_eq!(press(&mut a, KeyCode::Right), Some(Act::List));
         assert_eq!((a.shelf.as_ref().unwrap().days, a.shelf.as_ref().unwrap().top), (30, 0));
