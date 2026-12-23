@@ -592,11 +592,6 @@ QtObject {
 
 	// agent panel
 	readonly property var agentFaceSize: settings.agentFaceSize
-	readonly property var agentMorphMs: settings.agentMorphMs
-	readonly property var agentBlinkOpenMs: settings.agentBlinkOpenMs
-	readonly property var agentBlinkCloseMs: settings.agentBlinkCloseMs
-	readonly property var agentOpenMs: settings.agentOpenMs
-	readonly property var agentSpinMs: settings.agentSpinMs
 	readonly property var agentPanelWidth: settings.agentPanelWidth
 	readonly property var agentRingSize: settings.agentRingSize
 	readonly property var agentRingWidth: settings.agentRingWidth

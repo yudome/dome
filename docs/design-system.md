@@ -59,7 +59,7 @@ Shared: `spacing` 12, `gapsIn` 4, `gapsOut` 8, `rowHeight`, `rowInset`, `panelPa
 
 ### Motion
 
-Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 160, `windowStepMs`, `scrollbarFadeMs` 200, `scrollbarIdleMs` 900, `confirmMs` 5000, `barFadeMs`, `barSlideMs`, `workspaceMorphMs`, `agentMorphMs`, `stepBarMs`. No local durations; the `shell-checks` test rejects radius and duration literals.
+Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 160, `windowStepMs`, `scrollbarFadeMs` 200, `scrollbarIdleMs` 900, `confirmMs` 5000, `barFadeMs`, `barSlideMs`, `workspaceMorphMs`, `stepBarMs`. No local durations; the `shell-checks` test rejects radius and duration literals.
 
 ### Icons
 

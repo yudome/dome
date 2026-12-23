@@ -17,8 +17,8 @@ target("YudaeVideo")
 target("YudaeNative")
 	add_deps("YudaeVideo", {inherit = false})
 	add_rules("qt.qmlplugin")
-	add_files("src/plugin.cpp", "src/gridsource.cpp", "src/shadowtexture.cpp", "src/tileprovider.cpp")
-	add_files("src/plugin.h", "src/gridsource.h", "src/shadowtexture.h", "src/tileprovider.h")
+	add_files("src/plugin.cpp", "src/face.cpp", "src/gridsource.cpp", "src/shadowtexture.cpp", "src/tileprovider.cpp")
+	add_files("src/plugin.h", "src/face.h", "src/gridsource.h", "src/shadowtexture.h", "src/tileprovider.h")
 	add_files("shaders/shaders.qrc")
 	add_headerfiles("src/*.h")
 	add_values("qt.qmlplugin.import_name", "Yudae.Native")
@@ -33,10 +33,10 @@ target("YudaeNative")
 		assert(#private > 0, "Qt private headers missing under /usr/include/qt6/QtGui")
 		target:add("includedirs", private[#private])
 		local shaders = path.join(os.scriptdir(), "shaders")
-		for _, frag in ipairs(os.files(path.join(shaders, "*.frag"))) do
+		for _, frag in ipairs(table.join(os.files(path.join(shaders, "*.frag")), os.files(path.join(shaders, "*.vert")))) do
 			local out = frag .. ".qsb"
 			if not os.isfile(out) or os.mtime(frag) > os.mtime(out) or os.mtime(os.scriptdir() .. "/xmake.lua") > os.mtime(out) then
-				os.vrunv("/usr/lib/qt6/bin/qsb", { "--glsl", "100 es,120,150", "-o", out, frag })
+				os.vrunv("/usr/lib/qt6/bin/qsb", table.join(frag:endswith(".vert") and { "-b" } or {}, { "--glsl", "100 es,120,150", "-o", out, frag }))
 				os.touch(path.join(shaders, "shaders.qrc"))
 			end
 		end

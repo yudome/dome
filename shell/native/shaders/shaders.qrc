@@ -4,6 +4,8 @@
 		<file>bright.frag.qsb</file>
 		<file>blur.frag.qsb</file>
 		<file>composite.frag.qsb</file>
+		<file>face.vert.qsb</file>
+		<file>face.frag.qsb</file>
 	</qresource>
 	<qresource prefix="/yudae/video">
 		<file alias="WallVideo.qml">../video/WallVideo.qml</file>
