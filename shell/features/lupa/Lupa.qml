@@ -10,6 +10,8 @@ import qs.ui
 PanelWindow {
 	id: root
 
+	required property Store store
+
 	property var bar: null
 	property bool shown: false
 
@@ -66,18 +68,28 @@ PanelWindow {
 		});
 	}
 
-	Store {
-		id: store
+	Connections {
+		target: root.store
 
-		onListeningChanged: if (store.listening) root.reveal()
-		onConfirmChanged: {
-			if (store.confirm === null)
+		function onListeningChanged() {
+			if (root.store.listening)
+				root.reveal();
+		}
+
+		function onConfirmChanged() {
+			if (root.store.confirm === null)
 				composer.focusInput();
 			else
 				root.reveal();
 		}
-		onDraftChanged: if (store.draft !== "" && composer.text === "") composer.text = store.draft
+
+		function onDraftChanged() {
+			if (root.store.draft !== "" && composer.text === "")
+				composer.text = root.store.draft;
+		}
 	}
+
+	Component.onCompleted: if (store.listening || store.confirm !== null) root.reveal()
 
 	LupaBubble {
 		bubble: store.bubble

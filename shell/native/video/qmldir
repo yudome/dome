@@ -1,0 +1,4 @@
+module Yudae.Video
+plugin YudaeVideo
+classname YudaeVideoPlugin
+WallVideo 1.0 WallVideo
