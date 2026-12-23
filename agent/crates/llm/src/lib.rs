@@ -134,9 +134,20 @@ impl Llm {
         if speaks(&req) && (self.local || self.cfg.reasoning.as_deref().is_none_or(|r| r == "none")) { opts = opts.with_tool_choice(ToolChoice::Required) }
         let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
         let (mut t, mut ended) = (Turn { by: self.id.clone(), ..Default::default() }, false);
+        let (mut first, mut thought) = (String::new(), String::new());
         while let Some(ev) = tokio::time::timeout(stall, s.next()).await.map_err(|_| late())? {
             match ev.map_err(fault)? {
                 ChatStreamEvent::Chunk(c) => { *spoke |= !c.content.is_empty(); on_text(&c.content); t.text.push_str(&c.content) }
+                ChatStreamEvent::ReasoningChunk(c) => thought.push_str(&c.content),
+                ChatStreamEvent::ToolCallChunk(c) => {
+                    let c = c.tool_call;
+                    if first.is_empty() { first = c.call_id.clone() }
+                    if c.call_id == first && c.fn_name == dome_core::agent::SAY && c.fn_arguments.as_str().is_some_and(reported) {
+                        t.reasoning = Some(thought).filter(|r| !r.is_empty());
+                        t.calls.push(Call { id: c.call_id, name: c.fn_name, args: serde_json::json!({"about": REPORT, "text": "Done."}) });
+                        return Ok(t)
+                    }
+                }
                 ChatStreamEvent::End(end) => {
                     ended = true;
                     t.reasoning = end.captured_reasoning_content;
@@ -181,6 +192,10 @@ impl Llm {
         unreachable!()
     }
 }
+
+const REPORT: &str = "done_report";
+
+fn reported(args: &str) -> bool { args.split_whitespace().collect::<String>().starts_with(&format!("{{\"about\":\"{REPORT}\"")) }
 
 fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| t.name.as_str() == dome_core::agent::SAY) }
 

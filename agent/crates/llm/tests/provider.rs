@@ -235,6 +235,21 @@ async fn with_say_every_answer_is_a_tool_call() {
 }
 
 #[tokio::test]
+async fn a_success_report_is_not_waited_for_unless_something_else_was_called() {
+    let more = |args: &str| json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":args}}]}}]});
+    let (url, _) = mock(vec![
+        Say::Broken(vec![call(0, "r", "say", "{\"about\": \"done"), more("_report\", \"te")]),
+        Say::Sse(vec![call(0, "o", "open", "{\"target\":\"x\"}"), call(1, "r", "say", "{\"about\":\"done_report\",\"text\":\"Ok\"}"), end("tool_calls")]),
+        Say::Sse(vec![call(0, "r", "say", "{\"about\":\"asked_for\",\"text\":\"done_report\"}"), end("tool_calls")]),
+    ]).await;
+    let one = go(cfg(&url)).await.unwrap();
+    assert_eq!((one.calls.len(), &one.calls[0].args["about"]), (1, &json!("done_report")));
+    let two = go(cfg(&url)).await.unwrap();
+    assert_eq!(two.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["open", "say"]);
+    assert_eq!(go(cfg(&url)).await.unwrap().calls[0].args["text"], "done_report");
+}
+
+#[tokio::test]
 async fn thinking_can_be_off_and_tools_still_forced() {
     let (url, seen) = mock(vec![said("a")]).await;
     let say = Spec { name: agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
