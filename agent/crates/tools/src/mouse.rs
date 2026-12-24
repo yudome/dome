@@ -129,7 +129,7 @@ impl Tool for Mouse {
         observe::did(&cx, format!("{} {name}", match self.what { What::Click => "clicked", What::Double => "double clicked", What::Right => "right clicked", What::Middle => "middle clicked", What::Hover => "pointed at", What::Drag => "dragged", _ => "scrolled" }));
         let (mut text, origin) = observe::after(&cx, &w).await;
         if empty { text = format!("There is nothing listed at {},{}, it was an empty spot; use the id of an element. {text}", at.x, at.y) }
-        Ok(Out { text, target: origin.map(|o| Rect { x: over.x + o.x, y: over.y + o.y, ..over }), verified: false })
+        Ok(Out { text, target: origin.map(|o| Rect { x: over.x + o.x, y: over.y + o.y, ..over }), ..Default::default() })
     }
 }
 register!(Mouse);

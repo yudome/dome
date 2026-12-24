@@ -28,9 +28,10 @@ impl Rect {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Out { pub text: String, pub target: Option<Rect>, pub verified: bool }
+pub struct Out { pub text: String, pub target: Option<Rect>, pub verified: bool, pub doubt: bool }
 
-impl Out { pub fn sure(text: impl Into<String>) -> Self { Out { text: text.into(), verified: true, ..Default::default() } } }
+impl Out { pub fn sure(text: impl Into<String>) -> Self { Out { text: text.into(), verified: true, ..Default::default() } }
+    pub fn doubtful(text: impl Into<String>) -> Self { Out { text: text.into(), doubt: true, ..Default::default() } } }
 
 impl<S: Into<String>> From<S> for Out { fn from(s: S) -> Self { Out { text: s.into(), ..Default::default() } } }
 
@@ -179,7 +180,7 @@ pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front, pub sinc
 pub struct Act { pub tool: String, pub args: serde_json::Value, pub out: String, pub ok: bool, pub verified: bool, pub denied: bool, pub reads: bool, pub at: i64, pub ms: u64 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String>, pub did: Vec<String>, pub read: Vec<String>, pub asks: Vec<String> }
+pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String>, pub did: Vec<String>, pub read: Vec<String>, pub asks: Vec<String>, #[serde(default)] pub doubt: Option<String> }
 
 impl Ctx {
     #[allow(clippy::too_many_arguments)]

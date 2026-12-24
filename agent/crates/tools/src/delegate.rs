@@ -30,7 +30,7 @@ impl Tool for Delegate {
         }
         let w = win.ok_or_else(|| anyhow::anyhow!("harness window {app_id} did not open"))?;
         crate::type_text::write(&cx, &w.id, &self.prompt, true).await?;
-        Ok(Out { text: format!("sent to {app_id}"), target: Some(w.at), verified: false })
+        Ok(Out { text: format!("sent to {app_id}"), target: Some(w.at), ..Default::default() })
     }
 }
 register!(Delegate);

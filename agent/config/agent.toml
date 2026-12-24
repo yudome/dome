@@ -5,7 +5,7 @@
 # provider::name. Providers: openai, anthropic, gemini, openrouter. Example only:
 name = "openrouter::deepseek/deepseek-v4.1-flash-1214"
 # none | minimal | low | medium | high. Leave out for the provider default.
-reasoning = "medium"
+reasoning = "low"
 # The key is looked up as "openai", "anthropic", "gemini" or "openrouter" in $CREDENTIALS_DIRECTORY (systemd),
 # then in the keyring (secret-tool store --label=Lupa service lupa key openrouter), then in OPENROUTER_API_KEY and so on.
 # key = "work"             # another name to look up
@@ -42,7 +42,7 @@ max_steps = 8        # tool rounds per request
 confirm_secs = 60    # how long a question waits for an answer
 recall = 4           # memories put in front of each request
 only_local = false   # true never uses a remote model
-shell = false        # true gives the model a bash tool; anything but plain reading still asks
+shell = true         # a terminal tool: looking is boxed in, anything that changes something asks
 
 [eyes]
 # On an NVIDIA machine text is read on the GPU with PP-OCR: det.onnx, rec.onnx and rec.yml in this folder.

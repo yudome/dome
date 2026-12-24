@@ -81,8 +81,7 @@ fn unlike(args: &serde_json::Value, schema: &serde_json::Value) -> Result<()> {
 }
 
 fn report(args: &serde_json::Value) -> bool {
-    let text = args["text"].as_str().unwrap_or("").trim_start().to_lowercase();
-    args["about"] == "done_report" || args["about"].is_null() && ["done", "hecho", "listo"].iter().any(|w| text.starts_with(w))
+    args["about"] == "done_report"
 }
 
 fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
@@ -324,6 +323,10 @@ impl Agent {
         let no = match &r { Ok(o) => o.text == DENIED, Err(e) => e.to_string() == DENIED };
         if no && cx.s.park.unasked() { r = Err(anyhow::anyhow!(UNASKED)) }
         let (out, ok, verified) = match &r { Ok(o) => (o.text.clone(), o.text != DENIED, o.verified), Err(e) => (e.to_string(), false, false) };
+        if let Ok(o) = &r {
+            let mut log = cx.log.lock().unwrap();
+            if o.doubt { log.doubt = Some(format!("{name}: {}", o.text.lines().next().unwrap_or("").chars().take(300).collect::<String>())) } else if o.verified && ["verify", "wait"].contains(&name) { log.doubt = None }
+        }
         let (denied, ms) = (out == DENIED, clock.elapsed().as_millis() as u64);
         crate::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(1200).collect::<String>()}));
         if keep { cx.remember(name, &args, n, at, if denied { "denied" } else if verified { "verified" } else if ok { "sent" } else { "failed" }, &out, ms).await }
@@ -501,7 +504,7 @@ mod tests {
         let report = Turn { calls: vec![call("5", agent::SAY, serde_json::json!({"text":"Done: I did it.", "about":"done_report"}))], ..Default::default() };
         assert_eq!(run(vec![act(), report]).await, (String::new(), String::new()), "success is silent");
         let bare = |t: &str| Turn { calls: vec![call("6", agent::SAY, serde_json::json!({"text":t}))], ..Default::default() };
-        assert_eq!(run(vec![act(), bare("Done. I did it.")]).await, (String::new(), String::new()));
+        assert_eq!(run(vec![act(), bare("Done, but one could not be moved.")]).await, both("Done, but one could not be moved."), "a miss is never swallowed");
         assert_eq!(run(vec![act(), bare("It costs 4.")]).await, both("It costs 4."));
         let asked = Turn { calls: vec![call("7", agent::SAY, serde_json::json!({"text":"Done, it costs 4.", "about":"asked_for"}))], ..Default::default() };
         assert_eq!(run(vec![act(), asked]).await, both("Done, it costs 4."));
@@ -654,6 +657,13 @@ mod tests {
         assert_eq!((used, asked, d.end, outs[0].as_str()), (vec!["danger".to_string()], 1, End::Refused, DENIED), "a no ends the script");
         let (outs, ..) = run(true, &["await tools.echo({text: 'one'}); await tools.echo({txt: 1})"]).await;
         assert!(outs[0].contains("tools.echo({text: string})"), "{outs:?}");
+        let (cx, ..) = ctx(true);
+        let a = Agent::new(Arc::new(Scripted(Mutex::new(vec![]))), registry(), "").coded(&[]);
+        let code = "console.log('one was fine'); await tools.echo({text: 'one'}); throw new Error('two broke')";
+        let e = a.batch(&cx, &[Call { id: "1".into(), name: code::NAME.into(), args: serde_json::json!({"code": code}) }]).await.remove(0).unwrap_err().to_string();
+        assert!(e.contains("one was fine") && e.contains("two broke"), "{e}");
+        let (outs, used, ..) = run(true, &["while (true) await tools.echo({text: 'x'})"]).await;
+        assert!(outs[0].contains("more than 300 calls") && used.len() == 300, "{}", used.len());
         let (outs, ..) = run(true, &["while (true) {}"]).await;
         assert!(outs[0].starts_with("error: "), "{outs:?}");
     }

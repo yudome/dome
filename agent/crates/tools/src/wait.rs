@@ -27,8 +27,8 @@ impl Tool for Wait {
                 Some(t) => v.els.iter().any(|e| observe::has(&e.label, t)) != self.gone,
                 None => v.frame != start.frame && v.changed,
             };
-            if met { return Ok(format!("yes\n{}", observe::list(&v)).into()) }
-            if Instant::now() >= end { return Ok(format!("no, it did not happen in time\n{}", observe::list(&v)).into()) }
+            if met { return Ok(Out::sure(format!("yes\n{}", observe::list(&v)))) }
+            if Instant::now() >= end { return Ok(Out::doubtful(format!("no, it did not happen in time\n{}", observe::list(&v)))) }
             tokio::time::sleep(Duration::from_millis(150)).await;
             v = observe::take(&cx, Some(&w)).await?;
         }

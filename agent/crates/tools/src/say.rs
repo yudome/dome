@@ -2,12 +2,12 @@ use dome_core::{Ctx, Out, Result, Tool, register};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-#[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum About { #[default] AskedFor, NotDone, DoneReport }
+pub enum About { AskedFor, NotDone, DoneReport }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: About }
+pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: Option<About> }
 
 const UNSAVED: &str = "is not saved yet";
 
@@ -27,6 +27,7 @@ fn finished(cx: &Ctx) -> Result<()> {
     };
     anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done for this request yet, and earlier results may be out of date: look again and do it, or use say if it was only a question" } else { "the last step did not work; do it another way or say what was not done" });
     anyhow::ensure!(!crate::observe::idled(cx), "the last step changed nothing; check it, do it another way or say what was not done");
+    if let Some(d) = cx.log.lock().unwrap().doubt.take() { anyhow::bail!("not shown to be done: {d}\nFinish it, say what was not done, or call done again if it is right as it is") }
     Ok(())
 }
 
@@ -37,7 +38,9 @@ impl Tool for Say {
     const DESC: &'static str = "Tell the user an answer or what was not done. Ends it.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        if let About::DoneReport = self.about { finished(&cx)?; kept(&cx).await? }
+        let first = self.text.trim_start().to_lowercase();
+        anyhow::ensure!(self.about.is_some() || !["done", "hecho", "listo"].iter().any(|w| first.starts_with(w)), "nothing was said: about is missing, give asked_for, not_done or done_report");
+        if let Some(About::DoneReport) = self.about { finished(&cx)?; kept(&cx).await? }
         anyhow::ensure!(!self.text.trim().is_empty(), "nothing was said: text is empty");
         anyhow::ensure!(!listing(&self.text), "nothing was said: that is a list of the screen for you; tell the user in a sentence, or call done if there is no question");
         Ok("said".into())
@@ -99,6 +102,10 @@ mod tests {
         assert!(run(&cx, "say", json!({"text": "\"win w1 Idle \"sum.py\" 2540x1391 frame 12\n1 area"})).await.is_err(), "the screen is not an answer");
         act(true);
         assert!(run(&cx, "done", json!({})).await.is_ok() && run(&cx, "say", report).await.is_ok());
+        cx.log.lock().unwrap().doubt = Some("files: move: 1 done, failed 1".into());
+        assert!(run(&cx, "done", json!({})).await.err().unwrap().to_string().contains("failed 1"), "a part that failed is told once");
+        assert!(run(&cx, "done", json!({})).await.is_ok());
+        assert!(run(&cx, "say", json!({"text": "Done, but one could not be moved"})).await.is_err(), "never swallowed");
         cx.log.lock().unwrap().acts.last_mut().unwrap().out = format!("sent. {}", crate::observe::SAME);
         assert!(run(&cx, "done", json!({})).await.is_err(), "it changed nothing");
         act(false);

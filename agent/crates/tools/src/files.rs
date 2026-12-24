@@ -157,12 +157,17 @@ async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: boo
     let swap = (args["find"].as_str().unwrap_or("").to_string(), args["text"].as_str().unwrap_or("").to_string());
     let Some(plan) = value(client, cx, "files.plan", args, None).await? else { return Ok(DENIED.into()) };
     let shown = describe(cx, what, &plan);
-    if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) { return Ok(shown.into()) }
+    if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) {
+        anyhow::ensure!(preview || what == "folder", "{shown}");
+        return Ok(shown.into())
+    }
     let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(if what == "edit" { swaps(cx, &swap.0, &swap.1, &plan) } else if what == "delete" { format!("{shown}? This cannot be undone.") } else { format!("{shown}?") })).await?;
     let Some(done) = done else { return Ok(DENIED.into()) };
     let left = if plan["skipped"].as_u64().unwrap_or(0) > 0 { format!("; {}", reasons("skipped", &plan)) } else { String::new() };
     let text = format!("{}{left}", outcome(&format!("{what}:"), &done));
-    Ok(if done["failed"].as_u64().unwrap_or(0) == 0 && done["done"].as_u64().unwrap_or(0) > 0 { Out::sure(text) } else { text.into() })
+    let (went, failed) = (done["done"].as_u64().unwrap_or(0), done["failed"].as_u64().unwrap_or(0));
+    anyhow::ensure!(went > 0, "{text}");
+    Ok(if failed == 0 { Out::sure(text) } else { Out::doubtful(text) })
 }
 
 fn swaps(cx: &Ctx, find: &str, text: &str, plan: &Value) -> String {

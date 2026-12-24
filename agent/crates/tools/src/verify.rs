@@ -48,7 +48,7 @@ impl DynTool for Verify {
                 cx.screen()?.windows().await?.iter().any(|x| x.id == w || observe::has(&x.class, &w) || observe::has(&x.title, &w))
             };
             let known = !a.gone && a.path.as_deref().is_some_and(|p| confirmed(&cx.log.lock().unwrap().acts, p));
-            Ok(if there != a.gone { dome_core::Out::sure(YES) } else if known { format!("{NO}. Other text you checked is in this file, so it was written; an app may write this one in its own words. Check it on the window or leave it").into() } else { NO.into() })
+            Ok(if there != a.gone { dome_core::Out::sure(YES) } else if known { format!("{NO}. Other text you checked is in this file, so it was written; an app may write this one in its own words. Check it on the window or leave it").into() } else { dome_core::Out::doubtful(NO) })
         })))
     }
 }
