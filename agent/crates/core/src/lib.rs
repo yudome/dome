@@ -189,7 +189,7 @@ impl Ctx {
         let shown = if tool == "clipboard" { serde_json::json!({"do": what}) } else { args.clone() };
         let r = dome_memory::Record {
             kind: "action".into(), app: "lupa".into(), at, title: format!("{tool} {what}").trim().into(), text: shown.to_string().chars().take(2000).collect(),
-            source: format!("act:{}/{n}", self.task), session: self.task.split('/').next().and_then(|s| s.trim_start_matches('s').parse().ok()).unwrap_or(0),
+            source: format!("act:{}/{n}/{tool}", self.task), session: self.task.split('/').next().and_then(|s| s.trim_start_matches('s').parse().ok()).unwrap_or(0),
             body: serde_json::json!({"state": state, "out": if tool == "clipboard" { String::new() } else { out.chars().take(1000).collect() }, "ms": ms, "task": self.task}), ..Default::default()
         };
         if let Err(e) = self.s.mem.add(r).await { eprintln!("memory: {e}") }

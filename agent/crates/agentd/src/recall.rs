@@ -5,6 +5,7 @@ use serde_json::json;
 
 const REPLAY: &[&str] = &["open", "files", "organize", "desktop", "system", "settings", "vm"];
 const PAST: usize = 40;
+const TOLD: usize = 8;
 const AWAKE_MS: i64 = 12 * 3600 * 1000;
 
 #[derive(Default)]
@@ -72,6 +73,29 @@ fn brief(r: &Record) -> String {
     else { format!("- did {} {} ({end})", r.title, r.text.chars().take(200).collect::<String>()) }
 }
 
+fn cut_off(mut rows: Vec<Record>, task: &str) -> String {
+    rows.retain(|r| r.app == "lupa" && r.body["task"] == task && !r.source.ends_with(&format!("/{}", code::NAME)));
+    rows.sort_by_key(|r| (r.at, r.id));
+    let (mut sure, mut unsure) = (vec![], vec![]);
+    for r in &rows {
+        let args = serde_json::from_str(&r.text).unwrap_or_default();
+        let what: String = match plain(&Step { tool: r.title.clone(), args }) { s if s.ends_with(" null") => r.title.clone(), s => s }.chars().take(120).collect();
+        let out = r.body["out"].as_str().unwrap_or("");
+        match r.body["state"].as_str().unwrap_or("") {
+            "verified" => sure.push(what),
+            "sent" => sure.push(format!("{what} (not checked)")),
+            "running" => unsure.push(what),
+            "failed" if out.contains("outcome is unknown") || out.contains("may be incomplete") => unsure.push(what),
+            _ => {}
+        }
+    }
+    let list = |v: &[String]| format!("{}{}", if v.len() > TOLD { format!("{} earlier, then ", v.len() - TOLD) } else { String::new() }, v[v.len().saturating_sub(TOLD)..].join("; "));
+    let mut s = String::from("This stopped before it finished.");
+    if !sure.is_empty() { s += &format!(" Done: {}.", list(&sure)) }
+    if !unsure.is_empty() { s += &format!(" Not sure, look before doing it again: {}.", list(&unsure)) }
+    s + " Say continue to go on."
+}
+
 impl Daemon {
     pub async fn resume(&self, parked: Option<&str>) {
         let Ok(mut v) = self.s.mem.list(Find { kinds: &["message"], limit: 12, ..Default::default() }).await else { return };
@@ -89,7 +113,8 @@ impl Daemon {
             let open = r.body["end"].as_str().unwrap_or("").is_empty();
             if open {
                 r.body["end"] = "failed".into();
-                r.body["reply"] = "This stopped before it finished. Say continue to go on.".into();
+                let rows = self.s.mem.list(Find { kinds: &["action"], app: "lupa", session: r.session, limit: 200, ..Default::default() }).await.unwrap_or_default();
+                r.body["reply"] = cut_off(rows, r.source.trim_start_matches("turn:")).into();
                 let _ = self.s.mem.add(r.clone()).await;
             }
             let reply = r.body["reply"].as_str().unwrap_or("").to_string();

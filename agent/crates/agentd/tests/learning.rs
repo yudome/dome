@@ -87,9 +87,14 @@ async fn an_interrupted_turn_comes_back_as_unfinished_and_nothing_runs() {
     let mem = Store::ram();
     let now = dome_memory::now_ms() as u64;
     mem.add(dome_memory::Record { kind: "message".into(), session: now, source: format!("turn:s{now}/4"), text: "tidy up".into(), body: json!({"from":"voice","end":""}), ..Default::default() }).await.unwrap();
+    for (n, turn, tool, path, state, out) in [(0, 4, "execute", "/x", "running", ""), (0, 4, "files", "/a", "verified", ""), (1, 4, "files", "/b", "failed", "NotFound"), (2, 4, "files", "/c", "failed", "the outcome is unknown (StillRunning)"), (3, 4, "files", "/d", "running", ""), (0, 3, "files", "/e", "verified", "")] {
+        mem.add(dome_memory::Record { kind: "action".into(), app: "lupa".into(), session: now, at: now as i64 + n, source: format!("act:s{now}/{turn}/{n}/{tool}"), title: format!("{tool} move"), text: json!({"do":"move","paths":[path],"to":"/z"}).to_string(),
+            body: json!({"state": state, "out": out, "task": format!("s{now}/{turn}")}), ..Default::default() }).await.unwrap();
+    }
     let w = world(mem.clone(), vec![say("ok")], true);
     w.d.resume(None).await;
     let (Event::Session { session, turns }, _) = w.d.subscribe() else { panic!() };
+    assert_eq!(turns[0].reply, "This stopped before it finished. Done: move /a to /z. Not sure, look before doing it again: move /c to /z; move /d to /z. Say continue to go on.");
     assert_eq!((session, turns.len(), turns[0].id, turns[0].end), (format!("s{now}"), 1, 4, Some(End::Failed)));
     assert!(w.files.did.lock().unwrap().is_empty() && w.calls() == 0);
     w.ask("continue").await;

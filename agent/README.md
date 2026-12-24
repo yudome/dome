@@ -53,7 +53,7 @@ She has one way to act: the tool `execute`. She writes a script for the whole jo
 
 `bash` looks in a read-only box without network and hidden files; a command that changes something is shown and asked first. `shell = false` under `[session]` in `agent.toml` turns it off.
 
-A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated.
+A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated: the cut off answer says what was done and what is unsure.
 
 ## Socket
 
