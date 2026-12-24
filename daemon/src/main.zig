@@ -653,6 +653,7 @@ fn run(io: std.Io) !void {
 	files_provider.launcher = launcher_provider;
 	apps_provider.files = files_provider;
 	apps_provider.windows = windows_provider;
+	context.actions.allowed = .{ .ctx = lupa_provider, .run = lupa.Lupa.rejoin };
 	lupa_provider.cancel = .{ .ctx = context.actions, .run = actions.Actions.cancel };
 	lockscreen_provider.on_lock = .{ .ctx = lupa_provider, .run = lupa.Lupa.interrupt };
 

@@ -56,7 +56,7 @@ She has one way to act: the tool `execute`. She writes a script for the whole jo
 
 `bash` looks in a read-only box without network and hidden files; a command that changes something is shown and asked first. `shell = false` under `[session]` in `agent.toml` turns it off.
 
-A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated.
+A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated. A question that was open is asked again, on the screen even when the job came from a terminal.
 
 ## Socket
 
@@ -65,7 +65,7 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 
 | Line in | Does |
 |---|---|
-| `{"sub":true}` | answers `session` (id and recent turns), then streams every event; `ask` on the same connection adds no second copy |
+| `{"sub":true}` | answers `session` (id and recent turns), `models` and any question that still waits, then streams every event; `ask` on the same connection adds no second copy |
 | `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
 | `{"plan":true}` or `{"plan":false}` | sign in with a ChatGPT plan (an `open` event carries the page) or stop waiting, or sign out; `models` events tell `plan`: `off`, `out`, `waiting`, `in` |

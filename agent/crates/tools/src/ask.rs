@@ -72,7 +72,7 @@ impl Tool for Choose {
         let ids: Vec<Option<u32>> = std::iter::once(self.id).chain(self.choices.iter().map(|c| c.id)).collect();
         let at = spots(&cx, self.window, &ids).await;
         let choices = labels.iter().zip(&at[1..]).map(|(l, at)| Choice { label: l.clone(), at: *at }).collect();
-        let Some(said) = cx.query(Query { q, at: at[0], choices, fill: labels.is_empty() }).await else { return Ok("the user did not answer; do not guess".to_string().into()) };
+        let Some(said) = cx.query(Query { q, at: at[0], choices, fill: labels.is_empty() }).await else { return Ok(if cx.s.park.is_on() { DENIED } else { "the user did not answer; do not guess" }.to_string().into()) };
         if labels.is_empty() { return Ok(format!("the user wrote {said:?}").into()) }
         anyhow::ensure!(labels.contains(&said), "the user did not pick one; ask in other words");
         Ok(format!("the user picked {said:?}").into())
@@ -132,5 +132,22 @@ mod tests {
         assert_eq!(run(&c, "choose", json!({"question": "What subject?"})).await.unwrap().1.text, "the user wrote \"Q4 report\"");
         assert!(says.1.lock().unwrap()[0].fill);
         assert!(run(&c, "choose", json!({"question": "Which?", "choices": [{"label": "One"}]})).await.is_err());
+    }
+
+    struct Silent;
+    impl Confirm for Silent { fn ask<'a>(&'a self, _: Front, _: &'a str) -> futures::future::BoxFuture<'a, bool> { Box::pin(std::future::pending()) } }
+
+    #[tokio::test]
+    async fn a_question_cut_off_by_a_restart_is_neither_a_no_nor_an_answer() {
+        let mut c = cx("cut");
+        let s = &c.s;
+        c.s = Arc::new(dome_core::Shared { mem: s.mem.clone(), events: s.events.clone(), confirm: Arc::new(Silent), screen: None, input: None, state_dir: s.state_dir.clone(), stop: Default::default(), park: Default::default() });
+        let a = dome_core::Agent::new(Arc::new(dome_core::agent::Scripted(Mutex::new(vec![]))), dome_core::registry(), "");
+        let shared = c.s.clone();
+        tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(30)).await; shared.park.now() });
+        for tool in ["choose", "ask"] {
+            let e = a.call(&c, tool, json!({"question": "Send it to Ana?"})).await.unwrap_err().to_string();
+            assert!(e.contains("restart cut the question off"), "{tool}: {e}");
+        }
     }
 }

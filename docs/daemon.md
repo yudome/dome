@@ -145,7 +145,7 @@ A call may carry an `op`: `{"call":{"target","method","args","op":{"id","task","
 - `actions.prepare {target, method, args}` returns the target, its `generation`, whether it needs a yes, whether it only reads, and what blocks it. The generation changes on lock, unlock, human takeover, VM restart and daemon restart, so an older approval ends as `TargetChanged`.
 - Checked again right before running: `TargetGone`, `HumanControl`, `Locked`, `TargetChanged`, `NeedsConfirm`, `ConfirmExpired` (60 s), `Cancelled`.
 - The same `id` returns the first outcome and never runs twice. The last 256 are kept.
-- `lupa.stop`, a lock and a lost agent cancel the open turn's task (`<session>/<turn>`). `actions.allow` lifts that again; agentd calls it when it goes on with a parked turn after a restart.
+- `lupa.stop`, a lock and a lost agent cancel the open turn's task (`<session>/<turn>`). `actions.allow` lifts that again; agentd calls it when it goes on with a parked turn after a restart. It also connects the `lupa` bridge again, so a question that comes back is seen.
 
 A spec with `.reads = true` changes nothing and skips the queue.
 

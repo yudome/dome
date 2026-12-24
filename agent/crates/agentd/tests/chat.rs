@@ -67,6 +67,9 @@ async fn shell_peer_chats_cancels_confirms_and_resyncs() {
 
     p.send(json!({"ask": {"text": "make a file", "from": "shell", "cwd": dir.path()}})).await;
     let (c, _) = p.until("confirm").await;
+    let mut other = Peer::new(&sock).await;
+    let (shown, before) = other.until("confirm").await;
+    assert_eq!((&shown, before.len()), (&c, 2), "a question that waits is shown to who comes later");
     p.send(json!({"confirm": {"id": c["id"], "yes": false}})).await;
     assert_eq!(p.until("answered").await.0["yes"], false);
     p.until("end").await;
@@ -77,4 +80,25 @@ async fn shell_peer_chats_cancels_confirms_and_resyncs() {
     assert_eq!(again["session"], hello["session"]);
     assert_eq!(again["turns"].as_array().unwrap().len(), 4);
     assert_eq!(again["turns"][1]["from"], "voice");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_from_the_terminal_comes_back_for_the_shell_after_a_restart() {
+    dome_tools::link();
+    let dir = tempfile::tempdir().unwrap();
+    let ask = Turn { calls: vec![Call { id: "1".into(), name: "ask".into(), args: json!({"question": "Send it to Ana?"}) }], ..Default::default() };
+    let d = Daemon::new(Session { idle_secs: 60, ..Default::default() }, Parts { budget: Default::default(), model: Arc::new(Fake(Mutex::new(vec![say("Sent.")]))), tools: registry(),
+        mem: dome_memory::Store::ram(), screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 1920, h: 1080 }] });
+    let parked = agentd::park::Parked { at: 0, ask: Ask { text: "send it".into(), from: Front::Cli, cwd: None, local: false }, task: "s1/1".into(), row: 1, tried: false,
+        work: vec![Msg::User("send it".into())], left: Some(ask), log: Default::default() };
+    let sock = dir.path().join("agent.sock");
+    tokio::spawn(agentd::serve(d.clone(), UnixListener::bind(&sock).unwrap()));
+    let going = tokio::spawn(async move { d.go_on(parked).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut p = Peer::new(&sock).await;
+    let (c, _) = p.until("confirm").await;
+    assert_eq!((&c["q"], &c["from"]), (&json!("Send it to Ana?"), &json!("shell")));
+    p.send(json!({"confirm": {"id": c["id"], "yes": true}})).await;
+    p.until("answered").await;
+    assert_eq!(going.await.unwrap().unwrap(), "Sent.");
 }

@@ -89,7 +89,7 @@ async fn an_interrupted_turn_comes_back_as_unfinished_and_nothing_runs() {
     mem.add(dome_memory::Record { kind: "message".into(), session: now, source: format!("turn:s{now}/4"), text: "tidy up".into(), body: json!({"from":"voice","end":""}), ..Default::default() }).await.unwrap();
     let w = world(mem.clone(), vec![say("ok")], true);
     w.d.resume(None).await;
-    let (Event::Session { session, turns }, _) = w.d.subscribe() else { panic!() };
+    let Some(Event::Session { session, turns }) = w.d.subscribe().0.into_iter().next() else { panic!() };
     assert_eq!((session, turns.len(), turns[0].id, turns[0].end), (format!("s{now}"), 1, 4, Some(End::Failed)));
     assert!(w.files.did.lock().unwrap().is_empty() && w.calls() == 0);
     w.ask("continue").await;

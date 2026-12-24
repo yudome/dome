@@ -21,6 +21,7 @@ pub const Actions = struct {
 	lookup: Lookup,
 	queue: service.Actions,
 	halt: ?Halt = null,
+	allowed: ?Halt = null,
 
 	pub const calls = [_]catalog.Call(Actions){
 		.{ .spec = .{ .name = "prepare", .summary = "Name the target of an action, its generation and whether it needs a yes", .args = &.{ catalog.s("target"), catalog.s("method"), catalog.o("args") }, .safety = .safe, .hidden = true, .reads = true }, .run = callPrepare },
@@ -72,6 +73,7 @@ pub const Actions = struct {
 
 	fn callAllow(self: *Actions, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		self.queue.allow(json.textAt(args, "task"));
+		if (self.allowed) |hook| hook.run(hook.ctx);
 		return allocator.dupe(u8, "{}");
 	}
 

@@ -45,7 +45,8 @@ impl Daemon {
         let _ = self.s.events.send(Event::Status { text: "going on after the restart".into() });
         let r = async {
             let mut h = self.hist.lock().await;
-            let cx = Ctx { s: self.s.clone(), cwd: a.cwd.clone().unwrap_or_else(home), from: a.from, since, task: task.clone(), private: false, log: Arc::new(Mutex::new(p.log)) };
+            let from = if a.from == Front::Cli { Front::Shell } else { a.from };
+            let cx = Ctx { s: self.s.clone(), cwd: a.cwd.clone().unwrap_or_else(home), from, since, task: task.clone(), private: false, log: Arc::new(Mutex::new(p.log)) };
             let model = if self.cfg.only_local { self.agent.model.pick(true)? } else { self.agent.model.pick(false).unwrap_or_else(|_| self.agent.model.clone()) };
             self.agent.model.room().await;
             let start = work.iter().rposition(|m| matches!(m, Msg::User(_))).unwrap_or(0);

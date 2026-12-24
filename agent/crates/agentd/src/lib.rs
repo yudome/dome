@@ -8,7 +8,7 @@ pub mod ui;
 use dome_core::*;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
+use std::{collections::BTreeMap, sync::{Arc, Mutex, atomic::{AtomicU64, AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::{UnixListener, UnixStream, unix::OwnedWriteHalf}, sync::{broadcast, oneshot}};
 
 pub const SYS: &str = "You are Lupa, the assistant on the user's Linux desktop (Hyprland). Messages are typed or spoken; spoken ones may contain misheard words. You act with tools. The user sees only what you pass to say: use it to answer a question or to tell what could not be done, never to report success. When everything asked is done, call done.
@@ -21,12 +21,12 @@ pub const SYS: &str = "You are Lupa, the assistant on the user's Linux desktop (
 - What worked is remembered by itself. When you cannot tell which thing the user means, use choose. To teach how something is done, use show for each step.";
 
 pub struct Confirmer {
-    next: AtomicU64, pending: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>, events: broadcast::Sender<Event>, secs: u64,
+    next: AtomicU64, pending: Mutex<BTreeMap<u64, (Event, oneshot::Sender<Option<String>>)>>, events: broadcast::Sender<Event>, secs: u64,
 }
 
 impl Confirmer {
     pub fn answer(&self, id: u64, yes: bool) { self.reply(id, yes.then(String::new)) }
-    pub fn reply(&self, id: u64, said: Option<String>) { if let Some(t) = self.pending.lock().unwrap().remove(&id) { let _ = t.send(said); } }
+    pub fn reply(&self, id: u64, said: Option<String>) { if let Some((_, t)) = self.pending.lock().unwrap().remove(&id) { let _ = t.send(said); } }
 }
 
 impl Confirm for Confirmer {
@@ -37,9 +37,13 @@ impl Confirm for Confirmer {
     fn query(&self, from: Front, query: Query) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move {
             let id = self.next.fetch_add(1, Ordering::Relaxed);
-            let _ = self.events.send(Event::Confirm { id, q: query.q, from, at: query.at, choices: query.choices, fill: query.fill });
+            let asked = Event::Confirm { id, q: query.q, from, at: query.at, choices: query.choices, fill: query.fill };
             let (tx, rx) = oneshot::channel();
-            self.pending.lock().unwrap().insert(id, tx);
+            {
+                let mut pending = self.pending.lock().unwrap();
+                pending.insert(id, (asked.clone(), tx));
+                let _ = self.events.send(asked);
+            }
             let said = tokio::time::timeout(Duration::from_secs(self.secs), rx).await.ok().and_then(|r| r.ok()).flatten();
             self.pending.lock().unwrap().remove(&id);
             let _ = self.events.send(Event::Answered { id, yes: said.is_some(), text: said.clone().unwrap_or_default() });
@@ -133,9 +137,10 @@ impl Daemon {
         let _ = self.s.events.send(self.models());
     }
 
-    pub fn subscribe(&self) -> (Event, broadcast::Receiver<Event>) {
-        let t = self.turns.lock().unwrap();
-        (Event::Session { session: self.session.lock().unwrap().clone(), turns: t.clone() }, self.s.events.subscribe())
+    pub fn subscribe(&self) -> (Vec<Event>, broadcast::Receiver<Event>) {
+        let (models, t, open) = (self.models(), self.turns.lock().unwrap(), self.confirm.pending.lock().unwrap());
+        let session = Event::Session { session: self.session.lock().unwrap().clone(), turns: t.clone() };
+        ([session, models].into_iter().chain(open.values().map(|p| p.0.clone())).collect(), self.s.events.subscribe())
     }
 
     pub async fn renew(&self) {
@@ -323,7 +328,7 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
         } else if v.get("sub").is_some() {
             if std::mem::replace(&mut subscribed, true) { continue }
             let (first, mut rx) = d.subscribe();
-            if !send(&w, d.ui_line(&first)).await || !send(&w, d.ui_line(&d.models())).await { break }
+            for e in &first { if !send(&w, d.ui_line(e)).await { return } }
             let (d, w) = (d.clone(), w.clone());
             tokio::spawn(async move {
                 loop { match rx.recv().await {

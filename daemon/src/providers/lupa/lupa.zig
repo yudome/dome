@@ -513,6 +513,11 @@ pub const Lupa = struct {
 		return allocator.dupe(u8, "{}");
 	}
 
+	pub fn rejoin(ctx: *anyopaque) void {
+		const self: *Lupa = @ptrCast(@alignCast(ctx));
+		self.connect() catch {};
+	}
+
 	fn connect(self: *Lupa) !void {
 		self.write_mutex.lockUncancelable(self.io);
 		defer self.write_mutex.unlock(self.io);
@@ -1193,7 +1198,15 @@ test "the bridge reports a missing agent, then talks to one over its socket" {
 	try std.testing.expectError(error.NoSpeech, lupa.call("listen", .{ .string = "toggle" }, a));
 	_ = try lupa.call("stop", .null, a);
 	try std.testing.expectEqualStrings("{\"stop\":true}", (try peer.readLine()).?);
+	_ = try lupa.call("plan", .{ .string = "in" }, a);
+	try std.testing.expectEqualStrings("{\"plan\":true}", (try peer.readLine()).?);
 	peer.close();
 	try waitClosed(&lupa);
 	try std.testing.expectEqualStrings("and this", lupa.draft);
+
+	Lupa.rejoin(&lupa);
+	var again: sock.Connection = .{ .fd = try server.accept(), .buffer = &buffer };
+	try std.testing.expectEqualStrings("{\"sub\":true}", (try again.readLine()).?);
+	again.close();
+	try waitClosed(&lupa);
 }
