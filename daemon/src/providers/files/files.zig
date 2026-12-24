@@ -19,6 +19,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const max_text = 8 * 1024 * 1024;
+const max_shown = 8 * 1024;
 const max_kept = 512 * 1024;
 const max_copies = 8;
 const max_lines = 10;
@@ -47,6 +48,7 @@ pub const Files = struct {
 		.{ .spec = .{ .name = "list", .summary = "List a folder", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("hidden")) }, .safety = .safe, .reads = true }, .run = callList },
 		.{ .spec = .{ .name = "info", .summary = "Describe a file or folder", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callInfo },
 		.{ .spec = .{ .name = "contains", .summary = "Whether a text file contains a text, never what else is in it", .args = &.{ catalog.s("path"), catalog.s("text") }, .safety = .safe, .reads = true }, .run = callContains },
+		.{ .spec = .{ .name = "read", .summary = "The first 8 KB of a text file and how many lines were left out", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callRead },
 		.{ .spec = .{ .name = "changed", .summary = "Which lines of a text file differ since it was last called with keep", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("keep")) }, .safety = .safe, .reads = true }, .run = callChanged },
 		.{ .spec = .{ .name = "watch", .summary = "Wait until something changes at a path and name it", .args = &.{ catalog.s("path"), catalog.opt(catalog.ir("seconds", 1, 60)) }, .safety = .safe, .reads = true }, .run = callWatch },
 		.{ .spec = .{ .name = "thumbnail", .summary = "Make a small picture of an image or video", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callThumbnail },
@@ -258,6 +260,45 @@ pub const Files = struct {
 		try std.testing.expect(!try holds("abc", "\""));
 		try std.testing.expectError(error.NotText, holds("PK\x00\x03", "PK"));
 		try std.testing.expectError(error.EmptyText, holds("a", ""));
+	}
+
+	fn callRead(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		if (self.service.hidden(path) or !everyday(self.service.home, path)) return error.Protected;
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try start(try proc.readFileLimit(self.io, a, path, max_text), max_shown), .{})});
+	}
+
+	fn everyday(home: []const u8, path: []const u8) bool {
+		if (std.mem.indexOf(u8, path, "/.") != null) return false;
+		for ([_][]const u8{ home, "/mnt", "/media", "/run/media", "/tmp" }) |root| if (guardmod.hasPrefix(path, root)) return true;
+		return false;
+	}
+
+	test "only everyday files are read" {
+		for ([_][]const u8{ "/home/user/Downloads/a.txt", "/run/media/user/usb/a.txt", "/tmp/a.txt" }) |path| try std.testing.expect(everyday("/home/user", path));
+		for ([_][]const u8{ "/home/user/.ssh/id", "/home/user/work/.env", "/home/user2/a.txt", "/run/user/1000/key", "/proc/1/environ", "/etc/passwd" }) |path| try std.testing.expect(!everyday("/home/user", path));
+	}
+
+	const Start = struct { text: []const u8, more: usize };
+
+	fn start(body: []const u8, most: usize) !Start {
+		if (std.mem.indexOfScalar(u8, body, 0) != null or !std.unicode.utf8ValidateSlice(body)) return error.NotText;
+		if (body.len <= most) return .{ .text = body, .more = 0 };
+		var end = most;
+		while (body[end] & 0xC0 == 0x80) end -= 1;
+		if (std.mem.lastIndexOfScalar(u8, body[0..end], '\n')) |at| end = at + 1;
+		const rest = std.mem.cutSuffix(u8, body[end..], "\n") orelse body[end..];
+		return .{ .text = body[0..end], .more = std.mem.countScalar(u8, rest, '\n') + 1 };
+	}
+
+	test "a long text is cut after a line and says how much is left" {
+		try std.testing.expectEqualDeep(Start{ .text = "a\nb\n", .more = 0 }, try start("a\nb\n", 8));
+		try std.testing.expectEqualDeep(Start{ .text = "a\nb\n", .more = 2 }, try start("a\nb\ncc\nd\n", 5));
+		try std.testing.expectEqualDeep(Start{ .text = "a", .more = 1 }, try start("a\u{e9}b", 2));
+		try std.testing.expectError(error.NotText, start("PK\x00", 8));
 	}
 
 	fn callChanged(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {

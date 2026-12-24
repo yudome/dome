@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn a_question_is_said_in_words() {
         assert_eq!(asks("Clean a cache for good, after confirmation", "host", &json!({"id":"trash"})), "Clean a cache for good: trash?");
-        assert_eq!(asks("Uninstall packages after confirmation", "vm:ui", &json!({"names":["a","b"],"deep":true})), "Uninstall packages: a, b, deep true (in vm:ui)?");
+        assert_eq!(asks("Uninstall packages after confirmation", "vm:ui", &json!({"deep":true,"names":["a","b"]})), "Uninstall packages: deep true, a, b (in vm:ui)?");
     }
 
     #[test]

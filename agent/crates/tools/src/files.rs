@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use yudae_client::{Client, Reply};
 
 pub const THERE: &str = "that folder is already there";
-const LOOK: &[&str] = &["search", "recent", "list", "info", "watch", "trashed"];
+const LOOK: &[&str] = &["search", "recent", "list", "info", "read", "watch", "trashed"];
 const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "merge", "trash", "delete", "restore", "archive", "extract"];
 
 #[derive(Clone, Deserialize)]
@@ -107,19 +107,20 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         if let Some(s) = r["to"].as_str() { r["to"] = full(cx, s).into() }
     }
     let many: Vec<String> = m.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|p| match p.rsplit_once('/') { Some((dir, name)) if name.contains(['*', '?']) => dir.into(), _ => p.into() }).collect();
-    if ["list", "info"].contains(&a.r#do.as_str()) && !many.is_empty() {
+    if ["list", "info", "read"].contains(&a.r#do.as_str()) && !many.is_empty() {
         let mut out = vec![];
         for p in &many {
             let v = value(client, cx, &format!("files.{}", a.r#do), json!({"path": p}), None).await;
             let text = match v { Ok(v) => look(cx, &a.r#do, &v.unwrap_or_default()), Err(e) if many.len() > 1 => e.to_string(), Err(e) => return Err(e) };
             out.push(if many.len() > 1 { format!("{p}:\n{text}") } else { text });
         }
-        return Ok(clip(&out.join("\n"), 80).into())
+        let most = if a.r#do == "read" { 400 } else { 80 };
+        return Ok(clip(&out.join("\n"), most).into())
     }
     let first = m.get("paths").and_then(|p| p[0].as_str()).map(String::from).unwrap_or_else(|| cx.cwd.display().to_string());
     let args = match a.r#do.as_str() {
         "search" | "recent" => { m.retain(|k, _| k == "query" || k == "limit"); Value::Object(m.clone()) }
-        "list" | "info" => json!({"path": first}),
+        "list" | "info" | "read" => json!({"path": first}),
         "watch" => json!({"path": first, "seconds": m.get("seconds").and_then(Value::as_i64).unwrap_or(5).clamp(1, 60)}),
         "trashed" => json!({}),
         _ => {
@@ -142,6 +143,10 @@ fn look(cx: &Ctx, what: &str, v: &Value) -> String {
         "search" => lines(&v["paths"], &short),
         "recent" => lines(&v["items"], &|i| short(&i["path"])),
         "list" => lines(&v["items"], &|i| format!("{}{}", i["name"].as_str().unwrap_or(""), if i["kind"] == "folder" { "/" } else { "" })),
+        "read" => {
+            let text = dome_memory::redact(v["text"].as_str().unwrap_or(""));
+            match v["more"].as_u64() { Some(n) if n > 0 => format!("{text}\n({n} more lines are not shown, open the file for them)"), _ if text.is_empty() => "the file is empty".into(), _ => text }
+        }
         "watch" => match v["changed"].as_array() { Some(c) if !c.is_empty() => format!("changed: {}", c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")), _ => "nothing changed during the wait; an earlier change is not shown".into() },
         "trashed" => lines(&v["items"], &|i| format!("{} was {} ({})", i["file"].as_str().unwrap_or(""), short(&i["path"]), i["deleted"].as_str().unwrap_or(""))),
         _ => v.to_string(),
@@ -198,9 +203,10 @@ mod tests {
             let call = serde_json::from_str::<Value>(&line).unwrap()["call"].clone();
             let entry = |n: &str, args: Value, s: &str, r: bool| json!({"name":n,"summary":n,"args":args,"safety":s,"hidden":false,"reads":r});
             let out = match (call["target"].as_str().unwrap(), call["method"].as_str().unwrap()) {
-                ("daemon", _) => json!([entry("files.plan", json!({"action":"string","paths":"array?","to":"string?"}), "safe", true),
+                ("daemon", _) => json!([entry("files.read", json!({"path":"string"}), "safe", true), entry("files.plan", json!({"action":"string","paths":"array?","to":"string?"}), "safe", true),
                     entry("files.apply", json!({"plan":"integer","risk":"string:undoable=safe|risky=confirm"}), "confirm", false)]),
-                ("actions", _) => json!({"target":"host","generation":5,"confirm":call["args"]["args"]["risk"] == "risky","reads":call["args"]["method"] == "plan","blocked":""}),
+                ("actions", _) => json!({"target":"host","generation":5,"confirm":call["args"]["args"]["risk"] == "risky","reads":call["args"]["method"] != "apply","blocked":""}),
+                (_, "read") => json!({"text":"Lunch at one.\npassword: hunter2\n","more":3}),
                 (_, "plan") => { let risky = call["args"]["to"] == "/mnt/x" || call["args"]["action"] == "delete";
                     json!({"plan":9,"risk":if risky { "risky" } else { "undoable" },"items":2,"folders":[{"to":"/mnt/x","count":2}],"first":[{"from":"/a/b.pdf","to":"/mnt/x/b.pdf"}],
                         "skipped":1,"why":[{"path":"/a/c.pdf","why":"AlreadyExists"}]}) }
@@ -236,6 +242,7 @@ mod tests {
         assert_eq!(plan["args"], json!({"action":"folder","to":no.cwd.join("a/new").display().to_string()}));
         let both = go(no.clone(), json!({"do":"list","paths":["/a","/b/*.pdf"]})).await;
         assert!(both.contains("/a:\n") && both.contains("/b:\n") && !both.contains('*'));
+        assert_eq!(go(no.clone(), json!({"do":"read","paths":["a.txt"]})).await, "Lunch at one.\npassword: [hidden]\n\n(3 more lines are not shown, open the file for them)");
         assert!(t.prepare(json!({"do":"shred"}), &no).is_err());
     }
 }
