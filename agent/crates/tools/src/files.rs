@@ -20,7 +20,7 @@ impl DynTool for Files {
         let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
         Spec {
             name: "files".into(),
-            desc: "Nothing is overwritten; undo works. To delete use trash; delete is final, only when asked for good; preview=true only shows. search uses query; list, info, watch use paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
+            desc: "Nothing is overwritten; undo works. To delete use trash; delete is final, only when asked for good; preview=true only shows. search uses query; watch uses paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
             schema: json!({"type":"object","required":["do"],"properties":{
                 "do":{"enum":all},
                 "paths":{"type":"array","items":{"type":"string"},"description":"May end in a glob: $DOWNLOAD/*.pdf"},
@@ -105,11 +105,21 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
     for r in m.get_mut("rules").and_then(Value::as_array_mut).into_iter().flatten() {
         if let Some(s) = r["to"].as_str() { r["to"] = full(cx, s).into() }
     }
+    let many: Vec<String> = m.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|p| match p.rsplit_once('/') { Some((dir, name)) if name.contains(['*', '?']) => dir.into(), _ => p.into() }).collect();
+    if ["list", "info"].contains(&a.r#do.as_str()) && !many.is_empty() {
+        let mut out = vec![];
+        for p in &many {
+            let v = value(client, cx, &format!("files.{}", a.r#do), json!({"path": p}), None).await;
+            let text = match v { Ok(v) => look(cx, &a.r#do, &v.unwrap_or_default()), Err(e) if many.len() > 1 => e.to_string(), Err(e) => return Err(e) };
+            out.push(if many.len() > 1 { format!("{p}:\n{text}") } else { text });
+        }
+        return Ok(clip(&out.join("\n"), 80).into())
+    }
     let first = m.get("paths").and_then(|p| p[0].as_str()).map(String::from).unwrap_or_else(|| cx.cwd.display().to_string());
     let args = match a.r#do.as_str() {
         "search" | "recent" => { m.retain(|k, _| k == "query" || k == "limit"); Value::Object(m.clone()) }
         "list" | "info" => json!({"path": first}),
-        "watch" => json!({"path": first, "seconds": m.get("seconds").and_then(Value::as_i64).unwrap_or(30).clamp(1, 60)}),
+        "watch" => json!({"path": first, "seconds": m.get("seconds").and_then(Value::as_i64).unwrap_or(5).clamp(1, 60)}),
         "trashed" => json!({}),
         _ => {
             m.retain(|k, _| ["paths", "to", "name", "text", "by", "rules", "except"].contains(&k.as_str()));
@@ -131,7 +141,7 @@ fn look(cx: &Ctx, what: &str, v: &Value) -> String {
         "search" => lines(&v["paths"], &short),
         "recent" => lines(&v["items"], &|i| short(&i["path"])),
         "list" => lines(&v["items"], &|i| format!("{}{}", i["name"].as_str().unwrap_or(""), if i["kind"] == "folder" { "/" } else { "" })),
-        "watch" => match v["changed"].as_array() { Some(c) if !c.is_empty() => format!("changed: {}", c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")), _ => "nothing changed".into() },
+        "watch" => match v["changed"].as_array() { Some(c) if !c.is_empty() => format!("changed: {}", c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")), _ => "nothing changed during the wait; an earlier change is not shown".into() },
         "trashed" => lines(&v["items"], &|i| format!("{} was {} ({})", i["file"].as_str().unwrap_or(""), short(&i["path"]), i["deleted"].as_str().unwrap_or(""))),
         _ => v.to_string(),
     }
@@ -223,6 +233,8 @@ mod tests {
         go(no.clone(), json!({"do":"folder","paths":["a"],"name":"new"})).await;
         let plan = seen.lock().unwrap().iter().rfind(|c| c["method"] == "plan").unwrap().clone();
         assert_eq!(plan["args"], json!({"action":"folder","to":no.cwd.join("a/new").display().to_string()}));
+        let both = go(no.clone(), json!({"do":"list","paths":["/a","/b/*.pdf"]})).await;
+        assert!(both.contains("/a:\n") && both.contains("/b:\n") && !both.contains('*'));
         assert!(t.prepare(json!({"do":"shred"}), &no).is_err());
     }
 }
