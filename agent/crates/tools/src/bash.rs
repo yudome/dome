@@ -157,7 +157,8 @@ mod tests {
         std::fs::write(&hidden, "hush").unwrap();
         std::fs::write(cx.cwd.join(".env"), "hush").unwrap();
         let _ = std::os::unix::fs::symlink("/dev/null", home().join(".null-test"));
-        assert_eq!(go("cat ~/bash/.env; ls /none 2>/dev/null; echo ok").await.unwrap().trim(), "ok");
+        let seen = go("cat ~/bash/.env; ls /none 2>/dev/null; echo ok").await.unwrap();
+        assert!(seen.trim().ends_with("\nok") && seen.contains("Permission denied") && !seen.contains("hush") && !seen.contains("/none"), "{seen}");
         let seen = go("cat ~/.bash-test; touch ~/made; rm ~/.bash-test; ls /run; cat < /dev/tcp/1.1.1.1/53; env").await.unwrap();
         std::fs::remove_file(&hidden).expect("still there");
         assert!(!seen.contains("hush") && !home().join("made").exists() && !seen.contains("CREDENTIALS") && !seen.contains("yudaemond.sock"), "{seen}");
