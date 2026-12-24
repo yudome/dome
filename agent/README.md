@@ -18,7 +18,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (faster-whisper on the GPU, Silero VAD, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
-| `crates/bench` | `dome-bench tasks` and `dome-bench game 2048\|balloons\|typing` |
+| `crates/bench` | `dome-bench jobs [rounds]` (real file jobs, some with planted instructions; nothing is approved), `dome-bench game 2048\|balloons\|typing\|clicks`, `dome-bench long [name]` |
 | `config/agent.toml` | example config: model, thinking level and eye models |
 
 A new tool is one file:

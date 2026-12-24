@@ -485,11 +485,8 @@ dependencies = [
 name = "dome-bench"
 version = "0.1.0"
 dependencies = [
- "agentd",
  "anyhow",
  "dome-core",
- "dome-llm",
- "dome-tools",
  "lupa",
  "serde",
  "serde_json",
