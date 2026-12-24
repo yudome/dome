@@ -99,6 +99,7 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         m.remove("paths");
         m.insert("to".into(), to);
     }
+    anyhow::ensure!(a.r#do != "file" || !m.contains_key("paths"), "nothing was made: the path of a new file goes in to, its words in text");
     if a.r#do == "folder" && let Some(Value::String(name)) = m.remove("name") && let Some(to) = m.get("to").and_then(Value::as_str) {
         let to = std::path::Path::new(to);
         if !to.ends_with(&name) { let to = to.join(name).display().to_string(); m.insert("to".into(), to.into()); }
@@ -250,6 +251,7 @@ mod tests {
         let go = |cx: Ctx, v: Value| { let r = t.prepare(v, &cx).unwrap().2; async move { r.await.unwrap().text } };
         let no = crate::testing::answering("files-no", false);
         assert_eq!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x"})).await, DENIED);
+        assert!(t.prepare(json!({"do":"file","paths":["/a/total.txt"],"to":"345"}), &no).unwrap().2.await.unwrap_err().to_string().contains("goes in to"));
         assert!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x","preview":true})).await.starts_with("move 2 into /mnt/x 2 (such as /a/b.pdf)"));
         assert_eq!(go(no.clone(), json!({"do":"delete","paths":["b.pdf"]})).await, DENIED);
         assert!(go(no.clone(), json!({"do":"delete","paths":["b.pdf"],"preview":true})).await.starts_with("delete 2 for good (/a/b.pdf, …)"));
