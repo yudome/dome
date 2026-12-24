@@ -481,7 +481,7 @@ const Builder = struct {
 	}
 
 	fn see(self: *Builder, path: []const u8) !?Identity {
-		if (self.mounts.isRemoveProtected(path) or guardmod.hasPrefix(self.files.home, path)) {
+		if (self.mounts.isRemoveProtected(path) or self.mounts.isMount(path, "/") or guardmod.hasPrefix(self.files.home, path)) {
 			try self.skip(path, "Protected");
 			return null;
 		}

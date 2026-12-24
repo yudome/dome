@@ -340,37 +340,40 @@ pub const Apps = struct {
 			}
 		};
 
-		self.watchDirs(&watcher);
+		var watched = self.watchDirs(&watcher);
 
 		while (true) {
-			if (!watcher.wait(60_000)) continue;
-
-			watcher.drain();
-
-			while (true) {
-				sleep.ms(settle_ms);
-				if (!watcher.wait(0)) break;
+			if (watcher.wait(60_000)) {
 				watcher.drain();
-			}
+
+				while (true) {
+					sleep.ms(settle_ms);
+					if (!watcher.wait(0)) break;
+					watcher.drain();
+				}
+			} else if (self.watchDirs(&watcher) == watched) continue;
 
 			self.scan();
-			self.watchDirs(&watcher);
+			watched = self.watchDirs(&watcher);
 
 			if (self.changed) |callback| callback(self.changed_ctx.?);
 		}
 	}
 
-	fn watchDirs(self: *Apps, watcher: *inotify.Watcher) void {
+	fn watchDirs(self: *Apps, watcher: *inotify.Watcher) usize {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const dirs = launching.appDirs(self.io, arena.allocator()) catch return;
+		const dirs = launching.appDirs(self.io, arena.allocator()) catch return 0;
+		if (dirs.len > 0) Io.Dir.cwd().createDirPath(self.io, dirs[0]) catch {};
 
+		var count: usize = 0;
 		for (dirs) |dir| {
-			const z = arena.allocator().allocSentinel(u8, dir.len, 0) catch continue;
-			@memcpy(z, dir);
-			watcher.add(z) catch {};
+			const z = arena.allocator().dupeSentinel(u8, dir, 0) catch continue;
+			watcher.add(z) catch continue;
+			count += 1;
 		}
+		return count;
 	}
 
 	fn scan(self: *Apps) void {

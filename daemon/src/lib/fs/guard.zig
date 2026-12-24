@@ -61,6 +61,17 @@ pub fn hasPrefix(path: []const u8, prefix: []const u8) bool {
 	return path[prefix.len] == '/';
 }
 
+pub fn isSystem(path: []const u8) bool {
+	if (hasPrefix(path, "/run/media") and std.mem.countScalar(u8, path, '/') > 3) return false;
+	for (protected_paths) |entry| if (hasPrefix(path, entry)) return true;
+	return false;
+}
+
+test "a plugged in disk is not part of the system" {
+	for ([_][]const u8{ "/run/media/user/usb", "/run/media/user/usb/a.txt", "/home/user/a", "/mnt/usb/a" }) |path| try std.testing.expect(!isSystem(path));
+	for ([_][]const u8{ "/run", "/run/media", "/run/media/user", "/run/user/1000/a/b", "/run/mediator/a/b/c", "/etc/fstab" }) |path| try std.testing.expect(isSystem(path));
+}
+
 pub const Guard = struct {
 	mounts: [][]u8 = &.{},
 	extra: []const []const u8 = &.{},
@@ -75,7 +86,7 @@ pub const Guard = struct {
 	}
 
 	pub fn isProtected(self: *const Guard, path: []const u8, root: []const u8) bool {
-		for (protected_paths) |entry| if (hasPrefix(path, entry)) return true;
+		if (isSystem(path)) return true;
 		for (self.extra) |entry| if (hasPrefix(path, entry)) return true;
 
 		for (self.mounts) |mount| {
@@ -97,7 +108,7 @@ pub const Guard = struct {
 	}
 
 	pub fn isRemoveProtected(self: *const Guard, path: []const u8) bool {
-		for (protected_paths) |entry| if (hasPrefix(path, entry)) return true;
+		if (isSystem(path)) return true;
 		for (self.extra) |entry| if (hasPrefix(path, entry)) return true;
 		return false;
 	}
