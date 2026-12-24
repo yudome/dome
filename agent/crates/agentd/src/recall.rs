@@ -61,7 +61,7 @@ fn brief(r: &Record) -> String {
 }
 
 impl Daemon {
-    pub async fn resume(&self) {
+    pub async fn resume(&self, parked: Option<&str>) {
         let Ok(mut v) = self.s.mem.list(Find { kinds: &["message"], limit: 12, ..Default::default() }).await else { return };
         let Some(last) = v.first().map(|r| (r.session, r.at)) else { return };
         if now_ms() - last.1 > AWAKE_MS || last.0 == 0 { return }
@@ -69,6 +69,11 @@ impl Daemon {
         v.reverse();
         let (mut h, mut turns) = (self.hist.lock().await, vec![]);
         for r in &mut v {
+            let id = r.source.rsplit('/').next().and_then(|i| i.parse().ok()).unwrap_or(0);
+            if parked.is_some_and(|t| r.source == format!("turn:{t}")) {
+                turns.push(TurnLog { id, from: serde_json::from_value(r.body["from"].clone()).unwrap_or(Front::Shell), text: r.text.clone(), reply: String::new(), end: None });
+                continue
+            }
             let open = r.body["end"].as_str().unwrap_or("").is_empty();
             if open {
                 r.body["end"] = "failed".into();
@@ -77,7 +82,6 @@ impl Daemon {
             }
             let reply = r.body["reply"].as_str().unwrap_or("").to_string();
             for m in [Msg::User(r.text.clone()), Msg::Assistant(Turn { text: if reply.is_empty() { "(no answer)".into() } else { reply.clone() }, ..Default::default() })] { h.open.push(m.clone()); h.all.push(m) }
-            let id = r.source.rsplit('/').next().and_then(|i| i.parse().ok()).unwrap_or(0);
             turns.push(TurnLog { id, from: serde_json::from_value(r.body["from"].clone()).unwrap_or(Front::Shell), text: r.text.clone(), reply, end: serde_json::from_value(r.body["end"].clone()).ok() });
         }
         *self.session.lock().unwrap() = format!("s{}", last.0);

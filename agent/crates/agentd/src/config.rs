@@ -7,8 +7,8 @@ pub struct Config { pub model: dome_llm::Config, pub models: BTreeMap<String, do
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
-pub struct Session { pub idle_secs: u64, pub max_steps: usize, pub confirm_secs: u64, pub recall: usize, pub only_local: bool, pub shell: bool }
-impl Default for Session { fn default() -> Self { Session { idle_secs: 300, max_steps: 8, confirm_secs: 60, recall: 4, only_local: false, shell: false } } }
+pub struct Session { pub idle_secs: u64, pub max_steps: usize, pub confirm_secs: u64, pub recall: usize, pub only_local: bool, pub shell: bool, pub code: bool }
+impl Default for Session { fn default() -> Self { Session { idle_secs: 300, max_steps: 8, confirm_secs: 60, recall: 4, only_local: false, shell: false, code: false } } }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default)]

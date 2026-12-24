@@ -52,7 +52,7 @@ async fn saved_then_supervised_then_automatic_without_a_model() {
     assert_eq!((w.calls(), w.asked.lock().unwrap().len()), (2, 1), "the second time asks, without a model");
     assert!(w.asked.lock().unwrap()[0].contains("$DOCUMENTS/papers"));
     let w = world(mem.clone(), vec![], true);
-    w.d.resume().await;
+    w.d.resume(None).await;
     w.ask("Please tidy the PDFs!").await;
     w.ask("do that again").await;
     assert_eq!((w.calls(), w.asked.lock().unwrap().len(), w.files.did.lock().unwrap().len()), (0, 0, 2), "after a restart it just runs");
@@ -88,7 +88,7 @@ async fn an_interrupted_turn_comes_back_as_unfinished_and_nothing_runs() {
     let now = dome_memory::now_ms() as u64;
     mem.add(dome_memory::Record { kind: "message".into(), session: now, source: format!("turn:s{now}/4"), text: "tidy up".into(), body: json!({"from":"voice","end":""}), ..Default::default() }).await.unwrap();
     let w = world(mem.clone(), vec![say("ok")], true);
-    w.d.resume().await;
+    w.d.resume(None).await;
     let (Event::Session { session, turns }, _) = w.d.subscribe() else { panic!() };
     assert_eq!((session, turns.len(), turns[0].id, turns[0].end), (format!("s{now}"), 1, 4, Some(End::Failed)));
     assert!(w.files.did.lock().unwrap().is_empty() && w.calls() == 0);

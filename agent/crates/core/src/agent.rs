@@ -1,4 +1,4 @@
-use crate::{more::{More, real}, Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
+use crate::{code::{self, Code}, more::{More, real}, Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
 use futures::future::join_all;
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ pub const BROKEN: &str = "_broken";
 pub const DENIED: &str = "cancelled by user";
 pub const REFUSED: &str = "Not done: I did not get a yes.";
 
-pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub sys: String, pub max_steps: usize, pub max_tokens: u64, pub quick: Option<Quick> }
+pub struct Agent { pub model: Arc<dyn Model>, pub tools: Vec<Arc<dyn DynTool>>, pub specs: Vec<Spec>, pub code: Option<Vec<Spec>>, pub sys: String, pub max_steps: usize, pub max_tokens: u64, pub quick: Option<Quick> }
 
 pub struct Quick { pub sys: &'static str, pub lead: &'static str, pub scene: fn(&Ctx) -> Option<String>, pub pick: fn(&Ctx, &str, &str, f64) -> Option<Next>, pub text: &'static str, pub typing: fn(&Ctx) -> bool, pub write: fn(&Ctx, &str, &str, f64) -> Option<Call> }
 
@@ -89,7 +89,7 @@ fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text:
 impl Agent {
     pub fn new(model: Arc<dyn Model>, tools: Vec<Arc<dyn DynTool>>, sys: impl Into<String>) -> Self {
         let specs = tools.iter().map(|t| t.spec()).collect();
-        Agent { model, tools, specs, sys: sys.into(), max_steps: 8, max_tokens: 0, quick: None }
+        Agent { model, tools, specs, code: None, sys: sys.into(), max_steps: 8, max_tokens: 0, quick: None }
     }
 
     async fn quick(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &[Msg]) -> Option<Turn> {
@@ -136,6 +136,13 @@ impl Agent {
         self
     }
 
+    pub fn coded(mut self, rare: &[(&str, &str)]) -> Self {
+        let code = Code::new(self.tools.iter().map(|t| t.spec()).filter(|s| s.name != crate::more::NAME).collect(), rare);
+        self.code = Some(vec![code.spec()]);
+        self.tools.push(Arc::new(code));
+        self
+    }
+
     pub fn has(&self, name: &str) -> bool { self.tools.iter().any(|t| t.spec().name == name) }
 
     pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_on(&self.model, cx, hist, user).await }
@@ -149,8 +156,14 @@ impl Agent {
             hist.push(Msg::Assistant(Turn { calls: vec![c.clone()], ..Default::default() }));
             hist.push(Msg::Tool { id: c.id, name: c.name, out: o.text });
         }
+        let begun = cx.log.lock().unwrap().acts.len();
+        self.go_on(model, cx, hist, None, begun).await
+    }
+
+    pub async fn go_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, mut left: Option<Turn>, begun: usize) -> Result<Done> {
         let (mut target, mut usage) = (None, Usage::default());
-        let fixed = self.sys.len() + self.specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
+        let specs = self.code.as_ref().filter(|_| !model.local()).unwrap_or(&self.specs);
+        let fixed = self.sys.len() + specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
         let mut room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
         let stop = |hist: &mut Vec<Msg>, text: String, usage| {
             note(hist, &text);
@@ -158,10 +171,12 @@ impl Agent {
             cx.emit(Event::State { s: State::Idle });
             Ok(Done { text, end: End::Partial, usage })
         };
-        let begun = cx.log.lock().unwrap().acts.len();
         let says = self.tools.iter().any(|t| t.spec().name == SAY);
         let (mut steps, mut fast, mut all) = (0, 0, 0);
+        let park = &cx.s.park;
+        let parked = |left: Option<Turn>, usage| { *park.left.lock().unwrap() = Some(left); Ok(Done { text: String::new(), end: End::Partial, usage }) };
         while steps < self.max_steps && all < self.max_steps * FAR {
+            if park.is_on() { return parked(None, usage) }
             if self.max_tokens > 0 && !model.local() && usage.charged() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
             let nudged = unheard(hist);
             if !nudged {
@@ -171,7 +186,8 @@ impl Agent {
             }
             let owes = says && owes(cx, begun);
             let only: Vec<Spec> = if owes { self.specs.iter().filter(|s| s.name == SAY).cloned().collect() } else { vec![] };
-            let quick = if fast < QUICK && !nudged && !owes { self.quick(model, cx, hist).await } else { None };
+            let again = left.take();
+            let quick = if again.is_some() { again } else if fast < QUICK && !nudged && !owes { self.quick(model, cx, hist).await } else { None };
             if quick.is_some() { fast += 1 } else { steps += 1; all += 1; cx.emit(Event::State { s: State::Thinking }) }
             let thought = quick.is_none();
             let at = target;
@@ -180,7 +196,8 @@ impl Agent {
             let turn = if let Some(t) = quick { Some(Ok(t)) } else { tokio::select! {
                 biased;
                 _ = cx.cancelled() => None,
-                t = model.turn(&self.sys, hist, if owes { &only } else { &self.specs }, &on_text) => Some(t),
+                _ = park.asked() => { if nudged { hist.truncate(hist.len() - 2) } return parked(None, usage) }
+                t = model.turn(&self.sys, hist, if owes { &only } else { specs }, &on_text) => Some(t),
             } };
             if nudged { hist.truncate(hist.len() - 2) }
             let turn = match turn {
@@ -232,10 +249,19 @@ impl Agent {
             hist.push(Msg::Assistant(turn.clone()));
             cx.emit(Event::State { s: State::Acting });
             let calls: Vec<Call> = turn.calls.iter().map(real).collect();
+            let from = cx.log.lock().unwrap().acts.len();
             let outs = self.batch(cx, &calls).await;
+            if let Some(state) = park.state.lock().unwrap().take() && turn.calls.len() == 1 {
+                hist.pop();
+                let mut turn = turn.clone();
+                turn.calls[0].args["state"] = state;
+                return parked(Some(turn), usage);
+            }
+            let new: Vec<Act> = cx.log.lock().unwrap().acts[from..].to_vec();
             let mut denied = false;
             if calls.iter().zip(&outs).any(|(c, o)| !self.reads(c) && o.as_ref().is_ok_and(|o| ["The window changed", " opened window "].iter().any(|w| o.text.contains(w)))) { steps = 0 }
-            let ends = calls.iter().all(|c| [SAY, FINISH].contains(&c.name.as_str())) && outs.iter().all(|o| o.is_ok());
+            let over = |n: &str| [SAY, FINISH].contains(&n);
+            let ends = calls.iter().all(|c| over(&c.name) || [code::NAME, "steps"].contains(&c.name.as_str())) && outs.iter().all(|o| o.is_ok()) && new.last().is_some_and(|a| a.ok && over(&a.tool));
             for (c, o) in turn.calls.iter().zip(outs) {
                 let o = o.unwrap_or_else(|e| Out::from(format!("error: {e}")));
                 denied |= o.text.trim_start_matches("error: ").lines().next() == Some(DENIED);
@@ -243,7 +269,7 @@ impl Agent {
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
             }
             if !denied && ends {
-                let text = calls.iter().filter(|c| !report(&c.args)).filter_map(|c| c.args["text"].as_str()).collect::<Vec<_>>().join("\n");
+                let text = new.iter().filter(|a| a.ok && over(&a.tool) && !report(&a.args)).filter_map(|a| a.args["text"].as_str()).collect::<Vec<_>>().join("\n");
                 note(hist, &text);
                 cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
                 cx.emit(Event::State { s: State::Idle });
@@ -269,7 +295,7 @@ impl Agent {
             } else if broken {
                 outs.push(Err(anyhow::anyhow!("skipped: an earlier action in this step did not go through")));
             } else {
-                let one = |c: Call| -> futures::future::BoxFuture<'_, Result<Out>> { Box::pin(async move { self.call(cx, &c.name, c.args).await }) };
+                let one = |c: Call| self.nested(cx, c);
                 let many = self.tools.iter().find(|t| t.spec().name == group[0].name).and_then(|t| t.each(&group[0].args, cx, &one));
                 let r = match many { Some(run) => run.await, None => one(group[0].clone()).await };
                 broken = !r.as_ref().is_ok_and(|o| o.text != DENIED);
@@ -277,6 +303,14 @@ impl Agent {
             }
         }
         outs
+    }
+
+    fn nested<'a>(&'a self, cx: &'a Ctx, c: Call) -> futures::future::BoxFuture<'a, Result<Out>> {
+        Box::pin(async move {
+            let one = |c: Call| -> futures::future::BoxFuture<'_, Result<Out>> { Box::pin(async move { self.call(cx, &c.name, c.args).await }) };
+            let many = self.tools.iter().find(|t| t.spec().name == c.name && c.name != code::NAME).and_then(|t| t.each(&c.args, cx, &one));
+            match many { Some(run) => run.await, None => one(c.clone()).await }
+        })
     }
 
     pub async fn call(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
@@ -397,7 +431,7 @@ mod tests {
         let d = tempfile_dir::Dir::new();
         let ans = Arc::new(Answer(yes, Mutex::new(vec![])));
         let s = Shared { mem: dome_memory::Store::ram(), events: broadcast::channel(64).0,
-            confirm: ans.clone(), screen: None, input: None, state_dir: d.0.clone(), stop: Default::default() };
+            confirm: ans.clone(), screen: None, input: None, state_dir: d.0.clone(), stop: Default::default(), park: Default::default() };
         (Ctx { s: Arc::new(s), cwd: d.0.clone(), from: Front::Cli, since: 0, task: "t/1".into(), private: false, log: Default::default() }, ans, d)
     }
 
@@ -593,6 +627,62 @@ mod tests {
             assert_eq!(done.text, "fine");
             assert!(model.0.lock().unwrap().len() > 1 && matches!(&hist[0], Msg::User(t) if t == "new"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_script_uses_the_tools_under_the_same_rules() {
+        let say = |code: &str| Turn { calls: vec![Call { id: "1".into(), name: code::NAME.into(), args: serde_json::json!({"code": code}) }], ..Default::default() };
+        let run = async |yes: bool, codes: &[&str]| {
+            let (cx, ans, _d) = ctx(yes);
+            let a = Agent::new(Arc::new(Scripted(Mutex::new(codes.iter().map(|c| say(c)).chain([Turn { text: "end".into(), ..Default::default() }]).collect()))), registry(), "").coded(&[("danger", "risky")]);
+            let mut hist = vec![];
+            let d = a.run(&cx, &mut hist, "go".into()).await.unwrap();
+            let outs: Vec<String> = hist.iter().filter_map(|m| match m { Msg::Tool { out, .. } => Some(out.clone()), _ => None }).collect();
+            let used: Vec<String> = cx.log.lock().unwrap().acts.iter().map(|a| a.tool.clone()).collect();
+            (outs, used, ans.1.lock().unwrap().len(), d)
+        };
+        let (outs, used, ..) = run(true, &["const t = await tools.echo({text: 'hi'}); const u = await tools.echo({text: t.split('\\n')[0] + '!'}); return [t.length, u.split('\\n')[0]]"]).await;
+        assert_eq!((outs[0].as_str(), used.len()), ("[14,\"hi!\"]", 2));
+        let (outs, ..) = run(true, &["tools.echo({text: 'last'})"]).await;
+        assert!(outs[0].starts_with("last"), "without a return the last answer comes back");
+        let (outs, ..) = run(true, &["return search('risky danger')"]).await;
+        assert!(outs[0].contains("tools.danger("), "{outs:?}");
+        let (outs, used, asked, d) = run(false, &["try { await tools.danger() } catch (e) {} tools.echo({text: 'after'})"]).await;
+        assert_eq!((used, asked, d.end, outs[0].as_str()), (vec!["danger".to_string()], 1, End::Refused, DENIED), "a no ends the script");
+        let (outs, ..) = run(true, &["await tools.echo({text: 'one'}); await tools.echo({txt: 1})"]).await;
+        assert!(outs[0].contains("tools.echo({text: string})"), "{outs:?}");
+        let (outs, ..) = run(true, &["while (true) {}"]).await;
+        assert!(outs[0].starts_with("error: "), "{outs:?}");
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Restart {}
+    impl Tool for Restart {
+        const NAME: &'static str = "restart";
+        const DESC: &'static str = "restart her";
+        async fn run(self, cx: Ctx) -> Result<Out> { cx.s.park.now(); Ok("restarting".into()) }
+    }
+
+    #[tokio::test]
+    async fn a_script_goes_on_after_a_restart_and_repeats_nothing() {
+        let agent = |turns| Agent::new(Arc::new(Scripted(Mutex::new(turns))), vec![stat::<Echo>(), stat::<Restart>()], "").coded(&[]);
+        let code = "const seen = []; for (const w of ['a', 'b', 'c']) { seen.push((await tools.echo({text: w})).split('\\n')[0]); if (w == 'b') await tools.restart() } return seen.join('')";
+        let a = agent(vec![Turn { calls: vec![Call { id: "1".into(), name: code::NAME.into(), args: serde_json::json!({"code": code}) }], ..Default::default() }]);
+        let (cx, ..) = ctx(true);
+        let mut hist = vec![];
+        a.run(&cx, &mut hist, "go".into()).await.unwrap();
+        let left = cx.s.park.left.lock().unwrap().take().expect("paused");
+        let kept = serde_json::to_string(&(&hist, &left, &*cx.log.lock().unwrap())).unwrap();
+
+        let (mut hist, left, log): (Vec<Msg>, Option<Turn>, Log) = serde_json::from_str(&kept).unwrap();
+        assert!(left.is_some());
+        let (cx, ..) = ctx(true);
+        *cx.log.lock().unwrap() = log;
+        let a = agent(vec![Turn { text: "end".into(), ..Default::default() }]);
+        a.go_on(&a.model, &cx, &mut hist, left, 0).await.unwrap();
+        assert!(hist.iter().any(|m| matches!(m, Msg::Tool { out, .. } if out == "abc")), "{hist:?}");
+        let used: Vec<String> = cx.log.lock().unwrap().acts.iter().map(|a| a.args["text"].as_str().unwrap_or("restart").to_string()).collect();
+        assert_eq!(used, ["a", "b", "restart", "c"], "each step ran once");
     }
 
     #[tokio::test]

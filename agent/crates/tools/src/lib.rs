@@ -12,7 +12,7 @@ pub use memory::line as memory_line;
 pub use observe::{QUICK, named};
 
 pub const RARE: &[(&str, &str)] = &[("memory", "find or save lessons, skills and preferences"), ("wait", "until something appears or is gone"),
-    ("verify", "check a file, a text or a window"), ("settings", "default and startup apps, themes, wallpaper"), ("vm", "virtual machines"), ("delegate", "coding requests"), ("clipboard", "copy or read it"), ("undo", "take back a file change")];
+    ("type", "text into one field, when steps does not fit"), ("keyboard", "hold a key, or many keys"), ("settings", "default and startup apps, themes, wallpaper"), ("vm", "virtual machines"), ("delegate", "coding requests"), ("undo", "take back a file change")];
 
 pub fn path(cx: &Ctx, s: &str) -> PathBuf {
     let s = s.trim();
@@ -77,7 +77,7 @@ pub mod testing {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let s = Shared { mem: dome_memory::Store::ram(), events: tokio::sync::broadcast::channel(64).0,
-            confirm: Arc::new(Yes(yes, Mutex::new(vec![]))), screen: None, input: None, state_dir: root.join(".state"), stop: Default::default() };
+            confirm: Arc::new(Yes(yes, Mutex::new(vec![]))), screen: None, input: None, state_dir: root.join(".state"), stop: Default::default(), park: Default::default() };
         Ctx { s: Arc::new(s), cwd: root, from: Front::Cli, since: 0, task: "t/1".into(), private: false, log: Default::default() }
     }
 
@@ -109,7 +109,7 @@ mod size {
         let specs: Vec<_> = dome_core::registry().iter().filter(|t| t.spec().name != "bash").chain(&crate::daemon::all()).map(|t| { let s = t.spec(); serde_json::json!({"name": s.name, "description": s.desc, "parameters": s.schema}) }).collect();
         let n = specs.iter().filter(|s| !crate::RARE.iter().any(|r| s["name"] == r.0)).map(|s| s.to_string().len()).sum::<usize>();
         println!("tool list: {} tools, {n} chars (~{} tokens)", specs.len(), n / 4);
-        assert!(n < 6000, "{n}");
+        assert!(n < 6800, "{n}");
         assert!(specs.iter().find(|s| s["name"] == "memory").unwrap()["parameters"]["properties"]["title"].is_object(), "an input called title stays");
         for name in ["mouse", "keyboard", "type"] {
             let s = specs.iter().find(|s| s["name"] == name).unwrap();

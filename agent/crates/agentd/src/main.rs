@@ -76,7 +76,9 @@ async fn run() -> anyhow::Result<()> {
     desk.warm(screen_rect.w as u32, screen_rect.h as u32);
     let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screen_rect });
 
-    d.resume().await;
+    let parked = agentd::park::take();
+    d.resume(parked.as_ref().map(|p| p.task.as_str())).await;
+    if let Some(p) = parked { let d = d.clone(); tokio::spawn(async move { let _ = d.go_on(p).await; }); }
     let ev = d.s.events.clone();
     tokio::spawn(async move {
         use tokio::io::{AsyncBufReadExt, BufReader};

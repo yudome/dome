@@ -136,7 +136,7 @@ mod tests {
         let ts: Tasks = toml::from_str(&std::fs::read_to_string("../../bench/tasks.toml").unwrap()).unwrap();
         assert!(ts.task.len() >= 30, "30 to 50 commands");
         let mut turns: Vec<Turn> = ts.task.iter().map(|t| turn(t.tool.split('|').next().unwrap(), t.args.clone())).collect();
-        turns[0] = turn("bash", json!({"cmd":"ls"}));
+        turns[0] = turn("bash", json!({"command":"ls"}));
         let r = tasks(&Scripted(Mutex::new(turns)), "../../bench/tasks.toml", false).await.unwrap();
         assert_eq!(r["pass"], ts.task.len() - 1);
         assert_eq!(r["fails"][0]["got"]["tool"], "bash");

@@ -1,56 +1,89 @@
-use dome_core::{Ctx, Out, Result, Tier, Tool, clip, register};
+use dome_core::{Ctx, Out, Result, Tier, Tool, clip, home, register};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{path::Path, process::Stdio, time::Duration};
+use tokio::io::AsyncReadExt;
+
+const MOST: u64 = 12_000;
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Bash { cmd: String, timeout_s: Option<u64> }
+pub struct Bash {
+    command: String,
+    /// True when it must change something or use the network: the user is asked first
+    #[serde(default)] change: bool,
+}
 
-const READ_ONLY: &[&str] = &["ls", "cat", "head", "tail", "wc", "grep", "rg", "fd", "file", "stat", "du", "df", "pwd",
-    "echo", "date", "which", "uname", "whoami", "free", "uptime", "lsblk", "ps", "pgrep", "realpath", "basename", "dirname", "tree"];
+fn cage(home: &Path, cwd: &Path) -> Vec<String> {
+    let mut a: Vec<String> = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv"].map(String::from).into();
+    if Path::new("/run/media").is_dir() { a.extend(["--ro-bind", "/run/media", "/run/media"].map(String::from)) }
+    let at = if cwd.to_string_lossy().contains("/.") { home } else { cwd };
+    for p in [home, at] { a.extend(["--ro-bind".into(), p.display().to_string(), p.display().to_string()]) }
+    for e in std::fs::read_dir(home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')) {
+        let Ok(p) = e.path().canonicalize() else { continue };
+        if home.starts_with(&p) { continue }
+        a.extend(if p.is_dir() { vec!["--tmpfs".into()] } else { vec!["--ro-bind".into(), "/dev/null".into()] });
+        a.push(p.display().to_string());
+    }
+    for (k, v) in [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin".into()), ("LANG", "C.UTF-8".into())].into_iter().chain(folders()) { a.extend(["--setenv".into(), k.into(), v]) }
+    a.extend(["--chdir".into(), at.display().to_string()]);
+    a
+}
 
-pub fn read_only(cmd: &str) -> bool {
-    let first = cmd.split_whitespace().next().unwrap_or("");
-    READ_ONLY.contains(&first) && !cmd.contains(['>', ';', '&', '`', '$', '(', '\n']) &&
-        cmd.split('|').all(|p| p.split_whitespace().next().is_some_and(|w| READ_ONLY.contains(&w)))
+fn folders() -> impl Iterator<Item = (&'static str, String)> {
+    ["DOWNLOAD", "DOCUMENTS", "PICTURES", "MUSIC", "VIDEOS", "DESKTOP"].into_iter().filter_map(|n| Some((n, crate::user_dir(n)?.display().to_string())))
 }
 
 impl Tool for Bash {
     const NAME: &'static str = "bash";
-    const DESC: &'static str = "Run a bash command in the current folder (30 s timeout, output clipped).";
-    fn reads(&self) -> bool { read_only(&self.cmd) }
-    fn tier(&self, _: &Ctx) -> Tier { if read_only(&self.cmd) { Tier::Auto } else { Tier::Confirm } }
-    fn say(&self) -> String { format!("Run `{}`", self.cmd) }
+    const DESC: &'static str = "Run a terminal command. It can look at files and the system but change nothing, without network or hidden files. For files prefer files, which can be undone.";
+    fn reads(&self) -> bool { !self.change }
+    fn tier(&self, _: &Ctx) -> Tier { if self.change { Tier::Confirm } else { Tier::Auto } }
+    fn say(&self) -> String { if self.change { format!("Run `{}`", self.command) } else { format!("look: `{}`", self.command) } }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        let child = tokio::process::Command::new("bash").arg("-c").arg(&self.cmd).current_dir(&cx.cwd)
-            .stdin(std::process::Stdio::null()).kill_on_drop(true).output();
-        let o = tokio::time::timeout(Duration::from_secs(self.timeout_s.unwrap_or(30)), child).await
-            .map_err(|_| anyhow::anyhow!("timed out"))??;
-        let mut s = String::from_utf8_lossy(&o.stdout).to_string();
-        s.push_str(&String::from_utf8_lossy(&o.stderr));
-        let code = o.status.code().unwrap_or(-1);
-        Ok(format!("{}{}", if code == 0 { String::new() } else { format!("exit {code}\n") }, clip(&s, 60)).into())
+        let mut c = tokio::process::Command::new(if self.change { "bash" } else { "bwrap" });
+        if !self.change { c.args(cage(&home(), &cx.cwd)).arg("bash"); }
+        let secs = if self.change { 120 } else { 20 };
+        let mut child = c.args(["-c", &format!("exec 2>&1\n{}", self.command)]).envs(folders()).env_remove("CREDENTIALS_DIRECTORY").current_dir(&cx.cwd)
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
+        let (mut raw, out) = (vec![], child.stdout.take().unwrap());
+        let code = tokio::time::timeout(Duration::from_secs(secs), async {
+            let mut out = out.take(MOST);
+            out.read_to_end(&mut raw).await?;
+            if self.change { tokio::io::copy(&mut out.into_inner(), &mut tokio::io::sink()).await?; }
+            else if raw.len() as u64 == MOST { child.start_kill()?; child.wait().await?; return Ok(0) }
+            Ok::<_, std::io::Error>(child.wait().await?.code().unwrap_or(-1))
+        }).await.map_err(|_| anyhow::anyhow!("timed out after {secs} s"))??;
+        let raw = String::from_utf8_lossy(&raw);
+        anyhow::ensure!(!raw.contains("PRIVATE KEY"), "refused: that shows a private key");
+        let text = clip(&dome_memory::redact(&raw), 120);
+        anyhow::ensure!(!self.change || code == 0, "exit {code}\n{text}");
+        Ok(match (code, text.is_empty()) { (0, true) => "no output".into(), (0, false) => text, _ => format!("exit {code}\n{text}") }.into())
     }
 }
 register!(Bash);
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::*;
     use crate::testing::*;
-    #[test]
-    fn allowlist() {
-        assert!(read_only("ls -la ~/Downloads") && read_only("cat a | grep x | wc -l"));
-        assert!(!read_only("rm -rf /") && !read_only("ls; rm x") && !read_only("cat a > b") && !read_only("echo $(rm x)") && !read_only("ls | sh"));
-    }
+    use dome_core::{Tier, home};
+    use serde_json::json;
+
     #[tokio::test]
-    async fn runs_with_cap_and_timeout() {
+    async fn looking_is_locked_in_and_changing_asks() {
         let cx = cx("bash");
-        let (t, o) = run(&cx, "bash", serde_json::json!({"cmd":"pwd"})).await.unwrap();
-        assert_eq!((t, o.text.trim()), (Tier::Auto, cx.cwd.canonicalize().unwrap().to_str().unwrap()));
-        let (t, o) = run(&cx, "bash", serde_json::json!({"cmd":"seq 1 200; exit 3"})).await.unwrap();
-        assert_eq!(t, Tier::Confirm);
-        assert!(o.text.starts_with("exit 3\n1\n") && o.text.contains("140 lines hidden"), "{}", o.text);
-        assert!(run(&cx, "bash", serde_json::json!({"cmd":"sleep 5","timeout_s":1})).await.is_err());
+        std::fs::write(cx.cwd.join("a.txt"), "one\ntwo\n").unwrap();
+        let (tier, out) = run(&cx, "bash", json!({"command": "rm a.txt", "change": true})).await.unwrap();
+        assert_eq!((tier, out.text.as_str(), cx.cwd.join("a.txt").exists()), (Tier::Confirm, "no output", false));
+        if std::process::Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-all", "true"]).status().map_or(true, |s| !s.success()) { return }
+        let go = async |s: &str| run(&cx, "bash", json!({"command": s})).await.map(|r| { assert_eq!(r.0, Tier::Auto); r.1.text });
+        assert_eq!(go("n=$(echo x | wc -l); echo $n; false || echo b >&2").await.unwrap().trim(), "1\nb");
+        assert!(go("exit 3").await.unwrap().starts_with("exit 3"));
+        let hidden = home().join(".bash-test");
+        std::fs::write(&hidden, "hush").unwrap();
+        let seen = go("cat ~/.bash-test; touch ~/made; rm ~/.bash-test; ls /run; cat < /dev/tcp/1.1.1.1/53; env").await.unwrap();
+        std::fs::remove_file(&hidden).expect("still there");
+        assert!(!seen.contains("hush") && !home().join("made").exists() && !seen.contains("CREDENTIALS") && !seen.contains("yudaemond.sock"), "{seen}");
+        assert!(go("echo -----BEGIN PRIVATE KEY-----").await.is_err());
+        assert!(go("yes").await.unwrap().len() <= 12_100);
     }
 }

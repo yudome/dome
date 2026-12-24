@@ -40,7 +40,7 @@ fn say(t: &str) -> Option<Turn> { Some(Turn { calls: vec![Call { id: "s".into(),
 async fn shell_peer_chats_cancels_confirms_and_resyncs() {
     dome_tools::link();
     let dir = tempfile::tempdir().unwrap();
-    let bash = Some(Turn { calls: vec![Call { id: "1".into(), name: "bash".into(), args: json!({"cmd": "touch nope"}) }], ..Default::default() });
+    let bash = Some(Turn { calls: vec![Call { id: "1".into(), name: "bash".into(), args: json!({"command": "touch nope", "change": true}) }], ..Default::default() });
     let model = Arc::new(Fake(Mutex::new(vec![say("Hello."), None, bash, say("Left it.")])));
     let d = Daemon::new(Session { idle_secs: 60, ..Default::default() }, Parts { budget: Default::default(), model, tools: registry(),
         mem: dome_memory::Store::ram(), screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 1920, h: 1080 } });

@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod code;
 pub mod more;
 pub mod fault;
 pub mod tool;
@@ -72,10 +73,10 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call { pub id: String, pub name: String, pub args: serde_json::Value }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Turn { pub text: String, pub calls: Vec<Call>, pub reasoning: Option<String>, pub thoughts: Vec<String>, pub usage: Usage, pub by: String, pub stop: Halt }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Halt { #[default] Done, Cut, Refused }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -91,7 +92,7 @@ impl std::ops::AddAssign for Usage {
     fn add_assign(&mut self, o: Self) { self.calls += o.calls; self.retries += o.retries; self.input += o.input; self.cached += o.cached; self.output += o.output }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Msg { User(String), Assistant(Turn), Tool { id: String, name: String, out: String } }
 
 pub trait Model: Send + Sync {
@@ -145,6 +146,14 @@ impl Stop {
     pub async fn after(&self, since: u64) { let _ = self.0.subscribe().wait_for(|n| *n != since).await; }
 }
 
+#[derive(Default)]
+pub struct Park { on: Stop, pub state: std::sync::Mutex<Option<serde_json::Value>>, pub left: std::sync::Mutex<Option<Option<Turn>>> }
+impl Park {
+    pub fn now(&self) { self.on.all() }
+    pub fn is_on(&self) -> bool { self.on.now() > 0 }
+    pub async fn asked(&self) { self.on.after(0).await }
+}
+
 pub struct Shared {
     pub mem: dome_memory::Store,
     pub events: broadcast::Sender<Event>,
@@ -153,15 +162,16 @@ pub struct Shared {
     pub input: Option<Arc<dyn Input>>,
     pub state_dir: PathBuf,
     pub stop: Stop,
+    pub park: Park,
 }
 
 #[derive(Clone)]
 pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front, pub since: u64, pub task: String, pub private: bool, pub log: Arc<std::sync::Mutex<Log>> }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Act { pub tool: String, pub args: serde_json::Value, pub out: String, pub ok: bool, pub verified: bool, pub denied: bool, pub reads: bool, pub at: i64, pub ms: u64 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String>, pub did: Vec<String>, pub read: Vec<String>, pub asks: Vec<String> }
 
 impl Ctx {

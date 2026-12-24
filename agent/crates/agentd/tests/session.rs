@@ -20,11 +20,11 @@ async fn v0_session_over_socket() {
         std::env::set_var("XDG_DATA_HOME", h.join(".local/share"));
     }
     let model = Arc::new(Scripted(Mutex::new(vec![
-        call("bash", json!({"cmd":"echo hello"})),
+        call("bash", json!({"command":"echo hello"})),
         call("say", json!({"text":"It says hello."})),
-        call("bash", json!({"cmd":"touch made.txt"})),
+        call("bash", json!({"command":"touch made.txt","change":true})),
         say("Done."),
-        call("bash", json!({"cmd":"touch nope.txt"})),
+        call("bash", json!({"command":"touch nope.txt","change":true})),
         call("memory", json!({"do":"save","kind":"skill","title":"move pdfs","body":"move $DOWNLOAD/*.pdf to $DOCUMENTS/PDFs"})),
         say("done"),
     ])));
