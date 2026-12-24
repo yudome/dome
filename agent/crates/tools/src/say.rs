@@ -37,7 +37,7 @@ fn listing(text: &str) -> bool { let t = text.trim_start_matches(['"', ' ']); t.
 
 impl Tool for Say {
     const NAME: &'static str = dome_core::agent::SAY;
-    const DESC: &'static str = "Tell the user an answer or what was not done. Ends it.";
+    const DESC: &'static str = "Answer, or tell what was not done; about says which. Ends it.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
         let first = self.text.trim_start().to_lowercase();
