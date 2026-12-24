@@ -4,8 +4,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
-pub const EMPTY: &str = "The app copied an empty text";
-
 #[derive(Deserialize, JsonSchema)]
 pub struct Keyboard { #[serde(deserialize_with = "chords")] keys: Vec<String>, #[schemars(description = "Hold, ms.")] #[serde(default)] hold: u32, #[schemars(required)] window: Option<String> }
 
@@ -55,8 +53,9 @@ impl Tool for Keyboard {
         if self.keys.iter().any(|k| k.eq_ignore_ascii_case("ctrl+s")) && let Ok(list) = cx.screen()?.windows().await && let Some(win) = list.iter().find(|x| x.id == w)
             && let Some(p) = crate::daemon::written(begun, &win.title).await { now = format!("{p}\n{now}") }
         let copies = self.keys.iter().any(|k| ["ctrl+c", "ctrl+x", "ctrl+insert", "ctrl+shift+c"].contains(&k.to_lowercase().as_str()));
-        Ok(match if copies { crate::daemon::copied(begun).await } else { None } {
-            Some(Some(0)) => format!("{EMPTY}, trying again will not help. If the text is on the screen, put it on the clipboard with clipboard do=copy. {now}"),
+        let copied = if copies { crate::daemon::copied(begun).await } else { None };
+        anyhow::ensure!(copied != Some(Some(0)), "the keys were sent, but copying does not work in this window: the clipboard is empty now and trying again will not help. Use clipboard do=copy with the text you see");
+        Ok(match copied {
             Some(Some(n)) => format!("{now}\nCopied, {n} characters are on the clipboard now."),
             Some(None) => format!("Nothing was copied. {now}"),
             None => now,

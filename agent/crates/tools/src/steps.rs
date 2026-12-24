@@ -124,7 +124,7 @@ async fn all(cx: &Ctx, mut calls: Vec<Call>, window: Option<String>, proofs: Vec
     let part = |head: &str, t: String| if t.is_empty() { t } else { format!("\n{head}{t}") };
     last.text = format!("All done: {}. {}{}{}", told(&calls), last.text, part("Changed nothing: ", told(&idle)), part("Changed by the steps before:\n", new.join("\n")));
     if !proofs.is_empty() {
-        let why = if !idle.is_empty() { Some("a step changed nothing".to_string()) } else if heard.contains(crate::keyboard::EMPTY) { Some("nothing was copied".into()) } else if last.text.contains(crate::daemon::ASIS) { Some("the saved file is unchanged".into()) } else if !whole(&last.text, &proofs) { Some("lines of the file were changed, lost or left empty, see above; check that only what was asked is different, then call done".into()) } else if let Some(p) = proofs.iter().find(|p| !shows(&w, &heard, p)) { Some(format!("{p:?} is not shown")) } else {
+        let why = if !idle.is_empty() { Some("a step changed nothing".to_string()) } else if last.text.contains(crate::daemon::ASIS) { Some("the saved file is unchanged".into()) } else if !whole(&last.text, &proofs) { Some("lines of the file were changed, lost or left empty, see above; check that only what was asked is different, then call done".into()) } else if let Some(p) = proofs.iter().find(|p| !shows(&w, &heard, p)) { Some(format!("{p:?} is not shown")) } else {
             call(Call { id: String::new(), name: dome_core::agent::FINISH.into(), args: json!({}) }).await.err().map(|e| e.to_string())
         };
         if let Some(why) = why { last.text += &format!("\nNot ended: {why}.") }

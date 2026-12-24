@@ -1,6 +1,6 @@
 use crate::{Ocr, Text, onnx};
 use dome_core::{Rect, Result};
-use image::{RgbImage, imageops};
+use image::{Rgb, RgbImage, imageops};
 use ort::{session::Session, value::Tensor};
 use std::{collections::HashMap, path::Path, sync::Mutex};
 
@@ -130,6 +130,27 @@ fn read(rows: &[f32], classes: usize, chars: &[String]) -> (String, f32) {
     (text.trim().into(), if n == 0 { 0.0 } else { sure / n as f32 })
 }
 
+fn uncaret(img: &mut RgbImage) {
+    let mut count = std::collections::HashMap::new();
+    for p in img.pixels().step_by(7) { *count.entry(p.0).or_insert(0u32) += 1 }
+    let Some(back) = count.into_iter().max_by_key(|(c, n)| (*n, *c)).map(|(c, _)| Rgb(c)) else { return };
+    let far = |a: &Rgb<u8>, b: &Rgb<u8>| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 40);
+    let ink: Vec<Option<(u32, u32, bool)>> = (0..img.width()).map(|x| {
+        let ys: Vec<u32> = (0..img.height()).filter(|y| far(img.get_pixel(x, *y), &back)).collect();
+        let (top, end) = (*ys.first()?, *ys.last()?);
+        Some((top, end, ys.len() as u32 == end - top + 1 && ys.iter().all(|y| !far(img.get_pixel(x, *y), img.get_pixel(x, top)))))
+    }).collect();
+    let Some(tall) = ink.iter().flatten().filter(|c| c.2).map(|c| c.1 - c.0).max() else { return };
+    let bar: Vec<usize> = (0..ink.len()).filter(|x| ink[*x].is_some_and(|c| c.2 && c.1 - c.0 == tall)).collect();
+    if bar.is_empty() || bar.len() > 2 || bar[bar.len() - 1] - bar[0] + 1 != bar.len() { return }
+    let (top, end, _) = ink[bar[0]].unwrap();
+    let rest = || ink.iter().enumerate().filter(|(x, _)| !bar.contains(x)).filter_map(|(x, c)| c.map(|c| (x, c)));
+    let near = rest().any(|(x, _)| bar.iter().any(|b| b.abs_diff(x) <= 3));
+    if near && rest().all(|(_, c)| c.0 > top && c.1 < end) {
+        for x in bar { for y in 0..img.height() { img.put_pixel(x as u32, y, back) } }
+    }
+}
+
 impl Ocr for Paddle {
     fn warm(&self, w: u32, h: u32) -> Result<()> {
         self.lines(&RgbImage::new(w, h))?;
@@ -147,9 +168,10 @@ impl Ocr for Paddle {
             if at.w < 2 || at.h < 2 { continue }
             let line = (at.w as u32, at.h as u32, crate::print(img, &at));
             if let Some((text, sure)) = known.get(&line) { add(at, text, sure); continue }
-            let part = imageops::crop_imm(img, at.x as u32, at.y as u32, at.w as u32, at.h as u32);
+            let mut part = imageops::crop_imm(img, at.x as u32, at.y as u32, at.w as u32, at.h as u32).to_image();
+            uncaret(&mut part);
             let wide = (at.w as u32 * TALL).div_ceil(at.h as u32).clamp(8, WIDTHS[WIDTHS.len() - 1]);
-            groups[WIDTHS.iter().position(|w| wide <= *w).unwrap()].push((at, line, imageops::resize(&*part, wide, TALL, imageops::FilterType::Triangle)));
+            groups[WIDTHS.iter().position(|w| wide <= *w).unwrap()].push((at, line, imageops::resize(&part, wide, TALL, imageops::FilterType::Triangle)));
         }
         let mut rec = self.rec.lock().unwrap();
         for (group, wide) in groups.iter().zip(WIDTHS) {
@@ -173,6 +195,24 @@ impl Ocr for Paddle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_cursor_is_painted_over_and_a_letter_is_not() {
+        let (white, black) = (Rgb([255; 3]), Rgb([20; 3]));
+        let bar = |img: &mut RgbImage, x: u32, y: std::ops::Range<u32>| y.for_each(|y| img.put_pixel(x, y, black));
+        let mut text = RgbImage::from_pixel(60, 24, white);
+        for x in 5..40 { if x % 7 < 3 { bar(&mut text, x, 5..18) } }
+        for (x, y, gone) in [(40, 2..22, true), (40, 4..16, false), (55, 2..22, false)] {
+            let mut seen = text.clone();
+            bar(&mut seen, x, y);
+            let before = seen.clone();
+            uncaret(&mut seen);
+            assert!(seen == if gone { text.clone() } else { before }, "{x}");
+        }
+        let plain = text.clone();
+        uncaret(&mut text);
+        assert!(text == plain);
+    }
 
     #[test]
     fn a_known_line_is_kept_while_it_is_used() {

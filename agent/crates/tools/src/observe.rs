@@ -233,12 +233,23 @@ fn alike(a: &str, b: &str) -> bool {
     !a.is_empty() && (a == b || !core(a).is_empty() && core(a) == core(b))
 }
 
+fn misread(a: &str, b: &str) -> bool {
+    let flat = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<_>>();
+    let digits = |s: &[char]| s.iter().filter(|c| c.is_numeric()).copied().collect::<Vec<_>>();
+    let (a, b) = (flat(a), flat(b));
+    let short = a.len().min(b.len());
+    if short < 6 || a.len().abs_diff(b.len()) > 1 || digits(&a) != digits(&b) { return false }
+    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let tail = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+    head + tail + 1 >= a.len().max(b.len())
+}
+
 pub async fn fresh(cx: &Ctx, win: &str, id: u32) -> Result<Rect> {
     let known = seen(Some(win)).and_then(|(_, v)| v.els.into_iter().find(|e| e.id == id));
     let v = take(cx, Some(win)).await?;
     let Some(known) = known else { anyhow::bail!("no element {id}, nothing was done. Now:\n{}", list(&v)) };
     let near = |e: &&Element| (e.at.x - known.at.x).abs() < 12 && (e.at.y - known.at.y).abs() < 12;
-    let mut renumbered = v.els.iter().filter(|e| alike(&e.label, &known.label)).filter(near);
+    let mut renumbered = v.els.iter().filter(|e| alike(&e.label, &known.label) || misread(&e.label, &known.label)).filter(near);
     match v.els.iter().find(|e| e.id == id).or_else(|| renumbered.next().filter(|_| renumbered.next().is_none())).or_else(|| v.els.iter().find(|e| ["field", "dropdown"].contains(&e.kind.as_str()) && e.kind == known.kind && near(e) && (e.at.w - known.at.w).abs() < 24)) {
         Some(e) => Ok(e.at),
         None => anyhow::bail!("{id} {:?} is not there any more, nothing was done. Now:\n{}", known.label, list(&v)),
@@ -409,6 +420,12 @@ pub mod tests {
         fn paste<'a>(&'a self, _: &'a Ctx, _: &'a str, t: &'a str) -> BoxFuture<'a, Result<()>> { self.acts.lock().unwrap().push(json!({"paste": t})); Box::pin(async { Ok(()) }) }
     }
     fn el(id: u32, label: &str, x: i32) -> Element { Element { id, kind: "btn".into(), label: label.into(), at: Rect { x, y: 0, w: 10, h: 10 }, sure: 1.0, changed: false } }
+
+    #[test]
+    fn a_label_read_a_bit_differently_is_the_same_one() {
+        for (a, b) in [("Search preference name", "QSearch preference name"), ("entry 40value 280", "entry 40 value 280"), ("Sessjons", "Sessions")] { assert!(misread(a, b), "{a} {b}") }
+        for (a, b) in [("entry 40 value 1", "entry 40 value 2"), ("Enable it", "Disable it"), ("On", "Off"), ("Yes", "Yes!"), ("File name", "Tile game")] { assert!(!misread(a, b), "{a} {b}") }
+    }
 
     #[test]
     fn a_title_that_loses_its_unsaved_mark_was_saved() {

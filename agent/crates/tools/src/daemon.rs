@@ -90,6 +90,7 @@ impl DynTool for Clipboard {
     }
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
         let (client, cx) = (self.0.clone(), cx.clone());
+        let put = args["text"].as_str().map(|t| t.chars().take(80).collect::<String>()).unwrap_or_default();
         let (action, args) = match (args["do"].as_str(), args["text"].as_str()) {
             (Some("copy"), Some(t)) => ("launcher.copyText", json!({"copyText": t})),
             (Some("read"), _) => ("launcher.clipboard", json!({})),
@@ -99,7 +100,7 @@ impl DynTool for Clipboard {
             Ok(match perform(&client, &cx, action, args, Some("Let Lupa read the clipboard?".into())).await? {
                 Done::Denied => DENIED.into(),
                 Done::Reply(Reply::Value(v)) if v["text"].is_string() => dome_core::clip(v["text"].as_str().unwrap(), 80).into(),
-                Done::Reply(_) => "copied".into(),
+                Done::Reply(_) => format!("Copied, on the clipboard now: {put:?}").into(),
             })
         })))
     }
@@ -238,6 +239,7 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         Done::Denied => DENIED.into(),
         Done::Reply(Reply::Value(v)) if v["closed"].is_boolean() => { let t = &v["title"]; if v["closed"] == true { Out::sure(format!("done: {t} is closed")) } else { format!("{t} was asked to close but is still open; it may be asking something, look at it").into() } }
         Done::Reply(Reply::Value(mut v)) => { if windows { ids::each(&mut v, &|s| Ok(ids::short(s)))? } Out::sure(v.to_string()) }
+        Done::Reply(Reply::Acknowledged) if a.action.starts_with("screenshot.") => "taken for the user; you do not get to see it. To read a window yourself use observe.".into(),
         Done::Reply(Reply::Acknowledged) => "yudaemond accepted the command. That does not show it took effect: check before saying it is done.".into(),
     })
 }
