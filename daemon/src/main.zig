@@ -54,6 +54,8 @@ const memmod = @import("tools/mem.zig");
 const tiles = @import("providers/wallpaper/tiles.zig");
 const terminal = @import("engines/terminal/engine.zig");
 const lupa = @import("providers/lupa/lupa.zig");
+const schedule = @import("services/schedule.zig");
+const pathsmod = @import("lib/sys/paths.zig");
 const actions = @import("providers/system/actions.zig");
 const host_input = @import("providers/system/input.zig");
 const speech = @import("providers/speech/speech.zig");
@@ -655,6 +657,12 @@ fn run(io: std.Io) !void {
 	apps_provider.windows = windows_provider;
 	context.actions.allowed = .{ .ctx = lupa_provider, .run = lupa.Lupa.rejoin };
 	lupa_provider.cancel = .{ .ctx = context.actions, .run = actions.Actions.cancel };
+	const jobs = try allocator.create(schedule.Schedule);
+	jobs.* = .{ .allocator = allocator, .io = io, .path = pathsmod.stateFile(io, allocator, "lupa/jobs.json"), .fire = .{ .ctx = lupa_provider, .run = lupa.Lupa.begin } };
+	if (jobs.load()) {
+		lupa_provider.jobs = jobs;
+		try jobs.start();
+	} else |err| std.debug.print("lupa: the planned jobs could not be read: {s}\n", .{@errorName(err)});
 	lockscreen_provider.on_lock = .{ .ctx = lupa_provider, .run = lupa.Lupa.interrupt };
 
 	std.debug.print("yudaemond listening on {s}\n", .{context.socket_path});

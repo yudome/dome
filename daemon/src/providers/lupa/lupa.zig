@@ -14,6 +14,7 @@ const inputmod = @import("../system/input.zig");
 const shelf = @import("shelf.zig");
 const lookmod = @import("look.zig");
 const storemod = @import("../../services/store.zig");
+const schedule = @import("../../services/schedule.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const speechmod = @import("../../services/speech.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -34,7 +35,7 @@ const sorry_ms = 9000;
 const pill_len = 38;
 const place_file = "lupa/position.txt";
 
-const Source = enum { shell, voice, cli };
+const Source = enum { shell, voice, cli, job };
 const State = enum { idle, thinking, looking, acting, closed };
 const End = enum { completed, cancelled, timed_out, refused, partial, failed };
 const Kind = enum { session, state, status, @"error", ask, reply, end, confirm, answered, models, open, show };
@@ -157,13 +158,16 @@ pub const Lupa = struct {
 	confirm: ?Confirm = null,
 	cancel: ?Cancel = null,
 	locked: ?*const std.atomic.Value(bool) = null,
+	jobs: ?*schedule.Schedule = null,
 
 	pub const calls = [_]catalog.Call(Lupa){
 		.{ .spec = .{ .name = "open", .summary = "Connect to the Lupa agent", .args = &.{}, .safety = .safe, .hidden = true }, .run = callOpen },
 		.{ .spec = .{ .name = "send", .summary = "Send a finished message to Lupa", .args = &.{ catalog.s("text"), catalog.opt(catalog.e("source", &.{ "shell", "voice" })), catalog.opt(catalog.b("private")) }, .safety = .safe, .hidden = true }, .run = callSend },
 		.{ .spec = .{ .name = "listen", .summary = "Start, stop or toggle Lupa voice input", .args = &.{catalog.e("mode", &.{ "start", "hold", "stop", "toggle", "keep" })}, .safety = .safe, .hidden = true }, .run = callListen },
 		.{ .spec = .{ .name = "confirm", .summary = "Answer the action Lupa is waiting on", .args = &.{ catalog.i("id"), catalog.b("yes"), catalog.opt(catalog.s("text")) }, .safety = .safe, .hidden = true }, .run = callConfirm },
-		.{ .spec = .{ .name = "shelf", .summary = "List what Lupa knows, or past requests", .args = &.{ catalog.e("tab", &.{ "memory", "history" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true, .reads = true }, .run = callShelf },
+		.{ .spec = .{ .name = "shelf", .summary = "List what Lupa knows, past requests, or what is planned", .args = &.{ catalog.e("tab", &.{ "memory", "history", "jobs" }), catalog.opt(catalog.s("query")) }, .safety = .safe, .hidden = true, .reads = true }, .run = callShelf },
+		.{ .spec = .{ .name = "jobAdd", .summary = "Plan a request for later, once or again and again; with dry it only says when that would be", .args = &.{ catalog.s("text"), catalog.opt(catalog.s("at")), catalog.opt(catalog.s("days")), catalog.opt(catalog.s("date")), catalog.opt(catalog.i("every")), catalog.opt(catalog.i("in")), catalog.opt(catalog.b("dry")) }, .safety = .safe, .hidden = true }, .run = callJobAdd },
+		.{ .spec = .{ .name = "jobDrop", .summary = "Take back a planned request", .args = &.{catalog.i("id")}, .safety = .safe, .hidden = true }, .run = callJobDrop },
 		.{ .spec = .{ .name = "usage", .summary = "Add up the tokens and cost of the last days, by day and by model", .args = &.{catalog.ir("days", 1, 90)}, .safety = .safe, .hidden = true, .reads = true }, .run = callUsage },
 		.{ .spec = .{ .name = "plan", .summary = "Sign in with a ChatGPT plan, sign out, or open its usage page", .args = &.{catalog.e("do", &.{ "in", "out", "usage" })}, .safety = .safe, .hidden = true }, .run = callPlan },
 		.{ .spec = .{ .name = "look", .summary = "Change the colours of Lupa itself: the scheme of its face, or its bubbles", .args = &.{ catalog.opt(catalog.e("scheme", &lookmod.scheme_names)), catalog.opt(catalog.e("bubble", &lookmod.bubble_names)) }, .safety = .safe }, .run = callLook },
@@ -283,7 +287,7 @@ pub const Lupa = struct {
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);
 			const turn = self.broken() orelse return error.NothingToRetry;
-			source = turn.from;
+			source = if (turn.from == .job) .shell else turn.from;
 			break :blk try allocator.dupe(u8, turn.text);
 		};
 		try self.deliver(text, source, false);
@@ -305,13 +309,35 @@ pub const Lupa = struct {
 
 	fn callShelf(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const tab = std.meta.stringToEnum(shelf.Tab, json.textAt(args, "tab")) orelse return error.BadTab;
-		const store = self.store orelse return error.NoStore;
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
+		if (tab == .jobs) return std.fmt.allocPrint(allocator, "{{\"rows\":{f}}}", .{std.json.fmt(try (self.jobs orelse return error.NoSchedule).rows(arena.allocator(), json.textAt(args, "query")), .{})});
+		const store = self.store orelse return error.NoStore;
 		const view = store.view();
 		defer view.release();
 		const rows = try shelf.rows(arena.allocator(), view, tab, json.textAt(args, "query"));
 		return std.fmt.allocPrint(allocator, "{{\"rows\":{f}}}", .{std.json.fmt(rows, .{})});
+	}
+
+	fn callJobAdd(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const jobs = self.jobs orelse return error.NoSchedule;
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const wanted = try schedule.read(args, fmt.nowMs(self.io));
+		const job = if (json.flag(args, "dry")) wanted else try jobs.add(wanted);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try schedule.Schedule.row(arena.allocator(), job), .{})});
+	}
+
+	fn callJobDrop(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const id = std.math.cast(u64, json.integer(json.field(args, "id"))) orelse return error.NoSuchJob;
+		try (self.jobs orelse return error.NoSchedule).drop(id);
+		return allocator.dupe(u8, "{}");
+	}
+
+	pub fn begin(ctx: *anyopaque, id: u64, text: []const u8) anyerror!void {
+		const self: *Lupa = @ptrCast(@alignCast(ctx));
+		try self.connect();
+		try self.write(self.allocator, .{ .ask = .{ .text = text, .from = "job", .job = id } });
 	}
 
 	fn callUsage(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {

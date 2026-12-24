@@ -178,6 +178,12 @@ The `memory` provider exposes it through hidden calls. Its snapshot says only wh
 - Folder names (`$DOWNLOAD/…`) come from `user-dirs.dirs` (`lib/fs/places.zig`). A folder set to `$HOME` is disabled and refused.
 - Not supported: moving a folder to another filesystem (`CrossDevice`).
 
+## Planned jobs
+
+`services/schedule.zig` keeps requests for later in `lupa/jobs.json` in the state directory and calls `fire` when one is due: at a clock time on chosen days, once on a date, once in so many minutes, or every so many minutes (from 5). At most 50. It looks at the clock at least every 30 s, so sleep and clock changes do no harm. A job that came due while the computer was off runs once, late. A start that fails is tried again.
+
+`lupa.jobAdd` (with `dry` it only says when), `lupa.jobDrop` and `lupa.shelf {tab: jobs}` use it, all hidden. A due job goes to the agent as an `ask` from `job`.
+
 ## Input
 
 One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses it, `services/input.zig` runs it on Wayland through `c/vinput.c`, and `vms.zig` runs it over QMP. Do not add another way to press a key.

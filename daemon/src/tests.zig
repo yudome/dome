@@ -100,6 +100,7 @@ test {
 	_ = @import("services/usage.zig");
 	_ = @import("services/loop.zig");
 	_ = @import("services/persist.zig");
+	_ = @import("services/schedule.zig");
 	_ = @import("services/settings.zig");
 	_ = @import("providers/system/supervisor.zig");
 	_ = @import("providers/desktop/tray.zig");

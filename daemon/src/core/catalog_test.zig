@@ -162,6 +162,8 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"lupa.place",
 		"lupa.retry",
 		"lupa.send",
+		"lupa.jobAdd",
+		"lupa.jobDrop",
 		"lupa.shelf",
 		"lupa.stop",
 		"lupa.usage",

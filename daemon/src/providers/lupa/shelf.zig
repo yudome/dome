@@ -6,7 +6,7 @@ const storemod = @import("../../services/store.zig");
 const Allocator = std.mem.Allocator;
 const Record = storemod.Record;
 
-pub const Tab = enum { memory, history };
+pub const Tab = enum { memory, history, jobs };
 pub const max_rows = 60;
 const max_text = 400;
 const day_ms = 86_400_000;
@@ -25,6 +25,7 @@ pub fn rows(arena: Allocator, view: storemod.View, tab: Tab, query: []const u8) 
 	return switch (tab) {
 		.memory => list(arena, view, query, &.{ .preference, .lesson, .skill, .experience }),
 		.history => list(arena, view, query, &.{.message}),
+		.jobs => &.{},
 	};
 }
 
