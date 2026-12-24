@@ -1,5 +1,6 @@
 pub mod learn;
 pub mod ram;
+mod tongue;
 
 pub use ram::Ram;
 
@@ -146,6 +147,18 @@ impl Store {
 
 pub fn wins(r: &Record) -> u64 { r.body["wins"].as_u64().unwrap_or(0) }
 
+pub fn worth(r: &Record, now: i64) -> f32 {
+    let n = |k: &str| r.body[k].as_f64().unwrap_or(0.0) as f32;
+    let age = (now - r.body["last_ok"].as_i64().unwrap_or(r.at)).max(0) as f32 / 86_400_000.0;
+    4.0 * (n("wins") + 1.0) / (n("wins") + n("losses") + 2.0 * n("corrections") + 2.0) + n("wins").min(8.0) / 8.0 + 0.5f32.powf(age / 30.0)
+}
+
+pub fn rank(v: &mut [Record], app: &str) {
+    let now = now_ms();
+    let fit = |r: &Record| r.score * (6.0 + worth(r, now) + if !app.is_empty() && r.app.eq_ignore_ascii_case(app) { 2.0 } else { 0.0 });
+    v.sort_by(|a, b| fit(b).total_cmp(&fit(a)));
+}
+
 pub fn retired(r: &Record) -> bool { r.body["state"] == "retired" }
 
 #[cfg(test)]
@@ -171,5 +184,13 @@ mod tests {
         assert!(s.note("preference", "login", "", "my password is hunter2", true).await.is_err());
         s.forget(&[a]).await.unwrap();
         assert!(s.get(a).await.is_err());
+    }
+
+    #[test]
+    fn memories_are_ranked_by_match_then_app_and_outcome() {
+        let r = |title: &str, score: f32, app: &str, body: Value| Record { title: title.into(), score, app: app.into(), at: now_ms(), body, ..Default::default() };
+        let order = |mut v: Vec<Record>| { rank(&mut v, "kitty"); v.into_iter().map(|r| r.title).collect::<Vec<_>>().join(" ") };
+        assert_eq!(order(vec![r("failed", 2.0, "", json!({"wins":0,"losses":1})), r("new", 2.0, "", json!({})), r("proven", 2.0, "", json!({"wins":5})), r("here", 2.0, "kitty", json!({"wins":5}))]), "here proven new failed");
+        assert_eq!(order(vec![r("popular", 2.0, "kitty", json!({"wins":50})), r("meant", 4.0, "", json!({}))]), "meant popular");
     }
 }

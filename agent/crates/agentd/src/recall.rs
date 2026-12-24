@@ -1,6 +1,6 @@
 use crate::{Daemon, Hist};
 use dome_core::{agent::{DENIED, REFUSED}, *};
-use dome_memory::{Find, Record, learn::{Known, Step, told, words}, now_ms};
+use dome_memory::{Find, Record, learn::{Known, Step, clear, told, words}, now_ms};
 use serde_json::json;
 
 const REPLAY: &[&str] = &["open", "files", "organize", "desktop", "system", "settings", "vm"];
@@ -159,7 +159,7 @@ impl Daemon {
         *self.prev.lock().unwrap() = Prev::default();
         let Some(k) = v.first() else { return Replay::None };
         let show = |k: &Known| k.steps().iter().map(plain).collect::<Vec<_>>().join(", then ");
-        if v.len() > 1 && k.trusted() == v[1].trusted() && !k.body.pinned {
+        if !clear(&v) {
             return Replay::Done(self.said(cx, h, text, format!("Which one do you mean? {}", v.iter().take(3).enumerate().map(|(i, k)| format!("{}) {}", i + 1, show(k))).collect::<Vec<_>>().join("  ")), End::Completed))
         }
         let steps = k.steps();
@@ -187,8 +187,8 @@ impl Daemon {
                 }
             }
         }
-        if sure && !cx.private { let _ = self.s.mem.won(k, row).await; }
-        self.prev.lock().unwrap().exp = Some(k.id);
+        let id = if sure && !cx.private { self.s.mem.won(k, row).await.unwrap_or(k.id) } else { k.id };
+        self.prev.lock().unwrap().exp = Some(id);
         let said = said.join("\n");
         Replay::Done(self.noted(cx, h, text, &said, if sure { String::new() } else { said.clone() }, End::Completed))
     }
@@ -214,9 +214,10 @@ impl Daemon {
         let kinds = &["skill", "lesson", "preference"];
         let mut mems = m.list(Find { kinds: &["preference"], limit: 50, ..Default::default() }).await.unwrap_or_default();
         mems.retain(|r| r.body["pinned"] == true);
-        for r in m.search(text, Find { kinds, app: app.unwrap_or(""), limit: self.cfg.recall, ..Default::default() }).await.unwrap_or_default() {
-            if !dome_memory::retired(&r) && !mems.iter().any(|x| x.id == r.id) { mems.push(r) }
-        }
+        let mut found = m.search(text, Find { kinds, app: app.unwrap_or(""), limit: self.cfg.recall * 4, ..Default::default() }).await.unwrap_or_default();
+        found.retain(|r| !dome_memory::retired(r) && !mems.iter().any(|x| x.id == r.id));
+        dome_memory::rank(&mut found, app.unwrap_or(""));
+        mems.extend(found.into_iter().take(self.cfg.recall));
         if !mems.is_empty() { out += &format!("\n\nMemories:\n{}", mems.iter().map(|r| format!("- {}", dome_tools::memory_line(r))).collect::<Vec<_>>().join("\n")) }
         let open = self.turns.lock().unwrap().iter().rev().find_map(|t| t.end.map(|e| e != End::Completed || t.reply.trim_end().ends_with('?'))).unwrap_or(false);
         if onward(text) && !open { out += "\n\nNothing was left unfinished. Change nothing; ask what to go on with." }

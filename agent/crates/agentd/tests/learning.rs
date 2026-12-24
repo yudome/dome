@@ -173,3 +173,34 @@ async fn failing_twice_retires_the_steps_but_not_what_the_user_said() {
     let kept = mem.list(Find { kinds: &["preference"], limit: 9, ..Default::default() }).await.unwrap();
     assert!(kept.len() == 1 && !dome_memory::retired(&kept[0]));
 }
+
+#[tokio::test]
+async fn the_same_request_in_spanish_asks_once_and_then_runs_without_a_model() {
+    let mem = Store::ram();
+    let first = "move all the pdfs from downloads to bills";
+    let w = world(mem.clone(), vec![mv("$DOCUMENTS/bills"), say("Moved."), say("Which ones?"), say("Left alone.")], true);
+    w.ask(first).await;
+    w.ask(first).await;
+    let asked = || w.asked.lock().unwrap().len();
+    assert_eq!((w.calls(), asked()), (2, 1));
+    assert_eq!(w.ask("mueve todos los pdf de descargas a bills excepto enero").await, "Which ones?");
+    assert_eq!(w.ask("no muevas los pdf de descargas a bills").await, "Left alone.");
+    assert_eq!((asked(), w.files.did.lock().unwrap().len()), (1, 2), "an exception or a no never replays");
+    for _ in 0..2 { w.ask("Mueve todos los PDF de descargas a bills").await; }
+    assert_eq!((w.calls(), asked(), w.files.did.lock().unwrap().len()), (4, 2, 4));
+    assert_eq!(w.files.did.lock().unwrap()[3]["to"], "$DOCUMENTS/bills");
+}
+
+#[tokio::test]
+async fn two_equally_good_habits_are_asked_about_and_neither_runs() {
+    let mem = Store::ram();
+    let steps = |to: &str| vec![dome_memory::learn::Step { tool: "files".into(), args: json!({"do":"move","paths":["$DOWNLOAD/*.pdf"],"to":to}) }];
+    for t in 1..3 {
+        mem.learn("move the pdfs from downloads to bills", &steps("/a"), "/h", t).await.unwrap();
+        mem.learn("move the pdfs from the downloads folder to bills", &steps("/b"), "/h", t).await.unwrap();
+    }
+    let w = world(mem, vec![], true);
+    let told = w.ask("mueve los pdf de descargas a bills").await;
+    assert!(told.starts_with("Which one do you mean?") && told.contains("/a") && told.contains("/b"), "{told}");
+    assert_eq!((w.calls(), w.files.did.lock().unwrap().len()), (0, 0));
+}

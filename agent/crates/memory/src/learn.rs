@@ -1,10 +1,11 @@
-use crate::{Find, Record, Store, now_ms, redact, slug};
+use crate::{Find, Record, Store, now_ms, redact, slug, tongue, worth};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub const TRUST: u32 = 2;
+const CLEAR: f32 = 0.9;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step { pub tool: String, pub args: Value }
@@ -18,13 +19,24 @@ pub struct Body {
 }
 
 #[derive(Clone, Debug)]
-pub struct Known { pub id: u64, pub record: Record, pub body: Body, pub slots: Vec<String> }
+pub struct Known { pub id: u64, pub record: Record, pub body: Body, pub slots: Vec<String>, pub said: Option<String> }
 
 impl Known {
     pub fn trusted(&self) -> bool {
-        self.body.wins >= TRUST && self.body.state != "retired" && (self.slots.is_empty() || self.body.seen.contains(&self.slots) || self.body.seen.len() >= TRUST as usize)
+        self.said.is_none() && self.body.wins >= TRUST && self.body.state != "retired" && (self.slots.is_empty() || self.body.seen.contains(&self.slots) || self.body.seen.len() >= TRUST as usize)
     }
     pub fn steps(&self) -> Vec<Step> { self.body.steps.iter().map(|s| Step { tool: s.tool.clone(), args: fill(&s.args, &self.slots) }).collect() }
+}
+
+pub fn clear(v: &[Known]) -> bool {
+    let [a, b, ..] = v else { return true };
+    let now = now_ms();
+    a.body.pinned != b.body.pinned || a.trusted() != b.trusted() || worth(&a.record, now) - worth(&b.record, now) >= CLEAR
+}
+
+fn hour(k: &Known, now: i64) -> f32 {
+    let apart = (now - k.body.last_ok).rem_euclid(86_400_000) as f32 / 86_400_000.0;
+    0.1 * (1.0 - 2.0 * apart.min(1.0 - apart))
 }
 
 const POLITE: &[&str] = &["please", "por favor", "can you", "could you", "would you", "puedes", "podrías", "hey", "lupa", "again", "otra vez", "de nuevo", "now", "ahora"];
@@ -151,7 +163,7 @@ pub fn fit(say: &str, ws: &[String]) -> Option<Vec<String>> {
     for (p, w) in p.iter().zip(ws) {
         match p.strip_prefix('{').and_then(|x| x.strip_suffix('}')).and_then(|x| x.parse().ok()) {
             Some(i) => {
-                if !w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) || w.contains("..") { return None }
+                if !w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) || w.contains("..") || tongue::STOP.contains(&w.to_lowercase().as_str()) { return None }
                 if got.insert(i, w.clone()).is_some_and(|o| o.to_lowercase() != w.to_lowercase()) { return None }
             }
             None if *p == w.to_lowercase() => {}
@@ -167,26 +179,39 @@ fn source(steps: &[Step], cwd: &str) -> String {
     format!("exp:{h:016x}")
 }
 
-fn read(r: Record, slots: Vec<String>) -> Option<Known> { Some(Known { id: r.id, body: serde_json::from_value(r.body.clone()).ok()?, record: r, slots }) }
+fn read(r: Record, slots: Vec<String>) -> Option<Known> { Some(Known { id: r.id, body: serde_json::from_value(r.body.clone()).ok()?, record: r, slots, said: None }) }
 
 impl Store {
     async fn experiences(&self, ws: &[String]) -> Result<Vec<Record>> {
         self.search(&ws.join(" "), Find { kinds: &["experience"], limit: 50, ..Default::default() }).await
     }
 
+    async fn all(&self) -> Result<Vec<Record>> { self.list(Find { kinds: &["experience"], limit: 200, ..Default::default() }).await }
+
     pub async fn known(&self, text: &str, cwd: &str) -> Result<Vec<Known>> {
         let (ws, said) = (words(text), typed(text));
         if ws.is_empty() { return Ok(vec![]) }
-        let mut v: Vec<Known> = self.experiences(&ws).await?.into_iter().filter_map(|r| {
-            let b: Body = serde_json::from_value(r.body.clone()).ok()?;
-            if b.cwd != cwd || b.state == "retired" { return None }
-            let slots = b.says.iter().find_map(|s| fit(s, &said))?;
-            read(r, slots)
+        let here = |r: Record| read(r, vec![]).filter(|k| k.body.cwd == cwd && k.body.state != "retired");
+        let mut v: Vec<Known> = self.experiences(&ws).await?.into_iter().filter_map(here).filter_map(|mut k| {
+            k.slots = k.body.says.iter().find_map(|s| fit(s, &said))?;
+            Some(k)
         }).collect();
         let open = |k: &Known| k.slots.len();
         let least = v.iter().map(open).min().unwrap_or(0);
         v.retain(|k| open(k) == least);
-        v.sort_by_key(|k| std::cmp::Reverse((k.body.pinned, k.body.wins.saturating_sub(k.body.losses + k.body.corrections * 2), k.body.last_ok)));
+        if v.is_empty() && tongue::known(&ws) {
+            v = self.all().await?.into_iter().filter_map(here).filter_map(|mut k| {
+                let tried = [vec![vec![]], k.body.seen.clone()].concat();
+                k.slots = tried.into_iter().find(|t| k.body.says.iter().any(|s| fill(&json!(s), t).as_str().is_some_and(|s| tongue::alike(&words(s), &ws))))?;
+                k.said = Some(ws.join(" "));
+                Some(k)
+            }).collect();
+        }
+        let now = now_ms();
+        let order = |k: &Known| worth(&k.record, now) + hour(k, now);
+        v.sort_by(|a, b| (b.body.pinned, b.trusted()).cmp(&(a.body.pinned, a.trusted())).then(order(b).total_cmp(&order(a))));
+        let mut seen: Vec<Vec<Step>> = vec![];
+        v.retain(|k| { let s = k.steps(); let new = !seen.contains(&s); if new { seen.push(s) } new });
         Ok(v)
     }
 
@@ -214,10 +239,10 @@ impl Store {
             if k.body.says.is_empty() { k.body.says.push(sh.say.clone()); k.body.state = "retired".into() }
             self.put(&k).await?;
         }
-        let same = self.list(Find { kinds: &["experience"], limit: 200, ..Default::default() }).await?.into_iter().find(|r| r.source == source);
+        let same = self.all().await?.into_iter().find(|r| r.source == source);
         let mut k = match same.and_then(|r| read(r, vec![])) {
             Some(k) => k,
-            None => Known { id: 0, slots: vec![], body: Body { steps: sh.steps.clone(), cwd: cwd.into(), version: 1, ..Default::default() },
+            None => Known { id: 0, slots: vec![], said: None, body: Body { steps: sh.steps.clone(), cwd: cwd.into(), version: 1, ..Default::default() },
                 record: Record { kind: "experience".into(), title: words(text).join(" "), source, ..Default::default() } },
         };
         if !k.body.says.contains(&sh.say) { k.body.says.push(sh.say.clone()) }
@@ -225,7 +250,13 @@ impl Store {
         Ok(Some(self.put(&k).await?))
     }
 
-    pub async fn won(&self, k: &Known, turn: u64) -> Result<()> { let mut k = self.again(k).await?; let s = k.slots.clone(); win(&mut k.body, &s, turn); self.put(&k).await.map(|_| ()) }
+    pub async fn won(&self, k: &Known, turn: u64) -> Result<u64> {
+        let mut now = self.again(k).await?;
+        if let Some(say) = &k.said { now = self.link(now, say).await? }
+        let s = now.slots.clone();
+        win(&mut now.body, &s, turn);
+        self.put(&now).await
+    }
 
     pub async fn lost(&self, k: &Known, why: &str) -> Result<()> {
         let mut k = self.again(k).await?;
@@ -247,18 +278,27 @@ impl Store {
     }
 
     pub async fn alias(&self, say: &str, means: &str, cwd: &str) -> Result<bool> {
-        let Some(mut k) = self.known(means, cwd).await?.into_iter().next() else { return Ok(false) };
+        let v = self.known(means, cwd).await?;
+        let say = words(say).join(" ");
+        if say.is_empty() || !clear(&v) { return Ok(false) }
+        let Some(k) = v.into_iter().next().filter(|k| k.said.is_none()) else { return Ok(false) };
+        self.put(&self.link(k, &say).await?).await?;
+        Ok(true)
+    }
+
+    async fn link(&self, mut k: Known, say: &str) -> Result<Known> {
         if !k.slots.is_empty() {
             let steps = k.steps();
-            let source = source(&steps, cwd);
-            k.body = Body { steps, cwd: cwd.into(), version: 1, wins: k.body.wins, state: k.body.state, last_ok: k.body.last_ok, from: k.body.from, ..Default::default() };
-            k.record = Record { kind: "experience".into(), title: words(say).join(" "), source, ..Default::default() };
+            let cwd = k.body.cwd.clone();
+            let source = source(&steps, &cwd);
+            let old = self.all().await?.into_iter().find(|r| r.source == source).and_then(|r| read(r, vec![])).filter(|o| o.body.state != "retired");
+            if let Some(mut o) = old { if !o.body.says.iter().any(|s| s == say) { o.body.says.push(say.into()) } return Ok(o) }
+            k.body = Body { steps, cwd, version: 1, wins: k.body.wins, state: k.body.state, last_ok: k.body.last_ok, from: k.body.from, ..Default::default() };
+            k.slots.clear();
+            k.record = Record { kind: "experience".into(), title: say.into(), source, ..Default::default() };
         }
-        let say = words(say).join(" ");
-        if say.is_empty() { return Ok(false) }
-        if !k.body.says.contains(&say) { k.body.says.push(say) }
-        self.put(&k).await?;
-        Ok(true)
+        if !k.body.says.iter().any(|s| s == say) { k.body.says.push(say.into()) }
+        Ok(k)
     }
 
     async fn again(&self, k: &Known) -> Result<Known> { Ok(read(self.get(k.id).await?, k.slots.clone()).unwrap_or_else(|| k.clone())) }
@@ -394,5 +434,95 @@ mod tests {
         assert_eq!(at("trash Notes.txt in my documents folder").await.unwrap(), "/home/user/Documents/Notes.txt");
         assert_eq!(at("PLEASE trash Old.txt in my Documents folder").await.unwrap(), "/home/user/Documents/Old.txt");
         assert!(at("trash Notes.txt in my music folder").await.is_none());
+    }
+
+    fn invoices(paths: &str, to: &str) -> Vec<Step> { vec![Step { tool: "files".into(), args: json!({"do":"move","paths":[paths],"to":to}) }] }
+    const DAY: i64 = 86_400_000;
+    async fn habit(m: &Store, text: &str, to: &str, change: impl Fn(&mut Body)) -> u64 {
+        let id = m.learn(text, &invoices("$DOWNLOAD/*.pdf", to), "", 0).await.unwrap().unwrap();
+        let mut k = read(m.get(id).await.unwrap(), vec![]).unwrap();
+        (k.body.wins, k.body.state) = (2, "trusted".into());
+        k.body.says.push("tidy up the papers".into());
+        change(&mut k.body);
+        m.put(&k).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_better_proven_habit_comes_first_and_a_close_call_is_not_decided() {
+        type Change = fn(&mut Body);
+        let cases: &[(&str, Change, Change, bool)] = &[
+            ("used often", |b| b.wins = 9, |b| b.last_ok -= 60 * DAY, true),
+            ("used lately", |_| {}, |b| b.last_ok -= 90 * DAY, false),
+            ("used lately and more", |b| b.wins = 6, |b| b.last_ok -= 90 * DAY, true),
+            ("never corrected", |_| {}, |b| b.corrections = 1, true),
+            ("never failed", |b| b.wins = 4, |b| { b.wins = 4; b.losses = 3 }, true),
+            ("pinned", |b| b.pinned = true, |b| b.wins = 9, true),
+            ("trusted", |_| {}, |b| b.wins = 1, true),
+            ("one win more", |b| b.wins = 3, |_| {}, false),
+            ("a day newer", |_| {}, |b| b.last_ok -= DAY, false),
+            ("both pinned", |b| { b.pinned = true; b.wins = 3 }, |b| b.pinned = true, false),
+            ("only the hour of the day", |b| b.last_ok -= 3 * DAY, |b| b.last_ok -= 2 * DAY + DAY / 2, false),
+        ];
+        for (name, good, other, sure) in cases {
+            for swap in [false, true] {
+                let m = Store::ram();
+                if swap { habit(&m, "file the papers", "/other", other).await; }
+                let best = habit(&m, "store the papers", "/good", good).await;
+                if !swap { habit(&m, "file the papers", "/other", other).await; }
+                let v = m.known("tidy up the papers", "").await.unwrap();
+                assert_eq!((v.len(), v[0].id, clear(&v)), (2, best, *sure), "{name}");
+            }
+        }
+        let m = Store::ram();
+        habit(&m, "store the papers", "/same", |_| {}).await;
+        m.learn("file the papers", &invoices("$DOWNLOAD/*.pdf", "/same"), "/elsewhere", 0).await.unwrap();
+        assert_eq!(m.known("tidy up the papers", "").await.unwrap().len(), 1, "what was learned in another folder stays there");
+        habit(&m, "store the papers", "/x", |_| {}).await;
+        habit(&m, "file the papers", "/y", |_| {}).await;
+        assert!(!m.alias("desk", "tidy up the papers", "").await.unwrap(), "a name for one of several is not guessed");
+    }
+
+    #[tokio::test]
+    async fn two_ways_to_the_same_steps_are_no_choice() {
+        let m = Store::ram();
+        m.learn("move alpha to beta", &mv("alpha", "beta"), "", 0).await.unwrap();
+        let mut k = m.known("move alpha to beta", "").await.unwrap().remove(0);
+        k.record = Record { kind: "experience".into(), source: "exp:other".into(), ..Default::default() };
+        m.put(&k).await.unwrap();
+        assert_eq!(m.known("move alpha to beta", "").await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_word_that_turns_the_request_around_is_never_a_value() {
+        for t in ["move no pdfs to bills", "move not pdfs to bills", "move except pdfs to bills", "move only pdfs to bills", "move invoice pdfs to nunca", "move SIN pdfs to bills"] { assert!(fit("move {0} pdfs to {1}", &words(t)).is_none(), "{t}") }
+        assert!(fit("move {0} pdfs to {1}", &words("move invoice pdfs to bills")).is_some());
+    }
+
+    #[tokio::test]
+    async fn the_other_language_finds_it_asks_once_and_then_knows_it() {
+        let (en, es) = ("move the invoice pdfs from downloads to bills", "mueve los pdf de facturas de descargas a bills");
+        for (first, second, file) in [(en, es, "$DOWNLOAD/invoice*.pdf"), (es, en, "$DOWNLOAD/facturas*.pdf")] {
+            let m = Store::ram();
+            for t in 1..3 { m.learn(first, &invoices(file, "$DOCUMENTS/Bills"), "", t).await.unwrap().unwrap(); }
+            assert!(m.known(first, "").await.unwrap()[0].trusted());
+            assert!(m.known(second, "/elsewhere").await.unwrap().is_empty());
+            let k = m.known(second, "").await.unwrap().remove(0);
+            assert_eq!((k.trusted(), k.steps()), (false, invoices(file, "$DOCUMENTS/Bills")), "{second}");
+            assert!(!m.known(second, "").await.unwrap()[0].trusted(), "looking is not a yes");
+            let id = m.won(&k, 3).await.unwrap();
+            let k = m.known(second, "").await.unwrap().remove(0);
+            assert_eq!((k.id, k.trusted(), k.steps()), (id, true, invoices(file, "$DOCUMENTS/Bills")));
+            assert!(m.known(first, "").await.unwrap()[0].trusted());
+            m.corrected(id).await.unwrap();
+            assert!(!m.known(second, "").await.unwrap()[0].trusted(), "a correction reaches the new phrase");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_phrase_for_the_same_steps_keeps_the_first() {
+        let m = Store::ram();
+        for t in 1..3 { m.learn("move the invoice pdfs to bills", &invoices("$DOWNLOAD/invoice*.pdf", "$DOCUMENTS/Bills"), "", t).await.unwrap(); }
+        for a in ["paperwork", "papeleo"] { assert!(m.alias(a, "move the invoice pdfs to bills", "").await.unwrap()) }
+        for a in ["paperwork", "papeleo"] { assert!(m.known(a, "").await.unwrap()[0].trusted(), "{a}") }
     }
 }
