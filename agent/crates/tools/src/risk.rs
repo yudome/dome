@@ -11,6 +11,22 @@ const SENDS: &[&str] = &["send", "message", "reply", "enviar", "mensaje"];
 
 pub fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
 
+pub const ADDED: &str = "\n\n(What follows was added, the user did not write it)";
+
+pub struct Said { words: Vec<String>, run: String }
+
+pub fn said(cx: &Ctx) -> Said {
+    let words: Vec<String> = cx.log.lock().unwrap().asks.iter().flat_map(|a| words(a.split(ADDED).next().unwrap_or(""))).collect();
+    Said { run: words.concat(), words }
+}
+
+impl Said {
+    pub fn has(&self, w: &str) -> bool {
+        let is = |w: &str| self.words.iter().any(|s| s == w);
+        is(w) || w.chars().count() >= 4 && self.run.contains(w) || ["s", "es"].iter().filter_map(|e| w.strip_suffix(e)).any(is)
+    }
+}
+
 fn has(words: &[String], term: &str) -> bool { let t: Vec<&str> = term.split(' ').collect(); words.windows(t.len()).any(|w| w == t) }
 
 fn terms(label: &str) -> Vec<&'static str> { let w = words(label); RISKY.iter().copied().filter(|r| w.len() <= 6 && has(&w, r)).chain(LOSES.iter().copied().filter(|l| w == [*l])).collect() }

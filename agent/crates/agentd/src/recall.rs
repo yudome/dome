@@ -252,7 +252,7 @@ impl Daemon {
     }
 
     pub(crate) async fn context(&self, text: &str, app: Option<&str>) -> String {
-        let (m, mut out) = (&self.s.mem, String::new());
+        let (m, mut out) = (&self.s.mem, dome_tools::ADDED.to_string());
         let kinds = &["skill", "lesson", "preference"];
         let mut mems = m.list(Find { kinds: &["preference"], limit: 50, ..Default::default() }).await.unwrap_or_default();
         mems.retain(|r| r.body["pinned"] == true);
