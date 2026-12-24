@@ -102,7 +102,7 @@ pub const Disk = struct {
 		.{ .spec = .{ .name = "clean-packages", .summary = "Uninstall orphan packages after confirmation", .args = &.{catalog.b("confirm")}, .safety = .confirm }, .run = CallHandler("clean-packages").run },
 		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("caches").run },
 		.{ .spec = .{ .name = "rows", .summary = "Filter and sort the last loaded package or cache list", .args = &.{ catalog.e("tab", &.{ "packages", "caches" }), catalog.s("query"), catalog.e("sortKey", &.{ "name", "size" }), catalog.b("desc") }, .safety = .safe }, .run = CallHandler("rows").run },
-		.{ .spec = .{ .name = "clean", .summary = "Clean a cache after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
+		.{ .spec = .{ .name = "clean", .summary = "Clean a cache for good, after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
 		.{ .spec = .{ .name = "cleanSelection", .summary = "Delete, clean and uninstall selected items", .args = &.{ catalog.a("paths"), catalog.a("caches"), catalog.a("packages") }, .safety = .confirm }, .run = CallHandler("cleanSelection").run },
 		.{ .spec = .{ .name = "watch", .summary = "Watch a folder for changes", .args = &.{ catalog.s("path"), catalog.ir("seconds", 1, 60) }, .safety = .safe }, .run = CallHandler("watch").run },
 		.{ .spec = .{ .name = "app", .summary = "Open the disk usage app", .args = &.{}, .safety = .safe }, .run = CallHandler("app").run },

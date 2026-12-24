@@ -8,7 +8,7 @@ pub struct Ask { #[schemars(description = "What exactly, and to whom.")] questio
 fn of_files(q: &str) -> bool {
     let q = q.to_lowercase();
     let word = |list: &[&str]| q.split(|c: char| !c.is_alphanumeric()).any(|w| list.contains(&w));
-    word(&["delete", "remove", "erase", "trash", "eliminar", "borrar"]) && (q.split_whitespace().any(|w| w.trim_matches(['"', '\'', '`', '(']).starts_with(['/', '~'])) || word(&["file", "files", "folder", "folders", "archivo", "archivos", "carpeta"]))
+    word(&["delete", "remove", "erase", "trash", "eliminar", "borrar"]) && (q.split_whitespace().any(|w| w.trim_matches(['"', '\'', '`', '(']).starts_with(['/', '~']) && w.contains('/')) || word(&["file", "files", "folder", "folders", "archivo", "archivos", "carpeta"]))
 }
 
 fn open_ended(q: &str) -> bool {
@@ -44,6 +44,6 @@ mod tests {
     #[test]
     fn deleting_files_is_left_to_files() {
         for q in ["Do you want to permanently delete /tmp/a.txt?", "Delete '~/x y'?", "Delete these 3 files for good?", "¿Borrar la carpeta fotos?"] { assert!(of_files(q), "{q}") }
-        for q in ["Delete your account on example.com?", "Send the file a.pdf to Ana?", "Delete the message to Ana?", "Post /tmp/a.png?"] { assert!(!of_files(q), "{q}") }
+        for q in ["Delete your account on example.com?", "Send the file a.pdf to Ana?", "Delete the message to Ana?", "Clean all caches: packages (~615 MB) and trash (~1 MB)?", "Post /tmp/a.png?"] { assert!(!of_files(q), "{q}") }
     }
 }

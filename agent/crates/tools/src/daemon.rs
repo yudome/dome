@@ -265,6 +265,13 @@ async fn command(client: &Client, action: &str) -> Result<Command> {
     catalog.commands.remove(action).ok_or_else(|| anyhow::anyhow!("{action} is unavailable in this yudaemond"))
 }
 
+fn asks(does: &str, on: &str, args: &Value) -> String {
+    let does = does.trim_end_matches(" after confirmation").trim_end_matches(',');
+    let plain = |v: &Value| match v { Value::String(s) => s.clone(), Value::Array(a) => a.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), String::from)).collect::<Vec<_>>().join(", "), v => v.to_string() };
+    let with = args.as_object().into_iter().flatten().map(|(k, v)| if ["id", "name", "names", "path", "paths"].contains(&k.as_str()) { plain(v) } else { format!("{k} {}", plain(v)) }).collect::<Vec<_>>().join(", ");
+    format!("{does}{}{}?", if with.is_empty() { String::new() } else { format!(": {with}") }, if on == "host" { String::new() } else { format!(" (in {on})") })
+}
+
 pub async fn perform(client: &Client, cx: &Ctx, action: &str, mut args: Value, question: Option<String>) -> Result<Done> {
     let cmd = &command(client, action).await?;
     if cmd.wants_flag() {
@@ -278,7 +285,7 @@ pub async fn perform(client: &Client, cx: &Ctx, action: &str, mut args: Value, q
         let ask = question.unwrap_or_else(|| {
             let mut shown = args.clone();
             if cmd.wants_flag() && let Some(m) = shown.as_object_mut() { m.remove("confirm"); }
-            format!("{} on {} ({}) {shown}?", cmd.summary, at.target, cmd.name())
+            asks(&cmd.summary, &at.target, &shown)
         });
         if !cx.confirm(&ask).await { return Ok(Done::Denied) }
         confirmed_ms = now_ms();
@@ -295,6 +302,12 @@ mod tests {
     use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::UnixListener};
 
     fn entry(name: &str, args: Value, safety: &str, hidden: bool) -> Value { json!({"name":name,"summary":name,"args":args,"safety":safety,"hidden":hidden}) }
+
+    #[test]
+    fn a_question_is_said_in_words() {
+        assert_eq!(asks("Clean a cache for good, after confirmation", "host", &json!({"id":"trash"})), "Clean a cache for good: trash?");
+        assert_eq!(asks("Uninstall packages after confirmation", "vm:ui", &json!({"names":["a","b"],"deep":true})), "Uninstall packages: a, b, deep true (in vm:ui)?");
+    }
 
     #[test]
     fn a_title_names_its_file() {
