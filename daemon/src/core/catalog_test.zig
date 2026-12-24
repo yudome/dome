@@ -148,6 +148,7 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		try std.testing.expect(!json.flag(entry, "hidden"));
 	}
 	const excluded = [_][]const u8{
+		"actions.allow",
 		"actions.cancel",
 		"actions.prepare",
 		"ink.stats",

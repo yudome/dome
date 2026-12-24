@@ -38,7 +38,7 @@ pub const Files = struct {
 
 	pub const calls = [_]catalog.Call(Files){
 		.{ .spec = .{ .name = "plan", .summary = "Preview a file change without making it", .args = &.{
-			catalog.e("action", std.meta.fieldNames(service.Action)), catalog.opt(catalog.a("paths")), catalog.opt(catalog.s("to")), catalog.opt(catalog.s("name")), catalog.opt(catalog.s("text")),
+			catalog.e("action", std.meta.fieldNames(service.Action)), catalog.opt(catalog.a("paths")), catalog.opt(catalog.s("to")), catalog.opt(catalog.s("name")), catalog.opt(catalog.s("text")), catalog.opt(catalog.s("find")),
 			catalog.opt(catalog.e("by", std.meta.fieldNames(service.By))), catalog.opt(catalog.a("rules")), catalog.opt(catalog.a("except")),
 		}, .safety = .safe, .reads = true }, .run = callPlan },
 		.{ .spec = .{ .name = "apply", .summary = "Make a previewed file change", .args = &.{ catalog.i("plan"), catalog.ev("risk", &.{ "undoable", "risky" }, &.{"risky"}) }, .safety = .confirm }, .run = callApply },
@@ -48,7 +48,7 @@ pub const Files = struct {
 		.{ .spec = .{ .name = "list", .summary = "List a folder", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("hidden")) }, .safety = .safe, .reads = true }, .run = callList },
 		.{ .spec = .{ .name = "info", .summary = "Describe a file or folder", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callInfo },
 		.{ .spec = .{ .name = "contains", .summary = "Whether a text file contains a text, never what else is in it", .args = &.{ catalog.s("path"), catalog.s("text") }, .safety = .safe, .reads = true }, .run = callContains },
-		.{ .spec = .{ .name = "read", .summary = "The first 8 KB of a text file and how many lines were left out", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callRead },
+		.{ .spec = .{ .name = "read", .summary = "The first 8 KB of a text file and how many lines were left out; with find, only the lines that have it and how many there are", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("find")) }, .safety = .safe, .reads = true }, .run = callRead },
 		.{ .spec = .{ .name = "changed", .summary = "Which lines of a text file differ since it was last called with keep", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("keep")) }, .safety = .safe, .reads = true }, .run = callChanged },
 		.{ .spec = .{ .name = "watch", .summary = "Wait until something changes at a path and name it", .args = &.{ catalog.s("path"), catalog.opt(catalog.ir("seconds", 1, 60)) }, .safety = .safe, .reads = true }, .run = callWatch },
 		.{ .spec = .{ .name = "thumbnail", .summary = "Make a small picture of an image or video", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callThumbnail },
@@ -82,6 +82,10 @@ pub const Files = struct {
 		return if (result.done == 1) file else error.NotTrashed;
 	}
 
+	fn landing(change: anytype) []const u8 {
+		return if (change.op == .edited) change.from else change.to;
+	}
+
 	fn callPlan(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
@@ -98,7 +102,8 @@ pub const Files = struct {
 			.to = json.textAt(args, "to"),
 			.name = json.textAt(args, "name"),
 			.text = json.textAt(args, "text"),
-			.by = if (by.len == 0) .kind else std.meta.stringToEnum(service.By, by) orelse return error.BadRule,
+			.find = json.textAt(args, "find"),
+			.by = if (by.len == 0) null else std.meta.stringToEnum(service.By, by) orelse return error.BadRule,
 			.rules = rules.items,
 			.except = try texts(a, args, "except"),
 		}, a);
@@ -108,7 +113,7 @@ pub const Files = struct {
 		for (plan.steps.items) |step| {
 			if (step.change.op == .made) continue;
 			moves += 1;
-			const entry = try folders.getOrPut(a, if (step.change.op == .trashed) "Trash" else std.fs.path.dirname(step.change.to) orelse "/");
+			const entry = try folders.getOrPut(a, if (step.change.op == .trashed) "Trash" else std.fs.path.dirname(landing(step.change)) orelse "/");
 			entry.value_ptr.* = if (entry.found_existing) entry.value_ptr.* + 1 else 1;
 		}
 		var out: Io.Writer.Allocating = .init(allocator);
@@ -123,7 +128,7 @@ pub const Files = struct {
 		for (plan.steps.items) |step| {
 			if (step.change.op == .made and moves > 0) continue;
 			if (written == shown) break;
-			try out.writer.print("{s}{{\"from\":{f},\"to\":{f}}}", .{ if (written > 0) "," else "", std.json.fmt(step.change.from, .{}), std.json.fmt(if (step.change.op == .trashed) "Trash" else step.change.to, .{}) });
+			try out.writer.print("{s}{{\"from\":{f},\"to\":{f}}}", .{ if (written > 0) "," else "", std.json.fmt(step.change.from, .{}), std.json.fmt(if (step.change.op == .trashed) "Trash" else landing(step.change), .{}) });
 			written += 1;
 		}
 		try out.writer.print("],\"skipped\":{d},\"why\":{f}}}", .{ plan.skipped.items.len, std.json.fmt(plan.skipped.items[0..@min(shown, plan.skipped.items.len)], .{}) });
@@ -228,7 +233,7 @@ pub const Files = struct {
 
 	fn holds(body: []const u8, text: []const u8) !bool {
 		if (text.len == 0) return error.EmptyText;
-		if (std.mem.indexOfScalar(u8, body, 0) != null or !std.unicode.utf8ValidateSlice(body)) return error.NotText;
+		if (!service.isText(body)) return error.NotText;
 		if (std.mem.indexOf(u8, body, text) != null) return true;
 		var at: usize = 0;
 		while (at < body.len) : (at += 1) if (matches(body[at..], text)) return true;
@@ -267,25 +272,41 @@ pub const Files = struct {
 		defer arena.deinit();
 		const a = arena.allocator();
 		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
-		if (self.service.hidden(path) or !everyday(self.service.home, path)) return error.Protected;
-		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try start(try proc.readFileLimit(self.io, a, path, max_text), max_shown), .{})});
+		if (self.service.hidden(path) or !service.everyday(self.service.home, path)) return error.Protected;
+		const body = try proc.readFileLimit(self.io, a, path, max_text);
+		const find = json.textAt(args, "find");
+		if (find.len == 0) return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try start(body, max_shown), .{})});
+		if (!service.isText(body)) return error.NotText;
+		const found = try having(a, body, find);
+		const cut = try start(found.text, max_shown);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .text = cut.text, .more = cut.more, .found = found.lines }, .{})});
 	}
 
-	fn everyday(home: []const u8, path: []const u8) bool {
-		if (std.mem.indexOf(u8, path, "/.") != null) return false;
-		for ([_][]const u8{ home, "/mnt", "/media", "/run/media", "/tmp" }) |root| if (guardmod.hasPrefix(path, root)) return true;
-		return false;
+	const Found = struct { text: []const u8, lines: usize };
+
+	fn having(arena: Allocator, body: []const u8, find: []const u8) !Found {
+		var out: std.ArrayList(u8) = .empty;
+		var count: usize = 0;
+		var lines = std.mem.splitScalar(u8, body, '\n');
+		while (lines.next()) |line| {
+			if (std.mem.indexOf(u8, line, find) == null) continue;
+			count += 1;
+			try out.print(arena, "{s}\n", .{line});
+		}
+		return .{ .text = out.items, .lines = count };
 	}
 
-	test "only everyday files are read" {
-		for ([_][]const u8{ "/home/user/Downloads/a.txt", "/run/media/user/usb/a.txt", "/tmp/a.txt" }) |path| try std.testing.expect(everyday("/home/user", path));
-		for ([_][]const u8{ "/home/user/.ssh/id", "/home/user/work/.env", "/home/user2/a.txt", "/run/user/1000/key", "/proc/1/environ", "/etc/passwd" }) |path| try std.testing.expect(!everyday("/home/user", path));
+	test "a search in a file counts lines, not words" {
+		var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+		defer arena.deinit();
+		try std.testing.expectEqualDeep(Found{ .text = "ERROR a ERROR\nb ERROR\n", .lines = 2 }, try having(arena.allocator(), "ERROR a ERROR\nok\nb ERROR", "ERROR"));
+		try std.testing.expectEqual(0, (try having(arena.allocator(), "ok\n", "ERROR")).lines);
 	}
 
 	const Start = struct { text: []const u8, more: usize };
 
 	fn start(body: []const u8, most: usize) !Start {
-		if (std.mem.indexOfScalar(u8, body, 0) != null or !std.unicode.utf8ValidateSlice(body)) return error.NotText;
+		if (!service.isText(body)) return error.NotText;
 		if (body.len <= most) return .{ .text = body, .more = 0 };
 		var end = most;
 		while (body[end] & 0xC0 == 0x80) end -= 1;
@@ -308,7 +329,7 @@ pub const Files = struct {
 		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
 		if (self.service.hidden(path)) return error.Protected;
 		const body = try proc.readFileLimit(self.io, a, path, max_kept);
-		if (std.mem.indexOfScalar(u8, body, 0) != null or !std.unicode.utf8ValidateSlice(body)) return error.NotText;
+		if (!service.isText(body)) return error.NotText;
 		self.copies_mutex.lockUncancelable(self.io);
 		defer self.copies_mutex.unlock(self.io);
 		if (json.flag(args, "keep")) {

@@ -155,6 +155,15 @@ pub const Actions = struct {
 		self.notify();
 	}
 
+	pub fn allow(self: *Actions, task: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		for (self.cancelled.items, 0..) |item, index| {
+			if (!std.mem.eql(u8, item, task)) continue;
+			return self.allocator.free(self.cancelled.orderedRemove(index));
+		}
+	}
+
 	pub fn write(self: *Actions, writer: *Io.Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -338,7 +347,11 @@ test "a cancelled task drops what waits and refuses what arrives late" {
 	late.result = {};
 	late.go();
 	try late.result;
-	try std.testing.expectEqualStrings("cl", bench.log[0..bench.len.load(.monotonic)]);
+	actions.allow("s/1");
+	late.op = testOp("4", "host");
+	late.go();
+	try late.result;
+	try std.testing.expectEqualStrings("cll", bench.log[0..bench.len.load(.monotonic)]);
 }
 
 test "a lost, taken, locked or changed target and a stale approval never run" {

@@ -76,7 +76,15 @@ pub const Spot = struct {
 	}
 
 	pub fn moveTo(self: Spot, to: Spot) !void {
-		return switch (linux.errno(linux.renameat2(self.dir.handle, self.name, to.dir.handle, to.name, .{ .NOREPLACE = true }))) {
+		return self.rename(to, .{ .NOREPLACE = true });
+	}
+
+	pub fn swap(self: Spot, with: Spot) !void {
+		return self.rename(with, .{ .EXCHANGE = true });
+	}
+
+	fn rename(self: Spot, to: Spot, how: linux.RENAME) !void {
+		return switch (linux.errno(linux.renameat2(self.dir.handle, self.name, to.dir.handle, to.name, how))) {
 			.SUCCESS => {},
 			.EXIST => error.AlreadyExists,
 			.XDEV => error.CrossDevice,

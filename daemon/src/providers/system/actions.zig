@@ -25,6 +25,7 @@ pub const Actions = struct {
 	pub const calls = [_]catalog.Call(Actions){
 		.{ .spec = .{ .name = "prepare", .summary = "Name the target of an action, its generation and whether it needs a yes", .args = &.{ catalog.s("target"), catalog.s("method"), catalog.o("args") }, .safety = .safe, .hidden = true, .reads = true }, .run = callPrepare },
 		.{ .spec = .{ .name = "cancel", .summary = "Drop the waiting actions of a task", .args = &.{catalog.s("task")}, .safety = .safe, .hidden = true }, .run = callCancel },
+		.{ .spec = .{ .name = "allow", .summary = "Let a task that was cut off act again", .args = &.{catalog.s("task")}, .safety = .safe, .hidden = true }, .run = callAllow },
 	};
 
 	pub fn create(allocator: Allocator, io: Io, hub: *hubmod.Hub, probe: service.Probe, lookup: Lookup) !*Actions {
@@ -66,6 +67,11 @@ pub const Actions = struct {
 	fn callCancel(self: *Actions, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		self.queue.cancel(json.textAt(args, "task"));
 		if (self.halt) |hook| hook.run(hook.ctx);
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn callAllow(self: *Actions, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		self.queue.allow(json.textAt(args, "task"));
 		return allocator.dupe(u8, "{}");
 	}
 
