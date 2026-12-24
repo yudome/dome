@@ -26,15 +26,15 @@ FocusScope {
 		working: Config.lupaWorking,
 		controlling: Config.lupaControlling,
 		blocked: Config.lupaWaiting,
-		error: Config.lupaFailed,
-		done: Config.lupaDone
+		error: Config.lupaFailed
 	})[root.face] || ""
 
-	implicitWidth: line.implicitWidth + Config.lupaPillHeight / 2 + (root.waits || root.face === "done" || root.face === "error" ? Config.lupaPillHeight / 2 : Config.gapsOut)
+	implicitWidth: line.implicitWidth + Config.lupaPillHeight / 2 + (root.waits || root.face === "error" ? Config.lupaPillHeight / 2 : Config.gapsOut)
 	implicitHeight: Config.lupaPillHeight
 	width: implicitWidth
 	height: implicitHeight
 	clip: false
+	visible: root.ready || root.words !== ""
 
 	function focusInput() {
 		if (root.ready)

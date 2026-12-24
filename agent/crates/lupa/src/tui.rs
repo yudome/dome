@@ -119,20 +119,19 @@ impl Turn {
         for (i, row) in wrap(&self.text, room.saturating_sub(2)).into_iter().enumerate().filter(|_| !self.text.is_empty()) {
             out.push(Line::from(vec![Span::raw(if i > 0 { "  " } else if self.voice { "♪ " } else { "› " }).fg(INK), Span::raw(row).bold()]));
         }
-        let (mut budget, mut said) = (self.shown, false);
+        let mut budget = self.shown;
         for part in &self.parts {
             match part {
                 Part::Note(note) => out.extend(wrap(note, room.saturating_sub(4)).into_iter().enumerate().map(|(i, row)| Line::from(format!("{}{row}", if i == 0 { "  ● " } else { "    " })).dark_gray())),
                 Part::Said(text) => {
                     let all = text.chars().count();
                     let shown: String = text.chars().take(budget).collect();
-                    if !shown.trim().is_empty() { said = true; out.extend(wrap(shown.trim(), room.saturating_sub(2)).into_iter().map(|row| Line::from(format!("  {row}")))) }
+                    if !shown.trim().is_empty() { out.extend(wrap(shown.trim(), room.saturating_sub(2)).into_iter().map(|row| Line::from(format!("  {row}")))) }
                     if all > budget { return out }
                     budget -= all;
                 }
             }
         }
-        if self.end == Some(End::Completed) && !said { out.push(Line::from("  Done").fg(Color::Green)) }
         if let Some((word, ink)) = ending(self.end) { out.push(Line::from(format!("  {word}")).fg(ink)) }
         out
     }
