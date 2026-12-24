@@ -16,8 +16,6 @@ pub const Saved = struct {
 	command: []u8,
 };
 
-pub const Place = struct { x: i32, y: i32 };
-
 pub const UsageEntry = usage_svc.Entry;
 
 pub fn pushHistory(allocator: Allocator, list: *std.ArrayListUnmanaged([]u8), text: []const u8) void {
@@ -40,13 +38,6 @@ pub fn pushHistory(allocator: Allocator, list: *std.ArrayListUnmanaged([]u8), te
 }
 
 pub const formatHistory = persist.lines;
-
-pub fn parsePlace(body: []const u8) ?Place {
-	var it = std.mem.tokenizeAny(u8, body, " \t\r\n");
-	const x = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
-	const y = std.fmt.parseInt(i32, it.next() orelse return null, 10) catch return null;
-	return .{ .x = x, .y = y };
-}
 
 pub const parseUsage = usage_svc.parse;
 
@@ -128,12 +119,6 @@ test "history moves a repeat to the end, skips blanks and multi-line, and round-
 	const text = try formatHistory(allocator, list.items);
 	defer allocator.free(text);
 	try std.testing.expectEqualStrings("b\na\n", text);
-}
-
-test "place parses two integers and rejects junk" {
-	try std.testing.expectEqual(Place{ .x = -4, .y = 9 }, parsePlace("-4 9\n").?);
-	try std.testing.expect(parsePlace("4") == null);
-	try std.testing.expect(parsePlace("a b") == null);
 }
 
 test "usage parses, prunes gone files, and keeps the newest ten sorted by id" {

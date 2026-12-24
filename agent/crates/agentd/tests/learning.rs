@@ -29,7 +29,7 @@ fn world(mem: Store, turns: Vec<Turn>, sure: bool) -> World {
     let _ = DIR.path();
     let model = Arc::new(Fake(Mutex::new(turns), Default::default()));
     let files = Arc::new(Files { did: Default::default(), fail: Mutex::new(false), sure });
-    let d = Daemon::new(Session::default(), Parts { budget: Default::default(), model: model.clone(), tools: vec![files.clone()], mem: mem.clone(), screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 9, h: 9 } });
+    let d = Daemon::new(Session::default(), Parts { budget: Default::default(), model: model.clone(), tools: vec![files.clone()], mem: mem.clone(), screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 9, h: 9 }] });
     let (asked, yes) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(true)));
     let (mut rx, a, y, c) = (d.s.events.subscribe(), asked.clone(), yes.clone(), d.confirm.clone());
     tokio::spawn(async move { while let Ok(e) = rx.recv().await { if let Event::Confirm { id, q, .. } = e { a.lock().unwrap().push(q); tokio::task::yield_now().await; tokio::time::sleep(std::time::Duration::from_millis(5)).await; c.answer(id, *y.lock().unwrap()) } } });
@@ -129,7 +129,7 @@ impl DynTool for Gate {
 }
 fn with(mem: Store, tools: Vec<Arc<dyn DynTool>>, turns: Vec<Turn>, yes: bool) -> (Arc<Daemon>, Arc<Fake>) {
     let model = Arc::new(Fake(Mutex::new(turns), Default::default()));
-    let d = Daemon::new(Session::default(), Parts { budget: Default::default(), model: model.clone(), tools, mem, screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 9, h: 9 } });
+    let d = Daemon::new(Session::default(), Parts { budget: Default::default(), model: model.clone(), tools, mem, screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 9, h: 9 }] });
     let (mut rx, c) = (d.s.events.subscribe(), d.confirm.clone());
     tokio::spawn(async move { while let Ok(e) = rx.recv().await { if let Event::Confirm { id, .. } = e { tokio::time::sleep(std::time::Duration::from_millis(5)).await; c.answer(id, yes) } } });
     (d, model)

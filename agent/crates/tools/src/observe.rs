@@ -14,7 +14,7 @@ pub struct Observe { window: Option<String> }
 impl Tool for Observe {
     const NAME: &'static str = "observe";
     const DESC: &'static str = "Look at a window by name or id (default focused): elements with id, kind, label, middle x,y and size wxh. Ids stay with their element. A * marks what changed, a ? an unsure reading. A field takes text; an area is a panel, scroll it by its id. No label means unreadable: say so.";
-    fn say(&self) -> String { "look".into() }
+    fn say(&self) -> String { "Looking at the screen".into() }
     async fn run(self, cx: Ctx) -> Result<Out> {
         let win = match self.window.as_ref().filter(|w| !w.is_empty()) { Some(w) => Some(front(&cx, w).await?), None => None };
         let old = seen(win.as_deref()).filter(|(task, _)| *task == cx.task).map(|o| o.1);
@@ -261,6 +261,8 @@ fn again(known: &Element, els: &[Element]) -> Option<Rect> {
         .or_else(pieces)
         .or_else(|| only(same().collect()).filter(|_| same().all(|e| e.kind == known.kind)))
 }
+
+pub fn on_screen(win: &str, id: u32) -> Option<Rect> { let v = known(win)?; v.els.iter().find(|e| e.id == id).map(|e| e.at.on(v.win.at)) }
 
 pub async fn fresh(cx: &Ctx, win: &str, id: u32) -> Result<Rect> {
     let known = seen(Some(win)).and_then(|(_, v)| v.els.into_iter().find(|e| e.id == id));

@@ -59,7 +59,7 @@ Shared: `spacing` 12, `gapsIn` 4, `gapsOut` 8, `rowHeight`, `rowInset`, `panelPa
 
 ### Motion
 
-Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 160, `windowStepMs`, `scrollbarFadeMs` 200, `scrollbarIdleMs` 900, `confirmMs` 5000, `barFadeMs`, `barSlideMs`, `workspaceMorphMs`, `agentMorphMs`, `stepBarMs`. No local durations; the `shell-checks` test rejects radius and duration literals.
+Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 160, `windowStepMs`, `scrollbarFadeMs` 200, `scrollbarIdleMs` 900, `confirmMs` 5000, `barFadeMs`, `barSlideMs`, `workspaceMorphMs`, `stepBarMs`. No local durations; the `shell-checks` test rejects radius and duration literals.
 
 ### Icons
 
@@ -109,6 +109,18 @@ Everything that is not an app window: bar popups, full-screen overlays (launcher
 `Overlay` is the full-screen modal layer window: `shown`, `alwaysMapped`, `grabKeyboard`, `scrim`, `frame` (the card; clicks outside it emit `dismissed`, its fade keeps the window mapped), `configured`. Set `WlrLayershell.namespace` per surface. The anchored popup window is `ui/Tooltip`, opened through `BarStat`/`BarText`; scroll and states use `AppScroll` and `StateView`.
 
 `PanelPage` (padding, content width, `closeRequested`), `PanelHeader` (title, value, trailing slot), `PanelBand` (section title on a raised surface, bleeds to the panel edges), `PanelRow`, `PanelFooter`, `ProcessPanel` (header, detail, viz).
+
+`ui/Movable` is any item the user moves with Super and a drag: `defaultX`, `defaultY`, `place(x, y)`, `dragging`, `moved(x, y)`, kept inside its parent. `ui/MovableBox` is the same with the panel frame (launcher). Hyprland drags windows with the same keys, so the surface asks the daemon to release them first (`hypr.windowDrag`).
+
+### Lupa
+
+`features/lupa/Lupa.qml` is the face at the top of the screen with one pill under it. The pill is the input when Lupa is ready and one line of what it is doing otherwise. Lupa moves to a free corner when a target, a bubble or its own pointer would be under it. Super and a drag move it, and `lupaMove` keeps the spot (`remember`) or starts at the top each time (`forget`).
+
+- `LupaTalk` is every message and question: a pill, or a rounded card when the text and its buttons do not fit one line. `LupaBubble` puts one beside its target, on the side `agentd` chose; without a target it hangs under the pill of Lupa. No tails.
+- `LupaMark` outlines a target: flat, no glow, nothing on top of it, click-through.
+- `LupaPanel` holds memory, history, usage, model and private switch, opened from the pill.
+- A question takes the keyboard but focuses no button: Escape is no, and Enter never says yes by accident.
+- Colours come from `lupa.look`, never from the theme: `say` and `ink` for bubbles, `pill` and `dark` for the pill, `mark` for outlines and strokes.
 
 ### Lupa cursor
 

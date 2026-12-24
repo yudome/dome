@@ -7,22 +7,22 @@ QtObject {
 	readonly property var state: Yudae.lupa
 	readonly property bool busy: root.state.busy === true
 	readonly property bool listening: root.state.state === "listening"
-	readonly property bool acting: root.state.state === "acting" || root.looking
-	readonly property bool looking: root.state.state === "looking"
+	readonly property bool acting: root.state.state === "acting" || root.state.state === "looking"
+	readonly property string face: root.state.face || "idle"
+	readonly property string line: root.state.line || ""
+	readonly property var look: root.state.look || ({})
+	readonly property var place: root.state.place || null
+	readonly property var marks: root.state.marks || []
+	readonly property bool retry: root.state.retry === true
 	readonly property bool paused: root.state.paused === true
 	readonly property string heard: root.state.heard || ""
 	readonly property real level: Number(root.state.level || 0)
-	readonly property string status: root.state.status || ""
 	readonly property string failure: root.state.failure || ""
 	readonly property string draft: root.state.draft || ""
 	readonly property string last: root.state.last || ""
 	readonly property var confirm: root.state.confirm || null
-	readonly property var turns: root.state.turns || []
-	readonly property var steps: root.state.steps || []
-	readonly property bool control: root.state.control === true
-	readonly property bool microphone: root.state.microphone === true
 	readonly property var bubble: root.state.bubble || null
-	readonly property string tab: root.state.tab || "chat"
+	readonly property string tab: root.state.tab || "closed"
 	readonly property var rows: root.state.rows || []
 	readonly property string model: root.state.model || ""
 	readonly property var models: root.state.models || []
@@ -87,8 +87,20 @@ QtObject {
 		Yudae.request("lupa", "stop", {});
 	}
 
-	function answer(yes) {
+	function keepAt(x, y) {
+		Yudae.request("lupa", "place", { x: x, y: y });
+	}
+
+	function hover(on) {
+		Yudae.request("lupa", "over", { on: on });
+	}
+
+	function again() {
+		Yudae.request("lupa", "retry", {});
+	}
+
+	function answer(yes, text) {
 		if (root.confirm)
-			Yudae.request("lupa", "confirm", { id: root.confirm.id, yes: yes });
+			Yudae.request("lupa", "confirm", { id: root.confirm.id, yes: yes, text: text });
 	}
 }

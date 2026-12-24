@@ -40,6 +40,7 @@ pub fn read(text: &str) -> Option<Direct> {
         "undo" | "undo that" | "undo it" | "deshaz eso" | "deshacer" => return Some(Direct { tool: "undo", args: json!({}), reply: String::new() }),
         _ => {}
     }
+    if let Some(d) = look(&t) { return Some(d) }
     for p in ["go to workspace ", "switch to workspace ", "workspace ", "ve al espacio "] {
         if let Some(n) = t.strip_prefix(p).and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=99).contains(n)) { return act("desktop", "workspaces.focus", json!({"focus": n}), &format!("Workspace {n}.")) }
     }
@@ -51,6 +52,22 @@ pub fn read(text: &str) -> Option<Direct> {
         }
     }
     None
+}
+
+const SCHEMES: &[&str] = &["violet", "sunset", "rose", "mint", "blue", "ember", "peach", "lemon", "lime", "aurora", "candy", "lagoon", "berry", "pearl", "graphite", "midnight"];
+const BUBBLES: &[&str] = &["white", "green", "pink", "yellow", "violet"];
+const SMALL: &[&str] = &["make", "turn", "change", "set", "switch", "use", "be", "become", "go", "i", "want", "the", "a", "your", "you", "yourself", "to", "in", "into", "with", "color", "colour", "colors", "colours", "scheme", "face", "inside", "bubble", "bubbles", "messages", "now"];
+const ABOUT: &[&str] = &["you", "your", "yourself", "bubble", "bubbles", "be", "become"];
+
+fn look(t: &str) -> Option<Direct> {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let (small, names): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| SMALL.contains(w));
+    let [name] = names[..] else { return None };
+    let bubble = small.iter().any(|w| w.starts_with("bubble") || *w == "messages");
+    if !small.iter().any(|w| ABOUT.contains(w)) || !(if bubble { BUBBLES } else { SCHEMES }).contains(&name) { return None }
+    let title = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+    let (key, reply) = if bubble { ("bubble", format!("{title} bubbles from now on.")) } else { ("scheme", format!("{title} it is.")) };
+    Some(Direct { tool: "settings", args: json!({"action": "lupa.look", "args": {key: name}}), reply })
 }
 
 pub fn worded(e: &str) -> String {
@@ -68,6 +85,14 @@ mod tests {
     #[test]
     fn an_error_is_told_in_words() {
         for (e, told) in [("yudaemond refused: NoDefaultSink", "there is no sound output"), ("yudaemond refused: TargetChanged", "target changed"), ("no window 4", "no window 4")] { assert_eq!(worded(e), told) }
+    }
+
+    #[test]
+    fn colours_change_by_asking() {
+        let args = |t: &str| read(t).filter(|d| d.args["action"] == "lupa.look").map(|d| d.args["args"].clone());
+        for t in ["Make yourself mint", "Lupa, be mint please", "change your colour to mint", "can you turn your face mint"] { assert_eq!(args(t), Some(json!({"scheme": "mint"})), "{t}") }
+        for t in ["make your bubbles pink", "pink bubbles please", "use pink bubbles"] { assert_eq!(args(t), Some(json!({"bubble": "pink"})), "{t}") }
+        for t in ["make the text blue", "make your bubbles mint", "make yourself blue and open kitty", "make yourself useful", "blue"] { assert!(args(t).is_none(), "{t}") }
     }
 
     #[test]

@@ -51,13 +51,7 @@ PanelPage {
 	readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
 
 	readonly property string state: Yudae.state
-	readonly property string stateText: root.state === "working"
-		? Config.agentWorkingText
-		: root.state === "blocked"
-			? Config.agentBlockedText
-			: root.state === "error"
-				? Config.agentErrorText
-				: Config.agentIdleText
+	readonly property string stateText: Config.faceWords[root.state] || Config.agentIdleText
 
 	// The height of one row of work.
 	readonly property real rowHeight: Config.fontSize + 6
@@ -179,19 +173,12 @@ PanelPage {
 				AgentFace {
 					anchors.fill: parent
 
-					size: Config.agentFaceSize
-					state: root.state
+					mood: root.state
 					followCursor: true
 					gazeX: root.gazeX
 					gazeY: root.gazeY
 
-					live: root.source ? root.source.popupVisible : true
 					paused: root.source ? !root.source.popupVisible : false
-
-					paintEyes: true
-
-					bodyColor: Config.foreground
-					eyeColor: Config.surface
 				}
 
 			}

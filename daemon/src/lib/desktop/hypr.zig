@@ -204,6 +204,12 @@ pub fn ctl(io: Io, allocator: Allocator, args: []const []const u8) !exec.Result 
 	return exec.run(io, allocator, argv);
 }
 
+pub fn windowDrag(io: Io, allocator: Allocator, on: bool) !void {
+	const result = try ctl(io, allocator, &.{ "eval", if (on) "require('binds.actions').windowDrag(true)" else "require('binds.actions').windowDrag(false)" });
+	defer result.deinit(allocator);
+	if (result.code != 0 or std.mem.startsWith(u8, result.out, "error")) return error.NotSwitched;
+}
+
 pub fn monitorPath(io: Io, allocator: Allocator) ?[]u8 {
 	const signature = findSignature(io, allocator) catch return null;
 	defer allocator.free(signature);

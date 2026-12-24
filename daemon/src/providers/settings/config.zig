@@ -154,6 +154,15 @@ pub const Config = struct {
 		return self.set(args, alloc);
 	}
 
+	pub fn save(ctx: *anyopaque, alloc: Allocator, key: []const u8, value: []const u8) anyerror!void {
+		const self: *Config = @ptrCast(@alignCast(ctx));
+		var map: std.json.ObjectMap = .empty;
+		defer map.deinit(alloc);
+		try map.put(alloc, "key", .{ .string = key });
+		try map.put(alloc, "value", .{ .string = value });
+		alloc.free(try self.set(.{ .object = map }, alloc));
+	}
+
 	fn callGet(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {
 		return self.get(args, alloc);
 	}

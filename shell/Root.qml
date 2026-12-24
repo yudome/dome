@@ -98,6 +98,11 @@ ShellRoot {
 		Handoff.run(shellRoot.closeWidgetsUnderLauncher);
 	}
 
+	function lupa() {
+		lupaWindow.active = true;
+		lupaWindow.item.toggle();
+	}
+
 	function powerMenu() {
 		if (powerMenuWindow.shown)
 			return;
@@ -198,11 +203,6 @@ ShellRoot {
 
 			onPressed: shellRoot.media(modelData)
 		}
-	}
-
-	function lupa() {
-		lupaWindow.active = true;
-		lupaWindow.item.toggle();
 	}
 
 	IpcHandler {
@@ -309,7 +309,6 @@ ShellRoot {
 		function lupa() {
 			shellRoot.lupa();
 		}
-
 	}
 
 	Connections {

@@ -29,7 +29,7 @@ impl Tool for Memory {
     const NAME: &'static str = "memory";
     const DESC: &'static str = "Search or save skills, lessons and preferences. No secrets. use reads a skill before you follow it.";
     fn reads(&self) -> bool { matches!(self.asked(), Do::Search | Do::Use) }
-    fn say(&self) -> String { if self.reads() { "remembering".into() } else { "saving a memory".into() } }
+    fn say(&self) -> String { if self.reads() { "Remembering".into() } else { "Saving a memory".into() } }
     async fn run(self, cx: Ctx) -> Result<Out> {
         const KINDS: &[&str] = &["skill", "lesson", "preference", "experience"];
         let what = self.asked();

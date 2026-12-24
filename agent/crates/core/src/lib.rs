@@ -24,6 +24,7 @@ pub enum Tier { Auto, Undo, Confirm }
 pub struct Rect { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
 
 impl Rect {
+    pub fn on(&self, w: Rect) -> Rect { Rect { x: self.x + w.x, y: self.y + w.y, ..*self } }
     pub fn center(&self) -> (i32, i32) { (self.x + self.w / 2, self.y + self.h / 2) }
 }
 
@@ -49,6 +50,12 @@ pub enum State { Idle, Thinking, Looking, Acting, Closed }
 #[serde(rename_all = "snake_case")]
 pub enum End { Completed, Cancelled, TimedOut, Refused, Partial, Failed }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice { pub label: String, #[serde(default, skip_serializing_if = "Option::is_none")] pub at: Option<Rect> }
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Query { pub q: String, pub at: Option<Rect>, pub choices: Vec<Choice>, pub fill: bool }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnLog { pub id: u64, pub from: Front, pub text: String, pub reply: String, pub end: Option<End> }
 
@@ -63,8 +70,9 @@ pub enum Event {
     Reply { text: String, done: bool, #[serde(skip_serializing_if = "Option::is_none")] at: Option<Rect> },
     Status { text: String },
     Error { text: String },
-    Confirm { id: u64, q: String, from: Front },
-    Answered { id: u64, yes: bool },
+    Confirm { id: u64, q: String, from: Front, #[serde(default, skip_serializing_if = "Option::is_none")] at: Option<Rect>, #[serde(default, skip_serializing_if = "Vec::is_empty")] choices: Vec<Choice>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] fill: bool },
+    Answered { id: u64, yes: bool, #[serde(default, skip_serializing_if = "String::is_empty")] text: String },
+    Show { text: String, at: Rect, #[serde(default, skip_serializing_if = "Option::is_none")] to: Option<Rect> },
     Session { session: String, turns: Vec<TurnLog> },
     Ask { id: u64, from: Front, text: String },
     End { id: u64, end: End, text: String },
@@ -142,6 +150,7 @@ pub trait Input: Send + Sync {
 
 pub trait Confirm: Send + Sync {
     fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool>;
+    fn query(&self, from: Front, query: Query) -> BoxFuture<'_, Option<String>> { Box::pin(async move { self.ask(from, &query.q).await.then(String::new) }) }
 }
 
 pub struct Stop(watch::Sender<u64>);
@@ -195,12 +204,14 @@ impl Ctx {
     }
     pub fn emit(&self, e: Event) { let _ = self.s.events.send(e); }
     pub fn status(&self, t: impl Into<String>) { self.emit(Event::Status { text: t.into() }) }
-    pub async fn confirm(&self, q: &str) -> bool {
+    async fn uncut<T>(&self, asked: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
-            yes = self.s.confirm.ask(self.from, q) => yes,
-            _ = self.s.park.asked() => { self.s.park.cut.store(true, std::sync::atomic::Ordering::SeqCst); false }
+            said = asked => Some(said),
+            _ = self.s.park.asked() => { self.s.park.cut.store(true, std::sync::atomic::Ordering::SeqCst); None }
         }
     }
+    pub async fn confirm(&self, q: &str) -> bool { self.uncut(self.s.confirm.ask(self.from, q)).await.unwrap_or(false) }
+    pub async fn query(&self, query: Query) -> Option<String> { self.uncut(self.s.confirm.query(self.from, query)).await.flatten() }
     pub fn stopped(&self) -> bool { self.s.stop.now() != self.since }
     pub async fn cancelled(&self) { self.s.stop.after(self.since).await }
     pub fn screen(&self) -> Result<&Arc<dyn Screen>> { self.s.screen.as_ref().ok_or_else(|| anyhow::anyhow!("the screen cannot be seen here")) }

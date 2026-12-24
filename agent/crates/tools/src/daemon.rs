@@ -15,12 +15,30 @@ pub const KINDS: &[Kind] = &[
     Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots for the user, lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.close", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
     Kind { name: "system", desc: "Sound, media, network, power, disk space, transcribing.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
         "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
-    Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "plugins.theme", "settings.get", "wallpaper.apply"] },
+    Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper, your own colours and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "lupa.look", "plugins.theme", "settings.get", "wallpaper.apply"] },
     Kind { name: "vm", desc: "Virtual machines, not windows.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
 ];
 const READS: &[&str] = &["apps.handlers", "apps.startup", "audio.list", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "vms.list", "vms.state", "windows.list"];
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().parent().unwrap().join("yudaemond.sock") }
+
+fn doing(action: &str) -> &'static str {
+    match action.split('.').next().unwrap_or("") {
+        "windows" | "workspaces" => "Arranging windows",
+        "audio" => "Changing the sound",
+        "media" => "Using the player",
+        "network" | "tailscale" => "Using the network",
+        "disk" => "Looking through your disk",
+        "screenshot" => "Taking a screenshot",
+        "vms" => "Using a virtual machine",
+        "lupa" => "Changing colours",
+        "wallpaper" | "plugins" | "settings" | "calendar" => "Changing settings",
+        "notifications" => "Tidying notifications",
+        "speech" => "Transcribing",
+        "apps" => "Finding the app",
+        _ => "Working on it",
+    }
+}
 
 #[derive(Clone, Deserialize)]
 struct Args { action: String, #[serde(default)] args: Option<Value> }
@@ -46,7 +64,7 @@ impl DynTool for Group {
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
         let a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
         anyhow::ensure!(self.1.actions.contains(&a.action.as_str()), "no action {} in {}", a.action, self.1.name);
-        let (say, client, cx) = (a.action.clone(), self.0.clone(), cx.clone());
+        let (say, client, cx) = (doing(&a.action).to_string(), self.0.clone(), cx.clone());
         Ok((Tier::Auto, say, Box::pin(async move { run(&client, &cx, a).await })))
     }
 }
@@ -64,7 +82,7 @@ impl DynTool for Discover {
     fn prepare(&self, args: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
         let words = args["words"].as_str().ok_or_else(|| anyhow::anyhow!("give words"))?.to_lowercase();
         let client = self.0.clone();
-        Ok((Tier::Auto, "looking for a way".into(), Box::pin(async move {
+        Ok((Tier::Auto, "Looking for a way".into(), Box::pin(async move {
             let catalog = client.commands().await?;
             let words: Vec<&str> = words.split_whitespace().filter(|w| w.len() > 2).collect();
             let mut hits: Vec<(usize, String)> = KINDS.iter().flat_map(|k| k.actions.iter().map(move |a| (k, a))).filter_map(|(k, a)| {
@@ -96,7 +114,7 @@ impl DynTool for Clipboard {
             (Some("read"), _) => ("launcher.clipboard", json!({})),
             _ => anyhow::bail!("do is copy with a text, or read"),
         };
-        Ok((Tier::Auto, "clipboard".into(), Box::pin(async move {
+        Ok((Tier::Auto, "Using the clipboard".into(), Box::pin(async move {
             Ok(match perform(&client, &cx, action, args, Some("Let Lupa read the clipboard?".into())).await? {
                 Done::Denied => DENIED.into(),
                 Done::Reply(Reply::Value(v)) if v["text"].is_string() => dome_core::clip(v["text"].as_str().unwrap(), 80).into(),

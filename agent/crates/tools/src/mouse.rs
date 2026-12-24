@@ -100,7 +100,7 @@ impl Mouse {
 impl Tool for Mouse {
     const NAME: &'static str = "mouse";
     const DESC: &'static str = "Mouse on an element id; x,y only for an unlisted spot. follow keeps the pointer on a moving element. each clicks all like id, new ones too, until time is up.";
-    fn say(&self) -> String { format!("{:?} {}", self.what, self.id.map(|i| i.to_string()).unwrap_or_default()).to_lowercase() }
+    fn say(&self) -> String { if self.what == What::Scroll { "Scrolling" } else { "Using your mouse" }.into() }
     async fn run(mut self, cx: Ctx) -> Result<Out> {
         self.id = self.id.filter(|i| *i > 0);
         anyhow::ensure!(self.what != What::Click || !observe::dead(&cx, self.id), "nothing was done: this same click changed nothing just now. It may be the wrong thing or already chosen; do something else");

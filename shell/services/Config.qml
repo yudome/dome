@@ -355,22 +355,47 @@ QtObject {
 	readonly property var toggleFaded: settings.toggleFaded
 	readonly property var toggleMs: settings.toggleMs
 
-	// lupa composer and transcript
+	// lupa, its pill, bubbles and panel
+	readonly property var lupaFaceSize: settings.lupaFaceSize
+	readonly property var lupaMove: settings.lupaMove
+	readonly property var lupaTuckedSize: settings.lupaTuckedSize
+	readonly property var lupaPillHeight: settings.lupaPillHeight
+	readonly property var lupaTextSize: settings.lupaTextSize
+	readonly property var lupaFieldWidth: settings.lupaFieldWidth
+	readonly property var lupaBubbleHeight: settings.lupaBubbleHeight
+	readonly property var lupaShadowOpacity: settings.lupaShadowOpacity
+	readonly property var lupaShadowBlur: settings.lupaShadowBlur
+	readonly property var lupaShadowY: settings.lupaShadowY
+	readonly property var lupaSoftOpacity: settings.lupaSoftOpacity
+	readonly property var lupaGaze: settings.lupaGaze
+	readonly property var lupaPopMs: settings.lupaPopMs
+	readonly property var lupaMarkRadius: settings.lupaMarkRadius
+	readonly property var lupaMarkGap: settings.lupaMarkGap
+	readonly property var lupaMarkWidth: settings.lupaMarkWidth
+	readonly property var lupaStrokeWidth: settings.lupaStrokeWidth
+	readonly property var lupaStrokeOpacity: settings.lupaStrokeOpacity
+	readonly property var lupaStrokeMs: settings.lupaStrokeMs
 	readonly property var lupaWidth: settings.lupaWidth
 	readonly property var lupaTranscriptHeight: settings.lupaTranscriptHeight
-	readonly property var lupaComposerHeight: settings.lupaComposerHeight
 	readonly property var lupaPrompt: settings.lupaPrompt
 	readonly property var lupaListening: settings.lupaListening
-	readonly property var lupaThinking: settings.lupaThinking
-	readonly property var lupaListen: settings.lupaListen
 	readonly property var lupaPaused: settings.lupaPaused
+	readonly property var lupaThinking: settings.lupaThinking
+	readonly property var lupaWorking: settings.lupaWorking
+	readonly property var lupaControlling: settings.lupaControlling
+	readonly property var lupaWaiting: settings.lupaWaiting
+	readonly property var lupaDone: settings.lupaDone
+	readonly property var lupaFailed: settings.lupaFailed
+	readonly property var lupaType: settings.lupaType
+	readonly property var lupaRetry: settings.lupaRetry
+	readonly property var lupaMore: settings.lupaMore
+	readonly property var lupaListen: settings.lupaListen
 	readonly property var lupaPause: settings.lupaPause
 	readonly property var lupaResume: settings.lupaResume
 	readonly property var lupaStop: settings.lupaStop
 	readonly property var lupaSend: settings.lupaSend
 	readonly property var lupaYes: settings.lupaYes
 	readonly property var lupaNo: settings.lupaNo
-	readonly property var lupaTabChat: settings.lupaTabChat
 	readonly property var lupaTabMemory: settings.lupaTabMemory
 	readonly property var lupaTabHistory: settings.lupaTabHistory
 	readonly property var lupaTabUsage: settings.lupaTabUsage
@@ -382,9 +407,6 @@ QtObject {
 	readonly property var lupaPlanWaiting: settings.lupaPlanWaiting
 	readonly property var lupaPlanOut: settings.lupaPlanOut
 	readonly property var lupaPlanUsage: settings.lupaPlanUsage
-	readonly property var lupaControl: settings.lupaControl
-	readonly property var lupaMicrophone: settings.lupaMicrophone
-	readonly property var lupaLooking: settings.lupaLooking
 	readonly property var lupaFind: settings.lupaFind
 	readonly property var lupaNothing: settings.lupaNothing
 	readonly property var lupaPin: settings.lupaPin
@@ -401,6 +423,15 @@ QtObject {
 	readonly property var lupaTrailCount: settings.lupaTrailCount
 	readonly property var lupaTrailWidth: settings.lupaTrailWidth
 	readonly property var lupaTrailOpacity: settings.lupaTrailOpacity
+	readonly property var faceWords: ({
+		listening: root.lupaListening,
+		thinking: root.lupaThinking,
+		working: root.agentWorkingText,
+		blocked: root.agentBlockedText,
+		error: root.agentErrorText,
+		done: root.lupaDone,
+		controlling: root.lupaControlling
+	})
 
 	// dictation and captions
 	readonly property var speechWidth: settings.speechWidth
@@ -596,11 +627,6 @@ QtObject {
 
 	// agent panel
 	readonly property var agentFaceSize: settings.agentFaceSize
-	readonly property var agentMorphMs: settings.agentMorphMs
-	readonly property var agentBlinkOpenMs: settings.agentBlinkOpenMs
-	readonly property var agentBlinkCloseMs: settings.agentBlinkCloseMs
-	readonly property var agentOpenMs: settings.agentOpenMs
-	readonly property var agentSpinMs: settings.agentSpinMs
 	readonly property var agentPanelWidth: settings.agentPanelWidth
 	readonly property var agentRingSize: settings.agentRingSize
 	readonly property var agentRingWidth: settings.agentRingWidth

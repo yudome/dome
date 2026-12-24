@@ -15,7 +15,7 @@ pub struct Wait {
 impl Tool for Wait {
     const NAME: &'static str = "wait";
     const DESC: &'static str = "Watch a window until text appears, disappears, or anything changes.";
-    fn say(&self) -> String { "waiting".into() }
+    fn say(&self) -> String { "Waiting for the screen".into() }
     async fn run(self, cx: Ctx) -> Result<Out> {
         let w = observe::window(&cx, self.window).await?;
         let end = Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60));

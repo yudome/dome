@@ -39,7 +39,7 @@ fn daemon(name: &str, model: Arc<dyn Model>, tools: Vec<Arc<dyn DynTool>>, budge
     });
     let _ = STATE.path();
     let mem = dome_memory::Store::ram();
-    (Daemon::new(Session::default(), Parts { budget, model, tools, mem, screen: None, input: None, screen_rect: Rect { x: 0, y: 0, w: 100, h: 100 } }), d)
+    (Daemon::new(Session::default(), Parts { budget, model, tools, mem, screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 100, h: 100 }] }), d)
 }
 fn ask(t: &str, local: bool) -> Ask { Ask { text: t.into(), from: Front::Shell, cwd: None, local } }
 fn models(far: Arc<Fake>, near: Arc<Fake>) -> Arc<Models> { Arc::new(Models::of(BTreeMap::from([("default".into(), far as Arc<dyn Model>), ("home".into(), near as Arc<dyn Model>)]), false).unwrap()) }
