@@ -19,7 +19,7 @@ fn joined(keys: Vec<String>) -> Vec<String> {
 
 fn step(k: &str, hold: u32) -> serde_json::Value {
     let sign = match k { "asterisk" => "*", "plus" => "+", _ => k };
-    if hold == 0 && sign.len() == 1 && sign.chars().all(|c| c.is_ascii_punctuation()) { json!({"do":"text","text":sign}) } else { json!({"do":"key","keys":k,"hold":hold}) }
+    if hold == 0 && sign.len() == 1 && sign.chars().all(|c| c.is_ascii_punctuation() || c.is_ascii_uppercase()) { json!({"do":"text","text":sign}) } else { json!({"do":"key","keys":k,"hold":hold}) }
 }
 
 impl Tool for Keyboard {
@@ -71,6 +71,7 @@ mod tests {
     #[test]
     fn a_sign_that_needs_shift_is_typed() {
         for k in ["*", "asterisk"] { assert_eq!(step(k, 0), json!({"do":"text","text":"*"})) }
+        assert_eq!(step("B", 0), json!({"do":"text","text":"B"}));
         for k in ["ctrl+plus", "5", "Return"] { assert_eq!(step(k, 0)["do"], "key", "{k}") }
     }
 }
