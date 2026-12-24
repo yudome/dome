@@ -94,6 +94,15 @@ async fn an_interrupted_turn_comes_back_as_unfinished_and_nothing_runs() {
     assert!(w.files.did.lock().unwrap().is_empty() && w.calls() == 0);
     w.ask("continue").await;
     assert!(w.model.1.lock().unwrap()[0].contains("tidy up"));
+    assert!(!w.model.1.lock().unwrap()[0].contains("Nothing was left unfinished"));
+}
+
+#[tokio::test]
+async fn continue_after_finished_work_starts_nothing() {
+    let w = world(Store::ram(), vec![say("ok"), say("Shall I go on?"), say("ok")], true);
+    for t in ["continue", "tidy the desk", "continue"] { w.ask(t).await; }
+    let told: Vec<usize> = w.model.1.lock().unwrap().iter().map(|p| p.matches("Nothing was left unfinished").count()).collect();
+    assert_eq!((told[0], *told.last().unwrap()), (1, 1));
 }
 
 #[tokio::test]

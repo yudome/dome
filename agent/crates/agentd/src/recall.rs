@@ -4,6 +4,7 @@ use dome_memory::{Find, Record, learn::{Known, Step, told, words}, now_ms};
 use serde_json::json;
 
 const REPLAY: &[&str] = &["open", "files", "organize", "desktop", "system", "settings", "vm"];
+const PAST: usize = 40;
 const AWAKE_MS: i64 = 12 * 3600 * 1000;
 
 #[derive(Default)]
@@ -34,6 +35,23 @@ fn again(text: &str) -> bool {
     let t = text.to_lowercase();
     ["", "do it", "do that", "do the same", "repeat that", "repeat", "the same", "hazlo", "repite", "repítelo", "lo mismo"].contains(&w.as_str())
         && ["again", "repeat", "same", "otra vez", "de nuevo", "repi", "repí", "mismo"].iter().any(|x| t.contains(x))
+}
+
+fn onward(text: &str) -> bool { ["continue", "go on", "keep going", "carry on", "sigue", "continúa", "continua"].contains(&words(text).join(" ").as_str()) }
+
+fn plain(s: &Step) -> String {
+    let (Some(does), Some(paths)) = (s.args["do"].as_str(), s.args["paths"].as_array()) else { return format!("{} {}", s.tool, s.args) };
+    let to = s.args["to"].as_str().map(|t| format!(" to {t}")).unwrap_or_default();
+    format!("{does} {}{to}", paths.iter().filter_map(|p| p.as_str()).collect::<Vec<_>>().join(", "))
+}
+
+fn tongue(text: &str) -> &'static str {
+    const ES: &[&str] = &["el", "la", "los", "las", "un", "una", "que", "qué", "de", "del", "en", "y", "mi", "mis", "por", "para", "con", "hay", "es", "está", "cuántos", "cuántas", "cómo", "dónde", "cuál", "mueve", "abre", "cierra", "pon", "haz", "busca", "gracias", "hola"];
+    const EN: &[&str] = &["the", "an", "what", "which", "how", "many", "where", "when", "who", "and", "is", "are", "did", "do", "you", "my", "in", "of", "to", "with", "for", "it", "that", "there", "move", "open", "close", "put", "find", "thanks", "hello"];
+    let t = text.to_lowercase();
+    let w: Vec<&str> = t.split(|c: char| !c.is_alphabetic()).collect();
+    let n = |l: &[&str]| w.iter().filter(|w| l.contains(w)).count();
+    match n(ES) + t.matches(['¿', '¡', 'ñ']).count() { es if es > n(EN) => "Spanish", es if es < n(EN) => "English", _ => "the language of this message" }
 }
 
 fn brief(r: &Record) -> String {
@@ -140,7 +158,7 @@ impl Daemon {
         let v = self.meant(cx, text).await;
         *self.prev.lock().unwrap() = Prev::default();
         let Some(k) = v.first() else { return Replay::None };
-        let show = |k: &Known| k.steps().iter().map(|s| format!("{} {}", s.tool, s.args)).collect::<Vec<_>>().join(", then ");
+        let show = |k: &Known| k.steps().iter().map(plain).collect::<Vec<_>>().join(", then ");
         if v.len() > 1 && k.trusted() == v[1].trusted() && !k.body.pinned {
             return Replay::Done(self.said(cx, h, text, format!("Which one do you mean? {}", v.iter().take(3).enumerate().map(|(i, k)| format!("{}) {}", i + 1, show(k))).collect::<Vec<_>>().join("  ")), End::Completed))
         }
@@ -199,10 +217,13 @@ impl Daemon {
             if !dome_memory::retired(&r) && !mems.iter().any(|x| x.id == r.id) { mems.push(r) }
         }
         if !mems.is_empty() { out += &format!("\n\nMemories:\n{}", mems.iter().map(|r| format!("- {}", dome_tools::memory_line(r))).collect::<Vec<_>>().join("\n")) }
+        let open = self.turns.lock().unwrap().iter().rev().find_map(|t| t.end.map(|e| e != End::Completed || t.reply.trim_end().ends_with('?'))).unwrap_or(false);
+        if onward(text) && !open { out += "\n\nNothing was left unfinished. Change nothing; ask what to go on with." }
         let when = when(text);
         if !when.is_empty() {
-            let past = m.list(Find { kinds: &["message", "action"], when, limit: 16, ..Default::default() }).await.unwrap_or_default();
-            let past: Vec<String> = past.iter().rev().filter(|r| r.kind == "message" && !r.body["end"].as_str().unwrap_or("").is_empty() || r.app == "lupa").map(brief).collect();
+            let past = m.list(Find { kinds: &["message", "action"], when, limit: 100, ..Default::default() }).await.unwrap_or_default();
+            let mut past: Vec<String> = past.iter().filter(|r| r.kind == "message" && !r.body["end"].as_str().unwrap_or("").is_empty() || r.app == "lupa").take(PAST).map(brief).collect();
+            past.reverse();
             out += &if past.is_empty() { format!("\n\nNothing is recorded for {when}.") } else { format!("\n\nFrom {when}, oldest first:\n{}", past.join("\n")) };
         } else if usual(text) {
             let mut seen: Vec<(String, usize)> = vec![];
@@ -215,7 +236,7 @@ impl Daemon {
         }
         if let Ok(o) = tokio::process::Command::new("date").arg("+%A %F %H:%M").output().await { out += &format!("\n(now: {})", String::from_utf8_lossy(&o.stdout).trim()) }
         if let Some(a) = app { out += &format!("\n(focused app: {a})") }
-        out
+        out + &format!("\n(Answer in {} unless asked otherwise.)", tongue(text))
     }
 }
 
@@ -227,6 +248,9 @@ mod tests {
         assert_eq!((when("what did I move yesterday?"), when("ayer"), when("open the todayish app")), ("yesterday", "yesterday", ""));
         assert!(again("do that again") && again("Again, please") && again("otra vez") && !again("open firefox again") && !again("do that"));
         assert!(wrong("No, the other folder") && wrong("wrong") && !wrong("notes please") && !wrong("open nope.txt"));
+        assert_eq!(["And how many files are in Downloads?", "¿Qué archivos hay en Documents/Bills?", "Pon la factura invoice-apr.pdf donde siempre la pongo", "Firefox"].map(tongue), ["English", "Spanish", "Spanish", "the language of this message"]);
+        assert_eq!(plain(&Step { tool: "files".into(), args: json!({"do":"move","paths":["$DOWNLOAD/invoice*.pdf"],"to":"$DOCUMENTS/Bills"}) }), "move $DOWNLOAD/invoice*.pdf to $DOCUMENTS/Bills");
+        assert!(onward("Continue, please") && onward("sigue") && !onward("continue the backup"));
         assert!(usual("put it where I normally put it"));
     }
 }
