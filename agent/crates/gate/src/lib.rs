@@ -1,10 +1,12 @@
+pub mod away;
 pub mod keys;
+pub mod mic;
 
 use anyhow::{Context, Result, ensure};
 use keys::{Device, Keys};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
-use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader}, net::{TcpListener, TcpStream, UnixStream, unix::{OwnedReadHalf, OwnedWriteHalf}}, sync::Semaphore, task::JoinSet, time::{Instant, interval, sleep_until, timeout}};
+use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader}, net::{TcpListener, TcpStream, UnixStream, unix::{OwnedReadHalf, OwnedWriteHalf}}, sync::{Semaphore, mpsc::{UnboundedSender, unbounded_channel}}, task::JoinSet, time::{Instant, interval, sleep_until, timeout}};
 use yudae_client::Client;
 
 pub const PORT: u16 = 4719;
@@ -52,19 +54,24 @@ fn order(v: &Value) -> Option<Value> {
     if let Some(c) = v.get("confirm") {
         return Some(json!({"confirm": {"id": c["id"].as_u64()?, "yes": c["yes"].as_bool()?, "text": c["text"].as_str().unwrap_or("")}}));
     }
+    if let Some(m) = v.get("load") { return (m.is_null() || m.is_string()).then(|| json!({"load": m})) }
     if let Some(m) = v.get("model") { return Some(json!({"model": m.as_str()?})) }
     ["stop", "new"].into_iter().find(|k| v[*k] == true).map(|k| json!({k: true}))
 }
 
-fn call(c: &Value) -> Option<(&'static str, Value)> {
+fn call(c: &Value) -> Option<(&'static str, &'static str, Value)> {
     let a = &c["args"];
     match c["name"].as_str()? {
         "shelf" => {
             let tab = a["tab"].as_str().filter(|t| ["memory", "history", "jobs"].contains(t))?;
-            Some(("shelf", match a["query"].as_str() { Some(q) => json!({"tab": tab, "query": q}), None => json!({"tab": tab}) }))
+            Some(("lupa", "shelf", match a["query"].as_str() { Some(q) => json!({"tab": tab, "query": q}), None => json!({"tab": tab}) }))
         }
-        "jobDrop" => Some(("jobDrop", json!({"id": a["id"].as_i64()?}))),
-        "usage" => Some(("usage", json!({"days": a["days"].as_i64()?}))),
+        "jobDrop" => Some(("lupa", "jobDrop", json!({"id": a["id"].as_i64()?}))),
+        "usage" => Some(("lupa", "usage", json!({"days": a["days"].as_i64()?}))),
+        "plan" => a["do"].as_str().filter(|d| ["in", "out"].contains(d)).map(|d| ("lupa", "plan", json!({"do": d}))),
+        "pin" => Some(("memory", "pin", json!({"id": a["id"].as_u64()?, "pinned": a["pinned"].as_bool()?}))),
+        "correct" => Some(("memory", "correct", json!({"id": a["id"].as_u64()?, "text": a["text"].as_str().filter(|t| !t.trim().is_empty())?}))),
+        "forget" => Some(("memory", "forget", json!({"ids": [a["id"].as_u64()?]}))),
         _ => None,
     }
 }
@@ -116,6 +123,8 @@ impl Gate {
         let mut lupa = None;
         match self.wake().await { Ok(l) => lupa = Some(l), Err(e) => put(w, &trouble(&e)).await? }
         let mut calls: JoinSet<Value> = JoinSet::new();
+        let (say, mut said) = unbounded_channel();
+        let mut mic: Option<UnboundedSender<mic::Sound>> = None;
         let mut check = interval(Duration::from_secs(1));
         let mut heard = Instant::now();
         loop {
@@ -125,13 +134,20 @@ impl Gate {
                     heard = Instant::now();
                     ensure!(self.keys.knows(device), "this computer is not paired");
                     if v.get("ping").is_some() { put(w, &json!({"pong": true})).await? }
+                    else if let Some(m) = v.get("mic") {
+                        if m == "start" {
+                            let (tx, rx) = unbounded_channel();
+                            mic = Some(tx);
+                            tokio::spawn(mic::listen(self.daemon.clone(), rx, say.clone()));
+                        } else if let (Some(tx), Some(s)) = (&mic, mic::sound(m)) { let _ = tx.send(s); }
+                    }
                     else if let Some(c) = v.get("call") {
                         let n = c["n"].clone();
                         match call(c) {
-                            Some((name, args)) if calls.len() < CALLS => {
+                            Some((target, name, args)) if calls.len() < CALLS => {
                                 let daemon = self.daemon.clone();
                                 calls.spawn(async move {
-                                    match daemon.internal("lupa", name, &args).await {
+                                    match daemon.internal(target, name, &args).await {
                                         Ok(v) => json!({"answer": {"n": n, "ok": v}}),
                                         Err(e) => json!({"answer": {"n": n, "error": e.to_string()}}),
                                     }
@@ -149,6 +165,7 @@ impl Gate {
                     _ => { lupa = None; put(w, &json!({"agent": {"ev": "state", "s": "closed"}})).await? }
                 },
                 Some(Ok(v)) = calls.join_next() => put(w, &v).await?,
+                Some(v) = said.recv() => put(w, &v).await?,
                 _ = check.tick() => ensure!(self.keys.knows(device), "this computer is not paired"),
                 _ = sleep_until(heard + SILENT) => return Ok(()),
             }

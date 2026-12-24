@@ -1,5 +1,5 @@
-use crate::{connect, paper::{self, Paper}, usage::{self, PERIODS, Usage}};
-use dome_core::{Ask, End, Event, Front, Plan, State};
+use crate::{connect, paper::{self, Paper}, usage};
+use dome_core::{front::{COMMANDS, PERIODS, Usage}, Ask, End, Event, Front, Plan, State};
 use ratatui::{Frame, Terminal, backend::CrosstermBackend, buffer::Buffer, crossterm::{cursor, event::{self, DisableBracketedPaste, EnableBracketedPaste, KeyCode, KeyEvent, KeyEventKind, KeyModifiers}, execute, style::Print, terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size}},
     layout::{Constraint, Layout, Position, Rect}, style::{Color, Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget}};
 use serde::Deserialize;
@@ -12,13 +12,6 @@ const INK: Color = Color::Magenta;
 const LONGEST: usize = 6;
 const FRAME: Duration = Duration::from_millis(33);
 const STILL: Duration = Duration::from_millis(100);
-const COMMANDS: [(&str, &str); 16] = [
-    ("help", "every command and key"), ("new", "start over with nothing said"), ("memory", "what Lupa knows; add words to search"),
-    ("history", "what you asked before; add words to search"), ("jobs", "what is planned for later; add words to search"), ("usage", "tokens and cost, by day and by model"), ("model", "switch model"),
-    ("load", "load the local model now"), ("unload", "free the local model's memory"), ("private", "only a local model, nothing sent away"),
-    ("login", "use your ChatGPT plan; opens the browser"), ("logout", "leave ChatGPT, or stop waiting for it"), ("plan", "open the usage page of ChatGPT"),
-    ("stop", "stop everything Lupa is doing"), ("clear", "empty the screen, keep the talk"), ("quit", "leave; Lupa keeps running"),
-];
 const KEYS: [(&str, &str); 7] = [
     ("Enter", "send"), ("Alt+Enter, ^J", "new line"), ("Up, Down", "older requests"), ("PgUp, PgDn", "scroll memory, history and usage"), ("Esc", "stop, or no to a question"), ("^O  ^P", "model, private"), ("^C", "leave"),
 ];
@@ -35,7 +28,7 @@ struct Turn { session: String, id: u64, voice: bool, text: String, parts: Vec<Pa
 struct Question { id: u64, q: String, choices: Vec<String>, fill: bool, on: Option<usize>, draft: String }
 
 #[derive(Debug, PartialEq)]
-enum Act { Send(Value), Plan(&'static str), List, Memory(&'static str, Value), Quit }
+enum Act { Send(Value), Plan(&'static str), Pair(Vec<String>), List, Memory(&'static str, Value), Quit }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -43,7 +36,7 @@ struct Row { id: u64, title: String, text: String, note: String, pinned: bool, e
 
 struct Shelf { tab: &'static str, rows: Vec<Row>, on: usize, edit: Option<u64>, sure: bool, asked: u64, ready: bool, said: String, days: u32, usage: Usage, top: usize }
 
-enum Found { Rows(Vec<Row>), Spent(Usage) }
+enum Found { Rows(Vec<Row>), Spent(Usage), Paired(String) }
 
 #[derive(Default)]
 struct App {
@@ -241,9 +234,10 @@ impl App {
     }
 
     fn fill(&mut self, asked: u64, got: Result<Found, String>) {
+        if let Ok(Found::Paired(text)) = got { self.turns.push(Turn { parts: vec![Part::Said(text)], shown: usize::MAX, end: Some(End::Completed), ..Default::default() }); return }
         let Some(s) = self.shelf.as_mut().filter(|s| s.asked == asked) else { return };
         s.ready = true;
-        match got { Ok(Found::Spent(u)) => { s.usage = u; s.said.clear() } Ok(Found::Rows(rows)) => { s.on = s.on.min(rows.len().saturating_sub(1)); s.rows = rows; s.said.clear() } Err(e) => s.said = e }
+        match got { Ok(Found::Spent(u)) => { s.usage = u; s.said.clear() } Ok(Found::Rows(rows)) => { s.on = s.on.min(rows.len().saturating_sub(1)); s.rows = rows; s.said.clear() } Ok(Found::Paired(_)) => {} Err(e) => s.said = e }
     }
 
     fn matches(&self) -> Vec<(&'static str, &'static str)> {
@@ -270,6 +264,7 @@ impl App {
             "login" => Some(Act::Plan("in")),
             "logout" => Some(Act::Plan("out")),
             "plan" => Some(Act::Plan("usage")),
+            "pair" => Some(Act::Pair(rest.split_whitespace().map(String::from).collect())),
             "private" => { self.private = !self.private; None }
             "stop" => Some(Act::Send(json!({"stop": true}))),
             "clear" => { self.turns.retain(|t| t.end.is_none()); (self.done, self.part, self.mark, self.wipe) = (0, 0, 0, true); None }
@@ -725,6 +720,10 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
                 app.error = e.to_string();
                 if let Some(text) = v["ask"]["text"].as_str() { app.write(text.into()) }
             },
+            Some(Act::Pair(args)) => {
+                let found = found.clone();
+                tokio::spawn(async move { let _ = found.send((0, Ok(Found::Paired(crate::pair(&args).await.unwrap_or_else(|e| e.to_string()))))); });
+            }
             Some(Act::Plan(what)) => {
                 if let Err(e) = desk.internal("lupa", "plan", &json!({"do": what})).await { app.error = e.to_string() }
                 if link.is_none() && what != "usage" { link = Link::open(sock).await.ok() }

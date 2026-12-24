@@ -105,16 +105,21 @@ async fn a_paired_computer_talks_but_only_within_bounds() {
     assert_eq!(b.agent.recv().await.unwrap(), json!({"ask": {"text": "hi", "from": "shell", "local": false}}));
     app.send(json!({"confirm": {"id": 7, "yes": true}})).await;
     assert_eq!(b.agent.recv().await.unwrap(), json!({"confirm": {"id": 7, "yes": true, "text": ""}}));
-    for no in [json!({"plan": false}), json!({"load": "x"}), json!({"confirm": {"id": 7}}), json!({"ask": {"text": " "}})] {
+    for no in [json!({"plan": false}), json!({"load": 3}), json!({"confirm": {"id": 7}}), json!({"ask": {"text": " "}})] {
         app.send(no).await;
         assert!(app.next().await.unwrap()["refused"].is_string());
     }
     app.send(json!({"call": {"n": 1, "name": "shelf", "args": {"tab": "jobs"}}})).await;
     assert_eq!(app.next().await.unwrap(), json!({"answer": {"n": 1, "ok": {"rows": [1]}}}));
     assert_eq!(b.daemon.recv().await.unwrap()["call"], json!({"target": "lupa", "method": "shelf", "args": {"tab": "jobs"}}));
-    app.send(json!({"call": {"n": 2, "name": "plan", "args": {"do": "out"}}})).await;
+    app.send(json!({"call": {"n": 2, "name": "plan", "args": {"do": "usage"}}})).await;
     assert_eq!(app.next().await.unwrap()["answer"]["error"], "not allowed from here");
     assert!(b.daemon.try_recv().is_err());
+    app.send(json!({"call": {"n": 3, "name": "forget", "args": {"id": 4, "ids": [5, 6]}}})).await;
+    app.next().await.unwrap();
+    assert_eq!(b.daemon.recv().await.unwrap()["call"], json!({"target": "memory", "method": "forget", "args": {"ids": [4]}}));
+    app.send(json!({"load": null})).await;
+    assert_eq!(b.agent.recv().await.unwrap(), json!({"load": null}));
     app.send(json!({"ping": true})).await;
     assert_eq!(app.next().await.unwrap(), json!({"pong": true}));
 }
@@ -148,4 +153,48 @@ async fn a_message_without_end_is_refused() {
     let b = Bench::new().await;
     let mut app = App::new(b.port, json!({"key": "x".repeat(8000)})).await;
     assert_eq!(app.next().await, None);
+}
+
+#[tokio::test]
+async fn the_microphone_of_a_paired_computer_is_heard_here() {
+    let mut b = Bench::new().await;
+    std::fs::remove_file(b.dir.path().join("d.sock")).unwrap();
+    let desk = UnixListener::bind(b.dir.path().join("d.sock")).unwrap();
+    tokio::spawn(async move {
+        let (heard, _) = tokio::sync::watch::channel(json!({"id": 0, "state": "off", "text": "old"}));
+        while let Ok((s, _)) = desk.accept().await {
+            let (heard, (r, mut w)) = (heard.clone(), s.into_split());
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(r).lines();
+                let v: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                if v.get("sync").is_some() {
+                    let mut now = heard.subscribe();
+                    for rev in 1.. {
+                        let state = now.borrow_and_update().clone();
+                        if w.write_all(format!("{}\n", json!({"rev": rev, "speech": {"remote": state}})).as_bytes()).await.is_err() || now.changed().await.is_err() { return }
+                    }
+                }
+                let a = &v["call"]["args"];
+                if a["mode"] == "start" {
+                    let mut mic = tokio::net::UnixStream::connect(a["from"].as_str().unwrap()).await.unwrap();
+                    let heard = heard.clone();
+                    tokio::spawn(async move {
+                        let mut raw = [0; 8];
+                        tokio::io::AsyncReadExt::read_exact(&mut mic, &mut raw).await.unwrap();
+                        assert_eq!(raw, [0.5f32.to_le_bytes(), (-1f32).to_le_bytes()].concat()[..]);
+                        heard.send_replace(json!({"id": 9, "state": "on", "text": "sort my"}));
+                    });
+                } else { heard.send_replace(json!({"id": 9, "state": "done", "text": "Sort my files."})); }
+                w.write_all(format!("{}\n", json!({"ok": true, "result": {"id": 9}})).as_bytes()).await.unwrap();
+            });
+        }
+    });
+    let (mut app, _) = b.paired().await;
+    app.send(json!({"mic": "start"})).await;
+    app.send(json!({"mic": {"pcm": "AEAAgA=="}})).await;
+    assert_eq!(app.next().await.unwrap(), json!({"mic": {"state": "on", "text": "sort my"}}));
+    app.send(json!({"mic": "stop"})).await;
+    assert_eq!(app.next().await.unwrap(), json!({"mic": {"state": "done", "text": "Sort my files."}}));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!std::fs::read_dir(b.dir.path()).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("lupa-mic")));
 }

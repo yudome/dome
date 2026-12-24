@@ -2,6 +2,7 @@ pub mod agent;
 pub mod code;
 pub mod more;
 pub mod fault;
+pub mod front;
 pub mod tool;
 
 pub use agent::{Agent, DENIED, Done, compact};

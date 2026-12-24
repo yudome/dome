@@ -92,18 +92,27 @@ Models to download yourself:
 
 ## Server
 
-`lupa-server` listens on `127.0.0.1:4719` only. A tunnel that ends TLS on this computer (OpenTunnel, Tailscale) brings other computers to it; the tunnel is not the lock, pairing is. `lupa-server pair` prints a code that works once, for 5 minutes and 5 tries. `lupa-server computers` lists who is paired, `lupa-server forget <id>` cuts one off within a second. Only hashes of the keys are kept (`server/devices.json` in the state directory, 0600).
+`lupa-server` listens on `127.0.0.1:4719` only. For other computers it opens a tunnel itself with OpenTunnel (`away.rs`), which ends TLS on this computer; the relay sees no text. The address can be found by strangers: the tunnel is not the lock, pairing is.
 
-On the PC: `xmake build lupa-agent && xmake install lupa-agent && xmake link`, then `systemctl --user enable --now lupa-server`.
+```sh
+xmake build lupa-agent lupa-app && xmake install lupa-agent lupa-app && xmake link
+lupa pair               # start the server, open the address, print it with a code (one use, 5 minutes, 5 tries)
+lupa pair list          # paired computers
+lupa pair remove <id>   # cut one off at once
+lupa pair off           # close the address
+```
 
-The chat app is in `../app`: `cargo test` and `cargo run` there, `./mac.sh` for `target/Lupa.app`. `target/debug/lupa-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window.
+Only hashes of keys are kept, in the state directory (0600). The tunnel is open from the first `lupa pair` until `lupa pair off`. The app on this computer pairs itself with `lupa-server code` and uses no tunnel.
+
+The chat app is in `../app`: `cargo test` and `cargo run` there, `./mac.sh` for `target/Lupa.app`. `target/debug/lupa-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window. `cargo test -- --ignored` goes through a real tunnel and removes it. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
 
 One JSON object per line. The first line is `{"pair":{"code","name"}}` or `{"key"}`; the answer is `{"hello":{"id","computer","key"?}}` (the key only when pairing) or `{"error"}` and the end. After that:
 
 | Line in | Does |
 |---|---|
-| `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
-| `{"call":{"n","name","args"}}` | `shelf`, `jobDrop` or `usage` of yudaemond's `lupa`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
+| `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"load"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
+| `{"call":{"n","name","args"}}` | `shelf`, `jobDrop`, `usage`, `plan` (`in`, `out`) of yudaemond's `lupa`, or `pin`, `correct`, `forget` of its `memory`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
+| `{"mic":"start"}`, `{"mic":{"pcm"}}`, `{"mic":"stop"}`, `{"mic":"cancel"}` | sound of the other computer, base64 of 16 kHz mono i16, goes to `speech.remote` and is not kept; answers `{"mic":{"state":"on\|done\|failed\|off","text"}}` |
 | `{"ping":true}` | answers `{"pong":true}`; a computer silent for 90 seconds is let go |
 
 Agent events arrive as `{"agent":<event>}`, starting with the session. The agent may close when idle (`state` is `closed`); the computer stays connected and its next message starts the agent again. Anything else is `{"refused"}`.

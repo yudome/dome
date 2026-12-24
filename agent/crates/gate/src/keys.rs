@@ -23,6 +23,7 @@ fn random<const N: usize>() -> Result<[u8; N]> {
     SystemRandom::new().fill(&mut b).map_err(|_| anyhow::anyhow!("no random numbers"))?;
     Ok(b)
 }
+pub fn word() -> Result<String> { Ok(hex(&random::<8>()?)) }
 fn plain(code: &str) -> String { code.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect() }
 
 fn read<T: DeserializeOwned>(p: &Path) -> Result<Option<T>> {

@@ -1,36 +1,9 @@
 use ratatui::{style::{Color, Stylize}, text::{Line, Span}};
-use serde::Deserialize;
+use dome_core::front::{Bar, PERIODS, Usage, percent, plural, price, short};
 
-pub const PERIODS: [(u32, &str); 3] = [(1, "Today"), (7, "7 days"), (30, "30 days")];
 const INK: Color = Color::Magenta;
 const TALL: usize = 8;
 const STEPS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Sum { pub name: String, pub calls: u64, pub retries: u64, pub input: u64, pub cached: u64, pub output: u64, pub requests: u64, pub finished: u64, pub cost: f64 }
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Bar { pub label: String, pub tokens: u64 }
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Usage { pub total: Sum, pub bars: Vec<Bar>, pub models: Vec<Sum> }
-
-impl Sum { fn tokens(&self) -> u64 { self.input + self.output } }
-
-pub fn short(n: u64) -> String {
-    let (by, unit) = match n { 0..1_000 => return n.to_string(), 1_000..999_950 => (1e3, "K"), 999_950..999_950_000 => (1e6, "M"), _ => (1e9, "B") };
-    let v = n as f64 / by;
-    if v < 99.95 { format!("{v:.1}{unit}") } else { format!("{v:.0}{unit}") }
-}
-
-fn percent(part: u64, whole: u64) -> u64 { (part * 100 + whole / 2).checked_div(whole).unwrap_or(0) }
-
-fn plural(n: u64, word: &str) -> String { format!("{} {word}{}", short(n), if n == 1 { "" } else { "s" }) }
-
-fn price(cost: f64) -> String { if cost < 0.01 { "under $0.01".into() } else { format!("${cost:.2}") } }
 
 fn fact(name: &str, main: String, more: String) -> Line<'static> {
     Line::from(vec![Span::raw(format!("{name:<12}")).dark_gray(), Span::raw(format!("{main:<10}")).bold(), Span::raw(more).dark_gray()])
@@ -91,12 +64,7 @@ pub fn lines(u: &Usage, days: u32, room: usize) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_are_short() {
-        for (n, s) in [(0, "0"), (999, "999"), (1_000, "1.0K"), (99_940, "99.9K"), (123_456, "123K"), (999_960, "1.0M"), (2_500_000_000, "2.5B")] { assert_eq!(short(n), s) }
-        assert_eq!((percent(1, 0), percent(2, 3), price(0.001).as_str(), price(1.5).as_str()), (0, 67, "under $0.01", "$1.50"));
-    }
+    use dome_core::front::Sum;
 
     #[test]
     fn bars_grow_with_tokens_and_fit_any_width() {
