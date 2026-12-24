@@ -33,6 +33,10 @@ fn folders() -> impl Iterator<Item = (&'static str, String)> {
     ["DOWNLOAD", "DOCUMENTS", "PICTURES", "MUSIC", "VIDEOS", "DESKTOP"].into_iter().filter_map(|n| Some((n, crate::user_dir(n)?.display().to_string())))
 }
 
+struct Family(i32);
+
+impl Drop for Family { fn drop(&mut self) { if self.0 > 1 { unsafe { libc::kill(-self.0, libc::SIGKILL); } } } }
+
 impl Tool for Bash {
     const NAME: &'static str = "bash";
     const DESC: &'static str = "Run a terminal command. It can look at files and the system but change nothing, without network or hidden files. For files prefer files, which can be undone.";
@@ -45,7 +49,8 @@ impl Tool for Bash {
         if !self.change { c.args(cage(&home(), &cx.cwd)).arg("bash"); }
         let secs = if self.change { 120 } else { 20 };
         let mut child = c.args(["-c", &format!("exec 2>&1\n{}", self.command)]).envs(folders()).env_remove("CREDENTIALS_DIRECTORY").current_dir(&cx.cwd)
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).process_group(0).spawn()?;
+        let mut family = Family(child.id().map_or(0, |id| id as i32));
         let (mut raw, out) = (vec![], child.stdout.take().unwrap());
         let code = tokio::time::timeout(Duration::from_secs(secs), async {
             let mut out = out.take(MOST);
@@ -54,6 +59,7 @@ impl Tool for Bash {
             else if raw.len() as u64 == MOST { child.start_kill()?; child.wait().await?; return Ok(0) }
             Ok::<_, std::io::Error>(child.wait().await?.code().unwrap_or(-1))
         }).await.map_err(|_| anyhow::anyhow!("timed out after {secs} s"))??;
+        family.0 = 0;
         let raw = String::from_utf8_lossy(&raw);
         anyhow::ensure!(!raw.contains("PRIVATE KEY"), "refused: that shows a private key");
         let text = clip(&dome_memory::redact(&raw), 120);
@@ -63,12 +69,33 @@ impl Tool for Bash {
 }
 register!(Bash);
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use crate::testing::*;
-    use dome_core::{Tier, home};
     use serde_json::json;
 
+    #[tokio::test]
+    async fn a_stopped_command_takes_its_children_along_and_a_finished_one_does_not() {
+        let cx = cx("bash-family");
+        let pid = |f: &str| std::fs::read_to_string(cx.cwd.join(f)).ok().filter(|p| p.ends_with('\n'))?.trim().parse::<i32>().ok();
+        let alive = |p: i32| unsafe { libc::kill(p, 0) == 0 };
+        run(&cx, "bash", json!({"command": "sleep 30 >/dev/null 2>&1 & echo $! > kept", "change": true})).await.unwrap();
+        let kept = pid("kept").unwrap();
+        tokio::select! {
+            _ = run(&cx, "bash", json!({"command": "sleep 30 & echo $! > child; wait", "change": true})) => panic!("it ended"),
+            _ = async { while pid("child").is_none() { tokio::time::sleep(std::time::Duration::from_millis(10)).await } } => {}
+        }
+        let child = pid("child").unwrap();
+        for _ in 0..100 { if !alive(child) { break } tokio::time::sleep(std::time::Duration::from_millis(20)).await }
+        let left = alive(kept);
+        unsafe { libc::kill(kept, libc::SIGKILL); }
+        assert!(!alive(child) && left);
+    }
+
+    #[cfg(target_os = "linux")]
+    use dome_core::{Tier, home};
+
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn looking_is_locked_in_and_changing_asks() {
         let cx = cx("bash");
