@@ -277,7 +277,7 @@ pub fn unread(cx: &Ctx, v: &View, text: &str) -> Option<String> {
 
 pub const SAME: &str = "Nothing changed in the window";
 pub const ONLY: &str = "Only the title changed, to ";
-const SAVED: &str = " The unsaved mark left the title, so it is saved.";
+const SAVED: &str = " The unsaved mark left the title: nothing is unsaved now, by saving or by undoing.";
 
 fn saved(old: &str, new: &str) -> &'static str {
     let bare = |t: &str| t.replace(['*', '●'], "").replace("[modified]", "").split_whitespace().collect::<Vec<_>>().join(" ");
