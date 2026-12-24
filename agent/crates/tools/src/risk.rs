@@ -100,7 +100,7 @@ pub async fn key(cx: &Ctx, w: &str, combo: &str) -> Result<()> {
     let keys = parts(combo);
     let last = keys.last().map(String::as_str).unwrap_or("");
     let enter = enters(&keys);
-    let v = view(cx, w).await?;
+    let v = observe::now(cx, w).await?;
     let term = terminal(&v.win.class);
     if enter && term { return ask(cx, format!("Run what is typed in {}?", v.win.class), &[]).await }
     if term { return Ok(()) }

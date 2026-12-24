@@ -109,11 +109,18 @@ const TILE: u32 = 32;
 pub fn tiles(img: &RgbImage) -> Vec<u64> {
     let (tw, th) = (img.width().div_ceil(TILE), img.height().div_ceil(TILE));
     let mut h = vec![0xcbf29ce484222325u64; (tw * th) as usize];
-    for (x, y, p) in img.enumerate_pixels() {
-        let t = &mut h[((y / TILE) * tw + x / TILE) as usize];
-        for b in p.0 { *t = (*t ^ b as u64).wrapping_mul(0x100000001b3) }
+    for (y, row) in img.as_raw().chunks_exact(img.width().max(1) as usize * 3).enumerate() {
+        let at = y / TILE as usize * tw as usize;
+        for (t, part) in h[at..].iter_mut().zip(row.chunks(TILE as usize * 3)) { *t = mix(*t, part) }
     }
     h
+}
+
+fn mix(h: u64, bytes: &[u8]) -> u64 {
+    let step = |h: u64, b: u64| { let m = (h ^ b) as u128 * 0x9e3779b97f4a7c15; (m >> 64) as u64 ^ m as u64 };
+    let words = bytes.chunks_exact(8);
+    let rest = words.remainder().iter().fold(1, |a, b| a << 8 | *b as u64);
+    step(words.fold(h, |h, w| step(h, u64::from_le_bytes(w.try_into().unwrap()))), rest)
 }
 
 fn meets(a: &Rect, b: &Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
@@ -267,7 +274,7 @@ pub fn track(old: &[Element], new: &mut [Element], next: &mut u32) {
 fn print(img: &RgbImage, r: &Rect) -> u64 {
     let r = clamp(*r, img.width() as i32, img.height() as i32);
     let mut h = 0xcbf29ce484222325u64;
-    for y in r.y..r.y + r.h { for x in r.x..r.x + r.w { for b in img.get_pixel(x as u32, y as u32).0 { h = (h ^ b as u64).wrapping_mul(0x100000001b3) } } }
+    for y in r.y..r.y + r.h { let at = (y as usize * img.width() as usize + r.x as usize) * 3; h = mix(h, &img.as_raw()[at..at + r.w as usize * 3]) }
     h
 }
 
@@ -300,22 +307,42 @@ pub fn spans(img: &RgbImage, r: Rect) -> Vec<Rect> {
 }
 
 fn shapes(img: &RgbImage, r: &Rect, bg: image::Rgb<u8>) -> Vec<Rect> {
-    let (w, h) = (r.w as usize, r.h as usize);
-    let (mut out, mut stack) = (vec![], vec![]);
-    let mut ink: Vec<bool> = (0..h).flat_map(|y| { let at = ((r.y as usize + y) * img.width() as usize + r.x as usize) * 3; img.as_raw()[at..at + w * 3].chunks_exact(3) }).map(|p| away(&image::Rgb([p[0], p[1], p[2]]), &bg) > SHADOW).collect();
-    for sy in 0..h { for sx in 0..w {
-        if !std::mem::take(&mut ink[sy * w + sx]) { continue }
-        let (mut x0, mut y0, mut x1, mut y1) = (sx, sy, sx, sy);
-        stack.push((sx, sy));
-        while let Some((x, y)) = stack.pop() {
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-            for (nx, ny) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)].map(|(dx, dy)| (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))) {
-                if nx < w && ny < h && std::mem::take(&mut ink[ny * w + nx]) { stack.push((nx, ny)); }
+    fn root(up: &mut [usize], mut i: usize) -> usize { while up[i] != i { up[i] = up[up[i]]; i = up[i] } i }
+    let w = r.w as usize;
+    let (mut runs, mut up, mut above): (Vec<(usize, usize, usize)>, Vec<usize>, std::ops::Range<usize>) = (vec![], vec![], 0..0);
+    let mut ink = vec![0u8; w];
+    for y in 0..r.h as usize {
+        let at = ((r.y as usize + y) * img.width() as usize + r.x as usize) * 3;
+        for (i, p) in ink.iter_mut().zip(img.as_raw()[at..at + w * 3].chunks_exact(3)) { *i = (p[0].abs_diff(bg[0]) as i32 + p[1].abs_diff(bg[1]) as i32 + p[2].abs_diff(bg[2]) as i32 > SHADOW) as u8 }
+        let (first, mut x, mut near) = (runs.len(), 0, above.start);
+        let same = |mut x: usize, v: u8| {
+            while x + 32 <= w && ink[x..x + 32].iter().fold(0, |a, i| a | (i ^ v)) == 0 { x += 32 }
+            while x < w && ink[x] == v { x += 1 }
+            x
+        };
+        loop {
+            x = same(x, 0);
+            if x == w { break }
+            let (from, me) = (x, runs.len());
+            x = same(x, 1);
+            runs.push((from, x - 1, y));
+            up.push(me);
+            while near < above.end && runs[near].1 + 1 < from { near += 1 }
+            for n in (near..above.end).take_while(|n| runs[*n].0 <= x) {
+                let (a, b) = (root(&mut up, n), root(&mut up, me));
+                up[a.max(b)] = a.min(b);
             }
         }
-        if x1 - x0 >= 8 && y1 - y0 >= 8 { out.push(Rect { x: r.x + x0 as i32, y: r.y + y0 as i32, w: (x1 - x0 + 1) as i32, h: (y1 - y0 + 1) as i32 }) }
-    }}
-    out
+        above = first..runs.len();
+    }
+    let mut boxes: Vec<(usize, usize, usize, usize)> = runs.iter().map(|(a, b, y)| (*a, *y, *b, *y)).collect();
+    for i in 0..runs.len() {
+        let (top, b) = (root(&mut up, i), boxes[i]);
+        let t = &mut boxes[top];
+        *t = (t.0.min(b.0), t.1.min(b.1), t.2.max(b.2), t.3.max(b.3));
+    }
+    boxes.into_iter().enumerate().filter(|(i, (x0, y0, x1, y1))| up[*i] == *i && x1 - x0 >= 8 && y1 - y0 >= 8)
+        .map(|(_, (x0, y0, x1, y1))| Rect { x: r.x + x0 as i32, y: r.y + y0 as i32, w: (x1 - x0 + 1) as i32, h: (y1 - y0 + 1) as i32 }).collect()
 }
 
 fn rounded(img: &RgbImage, r: &Rect, s: &Rect, around: image::Rgb<u8>) -> bool {
@@ -471,6 +498,30 @@ mod tests {
         rect(&mut img, r(280, 140, 100, 30), Rgb([200, 200, 200]), true);
         rect(&mut img, r(20, 20, 24, 24), Rgb([30, 30, 30]), true);
         img
+    }
+
+    #[test]
+    fn shapes_are_the_joined_pixels_in_reading_order() {
+        let (w, h) = (90, 70);
+        for seed in 1..40u64 {
+            let mut n = seed;
+            let mut dice = |of: u64| { n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (n >> 33) % of };
+            let mut img = RgbImage::from_pixel(w, h, Rgb([240; 3]));
+            for _ in 0..w * h * (30 + seed as u32) / 100 { img.put_pixel(dice(w as u64) as u32, dice(h as u64) as u32, Rgb([20; 3])) }
+            let area = r(3, 2, w as i32 - 7, h as i32 - 5);
+            let dark = |x: i32, y: i32| x >= area.x && y >= area.y && x < area.x + area.w && y < area.y + area.h && img.get_pixel(x as u32, y as u32).0[0] == 20;
+            let (mut seen, mut want) = (std::collections::HashSet::new(), vec![]);
+            for y in area.y..area.y + area.h { for x in area.x..area.x + area.w {
+                if !dark(x, y) || !seen.insert((x, y)) { continue }
+                let (mut all, mut todo) = (vec![(x, y)], vec![(x, y)]);
+                while let Some((x, y)) = todo.pop() { for dx in -1..=1 { for dy in -1..=1 { let p = (x + dx, y + dy); if dark(p.0, p.1) && seen.insert(p) { all.push(p); todo.push(p) } } } }
+                let (xs, ys) = (all.iter().map(|p| p.0), all.iter().map(|p| p.1));
+                let (l, t) = (xs.clone().min().unwrap(), ys.clone().min().unwrap());
+                let b = r(l, t, xs.max().unwrap() - l + 1, ys.max().unwrap() - t + 1);
+                if b.w > 8 && b.h > 8 { want.push(b) }
+            } }
+            assert_eq!(shapes(&img, &area, Rgb([240; 3])), want, "seed {seed}");
+        }
     }
 
     #[test]

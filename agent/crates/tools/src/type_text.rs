@@ -101,7 +101,7 @@ impl Tool for Type {
             cx.input()?.send(&cx, &w, json!([{"do":"click","x":x,"y":y},{"do":"wait","ms":60}])).await?;
             if observe::known(&w).is_some_and(|v| observe::form(&v) && v.els.iter().any(|e| e.id == id && e.kind == "field" && !e.label.is_empty())) { cx.input()?.send(&cx, &w, json!([{"do":"key","keys":"ctrl+a"}])).await? }
             moved();
-        }
+        } else { observe::current(&cx, &w).await? }
         crate::risk::text(&cx, &w, text, enter).await?;
         if let Some(v) = observe::known(&w) && let Some(word) = observe::unread(&cx, &v, text) && !cx.log.lock().unwrap().acts.last().is_some_and(|a| a.tool == "type" && !a.ok && a.args["text"] == self.text.as_str()) {
             anyhow::bail!("nothing was typed: {word:?} is neither in the request nor on anything read so far. Use what was read, or send it again unchanged if you mean it.{}", observe::notes(&cx, &v))
