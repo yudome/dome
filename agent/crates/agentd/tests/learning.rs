@@ -111,6 +111,17 @@ async fn continue_after_finished_work_starts_nothing() {
 }
 
 #[tokio::test]
+async fn her_notes_are_told_apart_from_what_the_user_prefers() {
+    let w = world(Store::ram(), vec![say("ok")], true);
+    w.mem.note("lesson", "kitty paste", "", "ctrl+shift+v", false).await.unwrap();
+    w.mem.note("preference", "kitty font", "", "big letters", false).await.unwrap();
+    w.ask("paste in kitty with a font").await;
+    let p = w.model.1.lock().unwrap()[0].clone();
+    let at = |t: &str| p.find(t).unwrap_or_else(|| panic!("{t}: {p}"));
+    assert!(at("did not write it") < at("What the user prefers") && at("What the user prefers") < at("big letters") && at("big letters") < at("Your own notes") && at("Your own notes") < at("lesson kitty paste"), "{p}");
+}
+
+#[tokio::test]
 async fn private_turns_and_secrets_are_not_kept() {
     let w = world(Store::ram(), vec![say("ok")], true);
     let _ = w.d.ask(Ask { text: "my private matter".into(), from: Front::Shell, cwd: None, local: true }).await;

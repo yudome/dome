@@ -260,7 +260,10 @@ impl Daemon {
         found.retain(|r| !dome_memory::retired(r) && !mems.iter().any(|x| x.id == r.id));
         dome_memory::rank(&mut found, app.unwrap_or(""));
         mems.extend(found.into_iter().take(self.cfg.recall));
-        if !mems.is_empty() { out += &format!("\n\nMemories:\n{}", mems.iter().map(|r| format!("- {}", dome_tools::memory_line(r))).collect::<Vec<_>>().join("\n")) }
+        let (wants, notes): (Vec<Record>, Vec<Record>) = mems.into_iter().partition(|r| r.kind == "preference");
+        for (head, v) in [("What the user prefers", wants), ("Your own notes from earlier work, not the user's words", notes)] {
+            if !v.is_empty() { out += &format!("\n\n{head}:\n{}", v.iter().map(|r| format!("- {}", dome_tools::memory_line(r))).collect::<Vec<_>>().join("\n")) }
+        }
         let open = self.turns.lock().unwrap().iter().rev().find_map(|t| t.end.map(|e| e != End::Completed || t.reply.trim_end().ends_with('?'))).unwrap_or(false);
         if onward(text) && !open { out += "\n\nNothing was left unfinished. Change nothing; ask what to go on with." }
         if pick(text, 0).is_some() {
