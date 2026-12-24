@@ -9,6 +9,8 @@ pub enum About { AskedFor, NotDone, DoneReport }
 #[derive(Deserialize, JsonSchema)]
 pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: Option<About> }
 
+const FAILED: &str = "the last step did not work; do it another way, say what was not done, or call done again if the job is right as it is";
+
 const UNSAVED: &str = "is not saved yet";
 
 async fn kept(cx: &Ctx) -> Result<()> {
@@ -25,9 +27,10 @@ fn finished(cx: &Ctx) -> Result<()> {
         let last = acts.next();
         let note = last.is_some_and(|a| !a.ok && a.tool == "memory" && ["skill", "lesson"].contains(&a.args["kind"].as_str().unwrap_or("")));
         let shown = log.acts.iter().rev().take_while(|a| a.reads).any(|a| a.ok && a.verified && ["verify", "wait"].contains(&a.tool.as_str()));
-        if note { acts.find(|a| a.tool != "memory").or(last) } else { last }.map(|a| a.ok || shown)
+        let told = log.acts.iter().rev().take_while(|a| a.reads).any(|a| !a.ok && a.out.contains(FAILED)) && log.acts.iter().any(|a| a.ok && !a.reads);
+        if note { acts.find(|a| a.tool != "memory").or(last) } else { last }.map(|a| a.ok || shown || told)
     };
-    anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done for this request yet, and earlier results may be out of date: look again and do it, or use say if it was only a question" } else { "the last step did not work; do it another way or say what was not done" });
+    anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done for this request yet, and earlier results may be out of date: look again and do it, or use say if it was only a question" } else { FAILED });
     anyhow::ensure!(!crate::observe::idled(cx), "the last step changed nothing; check it, do it another way or say what was not done");
     if let Some(d) = cx.log.lock().unwrap().doubt.take() { anyhow::bail!("not shown to be done: {d}\nFinish it, say what was not done, or call done again if it is right as it is") }
     Ok(())
@@ -122,6 +125,10 @@ mod tests {
         assert!(run(&cx, "done", json!({})).await.is_ok(), "a check after the failed step showed it");
         act(false);
         assert!(run(&cx, "done", json!({})).await.is_err(), "the check is older than the step");
+        cx.log.lock().unwrap().acts.push(dome_core::Act { tool: "done".into(), args: json!({}), out: super::FAILED.into(), ok: false, verified: false, denied: false, reads: true, at: 0, ms: 0 });
+        assert!(run(&cx, "done", json!({})).await.is_ok(), "told once, she may mean it");
+        act(false);
+        assert!(run(&cx, "done", json!({})).await.is_err(), "a new failure is told again");
         let note = |kind: &str| cx.log.lock().unwrap().acts.push(dome_core::Act { tool: "memory".into(), args: json!({"kind": kind}), out: String::new(), ok: false, verified: false, denied: false, reads: false, at: 0, ms: 0 });
         note("lesson");
         assert!(run(&cx, "done", json!({})).await.is_err(), "the step before the note failed");
