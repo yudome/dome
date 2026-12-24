@@ -38,11 +38,12 @@ function run(root)
 	if os.isdir(path.join(root, ".git")) then
 		os.execv("git", { "-C", root, "config", "core.hooksPath", ".githooks" })
 	end
-	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path", "agentd.service", "agentd.socket" }) do
+	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path", "agentd.service", "agentd.socket", "lupa-server.service" }) do
 		link_one(path.join(root, "systemd", "user", unit), path.join(home, ".config", "systemd", "user", unit))
 	end
 	local files = {
 		{ "config/applications/lupa.desktop", ".local/share/applications/lupa.desktop" },
+		{ "app/icons/lupa.png", ".local/share/icons/hicolor/512x512/apps/lupa.png" },
 		{ "systemd/user/org.kde.kded6.service", ".local/share/dbus-1/services/org.kde.kded6.service" },
 		{ "shell/assets/providers/opencode.svg", ".local/share/icons/hicolor/scalable/apps/opencode.svg" },
 		{ "shell/assets/providers/claude.svg", ".local/share/icons/hicolor/scalable/apps/claude.svg" },
