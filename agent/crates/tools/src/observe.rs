@@ -279,13 +279,30 @@ pub const SAME: &str = "Nothing changed in the window";
 pub const ONLY: &str = "Only the title changed, to ";
 const SAVED: &str = " The unsaved mark left the title: nothing is unsaved now, by saving or by undoing.";
 
+pub async fn unsaved(cx: &Ctx) -> Option<String> {
+    let touched: Vec<String> = cx.log.lock().unwrap().acts.iter().filter(|a| a.ok && !a.reads).filter_map(|a| a.args["window"].as_str().map(String::from)).collect();
+    let all = cx.screen().ok()?.windows().await.ok()?;
+    all.into_iter().find(|w| touched.iter().any(|t| *t == w.id || *t == short(&w.id)) && marked(&w.title)).map(|w| w.title)
+}
+
+fn marked(title: &str) -> bool { title.starts_with(['*', '●', '•']) || title.contains(" * ") || title.contains("[modified]") || title.ends_with(['*', '●']) }
+
 fn saved(old: &str, new: &str) -> &'static str {
     let bare = |t: &str| t.replace(['*', '●'], "").replace("[modified]", "").split_whitespace().collect::<Vec<_>>().join(" ");
     if old != new && bare(old) == bare(new) && old.contains(['*', '●']) | old.contains("[modified]") && bare(new) == new.split_whitespace().collect::<Vec<_>>().join(" ") { SAVED } else { "" }
 }
 
 const APPEARS: u64 = 500;
+static ALONE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
+fn alone(win: &str, set: Option<bool>) -> bool {
+    let mut all = ALONE.lock().unwrap();
+    let was = all.iter().any(|w| w == win);
+    if let Some(on) = set && on != was { if on { if all.len() > 50 { all.remove(0); } all.push(win.into()) } else { all.retain(|w| w != win) } }
+    was
+}
 pub const OPENED: &str = "A new window opened: ";
+pub const FRONT: &str = "In front now, ";
 
 const SETTLE: [u64; 5] = [60, 80, 100, 120, 160];
 
@@ -295,7 +312,11 @@ pub fn news(old: &[Element], new: &[Element], touched: &[u32]) -> Vec<String> {
     new.iter().filter(|e| touched.contains(&e.id) || !was.contains(&still(e, new))).map(|e| line(e, new)).collect()
 }
 
+static BRIEF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn brief(on: bool) { BRIEF.store(on, std::sync::atomic::Ordering::Relaxed) }
+
 pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
+    let brief = BRIEF.load(std::sync::atomic::Ordering::Relaxed);
     let Some((_, old)) = seen(Some(win)) else { return ("sent. Look to see the result".into(), None) };
     let begun = std::time::Instant::now();
     let mut title = old.win.title.clone();
@@ -307,7 +328,7 @@ pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
             continue
         }
         let mut touched: Vec<u32> = v.els.iter().filter(|e| e.changed).map(|e| e.id).collect();
-        for wait in SETTLE {
+        for wait in SETTLE.into_iter().filter(|_| !brief) {
             let Ok(now) = next(cx, win, wait, true).await else { break };
             let calm = !now.changed || plain(&now.els) == plain(&v.els);
             touched.extend(now.els.iter().filter(|e| e.changed).map(|e| e.id));
@@ -318,10 +339,11 @@ pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
         let gone: Vec<String> = old.els.iter().filter(|o| !v.els.iter().any(|e| e.id == o.id)).map(|o| format!("{} {:?}", o.id, o.label)).collect();
         let title = if v.win.title == old.win.title { String::new() } else { format!(" Title {:?}.{}", v.win.title, saved(&old.win.title, &v.win.title)) };
         let mut new = opened(cx).await;
-        if new.is_none() && (gone.len() > 3 || now.len() > 6) && let Ok(screen) = cx.screen() {
+        if !brief && new.is_none() && (gone.len() > 3 || now.len() > 6) && !alone(&old.win.id, None) && let Ok(screen) = cx.screen() {
             screen.appears(APPEARS.saturating_sub(begun.elapsed().as_millis() as u64)).await;
             new = opened(cx).await;
-        }
+            alone(&old.win.id, Some(new.is_none()));
+        } else if new.is_some() { alone(&old.win.id, Some(false)); }
         let part = |name: &str, v: &[String], sep: &str| if v.is_empty() { String::new() } else { format!("\n{name}{}", v.join(sep)) };
         let notes = if gone.len() > 3 { notes(cx, &v) } else { String::new() };
         return (format!("sent. The window changed.{title}{}{}{notes}", part("", &now, "\n"), part("gone: ", &gone, ", ")) + &new.unwrap_or_default(), Some(v.win.at));
@@ -337,7 +359,7 @@ async fn ahead(cx: &Ctx, win: &Window) -> String {
 async fn left(cx: &Ctx, gone: &Window) -> String {
     let (all, _) = windows(cx).await;
     let Some(w) = all.iter().filter(|w| w.id != gone.id && w.class == gone.class).max_by_key(|w| w.focused) else { return String::new() };
-    match take(cx, Some(&w.id)).await { Ok(v) => format!(". In front now, {} {:?}:\n{}", short(&w.id), w.title, list(&v)), Err(_) => String::new() }
+    match take(cx, Some(&w.id)).await { Ok(v) => format!(". {FRONT}{} {:?}:\n{}", short(&w.id), w.title, list(&v)), Err(_) => String::new() }
 }
 
 pub fn labelled(v: &View, on: &str, before: &[u32], typing: bool) -> Result<u32> {
@@ -345,6 +367,7 @@ pub fn labelled(v: &View, on: &str, before: &[u32], typing: bool) -> Result<u32>
     let control = |e: &&Element| ["field", "dropdown", "checkbox", "icon"].contains(&e.kind.as_str());
     let named: Vec<&Element> = v.els.iter().filter(control).filter(|e| (!typing || e.kind == "field") && name(e, &v.els).is_some_and(|n| same(&n))).collect();
     let shown: Vec<&Element> = v.els.iter().filter(|e| !typing && same(&e.label)).collect();
+    let shown = if shown.is_empty() && named.is_empty() { v.els.iter().filter(|e| !typing && alike(&e.label.to_lowercase(), &on.to_lowercase())).collect() } else { shown };
     let fresh: Vec<&Element> = shown.iter().copied().filter(|e| !before.contains(&e.id)).collect();
     let hits = if fresh.len() == 1 { fresh } else if !named.is_empty() { named } else { shown };
     match &hits[..] {
@@ -363,8 +386,9 @@ pub mod tests {
     use serde_json::{Value, json};
     use std::sync::Arc;
 
-    pub struct Fake { win: String, frame: Mutex<u64>, looks: Mutex<Vec<Vec<Element>>>, last: Mutex<Option<Vec<Element>>>, acts: Mutex<Vec<Value>>, deaf: std::sync::atomic::AtomicBool }
+    pub struct Fake { win: String, frame: Mutex<u64>, looks: Mutex<Vec<Vec<Element>>>, last: Mutex<Option<Vec<Element>>>, acts: Mutex<Vec<Value>>, deaf: std::sync::atomic::AtomicBool, waits: Mutex<u32> }
     impl dome_core::Screen for Fake {
+        fn appears(&self, _: u64) -> BoxFuture<'_, ()> { *self.waits.lock().unwrap() += 1; Box::pin(async {}) }
         fn find<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Window>> { Box::pin(async move { anyhow::ensure!(name != "thun", "SeveralWindows"); anyhow::ensure!(name == "thunar", "TargetGone"); Ok(Window { id: self.win.clone(), ..Default::default() }) }) }
         fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>> { Box::pin(async {
             let mut all = vec![Window { id: self.win.clone(), ..Default::default() }, Window { id: "0x9".into(), class: "foot".into(), title: "Shell".into(), ..Default::default() }];
@@ -507,7 +531,7 @@ pub mod tests {
 
     fn fake(name: &str, looks: Vec<Vec<Element>>) -> (Ctx, Arc<Fake>) {
         let c = cx(name);
-        let f = Arc::new(Fake { win: format!("0x{name}"), frame: Mutex::new(0), looks: Mutex::new(looks), last: Mutex::new(None), acts: Mutex::new(vec![]), deaf: Default::default() });
+        let f = Arc::new(Fake { win: format!("0x{name}"), frame: Mutex::new(0), looks: Mutex::new(looks), last: Mutex::new(None), acts: Mutex::new(vec![]), deaf: Default::default(), waits: Default::default() });
         let mut s = Arc::try_unwrap(c.s).ok().unwrap();
         s.screen = Some(f.clone()); s.input = Some(f.clone());
         (Ctx { s: Arc::new(s), cwd: c.cwd, from: c.from, since: c.since, task: c.task, private: false, log: Default::default() }, f)
@@ -556,7 +580,7 @@ pub mod tests {
     async fn risky_presses_ask_first_even_by_keyboard() {
         let _one = ONE.lock().await;
         let (yes, f) = fake("risk", vec![vec![el(1, "Delete", 0), el(2, "Open", 20)]]);
-        let mut s = Shared { mem: yes.s.mem.clone(), events: yes.s.events.clone(), confirm: Arc::new(Yes(false, Mutex::new(vec![]))), screen: yes.s.screen.clone(), input: yes.s.input.clone(), state_dir: yes.s.state_dir.clone(), stop: Default::default() };
+        let mut s = Shared { mem: yes.s.mem.clone(), events: yes.s.events.clone(), confirm: Arc::new(Yes(false, Mutex::new(vec![]))), screen: yes.s.screen.clone(), input: yes.s.input.clone(), state_dir: yes.s.state_dir.clone(), stop: Default::default(), park: Default::default() };
         let asked = Arc::new(Yes(false, Mutex::new(vec![])));
         s.confirm = asked.clone();
         let no = Ctx { s: Arc::new(s), ..yes.clone() };
@@ -584,6 +608,10 @@ pub mod tests {
         assert!(say(&cx, "wait", json!({"text":"over","gone":true,"seconds":1})).await.unwrap().text.starts_with("no"));
         cx.s.stop.all();
         assert!(say(&cx, "mouse", json!({"do":"follow","id":1})).await.is_err());
+        let (cx, f) = fake("fast", vec![vec![ball(0)], vec![el(7, "Ball", 300), el(8, "Other", 0)], vec![el(9, "Ball", 500)], vec![el(2, "Game over", 0)]]);
+        say(&cx, "observe", json!({})).await.unwrap();
+        assert!(say(&cx, "mouse", json!({"do":"follow","id":1,"until":"over"})).await.unwrap().text.contains("after 2 moves"), "a new number is the same ball");
+        assert_eq!(f.acts.lock().unwrap().iter().map(|a| a["x"].as_i64().unwrap()).collect::<Vec<_>>(), [305, 505]);
     }
 
     #[tokio::test]
@@ -595,6 +623,19 @@ pub mod tests {
         say(&cx, "observe", json!({})).await.unwrap();
         assert_eq!(say(&cx, "mouse", json!({"do":"each","id":1,"until":"over"})).await.unwrap().text, "saw \"over\" after 3 clicks");
         assert_eq!(f.acts.lock().unwrap().iter().map(|a| a["x"].as_i64().unwrap()).collect::<Vec<_>>(), [5, 25, 35]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_opens_nothing_is_not_waited_for_twice() {
+        let _one = ONE.lock().await;
+        let page = |n: u32| (0..5).map(|i| el(n + i, &format!("b{}", n + i), i as i32 * 10)).collect::<Vec<_>>();
+        let (cx, f) = fake("alone", [10, 20, 20, 30, 30, 30].map(page).into());
+        say(&cx, "observe", json!({})).await.unwrap();
+        for _ in 0..2 { say(&cx, "mouse", json!({"do":"click","x":45,"y":5})).await.unwrap(); }
+        assert_eq!(*f.waits.lock().unwrap(), 1);
+        alone("0xa1", Some(true));
+        alone("0xa1", Some(false));
+        assert!(!alone("0xa1", None), "a window that did open one is waited for again");
     }
 
     #[tokio::test]

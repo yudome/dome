@@ -9,6 +9,14 @@ pub enum About { #[default] AskedFor, NotDone, DoneReport }
 #[derive(Deserialize, JsonSchema)]
 pub struct Say { text: String, #[schemars(required)] #[serde(default)] about: About }
 
+const UNSAVED: &str = "is not saved yet";
+
+async fn kept(cx: &Ctx) -> Result<()> {
+    if cx.log.lock().unwrap().acts.iter().any(|a| !a.ok && a.out.contains(UNSAVED)) { return Ok(()) }
+    if let Some(t) = crate::observe::unsaved(cx).await { anyhow::bail!("{t:?} {UNSAVED}: save it if the user asked for that, else call done again") }
+    Ok(())
+}
+
 fn finished(cx: &Ctx) -> Result<()> {
     let last = {
         let log = cx.log.lock().unwrap();
@@ -22,13 +30,16 @@ fn finished(cx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+fn listing(text: &str) -> bool { let t = text.trim_start_matches(['"', ' ']); t.starts_with("win w") && t.contains(" frame ") }
+
 impl Tool for Say {
     const NAME: &'static str = dome_core::agent::SAY;
     const DESC: &'static str = "Tell the user an answer or what was not done. Ends it.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        if let About::DoneReport = self.about { finished(&cx)? }
+        if let About::DoneReport = self.about { finished(&cx)?; kept(&cx).await? }
         anyhow::ensure!(!self.text.trim().is_empty(), "nothing was said: text is empty");
+        anyhow::ensure!(!listing(&self.text), "nothing was said: that is a list of the screen for you; tell the user in a sentence, or call done if there is no question");
         Ok("said".into())
     }
 }
@@ -43,6 +54,7 @@ impl Tool for Finish {
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
         finished(&cx)?;
+        kept(&cx).await?;
         Ok("done".into())
     }
 }
@@ -53,6 +65,29 @@ mod tests {
     use crate::testing::*;
     use serde_json::json;
 
+    struct Open;
+    impl dome_core::Screen for Open {
+        fn find<'a>(&'a self, _: &'a str) -> futures::future::BoxFuture<'a, dome_core::Result<dome_core::Window>> { Box::pin(async { anyhow::bail!("none") }) }
+        fn windows(&self) -> futures::future::BoxFuture<'_, dome_core::Result<Vec<dome_core::Window>>> { Box::pin(async { Ok([("0xa", "*notes.txt - Mousepad"), ("0xb", "● other.js - Code")].map(|(id, t)| dome_core::Window { id: id.into(), title: t.into(), ..Default::default() }).to_vec()) }) }
+        fn look<'a>(&'a self, _: Option<&'a str>) -> futures::future::BoxFuture<'a, dome_core::Result<dome_core::View>> { Box::pin(async { anyhow::bail!("none") }) }
+    }
+
+    #[tokio::test]
+    async fn done_is_refused_once_while_her_file_is_unsaved() {
+        let c = cx("unsaved");
+        let mut s = std::sync::Arc::try_unwrap(c.s).ok().unwrap();
+        s.screen = Some(std::sync::Arc::new(Open));
+        let cx = dome_core::Ctx { s: std::sync::Arc::new(s), ..c };
+        let act = |tool: &str, win: &str, ok, out: &str| cx.log.lock().unwrap().acts.push(dome_core::Act { tool: tool.into(), args: json!({"window": win}), out: out.into(), ok, verified: false, denied: false, reads: tool == "done", at: 0, ms: 0 });
+        act("mouse", "0xc", true, "sent. The window changed.");
+        assert!(run(&cx, "done", json!({})).await.is_ok(), "windows she did not touch are the user's");
+        act("mouse", "0xa", true, "sent. The window changed.");
+        let e = run(&cx, "done", json!({})).await.err().unwrap().to_string();
+        assert!(e.contains("notes.txt") && e.contains(super::UNSAVED), "{e}");
+        act("done", "", false, &e);
+        assert!(run(&cx, "done", json!({})).await.is_ok(), "she may mean it");
+    }
+
     #[tokio::test]
     async fn done_needs_a_step_that_worked() {
         let cx = cx("finish");
@@ -61,6 +96,7 @@ mod tests {
         let report = json!({"text": "I did it.", "about": "done_report"});
         assert!(run(&cx, "say", report.clone()).await.is_err(), "a report needs the same proof");
         assert!(run(&cx, "say", json!({"text": "391"})).await.is_ok());
+        assert!(run(&cx, "say", json!({"text": "\"win w1 Idle \"sum.py\" 2540x1391 frame 12\n1 area"})).await.is_err(), "the screen is not an answer");
         act(true);
         assert!(run(&cx, "done", json!({})).await.is_ok() && run(&cx, "say", report).await.is_ok());
         cx.log.lock().unwrap().acts.last_mut().unwrap().out = format!("sent. {}", crate::observe::SAME);

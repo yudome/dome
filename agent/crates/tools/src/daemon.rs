@@ -12,7 +12,7 @@ pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().a
 pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'static [&'static str] }
 
 pub const KINDS: &[Kind] = &[
-    Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots, lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.close", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
+    Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots for the user, lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.close", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
     Kind { name: "system", desc: "Sound, media, network, power, disk space, transcribing.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
         "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
     Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "plugins.theme", "settings.get", "wallpaper.apply"] },
@@ -178,10 +178,12 @@ pub fn keep(cx: &Ctx, title: &str) {
     });
 }
 
+pub const ASIS: &str = "The file is the same as when you started, nothing in it was changed.";
+
 fn lines(v: &Value) -> Option<String> {
     let side = |k: &str, sign: char| v[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(|l| if l.trim().is_empty() { format!("{sign} (an empty line)") } else { format!("{sign} {:?}", l.chars().take(160).collect::<String>()) }).collect::<Vec<_>>();
     let all = [side("removed", '-'), side("added", '+')].concat();
-    if all.is_empty() { return None }
+    if all.is_empty() { return v["added"].is_array().then(|| ASIS.into()) }
     let more = v["more"].as_u64().filter(|n| *n > 0).map(|n| format!("\n({n} more)")).unwrap_or_default();
     Some(format!("Changed in the file since you started, from line {}:\n{}{more}", v["line"], all.join("\n")))
 }
@@ -321,7 +323,8 @@ mod tests {
     fn a_save_tells_the_lines_it_changed() {
         let v = json!({"line":2,"removed":[],"added":["","555"],"more":0});
         assert_eq!(lines(&v).unwrap(), "Changed in the file since you started, from line 2:\n+ (an empty line)\n+ \"555\"");
-        assert!(lines(&json!({"line":3,"removed":[],"added":[],"more":0})).is_none());
+        assert_eq!(lines(&json!({"line":3,"removed":[],"added":[],"more":0})).as_deref(), Some(super::ASIS));
+        assert!(lines(&json!({"kept":true})).is_none());
     }
 
     fn daemon(sock: &std::path::Path) -> Arc<Mutex<Vec<Value>>> {

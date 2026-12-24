@@ -6,15 +6,19 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 #[derive(Deserialize)]
-struct Args { steps: Vec<Step>, #[serde(default)] window: Option<String> }
+struct Args { steps: Vec<Step>, #[serde(default)] window: Option<String>, #[serde(default)] done: Option<Proof> }
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Proof { One(String), Each(Vec<String>) }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Step { id: Option<u32>, on: Option<String>, text: Option<String>, key: Option<String> }
+struct Step { id: Option<u32>, #[serde(alias = "label", alias = "click")] on: Option<String>, text: Option<String>, key: Option<String> }
 
 pub struct Steps;
 
-fn parse(args: &Value) -> Result<(Vec<Call>, Option<String>)> {
+fn parse(args: &Value) -> Result<(Vec<Call>, Option<String>, Vec<String>)> {
     let a: Args = serde_json::from_value(args.clone()).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
     let mut calls = vec![];
     for s in a.steps {
@@ -26,11 +30,13 @@ fn parse(args: &Value) -> Result<(Vec<Call>, Option<String>)> {
             (None, Some(mut a)) => { a["do"] = "click".into(); add("mouse", a) }
             _ => {}
         }
-        if let Some(k) = s.key { add("keyboard", json!({"keys": [k]})) }
+        if let Some(k) = s.key { add("keyboard", json!({"keys": k.split_whitespace().collect::<Vec<_>>()})) }
         anyhow::ensure!(calls.len() > n, "nothing was done: a step needs an id, on, a text or a key");
     }
     anyhow::ensure!(!calls.is_empty(), "nothing was done: give at least one step");
-    Ok((calls, a.window))
+    let mut proofs = match a.done { Some(Proof::One(d)) => vec![d], Some(Proof::Each(d)) => d, None => vec![] };
+    proofs.retain(|d| !d.trim().is_empty());
+    Ok((calls, a.window, proofs))
 }
 
 fn told(calls: &[Call]) -> String {
@@ -38,7 +44,7 @@ fn told(calls: &[Call]) -> String {
     calls.iter().map(|c| match c.name.as_str() {
         "type" => format!("type {} in {}", c.args["text"], on(c)),
         "mouse" => format!("click {}", on(c)),
-        _ => format!("press {}", c.args["keys"][0].as_str().unwrap_or("")),
+        _ => format!("press {}", c.args["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
     }).collect::<Vec<_>>().join(", ")
 }
 
@@ -47,19 +53,56 @@ fn lost(w: &str, left: &[Call]) -> Option<usize> {
     left.iter().position(|c| c.args["id"].as_u64().is_some_and(|id| id > 0 && !v.els.iter().any(|e| e.id as u64 == id)))
 }
 
-async fn all(cx: &Ctx, mut calls: Vec<Call>, window: Option<String>, call: &Each<'_>) -> Result<Out> {
-    let w = observe::window(cx, window.clone()).await.ok().or(window).unwrap_or_default();
+fn moved(out: &str) -> Option<String> {
+    let rest = out.split_once(observe::OPENED).or_else(|| out.split_once(observe::FRONT))?.1;
+    rest.split([' ', ',']).next().filter(|w| !w.is_empty()).map(String::from)
+}
+
+const STILL: &[&str] = &["home", "end", "up", "down", "left", "right", "backspace", "delete", "a", "c"];
+
+fn stays(c: &Call) -> bool {
+    let still = |k: &str| { let mut parts: Vec<String> = k.split('+').map(|p| p.trim().to_lowercase()).collect(); let last = parts.pop().unwrap_or_default(); STILL.contains(&last.as_str()) && parts.iter().all(|p| ["ctrl", "shift"].contains(&p.as_str())) && (last.len() > 1 || parts == ["ctrl"]) };
+    match c.name.as_str() { "type" => !c.args["text"].as_str().unwrap_or("\n").contains('\n'), "keyboard" => c.args["keys"].as_array().is_some_and(|k| k.iter().all(|k| k.as_str().is_some_and(still))), _ => false }
+}
+
+fn blind(c: &Call) -> bool { c.name != "mouse" && c.args["on"].is_null() && c.args["id"].as_u64().unwrap_or(0) == 0 }
+
+fn whole(out: &str, proofs: &[String]) -> bool {
+    let lines = |sign: &str| out.lines().filter_map(|l| l.trim().strip_prefix(sign)?.strip_suffix('"')).filter(|l| !l.trim().is_empty()).map(|l| l.trim().to_lowercase()).collect::<Vec<_>>();
+    let (lost, new) = (lines("- \""), lines("+ \""));
+    !out.lines().any(|l| l.starts_with('(') && l.ends_with(" more)") || l.trim() == "+ (an empty line)") && (lost.is_empty() || lost.len() <= new.len() && proofs.iter().any(|p| new.contains(&p.trim().to_lowercase())))
+}
+
+fn shows(w: &str, out: &str, proof: &str) -> bool {
+    let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let proof = flat(proof);
+    flat(out).contains(&proof) || observe::known(w).is_some_and(|v| flat(&v.win.title).contains(&proof) || v.els.iter().any(|e| flat(&e.label).contains(&proof)))
+}
+
+async fn target(cx: &Ctx, w: &str, on: &str, had: &[u32], typing: bool) -> Result<u32> {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    loop {
+        let r = observe::known(w).ok_or_else(|| anyhow::anyhow!("look first")).and_then(|v| observe::labelled(&v, on, had, typing));
+        if r.is_ok() || std::time::Instant::now() >= end || !r.as_ref().is_err_and(|e| e.to_string().starts_with("nothing is called")) { return r }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        observe::take(cx, Some(w)).await?;
+    }
+}
+
+async fn all(cx: &Ctx, mut calls: Vec<Call>, window: Option<String>, proofs: Vec<String>, call: &Each<'_>) -> Result<Out> {
+    let mut w = observe::window(cx, window.clone()).await.ok().or(window).unwrap_or_default();
+    let home = w.clone();
     for c in &mut calls { c.args["window"] = json!(w) }
     let before = observe::known(&w).map(|v| observe::list(&v)).unwrap_or_default();
     let ids = |w: &str| observe::known(w).map(|v| v.els.iter().map(|e| e.id).collect::<Vec<_>>()).unwrap_or_default();
-    let (mut last, mut idle, mut had) = (Out::default(), vec![], ids(&w));
+    let (mut last, mut idle, mut had, mut heard) = (Out::default(), vec![], ids(&w), String::new());
     for i in 0..calls.len() {
-        let next = if i == 0 { 0 } else { i + lost(&w, &calls[i..]).unwrap_or(0) };
+        let next = if i == 0 { 0 } else { i + lost(&home, &calls[i..]).unwrap_or(0) };
         let mut c = calls[next].clone();
         let on = c.args.as_object_mut().and_then(|a| a.remove("on")).and_then(|o| o.as_str().map(String::from));
-        let found = match (&on, observe::known(&w)) { (Some(on), Some(v)) => observe::labelled(&v, on, &had, c.name == "type").map(Some), (Some(_), None) => Err(anyhow::anyhow!("look first")), _ => Ok(None) };
+        let found = match &on { Some(on) => target(cx, &w, on, &had, c.name == "type").await.map(Some), None => Ok(None) };
         had = ids(&w);
-        let ran = match found { Ok(id) => { if let Some(id) = id { c.args["id"] = id.into() } call(c).await } Err(e) => Err(e) };
+        let ran = match found { Ok(id) => { if let Some(id) = id { c.args["id"] = id.into() } observe::brief(calls.get(i + 1).is_some_and(blind) && stays(&c)); let r = call(c).await; observe::brief(false); r } Err(e) => Err(e) };
         match ran {
             Ok(o) => last = o,
             Err(e) => {
@@ -68,11 +111,24 @@ async fn all(cx: &Ctx, mut calls: Vec<Call>, window: Option<String>, call: &Each
                 anyhow::bail!("{e}\nStopped at: {}. Done: {}. Not done: {}.{now}", told(&calls[next..=next]), if i == 0 { "nothing".into() } else { told(&calls[..i]) }, told(&calls[i..]))
             }
         }
+        heard += &last.text;
+        heard.push('\n');
+        if let Some(to) = moved(&last.text) {
+            w = to;
+            had.clear();
+            for c in calls[i + 1..].iter_mut().filter(|c| !c.args["id"].as_u64().is_some_and(|id| id > 0)) { c.args["window"] = json!(w) }
+        }
         if last.text.ends_with(observe::SAME) && i + 1 < calls.len() { idle.push(calls[i].clone()) }
     }
     let new: Vec<String> = observe::known(&w).map(|v| observe::list(&v)).unwrap_or_default().lines().filter(|l| !before.lines().any(|b| b == *l) && !last.text.contains(l)).map(String::from).collect();
     let part = |head: &str, t: String| if t.is_empty() { t } else { format!("\n{head}{t}") };
     last.text = format!("All done: {}. {}{}{}", told(&calls), last.text, part("Changed nothing: ", told(&idle)), part("Changed by the steps before:\n", new.join("\n")));
+    if !proofs.is_empty() {
+        let why = if !idle.is_empty() { Some("a step changed nothing".to_string()) } else if heard.contains(crate::keyboard::EMPTY) { Some("nothing was copied".into()) } else if last.text.contains(crate::daemon::ASIS) { Some("the saved file is unchanged".into()) } else if !whole(&last.text, &proofs) { Some("lines of the file were changed, lost or left empty, see above; check that only what was asked is different, then call done".into()) } else if let Some(p) = proofs.iter().find(|p| !shows(&w, &heard, p)) { Some(format!("{p:?} is not shown")) } else {
+            call(Call { id: String::new(), name: dome_core::agent::FINISH.into(), args: json!({}) }).await.err().map(|e| e.to_string())
+        };
+        if let Some(why) = why { last.text += &format!("\nNot ended: {why}.") }
+    }
     Ok(last)
 }
 
@@ -80,8 +136,8 @@ impl DynTool for Steps {
     fn spec(&self) -> Spec {
         Spec {
             name: "steps".into(),
-            desc: "Several steps in one call: id clicks, id and text types, key presses.".into(),
-            schema: json!({"type":"object","required":["steps","window"],"properties":{"window":{"type":"string"},"steps":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"on":{"type":"string","description":"Or its label, even one that earlier steps bring up"},"text":{"type":"string"},"key":{"type":"string"}}}}}}),
+            desc: "Click, type and press keys, as many steps as you can foresee in one call. id or on clicks, with text it types there, text alone types at the cursor, key presses. Follows a window that opens.".into(),
+            schema: json!({"type":"object","required":["steps","window"],"properties":{"window":{"type":"string"},"done":{"type":"array","items":{"type":"string"},"description":"Only if these steps finish all that was asked: for each thing asked, a text that a result, the title or the window shows once it is done, like Saved, Copied, or the whole changed line. Each is checked, then the job ends."},"steps":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"on":{"type":"string","description":"Or its label, even one that earlier steps bring up"},"text":{"type":"string"},"key":{"type":"string","description":"Like ctrl+s, or several: Down Down Return"}}}}}}),
         }
     }
     fn prepare(&self, args: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
@@ -89,8 +145,8 @@ impl DynTool for Steps {
         anyhow::bail!("steps run only as part of a request")
     }
     fn each<'a>(&'a self, args: &Value, cx: &'a Ctx, call: &'a Each<'a>) -> Option<BoxFuture<'a, Result<Out>>> {
-        let (calls, window) = parse(args).ok()?;
-        Some(Box::pin(all(cx, calls, window, call)))
+        let (calls, window, proofs) = parse(args).ok()?;
+        Some(Box::pin(all(cx, calls, window, proofs, call)))
     }
 }
 dome_core::inventory::submit! { Reg(|| Arc::new(Steps)) }
@@ -164,6 +220,48 @@ mod tests {
         assert!(out.starts_with("All done: type \"Ana\" in 1, type \"Vale\" in 2, press Tab, click 4. sent. The window changed"), "{out}");
         assert!(out.contains("field \"Ana\"") && out.contains("Changed nothing: press Tab"), "{out}");
         assert_eq!((done.text.as_str(), done.end), ("", End::Completed));
+    }
+
+    #[test]
+    fn a_saved_file_that_lost_a_line_does_not_end_it() {
+        let whole = |out: &str, proof: &str| super::whole(out, &[proof.to_string()]);
+        assert!(!whole("+ (an empty line)\n+ \"555\"", "555"));
+        assert!(whole("Saved: a was written.\n+ \"Call at 5.\"\nsent.", "call at 5."));
+        assert!(!whole("- \"Buy milk\"\n- \"Water\"\n+ \"Water\"\n+ (an empty line)", "Water"));
+        assert!(!whole("- \"Water\"\n+ \"WaterCall at 5.\"", "Call at 5."));
+        assert!(!whole("+ \"Call at 5.\"\n(3 more)", "Call at 5."));
+        assert!(whole("- \"prnt(x)\"\n+ \"print(x)\"", "print(x)"));
+        let call = |name: &str, args: Value| Call { id: String::new(), name: name.into(), args };
+        for (k, yes) in [("ctrl+End", true), ("shift+Down", true), ("ctrl+a", true), ("a", false), ("ctrl+h", false), ("Return", false), ("alt+Left", false)] { assert_eq!(super::stays(&call("keyboard", json!({"keys": [k]}))), yes, "{k}") }
+        assert!(super::stays(&call("type", json!({"text": "Ana"}))) && !super::stays(&call("type", json!({"text": "Ana\n"}))));
+        assert!(super::blind(&call("type", json!({"id": 0}))) && !super::blind(&call("type", json!({"on": "Name"}))));
+    }
+
+    #[test]
+    fn a_plan_follows_the_window_in_front() {
+        assert_eq!(super::moved(&format!("sent.\n{}w7 app \"Replace\". In it:", crate::observe::OPENED)).as_deref(), Some("w7"));
+        assert_eq!(super::moved(&format!("sent. The window is gone. {}w2 \"Notes\":", crate::observe::FRONT)).as_deref(), Some("w2"));
+        assert_eq!(super::moved("sent. The window changed."), None);
+        assert_eq!(super::parse(&json!({"steps":[{"key":"Down Down Return"}]})).unwrap().0[0].args["keys"], json!(["Down", "Down", "Return"]));
+    }
+
+    #[tokio::test]
+    async fn a_plan_that_shows_its_proof_ends_the_job() {
+        let end = |proof: &str| { let p = proof.to_string(); async move {
+            let _one = crate::observe::tests::ONE.lock().await;
+            let el = |id: u32, kind: &str| Element { id, kind: kind.into(), label: String::new(), at: Rect { x: 0, y: id as i32 * 40, w: 100, h: 30 }, sure: 1.0, changed: false };
+            let page = Arc::new(Page { win: format!("0xproof{p}"), els: Mutex::new(vec![el(1, "field")]), on: Mutex::new(0), new: Mutex::new(false), sent: Mutex::new(vec![]), wipes: false });
+            let c = cx(&format!("proof{p}"));
+            let mut s = Arc::try_unwrap(c.s).ok().unwrap();
+            s.screen = Some(page.clone()); s.input = Some(page);
+            let cx = Ctx { s: Arc::new(s), ..c };
+            let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
+            let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": [{"id": 1, "text": "Ana"}], "done": p.split('+').collect::<Vec<_>>()})), turn("say", json!({"text": "asked again"}))])));
+            Agent::new(model, registry(), "").run(&cx, &mut vec![], "Fill in Ana".into()).await.unwrap().text
+        } };
+        assert_eq!(end("ana").await, "", "no second round");
+        assert_eq!(end("Saved").await, "asked again", "without the proof she gets the screen back");
+        assert_eq!(end("ana+Copied").await, "asked again", "each thing asked needs its own");
     }
 
     #[tokio::test]

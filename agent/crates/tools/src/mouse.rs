@@ -54,15 +54,21 @@ impl Mouse {
     async fn follow(self, cx: Ctx, w: String) -> Result<Out> {
         let id = self.id.ok_or_else(|| anyhow::anyhow!("follow needs an id"))?;
         let end = Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60));
-        let (mut last, mut moves) = (None, 0);
+        let (mut last, mut moves, mut seen) = (None, 0, Instant::now());
+        let mut like = observe::known(&w).and_then(|v| v.els.into_iter().find(|e| e.id == id));
         while Instant::now() < end {
             anyhow::ensure!(!cx.stopped(), "stopped");
             let v = observe::take(&cx, Some(&w)).await?;
             if let Some(t) = &self.until && v.els.iter().any(|e| observe::has(&e.label, t)) { return Ok(format!("saw {t:?} after {moves} moves").into()) }
-            let Some(e) = v.els.iter().find(|e| e.id == id) else { return Ok(format!("element {id} left the window after {moves} moves").into()) };
+            let near = |a: i32, b: i32| (a - b).abs() * 5 <= b.max(10);
+            let same = |l: &dome_core::Element| v.els.iter().filter(|e| e.label == l.label && near(e.at.w, l.at.w) && near(e.at.h, l.at.h)).min_by_key(|e| { let (a, b) = (e.at.center(), l.at.center()); (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2) });
+            let Some(e) = v.els.iter().find(|e| like.as_ref().map_or(id, |l| l.id) == e.id).or_else(|| like.as_ref().and_then(same)) else {
+                if like.is_some() && seen.elapsed() < Duration::from_millis(600) { tokio::time::sleep(Duration::from_millis(30)).await; continue }
+                return Ok(format!("element {id} left the window after {moves} moves").into())
+            };
+            (like, seen) = (Some(e.clone()), Instant::now());
             let at = e.at.center();
-            if last != Some(at) { cx.input()?.send(&cx, &w, step(What::Hover, at, None, (0, 0))).await?; last = Some(at); moves += 1; }
-            tokio::time::sleep(Duration::from_millis(30)).await;
+            if last != Some(at) { cx.input()?.send(&cx, &w, step(What::Hover, at, None, (0, 0))).await?; last = Some(at); moves += 1; } else { tokio::time::sleep(Duration::from_millis(30)).await }
         }
         Ok(format!("time is up after {moves} moves{}", self.until.map(|t| format!(", {t:?} did not appear")).unwrap_or_default()).into())
     }

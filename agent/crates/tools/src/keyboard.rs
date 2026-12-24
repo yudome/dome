@@ -4,6 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
+pub const EMPTY: &str = "The app copied an empty text";
+
 #[derive(Deserialize, JsonSchema)]
 pub struct Keyboard { #[serde(deserialize_with = "chords")] keys: Vec<String>, #[schemars(description = "Hold, ms.")] #[serde(default)] hold: u32, #[schemars(required)] window: Option<String> }
 
@@ -15,6 +17,12 @@ fn joined(keys: Vec<String>) -> Vec<String> {
         match out.last_mut() { Some(last) if held(last) => { last.push('+'); last.push_str(&k) } _ => out.push(k) }
         out
     })
+}
+
+fn spelled(keys: &[String]) -> Option<String> {
+    let text: String = keys.iter().map(|k| match k.as_str() { "space" | "Space" => Some(' '), k => k.chars().next().filter(|c| k.chars().count() == 1 && !c.is_control()) }).collect::<Option<_>>()?;
+    let letters: std::collections::HashSet<char> = text.chars().filter(|c| c.is_alphabetic()).collect();
+    (keys.len() >= 8 && letters.len() >= 5).then_some(text)
 }
 
 fn step(k: &str, hold: u32) -> serde_json::Value {
@@ -29,6 +37,7 @@ impl Tool for Keyboard {
     async fn run(self, cx: Ctx) -> Result<Out> {
         let w = observe::window(&cx, self.window).await?;
         anyhow::ensure!(self.hold <= 5000, "hold is at most 5000 ms; nothing was pressed");
+        if self.hold == 0 && let Some(text) = spelled(&self.keys) { return crate::type_text::Type::plain(text, Some(w)).run(cx).await }
         anyhow::ensure!(!self.keys.is_empty() && self.keys.len() <= 50, "give 1 to 50 keys");
         crate::type_text::moved();
         let begun = crate::daemon::now_ms();
@@ -47,7 +56,7 @@ impl Tool for Keyboard {
             && let Some(p) = crate::daemon::written(begun, &win.title).await { now = format!("{p}\n{now}") }
         let copies = self.keys.iter().any(|k| ["ctrl+c", "ctrl+x", "ctrl+insert", "ctrl+shift+c"].contains(&k.to_lowercase().as_str()));
         Ok(match if copies { crate::daemon::copied(begun).await } else { None } {
-            Some(Some(0)) => format!("The app copied an empty text, trying again will not help. If the text is on the screen, put it on the clipboard with clipboard do=copy. {now}"),
+            Some(Some(0)) => format!("{EMPTY}, trying again will not help. If the text is on the screen, put it on the clipboard with clipboard do=copy. {now}"),
             Some(Some(n)) => format!("{now}\nCopied, {n} characters are on the clipboard now."),
             Some(None) => format!("Nothing was copied. {now}"),
             None => now,
@@ -66,6 +75,13 @@ mod tests {
         assert_eq!(keys("Ctrl shift s Return"), "Ctrl+shift+s Return");
         assert_eq!(keys("ctrl+a Delete"), "ctrl+a Delete");
         assert_eq!(keys("Down alt"), "Down alt");
+    }
+
+    #[test]
+    fn spelled_words_are_text_and_game_keys_are_not() {
+        let keys = |k: &str| k.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(spelled(&keys("w r i t e space w e")).as_deref(), Some("write we"));
+        for k in ["w a s d w a s d w a s d", "h i", "Down Down Up Up Left Left Right Right", "ctrl+a b c d e f g h i"] { assert_eq!(spelled(&keys(k)), None, "{k}") }
     }
 
     #[test]

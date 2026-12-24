@@ -31,13 +31,13 @@ fn slip(w: &str, text: &str) -> Option<String> {
     Some(why)
 }
 
-fn ahead(typed: &str, els: &[Element]) -> Option<String> {
+fn ahead(typed: &str, els: &[Element], most: usize) -> Option<String> {
     let done: Vec<&str> = typed.split_whitespace().collect();
     let lines: Vec<&Element> = els.iter().filter(|e| e.kind == "text").collect();
     let words: Vec<(usize, &str)> = lines.iter().enumerate().flat_map(|(i, e)| e.label.split_whitespace().map(move |w| (i, w))).collect();
     let (n, at) = (3..=done.len().min(8)).rev().find_map(|n| words.windows(n).rposition(|w| w.iter().map(|w| w.1).eq(done[done.len() - n..].iter().copied())).map(|at| (n, at)))?;
     let line = lines[words[at + n - 1].0].at;
-    let next: Vec<&str> = words[at + n..].iter().take_while(|(i, _)| (lines[*i].at.h - line.h).abs() * 3 <= line.h).take(12).map(|w| w.1).collect();
+    let next: Vec<&str> = words[at + n..].iter().take_while(|(i, _)| (lines[*i].at.h - line.h).abs() * 3 <= line.h).take(most).map(|w| w.1).collect();
     (!next.is_empty()).then(|| next.join(" "))
 }
 
@@ -45,11 +45,21 @@ fn copied(w: &str, text: &str, els: &[Element]) -> Option<std::result::Result<St
     let mut last = LAST.lock().unwrap();
     let l = last.as_mut().filter(|l| l.win == w && l.at.elapsed() < Duration::from_secs(60))?;
     if l.held.as_deref() == Some(text) { return None }
-    let next = ahead(&l.text, els)?;
+    let next = ahead(&l.text, els, 60)?;
     let (next, new): (Vec<&str>, Vec<&str>) = (next.split(' ').collect(), text.split_whitespace().collect());
     let n = new.len().min(3);
     if n < 2 { return None }
-    match next.windows(n).position(|x| x == &new[..n])? {
+    let done: Vec<&str> = l.text.split_whitespace().collect();
+    if let Some(k) = (1..=4).find(|k| done.ends_with(&new[..(*k).min(new.len())]) && new.len() > k + 1 && next.len() > 1 && new[*k..k + 2] == next[..2]) {
+        l.held = Some(text.into());
+        return Some(Err(format!("{:?} was typed just before; send only what comes after it", new[..k].join(" "))))
+    }
+    let at = next.windows(n).position(|x| x == &new[..n])?;
+    if at == 0 && let Some(i) = (n..new.len()).find(|i| next.get(*i) != Some(&new[*i])) && let Some(k) = (1..=3).find(|k| new.len() > i + 1 && next.get(i + k..i + k + 2) == Some(&new[i..i + 2])) {
+        l.held = Some(text.into());
+        return Some(Err(format!("it leaves out {:?} after {:?}", next[i..i + k].join(" "), new[..i].join(" "))))
+    }
+    match at {
         0 if !l.text.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace) => Some(Ok(format!(" {text}"))),
         0 => None,
         at => { l.held = Some(text.into()); Some(Err(format!("it skips {:?}, which comes first on screen", next[..at].join(" ")))) }
@@ -58,6 +68,8 @@ fn copied(w: &str, text: &str, els: &[Element]) -> Option<std::result::Result<St
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Type { text: String, #[schemars(required, description = "0 for where the cursor is.")] id: Option<u32>, #[schemars(required)] window: Option<String>, #[schemars(skip)] #[serde(default)] enter: bool }
+
+impl Type { pub fn plain(text: String, window: Option<String>) -> Self { Type { text, id: None, window, enter: false } } }
 
 pub async fn write(cx: &Ctx, w: &str, text: &str, enter: bool) -> Result<()> {
     let i = cx.input()?;
@@ -112,7 +124,7 @@ impl Tool for Type {
             anyhow::bail!("the text did not show up. {what}, unless it hides its text; give the id of the field, one of these:\n{}", others.join("\n"))
         }
         let so_far = LAST.lock().unwrap().as_ref().map(|l| l.text.clone());
-        if let Some(next) = so_far.zip(observe::known(&w)).and_then(|(t, v)| ahead(&t, &v.els)) { now += &format!("\nOn screen right after what you typed: {next:?}") }
+        if let Some(next) = so_far.zip(observe::known(&w)).and_then(|(t, v)| ahead(&t, &v.els, 24)) { now += &format!("\nOn screen right after what you typed: {next:?}") }
         let unsent = !enter && observe::known(&w).is_some_and(|v| crate::risk::chat(&v.win));
         Ok(if unsent { format!("{now}\nThis is typed but not sent yet; Return sends it.") } else { now }.into())
     }
@@ -126,10 +138,10 @@ mod tests {
     fn what_follows_the_typed_words_is_said_only_for_text_on_screen() {
         let el = |kind: &str, label: &str, h: i32| Element { id: 1, kind: kind.into(), label: label.into(), at: dome_core::Rect { x: 0, y: 0, w: 100, h }, sure: 1.0, changed: false };
         let page = [el("text", "12 wpm", 20), el("text", "make write her it up first be", 35), el("text", "so use of the", 34), el("text", "Privacy", 12)];
-        assert_eq!(ahead("what this make write her it up", &page).as_deref(), Some("first be so use of the"));
-        assert_eq!(ahead("it up first be", &page).as_deref(), Some("so use of the"));
-        assert_eq!(ahead("be so use of the", &page), None);
-        assert_eq!(ahead("see you at one", &[el("btn", "see you at one", 40), el("text", "Send", 40)]), None);
+        assert_eq!(ahead("what this make write her it up", &page, 12).as_deref(), Some("first be so use of the"));
+        assert_eq!(ahead("it up first be", &page, 12).as_deref(), Some("so use of the"));
+        assert_eq!(ahead("be so use of the", &page, 12), None);
+        assert_eq!(ahead("see you at one", &[el("btn", "see you at one", 40), el("text", "Send", 40)], 12), None);
     }
     #[test]
     fn copying_from_the_screen_gets_its_space_and_no_word_is_skipped() {
@@ -142,6 +154,11 @@ mod tests {
         assert!(copied(w, "said down go", &page).unwrap().unwrap_err().contains("all these"));
         assert_eq!(copied(w, "said down go", &page), None, "unchanged means it");
         assert_eq!(copied(w, "something else", &page), None);
+        assert!(copied(w, " had all these said", &page).unwrap().unwrap_err().contains("\"had\" was typed"), "one word twice");
+        assert!(copied(w, " all these down", &page).is_none());
+        assert!(copied(w, " all these said go there", &page).unwrap().unwrap_err().contains("leaves out \"down\""), "a skipped word");
+        let far = [el("have word water had one two three four five six"), el("seven eight nine ten eleven twelve more to come")];
+        assert!(copied(w, "more to come", &far).unwrap().unwrap_err().contains("one two"), "a skipped line");
     }
     #[test]
     fn a_first_space_is_questioned_once() {
