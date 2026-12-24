@@ -360,8 +360,15 @@ const Builder = struct {
 	fn build(self: *Builder, request: Request) !void {
 		switch (request.action) {
 			.move, .copy => {
-				const to = try self.folder(request.to);
-				for (try self.sources(request)) |from| try self.transfer(if (request.action == .move) .moved else .copied, from, try join(self.arena, to, std.fs.path.basename(from)));
+				const op: Op = if (request.action == .move) .moved else .copied;
+				const from = try self.sources(request);
+				const to = try self.files.resolve(self.arena, request.to);
+				if (from.len == 1 and self.namesFile(from[0], to)) {
+					const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
+					return self.transfer(op, from[0], try join(self.arena, dir, std.fs.path.basename(to)));
+				}
+				const dir = try self.folder(request.to);
+				for (from) |path| try self.transfer(op, path, try join(self.arena, dir, std.fs.path.basename(path)));
 			},
 			.rename => {
 				const from = try self.single(request);
@@ -516,6 +523,15 @@ const Builder = struct {
 		}
 		if (self.mounts.isRemoveProtected(real_path)) return error.Protected;
 		return real_path;
+	}
+
+	fn namesFile(self: *Builder, from: []const u8, to: []const u8) bool {
+		const ext = std.fs.path.extension(from);
+		if (ext.len == 0 or !std.ascii.eqlIgnoreCase(ext, std.fs.path.extension(to))) return false;
+		const source = Io.Dir.cwd().statFile(self.files.io, from, .{ .follow_symlinks = false }) catch return false;
+		if (source.kind == .directory) return false;
+		const target = Io.Dir.cwd().statFile(self.files.io, to, .{}) catch return true;
+		return target.kind != .directory;
 	}
 
 	fn free(self: *Builder, path: []const u8) !bool {
@@ -861,6 +877,22 @@ test "copies, merges, new files and archives come and go" {
 	_ = try bench.go(.{ .action = .archive, .paths = &.{"~/box/src"}, .to = "~/box/src.tar.gz" });
 	_ = try bench.go(.{ .action = .extract, .paths = &.{"~/box/src.tar.gz"}, .to = "~/box/out" });
 	try std.testing.expect(bench.has("out/src/deep/y"));
+}
+
+test "a file moved to a full file name lands there, not in a folder of that name" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	try bench.put("one.pdf", "1");
+	try bench.put("two.pdf", "2");
+	_ = try bench.go(.{ .action = .move, .paths = &.{"~/box/one.pdf"}, .to = "~/box/Bills/one.pdf" });
+	_ = try bench.go(.{ .action = .copy, .paths = &.{"~/box/two.pdf"}, .to = "~/box/Bills/second.pdf" });
+	try std.testing.expect(bench.has("Bills/one.pdf") and bench.has("Bills/second.pdf") and bench.has("two.pdf"));
+	try std.testing.expect(!bench.has("Bills/one.pdf/one.pdf") and !bench.has("one.pdf"));
+	const again = try bench.files.plan(.{ .action = .move, .paths = &.{"~/box/two.pdf"}, .to = "~/box/Bills/one.pdf" }, bench.arena.allocator());
+	try std.testing.expectEqualStrings("AlreadyExists", again.skipped.items[0].why);
+	_ = try bench.go(.{ .action = .move, .paths = &.{"~/box/two.pdf"}, .to = "~/box/Bills" });
+	try std.testing.expect(bench.has("Bills/two.pdf"));
 }
 
 test "files join the project their name mentions and the rest stay" {
