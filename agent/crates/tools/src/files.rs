@@ -66,12 +66,15 @@ pub struct Undo(Arc<Client>);
 impl Undo { pub fn new(sock: PathBuf) -> Self { Undo(Arc::new(Client::new(sock))) } }
 
 impl DynTool for Undo {
-    fn spec(&self) -> Spec { Spec { name: "undo".into(), desc: "Take back the last file change, or one by its number.".into(), schema: json!({"type":"object","properties":{"id":{"type":"integer"}}}) } }
-    fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+    fn spec(&self) -> Spec { Spec { name: "undo".into(), desc: "Take back every file change of the last request that made any, all in one call.".into(), schema: json!({"type":"object","properties":{}}) } }
+    fn prepare(&self, _: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
         let (client, cx) = (self.0.clone(), cx.clone());
-        let args = args["id"].as_i64().map_or(json!({}), |id| json!({"id": id}));
-        Ok((Tier::Auto, "undoing".into(), Box::pin(async move { Ok(match value(&client, &cx, "files.undo", args, None).await? { Some(v) => outcome("undid", &v), None => DENIED.into() }.into()) })))
+        Ok((Tier::Auto, "undoing".into(), Box::pin(async move { Ok(match value(&client, &cx, "files.undo", json!({}), None).await.map_err(foreign)? { Some(v) => outcome("undid", &v), None => DENIED.into() }.into()) })))
     }
+}
+
+fn foreign(e: anyhow::Error) -> anyhow::Error {
+    if e.to_string().ends_with("NotFromLupa") { anyhow::anyhow!("the last file change was not made by Lupa, so it was left alone") } else { e }
 }
 
 pub fn full(cx: &Ctx, s: &str) -> String {
@@ -239,6 +242,13 @@ mod tests {
         let plan = json!({"items": 7, "first": [{"from": "/a/n0.txt"}, {"from": "/a/n1.txt"}]});
         assert_eq!(swaps(&crate::testing::cx("swaps"), "blue\nroom", "green", &plan), "Change \"blue\\nroom\" to \"green\" in 7 files: /a/n0.txt, /a/n1.txt and 5 more?");
         assert!(swaps(&crate::testing::cx("swaps"), &"x".repeat(900), "", &plan).contains("(900 characters)"));
+    }
+
+    #[test]
+    fn an_undo_tells_what_was_left_and_what_was_not_hers() {
+        assert_eq!(outcome("undid", &json!({"done":2,"left":1,"failed":0})), "undid 2 changes, stopped with 1 left");
+        assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: NotFromLupa")).to_string(), "the last file change was not made by Lupa, so it was left alone");
+        assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: Locked")).to_string(), "yudaemond refused: Locked");
     }
 
     #[tokio::test]
