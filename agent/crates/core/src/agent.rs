@@ -297,7 +297,9 @@ impl Agent {
             } else {
                 let one = |c: Call| self.nested(cx, c);
                 let many = self.tools.iter().find(|t| t.spec().name == group[0].name).and_then(|t| t.each(&group[0].args, cx, &one));
+                let clock = std::time::Instant::now();
                 let r = match many { Some(run) => run.await, None => one(group[0].clone()).await };
+                if group[0].name == code::NAME { crate::trace("script", clock, || serde_json::json!({"code": group[0].args["code"], "ok": r.is_ok(), "out": r.as_ref().map_or_else(|e| e.to_string(), |o| o.text.clone()).chars().take(1200).collect::<String>()})) }
                 broken = !r.as_ref().is_ok_and(|o| o.text != DENIED);
                 outs.push(r);
             }
