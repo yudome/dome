@@ -2,20 +2,38 @@ use crate::{Ocr, Text, onnx};
 use dome_core::{Rect, Result};
 use image::{RgbImage, imageops};
 use ort::{session::Session, value::Tensor};
-use std::{path::Path, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
 const TALL: u32 = 48;
 const WIDTHS: [u32; 5] = [128, 256, 512, 1024, 1920];
 const BATCH: usize = 8;
 const PIECE: u32 = 1600;
 const OVER: u32 = 64;
+const KNOWN: usize = 2000;
 
-pub struct Paddle { det: Mutex<Session>, rec: Mutex<Session>, chars: Vec<String> }
+type Line = (u32, u32, u64);
+
+#[derive(Default)]
+struct Known { new: HashMap<Line, (String, f32)>, old: HashMap<Line, (String, f32)> }
+
+impl Known {
+    fn get(&mut self, k: &Line) -> Option<(String, f32)> {
+        let v = self.new.get(k).cloned().or_else(|| self.old.remove(k))?;
+        self.put(*k, v.clone());
+        Some(v)
+    }
+    fn put(&mut self, k: Line, v: (String, f32)) {
+        if self.new.len() >= KNOWN && !self.new.contains_key(&k) { self.old = std::mem::take(&mut self.new) }
+        self.new.insert(k, v);
+    }
+}
+
+pub struct Paddle { det: Mutex<Session>, rec: Mutex<Session>, chars: Vec<String>, known: Mutex<Known> }
 
 impl Paddle {
     pub fn load(dir: &Path) -> Result<Self> {
         let open = |n: &str| onnx::open(&dir.join(n).to_string_lossy());
-        Ok(Paddle { det: Mutex::new(open("det.onnx")?), rec: Mutex::new(open("rec.onnx")?), chars: chars(&std::fs::read_to_string(dir.join("rec.yml"))?)? })
+        Ok(Paddle { det: Mutex::new(open("det.onnx")?), rec: Mutex::new(open("rec.onnx")?), chars: chars(&std::fs::read_to_string(dir.join("rec.yml"))?)?, known: Default::default() })
     }
 
     fn lines(&self, img: &RgbImage) -> Result<Vec<Rect>> {
@@ -115,24 +133,29 @@ fn read(rows: &[f32], classes: usize, chars: &[String]) -> (String, f32) {
 impl Ocr for Paddle {
     fn read(&self, img: &RgbImage) -> Result<Vec<Text>> {
         let mut out = vec![];
-        let mut groups: Vec<Vec<(Rect, RgbImage)>> = vec![vec![]; WIDTHS.len()];
+        let mut known = self.known.lock().unwrap();
+        let mut add = |at: Rect, text: String, sure: f32| if !text.is_empty() && sure > 0.5 { out.push(Text { at, text, sure }) };
+        let mut groups: Vec<Vec<(Rect, Line, RgbImage)>> = vec![vec![]; WIDTHS.len()];
         for at in self.lines(img)?.into_iter().map(|at| crate::clamp(at, img.width() as i32, img.height() as i32)).filter(|at| at.w > 1 && at.h > 1).flat_map(|at| crate::spans(img, at)) {
             if at.w < 2 || at.h < 2 { continue }
+            let line = (at.w as u32, at.h as u32, crate::print(img, &at));
+            if let Some((text, sure)) = known.get(&line) { add(at, text, sure); continue }
             let part = imageops::crop_imm(img, at.x as u32, at.y as u32, at.w as u32, at.h as u32);
             let wide = (at.w as u32 * TALL).div_ceil(at.h as u32).clamp(8, WIDTHS[WIDTHS.len() - 1]);
-            groups[WIDTHS.iter().position(|w| wide <= *w).unwrap()].push((at, imageops::resize(&*part, wide, TALL, imageops::FilterType::Triangle)));
+            groups[WIDTHS.iter().position(|w| wide <= *w).unwrap()].push((at, line, imageops::resize(&*part, wide, TALL, imageops::FilterType::Triangle)));
         }
         let mut rec = self.rec.lock().unwrap();
         for (group, wide) in groups.iter().zip(WIDTHS) {
             for some in group.chunks(BATCH) {
-                let mut input: Vec<f32> = some.iter().flat_map(|(_, i)| planes(i, wide, TALL, |v, _| v / 127.5 - 1.0)).collect();
+                let mut input: Vec<f32> = some.iter().flat_map(|(.., i)| planes(i, wide, TALL, |v, _| v / 127.5 - 1.0)).collect();
                 input.resize(BATCH * (3 * TALL * wide) as usize, -1.0);
                 let got = rec.run(ort::inputs![Tensor::from_array(([BATCH, 3, TALL as usize, wide as usize], input))?])?;
                 let (shape, rows) = got[0].try_extract_tensor::<f32>()?;
                 let (steps, classes) = (shape[1] as usize, shape[2] as usize);
-                for ((at, _), row) in some.iter().zip(rows.chunks_exact(steps * classes)) {
+                for ((at, line, _), row) in some.iter().zip(rows.chunks_exact(steps * classes)) {
                     let (text, sure) = read(row, classes, &self.chars);
-                    if !text.is_empty() && sure > 0.5 { out.push(Text { at: *at, text, sure }) }
+                    known.put(*line, (text.clone(), sure));
+                    add(*at, text, sure);
                 }
             }
         }
@@ -143,6 +166,14 @@ impl Ocr for Paddle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_known_line_is_kept_while_it_is_used() {
+        let mut k = Known::default();
+        k.put((1, 1, 0), ("kept".into(), 1.0));
+        for i in 1..3 * KNOWN as u64 { k.put((2, 2, i), (String::new(), 0.0)); assert_eq!(k.get(&(1, 1, 0)).unwrap().0, "kept") }
+        assert!(k.get(&(2, 2, 1)).is_none() && k.new.len() + k.old.len() <= 2 * KNOWN);
+    }
 
     #[test]
     fn a_large_picture_is_cut_and_a_line_over_the_cut_is_one() {

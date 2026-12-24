@@ -298,17 +298,16 @@ pub fn spans(img: &RgbImage, r: Rect) -> Vec<Rect> {
 
 fn shapes(img: &RgbImage, r: &Rect, bg: image::Rgb<u8>) -> Vec<Rect> {
     let (w, h) = (r.w as usize, r.h as usize);
-    let (mut seen, mut out, mut stack) = (vec![false; w * h], vec![], vec![]);
-    let ink = |x: usize, y: usize| away(img.get_pixel(r.x as u32 + x as u32, r.y as u32 + y as u32), &bg) > SHADOW;
+    let (mut out, mut stack) = (vec![], vec![]);
+    let mut ink: Vec<bool> = (0..h).flat_map(|y| { let at = ((r.y as usize + y) * img.width() as usize + r.x as usize) * 3; img.as_raw()[at..at + w * 3].chunks_exact(3) }).map(|p| away(&image::Rgb([p[0], p[1], p[2]]), &bg) > SHADOW).collect();
     for sy in 0..h { for sx in 0..w {
-        if seen[sy * w + sx] || !ink(sx, sy) { continue }
+        if !std::mem::take(&mut ink[sy * w + sx]) { continue }
         let (mut x0, mut y0, mut x1, mut y1) = (sx, sy, sx, sy);
         stack.push((sx, sy));
-        seen[sy * w + sx] = true;
         while let Some((x, y)) = stack.pop() {
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
             for (nx, ny) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)].map(|(dx, dy)| (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy))) {
-                if nx < w && ny < h && !seen[ny * w + nx] && ink(nx, ny) { seen[ny * w + nx] = true; stack.push((nx, ny)); }
+                if nx < w && ny < h && std::mem::take(&mut ink[ny * w + nx]) { stack.push((nx, ny)); }
             }
         }
         if x1 - x0 >= 8 && y1 - y0 >= 8 { out.push(Rect { x: r.x + x0 as i32, y: r.y + y0 as i32, w: (x1 - x0 + 1) as i32, h: (y1 - y0 + 1) as i32 }) }
@@ -356,8 +355,9 @@ impl Engine {
 
     fn read(&self, img: &RgbImage) -> Result<Vec<Element>> {
         let seen = || {
-            let boxes = self.det.detect(img)?;
-            let texts = match &self.ocr { Some(o) => apart(img, &boxes, o.read(img)?, &|i| o.read(i))?, None => vec![] };
+            let (boxes, lines) = std::thread::scope(|s| { let boxes = s.spawn(|| self.det.detect(img)); let lines = self.ocr.as_ref().map(|o| o.read(img)); (boxes.join().unwrap(), lines) });
+            let boxes = boxes?;
+            let texts = match (&self.ocr, lines) { (Some(o), Some(lines)) => apart(img, &boxes, lines?, &|i| o.read(i))?, _ => vec![] };
             let mut els = merge(&boxes, &texts);
             for e in els.iter_mut().filter(|e| e.kind != "area" && opens(img, &e.at)) {
                 e.kind = "dropdown".into();
