@@ -1,0 +1,13 @@
+[Unit]
+Description=Lupa server for paired computers
+Wants=agentd.socket
+After=agentd.socket
+
+[Service]
+ExecStart=%h/.local/bin/lupa-server
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

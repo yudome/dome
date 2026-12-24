@@ -18,6 +18,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (faster-whisper on the GPU, Silero VAD, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
+| `crates/gate` | `lupa-server`: lets paired computers talk to the agent from outside, see Server |
 | `crates/bench` | `dome-bench jobs [rounds]` (real file jobs, some with planted instructions; nothing is approved), `dome-bench game 2048\|balloons\|typing\|clicks`, `dome-bench long [name]` |
 | `config/agent.toml` | example config: model, thinking level and eye models |
 
@@ -88,6 +89,24 @@ Models to download yourself:
 - Speech: `xmake build lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
 - Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
+
+## Server
+
+`lupa-server` listens on `127.0.0.1:4719` only. A tunnel that ends TLS on this computer (OpenTunnel, Tailscale) brings other computers to it; the tunnel is not the lock, pairing is. `lupa-server pair` prints a code that works once, for 5 minutes and 5 tries. `lupa-server computers` lists who is paired, `lupa-server forget <id>` cuts one off within a second. Only hashes of the keys are kept (`server/devices.json` in the state directory, 0600).
+
+On the PC: `xmake build lupa-agent && xmake install lupa-agent && xmake link`, then `systemctl --user enable --now lupa-server`.
+
+The chat app is in `../app`: `cargo test` and `cargo run` there, `./mac.sh` for `target/Lupa.app`. `target/debug/lupa-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window.
+
+One JSON object per line. The first line is `{"pair":{"code","name"}}` or `{"key"}`; the answer is `{"hello":{"id","computer","key"?}}` (the key only when pairing) or `{"error"}` and the end. After that:
+
+| Line in | Does |
+|---|---|
+| `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
+| `{"call":{"n","name","args"}}` | `shelf`, `jobDrop` or `usage` of yudaemond's `lupa`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
+| `{"ping":true}` | answers `{"pong":true}`; a computer silent for 90 seconds is let go |
+
+Agent events arrive as `{"agent":<event>}`, starting with the session. The agent may close when idle (`state` is `closed`); the computer stays connected and its next message starts the agent again. Anything else is `{"refused"}`.
 
 ## Tests
 

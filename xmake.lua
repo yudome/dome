@@ -74,7 +74,7 @@ target("lupa-agent")
 			print("skipped lupa-agent: cargo is not installed")
 			return
 		end
-		local args = { "build", "--release", "--locked", "-p", "agentd", "-p", "lupa", "-p", "dome-voice" }
+		local args = { "build", "--release", "--locked", "-p", "agentd", "-p", "lupa", "-p", "dome-voice", "-p", "lupa-server" }
 		local envs = { CARGO_TARGET_DIR = agent_out }
 		if os.isfile("/usr/bin/nvidia-smi") then
 			table.join2(args, { "--features", "agentd/onnx" })
@@ -82,7 +82,7 @@ target("lupa-agent")
 		os.execv("cargo", args, { curdir = agent_dir, envs = envs })
 	end)
 	on_install(function (target_)
-		for _, name in ipairs({ "agentd", "lupa", "dome-speech" }) do
+		for _, name in ipairs({ "agentd", "lupa", "dome-speech", "lupa-server" }) do
 			local binary = path.join(agent_out, "release", name)
 			if os.isfile(binary) then
 				os.mkdir(target_:installdir("bin"))
