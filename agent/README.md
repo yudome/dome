@@ -47,6 +47,14 @@ dome-ask --model home                             # switch; --stop cancels, --su
 
 `xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
+## Scripts, commands and restarts
+
+She has one way to act: the tool `execute`. She writes a script for the whole job, JavaScript run by PsychoScript without network, files or timers of its own. Every call in it takes the normal way (permission, undo, stop) and a no ends the script.
+
+`bash` looks in a read-only box without network and hidden files; a command that changes something is shown and asked first. `shell = false` under `[session]` in `agent.toml` turns it off.
+
+A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated.
+
 ## Socket
 
 `$XDG_RUNTIME_DIR/dome/agent.sock`, one JSON object per line. The shell never opens it: yudaemond's `lupa` provider

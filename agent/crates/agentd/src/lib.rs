@@ -66,7 +66,7 @@ impl Daemon {
         let s = Arc::new(Shared { mem: p.mem, events, confirm: confirm.clone(), screen: p.screen, input: p.input,
             state_dir: state_dir(), stop: Default::default(), park: Default::default() });
         let mut agent = Agent::new(p.model, p.tools, SYS).rare(dome_tools::RARE);
-        if cfg.code { agent = agent.coded(dome_tools::RARE) }
+        agent = agent.coded(dome_tools::RARE);
         agent.quick = Some(dome_tools::QUICK);
         agent.max_steps = cfg.max_steps;
         agent.max_tokens = p.budget.request_tokens;
