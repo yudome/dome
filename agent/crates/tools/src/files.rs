@@ -168,7 +168,7 @@ async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: boo
     let text = format!("{}{left}", outcome(&format!("{what}:"), &done));
     let (went, failed) = (done["done"].as_u64().unwrap_or(0), done["failed"].as_u64().unwrap_or(0));
     anyhow::ensure!(went > 0, "{text}");
-    Ok(if failed == 0 { Out::sure(text) } else { Out::doubtful(text) })
+    Ok(if failed == 0 && done["left"].as_u64().unwrap_or(0) == 0 { Out::sure(text) } else { Out::doubtful(text) })
 }
 
 fn swaps(cx: &Ctx, find: &str, text: &str, plan: &Value) -> String {
@@ -199,6 +199,7 @@ fn reasons(key: &str, v: &Value) -> String {
 fn outcome(what: &str, v: &Value) -> String {
     let mut s = if what == "undid" { format!("undid {} change{}", v["done"], if v["done"] == 1 { "" } else { "s" }) } else { format!("{what} {} done", v["done"]) };
     if what == "trash:" && v["done"].as_u64().unwrap_or(0) > 0 { s += ", now in the trash, where it can be restored" }
+    if v["left"].as_u64().unwrap_or(0) > 0 { s += &format!(", stopped with {} left", v["left"]) }
     if v["failed"].as_u64().unwrap_or(0) > 0 { format!("{s}, {}", reasons("failed", v)) } else { s }
 }
 

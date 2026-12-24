@@ -1,4 +1,5 @@
 const std = @import("std");
+const actions = @import("actions.zig");
 const exec = @import("../lib/sys/exec.zig");
 const fmt = @import("../lib/text/fmt.zig");
 const guardmod = @import("../lib/fs/guard.zig");
@@ -80,7 +81,7 @@ pub const Plan = struct {
 	}
 };
 
-pub const Outcome = struct { undo: u64 = 0, done: usize = 0, failed: []const Note = &.{} };
+pub const Outcome = struct { undo: u64 = 0, done: usize = 0, left: usize = 0, failed: []const Note = &.{} };
 
 const Journal = struct { state: []const u8, items: []const Change };
 
@@ -161,7 +162,12 @@ pub const Files = struct {
 
 		var done: std.ArrayList(Change) = .empty;
 		var failed: std.ArrayList(Note) = .empty;
-		for (chosen.steps.items) |step| {
+		var left: usize = 0;
+		for (chosen.steps.items, 0..) |step, index| {
+			if (actions.stopped()) {
+				left = chosen.steps.items.len - index;
+				break;
+			}
 			var temp: std.heap.ArenaAllocator = .init(self.allocator);
 			defer temp.deinit();
 			const change = self.run(step, temp.allocator()) catch |err| {
@@ -172,7 +178,7 @@ pub const Files = struct {
 			try done.append(arena, change);
 		}
 		_ = try self.write(store, arena, record, chosen.action, if (done.items.len == 0) "failed" else if (chosen.action == .delete) "deleted" else "done", done.items);
-		return .{ .undo = if (done.items.len > 0 and chosen.action != .delete) record else 0, .done = done.items.len, .failed = failed.items };
+		return .{ .undo = if (done.items.len > 0 and chosen.action != .delete) record else 0, .done = done.items.len, .left = left, .failed = failed.items };
 	}
 
 	fn run(self: *Files, step: Step, arena: Allocator) !Change {
@@ -302,10 +308,16 @@ pub const Files = struct {
 		var left: std.ArrayList(Change) = .empty;
 		var failed: std.ArrayList(Note) = .empty;
 		var done: usize = 0;
+		var kept: usize = 0;
 		var at = journal.items.len;
 		while (at > 0) {
 			at -= 1;
 			const change = journal.items[at];
+			if (kept > 0 or actions.stopped()) {
+				try left.insert(arena, 0, change);
+				kept += 1;
+				continue;
+			}
 			var temp: std.heap.ArenaAllocator = .init(self.allocator);
 			defer temp.deinit();
 			self.reverse(change, temp.allocator()) catch |err| {
@@ -316,8 +328,8 @@ pub const Files = struct {
 			done += 1;
 		}
 		const action = std.meta.stringToEnum(Action, record.title) orelse return error.NothingToUndo;
-		_ = try self.write(store, arena, record.id, action, if (left.items.len == 0 or done == 0) "undone" else "partly undone", left.items);
-		return .{ .undo = record.id, .done = done, .failed = failed.items };
+		_ = try self.write(store, arena, record.id, action, if (kept > 0) "done" else if (left.items.len == 0 or done == 0) "undone" else "partly undone", left.items);
+		return .{ .undo = record.id, .done = done, .left = kept, .failed = failed.items };
 	}
 
 	fn emptied(self: *Files, arena: Allocator, path: []const u8) !bool {
@@ -939,6 +951,41 @@ test "a batch that half fails undoes only what it did, even after a restart" {
 	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
 	try std.testing.expect(bench.has("a.txt") and bench.has("b.txt") and !bench.has("new"));
 	try std.testing.expectError(error.NothingToUndo, bench.undo());
+}
+
+const Asking = struct {
+	steps: usize,
+
+	fn as(self: *Asking, task: []const u8) void {
+		actions.current = .{ .ctx = self, .task = task, .cut = cut };
+	}
+
+	fn cut(ctx: *anyopaque, _: []const u8) bool {
+		const self: *Asking = @ptrCast(@alignCast(ctx));
+		if (self.steps == 0) return true;
+		self.steps -= 1;
+		return false;
+	}
+};
+
+test "a stop ends between two steps and what was done can be taken back" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	defer actions.current = null;
+	for ([_][]const u8{ "a.txt", "b.txt", "c.txt" }) |name| try bench.put(name, name);
+	var asking: Asking = .{ .steps = 3 };
+	asking.as("s/1");
+	const cut = try bench.go(.{ .action = .move, .paths = &.{"~/box/*.txt"}, .to = "~/box/new" });
+	try std.testing.expectEqual(@as(usize, 3), cut.done);
+	try std.testing.expectEqual(@as(usize, 1), cut.left);
+	try std.testing.expect(bench.has("new/b.txt") and bench.has("c.txt"));
+	asking.steps = 1;
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).left);
+	try std.testing.expect(bench.has("b.txt") and bench.has("new/a.txt"));
+	asking.steps = 9;
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
+	try std.testing.expect(bench.has("a.txt") and !bench.has("new"));
 }
 
 test "links, private folders, mounts and system paths are not a way around the rules" {

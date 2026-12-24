@@ -90,7 +90,7 @@ binaries without a key.
 `crates/client` speaks yudaemond's own protocol: discovery through `daemon.commands`, typed calls, and `Watch` for
 snapshots and deltas. Its tests read `daemon/src/core/fixtures/catalog.json`, which a Zig test compares with what
 the daemon writes, so the two sides cannot drift apart. A change carries an operation ID (`docs/daemon.md`, Agent
-actions): when the answer is lost it is asked for again under the same ID, at most three times, and never runs twice.
+actions): when the answer is lost it is asked for again under the same ID, at most three times, and never runs twice. While yudaemond says it is still running the wait goes on, up to 30 minutes or until a stop.
 
 The model gets the actions listed in `KINDS`, as `desktop`, `system`, `settings` and `vm`, in `crates/tools/src/daemon.rs`. Safety, ranges and hidden flags
 come from the live catalogue on every use. A command with an unreadable rule is unavailable.
