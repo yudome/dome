@@ -72,7 +72,9 @@ async fn run() -> anyhow::Result<()> {
     tools.extend(dome_tools::daemon::all());
     let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?, dome_tools::daemon::socket()));
     let l = listener()?;
-    let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screen_rect: monitor().await });
+    let screen_rect = monitor().await;
+    desk.warm(screen_rect.w as u32, screen_rect.h as u32);
+    let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screen_rect });
 
     d.resume().await;
     let ev = d.s.events.clone();

@@ -131,6 +131,13 @@ fn read(rows: &[f32], classes: usize, chars: &[String]) -> (String, f32) {
 }
 
 impl Ocr for Paddle {
+    fn warm(&self, w: u32, h: u32) -> Result<()> {
+        self.lines(&RgbImage::new(w, h))?;
+        let mut rec = self.rec.lock().unwrap();
+        for wide in WIDTHS { rec.run(ort::inputs![Tensor::from_array(([BATCH, 3, TALL as usize, wide as usize], vec![0f32; BATCH * (3 * TALL * wide) as usize]))?])?; }
+        Ok(())
+    }
+
     fn read(&self, img: &RgbImage) -> Result<Vec<Text>> {
         let mut out = vec![];
         let mut known = self.known.lock().unwrap();
