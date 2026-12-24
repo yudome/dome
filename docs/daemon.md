@@ -146,6 +146,7 @@ A call may carry an `op`: `{"call":{"target","method","args","op":{"id","task","
 - Checked again right before running: `TargetGone`, `HumanControl`, `Locked`, `TargetChanged`, `NeedsConfirm`, `ConfirmExpired` (60 s), `Cancelled`.
 - The same `id` returns the first outcome and never runs twice. The last 256 are kept.
 - `lupa.stop`, a lock and a lost agent cancel the open turn's task (`<session>/<turn>`). `actions.allow` lifts that again; agentd calls it when it goes on with a parked turn after a restart. It also connects the `lupa` bridge again, so a question that comes back is seen.
+- A running action asks `actions.stopped()` between its steps. `StillRunning` tells a client that asks again to keep waiting.
 
 A spec with `.reads = true` changes nothing and skips the queue.
 
@@ -169,7 +170,7 @@ The `memory` provider exposes it through hidden calls. Its snapshot says only wh
 
 - `files.plan` returns a preview and a plan id, valid 5 minutes and at most 2,000 items. `files.apply {plan, risk}` runs it once. Plans outside home, over 20 steps, that `delete` or `edit`, or that write a file where an earlier action trashed or moved one need `risk`, which asks the user. `delete` is final: it also takes items out of the trash and `files.undo` skips it.
 - Every step is checked again before it runs. A file is known by device, inode, creation time, size and modification time; inodes alone are reused. Nothing is overwritten (`renameat2 NOREPLACE`).
-- `files.undo` reverses the last action, also after a restart. The journal is an `action` record in YudStore, so without the store nothing is changed.
+- A cancelled task ends `files.apply` and `files.undo` between two steps; `left` counts the rest and what was done can be undone. `files.undo` reverses the last action, also after a restart. Asked with an `op`, it reverses every change of the last task that has any, newest first, and leaves changes made without an `op` alone (`NotFromLupa`). The journal is an `action` record in YudStore with that task, so without the store nothing is changed.
 - `edit` swaps every `find` for `text` in text files up to 8 MB, keeping their mode. The new file replaces the old in one exchange (`renameat2 EXCHANGE`) and the old one goes to the trash. Hidden files are skipped, as in `files.read`. `files.read` with `find` returns only the lines that have it and counts them.
 - Trash follows the freedesktop spec per mount (`lib/fs/trash.zig`), and `disk.trash` uses it. A failed trash never becomes a delete.
 - `organize` sorts by `kind`, `extension`, `month` or `project`, after any name rules; it takes one folder, or files of one folder. A rule matches by glob or by a word in the name, and its folder is made in `to`, else beside the files. With rules and no `by`, the rest is left alone. `project` moves a file into the folder whose whole name it mentions; the longest match wins and the rest are skipped.

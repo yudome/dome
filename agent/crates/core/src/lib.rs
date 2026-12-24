@@ -29,9 +29,10 @@ impl Rect {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Out { pub text: String, pub target: Option<Rect>, pub verified: bool }
+pub struct Out { pub text: String, pub target: Option<Rect>, pub verified: bool, pub doubt: bool }
 
-impl Out { pub fn sure(text: impl Into<String>) -> Self { Out { text: text.into(), verified: true, ..Default::default() } } }
+impl Out { pub fn sure(text: impl Into<String>) -> Self { Out { text: text.into(), verified: true, ..Default::default() } }
+    pub fn doubtful(text: impl Into<String>) -> Self { Out { text: text.into(), doubt: true, ..Default::default() } } }
 
 impl<S: Into<String>> From<S> for Out { fn from(s: S) -> Self { Out { text: s.into(), ..Default::default() } } }
 
@@ -188,7 +189,7 @@ pub struct Ctx { pub s: Arc<Shared>, pub cwd: PathBuf, pub from: Front, pub sinc
 pub struct Act { pub tool: String, pub args: serde_json::Value, pub out: String, pub ok: bool, pub verified: bool, pub denied: bool, pub reads: bool, pub at: i64, pub ms: u64 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String>, pub did: Vec<String>, pub read: Vec<String>, pub asks: Vec<String> }
+pub struct Log { pub acts: Vec<Act>, pub used: Vec<u64>, pub leave: Option<String>, pub did: Vec<String>, pub read: Vec<String>, pub asks: Vec<String>, #[serde(default)] pub doubt: Option<String> }
 
 impl Ctx {
     #[allow(clippy::too_many_arguments)]
@@ -197,7 +198,7 @@ impl Ctx {
         let shown = if tool == "clipboard" { serde_json::json!({"do": what}) } else { args.clone() };
         let r = dome_memory::Record {
             kind: "action".into(), app: "lupa".into(), at, title: format!("{tool} {what}").trim().into(), text: shown.to_string().chars().take(2000).collect(),
-            source: format!("act:{}/{n}", self.task), session: self.task.split('/').next().and_then(|s| s.trim_start_matches('s').parse().ok()).unwrap_or(0),
+            source: format!("act:{}/{n}/{tool}", self.task), session: self.task.split('/').next().and_then(|s| s.trim_start_matches('s').parse().ok()).unwrap_or(0),
             body: serde_json::json!({"state": state, "out": if tool == "clipboard" { String::new() } else { out.chars().take(1000).collect() }, "ms": ms, "task": self.task}), ..Default::default()
         };
         if let Err(e) = self.s.mem.add(r).await { eprintln!("memory: {e}") }

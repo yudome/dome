@@ -119,10 +119,10 @@ impl Llm {
         let server = match &self.cfg.local { Some(l) => Some(server::start(l, Some(self.profile.context), &self.web).await?), None => None };
         let (name, env) = (self.cfg.key.clone().unwrap_or_else(|| self.profile.name.into()), self.cfg.key_env.clone().unwrap_or_else(|| key::env_name(self.profile.name).into()));
         let plan = self.profile.adapter == AdapterKind::OpenAIResp && self.cfg.endpoint.is_none();
-        let found = if plan { Some(chatgpt::token(&self.web).await?) } else { tokio::task::spawn_blocking(move || key::find(&name, &env)).await? };
-        if found.is_none() && self.profile.needs_key { return Err(Fault::new(Kind::Key, format!("there is no key for {}", self.profile.name)).into()) }
+        let found = if plan { Ok(chatgpt::token(&self.web).await?) } else { tokio::task::spawn_blocking(move || key::find(&name, &env)).await? };
+        let secret = match found { Ok(s) => s, Err(why) if self.profile.needs_key => return Err(Fault::new(Kind::Key, why).into()), Err(_) => "none".into() };
         let endpoint = server.as_ref().map(|s| s.url.clone()).or_else(|| self.cfg.endpoint.clone()).map(|e| if e.ends_with('/') { e } else { e + "/" });
-        let (adapter, auth) = (self.profile.adapter, AuthData::from_single(found.unwrap_or_else(|| "none".into())));
+        let (adapter, auth) = (self.profile.adapter, AuthData::from_single(secret));
         let c = Client::builder().with_reqwest(self.web.clone()).with_service_target_resolver(ServiceTargetResolver::from_resolver_fn(move |t: ServiceTarget| {
             Ok(ServiceTarget { endpoint: endpoint.clone().map(Endpoint::from_owned).unwrap_or(t.endpoint), auth: auth.clone(), model: ModelIden::new(adapter, t.model.model_name) })
         })).build()?;

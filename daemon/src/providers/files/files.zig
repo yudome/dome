@@ -464,5 +464,5 @@ fn texts(arena: Allocator, args: json.Value, key: []const u8) ![]const []const u
 }
 
 fn outcome(allocator: Allocator, result: service.Outcome) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{{\"undo\":{d},\"done\":{d},\"failed\":{d},\"why\":{f}}}", .{ result.undo, result.done, result.failed.len, std.json.fmt(result.failed[0..@min(shown, result.failed.len)], .{}) });
+	return std.fmt.allocPrint(allocator, "{{\"undo\":{d},\"done\":{d},\"left\":{d},\"failed\":{d},\"why\":{f}}}", .{ result.undo, result.done, result.left, result.failed.len, std.json.fmt(result.failed[0..@min(shown, result.failed.len)], .{}) });
 }

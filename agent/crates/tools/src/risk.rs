@@ -1,15 +1,6 @@
 use crate::observe;
 use dome_core::{Ctx, Result, agent::DENIED};
 
-const READ_ONLY: &[&str] = &["ls", "cat", "head", "tail", "wc", "grep", "rg", "fd", "file", "stat", "du", "df", "pwd",
-    "echo", "date", "which", "uname", "whoami", "free", "uptime", "lsblk", "ps", "pgrep", "realpath", "basename", "dirname", "tree"];
-
-fn read_only(cmd: &str) -> bool {
-    let first = cmd.split_whitespace().next().unwrap_or("");
-    READ_ONLY.contains(&first) && !cmd.contains(['>', ';', '&', '`', '$', '(', '\n']) &&
-        cmd.split('|').all(|p| p.split_whitespace().next().is_some_and(|w| READ_ONLY.contains(&w)))
-}
-
 const RISKY: &[&str] = &["delete", "remove", "erase", "discard", "empty trash", "format", "uninstall", "reset", "overwrite", "replace", "send", "submit", "publish", "post", "share", "pay", "buy", "purchase", "order", "checkout", "subscribe", "deactivate", "close account", "transfer", "sign out", "log out", "shut down", "power off", "restart", "don t save", "without saving", "leave anyway", "close anyway", "quit anyway", "leave page", "leave site",
     "eliminar", "borrar", "quitar", "vaciar", "descartar", "desinstalar", "restablecer", "sobrescribir", "reemplazar", "enviar", "publicar", "compartir", "pagar", "comprar", "pedir", "transferir", "cerrar sesión", "apagar", "reiniciar", "no guardar", "sin guardar", "salir de todos modos", "cerrar de todos modos"];
 const LOSES: &[&str] = &["leave", "salir", "abandonar"];
@@ -19,6 +10,22 @@ const CHATS: &[&str] = &["whatsapp", "telegram", "signal", "discord", "vesktop",
 const SENDS: &[&str] = &["send", "message", "reply", "enviar", "mensaje"];
 
 pub fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
+
+pub const ADDED: &str = "\n\n(What follows was added, the user did not write it)";
+
+pub struct Said { words: Vec<String>, run: String }
+
+pub fn said(cx: &Ctx) -> Said {
+    let words: Vec<String> = cx.log.lock().unwrap().asks.iter().flat_map(|a| words(a.split(ADDED).next().unwrap_or(""))).collect();
+    Said { run: words.concat(), words }
+}
+
+impl Said {
+    pub fn has(&self, w: &str) -> bool {
+        let is = |w: &str| self.words.iter().any(|s| s == w);
+        is(w) || w.chars().count() >= 4 && self.run.contains(w) || ["s", "es"].iter().filter_map(|e| w.strip_suffix(e)).any(is)
+    }
+}
 
 fn has(words: &[String], term: &str) -> bool { let t: Vec<&str> = term.split(' ').collect(); words.windows(t.len()).any(|w| w == t) }
 
@@ -74,36 +81,40 @@ pub async fn click(cx: &Ctx, w: &str, at: (i32, i32), to: Option<(i32, i32)>) ->
 
 fn parts(combo: &str) -> Vec<String> { combo.to_lowercase().split('+').map(|k| k.trim().to_string()).collect() }
 
-fn enters(last: &str) -> bool { matches!(last, "return" | "enter" | "kp_enter") }
+fn ctrl(keys: &[String]) -> bool { keys.iter().any(|k| k.starts_with("ctrl") || k.starts_with("control")) }
+
+fn enters(keys: &[String]) -> bool { keys.iter().any(|k| matches!(k.as_str(), "return" | "ret" | "enter" | "kp_enter" | "linefeed") || ctrl(keys) && matches!(k.as_str(), "j" | "m")) }
+
+fn presses(keys: &[String]) -> bool { keys.split_last().is_some_and(|(k, held)| matches!(k.as_str(), "space" | "spc" | "kp_space") && held.iter().all(|h| h.starts_with("shift"))) }
 
 fn deletes(last: &str) -> bool { matches!(last, "delete" | "del") }
 
 pub fn guarded(combo: &str) -> bool {
     let keys = parts(combo);
     let last = keys.last().map(String::as_str).unwrap_or("");
-    deletes(last) || enters(last) || last == "d" && keys.iter().any(|k| k == "ctrl" || k == "control")
+    deletes(last) || enters(&keys) || presses(&keys) || last == "d" && ctrl(&keys)
 }
 
 pub async fn key(cx: &Ctx, w: &str, combo: &str) -> Result<()> {
     if !guarded(combo) { return Ok(()) }
     let keys = parts(combo);
     let last = keys.last().map(String::as_str).unwrap_or("");
-    let enter = enters(last);
+    let enter = enters(&keys);
     let v = view(cx, w).await?;
     let term = terminal(&v.win.class);
     if enter && term { return ask(cx, format!("Run what is typed in {}?", v.win.class), &[]).await }
     if term { return Ok(()) }
     if deletes(last) { return ask(cx, format!("Press {combo} in {}? It can delete what is selected.", name(&v.win)), &["delete"]).await }
     let near: Vec<&str> = v.els.iter().filter(|e| risky(&e.label)).map(|e| e.label.as_str()).take(3).collect();
-    if enter && !near.is_empty() { return ask(cx, format!("Press {combo} in {}? It shows {}.", name(&v.win), near.join(", ")), &near.iter().flat_map(|n| terms(n)).collect::<Vec<_>>()).await }
+    if (enter || presses(&keys)) && !near.is_empty() { return ask(cx, format!("Press {combo} in {}? It shows {}.", name(&v.win), near.join(", ")), &near.iter().flat_map(|n| terms(n)).collect::<Vec<_>>()).await }
     if enter && chat(&v.win) && !keys.iter().any(|k| k == "shift") { return ask(cx, format!("Press {combo} in {}? It can send what is typed.", name(&v.win)), SENDS).await }
     Ok(())
 }
 
 pub async fn text(cx: &Ctx, w: &str, text: &str, enter: bool) -> Result<()> {
-    if !enter && !text.contains('\n') { return Ok(()) }
+    if !enter && !text.contains(['\n', '\r']) { return Ok(()) }
     let v = view(cx, w).await?;
-    if terminal(&v.win.class) { return if read_only(text.trim()) { Ok(()) } else { ask(cx, format!("Run `{}` in {}?", text.trim(), v.win.class), &[]).await } }
+    if terminal(&v.win.class) { return if text.trim().is_empty() { key(cx, w, "Return").await } else { ask(cx, format!("Run `{}` in {}?", text.trim(), v.win.class), &[]).await } }
     if chat(&v.win) { return ask(cx, format!("Send {:?} in {}?", text.trim(), name(&v.win)), SENDS).await }
     if enter { key(cx, w, "Return").await } else { Ok(()) }
 }
@@ -115,6 +126,32 @@ mod tests {
     fn what_the_request_forbids_is_seen() {
         for (ask, term) in [("Save it as a draft. Do not submit it.", "submit"), ("stop there and don't pay", "pay"), ("write it without sending", "send"), ("Never delete it", "delete")] { assert!(forbids(ask, term), "{ask}") }
         for (ask, term) in [("Do not archive it. Then send it", "send"), ("don't forget to send it", "send"), ("submit it", "submit")] { assert!(!forbids(ask, term), "{ask}") }
+    }
+
+    struct Shows(&'static str, &'static str);
+    impl dome_core::Screen for Shows {
+        fn windows(&self) -> futures::future::BoxFuture<'_, Result<Vec<dome_core::Window>>> { Box::pin(async { Ok(vec![]) }) }
+        fn find<'a>(&'a self, _: &'a str) -> futures::future::BoxFuture<'a, Result<dome_core::Window>> { Box::pin(async { anyhow::bail!("none") }) }
+        fn look<'a>(&'a self, w: Option<&'a str>) -> futures::future::BoxFuture<'a, Result<dome_core::View>> {
+            let els = vec![dome_core::Element { id: 1, kind: "btn".into(), label: self.1.into(), at: Default::default(), sure: 1.0, changed: false }];
+            Box::pin(async move { Ok(dome_core::View { frame: 1, win: dome_core::Window { id: w.unwrap().into(), class: self.0.into(), ..Default::default() }, els, changed: false }) })
+        }
+    }
+
+    #[tokio::test]
+    async fn every_line_run_in_a_terminal_asks_and_space_only_near_a_risky_button() {
+        let _one = observe::tests::ONE.lock().await;
+        for (class, label, free, asks) in [("foot", "Delete", ["space", "ctrl+c", "j"], ["Return", "ctrl+j", "Ctrl+m"]), ("app", "Delete", ["ctrl+space", "ctrl+d", "m"], ["space", "shift+space", "Return+shift"]), ("app", "Open", ["space", "Return", "ctrl+j"], ["Delete", "shift+Delete", "del"])] {
+            let cx = crate::testing::answering("shows", false);
+            let mut s = std::sync::Arc::try_unwrap(cx.s).ok().unwrap();
+            s.screen = Some(std::sync::Arc::new(Shows(class, label)));
+            let (cx, w) = (Ctx { s: std::sync::Arc::new(s), cwd: cx.cwd, from: cx.from, since: cx.since, task: cx.task, private: false, log: cx.log }, format!("0x{class}{label}"));
+            for k in free { assert!(key(&cx, &w, k).await.is_ok(), "{k} in {class} with {label}") }
+            for k in asks { assert!(key(&cx, &w, k).await.is_err(), "{k} in {class} with {label}") }
+            if class != "foot" { continue }
+            for t in ["ls", "fd . -x rm", "rg --pre sh x", "tree -o a", ""] { assert!(text(&cx, &w, t, true).await.is_err(), "{t}") }
+            assert!(text(&cx, &w, "ls", false).await.is_ok(), "typed, not run");
+        }
     }
 
     #[test]

@@ -229,10 +229,11 @@ impl Daemon {
         let cx = Ctx { s: self.s.clone(), cwd: a.cwd.clone().unwrap_or_else(home), from: a.from, since, task, private: a.local, log: Default::default() };
         if cx.stopped() { return Ok(Done { text: String::new(), end: End::Cancelled, usage: Usage::default() }) }
         let private = a.local || self.cfg.only_local;
+        let offered = std::mem::take(&mut self.prev.lock().unwrap().offered);
         if let Some(done) = self.taught(&cx, &mut h, &a.text).await { return Ok(done) }
         if let Some(name) = direct::focus(&a.text) && let Some(w) = dome_tools::named(&cx, &name).await && let Some(done) = self.direct(&cx, &mut h, &a.text, direct::focused(w)).await { return Ok(done) }
         if let Some(d) = direct::read(&a.text) && let Some(done) = self.direct(&cx, &mut h, &a.text, d).await { return Ok(done) }
-        let (tried, note) = match self.replay(&cx, &mut h, &a.text, row).await { recall::Replay::Done(d) => return Ok(d), recall::Replay::Failed(n) => (true, n), recall::Replay::None => (false, String::new()) };
+        let (tried, note) = match self.replay(&cx, &mut h, &a.text, row, offered).await { recall::Replay::Done(d) => return Ok(d), recall::Replay::Failed(n) => (true, n), recall::Replay::None => (false, String::new()) };
         let model = if private { self.agent.model.pick(true)? } else { self.agent.model.pick(false).unwrap_or_else(|_| self.agent.model.clone()) };
         if !model.local() && self.budget.day_tokens > 0 && self.spend.today().total() >= self.budget.day_tokens {
             let text = "Today's token budget is used up. Raise budget.day_tokens or use a local model.".to_string();

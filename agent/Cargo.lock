@@ -577,6 +577,7 @@ dependencies = [
  "dome-core",
  "dome-memory",
  "futures",
+ "libc",
  "schemars 1.2.3",
  "serde",
  "serde_json",

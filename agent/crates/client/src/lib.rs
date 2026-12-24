@@ -5,7 +5,7 @@ pub use catalog::{Arg, Catalog, Command, Kind};
 pub use watch::Watch;
 
 use serde_json::{Value, json};
-use std::{fmt, path::PathBuf, time::Duration};
+use std::{fmt, path::PathBuf, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::{UnixStream, unix::{OwnedReadHalf, OwnedWriteHalf}}, time::timeout};
 
 const TRIES: usize = 3;
@@ -39,7 +39,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Reply { Value(Value), Acknowledged }
 
 #[derive(Clone, Debug)]
-pub struct Client { pub sock: PathBuf, pub connect: Duration, pub answer: Duration }
+pub struct Client { pub sock: PathBuf, pub connect: Duration, pub answer: Duration, pub longest: Duration }
 
 pub(crate) struct Lines { r: BufReader<OwnedReadHalf>, buf: Vec<u8> }
 
@@ -56,7 +56,7 @@ impl Lines {
 pub(crate) async fn send(w: &mut OwnedWriteHalf, v: &Value) -> std::io::Result<()> { w.write_all(format!("{v}\n").as_bytes()).await }
 
 impl Client {
-    pub fn new(sock: PathBuf) -> Self { Client { sock, connect: Duration::from_secs(2), answer: Duration::from_secs(10) } }
+    pub fn new(sock: PathBuf) -> Self { Client { sock, connect: Duration::from_secs(2), answer: Duration::from_secs(10), longest: Duration::from_secs(30 * 60) } }
 
     pub(crate) async fn dial(&self) -> Result<(Lines, OwnedWriteHalf)> {
         let s = timeout(self.connect, UnixStream::connect(&self.sock)).await
@@ -126,15 +126,17 @@ impl Client {
         cmd.check(args)?;
         let wait = (self.answer.as_millis() as u64).saturating_sub(500).max(100);
         let v = json!({"id": op.id, "task": op.task, "target": op.at.target, "generation": op.at.generation, "confirmedMs": op.confirmed_ms, "waitMs": wait});
-        let mut last = Error::Unknown("no answer".into());
-        for turn in 0..TRIES {
+        let (mut last, mut turn, start) = (Error::Unknown("no answer".into()), 0, Instant::now());
+        while turn < TRIES {
             if turn > 0 { tokio::time::sleep(Duration::from_millis(200)).await }
             match self.request(&cmd.target, &cmd.method, args, Some(&v)).await {
                 Err(Error::Unknown(e)) => last = Error::Unknown(e),
                 Err(Error::Unavailable(_)) if turn > 0 => {}
+                Err(Error::Refused(e)) if e == "StillRunning" && start.elapsed() < self.longest => { last = Error::Unknown(e); turn = 0 }
                 Err(Error::Refused(e)) if e == "StillRunning" || e == "ReplyNotKept" || (turn > 0 && e == "TargetChanged") => last = Error::Unknown(e),
                 r => return r,
             }
+            turn += 1;
         }
         Err(last)
     }

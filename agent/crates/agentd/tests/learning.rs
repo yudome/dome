@@ -87,9 +87,14 @@ async fn an_interrupted_turn_comes_back_as_unfinished_and_nothing_runs() {
     let mem = Store::ram();
     let now = dome_memory::now_ms() as u64;
     mem.add(dome_memory::Record { kind: "message".into(), session: now, source: format!("turn:s{now}/4"), text: "tidy up".into(), body: json!({"from":"voice","end":""}), ..Default::default() }).await.unwrap();
+    for (n, turn, tool, path, state, out) in [(0, 4, "execute", "/x", "running", ""), (0, 4, "files", "/a", "verified", ""), (1, 4, "files", "/b", "failed", "NotFound"), (2, 4, "files", "/c", "failed", "the outcome is unknown (StillRunning)"), (3, 4, "files", "/d", "running", ""), (0, 3, "files", "/e", "verified", "")] {
+        mem.add(dome_memory::Record { kind: "action".into(), app: "lupa".into(), session: now, at: now as i64 + n, source: format!("act:s{now}/{turn}/{n}/{tool}"), title: format!("{tool} move"), text: json!({"do":"move","paths":[path],"to":"/z"}).to_string(),
+            body: json!({"state": state, "out": out, "task": format!("s{now}/{turn}")}), ..Default::default() }).await.unwrap();
+    }
     let w = world(mem.clone(), vec![say("ok")], true);
     w.d.resume(None).await;
     let Some(Event::Session { session, turns }) = w.d.subscribe().0.into_iter().next() else { panic!() };
+    assert_eq!(turns[0].reply, "This stopped before it finished. Done: move /a to /z. Not sure, look before doing it again: move /c to /z; move /d to /z. Say continue to go on.");
     assert_eq!((session, turns.len(), turns[0].id, turns[0].end), (format!("s{now}"), 1, 4, Some(End::Failed)));
     assert!(w.files.did.lock().unwrap().is_empty() && w.calls() == 0);
     w.ask("continue").await;
@@ -103,6 +108,17 @@ async fn continue_after_finished_work_starts_nothing() {
     for t in ["continue", "tidy the desk", "continue"] { w.ask(t).await; }
     let told: Vec<usize> = w.model.1.lock().unwrap().iter().map(|p| p.matches("Nothing was left unfinished").count()).collect();
     assert_eq!((told[0], *told.last().unwrap()), (1, 1));
+}
+
+#[tokio::test]
+async fn her_notes_are_told_apart_from_what_the_user_prefers() {
+    let w = world(Store::ram(), vec![say("ok")], true);
+    w.mem.note("lesson", "kitty paste", "", "ctrl+shift+v", false).await.unwrap();
+    w.mem.note("preference", "kitty font", "", "big letters", false).await.unwrap();
+    w.ask("paste in kitty with a font").await;
+    let p = w.model.1.lock().unwrap()[0].clone();
+    let at = |t: &str| p.find(t).unwrap_or_else(|| panic!("{t}: {p}"));
+    assert!(at("did not write it") < at("What the user prefers") && at("What the user prefers") < at("big letters") && at("big letters") < at("Your own notes") && at("Your own notes") < at("lesson kitty paste"), "{p}");
 }
 
 #[tokio::test]
@@ -199,8 +215,24 @@ async fn two_equally_good_habits_are_asked_about_and_neither_runs() {
         mem.learn("move the pdfs from downloads to bills", &steps("/a"), "/h", t).await.unwrap();
         mem.learn("move the pdfs from the downloads folder to bills", &steps("/b"), "/h", t).await.unwrap();
     }
-    let w = world(mem, vec![], true);
+    let w = world(mem, vec![say("Which of what?")], true);
     let told = w.ask("mueve los pdf de descargas a bills").await;
     assert!(told.starts_with("Which one do you mean?") && told.contains("/a") && told.contains("/b"), "{told}");
     assert_eq!((w.calls(), w.files.did.lock().unwrap().len()), (0, 0));
+    let second = if told.find("/a") < told.find("/b") { "/b" } else { "/a" };
+    w.ask("the second").await;
+    assert_eq!(w.calls(), 0, "a pick from her own list needs no model");
+    assert_eq!(w.files.did.lock().unwrap().iter().map(|a| a["to"].as_str().unwrap().to_string()).collect::<Vec<_>>(), [second]);
+    w.ask("the second").await;
+    assert_eq!((w.calls(), w.files.did.lock().unwrap().len()), (1, 1), "an old list is not picked from");
+    assert!(w.model.1.lock().unwrap()[0].contains("You asked nothing before this"));
+}
+
+#[tokio::test]
+async fn a_bare_answer_is_tied_to_the_question_and_never_learned() {
+    let w = world(Store::ram(), vec![say("There are a.pdf and b.pdf. Which one?"), mv("/a"), say("Moved.")], true);
+    w.ask("move the pdf to a").await;
+    w.ask("the first").await;
+    assert!(w.model.1.lock().unwrap()[1].contains("This answers your last question"));
+    assert!(w.mem.list(Find { kinds: &["experience"], limit: 9, ..Default::default() }).await.unwrap().is_empty());
 }

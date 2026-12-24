@@ -124,6 +124,21 @@ async fn a_lost_answer_is_asked_for_again_under_the_same_id() {
 }
 
 #[tokio::test]
+async fn a_long_operation_is_waited_for_while_it_runs_and_not_for_ever() {
+    let d = tempfile::tempdir().unwrap();
+    let op = Op { id: "s/1/1".into(), task: "s/1".into(), at: Prepared { target: "host".into(), generation: 1, confirm: true, reads: false, blocked: "".into() }, confirmed_ms: 1 };
+    let (cat, args) = (catalog(), json!({"paths":["a"],"confirm":true}));
+    let running = || vec![r#"{"ok":false,"error":"StillRunning"}"#.to_string()];
+    let sock = d.path().join("s");
+    serve(&sock, move |n, _| if n < 5 { running() } else { vec![r#"{"ok":true,"result":{"freed":3}}"#.into()] });
+    assert_eq!(client(&sock).act(&cat.commands["disk.clean"], &args, &op).await, Ok(Reply::Value(json!({"freed":3}))));
+    let sock = d.path().join("t");
+    serve(&sock, move |_, _| running());
+    let short = Client { longest: Duration::from_millis(500), ..client(&sock) };
+    assert_eq!(short.act(&cat.commands["disk.clean"], &args, &op).await, Err(Error::Unknown("StillRunning".into())));
+}
+
+#[tokio::test]
 async fn watch_applies_deltas_and_resyncs_on_a_gap() {
     let d = tempfile::tempdir().unwrap();
     let sock = d.path().join("s");

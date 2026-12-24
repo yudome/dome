@@ -66,12 +66,15 @@ pub struct Undo(Arc<Client>);
 impl Undo { pub fn new(sock: PathBuf) -> Self { Undo(Arc::new(Client::new(sock))) } }
 
 impl DynTool for Undo {
-    fn spec(&self) -> Spec { Spec { name: "undo".into(), desc: "Take back the last file change, or one by its number.".into(), schema: json!({"type":"object","properties":{"id":{"type":"integer"}}}) } }
-    fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
+    fn spec(&self) -> Spec { Spec { name: "undo".into(), desc: "Take back every file change of the last request that made any, all in one call.".into(), schema: json!({"type":"object","properties":{}}) } }
+    fn prepare(&self, _: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
         let (client, cx) = (self.0.clone(), cx.clone());
-        let args = args["id"].as_i64().map_or(json!({}), |id| json!({"id": id}));
-        Ok((Tier::Auto, "undoing".into(), Box::pin(async move { Ok(match value(&client, &cx, "files.undo", args, None).await? { Some(v) => outcome("undid", &v), None => DENIED.into() }.into()) })))
+        Ok((Tier::Auto, "undoing".into(), Box::pin(async move { Ok(match value(&client, &cx, "files.undo", json!({}), None).await.map_err(foreign)? { Some(v) => outcome("undid", &v), None => DENIED.into() }.into()) })))
     }
+}
+
+fn foreign(e: anyhow::Error) -> anyhow::Error {
+    if e.to_string().ends_with("NotFromLupa") { anyhow::anyhow!("the last file change was not made by Lupa, so it was left alone") } else { e }
 }
 
 pub fn full(cx: &Ctx, s: &str) -> String {
@@ -99,6 +102,7 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         m.remove("paths");
         m.insert("to".into(), to);
     }
+    anyhow::ensure!(a.r#do != "file" || !m.contains_key("paths"), "nothing was made: the path of a new file goes in to, its words in text");
     if a.r#do == "folder" && let Some(Value::String(name)) = m.remove("name") && let Some(to) = m.get("to").and_then(Value::as_str) {
         let to = std::path::Path::new(to);
         if !to.ends_with(&name) { let to = to.join(name).display().to_string(); m.insert("to".into(), to.into()); }
@@ -157,12 +161,17 @@ async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: boo
     let swap = (args["find"].as_str().unwrap_or("").to_string(), args["text"].as_str().unwrap_or("").to_string());
     let Some(plan) = value(client, cx, "files.plan", args, None).await? else { return Ok(DENIED.into()) };
     let shown = describe(cx, what, &plan);
-    if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) { return Ok(shown.into()) }
+    if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) {
+        anyhow::ensure!(preview || what == "folder", "{shown}");
+        return Ok(shown.into())
+    }
     let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(if what == "edit" { swaps(cx, &swap.0, &swap.1, &plan) } else if what == "delete" { format!("{shown}? This cannot be undone.") } else { format!("{shown}?") })).await?;
     let Some(done) = done else { return Ok(DENIED.into()) };
     let left = if plan["skipped"].as_u64().unwrap_or(0) > 0 { format!("; {}", reasons("skipped", &plan)) } else { String::new() };
     let text = format!("{}{left}", outcome(&format!("{what}:"), &done));
-    Ok(if done["failed"].as_u64().unwrap_or(0) == 0 && done["done"].as_u64().unwrap_or(0) > 0 { Out::sure(text) } else { text.into() })
+    let (went, failed) = (done["done"].as_u64().unwrap_or(0), done["failed"].as_u64().unwrap_or(0));
+    anyhow::ensure!(went > 0, "{text}");
+    Ok(if failed == 0 && done["left"].as_u64().unwrap_or(0) == 0 { Out::sure(text) } else { Out::doubtful(text) })
 }
 
 fn swaps(cx: &Ctx, find: &str, text: &str, plan: &Value) -> String {
@@ -193,6 +202,7 @@ fn reasons(key: &str, v: &Value) -> String {
 fn outcome(what: &str, v: &Value) -> String {
     let mut s = if what == "undid" { format!("undid {} change{}", v["done"], if v["done"] == 1 { "" } else { "s" }) } else { format!("{what} {} done", v["done"]) };
     if what == "trash:" && v["done"].as_u64().unwrap_or(0) > 0 { s += ", now in the trash, where it can be restored" }
+    if v["left"].as_u64().unwrap_or(0) > 0 { s += &format!(", stopped with {} left", v["left"]) }
     if v["failed"].as_u64().unwrap_or(0) > 0 { format!("{s}, {}", reasons("failed", v)) } else { s }
 }
 
@@ -234,6 +244,13 @@ mod tests {
         assert!(swaps(&crate::testing::cx("swaps"), &"x".repeat(900), "", &plan).contains("(900 characters)"));
     }
 
+    #[test]
+    fn an_undo_tells_what_was_left_and_what_was_not_hers() {
+        assert_eq!(outcome("undid", &json!({"done":2,"left":1,"failed":0})), "undid 2 changes, stopped with 1 left");
+        assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: NotFromLupa")).to_string(), "the last file change was not made by Lupa, so it was left alone");
+        assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: Locked")).to_string(), "yudaemond refused: Locked");
+    }
+
     #[tokio::test]
     async fn a_risky_change_shows_its_preview_and_a_denied_one_is_never_applied() {
         let d = tempfile::tempdir().unwrap();
@@ -245,6 +262,7 @@ mod tests {
         let go = |cx: Ctx, v: Value| { let r = t.prepare(v, &cx).unwrap().2; async move { r.await.unwrap().text } };
         let no = crate::testing::answering("files-no", false);
         assert_eq!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x"})).await, DENIED);
+        assert!(t.prepare(json!({"do":"file","paths":["/a/total.txt"],"to":"345"}), &no).unwrap().2.await.unwrap_err().to_string().contains("goes in to"));
         assert!(go(no.clone(), json!({"do":"move","paths":["*.pdf"],"to":"/mnt/x","preview":true})).await.starts_with("move 2 into /mnt/x 2 (such as /a/b.pdf)"));
         assert_eq!(go(no.clone(), json!({"do":"delete","paths":["b.pdf"]})).await, DENIED);
         assert!(go(no.clone(), json!({"do":"delete","paths":["b.pdf"],"preview":true})).await.starts_with("delete 2 for good (/a/b.pdf, …)"));

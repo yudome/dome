@@ -46,6 +46,19 @@ pub const Op = struct {
 	fingerprint: u64,
 };
 
+pub const Current = struct {
+	ctx: *anyopaque,
+	task: []const u8,
+	cut: *const fn (ctx: *anyopaque, task: []const u8) bool,
+};
+
+pub threadlocal var current: ?Current = null;
+
+pub fn stopped() bool {
+	const now = current orelse return false;
+	return now.cut(now.ctx, now.task);
+}
+
 const Entry = struct {
 	id: []u8,
 	task: []u8,
@@ -141,7 +154,16 @@ pub const Actions = struct {
 			defer self.mutex.unlock(self.io);
 			if (self.isCancelled(op.task)) return error.Cancelled;
 		}
+		current = .{ .ctx = self, .task = op.task, .cut = cut };
+		defer current = null;
 		return runner.run(runner.ctx, allocator);
+	}
+
+	fn cut(ctx: *anyopaque, task: []const u8) bool {
+		const self: *Actions = @ptrCast(@alignCast(ctx));
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return self.isCancelled(task);
 	}
 
 	pub fn cancel(self: *Actions, task: []const u8) void {
@@ -352,6 +374,29 @@ test "a cancelled task drops what waits and refuses what arrives late" {
 	late.go();
 	try late.result;
 	try std.testing.expectEqualStrings("cll", bench.log[0..bench.len.load(.monotonic)]);
+}
+
+test "a running action learns that its task was cancelled" {
+	const Long = struct {
+		actions: *Actions,
+		before: bool = true,
+		after: bool = false,
+
+		fn run(ctx: *anyopaque, allocator: Allocator) anyerror![]u8 {
+			const self: *@This() = @ptrCast(@alignCast(ctx));
+			self.before = stopped();
+			self.actions.cancel(current.?.task);
+			self.after = stopped();
+			return allocator.dupe(u8, "{}");
+		}
+	};
+	var bench: Bench = .{};
+	var actions = bench.actions();
+	defer actions.deinit();
+	var long: Long = .{ .actions = &actions };
+	std.testing.allocator.free(try actions.execute(testOp("1", "host"), .{ .ctx = &long, .run = Long.run }, std.testing.allocator));
+	try std.testing.expect(!long.before and long.after);
+	try std.testing.expect(current == null and !stopped());
 }
 
 test "a lost, taken, locked or changed target and a stale approval never run" {

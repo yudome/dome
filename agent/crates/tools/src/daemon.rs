@@ -255,10 +255,10 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
     Ok(match perform(client, cx, &a.action, args, None).await? {
         Done::Reply(Reply::Acknowledged) if let Some(now) = took(client, cx, &a.action, &want).await => Out::sure(now),
         Done::Denied => DENIED.into(),
-        Done::Reply(Reply::Value(v)) if v["closed"].is_boolean() => { let t = &v["title"]; if v["closed"] == true { Out::sure(format!("done: {t} is closed")) } else { format!("{t} was asked to close but is still open; it may be asking something, look at it").into() } }
+        Done::Reply(Reply::Value(v)) if v["closed"].is_boolean() => { let t = &v["title"]; if v["closed"] == true { Out::sure(format!("done: {t} is closed")) } else { Out::doubtful(format!("{t} was asked to close but is still open; it may be asking something, look at it")) } }
         Done::Reply(Reply::Value(mut v)) => { if windows { ids::each(&mut v, &|s| Ok(ids::short(s)))? } Out::sure(v.to_string()) }
         Done::Reply(Reply::Acknowledged) if a.action.starts_with("screenshot.") => "taken for the user; you do not get to see it. To read a window yourself use observe.".into(),
-        Done::Reply(Reply::Acknowledged) => "yudaemond accepted the command. That does not show it took effect: check before saying it is done.".into(),
+        Done::Reply(Reply::Acknowledged) => Out::doubtful("yudaemond accepted the command. That does not show it took effect: check before saying it is done."),
     })
 }
 

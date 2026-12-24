@@ -110,7 +110,7 @@ async fn the_day_budget_stops_remote_models_only() {
 #[test]
 fn the_example_config_still_loads() {
     let c: agentd::config::Config = toml::from_str(include_str!("../../../config/agent.toml")).unwrap();
-    assert!(!c.session.shell && !c.session.only_local);
+    assert!(c.session.shell && !c.session.only_local);
     Models::new(c.model, c.models, false).unwrap();
 }
 

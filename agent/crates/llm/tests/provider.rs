@@ -195,7 +195,8 @@ async fn a_missing_key_is_said_before_anything_is_sent() {
         let r = go(Config { key_env: Some("LUPA_TEST_NONE".into()), ..with_key(p, &url) }).await;
         if p.profile().needs_key {
             let f = kind(r);
-            assert_eq!((f.kind, f.detail, seen.lock().unwrap().len()), (Kind::Key, format!("there is no key for {}", p.profile().name), 0));
+            assert_eq!((f.kind, seen.lock().unwrap().len()), (Kind::Key, 0));
+            assert!(f.detail.contains("no key called lupa-test-none") && f.detail.contains("$LUPA_TEST_NONE"), "{}", f.detail);
         } else { assert_eq!(r.unwrap().text, "hi") }
     }
 }

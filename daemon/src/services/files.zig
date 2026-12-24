@@ -1,4 +1,5 @@
 const std = @import("std");
+const actions = @import("actions.zig");
 const exec = @import("../lib/sys/exec.zig");
 const fmt = @import("../lib/text/fmt.zig");
 const guardmod = @import("../lib/fs/guard.zig");
@@ -80,9 +81,9 @@ pub const Plan = struct {
 	}
 };
 
-pub const Outcome = struct { undo: u64 = 0, done: usize = 0, failed: []const Note = &.{} };
+pub const Outcome = struct { undo: u64 = 0, done: usize = 0, left: usize = 0, failed: []const Note = &.{} };
 
-const Journal = struct { state: []const u8, items: []const Change };
+const Journal = struct { state: []const u8, task: []const u8 = "", items: []const Change };
 
 pub const Files = struct {
 	allocator: Allocator,
@@ -157,11 +158,16 @@ pub const Files = struct {
 
 		const changes = try arena.alloc(Change, chosen.steps.items.len);
 		for (chosen.steps.items, changes) |step, *change| change.* = step.change;
-		const record = try self.write(store, arena, 0, chosen.action, if (chosen.action == .delete) "deleting" else "running", changes);
+		const record = try self.write(store, arena, 0, chosen.action, asker(), if (chosen.action == .delete) "deleting" else "running", changes);
 
 		var done: std.ArrayList(Change) = .empty;
 		var failed: std.ArrayList(Note) = .empty;
-		for (chosen.steps.items) |step| {
+		var left: usize = 0;
+		for (chosen.steps.items, 0..) |step, index| {
+			if (actions.stopped()) {
+				left = chosen.steps.items.len - index;
+				break;
+			}
 			var temp: std.heap.ArenaAllocator = .init(self.allocator);
 			defer temp.deinit();
 			const change = self.run(step, temp.allocator()) catch |err| {
@@ -171,8 +177,8 @@ pub const Files = struct {
 			};
 			try done.append(arena, change);
 		}
-		_ = try self.write(store, arena, record, chosen.action, if (done.items.len == 0) "failed" else if (chosen.action == .delete) "deleted" else "done", done.items);
-		return .{ .undo = if (done.items.len > 0 and chosen.action != .delete) record else 0, .done = done.items.len, .failed = failed.items };
+		_ = try self.write(store, arena, record, chosen.action, asker(), if (done.items.len == 0) "failed" else if (chosen.action == .delete) "deleted" else "done", done.items);
+		return .{ .undo = if (done.items.len > 0 and chosen.action != .delete) record else 0, .done = done.items.len, .left = left, .failed = failed.items };
 	}
 
 	fn run(self: *Files, step: Step, arena: Allocator) !Change {
@@ -287,25 +293,54 @@ pub const Files = struct {
 		const store = self.store orelse return error.MemoryUnavailable;
 		const view = store.view();
 		defer view.release();
-		const record = if (wanted != 0) try view.get(wanted) orelse return error.NothingToUndo else blk: {
-			for (try view.timeline(arena, .{ .kinds = .initOne(.action), .app = "files", .limit = storemod.max_results })) |candidate| {
-				if (!std.mem.eql(u8, candidate.app, "files")) continue;
-				const state = (try read(arena, candidate)).state;
-				if (std.mem.eql(u8, state, "done") or std.mem.eql(u8, state, "running")) break :blk candidate;
+		if (wanted != 0) {
+			const record = try view.get(wanted) orelse return error.NothingToUndo;
+			if (record.kind != .action or !std.mem.eql(u8, record.app, "files")) return error.NothingToUndo;
+			return self.takeBack(store, record, try read(arena, record), arena);
+		}
+		const mine = asker();
+		var task: []const u8 = "";
+		var other = false;
+		var total: Outcome = .{};
+		var failed: std.ArrayList(Note) = .empty;
+		for (try view.timeline(arena, .{ .kinds = .initOne(.action), .app = "files", .limit = storemod.max_results })) |record| {
+			if (!std.mem.eql(u8, record.app, "files")) continue;
+			const journal = try read(arena, record);
+			if (!std.mem.eql(u8, journal.state, "done") and !std.mem.eql(u8, journal.state, "running")) continue;
+			if (mine.len == 0) return self.takeBack(store, record, journal, arena);
+			if (journal.task.len == 0) {
+				other = true;
+				continue;
 			}
-			return error.NothingToUndo;
-		};
-		if (record.kind != .action or !std.mem.eql(u8, record.app, "files")) return error.NothingToUndo;
-		const journal = try read(arena, record);
-		if (journal.items.len == 0) return error.NothingToUndo;
+			if (task.len == 0) task = journal.task;
+			if (!std.mem.eql(u8, task, journal.task)) continue;
+			const one = try self.takeBack(store, record, journal, arena);
+			total.undo = one.undo;
+			total.done += one.done;
+			total.left += one.left;
+			try failed.appendSlice(arena, one.failed);
+			if (one.left > 0) break;
+		}
+		if (task.len == 0) return if (other) error.NotFromLupa else error.NothingToUndo;
+		total.failed = failed.items;
+		return total;
+	}
 
+	fn takeBack(self: *Files, store: *storemod.Store, record: storemod.Record, journal: Journal, arena: Allocator) !Outcome {
+		if (journal.items.len == 0) return error.NothingToUndo;
 		var left: std.ArrayList(Change) = .empty;
 		var failed: std.ArrayList(Note) = .empty;
 		var done: usize = 0;
+		var kept: usize = 0;
 		var at = journal.items.len;
 		while (at > 0) {
 			at -= 1;
 			const change = journal.items[at];
+			if (kept > 0 or actions.stopped()) {
+				try left.insert(arena, 0, change);
+				kept += 1;
+				continue;
+			}
 			var temp: std.heap.ArenaAllocator = .init(self.allocator);
 			defer temp.deinit();
 			self.reverse(change, temp.allocator()) catch |err| {
@@ -316,8 +351,8 @@ pub const Files = struct {
 			done += 1;
 		}
 		const action = std.meta.stringToEnum(Action, record.title) orelse return error.NothingToUndo;
-		_ = try self.write(store, arena, record.id, action, if (left.items.len == 0 or done == 0) "undone" else "partly undone", left.items);
-		return .{ .undo = record.id, .done = done, .failed = failed.items };
+		_ = try self.write(store, arena, record.id, action, journal.task, if (kept > 0) "done" else if (left.items.len == 0 or done == 0) "undone" else "partly undone", left.items);
+		return .{ .undo = record.id, .done = done, .left = kept, .failed = failed.items };
 	}
 
 	fn emptied(self: *Files, arena: Allocator, path: []const u8) !bool {
@@ -378,7 +413,7 @@ pub const Files = struct {
 		return std.fmt.allocPrint(arena, "{x}-{d}", .{ @as(u64, @intCast(Io.Clock.real.now(self.io).nanoseconds & std.math.maxInt(i64))), index });
 	}
 
-	fn write(self: *Files, store: *storemod.Store, arena: Allocator, id: u64, action: Action, state: []const u8, items: []const Change) !u64 {
+	fn write(self: *Files, store: *storemod.Store, arena: Allocator, id: u64, action: Action, task: []const u8, state: []const u8, items: []const Change) !u64 {
 		const now = fmt.nowMs(self.io);
 		var one = [_]storemod.Record{.{
 			.id = id,
@@ -387,7 +422,7 @@ pub const Files = struct {
 			.zone_min = @intCast(@divTrunc(localtime.offsetAt(now), 60_000)),
 			.app = "files",
 			.title = @tagName(action),
-			.body = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(Journal{ .state = state, .items = items }, .{})}),
+			.body = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(Journal{ .state = state, .task = task, .items = items }, .{})}),
 		}};
 		try store.commit(&one);
 		return one[0].id;
@@ -401,6 +436,10 @@ pub fn isText(body: []const u8) bool {
 pub fn everyday(home: []const u8, path: []const u8) bool {
 	for ([_][]const u8{ home, "/mnt", "/media", "/run/media", "/tmp" }) |root| if (guardmod.hasPrefix(path, root)) return std.mem.indexOf(u8, path[root.len..], "/.") == null;
 	return false;
+}
+
+fn asker() []const u8 {
+	return if (actions.current) |now| now.task else "";
 }
 
 fn read(arena: Allocator, record: storemod.Record) !Journal {
@@ -939,6 +978,68 @@ test "a batch that half fails undoes only what it did, even after a restart" {
 	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
 	try std.testing.expect(bench.has("a.txt") and bench.has("b.txt") and !bench.has("new"));
 	try std.testing.expectError(error.NothingToUndo, bench.undo());
+}
+
+const Asking = struct {
+	steps: usize,
+
+	fn as(self: *Asking, task: []const u8) void {
+		actions.current = .{ .ctx = self, .task = task, .cut = cut };
+	}
+
+	fn cut(ctx: *anyopaque, _: []const u8) bool {
+		const self: *Asking = @ptrCast(@alignCast(ctx));
+		if (self.steps == 0) return true;
+		self.steps -= 1;
+		return false;
+	}
+};
+
+test "a stop ends between two steps and what was done can be taken back" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	defer actions.current = null;
+	for ([_][]const u8{ "a.txt", "b.txt", "c.txt" }) |name| try bench.put(name, name);
+	var asking: Asking = .{ .steps = 3 };
+	asking.as("s/1");
+	const cut = try bench.go(.{ .action = .move, .paths = &.{"~/box/*.txt"}, .to = "~/box/new" });
+	try std.testing.expectEqual(@as(usize, 3), cut.done);
+	try std.testing.expectEqual(@as(usize, 1), cut.left);
+	try std.testing.expect(bench.has("new/b.txt") and bench.has("c.txt"));
+	asking.steps = 1;
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).left);
+	try std.testing.expect(bench.has("b.txt") and bench.has("new/a.txt"));
+	asking.steps = 9;
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
+	try std.testing.expect(bench.has("a.txt") and !bench.has("new"));
+}
+
+test "an undo asked by a task takes back all of its last request and nothing made elsewhere" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	defer actions.current = null;
+	for ([_][]const u8{ "a.txt", "b.txt", "c.txt", "d.txt" }) |name| try bench.put(name, name);
+	var asking: Asking = .{ .steps = 100 };
+	_ = try bench.go(.{ .action = .rename, .paths = &.{"~/box/d.txt"}, .name = "user.txt" });
+	asking.as("s/1");
+	try std.testing.expectError(error.NotFromLupa, bench.undo());
+	_ = try bench.go(.{ .action = .rename, .paths = &.{"~/box/a.txt"}, .name = "old.txt" });
+	asking.as("s/2");
+	_ = try bench.go(.{ .action = .rename, .paths = &.{"~/box/b.txt"}, .name = "b1.txt" });
+	_ = try bench.go(.{ .action = .rename, .paths = &.{"~/box/b1.txt"}, .name = "b2.txt" });
+	actions.current = null;
+	_ = try bench.go(.{ .action = .rename, .paths = &.{"~/box/c.txt"}, .name = "user2.txt" });
+	asking.as("s/3");
+	try std.testing.expectEqual(@as(usize, 2), (try bench.undo()).done);
+	try std.testing.expect(bench.has("b.txt") and bench.has("old.txt") and bench.has("user.txt") and bench.has("user2.txt"));
+	try std.testing.expectEqual(@as(usize, 1), (try bench.undo()).done);
+	try std.testing.expect(bench.has("a.txt"));
+	try std.testing.expectError(error.NotFromLupa, bench.undo());
+	actions.current = null;
+	_ = try bench.undo();
+	try std.testing.expect(bench.has("c.txt"));
 }
 
 test "links, private folders, mounts and system paths are not a way around the rules" {

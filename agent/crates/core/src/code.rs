@@ -6,6 +6,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub const NAME: &str = "execute";
 const MOST: usize = 12_000;
+const CALLS: usize = 300;
 
 pub struct Code { all: Vec<Spec>, desc: String }
 
@@ -60,12 +61,12 @@ fn runtime(all: Vec<Spec>, tx: mpsc::UnboundedSender<Asked>) -> Runtime {
     }).chain([("search".to_string(), HostValue::from(find.clone()))]).collect::<Vec<_>>();
     Runtime::make().globals(move |_| [("tools", HostValue::object(tools.clone())), ("search", HostValue::from(find.clone()))])
         .translate(Translate { promises: TranslatePromises::Await, ..Default::default() })
-        .limits(Limits { timeout_ms: Some(10_000), clock: Clock::ThreadCpu, max_heap_bytes: Some(64 << 20), max_output_bytes: Some(MOST), ..Default::default() })
+        .limits(Limits { slice_ms: Some(10_000), clock: Clock::ThreadCpu, max_heap_bytes: Some(64 << 20), max_output_bytes: Some(MOST), ..Default::default() })
 }
 
 fn told(o: Outcome) -> std::result::Result<Option<String>, String> {
-    let v = o.json().map_err(|d| d.message_lossy())?;
     let said = o.log_lines().join("\n");
+    let v = o.json().map_err(|d| if said.is_empty() { d.message_lossy() } else { format!("{}\nIt had logged: {said}", d.message_lossy()) })?;
     let v = match v { Value::Null => None, Value::String(s) => Some(s), v => Some(v.to_string()) };
     Ok(match (said.is_empty(), v) { (true, v) => v, (_, None) => Some(said), (_, Some(v)) => Some(format!("{said}\n{v}")) })
 }
@@ -103,7 +104,7 @@ impl DynTool for Code {
             let stop = program.suspender();
             let run = program.run_resumable_async();
             tokio::pin!(run);
-            let (mut last, mut ended, mut leaving) = (Out::default(), None, false);
+            let (mut last, mut ended, mut leaving, mut asked) = (Out::default(), None, false, 0);
             loop {
                 tokio::select! {
                     biased;
@@ -114,6 +115,8 @@ impl DynTool for Code {
                         RunOutcome::Suspended(s) => { *cx.s.park.state.lock().unwrap() = Some(serde_json::from_slice(&to_bytes(&s.state))?); anyhow::bail!("paused for a restart") }
                     },
                     Some((name, args, back)) = rx.recv(), if !leaving || ended.is_some() => {
+                        asked += 1;
+                        anyhow::ensure!(asked <= CALLS, "the script made more than {CALLS} calls and was ended");
                         let r = call(Call { id: String::new(), name: name.clone(), args }).await;
                         let _ = back.send(match r {
                             Ok(o) if o.text == DENIED || name == SAY || name == FINISH => return Ok(o),
