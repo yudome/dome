@@ -76,6 +76,41 @@ fn unsaid(text: &str, steps: &[Step]) -> bool {
     })
 }
 
+const PLAIN: &[&str] = &["move", "copy", "put", "take", "send", "the", "a", "an", "my", "all", "every", "any", "of", "from", "in", "into", "to", "on", "and", "folder", "file", "files",
+    "mueve", "copia", "pon", "manda", "pasa", "el", "la", "los", "las", "mi", "mis", "todos", "todas", "todo", "toda", "de", "del", "desde", "en", "a", "al", "y", "carpeta", "archivo", "archivos"];
+const MANY: &[&str] = &["all", "every", "files", "todos", "todas", "archivos"];
+
+fn same(said: &str, w: &str) -> bool { said.strip_prefix(w).is_some_and(|r| ["", "s", "es"].contains(&r)) }
+
+fn widen(text: &str, steps: &[Step]) -> Option<Vec<Step>> {
+    let said = split(text);
+    let (mut out, mut known, mut many): (Vec<Step>, Vec<String>, bool) = (vec![], vec![], said.iter().any(|w| MANY.contains(&w.as_str())));
+    for s in steps {
+        let mut s = s.clone();
+        if s.tool == "files" {
+            if !["move", "copy"].contains(&s.args["do"].as_str()?) { return None }
+            let mut paths: Vec<String> = vec![];
+            for p in s.args["paths"].as_array()? {
+                let (dir, name) = p.as_str()?.rsplit_once('/')?;
+                let (stem, ext) = name.rsplit_once('.')?;
+                let (head, low) = (split(stem).into_iter().next()?, ext.to_lowercase());
+                if name.contains(['*', '?', '[']) || !said.iter().any(|w| same(w, &low)) { return None }
+                let named = name.to_lowercase().starts_with(&head) && said.iter().any(|w| same(w, &head));
+                many |= said.iter().any(|w| (same(w, &low) && *w != low) || named && same(w, &head) && *w != head);
+                let wide = format!("{dir}/{}*.{ext}", if named { name.get(..head.len())? } else { "" });
+                known.extend(split(dir));
+                known.push(low);
+                if named { known.push(head) }
+                if !paths.contains(&wide) { paths.push(wide) }
+            }
+            known.extend(split(s.args["to"].as_str()?));
+            s.args["paths"] = json!(paths);
+        }
+        if out.last() != Some(&s) { out.push(s) }
+    }
+    (many && said.iter().all(|w| PLAIN.contains(&w.as_str()) || known.iter().any(|k| same(w, k)))).then_some(out)
+}
+
 fn split(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
 
 pub struct Shape { pub say: String, pub steps: Vec<Step>, pub slots: Vec<String> }
@@ -158,7 +193,8 @@ impl Store {
     }
 
     pub async fn learn(&self, text: &str, steps: &[Step], cwd: &str, turn: u64) -> Result<Option<u64>> {
-        if unsaid(text, steps) { return Ok(None) }
+        let wide = if unsaid(text, steps) { let Some(w) = widen(text, steps) else { return Ok(None) }; Some(w) } else { None };
+        let steps = wide.as_deref().unwrap_or(steps);
         let Some(sh) = shape(text, steps) else { return Ok(None) };
         if redact(text) != text || redact(&json!(steps).to_string()) != json!(steps).to_string() { return Ok(None) }
         let source = source(&sh.steps, cwd);
@@ -179,7 +215,7 @@ impl Store {
                 record: Record { kind: "experience".into(), title: words(text).join(" "), source, ..Default::default() } },
         };
         if !k.body.says.contains(&sh.say) { k.body.says.push(sh.say.clone()) }
-        win(&mut k.body, &sh.slots, turn);
+        if wide.is_none() || k.body.wins + 1 < TRUST { win(&mut k.body, &sh.slots, turn) }
         Ok(Some(self.put(&k).await?))
     }
 
@@ -256,6 +292,23 @@ mod tests {
         let step = |p: &str| [Step { tool: "files".into(), args: json!({"do":"move","paths":[p],"to":"~/Papers"}) }];
         for (t, p) in [("move the pdf files in downloads to papers", "$DOWNLOAD/p0.pdf"), ("put my invoice away", "/home/user/invoice-7.pdf")] { assert!(unsaid(t, &step(p)), "{p}") }
         for (t, p) in [("move the pdf files in downloads to papers", "$DOWNLOAD/*.pdf"), ("move report-may.pdf to papers", "~/report-may.pdf"), ("move the build folder", "~/x/build/"), ("move my downloads", "$DOWNLOAD")] { assert!(!unsaid(t, &step(p)), "{p}") }
+    }
+
+    #[tokio::test]
+    async fn several_files_of_a_kind_become_a_pattern_that_waits_for_a_yes() {
+        let step = |p: &[&str]| vec![Step { tool: "files".into(), args: json!({"do":"move","paths":p,"to":"$DOCUMENTS/Bills"}) }];
+        let ask = "Move the invoice pdfs from Downloads to Documents/Bills";
+        let wide = |t: &str, p: &[&str]| widen(t, &step(p)).map(|s| s[0].args["paths"].clone());
+        assert_eq!(wide(ask, &["$DOWNLOAD/Invoice-jan.pdf", "$DOWNLOAD/Invoice-feb.pdf"]), Some(json!(["$DOWNLOAD/Invoice*.pdf"])));
+        assert_eq!(wide("move all pdf files from downloads to bills", &["$DOWNLOAD/p0.pdf"]), Some(json!(["$DOWNLOAD/*.pdf"])));
+        for t in ["move the invoice pdf to bills", "move the March invoice pdfs to bills", "move my invoices to bills", "move the invoice pdfs except January to bills"] { assert!(wide(t, &["$DOWNLOAD/invoice-mar.pdf"]).is_none(), "{t}") }
+        assert!(widen("trash the invoice pdfs", &[Step { tool: "files".into(), args: json!({"do":"trash","paths":["$DOWNLOAD/invoice-1.pdf"]}) }]).is_none());
+        let m = Store::ram();
+        for (t, p) in [(1, "$DOWNLOAD/invoice-jan.pdf"), (2, "$DOWNLOAD/invoice-feb.pdf"), (3, "$DOWNLOAD/invoice-mar.pdf")] { m.learn(ask, &step(&[p]), "", t).await.unwrap().unwrap(); }
+        let k = m.known(ask, "").await.unwrap().remove(0);
+        assert!(!k.trusted() && k.steps()[0].args["paths"] == json!(["$DOWNLOAD/invoice*.pdf"]), "nobody has agreed to the pattern yet");
+        m.won(&k, 4).await.unwrap();
+        assert!(m.known(ask, "").await.unwrap()[0].trusted());
     }
 
     #[test]
