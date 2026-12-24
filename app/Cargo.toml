@@ -10,6 +10,7 @@ license = "MIT"
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 dome-core = { path = "../agent/crates/core" }
 anyhow = "1"
+base64 = "0.23"
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -17,6 +18,7 @@ tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "ma
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 
 [dev-dependencies]
+opentunnel = "0.7"
 lupa-server = { path = "../agent/crates/gate" }
 yudae-client = { path = "../agent/crates/client" }
 tempfile = "3"

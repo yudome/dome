@@ -1,4 +1,4 @@
-use dome_core::{Choice, End, Event, Front, State};
+use dome_core::{Choice, End, Event, Front, Plan, State};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -13,7 +13,7 @@ pub enum Mood { Idle, Listening, Thinking, Working, Blocked, Error, Done, Contro
 #[derive(Default)]
 pub struct Chat {
     session: String, pub turns: Vec<Turn>, pub queue: VecDeque<String>, sent: bool, pub question: Option<Question>, pub answered: Vec<(usize, String)>,
-    state: Option<State>, status: String, pub model: String, pub models: Vec<String>, pub error: String, pub cheer: bool, pub lost: bool,
+    state: Option<State>, status: String, pub model: String, pub models: Vec<String>, pub local: bool, pub loaded: bool, pub plan: Option<Plan>, pub tokens: u64, pub error: String, pub cheer: bool, pub lost: bool,
 }
 
 impl Turn {
@@ -65,7 +65,18 @@ impl Chat {
 
     pub fn stop(&mut self) { if self.sent { self.queue.truncate(1) } else { self.queue.clear() } }
 
-    pub fn clear(&mut self) { *self = Chat { model: std::mem::take(&mut self.model), models: std::mem::take(&mut self.models), lost: self.lost, session: std::mem::take(&mut self.session), ..Default::default() } }
+    pub fn clear(&mut self) {
+        let old = std::mem::take(self);
+        *self = Chat { model: old.model, models: old.models, local: old.local, loaded: old.loaded, plan: old.plan, tokens: old.tokens, lost: old.lost, session: old.session, ..Default::default() };
+    }
+
+    pub fn hide(&mut self) { self.turns.retain(|t| t.end.is_none()); self.answered.clear() }
+
+    pub fn older(&self, back: Option<usize>, up: bool) -> Option<(usize, String)> {
+        let said: Vec<&str> = self.turns.iter().map(|t| t.text.as_str()).filter(|t| !t.is_empty()).collect();
+        let i = match (back, up) { (None, true) => said.len().checked_sub(1)?, (Some(i), true) => i.saturating_sub(1), (Some(i), false) => i + 1, (None, false) => return None };
+        said.get(i).map(|t| (i, t.to_string()))
+    }
 
     pub fn drop_line(&mut self) -> Option<String> {
         self.lost = true;
@@ -119,7 +130,8 @@ impl Chat {
                 let said = if !yes { "You said no".into() } else if text.is_empty() { "You said yes".into() } else { format!("You said: {text}") };
                 self.answered.push((self.turns.len(), format!("{}\n{said}", q.q)));
             },
-            Event::Models { now, list, .. } => (self.model, self.models) = (now, list),
+            Event::Models { now, local, loaded, list, plan } => (self.model, self.local, self.loaded, self.models, self.plan) = (now, local, loaded, list, Some(plan)),
+            Event::Usage { today, .. } => self.tokens = today.total(),
             Event::State { s: State::Closed } => {
                 if self.sent || self.turns.iter().any(|t| t.end.is_none()) { self.error = "Lupa stopped before the end. Ask again.".into() }
                 self.halt(End::Failed);
@@ -128,7 +140,7 @@ impl Chat {
             }
             Event::State { s } => { self.state = Some(s); if s == State::Acting && let Some(t) = self.turns.iter_mut().find(|t| t.end.is_none()) { t.cut = true } }
             Event::Error { text } => { if std::mem::take(&mut self.sent) { self.queue.pop_front(); } self.error = text }
-            Event::Open { .. } | Event::Usage { .. } | Event::Job { .. } | Event::Window { .. } => {}
+            Event::Open { .. } | Event::Job { .. } | Event::Window { .. } => {}
         }
     }
 }

@@ -2,38 +2,48 @@ mod chat;
 mod face;
 mod link;
 mod look;
+mod mic;
 mod view;
 
 use chat::{Chat, Mood};
 use face::Face;
 use link::{First, Line, News, Pc};
+use dome_core::front::{COMMANDS, Usage};
 use rune::{App, AppSpec, Key, KeyEvent, TextEdit, Titlebar, Tx, Waker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::mpsc::{Receiver, Sender, channel}};
 
 const CHEER: f64 = 2.6;
+const USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tab { Model, Jobs, Computer }
+pub enum Tab { Model, Jobs, Computer, Commands, Memory, History, Usage }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-pub struct Job { pub id: u64, pub title: String, pub note: String }
+#[serde(default)]
+pub struct Row { pub id: u64, pub title: String, pub text: String, pub note: String, pub pinned: bool, pub editable: bool }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Hearing { #[default] Off, On, Reading }
+
+#[derive(Default)]
+pub struct Shelf { pub rows: Vec<Row>, pub ready: bool, pub said: String, pub edit: Option<u64>, pub usage: Usage, pub days: u32, pub query: String, want: u64 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step { Address, Code(String), Joining(String), Ready }
 
 pub struct Lupa {
-    pub chat: Chat, pub face: Face, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Job>, pub sheet: Option<Tab>, pub sure: Option<u64>, pub why: String,
-    line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, cheered: Option<f64>, live: bool, icon: Option<bool>, file: PathBuf,
+    pub chat: Chat, pub face: Face, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub private: bool, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub why: String,
+    line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, jobs_want: u64, act: Option<u64>, back: Option<usize>, open: Option<&'static str>, quit: bool, cheered: Option<f64>, live: bool, icon: Option<bool>, file: PathBuf,
 }
 
 impl Default for Lupa {
     fn default() -> Self {
         let (tell, news) = channel();
         Lupa {
-            chat: Chat::default(), face: Face::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], sheet: None, sure: None, why: String::new(),
-            line: None, news, tell, wake: None, calls: 0, cheered: None, live: true, icon: None, file: link::file(),
+            chat: Chat::default(), face: Face::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, private: false, pick: 0, sheet: None, sure: None, why: String::new(),
+            line: None, news, tell, wake: None, calls: 0, jobs_want: 0, act: None, back: None, open: None, quit: false, cheered: None, live: true, icon: None, file: link::file(),
         }
     }
 }
@@ -52,18 +62,132 @@ impl Lupa {
         self.say(json!({"call": {"n": self.calls, "name": name, "args": args}}));
     }
 
-    pub fn list_jobs(&mut self) { self.call("shelf", json!({"tab": "jobs"})) }
-
-    pub fn drop_job(&mut self, id: u64) {
-        if self.sure.replace(id) != Some(id) { return }
-        self.sure = None;
-        self.call("jobDrop", json!({"id": id}));
-        self.list_jobs();
+    fn wake_up(&mut self) {
+        if let Some(pc) = link::load(&self.file) {
+            (self.step, self.seeking, self.pc) = (Step::Ready, true, Some(pc.clone()));
+            self.begin(First::Known(pc));
+        } else if let Some(code) = link::here() {
+            self.step = Step::Joining(link::HERE.into());
+            self.begin(First::Pair { address: link::HERE.into(), code, name: "This PC".into() });
+        }
     }
 
-    fn go(&mut self) { if let Some(text) = self.chat.next() { self.say(json!({"ask": {"text": text, "from": "shell"}})) } }
+    pub fn list_jobs(&mut self) { self.call("shelf", json!({"tab": "jobs"})); self.jobs_want = self.calls }
+
+    pub fn act(&mut self, name: &str, args: Value) { self.sure = None; self.call(name, args); self.act = Some(self.calls) }
+
+    pub fn surely(&mut self, id: u64, name: &str) { if self.sure.replace(id) == Some(id) { self.act(name, json!({"id": id})) } }
+
+    pub fn talk(&mut self) {
+        match self.hearing {
+            Hearing::Off => {
+                let Some(line) = self.line.clone().filter(|_| self.step == Step::Ready && !self.chat.lost) else { return };
+                self.close();
+                self.chat.error.clear();
+                self.say(json!({"mic": "start"}));
+                match mic::open(line) {
+                    Ok(m) => (self.mic, self.hearing) = (Some(m), Hearing::On),
+                    Err(why) => { self.chat.error = why; self.say(json!({"mic": "cancel"})) }
+                }
+            }
+            Hearing::On => { self.mic = None; self.hearing = Hearing::Reading; self.say(json!({"mic": "stop"})) }
+            Hearing::Reading => {}
+        }
+    }
+
+    pub fn hush(&mut self) { self.quiet(); self.text = TextEdit::new(""); self.say(json!({"mic": "cancel"})) }
+
+    fn quiet(&mut self) { (self.mic, self.hearing) = (None, Hearing::Off) }
+
+    fn heard(&mut self, m: &Value) {
+        if self.hearing == Hearing::Off { return }
+        let text = m["text"].as_str().unwrap_or("").trim();
+        match m["state"].as_str() {
+            Some("on") => self.text = TextEdit::new(text),
+            Some("done") => { self.quiet(); self.text = TextEdit::new(text); if !text.starts_with('/') { self.send() } }
+            Some("failed") => { self.quiet(); self.chat.error = text.into() }
+            _ => self.quiet(),
+        }
+    }
+
+    pub fn browsing(&self) -> bool { matches!(self.sheet, Some(Tab::Memory | Tab::History)) }
+
+    fn look(&mut self) {
+        self.shelf.query = self.text.text.trim().to_string();
+        match self.sheet {
+            Some(Tab::Memory) => self.call("shelf", json!({"tab": "memory", "query": self.shelf.query})),
+            Some(Tab::History) => self.call("shelf", json!({"tab": "history", "query": self.shelf.query})),
+            Some(Tab::Usage) => self.call("usage", json!({"days": self.shelf.days})),
+            _ => return,
+        }
+        self.shelf.want = self.calls;
+    }
+
+    fn search(&mut self) { if self.browsing() && self.shelf.edit.is_none() && self.text.text.trim() != self.shelf.query { self.look() } }
+
+    fn browse(&mut self, tab: Tab, query: &str) {
+        (self.sheet, self.sure, self.text) = (Some(tab), None, TextEdit::new(query));
+        self.shelf = Shelf { days: 7, ..Default::default() };
+        self.look();
+    }
+
+    pub fn period(&mut self, days: u32) { self.shelf.days = days; self.look() }
+
+    pub fn correct(&mut self, r: &Row) { self.shelf.edit = Some(r.id); self.text = TextEdit::new(r.text.clone()) }
+
+    pub fn again(&mut self, text: &str) { self.close(); self.text = TextEdit::new(text) }
+
+    pub fn close(&mut self) {
+        if self.browsing() { self.text = TextEdit::new("") }
+        (self.sheet, self.sure) = (None, None);
+        self.shelf = Shelf::default();
+    }
+
+    pub fn matches(&self) -> Vec<(&'static str, &'static str)> {
+        if self.step != Step::Ready || self.browsing() || self.chat.question.as_ref().is_some_and(|q| q.fill) { return vec![] }
+        let Some(word) = self.text.text.strip_prefix('/').filter(|w| !w.contains(char::is_whitespace)) else { return vec![] };
+        COMMANDS.into_iter().filter(|c| c.0.starts_with(word)).collect()
+    }
+
+    pub fn shown(&self) -> Option<Tab> { if self.matches().is_empty() { self.sheet } else { Some(Tab::Commands) } }
+
+    pub fn command(&mut self, text: &str) -> bool {
+        let Some(line) = text.strip_prefix('/') else { return false };
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let Some((name, _)) = COMMANDS.into_iter().find(|c| c.0 == word) else { return false };
+        let rest = rest.trim();
+        self.close();
+        (self.text, self.pick) = (TextEdit::new(""), 0);
+        self.chat.error.clear();
+        match name {
+            "help" => self.text = TextEdit::new("/"),
+            "new" => self.renew(),
+            "memory" => self.browse(Tab::Memory, rest),
+            "history" => self.browse(Tab::History, rest),
+            "usage" => self.browse(Tab::Usage, ""),
+            "jobs" => { self.shelf.query = rest.to_lowercase(); self.list_jobs(); self.sheet = Some(Tab::Jobs) }
+            "model" if !rest.is_empty() => self.choose(rest),
+            "model" => self.sheet = Some(Tab::Model),
+            "load" => { let m = if rest.is_empty() { self.chat.model.clone() } else { rest.into() }; self.say(json!({"load": m})) }
+            "unload" => self.say(json!({"load": null})),
+            "private" => self.private = !self.private,
+            "login" | "logout" | "plan" if self.chat.plan == Some(dome_core::Plan::Off) => self.chat.error = "Only local models are used here.".into(),
+            "login" => self.act("plan", json!({"do": "in"})),
+            "logout" => self.act("plan", json!({"do": "out"})),
+            "plan" => self.open = Some(USAGE_PAGE),
+            "pair" => self.sheet = Some(Tab::Computer),
+            "stop" => self.stop(),
+            "clear" => self.chat.hide(),
+            "quit" => self.quit = true,
+            _ => return false,
+        }
+        true
+    }
+
+    fn go(&mut self) { if let Some(text) = self.chat.next() { self.say(json!({"ask": {"text": text, "from": "shell", "local": self.private}})) } }
 
     pub fn send(&mut self) {
+        if self.hearing != Hearing::Off { if self.hearing == Hearing::On { self.talk() } return }
         let text = self.text.text.trim().to_string();
         if text.is_empty() { return }
         match &self.step {
@@ -72,7 +196,19 @@ impl Lupa {
             Step::Joining(_) => return,
             Step::Ready if self.chat.lost => return,
             Step::Ready if self.chat.question.as_ref().is_some_and(|q| q.fill) => self.answer(Some(text)),
-            Step::Ready => { self.sheet = None; self.chat.queue.push_back(text); self.go() }
+            Step::Ready if self.browsing() => {
+                let Some(id) = self.shelf.edit.take() else { return };
+                self.act("correct", json!({"id": id, "text": text}));
+                self.shelf.query.clear();
+            }
+            Step::Ready => {
+                let found = self.matches();
+                if !found.is_empty() { self.command(&format!("/{}", found[self.pick.min(found.len() - 1)].0)); return }
+                if self.command(&text) { return }
+                (self.sheet, self.back) = (None, None);
+                self.chat.queue.push_back(text);
+                self.go()
+            }
         }
         self.text = TextEdit::new("");
     }
@@ -87,7 +223,7 @@ impl Lupa {
 
     pub fn retry(&mut self) { self.seeking = true; if let Some(l) = &self.line { let _ = l.send(None); } }
 
-    pub fn toggle(&mut self, tab: Tab) { self.sure = None; self.sheet = if self.sheet == Some(tab) { None } else { Some(tab) } }
+    pub fn toggle(&mut self, tab: Tab) { self.sure = None; self.sheet = if self.sheet == Some(tab) { None } else { Some(tab) }; self.shelf.query.clear() }
 
     pub fn leave(&mut self) {
         self.line = None;
@@ -110,24 +246,45 @@ impl Lupa {
                     self.chat.apply(e);
                     if ended { self.list_jobs() }
                     self.go();
-                } else if let Some(rows) = v["answer"]["ok"].get("rows") {
-                    self.jobs = serde_json::from_value(rows.clone()).unwrap_or_default();
-                    if self.jobs.is_empty() && self.sheet == Some(Tab::Jobs) { self.sheet = None }
-                } else if let Some(e) = v["answer"]["error"].as_str() { self.chat.error = e.into() }
+                } else if let Some(m) = v.get("mic") { self.heard(m)
+                } else if let Some(a) = v.get("answer") { self.told(a) }
             }
-            News::Down => { self.seeking = false; if let Some(text) = self.chat.drop_line() && self.text.text.is_empty() { self.text = TextEdit::new(text) } }
+            News::Down => { self.quiet(); self.seeking = false; if let Some(text) = self.chat.drop_line() && self.text.text.is_empty() { self.text = TextEdit::new(text) } }
             News::Unpaired(why) => {
                 if self.step == Step::Ready { self.leave(); self.why = "This computer was removed. Pair it again to go on.".into(); return }
                 if let Step::Joining(address) = &self.step {
                     self.why = match why.as_str() { "wrong code" => "That code is not right.".into(), "no code is open" => "That code is no longer valid. Make a new one.".into(), _ => format!("Can't reach your PC: {why}") };
-                    self.step = Step::Code(address.clone());
+                    self.step = if address == link::HERE { Step::Address } else { Step::Code(address.clone()) };
                 }
             }
         }
     }
 
-    fn poll(&mut self, time: f64, _: &mut Tx) -> bool {
+    fn told(&mut self, a: &Value) {
+        let (n, why) = (a["n"].as_u64().unwrap_or(0), a["error"].as_str());
+        if n == self.jobs_want {
+            if let Some(why) = why { self.chat.error = why.into(); return }
+            self.jobs = serde_json::from_value(a["ok"]["rows"].clone()).unwrap_or_default();
+            if self.jobs.is_empty() && self.sheet == Some(Tab::Jobs) && self.shelf.query.is_empty() { self.sheet = None }
+        } else if n == self.shelf.want && self.sheet.is_some() {
+            self.shelf.ready = true;
+            self.shelf.said = why.unwrap_or("").into();
+            if why.is_some() { return }
+            if self.sheet == Some(Tab::Usage) { self.shelf.usage = serde_json::from_value(a["ok"].clone()).unwrap_or_default() }
+            else { self.shelf.rows = serde_json::from_value(a["ok"]["rows"].clone()).unwrap_or_default() }
+        } else if self.act == Some(n) {
+            self.act = None;
+            if let Some(why) = why { self.chat.error = why.into() }
+            self.list_jobs();
+            self.look();
+        }
+    }
+
+    fn poll(&mut self, time: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
+        self.search();
+        if let Some(url) = self.open.take() && tx.open_url(url).is_err() { self.chat.error = format!("Open {url} in your browser.") }
+        if std::mem::take(&mut self.quit) { tx.close_window() }
         if self.live { while let Ok(n) = self.news.try_recv() { self.hear(n); changed = true } }
         if !self.chat.cheer { self.cheered = None }
         else if time - *self.cheered.get_or_insert(time) > CHEER && self.live { (self.chat.cheer, self.cheered) = (false, None); changed = true }
@@ -136,14 +293,33 @@ impl Lupa {
         changed
     }
 
-    pub fn mood(&self) -> Mood { if self.seeking || matches!(self.step, Step::Joining(_)) { Mood::Thinking } else { self.chat.mood() } }
+    pub fn mood(&self) -> Mood { if self.seeking || matches!(self.step, Step::Joining(_)) { Mood::Thinking } else if self.hearing != Hearing::Off { Mood::Listening } else { self.chat.mood() } }
 }
 
-fn keys(s: &mut Lupa, k: &KeyEvent, _: &mut Tx) -> bool {
-    if k.key != Key::Escape { return false }
-    if s.sheet.take().is_some() { return true }
-    if s.chat.question.is_some() { s.answer(None); return true }
-    false
+fn keys(s: &mut Lupa, k: &KeyEvent, tx: &mut Tx) -> bool {
+    let found = s.matches().len();
+    if k.is_command('p') && s.step == Step::Ready { s.private = !s.private; return true }
+    if k.is_command('o') && s.step == Step::Ready { s.toggle(Tab::Model); return true }
+    match k.key {
+        Key::Escape if s.hearing != Hearing::Off => s.hush(),
+        Key::Escape if found > 0 => s.text = TextEdit::new(""),
+        Key::Escape if s.shelf.edit.take().is_some() => s.text = TextEdit::new(s.shelf.query.clone()),
+        Key::Escape if s.sheet.is_some() => s.close(),
+        Key::Escape if s.chat.question.is_some() => s.answer(None),
+        Key::Escape if s.chat.busy() => s.stop(),
+        Key::Up | Key::Down if found > 0 => {
+            s.pick = (s.pick.min(found - 1) + if k.key == Key::Up { found - 1 } else { 1 }) % found;
+            tx.scroll_into_view(format!("command-{}", s.matches()[s.pick].0));
+        }
+        Key::Tab if found > 0 => { s.text = TextEdit::new(format!("/{} ", s.matches()[s.pick.min(found - 1)].0)); s.pick = 0 }
+        Key::Up | Key::Down if s.step == Step::Ready && s.sheet.is_none() && s.chat.question.is_none() && (s.text.text.is_empty() || s.back.is_some()) => match s.chat.older(s.back, k.key == Key::Up) {
+            Some((i, text)) => (s.back, s.text) = (Some(i), TextEdit::new(text)),
+            None if s.back.take().is_some() => s.text = TextEdit::new(""),
+            None => return false,
+        },
+        _ => { if !matches!(k.key, Key::Up | Key::Down) { s.back = None } return false }
+    }
+    true
 }
 
 mod demo {
@@ -151,11 +327,13 @@ mod demo {
 
     fn hear(s: &mut Lupa, v: Value) { s.chat.apply(serde_json::from_value(v).unwrap()) }
 
+    fn row(id: u64, title: &str, text: &str, note: &str, pinned: bool) -> Row { Row { id, title: title.into(), text: text.into(), note: note.into(), pinned, editable: true } }
+
     pub fn home(s: &mut Lupa) {
         s.live = false;
         s.step = Step::Ready;
         s.pc = Some(Pc { address: String::new(), key: String::new(), name: "Home PC".into() });
-        hear(s, json!({"ev": "models", "now": "DeepSeek", "local": false, "loaded": false, "list": ["DeepSeek", "GPT-6 Luna", "Qwen 4B"], "plan": "in"}));
+        hear(s, json!({"ev": "models", "now": "DeepSeek", "local": false, "loaded": true, "list": ["DeepSeek", "GPT-6 Luna", "Qwen 4B"], "plan": "in"}));
         hear(s, json!({"ev": "session", "session": "s1", "turns": []}));
         s.face.settle(Mood::Idle);
     }
@@ -179,7 +357,7 @@ mod demo {
 
     pub fn question(s: &mut Lupa) {
         ask(s, "Clear old installers");
-        s.jobs = vec![Job { id: 1, title: "Sort my Downloads".into(), note: "Every weekday at 9:00".into() }, Job { id: 2, title: "Back up my notes".into(), note: "Every Sunday at 21:00".into() }];
+        s.jobs = vec![row(1, "Sort my Downloads", "", "Every weekday at 9:00", false), row(2, "Back up my notes", "", "Every Sunday at 21:00", false)];
         hear(s, json!({"ev": "confirm", "id": 1, "from": "shell", "q": "Delete 14 files for good? They take 3.2 GB."}));
         s.face.settle(Mood::Blocked);
     }
@@ -189,6 +367,25 @@ mod demo {
     pub fn well(s: &mut Lupa) { ask(s, "Sort my screenshots by month"); hear(s, json!({"ev": "end", "id": 4, "end": "completed", "text": ""})); s.face.settle(Mood::Done) }
     pub fn lost(s: &mut Lupa) { talk(s); s.chat.drop_line(); s.face.settle(Mood::Error) }
     pub fn code(s: &mut Lupa) { s.live = false; s.step = Step::Code("pc.example.com".into()) }
+    pub fn commands(s: &mut Lupa) { home(s); s.private = true; s.text = TextEdit::new("/") }
+    pub fn memory(s: &mut Lupa) {
+        talk(s);
+        s.sheet = Some(Tab::Memory);
+        s.shelf.ready = true;
+        s.shelf.rows = vec![row(1, "Screenshots go by month", "Keep screenshots in one folder per month, newest first.", "Learned from you, used 6 times", true), row(2, "Installers", "Delete installers older than three months, but ask first.", "Learned from you, used 2 times", false)];
+    }
+    pub fn usage(s: &mut Lupa) {
+        talk(s);
+        s.sheet = Some(Tab::Usage);
+        (s.shelf.ready, s.shelf.days) = (true, 7);
+        let bars: Vec<Value> = [("Dec 18", 210_000), ("Dec 19", 380_000), ("Dec 20", 90_000), ("Dec 21", 0), ("Dec 22", 460_000), ("Dec 23", 512_000), ("Dec 24", 284_000)].map(|(day, n)| json!({"label": day, "tokens": n})).into();
+        s.shelf.usage = serde_json::from_value(json!({
+            "total": {"calls": 214, "retries": 3, "input": 1_840_000, "cached": 1_310_000, "output": 96_000, "requests": 61, "finished": 57, "cost": 0.84},
+            "bars": bars,
+            "models": [{"name": "DeepSeek", "input": 1_500_000, "output": 80_000, "cached": 1_100_000, "requests": 48, "finished": 45, "cost": 0.84}, {"name": "Qwen 4B", "input": 340_000, "output": 16_000, "cached": 210_000, "requests": 13, "finished": 12}],
+        })).unwrap();
+    }
+    pub fn listening(s: &mut Lupa) { talk(s); s.hearing = Hearing::On; s.text = TextEdit::new("Move the scans to my documents and"); s.face.settle(Mood::Listening) }
     pub fn icon(s: &mut Lupa) { s.live = false; s.icon = Some(false) }
     pub fn plate(s: &mut Lupa) { s.live = false; s.icon = Some(true) }
 }
@@ -198,17 +395,14 @@ fn main() {
         min_size: Some((420.0, 480.0)),
         fonts: &[],
         families: (view::FONT, "ui-monospace"),
-        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
+        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("commands", demo::commands), ("memory", demo::memory), ("usage", demo::usage), ("listening", demo::listening), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
         setup: Some(|s, wake| s.wake = Some(wake)),
         poll: Some(Lupa::poll),
         ..AppSpec::new("Lupa", (960.0, 720.0), Lupa::default, view::view)
     };
     let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).prewarm_shaders([face::spec()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
     let handle = app.handle();
-    app.on_ready(move |_| handle.update(|s: &mut Lupa, _| if let Some(pc) = link::load(&s.file) && s.live && s.line.is_none() {
-        (s.step, s.seeking, s.pc) = (Step::Ready, true, Some(pc.clone()));
-        s.begin(First::Known(pc));
-    })).run();
+    app.on_ready(move |_| handle.update(|s: &mut Lupa, _| if s.live && s.line.is_none() { s.wake_up() })).run();
 }
 
 #[cfg(test)]
@@ -238,6 +432,14 @@ mod tests {
     fn write(rt: &mut Runtime<Lupa>, text: &str) { rt.state.text = TextEdit::new(text); rt.invalidate(); rt.frame(1.0 / 60.0); tap(rt, "send") }
 
     #[test]
+    fn sound_goes_out_in_small_parts() {
+        let mut held = vec![];
+        assert!(mic::pack(&mut held, &[0.5; 1000]).is_none());
+        let v = mic::pack(&mut held, &[2.0; 600]).unwrap();
+        assert!(v["mic"]["pcm"].as_str().unwrap().len() == 4268 && held.is_empty());
+    }
+
+    #[test]
     fn pairs_asks_and_answers_with_the_real_server() {
         let dir = tempfile::tempdir().unwrap();
         let (_rt, port, keys) = link::tests::server(dir.path());
@@ -257,6 +459,27 @@ mod tests {
         tap(&mut rt, "no");
         until(&mut rt, "the end", |s| s.chat.question.is_none() && !s.chat.busy());
         assert_eq!(rt.state.chat.answered.len(), 1);
+        for (name, _) in COMMANDS {
+            assert!(rt.state.command(&format!("/{name}")), "the app has no /{name}");
+        }
+        assert!(!rt.state.command("/etc is what?") && rt.state.quit && rt.state.open == Some(USAGE_PAGE));
+        rt.state.command("/memory dogs");
+        rt.invalidate();
+        until(&mut rt, "memory", |s| s.shelf.ready);
+        assert_eq!((rt.state.shelf.rows[0].title.as_str(), rt.state.text.text.as_str()), ("dogs", "dogs"));
+        tap(&mut rt, "forget-7");
+        assert!(rt.state.sure == Some(7) && rt.state.act.is_none(), "once is not enough");
+        tap(&mut rt, "forget-7");
+        until(&mut rt, "forgotten", |s| s.act.is_none() && s.sure.is_none());
+        rt.state.close();
+        rt.state.hearing = Hearing::On;
+        rt.state.heard(&json!({"state": "on", "text": "say"}));
+        assert_eq!(rt.state.text.text, "say");
+        rt.state.heard(&json!({"state": "done", "text": "Say it."}));
+        assert!(rt.state.hearing == Hearing::Off && rt.state.text.text.is_empty());
+        until(&mut rt, "the spoken request", |s| s.chat.question.is_some() && s.chat.turns.last().is_some_and(|t| t.text == "Say it."));
+        tap(&mut rt, "no");
+        until(&mut rt, "its end", |s| !s.chat.busy() && s.chat.question.is_none());
         tap(&mut rt, "Computer");
         tap(&mut rt, "leave");
         assert!(rt.state.step == Step::Address && !rt.state.file.exists());

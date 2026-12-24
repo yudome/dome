@@ -99,6 +99,37 @@ target("lupa-agent")
 		return os.execv("cargo", { "test", "--locked", "--workspace" }, { try = true, curdir = agent_dir, envs = { CARGO_TARGET_DIR = agent_out } }) == 0
 	end)
 
+local app_dir = path.join(os.scriptdir(), "app")
+local app_out = path.join(os.scriptdir(), "build", "app")
+
+target("lupa-app")
+	set_kind("phony")
+	set_installdir(yudae_prefix())
+	add_tests("cargo")
+	on_build(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("skipped lupa-app: cargo is not installed")
+			return
+		end
+		os.execv("cargo", { "build", "--release", "--locked" }, { curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } })
+	end)
+	on_install(function (target_)
+		local binary = path.join(app_out, "release", "lupa-app")
+		if os.isfile(binary) then
+			os.mkdir(target_:installdir("bin"))
+			os.execv("install", { "-m", "0755", binary, path.join(target_:installdir("bin"), "lupa-app") })
+		end
+	end)
+	on_test(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("lupa-app tests skipped: cargo is not installed")
+			return true
+		end
+		return os.execv("cargo", { "test", "--locked" }, { try = true, curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } }) == 0
+	end)
+
 target("lupa-speech")
 	set_kind("phony")
 	set_default(false)

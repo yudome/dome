@@ -2,9 +2,10 @@
 Type=Application
 Name=Lupa
 GenericName=Desktop agent
-Comment=Talk to Lupa in a terminal
-Exec=lupa
+Comment=Talk to Lupa
+Exec=lupa-app
 Icon=lupa
-Terminal=true
+Terminal=false
 Categories=Utility;
-StartupNotify=false
+StartupNotify=true
+StartupWMClass=lupa

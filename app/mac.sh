@@ -25,6 +25,7 @@ cat > "$app/Contents/Info.plist" <<'END'
 <key>CFBundleIconFile</key><string>lupa</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Lupa listens only while the microphone button is on, and sends what you say to your PC.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 END

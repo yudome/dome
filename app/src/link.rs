@@ -29,6 +29,14 @@ pub fn file() -> PathBuf {
     base.unwrap_or_default().join("lupa/pc.json")
 }
 
+pub const HERE: &str = "localhost";
+
+pub fn here() -> Option<String> {
+    let beside = std::env::current_exe().ok()?.with_file_name("lupa-server");
+    let out = std::process::Command::new(if beside.is_file() { beside } else { "lupa-server".into() }).arg("code").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|c| !c.is_empty())
+}
+
 pub fn load(p: &Path) -> Option<Pc> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() }
 
 pub fn save(p: &Path, pc: &Pc) -> Result<()> {
@@ -177,12 +185,41 @@ pub mod tests {
                     });
                 }
             });
+            let desk = tokio::net::UnixListener::bind(&daemon).unwrap();
+            tokio::spawn(async move {
+                while let Ok((s, _)) = desk.accept().await {
+                    let (r, mut w) = s.into_split();
+                    let Ok(Some(l)) = BufReader::new(r).lines().next_line().await else { continue };
+                    let v: Value = serde_json::from_str(&l).unwrap();
+                    let query = v["call"]["args"]["query"].as_str();
+                    let rows = query.map(|q| json!({"id": 7, "title": q, "text": q, "note": "", "pinned": false, "editable": true}));
+                    let _ = w.write_all(format!("{}\n", json!({"ok": true, "result": {"rows": rows.into_iter().collect::<Vec<_>>()}})).as_bytes()).await;
+                }
+            });
             let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = l.local_addr().unwrap().port();
             tokio::spawn(lupa_server::serve(Arc::new(lupa_server::Gate { keys: lupa_server::keys::Keys::new(keys.clone()), agent: sock, daemon: yudae_client::Client::new(daemon), name: "Home".into() }), l));
             port
         });
         (rt, port, lupa_server::keys::Keys::new(keys))
+    }
+
+    #[test]
+    #[ignore = "opens a real address on opentunnel.xyz"]
+    fn another_computer_reaches_lupa_through_the_tunnel() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rt, port, keys) = server(dir.path());
+        let away = lupa_server::away::Away::new(dir.path().join("keys"));
+        away.open().unwrap();
+        rt.spawn(away.clone().keep(port));
+        let address = rt.block_on(away.ready()).unwrap();
+        let (tx, news) = channel();
+        let _line = start(First::Pair { address: address.clone(), code: keys.code().unwrap(), name: "laptop".into() }, tx, Arc::new(|| {}));
+        let up = news.recv_timeout(Duration::from_secs(20));
+        away.close().unwrap();
+        let client = opentunnel::Client::new(opentunnel::ClientOptions { storage: Some(opentunnel::Storage::at(dir.path().join("keys/tunnel"))), ..Default::default() });
+        rt.block_on(client.remove("lupa")).unwrap();
+        assert!(matches!(up, Ok(News::Up(pc)) if pc.address == address && place(&address).unwrap().2));
     }
 
     #[test]
