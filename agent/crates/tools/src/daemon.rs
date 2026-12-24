@@ -269,6 +269,14 @@ async fn command(client: &Client, action: &str) -> Result<Command> {
     catalog.commands.remove(action).ok_or_else(|| anyhow::anyhow!("{action} is unavailable in this yudaemond"))
 }
 
+pub async fn back(task: &str) -> Result<()> { Ok(Client::new(socket()).back(task).await?) }
+
+pub async fn changeable(client: &Client) -> Result<()> {
+    let at = client.prepare(&command(client, "files.apply").await?, &json!({"plan": 0, "risk": "undoable"})).await?;
+    anyhow::ensure!(at.blocked.is_empty(), "nothing can be changed now, nothing was run: {}", at.blocked);
+    Ok(())
+}
+
 fn asks(does: &str, on: &str, args: &Value) -> String {
     let does = does.trim_end_matches(" after confirmation").trim_end_matches(',');
     let plain = |v: &Value| match v { Value::String(s) => s.clone(), Value::Array(a) => a.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), String::from)).collect::<Vec<_>>().join(", "), v => v.to_string() };

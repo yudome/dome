@@ -88,7 +88,7 @@ async fn run() -> anyhow::Result<()> {
 
     let parked = agentd::park::take();
     d.resume(parked.as_ref().map(|p| p.task.as_str())).await;
-    if let Some(p) = parked { let d = d.clone(); tokio::spawn(async move { let _ = d.go_on(p).await; }); }
+    if let Some(p) = parked { let d = d.clone(); tokio::spawn(async move { if let Err(e) = dome_tools::daemon::back(&p.task).await { eprintln!("the desktop did not take the task back: {e}") } let _ = d.go_on(p).await; }); }
     let ev = d.s.events.clone();
     tokio::spawn(async move {
         use tokio::io::{AsyncBufReadExt, BufReader};

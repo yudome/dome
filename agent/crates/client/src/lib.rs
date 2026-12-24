@@ -107,6 +107,11 @@ impl Client {
         self.request(&cmd.target, &cmd.method, args, None).await
     }
 
+    pub async fn back(&self, task: &str) -> Result<()> {
+        self.request("actions", "allow", &json!({"task": task}), None).await?;
+        self.request("lupa", "open", &json!({}), None).await.map(|_| ())
+    }
+
     pub async fn prepare(&self, cmd: &Command, args: &Value) -> Result<Prepared> {
         cmd.check(args)?;
         match self.request("actions", "prepare", &json!({"target": cmd.target, "method": cmd.method, "args": args}), None).await {

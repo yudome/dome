@@ -9,7 +9,7 @@ const MOST: u64 = 12_000;
 #[derive(Deserialize, JsonSchema)]
 pub struct Bash {
     command: String,
-    /// True when it must change something or use the network: the user is asked first
+    /// True when it must change something or use the network. The user must say yes each time. To move, rename or edit files use files, which can be undone
     #[serde(default)] change: bool,
 }
 
@@ -40,6 +40,7 @@ impl Tool for Bash {
     fn tier(&self, _: &Ctx) -> Tier { if self.change { Tier::Confirm } else { Tier::Auto } }
     fn say(&self) -> String { if self.change { format!("Run `{}`", self.command) } else { format!("look: `{}`", self.command) } }
     async fn run(self, cx: Ctx) -> Result<Out> {
+        if self.change && cx.input().is_ok() { crate::daemon::changeable(&yudae_client::Client::new(crate::daemon::socket())).await? }
         let mut c = tokio::process::Command::new(if self.change { "bash" } else { "bwrap" });
         if !self.change { c.args(cage(&home(), &cx.cwd)).arg("bash"); }
         let secs = if self.change { 120 } else { 20 };

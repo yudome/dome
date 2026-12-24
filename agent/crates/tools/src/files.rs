@@ -7,7 +7,7 @@ use yudae_client::{Client, Reply};
 
 pub const THERE: &str = "that folder is already there";
 const LOOK: &[&str] = &["search", "recent", "list", "info", "read", "watch", "trashed"];
-const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "merge", "trash", "delete", "restore", "archive", "extract"];
+const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "edit", "merge", "trash", "delete", "restore", "archive", "extract"];
 
 #[derive(Clone, Deserialize)]
 struct Args { r#do: String, #[serde(default)] preview: bool, #[serde(flatten)] rest: Map<String, Value> }
@@ -21,11 +21,11 @@ impl DynTool for Files {
         let all: Vec<&str> = LOOK.iter().chain(CHANGE).copied().collect();
         Spec {
             name: "files".into(),
-            desc: "Nothing is overwritten; undo works. To delete use trash; delete is final, only when asked for good; preview=true only shows. search uses query; watch uses paths[0]; rename uses name; file uses to and text; restore takes from trashed; archive needs a .tar.* name in to.".into(),
+            desc: "Nothing is overwritten; undo works. To delete use trash; delete is final, only when asked for good; preview=true only shows. search uses query; watch uses paths[0]; rename uses name; file makes a new one from to and text; edit swaps every find for text in all paths at once, the user must say yes; read with find gives only the lines that have it and counts them; restore takes from trashed; archive needs a .tar.* name in to.".into(),
             schema: json!({"type":"object","required":["do"],"properties":{
                 "do":{"enum":all},
                 "paths":{"type":"array","items":{"type":"string"},"description":"May end in a glob: $DOWNLOAD/*.pdf"},
-                "to":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"seconds":{"type":"integer"},
+                "to":{"type":"string"},"name":{"type":"string"},"text":{"type":"string"},"find":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"seconds":{"type":"integer"},
                 "preview":{"type":"boolean"}}}),
         }
     }
@@ -48,7 +48,7 @@ impl DynTool for Organize {
         let list = json!({"type":"array","items":{"type":"string"}});
         Spec {
             name: "organize".into(),
-            desc: "Sort files into subfolders; preview=true only shows. by project: into the folders in to whose name they mention.".into(),
+            desc: "Sort the files of one folder into subfolders, by rules (a word or glob in the name, and the subfolder) or by; preview=true only shows. by project: into the folders in to whose name they mention.".into(),
             schema: json!({"type":"object","required":["paths"],"properties":{"paths":list,"to":{"type":"string"},"by":{"enum":["kind","extension","month","project"]},"except":list,
                 "rules":{"type":"array","items":{"type":"object","properties":{"match":{"type":"string"},"to":{"type":"string"}}}},"preview":{"type":"boolean"}}}),
         }
@@ -103,14 +103,13 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         let to = std::path::Path::new(to);
         if !to.ends_with(&name) { let to = to.join(name).display().to_string(); m.insert("to".into(), to.into()); }
     }
-    for r in m.get_mut("rules").and_then(Value::as_array_mut).into_iter().flatten() {
-        if let Some(s) = r["to"].as_str() { r["to"] = full(cx, s).into() }
-    }
     let many: Vec<String> = m.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|p| match p.rsplit_once('/') { Some((dir, name)) if name.contains(['*', '?']) => dir.into(), _ => p.into() }).collect();
     if ["list", "info", "read"].contains(&a.r#do.as_str()) && !many.is_empty() {
         let mut out = vec![];
         for p in &many {
-            let v = value(client, cx, &format!("files.{}", a.r#do), json!({"path": p}), None).await;
+            let mut args = json!({"path": p});
+            if a.r#do == "read" && let Some(f) = m.get("find") { args["find"] = f.clone() }
+            let v = value(client, cx, &format!("files.{}", a.r#do), args, None).await;
             let text = match v { Ok(v) => look(cx, &a.r#do, &v.unwrap_or_default()), Err(e) if many.len() > 1 => e.to_string(), Err(e) => return Err(e) };
             out.push(if many.len() > 1 { format!("{p}:\n{text}") } else { text });
         }
@@ -124,7 +123,7 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         "watch" => json!({"path": first, "seconds": m.get("seconds").and_then(Value::as_i64).unwrap_or(5).clamp(1, 60)}),
         "trashed" => json!({}),
         _ => {
-            m.retain(|k, _| ["paths", "to", "name", "text", "by", "rules", "except"].contains(&k.as_str()));
+            m.retain(|k, _| ["paths", "to", "name", "text", "find", "by", "rules", "except"].contains(&k.as_str()));
             m.insert("action".into(), a.r#do.clone().into());
             return change(client, cx, &a.r#do, Value::Object(m), a.preview).await;
         }
@@ -145,6 +144,7 @@ fn look(cx: &Ctx, what: &str, v: &Value) -> String {
         "list" => lines(&v["items"], &|i| format!("{}{}", i["name"].as_str().unwrap_or(""), if i["kind"] == "folder" { "/" } else { "" })),
         "read" => {
             let text = dome_memory::redact(v["text"].as_str().unwrap_or(""));
+            let text = match v["found"].as_u64() { Some(n) => format!("{n} line{} with it\n{text}", if n == 1 { "" } else { "s" }), None => text };
             match v["more"].as_u64() { Some(n) if n > 0 => format!("{text}\n({n} more lines are not shown, open the file for them)"), _ if text.is_empty() => "the file is empty".into(), _ => text }
         }
         "watch" => match v["changed"].as_array() { Some(c) if !c.is_empty() => format!("changed: {}", c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")), _ => "nothing changed during the wait; an earlier change is not shown".into() },
@@ -154,14 +154,23 @@ fn look(cx: &Ctx, what: &str, v: &Value) -> String {
 }
 
 async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: bool) -> Result<Out> {
+    let swap = (args["find"].as_str().unwrap_or("").to_string(), args["text"].as_str().unwrap_or("").to_string());
     let Some(plan) = value(client, cx, "files.plan", args, None).await? else { return Ok(DENIED.into()) };
     let shown = describe(cx, what, &plan);
     if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) { return Ok(shown.into()) }
-    let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(if what == "delete" { format!("{shown}? This cannot be undone.") } else { format!("{shown}?") })).await?;
+    let done = value(client, cx, "files.apply", json!({"plan": plan["plan"], "risk": plan["risk"]}), Some(if what == "edit" { swaps(cx, &swap.0, &swap.1, &plan) } else if what == "delete" { format!("{shown}? This cannot be undone.") } else { format!("{shown}?") })).await?;
     let Some(done) = done else { return Ok(DENIED.into()) };
     let left = if plan["skipped"].as_u64().unwrap_or(0) > 0 { format!("; {}", reasons("skipped", &plan)) } else { String::new() };
     let text = format!("{}{left}", outcome(&format!("{what}:"), &done));
     Ok(if done["failed"].as_u64().unwrap_or(0) == 0 && done["done"].as_u64().unwrap_or(0) > 0 { Out::sure(text) } else { text.into() })
+}
+
+fn swaps(cx: &Ctx, find: &str, text: &str, plan: &Value) -> String {
+    let show = |s: &str| if s.chars().count() > 300 { format!("{:?}… ({} characters)", s.chars().take(300).collect::<String>(), s.chars().count()) } else { format!("{s:?}") };
+    let n = plan["items"].as_u64().unwrap_or(0) as usize;
+    let some: Vec<_> = plan["first"].as_array().into_iter().flatten().take(5).map(|f| crate::rel(cx, std::path::Path::new(f["from"].as_str().unwrap_or("")))).collect();
+    let more = if n > some.len() { format!(" and {} more", n - some.len()) } else { String::new() };
+    format!("Change {} to {} in {n} file{}: {}{more}?", show(find), show(text), if n == 1 { "" } else { "s" }, some.join(", "))
 }
 
 fn describe(cx: &Ctx, what: &str, plan: &Value) -> String {
@@ -205,7 +214,7 @@ mod tests {
             let out = match (call["target"].as_str().unwrap(), call["method"].as_str().unwrap()) {
                 ("daemon", _) => json!([entry("files.read", json!({"path":"string"}), "safe", true), entry("files.plan", json!({"action":"string","paths":"array?","to":"string?"}), "safe", true),
                     entry("files.apply", json!({"plan":"integer","risk":"string:undoable=safe|risky=confirm"}), "confirm", false)]),
-                ("actions", _) => json!({"target":"host","generation":5,"confirm":call["args"]["args"]["risk"] == "risky","reads":call["args"]["method"] != "apply","blocked":""}),
+                ("actions", _) => json!({"target":"host","generation":5,"confirm":call["args"]["args"]["risk"] == "risky","reads":call["args"]["method"] != "apply","blocked":if call["args"]["args"]["plan"] == 0 { "Locked" } else { "" }}),
                 (_, "read") => json!({"text":"Lunch at one.\npassword: hunter2\n","more":3}),
                 (_, "plan") => { let risky = call["args"]["to"] == "/mnt/x" || call["args"]["action"] == "delete";
                     json!({"plan":9,"risk":if risky { "risky" } else { "undoable" },"items":2,"folders":[{"to":"/mnt/x","count":2}],"first":[{"from":"/a/b.pdf","to":"/mnt/x/b.pdf"}],
@@ -219,10 +228,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_edit_asks_with_both_texts_and_the_files() {
+        let plan = json!({"items": 7, "first": [{"from": "/a/n0.txt"}, {"from": "/a/n1.txt"}]});
+        assert_eq!(swaps(&crate::testing::cx("swaps"), "blue\nroom", "green", &plan), "Change \"blue\\nroom\" to \"green\" in 7 files: /a/n0.txt, /a/n1.txt and 5 more?");
+        assert!(swaps(&crate::testing::cx("swaps"), &"x".repeat(900), "", &plan).contains("(900 characters)"));
+    }
+
+    #[tokio::test]
     async fn a_risky_change_shows_its_preview_and_a_denied_one_is_never_applied() {
         let d = tempfile::tempdir().unwrap();
         let sock = d.path().join("s");
         let seen = daemon(&sock);
+        assert!(crate::daemon::changeable(&yudae_client::Client::new(sock.clone())).await.unwrap_err().to_string().contains("Locked"));
         let t = Files::new(sock);
         let applied = || seen.lock().unwrap().iter().filter(|c| c["method"] == "apply").count();
         let go = |cx: Ctx, v: Value| { let r = t.prepare(v, &cx).unwrap().2; async move { r.await.unwrap().text } };

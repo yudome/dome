@@ -153,11 +153,12 @@ impl Stop {
 }
 
 #[derive(Default)]
-pub struct Park { on: Stop, pub state: std::sync::Mutex<Option<serde_json::Value>>, pub left: std::sync::Mutex<Option<Option<Turn>>> }
+pub struct Park { on: Stop, cut: std::sync::atomic::AtomicBool, pub state: std::sync::Mutex<Option<serde_json::Value>>, pub left: std::sync::Mutex<Option<Option<Turn>>> }
 impl Park {
     pub fn now(&self) { self.on.all() }
     pub fn is_on(&self) -> bool { self.on.now() > 0 }
     pub async fn asked(&self) { self.on.after(0).await }
+    pub(crate) fn unasked(&self) -> bool { self.cut.swap(false, std::sync::atomic::Ordering::SeqCst) }
 }
 
 pub struct Shared {
@@ -194,7 +195,12 @@ impl Ctx {
     }
     pub fn emit(&self, e: Event) { let _ = self.s.events.send(e); }
     pub fn status(&self, t: impl Into<String>) { self.emit(Event::Status { text: t.into() }) }
-    pub async fn confirm(&self, q: &str) -> bool { self.s.confirm.ask(self.from, q).await }
+    pub async fn confirm(&self, q: &str) -> bool {
+        tokio::select! {
+            yes = self.s.confirm.ask(self.from, q) => yes,
+            _ = self.s.park.asked() => { self.s.park.cut.store(true, std::sync::atomic::Ordering::SeqCst); false }
+        }
+    }
     pub fn stopped(&self) -> bool { self.s.stop.now() != self.since }
     pub async fn cancelled(&self) { self.s.stop.after(self.since).await }
     pub fn screen(&self) -> Result<&Arc<dyn Screen>> { self.s.screen.as_ref().ok_or_else(|| anyhow::anyhow!("the screen cannot be seen here")) }

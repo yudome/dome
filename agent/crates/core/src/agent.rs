@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 const QUIET: &[&str] = &["memory", "mouse", "keyboard", "type", "wait"];
 pub const BROKEN: &str = "_broken";
+const UNASKED: &str = "not done: a restart cut the question off before it was answered. If it is still needed, do it again.";
 pub const DENIED: &str = "cancelled by user";
 pub const REFUSED: &str = "Not done: I did not get a yes.";
 
@@ -162,7 +163,7 @@ impl Agent {
 
     pub async fn go_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, mut left: Option<Turn>, begun: usize) -> Result<Done> {
         let (mut target, mut usage) = (None, Usage::default());
-        let specs = self.code.as_ref().filter(|_| !model.local()).unwrap_or(&self.specs);
+        let specs = self.code.as_ref().unwrap_or(&self.specs);
         let fixed = self.sys.len() + specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
         let mut room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
         let stop = |hist: &mut Vec<Msg>, text: String, usage| {
@@ -319,7 +320,9 @@ impl Agent {
         let (at, clock, n) = (dome_memory::now_ms(), std::time::Instant::now(), cx.log.lock().unwrap().acts.len());
         let keep = !reads && !cx.private && !QUIET.contains(&name);
         if keep { cx.remember(name, &args, n, at, "running", "", 0).await }
-        let r = self.perform(cx, name, args.clone()).await;
+        let mut r = self.perform(cx, name, args.clone()).await;
+        let no = match &r { Ok(o) => o.text == DENIED, Err(e) => e.to_string() == DENIED };
+        if no && cx.s.park.unasked() { r = Err(anyhow::anyhow!(UNASKED)) }
         let (out, ok, verified) = match &r { Ok(o) => (o.text.clone(), o.text != DENIED, o.verified), Err(e) => (e.to_string(), false, false) };
         let (denied, ms) = (out == DENIED, clock.elapsed().as_millis() as u64);
         crate::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(1200).collect::<String>()}));
@@ -683,6 +686,27 @@ mod tests {
         assert!(hist.iter().any(|m| matches!(m, Msg::Tool { out, .. } if out == "abc")), "{hist:?}");
         let used: Vec<String> = cx.log.lock().unwrap().acts.iter().map(|a| a.args["text"].as_str().unwrap_or("restart").to_string()).collect();
         assert_eq!(used, ["a", "b", "restart", "c"], "each step ran once");
+    }
+
+    struct Silent;
+    impl Confirm for Silent { fn ask<'a>(&'a self, _: Front, _: &'a str) -> BoxFuture<'a, bool> { Box::pin(std::future::pending()) } }
+
+    #[tokio::test]
+    async fn a_question_cut_off_by_a_restart_is_not_a_no() {
+        let one = |id: &str, name: &str, args| Call { id: id.into(), name: name.into(), args };
+        for (coded, call) in [(false, one("1", "danger", serde_json::json!({}))), (true, one("1", code::NAME, serde_json::json!({"code": "await tools.danger()"})))] {
+            let a = Agent::new(Arc::new(Scripted(Mutex::new(vec![Turn { calls: vec![call], ..Default::default() }]))), registry(), "");
+            let a = if coded { a.coded(&[]) } else { a };
+            let (mut cx, ..) = ctx(true);
+            let s = Arc::get_mut(&mut cx.s).unwrap();
+            s.confirm = Arc::new(Silent);
+            let (mut hist, park) = (vec![], cx.s.clone());
+            tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(50)).await; park.park.now() });
+            tokio::time::timeout(std::time::Duration::from_secs(5), a.run(&cx, &mut hist, "go".into())).await.expect("does not wait for the answer").unwrap();
+            let left = cx.s.park.left.lock().unwrap().take().expect("kept for later");
+            assert!(left.is_some() || hist.iter().any(|m| matches!(m, Msg::Tool { out, .. } if out.contains(UNASKED))), "{hist:?}");
+            assert!(!cx.log.lock().unwrap().acts.iter().any(|a| a.denied));
+        }
     }
 
     #[tokio::test]
