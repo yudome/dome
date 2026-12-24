@@ -157,14 +157,6 @@ Scope {
 		onTriggered: root.dismiss()
 	}
 
-	LupaPanel {
-		id: panel
-
-		store: root.store
-		bar: root.bar
-		beside: Qt.rect(grip.x + pill.x, grip.y, pill.width, grip.height)
-	}
-
 	Variants {
 		model: root.store.marks
 
@@ -223,7 +215,7 @@ Scope {
 
 		WlrLayershell.layer: WlrLayer.Overlay
 		WlrLayershell.namespace: "lupa"
-		WlrLayershell.keyboardFocus: !root.shown || panel.shown ? WlrKeyboardFocus.None : store.confirm !== null ? (root.centred ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None) : store.acting && !over.held ? WlrKeyboardFocus.None : store.busy && !store.listening ? WlrKeyboardFocus.OnDemand : root.stays || store.listening ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
+		WlrLayershell.keyboardFocus: !root.shown ? WlrKeyboardFocus.None : store.confirm !== null ? (root.centred ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None) : store.acting && !over.held ? WlrKeyboardFocus.None : store.busy && !store.listening ? WlrKeyboardFocus.OnDemand : root.stays || store.listening ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand
 
 		mask: Region {
 			x: grip.x
@@ -335,7 +327,12 @@ Scope {
 					onEdited: root.stays = true
 					onSubmitted: root.submit()
 					onCloseRequested: root.dismiss()
-					onMoreRequested: panel.open()
+					onMoreRequested: {
+						root.store.chat(function (result) {
+							if (result !== null)
+								root.dismiss();
+						});
+					}
 				}
 
 				LupaTalk {

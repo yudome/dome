@@ -355,7 +355,7 @@ QtObject {
 	readonly property var toggleFaded: settings.toggleFaded
 	readonly property var toggleMs: settings.toggleMs
 
-	// lupa, its pill, bubbles and panel
+	// lupa, its pill and bubbles
 	readonly property var lupaFaceSize: settings.lupaFaceSize
 	readonly property var lupaMove: settings.lupaMove
 	readonly property var lupaTuckedSize: settings.lupaTuckedSize
@@ -376,7 +376,6 @@ QtObject {
 	readonly property var lupaStrokeOpacity: settings.lupaStrokeOpacity
 	readonly property var lupaStrokeMs: settings.lupaStrokeMs
 	readonly property var lupaWidth: settings.lupaWidth
-	readonly property var lupaTranscriptHeight: settings.lupaTranscriptHeight
 	readonly property var lupaPrompt: settings.lupaPrompt
 	readonly property var lupaListening: settings.lupaListening
 	readonly property var lupaPaused: settings.lupaPaused
@@ -396,24 +395,6 @@ QtObject {
 	readonly property var lupaSend: settings.lupaSend
 	readonly property var lupaYes: settings.lupaYes
 	readonly property var lupaNo: settings.lupaNo
-	readonly property var lupaTabMemory: settings.lupaTabMemory
-	readonly property var lupaTabHistory: settings.lupaTabHistory
-	readonly property var lupaTabUsage: settings.lupaTabUsage
-	readonly property var lupaPrivate: settings.lupaPrivate
-	readonly property var lupaModel: settings.lupaModel
-	readonly property var lupaLoad: settings.lupaLoad
-	readonly property var lupaUnload: settings.lupaUnload
-	readonly property var lupaPlanIn: settings.lupaPlanIn
-	readonly property var lupaPlanWaiting: settings.lupaPlanWaiting
-	readonly property var lupaPlanOut: settings.lupaPlanOut
-	readonly property var lupaPlanUsage: settings.lupaPlanUsage
-	readonly property var lupaFind: settings.lupaFind
-	readonly property var lupaNothing: settings.lupaNothing
-	readonly property var lupaPin: settings.lupaPin
-	readonly property var lupaUnpin: settings.lupaUnpin
-	readonly property var lupaCorrect: settings.lupaCorrect
-	readonly property var lupaForget: settings.lupaForget
-	readonly property var lupaForgetSure: settings.lupaForgetSure
 	readonly property var lupaBubbleMs: settings.lupaBubbleMs
 	readonly property var lupaName: settings.lupaName
 	readonly property var lupaCursorVariant: settings.lupaCursorVariant

@@ -17,7 +17,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
 | `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (faster-whisper on the GPU, Silero VAD, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
-| `crates/dome-ask` | the CLI, equal to voice |
+| `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
 | `crates/bench` | `dome-bench tasks` and `dome-bench game 2048\|balloons\|typing` |
 | `config/agent.toml` | example config: model, thinking level and eye models |
 
@@ -40,10 +40,13 @@ register!(Roll);
 xmake build lupa-agent && xmake install lupa-agent
 xmake link && systemctl --user enable --now agentd.socket
 install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
-dome-ask "open my newest screenshot"
-dome-ask --private "what is in my notes folder"   # only a local model may see it
-dome-ask --model home                             # switch; --stop cancels, --sub prints events
+lupa                                          # the terminal UI
+lupa "open my newest screenshot"              # one request, then out; also reads a pipe
+lupa --private "what is in my notes folder"   # only a local model may see it
+lupa --model home                             # switch; --stop cancels, --sub prints events
 ```
+
+The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
 
 `xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
@@ -66,6 +69,7 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 | `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
 | `{"plan":true}` or `{"plan":false}` | sign in with a ChatGPT plan (an `open` event carries the page) or stop waiting, or sign out; `models` events tell `plan`: `off`, `out`, `waiting`, `in` |
+| `{"new":true}` | forget the open talk and start a new session; waits for the open turn and answers a `session` event |
 | `{"load":"name"}` or `{"load":null}` | load a local model now and use it, or unload it; waits for the open turn, and only one local model is loaded at a time |
 | `{"confirm":{"id","yes","text"?}}` | answer the pending question; `text` is the picked choice or the typed answer |
 | `{"stop":true}` | the one way to cancel: drops the recording, interrupts the model and tools, ends queued turns, refuses the confirmation |

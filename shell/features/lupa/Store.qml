@@ -22,53 +22,17 @@ QtObject {
 	readonly property string last: root.state.last || ""
 	readonly property var confirm: root.state.confirm || null
 	readonly property var bubble: root.state.bubble || null
-	readonly property string tab: root.state.tab || "closed"
-	readonly property var rows: root.state.rows || []
-	readonly property string model: root.state.model || ""
-	readonly property var models: root.state.models || []
-	readonly property bool local: root.state.local === true
-	readonly property string plan: root.state.plan || "off"
-	readonly property bool loaded: root.state.loaded === true
-
-	property bool hidden: false
 
 	function open() {
 		Yudae.request("lupa", "open", {});
 	}
 
 	function send(text, done) {
-		Yudae.request("lupa", "send", { text: text, private: root.hidden }, done);
+		Yudae.request("lupa", "send", { text: text }, done);
 	}
 
-	function browse(tab, query) {
-		Yudae.request("lupa", "browse", { tab: tab, query: query });
-	}
-
-	function use(name) {
-		Yudae.request("lupa", "model", { name: name });
-	}
-
-	function sign(what) {
-		Yudae.request("lupa", "plan", { "do": what });
-	}
-
-	function load() {
-		if (root.loaded)
-			Yudae.request("lupa", "unload", {});
-		else
-			Yudae.request("lupa", "load", { name: root.model });
-	}
-
-	function pin(id, pinned) {
-		Yudae.request("memory", "pin", { id: id, pinned: pinned });
-	}
-
-	function correct(id, text) {
-		Yudae.request("memory", "correct", { id: id, text: text });
-	}
-
-	function forget(id) {
-		Yudae.request("memory", "forget", { ids: [id] });
+	function chat(done) {
+		Yudae.request("apps", "launch", { app: "lupa" }, done);
 	}
 
 	function listen() {

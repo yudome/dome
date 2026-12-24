@@ -118,7 +118,7 @@ Everything that is not an app window: bar popups, full-screen overlays (launcher
 
 - `LupaTalk` is every message and question: a pill, or a rounded card when the text and its buttons do not fit one line. `LupaBubble` puts one beside its target, on the side `agentd` chose; without a target it hangs under the pill of Lupa. No tails.
 - `LupaMark` outlines a target: flat, no glow, nothing on top of it, click-through.
-- `LupaPanel` holds memory, history, usage, model and private switch, opened from the pill.
+- There is no panel. The chat, memory, history, usage and models are in the terminal UI (`lupa`), which the pill opens through `apps.launch`.
 - A question takes the keyboard but focuses no button: Escape is no, and Enter never says yes by accident.
 - Colours come from `lupa.look`, never from the theme: `say` and `ink` for bubbles, `pill` and `dark` for the pill, `mark` for outlines and strokes.
 

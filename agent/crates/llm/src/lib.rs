@@ -207,6 +207,13 @@ fn reported(args: &str) -> bool { args.split_whitespace().collect::<String>().st
 
 fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| [dome_core::agent::SAY, dome_core::code::NAME].contains(&t.name.as_str())) }
 
+fn reason(text: &str) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_str(text.split_once("ody:")?.1.trim()).ok()?;
+    let said = ["/error/message", "/message", "/detail", "/error"].iter().find_map(|p| body.pointer(p)?.as_str())?;
+    let line: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+    (!line.is_empty()).then_some(line)
+}
+
 fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
     let e = match e {
         genai::Error::WebStream { model_iden, cause, error } => match error.downcast::<genai::Error>() {
@@ -235,14 +242,7 @@ fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
             _ => Kind::Offline,
         },
     };
-    let why = if kind == Kind::Rejected { said(&text).map(|m| format!(", {m}")).unwrap_or_default() } else { String::new() };
-    (Fault::new(kind, code.map(|c| format!("HTTP {c}{why}")).unwrap_or_default()), wait)
-}
-
-fn said(text: &str) -> Option<String> {
-    let (_, rest) = text.split_once("\"message\"")?;
-    let m = String::deserialize(&mut serde_json::Deserializer::from_str(rest.trim_start().strip_prefix(':')?)).ok()?;
-    Some(m.chars().take(200).collect())
+    (Fault::new(kind, code.map(|c| reason(&text).map_or(format!("HTTP {c}"), |r| format!("{r} (HTTP {c})"))).unwrap_or_default()), wait)
 }
 
 pub fn tidy(calls: &mut Vec<Call>) {

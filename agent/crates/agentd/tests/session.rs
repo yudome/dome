@@ -47,7 +47,7 @@ async fn v0_session_over_socket() {
 
     let ask = |t: &'static str, yes: bool| { let sock = sock.clone(); async move {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = dome_ask::ask(&sock, t, Some(dome_core::home()), &mut out, &mut err, &mut |_| yes).await.unwrap();
+        let r = lupa::ask(&sock, t, Some(dome_core::home()), &mut out, &mut err, &mut |_| yes).await.unwrap();
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     }};
 
@@ -62,11 +62,13 @@ async fn v0_session_over_socket() {
     assert!(!h.join("nope.txt").exists(), "typed no cancelled it");
 
     ask("learn this", true).await;
+    { use tokio::io::AsyncWriteExt; ui.get_mut().write_all(b"{\"new\":true}\n").await.unwrap(); }
     let mut seen = String::new();
     { use tokio::io::AsyncBufReadExt;
       let mut l = String::new();
       while let Ok(Ok(n)) = tokio::time::timeout(Duration::from_millis(100), ui.read_line(&mut l)).await { if n == 0 { break } seen.push_str(&l); l.clear(); } }
     assert!(seen.contains(r#""ev":"state","s":"thinking""#) && seen.contains(r#""ev":"confirm""#), "{seen}");
+    assert!(seen.trim_end().ends_with(r#""turns":[]}"#), "a new talk starts empty: {seen}");
 
     tokio::time::timeout(Duration::from_secs(10), server).await.expect("session closed when idle").unwrap();
     assert_eq!(mem.search("pdfs", dome_memory::Find { kinds: &["skill"], limit: 3, ..Default::default() }).await.unwrap()[0].title, "move pdfs");

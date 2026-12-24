@@ -85,6 +85,19 @@ async fn errors_that_cannot_pass_are_not_tried_again() {
 }
 
 #[tokio::test]
+async fn a_refusal_says_what_the_provider_said() {
+    for (code, body, want) in [
+        (401, r#"{"error":{"type":"authentication_error","message":"Invalid\n credential"}}"#, "The model provider did not accept the key: Invalid credential (HTTP 401)"),
+        (400, r#"{"message":"unknown model"}"#, "The model provider rejected the request: unknown model (HTTP 400)"),
+        (400, r#"{"error":"bad field"}"#, "The model provider rejected the request: bad field (HTTP 400)"),
+        (400, "<html>no</html>", "The model provider rejected the request: HTTP 400"),
+    ] {
+        let (url, _) = mock(vec![Say::No(code, body)]).await;
+        assert_eq!(kind(go(cfg(&url)).await).to_string(), want);
+    }
+}
+
+#[tokio::test]
 async fn text_already_shown_is_never_sent_twice() {
     let (url, seen) = mock(vec![Say::Broken(vec![text("half")]), said("whole")]).await;
     let shown = Mutex::new(String::new());
@@ -565,5 +578,5 @@ async fn a_refused_request_says_why() {
     let no = || Say::No(400, r#"{"error": {"message": "That option is not supported.", "type": "invalid_request_error"}}"#);
     let (url, _) = mock(vec![no(), no()]).await;
     let e = Llm::new(cfg(&url)).unwrap().turn("sys", &[Msg::User("a".into())], &[], &|_| {}).await.unwrap_err();
-    assert!(e.to_string().contains("HTTP 400, That option is not supported."), "{e}");
+    assert!(e.to_string().contains("That option is not supported. (HTTP 400)"), "{e}");
 }
