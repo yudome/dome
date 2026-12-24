@@ -51,7 +51,7 @@ dome-ask --model home                             # switch; --stop cancels, --su
 
 She has one way to act: the tool `execute`. She writes a script for the whole job, JavaScript run by PsychoScript without network, files or timers of its own. Every call in it takes the normal way (permission, undo, stop) and a no ends the script.
 
-`bash` looks in a read-only box without network and hidden files; a command that changes something is shown and asked first. `shell = false` under `[session]` in `agent.toml` turns it off.
+`bash` looks in a read-only box without network; hidden files are covered in your home, the working folder and folders named in the command, up to 2000 folders and 400 files; a command that changes something is shown and asked first. `shell = false` under `[session]` in `agent.toml` turns it off.
 
 A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated: the cut off answer says what was done and what is unsure.
 
