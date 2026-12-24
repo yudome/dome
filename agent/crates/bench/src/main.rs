@@ -13,7 +13,7 @@ fn check(t: &Task, turn: &Turn) -> bool {
     let Some(c) = turn.calls.first() else { return false };
     if c.name == more::NAME && c.args["args"].is_null() { return t.tool.split('|').any(|n| c.args["tool"] == n) }
     let c = more::real(c);
-    t.tool.split('|').any(|n| n == c.name) && t.args.as_object().is_none_or(|m| m.iter().all(|(k, v)| matches(v, &c.args[k])))
+    t.tool.split('|').any(|n| n == c.name) && t.args.as_object().is_none_or(|m| m.iter().all(|(k, v)| matches(v, &c.args[if k == "to" && c.args["do"] == "folder" && c.args[k].is_null() { "paths" } else { k }])))
 }
 
 fn matches(want: &Value, got: &Value) -> bool {
@@ -32,21 +32,30 @@ fn log(kind: &str, v: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn tasks(model: &dyn Model, file: &str) -> anyhow::Result<Value> {
+fn looked(turn: &Turn) -> bool {
+    turn.calls.first().map(more::real).is_some_and(|c| match c.name.as_str() {
+        "observe" | "discover" => true,
+        "files" => ["list", "search", "info", "recent", "read", "trashed"].iter().any(|d| c.args["do"] == *d),
+        "desktop" => c.args["action"] == "windows.list",
+        _ => false,
+    })
+}
+
+async fn tasks(model: &dyn Model, file: &str, shell: bool) -> anyhow::Result<Value> {
     dome_tools::link();
-    let specs: Vec<Spec> = registry().iter().chain(&dome_tools::daemon::all()).map(|t| t.spec()).collect();
+    let specs: Vec<Spec> = registry().iter().chain(&dome_tools::daemon::all()).map(|t| t.spec()).filter(|s| shell || s.name != "bash").collect();
     let specs = more::More::split(specs, dome_tools::RARE).0;
     let ts: Tasks = toml::from_str(&std::fs::read_to_string(file)?)?;
-    let (mut pass, mut ms, mut tin, mut tout, mut fails) = (0, 0u128, 0u32, 0u32, vec![]);
+    let (mut first, mut pass, mut ms, mut tin, mut tout, mut fails) = (0, 0, 0u128, 0u32, 0u32, vec![]);
     for t in &ts.task {
         let start = Instant::now();
         let turn = model.turn(agentd::SYS, &[Msg::User(t.say.clone())], &specs, &|_| {}).await?;
         ms += start.elapsed().as_millis();
         (tin, tout) = (tin + turn.usage.input as u32, tout + turn.usage.output as u32);
-        if check(t, &turn) { pass += 1 } else { fails.push(json!({"say": t.say, "got": turn.calls.first().map(|c| json!({"tool": c.name, "args": c.args}))})) }
+        if check(t, &turn) { pass += 1 } else if looked(&turn) { first += 1 } else { fails.push(json!({"say": t.say, "got": turn.calls.first().map(|c| json!({"tool": c.name, "args": c.args}))})) }
     }
     let n = ts.task.len().max(1);
-    Ok(json!({"at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs(), "tasks": ts.task.len(), "pass": pass,
+    Ok(json!({"at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs(), "tasks": ts.task.len(), "pass": pass, "looked_first": first,
         "pass_rate": pass as f64 / n as f64, "avg_ms": ms / n as u128, "avg_tokens_in": tin / n as u32, "avg_tokens_out": tout / n as u32, "fails": fails}))
 }
 
@@ -103,7 +112,7 @@ async fn main() -> anyhow::Result<()> {
     let r = match a.first().map(String::as_str) {
         Some("tasks") => {
             let cfg = agentd::config::Config::load()?;
-            tasks(&dome_llm::Llm::new(cfg.model)?, a.get(1).map(String::as_str).unwrap_or("bench/tasks.toml")).await?
+            tasks(&dome_llm::Llm::new(cfg.model)?, a.get(1).map(String::as_str).unwrap_or("bench/tasks.toml"), cfg.session.shell).await?
         }
         Some("game") => game(a.get(1).map(String::as_str).unwrap_or("2048")).await?,
         Some("long") => long(a.get(1).map(String::as_str)).await?,
@@ -128,10 +137,12 @@ mod tests {
         assert!(ts.task.len() >= 30, "30 to 50 commands");
         let mut turns: Vec<Turn> = ts.task.iter().map(|t| turn(t.tool.split('|').next().unwrap(), t.args.clone())).collect();
         turns[0] = turn("bash", json!({"cmd":"ls"}));
-        let r = tasks(&Scripted(Mutex::new(turns)), "../../bench/tasks.toml").await.unwrap();
+        let r = tasks(&Scripted(Mutex::new(turns)), "../../bench/tasks.toml", false).await.unwrap();
         assert_eq!(r["pass"], ts.task.len() - 1);
         assert_eq!(r["fails"][0]["got"]["tool"], "bash");
         assert_eq!(r["avg_tokens_in"], 100);
+        assert!(looked(&turn("files", json!({"do":"list","paths":["$DOWNLOAD"]}))) && looked(&turn("desktop", json!({"action":"windows.list"}))));
+        assert!(!looked(&turn("files", json!({"do":"trash","paths":["a"]}))) && !looked(&turn("say", json!({"text":"no"}))));
     }
 
     #[test]
