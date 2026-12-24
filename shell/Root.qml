@@ -200,6 +200,11 @@ ShellRoot {
 		}
 	}
 
+	function lupa() {
+		lupaWindow.active = true;
+		lupaWindow.item.toggle();
+	}
+
 	IpcHandler {
 		target: "shell"
 
@@ -302,8 +307,7 @@ ShellRoot {
 		}
 
 		function lupa() {
-			lupaWindow.active = true;
-			lupaWindow.item.toggle();
+			shellRoot.lupa();
 		}
 
 	}
