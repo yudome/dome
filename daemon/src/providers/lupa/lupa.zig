@@ -674,6 +674,8 @@ pub const Lupa = struct {
 		try json.encodeText(writer, self.failure);
 		try writer.writeAll(",\"draft\":");
 		try json.encodeText(writer, self.draft);
+		try writer.writeAll(",\"last\":");
+		try json.encodeText(writer, if (self.turns.items.len > 0) self.turns.items[self.turns.items.len - 1].text else "");
 		try writer.writeAll(",\"confirm\":");
 		if (self.confirm) |pending| {
 			try writer.print("{{\"id\":{d},\"text\":", .{pending.id});
@@ -742,7 +744,7 @@ test "typed and spoken turns land in one transcript" {
 		"{\"ev\":\"ask\",\"id\":2,\"from\":\"voice\",\"text\":\"except ISOs\"}",
 		"{\"ev\":\"reply\",\"text\":\"Kept\",\"done\":false}",
 	}) |line| try std.testing.expect(try lupa.apply(line));
-	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":null,\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
+	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"last\":\"except ISOs\",\"confirm\":null,\"model\":\"home\",\"local\":true,\"loaded\":true,\"models\":[\"default\",\"home\"],\"usage\":{\"session\":{\"calls\":2,\"retries\":1,\"input\":90,\"cached\":0,\"output\":7},\"today\":{\"calls\":3,\"retries\":0,\"input\":0,\"cached\":0,\"output\":0}},\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":null,\"tab\":\"chat\",\"query\":\"\",\"rows\":[],\"turns\":[" ++
 		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"asked\":[],\"reply\":\"Sorted.\"}," ++
 		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"asked\":[],\"reply\":\"Kept\"}]}");
 	try std.testing.expect(!try lupa.apply("{\"ev\":\"window\",\"kind\":\"openwindow\",\"id\":\"0x1\"}"));

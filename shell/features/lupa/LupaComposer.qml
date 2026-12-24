@@ -10,6 +10,7 @@ Rectangle {
 	property bool paused: false
 	property bool busy: false
 	property string heard: ""
+	property string last: ""
 	property real level: 0
 	property bool hidden: false
 
@@ -95,6 +96,10 @@ Rectangle {
 						root.listenRequested();
 					else
 						root.submitted();
+					event.accepted = true;
+				} else if (Input.arrows[event.key] === "up" && edit.text === "" && root.last !== "" && !root.listening) {
+					edit.text = root.last;
+					edit.cursorPosition = edit.length;
 					event.accepted = true;
 				} else if (event.text !== "") {
 					root.keepHeard();

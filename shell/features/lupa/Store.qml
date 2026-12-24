@@ -15,6 +15,7 @@ QtObject {
 	readonly property string status: root.state.status || ""
 	readonly property string failure: root.state.failure || ""
 	readonly property string draft: root.state.draft || ""
+	readonly property string last: root.state.last || ""
 	readonly property var confirm: root.state.confirm || null
 	readonly property var turns: root.state.turns || []
 	readonly property var steps: root.state.steps || []

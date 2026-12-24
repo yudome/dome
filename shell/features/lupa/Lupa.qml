@@ -346,6 +346,7 @@ PanelWindow {
 					busy: store.busy
 					paused: store.paused
 					heard: store.heard
+					last: store.last
 					level: store.level
 					onSubmitted: root.submit()
 					onListenRequested: store.listen()
