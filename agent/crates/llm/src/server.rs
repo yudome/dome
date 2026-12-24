@@ -7,6 +7,13 @@ use tokio::process::{Child, Command};
 #[serde(default)]
 pub struct Local { pub gguf: PathBuf, pub server: Option<PathBuf>, pub gpu_layers: Option<i32>, pub template: Option<String>, pub args: Vec<String>, pub start_secs: Option<u64> }
 
+impl Local {
+    fn at_home(&self) -> Self {
+        let full = |p: &std::path::Path| p.strip_prefix("~").map_or(p.into(), |r| dome_core::home().join(r));
+        Local { gguf: full(&self.gguf), server: self.server.as_deref().map(full), template: self.template.as_deref().map(|t| full(t.as_ref()).to_string_lossy().into()), ..self.clone() }
+    }
+}
+
 pub struct Server { child: Child, pub url: String }
 
 impl Server {
@@ -33,8 +40,7 @@ pub fn command(l: &Local, port: u16, context: Option<u32>) -> Vec<String> {
 
 pub async fn start(l: &Local, context: Option<u32>, web: &reqwest::Client) -> Result<Server> {
     let bad = |t: String| Fault::new(Kind::Unready, t);
-    let mut l = l.clone();
-    if let Ok(r) = l.gguf.strip_prefix("~") { l.gguf = dome_core::home().join(r) }
+    let l = l.at_home();
     if !l.gguf.is_file() { return Err(bad(format!("there is no model file {}", l.gguf.display())).into()) }
     let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     let program = l.server.clone().unwrap_or_else(|| "llama-server".into());
@@ -50,5 +56,19 @@ pub async fn start(l: &Local, context: Option<u32>, web: &reqwest::Client) -> Re
         if web.get(format!("{url}/health")).send().await.is_ok_and(|r| r.status().is_success()) { return Ok(Server { child, url: format!("{url}/v1/") }) }
         if Instant::now() >= end { return Err(bad("it took too long to load".into()).into()) }
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_in_the_home_folder_are_found() {
+        let l = Local { gguf: "~/m.gguf".into(), server: Some("~/bin/llama-server".into()), template: Some("~/t.jinja".into()), ..Default::default() }.at_home();
+        let home = dome_core::home();
+        assert_eq!((l.gguf, l.server, l.template), (home.join("m.gguf"), Some(home.join("bin/llama-server")), Some(home.join("t.jinja").to_string_lossy().into())));
+        let l = Local { server: Some("llama-server".into()), template: Some("chatml".into()), ..Default::default() };
+        assert_eq!(l.at_home(), l);
     }
 }

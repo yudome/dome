@@ -49,11 +49,12 @@ mod tests {
     fn model_files_in_the_folder_are_offered() {
         let d = tempfile::tempdir().unwrap();
         for f in ["a.gguf", "b.gguf", "mmproj-b.gguf", "notes.txt"] { std::fs::write(d.path().join(f), "").unwrap() }
-        let mut c: super::Config = toml::from_str("[model]\nname = \"a\"\ncontext = 4096\nlocal = { gguf = \"~/x/a.gguf\", args = [\"-fa\", \"on\"] }").unwrap();
+        let mut c: super::Config = toml::from_str("[model]\nname = \"a\"\ncontext = 4096\nlocal = { gguf = \"~/x/a.gguf\", gpu_layers = 20, template = \"chatml\", args = [\"-fa\", \"on\"] }").unwrap();
         c.found(d.path());
         assert_eq!(c.models.keys().collect::<Vec<_>>(), ["b"]);
         let b = &c.models["b"];
-        assert_eq!((b.context, b.local.as_ref().unwrap().args.len()), (Some(4096), 2));
+        let l = b.local.as_ref().unwrap();
+        assert_eq!((b.context, l.args.len(), l.gpu_layers, &l.template, &l.gguf), (Some(4096), 2, Some(20), &None, &d.path().join("b.gguf")));
     }
 
     #[test]

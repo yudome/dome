@@ -149,7 +149,7 @@ impl Llm {
                     }
                 }
                 ChatStreamEvent::End(end) => {
-                    ended = true;
+                    ended = self.profile.adapter != AdapterKind::Gemini || end.captured_stop_reason.is_some();
                     t.reasoning = end.captured_reasoning_content;
                     if let Some(u) = &end.captured_usage {
                         let n = |v: Option<i32>| v.unwrap_or(0).max(0) as u64;
@@ -159,7 +159,7 @@ impl Llm {
                     for p in end.captured_content.map(|c| c.into_parts()).unwrap_or_default() {
                         match p {
                             ContentPart::ToolCall(c) => t.calls.push(Call { id: c.call_id, name: c.fn_name, args: c.fn_arguments }),
-                            ContentPart::ThoughtSignature(x) => t.thoughts.push(x),
+                            p @ (ContentPart::ThoughtSignature(_) | ContentPart::ReasoningContent(_) | ContentPart::Custom(_)) => t.thoughts.extend(serde_json::to_string(&p)),
                             _ => {}
                         }
                     }
@@ -214,6 +214,7 @@ fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
     let code = e.status().map(|s| s.as_u16());
     let kind = match code {
         Some(401 | 403) => Kind::Key,
+        Some(400) if low.contains("api_key_invalid") => Kind::Key,
         Some(408 | 409 | 425 | 500..) => Kind::Outage,
         Some(429) => Kind::Limit,
         Some(413) => Kind::TooLong,
@@ -230,30 +231,35 @@ fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
 }
 
 pub fn tidy(calls: &mut Vec<Call>) {
-    let mut seen = std::collections::HashSet::new();
-    for (i, c) in calls.iter_mut().enumerate() {
+    let mut kept: Vec<Call> = vec![];
+    for (i, mut c) in std::mem::take(calls).into_iter().enumerate() {
         if c.id.is_empty() { c.id = format!("call{i}") }
         if let Some(s) = c.args.as_str() { c.args = serde_json::from_str(s).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({dome_core::agent::BROKEN: s})) }
         if c.args.is_null() { c.args = serde_json::json!({}) }
+        if kept.contains(&c) { continue }
+        if kept.iter().any(|k| k.id == c.id) { c.id = format!("{}#{i}", c.id) }
+        kept.push(c);
     }
-    calls.retain(|c| seen.insert(c.id.clone()));
+    *calls = kept;
 }
 
 pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec], by: &str) -> ChatRequest {
     let mut msgs = vec![];
+    let known = |id: &str| if by.starts_with("gemini/") { id.to_string() } else { id.replace('#', "_") };
     for m in hist {
         msgs.push(match m {
             Msg::User(t) => ChatMessage::user(t.as_str()),
-            Msg::Tool { id, name, out } => ChatMessage::from(ToolResponse::new(id.clone(), out.clone()).with_fn_name(name.clone())),
+            Msg::Tool { id, name, out } => ChatMessage::from(ToolResponse::new(known(id), out.clone()).with_fn_name(name.clone())),
             Msg::Assistant(t) => {
                 let calls: Vec<ToolCall> = t.calls.iter().map(|c| ToolCall {
-                    call_id: c.id.clone(), fn_name: c.name.clone(), fn_arguments: c.args.clone(), thought_signatures: None,
+                    call_id: known(&c.id), fn_name: c.name.clone(), fn_arguments: c.args.clone(), thought_signatures: None,
                 }).collect();
                 let mut parts = vec![];
                 if !t.text.is_empty() { parts.push(ContentPart::from_text(t.text.clone())) }
-                parts.extend(t.thoughts.iter().filter(|_| t.by == by).cloned().map(ContentPart::ThoughtSignature));
+                parts.extend(t.thoughts.iter().filter(|_| t.by == by).filter_map(|x| serde_json::from_str::<ContentPart>(x).ok()));
+                let shown = parts.iter().any(|p| matches!(p, ContentPart::ReasoningContent(_)));
                 parts.extend(calls.into_iter().map(ContentPart::ToolCall));
-                ChatMessage::assistant(MessageContent::from_parts(parts)).with_reasoning_content(t.reasoning.clone().filter(|_| t.by == by))
+                ChatMessage::assistant(MessageContent::from_parts(parts)).with_reasoning_content(t.reasoning.clone().filter(|_| t.by == by && !shown))
             }
         });
     }
