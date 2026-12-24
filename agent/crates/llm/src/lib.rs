@@ -1,3 +1,4 @@
+pub mod chatgpt;
 mod guess;
 pub mod key;
 pub mod models;
@@ -17,7 +18,7 @@ use std::{sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Provider { OpenAI, Anthropic, Gemini, OpenRouter, Compatible, Llama }
+pub enum Provider { OpenAI, ChatGpt, Anthropic, Gemini, OpenRouter, Compatible, Llama }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -31,6 +32,7 @@ impl Provider {
         let p = |name, adapter, reasoning, parallel, needs_key, context| Profile { name, adapter, calls: Calls::Native, reasoning, parallel, needs_key, context };
         match self {
             Provider::OpenAI => p("openai", AdapterKind::OpenAI, true, true, true, 128_000),
+            Provider::ChatGpt => p("chatgpt", AdapterKind::OpenAIResp, true, true, false, 272_000),
             Provider::Anthropic => p("anthropic", AdapterKind::Anthropic, true, true, true, 200_000),
             Provider::Gemini => p("gemini", AdapterKind::Gemini, true, true, true, 1_000_000),
             Provider::OpenRouter => p("openrouter", AdapterKind::OpenRouter, true, true, true, 128_000),
@@ -66,7 +68,7 @@ impl Config {
         if self.endpoint.is_some() { return Ok((Provider::Compatible, self.name.clone())) }
         let (p, name) = self.name.split_once("::").ok_or_else(|| anyhow::anyhow!("model {}: say which provider it is from", self.name))?;
         Ok((match p {
-            "openai" => Provider::OpenAI, "anthropic" => Provider::Anthropic, "gemini" => Provider::Gemini, "openrouter" | "open_router" => Provider::OpenRouter,
+            "openai" => Provider::OpenAI, "chatgpt" => Provider::ChatGpt, "anthropic" => Provider::Anthropic, "gemini" => Provider::Gemini, "openrouter" | "open_router" => Provider::OpenRouter,
             _ => anyhow::bail!("unknown provider {p}; use an endpoint for a compatible one"),
         }, name.into()))
     }
@@ -101,7 +103,7 @@ impl Llm {
         if let Some(r) = cfg.reasoning.as_deref().filter(|_| profile.reasoning) {
             opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
         }
-        if let Some(m) = cfg.max_tokens { opts = opts.with_max_tokens(m) }
+        if let Some(m) = cfg.max_tokens.filter(|_| provider != Provider::ChatGpt) { opts = opts.with_max_tokens(m) }
         if !cfg.headers.is_empty() {
             let session = format!("{:x}-{:x}", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos());
             opts = opts.with_extra_headers(cfg.headers.iter().map(|(k, v)| (k.clone(), v.replace("{session}", &session))).collect::<Vec<_>>());
@@ -116,22 +118,27 @@ impl Llm {
         *slot = None;
         let server = match &self.cfg.local { Some(l) => Some(server::start(l, Some(self.profile.context), &self.web).await?), None => None };
         let (name, env) = (self.cfg.key.clone().unwrap_or_else(|| self.profile.name.into()), self.cfg.key_env.clone().unwrap_or_else(|| key::env_name(self.profile.name).into()));
-        let found = tokio::task::spawn_blocking(move || key::find(&name, &env)).await?;
+        let plan = self.profile.adapter == AdapterKind::OpenAIResp && self.cfg.endpoint.is_none();
+        let found = if plan { Some(chatgpt::token(&self.web).await?) } else { tokio::task::spawn_blocking(move || key::find(&name, &env)).await? };
         if found.is_none() && self.profile.needs_key { return Err(Fault::new(Kind::Key, format!("there is no key for {}", self.profile.name)).into()) }
         let endpoint = server.as_ref().map(|s| s.url.clone()).or_else(|| self.cfg.endpoint.clone()).map(|e| if e.ends_with('/') { e } else { e + "/" });
         let (adapter, auth) = (self.profile.adapter, AuthData::from_single(found.unwrap_or_else(|| "none".into())));
         let c = Client::builder().with_reqwest(self.web.clone()).with_service_target_resolver(ServiceTargetResolver::from_resolver_fn(move |t: ServiceTarget| {
             Ok(ServiceTarget { endpoint: endpoint.clone().map(Endpoint::from_owned).unwrap_or(t.endpoint), auth: auth.clone(), model: ModelIden::new(adapter, t.model.model_name) })
         })).build()?;
-        *slot = Some((c.clone(), server));
+        if !plan { *slot = Some((c.clone(), server)) }
         Ok(c)
     }
 
-    async fn once(&self, client: &Client, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spoke: &mut bool, stall: Duration) -> std::result::Result<Turn, (Fault, Option<Duration>)> {
+    async fn once(&self, client: &Client, mut req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spoke: &mut bool, stall: Duration) -> std::result::Result<Turn, (Fault, Option<Duration>)> {
         let late = || (Fault::new(Kind::TimedOut, ""), None);
         let model = ModelIden::new(self.profile.adapter, self.model.clone());
         let mut opts = self.opts.clone();
         if speaks(&req) && !self.unforced.load(Relaxed) { opts = opts.with_tool_choice(ToolChoice::Required) }
+        if self.profile.adapter == AdapterKind::OpenAIResp {
+            let tools = req.tools.take().unwrap_or_default().into_iter().map(|t| serde_json::json!({"type": "function", "name": t.name.as_str(), "description": t.description, "parameters": t.schema, "strict": false})).collect();
+            opts = opts.with_prompt_cache_key("lupa").with_extra_body(chatgpt::body(tools, self.cfg.reasoning.as_deref()));
+        }
         let mut s = tokio::time::timeout(stall, client.exec_chat_stream(model, req, Some(&opts))).await.map_err(|_| late())?.map_err(fault)?.stream;
         let (mut t, mut ended) = (Turn { by: self.id.clone(), ..Default::default() }, false);
         let (mut first, mut thought) = (String::new(), String::new());
@@ -198,7 +205,7 @@ const REPORT: &str = "done_report";
 
 fn reported(args: &str) -> bool { args.split_whitespace().collect::<String>().starts_with(&format!("{{\"about\":\"{REPORT}\"")) }
 
-fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| t.name.as_str() == dome_core::agent::SAY) }
+fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| [dome_core::agent::SAY, dome_core::code::NAME].contains(&t.name.as_str())) }
 
 fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
     let e = match e {
@@ -212,6 +219,7 @@ fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
     let low = text.to_lowercase();
     let wait = e.headers().and_then(|h| h.get("retry-after")).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).map(Duration::from_secs);
     let code = e.status().map(|s| s.as_u16());
+    if low.contains("usage_limit_exceeded") { return (Fault::new(Kind::Limit, "the ChatGPT plan is at its limit, see chatgpt.com/settings/usage"), Some(Duration::from_secs(3600))) }
     let kind = match code {
         Some(401 | 403) => Kind::Key,
         Some(400) if low.contains("api_key_invalid") => Kind::Key,
@@ -227,7 +235,14 @@ fn fault(e: genai::Error) -> (Fault, Option<Duration>) {
             _ => Kind::Offline,
         },
     };
-    (Fault::new(kind, code.map(|c| format!("HTTP {c}")).unwrap_or_default()), wait)
+    let why = if kind == Kind::Rejected { said(&text).map(|m| format!(", {m}")).unwrap_or_default() } else { String::new() };
+    (Fault::new(kind, code.map(|c| format!("HTTP {c}{why}")).unwrap_or_default()), wait)
+}
+
+fn said(text: &str) -> Option<String> {
+    let (_, rest) = text.split_once("\"message\"")?;
+    let m = String::deserialize(&mut serde_json::Deserializer::from_str(rest.trim_start().strip_prefix(':')?)).ok()?;
+    Some(m.chars().take(200).collect())
 }
 
 pub fn tidy(calls: &mut Vec<Call>) {

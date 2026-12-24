@@ -29,6 +29,7 @@ pub async fn list(cfg: &Config) -> Result<String> {
     let http = reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?;
     let catalog: Value = serde_json::from_str(&http.get(CATALOG).send().await?.error_for_status()?.text().await?)?;
     let (kind, _) = cfg.split()?;
+    if kind == crate::Provider::ChatGpt { return Ok(group(&crate::chatgpt::models(&http).await?, &catalog["openai"]["models"])) }
     let profile = kind.profile();
     let entry = catalog_entry(cfg, &catalog).ok_or_else(|| anyhow::anyhow!("provider not on models.dev: set endpoint in [model]"))?;
     let base = cfg.endpoint.as_deref().ok_or_else(|| anyhow::anyhow!("set endpoint in [model]"))?;

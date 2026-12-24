@@ -11,6 +11,8 @@ serde.workspace = true
 serde_json.workspace = true
 dome-core.workspace = true
 genai = "0.7.7"
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23"
 reqwest = { version = "0.13", default-features = false }
 tokio.workspace = true
 

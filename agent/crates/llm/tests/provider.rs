@@ -538,3 +538,32 @@ async fn every_provider_can_answer_in_checked_json() {
         assert!(seen[2].to_string().contains("args.target is missing"), "{p:?}");
     }
 }
+
+#[tokio::test]
+async fn a_chatgpt_plan_gets_grouped_tools_and_none_of_the_fields_it_refuses() {
+    let item = json!({"type": "function_call", "id": "f", "call_id": "c1", "namespace": "desktop", "name": "open", "arguments": ""});
+    let mut full = item.clone();
+    full["arguments"] = json!("{\"target\":\"a\"}");
+    let (url, seen) = mock(vec![Say::Closed(vec![
+        json!({"type": "response.output_item.added", "output_index": 0, "item": item}),
+        json!({"type": "response.function_call_arguments.delta", "output_index": 0, "delta": "{\"target\":\"a\"}"}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": full}),
+        json!({"type": "response.completed", "response": {"id": "r", "status": "completed", "model": "m", "output": [full], "usage": {"input_tokens": 100, "output_tokens": 7, "total_tokens": 107}}}),
+    ])]).await;
+    let m = Llm::new(Config { provider: Some(Provider::ChatGpt), max_tokens: Some(99), reasoning: Some("none".into()), ..cfg(&url) }).unwrap();
+    let spec = Spec { name: "open".into(), desc: "open".into(), schema: json!({"type": "object", "properties": {"target": {"type": "string"}}}) };
+    let t = m.turn("sys", &[Msg::User("open a".into())], &[spec], &|_| {}).await.unwrap();
+    assert_eq!((t.calls[0].name.as_str(), &t.calls[0].args, t.usage.input), ("open", &json!({"target": "a"}), 100));
+    let b = seen.lock().unwrap()[0].clone();
+    assert_eq!((&b["store"], &b["stream"], &b["instructions"], &b["reasoning"]), (&json!(false), &json!(true), &json!("sys"), &json!({"effort": "none"})));
+    assert_eq!((&b["tools"][0]["type"], &b["tools"][0]["tools"][0]["name"]), (&json!("namespace"), &json!("open")));
+    for k in ["max_output_tokens", "temperature", "top_p", "user", "metadata", "truncation", "previous_response_id", "prompt_cache_options"] { assert!(b.get(k).is_none(), "{k}") }
+}
+
+#[tokio::test]
+async fn a_refused_request_says_why() {
+    let no = || Say::No(400, r#"{"error": {"message": "That option is not supported.", "type": "invalid_request_error"}}"#);
+    let (url, _) = mock(vec![no(), no()]).await;
+    let e = Llm::new(cfg(&url)).unwrap().turn("sys", &[Msg::User("a".into())], &[], &|_| {}).await.unwrap_err();
+    assert!(e.to_string().contains("HTTP 400, That option is not supported."), "{e}");
+}

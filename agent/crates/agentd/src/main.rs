@@ -52,8 +52,15 @@ fn main() -> anyhow::Result<()> {
 
 async fn run() -> anyhow::Result<()> {
     dome_tools::link();
+    let verb = std::env::args().nth(1).unwrap_or_default();
+    if verb == "login" {
+        dome_llm::chatgpt::login(|url| println!("Continue with ChatGPT:\n\n{url}\n")).await?;
+        println!("You're using your ChatGPT plan. Set [model] provider = \"chatgpt\" and a name from `agentd models`. Manage usage: https://chatgpt.com/settings/usage");
+        return Ok(());
+    }
+    if verb == "logout" { return dome_llm::chatgpt::logout().await }
     let cfg = Config::load()?;
-    if std::env::args().nth(1).is_some_and(|a| a == "models") {
+    if verb == "models" {
         print!("{}", dome_llm::models::list(&cfg.model).await?);
         return Ok(());
     }
