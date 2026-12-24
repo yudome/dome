@@ -46,7 +46,7 @@ lupa --private "what is in my notes folder"   # only a local model may see it
 lupa --model home                             # switch; --stop cancels, --sub prints events
 ```
 
-The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
+The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
 
 `xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
@@ -58,6 +58,10 @@ She has one way to act: the tool `execute`. She writes a script for the whole jo
 
 A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated: the cut off answer says what was done and what is unsure. A question that was open is asked again, on the screen even when the job came from a terminal.
 
+## Planned jobs
+
+"Every weekday at 9, sort my Downloads" makes a job (tool `jobs`, asked first); yudaemond keeps it and starts it (`docs/daemon.md`). It runs alone with only what needs no yes. At the first question it stops, keeps its place in `waiting/<job>.json` (0600) and says in the chat what it wants. A plain yes right after goes on from there and counts for that one question; a no forgets it. A job cannot plan jobs. Stop, and locking the screen, end one that runs. `/jobs` lists and removes them (`crates/agentd/src/jobs.rs`).
+
 ## Socket
 
 `$XDG_RUNTIME_DIR/dome/agent.sock`, one JSON object per line. The shell never opens it: yudaemond's `lupa` provider
@@ -66,7 +70,7 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 | Line in | Does |
 |---|---|
 | `{"sub":true}` | answers `session` (id and recent turns), `models` and any question that still waits, then streams every event; `ask` on the same connection adds no second copy |
-| `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
+| `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice`, `cli` or, from yudaemond with a `job` number, `job`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
 | `{"plan":true}` or `{"plan":false}` | sign in with a ChatGPT plan (an `open` event carries the page) or stop waiting, or sign out; `models` events tell `plan`: `off`, `out`, `waiting`, `in` |
 | `{"new":true}` | forget the open talk and start a new session; waits for the open turn and answers a `session` event |

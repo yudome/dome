@@ -102,3 +102,43 @@ async fn a_question_from_the_terminal_comes_back_for_the_shell_after_a_restart()
     p.until("answered").await;
     assert_eq!(going.await.unwrap().unwrap(), "Sent.");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_planned_job_waits_for_a_yes_and_one_yes_ends_it() {
+    dome_tools::link();
+    let dir = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("XDG_STATE_HOME", dir.path()) }
+    let send = || Some(Turn { calls: vec![Call { id: "1".into(), name: "ask".into(), args: json!({"question": "Send it to Ana?"}) }], ..Default::default() });
+    let said = vec![send(), say("Sent."), send(), send(), say("Hello."), say("What?")];
+    let d = Daemon::new(Session { idle_secs: 60, ..Default::default() }, Parts { budget: Default::default(), model: Arc::new(Fake(Mutex::new(said))), tools: registry(),
+        mem: dome_memory::Store::ram(), screen: None, input: None, screens: vec![Rect { x: 0, y: 0, w: 1920, h: 1080 }] });
+    let sock = dir.path().join("agent.sock");
+    tokio::spawn(agentd::serve(d.clone(), UnixListener::bind(&sock).unwrap()));
+    let mut p = Peer::new(&sock).await;
+    let kept = |n: u64| dome_tools::jobs::waiting(&state_dir(), n);
+    let job = |n: u64| json!({"ask": {"text": "write to Ana", "from": "job", "job": n}});
+    let talk = |t: &str| json!({"ask": {"text": t, "from": "shell"}});
+
+    p.send(job(7)).await;
+    let (end, before) = p.until("end").await;
+    assert!(end["end"] == "partial" && end["text"].as_str().unwrap().contains("Send it to Ana?"), "{end}");
+    assert!(!before.iter().any(|e| e["ev"] == "confirm") && kept(7).exists(), "nobody is asked, the place is kept");
+    p.send(talk("yes")).await;
+    let (end, before) = p.until("end").await;
+    assert!(end["end"] == "completed" && end["text"] == "Sent." && !before.iter().any(|e| e["ev"] == "confirm"), "one yes is enough: {end} {before:?}");
+    assert!(!kept(7).exists());
+
+    p.send(job(7)).await;
+    p.until("end").await;
+    p.send(talk("no")).await;
+    assert_eq!(p.until("end").await.0["end"], "completed");
+    assert!(!kept(7).exists(), "a no forgets it");
+
+    p.send(job(8)).await;
+    p.until("end").await;
+    p.send(talk("tell me a joke")).await;
+    assert_eq!(p.until("end").await.0["text"], "Hello.");
+    p.send(talk("yes")).await;
+    p.until("end").await;
+    assert!(kept(8).exists(), "a yes to something else never starts it");
+}

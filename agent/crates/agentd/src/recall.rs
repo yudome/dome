@@ -38,7 +38,7 @@ fn again(text: &str) -> bool {
         && ["again", "repeat", "same", "otra vez", "de nuevo", "repi", "repí", "mismo"].iter().any(|x| t.contains(x))
 }
 
-fn onward(text: &str) -> bool { ["continue", "go on", "keep going", "carry on", "sigue", "continúa", "continua"].contains(&words(text).join(" ").as_str()) }
+pub(crate) fn onward(text: &str) -> bool { ["continue", "go on", "keep going", "carry on", "sigue", "continúa", "continua"].contains(&words(text).join(" ").as_str()) }
 
 fn pick(text: &str, of: usize) -> Option<usize> {
     let w = words(text).iter().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect::<Vec<_>>().join(" ");

@@ -38,7 +38,7 @@ impl<S: Into<String>> From<S> for Out { fn from(s: S) -> Self { Out { text: s.in
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Front { Cli, Voice, Shell }
+pub enum Front { Cli, Voice, Shell, Job }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ask { pub text: String, pub from: Front, #[serde(default)] pub cwd: Option<PathBuf>, #[serde(default)] pub local: bool }
@@ -154,8 +154,9 @@ pub trait Confirm: Send + Sync {
     fn query(&self, from: Front, query: Query) -> BoxFuture<'_, Option<String>> { Box::pin(async move { self.ask(from, &query.q).await.then(String::new) }) }
 }
 
-pub struct Stop(watch::Sender<u64>);
-impl Default for Stop { fn default() -> Self { Stop(watch::Sender::new(0)) } }
+#[derive(Clone)]
+pub struct Stop(Arc<watch::Sender<u64>>);
+impl Default for Stop { fn default() -> Self { Stop(Arc::new(watch::Sender::new(0))) } }
 impl Stop {
     pub fn now(&self) -> u64 { *self.0.borrow() }
     pub fn all(&self) { self.0.send_modify(|n| *n += 1) }
@@ -163,7 +164,7 @@ impl Stop {
 }
 
 #[derive(Default)]
-pub struct Park { on: Stop, cut: std::sync::atomic::AtomicBool, pub state: std::sync::Mutex<Option<serde_json::Value>>, pub left: std::sync::Mutex<Option<Option<Turn>>> }
+pub struct Park { pub on: Stop, cut: std::sync::atomic::AtomicBool, pub state: std::sync::Mutex<Option<serde_json::Value>>, pub left: std::sync::Mutex<Option<Option<Turn>>> }
 impl Park {
     pub fn now(&self) { self.on.all() }
     pub fn is_on(&self) -> bool { self.on.now() > 0 }
@@ -180,6 +181,12 @@ pub struct Shared {
     pub state_dir: PathBuf,
     pub stop: Stop,
     pub park: Park,
+}
+
+impl Shared {
+    pub fn apart(&self, confirm: Arc<dyn Confirm>, park: Park) -> Shared {
+        Shared { mem: self.mem.clone(), events: self.events.clone(), confirm, screen: self.screen.clone(), input: self.input.clone(), state_dir: self.state_dir.clone(), stop: self.stop.clone(), park }
+    }
 }
 
 #[derive(Clone)]

@@ -12,9 +12,9 @@ const INK: Color = Color::Magenta;
 const LONGEST: usize = 6;
 const FRAME: Duration = Duration::from_millis(33);
 const STILL: Duration = Duration::from_millis(100);
-const COMMANDS: [(&str, &str); 15] = [
+const COMMANDS: [(&str, &str); 16] = [
     ("help", "every command and key"), ("new", "start over with nothing said"), ("memory", "what Lupa knows; add words to search"),
-    ("history", "what you asked before; add words to search"), ("usage", "tokens and cost, by day and by model"), ("model", "switch model"),
+    ("history", "what you asked before; add words to search"), ("jobs", "what is planned for later; add words to search"), ("usage", "tokens and cost, by day and by model"), ("model", "switch model"),
     ("load", "load the local model now"), ("unload", "free the local model's memory"), ("private", "only a local model, nothing sent away"),
     ("login", "use your ChatGPT plan; opens the browser"), ("logout", "leave ChatGPT, or stop waiting for it"), ("plan", "open the usage page of ChatGPT"),
     ("stop", "stop everything Lupa is doing"), ("clear", "empty the screen, keep the talk"), ("quit", "leave; Lupa keeps running"),
@@ -261,7 +261,7 @@ impl App {
         Some(match name {
             "help" => { self.turns.push(Turn::card(Card::Help)); None }
             "new" => { self.lost(End::Cancelled); self.turns.push(Turn::card(Card::Hello)); Some(Act::Send(json!({"new": true}))) }
-            "memory" | "history" | "usage" => self.browse(name, rest),
+            "memory" | "history" | "jobs" | "usage" => self.browse(name, rest),
             "model" if !rest.is_empty() => Some(Act::Send(json!({"model": rest}))),
             "model" => { self.choose(); None }
             "load" => Some(Act::Send(json!({"load": if rest.is_empty() { &self.model } else { rest }}))),
@@ -304,6 +304,7 @@ impl App {
             _ if s.edit.is_some() => return None,
             KeyCode::Up => { s.on = s.on.saturating_sub(1); None }
             KeyCode::Down => { s.on = (s.on + 1).min(s.rows.len().saturating_sub(1)); None }
+            KeyCode::Char('k') if ctrl && s.tab == "jobs" => None,
             KeyCode::Char('k') if ctrl => row.map(|r| Act::Memory("pin", json!({"id": r.id, "pinned": !r.pinned}))),
             KeyCode::Char('r') if ctrl => { if let Some(r) = row.filter(|r| r.editable) { s.edit = Some(r.id); self.write(r.text) } None }
             KeyCode::Char('x') if ctrl => { if sure { return Some(row.map(|r| Act::Memory("forget", json!({"ids": [r.id]})))) } s.sure = row.is_some(); None }
@@ -586,7 +587,7 @@ impl App {
         let (face, word, ink) = self.face();
         let secs = self.since.filter(|_| self.busy() && self.question.is_none()).map_or(0, |t| t.elapsed().as_secs());
         let mut title = if secs > 0 { format!(" {face} {word} {secs}s ") } else { format!(" {face} {word} ") };
-        if let Some(s) = &self.shelf { title = if s.edit.is_some() { " Correct it ".into() } else { format!(" {} ", match s.tab { "memory" => "Memory", "history" => "History", _ => "Usage" }) } }
+        if let Some(s) = &self.shelf { title = if s.edit.is_some() { " Correct it ".into() } else { format!(" {} ", match s.tab { "memory" => "Memory", "history" => "History", "jobs" => "Planned", _ => "Usage" }) } }
         let picks = self.question.as_ref().is_some_and(|q| !q.fill);
         let from = (spot.1 + 1).saturating_sub(tall);
         let body: Vec<Line> = if self.input.is_empty() { vec![Line::from(if picks { "Arrows to choose, Enter to answer, Esc for no" } else if self.question.is_some() { "Type the answer" } else if let Some(s) = &self.shelf { if s.tab == "usage" { "Left and Right change the time" } else { "Type to search" } } else { "Ask Lupa" }).dark_gray()] }
@@ -598,7 +599,7 @@ impl App {
         match self.plan { Some(Plan::In) => left.push(Span::raw("  ChatGPT plan").dark_gray()), Some(Plan::Waiting) => left.push(Span::raw("  waiting for ChatGPT, /logout to cancel").fg(Color::Yellow)), _ => {} }
         if self.tokens > 0 { left.push(Span::raw(format!("  {} tokens today", self.tokens)).dark_gray()) }
         if let Some(s) = &self.shelf {
-            let words = if s.sure { "^X again to forget it for good" } else if s.edit.is_some() { "Enter save  Esc back" } else { match s.tab { "memory" => "^K keep  ^R correct  ^X forget  Esc close", "history" => "Enter ask again  ^K keep  ^X forget  Esc close", _ => "Up/Down scroll  Esc close" } };
+            let words = if s.sure { "^X again to forget it for good" } else if s.edit.is_some() { "Enter save  Esc back" } else { match s.tab { "memory" => "^K keep  ^R correct  ^X forget  Esc close", "history" => "Enter ask again  ^K keep  ^X forget  Esc close", "jobs" => "^X remove  Esc close", _ => "Up/Down scroll  Esc close" } };
             left = vec![Span::raw(format!(" {words}")).fg(if s.sure { Color::Red } else { Color::DarkGray })];
             if !s.said.is_empty() && !s.rows.is_empty() { left.push(Span::raw(format!("  {}", s.said)).red()) }
         }
@@ -731,7 +732,9 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
             Some(act) => if let Some(s) = &app.shelf {
                 let (tab, days, query, asked, desk, found) = (s.tab, s.days, app.input.clone(), s.asked, desk.clone(), found.clone());
                 tokio::spawn(async move {
-                    let done = match act { Act::Memory(method, args) => desk.internal("memory", method, &args).await.map(|_| ()), _ => Ok(()) };
+                    let done = match act {
+                        Act::Memory("forget", args) if tab == "jobs" => desk.internal("lupa", "jobDrop", &json!({"id": args["ids"][0]})).await.map(|_| ()),
+                        Act::Memory(method, args) => desk.internal("memory", method, &args).await.map(|_| ()), _ => Ok(()) };
                     let _ = found.send((asked, match done { Ok(()) => list(&desk, tab, &query, days).await, Err(e) => Err(e.to_string()) }));
                 });
             },

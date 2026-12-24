@@ -5,6 +5,7 @@ mod ask; mod bash; mod delegate; mod ids; mod keyboard; mod memory; mod mouse; m
 mod type_text; mod verify; mod wait;
 pub mod daemon;
 pub mod files;
+pub mod jobs;
 pub mod open;
 
 pub fn link() {}
@@ -12,7 +13,7 @@ pub use memory::line as memory_line;
 pub use observe::{QUICK, named};
 pub use risk::ADDED;
 
-pub const RARE: &[(&str, &str)] = &[("memory", "find or save lessons, skills and preferences"), ("wait", "until something appears or is gone"),
+pub const RARE: &[(&str, &str)] = &[("jobs", "plan a request for later or on a schedule, list or remove planned ones"), ("memory", "find or save lessons, skills and preferences"), ("wait", "until something appears or is gone"),
     ("type", "text into one field, when steps does not fit"), ("keyboard", "hold a key, or many keys"), ("settings", "default and startup apps, themes, wallpaper"), ("vm", "virtual machines"), ("delegate", "coding requests"), ("choose", "let the user pick one of a few things, or type an answer, when you cannot tell"), ("show", "teach the user where things are by pointing at them"), ("undo", "take back a file change")];
 
 pub fn path(cx: &Ctx, s: &str) -> PathBuf {

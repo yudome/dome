@@ -1,5 +1,6 @@
 pub mod config;
 pub mod direct;
+pub mod jobs;
 pub mod park;
 pub mod recall;
 pub mod spend;
@@ -59,7 +60,7 @@ pub struct Daemon {
     pub agent: Agent, pub s: Arc<Shared>, pub hist: tokio::sync::Mutex<Hist>, pub spend: spend::Spend, budget: config::Budget,
     pub cfg: config::Session, pub confirm: Arc<Confirmer>, pub screens: Vec<Rect>,
     pub session: Mutex<String>, pub prev: Mutex<recall::Prev>, turns: Mutex<Vec<TurnLog>>, last: Mutex<Instant>, pub busy: AtomicUsize,
-    login: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    login: Mutex<Option<tokio::task::JoinHandle<()>>>, jobs: Mutex<std::collections::BTreeSet<u64>>, asking: Mutex<Option<(u64, u64)>>,
 }
 
 #[derive(Default)]
@@ -82,7 +83,7 @@ impl Daemon {
         let spend = spend::Spend::open(s.state_dir.join("usage.json"));
         Arc::new(Daemon { agent, s, hist: Default::default(), spend, budget: p.budget, cfg, confirm,
             session: Mutex::new(format!("s{}", dome_memory::now_ms())), prev: Default::default(), turns: Default::default(),
-            screens: p.screens, last: Mutex::new(Instant::now()), busy: AtomicUsize::new(0), login: Default::default() })
+            screens: p.screens, last: Mutex::new(Instant::now()), busy: AtomicUsize::new(0), login: Default::default(), jobs: Default::default(), asking: Default::default() })
     }
 
     fn touch(&self) { *self.last.lock().unwrap() = Instant::now() }
@@ -170,6 +171,7 @@ impl Daemon {
     }
 
     pub async fn ask(&self, a: Ask) -> Result<String> {
+        if let Some(r) = self.answered(&a).await { return r }
         self.busy.fetch_add(1, Ordering::SeqCst);
         self.touch();
         let since = self.s.stop.now();
@@ -309,6 +311,11 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
         let Ok(v) = serde_json::from_str::<Value>(&l) else { send(&w, json!({"ev":"error","text":"bad json"}).to_string()).await; continue };
         if let Some(a) = v.get("ask").and_then(|a| serde_json::from_value::<Ask>(a.clone()).ok()) {
             let (d, w) = (d.clone(), w.clone());
+            if a.from == Front::Job {
+                let job = v["ask"]["job"].as_u64().unwrap_or(0);
+                tokio::spawn(async move { let _ = d.job(job, a).await; });
+                continue
+            }
             if subscribed { tokio::spawn(async move { let _ = d.ask(a).await; }); continue }
             tokio::spawn(async move {
                 let mut rx = d.s.events.subscribe();
