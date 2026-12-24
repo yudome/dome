@@ -84,15 +84,20 @@ fn same(said: &str, w: &str) -> bool { said.strip_prefix(w).is_some_and(|r| ["",
 
 fn widen(text: &str, steps: &[Step]) -> Option<Vec<Step>> {
     let said = split(text);
+    let into = |s: &Step, k: &str| s.args[k].as_str().map(|t| t.trim_end_matches('/').to_string());
+    let made = |s: &Step| into(s, "to").or_else(|| s.args["paths"][0].as_str().map(|t| t.trim_end_matches('/').into()));
     let (mut out, mut known, mut many): (Vec<Step>, Vec<String>, bool) = (vec![], vec![], said.iter().any(|w| MANY.contains(&w.as_str())));
     for s in steps {
         let mut s = s.clone();
+        if s.tool == "files" && s.args["do"] == "folder" && steps.iter().any(|m| ["move", "copy"].iter().any(|d| m.args["do"] == *d) && into(m, "to") == made(&s)) { continue }
         if s.tool == "files" {
+            let mut to = into(&s, "to")?;
             if !["move", "copy"].contains(&s.args["do"].as_str()?) { return None }
             let mut paths: Vec<String> = vec![];
             for p in s.args["paths"].as_array()? {
                 let (dir, name) = p.as_str()?.rsplit_once('/')?;
                 let (stem, ext) = name.rsplit_once('.')?;
+                if let Some((dir, last)) = to.rsplit_once('/') && last.contains('.') { if last != name { return None } to = dir.into() }
                 let (head, low) = (split(stem).into_iter().next()?, ext.to_lowercase());
                 if name.contains(['*', '?', '[']) || !said.iter().any(|w| same(w, &low)) { return None }
                 let named = name.to_lowercase().starts_with(&head) && said.iter().any(|w| same(w, &head));
@@ -103,8 +108,9 @@ fn widen(text: &str, steps: &[Step]) -> Option<Vec<Step>> {
                 if named { known.push(head) }
                 if !paths.contains(&wide) { paths.push(wide) }
             }
-            known.extend(split(s.args["to"].as_str()?));
+            known.extend(split(&to));
             s.args["paths"] = json!(paths);
+            s.args["to"] = json!(to);
         }
         if out.last() != Some(&s) { out.push(s) }
     }
@@ -303,6 +309,11 @@ mod tests {
         assert_eq!(wide("move all pdf files from downloads to bills", &["$DOWNLOAD/p0.pdf"]), Some(json!(["$DOWNLOAD/*.pdf"])));
         for t in ["move the invoice pdf to bills", "move the March invoice pdfs to bills", "move my invoices to bills", "move the invoice pdfs except January to bills"] { assert!(wide(t, &["$DOWNLOAD/invoice-mar.pdf"]).is_none(), "{t}") }
         assert!(widen("trash the invoice pdfs", &[Step { tool: "files".into(), args: json!({"do":"trash","paths":["$DOWNLOAD/invoice-1.pdf"]}) }]).is_none());
+        let file = |d: &str, p: &str, to: &str| Step { tool: "files".into(), args: json!({"do":d,"paths":[p],"to":to}) };
+        let folder = Step { tool: "files".into(), args: json!({"do":"folder","paths":["$DOCUMENTS/Bills"]}) };
+        let exact = widen(ask, &[folder.clone(), file("move", "$DOWNLOAD/invoice-jan.pdf", "$DOCUMENTS/Bills/invoice-jan.pdf"), file("move", "$DOWNLOAD/invoice-feb.pdf", "$DOCUMENTS/Bills/")]).unwrap();
+        assert_eq!(exact, [file("move", "$DOWNLOAD/invoice*.pdf", "$DOCUMENTS/Bills")], "the folder comes with the move and no file keeps another one's name");
+        assert!(widen(ask, &[file("move", "$DOWNLOAD/invoice-jan.pdf", "$DOCUMENTS/Bills/first.pdf")]).is_none());
         let m = Store::ram();
         for (t, p) in [(1, "$DOWNLOAD/invoice-jan.pdf"), (2, "$DOWNLOAD/invoice-feb.pdf"), (3, "$DOWNLOAD/invoice-mar.pdf")] { m.learn(ask, &step(&[p]), "", t).await.unwrap().unwrap(); }
         let k = m.known(ask, "").await.unwrap().remove(0);

@@ -174,6 +174,7 @@ impl Daemon {
         let (mut said, mut sure) = (vec![], true);
         for s in &steps {
             let did = self.agent.call(cx, &s.tool, s.args.clone()).await;
+            if did.as_ref().is_ok_and(|o| o.text.starts_with(dome_tools::files::THERE)) { continue }
             let idle = match &did { Ok(o) => o.text.starts_with("nothing to ") && !o.text.contains("skipped"), Err(e) => e.to_string().ends_with("NothingMatches") };
             match did.and_then(|o| if o.verified || o.text == DENIED || cx.stopped() || !["files", "organize"].contains(&s.tool.as_str()) { Ok(o) } else { Err(anyhow::anyhow!("{}", o.text)) }) {
                 _ if cx.stopped() => return Replay::Done(self.said(cx, h, text, String::new(), End::Cancelled)),

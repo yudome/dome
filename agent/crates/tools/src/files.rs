@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::Arc};
 use yudae_client::{Client, Reply};
 
+pub const THERE: &str = "that folder is already there";
 const LOOK: &[&str] = &["search", "recent", "list", "info", "watch", "trashed"];
 const CHANGE: &[&str] = &["move", "copy", "rename", "duplicate", "folder", "file", "merge", "trash", "delete", "restore", "archive", "extract"];
 
@@ -164,7 +165,7 @@ fn describe(cx: &Ctx, what: &str, plan: &Value) -> String {
         .map(|f| format!("{} {}", crate::rel(cx, std::path::Path::new(f["to"].as_str().unwrap_or(""))), f["count"])).collect();
     let some: Vec<_> = plan["first"].as_array().into_iter().flatten().take(3)
         .map(|f| f["from"].as_str().filter(|s| !s.is_empty()).or(f["to"].as_str()).unwrap_or("")).map(|s| crate::rel(cx, std::path::Path::new(s))).collect();
-    let mut s = if n == 0 && some.is_empty() { if what == "folder" { "that folder is already there, nothing was made; to is the whole path of the new one".into() } else { format!("nothing to {what}") } } else if what == "delete" { format!("delete {n} for good ({}{})", some.join(", "), if n as usize > some.len() { ", …" } else { "" }) } else { format!("{what} {n} into {} (such as {})", to.join(", "), some.join(", ")) };
+    let mut s = if n == 0 && some.is_empty() { if what == "folder" { format!("{THERE}, nothing was made; to is the whole path of the new one") } else { format!("nothing to {what}") } } else if what == "delete" { format!("delete {n} for good ({}{})", some.join(", "), if n as usize > some.len() { ", …" } else { "" }) } else { format!("{what} {n} into {} (such as {})", to.join(", "), some.join(", ")) };
     if plan["skipped"].as_u64().unwrap_or(0) > 0 { s += &format!("; {}", reasons("skipped", plan)) }
     s
 }
