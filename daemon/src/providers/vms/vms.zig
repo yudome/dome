@@ -818,6 +818,8 @@ pub const Vms = struct {
 		if (self.guestExec(cid, &.{ "bash", script }, arena.allocator())) |result| {
 			_ = result;
 		} else |_| {}
+
+		self.syncGuestClock(cid);
 	}
 
 	fn bootNvidia(self: *Vms, vm: *Vm) !void {
