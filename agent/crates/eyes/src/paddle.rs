@@ -74,9 +74,14 @@ fn seam(row: &mut Vec<Rect>, r: Rect, at: i32) {
 
 fn planes(img: &RgbImage, w: u32, h: u32, f: impl Fn(f32, usize) -> f32) -> Vec<f32> {
     let n = (w * h) as usize;
-    let mut out: Vec<f32> = (0..3).flat_map(|c| std::iter::repeat_n(f(0.0, c), n)).collect();
-    for (x, y, p) in img.enumerate_pixels() {
-        for c in 0..3 { out[c * n + (y * w + x) as usize] = f(p[2 - c] as f32, c) }
+    let mut out = Vec::with_capacity(3 * n);
+    for c in 0..3 {
+        let of: [f32; 256] = std::array::from_fn(|v| f(v as f32, c));
+        for row in img.as_raw().chunks_exact(img.width() as usize * 3) {
+            out.extend(row.chunks_exact(3).map(|p| of[p[2 - c] as usize]));
+            out.resize(out.len() + (w - img.width()) as usize, of[0]);
+        }
+        out.resize((c + 1) * n, of[0]);
     }
     out
 }
@@ -195,6 +200,12 @@ impl Ocr for Paddle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_becomes_blue_green_red_planes_with_a_border() {
+        let img = RgbImage::from_fn(2, 1, |x, _| Rgb([x as u8 * 10 + 1, x as u8 * 10 + 2, x as u8 * 10 + 3]));
+        assert_eq!(planes(&img, 3, 2, |v, c| v + c as f32 * 100.0), [3., 13., 0., 0., 0., 0., 102., 112., 100., 100., 100., 100., 201., 211., 200., 200., 200., 200.]);
+    }
 
     #[test]
     fn a_text_cursor_is_painted_over_and_a_letter_is_not() {
