@@ -73,6 +73,10 @@ impl DynTool for Undo {
     }
 }
 
+fn crowd(e: anyhow::Error) -> anyhow::Error {
+    if e.to_string().ends_with("TooManyItems") { anyhow::anyhow!("nothing was done: that is more than 2000 items at once. Name the folder itself to take it whole, or go in parts by pattern, such as a* then b*") } else { e }
+}
+
 fn foreign(e: anyhow::Error) -> anyhow::Error {
     if e.to_string().ends_with("NotFromLupa") { anyhow::anyhow!("the last file change was not made by Lupa, so it was left alone") } else { e }
 }
@@ -159,7 +163,7 @@ fn look(cx: &Ctx, what: &str, v: &Value) -> String {
 
 async fn change(client: &Client, cx: &Ctx, what: &str, args: Value, preview: bool) -> Result<Out> {
     let swap = (args["find"].as_str().unwrap_or("").to_string(), args["text"].as_str().unwrap_or("").to_string());
-    let Some(plan) = value(client, cx, "files.plan", args, None).await? else { return Ok(DENIED.into()) };
+    let Some(plan) = value(client, cx, "files.plan", args, None).await.map_err(crowd)? else { return Ok(DENIED.into()) };
     let shown = describe(cx, what, &plan);
     if preview || (plan["items"] == 0 && plan["first"].as_array().is_none_or(Vec::is_empty)) {
         anyhow::ensure!(preview || what == "folder", "{shown}");
@@ -248,6 +252,7 @@ mod tests {
     fn an_undo_tells_what_was_left_and_what_was_not_hers() {
         assert_eq!(outcome("undid", &json!({"done":2,"left":1,"failed":0})), "undid 2 changes, stopped with 1 left");
         assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: NotFromLupa")).to_string(), "the last file change was not made by Lupa, so it was left alone");
+        assert!(crowd(anyhow::anyhow!("yudaemond refused: TooManyItems")).to_string().contains("2000") && crowd(anyhow::anyhow!("yudaemond refused: Locked")).to_string().ends_with("Locked"));
         assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: Locked")).to_string(), "yudaemond refused: Locked");
     }
 

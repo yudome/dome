@@ -127,7 +127,7 @@ pub const Files = struct {
 		defer mounts.deinit(self.allocator);
 		var builder: Builder = .{ .files = self, .plan = made, .mounts = &mounts, .arena = made.arena.allocator(), .scratch = arena };
 		try builder.build(request);
-		if (made.steps.items.len > many or request.action == .delete or request.action == .edit) made.risky = true;
+		if (request.action == .delete or request.action == .edit or request.action == .trash and made.steps.items.len > many) made.risky = true;
 		if (self.plans.items.len == max_plans) self.plans.orderedRemove(0).free();
 		try self.plans.append(self.allocator, made);
 		self.next_plan += 1;
@@ -1160,6 +1160,16 @@ test "files join the project their name mentions and the rest stay" {
 	const result = try bench.go(.{ .action = .organize, .paths = &.{"~/box"}, .by = .project });
 	try std.testing.expectEqual(@as(usize, 2), result.done);
 	try std.testing.expect(bench.has("Acme/2026 acme-invoice.pdf") and bench.has("Acme Site/ACME_site logo.png") and bench.has("acmeish.txt") and bench.has("ab.txt"));
+}
+
+test "moving many files is free, trashing many is not" {
+	var bench: Bench = undefined;
+	try bench.init();
+	defer bench.deinit();
+	const a = bench.arena.allocator();
+	for (0..many + 1) |i| try bench.put(try std.fmt.allocPrint(a, "{d}.txt", .{i}), "x");
+	for ([_]Action{ .move, .copy }) |action| try std.testing.expect(!(try bench.files.plan(.{ .action = action, .paths = &.{"~/box/*.txt"}, .to = "~/box/new" }, a)).risky);
+	try std.testing.expect((try bench.files.plan(.{ .action = .trash, .paths = &.{"~/box/*.txt"} }, a)).risky);
 }
 
 test "rules sort into folders beside the files, by a glob or a word, and leave the rest" {
