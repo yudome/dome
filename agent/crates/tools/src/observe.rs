@@ -363,6 +363,15 @@ pub async fn unsaved(cx: &Ctx) -> Option<String> {
     all.into_iter().find(|w| touched.iter().any(|t| *t == w.id || *t == short(&w.id)) && marked(&w.title)).map(|w| w.title)
 }
 
+pub async fn pending(cx: &Ctx) -> Option<String> {
+    let last = cx.log.lock().unwrap().acts.iter().rev().filter(|a| a.ok && !a.reads).find_map(|a| a.args["window"].as_str().map(String::from))?;
+    let all = cx.screen().ok()?.windows().await.ok()?;
+    let w = all.into_iter().find(|w| last == w.id || last == short(&w.id))?;
+    let els = known(&w.id)?.els;
+    let shows = |names: &[&str]| els.iter().any(|e| names.contains(&e.label.trim().to_lowercase().as_str()));
+    (shows(&["ok", "save", "apply", "aceptar", "guardar", "aplicar"]) && shows(&["cancel", "cancelar"])).then_some(w.title)
+}
+
 fn marked(title: &str) -> bool { title.starts_with(['*', '●', '•']) || title.contains(" * ") || title.contains("[modified]") || title.ends_with(['*', '●']) }
 
 fn saved(old: &str, new: &str) -> &'static str {
@@ -639,6 +648,20 @@ pub mod tests {
         (Ctx { s: Arc::new(s), cwd: c.cwd, from: c.from, since: c.since, task: c.task, private: false, log: Default::default() }, f)
     }
     async fn say(cx: &Ctx, tool: &str, args: Value) -> Result<Out> { run(cx, tool, args).await.map(|r| r.1) }
+
+    #[tokio::test]
+    async fn a_dialog_left_open_is_not_finished() {
+        let _one = ONE.lock().await;
+        for (last, open) in [("Cancel", true), ("Help", false)] {
+            let (cx, f) = fake("left", vec![vec![el(1, "OK", 0), el(2, last, 20)]]);
+            say(&cx, "observe", json!({})).await.unwrap();
+            assert_eq!(pending(&cx).await, None, "she only looked");
+            cx.log.lock().unwrap().acts.push(Act { tool: "mouse".into(), args: json!({"window": f.win}), out: "sent. The window changed.".into(), ok: true, verified: false, denied: false, reads: false, at: 0, ms: 0 });
+            assert_eq!(pending(&cx).await.is_some(), open, "{last}");
+            let first = say(&cx, "done", json!({})).await;
+            assert_eq!(first.is_err(), open, "{last}");
+        }
+    }
 
     #[tokio::test]
     async fn looking_again_says_nothing_changed_and_still_lists() {

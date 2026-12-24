@@ -14,6 +14,7 @@ const UNSAVED: &str = "is not saved yet";
 async fn kept(cx: &Ctx) -> Result<()> {
     if cx.log.lock().unwrap().acts.iter().any(|a| !a.ok && a.out.contains(UNSAVED)) { return Ok(()) }
     if let Some(t) = crate::observe::unsaved(cx).await { anyhow::bail!("{t:?} {UNSAVED}: save it if the user asked for that, else call done again") }
+    if let Some(t) = crate::observe::pending(cx).await { anyhow::bail!("{t:?} is still open with a button to keep and one to cancel, so what you set there {UNSAVED}: press the one the user wants, or call done again if it is right as it is") }
     Ok(())
 }
 
@@ -40,7 +41,8 @@ impl Tool for Say {
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
         let first = self.text.trim_start().to_lowercase();
-        anyhow::ensure!(self.about.is_some() || !["done", "hecho", "listo"].iter().any(|w| first.starts_with(w)), "nothing was said: about is missing, give asked_for, not_done or done_report");
+        let acted = cx.log.lock().unwrap().acts.iter().any(|a| a.ok && !a.reads);
+        anyhow::ensure!(self.about.is_some() || !acted && !["done", "hecho", "listo"].iter().any(|w| first.starts_with(w)), "nothing was said: about is missing, give asked_for, not_done or done_report");
         if let Some(About::DoneReport) = self.about { finished(&cx)?; kept(&cx).await? }
         anyhow::ensure!(!self.text.trim().is_empty(), "nothing was said: text is empty");
         anyhow::ensure!(!listing(&self.text), "nothing was said: that is a list of the screen for you; tell the user in a sentence, or call done if there is no question");
@@ -90,6 +92,8 @@ mod tests {
         assert!(e.contains("notes.txt") && e.contains(super::UNSAVED), "{e}");
         act("done", "", false, &e);
         assert!(run(&cx, "done", json!({})).await.is_ok(), "she may mean it");
+        assert!(run(&cx, "say", json!({"text": "It costs 4."})).await.is_err(), "after a change she tells what it is about");
+        assert!(run(&cx, "say", json!({"text": "It costs 4.", "about": "asked_for"})).await.is_ok());
     }
 
     #[tokio::test]

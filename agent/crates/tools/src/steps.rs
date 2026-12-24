@@ -219,7 +219,7 @@ mod tests {
         s.screen = Some(page.clone()); s.input = Some(page.clone());
         let cx = Ctx { s: Arc::new(s), ..c };
         let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
-        let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": steps})), turn("done", json!({})), turn("say", json!({"text": "Not all of it."}))])));
+        let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": steps})), turn("done", json!({})), turn("say", json!({"text": "Not all of it.", "about": "not_done"}))])));
         let mut hist = vec![];
         let done = Agent::new(model, registry(), "").run(&cx, &mut hist, "Fill it in".into()).await.unwrap();
         let out = hist.iter().find_map(|m| match m { Msg::Tool { name, out, .. } if name == "steps" => Some(out.clone()), _ => None }).unwrap();
@@ -279,7 +279,7 @@ mod tests {
             s.screen = Some(page.clone()); s.input = Some(page);
             let cx = Ctx { s: Arc::new(s), ..c };
             let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
-            let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": [{"id": 1, "text": "Ana"}], "done": p.split('+').collect::<Vec<_>>()})), turn("say", json!({"text": "asked again"}))])));
+            let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": [{"id": 1, "text": "Ana"}], "done": p.split('+').collect::<Vec<_>>()})), turn("say", json!({"text": "asked again", "about": "not_done"}))])));
             Agent::new(model, registry(), "").run(&cx, &mut vec![], "Fill in Ana".into()).await.unwrap().text
         } };
         assert_eq!(end("ana").await, "", "no second round");

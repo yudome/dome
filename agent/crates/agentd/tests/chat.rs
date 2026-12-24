@@ -34,7 +34,7 @@ impl Peer {
     }
 }
 
-fn say(t: &str) -> Option<Turn> { Some(Turn { calls: vec![Call { id: "s".into(), name: "say".into(), args: json!({"text": t}) }], ..Default::default() }) }
+fn say(t: &str) -> Option<Turn> { Some(Turn { calls: vec![Call { id: "s".into(), name: "say".into(), args: json!({"text": t, "about": "asked_for"}) }], ..Default::default() }) }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shell_peer_chats_cancels_confirms_and_resyncs() {
