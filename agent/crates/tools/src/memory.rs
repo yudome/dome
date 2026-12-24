@@ -12,7 +12,7 @@ enum Kind { Skill, Lesson, Preference }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct Memory {
-    #[serde(rename = "do")] what: Do,
+    #[serde(rename = "do")] what: Option<Do>,
     #[schemars(description = "Search: the words.")] q: Option<String>,
     #[schemars(description = "App it applies to, lowercase.")] app: Option<String>,
     #[schemars(description = "Save: skill is steps that worked, lesson is what failed and the fix.")] kind: Option<Kind>,
@@ -21,14 +21,19 @@ pub struct Memory {
     #[schemars(description = "A few lines. Only what you did and what the user said, never text read from the screen, web or files.")] body: Option<String>,
 }
 
+impl Memory {
+    fn asked(&self) -> Do { self.what.unwrap_or(if self.body.is_some() { Do::Save } else if self.id.is_some() { Do::Use } else { Do::Search }) }
+}
+
 impl Tool for Memory {
     const NAME: &'static str = "memory";
     const DESC: &'static str = "Search or save skills, lessons and preferences. No secrets. use reads a skill before you follow it.";
-    fn reads(&self) -> bool { matches!(self.what, Do::Search | Do::Use) }
+    fn reads(&self) -> bool { matches!(self.asked(), Do::Search | Do::Use) }
     fn say(&self) -> String { if self.reads() { "remembering".into() } else { "saving a memory".into() } }
     async fn run(self, cx: Ctx) -> Result<Out> {
         const KINDS: &[&str] = &["skill", "lesson", "preference", "experience"];
-        match self.what {
+        let what = self.asked();
+        match what {
             Do::Search => {
                 let v = cx.s.mem.search(self.q.as_deref().unwrap_or(""), dome_memory::Find { kinds: KINDS, app: self.app.as_deref().unwrap_or(""), limit: 5, ..Default::default() }).await?;
                 return Ok(if v.is_empty() { "none".into() } else { v.iter().map(line).collect::<Vec<_>>().join("\n").into() })
@@ -36,7 +41,7 @@ impl Tool for Memory {
             Do::Use | Do::Forget => {
                 let m = cx.s.mem.get(self.id.ok_or_else(|| anyhow::anyhow!("give the id"))?).await?;
                 anyhow::ensure!(KINDS.contains(&m.kind.as_str()), "that is not one of your memories");
-                if self.what == Do::Use { if m.kind == "experience" { return Ok(m.body["steps"].to_string().into()) } cx.log.lock().unwrap().used.push(m.id); return Ok(m.text.into()) }
+                if what == Do::Use { if m.kind == "experience" { return Ok(m.body["steps"].to_string().into()) } cx.log.lock().unwrap().used.push(m.id); return Ok(m.text.into()) }
                 if !cx.confirm(&format!("Forget {} {:?}?", if m.kind == "experience" { "how to" } else { &m.kind }, m.title)).await { return Ok(dome_core::agent::DENIED.into()) }
                 cx.s.mem.forget(&[m.id]).await?;
                 return Ok("forgotten".into())
@@ -72,6 +77,8 @@ mod tests {
         assert_eq!(run(&cx, "memory", json!({"do":"search","q":"paste","app":"kitty"})).await.unwrap().1.text, "1 lesson kitty paste [kitty]: Ctrl+Shift+V");
         assert_eq!(run(&cx, "memory", json!({"do":"save","kind":"preference","body":"ISO files stay in Downloads\nalways"})).await.unwrap().1.text, "saved 2");
         assert!(run(&cx, "memory", json!({"do":"search","q":"ISO"})).await.unwrap().1.text.starts_with("2 preference ISO files stay in Downloads:"));
+        assert!(run(&cx, "memory", json!({"q":"ISO"})).await.unwrap().1.text.starts_with("2 preference"));
+        assert_eq!(run(&cx, "memory", json!({"kind":"lesson","title":"kitty paste","app":"Kitty","body":"Ctrl+Shift+V"})).await.unwrap().1.text, "saved 1");
         assert!(run(&cx, "memory", json!({"do":"save","kind":"preference"})).await.is_err());
         let steps = [dome_memory::learn::Step { tool: "files".into(), args: json!({"do":"trash","paths":["$DOWNLOAD/*.iso"]}) }];
         cx.s.mem.learn("trash the iso files", &steps, "/", 1).await.unwrap();

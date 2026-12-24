@@ -17,7 +17,7 @@ fn finished(cx: &Ctx) -> Result<()> {
         let note = last.is_some_and(|a| !a.ok && a.tool == "memory" && ["skill", "lesson"].contains(&a.args["kind"].as_str().unwrap_or("")));
         if note { acts.find(|a| a.tool != "memory").or(last) } else { last }.map(|a| a.ok)
     };
-    anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done yet; use say to answer" } else { "the last step did not work; do it another way or say what was not done" });
+    anyhow::ensure!(last == Some(true), "{}", if last.is_none() { "nothing was done for this request yet, and earlier results may be out of date: look again and do it, or use say if it was only a question" } else { "the last step did not work; do it another way or say what was not done" });
     anyhow::ensure!(!crate::observe::idled(cx), "the last step changed nothing; check it, do it another way or say what was not done");
     Ok(())
 }
