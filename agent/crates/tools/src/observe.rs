@@ -284,7 +284,7 @@ fn saved(old: &str, new: &str) -> &'static str {
     if old != new && bare(old) == bare(new) && old.contains(['*', '●']) | old.contains("[modified]") && bare(new) == new.split_whitespace().collect::<Vec<_>>().join(" ") { SAVED } else { "" }
 }
 
-const APPEARS: u64 = 300;
+const APPEARS: u64 = 500;
 pub const OPENED: &str = "A new window opened: ";
 
 const SETTLE: [u64; 5] = [60, 80, 100, 120, 160];
@@ -297,6 +297,7 @@ pub fn news(old: &[Element], new: &[Element], touched: &[u32]) -> Vec<String> {
 
 pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
     let Some((_, old)) = seen(Some(win)) else { return ("sent. Look to see the result".into(), None) };
+    let begun = std::time::Instant::now();
     let mut title = old.win.title.clone();
     for wait in [90, 120, 250, 400] {
         let Ok(mut v) = next(cx, win, wait, false).await else { return (format!("sent. The window is gone or cannot be seen now{}", left(cx, &old.win).await), Some(old.win.at)) };
@@ -318,7 +319,7 @@ pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
         let title = if v.win.title == old.win.title { String::new() } else { format!(" Title {:?}.{}", v.win.title, saved(&old.win.title, &v.win.title)) };
         let mut new = opened(cx).await;
         if new.is_none() && (gone.len() > 3 || now.len() > 6) && let Ok(screen) = cx.screen() {
-            screen.appears(APPEARS).await;
+            screen.appears(APPEARS.saturating_sub(begun.elapsed().as_millis() as u64)).await;
             new = opened(cx).await;
         }
         let part = |name: &str, v: &[String], sep: &str| if v.is_empty() { String::new() } else { format!("\n{name}{}", v.join(sep)) };
