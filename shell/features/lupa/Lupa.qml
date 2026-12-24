@@ -157,6 +157,22 @@ PanelWindow {
 					}
 				}
 
+				Row {
+					spacing: Config.gapsOut
+					visible: store.tab === "usage" && store.plan !== "off"
+
+					Button {
+						text: store.plan === "in" ? Config.lupaPlanOut : store.plan === "waiting" ? Config.lupaPlanWaiting : Config.lupaPlanIn
+						onClicked: store.sign(store.plan === "out" ? "in" : "out")
+					}
+
+					Button {
+						visible: store.plan === "in"
+						text: Config.lupaPlanUsage
+						onClicked: store.sign("usage")
+					}
+				}
+
 				SearchField {
 					id: find
 

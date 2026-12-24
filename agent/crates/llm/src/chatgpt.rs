@@ -13,6 +13,7 @@ const KEYS: &str = "https://auth.openai.com/.well-known/jwks.json";
 const API: &str = "https://api.openai.com/v1";
 const SCOPES: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const PLAN: &str = "chatgpt.tokens.use.direct";
+pub const MODEL: &str = "gpt-6-luna";
 const PORT: u16 = 1455;
 const EARLY: u64 = 300;
 
@@ -122,6 +123,8 @@ async fn callback(l: TcpListener, state: &str) -> Result<(String, Option<String>
         match got { Some(Ok(x)) => return Ok(x), Some(Err(e)) => anyhow::bail!("ChatGPT said no: {e}"), None => {} }
     }
 }
+
+pub fn signed() -> bool { !read(&path()).refresh.is_empty() }
 
 pub async fn login(show: impl Fn(&str)) -> Result<()> {
     let (web, file) = (reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?, path());

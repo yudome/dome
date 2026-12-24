@@ -52,6 +52,10 @@ pub enum End { Completed, Cancelled, TimedOut, Refused, Partial, Failed }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnLog { pub id: u64, pub from: Front, pub text: String, pub reply: String, pub end: Option<End> }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Plan { Off, Out, Waiting, In }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum Event {
@@ -65,7 +69,8 @@ pub enum Event {
     Ask { id: u64, from: Front, text: String },
     End { id: u64, end: End, text: String },
     Usage { turn: Usage, session: Usage, today: Usage },
-    Models { now: String, local: bool, loaded: bool, list: Vec<String> },
+    Models { now: String, local: bool, loaded: bool, list: Vec<String>, plan: Plan },
+    Open { url: String },
     Job { id: u64, text: String, done: bool },
     Window { kind: String, id: String },
 }
@@ -103,6 +108,7 @@ pub trait Model: Send + Sync {
     fn list(&self) -> (String, Vec<String>) { ("default".into(), vec!["default".into()]) }
     fn choose(&self, name: &str) -> Result<()> { anyhow::bail!("no model {name}") }
     fn loaded(&self) -> bool { false }
+    fn ready(&self) -> bool { true }
     fn room(&self) -> BoxFuture<'_, ()> { Box::pin(async {}) }
     fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async { Ok(()) }) }
     fn unload(&self) -> BoxFuture<'_, ()> { Box::pin(async {}) }

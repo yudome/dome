@@ -286,6 +286,7 @@ pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec], by: &str) -> ChatReques
 impl Model for Llm {
     fn id(&self) -> String { self.id.clone() }
     fn local(&self) -> bool { self.local }
+    fn ready(&self) -> bool { self.cfg.provider != Some(Provider::ChatGpt) || self.cfg.endpoint.is_some() || chatgpt::signed() }
     fn context(&self) -> u32 { self.profile.context }
     fn loaded(&self) -> bool { self.client.try_lock().is_ok_and(|mut s| s.as_mut().and_then(|(_, s)| s.as_mut()).is_some_and(|s| s.alive())) }
     fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async move { if self.cfg.local.is_some() { self.client().await?; } Ok(()) }) }

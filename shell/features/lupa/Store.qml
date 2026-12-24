@@ -27,6 +27,7 @@ QtObject {
 	readonly property string model: root.state.model || ""
 	readonly property var models: root.state.models || []
 	readonly property bool local: root.state.local === true
+	readonly property string plan: root.state.plan || "off"
 	readonly property bool loaded: root.state.loaded === true
 
 	property bool hidden: false
@@ -45,6 +46,10 @@ QtObject {
 
 	function use(name) {
 		Yudae.request("lupa", "model", { name: name });
+	}
+
+	function sign(what) {
+		Yudae.request("lupa", "plan", { "do": what });
 	}
 
 	function load() {

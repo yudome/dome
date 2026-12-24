@@ -21,7 +21,12 @@ impl Models {
         Ok(Models { all, now: RwLock::new(now), only_local })
     }
 
-    fn at(&self) -> Arc<dyn Model> { self.all[&*self.now.read().unwrap()].clone() }
+    fn name(&self) -> String {
+        let now = self.now.read().unwrap().clone();
+        if !self.all[&now].ready() && self.all.get("default").is_some_and(|d| d.ready() && (!self.only_local || d.local())) { "default".into() } else { now }
+    }
+
+    fn at(&self) -> Arc<dyn Model> { self.all[&self.name()].clone() }
 }
 
 impl Model for Models {
@@ -29,7 +34,7 @@ impl Model for Models {
     fn local(&self) -> bool { self.at().local() }
     fn context(&self) -> u32 { self.at().context() }
     fn cost(&self, u: &dome_core::Usage) -> Option<f64> { self.at().cost(u) }
-    fn list(&self) -> (String, Vec<String>) { (self.now.read().unwrap().clone(), self.all.iter().filter(|(_, m)| !self.only_local || m.local()).map(|(n, _)| n.clone()).collect()) }
+    fn list(&self) -> (String, Vec<String>) { (self.name(), self.all.iter().filter(|(_, m)| m.ready() && (!self.only_local || m.local())).map(|(n, _)| n.clone()).collect()) }
 
     fn loaded(&self) -> bool { self.at().loaded() }
 
@@ -47,6 +52,7 @@ impl Model for Models {
     fn choose(&self, name: &str) -> Result<()> {
         let m = self.all.get(name).ok_or_else(|| anyhow::anyhow!("no model {name}"))?;
         if self.only_local && !m.local() { return Err(Fault::new(Kind::LocalOnly, "").into()) }
+        if !m.ready() { return Err(Fault::new(Kind::Key, "nobody is signed in to ChatGPT").into()) }
         *self.now.write().unwrap() = name.into();
         Ok(())
     }

@@ -44,10 +44,13 @@ impl Confirm for Confirmer {
     }
 }
 
+const LOGIN: Duration = Duration::from_secs(600);
+
 pub struct Daemon {
     pub agent: Agent, pub s: Arc<Shared>, pub hist: tokio::sync::Mutex<Hist>, pub spend: spend::Spend, budget: config::Budget,
     pub cfg: config::Session, pub confirm: Arc<Confirmer>, pub screen: Rect,
     pub session: Mutex<String>, pub prev: Mutex<recall::Prev>, turns: Mutex<Vec<TurnLog>>, last: Mutex<Instant>, pub busy: AtomicUsize,
+    login: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 #[derive(Default)]
@@ -70,7 +73,7 @@ impl Daemon {
         let spend = spend::Spend::open(s.state_dir.join("usage.json"));
         Arc::new(Daemon { agent, s, hist: Default::default(), spend, budget: p.budget, cfg, confirm,
             session: Mutex::new(format!("s{}", dome_memory::now_ms())), prev: Default::default(), turns: Default::default(),
-            screen: p.screen_rect, last: Mutex::new(Instant::now()), busy: AtomicUsize::new(0) })
+            screen: p.screen_rect, last: Mutex::new(Instant::now()), busy: AtomicUsize::new(0), login: Default::default() })
     }
 
     fn touch(&self) { *self.last.lock().unwrap() = Instant::now() }
@@ -83,7 +86,33 @@ impl Daemon {
 
     pub fn models(&self) -> Event {
         let (now, list) = self.agent.model.list();
-        Event::Models { now, local: self.agent.model.local(), loaded: self.agent.model.loaded(), list }
+        Event::Models { now, local: self.agent.model.local(), loaded: self.agent.model.loaded(), list, plan: self.plan() }
+    }
+
+    fn plan(&self) -> Plan {
+        if self.cfg.only_local { return Plan::Off }
+        if self.login.lock().unwrap().as_ref().is_some_and(|l| !l.is_finished()) { return Plan::Waiting }
+        if dome_llm::chatgpt::signed() { Plan::In } else { Plan::Out }
+    }
+
+    pub async fn sign(self: &Arc<Self>, on: bool) {
+        let before = self.login.lock().unwrap().take().filter(|l| !l.is_finished());
+        if let Some(l) = &before { l.abort() }
+        if on && !self.cfg.only_local {
+            let d = self.clone();
+            let task = tokio::spawn(async move {
+                let ev = d.s.events.clone();
+                let r = tokio::time::timeout(LOGIN, dome_llm::chatgpt::login(|url| { let _ = ev.send(Event::Open { url: url.into() }); })).await;
+                d.login.lock().unwrap().take();
+                d.touch();
+                if let Ok(Err(e)) = r { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
+                let _ = d.s.events.send(d.models());
+            });
+            *self.login.lock().unwrap() = Some(task);
+        } else if !on && before.is_none() && let Err(e) = dome_llm::chatgpt::logout().await {
+            let _ = self.s.events.send(Event::Error { text: e.to_string() });
+        }
+        let _ = self.s.events.send(self.models());
     }
 
     pub async fn load(&self, name: Option<String>) {
@@ -217,7 +246,7 @@ impl Daemon {
         let idle = Duration::from_secs(self.cfg.idle_secs);
         loop {
             tokio::time::sleep((idle / 10).max(Duration::from_millis(50))).await;
-            if self.busy.load(Ordering::SeqCst) == 0 && self.last.lock().unwrap().elapsed() >= idle { break }
+            if self.busy.load(Ordering::SeqCst) == 0 && self.plan() != Plan::Waiting && self.last.lock().unwrap().elapsed() >= idle { break }
         }
         let mut h = self.hist.lock().await;
         *h = Hist::default();
@@ -286,6 +315,8 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
         } else if let Some(m) = v.get("load") {
             let (d, name) = (d.clone(), m.as_str().map(String::from));
             tokio::spawn(async move { d.load(name).await });
+        } else if let Some(on) = v.get("plan").and_then(|p| p.as_bool()) {
+            d.sign(on).await;
         } else if let Some(m) = v.get("model") {
             if let Some(name) = m.as_str() && let Err(e) = d.agent.model.choose(name) { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
             let _ = d.s.events.send(d.models());

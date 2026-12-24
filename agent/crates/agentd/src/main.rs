@@ -59,7 +59,7 @@ async fn run() -> anyhow::Result<()> {
         return Ok(());
     }
     if verb == "logout" { return dome_llm::chatgpt::logout().await }
-    let cfg = Config::load()?;
+    let mut cfg = Config::load()?;
     if verb == "models" {
         print!("{}", dome_llm::models::list(&cfg.model).await?);
         return Ok(());
@@ -72,6 +72,9 @@ async fn run() -> anyhow::Result<()> {
             Ok(v) => { std::fs::create_dir_all(state_dir())?; std::fs::write(&imported, v.to_string())? }
             Err(e) => eprintln!("memory: the old notes were not copied yet: {e}"),
         }
+    }
+    if !cfg.session.only_local && !cfg.models.contains_key("chatgpt") {
+        cfg.models.insert("chatgpt".into(), serde_json::from_value(serde_json::json!({"provider": "chatgpt", "name": dome_llm::chatgpt::MODEL, "reasoning": "low"}))?);
     }
     let model: Arc<dyn Model> = Arc::new(dome_llm::Models::new(cfg.model.clone(), cfg.models.clone(), cfg.session.only_local)?);
     let mut tools = registry();

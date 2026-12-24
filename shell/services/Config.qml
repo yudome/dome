@@ -378,6 +378,10 @@ QtObject {
 	readonly property var lupaModel: settings.lupaModel
 	readonly property var lupaLoad: settings.lupaLoad
 	readonly property var lupaUnload: settings.lupaUnload
+	readonly property var lupaPlanIn: settings.lupaPlanIn
+	readonly property var lupaPlanWaiting: settings.lupaPlanWaiting
+	readonly property var lupaPlanOut: settings.lupaPlanOut
+	readonly property var lupaPlanUsage: settings.lupaPlanUsage
 	readonly property var lupaControl: settings.lupaControl
 	readonly property var lupaMicrophone: settings.lupaMicrophone
 	readonly property var lupaLooking: settings.lupaLooking

@@ -57,6 +57,7 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 | `{"sub":true}` | answers `session` (id and recent turns), then streams every event; `ask` on the same connection adds no second copy |
 | `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice` or `cli`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
+| `{"plan":true}` or `{"plan":false}` | sign in with a ChatGPT plan (an `open` event carries the page) or stop waiting, or sign out; `models` events tell `plan`: `off`, `out`, `waiting`, `in` |
 | `{"load":"name"}` or `{"load":null}` | load a local model now and use it, or unload it; waits for the open turn, and only one local model is loaded at a time |
 | `{"confirm":{"id","yes"}}` | answer the pending confirmation, spoken or typed |
 | `{"stop":true}` | the one way to cancel: drops the recording, interrupts the model and tools, ends queued turns, refuses the confirmation |

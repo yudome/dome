@@ -38,6 +38,13 @@ async fn v0_session_over_socket() {
     { use tokio::io::AsyncWriteExt; ui.get_mut().write_all(b"{\"sub\":true}\n").await.unwrap(); }
     tokio::time::sleep(Duration::from_millis(50)).await;
 
+    for (line, want) in [("{\"plan\":true}\n", vec![r#""ev":"open","url":"https://auth.openai.com/"#, r#""plan":"waiting""#]), ("{\"plan\":false}\n", vec![r#""plan":"out""#])] {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        ui.get_mut().write_all(line.as_bytes()).await.unwrap();
+        let mut seen = String::new();
+        while !want.iter().all(|w| seen.contains(w)) { tokio::time::timeout(Duration::from_secs(5), ui.read_line(&mut seen)).await.expect(want[0]).unwrap(); }
+    }
+
     let ask = |t: &'static str, yes: bool| { let sock = sock.clone(); async move {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let r = dome_ask::ask(&sock, t, Some(dome_core::home()), &mut out, &mut err, &mut |_| yes).await.unwrap();
