@@ -37,6 +37,7 @@ impl Tool for Keyboard {
         anyhow::ensure!(self.hold <= 5000, "hold is at most 5000 ms; nothing was pressed");
         if self.hold == 0 && let Some(text) = spelled(&self.keys) { return crate::type_text::Type::plain(text, Some(w)).run(cx).await }
         anyhow::ensure!(!self.keys.is_empty() && self.keys.len() <= 50, "give 1 to 50 keys");
+        if self.keys.iter().any(|k| crate::risk::guarded(k)) { observe::current(&cx, &w).await? }
         crate::type_text::moved();
         let begun = crate::daemon::now_ms();
         let mut steps = vec![];

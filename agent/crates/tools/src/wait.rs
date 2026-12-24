@@ -29,8 +29,8 @@ impl Tool for Wait {
             };
             if met { return Ok(Out::sure(format!("yes\n{}", observe::list(&v)))) }
             if Instant::now() >= end { return Ok(Out::doubtful(format!("no, it did not happen in time\n{}", observe::list(&v)))) }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            v = observe::take(&cx, Some(&w)).await?;
+            let left = end.saturating_duration_since(Instant::now()).as_millis() as u64;
+            v = observe::next(&cx, &w, left.clamp(1, 500), false).await?;
         }
     }
 }

@@ -3,9 +3,10 @@ use crate::ids::{find, front, short};
 use dome_core::agent::Next;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
 
-type Seen = (String, HashMap<String, (String, View)>);
+struct Sight { task: String, view: View, at: Instant, told: Option<Vec<Element>> }
+type Seen = (String, HashMap<String, Sight>);
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
 #[derive(Deserialize, JsonSchema)]
@@ -135,7 +136,7 @@ fn plain(els: &[Element]) -> Vec<(u32, &str, Rect)> { els.iter().map(|e| (e.id, 
 fn seen(win: Option<&str>) -> Option<(String, View)> {
     let g = SEEN.lock().unwrap();
     let (cur, map) = g.as_ref()?;
-    map.get(win.unwrap_or(cur)).cloned()
+    map.get(win.unwrap_or(cur)).map(|s| (s.task.clone(), s.view.clone()))
 }
 
 pub fn row(e: &Element) -> String {
@@ -167,7 +168,7 @@ pub fn has(label: &str, text: &str) -> bool { label.to_lowercase().contains(&tex
 
 pub async fn take(cx: &Ctx, win: Option<&str>) -> Result<View> { note(cx, cx.screen()?.look(win)).await }
 
-async fn next(cx: &Ctx, win: &str, wait: u64, settled: bool) -> Result<View> { note(cx, cx.screen()?.next(win, wait, settled)).await }
+pub async fn next(cx: &Ctx, win: &str, wait: u64, settled: bool) -> Result<View> { note(cx, cx.screen()?.next(win, wait, settled)).await }
 
 async fn note(cx: &Ctx, look: futures::future::BoxFuture<'_, Result<View>>) -> Result<View> {
     cx.emit(Event::State { s: State::Looking });
@@ -181,8 +182,59 @@ async fn note(cx: &Ctx, look: futures::future::BoxFuture<'_, Result<View>>) -> R
     let mut g = SEEN.lock().unwrap();
     let (cur, map) = g.get_or_insert_with(Default::default);
     *cur = v.win.id.clone();
-    map.insert(v.win.id.clone(), (cx.task.clone(), v.clone()));
+    map.insert(v.win.id.clone(), Sight { task: cx.task.clone(), view: v.clone(), at: Instant::now(), told: None });
     Ok(v)
+}
+
+async fn peek(cx: &Ctx, win: &str) -> Result<View> {
+    let told = told(cx, win).or_else(|| seen(Some(win)).filter(|(task, _)| *task == cx.task).map(|(_, v)| v.els));
+    let v = take(cx, Some(win)).await?;
+    if let Some(s) = SEEN.lock().unwrap().as_mut().and_then(|(_, map)| map.get_mut(win)) { s.told = told.filter(|t| !steady(t, &v.els)) }
+    Ok(v)
+}
+
+fn told(cx: &Ctx, win: &str) -> Option<Vec<Element>> { SEEN.lock().unwrap().as_ref()?.1.get(win).filter(|s| s.task == cx.task)?.told.clone() }
+
+fn tell(v: &View) -> String {
+    if let Some(s) = SEEN.lock().unwrap().as_mut().and_then(|(_, map)| map.get_mut(&v.win.id)) { s.told = None }
+    list(v)
+}
+
+fn age(win: &str) -> Duration { SEEN.lock().unwrap().as_ref().and_then(|(_, map)| map.get(win)).map_or(Duration::MAX, |s| s.at.elapsed()) }
+
+fn close(a: &Element, b: &Element) -> bool { (a.at.x - b.at.x).abs() < 12 && (a.at.y - b.at.y).abs() < 12 }
+
+fn reads(a: &Element, b: &Element) -> bool { a.label == b.label || alike(&a.label, &b.label) || misread(&a.label, &b.label) }
+
+fn steady(a: &[Element], b: &[Element]) -> bool {
+    let flat = |t: &str| t.split_whitespace().collect::<String>();
+    let all = |a: &[Element], b: &[Element]| a.iter().filter(|e| !e.label.is_empty() || e.kind == "field").all(|e| b.iter().any(|o| close(e, o) && flat(&e.label) == flat(&o.label)));
+    all(a, b) && all(b, a)
+}
+
+fn replaced(old: &[Element], new: &[Element]) -> bool {
+    let had: Vec<&Element> = old.iter().filter(|e| e.label.chars().count() > 1).collect();
+    had.len() > 2 && had.iter().filter(|e| new.iter().any(|n| reads(e, n))).count() * 2 < had.len()
+}
+
+const RECENT: Duration = Duration::from_millis(200);
+const OLD: Duration = Duration::from_secs(1);
+const STALE: &str = "it is not what you saw any more";
+
+pub async fn now(cx: &Ctx, win: &str) -> Result<View> {
+    match known(win) { Some(v) if age(win) < RECENT => Ok(v), _ => peek(cx, win).await }
+}
+
+pub async fn current(cx: &Ctx, win: &str) -> Result<()> {
+    let Some((_, old)) = seen(Some(win)).filter(|(task, _)| *task == cx.task && age(win) >= OLD) else { return Ok(()) };
+    if cx.log.lock().unwrap().acts.iter().rev().filter(|a| !a.reads).take(5).any(|a| !a.ok && a.out.contains(STALE)) { return Ok(()) }
+    if let Some(w) = windows(cx).await.1.iter().find(|w| w.focused && w.id != win && w.class == old.win.class) {
+        let shown = take(cx, Some(&w.id)).await.map(|v| list(&v)).unwrap_or_default();
+        anyhow::bail!("nothing was sent: {STALE}. {OPENED}{} {} {:?}. In it:\n{shown}", short(&w.id), w.class, w.title)
+    }
+    let v = peek(cx, win).await?;
+    anyhow::ensure!(!replaced(&old.els, &v.els), "nothing was sent: {STALE}. If you still mean it, send it again. Now:\n{}", tell(&v));
+    Ok(())
 }
 
 fn useless(a: &Act) -> bool { a.out.ends_with(SAME) && !a.out.starts_with("Saved: ") || a.out.contains(ONLY) && a.tool != "keyboard" && !a.out.contains(OPENED) && !a.out.contains(SAVED) && !a.out.starts_with("Saved: ") }
@@ -220,7 +272,7 @@ pub async fn window(cx: &Ctx, w: Option<String>) -> Result<String> {
         if seen(Some(&id)).is_none_or(|(task, _)| task != cx.task) { let _ = take(cx, Some(&id)).await; }
         return Ok(id)
     }
-    if let Some(id) = SEEN.lock().unwrap().as_ref().and_then(|(cur, map)| map.get(cur).filter(|(task, _)| *task == cx.task).map(|_| cur.clone())) { return Ok(id) }
+    if let Some(id) = SEEN.lock().unwrap().as_ref().and_then(|(cur, map)| map.get(cur).filter(|s| s.task == cx.task).map(|_| cur.clone())) { return Ok(id) }
     anyhow::bail!("nothing was done: give window, one of these.{}", others(cx, "").await)
 }
 
@@ -245,7 +297,7 @@ fn misread(a: &str, b: &str) -> bool {
 }
 
 fn again(known: &Element, els: &[Element]) -> Option<Rect> {
-    let near = |e: &&Element| (e.at.x - known.at.x).abs() < 12 && (e.at.y - known.at.y).abs() < 12;
+    let near = |e: &&Element| close(e, known);
     let only = |mut all: Vec<&Element>| if all.len() == 1 { all.pop().map(|e| e.at) } else { None };
     let same = || els.iter().filter(|e| alike(&e.label, &known.label) || misread(&e.label, &known.label));
     let flat = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
@@ -264,9 +316,9 @@ fn again(known: &Element, els: &[Element]) -> Option<Rect> {
 
 pub async fn fresh(cx: &Ctx, win: &str, id: u32) -> Result<Rect> {
     let known = seen(Some(win)).and_then(|(_, v)| v.els.into_iter().find(|e| e.id == id));
-    let v = take(cx, Some(win)).await?;
-    let Some(known) = known else { anyhow::bail!("no element {id}, nothing was done. Now:\n{}", list(&v)) };
-    again(&known, &v.els).ok_or_else(|| anyhow::anyhow!("{id} {:?} is not there any more, nothing was done. Now:\n{}", known.label, list(&v)))
+    let v = peek(cx, win).await?;
+    let Some(known) = known else { anyhow::bail!("no element {id}, nothing was done. Now:\n{}", tell(&v)) };
+    again(&known, &v.els).ok_or_else(|| anyhow::anyhow!("{id} {:?} is not there any more, nothing was done. Now:\n{}", known.label, tell(&v)))
 }
 
 pub fn form(v: &View) -> bool { v.els.iter().filter(|e| e.kind == "field" && name(e, &v.els).is_some()).count() > 1 }
@@ -328,6 +380,7 @@ fn alone(win: &str, set: Option<bool>) -> bool {
 pub const OPENED: &str = "A new window opened: ";
 pub const FRONT: &str = "In front now, ";
 
+const MOVING: &str = " It is still changing.";
 const SETTLE: [u64; 5] = [60, 80, 100, 120, 160];
 
 pub fn news(old: &[Element], new: &[Element], touched: &[u32]) -> Vec<String> {
@@ -342,7 +395,8 @@ pub fn brief(on: bool) { BRIEF.store(on, std::sync::atomic::Ordering::Relaxed) }
 pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
     let brief = BRIEF.load(std::sync::atomic::Ordering::Relaxed);
     let Some((_, old)) = seen(Some(win)) else { return ("sent. Look to see the result".into(), None) };
-    let begun = std::time::Instant::now();
+    let told = told(cx, win).unwrap_or_else(|| old.els.clone());
+    let begun = Instant::now();
     let mut title = old.win.title.clone();
     for wait in [90, 120, 250, 400] {
         let Ok(mut v) = next(cx, win, wait, false).await else { return (format!("sent. The window is gone or cannot be seen now{}", left(cx, &old.win).await), Some(old.win.at)) };
@@ -352,15 +406,16 @@ pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
             continue
         }
         let mut touched: Vec<u32> = v.els.iter().filter(|e| e.changed).map(|e| e.id).collect();
+        let mut calm = brief;
         for wait in SETTLE.into_iter().filter(|_| !brief) {
             let Ok(now) = next(cx, win, wait, true).await else { break };
-            let calm = !now.changed || plain(&now.els) == plain(&v.els);
+            calm = !now.changed || steady(&now.els, &v.els);
             touched.extend(now.els.iter().filter(|e| e.changed).map(|e| e.id));
             v = now;
             if calm { break }
         }
-        let now = news(&old.els, &v.els, &touched);
-        let gone: Vec<String> = old.els.iter().filter(|o| !v.els.iter().any(|e| e.id == o.id)).map(|o| format!("{} {:?}", o.id, o.label)).collect();
+        let now = news(&told, &v.els, &touched);
+        let gone: Vec<String> = told.iter().filter(|o| !v.els.iter().any(|e| e.id == o.id)).map(|o| format!("{} {:?}", o.id, o.label)).collect();
         let title = if v.win.title == old.win.title { String::new() } else { format!(" Title {:?}.{}", v.win.title, saved(&old.win.title, &v.win.title)) };
         let mut new = opened(cx).await;
         if !brief && new.is_none() && (gone.len() > 3 || now.len() > 6) && !alone(&old.win.id, None) && let Ok(screen) = cx.screen() {
@@ -370,10 +425,12 @@ pub async fn after(cx: &Ctx, win: &str) -> (String, Option<Rect>) {
         } else if new.is_some() { alone(&old.win.id, Some(false)); }
         let part = |name: &str, v: &[String], sep: &str| if v.is_empty() { String::new() } else { format!("\n{name}{}", v.join(sep)) };
         let notes = if gone.len() > 3 { notes(cx, &v) } else { String::new() };
-        return (format!("sent. The window changed.{title}{}{}{notes}", part("", &now, "\n"), part("gone: ", &gone, ", ")) + &new.unwrap_or_default(), Some(v.win.at));
+        return (format!("sent. The window changed.{}{title}{}{}{notes}", if calm { "" } else { MOVING }, part("", &now, "\n"), part("gone: ", &gone, ", ")) + &new.unwrap_or_default(), Some(v.win.at));
     }
     if title != old.win.title { return (format!("sent. {ONLY}{title:?}{}", saved(&old.win.title, &title)), Some(old.win.at)) }
-    (format!("sent. {}{SAME}", ahead(cx, &old.win).await), Some(old.win.at))
+    let before = news(&told, &old.els, &[]);
+    let before = if before.is_empty() { String::new() } else { format!("It had changed by itself before:\n{}\n", before.join("\n")) };
+    (format!("sent. {before}{}{SAME}", ahead(cx, &old.win).await), Some(old.win.at))
 }
 
 async fn ahead(cx: &Ctx, win: &Window) -> String {
@@ -604,7 +661,7 @@ pub mod tests {
         let o = say(&cx, "mouse", json!({"do":"click","id":1})).await.unwrap();
         assert_eq!(f.acts.lock().unwrap().remove(0), json!({"do":"click","x":45,"y":5,"count":1}), "it moved between the look and the click");
         assert_eq!(o.target, Some(Rect { x: 540, y: 0, w: 10, h: 10 }), "reply bubbles go next to it on the desktop");
-        assert_eq!(o.text, "sent. The window changed.\n5 btn \"Really?\" 65,5 10x10\ngone: 2 \"Quit\"");
+        assert_eq!(o.text, "sent. The window changed.\n1 btn \"Save\" 45,5 10x10\n5 btn \"Really?\" 65,5 10x10\ngone: 2 \"Quit\"", "the move before the click is told too");
         assert!(say(&cx, "mouse", json!({"do":"click","id":2})).await.unwrap_err().to_string().contains("no element 2"));
         f.looks.lock().unwrap().push(vec![el(9, "Other", 0)]);
         f.looks.lock().unwrap().remove(0);
@@ -780,6 +837,59 @@ pub mod tests {
         assert!(find(&cx, "thun").await.is_err() && front(&cx, "foot").await.is_err(), "only looking may guess");
         let act = |tool: &str| Act { tool: tool.into(), args: json!({}), out: format!("sent. {ONLY}\"notes\""), ok: true, verified: false, denied: false, reads: false, at: 0, ms: 0 };
         assert!(!useless(&act("keyboard")) && useless(&act("mouse")));
+    }
+
+    fn aged(win: &str, by: Duration) { SEEN.lock().unwrap().as_mut().unwrap().1.get_mut(win).unwrap().at = Instant::now().checked_sub(by).unwrap() }
+
+    #[tokio::test]
+    async fn typing_into_a_screen_that_was_replaced_is_refused_once() {
+        let _one = ONE.lock().await;
+        let page = |names: &[&str]| names.iter().enumerate().map(|(i, n)| el(i as u32 + 1, n, i as i32 * 20)).collect::<Vec<_>>();
+        let (cx, f) = fake("replaced", vec![page(&["Inbox", "Compose", "Drafts", "10:41"]), page(&["Inbox", "Compose", "Drafts", "10:42"]), page(&["Password", "Unlock", "Forgot it"])]);
+        let act = |out: &str| Act { tool: "type".into(), args: json!({}), out: out.into(), ok: false, verified: false, denied: false, reads: false, at: 0, ms: 0 };
+        let win = f.win.clone();
+        say(&cx, "observe", json!({})).await.unwrap();
+        aged(&win, OLD);
+        current(&cx, &win).await.expect("a clock that ticks is the same screen");
+        assert!(told(&cx, &win).is_some(), "what changed by itself is kept for the next result");
+        current(&cx, &win).await.expect("a view just taken is not looked at again");
+        aged(&win, OLD);
+        let e = say(&cx, "type", json!({"text":"hello"})).await.unwrap_err().to_string();
+        assert!(e.contains(STALE) && e.contains("Unlock") && f.acts.lock().unwrap().is_empty(), "{e}");
+        cx.log.lock().unwrap().acts.push(act(&e));
+        aged(&win, OLD);
+        say(&cx, "type", json!({"text":"hello"})).await.expect("sent again is meant");
+    }
+
+    #[tokio::test]
+    async fn enter_is_judged_by_a_dialog_that_opened_by_itself() {
+        let _one = ONE.lock().await;
+        let page = |last: &[&str]| ["Inbox", "Compose", "Drafts"].iter().chain(last).enumerate().map(|(i, n)| el(i as u32 + 1, n, i as i32 * 20)).collect::<Vec<_>>();
+        let (yes, f) = fake("itself", vec![page(&[]), page(&["Delete"])]);
+        let mut s = Arc::try_unwrap(yes.s).ok().unwrap();
+        s.confirm = Arc::new(Yes(false, Mutex::new(vec![])));
+        let no = Ctx { s: Arc::new(s), cwd: yes.cwd, from: yes.from, since: yes.since, task: yes.task, private: false, log: Default::default() };
+        say(&no, "observe", json!({})).await.unwrap();
+        aged(&f.win, RECENT);
+        assert_eq!(say(&no, "keyboard", json!({"keys":["Return"]})).await.unwrap_err().to_string(), dome_core::agent::DENIED);
+        assert!(f.acts.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_screen_is_steady_when_its_words_stay() {
+        let at = |label: &str, x: i32| el(1, label, x);
+        assert!(steady(&[at("OutputADiagnostics", 0), at("", 50)], &[at("Output ADiagnostics", 3)]));
+        for new in ["Other", "entry 2", "entry -1"] { assert!(!steady(&[at("entry 1", 0)], &[at(new, 0)]), "{new}") }
+        assert!(!steady(&[at("Save", 0)], &[at("Save", 40)]) && !steady(&[], &[at("Save", 0)]));
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_never_rests_is_said() {
+        let _one = ONE.lock().await;
+        let (cx, _) = fake("restless", ["one", "two", "three", "four", "five", "six", "seven", "eight"].iter().map(|n| vec![el(1, n, 0)]).collect());
+        say(&cx, "observe", json!({})).await.unwrap();
+        let out = say(&cx, "mouse", json!({"do":"scroll","dy":1})).await.unwrap().text;
+        assert!(out.contains(MOVING) && out.contains("\"seven\""), "the last text comes with it: {out}");
     }
 
     #[tokio::test]
