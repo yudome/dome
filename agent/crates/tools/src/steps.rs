@@ -14,17 +14,34 @@ enum Proof { One(String), Each(Vec<String>) }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Step { id: Option<u32>, #[serde(alias = "label", alias = "click")] on: Option<String>, text: Option<String>, key: Option<String> }
+struct Step { id: Option<u32>, #[serde(alias = "label", alias = "click")] on: Option<String>, text: Option<String>, key: Option<String>, x: Option<i32>, y: Option<i32> }
 
 pub struct Steps;
 
+fn tidy(step: &mut Value) {
+    let Some(m) = step.as_object_mut() else { return };
+    if m.get("do").is_some_and(|d| d == "click") { m.remove("do"); }
+    for k in ["click", "on", "label"] {
+        match m.get(k).cloned() {
+            Some(Value::Bool(true) | Value::Null) => { m.remove(k); }
+            Some(id @ Value::Number(_)) => { m.remove(k); m.entry("id").or_insert(id); }
+            Some(Value::Object(at)) => { m.remove(k); for (k, v) in at { m.entry(k).or_insert(v); } }
+            _ => {}
+        }
+    }
+    if let Some(t) = m.get_mut("text") && t.is_number() { *t = t.to_string().into() }
+}
+
 fn parse(args: &Value) -> Result<(Vec<Call>, Option<String>, Vec<String>)> {
-    let a: Args = serde_json::from_value(args.clone()).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
+    let mut args = args.clone();
+    args.get_mut("steps").and_then(Value::as_array_mut).into_iter().flatten().for_each(tidy);
+    let a: Args = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
     let mut calls = vec![];
     for s in a.steps {
         let n = calls.len();
         let at = match (s.id, s.on.filter(|o| !o.trim().is_empty())) { (Some(id), _) if id > 0 => Some(json!({"id": id})), (_, Some(on)) => Some(json!({"on": on})), _ => None };
         let mut add = |name: &str, args| calls.push(Call { id: String::new(), name: name.into(), args });
+        if at.is_none() && let (Some(x), Some(y)) = (s.x, s.y) { add("mouse", json!({"do": "click", "id": 0, "x": x, "y": y})) }
         match (s.text, at) {
             (Some(t), at) => { let mut a = at.unwrap_or_else(|| json!({"id": 0})); a["text"] = t.into(); add("type", a) }
             (None, Some(mut a)) => { a["do"] = "click".into(); add("mouse", a) }
@@ -40,7 +57,7 @@ fn parse(args: &Value) -> Result<(Vec<Call>, Option<String>, Vec<String>)> {
 }
 
 fn told(calls: &[Call]) -> String {
-    let on = |c: &Call| if c.args["on"].is_string() { c.args["on"].to_string() } else { c.args["id"].to_string() };
+    let on = |c: &Call| if c.args["x"].is_i64() { format!("{},{}", c.args["x"], c.args["y"]) } else if c.args["on"].is_string() { c.args["on"].to_string() } else { c.args["id"].to_string() };
     calls.iter().map(|c| match c.name.as_str() {
         "type" => format!("type {} in {}", c.args["text"], on(c)),
         "mouse" => format!("click {}", on(c)),
@@ -137,7 +154,7 @@ impl DynTool for Steps {
         Spec {
             name: "steps".into(),
             desc: "Click, type and press keys, as many steps as you can foresee in one call. id or on clicks, with text it types there, text alone types at the cursor, key presses. Follows a window that opens.".into(),
-            schema: json!({"type":"object","required":["steps","window"],"properties":{"window":{"type":"string"},"done":{"type":"array","items":{"type":"string"},"description":"Only if these steps finish all that was asked: for each thing asked, a text that a result, the title or the window shows once it is done, like Saved, Copied, or the whole changed line. Each is checked, then the job ends."},"steps":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"on":{"type":"string","description":"Or its label, even one that earlier steps bring up"},"text":{"type":"string"},"key":{"type":"string","description":"Like ctrl+s, or several: Down Down Return"}}}}}}),
+            schema: json!({"type":"object","required":["steps","window"],"properties":{"window":{"type":"string"},"done":{"type":"array","items":{"type":"string"},"description":"Only if these steps finish all that was asked: for each thing asked, a text that a result, the title or the window shows once it is done, like Saved, Copied, or the whole changed line. Each is checked, then the job ends."},"steps":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"on":{"type":"string","description":"Or its label, even one that earlier steps bring up"},"x":{"type":"integer","description":"Or a spot, with y"},"y":{"type":"integer"},"text":{"type":"string"},"key":{"type":"string","description":"Like ctrl+s, or several: Down Down Return"}}}}}}),
         }
     }
     fn prepare(&self, args: Value, _: &Ctx) -> Result<(Tier, String, Run)> {
@@ -242,6 +259,12 @@ mod tests {
         assert_eq!(super::moved(&format!("sent.\n{}w7 app \"Replace\". In it:", crate::observe::OPENED)).as_deref(), Some("w7"));
         assert_eq!(super::moved(&format!("sent. The window is gone. {}w2 \"Notes\":", crate::observe::FRONT)).as_deref(), Some("w2"));
         assert_eq!(super::moved("sent. The window changed."), None);
+        let calls = |s: Value| super::parse(&json!({"steps": [s]})).unwrap().0.into_iter().map(|c| (c.name, c.args)).collect::<Vec<_>>();
+        let spot = ("mouse".to_string(), json!({"do":"click","id":0,"x":174,"y":211}));
+        assert_eq!(calls(json!({"x":174,"y":211})), [spot.clone()]);
+        assert_eq!(calls(json!({"click":{"x":174,"y":211},"text":55})), [spot, ("type".into(), json!({"id":0,"text":"55"}))]);
+        for s in [json!({"click":12}), json!({"on":12}), json!({"id":12,"click":true}), json!({"id":12,"do":"click"})] { assert_eq!(calls(s), [("mouse".into(), json!({"do":"click","id":12}))]) }
+        assert!(super::parse(&json!({})).is_err() && super::parse(&json!("no")).is_err() && super::parse(&json!({"steps":[{"x":4}]})).is_err());
         assert_eq!(super::parse(&json!({"steps":[{"key":"Down Down Return"}]})).unwrap().0[0].args["keys"], json!(["Down", "Down", "Return"]));
     }
 

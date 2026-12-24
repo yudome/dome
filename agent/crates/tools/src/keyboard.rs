@@ -49,9 +49,13 @@ impl Tool for Keyboard {
             steps.push(step(k, self.hold));
         }
         cx.input()?.send(&cx, &w, steps.into()).await?;
-        let mut now = observe::after(&cx, &w).await.0;
-        if self.keys.iter().any(|k| k.eq_ignore_ascii_case("ctrl+s")) && let Ok(list) = cx.screen()?.windows().await && let Some(win) = list.iter().find(|x| x.id == w)
-            && let Some(p) = crate::daemon::written(begun, &win.title).await { now = format!("{p}\n{now}") }
+        let saves = self.keys.iter().any(|k| k.eq_ignore_ascii_case("ctrl+s"));
+        let title = async |yes: bool| if yes { cx.screen().ok()?.windows().await.ok()?.into_iter().find(|x| x.id == w).map(|x| x.title) } else { None };
+        let was = title(saves).await;
+        let file = async { match &was { Some(t) => crate::daemon::written(begun, t).await, None => None } };
+        let ((mut now, _), mut file) = tokio::join!(observe::after(&cx, &w), file);
+        if file.is_none() && let Some(t) = title(saves).await && was.as_ref() != Some(&t) { file = crate::daemon::written(begun, &t).await }
+        if let Some(p) = file { now = format!("{p}\n{now}") }
         let copies = self.keys.iter().any(|k| ["ctrl+c", "ctrl+x", "ctrl+insert", "ctrl+shift+c"].contains(&k.to_lowercase().as_str()));
         let copied = if copies { crate::daemon::copied(begun).await } else { None };
         anyhow::ensure!(copied != Some(Some(0)), "the keys were sent, but copying does not work in this window: the clipboard is empty now and trying again will not help. Use clipboard do=copy with the text you see");

@@ -244,16 +244,29 @@ fn misread(a: &str, b: &str) -> bool {
     head + tail + 1 >= a.len().max(b.len())
 }
 
+fn again(known: &Element, els: &[Element]) -> Option<Rect> {
+    let near = |e: &&Element| (e.at.x - known.at.x).abs() < 12 && (e.at.y - known.at.y).abs() < 12;
+    let only = |mut all: Vec<&Element>| if all.len() == 1 { all.pop().map(|e| e.at) } else { None };
+    let same = || els.iter().filter(|e| alike(&e.label, &known.label) || misread(&e.label, &known.label));
+    let flat = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let pieces = || {
+        let mut row: Vec<&Element> = els.iter().filter(|e| e.kind == "text" && (e.at.y - known.at.y).abs() < 8 && (e.at.x - known.at.x).abs() * 2 < known.at.w).collect();
+        row.sort_by_key(|e| e.at.x);
+        let whole = flat(&known.label);
+        (row.len() > 1 && !whole.is_empty() && row.iter().map(|e| flat(&e.label)).collect::<String>() == whole).then_some(known.at)
+    };
+    els.iter().find(|e| e.id == known.id).map(|e| e.at)
+        .or_else(|| only(same().filter(near).collect()))
+        .or_else(|| els.iter().find(|e| ["field", "dropdown"].contains(&e.kind.as_str()) && e.kind == known.kind && near(e) && (e.at.w - known.at.w).abs() < 24).map(|e| e.at))
+        .or_else(pieces)
+        .or_else(|| only(same().collect()).filter(|_| same().all(|e| e.kind == known.kind)))
+}
+
 pub async fn fresh(cx: &Ctx, win: &str, id: u32) -> Result<Rect> {
     let known = seen(Some(win)).and_then(|(_, v)| v.els.into_iter().find(|e| e.id == id));
     let v = take(cx, Some(win)).await?;
     let Some(known) = known else { anyhow::bail!("no element {id}, nothing was done. Now:\n{}", list(&v)) };
-    let near = |e: &&Element| (e.at.x - known.at.x).abs() < 12 && (e.at.y - known.at.y).abs() < 12;
-    let mut renumbered = v.els.iter().filter(|e| alike(&e.label, &known.label) || misread(&e.label, &known.label)).filter(near);
-    match v.els.iter().find(|e| e.id == id).or_else(|| renumbered.next().filter(|_| renumbered.next().is_none())).or_else(|| v.els.iter().find(|e| ["field", "dropdown"].contains(&e.kind.as_str()) && e.kind == known.kind && near(e) && (e.at.w - known.at.w).abs() < 24)) {
-        Some(e) => Ok(e.at),
-        None => anyhow::bail!("{id} {:?} is not there any more, nothing was done. Now:\n{}", known.label, list(&v)),
-    }
+    again(&known, &v.els).ok_or_else(|| anyhow::anyhow!("{id} {:?} is not there any more, nothing was done. Now:\n{}", known.label, list(&v)))
 }
 
 pub fn form(v: &View) -> bool { v.els.iter().filter(|e| e.kind == "field" && name(e, &v.els).is_some()).count() > 1 }
@@ -420,6 +433,19 @@ pub mod tests {
         fn paste<'a>(&'a self, _: &'a Ctx, _: &'a str, t: &'a str) -> BoxFuture<'a, Result<()>> { self.acts.lock().unwrap().push(json!({"paste": t})); Box::pin(async { Ok(()) }) }
     }
     fn el(id: u32, label: &str, x: i32) -> Element { Element { id, kind: "btn".into(), label: label.into(), at: Rect { x, y: 0, w: 10, h: 10 }, sure: 1.0, changed: false } }
+
+    #[test]
+    fn a_thing_that_moved_or_fell_into_pieces_is_found_again() {
+        let e = |id: u32, kind: &str, label: &str, x: i32, w: i32, y: i32| Element { id, kind: kind.into(), label: label.into(), at: Rect { x, y, w, h: 18 }, sure: 1.0, changed: false };
+        let line = e(93, "text", "entry 40value 280", 151, 136, 655);
+        let row = |last: &str| vec![e(1, "text", "value", 168, 49, 656), e(2, "text", "entry", 105, 45, 655), e(3, "text", "40", 139, 22, 654), e(4, "text", last, 206, 26, 655), e(5, "text", "entry", 105, 45, 669)];
+        assert_eq!(again(&line, &row("280")), Some(line.at));
+        assert_eq!(again(&line, &row("281")), None);
+        let ok = e(69, "btn", "山 OK", 302, 82, 773);
+        assert_eq!(again(&ok, &[e(84, "btn", "OK", 343, 82, 790)]).map(|r| r.y), Some(790));
+        assert_eq!(again(&ok, &[e(84, "btn", "OK", 343, 82, 790), e(85, "btn", "OK", 600, 82, 790)]), None);
+        assert_eq!(again(&ok, &[e(84, "text", "OK", 343, 82, 790)]), None);
+    }
 
     #[test]
     fn a_label_read_a_bit_differently_is_the_same_one() {
