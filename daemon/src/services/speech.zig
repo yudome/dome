@@ -11,7 +11,7 @@ const Settings = @import("settings.zig").Settings;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-pub const Use = enum { chat, confirm, watch, dictation, launcher, captions, notes, file };
+pub const Use = enum { chat, confirm, watch, dictation, launcher, captions, notes, file, remote };
 pub const Phase = enum { idle, starting, listening, paused, reading };
 
 pub const Event = union(enum) {
@@ -34,6 +34,7 @@ pub const Options = struct {
 	wait_ms: i64 = 8000,
 	language: []const u8 = "",
 	output: bool = false,
+	device: []const u8 = "",
 };
 
 pub const Status = struct {
@@ -116,7 +117,7 @@ pub const Speech = struct {
 		const silence = if (options.silence_ms > 0) options.silence_ms else hint.silence_ms;
 		self.send(a, .{ .start = .{
 			.id = id, .hold = options.hold, .silence = seconds(silence), .wait = seconds(options.wait_ms), .max = @as(f64, 600),
-			.device = if (options.output) "" else hint.device, .output = options.output, .lang = hint.language, .langs = hint.languages, .words = hint.words,
+			.device = if (options.output) "" else if (options.device.len > 0) options.device else hint.device, .output = options.output, .lang = hint.language, .langs = hint.languages, .words = hint.words,
 		} }) catch |err| {
 			_ = self.take(id);
 			return err;

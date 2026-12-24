@@ -29,6 +29,9 @@ pub const Speech = struct {
 	kept: []u8 = &.{},
 	captions: []u8 = &.{},
 	failure: []u8 = &.{},
+	far: []u8 = &.{},
+	far_id: u64 = 0,
+	far_state: enum { off, on, done, failed } = .off,
 
 	pub const calls = [_]catalog.Call(Speech){
 		.{ .spec = .{ .name = "listen", .summary = "Speak into the focused window, the launcher or live captions", .args = &.{ catalog.e("for", &.{ "dictation", "launcher", "captions" }), catalog.e("mode", &.{ "start", "stop", "toggle" }), catalog.opt(catalog.b("hold")), catalog.opt(catalog.s("language")) }, .safety = .safe, .hidden = true }, .run = callListen },
@@ -39,6 +42,7 @@ pub const Speech = struct {
 		.{ .spec = .{ .name = "insert", .summary = "Type the dictation that lost its window into the focused one", .args = &.{}, .safety = .safe, .hidden = true }, .run = callInsert },
 		.{ .spec = .{ .name = "take", .summary = "Listen once and return the words to the caller only", .args = &.{ catalog.opt(catalog.s("language")), catalog.opt(catalog.b("hold")) }, .safety = .safe, .hidden = true }, .run = callTake },
 		.{ .spec = .{ .name = "transcribe", .summary = "Turn an audio or video file into text", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("language")) }, .safety = .safe, .reads = true }, .run = callTranscribe },
+		.{ .spec = .{ .name = "remote", .summary = "Listen to the microphone of a paired computer, fed through a socket", .args = &.{ catalog.e("mode", &.{ "start", "stop", "cancel" }), catalog.opt(catalog.s("from")) }, .safety = .safe, .hidden = true }, .run = callRemote },
 		.{ .spec = .{ .name = "devices", .summary = "List microphones", .args = &.{}, .safety = .safe, .reads = true }, .run = callDevices },
 		.{ .spec = .{ .name = "status", .summary = "What the microphone is doing", .args = &.{}, .safety = .safe, .reads = true }, .run = callStatus },
 	};
@@ -60,6 +64,7 @@ pub const Speech = struct {
 		try writer.print("{f}", .{std.json.fmt(.{
 			.phase = now.phase, .@"for" = if (now.use) |use| @tagName(use) else "", .level = now.level, .loaded = now.loaded,
 			.captions = self.captions, .kept = self.kept, .failure = self.failure,
+			.remote = .{ .id = self.far_id, .state = self.far_state, .text = self.far },
 		}, .{})});
 	}
 
@@ -153,6 +158,43 @@ pub const Speech = struct {
 		var wait: Wait = .{ .allocator = allocator, .io = self.io };
 		const id = try self.service.listen(.{ .use = .notes, .hold = json.flag(args, "hold"), .language = json.textAt(args, "language") }, .{ .ctx = &wait, .run = Wait.run });
 		return wait.text(self.service, id, allocator);
+	}
+
+	fn callRemote(self: *Speech, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const mode = std.meta.stringToEnum(enum { start, stop, cancel }, json.textAt(args, "mode")) orelse return error.BadMode;
+		if (mode == .start) {
+			const from = json.textAt(args, "from");
+			if (!std.fs.path.isAbsolute(from)) return error.NotAbsolute;
+			const id = try self.service.listen(.{ .use = .remote, .device = from }, .{ .ctx = self, .run = onRemote });
+			return std.fmt.allocPrint(allocator, "{{\"id\":{d}}}", .{id});
+		}
+		if (self.service.current(.remote)) |id| {
+			if (mode == .stop) self.service.finish(id) else {
+				self.service.cancel(id);
+				self.tellRemote(id, .off, "");
+			}
+		}
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn onRemote(ctx: *anyopaque, id: u64, event: service.Event) void {
+		const self: *Speech = @ptrCast(@alignCast(ctx));
+		switch (event) {
+			.partial => |text| self.tellRemote(id, .on, text),
+			.final => |text| self.tellRemote(id, .done, text),
+			.failed => |why| self.tellRemote(id, .failed, why),
+			.ended => self.tellRemote(id, .off, ""),
+			.changed => {},
+		}
+	}
+
+	fn tellRemote(self: *Speech, id: u64, state: @FieldType(Speech, "far_state"), text: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		self.far_id = id;
+		self.far_state = state;
+		setStr(self.allocator, &self.far, text) catch {};
+		self.mutex.unlock(self.io);
+		self.hub.publishOne("speech");
 	}
 
 	fn callTranscribe(self: *Speech, args: json.Value, allocator: Allocator) anyerror![]u8 {
