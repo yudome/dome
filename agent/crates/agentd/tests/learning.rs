@@ -199,8 +199,24 @@ async fn two_equally_good_habits_are_asked_about_and_neither_runs() {
         mem.learn("move the pdfs from downloads to bills", &steps("/a"), "/h", t).await.unwrap();
         mem.learn("move the pdfs from the downloads folder to bills", &steps("/b"), "/h", t).await.unwrap();
     }
-    let w = world(mem, vec![], true);
+    let w = world(mem, vec![say("Which of what?")], true);
     let told = w.ask("mueve los pdf de descargas a bills").await;
     assert!(told.starts_with("Which one do you mean?") && told.contains("/a") && told.contains("/b"), "{told}");
     assert_eq!((w.calls(), w.files.did.lock().unwrap().len()), (0, 0));
+    let second = if told.find("/a") < told.find("/b") { "/b" } else { "/a" };
+    w.ask("the second").await;
+    assert_eq!(w.calls(), 0, "a pick from her own list needs no model");
+    assert_eq!(w.files.did.lock().unwrap().iter().map(|a| a["to"].as_str().unwrap().to_string()).collect::<Vec<_>>(), [second]);
+    w.ask("the second").await;
+    assert_eq!((w.calls(), w.files.did.lock().unwrap().len()), (1, 1), "an old list is not picked from");
+    assert!(w.model.1.lock().unwrap()[0].contains("You asked nothing before this"));
+}
+
+#[tokio::test]
+async fn a_bare_answer_is_tied_to_the_question_and_never_learned() {
+    let w = world(Store::ram(), vec![say("There are a.pdf and b.pdf. Which one?"), mv("/a"), say("Moved.")], true);
+    w.ask("move the pdf to a").await;
+    w.ask("the first").await;
+    assert!(w.model.1.lock().unwrap()[1].contains("This answers your last question"));
+    assert!(w.mem.list(Find { kinds: &["experience"], limit: 9, ..Default::default() }).await.unwrap().is_empty());
 }

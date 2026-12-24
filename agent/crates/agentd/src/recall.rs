@@ -8,7 +8,7 @@ const PAST: usize = 40;
 const AWAKE_MS: i64 = 12 * 3600 * 1000;
 
 #[derive(Default)]
-pub struct Prev { pub exp: Option<u64>, pub used: Vec<u64> }
+pub struct Prev { pub exp: Option<u64>, pub used: Vec<u64>, pub offered: Vec<Known> }
 
 pub struct Told<'a> { pub reply: &'a str, pub end: End, pub usage: Usage, pub ms: u64 }
 
@@ -38,6 +38,18 @@ fn again(text: &str) -> bool {
 }
 
 fn onward(text: &str) -> bool { ["continue", "go on", "keep going", "carry on", "sigue", "continúa", "continua"].contains(&words(text).join(" ").as_str()) }
+
+fn pick(text: &str, of: usize) -> Option<usize> {
+    let w = words(text).iter().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect::<Vec<_>>().join(" ");
+    let w = ["the ", "number ", "option ", "el ", "la ", "número ", "opción "].iter().fold(w.as_str(), |w, p| w.strip_prefix(p).unwrap_or(w));
+    match w.strip_suffix(" one").unwrap_or(w) {
+        "1" | "1st" | "first" | "primero" | "primera" => Some(0),
+        "2" | "2nd" | "second" | "segundo" | "segunda" => Some(1),
+        "3" | "3rd" | "third" | "tercero" | "tercera" => Some(2),
+        "last" | "último" | "última" => Some(of.saturating_sub(1)),
+        _ => None,
+    }
+}
 
 fn plain(s: &Step) -> String {
     let (Some(does), Some(paths)) = (s.args["do"].as_str(), s.args["paths"].as_array()) else { return format!("{} {}", s.tool, s.args) };
@@ -157,13 +169,14 @@ impl Daemon {
         vec![]
     }
 
-    pub(crate) async fn replay(&self, cx: &Ctx, h: &mut Hist, text: &str, row: u64) -> Replay {
+    pub(crate) async fn replay(&self, cx: &Ctx, h: &mut Hist, text: &str, row: u64, offered: Vec<Known>) -> Replay {
         if wrong(text) { self.wrong().await; return Replay::None }
-        let v = self.meant(cx, text).await;
+        let v = match pick(text, offered.len()).and_then(|n| offered.into_iter().nth(n)) { Some(k) => vec![k], None => self.meant(cx, text).await };
         *self.prev.lock().unwrap() = Prev::default();
         let Some(k) = v.first() else { return Replay::None };
         let show = |k: &Known| k.steps().iter().map(plain).collect::<Vec<_>>().join(", then ");
         if !clear(&v) {
+            self.prev.lock().unwrap().offered = v.iter().take(3).cloned().collect();
             return Replay::Done(self.said(cx, h, text, format!("Which one do you mean? {}", v.iter().take(3).enumerate().map(|(i, k)| format!("{}) {}", i + 1, show(k))).collect::<Vec<_>>().join("  ")), End::Completed))
         }
         let steps = k.steps();
@@ -206,11 +219,11 @@ impl Daemon {
         let sure = end == End::Completed && !did.is_empty() && did.iter().all(|a| a.ok) && (checked || did.iter().all(|a| a.verified));
         if sure || end == End::Failed || did.iter().any(|a| !a.ok && !a.denied) { for id in &used { let _ = self.s.mem.outcome(*id, sure).await; } }
         let mut exp = None;
-        if sure && !tried && !wrong(text) && !again(text) && did.iter().all(|a| REPLAY.contains(&a.tool.as_str())) {
+        if sure && !tried && !wrong(text) && !again(text) && pick(text, 0).is_none() && did.iter().all(|a| REPLAY.contains(&a.tool.as_str())) {
             let steps: Vec<Step> = did.iter().map(|a| Step { tool: a.tool.clone(), args: a.args.clone() }).collect();
             exp = self.s.mem.learn(text, &steps, &cx.cwd.display().to_string(), row).await.ok().flatten();
         }
-        *self.prev.lock().unwrap() = Prev { exp, used };
+        *self.prev.lock().unwrap() = Prev { exp, used, ..Default::default() };
     }
 
     pub(crate) async fn context(&self, text: &str, app: Option<&str>) -> String {
@@ -225,6 +238,10 @@ impl Daemon {
         if !mems.is_empty() { out += &format!("\n\nMemories:\n{}", mems.iter().map(|r| format!("- {}", dome_tools::memory_line(r))).collect::<Vec<_>>().join("\n")) }
         let open = self.turns.lock().unwrap().iter().rev().find_map(|t| t.end.map(|e| e != End::Completed || t.reply.trim_end().ends_with('?'))).unwrap_or(false);
         if onward(text) && !open { out += "\n\nNothing was left unfinished. Change nothing; ask what to go on with." }
+        if pick(text, 0).is_some() {
+            let asked = self.turns.lock().unwrap().iter().rev().find_map(|t| t.end.map(|_| t.reply.contains('?'))).unwrap_or(false);
+            out += if asked { "\n\nThis answers your last question: take it from the choices you gave there, in that order." } else { "\n\nYou asked nothing before this. Unless your last answer lists choices, change nothing and ask what is meant." }
+        }
         let when = when(text);
         if !when.is_empty() {
             let past = m.list(Find { kinds: &["message", "action"], when, limit: 100, ..Default::default() }).await.unwrap_or_default();
@@ -257,6 +274,7 @@ mod tests {
         assert_eq!(["And how many files are in Downloads?", "¿Qué archivos hay en Documents/Bills?", "Pon la factura invoice-apr.pdf donde siempre la pongo", "Firefox"].map(tongue), ["English", "Spanish", "Spanish", "the language of this message"]);
         assert_eq!(plain(&Step { tool: "files".into(), args: json!({"do":"move","paths":["$DOWNLOAD/invoice*.pdf"],"to":"$DOCUMENTS/Bills"}) }), "move $DOWNLOAD/invoice*.pdf to $DOCUMENTS/Bills");
         assert!(onward("Continue, please") && onward("sigue") && !onward("continue the backup"));
+        assert_eq!(["the first", "The second one, please", "1)", "option 2", "la tercera", "the last one", "the first two", "first move the pdfs", "the one"].map(|t| pick(t, 3)), [Some(0), Some(1), Some(0), Some(1), Some(2), Some(2), None, None, None]);
         assert!(usual("put it where I normally put it"));
     }
 }
