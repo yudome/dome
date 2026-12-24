@@ -7,7 +7,7 @@ name = "openrouter::deepseek/deepseek-v4.1-flash-1214"
 # none | minimal | low | medium | high. Leave out for the provider default.
 reasoning = "low"
 # The key is looked up as "openai", "anthropic", "gemini" or "openrouter" in $CREDENTIALS_DIRECTORY (systemd),
-# then in the keyring (secret-tool store --label=Lupa service lupa key openrouter), then in OPENROUTER_API_KEY and so on.
+# then as a file in ~/.local/share/dome/credentials, then in the keyring (secret-tool store --label=Lupa service lupa key openrouter), then in OPENROUTER_API_KEY and so on.
 # key = "work"             # another name to look up
 # key_env = "WORK_KEY"
 # max_tokens = 4096        # longest answer
