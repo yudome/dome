@@ -81,15 +81,15 @@ fn group(all: &[(String, Side, &str)], k: &Look) -> El {
     if matches!(side, Side::Her | Side::Bad) { g.drop_shadow(0.0, 8.0, 24.0, k.shade) } else { g }
 }
 
-fn thread(s: &Lupa, k: &Look, room: f32) -> El {
+fn thread(s: &Lupa, k: &Look, room: f32, (top, low): (f32, f32)) -> El {
     let mut all = said(&s.chat);
     let asked = if s.chat.question.is_some() { all.len() } else { 0 };
     all.extend(s.chat.queue.iter().enumerate().map(|(j, t)| (format!("me-{}", s.chat.turns.len() + j), Side::Me, t.as_str())));
     let (before, after) = all.split_at(asked);
     let add = |c: El, part: &[(String, Side, &str)]| part.chunk_by(|a, b| a.1 == b.1).fold(c, |c, g| c.child(group(g, k)));
-    let mut c = add(col().w(COLUMN.min(room)).pb(SPACE), before);
+    let mut c = add(col().w(COLUMN.min(room)).pt(top).pb(low), before);
     if let Some(q) = &s.chat.question { c = c.child(card(q, k)) }
-    col().key("thread").role("log").label("Chat with Lupa").w_full().grow(1.0).min_h(0.0).mt(PAD).items_center().scroll(ScrollSpec::stick_bottom()).scroll_edge_fade(SPACE).child(add(c, after))
+    col().key("thread").role("log").label("Chat with Lupa").w_full().h_full().absolute(0.0, 0.0).items_center().scroll(ScrollSpec::stick_bottom()).child(add(c, after))
 }
 
 fn chip(key: &str, k: &Look, art: El, label: &str, open: bool, bad: bool) -> El {
@@ -286,7 +286,7 @@ fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
         None => field,
     };
     let send = full("send", go, k.on, k.field, k).disabled(off).on_press(|s: &mut Lupa| if s.adding.is_some() { s.save_key() } else { s.post() });
-    let mut bx = row().key("box").w_full().min_h(48.0).pl(PAD).pr(GAP).gap(GAP).items_end().radius(24.0).fill(k.field).focus_within_ring(2.0, 2.0, k.spot).child(field);
+    let mut bx = row().key("box").w_full().min_h(48.0).pl(PAD).pr(GAP).gap(GAP).items_end().radius(24.0).fill(k.field).child(field);
     if s.step == Step::Ready && !s.browsing() {
         let on = s.hearing == Hearing::On;
         let (fill, ink) = if on { (Color::srgb(0xb3261e), Color::WHITE) } else { (k.on.alpha(0.10), k.on) };
@@ -310,11 +310,6 @@ fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
     if home { d.child(bx).child(tray) } else { d.child(tray).child(bx) }
 }
 
-fn bar(k: &Look, cx: &mut Cx<Lupa>) -> El {
-    let side = cx.titlebar_inset().max(GAP);
-    row().key("bar").w_full().h(BAR).pl(side + GAP).pr(GAP).gap(GAP).center_y().fill(k.bar).window_drag().child(words("Lupa", SMALL, k.ink.alpha(0.74)).inert())
-}
-
 pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
     if let Some(plate) = s.icon {
         let (w, _) = cx.window_size();
@@ -327,14 +322,16 @@ pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
     let (w, h) = cx.window_size();
     let room = w - PAD * 2.0;
     let home = s.step != Step::Ready || s.chat.empty() && !s.chat.busy();
-    let h = h - BAR;
-    let mut root = col().w_full().grow(1.0).min_h(0.0).items_center().on_pointer_move_local(move |s: &mut Lupa, e: PointerEvent, tx: &mut Tx| {
+    let mut root = col().w_full().h_full().fill(k.bg).items_center().on_pointer_move_local(move |s: &mut Lupa, e: PointerEvent, tx: &mut Tx| {
         tx.live_only();
         s.face.point(e.x - w / 2.0, e.y - if home { h * 0.4 } else { 100.0 });
     });
-    if home { root = root.justify_center().pb(SPACE) }
+    let tall = |key: &str, first: f32| cx.layout_size(key).map_or(first, |s| s[1]);
+    if !home { root = root.child(thread(s, &k, room, (BAR + tall("stage", 120.0), tall("dock", 96.0) + SPACE * 2.0))) }
+    root = root.child(el().key("bar").w_full().h(BAR).window_drag());
+    if home { root = root.child(el().grow(1.0)) }
     root = root.child(stage(s, &k, home, room));
-    if !home { root = root.child(thread(s, &k, room)) }
-    root = root.child(dock(s, &k, home, room, (h * 0.4).min(320.0)).mt(if home { SPACE } else { 0.0 }).mb(if home { 0.0 } else { SPACE }));
-    col().w_full().h_full().fill(k.bg).child(bar(&k, cx)).child(root)
+    if !home { root = root.child(el().grow(1.0)) }
+    root = root.child(dock(s, &k, home, room, (h * 0.4).min(320.0)).mt(if home { SPACE } else { 0.0 }).mb(SPACE));
+    if home { root.child(el().grow(1.0)) } else { root }
 }

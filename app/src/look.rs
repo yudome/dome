@@ -14,7 +14,7 @@ pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(24.0);
 pub struct Scheme { pub top: u32, pub low: u32, pub spot: u32, pub dark: u32, pub pill: u32 }
 pub const VIOLET: Scheme = Scheme { top: 0xf2b4ff, low: 0x9168ff, spot: 0x6242fa, dark: 0x1a0349, pill: 0xf3e6ff };
 
-pub struct Look { pub bg: Color, pub ink: Color, pub mine: Color, pub on: Color, pub field: Color, pub tray: Color, pub bar: Color, pub spot: Color, pub shade: Color }
+pub struct Look { pub bg: Color, pub ink: Color, pub mine: Color, pub on: Color, pub field: Color, pub tray: Color, pub spot: Color, pub shade: Color }
 
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
     let (a, b) = (a.to_oklab(), b.to_oklab());
@@ -31,7 +31,6 @@ impl Look {
             ink: if dark { mix(Color::WHITE, pill, 0.70) } else { ink },
             mine: if dark { mix(bg, low, 0.34) } else { mix(Color::WHITE, low, 0.24) },
             tray: mix(field, low, 0.24),
-            bar: if dark { mix(bg, low, 0.10) } else { mix(Color::WHITE, pill, 0.90) },
             shade: if dark { Color::srgba(0x00000057) } else { Color::srgba(0x1a034929) },
         }
     }

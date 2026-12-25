@@ -535,6 +535,22 @@ mod tests {
     fn write(rt: &mut Runtime<Lupa>, text: &str) { rt.state.text = TextEdit::new(text); rt.invalidate(); rt.frame(1.0 / 60.0); tap(rt, "send") }
 
     #[test]
+    fn the_chat_scrolls_under_the_face_and_the_status_bar() {
+        for over in ["face", "status"] {
+            let mut rt = Runtime::new(Lupa::default(), view::view, (700.0, 500.0), Env { system_dark: true, scale: 1.0 });
+            demo::talk(&mut rt.state);
+            demo::joined(&mut rt.state);
+            for _ in 0..90 { rt.invalidate(); rt.frame(1.0 / 60.0); }
+            let (low, bar) = (rt.find("her-3-2").unwrap().1, rt.find("status").unwrap().1);
+            assert!(low < bar - 40.0, "the last message is above the box");
+            let (x, y) = rt.find(over).unwrap();
+            rt.wheel(x, y, 120.0);
+            for _ in 0..90 { rt.frame(1.0 / 60.0); }
+            assert!(rt.find("her-3-2").is_none_or(|p| p.1 > low + 50.0), "{over}");
+        }
+    }
+
+    #[test]
     fn sound_goes_out_in_small_parts() {
         let mut held = vec![];
         assert!(mic::pack(&mut held, &[0.5; 1000]).is_none());
