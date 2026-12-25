@@ -144,7 +144,7 @@ impl Chat {
                 if std::mem::take(&mut self.sent) { self.queue.pop_front(); }
             }
             Event::State { s } => { self.state = Some(s); if s == State::Acting && let Some(t) = self.turns.iter_mut().find(|t| t.end.is_none()) { t.cut = true } }
-            Event::Error { text } => { if std::mem::take(&mut self.sent) { self.queue.pop_front(); } self.error = text }
+            Event::Error { text } => { if std::mem::take(&mut self.sent) { self.queue.pop_front(); } self.chats.get_or_insert_default(); self.error = text }
             Event::Open { .. } | Event::Job { .. } | Event::Window { .. } => {}
         }
     }
