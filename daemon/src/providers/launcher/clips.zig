@@ -1,4 +1,5 @@
 const std = @import("std");
+const localtime = @import("../../lib/text/localtime.zig");
 const rank = @import("../../lib/text/rank.zig");
 
 pub const page_bytes = 8000;
@@ -70,6 +71,30 @@ pub fn sourceOf(sources: []const u8, id: []const u8) []const u8 {
 	}
 
 	return "";
+}
+
+pub const clock = "h:mm AP";
+
+/// When something was copied, by the calendar day it was: today, yesterday or a date.
+pub fn copiedText(arena: std.mem.Allocator, at: i64, now: i64, pattern: []const u8) ![]const u8 {
+	const offset = localtime.offsetAt(at);
+	const day = std.time.ms_per_day;
+	const days = @divFloor(now + localtime.offsetAt(now), day) - @divFloor(at + offset, day);
+
+	var out: std.Io.Writer.Allocating = .init(arena);
+	if (days <= 0) try out.writer.writeAll("Copied Today ") else if (days == 1) try out.writer.writeAll("Copied Yesterday ") else try localtime.writeStamp(&out.writer, at, offset, "'Copied 'MMM d ");
+	try localtime.writeStamp(&out.writer, at, offset, pattern);
+	return out.toOwnedSlice();
+}
+
+test "a copy says its day and time" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const noon = 1_766_102_400_000 - localtime.offsetAt(1_766_102_400_000) + 12 * std.time.ms_per_hour - @mod(1_766_102_400_000, std.time.ms_per_day);
+	const text = try copiedText(arena.allocator(), noon, noon + std.time.ms_per_hour, clock);
+	try std.testing.expectEqualStrings("Copied Today 12:00 PM", text);
+	try std.testing.expectEqualStrings("Copied Yesterday 12:00 PM", try copiedText(arena.allocator(), noon, noon + std.time.ms_per_day, clock));
+	try std.testing.expect(std.mem.startsWith(u8, try copiedText(arena.allocator(), noon, noon + 3 * std.time.ms_per_day, clock), "Copied Dec 1"));
 }
 
 test "pages end on lines, then spaces, and never inside a character" {

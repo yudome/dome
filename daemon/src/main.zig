@@ -110,7 +110,7 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 	}
 
 	if (json.field(value, "launcher")) |launcher_cmd| {
-		if (context.control.activateAppearance(json.textAt(launcher_cmd, "activate"))) return;
+		for ([_][]const u8{ "activate", "pick" }) |name| if (context.control.activateAppearance(json.textAt(launcher_cmd, name))) return;
 	}
 
 	context.hub.command(value);
@@ -253,6 +253,11 @@ fn launcherProcs(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const lau
 	const out = try arena.alloc(launcher.Launcher.Proc, all.len);
 	for (all, out) |*entry, *proc_row| proc_row.* = .{ .pid = entry.pid, .name = entry.getName(), .cpu = entry.cpu, .rss_kb = entry.rss_kb };
 	return out;
+}
+
+fn launcherHush(ctx: *anyopaque) void {
+	const source: *speech.Speech = @ptrCast(@alignCast(ctx));
+	source.hushLauncher();
 }
 
 fn launcherAwake(ctx: *anyopaque) bool {
@@ -568,6 +573,7 @@ fn run(io: std.Io) !void {
 
 
 	const windows_provider = try windows.Windows.create(allocator, io, hub);
+	windows_provider.icons = icon_resolver;
 	apps_provider.onLaunch(.{ .ctx = windows_provider, .run = launcherLaunch });
 	try hub.add(windows_provider.provider());
 
@@ -721,6 +727,8 @@ fn run(io: std.Io) !void {
 		.focus = .{ .ctx = windows_provider, .run = launcherFocus },
 		.procs = .{ .ctx = system_provider, .run = launcherProcs },
 		.awake = .{ .ctx = system_provider, .run = launcherAwake },
+		.icons = icon_resolver,
+		.hush = .{ .ctx = speech_provider, .run = launcherHush },
 		.keep = .{ .ctx = system_provider, .run = launcherKeep },
 		.pictures = .{ .ctx = wallpaper_provider, .run = launcherPictures },
 		.themes = .{ .ctx = plugins_provider, .run = launcherThemes },

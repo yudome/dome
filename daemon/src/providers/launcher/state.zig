@@ -37,6 +37,18 @@ pub fn pushHistory(allocator: Allocator, list: *std.ArrayListUnmanaged([]u8), te
 	if (list.items.len > history_max) allocator.free(list.orderedRemove(0));
 }
 
+/// Where a step through the history lands: older ones stop at the first, past the newest is the empty field.
+pub fn step(count: usize, at: ?usize, by: i64) ?usize {
+	const now = at orelse return if (by > 0 or count == 0) null else count - 1;
+	const next = @max(0, @as(i64, @intCast(now)) + by);
+	return if (next >= count) null else @intCast(next);
+}
+
+/// What completes the typed text, from the character after it.
+pub fn ghost(typed: []const u8, whole: []const u8) []const u8 {
+	return if (typed.len > 0 and std.ascii.startsWithIgnoreCase(whole, typed)) whole[typed.len..] else "";
+}
+
 pub const formatHistory = persist.lines;
 
 pub const parseUsage = usage_svc.parse;
@@ -119,6 +131,22 @@ test "history moves a repeat to the end, skips blanks and multi-line, and round-
 	const text = try formatHistory(allocator, list.items);
 	defer allocator.free(text);
 	try std.testing.expectEqualStrings("b\na\n", text);
+}
+
+test "history steps stop at the oldest and leave past the newest" {
+	try std.testing.expectEqual(@as(?usize, null), step(3, null, 1));
+	try std.testing.expectEqual(@as(?usize, null), step(0, null, -1));
+	try std.testing.expectEqual(@as(?usize, 2), step(3, null, -1));
+	try std.testing.expectEqual(@as(?usize, 0), step(3, 0, -1));
+	try std.testing.expectEqual(@as(?usize, null), step(3, 2, 1));
+}
+
+test "the ghost is the rest of the first result" {
+	try std.testing.expectEqualStrings("fox", ghost("fire", "Firefox"));
+	try std.testing.expectEqualStrings(" = 144", ghost("12*12", "12*12 = 144"));
+	try std.testing.expectEqualStrings("", ghost("", "Firefox"));
+	try std.testing.expectEqualStrings("", ghost("fox", "Firefox"));
+	try std.testing.expectEqualStrings("", ghost("firefox", "Firefox"));
 }
 
 test "usage parses, prunes gone files, and keeps the newest ten sorted by id" {

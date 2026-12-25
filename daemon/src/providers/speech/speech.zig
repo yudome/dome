@@ -139,6 +139,11 @@ pub const Speech = struct {
 		return allocator.dupe(u8, "{}");
 	}
 
+	/// The launcher closed, so what is being said to it goes nowhere.
+	pub fn hushLauncher(self: *Speech) void {
+		if (self.service.current(.launcher)) |id| self.service.cancel(id);
+	}
+
 	fn callInsert(self: *Speech, _: json.Value, allocator: Allocator) anyerror![]u8 {
 		self.mutex.lockUncancelable(self.io);
 		const text = allocator.dupe(u8, self.kept) catch |err| {
