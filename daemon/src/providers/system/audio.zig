@@ -113,6 +113,7 @@ pub const Audio = struct {
 	publish_wanted: std.atomic.Value(bool) = .init(false),
 	write_mutex: std.Io.Mutex = .init,
 	writer: looper.Loop = .{ .interval_ms = 0 },
+	publisher: looper.Loop = .{ .interval_ms = 0 },
 	writes: [16]Write = undefined,
 	write_count: usize = 0,
 	hold_ms: i64 = 1500,
@@ -225,17 +226,17 @@ pub const Audio = struct {
 	}
 
 	fn publishLoop(self: *Audio) void {
-		var runner = looper.Loop{ .interval_ms = 20, .first_ms = 20 };
-		runner.run(Audio, self, publishBeat);
+		self.publisher.runQueue(Audio, self, publishBeat);
 	}
 
-	fn publishBeat(self: *Audio) looper.Next {
+	fn publishBeat(self: *Audio) void {
+		sleep.ms(20);
 		if (self.publish_wanted.swap(false, .monotonic)) self.hub.publish();
-		return .ok;
 	}
 
 	fn wakePublish(self: *Audio) void {
 		self.publish_wanted.store(true, .monotonic);
+		self.publisher.wake();
 	}
 
 	fn writeLoop(self: *Audio) void {
@@ -349,9 +350,10 @@ pub const Audio = struct {
 			const count = std.posix.read(fd, &chunk) catch break;
 			if (count == 0) break;
 
+			var changed = false;
 			for (chunk[0..count]) |byte| {
 				if (byte == '\n') {
-					self.onEvent(line[0..used]);
+					changed = changed or streamObject(line[0..used]);
 					used = 0;
 					continue;
 				}
@@ -361,13 +363,8 @@ pub const Audio = struct {
 					used += 1;
 				}
 			}
+			if (changed) self.sampleSerial();
 		}
-	}
-
-	fn onEvent(self: *Audio, line: []const u8) void {
-		if (!streamObject(line)) return;
-
-		self.sampleSerial();
 	}
 
 	fn loop(self: *Audio) void {
