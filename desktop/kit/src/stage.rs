@@ -233,3 +233,22 @@ impl<S: 'static> Stage<S> {
         Some(Shot { width, height, scale: self.scale, rgba: target.read(&gpu.device) })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_on_its_own_surface_follows_a_drag_with_super() {
+        let mut s = Stage::with(Held { state: Shared::new(()), view: Rc::new(|_: &(), _: &mut crate::Ui<()>| Node::new(rune::el().w(100.0).h(40.0))), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: 800.0, height: 600.0, scale: 1.0 } }, hub: None, body: Body::Seated { motion: crate::motion::NONE, framed: false }, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, (800.0, 600.0), 1.0);
+        let [x, y, ..] = s.rect("surface-frame").unwrap();
+        s.lift(true);
+        s.hold(x + 30.0, y + 10.0);
+        s.lift(false);
+        s.lift(true);
+        s.move_to(x + 130.0, y + 60.0);
+        s.lift(false);
+        assert_eq!(s.rect("surface-frame").map(|r| (r[0], r[1])), Some((x + 100.0, y + 50.0)));
+        s.release(x + 130.0, y + 60.0);
+    }
+}

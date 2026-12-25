@@ -79,7 +79,7 @@ pub enum Seat { Middle, Down(f32), At(f32, f32) }
 
 pub(crate) mod grip {
     use crate::{act::{Held, Spot}, glide, part::el, theme};
-    use rune::{Cursor, Drag, El, Phase, Tx};
+    use rune::{Drag, El, Phase, Tx};
     use std::{cell::Cell, rc::Rc};
 
     thread_local! { static HELD: Cell<bool> = const { Cell::new(false) }; }
@@ -99,7 +99,7 @@ pub(crate) mod grip {
         pub(crate) fn cover<S: 'static>(self: &Rc<Self>, spot: &Spot, now: (f32, f32), size: (f32, f32)) -> Option<El> {
             if !HELD.get() && !self.dragging.get() { return None }
             let (own, spot, room) = (self.clone(), spot.clone(), (spot.screen.width - size.0, spot.screen.height - size.1));
-            Some(el().key("grip").hit().cursor(Cursor::Grab).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_drag(move |h: &mut Held<S>, d: &mut Drag, tx: &mut Tx| {
+            Some(el().key("grip").hit().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_drag(move |h: &mut Held<S>, d: &mut Drag, tx: &mut Tx| {
                 if d.phase == Phase::Down { own.from.set(now); own.dragging.set(true) }
                 let (x, y) = own.from.get();
                 let to = (inside(x + d.dx, room.0), inside(y + d.dy, room.1));
@@ -136,10 +136,10 @@ impl<S> Popup<S> {
     pub const fn bare(mut self) -> Self { self.framed = false; self }
 }
 
-pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool, pub(crate) veil: Option<(Color, Motion)>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) lifted: Option<Turned<S>>, pub(crate) seat: Option<fn(&S) -> Seat>, pub(crate) moved: Option<Moved<S>>, pub(crate) space: &'static str }
+pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool, pub(crate) veil: Option<(Color, Motion)>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) lifted: Option<Turned<S>>, pub(crate) seat: Option<fn(&S) -> Seat>, pub(crate) moved: Option<Moved<S>>, pub(crate) space: &'static str, pub(crate) when: Option<fn(&S) -> u64> }
 
 impl<S> Overlay<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false, veil: None, keys: None, shown: None, shift: None, lifted: None, seat: None, moved: None, space: name } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false, veil: None, keys: None, shown: None, shift: None, lifted: None, seat: None, moved: None, space: name, when: None } }
     pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
     pub const fn at(mut self, x: At, y: At) -> Self { self.x = x; self.y = y; self }
     pub const fn full(mut self) -> Self { self.full = true; self.framed = false; self }
@@ -147,6 +147,7 @@ impl<S> Overlay<S> {
     pub const fn on_move(mut self, f: fn(&mut S, (f32, f32), &mut Act)) -> Self { self.moved = Some(f); self }
     pub const fn on_super(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.lifted = Some(f); self }
     pub const fn known_as(mut self, space: &'static str) -> Self { self.space = space; self }
+    pub const fn draws_when(mut self, f: fn(&S) -> u64) -> Self { self.when = Some(f); self }
     pub const fn veil(mut self, c: Color, m: Motion) -> Self { self.full = true; self.veil = Some((c, m)); self }
     pub const fn on_key(mut self, f: fn(&mut S, &Stroke, &mut Act) -> bool) -> Self { self.keys = Some(f); self }
     pub const fn on_show(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shown = Some(f); self }
@@ -236,6 +237,7 @@ impl<S> Set<S> {
     pub(crate) fn shift(&self, name: &str) -> Option<Turned<S>> { self.popup(name).map(|p| p.shift).or_else(|| self.overlay(name).map(|o| o.shift)).flatten() }
     pub(crate) fn lifted(&self, name: &str) -> Option<Turned<S>> { self.overlay(name)?.lifted }
     pub(crate) fn seat(&self, name: &str, s: &S) -> Seat { self.overlay(name).and_then(|o| o.seat).map_or(Seat::Middle, |f| f(s)) }
+    pub(crate) fn when(&self, name: &str) -> Option<fn(&S) -> u64> { self.overlay(name)?.when }
     pub(crate) fn moved(&self, name: &str) -> Option<Moved<S>> { self.overlay(name)?.moved }
     pub(crate) fn grabs(&self, name: &str) -> bool { !self.popups.iter().any(|p| p.name == name && p.quiet) && !self.overlays.iter().any(|o| o.name == name && o.quiet) }
     pub(crate) fn passes(&self, name: &str) -> bool { self.grabs(name) || self.popup(name).is_some() }
@@ -289,12 +291,13 @@ impl Body {
                 let (x, y) = match seat { Seat::Middle => (middle(screen.width, size.0), middle(screen.height, size.1)), Seat::Down(share) => (middle(screen.width, size.0), grip::inside(screen.height * share, screen.height)), Seat::At(x, y) => (grip::inside(x, screen.width - size.0), grip::inside(y, screen.height - size.1)) };
                 let back = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key("around").hit().on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); });
                 let inside = if framed { Frame::new(inside).into() } else { inside };
-                let odd = |room: f32, own: f32| (((room - own) * crate::theme::scale()).round() % 2.0).abs() / crate::theme::scale();
+                let odd = |room: f32, own: f32| { let mid = (room - own) / 2.0; 2.0 * (grip::inside(mid, room) - mid) };
+                let across = odd(screen.width, size.0);
                 let room = el().w_full().h_full().child(back);
                 let room = match seat {
                     Seat::At(..) => room.items_start().pl(x).pt(y),
-                    Seat::Down(_) => room.items_start().justify_center().pt(y).pl(odd(screen.width, size.0)),
-                    Seat::Middle => room.items_center().justify_center().pt(odd(screen.height, size.1)).pl(odd(screen.width, size.0)),
+                    Seat::Down(_) => room.items_start().justify_center().pt(y).pl(across.max(0.0)).pr((-across).max(0.0)),
+                    Seat::Middle => { let down = odd(screen.height, size.1); room.items_center().justify_center().pt(down.max(0.0)).pb((-down).max(0.0)).pl(across.max(0.0)).pr((-across).max(0.0)) }
                 };
                 Node::new(room.child(motion::NONE.moves(col().items_stretch().key(FRAME).hit().preserve_focus_on_press(true).on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).opacity(seen).child(inside.0).children(grip.cover::<S>(spot, (x, y), size))).opacity_motion(motion.plays())))
             }

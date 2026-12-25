@@ -5,7 +5,7 @@ use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 pub use rune::Key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ask { Redraw, Open(&'static str), Close(&'static str), Toggle(&'static str), CloseAll, Lock, Unlock, Quit }
+pub enum Ask { Redraw, Open(&'static str), Close(&'static str), Toggle(&'static str), CloseAll, ClosePopups, Lock, Unlock, Quit }
 
 pub struct Act<'a> { tx: &'a mut Tx, asks: Vec<Ask> }
 
@@ -17,6 +17,7 @@ impl Act<'_> {
     pub fn open(&mut self, s: &impl Surface) { self.asks.push(Ask::Open(s.id())) }
     pub fn close(&mut self, s: &impl Surface) { self.asks.push(Ask::Close(s.id())) }
     pub fn toggle(&mut self, s: &impl Surface) { self.asks.push(Ask::Toggle(s.id())) }
+    pub fn close_popups(&mut self) { self.asks.push(Ask::ClosePopups) }
     pub fn close_all(&mut self) { self.asks.push(Ask::CloseAll) }
     pub fn lock(&mut self) { self.asks.push(Ask::Lock) }
     pub fn unlock(&mut self) { self.asks.push(Ask::Unlock) }
@@ -106,13 +107,13 @@ impl<S> Held<S> {
         crate::blame::begin();
         let inside = (held.view)(held.state.get(), &mut Ui(cx, held));
         crate::blame::end();
-        glide::end(&held.spot);
         *held.typing.borrow_mut() = TYPING.with(|t| t.take());
         let size = cx.layout(FRAME).map(|r| (r[2], r[3]));
         let far = held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), size)).map(|a| if held.open || held.gone_at.is_some() { a } else { a.at_once() });
         let inset = held.hub.as_ref().map_or(0.0, |h| h.inset(&held.spot, size.unwrap_or_default()));
         let seat = held.hub.as_ref().map_or(Seat::Middle, |h| h.seat(held.spot.name, held.state.get()));
         let mut root = held.body.wrap(inside, held.open, far, inset, (seat, &held.spot, size)).0;
+        glide::end(&held.spot);
         if let Body::Float { line, motion, .. } = held.body { root = root.children(flaps::<S>(line, motion, held.open)) }
         let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
         if held.hub.as_ref().is_some_and(|h| h.tip(&held.spot, place)) { return root }
@@ -130,7 +131,10 @@ impl<S> Held<S> {
     pub(crate) fn held(&mut self, m: Mods, tx: &mut Tx) {
         let name = if self.body == Body::Plain { self.hub.as_ref().and_then(|h| h.front()) } else { Some(self.spot.name) };
         if let Some(f) = name.and_then(|n| self.hub.as_ref()?.shift(n)) { self.run(tx, |s, act| f(s, m.shift, act)) }
-        if grip::hold(m.logo) && let Some(f) = name.and_then(|n| self.hub.as_ref()?.lifted(n)) { self.run(tx, |s, act| f(s, m.logo, act)) }
+        if grip::hold(m.logo) {
+            let f = name.and_then(|n| self.hub.as_ref()?.lifted(n));
+            self.run(tx, |s, act| if let Some(f) = f { f(s, m.logo, act) });
+        }
     }
     pub(crate) fn typed(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         if k.key == Key::Escape { return self.shut(tx) }

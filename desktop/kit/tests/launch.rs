@@ -1,4 +1,4 @@
-use kit::{Box, Carousel, Choice, Field, Input, Key, Node, Overlay, Part, Passage, Room, Scroll, Seat, Shell, Stage, Text, Ui, size, space};
+use kit::{Box, Carousel, Choice, Field, Input, Node, Overlay, Part, Passage, Room, Scroll, Seat, Shell, Stage, Text, Ui, size, space};
 
 const LONG: &str = "a long line of words that has to wrap around at the end of the pane because it is far too wide";
 
@@ -19,6 +19,7 @@ fn a_passage_wraps_inside_its_pane() {
 }
 
 const FIND: Overlay<Demo> = Overlay::new("find", find).known_as("launcher").seat(|_| Seat::Down(0.25)).on_move(|s, at, _| s.moved = Some(at)).on_super(|s, on, _| s.lifts.push(on));
+const PLAIN: Overlay<Demo> = Overlay::new("plain", find).seat(|_| Seat::Middle).on_move(|s, at, _| s.moved = Some(at));
 
 fn find(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
     let input = Input::new("Find", &s.find, |s: &mut Demo| &mut s.find).focused().bare().ghost(if s.find.at_end() { "est" } else { "" })
@@ -28,7 +29,7 @@ fn find(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
 }
 
 fn finder() -> Stage<Demo> {
-    let mut s = Stage::shell(Shell::new("demo", |_| Demo::default()).overlay(&FIND), Room::default(), 1.0);
+    let mut s = Stage::shell(Shell::new("demo", |_| Demo::default()).overlay(&FIND).overlay(&PLAIN), Room::default(), 1.0);
     s.act(|_, act| act.open(&FIND));
     s
 }
@@ -55,6 +56,21 @@ fn super_lifts_the_card_and_a_drag_moves_it() {
     s.lift(false);
     assert_eq!(s.rect("surface-frame").map(|r| (r[0], r[1])), Some((x + 100.0, y + 50.0)));
     assert_eq!((s.state().moved, s.state().lifts.as_slice()), (Some((x + 100.0, y + 50.0)), &[true, false][..]));
+}
+
+#[test]
+fn a_card_that_does_not_listen_for_super_moves_too() {
+    let mut s = finder();
+    s.act(|_, act| { act.close(&FIND); act.open(&PLAIN) });
+    s.idle_draws(1.0);
+    let [x, y, ..] = s.rect("surface-frame").unwrap();
+    s.lift(true);
+    s.hold(x + 30.0, y + 10.0);
+    s.lift(false);
+    s.lift(true);
+    s.move_to(x + 130.0, y + 60.0);
+    s.release(x + 130.0, y + 60.0);
+    assert_eq!(s.state().moved, Some((x + 100.0, y + 50.0)));
 }
 
 #[test]

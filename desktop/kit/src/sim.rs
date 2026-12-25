@@ -205,6 +205,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
                 Ask::Close(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) if self.is_open(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) => back |= self.show(tx, n),
+                Ask::ClosePopups => self.hide(tx, |name| self.set.popups.iter().any(|p| p.name == name)),
                 Ask::CloseAll => self.hide(tx, |name| self.set.passes(name)),
                 Ask::Lock => self.lock(true, state, tx),
                 Ask::Unlock => self.lock(false, state, tx),

@@ -1,22 +1,37 @@
-fn lit(uv: vec2<f32>) -> vec3<f32> {
-    let c = rune_sample_srgb(clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0))).rgb;
+fn at(p: vec2<f32>) -> vec3<f32> { return rune_sample_srgb(p / u_rune.pixel_size).rgb; }
+
+fn lit(p: vec2<f32>) -> vec3<f32> {
+    let c = at(clamp(p, vec2<f32>(0.5), u_rune.pixel_size - vec2<f32>(0.5)));
     return c * smoothstep(u_rune.params[0].y, 1.0, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
 }
 
-fn spread(uv: vec2<f32>, by: vec2<f32>) -> vec3<f32> {
-    var way = array<f32, 5>(-3.2308, -1.3846, 0.0, 1.3846, 3.2308);
-    var share = array<f32, 5>(0.0703, 0.3162, 0.2270, 0.3162, 0.0703);
-    var sum = vec3<f32>(0.0);
-    for (var y = 0; y < 5; y++) {
-        for (var x = 0; x < 5; x++) { sum += lit(uv + vec2<f32>(way[x], way[y]) * by) * share[x] * share[y]; }
+fn near_room() -> vec2<f32> { return max(floor(u_rune.pixel_size * 0.5), vec2<f32>(1.0)); }
+fn far_room() -> vec2<f32> { return max(floor(u_rune.pixel_size * 0.25), vec2<f32>(1.0)); }
+fn near(p: vec2<f32>) -> vec3<f32> { return at(clamp(p, vec2<f32>(0.5), near_room() - vec2<f32>(0.5))); }
+fn far(p: vec2<f32>) -> vec3<f32> { return at(vec2<f32>(near_room().x, 0.0) + clamp(p, vec2<f32>(0.5), far_room() - vec2<f32>(0.5))); }
+
+fn read(stage: i32, p: vec2<f32>, i: f32) -> vec3<f32> {
+    switch stage {
+        case 0: { return lit(p * 2.0 + vec2<f32>(i * 2.0, 0.0)); }
+        case 1: { return near(p + vec2<f32>(0.0, i)); }
+        case 2: { return near(p * 2.0 + vec2<f32>(i * 2.0, 0.0)); }
+        default: { return far(p + vec2<f32>(0.0, i)); }
     }
-    return sum;
 }
 
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
-    let c = rune_sample_srgb(in.uv);
-    let point = 1.0 / u_rune.size;
-    let glow = spread(in.uv, point * 2.0) + spread(in.uv, point * 4.5);
-    return rune_from_srgb(vec4<f32>(min(c.rgb + glow * u_rune.params[0].x, vec3<f32>(1.0)), c.a));
+    let p = in.uv * u_rune.pixel_size;
+    let stage = i32(u_rune.params[0].z);
+    if (stage == 4) { return vec4<f32>(rune_from_srgb(vec4<f32>((near(p * 0.5) + far(p * 0.25)) * u_rune.params[0].x, 1.0)).rgb, 0.0); }
+    let close = all(p < near_room());
+    let own = p - vec2<f32>(near_room().x, 0.0);
+    if (stage >= 2 && close) { return rune_sample(in.uv); }
+    if (stage < 2 && !close) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    if (stage >= 2 && (own.x < 0.0 || any(own >= far_room()))) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    var share = array<f32, 5>(0.2270, 0.1946, 0.1216, 0.0541, 0.0162);
+    let start = select(own, p, stage < 2);
+    var sum = read(stage, start, 0.0) * share[0];
+    for (var i = 1; i < 5; i++) { sum += (read(stage, start, f32(i)) + read(stage, start, -f32(i))) * share[i]; }
+    return rune_from_srgb(vec4<f32>(sum, 1.0));
 }

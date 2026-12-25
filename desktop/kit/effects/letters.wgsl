@@ -55,10 +55,10 @@ fn program(uv: vec2<f32>) -> vec4<f32> {
     let at = (uv * u_rune.size - (u_rune.size - grown) * 0.5) / grown * count;
     if (at.x < 0.0 || at.y < 0.0 || at.x >= count.x || at.y >= count.y) { return vec4<f32>(stored(vec2<i32>(0, rows * 3)), 1.0); }
     let cell = vec2<i32>(at);
-    let ink = stored(cell);
     let back = stored(cell + vec2<i32>(0, rows));
     let which = round(stored(cell + vec2<i32>(0, rows * 2)) * 255.0);
     if (which.b < 128.0) { return vec4<f32>(back, 1.0); }
+    let ink = stored(cell);
     return vec4<f32>(mix(back, ink, cover(i32(which.r + which.g * 256.0), fract(at), grown.y / count.y)), 1.0);
 }
 

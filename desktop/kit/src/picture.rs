@@ -24,6 +24,9 @@ impl Picture {
         for _ in 0..3 { blur(&mut rgba, w as usize, h as usize, reach as usize) }
         Self::from_rgba(w, h, rgba)
     }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        std::fs::write(path, self.0.to_png().map_err(|e| e.0)?).map_err(|e| format!("{}: {e}", path.display()))
+    }
     pub(crate) fn pixels(&self) -> &Pixels { &self.0 }
     pub fn size(&self) -> (u32, u32) { self.0.size() }
 }

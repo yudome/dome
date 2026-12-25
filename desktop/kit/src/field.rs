@@ -82,6 +82,7 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         let mut e = i.edit.label(i.name).font(font).color(i.color.paint()).caret_color(color::CARET.paint()).caret_style(CaretStyle::new().width(line::CARET.px())).selection_style(SelectionStyle::new(color::SELECTION.paint()).ink(color::SELECTED.paint())).placeholder(i.hint, color::MUTED.paint()).grow(1.0).shrink().offset(0.0, up[1]);
         e = e.key(key.clone());
         e = match i.across { Place::End => e.align(Align::End), Place::Middle => e.align(Align::Center), _ => e };
+        if i.bare { e = e.cursor(rune::Cursor::Default) }
         if asks { e = e.on_mount_any(move |tx| tx.focus_when_shown(key.as_str(), false)) }
         let ghost = (!i.ghost.is_empty()).then(|| {
             let after = rune::text::measure(&i.typed, &[], font, None).0;

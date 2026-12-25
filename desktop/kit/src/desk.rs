@@ -11,7 +11,7 @@ fn here<S: 'static>() -> Option<Rc<Desk<S>>> { HERE.with(|h| h.borrow().clone())
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Bar, Popup, Overlay, Lock, Tip }
 
-struct Live<S: 'static> { kind: Kind, spot: Spot, handle: OverlayHandle<Held<S>>, open: bool, size: (f32, f32), spare: Spare, flaps: Vec<[f32; 4]> }
+struct Live<S: 'static> { kind: Kind, spot: Spot, handle: OverlayHandle<Held<S>>, open: bool, size: (f32, f32), spare: Spare, flaps: Vec<[f32; 4]>, drew: std::cell::Cell<Option<u64>> }
 
 struct Desk<S: 'static> {
     app: AppHandle<()>,
@@ -77,7 +77,7 @@ impl<S: 'static> Desk<S> {
 
     fn settle(self: &Rc<Self>, from: Option<&Spot>, asks: Vec<Ask>, tx: &mut Tx) {
         let near = from.map(|s| s.screen.name.as_str());
-        let moved = !asks.is_empty();
+        let (moved, dressed) = (!asks.is_empty(), asks.iter().any(|a| matches!(a, Ask::Redraw)));
         for ask in asks {
             match ask {
                 Ask::Redraw => {}
@@ -85,13 +85,18 @@ impl<S: 'static> Desk<S> {
                 Ask::Close(name) => self.close(|l| l.spot.name == name),
                 Ask::Toggle(name) if self.live.borrow().iter().any(|l| l.open && l.spot.name == name) => self.close(|l| l.spot.name == name),
                 Ask::Toggle(name) => self.open(name, near),
+                Ask::ClosePopups => self.close(|l| l.kind == Kind::Popup),
                 Ask::CloseAll => self.close(|l| l.kind == Kind::Popup || self.grabs(l)),
                 Ask::Lock => self.lock(),
                 Ask::Unlock => self.app.unlock_session(),
                 Ask::Quit => self.app.quit(),
             }
         }
-        for l in self.live.borrow().iter().filter(|l| moved || Some(&l.spot) != from) { l.handle.update(|h, tx| glide::nudge(&h.spot, tx)) }
+        for l in self.live.borrow().iter().filter(|l| moved || Some(&l.spot) != from) {
+            let now = self.set.when(l.spot.name).map(|f| f(self.state.borrow().get()));
+            if l.drew.replace(now) == now && now.is_some() && !dressed { continue }
+            l.handle.update(|h, tx| glide::nudge(&h.spot, tx));
+        }
         self.stand();
         let turned = std::mem::take(&mut *self.turned.borrow_mut());
         for (name, on) in turned {
@@ -169,7 +174,7 @@ impl<S: 'static> Desk<S> {
             (dress(spec), held)
         });
         handle.show();
-        self.live.borrow_mut().push(Live { kind, spot, handle, open: true, size: (0.0, 0.0), spare: [0.0; 4], flaps: vec![] });
+        self.live.borrow_mut().push(Live { kind, spot, handle, open: true, size: (0.0, 0.0), spare: [0.0; 4], flaps: vec![], drew: std::cell::Cell::default() });
     }
 
     fn drawn(&self, kind: Kind, spot: &Spot, run: &rune::Runtime<Held<S>>) {

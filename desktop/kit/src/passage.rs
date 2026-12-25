@@ -38,7 +38,7 @@ impl<S: 'static> From<Passage<S>> for Node<S> {
         let copied = tails.clone();
         let mut e = col().items_stretch().w_full().max_w_full().selection_group(true).preserve_focus_on_press(true).selection_style(look).selection_copy(move |all| Some(joined(all.texts(), &copied)));
         if let Some(f) = p.picked { e = e.on_selection_change(move |h: &mut Held<S>, change, tx: &mut Tx| { let text = change.selection().map_or_else(String::new, |all| joined(all.texts(), &tails)); h.run(tx, |s, act| f(s, text, act)) }) }
-        Node::new(p.slot.put(e).children(bodies.into_iter().enumerate().map(|(i, body)| rune::text(body).font(font).color(p.color.paint()).wrap().selection_style(look).selectable(true).preserve_focus_on_press(true).w_full().key(key(i)))))
+        Node::new(p.slot.put(e).children(bodies.into_iter().enumerate().map(|(i, body)| rune::text(body).font(font).color(p.color.paint()).wrap().selection_style(look).selectable(true).cursor(rune::Cursor::Default).preserve_focus_on_press(true).w_full().key(key(i)))))
     }
 }
 
