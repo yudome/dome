@@ -8,6 +8,7 @@ const EVERY: f64 = 2.6;
 const CLOSE: f64 = 0.07;
 const OPEN: f64 = 0.26;
 const CALM: f32 = 26.4;
+const ARM: f32 = 2.5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mood { #[default] Idle, Listening, Thinking, Working, Blocked, Error, Done, Controlling }
@@ -20,7 +21,7 @@ impl Default for Skin {
 }
 
 #[derive(Default)]
-struct Motion { mood: Mood, calm: bool, hears: f32, looks: [f32; 2], leans: f32, weights: [f32; 8], clock: f64, beat: f64, voice: f32, look: [f32; 2], lean: f32, last: Option<f64>, rest: Option<Instant>, since: Option<Instant> }
+struct Motion { point: Option<(f32, f32)>, seat: [f32; 4], mood: Mood, calm: bool, hears: f32, looks: [f32; 2], leans: f32, weights: [f32; 8], clock: f64, beat: f64, voice: f32, look: [f32; 2], lean: f32, last: Option<f64>, rest: Option<Instant>, since: Option<Instant> }
 
 fn one(mood: Mood) -> [f32; 8] { std::array::from_fn(|i| if i == mood as usize { 1.0 } else { 0.0 }) }
 
@@ -31,6 +32,11 @@ fn ease(v: &mut f32, to: f32, rate: f64, dt: f64) -> bool {
 }
 
 impl Motion {
+    fn aim(&mut self) {
+        let ([x, y, w, h], Some((to_x, to_y))) = (self.seat, self.point) else { return };
+        let arm = w.min(h) * ARM;
+        if arm > 0.0 { self.looks = [((to_x - x - w / 2.0) / arm).tanh(), -((to_y - y - h / 2.0) / arm / 2.0).tanh()] }
+    }
     fn blinks(&self) -> bool { !matches!(self.mood, Mood::Error | Mood::Working | Mood::Done | Mood::Controlling) }
     fn lids(&self) -> f32 {
         (if self.beat < CLOSE { 1.0 - self.beat / CLOSE } else if self.beat < CLOSE + OPEN { 1.0 - (1.0 - (self.beat - CLOSE) / OPEN).powi(3) } else { 1.0 }) as f32
@@ -108,15 +114,16 @@ impl Moves for FaceMotion { fn wake(&self, _: f64) -> Option<Duration> { self.wa
 
 enum Of { Motion(FaceMotion), Still(f32) }
 
-pub struct Face { slot: Slot, of: Of, skin: Skin, shadow: bool, paused: bool }
+pub struct Face { point: Option<(f32, f32)>, slot: Slot, of: Of, skin: Skin, shadow: bool, paused: bool }
 part!(Face);
 
 impl Face {
     #[track_caller]
-    pub fn new(motion: &FaceMotion, skin: &Skin) -> Self { Self { slot: Slot::new("Face"), of: Of::Motion(motion.clone()), skin: *skin, shadow: false, paused: false } }
+    pub fn new(motion: &FaceMotion, skin: &Skin) -> Self { Self { point: None, slot: Slot::new("Face"), of: Of::Motion(motion.clone()), skin: *skin, shadow: false, paused: false } }
     #[track_caller]
-    pub fn still(skin: &Skin, small: f32) -> Self { Self { slot: Slot::new("Face"), of: Of::Still(small), skin: *skin, shadow: false, paused: false } }
+    pub fn still(skin: &Skin, small: f32) -> Self { Self { point: None, slot: Slot::new("Face"), of: Of::Still(small), skin: *skin, shadow: false, paused: false } }
     pub fn shadow(mut self) -> Self { self.shadow = true; self }
+    pub fn watches(mut self, x: f32, y: f32) -> Self { self.point = Some((x, y)); self }
     pub fn paused(mut self, paused: bool) -> Self { self.paused = paused; self }
     #[doc(hidden)]
     pub fn shader() -> ShaderSpec { effect::FACE.spec() }
@@ -129,9 +136,10 @@ impl<S> From<Face> for Node<S> {
         let mut e = el().fill(rune::Color::WHITE);
         let shader = match f.of {
             Of::Motion(m) => {
+                if f.point.is_some() { m.set(|m| { m.point = f.point; m.aim() }) }
                 if !f.paused { glide::drawn(Rc::new(m.clone())) }
                 let sized = m.clone();
-                e = e.on_layout_any(move |[_, _, w, h], tx| { sized.set(|m| m.calm = w.min(h) <= CALM); tx.wake_after(Duration::ZERO); tx.live_only() });
+                e = e.on_layout_any(move |seat, tx| { sized.set(|m| { m.calm = seat[2].min(seat[3]) <= CALM; m.seat = seat; m.aim() }); tx.wake_after(Duration::ZERO); tx.live_only() });
                 shader.live_vec4(&m.0.now).live_vec4(&m.0.eyes).live_vec4(&m.0.first).live_vec4(&m.0.second)
             }
             Of::Still(small) => shader.uniform_vec4([0.6, 0.0, 1.0, 0.0]).uniform_vec4([small, 0.0, 0.0, 0.0]).uniform_vec4([1.0, 0.0, 0.0, 0.0]).uniform_vec4([0.0; 4]),
@@ -147,6 +155,16 @@ impl<S> From<Face> for Node<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_looks_at_a_point_from_where_it_sits() {
+        let mut m = Motion { point: Some((122.0, 22.0)), seat: [0.0, 0.0, 44.0, 44.0], ..Motion::default() };
+        m.aim();
+        assert!((m.looks[0] - (100.0_f32 / 110.0).tanh()).abs() < 1e-6 && m.looks[1] == 0.0);
+        m.point = Some((22.0, 242.0));
+        m.aim();
+        assert!(m.looks[0] == 0.0 && (m.looks[1] + 1.0_f32.tanh()).abs() < 1e-6, "down is negative");
+    }
 
     #[test]
     fn a_small_face_rests_and_blinks_and_a_voice_moves_a_listening_one() {

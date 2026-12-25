@@ -38,7 +38,7 @@ struct Gear { gpu: Gpu, renderer: Renderer, target: Offscreen }
 
 impl<S: 'static> Stage<S> {
     pub fn new(state: S, size: (f32, f32), scale: f32, view: impl Fn(&S, &mut Ui<S>) -> Node<S> + 'static) -> Self {
-        Self::with(Held { state: Shared::new(state), view: Rc::new(view), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), width: size.0, height: size.1, scale } }, hub: None, body: Body::Plain, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, size, scale)
+        Self::with(Held { state: Shared::new(state), view: Rc::new(view), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: size.0, height: size.1, scale } }, hub: None, body: Body::Plain, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, size, scale)
     }
     pub fn shell(shell: Shell<S>, room: Room, scale: f32) -> Self {
         let size = room.size;

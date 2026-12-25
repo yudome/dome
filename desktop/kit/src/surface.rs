@@ -21,7 +21,7 @@ impl<S> Calls<S> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Screen { pub name: String, pub width: f32, pub height: f32, pub scale: f32 }
+pub struct Screen { pub name: String, pub x: f32, pub y: f32, pub width: f32, pub height: f32, pub scale: f32 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side { Top, Bottom, Left, Right }

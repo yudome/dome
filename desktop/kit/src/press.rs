@@ -24,6 +24,7 @@ pub struct Press<S> {
     middle: Option<Handler<S>>,
     hovered: Option<Hover<S>>,
     wheel: Option<Wheel<S>>,
+    notch: Option<Wheel<S>>,
     keys: Option<Keys<S>>,
     opens: Option<&'static str>,
     motion: Motion,
@@ -40,7 +41,7 @@ impl<S: 'static> Press<S> {
     }
     #[track_caller]
     pub(crate) fn item(role: &'static str, inside: Box<S>) -> Self {
-        Self { slot: Slot::new("Press"), bare: false, reach: None, double: None, inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, keys: None, opens: None, motion: motion::QUICK, pointer: false }
+        Self { slot: Slot::new("Press"), bare: false, reach: None, double: None, inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, notch: None, keys: None, opens: None, motion: motion::QUICK, pointer: false }
     }
     #[track_caller]
     pub fn chip(name: impl Into<String>, label: impl Into<String>, on: bool) -> Self {
@@ -55,6 +56,7 @@ impl<S: 'static> Press<S> {
     pub fn on_middle(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.middle = Some(std::boxed::Box::new(f)); self }
     pub fn on_hover(mut self, f: impl Fn(&mut S, bool, &mut Act) + 'static) -> Self { self.hovered = Some(std::boxed::Box::new(f)); self }
     pub fn on_wheel(mut self, f: impl Fn(&mut S, f32, &mut Act) + 'static) -> Self { self.wheel = Some(std::boxed::Box::new(f)); self }
+    pub fn on_notch(mut self, f: impl Fn(&mut S, f32, &mut Act) + 'static) -> Self { self.notch = Some(std::boxed::Box::new(f)); self }
     pub fn on_key(mut self, f: impl Fn(&mut S, &Key, &mut Act) -> bool + 'static) -> Self { self.keys = Some(std::boxed::Box::new(f)); self }
     pub fn opens(mut self, s: &impl Surface) -> Self { self.opens = Some(s.id()); self }
     pub fn pointer_only(mut self) -> Self { self.pointer = true; self }
@@ -91,6 +93,10 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         if let Some(f) = p.right { e = e.on_secondary_press(move |s: &mut Held<S>, _, tx| s.run(tx, |s, act| f(s, act))) }
         if let Some(f) = p.middle { e = e.on_button(move |s: &mut Held<S>, b, tx| { let mine = b == PointerButton::Middle; if mine { s.run(tx, |s, act| f(s, act)) } mine }) }
         if let Some(f) = p.hovered { e = e.on_hover_change(move |s: &mut Held<S>, on, tx| s.run(tx, |s, act| f(s, on, act))) }
+        if let Some(f) = p.notch {
+            let place = p.slot.place();
+            e = e.on_wheel(move |s: &mut Held<S>, w, tx| { let by = crate::slider::rolled(&place, &w); if by != 0.0 { s.run(tx, |s, act| f(s, by, act)) } true });
+        }
         if let Some(f) = p.wheel { e = e.on_wheel(move |s: &mut Held<S>, w, tx| { s.run(tx, |s, act| f(s, w.dy, act)); true }) }
         if let Some(f) = p.keys { e = e.on_key(move |s: &mut Held<S>, k, tx| s.run(tx, |s, act| f(s, &k.key, act))) }
         if let Some(whole) = around { e = whole.child(e) }

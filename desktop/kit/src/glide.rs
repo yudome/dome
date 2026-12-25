@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn a_surface_made_again_starts_afresh() {
-        let spot = Spot { name: "again", screen: crate::Screen { name: "one".into(), width: 1.0, height: 1.0, scale: 1.0 } };
+        let spot = Spot { name: "again", screen: crate::Screen { name: "one".into(), x: 0.0, y: 0.0, width: 1.0, height: 1.0, scale: 1.0 } };
         tip::drawing(&spot, false);
         let first = kept("lane", Lane::new);
         first.play(1, vec![([1.0; 4], Curve::Tween { duration: 0.1, easing: rune::Easing::Linear })]);

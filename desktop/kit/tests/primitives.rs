@@ -194,6 +194,18 @@ fn press_answers_pointer_and_keys() {
 }
 
 #[test]
+fn a_wheel_steps_whole_notches() {
+    fn view(_: &f32, _: &mut Ui<f32>) -> Node<f32> { page(Box::row().child(Press::bare("Steps", Box::row().square(size::ROW)).key("steps").on_notch(|s: &mut f32, by, _| *s += by))) }
+    let mut stage = Stage::new(0.0, (60.0, 60.0), 1.0, view);
+    let (x, y) = stage.middle("steps").unwrap();
+    for _ in 0..200 { stage.wheel(x, y, -1.0) }
+    let down = *stage.state();
+    assert!(down >= 1.0 && down.fract() == 0.0, "{down}");
+    for _ in 0..200 { stage.wheel(x, y, 1.0) }
+    assert_eq!(*stage.state(), 0.0);
+}
+
+#[test]
 fn scroll_moves_and_stops_at_the_ends() {
     fn rows(n: u32) -> Box<u32> { Box::column().children((0..n).map(|i| Box::row().key(format!("row-{i}")).height(size::ROW).child(Text::new(format!("Row {i}"))))) }
     fn view(n: &u32, _: &mut Ui<u32>) -> Node<u32> {

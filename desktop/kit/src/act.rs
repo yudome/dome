@@ -11,6 +11,7 @@ pub struct Act<'a> { tx: &'a mut Tx, asks: Vec<Ask> }
 
 impl Act<'_> {
     pub fn focus(&mut self, key: &str) { self.tx.focus(key, false) }
+    pub fn blur(&mut self) { self.tx.blur() }
     pub fn copy(&mut self, text: &str) { self.tx.copy(text) }
     pub fn open(&mut self, s: &impl Surface) { self.asks.push(Ask::Open(s.id())) }
     pub fn close(&mut self, s: &impl Surface) { self.asks.push(Ask::Close(s.id())) }
@@ -69,6 +70,7 @@ pub(crate) trait Hub<S> {
     fn keys(&self, _: &str) -> Option<Keys<S>> { None }
     fn shift(&self, _: &str) -> Option<Turned<S>> { None }
     fn far(&self, _: &Spot, _: &S, _: Option<(f32, f32)>) -> Option<Away> { None }
+    fn corner(&self, _: &Spot) -> Option<(f32, f32)> { None }
     fn tip(&self, _: &Spot, _: Option<(&Tip, Option<[f32; 4]>)>) -> bool { false }
 }
 
@@ -140,6 +142,10 @@ pub struct Ui<'a, S: 'static>(pub(crate) &'a mut Cx<Held<S>>, pub(crate) &'a Hel
 impl<S> Ui<'_, S> {
     pub fn scale(&self) -> f32 { self.0.env().scale }
     pub fn screen(&self) -> &Screen { &self.1.spot.screen }
+    pub fn corner(&self) -> (f32, f32) {
+        let (at, (x, y)) = (self.screen(), self.1.hub.as_ref().and_then(|h| h.corner(&self.1.spot)).unwrap_or_default());
+        (at.x + x, at.y + y)
+    }
     pub fn lines(&self, text: &str, style: Style, width: Size) -> usize { crate::words::lines(text, style, width) }
     pub fn is_open(&self, s: &impl Surface) -> bool { self.1.hub.as_ref().is_some_and(|h| h.is_open(s.id())) }
 }

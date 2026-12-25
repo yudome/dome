@@ -27,17 +27,21 @@ pub fn part<D: 'static, T: DeserializeOwned + Clone + PartialEq + Send + 'static
     Ok(Some(Box::new(move |d| *field(d) = read)))
 }
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! called { ($field:ident) => { stringify!($field) }; ($field:ident $called:literal) => { $called } }
+
 #[macro_export]
 macro_rules! data {
     () => {};
-    (pub parts $name:ident { $($field:ident: $t:ty),* $(,)? } $($rest:tt)*) => {
+    (pub parts $name:ident { $($field:ident $(= $called:literal)?: $t:ty),* $(,)? } $($rest:tt)*) => {
         #[derive(Clone, Debug, Default, PartialEq)]
         pub struct $name { $(pub $field: $t),* }
         impl $crate::Sample for $name { fn sample() -> Self { Self { $($field: $crate::Sample::sample()),* } } }
         impl $crate::Parts for $name {
-            const NAMES: &'static [&'static str] = &[$(stringify!($field)),*];
+            const NAMES: &'static [&'static str] = &[$($crate::called!($field $($called)?)),*];
             fn read(&mut self, name: &str, value: $crate::Value) -> Option<Result<Option<$crate::Set<Self>>, String>> {
-                match name { $(stringify!($field) => Some($crate::part(name, value, self, |d: &mut Self| &mut d.$field)),)* _ => None }
+                match name { $($crate::called!($field $($called)?) => Some($crate::part(name, value, self, |d: &mut Self| &mut d.$field)),)* _ => None }
             }
         }
         $crate::data!($($rest)*);

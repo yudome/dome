@@ -142,6 +142,7 @@ fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<
             Some("part") => match (message.remove("key"), message.remove("value")) { (Some(Value::String(k)), Some(v)) => Map::from_iter([(k, v)]), _ => continue },
             Some("delta") if base.is_none() || message.get("base") != base.as_ref() => { if !asked { asked = sync() } continue }
             Some("delta") | None => { base = message.get("rev").cloned(); asked = false; message }
+            Some(name) if D::NAMES.contains(&name) => Map::from_iter([(name.to_string(), Value::Object(message))]),
             Some(_) => continue,
         };
         let (mut sets, mut fine) = (Vec::new(), false);

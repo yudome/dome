@@ -37,6 +37,7 @@ impl<S> Hub<S> for Link<S> {
     fn gone(&self, spot: &Spot) {
         self.0.live.borrow_mut().retain(|l| { let done = !l.open && l.spot == *spot; if done { l.handle.close() } !done });
     }
+    fn corner(&self, spot: &Spot) -> Option<(f32, f32)> { self.0.corner(spot) }
     fn tip(&self, spot: &Spot, tip: Option<(&Tip, Option<[f32; 4]>)>) -> bool { self.0.tip(spot, tip) }
     fn is_open(&self, name: &str) -> bool { self.0.live.borrow().iter().any(|l| l.open && l.spot.name == name) }
 }
@@ -44,7 +45,8 @@ impl<S> Hub<S> for Link<S> {
 fn screen(d: &Display) -> (Screen, DisplayTarget) {
     let scale = d.scale as f32;
     let name = d.name.clone().unwrap_or_else(|| format!("{:?}", d.id));
-    (Screen { name, width: d.size.0 as f32 / scale, height: d.size.1 as f32 / scale, scale }, d.id.clone().map_or(DisplayTarget::Primary, DisplayTarget::Id))
+    let [x, y, ..] = d.native_bounds().map(|v| v as f32);
+    (Screen { name, x, y, width: d.size.0 as f32 / scale, height: d.size.1 as f32 / scale, scale }, d.id.clone().map_or(DisplayTarget::Primary, DisplayTarget::Id))
 }
 
 fn edge(side: Side) -> ScreenEdge { match side { Side::Top => ScreenEdge::Top, Side::Bottom => ScreenEdge::Bottom, Side::Left => ScreenEdge::Left, Side::Right => ScreenEdge::Right } }

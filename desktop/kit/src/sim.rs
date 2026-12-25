@@ -45,7 +45,7 @@ pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32, live: b
     if live { reload::watch(remote.clone(), shell.theme) }
     let state = (shell.init)(remote.clone());
     if live && let Some(f) = shell.ready { f(remote) }
-    let screen = Screen { name: NAME.into(), width: room.size.0, height: room.size.1, scale };
+    let screen = Screen { name: NAME.into(), x: 0.0, y: 0.0, width: room.size.0, height: room.size.1, scale };
     let shown = shell.set.overlays.iter().filter(|o| o.from_start).map(|o| Shown { name: o.name, open: false, gone_at: None }).collect();
     let sim = Rc::new(Sim { set: shell.set, room, shown: RefCell::new(shown), locked: Cell::new(false), turned: RefCell::default() });
     let view = sim.clone();
@@ -96,7 +96,7 @@ impl<S: 'static> Sim<S> {
         if self.set.lock.is_none() || self.locked.replace(on) == on { return }
         let Some(f) = self.set.news else { return };
         let ((), asks) = state.clone().act(tx, |s, act| f(s, if on { LockNews::Locked } else { LockNews::Unlocked }, act));
-        self.after(&Spot { name: NAME, screen: Screen { name: NAME.into(), width: 0.0, height: 0.0, scale: 1.0 } }, asks, state, tx);
+        self.after(&Spot { name: NAME, screen: Screen { name: NAME.into(), x: 0.0, y: 0.0, width: 0.0, height: 0.0, scale: 1.0 } }, asks, state, tx);
     }
 
     fn bar(&self, b: &'static Bar<S>, r: Rect, s: &S, ui: &mut Ui<S>) -> El {
@@ -123,7 +123,7 @@ impl<S: 'static> Sim<S> {
         let (w, h) = ui.0.window_size();
         let here = ui.1;
         let scale = ui.0.env().scale;
-        let screen = Screen { name: NAME.into(), width: w, height: h, scale };
+        let screen = Screen { name: NAME.into(), x: 0.0, y: 0.0, width: w, height: h, scale };
         let local = Held { state: here.state.clone(), view: here.view.clone(), spot: Spot { name: NAME, screen: screen.clone() }, hub: here.hub.clone(), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
         let ui = &mut Ui(&mut *ui.0, &local);
         self.set.turn(s);

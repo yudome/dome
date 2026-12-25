@@ -2,7 +2,8 @@ use source::{Fake, Live, Sample, Source, Update, Value, json};
 use std::{collections::BTreeMap, io::{BufRead, BufReader, Write}, os::unix::net::{UnixListener, UnixStream}, path::PathBuf, sync::mpsc::{Receiver, channel}, time::{Duration, Instant}};
 
 source::data! {
-    pub parts Data { clock: Clock, audio: Audio, note: Option<String> }
+    pub parts Data { clock: Clock, audio: Audio, note: Option<String>, spot: Spot, long_name = "longName": String }
+    pub struct Spot { x: f32, y: f32 }
     pub struct Clock { time: String, unix: i64 }
     pub struct Audio { volume: f64, muted: bool, kind: Kind, nodes: Vec<Node>, levels: BTreeMap<String, f32> }
     pub struct Node { full_name: String, id: u32 }
@@ -162,4 +163,23 @@ fn fake_data_covers_every_type_and_answers() {
     let (tell, heard) = channel();
     link.call("audio", "nodes", Value::Null, move |r| tell.send(r).unwrap());
     assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(json!("audio.nodes")));
+}
+
+#[test]
+fn a_message_named_like_a_part_sets_it() {
+    let path = at("named");
+    let server = UnixListener::bind(&path).unwrap();
+    let (mut client, _link) = join(path);
+    let mut daemon = Peer::meet(&server);
+    daemon.hears();
+    daemon.says(json!({ "t": "delta", "rev": 1, "longName": "a" }));
+    daemon.says(json!({ "rev": 2, "longName": "b" }));
+    client.next();
+    client.next();
+    assert_eq!(client.live.data.long_name, "b");
+    daemon.says(json!({ "t": "spot", "x": 4.5, "y": -2 }));
+    client.next();
+    assert_eq!(client.live.data.spot, Spot { x: 4.5, y: -2.0 });
+    daemon.says(json!({ "t": "other", "x": 1 }));
+    client.quiet();
 }

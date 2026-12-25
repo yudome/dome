@@ -47,7 +47,7 @@ impl<S: 'static> Slider<S> {
     pub fn on_done(mut self, f: impl Fn(&mut S, f32, &mut Act) + 'static) -> Self { self.done = Some(Rc::new(f)); self }
 }
 
-fn rolled(name: &str, w: &rune::WheelEvent) -> f32 {
+pub(crate) fn rolled(name: &str, w: &rune::WheelEvent) -> f32 {
     if w.notch { return -w.dy.signum() }
     ROLLED.with(|r| {
         let mut r = r.borrow_mut();

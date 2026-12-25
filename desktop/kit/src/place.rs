@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn a_tip_goes_below_its_item_or_where_there_is_room() {
-        let s = Screen { name: "a".into(), width: 1000.0, height: 600.0, scale: 1.0 };
+        let s = Screen { name: "a".into(), x: 0.0, y: 0.0, width: 1000.0, height: 600.0, scale: 1.0 };
         let on = |x, y| Rect { x, y, w: 40.0, h: 32.0 };
         assert_eq!(tip(on(480.0, 0.0), false, (100.0, 20.0), &s, 4.0), (450.0, 36.0));
         assert_eq!(tip(on(0.0, 0.0), false, (100.0, 20.0), &s, 4.0), (4.0, 36.0));

@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn a_pressed_item_keeps_quiet_until_the_pointer_really_leaves() {
-        let spot = Spot { name: "bar", screen: Screen { name: "a".into(), width: 100.0, height: 100.0, scale: 1.0 } };
+        let spot = Spot { name: "bar", screen: Screen { name: "a".into(), x: 0.0, y: 0.0, width: 100.0, height: 100.0, scale: 1.0 } };
         let tip = |key: &str| Tip { key: key.into(), text: key.into(), beside: false };
         let (from, a, b) = (Instant::now(), tip("a"), tip("b"));
         let mut now = None;
