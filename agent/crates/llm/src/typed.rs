@@ -1,11 +1,13 @@
-use dome_core::{agent::SAY, Call, Msg, Spec, Turn, serde_json::{self, Value, json}};
+use dome_core::{agent::SAY, code, Call, Msg, Spec, Turn, serde_json::{self, Value, json}};
 
-fn speaks(tools: &[Spec]) -> bool { tools.iter().any(|t| t.name == SAY) }
+fn aloud(tools: &[Spec], text: &str) -> Option<(&'static str, Value)> {
+    let (has, said) = (|n: &str| tools.iter().any(|t| t.name == n), json!({"text": text, "about": "asked_for"}));
+    if has(SAY) { Some((SAY, said)) } else if has(code::NAME) { Some((code::NAME, json!({"code": format!("await tools.{SAY}({said})")}))) } else { None }
+}
 
 pub fn sys(sys: &str, tools: &[Spec]) -> String {
     let list: Vec<String> = tools.iter().map(|t| json!({"tool": t.name, "about": t.desc, "args": t.schema}).to_string()).collect();
-    let talk = if speaks(tools) { "To talk to the user, use the tool say." } else { r#"To talk to the user, which ends your turn: {"say":"text"}"# };
-    format!("{sys}\n\nAnswer with one JSON object and nothing else.\nTo use a tool: {{\"tool\":\"name\",\"args\":{{}}}}\n{talk}\nTools:\n{}", list.join("\n"))
+    format!("{sys}\n\nAnswer with one JSON object and nothing else.\nTo use a tool: {{\"tool\":\"name\",\"args\":{{}}}}\nTo talk to the user, which ends your turn: {{\"say\":\"text\"}}\nTools:\n{}", list.join("\n"))
 }
 
 pub fn history(hist: &[Msg]) -> Vec<Msg> {
@@ -22,8 +24,12 @@ pub fn history(hist: &[Msg]) -> Vec<Msg> {
 pub fn read(text: &str, tools: &[Spec], id: usize) -> Result<Turn, String> {
     let at = text.find('{').ok_or("there was no JSON object")?;
     let v: Value = serde_json::Deserializer::from_str(&text[at..]).into_iter().next().ok_or("there was no JSON object")?.map_err(|e| format!("the JSON does not parse: {e}"))?;
-    if let Some(say) = v["say"].as_str().filter(|_| speaks(tools)) { return Ok(Turn { calls: vec![Call { id: format!("j{id}"), name: SAY.into(), args: json!({"text": say, "about": "asked_for"}) }], ..Default::default() }) }
-    if let Some(say) = v["say"].as_str() { return Ok(Turn { text: say.into(), ..Default::default() }) }
+    if let Some(say) = v["say"].as_str() {
+        return Ok(match aloud(tools, say) {
+            Some((name, args)) => Turn { calls: vec![Call { id: format!("j{id}"), name: name.into(), args }], ..Default::default() },
+            None => Turn { text: say.into(), ..Default::default() },
+        })
+    }
     let name = v["tool"].as_str().ok_or("give either tool or say")?;
     let spec = tools.iter().find(|t| t.name == name).ok_or_else(|| format!("there is no tool {name}"))?;
     let args = match &v["args"] { Value::Null => json!({}), a => a.clone() };
@@ -52,11 +58,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn with_a_say_tool_every_answer_goes_through_it() {
-        let say = [Spec { name: SAY.into(), desc: String::new(), schema: json!({"type": "object"}) }];
-        assert!(sys("", &say).contains("use the tool say") && sys("", &[]).contains(r#"{"say":"text"}"#));
-        let t = read(r#"{"say":"hi"}"#, &say, 1).unwrap();
-        assert_eq!((t.text.as_str(), t.calls[0].name.as_str(), &t.calls[0].args["text"]), ("", SAY, &json!("hi")));
-        assert_eq!(read(r#"{"say":"hi"}"#, &[], 1).unwrap().text, "hi");
+    fn what_is_said_goes_through_the_tool_that_speaks() {
+        let has = |n: &str| [Spec { name: n.into(), desc: String::new(), schema: json!({"type": "object"}) }];
+        let of = |tools: &[Spec]| read(r#"{"say":"it's \"on\""}"#, tools, 1).unwrap();
+        assert_eq!(of(&has(SAY)).calls[0].args["text"], "it's \"on\"");
+        assert_eq!(of(&has(code::NAME)).calls[0].args["code"], r#"await tools.say({"about":"asked_for","text":"it's \"on\""})"#);
+        assert_eq!(of(&has("open")).text, "it's \"on\"");
     }
 }
