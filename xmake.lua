@@ -145,8 +145,9 @@ target("lupa-app")
 		end
 		local binary = path.join(app_out, "release", "lupa-app")
 		if os.isfile(binary) then
-			os.mkdir(target_:installdir("bin"))
-			os.execv("install", { "-m", "0755", binary, path.join(target_:installdir("bin"), "lupa-app") })
+			local place = path.join(target_:installdir(), "lib", "lupa")
+			os.mkdir(place)
+			os.execv("install", { "-m", "0755", binary, path.join(place, "lupa-app") })
 		end
 	end)
 	on_test(function ()

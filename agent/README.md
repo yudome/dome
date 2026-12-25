@@ -43,6 +43,7 @@ xmake link && systemctl --user enable --now agentd.socket
 install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
 lupa                                          # the terminal UI
 lupa "open my newest screenshot"              # one request, then out; also reads a pipe
+lupa app                                      # the chat app in its own window
 lupa --private "what is in my notes folder"   # only a local model may see it
 lupa --model home                             # switch; --stop cancels, --sub prints events
 ```

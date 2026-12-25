@@ -9,6 +9,13 @@ mod usage;
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().join("agent.sock") }
 
+pub fn app() -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let at = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default().with_file_name("../lib/lupa/lupa-app");
+    if !at.is_file() { return std::io::Error::other("the Lupa app is not installed: xmake build lupa-app && xmake install lupa-app") }
+    std::process::Command::new(at).exec()
+}
+
 pub fn pairing(args: &[String]) -> bool {
     matches!(args.iter().map(String::as_str).collect::<Vec<_>>()[..], ["pair"] | ["pair", "list" | "off"] | ["pair", "remove", _])
 }
