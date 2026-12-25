@@ -69,15 +69,6 @@ impl Desk {
         match self.client.call(cmd, &args).await? { Reply::Value(v) => Ok(v), Reply::Acknowledged => anyhow::bail!("{action} gave no answer") }
     }
 
-    pub fn warm(&self, w: u32, h: u32) {
-        let engine = self.engine.clone();
-        std::thread::spawn(move || {
-            let clock = Instant::now();
-            if let Err(e) = engine.lock().unwrap_or_else(|e| e.into_inner()).warm(w, h) { eprintln!("eyes: not warmed up: {e:#}") }
-            dome_core::trace("warm", clock, || json!({}));
-        });
-    }
-
     async fn frame(&self, win: Option<&str>, wait: u64) -> Result<Frame> {
         let since = win.and_then(|w| self.last().get(w).map(|l| l.mark.clone())).filter(|_| wait > 0);
         let args = match (win, since) { (Some(w), Some(s)) => json!({"window": w, "since": s, "wait": wait}), (Some(w), None) => json!({"window": w}), _ => json!({}) };
