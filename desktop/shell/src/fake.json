@@ -17,6 +17,9 @@
     "barFadeMs": 200,
     "barSlideMs": 400,
     "wallpaperTransitionMs": 400,
+    "wallpaperSceneTint": "",
+    "wallpaperSceneBloom": 0.8,
+    "wallpaperSceneGlow": 0.45,
     "workspaceSpacing": 6,
     "workspaceMorphMs": 320,
     "figureLobes": 9,
@@ -2459,5 +2462,6 @@
       }
     ],
     "empty": "No windows open"
-  }
+  },
+  "wallpaper": { "plugin": null }
 }

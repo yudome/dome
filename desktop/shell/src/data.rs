@@ -2,11 +2,11 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
-        wallpaper_transition_ms: f32, workspace_spacing: f32, workspace_morph_ms: f32, figure_lobes: f32, figure_scallop: f32,
+        wallpaper_transition_ms: f32, wallpaper_scene_tint: String, wallpaper_scene_bloom: f32, wallpaper_scene_glow: f32, workspace_spacing: f32, workspace_morph_ms: f32, figure_lobes: f32, figure_scallop: f32,
         tray_icon_size: f32, tray_icon_gap: f32, tray_group_size: f32, tray_chevron_boost: f32, tray_menu_width: f32, tray_menu_separator: f32, launcher_icon_active: String, power_actions: Vec<Named>, power_cell_size: f32, power_icon_size: f32, power_highlight_size: f32, power_label_size: f32, launcher_padding: f32, windows_label_gap: f32, wallpaper_scrim: f32, wallpaper_scrim_ms: f32, tailscale_wave_ms: f32, power_demo: bool,
         icon_cpu: String, icon_memory: String, icon_chevron: String, icon_bell: String, icon_github: String, icon_app: String, icon_awake: String, icon_power_plug: String,
         icon_volume_low: String, icon_volume_mid: String, icon_volume_high: String,
@@ -42,6 +42,8 @@ source::data! {
         wallpaper_picker_width: f32, wallpaper_picker_padding: f32, wallpaper_preview_ratio: f32, wallpaper_ring_width: f32, wallpaper_mark_size: f32, wallpaper_backdrop_blur: f32, wallpaper_backdrop_dim: f32,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
+    pub struct Wallpaper { plugin: Option<Scene> }
+    pub struct Scene { id: String, state: String }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
     pub struct Entry { id: String, size: f32 }
     pub struct Ink { bare: bool, verdicts: BTreeMap<String, String> }

@@ -161,6 +161,8 @@ github = 6
 hint = 5
 
 [new.alpha]
+scene-bloom = 0.8
+scene-glow = 0.45
 tile = 0.6
 lit = 1
 unlit = 0
@@ -378,6 +380,7 @@ art = 1
 day = 1
 
 [new.motion]
+wall = { ms = 400, curve = [0.0, 0.0, 1.0, 1.0] }
 turn = { ms = 400, curve = [0.455, 0.03, 0.515, 0.955] }
 veil = { ms = 180, curve = [0.33, 1, 0.68, 1] }
 popup = { ms = 140, curve = [0.33, 1, 0.68, 1] }
