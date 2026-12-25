@@ -98,7 +98,6 @@ down = "icons/down.svg"
 [effect]
 dusk = "effects/dusk.wgsl"
 busy = "effects/busy.wgsl"
-cells = "effects/cells.wgsl"
-ascii = "effects/ascii.wgsl"
+letters = "effects/letters.wgsl"
 bloom = "effects/bloom.wgsl"
 tint = "effects/tint.wgsl"

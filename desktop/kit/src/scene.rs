@@ -58,9 +58,9 @@ impl<S: 'static> Scene<S> {
     #[track_caller]
     pub fn moving(e: Effect, colors: &[Color]) -> Self { Self::new(colors.iter().fold(Shader::new(e).moving(), |s, c| s.color(*c)).fill()) }
     #[track_caller]
-    pub fn cells(c: &Cells) -> Self { Self::new(Shader::new(effect::CELLS).values(c.letters.layout()).pixels(&c.pixels).pixels(c.letters.0.picture.pixels()).fill()) }
+    pub fn cells(c: &Cells) -> Self { Self::new(Shader::new(effect::LETTERS).values(c.letters.layout()).values([0.0; 4]).pixels(c.letters.0.picture.pixels()).pixels(&c.pixels).fill()) }
     pub fn ascii(self, letters: &Letters, rows: u16) -> Self {
-        let inside = Shader::over(effect::ASCII, self.inside).values(letters.layout()).values([f32::from(rows), letters.count() as f32, 0.0, 0.0]).pixels(letters.0.picture.pixels()).fill();
+        let inside = Shader::over(effect::LETTERS, self.inside).values(letters.layout()).values([f32::from(rows), letters.count() as f32, 0.0, 0.0]).pixels(letters.0.picture.pixels()).fill();
         Self { inside: inside.into(), ..self }
     }
     pub fn tint(self, c: Color) -> Self { Self { tint: Some(c), ..self } }

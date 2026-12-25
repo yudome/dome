@@ -1,4 +1,4 @@
-use kit::{Bar, Box, Cell, Cells, Choice, Field, Graph, Grid, Item, Key, Letters, List, Menu, Node, Part, Picture, Place, Press, Progress, Room, Scene, Search, Shader, Shell, Slider, Stage, Switch, Tabs, Text, Ui, alpha, color, icon, size, space};
+use kit::{Bar, Box, Cell, Cells, Choice, Field, Graph, Grid, Item, Key, Letters, List, Menu, Node, Part, Picture, Place, Press, Progress, Room, Scene, Search, Shader, Shell, Slider, Stage, Switch, Tabs, Text, Ui, alpha, color, effect, icon, size, space};
 
 #[derive(Default)]
 struct Demo { row: usize, opened: Option<usize>, find: Field, changes: usize, level: f32, done: Vec<f32>, on: bool, tab: usize, picked: &'static str }
@@ -236,4 +236,17 @@ fn a_shader_can_read_a_picture() {
     let mut s = Stage::new((), (100.0, 100.0), 1.0, move |_, _| Shader::new(brand::effect::PRINT).picture(&half).fill().into());
     let shot = s.shot().unwrap();
     assert!(shot.at(10, 50)[1] > 250 && shot.at(10, 50)[0] < 5 && shot.at(90, 50)[2] > 250, "{:?} {:?}", shot.at(10, 50), shot.at(90, 50));
+}
+
+#[test]
+fn only_what_is_busy_or_moving_draws_by_itself() {
+    let mut s = stage(|s, _| page(Box::column().child(if s.on { Progress::busy("Work") } else { Progress::new("Work", 0.5) })));
+    assert_eq!(s.idle_draws(0.5), 0);
+    s.change(|s| s.on = true);
+    assert!(s.idle_draws(0.5) > 10);
+    s.change(|s| s.on = false);
+    s.settle();
+    assert_eq!(s.idle_draws(0.5), 0);
+    let mut s = stage(|_, _| Scene::moving(effect::DUSK, &[color::BACKGROUND, color::ACCENT]).fill().into());
+    assert!(s.idle_draws(0.5) > 10);
 }
