@@ -4,6 +4,7 @@ pub const Limit = struct {
 	title: []const u8,
 	percent: f64,
 	resetsAt: []const u8,
+	left: []const u8 = "",
 };
 
 pub const Plan = struct {

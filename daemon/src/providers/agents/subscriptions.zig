@@ -5,6 +5,7 @@ const opencodemod = @import("opencode.zig");
 const codexmod = @import("codex.zig");
 const claudemod = @import("claude.zig");
 const planmod = @import("quota.zig");
+const fmt = @import("../../lib/text/fmt.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const Settings = @import("../../services/settings.zig").Settings;
@@ -135,12 +136,16 @@ pub const Subscriptions = struct {
 
 		for (self.sources) |source| {
 			const plan = source.planOut(arena);
+			const limited = try arena.dupe(limits.Limit, plan.limits);
+			for (limited) |*limit| if (fmt.msFromIso(limit.resetsAt)) |at| {
+				limit.left = try fmt.untilText(arena, at - fmt.nowMs(self.io));
+			};
 
 			try list.append(arena, .{
 				.id = source.id,
 				.title = source.title,
 				.plan = plan.title,
-				.limits = plan.limits,
+				.limits = limited,
 				.failure = plan.failure,
 			});
 		}
