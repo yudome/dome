@@ -128,12 +128,12 @@ local function optimize()
 	return has_config("debug") and "-ODebug" or has_config("small") and "-OReleaseSmall" or "-OReleaseSafe"
 end
 
-local function zig_argv(root, emit)
-	local argv = { "build-exe", optimize() }
-	if not has_config("debug") then table.insert(argv, "-fstrip") end
-	if not has_config("llvm") then table.insert(argv, "-fno-llvm") end
+local function zig_argv(root, emit, quick)
+	local argv = { "build-exe", quick and "-ODebug" or optimize() }
+	if not quick and not has_config("debug") then table.insert(argv, "-fstrip") end
+	if quick or not has_config("llvm") then table.insert(argv, "-fno-llvm") end
 	table.insert(argv, "--cache-dir")
-	table.insert(argv, cache)
+	table.insert(argv, quick and cache .. "-sim" or cache)
 	for _, list in ipairs({ includes, links }) do
 		for _, flag in ipairs(list) do
 			table.insert(argv, flag)
@@ -213,9 +213,10 @@ local function daemon_files(os, with_c)
 	return files
 end
 
-local function daemon_target(name, source, with_c, link_yudae, deps)
+local function daemon_target(name, source, with_c, link_yudae, deps, quick)
 	target(name)
 		set_kind("phony")
+		set_default(not quick)
 		set_installdir(yudae_prefix())
 		if deps then
 			for _, dep in ipairs(deps) do add_deps(dep) end
@@ -226,9 +227,9 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 		local function build(target_)
 			os.mkdir(out)
 			local binary = path.join(out, name)
-			local argv = zig_argv(path.join(dir, source), binary)
+			local argv = zig_argv(path.join(dir, source), binary, quick)
 			if with_c then add_c(argv) end
-			if os.getenv("YUDA_ZIG_SERIAL") ~= "0" then table.insert(argv, 2, "-j1") end
+			if not quick and os.getenv("YUDA_ZIG_SERIAL") ~= "0" then table.insert(argv, 2, "-j1") end
 			local fast = os.getenv("YUDA_FAST_BUILD") ~= "0"
 			local common = fast and table.concat({
 				os.iorunv("zig", { "version" }), os.getenv("ZIG_LIB_DIR") or "", os.getenv("PATH") or "",
@@ -262,7 +263,7 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 			end
 		end
 		on_build(build)
-		after_build(log_build)
+		if not quick then after_build(log_build) end
 		before_install(function (target_)
 			if os.getenv("YUDA_FAST_BUILD") ~= "0" then return build(target_) end
 			local binary = path.join(out, name)
@@ -308,6 +309,7 @@ if has_config("headless") then
 	daemon_target("yudaemond-headless", "src/headless.zig", false, false)
 else
 	daemon_target("yudaemond", "src/main.zig", true, true, { "launcher-index", "daemon-deps" })
+	daemon_target("yudaemond-sim", "src/main.zig", true, false, { "launcher-index", "daemon-deps" }, true)
 end
 
 target("daemon-tests")

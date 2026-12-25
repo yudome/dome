@@ -20,6 +20,11 @@ option("headless")
 	set_showmenu(true)
 	set_description("build only the headless daemon")
 
+option("sim-host")
+	set_default("")
+	set_showmenu(true)
+	set_description("the Linux machine that runs the daemon for xmake run sim, as USER@HOST")
+
 -- runtime install prefix: PREFIX wins, then ~/.local, xmake -o still wins
 function yudae_prefix()
 	return os.getenv("PREFIX") or path.join(os.getenv("HOME"), ".local")
@@ -183,6 +188,17 @@ target("dome-shell")
 			os.mkdir(place)
 			os.execv("install", { "-m", "0755", binary, path.join(place, "dome-shell") })
 		end
+	end)
+
+target("sim")
+	set_kind("phony")
+	set_default(false)
+	on_run(function ()
+		import("core.base.option")
+		os.execv("bash", table.join({ path.join(os.scriptdir(), "xmake", "sim.sh") }, option.get("arguments") or {}), {
+			curdir = os.projectdir(),
+			envs = { DOME_SIM_HOST = os.getenv("DOME_SIM_HOST") or get_config("sim-host") },
+		})
 	end)
 
 target("desktop")

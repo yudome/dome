@@ -44,7 +44,8 @@ fn room(asked: &Asked) -> Result<Room, String> {
 
 fn shot<S: 'static>(shell: Shell<S>, asked: &Asked, to: &Path) -> Result<(), String> {
     let mut stage = headless(shell, room(asked)?, asked.scale);
-    stage.wait(Duration::from_millis(300), |_| false);
+    let real = std::env::var_os("SHELL_SOURCE").is_some_and(|s| !s.is_empty() && s != "fake");
+    stage.wait(Duration::from_millis(if real { 5000 } else { 300 }), |_| false);
     if let Some(name) = &asked.open && !stage.open_named(name) { return Err(format!("no surface is called {name}")) }
     stage.shot().ok_or("there is no graphics driver to draw with")?.save(to)
 }
