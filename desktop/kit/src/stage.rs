@@ -110,7 +110,7 @@ impl<S: 'static> Stage<S> {
         let front = |h: &Held<S>| h.hub.as_ref().and_then(|h| h.front());
         let before = front(&self.run.state);
         self.run.key(event.clone());
-        if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { sim::escape(h, &event, tx); }) }
+        if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { sim::typed(h, &event, tx); }) }
     }
     pub fn type_text(&mut self, text: &str) { for c in text.chars() { self.key(Key::Text(c.to_string())) } }
     pub fn overflow(&self) -> Vec<String> { self.run.overflow_warnings().iter().map(|w| format!("{w:?}")).collect() }

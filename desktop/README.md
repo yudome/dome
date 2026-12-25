@@ -114,7 +114,9 @@ fn main() {
 
 - Every surface must be given to the `Shell`. Names must differ.
 - `Bar`: `.side(..)`, or `.side_by(|s| ..)` when it can change while running, `.thick(..)`, `.over_windows()` to take no room, `.layer(..)`.
-- `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away from the bar, `.edges(start, end)` sets how near the sides of the screen it may come, `.still()` fades it without sliding.
+- `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away from the bar, `.edges(start, end)` sets how near the sides of the screen it may come, `.still()` fades it without sliding. `.on_key(..)` hears every key while it is open, `.on_shift(..)` hears Shift go down and up, `.on_show(..)` hears it open and close. `.quiet()` takes no keys and stays when you press outside, `.beside(&OTHER)` puts it where another popup goes, `.centered()` ignores its item, and `.loose(..)` can let go of the bar: the function returns a place on the screen, or nothing to stay. `Remote::after(time, f)` runs a change later.
+- `Slider`: `.face(..)` draws your own slider, `.pick(..)` turns a place on it (and Shift) into a value, `.pointer_only()` leaves the keys to the popup, `.no_wheel(..)` ignores the wheel. `Press` has `.pointer_only()` too, and `.motion(..)` sets how its hover color comes and goes.
+- `Text::moving(every, f)` asks `f` for new words on every beat, without drawing the rest again.
 - `Overlay`: `.at(across, down)` picks one of nine places, `.full()` covers the screen. `.quiet()` takes no keys and does not close on a press outside. `.from_start()` opens it when the shell starts. `.on_every_screen()` shows it on all screens, otherwise it opens on the one in use.
 - Popups and overlays get a border, corners and a shadow. `.bare()` leaves them out.
 - `.width(..)` fixes the width. The height always follows what is inside.

@@ -1,5 +1,5 @@
 use crate::{act::Spot, tip};
-use rune::{Curve, El, Live, Tx};
+use rune::{Curve, El, Live, LiveText, Tx};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 pub(crate) trait Moves { fn wake(&self, clock: f64) -> Option<Duration>; }
@@ -17,6 +17,11 @@ pub(crate) fn begin(spot: &Spot) {
 }
 
 pub(crate) fn end(spot: &Spot) { KEPT.with(|k| k.borrow_mut().retain(|_, k| k.seen || k.of != *spot)) }
+
+pub(crate) fn forget(spot: &Spot) {
+    DRAWN.with(|d| d.borrow_mut().retain(|(at, _)| at != spot));
+    KEPT.with(|k| k.borrow_mut().retain(|_, k| k.of != *spot));
+}
 
 pub(crate) fn nudge(spot: &Spot, tx: &mut Tx) { if DRAWN.with(|d| d.borrow().iter().any(|(at, _)| at == spot)) { tx.wake_after(Duration::ZERO) } }
 
@@ -100,6 +105,29 @@ impl Moves for Beat {
     }
 }
 
+type Words = Rc<dyn Fn(u32) -> String>;
+
+pub(crate) struct Talk { beat: Beat, words: RefCell<Words>, pub(crate) now: LiveText }
+
+impl Talk {
+    pub(crate) fn new(every: f32) -> Self { Self { beat: Beat::new(every), words: RefCell::new(Rc::new(|_| String::new())), now: LiveText::new("") } }
+    pub(crate) fn say(&self, words: Words) -> String {
+        let now = words(self.beat.now.get()[0] as u32);
+        self.words.replace(words);
+        self.now.set_instant(now.as_str());
+        now
+    }
+}
+
+impl Moves for Talk {
+    fn wake(&self, clock: f64) -> Option<Duration> {
+        let next = self.beat.wake(clock)?;
+        let words = self.words.borrow().clone();
+        self.now.set_instant(words(self.beat.now.get()[0] as u32));
+        Some(next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +151,30 @@ mod tests {
         assert!((lane.now.get()[0] - 1.0).abs() < 0.01);
         assert_eq!(lane.wake(f64::INFINITY), None);
         assert_eq!(lane.now.get()[0], 4.0);
+    }
+
+    #[test]
+    fn a_surface_made_again_starts_afresh() {
+        let spot = Spot { name: "again", screen: crate::Screen { name: "one".into(), width: 1.0, height: 1.0, scale: 1.0 } };
+        tip::drawing(&spot, false);
+        let first = kept("lane", Lane::new);
+        first.play(1, vec![([1.0; 4], Curve::Tween { duration: 0.1, easing: rune::Easing::Linear })]);
+        drawn(first.clone());
+        end(&spot);
+        begin(&spot);
+        assert!(Rc::ptr_eq(&first, &kept("lane", Lane::new)));
+        drawn(first.clone());
+        forget(&spot);
+        assert!(!Rc::ptr_eq(&first, &kept("lane", Lane::new)) && DRAWN.with(|d| d.borrow().is_empty()));
+    }
+
+    #[test]
+    fn words_change_with_the_beat() {
+        let talk = Talk::new(0.1);
+        assert_eq!(talk.say(Rc::new(|n| n.to_string())), "0");
+        talk.wake(1.0);
+        talk.wake(1.25);
+        assert_eq!(&*talk.now.get(), "2");
     }
 
     #[test]

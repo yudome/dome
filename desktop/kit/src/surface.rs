@@ -1,6 +1,6 @@
-use crate::{Act, act::{Ask, Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, motion, shadow, size, space};
+use crate::{Act, Key, act::{Ask, Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, motion, shadow, size, space};
 use rune::{Tx, col, el};
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
 type Call<S> = fn(&mut S, &str, &mut Act) -> Result<(), String>;
 
@@ -54,10 +54,24 @@ impl<S> Bar<S> {
     pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
 }
 
-pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool }
+pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool, pub(crate) quiet: bool, pub(crate) centered: bool, pub(crate) beside: &'static str, pub(crate) loose: Option<Loose<S>>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>> }
+
+pub(crate) type Loose<S> = fn(&S, &Screen) -> Option<(Option<At>, At)>;
+pub(crate) type Keys<S> = fn(&mut S, &Stroke, &mut Act) -> bool;
+pub(crate) type Turned<S> = fn(&mut S, bool, &mut Act);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke { pub key: Key, pub shift: bool, pub ctrl: bool, pub alt: bool }
 
 impl<S> Popup<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false, quiet: false, centered: false, beside: name, loose: None, keys: None, shown: None, shift: None } }
+    pub const fn on_shift(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shift = Some(f); self }
+    pub const fn quiet(mut self) -> Self { self.quiet = true; self }
+    pub const fn centered(mut self) -> Self { self.centered = true; self }
+    pub const fn beside(mut self, other: &Self) -> Self { self.beside = other.beside; self }
+    pub const fn loose(mut self, f: fn(&S, &Screen) -> Option<(Option<At>, At)>) -> Self { self.loose = Some(f); self }
+    pub const fn on_key(mut self, f: fn(&mut S, &Stroke, &mut Act) -> bool) -> Self { self.keys = Some(f); self }
+    pub const fn on_show(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shown = Some(f); self }
     pub const fn edges(mut self, start: Space, end: Space) -> Self { self.edges = Some((start, end)); self }
     pub const fn still(mut self) -> Self { self.still = true; self }
     pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
@@ -101,7 +115,13 @@ pub struct Remote<S>(pub(crate) Arc<dyn Fn(Change<S>) + Send + Sync>);
 
 impl<S> Clone for Remote<S> { fn clone(&self) -> Self { Self(self.0.clone()) } }
 
-impl<S> Remote<S> { pub fn change(&self, f: impl FnOnce(&mut S, &mut Act) + Send + 'static) { (self.0)(std::boxed::Box::new(f)) } }
+impl<S> Remote<S> {
+    pub fn after(&self, wait: Duration, f: impl FnOnce(&mut S, &mut Act) + Send + 'static) where S: 'static {
+        let to = self.clone();
+        std::thread::spawn(move || { std::thread::sleep(wait); to.change(f) });
+    }
+    pub fn change(&self, f: impl FnOnce(&mut S, &mut Act) + Send + 'static) { (self.0)(std::boxed::Box::new(f)) }
+}
 
 pub struct Shell<S: 'static> {
     pub(crate) name: &'static str,
@@ -131,6 +151,15 @@ impl<S> Shell<S> {
 }
 
 impl<S> Set<S> {
+    pub(crate) fn loose(&self, name: &str, s: &S, screen: &Screen) -> Option<(Option<At>, At)> { self.popup(name).and_then(|p| p.loose).and_then(|f| f(s, screen)) }
+    pub(crate) fn far(&self, name: &str, s: &S, screen: &Screen, tall: Option<f32>) -> Option<(Side, f32)> {
+        let (_, y) = self.loose(name, s, screen).filter(|l| l.0.is_some())?;
+        Some((if y == At::End { Side::Bottom } else { Side::Top }, tall? + self.popup(name)?.gap.px()))
+    }
+    pub(crate) fn popup(&self, name: &str) -> Option<&'static Popup<S>> { self.popups.iter().find(|p| p.name == name).copied() }
+    pub(crate) fn grabs(&self, name: &str) -> bool { !self.popups.iter().any(|p| p.name == name && p.quiet) && !self.overlays.iter().any(|o| o.name == name && o.quiet) }
+    pub(crate) fn passes(&self, name: &str) -> bool { self.grabs(name) || self.popup(name).is_some() }
+    pub(crate) fn yields(&self, old: &str, new: &str) -> bool { if self.grabs(new) { self.passes(old) } else { self.popup(old).is_some() && self.popup(new).is_some() } }
     pub(crate) fn side(&self, b: &Bar<S>) -> Side { self.sides.borrow().get(b.name).copied().unwrap_or(b.side) }
     pub(crate) fn turn(&self, s: &S) { for b in &self.bars { if let Some(f) = b.side_by { self.sides.borrow_mut().insert(b.name, f(s)); } } }
     pub(crate) fn names(&self) -> Vec<&'static str> { self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).chain(self.lock.map(|l| l.name)).collect() }
@@ -154,14 +183,15 @@ pub(crate) fn spare(framed: bool, under: Option<(Side, Space)>) -> Spare {
 fn bleed(framed: bool) -> f32 { if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + 1.5 * blur).ceil() } else { 0.0 } }
 
 impl Body {
-    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool) -> Node<S> {
+    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool, far: Option<(Side, f32)>) -> Node<S> {
         let seen = if open { 1.0 } else { 0.0 };
         match self {
             Body::Plain => inside,
             Body::Lock => Node::new(el().w_full().h_full().on_background_press(|h: &mut Held<S>, tx: &mut Tx| h.focus_first(tx)).child(inside.0)),
             Body::Full(motion) => Node::new(el().key(FRAME).w_full().h_full().opacity(seen).motion(motion.spring()).child(inside.0)),
             Body::Float { width, framed, motion, from, under } => {
-                let away = if open { 0.0 } else { space::MEDIUM.px() };
+                let (from, long) = far.map_or((from, space::MEDIUM.px()), |(side, long)| (Some(side), long));
+                let away = if open { 0.0 } else { long };
                 let (x, y) = match from { Some(Side::Top) => (0.0, -away), Some(Side::Bottom) => (0.0, away), Some(Side::Left) => (-away, 0.0), Some(Side::Right) => (away, 0.0), None => (0.0, 0.0) };
                 let mut e = col().items_stretch().key(FRAME).hit().shrink().opacity(seen).offset(x, y).motion(motion.spring());
                 if let Some(w) = width { e = e.w(w.px()) }

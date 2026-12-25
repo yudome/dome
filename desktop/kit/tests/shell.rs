@@ -1,14 +1,19 @@
 use kit::{At, Bar, Box, Effect, Field, Input, Key, Lock, LockNews, Node, Overlay, Part, Popup, Press, Remote, Room, Secret, Shader, Shell, Side, Stage, Text, Ui, color, effect, size, space, theme};
 use std::{fs, path::PathBuf, time::Duration};
 
-struct Demo { find: Field, code: Secret, news: Vec<LockNews>, count: u32, far: Remote<Demo> }
+struct Demo { find: Field, code: Secret, news: Vec<LockNews>, count: u32, far: Remote<Demo>, heard: Vec<String> }
 
 const TOP: Bar<Demo> = Bar::new("top", top);
 const SIDE: Bar<Demo> = Bar::new("side", |_, _| Box::column().fill().color(color::RAISED).into()).side(Side::Left);
-const MENU: Popup<Demo> = Popup::new("menu", |_, _| Box::column().child(Text::new("Menu")).into()).width(size::FIELD);
+const MENU: Popup<Demo> = Popup::new("menu", menu).width(size::FIELD).on_key(|s, k, _| { s.heard.push(format!("{:?} {}", k.key, k.shift)); true }).on_show(|s, on, _| s.heard.push(format!("menu {on}")));
+const LEVEL: Popup<Demo> = Popup::new("level", |_, _| Text::new("Level").into()).beside(&MENU).quiet();
+const LOOSE: Popup<Demo> = Popup::new("loose", |_, _| Text::new("Loose").into()).gap(space::TINY).loose(|_, _| Some((Some(At::Middle), At::Start)));
+const CENTER: Popup<Demo> = Popup::new("center", |_, _| Text::new("Center").into()).beside(&MENU).centered();
 const FIND: Overlay<Demo> = Overlay::new("find", find).width(size::PANEL);
 const NOTE: Overlay<Demo> = Overlay::new("note", |_, _| Text::new("Note").into()).at(At::End, At::End).quiet().from_start();
 const LOCK: Lock<Demo> = Lock::new("lock", lock);
+
+fn menu(_: &Demo, _: &mut Ui<Demo>) -> Node<Demo> { Box::column().child(Text::new("Menu")).into() }
 
 fn button(name: &str) -> Press<Demo> { Press::new(name, Box::row().fill_height().pad_x(space::SMALL).child(Text::new(name))) }
 
@@ -30,8 +35,8 @@ fn lock(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
 }
 
 fn shell() -> Shell<Demo> {
-    Shell::new("demo", |far| Demo { find: Field::default(), code: Secret::default(), news: vec![], count: 0, far })
-        .bar(&TOP).bar(&SIDE).popup(&MENU).overlay(&FIND).overlay(&NOTE).lock(&LOCK).on_lock(|s, n, _| s.news.push(n))
+    Shell::new("demo", |far| Demo { find: Field::default(), code: Secret::default(), news: vec![], count: 0, far, heard: vec![] })
+        .bar(&TOP).bar(&SIDE).popup(&MENU).popup(&LEVEL).popup(&LOOSE).popup(&CENTER).overlay(&FIND).overlay(&NOTE).lock(&LOCK).on_lock(|s, n, _| s.news.push(n))
 }
 
 fn stage(scale: f32) -> Stage<Demo> { Stage::shell(shell(), Room::default(), scale) }
@@ -140,4 +145,39 @@ fn a_broken_shader_keeps_the_old_one() {
     assert!(why.contains("effect.dusk") && why.contains("line 2:"), "{why}");
     assert_eq!(still, [255, 0, 0, 255]);
     assert_eq!(color(paint("0.0, 0.0, 1.0")), (Ok(()), [0, 0, 255, 255]));
+}
+
+#[test]
+fn a_popup_hears_keys_and_tells_when_it_opens_and_closes() {
+    let mut s = stage(1.0);
+    s.press("second");
+    s.key(Key::Left);
+    s.key(Key::Escape);
+    s.key(Key::Left);
+    assert_eq!(s.state().heard, ["menu true", "Left false", "menu false"]);
+}
+
+#[test]
+fn a_quiet_popup_sits_by_the_same_button_and_leaves_the_keys() {
+    let mut s = stage(1.0);
+    s.act(|_, act| act.open(&LEVEL));
+    let [x, _, w, _] = s.rect("surface-level").unwrap();
+    let [bx, _, bw, _] = s.rect("second").unwrap();
+    assert!((x + w / 2.0 - bx - bw / 2.0).abs() < 1.0 || x < 40.0);
+    assert!(s.rect("outside").is_none());
+    s.press("second");
+    assert!(s.rect("surface-level").is_none() && s.rect("surface-menu").is_some(), "one popup at a time");
+    s.act(|_, act| act.open(&LEVEL));
+    assert!(s.rect("surface-menu").is_none());
+}
+
+#[test]
+fn a_loose_popup_ignores_the_bars_and_a_centered_one_its_button() {
+    let mut s = stage(1.0);
+    s.act(|_, act| act.open(&LOOSE));
+    let [x, y, w, _] = s.rect("surface-loose").unwrap();
+    assert!((x + w / 2.0 - 640.0).abs() <= 1.0 && y <= 4.0, "{x} {y} {w}");
+    s.act(|_, act| act.open(&CENTER));
+    let [x, y, w, _] = s.rect("surface-center").unwrap();
+    assert!((x + w / 2.0 - 656.0).abs() <= 1.0 && y > 20.0, "{x} {y} {w}");
 }

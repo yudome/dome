@@ -1,14 +1,16 @@
 use crate::{Color, Motion, Node, glide, Place, Size, Style, part::{Slot, part}, theme::scale};
 use rune::{Align, El, tok::TextStyle};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion> }
+type Words = Rc<dyn Fn(u32) -> String>;
+
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)> }
 part!(Text);
 
 impl Text {
     #[track_caller]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None }
+        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None, moving: None }
     }
     pub fn style(mut self, s: Style) -> Self { self.style = s; self }
     pub fn color(mut self, c: Color) -> Self { self.color = c; self }
@@ -19,6 +21,8 @@ impl Text {
     pub fn within(mut self, high: Size) -> Self { self.within = Some(high); self }
     pub fn plain_edges(mut self) -> Self { self.plain = true; self }
     pub fn motion(mut self, m: Motion) -> Self { self.motion = Some(m); self }
+    #[track_caller]
+    pub fn moving(every: Motion, words: impl Fn(u32) -> String + 'static) -> Self { Self { moving: Some((every, Rc::new(words))), ..Self::new("") } }
 }
 
 thread_local! { static DRAWN: RefCell<HashMap<(String, String), [f32; 4]>> = RefCell::default(); }
@@ -85,6 +89,14 @@ pub(crate) fn paint(e: El, place: &str, color: Color, motion: Option<Motion>) ->
 
 impl<S> From<Text> for Node<S> {
     fn from(mut t: Text) -> Self {
+        let talk = t.moving.take().map(|(every, words)| {
+            let every = every.spring().duration;
+            let talk = glide::kept(&format!("{} words {every}", t.slot.place()), || glide::Talk::new(every));
+            t.text = talk.say(words);
+            glide::drawn(talk.clone());
+            talk
+        });
+        let live = |e: El| match &talk { Some(talk) => glide::starts(e.live_text(&talk.now)), None => e };
         t.text = crate::level::sample(t.text);
         let mut letters = t.text.chars();
         t.own_ink |= letters.next().is_some_and(|c| !c.is_alphanumeric()) && letters.next().is_none();
@@ -92,12 +104,12 @@ impl<S> From<Text> for Node<S> {
         if let Some(high) = t.within {
             let ((font, down), scale) = (within(high, font), scale());
             let wide = (rune::text::measure(&t.text, &[], font, None).0 * scale).round() / scale;
-            let e = paint(rune::text(t.text).font(font).nowrap().offset(0.0, down), &t.slot.place(), t.color, t.motion);
+            let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(0.0, down), &t.slot.place(), t.color, t.motion);
             let e = if t.plain { e.cache() } else { e };
             return Node::new(t.slot.put(rune::row().items_start().w(wide).h(high.px()).paint_contained_self()).child(e));
         }
         let (font, up) = if t.own_ink { seat(&t.text, font, true) } else { let (f, up) = seat("H", font, true); (f, [0.0, up[1]]) };
-        let mut e: El = rune::text(t.text).font(font).offset(up[0], up[1]);
+        let mut e: El = live(rune::text(t.text).font(font)).offset(up[0], up[1]);
         e = match t.lines { 1 => e.truncate(), usize::MAX => e, n => e.max_lines(n) };
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
         e = paint(e, &t.slot.place(), t.color, t.motion);

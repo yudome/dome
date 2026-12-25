@@ -1,5 +1,5 @@
-use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Set, Spare, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
-use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, Key, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
+use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Keys, Set, Spare, Turned, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 pub type Focused = fn() -> Option<String>;
@@ -24,12 +24,16 @@ struct Desk<S: 'static> {
     held: RefCell<Option<SessionLockHandle>>,
     stood: RefCell<Vec<(Side, f32)>>,
     tip: RefCell<Option<(Spot, String, Rect, bool)>>,
+    turned: RefCell<Vec<(&'static str, bool)>>,
 }
 
 struct Link<S: 'static>(Rc<Desk<S>>);
 
 impl<S> Hub<S> for Link<S> {
-    fn after(&self, from: &Spot, asks: Vec<Ask>, _: &Shared<S>, _: &mut Tx) -> bool { self.0.settle(Some(from), asks); false }
+    fn after(&self, from: &Spot, asks: Vec<Ask>, _: &Shared<S>, tx: &mut Tx) -> bool { self.0.settle(Some(from), asks, tx); false }
+    fn shift(&self, name: &str) -> Option<Turned<S>> { self.0.set.popup(name).and_then(|p| p.shift) }
+    fn far(&self, spot: &Spot, s: &S, tall: Option<f32>) -> Option<(Side, f32)> { self.0.set.far(spot.name, s, &spot.screen, tall) }
+    fn keys(&self, name: &str) -> Option<Keys<S>> { self.0.set.popup(name).and_then(|p| p.keys) }
     fn gone(&self, spot: &Spot) {
         self.0.live.borrow_mut().retain(|l| { let done = !l.open && l.spot == *spot; if done { l.handle.close() } !done });
     }
@@ -51,7 +55,7 @@ fn layer(l: Layer) -> WaylandLayer { match l { Layer::Background => WaylandLayer
 impl<S: 'static> Desk<S> {
     fn change(self: &Rc<Self>, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act)) {
         let ((), asks) = self.state.borrow_mut().act(tx, f);
-        self.settle(None, asks);
+        self.settle(None, asks, tx);
     }
 
     fn stands(&self) -> Vec<(Side, f32)> { self.set.bars.iter().map(|b| (self.set.side(b), b.thick.px())).collect() }
@@ -65,7 +69,7 @@ impl<S: 'static> Desk<S> {
         for at in self.screens.borrow().clone() { for b in &self.set.bars { self.show_bar(b, at.clone()) } }
     }
 
-    fn settle(self: &Rc<Self>, from: Option<&Spot>, asks: Vec<Ask>) {
+    fn settle(self: &Rc<Self>, from: Option<&Spot>, asks: Vec<Ask>, tx: &mut Tx) {
         let near = from.map(|s| s.screen.name.as_str());
         let moved = !asks.is_empty();
         for ask in asks {
@@ -75,7 +79,7 @@ impl<S: 'static> Desk<S> {
                 Ask::Close(name) => self.close(|l| l.spot.name == name),
                 Ask::Toggle(name) if self.live.borrow().iter().any(|l| l.open && l.spot.name == name) => self.close(|l| l.spot.name == name),
                 Ask::Toggle(name) => self.open(name, near),
-                Ask::CloseAll => self.close(|l| self.grabs(l)),
+                Ask::CloseAll => self.close(|l| l.kind == Kind::Popup || self.grabs(l)),
                 Ask::Lock => self.lock(),
                 Ask::Unlock => self.app.unlock_session(),
                 Ask::Quit => self.app.quit(),
@@ -83,6 +87,12 @@ impl<S: 'static> Desk<S> {
         }
         for l in self.live.borrow().iter().filter(|l| moved || Some(&l.spot) != from) { l.handle.update(|h, tx| glide::nudge(&h.spot, tx)) }
         self.stand();
+        let turned = std::mem::take(&mut *self.turned.borrow_mut());
+        for (name, on) in turned {
+            let Some(f) = self.set.popup(name).and_then(|p| p.shown) else { continue };
+            let ((), asks) = self.state.borrow_mut().act(tx, |s, act| f(s, on, act));
+            self.settle(from, asks, tx);
+        }
     }
 
     fn focused_screen(&self, near: Option<&str>) -> Option<(Screen, DisplayTarget)> {
@@ -93,21 +103,24 @@ impl<S: 'static> Desk<S> {
 
     fn open(self: &Rc<Self>, name: &'static str, near: Option<&str>) {
         if let Some(p) = self.set.popups.iter().find(|p| p.name == name).copied() {
-            self.close(|l| l.spot.name != name && self.grabs(l));
+            self.close(|l| l.spot.name != name && self.floats(l) && self.set.yields(l.spot.name, name));
+            if !self.live.borrow().iter().any(|l| l.open && l.spot.name == name) { self.turned.borrow_mut().push((name, true)) }
             if let Some(at) = self.focused_screen(near) { self.show_popup(p, at) }
         }
         if let Some(o) = self.set.overlays.iter().find(|o| o.name == name).copied() {
-            if !o.quiet { self.close(|l| l.spot.name != name && self.grabs(l)) }
+            self.close(|l| l.spot.name != name && self.floats(l) && self.set.yields(l.spot.name, name));
             let on = match o.screens { Screens::All => self.screens.borrow().clone(), Screens::Focused => self.focused_screen(near).into_iter().collect() };
             for at in on { self.show_overlay(o, at) }
         }
     }
 
-    fn grabs(&self, l: &Live<S>) -> bool { l.kind == Kind::Popup || l.kind == Kind::Overlay && self.set.overlays.iter().any(|o| o.name == l.spot.name && !o.quiet) }
+    fn floats(&self, l: &Live<S>) -> bool { matches!(l.kind, Kind::Popup | Kind::Overlay) }
+    fn grabs(&self, l: &Live<S>) -> bool { self.floats(l) && self.set.grabs(l.spot.name) }
 
     fn close(&self, which: impl Fn(&Live<S>) -> bool) {
         for l in self.live.borrow_mut().iter_mut().filter(|l| l.open && which(l)) {
             l.open = false;
+            if l.kind == Kind::Popup { self.turned.borrow_mut().push((l.spot.name, false)) }
             l.handle.release_keys();
             l.handle.set_outside(None);
             l.handle.set_input(OverlayInput::None);
@@ -139,6 +152,7 @@ impl<S: 'static> Desk<S> {
         let draw = move |desk: &Rc<Desk<S>>| -> act::View<S> { match view { Some(view) => Rc::new(view), None => { let desk = Rc::downgrade(desk); Rc::new(move |_, _| tip::bubble(&desk.upgrade().and_then(|d| d.tip.borrow().as_ref().map(|t| t.1.clone())).unwrap_or_default())) } } };
         let handle = self.app.overlay(move || {
             let desk = here::<S>().expect("the desk outlives its surfaces");
+            glide::forget(&made);
             let held = Held { state: desk.state.borrow().clone(), view: draw(&desk), spot: made.clone(), hub: Some(Rc::new(Link(desk.clone()))), body, open: !floats, gone_at: None, typing: RefCell::default(), tip: None };
             let watch = Rc::downgrade(&desk);
             let spec = OverlaySpec::new(name, (made.screen.width, made.screen.height), Held::draw).poll(leave).on_frame_drawn(move |run| if let Some(d) = watch.upgrade() { d.drawn(kind, &made, run) });
@@ -152,7 +166,7 @@ impl<S: 'static> Desk<S> {
         if kind == Kind::Bar {
             let Some(bar) = self.set.bars.iter().find(|b| b.name == spot.name) else { return };
             for p in &self.set.popups {
-                let Some(([x, y, w, h], _)) = run.presented(&mark(p.name)) else { continue };
+                let Some(([x, y, w, h], _)) = run.presented(&mark(p.beside)) else { continue };
                 let new = (self.set.side(bar), if self.set.side(bar).upright() { (y, h) } else { (x, w) });
                 let old = self.marks.borrow_mut().insert((p.name, spot.screen.name.clone()), new);
                 if old != Some(new) { self.place(&spot.screen.name, p.name) }
@@ -188,8 +202,10 @@ impl<S: 'static> Desk<S> {
 
     fn popup_place(&self, p: &Popup<S>, s: &Screen, size: (f32, f32)) -> OverlayPlacement {
         let mark = self.marks.borrow().get(&(p.name, s.name.clone())).copied();
-        at_edge(place::popup(&self.set, p, s, mark, size))
+        at_edge(place::popup(&self.set, p, s, mark, self.loose(p, s), size))
     }
+
+    fn loose(&self, p: &Popup<S>, s: &Screen) -> Option<(Option<At>, At)> { self.set.loose(p.name, self.state.borrow().get(), s) }
 
     fn overlay_place(&self, o: &Overlay<S>, s: &Screen, size: (f32, f32)) -> OverlayPlacement { at_edge(place::overlay(&self.set, o, s, size)) }
 
@@ -211,10 +227,14 @@ impl<S: 'static> Desk<S> {
         let side = self.marks.borrow().get(&(p.name, s.name.clone())).map_or(Side::Top, |m| m.0);
         let placement = Some(self.popup_place(p, &s, (0.0, 0.0)));
         let most = (s.width, s.height);
-        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under: Some((side, p.gap)) }, Some(p.view), move |spec| {
-            floating(spec, OverlayOptions { display, input: OverlayInput::Regions, keys: KeyPolicy::Exclusive, placement, ..Default::default() }, most).wayland_layer(WaylandLayer::Overlay)
+        let under = self.loose(p, &s).is_none().then_some((side, p.gap));
+        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under }, Some(p.view), move |spec| {
+            let options = OverlayOptions { display, input: OverlayInput::Regions, keys: if p.quiet { KeyPolicy::None } else { KeyPolicy::Exclusive }, placement, ..Default::default() };
+            let mut spec = spec;
+            spec.runtime.on_mods = Some(|h: &mut Held<S>, m, tx| h.held(m, tx));
+            if p.quiet { fitted(spec.options(options), most) } else { floating(spec, options, most) }.wayland_layer(WaylandLayer::Overlay)
         });
-        self.take_keys(p.name);
+        if !p.quiet { self.take_keys(p.name) }
     }
 
     fn show_overlay(self: &Rc<Self>, o: &'static Overlay<S>, (s, display): (Screen, DisplayTarget)) {
@@ -224,7 +244,7 @@ impl<S: 'static> Desk<S> {
         self.put(Kind::Overlay, Spot { name: o.name, screen: s }, o.body(), Some(o.view), move |spec| {
             let options = OverlayOptions { display, input: OverlayInput::Regions, keys: if o.quiet { KeyPolicy::None } else { KeyPolicy::Exclusive }, placement, ..Default::default() };
             let spec = if o.full { spec.options(options) } else if o.quiet { fitted(spec.options(options), most) } else { floating(spec, options, most) };
-            spec.wayland_layer(layer(o.layer)).on_key(escape)
+            spec.wayland_layer(layer(o.layer)).on_key(typed)
         });
         if !o.quiet { self.take_keys(o.name) }
     }
@@ -240,7 +260,7 @@ impl<S: 'static> Desk<S> {
             Kind::Popup => {
                 let p = self.set.popups.iter().find(|p| p.name == spot.name)?;
                 let mark = self.marks.borrow().get(&(p.name, s.name.clone())).copied();
-                Some(free.put(&place::popup(&self.set, p, s, mark, l.size), whole))
+                Some(free.put(&place::popup(&self.set, p, s, mark, self.loose(p, s), l.size), whole))
             }
             Kind::Overlay => self.set.overlays.iter().find(|o| o.name == spot.name && !o.full).map(|o| free.put(&place::overlay(&self.set, o, s, l.size), whole)),
             Kind::Lock | Kind::Tip => None,
@@ -340,7 +360,7 @@ fn grab<S>(l: &Live<S>) {
 fn fitted<S>(spec: OverlaySpec<Held<S>>, most: (f32, f32)) -> OverlaySpec<Held<S>> { spec.sizing(ContentSizing::Fit).max_size(most) }
 
 fn floating<S>(spec: OverlaySpec<Held<S>>, options: OverlayOptions, most: (f32, f32)) -> OverlaySpec<Held<S>> {
-    fitted(spec.options(options), most).on_key(escape).outside_all_outputs(true).outside_hole_frame(OutsideHoleFrame::Overlay).outside("kit-outside", |h: &mut Held<S>, _, tx| { h.shut(tx); })
+    fitted(spec.options(options), most).on_key(typed).outside_all_outputs(true).outside_hole_frame(OutsideHoleFrame::Overlay).outside("kit-outside", |h: &mut Held<S>, _, tx| { h.shut(tx); })
 }
 
 fn leave<S>(h: &mut Held<S>, clock: f64, tx: &mut Tx) -> bool {
@@ -349,7 +369,7 @@ fn leave<S>(h: &mut Held<S>, clock: f64, tx: &mut Tx) -> bool {
     tip::news(&h.spot, &mut h.tip)
 }
 
-fn escape<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { k.key == Key::Escape && h.shut(tx) }
+fn typed<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { h.typed(k, tx) }
 
 pub fn start<S: 'static>(shell: Shell<S>, focused: Focused, live: bool) {
     rune::run_windows(move |displays| {
@@ -363,7 +383,7 @@ pub fn start<S: 'static>(shell: Shell<S>, focused: Focused, live: bool) {
         if live { reload::watch(remote.clone(), own) }
         let state = init(remote.clone());
         if let Some(f) = ready { f(remote) }
-        let desk = Rc::new(Desk { app: handle, state: RefCell::new(Shared::new(state)), set, focused, live: RefCell::default(), screens: RefCell::default(), marks: RefCell::default(), held: RefCell::default(), stood: RefCell::default(), tip: RefCell::default() });
+        let desk = Rc::new(Desk { app: handle, state: RefCell::new(Shared::new(state)), set, focused, live: RefCell::default(), screens: RefCell::default(), marks: RefCell::default(), held: RefCell::default(), stood: RefCell::default(), tip: RefCell::default(), turned: RefCell::default() });
         desk.stand();
         HERE.with(|h| *h.borrow_mut() = Some(desk.clone()));
         for d in displays { desk.plug(screen(d)) }
