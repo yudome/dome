@@ -3,8 +3,8 @@
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 60000 },
     { "do": "wait", "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/build/bin/yudaemond state >/dev/null", "timeout": 60000 },
-    { "do": "wait", "until": "exec:pgrep -x quickshell", "timeout": 60000 },
-    { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q quickshell", "timeout": 30000 },
+    { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
+    { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'", "timeout": 30000 },
     { "do": "screenshot" }
   ],
   "proof": "the guest boots Hyprland and the shell maps"

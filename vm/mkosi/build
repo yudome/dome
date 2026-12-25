@@ -10,7 +10,7 @@ RUNS=${DOTFILES_VM_RUNS:-$ROOT/vm/runs}
 SNAPSHOT=""
 TAG=""
 FORCE=0
-WATCH=(hyprland aquamarine quickshell qt6-base)
+WATCH=(hyprland aquamarine ffmpeg mesa)
 CONDUIT=https://github.com/olealgoritme/conduit/releases/download/v0.1.21/conduit-guest-0.1.21-1-any.pkg.tar.zst
 
 while [ $# -gt 0 ]; do

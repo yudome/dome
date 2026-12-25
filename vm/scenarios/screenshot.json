@@ -3,11 +3,11 @@
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 120000 },
     { "do": "wait", "until": "exec:pgrep -x yudaemond >/dev/null && /home/user/dotfiles/build/bin/yudaemond state >/dev/null", "timeout": 120000 },
-    { "do": "wait", "until": "exec:pgrep -x quickshell", "timeout": 60000 },
-    { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q quickshell", "timeout": 30000 },
+    { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
+    { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'", "timeout": 30000 },
     { "do": "wait", "until": "exec:/home/user/dotfiles/build/bin/yudaemond state --json 2>/dev/null | grep -q '\"screenshot\"'", "timeout": 60000 },
 
-    { "do": "exec", "code": 0, "cmd": "sudo umount /home/user/dotfiles/shell/config 2>/dev/null; rm -rf /tmp/shot-config; cp -r /home/user/dotfiles/shell/config /tmp/shot-config && sed -i 's|^screenshotAfter = .*|screenshotAfter = \"thumbnail\"|; s|^screenshotSave = .*|screenshotSave = true|; s|^screenshotThumbMs = .*|screenshotThumbMs = 6000|; s|^screenshotDir = .*|screenshotDir = \"~/Desktop\"|; s|^screenshotName = .*|screenshotName = \"Screenshot %Y-%m-%d at %H.%M.%S\"|' /tmp/shot-config/widgets.toml && sudo mount --bind /tmp/shot-config /home/user/dotfiles/shell/config && grep -q '^screenshotAfter = \"thumbnail\"' /home/user/dotfiles/shell/config/widgets.toml" },
+    { "do": "exec", "code": 0, "cmd": "sudo umount /home/user/dotfiles/settings 2>/dev/null; rm -rf /tmp/shot-config; cp -r /home/user/dotfiles/settings /tmp/shot-config && sed -i 's|^screenshotAfter = .*|screenshotAfter = \"thumbnail\"|; s|^screenshotSave = .*|screenshotSave = true|; s|^screenshotThumbMs = .*|screenshotThumbMs = 6000|; s|^screenshotDir = .*|screenshotDir = \"~/Desktop\"|; s|^screenshotName = .*|screenshotName = \"Screenshot %Y-%m-%d at %H.%M.%S\"|' /tmp/shot-config/widgets.toml && sudo mount --bind /tmp/shot-config /home/user/dotfiles/settings && grep -q '^screenshotAfter = \"thumbnail\"' /home/user/dotfiles/settings/widgets.toml" },
     { "do": "exec", "code": 0, "cmd": "/home/user/dotfiles/build/bin/yudaemond restart" },
     { "do": "wait", "until": "exec:/home/user/dotfiles/build/bin/yudaemond state --json 2>/dev/null | grep -q '\"after\":\"thumbnail\"'", "timeout": 30000 },
 

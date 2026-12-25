@@ -3,10 +3,10 @@
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 60000 },
     { "do": "wait", "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/build/bin/yudaemond state >/dev/null", "timeout": 60000 },
-    { "do": "wait", "until": "exec:pgrep -x quickshell", "timeout": 60000 },
+    { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
     { "do": "exec", "cmd": "mkdir -p /home/user/.local/state/yudae && printf 'load = [\"agent-badge\"]\\n' > /home/user/.local/state/yudae/plugins.toml", "code": 0 },
     { "do": "exec", "cmd": "/home/user/dotfiles/build/bin/yudaemond plugin reload", "code": 0 },
-    { "do": "wait", "until": "exec:test -f /home/user/.local/state/yudae/build/agent-badge/Entry.qml", "timeout": 30000 },
+    { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: corners,'", "timeout": 30000 },
     { "do": "sleep", "ms": 2500 },
     { "do": "screenshot" }
   ],

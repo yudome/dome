@@ -3,12 +3,12 @@
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 60000 },
     { "do": "wait", "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/build/bin/yudaemond state >/dev/null", "timeout": 60000 },
-    { "do": "wait", "until": "exec:pgrep -x quickshell", "timeout": 60000 },
+    { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
     { "do": "exec", "cmd": "d=/home/user/.local/share/yudae/plugins/broken; mkdir -p $d; printf 'id = \"broken\"\\nkind = \"app\"\\nversion = \"1\"\\nbuild = \"false\"\\nprovides = [\"x\"]\\n' > $d/plugin.toml", "code": 0 },
     { "do": "exec", "cmd": "mkdir -p /home/user/.local/state/yudae && printf 'load = [\"broken\"]\\n' > /home/user/.local/state/yudae/plugins.toml", "code": 0 },
     { "do": "exec", "cmd": "/home/user/dotfiles/build/bin/yudaemond plugin reload", "code": 0 },
     { "do": "wait", "until": "exec:/home/user/dotfiles/build/bin/yudaemond plugin list --json | grep -q 'BuildFailed'", "timeout": 30000 },
-    { "do": "exec", "cmd": "pgrep -x quickshell && pgrep -x Hyprland", "code": 0 },
+    { "do": "exec", "cmd": "pgrep -x dome-shell && pgrep -x Hyprland", "code": 0 },
     { "do": "screenshot" }
   ],
   "proof": "a failed build skips only that plugin and leaves the desktop running"

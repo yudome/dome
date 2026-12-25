@@ -2,7 +2,7 @@
   "context": { "cores": 4, "mem": 4096, "gl": true },
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 60000 },
-    { "do": "wait", "until": "exec:pgrep -x quickshell", "timeout": 60000 },
+    { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
     { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl dispatch 'hl.dsp.window.fullscreen()'", "code": 0 },
     { "do": "sleep", "ms": 500 },
     { "do": "screenshot" }

@@ -17,7 +17,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x quickshell",
+      "until": "exec:pgrep -x dome-shell",
       "timeout": 60000
     },
     {
