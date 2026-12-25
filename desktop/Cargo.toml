@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["kit", "kit/theme", "kit/macro", "source", "run", "check", "examples", "../app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-wgsl = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+kit = { path = "kit" }
+kit-theme = { path = "kit/theme" }
+run = { path = "run" }
+source = { path = "source" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+kit-macro = { path = "kit/macro" }
+toml = "1"
+
+[profile.dev.package."*"]
+opt-level = 1
