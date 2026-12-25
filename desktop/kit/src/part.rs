@@ -1,5 +1,5 @@
-use crate::{Alpha, blame::{self, Mark}, level::{self, Frame}, Motion, Size, Space};
-use rune::{El, Edge, Transition};
+use crate::{Alpha, At, blame::{self, Mark}, level::{self, Frame}, Motion, Size, Space};
+use rune::{Curve, Easing, Edge, Effect, El, Spring, SpringPair, Transition, Vec2};
 use std::marker::PhantomData;
 
 pub(crate) fn el() -> El { rune::el().transition(Transition::none()) }
@@ -7,7 +7,9 @@ pub(crate) fn col() -> El { rune::col().transition(Transition::none()) }
 pub(crate) fn row() -> El { rune::row().transition(Transition::none()) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Enter { Fade, Grow, FromTop, FromBottom, FromLeft, FromRight }
+pub enum Enter { Fade, Grow, FromTop, FromBottom, FromLeft, FromRight, Pop(At) }
+
+const SMALL: f32 = 0.55;
 
 #[derive(Clone, Copy)]
 enum Span { Fixed(Size), Share(f32), Fill }
@@ -55,7 +57,13 @@ impl Slot {
         if let Some(a) = self.alpha { e = e.opacity(a.px()) }
         if self.shift != [None, None] { e = e.offset(self.shift[0].map_or(0.0, |(s, way)| s.px() * way), self.shift[1].map_or(0.0, |(s, way)| s.px() * way)) }
         let Some((enter, motion)) = self.enter else { return e.transition(Transition::none()) };
+        if let Enter::Pop(from) = enter {
+            let anchor = Vec2::new(match from { At::Start => 0.0, At::Middle => 0.5, At::End => 1.0 }, 0.5);
+            let pop = Transition { insertion: Effect { scale: SMALL, anchor, ..Effect::IDENTITY }, removal: Effect::IDENTITY, ..Transition::none() };
+            return e.transition(pop.springs(SpringPair { enter: motion.spring(), exit: Spring::NONE })).transition_motion(motion.plays(), Curve::tween(0.0, Easing::Linear))
+        }
         motion.comes(e, match enter {
+            Enter::Pop(_) => Transition::none(),
             Enter::Fade => Transition::opacity(),
             Enter::Grow => Transition::scale(0.95).combined(Transition::opacity()),
             Enter::FromTop => Transition::move_edge(Edge::Top),

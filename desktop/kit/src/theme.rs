@@ -133,7 +133,7 @@ pick!(Radius, radius, |v| v);
 pick!(Line, line, |v: f32| if v == 0.0 { 0.0 } else { (v * scale()).floor().max(1.0) / scale() });
 pick!(Alpha, alpha, |v| v);
 
-impl Size { pub(crate) fn px(self) -> f32 { whole(look(|t| t.size[self.at as usize])) * f32::from(self.times) } }
+impl Size { pub fn px(self) -> f32 { whole(look(|t| t.size[self.at as usize])) * f32::from(self.times) } }
 
 impl Color {
     pub(crate) fn seen(self) -> [f32; 4] {

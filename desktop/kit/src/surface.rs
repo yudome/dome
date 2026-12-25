@@ -136,10 +136,10 @@ impl<S> Popup<S> {
     pub const fn bare(mut self) -> Self { self.framed = false; self }
 }
 
-pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool, pub(crate) veil: Option<(Color, Motion)>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) lifted: Option<Turned<S>>, pub(crate) seat: Option<fn(&S) -> Seat>, pub(crate) moved: Option<Moved<S>>, pub(crate) space: &'static str, pub(crate) stir: Option<Stirred<S>>, pub(crate) stays: bool, pub(crate) when: Option<fn(&S) -> u64> }
+pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool, pub(crate) veil: Option<(Color, Motion)>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) lifted: Option<Turned<S>>, pub(crate) seat: Option<fn(&S) -> Seat>, pub(crate) moved: Option<Moved<S>>, pub(crate) space: &'static str, pub(crate) stir: Option<Stirred<S>>, pub(crate) stays: bool, pub(crate) when: Option<fn(&S) -> u64>, pub(crate) holds: Option<fn(&S, &Screen) -> bool>, pub(crate) through: Option<fn(&S) -> bool>, pub(crate) stands: Option<fn(&S) -> Option<String>> }
 
 impl<S> Overlay<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false, veil: None, keys: None, shown: None, shift: None, lifted: None, seat: None, moved: None, space: name, stir: None, stays: false, when: None } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false, veil: None, keys: None, shown: None, shift: None, lifted: None, seat: None, moved: None, space: name, stir: None, stays: false, when: None, holds: None, through: None, stands: None } }
     pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
     pub const fn at(mut self, x: At, y: At) -> Self { self.x = x; self.y = y; self }
     pub const fn full(mut self) -> Self { self.full = true; self.framed = false; self }
@@ -148,6 +148,9 @@ impl<S> Overlay<S> {
     pub const fn on_super(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.lifted = Some(f); self }
     pub const fn known_as(mut self, space: &'static str) -> Self { self.space = space; self }
     pub const fn draws_when(mut self, f: fn(&S) -> u64) -> Self { self.when = Some(f); self }
+    pub const fn holds(mut self, f: fn(&S, &Screen) -> bool) -> Self { self.quiet = true; self.holds = Some(f); self }
+    pub const fn through(mut self, f: fn(&S) -> bool) -> Self { self.through = Some(f); self }
+    pub const fn on_screen(mut self, f: fn(&S) -> Option<String>) -> Self { self.stands = Some(f); self }
     pub const fn veil(mut self, c: Color, m: Motion) -> Self { self.full = true; self.veil = Some((c, m)); self }
     pub const fn on_key(mut self, f: fn(&mut S, &Stroke, &mut Act) -> bool) -> Self { self.keys = Some(f); self }
     pub const fn on_show(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shown = Some(f); self }
@@ -248,6 +251,8 @@ impl<S> Set<S> {
     pub(crate) fn shift(&self, name: &str) -> Option<Turned<S>> { self.popup(name).map(|p| p.shift).or_else(|| self.overlay(name).map(|o| o.shift)).flatten() }
     pub(crate) fn lifted(&self, name: &str) -> Option<Turned<S>> { self.overlay(name)?.lifted }
     pub(crate) fn seat(&self, name: &str, s: &S) -> Seat { self.overlay(name).and_then(|o| o.seat).map_or(Seat::Middle, |f| f(s)) }
+    pub(crate) fn holds(&self, name: &str, s: &S, at: &Screen) -> bool { self.overlay(name).and_then(|o| o.holds).is_some_and(|f| f(s, at)) }
+    pub(crate) fn through(&self, name: &str, s: &S) -> bool { self.overlay(name).and_then(|o| o.through).is_some_and(|f| f(s)) }
     pub(crate) fn when(&self, name: &str) -> Option<fn(&S) -> u64> { self.overlay(name)?.when }
     pub(crate) fn moved(&self, name: &str) -> Option<Moved<S>> { self.overlay(name)?.moved }
     pub(crate) fn grabs(&self, name: &str) -> bool { !self.popups.iter().any(|p| p.name == name && p.quiet) && !self.overlays.iter().any(|o| o.name == name && o.quiet) }
@@ -289,7 +294,7 @@ impl Body {
             Body::Plain | Body::Lock => 0.0,
         }
     }
-    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool, far: Option<Away>, inset: f32, (seat, spot, size): (Seat, &Spot, Option<(f32, f32)>)) -> Node<S> {
+    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool, far: Option<Away>, inset: f32, (seat, spot, size): (Seat, &Spot, Option<(f32, f32)>), through: bool) -> Node<S> {
         let seen = if open { 1.0 } else { 0.0 };
         match self {
             Body::Plain => inside,
@@ -325,7 +330,8 @@ impl Body {
                 let seen = if far.is_some_and(|a| !a.fades) { 1.0 } else { seen };
                 let away = if open { 0.0 } else { long };
                 let (x, y) = match from { Some(Side::Top) => (0.0, -away), Some(Side::Bottom) => (0.0, away), Some(Side::Left) => (-away, 0.0), Some(Side::Right) => (away, 0.0), None => (0.0, 0.0) };
-                let e = col().items_stretch().key(FRAME).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).shrink().opacity(seen).offset(x, y);
+                let e = col().items_stretch().key(FRAME);
+                let e = if through { e } else { e.hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}) }.shrink().opacity(seen).offset(x, y);
                 let mut e = if far.is_some_and(|a| a.jumps) { motion::NONE } else { motion }.moves(e);
                 if let Some(w) = width { e = e.w(w.px()) }
                 let inside = if framed { Frame::new(inside).line(line).into() } else { inside };

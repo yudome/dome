@@ -2,7 +2,7 @@ use crate::{Color, Effect, Motion, Node, Picture, glide::{self, Beat, Lane}, par
 use rune::{El, ElementShader, Pixels, ShaderPending};
 use crate::part::el;
 
-enum Value { Fixed([f32; 4]), Lane(u64, Vec<([f32; 4], Motion)>), Beat(Motion) }
+enum Value { Fixed([f32; 4]), Lane(u64, Vec<([f32; 4], Motion)>), From([f32; 4], u64, Vec<([f32; 4], Motion)>), Beat(Motion) }
 
 pub struct Shader { slot: Slot, effect: Effect, values: Vec<Value>, pixels: Vec<Pixels>, moving: bool, over: Option<El> }
 part!(Shader);
@@ -17,6 +17,7 @@ impl Shader {
     pub fn eased(self, v: [f32; 4], m: Motion) -> Self { let id = v.iter().fold(7, |id: u64, n| id.wrapping_mul(1_099_511_628_211) ^ u64::from(n.to_bits())); self.play(id, vec![(v, m)]) }
     pub fn eased_color(self, c: Color, m: Motion) -> Self { self.eased(four(c), m) }
     pub fn play(mut self, id: u64, steps: Vec<([f32; 4], Motion)>) -> Self { self.values.push(Value::Lane(id, steps)); self }
+    pub fn play_from(mut self, from: [f32; 4], id: u64, steps: Vec<([f32; 4], Motion)>) -> Self { self.values.push(Value::From(from, id, steps)); self }
     pub fn beat(mut self, every: Motion) -> Self { self.values.push(Value::Beat(every)); self }
     pub fn picture(self, p: &Picture) -> Self { self.pixels(p.pixels()) }
     pub(crate) fn pixels(mut self, p: &Pixels) -> Self { self.pixels.push(p.clone()); self }
@@ -32,8 +33,9 @@ impl<S> From<Shader> for Node<S> {
         let mut starts = false;
         let shader = s.values.into_iter().enumerate().fold(shader, |shader, (i, v)| match v {
             Value::Fixed(v) => shader.uniform_vec4(v),
-            Value::Lane(id, steps) => {
+            Value::Lane(..) | Value::From(..) => {
                 let lane = glide::kept(&format!("{key} lane {i}"), Lane::new);
+                let (id, steps) = match v { Value::From(from, id, steps) => { lane.start(from); (id, steps) } Value::Lane(id, steps) => (id, steps), _ => unreachable!() };
                 lane.play(id, steps.into_iter().map(|(v, m)| (v, m.plays())).collect());
                 glide::drawn(lane.clone());
                 shader.live_vec4(&lane.now)

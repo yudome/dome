@@ -115,7 +115,7 @@ impl<S: 'static> Stage<S> {
     pub fn is_open(&self, name: &str) -> bool { self.run.state.hub.as_ref().is_some_and(|h| h.is_open(name)) }
     fn stroke(&mut self, key: Key, mods: Mods) {
         let event = KeyEvent { key, mods };
-        let front = |h: &Held<S>| h.hub.as_ref().and_then(|h| h.front());
+        let front = |h: &Held<S>| h.hub.as_ref().and_then(|hub| hub.front(h.state.get()));
         let before = front(&self.run.state);
         self.run.key(event.clone());
         if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { sim::typed(h, &event, tx); }) }

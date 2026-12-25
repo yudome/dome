@@ -13,6 +13,7 @@ impl Act<'_> {
     pub fn focus(&mut self, key: &str) { self.tx.focus(key, false) }
     pub fn blur(&mut self) { self.tx.blur() }
     pub fn page(&mut self, scroll: &str, down: bool, keep: Size) { if let Some(by) = scroll::page(scroll, down, keep) { scroll::by(scroll, by, self.tx) } }
+    pub fn give(&mut self, file: &std::path::Path) { self.tx.handoff_drag_out(rune::DragItem::new().file(file)) }
     pub fn copy(&mut self, text: &str) { self.tx.copy(text) }
     pub fn open(&mut self, s: &impl Surface) { self.asks.push(Ask::Open(s.id())) }
     pub fn close(&mut self, s: &impl Surface) { self.asks.push(Ask::Close(s.id())) }
@@ -64,7 +65,7 @@ pub(crate) trait Hub<S> {
     fn after(&self, from: &Spot, asks: Vec<Ask>, state: &Shared<S>, tx: &mut Tx) -> bool;
     fn gone(&self, spot: &Spot);
     fn is_open(&self, name: &str) -> bool;
-    fn front(&self) -> Option<&'static str> { None }
+    fn front(&self, _: &S) -> Option<&'static str> { None }
     fn known(&self, _: &str) -> Option<Ask> { None }
     fn names(&self) -> Vec<&'static str> { vec![] }
     fn mounted(&self, _: &str) {}
@@ -75,6 +76,7 @@ pub(crate) trait Hub<S> {
     fn shift(&self, _: &str) -> Option<Turned<S>> { None }
     fn lifted(&self, _: &str) -> Option<Turned<S>> { None }
     fn far(&self, _: &Spot, _: &S, _: Option<(f32, f32)>) -> Option<Away> { None }
+    fn through(&self, _: &str, _: &S) -> bool { false }
     fn seat(&self, _: &str, _: &S) -> Seat { Seat::Middle }
     fn moved(&self, _: &str) -> Option<Moved<S>> { None }
     fn inset(&self, _: &Spot, _: (f32, f32)) -> f32 { 0.0 }
@@ -114,7 +116,8 @@ impl<S> Held<S> {
         let far = held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), size)).map(|a| if held.open || held.gone_at.is_some() { a } else { a.at_once() });
         let inset = held.hub.as_ref().map_or(0.0, |h| h.inset(&held.spot, size.unwrap_or_default()));
         let seat = held.hub.as_ref().map_or(Seat::Middle, |h| h.seat(held.spot.name, held.state.get()));
-        let mut root = held.body.wrap(inside, held.open, far, inset, (seat, &held.spot, size)).0;
+        let through = held.hub.as_ref().is_some_and(|h| h.through(held.spot.name, held.state.get()));
+        let mut root = held.body.wrap(inside, held.open, far, inset, (seat, &held.spot, size), through).0;
         glide::end(&held.spot);
         if let Body::Float { line, motion, .. } = held.body { root = root.children(flaps::<S>(line, motion, held.open)) }
         let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
@@ -126,22 +129,22 @@ impl<S> Held<S> {
     }
     pub(crate) fn focus_first(&self, tx: &mut Tx) { if let Some(key) = &self.typing.borrow().first { tx.focus_when_shown(key.as_str(), false) } }
     pub(crate) fn shut(&mut self, tx: &mut Tx) -> bool {
-        let Some(name) = self.hub.as_ref().and_then(|h| match self.body { Body::Plain => h.front(), Body::Lock => None, _ => Some(self.spot.name) }) else { return false };
+        let Some(name) = self.hub.as_ref().and_then(|h| match self.body { Body::Plain => h.front(self.state.get()), Body::Lock => None, _ => Some(self.spot.name) }) else { return false };
         self.run(tx, |_, act| act.ask(Ask::Close(name)));
         true
     }
     pub(crate) fn held(&mut self, m: Mods, tx: &mut Tx) {
-        let name = if self.body == Body::Plain { self.hub.as_ref().and_then(|h| h.front()) } else { Some(self.spot.name) };
+        let name = if self.body == Body::Plain { self.hub.as_ref().and_then(|h| h.front(self.state.get())) } else { Some(self.spot.name) };
         if let Some(f) = name.and_then(|n| self.hub.as_ref()?.shift(n)) { self.run(tx, |s, act| f(s, m.shift, act)) }
         if grip::hold(m.logo) {
             let f = name.and_then(|n| self.hub.as_ref()?.lifted(n));
             self.run(tx, |s, act| if let Some(f) = f { f(s, m.logo, act) });
         }
     }
-    pub(crate) fn stirred(&mut self, tx: &mut Tx) { if let Some(f) = self.hub.as_ref().and_then(|h| h.stir(if self.body == Body::Plain { h.front()? } else { self.spot.name })) { self.run(tx, f) } }
+    pub(crate) fn stirred(&mut self, tx: &mut Tx) { if let Some(f) = self.hub.as_ref().and_then(|h| h.stir(if self.body == Body::Plain { h.front(self.state.get())? } else { self.spot.name })) { self.run(tx, f) } }
     pub(crate) fn typed(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(hub) = &self.hub else { return false };
-        let name = if self.body == Body::Plain { hub.front() } else { Some(self.spot.name) };
+        let name = if self.body == Body::Plain { hub.front(self.state.get()) } else { Some(self.spot.name) };
         if k.key == Key::Escape && !name.is_some_and(|n| hub.stays(n)) { return self.shut(tx) }
         let Some(f) = name.and_then(|n| hub.keys(n)) else { return false };
         self.run(tx, |s, act| f(s, &Stroke::of(k), act))
@@ -165,6 +168,8 @@ impl<S> Ui<'_, S> {
         let (at, (x, y)) = (self.screen(), self.1.hub.as_ref().and_then(|h| h.corner(&self.1.spot)).unwrap_or_default());
         (at.x + x, at.y + y)
     }
+    pub fn here(&self) -> bool { self.1.open }
+    pub fn room(&self, text: &str, style: Style, most: f32) -> (f32, usize) { crate::words::room(text, style, most) }
     pub fn lines(&self, text: &str, style: Style, width: Size) -> usize { crate::words::lines(text, style, width) }
     pub fn is_open(&self, s: &impl Surface) -> bool { self.1.hub.as_ref().is_some_and(|h| h.is_open(s.id())) }
 }

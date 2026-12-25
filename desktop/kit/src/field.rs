@@ -38,13 +38,13 @@ type Handler<S> = std::boxed::Box<dyn Fn(&mut S, &mut Act)>;
 type Steer<S> = std::boxed::Box<dyn Fn(&mut Held<S>, &Key, &mut Tx) -> bool>;
 type Keys<S> = std::boxed::Box<dyn Fn(&mut S, &Stroke, &mut Act) -> bool>;
 
-pub struct Input<S: 'static> { slot: Slot, name: String, model: u64, held: bool, edit: rune::El, hint: String, style: Style, color: Color, bare: bool, corner: Radius, start: Option<Node<S>>, end: Option<Node<S>>, change: Option<Handler<S>>, submit: Option<Handler<S>>, leave: Option<Handler<S>>, keys: Option<Keys<S>>, steer: Option<Steer<S>>, typed: String, ghost: String, focus: bool, id: Option<String>, across: Place }
+pub struct Input<S: 'static> { slot: Slot, name: String, model: u64, held: bool, edit: rune::El, hint: String, style: Style, color: Color, bare: bool, corner: Radius, start: Option<Node<S>>, end: Option<Node<S>>, change: Option<Handler<S>>, submit: Option<Handler<S>>, leave: Option<Handler<S>>, keys: Option<Keys<S>>, steer: Option<Steer<S>>, typed: String, ghost: String, inks: [Color; 4], focus: bool, id: Option<String>, across: Place }
 part!(Input<S>);
 
 impl<S: 'static> Input<S> {
     #[track_caller]
     fn with(name: String, model: u64, held: bool, edit: rune::El) -> Self {
-        Self { slot: Slot::new("Input").least(size::CONTROL.times(3)), name, model, held, edit, hint: String::new(), style: text::BODY, color: color::TEXT, bare: false, corner: radius::MEDIUM, start: None, end: None, change: None, submit: None, leave: None, keys: None, steer: None, typed: String::new(), ghost: String::new(), focus: false, id: None, across: Place::Start }
+        Self { slot: Slot::new("Input").least(size::CONTROL.times(3)), name, model, held, edit, hint: String::new(), style: text::BODY, color: color::TEXT, bare: false, corner: radius::MEDIUM, start: None, end: None, change: None, submit: None, leave: None, keys: None, steer: None, typed: String::new(), ghost: String::new(), inks: [color::MUTED, color::CARET, color::SELECTION, color::SELECTED], focus: false, id: None, across: Place::Start }
     }
     #[track_caller]
     pub fn new(name: impl Into<String>, field: &Field, get: impl for<'a> Fn(&'a mut S) -> &'a mut Field + 'static) -> Self {
@@ -58,6 +58,7 @@ impl<S: 'static> Input<S> {
     pub fn hint(mut self, hint: impl Into<String>) -> Self { self.hint = hint.into(); self }
     pub fn style(mut self, s: Style) -> Self { self.style = s; self }
     pub fn color(mut self, c: Color) -> Self { self.color = c; self }
+    pub fn inked(mut self, ink: Color, back: Color) -> Self { self.color = ink; self.inks = [ink, ink, ink, back]; self }
     pub fn bare(mut self) -> Self { self.bare = true; self }
     pub fn radius(mut self, r: Radius) -> Self { self.corner = r; self }
     pub fn start(mut self, n: impl Into<Node<S>>) -> Self { self.start = Some(n.into()); self }
@@ -79,7 +80,7 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         let asks = swapped(&i.name, i.model, i.held, i.focus);
         let key = i.id.unwrap_or_else(|| if i.focus { "first-focus".into() } else { format!("input-{}", i.name) });
         if i.focus { first(&key) }
-        let mut e = i.edit.label(i.name).font(font).color(i.color.paint()).caret_color(color::CARET.paint()).caret_style(CaretStyle::new().width(line::CARET.px())).selection_style(SelectionStyle::new(color::SELECTION.paint()).ink(color::SELECTED.paint())).placeholder(i.hint, color::MUTED.paint()).grow(1.0).shrink().offset(0.0, up[1]);
+        let mut e = i.edit.label(i.name).font(font).color(i.color.paint()).caret_color(i.inks[1].paint()).caret_style(CaretStyle::new().width(line::CARET.px())).selection_style(SelectionStyle::new(i.inks[2].paint()).ink(i.inks[3].paint())).placeholder(i.hint, i.inks[0].paint()).grow(1.0).shrink().offset(0.0, up[1]);
         e = e.key(key.clone());
         e = match i.across { Place::End => e.align(Align::End), Place::Middle => e.align(Align::Center), _ => e };
         if i.bare { e = e.cursor(rune::Cursor::Default) }

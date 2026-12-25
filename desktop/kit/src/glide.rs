@@ -61,6 +61,10 @@ pub(crate) struct Lane { run: RefCell<Run>, pub(crate) now: Live<[f32; 4]> }
 
 impl Lane {
     pub(crate) fn new() -> Self { Self { run: RefCell::default(), now: Live::new([0.0; 4]) } }
+    pub(crate) fn start(&self, from: [f32; 4]) {
+        let mut run = self.run.borrow_mut();
+        if run.id.is_none() { self.now.set(from); run.id = Some(u64::MAX) }
+    }
     pub(crate) fn play(&self, id: u64, steps: Vec<([f32; 4], Curve)>) {
         let mut run = self.run.borrow_mut();
         if run.id == Some(id) { return }
@@ -69,7 +73,7 @@ impl Lane {
     }
 }
 
-fn left(curve: Curve, spent: f32) -> f32 {
+pub(crate) fn left(curve: Curve, spent: f32) -> f32 {
     match curve {
         Curve::Tween { duration, easing } => 1.0 - easing.eval(spent / duration),
         Curve::Spring(s) => s.sample(1.0, 0.0, 0.0, spent).0,
