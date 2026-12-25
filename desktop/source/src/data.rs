@@ -1,0 +1,56 @@
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub type Set<D> = Box<dyn FnOnce(&mut D) + Send>;
+
+pub trait Parts: Clone + Default + Sample + Send + 'static {
+    const NAMES: &'static [&'static str];
+    fn read(name: &str, value: Value) -> Option<Result<Set<Self>, String>>;
+}
+
+pub trait Sample { fn sample() -> Self; }
+
+macro_rules! samples { ($($t:ty = $v:expr),* $(,)?) => { $(impl Sample for $t { fn sample() -> Self { $v } })* } }
+samples!(bool = true, u8 = 7, u16 = 42, u32 = 42, u64 = 42, usize = 3, i8 = -7, i16 = -42, i32 = -42, i64 = -42, f32 = 0.5, f64 = 0.5, String = "Sample text".into(), Value = serde_json::json!({ "sample": true }));
+
+impl<T: Sample> Sample for Option<T> { fn sample() -> Self { Some(T::sample()) } }
+impl<T: Sample> Sample for Vec<T> { fn sample() -> Self { (0..3).map(|_| T::sample()).collect() } }
+impl<T: Sample> Sample for BTreeMap<String, T> { fn sample() -> Self { ["first", "second"].map(|k| (k.into(), T::sample())).into() } }
+impl<A: Sample, B: Sample> Sample for (A, B) { fn sample() -> Self { (A::sample(), B::sample()) } }
+
+pub fn part<D: 'static, T: DeserializeOwned + Send + 'static>(name: &str, value: Value, put: fn(&mut D, T)) -> Result<Set<D>, String> {
+    let read: T = serde_json::from_value(value).map_err(|e| format!("{name}: {e}"))?;
+    Ok(Box::new(move |d| put(d, read)))
+}
+
+#[macro_export]
+macro_rules! data {
+    () => {};
+    (pub parts $name:ident { $($field:ident: $t:ty),* $(,)? } $($rest:tt)*) => {
+        #[derive(Clone, Debug, Default, PartialEq)]
+        pub struct $name { $(pub $field: $t),* }
+        impl $crate::Sample for $name { fn sample() -> Self { Self { $($field: $crate::Sample::sample()),* } } }
+        impl $crate::Parts for $name {
+            const NAMES: &'static [&'static str] = &[$(stringify!($field)),*];
+            fn read(name: &str, value: $crate::Value) -> Option<Result<$crate::Set<Self>, String>> {
+                match name { $(stringify!($field) => Some($crate::part(name, value, |d: &mut Self, v: $t| d.$field = v)),)* _ => None }
+            }
+        }
+        $crate::data!($($rest)*);
+    };
+    (pub struct $name:ident { $($field:ident: $t:ty),* $(,)? } $($rest:tt)*) => {
+        #[derive(Clone, Debug, Default, PartialEq, $crate::serde::Deserialize, $crate::serde::Serialize)]
+        #[serde(crate = "source::serde", default, rename_all = "camelCase")]
+        pub struct $name { $(pub $field: $t),* }
+        impl $crate::Sample for $name { fn sample() -> Self { Self { $($field: $crate::Sample::sample()),* } } }
+        $crate::data!($($rest)*);
+    };
+    (pub enum $name:ident { $first:ident $(, $more:ident)* $(,)? } $($rest:tt)*) => {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, $crate::serde::Deserialize, $crate::serde::Serialize)]
+        #[serde(crate = "source::serde", rename_all = "camelCase")]
+        pub enum $name { #[default] $first $(, $more)* }
+        impl $crate::Sample for $name { fn sample() -> Self { Self::$first } }
+        $crate::data!($($rest)*);
+    };
+}
