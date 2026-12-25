@@ -89,7 +89,7 @@ pub const Workspaces = struct {
 	}
 
 	fn poll(self: *Workspaces) void {
-		var runner = looper.Loop{ .interval_ms = 1000, .first_ms = 1000 };
+		var runner = looper.Loop{ .interval_ms = 30_000, .first_ms = 1000 };
 		runner.run(Workspaces, self, pulse);
 	}
 
