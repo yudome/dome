@@ -12,5 +12,11 @@ jobs:
       - uses: actions/checkout@v7
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
       - run: pacman -Syu --noconfirm base-devel zig xmake git pkgconf libsystemd polkit glib2 qt6-base qt6-declarative qt6-wayland qt6-shadertools mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/yudae/launcher-index-src
+            build/deps
+          key: sources-${{ hashFiles('daemon/src/build_index.zig', 'daemon/xmake.lua') }}
       - run: xmake
       - run: xmake test
