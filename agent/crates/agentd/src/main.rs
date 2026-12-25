@@ -82,7 +82,7 @@ async fn run() -> anyhow::Result<()> {
     }
     let model: Arc<dyn Model> = Arc::new(dome_llm::Models::new(cfg.model.clone(), cfg.models.clone(), cfg.session.only_local)?);
     let mut tools = registry();
-    if !cfg.session.shell { tools.retain(|t| t.spec().name != "bash") }
+    if !cfg.session.shell { tools.retain(|t| t.name() != "bash") }
     tools.extend(dome_tools::daemon::all());
     let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?, dome_tools::daemon::socket()));
     let l = listener()?;
