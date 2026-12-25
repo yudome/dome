@@ -585,6 +585,7 @@ fn run(io: std.Io) !void {
 	try hub.add(launcher_provider.provider());
 
 	const media_provider = try media.Media.create(allocator, io, hub);
+	media_provider.http = client;
 	try hub.add(media_provider.provider());
 
 	const calendar_provider = try calendar.Calendar.create(allocator, io, hub);
