@@ -9,7 +9,6 @@ trashrc
 vm/hostbin
 vm/hostwall
 vm/hoststate
-shell/native/qml
 /build/
 .bench/
 config/zsh/.zcompdump-*
@@ -19,6 +18,5 @@ config/zsh/.zsh_history
 /config/kconf_updaterc
 /PLANS.md
 /plans.md
-shell/native/shaders/*.qsb
 __pycache__/
 *.pyc

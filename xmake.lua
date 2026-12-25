@@ -27,7 +27,7 @@ end
 
 add_moduledirs("xmake")
 
-includes("daemon", "shell", "plugins", "vm")
+includes("daemon", "plugins", "vm")
 
 local function rust_dev(name, workspace, packages, enabled)
 	if not os.isfile(path.join(workspace, "Cargo.toml")) then return end
@@ -201,6 +201,38 @@ target("desktop")
 			and os.execv("cargo", { "gate", "surfaces", "live", "edges", "gallery", "panel", "dock", "night", "dome-shell" }, opts) == 0
 			and os.execv("cargo", { "test", "--locked" }, starter) == 0
 			and os.execv("cargo", { "gate", "my-shell" }, starter) == 0
+	end)
+
+target("greeter")
+	set_kind("phony")
+	set_default(false)
+	after_install(function ()
+		import("install").greeter()
+	end)
+	after_uninstall(function ()
+		import("install").uninstall_greeter()
+	end)
+
+task("link")
+	set_category("action")
+	set_menu {
+		usage = "xmake link",
+		description = "link the config, hypr, systemd units and icons into $HOME",
+	}
+	on_run(function ()
+		import("link").run(os.projectdir())
+	end)
+
+task("lint")
+	set_category("action")
+	set_menu {
+		usage = "xmake lint",
+		description = "the static rules of the desktop kit and shell",
+	}
+	on_run(function ()
+		local root = os.projectdir()
+		os.execv("cargo", { "gate" }, { curdir = path.join(root, "desktop"), envs = { CARGO_TARGET_DIR = path.join(root, "build", "desktop") } })
+		print("lint clean")
 	end)
 
 target("lupa-speech")
