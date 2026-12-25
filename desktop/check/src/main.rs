@@ -1,4 +1,4 @@
-use check::{Problem, Rule, Rules, blame, code, judge, measure, table};
+use check::{Problem, Rule, Rules, blame, code, judge, level, measure, table};
 use std::{env, path::{Path, PathBuf}, process::{Command, ExitCode, exit}};
 
 const USE: &str = "use: check [--root FOLDER] [PROGRAM]... [run PROGRAM [ARGUMENTS]...] | check blame PROGRAM";
@@ -15,7 +15,7 @@ fn built(root: &Path, names: &[String], extra: &[&str]) -> Result<Vec<PathBuf>, 
     Ok(names.iter().map(|n| folder.join(n)).collect())
 }
 
-fn is_run(rule: Rule) -> bool { matches!(rule, Rule::Idle | Rule::FrameTime | Rule::Ram) }
+fn is_run(rule: Rule) -> bool { matches!(rule, Rule::Idle | Rule::FrameTime | Rule::Ram | Rule::Askew) }
 
 fn go() -> Result<Vec<Problem>, String> {
     let mut words = env::args().skip(1);
@@ -43,6 +43,7 @@ fn go() -> Result<Vec<Problem>, String> {
         let slowest = m.frames.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(String::new(), |(n, ms)| format!(", slowest {n} {ms:.2} ms"));
         eprintln!("{name}: {} draws while idle{slowest}{}", m.idle_draws, m.ram_mb.map_or(String::new(), |r| format!(", {r:.0} MB")));
         found.extend(judge(name, &m, &rules.limits));
+        found.extend(level(name, program)?);
     }
     left = rules.sift(found, |a| is_run(a.rule) && names.iter().any(|n| a.at.split('#').next() == Some(n)))?;
     if left.is_empty() && let Some((name, args)) = start {

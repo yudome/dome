@@ -37,6 +37,7 @@ impl Look<'_> {
 }
 
 impl<'a> Visit<'a> for Look<'_> {
+    fn visit_item_mod(&mut self, m: &'a syn::ItemMod) { if !crate::code::is_test(&m.attrs) { visit::visit_item_mod(self, m) } }
     fn visit_path(&mut self, p: &'a syn::Path) {
         if (p.segments.len() > 1 || p.leading_colon.is_some()) && let Some(s) = p.segments.first() { self.name(&s.ident.to_string(), s.ident.span().start().line) }
         visit::visit_path(self, p);

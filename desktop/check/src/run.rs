@@ -5,8 +5,10 @@ use std::{path::Path, process::Command};
 #[derive(Clone, Debug, Deserialize)]
 pub struct Measured { pub idle_draws: u32, pub frames: Vec<(String, f64)>, pub ram_mb: Option<f64> }
 
-fn ask(program: &Path, what: &str) -> Result<String, String> {
-    let done = Command::new(program).arg(what).output().map_err(|e| format!("{}: {e}", program.display()))?;
+fn ask(program: &Path, what: &str) -> Result<String, String> { asked(program, &[what]) }
+
+fn asked(program: &Path, words: &[&str]) -> Result<String, String> {
+    let done = Command::new(program).args(words).output().map_err(|e| format!("{}: {e}", program.display()))?;
     if !done.status.success() { return Err(format!("{} failed: {}", program.display(), String::from_utf8_lossy(&done.stderr).trim())) }
     Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
@@ -14,6 +16,23 @@ fn ask(program: &Path, what: &str) -> Result<String, String> {
 pub fn measure(program: &Path) -> Result<Measured, String> {
     let text = ask(program, "measure")?;
     text.lines().rev().find_map(|l| serde_json::from_str(l).ok()).ok_or_else(|| format!("{} measured nothing", program.display()))
+}
+
+const SCALES: [&str; 4] = ["1", "1.25", "1.5", "2"];
+
+#[derive(Deserialize)]
+struct Askew { part: String, what: String }
+
+pub fn level(name: &str, program: &Path) -> Result<Vec<Problem>, String> {
+    let mut out: Vec<Problem> = vec![];
+    for scale in SCALES {
+        for line in asked(program, &["level", "--scale", scale])?.lines() {
+            let a: Askew = serde_json::from_str(line).map_err(|e| e.to_string())?;
+            let at = format!("{name}#{}", a.part);
+            if out.iter().all(|p| p.at != at) { out.push(Problem { rule: Rule::Askew, at, line: 0, what: a.what, instead: "`Box::center` with equal padding, or `Button`, and no `shift_x`, `shift_y` or `shift_up` to push it into place".into() }) }
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug, Deserialize)]

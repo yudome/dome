@@ -4,14 +4,14 @@ mod raw;
 mod run;
 mod tree;
 
-pub use run::{Cost, Measured, blame, judge, measure, table};
+pub use run::{Cost, Measured, blame, judge, level, measure, table};
 
 use serde::Deserialize;
 use std::{collections::HashSet, fmt, fs, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
-pub enum Rule { Rune, Raw, Copy, SameTree, Idle, FrameTime, Ram }
+pub enum Rule { Rune, Raw, Copy, SameTree, Idle, FrameTime, Ram, Askew }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem { pub rule: Rule, pub at: String, pub line: usize, pub what: String, pub instead: String }

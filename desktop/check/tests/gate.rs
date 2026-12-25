@@ -1,4 +1,4 @@
-use check::{Allow, Limits, Problem, Rule, Rules, blame, code, judge, measure, table};
+use check::{Allow, Limits, Problem, Rule, Rules, blame, code, judge, level, measure, table};
 use std::{path::{Path, PathBuf}, process::Command, sync::OnceLock};
 
 const LIMITS: Limits = Limits { idle_draws: 0, frame_ms: 20.0, ram_mb: 300.0 };
@@ -54,6 +54,16 @@ fn the_same_tree_names_the_part() {
 
 #[test]
 fn a_calm_shell_passes() { assert_eq!(ran("seeded-calm"), []) }
+
+#[test]
+fn what_sits_off_the_middle_is_caught() {
+    let found = |name: &str| level(name, &example(name)).unwrap();
+    assert_eq!(found("seeded-calm"), []);
+    let off = found("seeded-askew");
+    assert!(off.iter().all(|p| p.rule == Rule::Askew), "{off:?}");
+    let lines: Vec<_> = off.iter().map(|p| (p.at.rsplit(':').next().unwrap(), p.what.split(" inside").next().unwrap())).collect();
+    assert_eq!(lines, [("12 Text", "is 2.5 px too far down"), ("13 Icon", "is 1.9 px too far up"), ("14 Text", "is 2.1 px too far right"), ("15 Text", "is 1.5 px too far down")], "{off:?}");
+}
 
 #[test]
 fn drawing_while_idle_is_caught() { assert!(ran("seeded-busy").contains(&Rule::Idle)) }

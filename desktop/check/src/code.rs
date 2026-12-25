@@ -18,7 +18,7 @@ pub fn read(root: &Path, paths: &[PathBuf]) -> Result<Vec<File>, String> {
     }).collect()
 }
 
-fn is_test(attrs: &[Attribute]) -> bool {
+pub fn is_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|a| a.path().is_ident("test") || a.path().is_ident("cfg") && a.parse_args::<syn::Ident>().is_ok_and(|i| i == "test"))
 }
 
