@@ -113,7 +113,7 @@ fn main() {
 ```
 
 - Every surface must be given to the `Shell`. Names must differ.
-- `Bar`: `.side(..)`, `.thick(..)`, `.over_windows()` to take no room, `.layer(..)`.
+- `Bar`: `.side(..)`, or `.side_by(|s| ..)` when it can change while running, `.thick(..)`, `.over_windows()` to take no room, `.layer(..)`.
 - `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away.
 - `Overlay`: `.at(across, down)` picks one of nine places, `.full()` covers the screen. `.quiet()` takes no keys and does not close on a press outside. `.from_start()` opens it when the shell starts. `.on_every_screen()` shows it on all screens, otherwise it opens on the one in use.
 - Popups and overlays get a border, corners and a shadow. `.bare()` leaves them out.
@@ -247,6 +247,8 @@ fn controls(s: &Mine) -> Node<Mine> {
 - `Input` shows a `Field` from your state: `.text()`, `.set("..")`, `.clear()`. `.focused()` gives it the keyboard when its surface opens.
 - Everything works with Tab, the arrows and Enter without any work from you.
 
+`Press::bare(name, inside)` draws nothing of its own. `.reach(space::TINY)` lets it be hit a little outside, `.on_double(..)` hears a double press.
+
 ### Long lists and search
 
 `Choice` knows how many rows there are, which one is chosen and what the keys do. `List` and `Grid` draw it, and only build the rows you can see. `Search` types into a field while the arrows and Enter steer the list.
@@ -349,6 +351,8 @@ Shell::new(..).theme(&THEMES[0])
 - `kit::theme!` makes the modules `color`, `size`, `space`, `radius`, `line`, `alpha`, `text`, `motion`, `shadow`, `icon` and `effect`, with the names below and your own. Use these instead of the ones in `kit`.
 - Changed names go under `[color]`, new ones under `[new.color]`. Any other name stops the build and tells you the closest one.
 - A color is `#rrggbb`, another color's name, or either with a share: `"text 70%"`. In code, `color::TEXT.at(alpha::GHOST)`.
+- `act.dress("[size]\nbar = 30")` changes theme values while the shell runs, for looks that come from settings.
+- `Shell::text_edges(Edges::Colored)` draws letters with colored edges, sharper on most flat screens. `.plain_edges()` on a `Text` keeps that one gray.
 - `size::ROW.times(6)` is six rows. There are no bare numbers for sizes.
 - Several files, `kit::theme!("dark.toml", "light.toml")`, must have the same new names. Switch with `kit::theme::set(&THEMES[1])`.
 - While you work, saving a theme or shader file shows the change at once.
@@ -446,6 +450,8 @@ fn main() {
 }
 ```
 
+`run::follow` is `run::feed` with one more function, called after every change, for state you work out from the data.
+
 ### What goes over the socket
 
 One JSON object per line, both ways. `$XDG_RUNTIME_DIR/mine.sock` is what `runtime_socket("mine.sock")` opens. Your program listens there.
@@ -471,6 +477,8 @@ One JSON object per line, both ways. `$XDG_RUNTIME_DIR/mine.sock` is what `runti
 | `measure` | draws while idle, time per frame, memory |
 
 Add `--open NAME` to open a surface for the picture, `--size 1920x1200`, `--scale 1.25`, `--wallpaper FILE` or `--empty` for no pretend windows.
+
+`my-shell call NAME` sends a word to the shell that is running, for example from a key. `Shell::on_call(|s, name, act| ..)` answers it with `Ok(())` or `Err(why)`.
 
 ## Test it
 
