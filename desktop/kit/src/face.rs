@@ -1,5 +1,5 @@
-use crate::{Node, act::Spot, effect, part::{Slot, part}, tip};
-use rune::{ElementShader, Live, ShaderPending, ShaderSpec, Tx, el};
+use crate::{Node, effect, glide::{self, Moves}, part::{Slot, part}};
+use rune::{ElementShader, Live, ShaderPending, ShaderSpec, el};
 use std::{cell::RefCell, rc::Rc, time::{Duration, Instant}};
 
 const ROUND: f64 = 62.83185307179586;
@@ -103,14 +103,7 @@ impl FaceMotion {
     }
 }
 
-thread_local! { static DRAWN: RefCell<Vec<(Spot, FaceMotion)>> = const { RefCell::new(vec![]) } }
-
-pub(crate) fn forget(spot: &Spot) { DRAWN.with(|d| d.borrow_mut().retain(|(at, _)| at != spot)) }
-
-pub(crate) fn wake(spot: &Spot, tx: &mut Tx) {
-    let now = Instant::now();
-    DRAWN.with(|d| for (_, f) in d.borrow().iter().filter(|(at, _)| at == spot) { if let Some(next) = f.wake(now) { tx.wake_after(next) } });
-}
+impl Moves for FaceMotion { fn wake(&self, _: f64) -> Option<Duration> { self.wake(Instant::now()) } }
 
 enum Of { Motion(FaceMotion), Still(f32) }
 
@@ -135,7 +128,7 @@ impl<S> From<Face> for Node<S> {
         let mut e = el().fill(rune::Color::WHITE);
         let shader = match f.of {
             Of::Motion(m) => {
-                if !f.paused && let Some(spot) = tip::spot() { DRAWN.with(|d| d.borrow_mut().push((spot, m.clone()))) }
+                if !f.paused { glide::drawn(Rc::new(m.clone())) }
                 let sized = m.clone();
                 e = e.on_layout_any(move |[_, _, w, h], tx| { sized.set(|m| m.calm = w.min(h) <= CALM); tx.wake_after(Duration::ZERO); tx.live_only() });
                 shader.live_vec4(&m.0.now).live_vec4(&m.0.eyes).live_vec4(&m.0.first).live_vec4(&m.0.second)

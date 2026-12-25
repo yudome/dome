@@ -42,7 +42,8 @@ pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32, live: b
     let far = post.clone();
     let remote = Remote(Arc::new(move |f| { far.waiting.lock().unwrap().push(f); far.poke() }));
     if live { reload::watch(remote.clone(), shell.theme) }
-    let state = (shell.init)(remote);
+    let state = (shell.init)(remote.clone());
+    if live && let Some(f) = shell.ready { f(remote) }
     let screen = Screen { name: NAME.into(), width: room.size.0, height: room.size.1, scale };
     let shown = shell.set.overlays.iter().filter(|o| o.from_start).map(|o| Shown { name: o.name, open: false, gone_at: None }).collect();
     let sim = Rc::new(Sim { set: shell.set, room, shown: RefCell::new(shown), locked: Cell::new(false) });
@@ -96,7 +97,7 @@ impl<S: 'static> Sim<S> {
     }
 
     fn bar(&self, b: &'static Bar<S>, r: Rect, s: &S, ui: &mut Ui<S>) -> El {
-        tip::drawing(&ui.1.spot, b.side.upright());
+        tip::drawing(&ui.1.spot, self.set.side(b).upright());
         let inside = (b.view)(s, ui).0;
         tip::drawing(&ui.1.spot, false);
         el().absolute(r.x, r.y).w(r.w).h(r.h).key(scope(b.name)).child(inside)
@@ -120,6 +121,7 @@ impl<S: 'static> Sim<S> {
         let screen = Screen { name: NAME.into(), width: w, height: h, scale };
         let local = Held { state: here.state.clone(), view: here.view.clone(), spot: Spot { name: NAME, screen: screen.clone() }, hub: here.hub.clone(), body: Body::Plain, open: true, gone_at: None, typing: RefCell::default(), tip: None };
         let ui = &mut Ui(&mut *ui.0, &local);
+        self.set.turn(s);
         let whole = Rect { x: 0.0, y: 0.0, w, h };
         let mut layers: [Vec<El>; 4] = Default::default();
         let mut marks: Vec<(&'static str, Mark)> = vec![];
@@ -127,7 +129,7 @@ impl<S: 'static> Sim<S> {
         for (b, at) in bars {
             layers[b.layer as usize].push(self.bar(b, at, s, ui));
             for p in &self.set.popups {
-                if let Some([x, y, w, h]) = ui.0.layout_in(&scope(b.name), &mark(p.name)) { marks.push((p.name, Some((b.side, if b.side.upright() { (y - at.y, h) } else { (x - at.x, w) })))) }
+                if let Some([x, y, w, h]) = ui.0.layout_in(&scope(b.name), &mark(p.name)) { marks.push((p.name, Some((self.set.side(b), if self.set.side(b).upright() { (y - at.y, h) } else { (x - at.x, w) })))) }
             }
         }
         let shown: Vec<(&'static str, bool)> = self.shown.borrow().iter().map(|s| (s.name, s.gone_at.is_none())).collect();
@@ -190,6 +192,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
         let mut back = false;
         for ask in asks {
             match ask {
+                Ask::Redraw => {}
                 Ask::Open(n) => back |= self.show(tx, n),
                 Ask::Close(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) if self.is_open(n) => self.hide(tx, |name| name == n),
@@ -209,10 +212,9 @@ impl<S: 'static> Hub<S> for Sim<S> {
         self.shown.borrow().iter().rev().find(|s| s.gone_at.is_none() && self.grabs(s.name)).map(|s| s.name)
     }
     fn known(&self, name: &str) -> Option<Ask> {
-        let floats = self.set.popups.iter().map(|p| p.name).chain(self.set.overlays.iter().map(|o| o.name)).find(|n| *n == name);
-        floats.map(Ask::Open).or_else(|| self.set.lock.filter(|l| l.name == name).map(|_| Ask::Lock))
+        self.set.known(name).map(|a| if let Ask::Toggle(n) = a { Ask::Open(n) } else { a })
     }
-    fn names(&self) -> Vec<&'static str> { self.set.popups.iter().map(|p| p.name).chain(self.set.overlays.iter().map(|o| o.name)).chain(self.set.lock.map(|l| l.name)).collect() }
+    fn names(&self) -> Vec<&'static str> { self.set.names() }
     fn mounted(&self, name: &str) { if let Some(s) = self.shown.borrow_mut().iter_mut().find(|s| s.name == name && s.gone_at.is_none()) { s.open = true } }
     fn sweep(&self, clock: f64) -> bool {
         let mut shown = self.shown.borrow_mut();

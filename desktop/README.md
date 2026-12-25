@@ -183,6 +183,7 @@ fn card() -> Node<()> {
 
 - `.gap` is the room between children, `.pad` `.pad_x` `.pad_y` `.pad_top` … the room around them.
 - `.along(Place)` places children in the direction of the box, `.across(Place)` the other way. `Place` is `Start`, `Middle`, `End`, `Stretch` or `Apart` (first at the start, last at the end). `.center()` does both.
+- `Box::around(before, middle, after)` keeps the middle in the middle, however wide the sides are.
 - `.color` `.color_down(top, bottom)` `.border` `.radius` `.shadow` `.clip()` set the look.
 - `.motion(motion::QUICK)` lets changes of color and size move instead of jump.
 
@@ -197,7 +198,7 @@ Every part, not only `Box`, also has:
 | `.least_width` `.most_width` `.least_height` `.most_height` | limits |
 | `.hidden(true)` | takes the part out |
 | `.alpha(alpha::GHOST)` | see-through |
-| `.shift_x` `.shift_y` | moves it without moving others |
+| `.shift_x` `.shift_y` `.shift_up` | moves it without moving others |
 | `.enter(Enter::FromRight, motion::SPRING)` | how it appears |
 | `.tip("text")` | a tip after a short rest of the pointer, or at once with the keys |
 | `.key("name")` | a fixed name; give one to things in a list that can move or go |
@@ -207,8 +208,8 @@ Every part, not only `Box`, also has:
 
 | Part | Use |
 |---|---|
-| `Text::new("..")` | `.style(text::TITLE)` `.color(..)` `.lines(2)` `.wrap()` `.across(Place::Middle)` |
-| `Icon::new(icon::SEARCH)` | `.size(..)` `.color(..)`; `Icon::glyph("..")` for a letter of the icon font |
+| `Text::new("..")` | `.style(text::TITLE)` `.color(..)` `.lines(2)` `.wrap()` `.across(Place::Middle)`; `.within(size::ICON)` makes it exactly that high with its capitals in the middle; `.motion(..)` fades its color |
+| `Icon::new(icon::SEARCH)` | `.size(..)` `.color(..)`; `Icon::glyph("..")` for a letter of the icon font; `.turned(true)` puts it upside down |
 | `Image::new(&picture)` | `.cover()` fills and cuts, `.radius(..)`. Load once with `Picture::file(path, longest_side)` and keep it in the state |
 | `Frame::new(part)` | the border, corners and shadow that popups have |
 | `Scroll::down(part)` | `Scroll::across(part)`, `.stay_at_end()`, `.fade(space::LARGE)` |
@@ -366,7 +367,7 @@ Shell::new(..).theme(&THEMES[0])
 | icon | `SEARCH` `CLOSE` `CHECK` `RIGHT` `DOWN` |
 | effect | `DUSK` `BUSY` `LETTERS` `BLOOM` `TINT` |
 
-A new `text` style takes `size`, `weight`, `font = "mono"` and `tabular = true`. A `motion` takes `ms` and `bounce`. A `shadow` takes `y`, `blur` and `color`.
+A new `text` style takes `size`, `weight`, `font = "mono"` and `tabular = true`. A `motion` takes `ms` and either `bounce` or `curve = [x1, y1, x2, y2]`, a CSS curve. Colors fade only with a curve. A `shadow` takes `y`, `blur` and `color`.
 
 ### Your own shader
 
@@ -376,11 +377,11 @@ An effect is a WGSL file with one function:
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let wave = 0.5 + 0.5 * sin(u_rune.time + in.uv.x * 6.0);
-    return mix(u_rune.params[0], u_rune.params[1], wave);
+    return rune_from_srgb(mix(u_rune.params[0], u_rune.params[1], wave));
 }
 ```
 
-`in.uv` runs from 0 to 1. `.color(..)` and `.values([..])` fill `u_rune.params` in the order you call them. `.picture(&p)` is read with `rune_tex0(in.uv)`. `Shader::over(effect, part)` runs over a part, read with `rune_sample(in.uv)`. `.moving()` makes `u_rune.time` run.
+`in.uv` runs from 0 to 1. `.color(..)` and `.values([..])` fill `u_rune.params` in the order you call them. Colors arrive as you wrote them in the theme; give your result to `rune_from_srgb`, which also handles transparency. `.picture(&p)` is read with `rune_tex0(in.uv)`. `Shader::over(effect, part)` runs over a part, read with `rune_sample(in.uv)`. `.moving()` makes `u_rune.time` run. `.eased([..], motion)` moves to new values, `.play(id, steps)` runs through several each time `id` changes, and `.beat(motion)` counts up once per beat and sleeps in between.
 
 ## Live data
 
@@ -503,6 +504,12 @@ allow = [{ rule = "copy", at = "src/main.rs#bar", why = "the two bars will grow 
 ```
 
 The starter runs the checker from the folder beside it. In a folder of your own, install it with `cargo install --git https://github.com/yudome/dome check` and run `check my-shell`.
+
+It also draws every surface at 1, 1.25, 1.5 and 2 times size and measures where the ink of each text and
+icon really lands. If one sits a pixel off the middle of its box, the gate names the line
+and stops (`rule = "askew"`). Center with `Box::center` and equal padding, never by pushing a part with
+`shift_x`, `shift_y` or `shift_up`. The kit does the rest: letters are centered by their capital height,
+icons and single symbols by their own ink, and all of it lands on whole pixels.
 
 `cargo gate blame my-shell` lists every part by what it costs to draw, how often it draws again and how much memory it holds.
 

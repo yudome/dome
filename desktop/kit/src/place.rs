@@ -4,9 +4,9 @@ pub(crate) struct Spot { pub(crate) side: Side, pub(crate) margin: f32, pub(crat
 
 pub(crate) type Mark = Option<(Side, (f32, f32))>;
 
-pub(crate) fn room<S>(bars: &[&'static Bar<S>], s: &Screen, upright: bool) -> f32 {
+pub(crate) fn room<S>(set: &Set<S>, s: &Screen, upright: bool) -> f32 {
     theme::set_scale(s.scale);
-    let taken: f32 = bars.iter().filter(|b| b.reserve && b.side.upright() != upright).map(|b| b.thick.px()).sum();
+    let taken: f32 = set.bars.iter().filter(|b| b.reserve && set.side(b).upright() != upright).map(|b| b.thick.px()).sum();
     if upright { s.height - taken } else { s.width - taken }
 }
 
@@ -14,11 +14,11 @@ pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, size:
     theme::set_scale(s.scale);
     let (gap, spare) = (p.gap.px(), bleed(p.framed));
     let (side, item, at) = mark.map_or_else(|| {
-        let side = set.bars.first().map_or(Side::Top, |b| b.side);
-        (side, (0.0, room(&set.bars, s, side.upright())), At::Middle)
+        let side = set.bars.first().map_or(Side::Top, |b| set.side(b));
+        (side, (0.0, room(set, s, side.upright())), At::Middle)
     }, |(side, item)| (side, item, p.at));
     let own = if side.upright() { size.1 } else { size.0 };
-    Spot { side, margin: gap - spare, at: At::Start, inset: along(at, item, own, room(&set.bars, s, side.upright()), gap) - spare }
+    Spot { side, margin: gap - spare, at: At::Start, inset: along(at, item, own, room(set, s, side.upright()), gap) - spare }
 }
 
 pub(crate) fn overlay<S>(set: &Set<S>, o: &Overlay<S>, s: &Screen, size: (f32, f32)) -> Spot {
@@ -27,7 +27,7 @@ pub(crate) fn overlay<S>(set: &Set<S>, o: &Overlay<S>, s: &Screen, size: (f32, f
     let (side, margin) = match o.y {
         At::Start => (Side::Top, gap),
         At::End => (Side::Bottom, gap),
-        At::Middle => (Side::Top, ((room(&set.bars, s, true) - size.1) / 2.0).max(gap).round()),
+        At::Middle => (Side::Top, ((room(set, s, true) - size.1) / 2.0).max(gap).round()),
     };
     Spot { side, margin: margin - spare, at: o.x, inset: if o.x == At::Middle { 0.0 } else { gap - spare } }
 }
@@ -38,8 +38,8 @@ pub(crate) fn bars<S>(set: &Set<S>, s: &Screen) -> (Vec<(&'static Bar<S>, Rect)>
     let mut free = whole;
     let all = set.bars.iter().map(|b| {
         let thick = b.thick.px();
-        let at = if b.reserve { free } else { whole }.strip(b.side, thick);
-        if b.reserve { free = free.less(b.side, thick) }
+        let at = if b.reserve { free } else { whole }.strip(set.side(b), thick);
+        if b.reserve { free = free.less(set.side(b), thick) }
         (*b, at)
     }).collect();
     (all, free)

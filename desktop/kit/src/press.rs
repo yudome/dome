@@ -1,4 +1,4 @@
-use crate::{Act, Box, Color, Key, Node, Part, Surface, Text, alpha, color, line, motion, radius, space, text, act::{Ask, Held}, part::{Slot, part}};
+use crate::{Act, Box, Color, Key, Node, Part, Space, Surface, Text, alpha, color, line, motion, radius, space, text, act::{Ask, Held}, part::{Slot, part}};
 use rune::{Cursor, PointerButton, Tx, el};
 
 type Handler<S> = std::boxed::Box<dyn Fn(&mut S, &mut Act)>;
@@ -8,6 +8,9 @@ type Keys<S> = std::boxed::Box<dyn Fn(&mut S, &Key, &mut Act) -> bool>;
 
 pub struct Press<S> {
     slot: Slot,
+    bare: bool,
+    reach: Option<Space>,
+    double: Option<Handler<S>>,
     inside: Box<S>,
     role: &'static str,
     checked: Option<bool>,
@@ -34,12 +37,16 @@ impl<S: 'static> Press<S> {
     }
     #[track_caller]
     pub(crate) fn item(role: &'static str, inside: Box<S>) -> Self {
-        Self { slot: Slot::new("Press"), inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, keys: None, opens: None }
+        Self { slot: Slot::new("Press"), bare: false, reach: None, double: None, inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, keys: None, opens: None }
     }
     #[track_caller]
     pub fn chip(name: impl Into<String>, label: impl Into<String>, on: bool) -> Self {
         Self::new(name, Box::row().center().fill_height().pad_x(space::MEDIUM).radius(radius::SMALL).color(if on { color::RAISED } else { color::CLEAR }).child(Text::new(label).style(text::VALUE)))
     }
+    #[track_caller]
+    pub fn bare(name: impl Into<String>, inside: Box<S>) -> Self { Self { bare: true, stop: false, ..Self::new(name, inside) } }
+    pub fn reach(mut self, s: Space) -> Self { self.reach = Some(s); self }
+    pub fn on_double(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.double = Some(std::boxed::Box::new(f)); self }
     pub fn on_press(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.press = Some(std::boxed::Box::new(f)); self }
     pub fn on_right(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.right = Some(std::boxed::Box::new(f)); self }
     pub fn on_middle(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.middle = Some(std::boxed::Box::new(f)); self }
@@ -62,20 +69,24 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         if let Some(on) = p.checked { e = e.checked(on) }
         if p.off { return Node::new(p.slot.put(e.disabled(true).opacity(alpha::DISABLED.px()))) }
         let quick = motion::QUICK.spring();
+        let mut around = p.reach.map(|by| std::mem::replace(&mut e, el().pin(Some(-by.px()), Some(-by.px()), Some(-by.px()), Some(-by.px()))));
         if p.stop { e = e.focusable(true).press_on_return() }
-        e = e.cursor(Cursor::Pointer).hover_fill(p.hover.paint()).press_fill(p.held.paint()).hover_motion(quick, quick).press_motion(quick, quick)
-            .focus_ring(line::THICK.px(), 0.0, color::FOCUS.paint());
+        if !p.bare { e = e.cursor(Cursor::Pointer).hover_fill(p.hover.paint()).press_fill(p.held.paint()).hover_motion(quick, quick).press_motion(quick, quick)
+            .focus_ring(line::THICK.px(), 0.0, color::FOCUS.paint()) }
         if let Some(name) = p.opens {
             let press = p.press.take();
             p.press = Some(std::boxed::Box::new(move |s, act| { if let Some(f) = &press { f(s, act) } act.ask(Ask::Toggle(name)) }));
-            e = e.child(el().key(mark(name)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)));
+            let spot = el().key(mark(name)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+            match &mut around { Some(whole) => *whole = std::mem::replace(whole, el()).child(spot), None => e = e.child(spot) }
         }
         if let Some(f) = p.press { e = e.on_press(move |s: &mut Held<S>, tx: &mut Tx| s.run(tx, |s, act| f(s, act))) }
+        if let Some(f) = p.double { e = e.on_double_press(move |s: &mut Held<S>, tx: &mut Tx| s.run(tx, |s, act| f(s, act))) }
         if let Some(f) = p.right { e = e.on_secondary_press(move |s: &mut Held<S>, _, tx| s.run(tx, |s, act| f(s, act))) }
         if let Some(f) = p.middle { e = e.on_button(move |s: &mut Held<S>, b, tx| { let mine = b == PointerButton::Middle; if mine { s.run(tx, |s, act| f(s, act)) } mine }) }
         if let Some(f) = p.hovered { e = e.on_hover_change(move |s: &mut Held<S>, on, tx| s.run(tx, |s, act| f(s, on, act))) }
         if let Some(f) = p.wheel { e = e.on_wheel(move |s: &mut Held<S>, w, tx| { s.run(tx, |s, act| f(s, w.dy, act)); true }) }
         if let Some(f) = p.keys { e = e.on_key(move |s: &mut Held<S>, k, tx| s.run(tx, |s, act| f(s, &k.key, act))) }
+        if let Some(whole) = around { e = whole.child(e) }
         Node::new(p.slot.put(e))
     }
 }

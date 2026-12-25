@@ -16,6 +16,9 @@ thread_local! { static BOOK: RefCell<Option<Book>> = const { RefCell::new(None) 
 fn with<R>(f: impl FnOnce(&mut Book) -> R) -> Option<R> { BOOK.with(|b| b.borrow_mut().as_mut().map(f)) }
 
 impl Mark {
+    pub(crate) fn kind(self) -> &'static str { self.kind }
+    pub(crate) fn line(self) -> String { format!("{}:{}", self.at.file(), self.at.line()) }
+    pub(crate) fn place(self) -> String { format!("{}:{}", self.at.file(), self.at.line()) + &format!(":{}", self.at.column()) }
     #[track_caller]
     pub(crate) fn new(kind: &'static str) -> Option<Mark> {
         let mark = Mark { kind, at: Location::caller() };
@@ -60,7 +63,7 @@ pub(crate) fn placed(mark: Option<Mark>, own: Option<&str>, e: rune::El) -> rune
 
 pub(crate) fn picture(mark: Option<Mark>, bytes: i64) { if let Some(mark) = mark { with(|b| if let Some(row) = b.row(mark) { b.rows[row].pictures = bytes }); } }
 
-pub(crate) fn begin() { with(|b| { b.drawing = true; b.last = Instant::now(); b.rows.iter_mut().for_each(|r| r.seen = 0); if b.stretch > 0 { b.stretch = 1; memory::owner(1) } }); }
+pub(crate) fn begin() { crate::level::begin(); with(|b| { b.drawing = true; b.last = Instant::now(); b.rows.iter_mut().for_each(|r| r.seen = 0); if b.stretch > 0 { b.stretch = 1; memory::owner(1) } }); }
 pub(crate) fn end() { with(|b| { b.drawing = false; b.turn(None); memory::owner(0) }); }
 
 pub(crate) fn later<R>(f: impl FnOnce() -> R) -> R {

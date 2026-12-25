@@ -1,4 +1,4 @@
-use crate::{At, Bar, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Set, bleed}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Set, bleed}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
 use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, Key, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -22,6 +22,7 @@ struct Desk<S: 'static> {
     screens: RefCell<Vec<(Screen, DisplayTarget)>>,
     marks: RefCell<HashMap<(&'static str, String), (Side, (f32, f32))>>,
     held: RefCell<Option<SessionLockHandle>>,
+    stood: RefCell<Vec<(Side, f32)>>,
     tip: RefCell<Option<(Spot, String, Rect, bool)>>,
 }
 
@@ -53,11 +54,23 @@ impl<S: 'static> Desk<S> {
         self.settle(None, asks);
     }
 
+    fn stands(&self) -> Vec<(Side, f32)> { self.set.bars.iter().map(|b| (self.set.side(b), b.thick.px())).collect() }
+
+    fn stand(self: &Rc<Self>) {
+        self.set.turn(self.state.borrow().get());
+        theme::set_scale(1.0);
+        let now = self.stands();
+        if self.stood.replace(now.clone()) == now { return }
+        self.live.borrow_mut().retain(|l| { if l.kind == Kind::Bar { l.handle.close() } l.kind != Kind::Bar });
+        for at in self.screens.borrow().clone() { for b in &self.set.bars { self.show_bar(b, at.clone()) } }
+    }
+
     fn settle(self: &Rc<Self>, from: Option<&Spot>, asks: Vec<Ask>) {
         let near = from.map(|s| s.screen.name.as_str());
         let moved = !asks.is_empty();
         for ask in asks {
             match ask {
+                Ask::Redraw => {}
                 Ask::Open(name) => self.open(name, near),
                 Ask::Close(name) => self.close(|l| l.spot.name == name),
                 Ask::Toggle(name) if self.live.borrow().iter().any(|l| l.open && l.spot.name == name) => self.close(|l| l.spot.name == name),
@@ -68,7 +81,8 @@ impl<S: 'static> Desk<S> {
                 Ask::Quit => self.app.quit(),
             }
         }
-        for l in self.live.borrow().iter().filter(|l| moved || Some(&l.spot) != from) { l.handle.update(|_, _| {}) }
+        for l in self.live.borrow().iter().filter(|l| moved || Some(&l.spot) != from) { l.handle.update(|h, tx| glide::nudge(&h.spot, tx)) }
+        self.stand();
     }
 
     fn focused_screen(&self, near: Option<&str>) -> Option<(Screen, DisplayTarget)> {
@@ -139,7 +153,7 @@ impl<S: 'static> Desk<S> {
             let Some(bar) = self.set.bars.iter().find(|b| b.name == spot.name) else { return };
             for p in &self.set.popups {
                 let Some(([x, y, w, h], _)) = run.presented(&mark(p.name)) else { continue };
-                let new = (bar.side, if bar.side.upright() { (y, h) } else { (x, w) });
+                let new = (self.set.side(bar), if self.set.side(bar).upright() { (y, h) } else { (x, w) });
                 let old = self.marks.borrow_mut().insert((p.name, spot.screen.name.clone()), new);
                 if old != Some(new) { self.place(&spot.screen.name, p.name) }
             }
@@ -182,11 +196,12 @@ impl<S: 'static> Desk<S> {
     fn show_bar(self: &Rc<Self>, b: &'static Bar<S>, (s, display): (Screen, DisplayTarget)) {
         theme::set_scale(s.scale);
         let thick = b.thick.px();
-        let size = if b.side.upright() { (thick, s.height) } else { (s.width, thick) };
+        let side = self.set.side(b);
+        let size = if side.upright() { (thick, s.height) } else { (s.width, thick) };
         let zone = if b.reserve { ExclusiveZone::Reserve(thick.round() as u32) } else { ExclusiveZone::Ignore };
         self.put(Kind::Bar, Spot { name: b.name, screen: s }, Body::Plain, Some(b.view), move |mut spec| {
             spec.size = size;
-            spec.options(OverlayOptions { display, input: OverlayInput::All, placement: Some(OverlayPlacement::Edge { edge: edge(b.side), margin: 0.0, align: Align::Start, inset: 0.0 }), ..Default::default() })
+            spec.options(OverlayOptions { display, input: OverlayInput::All, placement: Some(OverlayPlacement::Edge { edge: edge(side), margin: 0.0, align: Align::Start, inset: 0.0 }), ..Default::default() })
                 .wayland_layer(layer(b.layer)).exclusive_zone(zone).span_edge(true)
         });
     }
@@ -330,7 +345,7 @@ fn floating<S>(spec: OverlaySpec<Held<S>>, options: OverlayOptions, most: (f32, 
 }
 
 fn leave<S>(h: &mut Held<S>, clock: f64, tx: &mut Tx) -> bool {
-    crate::face::wake(&h.spot, tx);
+    glide::wake(&h.spot, clock, tx);
     if h.gone_at.is_some_and(|at| clock >= at) && let Some(hub) = &h.hub { hub.gone(&h.spot) }
     tip::news(&h.spot, &mut h.tip)
 }
@@ -339,15 +354,18 @@ fn escape<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { k.key == Key:
 
 pub fn start<S: 'static>(shell: Shell<S>, focused: Focused, live: bool) {
     rune::run_windows(move |displays| {
-        let Shell { name, init, set, theme: own } = shell;
+        let Shell { name, init, set, theme: own, edges, ready, call: _ } = shell;
         if let Some(own) = own && let Err(e) = theme::set(own) { eprintln!("{e}") }
         let app = App::new(AppSpec::new(name, (1.0, 1.0), || (), |_, _| el())).windowless();
+        let app = if edges == Edges::Colored { app.font_smoothing(rune::FontSmoothing::WindfoilRgb) } else { app };
         let handle = app.handle();
         let far = handle.clone();
         let remote = Remote(Arc::new(move |f| far.update(move |_, tx| if let Some(d) = here::<S>() { d.change(tx, f) })));
         if live { reload::watch(remote.clone(), own) }
-        let state = init(remote);
-        let desk = Rc::new(Desk { app: handle, state: RefCell::new(Shared::new(state)), set, focused, live: RefCell::default(), screens: RefCell::default(), marks: RefCell::default(), held: RefCell::default(), tip: RefCell::default() });
+        let state = init(remote.clone());
+        if let Some(f) = ready { f(remote) }
+        let desk = Rc::new(Desk { app: handle, state: RefCell::new(Shared::new(state)), set, focused, live: RefCell::default(), screens: RefCell::default(), marks: RefCell::default(), held: RefCell::default(), stood: RefCell::default(), tip: RefCell::default() });
+        desk.stand();
         HERE.with(|h| *h.borrow_mut() = Some(desk.clone()));
         for d in displays { desk.plug(screen(d)) }
         let app = app.keep_running().on_displays(move |event, _| desk.screens_changed(event));

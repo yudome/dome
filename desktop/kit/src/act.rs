@@ -1,11 +1,11 @@
-use crate::{Node, Screen, Surface, space, surface::Body, tip::{self, Tip}};
+use crate::{Node, Screen, Surface, glide, space, surface::Body, tip::{self, Tip}};
 use rune::{Cx, El, Tx};
 use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 
 pub use rune::Key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ask { Open(&'static str), Close(&'static str), Toggle(&'static str), CloseAll, Lock, Unlock, Quit }
+pub enum Ask { Redraw, Open(&'static str), Close(&'static str), Toggle(&'static str), CloseAll, Lock, Unlock, Quit }
 
 pub struct Act<'a> { tx: &'a mut Tx, asks: Vec<Ask> }
 
@@ -18,6 +18,7 @@ impl Act<'_> {
     pub fn close_all(&mut self) { self.asks.push(Ask::CloseAll) }
     pub fn lock(&mut self) { self.asks.push(Ask::Lock) }
     pub fn unlock(&mut self) { self.asks.push(Ask::Unlock) }
+    pub fn dress(&mut self, theme: &str) -> Result<(), String> { if crate::theme::dress(theme)? { self.asks.push(Ask::Redraw) } Ok(()) }
     pub fn quit(&mut self) { self.asks.push(Ask::Quit) }
     pub(crate) fn ask(&mut self, ask: Ask) { self.asks.push(ask) }
 }
@@ -90,10 +91,11 @@ impl<S> Held<S> {
         crate::theme::set_scale(cx.env().scale);
         TYPING.with(|t| *t.borrow_mut() = Typing { was: std::mem::take(&mut held.typing.borrow_mut().now), ..Default::default() });
         tip::drawing(&held.spot, false);
-        crate::face::forget(&held.spot);
+        glide::begin(&held.spot);
         crate::blame::begin();
         let inside = (held.view)(held.state.get(), &mut Ui(cx, held));
         crate::blame::end();
+        glide::end(&held.spot);
         *held.typing.borrow_mut() = TYPING.with(|t| t.take());
         let root = held.body.wrap(inside, held.open).0;
         let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
@@ -109,9 +111,10 @@ impl<S> Held<S> {
         self.run(tx, |_, act| act.ask(Ask::Close(name)));
         true
     }
-    pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { crate::face::wake(&self.spot, tx); tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
+    pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { glide::wake(&self.spot, clock, tx); tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
     pub(crate) fn run<R>(&mut self, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act) -> R) -> R {
         let (out, asks) = self.state.act(tx, f);
+        glide::nudge(&self.spot, tx);
         if !asks.is_empty() { self.tip = None }
         if self.hub.as_ref().is_some_and(|hub| hub.after(&self.spot, asks, &self.state, tx)) { self.focus_first(tx) }
         out

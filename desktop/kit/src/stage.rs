@@ -1,4 +1,4 @@
-use crate::{blame::{self, Cost}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot}, surface::Body};
+use crate::{Act, blame::{self, Cost}, level::{self, Askew, Leaf}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot}, surface::Body};
 use std::{rc::Rc, sync::Arc, time::{Duration, Instant}};
 use rune::{Env, KeyEvent, Mods, PointerButton, Runtime, render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer}};
 
@@ -8,6 +8,22 @@ impl Shot {
     pub fn at(&self, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * self.width + x) * 4) as usize;
         self.rgba[i..i + 4].try_into().unwrap()
+    }
+    fn changed(&self, other: &Shot, [x, y, w, h]: [f32; 4]) -> Option<[f32; 4]> {
+        const AROUND: f32 = 4.0;
+        let edge = |v: f32, most: u32| (v * self.scale).round().clamp(0.0, most as f32) as u32;
+        let (l, t, r, b) = (edge(x - AROUND, self.width), edge(y - AROUND, self.height), edge(x + w + AROUND, self.width), edge(y + h + AROUND, self.height));
+        let by = |x, y| self.at(x, y).iter().zip(other.at(x, y)).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+        let rows: Vec<f32> = (t..b).map(|y| (l..r).map(|x| by(x, y)).max().unwrap_or(0).into()).collect();
+        let columns: Vec<f32> = (l..r).map(|x| (t..b).map(|y| by(x, y)).max().unwrap_or(0).into()).collect();
+        let most = rows.iter().copied().fold(0.0, f32::max);
+        if most <= 8.0 { return None }
+        let span = |all: &[f32], from: u32| {
+            let (first, last) = (all.iter().position(|c| *c > most * 0.05)?, all.iter().rposition(|c| *c > most * 0.05)?);
+            Some((from as f32 + first as f32 + 1.0 - all[first] / most, from as f32 + last as f32 + all[last] / most))
+        };
+        let ((left, right), (top, bottom)) = (span(&columns, l)?, span(&rows, t)?);
+        Some([left, top, right, bottom])
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         let png = rune::encode_png_rgba8(self.width, self.height, &self.rgba).map_err(|e| format!("{e:?}"))?;
@@ -40,6 +56,7 @@ impl<S: 'static> Stage<S> {
     pub fn state(&self) -> &S { self.run.state.state.get() }
     pub fn change_now(&mut self, f: impl FnOnce(&mut S)) { self.run.update(|s, _| f(s.state.get_mut())) }
     pub fn change(&mut self, f: impl FnOnce(&mut S)) { self.run.update(|s, _| f(s.state.get_mut())); self.settle() }
+    pub fn act(&mut self, f: impl FnOnce(&mut S, &mut Act) + 'static) { self.run.update(|h, tx| h.run(tx, f)); self.redraw() }
     pub fn redraw(&mut self) { self.run.invalidate(); self.settle() }
     pub fn step(&mut self, seconds: f64) -> bool { self.run.frame(seconds) }
     pub fn wait(&mut self, most: Duration, done: impl Fn(&S) -> bool) -> bool {
@@ -150,6 +167,31 @@ impl<S: 'static> Stage<S> {
         let grows: Vec<i64> = kept.iter().zip(&before).map(|(a, b)| (a - b) / CYCLE as i64).collect();
         let out = blame::costs(&build, &draw, &kept, &grows);
         blame::stop();
+        Some(out)
+    }
+    pub fn askew(&mut self) -> Option<Vec<Askew>> {
+        level::start();
+        self.redraw();
+        let mut out: Vec<Askew> = vec![];
+        for name in std::iter::once(None).chain(self.surfaces().into_iter().map(Some)) {
+            if let Some(name) = name { self.open_named(name); }
+            self.again();
+            let paths = self.run.frame_damage().rebuilt.to_vec();
+            let whole = self.shot()?;
+            let mut leaves = vec![];
+            for key in level::leaves(&paths) {
+                let Some(room) = self.rect(&key) else { continue };
+                level::ghost(Some(key.clone()));
+                self.again();
+                let without = self.shot()?;
+                if let Some(ink) = whole.changed(&without, room) { leaves.push(Leaf { key, ink }) }
+            }
+            level::ghost(None);
+            self.again();
+            for a in level::judge(&paths, &leaves, |k| self.rect(k), self.scale) { if out.iter().all(|o| o.part != a.part) { out.push(a) } }
+        }
+        level::stop();
+        self.redraw();
         Some(out)
     }
     fn least_kept(&mut self, draws: usize) -> Vec<i64> {

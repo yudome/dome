@@ -1,4 +1,4 @@
-use crate::{Color, Line, Motion, Node, Radius, Shadow, Space, part::{Slot, part}};
+use crate::{level::Frame, Color, Line, Motion, Node, glide, Radius, Shadow, Space, part::{Slot, part}};
 use rune::{El, col, el, row};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +37,12 @@ impl<S> Box<S> {
     #[track_caller]
     pub fn layers() -> Self { Self { along: Place::Middle, ..Self::new(Flow::Layers, Place::Middle) } }
 
+    #[track_caller]
+    pub fn around(before: impl Into<Node<S>>, middle: impl Into<Node<S>>, after: impl Into<Node<S>>) -> Self {
+        let half = |along, inside: Node<S>| Node::new(place(row().grow(1.0).flex_basis(0.0), along, Place::Stretch).child(inside.0));
+        Self::row().child(half(Place::End, before.into())).child(middle).child(Node::new(half(Place::Start, after.into()).0.pr(0.5 / crate::theme::scale())))
+    }
+
     pub fn child(mut self, c: impl Into<Node<S>>) -> Self { self.kids.push(c.into()); self }
     pub fn children<C: Into<Node<S>>>(mut self, all: impl IntoIterator<Item = C>) -> Self { self.kids.extend(all.into_iter().map(Into::into)); self }
     pub fn gap(mut self, s: Space) -> Self { self.gap = Some(s); self }
@@ -63,7 +69,8 @@ impl<S> Box<S> {
 
     pub(crate) fn corners(&self) -> [f32; 4] { self.radius.map(|r| r.map_or(0.0, Radius::px)) }
 
-    pub(crate) fn split(self) -> (Slot, El) {
+    pub(crate) fn split(mut self) -> (Slot, El) {
+        self.slot.frame = Some(Frame { painted: self.fill.is_some() || self.line.is_some(), along: self.along == Place::Middle, across: self.across == Place::Middle, column: self.flow == Flow::Column, layers: self.flow == Flow::Layers });
         let corners = self.corners();
         let mut e = match self.flow { Flow::Column => col(), _ => row() };
         if self.flow == Flow::Layers {
@@ -79,7 +86,10 @@ impl<S> Box<S> {
         if [t, r, b, l] != [0.0; 4] { e = e.pt(t).pr(r).pb(b).pl(l) }
         match (self.fill, self.fade_to) {
             (Some(a), Some(b)) => e = e.linear_gradient(std::f32::consts::PI, [(0.0, a.paint()), (1.0, b.paint())]),
-            (Some(c), None) => e = e.fill(c.paint()),
+            (Some(c), None) => {
+                e = e.fill(c.paint());
+                if let Some(curve) = self.motion.and_then(Motion::curve) { e = e.live_fill(glide::color(&self.slot.place(), c.paint(), curve)) }
+            }
             _ => {}
         }
         if corners != [0.0; 4] { e = if corners == [corners[0]; 4] { e.radius(corners[0]) } else { e.corners(corners) } }
@@ -90,7 +100,7 @@ impl<S> Box<S> {
             if self.clip { e = row().items_stretch().corners(corners).child(e.w_full().shrink()) }
             e = e.shadow(y, blur, c);
         }
-        if let Some(m) = self.motion { e = e.motion(m.spring()) }
+        if let Some(m) = self.motion { e = match m.curve() { Some(c) => e.opacity_motion(c).offset_motion(c).frame_motion(c), None => e.motion(m.spring()) } }
         (self.slot, e)
     }
 }

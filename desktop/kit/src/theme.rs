@@ -68,6 +68,8 @@ fn base() -> Theme { Theme::read(None, crate::BASE.text, &|n| crate::BASE.packed
 
 thread_local! { static LIVE: RefCell<Live> = RefCell::new(Live::new(base()).expect("the base icons were read by the build")); }
 
+thread_local! { static OWN: RefCell<Theme> = RefCell::new(base()); static DRESS: RefCell<String> = const { RefCell::new(String::new()) }; }
+
 thread_local! { static SCALE: Cell<f32> = const { Cell::new(1.0) }; }
 
 pub(crate) fn scale() -> f32 { SCALE.get() }
@@ -75,17 +77,36 @@ pub(crate) fn set_scale(scale: f32) { SCALE.set(scale) }
 pub(crate) fn whole(points: f32) -> f32 { (points * scale()).round() / scale() }
 
 pub fn set(source: &Source) -> Result<(), String> {
-    let next = Live::new(Theme::read(Some(&base()), source.text, &|n| source.packed(n))?)?;
+    let own = Theme::read(Some(&base()), source.text, &|n| source.packed(n))?;
+    let next = Live::new(own.clone())?;
     LIVE.with(|l| *l.borrow_mut() = next);
+    OWN.set(own);
+    DRESS.set(String::new());
     Ok(())
 }
 
-pub fn reload(path: &Path) -> Result<(), String> { swap(Theme::open(path, Some(&base()))?) }
+pub(crate) fn dress(text: &str) -> Result<bool, String> {
+    if DRESS.with(|d| *d.borrow() == text) { return Ok(false) }
+    worn(&OWN.with(|o| o.borrow().clone()), text)?;
+    DRESS.set(text.into());
+    Ok(true)
+}
+
+fn worn(own: &Theme, text: &str) -> Result<(), String> { swap(Theme::read(Some(own), text, &|n| Err(format!("no file {n}")))?) }
+
+fn change(own: Theme) -> Result<(), String> {
+    LIVE.with(|l| own.same_names(&l.borrow().theme))?;
+    worn(&own, &DRESS.with(|d| d.borrow().clone()))?;
+    OWN.set(own);
+    Ok(())
+}
+
+pub fn reload(path: &Path) -> Result<(), String> { change(Theme::open(path, Some(&base()))?) }
 
 pub(crate) fn refresh(own: Option<&Source>) -> Result<(), String> {
     let first = Path::new(crate::BASE.path);
     let base = if first.is_file() { Theme::open(first, None)? } else { base() };
-    match own { Some(own) => swap(Theme::open(Path::new(own.path), Some(&base))?), None => swap(base) }
+    change(match own { Some(own) => Theme::open(Path::new(own.path), Some(&base))?, None => base })
 }
 
 fn swap(theme: Theme) -> Result<(), String> {
@@ -112,6 +133,10 @@ pick!(Alpha, alpha, |v| v);
 impl Size { pub(crate) fn px(self) -> f32 { whole(look(|t| t.size[self.at as usize])) * f32::from(self.times) } }
 
 impl Color {
+    pub(crate) fn seen(self) -> [f32; 4] {
+        let [r, g, b, a] = look(|t| t.color[self.at as usize]).map(|c| f32::from(c) / 255.0);
+        [r, g, b, a * self.alpha.map_or(1.0, Alpha::px)]
+    }
     pub(crate) fn paint(self) -> rune::Color {
         let c = paint(look(|t| t.color[self.at as usize]));
         self.alpha.map_or(c, |a| c.alpha(c.a * a.px()))
@@ -120,9 +145,14 @@ impl Color {
 
 impl Motion {
     pub(crate) fn spring(self) -> rune::Spring {
-        let MotionLook { ms, bounce } = look(|t| t.motion[self.0 as usize]);
+        let MotionLook { ms, bounce, .. } = look(|t| t.motion[self.0 as usize]);
         rune::Spring { duration: (ms / 1000.0).max(rune::Spring::NONE.duration), bounce }
     }
+    pub(crate) fn curve(self) -> Option<rune::Curve> {
+        let MotionLook { ms, curve, .. } = look(|t| t.motion[self.0 as usize]);
+        curve.map(|[a, b, c, d]| rune::Curve::tween(ms / 1000.0, rune::Easing::cubic(a, b, c, d)))
+    }
+    pub(crate) fn plays(self) -> rune::Curve { self.curve().unwrap_or_else(|| self.spring().into()) }
 }
 
 impl Shadow {

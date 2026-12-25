@@ -1,14 +1,14 @@
-use crate::{Color, Node, Place, Style, part::{Slot, part}, theme::scale};
+use crate::{Color, Motion, Node, glide, Place, Size, Style, part::{Slot, part}, theme::scale};
 use rune::{Align, El, tok::TextStyle};
 use std::{cell::RefCell, collections::HashMap};
 
-pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool }
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion> }
 part!(Text);
 
 impl Text {
     #[track_caller]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false }
+        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None }
     }
     pub fn style(mut self, s: Style) -> Self { self.style = s; self }
     pub fn color(mut self, c: Color) -> Self { self.color = c; self }
@@ -16,13 +16,17 @@ impl Text {
     pub fn lines(mut self, most: usize) -> Self { self.lines = most; self }
     pub fn wrap(self) -> Self { self.lines(usize::MAX) }
     pub fn by_own_ink(mut self) -> Self { self.own_ink = true; self }
+    pub fn within(mut self, high: Size) -> Self { self.within = Some(high); self }
+    pub fn plain_edges(mut self) -> Self { self.plain = true; self }
+    pub fn motion(mut self, m: Motion) -> Self { self.motion = Some(m); self }
 }
 
 thread_local! { static DRAWN: RefCell<HashMap<(String, String), [f32; 4]>> = RefCell::default(); }
 
 const KEPT: usize = 512;
+const FAINT: f32 = 0.05;
 
-fn drawn(text: &str, font: TextStyle, scale: f32) -> [f32; 4] {
+pub(crate) fn drawn(text: &str, font: TextStyle, scale: f32) -> [f32; 4] {
     let key = (text.to_string(), format!("{scale} {font:?}"));
     if let Some(ink) = DRAWN.with(|d| d.borrow().get(&key).copied()) { return ink }
     let mut quads = vec![];
@@ -67,14 +71,37 @@ pub(crate) fn seat(sample: &str, font: TextStyle, even: bool) -> (TextStyle, [f3
     (font, [(wide - left - right) / 2.0 / scale, (line - top - bottom) / 2.0 / scale])
 }
 
+fn within(high: Size, font: TextStyle) -> (TextStyle, f32) {
+    let scale = scale();
+    let font = font.lh((font.line_px() * scale).round() / scale);
+    let [_, top, _, bottom] = drawn("H", font, scale).map(f32::round);
+    (font, (((high.px() * scale).round() - bottom + top) / 2.0 + FAINT).round() / scale - top / scale)
+}
+
+pub(crate) fn paint(e: El, place: &str, color: Color, motion: Option<Motion>) -> El {
+    let e = e.color(color.paint());
+    match motion { Some(m) => e.live_text_color(glide::color(place, color.paint(), m.plays())), None => e }
+}
+
 impl<S> From<Text> for Node<S> {
-    fn from(t: Text) -> Self {
+    fn from(mut t: Text) -> Self {
+        t.text = crate::level::sample(t.text);
+        let mut letters = t.text.chars();
+        t.own_ink |= letters.next().is_some_and(|c| !c.is_alphanumeric()) && letters.next().is_none();
         let font = t.style.font();
+        if let Some(high) = t.within {
+            let ((font, down), scale) = (within(high, font), scale());
+            let wide = (rune::text::measure(&t.text, &[], font, None).0 * scale).round() / scale;
+            let e = paint(rune::text(t.text).font(font).nowrap().offset(0.0, down), &t.slot.place(), t.color, t.motion);
+            let e = if t.plain { e.cache() } else { e };
+            return Node::new(t.slot.put(rune::row().items_start().w(wide).h(high.px()).paint_contained_self()).child(e));
+        }
         let (font, up) = if t.own_ink { seat(&t.text, font, true) } else { let (f, up) = seat("H", font, true); (f, [0.0, up[1]]) };
         let mut e: El = rune::text(t.text).font(font).offset(up[0], up[1]);
         e = match t.lines { 1 => e.truncate(), usize::MAX => e, n => e.max_lines(n) };
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
-        e = e.color(t.color.paint());
+        e = paint(e, &t.slot.place(), t.color, t.motion);
+        if t.plain { e = e.cache() }
         Node::new(t.slot.put(rune::col().shrink().max_w_full()).child(e.w_full()))
     }
 }

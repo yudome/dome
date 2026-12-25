@@ -1,4 +1,4 @@
-use crate::{Alpha, blame::{self, Mark}, Motion, Size, Space};
+use crate::{Alpha, blame::{self, Mark}, level::{self, Frame}, Motion, Size, Space};
 use rune::{El, Edge, SpringPair, Transition, el};
 use std::marker::PhantomData;
 
@@ -12,6 +12,7 @@ enum Span { Fixed(Size), Share(f32), Fill }
 #[derive(Default)]
 pub struct Slot {
     pub(crate) mark: Option<Mark>,
+    pub(crate) frame: Option<Frame>,
     key: Option<String>,
     name: Option<String>,
     tip: Option<String>,
@@ -23,7 +24,7 @@ pub struct Slot {
     shrink: bool,
     hidden: bool,
     alpha: Option<Alpha>,
-    shift: [Option<Space>; 2],
+    shift: [Option<(Space, f32)>; 2],
     enter: Option<(Enter, Motion)>,
 }
 
@@ -32,8 +33,9 @@ impl Slot {
     pub(crate) fn new(kind: &'static str) -> Self { Self { mark: Mark::new(kind), ..Self::default() } }
     pub(crate) fn least(mut self, width: Size) -> Self { self.least[0] = Some(width); self }
     pub(crate) fn keyed(mut self, key: String) -> Self { self.key = Some(key); self }
+    pub(crate) fn place(&self) -> String { self.key.clone().unwrap_or_else(|| self.mark.map_or_else(String::new, Mark::place)) }
     pub(crate) fn put(self, mut e: El) -> El {
-        e = blame::placed(self.mark, self.key.as_deref(), e);
+        e = level::placed(self.mark, self.key.as_deref(), self.frame, blame::placed(self.mark, self.key.as_deref(), e));
         if let Some(tip) = self.tip { e = crate::tip::watch(e, self.key.as_deref().or(self.name.as_deref()).unwrap_or(&tip), tip.clone()) }
         if let Some(k) = self.key { e = e.key(k) }
         if let Some(n) = self.name { e = e.label(n) }
@@ -47,7 +49,7 @@ impl Slot {
         if self.grow || self.shrink { e = e.shrink() }
         if self.hidden { e = e.hidden(true) }
         if let Some(a) = self.alpha { e = e.opacity(a.px()) }
-        if self.shift != [None, None] { e = e.offset(self.shift[0].map_or(0.0, Space::px), self.shift[1].map_or(0.0, Space::px)) }
+        if self.shift != [None, None] { e = e.offset(self.shift[0].map_or(0.0, |(s, way)| s.px() * way), self.shift[1].map_or(0.0, |(s, way)| s.px() * way)) }
         if let Some((enter, motion)) = self.enter {
             let t = match enter {
                 Enter::Fade => Transition::opacity(),
@@ -87,8 +89,9 @@ pub trait Part: Sized {
     fn shrink(mut self) -> Self { self.slot().shrink = true; self }
     fn hidden(mut self, hidden: bool) -> Self { self.slot().hidden = hidden; self }
     fn alpha(mut self, a: Alpha) -> Self { self.slot().alpha = Some(a); self }
-    fn shift_x(mut self, by: Space) -> Self { self.slot().shift[0] = Some(by); self }
-    fn shift_y(mut self, by: Space) -> Self { self.slot().shift[1] = Some(by); self }
+    fn shift_x(mut self, by: Space) -> Self { self.slot().shift[0] = Some((by, 1.0)); self }
+    fn shift_y(mut self, by: Space) -> Self { self.slot().shift[1] = Some((by, 1.0)); self }
+    fn shift_up(mut self, by: Space) -> Self { self.slot().shift[1] = Some((by, -1.0)); self }
     fn enter(mut self, enter: Enter, motion: Motion) -> Self { self.slot().enter = Some((enter, motion)); self }
 }
 

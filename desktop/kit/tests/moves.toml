@@ -1,0 +1,4 @@
+name = "moves"
+
+[motion]
+quick = { ms = 100, curve = [0, 0, 1, 1] }

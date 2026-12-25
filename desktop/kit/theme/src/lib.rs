@@ -7,7 +7,7 @@ pub const SECTIONS: [&str; 12] = ["font", "color", "space", "size", "radius", "l
 pub struct TextLook { pub font: String, pub size: f32, pub weight: f32, pub line: f32, pub spacing: f32, pub tabular: bool, pub italic: bool }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MotionLook { pub ms: f32, pub bounce: f32 }
+pub struct MotionLook { pub ms: f32, pub bounce: f32, pub curve: Option<[f32; 4]> }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowLook { pub y: f32, pub blur: f32, pub color: [u8; 4] }
@@ -93,6 +93,14 @@ impl<'a> Fields<'a> {
     }
     fn length(&self, key: &str, or: Option<f32>) -> Result<f32, String> {
         self.number(key, or).and_then(|n| length(&format!("{}.{key}", self.at), &Value::Float(n.into())))
+    }
+    fn curve(&self, key: &str) -> Result<Option<[f32; 4]>, String> {
+        let Some(v) = self.table.get(key) else { return Ok(None) };
+        let at = format!("{}.{key}", self.at);
+        let all = v.as_array().ok_or_else(|| format!("{at} must be four numbers"))?.iter().map(|n| number(&at, n)).collect::<Result<Vec<_>, _>>()?;
+        let curve: [f32; 4] = all.try_into().map_err(|_| format!("{at} must be four numbers"))?;
+        if [curve[0], curve[2]].iter().any(|x| !(0.0..=1.0).contains(x)) { return Err(format!("{at}: the first and third number go from 0 to 1")) }
+        Ok(Some(curve))
     }
     fn flag(&self, key: &str) -> Result<bool, String> {
         self.table.get(key).map_or(Ok(false), |v| v.as_bool().ok_or_else(|| format!("{}.{key} must be true or false", self.at)))
@@ -187,8 +195,9 @@ impl Theme {
             Ok(look)
         }).collect::<Result<_, String>>()?;
         self.motion = of("motion").iter().map(|(k, v)| {
-            let f = Fields::new(format!("motion.{k}"), v, &["ms", "bounce"])?;
-            let look = MotionLook { ms: f.length("ms", None)?, bounce: f.number("bounce", Some(0.0))? };
+            let f = Fields::new(format!("motion.{k}"), v, &["ms", "bounce", "curve"])?;
+            let look = MotionLook { ms: f.length("ms", None)?, bounce: f.number("bounce", Some(0.0))?, curve: f.curve("curve")? };
+            if look.curve.is_some() && look.bounce != 0.0 { return Err(format!("{} takes `bounce` or `curve`, not both", f.at)) }
             if look.bounce.abs() >= 1.0 { return Err(format!("{}.bounce must be between -1 and 1", f.at)) }
             Ok(look)
         }).collect::<Result<_, String>>()?;
@@ -269,6 +278,9 @@ mod tests {
         says("[new.effect]\nfog = \"fog.txt\"", "must name a .wgsl file");
         says("[new.effect]\nfog = \"gone.wgsl\"", "not there");
         says("[motion]\nquick = { ms = 10, bounce = 1 }", "between -1 and 1");
+        says("[motion]\nquick = { ms = 10, bounce = 0.2, curve = [0, 0, 1, 1] }", "not both");
+        says("[motion]\nquick = { ms = 10, curve = [0, 0, 1] }", "four numbers");
+        says("[motion]\nquick = { ms = 10, curve = [2, 0, 1, 1] }", "0 to 1");
         says("[new.color]\ntext = \"#ffffff\"", "already exists");
         says("[new.color]\nBrand = \"#ffffff\"", "a-z");
     }

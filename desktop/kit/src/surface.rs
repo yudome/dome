@@ -1,10 +1,23 @@
-use crate::{Act, act::{Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, motion, shadow, size, space};
+use crate::{Act, act::{Ask, Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, motion, shadow, size, space};
 use rune::{Tx, col, el};
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+
+type Call<S> = fn(&mut S, &str, &mut Act) -> Result<(), String>;
 
 type Draw<S> = fn(&S, &mut Ui<S>) -> Node<S>;
 
 pub(crate) const FRAME: &str = "surface-frame";
+
+pub struct Calls<S> { known: Vec<(&'static str, Ask)>, other: Option<Call<S>> }
+
+impl<S> Clone for Calls<S> { fn clone(&self) -> Self { Self { known: self.known.clone(), other: self.other } } }
+
+impl<S> Calls<S> {
+    pub fn run(&self, name: &str, s: &mut S, act: &mut Act) -> Result<(), String> {
+        if let Some((_, ask)) = self.known.iter().find(|(n, _)| *n == name) { act.ask(*ask); return Ok(()) }
+        self.other.map_or_else(|| Err(format!("nothing here is called {name}")), |f| f(s, name, act))
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen { pub name: String, pub width: f32, pub height: f32, pub scale: f32 }
@@ -20,6 +33,9 @@ impl Side {
 pub enum At { Start, Middle, End }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edges { Plain, Colored }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer { Background, Bottom, Top, Overlay }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,11 +43,12 @@ pub enum Screens { All, Focused }
 
 pub trait Surface { fn id(&self) -> &'static str; }
 
-pub struct Bar<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) side: Side, pub(crate) thick: Size, pub(crate) reserve: bool, pub(crate) layer: Layer }
+pub struct Bar<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) side: Side, pub(crate) thick: Size, pub(crate) reserve: bool, pub(crate) layer: Layer, pub(crate) side_by: Option<fn(&S) -> Side> }
 
 impl<S> Bar<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, side: Side::Top, thick: size::BAR, reserve: true, layer: Layer::Top } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, side: Side::Top, thick: size::BAR, reserve: true, layer: Layer::Top, side_by: None } }
     pub const fn side(mut self, side: Side) -> Self { self.side = side; self }
+    pub const fn side_by(mut self, f: fn(&S) -> Side) -> Self { self.side_by = Some(f); self }
     pub const fn thick(mut self, s: Size) -> Self { self.thick = s; self }
     pub const fn over_windows(mut self) -> Self { self.reserve = false; self }
     pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
@@ -89,18 +106,36 @@ pub struct Shell<S: 'static> {
     pub(crate) init: std::boxed::Box<dyn FnOnce(Remote<S>) -> S>,
     pub(crate) set: Set<S>,
     pub(crate) theme: Option<&'static Source>,
+    pub(crate) edges: Edges,
+    pub(crate) call: Option<Call<S>>,
+    pub(crate) ready: Option<std::boxed::Box<dyn FnOnce(Remote<S>)>>,
 }
 
-pub(crate) struct Set<S: 'static> { pub(crate) bars: Vec<&'static Bar<S>>, pub(crate) popups: Vec<&'static Popup<S>>, pub(crate) overlays: Vec<&'static Overlay<S>>, pub(crate) lock: Option<&'static Lock<S>>, pub(crate) news: Option<fn(&mut S, LockNews, &mut Act)> }
+pub(crate) struct Set<S: 'static> { pub(crate) bars: Vec<&'static Bar<S>>, pub(crate) popups: Vec<&'static Popup<S>>, pub(crate) overlays: Vec<&'static Overlay<S>>, pub(crate) lock: Option<&'static Lock<S>>, pub(crate) news: Option<fn(&mut S, LockNews, &mut Act)>, pub(crate) sides: RefCell<HashMap<&'static str, Side>> }
 
 impl<S> Shell<S> {
-    pub fn new(name: &'static str, init: impl FnOnce(Remote<S>) -> S + 'static) -> Self { Self { name, init: std::boxed::Box::new(init), set: Set { bars: vec![], popups: vec![], overlays: vec![], lock: None, news: None }, theme: None } }
+    pub fn new(name: &'static str, init: impl FnOnce(Remote<S>) -> S + 'static) -> Self { Self { name, init: std::boxed::Box::new(init), set: Set { bars: vec![], popups: vec![], overlays: vec![], lock: None, news: None, sides: RefCell::default() }, theme: None, edges: Edges::Plain, call: None, ready: None } }
     pub fn bar(mut self, b: &'static Bar<S>) -> Self { self.set.bars.push(b); self }
     pub fn popup(mut self, p: &'static Popup<S>) -> Self { self.set.popups.push(p); self }
     pub fn overlay(mut self, o: &'static Overlay<S>) -> Self { self.set.overlays.push(o); self }
     pub fn lock(mut self, l: &'static Lock<S>) -> Self { self.set.lock = Some(l); self }
     pub fn theme(mut self, t: &'static Source) -> Self { self.theme = Some(t); self }
+    pub fn text_edges(mut self, e: Edges) -> Self { self.edges = e; self }
+    pub fn on_call(mut self, f: Call<S>) -> Self { self.call = Some(f); self }
+    pub fn when_ready(mut self, f: impl FnOnce(Remote<S>) + 'static) -> Self { self.ready = Some(std::boxed::Box::new(f)); self }
+    pub fn name(&self) -> &'static str { self.name }
+    pub fn calls(&self) -> Calls<S> { Calls { known: self.set.names().into_iter().filter_map(|n| self.set.known(n).map(|a| (n, a))).collect(), other: self.call } }
     pub fn on_lock(mut self, f: fn(&mut S, LockNews, &mut Act)) -> Self { self.set.news = Some(f); self }
+}
+
+impl<S> Set<S> {
+    pub(crate) fn side(&self, b: &Bar<S>) -> Side { self.sides.borrow().get(b.name).copied().unwrap_or(b.side) }
+    pub(crate) fn turn(&self, s: &S) { for b in &self.bars { if let Some(f) = b.side_by { self.sides.borrow_mut().insert(b.name, f(s)); } } }
+    pub(crate) fn names(&self) -> Vec<&'static str> { self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).chain(self.lock.map(|l| l.name)).collect() }
+    pub(crate) fn known(&self, name: &str) -> Option<Ask> {
+        let floats = self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).find(|n| *n == name);
+        floats.map(Ask::Toggle).or_else(|| self.lock.filter(|l| l.name == name).map(|_| Ask::Lock))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
