@@ -16,7 +16,7 @@ pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand
     let edges = p.edges.map_or((gap, gap), |(a, b)| (a.px(), b.px()));
     let (side, item, at) = mark.map_or_else(|| {
         let side = set.bars.first().map_or(Side::Top, |b| set.side(b));
-        (side, (0.0, room(set, s, side.upright())), At::Middle)
+        (side, (0.0, room(set, s, side.upright())), p.at)
     }, |(side, item)| (side, item, p.at));
     if let Stand::Screen(x, y) = stand {
         let [left, top, _, bottom] = spare(p.framed, None);

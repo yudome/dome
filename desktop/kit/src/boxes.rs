@@ -76,7 +76,7 @@ impl<S> Box<S> {
         if self.flow == Flow::Layers {
             let mut kids = self.kids.into_iter();
             e = e.items_stretch();
-            if let Some(first) = kids.next() { e = e.child(place(row().grow(1.0), self.along, self.across).child(first.0)) }
+            if let Some(first) = kids.next() { e = e.child(place(row().grow(1.0).shrink(), self.along, self.across).child(first.0)) }
             e = e.children(kids.map(|k| place(row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)), self.along, self.across).child(k.0)));
         } else {
             e = place(e, self.along, self.across).children(self.kids.into_iter().map(|k| k.0));

@@ -389,3 +389,35 @@ fn plain_words_and_icons_follow_the_theme() {
         assert!((t..b).flat_map(|y| (l..r).map(move |x| (x, y))).any(|(x, y)| near(shot.at(x, y), [0, 0, 255])), "{key}");
     }
 }
+
+#[test]
+fn a_list_brings_the_picked_row_into_sight_and_shows_a_thumb() {
+    let rows = || Box::column().children((0..20).map(|i| Box::<Option<usize>>::row().key(format!("row-{i}")).height(size::ROW).child(Text::new(format!("Row {i}")))));
+    let mut stage = Stage::new(None, (200.0, 160.0), 1.0, move |at: &Option<usize>, _| page(Box::column().child(Scroll::down(rows()).thumb().shows(*at, size::ROW).key("list").grow())));
+    let top = |s: &Stage<Option<usize>>, k: &str| s.rect(k).map(|r| r[1]).unwrap();
+    let first = top(&stage, "row-0");
+    stage.change(|s| *s = Some(5));
+    assert_eq!(top(&stage, "row-5") + 40.0, 160.0);
+    stage.change(|s| *s = Some(4));
+    assert_eq!(top(&stage, "row-5") + 40.0, 160.0);
+    stage.change(|s| *s = Some(0));
+    assert_eq!(top(&stage, "row-0"), first);
+    let [x, y, w, h] = stage.rect("thumb").unwrap();
+    assert_eq!((x + w, y, h), (200.0, 0.0, 32.0));
+    stage.hold(x + 1.0, 10.0);
+    stage.move_to(x + 1.0, 200.0);
+    stage.release(x + 1.0, 200.0);
+    assert_eq!(top(&stage, "row-19") + 40.0, 160.0);
+}
+
+#[test]
+fn a_rich_text_keeps_its_words_and_marks_some_of_them() {
+    let run = |text: &str, bold: bool, italic: bool| kit::Run { text: text.into(), bold, italic, underline: false };
+    let mut stage = Stage::new(false, (300.0, 40.0), 2.0, move |marked: &bool, _| page(Box::row().child(Text::rich([run("See you at ", false, false), run("nine", *marked, false), run(" sharp", false, *marked)]).key("words"))));
+    let Some(plain) = stage.shot() else { return };
+    let before = stage.rect("words").unwrap();
+    stage.change(|s| *s = true);
+    let marked = stage.shot().unwrap();
+    assert_eq!(before[3], stage.rect("words").unwrap()[3]);
+    assert!((0..600).any(|x| (0..80).any(|y| plain.at(x, y) != marked.at(x, y))));
+}

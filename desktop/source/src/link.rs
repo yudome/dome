@@ -7,13 +7,14 @@ type Then = Box<dyn FnOnce(Reply) + Send>;
 
 pub enum Update<D> { Up, Down, Set(Vec<Set<D>>), Bad(String) }
 
-pub enum Order { Command { target: String, body: Value }, Call { target: String, method: String, args: Value, then: Then } }
+pub enum Order { Say(Value), Command { target: String, body: Value }, Call { target: String, method: String, args: Value, then: Then } }
 
 #[derive(Clone)]
 pub struct Link(Sender<Order>);
 
 impl Link {
     pub fn command(&self, target: &str, body: impl Into<Value>) { let _ = self.0.send(Order::Command { target: target.into(), body: body.into() }); }
+    pub fn say(&self, line: impl Into<Value>) { let _ = self.0.send(Order::Say(line.into())); }
     pub fn call(&self, target: &str, method: &str, args: impl Into<Value>, then: impl FnOnce(Reply) + Send + 'static) {
         if let Err(e) = self.0.send(Order::Call { target: target.into(), method: method.into(), args: args.into(), then: Box::new(then) }) && let Order::Call { then, .. } = e.0 { then(Err("the source is gone".into())) }
     }
@@ -39,7 +40,7 @@ impl<D: Parts> Fake<D> {
             let next = match due { Some(at) => orders.recv_timeout(at.saturating_duration_since(Instant::now())), None => orders.recv().map_err(|_| RecvTimeoutError::Disconnected) };
             match next {
                 Ok(order) => {
-                    let (name, body, then) = match order { Order::Command { target, body } => (target, body, None), Order::Call { target, method, args, then } => (format!("{target}.{method}"), args, Some(then)) };
+                    let (name, body, then) = match order { Order::Say(body) => (String::new(), body, None), Order::Command { target, body } => (target, body, None), Order::Call { target, method, args, then } => (format!("{target}.{method}"), args, Some(then)) };
                     let reply = self.answer.as_mut().map_or(Ok(Value::Null), |f| f(&mut self.data, &name, &body));
                     send(&self.data);
                     if let Some(then) = then { then(reply) }
@@ -95,6 +96,7 @@ impl Wire {
     fn order(wire: &Mutex<Self>, order: Order) {
         let mut w = wire.lock().unwrap();
         match order {
+            Order::Say(line) => { w.write(&line); }
             Order::Command { target, body } => { w.write(&json!({ "cmd": { target: body } })); }
             Order::Call { target, method, args, then } => {
                 if w.write(&json!({ "call": { "target": target, "method": method, "args": args } })) { w.waiting.push_back(then) } else { drop(w); then(Err("not connected".into())) }

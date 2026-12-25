@@ -1,16 +1,35 @@
 use crate::{Color, Motion, Node, glide, Place, Size, Style, part::{Slot, part}, theme::scale};
-use rune::{Align, El, tok::TextStyle};
+use rune::{Align, El, Span, tok::TextStyle};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 type Words = Rc<dyn Fn(u32) -> String>;
 
-pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool }
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool, runs: Vec<Span> }
 part!(Text);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Run { pub text: String, pub bold: bool, pub italic: bool, pub underline: bool }
+
+const BOLD: f32 = 700.0;
 
 impl Text {
     #[track_caller]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None, moving: None, flush: false }
+        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None, moving: None, flush: false, runs: vec![] }
+    }
+    #[track_caller]
+    pub fn rich(runs: impl IntoIterator<Item = Run>) -> Self {
+        let (mut text, mut marks) = (String::new(), vec![]);
+        for r in runs {
+            let from = text.len();
+            text.push_str(&r.text);
+            let mut span = Span::new(from, text.len());
+            if r.bold { span = span.weight(BOLD) }
+            if r.italic { span = span.italic() }
+            if r.underline { span.underline = Some(rune::Color::WHITE) }
+            if r.bold || r.italic || r.underline { marks.push(span) }
+        }
+        Self { runs: marks, ..Self::new(text) }
     }
     pub fn style(mut self, s: Style) -> Self { self.style = s; self }
     pub fn color(mut self, c: Color) -> Self { self.color = c; self }
@@ -111,13 +130,20 @@ impl<S> From<Text> for Node<S> {
             return Node::new(t.slot.put(rune::row().items_start().w(wide + left).h(high.px()).paint_contained_self()).child(e));
         }
         let (font, up) = if t.own_ink { seat(&t.text, font, true) } else { let (f, up) = seat("H", font, true); (f, [0.0, up[1]]) };
-        let mut e: El = live(rune::text(t.text).font(font)).offset(up[0], up[1]);
+        for r in &mut t.runs { if r.underline.is_some() { r.underline = Some(t.color.paint()) } }
+        let words = if t.runs.is_empty() { rune::text(t.text) } else { rune::rich(t.text, t.runs) };
+        let mut e: El = live(words.font(font)).offset(up[0], up[1]);
         e = match t.lines { 1 => e.truncate(), usize::MAX => e, n => e.max_lines(n) };
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
         e = paint(e, &t.slot.place(), t.color, t.motion);
         if t.plain { e = e.cache() }
         Node::new(t.slot.put(rune::col().shrink().max_w_full()).child(e.w_full()))
     }
+}
+
+pub(crate) fn lines(text: &str, style: Style, width: Size) -> usize {
+    let font = style.font();
+    (rune::text::measure(text, &[], font, Some(width.px())).1 / font.line_px()).round() as usize
 }
 
 const TALL: f32 = 40.0;

@@ -1,4 +1,4 @@
-use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, Stand, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Keys, Set, Spare, Turned, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, Stand, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Away, Body, FRAME, Keys, Set, Spare, Turned, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
 use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -32,7 +32,7 @@ struct Link<S: 'static>(Rc<Desk<S>>);
 impl<S> Hub<S> for Link<S> {
     fn after(&self, from: &Spot, asks: Vec<Ask>, _: &Shared<S>, tx: &mut Tx) -> bool { self.0.settle(Some(from), asks, tx); false }
     fn shift(&self, name: &str) -> Option<Turned<S>> { self.0.set.popup(name).and_then(|p| p.shift) }
-    fn far(&self, spot: &Spot, s: &S, tall: Option<f32>) -> Option<(Side, f32)> { self.0.set.far(spot.name, s, &spot.screen, tall) }
+    fn far(&self, spot: &Spot, s: &S, size: Option<(f32, f32)>) -> Option<Away> { self.0.set.far(spot.name, s, &spot.screen, size) }
     fn keys(&self, name: &str) -> Option<Keys<S>> { self.0.set.popup(name).and_then(|p| p.keys) }
     fn gone(&self, spot: &Spot) {
         self.0.live.borrow_mut().retain(|l| { let done = !l.open && l.spot == *spot; if done { l.handle.close() } !done });
@@ -153,7 +153,7 @@ impl<S: 'static> Desk<S> {
         let handle = self.app.overlay(move || {
             let desk = here::<S>().expect("the desk outlives its surfaces");
             glide::forget(&made);
-            let held = Held { state: desk.state.borrow().clone(), view: draw(&desk), spot: made.clone(), hub: Some(Rc::new(Link(desk.clone()))), body, open: !floats, gone_at: None, typing: RefCell::default(), tip: None };
+            let held = Held { state: desk.state.borrow().clone(), view: draw(&desk), spot: made.clone(), hub: Some(Rc::new(Link(desk.clone()))), body, open: !floats, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
             let watch = Rc::downgrade(&desk);
             let spec = OverlaySpec::new(name, (made.screen.width, made.screen.height), Held::draw).poll(leave).on_frame_drawn(move |run| if let Some(d) = watch.upgrade() { d.drawn(kind, &made, run) });
             (dress(spec), held)
@@ -188,7 +188,12 @@ impl<S: 'static> Desk<S> {
                 fresh
             };
             if fresh { self.place(&spot.screen.name, spot.name) }
-            if let Some(l) = self.live.borrow().iter().find(|l| l.spot == *spot && l.open) { l.handle.update_if(|h, tx| { let opens = h.gone_at.is_none() && !std::mem::replace(&mut h.open, true); if opens { h.focus_first(tx) } opens }) }
+            if let Some(l) = self.live.borrow().iter().find(|l| l.spot == *spot && l.open) { l.handle.update_if(|h, tx| {
+                let waits = !h.open && !std::mem::replace(&mut h.measured, true) && h.hub.as_ref().is_some_and(|hub| hub.far(&h.spot, h.state.get(), None).is_some());
+                if waits { return true }
+                let opens = h.gone_at.is_none() && !std::mem::replace(&mut h.open, true); if opens { h.focus_first(tx) }
+                opens
+            }) }
         }
     }
 

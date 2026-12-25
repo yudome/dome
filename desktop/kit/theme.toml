@@ -41,6 +41,9 @@ huge = 32
 panel = 12
 
 [size]
+thumb = 2
+thumb-hot = 6
+thumb-least = 12
 track = 4
 dot = 6
 knob = 16
@@ -85,6 +88,8 @@ code = { size = 13, font = "mono" }
 [motion]
 none = { ms = 0 }
 quick = { ms = 160 }
+thumb = { ms = 200, curve = [0, 0, 1, 1] }
+thumb-rest = { ms = 900 }
 smooth = { ms = 260 }
 spring = { ms = 400, bounce = 0.2 }
 

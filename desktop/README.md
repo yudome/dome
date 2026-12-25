@@ -114,9 +114,9 @@ fn main() {
 
 - Every surface must be given to the `Shell`. Names must differ.
 - `Bar`: `.side(..)`, or `.side_by(|s| ..)` when it can change while running, `.thick(..)`, `.over_windows()` to take no room, `.layer(..)`.
-- `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away from the bar, `.edges(start, end)` sets how near the sides of the screen it may come, `.still()` fades it without sliding. `.on_key(..)` hears every key while it is open, `.on_shift(..)` hears Shift go down and up, `.on_show(..)` hears it open and close. `.quiet()` takes no keys and stays when you press outside, `.beside(&OTHER)` puts it where another popup goes, and `.stands(..)` decides where it is: at its item (`Stand::Item`), in the middle of the bar (`Stand::Bar`) or free on the screen (`Stand::Screen(x, y)`). `Remote::after(time, f)` runs a change later.
+- `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away from the bar, `.edges(start, end)` sets how near the sides of the screen it may come, `.still()` fades it without sliding, `.slides(Side::Right)` brings it in from that edge of the screen without fading. `.on_key(..)` hears every key while it is open, `.on_shift(..)` hears Shift go down and up, `.on_show(..)` hears it open and close. `.quiet()` takes no keys and stays when you press outside, `.beside(&OTHER)` puts it where another popup goes, and `.stands(..)` decides where it is: at its item (`Stand::Item`), in the middle of the bar (`Stand::Bar`) or free on the screen (`Stand::Screen(x, y)`). `Remote::after(time, f)` runs a change later.
 - `Slider`: `.face(..)` draws your own slider, `.pick(..)` turns a place on it (and Shift) into a value, `.pointer_only()` leaves the keys to the popup, `.no_wheel(..)` ignores the wheel. `Press` has `.pointer_only()` too, and `.motion(..)` sets how its hover color comes and goes.
-- `Text::moving(every, f)` asks `f` for new words on every beat, without drawing the rest again.
+- `Text::moving(every, f)` asks `f` for new words on every beat, without drawing the rest again. `Text::rich(runs)` takes `Run`s that may be bold, italic or underlined. `ui.lines(text, style, width)` says how many lines a text needs.
 - `Overlay`: `.at(across, down)` picks one of nine places, `.full()` covers the screen. `.quiet()` takes no keys and does not close on a press outside. `.from_start()` opens it when the shell starts. `.on_every_screen()` shows it on all screens, otherwise it opens on the one in use.
 - Popups and overlays get a border, corners and a shadow. `.bare()` leaves them out.
 - `.width(..)` fixes the width. The height always follows what is inside.
@@ -210,11 +210,11 @@ Every part, not only `Box`, also has:
 
 | Part | Use |
 |---|---|
-| `Text::new("..")` | `.style(text::TITLE)` `.color(..)` `.lines(2)` `.wrap()` `.across(Place::Middle)`; `.within(size::ICON)` makes it exactly that high with its capitals in the middle; `.motion(..)` fades its color |
+| `Text::new("..")` | `.style(text::TITLE)` `.color(..)` `.lines(2)` `.wrap()` `.across(Place::Middle)`; `.within(size::ICON)` makes it exactly that high with its capitals in the middle; `.motion(..)` fades its color; `.from_ink()` starts it at the first letter's own edge |
 | `Icon::new(icon::SEARCH)` | `.size(..)` `.color(..)`; `Icon::glyph("..")` for a letter of the icon font; `.turned(true)` puts it upside down |
 | `Image::new(&picture)` | `.cover()` fills and cuts, `.radius(..)`. Load once with `Picture::file(path, longest_side)` and keep it in the state |
 | `Frame::new(part)` | the border, corners and shadow that popups have |
-| `Scroll::down(part)` | `Scroll::across(part)`, `.stay_at_end()`, `.fade(space::LARGE)` |
+| `Scroll::down(part)` | `Scroll::across(part)`, `.stay_at_end()`, `.fade(space::LARGE)`, `.thumb()` shows a scroll bar while it moves, `.shows(row, size::ROW)` keeps that row in sight, `.on_scroll(..)` hears how far it is |
 | `Progress::new("Name", 0.4)` | `Progress::busy("Name")` when nobody knows how long |
 | `Graph::new("Name", values)` | `.range(0.0, 1.0)` `.filled()` `.bars()` `.color(..)`; give it a `.height(..)` |
 
@@ -245,6 +245,7 @@ fn controls(s: &Mine) -> Node<Mine> {
 - The first value is a name. Screen readers say it and tests find the part by it.
 - `Press` makes anything a button: `on_press`, `on_right`, `on_middle`, `on_hover`, `on_wheel`, `on_key`. `Press::chip(name, label, on)` is the ready-made one for bars.
 - `Slider`: `.range(0.0, 100.0)`, `.step(5.0)`, `on_change` while it moves, `on_done` when it is let go.
+- `Field::select_all()` selects everything in it.
 - `Press`, `Slider`, `Switch` and `Item` take `.off(true)`.
 - `Input` shows a `Field` from your state: `.text()`, `.set("..")`, `.clear()`. `.focused()` gives it the keyboard when its surface opens.
 - Everything works with Tab, the arrows and Enter without any work from you.

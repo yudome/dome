@@ -82,7 +82,7 @@ pub use shader::Shader;
 pub use sim::{Room, simulate};
 pub use stage::{Shot, Stage};
 pub use surface::{Stand, At, Calls, Edges, Bar, Layer, Lock, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, Stroke, Surface};
-pub use words::Text;
+pub use words::{Run, Text};
 pub use theme::{Alpha, Color, Effect, Glyph, Line, Motion, Radius, Shadow, Size, Source, Space, Style};
 pub use tokens::*;
 

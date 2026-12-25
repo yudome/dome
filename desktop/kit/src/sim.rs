@@ -1,4 +1,4 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Body, FRAME, Keys, Set, Spare, Turned, spare}, text, theme, tip};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Set, Spare, Turned, spare}, text, theme, tip};
 use rune::{AppHandle, AppSpec, El, KeyEvent, Tx, el};
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
 
@@ -48,7 +48,7 @@ pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32, live: b
     let shown = shell.set.overlays.iter().filter(|o| o.from_start).map(|o| Shown { name: o.name, open: false, gone_at: None }).collect();
     let sim = Rc::new(Sim { set: shell.set, room, shown: RefCell::new(shown), locked: Cell::new(false), turned: RefCell::default() });
     let view = sim.clone();
-    let held = Held { state: Shared::new(state), view: Rc::new(move |s, ui| view.draw(s, ui)), spot: Spot { name: NAME, screen }, hub: Some(sim), body: Body::Plain, open: true, gone_at: None, typing: RefCell::default(), tip: None };
+    let held = Held { state: Shared::new(state), view: Rc::new(move |s, ui| view.draw(s, ui)), spot: Spot { name: NAME, screen }, hub: Some(sim), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
     (held, post)
 }
 
@@ -105,12 +105,12 @@ impl<S: 'static> Sim<S> {
         el().absolute(r.x, r.y).w(r.w).h(r.h).key(scope(b.name)).child(inside)
     }
 
-    fn float(&self, name: &'static str, body: Body, inside: Node<S>, free: Rect, spot: impl FnOnce((f32, f32)) -> place::Spot, spare: Spare, far: impl FnOnce(f32) -> Option<(crate::Side, f32)>, ui: &Ui<S>) -> El {
-        let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
+    fn float(&self, name: &'static str, body: Body, inside: Node<S>, free: Rect, spot: impl FnOnce((f32, f32)) -> place::Spot, spare: Spare, far: impl FnOnce((f32, f32)) -> Option<Away>, ui: &Ui<S>) -> El {
+        let (open, leaves) = self.shown.borrow().iter().find(|s| s.name == name).map_or((false, false), |s| (s.open, s.gone_at.is_some()));
         let [w, h] = ui.0.layout_size_in(&scope(name), FRAME).unwrap_or_default();
         let (x, y) = free.put(&spot((w, h)), place::around(spare, (w, h)));
         let most = place::around(spare, (free.w, free.h));
-        let far = far(h);
+        let far = far((w, h)).map(|a| if open || leaves { a } else { a.at_once() });
         self.mounted(name, el().absolute(x, y).max_w(most.0).max_h(most.1).clip_corners([0.0; 4]).child(body.wrap(inside, open, far).0))
     }
 
@@ -123,7 +123,7 @@ impl<S: 'static> Sim<S> {
         let here = ui.1;
         let scale = ui.0.env().scale;
         let screen = Screen { name: NAME.into(), width: w, height: h, scale };
-        let local = Held { state: here.state.clone(), view: here.view.clone(), spot: Spot { name: NAME, screen: screen.clone() }, hub: here.hub.clone(), body: Body::Plain, open: true, gone_at: None, typing: RefCell::default(), tip: None };
+        let local = Held { state: here.state.clone(), view: here.view.clone(), spot: Spot { name: NAME, screen: screen.clone() }, hub: here.hub.clone(), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
         let ui = &mut Ui(&mut *ui.0, &local);
         self.set.turn(s);
         let whole = Rect { x: 0.0, y: 0.0, w, h };
@@ -144,7 +144,7 @@ impl<S: 'static> Sim<S> {
                 let under = self.set.stand(name, s, &screen).under(side, p.gap);
                 let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under };
                 let inside = (p.view)(s, ui);
-                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |h| self.set.far(name, s, &screen, Some(h)), ui))
+                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
             } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {

@@ -1,4 +1,4 @@
-use crate::{Node, Screen, Surface, glide, space, surface::{Body, FRAME, Keys, Stroke, Turned}, tip::{self, Tip}};
+use crate::{Node, Screen, Size, Style, Surface, glide, space, surface::{Away, Body, FRAME, Keys, Stroke, Turned}, tip::{self, Tip}};
 use rune::{Cx, El, KeyEvent, Mods, Tx};
 use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 
@@ -68,7 +68,7 @@ pub(crate) trait Hub<S> {
     fn sweep(&self, _: f64) -> bool { false }
     fn keys(&self, _: &str) -> Option<Keys<S>> { None }
     fn shift(&self, _: &str) -> Option<Turned<S>> { None }
-    fn far(&self, _: &Spot, _: &S, _: Option<f32>) -> Option<(crate::Side, f32)> { None }
+    fn far(&self, _: &Spot, _: &S, _: Option<(f32, f32)>) -> Option<Away> { None }
     fn tip(&self, _: &Spot, _: Option<(&Tip, Option<[f32; 4]>)>) -> bool { false }
 }
 
@@ -85,6 +85,7 @@ pub(crate) struct Held<S: 'static> {
     pub(crate) body: Body,
     pub(crate) open: bool,
     pub(crate) gone_at: Option<f64>,
+    pub(crate) measured: bool,
     pub(crate) typing: RefCell<Typing>,
     pub(crate) tip: Option<Tip>,
 }
@@ -100,7 +101,7 @@ impl<S> Held<S> {
         crate::blame::end();
         glide::end(&held.spot);
         *held.typing.borrow_mut() = TYPING.with(|t| t.take());
-        let root = held.body.wrap(inside, held.open, held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), cx.layout(FRAME).map(|r| r[3])))).0;
+        let root = held.body.wrap(inside, held.open, held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), cx.layout(FRAME).map(|r| (r[2], r[3])))).map(|a| if held.open || held.gone_at.is_some() { a } else { a.at_once() })).0;
         let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
         if held.hub.as_ref().is_some_and(|h| h.tip(&held.spot, place)) { return root }
         match &held.tip {
@@ -139,6 +140,7 @@ pub struct Ui<'a, S: 'static>(pub(crate) &'a mut Cx<Held<S>>, pub(crate) &'a Hel
 impl<S> Ui<'_, S> {
     pub fn scale(&self) -> f32 { self.0.env().scale }
     pub fn screen(&self) -> &Screen { &self.1.spot.screen }
+    pub fn lines(&self, text: &str, style: Style, width: Size) -> usize { crate::words::lines(text, style, width) }
     pub fn is_open(&self, s: &impl Surface) -> bool { self.1.hub.as_ref().is_some_and(|h| h.is_open(s.id())) }
 }
 
