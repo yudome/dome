@@ -60,6 +60,7 @@ static STILL: AtomicBool = AtomicBool::new(false);
 
 pub fn still() { STILL.store(true, Relaxed) }
 
+pub fn pretends() -> bool { PRETEND.load(Relaxed) }
 pub fn pretend() { PRETEND.store(true, Relaxed) }
 
 impl<D: Parts> Source<D> {

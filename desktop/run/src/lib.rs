@@ -91,8 +91,8 @@ fn blame<S: 'static>(shell: Shell<S>, asked: &Asked) -> Result<(), String> {
     Ok(())
 }
 
-fn go<S: 'static>(shell: Shell<S>) -> Result<(), String> {
-    let asked = read(std::env::args().skip(1))?;
+fn go<S: 'static>(shell: Shell<S>, words: impl Iterator<Item = String>) -> Result<(), String> {
+    let asked = read(words)?;
     if let Way::Call(name) = &asked.way { return calls::ask(shell.name(), name) }
     if asked.way != Way::Desktop { source::pretend() }
     match &asked.way {
@@ -110,7 +110,9 @@ fn go<S: 'static>(shell: Shell<S>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn start<S: 'static>(shell: Shell<S>) { if let Err(why) = go(shell) { eprintln!("{why}"); std::process::exit(2) } }
+pub fn start<S: 'static>(shell: Shell<S>) { start_with(shell, std::env::args().skip(1)) }
+
+pub fn start_with<S: 'static>(shell: Shell<S>, words: impl Iterator<Item = String>) { if let Err(why) = go(shell, words) { eprintln!("{why}"); std::process::exit(2) } }
 
 pub fn headless<S: 'static>(shell: Shell<S>, room: Room, scale: f32) -> Stage<S> { source::pretend(); Stage::shell(shell, room, scale) }
 

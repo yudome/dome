@@ -2,15 +2,20 @@ mod agent;
 mod bar;
 mod calendar;
 mod clips;
+mod clock;
 mod data;
+mod film;
 mod github;
+mod greetd;
 mod launcher;
 mod leave;
+mod lock;
 mod look;
 mod media;
 mod net;
 mod notes;
 mod pages;
+mod pam;
 mod panel;
 mod power;
 mod rows;
@@ -25,14 +30,14 @@ mod widgets;
 
 use data::Data;
 use kit::{Act, Edges, FaceMotion, Mood, Picture, Remote, Shell};
-use source::{Link, Live, Source, json};
+use source::{Fake, Link, Live, Source, json};
 use std::{cell::RefCell, collections::{BTreeMap, HashMap}, path::Path, time::{Duration, Instant}};
 
 kit::theme!("theme.toml");
 
 struct Seen { gaze: Option<data::Gaze>, bare: bool, verdicts: BTreeMap<String, String>, changed: Option<Instant> }
 
-pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray: tray::Tray, leave: usize, launch: launcher::Launch, switch: switcher::Switch, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, notes: notes::Notes, net: net::Net, tail: tail::Tail, agent: agent::Agent, wall: wall::Wall, slot: Option<(&'static str, usize)>, waves: Option<Picture>, pictures: RefCell<HashMap<(String, u32), Option<Picture>>> }
+pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray: tray::Tray, leave: usize, guard: lock::Guard, launch: launcher::Launch, switch: switcher::Switch, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, notes: notes::Notes, net: net::Net, tail: tail::Tail, agent: agent::Agent, wall: wall::Wall, slot: Option<(&'static str, usize)>, waves: Option<Picture>, pictures: RefCell<HashMap<(String, u32), Option<Picture>>> }
 
 const ICON_PIXELS: u32 = 64;
 const PHOTO_PIXELS: u32 = 192;
@@ -40,8 +45,19 @@ const PHOTO_PIXELS: u32 = 192;
 impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
         let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
+        remote.change(lock::start);
         let link = run::follow(remote.clone(), from, |s: &mut Dome| &mut s.live, Dome::changed);
-        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { gaze: None, bare: false, verdicts: BTreeMap::new(), changed: None }, tray: tray::Tray::default(), leave: 0, launch: launcher::Launch::new(), switch: switcher::Switch::default(), graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), notes: notes::Notes::default(), net: net::Net::default(), tail: tail::Tail::default(), agent: agent::Agent::default(), wall: wall::Wall::default(), slot: None, waves: None, pictures: RefCell::default() }
+        Self::with(remote, link)
+    }
+
+    fn greeter(remote: Remote<Self>) -> Self {
+        remote.change(lock::greet);
+        let link = Source::Fake(Fake::new(Data::default())).open(|_| {});
+        Self::with(remote, link)
+    }
+
+    fn with(remote: Remote<Self>, link: Link) -> Self {
+        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { gaze: None, bare: false, verdicts: BTreeMap::new(), changed: None }, tray: tray::Tray::default(), leave: 0, guard: lock::Guard::default(), launch: launcher::Launch::new(), switch: switcher::Switch::default(), graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), notes: notes::Notes::default(), net: net::Net::default(), tail: tail::Tail::default(), agent: agent::Agent::default(), wall: wall::Wall::default(), slot: None, waves: None, pictures: RefCell::default() }
     }
 
     fn changed(&mut self, act: &mut Act) {
@@ -64,6 +80,7 @@ impl Dome {
         agent::changed(self);
         launcher::changed(self, act);
         wall::changed(self, act);
+        lock::changed(self, act);
         self.moved(act);
     }
 
@@ -104,7 +121,8 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).on_call(|s, name, act| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
+        "lock" => { lock::lock(s, false, act); Ok(()) }
         "bareBar" => { s.bare(); Ok(()) }
         "killPopups" => { act.close_all(); Ok(()) }
         "closeBarPopups" => { act.close_popups(); Ok(()) }
@@ -123,7 +141,13 @@ fn shell() -> Shell<Dome> {
 
 fn running(s: &Dome) -> bool { !s.live.data.network.speed.stage.is_empty() }
 
-fn main() { run::start(shell()) }
+fn greeter() -> Shell<Dome> { Shell::new("dome-greeter", Dome::greeter).theme(&THEMES[0]).text_edges(Edges::Colored).overlay(&lock::GREETER) }
+
+fn main() {
+    let mut words = std::env::args().skip(1).peekable();
+    let login = words.next_if_eq("greeter").is_some();
+    run::start_with(if login { greeter() } else { shell() }, words)
+}
 
 #[cfg(test)]
 mod tests {

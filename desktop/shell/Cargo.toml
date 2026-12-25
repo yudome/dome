@@ -8,3 +8,8 @@ license.workspace = true
 kit = { workspace = true }
 run = { workspace = true }
 source = { workspace = true }
+libc = "0.2"
+zeroize = "1"
+
+[build-dependencies]
+cc = "1"

@@ -8,6 +8,7 @@ const LIFT: f32 = 3.0;
 const FACE: f32 = 0.88;
 const SIGN: f32 = 0.9375;
 const SIGN_ROOM: f32 = 0.79;
+const LOCK_SIDE: f32 = 4.0;
 
 fn breadth(d: &Data, e: &Entry) -> f32 {
     let icon = d.settings.icon_size;
@@ -74,6 +75,8 @@ sans = {font}
 mono = {font}
 icon = {font}
 [color]
+lock-scrim = "{surface} {scrim}%"
+lock-red = "{urgent}"
 launch-hint = "{launch_shade}"
 background = "{surface}"
 surface = "{surface}"
@@ -122,6 +125,23 @@ scene-glow = {scene_glow}
 disabled = {disabled}
 past = {past}
 [size]
+lock-card = {lock_card}
+lock-field = {lock_field}
+lock-sign = {lock_sign}
+lock-eye = {lock_eye}
+lock-eye-box = {lock_eye_box}
+lock-dot = {lock_dot}
+lock-high = {lock_high}
+lock-caret = {lock_caret}
+lock-date = {lock_date}
+lock-note = {lock_note}
+lock-cell = {lock_cell}
+lock-icon = {lock_icon}
+lock-lit = {lock_lit}
+lock-name = {lock_name}
+lock-menu = {lock_menu}
+lock-mark = {lock_mark}
+lock-choice = {lock_choice}
 launch = {launch}
 launch-wide = {launch_wide}
 launch-grid = {launch_grid}
@@ -295,6 +315,11 @@ limit-left = {limit_left}
 tab-under = {tab_under}
 hair = {hair}
 [space]
+lock-pad = {lock_pad}
+lock-gap = {gaps}
+lock-dial = {lock_dial}
+lock-shake = {lock_shake}
+lock-inset = {lock_inset}
 launch-pad = {launch_pad}
 launch-gap = {launch_gap}
 launch-text = {launch_text}
@@ -378,6 +403,10 @@ day = {day_line}
 [shadow]
 popup = {{ y = {drop}, blur = {blur}, color = "{shade}" }}
 [text]
+lock-clock = {{ size = {lock_clock}, weight = 500, tabular = true }}
+lock-date = {{ size = {lock_date_size}, weight = 400 }}
+lock = {{ size = {lock_size}, weight = 400 }}
+lock-menu = {{ size = {lock_mark}, weight = 400 }}
 launch = {{ size = {launch_size}, weight = 400, line = {launch_line_high} }}
 launch-query = {{ size = {launch_query}, weight = 400, line = {launch_query_high} }}
 launch-small = {{ size = {launch_small}, weight = 400, line = {launch_small_high} }}
@@ -409,6 +438,11 @@ speed-arrow = {{ size = {speed_arrow_size}, weight = 400 }}
 note = {{ size = {note_size}, weight = 400, line = {note_step} }}
 headline = {{ size = {headline_size}, weight = 400 }}
 [motion]
+lock = {{ ms = {lock_ms}, curve = [0.33, 1, 0.68, 1] }}
+pop = {{ ms = {toggle}, curve = [0.3333, 2.3333, 0.6667, 1] }}
+pop-out = {{ ms = {toggle}, curve = [0.3333, 0, 0.6667, -0.6667] }}
+shake = {{ ms = {half}, curve = [0.37, 0, 0.63, 1] }}
+blink = {{ ms = 500 }}
 wall = {{ ms = {wall}, curve = [0.0, 0.0, 1.0, 1.0] }}
 turn = {{ ms = {slide}, curve = [0.455, 0.03, 0.515, 0.955] }}
 popup = {{ ms = {popup}, curve = [0.33, 1, 0.68, 1] }}
@@ -429,6 +463,10 @@ step = {{ ms = {step}, curve = [0.33, 1, 0.68, 1] }}
 letters = {{ ms = {tick} }}
 spin = {{ ms = 90 }}
 "#,
+        scrim = (s.wallpaper_scrim * 100.0).round(), lock_pad = s.launcher_padding + frame.width + frame.strip.width, lock_dial = s.gaps_out, lock_shake = s.launcher_padding / 2.0, lock_inset = LOCK_SIDE,
+        lock_card = s.lock_card_width, lock_field = s.lock_field_height, lock_sign = (s.launcher_font_size * 1.25).round(), lock_eye = s.icon_size, lock_eye_box = s.lock_field_height - 2.0 * s.gaps_in, lock_dot = (s.lock_field_height / 5.0).round(), lock_high = (s.lock_field_height / 2.0).round(), lock_caret = (s.lock_field_height / 20.0).round().max(1.0),
+        lock_date = tall(s.lock_date_size), lock_note = tall(s.launcher_font_size), lock_cell = s.lock_cell_size, lock_icon = (s.lock_cell_size * s.power_icon_size / s.power_cell_size.max(1.0)).round(), lock_lit = (s.lock_cell_size * s.power_highlight_size / s.power_cell_size.max(1.0)).round(), lock_name = tall(s.power_label_size),
+        lock_menu = s.lock_menu_row_height, lock_mark = s.lock_menu_text_size, lock_choice = s.lock_card_width - 2.0 * s.lock_menu_row_height - s.lock_menu_text_size - s.launcher_gap, lock_clock = s.lock_clock_size, lock_date_size = s.lock_date_size, lock_size = s.launcher_font_size, lock_ms = s.lock_fade_ms,
         one = wide.floor(), one_more = wide.floor() + 1.0, two = (wide + step(s.font_size)).floor(), two_more = (wide + step(s.font_size)).floor() + 1.0,
         surface = s.surface, text = s.foreground, dim = s.dim, bar = thick + edge, icon = s.icon_size, sky = s.icon_size + 4.0,
         figure_wide = (wide + step(s.font_size) + 16.0).ceil(), figure_high = line + 20.0, tray = s.tray_icon_size, tray_group = s.tray_group_size, chevron = s.icon_size + s.tray_chevron_boost, menu = s.tray_menu_width, menu_line = s.tray_menu_separator, veil = qt(&s.surface, s.wallpaper_scrim), veil_ms = s.wallpaper_scrim_ms, leave_cell = s.power_cell_size, leave_icon = s.power_icon_size, leave_lit = s.power_highlight_size, leave_name = tight(s.power_label_size), leave_size = s.power_label_size, leave_pad = s.launcher_padding, leave_gap = s.windows_label_gap, menu_side = s.gaps_out, menu_left = s.gaps_out + s.gaps_in, menu_far = 2.0 * s.app_gap - s.gaps_out - s.gaps_in, menu_gap = 2.0 * s.app_gap - s.gaps_out - 2.0 * s.gaps_in,

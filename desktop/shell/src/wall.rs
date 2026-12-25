@@ -1,7 +1,7 @@
 use crate::{Dome, alpha, look::rgb, motion};
 use kit::{Act, Box, Cell, Cells, Layer, Letters, Node, Overlay, Part, Picture, Scene, Ui};
 use source::{Source, json};
-use std::{collections::HashSet, io::Read, os::unix::net::UnixStream, sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
+use std::{collections::HashSet, io::Read, os::unix::net::UnixStream, path::Path, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}, time::Duration};
 
 pub const WALL: Overlay<Dome> = Overlay::new("wall", draw).full().quiet().layer(Layer::Bottom).on_every_screen().known_as("yudae-wallpaper-plugin").motion(motion::WALL).draws_when(|s| s.wall.turn);
 
@@ -13,7 +13,7 @@ const RETRY: Duration = Duration::from_secs(1);
 const SHEETS: [(&[u8], &str); 2] = [(include_bytes!("../assets/glyphs/ascii8.png"), include_str!("../assets/glyphs/ascii8.map")), (include_bytes!("../assets/glyphs/mono.png"), include_str!("../assets/glyphs/mono.map"))];
 
 #[derive(Default)]
-pub struct Wall { stop: Option<Arc<AtomicBool>>, tint: String, cells: Option<Cells>, kept: String, turn: u64 }
+pub struct Wall { stop: Option<Arc<AtomicBool>>, tint: String, cells: Option<Cells>, kept: String, turn: u64, frames: Arc<AtomicU64> }
 
 struct Sheet { atlas: usize, letters: Letters, known: HashSet<char>, other: char }
 
@@ -61,9 +61,9 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
     if w.stop.is_none() {
         let stop = Arc::new(AtomicBool::new(false));
         (w.stop, w.tint) = (Some(stop.clone()), tint.clone());
-        let (far, tint) = (s.far.clone(), rgb(tint));
+        let (far, tint, frames) = (s.far.clone(), rgb(tint), w.frames.clone());
         std::thread::spawn(move || while !stop.load(Relaxed) {
-            if let Err(why) = follow(&far, tint, &stop) { eprintln!("wallpaper: {why}") }
+            if let Err(why) = follow(&far, tint, &frames, &stop) { eprintln!("wallpaper: {why}") }
             std::thread::sleep(RETRY);
         });
     }
@@ -71,7 +71,7 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
     if now != w.kept { w.kept = now; if plugin.state == "settled" { keep(s) } }
 }
 
-fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, stop: &Arc<AtomicBool>) -> Result<(), String> {
+fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, frames: &AtomicU64, stop: &Arc<AtomicBool>) -> Result<(), String> {
     let Ok(mut from) = UnixStream::connect(Source::<crate::Data>::runtime_socket("yudaemond-grid.sock")) else { return Ok(()) };
     let mut now: Option<(Sheet, Cells)> = None;
     let (mut top, mut body) = ([0; HEADER], vec![]);
@@ -83,6 +83,7 @@ fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, stop: &Arc<AtomicBool>
         if new { let sheet = Sheet::new(h.atlas)?; let cells = Cells::new(sheet.letters.clone()); now = Some((sheet, cells)) }
         let Some((sheet, to)) = &now else { break };
         to.set(h.wide as u16, h.back, &cells(&body, sheet, tint));
+        frames.fetch_add(1, Relaxed);
         if new {
             let (to, stop) = (to.clone(), stop.clone());
             far.change(move |s, act| if !stop.load(Relaxed) { s.wall.cells = Some(to); s.wall.turn += 1; act.open(&WALL); keep(s) });
@@ -90,6 +91,26 @@ fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, stop: &Arc<AtomicBool>
     }
     Ok(())
 }
+
+impl Wall {
+    pub fn cells(&self) -> Option<&Cells> { self.cells.as_ref() }
+    pub fn next_frame(&self) -> impl Fn() -> bool + Send + 'static {
+        let (frames, was) = (self.frames.clone(), self.frames.load(Relaxed));
+        move || frames.load(Relaxed) != was
+    }
+}
+
+pub fn still(path: &Path, tint: Option<[u8; 3]>) -> Result<Cells, String> {
+    let all = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (top, body) = all.split_first_chunk().ok_or("the grid is too short")?;
+    let h = head(top).ok_or("the grid is not one we know")?;
+    let sheet = Sheet::new(h.atlas)?;
+    let to = Cells::new(sheet.letters.clone());
+    to.set(h.wide as u16, h.back, &cells(body.get(..h.wide * h.high * CELL).ok_or("the grid is cut short")?, &sheet, tint));
+    Ok(to)
+}
+
+pub fn scene<S: 'static>(cells: &Cells) -> Scene<S> { Scene::cells(cells).bloom(alpha::SCENE_BLOOM, alpha::SCENE_GLOW).fill() }
 
 fn keep(s: &Dome) {
     let (Some(cells), Some(plugin)) = (s.wall.cells.clone(), s.live.data.wallpaper.plugin.clone()) else { return };
@@ -104,7 +125,7 @@ fn keep(s: &Dome) {
 }
 
 fn draw(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
-    let scene = s.wall.cells.as_ref().map(|c| Scene::cells(c).bloom(alpha::SCENE_BLOOM, alpha::SCENE_GLOW).fill());
+    let scene = s.wall.cells.as_ref().map(scene);
     Box::layers().fill().children(scene).into()
 }
 

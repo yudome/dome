@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, lockscreen: Lockscreen, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -40,9 +40,15 @@ source::data! {
         launcher_grid_columns: usize, launcher_grid_rows: usize, launcher_grid_cell: f32, launcher_grid_cell_height: f32, launcher_grid_icon_size: f32, launcher_grid_label_size: f32,
         windows_grid_cell: f32, windows_row_margin: f32, windows_highlight_size: f32, windows_icon_size: f32, windows_title_size: f32, window_step_ms: u64,
         wallpaper_picker_width: f32, wallpaper_picker_padding: f32, wallpaper_preview_ratio: f32, wallpaper_ring_width: f32, wallpaper_mark_size: f32, wallpaper_backdrop_blur: f32, wallpaper_backdrop_dim: f32,
+        lock_idle_seconds: u64, lock_hour_format: String, lock_minute_format: String, lock_meridiem_format: String, lock_weekday_format: String, lock_month_format: String, lock_clock_size: f32, lock_date_size: f32, lock_card_width: f32, lock_field_height: f32, lock_cell_size: f32, lock_menu_row_height: f32, lock_menu_text_size: f32,
+        lock_fade_ms: u64, lock_handoff_ms: u64, lock_cooldown_ms: u64, lock_wrong_text: String, lock_pam_error: String, lock_unlock_hint: String, border_fallback_width: f32, border_fallback_color: String, surface_translucent: String, launcher_font_size: f32, icon_reboot: String, icon_power_off: String,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct Wallpaper { plugin: Option<Scene> }
+    pub struct Lockscreen { locked: bool, idle: bool, profile: Option<Profile> }
+    pub struct Profile { lock: Backdrop, greeter: Backdrop, users: Vec<Person>, sessions: Vec<Session> }
+    pub struct Backdrop { source: String, video: bool, #[serde(rename = "loop")] again: bool, still: f64, settle_ms: f64, curve: f64, first: String, rest: String, grid: String, live: bool }
+    pub struct Session { name: String, exec: Vec<String> }
     pub struct Scene { id: String, state: String }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
     pub struct Entry { id: String, size: f32 }
@@ -57,7 +63,7 @@ source::data! {
     pub struct Words { text: String, bold: bool, italic: bool, underline: bool }
     pub struct Action { key: String }
     pub struct Tailscale { state: String, busy: bool, service: String, tailnet: String, user: Person, peers: Vec<Peer> }
-    pub struct Person { name: String, login: String, avatar: String }
+    pub struct Person { name: String, login: String, avatar: String, home: String }
     pub struct Peer { name: String, ip: String, online: bool, #[serde(rename = "self")] own: bool }
     pub struct Calendar { month: String, year: String, weekdays: Vec<String>, rows: Vec<Vec<Day>>, meters: Vec<Meter>, hour: f32, daylight: bool }
     pub struct Day { key: String, day: i64, outside: bool, today: bool, cursor: bool }
@@ -137,7 +143,7 @@ pub fn fake() -> Fake<Data> {
                 if let Some(turn) = body["turn"].as_i64() { now.turn = turn }
                 if let Some(typed) = body["typed"].as_str() { now.intent.query = typed.into() }
             }
-            "" | "speech" | "tray" | "audio" | "media" | "notifications" => {}
+            "" | "speech" | "tray" | "lockscreen" | "audio" | "media" | "notifications" => {}
             _ => return Err(format!("nothing answers {what}")),
         }
         Ok(source::json!(null))
