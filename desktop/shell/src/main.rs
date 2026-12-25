@@ -1,6 +1,8 @@
 mod bar;
 mod data;
 mod look;
+mod panel;
+mod system;
 mod widgets;
 
 use data::Data;
@@ -12,7 +14,7 @@ kit::theme!("theme.toml");
 
 struct Seen { bare: bool, verdicts: BTreeMap<String, String>, changed: Option<Instant> }
 
-pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray_open: bool, pictures: RefCell<HashMap<String, Option<Picture>>> }
+pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray_open: bool, graph: Option<Picture>, pictures: RefCell<HashMap<String, Option<Picture>>> }
 
 const TRAY_PIXELS: u32 = 64;
 
@@ -20,7 +22,7 @@ impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
         let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
         let link = run::follow(remote, from, |s: &mut Dome| &mut s.live, Dome::changed);
-        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { bare: false, verdicts: BTreeMap::new(), changed: None }, tray_open: false, pictures: RefCell::default() }
+        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { bare: false, verdicts: BTreeMap::new(), changed: None }, tray_open: false, graph: None, pictures: RefCell::default() }
     }
 
     fn changed(&mut self, act: &mut Act) {
@@ -29,10 +31,12 @@ impl Dome {
         if let Err(why) = act.dress(&look::theme(d)) { eprintln!("{why}") }
         if self.seen.bare != d.ink.bare || self.seen.verdicts != d.ink.verdicts { self.seen = Seen { bare: d.ink.bare, verdicts: d.ink.verdicts.clone(), changed: Some(Instant::now()) } }
         self.face.feel(mood(if d.lupa.bar.is_empty() { &d.opencode.state } else { &d.lupa.bar }));
-        self.pictures.borrow_mut().retain(|path, _| d.tray.iter().any(|t| t.picture == *path));
+        self.graph = system::graph(&d.settings, &d.system.cpu);
+        self.pictures.borrow_mut().retain(|path, _| d.tray.iter().map(|t| &t.picture).chain(d.system.processes.iter().chain(&d.system.by_mem).map(|p| &p.picture)).any(|p| p == path));
     }
 
     fn picture(&self, path: &str) -> Option<Picture> {
+        if path.is_empty() { return None }
         self.pictures.borrow_mut().entry(path.into()).or_insert_with(|| Picture::file(Path::new(path), TRAY_PIXELS).map_err(|why| eprintln!("{why}")).ok()).clone()
     }
 
@@ -57,8 +61,9 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).on_call(|s, name, _| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).on_call(|s, name, act| match name {
         "bareBar" => { s.bare(); Ok(()) }
+        "killPopups" | "closeBarPopups" => { act.close_all(); Ok(()) }
         "tray" => { s.tray_open = !s.tray_open; Ok(()) }
         _ => Err(format!("nothing here is called {name}")),
     })

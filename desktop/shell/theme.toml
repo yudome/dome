@@ -9,6 +9,9 @@ icon = "GoogleSansCode Nerd Font"
 background = "#101010"
 surface = "#101010"
 raised = "#1f1f1f"
+frame-top = "#ffffff 93%"
+frame-bottom = "#ffffff 93%"
+frame-edge = "#000000"
 hover = "#2f2f2f"
 rule = "#2b2b2b"
 text = "#ffffff"
@@ -19,13 +22,29 @@ clear = "surface 0%"
 bar = 29
 icon = 13
 
+[space]
+panel = 2
+
+[line]
+frame = 2
+frame-edge = 0
+
+[radius]
+frame = 0
+
+[shadow]
+popup = { y = 14, blur = 32, color = "#000000 44%" }
+
 [text]
-value = { size = 14, weight = 400 }
+value = { size = 14, weight = 400, tabular = true }
 
 [new.color]
 inverse = "#000000"
 ink-dark = "#000000"
 ink-light = "#ffffff"
+idle = "#2f2f2f"
+free = "#3f3f3f"
+swap = "#ffffff"
 
 [new.space]
 bar-edge = 0
@@ -38,6 +57,13 @@ workspace-gap = 6
 workspace-pad = 4
 tray-gap = 10
 away = 29
+hang = 8
+side-start = 7
+side-end = 3
+panel-pad = 16
+panel-gap = 6
+viz = 6
+pair = 8
 
 [new.alpha]
 full = 1
@@ -58,8 +84,21 @@ figure-high = 32
 tray = 15
 tray-group = 15
 chevron = 14
+label = 18
+band = 30
+process = 22
+app = 20
+cpu = 276
+graph = 104
+memory = 276
+parts = 12
+parts-gap = 3
+
+[new.text]
+label = { size = 14, weight = 400 }
 
 [new.motion]
+popup = { ms = 140, curve = [0.33, 1, 0.68, 1] }
 fade = { ms = 200, curve = [0.15, 0, 0.1, 1] }
 slide = { ms = 400, curve = [0.15, 0, 0.1, 1] }
 ink = { ms = 200, curve = [0, 0, 1, 1] }
@@ -70,6 +109,7 @@ wave = { ms = 160 }
 flow = { ms = 40 }
 
 [new.effect]
+graph = "effects/graph.wgsl"
 figure = "effects/figure.wgsl"
 dots = "effects/dots.wgsl"
 flow = "effects/flow.wgsl"

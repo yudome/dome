@@ -27,25 +27,49 @@
     "trayChevronBoost": 1,
     "tailscaleWaveMs": 160,
     "powerDemo": false,
-    "iconCpu": "\uf2db",
-    "iconMemory": "\uefc5",
-    "iconChevron": "\uf053",
-    "iconBell": "\uf0f3",
-    "iconGithub": "\uf09b",
-    "iconApp": "\uf001",
-    "iconAwake": "\uf0f4",
-    "iconPowerPlug": "\udb81\udea5",
-    "iconVolumeLow": "\uf026",
-    "iconVolumeMid": "\uf027",
-    "iconVolumeHigh": "\uf028",
-    "iconWifi1": "\udb82\udd1f",
-    "iconWifi2": "\udb82\udd22",
-    "iconWifi3": "\udb82\udd25",
-    "iconWifi4": "\udb82\udd28",
-    "iconWifiOff": "\udb82\udd2d",
-    "iconEthernet": "\udb80\ude00",
-    "weatherIcon": "\udb83\udf2f",
-    "weatherLoadingIcon": "\udb86\udcf6"
+    "iconCpu": "",
+    "iconMemory": "",
+    "iconChevron": "",
+    "iconBell": "",
+    "iconGithub": "",
+    "iconApp": "",
+    "iconAwake": "",
+    "iconPowerPlug": "󰚥",
+    "iconVolumeLow": "",
+    "iconVolumeMid": "",
+    "iconVolumeHigh": "",
+    "iconWifi1": "󰤟",
+    "iconWifi2": "󰤢",
+    "iconWifi3": "󰤥",
+    "iconWifi4": "󰤨",
+    "iconWifiOff": "󰤭",
+    "iconEthernet": "󰈀",
+    "weatherIcon": "󰼯",
+    "weatherLoadingIcon": "󱣶",
+    "surfaceRaised": "#1f1f1f",
+    "gapsIn": 4,
+    "panelPadding": 12,
+    "rowHeight": 30,
+    "launcherIconSize": 20,
+    "popupFadeMs": 140,
+    "tooltipGap": 7,
+    "tooltipGapRight": 3,
+    "tooltipHang": 8,
+    "cpuTooltipWidth": 240,
+    "cpuDotPitch": 5,
+    "cpuGraphHeight": 64,
+    "cpuBarsHeight": 32,
+    "cpuIdle": "#2f2f2f",
+    "cpuTopCount": 5,
+    "cpuOverviewTitle": "Overview",
+    "topProcessTitle": "Top processes",
+    "procRowHeight": 22,
+    "memoryTooltipWidth": 240,
+    "memoryTopCount": 5,
+    "memoryVizHeight": 12,
+    "memorySeparator": 3,
+    "memoryFree": "#3f3f3f",
+    "memorySwap": "#ffffff"
   },
   "bar": {
     "position": "top",
@@ -132,7 +156,7 @@
     "slots": [
       {
         "code": 53,
-        "glyph": "\udb81\udd97"
+        "glyph": "󰖗"
       }
     ]
   },
@@ -142,7 +166,202 @@
     },
     "battery": {
       "present": false
-    }
+    },
+    "cpu": {
+      "pct": 12.4,
+      "model": "Example Processor 8000",
+      "spec": "8 threads  4.2 GHz  16 MB",
+      "cores": [
+        10,
+        40,
+        85,
+        20,
+        5,
+        60,
+        100,
+        33
+      ],
+      "graph": [
+        0,
+        37,
+        74,
+        21,
+        58,
+        5,
+        42,
+        79,
+        26,
+        63,
+        10,
+        47,
+        84,
+        31,
+        68,
+        15,
+        52,
+        89,
+        36,
+        73,
+        20,
+        57,
+        4,
+        41,
+        78,
+        25,
+        62,
+        9,
+        46,
+        83,
+        30,
+        67,
+        14,
+        51,
+        88,
+        35,
+        72,
+        19,
+        56,
+        3,
+        40,
+        77,
+        24,
+        61,
+        8,
+        45,
+        82,
+        29
+      ],
+      "lines": [
+        {
+          "label": "system",
+          "text": "3.10%"
+        },
+        {
+          "label": "user",
+          "text": "9.30%"
+        },
+        {
+          "label": "idle",
+          "text": "87.60%"
+        }
+      ]
+    },
+    "memory": {
+      "pct": 41,
+      "title": "6.4 GB of 15.6 GB",
+      "lines": [
+        {
+          "label": "used",
+          "text": "6.4 GB"
+        },
+        {
+          "label": "cached",
+          "text": "4.1 GB"
+        },
+        {
+          "label": "swap",
+          "text": "512.0 MB of 4.0 GB"
+        },
+        {
+          "label": "free",
+          "text": "4.6 GB"
+        }
+      ],
+      "parts": [
+        {
+          "kind": "used",
+          "share": 0.33
+        },
+        {
+          "kind": "cached",
+          "share": 0.2
+        },
+        {
+          "kind": "buffers",
+          "share": 0.02
+        },
+        {
+          "kind": "free",
+          "share": 0.25
+        },
+        {
+          "kind": "gap",
+          "share": 0
+        },
+        {
+          "kind": "swap",
+          "share": 0.03
+        },
+        {
+          "kind": "free",
+          "share": 0.17
+        }
+      ]
+    },
+    "processes": [
+      {
+        "pid": 100,
+        "name": "browser",
+        "valueText": "6.1%",
+        "picture": ""
+      },
+      {
+        "pid": 101,
+        "name": "compositor",
+        "valueText": "2.2%",
+        "picture": ""
+      },
+      {
+        "pid": 102,
+        "name": "a-process-with-a-very-long-name",
+        "valueText": "1.0%",
+        "picture": ""
+      },
+      {
+        "pid": 103,
+        "name": "editor",
+        "valueText": "0.4%",
+        "picture": ""
+      },
+      {
+        "pid": 104,
+        "name": "music",
+        "valueText": "0.2%",
+        "picture": ""
+      }
+    ],
+    "byMem": [
+      {
+        "pid": 100,
+        "name": "browser",
+        "valueText": "2.1 GB",
+        "picture": ""
+      },
+      {
+        "pid": 101,
+        "name": "editor",
+        "valueText": "911.0 MB",
+        "picture": ""
+      },
+      {
+        "pid": 102,
+        "name": "compositor",
+        "valueText": "240.3 MB",
+        "picture": ""
+      },
+      {
+        "pid": 103,
+        "name": "music",
+        "valueText": "180.0 MB",
+        "picture": ""
+      },
+      {
+        "pid": 104,
+        "name": "terminal",
+        "valueText": "96.4 MB",
+        "picture": ""
+      }
+    ]
   },
   "network": {
     "kind": "ethernet",
@@ -169,5 +388,24 @@
   },
   "opencode": {
     "state": "idle"
+  },
+  "screen": {
+    "border": {
+      "colors": [
+        "#eeffffff"
+      ],
+      "width": 2,
+      "strip": {
+        "color": "#ff000000",
+        "width": 0
+      }
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 48,
+      "color": "#70000000",
+      "offsetY": 14,
+      "alpha": 1
+    }
   }
 }

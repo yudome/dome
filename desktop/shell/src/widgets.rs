@@ -1,4 +1,4 @@
-use crate::{Dome, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, motion, size, space, text};
+use crate::{Dome, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, motion, size, space, system, text};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -38,8 +38,8 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
         }
         "notify" => stat("Notifications", &set.icon_bell, plain, here).into(),
         "github" => stat("Contributions", &set.icon_github, color::TEXT, here).into(),
-        "cpu" => stat("Processor", &set.icon_cpu, plain, here).into(),
-        "memory" => stat("Memory", &set.icon_memory, plain, here).into(),
+        "cpu" => stat("Processor", &set.icon_cpu, plain, here).opens(&system::CPU).into(),
+        "memory" => stat("Memory", &set.icon_memory, plain, here).opens(&system::MEMORY).into(),
         "media" => stat("Media", &set.icon_app, plain, here).into(),
         "network" => stat("Network", network(s), plain, here).into(),
         "volume" => {
