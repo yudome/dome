@@ -5,13 +5,14 @@ const LINE: f32 = 1.252;
 const TIGHT: f32 = 1.232;
 const CAP: f32 = 0.698;
 const LIFT: f32 = 3.0;
+const FACE: f32 = 0.88;
 const SIGN: f32 = 0.9375;
 const SIGN_ROOM: f32 = 0.79;
 
 fn breadth(d: &Data, e: &Entry) -> f32 {
     let icon = d.settings.icon_size;
     match e.id.as_str() {
-        "agent" => icon / 0.88,
+        "agent" => icon / FACE,
         "tailscale" => icon,
         "power" if d.battery().is_some() => 20.0,
         "weather" => (icon + 4.0) * ADVANCE,
@@ -23,6 +24,8 @@ fn breadth(d: &Data, e: &Entry) -> f32 {
 pub fn step(font: f32) -> f32 { font * ADVANCE }
 
 fn tight(font: f32) -> f32 { (font * TIGHT).ceil() }
+
+pub fn tall(font: f32) -> f32 { (font * LINE).ceil() }
 
 pub fn high(font: f32) -> f32 { (font * 0.8).ceil() + 1.0 }
 
@@ -39,6 +42,9 @@ pub fn theme(d: &Data) -> String {
     let inverse = turned(&s.foreground);
     let (frame, shade) = (&d.screen.border, &d.screen.shadow);
     let label = (s.font_size * LINE).ceil();
+    let headline = (s.font_size * s.notify_scale).round();
+    let (headline_high, note_line) = (tall(headline), tall(s.notify_app_font_size));
+    let level = |i: usize| d.github.level_ink.get(i).unwrap_or(&s.contrib_empty);
     let pad = s.panel_padding + s.gaps_in;
     let around = 2.0 * (pad + frame.width + frame.strip.width);
     let pill = s.toggle_height.unwrap_or(s.row_height - 2.0 * s.row_inset);
@@ -85,16 +91,24 @@ gone = "{text} 0.00%"
 selection = "{selection}"
 selected = "{selected}"
 muted = "{muted}"
+urgent = "{urgent}"
+level-0 = "{level_0}"
+level-1 = "{level_1}"
+level-2 = "{level_2}"
+level-3 = "{level_3}"
+level-4 = "{level_4}"
 frame-top = "{frame_top}"
 frame-bottom = "{frame_bottom}"
 frame-edge = "{strip}"
 [alpha]
 disabled = {disabled}
+past = {past}
 [size]
 bar = {bar}
 icon = {icon}
 line = {line}
 slot = {slot}
+face = {face}
 digit = {digit}
 sky = {sky}
 workspace = {one}
@@ -169,7 +183,33 @@ forecast-day = {forecast_day}
 forecast-sign = {forecast_sign}
 forecast-glyph = {forecast_glyph}
 region = {region}
+notes = {notes}
+notes-room = {notes_room}
+note = {note}
+note-line = {note_line}
+note-body = {note_body}
+note-icon = {note_icon}
+note-words = {note_words}
+note-more = {note_more}
+note-arrow = {headline_size}
+note-cut = {note_cut}
+headline = {headline}
+bell = {bell}
+empty = {empty}
+github = {github}
+contrib = {contrib}
+contrib-step = {contrib_step}
+avatar = {avatar}
+avatar-sign = {avatar_sign}
+caption = {caption}
 [space]
+notes = {gaps}
+note-side = {note_side}
+note-pad = {note_pad}
+note-gap = {note_gap}
+note-top = {note_top}
+contrib = {contrib_gap}
+hint = {hint}
 row-inset = {row_inset}
 list-gap = {list_gap}
 channel = {channel}
@@ -233,6 +273,9 @@ stat-value = {{ size = {stat_value_size}, weight = 400 }}
 forecast = {{ size = {forecast_size}, weight = 400 }}
 forecast-day = {{ size = {forecast_day_size}, weight = 400 }}
 region = {{ size = {region_size}, weight = 400 }}
+caption = {{ size = {region_size}, weight = 400 }}
+note = {{ size = {note_size}, weight = 400, line = {note_step} }}
+headline = {{ size = {headline_size}, weight = 400 }}
 [motion]
 popup = {{ ms = {popup}, curve = [0.33, 1, 0.68, 1] }}
 fade = {{ ms = {fade}, curve = [0.15, 0, 0.1, 1] }}
@@ -243,6 +286,8 @@ morph-out = {{ ms = {morph_out}, curve = [0.33, 1, 0.68, 1] }}
 settle = {{ ms = {morph}, curve = [0.33, 1, 0.68, 1] }}
 wave = {{ ms = {wave} }}
 toggle = {{ ms = {toggle}, curve = [0, 0, 1, 1] }}
+half = {{ ms = {half}, curve = [0.33, 1, 0.68, 1] }}
+toast = {{ ms = {toast}, curve = [0.65, 0, 0.35, 1] }}
 settle-on = {{ ms = {toggle}, curve = [0.33, 1, 0.68, 1] }}
 step = {{ ms = {step}, curve = [0.33, 1, 0.68, 1] }}
 letters = {{ ms = {tick} }}
@@ -269,6 +314,12 @@ letters = {{ ms = {tick} }}
         hero = hero, hero_left = (sign + s.weather_card_gap).round(), hero_base = base.round() - LIFT, hero_glyph = s.weather_hero_glyph_size, hero_number = hero - hero_top, hero_top = hero_top, hero_unit = (s.weather_hero_unit_size * LINE).floor(),
         forecast = tight(s.weather_day_temp_size), forecast_day = tight(s.weather_day_label_size), forecast_sign = tight(s.weather_day_glyph_size), forecast_glyph = s.weather_day_glyph_size, forecast_gap = s.weather_day_gap, region = s.weather_card_width * 0.4,
         place_size = s.weather_place_size, hero_size = s.weather_hero_temp_size, hero_unit_size = s.weather_hero_unit_size, stat_label_size = s.weather_hero_label_size, stat_value_size = s.weather_hero_value_size, forecast_size = s.weather_day_temp_size, forecast_day_size = s.weather_day_label_size, region_size = s.app_caption_size,
+        urgent = s.red, level_0 = level(0), level_1 = level(1), level_2 = level(2), level_3 = level(3), level_4 = level(4), past = s.notify_gone_opacity,
+        notes = s.notify_width + 2.0 * (s.notify_padding + s.gaps_in + frame.width + frame.strip.width), notes_room = s.notify_visible_rows as f32 * s.notify_row_height, note = s.notify_row_height, note_line = note_line, note_body = headline_high + 2.0 + note_line, note_icon = s.notify_slot,
+        note_words = s.notify_width - 2.0 * (s.notify_row_padding + s.notify_slot_gap) - s.notify_slot - step(headline), note_more = step(headline).ceil(), note_cut = s.font_size + s.notify_padding, headline = headline_high, headline_size = headline, bell = s.notify_bell_size, empty = s.app_title_size, note_size = s.notify_app_font_size, note_step = note_line / s.notify_app_font_size,
+        gaps = s.gaps_in, note_side = s.notify_padding + s.notify_row_padding, note_pad = s.notify_row_padding, note_gap = s.notify_slot_gap, note_top = ((s.notify_row_height - s.notify_slot) / 2.0 - s.notify_row_padding).max(0.0), half = (s.toggle_ms / 2.0).round(), toast = s.popup_slide_ms,
+        github = s.contrib_tooltip_width + around, contrib = s.contrib_cell, contrib_step = s.contrib_cell + s.contrib_gap, contrib_gap = s.contrib_gap, avatar = s.contrib_avatar, avatar_sign = (s.contrib_avatar * 0.6).round(), caption = tight(s.app_caption_size), hint = (s.app_caption_size * 0.4).round(),
+        face = (s.icon_size / FACE).ceil(),
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }
 

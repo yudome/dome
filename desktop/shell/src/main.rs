@@ -1,8 +1,10 @@
 mod bar;
 mod calendar;
 mod data;
+mod github;
 mod look;
 mod media;
+mod notes;
 mod panel;
 mod power;
 mod sound;
@@ -19,15 +21,16 @@ kit::theme!("theme.toml");
 
 struct Seen { bare: bool, verdicts: BTreeMap<String, String>, changed: Option<Instant> }
 
-pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray_open: bool, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, pictures: RefCell<HashMap<String, Option<Picture>>> }
+pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray_open: bool, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, notes: notes::Notes, pictures: RefCell<HashMap<(String, u32), Option<Picture>>> }
 
-const TRAY_PIXELS: u32 = 64;
+const ICON_PIXELS: u32 = 64;
+const PHOTO_PIXELS: u32 = 192;
 
 impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
         let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
         let link = run::follow(remote.clone(), from, |s: &mut Dome| &mut s.live, Dome::changed);
-        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { bare: false, verdicts: BTreeMap::new(), changed: None }, tray_open: false, graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), pictures: RefCell::default() }
+        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { bare: false, verdicts: BTreeMap::new(), changed: None }, tray_open: false, graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), notes: notes::Notes::default(), pictures: RefCell::default() }
     }
 
     fn changed(&mut self, act: &mut Act) {
@@ -37,11 +40,12 @@ impl Dome {
         if self.seen.bare != d.ink.bare || self.seen.verdicts != d.ink.verdicts { self.seen = Seen { bare: d.ink.bare, verdicts: d.ink.verdicts.clone(), changed: Some(Instant::now()) } }
         self.face.feel(mood(if d.lupa.bar.is_empty() { &d.opencode.state } else { &d.lupa.bar }));
         self.graph = system::graph(&d.settings, &d.system.cpu);
-        self.pictures.borrow_mut().retain(|path, _| d.tray.iter().map(|t| &t.picture).chain(d.system.processes.iter().chain(&d.system.by_mem).map(|p| &p.picture)).chain(d.audio.nodes.iter().map(|n| &n.icon)).any(|p| p == path));
+        self.pictures.borrow_mut().retain(|(path, _), _| d.tray.iter().map(|t| &t.picture).chain(d.system.processes.iter().chain(&d.system.by_mem).map(|p| &p.picture)).chain(d.audio.nodes.iter().map(|n| &n.icon)).chain(d.notifications.list.iter().map(|n| &n.picture)).chain([&d.github.avatar]).any(|p| p == path));
         sound::changed(self, act);
         media::changed(self, act);
         calendar::changed(self);
         weather::changed(self);
+        notes::changed(self, act);
         self.moved(act);
     }
 
@@ -52,9 +56,13 @@ impl Dome {
         if before != self.place && self.born.elapsed() > Duration::from_secs(1) { act.close_all() }
     }
 
-    fn picture(&self, path: &str) -> Option<Picture> {
+    fn picture(&self, path: &str) -> Option<Picture> { self.sized(path, ICON_PIXELS) }
+
+    fn photo(&self, path: &str) -> Option<Picture> { self.sized(path, PHOTO_PIXELS) }
+
+    fn sized(&self, path: &str, pixels: u32) -> Option<Picture> {
         if path.is_empty() { return None }
-        self.pictures.borrow_mut().entry(path.into()).or_insert_with(|| Picture::file(Path::new(path), TRAY_PIXELS).map_err(|why| eprintln!("{why}")).ok()).clone()
+        self.pictures.borrow_mut().entry((path.into(), pixels)).or_insert_with(|| Picture::file(Path::new(path), pixels).map_err(|why| eprintln!("{why}")).ok()).clone()
     }
 
     fn bare(&mut self) {
@@ -78,7 +86,7 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).on_call(|s, name, act| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).on_call(|s, name, act| match name {
         "bareBar" => { s.bare(); Ok(()) }
         "killPopups" | "closeBarPopups" => { act.close_all(); Ok(()) }
         "tray" => { s.tray_open = !s.tray_open; Ok(()) }

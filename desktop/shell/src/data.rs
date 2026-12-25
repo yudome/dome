@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -27,6 +27,9 @@ source::data! {
         icon_sun: String, icon_moon: String, muted: String, selection: String, selection_text: String, app_caption_size: f32,
         weather_card_width: f32, weather_card_gap: f32, weather_card_header_gap: f32, weather_hero_glyph_size: f32, weather_hero_temp_size: f32, weather_hero_unit_size: f32, weather_hero_unit_top: f32, weather_hero_label_size: f32, weather_hero_value_size: f32,
         weather_day_glyph_size: f32, weather_day_label_size: f32, weather_day_temp_size: f32, weather_day_gap: f32, weather_place_size: f32, weather_icon_left: String, weather_icon_right: String, weather_icon_add: String,
+        red: String, hints: bool, popup_slide_ms: f32, app_title_size: f32, icon_up: String, icon_down: String, icon_right: String,
+        notify_scale: f32, notify_width: f32, notify_padding: f32, notify_row_height: f32, notify_row_padding: f32, notify_slot: f32, notify_slot_gap: f32, notify_bell_size: f32, notify_app_font_size: f32, notify_visible_rows: usize, notify_gone_opacity: f32, notify_empty: String, notify_timeout: u64, notify_dismiss_key: String, notify_clear_key: String,
+        contrib_weeks: usize, contrib_cell: f32, contrib_gap: f32, contrib_tooltip_width: f32, contrib_avatar: f32, contrib_refresh_hint: String, contrib_fetch_hint: String, contrib_empty: String,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
@@ -34,7 +37,11 @@ source::data! {
     pub struct Ink { bare: bool, verdicts: BTreeMap<String, String> }
     pub struct Workspaces { ids: Vec<usize>, focused_slot: i64, versions: Vec<usize>, fullscreen: Vec<String> }
     pub struct TrayItem { key: String, id: String, title: String, picture: String, has_menu: bool, item_is_menu: bool }
-    pub struct Github { login: String }
+    pub struct Github { login: String, avatar: String, total: i64, fetched: f64, updated: String, status: String, level_ink: Vec<String>, grid: Vec<source::Value> }
+    pub struct Notifications { seq: i64, last: i64, list: Vec<Note> }
+    pub struct Note { id: i64, app_name: String, kind: String, headline: String, message: Vec<Words>, picture: String, urgent: bool, timeout: u64, gone: bool, actions: Vec<Action> }
+    pub struct Words { text: String, bold: bool, italic: bool, underline: bool }
+    pub struct Action { key: String }
     pub struct Tailscale { state: String, busy: bool }
     pub struct Calendar { month: String, year: String, weekdays: Vec<String>, rows: Vec<Vec<Day>>, meters: Vec<Meter>, hour: f32, daylight: bool }
     pub struct Day { key: String, day: i64, outside: bool, today: bool, cursor: bool }
@@ -90,7 +97,7 @@ pub fn fake() -> Fake<Data> {
             "workspaces" => d.workspaces.focused_slot = body["focus"].as_i64().ok_or("no workspace")?,
             "ink" => d.ink.bare = body["bare"] == true,
             "system" => d.system.awake = Some(Awake { mode: if d.system.awake.as_ref().is_some_and(|a| a.mode == "on") { "off" } else { "on" }.into() }),
-            "tray" | "audio" | "media" => {}
+            "" | "tray" | "audio" | "media" | "notifications" => {}
             _ => return Err(format!("nothing answers {what}")),
         }
         Ok(source::json!(null))

@@ -42,6 +42,7 @@ popup = { y = 14, blur = 32, color = "#000000 44%" }
 [text]
 value = { size = 14, weight = 400, tabular = true }
 title = { size = 16, weight = 400 }
+caption = { size = 12, weight = 400 }
 
 [new.color]
 inverse = "#000000"
@@ -63,6 +64,12 @@ dial-yellow = "#f2c14e"
 dial-cream = "#f7e3a1"
 noon = "#fdf3cf"
 dial-day = "#7cc4f0"
+urgent = "#e05252"
+level-0 = "#1f1f1f"
+level-1 = "#2b4a32"
+level-2 = "#3f7a4c"
+level-3 = "#5fb072"
+level-4 = "#7bd88f"
 
 [new.space]
 bar-edge = 0
@@ -107,13 +114,24 @@ dial-side = 7
 place-gap = 12
 hero-top = 23
 forecast = 10
+notes = 4
+note-side = 18
+note-pad = 3
+note-gap = 13
+note-top = 5
+note-rows = 2
+contrib = 3
+github = 6
+hint = 5
 
 [new.alpha]
 full = 1
+past = 0.55
 
 [new.size]
 line = 13
 slot = 15
+face = 15
 digit = 13
 unit = 1
 sky = 17
@@ -190,6 +208,26 @@ forecast-day = 15
 forecast-sign = 37
 forecast-glyph = 30
 region = 188
+notes = 392
+notes-room = 240
+note = 48
+note-line = 18
+note-body = 43
+note-icon = 33
+note-words = 274
+note-more = 11
+note-arrow = 18
+note-cut = 29
+headline = 23
+bell = 30
+empty = 22
+urgent = 2
+github = 276
+contrib = 10
+contrib-step = 13
+avatar = 24
+avatar-sign = 14
+caption = 15
 
 [new.text]
 label = { size = 14, weight = 400 }
@@ -207,6 +245,8 @@ stat-value = { size = 19, weight = 400 }
 forecast = { size = 17, weight = 400 }
 forecast-day = { size = 12, weight = 400 }
 region = { size = 12, weight = 400 }
+note = { size = 14, weight = 400, line = 1.2857 }
+headline = { size = 18, weight = 400 }
 
 [new.line]
 art = 1
@@ -224,6 +264,8 @@ wave = { ms = 160 }
 flow = { ms = 40 }
 toggle = { ms = 160, curve = [0, 0, 1, 1] }
 settle-on = { ms = 160, curve = [0.33, 1, 0.68, 1] }
+half = { ms = 80, curve = [0.33, 1, 0.68, 1] }
+toast = { ms = 400, curve = [0.65, 0, 0.35, 1] }
 step = { ms = 120, curve = [0.33, 1, 0.68, 1] }
 letters = { ms = 80 }
 

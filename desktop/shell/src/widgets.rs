@@ -1,4 +1,4 @@
-use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, media, motion, power, size, sound, space, system, text, weather};
+use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, notes, power, size, sound, space, system, text, weather};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -36,8 +36,8 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
             let glyph = sky.map_or(&set.weather_loading_icon, |w| if w.glyph.is_empty() { &set.weather_icon } else { &w.glyph });
             slot("Weather", Icon::glyph(glyph.as_str()).size(size::SKY).color(plain).motion(here.fade).key("weather icon")).opens(&weather::WEATHER).into()
         }
-        "notify" => stat("Notifications", &set.icon_bell, plain, here).into(),
-        "github" => stat("Contributions", &set.icon_github, color::TEXT, here).into(),
+        "notify" => stat("Notifications", &set.icon_bell, plain, here).opens(&notes::NOTES).into(),
+        "github" => stat("Contributions", &set.icon_github, color::TEXT, here).opens(&github::GITHUB).into(),
         "cpu" => stat("Processor", &set.icon_cpu, plain, here).opens(&system::CPU).into(),
         "memory" => stat("Memory", &set.icon_memory, plain, here).opens(&system::MEMORY).into(),
         "media" => stat("Media", &set.icon_app, plain, here).opens(&media::MEDIA).into(),
@@ -56,7 +56,7 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
                 slot("Power", if way == 0.0 || here.covered { flow.values([0.0; 4]) } else { flow.beat(motion::FLOW) }).opens(&power::POWER).into()
             }
         },
-        "agent" => slot("Lupa", Face::new(&s.face, &skin(s)).paused(here.covered).width(size::SLOT).height(size::ICON)).into(),
+        "agent" => slot("Lupa", Face::new(&s.face, &skin(s)).paused(here.covered).width(size::FACE).height(size::ICON)).into(),
         "tray" => tray(s, here),
         "spacer" => Box::row().width(size::UNIT.times(if e.size > 0.0 { e.size as u16 } else { 12 })).into(),
         _ => return None,

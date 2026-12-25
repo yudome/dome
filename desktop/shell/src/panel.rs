@@ -5,14 +5,14 @@ pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Do
     Popup::new(name, view).width(width).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
 }
 
-fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }
+pub fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }
 
 fn seat(s: &Dome, name: &str) -> Stand {
     let id = match name { "calendar" => "clock", "notifications" => "notify", other => other };
     if s.live.data.bar.center.iter().any(|e| e.id == id) { Stand::Bar } else { Stand::Item }
 }
 
-fn free(s: &Dome) -> (At, At) {
+pub fn free(s: &Dome) -> (At, At) {
     let at = &s.live.data.settings.popup_pos;
     (if at.contains("left") { At::Start } else if at.contains("right") { At::End } else { At::Middle }, if at.contains("bottom") { At::End } else { At::Start })
 }
