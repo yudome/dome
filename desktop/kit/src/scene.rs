@@ -1,5 +1,5 @@
-use crate::{Alpha, Color, Effect, Node, Part, Picture, Shader, effect, part::{Slot, part}, text, words};
-use rune::Pixels;
+use crate::{Alpha, Color, Effect, Node, Part, Picture, Shader, effect, part::{Slot, el, part}, text, words};
+use rune::{El, Pixels};
 use std::{collections::HashMap, sync::Arc};
 
 struct Sheet { picture: Picture, across: u32, down: u32, places: HashMap<char, u32> }
@@ -109,6 +109,8 @@ mod tests {
     }
 }
 
+const ROOM: (f32, f32) = (0.75, 0.5);
+
 pub struct Scene<S> { slot: Slot, inside: Node<S>, tint: Option<Color> }
 part!(Scene<S>);
 
@@ -127,7 +129,14 @@ impl<S: 'static> Scene<S> {
     pub fn bloom(self, strength: Alpha, above: Alpha) -> Self {
         if strength.px() <= 0.0 { return self }
         let scene = self.inside.0;
-        let glow = (0..5).fold(Node::<S>::new(scene.clone()), |n, stage| Shader::over(effect::BLOOM, n).values([strength.px(), above.px(), stage as f32, 0.0]).fill().into());
+        let pass = |stage: u8, inside: El| {
+            let n: Node<S> = Shader::over(effect::BLOOM, Node::<S>::new(inside)).values([strength.px(), above.px(), f32::from(stage), 0.0]).fill().into();
+            n.0
+        };
+        let corner = |e: El, wide: f32, high: f32| el().pin(Some(0.0), None, Some(0.0), None).w_frac(wide).h_frac(high).child(e);
+        let half = corner(scene.clone(), 1.0 / ROOM.0, 1.0 / ROOM.1).origin(0.0, 0.0).scale(0.5);
+        let spread = (0..4).fold(el().w_full().h_full().clip_corners([0.0; 4]).child(half), |inside, stage| pass(stage, inside));
+        let glow = Node::<S>::new(pass(4, corner(spread, ROOM.0, ROOM.1)));
         Self { inside: crate::Box::layers().fill().child(Node::new(scene)).child(glow).into(), ..self }
     }
 }

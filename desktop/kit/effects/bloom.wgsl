@@ -1,18 +1,19 @@
 fn at(p: vec2<f32>) -> vec3<f32> { return rune_sample_srgb(p / u_rune.pixel_size).rgb; }
 
-fn lit(p: vec2<f32>) -> vec3<f32> {
-    let c = at(clamp(p, vec2<f32>(0.5), u_rune.pixel_size - vec2<f32>(0.5)));
-    return c * smoothstep(u_rune.params[0].y, 1.0, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
-}
-
-fn near_room() -> vec2<f32> { return max(floor(u_rune.pixel_size * 0.5), vec2<f32>(1.0)); }
-fn far_room() -> vec2<f32> { return max(floor(u_rune.pixel_size * 0.25), vec2<f32>(1.0)); }
+fn whole() -> vec2<f32> { return round(select(u_rune.pixel_size / vec2<f32>(0.75, 0.5), u_rune.pixel_size, u_rune.params[0].z > 3.5)); }
+fn near_room() -> vec2<f32> { return max(floor(whole() * 0.5), vec2<f32>(1.0)); }
+fn far_room() -> vec2<f32> { return max(floor(whole() * 0.25), vec2<f32>(1.0)); }
 fn near(p: vec2<f32>) -> vec3<f32> { return at(clamp(p, vec2<f32>(0.5), near_room() - vec2<f32>(0.5))); }
 fn far(p: vec2<f32>) -> vec3<f32> { return at(vec2<f32>(near_room().x, 0.0) + clamp(p, vec2<f32>(0.5), far_room() - vec2<f32>(0.5))); }
 
+fn lit(p: vec2<f32>) -> vec3<f32> {
+    let c = near(p);
+    return c * smoothstep(u_rune.params[0].y, 1.0, dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
+}
+
 fn read(stage: i32, p: vec2<f32>, i: f32) -> vec3<f32> {
     switch stage {
-        case 0: { return lit(p * 2.0 + vec2<f32>(i * 2.0, 0.0)); }
+        case 0: { return lit(p + vec2<f32>(i, 0.0)); }
         case 1: { return near(p + vec2<f32>(0.0, i)); }
         case 2: { return near(p * 2.0 + vec2<f32>(i * 2.0, 0.0)); }
         default: { return far(p + vec2<f32>(0.0, i)); }

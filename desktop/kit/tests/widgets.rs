@@ -219,6 +219,20 @@ fn a_scene_draws_letters_colors_and_bloom() {
 }
 
 #[test]
+fn a_glow_covers_the_whole_scene_and_keeps_few_screens_of_memory() {
+    let cells = Cells::new(Letters::drawn(" #").unwrap());
+    cells.set(40, [0; 3], &[Cell { letter: '#', ink: [255; 3], back: None }; 40 * 12]);
+    let stage = |strength| { let cells = cells.clone(); Stage::new((), (1280.0, 768.0), 1.0, move |_, _| Scene::cells(&cells).bloom(strength, alpha::NONE).fill().into()) };
+    let (mut lit, mut plain) = (stage(alpha::GHOST), stage(alpha::NONE));
+    let screens = lit.layers().unwrap();
+    assert!(screens < 8.0, "{screens}");
+    let (lit, plain) = (lit.shot().unwrap(), plain.shot().unwrap());
+    let light = |shot: &kit::Shot, x: u32, y: u32| (y..y + 384).step_by(3).flat_map(|y| (x..x + 640).step_by(3).map(move |x| (x, y))).map(|(x, y)| u64::from(shot.at(x, y)[1])).sum::<u64>();
+    let more = [(0, 0), (640, 0), (0, 384), (640, 384)].map(|(x, y)| light(&lit, x, y) - light(&plain, x, y));
+    assert!(more[0] > 0 && more.iter().all(|m| m.abs_diff(more[0]) < more[0] / 10), "{more:?}");
+}
+
+#[test]
 fn a_picture_turns_into_letters() {
     let letters = Letters::drawn(" .:-=+*#%@").unwrap();
     let mut s = Stage::new((), (200.0, 200.0), 1.0, move |_, _| Box::row().fill().child(Scene::new(Box::column().fill().child(Box::row().height_share(0.5).color(color::TEXT)).child(Box::row().height_share(0.5).color(color::BACKGROUND))).ascii(&letters, 10).fill()).into());

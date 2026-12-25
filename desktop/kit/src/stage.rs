@@ -142,6 +142,11 @@ impl<S: 'static> Stage<S> {
         all.sort_by(f64::total_cmp);
         Some(all[times / 2])
     }
+    pub fn layers(&mut self) -> Option<f32> {
+        self.shot()?;
+        let kept = self.gear.as_ref()?.renderer.layer_surface_pools().total().allocated_bytes;
+        Some(kept as f32 / (self.size.0 * self.size.1 * self.scale * self.scale * 4.0))
+    }
     fn again(&mut self) { self.run.invalidate(); self.run.frame(0.0); }
     pub fn blame(&mut self, watch: Duration) -> Option<Vec<Cost>> {
         const BUILDS: usize = 20;
