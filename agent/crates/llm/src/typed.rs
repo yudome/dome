@@ -62,7 +62,7 @@ mod tests {
         let has = |n: &str| [Spec { name: n.into(), desc: String::new(), schema: json!({"type": "object"}) }];
         let of = |tools: &[Spec]| read(r#"{"say":"it's \"on\""}"#, tools, 1).unwrap();
         assert_eq!(of(&has(SAY)).calls[0].args["text"], "it's \"on\"");
-        assert_eq!(of(&has(code::NAME)).calls[0].args["code"], r#"await tools.say({"about":"asked_for","text":"it's \"on\""})"#);
+        assert_eq!(of(&has(code::NAME)).calls[0].args["code"], r#"await tools.say({"text":"it's \"on\"","about":"asked_for"})"#);
         assert_eq!(of(&has("open")).text, "it's \"on\"");
     }
 }
