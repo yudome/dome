@@ -210,7 +210,10 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
 }
 
 pub fn lock(s: &mut Dome, idle: bool, act: &mut Act) {
-    if s.guard.on { return }
+    if s.guard.on {
+        if s.guard.mode == Mode::Open { begin(s, !idle, act) }
+        return;
+    }
     act.close_all();
     begin(s, !idle, act);
     mark(true);
@@ -244,7 +247,8 @@ const WIDEST: u32 = 3840;
 
 pub fn news(s: &mut Dome, news: LockNews, act: &mut Act) {
     match news {
-        LockNews::Locked => if !s.guard.on { begin(s, true, act) },
+        LockNews::Locked if !s.guard.on => begin(s, true, act),
+        LockNews::Locked => if s.guard.mode == Mode::Open { act.unlock() },
         LockNews::Unlocked => gone(s),
         LockNews::Refused(why) => {
             eprintln!("lock: {why}");
@@ -255,6 +259,8 @@ pub fn news(s: &mut Dome, news: LockNews, act: &mut Act) {
 }
 
 fn gone(s: &mut Dome) {
+    mark(false);
+    s.link.command("lockscreen", json!({ "unlock": true }));
     s.guard.reset(true);
     s.guard.on = false;
     s.guard.back = Back::Plain;
@@ -310,14 +316,13 @@ fn open(s: &mut Dome, act: &mut Act) {
         if let Err(why) = door.enter(&command) { eprintln!("greeter: {why}"); s.guard.reset(true); s.guard.note.clone_from(&s.live.data.settings.lock_pam_error); return rest(s) }
         return act.quit();
     }
-    mark(false);
-    s.link.command("lockscreen", json!({ "unlock": true }));
     if s.live.data.wallpaper.plugin.is_none() { return act.unlock() }
+    let turn = s.guard.turn;
     let (drew, far, most) = (s.wall.next_frame(), s.far.clone(), Duration::from_millis(s.live.data.settings.lock_handoff_ms));
     std::thread::spawn(move || {
         let from = Instant::now();
         while !drew() && from.elapsed() < most { std::thread::sleep(LOOK) }
-        far.change(|_, act| act.unlock());
+        far.change(move |s, act| if s.guard.turn == turn { act.unlock() });
     });
 }
 
@@ -477,6 +482,17 @@ mod tests {
         assert!(s.wait(LONG, |s| s.guard.mode == Mode::Open));
         assert!(s.wait(LONG, |s| !s.guard.on));
         assert!(s.state().guard.word.is_empty());
+    }
+
+    #[test]
+    fn asking_to_lock_while_it_opens_keeps_it_locked() {
+        let mut s = locked();
+        s.type_text("right");
+        s.key(Key::Enter);
+        assert!(s.wait(LONG, |s| s.guard.mode == Mode::Open));
+        s.act(|s, act| lock(s, false, act));
+        assert!(!s.wait(Duration::from_secs(1), |s| !s.guard.on));
+        assert!(s.state().guard.mode == Mode::Idle);
     }
 
     #[test]
