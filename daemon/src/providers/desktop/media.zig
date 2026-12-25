@@ -455,6 +455,8 @@ test "a player on the bus is read and controlled over one connection" {
 	media.bus.address = "unix:path=" ++ socket;
 	defer {
 		media.bus.close();
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
 		media.scratch.deinit();
 		for ([_][]u8{ media.name, media.title, media.artist, media.album, media.art, media.signature }) |text| allocator.free(text);
 		allocator.destroy(media);
