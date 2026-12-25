@@ -1,0 +1,15 @@
+[package]
+name = "kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+blame = []
+
+[dependencies]
+rune = { workspace = true }
+rune-wgsl = { workspace = true }
+rune-fs-watch = { workspace = true }
+kit-theme = { workspace = true }
+kit-macro = { workspace = true }

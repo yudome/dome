@@ -1,0 +1,104 @@
+name = "dark"
+
+[font]
+sans = "Inter"
+mono = "monospace"
+icon = "JetBrainsMono Nerd Font"
+
+[color]
+background = "#101010"
+surface = "#101010"
+raised = "#1f1f1f"
+hover = "#2f2f2f"
+pressed = "#3a3a3a"
+rule = "#2b2b2b"
+text = "#ffffff"
+muted = "text 70%"
+dim = "#3f3f3f"
+clear = "#000000 0%"
+accent = "#6ea8fe"
+on-accent = "#101010"
+danger = "#e05252"
+warning = "#e0b24f"
+good = "#6cc48a"
+frame-top = "#4a4a4a"
+frame-bottom = "rule"
+focus = "accent"
+caret = "text"
+selection = "accent 45%"
+shade = "#000000 50%"
+
+[space]
+none = 0
+hair = 2
+tiny = 4
+small = 8
+medium = 12
+large = 16
+huge = 32
+panel = 12
+
+[size]
+track = 4
+dot = 6
+knob = 16
+icon = 16
+icon-large = 24
+control = 32
+bar = 32
+row = 40
+tile = 96
+field = 240
+panel = 360
+window = 720
+
+[radius]
+none = 0
+small = 4
+medium = 8
+large = 14
+frame = 12
+round = 999
+
+[line]
+hair = 1
+thick = 2
+frame = 1
+
+[alpha]
+disabled = 0.4
+ghost = 0.7
+none = 0
+
+[text]
+caption = { size = 11, weight = 500 }
+body = { size = 13, weight = 450 }
+value = { size = 13, weight = 500, tabular = true }
+heading = { size = 15, weight = 600 }
+title = { size = 20, weight = 650 }
+code = { size = 13, font = "mono" }
+
+[motion]
+none = { ms = 0 }
+quick = { ms = 160 }
+smooth = { ms = 260 }
+spring = { ms = 400, bounce = 0.2 }
+
+[shadow]
+card = { y = 2, blur = 8, color = "shade" }
+popup = { y = 8, blur = 24, color = "shade" }
+
+[icon]
+search = "icons/search.svg"
+close = "icons/close.svg"
+check = "icons/check.svg"
+right = "icons/right.svg"
+down = "icons/down.svg"
+
+[effect]
+dusk = "effects/dusk.wgsl"
+busy = "effects/busy.wgsl"
+cells = "effects/cells.wgsl"
+ascii = "effects/ascii.wgsl"
+bloom = "effects/bloom.wgsl"
+tint = "effects/tint.wgsl"

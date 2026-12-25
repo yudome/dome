@@ -1,0 +1,148 @@
+use crate::{Act, act::{Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, motion, shadow, size, space};
+use rune::{Tx, col, el};
+use std::sync::Arc;
+
+type Draw<S> = fn(&S, &mut Ui<S>) -> Node<S>;
+
+pub(crate) const FRAME: &str = "surface-frame";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen { pub name: String, pub width: f32, pub height: f32, pub scale: f32 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side { Top, Bottom, Left, Right }
+
+impl Side {
+    pub(crate) fn upright(self) -> bool { matches!(self, Side::Left | Side::Right) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At { Start, Middle, End }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer { Background, Bottom, Top, Overlay }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screens { All, Focused }
+
+pub trait Surface { fn id(&self) -> &'static str; }
+
+pub struct Bar<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) side: Side, pub(crate) thick: Size, pub(crate) reserve: bool, pub(crate) layer: Layer }
+
+impl<S> Bar<S> {
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, side: Side::Top, thick: size::BAR, reserve: true, layer: Layer::Top } }
+    pub const fn side(mut self, side: Side) -> Self { self.side = side; self }
+    pub const fn thick(mut self, s: Size) -> Self { self.thick = s; self }
+    pub const fn over_windows(mut self) -> Self { self.reserve = false; self }
+    pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
+}
+
+pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool }
+
+impl<S> Popup<S> {
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true } }
+    pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
+    pub const fn at(mut self, at: At) -> Self { self.at = at; self }
+    pub const fn gap(mut self, s: Space) -> Self { self.gap = s; self }
+    pub const fn motion(mut self, m: Motion) -> Self { self.motion = m; self }
+    pub const fn bare(mut self) -> Self { self.framed = false; self }
+}
+
+pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool }
+
+impl<S> Overlay<S> {
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false } }
+    pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
+    pub const fn at(mut self, x: At, y: At) -> Self { self.x = x; self.y = y; self }
+    pub const fn full(mut self) -> Self { self.full = true; self.framed = false; self }
+    pub const fn gap(mut self, s: Space) -> Self { self.gap = s; self }
+    pub const fn motion(mut self, m: Motion) -> Self { self.motion = m; self }
+    pub const fn bare(mut self) -> Self { self.framed = false; self }
+    pub const fn quiet(mut self) -> Self { self.quiet = true; self }
+    pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
+    pub const fn on_every_screen(mut self) -> Self { self.screens = Screens::All; self }
+    pub(crate) fn body(&self) -> Body {
+        if self.full { return Body::Full(self.motion) }
+        Body::Float { width: self.width, framed: self.framed, motion: self.motion, from: match self.y { At::Start => Some(Side::Top), At::End => Some(Side::Bottom), At::Middle => None } }
+    }
+    pub const fn from_start(mut self) -> Self { self.from_start = true; self }
+}
+
+pub struct Lock<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S> }
+
+impl<S> Lock<S> { pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view } } }
+
+impl<S> Surface for Popup<S> { fn id(&self) -> &'static str { self.name } }
+impl<S> Surface for Overlay<S> { fn id(&self) -> &'static str { self.name } }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockNews { Locked, Unlocked, Refused(String), Lost }
+
+pub struct Remote<S>(pub(crate) Arc<dyn Fn(Change<S>) + Send + Sync>);
+
+impl<S> Clone for Remote<S> { fn clone(&self) -> Self { Self(self.0.clone()) } }
+
+impl<S> Remote<S> { pub fn change(&self, f: impl FnOnce(&mut S, &mut Act) + Send + 'static) { (self.0)(std::boxed::Box::new(f)) } }
+
+pub struct Shell<S: 'static> {
+    pub(crate) name: &'static str,
+    pub(crate) init: std::boxed::Box<dyn FnOnce(Remote<S>) -> S>,
+    pub(crate) set: Set<S>,
+    pub(crate) theme: Option<&'static Source>,
+}
+
+pub(crate) struct Set<S: 'static> { pub(crate) bars: Vec<&'static Bar<S>>, pub(crate) popups: Vec<&'static Popup<S>>, pub(crate) overlays: Vec<&'static Overlay<S>>, pub(crate) lock: Option<&'static Lock<S>>, pub(crate) news: Option<fn(&mut S, LockNews, &mut Act)> }
+
+impl<S> Shell<S> {
+    pub fn new(name: &'static str, init: impl FnOnce(Remote<S>) -> S + 'static) -> Self { Self { name, init: std::boxed::Box::new(init), set: Set { bars: vec![], popups: vec![], overlays: vec![], lock: None, news: None }, theme: None } }
+    pub fn bar(mut self, b: &'static Bar<S>) -> Self { self.set.bars.push(b); self }
+    pub fn popup(mut self, p: &'static Popup<S>) -> Self { self.set.popups.push(p); self }
+    pub fn overlay(mut self, o: &'static Overlay<S>) -> Self { self.set.overlays.push(o); self }
+    pub fn lock(mut self, l: &'static Lock<S>) -> Self { self.set.lock = Some(l); self }
+    pub fn theme(mut self, t: &'static Source) -> Self { self.theme = Some(t); self }
+    pub fn on_lock(mut self, f: fn(&mut S, LockNews, &mut Act)) -> Self { self.set.news = Some(f); self }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Body { Plain, Lock, Full(Motion), Float { width: Option<Size>, framed: bool, motion: Motion, from: Option<Side> } }
+
+pub(crate) fn bleed(framed: bool) -> f32 { if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + blur).ceil() } else { 0.0 } }
+
+impl Body {
+    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool) -> Node<S> {
+        let seen = if open { 1.0 } else { 0.0 };
+        match self {
+            Body::Plain => inside,
+            Body::Lock => Node::new(el().w_full().h_full().on_background_press(|h: &mut Held<S>, tx: &mut Tx| h.focus_first(tx)).child(inside.0)),
+            Body::Full(motion) => Node::new(el().key(FRAME).w_full().h_full().opacity(seen).motion(motion.spring()).child(inside.0)),
+            Body::Float { width, framed, motion, from } => {
+                let away = if open { 0.0 } else { space::MEDIUM.px() };
+                let (x, y) = match from { Some(Side::Top) => (0.0, -away), Some(Side::Bottom) => (0.0, away), Some(Side::Left) => (-away, 0.0), Some(Side::Right) => (away, 0.0), None => (0.0, 0.0) };
+                let mut e = col().items_stretch().key(FRAME).hit().shrink().opacity(seen).offset(x, y).motion(motion.spring());
+                if let Some(w) = width { e = e.w(w.px()) }
+                let inside = if framed { Frame::new(inside).into() } else { inside };
+                Node::new(el().items_start().padding(bleed(framed)).child(e.child(inside.0)))
+            }
+        }
+    }
+}
+
+pub(crate) fn along(at: At, (start, long): (f32, f32), own: f32, room: f32, edge: f32) -> f32 {
+    let wish = match at { At::Start => start, At::Middle => start + (long - own) / 2.0, At::End => start + long - own };
+    wish.min(room - own - edge).max(edge).round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{At, along};
+
+    #[test]
+    fn a_popup_sits_by_its_item_and_stays_on_screen() {
+        assert_eq!(along(At::Middle, (500.0, 40.0), 200.0, 1000.0, 8.0), 420.0);
+        assert_eq!(along(At::Start, (500.0, 40.0), 200.0, 1000.0, 8.0), 500.0);
+        assert_eq!(along(At::End, (500.0, 40.0), 200.0, 1000.0, 8.0), 340.0);
+        assert_eq!(along(At::Middle, (4.0, 40.0), 200.0, 1000.0, 8.0), 8.0);
+        assert_eq!(along(At::Middle, (960.0, 40.0), 200.0, 1000.0, 8.0), 792.0);
+        assert_eq!(along(At::Middle, (0.0, 40.0), 1200.0, 1000.0, 8.0), 8.0);
+    }
+}

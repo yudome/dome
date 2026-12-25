@@ -1,0 +1,355 @@
+use crate::{At, Bar, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Set, bleed}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, Key, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
+use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+
+pub type Focused = fn() -> Option<String>;
+
+thread_local! { static HERE: RefCell<Option<Rc<dyn Any>>> = const { RefCell::new(None) }; }
+
+fn here<S: 'static>() -> Option<Rc<Desk<S>>> { HERE.with(|h| h.borrow().clone()).and_then(|d| d.downcast().ok()) }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { Bar, Popup, Overlay, Lock, Tip }
+
+struct Live<S: 'static> { kind: Kind, spot: Spot, handle: OverlayHandle<Held<S>>, open: bool, size: (f32, f32), hole: [f32; 4] }
+
+struct Desk<S: 'static> {
+    app: AppHandle<()>,
+    state: RefCell<Shared<S>>,
+    set: Set<S>,
+    focused: Focused,
+    live: RefCell<Vec<Live<S>>>,
+    screens: RefCell<Vec<(Screen, DisplayTarget)>>,
+    marks: RefCell<HashMap<(&'static str, String), (Side, (f32, f32))>>,
+    held: RefCell<Option<SessionLockHandle>>,
+    tip: RefCell<Option<(Spot, String, Rect, bool)>>,
+}
+
+struct Link<S: 'static>(Rc<Desk<S>>);
+
+impl<S> Hub<S> for Link<S> {
+    fn after(&self, from: &Spot, asks: Vec<Ask>, _: &Shared<S>, _: &mut Tx) -> bool { self.0.settle(Some(from), asks); false }
+    fn gone(&self, spot: &Spot) {
+        self.0.live.borrow_mut().retain(|l| { let done = !l.open && l.spot == *spot; if done { l.handle.close() } !done });
+    }
+    fn tip(&self, spot: &Spot, tip: Option<(&Tip, Option<[f32; 4]>)>) -> bool { self.0.tip(spot, tip) }
+    fn is_open(&self, name: &str) -> bool { self.0.live.borrow().iter().any(|l| l.open && l.spot.name == name) }
+}
+
+fn screen(d: &Display) -> (Screen, DisplayTarget) {
+    let scale = d.scale as f32;
+    let name = d.name.clone().unwrap_or_else(|| format!("{:?}", d.id));
+    (Screen { name, width: d.size.0 as f32 / scale, height: d.size.1 as f32 / scale, scale }, d.id.clone().map_or(DisplayTarget::Primary, DisplayTarget::Id))
+}
+
+fn edge(side: Side) -> ScreenEdge { match side { Side::Top => ScreenEdge::Top, Side::Bottom => ScreenEdge::Bottom, Side::Left => ScreenEdge::Left, Side::Right => ScreenEdge::Right } }
+fn align(at: At) -> Align { match at { At::Start => Align::Start, At::Middle => Align::Center, At::End => Align::End } }
+fn at_edge(p: place::Spot) -> OverlayPlacement { OverlayPlacement::Edge { edge: edge(p.side), margin: p.margin, align: align(p.at), inset: p.inset } }
+fn layer(l: Layer) -> WaylandLayer { match l { Layer::Background => WaylandLayer::Background, Layer::Bottom => WaylandLayer::Bottom, Layer::Top => WaylandLayer::Top, Layer::Overlay => WaylandLayer::Overlay } }
+
+impl<S: 'static> Desk<S> {
+    fn change(self: &Rc<Self>, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act)) {
+        let ((), asks) = self.state.borrow_mut().act(tx, f);
+        self.settle(None, asks);
+    }
+
+    fn settle(self: &Rc<Self>, from: Option<&Spot>, asks: Vec<Ask>) {
+        let near = from.map(|s| s.screen.name.as_str());
+        let moved = !asks.is_empty();
+        for ask in asks {
+            match ask {
+                Ask::Open(name) => self.open(name, near),
+                Ask::Close(name) => self.close(|l| l.spot.name == name),
+                Ask::Toggle(name) if self.live.borrow().iter().any(|l| l.open && l.spot.name == name) => self.close(|l| l.spot.name == name),
+                Ask::Toggle(name) => self.open(name, near),
+                Ask::CloseAll => self.close(|l| self.grabs(l)),
+                Ask::Lock => self.lock(),
+                Ask::Unlock => self.app.unlock_session(),
+                Ask::Quit => self.app.quit(),
+            }
+        }
+        for l in self.live.borrow().iter().filter(|l| moved || Some(&l.spot) != from) { l.handle.update(|_, _| {}) }
+    }
+
+    fn focused_screen(&self, near: Option<&str>) -> Option<(Screen, DisplayTarget)> {
+        let screens = self.screens.borrow();
+        let find = |name: &str| screens.iter().find(|(s, _)| s.name == name).cloned();
+        near.and_then(find).or_else(|| (self.focused)().as_deref().and_then(find)).or_else(|| screens.first().cloned())
+    }
+
+    fn open(self: &Rc<Self>, name: &'static str, near: Option<&str>) {
+        if let Some(p) = self.set.popups.iter().find(|p| p.name == name).copied() {
+            self.close(|l| l.spot.name != name && self.grabs(l));
+            if let Some(at) = self.focused_screen(near) { self.show_popup(p, at) }
+        }
+        if let Some(o) = self.set.overlays.iter().find(|o| o.name == name).copied() {
+            if !o.quiet { self.close(|l| l.spot.name != name && self.grabs(l)) }
+            let on = match o.screens { Screens::All => self.screens.borrow().clone(), Screens::Focused => self.focused_screen(near).into_iter().collect() };
+            for at in on { self.show_overlay(o, at) }
+        }
+    }
+
+    fn grabs(&self, l: &Live<S>) -> bool { l.kind == Kind::Popup || l.kind == Kind::Overlay && self.set.overlays.iter().any(|o| o.name == l.spot.name && !o.quiet) }
+
+    fn close(&self, which: impl Fn(&Live<S>) -> bool) {
+        for l in self.live.borrow_mut().iter_mut().filter(|l| l.open && which(l)) {
+            l.open = false;
+            l.handle.release_keys();
+            l.handle.set_outside(None);
+            l.handle.set_input(OverlayInput::None);
+            l.handle.update(move |h, tx| {
+                h.open = false;
+                let ms = match h.body { Body::Float { motion, .. } | Body::Full(motion) => motion.spring().duration, Body::Plain | Body::Lock => 0.0 };
+                h.gone_at = Some(tx.clock() + f64::from(ms));
+                tx.wake_after(std::time::Duration::from_secs_f32(ms));
+            });
+        }
+    }
+
+    fn revive(&self, name: &str, screen: &str) -> bool {
+        let mut live = self.live.borrow_mut();
+        let Some(l) = live.iter_mut().find(|l| l.spot.name == name && l.spot.screen.name == screen) else { return false };
+        if !l.open {
+            l.open = true;
+            l.handle.set_input(OverlayInput::Regions);
+            l.handle.update(|h, tx| { h.open = true; h.gone_at = None; h.focus_first(tx) });
+            if self.grabs(l) { grab(l) }
+        }
+        true
+    }
+
+    fn put(self: &Rc<Self>, kind: Kind, spot: Spot, body: Body, view: Option<fn(&S, &mut crate::Ui<S>) -> crate::Node<S>>, dress: impl FnOnce(OverlaySpec<Held<S>>) -> OverlaySpec<Held<S>> + Send + 'static) {
+        let floats = matches!(kind, Kind::Popup | Kind::Overlay | Kind::Tip);
+        let name = spot.name;
+        let made = spot.clone();
+        let draw = move |desk: &Rc<Desk<S>>| -> act::View<S> { match view { Some(view) => Rc::new(view), None => { let desk = Rc::downgrade(desk); Rc::new(move |_, _| tip::bubble(&desk.upgrade().and_then(|d| d.tip.borrow().as_ref().map(|t| t.1.clone())).unwrap_or_default())) } } };
+        let handle = self.app.overlay(move || {
+            let desk = here::<S>().expect("the desk outlives its surfaces");
+            let held = Held { state: desk.state.borrow().clone(), view: draw(&desk), spot: made.clone(), hub: Some(Rc::new(Link(desk.clone()))), body, open: !floats, gone_at: None, typing: RefCell::default(), tip: None };
+            let watch = Rc::downgrade(&desk);
+            let spec = OverlaySpec::new(name, (made.screen.width, made.screen.height), Held::draw).poll(leave).on_frame_drawn(move |run| if let Some(d) = watch.upgrade() { d.drawn(kind, &made, run) });
+            (dress(spec), held)
+        });
+        handle.show();
+        self.live.borrow_mut().push(Live { kind, spot, handle, open: true, size: (0.0, 0.0), hole: [0.0; 4] });
+    }
+
+    fn drawn(&self, kind: Kind, spot: &Spot, run: &rune::Runtime<Held<S>>) {
+        if kind == Kind::Bar {
+            let Some(bar) = self.set.bars.iter().find(|b| b.name == spot.name) else { return };
+            for p in &self.set.popups {
+                let Some(([x, y, w, h], _)) = run.presented(&mark(p.name)) else { continue };
+                let new = (bar.side, if bar.side.upright() { (y, h) } else { (x, w) });
+                let old = self.marks.borrow_mut().insert((p.name, spot.screen.name.clone()), new);
+                if old != Some(new) { self.place(&spot.screen.name, p.name) }
+            }
+        }
+        if kind == Kind::Lock && let Some(l) = self.live.borrow_mut().iter_mut().find(|l| l.spot == *spot && l.size == (0.0, 0.0)) {
+            l.size = (spot.screen.width, spot.screen.height);
+            l.handle.update(|h, tx| h.focus_first(tx));
+        }
+        if matches!(kind, Kind::Popup | Kind::Overlay | Kind::Tip) {
+            let Some(([_, _, w, h], _)) = run.presented(FRAME) else { return };
+            let spare = if let Body::Float { framed, .. } = run.state.body { bleed(framed) } else { 0.0 };
+            let fresh = {
+                let mut live = self.live.borrow_mut();
+                let Some(l) = live.iter_mut().find(|l| l.spot == *spot) else { return };
+                let fresh = std::mem::replace(&mut l.size, (w, h)) != (w, h);
+                l.hole = [spare, spare, w, h];
+                if fresh && l.open && self.grabs(l) { grab(l) }
+                fresh
+            };
+            if fresh { self.place(&spot.screen.name, spot.name) }
+            if let Some(l) = self.live.borrow().iter().find(|l| l.spot == *spot && l.open) { l.handle.update_if(|h, tx| { let opens = h.gone_at.is_none() && !std::mem::replace(&mut h.open, true); if opens { h.focus_first(tx) } opens }) }
+        }
+    }
+
+    fn place(&self, screen: &str, name: &'static str) {
+        let live = self.live.borrow();
+        let Some(l) = live.iter().find(|l| l.spot.name == name && l.spot.screen.name == screen) else { return };
+        if l.kind == Kind::Tip { l.handle.set_placement(Some(self.tip_place(&l.spot.screen, l.size))) }
+        if let Some(p) = self.set.popups.iter().find(|p| p.name == name) { l.handle.set_placement(Some(self.popup_place(p, &l.spot.screen, l.size))) }
+        if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) && !o.full { l.handle.set_placement(Some(self.overlay_place(o, &l.spot.screen, l.size))) }
+    }
+
+    fn popup_place(&self, p: &Popup<S>, s: &Screen, size: (f32, f32)) -> OverlayPlacement {
+        let mark = self.marks.borrow().get(&(p.name, s.name.clone())).copied();
+        at_edge(place::popup(&self.set, p, s, mark, size))
+    }
+
+    fn overlay_place(&self, o: &Overlay<S>, s: &Screen, size: (f32, f32)) -> OverlayPlacement { at_edge(place::overlay(&self.set, o, s, size)) }
+
+    fn show_bar(self: &Rc<Self>, b: &'static Bar<S>, (s, display): (Screen, DisplayTarget)) {
+        theme::set_scale(s.scale);
+        let thick = b.thick.px();
+        let size = if b.side.upright() { (thick, s.height) } else { (s.width, thick) };
+        let zone = if b.reserve { ExclusiveZone::Reserve(thick.round() as u32) } else { ExclusiveZone::Ignore };
+        self.put(Kind::Bar, Spot { name: b.name, screen: s }, Body::Plain, Some(b.view), move |mut spec| {
+            spec.size = size;
+            spec.options(OverlayOptions { display, input: OverlayInput::All, placement: Some(OverlayPlacement::Edge { edge: edge(b.side), margin: 0.0, align: Align::Start, inset: 0.0 }), ..Default::default() })
+                .wayland_layer(layer(b.layer)).exclusive_zone(zone).span_edge(true)
+        });
+    }
+
+    fn show_popup(self: &Rc<Self>, p: &'static Popup<S>, (s, display): (Screen, DisplayTarget)) {
+        if self.revive(p.name, &s.name) { return }
+        let side = self.marks.borrow().get(&(p.name, s.name.clone())).map_or(Side::Top, |m| m.0);
+        let placement = Some(self.popup_place(p, &s, (0.0, 0.0)));
+        let most = (s.width, s.height);
+        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: Some(side) }, Some(p.view), move |spec| {
+            floating(spec, OverlayOptions { display, input: OverlayInput::Regions, keys: KeyPolicy::Exclusive, placement, ..Default::default() }, most).wayland_layer(WaylandLayer::Overlay)
+        });
+        self.take_keys(p.name);
+    }
+
+    fn show_overlay(self: &Rc<Self>, o: &'static Overlay<S>, (s, display): (Screen, DisplayTarget)) {
+        if self.revive(o.name, &s.name) { return }
+        let placement = Some(if o.full { OverlayPlacement::FullScreen } else { self.overlay_place(o, &s, (0.0, 0.0)) });
+        let most = (s.width, s.height);
+        self.put(Kind::Overlay, Spot { name: o.name, screen: s }, o.body(), Some(o.view), move |spec| {
+            let options = OverlayOptions { display, input: OverlayInput::Regions, keys: if o.quiet { KeyPolicy::None } else { KeyPolicy::Exclusive }, placement, ..Default::default() };
+            let spec = if o.full { spec.options(options) } else if o.quiet { fitted(spec.options(options), most) } else { floating(spec, options, most) };
+            spec.wayland_layer(layer(o.layer)).on_key(escape)
+        });
+        if !o.quiet { self.take_keys(o.name) }
+    }
+
+    fn corner(&self, spot: &Spot) -> Option<(f32, f32)> {
+        let live = self.live.borrow();
+        let l = live.iter().find(|l| l.open && l.spot == *spot)?;
+        let s = &spot.screen;
+        let (bars, free) = place::bars(&self.set, s);
+        let spare = l.hole[0];
+        let whole = (l.size.0 + 2.0 * spare, l.size.1 + 2.0 * spare);
+        match l.kind {
+            Kind::Bar => bars.into_iter().find(|(b, _)| b.name == spot.name).map(|(_, r)| (r.x, r.y)),
+            Kind::Popup => {
+                let p = self.set.popups.iter().find(|p| p.name == spot.name)?;
+                let mark = self.marks.borrow().get(&(p.name, s.name.clone())).copied();
+                Some(free.put(&place::popup(&self.set, p, s, mark, l.size), whole))
+            }
+            Kind::Overlay => self.set.overlays.iter().find(|o| o.name == spot.name && !o.full).map(|o| free.put(&place::overlay(&self.set, o, s, l.size), whole)),
+            Kind::Lock | Kind::Tip => None,
+        }
+    }
+
+    fn tip(self: &Rc<Self>, spot: &Spot, tip: Option<(&Tip, Option<[f32; 4]>)>) -> bool {
+        let Some((t, place)) = tip else {
+            if self.tip.borrow().as_ref().is_some_and(|t| t.0 == *spot) { self.tip.borrow_mut().take(); self.close(|l| l.kind == Kind::Tip) }
+            return true;
+        };
+        let (Some((x, y)), Some([left, top, w, h])) = (self.corner(spot), place) else { return false };
+        let next = (spot.clone(), t.text.clone(), Rect { x: x + left, y: y + top, w, h }, t.beside);
+        if self.tip.borrow().as_ref() == Some(&next) { return true }
+        self.live.borrow_mut().retain(|l| { let old = l.kind == Kind::Tip; if old { l.handle.close() } !old });
+        *self.tip.borrow_mut() = Some(next);
+        let Some(display) = self.screens.borrow().iter().find(|(s, _)| *s == spot.screen).map(|(_, d)| d.clone()) else { return true };
+        let (placement, most) = (Some(self.tip_place(&spot.screen, (0.0, 0.0))), (spot.screen.width, spot.screen.height));
+        self.put(Kind::Tip, Spot { name: "kit-tip", screen: spot.screen.clone() }, Body::Float { width: None, framed: false, motion: motion::QUICK, from: None }, None, move |spec| {
+            fitted(spec.options(OverlayOptions { display, input: OverlayInput::None, keys: KeyPolicy::None, placement, ..Default::default() }), most).wayland_layer(WaylandLayer::Overlay).exclusive_zone(ExclusiveZone::Ignore)
+        });
+        true
+    }
+
+    fn tip_place(&self, s: &Screen, size: (f32, f32)) -> OverlayPlacement {
+        theme::set_scale(s.scale);
+        let (x, y) = self.tip.borrow().as_ref().map_or((0.0, 0.0), |(_, _, on, beside)| place::tip(*on, *beside, size, s, space::TINY.px()));
+        at_edge(place::Spot { side: Side::Top, margin: y, at: At::Start, inset: x })
+    }
+
+    fn take_keys(&self, name: &str) { if let Some(l) = self.live.borrow().iter().rev().find(|l| l.spot.name == name) { grab(l) } }
+
+    fn lock(self: &Rc<Self>) {
+        let Some(lock) = self.set.lock else { return };
+        if self.held.borrow().is_some() { return }
+        let app = self.app.clone();
+        *self.held.borrow_mut() = Some(self.app.lock_session(move |news| app.update(move |_, tx| if let Some(d) = here::<S>() { d.lock_news(news, tx) })));
+        for at in self.screens.borrow().clone() { self.show_lock(lock, at) }
+    }
+
+    fn show_lock(self: &Rc<Self>, l: &'static crate::Lock<S>, (s, display): (Screen, DisplayTarget)) {
+        let main = !self.live.borrow().iter().any(|l| l.kind == Kind::Lock);
+        self.put(Kind::Lock, Spot { name: l.name, screen: s }, Body::Lock, Some(l.view), move |spec| {
+            spec.options(OverlayOptions { display, input: OverlayInput::All, keys: KeyPolicy::Exclusive, placement: Some(OverlayPlacement::FullScreen), release_keys_on_stall: false, ..Default::default() }).wayland(WaylandSurface::SessionLock)
+        });
+        if main { self.take_keys(l.name) }
+    }
+
+    fn lock_news(self: &Rc<Self>, news: SessionLockEvent, tx: &mut Tx) {
+        let news = match news {
+            SessionLockEvent::Locked => LockNews::Locked,
+            SessionLockEvent::Unlocked => LockNews::Unlocked,
+            SessionLockEvent::Finished => LockNews::Refused("the compositor ended the lock".into()),
+            SessionLockEvent::Unsupported(why) => LockNews::Refused(why),
+            SessionLockEvent::ConnectionLost => LockNews::Lost,
+            other => LockNews::Refused(format!("{other:?}")),
+        };
+        if matches!(news, LockNews::Unlocked | LockNews::Refused(_)) {
+            self.held.borrow_mut().take();
+            self.live.borrow_mut().retain(|l| { if l.kind == Kind::Lock { l.handle.close() } l.kind != Kind::Lock });
+        }
+        if let Some(f) = self.set.news { self.change(tx, |s, act| f(s, news, act)) }
+    }
+
+    fn plug(self: &Rc<Self>, at: (Screen, DisplayTarget)) {
+        let first = self.screens.borrow().is_empty();
+        self.screens.borrow_mut().push(at.clone());
+        for b in &self.set.bars { self.show_bar(b, at.clone()) }
+        for o in self.set.overlays.iter().filter(|o| o.from_start && (first || o.screens == Screens::All)) { self.show_overlay(o, at.clone()) }
+        if self.held.borrow().is_some() && let Some(l) = self.set.lock { self.show_lock(l, at) }
+    }
+
+    fn unplug(&self, (screen, display): &(Screen, DisplayTarget)) {
+        let mut names = Vec::new();
+        self.screens.borrow_mut().retain(|(s, d)| { let gone = d == display || s.name == screen.name; if gone { names.push(s.name.clone()) } !gone });
+        self.marks.borrow_mut().retain(|(_, s), _| !names.contains(s));
+        self.live.borrow_mut().retain(|l| { let gone = names.contains(&l.spot.screen.name); if gone { l.handle.close() } !gone });
+    }
+
+    fn screens_changed(self: &Rc<Self>, event: &DisplayEvent) {
+        match event {
+            DisplayEvent::Removed(d) => self.unplug(&screen(d)),
+            DisplayEvent::Added(d) | DisplayEvent::Changed(d) => {
+                let at = screen(d);
+                let known = self.screens.borrow().contains(&at);
+                if d.name.is_some() && !known { self.unplug(&at); self.plug(at) }
+            }
+        }
+    }
+}
+
+fn grab<S>(l: &Live<S>) {
+    l.handle.request_keys();
+    l.handle.set_outside(Some(OutsideArea { holes: vec![l.hole], ..Default::default() }));
+}
+
+fn fitted<S>(spec: OverlaySpec<Held<S>>, most: (f32, f32)) -> OverlaySpec<Held<S>> { spec.sizing(ContentSizing::Fit).max_size(most) }
+
+fn floating<S>(spec: OverlaySpec<Held<S>>, options: OverlayOptions, most: (f32, f32)) -> OverlaySpec<Held<S>> {
+    fitted(spec.options(options), most).on_key(escape).outside_all_outputs(true).outside_hole_frame(OutsideHoleFrame::Overlay).outside("kit-outside", |h: &mut Held<S>, _, tx| { h.shut(tx); })
+}
+
+fn leave<S>(h: &mut Held<S>, clock: f64, _: &mut Tx) -> bool {
+    if h.gone_at.is_some_and(|at| clock >= at) && let Some(hub) = &h.hub { hub.gone(&h.spot) }
+    tip::news(&h.spot, &mut h.tip)
+}
+
+fn escape<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { k.key == Key::Escape && h.shut(tx) }
+
+pub fn start<S: 'static>(shell: Shell<S>, focused: Focused, live: bool) {
+    rune::run_windows(move |displays| {
+        let Shell { name, init, set, theme: own } = shell;
+        if let Some(own) = own && let Err(e) = theme::set(own) { eprintln!("{e}") }
+        let app = App::new(AppSpec::new(name, (1.0, 1.0), || (), |_, _| el())).windowless();
+        let handle = app.handle();
+        let far = handle.clone();
+        let remote = Remote(Arc::new(move |f| far.update(move |_, tx| if let Some(d) = here::<S>() { d.change(tx, f) })));
+        if live { reload::watch(remote.clone(), own) }
+        let state = init(remote);
+        let desk = Rc::new(Desk { app: handle, state: RefCell::new(Shared::new(state)), set, focused, live: RefCell::default(), screens: RefCell::default(), marks: RefCell::default(), held: RefCell::default(), tip: RefCell::default() });
+        HERE.with(|h| *h.borrow_mut() = Some(desk.clone()));
+        for d in displays { desk.plug(screen(d)) }
+        let app = app.keep_running().on_displays(move |event, _| desk.screens_changed(event));
+        [WindowSpec::from_app(name, app)]
+    });
+}

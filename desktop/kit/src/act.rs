@@ -1,0 +1,127 @@
+use crate::{Node, Screen, Surface, space, surface::Body, tip::{self, Tip}};
+use rune::{Cx, El, Tx};
+use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
+
+pub use rune::Key;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask { Open(&'static str), Close(&'static str), Toggle(&'static str), CloseAll, Lock, Unlock, Quit }
+
+pub struct Act<'a> { tx: &'a mut Tx, asks: Vec<Ask> }
+
+impl Act<'_> {
+    pub fn focus(&mut self, key: &str) { self.tx.focus(key, false) }
+    pub fn copy(&mut self, text: &str) { self.tx.copy(text) }
+    pub fn open(&mut self, s: &impl Surface) { self.asks.push(Ask::Open(s.id())) }
+    pub fn close(&mut self, s: &impl Surface) { self.asks.push(Ask::Close(s.id())) }
+    pub fn toggle(&mut self, s: &impl Surface) { self.asks.push(Ask::Toggle(s.id())) }
+    pub fn close_all(&mut self) { self.asks.push(Ask::CloseAll) }
+    pub fn lock(&mut self) { self.asks.push(Ask::Lock) }
+    pub fn unlock(&mut self) { self.asks.push(Ask::Unlock) }
+    pub fn quit(&mut self) { self.asks.push(Ask::Quit) }
+    pub(crate) fn ask(&mut self, ask: Ask) { self.asks.push(ask) }
+}
+
+#[derive(Default)]
+pub(crate) struct Typing { first: Option<String>, was: Vec<(String, u64, bool)>, now: Vec<(String, u64, bool)> }
+
+thread_local! { static TYPING: RefCell<Typing> = RefCell::default(); }
+
+pub(crate) fn first(key: &str) { TYPING.with(|t| t.borrow_mut().first = Some(key.into())) }
+
+pub(crate) fn swapped(name: &str, id: u64, holds: bool, wants: bool) -> bool {
+    TYPING.with(|t| {
+        let mut t = t.borrow_mut();
+        let swapped = t.was.iter().any(|(n, i, before)| n == name && (*i != id || *before && !holds));
+        if holds || wants || swapped { t.now.push((name.into(), id, swapped)) }
+        swapped
+    })
+}
+
+pub(crate) struct Shared<S>(Rc<UnsafeCell<S>>);
+
+impl<S> Clone for Shared<S> { fn clone(&self) -> Self { Self(self.0.clone()) } }
+
+#[allow(unsafe_code)]
+impl<S> Shared<S> {
+    pub(crate) fn new(state: S) -> Self { Self(Rc::new(UnsafeCell::new(state))) }
+    pub(crate) fn get(&self) -> &S { unsafe { &*self.0.get() } }
+    pub(crate) fn get_mut(&mut self) -> &mut S { unsafe { &mut *self.0.get() } }
+    pub(crate) fn act<R>(&mut self, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act) -> R) -> (R, Vec<Ask>) {
+        let mut act = Act { tx, asks: vec![] };
+        let out = f(self.get_mut(), &mut act);
+        (out, act.asks)
+    }
+}
+
+pub(crate) type Change<S> = std::boxed::Box<dyn FnOnce(&mut S, &mut Act) + Send>;
+
+pub(crate) trait Hub<S> {
+    fn after(&self, from: &Spot, asks: Vec<Ask>, state: &Shared<S>, tx: &mut Tx) -> bool;
+    fn gone(&self, spot: &Spot);
+    fn is_open(&self, name: &str) -> bool;
+    fn front(&self) -> Option<&'static str> { None }
+    fn known(&self, _: &str) -> Option<Ask> { None }
+    fn names(&self) -> Vec<&'static str> { vec![] }
+    fn mounted(&self, _: &str) {}
+    fn sweep(&self, _: f64) -> bool { false }
+    fn tip(&self, _: &Spot, _: Option<(&Tip, Option<[f32; 4]>)>) -> bool { false }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Spot { pub(crate) name: &'static str, pub(crate) screen: Screen }
+
+pub(crate) type View<S> = Rc<dyn Fn(&S, &mut Ui<S>) -> Node<S>>;
+
+pub(crate) struct Held<S: 'static> {
+    pub(crate) state: Shared<S>,
+    pub(crate) view: View<S>,
+    pub(crate) spot: Spot,
+    pub(crate) hub: Option<Rc<dyn Hub<S>>>,
+    pub(crate) body: Body,
+    pub(crate) open: bool,
+    pub(crate) gone_at: Option<f64>,
+    pub(crate) typing: RefCell<Typing>,
+    pub(crate) tip: Option<Tip>,
+}
+
+impl<S> Held<S> {
+    pub(crate) fn draw(held: &Self, cx: &mut Cx<Self>) -> El {
+        crate::theme::set_scale(cx.env().scale);
+        TYPING.with(|t| *t.borrow_mut() = Typing { was: std::mem::take(&mut held.typing.borrow_mut().now), ..Default::default() });
+        tip::drawing(&held.spot, false);
+        crate::blame::begin();
+        let inside = (held.view)(held.state.get(), &mut Ui(cx, held));
+        crate::blame::end();
+        *held.typing.borrow_mut() = TYPING.with(|t| t.take());
+        let root = held.body.wrap(inside, held.open).0;
+        let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
+        if held.hub.as_ref().is_some_and(|h| h.tip(&held.spot, place)) { return root }
+        match &held.tip {
+            Some(t) => root.child(rune::el().key("tip").anchored(t.key.clone(), if t.beside { rune::Side::Right } else { rune::Side::Bottom }, rune::Align::Center, space::TINY.px()).child(tip::bubble::<S>(&t.text).0)),
+            None => root,
+        }
+    }
+    pub(crate) fn focus_first(&self, tx: &mut Tx) { if let Some(key) = &self.typing.borrow().first { tx.focus_when_shown(key.as_str(), false) } }
+    pub(crate) fn shut(&mut self, tx: &mut Tx) -> bool {
+        let Some(name) = self.hub.as_ref().and_then(|h| match self.body { Body::Plain => h.front(), Body::Lock => None, _ => Some(self.spot.name) }) else { return false };
+        self.run(tx, |_, act| act.ask(Ask::Close(name)));
+        true
+    }
+    pub(crate) fn sweep(&mut self, clock: f64) -> bool { tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
+    pub(crate) fn run<R>(&mut self, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act) -> R) -> R {
+        let (out, asks) = self.state.act(tx, f);
+        if !asks.is_empty() { self.tip = None }
+        if self.hub.as_ref().is_some_and(|hub| hub.after(&self.spot, asks, &self.state, tx)) { self.focus_first(tx) }
+        out
+    }
+}
+
+pub struct Ui<'a, S: 'static>(pub(crate) &'a mut Cx<Held<S>>, pub(crate) &'a Held<S>);
+
+impl<S> Ui<'_, S> {
+    pub fn scale(&self) -> f32 { self.0.env().scale }
+    pub fn screen(&self) -> &Screen { &self.1.spot.screen }
+    pub fn is_open(&self, s: &impl Surface) -> bool { self.1.hub.as_ref().is_some_and(|h| h.is_open(s.id())) }
+}
+
