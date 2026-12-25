@@ -61,7 +61,7 @@ impl<S: 'static> Stage<S> {
         self.read_post();
         self.rest();
         let mut swept = false;
-        self.run.update(|h, _| swept = h.sweep(f64::INFINITY));
+        self.run.update(|h, tx| swept = h.sweep(f64::INFINITY, tx));
         if swept { self.rest() }
     }
     fn read_post(&mut self) { if let Some(post) = self.post.clone().filter(|p| p.any()) { self.run.update(|h, tx| { post.drain(h, tx); }) } }

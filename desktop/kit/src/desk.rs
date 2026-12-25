@@ -329,7 +329,8 @@ fn floating<S>(spec: OverlaySpec<Held<S>>, options: OverlayOptions, most: (f32, 
     fitted(spec.options(options), most).on_key(escape).outside_all_outputs(true).outside_hole_frame(OutsideHoleFrame::Overlay).outside("kit-outside", |h: &mut Held<S>, _, tx| { h.shut(tx); })
 }
 
-fn leave<S>(h: &mut Held<S>, clock: f64, _: &mut Tx) -> bool {
+fn leave<S>(h: &mut Held<S>, clock: f64, tx: &mut Tx) -> bool {
+    crate::face::wake(&h.spot, tx);
     if h.gone_at.is_some_and(|at| clock >= at) && let Some(hub) = &h.hub { hub.gone(&h.spot) }
     tip::news(&h.spot, &mut h.tip)
 }

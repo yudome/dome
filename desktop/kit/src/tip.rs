@@ -21,6 +21,7 @@ thread_local! {
 }
 
 pub(crate) fn owner() -> Option<Owner> { OWNER.with(|o| o.borrow().clone()) }
+pub(crate) fn spot() -> Option<Spot> { OWNER.with(|o| o.borrow().as_ref().map(|o| o.spot.clone())) }
 pub(crate) fn own(owner: Option<Owner>) { OWNER.with(|o| *o.borrow_mut() = owner) }
 pub(crate) fn drawing(spot: &Spot, beside: bool) { own(Some(Owner { spot: spot.clone(), beside })) }
 

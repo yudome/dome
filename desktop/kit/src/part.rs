@@ -99,6 +99,8 @@ impl<S> Node<S> {
     pub fn empty() -> Self { Self::new(el()) }
 }
 
+impl<S> From<Node<S>> for El { fn from(n: Node<S>) -> El { n.0 } }
+
 impl<S, T: Into<Node<S>>> From<Option<T>> for Node<S> {
     fn from(part: Option<T>) -> Self { part.map_or_else(|| Self::new(el().hidden(true)), Into::into) }
 }

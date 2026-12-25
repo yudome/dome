@@ -90,6 +90,7 @@ impl<S> Held<S> {
         crate::theme::set_scale(cx.env().scale);
         TYPING.with(|t| *t.borrow_mut() = Typing { was: std::mem::take(&mut held.typing.borrow_mut().now), ..Default::default() });
         tip::drawing(&held.spot, false);
+        crate::face::forget(&held.spot);
         crate::blame::begin();
         let inside = (held.view)(held.state.get(), &mut Ui(cx, held));
         crate::blame::end();
@@ -108,7 +109,7 @@ impl<S> Held<S> {
         self.run(tx, |_, act| act.ask(Ask::Close(name)));
         true
     }
-    pub(crate) fn sweep(&mut self, clock: f64) -> bool { tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
+    pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { crate::face::wake(&self.spot, tx); tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
     pub(crate) fn run<R>(&mut self, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act) -> R) -> R {
         let (out, asks) = self.state.act(tx, f);
         if !asks.is_empty() { self.tip = None }

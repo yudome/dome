@@ -55,7 +55,7 @@ pub fn simulate<S: 'static>(shell: Shell<S>, room: Room) {
     let (title, size) = (shell.name, room.size);
     let (held, post) = build(shell, room, 1.0, true);
     let mut spec = AppSpec::without_init(title, size, Held::draw);
-    spec.poll = Some(|h: &mut Held<S>, clock, _| h.sweep(clock));
+    spec.poll = Some(|h: &mut Held<S>, clock, tx| h.sweep(clock, tx));
     spec.on_key = Some(escape);
     let app = spec.with_state(held);
     let _ = post.poke.set(app.handle());
