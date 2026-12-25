@@ -6,7 +6,7 @@
 4. No comments in code. Replies in TLDR: fewest words.
 5. The maintainer's name appears only in attribution metadata (plugin `author`, copyright/licence). Never in code, config, paths, docs, tests, fixtures, mock data or the VM guest. Use `user`, `$USER`, `HOME` or `~`.
 6. Test visible and session-level changes in a VM, never on the user's desktop. `yudae vm create` with no name gives your own VM; pass that name to every `yudae vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`yudae vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
-7. Logic lives in the daemon. QML only draws the snapshot and sends one command per user action. QML may: lay out, animate, format a value it was given, keep view state (focus, cursor, hover, open/closed, drag position). Everything else goes to `yudaemond`, add it there first: building, filtering, splitting, sorting or ranking lists; deciding what is active, shown or valid; parsing; anything persisted across restarts; reading files, env or system state; running programs; multi-step actions. If QML needs a list shaped differently, the daemon publishes it in that shape. `xmake lint` rejects `FileView`, `Process`, `Socket`, `execDetached` and `XMLHttpRequest` outside `services/Yudae.qml`, the `Config`/`Paths` cold-start readers and `lockscreen/` (which must lock with the daemon down); never widen that list to pass lint.
+7. Logic lives in the daemon. The shell (`desktop/shell`) only draws the snapshot and sends one command per user action. It may: lay out, animate, format a value it was given, keep view state (focus, cursor, hover, open/closed, drag position). Everything else goes to `yudaemond`, add it there first: building, filtering, splitting, sorting or ranking lists; deciding what is active, shown or valid; parsing; anything persisted across restarts; reading files, env or system state; running programs; multi-step actions. If the shell needs a list shaped differently, the daemon publishes it in that shape. Only the lock and greeter (`lock.rs`, `pam.rs`, `greetd.rs`, `film.rs`) do their own work, because they must run with the daemon down. Never add an exception to `desktop/allowed.toml` to pass the gate; only the user approves those.
 8. NEVER commit a file whose path contains `plan` (case-insensitive). `.githooks/pre-commit` enforces it.
 9. Before writing new daemon code, find where it belongs. If an existing module already does it or almost does (polling, fetch, loop, clipboard, exec, json, persist...), use or extend that module. If it is new and a second feature could use it, make it a daemon module (`lib/` for primitives, `services/` for shared machinery) with its own tests. Only code specific to one feature lives in that feature's provider. Never copy a helper out of another provider; move it into `lib/` or `services/` and call it from both.
 
@@ -16,7 +16,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 
 | Task | Skill | Docs |
 |---|---|---|
-| QML, shell UI, apps, widgets, icons, colors, hints | `quickshell` | `docs/design-system.md` |
+| Shell UI, widgets, icons, colors, hints, `desktop/` | `shell` | `docs/design-system.md`, `desktop/README.md` |
 | Zig daemon, providers, IPC, snapshots | `daemon` | `docs/daemon.md` |
 | VM, guest scenarios, `yudae vm` verbs | `vm` | `docs/agent-tooling.md`, `docs/vm-nvidia.md` |
 | Plugins, manifest, themes, `hypr.lua` | `plugin` | `docs/plugins.md` |
@@ -24,7 +24,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 | Speed, budgets, benches | | `docs/perf.md` |
 | Repo shape, xmake tasks | | `docs/architecture.md` |
 
-Lupa is the Rust workspace in `agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `shell/features/lupa/`. Read `agent/README.md` before touching it.
+Lupa is the Rust workspace in `agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `desktop/shell/src/lupa.rs`. Read `agent/README.md` before touching it.
 
 `PLANS.md` is the source of truth for the order of work. `xmake` is the single entry point: build install plugin link lint test bench vm doctor.
 
@@ -34,7 +34,7 @@ Never report done without running the checks for what you touched, and say what 
 
 | You changed | Run | Also |
 |---|---|---|
-| Any QML (`shell/`, `lockscreen/`) | `xmake lint`, `xmake test shell-app/app` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
+| The shell or its kit (`desktop/`) | `xmake lint`, `xmake test desktop/cargo` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
 | Zig daemon (`daemon/`) | `xmake build yudaemond`, `xmake test daemon-tests/zig` | `xmake install` + `yudae restart` to run it live |
 | Lupa agent (`agent/`) | `xmake build lupa-agent`, `xmake test lupa-agent/cargo` | |
 | Plugin (`plugins/`) | `xmake test plugin-check/plugins` | `xmake plugin` to rebuild |

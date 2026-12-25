@@ -13,7 +13,7 @@ Measured, not guessed.
 | idle RSS | under 8MB |
 | subprocess spawns at steady state | zero |
 
-The gates are measured on the headless daemon, `xmake f --headless=y && xmake build yudaemond-headless`, binary `yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the QML providers. The full desktop daemon is measured separately and reported by `xmake bench` as information, because it carries the launcher index, icon cache and every UI provider.
+The gates are measured on the headless daemon, `xmake f --headless=y && xmake build yudaemond-headless`, binary `yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `xmake bench` as information, because it carries the launcher index, icon cache and every UI provider.
 
 ## Tools
 
@@ -138,7 +138,7 @@ The native viewer does receive 150 `UpdateDMABUF` frames/s on the animation, so 
 2. QEMU caches the export by texture id; repeat scanouts become `UpdateDMABUF`.
 3. `/home/user/dotfiles/build/bin/yudae-pump` keeps an agent VM presenting with no viewer, at 1536x864 scale 1.
 4. `yudae vm view` stops the pump, sets 2560x1440 scale 1.6667 in the guest and connects to the display; `vm release` restores 1536x864 and restarts the pump. No VM restart.
-5. The native plugin is copied into `~/.local/lib/yudae/qml` by `vm/desktop`, `shell/shell-guest.qml` imports it, and its `registerTypes` calls `QQuickWindow::setDefaultAlphaBuffer(true)`. The guest overlay alpha is fixed: `quirks:skip_non_kms_dmabuf_formats = false` makes Hyprland advertise non-KMS ARGB formats, system Mesa exposes 25 ARGB8888 configs and the launcher shows the wallpaper. Proof: `vm/runs/demo/proof/launcher-alpha-hyprland-quirk.png`.
+5. The guest overlay alpha is fixed: `quirks:skip_non_kms_dmabuf_formats = false` makes Hyprland advertise non-KMS ARGB formats and system Mesa exposes 25 ARGB8888 configs.
 
 ### Venus + zink attempt (2026-11-03)
 
@@ -216,13 +216,12 @@ Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Insta
 
 ## Desktop memory, measured 2026-11-27
 
-`yudae mem` reads `/proc/<pid>/status` and `smaps` of quickshell, Hyprland and yudaemond and splits PSS into heap, js (QML GC heap), gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
+`yudae mem` reads `/proc/<pid>/status` and `smaps` of dome-shell, Hyprland and yudaemond and splits PSS into heap, gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
 
 - `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `bench/mem.json`; exit 1 over budget or when one of the three is not running.
-- `yudae mem leak [--profile vm]` cycles the surfaces in `bench/mem.json` through `qs ipc`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
+- `yudae mem leak [--profile vm]` cycles the surfaces in `bench/mem.json` through `dome-shell call`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
 - `xmake bench mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `xmake bench mem host` only the host check.
 - The vm profile allows yudaemond 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
-- `xmake lint` fails an `Image` with no `sourceSize` and no `image://tile` source.
 
 ### Find expensive surfaces
 
@@ -230,14 +229,14 @@ Run these in a test session with the Dome shell running. They close popups and o
 
 | Command | What to inspect |
 | --- | --- |
-| `xmake blame` | First table ranks RSS kept after close. Second table ranks RSS growth while open. Each total RSS column shows the whole Quickshell process at that sample. |
+| `xmake blame` | First table ranks RSS kept after close. Second table ranks RSS growth while open. Each total RSS column shows the whole shell process at that sample. |
 | `xmake blame mem launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
 | `xmake blame cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
-| `xmake blame cpu powerMenu` | Isolate the power menu and compare Quickshell, Hyprland and daemon CPU changes. |
-| `yudae mem --maps 10 quickshell` | Inspect the largest current mappings by proportional memory size. |
+| `xmake blame cpu powerMenu` | Isolate the power menu and compare the shell, Hyprland and daemon CPU changes. |
+| `yudae mem --maps 10 dome-shell` | Inspect the largest current mappings by proportional memory size. |
 
 
-Memory changes are relative to the sample before opening. RSS counts resident pages. The anonymous and shared columns show parts of RSS. The PSS column identifies the category with the largest positive change, weighting shared pages by the number of processes using them. A large `js` change suggests checking QML model lifetimes. For `shm` check window buffers. For `heap` inspect decoded assets and native allocations. Missing smaps data shows as unavailable. Background work and garbage collection can move these process-wide estimates in either direction. Use the leak test to confirm repeated growth.
+Memory changes are relative to the sample before opening. RSS counts resident pages. The anonymous and shared columns show parts of RSS. The PSS column identifies the category with the largest positive change, weighting shared pages by the number of processes using them. For `shm` check window buffers. For `heap` inspect decoded assets and native allocations. Missing smaps data shows as unavailable. Background work and garbage collection can move these process-wide estimates in either direction. Use the leak test to confirm repeated growth.
 
 CPU uses measured process tick rates. Each idle interval and open interval lasts at least three times `stepMs` with a 500 ms minimum. The open interval includes IPC, creation and animations. A 100 point rise costs one core. A dash indicates an unavailable process. Missing IPC replies stop the run. A successful call alone cannot prove that a data-dependent widget was visible.
 
@@ -258,7 +257,7 @@ Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (1
 
 `yudae mem blame` in the guest, open MB: cpu 17.8, wallpaper 10.7, weather 10.6, network 10.5, launcher 9.8, notifications 9.0, the rest under 8.
 
-The rest of quickshell is the Qt Quick scene graph and its driver: about 35MB NVIDIA mappings, 13MB driver libraries, 45MB Qt code, 8-10MB JS heap. Bar-only (no launcher, picker, power menu, lock) measured 191MB against 204MB for the full shell, so the always-loaded surfaces cost little at idle; the cost is per open surface.
+The two lines above and the table are from the Quickshell shell, which `dome-shell` replaced on 2026-12-25. Measured side by side on the host GPU (sandbox, 1536x864, warm shader cache, bar and popups closed): Quickshell 200-220MB RSS, `dome-shell` 174MB, 162MB with `--profile ship`. In a guest without a GPU the drawing library compiles shaders in the process and keeps the window buffers there, so `dome-shell` reads higher (213MB) than Quickshell (187MB), whose buffers belong to the driver.
 
 ## Rules
 
