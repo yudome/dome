@@ -13,7 +13,7 @@ const RETRY: Duration = Duration::from_secs(1);
 const SHEETS: [(&[u8], &str); 2] = [(include_bytes!("../assets/glyphs/ascii8.png"), include_str!("../assets/glyphs/ascii8.map")), (include_bytes!("../assets/glyphs/mono.png"), include_str!("../assets/glyphs/mono.map"))];
 
 #[derive(Default)]
-pub struct Wall { stop: Option<Arc<AtomicBool>>, tint: String, cells: Option<Cells>, kept: String, turn: u64, frames: Arc<AtomicU64> }
+pub struct Wall { stop: Option<Arc<AtomicBool>>, tint: String, cells: Option<Cells>, kept: String, turn: u64, hidden: bool, frames: Arc<AtomicU64> }
 
 struct Sheet { atlas: usize, letters: Letters, known: HashSet<char>, other: char }
 
@@ -94,6 +94,7 @@ fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, frames: &AtomicU64, st
 
 impl Wall {
     pub fn cells(&self) -> Option<&Cells> { self.cells.as_ref() }
+    pub fn hide(&mut self, on: bool) { if std::mem::replace(&mut self.hidden, on) != on { self.turn += 1 } }
     pub fn next_frame(&self) -> impl Fn() -> bool + Send + 'static {
         let (frames, was) = (self.frames.clone(), self.frames.load(Relaxed));
         move || frames.load(Relaxed) != was
@@ -125,7 +126,7 @@ fn keep(s: &Dome) {
 }
 
 fn draw(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
-    let scene = s.wall.cells.as_ref().map(scene);
+    let scene = s.wall.cells.as_ref().filter(|_| !s.wall.hidden).map(scene);
     Box::layers().fill().children(scene).into()
 }
 

@@ -211,7 +211,7 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
 
 pub fn lock(s: &mut Dome, idle: bool, act: &mut Act) {
     if s.guard.on {
-        if s.guard.mode == Mode::Open { begin(s, !idle, act) }
+        if s.guard.mode == Mode::Open { begin(s, !idle, act); s.wall.hide(true) }
         return;
     }
     act.close_all();
@@ -247,8 +247,10 @@ const WIDEST: u32 = 3840;
 
 pub fn news(s: &mut Dome, news: LockNews, act: &mut Act) {
     match news {
-        LockNews::Locked if !s.guard.on => begin(s, true, act),
-        LockNews::Locked => if s.guard.mode == Mode::Open { act.unlock() },
+        LockNews::Locked => {
+            if !s.guard.on { begin(s, true, act) } else if s.guard.mode == Mode::Open { return act.unlock() }
+            s.wall.hide(true);
+        }
         LockNews::Unlocked => gone(s),
         LockNews::Refused(why) => {
             eprintln!("lock: {why}");
@@ -264,6 +266,7 @@ fn gone(s: &mut Dome) {
     s.guard.reset(true);
     s.guard.on = false;
     s.guard.back = Back::Plain;
+    s.wall.hide(false);
 }
 
 fn submit(s: &mut Dome) {
@@ -297,6 +300,7 @@ fn heard(s: &mut Dome, said: Result<Option<Door>, Said>, _: &mut Act) {
             g.wipe();
             g.note.clear();
             (g.picked, g.mode) = (false, Mode::Open);
+            s.wall.hide(false);
             if let Some(greets) = &mut g.greets { greets.door = door }
             return s.far.after(fade, move |s, act| if s.guard.turn == turn { open(s, act) });
         }
