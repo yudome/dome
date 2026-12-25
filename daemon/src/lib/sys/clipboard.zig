@@ -176,6 +176,7 @@ fn send(io: Io, argv: []const []const u8, text: []const u8) void {
 
 	if (child.stdin) |stdin| {
 		stdin.writeStreamingAll(io, text) catch {};
+		child.stdin = null;
 		stdin.close(io);
 	}
 
