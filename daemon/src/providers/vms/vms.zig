@@ -1519,7 +1519,7 @@ pub const Vms = struct {
 	}
 
 	fn captureThumb(self: *Vms, vm: *Vm) void {
-		if (vm.tier == .off or vm.cid == 0) return;
+		if (vm.tier != .hot or vm.cid == 0) return;
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
