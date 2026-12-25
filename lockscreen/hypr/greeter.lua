@@ -30,8 +30,9 @@ hl.config({
 })
 
 local log = (os.getenv("HOME") or "/tmp") .. "/greeter.log"
-local shell = "QML_IMPORT_PATH=" .. repo .. "/shell/native/qml quickshell -p " .. repo .. "/shell/greeter.qml"
+local new = (os.getenv("DOME_SHELL") or repo .. "/build/bin/dome-shell") .. " greeter"
+local old = "QML_IMPORT_PATH=" .. repo .. "/shell/native/qml quickshell -p " .. repo .. "/shell/greeter.qml"
 
 hl.on("hyprland.start", function ()
-  hl.exec_cmd("sh -c '" .. shell .. " >" .. log .. " 2>&1; hyprctl dispatch \"hl.dsp.exit()\"'")
+  hl.exec_cmd("sh -c '{ " .. new .. " || " .. old .. "; } >" .. log .. " 2>&1; hyprctl dispatch \"hl.dsp.exit()\"'")
 end)

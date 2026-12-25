@@ -162,6 +162,29 @@ target("lupa-app")
 local desktop_dir = path.join(os.scriptdir(), "desktop")
 local desktop_out = path.join(os.scriptdir(), "build", "desktop")
 
+target("dome-shell")
+	set_kind("phony")
+	set_installdir(yudae_prefix())
+	on_build(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("skipped dome-shell: cargo is not installed")
+			return
+		end
+		os.execv("cargo", { "build", "--release", "--locked", "-p", "dome-shell" }, { curdir = desktop_dir, envs = { CARGO_TARGET_DIR = desktop_out } })
+		local place = path.join(os.scriptdir(), "build", "bin")
+		os.mkdir(place)
+		os.execv("install", { "-m", "0755", path.join(desktop_out, "release", "dome-shell"), path.join(place, "dome-shell") })
+	end)
+	on_install(function (target_)
+		local binary = path.join(os.scriptdir(), "build", "bin", "dome-shell")
+		if os.isfile(binary) then
+			local place = path.join(target_:installdir(), "bin")
+			os.mkdir(place)
+			os.execv("install", { "-m", "0755", binary, path.join(place, "dome-shell") })
+		end
+	end)
+
 target("desktop")
 	set_kind("phony")
 	set_default(false)

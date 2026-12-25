@@ -45,6 +45,9 @@ function greeter()
 		or os.execv("runuser", { "-u", "greeter", "--", "test", "-r", path.join(repo, "shell", "greeter.qml") }, { try = true }) ~= 0 then
 		raise("greeter cannot read " .. config)
 	end
+	if os.execv("runuser", { "-u", "greeter", "--", "test", "-x", path.join(repo, "build", "bin", "dome-shell") }, { try = true }) ~= 0 then
+		print("no build/bin/dome-shell the greeter can run: the old greeter shows until you run xmake build dome-shell")
+	end
 	os.execv("rm", { "-rf", "/etc/greetd/quickshell", "/var/lib/quickshell/greeter" })
 	os.execv("rmdir", { "/var/lib/quickshell" }, { try = true })
 	os.execv("rm", { "-f", "/etc/greetd/hyprland.lua", "/etc/greetd/start-greeter",
