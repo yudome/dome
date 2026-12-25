@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod chatgpt;
 mod guess;
+pub mod harness;
 pub mod key;
 pub mod models;
 pub mod pick;
@@ -19,7 +20,7 @@ use std::{sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Provider { OpenAI, Responses, ChatGpt, Anthropic, Gemini, OpenRouter, Compatible, Llama }
+pub enum Provider { OpenAI, Responses, ChatGpt, Anthropic, Gemini, OpenRouter, Compatible, Llama, OpenCode }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -39,6 +40,7 @@ impl Provider {
             Provider::Gemini => p("gemini", AdapterKind::Gemini, true, true, true, 1_000_000),
             Provider::OpenRouter => p("openrouter", AdapterKind::OpenRouter, true, true, true, 128_000),
             Provider::Compatible => p("compatible", AdapterKind::OpenAI, true, true, false, 32_000),
+            Provider::OpenCode => Profile { calls: Calls::Json, ..p("opencode", AdapterKind::OpenAI, false, false, false, 128_000) },
             Provider::Llama => p("llama", AdapterKind::OpenAI, false, false, false, 8_192),
         }
     }
@@ -182,6 +184,10 @@ impl Llm {
     }
 
     async fn tries(&self, req: ChatRequest, on_text: &(dyn Fn(&str) + Sync), spent: &mut Usage) -> std::result::Result<Turn, Fault> {
+        if self.kind == Provider::OpenCode {
+            spent.calls += 1;
+            return harness::ask(&self.model, &self.id, &req).await.inspect(|t| *spent += t.usage)
+        }
         let client = self.client().await.map_err(|e| Fault::of(&e).cloned().unwrap_or_else(|| Fault::new(Kind::Unready, e.to_string())))?;
         let most = self.cfg.retries.unwrap_or(2);
         for n in 0.. {

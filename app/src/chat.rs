@@ -13,7 +13,7 @@ pub enum Mood { Idle, Listening, Thinking, Working, Blocked, Error, Done, Contro
 #[derive(Default)]
 pub struct Chat {
     session: String, pub turns: Vec<Turn>, pub queue: VecDeque<String>, sent: bool, pub question: Option<Question>, pub answered: Vec<(usize, String)>,
-    state: Option<State>, status: String, pub model: Offer, pub models: Vec<Offer>, pub logins: Vec<Login>, pub chats: Option<Vec<Talk>>, pub loaded: bool, pub plan: Option<Plan>, pub tokens: u64, pub error: String, pub cheer: bool, pub lost: bool,
+    state: Option<State>, status: String, pub model: Offer, pub models: Vec<Offer>, pub logins: Vec<Login>, pub chats: Option<Vec<Talk>>, pub loaded: bool, pub plan: Option<Plan>, pub tokens: u64, pub error: String, pub cheer: bool, pub bad: bool, pub lost: bool,
 }
 
 impl Turn {
@@ -35,10 +35,12 @@ impl Turn {
             End::Refused => Some("Not done"),
             End::Partial => Some("Not finished"),
             End::TimedOut => Some("No answer in time"),
-            End::Failed => Some("That did not work"),
+            End::Failed => Some("Something went wrong"),
         }
     }
 }
+
+impl Turn { pub fn failed(&self) -> bool { matches!(self.end, Some(End::Failed | End::TimedOut)) } }
 
 impl Chat {
     pub fn empty(&self) -> bool { self.turns.is_empty() && self.queue.is_empty() && self.question.is_none() }
@@ -49,6 +51,7 @@ impl Chat {
         if self.lost { Mood::Error }
         else if self.question.is_some() { Mood::Blocked }
         else if self.busy() { if matches!(self.state, Some(State::Acting | State::Looking)) { Mood::Working } else { Mood::Thinking } }
+        else if self.bad { Mood::Error }
         else if self.cheer { Mood::Done }
         else { Mood::Idle }
     }
@@ -58,7 +61,7 @@ impl Chat {
     pub fn next(&mut self) -> Option<String> {
         if self.lost || self.busy() || self.question.is_some() { return None }
         let text = self.queue.front()?.clone();
-        (self.sent, self.cheer, self.state) = (true, false, None);
+        (self.sent, self.cheer, self.bad, self.state) = (true, false, false, None);
         self.error.clear();
         Some(text)
     }
@@ -69,8 +72,6 @@ impl Chat {
         let old = std::mem::take(self);
         *self = Chat { model: old.model, models: old.models, logins: old.logins, loaded: old.loaded, plan: old.plan, tokens: old.tokens, lost: old.lost, session: old.session, ..Default::default() };
     }
-
-    pub fn mine(&self) -> usize { self.turns.len() + self.queue.len() }
 
     pub fn hide(&mut self) { self.turns.retain(|t| t.end.is_none()); self.answered.clear() }
 
@@ -111,7 +112,7 @@ impl Chat {
             }
             Event::Ask { id, text, .. } => {
                 if self.sent && self.queue.front() == Some(&text) { self.queue.pop_front(); self.sent = false }
-                (self.cheer, self.state) = (false, None);
+                (self.cheer, self.bad, self.state) = (false, false, None);
                 self.status.clear();
                 self.error.clear();
                 self.turns.push(Turn { session: self.session.clone(), id, text, ..Default::default() });
@@ -123,6 +124,7 @@ impl Chat {
                 if let Some(t) = self.turns.iter_mut().find(|t| t.session == *session && t.id == id) {
                     if end != End::Cancelled { t.finish(&text) }
                     t.end = Some(end);
+                    self.bad = t.failed();
                     self.cheer = end == End::Completed;
                 }
                 self.status.clear();

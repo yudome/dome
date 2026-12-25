@@ -13,7 +13,7 @@ const LONGEST: usize = 6;
 const FRAME: Duration = Duration::from_millis(33);
 const STILL: Duration = Duration::from_millis(100);
 const KEYS: [(&str, &str); 7] = [
-    ("Enter", "send"), ("Alt+Enter, ^J", "new line"), ("Up, Down", "older requests"), ("PgUp, PgDn", "scroll memory, history and usage"), ("Esc", "stop, or no to a question"), ("^O  ^P", "model, private"), ("^C", "leave"),
+    ("Enter", "send"), ("Alt+Enter, ^J", "new line"), ("Up, Down", "older requests"), ("PgUp, PgDn", "scroll memory, history and usage"), ("Esc", "stop, or no to a question"), ("^O", "model"), ("^C", "leave"),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -270,12 +270,10 @@ impl App {
             "model" => { self.choose(); None }
             "load" => Some(Act::Send(json!({"load": if rest.is_empty() { &self.model.id } else { rest }}))),
             "unload" => Some(Act::Send(json!({"load": null}))),
-            "login" | "logout" | "plan" if self.plan == Some(Plan::Off) => { self.error = "Only local models are used here".into(); None }
+            "login" | "logout" if self.plan == Some(Plan::Off) => { self.error = "Only local models are used here".into(); None }
             "login" => Some(Act::Plan("in")),
             "logout" => Some(Act::Plan("out")),
-            "plan" => Some(Act::Plan("usage")),
             "pair" => Some(Act::Pair(rest.split_whitespace().map(String::from).collect())),
-            "private" => { self.private = !self.private; None }
             "stop" => Some(Act::Send(json!({"stop": true}))),
             "clear" => { self.turns.retain(|t| t.end.is_none()); (self.done, self.part, self.mark, self.wipe) = (0, 0, 0, true); None }
             _ => Some(Act::Quit),
@@ -439,12 +437,11 @@ impl App {
                 if let Some(done) = self.command(&text) { return done }
                 self.write(String::new());
                 self.back = None;
-                return Some(Act::Send(json!({"ask": Ask { text, from: Front::Cli, cwd: cwd.map(Path::to_path_buf), local: self.private }})));
+                return Some(Act::Send(json!({"ask": Ask { text, from: Front::Cli, cwd: cwd.map(Path::to_path_buf), local: self.private || self.model.local }})));
             }
             KeyCode::Esc if self.busy() => return Some(Act::Send(json!({"stop": true}))),
             KeyCode::Esc => { self.back = None; self.write(String::new()) }
             KeyCode::Char('o') if ctrl => self.choose(),
-            KeyCode::Char('p') if ctrl => self.private = !self.private,
             KeyCode::Char('a') if ctrl => self.at = 0,
             KeyCode::Char('e') if ctrl => self.at = self.input.len(),
             KeyCode::Char('u') if ctrl => self.cut(0, self.at),
@@ -933,7 +930,7 @@ mod tests {
         hold(&mut a, 'j');
         a.insert("b\r\nc");
         assert_eq!(a.input, "x\nb\nc");
-        hold(&mut a, 'p');
+        a.model.local = true;
         let Some(Act::Send(v)) = press(&mut a, KeyCode::Enter) else { panic!() };
         assert_eq!((v["ask"]["text"].as_str(), v["ask"]["local"].as_bool(), v["ask"]["from"].as_str()), (Some("x\nb\nc"), Some(true), Some("cli")));
         assert!(a.input.is_empty());
@@ -1015,7 +1012,7 @@ mod tests {
     fn a_chatgpt_plan_is_joined_and_left() {
         let mut a = App::default();
         let now = |a: &mut App, plan| a.apply(Event::Models { now: offer("Luna", false), loaded: false, plan });
-        for (word, what) in [("/login", "in"), ("/logout", "out"), ("/plan", "usage")] {
+        for (word, what) in [("/login", "in"), ("/logout", "out")] {
             now(&mut a, Plan::Out);
             typed(&mut a, word);
             assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Plan(what)));

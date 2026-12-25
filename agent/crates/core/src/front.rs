@@ -1,10 +1,10 @@
 use serde::Deserialize;
 
-pub const COMMANDS: [(&str, &str); 18] = [
+pub const COMMANDS: [(&str, &str); 16] = [
     ("help", "every command and key"), ("new", "start over with nothing said"), ("resume", "go on with an earlier chat"), ("memory", "what Lupa knows; add words to search"),
     ("history", "what you asked before; add words to search"), ("jobs", "what is planned for later; add words to search"), ("usage", "tokens and cost, by day and by model"), ("model", "switch model"),
-    ("load", "load the local model now"), ("unload", "free the local model's memory"), ("private", "only a local model, nothing sent away"),
-    ("login", "use your ChatGPT plan; opens the browser"), ("logout", "leave ChatGPT, or stop waiting for it"), ("plan", "open the usage page of ChatGPT"),
+    ("load", "load the local model now"), ("unload", "free the local model's memory"),
+    ("login", "log in for more models"), ("logout", "leave ChatGPT, or stop waiting for it"),
     ("pair", "let another computer talk to Lupa; list, remove or off after it"),
     ("stop", "stop everything Lupa is doing"), ("clear", "empty the screen, keep the talk"), ("quit", "leave; Lupa keeps running"),
 ];

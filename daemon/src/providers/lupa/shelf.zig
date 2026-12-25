@@ -144,8 +144,11 @@ pub fn usage(arena: Allocator, view: storemod.View, days: i64, now: i64) !Usage 
 		total.add(body);
 		bars[@intCast(at)].tokens += json.integer(json.field(body, "input")) + json.integer(json.field(body, "output"));
 	}
-	std.mem.sort(Sum, models.values(), {}, Sum.more);
-	return .{ .days = days, .total = total, .bars = bars, .models = models.values() };
+	const all = models.values();
+	std.mem.sort(Sum, all, {}, Sum.more);
+	var used = all.len;
+	while (used > 0 and all[used - 1].input + all[used - 1].output + all[used - 1].cached == 0) used -= 1;
+	return .{ .days = days, .total = total, .bars = bars, .models = all[0..used] };
 }
 
 test "rows say what is known, where it came from and what it cost" {
@@ -166,6 +169,7 @@ test "rows say what is known, where it came from and what it cost" {
 		.{ .kind = .message, .at_ms = now, .text = "tidy", .body = "{\"end\":\"timed_out\",\"reply\":\"hm\"}" },
 		.{ .kind = .usage, .at_ms = now, .title = "openai/x", .body = "{\"calls\":2,\"input\":90,\"output\":10,\"cost\":0.5,\"end\":\"completed\"}" },
 		.{ .kind = .usage, .at_ms = now, .title = "openai/x", .body = "{\"calls\":1,\"input\":100,\"output\":0,\"cost\":0.25,\"end\":\"failed\"}" },
+		.{ .kind = .usage, .at_ms = now, .title = "refused", .body = "{\"calls\":0,\"end\":\"failed\"}" },
 		.{ .kind = .usage, .at_ms = now - 3 * day_ms, .title = "local", .body = "{\"calls\":1,\"input\":1000,\"output\":5}" },
 		.{ .kind = .usage, .at_ms = now - 40 * day_ms, .title = "old", .body = "{\"input\":7}" },
 	};
@@ -183,12 +187,12 @@ test "rows say what is known, where it came from and what it cost" {
 	try std.testing.expectEqual(@as(usize, 24), today.bars.len);
 	try std.testing.expectEqual(@as(usize, 1), today.models.len);
 	try std.testing.expectEqualStrings("openai/x", today.models[0].name);
-	try std.testing.expectEqual(Sum{ .calls = 3, .input = 190, .output = 10, .requests = 2, .finished = 1, .cost = 0.75 }, today.total);
+	try std.testing.expectEqual(Sum{ .calls = 3, .input = 190, .output = 10, .requests = 3, .finished = 1, .cost = 0.75 }, today.total);
 	const month = try usage(a, view, 30, now);
 	try std.testing.expectEqual(@as(usize, 30), month.bars.len);
 	try std.testing.expectEqual(@as(i64, 200), month.bars[29].tokens);
 	for (month.bars) |bar| try std.testing.expect(bar.label.len == 5 and bar.label[2] == '-');
 	try std.testing.expectEqual(@as(i64, 1005), month.bars[26].tokens);
 	try std.testing.expectEqualStrings("local", month.models[0].name);
-	try std.testing.expectEqual(@as(i64, 3), month.total.requests);
+	try std.testing.expectEqual(@as(i64, 4), month.total.requests);
 }

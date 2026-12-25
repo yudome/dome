@@ -45,7 +45,7 @@ pub fn quiet(key: &str, label: &str, on: Color, look: &Look) -> El { button(key,
 pub fn full(key: &str, label: &str, on: Color, over: Color, look: &Look) -> El { button(key, label, on, over, look) }
 
 pub fn bubble(s: &str, fill: Color, ink: Color) -> El {
-    col().max_w(480.0).py(GAP).px(PAD).radius(20.0).fill(fill).child(words(s.trim(), BODY, ink).wrap().selectable(true))
+    col().max_w(480.0).py(GAP).px(PAD).radius(20.0).fill(fill).child(words(s.trim(), BODY, ink).wrap_anywhere().selectable(true))
 }
 
 pub fn icon(d: &[&str], ink: Color) -> El {
@@ -95,6 +95,15 @@ pub fn brand(by: &str, name: &str, ink: Color) -> El {
     }
 }
 
+const MAKERS: [(&str, &str); 16] = [
+    ("deepseek", "deepseek"), ("gpt", "openai"), ("claude", "anthropic"), ("gemini", "google"), ("gemma", "google"), ("kimi", "kimi"), ("qwen", "alibabacloud"), ("mistral", "mistralai"), ("mixtral", "mistralai"),
+    ("codestral", "mistralai"), ("devstral", "mistralai"), ("ministral", "mistralai"), ("grok", "x"), ("nemotron", "nvidia"), ("sonar", "perplexity"), ("phi-", "microsoftazure"),
+];
+
+fn maker(name: &str) -> &'static str { let low = name.to_lowercase(); MAKERS.iter().find(|m| low.contains(m.0)).map_or("", |m| m.1) }
+
+pub fn mark(name: &str, ink: Color) -> El { brand(maker(name), name, ink) }
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -102,5 +111,7 @@ mod tests {
         for by in ["openai", "chatgpt", "anthropic", "opencode-go", "google", "openrouter", "mistral", "xai", "moonshotai-cn", "github-copilot", "amazon-bedrock", "azure"] { assert!(super::known(by), "{by}") }
         for (name, _) in super::LOGOS { assert!(super::logo(name).is_some_and(|d| d.len() > 10), "{name}") }
         assert!(!super::known("zai"));
+        assert!(super::MAKERS.iter().all(|m| super::known(m.1)));
+        assert_eq!((super::maker("opencode/DeepSeek V4.1"), super::maker("Hy4 Flash")), ("deepseek", ""));
     }
 }

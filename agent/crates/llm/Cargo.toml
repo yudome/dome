@@ -15,6 +15,6 @@ aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sy
 base64 = "0.23"
 reqwest = { version = "0.13", default-features = false }
 tokio.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true

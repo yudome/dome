@@ -78,6 +78,10 @@ pub async fn fresh(web: &reqwest::Client, file: &Path) -> Result<Option<Vec<Vend
     Ok(Some(all))
 }
 
+pub const FREE: &str = "opencode";
+
+impl Item { pub fn free(&self) -> bool { self.price == Some([0.0, 0.0]) || self.id.ends_with("-free") } }
+
 impl Vendor {
     pub fn runs(&self, c: &Config) -> bool {
         let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
@@ -91,6 +95,7 @@ impl Vendor {
     pub fn config(&self, i: &Item, base: Option<&Config>) -> Config {
         let own = || Config { key: Some(self.id.clone()), key_env: self.env.first().cloned(), ..Default::default() };
         let from = base.map_or_else(own, |b| Config { key: b.key.clone().or(b.split().ok().map(|(p, _)| p.profile().name.into())), key_env: b.key_env.clone().or(self.env.first().cloned()), headers: b.headers.clone(), ..Default::default() });
+        if self.id == FREE && i.free() { return Config { provider: Some(Provider::OpenCode), name: i.id.clone(), context: i.context, price: i.price, ..Default::default() } }
         Config { provider: Some(i.kind), name: i.id.clone(), endpoint: i.api.clone(), context: i.context, price: i.price, reasoning: i.low.then(|| "low".into()), ..from }
     }
 }

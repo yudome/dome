@@ -128,10 +128,12 @@ impl Models {
                 let name = known.and_then(|v| v.items.iter().find(|i| i.id == *slug)).map_or(slug, |i| &i.name).clone();
                 add(Entry::of(Offer { id: format!("{PLAN}/{slug}"), name, by: PLAN.into(), from: "ChatGPT".into(), local: false }, Config { provider: Some(Provider::ChatGpt), name: slug.clone(), reasoning: Some("low".into()), ..Default::default() }));
             }
+            let harness = crate::harness::there();
             for v in &s.vendors {
                 let base = self.base(v).filter(|_| !key::mine(&v.id));
-                if base.is_none() && !key::seen(&v.id, &v.env) { continue }
-                for i in &v.items { add(Entry::of(Offer { id: format!("{}/{}", v.id, i.id), name: i.name.clone(), by: v.id.clone(), from: v.name.clone(), local: false }, v.config(i, base))) }
+                let (paid, free) = (base.is_some() || key::seen(&v.id, &v.env), v.id == catalog::FREE);
+                if !paid && !free { continue }
+                for i in v.items.iter().filter(|i| if free && i.free() { harness } else { paid }) { add(Entry::of(Offer { id: format!("{}/{}", v.id, i.id), name: i.name.clone(), by: v.id.clone(), from: v.name.clone(), local: false }, v.config(i, base))) }
             }
         }
         s.shelf = shelf;
