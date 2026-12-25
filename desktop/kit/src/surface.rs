@@ -54,9 +54,12 @@ impl<S> Bar<S> {
     pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
 }
 
-pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool, pub(crate) quiet: bool, pub(crate) centered: bool, pub(crate) beside: &'static str, pub(crate) loose: Option<Loose<S>>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>> }
+pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool, pub(crate) quiet: bool, pub(crate) beside: &'static str, pub(crate) stands: Option<Stands<S>>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>> }
 
-pub(crate) type Loose<S> = fn(&S, &Screen) -> Option<(Option<At>, At)>;
+pub(crate) type Stands<S> = fn(&S, &Screen, &str) -> Stand;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand { Item, Bar, Screen(Option<At>, At) }
 pub(crate) type Keys<S> = fn(&mut S, &Stroke, &mut Act) -> bool;
 pub(crate) type Turned<S> = fn(&mut S, bool, &mut Act);
 
@@ -64,12 +67,11 @@ pub(crate) type Turned<S> = fn(&mut S, bool, &mut Act);
 pub struct Stroke { pub key: Key, pub shift: bool, pub ctrl: bool, pub alt: bool }
 
 impl<S> Popup<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false, quiet: false, centered: false, beside: name, loose: None, keys: None, shown: None, shift: None } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false, quiet: false, beside: name, stands: None, keys: None, shown: None, shift: None } }
     pub const fn on_shift(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shift = Some(f); self }
     pub const fn quiet(mut self) -> Self { self.quiet = true; self }
-    pub const fn centered(mut self) -> Self { self.centered = true; self }
     pub const fn beside(mut self, other: &Self) -> Self { self.beside = other.beside; self }
-    pub const fn loose(mut self, f: fn(&S, &Screen) -> Option<(Option<At>, At)>) -> Self { self.loose = Some(f); self }
+    pub const fn stands(mut self, f: Stands<S>) -> Self { self.stands = Some(f); self }
     pub const fn on_key(mut self, f: fn(&mut S, &Stroke, &mut Act) -> bool) -> Self { self.keys = Some(f); self }
     pub const fn on_show(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shown = Some(f); self }
     pub const fn edges(mut self, start: Space, end: Space) -> Self { self.edges = Some((start, end)); self }
@@ -150,10 +152,12 @@ impl<S> Shell<S> {
     pub fn on_lock(mut self, f: fn(&mut S, LockNews, &mut Act)) -> Self { self.set.news = Some(f); self }
 }
 
+impl Stand { pub(crate) fn under(self, side: Side, gap: Space) -> Option<(Side, Space)> { (!matches!(self, Self::Screen(..))).then_some((side, gap)) } }
+
 impl<S> Set<S> {
-    pub(crate) fn loose(&self, name: &str, s: &S, screen: &Screen) -> Option<(Option<At>, At)> { self.popup(name).and_then(|p| p.loose).and_then(|f| f(s, screen)) }
+    pub(crate) fn stand(&self, name: &str, s: &S, screen: &Screen) -> Stand { self.popup(name).and_then(|p| p.stands).map_or(Stand::Item, |f| f(s, screen, name)) }
     pub(crate) fn far(&self, name: &str, s: &S, screen: &Screen, tall: Option<f32>) -> Option<(Side, f32)> {
-        let (_, y) = self.loose(name, s, screen).filter(|l| l.0.is_some())?;
+        let Stand::Screen(Some(_), y) = self.stand(name, s, screen) else { return None };
         Some((if y == At::End { Side::Bottom } else { Side::Top }, tall? + self.popup(name)?.gap.px()))
     }
     pub(crate) fn popup(&self, name: &str) -> Option<&'static Popup<S>> { self.popups.iter().find(|p| p.name == name).copied() }

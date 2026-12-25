@@ -1,4 +1,4 @@
-use crate::{At, Bar, Overlay, Popup, Screen, Side, surface::{Set, Spare, along, spare}, theme};
+use crate::{At, Bar, Overlay, Popup, Screen, Side, Stand, surface::{Set, Spare, along, spare}, theme};
 
 pub(crate) struct Spot { pub(crate) side: Side, pub(crate) margin: f32, pub(crate) at: At, pub(crate) inset: f32 }
 
@@ -10,7 +10,7 @@ pub(crate) fn room<S>(set: &Set<S>, s: &Screen, upright: bool) -> f32 {
     if upright { s.height - taken } else { s.width - taken }
 }
 
-pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, loose: Option<(Option<At>, At)>, size: (f32, f32)) -> Spot {
+pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand: Stand, size: (f32, f32)) -> Spot {
     theme::set_scale(s.scale);
     let gap = p.gap.px();
     let edges = p.edges.map_or((gap, gap), |(a, b)| (a.px(), b.px()));
@@ -18,7 +18,7 @@ pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, loose
         let side = set.bars.first().map_or(Side::Top, |b| set.side(b));
         (side, (0.0, room(set, s, side.upright())), At::Middle)
     }, |(side, item)| (side, item, p.at));
-    if let Some((x, y)) = loose {
+    if let Stand::Screen(x, y) = stand {
         let [left, top, _, bottom] = spare(p.framed, None);
         let taken = |side: Side| set.bars.iter().filter(|b| b.reserve && set.side(b) == side).map(|b| b.thick.px()).sum::<f32>();
         let (side, margin) = match y {
@@ -32,7 +32,7 @@ pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, loose
         };
         return Spot { side, margin: margin - taken(side), at: At::Start, inset: inset - left }
     }
-    let (item, at) = if p.centered { ((0.0, room(set, s, side.upright())), At::Middle) } else { (item, at) };
+    let (item, at) = if stand == Stand::Bar { ((0.0, room(set, s, side.upright())), At::Middle) } else { (item, at) };
     let own = if side.upright() { size.1 } else { size.0 };
     let [left, top, right, bottom] = spare(p.framed, Some((side, p.gap)));
     let (near, start) = match side { Side::Top => (top, left), Side::Bottom => (bottom, left), Side::Left => (left, top), Side::Right => (right, top) };

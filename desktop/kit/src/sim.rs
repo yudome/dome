@@ -141,10 +141,10 @@ impl<S: 'static> Sim<S> {
             let (layer, made) = if let Some(p) = self.set.popups.iter().find(|p| p.name == name) {
                 let from = marks.iter().rev().find(|(n, _)| *n == name).and_then(|m| m.1);
                 let side = from.map_or_else(|| self.set.bars.first().map_or(crate::Side::Top, |b| self.set.side(b)), |m| m.0);
-                let under = self.set.loose(name, s, &screen).is_none().then_some((side, p.gap));
+                let under = self.set.stand(name, s, &screen).under(side, p.gap);
                 let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under };
                 let inside = (p.view)(s, ui);
-                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.loose(name, s, &screen), own), spare(p.framed, under), |h| self.set.far(name, s, &screen, Some(h)), ui))
+                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |h| self.set.far(name, s, &screen, Some(h)), ui))
             } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {

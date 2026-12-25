@@ -1,4 +1,4 @@
-use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Keys, Set, Spare, Turned, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, Stand, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Keys, Set, Spare, Turned, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
 use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -202,10 +202,10 @@ impl<S: 'static> Desk<S> {
 
     fn popup_place(&self, p: &Popup<S>, s: &Screen, size: (f32, f32)) -> OverlayPlacement {
         let mark = self.marks.borrow().get(&(p.name, s.name.clone())).copied();
-        at_edge(place::popup(&self.set, p, s, mark, self.loose(p, s), size))
+        at_edge(place::popup(&self.set, p, s, mark, self.seat(p, s), size))
     }
 
-    fn loose(&self, p: &Popup<S>, s: &Screen) -> Option<(Option<At>, At)> { self.set.loose(p.name, self.state.borrow().get(), s) }
+    fn seat(&self, p: &Popup<S>, s: &Screen) -> Stand { self.set.stand(p.name, self.state.borrow().get(), s) }
 
     fn overlay_place(&self, o: &Overlay<S>, s: &Screen, size: (f32, f32)) -> OverlayPlacement { at_edge(place::overlay(&self.set, o, s, size)) }
 
@@ -227,7 +227,7 @@ impl<S: 'static> Desk<S> {
         let side = self.marks.borrow().get(&(p.name, s.name.clone())).map_or(Side::Top, |m| m.0);
         let placement = Some(self.popup_place(p, &s, (0.0, 0.0)));
         let most = (s.width, s.height);
-        let under = self.loose(p, &s).is_none().then_some((side, p.gap));
+        let under = self.seat(p, &s).under(side, p.gap);
         self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under }, Some(p.view), move |spec| {
             let options = OverlayOptions { display, input: OverlayInput::Regions, keys: if p.quiet { KeyPolicy::None } else { KeyPolicy::Exclusive }, placement, ..Default::default() };
             let mut spec = spec;
@@ -260,7 +260,7 @@ impl<S: 'static> Desk<S> {
             Kind::Popup => {
                 let p = self.set.popups.iter().find(|p| p.name == spot.name)?;
                 let mark = self.marks.borrow().get(&(p.name, s.name.clone())).copied();
-                Some(free.put(&place::popup(&self.set, p, s, mark, self.loose(p, s), l.size), whole))
+                Some(free.put(&place::popup(&self.set, p, s, mark, self.seat(p, s), l.size), whole))
             }
             Kind::Overlay => self.set.overlays.iter().find(|o| o.name == spot.name && !o.full).map(|o| free.put(&place::overlay(&self.set, o, s, l.size), whole)),
             Kind::Lock | Kind::Tip => None,

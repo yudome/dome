@@ -33,7 +33,7 @@ pub(crate) fn first(key: &str) { TYPING.with(|t| t.borrow_mut().first = Some(key
 pub(crate) fn swapped(name: &str, id: u64, holds: bool, wants: bool) -> bool {
     TYPING.with(|t| {
         let mut t = t.borrow_mut();
-        let swapped = t.was.iter().any(|(n, i, before)| n == name && (*i != id || *before && !holds));
+        let swapped = t.was.iter().any(|(n, i, before)| n == name && (*i != id || *before && !holds)) || wants && t.was.iter().all(|(n, ..)| n != name);
         if holds || wants || swapped { t.now.push((name.into(), id, swapped)) }
         swapped
     })

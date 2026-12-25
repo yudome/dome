@@ -78,3 +78,19 @@ fn a_bar_moves_and_grows_while_running() {
     assert!(s.rect("surface-menu").is_some());
     s.act(move |s, act| assert!(calls.run("nothing", s, act).is_err()));
 }
+
+#[test]
+fn a_button_with_reach_lights_only_its_box_and_keeps_its_face() {
+    let face = || Box::row().center().square(size::CONTROL).child(Box::<()>::row().square(size::DOT).color(color::TEXT));
+    let mut s = Stage::new((), (100.0, 100.0), 1.0, move |(), _| Box::layers().fill().color(color::SURFACE).child(Press::new("Go", face()).reach(space::SMALL).hover_color(color::HOVER).key("go")).into());
+    let [x, y, w, h] = s.rect("go").unwrap();
+    let Some(before) = s.shot() else { return };
+    let places = [(x + w / 2.0, y + h / 2.0), (x + 3.0, y + 3.0), (x - 3.0, y + 3.0)].map(|(x, y)| (x as u32, y as u32));
+    let rest = places.map(|(x, y)| before.at(x, y));
+    s.move_to(x - 4.0, y + 4.0);
+    s.settle();
+    let after = s.shot().unwrap();
+    let lit = places.map(|(x, y)| after.at(x, y));
+    assert_eq!((rest[0], rest[2]), (lit[0], lit[2]));
+    assert!(lit[1][0] > rest[1][0]);
+}

@@ -75,7 +75,9 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         let quick = p.motion.spring();
         let mut around = p.reach.map(|by| std::mem::replace(&mut e, el().pin(Some(-by.px()), Some(-by.px()), Some(-by.px()), Some(-by.px()))));
         if p.stop && !p.pointer { e = e.focusable(true).press_on_return() }
-        if !p.bare { e = e.cursor(Cursor::Pointer).hover_fill(p.hover.paint()).press_fill(p.held.paint()).hover_motion(quick, quick).press_motion(quick, quick)
+        let wide = around.is_some() && !p.bare;
+        if !p.bare { e = e.cursor(Cursor::Pointer) }
+        if !p.bare && !wide { e = e.hover_fill(p.hover.paint()).press_fill(p.held.paint()).hover_motion(quick, quick).press_motion(quick, quick)
             .focus_ring(if p.pointer { 0.0 } else { line::THICK.px() }, 0.0, color::FOCUS.paint()) }
         if let Some(name) = p.opens {
             let press = p.press.take();
@@ -91,6 +93,10 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         if let Some(f) = p.wheel { e = e.on_wheel(move |s: &mut Held<S>, w, tx| { s.run(tx, |s, act| f(s, w.dy, act)); true }) }
         if let Some(f) = p.keys { e = e.on_key(move |s: &mut Held<S>, k, tx| s.run(tx, |s, act| f(s, &k.key, act))) }
         if let Some(whole) = around { e = whole.child(e) }
+        if wide {
+            let lit = e.fill(rune::Color::TRANSPARENT).group_fill(p.hover.paint()).group_press().press_fill(p.held.paint()).hover_motion(quick, quick).press_motion(quick, quick);
+            e = rune::row().hover_group().press_group().hover_motion(quick, quick).child(lit);
+        }
         Node::new(p.slot.put(e))
     }
 }

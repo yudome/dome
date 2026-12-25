@@ -1,4 +1,4 @@
-use kit::{At, Bar, Box, Effect, Field, Input, Key, Lock, LockNews, Node, Overlay, Part, Popup, Press, Remote, Room, Secret, Shader, Shell, Side, Stage, Text, Ui, color, effect, size, space, theme};
+use kit::{At, Bar, Box, Effect, Field, Input, Key, Lock, LockNews, Node, Overlay, Part, Popup, Press, Remote, Room, Secret, Shader, Shell, Side, Stage, Stand, Text, Ui, color, effect, size, space, theme};
 use std::{fs, path::PathBuf, time::Duration};
 
 struct Demo { find: Field, code: Secret, news: Vec<LockNews>, count: u32, far: Remote<Demo>, heard: Vec<String> }
@@ -7,8 +7,8 @@ const TOP: Bar<Demo> = Bar::new("top", top);
 const SIDE: Bar<Demo> = Bar::new("side", |_, _| Box::column().fill().color(color::RAISED).into()).side(Side::Left);
 const MENU: Popup<Demo> = Popup::new("menu", menu).width(size::FIELD).on_key(|s, k, _| { s.heard.push(format!("{:?} {}", k.key, k.shift)); true }).on_show(|s, on, _| s.heard.push(format!("menu {on}")));
 const LEVEL: Popup<Demo> = Popup::new("level", |_, _| Text::new("Level").into()).beside(&MENU).quiet();
-const LOOSE: Popup<Demo> = Popup::new("loose", |_, _| Text::new("Loose").into()).gap(space::TINY).loose(|_, _| Some((Some(At::Middle), At::Start)));
-const CENTER: Popup<Demo> = Popup::new("center", |_, _| Text::new("Center").into()).beside(&MENU).centered();
+const LOOSE: Popup<Demo> = Popup::new("loose", |_, _| Text::new("Loose").into()).gap(space::TINY).stands(|_, _, _| Stand::Screen(Some(At::Middle), At::Start));
+const CENTER: Popup<Demo> = Popup::new("center", |_, _| Text::new("Center").into()).beside(&MENU).stands(|_, _, _| Stand::Bar);
 const FIND: Overlay<Demo> = Overlay::new("find", find).width(size::PANEL);
 const NOTE: Overlay<Demo> = Overlay::new("note", |_, _| Text::new("Note").into()).at(At::End, At::End).quiet().from_start();
 const LOCK: Lock<Demo> = Lock::new("lock", lock);

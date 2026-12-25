@@ -339,6 +339,15 @@ fn a_new_field_keeps_the_keys() {
 }
 
 #[test]
+fn a_focused_field_takes_the_keys_when_it_appears() {
+    let mut stage = Stage::new((false, Field::new("old")), (300.0, 80.0), 1.0, |s: &(bool, Field), _| Box::column().children(s.0.then(|| Input::new("Place", &s.1, |s: &mut (bool, Field)| &mut s.1).focused())).into());
+    stage.type_text("a");
+    stage.change(|s| { s.0 = true; s.1.select_all() });
+    stage.type_text("new");
+    assert_eq!(stage.state().1.text(), "new");
+}
+
+#[test]
 fn a_new_secret_keeps_the_keys() {
     let mut stage = Stage::new(Secret::default(), (300.0, 80.0), 1.0, |f: &Secret, _| Input::secret("Password", f, |f: &mut Secret| f).focused().into());
     stage.type_text("ab");

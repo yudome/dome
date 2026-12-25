@@ -1,5 +1,5 @@
 use crate::{Act, Box, Color, Key, Node, Part, Radius, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::seat};
-use rune::{Tx, edit::{SecretInput, TextEdit}};
+use rune::{CaretStyle, SelectionStyle, Tx, edit::{SecretInput, TextEdit}};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn fresh() -> u64 { static NEXT: AtomicU64 = AtomicU64::new(0); NEXT.fetch_add(1, Ordering::Relaxed) }
@@ -13,6 +13,8 @@ impl Field {
     pub fn text(&self) -> &str { &self.0.text }
     pub fn set(&mut self, text: &str) { self.0.replace_text(text) }
     pub fn clear(&mut self) { self.set("") }
+    pub fn select_all(&mut self) { let end = self.0.text.len(); self.0.set_selection(0, end) }
+    pub fn at_end(&self) -> bool { self.0.focused && self.0.range() == (self.0.text.len(), self.0.text.len()) }
     fn edit<S: 'static>(&self, get: impl for<'a> Fn(&'a mut S) -> &'a mut Field + 'static) -> rune::El {
         rune::text_input(&self.0, text::BODY.font()).single_line().on_edit(move |s: &mut Held<S>| &mut get(s.state.get_mut()).0)
     }
@@ -73,7 +75,7 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         let asks = swapped(&i.name, i.model, i.held, i.focus);
         let key = i.id.unwrap_or_else(|| if i.focus { "first-focus".into() } else { format!("input-{}", i.name) });
         if i.focus { first(&key) }
-        let mut e = i.edit.label(i.name).font(font).color(i.color.paint()).caret(color::CARET.paint(), color::SELECTION.paint()).placeholder(i.hint, color::MUTED.paint()).grow(1.0).shrink().offset(0.0, up[1]);
+        let mut e = i.edit.label(i.name).font(font).color(i.color.paint()).caret_color(color::CARET.paint()).caret_style(CaretStyle::new().width(line::CARET.px())).selection_style(SelectionStyle::new(color::SELECTION.paint()).ink(color::SELECTED.paint())).placeholder(i.hint, color::MUTED.paint()).grow(1.0).shrink().offset(0.0, up[1]);
         e = e.key(key.clone());
         if asks { e = e.on_mount_any(move |tx| tx.focus_when_shown(key.as_str(), false)) }
         let change = i.change;

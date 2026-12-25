@@ -27,6 +27,7 @@ frame-edge = "background"
 focus = "accent"
 caret = "text"
 selection = "accent 45%"
+selected = "text"
 shade = "#000000 50%"
 
 [space]
@@ -66,6 +67,7 @@ hair = 1
 thick = 2
 frame = 1
 frame-edge = 0
+caret = 1.5
 
 [alpha]
 disabled = 0.4
