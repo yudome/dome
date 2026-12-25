@@ -103,7 +103,9 @@ pub const Network = struct {
 	}
 
 	fn cmdScan(self: *Network, value: json.Value) void {
-		if (json.flag(value, "scan")) self.scan(true);
+		if (!json.flag(value, "scan")) return;
+		self.stale.store(true, .monotonic);
+		self.scan(true);
 	}
 
 	fn cmdConnect(self: *Network, value: json.Value) void {
@@ -161,10 +163,16 @@ pub const Network = struct {
 	fn beat(self: *Network) looper.Next {
 		self.sample();
 
-		if (!self.hold.load(.monotonic) and (self.stale.swap(false, .monotonic) or self.tick % 15 == 0)) self.describe();
+		if (!self.hold.load(.monotonic) and (self.stale.swap(false, .monotonic) or self.tick % self.describeEvery() == 0)) self.describe();
 
 		self.tick += 1;
 		return .ok;
+	}
+
+	fn describeEvery(self: *Network) usize {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return if (std.mem.eql(u8, self.kind, "ethernet") and self.connected) 60 else 15;
 	}
 
 	fn sample(self: *Network) void {
