@@ -24,6 +24,7 @@ Canvas {
 	property real frequency: 0.32
 	property bool sparse: false
 	property bool paused: false
+	property int interval: 40
 
 	onPhaseChanged: root.requestPaint()
 	onFlowChanged: root.requestPaint()
@@ -32,7 +33,7 @@ Canvas {
 	onHeightChanged: root.requestPaint()
 
 	Timer {
-		interval: 40
+		interval: root.interval
 		repeat: true
 		running: root.visible && !root.paused && root.flow !== 0
 

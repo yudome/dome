@@ -40,6 +40,7 @@ BarStat {
 			amplitude: 0.35
 			dotScale: 0.95
 			sparse: true
+			interval: 200
 			paused: !root.onScreen
 			flow: root.flow
 			watts: root.battery ? root.battery.watts || 0 : 0
