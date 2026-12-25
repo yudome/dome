@@ -6,7 +6,7 @@ pub type Set<D> = Box<dyn FnOnce(&mut D) + Send>;
 
 pub trait Parts: Clone + Default + Sample + Send + 'static {
     const NAMES: &'static [&'static str];
-    fn read(name: &str, value: Value) -> Option<Result<Set<Self>, String>>;
+    fn read(&mut self, name: &str, value: Value) -> Option<Result<Option<Set<Self>>, String>>;
 }
 
 pub trait Sample { fn sample() -> Self; }
@@ -19,9 +19,12 @@ impl<T: Sample> Sample for Vec<T> { fn sample() -> Self { (0..3).map(|_| T::samp
 impl<T: Sample> Sample for BTreeMap<String, T> { fn sample() -> Self { ["first", "second"].map(|k| (k.into(), T::sample())).into() } }
 impl<A: Sample, B: Sample> Sample for (A, B) { fn sample() -> Self { (A::sample(), B::sample()) } }
 
-pub fn part<D: 'static, T: DeserializeOwned + Send + 'static>(name: &str, value: Value, put: fn(&mut D, T)) -> Result<Set<D>, String> {
+pub fn part<D: 'static, T: DeserializeOwned + Clone + PartialEq + Send + 'static>(name: &str, value: Value, known: &mut D, field: fn(&mut D) -> &mut T) -> Result<Option<Set<D>>, String> {
     let read: T = serde_json::from_value(value).map_err(|e| format!("{name}: {e}"))?;
-    Ok(Box::new(move |d| put(d, read)))
+    let known = field(known);
+    if *known == read { return Ok(None) }
+    known.clone_from(&read);
+    Ok(Some(Box::new(move |d| *field(d) = read)))
 }
 
 #[macro_export]
@@ -33,8 +36,8 @@ macro_rules! data {
         impl $crate::Sample for $name { fn sample() -> Self { Self { $($field: $crate::Sample::sample()),* } } }
         impl $crate::Parts for $name {
             const NAMES: &'static [&'static str] = &[$(stringify!($field)),*];
-            fn read(name: &str, value: $crate::Value) -> Option<Result<$crate::Set<Self>, String>> {
-                match name { $(stringify!($field) => Some($crate::part(name, value, |d: &mut Self, v: $t| d.$field = v)),)* _ => None }
+            fn read(&mut self, name: &str, value: $crate::Value) -> Option<Result<Option<$crate::Set<Self>>, String>> {
+                match name { $(stringify!($field) => Some($crate::part(name, value, self, |d: &mut Self| &mut d.$field)),)* _ => None }
             }
         }
         $crate::data!($($rest)*);

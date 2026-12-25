@@ -50,6 +50,7 @@ fn full_updates_and_small_changes() {
     c.next();
     assert_eq!((c.live.data.clock.time.as_str(), c.live.data.audio.volume), ("10:01", 0.25));
     p.says(json!({ "rev": 6, "t": "delta", "base": 5, "clock": { "time": "10:01", "unix": 6 } }));
+    p.says(json!({ "rev": 7, "t": "delta", "base": 6, "clock": { "time": "10:01", "unix": 6, "unread": 3 } }));
     p.says(json!({ "t": "gaze", "x": 1, "y": 2 }));
     c.quiet();
     p.says(json!({ "t": "part", "key": "note", "value": "hi" }));

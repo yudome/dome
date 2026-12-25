@@ -1,4 +1,4 @@
-use source::Fake;
+use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
@@ -44,10 +44,9 @@ impl Data {
 }
 
 pub fn fake() -> Fake<Data> {
-    let read = |d: &mut Data, name: &str, value| if let Some(Ok(set)) = <Data as source::Parts>::read(name, value) { set(d) };
     let all: source::Value = include_str!("fake.json").parse().expect("fake.json is JSON");
     let mut data = Data::default();
-    for (name, value) in all.as_object().into_iter().flatten() { read(&mut data, name, value.clone()) }
+    for (name, value) in all.as_object().into_iter().flatten() { let _ = data.read(name, value.clone()); }
     Fake::new(data).answer(|d, what, body| {
         match what {
             "workspaces" => d.workspaces.focused_slot = body["focus"].as_i64().ok_or("no workspace")?,

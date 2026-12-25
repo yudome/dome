@@ -106,12 +106,12 @@ impl Wire {
 const RETRY: [u64; 4] = [100, 250, 500, 1000];
 
 fn keep<D: Parts>(path: &Path, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>)) {
-    let mut tries = 0;
+    let (mut tries, mut known) = (0, D::default());
     loop {
         if let Ok(stream) = UnixStream::connect(path) && let Ok(read) = stream.try_clone() {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
             wire.lock().unwrap().stream = Some(stream);
-            if listen(read, wire, tell) { tries = 0 }
+            if listen(read, wire, tell, &mut known) { tries = 0 }
             let left = { let mut w = wire.lock().unwrap(); w.stream = None; std::mem::take(&mut w.waiting) };
             for then in left { then(Err("the connection was lost".into())) }
             tell(Update::Down);
@@ -121,13 +121,14 @@ fn keep<D: Parts>(path: &Path, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>)) {
     }
 }
 
-fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>)) -> bool {
+fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>), known: &mut D) -> bool {
+    let mut bad = false;
     let sync = || wire.lock().unwrap().write(&json!({ "sync": true, "delta": true }));
     let (mut base, mut asked, mut seen, mut up) = (None, sync(), Map::new(), false);
     for line in BufReader::new(read).split(b'\n') {
         let Ok(line) = line else { break };
         if line.is_empty() { continue }
-        let mut message = match serde_json::from_slice(&line) { Ok(Value::Object(m)) => m, Ok(_) => continue, Err(e) => { tell(Update::Bad(e.to_string())); continue } };
+        let mut message = match serde_json::from_slice(&line) { Ok(Value::Object(m)) => m, Ok(_) => continue, Err(e) => { bad = true; tell(Update::Bad(e.to_string())); continue } };
         if let Some(ok) = message.get("ok").and_then(Value::as_bool) {
             let then = wire.lock().unwrap().waiting.pop_front();
             let text = message.get("error").and_then(Value::as_str).unwrap_or("failed").to_string();
@@ -141,13 +142,14 @@ fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<
             Some("delta") | None => { base = message.get("rev").cloned(); asked = false; message }
             Some(_) => continue,
         };
-        let mut sets = Vec::new();
+        let (mut sets, mut fine) = (Vec::new(), false);
         for (name, value) in changes {
             if !D::NAMES.contains(&name.as_str()) || seen.get(&name) == Some(&value) { continue }
-            match D::read(&name, value.clone()) { Some(Ok(set)) => { seen.insert(name, value); sets.push(set) } Some(Err(e)) => tell(Update::Bad(e)), None => {} }
+            match known.read(&name, value.clone()) { Some(Ok(set)) => { fine = true; seen.insert(name, value); sets.extend(set) } Some(Err(e)) => { bad = true; tell(Update::Bad(e)) } None => {} }
         }
-        if !std::mem::replace(&mut up, true) { tell(Update::Up) }
-        if !sets.is_empty() { tell(Update::Set(sets)) }
+        let first = !std::mem::replace(&mut up, true);
+        if first { tell(Update::Up) }
+        if first && !bad || !sets.is_empty() || fine && std::mem::take(&mut bad) { tell(Update::Set(sets)) }
     }
     up
 }
