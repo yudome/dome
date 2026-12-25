@@ -1,15 +1,24 @@
 use crate::{Dome, color, data::{Line, Process}, motion, size, space, text};
-use kit::{Box, Image, Node, Part, Place, Popup, Size, Text, Ui};
+use kit::{At, Box, Image, Node, Part, Place, Popup, Screen, Size, Text, Ui};
 
 pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>, width: Size) -> Popup<Dome> {
-    Popup::new(name, view).width(width).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still()
+    Popup::new(name, view).width(width).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().loose(|s, screen| covered(s, screen).then(|| (None, free(s).1)))
 }
+
+fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }
+
+fn free(s: &Dome) -> (At, At) {
+    let at = &s.live.data.settings.popup_pos;
+    (if at.contains("left") { At::Start } else if at.contains("right") { At::End } else { At::Middle }, if at.contains("bottom") { At::End } else { At::Start })
+}
+
+pub const fn afloat(popup: Popup<Dome>) -> Popup<Dome> { popup.loose(|s, screen| covered(s, screen).then(|| { let (x, y) = free(s); (Some(x), y) })) }
 
 pub fn label(words: impl Into<String>) -> Text { Text::new(words).style(text::LABEL) }
 
 pub fn value(words: impl Into<String>) -> Text { Text::new(words).style(text::VALUE).across(Place::End) }
 
-fn pair(tall: Size, left: impl Into<Node<Dome>>, right: &str) -> Box<Dome> {
+pub fn pair(tall: Size, left: impl Into<Node<Dome>>, right: &str) -> Box<Dome> {
     Box::row().height(tall).gap(space::PAIR).child(Box::row().grow().height(tall).child(left)).child(value(right))
 }
 

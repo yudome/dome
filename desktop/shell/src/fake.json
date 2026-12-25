@@ -69,7 +69,64 @@
     "memoryVizHeight": 12,
     "memorySeparator": 3,
     "memoryFree": "#3f3f3f",
-    "memorySwap": "#ffffff"
+    "memorySwap": "#ffffff",
+    "surfaceHover": "#2f2f2f",
+    "rule": "#2b2b2b",
+    "toggleHover": "#3f3f3f",
+    "toggleTrack": "#2f2f2f",
+    "toggleLabelInk": "#101010",
+    "toggleFaded": "#8f8f8f",
+    "toggleMs": 160,
+    "togglePadding": 2,
+    "toggleFontSize": 13,
+    "disabledOpacity": 0.4,
+    "rowInset": 3,
+    "popupBorderWidth": 1,
+    "popupPos": "top-center",
+    "stepBarHeight": 6,
+    "stepBarLensPad": 3,
+    "stepBarMs": 120,
+    "stepBarGap": 2,
+    "stepBarKnobWidth": 12,
+    "stepBarDot": 3,
+    "stepBarDotGap": 4,
+    "stepBarGlyphSize": 10,
+    "stepBarGlyphTick": 80,
+    "stepBarGlyphShade": 1.8,
+    "stepBarGlyphFill": 0.09,
+    "mixerWidth": 246,
+    "mixerChannelGap": 4,
+    "mixerFaderThickness": 4,
+    "mixerIconSize": 22,
+    "mixerListGap": 8,
+    "mixerMaxVolume": 1,
+    "mixerStepCount": 10,
+    "mixerStep": 0.1,
+    "mixerShiftStep": 0.1,
+    "mixerPendingMs": 500,
+    "volumeOsdMs": 1500,
+    "mediaTooltipWidth": 228,
+    "mediaArtHeight": 228,
+    "mediaTitleSize": 16,
+    "mediaRowGap": 6,
+    "mediaLineGap": 2,
+    "mediaButtonGlyphSize": 16,
+    "mediaButtonGap": 18,
+    "mediaEmpty": "Nothing playing",
+    "powerTooltipWidth": 240,
+    "powerFlowHeight": 40,
+    "powerGovernorTitle": "Governor",
+    "powerAwakeOff": "Off",
+    "powerAwakeAuto": "While working",
+    "powerAwakeOn": "Always on",
+    "iconOutput": "󰍹",
+    "iconPlay": "",
+    "iconPause": "",
+    "iconPrev": "󰅁",
+    "iconNext": "󰅂",
+    "iconAwakeOff": "󰾪",
+    "iconAwakeAuto": "󰅷",
+    "iconAwakeOn": "󰅶"
   },
   "bar": {
     "position": "top",
@@ -361,6 +418,12 @@
         "valueText": "96.4 MB",
         "picture": ""
       }
+    ],
+    "governor": "schedutil",
+    "governors": [
+      "powersave",
+      "schedutil",
+      "performance"
     ]
   },
   "network": {
@@ -370,17 +433,83 @@
     "hasWifi": false
   },
   "audio": {
-    "sink": 1,
     "nodes": [
       {
-        "id": 1,
-        "volume": 0.5,
-        "mute": false
+        "id": 48,
+        "name": "Built-in Audio Analog Stereo",
+        "description": "Built-in Audio Analog Stereo",
+        "volume": 0.6,
+        "icon": "",
+        "mute": false,
+        "muted": false,
+        "isStream": false,
+        "isSink": true,
+        "isDefault": true
+      },
+      {
+        "id": 57,
+        "name": "Headphones with a very long name that does not fit",
+        "description": "Headphones with a very long name that does not fit",
+        "volume": 0.3,
+        "icon": "",
+        "mute": false,
+        "muted": false,
+        "isStream": false,
+        "isSink": true,
+        "isDefault": false
+      },
+      {
+        "id": 70,
+        "name": "Player",
+        "description": "Player",
+        "volume": 0.8,
+        "icon": "",
+        "mute": false,
+        "muted": false,
+        "isStream": true,
+        "isSink": false,
+        "isDefault": false
+      },
+      {
+        "id": 71,
+        "name": "Game",
+        "description": "Game",
+        "volume": 0.4,
+        "icon": "",
+        "mute": true,
+        "muted": true,
+        "isStream": true,
+        "isSink": false,
+        "isDefault": false
       }
-    ]
+    ],
+    "sinks": [
+      {
+        "id": 48
+      },
+      {
+        "id": 57
+      }
+    ],
+    "streams": [
+      70,
+      71
+    ],
+    "sink": 48,
+    "tick": 0
   },
   "media": {
-    "wanted": false
+    "name": "player",
+    "playing": true,
+    "title": "A song",
+    "artist": "Someone",
+    "album": "An album",
+    "picture": "",
+    "elapsed": "0:05",
+    "total": "3:00",
+    "percent": 2.8,
+    "known": true,
+    "wanted": true
   },
   "lupa": {
     "bar": "idle",

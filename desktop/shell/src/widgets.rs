@@ -1,4 +1,4 @@
-use crate::{Dome, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, motion, size, space, system, text};
+use crate::{Dome, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, media, motion, power, size, sound, space, system, text};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -40,20 +40,20 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
         "github" => stat("Contributions", &set.icon_github, color::TEXT, here).into(),
         "cpu" => stat("Processor", &set.icon_cpu, plain, here).opens(&system::CPU).into(),
         "memory" => stat("Memory", &set.icon_memory, plain, here).opens(&system::MEMORY).into(),
-        "media" => stat("Media", &set.icon_app, plain, here).into(),
+        "media" => stat("Media", &set.icon_app, plain, here).opens(&media::MEDIA).into(),
         "network" => stat("Network", network(s), plain, here).into(),
         "volume" => {
             let level = d.volume().map_or(0.0, |v| v.volume * 100.0);
-            stat("Volume", if level >= 67.0 { &set.icon_volume_high } else if level >= 34.0 { &set.icon_volume_mid } else { &set.icon_volume_low }, plain, here).into()
+            stat("Volume", if level >= 67.0 { &set.icon_volume_high } else if level >= 34.0 { &set.icon_volume_mid } else { &set.icon_volume_low }, plain, here).opens(&sound::VOLUME).into()
         }
         "caffeine" => stat("Caffeine", &set.icon_awake, color::TEXT, here).on_press(|s: &mut Dome, _| s.link.command("system", json!({ "caffeine": "toggle" }))).into(),
         "tailscale" => slot("Tailscale", tailscale(s, here)).into(),
         "power" => match d.battery() {
-            None => stat("Power", &set.icon_power_plug, color::TEXT, here).into(),
+            None => stat("Power", &set.icon_power_plug, color::TEXT, here).opens(&power::POWER).into(),
             Some(b) => {
                 let way = match b.state.as_str() { "Charging" => 1.0, "Discharging" => -1.0, _ => 0.0 };
                 let flow = Shader::new(effect::FLOW).color(color::TEXT).color(color::DIM).values([way, b.watts, 0.0, 0.0]).key("power flow").width(size::BATTERY).height(size::ICON);
-                slot("Power", if way == 0.0 || here.covered { flow.values([0.0; 4]) } else { flow.beat(motion::FLOW) }).into()
+                slot("Power", if way == 0.0 || here.covered { flow.values([0.0; 4]) } else { flow.beat(motion::FLOW) }).opens(&power::POWER).into()
             }
         },
         "agent" => slot("Lupa", Face::new(&s.face, &skin(s)).paused(here.covered).width(size::SLOT).height(size::ICON)).into(),

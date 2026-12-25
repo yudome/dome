@@ -37,6 +37,7 @@ popup = { y = 14, blur = 32, color = "#000000 44%" }
 
 [text]
 value = { size = 14, weight = 400, tabular = true }
+title = { size = 16, weight = 400 }
 
 [new.color]
 inverse = "#000000"
@@ -45,6 +46,11 @@ ink-light = "#ffffff"
 idle = "#2f2f2f"
 free = "#3f3f3f"
 swap = "#ffffff"
+picked = "#3f3f3f"
+faint = "#909090"
+well = "#090909"
+pill-ink = "#101010"
+pill-faded = "#8f8f8f"
 
 [new.space]
 bar-edge = 0
@@ -64,6 +70,17 @@ panel-pad = 16
 panel-gap = 6
 viz = 6
 pair = 8
+row-inset = 3
+list-gap = 8
+channel = 4
+step = 2
+media-row = 6
+media-line = 2
+media-buttons = 18
+scale-over = 6
+scale-pad = 3
+pill-pad = 2
+awake-gap = 6
 
 [new.alpha]
 full = 1
@@ -93,9 +110,35 @@ graph = 104
 memory = 276
 parts = 12
 parts-gap = 3
+lead = 24
+glyph = 14
+fader = 4
+sound = 282
+sound-icon = 22
+media = 264
+art = 228
+art-icon = 46
+title = 21
+media-bar = 6
+media-button = 24
+media-glyph = 16
+power = 276
+river = 40
+scale = 33
+scale-all = 39
+letter = 10
+awake = 32
+awake-icon = 16
+pill = 24
+pill-knob = 20
+pill-glyph = 13
 
 [new.text]
 label = { size = 14, weight = 400 }
+letters = { size = 10, weight = 400 }
+
+[new.line]
+art = 1
 
 [new.motion]
 popup = { ms = 140, curve = [0.33, 1, 0.68, 1] }
@@ -107,9 +150,15 @@ morph-out = { ms = 107, curve = [0.33, 1, 0.68, 1] }
 settle = { ms = 320, curve = [0.33, 1, 0.68, 1] }
 wave = { ms = 160 }
 flow = { ms = 40 }
+toggle = { ms = 160, curve = [0, 0, 1, 1] }
+settle-on = { ms = 160, curve = [0.33, 1, 0.68, 1] }
+step = { ms = 120, curve = [0.33, 1, 0.68, 1] }
+letters = { ms = 80 }
 
 [new.effect]
 graph = "effects/graph.wgsl"
+river = "effects/river.wgsl"
+scale = "effects/scale.wgsl"
 figure = "effects/figure.wgsl"
 dots = "effects/dots.wgsl"
 flow = "effects/flow.wgsl"
