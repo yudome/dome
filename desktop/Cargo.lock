@@ -990,6 +990,7 @@ dependencies = [
  "anyhow",
  "base64",
  "dome-core",
+ "kit",
  "lupa-server",
  "opentunnel",
  "rune",

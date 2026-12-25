@@ -1,12 +1,11 @@
 mod chat;
-mod face;
 mod link;
 mod look;
 mod mic;
 mod view;
 
-use chat::{Chat, Mood};
-use face::Face;
+use chat::Chat;
+use kit::{Face, FaceMotion, Mood};
 use link::{First, Line, News, Pc};
 use dome_core::front::{COMMANDS, Usage};
 use rune::{App, AppSpec, Key, KeyEvent, SecretInput, TextEdit, Titlebar, Tx, Waker};
@@ -34,7 +33,7 @@ pub struct Shelf { pub rows: Vec<Row>, pub ready: bool, pub said: String, pub ed
 pub enum Step { Address, Code(String), Joining(String), Ready }
 
 pub struct Lupa {
-    pub chat: Chat, pub face: Face, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub sliding: Option<bool>, pub adding: Option<(String, String)>, pub secret: SecretInput, draft: Option<String>, focus: Option<&'static str>, warmed: Option<f64>, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub sure_key: Option<String>, pub why: String,
+    pub chat: Chat, pub face: FaceMotion, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub sliding: Option<bool>, pub adding: Option<(String, String)>, pub secret: SecretInput, draft: Option<String>, focus: Option<&'static str>, warmed: Option<f64>, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub sure_key: Option<String>, pub why: String,
     line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, jobs_want: u64, act: Option<u64>, back: Option<usize>, open: Option<&'static str>, quit: bool, awake: bool, cheered: Option<f64>, live: bool, icon: Option<bool>, file: PathBuf,
 }
 
@@ -42,7 +41,7 @@ impl Default for Lupa {
     fn default() -> Self {
         let (tell, news) = channel();
         Lupa {
-            chat: Chat::default(), face: Face::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, sliding: None, adding: None, secret: SecretInput::empty(), draft: None, focus: None, warmed: None, pick: 0, sheet: None, sure: None, sure_key: None, why: String::new(),
+            chat: Chat::default(), face: FaceMotion::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, sliding: None, adding: None, secret: SecretInput::empty(), draft: None, focus: None, warmed: None, pick: 0, sheet: None, sure: None, sure_key: None, why: String::new(),
             line: None, news, tell, wake: None, calls: 0, jobs_want: 0, act: None, back: None, open: None, quit: false, awake: true, cheered: None, live: true, icon: None, file: link::file(),
         }
     }
@@ -357,7 +356,9 @@ impl Lupa {
         if !self.chat.cheer { self.cheered = None }
         else if time - *self.cheered.get_or_insert(time) > CHEER && self.live { (self.chat.cheer, self.cheered) = (false, None); changed = true }
         let mood = self.mood();
-        self.face.tick(time, mood, false);
+        self.face.feel(mood);
+        self.face.hear(self.mic.as_ref().map_or(0.0, mic::Mic::level));
+        self.face.tick(time);
         changed
     }
 
@@ -503,7 +504,7 @@ fn main() {
         poll: Some(Lupa::poll),
         ..AppSpec::new("Lupa", (960.0, 720.0), Lupa::default, view::view)
     };
-    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).on_focus(|s: &mut Lupa, on, tx| { s.awake = on; if on && tx.focused().is_none() { tx.focus_when_shown("text", false) } }).prewarm_shaders([face::spec()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
+    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).on_focus(|s: &mut Lupa, on, tx| { s.awake = on; if on && tx.focused().is_none() { tx.focus_when_shown("text", false) } }).prewarm_shaders([Face::shader()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
     let handle = app.handle();
     app.on_ready(move |_| handle.update(|s: &mut Lupa, _| if s.live && s.line.is_none() { s.wake_up() })).run();
 }
@@ -556,6 +557,7 @@ mod tests {
         assert!(mic::pack(&mut held, &[0.5; 1000]).is_none());
         let v = mic::pack(&mut held, &[2.0; 600]).unwrap();
         assert!(v["mic"]["pcm"].as_str().unwrap().len() == 4268 && held.is_empty());
+        assert!(mic::level(&[]) == 0.0 && (mic::level(&[0.1, -0.1]) - 0.4).abs() < 0.001 && mic::level(&[0.9; 8]) == 1.0);
     }
 
     #[test]

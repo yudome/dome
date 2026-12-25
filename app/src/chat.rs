@@ -1,3 +1,4 @@
+use kit::Mood;
 use dome_core::{Choice, End, Event, Front, Login, Offer, Plan, State, Talk};
 use std::collections::VecDeque;
 
@@ -6,9 +7,6 @@ pub struct Turn { session: String, id: u64, pub text: String, pub said: Vec<Stri
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question { pub id: u64, pub q: String, pub choices: Vec<String>, pub fill: bool }
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mood { Idle, Listening, Thinking, Working, Blocked, Error, Done, Controlling }
 
 #[derive(Default)]
 pub struct Chat {
