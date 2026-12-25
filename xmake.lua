@@ -173,8 +173,11 @@ target("desktop")
 			return true
 		end
 		local opts = { try = true, curdir = desktop_dir, envs = { CARGO_TARGET_DIR = desktop_out } }
+		local starter = { try = true, curdir = path.join(desktop_dir, "starter"), envs = opts.envs }
 		return os.execv("cargo", { "test", "--locked", "--workspace", "--exclude", "lupa-app" }, opts) == 0
-			and os.execv("cargo", { "gate", "surfaces", "live", "edges", "gallery" }, opts) == 0
+			and os.execv("cargo", { "gate", "surfaces", "live", "edges", "gallery", "panel", "dock", "night" }, opts) == 0
+			and os.execv("cargo", { "test", "--locked" }, starter) == 0
+			and os.execv("cargo", { "gate", "my-shell" }, starter) == 0
 	end)
 
 target("lupa-speech")
