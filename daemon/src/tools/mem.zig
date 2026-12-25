@@ -15,7 +15,7 @@ const usage =
 	\\
 ;
 
-const default_names = [_][]const u8{ "quickshell", "Hyprland", "yudaemond" };
+const default_names = [_][]const u8{ "dome-shell", "Hyprland", "yudaemond" };
 
 pub const Kind = enum { heap, js, gpu, driver, shm, files, code };
 
@@ -312,11 +312,8 @@ fn gate(w: *Io.Writer, name: []const u8, what: []const u8, value: f64, limit: f6
 }
 
 fn leak(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value) !bool {
-	const pid = shellPid(io, allocator) orelse return error.NoQuickshell;
-	const shell = shellPath(io, allocator, pid) orelse {
-		try w.writeAll("FAIL leak: no quickshell running\n");
-		return false;
-	};
+	const pid = shellPid(io, allocator) orelse return error.NoShell;
+	const shell = try shellPath(allocator, pid);
 	const warmup: usize = @intCast(@max(1, json.integer(json.field(spec, "warmup"))));
 	const rounds: usize = @intCast(@max(2, json.integer(json.field(spec, "rounds"))));
 	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
@@ -335,15 +332,15 @@ fn leak(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value) !bool {
 		const memory = try shellMemory(io, allocator, pid);
 		values[round] = memory.anon_kb;
 		shared[round] = memory.shared_kb;
-		try w.print("leak round {d}: quickshell anon {d:.1}MB shared {d:.1}MB\n", .{ round + 1, mb(values[round]), mb(shared[round]) });
+		try w.print("leak round {d}: dome-shell anon {d:.1}MB shared {d:.1}MB\n", .{ round + 1, mb(values[round]), mb(shared[round]) });
 	}
 	const growth = floorGrowth(values);
 	try w.print("leak floor: first half {d:.1}MB, second half {d:.1}MB\n", .{ mb(std.mem.min(i64, values[0 .. (rounds + 1) / 2])), mb(std.mem.min(i64, values[(rounds + 1) / 2 ..])) });
 	sleep.ms(settle * 4);
 
 	const limit = json.number(json.field(spec, "growthMb"));
-	const anon_ok = try gate(w, "quickshell", "growth", mb(growth), limit);
-	const shared_ok = try gate(w, "quickshell", "shared growth", mb(floorGrowth(shared)), limit);
+	const anon_ok = try gate(w, "dome-shell", "growth", mb(growth), limit);
+	const shared_ok = try gate(w, "dome-shell", "shared growth", mb(floorGrowth(shared)), limit);
 	return anon_ok and shared_ok;
 }
 
@@ -483,7 +480,7 @@ fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 		if (first.extraCpu.total() > 0) try w.print("Largest increase while open  {s}  +{d:.1} points\n", .{ first.surface, first.extraCpu.total() });
 		return;
 	}
-	try w.writeAll("Quickshell memory in MiB. PSS shows the largest growing category.\n");
+	try w.writeAll("dome-shell memory in MiB. PSS shows the largest growing category.\n");
 	try w.writeAll("After close     total RSS   RSS kept  anon kept  shm kept    PSS growth\n");
 	for (rows) |r| {
 		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1} {d:>9.1}", .{ r.surface, mb(r.rssKbAfterClose), mb(r.keptRssKb), mb(r.keptKb), mb(r.keptSharedKb) });
@@ -518,8 +515,8 @@ fn blame(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value, options:
 			return error.NoMatchingSurface;
 		}
 	}
-	const pid = shellPid(io, allocator) orelse return error.NoQuickshell;
-	const shell = shellPath(io, allocator, pid) orelse return error.NoShellPath;
+	const pid = shellPid(io, allocator) orelse return error.NoShell;
+	const shell = try shellPath(allocator, pid);
 	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
 	const hold: u64 = @intCast(@max(500, 3 * json.integer(json.field(spec, "stepMs"))));
 	var rows: std.ArrayList(Blame) = .empty;
@@ -574,7 +571,7 @@ fn cycle(io: Io, allocator: Allocator, shell: []const u8, surfaces: []const json
 }
 
 fn call(io: Io, allocator: Allocator, shell: []const u8, function: []const u8) !void {
-	const result = try exec.run(io, allocator, &.{ "timeout", "10", "qs", "ipc", "-p", shell, "call", "shell", function });
+	const result = try exec.run(io, allocator, &.{ "timeout", "10", shell, "call", function });
 	defer result.deinit(allocator);
 	if (result.code != 0) {
 		std.debug.print("mem: shell {s} failed ({d}): {s}\n", .{ function, result.code, result.err });
@@ -584,7 +581,7 @@ fn call(io: Io, allocator: Allocator, shell: []const u8, function: []const u8) !
 
 fn shellPid(io: Io, allocator: Allocator) ?i32 {
 	const list = proc.listProcesses(io, allocator) catch return null;
-	for (list) |info| if (std.mem.eql(u8, info.name(), "quickshell")) return info.pid;
+	for (list) |info| if (std.mem.eql(u8, info.name(), "dome-shell")) return info.pid;
 	return null;
 }
 
@@ -603,13 +600,8 @@ fn shellMemory(io: Io, allocator: Allocator, pid: i32) !Memory {
 	return parseMemory(status);
 }
 
-fn shellPath(io: Io, allocator: Allocator, pid: i32) ?[]const u8 {
-	const cmdline = proc.readFile(io, allocator, std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return null) catch return null;
-	var parts = std.mem.splitScalar(u8, cmdline, 0);
-	while (parts.next()) |part| {
-		if (std.mem.eql(u8, part, "-p")) return parts.next();
-	}
-	return null;
+fn shellPath(allocator: Allocator, pid: i32) ![]const u8 {
+	return std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
 }
 
 test "kindOf sorts mappings into buckets" {
@@ -627,7 +619,7 @@ test "kindOf sorts mappings into buckets" {
 
 test "foldSmaps sums pss per bucket and per mapping" {
 	const body =
-		\\55d0c0000000-55d0c0021000 r--p 00000000 00:1f 123   /usr/bin/quickshell
+		\\55d0c0000000-55d0c0021000 r--p 00000000 00:1f 123   /usr/bin/dome-shell
 		\\Size:                132 kB
 		\\Rss:                 120 kB
 		\\Pss:                 100 kB
@@ -641,7 +633,7 @@ test "foldSmaps sums pss per bucket and per mapping" {
 	;
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
-	var sample: Sample = .{ .name = "quickshell", .pid = 1 };
+	var sample: Sample = .{ .name = "dome-shell", .pid = 1 };
 	try foldSmaps(arena.allocator(), body, &sample);
 
 	try std.testing.expectEqual(@as(i64, 6100), sample.pss_kb);

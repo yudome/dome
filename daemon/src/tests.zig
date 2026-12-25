@@ -102,7 +102,6 @@ test {
 	_ = @import("services/persist.zig");
 	_ = @import("services/schedule.zig");
 	_ = @import("services/settings.zig");
-	_ = @import("providers/system/supervisor.zig");
 	_ = @import("providers/desktop/tray.zig");
 	_ = @import("lib/sys/nvidia.zig");
 	_ = @import("providers/desktop/windows.zig");
@@ -141,7 +140,6 @@ test {
 	_ = @import("cli/human.zig");
 	_ = @import("bench/bench.zig");
 	_ = @import("bench/disk.zig");
-	_ = @import("bench/widgets.zig");
 	_ = @import("bench/report.zig");
 	_ = @import("tools/parity.zig");
 	_ = @import("lib/sys/exec.zig");

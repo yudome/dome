@@ -75,7 +75,6 @@ const UsageEntry = state_mod.UsageEntry;
 const pushHistory = state_mod.pushHistory;
 const dropGoneFiles = state_mod.dropGoneFiles;
 const actions = @import("actions.zig");
-const Wake = actions.Wake;
 const rank = @import("../../lib/text/rank.zig");
 const clips = @import("clips.zig");
 const containsIgnoreCase = rank.containsIgnoreCase;
@@ -228,7 +227,6 @@ pub const Launcher = struct {
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
 	save_mutex: std.Io.Mutex = .init,
-	wake_mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	deps: Deps = .{},
 	watch: ?*clipwatch.Watch = null,
@@ -255,6 +253,7 @@ pub const Launcher = struct {
 	turn: i64 = 0,
 	history_at: ?usize = null,
 	look: Look = .{},
+	drag_mutex: std.Io.Mutex = .init,
 	dragging: std.atomic.Value(bool) = .init(false),
 	process_pictures: std.AutoHashMapUnmanaged(i32, []const u8) = .empty,
 	clips: std.ArrayListUnmanaged(Clip) = .empty,
@@ -413,7 +412,6 @@ pub const Launcher = struct {
 		.{ .spec = .{ .name = "filesMore", .summary = "Load more file results", .args = &.{catalog.b("filesMore")}, .safety = .safe }, .run = cmdFilesMore },
 		.{ .spec = .{ .name = "drag", .summary = "Toggle window dragging while the launcher is open", .args = &.{catalog.b("drag")}, .safety = .safe }, .run = cmdDrag },
 		.{ .spec = .{ .name = "power", .summary = "Run a configured power action", .args = &.{catalog.i("power")}, .safety = .confirm }, .run = cmdPower },
-		.{ .spec = .{ .name = "wake", .summary = "Wake a launcher instance through its socket", .args = &.{ catalog.s("sock"), catalog.i("pid"), catalog.s("path") }, .safety = .safe }, .run = cmdWake },
 	};
 
 	pub fn provider(self: *Launcher) hubmod.Provider {
@@ -552,17 +550,6 @@ pub const Launcher = struct {
 		const power_index = json.integer(json.field(value, "power"));
 		if (json.field(value, "power") != null and power_index >= 0) self.power(@intCast(power_index));
 	}
-
-	fn cmdWake(self: *Launcher, value: json.Value) void {
-		if (json.field(value, "wake")) |target| {
-			self.wake(
-				json.textAt(target, "sock"),
-				json.integer(json.field(target, "pid")),
-				json.textAt(target, "path"),
-			);
-		}
-	}
-
 
 	pub fn start(self: *Launcher, deps: Deps) !void {
 		self.deps = deps;
@@ -1074,8 +1061,8 @@ pub const Launcher = struct {
 
 	fn dragThread(self: *Launcher) void {
 		sleep.ms(drag_settle_ms);
-		self.wake_mutex.lockUncancelable(self.io);
-		defer self.wake_mutex.unlock(self.io);
+		self.drag_mutex.lockUncancelable(self.io);
+		defer self.drag_mutex.unlock(self.io);
 		hypr.windowDrag(self.io, self.allocator, !self.dragging.load(.acquire)) catch {};
 	}
 
@@ -1130,38 +1117,6 @@ pub const Launcher = struct {
 		const line = command orelse return;
 		defer self.allocator.free(line);
 		actions.runShell(self.io, line);
-	}
-
-	pub fn wake(self: *Launcher, sock: []const u8, pid: i64, path: []const u8) void {
-		if (sock.len == 0 or path.len == 0) return;
-
-		const sock_copy = self.allocator.dupe(u8, sock) catch return;
-		const path_copy = self.allocator.dupe(u8, path) catch {
-			self.allocator.free(sock_copy);
-			return;
-		};
-
-		const args = Wake{ .sock = sock_copy, .pid = pid, .path = path_copy };
-
-		const thread = std.Thread.spawn(.{}, wakeThread, .{ self, args }) catch {
-			self.allocator.free(sock_copy);
-			self.allocator.free(path_copy);
-			return;
-		};
-		thread.detach();
-	}
-
-	fn wakeThread(self: *Launcher, args: Wake) void {
-		defer self.allocator.free(args.sock);
-		defer self.allocator.free(args.path);
-
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
-		self.wake_mutex.lockUncancelable(self.io);
-		defer self.wake_mutex.unlock(self.io);
-
-		actions.wake(self.io, arena.allocator(), args);
 	}
 
 	pub fn copyText(self: *Launcher, text: []const u8) void {

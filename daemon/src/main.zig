@@ -38,7 +38,6 @@ const bar = @import("providers/desktop/bar.zig");
 const launcher = @import("providers/launcher/launcher.zig");
 const icons = @import("providers/desktop/icons.zig");
 const subscriptions = @import("providers/agents/subscriptions.zig");
-const supervisor = @import("providers/system/supervisor.zig");
 const windows = @import("providers/desktop/windows.zig");
 const media = @import("providers/desktop/media.zig");
 const calendar = @import("providers/desktop/calendar.zig");
@@ -336,14 +335,13 @@ const verbs = [_]Verb{
 	.{ .name = "restart", .run = cli.restart },
 	.{ .name = "state", .run = cli.state },
 	.{ .name = "doctor", .run = cli.doctor },
-	.{ .name = "bench", .run = cli.bench, .hint = " [widgets|disk|files|wallpaper]" },
+	.{ .name = "bench", .run = cli.bench, .hint = " [disk|files|wallpaper]" },
 	.{ .name = "mem", .run = memVerb, .hint = " [check|leak|blame|cpu]" },
 	.{ .name = "parity", .run = @import("tools/parity.zig").run },
 	.{ .name = "call", .run = cli.call },
 	.{ .name = "plugin", .run = cli.plugin },
 	.{ .name = "vm", .run = cli.virtualMachines },
 	.{ .name = "open", .run = cli.open },
-	.{ .name = "app", .run = cli.app },
 	.{ .name = "disk", .run = cli.disk },
 	.{ .name = "settings", .run = cli.settings },
 	.{ .name = "bar", .run = cli.settings },
@@ -578,8 +576,6 @@ fn run(io: std.Io) !void {
 	apps_provider.onLaunch(.{ .ctx = windows_provider, .run = launcherLaunch });
 	try hub.add(windows_provider.provider());
 
-	const supervisor_provider = try supervisor.Supervisor.create(allocator, io, hub);
-	try hub.add(supervisor_provider.provider());
 
 	const claude_provider = try claude.Claude.create(allocator, io, client);
 	const subscriptions_provider = try subscriptions.Subscriptions.create(allocator, io, hub, opencode_provider, codex_provider, claude_provider);
@@ -737,7 +733,6 @@ fn run(io: std.Io) !void {
 	try icons_provider.start();
 	try media_provider.start();
 	try subscriptions_provider.start();
-	try supervisor_provider.start();
 	try windows_provider.start();
 
 	hub.publish();

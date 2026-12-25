@@ -21,7 +21,7 @@ const Hub = hubmod.Hub;
 const max_places = 4;
 const retry_floor_ms: u64 = 10_000;
 const request_timeout_ms: u64 = 15_000;
-const user_agent = "quickshell-weather (weather@example.com)";
+const user_agent = "dome-weather (weather@example.com)";
 
 fn nextWait(refresh_ms: u64, wait: u64, loaded: bool) u64 {
 	if (loaded) return refresh_ms;
