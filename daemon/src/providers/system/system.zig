@@ -1,4 +1,5 @@
 const std = @import("std");
+const iconsmod = @import("../../lib/desktop/icons.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
@@ -62,7 +63,12 @@ const ProcessOut = struct {
 	value: f64,
 	valueText: []const u8,
 	color: []const u8 = "",
+	picture: []const u8 = "",
 };
+
+const LineOut = struct { label: []const u8, text: []const u8 };
+
+const PartOut = struct { kind: []const u8, share: f64 };
 
 const CpuOut = struct {
 	pct: f64,
@@ -80,6 +86,7 @@ const CpuOut = struct {
 	coreCount: i64,
 	mhz: f64,
 	cache: f64,
+	lines: []const LineOut,
 };
 
 const MemoryOut = struct {
@@ -110,6 +117,9 @@ const MemoryOut = struct {
 	ramFreeText: []const u8,
 	swapFreeText: []const u8,
 	freeText: []const u8,
+	title: []const u8,
+	lines: []const LineOut,
+	parts: []const PartOut,
 };
 
 const BatteryOut = struct {
@@ -219,6 +229,9 @@ pub const System = struct {
 	last_cpu_count: usize = 0,
 	last_proc_at: i64 = 0,
 	cpu_model: []u8 = &.{},
+	resolver: ?*iconsmod.Icons = null,
+	pictures: [64]struct { pid: i32, path: []const u8 } = @splat(.{ .pid = 0, .path = "" }),
+	picture_at: usize = 0,
 	cpu_spec: []u8 = &.{},
 	cpu_cores: i64 = 0,
 	cpu_threads: i64 = 0,
@@ -232,6 +245,16 @@ pub const System = struct {
 	awake_fd: c_int = -1,
 	awake_retry_at: i64 = 0,
 	awake_until: i64 = 0,
+
+	/// The picture of the app a process belongs to, looked up once per process.
+	fn pictureOf(self: *System, pid: i32) []const u8 {
+		const resolver = self.resolver orelse return "";
+		for (self.pictures) |known| if (known.pid == pid) return known.path;
+		const path = resolver.lookupPid(pid).path;
+		self.pictures[self.picture_at] = .{ .pid = pid, .path = path };
+		self.picture_at = (self.picture_at + 1) % self.pictures.len;
+		return path;
+	}
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub, working: ?Probe) !*System {
 		const self = try allocator.create(System);
@@ -859,6 +882,7 @@ pub const System = struct {
 				.cmd = entry.name(),
 				.value = load,
 				.valueText = try std.fmt.allocPrint(arena, "{d:.1}%", .{entry.cpu}),
+				.picture = self.pictureOf(entry.pid),
 				.color = try inkText(arena, self.palette.foreground),
 			});
 		}
@@ -871,6 +895,7 @@ pub const System = struct {
 				.cmd = entry.name(),
 				.value = @floatFromInt(entry.rss_kb),
 				.valueText = try kbText(arena, entry.rss_kb),
+				.picture = self.pictureOf(entry.pid),
 				.color = try inkText(arena, self.palette.foreground),
 			});
 		}
@@ -881,6 +906,17 @@ pub const System = struct {
 		const ram_free = @max(0, self.mem_total - self.mem_used - self.mem_cached - self.mem_buffers);
 		const swap_free = @max(0, self.swap_total - self.swap_used);
 		const pool_free = @max(0, self.mem_pool - self.mem_committed - self.mem_cached - self.mem_buffers);
+
+		const cpu_lines = [_]LineOut{
+			.{ .label = "system", .text = try std.fmt.allocPrint(arena, "{d:.2}%", .{self.cpu_system}) },
+			.{ .label = "user", .text = try std.fmt.allocPrint(arena, "{d:.2}%", .{self.cpu_user}) },
+			.{ .label = "idle", .text = try std.fmt.allocPrint(arena, "{d:.2}%", .{self.cpu_idle}) },
+		};
+		var memory_lines: std.ArrayListUnmanaged(LineOut) = .empty;
+		try memory_lines.append(arena, .{ .label = "used", .text = try kbText(arena, self.mem_used) });
+		try memory_lines.append(arena, .{ .label = "cached", .text = try kbText(arena, self.mem_cached) });
+		if (self.swap_used > 0) try memory_lines.append(arena, .{ .label = "swap", .text = try std.fmt.allocPrint(arena, "{s} of {s}", .{ try kbText(arena, self.swap_used), try kbText(arena, self.swap_total) }) });
+		try memory_lines.append(arena, .{ .label = "free", .text = try kbText(arena, pool_free) });
 
 		const out = Out{
 			.governor = self.governor,
@@ -901,6 +937,7 @@ pub const System = struct {
 				.coreCount = self.cpu_cores,
 				.mhz = self.cpu_mhz,
 				.cache = self.cpu_cache,
+				.lines = &cpu_lines,
 			},
 			.memory = .{
 				.color = try inkText(arena, self.palette.foreground),
@@ -930,6 +967,9 @@ pub const System = struct {
 				.ramFreeText = try kbText(arena, ram_free),
 				.swapFreeText = try kbText(arena, swap_free),
 				.freeText = try kbText(arena, pool_free),
+				.title = try std.fmt.allocPrint(arena, "{s} of {s}", .{ try kbText(arena, self.mem_committed), try kbText(arena, self.mem_pool) }),
+				.lines = memory_lines.items,
+				.parts = try memoryParts(arena, self.mem_pool, .{ self.mem_used, self.mem_cached, self.mem_buffers, ram_free }, self.swap_used, swap_free),
 			},
 			.battery = .{
 				.color = try inkText(arena, self.palette.foreground),
@@ -953,6 +993,33 @@ pub const System = struct {
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 };
+
+/// The memory bar, each part as a share of all memory. "gap" stands between memory and swap.
+fn memoryParts(arena: Allocator, pool: i64, ram: [4]i64, swap_used: i64, swap_free: i64) ![]const PartOut {
+	if (pool <= 0) return &.{};
+	var parts: std.ArrayListUnmanaged(PartOut) = .empty;
+	const whole: f64 = @floatFromInt(pool);
+	for ([_][]const u8{ "used", "cached", "buffers", "free" }, ram) |kind, kb| try parts.append(arena, .{ .kind = kind, .share = @as(f64, @floatFromInt(kb)) / whole });
+	if (swap_used + swap_free > 0) {
+		try parts.append(arena, .{ .kind = "gap", .share = 0 });
+		try parts.append(arena, .{ .kind = "swap", .share = @as(f64, @floatFromInt(swap_used)) / whole });
+		try parts.append(arena, .{ .kind = "free", .share = @as(f64, @floatFromInt(swap_free)) / whole });
+	}
+	return parts.items;
+}
+
+test "the memory bar has a gap only when there is swap" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const plain = try memoryParts(arena.allocator(), 100, .{ 50, 20, 5, 25 }, 0, 0);
+	try std.testing.expectEqual(4, plain.len);
+	try std.testing.expectEqual(0.5, plain[0].share);
+	const both = try memoryParts(arena.allocator(), 200, .{ 50, 20, 5, 25 }, 40, 60);
+	try std.testing.expectEqual(7, both.len);
+	try std.testing.expectEqualStrings("gap", both[4].kind);
+	try std.testing.expectEqual(0.2, both[5].share);
+	try std.testing.expectEqual(0, (try memoryParts(arena.allocator(), 0, .{ 0, 0, 0, 0 }, 0, 0)).len);
+}
 
 fn awakeWanted(mode: AwakeMode, working: bool) bool {
 	return mode == .on or (mode == .auto and working);
