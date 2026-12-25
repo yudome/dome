@@ -241,7 +241,7 @@ fn indent(w: *Writer, level: usize) !void {
 }
 
 fn pathOf(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/dotfiles/settings/topbarlayout.json", .{proc.home(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/settings/topbarlayout.json", .{proc.repo(io, allocator)});
 }
 
 fn normalize(allocator: Allocator, body: []const u8) ![]u8 {

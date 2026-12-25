@@ -36,8 +36,7 @@ pub const Config = struct {
 	root: *Table,
 
 	pub fn load(io: Io, allocator: Allocator) !Config {
-		const home = proc.home(io, allocator);
-		const dir = try std.fmt.allocPrint(allocator, "{s}/dotfiles/settings", .{home});
+		const dir = try std.fmt.allocPrint(allocator, "{s}/settings", .{proc.repo(io, allocator)});
 		defer allocator.free(dir);
 
 		const body = Config.readDir(io, allocator, dir) catch "";

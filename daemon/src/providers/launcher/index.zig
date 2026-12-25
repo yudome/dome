@@ -31,8 +31,7 @@ pub const Index = struct {
 };
 
 fn indexPath(io: Io, allocator: Allocator) ![]u8 {
-	const home = proc.home(io, allocator);
-	const path = try std.fmt.allocPrint(allocator, "{s}/dotfiles/build/assets/launcher-index.bin.gz", .{home});
+	const path = try std.fmt.allocPrint(allocator, "{s}/build/assets/launcher-index.bin.gz", .{proc.repo(io, allocator)});
 
 	if (proc.exists(io, path)) return path;
 
