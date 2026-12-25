@@ -504,6 +504,7 @@ fn run(io: std.Io) !void {
 
 	const system_provider = try system.System.create(allocator, io, hub, .{ .ctx = opencode_provider, .run = opencodeWorking });
 	system_provider.resolver = icon_resolver;
+	notify_provider.resolver = icon_resolver;
 	system_provider.attachNotifications(.{ .ctx = notify_provider, .run = notifyPost });
 	try hub.add(system_provider.provider());
 
