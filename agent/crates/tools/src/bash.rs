@@ -111,7 +111,8 @@ mod tests {
     async fn a_stopped_command_takes_its_children_along_and_a_finished_one_does_not() {
         let cx = cx("bash-family");
         let pid = |f: &str| std::fs::read_to_string(cx.cwd.join(f)).ok().filter(|p| p.ends_with('\n'))?.trim().parse::<i32>().ok();
-        let alive = |p: i32| unsafe { libc::kill(p, 0) == 0 };
+        let zombie = |p: i32| std::fs::read_to_string(format!("/proc/{p}/stat")).is_ok_and(|s| s.rsplit(") ").next().is_some_and(|s| s.starts_with('Z')));
+        let alive = |p: i32| unsafe { libc::kill(p, 0) == 0 } && !zombie(p);
         run(&cx, "bash", json!({"command": "sleep 30 >/dev/null 2>&1 & echo $! > kept", "change": true})).await.unwrap();
         let kept = pid("kept").unwrap();
         tokio::select! {
