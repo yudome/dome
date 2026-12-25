@@ -16,7 +16,10 @@ hover = "#2f2f2f"
 rule = "#2b2b2b"
 text = "#ffffff"
 dim = "#3f3f3f"
+muted = "#ffffff"
 clear = "surface 0%"
+selection = "#ffffff"
+selected = "#101010"
 
 [size]
 bar = 29
@@ -26,6 +29,7 @@ icon = 13
 panel = 2
 
 [line]
+caret = 1
 frame = 2
 frame-edge = 0
 
@@ -51,6 +55,14 @@ faint = "#909090"
 well = "#090909"
 pill-ink = "#101010"
 pill-faded = "#8f8f8f"
+gone = "#ffffff 0%"
+night = "#2b4a94"
+dial-red = "#d14a3c"
+dial-orange = "#e8873a"
+dial-yellow = "#f2c14e"
+dial-cream = "#f7e3a1"
+noon = "#fdf3cf"
+dial-day = "#7cc4f0"
 
 [new.space]
 bar-edge = 0
@@ -81,6 +93,20 @@ scale-over = 6
 scale-pad = 3
 pill-pad = 2
 awake-gap = 6
+month-rows = 6
+stat-rows = 3
+month-left = 16
+month-gap = 12
+arrow-gap = 12
+calendar-reach = 9
+card-gap = 16
+meter-gap = 8
+dial-over = 9
+dial-gap = 7
+dial-side = 7
+place-gap = 12
+hero-top = 23
+forecast = 10
 
 [new.alpha]
 full = 1
@@ -132,13 +158,59 @@ awake-icon = 16
 pill = 24
 pill-knob = 20
 pill-glyph = 13
+calendar = 456
+day = 60
+day-high = 34
+month = 38
+calendar-arrow = 18
+calendar-arrow-box = 26
+dial-high = 59
+dial-tall = 80
+dial-room = 134
+dial-glyph = 23
+meter = 8
+meter-row = 26
+meter-label = 96
+meter-value = 64
+weather = 506
+place = 17
+place-glyph = 13
+place-most = 192
+stats = 279
+stat-label = 14
+stat-value = 24
+hero = 69
+hero-left = 67
+hero-base = 61
+hero-glyph = 54
+hero-number = 46
+hero-unit = 23
+forecast = 21
+forecast-day = 15
+forecast-sign = 37
+forecast-glyph = 30
+region = 188
 
 [new.text]
 label = { size = 14, weight = 400 }
 letters = { size = 10, weight = 400 }
+month = { size = 30, weight = 400 }
+weekday = { size = 16, weight = 400 }
+day = { size = 20, weight = 400 }
+meter-label = { size = 15, weight = 400 }
+meter-value = { size = 18, weight = 400 }
+place = { size = 13, weight = 400 }
+hero = { size = 52, weight = 400 }
+hero-unit = { size = 19, weight = 400 }
+stat-label = { size = 11, weight = 400 }
+stat-value = { size = 19, weight = 400 }
+forecast = { size = 17, weight = 400 }
+forecast-day = { size = 12, weight = 400 }
+region = { size = 12, weight = 400 }
 
 [new.line]
 art = 1
+day = 1
 
 [new.motion]
 popup = { ms = 140, curve = [0.33, 1, 0.68, 1] }
@@ -158,6 +230,7 @@ letters = { ms = 80 }
 [new.effect]
 graph = "effects/graph.wgsl"
 river = "effects/river.wgsl"
+dial = "effects/dial.wgsl"
 scale = "effects/scale.wgsl"
 figure = "effects/figure.wgsl"
 dots = "effects/dots.wgsl"

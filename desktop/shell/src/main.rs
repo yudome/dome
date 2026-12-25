@@ -1,4 +1,5 @@
 mod bar;
+mod calendar;
 mod data;
 mod look;
 mod media;
@@ -6,6 +7,7 @@ mod panel;
 mod power;
 mod sound;
 mod system;
+mod weather;
 mod widgets;
 
 use data::Data;
@@ -17,7 +19,7 @@ kit::theme!("theme.toml");
 
 struct Seen { bare: bool, verdicts: BTreeMap<String, String>, changed: Option<Instant> }
 
-pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray_open: bool, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, pictures: RefCell<HashMap<String, Option<Picture>>> }
+pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray_open: bool, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, pictures: RefCell<HashMap<String, Option<Picture>>> }
 
 const TRAY_PIXELS: u32 = 64;
 
@@ -25,7 +27,7 @@ impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
         let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
         let link = run::follow(remote.clone(), from, |s: &mut Dome| &mut s.live, Dome::changed);
-        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { bare: false, verdicts: BTreeMap::new(), changed: None }, tray_open: false, graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), pictures: RefCell::default() }
+        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { bare: false, verdicts: BTreeMap::new(), changed: None }, tray_open: false, graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), pictures: RefCell::default() }
     }
 
     fn changed(&mut self, act: &mut Act) {
@@ -38,6 +40,8 @@ impl Dome {
         self.pictures.borrow_mut().retain(|path, _| d.tray.iter().map(|t| &t.picture).chain(d.system.processes.iter().chain(&d.system.by_mem).map(|p| &p.picture)).chain(d.audio.nodes.iter().map(|n| &n.icon)).any(|p| p == path));
         sound::changed(self, act);
         media::changed(self, act);
+        calendar::changed(self);
+        weather::changed(self);
         self.moved(act);
     }
 
@@ -74,7 +78,7 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).on_call(|s, name, act| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).on_call(|s, name, act| match name {
         "bareBar" => { s.bare(); Ok(()) }
         "killPopups" | "closeBarPopups" => { act.close_all(); Ok(()) }
         "tray" => { s.tray_open = !s.tray_open; Ok(()) }

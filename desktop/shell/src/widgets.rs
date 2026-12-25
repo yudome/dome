@@ -1,4 +1,4 @@
-use crate::{Dome, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, media, motion, power, size, sound, space, system, text};
+use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, look::{high, rgb, step}, media, motion, power, size, sound, space, system, text, weather};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -30,11 +30,11 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
     let plain = here.pick(color::TEXT);
     let part = match e.id.as_str() {
         "workspaces" => workspaces(s, here),
-        "clock" => Press::bare("Clock", Box::row().child(Text::new(d.bar.clock.clone()).style(text::VALUE).within(size::DIGIT).plain_edges().color(plain).motion(here.fade).key("clock text"))).reach(space::REACH).key("clock").into(),
+        "clock" => Press::bare("Clock", Box::row().child(Text::new(d.bar.clock.clone()).style(text::VALUE).within(size::DIGIT).plain_edges().color(plain).motion(here.fade).key("clock text"))).opens(&calendar::CALENDAR).reach(space::REACH).key("clock").into(),
         "weather" => {
             let sky = d.weather.slots.get(d.weather.index).filter(|w| w.code >= 0);
             let glyph = sky.map_or(&set.weather_loading_icon, |w| if w.glyph.is_empty() { &set.weather_icon } else { &w.glyph });
-            slot("Weather", Icon::glyph(glyph.as_str()).size(size::SKY).color(plain).motion(here.fade).key("weather icon")).into()
+            slot("Weather", Icon::glyph(glyph.as_str()).size(size::SKY).color(plain).motion(here.fade).key("weather icon")).opens(&weather::WEATHER).into()
         }
         "notify" => stat("Notifications", &set.icon_bell, plain, here).into(),
         "github" => stat("Contributions", &set.icon_github, color::TEXT, here).into(),

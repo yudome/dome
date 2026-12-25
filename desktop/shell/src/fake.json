@@ -126,7 +126,76 @@
     "iconNext": "󰅂",
     "iconAwakeOff": "󰾪",
     "iconAwakeAuto": "󰅷",
-    "iconAwakeOn": "󰅶"
+    "iconAwakeOn": "󰅶",
+    "appCaptionSize": 12,
+    "muted": "#ffffff",
+    "iconSun": "",
+    "iconMoon": "",
+    "calendarIconDay": "",
+    "calendarIconMonth": "",
+    "calendarIconYear": "",
+    "calendarIconLife": "",
+    "weatherIconLeft": "",
+    "weatherIconRight": "",
+    "weatherIconAdd": "",
+    "weatherStationCount": 3,
+    "weatherRefreshMs": 120000,
+    "weatherCacheMs": 120000,
+    "weatherTempUnit": "fahrenheit",
+    "weatherDays": 7,
+    "weatherCardWidth": 470,
+    "weatherCardGap": 16,
+    "weatherCardHeaderGap": 12,
+    "weatherHeroGlyphSize": 54,
+    "weatherHeroTempSize": 52,
+    "weatherHeroUnitSize": 19,
+    "weatherHeroUnitTop": 4,
+    "weatherHeroLabelSize": 11,
+    "weatherHeroValueSize": 19,
+    "weatherDayGlyphSize": 30,
+    "weatherDayLabelSize": 12,
+    "weatherDayTempSize": 17,
+    "weatherDayGap": 10,
+    "weatherPlaceSize": 13,
+    "weatherCardSearchDebounce": 60,
+    "weatherBase": "#7cc4f0",
+    "calendarCellWidth": 60,
+    "calendarCellHeight": 34,
+    "calendarRows": 6,
+    "calendarWeekStart": 6,
+    "calendarCursorBorder": 1,
+    "calendarMonthSize": 30,
+    "calendarTitleGap": 12,
+    "calendarWeekdaySize": 16,
+    "calendarDaySize": 20,
+    "calendarArrowSize": 18,
+    "calendarArrowGap": 12,
+    "calendarGap": 16,
+    "calendarMeterHeight": 8,
+    "calendarMeterRow": 26,
+    "calendarMeterGap": 8,
+    "calendarMeterLabelSize": 15,
+    "calendarMeterValueSize": 18,
+    "calendarMeterLabelWidth": 96,
+    "calendarMeterValueWidth": 64,
+    "calendarDialSize": 116,
+    "calendarDialRingWidth": 6,
+    "calendarDialGlyphSize": 23,
+    "calendarDialMoonLift": 5,
+    "calendarDialDayStart": 6,
+    "calendarDialDayEnd": 18,
+    "calendarBirthYear": 0,
+    "calendarLifeExpectancy": 90,
+    "calendarBase": "#ffffff",
+    "calendarDialNight": "#2b4a94",
+    "calendarDialRed": "#d14a3c",
+    "calendarDialOrange": "#e8873a",
+    "calendarDialYellow": "#f2c14e",
+    "calendarDialCream": "#f7e3a1",
+    "calendarDialNoon": "#fdf3cf",
+    "calendarDialDay": "#7cc4f0",
+    "selection": "#ffffff",
+    "selectionText": "#101010"
   },
   "bar": {
     "position": "top",
@@ -212,8 +281,81 @@
     "index": 0,
     "slots": [
       {
-        "code": 53,
-        "glyph": "󰖗"
+        "code": 65,
+        "glyph": "󰖖",
+        "feels": "50°F",
+        "wind": "13 mp/h",
+        "humidity": "90%",
+        "tempValue": "55",
+        "tempUnit": "°F",
+        "days": [
+          {
+            "day": "FRI",
+            "glyph": "󰖗",
+            "high": "58°",
+            "low": "49°",
+            "precip": "91%"
+          },
+          {
+            "day": "SAT",
+            "glyph": "󰖖",
+            "high": "57°",
+            "low": "49°",
+            "precip": "100%"
+          },
+          {
+            "day": "SUN",
+            "glyph": "󰖐",
+            "high": "56°",
+            "low": "48°",
+            "precip": "6%"
+          },
+          {
+            "day": "MON",
+            "glyph": "󰖗",
+            "high": "57°",
+            "low": "50°",
+            "precip": "93%"
+          },
+          {
+            "day": "TUE",
+            "glyph": "󰖗",
+            "high": "59°",
+            "low": "51°",
+            "precip": "95%"
+          },
+          {
+            "day": "WED",
+            "glyph": "󰖗",
+            "high": "59°",
+            "low": "52°",
+            "precip": "93%"
+          },
+          {
+            "day": "THU",
+            "glyph": "󰖗",
+            "high": "57°",
+            "low": "52°",
+            "precip": "91%"
+          }
+        ]
+      }
+    ],
+    "placeName": "San Francisco",
+    "rows": [
+      {
+        "name": "San Diego",
+        "region": "California, United States",
+        "label": "San Diego",
+        "lat": 32.7,
+        "lon": -117.2
+      },
+      {
+        "name": "San Antonio",
+        "region": "Texas, United States",
+        "label": "San Antonio",
+        "lat": 29.4,
+        "lon": -98.5
       }
     ]
   },
@@ -536,5 +678,345 @@
       "offsetY": 14,
       "alpha": 1
     }
+  },
+  "calendar": {
+    "month": "December",
+    "year": "2026",
+    "weekdays": [
+      "Sat",
+      "Sun",
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri"
+    ],
+    "rows": [
+      [
+        {
+          "key": "2026-11-28",
+          "day": 28,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-11-29",
+          "day": 29,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-11-30",
+          "day": 30,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-01",
+          "day": 1,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-02",
+          "day": 2,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-03",
+          "day": 3,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-04",
+          "day": 4,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2026-12-05",
+          "day": 5,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-06",
+          "day": 6,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-07",
+          "day": 7,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-08",
+          "day": 8,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-09",
+          "day": 9,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-10",
+          "day": 10,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-11",
+          "day": 11,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2026-12-12",
+          "day": 12,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-13",
+          "day": 13,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-14",
+          "day": 14,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-15",
+          "day": 15,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-16",
+          "day": 16,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-17",
+          "day": 17,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-18",
+          "day": 18,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2026-12-19",
+          "day": 19,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-20",
+          "day": 20,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-21",
+          "day": 21,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-22",
+          "day": 22,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-23",
+          "day": 23,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-24",
+          "day": 24,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-25",
+          "day": 25,
+          "outside": false,
+          "today": true,
+          "cursor": true
+        }
+      ],
+      [
+        {
+          "key": "2026-12-26",
+          "day": 26,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-27",
+          "day": 27,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-28",
+          "day": 28,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-29",
+          "day": 29,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-30",
+          "day": 30,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-31",
+          "day": 31,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-01",
+          "day": 1,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2027-01-02",
+          "day": 2,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-03",
+          "day": 3,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-04",
+          "day": 4,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-05",
+          "day": 5,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-06",
+          "day": 6,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-07",
+          "day": 7,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-08",
+          "day": 8,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        }
+      ]
+    ],
+    "meters": [
+      {
+        "icon": "",
+        "label": "DAY",
+        "pct": 21
+      },
+      {
+        "icon": "",
+        "label": "MONTH",
+        "pct": 78
+      },
+      {
+        "icon": "",
+        "label": "YEAR",
+        "pct": 98
+      }
+    ],
+    "hour": 15.5,
+    "daylight": true
   }
 }

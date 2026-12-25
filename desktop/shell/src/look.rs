@@ -2,6 +2,11 @@ use crate::data::{Data, Entry};
 
 const ADVANCE: f32 = 0.6;
 const LINE: f32 = 1.252;
+const TIGHT: f32 = 1.232;
+const CAP: f32 = 0.698;
+const LIFT: f32 = 3.0;
+const SIGN: f32 = 0.9375;
+const SIGN_ROOM: f32 = 0.79;
 
 fn breadth(d: &Data, e: &Entry) -> f32 {
     let icon = d.settings.icon_size;
@@ -16,6 +21,8 @@ fn breadth(d: &Data, e: &Entry) -> f32 {
 }
 
 pub fn step(font: f32) -> f32 { font * ADVANCE }
+
+fn tight(font: f32) -> f32 { (font * TIGHT).ceil() }
 
 pub fn high(font: f32) -> f32 { (font * 0.8).ceil() + 1.0 }
 
@@ -36,6 +43,16 @@ pub fn theme(d: &Data) -> String {
     let around = 2.0 * (pad + frame.width + frame.strip.width);
     let pill = s.toggle_height.unwrap_or(s.row_height - 2.0 * s.row_inset);
     let scale = 2.0 * (s.step_bar_glyph_size + s.step_bar_lens_pad) + s.step_bar_dot_gap + s.step_bar_dot;
+    let dial_over = (s.calendar_dial_glyph_size / 2.0 - s.calendar_dial_ring_width / 2.0).max(0.0).ceil();
+    let dial_high = s.calendar_dial_size / 2.0 + s.calendar_dial_ring_width / 2.0 - 2.0;
+    let place = tight(s.weather_place_size);
+    let (stat_label, stat_value) = (tight(s.weather_hero_label_size), tight(s.weather_hero_value_size));
+    let hero = tight(s.weather_hero_temp_size) + s.weather_hero_unit_top;
+    let stats_high = place + s.weather_card_header_gap + stat_label + 3.0 + stat_value;
+    let base = (hero + stats_high) / 2.0 - stat_value / 2.0 + s.weather_hero_value_size * CAP / 2.0;
+    let hero_top = (2.0 * (base - s.weather_hero_temp_size * CAP / 2.0) - hero).max(0.0).round();
+    let sign = s.weather_hero_glyph_size * SIGN;
+    let stats = s.weather_card_width - s.weather_hero_glyph_size * SIGN_ROOM - 2.0 * s.weather_card_gap - step(s.weather_hero_temp_size) * 3.0 - step(s.weather_hero_unit_size) * 2.0;
     format!(r#"[font]
 sans = {font}
 mono = {font}
@@ -57,6 +74,17 @@ faint = "{faint}"
 well = "{well}"
 pill-ink = "{pill_ink}"
 pill-faded = "{pill_faded}"
+night = "{night}"
+dial-red = "{dial_red}"
+dial-orange = "{dial_orange}"
+dial-yellow = "{dial_yellow}"
+dial-cream = "{dial_cream}"
+noon = "{noon}"
+dial-day = "{dial_day}"
+gone = "{text} 0.00%"
+selection = "{selection}"
+selected = "{selected}"
+muted = "{muted}"
 frame-top = "{frame_top}"
 frame-bottom = "{frame_bottom}"
 frame-edge = "{strip}"
@@ -109,6 +137,38 @@ awake-icon = {awake_icon}
 pill = {pill}
 pill-knob = {pill_knob}
 pill-glyph = {pill_glyph}
+calendar = {calendar}
+day = {day}
+day-high = {day_high}
+month = {month}
+calendar-arrow = {calendar_arrow}
+calendar-arrow-box = {calendar_arrow_box}
+dial-high = {dial_high}
+dial-tall = {dial_tall}
+dial-room = {dial_room}
+dial-glyph = {dial_glyph}
+meter = {meter}
+meter-row = {meter_row}
+meter-label = {meter_label}
+meter-value = {meter_value}
+weather = {weather}
+place = {place}
+place-glyph = {place_glyph}
+place-most = {place_most}
+stats = {stats}
+stat-label = {stat_label}
+stat-value = {stat_value}
+hero = {hero}
+hero-left = {hero_left}
+hero-base = {hero_base}
+hero-glyph = {hero_glyph}
+hero-number = {hero_number}
+hero-unit = {hero_unit}
+forecast = {forecast}
+forecast-day = {forecast_day}
+forecast-sign = {forecast_sign}
+forecast-glyph = {forecast_glyph}
+region = {region}
 [space]
 row-inset = {row_inset}
 list-gap = {list_gap}
@@ -120,6 +180,18 @@ media-buttons = {media_buttons}
 scale-over = {scale_over}
 scale-pad = {scale_pad}
 pill-pad = {pill_pad}
+month-left = {month_left}
+month-gap = {month_gap}
+arrow-gap = {arrow_gap}
+calendar-reach = {calendar_reach}
+card-gap = {card_gap}
+meter-gap = {meter_gap}
+dial-over = {dial_over}
+dial-gap = {dial_gap}
+dial-side = {dial_side}
+place-gap = {place_gap}
+hero-top = {hero_top}
+forecast = {forecast_gap}
 bar-edge = {edge}
 bar-inset = {inset}
 bar-side = {side}
@@ -140,6 +212,7 @@ pair = {pair}
 frame = {frame}
 frame-edge = {strip_wide}
 art = {art_line}
+day = {day_line}
 [shadow]
 popup = {{ y = {drop}, blur = {blur}, color = "{shade}" }}
 [text]
@@ -147,6 +220,19 @@ value = {{ size = {size}, weight = 400, tabular = true }}
 label = {{ size = {size}, weight = 400 }}
 title = {{ size = {title_size}, weight = 400 }}
 letters = {{ size = {letter}, weight = 400 }}
+month = {{ size = {month_size}, weight = 400 }}
+weekday = {{ size = {weekday_size}, weight = 400 }}
+day = {{ size = {day_size}, weight = 400 }}
+meter-label = {{ size = {meter_label_size}, weight = 400 }}
+meter-value = {{ size = {meter_value_size}, weight = 400 }}
+place = {{ size = {place_size}, weight = 400 }}
+hero = {{ size = {hero_size}, weight = 400 }}
+hero-unit = {{ size = {hero_unit_size}, weight = 400 }}
+stat-label = {{ size = {stat_label_size}, weight = 400 }}
+stat-value = {{ size = {stat_value_size}, weight = 400 }}
+forecast = {{ size = {forecast_size}, weight = 400 }}
+forecast-day = {{ size = {forecast_day_size}, weight = 400 }}
+region = {{ size = {region_size}, weight = 400 }}
 [motion]
 popup = {{ ms = {popup}, curve = [0.33, 1, 0.68, 1] }}
 fade = {{ ms = {fade}, curve = [0.15, 0, 0.1, 1] }}
@@ -174,6 +260,15 @@ letters = {{ ms = {tick} }}
         lead = s.row_height - 2.0 * s.row_inset, fader = s.mixer_fader_thickness, sound = s.mixer_width + around, sound_icon = s.mixer_icon_size, row_inset = s.row_inset, list_gap = s.mixer_list_gap, channel = s.mixer_channel_gap, step_gap = s.step_bar_gap,
         media = s.media_tooltip_width + around, art = s.media_art_height, art_icon = (s.media_art_height * 0.2).round(), title = (s.media_title_size * LINE).ceil(), title_size = s.media_title_size, media_bar = s.step_bar_height, media_button = s.media_button_glyph_size + 2.0 * s.gaps_in, media_glyph = s.media_button_glyph_size, media_row = s.media_row_gap, media_line = s.media_line_gap, media_buttons = s.media_button_gap, art_line = s.popup_border_width,
         power = s.power_tooltip_width + around, river = s.power_flow_height, scale = scale, scale_all = scale + 2.0 * s.step_bar_lens_pad, scale_over = 2.0 * s.step_bar_lens_pad, scale_pad = s.step_bar_lens_pad, letter = s.step_bar_glyph_size, awake = label.max(pill) + 8.0, awake_icon = s.font_size + 2.0, pill = pill, pill_knob = pill - 2.0 * s.toggle_padding, pill_pad = s.toggle_padding, pill_glyph = s.toggle_font_size,
+        night = s.calendar_dial_night, dial_red = s.calendar_dial_red, dial_orange = s.calendar_dial_orange, dial_yellow = s.calendar_dial_yellow, dial_cream = s.calendar_dial_cream, noon = s.calendar_dial_noon, dial_day = s.calendar_dial_day, muted = s.muted, selection = s.selection, selected = s.selection_text,
+        calendar = 7.0 * s.calendar_cell_width + around, day = s.calendar_cell_width, day_high = s.calendar_cell_height, month = (s.calendar_month_size * LINE).ceil(), calendar_arrow = s.calendar_arrow_size, calendar_arrow_box = s.calendar_arrow_size + 2.0 * s.gaps_in, day_line = s.calendar_cursor_border,
+        dial_high = dial_high, dial_tall = dial_high + 3.0 + 2.0 * dial_over, dial_room = s.calendar_dial_size + 2.0 * dial_over, dial_glyph = s.calendar_dial_glyph_size, dial_over = dial_over, dial_gap = (s.calendar_gap - dial_over).max(0.0), dial_side = (pad - dial_over).max(0.0),
+        meter = s.calendar_meter_height, meter_row = s.calendar_meter_row, meter_label = s.calendar_meter_label_width, meter_value = s.calendar_meter_value_width, meter_gap = s.calendar_meter_gap, meter_label_size = s.calendar_meter_label_size, meter_value_size = s.calendar_meter_value_size,
+        month_left = ((s.calendar_cell_width - 3.0 * step(s.calendar_weekday_size)) / 2.0).round(), month_gap = s.calendar_title_gap, arrow_gap = s.calendar_arrow_gap, calendar_reach = s.calendar_arrow_size / 2.0, card_gap = s.calendar_gap, month_size = s.calendar_month_size, weekday_size = s.calendar_weekday_size, day_size = s.calendar_day_size,
+        weather = s.weather_card_width + around, place = place, place_glyph = s.weather_place_size, place_most = (stats - 3.0 * place - 3.0 * s.weather_card_header_gap).max(place), place_gap = s.weather_card_header_gap, stats = stats, stat_label = stat_label, stat_value = stat_value,
+        hero = hero, hero_left = (sign + s.weather_card_gap).round(), hero_base = base.round() - LIFT, hero_glyph = s.weather_hero_glyph_size, hero_number = hero - hero_top, hero_top = hero_top, hero_unit = (s.weather_hero_unit_size * LINE).floor(),
+        forecast = tight(s.weather_day_temp_size), forecast_day = tight(s.weather_day_label_size), forecast_sign = tight(s.weather_day_glyph_size), forecast_glyph = s.weather_day_glyph_size, forecast_gap = s.weather_day_gap, region = s.weather_card_width * 0.4,
+        place_size = s.weather_place_size, hero_size = s.weather_hero_temp_size, hero_unit_size = s.weather_hero_unit_size, stat_label_size = s.weather_hero_label_size, stat_value_size = s.weather_hero_value_size, forecast_size = s.weather_day_temp_size, forecast_day_size = s.weather_day_label_size, region_size = s.app_caption_size,
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }
 

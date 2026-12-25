@@ -1,18 +1,23 @@
 use crate::{Dome, color, data::{Line, Process}, motion, size, space, text};
-use kit::{At, Box, Image, Node, Part, Place, Popup, Screen, Size, Text, Ui};
+use kit::{At, Box, Color, Icon, Image, Node, Part, Place, Popup, Press, Screen, Size, Stand, Text, Ui};
 
 pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>, width: Size) -> Popup<Dome> {
-    Popup::new(name, view).width(width).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().loose(|s, screen| covered(s, screen).then(|| (None, free(s).1)))
+    Popup::new(name, view).width(width).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
 }
 
 fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }
+
+fn seat(s: &Dome, name: &str) -> Stand {
+    let id = match name { "calendar" => "clock", "notifications" => "notify", other => other };
+    if s.live.data.bar.center.iter().any(|e| e.id == id) { Stand::Bar } else { Stand::Item }
+}
 
 fn free(s: &Dome) -> (At, At) {
     let at = &s.live.data.settings.popup_pos;
     (if at.contains("left") { At::Start } else if at.contains("right") { At::End } else { At::Middle }, if at.contains("bottom") { At::End } else { At::Start })
 }
 
-pub const fn afloat(popup: Popup<Dome>) -> Popup<Dome> { popup.loose(|s, screen| covered(s, screen).then(|| { let (x, y) = free(s); (Some(x), y) })) }
+pub const fn afloat(popup: Popup<Dome>) -> Popup<Dome> { popup.stands(|s, screen, name| if covered(s, screen) { let (x, y) = free(s); Stand::Screen(Some(x), y) } else { seat(s, name) }) }
 
 pub fn label(words: impl Into<String>) -> Text { Text::new(words).style(text::LABEL) }
 
@@ -41,4 +46,9 @@ pub fn processes(s: &Dome, all: &[Process], most: usize) -> impl Iterator<Item =
         let name = Box::row().fill_width().gap(space::PAIR).child(Box::row().width(size::APP).height(size::APP).child(picture)).child(label(p.name.as_str()).grow());
         inset(pair(size::PROCESS, name, &p.value_text)).key(format!("process {}", p.pid))
     })
+}
+
+pub fn sign(name: &str, glyph: &str, room: Size, size: Size, ink: Color, shown: bool) -> Press<Dome> {
+    let icon = Icon::glyph(glyph).size(size).color(if shown { ink } else { color::GONE }).motion(motion::POPUP);
+    Press::new(name, Box::row().center().square(room).child(icon)).hover_color(color::PICKED).held_color(color::PICKED).motion(motion::TOGGLE).pointer_only().key(name)
 }

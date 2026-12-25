@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, github: Github, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -21,6 +21,12 @@ source::data! {
         mixer_width: f32, mixer_channel_gap: f32, mixer_fader_thickness: f32, mixer_icon_size: f32, mixer_list_gap: f32, mixer_max_volume: f32, mixer_step_count: usize, mixer_step: f32, mixer_shift_step: f32, mixer_pending_ms: u64, volume_osd_ms: u64,
         media_tooltip_width: f32, media_art_height: f32, media_title_size: f32, media_row_gap: f32, media_line_gap: f32, media_button_glyph_size: f32, media_button_gap: f32, media_empty: String,
         power_tooltip_width: f32, power_flow_height: f32, power_governor_title: String, power_awake_off: String, power_awake_auto: String, power_awake_on: String,
+        calendar_cell_width: f32, calendar_cell_height: f32, calendar_cursor_border: f32, calendar_month_size: f32, calendar_title_gap: f32, calendar_weekday_size: f32, calendar_day_size: f32, calendar_arrow_size: f32, calendar_arrow_gap: f32, calendar_gap: f32, calendar_base: String,
+        calendar_meter_height: f32, calendar_meter_row: f32, calendar_meter_gap: f32, calendar_meter_label_size: f32, calendar_meter_value_size: f32, calendar_meter_label_width: f32, calendar_meter_value_width: f32,
+        calendar_dial_size: f32, calendar_dial_ring_width: f32, calendar_dial_glyph_size: f32, calendar_dial_moon_lift: f32, calendar_dial_night: String, calendar_dial_red: String, calendar_dial_orange: String, calendar_dial_yellow: String, calendar_dial_cream: String, calendar_dial_noon: String, calendar_dial_day: String,
+        icon_sun: String, icon_moon: String, muted: String, selection: String, selection_text: String, app_caption_size: f32,
+        weather_card_width: f32, weather_card_gap: f32, weather_card_header_gap: f32, weather_hero_glyph_size: f32, weather_hero_temp_size: f32, weather_hero_unit_size: f32, weather_hero_unit_top: f32, weather_hero_label_size: f32, weather_hero_value_size: f32,
+        weather_day_glyph_size: f32, weather_day_label_size: f32, weather_day_temp_size: f32, weather_day_gap: f32, weather_place_size: f32, weather_icon_left: String, weather_icon_right: String, weather_icon_add: String,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
@@ -30,8 +36,13 @@ source::data! {
     pub struct TrayItem { key: String, id: String, title: String, picture: String, has_menu: bool, item_is_menu: bool }
     pub struct Github { login: String }
     pub struct Tailscale { state: String, busy: bool }
-    pub struct Weather { index: usize, slots: Vec<Sky> }
-    pub struct Sky { code: i64, glyph: String }
+    pub struct Calendar { month: String, year: String, weekdays: Vec<String>, rows: Vec<Vec<Day>>, meters: Vec<Meter>, hour: f32, daylight: bool }
+    pub struct Day { key: String, day: i64, outside: bool, today: bool, cursor: bool }
+    pub struct Meter { icon: String, label: String, pct: f32 }
+    pub struct Weather { index: usize, slots: Vec<Sky>, place_name: String, rows: Vec<Place> }
+    pub struct Sky { code: i64, glyph: String, feels: String, wind: String, humidity: String, temp_value: String, temp_unit: String, days: Vec<Forecast> }
+    pub struct Forecast { day: String, glyph: String, high: String, low: String, precip: String }
+    pub struct Place { name: String, region: String, label: String, lat: f64, lon: f64 }
     pub struct System { awake: Option<Awake>, battery: Option<Battery>, cpu: Cpu, memory: Memory, processes: Vec<Process>, by_mem: Vec<Process>, governor: String, governors: Vec<String> }
     pub struct Cpu { pct: f32, model: String, spec: String, cores: Vec<f32>, graph: Vec<f32>, lines: Vec<Line> }
     pub struct Memory { pct: f32, title: String, lines: Vec<Line>, parts: Vec<Share> }
