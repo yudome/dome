@@ -6,14 +6,19 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 pub fn request(io: Io, allocator: Allocator, command: []const u8) ![]u8 {
+	if (proc.env(io, allocator, "HYPRLAND_INSTANCE_SIGNATURE")) |signature| {
+		if (open(io, allocator, signature)) |stream| return talk(io, allocator, stream, command) else |_| {}
+	}
+
 	const signature = try findSignature(io, allocator);
+	defer allocator.free(signature);
 
 	return requestSigned(io, allocator, signature, command);
 }
 
 pub fn findSignature(io: Io, allocator: Allocator) ![]const u8 {
 	if (proc.env(io, allocator, "HYPRLAND_INSTANCE_SIGNATURE")) |value| {
-		if (socketLive(io, allocator, value)) return value;
+		if (socketLive(io, allocator, value)) return allocator.dupe(u8, value);
 	}
 
 	const runtime = proc.runtimeDir(io, allocator);
@@ -125,12 +130,19 @@ test "the newest live instance wins over a stale one" {
 }
 
 pub fn requestSigned(io: Io, allocator: Allocator, signature: []const u8, command: []const u8) ![]u8 {
+	return talk(io, allocator, try open(io, allocator, signature), command);
+}
+
+fn open(io: Io, allocator: Allocator, signature: []const u8) !std.Io.net.Stream {
 	const runtime = proc.runtimeDir(io, allocator);
 	const path = try std.fmt.allocPrint(allocator, "{s}/hypr/{s}/.socket.sock", .{ runtime, signature });
 	defer allocator.free(path);
 
 	const address = try std.Io.net.UnixAddress.init(path);
-	const stream = try address.connect(io);
+	return address.connect(io);
+}
+
+fn talk(io: Io, allocator: Allocator, stream: std.Io.net.Stream, command: []const u8) ![]u8 {
 	defer stream.close(io);
 
 	var write_buffer: [256]u8 = undefined;
