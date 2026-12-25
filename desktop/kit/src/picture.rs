@@ -18,6 +18,12 @@ impl Picture {
         if width == 0 || height == 0 || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 { return Err(format!("{} bytes are not a {width}x{height} picture", rgba.len())) }
         Ok(Self(Pixels::from_rgba(width, height, rgba)))
     }
+    pub fn show(&self, width: u32, height: u32, rgba: Vec<u8>) { self.0.set(width, height, rgba) }
+    pub fn become_file(&self, path: &Path, longest: u32) -> Result<(), String> {
+        let (w, h, rgba) = Self::file(path, longest)?.0.to_rgba().ok_or("the picture is empty")?;
+        self.show(w, h, rgba);
+        Ok(())
+    }
     pub fn blurred_file(path: &Path, longest: u32, reach: u32) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let (w, h, mut rgba) = rune::raster_rgba_contain(&bytes, longest, longest, rune::ImageLimits::default()).map_err(|e| e.0)?;

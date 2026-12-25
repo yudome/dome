@@ -1,4 +1,4 @@
-use crate::{Node, Screen, Seat, Size, Style, Surface, glide, space, scroll, surface::{Away, Body, FRAME, Keys, Stroke, Moved, Turned, flaps, grip}, tip::{self, Tip}};
+use crate::{Node, Screen, Seat, Size, Style, Surface, glide, space, scroll, surface::{Away, Body, FRAME, Keys, Stroke, Stirred, Moved, Turned, flaps, grip}, tip::{self, Tip}};
 use rune::{Cx, El, KeyEvent, Mods, Tx};
 use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 
@@ -68,7 +68,9 @@ pub(crate) trait Hub<S> {
     fn known(&self, _: &str) -> Option<Ask> { None }
     fn names(&self) -> Vec<&'static str> { vec![] }
     fn mounted(&self, _: &str) {}
+    fn stir(&self, _: &str) -> Option<Stirred<S>> { None }
     fn sweep(&self, _: f64) -> bool { false }
+    fn stays(&self, _: &str) -> bool { false }
     fn keys(&self, _: &str) -> Option<Keys<S>> { None }
     fn shift(&self, _: &str) -> Option<Turned<S>> { None }
     fn lifted(&self, _: &str) -> Option<Turned<S>> { None }
@@ -136,9 +138,12 @@ impl<S> Held<S> {
             self.run(tx, |s, act| if let Some(f) = f { f(s, m.logo, act) });
         }
     }
+    pub(crate) fn stirred(&mut self, tx: &mut Tx) { if let Some(f) = self.hub.as_ref().and_then(|h| h.stir(if self.body == Body::Plain { h.front()? } else { self.spot.name })) { self.run(tx, f) } }
     pub(crate) fn typed(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
-        if k.key == Key::Escape { return self.shut(tx) }
-        let Some(f) = self.hub.as_ref().and_then(|h| h.keys(if self.body == Body::Plain { h.front()? } else { self.spot.name })) else { return false };
+        let Some(hub) = &self.hub else { return false };
+        let name = if self.body == Body::Plain { hub.front() } else { Some(self.spot.name) };
+        if k.key == Key::Escape && !name.is_some_and(|n| hub.stays(n)) { return self.shut(tx) }
+        let Some(f) = name.and_then(|n| hub.keys(n)) else { return false };
         self.run(tx, |s, act| f(s, &Stroke::of(k), act))
     }
     pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { glide::wake(&self.spot, clock, tx) | tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }

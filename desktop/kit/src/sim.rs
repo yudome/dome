@@ -1,4 +1,4 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Turned, flaps, spare}, text, theme, tip};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Stirred, Turned, flaps, spare}, text, theme, tip};
 use rune::{AppHandle, AppSpec, El, KeyEvent, Tx};
 use crate::part::el;
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
@@ -222,6 +222,8 @@ impl<S: 'static> Hub<S> for Sim<S> {
         back
     }
     fn gone(&self, _: &Spot) {}
+    fn stays(&self, name: &str) -> bool { self.set.stays(name) }
+    fn stir(&self, name: &str) -> Option<Stirred<S>> { self.set.stir(name) }
     fn keys(&self, name: &str) -> Option<Keys<S>> { self.set.keys(name) }
     fn shift(&self, name: &str) -> Option<Turned<S>> { self.set.shift(name) }
     fn lifted(&self, name: &str) -> Option<Turned<S>> { self.set.lifted(name) }
@@ -229,7 +231,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
     fn moved(&self, name: &str) -> Option<Moved<S>> { self.set.moved(name) }
     fn is_open(&self, name: &str) -> bool { self.shown.borrow().iter().any(|s| s.name == name && s.gone_at.is_none()) }
     fn front(&self) -> Option<&'static str> {
-        if self.locked.get() { return None }
+        if self.locked.get() { return self.set.lock.map(|l| l.name) }
         self.shown.borrow().iter().rev().find(|s| s.gone_at.is_none() && self.grabs(s.name)).map(|s| s.name)
     }
     fn known(&self, name: &str) -> Option<Ask> {

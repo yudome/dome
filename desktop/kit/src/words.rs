@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 type Words = Rc<dyn Fn(u32) -> String>;
 
-pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool, middle: bool, fit: Option<(Size, Size)>, shown_in: Option<String>, under: Option<(usize, Size, usize)>, runs: Vec<Span> }
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, tight: bool, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool, middle: bool, fit: Option<(Size, Size)>, shown_in: Option<String>, under: Option<(usize, Size, usize)>, runs: Vec<Span> }
 part!(Text);
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,7 +15,7 @@ const BOLD: f32 = 700.0;
 impl Text {
     #[track_caller]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None, moving: None, flush: false, middle: false, fit: None, shown_in: None, under: None, runs: vec![] }
+        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, tight: false, plain: false, motion: None, moving: None, flush: false, middle: false, fit: None, shown_in: None, under: None, runs: vec![] }
     }
     #[track_caller]
     pub fn rich(runs: impl IntoIterator<Item = Run>) -> Self {
@@ -39,6 +39,7 @@ impl Text {
     pub fn from_ink(mut self) -> Self { self.flush = true; self }
     pub fn by_own_ink(mut self) -> Self { self.own_ink = true; self }
     pub fn within(mut self, high: Size) -> Self { self.within = Some(high); self }
+    pub fn tight(mut self) -> Self { self.tight = true; self }
     pub fn cut_middle(mut self) -> Self { self.middle = true; self }
     pub fn fit(mut self, width: Size, least: Size) -> Self { self.fit = Some((width, least)); self }
     pub fn shown_in(mut self, font: impl Into<String>) -> Self { self.shown_in = Some(font.into()); self }
@@ -150,6 +151,14 @@ impl<S> From<Text> for Node<S> {
             let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(left, down), &t.slot.place(), t.color, t.motion);
             let e = if t.plain { e.cache() } else { e };
             return Node::new(t.slot.put(crate::part::row().items_start().w(wide + left).h(high.px()).paint_contained_self()).child(e));
+        }
+        if t.tight {
+            let scale = scale();
+            let [_, top, _, bottom] = drawn(&t.text, font, scale);
+            let (top, bottom) = (top.floor(), bottom.ceil());
+            let wide = (rune::text::measure(&t.text, &[], font, None).0 * scale).round() / scale;
+            let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(0.0, -top / scale), &t.slot.place(), t.color, t.motion);
+            return Node::new(t.slot.put(crate::part::row().items_start().w(wide).h((bottom - top) / scale).paint_contained_self()).child(e));
         }
         let under = t.under.map(|(at, step, count)| {
             let (step, scale) = (step.px(), scale());

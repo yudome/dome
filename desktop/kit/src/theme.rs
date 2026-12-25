@@ -160,6 +160,10 @@ impl Motion {
         let e = e.motion(self.spring());
         match self.curve() { Some(c) => e.opacity_motion(c).offset_motion(c).frame_motion(c), None => e }
     }
+    pub(crate) fn moves_alone(self, e: rune::El) -> rune::El {
+        let plays = self.plays();
+        e.motion(rune::Spring::NONE).opacity_motion(plays).offset_motion(plays).frame_motion(plays)
+    }
     pub(crate) fn comes(self, e: rune::El, how: rune::Transition) -> rune::El {
         let s = self.spring();
         let e = e.transition(how.springs(rune::SpringPair { enter: s, exit: s }));

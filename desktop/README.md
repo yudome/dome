@@ -119,7 +119,7 @@ fn main() {
 - `Slider`: `.face(..)` draws your own slider, `.pick(..)` turns a place on it (and Shift) into a value, `.pointer_only()` leaves the keys to the popup, `.no_wheel(..)` ignores the wheel. `Press` has `.pointer_only()` too, and `.motion(..)` sets how its hover color comes and goes.
 - `Text::moving(every, f)` asks `f` for new words on every beat, without drawing the rest again. `Text::rich(runs)` takes `Run`s that may be bold, italic or underlined. `ui.lines(text, style, width)` says how many lines a text needs.
 - `Overlay`: `.at(across, down)` picks one of nine places, `.full()` covers the screen. `.quiet()` takes no keys and does not close on a press outside. `.from_start()` opens it when the shell starts. `.on_every_screen()` shows it on all screens, otherwise it opens on the one in use.
-- `Overlay` hears keys, Shift and opening with the same `.on_key(..)`, `.on_shift(..)` and `.on_show(..)`. `.veil(color, motion)` darkens the screen behind it and closes it on a press there.
+- `Overlay` hears keys, Shift and opening with the same `.on_key(..)`, `.on_shift(..)` and `.on_show(..)`. `.veil(color, motion)` darkens the screen behind it and closes it on a press there. `.on_stir(..)` hears any key, move or press, and `.stays()` gives Escape to its keys instead of closing it.
 - `Overlay::seat(|s| Seat::Down(0.25))` lets a card stand anywhere: in the middle, a share down the screen, or `Seat::At(x, y)`. A press beside it closes it. Holding Super and dragging moves it, and `.on_move(..)` tells where to. `.on_super(..)` hears Super go down and up. `.draws_when(|s| number)` draws a heavy one again only when the number changes, not on every change of the state. `.known_as("launcher")` gives it another name for Hyprland's layer rules.
 - `Input::on_leave(..)` runs when a field loses the keyboard. `ui.corner()` is where this surface sits on all screens together, and `Face::watches(x, y)` makes a face look at a point.
 - Popups and overlays get a border, corners and a shadow. `.bare()` leaves them out.
@@ -166,6 +166,9 @@ fn hear(shell: Shell<Mine>) -> Shell<Mine> {
 ```
 
 A `Secret` never shows its text in a log and is wiped when cleared.
+
+- `Lock::on_key(..)` hears every key before the parts do; answer `true` to keep it. `Lock::on_stir(..)` hears any key, move or press, so an idle lock can wake up.
+- `Dots` draws the dots of a password: `.caret(..)`, `.picked(..)` when all is selected, `.readable(..)` to show the word, `.pops(..)` and `.motion(..)` for how they come and go.
 
 ## Parts
 
@@ -253,6 +256,7 @@ fn controls(s: &Mine) -> Node<Mine> {
 - `Press` makes anything a button: `on_press`, `on_right`, `on_middle`, `on_hover`, `on_wheel` (every bit of movement), `on_notch` (whole wheel steps), `on_key`. `Press::chip(name, label, on)` is the ready-made one for bars.
 - `Slider`: `.range(0.0, 100.0)`, `.step(5.0)`, `on_change` while it moves, `on_done` when it is let go.
 - `Field::select_all()` selects everything in it.
+- `Press::on_drag(..)` hears where the pointer is while it is held.
 - `Press`, `Slider`, `Switch` and `Item` take `.off(true)`.
 - `Input` shows a `Field` from your state: `.text()`, `.set("..")`, `.clear()`. `.focused()` gives it the keyboard when its surface opens.
 - Everything works with Tab, the arrows and Enter without any work from you.
@@ -290,6 +294,12 @@ fn launcher(s: &Mine) -> Node<Mine> {
 - A grid is `Grid::new(choice.columns(4), cell).cell(size::TILE, size::TILE)`.
 - `.keyed_by(|s, i| ..)` gives rows a lasting name when the list can change its order.
 - Give a list a height, or let it `.grow()`.
+
+### Small helpers
+
+- `Box::shake(turn, by, motion)` shakes once each time `turn` changes.
+- `Text::tight()` makes the box exactly as high as the letters.
+- `Picture::show(width, height, rgba)` puts new pixels in a picture that is already on screen, from any thread. `Picture::become_file(..)` does the same from a file.
 
 ### Pictures that move
 

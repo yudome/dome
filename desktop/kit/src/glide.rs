@@ -129,6 +129,34 @@ impl Moves for Beat {
     }
 }
 
+pub(crate) struct Shake { lane: Lane, pub(crate) now: Live<[f32; 2]> }
+
+impl Shake {
+    pub(crate) fn new() -> Self { Self { lane: Lane::new(), now: Live::new([0.0; 2]) } }
+    pub(crate) fn turn(&self, id: u64, by: f32, curve: Curve) { self.lane.play(id, [1.0, -0.5, 0.25, 0.0].map(|k| ([k * by, 0.0, 0.0, 0.0], curve)).into()) }
+}
+
+impl Moves for Shake {
+    fn wake(&self, clock: f64) -> Option<Duration> {
+        let next = self.lane.wake(clock);
+        let [x, y, ..] = self.lane.now.get();
+        self.now.set([x, y]);
+        next
+    }
+}
+
+pub(crate) struct Blink { beat: Beat, pub(crate) lit: Live<f32> }
+
+impl Blink { pub(crate) fn new(every: f32) -> Self { Self { beat: Beat::new(every), lit: Live::new(1.0) } } }
+
+impl Moves for Blink {
+    fn wake(&self, clock: f64) -> Option<Duration> {
+        let next = self.beat.wake(clock);
+        self.lit.set(1.0 - self.beat.now.get()[0] % 2.0);
+        next
+    }
+}
+
 type Words = Rc<dyn Fn(u32) -> String>;
 
 pub(crate) struct Talk { beat: Beat, words: RefCell<Words>, pub(crate) now: LiveText }
@@ -175,6 +203,21 @@ mod tests {
         assert!((lane.now.get()[0] - 1.0).abs() < 0.01);
         assert_eq!(lane.wake(f64::INFINITY), None);
         assert_eq!(lane.now.get()[0], 4.0);
+    }
+
+    #[test]
+    fn a_shake_goes_out_and_back_and_a_blink_turns_off_and_on() {
+        let shake = Shake::new();
+        let line = Curve::tween(0.1, Easing::Linear);
+        shake.turn(0, 8.0, line);
+        assert_eq!((shake.wake(0.0), shake.now.get()), (None, [0.0; 2]));
+        shake.turn(1, 8.0, line);
+        shake.wake(1.0);
+        let at = |t: f64| { shake.wake(1.0 + t); shake.now.get()[0].round() };
+        assert_eq!([at(0.0999), at(0.1999), at(0.2999), at(0.5)], [8.0, -4.0, 2.0, 0.0]);
+        let blink = Blink::new(0.5);
+        let lit = |t: f64| { blink.wake(t); blink.lit.get() };
+        assert_eq!([lit(1.0), lit(1.4), lit(1.6), lit(2.1)], [1.0, 1.0, 0.0, 1.0]);
     }
 
     #[test]

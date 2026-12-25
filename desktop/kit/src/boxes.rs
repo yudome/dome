@@ -24,13 +24,14 @@ pub struct Box<S> {
     clip: bool,
     less: f32,
     motion: Option<Motion>,
+    shake: Option<(u64, Space, Motion)>,
 }
 part!(Box<S>);
 
 impl<S> Box<S> {
     #[track_caller]
     fn new(flow: Flow, across: Place) -> Self {
-        Self { slot: Slot::new("Box"), flow, kids: vec![], gap: None, pad: [None; 4], along: Place::Start, across, fill: None, fade_to: None, line: None, radius: [None; 4], shadow: None, clip: false, less: 0.0, motion: None }
+        Self { slot: Slot::new("Box"), flow, kids: vec![], gap: None, pad: [None; 4], along: Place::Start, across, fill: None, fade_to: None, line: None, radius: [None; 4], shadow: None, clip: false, less: 0.0, motion: None, shake: None }
     }
     #[track_caller]
     pub fn row() -> Self { Self::new(Flow::Row, Place::Middle) }
@@ -69,6 +70,8 @@ impl<S> Box<S> {
     pub fn clip(mut self) -> Self { self.clip = true; self }
     pub fn motion(mut self, m: Motion) -> Self { self.motion = Some(m); self }
 
+    pub fn shake(mut self, turn: u64, by: Space, m: Motion) -> Self { self.shake = Some((turn, by, m)); self }
+
     pub(crate) fn corners(&self) -> [f32; 4] { self.radius.map(|r| r.map_or(0.0, Radius::px)) }
 
     pub(crate) fn less(mut self, px: f32) -> Self { self.less = px; self }
@@ -91,7 +94,7 @@ impl<S> Box<S> {
             (Some(a), Some(b)) => e = e.linear_gradient(std::f32::consts::PI, [(0.0, a.paint()), (1.0, b.paint())]),
             (Some(c), None) => {
                 e = e.fill(c.paint());
-                if let Some(curve) = self.motion.and_then(Motion::curve) { e = e.live_fill(glide::color(&self.slot.place(), c.paint(), curve)) }
+                if let Some(curve) = self.motion.map(Motion::plays) { e = e.live_fill(glide::color(&self.slot.place(), c.paint(), curve)) }
             }
             _ => {}
         }
@@ -103,7 +106,13 @@ impl<S> Box<S> {
             if self.clip { e = row().items_stretch().corners(corners).child(e.w_full().shrink()) }
             e = e.shadow(y, blur, c);
         }
-        if let Some(m) = self.motion { e = m.moves(e) }
+        if let Some(m) = self.motion { e = m.moves_alone(e) }
+        if let Some((turn, by, m)) = self.shake {
+            let shake = glide::kept(&format!("{} shake", self.slot.place()), glide::Shake::new);
+            shake.turn(turn, by.px(), m.plays());
+            glide::drawn(shake.clone());
+            e = e.live_offset(&shake.now);
+        }
         (self.slot, e)
     }
 }

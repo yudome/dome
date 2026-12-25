@@ -1,4 +1,4 @@
-use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Seat, Shell, Side, Stand, act::{self, Act, Ask, Held, Hub, Shared, Spot}, line, motion, press::mark, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Turned, grip, flap, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Seat, Shell, Side, Stand, act::{self, Act, Ask, Held, Hub, Shared, Spot}, line, motion, press::mark, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Stirred, Turned, grip, flap, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
 use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -36,6 +36,8 @@ impl<S> Hub<S> for Link<S> {
     fn seat(&self, name: &str, s: &S) -> Seat { self.0.set.seat(name, s) }
     fn moved(&self, name: &str) -> Option<Moved<S>> { self.0.set.moved(name) }
     fn far(&self, spot: &Spot, s: &S, size: Option<(f32, f32)>) -> Option<Away> { self.0.set.far(spot.name, s, &spot.screen, size) }
+    fn stays(&self, name: &str) -> bool { self.0.set.stays(name) }
+    fn stir(&self, name: &str) -> Option<Stirred<S>> { self.0.set.stir(name) }
     fn keys(&self, name: &str) -> Option<Keys<S>> { self.0.set.keys(name) }
     fn gone(&self, spot: &Spot) {
         self.0.live.borrow_mut().retain(|l| { let done = !l.open && l.spot == *spot; if done { l.handle.close() } !done });
@@ -342,7 +344,7 @@ impl<S: 'static> Desk<S> {
     fn show_lock(self: &Rc<Self>, l: &'static crate::Lock<S>, (s, display): (Screen, DisplayTarget)) {
         let main = !self.live.borrow().iter().any(|l| l.kind == Kind::Lock);
         self.put(Kind::Lock, Spot { name: l.name, screen: s }, Body::Lock, Some(l.view), move |spec| {
-            spec.options(OverlayOptions { display, input: OverlayInput::All, keys: KeyPolicy::Exclusive, placement: Some(OverlayPlacement::FullScreen), release_keys_on_stall: false, ..Default::default() }).wayland(WaylandSurface::SessionLock)
+            spec.options(OverlayOptions { display, input: OverlayInput::All, keys: KeyPolicy::Exclusive, placement: Some(OverlayPlacement::FullScreen), release_keys_on_stall: false, ..Default::default() }).wayland(WaylandSurface::SessionLock).on_key(typed)
         });
         if main { self.take_keys(l.name) }
     }
