@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["kit", "kit/theme", "kit/macro", "source", "run", "check", "examples", "../app"]
+exclude = ["starter"]
 
 [workspace.package]
 version = "0.1.0"

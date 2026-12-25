@@ -9,18 +9,14 @@ const PANEL: Overlay<Demo> = Overlay::new("demo-panel", panel).width(size::PANEL
 const NOTE: Overlay<Demo> = Overlay::new("demo-note", note).at(At::End, At::End).quiet().from_start().on_every_screen();
 const LOCK: Lock<Demo> = Lock::new("demo-lock", lock);
 
-fn chip(name: &str, label: String, on: bool) -> Press<Demo> {
-    Press::new(name, Box::row().pad_x(space::SMALL).fill_height().center().radius(radius::SMALL).color(if on { color::PRESSED } else { color::SURFACE }).child(Text::new(label)))
-}
-
 fn bar(s: &Demo, ui: &mut Ui<Demo>) -> Node<Demo> {
     Box::row().fill().color(color::SURFACE).pad(space::TINY).along(Place::Apart)
-        .child(chip("Left", "Left".into(), ui.is_open(&LEFT)).opens(&LEFT))
+        .child(Press::chip("Left", "Left", ui.is_open(&LEFT)).opens(&LEFT))
         .child(Text::new(format!("{} at {} pressed {}", ui.screen().name, ui.scale(), s.presses)).style(text::VALUE))
         .child(Box::row().fill_height().gap(space::TINY)
-            .child(chip("Panel", "Panel".into(), ui.is_open(&PANEL)).on_press(|_, act| act.toggle(&PANEL)))
-            .child(chip("Lock", "Lock".into(), false).on_press(|_, act| act.lock()))
-            .child(chip("Right", "Right".into(), ui.is_open(&RIGHT)).opens(&RIGHT)))
+            .child(Press::chip("Panel", "Panel", ui.is_open(&PANEL)).on_press(|_, act| act.toggle(&PANEL)))
+            .child(Press::chip("Lock", "Lock", false).on_press(|_, act| act.lock()))
+            .child(Press::chip("Right", "Right", ui.is_open(&RIGHT)).opens(&RIGHT)))
         .into()
 }
 

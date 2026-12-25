@@ -1,0 +1,16 @@
+name = "panel"
+
+[color]
+background = "#eef0f4"
+surface = "#ffffff"
+raised = "#e8ebf0"
+hover = "#dde1e8"
+pressed = "#ced4de"
+rule = "#d5dae2"
+text = "#1b1e24"
+muted = "text 65%"
+dim = "#b9c0cc"
+accent = "#3465d9"
+on-accent = "#ffffff"
+frame-top = "#ffffff"
+shade = "#1b1e24 25%"

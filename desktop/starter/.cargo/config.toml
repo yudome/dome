@@ -1,0 +1,2 @@
+[alias]
+gate = "run --quiet --manifest-path ../Cargo.toml --package check --"

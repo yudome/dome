@@ -15,7 +15,7 @@ fn found(s: &Demo) -> Vec<String> {
 }
 
 fn bar(_: &Demo, ui: &mut Ui<Demo>) -> Node<Demo> {
-    let tab = |name: &str, on: bool, to: &'static Overlay<Demo>, tip: &str| Press::new(name, Box::row().fill_height().pad_x(space::MEDIUM).radius(radius::SMALL).color(if on { color::RAISED } else { color::SURFACE }).child(Text::new(name))).on_press(move |_, act| act.toggle(to)).tip(tip);
+    let tab = |name: &str, on: bool, to: &'static Overlay<Demo>, tip: &str| Press::chip(name, name, on).on_press(move |_, act| act.toggle(to)).tip(tip);
     Box::row().fill().color(color::SURFACE).pad(space::TINY).gap(space::TINY)
         .child(tab("Controls", ui.is_open(&CONTROLS), &CONTROLS, "Everything you press, drag or type in"))
         .child(tab("Lists", ui.is_open(&LISTS), &LISTS, "Long lists and grids"))
