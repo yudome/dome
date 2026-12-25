@@ -16,7 +16,7 @@ if [ "${1:-}" = daemon ]; then
 		--overlay-src "$HOME" --tmp-overlay "$HOME" --bind "$root/$room" "$runtime" \
 		--bind "$root/build/sim/plugins" "$HOME/.local/state/yudae/build" \
 		--unsetenv HYPRLAND_INSTANCE_SIGNATURE --unsetenv WAYLAND_DISPLAY --unsetenv DISPLAY --unsetenv DBUS_SESSION_BUS_ADDRESS \
-		--setenv XDG_RUNTIME_DIR "$runtime" --setenv DOTFILES_REPO "$root" \
+		--setenv XDG_RUNTIME_DIR "$runtime" --setenv DOTFILES_REPO "$root" --setenv DOME_SIM 1 \
 		dbus-run-session -- "$root/build/bin/yudaemond-sim" run
 fi
 

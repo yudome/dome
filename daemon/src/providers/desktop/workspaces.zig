@@ -30,6 +30,7 @@ pub const Workspaces = struct {
 	io: Io,
 	hub: *Hub,
 	listened: bool = false,
+	alone: bool = false,
 	mutex: std.Io.Mutex = .init,
 	ids: std.ArrayListUnmanaged(i64) = .empty,
 	focused_slot: i64 = -1,
@@ -82,6 +83,11 @@ pub const Workspaces = struct {
 	}
 
 	pub fn start(self: *Workspaces) !void {
+		if (proc.env(self.io, self.allocator, "DOME_SIM") != null) {
+			self.alone = true;
+			return self.keep(1);
+		}
+
 		self.seed();
 		self.refresh();
 
@@ -90,6 +96,21 @@ pub const Workspaces = struct {
 
 		const poller = try std.Thread.spawn(.{}, poll, .{self});
 		poller.detach();
+	}
+
+	/// Without a compositor the slots live here, so the simulator can switch between them.
+	fn keep(self: *Workspaces, id: i64) !void {
+		if (id > max_slot) return;
+
+		self.mutex.lockUncancelable(self.io);
+		errdefer self.mutex.unlock(self.io);
+		self.ids.clearRetainingCapacity();
+		try self.ids.appendSlice(self.allocator, &persistent);
+		if (id > persistent.len) try self.ids.append(self.allocator, id);
+		self.focused_slot = id;
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
 	}
 
 	fn poll(self: *Workspaces) void {
@@ -139,6 +160,7 @@ pub const Workspaces = struct {
 		self.mutex.unlock(self.io);
 
 		if (id == shown) return;
+		if (self.alone) return self.keep(id) catch {};
 
 		const thread = std.Thread.spawn(.{}, focusThread, .{ self, id }) catch return;
 		thread.detach();
@@ -162,6 +184,7 @@ pub const Workspaces = struct {
 	/// Focuses a workspace by its name, which may carry a slot version; any name hidden from the bar works too.
 	pub fn show(self: *Workspaces, name: []const u8) void {
 		if (!safeName(name)) return;
+		if (self.alone) return self.focus(std.fmt.parseInt(i64, name, 10) catch return);
 
 		const owned = self.allocator.dupe(u8, name) catch return;
 		const thread = std.Thread.spawn(.{}, showThread, .{ self, owned }) catch {
@@ -328,6 +351,28 @@ fn keepNames(allocator: Allocator, names: []const []const u8) ![]const []const u
 	const out = try allocator.alloc([]const u8, names.len);
 	for (out, names) |*to, name| to.* = try allocator.dupe(u8, name);
 	return out;
+}
+
+test "without a compositor the slots are kept here" {
+	const allocator = std.testing.allocator;
+	var hub: Hub = .{ .allocator = allocator, .io = std.testing.io };
+	defer hub.deinit();
+	const self = try Workspaces.create(allocator, std.testing.io, &hub);
+	defer {
+		self.ids.deinit(allocator);
+		self.fullscreen_store.deinit();
+		allocator.destroy(self);
+	}
+	self.alone = true;
+
+	try self.keep(1);
+	self.focus(3);
+	try std.testing.expectEqual(@as(i64, 3), self.focused_slot);
+	try std.testing.expectEqualSlices(i64, &persistent, self.ids.items);
+	self.show("7");
+	try std.testing.expectEqualSlices(i64, &.{ 1, 2, 3, 4, 7 }, self.ids.items);
+	self.focus(max_slot + 1);
+	try std.testing.expectEqual(@as(i64, 7), self.focused_slot);
 }
 
 test "a monitor is covered while its shown workspace has a fullscreen window" {
