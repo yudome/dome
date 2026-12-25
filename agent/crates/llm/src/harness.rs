@@ -5,7 +5,7 @@ use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, process::Command, t
 
 const CONFIG: &str = r#"{"autoupdate":false,"share":"disabled","permission":{"*":"ask"}}"#;
 const QUIET: Duration = Duration::from_secs(60);
-const RULE: &str = "Your own tools are all switched off here and every call to them fails, so never call one. Reply at once, as the instructions above say, with the text of the next assistant message only.";
+const RULE: &str = "Write the next assistant message now, as plain text: the one JSON object that the instructions ask for. The tools listed in the instructions all work and are how you see and do things on this computer: you use one by writing its JSON as your text, and its result comes back in the next message. Never make a function call yourself, not even one with the same name: those reach an empty folder and always fail.";
 
 type Got<T> = std::result::Result<T, Fault>;
 
