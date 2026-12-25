@@ -9,6 +9,7 @@ const FACE: f32 = 0.88;
 const SIGN: f32 = 0.9375;
 const SIGN_ROOM: f32 = 0.79;
 const LOCK_SIDE: f32 = 4.0;
+const SPREAD: f32 = 32.0;
 
 fn breadth(d: &Data, e: &Entry) -> f32 {
     let icon = d.settings.icon_size;
@@ -74,7 +75,21 @@ pub fn theme(d: &Data) -> String {
 sans = {font}
 mono = {font}
 icon = {font}
+[radius]
+lupa-pill = {lupa_pill_round}
+lupa-talk = {lupa_talk_round}
+lupa-key = {lupa_key_round}
+lupa-bar = {lupa_bar_round}
+lupa-mark = {lupa_mark_round}
+lupa-name = {lupa_name_round}
+liquid = {liquid_round}
 [color]
+lupa-pill = "{lupa_pill}"
+lupa-dark = "{lupa_dark}"
+lupa-say = "{lupa_say}"
+lupa-ink = "{lupa_ink}"
+lupa-mark = "{lupa_mark}"
+glass = "{glass}"
 lock-scrim = "{surface} {scrim}%"
 lock-red = "{urgent}"
 launch-hint = "{launch_shade}"
@@ -119,12 +134,18 @@ frame-top = "{frame_top}"
 frame-bottom = "{frame_bottom}"
 frame-edge = "{strip}"
 [alpha]
+lupa-soft = {lupa_soft}
+lupa-stroke = {lupa_stroke}
+lupa-trail = {lupa_trail}
 tile = {tile_dim}
 scene-bloom = {scene_bloom}
 scene-glow = {scene_glow}
 disabled = {disabled}
 past = {past}
 [size]
+lupa-icon = {lupa_size}
+lupa-line = {lupa_line}
+lupa-name = {lupa_name}
 lock-card = {lock_card}
 lock-field = {lock_field}
 lock-sign = {lock_sign}
@@ -314,7 +335,14 @@ limit-share = {limit_share}
 limit-left = {limit_left}
 tab-under = {tab_under}
 hair = {hair}
+speech = {speech}
+liquid = {liquid}
+liquid-sign = {liquid_sign}
+liquid-slope = {liquid_slope}
 [space]
+out = {out}
+speech-far = {speech_far}
+liquid = {liquid_pad}
 lock-pad = {lock_pad}
 lock-gap = {gaps}
 lock-dial = {lock_dial}
@@ -394,6 +422,8 @@ panel-pad = {panel_pad}
 panel-gap = {panel_gap}
 pair = {pair}
 [line]
+lupa-mark = {lupa_mark_line}
+lupa-trail = {lupa_trail_line}
 tile = {tile_line}
 frame = {frame}
 frame-edge = {strip_wide}
@@ -401,8 +431,14 @@ ring = {ring_line}
 art = {art_line}
 day = {day_line}
 [shadow]
+lupa = {{ y = {lupa_drop}, blur = {lupa_blur}, color = "{lupa_shade}" }}
+lupa-name = {{ y = {pill_drop}, blur = {pill_blur}, color = "{pill_shade}" }}
 popup = {{ y = {drop}, blur = {blur}, color = "{shade}" }}
 [text]
+lupa = {{ size = {lupa_size}, weight = 400, line = {lupa_step} }}
+lupa-name = {{ size = {lupa_name_size}, weight = 400 }}
+speech = {{ size = {size}, weight = 400, line = {speech_line} }}
+speech-head = {{ size = {region_size}, weight = 400, line = {speech_head} }}
 lock-clock = {{ size = {lock_clock}, weight = 500, tabular = true }}
 lock-date = {{ size = {lock_date_size}, weight = 400 }}
 lock = {{ size = {lock_size}, weight = 400 }}
@@ -438,6 +474,13 @@ speed-arrow = {{ size = {speed_arrow_size}, weight = 400 }}
 note = {{ size = {note_size}, weight = 400, line = {note_step} }}
 headline = {{ size = {headline_size}, weight = 400 }}
 [motion]
+lupa-pop = {{ ms = {lupa_pop}, curve = [0.34, 1.56, 0.64, 1] }}
+lupa-fade = {{ ms = {lupa_pop}, curve = [0.33, 1, 0.68, 1] }}
+lupa-hand = {{ ms = {lupa_hand}, curve = [0.33, 1, 0.68, 1] }}
+lupa-stroke = {{ ms = {lupa_stroke_ms}, curve = [0.45, 0, 0.55, 1] }}
+glide = {{ ms = {toast}, curve = [0.33, 1, 0.68, 1] }}
+liquid-in = {{ ms = {liquid_in}, curve = [0.33, 1, 0.68, 1] }}
+liquid-out = {{ ms = {liquid_out}, curve = [0.32, 0, 0.67, 0] }}
 lock = {{ ms = {lock_ms}, curve = [0.33, 1, 0.68, 1] }}
 pop = {{ ms = {toggle}, curve = [0.3333, 2.3333, 0.6667, 1] }}
 pop-out = {{ ms = {toggle}, curve = [0.3333, 0, 0.6667, -0.6667] }}
@@ -507,6 +550,12 @@ spin = {{ ms = 90 }}
         tile_line = s.wallpaper_ring_width, tile_dim = s.wallpaper_backdrop_dim, scene_bloom = s.wallpaper_scene_bloom, scene_glow = s.wallpaper_scene_glow, wall = s.wallpaper_transition_ms, launch_shade = darker(&s.muted, s.launcher_hint_shade),
         agent = s.agent_panel_width + around, agent_face = s.agent_face_size, agent_line = s.font_size + 6.0, agent_list = 3.0 * (s.font_size + 8.0), agent_sign = 12.0, agent_mark = 15.0, agent_close = s.font_size + 2.0 * s.gaps_in, agent_cross = s.app_caption_size, ring = s.agent_ring_size, ring_mark = (s.agent_ring_size / 2.0).round(), plan_mark = 18.0, limit_name = 68.0, limit_share = 34.0, limit_left = 26.0, tab_under = 2.0 * s.popup_border_width, hair = 1.0,
         gap_agent_face = 12.0, gap_agent_tabs = 10.0, gap_agent_work = 8.0, gap_agent_title = 4.0, gap_agent_gap = 6.0, gap_agent_row = 2.0, gap_agent_spin = 5.0, gap_ring_gap = s.agent_ring_gap, gap_limit_gap = 8.0, gap_limit_far = 10.0,
+        lupa_pill_round = s.lupa_pill_height / 2.0, lupa_talk_round = s.lupa_bubble_height / 2.0, lupa_key_round = (s.lupa_bubble_height - 3.0 * s.gaps_in) / 2.0, lupa_bar_round = (s.lupa_mark_width + 1.0) / 2.0, lupa_mark_round = s.lupa_mark_radius, lupa_name_round = s.text_pill_small_radius,
+        lupa_pill = tint(&d.lupa.look.pill, &s.foreground), lupa_dark = tint(&d.lupa.look.dark, &s.surface), lupa_say = tint(&d.lupa.look.say, &s.foreground), lupa_ink = tint(&d.lupa.look.ink, &s.surface), lupa_mark = tint(&d.lupa.look.mark, &s.foreground), lupa_soft = s.lupa_soft_opacity, lupa_stroke = s.lupa_stroke_opacity, lupa_trail = s.lupa_trail_opacity,
+        lupa_size = s.lupa_text_size, lupa_line = tall(s.lupa_text_size), lupa_step = tall(s.lupa_text_size) / s.lupa_text_size, lupa_name = tight(s.text_pill_small_text_size) + 2.0 * s.text_pill_small_padding_y, lupa_name_size = s.text_pill_small_text_size, lupa_mark_line = s.lupa_mark_width, lupa_trail_line = s.lupa_trail_width,
+        lupa_drop = s.lupa_shadow_y, lupa_blur = s.lupa_shadow_blur * SPREAD, lupa_shade = qt(&s.surface, s.lupa_shadow_opacity), pill_drop = s.text_pill_shadow_y, pill_blur = s.text_pill_shadow_blur * SPREAD, pill_shade = qt(&s.surface, s.text_pill_shadow_opacity),
+        lupa_pop = s.lupa_pop_ms, lupa_hand = s.lupa_cursor_ms, lupa_stroke_ms = s.lupa_stroke_ms,
+        glass = qt(&s.surface_translucent, 1.0), liquid_round = s.liquid_radius, liquid = s.liquid_icon_box, liquid_sign = s.liquid_icon_box - 2.0 * s.gaps_in, liquid_slope = s.liquid_slope, liquid_pad = s.notify_padding + s.gaps_out, liquid_in = s.liquid_in_ms, liquid_out = s.liquid_out_ms, speech = s.speech_width, speech_far = 2.0 * s.gaps_out, speech_line = label / s.font_size, speech_head = tight(s.app_caption_size) / s.app_caption_size, out = s.gaps_out,
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }
 
@@ -519,6 +568,8 @@ fn qt(color: &str, share: f32) -> String {
     let (alpha, rgb) = match color.strip_prefix('#') { Some(h) if h.len() == 8 && h.is_ascii() => (u8::from_str_radix(&h[..2], 16).unwrap_or(255), format!("#{}", &h[2..])), _ => (255, color.to_string()) };
     format!("{} {:.2}%", if self::rgb(&rgb).is_some() { &rgb } else { "surface" }, f32::from(alpha) / 2.55 * share.clamp(0.0, 1.0))
 }
+
+fn tint(own: &str, other: &str) -> String { qt(if own.is_empty() { other } else { own }, 1.0) }
 
 fn blend(a: &str, b: &str, share: f32) -> String {
     let (a, b) = (rgb(a).unwrap_or([255; 3]), rgb(b).unwrap_or([63; 3]));

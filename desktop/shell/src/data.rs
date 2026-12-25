@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, lockscreen: Lockscreen, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, lockscreen: Lockscreen, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze>, speech: Speech, screenshot: Screenshot, input: Pointing }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -42,6 +42,8 @@ source::data! {
         wallpaper_picker_width: f32, wallpaper_picker_padding: f32, wallpaper_preview_ratio: f32, wallpaper_ring_width: f32, wallpaper_mark_size: f32, wallpaper_backdrop_blur: f32, wallpaper_backdrop_dim: f32,
         lock_idle_seconds: u64, lock_hour_format: String, lock_minute_format: String, lock_meridiem_format: String, lock_weekday_format: String, lock_month_format: String, lock_clock_size: f32, lock_date_size: f32, lock_card_width: f32, lock_field_height: f32, lock_cell_size: f32, lock_menu_row_height: f32, lock_menu_text_size: f32,
         lock_fade_ms: u64, lock_handoff_ms: u64, lock_cooldown_ms: u64, lock_wrong_text: String, lock_pam_error: String, lock_unlock_hint: String, border_fallback_width: f32, border_fallback_color: String, surface_translucent: String, launcher_font_size: f32, icon_reboot: String, icon_power_off: String,
+        lupa_face_size: f32, lupa_tucked_size: f32, lupa_pill_height: f32, lupa_text_size: f32, lupa_field_width: f32, lupa_bubble_height: f32, lupa_shadow_opacity: f32, lupa_shadow_blur: f32, lupa_shadow_y: f32, lupa_soft_opacity: f32, lupa_gaze: f32, lupa_pop_ms: u64, lupa_mark_radius: f32, lupa_mark_gap: f32, lupa_mark_width: f32, lupa_stroke_width: f32, lupa_stroke_opacity: f32, lupa_stroke_ms: u64, lupa_width: f32, lupa_bubble_ms: u64, lupa_cursor_size: f32, lupa_cursor_hotspot: f32, lupa_cursor_ms: u64, lupa_trail_count: usize, lupa_trail_width: f32, lupa_trail_opacity: f32, text_pill_small_text_size: f32, text_pill_small_padding_x: f32, text_pill_small_padding_y: f32, text_pill_small_radius: f32, text_pill_shadow_blur: f32, text_pill_shadow_opacity: f32, text_pill_shadow_y: f32, lupa_move: String, lupa_prompt: String, lupa_paused: String, lupa_working: String, lupa_waiting: String, lupa_failed: String, lupa_type: String, lupa_retry: String, lupa_more: String, lupa_listen: String, lupa_pause: String, lupa_resume: String, lupa_stop: String, lupa_send: String, lupa_yes: String, lupa_no: String, lupa_name: String, lupa_cursor_variant: String, icon_more: String,
+        speech_dictating: String, speech_captions: String, speech_reading: String, speech_insert: String, speech_dismiss: String, icon_input: String, liquid_in_ms: u64, liquid_out_ms: u64, liquid_slope: f32, liquid_icon_box: f32, liquid_radius: f32, speech_width: f32,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct Wallpaper { plugin: Option<Scene> }
@@ -59,7 +61,7 @@ source::data! {
     pub struct Pick { id: i64, text: String, icon: String, enabled: bool, visible: bool, is_separator: bool, check_state: i64, has_children: bool, children: Vec<Pick> }
     pub struct Github { login: String, avatar: String, total: i64, fetched: f64, updated: String, status: String, level_ink: Vec<String>, grid: Vec<source::Value> }
     pub struct Notifications { seq: i64, last: i64, list: Vec<Note> }
-    pub struct Note { id: i64, app_name: String, kind: String, headline: String, message: Vec<Words>, picture: String, urgent: bool, timeout: u64, gone: bool, actions: Vec<Action> }
+    pub struct Note { id: i64, app_name: String, kind: String, headline: String, body: String, message: Vec<Words>, picture: String, urgent: bool, timeout: u64, gone: bool, actions: Vec<Action> }
     pub struct Words { text: String, bold: bool, italic: bool, underline: bool }
     pub struct Action { key: String }
     pub struct Tailscale { state: String, busy: bool, service: String, tailnet: String, user: Person, peers: Vec<Peer> }
@@ -102,8 +104,14 @@ source::data! {
     pub struct Clip { id: String, pages: Vec<Page>, more: bool, path: String, caption: Vec<String> }
     pub struct Page { text: String, tail: String }
     pub struct Corner { x: f32, y: f32 }
-    pub struct Lupa { bar: String, look: Look }
-    pub struct Look { top: String, low: String, spot: String, dark: String, say: String, tinted: bool }
+    pub struct Lupa { bar: String, look: Look, state: String, busy: bool, level: f32, paused: bool, heard: String, face: String, line: String, draft: String, last: String, retry: bool, confirm: Option<Asked>, bubble: Option<Hint>, marks: Vec<Spot>, place: Option<Corner> }
+    pub struct Asked { id: i64, text: String, want: String, r#box: Option<Spot>, placed: Vec<Choice>, loose: Vec<Choice> }
+    pub struct Choice { label: String, bubble: Option<Spot> }
+    pub struct Hint { text: String, guide: bool, r#box: Option<Spot>, target: Option<Spot>, to: Option<Spot> }
+    pub struct Spot { x: f32, y: f32, w: f32, h: f32, side: String }
+    pub struct Pointing { pointer: Option<Pointer> }
+    pub struct Pointer { x: f32, y: f32, shape: String }
+    pub struct Look { top: String, low: String, spot: String, dark: String, say: String, pill: String, ink: String, mark: String, tinted: bool }
     pub struct Harness { state: String, detail: String, usage_error: String, working: Vec<Job>, done: Vec<Job> }
     pub struct Job { id: String, title: String, icon: String, working: bool, question: bool, failed: bool }
     pub struct Codex { failure: String }
@@ -112,6 +120,10 @@ source::data! {
     pub struct Limit { title: String, percent: f32, left: String }
     pub struct Ring { title: String, icon: String, percent: f32 }
     pub struct Gaze { x: f32, y: f32 }
+    pub struct Speech { phase: String, #[serde(rename = "for")] used: String, level: f32, captions: String, kept: String, failure: String }
+    pub struct Screenshot { latest: Option<Shot>, after: String, thumb: Corners }
+    pub struct Shot { path: String, width: f32, height: f32, monitor: String }
+    pub struct Corners { ms: u64, corner: String, size: f32 }
 }
 
 impl Data {
@@ -143,7 +155,7 @@ pub fn fake() -> Fake<Data> {
                 if let Some(turn) = body["turn"].as_i64() { now.turn = turn }
                 if let Some(typed) = body["typed"].as_str() { now.intent.query = typed.into() }
             }
-            "" | "speech" | "tray" | "lockscreen" | "audio" | "media" | "notifications" => {}
+            "" | "speech" | "tray" | "lockscreen" | "audio" | "media" | "notifications" | "screenshot" | "lupa" | "apps" => {}
             _ => return Err(format!("nothing answers {what}")),
         }
         Ok(source::json!(null))

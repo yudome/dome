@@ -1,4 +1,4 @@
-use crate::{Dome, alpha, color, data::Note, look, motion, panel, size, space, text};
+use crate::{Dome, alpha, color, data::Note, look, motion, panel, size, space, text, vmnotice};
 use kit::{Act, At, Box, Icon, Image, Key, Node, Part, Place, Popup, Press, Run, Scroll, Side, Stand, Stroke, Text, Ui};
 use source::json;
 use std::time::Duration;
@@ -17,8 +17,10 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
     if s.notes.opened.is_some_and(|id| d.notifications.list.iter().all(|n| n.id != id)) { s.notes.opened = None }
     s.notes.at = s.notes.at.and_then(|at| Some(at.min(d.notifications.list.len().checked_sub(1)?)));
     let now = d.notifications.seq;
-    if s.notes.heard.replace(now).is_none_or(|before| before == now) || s.notes.open { return }
-    let Some(new) = d.notifications.list.iter().find(|n| n.id == d.notifications.last).filter(|n| n.kind != CALM) else { return };
+    if s.notes.heard.replace(now).is_none_or(|before| before == now) { return }
+    let Some(new) = d.notifications.list.iter().find(|n| n.id == d.notifications.last) else { return };
+    if new.kind == CALM { let new = new.clone(); vmnotice::show(s, new, act); return }
+    if s.notes.open { return }
     let stays = if new.timeout > 0 { new.timeout } else { d.settings.notify_timeout };
     act.open(&TOAST);
     s.notes.shows += 1;

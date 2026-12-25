@@ -41,7 +41,7 @@ fn rename(s: &mut Dome) {
     s.agent.name.set(&now);
 }
 
-fn logo(s: &Dome, ui: &Ui<Dome>, name: &str, size: Size, across: f32) -> Option<Image> {
+pub fn logo(s: &Dome, ui: &Ui<Dome>, name: &str, size: Size, across: f32) -> Option<Image> {
     let pixels = (across * ui.scale()).round() as u32;
     let made = s.agent.marks.borrow_mut().entry((name.into(), pixels)).or_insert_with(|| Picture::decode(mark(name)?, pixels).map_err(|why| eprintln!("{why}")).ok()).clone();
     made.map(|p| Image::new(&p).square(size))

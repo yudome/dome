@@ -44,7 +44,22 @@ value = { size = 14, weight = 400, tabular = true }
 title = { size = 16, weight = 400 }
 caption = { size = 12, weight = 400 }
 
+[new.radius]
+lupa-pill = 25
+lupa-talk = 23
+lupa-key = 17
+lupa-bar = 2
+lupa-mark = 9
+lupa-name = 8
+liquid = 8
+
 [new.color]
+lupa-pill = "#ffffff"
+lupa-dark = "#101010"
+lupa-say = "#ffffff"
+lupa-ink = "#101010"
+lupa-mark = "#ffffff"
+glass = "#101010"
 lock-scrim = "#101010 45%"
 lock-red = "#e05252"
 launch-hint = "#aaaaaa"
@@ -79,6 +94,10 @@ level-3 = "#5fb072"
 level-4 = "#7bd88f"
 
 [new.space]
+lupa-hair = 1
+out = 8
+speech-far = 16
+liquid = 23
 lock-pad = 14
 lock-gap = 4
 lock-dial = 8
@@ -168,6 +187,9 @@ github = 6
 hint = 5
 
 [new.alpha]
+lupa-soft = 0.1
+lupa-stroke = 0.55
+lupa-trail = 0.35
 scene-bloom = 0.8
 scene-glow = 0.45
 tile = 0.6
@@ -177,6 +199,9 @@ full = 1
 past = 0.55
 
 [new.size]
+lupa-icon = 18
+lupa-line = 23
+lupa-name = 19
 lock-card = 300
 lock-field = 40
 lock-sign = 20
@@ -347,6 +372,10 @@ limit-name = 68
 limit-share = 34
 limit-left = 26
 tab-under = 2
+speech = 420
+liquid = 32
+liquid-sign = 24
+liquid-slope = 138
 hair = 1
 notes-room = 240
 note = 48
@@ -368,7 +397,15 @@ avatar = 24
 avatar-sign = 14
 caption = 15
 
+[new.shadow]
+lupa = { y = 8, blur = 19, color = "#101010 30%" }
+lupa-name = { y = 4, blur = 14, color = "#101010 30%" }
+
 [new.text]
+lupa = { size = 18, weight = 400, line = 1.2778 }
+lupa-name = { size = 10, weight = 400 }
+speech = { size = 14, weight = 400, line = 1.2857 }
+speech-head = { size = 12, weight = 400, line = 1.25 }
 lock-clock = { size = 112, weight = 500, tabular = true }
 lock-date = { size = 20, weight = 400 }
 lock = { size = 16, weight = 400 }
@@ -402,12 +439,21 @@ note = { size = 14, weight = 400, line = 1.2857 }
 headline = { size = 18, weight = 400 }
 
 [new.line]
+lupa-mark = 3
+lupa-trail = 2
 tile = 2
 ring = 3
 art = 1
 day = 1
 
 [new.motion]
+lupa-pop = { ms = 340, curve = [0.34, 1.56, 0.64, 1] }
+lupa-fade = { ms = 340, curve = [0.33, 1, 0.68, 1] }
+lupa-hand = { ms = 120, curve = [0.33, 1, 0.68, 1] }
+lupa-stroke = { ms = 1300, curve = [0.45, 0, 0.55, 1] }
+glide = { ms = 400, curve = [0.33, 1, 0.68, 1] }
+liquid-in = { ms = 500, curve = [0.33, 1, 0.68, 1] }
+liquid-out = { ms = 350, curve = [0.32, 0, 0.67, 0] }
 lock = { ms = 450, curve = [0.33, 1, 0.68, 1] }
 pop = { ms = 160, curve = [0.3333, 2.3333, 0.6667, 1] }
 pop-out = { ms = 160, curve = [0.3333, 0, 0.6667, -0.6667] }
@@ -435,6 +481,8 @@ letters = { ms = 80 }
 spin = { ms = 90 }
 
 [new.effect]
+stroke = "effects/stroke.wgsl"
+liquid = "effects/liquid.wgsl"
 graph = "effects/graph.wgsl"
 gauge = "effects/gauge.wgsl"
 ring = "effects/ring.wgsl"
