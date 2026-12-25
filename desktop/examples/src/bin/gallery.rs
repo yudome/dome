@@ -3,7 +3,7 @@ use kit::{Bar, Box, Cell, Cells, Choice, Field, Frame, Graph, Grid, Icon, Input,
 const RAMP: &str = " .:-=+*#%@";
 const WORDS: [&str; 12] = ["amber", "birch", "cedar", "delta", "ember", "fjord", "grove", "heath", "inlet", "juniper", "knoll", "lagoon"];
 
-struct Demo { on: bool, level: f32, steps: f32, tab: usize, picked: String, find: Field, name: Field, secret: Secret, row: usize, tile: usize, letters: Letters, cells: Cells }
+struct Demo { on: bool, moves: bool, level: f32, steps: f32, tab: usize, picked: String, find: Field, name: Field, secret: Secret, row: usize, tile: usize, letters: Letters, cells: Cells }
 
 const TOP: Bar<Demo> = Bar::new("gallery-bar", bar);
 const CONTROLS: Overlay<Demo> = Overlay::new("gallery-controls", controls).width(size::WINDOW).from_start();
@@ -35,6 +35,8 @@ fn button(name: &str) -> Press<Demo> {
     Press::new(name, Box::row().center().height(size::CONTROL).pad_x(space::MEDIUM).radius(radius::MEDIUM).color(color::RAISED).child(Text::new(name)))
 }
 
+fn moves(s: &Demo) -> Switch<Demo> { Switch::new("Moves", s.moves).on_change(|s: &mut Demo, on, _| s.moves = on) }
+
 fn controls(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
     let wave: Vec<f32> = (0..48).map(|i| 0.5 + 0.45 * (i as f32 * 0.35).sin()).collect();
     let left = Box::column().gap(space::LARGE).grow()
@@ -47,7 +49,7 @@ fn controls(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
             .child(line("Smooth", Slider::new("Smooth", s.level).on_change(|s: &mut Demo, v, _| s.level = v)))
             .child(line("In steps", Slider::new("In steps", s.steps).range(0.0, 10.0).step(1.0).color(color::GOOD).on_change(|s: &mut Demo, v, _| s.steps = v)))
             .child(line("Off", Slider::new("Off slider", 0.4).off(true)))))
-        .child(part("Progress", Box::column().gap(space::SMALL).child(line("Level", Progress::new("Level", s.level))).child(line("Full", Progress::new("Full", 1.0).color(color::GOOD))).child(line("Empty", Progress::new("Empty", 0.0)))));
+        .child(part("Progress", Box::column().gap(space::SMALL).child(line("Level", Progress::new("Level", s.level))).child(line("Full", Progress::new("Full", 1.0).color(color::GOOD))).child(line("Empty", Progress::new("Empty", 0.0))).child(line("Busy", Box::row().gap(space::MEDIUM).child(Box::column().grow().child(if s.moves { Progress::busy("Busy") } else { Progress::new("Busy", 0.0) })).child(moves(s))))));
     let right = Box::column().gap(space::LARGE).grow()
         .child(part("Tabs", ["One", "Two", "Three"].into_iter().fold(Tabs::new("Pages", s.tab), Tabs::tab).on_choose(|s: &mut Demo, i, _| s.tab = i)))
         .child(part("Fields", Box::column().gap(space::SMALL)
@@ -86,10 +88,11 @@ fn lists(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
 }
 
 fn scenes(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
-    let sky = || Scene::<Demo>::new(Shader::new(effect::DUSK).color(color::BACKGROUND).color(color::ACCENT).fill());
+    let sky = || if s.moves { Scene::<Demo>::moving(effect::DUSK, &[color::BACKGROUND, color::ACCENT]) } else { Scene::new(Shader::new(effect::DUSK).color(color::BACKGROUND).color(color::ACCENT).fill()) };
     let card = |name: &str, scene: Scene<Demo>| part(name, Box::layers().height(size::TILE.times(2)).radius(radius::MEDIUM).clip().child(scene.fill())).grow();
     let pair = |a: Box<Demo>, b: Box<Demo>| Box::row().gap(space::MEDIUM).child(a).child(b);
     Box::column().gap(space::MEDIUM)
+        .child(Box::row().gap(space::SMALL).child(moves(s)).child(Text::new("Moves")))
         .child(pair(card("Any shader", sky()), card("The same in letters", sky().ascii(&s.letters, 24))))
         .child(pair(card("Letters, tinted, with bloom", sky().ascii(&s.letters, 24).tint(color::GOOD).bloom(alpha::GHOST, alpha::NONE)), card("Letters from a program", Scene::cells(&s.cells).bloom(alpha::GHOST, alpha::DISABLED))))
         .into()
@@ -111,6 +114,6 @@ fn main() {
         let letters = Letters::drawn(RAMP).expect("the code font draws plain letters");
         let cells = Cells::new(letters.clone());
         cells.set(64, [16, 16, 16], &picture());
-        Demo { on: true, level: 0.6, steps: 4.0, tab: 0, picked: String::new(), find: Field::default(), name: Field::new("Ada"), secret: Secret::default(), row: 0, tile: 4, letters, cells }
+        Demo { on: true, moves: false, level: 0.6, steps: 4.0, tab: 0, picked: String::new(), find: Field::default(), name: Field::new("Ada"), secret: Secret::default(), row: 0, tile: 4, letters, cells }
     }).bar(&TOP).overlay(&CONTROLS).overlay(&LISTS).overlay(&SCENES));
 }
