@@ -1,4 +1,4 @@
-use crate::{Act, Box, Color, Key, Node, Surface, color, line, alpha, motion, act::{Ask, Held}, part::{Slot, part}};
+use crate::{Act, Box, Color, Key, Node, Part, Surface, Text, alpha, color, line, motion, radius, space, text, act::{Ask, Held}, part::{Slot, part}};
 use rune::{Cursor, PointerButton, Tx, el};
 
 type Handler<S> = std::boxed::Box<dyn Fn(&mut S, &mut Act)>;
@@ -30,11 +30,15 @@ part!(Press<S>);
 impl<S: 'static> Press<S> {
     #[track_caller]
     pub fn new(name: impl Into<String>, inside: Box<S>) -> Self {
-        crate::Part::name(Self::item("button", inside), name)
+        Self::item("button", inside).name(name)
     }
     #[track_caller]
     pub(crate) fn item(role: &'static str, inside: Box<S>) -> Self {
         Self { slot: Slot::new("Press"), inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, keys: None, opens: None }
+    }
+    #[track_caller]
+    pub fn chip(name: impl Into<String>, label: impl Into<String>, on: bool) -> Self {
+        Self::new(name, Box::row().center().fill_height().pad_x(space::MEDIUM).radius(radius::SMALL).color(if on { color::RAISED } else { color::CLEAR }).child(Text::new(label).style(text::VALUE)))
     }
     pub fn on_press(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.press = Some(std::boxed::Box::new(f)); self }
     pub fn on_right(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.right = Some(std::boxed::Box::new(f)); self }

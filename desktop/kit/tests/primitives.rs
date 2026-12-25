@@ -367,3 +367,16 @@ fn a_new_field_leaves_the_keys_where_they_are() {
     stage.type_text("d");
     assert_eq!((stage.state().0.text(), stage.state().1.text()), ("", "d"));
 }
+
+#[test]
+fn plain_words_and_icons_follow_the_theme() {
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("light.toml");
+    std::fs::write(&file, "name = \"light\"\n[color]\nbackground = \"#ffffff\"\ntext = \"#0000ff\"").unwrap();
+    kit::theme::reload(&file).unwrap();
+    let mut s = Stage::new((), (80.0, 40.0), 2.0, |_: &(), _: &mut Ui<()>| page(Box::row().child(Text::new("HH").key("text")).child(Icon::new(kit::icon::CHECK).key("icon"))));
+    let shot = s.shot().unwrap();
+    for key in ["text", "icon"] {
+        let [l, t, r, b] = area(&shot, s.rect(key).unwrap());
+        assert!((t..b).flat_map(|y| (l..r).map(move |x| (x, y))).any(|(x, y)| near(shot.at(x, y), [0, 0, 255])), "{key}");
+    }
+}

@@ -2,16 +2,16 @@ use crate::{Color, Node, Place, Style, part::{Slot, part}, theme::scale};
 use rune::{Align, El, tok::TextStyle};
 use std::{cell::RefCell, collections::HashMap};
 
-pub struct Text { slot: Slot, text: String, style: Style, color: Option<Color>, across: Place, lines: usize, own_ink: bool }
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool }
 part!(Text);
 
 impl Text {
     #[track_caller]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: None, across: Place::Start, lines: 1, own_ink: false }
+        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false }
     }
     pub fn style(mut self, s: Style) -> Self { self.style = s; self }
-    pub fn color(mut self, c: Color) -> Self { self.color = Some(c); self }
+    pub fn color(mut self, c: Color) -> Self { self.color = c; self }
     pub fn across(mut self, p: Place) -> Self { self.across = p; self }
     pub fn lines(mut self, most: usize) -> Self { self.lines = most; self }
     pub fn wrap(self) -> Self { self.lines(usize::MAX) }
@@ -74,7 +74,7 @@ impl<S> From<Text> for Node<S> {
         let mut e: El = rune::text(t.text).font(font).offset(up[0], up[1]);
         e = match t.lines { 1 => e.truncate(), usize::MAX => e, n => e.max_lines(n) };
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
-        if let Some(c) = t.color { e = e.color(c.paint()) }
+        e = e.color(t.color.paint());
         Node::new(t.slot.put(rune::col().shrink().max_w_full()).child(e.w_full()))
     }
 }
