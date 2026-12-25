@@ -52,6 +52,7 @@ const Vm = struct {
 	harness: []u8,
 	session: []u8,
 	session_title: []u8 = &.{},
+	repo: []u8 = &.{},
 	agent_since_ms: i64 = 0,
 	last_call_ms: i64 = 0,
 	thumb: bool = false,
@@ -686,6 +687,10 @@ pub const Vms = struct {
 			}
 
 			const boot = existing.tier == .off;
+			if (existing.sandbox) self.moveCheckout(existing, args, allocator) catch |err| {
+				self.mutex.unlock(self.io);
+				return err;
+			};
 			if (boot) existing.used_ms = fmt.nowMs(self.io) else self.touchUsed(existing, fmt.nowMs(self.io));
 			self.mutex.unlock(self.io);
 
@@ -1121,6 +1126,7 @@ pub const Vms = struct {
 				.harness = self.allocator.dupe(u8, record.harness) catch "",
 				.session = self.allocator.dupe(u8, record.session) catch "",
 				.session_title = self.allocator.dupe(u8, record.session_title) catch "",
+				.repo = self.allocator.dupe(u8, record.repo) catch &.{},
 				.cid = record.cid,
 				.cores = record.cores,
 				.mem_mb = record.mem_mb,
@@ -1176,7 +1182,7 @@ pub const Vms = struct {
 	}
 
 	fn writeMeta(self: *Vms, vm: *Vm) void {
-		const stamp = meta.stamp(self.io, self.allocator);
+		const stamp = meta.stamp(self.io, self.allocator, self.repoOf(vm));
 		defer stamp.deinit(self.allocator);
 		meta.write(self.io, self.allocator, vm.dir, .{
 			.name = vm.name,
@@ -1191,6 +1197,7 @@ pub const Vms = struct {
 			.harness = vm.harness,
 			.session = vm.session,
 			.session_title = vm.session_title,
+			.repo = vm.repo,
 			.base = stamp.base orelse "",
 			.dirty = stamp.dirty,
 			.packages = stamp.packages orelse "",
@@ -1830,7 +1837,11 @@ pub const Vms = struct {
 		if (!validName(app)) return error.BadName;
 
 		const cid = self.cidOf(name) orelse return error.NotFound;
-		const repo = proc.repo(self.io, self.allocator);
+		const repo = blk: {
+			const vm = try self.lockVm(name);
+			defer self.mutex.unlock(self.io);
+			break :blk try allocator.dupe(u8, self.repoOf(vm));
+		};
 		const entry = try std.fs.path.join(allocator, &.{ repo, "shell", try std.fmt.allocPrint(allocator, "app-{s}.qml", .{app}) });
 		const shell_app = proc.exists(self.io, entry);
 
@@ -2136,6 +2147,19 @@ pub const Vms = struct {
 		return sandbox.socket(self.allocator, sandbox_dir);
 	}
 
+	fn repoOf(self: *Vms, vm: *const Vm) []const u8 {
+		return if (vm.repo.len > 0) vm.repo else proc.repo(self.io, self.allocator);
+	}
+
+	fn moveCheckout(self: *Vms, vm: *Vm, args: json.Value, allocator: Allocator) !void {
+		const repo = try sandbox.checkout(self.io, allocator, json.textAt(args, "cwd")) orelse return;
+		if (std.mem.eql(u8, repo, self.repoOf(vm))) return;
+		if (vm.tier != .off) return error.OtherCheckout;
+		const next = try self.allocator.dupe(u8, repo);
+		self.allocator.free(vm.repo);
+		vm.repo = next;
+	}
+
 	fn createSandbox(self: *Vms, name: []const u8, cid: u32, args: json.Value, allocator: Allocator) ![]u8 {
 		const vm = try self.allocator.create(Vm);
 		vm.* = try Vm.init(self.allocator, self.io, .{
@@ -2152,6 +2176,7 @@ pub const Vms = struct {
 			.socket = try self.sandboxSocket(name),
 			.destroy_ms = destroyIdleOf(args),
 		});
+		try self.moveCheckout(vm, args, allocator);
 
 		const from = json.textAt(args, "from");
 		if (from.len > 0) {
@@ -2195,7 +2220,7 @@ pub const Vms = struct {
 		_ = std.os.linux.chmod(dir_z.ptr, 0o700);
 		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
 
-		const repo = proc.repo(self.io, allocator);
+		const repo = self.repoOf(vm);
 		const bin = if (proc.exists(self.io, try std.fs.path.join(allocator, &.{ vm.dir, "dev" }))) try self.devBin(allocator, vm.dir, repo) else "";
 		const argv = try sandbox.argv(allocator, .{
 			.name = vm.name,
@@ -2324,6 +2349,7 @@ pub const Vms = struct {
 			self.mutex.unlock(self.io);
 			return error.NameTaken;
 		}
+		const repo: []const u8 = if (self.findLocked(from)) |vm| vm.repo else "";
 		const cid = self.nextCidLocked();
 		self.mutex.unlock(self.io);
 
@@ -2340,6 +2366,8 @@ pub const Vms = struct {
 			.socket = try self.sandboxSocket(name),
 			.destroy_ms = idleDestroyDefault(),
 		});
+
+		if (repo.len > 0) vm.repo = try self.allocator.dupe(u8, repo);
 
 		try self.copyUpper(source, vm.dir, allocator);
 		self.writeMeta(vm);

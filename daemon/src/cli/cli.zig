@@ -544,6 +544,8 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	const creates = std.mem.eql(u8, method, "run_scenario") or std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork");
 	if (name.len > 0 and !creates) stampVm(io, allocator, name);
 
+	if (std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "run_scenario")) try fields.text("cwd", std.process.currentPathAlloc(io, allocator) catch "");
+
 	if (std.mem.eql(u8, method, "create")) {
 		if (fields.map.get("harness") == null) try fields.text("harness", agentHarness());
 		if (fields.map.get("session") == null) try fields.text("session", agentSession());

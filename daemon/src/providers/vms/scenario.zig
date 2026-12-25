@@ -43,6 +43,11 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, repo: []const u8, scena
 		try writer.writeAll(",\"from\":");
 		try std.json.Stringify.encodeJsonString(from, .{}, writer);
 	}
+	const cwd = json.textAt(args, "cwd");
+	if (cwd.len > 0) {
+		try writer.writeAll(",\"cwd\":");
+		try std.json.Stringify.encodeJsonString(cwd, .{}, writer);
+	}
 	if (json.flag(args, "dev") or json.flag(context, "dev")) try writer.writeAll(",\"dev\":true");
 	try writer.writeAll("}");
 

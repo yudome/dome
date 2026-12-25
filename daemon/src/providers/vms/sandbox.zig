@@ -24,6 +24,41 @@ pub fn dir(allocator: Allocator, runtime: []const u8, name: []const u8) ![]u8 {
 	return std.fs.path.join(allocator, &.{ runtime, "yudae-sb", name });
 }
 
+pub fn checkout(io: Io, allocator: Allocator, cwd: []const u8) !?[]const u8 {
+	if (!std.fs.path.isAbsolute(cwd)) return null;
+	var at: ?[]const u8 = cwd;
+	while (at) |root| : (at = std.fs.path.dirname(root)) {
+		const hypr = try std.fs.path.join(allocator, &.{ root, "hypr", "hyprland.lua" });
+		defer allocator.free(hypr);
+		const shell = try std.fs.path.join(allocator, &.{ root, "shell", "shell.qml" });
+		defer allocator.free(shell);
+		if (proc.exists(io, hypr) and proc.exists(io, shell)) return root;
+	}
+	return null;
+}
+
+test "the checkout is the closest folder with the shell and the Hyprland config" {
+	const io = std.testing.io;
+	const a = std.testing.allocator;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+	defer a.free(root);
+
+	try tmp.dir.createDirPath(io, "tree/hypr");
+	try tmp.dir.createDirPath(io, "tree/shell/ui");
+	try tmp.dir.writeFile(io, .{ .sub_path = "tree/hypr/hyprland.lua", .data = "" });
+	const inside = try std.fs.path.join(a, &.{ root, "tree", "shell", "ui" });
+	defer a.free(inside);
+	const tree = try std.fs.path.join(a, &.{ root, "tree" });
+	defer a.free(tree);
+
+	try std.testing.expect(try checkout(io, a, "shell/ui") == null);
+	try tmp.dir.writeFile(io, .{ .sub_path = "tree/shell/shell.qml", .data = "" });
+	try std.testing.expectEqualStrings(tree, (try checkout(io, a, inside)).?);
+	try std.testing.expectEqualStrings(tree, (try checkout(io, a, tree)).?);
+}
+
 pub fn socket(allocator: Allocator, sandbox_dir: []const u8) ![]u8 {
 	return std.fs.path.join(allocator, &.{ sandbox_dir, "yudaemond.sock" });
 }
