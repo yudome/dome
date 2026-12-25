@@ -6,7 +6,7 @@ pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Do
 }
 
 pub const fn loose(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>) -> Popup<Dome> {
-    Popup::new(name, view).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
+    Popup::new(name, view).layer("tooltip").gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
 }
 
 pub fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }

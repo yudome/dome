@@ -153,7 +153,7 @@ impl<S: 'static> Desk<S> {
 
     fn put(self: &Rc<Self>, kind: Kind, spot: Spot, body: Body, view: Option<fn(&S, &mut crate::Ui<S>) -> crate::Node<S>>, dress: impl FnOnce(OverlaySpec<Held<S>>) -> OverlaySpec<Held<S>> + Send + 'static) {
         let floats = matches!(kind, Kind::Popup | Kind::Overlay | Kind::Tip);
-        let name = spot.name;
+        let name = self.set.popup(spot.name).map_or(spot.name, |p| p.layer);
         let made = spot.clone();
         let draw = move |desk: &Rc<Desk<S>>| -> act::View<S> { match view { Some(view) => Rc::new(view), None => { let desk = Rc::downgrade(desk); Rc::new(move |_, _| tip::bubble(&desk.upgrade().and_then(|d| d.tip.borrow().as_ref().map(|t| t.1.clone())).unwrap_or_default())) } } };
         let handle = self.app.overlay(move || {

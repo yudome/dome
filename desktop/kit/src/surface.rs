@@ -1,5 +1,5 @@
 use crate::{Act, Color, Key, Line, act::{Ask, Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, line, motion, shadow, size, space};
-use rune::{El, SpringPair, Transition, Tx};
+use rune::{El, Transition, Tx};
 use crate::part::{col, el};
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
@@ -55,7 +55,7 @@ impl<S> Bar<S> {
     pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
 }
 
-pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool, pub(crate) quiet: bool, pub(crate) spread: bool, pub(crate) line: Line, pub(crate) beside: &'static str, pub(crate) stands: Option<Stands<S>>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) slides: Option<Side> }
+pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) layer: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool, pub(crate) quiet: bool, pub(crate) spread: bool, pub(crate) line: Line, pub(crate) beside: &'static str, pub(crate) stands: Option<Stands<S>>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) slides: Option<Side> }
 
 pub(crate) type Stands<S> = fn(&S, &Screen, &str) -> Stand;
 
@@ -68,10 +68,11 @@ pub(crate) type Turned<S> = fn(&mut S, bool, &mut Act);
 pub struct Stroke { pub key: Key, pub shift: bool, pub ctrl: bool, pub alt: bool }
 
 impl<S> Popup<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false, quiet: false, spread: false, line: line::FRAME, beside: name, stands: None, keys: None, shown: None, shift: None, slides: None } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, layer: name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false, quiet: false, spread: false, line: line::FRAME, beside: name, stands: None, keys: None, shown: None, shift: None, slides: None } }
     pub const fn on_shift(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shift = Some(f); self }
     pub const fn slides(mut self, from: Side) -> Self { self.slides = Some(from); self }
     pub const fn quiet(mut self) -> Self { self.quiet = true; self }
+    pub const fn layer(mut self, name: &'static str) -> Self { self.layer = name; self }
     pub const fn line(mut self, l: Line) -> Self { self.line = l; self }
     pub const fn spreads(mut self) -> Self { self.spread = true; self }
     pub const fn beside(mut self, other: &Self) -> Self { self.beside = other.beside; self }
@@ -224,18 +225,19 @@ impl Body {
             Body::Plain => inside,
             Body::Lock => Node::new(el().w_full().h_full().on_background_press(|h: &mut Held<S>, tx: &mut Tx| h.focus_first(tx)).child(inside.0)),
             Body::Full { motion, framed, veil: Some((color, slow)) } => {
-                let back = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key("veil").hit().fill(color.paint()).opacity(seen).motion(slow.spring()).on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); });
+                let back = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key("veil").hit().fill(color.paint()).opacity(seen).on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); });
                 let inside = if framed { Frame::new(inside).into() } else { inside };
                 let odd = 1.0 / crate::theme::scale();
-                Node::new(el().w_full().h_full().items_center().justify_center().pr(odd).pb(odd).child(back).child(col().items_stretch().key(FRAME).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).opacity(seen).motion(motion.spring()).child(inside.0)))
+                Node::new(el().w_full().h_full().items_center().justify_center().pr(odd).pb(odd).child(slow.moves(back)).child(motion.moves(col().items_stretch().key(FRAME).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).opacity(seen).child(inside.0))))
             }
-            Body::Full { motion, .. } => Node::new(el().key(FRAME).w_full().h_full().opacity(seen).motion(motion.spring()).child(inside.0)),
+            Body::Full { motion, .. } => Node::new(motion.moves(el().key(FRAME).w_full().h_full().opacity(seen).child(inside.0))),
             Body::Float { width, framed, line, motion, from, under, room: most } => {
                 let (from, long) = far.map_or((from, space::MEDIUM.px()), |a| (Some(a.side), a.long));
                 let seen = if far.is_some_and(|a| !a.fades) { 1.0 } else { seen };
                 let away = if open { 0.0 } else { long };
                 let (x, y) = match from { Some(Side::Top) => (0.0, -away), Some(Side::Bottom) => (0.0, away), Some(Side::Left) => (-away, 0.0), Some(Side::Right) => (away, 0.0), None => (0.0, 0.0) };
-                let mut e = col().items_stretch().key(FRAME).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).shrink().opacity(seen).offset(x, y).motion(if far.is_some_and(|a| a.jumps) { motion::NONE } else { motion }.spring());
+                let e = col().items_stretch().key(FRAME).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).shrink().opacity(seen).offset(x, y);
+                let mut e = if far.is_some_and(|a| a.jumps) { motion::NONE } else { motion }.moves(e);
                 if let Some(w) = width { e = e.w(w.px()) }
                 let inside = if framed { Frame::new(inside).line(line).into() } else { inside };
                 let [left, top, right, bottom] = spare(framed, under);
@@ -263,11 +265,10 @@ impl<S: 'static> Ui<'_, S> {
 }
 
 pub(crate) fn flaps<S: 'static>(line: Line, motion: Motion, open: bool) -> Vec<El> {
-    let quick = motion.spring();
-    let come = Transition::opacity().springs(SpringPair { enter: quick, exit: quick });
     FLAPS.with(RefCell::take).into_iter().enumerate().map(|(n, ([x, y, w, h], gap, inside))| {
         let (edge, inside) = (line.px(), Node::<S>::from(Frame::new(Node::new(inside)).line(line)).0);
-        el().key(flap(n)).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).opacity(if open { 1.0 } else { 0.0 }).motion(quick).transition(come).anchored_rect([x, y - edge, w + edge, h], rune::Side::Right, rune::Align::Start, gap).child(inside)
+        let e = el().key(flap(n)).hit().on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).opacity(if open { 1.0 } else { 0.0 }).anchored_rect([x, y - edge, w + edge, h], rune::Side::Right, rune::Align::Start, gap).child(inside);
+        motion.comes(motion.moves(e), Transition::opacity())
     }).collect()
 }
 

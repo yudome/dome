@@ -77,7 +77,7 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         let mut e = inner.put(e).role(p.role);
         if let Some(on) = p.checked { e = e.checked(on) }
         if p.off { return Node::new(p.slot.put(e.disabled(true).opacity(alpha::DISABLED.px()))) }
-        let quick = p.motion.spring();
+        let quick = p.motion.plays();
         let mut around = p.reach.map(|by| std::mem::replace(&mut e, el().pin(Some(-by.px()), Some(-by.px()), Some(-by.px()), Some(-by.px()))));
         if p.stop && !p.pointer { e = e.focusable(true).press_on_return() }
         let wide = around.is_some() && !p.bare;

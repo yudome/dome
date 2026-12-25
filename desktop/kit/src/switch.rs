@@ -15,9 +15,9 @@ impl<S: 'static> Switch<S> {
 
 impl<S: 'static> From<Switch<S>> for Node<S> {
     fn from(s: Switch<S>) -> Self {
-        let (on, knob, quick) = (s.on, size::KNOB.px(), motion::QUICK.spring());
+        let (on, knob) = (s.on, size::KNOB.px());
         let (back, ink) = if on { (color::ACCENT, color::ON_ACCENT) } else { (color::PRESSED, color::TEXT) };
-        let dot = el().size(knob, knob).radius(knob / 2.0).fill(ink.paint()).offset(if on { knob } else { 0.0 }, 0.0).motion(quick);
+        let dot = motion::QUICK.moves(el().size(knob, knob).radius(knob / 2.0).fill(ink.paint()).offset(if on { knob } else { 0.0 }, 0.0));
         let inside = Box::row().width(size::KNOB.times(2)).height(size::KNOB).child(Node::new(dot));
         let mut p = Press::new(s.name, Box::row().pad(space::HAIR).radius(radius::ROUND).color(back).motion(motion::QUICK).child(inside)).checked(on).hover_color(back).held_color(back).off(s.off);
         if let Some(f) = s.change { p = p.on_press(move |st, act| f(st, !on, act)) }

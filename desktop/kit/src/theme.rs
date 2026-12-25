@@ -153,6 +153,15 @@ impl Motion {
         curve.map(|[a, b, c, d]| rune::Curve::tween(ms / 1000.0, rune::Easing::cubic(a, b, c, d)))
     }
     pub(crate) fn plays(self) -> rune::Curve { self.curve().unwrap_or_else(|| self.spring().into()) }
+    pub(crate) fn moves(self, e: rune::El) -> rune::El {
+        let e = e.motion(self.spring());
+        match self.curve() { Some(c) => e.opacity_motion(c).offset_motion(c).frame_motion(c), None => e }
+    }
+    pub(crate) fn comes(self, e: rune::El, how: rune::Transition) -> rune::El {
+        let s = self.spring();
+        let e = e.transition(how.springs(rune::SpringPair { enter: s, exit: s }));
+        match self.curve() { Some(c) => e.transition_motion(c, c), None => e }
+    }
 }
 
 impl Shadow {

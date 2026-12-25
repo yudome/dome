@@ -119,7 +119,7 @@ impl<S> From<Progress> for Node<S> {
     fn from(p: Progress) -> Self {
         let thick = size::TRACK.px();
         let inside = match p.share {
-            Some(share) => el().h_full().w_frac(share).radius(thick / 2.0).fill(p.color.paint()).motion(p.motion.spring()),
+            Some(share) => p.motion.moves(el().h_full().w_frac(share).radius(thick / 2.0).fill(p.color.paint())),
             None => { let n: Node<S> = Shader::new(p.busy).color(p.color).moving().fill().into(); n.0 }
         };
         let e = row().items_stretch().h(thick).radius(thick / 2.0).clip_corners([thick / 2.0; 4]).fill(color::PRESSED.paint()).role("progressbar").label(p.name).range_value(p.share.map_or(f64::NAN, f64::from), 0.0, 1.0);

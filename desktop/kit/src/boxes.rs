@@ -103,7 +103,7 @@ impl<S> Box<S> {
             if self.clip { e = row().items_stretch().corners(corners).child(e.w_full().shrink()) }
             e = e.shadow(y, blur, c);
         }
-        if let Some(m) = self.motion { e = match m.curve() { Some(c) => e.opacity_motion(c).offset_motion(c).frame_motion(c), None => e.motion(m.spring()) } }
+        if let Some(m) = self.motion { e = m.moves(e) }
         (self.slot, e)
     }
 }
