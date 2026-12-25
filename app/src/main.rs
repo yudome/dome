@@ -148,6 +148,7 @@ impl Lupa {
         if self.browsing() { self.text = TextEdit::new(self.draft.take().unwrap_or_default()) }
         (self.sheet, self.sure, self.sure_key, self.adding, self.pick) = (None, None, None, None, 0);
         self.secret.clear();
+        self.focus = Some("text");
         self.shelf = Shelf::default();
     }
 
@@ -167,7 +168,11 @@ impl Lupa {
 
     pub fn found_models(&self) -> Vec<&dome_core::Offer> {
         let q = self.shelf.query.to_lowercase();
-        self.chat.models.iter().filter(|o| o.local == self.local() && format!("{} {} {}", o.name, o.from, o.id).to_lowercase().contains(&q)).collect()
+        let mut found: Vec<_> = self.chat.models.iter().filter(|o| o.local == self.local() && format!("{} {} {}", o.name, o.from, o.id).to_lowercase().contains(&q)).collect();
+        let mut order: Vec<&str> = vec![];
+        for o in &found { if !order.contains(&o.from.as_str()) { order.push(&o.from) } }
+        found.sort_by_key(|o| order.iter().position(|f| *f == o.from));
+        found
     }
 
     pub fn found_chats(&self) -> Vec<&dome_core::Talk> {
@@ -272,7 +277,7 @@ impl Lupa {
         }
     }
 
-    pub fn post(&mut self, tx: &mut Tx) { self.send(); self.launch(tx) }
+    pub fn post(&mut self, tx: &mut Tx) { self.send(); self.focus = Some("text"); self.launch(tx) }
 
     fn launch(&mut self, tx: &mut Tx) { if let Some(i) = self.flew.take() { tx.launch("text", format!("me-{i}")) } }
 
@@ -367,10 +372,11 @@ fn keys(s: &mut Lupa, k: &KeyEvent, tx: &mut Tx) -> bool {
     let found = s.matches().len();
     if k.is_command('p') && s.step == Step::Ready { s.slide(!s.local()); return true }
     if k.is_command('o') && s.step == Step::Ready { s.toggle(Tab::Model); return true }
+    if k.key == Key::Escape { s.focus = Some("text") }
     match k.key {
         Key::Escape if s.hearing != Hearing::Off => s.hush(),
         Key::Escape if found > 0 => s.text = TextEdit::new(""),
-        Key::Escape if s.adding.take().is_some() => { s.secret.clear(); s.focus = Some("text") }
+        Key::Escape if s.adding.take().is_some() => s.secret.clear(),
         Key::Escape if s.shelf.edit.take().is_some() => s.text = TextEdit::new(s.shelf.query.clone()),
         Key::Escape if s.sheet.is_some() => s.close(),
         Key::Escape if s.chat.question.is_some() => s.answer(None),
@@ -553,6 +559,9 @@ mod tests {
             assert_eq!(rt.state.command(&format!("/{name}")), name != "pair", "/{name}");
             until(&mut rt, name, |s| s.shelf.want == 0 || s.shelf.ready);
         }
+        (rt.state.sliding, rt.state.shelf.query) = (None, String::new());
+        rt.state.chat.models = ["a A", "b B", "c A"].map(|m| { let (id, from) = m.split_once(' ').unwrap(); serde_json::from_value(json!({"id": id, "name": id, "by": from, "from": from, "local": false})).unwrap() }).into();
+        assert_eq!(rt.state.found_models().iter().map(|o| o.id.as_str()).collect::<String>(), "acb");
         rt.state.add("openai", "OpenAI");
         rt.state.secret = SecretInput::new("test-key-1");
         rt.state.save_key();
