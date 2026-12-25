@@ -11,7 +11,7 @@ pub use pick::Models;
 use dome_core::{Call, Fault, Halt, Kind, Model, Msg, Result, Spec, Turn, Usage};
 use futures::{StreamExt, future::BoxFuture};
 use genai::{Client, ModelIden, ServiceTarget, adapter::AdapterKind,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolChoice, ToolResponse},
+    chat::{CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolChoice, ToolResponse},
     resolver::{AuthData, Endpoint, ServiceTargetResolver}};
 use serde::Deserialize;
 use std::{sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
@@ -103,6 +103,7 @@ impl Llm {
         if let Some(r) = cfg.reasoning.as_deref().filter(|_| profile.reasoning) {
             opts = opts.with_reasoning_effort(ReasoningEffort::from_keyword(r).ok_or_else(|| anyhow::anyhow!("unknown reasoning level {r}"))?);
         }
+        if provider == Provider::Anthropic { opts = opts.with_cache_control(CacheControl::Ephemeral) }
         if let Some(m) = cfg.max_tokens.filter(|_| provider != Provider::ChatGpt) { opts = opts.with_max_tokens(m) }
         if !cfg.headers.is_empty() {
             let session = format!("{:x}-{:x}", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos());
