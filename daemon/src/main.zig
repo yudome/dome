@@ -489,7 +489,8 @@ fn run(io: std.Io) !void {
 	const workspaces_provider = try workspaces.Workspaces.create(allocator, io, hub);
 	try hub.add(workspaces_provider.provider());
 
-	const tray_provider = try tray.Tray.create(allocator, io, hub);
+	const icon_resolver = try iconsmod.Icons.create(allocator, io);
+	const tray_provider = try tray.Tray.create(allocator, io, hub, icon_resolver);
 	try hub.add(tray_provider.provider());
 
 	const github_provider = try github.Github.create(allocator, io, hub, client);
@@ -527,7 +528,6 @@ fn run(io: std.Io) !void {
 	weather_provider.attachNetwork(.{ .ctx = network_provider, .online = networkOnline });
 	try hub.add(network_provider.provider());
 
-	const icon_resolver = try iconsmod.Icons.create(allocator, io);
 	const audio_provider = try audio.Audio.create(allocator, io, hub, icon_resolver);
 	try hub.add(audio_provider.provider());
 

@@ -22,6 +22,7 @@ const Out = struct {
 	focusedSlot: i64,
 	focusedVersion: i64,
 	versions: []const i64,
+	fullscreen: []const []const u8,
 };
 
 pub const Workspaces = struct {
@@ -34,10 +35,12 @@ pub const Workspaces = struct {
 	focused_slot: i64 = -1,
 	focused_version: i64 = 1,
 	versions: [max_slot + 1]i64 = @splat(1),
+	fullscreen_store: std.heap.ArenaAllocator,
+	fullscreen: []const []const u8 = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Workspaces {
 		const self = try allocator.create(Workspaces);
-		self.* = .{ .allocator = allocator, .io = io, .hub = hub };
+		self.* = .{ .allocator = allocator, .io = io, .hub = hub, .fullscreen_store = .init(allocator) };
 
 		return self;
 	}
@@ -74,6 +77,7 @@ pub const Workspaces = struct {
 			.focusedSlot = self.focused_slot,
 			.focusedVersion = self.focused_version,
 			.versions = self.versions[0 .. highest + 1],
+			.fullscreen = self.fullscreen,
 		}, .{})});
 	}
 
@@ -121,7 +125,7 @@ pub const Workspaces = struct {
 		defer connection.close();
 
 		while (connection.readLine() catch return) |line| {
-			if (std.mem.indexOf(u8, line, "workspace") == null and !std.mem.startsWith(u8, line, "focusedmon")) continue;
+			if (!moves(line)) continue;
 
 			self.refresh();
 		}
@@ -195,6 +199,16 @@ pub const Workspaces = struct {
 		seedVersions(&self.versions, allocator, body);
 	}
 
+	fn coveredMonitors(self: *Workspaces, arena: Allocator, all: []const json.Value) []const []const u8 {
+		for (all) |entry| {
+			if (json.flag(entry, "hasfullscreen")) break;
+		} else return &.{};
+
+		const body = hypr.request(self.io, arena, "j/monitors") catch return &.{};
+		const monitors = json.parse(arena, body) catch return &.{};
+		return covered(arena, all, json.list(monitors.value)) catch &.{};
+	}
+
 	pub fn refresh(self: *Workspaces) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
@@ -206,6 +220,8 @@ pub const Workspaces = struct {
 
 		const all_json = json.parse(allocator, all) catch return;
 		const active_json = json.parse(allocator, active) catch return;
+
+		const hidden = self.coveredMonitors(allocator, json.list(all_json.value));
 
 		var ids: std.ArrayListUnmanaged(i64) = .empty;
 		for (persistent) |id| ids.append(allocator, id) catch return;
@@ -246,7 +262,13 @@ pub const Workspaces = struct {
 			unique += 1;
 		}
 
-		const changed = !std.mem.eql(i64, self.ids.items, ids.items[0..unique]) or self.focused_slot != slot or self.focused_version != version;
+		const recovered = !sameNames(self.fullscreen, hidden);
+		if (recovered) {
+			_ = self.fullscreen_store.reset(.retain_capacity);
+			self.fullscreen = keepNames(self.fullscreen_store.allocator(), hidden) catch &.{};
+		}
+
+		const changed = recovered or !std.mem.eql(i64, self.ids.items, ids.items[0..unique]) or self.focused_slot != slot or self.focused_version != version;
 
 		self.ids.clearRetainingCapacity();
 		self.ids.appendSlice(self.allocator, ids.items[0..unique]) catch {};
@@ -274,6 +296,54 @@ fn seedVersions(versions: *[max_slot + 1]i64, allocator: Allocator, body: []cons
 
 		versions[@intCast(slot)] = version;
 	}
+}
+
+fn moves(line: []const u8) bool {
+	if (std.mem.find(u8, line, "workspace") != null) return true;
+	for ([_][]const u8{ "focusedmon", "fullscreen", "closewindow", "movewindow" }) |event| {
+		if (std.mem.startsWith(u8, line, event)) return true;
+	}
+	return false;
+}
+
+/// The monitors whose shown workspace has a fullscreen window.
+fn covered(arena: Allocator, all: []const json.Value, monitors: []const json.Value) ![]const []const u8 {
+	var names: std.ArrayList([]const u8) = .empty;
+	for (monitors) |monitor| {
+		const shown = json.integer(json.field(json.field(monitor, "activeWorkspace") orelse continue, "id"));
+		for (all) |entry| {
+			if (json.flag(entry, "hasfullscreen") and json.integer(json.field(entry, "id")) == shown) try names.append(arena, json.textAt(monitor, "name"));
+		}
+	}
+	return names.items;
+}
+
+fn sameNames(a: []const []const u8, b: []const []const u8) bool {
+	if (a.len != b.len) return false;
+	for (a, b) |x, y| if (!std.mem.eql(u8, x, y)) return false;
+	return true;
+}
+
+fn keepNames(allocator: Allocator, names: []const []const u8) ![]const []const u8 {
+	const out = try allocator.alloc([]const u8, names.len);
+	for (out, names) |*to, name| to.* = try allocator.dupe(u8, name);
+	return out;
+}
+
+test "a monitor is covered while its shown workspace has a fullscreen window" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const all = try json.parse(a, "[{\"id\":1,\"hasfullscreen\":true},{\"id\":2,\"hasfullscreen\":false},{\"id\":3,\"hasfullscreen\":true}]");
+	const monitors = try json.parse(a, "[{\"name\":\"DP-1\",\"activeWorkspace\":{\"id\":1}},{\"name\":\"DP-2\",\"activeWorkspace\":{\"id\":2}}]");
+	const names = try covered(a, json.list(all.value), json.list(monitors.value));
+
+	try std.testing.expectEqual(@as(usize, 1), names.len);
+	try std.testing.expectEqualStrings("DP-1", names[0]);
+	try std.testing.expect(sameNames(names, &.{"DP-1"}));
+	try std.testing.expect(!sameNames(names, &.{}));
+	try std.testing.expect(moves("fullscreen>>1") and moves("workspacev2>>1,1") and !moves("openwindow>>1"));
 }
 
 const Place = struct { slot: i64, version: i64 };

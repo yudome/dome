@@ -6,6 +6,10 @@ const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const persist = @import("../../services/persist.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
+const fmt = @import("../../lib/text/fmt.zig");
+const localtime = @import("../../lib/text/localtime.zig");
+const looper = @import("../../services/loop.zig");
+const settings = @import("../../services/settings.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -22,6 +26,7 @@ pub const Bar = struct {
 	mutex: std.Io.Mutex = .init,
 	body: []u8 = &.{},
 	seen_at: std.Io.Timestamp = .zero,
+	clock_format: []u8 = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Bar {
 		const self = try allocator.create(Bar);
@@ -49,6 +54,30 @@ pub const Bar = struct {
 
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
+
+		settings.onChange(.{ .ctx = self, .run = settingsChanged });
+		const clock = try std.Thread.spawn(.{}, clockLoop, .{self});
+		clock.detach();
+	}
+
+	fn settingsChanged(ctx: *anyopaque) void {
+		const self: *Bar = @ptrCast(@alignCast(ctx));
+		self.reload();
+	}
+
+	fn clockLoop(self: *Bar) void {
+		var runner = looper.Loop{ .interval_ms = 1000 };
+		runner.run(Bar, self, clockTick);
+	}
+
+	fn clockTick(self: *Bar) looper.Next {
+		self.hub.publish();
+
+		self.mutex.lockUncancelable(self.io);
+		const every: i64 = if (localtime.showsSeconds(self.clock_format)) 1000 else 60_000;
+		self.mutex.unlock(self.io);
+
+		return .{ .after = @intCast(every - @mod(fmt.nowMs(self.io), every) + 5) };
 	}
 
 	fn loop(self: *Bar) void {
@@ -84,9 +113,16 @@ pub const Bar = struct {
 
 		const next = normalize(self.allocator, file.body) catch self.allocator.dupe(u8, empty) catch return;
 
+		const format = clockFormat(self.io, self.allocator, next) catch {
+			self.allocator.free(next);
+			return;
+		};
+
 		self.mutex.lockUncancelable(self.io);
 		self.allocator.free(self.body);
 		self.body = next;
+		self.allocator.free(self.clock_format);
+		self.clock_format = format;
 		if (file.mtime) |at| self.seen_at = at;
 		self.mutex.unlock(self.io);
 
@@ -97,7 +133,13 @@ pub const Bar = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		try writer.writeAll(self.body);
+		var buffer: [256]u8 = undefined;
+		var clock: Writer = .fixed(&buffer);
+		const now = fmt.nowMs(self.io);
+		localtime.writeStamp(&clock, now, localtime.offsetAt(now), self.clock_format) catch {};
+
+		try writer.writeAll(self.body[0 .. self.body.len - 1]);
+		try writer.print(",\"clock\":{f}}}", .{std.json.fmt(clock.buffered(), .{})});
 	}
 
 	pub fn call(self: *Bar, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
@@ -113,6 +155,27 @@ pub const Bar = struct {
 		return alloc.dupe(u8, "{\"ok\":true}");
 	}
 };
+
+/// The clock's own format in the layout, else the `clockFormat` setting. Caller owns the result.
+fn clockFormat(io: Io, allocator: Allocator, body: []const u8) ![]u8 {
+	var arena = std.heap.ArenaAllocator.init(allocator);
+	defer arena.deinit();
+
+	const layout = (try json.parse(arena.allocator(), body)).value;
+	for ([_][]const u8{ "left", "center", "right" }) |side| {
+		for (json.listAt(layout, side)) |slot| {
+			const own = json.textAt(slot, "format");
+			if (own.len > 0 and std.mem.eql(u8, json.textAt(slot, "id"), "clock")) return allocator.dupe(u8, own);
+		}
+	}
+
+	if (settings.Settings.load(io, allocator)) |loaded| {
+		defer loaded.deinit();
+		if (loaded.text("clockFormat", allocator)) |format| return format;
+	}
+
+	return allocator.dupe(u8, "h:mm");
+}
 
 fn layoutFile(allocator: Allocator, layout: Value) ![]u8 {
 	var text: Writer.Allocating = .init(allocator);
