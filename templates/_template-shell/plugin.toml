@@ -1,4 +1,5 @@
 id = "_template-shell"
 kind = "shell"
 version = "0.1.0"
-provides = ["Entry.qml"]
+at = "bottom-right"
+text = "plugin"

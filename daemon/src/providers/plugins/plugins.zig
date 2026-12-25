@@ -84,20 +84,28 @@ pub const Row = struct {
 	load: bool,
 	state: []const u8,
 	failure: []const u8,
+	at: []const u8 = "",
+	text: []const u8 = "",
 };
 
 const Out = struct {
 	list: []const Row,
-	shell: []const []const u8 = &.{},
+	shell: []const Corner = &.{},
 	themes: []const ThemeRow,
 	hyprland: []const u8,
 	failure: []const u8,
 };
 
-fn shellEntries(allocator: Allocator, rows: []const Row) ![]const []const u8 {
-	var out: std.ArrayListUnmanaged([]const u8) = .empty;
+const Corner = struct {
+	id: []const u8,
+	at: []const u8,
+	text: []const u8,
+};
+
+fn shellCorners(allocator: Allocator, rows: []const Row) ![]const Corner {
+	var out: std.ArrayListUnmanaged(Corner) = .empty;
 	for (rows) |row| {
-		if (std.mem.eql(u8, row.kind, "shell") and std.mem.eql(u8, row.state, "loaded") and row.entry.len > 0) try out.append(allocator, row.entry);
+		if (std.mem.eql(u8, row.kind, "shell") and std.mem.eql(u8, row.state, "loaded")) try out.append(allocator, .{ .id = row.id, .at = row.at, .text = row.text });
 	}
 	return out.items;
 }
@@ -231,7 +239,7 @@ pub const Plugins = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const out = Out{ .list = self.rows, .shell = try shellEntries(arena.allocator(), self.rows), .themes = self.themes, .hyprland = self.hyprland, .failure = self.error_text };
+		const out = Out{ .list = self.rows, .shell = try shellCorners(arena.allocator(), self.rows), .themes = self.themes, .hyprland = self.hyprland, .failure = self.error_text };
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 
@@ -521,8 +529,17 @@ pub const Plugins = struct {
 				continue;
 			}
 
-			if (candidate.manifest.kind == .shell or candidate.manifest.kind == .app) {
-				const entry = self.prepareRendered(arena, candidate) catch |err| {
+			if (candidate.manifest.kind == .shell) {
+				var row = candidate.row;
+				row.state = "loaded";
+				row.at = @tagName(candidate.manifest.at);
+				row.text = candidate.manifest.text;
+				rows.append(arena, row) catch {};
+				continue;
+			}
+
+			if (candidate.manifest.kind == .app) {
+				self.prepareRendered(arena, candidate) catch |err| {
 					const detail = self.error_textOrName(arena, err);
 					self.note(arena, candidate.row.id, "build failed", detail);
 					var row = candidate.row;
@@ -534,7 +551,6 @@ pub const Plugins = struct {
 
 				var row = candidate.row;
 				row.state = "loaded";
-				row.entry = entry;
 				rows.append(arena, row) catch {};
 				continue;
 			}
@@ -739,17 +755,8 @@ pub const Plugins = struct {
 		return null;
 	}
 
-	fn prepareRendered(self: *Plugins, arena: Allocator, candidate: Candidate) ![]const u8 {
+	fn prepareRendered(self: *Plugins, arena: Allocator, candidate: Candidate) !void {
 		try build.run(self.io, self.allocator, &self.error_text, arena, candidate.manifest, candidate.row.dir, candidate.row.out);
-
-		if (candidate.manifest.kind != .shell) return "";
-
-		for (candidate.manifest.provides) |item| {
-			if (!std.mem.endsWith(u8, item, ".qml")) continue;
-			return std.fmt.allocPrint(arena, "file://{s}/{s}", .{ candidate.row.out, item });
-		}
-
-		return error.MissingEntry;
 	}
 
 	fn prepareZsh(self: *Plugins, arena: Allocator, candidate: Candidate) ![]const u8 {
@@ -1610,6 +1617,27 @@ test "a wallpaper manifest runs an argv program with a known atlas" {
 		try std.testing.expectError(error.BadManifest, parseManifest(a, "torus", text));
 	}
 	try std.testing.expectError(error.BadManifest, parseManifest(a, "torus", "id = \"torus\"\nkind = \"wallpaper\"\nversion = \"1\"\nengine = \"glsl\"\ncommand = [\"./run\"]\n"));
+}
+
+test "a shell manifest is one line of text in a corner" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const manifest = try parseManifest(a, "badge", "id = \"badge\"\nkind = \"shell\"\nversion = \"1\"\nat = \"top-right\"\ntext = \"{agent}\"\n");
+	try std.testing.expectEqualStrings("top-right", @tagName(manifest.at));
+	try std.testing.expectEqualStrings("{agent}", manifest.text);
+
+	try std.testing.expectError(error.BadManifest, parseManifest(a, "badge", "id = \"badge\"\nkind = \"shell\"\nversion = \"1\"\n"));
+	try std.testing.expectError(error.BadManifest, parseManifest(a, "badge", "id = \"badge\"\nkind = \"shell\"\nversion = \"1\"\ntext = \"x\"\nat = \"middle\"\n"));
+	try std.testing.expectError(error.BadManifest, parseManifest(a, "badge", "id = \"badge\"\nkind = \"shell\"\nversion = \"1\"\ntext = \"x\"\nprovides = [\"Entry.qml\"]\n"));
+
+	const row = Row{ .id = "badge", .kind = "shell", .version = "1", .source = "", .dir = "", .out = "", .commit = "", .entry = "", .load = true, .state = "loaded", .failure = "", .at = "top-right", .text = "{agent}" };
+	var failed = row;
+	failed.state = "failed";
+	const corners = try shellCorners(a, &.{ row, failed });
+	try std.testing.expectEqual(@as(usize, 1), corners.len);
+	try std.testing.expectEqualStrings("top-right", corners[0].at);
 }
 
 test "a transition manifest needs a duration and keeps its easing and ink moment" {
