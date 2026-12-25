@@ -11,7 +11,6 @@ Restart=always
 RestartSec=1
 Environment=MALLOC_ARENA_MAX=2
 Environment=MALLOC_TRIM_THRESHOLD_=65536
-Environment=QSG_RENDER_LOOP=threaded
 Environment=XDG_SESSION_TYPE=wayland
 MemoryMax=512M
 LimitNOFILE=65536
