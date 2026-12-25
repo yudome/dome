@@ -3,6 +3,7 @@ mod bar;
 mod calendar;
 mod clips;
 mod clock;
+mod corner;
 mod data;
 mod film;
 mod github;
@@ -88,6 +89,7 @@ impl Dome {
         speech::changed(self, act);
         thumb::changed(self, act);
         lupa::changed(self, act);
+        corner::changed(self, act);
         self.moved(act);
     }
 
@@ -128,7 +130,7 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).overlay(&speech::SPEECH).overlay(&vmnotice::VM).overlay(&thumb::THUMB).overlay(&lupa::LUPA).overlay(&lupa::GUIDE).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).overlay(&speech::SPEECH).overlay(&vmnotice::VM).overlay(&thumb::THUMB).overlay(&lupa::LUPA).overlay(&lupa::GUIDE).overlay(&corner::CORNERS).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
         "lock" => { lock::lock(s, false, act); Ok(()) }
         "bareBar" => { s.bare(); Ok(()) }
         "killPopups" => { act.close_all(); Ok(()) }
@@ -143,6 +145,10 @@ fn shell() -> Shell<Dome> {
         "powerMenu" => { act.open(&leave::LEAVE); Ok(()) }
         "lupa" => { lupa::toggle(s, act); Ok(()) }
         "tray" => { tray::turn(s, act); Ok(()) }
+        "contributions" => { act.toggle(&github::GITHUB); Ok(()) }
+        "mediaPlayPause" => { s.link.command("media", "playPause"); Ok(()) }
+        "mediaNext" => { s.link.command("media", "next"); Ok(()) }
+        "mediaPrevious" => { s.link.command("media", "previous"); Ok(()) }
         _ => Err(format!("nothing here is called {name}")),
     })
 }
@@ -164,5 +170,19 @@ mod tests {
     #[test]
     fn the_settings_make_a_whole_theme() {
         kit::Stage::shell(shell(), kit::Room::default(), 1.0).act(|s, act| act.dress(&look::theme(&data::sample())).map(|()| s.tray.open = true).expect("the theme is whole"));
+    }
+
+    #[test]
+    fn a_missing_setting_leaves_the_theme_whole() {
+        let all = data::whole();
+        let names: Vec<String> = all["settings"].as_object().unwrap().keys().cloned().collect();
+        let (tell, told) = std::sync::mpsc::channel();
+        kit::Stage::shell(shell(), kit::Room::default(), 1.0).act(move |_, act| for name in names {
+            let mut less = all.clone();
+            less["settings"].as_object_mut().unwrap().remove(&name);
+            if let Err(why) = act.dress(&look::theme(&data::read(&less))) { tell.send(format!("{name}: {why}")).unwrap() }
+        });
+        let broken: Vec<String> = told.into_iter().collect();
+        assert!(broken.is_empty(), "{} settings break the theme:\n{}", broken.len(), broken.join("\n"));
     }
 }

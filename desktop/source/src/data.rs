@@ -34,14 +34,14 @@ macro_rules! called { ($field:ident) => { stringify!($field) }; ($field:ident $c
 #[macro_export]
 macro_rules! data {
     () => {};
-    (pub parts $name:ident { $($field:ident $(= $called:literal)?: $t:ty),* $(,)? } $($rest:tt)*) => {
+    (pub parts $name:ident { $($field:ident $(= $called:literal)?: $t:ty $(=> $ready:path)?),* $(,)? } $($rest:tt)*) => {
         #[derive(Clone, Debug, Default, PartialEq)]
         pub struct $name { $(pub $field: $t),* }
         impl $crate::Sample for $name { fn sample() -> Self { Self { $($field: $crate::Sample::sample()),* } } }
         impl $crate::Parts for $name {
             const NAMES: &'static [&'static str] = &[$($crate::called!($field $($called)?)),*];
             fn read(&mut self, name: &str, value: $crate::Value) -> Option<Result<Option<$crate::Set<Self>>, String>> {
-                match name { $($crate::called!($field $($called)?) => Some($crate::part(name, value, self, |d: &mut Self| &mut d.$field)),)* _ => None }
+                match name { $($crate::called!($field $($called)?) => { $(let value = $ready(value);)? Some($crate::part(name, value, self, |d: &mut Self| &mut d.$field)) })* _ => None }
             }
         }
         $crate::data!($($rest)*);

@@ -6,6 +6,7 @@ license.workspace = true
 
 [features]
 blame = []
+x11 = ["rune/x11"]
 
 [dependencies]
 rune = { workspace = true }
@@ -13,3 +14,6 @@ rune-wgsl = { workspace = true }
 rune-fs-watch = { workspace = true }
 kit-theme = { workspace = true }
 kit-macro = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { workspace = true, features = ["metal-wgsl-compiler"] }

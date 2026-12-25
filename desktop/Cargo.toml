@@ -9,7 +9,12 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
+    "aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus",
+    "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico",
+    "jpeg", "json", "layer-effects", "partial-damage", "png", "retained-paint",
+    "svg-raster", "text-edit", "tt-hinting", "webp", "virtual-list", "wgsl-compiler",
+] }
 rune-wgsl = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-fs-watch = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 kit = { path = "kit" }
@@ -28,3 +33,4 @@ opt-level = 1
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+opt-level = "s"

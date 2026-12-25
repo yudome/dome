@@ -94,6 +94,9 @@ level-3 = "#5fb072"
 level-4 = "#7bd88f"
 
 [new.space]
+corner = 4
+corner-x = 24
+corner-y = 20
 lupa-hair = 1
 out = 8
 speech-far = 16

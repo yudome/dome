@@ -29,6 +29,8 @@ fn tight(font: f32) -> f32 { (font * TIGHT).ceil() }
 
 pub fn tall(font: f32) -> f32 { (font * LINE).ceil() }
 
+fn lines(high: f32, font: f32) -> f32 { if font > 0.0 { high / font } else { 1.0 } }
+
 pub fn high(font: f32) -> f32 { (font * 0.8).ceil() + 1.0 }
 
 pub fn launch_row(s: &Settings) -> f32 {
@@ -340,6 +342,9 @@ liquid = {liquid}
 liquid-sign = {liquid_sign}
 liquid-slope = {liquid_slope}
 [space]
+corner = 4
+corner-x = 24
+corner-y = 20
 out = {out}
 speech-far = {speech_far}
 liquid = {liquid_pad}
@@ -534,7 +539,7 @@ spin = {{ ms = 90 }}
         place_size = s.weather_place_size, hero_size = s.weather_hero_temp_size, hero_unit_size = s.weather_hero_unit_size, stat_label_size = s.weather_hero_label_size, stat_value_size = s.weather_hero_value_size, forecast_size = s.weather_day_temp_size, forecast_day_size = s.weather_day_label_size, region_size = s.app_caption_size,
         urgent = s.red, level_0 = level(0), level_1 = level(1), level_2 = level(2), level_3 = level(3), level_4 = level(4), past = s.notify_gone_opacity,
         notes = s.notify_width + 2.0 * (s.notify_padding + s.gaps_in + frame.width + frame.strip.width), notes_room = s.notify_visible_rows as f32 * s.notify_row_height, note = s.notify_row_height, note_line = note_line, note_body = headline_high + 2.0 + note_line, note_icon = s.notify_slot,
-        note_words = s.notify_width - 2.0 * (s.notify_row_padding + s.notify_slot_gap) - s.notify_slot - step(headline), note_more = step(headline).ceil(), note_cut = s.font_size + s.notify_padding, headline = headline_high, headline_size = headline, bell = s.notify_bell_size, empty = s.app_title_size, note_size = s.notify_app_font_size, note_step = note_line / s.notify_app_font_size,
+        note_words = s.notify_width - 2.0 * (s.notify_row_padding + s.notify_slot_gap) - s.notify_slot - step(headline), note_more = step(headline).ceil(), note_cut = s.font_size + s.notify_padding, headline = headline_high, headline_size = headline, bell = s.notify_bell_size, empty = s.app_title_size, note_size = s.notify_app_font_size, note_step = lines(note_line, s.notify_app_font_size),
         gaps = s.gaps_in, note_side = s.notify_padding + s.notify_row_padding, note_pad = s.notify_row_padding, note_gap = s.notify_slot_gap, note_top = ((s.notify_row_height - s.notify_slot) / 2.0 - s.notify_row_padding).max(0.0), half = (s.toggle_ms / 2.0).round(), toast = s.popup_slide_ms,
         github = s.contrib_tooltip_width + around, contrib = s.contrib_cell, contrib_step = s.contrib_cell + s.contrib_gap, contrib_gap = s.contrib_gap, avatar = s.contrib_avatar, avatar_sign = (s.contrib_avatar * 0.6).round(), caption = tight(s.app_caption_size), hint = (s.app_caption_size * 0.4).round(),
         track = s.network_idle, network = s.network_tooltip_width + around, net_list = s.network_dropdown_rows * (s.row_height + s.network_row_gap) + 2.0 * s.row_inset, waves = s.network_graph_height, gauge = s.speed_gauge_size, speed = tight(s.speed_value_size), unit_word = tight(s.app_caption_size), speed_arrow = tall(s.speed_arrow_size), chip = s.app_chip_height,
@@ -546,16 +551,16 @@ spin = {{ ms = 90 }}
         launch_tile = (launch_tile * s.wallpaper_preview_ratio).round(), launch_tile_high = launch_tile, launch_band = (launch_tile * 0.42).round(), launch_caption = launch_caption, launch_mark = s.wallpaper_mark_size, launch_mark_box = s.wallpaper_mark_size + 2.0 * s.launcher_gap, launch_tick = 2.0 * s.wallpaper_mark_size, launch_chip = (launch_row * 1.6).round(), launch_chip_high = (launch_row * 0.64).round(), launch_swatch = (launch_row * 0.5).round(), launch_least = 8.0,
         app_cell = s.launcher_grid_cell, app_cell_high = s.launcher_grid_cell_height, app_icon = s.launcher_grid_icon_size, app_sign = (s.launcher_grid_icon_size * 0.75).round(), app_label = s.launcher_grid_cell - s.launcher_text_gap, switch_cell = s.windows_grid_cell, switch_lit = s.windows_highlight_size, switch_icon = s.windows_icon_size, switch_name = (s.windows_title_size * 1.35).ceil(),
         launch_pad = s.launcher_padding, launch_gap = s.launcher_gap, launch_text = s.launcher_text_gap, launch_far = 2.0 * s.launcher_padding, launch_line = 2.0, app_top = 2.0 * s.launcher_gap, switch_gap = s.windows_label_gap, tile_pad = s.wallpaper_picker_padding,
-        launch_size = launch, launch_query = s.launcher_spotlight_query_size, launch_small = launch_small, launch_line_high = tall(launch) / launch, launch_query_high = tall(s.launcher_spotlight_query_size) / s.launcher_spotlight_query_size, launch_small_high = tall(launch_small) / launch_small, launch_hint = (launch * 0.8).round(), app_size = s.launcher_grid_label_size, app_high = tall(s.launcher_grid_label_size) / s.launcher_grid_label_size, switch_size = s.windows_title_size,
+        launch_size = launch, launch_query = s.launcher_spotlight_query_size, launch_small = launch_small, launch_line_high = lines(tall(launch), launch), launch_query_high = lines(tall(s.launcher_spotlight_query_size), s.launcher_spotlight_query_size), launch_small_high = lines(tall(launch_small), launch_small), launch_hint = (launch * 0.8).round(), app_size = s.launcher_grid_label_size, app_high = lines(tall(s.launcher_grid_label_size), s.launcher_grid_label_size), switch_size = s.windows_title_size,
         tile_line = s.wallpaper_ring_width, tile_dim = s.wallpaper_backdrop_dim, scene_bloom = s.wallpaper_scene_bloom, scene_glow = s.wallpaper_scene_glow, wall = s.wallpaper_transition_ms, launch_shade = darker(&s.muted, s.launcher_hint_shade),
         agent = s.agent_panel_width + around, agent_face = s.agent_face_size, agent_line = s.font_size + 6.0, agent_list = 3.0 * (s.font_size + 8.0), agent_sign = 12.0, agent_mark = 15.0, agent_close = s.font_size + 2.0 * s.gaps_in, agent_cross = s.app_caption_size, ring = s.agent_ring_size, ring_mark = (s.agent_ring_size / 2.0).round(), plan_mark = 18.0, limit_name = 68.0, limit_share = 34.0, limit_left = 26.0, tab_under = 2.0 * s.popup_border_width, hair = 1.0,
         gap_agent_face = 12.0, gap_agent_tabs = 10.0, gap_agent_work = 8.0, gap_agent_title = 4.0, gap_agent_gap = 6.0, gap_agent_row = 2.0, gap_agent_spin = 5.0, gap_ring_gap = s.agent_ring_gap, gap_limit_gap = 8.0, gap_limit_far = 10.0,
         lupa_pill_round = s.lupa_pill_height / 2.0, lupa_talk_round = s.lupa_bubble_height / 2.0, lupa_key_round = (s.lupa_bubble_height - 3.0 * s.gaps_in) / 2.0, lupa_bar_round = (s.lupa_mark_width + 1.0) / 2.0, lupa_mark_round = s.lupa_mark_radius, lupa_name_round = s.text_pill_small_radius,
         lupa_pill = tint(&d.lupa.look.pill, &s.foreground), lupa_dark = tint(&d.lupa.look.dark, &s.surface), lupa_say = tint(&d.lupa.look.say, &s.foreground), lupa_ink = tint(&d.lupa.look.ink, &s.surface), lupa_mark = tint(&d.lupa.look.mark, &s.foreground), lupa_soft = s.lupa_soft_opacity, lupa_stroke = s.lupa_stroke_opacity, lupa_trail = s.lupa_trail_opacity,
-        lupa_size = s.lupa_text_size, lupa_line = tall(s.lupa_text_size), lupa_step = tall(s.lupa_text_size) / s.lupa_text_size, lupa_name = tight(s.text_pill_small_text_size) + 2.0 * s.text_pill_small_padding_y, lupa_name_size = s.text_pill_small_text_size, lupa_mark_line = s.lupa_mark_width, lupa_trail_line = s.lupa_trail_width,
+        lupa_size = s.lupa_text_size, lupa_line = tall(s.lupa_text_size), lupa_step = lines(tall(s.lupa_text_size), s.lupa_text_size), lupa_name = tight(s.text_pill_small_text_size) + 2.0 * s.text_pill_small_padding_y, lupa_name_size = s.text_pill_small_text_size, lupa_mark_line = s.lupa_mark_width, lupa_trail_line = s.lupa_trail_width,
         lupa_drop = s.lupa_shadow_y, lupa_blur = s.lupa_shadow_blur * SPREAD, lupa_shade = qt(&s.surface, s.lupa_shadow_opacity), pill_drop = s.text_pill_shadow_y, pill_blur = s.text_pill_shadow_blur * SPREAD, pill_shade = qt(&s.surface, s.text_pill_shadow_opacity),
         lupa_pop = s.lupa_pop_ms, lupa_hand = s.lupa_cursor_ms, lupa_stroke_ms = s.lupa_stroke_ms,
-        glass = qt(&s.surface_translucent, 1.0), liquid_round = s.liquid_radius, liquid = s.liquid_icon_box, liquid_sign = s.liquid_icon_box - 2.0 * s.gaps_in, liquid_slope = s.liquid_slope, liquid_pad = s.notify_padding + s.gaps_out, liquid_in = s.liquid_in_ms, liquid_out = s.liquid_out_ms, speech = s.speech_width, speech_far = 2.0 * s.gaps_out, speech_line = label / s.font_size, speech_head = tight(s.app_caption_size) / s.app_caption_size, out = s.gaps_out,
+        glass = qt(&s.surface_translucent, 1.0), liquid_round = s.liquid_radius, liquid = s.liquid_icon_box, liquid_sign = s.liquid_icon_box - 2.0 * s.gaps_in, liquid_slope = s.liquid_slope, liquid_pad = s.notify_padding + s.gaps_out, liquid_in = s.liquid_in_ms, liquid_out = s.liquid_out_ms, speech = s.speech_width, speech_far = 2.0 * s.gaps_out, speech_line = lines(label, s.font_size), speech_head = lines(tight(s.app_caption_size), s.app_caption_size), out = s.gaps_out,
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }
 

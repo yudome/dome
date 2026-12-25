@@ -98,7 +98,10 @@ fn go<S: 'static>(shell: Shell<S>, words: impl Iterator<Item = String>) -> Resul
     match &asked.way {
         Way::Desktop => {
             let (name, all) = (shell.name(), shell.calls());
-            kit::start(shell.when_ready(move |remote| if let Err(why) = calls::serve(name, all, remote) { eprintln!("{why}"); std::process::exit(2) }), hyprland::focused_screen, cfg!(debug_assertions))
+            kit::start(shell.when_ready(move |remote| {
+                if let Err(why) = calls::serve(name, all.clone(), remote.clone()) { eprintln!("{why}"); std::process::exit(2) }
+                hyprland::keys(name, all, remote)
+            }), hyprland::focused_screen, cfg!(debug_assertions))
         }
         Way::Call(_) => {}
         Way::Sim => kit::simulate(shell, room(&asked)?),

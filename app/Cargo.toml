@@ -6,7 +6,7 @@ license = "MIT"
 workspace = "../desktop"
 
 [dependencies]
-rune = { workspace = true }
+rune = { workspace = true, features = ["default"] }
 kit = { path = "../desktop/kit" }
 dome-core = { path = "../agent/crates/core" }
 anyhow = "1"

@@ -500,7 +500,7 @@ One JSON object per line, both ways. `$XDG_RUNTIME_DIR/mine.sock` is what `runti
 
 Add `--open NAME` to open a surface for the picture, `--size 1920x1200`, `--scale 1.25`, `--wallpaper FILE` or `--empty` for no pretend windows.
 
-`my-shell call NAME` sends a word to the shell that is running, for example from a key. `Shell::on_call(|s, name, act| ..)` answers it with `Ok(())` or `Err(why)`.
+`my-shell call NAME` sends a word to the shell that is running. For a key, let Hyprland send it without starting a program: `hl.bind("SUPER + B", hl.dsp.event("my-shell NAME"))`. `Shell::on_call(|s, name, act| ..)` answers it with `Ok(())` or `Err(why)`.
 
 ## Test it
 
@@ -543,7 +543,7 @@ icons and single symbols by their own ink, and all of it lands on whole pixels.
 
 `cargo gate blame my-shell` lists every part by what it costs to draw, how often it draws again and how much memory it holds.
 
-To use a shell every day, build it with `cargo build --profile ship --bin my-shell`. It takes minutes, and the program needs about 30 MB less memory.
+To use a shell every day, build it with `cargo build --profile ship --bin my-shell`. It takes minutes, and the program needs about 15 MB less memory.
 
 ## Examples
 
