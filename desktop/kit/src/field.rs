@@ -1,4 +1,4 @@
-use crate::{Act, Box, Color, Key, Node, Part, Place, Radius, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::seat};
+use crate::{Act, Box, Color, Key, Node, Part, Place, Radius, Stroke, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::seat};
 use rune::{Align, CaretStyle, SelectionStyle, Tx, edit::{SecretInput, TextEdit}};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,19 +36,19 @@ impl Secret {
 
 type Handler<S> = std::boxed::Box<dyn Fn(&mut S, &mut Act)>;
 type Steer<S> = std::boxed::Box<dyn Fn(&mut Held<S>, &Key, &mut Tx) -> bool>;
-type Keys<S> = std::boxed::Box<dyn Fn(&mut S, &Key, &mut Act) -> bool>;
+type Keys<S> = std::boxed::Box<dyn Fn(&mut S, &Stroke, &mut Act) -> bool>;
 
-pub struct Input<S: 'static> { slot: Slot, name: String, model: u64, held: bool, edit: rune::El, hint: String, style: Style, color: Color, bare: bool, corner: Radius, start: Option<Node<S>>, end: Option<Node<S>>, change: Option<Handler<S>>, submit: Option<Handler<S>>, leave: Option<Handler<S>>, keys: Option<Keys<S>>, steer: Option<Steer<S>>, focus: bool, id: Option<String>, across: Place }
+pub struct Input<S: 'static> { slot: Slot, name: String, model: u64, held: bool, edit: rune::El, hint: String, style: Style, color: Color, bare: bool, corner: Radius, start: Option<Node<S>>, end: Option<Node<S>>, change: Option<Handler<S>>, submit: Option<Handler<S>>, leave: Option<Handler<S>>, keys: Option<Keys<S>>, steer: Option<Steer<S>>, typed: String, ghost: String, focus: bool, id: Option<String>, across: Place }
 part!(Input<S>);
 
 impl<S: 'static> Input<S> {
     #[track_caller]
     fn with(name: String, model: u64, held: bool, edit: rune::El) -> Self {
-        Self { slot: Slot::new("Input").least(size::CONTROL.times(3)), name, model, held, edit, hint: String::new(), style: text::BODY, color: color::TEXT, bare: false, corner: radius::MEDIUM, start: None, end: None, change: None, submit: None, leave: None, keys: None, steer: None, focus: false, id: None, across: Place::Start }
+        Self { slot: Slot::new("Input").least(size::CONTROL.times(3)), name, model, held, edit, hint: String::new(), style: text::BODY, color: color::TEXT, bare: false, corner: radius::MEDIUM, start: None, end: None, change: None, submit: None, leave: None, keys: None, steer: None, typed: String::new(), ghost: String::new(), focus: false, id: None, across: Place::Start }
     }
     #[track_caller]
     pub fn new(name: impl Into<String>, field: &Field, get: impl for<'a> Fn(&'a mut S) -> &'a mut Field + 'static) -> Self {
-        Self::with(name.into(), field.1, field.0.focused, field.edit(get))
+        Self { typed: field.0.text.clone(), ..Self::with(name.into(), field.1, field.0.focused, field.edit(get)) }
     }
     #[track_caller]
     pub fn secret(name: impl Into<String>, field: &Secret, get: impl for<'a> Fn(&'a mut S) -> &'a mut Secret + 'static) -> Self {
@@ -68,7 +68,9 @@ impl<S: 'static> Input<S> {
     pub fn on_change(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.change = Some(std::boxed::Box::new(f)); self }
     pub fn on_submit(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.submit = Some(std::boxed::Box::new(f)); self }
     pub fn on_leave(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.leave = Some(std::boxed::Box::new(f)); self }
-    pub fn on_key(mut self, f: impl Fn(&mut S, &Key, &mut Act) -> bool + 'static) -> Self { self.keys = Some(std::boxed::Box::new(f)); self }
+    pub fn on_key(self, f: impl Fn(&mut S, &Key, &mut Act) -> bool + 'static) -> Self { self.on_stroke(move |s, k, act| f(s, &k.key, act)) }
+    pub fn on_stroke(mut self, f: impl Fn(&mut S, &Stroke, &mut Act) -> bool + 'static) -> Self { self.keys = Some(std::boxed::Box::new(f)); self }
+    pub fn ghost(mut self, rest: impl Into<String>) -> Self { self.ghost = rest.into(); self }
 }
 
 impl<S: 'static> From<Input<S>> for Node<S> {
@@ -81,15 +83,19 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         e = e.key(key.clone());
         e = match i.across { Place::End => e.align(Align::End), Place::Middle => e.align(Align::Center), _ => e };
         if asks { e = e.on_mount_any(move |tx| tx.focus_when_shown(key.as_str(), false)) }
+        let ghost = (!i.ghost.is_empty()).then(|| {
+            let after = rune::text::measure(&i.typed, &[], font, None).0;
+            crate::part::row().items_center().clip_corners([0.0; 4]).pin(Some(after), Some(0.0), Some(0.0), Some(0.0)).child(rune::text(i.ghost).font(font).nowrap().color(color::DIM.paint()).offset(0.0, up[1]))
+        });
         let change = i.change;
         e = e.on_input_change(move |s: &mut Held<S>, tx: &mut Tx| s.run(tx, |s, act| if let Some(f) = &change { f(s, act) }));
         if let Some(f) = i.submit { e = e.on_submit(move |s: &mut Held<S>, tx: &mut Tx| s.run(tx, |s, act| f(s, act))) }
         if let Some(f) = i.leave { e = e.on_focus_change(move |s: &mut Held<S>, on, tx: &mut Tx| if !on { s.run(tx, |s, act| f(s, act)) }) }
         let (keys, steer, keeps) = (i.keys, i.steer, i.focus);
-        e = e.on_input_key(move |s: &mut Held<S>, k, tx| steer.as_ref().is_some_and(|f| f(s, &k.key, tx)) || keys.as_ref().is_some_and(|f| s.run(tx, |s, act| f(s, &k.key, act))) || k.key == Key::Escape && (s.shut(tx) || keeps));
+        e = e.on_input_key(move |s: &mut Held<S>, k, tx| steer.as_ref().is_some_and(|f| f(s, &k.key, tx)) || keys.as_ref().is_some_and(|f| s.run(tx, |s, act| f(s, &Stroke::of(k), act))) || k.key == Key::Escape && (s.shut(tx) || keeps));
         let mut b = Box::row().gap(space::SMALL);
         if let Some(n) = i.start { b = b.child(n) }
-        b = b.child(Node::new(crate::part::row().key(format!("model-{}", i.model)).items_center().grow(1.0).shrink().child(e)));
+        b = b.child(Node::new(crate::part::row().key(format!("model-{}", i.model)).items_center().grow(1.0).shrink().child(e).children(ghost)));
         if let Some(n) = i.end { b = b.child(n) }
         if !i.bare { b = b.height(size::CONTROL).pad_x(space::MEDIUM).color(color::RAISED).border(line::HAIR, color::RULE).radius(i.corner) }
         let (inner, frame) = b.split();

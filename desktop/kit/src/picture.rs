@@ -18,8 +18,41 @@ impl Picture {
         if width == 0 || height == 0 || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 { return Err(format!("{} bytes are not a {width}x{height} picture", rgba.len())) }
         Ok(Self(Pixels::from_rgba(width, height, rgba)))
     }
+    pub fn blurred_file(path: &Path, longest: u32, reach: u32) -> Result<Self, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (w, h, mut rgba) = rune::raster_rgba_contain(&bytes, longest, longest, rune::ImageLimits::default()).map_err(|e| e.0)?;
+        for _ in 0..3 { blur(&mut rgba, w as usize, h as usize, reach as usize) }
+        Self::from_rgba(w, h, rgba)
+    }
     pub(crate) fn pixels(&self) -> &Pixels { &self.0 }
     pub fn size(&self) -> (u32, u32) { self.0.size() }
+}
+
+fn blur(rgba: &mut [u8], w: usize, h: usize, reach: usize) {
+    let mut pass = |lines: usize, long: usize, at: &dyn Fn(usize, usize) -> usize| for line in 0..lines {
+        for c in 0..4 {
+            let old: Vec<u32> = (0..long).map(|i| u32::from(rgba[at(line, i) * 4 + c])).collect();
+            let near = |i: isize| old[i.clamp(0, long as isize - 1) as usize];
+            let mut sum: u32 = (-(reach as isize)..=reach as isize).map(near).sum();
+            for i in 0..long {
+                rgba[at(line, i) * 4 + c] = (sum / (2 * reach as u32 + 1)) as u8;
+                sum = sum + near((i + reach + 1) as isize) - near(i as isize - reach as isize);
+            }
+        }
+    };
+    pass(h, w, &|y, x| y * w + x);
+    pass(w, h, &|x, y| y * w + x);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_blur_spreads_an_edge_and_keeps_flat_parts() {
+        let mut rgba: Vec<u8> = (0..20).flat_map(|x| [if x < 10 { 0 } else { 200 }, 0, 0, 255]).collect();
+        super::blur(&mut rgba, 20, 1, 2);
+        let red = |x: usize| rgba[x * 4];
+        assert_eq!((red(0), red(9), red(10), red(19), rgba[3]), (0, 80, 120, 200, 255));
+    }
 }
 
 pub struct Image { slot: Slot, picture: Picture, fit: SurfaceFit, radius: Option<Radius> }

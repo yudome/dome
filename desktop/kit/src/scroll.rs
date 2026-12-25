@@ -1,22 +1,25 @@
 use crate::{Motion, Node, Size, Space, act::{Act, Held}, color, glide::{self, Moves, Slide}, motion, part::{Slot, part}, size};
 use rune::{Color, Cursor, Drag, El, Live, Phase, ScrollPos, ScrollSpec, Tx};
 use crate::part::{col, el, row};
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, time::Duration};
 
+type Near<S> = Box<dyn Fn(&mut S, &mut Act)>;
 type Handler<S> = Box<dyn Fn(&mut S, f32, &mut Act)>;
 
-pub struct Scroll<S> { slot: Slot, inside: Node<S>, across: bool, to_end: bool, fade: Option<Space>, thumb: bool, shows: Option<(Option<usize>, Size)>, scrolled: Option<Handler<S>> }
+pub struct Scroll<S> { slot: Slot, inside: Node<S>, across: bool, to_end: bool, fade: Option<Space>, thumb: bool, shows: Option<(Option<usize>, Size)>, scrolled: Option<Handler<S>>, notch: Option<Size>, near: Option<(f32, Near<S>)> }
 part!(Scroll<S>);
 
 impl<S> Scroll<S> {
     #[track_caller]
-    pub fn down(inside: impl Into<Node<S>>) -> Self { Self { slot: Slot::new("Scroll"), inside: inside.into(), across: false, to_end: false, fade: None, thumb: false, shows: None, scrolled: None } }
+    pub fn down(inside: impl Into<Node<S>>) -> Self { Self { slot: Slot::new("Scroll"), inside: inside.into(), across: false, to_end: false, fade: None, thumb: false, shows: None, scrolled: None, notch: None, near: None } }
     #[track_caller]
     pub fn across(inside: impl Into<Node<S>>) -> Self { Self { across: true, ..Self::down(inside) } }
     pub fn stay_at_end(mut self) -> Self { self.to_end = true; self }
     pub fn fade(mut self, width: Space) -> Self { self.fade = Some(width); self }
     pub fn thumb(mut self) -> Self { self.thumb = true; self }
     pub fn on_scroll(mut self, f: impl Fn(&mut S, f32, &mut Act) + 'static) -> Self { self.scrolled = Some(Box::new(f)); self }
+    pub fn by_notch(mut self, tall: Size) -> Self { self.notch = Some(tall); self }
+    pub fn near_end(mut self, screens: f32, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.near = Some((screens, Box::new(f))); self }
     pub fn shows(mut self, row: Option<usize>, tall: Size) -> Self { self.shows = Some((row, tall)); self }
 }
 
@@ -94,21 +97,34 @@ fn thumb<S: 'static>(roll: &Rc<Roll>, scroller: String) -> Option<rune::El> {
         }))
 }
 
+thread_local! { static VIEWS: RefCell<HashMap<String, f32>> = RefCell::default(); }
+
+pub(crate) fn page(name: &str, down: bool, keep: Size) -> Option<f32> {
+    let view = VIEWS.with(|v| v.borrow().get(name).copied())?;
+    Some((view - keep.px()).max(1.0) * if down { 1.0 } else { -1.0 })
+}
+
+pub(crate) fn by(name: &str, y: f32, tx: &mut Tx) { tx.scroll_by_f64(format!("{name} scroller"), None, Some(f64::from(y))) }
+
 impl<S: 'static> From<Scroll<S>> for Node<S> {
     fn from(s: Scroll<S>) -> Self {
         let mut e = if s.across { row().items_stretch().scroll_x().scroll_x_wheel(true) } else { col().items_stretch().scroll(ScrollSpec { stick_bottom: s.to_end }) };
         if let Some(f) = s.fade { e = e.scroll_edge_fade(f.px()) }
-        if !s.thumb && s.shows.is_none() && s.scrolled.is_none() { return Node::new(s.slot.put(e.shrink()).child(s.inside.0)) }
+        if !s.thumb && s.shows.is_none() && s.scrolled.is_none() && s.notch.is_none() && s.near.is_none() { return Node::new(s.slot.put(e.shrink()).child(s.inside.0)) }
         let place = s.slot.place();
         let (key, roll) = (format!("{place} scroller"), glide::kept(&format!("{place} roll"), Roll::new));
         glide::drawn(roll.clone());
         let (own, to, shows) = (roll.clone(), key.clone(), s.shows.and_then(|(row, tall)| Some((row?, tall.px()))));
         let bring = shows.map(|(row, tall)| { let (own, to) = (roll.clone(), key.clone()); el().key(format!("shows {row}")).pin(Some(0.0), Some(0.0), None, None).on_mount(move |_: &mut Held<S>, tx: &mut Tx| own.bring(row, tall, &to, tx)) });
+        let own_name = place.clone();
+        if let Some(tall) = s.notch { let (name, by_px) = (place.clone(), tall.px()); e = e.on_wheel(move |_: &mut Held<S>, w, tx: &mut Tx| { let n = crate::slider::rolled(&name, &w); if n != 0.0 { by(&name, n * by_px, tx) } true }) }
         let e = e.shrink().key(key.clone()).on_scroll_offset_state::<Held<S>>(move |h, pos: ScrollPos, tx| {
             let now = (pos.offset[1], pos.max[1], pos.viewport[1]);
             let before = own.at.replace(Some(now));
             if before.is_some_and(|b| b.0 != now.0) { own.stirred.set(true); own.light(true); tx.wake_after(Duration::ZERO) }
             if before.map_or(0.0, |b| b.0) != now.0 && let Some(f) = &s.scrolled { h.run(tx, |s, act| f(s, now.0, act)) }
+            VIEWS.with(|v| v.borrow_mut().insert(own_name.clone(), now.2));
+            if before != Some(now) && let Some((screens, f)) = &s.near && now.0 + now.2 * screens >= now.1 + now.2 { h.run(tx, |s, act| f(s, act)) }
             if before.is_none() && let Some((row, tall)) = shows { own.bring(row, tall, &to, tx) }
             if before == Some(now) { tx.live_only() }
         });

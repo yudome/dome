@@ -120,6 +120,7 @@ fn main() {
 - `Text::moving(every, f)` asks `f` for new words on every beat, without drawing the rest again. `Text::rich(runs)` takes `Run`s that may be bold, italic or underlined. `ui.lines(text, style, width)` says how many lines a text needs.
 - `Overlay`: `.at(across, down)` picks one of nine places, `.full()` covers the screen. `.quiet()` takes no keys and does not close on a press outside. `.from_start()` opens it when the shell starts. `.on_every_screen()` shows it on all screens, otherwise it opens on the one in use.
 - `Overlay` hears keys, Shift and opening with the same `.on_key(..)`, `.on_shift(..)` and `.on_show(..)`. `.veil(color, motion)` darkens the screen behind it and closes it on a press there.
+- `Overlay::seat(|s| Seat::Down(0.25))` lets a card stand anywhere: in the middle, a share down the screen, or `Seat::At(x, y)`. A press beside it closes it. Holding Super and dragging moves it, and `.on_move(..)` tells where to. `.on_super(..)` hears Super go down and up. `.known_as("launcher")` gives it another name for Hyprland's layer rules.
 - `Input::on_leave(..)` runs when a field loses the keyboard. `ui.corner()` is where this surface sits on all screens together, and `Face::watches(x, y)` makes a face look at a point.
 - Popups and overlays get a border, corners and a shadow. `.bare()` leaves them out.
 - `.width(..)` fixes the width. The height always follows what is inside.
@@ -219,6 +220,8 @@ Every part, not only `Box`, also has:
 | `Frame::new(part)` | the border, corners and shadow that popups have |
 | `Scroll::down(part)` | `Scroll::across(part)`, `.stay_at_end()`, `.fade(space::LARGE)`, `.thumb()` shows a scroll bar while it moves, `.shows(row, size::ROW)` keeps that row in sight, `.on_scroll(..)` hears how far it is |
 | `Drawer::new(open, part).shown()` | slides open to the height of what is inside and scrolls when that is more than `.most(size::PANEL)`; `None` when shut, so give it to `.children(..)` |
+| `Passage::new(parts)` | long text in parts that can be picked with the mouse; `.on_pick(..)` gives the picked words |
+| `Carousel::new(choice, tile)` | tilted tiles around the chosen one; a press or the wheel brings another to the middle |
 | `Progress::new("Name", 0.4)` | `Progress::busy("Name")` when nobody knows how long |
 | `Graph::new("Name", values)` | `.range(0.0, 1.0)` `.filled()` `.bars()` `.color(..)`; give it a `.height(..)` |
 
@@ -255,6 +258,8 @@ fn controls(s: &Mine) -> Node<Mine> {
 - Everything works with Tab, the arrows and Enter without any work from you.
 
 `Press::bare(name, inside)` draws nothing of its own. `.reach(space::TINY)` lets it be hit a little outside, `.on_double(..)` hears a double press.
+
+`Input::on_stroke(..)` hears keys with Ctrl, Alt and Shift before the letters land, and `.ghost("..")` shows the rest of a word dimmed after the cursor. `Scroll::by_notch(size)` steps a size per wheel notch, `.near_end(3.0, ..)` tells when three screens or less are left, and `act.page(name, down, size)` pages it. `Text` can be `.cut_middle()`, made to `.fit(width, least)`, or `.shown_in("Font name")`.
 
 ### Long lists and search
 

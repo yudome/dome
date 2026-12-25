@@ -1,4 +1,4 @@
-use crate::{Node, Screen, Size, Style, Surface, glide, space, surface::{Away, Body, FRAME, Keys, Stroke, Turned, flaps}, tip::{self, Tip}};
+use crate::{Node, Screen, Seat, Size, Style, Surface, glide, space, scroll, surface::{Away, Body, FRAME, Keys, Stroke, Moved, Turned, flaps, grip}, tip::{self, Tip}};
 use rune::{Cx, El, KeyEvent, Mods, Tx};
 use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 
@@ -12,6 +12,7 @@ pub struct Act<'a> { tx: &'a mut Tx, asks: Vec<Ask> }
 impl Act<'_> {
     pub fn focus(&mut self, key: &str) { self.tx.focus(key, false) }
     pub fn blur(&mut self) { self.tx.blur() }
+    pub fn page(&mut self, scroll: &str, down: bool, keep: Size) { if let Some(by) = scroll::page(scroll, down, keep) { scroll::by(scroll, by, self.tx) } }
     pub fn copy(&mut self, text: &str) { self.tx.copy(text) }
     pub fn open(&mut self, s: &impl Surface) { self.asks.push(Ask::Open(s.id())) }
     pub fn close(&mut self, s: &impl Surface) { self.asks.push(Ask::Close(s.id())) }
@@ -69,7 +70,10 @@ pub(crate) trait Hub<S> {
     fn sweep(&self, _: f64) -> bool { false }
     fn keys(&self, _: &str) -> Option<Keys<S>> { None }
     fn shift(&self, _: &str) -> Option<Turned<S>> { None }
+    fn lifted(&self, _: &str) -> Option<Turned<S>> { None }
     fn far(&self, _: &Spot, _: &S, _: Option<(f32, f32)>) -> Option<Away> { None }
+    fn seat(&self, _: &str, _: &S) -> Seat { Seat::Middle }
+    fn moved(&self, _: &str) -> Option<Moved<S>> { None }
     fn inset(&self, _: &Spot, _: (f32, f32)) -> f32 { 0.0 }
     fn corner(&self, _: &Spot) -> Option<(f32, f32)> { None }
     fn tip(&self, _: &Spot, _: Option<(&Tip, Option<[f32; 4]>)>) -> bool { false }
@@ -107,7 +111,8 @@ impl<S> Held<S> {
         let size = cx.layout(FRAME).map(|r| (r[2], r[3]));
         let far = held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), size)).map(|a| if held.open || held.gone_at.is_some() { a } else { a.at_once() });
         let inset = held.hub.as_ref().map_or(0.0, |h| h.inset(&held.spot, size.unwrap_or_default()));
-        let mut root = held.body.wrap(inside, held.open, far, inset).0;
+        let seat = held.hub.as_ref().map_or(Seat::Middle, |h| h.seat(held.spot.name, held.state.get()));
+        let mut root = held.body.wrap(inside, held.open, far, inset, (seat, &held.spot, size)).0;
         if let Body::Float { line, motion, .. } = held.body { root = root.children(flaps::<S>(line, motion, held.open)) }
         let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
         if held.hub.as_ref().is_some_and(|h| h.tip(&held.spot, place)) { return root }
@@ -125,12 +130,12 @@ impl<S> Held<S> {
     pub(crate) fn held(&mut self, m: Mods, tx: &mut Tx) {
         let name = if self.body == Body::Plain { self.hub.as_ref().and_then(|h| h.front()) } else { Some(self.spot.name) };
         if let Some(f) = name.and_then(|n| self.hub.as_ref()?.shift(n)) { self.run(tx, |s, act| f(s, m.shift, act)) }
+        if grip::hold(m.logo) && let Some(f) = name.and_then(|n| self.hub.as_ref()?.lifted(n)) { self.run(tx, |s, act| f(s, m.logo, act)) }
     }
     pub(crate) fn typed(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         if k.key == Key::Escape { return self.shut(tx) }
         let Some(f) = self.hub.as_ref().and_then(|h| h.keys(if self.body == Body::Plain { h.front()? } else { self.spot.name })) else { return false };
-        let stroke = Stroke { key: k.key.clone(), shift: k.mods.shift, ctrl: k.mods.ctrl, alt: k.mods.alt };
-        self.run(tx, |s, act| f(s, &stroke, act))
+        self.run(tx, |s, act| f(s, &Stroke::of(k), act))
     }
     pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { glide::wake(&self.spot, clock, tx) | tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
     pub(crate) fn run<R>(&mut self, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act) -> R) -> R {

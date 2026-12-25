@@ -108,8 +108,13 @@ impl<S: 'static> Stage<S> {
     pub fn under(&self, x: f32, y: f32) -> Vec<String> { self.run.elements_at(x, y).iter().map(|p| p.path().to_string()).collect() }
     pub fn focused(&self) -> Option<&str> { self.run.presented_focus_key() }
     pub fn key(&mut self, key: Key) { self.key_only(key); self.settle() }
-    pub fn key_only(&mut self, key: Key) { 
-        let event = KeyEvent { key, mods: Mods::default() };
+    pub fn key_only(&mut self, key: Key) { self.stroke(key, Mods::default()) }
+    pub fn ctrl(&mut self, letter: char) { self.stroke(Key::Command(letter), Mods { ctrl: true, cmd: true, ..Mods::default() }); self.settle() }
+    pub fn lift(&mut self, on: bool) { self.run.update(|h, tx| h.held(Mods { logo: on, ..Mods::default() }, tx)); self.redraw() }
+    pub fn press_at(&mut self, x: f32, y: f32) { self.hold(x, y); self.release(x, y) }
+    pub fn is_open(&self, name: &str) -> bool { self.run.state.hub.as_ref().is_some_and(|h| h.is_open(name)) }
+    fn stroke(&mut self, key: Key, mods: Mods) {
+        let event = KeyEvent { key, mods };
         let front = |h: &Held<S>| h.hub.as_ref().and_then(|h| h.front());
         let before = front(&self.run.state);
         self.run.key(event.clone());

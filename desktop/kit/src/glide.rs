@@ -99,11 +99,14 @@ pub(crate) struct Slide { lane: Lane, pub(crate) long: Cell<f32>, shown: Cell<f3
 
 impl Slide {
     pub(crate) fn new() -> Self { Self { lane: Lane::new(), long: Cell::new(0.0), shown: Cell::new(0.0) } }
-    pub(crate) fn to(&self, to: f32, curve: Curve) -> f32 {
-        if self.lane.run.borrow().id.is_none() { self.lane.play(0, vec![([0.0; 4], curve)]) }
+    pub(crate) fn glide(&self, to: f32, curve: Curve) -> f32 {
         self.lane.play(u64::from(to.to_bits()), vec![([to; 4], curve)]);
         self.shown.set(self.lane.now.get()[0]);
         self.shown.get()
+    }
+    pub(crate) fn to(&self, to: f32, curve: Curve) -> f32 {
+        if self.lane.run.borrow().id.is_none() { self.lane.play(0, vec![([0.0; 4], curve)]) }
+        self.glide(to, curve)
     }
 }
 

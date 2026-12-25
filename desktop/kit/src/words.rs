@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 type Words = Rc<dyn Fn(u32) -> String>;
 
-pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool, runs: Vec<Span> }
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool, middle: bool, fit: Option<(Size, Size)>, shown_in: Option<String>, under: Option<(usize, Size, usize)>, runs: Vec<Span> }
 part!(Text);
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,7 +15,7 @@ const BOLD: f32 = 700.0;
 impl Text {
     #[track_caller]
     pub fn new(text: impl Into<String>) -> Self {
-        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None, moving: None, flush: false, runs: vec![] }
+        Self { slot: Slot::new("Text"), text: text.into(), style: crate::text::BODY, color: crate::color::TEXT, across: Place::Start, lines: 1, own_ink: false, within: None, plain: false, motion: None, moving: None, flush: false, middle: false, fit: None, shown_in: None, under: None, runs: vec![] }
     }
     #[track_caller]
     pub fn rich(runs: impl IntoIterator<Item = Run>) -> Self {
@@ -39,6 +39,10 @@ impl Text {
     pub fn from_ink(mut self) -> Self { self.flush = true; self }
     pub fn by_own_ink(mut self) -> Self { self.own_ink = true; self }
     pub fn within(mut self, high: Size) -> Self { self.within = Some(high); self }
+    pub fn cut_middle(mut self) -> Self { self.middle = true; self }
+    pub fn fit(mut self, width: Size, least: Size) -> Self { self.fit = Some((width, least)); self }
+    pub fn shown_in(mut self, font: impl Into<String>) -> Self { self.shown_in = Some(font.into()); self }
+    pub fn under(mut self, at: usize, step: Size, count: usize) -> Self { self.under = Some((at, step, count)); self }
     pub fn plain_edges(mut self) -> Self { self.plain = true; self }
     pub fn motion(mut self, m: Motion) -> Self { self.motion = Some(m); self }
     #[track_caller]
@@ -96,6 +100,21 @@ pub(crate) fn seat(sample: &str, font: TextStyle, even: bool) -> (TextStyle, [f3
     (font, [(wide - left - right) / 2.0 / scale, (line - top - bottom) / 2.0 / scale])
 }
 
+fn matched(name: &str, font: TextStyle) -> TextStyle {
+    let line = font.line_px();
+    let other = font.family(rune::tok::Family::intern(name));
+    let x = |font| rune::text::ink("x", font).map_or(0.0, |ink| ink.bounds[3]);
+    let size = (font.size * (x(font) / x(other).max(1.0)).clamp(0.7, 1.4)).round();
+    TextStyle { size, ..other }.lh(line)
+}
+
+fn fitted(text: &str, font: TextStyle, width: f32, least: f32) -> TextStyle {
+    let line = font.line_px();
+    let mut font = font;
+    while font.size > least && rune::text::measure(text, &[], font, None).0 > width { font = TextStyle { size: (font.size - 1.0).max(least), ..font }.lh(line) }
+    font
+}
+
 fn within(high: Size, font: TextStyle) -> (TextStyle, f32) {
     let scale = scale();
     let font = font.lh((font.line_px() * scale).round() / scale);
@@ -121,7 +140,9 @@ impl<S> From<Text> for Node<S> {
         t.text = crate::level::sample(t.text);
         let mut letters = t.text.chars();
         t.own_ink |= letters.next().is_some_and(|c| !c.is_alphanumeric() && (letters.next().is_none() || t.text.chars().all(|c| c == BULLET)));
-        let font = t.style.font();
+        let mut font = t.style.font();
+        if let Some(name) = &t.shown_in { font = matched(name, font) }
+        if let Some((width, least)) = t.fit { font = fitted(&t.text, font, width.px(), least.px()) }
         if let Some(high) = t.within {
             let ((font, down), scale) = (within(high, font), scale());
             let wide = (rune::text::measure(&t.text, &[], font, None).0 * scale).round() / scale;
@@ -130,14 +151,22 @@ impl<S> From<Text> for Node<S> {
             let e = if t.plain { e.cache() } else { e };
             return Node::new(t.slot.put(crate::part::row().items_start().w(wide + left).h(high.px()).paint_contained_self()).child(e));
         }
+        let under = t.under.map(|(at, step, count)| {
+            let (step, scale) = (step.px(), scale());
+            let all = step * count as f32;
+            let wide = ((rune::text::measure(&t.text, &[], font, None).0 * scale).ceil() / scale).min(all);
+            let left = (at as f32 * step + (step - wide) / 2.0).min(all - wide).max(0.0);
+            (all, (left * scale).round() / scale, wide)
+        });
         let (font, up) = if t.own_ink { seat(&t.text, font, true) } else { let (f, up) = seat("H", font, true); (f, [0.0, up[1]]) };
         for r in &mut t.runs { if r.underline.is_some() { r.underline = Some(t.color.paint()) } }
         let words = if t.runs.is_empty() { rune::text(t.text) } else { rune::rich(t.text, t.runs) };
         let mut e: El = live(words.font(font)).offset(up[0], up[1]);
-        e = match t.lines { 1 => e.truncate(), usize::MAX => e, n => e.max_lines(n) };
+        e = match t.lines { 1 if t.fit.is_some() => e.nowrap(), 1 if t.middle => e.truncate_middle(), 1 => e.truncate(), usize::MAX => e, n => e.max_lines(n) };
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
         e = paint(e, &t.slot.place(), t.color, t.motion);
         if t.plain { e = e.cache() }
+        if let Some((all, left, wide)) = under { return Node::new(t.slot.put(crate::part::row().w(all).pl(left)).child(e.w(wide))) }
         Node::new(t.slot.put(crate::part::col().shrink().max_w_full()).child(e.w_full()))
     }
 }

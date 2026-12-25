@@ -1,4 +1,4 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Set, Spare, Turned, flaps, spare}, text, theme, tip};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Turned, flaps, spare}, text, theme, tip};
 use rune::{AppHandle, AppSpec, El, KeyEvent, Tx};
 use crate::part::el;
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
@@ -111,7 +111,7 @@ impl<S: 'static> Sim<S> {
         let (x, y) = free.put(&spot((w, h)), place::around(spare, (w, h)));
         let most = place::around(spare, (free.w, free.h));
         let far = far((w, h)).map(|a| if open || leaves { a } else { a.at_once() });
-        self.mounted(name, el().absolute(x, y).max_w(most.0).max_h(most.1).clip_corners([0.0; 4]).child(body.wrap(inside, open, far, 0.0).0))
+        self.mounted(name, el().absolute(x, y).max_w(most.0).max_h(most.1).clip_corners([0.0; 4]).child(body.wrap(inside, open, far, 0.0, (Seat::Middle, &ui.1.spot, None)).0))
     }
 
     fn mounted(&self, name: &'static str, e: El) -> El {
@@ -149,7 +149,8 @@ impl<S: 'static> Sim<S> {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {
                     let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
-                    self.mounted(name, el().absolute(0.0, 0.0).w(w).h(h).child(o.body().wrap(inside, open, None, 0.0).0))
+                    let size = ui.0.layout_size_in(&scope(name), FRAME).map(|[w, h]| (w, h));
+                    self.mounted(name, el().absolute(0.0, 0.0).w(w).h(h).child(o.body().wrap(inside, open, None, 0.0, (self.set.seat(name, s), &Spot { name, screen: screen.clone() }, size)).0))
                 } else {
                     self.float(name, o.body(), inside, free, |own| place::overlay(&self.set, o, &screen, own), spare(o.framed, None), |_| None, ui)
                 };
@@ -165,7 +166,7 @@ impl<S: 'static> Sim<S> {
         let mut root = el().w(w).h(h).clip_corners([0.0; 4]).child(self.wallpaper(whole)).children(back).children(low);
         if self.room.windows { root = root.children(windows::<S>(free)) }
         root = root.children(top).children(over);
-        if self.locked.get() && let Some(l) = self.set.lock { root = root.child(self.mounted(l.name, el().absolute(0.0, 0.0).w(w).h(h).child(Body::Lock.wrap((l.view)(s, ui), true, None, 0.0).0))) }
+        if self.locked.get() && let Some(l) = self.set.lock { root = root.child(self.mounted(l.name, el().absolute(0.0, 0.0).w(w).h(h).child(Body::Lock.wrap((l.view)(s, ui), true, None, 0.0, (Seat::Middle, &local.spot, None)).0))) }
         Node::new(root)
     }
 
@@ -222,6 +223,9 @@ impl<S: 'static> Hub<S> for Sim<S> {
     fn gone(&self, _: &Spot) {}
     fn keys(&self, name: &str) -> Option<Keys<S>> { self.set.keys(name) }
     fn shift(&self, name: &str) -> Option<Turned<S>> { self.set.shift(name) }
+    fn lifted(&self, name: &str) -> Option<Turned<S>> { self.set.lifted(name) }
+    fn seat(&self, name: &str, s: &S) -> Seat { self.set.seat(name, s) }
+    fn moved(&self, name: &str) -> Option<Moved<S>> { self.set.moved(name) }
     fn is_open(&self, name: &str) -> bool { self.shown.borrow().iter().any(|s| s.name == name && s.gone_at.is_none()) }
     fn front(&self) -> Option<&'static str> {
         if self.locked.get() { return None }

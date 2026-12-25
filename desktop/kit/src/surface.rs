@@ -1,4 +1,4 @@
-use crate::{Act, Color, Key, Line, act::{Ask, Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, line, motion, shadow, size, space};
+use crate::{Act, Color, Key, Line, act::{Ask, Change, Held, Spot}, Frame, Motion, Node, Size, Source, Space, Ui, line, motion, shadow, size, space};
 use rune::{El, Transition, Tx};
 use crate::part::{col, el};
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
@@ -64,8 +64,56 @@ pub enum Stand { Item, Bar, End, Screen(Option<At>, At) }
 pub(crate) type Keys<S> = fn(&mut S, &Stroke, &mut Act) -> bool;
 pub(crate) type Turned<S> = fn(&mut S, bool, &mut Act);
 
+pub(crate) type Moved<S> = fn(&mut S, (f32, f32), &mut Act);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stroke { pub key: Key, pub shift: bool, pub ctrl: bool, pub alt: bool }
+
+impl Stroke {
+    pub(crate) fn of(k: &rune::KeyEvent) -> Self { Self { key: k.key.clone(), shift: k.mods.shift, ctrl: k.mods.ctrl, alt: k.mods.alt } }
+    pub fn with_ctrl(&self, c: char) -> bool { self.ctrl && match &self.key { Key::Command(k) => *k == c, Key::Text(t) => t.chars().eq([c]), _ => false } }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seat { Middle, Down(f32), At(f32, f32) }
+
+pub(crate) mod grip {
+    use crate::{act::{Held, Spot}, glide, part::el, theme};
+    use rune::{Cursor, Drag, El, Phase, Tx};
+    use std::{cell::Cell, rc::Rc};
+
+    thread_local! { static HELD: Cell<bool> = const { Cell::new(false) }; }
+
+    pub(crate) fn hold(on: bool) -> bool { HELD.replace(on) != on }
+
+    #[derive(Default)]
+    pub(crate) struct Grip { pub(crate) at: Cell<Option<(f32, f32)>>, from: Cell<(f32, f32)>, dragging: Cell<bool>, open: Cell<bool> }
+
+    impl Grip {
+        pub(crate) fn of(open: bool) -> Rc<Self> {
+            let grip = glide::kept("grip", Self::default);
+            if open && !grip.open.replace(open) { grip.at.set(None) }
+            grip.open.set(open);
+            grip
+        }
+        pub(crate) fn cover<S: 'static>(self: &Rc<Self>, spot: &Spot, now: (f32, f32), size: (f32, f32)) -> Option<El> {
+            if !HELD.get() && !self.dragging.get() { return None }
+            let (own, spot, room) = (self.clone(), spot.clone(), (spot.screen.width - size.0, spot.screen.height - size.1));
+            Some(el().key("grip").hit().cursor(Cursor::Grab).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_drag(move |h: &mut Held<S>, d: &mut Drag, tx: &mut Tx| {
+                if d.phase == Phase::Down { own.from.set(now); own.dragging.set(true) }
+                let (x, y) = own.from.get();
+                let to = (inside(x + d.dx, room.0), inside(y + d.dy, room.1));
+                own.at.set(Some(to));
+                if d.phase == Phase::Up {
+                    own.dragging.set(false);
+                    if let Some(f) = h.hub.as_ref().and_then(|hub| hub.moved(spot.name)) { h.run(tx, |s, act| f(s, to, act)) }
+                }
+            }))
+        }
+    }
+
+    pub(crate) fn inside(v: f32, room: f32) -> f32 { let s = theme::scale(); (v.min(room).max(0.0) * s).round() / s }
+}
 
 impl<S> Popup<S> {
     pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, layer: name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false, quiet: false, spread: false, line: line::FRAME, beside: name, stands: None, keys: None, shown: None, shift: None, slides: None } }
@@ -88,13 +136,17 @@ impl<S> Popup<S> {
     pub const fn bare(mut self) -> Self { self.framed = false; self }
 }
 
-pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool, pub(crate) veil: Option<(Color, Motion)>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>> }
+pub struct Overlay<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) full: bool, pub(crate) x: At, pub(crate) y: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) quiet: bool, pub(crate) layer: Layer, pub(crate) screens: Screens, pub(crate) from_start: bool, pub(crate) veil: Option<(Color, Motion)>, pub(crate) keys: Option<Keys<S>>, pub(crate) shown: Option<Turned<S>>, pub(crate) shift: Option<Turned<S>>, pub(crate) lifted: Option<Turned<S>>, pub(crate) seat: Option<fn(&S) -> Seat>, pub(crate) moved: Option<Moved<S>>, pub(crate) space: &'static str }
 
 impl<S> Overlay<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false, veil: None, keys: None, shown: None, shift: None } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, full: false, x: At::Middle, y: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true, quiet: false, layer: Layer::Overlay, screens: Screens::Focused, from_start: false, veil: None, keys: None, shown: None, shift: None, lifted: None, seat: None, moved: None, space: name } }
     pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
     pub const fn at(mut self, x: At, y: At) -> Self { self.x = x; self.y = y; self }
     pub const fn full(mut self) -> Self { self.full = true; self.framed = false; self }
+    pub const fn seat(mut self, f: fn(&S) -> Seat) -> Self { self.full = true; self.seat = Some(f); self }
+    pub const fn on_move(mut self, f: fn(&mut S, (f32, f32), &mut Act)) -> Self { self.moved = Some(f); self }
+    pub const fn on_super(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.lifted = Some(f); self }
+    pub const fn known_as(mut self, space: &'static str) -> Self { self.space = space; self }
     pub const fn veil(mut self, c: Color, m: Motion) -> Self { self.full = true; self.veil = Some((c, m)); self }
     pub const fn on_key(mut self, f: fn(&mut S, &Stroke, &mut Act) -> bool) -> Self { self.keys = Some(f); self }
     pub const fn on_show(mut self, f: fn(&mut S, bool, &mut Act)) -> Self { self.shown = Some(f); self }
@@ -106,6 +158,7 @@ impl<S> Overlay<S> {
     pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
     pub const fn on_every_screen(mut self) -> Self { self.screens = Screens::All; self }
     pub(crate) fn body(&self) -> Body {
+        if self.seat.is_some() { return Body::Seated { motion: self.motion, framed: self.framed } }
         if self.full { return Body::Full { motion: self.motion, framed: self.framed, veil: self.veil } }
         Body::Float { width: self.width, framed: self.framed, line: line::FRAME, motion: self.motion, from: match self.y { At::Start => Some(Side::Top), At::End => Some(Side::Bottom), At::Middle => None }, under: None, room: None }
     }
@@ -181,6 +234,9 @@ impl<S> Set<S> {
     pub(crate) fn keys(&self, name: &str) -> Option<Keys<S>> { self.popup(name).map(|p| p.keys).or_else(|| self.overlay(name).map(|o| o.keys)).flatten() }
     pub(crate) fn shown(&self, name: &str) -> Option<Turned<S>> { self.popup(name).map(|p| p.shown).or_else(|| self.overlay(name).map(|o| o.shown)).flatten() }
     pub(crate) fn shift(&self, name: &str) -> Option<Turned<S>> { self.popup(name).map(|p| p.shift).or_else(|| self.overlay(name).map(|o| o.shift)).flatten() }
+    pub(crate) fn lifted(&self, name: &str) -> Option<Turned<S>> { self.overlay(name)?.lifted }
+    pub(crate) fn seat(&self, name: &str, s: &S) -> Seat { self.overlay(name).and_then(|o| o.seat).map_or(Seat::Middle, |f| f(s)) }
+    pub(crate) fn moved(&self, name: &str) -> Option<Moved<S>> { self.overlay(name)?.moved }
     pub(crate) fn grabs(&self, name: &str) -> bool { !self.popups.iter().any(|p| p.name == name && p.quiet) && !self.overlays.iter().any(|o| o.name == name && o.quiet) }
     pub(crate) fn passes(&self, name: &str) -> bool { self.grabs(name) || self.popup(name).is_some() }
     pub(crate) fn yields(&self, old: &str, new: &str) -> bool { if self.grabs(new) { self.passes(old) } else { self.popup(old).is_some() && self.popup(new).is_some() } }
@@ -194,7 +250,7 @@ impl<S> Set<S> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Body { Plain, Lock, Full { motion: Motion, framed: bool, veil: Option<(Color, Motion)> }, Float { width: Option<Size>, framed: bool, line: Line, motion: Motion, from: Option<Side>, under: Option<(Side, Space)>, room: Option<(Side, (f32, f32))> } }
+pub(crate) enum Body { Plain, Lock, Seated { motion: Motion, framed: bool }, Full { motion: Motion, framed: bool, veil: Option<(Color, Motion)> }, Float { width: Option<Size>, framed: bool, line: Line, motion: Motion, from: Option<Side>, under: Option<(Side, Space)>, room: Option<(Side, (f32, f32))> } }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Away { side: Side, long: f32, fades: bool, jumps: bool }
@@ -215,15 +271,33 @@ impl Body {
     pub(crate) fn lasts(self) -> f32 {
         match self {
             Body::Float { motion, .. } => motion.spring().duration,
+            Body::Seated { motion, .. } => motion.spring().duration,
             Body::Full { motion, veil, .. } => motion.spring().duration.max(veil.map_or(0.0, |(_, m)| m.spring().duration)),
             Body::Plain | Body::Lock => 0.0,
         }
     }
-    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool, far: Option<Away>, inset: f32) -> Node<S> {
+    pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool, far: Option<Away>, inset: f32, (seat, spot, size): (Seat, &Spot, Option<(f32, f32)>)) -> Node<S> {
         let seen = if open { 1.0 } else { 0.0 };
         match self {
             Body::Plain => inside,
             Body::Lock => Node::new(el().w_full().h_full().on_background_press(|h: &mut Held<S>, tx: &mut Tx| h.focus_first(tx)).child(inside.0)),
+            Body::Seated { motion, framed } => {
+                let grip = grip::Grip::of(open);
+                let (screen, size) = (&spot.screen, size.unwrap_or_default());
+                let middle = |room: f32, own: f32| grip::inside((room - own) / 2.0, room);
+                let seat = grip.at.get().map_or(seat, |(x, y)| Seat::At(x, y));
+                let (x, y) = match seat { Seat::Middle => (middle(screen.width, size.0), middle(screen.height, size.1)), Seat::Down(share) => (middle(screen.width, size.0), grip::inside(screen.height * share, screen.height)), Seat::At(x, y) => (grip::inside(x, screen.width - size.0), grip::inside(y, screen.height - size.1)) };
+                let back = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key("around").hit().on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); });
+                let inside = if framed { Frame::new(inside).into() } else { inside };
+                let odd = |room: f32, own: f32| (((room - own) * crate::theme::scale()).round() % 2.0).abs() / crate::theme::scale();
+                let room = el().w_full().h_full().child(back);
+                let room = match seat {
+                    Seat::At(..) => room.items_start().pl(x).pt(y),
+                    Seat::Down(_) => room.items_start().justify_center().pt(y).pl(odd(screen.width, size.0)),
+                    Seat::Middle => room.items_center().justify_center().pt(odd(screen.height, size.1)).pl(odd(screen.width, size.0)),
+                };
+                Node::new(room.child(motion::NONE.moves(col().items_stretch().key(FRAME).hit().preserve_focus_on_press(true).on_background_press(|_: &mut Held<S>, _: &mut Tx| {}).opacity(seen).child(inside.0).children(grip.cover::<S>(spot, (x, y), size))).opacity_motion(motion.plays())))
+            }
             Body::Full { motion, framed, veil: Some((color, slow)) } => {
                 let back = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key("veil").hit().fill(color.paint()).opacity(seen).on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); });
                 let inside = if framed { Frame::new(inside).into() } else { inside };

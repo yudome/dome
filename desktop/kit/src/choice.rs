@@ -59,8 +59,8 @@ impl<S: 'static> Choice<S> {
         }
         true
     }
-    fn choose(&self, s: &mut S, i: usize, act: &mut Act) { if let Some(f) = &self.choose { f(s, i, act) } }
-    fn open(&self, s: &mut S, i: usize, act: &mut Act) { if let Some(f) = &self.open { f(s, i, act) } }
+    pub(crate) fn choose(&self, s: &mut S, i: usize, act: &mut Act) { if let Some(f) = &self.choose { f(s, i, act) } }
+    pub(crate) fn open(&self, s: &mut S, i: usize, act: &mut Act) { if let Some(f) = &self.open { f(s, i, act) } }
     pub(crate) fn press(&self, s: &mut S, i: usize, act: &mut Act) { self.choose(s, i, act); self.open(s, i, act) }
 }
 

@@ -12,11 +12,14 @@ macro_rules! tokens {
 tokens!(Space, Radius, Line, Alpha, Style, Motion, Shadow, Glyph, Effect);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Color { at: u16, alpha: Option<Alpha> }
+pub struct Color { at: u16, alpha: Option<Alpha>, seen: Option<[u8; 3]> }
 
 impl Color {
     #[doc(hidden)]
-    pub const fn named(at: u16) -> Self { Self { at, alpha: None } }
+    pub const fn named(at: u16) -> Self { Self { at, alpha: None, seen: None } }
+    /// A colour that is itself the thing shown, such as a swatch of another theme.
+    pub const fn sample(rgb: [u8; 3]) -> Self { Self { at: 0, alpha: None, seen: Some(rgb) } }
+    fn rgba(self) -> [u8; 4] { self.seen.map_or_else(|| look(|t| t.color[self.at as usize]), |[r, g, b]| [r, g, b, 255]) }
     pub const fn at(self, alpha: Alpha) -> Self { Self { alpha: Some(alpha), ..self } }
 }
 
@@ -134,11 +137,11 @@ impl Size { pub(crate) fn px(self) -> f32 { whole(look(|t| t.size[self.at as usi
 
 impl Color {
     pub(crate) fn seen(self) -> [f32; 4] {
-        let [r, g, b, a] = look(|t| t.color[self.at as usize]).map(|c| f32::from(c) / 255.0);
+        let [r, g, b, a] = self.rgba().map(|c| f32::from(c) / 255.0);
         [r, g, b, a * self.alpha.map_or(1.0, Alpha::px)]
     }
     pub(crate) fn paint(self) -> rune::Color {
-        let c = paint(look(|t| t.color[self.at as usize]));
+        let c = paint(self.rgba());
         self.alpha.map_or(c, |a| c.alpha(c.a * a.px()))
     }
 }
