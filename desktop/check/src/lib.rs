@@ -57,7 +57,7 @@ pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     all.sort();
     for p in all {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if name.starts_with('.') || name == "target" || name == "seeded" { continue }
+        if name.starts_with('.') || name == "target" || name == "seeded" || fs::read_to_string(p.join("Cargo.toml")).is_ok_and(|t| t.lines().any(|l| l.trim() == "[workspace]")) { continue }
         if p.is_dir() { walk(&p, out)? } else { out.push(p) }
     }
     Ok(())
