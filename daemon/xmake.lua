@@ -52,6 +52,7 @@ local protocols = {
 	{ "ext-image-capture-source-v1", "/usr/share/wayland-protocols/staging/ext-image-capture-source/ext-image-capture-source-v1.xml" },
 	{ "ext-image-copy-capture-v1", "/usr/share/wayland-protocols/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml" },
 	{ "ext-foreign-toplevel-list-v1", "/usr/share/wayland-protocols/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml" },
+	{ "ext-idle-notify-v1", "/usr/share/wayland-protocols/staging/ext-idle-notify/ext-idle-notify-v1.xml" },
 	{ "cursor-shape-v1", "/usr/share/wayland-protocols/staging/cursor-shape/cursor-shape-v1.xml" },
 	{ "tablet-unstable-v2", "/usr/share/wayland-protocols/unstable/tablet/tablet-unstable-v2.xml" },
 }
@@ -78,6 +79,7 @@ local c_sources = {
 	c("stillpick.c"),
 	c("audio.c", "-std=gnu11"),
 	c("vinput.c"),
+	c("idle.c"),
 	c("term.c", "-std=gnu11"),
 }
 for _, protocol in ipairs(protocols) do

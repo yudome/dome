@@ -8,6 +8,7 @@ const sleep = @import("../../lib/sys/sleep.zig");
 const image = @import("../../lib/media/image.zig");
 const sleep_watch = @import("../../lib/sys/sleep_watch.zig");
 const Settings = @import("../../services/settings.zig").Settings;
+const idle = @import("../../lib/desktop/idle.zig");
 const wayland = @import("../../lib/desktop/wayland.zig");
 const wallpaper = @import("wallpaper.zig");
 const stills = @import("stills.zig");
@@ -26,6 +27,7 @@ const preview_quality = 90;
 /// Locks the shell on logind `Lock` and before sleep, and writes the wallpaper profile the lock
 /// screen and the greeter both read from `/var/tmp/yudae-lockscreen/<machine-id>/profile.json`.
 pub const Lockscreen = struct {
+	pub const Awake = struct { ctx: *anyopaque, wanted: *const fn (*anyopaque) bool };
 	const SleepWatch = sleep_watch.Watch(Lockscreen);
 
 	allocator: Allocator,
@@ -35,6 +37,10 @@ pub const Lockscreen = struct {
 	stills: ?*stills.Stills = null,
 	terminal: ?*terminal.Terminal = null,
 	locked: std.atomic.Value(bool) = .init(false),
+	by_idle: std.atomic.Value(bool) = .init(false),
+	lock_after: std.atomic.Value(u32) = .init(0),
+	sleep_after: std.atomic.Value(u32) = .init(0),
+	awake: ?Awake = null,
 	mutex: std.Io.Mutex = .init,
 	profile: []u8 = &.{},
 	generation: std.atomic.Value(u64) = .init(0),
@@ -72,7 +78,7 @@ pub const Lockscreen = struct {
 	}
 
 	pub fn render(self: *Lockscreen, writer: *Writer) !void {
-		try writer.print("{{\"locked\":{},\"profile\":", .{self.locked.load(.monotonic)});
+		try writer.print("{{\"locked\":{},\"idle\":{},\"profile\":", .{ self.locked.load(.monotonic), self.by_idle.load(.monotonic) });
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 		try writer.writeAll(if (self.profile.len > 0) self.profile else "null");
@@ -87,7 +93,29 @@ pub const Lockscreen = struct {
 		self.sleep_watch = .{ .context = self, .before = beforeSleep, .after = afterSleep, .lock = onLock, .why = "lock the screen first" };
 		const thread = try std.Thread.spawn(.{}, SleepWatch.run, .{&self.sleep_watch});
 		thread.detach();
+		const watch = try std.Thread.spawn(.{}, idle.run, .{ Lockscreen, self });
+		watch.detach();
 		self.refresh();
+	}
+
+	pub fn patience(self: *Lockscreen, slot: idle.Slot) u32 {
+		if (self.awake) |awake| if (awake.wanted(awake.ctx)) return 0;
+		const locked = self.locked.load(.monotonic);
+		return switch (slot) {
+			.lock => if (locked) 0 else self.lock_after.load(.monotonic),
+			.sleep => if (locked) self.sleep_after.load(.monotonic) else 0,
+		};
+	}
+
+	pub fn idled(self: *Lockscreen, slot: idle.Slot) void {
+		if (self.patience(slot) == 0) return;
+		switch (slot) {
+			.lock => {
+				self.by_idle.store(true, .monotonic);
+				self.setLocked(true);
+			},
+			.sleep => self.power("suspend"),
+		}
 	}
 
 	pub fn lock(self: *Lockscreen) void {
@@ -95,6 +123,7 @@ pub const Lockscreen = struct {
 	}
 
 	pub fn unlock(self: *Lockscreen) void {
+		self.by_idle.store(false, .monotonic);
 		self.setLocked(false);
 	}
 
@@ -229,6 +258,8 @@ pub const Lockscreen = struct {
 		const a = arena.allocator();
 
 		const cfg = Settings.load(self.io, a) orelse return;
+		self.lock_after.store(minutes(cfg.num("lockAfterMinutes", 0)), .monotonic);
+		self.sleep_after.store(minutes(cfg.num("lockSleepAfterMinutes", 0)), .monotonic);
 		const plugin = if (self.wallpaper) |source| source.activePlugin(a) else null;
 		const desktop = if (plugin != null) grid_source else if (self.wallpaper) |source| source.activePath(a) orelse "" else "";
 		const home = proc.home(self.io, a);
@@ -491,6 +522,19 @@ test "a terminal wallpaper gives the lock a live grid and the greeter its snapsh
 	try lock.describe(a, &still.writer, dir, grid_source, true, false, &keep);
 	try std.testing.expect(std.mem.endsWith(u8, still.written(), "\"live\":false}"));
 	try std.testing.expectEqualStrings("grid.bin", keep.items[0]);
+}
+
+fn minutes(count: f64) u32 {
+	if (!(count > 0)) return 0;
+	return @trunc(@min(count, 60 * 24 * 7) * std.time.ms_per_min);
+}
+
+test "minutes of patience become milliseconds, and nothing turns it off" {
+	try std.testing.expectEqual(@as(u32, 600_000), minutes(10));
+	try std.testing.expectEqual(@as(u32, 3_000), minutes(0.05));
+	try std.testing.expectEqual(@as(u32, 0), minutes(0));
+	try std.testing.expectEqual(@as(u32, 0), minutes(-1));
+	try std.testing.expectEqual(@as(u32, 604_800_000), minutes(1e9));
 }
 
 test "cursorpos gives two coordinates" {

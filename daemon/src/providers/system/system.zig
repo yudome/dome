@@ -752,6 +752,14 @@ pub const System = struct {
 		self.hub.publish();
 	}
 
+	pub fn awakeThunk(ctx: *anyopaque) bool {
+		const self: *System = @ptrCast(@alignCast(ctx));
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+
+		return self.awake_want;
+	}
+
 	pub fn awakeOn(self: *System) bool {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);

@@ -561,6 +561,7 @@ fn run(io: std.Io) !void {
 	lockscreen_provider.wallpaper = wallpaper_provider;
 	lockscreen_provider.stills = stills_store;
 	lockscreen_provider.terminal = terminal_engine;
+	lockscreen_provider.awake = .{ .ctx = system_provider, .wanted = system.System.awakeThunk };
 	terminal_engine.onSnapshot(.{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.snapshotThunk });
 	const refresh_lock: stills.Hook = .{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.refreshThunk };
 	ink_provider.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
