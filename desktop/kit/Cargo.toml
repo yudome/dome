@@ -16,4 +16,4 @@ kit-theme = { workspace = true }
 kit-macro = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rune = { workspace = true, features = ["metal-wgsl-compiler"] }
+rune = { workspace = true, features = ["metal-backend", "metal-wgsl-compiler"] }
