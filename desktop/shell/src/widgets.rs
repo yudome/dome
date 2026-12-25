@@ -1,4 +1,4 @@
-use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, space, system, text, weather};
+use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, tail, space, system, text, weather};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -47,7 +47,7 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
             stat("Volume", if level >= 67.0 { &set.icon_volume_high } else if level >= 34.0 { &set.icon_volume_mid } else { &set.icon_volume_low }, plain, here).opens(&sound::VOLUME).into()
         }
         "caffeine" => stat("Caffeine", &set.icon_awake, color::TEXT, here).on_press(|s: &mut Dome, _| s.link.command("system", json!({ "caffeine": "toggle" }))).into(),
-        "tailscale" => slot("Tailscale", tailscale(s, here)).into(),
+        "tailscale" => slot("Tailscale", tailscale(s, here)).opens(&tail::TAILSCALE).into(),
         "power" => match d.battery() {
             None => stat("Power", &set.icon_power_plug, color::TEXT, here).opens(&power::POWER).into(),
             Some(b) => {

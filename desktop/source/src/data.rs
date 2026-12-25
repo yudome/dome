@@ -42,10 +42,10 @@ macro_rules! data {
         }
         $crate::data!($($rest)*);
     };
-    (pub struct $name:ident { $($field:ident: $t:ty),* $(,)? } $($rest:tt)*) => {
+    (pub struct $name:ident { $($(#[$note:meta])* $field:ident: $t:ty),* $(,)? } $($rest:tt)*) => {
         #[derive(Clone, Debug, Default, PartialEq, $crate::serde::Deserialize, $crate::serde::Serialize)]
         #[serde(crate = "source::serde", default, rename_all = "camelCase")]
-        pub struct $name { $(pub $field: $t),* }
+        pub struct $name { $($(#[$note])* pub $field: $t),* }
         impl $crate::Sample for $name { fn sample() -> Self { Self { $($field: $crate::Sample::sample()),* } } }
         $crate::data!($($rest)*);
     };

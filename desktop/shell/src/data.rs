@@ -30,6 +30,7 @@ source::data! {
         red: String, hints: bool, popup_slide_ms: f32, app_title_size: f32, icon_up: String, icon_down: String, icon_right: String,
         notify_scale: f32, notify_width: f32, notify_padding: f32, notify_row_height: f32, notify_row_padding: f32, notify_slot: f32, notify_slot_gap: f32, notify_bell_size: f32, notify_app_font_size: f32, notify_visible_rows: usize, notify_gone_opacity: f32, notify_empty: String, notify_timeout: u64, notify_dismiss_key: String, notify_clear_key: String,
         contrib_weeks: usize, contrib_cell: f32, contrib_gap: f32, contrib_tooltip_width: f32, contrib_avatar: f32, contrib_refresh_hint: String, contrib_fetch_hint: String, contrib_empty: String,
+        tailscale_panel_width: f32, tailscale_avatar: f32, tailscale_online: String, tailscale_login_height: f32, confirm_ms: u64, icon_user: String, icon_eye: String, icon_eye_off: String, icon_monitor: String,
         network_title: String, network_graph_height: f32, network_graph_gap: f32, network_tooltip_width: f32, network_row_gap: f32, network_speed_cancel_key: String, network_speed_none: String, network_speed_unit: String, network_speed_testing_down: String, network_speed_testing_up: String, network_wired_nothing: String, network_password_hint: String, network_idle: String, network_dropdown_rows: f32, network_wifi_label: String, network_ethernet_label: String, network_wifi_idle: String, network_wifi_connecting: String, network_other_label: String, network_wifi_off: String, icon_lock: String,
         speed_gauge_size: f32, speed_ring_segs: f32, speed_ring_width: f32, speed_ring_gap: f32, speed_value_size: f32, speed_arrow_size: f32, speed_needle_base: f32, speed_needle_ms: f32, speed_needle_len: f32, speed_needle_width: f32, app_gap: f32, app_chip_height: f32,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
@@ -44,7 +45,9 @@ source::data! {
     pub struct Note { id: i64, app_name: String, kind: String, headline: String, message: Vec<Words>, picture: String, urgent: bool, timeout: u64, gone: bool, actions: Vec<Action> }
     pub struct Words { text: String, bold: bool, italic: bool, underline: bool }
     pub struct Action { key: String }
-    pub struct Tailscale { state: String, busy: bool }
+    pub struct Tailscale { state: String, busy: bool, service: String, tailnet: String, user: Person, peers: Vec<Peer> }
+    pub struct Person { name: String, login: String, avatar: String }
+    pub struct Peer { name: String, ip: String, online: bool, #[serde(rename = "self")] own: bool }
     pub struct Calendar { month: String, year: String, weekdays: Vec<String>, rows: Vec<Vec<Day>>, meters: Vec<Meter>, hour: f32, daylight: bool }
     pub struct Day { key: String, day: i64, outside: bool, today: bool, cursor: bool }
     pub struct Meter { icon: String, label: String, pct: f32 }

@@ -35,7 +35,7 @@ pub fn page(title: &str, total: &str, detail: &str) -> Box<Dome> {
 }
 
 pub fn band(title: &str) -> Node<Dome> {
-    Box::row().height(size::BAND).center().color(color::RAISED).child(label(title)).into()
+    Box::row().fill_width().height(size::BAND).center().color(color::RAISED).child(label(title)).into()
 }
 
 pub fn lines(all: &[Line], tall: Size) -> impl Iterator<Item = Box<Dome>> { all.iter().map(move |l| inset(pair(tall, label(l.label.as_str()), &l.text))) }
@@ -53,14 +53,14 @@ pub struct Tone { pub picked: bool, pub on: bool, pub dim: bool }
 
 pub fn stripe(name: &str, picked: bool, inside: Box<Dome>) -> Press<Dome> {
     let over = if picked { color::PICKED } else { color::HOVER };
-    Press::new(name, inside.height(size::BAND).pad_x(space::ROW_INSET).gap(space::LIST_GAP).color(if picked { color::PICKED } else { color::CLEAR })).hover_color(over).held_color(over).motion(motion::TOGGLE).pointer_only()
+    Press::new(name, inside.height(size::BAND).pad_x(space::ROW_INSET).gap(space::LIST_GAP).color(if picked { color::PICKED } else { color::CLEAR })).hover_color(over).held_color(over).motion(motion::TOGGLE)
 }
 
 pub fn row(name: &str, glyph: &str, tone: Tone, tail: impl IntoIterator<Item = Node<Dome>>) -> Press<Dome> {
     let ink = if tone.dim && !tone.picked { color::MUTED } else { color::TEXT };
     let (back, sign) = if tone.on { (color::TEXT, color::SURFACE) } else { (color::CLEAR, ink) };
     let lead = Box::row().center().square(size::LEAD).color(back).child(Icon::glyph(glyph).size(size::GLYPH).color(sign));
-    stripe(name, tone.picked, Box::row().fill_width().child(lead).child(label(name).color(ink).grow()).children(tail))
+    stripe(name, tone.picked, Box::row().fill_width().child(lead).child(label(name).color(ink).grow()).children(tail)).pointer_only()
 }
 
 pub fn chip(name: &str, glyph: &str, on: bool, over: bool) -> Press<Dome> {
@@ -71,6 +71,19 @@ pub fn chip(name: &str, glyph: &str, on: bool, over: bool) -> Press<Dome> {
 pub fn button(name: &str, words: &str, picked: bool) -> Press<Dome> {
     Press::new(name, Box::row().center().height(size::CHIP).pad_x(space::CHIP).color(if picked { color::HOVER } else { color::RAISED }).child(label(words))).hover_color(color::TRACK).held_color(color::TRACK).motion(motion::TOGGLE).pointer_only()
 }
+
+pub fn primary(name: &str) -> Press<Dome> {
+    Press::new(name, Box::row().center().height(size::CHIP).pad_x(space::CHIP).color(color::TEXT).child(label(name).color(color::SURFACE))).hover_color(color::TEXT).held_color(color::TEXT)
+}
+
+pub fn toggle(name: &str, on: bool) -> Press<Dome> {
+    let (back, knob) = if on { (color::TEXT, color::SURFACE) } else { (color::TRACK, color::TEXT) };
+    let over = if on { color::TEXT } else { color::PICKED };
+    let knob = Box::row().fill().pad(space::PILL_PAD).children(on.then(|| Box::row().width(size::PILL_KNOB))).child(Box::row().square(size::PILL_KNOB).color(knob).motion(motion::SETTLE_ON).key(format!("{name} knob")));
+    Press::new(name, Box::row().width(size::SWITCH).height(size::PILL).color(back).motion(motion::TOGGLE).child(knob)).checked(on).hover_color(over).held_color(over).motion(motion::TOGGLE).key(format!("{name} switch"))
+}
+
+pub fn last(s: &Dome, screen: &Screen, _: &str) -> Stand { if covered(s, screen) { Stand::Screen(None, free(s).1) } else { Stand::End } }
 
 pub fn spot(name: &str, line: Box<Dome>, words: &str, picked: bool) -> Press<Dome> {
     let word = Box::row().height(size::SPOT).pad_left(space::SPOT).color(if picked { color::HOVER } else { color::CLEAR }).motion(motion::HALF).key(format!("spot {name}")).child(value(words));

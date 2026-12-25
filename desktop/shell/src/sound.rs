@@ -78,7 +78,7 @@ fn keys(s: &mut Dome, k: &Stroke, _: &mut Act) -> bool {
 
 fn row(s: &Dome, n: &Sound, at: usize, inside: Box<Dome>) -> Press<Dome> {
     let id = n.id;
-    panel::stripe(n.description.as_str(), s.mixer.at == Some(at), inside).key(format!("sound {at}"))
+    panel::stripe(n.description.as_str(), s.mixer.at == Some(at), inside).pointer_only().key(format!("sound {at}"))
         .on_hover(move |s: &mut Dome, on, _| if on { s.mixer.over = Some(id) } else if s.mixer.over == Some(id) { s.mixer.over = None })
         .on_press(move |s: &mut Dome, _| { s.mixer.at = None; take(s, id) })
 }

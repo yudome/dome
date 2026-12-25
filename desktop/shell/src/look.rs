@@ -93,6 +93,7 @@ selected = "{selected}"
 muted = "{muted}"
 urgent = "{urgent}"
 track = "{track}"
+online = "{online}"
 level-0 = "{level_0}"
 level-1 = "{level_1}"
 level-2 = "{level_2}"
@@ -212,7 +213,19 @@ unit-word = {unit_word}
 speed-arrow = {speed_arrow}
 chip = {chip}
 spot = {spot}
+tail = {tail}
+portrait = {portrait}
+portrait-sign = {portrait_sign}
+login = {login}
+login-all = {login_all}
+peer = {peer}
+own = {own}
+switch = {switch}
+ip = {ip}
+mask = {mask}
+copied = {copied}
 [space]
+eye = {eye}
 net-row = {net_row}
 rates = {rates}
 chip = {chip_pad}
@@ -336,7 +349,8 @@ letters = {{ ms = {tick} }}
         gaps = s.gaps_in, note_side = s.notify_padding + s.notify_row_padding, note_pad = s.notify_row_padding, note_gap = s.notify_slot_gap, note_top = ((s.notify_row_height - s.notify_slot) / 2.0 - s.notify_row_padding).max(0.0), half = (s.toggle_ms / 2.0).round(), toast = s.popup_slide_ms,
         github = s.contrib_tooltip_width + around, contrib = s.contrib_cell, contrib_step = s.contrib_cell + s.contrib_gap, contrib_gap = s.contrib_gap, avatar = s.contrib_avatar, avatar_sign = (s.contrib_avatar * 0.6).round(), caption = tight(s.app_caption_size), hint = (s.app_caption_size * 0.4).round(),
         track = s.network_idle, network = s.network_tooltip_width + around, net_list = s.network_dropdown_rows * (s.row_height + s.network_row_gap) + 2.0 * s.row_inset, waves = s.network_graph_height, gauge = s.speed_gauge_size, speed = tight(s.speed_value_size), unit_word = tight(s.app_caption_size), speed_arrow = tall(s.speed_arrow_size), chip = s.app_chip_height,
-        net_row = s.network_row_gap, spot = label + 4.0, rates = s.network_graph_gap * 3.0, chip_pad = s.app_gap, speed_size = s.speed_value_size, speed_arrow_size = s.speed_arrow_size, needle = s.speed_needle_ms,
+        online = s.tailscale_online, tail = s.tailscale_panel_width + around, portrait = s.tailscale_avatar, portrait_sign = (s.tailscale_avatar * 0.6).round(), login = s.tailscale_login_height, login_all = s.tailscale_login_height + label + 1.5 * s.gaps_in, peer = s.step_bar_dot * 2.0, own = s.app_caption_size, switch = 2.0 * (pill - s.toggle_padding), ip = (15.0 * step(s.font_size)).ceil(), mask = (4.0 * step(s.font_size)).ceil(), copied = (6.0 * step(s.font_size)).ceil(),
+        eye = pad + s.gaps_in, net_row = s.network_row_gap, spot = label + 4.0, rates = s.network_graph_gap * 3.0, chip_pad = s.app_gap, speed_size = s.speed_value_size, speed_arrow_size = s.speed_arrow_size, needle = s.speed_needle_ms,
         face = (s.icon_size / FACE).ceil(),
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }

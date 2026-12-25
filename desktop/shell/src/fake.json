@@ -258,7 +258,16 @@
     "speedNeedleLen": 22,
     "speedNeedleWidth": 2,
     "appGap": 16,
-    "appChipHeight": 30
+    "appChipHeight": 30,
+    "tailscalePanelWidth": 288,
+    "tailscaleAvatar": 32,
+    "tailscaleOnline": "#7bd88f",
+    "tailscaleLoginHeight": 273,
+    "confirmMs": 5000,
+    "iconUser": "",
+    "iconEye": "",
+    "iconEyeOff": "",
+    "iconMonitor": ""
   },
   "bar": {
     "position": "top",
@@ -1007,7 +1016,46 @@
   },
   "tailscale": {
     "state": "running",
-    "busy": false
+    "service": "running",
+    "busy": false,
+    "tailnet": "user@example.com",
+    "user": {
+      "name": "User Example",
+      "login": "user@example.com",
+      "avatar": ""
+    },
+    "peers": [
+      {
+        "name": "desk",
+        "ip": "100.64.0.1",
+        "online": true,
+        "self": true
+      },
+      {
+        "name": "laptop-with-a-very-long-host-name-indeed",
+        "ip": "100.64.0.2",
+        "online": true,
+        "self": false
+      },
+      {
+        "name": "",
+        "ip": "100.64.0.3",
+        "online": true,
+        "self": false
+      },
+      {
+        "name": "phone",
+        "ip": "100.101.102.103",
+        "online": false,
+        "self": false
+      },
+      {
+        "name": "tablet",
+        "ip": "100.64.0.5",
+        "online": false,
+        "self": false
+      }
+    ]
   },
   "weather": {
     "index": 0,

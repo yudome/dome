@@ -1,8 +1,8 @@
 use crate::{Dome, color, data::{Network, Settings, Wifi}, effect, motion, panel::{self, Tone}, size, space, text};
-use kit::{Act, Box, Drawer, Field, Icon, Input, Key, Node, Part, Picture, Place, Popup, Scroll, Secret, Shader, Stand, Stroke, Text, Ui};
+use kit::{Act, Box, Drawer, Field, Icon, Input, Key, Node, Part, Picture, Place, Popup, Scroll, Secret, Shader, Stroke, Text, Ui};
 use source::{Value, json};
 
-pub const NETWORK: Popup<Dome> = panel::popup("network", network, size::NETWORK).stands(|s, screen, _| if panel::covered(s, screen) { Stand::Screen(None, panel::free(s).1) } else { Stand::End })
+pub const NETWORK: Popup<Dome> = panel::popup("network", network, size::NETWORK).stands(panel::last)
     .on_key(keys).on_show(|s, on, _| { s.net = Net { tested: testing(&s.live.data.network), asked: std::mem::take(&mut s.net.asked), ..Net::default() }; if on { tell(s, json!({ "scan": true })) } });
 
 const DOTS: usize = 4;
