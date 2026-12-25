@@ -394,6 +394,7 @@ PanelPage {
 						width: workList.width
 						height: root.rowHeight
 
+						live: root.open
 						kind: modelData.working ? "working" : (modelData.question ? "question" : "failed")
 						icon: modelData.icon
 						title: modelData.title

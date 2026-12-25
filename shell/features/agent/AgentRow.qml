@@ -24,6 +24,8 @@ Item {
 	// Whether the row can be taken off the list.
 	property bool dismissable: false
 
+	property bool live: true
+
 	signal dismissed()
 
 	// The marks are drawn at the size of the screen, so a small svg stays
@@ -44,7 +46,7 @@ Item {
 		height: root.rowHeight - 2
 
 		visible: root.kind === "working"
-		running: root.kind === "working"
+		running: root.kind === "working" && root.live
 		ink: Config.foreground
 	}
 
