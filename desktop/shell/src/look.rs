@@ -94,6 +94,7 @@ muted = "{muted}"
 urgent = "{urgent}"
 track = "{track}"
 online = "{online}"
+warn = "{warn}"
 level-0 = "{level_0}"
 level-1 = "{level_1}"
 level-2 = "{level_2}"
@@ -224,8 +225,34 @@ switch = {switch}
 ip = {ip}
 mask = {mask}
 copied = {copied}
+agent = {agent}
+agent-face = {agent_face}
+agent-line = {agent_line}
+agent-list = {agent_list}
+agent-sign = {agent_sign}
+agent-mark = {agent_mark}
+agent-close = {agent_close}
+agent-cross = {agent_cross}
+ring = {ring}
+ring-mark = {ring_mark}
+plan-mark = {plan_mark}
+limit-name = {limit_name}
+limit-share = {limit_share}
+limit-left = {limit_left}
+tab-under = {tab_under}
+hair = {hair}
 [space]
 eye = {eye}
+agent-face = {gap_agent_face}
+agent-tabs = {gap_agent_tabs}
+agent-work = {gap_agent_work}
+agent-title = {gap_agent_title}
+agent-gap = {gap_agent_gap}
+agent-row = {gap_agent_row}
+agent-spin = {gap_agent_spin}
+ring-gap = {gap_ring_gap}
+limit-gap = {gap_limit_gap}
+limit-far = {gap_limit_far}
 net-row = {net_row}
 rates = {rates}
 chip = {chip_pad}
@@ -277,6 +304,7 @@ pair = {pair}
 [line]
 frame = {frame}
 frame-edge = {strip_wide}
+ring = {ring_line}
 art = {art_line}
 day = {day_line}
 [shadow]
@@ -320,6 +348,7 @@ needle = {{ ms = {needle}, curve = [0.5, 1, 0.89, 1] }}
 settle-on = {{ ms = {toggle}, curve = [0.33, 1, 0.68, 1] }}
 step = {{ ms = {step}, curve = [0.33, 1, 0.68, 1] }}
 letters = {{ ms = {tick} }}
+spin = {{ ms = 90 }}
 "#,
         one = wide.floor(), one_more = wide.floor() + 1.0, two = (wide + step(s.font_size)).floor(), two_more = (wide + step(s.font_size)).floor() + 1.0,
         surface = s.surface, text = s.foreground, dim = s.dim, bar = thick + edge, icon = s.icon_size, sky = s.icon_size + 4.0,
@@ -349,9 +378,11 @@ letters = {{ ms = {tick} }}
         gaps = s.gaps_in, note_side = s.notify_padding + s.notify_row_padding, note_pad = s.notify_row_padding, note_gap = s.notify_slot_gap, note_top = ((s.notify_row_height - s.notify_slot) / 2.0 - s.notify_row_padding).max(0.0), half = (s.toggle_ms / 2.0).round(), toast = s.popup_slide_ms,
         github = s.contrib_tooltip_width + around, contrib = s.contrib_cell, contrib_step = s.contrib_cell + s.contrib_gap, contrib_gap = s.contrib_gap, avatar = s.contrib_avatar, avatar_sign = (s.contrib_avatar * 0.6).round(), caption = tight(s.app_caption_size), hint = (s.app_caption_size * 0.4).round(),
         track = s.network_idle, network = s.network_tooltip_width + around, net_list = s.network_dropdown_rows * (s.row_height + s.network_row_gap) + 2.0 * s.row_inset, waves = s.network_graph_height, gauge = s.speed_gauge_size, speed = tight(s.speed_value_size), unit_word = tight(s.app_caption_size), speed_arrow = tall(s.speed_arrow_size), chip = s.app_chip_height,
-        online = s.tailscale_online, tail = s.tailscale_panel_width + around, portrait = s.tailscale_avatar, portrait_sign = (s.tailscale_avatar * 0.6).round(), login = s.tailscale_login_height, login_all = s.tailscale_login_height + label + 1.5 * s.gaps_in, peer = s.step_bar_dot * 2.0, own = s.app_caption_size, switch = 2.0 * (pill - s.toggle_padding), ip = (15.0 * step(s.font_size)).ceil(), mask = (4.0 * step(s.font_size)).ceil(), copied = (6.0 * step(s.font_size)).ceil(),
+        online = s.tailscale_online, warn = s.yellow, ring_line = s.agent_ring_width, tail = s.tailscale_panel_width + around, portrait = s.tailscale_avatar, portrait_sign = (s.tailscale_avatar * 0.6).round(), login = s.tailscale_login_height, login_all = s.tailscale_login_height + label + 1.5 * s.gaps_in, peer = s.step_bar_dot * 2.0, own = s.app_caption_size, switch = 2.0 * (pill - s.toggle_padding), ip = (15.0 * step(s.font_size)).ceil(), mask = (4.0 * step(s.font_size)).ceil(), copied = (6.0 * step(s.font_size)).ceil(),
         eye = pad + s.gaps_in, net_row = s.network_row_gap, spot = label + 4.0, rates = s.network_graph_gap * 3.0, chip_pad = s.app_gap, speed_size = s.speed_value_size, speed_arrow_size = s.speed_arrow_size, needle = s.speed_needle_ms,
         face = (s.icon_size / FACE).ceil(),
+        agent = s.agent_panel_width + around, agent_face = s.agent_face_size, agent_line = s.font_size + 6.0, agent_list = 3.0 * (s.font_size + 8.0), agent_sign = 12.0, agent_mark = 15.0, agent_close = s.font_size + 2.0 * s.gaps_in, agent_cross = s.app_caption_size, ring = s.agent_ring_size, ring_mark = (s.agent_ring_size / 2.0).round(), plan_mark = 18.0, limit_name = 68.0, limit_share = 34.0, limit_left = 26.0, tab_under = 2.0 * s.popup_border_width, hair = 1.0,
+        gap_agent_face = 12.0, gap_agent_tabs = 10.0, gap_agent_work = 8.0, gap_agent_title = 4.0, gap_agent_gap = 6.0, gap_agent_row = 2.0, gap_agent_spin = 5.0, gap_ring_gap = s.agent_ring_gap, gap_limit_gap = 8.0, gap_limit_far = 10.0,
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }
 

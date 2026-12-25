@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -33,6 +33,8 @@ source::data! {
         tailscale_panel_width: f32, tailscale_avatar: f32, tailscale_online: String, tailscale_login_height: f32, confirm_ms: u64, icon_user: String, icon_eye: String, icon_eye_off: String, icon_monitor: String,
         network_title: String, network_graph_height: f32, network_graph_gap: f32, network_tooltip_width: f32, network_row_gap: f32, network_speed_cancel_key: String, network_speed_none: String, network_speed_unit: String, network_speed_testing_down: String, network_speed_testing_up: String, network_wired_nothing: String, network_password_hint: String, network_idle: String, network_dropdown_rows: f32, network_wifi_label: String, network_ethernet_label: String, network_wifi_idle: String, network_wifi_connecting: String, network_other_label: String, network_wifi_off: String, icon_lock: String,
         speed_gauge_size: f32, speed_ring_segs: f32, speed_ring_width: f32, speed_ring_gap: f32, speed_value_size: f32, speed_arrow_size: f32, speed_needle_base: f32, speed_needle_ms: f32, speed_needle_len: f32, speed_needle_width: f32, app_gap: f32, app_chip_height: f32,
+        agent_panel_width: f32, agent_face_size: f32, agent_ring_size: f32, agent_ring_gap: f32, agent_ring_width: f32, agent_ring_alarm_percent: f32, agent_panel_title: String, agent_tasks_title: String, agent_plan_title: String, agent_done_title: String, agent_working_text: String, agent_blocked_text: String, agent_error_text: String, agent_idle_text: String, agent_icon_close: String, agent_icon_done: String, agent_icon_question: String,
+        lupa_listening: String, lupa_thinking: String, lupa_done: String, lupa_controlling: String, icon_close: String, yellow: String,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
@@ -81,10 +83,18 @@ source::data! {
     pub struct Window { address: String, focus: i64 }
     pub struct Lupa { bar: String, look: Look }
     pub struct Look { top: String, low: String, spot: String, dark: String, say: String, tinted: bool }
-    pub struct Harness { state: String }
+    pub struct Harness { state: String, detail: String, usage_error: String, working: Vec<Job>, done: Vec<Job> }
+    pub struct Job { id: String, title: String, icon: String, working: bool, question: bool, failed: bool }
+    pub struct Codex { failure: String }
+    pub struct Plans { plans: Vec<Plan>, rings: Vec<Ring> }
+    pub struct Plan { title: String, icon: String, limits: Vec<Limit>, failure: String }
+    pub struct Limit { title: String, percent: f32, left: String }
+    pub struct Ring { title: String, icon: String, percent: f32 }
+    pub struct Gaze { x: f32, y: f32 }
 }
 
 impl Data {
+    pub fn state(&self) -> &str { if self.lupa.bar.is_empty() { &self.opencode.state } else { &self.lupa.bar } }
     pub fn settled(&self) -> bool { self.settings.icon_size > 0.0 }
     pub fn volume(&self) -> Option<&Sound> { self.audio.nodes.iter().find(|n| n.id == self.audio.sink) }
     pub fn window(&self) -> Option<&str> { self.windows.list.iter().find(|w| w.focus == 0).map(|w| w.address.as_str()) }

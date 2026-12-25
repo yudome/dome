@@ -62,7 +62,7 @@ fn media(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
         .child(Box::column().gap(space::MEDIA_LINE).child(title).children((!by.is_empty()).then(|| Box::row().height(size::LABEL).child(words(&by).style(text::LABEL)))));
     if m.known {
         page = page.child(panel::pair(size::LABEL, panel::label(m.elapsed.as_str()), &m.total))
-            .child(Box::row().height(size::MEDIA_BAR).color(color::DIM).child(Box::row().height(size::MEDIA_BAR).width_share(m.percent / 100.0).color(color::TEXT)));
+            .child(panel::meter(m.percent / 100.0, color::TEXT));
     }
     if !m.name.is_empty() {
         let play = button(if m.playing { &set.icon_pause } else { &set.icon_play }, "Play", "playPause");

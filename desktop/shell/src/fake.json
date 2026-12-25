@@ -267,7 +267,30 @@
     "iconUser": "",
     "iconEye": "",
     "iconEyeOff": "",
-    "iconMonitor": ""
+    "iconMonitor": "",
+    "agentPanelWidth": 300,
+    "agentFaceSize": 44,
+    "agentRingSize": 32,
+    "agentRingGap": 12,
+    "agentRingWidth": 3,
+    "agentRingAlarmPercent": 90,
+    "agentPanelTitle": "Agent",
+    "agentTasksTitle": "Tasks",
+    "agentPlanTitle": "Subscription",
+    "agentDoneTitle": "Done",
+    "agentWorkingText": "Working",
+    "agentBlockedText": "a session needs attention",
+    "agentErrorText": "Error",
+    "agentIdleText": "Idle",
+    "agentIconClose": "",
+    "agentIconDone": "",
+    "agentIconQuestion": "?",
+    "lupaListening": "listening",
+    "lupaThinking": "thinking",
+    "lupaDone": "done",
+    "lupaControlling": "using the computer",
+    "iconClose": "",
+    "yellow": "#e0b24f"
   },
   "bar": {
     "position": "top",
@@ -1717,7 +1740,53 @@
     "look": {}
   },
   "opencode": {
-    "state": "idle"
+    "state": "working",
+    "detail": "",
+    "usageError": "",
+    "working": [
+      {
+        "id": "a",
+        "title": "Fix the login page",
+        "icon": "claude",
+        "working": true,
+        "question": false,
+        "failed": false
+      },
+      {
+        "id": "b",
+        "title": "Which database should this use",
+        "icon": "openai",
+        "working": false,
+        "question": true,
+        "failed": false
+      },
+      {
+        "id": "c",
+        "title": "Write the release notes",
+        "icon": "",
+        "working": false,
+        "question": false,
+        "failed": true
+      },
+      {
+        "id": "d",
+        "title": "A fourth session",
+        "icon": "opencode",
+        "working": true,
+        "question": false,
+        "failed": false
+      }
+    ],
+    "done": [
+      {
+        "id": "e",
+        "title": "Clean up the tests",
+        "icon": "claude",
+        "working": false,
+        "question": false,
+        "failed": false
+      }
+    ]
   },
   "screen": {
     "border": {
@@ -2214,5 +2283,40 @@
         "actions": []
       }
     ]
-  }
+  },
+  "subscriptions": {
+    "plans": [
+      {
+        "title": "Claude Max",
+        "icon": "claude",
+        "failure": "",
+        "limits": [
+          {
+            "title": "5 hours",
+            "percent": 42.4,
+            "left": "3h"
+          },
+          {
+            "title": "Weekly",
+            "percent": 93,
+            "left": "4d"
+          }
+        ]
+      },
+      {
+        "title": "OpenCode Go",
+        "icon": "opencode",
+        "failure": "Could not read the plan",
+        "limits": []
+      }
+    ],
+    "rings": [
+      {
+        "title": "Claude Max",
+        "icon": "claude",
+        "percent": 93
+      }
+    ]
+  },
+  "agentName": "Helper"
 }

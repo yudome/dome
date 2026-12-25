@@ -67,6 +67,7 @@ dial-day = "#7cc4f0"
 urgent = "#e05252"
 track = "#2f2f2f"
 online = "#7bd88f"
+warn = "#e0b24f"
 level-0 = "#1f1f1f"
 level-1 = "#2b4a32"
 level-2 = "#3f7a4c"
@@ -129,6 +130,16 @@ chip = 16
 dns = 8
 spot = 8
 eye = 20
+agent-face = 12
+agent-tabs = 10
+agent-work = 8
+agent-title = 4
+agent-gap = 6
+agent-row = 2
+agent-spin = 5
+ring-gap = 12
+limit-gap = 8
+limit-far = 10
 contrib = 3
 github = 6
 hint = 5
@@ -238,6 +249,22 @@ switch = 44
 ip = 126
 mask = 34
 copied = 51
+agent = 336
+agent-face = 44
+agent-line = 20
+agent-list = 66
+agent-sign = 12
+agent-mark = 15
+agent-close = 22
+agent-cross = 12
+ring = 32
+ring-mark = 16
+plan-mark = 18
+limit-name = 68
+limit-share = 34
+limit-left = 26
+tab-under = 2
+hair = 1
 notes-room = 240
 note = 48
 note-line = 18
@@ -280,6 +307,7 @@ note = { size = 14, weight = 400, line = 1.2857 }
 headline = { size = 18, weight = 400 }
 
 [new.line]
+ring = 3
 art = 1
 day = 1
 
@@ -300,10 +328,12 @@ needle = { ms = 450, curve = [0.5, 1, 0.89, 1] }
 toast = { ms = 400, curve = [0.65, 0, 0.35, 1] }
 step = { ms = 120, curve = [0.33, 1, 0.68, 1] }
 letters = { ms = 80 }
+spin = { ms = 90 }
 
 [new.effect]
 graph = "effects/graph.wgsl"
 gauge = "effects/gauge.wgsl"
+ring = "effects/ring.wgsl"
 river = "effects/river.wgsl"
 dial = "effects/dial.wgsl"
 scale = "effects/scale.wgsl"

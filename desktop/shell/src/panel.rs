@@ -34,6 +34,10 @@ pub fn page(title: &str, total: &str, detail: &str) -> Box<Dome> {
     if detail.is_empty() { page } else { page.child(inset(Box::row().height(size::LABEL).child(label(detail)))) }
 }
 
+pub fn meter(share: f32, ink: Color) -> Box<Dome> {
+    Box::row().fill_width().height(size::MEDIA_BAR).color(color::DIM).child(Box::row().height(size::MEDIA_BAR).width_share(share.clamp(0.0, 1.0)).color(ink))
+}
+
 pub fn band(title: &str) -> Node<Dome> {
     Box::row().fill_width().height(size::BAND).center().color(color::RAISED).child(label(title)).into()
 }

@@ -1,4 +1,4 @@
-use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, tail, space, system, text, weather};
+use crate::{Dome, agent, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, tail, space, system, text, weather};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -56,7 +56,7 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
                 slot("Power", if way == 0.0 || here.covered { flow.values([0.0; 4]) } else { flow.beat(motion::FLOW) }).opens(&power::POWER).into()
             }
         },
-        "agent" => slot("Lupa", Face::new(&s.face, &skin(s)).paused(here.covered).width(size::FACE).height(size::ICON)).into(),
+        "agent" => slot("Lupa", Face::new(&s.face, &skin(s)).paused(here.covered).width(size::FACE).height(size::ICON)).opens(&agent::AGENT).into(),
         "tray" => tray(s, here),
         "spacer" => Box::row().width(size::UNIT.times(if e.size > 0.0 { e.size as u16 } else { 12 })).into(),
         _ => return None,
@@ -79,7 +79,7 @@ fn network(s: &Dome) -> &str {
     }
 }
 
-fn skin(s: &Dome) -> Skin {
+pub fn skin(s: &Dome) -> Skin {
     let look = &s.live.data.lupa.look;
     let own = Skin::default();
     Skin { top: rgb(&look.top).unwrap_or(own.top), low: rgb(&look.low).unwrap_or(own.low), spot: rgb(&look.spot).unwrap_or(own.spot), dark: rgb(&look.dark).unwrap_or(own.dark), tint: rgb(&look.say).filter(|_| look.tinted) }
