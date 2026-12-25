@@ -10,6 +10,10 @@ function run(root, dir)
 		return true
 	end
 	local files = table.join(os.files(path.join(dir, "**", "*.qml")), os.files(path.join(dir, "lockscreen", "*.qml")))
+	if os.execv(lint, table.join({ "-I", imports }, files), { try = true, stdout = os.nuldev(), stderr = os.nuldev() }) == 0 then
+		print("qmllint clean")
+		return true
+	end
 	for _, file in ipairs(files) do
 		local command = string.format("'%s' -I '%s' '%s' >/dev/null 2>&1; echo $?", lint, imports, file)
 		local out = os.iorunv("sh", { "-c", command })
