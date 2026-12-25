@@ -65,6 +65,7 @@ dial-cream = "#f7e3a1"
 noon = "#fdf3cf"
 dial-day = "#7cc4f0"
 urgent = "#e05252"
+track = "#2f2f2f"
 level-0 = "#1f1f1f"
 level-1 = "#2b4a32"
 level-2 = "#3f7a4c"
@@ -120,6 +121,12 @@ note-pad = 3
 note-gap = 13
 note-top = 5
 note-rows = 2
+net-row = 3
+speed = 1
+rates = 6
+chip = 16
+dns = 8
+spot = 8
 contrib = 3
 github = 6
 hint = 5
@@ -209,6 +216,15 @@ forecast-sign = 37
 forecast-glyph = 30
 region = 188
 notes = 392
+network = 298
+net-list = 204
+waves = 40
+gauge = 160
+speed = 45
+unit-word = 15
+speed-arrow = 21
+chip = 30
+spot = 22
 notes-room = 240
 note = 48
 note-line = 18
@@ -245,6 +261,8 @@ stat-value = { size = 19, weight = 400 }
 forecast = { size = 17, weight = 400 }
 forecast-day = { size = 12, weight = 400 }
 region = { size = 12, weight = 400 }
+speed = { size = 36, weight = 400 }
+speed-arrow = { size = 16, weight = 400 }
 note = { size = 14, weight = 400, line = 1.2857 }
 headline = { size = 18, weight = 400 }
 
@@ -265,12 +283,14 @@ flow = { ms = 40 }
 toggle = { ms = 160, curve = [0, 0, 1, 1] }
 settle-on = { ms = 160, curve = [0.33, 1, 0.68, 1] }
 half = { ms = 80, curve = [0.33, 1, 0.68, 1] }
+needle = { ms = 450, curve = [0.5, 1, 0.89, 1] }
 toast = { ms = 400, curve = [0.65, 0, 0.35, 1] }
 step = { ms = 120, curve = [0.33, 1, 0.68, 1] }
 letters = { ms = 80 }
 
 [new.effect]
 graph = "effects/graph.wgsl"
+gauge = "effects/gauge.wgsl"
 river = "effects/river.wgsl"
 dial = "effects/dial.wgsl"
 scale = "effects/scale.wgsl"

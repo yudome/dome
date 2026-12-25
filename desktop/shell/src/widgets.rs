@@ -1,4 +1,4 @@
-use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, notes, power, size, sound, space, system, text, weather};
+use crate::{Dome, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, space, system, text, weather};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -41,7 +41,7 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
         "cpu" => stat("Processor", &set.icon_cpu, plain, here).opens(&system::CPU).into(),
         "memory" => stat("Memory", &set.icon_memory, plain, here).opens(&system::MEMORY).into(),
         "media" => stat("Media", &set.icon_app, plain, here).opens(&media::MEDIA).into(),
-        "network" => stat("Network", network(s), plain, here).into(),
+        "network" => stat("Network", network(s), plain, here).opens(&net::NETWORK).into(),
         "volume" => {
             let level = d.volume().map_or(0.0, |v| v.volume * 100.0);
             stat("Volume", if level >= 67.0 { &set.icon_volume_high } else if level >= 34.0 { &set.icon_volume_mid } else { &set.icon_volume_low }, plain, here).opens(&sound::VOLUME).into()
@@ -73,7 +73,7 @@ pub fn draw(s: &Dome, e: &Entry, here: &Here) -> Option<Node<Dome>> {
 fn network(s: &Dome) -> &str {
     let (net, set) = (&s.live.data.network, &s.live.data.settings);
     match net.kind.as_str() {
-        "wifi" => match net.bars { 0 | 1 => &set.icon_wifi1, 2 => &set.icon_wifi2, 3 => &set.icon_wifi3, _ => &set.icon_wifi4 },
+        "wifi" => net::bars(set, net.bars),
         kind if net.has_wifi && (!net.connected || kind.is_empty()) => &set.icon_wifi_off,
         _ => &set.icon_ethernet,
     }

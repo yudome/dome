@@ -48,6 +48,48 @@ pub fn processes(s: &Dome, all: &[Process], most: usize) -> impl Iterator<Item =
     })
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Tone { pub picked: bool, pub on: bool, pub dim: bool }
+
+pub fn stripe(name: &str, picked: bool, inside: Box<Dome>) -> Press<Dome> {
+    let over = if picked { color::PICKED } else { color::HOVER };
+    Press::new(name, inside.height(size::BAND).pad_x(space::ROW_INSET).gap(space::LIST_GAP).color(if picked { color::PICKED } else { color::CLEAR })).hover_color(over).held_color(over).motion(motion::TOGGLE).pointer_only()
+}
+
+pub fn row(name: &str, glyph: &str, tone: Tone, tail: impl IntoIterator<Item = Node<Dome>>) -> Press<Dome> {
+    let ink = if tone.dim && !tone.picked { color::MUTED } else { color::TEXT };
+    let (back, sign) = if tone.on { (color::TEXT, color::SURFACE) } else { (color::CLEAR, ink) };
+    let lead = Box::row().center().square(size::LEAD).color(back).child(Icon::glyph(glyph).size(size::GLYPH).color(sign));
+    stripe(name, tone.picked, Box::row().fill_width().child(lead).child(label(name).color(ink).grow()).children(tail))
+}
+
+pub fn chip(name: &str, glyph: &str, on: bool, over: bool) -> Press<Dome> {
+    let ink = if on || over { color::TEXT } else { color::MUTED };
+    Press::new(name, Box::row().center().square(size::PILL).color(if on { color::HOVER } else { color::CLEAR }).child(Icon::glyph(glyph).size(size::GLYPH).color(ink))).hover_color(color::PICKED).held_color(color::PICKED).motion(motion::TOGGLE).pointer_only()
+}
+
+pub fn button(name: &str, words: &str, picked: bool) -> Press<Dome> {
+    Press::new(name, Box::row().center().height(size::CHIP).pad_x(space::CHIP).color(if picked { color::HOVER } else { color::RAISED }).child(label(words))).hover_color(color::TRACK).held_color(color::TRACK).motion(motion::TOGGLE).pointer_only()
+}
+
+pub fn spot(name: &str, line: Box<Dome>, words: &str, picked: bool) -> Press<Dome> {
+    let word = Box::row().height(size::SPOT).pad_left(space::SPOT).color(if picked { color::HOVER } else { color::CLEAR }).motion(motion::HALF).key(format!("spot {name}")).child(value(words));
+    Press::bare(name, line.child(Box::row().grow().along(Place::End).child(word)))
+}
+
+pub fn pill(s: &Dome, id: &'static str, slots: &[(&String, &str)], now: usize, pick: fn(&mut Dome, usize)) -> Box<Dome> {
+    let count = slots.len() as u16;
+    let slots = slots.iter().enumerate().map(|(i, (sign, name))| {
+        let tone = if i == now { color::PILL_INK } else if s.slot == Some((id, i)) { color::TEXT } else { color::PILL_FADED };
+        let hover = if i == now { color::CLEAR } else { color::PICKED };
+        Press::new(*name, Box::row().center().square(size::PILL_KNOB).child(Icon::glyph(sign.as_str()).size(size::PILL_GLYPH).color(tone))).hover_color(hover).held_color(hover).motion(motion::TOGGLE).pointer_only().key(format!("{id} {i}"))
+            .on_hover(move |s: &mut Dome, on, _| if on { s.slot = Some((id, i)) } else if s.slot == Some((id, i)) { s.slot = None })
+            .on_press(move |s: &mut Dome, _| pick(s, i))
+    });
+    let knob = Box::row().fill().child(Box::row().width(size::PILL_KNOB.times(now as u16))).child(Box::row().square(size::PILL_KNOB).color(color::TEXT).motion(motion::SETTLE_ON).key(format!("{id} knob")));
+    Box::row().height(size::PILL).pad_x(space::PILL_PAD).color(color::HOVER).child(Box::layers().width(size::PILL_KNOB.times(count)).height(size::PILL_KNOB).child(knob).child(Box::row().fill().children(slots)))
+}
+
 pub fn sign(name: &str, glyph: &str, room: Size, size: Size, ink: Color, shown: bool) -> Press<Dome> {
     let icon = Icon::glyph(glyph).size(size).color(if shown { ink } else { color::GONE }).motion(motion::POPUP);
     Press::new(name, Box::row().center().square(room).child(icon)).hover_color(color::PICKED).held_color(color::PICKED).motion(motion::TOGGLE).pointer_only().key(name)

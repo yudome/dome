@@ -1,5 +1,5 @@
 use crate::{Dome, color, data::Data, effect, look::step, motion, panel, size, space, text};
-use kit::{Act, Box, Icon, Key, Node, Part, Popup, Press, Shader, Slider, Stroke, Text, Ui};
+use kit::{Act, Box, Icon, Key, Node, Part, Popup, Shader, Slider, Stroke, Text, Ui};
 use source::json;
 
 pub const POWER: Popup<Dome> = panel::popup("power", power, size::POWER).on_key(keys).on_show(|s, _, _| s.scale = Scale::default());
@@ -7,7 +7,7 @@ pub const POWER: Popup<Dome> = panel::popup("power", power, size::POWER).on_key(
 const MODES: [&str; 3] = ["off", "auto", "on"];
 
 #[derive(Default)]
-pub struct Scale { drag: Option<usize>, held: Option<(usize, String)>, over: bool, engaged: bool, slot: Option<usize> }
+pub struct Scale { drag: Option<usize>, held: Option<(usize, String)>, over: bool, engaged: bool }
 
 fn hash(a: f32, b: f32, c: f32) -> f32 {
     let h = (f64::from(a) * 12.9898 + f64::from(b) * 78.233 + f64::from(c) * 37.719).sin() * 43_758.545_3;
@@ -71,20 +71,6 @@ fn govern(s: &Dome) -> Node<Dome> {
         }).height(size::SCALE).key("governor").into()
 }
 
-fn pill(s: &Dome, now: usize) -> Box<Dome> {
-    let set = &s.live.data.settings;
-    let signs = [&set.icon_awake_off, &set.icon_awake_auto, &set.icon_awake_on];
-    let slots = signs.into_iter().zip(names(s)).enumerate().map(|(i, (sign, name))| {
-        let tone = if i == now { color::PILL_INK } else if s.scale.slot == Some(i) { color::TEXT } else { color::PILL_FADED };
-        let hover = if i == now { color::CLEAR } else { color::PICKED };
-        Press::new(name, Box::row().center().square(size::PILL_KNOB).child(Icon::glyph(sign.as_str()).size(size::PILL_GLYPH).color(tone))).hover_color(hover).held_color(hover).motion(motion::TOGGLE).pointer_only().key(format!("awake {i}"))
-            .on_hover(move |s: &mut Dome, on, _| if on { s.scale.slot = Some(i) } else if s.scale.slot == Some(i) { s.scale.slot = None })
-            .on_press(move |s: &mut Dome, _| stay(s, MODES[i]))
-    });
-    let knob = Box::row().fill().child(Box::row().width(size::PILL_KNOB.times(now as u16))).child(Box::row().square(size::PILL_KNOB).color(color::TEXT).motion(motion::SETTLE_ON).key("awake knob"));
-    Box::row().height(size::PILL).pad_x(space::PILL_PAD).color(color::HOVER).child(Box::layers().width(size::PILL_KNOB.times(3)).height(size::PILL_KNOB).child(knob).child(Box::row().fill().children(slots)))
-}
-
 fn names(s: &Dome) -> [&str; 3] { let set = &s.live.data.settings; [&set.power_awake_off, &set.power_awake_auto, &set.power_awake_on] }
 
 fn power(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
@@ -100,7 +86,7 @@ fn power(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     });
     let awake = Box::row().height(size::AWAKE).gap(space::PAIR)
         .child(Box::row().grow().gap(space::AWAKE_GAP).child(Box::row().center().square(size::AWAKE_ICON).child(Icon::glyph(set.icon_awake.as_str()).size(size::AWAKE_ICON).color(ink))).child(panel::label(names(s)[now]).color(ink).grow()))
-        .child(pill(s, now));
+        .child(panel::pill(s, "awake", &[(&set.icon_awake_off, names(s)[0]), (&set.icon_awake_auto, names(s)[1]), (&set.icon_awake_on, names(s)[2])], now, |s, i| stay(s, MODES[i])));
     panel::page(&set.power_governor_title, if total.is_empty() { "0%" } else { total }, "").children(river)
         .child(panel::inset(govern(s))).child(panel::inset(Box::row().height(size::UNIT).color(color::DIM))).child(panel::inset(awake)).into()
 }

@@ -30,6 +30,8 @@ source::data! {
         red: String, hints: bool, popup_slide_ms: f32, app_title_size: f32, icon_up: String, icon_down: String, icon_right: String,
         notify_scale: f32, notify_width: f32, notify_padding: f32, notify_row_height: f32, notify_row_padding: f32, notify_slot: f32, notify_slot_gap: f32, notify_bell_size: f32, notify_app_font_size: f32, notify_visible_rows: usize, notify_gone_opacity: f32, notify_empty: String, notify_timeout: u64, notify_dismiss_key: String, notify_clear_key: String,
         contrib_weeks: usize, contrib_cell: f32, contrib_gap: f32, contrib_tooltip_width: f32, contrib_avatar: f32, contrib_refresh_hint: String, contrib_fetch_hint: String, contrib_empty: String,
+        network_title: String, network_graph_height: f32, network_graph_gap: f32, network_tooltip_width: f32, network_row_gap: f32, network_speed_cancel_key: String, network_speed_none: String, network_speed_unit: String, network_speed_testing_down: String, network_speed_testing_up: String, network_wired_nothing: String, network_password_hint: String, network_idle: String, network_dropdown_rows: f32, network_wifi_label: String, network_ethernet_label: String, network_wifi_idle: String, network_wifi_connecting: String, network_other_label: String, network_wifi_off: String, icon_lock: String,
+        speed_gauge_size: f32, speed_ring_segs: f32, speed_ring_width: f32, speed_ring_gap: f32, speed_value_size: f32, speed_arrow_size: f32, speed_needle_base: f32, speed_needle_ms: f32, speed_needle_len: f32, speed_needle_width: f32, app_gap: f32, app_chip_height: f32,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
@@ -62,7 +64,12 @@ source::data! {
     pub struct Shade { enabled: bool, range: f32, color: String, offset_y: f32, alpha: f32 }
     pub struct Awake { mode: String }
     pub struct Battery { present: bool, pct: f32, charging: bool, state: String, watts: f32 }
-    pub struct Network { kind: String, connected: bool, bars: u8, has_wifi: bool }
+    pub struct Network { kind: String, connected: bool, bars: u8, has_wifi: bool, radio: Option<bool>, down_text: String, up_text: String, graph: Waves, details: Vec<Detail>, dns: String, dns_pending: bool, dns_error: String, wifi_known: Vec<Wifi>, wifi_other: Vec<Wifi>, ethernet: Option<Adapter>, wifi_adapter: Option<Adapter>, wifi_bars: u8, wifi_pending: String, wifi_error: String, wifi_ask: String, speed: Speed }
+    pub struct Waves { up: Vec<u8>, down: Vec<u8> }
+    pub struct Detail { label: String, text: String }
+    pub struct Wifi { ssid: String, bars: u8, locked: bool, in_use: bool }
+    pub struct Adapter { connection: String, connected: bool, active: bool }
+    pub struct Speed { stage: String, live: f32, down: f32, up: f32, text: String, down_text: String, up_text: String, ceiling: f32 }
     pub struct Audio { sink: i64, tick: i64, nodes: Vec<Sound>, sinks: Vec<Sink>, streams: Vec<i64> }
     pub struct Sound { id: i64, name: String, description: String, icon: String, volume: f32, mute: bool, muted: bool, is_stream: bool, is_sink: bool, is_default: bool }
     pub struct Sink { id: i64 }

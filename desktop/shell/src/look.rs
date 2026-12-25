@@ -92,6 +92,7 @@ selection = "{selection}"
 selected = "{selected}"
 muted = "{muted}"
 urgent = "{urgent}"
+track = "{track}"
 level-0 = "{level_0}"
 level-1 = "{level_1}"
 level-2 = "{level_2}"
@@ -202,7 +203,19 @@ contrib-step = {contrib_step}
 avatar = {avatar}
 avatar-sign = {avatar_sign}
 caption = {caption}
+network = {network}
+net-list = {net_list}
+waves = {waves}
+gauge = {gauge}
+speed = {speed}
+unit-word = {unit_word}
+speed-arrow = {speed_arrow}
+chip = {chip}
+spot = {spot}
 [space]
+net-row = {net_row}
+rates = {rates}
+chip = {chip_pad}
 notes = {gaps}
 note-side = {note_side}
 note-pad = {note_pad}
@@ -274,6 +287,8 @@ forecast = {{ size = {forecast_size}, weight = 400 }}
 forecast-day = {{ size = {forecast_day_size}, weight = 400 }}
 region = {{ size = {region_size}, weight = 400 }}
 caption = {{ size = {region_size}, weight = 400 }}
+speed = {{ size = {speed_size}, weight = 400 }}
+speed-arrow = {{ size = {speed_arrow_size}, weight = 400 }}
 note = {{ size = {note_size}, weight = 400, line = {note_step} }}
 headline = {{ size = {headline_size}, weight = 400 }}
 [motion]
@@ -288,6 +303,7 @@ wave = {{ ms = {wave} }}
 toggle = {{ ms = {toggle}, curve = [0, 0, 1, 1] }}
 half = {{ ms = {half}, curve = [0.33, 1, 0.68, 1] }}
 toast = {{ ms = {toast}, curve = [0.65, 0, 0.35, 1] }}
+needle = {{ ms = {needle}, curve = [0.5, 1, 0.89, 1] }}
 settle-on = {{ ms = {toggle}, curve = [0.33, 1, 0.68, 1] }}
 step = {{ ms = {step}, curve = [0.33, 1, 0.68, 1] }}
 letters = {{ ms = {tick} }}
@@ -319,6 +335,8 @@ letters = {{ ms = {tick} }}
         note_words = s.notify_width - 2.0 * (s.notify_row_padding + s.notify_slot_gap) - s.notify_slot - step(headline), note_more = step(headline).ceil(), note_cut = s.font_size + s.notify_padding, headline = headline_high, headline_size = headline, bell = s.notify_bell_size, empty = s.app_title_size, note_size = s.notify_app_font_size, note_step = note_line / s.notify_app_font_size,
         gaps = s.gaps_in, note_side = s.notify_padding + s.notify_row_padding, note_pad = s.notify_row_padding, note_gap = s.notify_slot_gap, note_top = ((s.notify_row_height - s.notify_slot) / 2.0 - s.notify_row_padding).max(0.0), half = (s.toggle_ms / 2.0).round(), toast = s.popup_slide_ms,
         github = s.contrib_tooltip_width + around, contrib = s.contrib_cell, contrib_step = s.contrib_cell + s.contrib_gap, contrib_gap = s.contrib_gap, avatar = s.contrib_avatar, avatar_sign = (s.contrib_avatar * 0.6).round(), caption = tight(s.app_caption_size), hint = (s.app_caption_size * 0.4).round(),
+        track = s.network_idle, network = s.network_tooltip_width + around, net_list = s.network_dropdown_rows * (s.row_height + s.network_row_gap) + 2.0 * s.row_inset, waves = s.network_graph_height, gauge = s.speed_gauge_size, speed = tight(s.speed_value_size), unit_word = tight(s.app_caption_size), speed_arrow = tall(s.speed_arrow_size), chip = s.app_chip_height,
+        net_row = s.network_row_gap, spot = label + 4.0, rates = s.network_graph_gap * 3.0, chip_pad = s.app_gap, speed_size = s.speed_value_size, speed_arrow_size = s.speed_arrow_size, needle = s.speed_needle_ms,
         face = (s.icon_size / FACE).ceil(),
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)
 }
