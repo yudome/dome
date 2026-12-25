@@ -1,7 +1,0 @@
-{
-  "name": "workspaces",
-  "daemon": "workspaces",
-  "widget": "Workspaces",
-  "glyph": "workspaces",
-  "description": "Hyprland workspaces"
-}

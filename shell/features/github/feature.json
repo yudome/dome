@@ -1,8 +1,0 @@
-{
-  "name": "github",
-  "daemon": "github",
-  "widget": "ContribStat",
-  "panel": "GithubGrid",
-  "glyph": "github",
-  "description": "GitHub contribution graph"
-}

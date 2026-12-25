@@ -1,8 +1,0 @@
-{
-  "name": "network",
-  "daemon": "network",
-  "widget": "NetworkStat",
-  "panel": "NetworkMonitor",
-  "glyph": "ethernet",
-  "description": "Connection, Wi-Fi and speed test"
-}

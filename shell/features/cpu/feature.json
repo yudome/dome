@@ -1,8 +1,0 @@
-{
-  "name": "cpu",
-  "daemon": "system",
-  "widget": "CpuStat",
-  "panel": "CpuMonitor",
-  "glyph": "cpu",
-  "description": "Processor load"
-}
