@@ -101,6 +101,7 @@ target("lupa-agent")
 
 local app_dir = path.join(os.scriptdir(), "app")
 local app_out = path.join(os.scriptdir(), "build", "app")
+local app_bundle = path.join(app_out, "Lupa.app")
 
 target("lupa-app")
 	set_kind("phony")
@@ -112,9 +113,36 @@ target("lupa-app")
 			print("skipped lupa-app: cargo is not installed")
 			return
 		end
-		os.execv("cargo", { "build", "--release", "--locked" }, { curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } })
+		local opts = { curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } }
+		os.execv("cargo", { "build", "--release", "--locked" }, opts)
+		if not is_host("macosx") then return end
+		os.execv("cargo", { "build", "--locked" }, opts)
+		local icons = path.join(app_out, "lupa.iconset")
+		local contents = path.join(app_bundle, "Contents")
+		os.tryrm(app_bundle)
+		os.tryrm(icons)
+		os.mkdir(icons)
+		os.mkdir(path.join(contents, "Resources"))
+		for _, size in ipairs({ 16, 32, 128, 256, 512 }) do
+			for scale = 1, 2 do
+				local png = path.join(icons, string.format("icon_%dx%d%s.png", size, size, scale == 2 and "@2x" or ""))
+				os.runv(path.join(app_out, "debug", "lupa-app"), { "--scene", "icon-mac", "--settle", "--size", size .. "x" .. size, "--scale", tostring(scale), "--snap", png })
+			end
+		end
+		os.execv("iconutil", { "-c", "icns", "-o", path.join(contents, "Resources", "lupa.icns"), icons })
+		os.cp(path.join(app_dir, "Info.plist"), path.join(contents, "Info.plist"))
+		os.cp(path.join(app_out, "release", "lupa-app"), path.join(contents, "MacOS", "lupa-app"))
+		os.execv("codesign", { "--force", "--sign", "-", app_bundle })
 	end)
 	on_install(function (target_)
+		if is_host("macosx") then
+			local place = path.join(os.getenv("HOME"), "Applications", "Lupa.app")
+			if os.isdir(app_bundle) then
+				os.tryrm(place)
+				os.cp(app_bundle, place)
+			end
+			return
+		end
 		local binary = path.join(app_out, "release", "lupa-app")
 		if os.isfile(binary) then
 			os.mkdir(target_:installdir("bin"))

@@ -104,7 +104,7 @@ lupa pair off           # close the address
 
 Only hashes of keys are kept, in the state directory (0600). The tunnel is open from the first `lupa pair` until `lupa pair off`. The app on this computer pairs itself with `lupa-server code` and uses no tunnel.
 
-The chat app is in `../app`: `cargo test` and `cargo run` there, `./mac.sh` for `target/Lupa.app`. `target/debug/lupa-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window. `cargo test -- --ignored` goes through a real tunnel and removes it. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
+The chat app is in `../app`: `cargo test` and `cargo run` there, `xmake build lupa-app` for the app itself (`build/app/Lupa.app` on a Mac, which `xmake install lupa-app` puts in `~/Applications`). `target/debug/lupa-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window. `cargo test -- --ignored` goes through a real tunnel and removes it. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
 
 One JSON object per line. The first line is `{"pair":{"code","name"}}` or `{"key"}`; the answer is `{"hello":{"id","computer","key"?}}` (the key only when pairing) or `{"error"}` and the end. After that:
 
