@@ -122,6 +122,7 @@ mod tests {
     fn a_press_opens_the_shot() {
         let mut s = stage();
         let (x, y) = s.middle("shot").unwrap();
+        assert!(s.catches(x, y) && !s.catches(x - 300.0, y), "only the shot takes the mouse, the rest goes to the window below");
         s.press_at(x, y);
         assert!(!s.is_open(THUMB.id()));
     }

@@ -93,6 +93,7 @@ impl<S: 'static> Stage<S> {
     pub fn still(&self) -> bool { !self.run.animating() }
     pub fn rect(&self, key: &str) -> Option<[f32; 4]> { self.run.presented(key).map(|(r, _)| r) }
     pub fn middle(&self, key: &str) -> Option<(f32, f32)> { self.run.find(key) }
+    pub fn catches(&self, x: f32, y: f32) -> bool { self.run.hit_regions().iter().any(|[l, t, r, b]| (*l..*r).contains(&x) && (*t..*b).contains(&y)) }
     pub fn move_to(&mut self, x: f32, y: f32) { self.run.pointer_move(x, y); self.settle() }
     pub fn hold(&mut self, x: f32, y: f32) { self.run.pointer_down(x, y); self.settle() }
     pub fn release(&mut self, x: f32, y: f32) { self.run.pointer_up(x, y); self.settle() }
