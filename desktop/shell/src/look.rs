@@ -1,4 +1,4 @@
-use crate::data::{Data, Entry};
+use crate::data::{Data, Entry, Settings};
 
 const ADVANCE: f32 = 0.6;
 const LINE: f32 = 1.252;
@@ -28,6 +28,11 @@ fn tight(font: f32) -> f32 { (font * TIGHT).ceil() }
 pub fn tall(font: f32) -> f32 { (font * LINE).ceil() }
 
 pub fn high(font: f32) -> f32 { (font * 0.8).ceil() + 1.0 }
+
+pub fn launch_row(s: &Settings) -> f32 {
+    let size = s.launcher_spotlight_font_size;
+    ((size * 1.4).round() + 12.0).max((size * 1.2).round() + (size * 0.72 * 1.2).round() + 6.0)
+}
 
 pub fn theme(d: &Data) -> String {
     let s = &d.settings;
@@ -59,11 +64,17 @@ pub fn theme(d: &Data) -> String {
     let hero_top = (2.0 * (base - s.weather_hero_temp_size * CAP / 2.0) - hero).max(0.0).round();
     let sign = s.weather_hero_glyph_size * SIGN;
     let stats = s.weather_card_width - s.weather_hero_glyph_size * SIGN_ROOM - 2.0 * s.weather_card_gap - step(s.weather_hero_temp_size) * 3.0 - step(s.weather_hero_unit_size) * 2.0;
+    let edges = 2.0 * (frame.width + frame.strip.width);
+    let (launch, launch_row) = (s.launcher_spotlight_font_size, launch_row(s));
+    let (launch_icon, launch_small, launch_caption) = ((launch * 1.4).round(), (launch * 0.72).round(), (launch * 2.4).round());
+    let launch_tile = ((s.launcher_rows as f32 * launch_row - launch_caption) * 0.82).round().max(1.0);
+    let launch_side = (s.launcher_spotlight_width - edges - 2.0 * s.launcher_padding - s.launcher_gap) / 2.0;
     format!(r#"[font]
 sans = {font}
 mono = {font}
 icon = {font}
 [color]
+launch-hint = "{launch_shade}"
 background = "{surface}"
 surface = "{surface}"
 text = "{text}"
@@ -105,9 +116,42 @@ frame-top = "{frame_top}"
 frame-bottom = "{frame_bottom}"
 frame-edge = "{strip}"
 [alpha]
+tile = {tile_dim}
 disabled = {disabled}
 past = {past}
 [size]
+launch = {launch}
+launch-wide = {launch_wide}
+launch-grid = {launch_grid}
+launch-field = {launch_field}
+launch-row = {launch_row}
+launch-icon = {launch_icon}
+launch-slot = {launch_slot}
+launch-enter = {launch_enter}
+launch-alt = {launch_alt}
+launch-face = {launch_face}
+launch-list = {launch_list}
+launch-clip = {launch_clip}
+launch-tile = {launch_tile}
+launch-tile-high = {launch_tile_high}
+launch-band = {launch_band}
+launch-caption = {launch_caption}
+launch-mark = {launch_mark}
+launch-mark-box = {launch_mark_box}
+launch-tick = {launch_tick}
+launch-chip = {launch_chip}
+launch-chip-high = {launch_chip_high}
+launch-swatch = {launch_swatch}
+launch-least = {launch_least}
+app-cell = {app_cell}
+app-cell-high = {app_cell_high}
+app-icon = {app_icon}
+app-sign = {app_sign}
+app-label = {app_label}
+switch-cell = {switch_cell}
+switch-lit = {switch_lit}
+switch-icon = {switch_icon}
+switch-name = {switch_name}
 bar = {bar}
 icon = {icon}
 line = {line}
@@ -249,6 +293,14 @@ limit-left = {limit_left}
 tab-under = {tab_under}
 hair = {hair}
 [space]
+launch-pad = {launch_pad}
+launch-gap = {launch_gap}
+launch-text = {launch_text}
+launch-far = {launch_far}
+launch-line = {launch_line}
+app-top = {app_top}
+switch-gap = {switch_gap}
+tile-pad = {tile_pad}
 eye = {eye}
 agent-face = {gap_agent_face}
 agent-tabs = {gap_agent_tabs}
@@ -315,6 +367,7 @@ panel-pad = {panel_pad}
 panel-gap = {panel_gap}
 pair = {pair}
 [line]
+tile = {tile_line}
 frame = {frame}
 frame-edge = {strip_wide}
 ring = {ring_line}
@@ -323,6 +376,13 @@ day = {day_line}
 [shadow]
 popup = {{ y = {drop}, blur = {blur}, color = "{shade}" }}
 [text]
+launch = {{ size = {launch_size}, weight = 400, line = {launch_line_high} }}
+launch-query = {{ size = {launch_query}, weight = 400, line = {launch_query_high} }}
+launch-small = {{ size = {launch_small}, weight = 400, line = {launch_small_high} }}
+launch-hint = {{ size = {launch_hint}, weight = 400 }}
+launch-sign = {{ size = {launch_icon}, weight = 400 }}
+app = {{ size = {app_size}, weight = 400, line = {app_high} }}
+switch = {{ size = {switch_size}, weight = 400 }}
 value = {{ size = {size}, weight = 400, tabular = true }}
 label = {{ size = {size}, weight = 400 }}
 title = {{ size = {title_size}, weight = 400 }}
@@ -347,6 +407,7 @@ speed-arrow = {{ size = {speed_arrow_size}, weight = 400 }}
 note = {{ size = {note_size}, weight = 400, line = {note_step} }}
 headline = {{ size = {headline_size}, weight = 400 }}
 [motion]
+turn = {{ ms = {slide}, curve = [0.455, 0.03, 0.515, 0.955] }}
 popup = {{ ms = {popup}, curve = [0.33, 1, 0.68, 1] }}
 fade = {{ ms = {fade}, curve = [0.15, 0, 0.1, 1] }}
 slide = {{ ms = {slide}, curve = [0.15, 0, 0.1, 1] }}
@@ -396,6 +457,13 @@ spin = {{ ms = 90 }}
         online = s.tailscale_online, warn = s.yellow, ring_line = s.agent_ring_width, tail = s.tailscale_panel_width + around, portrait = s.tailscale_avatar, portrait_sign = (s.tailscale_avatar * 0.6).round(), login = s.tailscale_login_height, login_all = s.tailscale_login_height + label + 1.5 * s.gaps_in, peer = s.step_bar_dot * 2.0, own = s.app_caption_size, switch = 2.0 * (pill - s.toggle_padding), ip = (15.0 * step(s.font_size)).ceil(), mask = (4.0 * step(s.font_size)).ceil(), copied = (6.0 * step(s.font_size)).ceil(),
         eye = pad + s.gaps_in, net_row = s.network_row_gap, spot = label + 4.0, rates = s.network_graph_gap * 3.0, chip_pad = s.app_gap, speed_size = s.speed_value_size, speed_arrow_size = s.speed_arrow_size, needle = s.speed_needle_ms,
         face = (s.icon_size / FACE).ceil(),
+        launch = s.launcher_spotlight_width - edges, launch_wide = s.wallpaper_picker_width + 2.0 * s.launcher_padding, launch_grid = s.launcher_grid_columns as f32 * s.launcher_grid_cell + 2.0 * s.launcher_padding, launch_field = s.launcher_spotlight_input_height, launch_row = launch_row, launch_icon = launch_icon, launch_slot = launch_icon + 4.0, launch_enter = (launch_icon * 0.75).round(), launch_alt = if s.hints { (4.0 * step((launch * 0.8).round())).floor() } else { 0.0 },
+        launch_face = (s.launcher_spotlight_width * 0.36).round().clamp(120.0, 220.0), launch_list = s.launcher_spotlight_width - edges - s.launcher_padding - s.launcher_gap - launch_side, launch_clip = launch_side,
+        launch_tile = (launch_tile * s.wallpaper_preview_ratio).round(), launch_tile_high = launch_tile, launch_band = (launch_tile * 0.42).round(), launch_caption = launch_caption, launch_mark = s.wallpaper_mark_size, launch_mark_box = s.wallpaper_mark_size + 2.0 * s.launcher_gap, launch_tick = 2.0 * s.wallpaper_mark_size, launch_chip = (launch_row * 1.6).round(), launch_chip_high = (launch_row * 0.64).round(), launch_swatch = (launch_row * 0.5).round(), launch_least = 8.0,
+        app_cell = s.launcher_grid_cell, app_cell_high = s.launcher_grid_cell_height, app_icon = s.launcher_grid_icon_size, app_sign = (s.launcher_grid_icon_size * 0.75).round(), app_label = s.launcher_grid_cell - s.launcher_text_gap, switch_cell = s.windows_grid_cell, switch_lit = s.windows_highlight_size, switch_icon = s.windows_icon_size, switch_name = (s.windows_title_size * 1.35).ceil(),
+        launch_pad = s.launcher_padding, launch_gap = s.launcher_gap, launch_text = s.launcher_text_gap, launch_far = 2.0 * s.launcher_padding, launch_line = 2.0, app_top = 2.0 * s.launcher_gap, switch_gap = s.windows_label_gap, tile_pad = s.wallpaper_picker_padding,
+        launch_size = launch, launch_query = s.launcher_spotlight_query_size, launch_small = launch_small, launch_line_high = tall(launch) / launch, launch_query_high = tall(s.launcher_spotlight_query_size) / s.launcher_spotlight_query_size, launch_small_high = tall(launch_small) / launch_small, launch_hint = (launch * 0.8).round(), app_size = s.launcher_grid_label_size, app_high = tall(s.launcher_grid_label_size) / s.launcher_grid_label_size, switch_size = s.windows_title_size,
+        tile_line = s.wallpaper_ring_width, tile_dim = s.wallpaper_backdrop_dim, launch_shade = darker(&s.muted, s.launcher_hint_shade),
         agent = s.agent_panel_width + around, agent_face = s.agent_face_size, agent_line = s.font_size + 6.0, agent_list = 3.0 * (s.font_size + 8.0), agent_sign = 12.0, agent_mark = 15.0, agent_close = s.font_size + 2.0 * s.gaps_in, agent_cross = s.app_caption_size, ring = s.agent_ring_size, ring_mark = (s.agent_ring_size / 2.0).round(), plan_mark = 18.0, limit_name = 68.0, limit_share = 34.0, limit_left = 26.0, tab_under = 2.0 * s.popup_border_width, hair = 1.0,
         gap_agent_face = 12.0, gap_agent_tabs = 10.0, gap_agent_work = 8.0, gap_agent_title = 4.0, gap_agent_gap = 6.0, gap_agent_row = 2.0, gap_agent_spin = 5.0, gap_ring_gap = s.agent_ring_gap, gap_limit_gap = 8.0, gap_limit_far = 10.0,
         toggle = s.toggle_ms, step = s.step_bar_ms, tick = s.step_bar_glyph_tick)

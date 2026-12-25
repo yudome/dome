@@ -25,7 +25,20 @@
     "trayIconGap": 10,
     "trayGroupSize": 15,
     "trayMenuWidth": 168,
-    "powerActions": [{ "name": "Shut down", "glyph": "\uf011" }, { "name": "Reboot", "glyph": "\uead2" }, { "name": "Lock", "glyph": "\uf023" }],
+    "powerActions": [
+      {
+        "name": "Shut down",
+        "glyph": "\uf011"
+      },
+      {
+        "name": "Reboot",
+        "glyph": "\uead2"
+      },
+      {
+        "name": "Lock",
+        "glyph": "\uf023"
+      }
+    ],
     "powerCellSize": 96,
     "powerIconSize": 48,
     "powerHighlightSize": 80,
@@ -39,25 +52,25 @@
     "trayChevronBoost": 1,
     "tailscaleWaveMs": 160,
     "powerDemo": false,
-    "iconCpu": "",
-    "iconMemory": "",
-    "iconChevron": "",
-    "iconBell": "",
-    "iconGithub": "",
-    "iconApp": "",
-    "iconAwake": "",
-    "iconPowerPlug": "󰚥",
-    "iconVolumeLow": "",
-    "iconVolumeMid": "",
-    "iconVolumeHigh": "",
-    "iconWifi1": "󰤟",
-    "iconWifi2": "󰤢",
-    "iconWifi3": "󰤥",
-    "iconWifi4": "󰤨",
-    "iconWifiOff": "󰤭",
-    "iconEthernet": "󰈀",
-    "weatherIcon": "󰼯",
-    "weatherLoadingIcon": "󱣶",
+    "iconCpu": "\uf2db",
+    "iconMemory": "\uefc5",
+    "iconChevron": "\uf053",
+    "iconBell": "\uf0f3",
+    "iconGithub": "\uf09b",
+    "iconApp": "\uf001",
+    "iconAwake": "\uf0f4",
+    "iconPowerPlug": "\udb81\udea5",
+    "iconVolumeLow": "\uf026",
+    "iconVolumeMid": "\uf027",
+    "iconVolumeHigh": "\uf028",
+    "iconWifi1": "\udb82\udd1f",
+    "iconWifi2": "\udb82\udd22",
+    "iconWifi3": "\udb82\udd25",
+    "iconWifi4": "\udb82\udd28",
+    "iconWifiOff": "\udb82\udd2d",
+    "iconEthernet": "\udb80\ude00",
+    "weatherIcon": "\udb83\udf2f",
+    "weatherLoadingIcon": "\udb86\udcf6",
     "surfaceRaised": "#1f1f1f",
     "gapsIn": 4,
     "panelPadding": 12,
@@ -131,25 +144,25 @@
     "powerAwakeOff": "Off",
     "powerAwakeAuto": "While working",
     "powerAwakeOn": "Always on",
-    "iconOutput": "󰍹",
-    "iconPlay": "",
-    "iconPause": "",
-    "iconPrev": "󰅁",
-    "iconNext": "󰅂",
-    "iconAwakeOff": "󰾪",
-    "iconAwakeAuto": "󰅷",
-    "iconAwakeOn": "󰅶",
+    "iconOutput": "\udb80\udf79",
+    "iconPlay": "\uf04b",
+    "iconPause": "\uf04c",
+    "iconPrev": "\udb80\udd41",
+    "iconNext": "\udb80\udd42",
+    "iconAwakeOff": "\udb83\udfaa",
+    "iconAwakeAuto": "\udb80\udd77",
+    "iconAwakeOn": "\udb80\udd76",
     "appCaptionSize": 12,
     "muted": "#ffffff",
-    "iconSun": "",
-    "iconMoon": "",
-    "calendarIconDay": "",
-    "calendarIconMonth": "",
-    "calendarIconYear": "",
-    "calendarIconLife": "",
-    "weatherIconLeft": "",
-    "weatherIconRight": "",
-    "weatherIconAdd": "",
+    "iconSun": "\uf522",
+    "iconMoon": "\ue3a4",
+    "calendarIconDay": "\uf017",
+    "calendarIconMonth": "\uf133",
+    "calendarIconYear": "\uf254",
+    "calendarIconLife": "\uf004",
+    "weatherIconLeft": "\uf104",
+    "weatherIconRight": "\uf105",
+    "weatherIconAdd": "\uf067",
     "weatherStationCount": 3,
     "weatherRefreshMs": 120000,
     "weatherCacheMs": 120000,
@@ -212,9 +225,9 @@
     "hints": true,
     "popupSlideMs": 400,
     "appTitleSize": 22,
-    "iconUp": "",
-    "iconDown": "",
-    "iconRight": "",
+    "iconUp": "\uf077",
+    "iconDown": "\uf078",
+    "iconRight": "\uf054",
     "notifyScale": 1.25,
     "notifyWidth": 350,
     "notifyPadding": 15,
@@ -246,8 +259,8 @@
     "networkSpeedCancelKey": "k",
     "networkSpeedNone": "Run a speed test",
     "networkSpeedUnit": "Mbps",
-    "networkSpeedTestingDown": "Testing download speed…",
-    "networkSpeedTestingUp": "Testing upload speed…",
+    "networkSpeedTestingDown": "Testing download speed\u2026",
+    "networkSpeedTestingUp": "Testing upload speed\u2026",
     "networkWiredNothing": "No connection",
     "networkPasswordHint": "Password",
     "networkIdle": "#2f2f2f",
@@ -255,10 +268,10 @@
     "networkWifiLabel": "Wi-Fi",
     "networkEthernetLabel": "Ethernet",
     "networkWifiIdle": "Not connected",
-    "networkWifiConnecting": "Connecting…",
+    "networkWifiConnecting": "Connecting\u2026",
     "networkOtherLabel": "Other networks",
     "networkWifiOff": "Wi-Fi is off",
-    "iconLock": "",
+    "iconLock": "\uf023",
     "speedGaugeSize": 160,
     "speedRingSegs": 44,
     "speedRingWidth": 9,
@@ -276,10 +289,10 @@
     "tailscaleOnline": "#7bd88f",
     "tailscaleLoginHeight": 273,
     "confirmMs": 5000,
-    "iconUser": "",
-    "iconEye": "",
-    "iconEyeOff": "",
-    "iconMonitor": "",
+    "iconUser": "\uf007",
+    "iconEye": "\uf06e",
+    "iconEyeOff": "\uf070",
+    "iconMonitor": "\uf108",
     "agentPanelWidth": 300,
     "agentFaceSize": 44,
     "agentRingSize": 32,
@@ -294,15 +307,47 @@
     "agentBlockedText": "a session needs attention",
     "agentErrorText": "Error",
     "agentIdleText": "Idle",
-    "agentIconClose": "",
-    "agentIconDone": "",
+    "agentIconClose": "\uf00d",
+    "agentIconDone": "\uf00c",
     "agentIconQuestion": "?",
     "lupaListening": "listening",
     "lupaThinking": "thinking",
     "lupaDone": "done",
     "lupaControlling": "using the computer",
-    "iconClose": "",
-    "yellow": "#e0b24f"
+    "iconClose": "\uf00d",
+    "yellow": "#e0b24f",
+    "launcherEmpty": "Nothing here",
+    "launcherCopyHint": "click to copy to clipboard",
+    "launcherHintShade": 1.5,
+    "launcherRows": 8,
+    "launcherGap": 8,
+    "launcherTextGap": 10,
+    "launcherMove": "forget",
+    "iconReturn": "\udb80\udf11",
+    "launcherSpotlightWidth": 560,
+    "launcherSpotlightInputHeight": 52,
+    "launcherSpotlightQuerySize": 32,
+    "launcherSpotlightFontSize": 20,
+    "launcherSpotlightTop": 0.25,
+    "launcherGridColumns": 7,
+    "launcherGridRows": 4,
+    "launcherGridCell": 132,
+    "launcherGridCellHeight": 124,
+    "launcherGridIconSize": 64,
+    "launcherGridLabelSize": 14,
+    "windowsGridCell": 92,
+    "windowsRowMargin": 60,
+    "windowsHighlightSize": 84,
+    "windowsIconSize": 76,
+    "windowsTitleSize": 11,
+    "windowStepMs": 80,
+    "wallpaperPickerWidth": 1100,
+    "wallpaperPickerPadding": 16,
+    "wallpaperPreviewRatio": 1.78,
+    "wallpaperRingWidth": 2,
+    "wallpaperMarkSize": 11,
+    "wallpaperBackdropBlur": 0.8,
+    "wallpaperBackdropDim": 0.6
   },
   "bar": {
     "position": "top",
@@ -1097,60 +1142,60 @@
     "slots": [
       {
         "code": 65,
-        "glyph": "󰖖",
-        "feels": "50°F",
+        "glyph": "\udb81\udd96",
+        "feels": "50\u00b0F",
         "wind": "13 mp/h",
         "humidity": "90%",
         "tempValue": "55",
-        "tempUnit": "°F",
+        "tempUnit": "\u00b0F",
         "days": [
           {
             "day": "FRI",
-            "glyph": "󰖗",
-            "high": "58°",
-            "low": "49°",
+            "glyph": "\udb81\udd97",
+            "high": "58\u00b0",
+            "low": "49\u00b0",
             "precip": "91%"
           },
           {
             "day": "SAT",
-            "glyph": "󰖖",
-            "high": "57°",
-            "low": "49°",
+            "glyph": "\udb81\udd96",
+            "high": "57\u00b0",
+            "low": "49\u00b0",
             "precip": "100%"
           },
           {
             "day": "SUN",
-            "glyph": "󰖐",
-            "high": "56°",
-            "low": "48°",
+            "glyph": "\udb81\udd90",
+            "high": "56\u00b0",
+            "low": "48\u00b0",
             "precip": "6%"
           },
           {
             "day": "MON",
-            "glyph": "󰖗",
-            "high": "57°",
-            "low": "50°",
+            "glyph": "\udb81\udd97",
+            "high": "57\u00b0",
+            "low": "50\u00b0",
             "precip": "93%"
           },
           {
             "day": "TUE",
-            "glyph": "󰖗",
-            "high": "59°",
-            "low": "51°",
+            "glyph": "\udb81\udd97",
+            "high": "59\u00b0",
+            "low": "51\u00b0",
             "precip": "95%"
           },
           {
             "day": "WED",
-            "glyph": "󰖗",
-            "high": "59°",
-            "low": "52°",
+            "glyph": "\udb81\udd97",
+            "high": "59\u00b0",
+            "low": "52\u00b0",
             "precip": "93%"
           },
           {
             "day": "THU",
-            "glyph": "󰖗",
-            "high": "57°",
-            "low": "52°",
+            "glyph": "\udb81\udd97",
+            "high": "57\u00b0",
+            "low": "52\u00b0",
             "precip": "91%"
           }
         ]
@@ -2141,17 +2186,17 @@
     ],
     "meters": [
       {
-        "icon": "",
+        "icon": "\uf017",
         "label": "DAY",
         "pct": 21
       },
       {
-        "icon": "",
+        "icon": "\uf133",
         "label": "MONTH",
         "pct": 78
       },
       {
-        "icon": "",
+        "icon": "\uf254",
         "label": "YEAR",
         "pct": 98
       }
@@ -2330,5 +2375,89 @@
       }
     ]
   },
-  "agentName": "Helper"
+  "agentName": "Helper",
+  "launcher": {
+    "mode": "",
+    "page": "",
+    "empty": "Nothing here",
+    "turn": 0,
+    "ghost": "les",
+    "revealed": true,
+    "recalls": false,
+    "grid": false,
+    "intent": {
+      "query": "fi",
+      "forced": "",
+      "group": ""
+    },
+    "heard": "",
+    "results": [
+      {
+        "id": "app:files",
+        "kind": "app",
+        "name": "Files"
+      },
+      {
+        "id": "app:foot",
+        "kind": "app",
+        "name": "Foot"
+      },
+      {
+        "id": "file:a",
+        "kind": "file",
+        "name": "notes.md",
+        "glyph": "\uf15c",
+        "detail": "~/Documents/notes.md"
+      },
+      {
+        "id": "group:apps",
+        "kind": "group",
+        "name": "Apps",
+        "glyph": "\uf009",
+        "group": "apps"
+      },
+      {
+        "id": "proc:1",
+        "kind": "proc",
+        "name": "init",
+        "glyph": "\uf085",
+        "pid": 1,
+        "detail": "0.1%"
+      }
+    ],
+    "lastFile": 2,
+    "clip": {
+      "id": "",
+      "pages": [],
+      "more": false,
+      "path": "",
+      "caption": []
+    }
+  },
+  "windows": {
+    "list": [
+      {
+        "id": "win:1",
+        "name": "Editor",
+        "picture": "",
+        "address": "1",
+        "focus": 0
+      },
+      {
+        "id": "win:2",
+        "name": "Terminal",
+        "picture": "",
+        "address": "2",
+        "focus": 1
+      },
+      {
+        "id": "win:3",
+        "name": "Browser",
+        "picture": "",
+        "address": "3",
+        "focus": 2
+      }
+    ],
+    "empty": "No windows open"
+  }
 }

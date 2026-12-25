@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
+    pub parts Data { settings: Settings, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze> }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -35,6 +35,11 @@ source::data! {
         speed_gauge_size: f32, speed_ring_segs: f32, speed_ring_width: f32, speed_ring_gap: f32, speed_value_size: f32, speed_arrow_size: f32, speed_needle_base: f32, speed_needle_ms: f32, speed_needle_len: f32, speed_needle_width: f32, app_gap: f32, app_chip_height: f32,
         agent_panel_width: f32, agent_face_size: f32, agent_ring_size: f32, agent_ring_gap: f32, agent_ring_width: f32, agent_ring_alarm_percent: f32, agent_panel_title: String, agent_tasks_title: String, agent_plan_title: String, agent_done_title: String, agent_working_text: String, agent_blocked_text: String, agent_error_text: String, agent_idle_text: String, agent_icon_close: String, agent_icon_done: String, agent_icon_question: String,
         lupa_listening: String, lupa_thinking: String, lupa_done: String, lupa_controlling: String, icon_close: String, yellow: String,
+        launcher_gap: f32, launcher_empty: String, launcher_copy_hint: String, launcher_hint_shade: f32, launcher_rows: usize, launcher_text_gap: f32, launcher_move: String, icon_return: String,
+        launcher_spotlight_width: f32, launcher_spotlight_input_height: f32, launcher_spotlight_query_size: f32, launcher_spotlight_font_size: f32, launcher_spotlight_top: f32,
+        launcher_grid_columns: usize, launcher_grid_rows: usize, launcher_grid_cell: f32, launcher_grid_cell_height: f32, launcher_grid_icon_size: f32, launcher_grid_label_size: f32,
+        windows_grid_cell: f32, windows_row_margin: f32, windows_highlight_size: f32, windows_icon_size: f32, windows_title_size: f32, window_step_ms: u64,
+        wallpaper_picker_width: f32, wallpaper_picker_padding: f32, wallpaper_preview_ratio: f32, wallpaper_ring_width: f32, wallpaper_mark_size: f32, wallpaper_backdrop_blur: f32, wallpaper_backdrop_dim: f32,
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
@@ -81,8 +86,14 @@ source::data! {
     pub struct Sound { id: i64, name: String, description: String, icon: String, volume: f32, mute: bool, muted: bool, is_stream: bool, is_sink: bool, is_default: bool }
     pub struct Sink { id: i64 }
     pub struct Media { wanted: bool, known: bool, playing: bool, name: String, title: String, artist: String, album: String, picture: String, elapsed: String, total: String, percent: f32 }
-    pub struct Windows { list: Vec<Window> }
-    pub struct Window { address: String, focus: i64 }
+    pub struct Windows { list: Vec<Window>, empty: String }
+    pub struct Window { id: String, name: String, picture: String, address: String, focus: i64 }
+    pub struct Launcher { mode: String, page: String, empty: String, turn: i64, ghost: String, revealed: bool, recalls: bool, grid: bool, intent: Intent, heard: String, results: Vec<Row>, last_file: i64, clip: Clip, place: Option<Corner> }
+    pub struct Intent { query: String, forced: String, group: String }
+    pub struct Row { id: String, kind: String, name: String, glyph: String, complete: String, group: String, clip_id: String, pid: i64, detail: String, picture: String, stays: bool, active: bool, thumb: String, surface: String, foreground: String, accents: Vec<String> }
+    pub struct Clip { id: String, pages: Vec<Page>, more: bool, path: String, caption: Vec<String> }
+    pub struct Page { text: String, tail: String }
+    pub struct Corner { x: f32, y: f32 }
     pub struct Lupa { bar: String, look: Look }
     pub struct Look { top: String, low: String, spot: String, dark: String, say: String, tinted: bool }
     pub struct Harness { state: String, detail: String, usage_error: String, working: Vec<Job>, done: Vec<Job> }
@@ -119,7 +130,12 @@ pub fn fake() -> Fake<Data> {
             "workspaces" => d.workspaces.focused_slot = body["focus"].as_i64().ok_or("no workspace")?,
             "ink" => d.ink.bare = body["bare"] == true,
             "system" => d.system.awake = Some(Awake { mode: if d.system.awake.as_ref().is_some_and(|a| a.mode == "on") { "off" } else { "on" }.into() }),
-            "" | "tray" | "audio" | "media" | "notifications" => {}
+            "launcher" => {
+                let now = &mut d.launcher;
+                if let Some(turn) = body["turn"].as_i64() { now.turn = turn }
+                if let Some(typed) = body["typed"].as_str() { now.intent.query = typed.into() }
+            }
+            "" | "speech" | "tray" | "audio" | "media" | "notifications" => {}
             _ => return Err(format!("nothing answers {what}")),
         }
         Ok(source::json!(null))
