@@ -125,7 +125,7 @@ impl<S> Held<S> {
         let stroke = Stroke { key: k.key.clone(), shift: k.mods.shift, ctrl: k.mods.ctrl, alt: k.mods.alt };
         self.run(tx, |s, act| f(s, &stroke, act))
     }
-    pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { glide::wake(&self.spot, clock, tx); tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
+    pub(crate) fn sweep(&mut self, clock: f64, tx: &mut Tx) -> bool { glide::wake(&self.spot, clock, tx) | tip::news(&self.spot, &mut self.tip) | self.hub.as_ref().is_some_and(|h| h.sweep(clock)) }
     pub(crate) fn run<R>(&mut self, tx: &mut Tx, f: impl FnOnce(&mut S, &mut Act) -> R) -> R {
         let (out, asks) = self.state.act(tx, f);
         glide::nudge(&self.spot, tx);

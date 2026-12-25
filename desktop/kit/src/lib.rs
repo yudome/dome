@@ -73,7 +73,7 @@ pub use part::{Enter, Node, Part};
 pub use picture::{Image, Picture};
 pub use press::Press;
 pub use scene::{Cell, Cells, Letters, Scene};
-pub use scroll::Scroll;
+pub use scroll::{Drawer, Scroll};
 pub use search::Search;
 pub use slider::{Progress, Slider};
 pub use switch::Switch;

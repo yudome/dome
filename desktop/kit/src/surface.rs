@@ -1,5 +1,6 @@
 use crate::{Act, Key, act::{Ask, Change, Held}, Frame, Motion, Node, Size, Source, Space, Ui, motion, shadow, size, space};
-use rune::{Tx, col, el};
+use rune::Tx;
+use crate::part::{col, el};
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
 type Call<S> = fn(&mut S, &str, &mut Act) -> Result<(), String>;
@@ -59,7 +60,7 @@ pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: D
 pub(crate) type Stands<S> = fn(&S, &Screen, &str) -> Stand;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stand { Item, Bar, Screen(Option<At>, At) }
+pub enum Stand { Item, Bar, End, Screen(Option<At>, At) }
 pub(crate) type Keys<S> = fn(&mut S, &Stroke, &mut Act) -> bool;
 pub(crate) type Turned<S> = fn(&mut S, bool, &mut Act);
 
@@ -99,7 +100,7 @@ impl<S> Overlay<S> {
     pub const fn on_every_screen(mut self) -> Self { self.screens = Screens::All; self }
     pub(crate) fn body(&self) -> Body {
         if self.full { return Body::Full(self.motion) }
-        Body::Float { width: self.width, framed: self.framed, motion: self.motion, from: match self.y { At::Start => Some(Side::Top), At::End => Some(Side::Bottom), At::Middle => None }, under: None }
+        Body::Float { width: self.width, framed: self.framed, motion: self.motion, from: match self.y { At::Start => Some(Side::Top), At::End => Some(Side::Bottom), At::Middle => None }, under: None, tall: None }
     }
     pub const fn from_start(mut self) -> Self { self.from_start = true; self }
 }
@@ -182,7 +183,7 @@ impl<S> Set<S> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Body { Plain, Lock, Full(Motion), Float { width: Option<Size>, framed: bool, motion: Motion, from: Option<Side>, under: Option<(Side, Space)> } }
+pub(crate) enum Body { Plain, Lock, Full(Motion), Float { width: Option<Size>, framed: bool, motion: Motion, from: Option<Side>, under: Option<(Side, Space)>, tall: Option<(Side, f32)> } }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Away { side: Side, long: f32, fades: bool, jumps: bool }
@@ -206,7 +207,7 @@ impl Body {
             Body::Plain => inside,
             Body::Lock => Node::new(el().w_full().h_full().on_background_press(|h: &mut Held<S>, tx: &mut Tx| h.focus_first(tx)).child(inside.0)),
             Body::Full(motion) => Node::new(el().key(FRAME).w_full().h_full().opacity(seen).motion(motion.spring()).child(inside.0)),
-            Body::Float { width, framed, motion, from, under } => {
+            Body::Float { width, framed, motion, from, under, tall } => {
                 let (from, long) = far.map_or((from, space::MEDIUM.px()), |a| (Some(a.side), a.long));
                 let seen = if far.is_some_and(|a| !a.fades) { 1.0 } else { seen };
                 let away = if open { 0.0 } else { long };
@@ -215,7 +216,9 @@ impl Body {
                 if let Some(w) = width { e = e.w(w.px()) }
                 let inside = if framed { Frame::new(inside).into() } else { inside };
                 let [left, top, right, bottom] = spare(framed, under);
-                Node::new(el().items_start().pl(left).pt(top).pr(right).pb(bottom).child(e.child(inside.0)))
+                let mut room = el().items_start().pl(left).pt(top).pr(right).pb(bottom);
+                if let Some((side, tall)) = tall { room = room.min_h(tall); if side == Side::Bottom { room = room.items_end() } }
+                Node::new(room.child(e.child(inside.0)))
             }
         }
     }

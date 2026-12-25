@@ -1,5 +1,6 @@
 use crate::{Act, Box, Glyph, Icon, Node, Part, Press, Text, act::{Held, first}, color, line, part::{Slot, part}, radius, size, space, text};
-use rune::{FocusGroupAxis, FocusGroupMove, Tx, col, el, row};
+use rune::{FocusGroupAxis, FocusGroupMove, Tx};
+use crate::part::{col, el, row};
 use std::rc::Rc;
 
 type Pick<S> = Rc<dyn Fn(&mut S, usize, &mut Act)>;

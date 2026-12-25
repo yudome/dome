@@ -1,5 +1,6 @@
 use crate::{Node, effect, glide::{self, Moves}, part::{Slot, part}};
-use rune::{ElementShader, Live, ShaderPending, ShaderSpec, el};
+use rune::{ElementShader, Live, ShaderPending, ShaderSpec};
+use crate::part::el;
 use std::{cell::RefCell, rc::Rc, time::{Duration, Instant}};
 
 const ROUND: f64 = 62.83185307179586;

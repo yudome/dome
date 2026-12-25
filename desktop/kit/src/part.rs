@@ -1,6 +1,10 @@
 use crate::{Alpha, blame::{self, Mark}, level::{self, Frame}, Motion, Size, Space};
-use rune::{El, Edge, SpringPair, Transition, el};
+use rune::{El, Edge, SpringPair, Transition};
 use std::marker::PhantomData;
+
+pub(crate) fn el() -> El { rune::el().transition(Transition::none()) }
+pub(crate) fn col() -> El { rune::col().transition(Transition::none()) }
+pub(crate) fn row() -> El { rune::row().transition(Transition::none()) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enter { Fade, Grow, FromTop, FromBottom, FromLeft, FromRight }
@@ -50,7 +54,7 @@ impl Slot {
         if self.hidden { e = e.hidden(true) }
         if let Some(a) = self.alpha { e = e.opacity(a.px()) }
         if self.shift != [None, None] { e = e.offset(self.shift[0].map_or(0.0, |(s, way)| s.px() * way), self.shift[1].map_or(0.0, |(s, way)| s.px() * way)) }
-        if let Some((enter, motion)) = self.enter {
+        let t = self.enter.map_or_else(Transition::none, |(enter, motion)| {
             let t = match enter {
                 Enter::Fade => Transition::opacity(),
                 Enter::Grow => Transition::scale(0.95).combined(Transition::opacity()),
@@ -60,9 +64,9 @@ impl Slot {
                 Enter::FromRight => Transition::move_edge(Edge::Trailing),
             };
             let s = motion.spring();
-            e = e.transition(t.springs(SpringPair { enter: s, exit: s }));
-        }
-        e
+            t.springs(SpringPair { enter: s, exit: s })
+        });
+        e.transition(t)
     }
 }
 

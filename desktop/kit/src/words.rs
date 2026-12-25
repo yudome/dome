@@ -127,7 +127,7 @@ impl<S> From<Text> for Node<S> {
             let left = if t.flush { -drawn(&t.text, font, scale)[0].round() / scale } else { 0.0 };
             let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(left, down), &t.slot.place(), t.color, t.motion);
             let e = if t.plain { e.cache() } else { e };
-            return Node::new(t.slot.put(rune::row().items_start().w(wide + left).h(high.px()).paint_contained_self()).child(e));
+            return Node::new(t.slot.put(crate::part::row().items_start().w(wide + left).h(high.px()).paint_contained_self()).child(e));
         }
         let (font, up) = if t.own_ink { seat(&t.text, font, true) } else { let (f, up) = seat("H", font, true); (f, [0.0, up[1]]) };
         for r in &mut t.runs { if r.underline.is_some() { r.underline = Some(t.color.paint()) } }
@@ -137,7 +137,7 @@ impl<S> From<Text> for Node<S> {
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
         e = paint(e, &t.slot.place(), t.color, t.motion);
         if t.plain { e = e.cache() }
-        Node::new(t.slot.put(rune::col().shrink().max_w_full()).child(e.w_full()))
+        Node::new(t.slot.put(crate::part::col().shrink().max_w_full()).child(e.w_full()))
     }
 }
 

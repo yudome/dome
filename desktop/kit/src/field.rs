@@ -1,5 +1,5 @@
-use crate::{Act, Box, Color, Key, Node, Part, Radius, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::seat};
-use rune::{CaretStyle, SelectionStyle, Tx, edit::{SecretInput, TextEdit}};
+use crate::{Act, Box, Color, Key, Node, Part, Place, Radius, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::seat};
+use rune::{Align, CaretStyle, SelectionStyle, Tx, edit::{SecretInput, TextEdit}};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn fresh() -> u64 { static NEXT: AtomicU64 = AtomicU64::new(0); NEXT.fetch_add(1, Ordering::Relaxed) }
@@ -38,13 +38,13 @@ type Handler<S> = std::boxed::Box<dyn Fn(&mut S, &mut Act)>;
 type Steer<S> = std::boxed::Box<dyn Fn(&mut Held<S>, &Key, &mut Tx) -> bool>;
 type Keys<S> = std::boxed::Box<dyn Fn(&mut S, &Key, &mut Act) -> bool>;
 
-pub struct Input<S: 'static> { slot: Slot, name: String, model: u64, held: bool, edit: rune::El, hint: String, style: Style, color: Color, bare: bool, corner: Radius, start: Option<Node<S>>, end: Option<Node<S>>, change: Option<Handler<S>>, submit: Option<Handler<S>>, keys: Option<Keys<S>>, steer: Option<Steer<S>>, focus: bool, id: Option<String> }
+pub struct Input<S: 'static> { slot: Slot, name: String, model: u64, held: bool, edit: rune::El, hint: String, style: Style, color: Color, bare: bool, corner: Radius, start: Option<Node<S>>, end: Option<Node<S>>, change: Option<Handler<S>>, submit: Option<Handler<S>>, keys: Option<Keys<S>>, steer: Option<Steer<S>>, focus: bool, id: Option<String>, across: Place }
 part!(Input<S>);
 
 impl<S: 'static> Input<S> {
     #[track_caller]
     fn with(name: String, model: u64, held: bool, edit: rune::El) -> Self {
-        Self { slot: Slot::new("Input").least(size::CONTROL.times(3)), name, model, held, edit, hint: String::new(), style: text::BODY, color: color::TEXT, bare: false, corner: radius::MEDIUM, start: None, end: None, change: None, submit: None, keys: None, steer: None, focus: false, id: None }
+        Self { slot: Slot::new("Input").least(size::CONTROL.times(3)), name, model, held, edit, hint: String::new(), style: text::BODY, color: color::TEXT, bare: false, corner: radius::MEDIUM, start: None, end: None, change: None, submit: None, keys: None, steer: None, focus: false, id: None, across: Place::Start }
     }
     #[track_caller]
     pub fn new(name: impl Into<String>, field: &Field, get: impl for<'a> Fn(&'a mut S) -> &'a mut Field + 'static) -> Self {
@@ -63,6 +63,7 @@ impl<S: 'static> Input<S> {
     pub fn start(mut self, n: impl Into<Node<S>>) -> Self { self.start = Some(n.into()); self }
     pub fn end(mut self, n: impl Into<Node<S>>) -> Self { self.end = Some(n.into()); self }
     pub(crate) fn steer(mut self, f: impl Fn(&mut Held<S>, &Key, &mut Tx) -> bool + 'static) -> Self { self.steer = Some(std::boxed::Box::new(f)); self }
+    pub fn across(mut self, p: Place) -> Self { self.across = p; self }
     pub fn focused(mut self) -> Self { self.focus = true; self }
     pub fn on_change(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.change = Some(std::boxed::Box::new(f)); self }
     pub fn on_submit(mut self, f: impl Fn(&mut S, &mut Act) + 'static) -> Self { self.submit = Some(std::boxed::Box::new(f)); self }
@@ -77,6 +78,7 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         if i.focus { first(&key) }
         let mut e = i.edit.label(i.name).font(font).color(i.color.paint()).caret_color(color::CARET.paint()).caret_style(CaretStyle::new().width(line::CARET.px())).selection_style(SelectionStyle::new(color::SELECTION.paint()).ink(color::SELECTED.paint())).placeholder(i.hint, color::MUTED.paint()).grow(1.0).shrink().offset(0.0, up[1]);
         e = e.key(key.clone());
+        e = match i.across { Place::End => e.align(Align::End), Place::Middle => e.align(Align::Center), _ => e };
         if asks { e = e.on_mount_any(move |tx| tx.focus_when_shown(key.as_str(), false)) }
         let change = i.change;
         e = e.on_input_change(move |s: &mut Held<S>, tx: &mut Tx| s.run(tx, |s, act| if let Some(f) = &change { f(s, act) }));
@@ -85,7 +87,7 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         e = e.on_input_key(move |s: &mut Held<S>, k, tx| steer.as_ref().is_some_and(|f| f(s, &k.key, tx)) || keys.as_ref().is_some_and(|f| s.run(tx, |s, act| f(s, &k.key, act))) || k.key == Key::Escape && (s.shut(tx) || keeps));
         let mut b = Box::row().gap(space::SMALL);
         if let Some(n) = i.start { b = b.child(n) }
-        b = b.child(Node::new(rune::row().key(format!("model-{}", i.model)).items_center().grow(1.0).shrink().child(e)));
+        b = b.child(Node::new(crate::part::row().key(format!("model-{}", i.model)).items_center().grow(1.0).shrink().child(e)));
         if let Some(n) = i.end { b = b.child(n) }
         if !i.bare { b = b.height(size::CONTROL).pad_x(space::MEDIUM).color(color::RAISED).border(line::HAIR, color::RULE).radius(i.corner) }
         let (inner, frame) = b.split();

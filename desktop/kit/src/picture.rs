@@ -1,5 +1,6 @@
 use crate::{Node, Radius, part::{Slot, part}};
-use rune::{Pixels, SurfaceFit, el};
+use rune::{Pixels, SurfaceFit};
+use crate::part::el;
 use std::path::Path;
 
 #[derive(Clone)]

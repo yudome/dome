@@ -1,5 +1,6 @@
 use crate::{Box, Node, Part, Text, act::Spot, color, line, radius, size, space, text};
-use rune::{El, Tx, el};
+use rune::{El, Tx};
+use crate::part::el;
 use std::{cell::RefCell, time::{Duration, Instant}};
 
 const SETTLED: Duration = Duration::from_millis(300);

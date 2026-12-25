@@ -35,7 +35,7 @@ impl<S> From<Icon> for Node<S> {
                 };
                 let ((mut wide, mut x, _), (mut high, mut y, _)) = (fit(left + right), fit(top + bottom));
                 if i.rests { high = (px * scale).round() / scale; y = high - bottom.round() / scale; wide = (right - left).ceil() / scale; x = -left.round() / scale }
-                rune::el().size(wide, high).paint_contained_self().items_start().justify_start().child(dyed(rune::text(g).font(font).nowrap().offset(x, y)))
+                crate::part::el().size(wide, high).paint_contained_self().items_start().justify_start().child(dyed(rune::text(g).font(font).nowrap().offset(x, y)))
             }
         };
         let e = if i.turned { e.rotate(std::f32::consts::PI) } else { e };

@@ -1,4 +1,4 @@
-use kit::{Bar, Box, Cell, Cells, Choice, Field, Graph, Grid, Item, Key, Letters, List, Menu, Node, Part, Picture, Place, Press, Progress, Room, Scene, Search, Shader, Shell, Slider, Stage, Switch, Tabs, Text, Ui, alpha, color, effect, icon, size, space};
+use kit::{Bar, Box, Cell, Cells, Choice, Drawer, Field, Graph, Grid, Item, Key, Letters, List, Menu, Node, Part, Picture, Place, Press, Progress, Room, Scene, Search, Shader, Shell, Slider, Stage, Switch, Tabs, Text, Ui, alpha, color, effect, icon, size, space};
 
 #[derive(Default)]
 struct Demo { row: usize, opened: Option<usize>, find: Field, changes: usize, level: f32, done: Vec<f32>, on: bool, tab: usize, picked: &'static str }
@@ -249,4 +249,19 @@ fn only_what_is_busy_or_moving_draws_by_itself() {
     assert_eq!(s.idle_draws(0.5), 0);
     let mut s = stage(|_, _| Scene::moving(effect::DUSK, &[color::BACKGROUND, color::ACCENT]).fill().into());
     assert!(s.idle_draws(0.5) > 10);
+}
+
+#[test]
+fn a_drawer_slides_to_the_height_of_its_rows_and_goes_when_shut() {
+    let mut s = Stage::new(false, (200.0, 400.0), 1.0, |open: &bool, _| Box::column()
+        .children(Drawer::new(*open, Box::column().children((0..4).map(|_| Box::row().height(size::ROW)))).most(size::ROW.times(3)).key("drawer").shown())
+        .child(Box::row().height(size::ROW).key("below")).into());
+    let top = |s: &Stage<bool>| s.rect("below").unwrap()[1];
+    assert_eq!(top(&s), 0.0);
+    s.change(|open| *open = true);
+    let row = s.rect("below").unwrap()[3];
+    assert_eq!(top(&s), 3.0 * row);
+    assert_eq!(s.idle_draws(1.0), 0);
+    s.change(|open| *open = false);
+    assert!(top(&s) == 0.0 && s.rect("drawer").is_none());
 }

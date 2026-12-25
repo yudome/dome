@@ -1,5 +1,6 @@
 use crate::{Act, Color, Effect, Motion, Node, Shader, Part, act::Held, color, effect, line, motion, part::{Slot, part}, radius, size};
-use rune::{Cursor, Drag, Phase, Shape, Tx, canvas_with, el, row};
+use rune::{Cursor, Drag, Phase, Shape, Tx, canvas_with};
+use crate::part::{el, row};
 use std::{cell::RefCell, rc::Rc};
 
 struct Face<S> { inside: Node<S>, hover: Option<Hover<S>> }

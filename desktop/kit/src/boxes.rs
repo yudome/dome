@@ -1,5 +1,6 @@
 use crate::{level::Frame, Color, Line, Motion, Node, glide, Radius, Shadow, Space, part::{Slot, part}};
-use rune::{El, col, el, row};
+use rune::El;
+use crate::part::{col, el, row};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place { Start, Middle, End, Stretch, Apart }

@@ -1,5 +1,6 @@
 use crate::{Color, Effect, Motion, Node, Picture, glide::{self, Beat, Lane}, part::{Slot, part}};
-use rune::{El, ElementShader, Pixels, ShaderPending, el};
+use rune::{El, ElementShader, Pixels, ShaderPending};
+use crate::part::el;
 
 enum Value { Fixed([f32; 4]), Lane(u64, Vec<([f32; 4], Motion)>), Beat(Motion) }
 

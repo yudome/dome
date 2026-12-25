@@ -178,7 +178,11 @@ impl<S: 'static> Desk<S> {
         }
         if matches!(kind, Kind::Popup | Kind::Overlay | Kind::Tip) {
             let Some(([_, _, w, h], _)) = run.presented(FRAME) else { return };
-            let spare = if let Body::Float { framed, under, .. } = run.state.body { spare(framed, under) } else { [0.0; 4] };
+            let spare = if let Body::Float { framed, under, tall, .. } = run.state.body {
+                let mut all = spare(framed, under);
+                if let Some((Side::Bottom, tall)) = tall { all[1] = tall - all[3] - h }
+                all
+            } else { [0.0; 4] };
             let fresh = {
                 let mut live = self.live.borrow_mut();
                 let Some(l) = live.iter_mut().find(|l| l.spot == *spot) else { return };
@@ -232,8 +236,10 @@ impl<S: 'static> Desk<S> {
         let side = self.marks.borrow().get(&(p.name, s.name.clone())).map_or(Side::Top, |m| m.0);
         let placement = Some(self.popup_place(p, &s, (0.0, 0.0)));
         let most = (s.width, s.height);
-        let under = self.seat(p, &s).under(side, p.gap);
-        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under }, Some(p.view), move |spec| {
+        let seat = self.seat(p, &s);
+        let under = seat.under(side, p.gap);
+        let tall = place::tall(&self.set, p, &s, self.marks.borrow().get(&(p.name, s.name.clone())).copied(), seat);
+        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under, tall }, Some(p.view), move |spec| {
             let options = OverlayOptions { display, input: OverlayInput::Regions, keys: if p.quiet { KeyPolicy::None } else { KeyPolicy::Exclusive }, placement, ..Default::default() };
             let mut spec = spec;
             spec.runtime.on_mods = Some(|h: &mut Held<S>, m, tx| h.held(m, tx));
@@ -284,7 +290,7 @@ impl<S: 'static> Desk<S> {
         *self.tip.borrow_mut() = Some(next);
         let Some(display) = self.screens.borrow().iter().find(|(s, _)| *s == spot.screen).map(|(_, d)| d.clone()) else { return true };
         let (placement, most) = (Some(self.tip_place(&spot.screen, (0.0, 0.0))), (spot.screen.width, spot.screen.height));
-        self.put(Kind::Tip, Spot { name: "kit-tip", screen: spot.screen.clone() }, Body::Float { width: None, framed: false, motion: motion::QUICK, from: None, under: None }, None, move |spec| {
+        self.put(Kind::Tip, Spot { name: "kit-tip", screen: spot.screen.clone() }, Body::Float { width: None, framed: false, motion: motion::QUICK, from: None, under: None, tall: None }, None, move |spec| {
             fitted(spec.options(OverlayOptions { display, input: OverlayInput::None, keys: KeyPolicy::None, placement, ..Default::default() }), most).wayland_layer(WaylandLayer::Overlay).exclusive_zone(ExclusiveZone::Ignore)
         });
         true
@@ -369,9 +375,9 @@ fn floating<S>(spec: OverlaySpec<Held<S>>, options: OverlayOptions, most: (f32, 
 }
 
 fn leave<S>(h: &mut Held<S>, clock: f64, tx: &mut Tx) -> bool {
-    glide::wake(&h.spot, clock, tx);
+    let moves = glide::wake(&h.spot, clock, tx);
     if h.gone_at.is_some_and(|at| clock >= at) && let Some(hub) = &h.hub { hub.gone(&h.spot) }
-    tip::news(&h.spot, &mut h.tip)
+    tip::news(&h.spot, &mut h.tip) | moves
 }
 
 fn typed<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { h.typed(k, tx) }

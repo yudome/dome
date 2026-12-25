@@ -1,5 +1,6 @@
 use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Set, Spare, Turned, spare}, text, theme, tip};
-use rune::{AppHandle, AppSpec, El, KeyEvent, Tx, el};
+use rune::{AppHandle, AppSpec, El, KeyEvent, Tx};
+use crate::part::el;
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
 
 pub struct Room { pub(crate) size: (f32, f32), pub(crate) wallpaper: Option<Picture>, pub(crate) windows: bool }
@@ -142,7 +143,7 @@ impl<S: 'static> Sim<S> {
                 let from = marks.iter().rev().find(|(n, _)| *n == name).and_then(|m| m.1);
                 let side = from.map_or_else(|| self.set.bars.first().map_or(crate::Side::Top, |b| self.set.side(b)), |m| m.0);
                 let under = self.set.stand(name, s, &screen).under(side, p.gap);
-                let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under };
+                let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under, tall: None };
                 let inside = (p.view)(s, ui);
                 (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
             } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {

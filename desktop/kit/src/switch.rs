@@ -1,5 +1,5 @@
 use crate::{Act, Node, Press, Box, Part, color, motion, part::{Slot, part}, radius, size, space};
-use rune::el;
+use crate::part::el;
 
 type Handler<S> = std::boxed::Box<dyn Fn(&mut S, bool, &mut Act)>;
 

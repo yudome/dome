@@ -32,11 +32,18 @@ pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand
         };
         return Spot { side, margin: margin - taken(side), at: At::Start, inset: inset - left }
     }
-    let (item, at) = if stand == Stand::Bar { ((0.0, room(set, s, side.upright())), At::Middle) } else { (item, at) };
+    let whole = (0.0, room(set, s, side.upright()));
+    let (item, at) = match stand { Stand::Bar => (whole, At::Middle), Stand::End => (whole, At::End), _ => (item, at) };
     let own = if side.upright() { size.1 } else { size.0 };
     let [left, top, right, bottom] = spare(p.framed, Some((side, p.gap)));
     let (near, start) = match side { Side::Top => (top, left), Side::Bottom => (bottom, left), Side::Left => (left, top), Side::Right => (right, top) };
     Spot { side, margin: gap - near, at: At::Start, inset: along(at, item, own, room(set, s, side.upright()), edges) - start }
+}
+
+pub(crate) fn tall<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand: Stand) -> Option<(Side, f32)> {
+    if p.quiet || matches!(stand, Stand::Screen(_, At::Middle)) { return None }
+    let at = popup(set, p, s, mark, stand, (0.0, 0.0));
+    (!at.side.upright()).then(|| (at.side, (room(set, s, true) - at.margin).floor()))
 }
 
 pub(crate) fn around([left, top, right, bottom]: Spare, (w, h): (f32, f32)) -> (f32, f32) { (w + left + right, h + top + bottom) }

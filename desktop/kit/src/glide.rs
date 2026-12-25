@@ -1,8 +1,11 @@
 use crate::{act::Spot, tip};
 use rune::{Curve, El, Live, LiveText, Tx};
-use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{any::Any, cell::{Cell, RefCell}, collections::HashMap, rc::Rc, time::Duration};
 
-pub(crate) trait Moves { fn wake(&self, clock: f64) -> Option<Duration>; }
+pub(crate) trait Moves {
+    fn wake(&self, clock: f64) -> Option<Duration>;
+    fn redraws(&self) -> bool { false }
+}
 
 struct Kept { of: Spot, seen: bool, value: Rc<dyn Any> }
 
@@ -25,9 +28,10 @@ pub(crate) fn forget(spot: &Spot) {
 
 pub(crate) fn nudge(spot: &Spot, tx: &mut Tx) { if DRAWN.with(|d| d.borrow().iter().any(|(at, _)| at == spot)) { tx.wake_after(Duration::ZERO) } }
 
-pub(crate) fn wake(spot: &Spot, clock: f64, tx: &mut Tx) {
+pub(crate) fn wake(spot: &Spot, clock: f64, tx: &mut Tx) -> bool {
     let mine: Vec<_> = DRAWN.with(|d| d.borrow().iter().filter(|(at, _)| at == spot).map(|(_, m)| m.clone()).collect());
     if let Some(next) = mine.iter().filter_map(|m| m.wake(clock)).min() { tx.wake_after(next) }
+    mine.iter().any(|m| m.redraws())
 }
 
 pub(crate) fn drawn(moves: Rc<dyn Moves>) { if let Some(spot) = tip::spot() { DRAWN.with(|d| d.borrow_mut().push((spot, moves))) } }
@@ -89,6 +93,23 @@ impl Moves for Lane {
         }
         None
     }
+}
+
+pub(crate) struct Slide { lane: Lane, pub(crate) long: Cell<f32>, shown: Cell<f32> }
+
+impl Slide {
+    pub(crate) fn new() -> Self { Self { lane: Lane::new(), long: Cell::new(0.0), shown: Cell::new(0.0) } }
+    pub(crate) fn to(&self, to: f32, curve: Curve) -> f32 {
+        if self.lane.run.borrow().id.is_none() { self.lane.play(0, vec![([0.0; 4], curve)]) }
+        self.lane.play(u64::from(to.to_bits()), vec![([to; 4], curve)]);
+        self.shown.set(self.lane.now.get()[0]);
+        self.shown.get()
+    }
+}
+
+impl Moves for Slide {
+    fn wake(&self, clock: f64) -> Option<Duration> { self.lane.wake(clock) }
+    fn redraws(&self) -> bool { self.lane.now.get()[0] != self.shown.get() }
 }
 
 pub(crate) struct Beat { every: f64, since: RefCell<Option<f64>>, pub(crate) now: Live<[f32; 4]> }

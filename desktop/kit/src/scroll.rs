@@ -1,5 +1,6 @@
-use crate::{Node, Size, Space, act::{Act, Held}, color, glide::{self, Moves}, motion, part::{Slot, part}, size};
-use rune::{Color, Cursor, Drag, Live, Phase, ScrollPos, ScrollSpec, Tx, col, el, row};
+use crate::{Motion, Node, Size, Space, act::{Act, Held}, color, glide::{self, Moves, Slide}, motion, part::{Slot, part}, size};
+use rune::{Color, Cursor, Drag, El, Live, Phase, ScrollPos, ScrollSpec, Tx};
+use crate::part::{col, el, row};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 type Handler<S> = Box<dyn Fn(&mut S, f32, &mut Act)>;
@@ -18,6 +19,34 @@ impl<S> Scroll<S> {
     pub fn on_scroll(mut self, f: impl Fn(&mut S, f32, &mut Act) + 'static) -> Self { self.scrolled = Some(Box::new(f)); self }
     pub fn shows(mut self, row: Option<usize>, tall: Size) -> Self { self.shows = Some((row, tall)); self }
 }
+
+pub struct Drawer<S> { slot: Slot, inside: Node<S>, open: bool, most: Option<Size>, motion: Motion }
+part!(Drawer<S>);
+
+impl<S: 'static> Drawer<S> {
+    #[track_caller]
+    pub fn new(open: bool, inside: impl Into<Node<S>>) -> Self { Self { slot: Slot::new("Drawer"), inside: inside.into(), open, most: None, motion: motion::QUICK } }
+    pub fn most(mut self, height: Size) -> Self { self.most = Some(height); self }
+    pub fn motion(mut self, m: Motion) -> Self { self.motion = m; self }
+    pub fn shown(self) -> Option<Self> {
+        let slide = glide::kept(&format!("{} drawer", self.slot.place()), Slide::new);
+        glide::drawn(slide.clone());
+        let long = slide.long.get();
+        let tall = slide.to(if self.open { self.most.map_or(long, |m| m.px().min(long)) } else { 0.0 }, self.motion.plays());
+        (self.open || tall > 0.0).then(|| Self { inside: Node::new(drawer::<S>(slide, tall, self.inside.0)), ..self })
+    }
+}
+
+fn drawer<S: 'static>(slide: Rc<Slide>, tall: f32, inside: El) -> El {
+    let own = slide.clone();
+    let scroll = col().items_stretch().scroll(ScrollSpec { stick_bottom: false }).h_full().on_scroll_offset_state::<Held<S>>(move |_, pos: ScrollPos, tx| {
+        let long = pos.max[1] + pos.viewport[1];
+        if own.long.replace(long) == long { tx.live_only() }
+    });
+    glide::starts(col().items_stretch().h(tall).clip_corners([0.0; 4]).child(scroll.child(inside)))
+}
+
+impl<S: 'static> From<Drawer<S>> for Node<S> { fn from(d: Drawer<S>) -> Self { Node::new(d.slot.put(col().items_stretch()).child(d.inside.0)) } }
 
 struct Roll { at: Cell<Option<(f32, f32, f32)>>, stirred: Cell<bool>, until: Cell<Option<f64>>, hot: Cell<bool>, held: Cell<f32>, ink: Live<Color> }
 

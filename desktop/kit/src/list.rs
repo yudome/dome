@@ -1,5 +1,6 @@
 use crate::{Box, Choice, Node, Part, Press, Size, Space, act::Held, blame, color, line, part::{Slot, part}, radius, size, space, theme, tip};
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col};
+use rune::{El, GrowthSpec, ScrollSpec, Tx};
+use crate::part::col;
 
 type Row<S> = std::boxed::Box<dyn Fn(&S, usize) -> Node<S>>;
 

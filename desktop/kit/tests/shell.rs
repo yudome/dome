@@ -9,6 +9,7 @@ const MENU: Popup<Demo> = Popup::new("menu", menu).width(size::FIELD).on_key(|s,
 const LEVEL: Popup<Demo> = Popup::new("level", |_, _| Text::new("Level").into()).beside(&MENU).quiet();
 const LOOSE: Popup<Demo> = Popup::new("loose", |_, _| Text::new("Loose").into()).gap(space::TINY).stands(|_, _, _| Stand::Screen(Some(At::Middle), At::Start));
 const CENTER: Popup<Demo> = Popup::new("center", |_, _| Text::new("Center").into()).beside(&MENU).stands(|_, _, _| Stand::Bar);
+const LAST: Popup<Demo> = Popup::new("last", |_, _| Text::new("Last").into()).beside(&MENU).stands(|_, _, _| Stand::End);
 const TOAST: Popup<Demo> = Popup::new("toast", |_, _| Text::new("Toast").into()).at(At::End).edges(space::SMALL, space::HAIR).slides(Side::Right).quiet();
 const FIND: Overlay<Demo> = Overlay::new("find", find).width(size::PANEL);
 const NOTE: Overlay<Demo> = Overlay::new("note", |_, _| Text::new("Note").into()).at(At::End, At::End).quiet().from_start();
@@ -37,7 +38,7 @@ fn lock(s: &Demo, _: &mut Ui<Demo>) -> Node<Demo> {
 
 fn shell() -> Shell<Demo> {
     Shell::new("demo", |far| Demo { find: Field::default(), code: Secret::default(), news: vec![], count: 0, far, heard: vec![] })
-        .bar(&TOP).bar(&SIDE).popup(&MENU).popup(&LEVEL).popup(&LOOSE).popup(&CENTER).popup(&TOAST).overlay(&FIND).overlay(&NOTE).lock(&LOCK).on_lock(|s, n, _| s.news.push(n))
+        .bar(&TOP).bar(&SIDE).popup(&MENU).popup(&LEVEL).popup(&LOOSE).popup(&CENTER).popup(&LAST).popup(&TOAST).overlay(&FIND).overlay(&NOTE).lock(&LOCK).on_lock(|s, n, _| s.news.push(n))
 }
 
 fn stage(scale: f32) -> Stage<Demo> { Stage::shell(shell(), Room::default(), scale) }
@@ -181,6 +182,9 @@ fn a_loose_popup_ignores_the_bars_and_a_centered_one_its_button() {
     s.act(|_, act| act.open(&CENTER));
     let [x, y, w, _] = s.rect("surface-center").unwrap();
     assert!((x + w / 2.0 - 656.0).abs() <= 1.0 && y > 20.0, "{x} {y} {w}");
+    s.act(|_, act| act.open(&LAST));
+    let [x, _, w, _] = s.rect("surface-frame").unwrap();
+    assert!((1264.0..1280.0).contains(&(x + w)), "{x} {w}");
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use crate::{Act, Box, Color, Key, Motion, Node, Part, Space, Surface, Text, alpha, color, line, motion, radius, space, text, act::{Ask, Held}, part::{Slot, part}};
-use rune::{Cursor, PointerButton, Tx, el};
+use rune::{Cursor, PointerButton, Tx};
+use crate::part::el;
 
 type Handler<S> = std::boxed::Box<dyn Fn(&mut S, &mut Act)>;
 type Hover<S> = std::boxed::Box<dyn Fn(&mut S, bool, &mut Act)>;
@@ -95,7 +96,7 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         if let Some(whole) = around { e = whole.child(e) }
         if wide {
             let lit = e.fill(rune::Color::TRANSPARENT).group_fill(p.hover.paint()).group_press().press_fill(p.held.paint()).hover_motion(quick, quick).press_motion(quick, quick);
-            e = rune::row().hover_group().press_group().hover_motion(quick, quick).child(lit);
+            e = crate::part::row().hover_group().press_group().hover_motion(quick, quick).child(lit);
         }
         Node::new(p.slot.put(e))
     }
