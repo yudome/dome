@@ -4,9 +4,9 @@ use std::{path::PathBuf, time::Duration};
 use tokio::time::sleep;
 
 const NAME: &str = "lupa";
-const LOOK: Duration = Duration::from_secs(1);
+const LOOK: Duration = Duration::from_millis(200);
 const AGAIN: Duration = Duration::from_secs(15);
-const LONGEST: u32 = 180;
+const LONGEST: u32 = 300;
 
 #[derive(Clone)]
 pub struct Away(PathBuf);
@@ -39,11 +39,12 @@ impl Away {
         bail!("the address for this PC is not ready yet, try again in a minute")
     }
 
-    async fn dig(&self, client: &Client, port: u16) -> Result<(Tunnel, String)> {
-        let id = client.ensure(NAME).await?;
+    async fn dig(&self, client: &Client, port: u16) -> Result<Tunnel> {
+        let host = client.ensure(NAME).await?.hostname;
+        std::fs::write(self.place(), &host)?;
         let t = client.connect(NAME, [("@".to_string(), format!("127.0.0.1:{port}").as_str().into())].into())?;
         tokio::time::timeout(Duration::from_secs(60), t.ready()).await??;
-        Ok((t, id.hostname))
+        Ok(t)
     }
 
     pub async fn keep(self, port: u16) {
@@ -53,8 +54,8 @@ impl Away {
         loop {
             match (self.wanted(), &open) {
                 (true, None) => match self.dig(&client, port).await {
-                    Ok((t, host)) => { let _ = std::fs::remove_file(self.trouble()); let _ = std::fs::write(self.place(), host); open = Some(t) }
-                    Err(e) => { eprintln!("lupa-server: {e:#}"); let _ = std::fs::write(self.trouble(), e.to_string()); sleep(AGAIN).await }
+                    Ok(t) => { let _ = std::fs::remove_file(self.trouble()); open = Some(t) }
+                    Err(e) => { eprintln!("lupa-server: {e:#}"); let _ = std::fs::remove_file(self.place()); let _ = std::fs::write(self.trouble(), e.to_string()); sleep(AGAIN).await }
                 },
                 (true, Some(t)) if matches!(t.status().state, opentunnel::State::Stopped) => { let _ = std::fs::remove_file(self.place()); open = None }
                 (false, Some(_)) => { let _ = std::fs::remove_file(self.place()); if let Some(t) = open.take() { let _ = t.close().await; } }

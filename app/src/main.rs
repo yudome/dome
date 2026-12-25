@@ -9,16 +9,17 @@ use chat::{Chat, Mood};
 use face::Face;
 use link::{First, Line, News, Pc};
 use dome_core::front::{COMMANDS, Usage};
-use rune::{App, AppSpec, Key, KeyEvent, TextEdit, Titlebar, Tx, Waker};
+use rune::{App, AppSpec, Key, KeyEvent, SecretInput, TextEdit, Titlebar, Tx, Waker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::mpsc::{Receiver, Sender, channel}};
 
 const CHEER: f64 = 2.6;
+const WARM: f64 = 240.0;
 const USAGE_PAGE: &str = "https://chatgpt.com/settings/usage";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tab { Model, Jobs, Computer, Commands, Memory, History, Usage }
+pub enum Tab { Model, Logins, Chats, Jobs, Computer, Commands, Memory, History, Usage }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -34,19 +35,21 @@ pub struct Shelf { pub rows: Vec<Row>, pub ready: bool, pub said: String, pub ed
 pub enum Step { Address, Code(String), Joining(String), Ready }
 
 pub struct Lupa {
-    pub chat: Chat, pub face: Face, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub private: bool, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub why: String,
-    line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, jobs_want: u64, act: Option<u64>, back: Option<usize>, open: Option<&'static str>, quit: bool, cheered: Option<f64>, live: bool, icon: Option<bool>, file: PathBuf,
+    pub chat: Chat, pub face: Face, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub sliding: Option<bool>, pub adding: Option<(String, String)>, pub secret: SecretInput, draft: Option<String>, focus: Option<&'static str>, flew: Option<usize>, warmed: Option<f64>, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub sure_key: Option<String>, pub why: String,
+    line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, jobs_want: u64, act: Option<u64>, back: Option<usize>, open: Option<&'static str>, quit: bool, awake: bool, cheered: Option<f64>, live: bool, icon: Option<bool>, file: PathBuf,
 }
 
 impl Default for Lupa {
     fn default() -> Self {
         let (tell, news) = channel();
         Lupa {
-            chat: Chat::default(), face: Face::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, private: false, pick: 0, sheet: None, sure: None, why: String::new(),
-            line: None, news, tell, wake: None, calls: 0, jobs_want: 0, act: None, back: None, open: None, quit: false, cheered: None, live: true, icon: None, file: link::file(),
+            chat: Chat::default(), face: Face::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, sliding: None, adding: None, secret: SecretInput::empty(), draft: None, focus: None, flew: None, warmed: None, pick: 0, sheet: None, sure: None, sure_key: None, why: String::new(),
+            line: None, news, tell, wake: None, calls: 0, jobs_want: 0, act: None, back: None, open: None, quit: false, awake: true, cheered: None, live: true, icon: None, file: link::file(),
         }
     }
 }
+
+fn searches(t: Tab) -> bool { matches!(t, Tab::Memory | Tab::History | Tab::Model | Tab::Logins | Tab::Chats) }
 
 fn computer() -> String { std::process::Command::new("uname").arg("-n").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().trim_end_matches(".local").to_string()).filter(|s| !s.is_empty()).unwrap_or("Computer".into()) }
 
@@ -110,13 +113,14 @@ impl Lupa {
         }
     }
 
-    pub fn browsing(&self) -> bool { matches!(self.sheet, Some(Tab::Memory | Tab::History)) }
+    pub fn browsing(&self) -> bool { self.sheet.is_some_and(searches) }
 
     fn look(&mut self) {
         self.shelf.query = self.text.text.trim().to_string();
         match self.sheet {
             Some(Tab::Memory) => self.call("shelf", json!({"tab": "memory", "query": self.shelf.query})),
             Some(Tab::History) => self.call("shelf", json!({"tab": "history", "query": self.shelf.query})),
+            Some(Tab::Model | Tab::Logins | Tab::Chats) => { self.pick = 0; return }
             Some(Tab::Usage) => self.call("usage", json!({"days": self.shelf.days})),
             _ => return,
         }
@@ -126,8 +130,11 @@ impl Lupa {
     fn search(&mut self) { if self.browsing() && self.shelf.edit.is_none() && self.text.text.trim() != self.shelf.query { self.look() } }
 
     fn browse(&mut self, tab: Tab, query: &str) {
-        (self.sheet, self.sure, self.text) = (Some(tab), None, TextEdit::new(query));
+        self.close();
+        if searches(tab) { self.draft = Some(std::mem::replace(&mut self.text, TextEdit::new(query)).text.to_string()).filter(|d| !d.starts_with('/')) }
+        (self.sheet, self.focus) = (Some(tab), Some("text"));
         self.shelf = Shelf { days: 7, ..Default::default() };
+        match tab { Tab::Logins => self.say(json!({"logins": true})), Tab::Chats => { self.chat.chats = None; self.say(json!({"chats": true})) } _ => {} }
         self.look();
     }
 
@@ -138,23 +145,64 @@ impl Lupa {
     pub fn again(&mut self, text: &str) { self.close(); self.text = TextEdit::new(text) }
 
     pub fn close(&mut self) {
-        if self.browsing() { self.text = TextEdit::new("") }
-        (self.sheet, self.sure) = (None, None);
+        if self.browsing() { self.text = TextEdit::new(self.draft.take().unwrap_or_default()) }
+        (self.sheet, self.sure, self.sure_key, self.adding, self.pick) = (None, None, None, None, 0);
+        self.secret.clear();
         self.shelf = Shelf::default();
     }
 
     pub fn matches(&self) -> Vec<(&'static str, &'static str)> {
         if self.step != Step::Ready || self.browsing() || self.chat.question.as_ref().is_some_and(|q| q.fill) { return vec![] }
         let Some(word) = self.text.text.strip_prefix('/').filter(|w| !w.contains(char::is_whitespace)) else { return vec![] };
-        COMMANDS.into_iter().filter(|c| c.0.starts_with(word)).collect()
+        COMMANDS.into_iter().filter(|c| c.0 != "pair" && c.0.starts_with(word)).collect()
     }
+
+    pub fn local(&self) -> bool { self.sliding.unwrap_or(self.chat.model.local) }
+
+    pub fn slide(&mut self, local: bool) {
+        if self.chat.plan == Some(dome_core::Plan::Off) || local == self.local() { return }
+        self.sliding = Some(local);
+        self.say(json!({"model": if local { "local" } else { "cloud" }}))
+    }
+
+    pub fn found_models(&self) -> Vec<&dome_core::Offer> {
+        let q = self.shelf.query.to_lowercase();
+        self.chat.models.iter().filter(|o| o.local == self.local() && format!("{} {} {}", o.name, o.from, o.id).to_lowercase().contains(&q)).collect()
+    }
+
+    pub fn found_chats(&self) -> Vec<&dome_core::Talk> {
+        let q = self.shelf.query.to_lowercase();
+        self.chat.chats.iter().flatten().filter(|t| t.title.to_lowercase().contains(&q)).collect()
+    }
+
+    pub fn resume(&mut self, session: &str) {
+        self.close();
+        self.chat.clear();
+        self.say(json!({"resume": session}))
+    }
+
+    pub fn add(&mut self, id: &str, name: &str) { (self.adding, self.focus) = (Some((id.into(), name.into())), Some("secret")) }
+
+    pub fn save_key(&mut self) {
+        let Some((id, _)) = self.adding.clone().filter(|_| !self.secret.is_empty()) else { return };
+        let order = self.secret.expose_secret(|key| json!({"key": {"id": id, "key": key.trim()}}));
+        self.say(order);
+        self.secret.clear();
+        (self.adding, self.focus) = (None, Some("text"));
+    }
+
+    pub fn drop_key(&mut self, id: &str) { self.say(json!({"key": {"id": id, "key": null}})) }
+
+    pub fn paste(&mut self) { if let Some(at) = self.pasted() { self.why.clear(); self.step = Step::Joining(at.0.clone()); self.begin(First::Pair { address: at.0, code: at.1, name: computer() }) } }
+
+    fn pasted(&self) -> Option<(String, String)> { link::pasted(&self.text.text) }
 
     pub fn shown(&self) -> Option<Tab> { if self.matches().is_empty() { self.sheet } else { Some(Tab::Commands) } }
 
     pub fn command(&mut self, text: &str) -> bool {
         let Some(line) = text.strip_prefix('/') else { return false };
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        let Some((name, _)) = COMMANDS.into_iter().find(|c| c.0 == word) else { return false };
+        let Some((name, _)) = COMMANDS.into_iter().find(|c| c.0 == word && c.0 != "pair") else { return false };
         let rest = rest.trim();
         self.close();
         (self.text, self.pick) = (TextEdit::new(""), 0);
@@ -167,15 +215,15 @@ impl Lupa {
             "usage" => self.browse(Tab::Usage, ""),
             "jobs" => { self.shelf.query = rest.to_lowercase(); self.list_jobs(); self.sheet = Some(Tab::Jobs) }
             "model" if !rest.is_empty() => self.choose(rest),
-            "model" => self.sheet = Some(Tab::Model),
-            "load" => { let m = if rest.is_empty() { self.chat.model.clone() } else { rest.into() }; self.say(json!({"load": m})) }
+            "model" => self.browse(Tab::Model, ""),
+            "resume" => self.browse(Tab::Chats, rest),
+            "load" => { let m = if rest.is_empty() { self.chat.model.id.clone() } else { rest.into() }; self.say(json!({"load": m})) }
             "unload" => self.say(json!({"load": null})),
-            "private" => self.private = !self.private,
+            "private" => self.slide(!self.local()),
             "login" | "logout" | "plan" if self.chat.plan == Some(dome_core::Plan::Off) => self.chat.error = "Only local models are used here.".into(),
-            "login" => self.act("plan", json!({"do": "in"})),
+            "login" => self.browse(Tab::Logins, rest),
             "logout" => self.act("plan", json!({"do": "out"})),
             "plan" => self.open = Some(USAGE_PAGE),
-            "pair" => self.sheet = Some(Tab::Computer),
             "stop" => self.stop(),
             "clear" => self.chat.hide(),
             "quit" => self.quit = true,
@@ -184,13 +232,15 @@ impl Lupa {
         true
     }
 
-    fn go(&mut self) { if let Some(text) = self.chat.next() { self.say(json!({"ask": {"text": text, "from": "shell", "local": self.private}})) } }
+    fn go(&mut self) { if let Some(text) = self.chat.next() { self.say(json!({"ask": {"text": text, "from": "shell", "local": self.local()}})) } }
 
     pub fn send(&mut self) {
         if self.hearing != Hearing::Off { if self.hearing == Hearing::On { self.talk() } return }
+        if self.browsing() && self.shelf.edit.is_none() { return self.choose_row() }
         let text = self.text.text.trim().to_string();
         if text.is_empty() { return }
         match &self.step {
+            Step::Address if self.pasted().is_some() => self.paste(),
             Step::Address => match link::place(&text) { Ok(_) => { self.step = Step::Code(text); self.why.clear() } Err(e) => { self.why = e.to_string(); return } },
             Step::Code(address) => { let address = address.clone(); self.why.clear(); self.step = Step::Joining(address.clone()); self.begin(First::Pair { address, code: text, name: computer() }) }
             Step::Joining(_) => return,
@@ -206,6 +256,7 @@ impl Lupa {
                 if !found.is_empty() { self.command(&format!("/{}", found[self.pick.min(found.len() - 1)].0)); return }
                 if self.command(&text) { return }
                 (self.sheet, self.back) = (None, None);
+                self.flew = Some(self.chat.mine());
                 self.chat.queue.push_back(text);
                 self.go()
             }
@@ -213,17 +264,29 @@ impl Lupa {
         self.text = TextEdit::new("");
     }
 
+    fn choose_row(&mut self) {
+        match self.sheet {
+            Some(Tab::Model) => if let Some(id) = self.found_models().get(self.pick).map(|o| o.id.clone()) { self.choose(&id) },
+            Some(Tab::Chats) => if let Some(s) = self.found_chats().get(self.pick).map(|t| t.session.clone()) { self.resume(&s) },
+            _ => {}
+        }
+    }
+
+    pub fn post(&mut self, tx: &mut Tx) { self.send(); self.launch(tx) }
+
+    fn launch(&mut self, tx: &mut Tx) { if let Some(i) = self.flew.take() { tx.launch("text", format!("me-{i}")) } }
+
     pub fn answer(&mut self, said: Option<String>) { if let Some(v) = self.chat.answer(said) { self.say(v) } }
 
     pub fn stop(&mut self) { self.chat.stop(); self.say(json!({"stop": true})) }
 
-    pub fn renew(&mut self) { self.chat.clear(); self.sheet = None; self.say(json!({"new": true})) }
+    pub fn renew(&mut self) { self.close(); self.chat.clear(); self.say(json!({"new": true})) }
 
-    pub fn choose(&mut self, model: &str) { self.sheet = None; self.say(json!({"model": model})) }
+    pub fn choose(&mut self, model: &str) { self.close(); self.say(json!({"model": model})) }
 
     pub fn retry(&mut self) { self.seeking = true; if let Some(l) = &self.line { let _ = l.send(None); } }
 
-    pub fn toggle(&mut self, tab: Tab) { self.sure = None; self.sheet = if self.sheet == Some(tab) { None } else { Some(tab) }; self.shelf.query.clear() }
+    pub fn toggle(&mut self, tab: Tab) { if self.sheet == Some(tab) { self.close() } else { self.browse(tab, "") } }
 
     pub fn leave(&mut self) {
         self.line = None;
@@ -243,6 +306,7 @@ impl Lupa {
                 if let Some(e) = v.get("agent") {
                     let Ok(e) = serde_json::from_value::<dome_core::Event>(e.clone()) else { return };
                     let ended = matches!(e, dome_core::Event::End { .. });
+                    if matches!(e, dome_core::Event::Models { .. }) { self.sliding = None }
                     self.chat.apply(e);
                     if ended { self.list_jobs() }
                     self.go();
@@ -284,8 +348,11 @@ impl Lupa {
         let mut changed = false;
         self.search();
         if let Some(url) = self.open.take() && tx.open_url(url).is_err() { self.chat.error = format!("Open {url} in your browser.") }
+        if let Some(key) = self.focus.take() { tx.focus_when_shown(key, false) }
         if std::mem::take(&mut self.quit) { tx.close_window() }
         if self.live { while let Ok(n) = self.news.try_recv() { self.hear(n); changed = true } }
+        self.launch(tx);
+        if self.live && self.step == Step::Ready && !self.chat.lost && !self.seeking && self.awake && self.warmed.is_none_or(|t| time - t > WARM) { self.warmed = Some(time); self.say(json!({"mic": "warm"})) }
         if !self.chat.cheer { self.cheered = None }
         else if time - *self.cheered.get_or_insert(time) > CHEER && self.live { (self.chat.cheer, self.cheered) = (false, None); changed = true }
         let mood = self.mood();
@@ -298,11 +365,12 @@ impl Lupa {
 
 fn keys(s: &mut Lupa, k: &KeyEvent, tx: &mut Tx) -> bool {
     let found = s.matches().len();
-    if k.is_command('p') && s.step == Step::Ready { s.private = !s.private; return true }
+    if k.is_command('p') && s.step == Step::Ready { s.slide(!s.local()); return true }
     if k.is_command('o') && s.step == Step::Ready { s.toggle(Tab::Model); return true }
     match k.key {
         Key::Escape if s.hearing != Hearing::Off => s.hush(),
         Key::Escape if found > 0 => s.text = TextEdit::new(""),
+        Key::Escape if s.adding.take().is_some() => { s.secret.clear(); s.focus = Some("text") }
         Key::Escape if s.shelf.edit.take().is_some() => s.text = TextEdit::new(s.shelf.query.clone()),
         Key::Escape if s.sheet.is_some() => s.close(),
         Key::Escape if s.chat.question.is_some() => s.answer(None),
@@ -310,6 +378,12 @@ fn keys(s: &mut Lupa, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up | Key::Down if found > 0 => {
             s.pick = (s.pick.min(found - 1) + if k.key == Key::Up { found - 1 } else { 1 }) % found;
             tx.scroll_into_view(format!("command-{}", s.matches()[s.pick].0));
+        }
+        Key::Up | Key::Down if matches!(s.sheet, Some(Tab::Model | Tab::Chats)) => {
+            let n = if s.sheet == Some(Tab::Model) { s.found_models().len() } else { s.found_chats().len() }.min(view::MOST);
+            if n == 0 { return true }
+            s.pick = (s.pick.min(n - 1) + if k.key == Key::Up { n - 1 } else { 1 }) % n;
+            tx.scroll_into_view(format!("pick-{}", s.pick));
         }
         Key::Tab if found > 0 => { s.text = TextEdit::new(format!("/{} ", s.matches()[s.pick.min(found - 1)].0)); s.pick = 0 }
         Key::Up | Key::Down if s.step == Step::Ready && s.sheet.is_none() && s.chat.question.is_none() && (s.text.text.is_empty() || s.back.is_some()) => match s.chat.older(s.back, k.key == Key::Up) {
@@ -333,7 +407,10 @@ mod demo {
         s.live = false;
         s.step = Step::Ready;
         s.pc = Some(Pc { address: String::new(), key: String::new(), name: "Home PC".into() });
-        hear(s, json!({"ev": "models", "now": "DeepSeek", "local": false, "loaded": true, "list": ["DeepSeek", "GPT-6 Luna", "Qwen 4B"], "plan": "in"}));
+        let offer = |id: &str, name: &str, by: &str, from: &str, local: bool| json!({"id": id, "name": name, "by": by, "from": from, "local": local});
+        let first = offer("opencode-go/a", "DeepSeek V4.1 Flash", "opencode-go", "OpenCode Go", false);
+        hear(s, json!({"ev": "models", "now": first, "loaded": true, "plan": "in"}));
+        hear(s, json!({"ev": "offers", "list": [first, offer("opencode-go/b", "Kimi K3", "opencode-go", "OpenCode Go", false), offer("chatgpt/c", "GPT-6 Luna", "chatgpt", "ChatGPT", false), offer("chatgpt/d", "GPT-6 Sol", "chatgpt", "ChatGPT", false), offer("mistral/e", "Mistral Large", "mistral", "Mistral", false), offer("local/q", "Qwen 4B", "local", "This PC", true), offer("local/i", "Inkling Mini", "local", "This PC", true)]}));
         hear(s, json!({"ev": "session", "session": "s1", "turns": []}));
         s.face.settle(Mood::Idle);
     }
@@ -364,10 +441,23 @@ mod demo {
 
     pub fn jobs(s: &mut Lupa) { question(s); s.sheet = Some(Tab::Jobs) }
     pub fn models(s: &mut Lupa) { home(s); s.sheet = Some(Tab::Model) }
+    pub fn local(s: &mut Lupa) { models(s); s.sliding = Some(true) }
+    pub fn logins(s: &mut Lupa) {
+        talk(s);
+        s.sheet = Some(Tab::Logins);
+        let l = |id: &str, name: &str, mine: bool, set: bool| json!({"id": id, "name": name, "mine": mine, "set": set});
+        hear(s, json!({"ev": "logins", "list": [l("anthropic", "Anthropic", false, false), l("deepseek", "DeepSeek", false, false), l("google", "Google", false, false), l("mistral", "Mistral", true, true), l("openai", "OpenAI", false, false), l("opencode-go", "OpenCode Go", false, true), l("zai", "Z.AI", false, false)]}));
+    }
+    pub fn key(s: &mut Lupa) { logins(s); s.add("anthropic", "Anthropic"); s.secret = SecretInput::new("not-a-real-key") }
+    pub fn chats(s: &mut Lupa) {
+        home(s);
+        s.sheet = Some(Tab::Chats);
+        hear(s, json!({"ev": "chats", "list": [{"session": "s3", "title": "Sort my screenshots by month", "at": 0, "turns": 6}, {"session": "s2", "title": "When was my last backup?", "at": 0, "turns": 1}]}));
+    }
     pub fn well(s: &mut Lupa) { ask(s, "Sort my screenshots by month"); hear(s, json!({"ev": "end", "id": 4, "end": "completed", "text": ""})); s.face.settle(Mood::Done) }
     pub fn lost(s: &mut Lupa) { talk(s); s.chat.drop_line(); s.face.settle(Mood::Error) }
     pub fn code(s: &mut Lupa) { s.live = false; s.step = Step::Code("pc.example.com".into()) }
-    pub fn commands(s: &mut Lupa) { home(s); s.private = true; s.text = TextEdit::new("/") }
+    pub fn commands(s: &mut Lupa) { home(s); s.text = TextEdit::new("/") }
     pub fn memory(s: &mut Lupa) {
         talk(s);
         s.sheet = Some(Tab::Memory);
@@ -395,12 +485,12 @@ fn main() {
         min_size: Some((420.0, 480.0)),
         fonts: &[],
         families: (view::FONT, "ui-monospace"),
-        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("commands", demo::commands), ("memory", demo::memory), ("usage", demo::usage), ("listening", demo::listening), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
+        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("local", demo::local), ("logins", demo::logins), ("key", demo::key), ("chats", demo::chats), ("commands", demo::commands), ("memory", demo::memory), ("usage", demo::usage), ("listening", demo::listening), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
         setup: Some(|s, wake| s.wake = Some(wake)),
         poll: Some(Lupa::poll),
         ..AppSpec::new("Lupa", (960.0, 720.0), Lupa::default, view::view)
     };
-    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).on_focus(|_, on, tx| if on && tx.focused().is_none() { tx.focus_when_shown("text", false) }).prewarm_shaders([face::spec()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
+    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).on_focus(|s: &mut Lupa, on, tx| { s.awake = on; if on && tx.focused().is_none() { tx.focus_when_shown("text", false) } }).prewarm_shaders([face::spec()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
     let handle = app.handle();
     app.on_ready(move |_| handle.update(|s: &mut Lupa, _| if s.live && s.line.is_none() { s.wake_up() })).run();
 }
@@ -460,12 +550,18 @@ mod tests {
         until(&mut rt, "the end", |s| s.chat.question.is_none() && !s.chat.busy());
         assert_eq!(rt.state.chat.answered.len(), 1);
         for (name, _) in COMMANDS {
-            assert!(rt.state.command(&format!("/{name}")), "the app has no /{name}");
+            assert_eq!(rt.state.command(&format!("/{name}")), name != "pair", "/{name}");
+            until(&mut rt, name, |s| s.shelf.want == 0 || s.shelf.ready);
         }
+        rt.state.add("openai", "OpenAI");
+        rt.state.secret = SecretInput::new("test-key-1");
+        rt.state.save_key();
+        assert!(rt.state.secret.is_empty() && rt.state.adding.is_none());
         assert!(!rt.state.command("/etc is what?") && rt.state.quit && rt.state.open == Some(USAGE_PAGE));
         rt.state.command("/memory dogs");
         rt.invalidate();
         until(&mut rt, "memory", |s| s.shelf.ready);
+        assert_eq!(rt.state.shelf.said, "");
         assert_eq!((rt.state.shelf.rows[0].title.as_str(), rt.state.text.text.as_str()), ("dogs", "dogs"));
         tap(&mut rt, "forget-7");
         assert!(rt.state.sure == Some(7) && rt.state.act.is_none(), "once is not enough");

@@ -59,11 +59,11 @@ async fn run() -> anyhow::Result<()> {
     let verb = std::env::args().nth(1).unwrap_or_default();
     if verb == "login" {
         dome_llm::chatgpt::login(|url| println!("Continue with ChatGPT:\n\n{url}\n")).await?;
-        println!("You're using your ChatGPT plan. Set [model] provider = \"chatgpt\" and a name from `agentd models`. Manage usage: https://chatgpt.com/settings/usage");
+        println!("You're using your ChatGPT plan. Pick one of its models with /model. Manage usage: https://chatgpt.com/settings/usage");
         return Ok(());
     }
     if verb == "logout" { return dome_llm::chatgpt::logout().await }
-    let mut cfg = Config::load()?;
+    let cfg = Config::load()?;
     if verb == "models" {
         print!("{}", dome_llm::models::list(&cfg.model).await?);
         return Ok(());
@@ -77,10 +77,7 @@ async fn run() -> anyhow::Result<()> {
             Err(e) => eprintln!("memory: the old notes were not copied yet: {e}"),
         }
     }
-    if !cfg.session.only_local && !cfg.models.contains_key("chatgpt") {
-        cfg.models.insert("chatgpt".into(), serde_json::from_value(serde_json::json!({"provider": "chatgpt", "name": dome_llm::chatgpt::MODEL, "reasoning": "low"}))?);
-    }
-    let model: Arc<dyn Model> = Arc::new(dome_llm::Models::new(cfg.model.clone(), cfg.models.clone(), cfg.session.only_local)?);
+    let model: Arc<dyn Model> = Arc::new(dome_llm::Models::new(cfg.model.clone(), cfg.models.clone(), cfg.session.only_local)?.kept(state_dir()));
     let mut tools = registry();
     if !cfg.session.shell { tools.retain(|t| t.spec().name != "bash") }
     tools.extend(dome_tools::daemon::all());
@@ -90,6 +87,10 @@ async fn run() -> anyhow::Result<()> {
     desk.warm(screens[0].w as u32, screens[0].h as u32);
     let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screens });
 
+    {
+        let d = d.clone();
+        tokio::spawn(async move { d.agent.model.refresh().await; d.offer(); });
+    }
     let parked = agentd::park::take();
     d.resume(parked.as_ref().map(|p| p.task.as_str())).await;
     if let Some(p) = parked { let d = d.clone(); tokio::spawn(async move { if let Err(e) = dome_tools::daemon::back(&p.task).await { eprintln!("the desktop did not take the task back: {e}") } let _ = d.go_on(p).await; }); }

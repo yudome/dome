@@ -148,6 +148,15 @@ pub const Speech = struct {
 		return id;
 	}
 
+	pub fn warm(self: *Speech) !void {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		self.write_mutex.lockUncancelable(self.io);
+		defer self.write_mutex.unlock(self.io);
+		self.used_ms = fmt.nowMs(self.io);
+		try self.ensure(arena.allocator());
+	}
+
 	pub fn finish(self: *Speech, id: u64) void {
 		self.tell(id, "stop");
 	}

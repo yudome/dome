@@ -1,5 +1,5 @@
 use crate::{connect, paper::{self, Paper}, usage};
-use dome_core::{front::{COMMANDS, PERIODS, Usage}, Ask, End, Event, Front, Plan, State};
+use dome_core::{front::{COMMANDS, PERIODS, Usage, since}, Ask, End, Event, Front, Offer, Plan, State, Talk};
 use ratatui::{Frame, Terminal, backend::CrosstermBackend, buffer::Buffer, crossterm::{cursor, event::{self, DisableBracketedPaste, EnableBracketedPaste, KeyCode, KeyEvent, KeyEventKind, KeyModifiers}, execute, style::Print, terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size}},
     layout::{Constraint, Layout, Position, Rect}, style::{Color, Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget}};
 use serde::Deserialize;
@@ -34,6 +34,9 @@ enum Act { Send(Value), Plan(&'static str), Pair(Vec<String>), List, Memory(&'st
 #[serde(default)]
 struct Row { id: u64, title: String, text: String, note: String, pinned: bool, editable: bool }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Menu { chats: bool, on: usize, find: String }
+
 struct Shelf { tab: &'static str, rows: Vec<Row>, on: usize, edit: Option<u64>, sure: bool, asked: u64, ready: bool, said: String, days: u32, usage: Usage, top: usize }
 
 enum Found { Rows(Vec<Row>), Spent(Usage), Paired(String) }
@@ -41,7 +44,7 @@ enum Found { Rows(Vec<Row>), Spent(Usage), Paired(String) }
 #[derive(Default)]
 struct App {
     session: String, turns: Vec<Turn>, state: Option<State>, question: Option<Question>, input: String, at: usize, back: Option<usize>,
-    models: Vec<String>, model: String, local: bool, menu: Option<usize>, plan: Option<Plan>, private: bool, tokens: u64, loaded: bool, error: String, shelf: Option<Shelf>, pick: usize, since: Option<Instant>, asks: u64, seen: (usize, usize), done: usize, part: usize, mark: usize, wide: usize, wipe: bool,
+    models: Vec<Offer>, model: Offer, chats: Vec<Talk>, wants: bool, menu: Option<Menu>, plan: Option<Plan>, private: bool, tokens: u64, loaded: bool, error: String, shelf: Option<Shelf>, pick: usize, since: Option<Instant>, asks: u64, seen: (usize, usize), done: usize, part: usize, mark: usize, wide: usize, wipe: bool,
 }
 
 fn width(text: &str) -> usize { Span::raw(text).width() }
@@ -208,7 +211,13 @@ impl App {
                 self.settle();
                 self.note(format!("{q} {}", if !yes { "No" } else if text.is_empty() { "Yes" } else { &text }));
             },
-            Event::Models { now, local, loaded, list, plan } => { (self.model, self.local, self.loaded, self.plan) = (now, local, loaded, Some(plan)); self.models = list }
+            Event::Models { now, loaded, plan } => (self.model, self.loaded, self.plan) = (now, loaded, Some(plan)),
+            Event::Offers { list } => self.models = list,
+            Event::Logins { .. } => {}
+            Event::Chats { list } => {
+                self.chats = list;
+                if std::mem::take(&mut self.wants) { if self.chats.is_empty() { self.error = "No earlier chats".into() } else { self.menu = Some(Menu { chats: true, on: 0, find: String::new() }) } }
+            }
             Event::Open { url } => self.turns.push(Turn { parts: vec![Part::Said(format!("Sign in to ChatGPT in the browser. If it did not open:\n{url}"))], shown: usize::MAX, end: Some(End::Completed), ..Default::default() }),
             Event::Usage { today, .. } => self.tokens = today.total(),
             Event::State { s } => { self.state = Some(s); if s == State::Acting && let Some(t) = self.open() { t.cut = true } }
@@ -255,10 +264,11 @@ impl App {
         Some(match name {
             "help" => { self.turns.push(Turn::card(Card::Help)); None }
             "new" => { self.lost(End::Cancelled); self.turns.push(Turn::card(Card::Hello)); Some(Act::Send(json!({"new": true}))) }
+            "resume" => { self.wants = true; Some(Act::Send(json!({"chats": true}))) }
             "memory" | "history" | "jobs" | "usage" => self.browse(name, rest),
             "model" if !rest.is_empty() => Some(Act::Send(json!({"model": rest}))),
             "model" => { self.choose(); None }
-            "load" => Some(Act::Send(json!({"load": if rest.is_empty() { &self.model } else { rest }}))),
+            "load" => Some(Act::Send(json!({"load": if rest.is_empty() { &self.model.id } else { rest }}))),
             "unload" => Some(Act::Send(json!({"load": null}))),
             "login" | "logout" | "plan" if self.plan == Some(Plan::Off) => { self.error = "Only local models are used here".into(); None }
             "login" => Some(Act::Plan("in")),
@@ -272,7 +282,13 @@ impl App {
         })
     }
 
-    fn choose(&mut self) { if !self.models.is_empty() { self.menu = Some(self.models.iter().position(|m| *m == self.model).unwrap_or(0)) } }
+    fn choose(&mut self) { if !self.models.is_empty() { self.menu = Some(Menu { chats: false, on: self.models.iter().position(|m| m.id == self.model.id).unwrap_or(0), find: String::new() }) } }
+
+    fn menued(&self, m: &Menu) -> Vec<(String, String)> {
+        let rows: Vec<(String, String)> = if m.chats { self.chats.iter().map(|t| (t.session.clone(), format!("{}  {}", t.title, since(t.at)))).collect() }
+            else { self.models.iter().map(|o| (o.id.clone(), format!("{} {}  {}", if o.id == self.model.id { "●" } else { " " }, o.name, o.from))).collect() };
+        rows.into_iter().filter(|r| r.1.to_lowercase().contains(&m.find.to_lowercase())).collect()
+    }
 
     fn shelved(&mut self, k: KeyEvent, ctrl: bool) -> Option<Option<Act>> {
         let s = self.shelf.as_mut()?;
@@ -358,16 +374,27 @@ impl App {
             KeyCode::Home | KeyCode::End if ctrl => { self.roll(k.code == KeyCode::Home, usize::MAX); return None }
             _ => {}
         }
-        if let Some(on) = self.menu {
-            let count = self.models.len().max(1);
+        if let Some(mut m) = self.menu.take() {
+            let rows = self.menued(&m);
+            let count = rows.len().max(1);
             match k.code {
-                KeyCode::Up => self.menu = Some((on + count - 1) % count),
-                KeyCode::Down => self.menu = Some((on + 1) % count),
-                KeyCode::Enter => { self.menu = None; return self.models.get(on).map(|m| Act::Send(json!({"model": m}))) }
-                KeyCode::Esc => self.menu = None,
-                KeyCode::Char('o') if ctrl => self.menu = None,
+                KeyCode::Up => m.on = (m.on + count - 1) % count,
+                KeyCode::Down => m.on = (m.on + 1) % count,
+                KeyCode::Enter => {
+                    let (id, _) = rows.get(m.on)?;
+                    if !m.chats { return Some(Act::Send(json!({"model": id}))) }
+                    self.lost(End::Cancelled);
+                    self.turns.clear();
+                    (self.done, self.part, self.mark, self.wipe, self.session) = (0, 0, 0, true, String::new());
+                    return Some(Act::Send(json!({"resume": id})))
+                }
+                KeyCode::Esc => return None,
+                KeyCode::Char('o') if ctrl => return None,
+                KeyCode::Char(c) if !ctrl => { m.find.push(c); m.on = 0 }
+                KeyCode::Backspace => { m.find.pop(); m.on = 0 }
                 _ => {}
             }
+            self.menu = Some(m);
             return None;
         }
         if k.code == KeyCode::Esc && self.question.is_some() { return self.answer(None) }
@@ -464,10 +491,13 @@ impl App {
         (out, spot)
     }
 
-    fn choices(&self) -> Option<(&'static str, Vec<String>, usize)> {
-        if let Some(on) = self.menu { return Some((" Model ", self.models.iter().map(|m| format!("{} {m}", if *m == self.model { "●" } else { " " })).collect(), on)) }
+    fn choices(&self) -> Option<(String, Vec<String>, usize)> {
+        if let Some(m) = &self.menu {
+            let rows = self.menued(m).into_iter().map(|r| r.1).collect();
+            return Some((if !m.find.is_empty() { format!(" {} ", m.find) } else if m.chats { " Earlier chats, type to search ".into() } else { " Model, type to search ".into() }, rows, m.on))
+        }
         let found = self.matches();
-        (!found.is_empty()).then(|| (" Commands ", found.iter().map(|c| format!("/{:<9}{}", c.0, c.1)).collect(), self.pick.min(found.len() - 1)))
+        (!found.is_empty()).then(|| (" Commands ".to_string(), found.iter().map(|c| format!("/{:<9}{}", c.0, c.1)).collect(), self.pick.min(found.len() - 1)))
     }
 
     fn popup(&self, buf: &mut Buffer, above: Rect) {
@@ -589,8 +619,8 @@ impl App {
             else { typed.into_iter().skip(from).take(tall).map(Line::from).collect() };
         Paragraph::new(body).block(frame(if picks { Color::DarkGray } else { ink }).padding(Padding::horizontal(1)).title(Line::from(title).fg(ink).bold())).render(field, buf);
 
-        let mut left = vec![Span::raw(format!(" {}", self.model)).fg(INK)];
-        if self.private { left.push(Span::raw("  private").fg(Color::Yellow)) } else if self.local { left.push(Span::raw(if self.loaded { "  local, loaded" } else { "  local" }).dark_gray()) }
+        let mut left = vec![Span::raw(format!(" {}", self.model.name)).fg(INK)];
+        if self.private { left.push(Span::raw("  private").fg(Color::Yellow)) } else if self.model.local { left.push(Span::raw(if self.loaded { "  local, loaded" } else { "  local" }).dark_gray()) }
         match self.plan { Some(Plan::In) => left.push(Span::raw("  ChatGPT plan").dark_gray()), Some(Plan::Waiting) => left.push(Span::raw("  waiting for ChatGPT, /logout to cancel").fg(Color::Yellow)), _ => {} }
         if self.tokens > 0 { left.push(Span::raw(format!("  {} tokens today", self.tokens)).dark_gray()) }
         if let Some(s) = &self.shelf {
@@ -934,6 +964,8 @@ mod tests {
         assert!(!a.busy() && a.question.is_none());
     }
 
+    fn offer(name: &str, local: bool) -> Offer { Offer { id: format!("x/{name}"), name: name.into(), by: "x".into(), from: "Provider".into(), local } }
+
     #[test]
     fn long_text_wraps() {
         assert_eq!(wrap("one two three", 7), ["one two", "three"]);
@@ -945,26 +977,44 @@ mod tests {
     #[test]
     fn any_size_draws() {
         let mut a = started();
-        a.apply(Event::Models { now: "home".into(), local: true, loaded: true, list: vec!["default".into(), "home".into()], plan: Plan::Waiting });
+        a.apply(Event::Models { now: offer("home", true), loaded: true, plan: Plan::Waiting });
+        a.apply(Event::Offers { list: vec![offer("far", false), offer("home", true)] });
         a.apply(confirm(1, &["A long choice that does not fit", "界界", "x"], false));
         a.insert("some text\nthat is long enough to wrap 界界界界");
         a.insert("/");
-        for menu in [None, Some(1)] { a.menu = menu; for w in 1..50 { for h in 1..16 { screen(&mut a, w, h); } } }
+        for menu in [None, Some(Menu { chats: false, on: 1, find: String::new() })] { a.menu = menu; for w in 1..50 { for h in 1..16 { screen(&mut a, w, h); } } }
     }
 
     #[test]
     fn the_menu_picks_a_model() {
         let mut a = App::default();
-        a.apply(Event::Models { now: "default".into(), local: false, loaded: false, list: vec!["default".into(), "home".into()], plan: Plan::Out });
+        a.apply(Event::Models { now: offer("far", false), loaded: false, plan: Plan::Out });
+        a.apply(Event::Offers { list: vec![offer("far", false), offer("home", true)] });
         hold(&mut a, 'o');
         press(&mut a, KeyCode::Down);
-        assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"model": "home"}))));
+        assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"model": "x/home"}))));
+        hold(&mut a, 'o');
+        typed(&mut a, "HOM");
+        assert!(screen(&mut a, 60, 14).contains("Provider"));
+        assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"model": "x/home"}))));
+    }
+
+    #[test]
+    fn an_earlier_chat_goes_on() {
+        let mut a = started();
+        typed(&mut a, "/resume");
+        assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"chats": true}))));
+        a.apply(Event::Chats { list: vec![Talk { session: "s7".into(), title: "Sort my scans".into(), at: 0, turns: 2 }] });
+        assert!(screen(&mut a, 70, 14).contains("Sort my scans"));
+        assert_eq!(press(&mut a, KeyCode::Enter), Some(Act::Send(json!({"resume": "s7"}))));
+        a.apply(Event::Session { session: "s7".into(), turns: vec![dome_core::TurnLog { id: 1, from: Front::Cli, text: "Sort my scans".into(), reply: "Sorted.".into(), end: Some(End::Completed) }] });
+        assert!(screen(&mut a, 70, 14).contains("Sorted."));
     }
 
     #[test]
     fn a_chatgpt_plan_is_joined_and_left() {
         let mut a = App::default();
-        let now = |a: &mut App, plan| a.apply(Event::Models { now: "chatgpt".into(), local: false, loaded: false, list: vec!["chatgpt".into()], plan });
+        let now = |a: &mut App, plan| a.apply(Event::Models { now: offer("Luna", false), loaded: false, plan });
         for (word, what) in [("/login", "in"), ("/logout", "out"), ("/plan", "usage")] {
             now(&mut a, Plan::Out);
             typed(&mut a, word);

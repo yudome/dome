@@ -174,7 +174,7 @@ async fn a_private_request_never_reaches_a_remote_model() {
     both.choose("home").unwrap();
     assert!(both.local() && both.choose("nope").is_err());
     let strict = Models::new(far, BTreeMap::from([("home".into(), cfg(&url))]), true).unwrap();
-    assert!(strict.local() && strict.choose("default").is_err() && strict.list().1 == ["home"]);
+    assert!(strict.local() && strict.choose("default").is_err() && strict.offers().len() == 1 && strict.now().local);
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
 

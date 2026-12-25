@@ -102,8 +102,14 @@ impl Daemon {
         let Some(last) = v.first().map(|r| (r.session, r.at)) else { return };
         if now_ms() - last.1 > AWAKE_MS || last.0 == 0 { return }
         v.retain(|r| r.session == last.0);
-        v.reverse();
-        let (mut h, mut turns) = (self.hist.lock().await, vec![]);
+        let mut h = self.hist.lock().await;
+        self.restore(&mut h, v, parked).await;
+    }
+
+    async fn restore(&self, h: &mut Hist, mut v: Vec<Record>, parked: Option<&str>) {
+        let Some(session) = v.first().map(|r| r.session) else { return };
+        v.sort_by_key(|r| (r.at, r.id));
+        let (mut msgs, mut turns) = (vec![], vec![]);
         for r in &mut v {
             let id = r.source.rsplit('/').next().and_then(|i| i.parse().ok()).unwrap_or(0);
             if parked.is_some_and(|t| r.source == format!("turn:{t}")) {
@@ -118,11 +124,36 @@ impl Daemon {
                 let _ = self.s.mem.add(r.clone()).await;
             }
             let reply = r.body["reply"].as_str().unwrap_or("").to_string();
-            for m in [Msg::User(r.text.clone()), Msg::Assistant(Turn { text: if reply.is_empty() { "(no answer)".into() } else { reply.clone() }, ..Default::default() })] { h.open.push(m.clone()); h.all.push(m) }
+            msgs.extend([Msg::User(r.text.clone()), Msg::Assistant(Turn { text: if reply.is_empty() { "(no answer)".into() } else { reply.clone() }, ..Default::default() })]);
             turns.push(TurnLog { id, from: serde_json::from_value(r.body["from"].clone()).unwrap_or(Front::Shell), text: r.text.clone(), reply, end: serde_json::from_value(r.body["end"].clone()).ok() });
         }
-        *self.session.lock().unwrap() = format!("s{}", last.0);
+        *h = Hist { open: msgs.clone(), all: msgs };
+        *self.prev.lock().unwrap() = Default::default();
+        *self.session.lock().unwrap() = format!("s{session}");
         *self.turns.lock().unwrap() = turns;
+    }
+
+    pub async fn chats(&self) {
+        let rows = match self.s.mem.list(Find { kinds: &["message"], limit: 200, ..Default::default() }).await { Ok(v) => v, Err(e) => return self.failed(e) };
+        let mut list: Vec<Talk> = vec![];
+        for r in rows.into_iter().filter(|r| r.session != 0 && r.body["from"] != "job") {
+            let (session, title) = (format!("s{}", r.session), r.text.lines().next().unwrap_or("").chars().take(120).collect());
+            match list.iter_mut().find(|t| t.session == session) {
+                Some(t) => { t.turns += 1; t.title = title }
+                None => list.push(Talk { session, title, at: r.at, turns: 1 }),
+            }
+        }
+        let _ = self.s.events.send(Event::Chats { list });
+    }
+
+    pub async fn reopen(&self, session: u64) {
+        let mut h = self.hist.lock().await;
+        match self.s.mem.list(Find { kinds: &["message"], session, limit: PAST, ..Default::default() }).await {
+            Ok(v) if v.iter().any(|r| r.session == session) => self.restore(&mut h, v.into_iter().filter(|r| r.session == session).collect(), None).await,
+            Ok(_) => return self.failed("that chat is no longer there"),
+            Err(e) => return self.failed(e),
+        }
+        let _ = self.s.events.send(Event::Session { session: self.session.lock().unwrap().clone(), turns: self.turns.lock().unwrap().clone() });
     }
 
     pub(crate) async fn wrote(&self, task: &str, text: &str, from: Front, private: bool, told: Option<Told<'_>>) -> u64 {

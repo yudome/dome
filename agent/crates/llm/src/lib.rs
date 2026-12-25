@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod chatgpt;
 mod guess;
 pub mod key;
@@ -13,12 +14,12 @@ use futures::{StreamExt, future::BoxFuture};
 use genai::{Client, ModelIden, ServiceTarget, adapter::AdapterKind,
     chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ReasoningEffort, StopReason, Tool, ToolCall, ToolChoice, ToolResponse},
     resolver::{AuthData, Endpoint, ServiceTargetResolver}};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Provider { OpenAI, ChatGpt, Anthropic, Gemini, OpenRouter, Compatible, Llama }
+pub enum Provider { OpenAI, Responses, ChatGpt, Anthropic, Gemini, OpenRouter, Compatible, Llama }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -32,6 +33,7 @@ impl Provider {
         let p = |name, adapter, reasoning, parallel, needs_key, context| Profile { name, adapter, calls: Calls::Native, reasoning, parallel, needs_key, context };
         match self {
             Provider::OpenAI => p("openai", AdapterKind::OpenAI, true, true, true, 128_000),
+            Provider::Responses => p("openai", AdapterKind::OpenAIResp, true, true, true, 128_000),
             Provider::ChatGpt => p("chatgpt", AdapterKind::OpenAIResp, true, true, false, 272_000),
             Provider::Anthropic => p("anthropic", AdapterKind::Anthropic, true, true, true, 200_000),
             Provider::Gemini => p("gemini", AdapterKind::Gemini, true, true, true, 1_000_000),
@@ -42,7 +44,7 @@ impl Provider {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub provider: Option<Provider>,
@@ -83,7 +85,7 @@ impl Config {
 }
 
 pub struct Llm {
-    cfg: Config, model: String, opts: ChatOptions, web: reqwest::Client, pub profile: Profile, pub local: bool, pub id: String,
+    cfg: Config, kind: Provider, model: String, opts: ChatOptions, web: reqwest::Client, pub profile: Profile, pub local: bool, pub id: String,
     client: tokio::sync::Mutex<Option<(Client, Option<server::Server>)>>, unforced: AtomicBool,
 }
 
@@ -109,7 +111,7 @@ impl Llm {
             opts = opts.with_extra_headers(cfg.headers.iter().map(|(k, v)| (k.clone(), v.replace("{session}", &session))).collect::<Vec<_>>());
         }
         let id = format!("{}/{model}", profile.name);
-        Ok(Llm { web: web.build()?, cfg, model, opts, profile, local, id, client: Default::default(), unforced: Default::default() })
+        Ok(Llm { web: web.build()?, cfg, kind: provider, model, opts, profile, local, id, client: Default::default(), unforced: Default::default() })
     }
 
     async fn client(&self) -> Result<Client> {
@@ -118,7 +120,7 @@ impl Llm {
         *slot = None;
         let server = match &self.cfg.local { Some(l) => Some(server::start(l, Some(self.profile.context), &self.web).await?), None => None };
         let (name, env) = (self.cfg.key.clone().unwrap_or_else(|| self.profile.name.into()), self.cfg.key_env.clone().unwrap_or_else(|| key::env_name(self.profile.name).into()));
-        let plan = self.profile.adapter == AdapterKind::OpenAIResp && self.cfg.endpoint.is_none();
+        let plan = self.kind == Provider::ChatGpt && self.cfg.endpoint.is_none();
         let found = if plan { Ok(chatgpt::token(&self.web).await?) } else { tokio::task::spawn_blocking(move || key::find(&name, &env)).await? };
         let secret = match found { Ok(s) => s, Err(why) if self.profile.needs_key => return Err(Fault::new(Kind::Key, why).into()), Err(_) => "none".into() };
         let endpoint = server.as_ref().map(|s| s.url.clone()).or_else(|| self.cfg.endpoint.clone()).map(|e| if e.ends_with('/') { e } else { e + "/" });
@@ -135,7 +137,8 @@ impl Llm {
         let model = ModelIden::new(self.profile.adapter, self.model.clone());
         let mut opts = self.opts.clone();
         if speaks(&req) && !self.unforced.load(Relaxed) { opts = opts.with_tool_choice(ToolChoice::Required) }
-        if self.profile.adapter == AdapterKind::OpenAIResp {
+        if self.kind == Provider::Responses { opts = opts.with_extra_body(serde_json::json!({"store": false})) }
+        if self.kind == Provider::ChatGpt {
             let tools = req.tools.take().unwrap_or_default().into_iter().map(|t| serde_json::json!({"type": "function", "name": t.name.as_str(), "description": t.description, "parameters": t.schema, "strict": false})).collect();
             opts = opts.with_prompt_cache_key("lupa").with_extra_body(chatgpt::body(tools, self.cfg.reasoning.as_deref()));
         }

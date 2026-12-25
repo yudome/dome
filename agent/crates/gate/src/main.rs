@@ -30,9 +30,8 @@ async fn main() -> Result<()> {
         ["pair"] => {
             running().await?;
             away.open()?;
-            if away.address().is_none() { eprintln!("Opening an address for this PC, the first time takes a minute or two.") }
-            let address = away.ready().await?;
-            println!("In the Lupa app on the other computer, type:\n\nAddress  {address}\nCode     {}\n\nThe code works once, for {} minutes.", keys.code()?, CODE_SECS / 60)
+            let (address, code) = (away.ready().await?, keys.code()?);
+            println!("In the Lupa app on the other computer, paste this:\n\n{address}/{code}\n\nIt works once, for {} minutes.", CODE_SECS / 60)
         }
         ["pair", "list"] => {
             let all = keys.devices()?;

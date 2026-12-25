@@ -9,6 +9,8 @@ const PORT: u16 = 4719;
 const LINE: usize = 16 << 20;
 const WAIT: Duration = Duration::from_secs(12);
 const AGAIN: Duration = Duration::from_secs(8);
+const SOON: Duration = Duration::from_secs(2);
+const PATIENCE: Duration = Duration::from_secs(45);
 const PING: Duration = Duration::from_secs(25);
 
 trait Pipe: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -45,6 +47,11 @@ pub fn save(p: &Path, pc: &Pc) -> Result<()> {
     let _ = std::fs::remove_file(&new);
     std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&new)?.write_all(&serde_json::to_vec(pc)?)?;
     Ok(std::fs::rename(new, p)?)
+}
+
+pub fn pasted(text: &str) -> Option<(String, String)> {
+    let (address, code) = text.trim().trim_start_matches("https://").trim_end_matches('/').rsplit_once('/')?;
+    (!code.is_empty() && place(address).is_ok()).then(|| (address.into(), code.into()))
 }
 
 pub fn place(address: &str) -> Result<(String, u16, bool)> {
@@ -127,10 +134,11 @@ pub fn start(mut first: First, news: Sender<News>, wake: Arc<dyn Fn() + Send + S
         let tell = |n: News| { let _ = news.send(n); wake() };
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() { Ok(rt) => rt, Err(e) => return tell(News::Unpaired(e.to_string())) };
         rt.block_on(async {
+            let began = std::time::Instant::now();
             loop {
                 match talk(&mut first, &mut rx, &tell).await {
                     Ok(Refused(why)) => return tell(News::Unpaired(why)),
-                    Err(e) => match first { First::Pair { .. } => return tell(News::Unpaired(e.to_string())), First::Known(_) => tell(News::Down) },
+                    Err(e) => match first { First::Pair { ref address, .. } if address == HERE || began.elapsed() > PATIENCE => return tell(News::Unpaired(e.to_string())), First::Pair { .. } => { if let Ok(None) = timeout(SOON, rx.recv()).await { return } continue } First::Known(_) => tell(News::Down) },
                 }
                 loop {
                     match timeout(AGAIN, rx.recv()).await { Ok(None) => return, Ok(Some(Some(_))) => {} Ok(Some(None)) | Err(_) => break }

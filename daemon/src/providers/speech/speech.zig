@@ -42,7 +42,7 @@ pub const Speech = struct {
 		.{ .spec = .{ .name = "insert", .summary = "Type the dictation that lost its window into the focused one", .args = &.{}, .safety = .safe, .hidden = true }, .run = callInsert },
 		.{ .spec = .{ .name = "take", .summary = "Listen once and return the words to the caller only", .args = &.{ catalog.opt(catalog.s("language")), catalog.opt(catalog.b("hold")) }, .safety = .safe, .hidden = true }, .run = callTake },
 		.{ .spec = .{ .name = "transcribe", .summary = "Turn an audio or video file into text", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("language")) }, .safety = .safe, .reads = true }, .run = callTranscribe },
-		.{ .spec = .{ .name = "remote", .summary = "Listen to the microphone of a paired computer, fed through a socket", .args = &.{ catalog.e("mode", &.{ "start", "stop", "cancel" }), catalog.opt(catalog.s("from")) }, .safety = .safe, .hidden = true }, .run = callRemote },
+		.{ .spec = .{ .name = "remote", .summary = "Listen to the microphone of a paired computer, fed through a socket", .args = &.{ catalog.e("mode", &.{ "warm", "start", "stop", "cancel" }), catalog.opt(catalog.s("from")) }, .safety = .safe, .hidden = true }, .run = callRemote },
 		.{ .spec = .{ .name = "devices", .summary = "List microphones", .args = &.{}, .safety = .safe, .reads = true }, .run = callDevices },
 		.{ .spec = .{ .name = "status", .summary = "What the microphone is doing", .args = &.{}, .safety = .safe, .reads = true }, .run = callStatus },
 	};
@@ -161,7 +161,11 @@ pub const Speech = struct {
 	}
 
 	fn callRemote(self: *Speech, args: json.Value, allocator: Allocator) anyerror![]u8 {
-		const mode = std.meta.stringToEnum(enum { start, stop, cancel }, json.textAt(args, "mode")) orelse return error.BadMode;
+		const mode = std.meta.stringToEnum(enum { warm, start, stop, cancel }, json.textAt(args, "mode")) orelse return error.BadMode;
+		if (mode == .warm) {
+			try self.service.warm();
+			return allocator.dupe(u8, "{}");
+		}
 		if (mode == .start) {
 			const from = json.textAt(args, "from");
 			if (!std.fs.path.isAbsolute(from)) return error.NotAbsolute;

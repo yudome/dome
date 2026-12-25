@@ -16,6 +16,12 @@ RATE = 16000
 
 class Model(WhisperModel):
     tags = []
+    heard = (None, None)
+
+    def encode(self, features):
+        if self.heard[0] is None or not np.array_equal(self.heard[0], features):
+            self.heard = (features, super().encode(features))
+        return self.heard[1]
 
     def get_prompt(self, tokenizer, previous_tokens, **rest):
         return self.tags + super().get_prompt(tokenizer, [] if self.tags else previous_tokens, **rest)
@@ -33,7 +39,7 @@ def load(path):
 def language(model, audio, ask):
     if ask["lang"] not in ("", "auto"):
         return ask["lang"]
-    best, _, odds = model.detect_language(audio)
+    best, _, odds = model.detect_language(features=model.feature_extractor(audio)[..., :-1])
     return max((o for o in odds if o[0] in ask["langs"]), key=lambda o: o[1], default=(best, 0))[0]
 
 

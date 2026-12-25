@@ -56,7 +56,9 @@ fn order(v: &Value) -> Option<Value> {
     }
     if let Some(m) = v.get("load") { return (m.is_null() || m.is_string()).then(|| json!({"load": m})) }
     if let Some(m) = v.get("model") { return Some(json!({"model": m.as_str()?})) }
-    ["stop", "new"].into_iter().find(|k| v[*k] == true).map(|k| json!({k: true}))
+    if let Some(k) = v.get("key") { return (k["key"].is_null() || k["key"].is_string()).then_some(json!({"key": {"id": k["id"].as_str()?, "key": k["key"]}})) }
+    if let Some(s) = v.get("resume") { return Some(json!({"resume": s.as_str()?})) }
+    ["stop", "new", "logins", "chats"].into_iter().find(|k| v[*k] == true).map(|k| json!({k: true}))
 }
 
 fn call(c: &Value) -> Option<(&'static str, &'static str, Value)> {
@@ -135,7 +137,10 @@ impl Gate {
                     ensure!(self.keys.knows(device), "this computer is not paired");
                     if v.get("ping").is_some() { put(w, &json!({"pong": true})).await? }
                     else if let Some(m) = v.get("mic") {
-                        if m == "start" {
+                        if m == "warm" {
+                            let daemon = self.daemon.clone();
+                            tokio::spawn(async move { let _ = daemon.internal("speech", "remote", &json!({"mode": "warm"})).await; });
+                        } else if m == "start" {
                             let (tx, rx) = unbounded_channel();
                             mic = Some(tx);
                             tokio::spawn(mic::listen(self.daemon.clone(), rx, say.clone()));

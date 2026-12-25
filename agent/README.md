@@ -71,9 +71,12 @@ does, connects on the first use and publishes the `lupa` snapshot key.
 
 | Line in | Does |
 |---|---|
-| `{"sub":true}` | answers `session` (id and recent turns), `models` and any question that still waits, then streams every event; `ask` on the same connection adds no second copy |
+| `{"sub":true}` | answers `session` (id and recent turns), `models` and any question that still waits, then streams every event; `models` tells the model in use and `offers` every one that can be picked; `ask` on the same connection adds no second copy |
 | `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice`, `cli` or, from yudaemond with a `job` number, `job`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
-| `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
+| `{"model":"name"}` | use this model from the next turn on: an id from `offers`, a name, or `cloud` / `local` for the last one used there. Kept across restarts; answers a `models` event |
+| `{"logins":true}` | answers `logins`: every provider and whether it has a key |
+| `{"key":{"id","key"}}` | keep an API key for a provider (0600, in `~/.local/share/dome/credentials`), or remove it with `null`; no event ever holds a key |
+| `{"chats":true}`, `{"resume":"s1"}` | the earlier chats as a `chats` event; go on with one, answered by `session` |
 | `{"plan":true}` or `{"plan":false}` | sign in with a ChatGPT plan (an `open` event carries the page) or stop waiting, or sign out; `models` events tell `plan`: `off`, `out`, `waiting`, `in` |
 | `{"new":true}` | forget the open talk and start a new session; waits for the open turn and answers a `session` event |
 | `{"load":"name"}` or `{"load":null}` | load a local model now and use it, or unload it; waits for the open turn, and only one local model is loaded at a time |
@@ -86,6 +89,7 @@ A `confirm` event is a yes or no, a pick (`choices`, each with `label` and maybe
 
 Models to download yourself:
 
+- Cloud models: no name is built in. The list comes from models.dev, is read again once a day and holds every model of each provider that has a key; a ChatGPT plan brings its own list. A model in `agent.toml` keeps its settings there, and its provider's other models use the same key.
 - Language models: any `.gguf` in `~/.local/share/dome/models/llm` (`models_dir`) can be picked, loaded and unloaded by its file name.
 - Speech: `xmake build lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
@@ -97,7 +101,7 @@ Models to download yourself:
 
 ```sh
 xmake build lupa-agent lupa-app && xmake install lupa-agent lupa-app && xmake link
-lupa pair               # start the server, open the address, print it with a code (one use, 5 minutes, 5 tries)
+lupa pair               # start the server, open the address, print it with a code as one line to paste (one use, 5 minutes, 5 tries); the first time it answers after about 20 seconds, the app waits for it
 lupa pair list          # paired computers
 lupa pair remove <id>   # cut one off at once
 lupa pair off           # close the address
@@ -111,7 +115,7 @@ One JSON object per line. The first line is `{"pair":{"code","name"}}` or `{"key
 
 | Line in | Does |
 |---|---|
-| `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"load"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
+| `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"load"}`, `{"logins"}`, `{"key"}`, `{"chats"}`, `{"resume"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
 | `{"call":{"n","name","args"}}` | `shelf`, `jobDrop`, `usage`, `plan` (`in`, `out`) of yudaemond's `lupa`, or `pin`, `correct`, `forget` of its `memory`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
 | `{"mic":"start"}`, `{"mic":{"pcm"}}`, `{"mic":"stop"}`, `{"mic":"cancel"}` | sound of the other computer, base64 of 16 kHz mono i16, goes to `speech.remote` and is not kept; answers `{"mic":{"state":"on\|done\|failed\|off","text"}}` |
 | `{"ping":true}` | answers `{"pong":true}`; a computer silent for 90 seconds is let go |

@@ -6,7 +6,7 @@ use tokio::{io::AsyncWriteExt, net::{UnixListener, UnixStream}, sync::mpsc::{Unb
 use yudae_client::Client;
 
 const HELD: usize = 16_000 * 4 * 30;
-const TAIL: Duration = Duration::from_millis(150);
+const TAIL: Duration = Duration::from_millis(50);
 const WAIT: Duration = Duration::from_secs(5);
 
 pub enum Sound { Pcm(Vec<u8>), Stop, Cancel }
