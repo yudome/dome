@@ -114,7 +114,7 @@ fn main() {
 
 - Every surface must be given to the `Shell`. Names must differ.
 - `Bar`: `.side(..)`, or `.side_by(|s| ..)` when it can change while running, `.thick(..)`, `.over_windows()` to take no room, `.layer(..)`.
-- `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away.
+- `Popup`: open it with `.opens(&POPUP)` on a `Press`. `.at(..)` lines it up with the start, middle or end of that item, `.gap(..)` moves it away from the bar, `.edges(start, end)` sets how near the sides of the screen it may come, `.still()` fades it without sliding.
 - `Overlay`: `.at(across, down)` picks one of nine places, `.full()` covers the screen. `.quiet()` takes no keys and does not close on a press outside. `.from_start()` opens it when the shell starts. `.on_every_screen()` shows it on all screens, otherwise it opens on the one in use.
 - Popups and overlays get a border, corners and a shadow. `.bare()` leaves them out.
 - `.width(..)` fixes the width. The height always follows what is inside.
@@ -359,7 +359,7 @@ Shell::new(..).theme(&THEMES[0])
 
 | Kind | Names |
 |---|---|
-| color | `BACKGROUND` `SURFACE` `RAISED` `HOVER` `PRESSED` `RULE` `TEXT` `MUTED` `DIM` `CLEAR` `ACCENT` `ON_ACCENT` `DANGER` `WARNING` `GOOD` `FRAME_TOP` `FRAME_BOTTOM` `FOCUS` `CARET` `SELECTION` `SHADE` |
+| color | `BACKGROUND` `SURFACE` `RAISED` `HOVER` `PRESSED` `RULE` `TEXT` `MUTED` `DIM` `CLEAR` `ACCENT` `ON_ACCENT` `DANGER` `WARNING` `GOOD` `FRAME_TOP` `FRAME_BOTTOM` `FRAME_EDGE` `FOCUS` `CARET` `SELECTION` `SHADE` |
 | space | `NONE` `HAIR` `TINY` `SMALL` `MEDIUM` `LARGE` `HUGE` `PANEL` |
 | size | `TRACK` `DOT` `KNOB` `ICON` `ICON_LARGE` `CONTROL` `BAR` `ROW` `TILE` `FIELD` `PANEL` `WINDOW` |
 | radius | `NONE` `SMALL` `MEDIUM` `LARGE` `FRAME` `ROUND` |

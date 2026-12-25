@@ -54,10 +54,12 @@ impl<S> Bar<S> {
     pub const fn layer(mut self, l: Layer) -> Self { self.layer = l; self }
 }
 
-pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) motion: Motion, pub(crate) framed: bool }
+pub struct Popup<S: 'static> { pub(crate) name: &'static str, pub(crate) view: Draw<S>, pub(crate) width: Option<Size>, pub(crate) at: At, pub(crate) gap: Space, pub(crate) edges: Option<(Space, Space)>, pub(crate) motion: Motion, pub(crate) framed: bool, pub(crate) still: bool }
 
 impl<S> Popup<S> {
-    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, motion: motion::QUICK, framed: true } }
+    pub const fn new(name: &'static str, view: Draw<S>) -> Self { Self { name, view, width: None, at: At::Middle, gap: space::SMALL, edges: None, motion: motion::QUICK, framed: true, still: false } }
+    pub const fn edges(mut self, start: Space, end: Space) -> Self { self.edges = Some((start, end)); self }
+    pub const fn still(mut self) -> Self { self.still = true; self }
     pub const fn width(mut self, s: Size) -> Self { self.width = Some(s); self }
     pub const fn at(mut self, at: At) -> Self { self.at = at; self }
     pub const fn gap(mut self, s: Space) -> Self { self.gap = s; self }
@@ -80,7 +82,7 @@ impl<S> Overlay<S> {
     pub const fn on_every_screen(mut self) -> Self { self.screens = Screens::All; self }
     pub(crate) fn body(&self) -> Body {
         if self.full { return Body::Full(self.motion) }
-        Body::Float { width: self.width, framed: self.framed, motion: self.motion, from: match self.y { At::Start => Some(Side::Top), At::End => Some(Side::Bottom), At::Middle => None } }
+        Body::Float { width: self.width, framed: self.framed, motion: self.motion, from: match self.y { At::Start => Some(Side::Top), At::End => Some(Side::Bottom), At::Middle => None }, under: None }
     }
     pub const fn from_start(mut self) -> Self { self.from_start = true; self }
 }
@@ -139,9 +141,17 @@ impl<S> Set<S> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Body { Plain, Lock, Full(Motion), Float { width: Option<Size>, framed: bool, motion: Motion, from: Option<Side> } }
+pub(crate) enum Body { Plain, Lock, Full(Motion), Float { width: Option<Size>, framed: bool, motion: Motion, from: Option<Side>, under: Option<(Side, Space)> } }
 
-pub(crate) fn bleed(framed: bool) -> f32 { if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + blur).ceil() } else { 0.0 } }
+pub(crate) type Spare = [f32; 4];
+
+pub(crate) fn spare(framed: bool, under: Option<(Side, Space)>) -> Spare {
+    let mut all = [bleed(framed); 4];
+    if let Some((side, gap)) = under { let i = match side { Side::Left => 0, Side::Top => 1, Side::Right => 2, Side::Bottom => 3 }; all[i] = all[i].min(gap.px()) }
+    all
+}
+
+fn bleed(framed: bool) -> f32 { if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + 1.5 * blur).ceil() } else { 0.0 } }
 
 impl Body {
     pub(crate) fn wrap<S: 'static>(self, inside: Node<S>, open: bool) -> Node<S> {
@@ -150,21 +160,22 @@ impl Body {
             Body::Plain => inside,
             Body::Lock => Node::new(el().w_full().h_full().on_background_press(|h: &mut Held<S>, tx: &mut Tx| h.focus_first(tx)).child(inside.0)),
             Body::Full(motion) => Node::new(el().key(FRAME).w_full().h_full().opacity(seen).motion(motion.spring()).child(inside.0)),
-            Body::Float { width, framed, motion, from } => {
+            Body::Float { width, framed, motion, from, under } => {
                 let away = if open { 0.0 } else { space::MEDIUM.px() };
                 let (x, y) = match from { Some(Side::Top) => (0.0, -away), Some(Side::Bottom) => (0.0, away), Some(Side::Left) => (-away, 0.0), Some(Side::Right) => (away, 0.0), None => (0.0, 0.0) };
                 let mut e = col().items_stretch().key(FRAME).hit().shrink().opacity(seen).offset(x, y).motion(motion.spring());
                 if let Some(w) = width { e = e.w(w.px()) }
                 let inside = if framed { Frame::new(inside).into() } else { inside };
-                Node::new(el().items_start().padding(bleed(framed)).child(e.child(inside.0)))
+                let [left, top, right, bottom] = spare(framed, under);
+                Node::new(el().items_start().pl(left).pt(top).pr(right).pb(bottom).child(e.child(inside.0)))
             }
         }
     }
 }
 
-pub(crate) fn along(at: At, (start, long): (f32, f32), own: f32, room: f32, edge: f32) -> f32 {
+pub(crate) fn along(at: At, (start, long): (f32, f32), own: f32, room: f32, (first, last): (f32, f32)) -> f32 {
     let wish = match at { At::Start => start, At::Middle => start + (long - own) / 2.0, At::End => start + long - own };
-    wish.min(room - own - edge).max(edge).round()
+    wish.min(room - own - last).max(first).round()
 }
 
 #[cfg(test)]
@@ -173,11 +184,12 @@ mod tests {
 
     #[test]
     fn a_popup_sits_by_its_item_and_stays_on_screen() {
-        assert_eq!(along(At::Middle, (500.0, 40.0), 200.0, 1000.0, 8.0), 420.0);
-        assert_eq!(along(At::Start, (500.0, 40.0), 200.0, 1000.0, 8.0), 500.0);
-        assert_eq!(along(At::End, (500.0, 40.0), 200.0, 1000.0, 8.0), 340.0);
-        assert_eq!(along(At::Middle, (4.0, 40.0), 200.0, 1000.0, 8.0), 8.0);
-        assert_eq!(along(At::Middle, (960.0, 40.0), 200.0, 1000.0, 8.0), 792.0);
-        assert_eq!(along(At::Middle, (0.0, 40.0), 1200.0, 1000.0, 8.0), 8.0);
+        assert_eq!(along(At::Middle, (500.0, 40.0), 200.0, 1000.0, (8.0, 8.0)), 420.0);
+        assert_eq!(along(At::Start, (500.0, 40.0), 200.0, 1000.0, (8.0, 8.0)), 500.0);
+        assert_eq!(along(At::End, (500.0, 40.0), 200.0, 1000.0, (8.0, 8.0)), 340.0);
+        assert_eq!(along(At::Middle, (4.0, 40.0), 200.0, 1000.0, (8.0, 8.0)), 8.0);
+        assert_eq!(along(At::Middle, (960.0, 40.0), 200.0, 1000.0, (8.0, 8.0)), 792.0);
+        assert_eq!(along(At::Middle, (960.0, 40.0), 200.0, 1000.0, (8.0, 3.0)), 797.0);
+        assert_eq!(along(At::Middle, (0.0, 40.0), 1200.0, 1000.0, (8.0, 8.0)), 8.0);
     }
 }

@@ -1,4 +1,4 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Body, FRAME, Set, bleed}, text, theme, tip};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Body, FRAME, Set, Spare, spare}, text, theme, tip};
 use rune::{AppHandle, AppSpec, El, Key, KeyEvent, Tx, el};
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
 
@@ -103,11 +103,12 @@ impl<S: 'static> Sim<S> {
         el().absolute(r.x, r.y).w(r.w).h(r.h).key(scope(b.name)).child(inside)
     }
 
-    fn float(&self, name: &'static str, body: Body, inside: Node<S>, free: Rect, spot: impl FnOnce((f32, f32)) -> place::Spot, spare: f32, ui: &Ui<S>) -> El {
+    fn float(&self, name: &'static str, body: Body, inside: Node<S>, free: Rect, spot: impl FnOnce((f32, f32)) -> place::Spot, spare: Spare, ui: &Ui<S>) -> El {
         let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
         let [w, h] = ui.0.layout_size_in(&scope(name), FRAME).unwrap_or_default();
-        let (x, y) = free.put(&spot((w, h)), (w + 2.0 * spare, h + 2.0 * spare));
-        self.mounted(name, el().absolute(x, y).max_w(free.w + 2.0 * spare).max_h(free.h + 2.0 * spare).child(body.wrap(inside, open).0))
+        let (x, y) = free.put(&spot((w, h)), place::around(spare, (w, h)));
+        let most = place::around(spare, (free.w, free.h));
+        self.mounted(name, el().absolute(x, y).max_w(most.0).max_h(most.1).clip_corners([0.0; 4]).child(body.wrap(inside, open).0))
     }
 
     fn mounted(&self, name: &'static str, e: El) -> El {
@@ -136,16 +137,18 @@ impl<S: 'static> Sim<S> {
         for (name, stays) in shown {
             let (layer, made) = if let Some(p) = self.set.popups.iter().find(|p| p.name == name) {
                 let from = marks.iter().rev().find(|(n, _)| *n == name).and_then(|m| m.1);
-                let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: Some(from.map_or(crate::Side::Top, |m| m.0)) };
+                let side = from.map_or_else(|| self.set.bars.first().map_or(crate::Side::Top, |b| self.set.side(b)), |m| m.0);
+                let under = Some((side, p.gap));
+                let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under };
                 let inside = (p.view)(s, ui);
-                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, own), bleed(p.framed), ui))
+                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, own), spare(p.framed, under), ui))
             } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {
                     let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
                     self.mounted(name, el().absolute(0.0, 0.0).w(w).h(h).child(Body::Full(o.motion).wrap(inside, open).0))
                 } else {
-                    self.float(name, o.body(), inside, free, |own| place::overlay(&self.set, o, &screen, own), bleed(o.framed), ui)
+                    self.float(name, o.body(), inside, free, |own| place::overlay(&self.set, o, &screen, own), spare(o.framed, None), ui)
                 };
                 (o.layer, made)
             } else { continue };

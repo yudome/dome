@@ -1,4 +1,4 @@
-use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Set, bleed}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
+use crate::{At, Bar, Edges, glide, Layer, LockNews, Overlay, Popup, Remote, Screen, Screens, Shell, Side, act::{self, Act, Ask, Held, Hub, Shared, Spot}, motion, press::mark, surface::{Body, FRAME, Set, Spare, spare}, place::{self, Rect}, reload, space, theme, tip::{self, Tip}};
 use rune::{Align, App, AppHandle, AppSpec, ContentSizing, Display, DisplayEvent, DisplayTarget, ExclusiveZone, Key, KeyEvent, KeyPolicy, OutsideArea, OutsideHoleFrame, OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, ScreenEdge, SessionLockEvent, SessionLockHandle, Tx, WaylandLayer, WaylandSurface, WindowSpec, el};
 use std::{any::Any, cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -11,7 +11,7 @@ fn here<S: 'static>() -> Option<Rc<Desk<S>>> { HERE.with(|h| h.borrow().clone())
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Bar, Popup, Overlay, Lock, Tip }
 
-struct Live<S: 'static> { kind: Kind, spot: Spot, handle: OverlayHandle<Held<S>>, open: bool, size: (f32, f32), hole: [f32; 4] }
+struct Live<S: 'static> { kind: Kind, spot: Spot, handle: OverlayHandle<Held<S>>, open: bool, size: (f32, f32), spare: Spare }
 
 struct Desk<S: 'static> {
     app: AppHandle<()>,
@@ -145,7 +145,7 @@ impl<S: 'static> Desk<S> {
             (dress(spec), held)
         });
         handle.show();
-        self.live.borrow_mut().push(Live { kind, spot, handle, open: true, size: (0.0, 0.0), hole: [0.0; 4] });
+        self.live.borrow_mut().push(Live { kind, spot, handle, open: true, size: (0.0, 0.0), spare: [0.0; 4] });
     }
 
     fn drawn(&self, kind: Kind, spot: &Spot, run: &rune::Runtime<Held<S>>) {
@@ -164,12 +164,12 @@ impl<S: 'static> Desk<S> {
         }
         if matches!(kind, Kind::Popup | Kind::Overlay | Kind::Tip) {
             let Some(([_, _, w, h], _)) = run.presented(FRAME) else { return };
-            let spare = if let Body::Float { framed, .. } = run.state.body { bleed(framed) } else { 0.0 };
+            let spare = if let Body::Float { framed, under, .. } = run.state.body { spare(framed, under) } else { [0.0; 4] };
             let fresh = {
                 let mut live = self.live.borrow_mut();
                 let Some(l) = live.iter_mut().find(|l| l.spot == *spot) else { return };
                 let fresh = std::mem::replace(&mut l.size, (w, h)) != (w, h);
-                l.hole = [spare, spare, w, h];
+                l.spare = spare;
                 if fresh && l.open && self.grabs(l) { grab(l) }
                 fresh
             };
@@ -211,7 +211,7 @@ impl<S: 'static> Desk<S> {
         let side = self.marks.borrow().get(&(p.name, s.name.clone())).map_or(Side::Top, |m| m.0);
         let placement = Some(self.popup_place(p, &s, (0.0, 0.0)));
         let most = (s.width, s.height);
-        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: Some(side) }, Some(p.view), move |spec| {
+        self.put(Kind::Popup, Spot { name: p.name, screen: s }, Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under: Some((side, p.gap)) }, Some(p.view), move |spec| {
             floating(spec, OverlayOptions { display, input: OverlayInput::Regions, keys: KeyPolicy::Exclusive, placement, ..Default::default() }, most).wayland_layer(WaylandLayer::Overlay)
         });
         self.take_keys(p.name);
@@ -234,8 +234,7 @@ impl<S: 'static> Desk<S> {
         let l = live.iter().find(|l| l.open && l.spot == *spot)?;
         let s = &spot.screen;
         let (bars, free) = place::bars(&self.set, s);
-        let spare = l.hole[0];
-        let whole = (l.size.0 + 2.0 * spare, l.size.1 + 2.0 * spare);
+        let whole = place::around(l.spare, l.size);
         match l.kind {
             Kind::Bar => bars.into_iter().find(|(b, _)| b.name == spot.name).map(|(_, r)| (r.x, r.y)),
             Kind::Popup => {
@@ -260,7 +259,7 @@ impl<S: 'static> Desk<S> {
         *self.tip.borrow_mut() = Some(next);
         let Some(display) = self.screens.borrow().iter().find(|(s, _)| *s == spot.screen).map(|(_, d)| d.clone()) else { return true };
         let (placement, most) = (Some(self.tip_place(&spot.screen, (0.0, 0.0))), (spot.screen.width, spot.screen.height));
-        self.put(Kind::Tip, Spot { name: "kit-tip", screen: spot.screen.clone() }, Body::Float { width: None, framed: false, motion: motion::QUICK, from: None }, None, move |spec| {
+        self.put(Kind::Tip, Spot { name: "kit-tip", screen: spot.screen.clone() }, Body::Float { width: None, framed: false, motion: motion::QUICK, from: None, under: None }, None, move |spec| {
             fitted(spec.options(OverlayOptions { display, input: OverlayInput::None, keys: KeyPolicy::None, placement, ..Default::default() }), most).wayland_layer(WaylandLayer::Overlay).exclusive_zone(ExclusiveZone::Ignore)
         });
         true
@@ -335,7 +334,7 @@ impl<S: 'static> Desk<S> {
 
 fn grab<S>(l: &Live<S>) {
     l.handle.request_keys();
-    l.handle.set_outside(Some(OutsideArea { holes: vec![l.hole], ..Default::default() }));
+    l.handle.set_outside(Some(OutsideArea { holes: vec![[l.spare[0], l.spare[1], l.size.0, l.size.1]], ..Default::default() }));
 }
 
 fn fitted<S>(spec: OverlaySpec<Held<S>>, most: (f32, f32)) -> OverlaySpec<Held<S>> { spec.sizing(ContentSizing::Fit).max_size(most) }

@@ -20,7 +20,7 @@ pub struct Slot {
     height: Option<Span>,
     least: [Option<Size>; 2],
     most: [Option<Size>; 2],
-    grow: bool,
+    grow: Option<f32>,
     shrink: bool,
     hidden: bool,
     alpha: Option<Alpha>,
@@ -45,8 +45,8 @@ impl Slot {
         if let Some(s) = self.least[1] { e = e.min_h(s.px()) }
         if let Some(s) = self.most[0] { e = e.max_w(s.px()) }
         if let Some(s) = self.most[1] { e = e.max_h(s.px()) }
-        if self.grow { e = e.grow(1.0) }
-        if self.grow || self.shrink { e = e.shrink() }
+        if let Some(share) = self.grow { e = e.grow(share) }
+        if self.grow.is_some() || self.shrink { e = e.shrink() }
         if self.hidden { e = e.hidden(true) }
         if let Some(a) = self.alpha { e = e.opacity(a.px()) }
         if self.shift != [None, None] { e = e.offset(self.shift[0].map_or(0.0, |(s, way)| s.px() * way), self.shift[1].map_or(0.0, |(s, way)| s.px() * way)) }
@@ -85,7 +85,8 @@ pub trait Part: Sized {
     fn least_height(mut self, s: Size) -> Self { self.slot().least[1] = Some(s); self }
     fn most_width(mut self, s: Size) -> Self { self.slot().most[0] = Some(s); self }
     fn most_height(mut self, s: Size) -> Self { self.slot().most[1] = Some(s); self }
-    fn grow(mut self) -> Self { self.slot().grow = true; self }
+    fn grow(self) -> Self { self.weight(1.0) }
+    fn weight(mut self, share: f32) -> Self { self.slot().grow = Some(share.max(0.0)); self }
     fn shrink(mut self) -> Self { self.slot().shrink = true; self }
     fn hidden(mut self, hidden: bool) -> Self { self.slot().hidden = hidden; self }
     fn alpha(mut self, a: Alpha) -> Self { self.slot().alpha = Some(a); self }

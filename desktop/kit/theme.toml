@@ -23,6 +23,7 @@ warning = "#e0b24f"
 good = "#6cc48a"
 frame-top = "#4a4a4a"
 frame-bottom = "rule"
+frame-edge = "background"
 focus = "accent"
 caret = "text"
 selection = "accent 45%"
@@ -64,6 +65,7 @@ round = 999
 hair = 1
 thick = 2
 frame = 1
+frame-edge = 0
 
 [alpha]
 disabled = 0.4

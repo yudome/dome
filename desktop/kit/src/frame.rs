@@ -21,8 +21,14 @@ impl<S> From<Frame<S>> for Node<S> {
     fn from(f: Frame<S>) -> Self {
         let mut b = f.inside.color(f.color).radius(f.radius).clip();
         if let Some((w, top, bottom)) = f.line { b = b.border_down(w, top, bottom) }
-        if let Some(s) = f.shadow { b = b.shadow(s) }
+        let edge = line::FRAME_EDGE.px();
+        if let Some(s) = f.shadow && edge <= 0.0 { b = b.shadow(s) }
         let (inner, e) = b.split();
-        Node::new(f.slot.put(inner.put(e)))
+        let e = inner.put(e);
+        if edge <= 0.0 { return Node::new(f.slot.put(e)) }
+        let mut outer = Box::<S>::column().color(color::FRAME_EDGE).radius(f.radius);
+        if let Some(s) = f.shadow { outer = outer.shadow(s) }
+        let (slot, outer) = outer.split();
+        Node::new(f.slot.put(slot.put(outer.padding(edge).child(e))))
     }
 }
