@@ -1491,13 +1491,14 @@ pub const Vms = struct {
 	fn guestThumb(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
 		const command =
 			guest.environment ++
-			"grim -t jpeg -q 80 /tmp/yudae-thumb.jpg >/dev/null 2>&1; base64 -w0 /tmp/yudae-thumb.jpg";
+			"timeout 3 grim -t jpeg -q 80 /tmp/yudae-thumb.jpg >/dev/null 2>&1; [ $? = 124 ] && exit 124; base64 -w0 /tmp/yudae-thumb.jpg";
 
 		var text: []const u8 = "";
 		var attempts: usize = 0;
 		while (attempts < 20) : (attempts += 1) {
 			const result = self.guestExec(vm.cid, &.{ "sh", "-lc", command }, allocator) catch null;
 			if (result) |value| {
+				if (value.code == 124) return error.ScreenshotFailed;
 				if (value.code == 0) {
 					const trimmed = std.mem.trim(u8, value.out, " \r\n");
 					if (trimmed.len > 0) {
