@@ -127,7 +127,11 @@ impl Lupa {
         self.shelf.want = self.calls;
     }
 
-    fn search(&mut self) { if self.browsing() && self.shelf.edit.is_none() && self.text.text.trim() != self.shelf.query { self.look() } }
+    fn search(&mut self) -> bool {
+        let new = self.browsing() && self.shelf.edit.is_none() && self.text.text.trim() != self.shelf.query;
+        if new { self.look() }
+        new
+    }
 
     fn browse(&mut self, tab: Tab, query: &str) {
         self.close();
@@ -350,8 +354,7 @@ impl Lupa {
     }
 
     fn poll(&mut self, time: f64, tx: &mut Tx) -> bool {
-        let mut changed = false;
-        self.search();
+        let mut changed = self.search();
         if let Some(url) = self.open.take() && tx.open_url(url).is_err() { self.chat.error = format!("Open {url} in your browser.") }
         if let Some(key) = self.focus.take() { tx.focus_when_shown(key, false) }
         if std::mem::take(&mut self.quit) { tx.close_window() }
@@ -562,6 +565,9 @@ mod tests {
         (rt.state.sliding, rt.state.shelf.query) = (None, String::new());
         rt.state.chat.models = ["a A", "b B", "c A"].map(|m| { let (id, from) = m.split_once(' ').unwrap(); serde_json::from_value(json!({"id": id, "name": id, "by": from, "from": from, "local": false})).unwrap() }).into();
         assert_eq!(rt.state.found_models().iter().map(|o| o.id.as_str()).collect::<String>(), "acb");
+        (rt.state.sheet, rt.state.text) = (Some(Tab::Model), TextEdit::new("b b"));
+        assert!(rt.state.search() && !rt.state.search() && rt.state.found_models().len() == 1);
+        rt.state.close();
         rt.state.add("openai", "OpenAI");
         rt.state.secret = SecretInput::new("test-key-1");
         rt.state.save_key();
