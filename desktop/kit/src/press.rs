@@ -27,6 +27,7 @@ pub struct Press<S> {
     notch: Option<Wheel<S>>,
     keys: Option<Keys<S>>,
     opens: Option<&'static str>,
+    anchors: Option<&'static str>,
     motion: Motion,
     pointer: bool,
 }
@@ -41,7 +42,7 @@ impl<S: 'static> Press<S> {
     }
     #[track_caller]
     pub(crate) fn item(role: &'static str, inside: Box<S>) -> Self {
-        Self { slot: Slot::new("Press"), bare: false, reach: None, double: None, inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, notch: None, keys: None, opens: None, motion: motion::QUICK, pointer: false }
+        Self { slot: Slot::new("Press"), bare: false, reach: None, double: None, inside, role, checked: None, stop: role == "button", off: false, hover: color::HOVER, held: color::PRESSED, press: None, right: None, middle: None, hovered: None, wheel: None, notch: None, keys: None, opens: None, anchors: None, motion: motion::QUICK, pointer: false }
     }
     #[track_caller]
     pub fn chip(name: impl Into<String>, label: impl Into<String>, on: bool) -> Self {
@@ -59,6 +60,7 @@ impl<S: 'static> Press<S> {
     pub fn on_notch(mut self, f: impl Fn(&mut S, f32, &mut Act) + 'static) -> Self { self.notch = Some(std::boxed::Box::new(f)); self }
     pub fn on_key(mut self, f: impl Fn(&mut S, &Key, &mut Act) -> bool + 'static) -> Self { self.keys = Some(std::boxed::Box::new(f)); self }
     pub fn opens(mut self, s: &impl Surface) -> Self { self.opens = Some(s.id()); self }
+    pub fn anchors(mut self, s: &impl Surface) -> Self { self.anchors = Some(s.id()); self }
     pub fn pointer_only(mut self) -> Self { self.pointer = true; self }
     pub fn motion(mut self, m: Motion) -> Self { self.motion = m; self }
     pub fn hover_color(mut self, c: Color) -> Self { self.hover = c; self }
@@ -85,6 +87,8 @@ impl<S: 'static> From<Press<S>> for Node<S> {
         if let Some(name) = p.opens {
             let press = p.press.take();
             p.press = Some(std::boxed::Box::new(move |s, act| { if let Some(f) = &press { f(s, act) } act.ask(Ask::Toggle(name)) }));
+        }
+        if let Some(name) = p.opens.or(p.anchors) {
             let spot = el().key(mark(name)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
             match &mut around { Some(whole) => *whole = std::mem::replace(whole, el()).child(spot), None => e = e.child(spot) }
         }

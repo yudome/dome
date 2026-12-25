@@ -48,6 +48,7 @@ impl Text {
 thread_local! { static DRAWN: RefCell<HashMap<(String, String), [f32; 4]>> = RefCell::default(); }
 
 const KEPT: usize = 512;
+const BULLET: char = '\u{2022}';
 const FAINT: f32 = 0.05;
 
 pub(crate) fn drawn(text: &str, font: TextStyle, scale: f32) -> [f32; 4] {
@@ -119,7 +120,7 @@ impl<S> From<Text> for Node<S> {
         let live = |e: El| match &talk { Some(talk) => glide::starts(e.live_text(&talk.now)), None => e };
         t.text = crate::level::sample(t.text);
         let mut letters = t.text.chars();
-        t.own_ink |= letters.next().is_some_and(|c| !c.is_alphanumeric()) && letters.next().is_none();
+        t.own_ink |= letters.next().is_some_and(|c| !c.is_alphanumeric() && (letters.next().is_none() || t.text.chars().all(|c| c == BULLET)));
         let font = t.style.font();
         if let Some(high) = t.within {
             let ((font, down), scale) = (within(high, font), scale());

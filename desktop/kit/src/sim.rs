@@ -1,4 +1,4 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Set, Spare, Turned, spare}, text, theme, tip};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Set, Spare, Turned, flaps, spare}, text, theme, tip};
 use rune::{AppHandle, AppSpec, El, KeyEvent, Tx};
 use crate::part::el;
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
@@ -72,8 +72,7 @@ impl<S: 'static> Sim<S> {
 
     fn hide(&self, tx: &mut Tx, which: impl Fn(&str) -> bool) {
         for s in self.shown.borrow_mut().iter_mut().filter(|s| s.gone_at.is_none() && which(s.name)) {
-            let motion = self.set.popups.iter().find(|p| p.name == s.name).map(|p| p.motion).or_else(|| self.set.overlays.iter().find(|o| o.name == s.name).map(|o| o.motion));
-            let ms = motion.map_or(0.0, |m| m.spring().duration);
+            let ms = self.set.popup(s.name).map(|p| p.motion.spring().duration).or_else(|| self.set.overlay(s.name).map(|o| o.body().lasts())).unwrap_or(0.0);
             s.open = false;
             self.turned.borrow_mut().push((s.name, false));
             s.gone_at = Some(tx.clock() + f64::from(ms));
@@ -112,7 +111,7 @@ impl<S: 'static> Sim<S> {
         let (x, y) = free.put(&spot((w, h)), place::around(spare, (w, h)));
         let most = place::around(spare, (free.w, free.h));
         let far = far((w, h)).map(|a| if open || leaves { a } else { a.at_once() });
-        self.mounted(name, el().absolute(x, y).max_w(most.0).max_h(most.1).clip_corners([0.0; 4]).child(body.wrap(inside, open, far).0))
+        self.mounted(name, el().absolute(x, y).max_w(most.0).max_h(most.1).clip_corners([0.0; 4]).child(body.wrap(inside, open, far, 0.0).0))
     }
 
     fn mounted(&self, name: &'static str, e: El) -> El {
@@ -143,14 +142,14 @@ impl<S: 'static> Sim<S> {
                 let from = marks.iter().rev().find(|(n, _)| *n == name).and_then(|m| m.1);
                 let side = from.map_or_else(|| self.set.bars.first().map_or(crate::Side::Top, |b| self.set.side(b)), |m| m.0);
                 let under = self.set.stand(name, s, &screen).under(side, p.gap);
-                let body = Body::Float { width: p.width, framed: p.framed, motion: p.motion, from: (!p.still).then_some(side), under, tall: None };
+                let body = Body::Float { width: p.width, framed: p.framed, line: p.line, motion: p.motion, from: (!p.still).then_some(side), under, room: None };
                 let inside = (p.view)(s, ui);
                 (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
             } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {
                     let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
-                    self.mounted(name, el().absolute(0.0, 0.0).w(w).h(h).child(Body::Full(o.motion).wrap(inside, open, None).0))
+                    self.mounted(name, el().absolute(0.0, 0.0).w(w).h(h).child(o.body().wrap(inside, open, None, 0.0).0))
                 } else {
                     self.float(name, o.body(), inside, free, |own| place::overlay(&self.set, o, &screen, own), spare(o.framed, None), |_| None, ui)
                 };
@@ -160,12 +159,13 @@ impl<S: 'static> Sim<S> {
                 layers[layer as usize].push(el().absolute(0.0, 0.0).w(w).h(h).key("outside").label("Outside").on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); }));
             }
             layers[layer as usize].push(made);
+            if let Some(p) = self.set.popup(name) { layers[layer as usize].extend(flaps::<S>(p.line, p.motion, stays)) }
         }
         let [back, low, top, over] = layers;
         let mut root = el().w(w).h(h).clip_corners([0.0; 4]).child(self.wallpaper(whole)).children(back).children(low);
         if self.room.windows { root = root.children(windows::<S>(free)) }
         root = root.children(top).children(over);
-        if self.locked.get() && let Some(l) = self.set.lock { root = root.child(self.mounted(l.name, el().absolute(0.0, 0.0).w(w).h(h).child(Body::Lock.wrap((l.view)(s, ui), true, None).0))) }
+        if self.locked.get() && let Some(l) = self.set.lock { root = root.child(self.mounted(l.name, el().absolute(0.0, 0.0).w(w).h(h).child(Body::Lock.wrap((l.view)(s, ui), true, None, 0.0).0))) }
         Node::new(root)
     }
 
@@ -212,7 +212,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
         }
         let turned = std::mem::take(&mut *self.turned.borrow_mut());
         for (name, on) in turned {
-            if let Some(f) = self.set.popup(name).and_then(|p| p.shown) {
+            if let Some(f) = self.set.shown(name) {
                 let ((), asks) = state.clone().act(tx, |s, act| f(s, on, act));
                 back |= self.after(from, asks, state, tx);
             }
@@ -220,8 +220,8 @@ impl<S: 'static> Hub<S> for Sim<S> {
         back
     }
     fn gone(&self, _: &Spot) {}
-    fn keys(&self, name: &str) -> Option<Keys<S>> { self.set.popup(name).and_then(|p| p.keys) }
-    fn shift(&self, name: &str) -> Option<Turned<S>> { self.set.popup(name).and_then(|p| p.shift) }
+    fn keys(&self, name: &str) -> Option<Keys<S>> { self.set.keys(name) }
+    fn shift(&self, name: &str) -> Option<Turned<S>> { self.set.shift(name) }
     fn is_open(&self, name: &str) -> bool { self.shown.borrow().iter().any(|s| s.name == name && s.gone_at.is_none()) }
     fn front(&self) -> Option<&'static str> {
         if self.locked.get() { return None }

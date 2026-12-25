@@ -1,4 +1,4 @@
-use kit::{At, Bar, Box, Effect, Field, Input, Key, Lock, LockNews, Node, Overlay, Part, Popup, Press, Remote, Room, Secret, Shader, Shell, Side, Stage, Stand, Text, Ui, color, effect, size, space, theme};
+use kit::{At, Bar, Box, Effect, Field, Input, Key, Lock, LockNews, Node, Overlay, Part, Place, Popup, Press, Remote, Room, Secret, Shader, Shell, Side, Stage, Stand, Text, Ui, color, effect, motion, size, space, theme};
 use std::{fs, path::PathBuf, time::Duration};
 
 struct Demo { find: Field, code: Secret, news: Vec<LockNews>, count: u32, far: Remote<Demo>, heard: Vec<String> }
@@ -193,4 +193,41 @@ fn a_toast_slides_in_from_the_side_without_fading() {
     s.act(|_, act| { act.close(&NOTE); act.open(&TOAST) });
     let [x, _, w, _] = s.rect("surface-frame").unwrap();
     assert!((x + w - 1278.0).abs() < 0.5, "{x} {w}");
+}
+
+#[test]
+fn a_flap_sits_beside_its_row_and_turns_back_at_the_edge() {
+    const WIDE: Popup<bool> = Popup::new("wide", |_, ui| {
+        ui.flap("row", space::TINY, Box::row().key("inside").square(size::FIELD));
+        Box::row().square(size::FIELD).key("row").into()
+    }).spreads();
+    static TOP: Bar<bool> = Bar::new("top", |right, _| {
+        let item = Press::new("Item", Box::row().square(size::ROW)).key("item").anchors(&WIDE).on_press(|_, act| act.open(&WIDE));
+        Box::row().fill().along(if *right { Place::End } else { Place::Start }).child(item).into()
+    });
+    for right in [false, true] {
+        let mut stage = Stage::shell(Shell::new("flaps", move |_| right).bar(&TOP).popup(&WIDE), Room::default(), 1.0);
+        stage.press("item");
+        stage.redraw();
+        let ([x, y, w, _], [fx, fy, fw, _]) = (stage.rect("row").unwrap(), stage.rect("inside").unwrap());
+        assert!(if right { fx + fw < x } else { fx > x + w }, "{right}: {x} {w} against {fx} {fw}");
+        assert!((fy - y).abs() < 40.0, "{y} against {fy}");
+    }
+}
+
+#[test]
+fn a_veiled_overlay_hears_keys_and_closes_from_the_veil_only() {
+    static CARD: Overlay<Vec<String>> = Overlay::new("card", |_: &Vec<String>, _: &mut Ui<Vec<String>>| Box::row().key("inside").square(size::FIELD).into()).veil(color::SURFACE, motion::QUICK).on_key(|s, k, _| { s.push(format!("{:?}", k.key)); true }).on_show(|s, on, _| s.push(on.to_string()));
+    let mut stage = Stage::shell(Shell::new("veil", |_| vec![]).overlay(&CARD), Room::default(), 1.0);
+    stage.act(|_, act| act.open(&CARD));
+    stage.key(Key::Left);
+    let (x, y) = stage.middle("inside").unwrap();
+    stage.hold(x, y);
+    stage.release(x, y);
+    assert_eq!(stage.state().as_slice(), ["true", "Left"]);
+    stage.hold(5.0, 5.0);
+    stage.release(5.0, 5.0);
+    assert_eq!(stage.state().as_slice(), ["true", "Left", "false"]);
+    stage.redraw();
+    assert_eq!(stage.rect("inside"), None);
 }

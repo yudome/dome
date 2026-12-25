@@ -22,6 +22,7 @@ pub struct Box<S> {
     radius: [Option<Radius>; 4],
     shadow: Option<Shadow>,
     clip: bool,
+    less: f32,
     motion: Option<Motion>,
 }
 part!(Box<S>);
@@ -29,7 +30,7 @@ part!(Box<S>);
 impl<S> Box<S> {
     #[track_caller]
     fn new(flow: Flow, across: Place) -> Self {
-        Self { slot: Slot::new("Box"), flow, kids: vec![], gap: None, pad: [None; 4], along: Place::Start, across, fill: None, fade_to: None, line: None, radius: [None; 4], shadow: None, clip: false, motion: None }
+        Self { slot: Slot::new("Box"), flow, kids: vec![], gap: None, pad: [None; 4], along: Place::Start, across, fill: None, fade_to: None, line: None, radius: [None; 4], shadow: None, clip: false, less: 0.0, motion: None }
     }
     #[track_caller]
     pub fn row() -> Self { Self::new(Flow::Row, Place::Middle) }
@@ -70,6 +71,7 @@ impl<S> Box<S> {
 
     pub(crate) fn corners(&self) -> [f32; 4] { self.radius.map(|r| r.map_or(0.0, Radius::px)) }
 
+    pub(crate) fn less(mut self, px: f32) -> Self { self.less = px; self }
     pub(crate) fn split(mut self) -> (Slot, El) {
         self.slot.frame = Some(Frame { painted: self.fill.is_some() || self.line.is_some(), along: self.along == Place::Middle, across: self.across == Place::Middle, column: self.flow == Flow::Column, layers: self.flow == Flow::Layers });
         let corners = self.corners();
@@ -83,7 +85,7 @@ impl<S> Box<S> {
             e = place(e, self.along, self.across).children(self.kids.into_iter().map(|k| k.0));
         }
         if let Some(g) = self.gap { e = e.gap(g.px()) }
-        let [t, r, b, l] = self.pad.map(|p| p.map_or(0.0, Space::px));
+        let [t, r, b, l] = self.pad.map(|p| p.map_or(0.0, |p| (p.px() - self.less).max(0.0)));
         if [t, r, b, l] != [0.0; 4] { e = e.pt(t).pr(r).pb(b).pl(l) }
         match (self.fill, self.fade_to) {
             (Some(a), Some(b)) => e = e.linear_gradient(std::f32::consts::PI, [(0.0, a.paint()), (1.0, b.paint())]),

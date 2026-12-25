@@ -40,10 +40,13 @@ pub(crate) fn popup<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand
     Spot { side, margin: gap - near, at: At::Start, inset: along(at, item, own, room(set, s, side.upright()), edges) - start }
 }
 
-pub(crate) fn tall<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand: Stand) -> Option<(Side, f32)> {
+pub(crate) fn most<S>(set: &Set<S>, p: &Popup<S>, s: &Screen, mark: Mark, stand: Stand) -> Option<(Side, (f32, f32))> {
     if p.quiet || matches!(stand, Stand::Screen(_, At::Middle)) { return None }
     let at = popup(set, p, s, mark, stand, (0.0, 0.0));
-    (!at.side.upright()).then(|| (at.side, (room(set, s, true) - at.margin).floor()))
+    let upright = at.side.upright();
+    let deep = (room(set, s, !upright) - at.margin).floor();
+    let long = if p.spread { room(set, s, upright) } else { 0.0 };
+    (p.spread || !upright).then_some((at.side, if upright { (deep, long) } else { (long, deep) }))
 }
 
 pub(crate) fn around([left, top, right, bottom]: Spare, (w, h): (f32, f32)) -> (f32, f32) { (w + left + right, h + top + bottom) }

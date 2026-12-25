@@ -75,7 +75,7 @@ pub(crate) fn judge(paths: &[String], leaves: &[Leaf], rect: impl Fn(&str) -> Op
             let [left, top, right, bottom] = [x, y, x + w, y + h].map(|v| if me.frame.painted { (v * scale).round() } else { v * scale });
             let f = me.frame;
             let one_line = mine.iter().all(|a| mine.iter().all(|c| a.ink[1] < c.ink[3] && c.ink[1] < a.ink[3]));
-            let mut say = |part: &str, off: f32, one: &str, other: &str| out.push(Askew { part: part.into(), what: format!("is {:.1} px too far {} inside {} at scale {scale}", off.abs(), if off > 0.0 { one } else { other }, me.part) });
+            let mut say = |part: &str, off: f32, one: &str, other: &str| out.push(Askew { part: part.into(), what: format!("is {:.1} px too far {} inside {} ({key}) at scale {scale}", off.abs(), if off > 0.0 { one } else { other }, me.part) });
             let middle_down = if f.column { f.along } else { f.across };
             if one_line && (f.painted || middle_down) {
                 for l in &mine {

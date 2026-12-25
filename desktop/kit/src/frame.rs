@@ -11,6 +11,7 @@ impl<S> Frame<S> {
     pub fn pad(mut self, s: Space) -> Self { self.inside = self.inside.pad(s); self }
     pub fn color(mut self, c: Color) -> Self { self.color = c; self }
     pub fn border(mut self, width: Line, top: Color, bottom: Color) -> Self { self.line = Some((width, top, bottom)); self }
+    pub fn line(mut self, width: Line) -> Self { if let Some(l) = &mut self.line { l.0 = width } self }
     pub fn no_border(mut self) -> Self { self.line = None; self }
     pub fn radius(mut self, r: Radius) -> Self { self.radius = r; self }
     pub fn shadow(mut self, s: Shadow) -> Self { self.shadow = Some(s); self }
@@ -19,7 +20,8 @@ impl<S> Frame<S> {
 
 impl<S> From<Frame<S>> for Node<S> {
     fn from(f: Frame<S>) -> Self {
-        let mut b = f.inside.color(f.color).radius(f.radius).clip();
+        let thinner = f.line.map_or(0.0, |l| line::FRAME.px() - l.0.px());
+        let mut b = f.inside.less(thinner).color(f.color).radius(f.radius).clip();
         if let Some((w, top, bottom)) = f.line { b = b.border_down(w, top, bottom) }
         let edge = line::FRAME_EDGE.px();
         if let Some(s) = f.shadow && edge <= 0.0 { b = b.shadow(s) }

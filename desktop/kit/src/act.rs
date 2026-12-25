@@ -1,4 +1,4 @@
-use crate::{Node, Screen, Size, Style, Surface, glide, space, surface::{Away, Body, FRAME, Keys, Stroke, Turned}, tip::{self, Tip}};
+use crate::{Node, Screen, Size, Style, Surface, glide, space, surface::{Away, Body, FRAME, Keys, Stroke, Turned, flaps}, tip::{self, Tip}};
 use rune::{Cx, El, KeyEvent, Mods, Tx};
 use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 
@@ -70,6 +70,7 @@ pub(crate) trait Hub<S> {
     fn keys(&self, _: &str) -> Option<Keys<S>> { None }
     fn shift(&self, _: &str) -> Option<Turned<S>> { None }
     fn far(&self, _: &Spot, _: &S, _: Option<(f32, f32)>) -> Option<Away> { None }
+    fn inset(&self, _: &Spot, _: (f32, f32)) -> f32 { 0.0 }
     fn corner(&self, _: &Spot) -> Option<(f32, f32)> { None }
     fn tip(&self, _: &Spot, _: Option<(&Tip, Option<[f32; 4]>)>) -> bool { false }
 }
@@ -103,7 +104,11 @@ impl<S> Held<S> {
         crate::blame::end();
         glide::end(&held.spot);
         *held.typing.borrow_mut() = TYPING.with(|t| t.take());
-        let root = held.body.wrap(inside, held.open, held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), cx.layout(FRAME).map(|r| (r[2], r[3])))).map(|a| if held.open || held.gone_at.is_some() { a } else { a.at_once() })).0;
+        let size = cx.layout(FRAME).map(|r| (r[2], r[3]));
+        let far = held.hub.as_ref().and_then(|h| h.far(&held.spot, held.state.get(), size)).map(|a| if held.open || held.gone_at.is_some() { a } else { a.at_once() });
+        let inset = held.hub.as_ref().map_or(0.0, |h| h.inset(&held.spot, size.unwrap_or_default()));
+        let mut root = held.body.wrap(inside, held.open, far, inset).0;
+        if let Body::Float { line, motion, .. } = held.body { root = root.children(flaps::<S>(line, motion, held.open)) }
         let place = held.tip.as_ref().map(|t| (t, cx.layout(&t.key)));
         if held.hub.as_ref().is_some_and(|h| h.tip(&held.spot, place)) { return root }
         match &held.tip {
