@@ -1,4 +1,4 @@
-use crate::{Hearing, Lupa, Row, Step, Tab, chat::Question, face, look::*};
+use crate::{Hearing, Lupa, Row, Step, Tab, chat::{Chat, Question}, face, look::*};
 use dome_core::{Plan, front::{PERIODS, percent, plural, price, short, since}};
 use rune::{Color, Cx, El, PointerEvent, ScrollSpec, TextStyle, Transition, Tx, col, el, row, secret_input, text_input};
 
@@ -49,22 +49,47 @@ fn card(q: &Question, k: &Look) -> El {
     col().key("question").w(480.0).max_w_full().mt(SPACE).padding(PAD).gap(PAD).radius(20.0).fill(Color::WHITE).shadow(8.0, 24.0, k.shade).child(words(q.q.as_str(), BODY, k.on).wrap()).child(keys)
 }
 
-fn thread(s: &Lupa, k: &Look, room: f32) -> El {
-    let her = |t: &str, bad: bool| bubble(t, if bad { Color::srgb(RED) } else { Color::WHITE }, if bad { Color::srgb(BLOOD) } else { k.on }).self_start().shadow(8.0, 24.0, k.shade).transition(Transition::offset(0.0, PAD).combined(Transition::opacity()));
-    let me = |i: usize, t: &str| bubble(t, k.mine, k.ink).key(format!("me-{i}")).self_end().mt(SPACE).origin(1.0, 1.0).transition(Transition::offset(0.0, 40.0).combined(Transition::scale(0.9)).combined(Transition::opacity()));
-    let mut c = col().w(COLUMN.min(room)).pb(SPACE);
-    let told = |c: El, i: usize| s.chat.answered.iter().filter(|a| a.0 == i).fold(c, |c, a| c.child(her(&a.1, false).mt(GAP)));
-    c = told(c, 0);
-    for (i, t) in s.chat.turns.iter().enumerate() {
-        if !t.text.trim().is_empty() { c = c.child(me(i, &t.text)) }
-        c = told(c, i + 1);
-        for (j, said) in t.said.iter().enumerate().filter(|t| !t.1.trim().is_empty()) { c = c.child(her(said, t.failed() && j + 1 == t.said.len()).key(format!("her-{i}-{j}")).mt(GAP)) }
-        if t.failed() && t.said.is_empty() { c = c.child(her(t.ending().unwrap_or_default(), true).key(format!("her-{i}")).mt(GAP)) }
-        if let Some(e) = t.ending().filter(|_| !t.failed()) { c = c.child(words(e, SMALL, k.ink.alpha(0.74)).self_end().mt(GAP)) }
+#[derive(Clone, Copy, PartialEq)]
+enum Side { Me, Her, Bad, Note }
+
+fn said(s: &Chat) -> Vec<(String, Side, &str)> {
+    let mut out = vec![];
+    let told = |out: &mut Vec<_>, i: usize| for (n, a) in s.answered.iter().enumerate().filter(|a| a.1.0 == i) { out.push((format!("told-{n}"), Side::Her, a.1.as_str())) };
+    told(&mut out, 0);
+    for (i, t) in s.turns.iter().enumerate() {
+        out.push((format!("me-{i}"), Side::Me, t.text.as_str()));
+        told(&mut out, i + 1);
+        for (j, text) in t.said.iter().enumerate() { out.push((format!("her-{i}-{j}"), if t.failed() && j + 1 == t.said.len() { Side::Bad } else { Side::Her }, text)) }
+        if let Some(e) = t.ending().filter(|_| !t.failed() || t.said.is_empty()) { out.push((format!("end-{i}"), if t.failed() { Side::Bad } else { Side::Note }, e)) }
     }
+    out.retain(|m| !m.2.trim().is_empty());
+    out
+}
+
+fn group(all: &[(String, Side, &str)], k: &Look) -> El {
+    let side = all[0].1;
+    let end = |n: usize| if n == 0 || n == all.len() { 20.0 } else { 0.0 };
+    let one = |n: usize, text: &str| match side {
+        Side::Me => bubble(text, k.mine, k.ink, [20.0, end(n), end(n + 1), 20.0]).self_end().origin(1.0, 1.0).transition(Transition::offset(0.0, 40.0).combined(Transition::scale(0.9)).combined(Transition::opacity())),
+        Side::Her | Side::Bad => {
+            let (fill, ink) = if side == Side::Bad { (Color::srgb(RED), Color::srgb(BLOOD)) } else { (Color::WHITE, k.on) };
+            bubble(text, fill, ink, [end(n), 20.0, 20.0, end(n + 1)]).self_start().transition(Transition::offset(0.0, PAD).combined(Transition::opacity()))
+        }
+        Side::Note => words(text, SMALL, k.ink.alpha(0.74)).self_end(),
+    };
+    let g = all.iter().enumerate().fold(col().key(format!("group-{}", all[0].0)).w_full().mt(if side == Side::Me { SPACE } else { GAP }), |g, (n, m)| g.child(one(n, m.2).key(m.0.clone())));
+    if matches!(side, Side::Her | Side::Bad) { g.drop_shadow(0.0, 8.0, 24.0, k.shade) } else { g }
+}
+
+fn thread(s: &Lupa, k: &Look, room: f32) -> El {
+    let mut all = said(&s.chat);
+    let asked = if s.chat.question.is_some() { all.len() } else { 0 };
+    all.extend(s.chat.queue.iter().enumerate().map(|(j, t)| (format!("me-{}", s.chat.turns.len() + j), Side::Me, t.as_str())));
+    let (before, after) = all.split_at(asked);
+    let add = |c: El, part: &[(String, Side, &str)]| part.chunk_by(|a, b| a.1 == b.1).fold(c, |c, g| c.child(group(g, k)));
+    let mut c = add(col().w(COLUMN.min(room)).pb(SPACE), before);
     if let Some(q) = &s.chat.question { c = c.child(card(q, k)) }
-    for (j, t) in s.chat.queue.iter().enumerate() { c = c.child(me(s.chat.turns.len() + j, t)) }
-    col().key("thread").role("log").label("Chat with Lupa").w_full().grow(1.0).min_h(0.0).mt(PAD).items_center().scroll(ScrollSpec::stick_bottom()).scroll_edge_fade(SPACE).child(c)
+    col().key("thread").role("log").label("Chat with Lupa").w_full().grow(1.0).min_h(0.0).mt(PAD).items_center().scroll(ScrollSpec::stick_bottom()).scroll_edge_fade(SPACE).child(add(c, after))
 }
 
 fn chip(key: &str, k: &Look, art: El, label: &str, open: bool, bad: bool) -> El {
@@ -285,12 +310,9 @@ fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
     if home { d.child(bx).child(tray) } else { d.child(tray).child(bx) }
 }
 
-fn bar(s: &Lupa, k: &Look, cx: &mut Cx<Lupa>) -> El {
+fn bar(k: &Look, cx: &mut Cx<Lupa>) -> El {
     let side = cx.titlebar_inset().max(GAP);
-    let mut b = row().key("bar").w_full().h(BAR).pl(side + GAP).pr(GAP).gap(GAP).center_y().fill(k.bar).window_drag().child(words("Lupa", SMALL, k.ink.alpha(0.74)).inert()).child(el().grow(1.0));
-    if s.step == Step::Ready { b = b.child(quiet("chats", "Earlier chats", k.ink, k).on_press(|s: &mut Lupa| s.toggle(Tab::Chats))) }
-    if !s.chat.empty() { b = b.child(quiet("new", "New chat", k.ink, k).on_press(Lupa::renew)) }
-    b
+    row().key("bar").w_full().h(BAR).pl(side + GAP).pr(GAP).gap(GAP).center_y().fill(k.bar).window_drag().child(words("Lupa", SMALL, k.ink.alpha(0.74)).inert())
 }
 
 pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
@@ -314,5 +336,5 @@ pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
     root = root.child(stage(s, &k, home, room));
     if !home { root = root.child(thread(s, &k, room)) }
     root = root.child(dock(s, &k, home, room, (h * 0.4).min(320.0)).mt(if home { SPACE } else { 0.0 }).mb(if home { 0.0 } else { SPACE }));
-    col().w_full().h_full().fill(k.bg).child(bar(s, &k, cx)).child(root)
+    col().w_full().h_full().fill(k.bg).child(bar(&k, cx)).child(root)
 }

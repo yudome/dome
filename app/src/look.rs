@@ -1,3 +1,5 @@
+use serde::Deserialize;
+use std::{collections::{BTreeMap, HashMap}, sync::LazyLock};
 use rune::{Color, El, FillRule, LineCap, LineJoin, Shape, StrokeStyle, TextStyle, col, el, row, text};
 
 pub const GAP: f32 = 8.0;
@@ -44,8 +46,8 @@ pub fn button(key: &str, label: &str, fill: Color, ink: Color, look: &Look) -> E
 pub fn quiet(key: &str, label: &str, on: Color, look: &Look) -> El { button(key, label, on.alpha(0.10), on, look) }
 pub fn full(key: &str, label: &str, on: Color, over: Color, look: &Look) -> El { button(key, label, on, over, look) }
 
-pub fn bubble(s: &str, fill: Color, ink: Color) -> El {
-    col().max_w(480.0).py(GAP).px(PAD).radius(20.0).fill(fill).child(words(s.trim(), BODY, ink).wrap_anywhere().selectable(true))
+pub fn bubble(s: &str, fill: Color, ink: Color, corners: [f32; 4]) -> El {
+    col().max_w(480.0).py(GAP).px(PAD).corners(corners).fill(fill).child(words(s.trim(), BODY, ink).wrap_anywhere().selectable(true))
 }
 
 pub fn icon(d: &[&str], ink: Color) -> El {
@@ -57,32 +59,18 @@ pub const JOBS: &[&str] = &["M1.8 8a6.2 6.2 0 1 0 12.4 0a6.2 6.2 0 1 0 -12.4 0Z"
 pub const COMPUTER: &[&str] = &["M3.6 2.6h8.8a1.8 1.8 0 0 1 1.8 1.8v4.6a1.8 1.8 0 0 1 -1.8 1.8h-8.8a1.8 1.8 0 0 1 -1.8 -1.8v-4.6a1.8 1.8 0 0 1 1.8 -1.8Z", "M8 10.8v2.8M5.2 13.6h5.6"];
 pub const MIC: &[&str] = &["M8 1.8a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1 -4.4 0V4A2.2 2.2 0 0 1 8 1.8Z", "M3.4 7.4a4.6 4.6 0 0 0 9.2 0M8 12v2.2"];
 
-const LOGOS: [(&str, &str); 17] = [
-    ("alibabacloud", include_str!("../../shell/assets/providers/alibabacloud.svg")),
-    ("amazonaws", include_str!("../../shell/assets/providers/amazonaws.svg")),
-    ("anthropic", include_str!("../../shell/assets/providers/anthropic.svg")),
-    ("deepseek", include_str!("../../shell/assets/providers/deepseek.svg")),
-    ("githubcopilot", include_str!("../../shell/assets/providers/githubcopilot.svg")),
-    ("google", include_str!("../../shell/assets/providers/google.svg")),
-    ("huggingface", include_str!("../../shell/assets/providers/huggingface.svg")),
-    ("kimi", include_str!("../../shell/assets/providers/kimi.svg")),
-    ("microsoftazure", include_str!("../../shell/assets/providers/microsoftazure.svg")),
-    ("mistralai", include_str!("../../shell/assets/providers/mistralai.svg")),
-    ("nvidia", include_str!("../../shell/assets/providers/nvidia.svg")),
-    ("ollama", include_str!("../../shell/assets/providers/ollama.svg")),
-    ("openai", include_str!("../../shell/assets/providers/openai.svg")),
-    ("openrouter", include_str!("../../shell/assets/providers/openrouter.svg")),
-    ("perplexity", include_str!("../../shell/assets/providers/perplexity.svg")),
-    ("vercel", include_str!("../../shell/assets/providers/vercel.svg")),
-    ("x", include_str!("../../shell/assets/providers/x.svg")),
-];
-const OPENCODE: &str = "M21.6 24H2.4V0H21.6V24ZM16.8 4.8H7.2V19.2H16.8V4.8Z";
+#[derive(Deserialize)]
+struct Logo { w: f32, h: f32, even: bool, d: String }
 
-fn logo(by: &str) -> Option<&'static str> {
-    let by = by.split('-').next().unwrap_or(by);
-    if by == "opencode" { return Some(OPENCODE) }
-    let name = match by { "chatgpt" => "openai", "mistral" => "mistralai", "moonshotai" | "kimi" => "kimi", "xai" => "x", "github" => "githubcopilot", "azure" => "microsoftazure", "amazon" => "amazonaws", "alibaba" => "alibabacloud", other => other };
-    LOGOS.iter().find(|l| l.0 == name).and_then(|l| l.1.split_once(" d=\"")?.1.split('"').next())
+fn data<T: serde::de::DeserializeOwned>(s: &str) -> T { serde_json::from_str(s).expect("icons are valid") }
+
+static LOGOS: LazyLock<BTreeMap<String, Logo>> = LazyLock::new(|| data(include_str!("../icons/logos.json")));
+static MAKERS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    data::<BTreeMap<String, Vec<String>>>(include_str!("../icons/makers.json")).into_iter().flat_map(|(maker, all)| all.into_iter().map(move |f| (f, maker.clone()))).collect()
+});
+
+fn logo(by: &str) -> Option<&'static Logo> {
+    std::iter::successors(Some(by), |b| b.rsplit_once('-').map(|b| b.0)).find_map(|b| LOGOS.get(b))
 }
 
 pub fn known(by: &str) -> bool { logo(by).is_some() }
@@ -90,28 +78,25 @@ pub fn known(by: &str) -> bool { logo(by).is_some() }
 pub fn brand(by: &str, name: &str, ink: Color) -> El {
     if by == "local" { return icon(COMPUTER, ink) }
     match logo(by) {
-        Some(d) => el().size(16.0, 16.0).shape(Shape::new().view_box(24.0, 24.0).fill_svg_with(d, if d == OPENCODE { FillRule::EvenOdd } else { FillRule::NonZero }, ink)),
+        Some(l) => el().size(16.0, 16.0).shape(Shape::new().view_box(l.w, l.h).fill_svg_with(&l.d, if l.even { FillRule::EvenOdd } else { FillRule::NonZero }, ink)),
         None => row().size(16.0, 16.0).radius(8.0).center().fill(ink.alpha(0.16)).child(words(name.chars().next().unwrap_or('?').to_uppercase().to_string(), TextStyle::new(10.0, 700.0), ink)),
     }
 }
 
-const MAKERS: [(&str, &str); 16] = [
-    ("deepseek", "deepseek"), ("gpt", "openai"), ("claude", "anthropic"), ("gemini", "google"), ("gemma", "google"), ("kimi", "kimi"), ("qwen", "alibabacloud"), ("mistral", "mistralai"), ("mixtral", "mistralai"),
-    ("codestral", "mistralai"), ("devstral", "mistralai"), ("ministral", "mistralai"), ("grok", "x"), ("nemotron", "nvidia"), ("sonar", "perplexity"), ("phi-", "microsoftazure"),
-];
-
-fn maker(name: &str) -> &'static str { let low = name.to_lowercase(); MAKERS.iter().find(|m| low.contains(m.0)).map_or("", |m| m.1) }
+fn maker(name: &str) -> &'static str {
+    name.to_lowercase().split(|c: char| !c.is_ascii_alphabetic()).find_map(|w| MAKERS.get(w)).map_or("", |m| m)
+}
 
 pub fn mark(name: &str, ink: Color) -> El { brand(maker(name), name, ink) }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_logo_is_found() {
-        for by in ["openai", "chatgpt", "anthropic", "opencode-go", "google", "openrouter", "mistral", "xai", "moonshotai-cn", "github-copilot", "amazon-bedrock", "azure"] { assert!(super::known(by), "{by}") }
-        for (name, _) in super::LOGOS { assert!(super::logo(name).is_some_and(|d| d.len() > 10), "{name}") }
-        assert!(!super::known("zai"));
-        assert!(super::MAKERS.iter().all(|m| super::known(m.1)));
-        assert_eq!((super::maker("opencode/DeepSeek V4.1"), super::maker("Hy4 Flash")), ("deepseek", ""));
+    fn every_logo_and_maker_is_found() {
+        for by in ["openai", "chatgpt", "anthropic", "opencode-go", "google-vertex", "openrouter", "mistral", "xai", "moonshotai-cn", "github-copilot", "amazon-bedrock", "azure", "meta", "zai-coding-plan"] { assert!(super::known(by), "{by}") }
+        assert!(!super::known("someone-new"));
+        assert!(super::LOGOS.values().all(|l| l.d.len() > 10 && l.w > 0.0 && l.h > 0.0));
+        for m in super::MAKERS.values() { assert!(super::LOGOS.contains_key(m), "{m}") }
+        for (name, by) in [("Qwen4 Max", "qwen"), ("Muse Spark 1.3", "meta"), ("opencode/DeepSeek V4.1", "deepseek"), ("o3 mini", "openai"), ("Hy4 Flash", "tencent"), ("GLM-5.3 (Mistral AI)", "zai"), ("Shy Fox", "")] { assert_eq!(super::maker(name), by, "{name}") }
     }
 }

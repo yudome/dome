@@ -477,6 +477,12 @@ mod demo {
             "models": [{"name": "compatible/a", "input": 1_500_000, "output": 80_000, "cached": 1_100_000, "requests": 48, "finished": 45, "cost": 0.84}, {"name": "llama/qwen-4b", "input": 340_000, "output": 16_000, "cached": 210_000, "requests": 13, "finished": 12}],
         })).unwrap();
     }
+    pub fn joined(s: &mut Lupa) {
+        ask(s, "And the one before that?");
+        for t in ["Friday at 21:04, also to the external disk.", "Both went well.", "I can check that the files open, if you want."] { hear(s, json!({"ev": "reply", "text": t, "done": true})) }
+        hear(s, json!({"ev": "end", "id": 4, "end": "completed", "text": ""}));
+        s.face.settle(Mood::Idle);
+    }
     pub fn failed(s: &mut Lupa) {
         ask(s, "hi how do u feel?");
         hear(s, json!({"ev": "end", "id": 4, "end": "failed", "text": "The model provider is limiting requests: Free usage limit reached. See https://example.com/console/settings/averylongaddresswithoutanybreaks/privacy#training-on-request-data (HTTP 429)"}));
@@ -492,7 +498,7 @@ fn main() {
         min_size: Some((420.0, 480.0)),
         fonts: &[],
         families: (view::FONT, "ui-monospace"),
-        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("local", demo::local), ("failed", demo::failed), ("logins", demo::logins), ("key", demo::key), ("chats", demo::chats), ("commands", demo::commands), ("memory", demo::memory), ("usage", demo::usage), ("listening", demo::listening), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
+        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("local", demo::local), ("joined", demo::joined), ("failed", demo::failed), ("logins", demo::logins), ("key", demo::key), ("chats", demo::chats), ("commands", demo::commands), ("memory", demo::memory), ("usage", demo::usage), ("listening", demo::listening), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
         setup: Some(|s, wake| s.wake = Some(wake)),
         poll: Some(Lupa::poll),
         ..AppSpec::new("Lupa", (960.0, 720.0), Lupa::default, view::view)

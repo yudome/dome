@@ -140,3 +140,5 @@ The model gets the actions listed in `KINDS`, as `desktop`, `system`, `settings`
 come from the live catalogue on every use. A command with an unreadable rule is unavailable.
 
 `XDG_RUNTIME_DIR=... cargo test -p yudae-client -- --ignored` checks a running yudaemond in a VM or sandbox.
+
+The app's icons are data: `app/icons/logos.json` has a logo per provider or maker (from models.dev and Lobe Icons, both MIT, and Simple Icons), and `app/icons/makers.json` lists each maker's model families. A new family is one word in that file; a name nobody claims gets its first letter.
