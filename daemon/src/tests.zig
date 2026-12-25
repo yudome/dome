@@ -12,6 +12,7 @@ test {
 	_ = @import("core/ipc.zig");
 	_ = @import("core/catalog_test.zig");
 	_ = @import("providers/agents/opencode.zig");
+	_ = @import("providers/agents/activity.zig");
 	_ = @import("providers/agents/codex.zig");
 	_ = @import("providers/agents/claude.zig");
 	_ = @import("providers/agents/cursor.zig");

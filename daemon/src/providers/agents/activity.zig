@@ -17,6 +17,7 @@ const Seen = struct {
 	working: bool,
 	blocked: bool,
 	mtime: i64,
+	tracked: bool = true,
 };
 
 pub const Activity = struct {
@@ -60,10 +61,12 @@ pub const Activity = struct {
 		const mtime: i64 = @intCast(@divTrunc(stat.mtime.nanoseconds, 1_000_000));
 		const now = std.Io.Clock.real.now(self.io).toMilliseconds();
 		const age = now - mtime;
-		const last = self.known.get(id);
+		const seen = self.known.get(id);
+		const last = if (seen) |value| (if (value.tracked) value else null) else null;
+		const fresh = seen == null or seen.?.mtime != mtime;
 
 		if (self.hosted.contains(id)) return;
-		if (last == null and age > recent_ms) return;
+		if (last == null and (age > recent_ms or !fresh)) return;
 
 		if (last == null and kind == .claude and self.isHosted(path, stat.size)) {
 			const key = self.allocator.dupe(u8, id) catch return;
@@ -80,20 +83,23 @@ pub const Activity = struct {
 
 		const blocked = working and kind == .claude and self.hookBlocked(id);
 
-		if (last == null and !working) return;
+		if (last == null and !working) return self.remember(id, .{ .working = false, .blocked = false, .mtime = mtime, .tracked = false });
 		if (last != null and last.?.working == working and last.?.blocked == blocked) {
 			self.known.getPtr(id).?.mtime = mtime;
 			return;
 		}
 
-		if (last == null) {
-			const key = self.allocator.dupe(u8, id) catch return;
-			self.known.put(self.allocator, key, .{ .working = working, .blocked = blocked, .mtime = mtime }) catch return;
-		} else {
-			self.known.getPtr(id).?.* = .{ .working = working, .blocked = blocked, .mtime = mtime };
-		}
-
+		self.remember(id, .{ .working = working, .blocked = blocked, .mtime = mtime });
 		self.opencode.track(id, title, provider, @tagName(kind), working, blocked, mtime);
+	}
+
+	fn remember(self: *Activity, id: []const u8, value: Seen) void {
+		if (self.known.getPtr(id)) |slot| {
+			slot.* = value;
+			return;
+		}
+		const key = self.allocator.dupe(u8, id) catch return;
+		self.known.put(self.allocator, key, value) catch self.allocator.free(key);
 	}
 
 	fn hookBlocked(self: *Activity, id: []const u8) bool {
@@ -151,7 +157,9 @@ pub const Activity = struct {
 		var projects = std.Io.Dir.cwd().openDir(self.io, base, .{ .iterate = true }) catch return;
 		defer projects.close(self.io);
 
-		const prefix = std.fmt.allocPrint(self.allocator, "{s}-", .{std.mem.replaceOwned(u8, self.allocator, home, "/", "-") catch return}) catch return;
+		const flat = std.mem.replaceOwned(u8, self.allocator, home, "/", "-") catch return;
+		defer self.allocator.free(flat);
+		const prefix = std.fmt.allocPrint(self.allocator, "{s}-", .{flat}) catch return;
 		defer self.allocator.free(prefix);
 
 		var outer = projects.iterate();
@@ -286,4 +294,40 @@ test "codex is working between started and complete" {
 test "a claude session started by another agent is not an agent of its own" {
 	try std.testing.expect(hostedEntry("{\"type\":\"user\",\"entrypoint\":\"sdk-ts\"}\n"));
 	try std.testing.expect(!hostedEntry("{\"type\":\"user\",\"entrypoint\":\"cli\"}\n"));
+}
+
+test "an idle transcript is read again only after it changed" {
+	const io = std.testing.io;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/a.jsonl", .{tmp.sub_path});
+	defer std.testing.allocator.free(path);
+
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	var activity: Activity = .{ .allocator = arena.allocator(), .io = io, .opencode = undefined };
+
+	const idle = "{\"type\":\"assistant\",\"stop_reason\":\"end_turn\"}\n";
+	const hosted = "{\"type\":\"user\",\"entrypoint\":\"sdk-cli\"}\n";
+	const now = std.Io.Clock.real.now(io).nanoseconds;
+
+	try write(io, path, idle, now);
+	activity.report("a", "a", "claude", path, .claude);
+	try std.testing.expect(!activity.known.get("a").?.tracked);
+
+	try write(io, path, hosted, now);
+	activity.report("a", "a", "claude", path, .claude);
+	try std.testing.expect(!activity.hosted.contains("a"));
+
+	try write(io, path, hosted, now + std.time.ns_per_s);
+	activity.report("a", "a", "claude", path, .claude);
+	try std.testing.expect(activity.hosted.contains("a"));
+}
+
+fn write(io: Io, path: []const u8, body: []const u8, at: i96) !void {
+	var file = try std.Io.Dir.cwd().createFile(io, path, .{});
+	defer file.close(io);
+	try file.writeStreamingAll(io, body);
+	try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = at } } });
 }
