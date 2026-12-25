@@ -589,7 +589,13 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
 	}
 
-	const result = roundTrip(io, allocator, try callMessage(allocator, "vms", method, json.Value{ .object = fields.map }), false) catch std.process.exit(1);
+	const result = roundTrip(io, allocator, try callMessage(allocator, "vms", method, json.Value{ .object = fields.map }), false) catch |err| {
+		if (err == error.BudgetFull) {
+			std.debug.print("The VM budget is full. Ask for less with --mem or --cores, or stop one of your own VMs:\n", .{});
+			show(io, roundTrip(io, allocator, try callMessage(allocator, "vms", "list", .{}), true) catch "{}");
+		}
+		std.process.exit(1);
+	};
 
 	if (std.mem.eql(u8, method, "exec") and !json_out) return execOutput(io, result);
 	show(io, result);
@@ -656,7 +662,7 @@ fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]
 
 		if (!json.flag(parsed.value, "ok")) {
 			std.debug.print("yudae: {s}\n", .{json.textAt(parsed.value, "error")});
-			return error.CallFailed;
+			return if (std.mem.eql(u8, json.textAt(parsed.value, "error"), "BudgetFull")) error.BudgetFull else error.CallFailed;
 		}
 
 		const result = json.field(parsed.value, "result") orelse json.Value{ .null = {} };
