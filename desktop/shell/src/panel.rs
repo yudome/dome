@@ -2,7 +2,11 @@ use crate::{Dome, color, data::{Line, Process}, motion, size, space, text};
 use kit::{At, Box, Color, Icon, Image, Node, Part, Place, Popup, Press, Screen, Size, Stand, Text, Ui};
 
 pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>, width: Size) -> Popup<Dome> {
-    Popup::new(name, view).width(width).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
+    loose(name, view).width(width)
+}
+
+pub const fn loose(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>) -> Popup<Dome> {
+    Popup::new(name, view).gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
 }
 
 pub fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }

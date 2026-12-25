@@ -75,6 +75,7 @@ free = "{free}"
 swap = "{swap}"
 hover = "{hover}"
 rule = "{rule}"
+veil = "{veil}"
 picked = "{picked}"
 faint = "{faint}"
 well = "{well}"
@@ -123,6 +124,12 @@ figure-high = {figure_high}
 tray = {tray}
 tray-group = {tray_group}
 chevron = {chevron}
+menu = {menu}
+menu-line = {menu_line}
+leave-cell = {leave_cell}
+leave-icon = {leave_icon}
+leave-lit = {leave_lit}
+leave-name = {leave_name}
 label = {label}
 band = {band}
 process = {process}
@@ -293,6 +300,12 @@ stat-gap = {stat_gap}
 reach = {reach}
 workspace-gap = {workspace_gap}
 tray-gap = {tray_gap}
+menu-side = {menu_side}
+menu-left = {menu_left}
+menu-far = {menu_far}
+menu-gap = {menu_gap}
+leave-pad = {leave_pad}
+leave-gap = {leave_gap}
 away = {bar}
 hang = {hang}
 side-start = {side_start}
@@ -328,6 +341,7 @@ forecast = {{ size = {forecast_size}, weight = 400 }}
 forecast-day = {{ size = {forecast_day_size}, weight = 400 }}
 region = {{ size = {region_size}, weight = 400 }}
 caption = {{ size = {region_size}, weight = 400 }}
+leave = {{ size = {leave_size}, weight = 400 }}
 speed = {{ size = {speed_size}, weight = 400 }}
 speed-arrow = {{ size = {speed_arrow_size}, weight = 400 }}
 note = {{ size = {note_size}, weight = 400, line = {note_step} }}
@@ -336,6 +350,7 @@ headline = {{ size = {headline_size}, weight = 400 }}
 popup = {{ ms = {popup}, curve = [0.33, 1, 0.68, 1] }}
 fade = {{ ms = {fade}, curve = [0.15, 0, 0.1, 1] }}
 slide = {{ ms = {slide}, curve = [0.15, 0, 0.1, 1] }}
+veil = {{ ms = {veil_ms}, curve = [0.33, 1, 0.68, 1] }}
 ink = {{ ms = {ink}, curve = [0, 0, 1, 1] }}
 morph = {{ ms = {morph}, curve = [0.34, 1.56, 0.64, 1] }}
 morph-out = {{ ms = {morph_out}, curve = [0.33, 1, 0.68, 1] }}
@@ -352,7 +367,7 @@ spin = {{ ms = 90 }}
 "#,
         one = wide.floor(), one_more = wide.floor() + 1.0, two = (wide + step(s.font_size)).floor(), two_more = (wide + step(s.font_size)).floor() + 1.0,
         surface = s.surface, text = s.foreground, dim = s.dim, bar = thick + edge, icon = s.icon_size, sky = s.icon_size + 4.0,
-        figure_wide = (wide + step(s.font_size) + 16.0).ceil(), figure_high = line + 20.0, tray = s.tray_icon_size, tray_group = s.tray_group_size, chevron = s.icon_size + s.tray_chevron_boost,
+        figure_wide = (wide + step(s.font_size) + 16.0).ceil(), figure_high = line + 20.0, tray = s.tray_icon_size, tray_group = s.tray_group_size, chevron = s.icon_size + s.tray_chevron_boost, menu = s.tray_menu_width, menu_line = s.tray_menu_separator, veil = qt(&s.surface, s.wallpaper_scrim), veil_ms = s.wallpaper_scrim_ms, leave_cell = s.power_cell_size, leave_icon = s.power_icon_size, leave_lit = s.power_highlight_size, leave_name = tight(s.power_label_size), leave_size = s.power_label_size, leave_pad = s.launcher_padding, leave_gap = s.windows_label_gap, menu_side = s.gaps_out, menu_left = s.gaps_out + s.gaps_in, menu_far = 2.0 * s.app_gap - s.gaps_out - s.gaps_in, menu_gap = 2.0 * s.app_gap - s.gaps_out - 2.0 * s.gaps_in,
         inset = s.bar_inset, side = s.bar_inset + s.bar_padding, gap = s.spacing, stat_gap = s.bar_stat_spacing, reach = s.bar_hit_padding, workspace_gap = s.workspace_spacing, tray_gap = s.tray_icon_gap,
         size = s.font_size, fade = s.bar_fade_ms, slide = s.bar_slide_ms, ink = (s.wallpaper_transition_ms / 2.0).round(), morph = s.workspace_morph_ms, morph_out = (s.workspace_morph_ms / 3.0).round(), wave = s.tailscale_wave_ms,
         raised = s.surface_raised, idle = s.cpu_idle, free = s.memory_free, swap = s.memory_swap, frame_top = qt(frame.colors.first().map_or("", |c| c), 1.0), frame_bottom = qt(frame.colors.last().map_or("", |c| c), 1.0), strip = qt(&frame.strip.color, 1.0),

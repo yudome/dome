@@ -1,4 +1,4 @@
-use crate::{Dome, agent, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, tail, space, system, text, weather};
+use crate::{Dome, agent, calendar, color, data::{Entry, TrayItem}, effect, github, look::{high, rgb, step}, media, motion, net, notes, power, size, sound, tail, tray, space, system, text, weather};
 use kit::{Box, Color, Face, Icon, Image, Motion, Node, Part, Place, Press, Screen, Shader, Skin, Text};
 use source::json;
 use std::time::Duration;
@@ -124,10 +124,10 @@ fn workspaces(s: &Dome, here: &Here) -> Node<Dome> {
 
 fn tray(s: &Dome, here: &Here) -> Node<Dome> {
     let ink = here.pick(color::TEXT);
-    let open = s.tray_open;
+    let open = s.tray.open;
     let arrow = Box::row().center().width(size::TRAY_GROUP).height(size::DIGIT).child(Icon::glyph(s.live.data.settings.icon_chevron.as_str()).size(size::CHEVRON).color(ink).motion(here.fade).turned(open).key("tray arrow"));
     let items = s.live.data.tray.iter().filter(|_| open).map(|t| tray_item(s, t, ink, here));
-    Box::row().gap(space::TRAY_GAP).key("tray").child(Press::bare("Tray", arrow).reach(space::REACH).key("tray open").on_press(|s: &mut Dome, _| s.tray_open = !s.tray_open)).children(items).into()
+    Box::row().gap(space::TRAY_GAP).key("tray").child(Press::bare("Tray", arrow).reach(space::REACH).key("tray open").on_press(tray::turn)).children(items).into()
 }
 
 fn tray_item(s: &Dome, t: &TrayItem, ink: Color, here: &Here) -> Press<Dome> {
@@ -136,7 +136,8 @@ fn tray_item(s: &Dome, t: &TrayItem, ink: Color, here: &Here) -> Press<Dome> {
         Some(p) if t.picture.contains("-symbolic") => Shader::over::<Dome>(effect::TINT, p).eased_color(ink, here.fade).square(size::TRAY).key(format!("tray ink {}", t.key)).into(),
         p => p.into(),
     };
-    let send = |what: i32| { let key = t.key.clone(); move |s: &mut Dome, _: &mut kit::Act<'_>| s.link.command("tray", json!({ "key": key, "activate": what })) };
-    Press::bare(if t.title.is_empty() { &t.id } else { &t.title }.clone(), Box::row().center().across(Place::Middle).width(size::TRAY).height(size::DIGIT).child(drawn)).reach(space::REACH).key(format!("tray {}", t.key))
-        .on_press(send(0)).on_middle(send(1)).on_right(send(0))
+    let send = |button: i32, menu: bool| { let t = t.clone(); move |s: &mut Dome, act: &mut kit::Act<'_>| tray::use_item(s, &t, button, menu, act) };
+    let item = Press::bare(if t.title.is_empty() { &t.id } else { &t.title }.clone(), Box::row().center().across(Place::Middle).width(size::TRAY).height(size::DIGIT).child(drawn)).reach(space::REACH).key(format!("tray {}", t.key))
+        .on_press(send(0, t.item_is_menu)).on_middle(send(1, false)).on_right(send(0, true));
+    if t.key == s.tray.key { item.anchors(&tray::MENU) } else { item }
 }

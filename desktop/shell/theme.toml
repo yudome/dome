@@ -45,6 +45,7 @@ title = { size = 16, weight = 400 }
 caption = { size = 12, weight = 400 }
 
 [new.color]
+veil = "#101010 45%"
 inverse = "#000000"
 ink-dark = "#000000"
 ink-light = "#ffffff"
@@ -75,6 +76,8 @@ level-3 = "#5fb072"
 level-4 = "#7bd88f"
 
 [new.space]
+leave-pad = 12
+leave-gap = 2
 bar-edge = 0
 bar-inset = 8
 bar-side = 16
@@ -84,6 +87,10 @@ reach = 4
 workspace-gap = 6
 workspace-pad = 4
 tray-gap = 10
+menu-side = 8
+menu-left = 12
+menu-far = 20
+menu-gap = 16
 away = 29
 hang = 8
 side-start = 7
@@ -145,10 +152,16 @@ github = 6
 hint = 5
 
 [new.alpha]
+lit = 1
+unlit = 0
 full = 1
 past = 0.55
 
 [new.size]
+leave-cell = 96
+leave-icon = 48
+leave-lit = 80
+leave-name = 15
 line = 13
 slot = 15
 face = 15
@@ -165,6 +178,8 @@ figure-high = 32
 tray = 15
 tray-group = 15
 chevron = 14
+menu = 168
+menu-line = 1
 label = 18
 band = 30
 process = 22
@@ -286,6 +301,7 @@ avatar-sign = 14
 caption = 15
 
 [new.text]
+leave = { size = 12, weight = 400 }
 label = { size = 14, weight = 400 }
 letters = { size = 10, weight = 400 }
 month = { size = 30, weight = 400 }
@@ -312,6 +328,7 @@ art = 1
 day = 1
 
 [new.motion]
+veil = { ms = 180, curve = [0.33, 1, 0.68, 1] }
 popup = { ms = 140, curve = [0.33, 1, 0.68, 1] }
 fade = { ms = 200, curve = [0.15, 0, 0.1, 1] }
 slide = { ms = 400, curve = [0.15, 0, 0.1, 1] }

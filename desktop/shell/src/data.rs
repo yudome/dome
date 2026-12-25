@@ -7,7 +7,7 @@ source::data! {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
         wallpaper_transition_ms: f32, workspace_spacing: f32, workspace_morph_ms: f32, figure_lobes: f32, figure_scallop: f32,
-        tray_icon_size: f32, tray_icon_gap: f32, tray_group_size: f32, tray_chevron_boost: f32, tailscale_wave_ms: f32, power_demo: bool,
+        tray_icon_size: f32, tray_icon_gap: f32, tray_group_size: f32, tray_chevron_boost: f32, tray_menu_width: f32, tray_menu_separator: f32, launcher_icon_active: String, power_actions: Vec<Named>, power_cell_size: f32, power_icon_size: f32, power_highlight_size: f32, power_label_size: f32, launcher_padding: f32, windows_label_gap: f32, wallpaper_scrim: f32, wallpaper_scrim_ms: f32, tailscale_wave_ms: f32, power_demo: bool,
         icon_cpu: String, icon_memory: String, icon_chevron: String, icon_bell: String, icon_github: String, icon_app: String, icon_awake: String, icon_power_plug: String,
         icon_volume_low: String, icon_volume_mid: String, icon_volume_high: String,
         icon_wifi1: String, icon_wifi2: String, icon_wifi3: String, icon_wifi4: String, icon_wifi_off: String, icon_ethernet: String,
@@ -41,7 +41,9 @@ source::data! {
     pub struct Entry { id: String, size: f32 }
     pub struct Ink { bare: bool, verdicts: BTreeMap<String, String> }
     pub struct Workspaces { ids: Vec<usize>, focused_slot: i64, versions: Vec<usize>, fullscreen: Vec<String> }
-    pub struct TrayItem { key: String, id: String, title: String, picture: String, has_menu: bool, item_is_menu: bool }
+    pub struct TrayItem { key: String, id: String, title: String, picture: String, has_menu: bool, item_is_menu: bool, menu: Vec<Pick> }
+    pub struct Named { name: String, glyph: String }
+    pub struct Pick { id: i64, text: String, icon: String, enabled: bool, visible: bool, is_separator: bool, check_state: i64, has_children: bool, children: Vec<Pick> }
     pub struct Github { login: String, avatar: String, total: i64, fetched: f64, updated: String, status: String, level_ink: Vec<String>, grid: Vec<source::Value> }
     pub struct Notifications { seq: i64, last: i64, list: Vec<Note> }
     pub struct Note { id: i64, app_name: String, kind: String, headline: String, message: Vec<Words>, picture: String, urgent: bool, timeout: u64, gone: bool, actions: Vec<Action> }
