@@ -1,0 +1,10 @@
+[package]
+name = "examples"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kit = { workspace = true }
+run = { workspace = true }
+source = { workspace = true }
