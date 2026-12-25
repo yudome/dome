@@ -159,6 +159,24 @@ target("lupa-app")
 		return os.execv("cargo", { "test", "--locked" }, { try = true, curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } }) == 0
 	end)
 
+local desktop_dir = path.join(os.scriptdir(), "desktop")
+local desktop_out = path.join(os.scriptdir(), "build", "desktop")
+
+target("desktop")
+	set_kind("phony")
+	set_default(false)
+	add_tests("cargo")
+	on_test(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("desktop tests skipped: cargo is not installed")
+			return true
+		end
+		local opts = { try = true, curdir = desktop_dir, envs = { CARGO_TARGET_DIR = desktop_out } }
+		return os.execv("cargo", { "test", "--locked", "--workspace", "--exclude", "lupa-app" }, opts) == 0
+			and os.execv("cargo", { "gate", "surfaces", "live", "edges", "gallery" }, opts) == 0
+	end)
+
 target("lupa-speech")
 	set_kind("phony")
 	set_default(false)
