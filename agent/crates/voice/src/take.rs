@@ -97,7 +97,7 @@ impl Take {
         self.heard = true;
         self.quiet = known - len.saturating_sub((last.1 * RATE as f32) as usize).min(known);
         if !self.o.hold && self.o.silence > 0.0 && secs(known - self.quiet) >= self.o.silence { self.ending = true }
-        if self.ending || self.buf.len() >= LONG || (self.partials && self.total - self.read >= PARTIAL) { self.read = self.total; self.ready = true; }
+        if self.ending || self.buf.len() >= LONG || (self.partials && self.total - self.read >= PARTIAL.max(self.buf.len() / 8)) { self.read = self.total; self.ready = true; }
         None
     }
 
@@ -150,6 +150,13 @@ mod tests {
         assert_eq!(end.as_deref(), Some("3"));
         assert!(!parts.is_empty(), "it shows text while listening");
         assert_eq!(run(o(false), &[(9.0, false)], false).1.as_deref(), Some(""), "it gives up on silence");
+    }
+
+    #[test]
+    fn long_speech_is_read_less_often_for_the_live_text() {
+        let reads = |secs: f32| run(o(true), &[(secs, true)], false).0.len();
+        let (short, long) = (reads(5.0), reads(23.0));
+        assert!((5..=8).contains(&short) && (10..=20).contains(&long), "{short} {long}");
     }
 
     #[test]
