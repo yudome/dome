@@ -165,7 +165,7 @@ pub const Speech = struct {
 		if (mode == .start) {
 			const from = json.textAt(args, "from");
 			if (!std.fs.path.isAbsolute(from)) return error.NotAbsolute;
-			const id = try self.service.listen(.{ .use = .remote, .device = from }, .{ .ctx = self, .run = onRemote });
+			const id = try self.service.listen(.{ .use = .remote, .hold = true, .device = from }, .{ .ctx = self, .run = onRemote });
 			return std.fmt.allocPrint(allocator, "{{\"id\":{d}}}", .{id});
 		}
 		if (self.service.current(.remote)) |id| {

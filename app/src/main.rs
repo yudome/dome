@@ -400,7 +400,7 @@ fn main() {
         poll: Some(Lupa::poll),
         ..AppSpec::new("Lupa", (960.0, 720.0), Lupa::default, view::view)
     };
-    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).prewarm_shaders([face::spec()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
+    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).on_focus(|_, on, tx| if on && tx.focused().is_none() { tx.focus_when_shown("text", false) }).prewarm_shaders([face::spec()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
     let handle = app.handle();
     app.on_ready(move |_| handle.update(|s: &mut Lupa, _| if s.live && s.line.is_none() { s.wake_up() })).run();
 }
