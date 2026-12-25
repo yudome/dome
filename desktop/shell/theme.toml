@@ -1,0 +1,75 @@
+name = "dome"
+
+[font]
+sans = "GoogleSansCode Nerd Font"
+mono = "GoogleSansCode Nerd Font"
+icon = "GoogleSansCode Nerd Font"
+
+[color]
+background = "#101010"
+surface = "#101010"
+raised = "#1f1f1f"
+hover = "#2f2f2f"
+rule = "#2b2b2b"
+text = "#ffffff"
+dim = "#3f3f3f"
+clear = "surface 0%"
+
+[size]
+bar = 29
+icon = 13
+
+[text]
+value = { size = 14, weight = 400 }
+
+[new.color]
+inverse = "#000000"
+ink-dark = "#000000"
+ink-light = "#ffffff"
+
+[new.space]
+bar-edge = 0
+bar-inset = 8
+bar-side = 16
+bar-gap = 12
+stat-gap = 16
+reach = 4
+workspace-gap = 6
+workspace-pad = 4
+tray-gap = 10
+away = 29
+
+[new.alpha]
+full = 1
+
+[new.size]
+line = 13
+slot = 15
+digit = 13
+unit = 1
+sky = 17
+battery = 20
+workspace = 16
+workspace-more = 17
+workspace-wide = 24
+workspace-wide-more = 25
+figure-wide = 40
+figure-high = 32
+tray = 15
+tray-group = 15
+chevron = 14
+
+[new.motion]
+fade = { ms = 200, curve = [0.15, 0, 0.1, 1] }
+slide = { ms = 400, curve = [0.15, 0, 0.1, 1] }
+ink = { ms = 200, curve = [0, 0, 1, 1] }
+morph = { ms = 320, curve = [0.34, 1.56, 0.64, 1] }
+morph-out = { ms = 107, curve = [0.33, 1, 0.68, 1] }
+settle = { ms = 320, curve = [0.33, 1, 0.68, 1] }
+wave = { ms = 160 }
+flow = { ms = 40 }
+
+[new.effect]
+figure = "effects/figure.wgsl"
+dots = "effects/dots.wgsl"
+flow = "effects/flow.wgsl"

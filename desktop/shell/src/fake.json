@@ -1,0 +1,173 @@
+{
+  "settings": {
+    "fontFamily": "GoogleSansCode Nerd Font",
+    "fontSize": 14,
+    "iconSize": 13,
+    "surface": "#101010",
+    "foreground": "#ffffff",
+    "dim": "#3f3f3f",
+    "spacing": 12,
+    "gapsOut": 8,
+    "barInset": 8,
+    "barPadding": 8,
+    "barStatSpacing": 16,
+    "barHitPadding": 4,
+    "barFloating": false,
+    "barFullscreenSlide": false,
+    "barFadeMs": 200,
+    "barSlideMs": 400,
+    "wallpaperTransitionMs": 400,
+    "workspaceSpacing": 6,
+    "workspaceMorphMs": 320,
+    "figureLobes": 9,
+    "figureScallop": 0.16,
+    "trayIconSize": 15,
+    "trayIconGap": 10,
+    "trayGroupSize": 15,
+    "trayChevronBoost": 1,
+    "tailscaleWaveMs": 160,
+    "powerDemo": false,
+    "iconCpu": "\uf2db",
+    "iconMemory": "\uefc5",
+    "iconChevron": "\uf053",
+    "iconBell": "\uf0f3",
+    "iconGithub": "\uf09b",
+    "iconApp": "\uf001",
+    "iconAwake": "\uf0f4",
+    "iconPowerPlug": "\udb81\udea5",
+    "iconVolumeLow": "\uf026",
+    "iconVolumeMid": "\uf027",
+    "iconVolumeHigh": "\uf028",
+    "iconWifi1": "\udb82\udd1f",
+    "iconWifi2": "\udb82\udd22",
+    "iconWifi3": "\udb82\udd25",
+    "iconWifi4": "\udb82\udd28",
+    "iconWifiOff": "\udb82\udd2d",
+    "iconEthernet": "\udb80\ude00",
+    "weatherIcon": "\udb83\udf2f",
+    "weatherLoadingIcon": "\udb86\udcf6"
+  },
+  "bar": {
+    "position": "top",
+    "transparent": false,
+    "centerAnchor": "clock",
+    "left": [
+      {
+        "id": "workspaces"
+      }
+    ],
+    "center": [
+      {
+        "id": "notify"
+      },
+      {
+        "id": "clock"
+      },
+      {
+        "id": "weather"
+      }
+    ],
+    "right": [
+      {
+        "id": "tray"
+      },
+      {
+        "id": "agent"
+      },
+      {
+        "id": "caffeine"
+      },
+      {
+        "id": "media"
+      },
+      {
+        "id": "network"
+      },
+      {
+        "id": "tailscale"
+      },
+      {
+        "id": "volume"
+      },
+      {
+        "id": "cpu"
+      },
+      {
+        "id": "memory"
+      }
+    ],
+    "clock": "Fri Dec 25 9:41 AM"
+  },
+  "ink": {
+    "bare": false,
+    "verdicts": {}
+  },
+  "workspaces": {
+    "ids": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "focusedSlot": 1,
+    "versions": [
+      1,
+      1,
+      1,
+      2,
+      1
+    ],
+    "fullscreen": []
+  },
+  "tray": [],
+  "github": {
+    "login": ""
+  },
+  "tailscale": {
+    "state": "running",
+    "busy": false
+  },
+  "weather": {
+    "index": 0,
+    "slots": [
+      {
+        "code": 53,
+        "glyph": "\udb81\udd97"
+      }
+    ]
+  },
+  "system": {
+    "awake": {
+      "mode": "auto"
+    },
+    "battery": {
+      "present": false
+    }
+  },
+  "network": {
+    "kind": "ethernet",
+    "connected": true,
+    "bars": 0,
+    "hasWifi": false
+  },
+  "audio": {
+    "sink": 1,
+    "nodes": [
+      {
+        "id": 1,
+        "volume": 0.5,
+        "mute": false
+      }
+    ]
+  },
+  "media": {
+    "wanted": false
+  },
+  "lupa": {
+    "bar": "idle",
+    "look": {}
+  },
+  "opencode": {
+    "state": "idle"
+  }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kit", "kit/theme", "kit/macro", "source", "run", "check", "examples", "../app"]
+members = ["kit", "kit/theme", "kit/macro", "source", "run", "check", "examples", "shell", "../app"]
 exclude = ["starter"]
 
 [workspace.package]
