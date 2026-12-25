@@ -569,7 +569,7 @@ pub const System = struct {
 		self.battery_present = present;
 		self.battery_pct = pct;
 		self.battery_charging = std.mem.eql(u8, state, "Charging");
-		self.battery_state = self.allocator.dupe(u8, if (state.len > 0) state else "") catch &.{};
+		setStr(self.allocator, &self.battery_state, state) catch {};
 		self.battery_watts = batteryWatts(body);
 		self.mutex.unlock(self.io);
 	}
