@@ -105,6 +105,9 @@ Face::Face(QQuickItem *parent) : QQuickItem(parent) {
 	setFlag(ItemHasContents);
 	for (int i = 0; i < 4; ++i)
 		m_colors[i] = QColor::fromRgb(violet[i]);
+	m_frame.setSingleShot(true);
+	m_frame.setInterval(33);
+	connect(&m_frame, &QTimer::timeout, this, &QQuickItem::update);
 	m_blink.setSingleShot(true);
 	m_blink.setInterval(int(FaceMotion::blinkEvery * 1000));
 	connect(&m_blink, &QTimer::timeout, this, [this] {
@@ -158,7 +161,10 @@ void Face::wake() {
 void Face::next() {
 	if (m_paused || m_frozenAt >= 0 || !isVisible())
 		return;
-	if (m_moving)
+	if (m_moving && m_motion.calm) {
+		if (!m_frame.isActive())
+			m_frame.start();
+	} else if (m_moving)
 		update();
 	else if (m_motion.blinks() && !m_blink.isActive())
 		m_blink.start();

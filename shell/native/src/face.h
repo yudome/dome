@@ -69,5 +69,6 @@ private:
 	qreal m_frozenAt = -1;
 	QElapsedTimer m_since;
 	QTimer m_blink;
+	QTimer m_frame;
 	QMetaObject::Connection m_swapped;
 };
