@@ -513,6 +513,8 @@ icons and single symbols by their own ink, and all of it lands on whole pixels.
 
 `cargo gate blame my-shell` lists every part by what it costs to draw, how often it draws again and how much memory it holds.
 
+To use a shell every day, build it with `cargo build --profile ship --bin my-shell`. It takes minutes, and the program needs about 30 MB less memory.
+
 ## Examples
 
 Run one from this folder with `cargo run -p examples --bin NAME -- sim`.
