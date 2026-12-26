@@ -28,5 +28,11 @@ jobs:
             ~/.cargo/git
             build/agent
           key: agent-${{ env.RUSTC_VERSION }}-${{ hashFiles('agent/Cargo.lock', 'agent/Cargo.toml', 'xmake.lua') }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/yudae/launcher-index-src
+            build/deps
+          key: sources-${{ hashFiles('daemon/src/build_index.zig', 'daemon/xmake.lua') }}
       - run: xmake
       - run: xmake test
