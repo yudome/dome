@@ -3,6 +3,7 @@ const json = @import("../../lib/text/json.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
+const sock = @import("../../lib/sys/sock.zig");
 const vsock = @import("vsock.zig");
 
 const Allocator = std.mem.Allocator;
@@ -58,24 +59,38 @@ pub fn state(io: Io, allocator: Allocator, target: vsock.Target) ![]u8 {
 pub fn push(io: Io, allocator: Allocator, target: vsock.Target, path: []const u8, to: []const u8) ![]u8 {
 	if (!safePath(to)) return error.BadPath;
 
-	const body = try proc.readFileLimit(io, allocator, path, max_transfer);
+	var file = try std.Io.Dir.cwd().openFile(io, path, .{});
+	defer file.close(io);
+	const size = (try file.stat(io)).size;
+	if (size > max_transfer) return error.TooLarge;
+
+	var buffer: [8192]u8 = undefined;
+	var reader = file.reader(io, &buffer);
 
 	const encoder = std.base64.standard.Encoder;
 	var offset: usize = 0;
-	while (offset < body.len or offset == 0) : (offset += push_piece) {
-		const piece = body[offset..@min(body.len, offset + push_piece)];
-		const encoded = try allocator.alloc(u8, encoder.calcSize(piece.len));
-		defer allocator.free(encoded);
-		_ = encoder.encode(encoded, piece);
+	while (true) {
+		var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+		defer arena.deinit();
+		const scratch = arena.allocator();
 
-		const command = try std.fmt.allocPrint(allocator, "printf %s '{s}' | base64 -d {s} '{s}'", .{ encoded, if (offset == 0) ">" else ">>", to });
-		defer allocator.free(command);
-		const result = try exec(io, allocator, target, &.{ "sh", "-lc", command });
+		const piece = try scratch.alloc(u8, push_piece);
+		const count = try reader.interface.readSliceShort(piece);
+		if (count == 0 and offset > 0) break;
+		if (offset + count > max_transfer) return error.TooLarge;
+
+		const encoded = try scratch.alloc(u8, encoder.calcSize(count));
+		_ = encoder.encode(encoded, piece[0..count]);
+
+		const command = try std.fmt.allocPrint(scratch, "printf %s '{s}' | base64 -d {s} '{s}'", .{ encoded, if (offset == 0) ">" else ">>", to });
+		const result = try exec(io, scratch, target, &.{ "sh", "-lc", command });
 		if (result.code != 0) return error.PushFailed;
-		if (body.len == 0) break;
+
+		offset += count;
+		if (count < push_piece) break;
 	}
 
-	return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
+	return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, offset });
 }
 
 pub fn pull(io: Io, allocator: Allocator, target: vsock.Target, path: []const u8, to: []const u8) ![]u8 {
@@ -93,14 +108,16 @@ pub fn pull(io: Io, allocator: Allocator, target: vsock.Target, path: []const u8
 	const decoder = std.base64.standard.Decoder;
 	var offset: usize = 0;
 	while (offset < size) : (offset += pull_piece) {
-		const command = try std.fmt.allocPrint(allocator, "dd if='{s}' iflag=skip_bytes,count_bytes skip={d} count={d} status=none | base64 -w0", .{ path, offset, pull_piece });
-		defer allocator.free(command);
-		const result = try exec(io, allocator, target, &.{ "sh", "-lc", command });
+		var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+		defer arena.deinit();
+		const scratch = arena.allocator();
+
+		const command = try std.fmt.allocPrint(scratch, "dd if='{s}' iflag=skip_bytes,count_bytes skip={d} count={d} status=none | base64 -w0", .{ path, offset, pull_piece });
+		const result = try exec(io, scratch, target, &.{ "sh", "-lc", command });
 		if (result.code != 0) return error.PullFailed;
 
 		const text = std.mem.trim(u8, result.out, " \r\n");
-		const bytes = try allocator.alloc(u8, try decoder.calcSizeForSlice(text));
-		defer allocator.free(bytes);
+		const bytes = try scratch.alloc(u8, try decoder.calcSizeForSlice(text));
 		try decoder.decode(bytes, text);
 		try file.writeStreamingAll(io, bytes);
 	}
@@ -209,6 +226,58 @@ test "wait for a sleep returns without touching the guest" {
 	const out = try wait(std.testing.io, std.testing.allocator, .{ .cid = 0 }, "sleep:0", 1000);
 	defer std.testing.allocator.free(out);
 	try std.testing.expectEqualStrings("{\"waited\":0}", out);
+}
+
+const Host = struct {
+	server: sock.Server,
+	pieces: usize = 0,
+
+	fn serve(self: *Host) void {
+		while (true) {
+			const fd = self.server.accept() catch return;
+			defer _ = std.os.linux.close(fd);
+			var buffer: [256 * 1024]u8 = undefined;
+			var connection: sock.Connection = .{ .fd = fd, .buffer = &buffer };
+			const line = (connection.readLine() catch return) orelse return;
+			if (std.mem.indexOf(u8, line, "\"stop\"") != null) return;
+			self.pieces += 1;
+			connection.writeLine("{\"ok\":true,\"code\":0,\"out\":\"\",\"err\":\"\"}") catch return;
+		}
+	}
+};
+
+test "a push keeps nothing from one piece to the next" {
+	const io = std.testing.io;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+
+	const pieces = 5;
+	const body = try std.testing.allocator.alloc(u8, pieces * push_piece - 1);
+	defer std.testing.allocator.free(body);
+	@memset(body, 'a');
+	try tmp.dir.writeFile(io, .{ .sub_path = "big", .data = body });
+
+	const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/big", .{tmp.sub_path});
+	defer std.testing.allocator.free(path);
+	const address = try std.fmt.allocPrint(std.testing.allocator, "/tmp/yudae-push-{d}", .{std.os.linux.getpid()});
+	defer std.testing.allocator.free(address);
+	defer std.Io.Dir.cwd().deleteFile(io, address) catch {};
+
+	var host: Host = .{ .server = try sock.Server.init(address) };
+	const thread = try std.Thread.spawn(.{ .stack_size = 1024 * 1024 }, Host.serve, .{&host});
+	const target: vsock.Target = .{ .path = address };
+
+	var space: [1024]u8 = undefined;
+	var small = std.heap.FixedBufferAllocator.init(&space);
+	const out = push(io, small.allocator(), target, path, "/tmp/big");
+	if (vsock.exec(io, std.testing.allocator, target, &.{"stop"})) |result| result.deinit(std.testing.allocator) else |_| {}
+	thread.join();
+	host.server.close();
+
+	const want = try std.fmt.allocPrint(std.testing.allocator, "{{\"path\":\"/tmp/big\",\"bytes\":{d}}}", .{body.len});
+	defer std.testing.allocator.free(want);
+	try std.testing.expectEqualStrings(want, try out);
+	try std.testing.expectEqual(@as(usize, pieces), host.pieces);
 }
 
 test "push refuses a relative destination before reading anything" {
