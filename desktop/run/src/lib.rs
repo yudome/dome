@@ -68,7 +68,7 @@ fn measure<S: 'static>(shell: Shell<S>, asked: &Asked) -> Result<(), String> {
         stage.open_named(name);
         frames.push((name.into(), stage.frame_ms().ok_or(none)?));
     }
-    println!("{}", source::json!({ "idle_draws": idle_draws, "frames": frames, "ram_mb": ram_mb }));
+    println!("{}", source::json!({ "idle_draws": idle_draws, "frames": frames, "ram_mb": ram_mb, "software": stage.software() }));
     Ok(())
 }
 

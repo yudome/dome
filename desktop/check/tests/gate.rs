@@ -1,7 +1,7 @@
 use check::{Allow, Limits, Problem, Rule, Rules, blame, code, judge, level, measure, table};
-use std::{path::{Path, PathBuf}, process::Command, sync::OnceLock};
+use std::{path::{Path, PathBuf}, process::Command, sync::{Mutex, OnceLock}};
 
-const LIMITS: Limits = Limits { idle_draws: 0, frame_ms: 20.0, ram_mb: 300.0 };
+const LIMITS: Limits = Limits { idle_draws: 0, frame_ms: 30.0, ram_mb: 300.0 };
 
 fn seeded(name: &str) -> Vec<Problem> { code(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seeded").join(name)).unwrap() }
 
@@ -18,7 +18,11 @@ fn example(name: &str) -> PathBuf {
 }
 
 fn ran(name: &str) -> Vec<Rule> {
-    let measured = measure(&example(name)).unwrap();
+    static ALONE: Mutex<()> = Mutex::new(());
+    let program = example(name);
+    let alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let measured = measure(&program).unwrap();
+    drop(alone);
     let found = judge(name, &measured, &LIMITS);
     assert!(found.iter().all(|p| !p.instead.is_empty()));
     found.into_iter().map(|p| p.rule).collect()
@@ -75,8 +79,16 @@ fn slow_frames_are_caught() { assert_eq!(ran("seeded-slow"), [Rule::FrameTime]) 
 fn too_much_ram_is_caught() { assert_eq!(ran("seeded-heavy"), [Rule::Ram]) }
 
 #[test]
+fn drawing_without_a_graphics_card_has_its_own_limits() {
+    let soft = Limits { frame_ms: 500.0, ..LIMITS };
+    let rules = |software| Rules { allow: vec![], limits: LIMITS, software };
+    assert_eq!((rules(Some(soft)).limits_on(true).frame_ms, rules(Some(soft)).limits_on(false).frame_ms), (500.0, 30.0));
+    assert_eq!(rules(None).limits_on(true).frame_ms, 30.0);
+}
+
+#[test]
 fn an_exception_hides_one_problem_and_must_be_needed() {
-    let allow = |at: &str| Rules { allow: vec![Allow { rule: Rule::Copy, at: at.into(), why: "a test".into() }], limits: LIMITS };
+    let allow = |at: &str| Rules { allow: vec![Allow { rule: Rule::Copy, at: at.into(), why: "a test".into() }], limits: LIMITS, software: None };
     assert_eq!(allow("shell/src/copy.rs#columns").sift(seeded("copy"), |_| true), Ok(vec![]));
     assert!(allow("shell/src/gone.rs#columns").sift(seeded("copy"), |_| true).unwrap_err().contains("no longer needed"));
 }

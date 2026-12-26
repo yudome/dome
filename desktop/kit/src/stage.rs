@@ -127,6 +127,7 @@ impl<S: 'static> Stage<S> {
     pub fn surfaces(&self) -> Vec<&'static str> { self.run.state.hub.as_ref().map_or_else(Vec::new, |h| h.names()) }
     pub fn idle_draws(&mut self, seconds: f64) -> u32 { (0..(seconds * 60.0) as u32).filter(|_| self.run.frame(1.0 / 60.0)).count() as u32 }
     pub fn frame_ms(&mut self) -> Option<f64> { self.frame_times(15) }
+    pub fn software(&self) -> bool { self.gear.as_ref().is_some_and(|g| rune::gpu::fallback::is_software_adapter(&g.gpu.adapter.get_info())) }
     fn frame_times(&mut self, times: usize) -> Option<f64> {
         self.shot()?;
         let mut all: Vec<f64> = (0..times).map(|_| {

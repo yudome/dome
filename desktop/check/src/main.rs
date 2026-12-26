@@ -42,7 +42,7 @@ fn go() -> Result<Vec<Problem>, String> {
         let m = measure(program)?;
         let slowest = m.frames.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(String::new(), |(n, ms)| format!(", slowest {n} {ms:.2} ms"));
         eprintln!("{name}: {} draws while idle{slowest}{}", m.idle_draws, m.ram_mb.map_or(String::new(), |r| format!(", {r:.0} MB")));
-        found.extend(judge(name, &m, &rules.limits));
+        found.extend(judge(name, &m, rules.limits_on(m.software)));
         found.extend(level(name, program)?);
     }
     left = rules.sift(found, |a| is_run(a.rule) && names.iter().any(|n| a.at.split('#').next() == Some(n)))?;

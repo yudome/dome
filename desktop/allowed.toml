@@ -4,3 +4,8 @@ allow = []
 idle-draws = 0
 frame-ms = 8.0
 ram-mb = 200
+
+[software]
+idle-draws = 0
+frame-ms = 700.0
+ram-mb = 260

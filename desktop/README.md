@@ -527,7 +527,7 @@ assert_eq!(s.state().presses, 1);
 - two parts are nearly the same, and it names the one to use
 - something draws while nothing changes, a frame is too slow, or it takes too much memory
 
-`allowed.toml` holds the limits, and exceptions with their reason:
+`allowed.toml` holds the limits, and exceptions with their reason. `[limits]` is for a graphics card, `[software]` for a machine without one, where the processor draws:
 
 ```toml
 allow = [{ rule = "copy", at = "src/main.rs#bar", why = "the two bars will grow apart" }]

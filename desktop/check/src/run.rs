@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::{path::Path, process::Command};
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct Measured { pub idle_draws: u32, pub frames: Vec<(String, f64)>, pub ram_mb: Option<f64> }
+pub struct Measured { pub idle_draws: u32, pub frames: Vec<(String, f64)>, pub ram_mb: Option<f64>, pub software: bool }
 
 fn ask(program: &Path, what: &str) -> Result<String, String> { asked(program, &[what]) }
 

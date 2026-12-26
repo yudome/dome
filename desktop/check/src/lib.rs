@@ -33,9 +33,11 @@ pub struct Limits { pub idle_draws: u32, pub frame_ms: f64, pub ram_mb: f64 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Rules { pub allow: Vec<Allow>, pub limits: Limits }
+pub struct Rules { pub allow: Vec<Allow>, pub limits: Limits, pub software: Option<Limits> }
 
 impl Rules {
+    pub fn limits_on(&self, software: bool) -> &Limits { self.software.as_ref().filter(|_| software).unwrap_or(&self.limits) }
+
     pub fn read(path: &Path) -> Result<Rules, String> {
         let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let rules: Rules = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
