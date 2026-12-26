@@ -114,7 +114,7 @@ pub fn writeStamp(w: *std.Io.Writer, ms: i64, offset: i64, pattern: []const u8) 
 				},
 				else => try w.writeByte(c),
 			},
-			'h' => try part(w, run, if (twelve) (hour + 11) % 12 + 1 else hour, ""),
+			'h' => try part(w, run, if (twelve) (@as(u16, hour) + 11) % 12 + 1 else hour, ""),
 			'H' => try part(w, run, hour, ""),
 			'm' => try part(w, run, clock.getMinutesIntoHour(), ""),
 			's' => try part(w, run, clock.getSecondsIntoMinute(), ""),
@@ -165,6 +165,12 @@ test "a stamp follows the clock format" {
 		var out: std.Io.Writer = .fixed(&buffer);
 		try writeStamp(&out, 1792884005000, -3 * 3_600_000, case[0]);
 		try std.testing.expectEqualStrings(case[1], out.buffered());
+	}
+	for ([_][]const u8{ "12 AM", "1 AM", "2 AM", "3 AM", "4 AM", "5 AM", "6 AM", "7 AM", "8 AM", "9 AM", "10 AM", "11 AM", "12 PM", "1 PM", "2 PM", "3 PM", "4 PM", "5 PM", "6 PM", "7 PM", "8 PM", "9 PM", "10 PM", "11 PM" }, 0..) |want, hour| {
+		var buffer: [16]u8 = undefined;
+		var out: std.Io.Writer = .fixed(&buffer);
+		try writeStamp(&out, @intCast(hour * 3_600_000), 0, "h AP");
+		try std.testing.expectEqualStrings(want, out.buffered());
 	}
 	try std.testing.expect(showsSeconds("h:mm:ss"));
 	try std.testing.expect(!showsSeconds("h:mm 'secs'"));
