@@ -174,6 +174,25 @@ mod tests {
     }
 
     #[test]
+    fn a_right_click_on_a_tray_icon_opens_its_menu() {
+        let mut stage = kit::Stage::shell(shell(), kit::Room::default(), 1.0);
+        stage.act(|s, act| {
+            data::SESSION.iter().for_each(|part| source::Parts::copy(&mut s.live.data, part, &data::session_data()));
+            s.live.data.settings = data::sample().settings;
+            s.live.data.bar = data::sample().bar;
+            act.dress(&look::theme(&s.live.data)).expect("the theme is whole");
+        });
+        assert!(stage.middle("tray chat").is_none());
+        stage.press("tray open");
+        let (x, y) = stage.middle("tray chat").expect("the arrow shows the icons");
+        stage.right(x, y);
+        assert!(stage.is_open("tray-menu"));
+        if let Some(to) = std::env::var_os("TRAY_SHOT") { stage.shot().unwrap().save(to.as_ref()).unwrap() }
+        stage.press("menu 0 3");
+        assert!(!stage.is_open("tray-menu"));
+    }
+
+    #[test]
     fn a_missing_setting_leaves_the_theme_whole() {
         let all = data::whole();
         let names: Vec<String> = all["settings"].as_object().unwrap().keys().cloned().collect();

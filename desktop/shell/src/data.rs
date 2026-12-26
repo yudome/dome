@@ -158,7 +158,9 @@ pub fn read(all: &source::Value) -> Data {
 
 pub const SESSION: &[&str] = &["screen", "tray", "audio", "media", "notifications", "tailscale", "windows", "opencode"];
 
-pub fn session() -> Fake<Data> {
+pub fn session() -> Fake<Data> { answers(session_data()) }
+
+pub fn session_data() -> Data {
     let mut data = sample();
     let pick = |id, text: &str| Pick { id, text: text.into(), enabled: true, visible: true, ..Pick::default() };
     data.tray = [("chat", "Chat", "openai"), ("cloud", "Cloud", "vercel"), ("games", "Games", "x")].map(|(key, title, picture)| TrayItem {
@@ -166,7 +168,7 @@ pub fn session() -> Fake<Data> {
         menu: vec![pick(1, "Open"), Pick { check_state: 1, ..pick(2, "Start with the desktop") }, pick(3, "Quit")],
     }).into();
     for (w, picture) in data.windows.list.iter_mut().zip(["cursor", "opencode", "google"]) { w.picture = format!("desktop/shell/assets/providers/{picture}.svg") }
-    answers(data)
+    data
 }
 
 pub fn fake() -> Fake<Data> { answers(sample()) }
