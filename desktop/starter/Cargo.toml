@@ -1,0 +1,16 @@
+[package]
+name = "my-shell"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+kit = { path = "../kit" }
+run = { path = "../run" }
+source = { path = "../source" }
+
+[workspace]
+
+[profile.ship]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

@@ -1,0 +1,23 @@
+name = "brand-blue"
+
+[color]
+accent = "#2288ff"
+
+[size]
+control = 40
+
+[new.color]
+brand = "accent"
+
+[new.icon]
+bolt = "bolt.svg"
+home = "󰋜"
+
+[new.text]
+clock = { size = 72, weight = 700 }
+
+[new.size]
+face = 96
+
+[new.effect]
+print = "print.wgsl"

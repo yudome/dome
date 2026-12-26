@@ -35,25 +35,25 @@ function greeter()
 	local home = trim(os.iorunv("sh", { "-c", "getent passwd '" .. target .. "' | cut -d: -f6" }))
 	local repo = os.projectdir()
 	local config = path.join(repo, "lockscreen", "hypr", "greeter.lua")
-	for _, tool in ipairs({ "start-hyprland", "quickshell" }) do
-		if os.execv("sh", { "-c", "command -v " .. tool }, { try = true }) ~= 0 then
-			raise("missing " .. tool)
-		end
+	if os.execv("sh", { "-c", "command -v start-hyprland" }, { try = true }) ~= 0 then
+		raise("missing start-hyprland")
 	end
 	os.execv("chmod", { "o+x", home })
-	if os.execv("runuser", { "-u", "greeter", "--", "test", "-r", config }, { try = true }) ~= 0
-		or os.execv("runuser", { "-u", "greeter", "--", "test", "-r", path.join(repo, "shell", "greeter.qml") }, { try = true }) ~= 0 then
+	if os.execv("runuser", { "-u", "greeter", "--", "test", "-r", config }, { try = true }) ~= 0 then
 		raise("greeter cannot read " .. config)
+	end
+	if os.execv("runuser", { "-u", "greeter", "--", "test", "-x", path.join(repo, "build", "bin", "dome-shell") }, { try = true }) ~= 0 then
+		raise("the greeter cannot run build/bin/dome-shell: run xmake build dome-shell first")
 	end
 	os.execv("rm", { "-rf", "/etc/greetd/quickshell", "/var/lib/quickshell/greeter" })
 	os.execv("rmdir", { "/var/lib/quickshell" }, { try = true })
 	os.execv("rm", { "-f", "/etc/greetd/hyprland.lua", "/etc/greetd/start-greeter",
 		"/etc/sudoers.d/greeter-power", "/etc/sudoers.d/greeter-logout", "/usr/local/bin/qs-logout",
-		"/etc/tmpfiles.d/greetd-greeter.conf" })
+		"/etc/tmpfiles.d/greetd-greeter.conf", "/etc/polkit-1/rules.d/49-quickshell-greeter.rules" })
 	os.execv("usermod", { "-aG", "video,render,input", "greeter" })
 	os.execv("install", { "-d", "-m", "700", "-o", "greeter", "-g", "greeter", "/var/lib/greetd" })
 	os.execv("install", { "-d", "-m", "755", "/etc/polkit-1/rules.d" })
-	io.writefile("/etc/polkit-1/rules.d/49-quickshell-greeter.rules", string.format([[
+	io.writefile("/etc/polkit-1/rules.d/49-dome-greeter.rules", string.format([[
 polkit.addRule(function (action, subject) {
 	if (action.id == "org.freedesktop.systemd1.manage-units" &&
 		subject.user == "%s" &&
@@ -70,7 +70,7 @@ polkit.addRule(function (action, subject) {
 	}
 });
 	]], target))
-	os.execv("chmod", { "644", "/etc/polkit-1/rules.d/49-quickshell-greeter.rules" })
+	os.execv("chmod", { "644", "/etc/polkit-1/rules.d/49-dome-greeter.rules" })
 	if not os.exists("/etc/security/faillock.conf.bak") then
 		os.execv("cp", { "-a", "/etc/security/faillock.conf", "/etc/security/faillock.conf.bak" })
 	end
@@ -115,7 +115,7 @@ function uninstall_greeter()
 	if os.exists("/etc/security/faillock.conf.bak") then
 		os.execv("cp", { "-a", "/etc/security/faillock.conf.bak", "/etc/security/faillock.conf" })
 	end
-	os.execv("rm", { "-f", "/etc/polkit-1/rules.d/49-quickshell-greeter.rules", "/etc/sysctl.d/60-greeter-quiet.conf" })
+	os.execv("rm", { "-f", "/etc/polkit-1/rules.d/49-dome-greeter.rules", "/etc/polkit-1/rules.d/49-quickshell-greeter.rules", "/etc/sysctl.d/60-greeter-quiet.conf" })
 	os.execv("sysctl", { "-q", "--system" }, { try = true, stdout = "/dev/null", stderr = "/dev/null" })
 	print("greetd disabled, sddm enabled. reboot to return to sddm.")
 end

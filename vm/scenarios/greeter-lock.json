@@ -12,7 +12,7 @@
     },
     {
       "do": "exec",
-      "cmd": "echo user:vmpass | sudo chpasswd && ffmpeg -v error -y -f lavfi -i 'mandelbrot=s=1280x720:rate=30:end_scale=0.02:maxiter=200' -t 6 -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/lock-test.mp4 && rm -rf /tmp/cfg && cp -r ~/dotfiles/shell/config /tmp/cfg && sed -i 's|^lockWallpaper = .*|lockWallpaper = \"/tmp/lock-test.mp4\"|' /tmp/cfg/power.toml && sudo mount --bind /tmp/cfg ~/dotfiles/shell/config && systemctl --user restart yudaemond",
+      "cmd": "echo user:vmpass | sudo chpasswd && ffmpeg -v error -y -f lavfi -i 'mandelbrot=s=1280x720:rate=30:end_scale=0.02:maxiter=200' -t 6 -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/lock-test.mp4 && rm -rf /tmp/cfg && cp -r ~/dotfiles/settings /tmp/cfg && sed -i 's|^lockWallpaper = .*|lockWallpaper = \"/tmp/lock-test.mp4\"|' /tmp/cfg/power.toml && sudo mount --bind /tmp/cfg ~/dotfiles/settings && systemctl --user restart yudaemond",
       "code": 0,
       "timeout": 300000
     },
@@ -23,7 +23,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x quickshell >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null",
       "timeout": 30000
     },
     {
@@ -133,7 +133,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -f '[s]hell-guest.qml' >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
       "timeout": 60000
     },
     {
@@ -177,12 +177,12 @@
     },
     {
       "do": "exec",
-      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x quickshell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"sh -c 'QSG_RENDER_LOOP=threaded QML_IMPORT_PATH=$HOME/.local/lib/yudae/qml:$HOME/dotfiles/shell/native/qml exec quickshell -p $HOME/dotfiles/shell/shell-guest.qml'\\\")\" >/dev/null",
+      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x dome-shell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"$HOME/dotfiles/build/bin/dome-shell\\\")\" >/dev/null",
       "code": 0
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x quickshell >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null",
       "timeout": 20000
     },
     {
@@ -204,7 +204,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -f '[s]hell/greeter.qml' >/dev/null",
+      "until": "exec:pgrep -f '[d]ome-shell greeter' >/dev/null",
       "timeout": 60000
     },
     {
@@ -261,7 +261,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -f '[s]hell-guest.qml' >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
       "timeout": 60000
     },
     {
@@ -345,12 +345,12 @@
     },
     {
       "do": "exec",
-      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x quickshell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"sh -c 'QSG_RENDER_LOOP=threaded QML_IMPORT_PATH=$HOME/.local/lib/yudae/qml:$HOME/dotfiles/shell/native/qml exec quickshell -p $HOME/dotfiles/shell/shell-guest.qml'\\\")\" >/dev/null",
+      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x dome-shell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"$HOME/dotfiles/build/bin/dome-shell\\\")\" >/dev/null",
       "code": 0
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x quickshell >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null",
       "timeout": 20000
     },
     {

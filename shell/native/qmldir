@@ -1,8 +1,0 @@
-module Yudae.Native
-plugin YudaeNative
-classname YudaeNativePlugin
-typeinfo plugin.qmltypes
-Face 1.0 Face
-GridSource 1.0 GridSource
-ShadowTexture 1.0 ShadowTexture
-WallVideo 1.0 WallVideo

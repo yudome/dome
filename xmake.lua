@@ -20,6 +20,11 @@ option("headless")
 	set_showmenu(true)
 	set_description("build only the headless daemon")
 
+option("sim-host")
+	set_default("")
+	set_showmenu(true)
+	set_description("the Linux machine that runs the daemon for xmake run sim, as USER@HOST")
+
 -- runtime install prefix: PREFIX wins, then ~/.local, xmake -o still wins
 function yudae_prefix()
 	return os.getenv("PREFIX") or path.join(os.getenv("HOME"), ".local")
@@ -27,7 +32,7 @@ end
 
 add_moduledirs("xmake")
 
-includes("daemon", "shell", "plugins", "vm")
+includes("daemon", "plugins", "vm")
 
 local function rust_dev(name, workspace, packages)
 	if not os.isfile(path.join(workspace, "Cargo.toml")) then return end
@@ -159,6 +164,90 @@ target("lupa-app")
 			return true
 		end
 		return os.execv("cargo", { "test", "--locked" }, { try = true, curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } }) == 0
+	end)
+
+local desktop_dir = path.join(os.scriptdir(), "desktop")
+local desktop_out = path.join(os.scriptdir(), "build", "desktop")
+
+target("dome-shell")
+	set_kind("phony")
+	set_installdir(yudae_prefix())
+	on_build(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("skipped dome-shell: cargo is not installed")
+			return
+		end
+		os.execv("cargo", { "build", "--release", "--locked", "-p", "dome-shell" }, { curdir = desktop_dir, envs = { CARGO_TARGET_DIR = desktop_out } })
+		local place = path.join(os.scriptdir(), "build", "bin")
+		os.mkdir(place)
+		os.execv("install", { "-m", "0755", path.join(desktop_out, "release", "dome-shell"), path.join(place, "dome-shell") })
+	end)
+	on_install(function (target_)
+		local binary = path.join(os.scriptdir(), "build", "bin", "dome-shell")
+		if os.isfile(binary) then
+			local place = path.join(target_:installdir(), "bin")
+			os.mkdir(place)
+			os.execv("install", { "-m", "0755", binary, path.join(place, "dome-shell") })
+		end
+	end)
+
+target("sim")
+	set_kind("phony")
+	set_default(false)
+	on_run(function ()
+		import("core.base.option")
+		import("sim").main(table.unpack(option.get("arguments") or {}))
+	end)
+
+target("desktop")
+	set_kind("phony")
+	set_default(false)
+	add_tests("cargo")
+	on_test(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("desktop tests skipped: cargo is not installed")
+			return true
+		end
+		local opts = { try = true, curdir = desktop_dir, envs = { CARGO_TARGET_DIR = desktop_out } }
+		local starter = { try = true, curdir = path.join(desktop_dir, "starter"), envs = opts.envs }
+		return os.execv("cargo", { "test", "--locked", "--workspace", "--exclude", "lupa-app" }, opts) == 0
+			and os.execv("cargo", { "gate", "surfaces", "live", "edges", "gallery", "panel", "dock", "night", "dome-shell" }, opts) == 0
+			and os.execv("cargo", { "test", "--locked" }, starter) == 0
+			and os.execv("cargo", { "gate", "my-shell" }, starter) == 0
+	end)
+
+target("greeter")
+	set_kind("phony")
+	set_default(false)
+	after_install(function ()
+		import("install").greeter()
+	end)
+	after_uninstall(function ()
+		import("install").uninstall_greeter()
+	end)
+
+task("link")
+	set_category("action")
+	set_menu {
+		usage = "xmake link",
+		description = "link the config, hypr, systemd units and icons into $HOME",
+	}
+	on_run(function ()
+		import("link").run(os.projectdir())
+	end)
+
+task("lint")
+	set_category("action")
+	set_menu {
+		usage = "xmake lint",
+		description = "the static rules of the desktop kit and shell",
+	}
+	on_run(function ()
+		local root = os.projectdir()
+		os.execv("cargo", { "gate" }, { curdir = path.join(root, "desktop"), envs = { CARGO_TARGET_DIR = path.join(root, "build", "desktop") } })
+		print("lint clean")
 	end)
 
 target("lupa-speech")

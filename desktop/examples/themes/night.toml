@@ -1,0 +1,23 @@
+name = "night"
+
+[font]
+sans = "monospace"
+
+[color]
+background = "#05070a"
+surface = "#05070a"
+raised = "#0f1a16"
+hover = "#16261f"
+accent = "#6cf0a8"
+on-accent = "#05070a"
+text = "#c9f5dc"
+rule = "#1d3429"
+frame-top = "#2b5a45"
+
+[radius]
+small = 0
+medium = 0
+frame = 0
+
+[new.text]
+clock = { size = 64, weight = 300 }

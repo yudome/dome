@@ -20,7 +20,7 @@ A subagent starts with zero context. Brief like a senior colleague, not a script
 
 - State the step and its boundary: what not to touch ("an agent is in `shell/`", "leave `daemon/` alone"). Point at plan lines and the exact files/symbols that matter.
 - Hand over what exists from earlier steps with real signatures, and the decisions the user already made. The plan file is not the brief; differences are where defects come from.
-- Front-load the rules this step is most likely to trip: daemon logic not QML (rule 7), reuse before writing and shared code in `lib/`/`services/` (rule 9), reuse an existing module before a new one, no comments, no git writes, no installs, never the host desktop or host daemon.
+- Front-load the rules this step is most likely to trip: logic in the daemon, not the shell (rule 7), reuse before writing and shared code in `lib/`/`services/` (rule 9), reuse an existing module before a new one, no comments, no git writes, no installs, never the host desktop or host daemon.
 - Name the operational expectations: a timeout wherever sibling calls have one, detached thread for exec, `wake()` after a command, no sleeps, filtered test run 20x, neutral names in fixtures.
 - State the quality bar and say what you will check: shortest correct diff, grep before writing, one shared helper over copies, edge-case-correct choice.
 - Demand evidence: files changed, `git diff -p` or the full new file, verbatim tails of required checks, screenshot paths it looked at itself, and a "deliberately not done" list.

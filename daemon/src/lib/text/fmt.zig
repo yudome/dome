@@ -24,6 +24,43 @@ pub fn isoFromMs(allocator: Allocator, ms: i64) ![]u8 {
 	});
 }
 
+/// The moment an ISO 8601 text names, with or without seconds, parts of them, and an offset.
+pub fn msFromIso(text: []const u8) ?i64 {
+	if (text.len < 16) return null;
+	const at = struct {
+		fn two(all: []const u8, from: usize) ?i64 {
+			if (from + 2 > all.len) return null;
+			return std.fmt.parseInt(u8, all[from .. from + 2], 10) catch null;
+		}
+	}.two;
+	const year = std.fmt.parseInt(u16, text[0..4], 10) catch return null;
+	const month = at(text, 5) orelse return null;
+	const day = at(text, 8) orelse return null;
+	const hour = at(text, 11) orelse return null;
+	const minute = at(text, 14) orelse return null;
+	if (month < 1 or month > 12 or day < 1 or day > 31) return null;
+	const second = if (text.len >= 19 and text[16] == ':') at(text, 17) orelse return null else 0;
+	var shift: i64 = 0;
+	if (std.mem.indexOfAnyPos(u8, text, 16, "+-")) |sign| {
+		const hours = at(text, sign + 1) orelse return null;
+		const digits = if (sign + 3 < text.len and text[sign + 3] == ':') sign + 4 else sign + 3;
+		const minutes = at(text, digits) orelse 0;
+		shift = (hours * 60 + minutes) * @as(i64, if (text[sign] == '-') -1 else 1);
+	}
+
+	return ((daysFromCivil(year, month, day) * 24 + hour) * 60 + minute - shift) * 60_000 + second * 1000;
+}
+
+/// The whole days, hours or minutes until a moment, in as few letters as fit.
+pub fn untilText(arena: Allocator, ms: i64) ![]const u8 {
+	const minutes = @divFloor(ms, 60_000);
+	if (minutes <= 0) return "now";
+	if (minutes >= 1440) return std.fmt.allocPrint(arena, "{d}d", .{@divFloor(minutes, 1440)});
+	if (minutes >= 60) return std.fmt.allocPrint(arena, "{d}h", .{@divFloor(minutes, 60)});
+
+	return std.fmt.allocPrint(arena, "{d}m", .{minutes});
+}
+
 pub fn seconds(ms: i64) f64 {
 	return @as(f64, @floatFromInt(ms)) / 1000.0;
 }
@@ -77,6 +114,22 @@ test "iso converts a known timestamp" {
 	defer allocator.free(out);
 
 	try std.testing.expectEqualStrings("2026-10-24T23:20:00Z", out);
+}
+
+test "iso text is read back with its offset" {
+	try std.testing.expectEqual(@as(?i64, 1792884000000), msFromIso("2026-10-24T23:20:00Z"));
+	try std.testing.expectEqual(@as(?i64, 1792884000000), msFromIso("2026-10-25T01:20:00.5+02:00"));
+	try std.testing.expectEqual(@as(?i64, 1792884000000), msFromIso("2026-10-24T18:20:00-0500"));
+	try std.testing.expectEqual(@as(?i64, 1792884000000), msFromIso("2026-10-24T23:20"));
+	for ([_][]const u8{ "", "soon", "2026-13-24T23:20:00Z", "2026-10-24T2x:20:00Z" }) |bad| try std.testing.expectEqual(@as(?i64, null), msFromIso(bad));
+}
+
+test "time left keeps one unit" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	for ([_]struct { i64, []const u8 }{ .{ -5, "now" }, .{ 59_999, "now" }, .{ 60_000, "1m" }, .{ 3_599_999, "59m" }, .{ 3_600_000, "1h" }, .{ 86_399_999, "23h" }, .{ 86_400_000 * 3, "3d" } }) |case| {
+		try std.testing.expectEqualStrings(case[1], try untilText(arena.allocator(), case[0]));
+	}
 }
 
 test "civil dates round trip" {

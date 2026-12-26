@@ -1,0 +1,2584 @@
+{
+  "settings": {
+    "fontFamily": "GoogleSansCode Nerd Font",
+    "fontSize": 14,
+    "iconSize": 13,
+    "surface": "#101010",
+    "foreground": "#ffffff",
+    "dim": "#3f3f3f",
+    "spacing": 12,
+    "gapsOut": 8,
+    "barInset": 8,
+    "barPadding": 8,
+    "barStatSpacing": 16,
+    "barHitPadding": 4,
+    "barFloating": false,
+    "barFullscreenSlide": false,
+    "barFadeMs": 200,
+    "barSlideMs": 400,
+    "wallpaperTransitionMs": 400,
+    "wallpaperSceneTint": "",
+    "wallpaperSceneBloom": 0.8,
+    "wallpaperSceneGlow": 0.45,
+    "workspaceSpacing": 6,
+    "workspaceMorphMs": 320,
+    "figureLobes": 9,
+    "figureScallop": 0.16,
+    "trayIconSize": 15,
+    "trayIconGap": 10,
+    "trayGroupSize": 15,
+    "trayMenuWidth": 168,
+    "powerActions": [
+      {
+        "name": "Shut down",
+        "glyph": ""
+      },
+      {
+        "name": "Reboot",
+        "glyph": ""
+      },
+      {
+        "name": "Lock",
+        "glyph": ""
+      }
+    ],
+    "powerCellSize": 96,
+    "powerIconSize": 48,
+    "powerHighlightSize": 80,
+    "powerLabelSize": 12,
+    "launcherPadding": 12,
+    "windowsLabelGap": 2,
+    "wallpaperScrim": 0.45,
+    "wallpaperScrimMs": 180,
+    "trayMenuSeparator": 1,
+    "launcherIconActive": "",
+    "trayChevronBoost": 1,
+    "tailscaleWaveMs": 160,
+    "powerDemo": false,
+    "iconCpu": "",
+    "iconMemory": "",
+    "iconChevron": "",
+    "iconBell": "",
+    "iconGithub": "",
+    "iconApp": "",
+    "iconAwake": "",
+    "iconPowerPlug": "󰚥",
+    "iconVolumeLow": "",
+    "iconVolumeMid": "",
+    "iconVolumeHigh": "",
+    "iconWifi1": "󰤟",
+    "iconWifi2": "󰤢",
+    "iconWifi3": "󰤥",
+    "iconWifi4": "󰤨",
+    "iconWifiOff": "󰤭",
+    "iconEthernet": "󰈀",
+    "weatherIcon": "󰼯",
+    "weatherLoadingIcon": "󱣶",
+    "surfaceRaised": "#1f1f1f",
+    "gapsIn": 4,
+    "panelPadding": 12,
+    "rowHeight": 30,
+    "launcherIconSize": 20,
+    "popupFadeMs": 140,
+    "tooltipGap": 7,
+    "tooltipGapRight": 3,
+    "tooltipHang": 8,
+    "cpuTooltipWidth": 240,
+    "cpuDotPitch": 5,
+    "cpuGraphHeight": 64,
+    "cpuBarsHeight": 32,
+    "cpuIdle": "#2f2f2f",
+    "cpuTopCount": 5,
+    "cpuOverviewTitle": "Overview",
+    "topProcessTitle": "Top processes",
+    "procRowHeight": 22,
+    "memoryTooltipWidth": 240,
+    "memoryTopCount": 5,
+    "memoryVizHeight": 12,
+    "memorySeparator": 3,
+    "memoryFree": "#3f3f3f",
+    "memorySwap": "#ffffff",
+    "surfaceHover": "#2f2f2f",
+    "rule": "#2b2b2b",
+    "toggleHover": "#3f3f3f",
+    "toggleTrack": "#2f2f2f",
+    "toggleLabelInk": "#101010",
+    "toggleFaded": "#8f8f8f",
+    "toggleMs": 160,
+    "togglePadding": 2,
+    "toggleFontSize": 13,
+    "disabledOpacity": 0.4,
+    "rowInset": 3,
+    "popupBorderWidth": 1,
+    "popupPos": "top-center",
+    "stepBarHeight": 6,
+    "stepBarLensPad": 3,
+    "stepBarMs": 120,
+    "stepBarGap": 2,
+    "stepBarKnobWidth": 12,
+    "stepBarDot": 3,
+    "stepBarDotGap": 4,
+    "stepBarGlyphSize": 10,
+    "stepBarGlyphTick": 80,
+    "stepBarGlyphShade": 1.8,
+    "stepBarGlyphFill": 0.09,
+    "mixerWidth": 246,
+    "mixerChannelGap": 4,
+    "mixerFaderThickness": 4,
+    "mixerIconSize": 22,
+    "mixerListGap": 8,
+    "mixerMaxVolume": 1,
+    "mixerStepCount": 10,
+    "mixerStep": 0.1,
+    "mixerShiftStep": 0.1,
+    "mixerPendingMs": 500,
+    "volumeOsdMs": 1500,
+    "mediaTooltipWidth": 228,
+    "mediaArtHeight": 228,
+    "mediaTitleSize": 16,
+    "mediaRowGap": 6,
+    "mediaLineGap": 2,
+    "mediaButtonGlyphSize": 16,
+    "mediaButtonGap": 18,
+    "mediaEmpty": "Nothing playing",
+    "powerTooltipWidth": 240,
+    "powerFlowHeight": 40,
+    "powerGovernorTitle": "Governor",
+    "powerAwakeOff": "Off",
+    "powerAwakeAuto": "While working",
+    "powerAwakeOn": "Always on",
+    "iconOutput": "󰍹",
+    "iconPlay": "",
+    "iconPause": "",
+    "iconPrev": "󰅁",
+    "iconNext": "󰅂",
+    "iconAwakeOff": "󰾪",
+    "iconAwakeAuto": "󰅷",
+    "iconAwakeOn": "󰅶",
+    "appCaptionSize": 12,
+    "muted": "#ffffff",
+    "iconSun": "",
+    "iconMoon": "",
+    "calendarIconDay": "",
+    "calendarIconMonth": "",
+    "calendarIconYear": "",
+    "calendarIconLife": "",
+    "weatherIconLeft": "",
+    "weatherIconRight": "",
+    "weatherIconAdd": "",
+    "weatherStationCount": 3,
+    "weatherRefreshMs": 120000,
+    "weatherCacheMs": 120000,
+    "weatherTempUnit": "fahrenheit",
+    "weatherDays": 7,
+    "weatherCardWidth": 470,
+    "weatherCardGap": 16,
+    "weatherCardHeaderGap": 12,
+    "weatherHeroGlyphSize": 54,
+    "weatherHeroTempSize": 52,
+    "weatherHeroUnitSize": 19,
+    "weatherHeroUnitTop": 4,
+    "weatherHeroLabelSize": 11,
+    "weatherHeroValueSize": 19,
+    "weatherDayGlyphSize": 30,
+    "weatherDayLabelSize": 12,
+    "weatherDayTempSize": 17,
+    "weatherDayGap": 10,
+    "weatherPlaceSize": 13,
+    "weatherCardSearchDebounce": 60,
+    "weatherBase": "#7cc4f0",
+    "calendarCellWidth": 60,
+    "calendarCellHeight": 34,
+    "calendarRows": 6,
+    "calendarWeekStart": 6,
+    "calendarCursorBorder": 1,
+    "calendarMonthSize": 30,
+    "calendarTitleGap": 12,
+    "calendarWeekdaySize": 16,
+    "calendarDaySize": 20,
+    "calendarArrowSize": 18,
+    "calendarArrowGap": 12,
+    "calendarGap": 16,
+    "calendarMeterHeight": 8,
+    "calendarMeterRow": 26,
+    "calendarMeterGap": 8,
+    "calendarMeterLabelSize": 15,
+    "calendarMeterValueSize": 18,
+    "calendarMeterLabelWidth": 96,
+    "calendarMeterValueWidth": 64,
+    "calendarDialSize": 116,
+    "calendarDialRingWidth": 6,
+    "calendarDialGlyphSize": 23,
+    "calendarDialMoonLift": 5,
+    "calendarDialDayStart": 6,
+    "calendarDialDayEnd": 18,
+    "calendarBirthYear": 0,
+    "calendarLifeExpectancy": 90,
+    "calendarBase": "#ffffff",
+    "calendarDialNight": "#2b4a94",
+    "calendarDialRed": "#d14a3c",
+    "calendarDialOrange": "#e8873a",
+    "calendarDialYellow": "#f2c14e",
+    "calendarDialCream": "#f7e3a1",
+    "calendarDialNoon": "#fdf3cf",
+    "calendarDialDay": "#7cc4f0",
+    "selection": "#ffffff",
+    "selectionText": "#101010",
+    "red": "#e05252",
+    "hints": true,
+    "popupSlideMs": 400,
+    "appTitleSize": 22,
+    "iconUp": "",
+    "iconDown": "",
+    "iconRight": "",
+    "notifyScale": 1.25,
+    "notifyWidth": 350,
+    "notifyPadding": 15,
+    "notifyRowHeight": 48,
+    "notifyRowPadding": 3,
+    "notifySlot": 33,
+    "notifySlotGap": 13,
+    "notifyBellSize": 30,
+    "notifyAppFontSize": 14,
+    "notifyVisibleRows": 5,
+    "notifyGoneOpacity": 0.55,
+    "notifyEmpty": "Nothing yet",
+    "notifyTimeout": 6000,
+    "notifyDismissKey": "d",
+    "notifyClearKey": "x",
+    "contribWeeks": 19,
+    "contribCell": 10,
+    "contribGap": 3,
+    "contribTooltipWidth": 244,
+    "contribAvatar": 24,
+    "contribRefreshHint": "r to refresh",
+    "contribFetchHint": "r to fetch",
+    "contribEmpty": "#1f1f1f",
+    "networkTitle": "Network",
+    "networkGraphHeight": 40,
+    "networkGraphGap": 2,
+    "networkTooltipWidth": 260,
+    "networkRowGap": 3,
+    "networkSpeedCancelKey": "k",
+    "networkSpeedNone": "Run a speed test",
+    "networkSpeedUnit": "Mbps",
+    "networkSpeedTestingDown": "Testing download speed…",
+    "networkSpeedTestingUp": "Testing upload speed…",
+    "networkWiredNothing": "No connection",
+    "networkPasswordHint": "Password",
+    "networkIdle": "#2f2f2f",
+    "networkDropdownRows": 6,
+    "networkWifiLabel": "Wi-Fi",
+    "networkEthernetLabel": "Ethernet",
+    "networkWifiIdle": "Not connected",
+    "networkWifiConnecting": "Connecting…",
+    "networkOtherLabel": "Other networks",
+    "networkWifiOff": "Wi-Fi is off",
+    "iconLock": "",
+    "speedGaugeSize": 160,
+    "speedRingSegs": 44,
+    "speedRingWidth": 9,
+    "speedRingGap": 3,
+    "speedValueSize": 36,
+    "speedArrowSize": 16,
+    "speedNeedleBase": 40,
+    "speedNeedleMs": 450,
+    "speedNeedleLen": 22,
+    "speedNeedleWidth": 2,
+    "appGap": 16,
+    "appChipHeight": 30,
+    "tailscalePanelWidth": 288,
+    "tailscaleAvatar": 32,
+    "tailscaleOnline": "#7bd88f",
+    "tailscaleLoginHeight": 273,
+    "confirmMs": 5000,
+    "iconUser": "",
+    "iconEye": "",
+    "iconEyeOff": "",
+    "iconMonitor": "",
+    "agentPanelWidth": 300,
+    "agentFaceSize": 44,
+    "agentRingSize": 32,
+    "agentRingGap": 12,
+    "agentRingWidth": 3,
+    "agentRingAlarmPercent": 90,
+    "agentPanelTitle": "Agent",
+    "agentTasksTitle": "Tasks",
+    "agentPlanTitle": "Subscription",
+    "agentDoneTitle": "Done",
+    "agentWorkingText": "Working",
+    "agentBlockedText": "a session needs attention",
+    "agentErrorText": "Error",
+    "agentIdleText": "Idle",
+    "agentIconClose": "",
+    "agentIconDone": "",
+    "agentIconQuestion": "?",
+    "lupaListening": "listening",
+    "lupaThinking": "thinking",
+    "lupaDone": "done",
+    "lupaControlling": "using the computer",
+    "iconClose": "",
+    "yellow": "#e0b24f",
+    "launcherEmpty": "Nothing here",
+    "launcherCopyHint": "click to copy to clipboard",
+    "launcherHintShade": 1.5,
+    "launcherRows": 8,
+    "launcherGap": 8,
+    "launcherTextGap": 10,
+    "launcherMove": "forget",
+    "iconReturn": "󰌑",
+    "launcherSpotlightWidth": 560,
+    "launcherSpotlightInputHeight": 52,
+    "launcherSpotlightQuerySize": 32,
+    "launcherSpotlightFontSize": 20,
+    "launcherSpotlightTop": 0.25,
+    "launcherGridColumns": 7,
+    "launcherGridRows": 4,
+    "launcherGridCell": 132,
+    "launcherGridCellHeight": 124,
+    "launcherGridIconSize": 64,
+    "launcherGridLabelSize": 14,
+    "windowsGridCell": 92,
+    "windowsRowMargin": 60,
+    "windowsHighlightSize": 84,
+    "windowsIconSize": 76,
+    "windowsTitleSize": 11,
+    "windowStepMs": 80,
+    "wallpaperPickerWidth": 1100,
+    "wallpaperPickerPadding": 16,
+    "wallpaperPreviewRatio": 1.78,
+    "wallpaperRingWidth": 2,
+    "wallpaperMarkSize": 11,
+    "wallpaperBackdropBlur": 0.8,
+    "wallpaperBackdropDim": 0.6,
+    "lockIdleSeconds": 15,
+    "lockHourFormat": "hh",
+    "lockMinuteFormat": "mm",
+    "lockMeridiemFormat": "AP",
+    "lockWeekdayFormat": "ddd",
+    "lockMonthFormat": "MMM",
+    "lockClockSize": 112,
+    "lockDateSize": 20,
+    "lockCardWidth": 300,
+    "lockFieldHeight": 40,
+    "lockCellSize": 72,
+    "lockMenuRowHeight": 56,
+    "lockMenuTextSize": 22,
+    "lockFadeMs": 450,
+    "lockHandoffMs": 300,
+    "lockCooldownMs": 3000,
+    "lockWrongText": "Wrong password",
+    "lockPamError": "Authentication unavailable",
+    "lockUnlockHint": "type to unlock",
+    "launcherFontSize": 16,
+    "iconReboot": "",
+    "iconPowerOff": "",
+    "borderFallbackWidth": 1,
+    "borderFallbackColor": "#ffffff",
+    "surfaceTranslucent": "#cc101010",
+    "speechDictating": "Dictating",
+    "speechCaptions": "Captions",
+    "speechReading": "Reading",
+    "speechInsert": "Type it here",
+    "speechDismiss": "Dismiss",
+    "speechWidth": 420,
+    "iconInput": "󰍬",
+    "liquidInMs": 500,
+    "liquidOutMs": 350,
+    "liquidSlope": 138,
+    "liquidIconBox": 32,
+    "liquidRadius": 8,
+    "lupaFaceSize": 300,
+    "lupaTuckedSize": 190,
+    "lupaPillHeight": 50,
+    "lupaTextSize": 18,
+    "lupaFieldWidth": 210,
+    "lupaBubbleHeight": 46,
+    "lupaShadowOpacity": 0.3,
+    "lupaShadowBlur": 0.6,
+    "lupaShadowY": 8,
+    "lupaSoftOpacity": 0.1,
+    "lupaGaze": 417,
+    "lupaPopMs": 340,
+    "lupaMarkRadius": 9,
+    "lupaMarkGap": 4,
+    "lupaMarkWidth": 3,
+    "lupaStrokeWidth": 26,
+    "lupaStrokeOpacity": 0.55,
+    "lupaStrokeMs": 1300,
+    "lupaWidth": 520,
+    "lupaBubbleMs": 8000,
+    "lupaCursorSize": 48,
+    "lupaCursorHotspot": 16,
+    "lupaCursorMs": 120,
+    "lupaTrailCount": 8,
+    "lupaTrailWidth": 2,
+    "lupaTrailOpacity": 0.35,
+    "textPillSmallTextSize": 10,
+    "textPillSmallPaddingX": 6,
+    "textPillSmallPaddingY": 3,
+    "textPillSmallRadius": 8,
+    "textPillShadowBlur": 0.45,
+    "textPillShadowOpacity": 0.3,
+    "textPillShadowY": 4,
+    "lupaMove": "remember",
+    "lupaPrompt": "Ask Lupa",
+    "lupaPaused": "Paused",
+    "lupaWorking": "Working",
+    "lupaWaiting": "Waiting for you",
+    "lupaFailed": "That didn't work",
+    "lupaType": "Type here",
+    "lupaRetry": "Try again",
+    "lupaMore": "Open in a terminal",
+    "lupaListen": "Voice",
+    "lupaPause": "Pause",
+    "lupaResume": "Resume",
+    "lupaStop": "Stop",
+    "lupaSend": "Send",
+    "lupaYes": "Yes",
+    "lupaNo": "No",
+    "lupaName": "Lupa",
+    "lupaCursorVariant": "Amber",
+    "iconMore": ""
+  },
+  "bar": {
+    "position": "top",
+    "transparent": false,
+    "centerAnchor": "clock",
+    "left": [
+      {
+        "id": "workspaces"
+      }
+    ],
+    "center": [
+      {
+        "id": "notify"
+      },
+      {
+        "id": "clock"
+      },
+      {
+        "id": "weather"
+      }
+    ],
+    "right": [
+      {
+        "id": "tray"
+      },
+      {
+        "id": "agent"
+      },
+      {
+        "id": "caffeine"
+      },
+      {
+        "id": "media"
+      },
+      {
+        "id": "network"
+      },
+      {
+        "id": "tailscale"
+      },
+      {
+        "id": "volume"
+      },
+      {
+        "id": "cpu"
+      },
+      {
+        "id": "memory"
+      }
+    ],
+    "clock": "Fri Dec 25 9:41 AM"
+  },
+  "ink": {
+    "bare": false,
+    "verdicts": {}
+  },
+  "workspaces": {
+    "ids": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "focusedSlot": 1,
+    "versions": [
+      1,
+      1,
+      1,
+      2,
+      1
+    ],
+    "fullscreen": []
+  },
+  "tray": [],
+  "github": {
+    "login": "user",
+    "avatar": "",
+    "total": 1284,
+    "fetched": 1798180000000,
+    "status": "",
+    "todayCount": 3,
+    "todayLevel": 2,
+    "levelInk": [
+      "#1f1f1f",
+      "#2b4a32",
+      "#3f7a4c",
+      "#5fb072",
+      "#7bd88f"
+    ],
+    "grid": [
+      {
+        "date": "2026-01-01",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-01-02",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-01-03",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-01-04",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-01-05",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-01-06",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-01-07",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-01-08",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-01-09",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-01-10",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-01-11",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-01-12",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-01-13",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-01-14",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-01-15",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-01-16",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-01-17",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-01-18",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-01-19",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-01-20",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-01-21",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-01-22",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-01-23",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-01-24",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-01-25",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-01-26",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-01-27",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-01-28",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-01-29",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-01-30",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-01-31",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-01",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-02-02",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-02-03",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-02-04",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-02-05",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-06",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-02-07",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-02-08",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-02-09",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-02-10",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-11",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-02-12",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-02-13",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-02-14",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-02-15",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-16",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-02-17",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-02-18",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-02-19",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-02-20",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-21",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-02-22",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-02-23",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-02-24",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-02-25",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-26",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-02-27",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-02-28",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-02-29",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-02-30",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-02-31",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-01",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-03-02",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-03-03",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-03-04",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-03-05",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-06",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-03-07",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-03-08",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-03-09",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-03-10",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-11",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-03-12",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-03-13",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-03-14",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-03-15",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-16",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-03-17",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-03-18",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-03-19",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-03-20",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-21",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-03-22",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-03-23",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-03-24",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-03-25",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-26",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-03-27",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-03-28",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-03-29",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-03-30",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-03-31",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-01",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-04-02",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-04-03",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-04-04",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-04-05",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-06",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-04-07",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-04-08",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-04-09",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-04-10",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-11",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-04-12",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-04-13",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-04-14",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-04-15",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-16",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-04-17",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-04-18",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-04-19",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-04-20",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-21",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-04-22",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-04-23",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-04-24",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-04-25",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-26",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-04-27",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-04-28",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-04-29",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-04-30",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-04-31",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-05-01",
+        "level": 3,
+        "count": 9
+      },
+      {
+        "date": "2026-05-02",
+        "level": 0,
+        "count": 0
+      },
+      {
+        "date": "2026-05-03",
+        "level": 2,
+        "count": 6
+      },
+      {
+        "date": "2026-05-04",
+        "level": 4,
+        "count": 12
+      },
+      {
+        "date": "2026-05-05",
+        "level": 1,
+        "count": 3
+      },
+      {
+        "date": "2026-05-06",
+        "level": 3,
+        "count": 9
+      },
+      null,
+      null,
+      null
+    ],
+    "updated": "Dec 25 1:26 AM"
+  },
+  "tailscale": {
+    "state": "running",
+    "service": "running",
+    "busy": false,
+    "tailnet": "user@example.com",
+    "user": {
+      "name": "User Example",
+      "login": "user@example.com",
+      "avatar": ""
+    },
+    "peers": [
+      {
+        "name": "desk",
+        "ip": "100.64.0.1",
+        "online": true,
+        "self": true
+      },
+      {
+        "name": "laptop-with-a-very-long-host-name-indeed",
+        "ip": "100.64.0.2",
+        "online": true,
+        "self": false
+      },
+      {
+        "name": "",
+        "ip": "100.64.0.3",
+        "online": true,
+        "self": false
+      },
+      {
+        "name": "phone",
+        "ip": "100.101.102.103",
+        "online": false,
+        "self": false
+      },
+      {
+        "name": "tablet",
+        "ip": "100.64.0.5",
+        "online": false,
+        "self": false
+      }
+    ]
+  },
+  "weather": {
+    "index": 0,
+    "slots": [
+      {
+        "code": 65,
+        "glyph": "󰖖",
+        "feels": "50°F",
+        "wind": "13 mp/h",
+        "humidity": "90%",
+        "tempValue": "55",
+        "tempUnit": "°F",
+        "days": [
+          {
+            "day": "FRI",
+            "glyph": "󰖗",
+            "high": "58°",
+            "low": "49°",
+            "precip": "91%"
+          },
+          {
+            "day": "SAT",
+            "glyph": "󰖖",
+            "high": "57°",
+            "low": "49°",
+            "precip": "100%"
+          },
+          {
+            "day": "SUN",
+            "glyph": "󰖐",
+            "high": "56°",
+            "low": "48°",
+            "precip": "6%"
+          },
+          {
+            "day": "MON",
+            "glyph": "󰖗",
+            "high": "57°",
+            "low": "50°",
+            "precip": "93%"
+          },
+          {
+            "day": "TUE",
+            "glyph": "󰖗",
+            "high": "59°",
+            "low": "51°",
+            "precip": "95%"
+          },
+          {
+            "day": "WED",
+            "glyph": "󰖗",
+            "high": "59°",
+            "low": "52°",
+            "precip": "93%"
+          },
+          {
+            "day": "THU",
+            "glyph": "󰖗",
+            "high": "57°",
+            "low": "52°",
+            "precip": "91%"
+          }
+        ]
+      }
+    ],
+    "placeName": "San Francisco",
+    "rows": [
+      {
+        "name": "San Diego",
+        "region": "California, United States",
+        "label": "San Diego",
+        "lat": 32.7,
+        "lon": -117.2
+      },
+      {
+        "name": "San Antonio",
+        "region": "Texas, United States",
+        "label": "San Antonio",
+        "lat": 29.4,
+        "lon": -98.5
+      }
+    ]
+  },
+  "system": {
+    "awake": {
+      "mode": "auto"
+    },
+    "battery": {
+      "present": false
+    },
+    "cpu": {
+      "pct": 12.4,
+      "model": "Example Processor 8000",
+      "spec": "8 threads  4.2 GHz  16 MB",
+      "cores": [
+        10,
+        40,
+        85,
+        20,
+        5,
+        60,
+        100,
+        33
+      ],
+      "graph": [
+        0,
+        37,
+        74,
+        21,
+        58,
+        5,
+        42,
+        79,
+        26,
+        63,
+        10,
+        47,
+        84,
+        31,
+        68,
+        15,
+        52,
+        89,
+        36,
+        73,
+        20,
+        57,
+        4,
+        41,
+        78,
+        25,
+        62,
+        9,
+        46,
+        83,
+        30,
+        67,
+        14,
+        51,
+        88,
+        35,
+        72,
+        19,
+        56,
+        3,
+        40,
+        77,
+        24,
+        61,
+        8,
+        45,
+        82,
+        29
+      ],
+      "lines": [
+        {
+          "label": "system",
+          "text": "3.10%"
+        },
+        {
+          "label": "user",
+          "text": "9.30%"
+        },
+        {
+          "label": "idle",
+          "text": "87.60%"
+        }
+      ]
+    },
+    "memory": {
+      "pct": 41,
+      "title": "6.4 GB of 15.6 GB",
+      "lines": [
+        {
+          "label": "used",
+          "text": "6.4 GB"
+        },
+        {
+          "label": "cached",
+          "text": "4.1 GB"
+        },
+        {
+          "label": "swap",
+          "text": "512.0 MB of 4.0 GB"
+        },
+        {
+          "label": "free",
+          "text": "4.6 GB"
+        }
+      ],
+      "parts": [
+        {
+          "kind": "used",
+          "share": 0.33
+        },
+        {
+          "kind": "cached",
+          "share": 0.2
+        },
+        {
+          "kind": "buffers",
+          "share": 0.02
+        },
+        {
+          "kind": "free",
+          "share": 0.25
+        },
+        {
+          "kind": "gap",
+          "share": 0
+        },
+        {
+          "kind": "swap",
+          "share": 0.03
+        },
+        {
+          "kind": "free",
+          "share": 0.17
+        }
+      ]
+    },
+    "processes": [
+      {
+        "pid": 100,
+        "name": "browser",
+        "valueText": "6.1%",
+        "picture": ""
+      },
+      {
+        "pid": 101,
+        "name": "compositor",
+        "valueText": "2.2%",
+        "picture": ""
+      },
+      {
+        "pid": 102,
+        "name": "a-process-with-a-very-long-name",
+        "valueText": "1.0%",
+        "picture": ""
+      },
+      {
+        "pid": 103,
+        "name": "editor",
+        "valueText": "0.4%",
+        "picture": ""
+      },
+      {
+        "pid": 104,
+        "name": "music",
+        "valueText": "0.2%",
+        "picture": ""
+      }
+    ],
+    "byMem": [
+      {
+        "pid": 100,
+        "name": "browser",
+        "valueText": "2.1 GB",
+        "picture": ""
+      },
+      {
+        "pid": 101,
+        "name": "editor",
+        "valueText": "911.0 MB",
+        "picture": ""
+      },
+      {
+        "pid": 102,
+        "name": "compositor",
+        "valueText": "240.3 MB",
+        "picture": ""
+      },
+      {
+        "pid": 103,
+        "name": "music",
+        "valueText": "180.0 MB",
+        "picture": ""
+      },
+      {
+        "pid": 104,
+        "name": "terminal",
+        "valueText": "96.4 MB",
+        "picture": ""
+      }
+    ],
+    "governor": "schedutil",
+    "governors": [
+      "powersave",
+      "schedutil",
+      "performance"
+    ]
+  },
+  "network": {
+    "iface": "wlan0",
+    "kind": "wifi",
+    "connected": true,
+    "ssid": "Home",
+    "signal": 75,
+    "signalText": "75%",
+    "bars": 3,
+    "downText": "1.4 MB/s",
+    "upText": "212 KB/s",
+    "graph": {
+      "up": [
+        0,
+        1,
+        0,
+        2,
+        1,
+        3,
+        4,
+        2,
+        1,
+        0,
+        0,
+        1,
+        0,
+        2,
+        1,
+        3,
+        4,
+        2,
+        1,
+        0,
+        0,
+        1,
+        0,
+        2,
+        1,
+        3,
+        4,
+        2,
+        1,
+        0,
+        0,
+        1,
+        0,
+        2,
+        1,
+        3,
+        4,
+        2,
+        1,
+        0,
+        0,
+        1,
+        0,
+        2,
+        1,
+        3,
+        4,
+        2,
+        1,
+        0,
+        0,
+        1,
+        0,
+        2,
+        1,
+        3,
+        4,
+        2,
+        1,
+        0
+      ],
+      "down": [
+        1,
+        2,
+        3,
+        4,
+        4,
+        3,
+        2,
+        0,
+        0,
+        1,
+        1,
+        2,
+        3,
+        4,
+        4,
+        3,
+        2,
+        0,
+        0,
+        1,
+        1,
+        2,
+        3,
+        4,
+        4,
+        3,
+        2,
+        0,
+        0,
+        1,
+        1,
+        2,
+        3,
+        4,
+        4,
+        3,
+        2,
+        0,
+        0,
+        1,
+        1,
+        2,
+        3,
+        4,
+        4,
+        3,
+        2,
+        0,
+        0,
+        1,
+        1,
+        2,
+        3,
+        4,
+        4,
+        3,
+        2,
+        0,
+        0,
+        1
+      ]
+    },
+    "dns": "1.1.1.1",
+    "dnsPending": false,
+    "dnsError": "",
+    "wifiKnown": [
+      {
+        "ssid": "Home",
+        "security": "WPA2",
+        "locked": true,
+        "saved": true,
+        "signal": 75,
+        "signalText": "75%",
+        "bars": 3,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": true
+      },
+      {
+        "ssid": "Office with a very long name indeed",
+        "security": "WPA2",
+        "locked": true,
+        "saved": true,
+        "signal": 50,
+        "signalText": "50%",
+        "bars": 2,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": false
+      }
+    ],
+    "wifiOther": [
+      {
+        "ssid": "Cafe",
+        "security": "",
+        "locked": false,
+        "saved": false,
+        "signal": 100,
+        "signalText": "100%",
+        "bars": 4,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": false
+      },
+      {
+        "ssid": "Neighbour",
+        "security": "WPA2",
+        "locked": true,
+        "saved": false,
+        "signal": 50,
+        "signalText": "50%",
+        "bars": 2,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": false
+      },
+      {
+        "ssid": "Library",
+        "security": "WPA2",
+        "locked": true,
+        "saved": false,
+        "signal": 25,
+        "signalText": "25%",
+        "bars": 1,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": false
+      },
+      {
+        "ssid": "Upstairs",
+        "security": "WPA2",
+        "locked": true,
+        "saved": false,
+        "signal": 75,
+        "signalText": "75%",
+        "bars": 3,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": false
+      },
+      {
+        "ssid": "Garden",
+        "security": "WPA2",
+        "locked": true,
+        "saved": false,
+        "signal": 25,
+        "signalText": "25%",
+        "bars": 1,
+        "channel": 1,
+        "frequency": 2412,
+        "inUse": false
+      }
+    ],
+    "radio": true,
+    "hasWifi": true,
+    "adapters": [
+      {
+        "kind": "ethernet",
+        "iface": "enp1s0",
+        "state": "connected",
+        "connection": "Wired connection 1",
+        "connected": true,
+        "active": false
+      },
+      {
+        "kind": "wifi",
+        "iface": "wlan0",
+        "state": "connected",
+        "connection": "Home",
+        "connected": true,
+        "active": true
+      }
+    ],
+    "ethernet": {
+      "kind": "ethernet",
+      "iface": "enp1s0",
+      "state": "connected",
+      "connection": "Wired connection 1",
+      "connected": true,
+      "active": false
+    },
+    "wifiAdapter": {
+      "kind": "wifi",
+      "iface": "wlan0",
+      "state": "connected",
+      "connection": "Home",
+      "connected": true,
+      "active": true
+    },
+    "wifiBars": 3,
+    "wifiPending": "",
+    "wifiError": "",
+    "wifiAsk": "",
+    "speed": {
+      "stage": "",
+      "live": 0,
+      "best": 0,
+      "down": 0,
+      "up": 0,
+      "text": "0",
+      "downText": "0",
+      "upText": "0",
+      "ceiling": 100
+    },
+    "details": [
+      {
+        "label": "ipv4",
+        "text": "192.168.1.20"
+      }
+    ]
+  },
+  "audio": {
+    "nodes": [
+      {
+        "id": 48,
+        "name": "Built-in Audio Analog Stereo",
+        "description": "Built-in Audio Analog Stereo",
+        "volume": 0.6,
+        "icon": "",
+        "mute": false,
+        "muted": false,
+        "isStream": false,
+        "isSink": true,
+        "isDefault": true
+      },
+      {
+        "id": 57,
+        "name": "Headphones with a very long name that does not fit",
+        "description": "Headphones with a very long name that does not fit",
+        "volume": 0.3,
+        "icon": "",
+        "mute": false,
+        "muted": false,
+        "isStream": false,
+        "isSink": true,
+        "isDefault": false
+      },
+      {
+        "id": 70,
+        "name": "Player",
+        "description": "Player",
+        "volume": 0.8,
+        "icon": "",
+        "mute": false,
+        "muted": false,
+        "isStream": true,
+        "isSink": false,
+        "isDefault": false
+      },
+      {
+        "id": 71,
+        "name": "Game",
+        "description": "Game",
+        "volume": 0.4,
+        "icon": "",
+        "mute": true,
+        "muted": true,
+        "isStream": true,
+        "isSink": false,
+        "isDefault": false
+      }
+    ],
+    "sinks": [
+      {
+        "id": 48
+      },
+      {
+        "id": 57
+      }
+    ],
+    "streams": [
+      70,
+      71
+    ],
+    "sink": 48,
+    "tick": 0
+  },
+  "media": {
+    "name": "player",
+    "playing": true,
+    "title": "A song",
+    "artist": "Someone",
+    "album": "An album",
+    "picture": "",
+    "elapsed": "0:05",
+    "total": "3:00",
+    "percent": 2.8,
+    "known": true,
+    "wanted": true
+  },
+  "lupa": {
+    "bar": "idle",
+    "look": {}
+  },
+  "opencode": {
+    "state": "working",
+    "detail": "",
+    "usageError": "",
+    "working": [
+      {
+        "id": "a",
+        "title": "Fix the login page",
+        "icon": "claude",
+        "working": true,
+        "question": false,
+        "failed": false
+      },
+      {
+        "id": "b",
+        "title": "Which database should this use",
+        "icon": "openai",
+        "working": false,
+        "question": true,
+        "failed": false
+      },
+      {
+        "id": "c",
+        "title": "Write the release notes",
+        "icon": "",
+        "working": false,
+        "question": false,
+        "failed": true
+      },
+      {
+        "id": "d",
+        "title": "A fourth session",
+        "icon": "opencode",
+        "working": true,
+        "question": false,
+        "failed": false
+      }
+    ],
+    "done": [
+      {
+        "id": "e",
+        "title": "Clean up the tests",
+        "icon": "claude",
+        "working": false,
+        "question": false,
+        "failed": false
+      }
+    ]
+  },
+  "screen": {
+    "border": {
+      "colors": [
+        "#eeffffff"
+      ],
+      "width": 2,
+      "strip": {
+        "color": "#ff000000",
+        "width": 0
+      }
+    },
+    "shadow": {
+      "enabled": true,
+      "range": 48,
+      "color": "#70000000",
+      "offsetY": 14,
+      "alpha": 1
+    }
+  },
+  "calendar": {
+    "month": "December",
+    "year": "2026",
+    "weekdays": [
+      "Sat",
+      "Sun",
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri"
+    ],
+    "rows": [
+      [
+        {
+          "key": "2026-11-28",
+          "day": 28,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-11-29",
+          "day": 29,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-11-30",
+          "day": 30,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-01",
+          "day": 1,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-02",
+          "day": 2,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-03",
+          "day": 3,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-04",
+          "day": 4,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2026-12-05",
+          "day": 5,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-06",
+          "day": 6,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-07",
+          "day": 7,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-08",
+          "day": 8,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-09",
+          "day": 9,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-10",
+          "day": 10,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-11",
+          "day": 11,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2026-12-12",
+          "day": 12,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-13",
+          "day": 13,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-14",
+          "day": 14,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-15",
+          "day": 15,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-16",
+          "day": 16,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-17",
+          "day": 17,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-18",
+          "day": 18,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2026-12-19",
+          "day": 19,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-20",
+          "day": 20,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-21",
+          "day": 21,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-22",
+          "day": 22,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-23",
+          "day": 23,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-24",
+          "day": 24,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-25",
+          "day": 25,
+          "outside": false,
+          "today": true,
+          "cursor": true
+        }
+      ],
+      [
+        {
+          "key": "2026-12-26",
+          "day": 26,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-27",
+          "day": 27,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-28",
+          "day": 28,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-29",
+          "day": 29,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-30",
+          "day": 30,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2026-12-31",
+          "day": 31,
+          "outside": false,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-01",
+          "day": 1,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        }
+      ],
+      [
+        {
+          "key": "2027-01-02",
+          "day": 2,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-03",
+          "day": 3,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-04",
+          "day": 4,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-05",
+          "day": 5,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-06",
+          "day": 6,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-07",
+          "day": 7,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        },
+        {
+          "key": "2027-01-08",
+          "day": 8,
+          "outside": true,
+          "today": false,
+          "cursor": false
+        }
+      ]
+    ],
+    "meters": [
+      {
+        "icon": "",
+        "label": "DAY",
+        "pct": 21
+      },
+      {
+        "icon": "",
+        "label": "MONTH",
+        "pct": 78
+      },
+      {
+        "icon": "",
+        "label": "YEAR",
+        "pct": 98
+      }
+    ],
+    "hour": 15.5,
+    "daylight": true
+  },
+  "notifications": {
+    "seq": 7,
+    "last": 7,
+    "list": [
+      {
+        "id": 1,
+        "appName": "Mail",
+        "kind": "",
+        "headline": "New mail",
+        "message": [
+          {
+            "text": "Two letters are waiting"
+          }
+        ],
+        "picture": "",
+        "urgent": false,
+        "timeout": 0,
+        "gone": false,
+        "actions": []
+      },
+      {
+        "id": 2,
+        "appName": "Build",
+        "kind": "",
+        "headline": "Build finished",
+        "message": [
+          {
+            "text": "All 214 tests passed in 31 s"
+          }
+        ],
+        "picture": "",
+        "urgent": false,
+        "timeout": 0,
+        "gone": true,
+        "actions": []
+      },
+      {
+        "id": 3,
+        "appName": "Disk",
+        "kind": "",
+        "headline": "Disk almost full",
+        "message": [
+          {
+            "text": "Only 2 GB left on the main disk"
+          }
+        ],
+        "picture": "",
+        "urgent": true,
+        "timeout": 0,
+        "gone": false,
+        "actions": []
+      },
+      {
+        "id": 4,
+        "appName": "Chat",
+        "kind": "",
+        "headline": "Ada",
+        "message": [
+          {
+            "text": "See you at "
+          },
+          {
+            "text": "nine",
+            "bold": true
+          },
+          {
+            "text": ", bring the "
+          },
+          {
+            "text": "blue",
+            "italic": true
+          },
+          {
+            "text": " folder & a pen"
+          }
+        ],
+        "picture": "",
+        "urgent": false,
+        "timeout": 0,
+        "gone": false,
+        "actions": []
+      },
+      {
+        "id": 5,
+        "appName": "Shot",
+        "kind": "",
+        "headline": "Screenshot taken",
+        "message": [
+          {
+            "text": "Click to edit"
+          }
+        ],
+        "picture": "",
+        "urgent": false,
+        "timeout": 0,
+        "gone": false,
+        "actions": [
+          {
+            "key": "default",
+            "label": "Open"
+          }
+        ]
+      },
+      {
+        "id": 6,
+        "appName": "Notes",
+        "kind": "",
+        "headline": "A very long headline that does not fit on one single line at all",
+        "message": [
+          {
+            "text": "A much longer message that takes more than two lines in the little card, so the shell has to cut it and show an arrow at the end, and opening it shows every word of it, line after line, until the card is as tall as it may be and no taller."
+          }
+        ],
+        "picture": "",
+        "urgent": false,
+        "timeout": 0,
+        "gone": false,
+        "actions": []
+      },
+      {
+        "id": 7,
+        "appName": "Caffeine",
+        "kind": "",
+        "headline": "Caffeine on",
+        "message": [
+          {
+            "text": "Caffeine"
+          }
+        ],
+        "picture": "",
+        "urgent": false,
+        "timeout": 0,
+        "gone": false,
+        "actions": []
+      }
+    ]
+  },
+  "subscriptions": {
+    "plans": [
+      {
+        "title": "Claude Max",
+        "icon": "claude",
+        "failure": "",
+        "limits": [
+          {
+            "title": "5 hours",
+            "percent": 42.4,
+            "left": "3h"
+          },
+          {
+            "title": "Weekly",
+            "percent": 93,
+            "left": "4d"
+          }
+        ]
+      },
+      {
+        "title": "OpenCode Go",
+        "icon": "opencode",
+        "failure": "Could not read the plan",
+        "limits": []
+      }
+    ],
+    "rings": [
+      {
+        "title": "Claude Max",
+        "icon": "claude",
+        "percent": 93
+      }
+    ]
+  },
+  "agentName": "Helper",
+  "launcher": {
+    "mode": "",
+    "page": "",
+    "empty": "Nothing here",
+    "turn": 0,
+    "ghost": "les",
+    "revealed": true,
+    "recalls": false,
+    "grid": false,
+    "intent": {
+      "query": "fi",
+      "forced": "",
+      "group": ""
+    },
+    "heard": "",
+    "results": [
+      {
+        "id": "app:files",
+        "kind": "app",
+        "name": "Files"
+      },
+      {
+        "id": "app:foot",
+        "kind": "app",
+        "name": "Foot"
+      },
+      {
+        "id": "file:a",
+        "kind": "file",
+        "name": "notes.md",
+        "glyph": "",
+        "detail": "~/Documents/notes.md"
+      },
+      {
+        "id": "group:apps",
+        "kind": "group",
+        "name": "Apps",
+        "glyph": "",
+        "group": "apps"
+      },
+      {
+        "id": "proc:1",
+        "kind": "proc",
+        "name": "init",
+        "glyph": "",
+        "pid": 1,
+        "detail": "0.1%"
+      }
+    ],
+    "lastFile": 2,
+    "clip": {
+      "id": "",
+      "pages": [],
+      "more": false,
+      "path": "",
+      "caption": []
+    }
+  },
+  "windows": {
+    "list": [
+      {
+        "id": "win:1",
+        "name": "Editor",
+        "picture": "",
+        "address": "1",
+        "focus": 0
+      },
+      {
+        "id": "win:2",
+        "name": "Terminal",
+        "picture": "",
+        "address": "2",
+        "focus": 1
+      },
+      {
+        "id": "win:3",
+        "name": "Browser",
+        "picture": "",
+        "address": "3",
+        "focus": 2
+      }
+    ],
+    "empty": "No windows open"
+  },
+  "wallpaper": {
+    "plugin": null
+  },
+  "lockscreen": {
+    "locked": false,
+    "idle": false,
+    "profile": {
+      "lock": {},
+      "greeter": {},
+      "users": [
+        {
+          "name": "user",
+          "home": "/home/user"
+        },
+        {
+          "name": "guest",
+          "home": "/home/guest"
+        }
+      ],
+      "sessions": [
+        {
+          "name": "Plasma",
+          "exec": [
+            "startplasma-wayland"
+          ]
+        }
+      ]
+    }
+  }
+}

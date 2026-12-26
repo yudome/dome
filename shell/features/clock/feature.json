@@ -1,8 +1,0 @@
-{
-  "name": "clock",
-  "daemon": "calendar",
-  "widget": "Clock",
-  "panel": "Calendar",
-  "glyph": "day",
-  "description": "Date and time, opens the calendar"
-}

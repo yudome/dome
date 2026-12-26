@@ -1,8 +1,10 @@
-use crate::{Hearing, Lupa, Row, Step, Tab, chat::{Chat, Question}, face, look::*};
+use crate::{Hearing, Lupa, Row, Step, Tab, chat::{Chat, Question}, look::*};
 use dome_core::{Plan, front::{PERIODS, percent, plural, price, short, since}};
 use rune::{Color, Cx, El, PointerEvent, ScrollSpec, TextStyle, Transition, Tx, col, el, row, secret_input, text_input};
+use kit::{Face, Skin};
 
 pub const MOST: usize = 60;
+const REACH: f32 = 417.0;
 const BAR: f32 = 44.0;
 const RED: u32 = 0xffe1e1;
 const BLOOD: u32 = 0x4d0d0d;
@@ -22,13 +24,15 @@ fn pill(s: &Lupa, k: &Look) -> Option<El> {
     Some(match act { Some((label, f)) => p.child(full("act", label, ink, fill, k).on_press(f)), None => p })
 }
 
+fn she(face: Face, side: f32) -> El { El::from(kit::Node::<Lupa>::from(face)).size(side, side) }
+
 fn stage(s: &Lupa, k: &Look, home: bool, room: f32) -> El {
     let f = if home { room.min(440.0) } else { 200.0 };
     let why = if !s.why.is_empty() { s.why.as_str() } else if !s.chat.error.is_empty() { &s.chat.error } else if s.chat.lost && !s.seeking { "It may be off, asleep or not online. Your chat is still here." } else {
         match s.step { Step::Address => "On your PC, run \"lupa pair\" and paste here what it shows.", Step::Code(_) => "On your PC, run \"lupa pair\" and type the code here.", _ => "" }
     };
     let mut c = col().key("stage").w_full().items_center().gap(GAP).pt(PAD).px(PAD)
-        .child(s.face.draw(f, &VIOLET).key("face").inert().mt(-f * 0.26).mb(-f * 0.24));
+        .child(she(Face::new(&s.face, &Skin::default()).shadow(), f).key("face").inert().mt(-f * 0.26).mb(-f * 0.24));
     match pill(s, k) { Some(p) => c = c.child(p), None => {} }
     if !why.is_empty() { c = c.child(words(why, SMALL, k.ink.alpha(0.74)).wrap().max_w(NARROW).key("why")) }
     c
@@ -314,7 +318,7 @@ pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
     if let Some(plate) = s.icon {
         let (w, _) = cx.window_size();
         let side = if plate { w * 0.8047 } else { w };
-        let face = face::still(if plate { side * 0.8 } else { side }, ((120.0 - w) / 152.0).clamp(0.0, 1.0), &VIOLET);
+        let face = she(Face::still(&Skin::default(), ((120.0 - w) / 152.0).clamp(0.0, 1.0)), if plate { side * 0.8 } else { side });
         let back = el().size(side, side).center().child(face);
         return el().size(w, w).center().child(if plate { back.radius(side * 0.225).fill(Color::srgb(VIOLET.dark)) } else { back });
     }
@@ -324,7 +328,7 @@ pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
     let home = s.step != Step::Ready || s.chat.empty() && !s.chat.busy();
     let mut root = col().w_full().h_full().fill(k.bg).items_center().on_pointer_move_local(move |s: &mut Lupa, e: PointerEvent, tx: &mut Tx| {
         tx.live_only();
-        s.face.point(e.x - w / 2.0, e.y - if home { h * 0.4 } else { 100.0 });
+        s.face.look((e.x - w / 2.0) / REACH, (if home { h * 0.4 } else { 100.0 } - e.y) / REACH);
     });
     let tall = |key: &str, first: f32| cx.layout_size(key).map_or(first, |s| s[1]);
     if !home { root = root.child(thread(s, &k, room, (BAR + tall("stage", 120.0), tall("dock", 96.0) + SPACE * 2.0))) }

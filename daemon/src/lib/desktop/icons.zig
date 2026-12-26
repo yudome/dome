@@ -594,17 +594,17 @@ test "a desktop id answers to its tail and name" {
 	const dir = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
 	defer allocator.free(dir);
 
-	const path = try std.fmt.allocPrint(allocator, "{s}/org.quickshell.desktop", .{dir});
+	const path = try std.fmt.allocPrint(allocator, "{s}/org.example.desktop", .{dir});
 	defer allocator.free(path);
 
 	const alias_path = try std.fmt.allocPrint(allocator, "{s}/com.spotify.Client.desktop", .{dir});
 	defer allocator.free(alias_path);
 
-	try proc.writeFile(io, path, "[Desktop Entry]\nName=Quickshell\nNoDisplay=true\nIcon=org.quickshell\n");
+	try proc.writeFile(io, path, "[Desktop Entry]\nName=Example\nNoDisplay=true\nIcon=org.example\n");
 	try proc.writeFile(io, alias_path, "[Desktop Entry]\nName=Spotify\nIcon=com.spotify.Client\n");
 	self.walkDesktop(&self.desktop, &self.files, dir, 0);
 
-	try std.testing.expectEqualStrings("org.quickshell", self.desktop.get("quickshell") orelse "");
+	try std.testing.expectEqualStrings("org.example", self.desktop.get("example") orelse "");
 	try std.testing.expectEqualStrings("com.spotify.Client", self.desktop.get("spotify") orelse "");
 }
 

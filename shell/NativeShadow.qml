@@ -1,4 +1,0 @@
-import Yudae.Native
-
-ShadowTexture {
-}

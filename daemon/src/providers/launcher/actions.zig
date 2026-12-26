@@ -86,57 +86,6 @@ pub fn runShell(io: Io, line: []const u8) void {
 	exec.detach(io, &.{ "sh", "-c", line }) catch {};
 }
 
-pub const Wake = struct {
-	sock: []u8,
-	pid: i64,
-	path: []u8,
-};
-
-pub const wake_script = "pgrep -f \"^quickshell -p $1\" >/dev/null || { ulimit -Sn 65536; export MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=65536 QSG_RENDER_LOOP=basic; setsid quickshell -p \"$1\" >/dev/null 2>&1 & echo $! > \"$XDG_RUNTIME_DIR/qs-launcher.pid\"; }";
-
-pub fn launcherUp(io: Io, allocator: Allocator, path: []const u8) bool {
-	const file = std.fmt.allocPrint(allocator, "{s}/qs-launcher.pid", .{proc.runtimeDir(io, allocator)}) catch return false;
-	const body = proc.readFile(io, allocator, file) catch return false;
-	const pid = std.fmt.parseInt(i32, std.mem.trim(u8, body, " \t\r\n"), 10) catch return false;
-
-	const cmdline = std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return false;
-	const raw = proc.readFile(io, allocator, cmdline) catch return false;
-
-	return std.mem.indexOf(u8, raw, path) != null;
-}
-
-pub fn wakeArgv(allocator: Allocator, path: []const u8) ![]const []const u8 {
-	const argv = try allocator.alloc([]const u8, 5);
-
-	argv[0] = "sh";
-	argv[1] = "-c";
-	argv[2] = wake_script;
-	argv[3] = "sh";
-	argv[4] = path;
-
-	return argv;
-}
-
-pub fn wake(io: Io, allocator: Allocator, args: Wake) void {
-	if (launcherUp(io, allocator, args.path)) return;
-
-	const pid = std.fmt.allocPrint(allocator, "{d}", .{args.pid}) catch return;
-
-	const source = environ.ofPid(io, allocator, @intCast(args.pid)) catch
-		environ.ofPid(io, allocator, null) catch return;
-
-	var map = std.process.Environ.Map.init(allocator);
-	map.putPosixBlock(source.block.view()) catch return;
-	map.put("QS_MAIN_SOCK", args.sock) catch return;
-	map.put("QS_MAIN_PID", pid) catch return;
-
-	const argv = wakeArgv(allocator, args.path) catch return;
-
-	if (exec.runWith(io, allocator, argv, .{ .env = &map })) |result| {
-		result.deinit(allocator);
-	} else |_| {}
-}
-
 test "route maps an id to its action and argument" {
 	try std.testing.expectEqual(Kind.none, route("").kind);
 	try std.testing.expectEqual(Kind.none, route("zzz:1").kind);
@@ -160,14 +109,3 @@ test "kill signal strips dashes and falls back" {
 	try std.testing.expectEqual(@as(u32, 9), signalFrom("TERM", 9));
 }
 
-test "the launcher spawn passes the path as a shell parameter" {
-	try std.testing.expect(std.mem.indexOf(u8, wake_script, "\"$1\"") != null);
-	try std.testing.expect(std.mem.indexOf(u8, wake_script, "launcherShell") == null);
-
-	const argv = try wakeArgv(std.testing.allocator, "/home/a b/launcherShell.qml");
-	defer std.testing.allocator.free(argv);
-
-	try std.testing.expectEqual(@as(usize, 5), argv.len);
-	try std.testing.expectEqualStrings("sh", argv[0]);
-	try std.testing.expectEqualStrings("/home/a b/launcherShell.qml", argv[4]);
-}

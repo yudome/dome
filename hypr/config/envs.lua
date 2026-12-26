@@ -38,5 +38,4 @@ if nvidia then
 end
 
 hl.env("QT_QPA_PLATFORMTHEME", "kde")
-hl.env("QML_DISABLE_DISTANCEFIELD", "1")
 hl.env("BROWSER", require("session.programs").browser)

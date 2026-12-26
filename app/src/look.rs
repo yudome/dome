@@ -11,8 +11,8 @@ pub const BODY: TextStyle = TextStyle::new(16.0, 500.0).lh(24.0);
 pub const SMALL: TextStyle = TextStyle::new(14.0, 500.0).lh(20.0);
 pub const TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(24.0);
 
-pub struct Scheme { pub top: u32, pub low: u32, pub spot: u32, pub dark: u32, pub pill: u32 }
-pub const VIOLET: Scheme = Scheme { top: 0xf2b4ff, low: 0x9168ff, spot: 0x6242fa, dark: 0x1a0349, pill: 0xf3e6ff };
+pub struct Scheme { pub low: u32, pub spot: u32, pub dark: u32, pub pill: u32 }
+pub const VIOLET: Scheme = Scheme { low: 0x9168ff, spot: 0x6242fa, dark: 0x1a0349, pill: 0xf3e6ff };
 
 pub struct Look { pub bg: Color, pub ink: Color, pub mine: Color, pub on: Color, pub field: Color, pub tray: Color, pub spot: Color, pub shade: Color }
 

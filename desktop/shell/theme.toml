@@ -1,0 +1,497 @@
+name = "dome"
+
+[font]
+sans = "GoogleSansCode Nerd Font"
+mono = "GoogleSansCode Nerd Font"
+icon = "GoogleSansCode Nerd Font"
+
+[color]
+background = "#101010"
+surface = "#101010"
+raised = "#1f1f1f"
+frame-top = "#ffffff 93%"
+frame-bottom = "#ffffff 93%"
+frame-edge = "#000000"
+hover = "#2f2f2f"
+rule = "#2b2b2b"
+text = "#ffffff"
+dim = "#3f3f3f"
+muted = "#ffffff"
+clear = "surface 0%"
+selection = "#ffffff"
+selected = "#101010"
+
+[size]
+bar = 29
+icon = 13
+
+[space]
+panel = 2
+
+[line]
+caret = 1
+frame = 2
+frame-edge = 0
+
+[radius]
+frame = 0
+
+[shadow]
+popup = { y = 14, blur = 32, color = "#000000 44%" }
+
+[text]
+value = { size = 14, weight = 400, tabular = true }
+title = { size = 16, weight = 400 }
+caption = { size = 12, weight = 400 }
+
+[new.radius]
+lupa-pill = 25
+lupa-talk = 23
+lupa-key = 17
+lupa-bar = 2
+lupa-mark = 9
+lupa-name = 8
+liquid = 8
+
+[new.color]
+lupa-pill = "#ffffff"
+lupa-dark = "#101010"
+lupa-say = "#ffffff"
+lupa-ink = "#101010"
+lupa-mark = "#ffffff"
+glass = "#101010"
+lock-scrim = "#101010 45%"
+lock-red = "#e05252"
+launch-hint = "#aaaaaa"
+veil = "#101010 45%"
+inverse = "#000000"
+ink-dark = "#000000"
+ink-light = "#ffffff"
+idle = "#2f2f2f"
+free = "#3f3f3f"
+swap = "#ffffff"
+picked = "#3f3f3f"
+faint = "#909090"
+well = "#090909"
+pill-ink = "#101010"
+pill-faded = "#8f8f8f"
+gone = "#ffffff 0%"
+night = "#2b4a94"
+dial-red = "#d14a3c"
+dial-orange = "#e8873a"
+dial-yellow = "#f2c14e"
+dial-cream = "#f7e3a1"
+noon = "#fdf3cf"
+dial-day = "#7cc4f0"
+urgent = "#e05252"
+track = "#2f2f2f"
+online = "#7bd88f"
+warn = "#e0b24f"
+level-0 = "#1f1f1f"
+level-1 = "#2b4a32"
+level-2 = "#3f7a4c"
+level-3 = "#5fb072"
+level-4 = "#7bd88f"
+
+[new.space]
+corner = 4
+corner-x = 24
+corner-y = 20
+lupa-hair = 1
+out = 8
+speech-far = 16
+liquid = 23
+lock-pad = 14
+lock-gap = 4
+lock-dial = 8
+lock-shake = 6
+lock-inset = 4
+launch-pad = 12
+launch-gap = 8
+launch-text = 10
+launch-far = 24
+launch-line = 2
+app-top = 16
+switch-gap = 2
+tile-pad = 16
+leave-pad = 12
+leave-gap = 2
+bar-edge = 0
+bar-inset = 8
+bar-side = 16
+bar-gap = 12
+stat-gap = 16
+reach = 4
+workspace-gap = 6
+workspace-pad = 4
+tray-gap = 10
+menu-side = 8
+menu-left = 12
+menu-far = 20
+menu-gap = 16
+away = 29
+hang = 8
+side-start = 7
+side-end = 3
+panel-pad = 16
+panel-gap = 6
+viz = 6
+pair = 8
+row-inset = 3
+list-gap = 8
+channel = 4
+step = 2
+media-row = 6
+media-line = 2
+media-buttons = 18
+scale-over = 6
+scale-pad = 3
+pill-pad = 2
+awake-gap = 6
+month-rows = 6
+stat-rows = 3
+month-left = 16
+month-gap = 12
+arrow-gap = 12
+calendar-reach = 9
+card-gap = 16
+meter-gap = 8
+dial-over = 9
+dial-gap = 7
+dial-side = 7
+place-gap = 12
+hero-top = 23
+forecast = 10
+notes = 4
+note-side = 18
+note-pad = 3
+note-gap = 13
+note-top = 5
+note-rows = 2
+net-row = 3
+speed = 1
+rates = 6
+chip = 16
+dns = 8
+spot = 8
+eye = 20
+agent-face = 12
+agent-tabs = 10
+agent-work = 8
+agent-title = 4
+agent-gap = 6
+agent-row = 2
+agent-spin = 5
+ring-gap = 12
+limit-gap = 8
+limit-far = 10
+contrib = 3
+github = 6
+hint = 5
+
+[new.alpha]
+lupa-soft = 0.1
+lupa-stroke = 0.55
+lupa-trail = 0.35
+scene-bloom = 0.8
+scene-glow = 0.45
+tile = 0.6
+lit = 1
+unlit = 0
+full = 1
+past = 0.55
+
+[new.size]
+lupa-icon = 18
+lupa-line = 23
+lupa-name = 19
+lock-card = 300
+lock-field = 40
+lock-sign = 20
+lock-eye = 13
+lock-eye-box = 32
+lock-dot = 8
+lock-high = 20
+lock-caret = 2
+lock-date = 26
+lock-note = 21
+lock-cell = 72
+lock-icon = 36
+lock-lit = 60
+lock-name = 16
+lock-menu = 56
+lock-mark = 22
+lock-choice = 158
+launch = 556
+launch-wide = 1124
+launch-grid = 948
+launch-field = 52
+launch-row = 47
+launch-icon = 28
+launch-slot = 32
+launch-enter = 21
+launch-alt = 38
+launch-face = 202
+launch-list = 274
+launch-clip = 262
+launch-tile = 479
+launch-tile-high = 269
+launch-band = 113
+launch-caption = 48
+launch-mark = 11
+launch-mark-box = 27
+launch-tick = 22
+launch-chip = 75
+launch-chip-high = 30
+launch-swatch = 24
+launch-least = 8
+app-cell = 132
+app-cell-high = 124
+app-icon = 64
+app-sign = 48
+app-label = 122
+switch-cell = 92
+switch-lit = 84
+switch-icon = 76
+switch-name = 15
+leave-cell = 96
+leave-icon = 48
+leave-lit = 80
+leave-name = 15
+line = 13
+slot = 15
+face = 15
+digit = 13
+unit = 1
+sky = 17
+battery = 20
+workspace = 16
+workspace-more = 17
+workspace-wide = 24
+workspace-wide-more = 25
+figure-wide = 40
+figure-high = 32
+tray = 15
+tray-group = 15
+chevron = 14
+menu = 168
+menu-line = 1
+label = 18
+band = 30
+process = 22
+app = 20
+cpu = 276
+graph = 104
+memory = 276
+parts = 12
+parts-gap = 3
+lead = 24
+glyph = 14
+fader = 4
+sound = 282
+sound-icon = 22
+media = 264
+art = 228
+art-icon = 46
+title = 21
+media-bar = 6
+media-button = 24
+media-glyph = 16
+power = 276
+river = 40
+scale = 33
+scale-all = 39
+letter = 10
+awake = 32
+awake-icon = 16
+pill = 24
+pill-knob = 20
+pill-glyph = 13
+calendar = 456
+day = 60
+day-high = 34
+month = 38
+calendar-arrow = 18
+calendar-arrow-box = 26
+dial-high = 59
+dial-tall = 80
+dial-room = 134
+dial-glyph = 23
+meter = 8
+meter-row = 26
+meter-label = 96
+meter-value = 64
+weather = 506
+place = 17
+place-glyph = 13
+place-most = 192
+stats = 279
+stat-label = 14
+stat-value = 24
+hero = 69
+hero-left = 67
+hero-base = 61
+hero-glyph = 54
+hero-number = 46
+hero-unit = 23
+forecast = 21
+forecast-day = 15
+forecast-sign = 37
+forecast-glyph = 30
+region = 188
+notes = 392
+network = 298
+net-list = 204
+waves = 40
+gauge = 160
+speed = 45
+unit-word = 15
+speed-arrow = 21
+chip = 30
+spot = 22
+tail = 326
+portrait = 32
+portrait-sign = 19
+login = 273
+login-all = 297
+peer = 6
+own = 12
+switch = 44
+ip = 126
+mask = 34
+copied = 51
+agent = 336
+agent-face = 44
+agent-line = 20
+agent-list = 66
+agent-sign = 12
+agent-mark = 15
+agent-close = 22
+agent-cross = 12
+ring = 32
+ring-mark = 16
+plan-mark = 18
+limit-name = 68
+limit-share = 34
+limit-left = 26
+tab-under = 2
+speech = 420
+liquid = 32
+liquid-sign = 24
+liquid-slope = 138
+hair = 1
+notes-room = 240
+note = 48
+note-line = 18
+note-body = 43
+note-icon = 33
+note-words = 274
+note-more = 11
+note-arrow = 18
+note-cut = 29
+headline = 23
+bell = 30
+empty = 22
+urgent = 2
+github = 276
+contrib = 10
+contrib-step = 13
+avatar = 24
+avatar-sign = 14
+caption = 15
+
+[new.shadow]
+lupa = { y = 8, blur = 19, color = "#101010 30%" }
+lupa-name = { y = 4, blur = 14, color = "#101010 30%" }
+
+[new.text]
+lupa = { size = 18, weight = 400, line = 1.2778 }
+lupa-name = { size = 10, weight = 400 }
+speech = { size = 14, weight = 400, line = 1.2857 }
+speech-head = { size = 12, weight = 400, line = 1.25 }
+lock-clock = { size = 112, weight = 500, tabular = true }
+lock-date = { size = 20, weight = 400 }
+lock = { size = 16, weight = 400 }
+lock-menu = { size = 22, weight = 400 }
+launch = { size = 20, weight = 400, line = 1.3 }
+launch-query = { size = 32, weight = 400, line = 1.28125 }
+launch-small = { size = 14, weight = 400, line = 1.2857 }
+launch-hint = { size = 16, weight = 400 }
+launch-sign = { size = 28, weight = 400 }
+app = { size = 14, weight = 400, line = 1.2857 }
+switch = { size = 11, weight = 400 }
+leave = { size = 12, weight = 400 }
+label = { size = 14, weight = 400 }
+letters = { size = 10, weight = 400 }
+month = { size = 30, weight = 400 }
+weekday = { size = 16, weight = 400 }
+day = { size = 20, weight = 400 }
+meter-label = { size = 15, weight = 400 }
+meter-value = { size = 18, weight = 400 }
+place = { size = 13, weight = 400 }
+hero = { size = 52, weight = 400 }
+hero-unit = { size = 19, weight = 400 }
+stat-label = { size = 11, weight = 400 }
+stat-value = { size = 19, weight = 400 }
+forecast = { size = 17, weight = 400 }
+forecast-day = { size = 12, weight = 400 }
+region = { size = 12, weight = 400 }
+speed = { size = 36, weight = 400 }
+speed-arrow = { size = 16, weight = 400 }
+note = { size = 14, weight = 400, line = 1.2857 }
+headline = { size = 18, weight = 400 }
+
+[new.line]
+lupa-mark = 3
+lupa-trail = 2
+tile = 2
+ring = 3
+art = 1
+day = 1
+
+[new.motion]
+lupa-pop = { ms = 340, curve = [0.34, 1.56, 0.64, 1] }
+lupa-fade = { ms = 340, curve = [0.33, 1, 0.68, 1] }
+lupa-hand = { ms = 120, curve = [0.33, 1, 0.68, 1] }
+lupa-stroke = { ms = 1300, curve = [0.45, 0, 0.55, 1] }
+glide = { ms = 400, curve = [0.33, 1, 0.68, 1] }
+liquid-in = { ms = 500, curve = [0.33, 1, 0.68, 1] }
+liquid-out = { ms = 350, curve = [0.32, 0, 0.67, 0] }
+lock = { ms = 450, curve = [0.33, 1, 0.68, 1] }
+pop = { ms = 160, curve = [0.3333, 2.3333, 0.6667, 1] }
+pop-out = { ms = 160, curve = [0.3333, 0, 0.6667, -0.6667] }
+shake = { ms = 80, curve = [0.37, 0, 0.63, 1] }
+blink = { ms = 500 }
+wall = { ms = 400, curve = [0.0, 0.0, 1.0, 1.0] }
+turn = { ms = 400, curve = [0.455, 0.03, 0.515, 0.955] }
+veil = { ms = 180, curve = [0.33, 1, 0.68, 1] }
+popup = { ms = 140, curve = [0.33, 1, 0.68, 1] }
+fade = { ms = 200, curve = [0.15, 0, 0.1, 1] }
+slide = { ms = 400, curve = [0.15, 0, 0.1, 1] }
+ink = { ms = 200, curve = [0, 0, 1, 1] }
+morph = { ms = 320, curve = [0.34, 1.56, 0.64, 1] }
+morph-out = { ms = 107, curve = [0.33, 1, 0.68, 1] }
+settle = { ms = 320, curve = [0.33, 1, 0.68, 1] }
+wave = { ms = 160 }
+flow = { ms = 40 }
+toggle = { ms = 160, curve = [0, 0, 1, 1] }
+settle-on = { ms = 160, curve = [0.33, 1, 0.68, 1] }
+half = { ms = 80, curve = [0.33, 1, 0.68, 1] }
+needle = { ms = 450, curve = [0.5, 1, 0.89, 1] }
+toast = { ms = 400, curve = [0.65, 0, 0.35, 1] }
+step = { ms = 120, curve = [0.33, 1, 0.68, 1] }
+letters = { ms = 80 }
+spin = { ms = 90 }
+
+[new.effect]
+stroke = "effects/stroke.wgsl"
+liquid = "effects/liquid.wgsl"
+graph = "effects/graph.wgsl"
+gauge = "effects/gauge.wgsl"
+ring = "effects/ring.wgsl"
+river = "effects/river.wgsl"
+dial = "effects/dial.wgsl"
+scale = "effects/scale.wgsl"
+figure = "effects/figure.wgsl"
+dots = "effects/dots.wgsl"
+flow = "effects/flow.wgsl"

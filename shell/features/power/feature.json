@@ -1,8 +1,0 @@
-{
-  "name": "power",
-  "daemon": "system",
-  "widget": "PowerStat",
-  "panel": "PowerMonitor",
-  "glyph": "powerPlug",
-  "description": "Battery, governor and keep awake"
-}

@@ -21,12 +21,6 @@ sudo -n timedatectl set-ntp false >/dev/null 2>&1 || true
 
 mkdir -p "$HOME/.local/bin" "$HOME/Documents/Wallpaper"
 
-native=$ROOT/vm/hostbin/yudae-native
-if [ -d "$native" ]; then
-	mkdir -p "$HOME/.local/lib/yudae/qml"
-	cp -rf --remove-destination "$native"/. "$HOME/.local/lib/yudae/qml/"
-fi
-
 wall=$(cat "$ROOT/vm/hoststate/wallpaper" 2>/dev/null || true)
 wall_dir=$(dirname "$wall")
 

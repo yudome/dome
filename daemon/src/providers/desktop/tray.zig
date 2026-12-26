@@ -2,6 +2,7 @@ const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
+const iconsmod = @import("../../lib/desktop/icons.zig");
 const png = @import("../../lib/media/png.zig");
 const proc = @import("../../lib/sys/proc.zig");
 
@@ -38,6 +39,7 @@ const Row = struct {
 	id: []const u8,
 	title: []const u8,
 	icon: []const u8,
+	picture: []const u8,
 	status: []const u8,
 	menu: []const u8,
 	has_menu: bool,
@@ -50,6 +52,7 @@ const RowOut = struct {
 	title: []const u8,
 	icon: []const u8,
 	iconNames: [2][]const u8,
+	picture: []const u8,
 	status: []const u8,
 	hasMenu: bool,
 	itemIsMenu: bool,
@@ -87,6 +90,7 @@ test "tray pixmaps publish as file urls" {
 	const url = tray.pixmapFile(arena.allocator(), "key", &pixels, 2, 2).?;
 	try std.testing.expect(std.mem.startsWith(u8, url, "file://"));
 	try std.testing.expect(std.mem.startsWith(u8, url["file://".len..], runtime));
+	try std.testing.expectEqualStrings(url["file://".len..], tray.pictureOf(arena.allocator(), url, "", ""));
 }
 
 pub const Tray = struct {
@@ -97,8 +101,9 @@ pub const Tray = struct {
 	store: std.heap.ArenaAllocator,
 	rows: []Row = &.{},
 	runtime: []const u8,
+	resolver: ?*iconsmod.Icons = null,
 
-	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Tray {
+	pub fn create(allocator: Allocator, io: Io, hub: *Hub, resolver: *iconsmod.Icons) !*Tray {
 		const self = try allocator.create(Tray);
 		self.* = .{
 			.allocator = allocator,
@@ -106,6 +111,7 @@ pub const Tray = struct {
 			.hub = hub,
 			.store = std.heap.ArenaAllocator.init(allocator),
 			.runtime = proc.runtimeDir(io, allocator),
+			.resolver = resolver,
 		};
 
 		return self;
@@ -164,11 +170,13 @@ pub const Tray = struct {
 		};
 
 		for (rows, items[0..@intCast(count)]) |*row, item| {
+			const icon = self.iconOf(arena, item);
 			row.* = .{
 				.key = arena.dupe(u8, text(item.key)) catch "",
 				.id = arena.dupe(u8, text(item.id)) catch "",
 				.title = arena.dupe(u8, text(item.title)) catch "",
-				.icon = self.iconOf(arena, item),
+				.icon = icon,
+				.picture = self.pictureOf(arena, icon, text(item.id), text(item.title)),
 				.status = arena.dupe(u8, text(item.status)) catch "",
 				.menu = arena.dupe(u8, text(item.menu_json)) catch "[]",
 				.has_menu = item.has_menu != 0,
@@ -180,6 +188,18 @@ pub const Tray = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
+	}
+
+	/// The file to draw: the item's own icon name in the theme, then its app's icon, then the file it sent.
+	fn pictureOf(self: *Tray, arena: Allocator, icon: []const u8, id: []const u8, title: []const u8) []const u8 {
+		const named = themedNames(icon);
+		if (self.resolver) |resolver| {
+			for ([_][]const u8{ named[0], named[1], id, title }) |name| {
+				const path = resolver.lookup(name).path;
+				if (path.len > 0) return arena.dupe(u8, path) catch "";
+			}
+		}
+		return if (std.mem.startsWith(u8, icon, "file://")) icon["file://".len..] else "";
 	}
 
 	fn iconOf(self: *Tray, arena: Allocator, item: Item) []const u8 {
@@ -255,6 +275,7 @@ pub const Tray = struct {
 				.title = row.title,
 				.icon = row.icon,
 				.iconNames = themedNames(row.icon),
+				.picture = row.picture,
 				.status = row.status,
 				.hasMenu = row.has_menu,
 				.itemIsMenu = row.item_is_menu,

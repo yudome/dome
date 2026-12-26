@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
-      - run: pacman -Syu --noconfirm base-devel zig xmake git pkgconf libsystemd polkit glib2 qt6-base qt6-declarative qt6-wayland qt6-shadertools mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh rust cmake clang
+      - run: pacman -Syu --noconfirm base-devel zig xmake git pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh rust cmake clang vulkan-swrast qt6-base
       - run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
         with:

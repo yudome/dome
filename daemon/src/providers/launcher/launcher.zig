@@ -17,6 +17,7 @@ const environ = @import("../../lib/sys/environ.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const fmt = @import("../../lib/text/fmt.zig");
+const iconsmod = @import("../../lib/desktop/icons.zig");
 
 const index_mod = @import("index.zig");
 const IndexRef = index_mod.IndexRef;
@@ -74,7 +75,6 @@ const UsageEntry = state_mod.UsageEntry;
 const pushHistory = state_mod.pushHistory;
 const dropGoneFiles = state_mod.dropGoneFiles;
 const actions = @import("actions.zig");
-const Wake = actions.Wake;
 const rank = @import("../../lib/text/rank.zig");
 const clips = @import("clips.zig");
 const containsIgnoreCase = rank.containsIgnoreCase;
@@ -98,6 +98,7 @@ const max_results = 60;
 const file_after = 4;
 const first_pages = 2;
 const more_pages = 2;
+const drag_settle_ms = 50;
 
 
 
@@ -139,6 +140,7 @@ const Row = struct {
 	surface: []const u8 = "",
 	foreground: []const u8 = "",
 	accents: []const []const u8 = &.{},
+	picture: []const u8 = "",
 };
 
 const RowOut = struct {
@@ -156,6 +158,8 @@ const RowOut = struct {
 	image: bool,
 	pid: i32,
 	detail: []const u8,
+	picture: []const u8,
+	stays: bool,
 	active: ?bool = null,
 	thumb: ?[]const u8 = null,
 	surface: ?[]const u8 = null,
@@ -175,6 +179,7 @@ const PreviewOut = struct {
 	path: []const u8,
 	time: i64,
 	words: i64,
+	caption: []const []const u8,
 };
 
 const IntentOut = struct {
@@ -191,6 +196,11 @@ const Out = struct {
 	query: []const u8,
 	empty: []const u8,
 	terminal: []const u8,
+	turn: i64,
+	ghost: []const u8,
+	revealed: bool,
+	recalls: bool,
+	grid: bool,
 	intent: IntentOut,
 	heard: []const u8,
 	results: []RowOut,
@@ -217,7 +227,6 @@ pub const Launcher = struct {
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
 	save_mutex: std.Io.Mutex = .init,
-	wake_mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	deps: Deps = .{},
 	watch: ?*clipwatch.Watch = null,
@@ -241,6 +250,12 @@ pub const Launcher = struct {
 	saved: std.ArrayListUnmanaged(Saved) = .empty,
 	history: std.ArrayListUnmanaged([]u8) = .empty,
 	place: ?Place = null,
+	turn: i64 = 0,
+	history_at: ?usize = null,
+	look: Look = .{},
+	drag_mutex: std.Io.Mutex = .init,
+	dragging: std.atomic.Value(bool) = .init(false),
+	process_pictures: std.AutoHashMapUnmanaged(i32, []const u8) = .empty,
 	clips: std.ArrayListUnmanaged(Clip) = .empty,
 	usage: usage_svc.Map = .empty,
 
@@ -274,7 +289,11 @@ pub const Launcher = struct {
 	pub const Theme = struct { id: []const u8, active: bool, surface: []const u8, foreground: []const u8, accents: []const []const u8, cover: []const u8 };
 	pub const Keep = actions.Keep;
 
+	const Look = struct { spotlight: bool = true, grid: bool = false };
+
 	pub const Deps = struct {
+		icons: ?*iconsmod.Icons = null,
+		hush: ?Hook(fn (*anyopaque) void) = null,
 		apps: ?Hook(fn (*anyopaque, Allocator) anyerror![]const App) = null,
 		launch: ?Hook(fn (*anyopaque, []const u8) void) = null,
 		focus: ?Hook(fn (*anyopaque, []const u8) void) = null,
@@ -371,6 +390,12 @@ pub const Launcher = struct {
 
 	pub const commands = [_]catalog.Command(Launcher){
 		.{ .spec = .{ .name = "query", .summary = "Set the launcher query, mode and grid filter", .args = &.{ catalog.s("query"), catalog.s("forced"), catalog.s("group"), catalog.b("all") }, .safety = .safe }, .run = cmdQuery },
+		.{ .spec = .{ .name = "open", .summary = "Start a launcher visit; open is empty, a mode or a group", .args = &.{ catalog.s("open"), catalog.i("turn") }, .safety = .safe }, .run = cmdOpen },
+		.{ .spec = .{ .name = "shut", .summary = "End a launcher visit and keep its search in the history", .args = &.{catalog.b("shut")}, .safety = .safe }, .run = cmdShut },
+		.{ .spec = .{ .name = "typed", .summary = "Search the launcher where it is", .args = &.{ catalog.s("typed"), catalog.i("turn") }, .safety = .safe }, .run = cmdTyped },
+		.{ .spec = .{ .name = "pick", .summary = "Choose a launcher row: enter it when it is a mode or a group, run it otherwise", .args = &.{ catalog.s("pick"), catalog.i("turn") }, .safety = .safe }, .run = cmdPick },
+		.{ .spec = .{ .name = "back", .summary = "Leave the launcher group", .args = &.{ catalog.b("back"), catalog.i("turn") }, .safety = .safe }, .run = cmdBack },
+		.{ .spec = .{ .name = "recall", .summary = "Step through the launcher history; recall is -1 for older and 1 for newer", .args = &.{ catalog.i("recall"), catalog.i("turn") }, .safety = .safe }, .run = cmdRecall },
 		.{ .spec = .{ .name = "save", .summary = "Save a launcher query", .args = &.{catalog.s("save")}, .safety = .safe }, .run = cmdSave },
 		.{ .spec = .{ .name = "history", .summary = "Record a launcher search term", .args = &.{catalog.s("history")}, .safety = .safe }, .run = cmdHistory },
 		.{ .spec = .{ .name = "place", .summary = "Store the launcher card position", .args = &.{ catalog.i("x"), catalog.i("y") }, .safety = .safe }, .run = cmdPlace },
@@ -387,7 +412,6 @@ pub const Launcher = struct {
 		.{ .spec = .{ .name = "filesMore", .summary = "Load more file results", .args = &.{catalog.b("filesMore")}, .safety = .safe }, .run = cmdFilesMore },
 		.{ .spec = .{ .name = "drag", .summary = "Toggle window dragging while the launcher is open", .args = &.{catalog.b("drag")}, .safety = .safe }, .run = cmdDrag },
 		.{ .spec = .{ .name = "power", .summary = "Run a configured power action", .args = &.{catalog.i("power")}, .safety = .confirm }, .run = cmdPower },
-		.{ .spec = .{ .name = "wake", .summary = "Wake a launcher instance through its socket", .args = &.{ catalog.s("sock"), catalog.i("pid"), catalog.s("path") }, .safety = .safe }, .run = cmdWake },
 	};
 
 	pub fn provider(self: *Launcher) hubmod.Provider {
@@ -403,6 +427,41 @@ pub const Launcher = struct {
 				json.flag(value, "all"),
 			);
 		}
+	}
+
+	fn turnOf(value: json.Value) i64 {
+		return json.integer(json.field(value, "turn"));
+	}
+
+	fn cmdOpen(self: *Launcher, value: json.Value) void {
+		const target = json.textAt(value, "open");
+		self.readLook();
+		self.hear("");
+		self.opened();
+		self.drag(true);
+		self.enter(turnOf(value), if (modeOf(target) != null) target else "", if (groupOf(target) != null) target else "");
+	}
+
+	fn cmdShut(self: *Launcher, value: json.Value) void {
+		if (json.flag(value, "shut")) self.shut();
+	}
+
+	fn cmdTyped(self: *Launcher, value: json.Value) void {
+		if (json.field(value, "typed") == null) return;
+		self.seek(turnOf(value), json.textAt(value, "typed"), null);
+	}
+
+	fn cmdPick(self: *Launcher, value: json.Value) void {
+		const id = json.textAt(value, "pick");
+		if (id.len > 0) self.pick(turnOf(value), id);
+	}
+
+	fn cmdBack(self: *Launcher, value: json.Value) void {
+		if (json.flag(value, "back")) self.back(turnOf(value));
+	}
+
+	fn cmdRecall(self: *Launcher, value: json.Value) void {
+		if (json.field(value, "recall")) |step| self.recall(turnOf(value), json.integer(step));
 	}
 
 	fn cmdSave(self: *Launcher, value: json.Value) void {
@@ -491,17 +550,6 @@ pub const Launcher = struct {
 		const power_index = json.integer(json.field(value, "power"));
 		if (json.field(value, "power") != null and power_index >= 0) self.power(@intCast(power_index));
 	}
-
-	fn cmdWake(self: *Launcher, value: json.Value) void {
-		if (json.field(value, "wake")) |target| {
-			self.wake(
-				json.textAt(target, "sock"),
-				json.integer(json.field(target, "pid")),
-				json.textAt(target, "path"),
-			);
-		}
-	}
-
 
 	pub fn start(self: *Launcher, deps: Deps) !void {
 		self.deps = deps;
@@ -659,6 +707,10 @@ pub const Launcher = struct {
 	pub fn hear(self: *Launcher, text: []const u8) void {
 		self.mutex.lockUncancelable(self.io);
 		self.setStr(&self.heard, text);
+		if (text.len > 0) {
+			self.setStr(&self.query, text);
+			self.history_at = null;
+		}
 		self.mutex.unlock(self.io);
 		self.hub.publishOne("launcher");
 	}
@@ -672,6 +724,105 @@ pub const Launcher = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publishOne("launcher");
+	}
+
+	fn readLook(self: *Launcher) void {
+		const cfg = Settings.load(self.io, self.allocator) orelse return;
+		defer cfg.deinit();
+		const look: Look = .{ .spotlight = cfg.flag("launcherSpotlight", true), .grid = cfg.flag("launcherGrid", false) };
+
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		self.look = look;
+		self.all = look.grid;
+	}
+
+	fn enter(self: *Launcher, turn: i64, forced: []const u8, group: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		self.setStr(&self.forced, forced);
+		self.setStr(&self.group, group);
+		self.process_pictures.clearRetainingCapacity();
+		self.mutex.unlock(self.io);
+
+		self.seek(turn, "", null);
+		if (std.mem.eql(u8, forced, "clipboard")) self.refreshClips();
+	}
+
+	fn seek(self: *Launcher, turn: i64, query: []const u8, history_at: ?usize) void {
+		self.mutex.lockUncancelable(self.io);
+		self.turn = turn;
+		self.history_at = history_at;
+		self.setStr(&self.query, query);
+		self.mutex.unlock(self.io);
+
+		self.hub.publishOne("launcher");
+	}
+
+	fn pick(self: *Launcher, turn: i64, id: []const u8) void {
+		if (std.mem.startsWith(u8, id, "mode:")) return self.enter(turn, id["mode:".len..], "");
+		if (std.mem.startsWith(u8, id, "group:")) return self.enter(turn, "", id["group:".len..]);
+
+		var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena_state.deinit();
+		const arena = arena_state.allocator();
+
+		self.mutex.lockUncancelable(self.io);
+		const view = catalogue.effective(arena, self.forced, self.group, self.query);
+		var term: []const u8 = arena.dupe(u8, self.query) catch "";
+		if (term.len == 0) {
+			for (self.build(arena, view.mode, view.search) catch &.{}) |row| {
+				if (std.mem.eql(u8, row.id, id)) term = row.name;
+			}
+		}
+		self.mutex.unlock(self.io);
+
+		self.activate(id);
+		self.remember(id);
+		self.addHistory(term);
+	}
+
+	fn back(self: *Launcher, turn: i64) void {
+		self.mutex.lockUncancelable(self.io);
+		const parent = if (self.query.len == 0 and self.group.len > 0) self.allocator.dupe(u8, parentOf(self.group)) catch null else null;
+		self.mutex.unlock(self.io);
+
+		const group = parent orelse return;
+		defer self.allocator.free(group);
+		self.enter(turn, "", group);
+	}
+
+	fn recalls(self: *Launcher) bool {
+		if (!self.look.spotlight or self.look.grid) return false;
+		if (self.forced.len > 0 or self.group.len > 0 or self.history.items.len == 0) return false;
+		return self.query.len == 0 or self.history_at != null;
+	}
+
+	fn recall(self: *Launcher, turn: i64, step: i64) void {
+		self.mutex.lockUncancelable(self.io);
+		const found = if (self.recalls()) state_mod.step(self.history.items.len, self.history_at, step) else self.history_at;
+		const term = self.allocator.dupe(u8, if (found) |at| self.history.items[at] else if (self.recalls()) "" else self.query) catch {
+			self.mutex.unlock(self.io);
+			return;
+		};
+		self.mutex.unlock(self.io);
+		defer self.allocator.free(term);
+
+		self.seek(turn, term, found);
+	}
+
+	fn shut(self: *Launcher) void {
+		self.drag(false);
+		if (self.deps.hush) |hook| hook.run(hook.ctx);
+
+		self.mutex.lockUncancelable(self.io);
+		const term = self.allocator.dupe(u8, self.query) catch &.{};
+		const turn = self.turn;
+		self.mutex.unlock(self.io);
+		defer self.allocator.free(term);
+
+		self.enter(turn, "", "");
+		self.previewClip("");
+		if (term.len > 0) self.addHistory(term);
 	}
 
 	pub fn remember(self: *Launcher, id: []const u8) void {
@@ -903,12 +1054,16 @@ pub const Launcher = struct {
 
 	/// Window dragging is off while the launcher is open so a drag can move the launcher instead.
 	pub fn drag(self: *Launcher, open: bool) void {
-		const thread = std.Thread.spawn(.{}, dragThread, .{ self, open }) catch return;
+		self.dragging.store(open, .release);
+		const thread = std.Thread.spawn(.{}, dragThread, .{self}) catch return;
 		thread.detach();
 	}
 
-	fn dragThread(self: *Launcher, open: bool) void {
-		hypr.windowDrag(self.io, self.allocator, !open) catch {};
+	fn dragThread(self: *Launcher) void {
+		sleep.ms(drag_settle_ms);
+		self.drag_mutex.lockUncancelable(self.io);
+		defer self.drag_mutex.unlock(self.io);
+		hypr.windowDrag(self.io, self.allocator, !self.dragging.load(.acquire)) catch {};
 	}
 
 	pub fn activate(self: *Launcher, id: []const u8) void {
@@ -962,38 +1117,6 @@ pub const Launcher = struct {
 		const line = command orelse return;
 		defer self.allocator.free(line);
 		actions.runShell(self.io, line);
-	}
-
-	pub fn wake(self: *Launcher, sock: []const u8, pid: i64, path: []const u8) void {
-		if (sock.len == 0 or path.len == 0) return;
-
-		const sock_copy = self.allocator.dupe(u8, sock) catch return;
-		const path_copy = self.allocator.dupe(u8, path) catch {
-			self.allocator.free(sock_copy);
-			return;
-		};
-
-		const args = Wake{ .sock = sock_copy, .pid = pid, .path = path_copy };
-
-		const thread = std.Thread.spawn(.{}, wakeThread, .{ self, args }) catch {
-			self.allocator.free(sock_copy);
-			self.allocator.free(path_copy);
-			return;
-		};
-		thread.detach();
-	}
-
-	fn wakeThread(self: *Launcher, args: Wake) void {
-		defer self.allocator.free(args.sock);
-		defer self.allocator.free(args.path);
-
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
-		self.wake_mutex.lockUncancelable(self.io);
-		defer self.wake_mutex.unlock(self.io);
-
-		actions.wake(self.io, arena.allocator(), args);
 	}
 
 	pub fn copyText(self: *Launcher, text: []const u8) void {
@@ -1474,6 +1597,34 @@ pub const Launcher = struct {
 		return 0;
 	}
 
+	/// The file to draw for a row, under the names the row itself gives.
+	fn pictureOf(self: *Launcher, row: Row) []const u8 {
+		const icons = self.deps.icons orelse return "";
+		for (row.icons) |name| {
+			const path = icons.lookup(name).path;
+			if (path.len > 0) return path;
+		}
+		if (row.pid > 0) {
+			const known = self.process_pictures.getOrPut(self.allocator, row.pid) catch return icons.lookupPid(row.pid).path;
+			if (!known.found_existing) known.value_ptr.* = icons.lookupPid(row.pid).path;
+			return known.value_ptr.*;
+		}
+		return if (row.app_id.len > 0) icons.lookup(row.app_id).path else "";
+	}
+
+	fn captionOf(self: *Launcher, arena: Allocator) ![]const []const u8 {
+		var out: std.ArrayListUnmanaged([]const u8) = .empty;
+		if (self.clip_id.len == 0) return out.items;
+		if (self.clip_words > 0) try out.append(arena, try std.fmt.allocPrint(arena, "{d} {s}", .{ self.clip_words, if (self.clip_words == 1) "word" else "words" }));
+		const at = self.clipTime();
+		if (at > 0) {
+			const cfg = Settings.load(self.io, arena);
+			const pattern = if (cfg) |found| found.text("launcherClipTimeFormat", arena) orelse clips.clock else clips.clock;
+			try out.append(arena, try clips.copiedText(arena, at * 1000, fmt.nowMs(self.io), pattern));
+		}
+		return out.items;
+	}
+
 	pub fn render(self: *Launcher, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -1501,6 +1652,8 @@ pub const Launcher = struct {
 				.clipId = row.clip_id,
 				.image = row.image,
 				.pid = row.pid,
+				.picture = self.pictureOf(row),
+				.stays = catalogue.stays(row.kind),
 				.detail = if (row.detail.len > 0) row.detail else detailOf(arena, row) catch "",
 				.active = if (row.active) true else null,
 				.thumb = if (row.thumb.len > 0) row.thumb else null,
@@ -1529,11 +1682,16 @@ pub const Launcher = struct {
 			.query = state.search,
 			.empty = state.empty,
 			.terminal = self.terminal,
+			.turn = self.turn,
+			.ghost = if (rows.len > 0) state_mod.ghost(self.query, if (rows[0].complete.len > 0) rows[0].complete else rows[0].name) else "",
+			.revealed = self.look.grid or !self.look.spotlight or self.forced.len > 0 or self.group.len > 0 or self.query.len > 0,
+			.recalls = self.recalls(),
+			.grid = self.look.grid and (state.mode.len == 0 or std.mem.eql(u8, state.mode, "group:apps")),
 			.intent = .{ .query = self.query, .forced = self.forced, .group = self.group },
 			.heard = self.heard,
 			.results = results.items,
 			.lastFile = lastFileOf(results.items),
-			.clip = .{ .id = self.clip_id, .pages = pages.items, .more = at < self.clip_full.len, .path = self.clip_path, .time = self.clipTime(), .words = self.clip_words },
+			.clip = .{ .id = self.clip_id, .pages = pages.items, .more = at < self.clip_full.len, .path = self.clip_path, .time = self.clipTime(), .words = self.clip_words, .caption = try self.captionOf(arena) },
 			.history = self.history.items,
 			.place = self.place,
 		}, .{ .emit_null_optional_fields = false })});
@@ -2022,4 +2180,45 @@ test "launcher history moves a repeat to the end and keeps the newest hundred" {
 	for (0..history_max + 5) |i| pushHistory(allocator, &list, try std.fmt.bufPrint(&buf, "t{d}", .{i}));
 	try std.testing.expectEqual(@as(usize, history_max), list.items.len);
 	try std.testing.expectEqualStrings("t104", list.items[history_max - 1]);
+}
+
+test "a visit enters, goes back, steps through history and ends clean" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const allocator = arena.allocator();
+	const io = std.testing.io;
+
+	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
+	const self = try Launcher.create(allocator, io, &hub);
+	for ([_][]const u8{ "old", "new" }) |term| pushHistory(allocator, &self.history, term);
+
+	try std.testing.expect(self.recalls());
+	self.recall(1, -1);
+	try std.testing.expectEqualStrings("new", self.query);
+	self.recall(2, -1);
+	self.recall(3, -1);
+	try std.testing.expectEqualStrings("old", self.query);
+	self.recall(4, 1);
+	self.recall(5, 1);
+	try std.testing.expectEqualStrings("", self.query);
+	try std.testing.expectEqual(@as(?usize, null), self.history_at);
+
+	self.seek(6, "fire", null);
+	try std.testing.expect(!self.recalls());
+	self.recall(7, -1);
+	try std.testing.expectEqualStrings("fire", self.query);
+
+	self.pick(8, "group:appearance/wallpaper");
+	try std.testing.expectEqualStrings("", self.query);
+	try std.testing.expect(!self.recalls());
+	self.back(9);
+	try std.testing.expectEqualStrings("appearance", self.group);
+	self.seek(10, "x", null);
+	self.back(11);
+	try std.testing.expectEqualStrings("appearance", self.group);
+	try std.testing.expectEqual(@as(i64, 10), self.turn);
+
+	self.pick(12, "mode:emoji");
+	try std.testing.expectEqualStrings("emoji", self.forced);
+	try std.testing.expectEqualStrings("", self.group);
 }

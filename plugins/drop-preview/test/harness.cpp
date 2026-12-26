@@ -140,7 +140,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     HyprlandAPI::addLuaFunction(PHANDLE, "dptest", "state", luaState);
     HyprlandAPI::addLuaFunction(PHANDLE, "dptest", "move", luaMove);
     HyprlandAPI::addLuaFunction(PHANDLE, "dptest", "probe", luaProbe);
-    return {"dptest", "drop-preview test harness", "gabriel", "1.0"};
+    return {"dptest", "drop-preview test harness", "user", "1.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

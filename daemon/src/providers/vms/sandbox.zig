@@ -30,7 +30,7 @@ pub fn checkout(io: Io, allocator: Allocator, cwd: []const u8) !?[]const u8 {
 	while (at) |root| : (at = std.fs.path.dirname(root)) {
 		const hypr = try std.fs.path.join(allocator, &.{ root, "hypr", "hyprland.lua" });
 		defer allocator.free(hypr);
-		const shell = try std.fs.path.join(allocator, &.{ root, "shell", "shell.qml" });
+		const shell = try std.fs.path.join(allocator, &.{ root, "desktop", "shell", "Cargo.toml" });
 		defer allocator.free(shell);
 		if (proc.exists(io, hypr) and proc.exists(io, shell)) return root;
 	}
@@ -46,15 +46,15 @@ test "the checkout is the closest folder with the shell and the Hyprland config"
 	defer a.free(root);
 
 	try tmp.dir.createDirPath(io, "tree/hypr");
-	try tmp.dir.createDirPath(io, "tree/shell/ui");
+	try tmp.dir.createDirPath(io, "tree/desktop/shell/src");
 	try tmp.dir.writeFile(io, .{ .sub_path = "tree/hypr/hyprland.lua", .data = "" });
-	const inside = try std.fs.path.join(a, &.{ root, "tree", "shell", "ui" });
+	const inside = try std.fs.path.join(a, &.{ root, "tree", "desktop", "shell", "src" });
 	defer a.free(inside);
 	const tree = try std.fs.path.join(a, &.{ root, "tree" });
 	defer a.free(tree);
 
-	try std.testing.expect(try checkout(io, a, "shell/ui") == null);
-	try tmp.dir.writeFile(io, .{ .sub_path = "tree/shell/shell.qml", .data = "" });
+	try std.testing.expect(try checkout(io, a, "desktop/shell/src") == null);
+	try tmp.dir.writeFile(io, .{ .sub_path = "tree/desktop/shell/Cargo.toml", .data = "" });
 	try std.testing.expectEqualStrings(tree, (try checkout(io, a, inside)).?);
 	try std.testing.expectEqualStrings(tree, (try checkout(io, a, tree)).?);
 }

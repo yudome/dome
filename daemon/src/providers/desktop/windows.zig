@@ -11,6 +11,7 @@ const sleep = @import("../../lib/sys/sleep.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const launching = @import("../../services/launch.zig");
 const programs = @import("../../services/programs.zig");
+const iconsmod = @import("../../lib/desktop/icons.zig");
 
 const open_step_ms = 125;
 const open_checks = 48;
@@ -46,6 +47,7 @@ const Out = struct {
 	slot: i64,
 	version: i64,
 	focus: i64,
+	picture: []const u8,
 };
 
 pub const Windows = struct {
@@ -56,6 +58,7 @@ pub const Windows = struct {
 	scratch: std.heap.ArenaAllocator,
 	list: []Window = &.{},
 	query: []u8 = &.{},
+	icons: ?*iconsmod.Icons = null,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Windows {
 		const self = try allocator.create(Windows);
@@ -375,6 +378,7 @@ pub const Windows = struct {
 				.slot = window.slot,
 				.version = window.version,
 				.focus = window.focus,
+				.picture = if (self.icons) |icons| icons.lookup(window.app_id).path else "",
 			});
 		}
 

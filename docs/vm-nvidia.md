@@ -104,7 +104,7 @@ __EGL_EXTERNAL_PLATFORM_CONFIG_DIRS=/mnt/nvidia/share/egl/egl_external_platform.
 ```
 
 Without the second variable Qt reports `qt.qpa.wayland: EGL not available`,
-fails to create an RHI context, and Quickshell creates no layer surfaces. The
+fails to create an RHI context, and the shell creates no layer surfaces. The
 bar and wallpaper then stay black even though Hyprland and the guest GPU work.
 
 ## Lifecycle

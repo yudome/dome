@@ -9,10 +9,13 @@ const Io = std.Io;
 
 pub const manifest_keys = [_][]const u8{ "id", "kind", "version", "requires", "build", "provides" };
 const transition_keys = [_][]const u8{ "duration", "easing", "ink_at" };
+const shell_keys = [_][]const u8{ "at", "text" };
 const wallpaper_keys = [_][]const u8{ "engine", "command", "atlas", "title", "ink", "settle", "ease", "curve" };
 
 pub const Kind = enum { hypr, theme, shell, app, zsh, daemon, transition, wallpaper };
 pub const atlases = [_][]const u8{ "ascii8", "mono" };
+
+pub const Corner = enum { @"top-left", @"top-right", @"bottom-left", @"bottom-right" };
 
 pub const Wallpaper = struct {
 	id: []const u8,
@@ -44,6 +47,8 @@ pub const Manifest = struct {
 	settle_ms: ?i64 = null,
 	ease_ms: ?i64 = null,
 	curve: ?f64 = null,
+	at: Corner = .@"bottom-left",
+	text: []const u8 = "",
 };
 
 pub const default_easing: [4]f32 = .{ 0.25, 0.1, 0.25, 1.0 };
@@ -106,6 +111,7 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 		const extra: []const []const u8 = switch (kind) {
 			.transition => &transition_keys,
 			.wallpaper => &wallpaper_keys,
+			.shell => &shell_keys,
 			else => &.{},
 		};
 		for (extra) |key| {
@@ -119,6 +125,17 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 
 	const version = cfg.string("version", arena) orelse return reject(error.BadManifest, "version is missing");
 	if (version.len == 0) return reject(error.BadManifest, "version is empty");
+
+	if (kind == .shell) {
+		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return reject(error.BadManifest, "shell plugins take no build, provides or requires");
+
+		const text = cfg.string("text", arena) orelse "";
+		if (text.len == 0 or text.len > 200) return reject(error.BadManifest, "text must be 1..200 bytes");
+
+		const at = std.meta.stringToEnum(Corner, cfg.string("at", arena) orelse "bottom-left") orelse return reject(error.BadManifest, "at must be top-left, top-right, bottom-left or bottom-right");
+
+		return .{ .id = id, .kind = kind, .version = version, .build = "", .provides = &.{}, .hyprland = "", .at = at, .text = text };
+	}
 
 	if (kind == .wallpaper) {
 		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return reject(error.BadManifest, "wallpaper plugins take no build, provides or requires");

@@ -1500,13 +1500,14 @@ pub const Vms = struct {
 	fn guestThumb(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
 		const command =
 			guest.environment ++
-			"grim -t jpeg -q 80 /tmp/yudae-thumb.jpg >/dev/null 2>&1; base64 -w0 /tmp/yudae-thumb.jpg";
+			"timeout 3 grim -t jpeg -q 80 /tmp/yudae-thumb.jpg >/dev/null 2>&1; [ $? = 124 ] && exit 124; base64 -w0 /tmp/yudae-thumb.jpg";
 
 		var text: []const u8 = "";
 		var attempts: usize = 0;
 		while (attempts < 20) : (attempts += 1) {
 			const result = self.guestExec(vm.cid, &.{ "sh", "-lc", command }, allocator) catch null;
 			if (result) |value| {
+				if (value.code == 124) return error.ScreenshotFailed;
 				if (value.code == 0) {
 					const trimmed = std.mem.trim(u8, value.out, " \r\n");
 					if (trimmed.len > 0) {
@@ -1528,7 +1529,7 @@ pub const Vms = struct {
 	}
 
 	fn captureThumb(self: *Vms, vm: *Vm) void {
-		if (vm.tier == .off or vm.cid == 0) return;
+		if (vm.tier != .hot or vm.cid == 0) return;
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
@@ -1839,23 +1840,12 @@ pub const Vms = struct {
 		if (!validName(app)) return error.BadName;
 
 		const cid = self.cidOf(name) orelse return error.NotFound;
-		const repo = blk: {
-			const vm = try self.lockVm(name);
-			defer self.mutex.unlock(self.io);
-			break :blk try allocator.dupe(u8, self.repoOf(vm));
-		};
-		const entry = try std.fs.path.join(allocator, &.{ repo, "shell", try std.fmt.allocPrint(allocator, "app-{s}.qml", .{app}) });
-		const shell_app = proc.exists(self.io, entry);
-
 		const env =
 			"export XDG_RUNTIME_DIR=/run/user/1000; " ++
 			"export WAYLAND_DISPLAY=$(basename $(ls /run/user/1000/wayland-* 2>/dev/null | grep -v '\\.lock$' | head -1)); " ++
 			"export HYPRLAND_INSTANCE_SIGNATURE=$(for d in $(ls -t /run/user/1000/hypr); do [ -S /run/user/1000/hypr/$d/.socket.sock ] && echo $d && break; done); ";
 
-		const command = if (shell_app)
-			try std.fmt.allocPrint(allocator, "{s}export QML_IMPORT_PATH=\"$HOME/.local/lib/yudae/qml:{s}/shell/native/qml\"; setsid quickshell -p {s} >/tmp/quickshell-{s}.log 2>&1 &", .{ env, repo, entry, app })
-		else
-			try std.fmt.allocPrint(allocator, "{s}setsid {s} >/tmp/{s}.log 2>&1 &", .{ env, app, app });
+		const command = try std.fmt.allocPrint(allocator, "{s}setsid {s} >/tmp/{s}.log 2>&1 &", .{ env, app, app });
 
 		const result = self.guestExec(cid, &.{ "sh", "-lc", command }, allocator) catch return error.GuestUnreachable;
 		if (result.code != 0) return error.AppFailed;
@@ -1915,7 +1905,7 @@ pub const Vms = struct {
 			"launcher";
 
 		const command = try std.fmt.allocPrint(allocator, guest.environment ++
-			"hyprctl dispatch 'hl.dsp.global(\"quickshell:{s}\")'", .{glyph});
+			"hyprctl dispatch 'hl.dsp.event(\"dome-shell {s}\")'", .{glyph});
 
 		const result = try self.guestExec(cid, &.{ "sh", "-lc", command }, allocator);
 		if (result.code != 0) return error.UiFailed;

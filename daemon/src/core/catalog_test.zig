@@ -29,7 +29,6 @@ const ink = @import("../providers/wallpaper/ink.zig");
 const lockscreen = @import("../providers/wallpaper/lockscreen.zig");
 const bar = @import("../providers/desktop/bar.zig");
 const windows = @import("../providers/desktop/windows.zig");
-const supervisor = @import("../providers/system/supervisor.zig");
 const subscriptions = @import("../providers/agents/subscriptions.zig");
 const icons = @import("../providers/desktop/icons.zig");
 const launcher = @import("../providers/launcher/launcher.zig");
@@ -83,7 +82,6 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 	try appendProvider(&list, a, lockscreen.Lockscreen);
 	try appendProvider(&list, a, bar.Bar);
 	try appendProvider(&list, a, windows.Windows);
-	try appendProvider(&list, a, supervisor.Supervisor);
 	try appendProvider(&list, a, subscriptions.Subscriptions);
 	try appendProvider(&list, a, icons.Icons);
 	try appendProvider(&list, a, launcher.Launcher);

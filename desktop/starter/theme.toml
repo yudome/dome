@@ -1,0 +1,7 @@
+name = "mine"
+
+[color]
+accent = "#6ea8fe"
+
+[new.text]
+clock = { size = 28, weight = 600 }

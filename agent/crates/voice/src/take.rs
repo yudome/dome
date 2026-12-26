@@ -159,7 +159,7 @@ mod tests {
     fn long_speech_is_read_less_often_for_the_live_text() {
         let reads = |secs: f32| run(o(true), &[(secs, true)], false).0.len();
         let (short, long) = (reads(5.0), reads(23.0));
-        assert!((5..=8).contains(&short) && (10..=20).contains(&long), "{short} {long}");
+        assert!((8..=12).contains(&short) && (15..=25).contains(&long), "{short} {long}");
     }
 
     #[test]

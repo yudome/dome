@@ -115,6 +115,14 @@ pub fn rememberable(id: []const u8) bool {
 		std.mem.startsWith(u8, id, "file:");
 }
 
+/// Whether the launcher stays open after a row of this kind is chosen.
+pub fn stays(kind: []const u8) bool {
+	for ([_][]const u8{ "mode", "group", "wallpaper", "theme", "color", "font" }) |entry| {
+		if (std.mem.eql(u8, entry, kind)) return true;
+	}
+	return false;
+}
+
 pub fn displayMode(mode: []const u8) []const u8 {
 	if (mode.len == 0) return "apps";
 	return mode;
@@ -217,6 +225,7 @@ test "effective view picks forced mode, group page, prefix or home" {
 }
 
 test "catalogue lookups and filters" {
+	try std.testing.expect(stays("group") and stays("wallpaper") and !stays("app") and !stays("proc"));
 	try std.testing.expectEqualStrings("apps", parentOf("apps/x"));
 	try std.testing.expectEqualStrings("appearance", parentOf("appearance/theme"));
 	try std.testing.expect(groupOf("") == null);

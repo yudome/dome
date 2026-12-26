@@ -1,4 +1,4 @@
-// agent-cursor: streams the global mouse position to a FIFO for the quickshell widget.
+// agent-cursor: streams the global mouse position to a FIFO for the shell.
 //
 // The position is written as "<x> <y>\n" lines in global layout coordinates, matching
 // `hyprctl cursorpos`. Writes are best effort: the pipe is non blocking, so a slow reader

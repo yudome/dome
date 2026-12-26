@@ -1,0 +1,15 @@
+[package]
+name = "dome-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kit = { workspace = true }
+run = { workspace = true }
+source = { workspace = true }
+libc = "0.2"
+zeroize = "1"
+
+[build-dependencies]
+cc = "1"

@@ -4,7 +4,7 @@ local programs = require("session.programs")
 local apps = {
     -- { "foot", "foot --server" },
     { "ghostty", "sh -c 'systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user start app-com.mitchellh.ghostty.service'" },
-    { "quickshell", programs.quickshell },
+    { "dome-shell", programs.shell },
     { "polkit-gnome-au", "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1" },
 }
 

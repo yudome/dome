@@ -4,7 +4,7 @@ local trim = util.trim
 function run(root)
 	local function color_keys(root)
 		local keys = {}
-		for _, file in ipairs(os.files(path.join(root, "shell", "config", "*.toml"))) do
+		for _, file in ipairs(os.files(path.join(root, "settings", "*.toml"))) do
 			for name, hex in (io.readfile(file) or ""):gmatch('\n%s*(%w+)%s*=%s*"(#[%x]+)"') do
 				local size = #hex - 1
 				if size == 6 or size == 8 then
@@ -188,35 +188,6 @@ function run(root)
 		end
 		return "hypr plugin must provide a .so or .bin"
 	end
-	local function check_shell(plugin_dir)
-		local files = {}
-		for _, file in ipairs(os.files(path.join(plugin_dir, "**"))) do
-			if file:sub(-4) == ".qml" then
-				files[#files + 1] = file
-			end
-		end
-		if #files == 0 then
-			return "shell plugin has no QML"
-		end
-		local lint = os.getenv("QMLLINT") or "/usr/lib/qt6/bin/qmllint"
-		if not os.isfile(lint) then
-			return "qmllint is missing"
-		end
-		local imports = path.join(os.tmpdir(), "yudae-qml-" .. tostring(os.time()))
-		os.mkdir(imports)
-		os.ln(path.join(root, "shell"), path.join(imports, "qs"))
-		local quoted = {}
-		for _, file in ipairs(files) do
-			quoted[#quoted + 1] = "'" .. file .. "'"
-		end
-		local command = string.format("'%s' -I '%s' -I '%s' %s >/dev/null 2>&1; echo $?", lint, imports, plugin_dir, table.concat(quoted, " "))
-		local code = tonumber(trim(os.iorunv("sh", { "-c", command }) or ""))
-		os.rm(imports)
-		if code ~= 0 then
-			return code == 255 and "qmllint syntax error" or "qmllint failed"
-		end
-		return nil
-	end
 	local function check_zsh(data, out)
 		if trim(os.iorunv("sh", { "-c", "command -v zsh 2>/dev/null || true" }) or "") == "" then
 			return "zsh is missing"
@@ -319,8 +290,6 @@ function run(root)
 						bad = check_theme(plugin_dir, data, out)
 					elseif data.kind == "hypr" then
 						bad = check_hypr(plugin_dir, data)
-					elseif data.kind == "shell" then
-						bad = check_shell(plugin_dir)
 					elseif data.kind == "zsh" then
 						bad = check_zsh(data, out)
 					end

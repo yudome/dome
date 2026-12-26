@@ -3,7 +3,6 @@ const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
 const sock = @import("../lib/sys/sock.zig");
 const benchmod = @import("../bench/bench.zig");
-const bench_widgets = @import("../bench/widgets.zig");
 const bench_wallpaper = @import("../bench/wallpaper.zig");
 const sleep = @import("../lib/sys/sleep.zig");
 const environ = @import("../lib/sys/environ.zig");
@@ -268,7 +267,6 @@ pub fn findBench(name: []const u8) ?Bench {
 }
 
 pub fn bench(io: Io, args: []const []const u8) !void {
-	if (args.len > 2 and std.mem.eql(u8, args[2], "widgets")) return bench_widgets.run(io, args);
 	if (args.len > 2) {
 		if (findBench(args[2])) |entry| return entry.run(io, args[2..]);
 	}
@@ -786,93 +784,6 @@ fn diskMessage(allocator: Allocator, method: []const u8, rest: []const []const u
 fn oneOf(word: []const u8, list: []const []const u8) bool {
 	for (list) |item| if (std.mem.eql(u8, word, item)) return true;
 	return false;
-}
-
-fn appName(name: []const u8) bool {
-	if (name.len == 0 or name.len > 32) return false;
-	for (name) |c| {
-		if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-') return false;
-	}
-	return true;
-}
-
-test "app names stay inside shell/app-<name>.qml" {
-	try std.testing.expect(appName("vms"));
-	try std.testing.expect(appName("kit-gallery2"));
-	try std.testing.expect(!appName(""));
-	try std.testing.expect(!appName("../etc"));
-	try std.testing.expect(!appName("a\"b"));
-	try std.testing.expect(!appName("Disk"));
-}
-
-pub fn app(io: Io, args: []const []const u8) !void {
-	if (args.len < 4 or !std.mem.eql(u8, args[2], "open")) {
-		std.debug.print("usage: yudae app open <name> [--vm <vm>]\n", .{});
-		std.process.exit(2);
-	}
-
-	const name = args[3];
-	if (!appName(name)) {
-		std.debug.print("yudae: app names are lowercase letters, digits and dashes\n", .{});
-		std.process.exit(2);
-	}
-	var vm: []const u8 = "";
-	var index: usize = 4;
-	while (index < args.len) : (index += 1) {
-		if (std.mem.eql(u8, args[index], "--vm") and index + 1 < args.len) {
-			index += 1;
-			vm = args[index];
-		}
-	}
-
-	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
-	defer arena.deinit();
-	const allocator = arena.allocator();
-	const repo = proc.repo(io, allocator);
-	const class = try std.fmt.allocPrint(allocator, "com.yudae.{s}", .{name});
-
-	if (vm.len > 0) {
-		const view = try vmCall(allocator, "view", vm);
-		_ = roundTrip(io, allocator, view, true) catch {};
-	}
-
-	const listing = exec.run(io, allocator, &.{ "hyprctl", "clients", "-j" }) catch null;
-	if (listing) |result| {
-		defer result.deinit(allocator);
-		if (std.mem.indexOf(u8, result.out, class) != null) {
-			const focus = try std.fmt.allocPrint(allocator,
-				"function() for _,w in ipairs(hl.get_windows()) do if w.class == \"{s}\" then hl.dispatch(hl.dsp.focus({{window=w}})) return end end end",
-				.{class});
-			const reply = hypr.request(io, allocator, focus) catch null;
-			if (reply) |body| allocator.free(body);
-			return;
-		}
-	}
-
-	const entry = try std.fmt.allocPrint(allocator, "{s}/shell/app-{s}.qml", .{ repo, name });
-	if (!proc.exists(io, entry)) {
-		std.debug.print("yudae: no app {s}\n", .{name});
-		std.process.exit(2);
-	}
-	const import_path = try std.fmt.allocPrint(allocator, "QML_IMPORT_PATH={s}/.local/lib/yudae/qml:{s}/shell/native/qml", .{ proc.home(io, allocator), repo });
-
-	var argv: std.ArrayList([]const u8) = .empty;
-	try argv.append(allocator, "setsid");
-	try argv.append(allocator, "env");
-	try argv.append(allocator, import_path);
-	try argv.append(allocator, "QSG_RHI_BACKEND=opengl");
-	try argv.append(allocator, try std.fmt.allocPrint(allocator, "YUDAE_APP={s}", .{name}));
-	if (vm.len > 0) try argv.append(allocator, try std.fmt.allocPrint(allocator, "YUDAE_VM={s}", .{vm}));
-	try argv.append(allocator, "quickshell");
-	try argv.append(allocator, "-p");
-	try argv.append(allocator, entry);
-
-	_ = exec.spawn(io, .{
-		.argv = argv.items,
-		.stdin = .ignore,
-		.stdout = .ignore,
-		.stderr = .ignore,
-	}) catch return error.SpawnFailed;
 }
 
 pub fn spawnCheck(io: Io, args: []const []const u8) !void {

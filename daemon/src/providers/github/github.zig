@@ -36,6 +36,7 @@ const Out = struct {
 	avatar: []const u8,
 	total: i64,
 	fetched: i64,
+	updated: []const u8,
 	status: []const u8,
 	days: []DayOut,
 	grid: []const ?DayOut,
@@ -336,12 +337,17 @@ pub const Github = struct {
 		const grid = try contribGrid(arena, days.items, self.weeks, today);
 		const here = dayOn(days.items, today);
 
+		var stamp: [32]u8 = undefined;
+		var updated: Writer = .fixed(&stamp);
+		if (self.fetched > 0) try localtime.writeStamp(&updated, self.fetched, self.offset_ms, "MMM d h:mm AP");
+
 		const out = Out{
 			.levelInk = level_ink.items,
 			.login = self.login,
 			.avatar = self.avatar,
 			.total = self.total,
 			.fetched = self.fetched,
+			.updated = updated.buffered(),
 			.status = self.status,
 			.days = days.items,
 			.grid = grid,
@@ -590,13 +596,13 @@ test "contributions parse days and total" {
 test "login candidates come from email, remote and name" {
 	const allocator = std.testing.allocator;
 
-	const list = try loginCandidates(allocator, "eivordoudo2021@gmail.com", "yyyumeniku", "https://github.com/yumedots/dotfiles.git");
+	const list = try loginCandidates(allocator, "user@example.com", "user", "https://github.com/someone/dotfiles.git");
 	defer {
 		for (list) |item| allocator.free(item);
 		allocator.free(list);
 	}
 
 	try std.testing.expectEqual(@as(usize, 2), list.len);
-	try std.testing.expectEqualStrings("yumedots", list[0]);
-	try std.testing.expectEqualStrings("yyyumeniku", list[1]);
+	try std.testing.expectEqualStrings("someone", list[0]);
+	try std.testing.expectEqualStrings("user", list[1]);
 }

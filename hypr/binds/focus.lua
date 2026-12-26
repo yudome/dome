@@ -1,3 +1,5 @@
+local shell = require("lib.shell")
+
 local function switcherOpen()
     for _, layer in ipairs(hl.get_layers({ namespace = "launcher" })) do
         if layer.keyboard_interactivity == 1 then return true end
@@ -47,7 +49,7 @@ end
 local function step(direction)
     return function()
         if switcherOpen() then
-            hl.exec_cmd("qs ipc call shell windowsStep " .. direction)
+            hl.dispatch(shell("windows" .. direction:sub(1, 1):upper() .. direction:sub(2)))
             return
         end
 

@@ -1,0 +1,17 @@
+[package]
+name = "check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+syn = { version = "2", features = ["full", "visit"] }
+toml = { workspace = true }
+
+[dev-dependencies]
+kit = { workspace = true }
+run = { workspace = true, features = ["blame"] }

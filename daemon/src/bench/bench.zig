@@ -150,7 +150,7 @@ fn snapshot(io: Io, allocator: std.mem.Allocator) !Snapshot {
 
 	var shell_rss: i64 = 0;
 	for (processes) |*entry| {
-		if (std.mem.eql(u8, entry.name(), "quickshell")) shell_rss += entry.rss_kb;
+		if (std.mem.eql(u8, entry.name(), "dome-shell")) shell_rss += entry.rss_kb;
 	}
 
 	return .{ .processes = processes, .shell_rss = shell_rss };

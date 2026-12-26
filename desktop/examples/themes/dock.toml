@@ -1,0 +1,23 @@
+name = "dock"
+
+[color]
+surface = "#1c1a24"
+raised = "#2b2836"
+hover = "#393547"
+accent = "#c49bff"
+
+[radius]
+frame = 18
+
+[new.color]
+mail = "#5b8cff"
+music = "#ff6b8b"
+files = "#59c9a5"
+notes = "#f2b84b"
+web = "#7f7bff"
+
+[new.size]
+app = 48
+
+[new.text]
+letter = { size = 22, weight = 700 }

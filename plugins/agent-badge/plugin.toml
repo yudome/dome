@@ -1,4 +1,5 @@
 id = "agent-badge"
 kind = "shell"
 version = "1.0.0"
-provides = ["Entry.qml"]
+at = "bottom-left"
+text = "{agent}"

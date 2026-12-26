@@ -34,6 +34,8 @@ const Out = struct {
 	weekdays: []const []const u8,
 	rows: [][]const Cell,
 	meters: []const Meter,
+	hour: f64,
+	daylight: bool,
 };
 
 const Stamp = struct {
@@ -55,6 +57,8 @@ pub const Calendar = struct {
 	rows: i64 = 6,
 	birth_year: i64 = 0,
 	expectancy: i64 = 90,
+	day_start: f64 = 6,
+	day_end: f64 = 18,
 	icons: [4][]const u8 = .{ "", "", "", "" },
 	offset_ms: i64 = 0,
 	offset_at: i64 = 0,
@@ -116,6 +120,8 @@ pub const Calendar = struct {
 		self.rows = @max(1, cfg.int("calendarRows", 6));
 		self.birth_year = cfg.int("calendarBirthYear", 0);
 		self.expectancy = cfg.int("calendarLifeExpectancy", 90);
+		self.day_start = @floatFromInt(cfg.int("calendarDialDayStart", 6));
+		self.day_end = @floatFromInt(cfg.int("calendarDialDayEnd", 18));
 
 		const keys = [_][]const u8{ "calendarIconDay", "calendarIconMonth", "calendarIconYear", "calendarIconLife" };
 
@@ -187,7 +193,11 @@ pub const Calendar = struct {
 		const now = today(self.io, self.offset_ms);
 		const cursor = fmt.dateFromDay(self.cursor);
 
+		const hour = hourOf(now.seconds);
+
 		const out = Out{
+			.hour = hour,
+			.daylight = hour >= self.day_start and hour < self.day_end,
 			.month = month_names[@intCast(fmt.clampi(cursor.month - 1, 0, 11))],
 			.year = try std.fmt.allocPrint(arena, "{d}", .{cursor.year}),
 			.weekdays = try weekdays(arena, self.week_start),
@@ -299,6 +309,10 @@ fn meterRows(arena: Allocator, now: Stamp, birth_year: i64, expectancy: i64, ico
 	return out;
 }
 
+fn hourOf(seconds: i64) f64 {
+	return @as(f64, @floatFromInt(@divFloor(seconds, 60))) / 60;
+}
+
 fn percent(value: f64) i64 {
 	return @intFromFloat(@round(@min(@max(value, 0), 1) * 100));
 }
@@ -357,6 +371,8 @@ test "meters follow the clock" {
 	};
 
 	const rows = try meterRows(arena.allocator(), stamp, 0, 90, icons);
+
+	try std.testing.expectEqual(@as(f64, 15.5), hourOf(stamp.seconds + 59));
 
 	try std.testing.expectEqual(@as(usize, 3), rows.len);
 	try std.testing.expectEqualStrings("DAY", rows[0].label);

@@ -3,10 +3,13 @@ const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const busmod = @import("../../lib/desktop/bus.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const http = @import("../../lib/net/http.zig");
+const paths = @import("../../lib/sys/paths.zig");
+const net = @import("../../services/fetch.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
-const exec = @import("../../lib/sys/exec.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -28,6 +31,7 @@ const Out = struct {
 	artist: []const u8,
 	album: []const u8,
 	art: []const u8,
+	picture: []const u8,
 	elapsed: []const u8,
 	total: []const u8,
 	percent: f64,
@@ -49,6 +53,10 @@ pub const Media = struct {
 	artist: []u8 = &.{},
 	album: []u8 = &.{},
 	art: []u8 = &.{},
+	picture: []u8 = &.{},
+	shown: []u8 = &.{},
+	cached: bool = false,
+	http: ?*http.Client = null,
 	length_us: i64 = 0,
 	position_us: i64 = 0,
 	signature: []u8 = &.{},
@@ -186,6 +194,39 @@ pub const Media = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
+		self.findPicture(arena.allocator(), snapshot.art);
+	}
+
+	fn findPicture(self: *Media, arena: Allocator, art: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		const known = std.mem.eql(u8, self.shown, art);
+		const old: ?[]const u8 = if (self.cached) arena.dupe(u8, self.picture) catch null else null;
+		self.mutex.unlock(self.io);
+
+		if (known) return;
+
+		const remote = std.ascii.startsWithIgnoreCase(art, "https://") or std.ascii.startsWithIgnoreCase(art, "http://");
+		const found = if (remote) self.fetchPicture(arena, art) else localPicture(arena, art);
+
+		self.mutex.lockUncancelable(self.io);
+		setStr(self.allocator, &self.shown, art) catch {};
+		setStr(self.allocator, &self.picture, found) catch {};
+		self.cached = remote and found.len > 0;
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+
+		if (old) |path| {
+			if (!std.mem.eql(u8, path, found)) std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
+		}
+	}
+
+	fn fetchPicture(self: *Media, arena: Allocator, url: []const u8) []const u8 {
+		const client = self.http orelse return "";
+		const rel = std.fmt.allocPrint(arena, "media/{x:0>16}", .{std.hash.Wyhash.hash(0, url)}) catch return "";
+		const path = paths.cacheFile(self.io, arena, rel);
+
+		return (net.download(client, arena, url, path, std.time.ms_per_day, net.default_timeout_ms) catch null) orelse "";
 	}
 
 	fn names(self: *Media, arena: Allocator) []const [:0]const u8 {
@@ -314,6 +355,7 @@ pub const Media = struct {
 			.artist = self.artist,
 			.album = self.album,
 			.art = self.art,
+			.picture = self.picture,
 			.elapsed = timeText(arena, seconds),
 			.total = timeText(arena, length),
 			.percent = if (self.length_us > 0) 100.0 * @as(f64, @floatFromInt(at)) / @as(f64, @floatFromInt(self.length_us)) else 0,
@@ -324,6 +366,13 @@ pub const Media = struct {
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 };
+
+fn localPicture(arena: Allocator, art: []const u8) []const u8 {
+	if (std.mem.startsWith(u8, art, "/")) return art;
+	if (!std.ascii.startsWithIgnoreCase(art, "file:///")) return "";
+
+	return std.Uri.percentDecodeInPlace(arena.dupe(u8, art["file://".len..]) catch return "");
+}
 
 fn actionMethod(what: []const u8) ?[*:0]const u8 {
 	if (std.mem.eql(u8, what, "playPause")) return "PlayPause";
@@ -388,6 +437,18 @@ test "call routes media actions and rejects unknown methods" {
 	}
 
 	try std.testing.expectError(error.UnknownMethod, media.call("stop", .{ .object = .empty }, allocator));
+}
+
+test "a local picture is a plain path and anything else is none" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+
+	const inner = arena.allocator();
+
+	try std.testing.expectEqualStrings("/tmp/a b.png", localPicture(inner, "file:///tmp/a%20b.png"));
+	try std.testing.expectEqualStrings("/tmp/a%20b.png", localPicture(inner, "/tmp/a%20b.png"));
+	try std.testing.expectEqualStrings("", localPicture(inner, "data:image/png;base64,AA=="));
+	try std.testing.expectEqualStrings("", localPicture(inner, ""));
 }
 
 const Fake = struct {
@@ -458,7 +519,7 @@ test "a player on the bus is read and controlled over one connection" {
 		if (hub.last_body) |body| allocator.free(body);
 		allocator.free(hub.last_spans);
 		media.scratch.deinit();
-		for ([_][]u8{ media.name, media.title, media.artist, media.album, media.art, media.signature }) |text| allocator.free(text);
+		for ([_][]u8{ media.name, media.title, media.artist, media.album, media.art, media.signature, media.shown, media.picture }) |text| allocator.free(text);
 		allocator.destroy(media);
 	}
 

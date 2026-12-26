@@ -1,8 +1,0 @@
-{
-  "name": "media",
-  "daemon": "media",
-  "widget": "MediaStat",
-  "panel": "MediaControl",
-  "glyph": "app",
-  "description": "Now playing and player controls"
-}

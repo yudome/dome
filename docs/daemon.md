@@ -5,13 +5,13 @@
 ## State flow
 
 ```
-providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
+providers -> hub.snapshot() -> unix socket -> desktop/source -> the shell
 ```
 
 - Each provider renders one key of the snapshot.
 - `hub.publish()` coalesces a burst of events into one render (16ms gap) and drops a render identical to the last one.
 - The IPC server sends the full snapshot to every client, one JSON object per line, unless the client asked for deltas.
-- Deltas: `{"sync":true,"delta":true}` answers with the last published body, then every publish sends `{"rev":R,"ts":T,"t":"delta","base":B,...}` carrying only the providers whose render changed since revision `B`. A client whose revision is not `B` sends the same sync again. `services/Yudae.qml` keeps one property per provider (`parts`), so a delta only wakes the bindings of what changed. The shell used to parse the full ~150KB snapshot several times a second; a delta is usually 1-10KB.
+- Deltas: `{"sync":true,"delta":true}` answers with the last published body, then every publish sends `{"rev":R,"ts":T,"t":"delta","base":B,...}` carrying only the providers whose render changed since revision `B`. A client whose revision is not `B` sends the same sync again. `desktop/source` keeps one value per provider, so a delta only touches what changed. The shell used to parse the full ~150KB snapshot several times a second; a delta is usually 1-10KB.
 - `sync` asks for a snapshot after the commands in the same connection, so a caller always sees its own write.
 
 ## IPC messages
@@ -29,11 +29,11 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 - `src/headless.zig`, `src/tests.zig`, `src/build_index.zig`, `src/theme_cover.zig` - the other entry points; they stay at the root because Zig only imports files under the root file's folder.
 - `src/core/` - `hub.zig` (snapshot render, revision, publish coalescing) and `ipc.zig` (socket server, clients, broadcast; takes the hub as a small `Snapshots` interface).
 - `src/cli/` - `cli.zig` (`state`, `doctor`, `bench`, `parity`, `call`, `vm`) and `human.zig`. Imports no providers.
-- `src/tools/` - `mem.zig` (`yudae mem`: memory and CPU of quickshell, Hyprland and yudaemond, budgets, leak and blame runs, docs/perf.md) and `parity.zig`.
+- `src/tools/` - `mem.zig` (`yudae mem`: memory and CPU of the shell, Hyprland and yudaemond, budgets, leak and blame runs, docs/perf.md) and `parity.zig`.
 - `src/bench/` - the bench runs.
 - `src/engines/terminal/` - `engine.zig` (the terminal wallpaper engine; plugin lookup comes through a hook) and `grid.zig` (the wire codec the cli and providers use).
 - `src/lib/` - code used twice, grouped: `sys/`, `text/`, `config/`, `net/`, `desktop/`, `media/`, `fs/`. Imports only `lib/`.
-- `src/lib/sys/paths.zig` - `stateDir`/`stateFile` under `$XDG_STATE_HOME/yudae`, `cacheDir`/`cacheFile` under `$XDG_CACHE_HOME/yudae`; `shell/services/Paths.qml` mirrors both for QML. State survives a restart: `settings.lua` (the applied wallpaper and its folder, written by `wallpaper.save`), `agent-name`, `wallpaper-videos.json`, `weather/place`, `launcher/{entries,history,position}.txt`, `marks`, `plugins.toml`, `theme.toml`, `build/`, `hypr/{plugins.lua,display.lua,versions.json}`. Cache is rebuilt on demand: `settings.json`, `launcher/usage.txt` and its clip files, `files.idx`, `bar-ink.json`, `claude-plan.json`, `github/`, `weather/current.json`, `tailscale/`, `launcher-index-src/`, `disk.bin`, `nvidia-share/`, `wallpaper/` thumbnails, `scene-<id>.png`.
+- `src/lib/sys/paths.zig` - `stateDir`/`stateFile` under `$XDG_STATE_HOME/yudae`, `cacheDir`/`cacheFile` under `$XDG_CACHE_HOME/yudae`; State survives a restart: `settings.lua` (the applied wallpaper and its folder, written by `wallpaper.save`), `agent-name`, `wallpaper-videos.json`, `weather/place`, `launcher/{entries,history,position}.txt`, `marks`, `plugins.toml`, `theme.toml`, `build/`, `hypr/{plugins.lua,display.lua,versions.json}`. Cache is rebuilt on demand: `settings.json`, `launcher/usage.txt` and its clip files, `files.idx`, `bar-ink.json`, `claude-plan.json`, `github/`, `weather/current.json`, `tailscale/`, `launcher-index-src/`, `disk.bin`, `nvidia-share/`, `wallpaper/` thumbnails, `scene-<id>.png`.
 - `src/services/` - machinery providers share: `loop`, `settings`, `fetch`, `persist`, `jobs`, `usage`. Imports only `lib/`.
 - `src/providers/<feature>/` - one folder per feature (`agents`, `desktop`, `system`, `network`, `weather`, `github`, `launcher`, `plugins`, `vms`, `disk`, `files`, `wallpaper`, `settings`); one job per file. Providers import `lib/` and `services/`, and other providers only through a hook passed at start (wired in `main.zig`).
 
@@ -49,9 +49,9 @@ Menus are the `groups` table in `providers/launcher/launcher.zig`: an id is a pa
 
 ## Settings
 
-Every settings category is one file under `shell/config/`. Adding a setting means adding a line to that category's file; a key needs no registration, its type comes from its value. A trailing comment documents it: `# 4..30` is the range, `# icon | text` the choices. All font glyphs live in `icons.toml`.
+Every settings category is one file under `settings/`. Adding a setting means adding a line to that category's file; a key needs no registration, its type comes from its value. A trailing comment documents it: `# 4..30` is the range, `# icon | text` the choices. All font glyphs live in `icons.toml`.
 
-The files under `shell/config/` stay the only store. Edits are one line each, keeping indent, trailing comment and file order; the result is parsed before the atomic write, so a bad edit never lands.
+The files under `settings/` stay the only store. Edits are one line each, keeping indent, trailing comment and file order; the result is parsed before the atomic write, so a bad edit never lands.
 
 - `settings.get {key?}` returns one value, or the whole flattened map without a key.
 - `settings.set {key, value}` finds the category file that owns the key, writes one line there and then the keys that copy or derive from it, in that file or another: `# same as <key>`, and arithmetic or `a ? b : c` comments that name the changed key (`notifyWidth` follows `notifyScale`, `barBorderWidth` follows `barFloating`). The value must have the key's current type: string, bool, integer (a whole float is accepted) or float (an integer is written as `N.0`). Non-ASCII text is written as `\uXXXX` / `\UXXXXXXXX`. Errors: `UnknownKey`, `WrongType`, `Unsupported` (arrays and tables), `NoKey`, `NoValue`.
@@ -78,10 +78,10 @@ yudaemond draws the wallpaper itself; there is no awww. `src/c/wallrender.c` run
 
 ## Terminal wallpapers
 
-A `wallpaper` plugin (docs/plugins.md) is a terminal program. `src/engines/terminal/engine.zig` runs it and Quickshell only draws:
+A `wallpaper` plugin (docs/plugins.md) is a terminal program. `src/engines/terminal/engine.zig` runs it and the shell only draws:
 
 ```
-plugin program --PTY--> libghostty-vt (src/c/term.c) --> cell grid --grid socket--> GridSource (shell/native)
+plugin program --PTY--> libghostty-vt (src/c/term.c) --> cell grid --grid socket--> desktop/shell/src/wall.rs
 ```
 
 - Spawn: `forkpty`, argv from the manifest, cwd the plugin folder, the parent's environment plus `TERM`, `COLORTERM`, `COLUMNS`, `LINES`; every other fd closed, `PDEATHSIG`. The grid is sized from the focused output's logical size in 10x20 cells and shared by every output and the lock; presenters letterbox.
@@ -214,9 +214,9 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 
 `providers/lupa/lupa.zig` is a bridge to `agentd` (`agent/README.md`) and holds no model, speech or tool logic. Nothing connects at start: the first `open`, `send` or `listen` dials `$XDG_RUNTIME_DIR/dome/agent.sock`, which starts `agentd` through its systemd socket. When the agent exits after its idle time the bridge stays closed until the next use.
 
-- `lupa.shelf {tab, query?}` answers `rows` for `memory` or `history` (`shelf.zig` words them), and `lupa.usage {days}` the `total`, `bars` (one per day, or per hour for a single day) and `models` with the most tokens first. Only the terminal UI (`lupa`, `agent/crates/lupa`) shows them. `memory.pin`, `memory.correct` and `memory.forget` act on a row; forgetting a request also removes the actions, usage and learned steps that came only from it. `memoryKeepDays` in `shell/config/lupa.toml` drops old history, never pinned records or preferences.
+- `lupa.shelf {tab, query?}` answers `rows` for `memory` or `history` (`shelf.zig` words them), and `lupa.usage {days}` the `total`, `bars` (one per day, or per hour for a single day) and `models` with the most tokens first. Only the terminal UI (`lupa`, `agent/crates/lupa`) shows them. `memory.pin`, `memory.correct` and `memory.forget` act on a row; forgetting a request also removes the actions, usage and learned steps that came only from it. `memoryKeepDays` in `settings/lupa.toml` drops old history, never pinned records or preferences.
 - `lupa.open`, `lupa.send {text, source?, private?}` (`shell` or `voice`; while a question waits, a short yes or no, the name of a choice or the text it asks for answers it, and anything else declines it and is sent; a private message is answered by a local model or not at all), `lupa.plan {do}` (`in` opens the ChatGPT sign-in page, `out` stops waiting or signs out, `usage` opens the usage page; the state is `plan` in the snapshot), `lupa.listen {mode}` (`start` ends on silence, `hold` ends on `stop`, `toggle`, `keep` drops the recording and leaves the text to the user), `lupa.confirm {id, yes, text?}` (`text` is the picked label or the typed answer), `lupa.retry` (sends the last failed message again), `lupa.place {x, y}` (keeps where the user moved it), `lupa.over {on}` (the mouse is on Lupa, so Hyprland lets go of Super and drag), `lupa.stop`. All hidden from the visible catalogue, so the agent cannot drive itself.
-- `lupa.look {scheme?, bubble?}` is visible: it changes the colours of the face (16 schemes) and of the bubbles (`white` unless asked). `look.zig` holds every colour; the choice is kept as `lupaScheme` and `lupaBubble` in `shell/config/lupa.toml`.
+- `lupa.look {scheme?, bubble?}` is visible: it changes the colours of the face (16 schemes) and of the bubbles (`white` unless asked). `look.zig` holds every colour; the choice is kept as `lupaScheme` and `lupaBubble` in `settings/lupa.toml`.
 - Snapshot `lupa`: `running`, `state`, `busy`, `level`, `paused`, `heard` (what was understood so far), `session`, `status`, `failure`, `draft`, `last` (the last message, Up in the empty field brings it back), `confirm` (`id`, `text`, `want`: `yes`, `pick` or `fill`, `box` beside its `target`, and the choices split in `placed` and `loose`; null for a question asked from the terminal, which answers it itself), `plan`, `steps` (what the open turn is doing), `control` (Lupa is moving the mouse or typing), `microphone`, `bubble` (a reply or, with `guide`, a teaching step: `text`, `box`, `target` and a stroke `to`), `marks` (what to outline on the screen), `face` (`idle`, `listening`, `thinking`, `working`, `controlling`, `blocked`, `done` for 2.6 s, `error` for 9 s), `bar` (the same, or the harness state while Lupa is idle), `line` (the words of the pill), `retry`, `look` (the colours), `place` (where the user moved it, or null) and the last 20 `turns` (`id`, `from`, `text`, `reply`, `end`). `end` is empty while the turn runs, then `completed`, `cancelled`, `timed_out`, `refused`, `partial` or `failed`.
 - `launcher.clipboard` reads the clipboard as text. It always asks, and refuses what a password manager marked. `apps.launch {exact}` opens an app only when the name fits exactly one.
 - `launcher.copied` says when something was last copied and how many characters it has, never what it is. `files.contains {path, text}` says whether a text file holds a text, ignoring quote marks, and nothing else about it. `files.changed {path, keep?}` keeps a copy of a text file in memory (8 files, 512 KiB each) and later says which lines differ from it, 10 a side. `files.read {path}` gives the first 8 KB of a text file, whole lines, and how many lines are left (`more`); it only reads ordinary files under the home folder, `/mnt`, `/media`, `/run/media` and `/tmp`, nothing with a dot name in its path. None of them asks, and private paths are refused.
@@ -232,7 +232,7 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 - A spoken turn listens for "stop" while it runs. A question asked by a spoken turn takes "yes" or "no"; when it deletes, erases, wipes, destroys, empties, kills or powers off, "yes" must come with that word. English and Spanish, `lib/text/spoken.zig`.
 - Worker protocol, JSON lines: in `start`, `pause`, `resume`, `stop`, `cancel`, `file`; out `listening`, `paused`, `reading`, `level`, `partial`, `final`, `ended`, `error`. Exactly one of `final`, `ended` or `error` closes an id.
 - `pw-record` delivers 16 kHz mono, so PipeWire resamples; it is reopened when a device goes away. Long speech is read in parts cut at pauses, so memory stays bounded. WAV at 16 kHz mono needs nothing else; other files need `ffmpeg`.
-- Settings: `shell/config/speech.toml`.
+- Settings: `settings/speech.toml`.
 
 ## File search
 

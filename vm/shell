@@ -5,26 +5,19 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/1000}
 export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-1}
 export HYPRLAND_INSTANCE_SIGNATURE=${HYPRLAND_INSTANCE_SIGNATURE:-$(ls "$XDG_RUNTIME_DIR/hypr" | head -1)}
-export QSG_RHI_BACKEND=${QSG_RHI_BACKEND:-opengl}
-export QML_IMPORT_PATH="$HOME/.local/lib/yudae/qml:$ROOT/shell/native/qml"
-
-entry="$ROOT/shell/shell.qml"
-if systemd-detect-virt -q --vm && [ -f "$ROOT/shell/shell-guest.qml" ]; then
-	entry="$ROOT/shell/shell-guest.qml"
-fi
 
 case "${1:-}" in
 	restart)
-		pkill -x quickshell 2>/dev/null || true
+		pkill -x dome-shell 2>/dev/null || true
 		sleep 0.4
-		setsid quickshell -p "$entry" >>/tmp/quickshell.log 2>&1 &
+		setsid "$ROOT/build/bin/dome-shell" >>/tmp/dome-shell.log 2>&1 &
 		;;
 	wait)
 		for _ in $(seq 1 80); do
-			hyprctl layers 2>/dev/null | grep -q quickshell && exit 0
+			hyprctl layers 2>/dev/null | grep -q 'namespace: bar,' && exit 0
 			sleep 0.25
 		done
-		echo "quickshell did not map" >&2
+		echo "dome-shell did not map" >&2
 		exit 1
 		;;
 	*)

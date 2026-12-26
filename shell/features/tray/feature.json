@@ -1,7 +1,0 @@
-{
-  "name": "tray",
-  "daemon": "tray",
-  "widget": "Tray",
-  "glyph": "tray",
-  "description": "Status icons of running apps"
-}

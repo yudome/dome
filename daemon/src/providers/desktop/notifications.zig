@@ -4,6 +4,8 @@ const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const hook = @import("../../lib/sys/hook.zig");
 const Settings = @import("../../services/settings.zig").Settings;
+const iconsmod = @import("../../lib/desktop/icons.zig");
+const markup = @import("../../lib/text/markup.zig");
 const png = @import("../../lib/media/png.zig");
 const proc = @import("../../lib/sys/proc.zig");
 
@@ -61,6 +63,9 @@ const RowOut = struct {
 	timeout: i32,
 	gone: bool,
 	actions: []const ActionOut,
+	picture: []const u8,
+	headline: []const u8,
+	message: []const markup.Run,
 };
 
 const Out = struct {
@@ -82,6 +87,7 @@ const Row = struct {
 	urgent: bool,
 	timeout: i32,
 	gone: bool = false,
+	picture: []u8 = &.{},
 	actions: []ActionOut,
 	action: ?hook.Hook = null,
 	own_image: bool = true,
@@ -99,6 +105,7 @@ pub const Notifications = struct {
 	last: u32 = 0,
 	history: usize = 50,
 	runtime: []const u8,
+	resolver: ?*iconsmod.Icons = null,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Notifications {
 		const self = try allocator.create(Notifications);
@@ -233,6 +240,7 @@ pub const Notifications = struct {
 			.pid = note.pid,
 			.urgent = note.urgency == 2,
 			.timeout = note.timeout,
+			.picture = self.pictureOf(image, text(note.icon), harness orelse text(note.desktop), text(note.app), note.pid),
 			.actions = actions.toOwnedSlice(a) catch return id,
 		};
 
@@ -249,6 +257,27 @@ pub const Notifications = struct {
 		self.last = id;
 
 		return id;
+	}
+
+	/// The file to draw: the picture it sent, then its icon, then its app's icon.
+	fn pictureOf(self: *Notifications, image: []const u8, icon: []const u8, desktop: []const u8, app: []const u8, pid: i32) []u8 {
+		const found = found: {
+			for ([_][]const u8{ image, icon }) |name| {
+				const path = if (std.mem.startsWith(u8, name, "file://")) name["file://".len..] else name;
+				if (std.mem.startsWith(u8, path, "/")) break :found path;
+			}
+
+			const resolver = self.resolver orelse break :found "";
+			for ([_][]const u8{ image, desktop, icon, app }) |name| {
+				if (name.len == 0) continue;
+				const path = resolver.lookup(name).path;
+				if (path.len > 0) break :found path;
+			}
+
+			break :found if (pid > 0) resolver.lookupPid(pid).path else "";
+		};
+
+		return self.allocator.dupe(u8, found) catch &.{};
 	}
 
 	fn imageOf(self: *Notifications, id: u32, note: *const Note) []u8 {
@@ -291,6 +320,7 @@ pub const Notifications = struct {
 		a.free(row.image);
 		a.free(row.icon);
 		a.free(row.desktop);
+		a.free(row.picture);
 
 		for (row.actions) |action| {
 			a.free(action.key);
@@ -341,6 +371,7 @@ pub const Notifications = struct {
 			.pid = 0,
 			.urgent = false,
 			.timeout = timeout,
+			.picture = self.pictureOf(image, "", "", app, 0),
 			.actions = actions,
 			.action = action,
 			.own_image = false,
@@ -423,6 +454,9 @@ pub const Notifications = struct {
 				.timeout = row.timeout,
 				.gone = row.gone,
 				.actions = row.actions,
+				.picture = row.picture,
+				.headline = if (row.summary.len > 0) row.summary else row.app,
+				.message = try markup.parse(arena, if (row.body.len > 0) row.body else row.app),
 			};
 		}
 
@@ -474,6 +508,7 @@ test "a kinded notice renders its kind" {
 	try std.testing.expect(std.mem.indexOf(u8, body, "\"appName\":\"opencode\"") != null);
 	try std.testing.expect(std.mem.indexOf(u8, body, "\"summary\":\"Agent created a VM\"") != null);
 	try std.testing.expect(std.mem.indexOf(u8, body, "\"body\":\"demo\"") != null);
+	try std.testing.expect(std.mem.indexOf(u8, body, "\"message\":[{\"text\":\"demo\"") != null);
 }
 
 test "an internal default action runs on invoke and leaves the borrowed image alone" {

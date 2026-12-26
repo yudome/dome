@@ -12,7 +12,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x quickshell >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null",
       "timeout": 60000
     },
     {
@@ -107,7 +107,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -f '[s]hell-guest.qml' >/dev/null",
+      "until": "exec:pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
       "timeout": 60000
     },
     {
@@ -121,7 +121,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -f '[s]hell/greeter.qml' >/dev/null",
+      "until": "exec:pgrep -f '[d]ome-shell greeter' >/dev/null",
       "timeout": 60000
     },
     {

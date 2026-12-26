@@ -38,7 +38,6 @@ const bar = @import("providers/desktop/bar.zig");
 const launcher = @import("providers/launcher/launcher.zig");
 const icons = @import("providers/desktop/icons.zig");
 const subscriptions = @import("providers/agents/subscriptions.zig");
-const supervisor = @import("providers/system/supervisor.zig");
 const windows = @import("providers/desktop/windows.zig");
 const media = @import("providers/desktop/media.zig");
 const calendar = @import("providers/desktop/calendar.zig");
@@ -110,7 +109,7 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 	}
 
 	if (json.field(value, "launcher")) |launcher_cmd| {
-		if (context.control.activateAppearance(json.textAt(launcher_cmd, "activate"))) return;
+		for ([_][]const u8{ "activate", "pick" }) |name| if (context.control.activateAppearance(json.textAt(launcher_cmd, name))) return;
 	}
 
 	context.hub.command(value);
@@ -255,6 +254,11 @@ fn launcherProcs(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const lau
 	return out;
 }
 
+fn launcherHush(ctx: *anyopaque) void {
+	const source: *speech.Speech = @ptrCast(@alignCast(ctx));
+	source.hushLauncher();
+}
+
 fn launcherAwake(ctx: *anyopaque) bool {
 	const source: *system.System = @ptrCast(@alignCast(ctx));
 	return source.awakeOn();
@@ -331,14 +335,13 @@ const verbs = [_]Verb{
 	.{ .name = "restart", .run = cli.restart },
 	.{ .name = "state", .run = cli.state },
 	.{ .name = "doctor", .run = cli.doctor },
-	.{ .name = "bench", .run = cli.bench, .hint = " [widgets|disk|files|wallpaper]" },
+	.{ .name = "bench", .run = cli.bench, .hint = " [disk|files|wallpaper]" },
 	.{ .name = "mem", .run = memVerb, .hint = " [check|leak|blame|cpu]" },
 	.{ .name = "parity", .run = @import("tools/parity.zig").run },
 	.{ .name = "call", .run = cli.call },
 	.{ .name = "plugin", .run = cli.plugin },
 	.{ .name = "vm", .run = cli.virtualMachines },
 	.{ .name = "open", .run = cli.open },
-	.{ .name = "app", .run = cli.app },
 	.{ .name = "disk", .run = cli.disk },
 	.{ .name = "settings", .run = cli.settings },
 	.{ .name = "bar", .run = cli.settings },
@@ -489,7 +492,8 @@ fn run(io: std.Io) !void {
 	const workspaces_provider = try workspaces.Workspaces.create(allocator, io, hub);
 	try hub.add(workspaces_provider.provider());
 
-	const tray_provider = try tray.Tray.create(allocator, io, hub);
+	const icon_resolver = try iconsmod.Icons.create(allocator, io);
+	const tray_provider = try tray.Tray.create(allocator, io, hub, icon_resolver);
 	try hub.add(tray_provider.provider());
 
 	const github_provider = try github.Github.create(allocator, io, hub, client);
@@ -502,6 +506,8 @@ fn run(io: std.Io) !void {
 	try hub.add(weather_provider.provider());
 
 	const system_provider = try system.System.create(allocator, io, hub, .{ .ctx = opencode_provider, .run = opencodeWorking });
+	system_provider.resolver = icon_resolver;
+	notify_provider.resolver = icon_resolver;
 	system_provider.attachNotifications(.{ .ctx = notify_provider, .run = notifyPost });
 	try hub.add(system_provider.provider());
 
@@ -527,7 +533,6 @@ fn run(io: std.Io) !void {
 	weather_provider.attachNetwork(.{ .ctx = network_provider, .online = networkOnline });
 	try hub.add(network_provider.provider());
 
-	const icon_resolver = try iconsmod.Icons.create(allocator, io);
 	const audio_provider = try audio.Audio.create(allocator, io, hub, icon_resolver);
 	try hub.add(audio_provider.provider());
 
@@ -554,6 +559,7 @@ fn run(io: std.Io) !void {
 	lockscreen_provider.wallpaper = wallpaper_provider;
 	lockscreen_provider.stills = stills_store;
 	lockscreen_provider.terminal = terminal_engine;
+	lockscreen_provider.awake = .{ .ctx = system_provider, .wanted = system.System.awakeThunk };
 	terminal_engine.onSnapshot(.{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.snapshotThunk });
 	const refresh_lock: stills.Hook = .{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.refreshThunk };
 	ink_provider.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
@@ -566,11 +572,10 @@ fn run(io: std.Io) !void {
 
 
 	const windows_provider = try windows.Windows.create(allocator, io, hub);
+	windows_provider.icons = icon_resolver;
 	apps_provider.onLaunch(.{ .ctx = windows_provider, .run = launcherLaunch });
 	try hub.add(windows_provider.provider());
 
-	const supervisor_provider = try supervisor.Supervisor.create(allocator, io, hub);
-	try hub.add(supervisor_provider.provider());
 
 	const claude_provider = try claude.Claude.create(allocator, io, client);
 	const subscriptions_provider = try subscriptions.Subscriptions.create(allocator, io, hub, opencode_provider, codex_provider, claude_provider);
@@ -584,6 +589,7 @@ fn run(io: std.Io) !void {
 	try hub.add(launcher_provider.provider());
 
 	const media_provider = try media.Media.create(allocator, io, hub);
+	media_provider.http = client;
 	try hub.add(media_provider.provider());
 
 	const calendar_provider = try calendar.Calendar.create(allocator, io, hub);
@@ -718,6 +724,8 @@ fn run(io: std.Io) !void {
 		.focus = .{ .ctx = windows_provider, .run = launcherFocus },
 		.procs = .{ .ctx = system_provider, .run = launcherProcs },
 		.awake = .{ .ctx = system_provider, .run = launcherAwake },
+		.icons = icon_resolver,
+		.hush = .{ .ctx = speech_provider, .run = launcherHush },
 		.keep = .{ .ctx = system_provider, .run = launcherKeep },
 		.pictures = .{ .ctx = wallpaper_provider, .run = launcherPictures },
 		.themes = .{ .ctx = plugins_provider, .run = launcherThemes },
@@ -725,7 +733,6 @@ fn run(io: std.Io) !void {
 	try icons_provider.start();
 	try media_provider.start();
 	try subscriptions_provider.start();
-	try supervisor_provider.start();
 	try windows_provider.start();
 
 	hub.publish();
