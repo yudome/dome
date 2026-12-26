@@ -441,6 +441,7 @@ async fn every_provider_streams_text_and_split_calls_and_counts_tokens() {
             assert!(head.lines().any(|l| l == auth), "{p:?} {head}");
             assert_eq!(r.to_string().matches("test-key").count(), 1, "{p:?}: the key is in one header and nowhere else");
             assert_eq!(r.pointer(schema).unwrap()["required"], json!(["target"]), "{p:?}");
+            assert_eq!(r.pointer("/system/0/cache_control/type") == Some(&json!("ephemeral")), p == Provider::Anthropic, "{p:?}: tools and rules are cached");
             match p {
                 Provider::Anthropic => assert!(head.contains("anthropic-version: ") && r["stream"] == true && r["max_tokens"].is_u64()),
                 Provider::Gemini => {}
