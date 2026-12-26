@@ -1,5 +1,5 @@
 [terminal.shell]
-program = "/usr/sbin/zsh"
+program = "/usr/bin/bash"
 
 [font]
 size = 10

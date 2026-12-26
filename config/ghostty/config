@@ -1,4 +1,4 @@
-command = /usr/sbin/zsh
+command = /usr/bin/bash
 
 font-family = GoogleSansCode Nerd Font
 font-size = 14
