@@ -17,12 +17,14 @@ fn example(name: &str) -> PathBuf {
     folder.join(name)
 }
 
+fn alone<T>(name: &str, work: impl FnOnce(&Path) -> T) -> T {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    work(&example(name))
+}
+
 fn ran(name: &str) -> Vec<Rule> {
-    static ALONE: Mutex<()> = Mutex::new(());
-    let program = example(name);
-    let alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
-    let measured = measure(&program).unwrap();
-    drop(alone);
+    let measured = alone(name, |p| measure(p).unwrap());
     let found = judge(name, &measured, &LIMITS);
     assert!(found.iter().all(|p| !p.instead.is_empty()));
     found.into_iter().map(|p| p.rule).collect()
@@ -61,7 +63,7 @@ fn a_calm_shell_passes() { assert_eq!(ran("seeded-calm"), []) }
 
 #[test]
 fn what_sits_off_the_middle_is_caught() {
-    let found = |name: &str| level(name, &example(name)).unwrap();
+    let found = |name: &str| alone(name, |p| level(name, p).unwrap());
     assert_eq!(found("seeded-calm"), []);
     let off = found("seeded-askew");
     assert!(off.iter().all(|p| p.rule == Rule::Askew), "{off:?}");
@@ -95,7 +97,7 @@ fn an_exception_hides_one_problem_and_must_be_needed() {
 
 #[test]
 fn blame_finds_the_slow_and_the_leaky_widget() {
-    let all = blame(&example("seeded-blame")).unwrap();
+    let all = alone("seeded-blame", |p| blame(p).unwrap());
     eprintln!("{}", table(&all));
     assert!(all[0].part.contains("seeded-blame.rs:19 Text") && all[0].build_ms > 5.0);
     let leaks: Vec<_> = all.iter().filter(|c| c.grows > 1000).collect();
@@ -104,7 +106,7 @@ fn blame_finds_the_slow_and_the_leaky_widget() {
 
 #[test]
 fn blame_finds_what_never_rests() {
-    let all = blame(&example("seeded-busy")).unwrap();
+    let all = alone("seeded-busy", |p| blame(p).unwrap());
     eprintln!("{}", table(&all));
     let busy: Vec<_> = all.iter().filter(|c| c.redraws > 60).collect();
     assert!(busy.len() == 1 && busy[0].part.ends_with("Shader"));
