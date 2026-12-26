@@ -596,13 +596,13 @@ test "contributions parse days and total" {
 test "login candidates come from email, remote and name" {
 	const allocator = std.testing.allocator;
 
-	const list = try loginCandidates(allocator, "eivordoudo2021@gmail.com", "yyyumeniku", "https://github.com/yumedots/dotfiles.git");
+	const list = try loginCandidates(allocator, "user@example.com", "user", "https://github.com/someone/dotfiles.git");
 	defer {
 		for (list) |item| allocator.free(item);
 		allocator.free(list);
 	}
 
 	try std.testing.expectEqual(@as(usize, 2), list.len);
-	try std.testing.expectEqualStrings("yumedots", list[0]);
-	try std.testing.expectEqualStrings("yyyumeniku", list[1]);
+	try std.testing.expectEqualStrings("someone", list[0]);
+	try std.testing.expectEqualStrings("user", list[1]);
 }
