@@ -1,7 +1,12 @@
 name: check
 on:
   push:
+    paths-ignore: ["**.md", "docs/**", ".agents/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", ".agents/**"]
+concurrency:
+  group: check-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
 jobs:
   check:
     runs-on: ubuntu-latest
