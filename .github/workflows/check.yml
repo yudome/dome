@@ -8,11 +8,32 @@ concurrency:
   group: check-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref_name != 'main' }}
 jobs:
+  areas:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: .github/areas.sh test
+      - id: pick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || (github.ref_name == 'main' && github.event.before) || 'origin/main' }}
+        run: echo "list=$(.github/areas.sh "$BASE")" | tee -a "$GITHUB_OUTPUT"
   check:
+    needs: areas
+    if: needs.areas.outputs.list != '[]'
+    name: ${{ matrix.area }}
+    strategy:
+      fail-fast: false
+      matrix:
+        area: ${{ fromJSON(needs.areas.outputs.list) }}
     runs-on: ubuntu-latest
     container: archlinux:latest
     env:
       XMAKE_ROOT: y
+      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -21,18 +42,27 @@ jobs:
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
       - run: pacman -Syu --noconfirm base-devel zig xmake git pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh rust cmake clang vulkan-swrast qt6-base
       - run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
-      - uses: actions/cache@v6
+      - if: matrix.area != 'daemon'
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            build/agent
-          key: agent-${{ env.RUSTC_VERSION }}-${{ hashFiles('agent/Cargo.lock', 'agent/Cargo.toml', 'xmake.lua') }}
-      - uses: actions/cache@v6
+            build/${{ matrix.area }}
+          key: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-${{ hashFiles('.github/workflows/check.yml', format('{0}/**/Cargo.toml', matrix.area), format('{0}/**/Cargo.lock', matrix.area), 'desktop/Cargo.toml', 'desktop/Cargo.lock') }}
+          restore-keys: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-
+      - if: matrix.area == 'daemon'
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cache/yudae/launcher-index-src
             build/deps
           key: sources-${{ hashFiles('daemon/src/build_index.zig', 'daemon/xmake.lua') }}
-      - run: xmake
-      - run: xmake test
+      - if: matrix.area == 'daemon'
+        run: xmake build yudaemond && xmake build yudae-pump && xmake test 'daemon-tests/*' 'plugin-check/*' 'hypr-check/*'
+      - if: matrix.area == 'agent'
+        run: xmake test 'lupa-agent/*'
+      - if: matrix.area == 'app'
+        run: xmake test 'lupa-app/*'
+      - if: matrix.area == 'desktop'
+        run: xmake test 'desktop/*'

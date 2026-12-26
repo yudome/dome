@@ -115,7 +115,9 @@ target("lupa-app")
 	set_installdir(yudae_prefix())
 	add_tests("cargo")
 	on_build(function ()
+		import("core.base.option")
 		import("lib.detect.find_program")
+		if option.taskname() == "test" then return end
 		if not find_program("cargo") then
 			print("skipped lupa-app: cargo is not installed")
 			return
