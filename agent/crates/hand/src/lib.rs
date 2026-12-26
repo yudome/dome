@@ -46,7 +46,7 @@ pub fn logical(els: Vec<Element>, px: (u32, u32), win: &Rect) -> Vec<Element> {
     els.into_iter().map(|e| Element { at: Rect { x: r(e.at.x, sx), y: r(e.at.y, sy), w: r(e.at.w, sx).max(1), h: r(e.at.h, sy).max(1) }, ..e }).collect()
 }
 
-struct Last { mark: String, at: Instant, view: View }
+struct Last { mark: String, at: Instant, view: View, nodes: Arc<Vec<tree::Node>> }
 
 impl Last {
     fn left(&self, wait: u64) -> u64 { wait.saturating_sub(self.at.elapsed().as_millis() as u64).max(1) }
@@ -95,7 +95,11 @@ impl Desk {
         if let Some(mut view) = same {
             let _ = std::fs::remove_file(&f.path);
             dome_core::trace("frame", clock, || json!({"same": true}));
-            let nodes = self.tree.read(f.pid, &f.window.title).await;
+            let mut nodes = self.last().get(&f.window.id).map(|l| l.nodes.clone()).unwrap_or_default();
+            if nodes.is_empty() {
+                nodes = Arc::new(self.tree.read(f.pid, &f.window.title).await);
+                if let Some(l) = self.last().get_mut(&f.window.id).filter(|l| l.mark == f.mark) { l.nodes = nodes.clone() }
+            }
             tree::enrich(&mut view.els, &nodes);
             return Ok(view)
         }
@@ -124,11 +128,11 @@ impl Desk {
         });
         let clock = Instant::now();
         let (view, nodes) = tokio::join!(look, self.tree.read(pid, &title));
-        let mut view = view??;
+        let (mut view, nodes) = (view??, Arc::new(nodes));
         {
             let mut last = self.last();
             if last.len() >= LASTS { last.clear() }
-            last.insert(view.win.id.clone(), Last { mark, at, view: view.clone() });
+            last.insert(view.win.id.clone(), Last { mark, at, view: view.clone(), nodes: nodes.clone() });
         }
         let fits = tree::enrich(&mut view.els, &nodes);
         dome_core::trace("tree", clock, || json!({"nodes": nodes.len(), "fits": fits}));
@@ -195,7 +199,7 @@ mod tests {
     fn a_picture_already_read_is_not_read_again_and_reading_counts_as_waiting() {
         let win = Window { at: Rect { x: 0, y: 0, w: 90, h: 60 }, ..Default::default() };
         let e = Element { id: 1, kind: "btn".into(), label: "Save".into(), at: Rect { x: 0, y: 0, w: 9, h: 9 }, sure: 1.0, changed: true };
-        let last = |ago: u64| Last { mark: "a1".into(), at: Instant::now() - Duration::from_millis(ago), view: View { frame: 1, win: win.clone(), els: vec![e.clone()], changed: true } };
+        let last = |ago: u64| Last { mark: "a1".into(), at: Instant::now() - Duration::from_millis(ago), view: View { frame: 1, win: win.clone(), els: vec![e.clone()], changed: true }, nodes: Default::default() };
         let f = |mark: &str, w: i32| Frame { path: PathBuf::new(), width: 90, height: 60, frame: 2, mark: mark.into(), pid: 0, window: Window { title: "New".into(), at: Rect { w, ..win.at }, ..win.clone() } };
         let v = last(0).same(&f("a1", 90)).unwrap();
         assert_eq!((v.frame, v.win.title.as_str(), v.changed, v.els[0].id, v.els[0].changed), (2, "New", false, 1, false));
