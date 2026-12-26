@@ -18,6 +18,8 @@ const Hub = hubmod.Hub;
 
 const playing_ms: u64 = 1_000;
 const idle_ms: u64 = 4_000;
+const quick_ms: u64 = 100;
+const quick_checks: u32 = 10;
 const max_players = 4;
 const prefix = "org.mpris.MediaPlayer2.";
 const bus_path = "/org/mpris/MediaPlayer2";
@@ -46,6 +48,8 @@ pub const Media = struct {
 	mutex: std.Io.Mutex = .init,
 	bus: busmod.Bus = .{},
 	bus_mutex: std.Io.Mutex = .init,
+	runner: looper.Loop = .{ .interval_ms = idle_ms },
+	quick: std.atomic.Value(u32) = .init(0),
 	scratch: std.heap.ArenaAllocator,
 	name: []u8 = &.{},
 	playing: bool = false,
@@ -129,8 +133,7 @@ pub const Media = struct {
 	}
 
 	fn loop(self: *Media) void {
-		var runner = looper.Loop{ .interval_ms = idle_ms };
-		runner.run(Media, self, tick);
+		self.runner.run(Media, self, tick);
 	}
 
 	fn tick(self: *Media) looper.Next {
@@ -139,6 +142,9 @@ pub const Media = struct {
 		self.mutex.lockUncancelable(self.io);
 		const playing = self.playing;
 		self.mutex.unlock(self.io);
+
+		const left = self.quick.load(.acquire);
+		if (left > 0 and self.quick.cmpxchgStrong(left, left - 1, .acq_rel, .acquire) == null) return .{ .after = quick_ms };
 
 		return .{ .after = if (playing) playing_ms else idle_ms };
 	}
@@ -335,6 +341,8 @@ pub const Media = struct {
 		if (!self.press(name, method)) return;
 
 		self.poll();
+		self.quick.store(quick_checks, .release);
+		self.runner.wake();
 	}
 
 	pub fn render(self: *Media, writer: *Writer) !void {
@@ -536,7 +544,10 @@ test "a player on the bus is read and controlled over one connection" {
 	try std.testing.expect(media.playing);
 
 	const raw = media.bus.raw;
+	try std.testing.expectEqual(looper.Next{ .after = playing_ms }, media.tick());
 	media.action("next");
+	for (0..quick_checks) |_| try std.testing.expectEqual(looper.Next{ .after = quick_ms }, media.tick());
+	try std.testing.expectEqual(looper.Next{ .after = playing_ms }, media.tick());
 	try std.testing.expectEqual(@as(u32, 1), fake.nexts.load(.monotonic));
 	try std.testing.expectEqual(raw, media.bus.raw);
 }
