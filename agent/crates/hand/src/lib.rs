@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tokio::io::AsyncBufReadExt;
-use yudae_client::{Client, Reply};
+use yudae_client::Client;
 
 mod tree;
 
@@ -58,16 +58,19 @@ impl Last {
 
 const LASTS: usize = 32;
 
+async fn ask(client: &Client, action: &str, args: Value) -> Result<Value> {
+    let (target, method) = action.split_once('.').ok_or_else(|| anyhow::anyhow!("{action} is no command"))?;
+    let v = client.internal(target, method, &args).await?;
+    anyhow::ensure!(!v.is_null(), "{action} gave no answer");
+    Ok(v)
+}
+
 pub struct Desk { engine: Arc<Mutex<Engine>>, client: Client, last: Mutex<HashMap<String, Last>>, tree: tree::Tree }
 
 impl Desk {
     pub fn new(engine: Engine, sock: PathBuf) -> Self { Desk { engine: Arc::new(Mutex::new(engine)), client: Client::new(sock), last: Mutex::default(), tree: Default::default() } }
 
-    async fn read(&self, action: &str, args: Value) -> Result<Value> {
-        let cat = self.client.commands().await?;
-        let cmd = cat.commands.get(action).ok_or_else(|| anyhow::anyhow!("{action} is unavailable in this yudaemond"))?;
-        match self.client.call(cmd, &args).await? { Reply::Value(v) => Ok(v), Reply::Acknowledged => anyhow::bail!("{action} gave no answer") }
-    }
+    async fn read(&self, action: &str, args: Value) -> Result<Value> { ask(&self.client, action, args).await }
 
     pub fn warm(&self, w: u32, h: u32) {
         let engine = self.engine.clone();
@@ -168,6 +171,24 @@ mod tests {
         }
         std::fs::create_dir(d.path().join("stale")).unwrap();
         assert_eq!(newest_instance(d.path()).unwrap(), d.path().join("new"));
+    }
+
+    #[tokio::test]
+    async fn a_look_asks_the_daemon_once_and_never_for_its_catalogue() {
+        let d = tempfile::tempdir().unwrap();
+        let sock = d.path().join("s");
+        let l = tokio::net::UnixListener::bind(&sock).unwrap();
+        let asked = Arc::new(Mutex::new(vec![]));
+        let log = asked.clone();
+        tokio::spawn(async move { loop {
+            let (r, mut w) = l.accept().await.unwrap().0.into_split();
+            let line = tokio::io::BufReader::new(r).lines().next_line().await.unwrap().unwrap();
+            let v: Value = serde_json::from_str(&line).unwrap();
+            log.lock().unwrap().push(v["call"].clone());
+            let _ = tokio::io::AsyncWriteExt::write_all(&mut w, b"{\"ok\":true,\"result\":[1]}\n").await;
+        }});
+        assert_eq!(ask(&Client::new(sock), "windows.find", json!({"name": "x"})).await.unwrap(), json!([1]));
+        assert_eq!(*asked.lock().unwrap(), [json!({"target": "windows", "method": "find", "args": {"name": "x"}})]);
     }
 
     #[test]
