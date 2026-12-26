@@ -55,9 +55,14 @@ local function find(value, key, small, whole)
 end
 
 local function pictures(host, copies)
-	local state = os.iorunv("ssh", { host, "cd " .. far .. " && XDG_RUNTIME_DIR=$PWD/" .. room .. " timeout 30 build/bin/yudaemond-sim --json state" })
+	local state
+	for _ = 1, 10 do
+		state = json.decode(os.iorunv("ssh", { host, "cd " .. far .. " && XDG_RUNTIME_DIR=$PWD/" .. room .. " timeout 30 build/bin/yudaemond-sim --json state" }))
+		if state.github.avatar ~= "" or state.github.status ~= "" then break end
+		os.sleep(300)
+	end
 	local small, whole = {}, {}
-	find(json.decode(state), nil, small, whole)
+	find(state, nil, small, whole)
 	os.mkdir(copies)
 	for limit, list in pairs({ ["1m"] = small, ["100m"] = whole }) do
 		io.writefile("build/sim/pictures", table.concat(table.unique(list), "\n") .. "\n")
