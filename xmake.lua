@@ -29,17 +29,17 @@ add_moduledirs("xmake")
 
 includes("daemon", "shell", "plugins", "vm")
 
-local function rust_dev(name, workspace, packages, enabled)
+local function rust_dev(name, workspace, packages)
 	if not os.isfile(path.join(workspace, "Cargo.toml")) then return end
 	target(name .. "-dev")
 		set_kind("phony")
-		set_default(enabled)
+		set_default(false)
 		on_build(function ()
 			import("rust_dev").run(workspace, name, packages)
 		end)
 end
 
-rust_dev("agent", path.join(os.scriptdir(), "agent"), {}, not has_config("headless"))
+rust_dev("agent", path.join(os.scriptdir(), "agent"), {})
 
 target("oculus")
 	set_kind("phony")
@@ -69,7 +69,9 @@ target("lupa-agent")
 	set_installdir(yudae_prefix())
 	add_tests("cargo")
 	on_build(function ()
+		import("core.base.option")
 		import("lib.detect.find_program")
+		if option.taskname() == "test" then return end
 		if not find_program("cargo") then
 			print("skipped lupa-agent: cargo is not installed")
 			return
