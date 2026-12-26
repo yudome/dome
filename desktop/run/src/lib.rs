@@ -96,6 +96,7 @@ fn go<S: 'static>(shell: Shell<S>, words: impl Iterator<Item = String>) -> Resul
     let asked = read(words)?;
     if let Way::Call(name) = &asked.way { return calls::ask(shell.name(), name) }
     if asked.way != Way::Desktop { source::pretend() }
+    if let Some(root) = std::env::var_os("SHELL_FILES") { Picture::copies_in(root.into()) }
     match &asked.way {
         Way::Desktop => {
             let (name, all) = (shell.name(), shell.calls());

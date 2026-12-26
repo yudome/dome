@@ -183,3 +183,27 @@ fn a_message_named_like_a_part_sets_it() {
     daemon.says(json!({ "t": "other", "x": 1 }));
     client.quiet();
 }
+
+#[test]
+fn a_filled_socket_takes_some_parts_from_the_fake() {
+    let path = at("filled");
+    let server = UnixListener::bind(&path).unwrap();
+    let mut data = Data::default();
+    data.audio.volume = 0.1;
+    data.clock.unix = 99;
+    let (tell, news) = channel();
+    let link = Source::Socket(path).fill(|| Fake::new(data).answer(|d: &mut Data, _, body| { d.audio.volume = body["volume"].as_f64().unwrap(); Ok(Value::Null) }), &["audio"]).open(move |u| { let _ = tell.send(u); });
+    let mut c = Client { live: Live::default(), news };
+    c.next();
+    assert_eq!((c.live.up, c.live.data.audio.volume, c.live.data.clock.unix), (false, 0.1, 0));
+    let mut p = Peer::meet(&server);
+    p.hears();
+    p.says(json!({ "rev": 1, "clock": { "time": "10:00", "unix": 5 }, "audio": { "volume": 0.7 } }));
+    c.next(); c.next();
+    assert_eq!((c.live.up, c.live.data.audio.volume, c.live.data.clock.unix), (true, 0.1, 5));
+    link.command("audio", json!({ "volume": 0.4 }));
+    c.next();
+    assert_eq!((c.live.data.audio.volume, c.live.data.clock.unix), (0.4, 5));
+    link.command("clock", json!({ "wind": true }));
+    assert_eq!(p.hears(), json!({ "cmd": { "clock": { "wind": true } } }));
+}

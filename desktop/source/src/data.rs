@@ -7,6 +7,7 @@ pub type Set<D> = Box<dyn FnOnce(&mut D) + Send>;
 pub trait Parts: Clone + Default + Sample + Send + 'static {
     const NAMES: &'static [&'static str];
     fn read(&mut self, name: &str, value: Value) -> Option<Result<Option<Set<Self>>, String>>;
+    fn copy(&mut self, name: &str, from: &Self);
 }
 
 pub trait Sample { fn sample() -> Self; }
@@ -43,6 +44,7 @@ macro_rules! data {
             fn read(&mut self, name: &str, value: $crate::Value) -> Option<Result<Option<$crate::Set<Self>>, String>> {
                 match name { $($crate::called!($field $($called)?) => { $(let value = $ready(value);)? Some($crate::part(name, value, self, |d: &mut Self| &mut d.$field)) })* _ => None }
             }
+            fn copy(&mut self, name: &str, from: &Self) { match name { $($crate::called!($field $($called)?) => self.$field.clone_from(&from.$field),)* _ => {} } }
         }
         $crate::data!($($rest)*);
     };

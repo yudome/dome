@@ -52,7 +52,7 @@ impl<D: Parts> Fake<D> {
     }
 }
 
-pub enum Source<D> { Socket(PathBuf), Fake(Fake<D>) }
+pub enum Source<D> { Socket(PathBuf), Fake(Fake<D>), Filled(PathBuf, Fake<D>, &'static [&'static str]) }
 
 static PRETEND: AtomicBool = AtomicBool::new(false);
 
@@ -68,19 +68,38 @@ impl<D: Parts> Source<D> {
     pub fn pick(socket: PathBuf, fake: impl FnOnce() -> Fake<D>) -> Self {
         match std::env::var("SHELL_SOURCE").as_deref() { Ok("fake") => Self::Fake(fake()), Ok(path) if !path.is_empty() => Self::Socket(path.into()), _ if PRETEND.load(Relaxed) => Self::Fake(fake()), _ => Self::Socket(socket) }
     }
+    pub fn fill(self, fake: impl FnOnce() -> Fake<D>, parts: &'static [&'static str]) -> Self { match self { Self::Socket(path) => Self::Filled(path, fake(), parts), other => other } }
     pub fn open(self, tell: impl Fn(Update<D>) + Send + 'static) -> Link {
         let (send, orders) = channel();
-        match self {
+        let (path, parts) = match self {
+            Self::Socket(path) => (path, None),
             Self::Fake(mut fake) => {
                 if STILL.load(Relaxed) { fake.beat = None }
-                thread::spawn(move || fake.run(orders, tell)); }
-            Self::Socket(path) => {
-                let wire = Arc::new(Mutex::new(Wire::default()));
-                let out = wire.clone();
-                thread::spawn(move || for order in orders { Wire::order(&out, order) });
-                thread::spawn(move || keep(&path, &wire, &tell));
+                thread::spawn(move || fake.run(orders, tell));
+                return Link(send);
             }
-        }
+            Self::Filled(path, fake, parts) => (path, Some((fake, parts))),
+        };
+        let wire = Arc::new(Mutex::new(Wire::default()));
+        let out = wire.clone();
+        let tell = Arc::new(Mutex::new(tell));
+        let skip = parts.as_ref().map_or(&[][..], |(_, parts)| *parts);
+        let made = parts.map(|(fake, parts)| {
+            let ((made, orders), tell) = (channel(), tell.clone());
+            thread::spawn(move || fake.run(orders, |update| if let Update::Set(sets) = update {
+                (tell.lock().unwrap())(Update::Set(sets.into_iter().map(|set| -> Set<D> { Box::new(move |to| {
+                    let mut all = D::default();
+                    set(&mut all);
+                    for part in parts { to.copy(part, &all) }
+                }) }).collect()));
+            }));
+            made
+        });
+        thread::spawn(move || for order in orders {
+            let ours = matches!(&order, Order::Command { target, .. } | Order::Call { target, .. } if skip.contains(&target.as_str()));
+            match &made { Some(made) if ours => { let _ = made.send(order); } _ => Wire::order(&out, order) }
+        });
+        thread::spawn(move || keep(&path, &wire, &|update| (tell.lock().unwrap())(update), skip));
         Link(send)
     }
 }
@@ -108,13 +127,13 @@ impl Wire {
 
 const RETRY: [u64; 4] = [100, 250, 500, 1000];
 
-fn keep<D: Parts>(path: &Path, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>)) {
+fn keep<D: Parts>(path: &Path, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>), skip: &[&str]) {
     let (mut tries, mut known) = (0, D::default());
     loop {
         if let Ok(stream) = UnixStream::connect(path) && let Ok(read) = stream.try_clone() {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
             wire.lock().unwrap().stream = Some(stream);
-            if listen(read, wire, tell, &mut known) { tries = 0 }
+            if listen(read, wire, tell, &mut known, skip) { tries = 0 }
             let left = { let mut w = wire.lock().unwrap(); w.stream = None; std::mem::take(&mut w.waiting) };
             for then in left { then(Err("the connection was lost".into())) }
             tell(Update::Down);
@@ -124,7 +143,7 @@ fn keep<D: Parts>(path: &Path, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>)) {
     }
 }
 
-fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>), known: &mut D) -> bool {
+fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<D>), known: &mut D, skip: &[&str]) -> bool {
     let mut bad = false;
     let sync = || wire.lock().unwrap().write(&json!({ "sync": true, "delta": true }));
     let (mut base, mut asked, mut seen, mut up) = (None, sync(), Map::new(), false);
@@ -148,7 +167,7 @@ fn listen<D: Parts>(read: UnixStream, wire: &Mutex<Wire>, tell: &impl Fn(Update<
         };
         let (mut sets, mut fine) = (Vec::new(), false);
         for (name, value) in changes {
-            if !D::NAMES.contains(&name.as_str()) || seen.get(&name) == Some(&value) { continue }
+            if !D::NAMES.contains(&name.as_str()) || skip.contains(&name.as_str()) || seen.get(&name) == Some(&value) { continue }
             match known.read(&name, value.clone()) { Some(Ok(set)) => { fine = true; seen.insert(name, value); sets.extend(set) } Some(Err(e)) => { bad = true; tell(Update::Bad(e)) } None => {} }
         }
         let first = !std::mem::replace(&mut up, true);

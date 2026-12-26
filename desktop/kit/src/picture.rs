@@ -1,7 +1,14 @@
 use crate::{Node, Radius, part::{Slot, part}};
 use rune::{Pixels, SurfaceFit};
 use crate::part::el;
-use std::path::Path;
+use std::{path::{Path, PathBuf}, sync::OnceLock};
+
+static COPIES: OnceLock<PathBuf> = OnceLock::new();
+
+fn bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let copy = COPIES.get().and_then(|root| Some(root.join(path.strip_prefix("/").ok()?))).filter(|p| p.exists());
+    std::fs::read(copy.as_deref().unwrap_or(path)).map_err(|e| format!("{}: {e}", path.display()))
+}
 
 #[derive(Clone)]
 pub struct Picture(Pixels);
@@ -11,9 +18,8 @@ impl Picture {
         let (w, h, rgba) = if bytes.windows(4).take(1024).any(|w| w == b"<svg") { rune::image::svg_rgba(bytes, longest) } else { rune::raster_rgba_contain(bytes, longest, longest, rune::ImageLimits::default()) }.map_err(|e| e.0)?;
         Self::from_rgba(w, h, rgba)
     }
-    pub fn file(path: &Path, longest: u32) -> Result<Self, String> {
-        Self::decode(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?, longest)
-    }
+    pub fn copies_in(root: PathBuf) { let _ = COPIES.set(root); }
+    pub fn file(path: &Path, longest: u32) -> Result<Self, String> { Self::decode(&bytes(path)?, longest) }
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, String> {
         if width == 0 || height == 0 || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 { return Err(format!("{} bytes are not a {width}x{height} picture", rgba.len())) }
         Ok(Self(Pixels::from_rgba(width, height, rgba)))
@@ -25,7 +31,7 @@ impl Picture {
         Ok(())
     }
     pub fn blurred_file(path: &Path, longest: u32, reach: u32) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes = bytes(path)?;
         let (w, h, mut rgba) = rune::raster_rgba_contain(&bytes, longest, longest, rune::ImageLimits::default()).map_err(|e| e.0)?;
         for _ in 0..3 { blur(&mut rgba, w as usize, h as usize, reach as usize) }
         Self::from_rgba(w, h, rgba)

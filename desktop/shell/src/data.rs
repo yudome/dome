@@ -156,8 +156,23 @@ pub fn read(all: &source::Value) -> Data {
     data
 }
 
-pub fn fake() -> Fake<Data> {
-    Fake::new(sample()).answer(|d, what, body| {
+pub const SESSION: &[&str] = &["screen", "tray", "audio", "media", "notifications", "tailscale", "windows", "opencode"];
+
+pub fn session() -> Fake<Data> {
+    let mut data = sample();
+    let pick = |id, text: &str| Pick { id, text: text.into(), enabled: true, visible: true, ..Pick::default() };
+    data.tray = [("chat", "Chat", "openai"), ("cloud", "Cloud", "vercel"), ("games", "Games", "x")].map(|(key, title, picture)| TrayItem {
+        key: key.into(), id: key.into(), title: title.into(), picture: format!("desktop/shell/assets/providers/{picture}.svg"), has_menu: true, item_is_menu: false,
+        menu: vec![pick(1, "Open"), Pick { check_state: 1, ..pick(2, "Start with the desktop") }, pick(3, "Quit")],
+    }).into();
+    for (w, picture) in data.windows.list.iter_mut().zip(["cursor", "opencode", "google"]) { w.picture = format!("desktop/shell/assets/providers/{picture}.svg") }
+    answers(data)
+}
+
+pub fn fake() -> Fake<Data> { answers(sample()) }
+
+fn answers(data: Data) -> Fake<Data> {
+    Fake::new(data).answer(|d, what, body| {
         match what {
             "workspaces" => d.workspaces.focused_slot = body["focus"].as_i64().ok_or("no workspace")?,
             "ink" => d.ink.bare = body["bare"] == true,
@@ -167,9 +182,57 @@ pub fn fake() -> Fake<Data> {
                 if let Some(turn) = body["turn"].as_i64() { now.turn = turn }
                 if let Some(typed) = body["typed"].as_str() { now.intent.query = typed.into() }
             }
-            "" | "speech" | "tray" | "lockscreen" | "audio" | "media" | "notifications" | "screenshot" | "lupa" | "apps" => {}
+            "audio" => {
+                let (volume, mute, own) = (&body["volume"], &body["mute"], body["default"]["id"].as_i64());
+                for n in &mut d.audio.nodes {
+                    if volume["id"] == n.id { n.volume = volume["level"].as_f64().ok_or("no level")? as f32 }
+                    if mute["id"] == n.id { n.mute = mute["muted"] == true; n.muted = n.mute }
+                    if own.is_some() && n.is_sink { n.is_default = own == Some(n.id) }
+                }
+                if let Some(id) = own { d.audio.sink = id }
+            }
+            "media" => match body.as_str() {
+                Some("playPause") => d.media.playing = !d.media.playing,
+                Some(_) => d.media.title = if d.media.title == "A song" { "Another song" } else { "A song" }.into(),
+                None => {}
+            },
+            "notifications" => {
+                if body["dismissAll"] == true { d.notifications.list.clear() }
+                if let Some(id) = body["dismiss"].as_i64() { d.notifications.list.retain(|n| n.id != id) }
+            }
+            "tailscale" => if body["down"] == true { d.tailscale.state = "stopped".into() } else if body["up"] == true { d.tailscale.state = "running".into() },
+            "" | "speech" | "tray" | "lockscreen" | "screenshot" | "lupa" | "apps" | "opencode" | "windows" => {}
             _ => return Err(format!("nothing answers {what}")),
         }
         Ok(source::json!(null))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source::{Live, Source, json};
+    use std::{sync::mpsc::channel, time::Duration};
+
+    #[test]
+    fn the_simulated_session_answers() {
+        let (tell, news) = channel();
+        let link = Source::Fake(session()).open(move |u| { let _ = tell.send(u); });
+        let mut live = Live::<Data>::default();
+        let mut next = || { live.take(news.recv_timeout(Duration::from_secs(5)).expect("an update")); live.data.clone() };
+        next();
+        let first = next();
+        assert_eq!(first.tray.len(), 3);
+        link.command("audio", json!({ "volume": { "id": 48, "level": 0.25 } }));
+        assert_eq!(next().audio.nodes[0].volume, 0.25);
+        link.command("audio", json!({ "default": { "id": 57 } }));
+        let now = next();
+        assert_eq!((now.audio.sink, now.audio.nodes[0].is_default, now.audio.nodes[1].is_default), (57, false, true));
+        link.command("media", "playPause");
+        assert!(!next().media.playing);
+        link.command("notifications", json!({ "dismiss": first.notifications.list[0].id }));
+        assert_eq!(next().notifications.list, first.notifications.list[1..]);
+        link.command("tailscale", json!({ "down": true }));
+        assert_eq!(next().tailscale.state, "stopped");
+    }
 }
