@@ -15,17 +15,22 @@ pub fn fits(limit: Budget, used: Budget, gl_used: usize, want: Budget, gl: bool)
 	if (gl and gl_used >= @max(limit.cores / 2, 1)) return error.GlBudgetFull;
 }
 
-pub fn detect(io: Io, allocator: Allocator) Budget {
+pub fn held(size: Budget, parked: bool, rss_kb: u64) Budget {
+	if (!parked) return size;
+	return .{ .mem_mb = @intCast(@min(size.mem_mb, rss_kb / 1024)), .cores = 0 };
+}
+
+pub fn detect(io: Io, allocator: Allocator, vms_mb: u64) Budget {
 	const body = proc.readFile(io, allocator, "/proc/meminfo") catch "";
 	defer allocator.free(body);
 
 	const total_mb = fieldMb(body, "MemTotal:");
-	const available_mb = fieldMb(body, "MemAvailable:");
+	const available_mb = fieldMb(body, "MemAvailable:") +| @as(u32, @intCast(@min(vms_mb, total_mb)));
 	const cpus = std.Thread.getCpuCount() catch 1;
 
-	// VMs reserve their full memory up front. Budget against what the host can
-	// actually give today (three quarters of MemAvailable), not half of the
-	// installed RAM: a 1 GB host reserve is kept for the daemon and the desktop.
+	// A VM can grow to its full size. Budget against what the host can give now
+	// (three quarters of MemAvailable), never under half of the installed RAM:
+	// a 1 GB host reserve is kept for the daemon and the desktop.
 	return .{
 		.mem_mb = memMb(total_mb, available_mb),
 		.cores = @max(@as(u32, @intCast(cpus)), 1),
@@ -56,6 +61,13 @@ test "the memory budget follows available memory" {
 	try std.testing.expectEqual(@as(u32, 15945), total);
 	try std.testing.expectEqual(@as(u32, 12402), available);
 	try std.testing.expect(available * 3 / 4 > total / 2);
+}
+
+test "a parked vm holds only what it has in RAM" {
+	const size: Budget = .{ .mem_mb = 4096, .cores = 2 };
+	try std.testing.expectEqual(size, held(size, false, 95688));
+	try std.testing.expectEqual(Budget{ .mem_mb = 93, .cores = 0 }, held(size, true, 95688));
+	try std.testing.expectEqual(Budget{ .mem_mb = 4096, .cores = 0 }, held(size, true, 9 * 1024 * 1024));
 }
 
 test "a small guest still gets a budget" {

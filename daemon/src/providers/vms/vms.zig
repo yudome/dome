@@ -194,7 +194,7 @@ pub const Vms = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.limit = budget.detect(io, allocator),
+			.limit = budget.detect(io, allocator, 0),
 		};
 
 		self.recover();
@@ -278,15 +278,10 @@ pub const Vms = struct {
 		for (self.list.items) |vm| {
 			if (vm.tier == .off) continue;
 
-			used_mem += vm.mem_mb;
-			used_cores += vm.cores;
 			if (vm.gl) gl_count += 1;
 
 			if (vm.pid > 0 and vm.tier != .off) {
-				const sample = if (vm.cgroup) |group|
-					group.sample(self.io, self.allocator)
-				else
-					cgroup.sampleProc(self.io, self.allocator, vm.pid);
+				const sample = self.sampleOf(vm);
 
 				if (vm.cpu_ms > 0 and now > vm.cpu_ms) {
 					const delta = sample.cpu_ticks -| vm.cpu_ticks;
@@ -297,6 +292,10 @@ pub const Vms = struct {
 				vm.cpu_ms = now;
 				vm.rss_kb = sample.rss_kb;
 			}
+
+			const held = budget.held(.{ .mem_mb = vm.mem_mb, .cores = vm.cores }, vm.tier == .parked, vm.rss_kb);
+			used_mem += held.mem_mb;
+			used_cores += held.cores;
 		}
 
 		try writer.print("{{\"budget\":{{\"memMb\":{d},\"cores\":{d},\"usedMemMb\":{d},\"usedCores\":{d},\"gl\":{d},\"maxGl\":{d}}},\"selected\":", .{
@@ -712,6 +711,7 @@ pub const Vms = struct {
 			return self.createSandbox(name, cid, args, allocator);
 		}
 
+		const used = self.usedLocked();
 		const mem = self.memOf(args);
 		const cores = self.coresOf(args);
 		const force_gl = std.mem.eql(u8, backend, "gl") or json.field(args, "gl") != null;
@@ -723,7 +723,7 @@ pub const Vms = struct {
 			else => true,
 		} else true;
 
-		budget.fits(self.limit, .{ .mem_mb = @intCast(self.usedMemLocked()), .cores = @intCast(self.usedCoresLocked()) }, self.glCountLocked(), .{ .mem_mb = mem, .cores = cores }, gl) catch |err| {
+		budget.fits(self.limit, used, self.glCountLocked(), .{ .mem_mb = mem, .cores = cores }, gl) catch |err| {
 			self.mutex.unlock(self.io);
 			return err;
 		};
@@ -2529,11 +2529,22 @@ pub const Vms = struct {
 		return @intCast(@min(@as(i64, self.limit.cores), value));
 	}
 
-	fn usedMemLocked(self: *Vms) u64 {
-		var total: u64 = 0;
+	fn sampleOf(self: *Vms, vm: *const Vm) cgroup.Sample {
+		return if (vm.cgroup) |group| group.sample(self.io, self.allocator) else cgroup.sampleProc(self.io, self.allocator, vm.pid);
+	}
+
+	fn usedLocked(self: *Vms) budget.Budget {
+		var total: budget.Budget = .{ .mem_mb = 0, .cores = 0 };
+		var rss_mb: u64 = 0;
 		for (self.list.items) |vm| {
-			if (vm.tier != .off) total += vm.mem_mb;
+			if (vm.tier == .off) continue;
+			const rss_kb = self.sampleOf(vm).rss_kb;
+			const held = budget.held(.{ .mem_mb = vm.mem_mb, .cores = vm.cores }, vm.tier == .parked, rss_kb);
+			total.mem_mb += held.mem_mb;
+			total.cores += held.cores;
+			rss_mb += rss_kb / 1024;
 		}
+		self.limit = budget.detect(self.io, self.allocator, rss_mb);
 		return total;
 	}
 
@@ -2541,14 +2552,6 @@ pub const Vms = struct {
 		var total: u32 = 0;
 		for (self.list.items) |vm| {
 			if (vm.tier != .off and vm.gl) total += 1;
-		}
-		return total;
-	}
-
-	fn usedCoresLocked(self: *Vms) u64 {
-		var total: u64 = 0;
-		for (self.list.items) |vm| {
-			if (vm.tier != .off) total += vm.cores;
 		}
 		return total;
 	}
