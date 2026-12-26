@@ -2,6 +2,7 @@
 # Screenshots stay on this machine; the model gets a text list.
 
 [model]
+# Any provider can be picked and logged in to in the app; this model is the one used until then.
 # provider::name. Providers: openai, anthropic, gemini, openrouter. Example only:
 name = "openrouter::deepseek/deepseek-v4.1-flash-1214"
 # none | minimal | low | medium | high. Leave out for the provider default.

@@ -2,6 +2,7 @@ pub mod agent;
 pub mod code;
 pub mod more;
 pub mod fault;
+pub mod front;
 pub mod tool;
 
 pub use agent::{Agent, DENIED, Done, compact};
@@ -64,6 +65,15 @@ pub struct TurnLog { pub id: u64, pub from: Front, pub text: String, pub reply: 
 #[serde(rename_all = "snake_case")]
 pub enum Plan { Off, Out, Waiting, In }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Offer { pub id: String, pub name: String, pub by: String, pub from: String, pub local: bool }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Login { pub id: String, pub name: String, pub mine: bool, pub set: bool }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Talk { pub session: String, pub title: String, pub at: i64, pub turns: usize }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum Event {
@@ -78,7 +88,10 @@ pub enum Event {
     Ask { id: u64, from: Front, text: String },
     End { id: u64, end: End, text: String },
     Usage { turn: Usage, session: Usage, today: Usage },
-    Models { now: String, local: bool, loaded: bool, list: Vec<String>, plan: Plan },
+    Models { now: Offer, loaded: bool, plan: Plan },
+    Offers { list: Vec<Offer> },
+    Logins { list: Vec<Login> },
+    Chats { list: Vec<Talk> },
     Open { url: String },
     Job { id: u64, text: String, done: bool },
     Window { kind: String, id: String },
@@ -114,7 +127,11 @@ pub trait Model: Send + Sync {
     fn local(&self) -> bool { false }
     fn context(&self) -> u32 { 128_000 }
     fn cost(&self, _: &Usage) -> Option<f64> { None }
-    fn list(&self) -> (String, Vec<String>) { ("default".into(), vec!["default".into()]) }
+    fn now(&self) -> Offer { Offer { id: self.id(), name: self.id(), local: self.local(), ..Default::default() } }
+    fn offers(&self) -> Vec<Offer> { vec![self.now()] }
+    fn logins(&self) -> Vec<Login> { vec![] }
+    fn keep(&self, id: &str, _key: Option<&str>) -> Result<()> { anyhow::bail!("no provider {id}") }
+    fn refresh(&self) -> BoxFuture<'_, ()> { Box::pin(async {}) }
     fn choose(&self, name: &str) -> Result<()> { anyhow::bail!("no model {name}") }
     fn loaded(&self) -> bool { false }
     fn ready(&self) -> bool { true }

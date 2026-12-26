@@ -22,3 +22,5 @@ config/zsh/.zsh_history
 shell/native/shaders/*.qsb
 __pycache__/
 *.pyc
+/app/target/
+/agent/target/

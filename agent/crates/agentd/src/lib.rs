@@ -95,8 +95,21 @@ impl Daemon {
     }
 
     pub fn models(&self) -> Event {
-        let (now, list) = self.agent.model.list();
-        Event::Models { now, local: self.agent.model.local(), loaded: self.agent.model.loaded(), list, plan: self.plan() }
+        Event::Models { now: self.agent.model.now(), loaded: self.agent.model.loaded(), plan: self.plan() }
+    }
+
+    fn offers(&self) -> Event { Event::Offers { list: self.agent.model.offers() } }
+
+    pub fn offer(&self) { for e in [self.models(), self.offers()] { let _ = self.s.events.send(e); } }
+
+    fn logins(&self) { let _ = self.s.events.send(Event::Logins { list: self.agent.model.logins() }); }
+
+    fn failed(&self, e: impl ToString) { let _ = self.s.events.send(Event::Error { text: e.to_string() }); }
+
+    pub fn key(&self, id: &str, key: Option<&str>) {
+        if let Err(e) = self.agent.model.keep(id, key) { self.failed(e) }
+        self.offer();
+        self.logins();
     }
 
     fn plan(&self) -> Plan {
@@ -115,14 +128,14 @@ impl Daemon {
                 let r = tokio::time::timeout(LOGIN, dome_llm::chatgpt::login(|url| { let _ = ev.send(Event::Open { url: url.into() }); })).await;
                 d.login.lock().unwrap().take();
                 d.touch();
-                if let Ok(Err(e)) = r { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
-                let _ = d.s.events.send(d.models());
+                match r { Ok(Err(e)) => d.failed(e), Ok(Ok(_)) => d.agent.model.refresh().await, Err(_) => {} }
+                d.offer();
             });
             *self.login.lock().unwrap() = Some(task);
         } else if !on && before.is_none() && let Err(e) = dome_llm::chatgpt::logout().await {
             let _ = self.s.events.send(Event::Error { text: e.to_string() });
         }
-        let _ = self.s.events.send(self.models());
+        self.offer();
     }
 
     pub async fn load(&self, name: Option<String>) {
@@ -139,9 +152,9 @@ impl Daemon {
     }
 
     pub fn subscribe(&self) -> (Vec<Event>, broadcast::Receiver<Event>) {
-        let (models, t, open) = (self.models(), self.turns.lock().unwrap(), self.confirm.pending.lock().unwrap());
+        let (models, offers, t, open) = (self.models(), self.offers(), self.turns.lock().unwrap(), self.confirm.pending.lock().unwrap());
         let session = Event::Session { session: self.session.lock().unwrap().clone(), turns: t.clone() };
-        ([session, models].into_iter().chain(open.values().map(|p| p.0.clone())).collect(), self.s.events.subscribe())
+        ([session, models, offers].into_iter().chain(open.values().map(|p| p.0.clone())).collect(), self.s.events.subscribe())
     }
 
     pub async fn renew(&self) {
@@ -353,6 +366,16 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
         } else if let Some(m) = v.get("model") {
             if let Some(name) = m.as_str() && let Err(e) = d.agent.model.choose(name) { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
             let _ = d.s.events.send(d.models());
+        } else if let Some(k) = v.get("key") {
+            d.key(k["id"].as_str().unwrap_or(""), k["key"].as_str());
+        } else if v.get("logins").is_some() {
+            d.logins();
+        } else if v.get("chats").is_some() {
+            let d = d.clone();
+            tokio::spawn(async move { d.chats().await });
+        } else if let Some(s) = v.get("resume").and_then(|s| s.as_str()).and_then(|s| s.strip_prefix('s')?.parse().ok()) {
+            let d = d.clone();
+            tokio::spawn(async move { d.reopen(s).await });
         } else if v.get("new").is_some() {
             let d = d.clone();
             tokio::spawn(async move { d.renew().await });

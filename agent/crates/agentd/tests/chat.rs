@@ -69,7 +69,7 @@ async fn shell_peer_chats_cancels_confirms_and_resyncs() {
     let (c, _) = p.until("confirm").await;
     let mut other = Peer::new(&sock).await;
     let (shown, before) = other.until("confirm").await;
-    assert_eq!((&shown, before.len()), (&c, 2), "a question that waits is shown to who comes later");
+    assert_eq!((&shown, before.len()), (&c, 3), "a question that waits is shown to who comes later");
     p.send(json!({"confirm": {"id": c["id"], "yes": false}})).await;
     assert_eq!(p.until("answered").await.0["yes"], false);
     p.until("end").await;

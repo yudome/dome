@@ -1,0 +1,19 @@
+[package]
+name = "lupa-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.23"
+opentunnel = "0.7"
+ring = "0.17"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+dome-core.workspace = true
+yudae-client.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

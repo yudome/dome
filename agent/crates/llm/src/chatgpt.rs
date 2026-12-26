@@ -13,7 +13,6 @@ const KEYS: &str = "https://auth.openai.com/.well-known/jwks.json";
 const API: &str = "https://api.openai.com/v1";
 const SCOPES: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const PLAN: &str = "chatgpt.tokens.use.direct";
-pub const MODEL: &str = "gpt-6-luna";
 const PORT: u16 = 1455;
 const EARLY: u64 = 300;
 

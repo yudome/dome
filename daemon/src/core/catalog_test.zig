@@ -183,6 +183,7 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"speech.insert",
 		"speech.listen",
 		"speech.pause",
+		"speech.remote",
 		"speech.resume",
 		"speech.stop",
 		"speech.take",

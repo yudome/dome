@@ -1,28 +1,36 @@
 use crate::RATE;
 use anyhow::Result;
-use std::{io::Read, path::Path, process::{Child, Command, Stdio}, sync::mpsc::Sender, time::Duration};
+use std::{io::Read, os::unix::net::UnixStream, path::Path, process::{Child, Command, Stdio}, sync::mpsc::Sender, time::Duration};
 
-pub struct Mic(Child);
+pub enum Mic { Here(Child), Far(UnixStream) }
 
-impl Drop for Mic { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+impl Drop for Mic { fn drop(&mut self) { match self { Mic::Here(c) => { let _ = c.kill(); let _ = c.wait(); } Mic::Far(s) => { let _ = s.shutdown(std::net::Shutdown::Both); } } } }
 
 pub fn floats(raw: &[u8]) -> Vec<f32> { raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).map(|v| if v.is_finite() { v } else { 0.0 }).collect() }
 
 impl Mic {
     pub fn open<T: Send + 'static>(device: &str, output: bool, tx: Sender<T>, wrap: impl Fn(Option<Vec<f32>>) -> T + Send + 'static) -> Result<Self> {
+        if device.starts_with('/') {
+            let s = UnixStream::connect(device)?;
+            hear(s.try_clone()?, tx, wrap);
+            return Ok(Mic::Far(s));
+        }
         let mut c = Command::new("pw-record");
         c.args(["--raw", "--rate", "16000", "--channels", "1", "--format", "f32", "--latency", "20ms", "--media-role", "Communication"]);
         if !device.is_empty() { c.args(["--target", device]); }
         if output { c.args(["-P", "{ stream.capture.sink = true }"]); }
         let mut child = c.arg("-").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        let mut out = child.stdout.take().unwrap();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; RATE / 50 * 4];
-            while out.read_exact(&mut buf).is_ok() { if tx.send(wrap(Some(floats(&buf)))).is_err() { return } }
-            let _ = tx.send(wrap(None));
-        });
-        Ok(Mic(child))
+        hear(child.stdout.take().unwrap(), tx, wrap);
+        Ok(Mic::Here(child))
     }
+}
+
+fn hear<T: Send + 'static>(mut out: impl Read + Send + 'static, tx: Sender<T>, wrap: impl Fn(Option<Vec<f32>>) -> T + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; RATE / 50 * 4];
+        while out.read_exact(&mut buf).is_ok() { if tx.send(wrap(Some(floats(&buf)))).is_err() { return } }
+        let _ = tx.send(wrap(None));
+    });
 }
 
 pub struct File { child: Option<Child>, wav: Vec<f32>, at: usize }
@@ -78,6 +86,20 @@ pub const RETRY: Duration = Duration::from_millis(400);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_from_another_computer_comes_in_through_a_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("m.sock");
+        let l = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _mic = Mic::open(at.to_str().unwrap(), false, tx, |p| p).unwrap();
+        let mut s = l.accept().unwrap().0;
+        std::io::Write::write_all(&mut s, &0.5f32.to_le_bytes().repeat(RATE / 50)).unwrap();
+        assert_eq!(rx.recv().unwrap(), Some(vec![0.5; RATE / 50]));
+        drop(s);
+        assert_eq!(rx.recv().unwrap(), None);
+    }
 
     pub fn make(rate: u32, n: usize) -> Vec<u8> {
         let mut b = b"RIFF\0\0\0\0WAVELIST\x03\0\0\0abc\0fmt ".to_vec();

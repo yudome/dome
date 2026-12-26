@@ -3,7 +3,7 @@ use dome_core::Result;
 use serde_json::Value;
 use std::time::Duration;
 
-const CATALOG: &str = "https://models.dev/api.json";
+pub const CATALOG: &str = "https://models.dev/api.json";
 const GEMINI: &str = "https://generativelanguage.googleapis.com/v1beta/";
 
 pub fn can_off(m: &Value) -> bool {

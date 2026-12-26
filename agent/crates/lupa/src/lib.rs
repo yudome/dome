@@ -9,6 +9,25 @@ mod usage;
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().join("agent.sock") }
 
+pub fn app() -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let at = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default().with_file_name("../lib/lupa/lupa-app");
+    if !at.is_file() { return std::io::Error::other("the Lupa app is not installed: xmake build lupa-app && xmake install lupa-app") }
+    std::process::Command::new(at).exec()
+}
+
+pub fn pairing(args: &[String]) -> bool {
+    matches!(args.iter().map(String::as_str).collect::<Vec<_>>()[..], ["pair"] | ["pair", "list" | "off"] | ["pair", "remove", _])
+}
+
+pub async fn pair(args: &[String]) -> anyhow::Result<String> {
+    let beside = std::env::current_exe()?.with_file_name("lupa-server");
+    let out = tokio::process::Command::new(if beside.is_file() { beside } else { "lupa-server".into() }).arg("pair").args(args).stdin(std::process::Stdio::null()).output().await?;
+    let said = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+    anyhow::ensure!(out.status.success(), "{}", said(&out.stderr));
+    Ok(said(&out.stdout))
+}
+
 pub async fn connect(sock: &Path) -> anyhow::Result<UnixStream> {
     if let Ok(s) = UnixStream::connect(sock).await { return Ok(s) }
     std::process::Command::new("agentd").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn()?;
@@ -51,4 +70,14 @@ pub async fn turn(sock: &Path, a: Ask, out: &mut dyn Write, err: &mut dyn Write,
 pub async fn send(sock: &Path, msg: Value) -> anyhow::Result<()> {
     connect(sock).await?.write_all(format!("{msg}\n").as_bytes()).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_request_that_starts_with_pair_is_still_a_request() {
+        let is = |t: &str| super::pairing(&t.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(["pair", "pair list", "pair off", "pair remove 1f"].into_iter().all(is));
+        assert!(!["pair my headphones", "pair remove", "list"].into_iter().any(is));
+    }
 }

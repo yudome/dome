@@ -12,6 +12,8 @@ fn yes(q: &str) -> bool {
 async fn main() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let sock = lupa::socket();
+    if lupa::pairing(&args) { println!("{}", lupa::pair(&args[1..]).await?); return Ok(()) }
+    if args == ["app"] { return Err(lupa::app().into()) }
     match args.first().map(String::as_str) {
         Some("--stop") => return lupa::send(&sock, serde_json::json!({"stop": true})).await,
         Some("--model") => return lupa::send(&sock, serde_json::json!({"model": args.get(1)})).await,

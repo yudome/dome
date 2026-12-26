@@ -69,7 +69,7 @@ target("shell-unit")
 		return ok
 	end)
 
-includes("native")
+if not is_host("macosx") then includes("native") end
 
 task("link")
 	set_category("action")

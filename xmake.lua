@@ -74,7 +74,7 @@ target("lupa-agent")
 			print("skipped lupa-agent: cargo is not installed")
 			return
 		end
-		local args = { "build", "--release", "--locked", "-p", "agentd", "-p", "lupa", "-p", "dome-voice" }
+		local args = { "build", "--release", "--locked", "-p", "agentd", "-p", "lupa", "-p", "dome-voice", "-p", "lupa-server" }
 		local envs = { CARGO_TARGET_DIR = agent_out }
 		if os.isfile("/usr/bin/nvidia-smi") then
 			table.join2(args, { "--features", "agentd/onnx" })
@@ -82,7 +82,7 @@ target("lupa-agent")
 		os.execv("cargo", args, { curdir = agent_dir, envs = envs })
 	end)
 	on_install(function (target_)
-		for _, name in ipairs({ "agentd", "lupa", "dome-speech" }) do
+		for _, name in ipairs({ "agentd", "lupa", "dome-speech", "lupa-server" }) do
 			local binary = path.join(agent_out, "release", name)
 			if os.isfile(binary) then
 				os.mkdir(target_:installdir("bin"))
@@ -97,6 +97,66 @@ target("lupa-agent")
 			return true
 		end
 		return os.execv("cargo", { "test", "--locked", "--workspace" }, { try = true, curdir = agent_dir, envs = { CARGO_TARGET_DIR = agent_out } }) == 0
+	end)
+
+local app_dir = path.join(os.scriptdir(), "app")
+local app_out = path.join(os.scriptdir(), "build", "app")
+local app_bundle = path.join(app_out, "Lupa.app")
+
+target("lupa-app")
+	set_kind("phony")
+	set_installdir(yudae_prefix())
+	add_tests("cargo")
+	on_build(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("skipped lupa-app: cargo is not installed")
+			return
+		end
+		local opts = { curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } }
+		os.execv("cargo", { "build", "--release", "--locked" }, opts)
+		if not is_host("macosx") then return end
+		os.execv("cargo", { "build", "--locked" }, opts)
+		local icons = path.join(app_out, "lupa.iconset")
+		local contents = path.join(app_bundle, "Contents")
+		os.tryrm(app_bundle)
+		os.tryrm(icons)
+		os.mkdir(icons)
+		os.mkdir(path.join(contents, "Resources"))
+		for _, size in ipairs({ 16, 32, 128, 256, 512 }) do
+			for scale = 1, 2 do
+				local png = path.join(icons, string.format("icon_%dx%d%s.png", size, size, scale == 2 and "@2x" or ""))
+				os.runv(path.join(app_out, "debug", "lupa-app"), { "--scene", "icon-mac", "--settle", "--size", size .. "x" .. size, "--scale", tostring(scale), "--snap", png })
+			end
+		end
+		os.execv("iconutil", { "-c", "icns", "-o", path.join(contents, "Resources", "lupa.icns"), icons })
+		os.cp(path.join(app_dir, "Info.plist"), path.join(contents, "Info.plist"))
+		os.cp(path.join(app_out, "release", "lupa-app"), path.join(contents, "MacOS", "lupa-app"))
+		os.execv("codesign", { "--force", "--sign", "-", app_bundle })
+	end)
+	on_install(function (target_)
+		if is_host("macosx") then
+			local place = path.join(os.getenv("HOME"), "Applications", "Lupa.app")
+			if os.isdir(app_bundle) then
+				os.tryrm(place)
+				os.cp(app_bundle, place)
+			end
+			return
+		end
+		local binary = path.join(app_out, "release", "lupa-app")
+		if os.isfile(binary) then
+			local place = path.join(target_:installdir(), "lib", "lupa")
+			os.mkdir(place)
+			os.execv("install", { "-m", "0755", binary, path.join(place, "lupa-app") })
+		end
+	end)
+	on_test(function ()
+		import("lib.detect.find_program")
+		if not find_program("cargo") then
+			print("lupa-app tests skipped: cargo is not installed")
+			return true
+		end
+		return os.execv("cargo", { "test", "--locked" }, { try = true, curdir = app_dir, envs = { CARGO_TARGET_DIR = app_out } }) == 0
 	end)
 
 target("lupa-speech")
