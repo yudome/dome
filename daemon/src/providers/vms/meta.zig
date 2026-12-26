@@ -16,6 +16,7 @@ pub const Record = struct {
 	harness: []const u8,
 	session: []const u8,
 	session_title: []const u8,
+	repo: []const u8 = "",
 	base: []const u8 = "",
 	dirty: bool = false,
 	packages: []const u8 = "",
@@ -34,8 +35,7 @@ pub const Stamp = struct {
 	}
 };
 
-pub fn stamp(io: std.Io, allocator: std.mem.Allocator) Stamp {
-	const repo = proc.repo(io, allocator);
+pub fn stamp(io: std.Io, allocator: std.mem.Allocator, repo: []const u8) Stamp {
 	var out: Stamp = .{};
 
 	if (exec.run(io, allocator, &.{ "git", "-C", repo, "rev-parse", "HEAD" })) |result| {
@@ -65,6 +65,7 @@ pub fn encode(w: *std.Io.Writer, record: Record) !void {
 		.{ "harness", record.harness },
 		.{ "session", record.session },
 		.{ "sessionTitle", record.session_title },
+		.{ "repo", record.repo },
 		.{ "base", record.base },
 	};
 	for (fields) |f| {
@@ -96,6 +97,7 @@ pub const Parsed = struct {
 	harness: []const u8,
 	session: []const u8,
 	session_title: []const u8,
+	repo: []const u8,
 	cid: u32,
 	cores: u32,
 	mem_mb: u32,
@@ -119,6 +121,7 @@ pub fn parse(value: json.Value) ?Parsed {
 		.harness = json.textAt(value, "harness"),
 		.session = json.textAt(value, "session"),
 		.session_title = json.textAt(value, "sessionTitle"),
+		.repo = json.textAt(value, "repo"),
 		.cid = @intCast(@max(json.integer(json.field(value, "cid")), 3)),
 		.cores = @intCast(@max(json.integer(json.field(value, "cores")), @as(i64, if (sandbox) 0 else 1))),
 		.mem_mb = @intCast(@max(json.integer(json.field(value, "memMb")), @as(i64, if (sandbox) 0 else 512))),
@@ -143,6 +146,7 @@ test "a written record reads back the same" {
 		.harness = "h",
 		.session = "s",
 		.session_title = "t",
+		.repo = "/w/tree",
 		.used_ms = 1234,
 		.destroy_ms = 500,
 	});
@@ -151,6 +155,7 @@ test "a written record reads back the same" {
 	defer parsed.deinit();
 	const got = parse(parsed.value).?;
 	try std.testing.expectEqualStrings("we\"ird", got.name);
+	try std.testing.expectEqualStrings("/w/tree", got.repo);
 	try std.testing.expectEqual(@as(u32, 7), got.cid);
 	try std.testing.expectEqual(@as(u32, 2048), got.mem_mb);
 	try std.testing.expectEqual(@as(i32, 42), got.pid);
