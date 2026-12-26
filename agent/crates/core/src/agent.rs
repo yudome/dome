@@ -143,7 +143,7 @@ impl Agent {
         self
     }
 
-    pub fn has(&self, name: &str) -> bool { self.tools.iter().any(|t| t.spec().name == name) }
+    pub fn has(&self, name: &str) -> bool { self.tools.iter().any(|t| t.name() == name) }
 
     pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_on(&self.model, cx, hist, user).await }
 
@@ -171,7 +171,7 @@ impl Agent {
             cx.emit(Event::State { s: State::Idle });
             Ok(Done { text, end: End::Partial, usage })
         };
-        let says = self.tools.iter().any(|t| t.spec().name == SAY);
+        let says = self.tools.iter().any(|t| t.name() == SAY);
         let (mut steps, mut fast, mut all) = (0, 0, 0);
         let park = &cx.s.park;
         let parked = |left: Option<Turn>, usage| { *park.left.lock().unwrap() = Some(left); Ok(Done { text: String::new(), end: End::Partial, usage }) };
@@ -284,7 +284,7 @@ impl Agent {
         stop(hist, format!("I stopped after {all} steps, so this is not finished. Say continue to go on."), usage)
     }
 
-    fn reads(&self, c: &Call) -> bool { self.tools.iter().find(|t| t.spec().name == c.name).is_some_and(|t| t.reads(&c.args)) }
+    fn reads(&self, c: &Call) -> bool { self.tools.iter().find(|t| t.name() == c.name).is_some_and(|t| t.reads(&c.args)) }
 
     async fn batch(&self, cx: &Ctx, calls: &[Call]) -> Vec<Result<Out>> {
         let reads = |c: &Call| self.reads(c);
@@ -296,7 +296,7 @@ impl Agent {
                 outs.push(Err(anyhow::anyhow!("skipped: an earlier action in this step did not go through")));
             } else {
                 let one = |c: Call| self.nested(cx, c);
-                let many = self.tools.iter().find(|t| t.spec().name == group[0].name).and_then(|t| t.each(&group[0].args, cx, &one));
+                let many = self.tools.iter().find(|t| t.name() == group[0].name).and_then(|t| t.each(&group[0].args, cx, &one));
                 let clock = std::time::Instant::now();
                 let r = match many { Some(run) => run.await, None => one(group[0].clone()).await };
                 if group[0].name == code::NAME { crate::trace("script", clock, || serde_json::json!({"code": group[0].args["code"], "ok": r.is_ok(), "out": r.as_ref().map_or_else(|e| e.to_string(), |o| o.text.clone()).chars().take(1200).collect::<String>()})) }
@@ -310,14 +310,14 @@ impl Agent {
     fn nested<'a>(&'a self, cx: &'a Ctx, c: Call) -> futures::future::BoxFuture<'a, Result<Out>> {
         Box::pin(async move {
             let one = |c: Call| -> futures::future::BoxFuture<'_, Result<Out>> { Box::pin(async move { self.call(cx, &c.name, c.args).await }) };
-            let many = self.tools.iter().find(|t| t.spec().name == c.name && c.name != code::NAME).and_then(|t| t.each(&c.args, cx, &one));
+            let many = self.tools.iter().find(|t| t.name() == c.name && c.name != code::NAME).and_then(|t| t.each(&c.args, cx, &one));
             match many { Some(run) => run.await, None => one(c.clone()).await }
         })
     }
 
     pub async fn call(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
-        let args = match self.tools.iter().find(|t| t.spec().name == name) { Some(t) => { let reads = t.reads(&args); mend(args, &t.spec().schema, name, reads) } None => args };
-        let reads = self.tools.iter().find(|t| t.spec().name == name).is_some_and(|t| t.reads(&args));
+        let args = match self.tools.iter().find(|t| t.name() == name) { Some(t) => { let reads = t.reads(&args); mend(args, &t.spec().schema, name, reads) } None => args };
+        let reads = self.tools.iter().find(|t| t.name() == name).is_some_and(|t| t.reads(&args));
         let (at, clock, n) = (dome_memory::now_ms(), std::time::Instant::now(), cx.log.lock().unwrap().acts.len());
         let keep = !reads && !cx.private && !QUIET.contains(&name);
         if keep { cx.remember(name, &args, n, at, "running", "", 0).await }
@@ -339,7 +339,7 @@ impl Agent {
     async fn perform(&self, cx: &Ctx, name: &str, args: serde_json::Value) -> Result<Out> {
         if cx.stopped() { anyhow::bail!("stopped") }
         if let Some((n, why)) = failed(cx, name, &args) && n >= TRIES { anyhow::bail!("{}{}", if why.starts_with(SAME) { "" } else { SAME }, why) }
-        let t = self.tools.iter().find(|t| t.spec().name == name).ok_or_else(|| anyhow::anyhow!("no tool {name}"))?;
+        let t = self.tools.iter().find(|t| t.name() == name).ok_or_else(|| anyhow::anyhow!("no tool {name}"))?;
         anyhow::ensure!(args.get(BROKEN).is_none(), "the arguments were not a JSON object");
         if !self.specs.iter().any(|s| s.name == name) { unlike(&args, &t.spec().schema)? }
         let (tier, say, run) = t.prepare(args, cx)?;
@@ -839,6 +839,7 @@ mod tests {
     fn registry_and_compact_schema() {
         let names: Vec<_> = registry().iter().map(|t| t.spec().name).collect();
         assert_eq!(names, ["danger", "echo"]);
+        assert!(registry().iter().all(|t| t.name() == t.spec().name));
         let s = tool::schema::<Echo>();
         assert_eq!(s, serde_json::json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}));
     }

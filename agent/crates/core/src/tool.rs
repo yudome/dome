@@ -22,6 +22,7 @@ pub type Each<'a> = dyn Fn(Call) -> BoxFuture<'a, Result<Out>> + Send + Sync + '
 
 pub trait DynTool: Send + Sync {
     fn spec(&self) -> Spec;
+    fn name(&self) -> String { self.spec().name }
     fn reads(&self, _args: &Value) -> bool { false }
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)>;
     fn each<'a>(&'a self, _args: &Value, _cx: &'a Ctx, _call: &'a Each<'a>) -> Option<BoxFuture<'a, Result<Out>>> { None }
@@ -31,6 +32,7 @@ pub struct Static<T>(PhantomData<fn() -> T>);
 
 impl<T: Tool> DynTool for Static<T> {
     fn spec(&self) -> Spec { Spec { name: T::NAME.into(), desc: T::DESC.into(), schema: schema::<T>() } }
+    fn name(&self) -> String { T::NAME.into() }
     fn reads(&self, args: &Value) -> bool { serde_json::from_value::<T>(args.clone()).is_ok_and(|t| t.reads()) }
     fn prepare(&self, args: Value, cx: &Ctx) -> Result<(Tier, String, Run)> {
         let t: T = serde_json::from_value(args).map_err(|e| anyhow::anyhow!("bad args: {e}"))?;
@@ -46,7 +48,7 @@ inventory::collect!(Reg);
 
 pub fn registry() -> Vec<Arc<dyn DynTool>> {
     let mut v: Vec<_> = inventory::iter::<Reg>.into_iter().map(|r| (r.0)()).collect();
-    v.sort_by_key(|t| t.spec().name);
+    v.sort_by_key(|t| t.name());
     v
 }
 
