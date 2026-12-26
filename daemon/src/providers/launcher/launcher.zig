@@ -65,13 +65,13 @@ const state_mod = @import("state.zig");
 const Usage = state_mod.Usage;
 const usage_svc = @import("../../services/usage.zig");
 const persist = @import("../../services/persist.zig");
+const programs = @import("../../services/programs.zig");
 const Saved = state_mod.Saved;
-const Place = state_mod.Place;
+const Place = @import("../../lib/store/place.zig").Place;
 const history_max = state_mod.history_max;
 const usage_max = state_mod.usage_max;
 const UsageEntry = state_mod.UsageEntry;
 const pushHistory = state_mod.pushHistory;
-const parsePlace = state_mod.parsePlace;
 const dropGoneFiles = state_mod.dropGoneFiles;
 const actions = @import("actions.zig");
 const Wake = actions.Wake;
@@ -192,6 +192,7 @@ const Out = struct {
 	empty: []const u8,
 	terminal: []const u8,
 	intent: IntentOut,
+	heard: []const u8,
 	results: []RowOut,
 	lastFile: i64,
 	clip: PreviewOut,
@@ -221,6 +222,7 @@ pub const Launcher = struct {
 	deps: Deps = .{},
 	watch: ?*clipwatch.Watch = null,
 	query: []u8 = &.{},
+	heard: []u8 = &.{},
 	forced: []u8 = &.{},
 	group: []u8 = &.{},
 	all: bool = false,
@@ -282,6 +284,12 @@ pub const Launcher = struct {
 		pictures: ?Hook(fn (*anyopaque, Allocator) anyerror!Pictures) = null,
 		themes: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Theme) = null,
 	};
+
+	pub fn findFiles(self: *Launcher, arena: Allocator, query: []const u8, limit: usize) ![]const filesearch.Hit {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return self.file_search.findFiles(arena, query, limit);
+	}
 
 	fn pageRows(self: *Launcher, arena: Allocator, id: []const u8, search: []const u8) ![]Row {
 		const node = groupOf(id) orelse return &.{};
@@ -356,6 +364,11 @@ pub const Launcher = struct {
 		return pageFilter(arena, rows.items, search);
 	}
 
+	pub const calls = [_]catalog.Call(Launcher){
+		.{ .spec = .{ .name = "clipboard", .summary = "Read the text on the clipboard", .args = &.{}, .safety = .confirm }, .run = callClipboard },
+		.{ .spec = .{ .name = "copied", .summary = "When something was last copied and how many characters it has, never what it is", .args = &.{}, .safety = .safe, .reads = true }, .run = callCopied },
+	};
+
 	pub const commands = [_]catalog.Command(Launcher){
 		.{ .spec = .{ .name = "query", .summary = "Set the launcher query, mode and grid filter", .args = &.{ catalog.s("query"), catalog.s("forced"), catalog.s("group"), catalog.b("all") }, .safety = .safe }, .run = cmdQuery },
 		.{ .spec = .{ .name = "save", .summary = "Save a launcher query", .args = &.{catalog.s("save")}, .safety = .safe }, .run = cmdSave },
@@ -403,7 +416,7 @@ pub const Launcher = struct {
 	}
 
 	fn cmdPlace(self: *Launcher, value: json.Value) void {
-		if (json.field(value, "place")) |at| self.setPlace(std.math.lossyCast(i32, @round(json.numberAt(at, "x"))), std.math.lossyCast(i32, @round(json.numberAt(at, "y"))));
+		if (json.field(value, "place")) |at| self.setPlace(Place.of(at));
 	}
 
 	fn cmdRemember(self: *Launcher, value: json.Value) void {
@@ -425,6 +438,20 @@ pub const Launcher = struct {
 		if (activate_id.len > 0) self.activate(activate_id);
 	}
 
+	fn callClipboard(self: *Launcher, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .text = try clipboard.readText(self.io, arena.allocator()) }, .{})});
+	}
+
+	fn callCopied(self: *Launcher, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const at = if (self.watch) |watch| watch.copied_ms.load(.monotonic) else 0;
+		const text = clipboard.readText(self.io, arena.allocator()) catch "";
+		return std.fmt.allocPrint(allocator, "{{\"at\":{d},\"characters\":{d}}}", .{ at, std.unicode.utf8CountCodepoints(text) catch 0 });
+	}
+
 	fn cmdCopyText(self: *Launcher, value: json.Value) void {
 		if (json.field(value, "copyText") != null) self.copyText(json.textAt(value, "copyText"));
 	}
@@ -439,7 +466,9 @@ pub const Launcher = struct {
 	}
 
 	fn cmdOpened(self: *Launcher, value: json.Value) void {
-		if (json.flag(value, "opened")) self.opened();
+		if (!json.flag(value, "opened")) return;
+		self.hear("");
+		self.opened();
 	}
 
 	fn cmdRebuildFiles(self: *Launcher, value: json.Value) void {
@@ -559,19 +588,16 @@ pub const Launcher = struct {
 	}
 
 	fn loadTerminal(self: *Launcher) void {
-		const path = std.fmt.allocPrint(self.allocator, "{s}/.config/hypr/session/programs.lua", .{proc.home(self.io, self.allocator)}) catch return;
-		defer self.allocator.free(path);
-
-		const file = persist.load(self.io, self.allocator, path);
-		defer file.deinit(self.allocator);
-		const body = file.body;
-
-		const name = state_mod.parseTerminal(body);
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const command = programs.get(self.io, arena.allocator(), .terminal);
+		const name = command[0 .. std.mem.indexOfScalar(u8, command, ' ') orelse command.len];
 
 		self.mutex.lockUncancelable(self.io);
 		self.setStr(&self.terminal, name);
 		self.mutex.unlock(self.io);
 	}
+
 
 	pub fn refreshClips(self: *Launcher) void {
 		const out = clipboard.history(self.io, self.allocator, 60) catch return;
@@ -628,6 +654,13 @@ pub const Launcher = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
+	}
+
+	pub fn hear(self: *Launcher, text: []const u8) void {
+		self.mutex.lockUncancelable(self.io);
+		self.setStr(&self.heard, text);
+		self.mutex.unlock(self.io);
+		self.hub.publishOne("launcher");
 	}
 
 	pub fn setQuery(self: *Launcher, query: []const u8, forced: []const u8, group: []const u8, all: bool) void {
@@ -766,33 +799,20 @@ pub const Launcher = struct {
 	}
 
 	fn loadPlace(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "position.txt") catch return;
-		defer self.allocator.free(path);
-
-		const body = proc.readFile(self.io, self.allocator, path) catch return;
-		defer self.allocator.free(body);
-
+		const at = Place.load(self.io, self.allocator, "launcher/position.txt");
 		self.mutex.lockUncancelable(self.io);
-		self.place = parsePlace(body);
+		self.place = at;
 		self.mutex.unlock(self.io);
 	}
 
-	pub fn setPlace(self: *Launcher, x: i32, y: i32) void {
-		const at: Place = .{ .x = x, .y = y };
-
+	pub fn setPlace(self: *Launcher, at: Place) void {
 		self.mutex.lockUncancelable(self.io);
-		const same = if (self.place) |old| old.x == at.x and old.y == at.y else false;
+		const same = std.meta.eql(self.place, at);
 		self.place = at;
 		self.mutex.unlock(self.io);
-
 		if (same) return;
 
-		const path = self.statePath(self.allocator, "position.txt") catch return;
-		defer self.allocator.free(path);
-
-		var buf: [32]u8 = undefined;
-		const body = std.fmt.bufPrint(&buf, "{d} {d}\n", .{ at.x, at.y }) catch return;
-		proc.writeFileAtomic(self.io, self.allocator, path, body) catch {};
+		at.save(self.io, self.allocator, "launcher/position.txt") catch {};
 		self.hub.publish();
 	}
 
@@ -888,9 +908,7 @@ pub const Launcher = struct {
 	}
 
 	fn dragThread(self: *Launcher, open: bool) void {
-		const script = if (open) "require('actions').launcherDrag(true)" else "require('actions').launcherDrag(false)";
-		const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-		result.deinit(self.allocator);
+		hypr.windowDrag(self.io, self.allocator, !open) catch {};
 	}
 
 	pub fn activate(self: *Launcher, id: []const u8) void {
@@ -1512,6 +1530,7 @@ pub const Launcher = struct {
 			.empty = state.empty,
 			.terminal = self.terminal,
 			.intent = .{ .query = self.query, .forced = self.forced, .group = self.group },
+			.heard = self.heard,
 			.results = results.items,
 			.lastFile = lastFileOf(results.items),
 			.clip = .{ .id = self.clip_id, .pages = pages.items, .more = at < self.clip_full.len, .path = self.clip_path, .time = self.clipTime(), .words = self.clip_words },
@@ -1981,12 +2000,6 @@ test "only launcher entries are remembered" {
 	try std.testing.expect(!rememberable("win:0xaa"));
 	try std.testing.expect(!rememberable("calc"));
 	try std.testing.expect(!rememberable(""));
-}
-
-test "launcher position parses two integers and rejects junk" {
-	try std.testing.expectEqual(Place{ .x = 12, .y = -4 }, parsePlace("12 -4\n").?);
-	try std.testing.expect(parsePlace("12") == null);
-	try std.testing.expect(parsePlace("a b") == null);
 }
 
 test "launcher history moves a repeat to the end and keeps the newest hundred" {

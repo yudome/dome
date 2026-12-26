@@ -1011,8 +1011,7 @@ fn reloadNeeded(changed: bool, live: usize, require_env: bool, running: bool) bo
 
 fn defaultPaths(io: Io, allocator: Allocator) Paths {
 	const state = std.fmt.allocPrint(allocator, "{s}/yudae", .{proc.stateHome(io, allocator)}) catch "/tmp/yudae";
-	const data_home = proc.env(io, allocator, "XDG_DATA_HOME") orelse std.fmt.allocPrint(allocator, "{s}/.local/share", .{proc.home(io, allocator)}) catch "/tmp";
-	const data = std.fmt.allocPrint(allocator, "{s}/yudae/plugins", .{data_home}) catch "/tmp/yudae/plugins";
+	const data = std.fmt.allocPrint(allocator, "{s}/yudae/plugins", .{proc.dataHome(io, allocator)}) catch "/tmp/yudae/plugins";
 	const repo = std.fmt.allocPrint(allocator, "{s}/plugins", .{proc.repo(io, allocator)}) catch "plugins";
 	const load = proc.env(io, allocator, "YUDAE_PLUGINS") orelse std.fmt.allocPrint(allocator, "{s}/plugins.toml", .{state}) catch "/tmp/yudae/plugins.toml";
 

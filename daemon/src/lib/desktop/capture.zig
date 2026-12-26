@@ -8,16 +8,18 @@ const Raw = extern struct {
 	w: c_int = 0,
 	h: c_int = 0,
 	transform: c_int = 0,
+	mark: u64 = 0,
 };
 
 extern fn cap_output(name: [*:0]const u8, paint_cursors: c_int, timeout_ms: c_int, out: *Raw, err: [*]u8, err_len: c_int) c_int;
-extern fn cap_toplevel(identifier: [*:0]const u8, title: [*:0]const u8, app_id: [*:0]const u8, timeout_ms: c_int, out: *Raw, err: [*]u8, err_len: c_int) c_int;
+extern fn cap_toplevel(identifier: [*:0]const u8, title: [*:0]const u8, app_id: [*:0]const u8, since: u64, wait_ms: c_int, timeout_ms: c_int, out: *Raw, err: [*]u8, err_len: c_int) c_int;
 extern fn cap_free(img: *Raw) void;
 
 pub const Image = struct {
 	width: usize,
 	height: usize,
 	pixels: []u8,
+	mark: u64 = 0,
 
 	pub fn deinit(self: Image, allocator: Allocator) void {
 		allocator.free(self.pixels);
@@ -40,7 +42,9 @@ pub fn output(allocator: Allocator, name: []const u8, paint_cursors: bool, timeo
 	return take(allocator, &raw);
 }
 
-pub fn toplevel(allocator: Allocator, identifier: []const u8, title: []const u8, app_id: []const u8, timeout_ms: u32) !Image {
+pub const Newer = struct { since: u64 = 0, wait_ms: u31 = 0 };
+
+pub fn toplevel(allocator: Allocator, identifier: []const u8, title: []const u8, app_id: []const u8, newer: Newer, timeout_ms: u32) !Image {
 	const zidentifier = try allocator.dupeSentinel(u8, identifier, 0);
 	defer allocator.free(zidentifier);
 	const ztitle = try allocator.dupeSentinel(u8, title, 0);
@@ -51,7 +55,7 @@ pub fn toplevel(allocator: Allocator, identifier: []const u8, title: []const u8,
 	var raw: Raw = .{};
 	var err: [256]u8 = @splat(0);
 
-	if (cap_toplevel(zidentifier.ptr, ztitle.ptr, zapp.ptr, @intCast(timeout_ms), &raw, &err, err.len) != 0) {
+	if (cap_toplevel(zidentifier.ptr, ztitle.ptr, zapp.ptr, newer.since, newer.wait_ms, @intCast(timeout_ms), &raw, &err, err.len) != 0) {
 		logFailure(&err);
 		return error.CaptureFailed;
 	}
@@ -73,7 +77,9 @@ fn take(allocator: Allocator, raw: *Raw) !Image {
 	const height: usize = @intCast(raw.h);
 	if (raw.len < width * height * 4) return error.BadImage;
 
-	return convert(allocator, raw.px.?[0 .. width * height * 4], width, height);
+	var image = try convert(allocator, raw.px.?[0 .. width * height * 4], width, height);
+	image.mark = raw.mark;
+	return image;
 }
 
 fn convert(allocator: Allocator, src: []const u8, width: usize, height: usize) !Image {

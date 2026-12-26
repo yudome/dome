@@ -80,8 +80,18 @@ pub const Hub = struct {
 	gap_mutex: std.Io.Mutex = .init,
 	dirty: std.atomic.Value(bool) = .init(false),
 	last_publish_ms: std.atomic.Value(i64) = .init(0),
-	last_body: ?[]u8 = null,
+	last_body: std.ArrayList(u8) = .empty,
+	scratch: std.ArrayList(u8) = .empty,
 	last_spans: []Span = &.{},
+	scratch_spans: []Span = &.{},
+
+	pub fn deinit(self: *Hub) void {
+		self.providers.deinit(self.allocator);
+		self.last_body.deinit(self.allocator);
+		self.scratch.deinit(self.allocator);
+		self.allocator.free(self.last_spans);
+		self.allocator.free(self.scratch_spans);
+	}
 
 	pub fn add(self: *Hub, provider: Provider) !void {
 		try self.providers.append(self.allocator, provider);
@@ -115,33 +125,54 @@ pub const Hub = struct {
 		}
 	}
 
-	/// Null when `target` has no `call`; the caller then sends it as a command.
+	/// Null when `target` answers `method` as a command; the caller then sends `asCommand`.
 	pub fn call(self: *Hub, target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) !?[]u8 {
 		const provider = self.find(target) orelse return null;
 		const run = provider.call orelse return null;
+		if (!listed(provider.catalog_calls, method) and listed(provider.catalog_commands, method)) return null;
 		return try run(provider.ctx, method, args, allocator);
 	}
 
-	pub fn snapshot(self: *Hub, allocator: Allocator) ![]u8 {
-		return self.render(allocator, null);
+	pub fn spec(self: *Hub, target: []const u8, method: []const u8) ?catalog.Spec {
+		const provider = self.find(target) orelse return null;
+		for ([_][]const catalog.Spec{ provider.catalog_calls, provider.catalog_commands }) |specs| {
+			for (specs) |item| if (std.mem.eql(u8, item.name, method)) return item;
+		}
+		return null;
 	}
 
-	fn render(self: *Hub, allocator: Allocator, spans: ?[]Span) ![]u8 {
+	fn listed(specs: []const catalog.Spec, method: []const u8) bool {
+		for (specs) |item| if (std.mem.eql(u8, item.name, method)) return true;
+		return false;
+	}
+
+	pub fn asCommand(target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) !json.Value {
+		var inner: std.json.ObjectMap = .empty;
+		try inner.put(allocator, method, args);
+		var outer: std.json.ObjectMap = .empty;
+		try outer.put(allocator, target, if (args == .object and args.object.contains(method)) args else .{ .object = inner });
+		return .{ .object = outer };
+	}
+
+	pub fn snapshot(self: *Hub, allocator: Allocator) ![]u8 {
 		var out: Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
+		try self.render(&out.writer, null);
+		return out.toOwnedSlice();
+	}
 
+	fn render(self: *Hub, writer: *Writer, spans: ?[]Span) !void {
 		const rev = self.revision.load(.monotonic);
-		try out.writer.print("{{\"rev\":{d},\"ts\":{d}", .{ rev, fmt.nowMs(self.io) });
+		try writer.print("{{\"rev\":{d},\"ts\":{d}", .{ rev, fmt.nowMs(self.io) });
 
 		for (self.providers.items, 0..) |provider, index| {
-			try out.writer.print(",\"{s}\":", .{provider.key});
-			const start = out.writer.end;
-			provider.render(provider.ctx, &out.writer) catch try out.writer.writeAll("{}");
-			if (spans) |list| list[index] = .{ .start = start, .end = out.writer.end };
+			try writer.print(",\"{s}\":", .{provider.key});
+			const start = writer.end;
+			provider.render(provider.ctx, writer) catch try writer.writeAll("{}");
+			if (spans) |list| list[index] = .{ .start = start, .end = writer.end };
 		}
 
-		try out.writer.writeAll("}");
-		return out.toOwnedSlice();
+		try writer.writeAll("}");
 	}
 
 	pub fn snapshots(self: *Hub) ipc.Snapshots {
@@ -162,7 +193,7 @@ pub const Hub = struct {
 		self.publish_mutex.lockUncancelable(self.io);
 		defer self.publish_mutex.unlock(self.io);
 
-		if (self.last_body) |body| return allocator.dupe(u8, body);
+		if (self.last_body.items.len != 0) return allocator.dupe(u8, self.last_body.items);
 		return self.snapshot(allocator);
 	}
 
@@ -202,38 +233,47 @@ pub const Hub = struct {
 		_ = self.revision.fetchAdd(1, .monotonic);
 		self.last_publish_ms.store(fmt.nowMs(self.io), .monotonic);
 
-		const spans = self.allocator.alloc(Span, self.providers.items.len) catch return;
-		const body = self.render(self.allocator, spans) catch {
-			self.allocator.free(spans);
-			return;
-		};
+		if (self.scratch_spans.len != self.providers.items.len) {
+			self.scratch_spans = self.allocator.realloc(self.scratch_spans, self.providers.items.len) catch return;
+		}
+		const spans = self.scratch_spans;
+		self.scratch.clearRetainingCapacity();
+		var out = Writer.Allocating.fromArrayList(self.allocator, &self.scratch);
+		defer out.deinit();
+		out.ensureTotalCapacityPrecise(self.last_body.items.len) catch return;
+		self.render(&out.writer, spans) catch return;
+		self.scratch = out.toArrayList();
+		const previous = self.last_body.items;
+		if (self.scratch.capacity > @max(64 * 1024, self.scratch.items.len * 2)) {
+			self.scratch.shrinkAndFree(self.allocator, self.scratch.items.len);
+		}
+		const body = self.scratch.items;
 
 		// A provider tick that worked out to the same state as the last one
 		// has nothing to say. The header carries a fresh revision and stamp
 		// every time, so only the providers are compared. Revisions skip the
 		// passes that are dropped.
-		if (self.last_body) |previous| {
-			if (std.mem.eql(u8, providerBody(previous), providerBody(body))) {
-				self.allocator.free(spans);
-				self.allocator.free(body);
-				return;
-			}
+		if (previous.len != 0 and std.mem.eql(u8, providerBody(previous), providerBody(body))) return;
+
+		if (self.ipc) |server| {
+			const line = if (server.wantsDelta()) self.delta(body, spans) catch null else null;
+			defer if (line) |owned| self.allocator.free(owned);
+			server.broadcastPair(body, line orelse body);
 		}
 
-		const line = self.delta(body, spans) catch null;
-		defer if (line) |owned| self.allocator.free(owned);
-
-		if (self.ipc) |server| server.broadcastPair(body, line orelse body);
-
-		if (self.last_body) |previous| self.allocator.free(previous);
-		self.allocator.free(self.last_spans);
-		self.last_body = body;
-		self.last_spans = spans;
+		std.mem.swap(std.ArrayList(u8), &self.last_body, &self.scratch);
+		std.mem.swap([]Span, &self.last_spans, &self.scratch_spans);
+		if (self.scratch.capacity > @max(64 * 1024, body.len * 2)) self.scratch.clearAndFree(self.allocator);
 	}
 
 	fn delta(self: *Hub, body: []const u8, spans: []const Span) !?[]u8 {
-		const previous = self.last_body orelse return null;
+		const previous = self.last_body.items;
+		if (previous.len == 0) return null;
 		if (self.last_spans.len != spans.len) return null;
+
+		const first_same = for (spans, self.last_spans, 0..) |now, was, i| {
+			if (std.mem.eql(u8, body[now.start..now.end], previous[was.start..was.end])) break i;
+		} else return null;
 
 		var out: Writer.Allocating = .init(self.allocator);
 		errdefer out.deinit();
@@ -242,9 +282,10 @@ pub const Hub = struct {
 		const stamp = providerBody(body);
 		try out.writer.print("{s},\"ts\":{s},\"t\":\"delta\",\"base\":{d}", .{ head, body[head.len + 6 .. body.len - stamp.len], ipc.bodyRev(previous) orelse 0 });
 
-		for (self.providers.items, spans, self.last_spans) |provider, now, was| {
+		for (self.providers.items, spans, self.last_spans, 0..) |provider, now, was, i| {
+			if (i == first_same) continue;
 			const value = body[now.start..now.end];
-			if (std.mem.eql(u8, value, previous[was.start..was.end])) continue;
+			if (i > first_same and std.mem.eql(u8, value, previous[was.start..was.end])) continue;
 			try out.writer.print(",\"{s}\":{s}", .{ provider.key, value });
 		}
 
@@ -321,25 +362,23 @@ const Counter = struct {
 test "a delta carries only the providers that changed, on the base it follows" {
 	const allocator = std.testing.allocator;
 	var hub: Hub = .{ .allocator = allocator, .io = std.testing.io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 	var a: Counter = .{};
 	var b: Counter = .{};
 	try hub.add(.{ .key = "a", .ctx = &a, .render = Counter.render });
 	try hub.add(.{ .key = "b", .ctx = &b, .render = Counter.render });
 
 	hub.publishOnce();
-	const first = ipc.bodyRev(hub.last_body.?).?;
+	const first = ipc.bodyRev(hub.last_body.items).?;
 	b.value = 7;
 
 	const spans = try allocator.alloc(Span, 2);
 	defer allocator.free(spans);
 	_ = hub.revision.fetchAdd(1, .monotonic);
-	const body = try hub.render(allocator, spans);
-	defer allocator.free(body);
+	var out: Writer.Allocating = .init(allocator);
+	defer out.deinit();
+	try hub.render(&out.writer, spans);
+	const body = out.written();
 	const line = (try hub.delta(body, spans)).?;
 	defer allocator.free(line);
 
@@ -446,4 +485,36 @@ test "commands and calls reach the provider named by their key" {
 	hub.command((try json.parse(arena.allocator(), "{\"echo\":{\"set\":3},\"nope\":{}}")).value);
 	try std.testing.expectEqual(@as(i64, 3), echo.got);
 	try std.testing.expectEqual(@as(?[]u8, null), try hub.call("echo", "set", .{ .integer = 4 }, arena.allocator()));
+}
+
+test "a large snapshot shrinks both buffers and an unchanged tick keeps the base" {
+	const Blob = struct {
+		fn render(ctx: *anyopaque, writer: *Writer) !void {
+			const size: *usize = @ptrCast(@alignCast(ctx));
+			try writer.writeByte('"');
+			try writer.splatByteAll('x', size.*);
+			try writer.writeByte('"');
+		}
+	};
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	defer hub.deinit();
+	var size: usize = 256 * 1024;
+	try hub.add(.{ .key = "blob", .ctx = &size, .render = Blob.render });
+	hub.publishOnce();
+	hub.publishOnce();
+	try std.testing.expect(hub.scratch.capacity >= size);
+	size = 8;
+	var out: Writer.Allocating = .init(hub.allocator);
+	defer out.deinit();
+	var spans: [1]Span = undefined;
+	try hub.render(&out.writer, &spans);
+	try std.testing.expect(try hub.delta(out.written(), &spans) == null);
+	hub.publishOnce();
+	try std.testing.expect(hub.last_body.capacity <= 64 * 1024);
+	try std.testing.expect(hub.scratch.capacity <= 64 * 1024);
+	const base_body = try hub.base(hub.allocator);
+	defer hub.allocator.free(base_body);
+	hub.publishOnce();
+	try std.testing.expectEqualStrings(base_body, hub.last_body.items);
+	try std.testing.expect(std.mem.endsWith(u8, base_body, "\"blob\":\"xxxxxxxx\"}"));
 }

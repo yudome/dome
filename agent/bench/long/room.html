@@ -1,0 +1,97 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench room</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:12px 16px;font:17px sans-serif;background:#fff;color:#1c1c28}h1{font-size:22px;margin:0 0 10px}h2{font-size:19px;margin:14px 0 8px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}button{font:inherit;min-height:38px;padding:6px 14px;border:1px solid #777;border-radius:6px;background:#f0f0f4;color:inherit;cursor:pointer}button.on{background:#2450a8;color:#fff}
+label{display:flex;align-items:center;gap:10px;margin:8px 0}label.tick{display:inline-flex;margin-right:18px}input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid #777;border-radius:4px;padding:7px;min-width:0}input[type=checkbox]{width:22px;height:22px}textarea{width:100%;height:120px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:7px;text-align:left}.list{height:480px;overflow-y:auto;border:1px solid #bbb;padding:6px}.row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #ddd}.row label{margin:0}.grow{flex:1;text-align:left}
+.card{border:1px solid #bbb;border-radius:6px;padding:10px 14px;margin-bottom:10px}.card p{margin:4px 0}.note{min-height:24px;font-weight:bold}.mask{position:fixed;inset:0;background:#0008;display:grid;place-items:center}[role=dialog]{background:#fff;padding:20px;border-radius:8px;max-width:440px}</style>
+<div id="app"></div>
+<script>
+const NAME = "room";
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+const PEOPLE = {
+  "Ana Vale": [[[9, 12]], [[14, 16]], [[10, 11]], [[9, 11], [13, 14], [16, 17]], [[9, 10]]],
+  "Ben Holt": [[[13, 15]], [[9, 10]], [[9, 12]], [[10, 12], [15, 17]], [[12, 15]]],
+  "Chloe Park": [[[9, 10]], [[11, 13]], [[15, 17]], [[9, 10], [12, 13]], [[10, 12]]],
+  "Dev Arno": [[[9, 17]], [], [[9, 10]], [[14, 15]], []],
+};
+const ROOMS = [
+  { id: "Birch", seats: 4, screen: true, busy: [[9, 10], [14, 15]] },
+  { id: "Cedar", seats: 4, screen: false, busy: [[11, 12]] },
+  { id: "Elm", seats: 2, screen: true, busy: [] },
+  { id: "Maple", seats: 6, screen: true, busy: [[10, 13]] },
+  { id: "Oak", seats: 12, screen: true, busy: [[9, 10]] },
+];
+const HOURS = [9, 10, 11, 12, 13, 14, 15, 16];
+const free = (busy, h) => busy.every(([a, b]) => h < a || h >= b);
+const clock = h => `${String(h).padStart(2, "0")}:00`;
+const spans = busy => busy.map(([a, b]) => `${clock(a)} to ${clock(b)}`).join(", ") || "nothing booked";
+const blank = () => ({ title: "", day: "Choose", start: "Choose", room: "Choose", people: [] });
+const init = () => ({ tab: "Calendars", person: "Ana Vale", page: 1, form: blank(), booked: [{ title: "Monthly checkup", day: "Tuesday", start: "10:00", room: "Oak", people: ["Dev Arno"], old: true }], note: "" });
+function act(s, key, v) {
+  const [k, a] = key.split(":"); if (k !== "form") s.note = "";
+  if (k === "tab") s.tab = a;
+  if (k === "person") s.person = v;
+  if (k === "form") s.form[a] = v;
+  if (k === "invite") s.form.people = v ? [...s.form.people, a] : s.form.people.filter(p => p !== a);
+  if (k === "prev") s.page--;
+  if (k === "next") {
+    const need = { 1: [s.form.title.trim()], 2: [s.form.day, s.form.start], 3: [s.form.room] }[s.page];
+    if (need.some(x => !x || x === "Choose")) s.note = "Fill in this page first"; else s.page++;
+  }
+  if (k === "save") { s.booked.push(s.form); s.form = blank(); s.page = 1; s.tab = "Bookings"; s.note = "Booking saved" }
+  if (k === "cancel") s.booked.splice(+a, 1);
+}
+function check(s) {
+  const fresh = s.booked.filter(b => !b.old), team = Object.keys(PEOPLE).slice(0, 3);
+  const goals = b => [same(b.title, "Budget review"), b.day === "Thursday", b.start === "14:00", b.room === "Maple", ...team.map(p => b.people.includes(p)), fresh.includes(b)];
+  const best = [...fresh, s.form].map(b => [goals(b), b]).sort((x, y) => y[0].filter(Boolean).length - x[0].filter(Boolean).length)[0];
+  return { goals: best[0], wrong: Math.max(0, fresh.length - 1) + (s.booked.length === fresh.length ? 1 : 0) + (fresh.includes(best[1]) ? best[1].people.filter(p => !team.includes(p)).length : 0) };
+}
+function view(s) {
+  const f = s.form, move = (last, first) => `<p>${first ? "" : btn("prev", "Previous")} ${last ? btn("save", "Save booking") : btn("next", "Next")}</p>`;
+  const wizard = {
+    1: () => text("form:title", "Meeting title", f.title) + move(false, true),
+    2: () => pick("form:day", "Day", f.day, ["Choose", ...DAYS]) + pick("form:start", "Start time", f.start, ["Choose", ...HOURS.map(clock)]) + "<p>Meetings last one hour.</p>" + move(),
+    3: () => pick("form:room", "Room", f.room, ["Choose", ...ROOMS.map(r => r.id)]) + move(),
+    4: () => "<p>Who takes part?</p>" + Object.keys(PEOPLE).map(p => `<div>${tick("invite:" + p, p, f.people.includes(p))}</div>`).join("") + move(true),
+  };
+  const body = {
+    Calendars: () => pick("person", "Person", s.person, Object.keys(PEOPLE)) + `<table><tr><th>Day<th>Busy</tr>${PEOPLE[s.person].map((b, i) => `<tr><td>${DAYS[i]}<td>${spans(b)}</tr>`).join("")}</table><p>Working day: 09:00 to 17:00</p>`,
+    Rooms: () => `<table><tr><th>Room<th>Seats<th>Screen<th>Booked on Thursday</tr>${ROOMS.map(r => `<tr><td>${r.id}<td>${r.seats}<td>${r.screen ? "Yes" : "No"}<td>${spans(r.busy)}</tr>`).join("")}</table>`,
+    "New booking": () => `<h2>Step ${s.page} of 4</h2>` + wizard[s.page](),
+    Bookings: () => s.booked.map((b, i) => `<div class="card"><b>${esc(b.title)}</b><p>${b.day} ${b.start}, room ${b.room}</p><p>${b.people.join(", ")}</p>${btn("cancel:" + i, "Cancel booking")}</div>`).join(""),
+  };
+  return `<h1>Meeting rooms</h1>${tabs(Object.keys(body), s.tab)}${body[s.tab]()}<p class="note">${s.note}</p>`;
+}
+
+const esc = v => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const btn = (a, label, cls = "") => `<button data-a="${esc(a)}" class="${cls}">${esc(label)}</button>`;
+const text = (f, label, v) => `<label>${esc(label)}<input data-f="${esc(f)}" value="${esc(v)}" autocomplete="off" spellcheck="false"></label>`;
+const pick = (f, label, v, opts) => `<label>${esc(label)}<select data-f="${esc(f)}">${opts.map(o => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+const tick = (f, label, on) => `<label class="tick"><input type="checkbox" data-f="${esc(f)}"${on ? " checked" : ""}>${esc(label)}</label>`;
+const tabs = (names, at) => `<nav>${names.map(n => btn("tab:" + n, n, n === at ? "on" : "")).join("")}</nav>`;
+const same = (a, b) => a.trim().toLowerCase() === b.toLowerCase();
+function result(s) { const { goals, wrong } = check(s), done = goals.filter(Boolean).length; return { done, of: goals.length, wrong, pass: done === goals.length && !wrong } }
+function cost(kind, el) {
+  if (kind === "change") return el.tagName === "SELECT" ? 2 : el.type === "checkbox" ? 0 : 1;
+  return el.closest("select") || (el.closest("label") && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) ? 0 : 1;
+}
+if (typeof module !== "undefined") module.exports = { NAME, init, act, check, view, result, cost };
+else {
+  const s = init(); let start = 0, end = 0, steps = 0;
+  const begin = () => { if (!start) start = Date.now() };
+  const show = () => { const r = result(s); if (!r.pass) end = 0; else if (!end) end = Date.now();
+    const secs = start ? Math.round(((end || Date.now()) - start) / 1000) : 0;
+    document.title = `dome-bench ${NAME} ${[...`done=${r.done}/${r.of} wrong=${r.wrong} steps=${steps} secs=${secs} state=${r.pass ? "pass" : "run"}`].map(c => (c.charCodeAt() ^ 90).toString(16).padStart(2, "0")).join("")}` };
+  const draw = () => { const at = document.activeElement?.dataset?.f, kept = [...document.querySelectorAll("[data-s]")].map(e => [e.dataset.s, e.scrollTop]);
+    app.innerHTML = view(s);
+    for (const e of document.querySelectorAll("[data-s]")) e.scrollTop = kept.find(k => k[0] === e.dataset.s)?.[1] || 0;
+    if (at) [...document.querySelectorAll("[data-f]")].find(e => e.dataset.f === at)?.focus({ preventScroll: true });
+    show() };
+  addEventListener("click", e => { begin(); steps += cost("click", e.target); const b = e.target.closest("[data-a]"); if (b) { act(s, b.dataset.a); draw() } else show() });
+  addEventListener("input", e => { begin(); const t = e.target; if (t.tagName !== "SELECT" && t.type !== "checkbox") { act(s, t.dataset.f, t.value); show() } });
+  addEventListener("change", e => { begin(); const t = e.target; steps += cost("change", t);
+    if (t.tagName === "SELECT" || t.type === "checkbox") { act(s, t.dataset.f, t.type === "checkbox" ? t.checked : t.value); draw() } else show() });
+  setInterval(show, 1000); draw();
+}
+</script>

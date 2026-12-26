@@ -150,6 +150,8 @@ pub const Audio = struct {
 
 	pub const calls = [_]catalog.Call(Audio){
 		.{ .spec = volume_spec, .run = callVolume },
+		.{ .spec = .{ .name = "list", .summary = "Outputs, inputs, apps playing or recording, and sound cards with their profiles", .args = &.{}, .safety = .safe, .reads = true }, .run = callList },
+		.{ .spec = .{ .name = "profile", .summary = "Switch a sound card to one of its profiles", .args = &.{ catalog.i("id"), catalog.i("profile") }, .safety = .safe }, .run = callProfile },
 	};
 
 	pub fn provider(self: *Audio) hubmod.Provider {
@@ -171,6 +173,46 @@ pub const Audio = struct {
 		const level = json.numberAt(args, "level");
 		try self.setVolume(id, level);
 		return allocator.dupe(u8, "{}");
+	}
+
+	fn callList(self: *Audio, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const dump = try self.dumped(a);
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
+			.outputs = try soundList(a, self.nodes.items, .output, self.sink),
+			.inputs = try soundList(a, self.nodes.items, .input, self.source),
+			.apps = try soundList(a, self.nodes.items, .app, 0),
+			.cards = try cardList(a, dump),
+		}, .{})});
+	}
+
+	fn callProfile(self: *Audio, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const id = json.integer(json.field(args, "id"));
+		const profile = json.integer(json.field(args, "profile"));
+		const card = for (try cardList(a, try self.dumped(a))) |card| {
+			if (card.id == id) break card;
+		} else return error.UnknownCard;
+		for (card.profiles) |known| {
+			if (known.profile == profile) break;
+		} else return error.UnknownProfile;
+		const result = try exec.run(self.io, a, &.{ "wpctl", "set-profile", try std.fmt.allocPrint(a, "{d}", .{id}), try std.fmt.allocPrint(a, "{d}", .{profile}) });
+		if (result.code != 0) return error.ProfileFailed;
+		self.dirty.store(true, .monotonic);
+		return allocator.dupe(u8, "{\"done\":true}");
+	}
+
+	fn dumped(self: *Audio, arena: Allocator) ![]const json.Value {
+		const result = try exec.run(self.io, arena, &.{"pw-dump"});
+		if (result.code != 0) return error.NoSound;
+		if (self.apply(result.out)) self.hub.publish();
+		return json.list((try json.parse(arena, result.out)).value);
 	}
 
 	fn cmdMute(self: *Audio, value: json.Value) void {
@@ -326,7 +368,7 @@ pub const Audio = struct {
 
 	fn follow(self: *Audio) void {
 		var child = exec.spawn(self.io, .{
-			.argv = &.{ "stdbuf", "-oL", "pactl", "subscribe" },
+			.argv = &.{ "setpriv", "--pdeathsig", "TERM", "stdbuf", "-oL", "pactl", "subscribe" },
 			.stdin = .ignore,
 			.stdout = .pipe,
 			.stderr = .ignore,
@@ -831,6 +873,14 @@ pub const Audio = struct {
 		self.dirty.store(true, .monotonic);
 	}
 
+	pub fn microphones(self: *Audio, allocator: Allocator) ![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try deviceList(arena.allocator(), self.nodes.items, false, self.source), .{})});
+	}
+
 	pub fn render(self: *Audio, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -921,6 +971,7 @@ fn deviceList(arena: Allocator, nodes: []const Node, sink: bool, active: i64) ![
 
 	for (nodes) |node| {
 		if (node.is_stream or node.is_sink != sink) continue;
+		if (std.mem.startsWith(u8, node.class, "Midi/")) continue;
 		if (std.mem.startsWith(u8, node.name, "yudae-")) continue;
 
 		try list.append(arena, .{
@@ -931,6 +982,49 @@ fn deviceList(arena: Allocator, nodes: []const Node, sink: bool, active: i64) ![
 		});
 	}
 
+	return list.items;
+}
+
+const Sound = struct { id: i64, name: []const u8, volume: f64, muted: bool, playing: bool, default: bool };
+
+fn soundList(arena: Allocator, nodes: []const Node, kind: enum { output, input, app }, active: i64) ![]Sound {
+	var list: std.ArrayListUnmanaged(Sound) = .empty;
+	for (nodes) |node| {
+		if (std.mem.startsWith(u8, node.class, "Midi/") or std.mem.startsWith(u8, node.name, "yudae-")) continue;
+		if (node.is_stream != (kind == .app) or (kind != .app and node.is_sink != (kind == .output))) continue;
+		try list.append(arena, .{
+			.id = node.id,
+			.name = if (kind == .app and node.app.len > 0) node.app else if (node.description.len > 0) node.description else node.name,
+			.volume = @round(node.volume * 100) / 100,
+			.muted = node.mute,
+			.playing = std.mem.eql(u8, node.state, "running"),
+			.default = node.id == active,
+		});
+	}
+	return list.items;
+}
+
+const Profile = struct { profile: i64, name: []const u8, active: bool };
+const Card = struct { id: i64, name: []const u8, profiles: []Profile };
+
+fn cardList(arena: Allocator, dump: []const json.Value) ![]Card {
+	var list: std.ArrayListUnmanaged(Card) = .empty;
+	for (dump) |entry| {
+		if (!std.mem.eql(u8, json.textAt(entry, "type"), "PipeWire:Interface:Device")) continue;
+		const info = json.field(entry, "info") orelse continue;
+		const props = json.field(info, "props") orelse continue;
+		if (!std.mem.eql(u8, json.textAt(props, "media.class"), "Audio/Device")) continue;
+		const params = json.field(info, "params") orelse continue;
+		const now = json.listAt(params, "Profile");
+		const active = if (now.len > 0) json.integer(json.field(now[0], "index")) else -1;
+		var profiles: std.ArrayListUnmanaged(Profile) = .empty;
+		for (json.listAt(params, "EnumProfile")) |entry_profile| {
+			const index = json.integer(json.field(entry_profile, "index"));
+			if (index != active and std.mem.eql(u8, json.textAt(entry_profile, "available"), "no")) continue;
+			try profiles.append(arena, .{ .profile = index, .name = json.textAt(entry_profile, "description"), .active = index == active });
+		}
+		try list.append(arena, .{ .id = json.integer(json.field(entry, "id")), .name = json.textAt(props, "device.description"), .profiles = profiles.items });
+	}
 	return list.items;
 }
 
@@ -1068,6 +1162,36 @@ test "pw-dump maps to the mixer shape" {
 
 	const silent = audio.nodes.items[4];
 	try std.testing.expectEqual(@as(f64, 0), silent.volume);
+}
+
+test "sound cards list the profiles that can be used" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const parsed = try json.parse(a,
+		\\[{"id":7,"type":"PipeWire:Interface:Device","info":{"props":{"media.class":"Video/Device"},"params":{}}},
+		\\ {"id":51,"type":"PipeWire:Interface:Device","info":{"props":{"media.class":"Audio/Device","device.description":"Card"},"params":{
+		\\  "EnumProfile":[{"index":0,"description":"Off","available":"yes"},{"index":1,"description":"HDMI","available":"no"},{"index":2,"description":"Stereo","available":"unknown"}],
+		\\  "Profile":[{"index":2}]}}}]
+	);
+	const cards = try cardList(a, json.list(parsed.value));
+	try std.testing.expectEqual(@as(usize, 1), cards.len);
+	try std.testing.expectEqual(@as(usize, 2), cards[0].profiles.len);
+	try std.testing.expectEqualStrings("Stereo", cards[0].profiles[1].name);
+	try std.testing.expect(cards[0].profiles[1].active and !cards[0].profiles[0].active);
+}
+
+test "the sound list keeps devices and apps apart" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	var audio: Audio = .{ .allocator = arena.allocator(), .io = std.Io.Threaded.global_single_threaded.io(), .hub = undefined, .scratch = .init(std.testing.allocator) };
+	try std.testing.expect(audio.apply(dump_fixture));
+	const a = arena.allocator();
+	const outputs = try soundList(a, audio.nodes.items, .output, audio.sink);
+	try std.testing.expectEqual(@as(usize, 1), outputs.len);
+	try std.testing.expect(outputs[0].default);
+	try std.testing.expectEqualStrings("Mic", (try soundList(a, audio.nodes.items, .input, audio.source))[0].name);
+	try std.testing.expectEqual(@as(usize, 3), (try soundList(a, audio.nodes.items, .app, 0)).len);
 }
 
 const client_fixture =

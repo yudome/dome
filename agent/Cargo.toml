@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+yudae-client = { path = "crates/client" }
+dome-core = { path = "crates/core" }
+dome-llm = { path = "crates/llm" }
+dome-memory = { path = "crates/memory" }
+dome-tools = { path = "crates/tools" }
+dome-eyes = { path = "crates/eyes" }
+dome-hand = { path = "crates/hand" }
+anyhow = "1"
+futures = "0.3"
+inventory = "0.3"
+libc = "0.2"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "fs", "signal"] }
+toml = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
+psychoscript = { version = "=0.10.3", default-features = false, features = ["compiler"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

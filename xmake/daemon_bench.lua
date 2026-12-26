@@ -2,23 +2,12 @@ function run(root, dir, out)
 	import("core.base.option")
 	local args = table.wrap(option.get("args") or {})
 	local seconds = tostring(option.get("seconds") or "5")
-	local function lupa(rest)
-		local lupa_dir = os.getenv("LUPA_DIR")
-		if not lupa_dir or lupa_dir == "" then lupa_dir = path.join(os.getenv("HOME") or "", "lupa") end
-		os.execv("cargo", { "build", "--release", "-p", "lupa-bench", "--manifest-path", path.join(lupa_dir, "Cargo.toml") }, { curdir = root })
-		if option.get("filter") then rest[#rest + 1] = "--filter=" .. tostring(option.get("filter")) end
-		if option.get("update") then rest[#rest + 1] = "--update" end
-		return os.execv(path.join(lupa_dir, "target", "release", "lupa-bench"), rest, { curdir = root, try = true })
-	end
-	if args[1] == "lupa" then
-		local rest = {}
-		for index = 2, #args do
-			rest[#rest + 1] = args[index]
-		end
-		if lupa(rest) ~= 0 then raise("lupa bench over gate") end
-		return
-	end
 	local verb = (args[1] == "disk" or args[1] == "files" or args[1] == "wallpaper") and args[1] or nil
+	if args[1] == "mem" then
+		if #args > 2 or (args[2] and args[2] ~= "host") then raise("usage: xmake bench mem [host]") end
+	elseif args[1] and not verb then
+		raise("unknown benchmark: " .. args[1])
+	end
 	os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
 	local full = path.join(out, "yudaemond")
 	local headless = path.join(out, "yudaemond-headless")
@@ -93,11 +82,9 @@ function run(root, dir, out)
 	os.execv("sh", { "-c", "kill -TERM " .. pid .. " 2>/dev/null || true" })
 	os.sleep(0.2)
 	os.rm(runtime)
-	local lupa_failed = lupa({}) ~= 0
-	if failed or lupa_failed then
-		local message = failed and "bench over budget" or "lupa bench over gate"
-		print(message)
-		raise(message)
+	if failed then
+		print("bench over budget")
+		raise("bench over budget")
 	end
 	print("bench within budget")
 end

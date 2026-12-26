@@ -15,7 +15,7 @@
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 
-enum { CAP_MAX_OUTPUTS = 16, CAP_MAX_TOPLEVELS = 64 };
+enum { CAP_MAX_OUTPUTS = 16, CAP_MAX_TOPLEVELS = 64, CAP_QUIET_MS = 50, CAP_DRAWING_MS = 400 };
 
 struct cap;
 
@@ -267,7 +267,29 @@ static const struct ext_image_copy_capture_frame_v1_listener frame_listener = {
 	frame_failed,
 };
 
-static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *source, cap_image *out, char *err, int errlen, int timeout_ms) {
+static uint64_t mark_of(const uint8_t *px, size_t len) {
+	uint64_t mark = 1469598103934665603ull;
+	for (size_t i = 0; i + 8 <= len; i += 8) {
+		uint64_t part;
+		memcpy(&part, px + i, 8);
+		mark = (mark ^ part) * 1099511628211ull;
+	}
+	return mark;
+}
+
+static struct ext_image_copy_capture_frame_v1 *ask_frame(struct ext_image_copy_capture_session_v1 *session, struct wl_buffer *buffer, struct frame *f) {
+	struct ext_image_copy_capture_frame_v1 *frame = ext_image_copy_capture_session_v1_create_frame(session);
+	*f = (struct frame){ 0 };
+	ext_image_copy_capture_frame_v1_add_listener(frame, &frame_listener, f);
+	ext_image_copy_capture_frame_v1_attach_buffer(frame, buffer);
+	return frame;
+}
+
+static int64_t earlier(int64_t a, int64_t b) {
+	return a < b ? a : b;
+}
+
+static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *source, uint64_t since, int wait_ms, cap_image *out, char *err, int errlen, int timeout_ms) {
 	struct frame f = { 0 };
 	struct ext_image_copy_capture_session_v1 *session = NULL;
 	struct ext_image_copy_capture_frame_v1 *frame = NULL;
@@ -329,9 +351,7 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 		goto done;
 	}
 
-	frame = ext_image_copy_capture_session_v1_create_frame(session);
-	ext_image_copy_capture_frame_v1_add_listener(frame, &frame_listener, &f);
-	ext_image_copy_capture_frame_v1_attach_buffer(frame, buffer);
+	frame = ask_frame(session, buffer, &f);
 	ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, c->width, c->height);
 	ext_image_copy_capture_frame_v1_capture(frame);
 
@@ -348,11 +368,34 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 		goto done;
 	}
 
+	uint32_t transform = f.transform;
+	uint64_t mark = mark_of(data, len);
+	int64_t start = now_ms(), changed = mark != since ? start : 0, drawn = start;
+	while (wait_ms > 0) {
+		int64_t until = changed ? earlier(drawn + CAP_QUIET_MS, changed + CAP_DRAWING_MS) : start + wait_ms;
+		ext_image_copy_capture_frame_v1_destroy(frame);
+		frame = ask_frame(session, buffer, &f);
+		ext_image_copy_capture_frame_v1_capture(frame);
+		while (!f.ready && !f.failed) {
+			int left = (int)(until - now_ms());
+			if (left <= 0 || wl_pump(c->dpy, left) < 0) break;
+		}
+		if (!f.ready) break;
+		uint64_t next = mark_of(data, len);
+		if (next != mark) {
+			mark = next;
+			drawn = now_ms();
+			if (!changed && mark != since) changed = drawn;
+		}
+		if (now_ms() >= until) break;
+	}
+
 	out->px = data;
+	out->mark = mark;
 	out->len = len;
 	out->w = c->width;
 	out->h = c->height;
-	out->transform = (int)f.transform;
+	out->transform = (int)transform;
 	data = NULL;
 	rc = 0;
 
@@ -426,7 +469,7 @@ int cap_output(const char *name, int paint_cursors, int timeout_ms, cap_image *o
 		fail(err, errlen, "no capture source");
 		goto done;
 	}
-	if (capture_source(&c, source, out, err, errlen, timeout_ms) != 0) goto done;
+	if (capture_source(&c, source, 0, 0, out, err, errlen, timeout_ms) != 0) goto done;
 	rc = 0;
 
 done:
@@ -459,7 +502,7 @@ static int pick_toplevel(struct cap *c, const char *identifier, const char *titl
 	return found;
 }
 
-int cap_toplevel(const char *identifier, const char *title, const char *app_id, int timeout_ms, cap_image *out, char *err, int errlen) {
+int cap_toplevel(const char *identifier, const char *title, const char *app_id, uint64_t since, int wait_ms, int timeout_ms, cap_image *out, char *err, int errlen) {
 	struct cap c = { 0 };
 	struct ext_image_capture_source_v1 *source = NULL;
 	int index = -1;
@@ -503,7 +546,7 @@ int cap_toplevel(const char *identifier, const char *title, const char *app_id, 
 		fail(err, errlen, "no capture source");
 		goto done;
 	}
-	if (capture_source(&c, source, out, err, errlen, timeout_ms) != 0) goto done;
+	if (capture_source(&c, source, since, wait_ms, out, err, errlen, timeout_ms) != 0) goto done;
 	rc = 0;
 
 done:

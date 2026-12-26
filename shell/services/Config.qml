@@ -207,6 +207,7 @@ QtObject {
 	readonly property var iconVm: settings.iconVm
 	readonly property var iconVpn: settings.iconVpn
 	readonly property var iconRemove: settings.iconRemove
+	readonly property var iconPin: settings.iconPin
 	readonly property var iconWarning: settings.iconWarning
 	readonly property var iconMenu: settings.iconMenu
 	readonly property var iconMore: settings.iconMore
@@ -354,92 +355,73 @@ QtObject {
 	readonly property var toggleFaded: settings.toggleFaded
 	readonly property var toggleMs: settings.toggleMs
 
-	readonly property var lupaBoxPadding: settings.lupaBoxPadding
-	readonly property var lupaPillCount: settings.lupaPillCount
-	readonly property var lupaPillWidth: settings.lupaPillWidth
-	readonly property var lupaPillGap: settings.lupaPillGap
-	readonly property var lupaPillMinHeight: settings.lupaPillMinHeight
-	readonly property var lupaPillMaxHeight: settings.lupaPillMaxHeight
-	readonly property var lupaPillMs: settings.lupaPillMs
-	readonly property var lupaPillRipple: settings.lupaPillRipple
-	readonly property var lupaPillRippleMs: settings.lupaPillRippleMs
-	readonly property var lupaPillMorphMs: settings.lupaPillMorphMs
-	readonly property var lupaIdleMinHeight: settings.lupaIdleMinHeight
-	readonly property var lupaIdleMaxHeight: settings.lupaIdleMaxHeight
-	readonly property var lupaIdleBreathMs: settings.lupaIdleBreathMs
-	readonly property var lupaIdleMinOpacity: settings.lupaIdleMinOpacity
-	readonly property var lupaThinkSize: settings.lupaThinkSize
-	readonly property var lupaThinkCount: settings.lupaThinkCount
-	readonly property var lupaThinkRingWidth: settings.lupaThinkRingWidth
-	readonly property var lupaThinkBackWidth: settings.lupaThinkBackWidth
-	readonly property var lupaThinkBackOpacity: settings.lupaThinkBackOpacity
-	readonly property var lupaThinkMs: settings.lupaThinkMs
-	readonly property var lupaThinkMorphMs: settings.lupaThinkMorphMs
-	readonly property var lupaThinkMorphScale: settings.lupaThinkMorphScale
-	readonly property var lupaToolProximity: settings.lupaToolProximity
-	readonly property var lupaToolHideDelayMs: settings.lupaToolHideDelayMs
-	readonly property var lupaToolRevealMs: settings.lupaToolRevealMs
-	readonly property var lupaToolGap: settings.lupaToolGap
-	readonly property var lupaToolSideGap: settings.lupaToolSideGap
-	readonly property var lupaToolHiddenShift: settings.lupaToolHiddenShift
-	readonly property var lupaToolHiddenScale: settings.lupaToolHiddenScale
-	readonly property var lupaToolIconSize: settings.lupaToolIconSize
-	readonly property var lupaTypingIdleMs: settings.lupaTypingIdleMs
-	readonly property var lupaTypeWidth: settings.lupaTypeWidth
-	readonly property var lupaTypeLabel: settings.lupaTypeLabel
-	readonly property var lupaTypePrompt: settings.lupaTypePrompt
-	readonly property var lupaConfirmYes: settings.lupaConfirmYes
-	readonly property var lupaConfirmNo: settings.lupaConfirmNo
-	readonly property var lupaConfirmTickMs: settings.lupaConfirmTickMs
-	readonly property var lupaActionClick: settings.lupaActionClick
-	readonly property var lupaActionHover: settings.lupaActionHover
-	readonly property var lupaActionType: settings.lupaActionType
-	readonly property var lupaActionDrag: settings.lupaActionDrag
-	readonly property var lupaActionWait: settings.lupaActionWait
-	readonly property var lupaActionBlocked: settings.lupaActionBlocked
+	// lupa, its pill and bubbles
+	readonly property var lupaFaceSize: settings.lupaFaceSize
+	readonly property var lupaMove: settings.lupaMove
+	readonly property var lupaTuckedSize: settings.lupaTuckedSize
+	readonly property var lupaPillHeight: settings.lupaPillHeight
+	readonly property var lupaTextSize: settings.lupaTextSize
+	readonly property var lupaFieldWidth: settings.lupaFieldWidth
+	readonly property var lupaBubbleHeight: settings.lupaBubbleHeight
+	readonly property var lupaShadowOpacity: settings.lupaShadowOpacity
+	readonly property var lupaShadowBlur: settings.lupaShadowBlur
+	readonly property var lupaShadowY: settings.lupaShadowY
+	readonly property var lupaSoftOpacity: settings.lupaSoftOpacity
+	readonly property var lupaGaze: settings.lupaGaze
+	readonly property var lupaPopMs: settings.lupaPopMs
+	readonly property var lupaMarkRadius: settings.lupaMarkRadius
+	readonly property var lupaMarkGap: settings.lupaMarkGap
+	readonly property var lupaMarkWidth: settings.lupaMarkWidth
+	readonly property var lupaStrokeWidth: settings.lupaStrokeWidth
+	readonly property var lupaStrokeOpacity: settings.lupaStrokeOpacity
+	readonly property var lupaStrokeMs: settings.lupaStrokeMs
+	readonly property var lupaWidth: settings.lupaWidth
+	readonly property var lupaPrompt: settings.lupaPrompt
+	readonly property var lupaListening: settings.lupaListening
+	readonly property var lupaPaused: settings.lupaPaused
+	readonly property var lupaThinking: settings.lupaThinking
+	readonly property var lupaWorking: settings.lupaWorking
+	readonly property var lupaControlling: settings.lupaControlling
+	readonly property var lupaWaiting: settings.lupaWaiting
+	readonly property var lupaDone: settings.lupaDone
+	readonly property var lupaFailed: settings.lupaFailed
+	readonly property var lupaType: settings.lupaType
+	readonly property var lupaRetry: settings.lupaRetry
+	readonly property var lupaMore: settings.lupaMore
+	readonly property var lupaListen: settings.lupaListen
+	readonly property var lupaPause: settings.lupaPause
+	readonly property var lupaResume: settings.lupaResume
+	readonly property var lupaStop: settings.lupaStop
+	readonly property var lupaSend: settings.lupaSend
+	readonly property var lupaYes: settings.lupaYes
+	readonly property var lupaNo: settings.lupaNo
+	readonly property var lupaBubbleMs: settings.lupaBubbleMs
+	readonly property var lupaName: settings.lupaName
+	readonly property var lupaCursorVariant: settings.lupaCursorVariant
 	readonly property var lupaCursorSize: settings.lupaCursorSize
 	readonly property var lupaCursorHotspot: settings.lupaCursorHotspot
-	readonly property var lupaCursorExtents: settings.lupaCursorExtents
-	readonly property var lupaCursorLabelWidth: settings.lupaCursorLabelWidth
+	readonly property var lupaCursorMs: settings.lupaCursorMs
 	readonly property var lupaTrailCount: settings.lupaTrailCount
-	readonly property var lupaTrailBreak: settings.lupaTrailBreak
 	readonly property var lupaTrailWidth: settings.lupaTrailWidth
 	readonly property var lupaTrailOpacity: settings.lupaTrailOpacity
-	readonly property var lupaInkWidth: settings.lupaInkWidth
-	readonly property var lupaInkPointsMax: settings.lupaInkPointsMax
-	readonly property var lupaInkFadeMs: settings.lupaInkFadeMs
-	readonly property var lupaInkFadedOpacity: settings.lupaInkFadedOpacity
-	readonly property var lupaBubbleGap: settings.lupaBubbleGap
-	readonly property var lupaBubbleEdge: settings.lupaBubbleEdge
-	readonly property var lupaBubbleCharMs: settings.lupaBubbleCharMs
-	readonly property var lupaBubbleStatusBaseMs: settings.lupaBubbleStatusBaseMs
-	readonly property var lupaBubbleSayBaseMs: settings.lupaBubbleSayBaseMs
-	readonly property var lupaBubbleHoldPerCharMs: settings.lupaBubbleHoldPerCharMs
-	readonly property var lupaBubbleFadeMs: settings.lupaBubbleFadeMs
-	readonly property var lupaBubbleFollowMs: settings.lupaBubbleFollowMs
-	readonly property var lupaBubbleGrowMs: settings.lupaBubbleGrowMs
-	readonly property var lupaBubbleGrowExtra: settings.lupaBubbleGrowExtra
-	readonly property var lupaBubbleSeenMax: settings.lupaBubbleSeenMax
-	readonly property var lupaMemoryLabel: settings.lupaMemoryLabel
-	readonly property var lupaMemoryTitle: settings.lupaMemoryTitle
-	readonly property var lupaMemoryLearning: settings.lupaMemoryLearning
-	readonly property var lupaMemoryPaused: settings.lupaMemoryPaused
-	readonly property var lupaMemoryEmpty: settings.lupaMemoryEmpty
-	readonly property var lupaMemoryExport: settings.lupaMemoryExport
-	readonly property var lupaMemoryExported: settings.lupaMemoryExported
-	readonly property var lupaMemoryForget: settings.lupaMemoryForget
-	readonly property var lupaMemoryForgetAll: settings.lupaMemoryForgetAll
-	readonly property var lupaMemoryForgetAllConfirm: settings.lupaMemoryForgetAllConfirm
-	readonly property var lupaMemoryCancel: settings.lupaMemoryCancel
-	readonly property var lupaMemoryItem: settings.lupaMemoryItem
-	readonly property var lupaMemoryItems: settings.lupaMemoryItems
-	readonly property var lupaMemoryKindFact: settings.lupaMemoryKindFact
-	readonly property var lupaMemoryKindPreference: settings.lupaMemoryKindPreference
-	readonly property var lupaMemoryKindNote: settings.lupaMemoryKindNote
-	readonly property var lupaMemoryWidth: settings.lupaMemoryWidth
-	readonly property var lupaMemoryListHeight: settings.lupaMemoryListHeight
-	readonly property var lupaMemoryEmptyHeight: settings.lupaMemoryEmptyHeight
-	readonly property var lupaMemoryNoteMs: settings.lupaMemoryNoteMs
+	readonly property var faceWords: ({
+		listening: root.lupaListening,
+		thinking: root.lupaThinking,
+		working: root.agentWorkingText,
+		blocked: root.agentBlockedText,
+		error: root.agentErrorText,
+		done: root.lupaDone,
+		controlling: root.lupaControlling
+	})
+
+	// dictation and captions
+	readonly property var speechWidth: settings.speechWidth
+	readonly property var speechDictating: settings.speechDictating
+	readonly property var speechCaptions: settings.speechCaptions
+	readonly property var speechReading: settings.speechReading
+	readonly property var speechInsert: settings.speechInsert
+	readonly property var speechDismiss: settings.speechDismiss
+
 	readonly property var textPillTextSize: settings.textPillTextSize
 	readonly property var textPillPaddingX: settings.textPillPaddingX
 	readonly property var textPillPaddingY: settings.textPillPaddingY
@@ -626,11 +608,6 @@ QtObject {
 
 	// agent panel
 	readonly property var agentFaceSize: settings.agentFaceSize
-	readonly property var agentMorphMs: settings.agentMorphMs
-	readonly property var agentBlinkOpenMs: settings.agentBlinkOpenMs
-	readonly property var agentBlinkCloseMs: settings.agentBlinkCloseMs
-	readonly property var agentOpenMs: settings.agentOpenMs
-	readonly property var agentSpinMs: settings.agentSpinMs
 	readonly property var agentPanelWidth: settings.agentPanelWidth
 	readonly property var agentRingSize: settings.agentRingSize
 	readonly property var agentRingWidth: settings.agentRingWidth
@@ -671,6 +648,7 @@ QtObject {
 		"nf-md-pencil": root.iconPencil,
 		more: root.iconMore,
 		remove: root.iconRemove,
+		pin: root.iconPin,
 		vm: root.iconVm,
 		vpn: root.iconVpn,
 		warning: root.iconWarning,

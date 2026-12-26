@@ -8,8 +8,9 @@ import qs.ui
 import qs.services
 import "bar"
 import "features/launcher"
-import "features/lupa"
+import "features/lupa" as Lupa
 import "features/screenshot"
+import "features/speech"
 import "features/vmnotice"
 import "lockscreen"
 import "features/wallpaper"
@@ -97,6 +98,11 @@ ShellRoot {
 		Handoff.run(shellRoot.closeWidgetsUnderLauncher);
 	}
 
+	function lupa() {
+		lupaWindow.active = true;
+		lupaWindow.item.toggle();
+	}
+
 	function powerMenu() {
 		if (powerMenuWindow.shown)
 			return;
@@ -164,14 +170,14 @@ ShellRoot {
 	}
 
 	Instantiator {
-		model: [["launcher", "launcher"], ["windows", "windows"], ["powerMenu", "powerMenu"]]
+		model: [["launcher", "launcher"], ["windows", "windows"], ["powerMenu", "powerMenu"], ["lupa", "lupa"]]
 
 		delegate: GlobalShortcut {
 			required property var modelData
 
 			name: modelData[0]
 
-			onPressed: modelData[1] === "launcher" ? shellRoot.launcher() : (modelData[1] === "windows" ? shellRoot.windowSwitcher() : shellRoot.powerMenu())
+			onPressed: modelData[1] === "launcher" ? shellRoot.launcher() : (modelData[1] === "windows" ? shellRoot.windowSwitcher() : (modelData[1] === "lupa" ? shellRoot.lupa() : shellRoot.powerMenu()))
 		}
 	}
 
@@ -263,6 +269,7 @@ ShellRoot {
 		}
 
 		function killPopups() {
+			powerMenuWindow.close();
 			shellRoot.closeWidgets();
 			launcherWindow.close();
 		}
@@ -300,9 +307,8 @@ ShellRoot {
 		}
 
 		function lupa() {
-			lupaBox.toggle();
+			shellRoot.lupa();
 		}
-
 	}
 
 	Connections {
@@ -351,16 +357,28 @@ ShellRoot {
 		onPowerRequested: shellRoot.powerMenu()
 	}
 
-	LupaBox {
-		id: lupaBox
-		bar: bars.instances.length > 0 ? bars.instances[0] : null
+	Lupa.Store {
+		id: lupaStore
 	}
 
-	LupaOverlay {
-		lupa: lupaBox
+	LazyLoader {
+		id: lupaWindow
+
+		readonly property bool needed: lupaStore.busy || lupaStore.listening || lupaStore.confirm !== null || lupaStore.bubble !== null
+
+		onNeededChanged: if (needed) active = true
+		Component.onCompleted: if (needed) active = true
+
+		Lupa.Lupa {
+			bar: bars.instances.length > 0 ? bars.instances[0] : null
+			store: lupaStore
+		}
 	}
 
 	ShotThumb {
+	}
+
+	SpeechNotice {
 	}
 
 	VmNotice {

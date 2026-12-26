@@ -1,0 +1,19 @@
+[package]
+name = "dome-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+inventory.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+dome-memory.workspace = true
+psychoscript.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

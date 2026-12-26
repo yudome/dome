@@ -9,7 +9,7 @@ pub const recent_cap = 20000;
 const watch_cap = 32768;
 const watch_depth = 8;
 
-const Fresh = struct {
+pub const Fresh = struct {
 	path: []u8,
 	at: i64,
 };
@@ -197,6 +197,18 @@ pub const Recent = struct {
 			const path = self.paths.items[at].path;
 			if (index.matches(std.fs.path.basename(path), needle, ascii, &folded)) try out.append(arena, try arena.dupe(u8, path));
 		}
+	}
+
+	pub fn latest(self: *Recent, arena: Allocator, limit: usize) ![]const Fresh {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const count = @min(limit, self.paths.items.len);
+		const out = try arena.alloc(Fresh, count);
+		for (out, 0..) |*fresh, back| {
+			const item = self.paths.items[self.paths.items.len - 1 - back];
+			fresh.* = .{ .path = try arena.dupe(u8, item.path), .at = item.at };
+		}
+		return out;
 	}
 
 	pub fn prune(self: *Recent, before: i64) void {

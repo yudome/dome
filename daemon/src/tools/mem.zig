@@ -11,7 +11,7 @@ const usage =
 	\\usage: yudae mem [--json] [--seconds N] [--maps N] [name...]
 	\\       yudae mem check [--profile host|vm] [--budget file] [--seconds N]
 	\\       yudae mem leak [--profile host|vm] [--budget file]
-	\\       yudae mem blame [--json] [--budget file]
+	\\       yudae mem (blame|cpu) [surface] [--json] [--budget file]
 	\\
 ;
 
@@ -219,7 +219,7 @@ fn parseArgs(allocator: Allocator, args: []const []const u8) !Options {
 		} else if (std.mem.eql(u8, arg, "--budget")) {
 			options.budget = next;
 			index += 1;
-		} else if (options.verb.len == 0 and options.names.items.len == 0 and (std.mem.eql(u8, arg, "check") or std.mem.eql(u8, arg, "leak") or std.mem.eql(u8, arg, "blame"))) {
+		} else if (options.verb.len == 0 and options.names.items.len == 0 and (std.mem.eql(u8, arg, "check") or std.mem.eql(u8, arg, "leak") or std.mem.eql(u8, arg, "blame") or std.mem.eql(u8, arg, "cpu"))) {
 			options.verb = arg;
 		} else if (std.mem.startsWith(u8, arg, "-")) {
 			return error.Usage;
@@ -260,7 +260,7 @@ pub fn run(io: Io, args: []const []const u8, json_out: bool) !void {
 	};
 	const budget = (try json.parse(allocator, body)).value;
 	const spec = json.field(budget, "leak") orelse json.Value{ .null = {} };
-	if (std.mem.eql(u8, options.verb, "blame")) return blame(io, allocator, w, spec, options.as_json);
+	if (std.mem.eql(u8, options.verb, "blame") or std.mem.eql(u8, options.verb, "cpu")) return blame(io, allocator, w, spec, options);
 
 	const profile = json.field(budget, options.profile) orelse {
 		std.debug.print("mem: no profile {s} in {s}\n", .{ options.profile, path });
@@ -312,7 +312,8 @@ fn gate(w: *Io.Writer, name: []const u8, what: []const u8, value: f64, limit: f6
 }
 
 fn leak(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value) !bool {
-	const shell = shellPath(io, allocator) orelse {
+	const pid = shellPid(io, allocator) orelse return error.NoQuickshell;
+	const shell = shellPath(io, allocator, pid) orelse {
 		try w.writeAll("FAIL leak: no quickshell running\n");
 		return false;
 	};
@@ -322,21 +323,28 @@ fn leak(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value) !bool {
 	const surfaces = json.listAt(spec, "surfaces");
 	const step: u64 = @intCast(@max(100, json.integer(json.field(spec, "stepMs"))));
 
-	for (0..warmup) |_| cycle(io, allocator, shell, surfaces, step);
+	if (surfaces.len == 0) return error.NoSurfaces;
+	for (0..warmup) |_| try cycle(io, allocator, shell, surfaces, step);
 	sleep.ms(settle);
 
 	const values = try allocator.alloc(i64, rounds);
+	const shared = try allocator.alloc(i64, rounds);
 	for (0..rounds) |round| {
-		cycle(io, allocator, shell, surfaces, step);
+		try cycle(io, allocator, shell, surfaces, step);
 		sleep.ms(settle);
-		values[round] = shellAnon(io, allocator);
-		try w.print("leak round {d}: quickshell anon {d:.1}MB\n", .{ round + 1, mb(values[round]) });
+		const memory = try shellMemory(io, allocator, pid);
+		values[round] = memory.anon_kb;
+		shared[round] = memory.shared_kb;
+		try w.print("leak round {d}: quickshell anon {d:.1}MB shared {d:.1}MB\n", .{ round + 1, mb(values[round]), mb(shared[round]) });
 	}
 	const growth = floorGrowth(values);
 	try w.print("leak floor: first half {d:.1}MB, second half {d:.1}MB\n", .{ mb(std.mem.min(i64, values[0 .. (rounds + 1) / 2])), mb(std.mem.min(i64, values[(rounds + 1) / 2 ..])) });
 	sleep.ms(settle * 4);
 
-	return gate(w, "quickshell", "growth", mb(growth), json.number(json.field(spec, "growthMb")));
+	const limit = json.number(json.field(spec, "growthMb"));
+	const anon_ok = try gate(w, "quickshell", "growth", mb(growth), limit);
+	const shared_ok = try gate(w, "quickshell", "shared growth", mb(floorGrowth(shared)), limit);
+	return anon_ok and shared_ok;
 }
 
 pub fn floorGrowth(values: []const i64) i64 {
@@ -345,96 +353,233 @@ pub fn floorGrowth(values: []const i64) i64 {
 	return std.mem.min(i64, values[half..]) - std.mem.min(i64, values[0..half]);
 }
 
-const Blame = struct {
-	surface: []const u8,
-	open_kb: i64,
-	kept_kb: i64,
-	shell_cpu: f64,
-	hypr_cpu: f64,
-	daemon_cpu: f64,
+const Cpu = struct {
+	shell: f64,
+	hypr: ?f64,
+	daemon: ?f64,
+
+	fn total(self: Cpu) f64 {
+		return self.shell + (self.hypr orelse 0) + (self.daemon orelse 0);
+	}
+
+	fn delta(self: Cpu, idle: Cpu) Cpu {
+		return .{
+			.shell = self.shell - idle.shell,
+			.hypr = if (self.hypr != null and idle.hypr != null) self.hypr.? - idle.hypr.? else null,
+			.daemon = if (self.daemon != null and idle.daemon != null) self.daemon.? - idle.daemon.? else null,
+		};
+	}
 };
 
-const Probe = struct { anon_kb: i64 = 0, shell: i64 = 0, hypr: i64 = 0, daemon: i64 = 0 };
+const Buckets = [std.enums.values(Kind).len]i64;
+const Probe = struct {
+	ms: i64 = 0,
+	memory: Memory = undefined,
+	kinds: ?Buckets = null,
+	shell: ?i64 = null,
+	hypr: ?i64 = null,
+	daemon: ?i64 = null,
 
-fn probe(io: Io, allocator: Allocator) Probe {
-	var out: Probe = .{};
-	const list = proc.listProcesses(io, allocator) catch return out;
+	fn rate(self: Probe, prev: Probe) !Cpu {
+		if (self.ms <= prev.ms or self.shell == null or prev.shell == null) return error.InvalidCpuSample;
+		const scale = 1000.0 / @as(f64, @floatFromInt(self.ms - prev.ms));
+		var cpu: Cpu = .{ .shell = @as(f64, @floatFromInt(self.shell.? - prev.shell.?)) * scale, .hypr = null, .daemon = null };
+		inline for (.{ "hypr", "daemon" }) |key| {
+			const start = @field(prev, key);
+			const end = @field(self, key);
+			if (start != null and end != null and end.? >= start.?) @field(cpu, key) = @as(f64, @floatFromInt(end.? - start.?)) * scale;
+		}
+		return cpu;
+	}
+};
+
+fn probe(io: Io, pid: i32, detailed: bool) !Probe {
+	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+	defer arena.deinit();
+	const allocator = arena.allocator();
+	var out: Probe = .{ .memory = try shellMemory(io, allocator, pid) };
+	const list = try proc.listProcesses(io, allocator);
+	out.ms = Io.Clock.awake.now(io).toMilliseconds();
 	const self_pid = std.os.linux.getpid();
 	for (list) |info| {
 		if (info.pid == self_pid) continue;
-		if (std.mem.eql(u8, info.name(), "quickshell")) out.shell += info.ticks;
-		if (std.mem.eql(u8, info.name(), "Hyprland")) out.hypr += info.ticks;
-		if (std.mem.eql(u8, info.name(), "yudaemond")) out.daemon += info.ticks;
+		if (info.pid == pid) {
+			out.shell = info.ticks;
+			if (detailed) {
+				const sample = measure(io, allocator, info);
+				if (sample.smaps and sample.pss_kb > 0) out.kinds = sample.kinds;
+			}
+		}
+		if (std.mem.eql(u8, info.name(), "Hyprland")) out.hypr = (out.hypr orelse 0) + info.ticks;
+		if (std.mem.eql(u8, info.name(), "yudaemond")) out.daemon = (out.daemon orelse 0) + info.ticks;
 	}
-	out.anon_kb = shellAnon(io, allocator);
 	return out;
 }
 
-fn blame(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value, as_json: bool) !void {
-	const shell = shellPath(io, allocator) orelse {
-		std.debug.print("mem blame: no quickshell running\n", .{});
-		std.process.exit(2);
-	};
-	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
-	const hold: u64 = @intCast(@max(500, 3 * json.integer(json.field(spec, "stepMs"))));
-	const seconds = @as(f64, @floatFromInt(hold)) / 1000.0;
+const Growth = struct { kind: Kind, kb: i64 };
 
-	var rows: std.ArrayList(Blame) = .empty;
-	for (json.listAt(spec, "surfaces")) |entry| {
-		const surface = json.text(entry);
-		sleep.ms(settle);
-		const before = probe(io, allocator);
-		call(io, allocator, shell, surface);
-		sleep.ms(hold);
-		const open = probe(io, allocator);
-		call(io, allocator, shell, "killPopups");
-		sleep.ms(settle);
-		const after = probe(io, allocator);
-
-		try rows.append(allocator, .{
-			.surface = surface,
-			.open_kb = open.anon_kb - before.anon_kb,
-			.kept_kb = after.anon_kb - before.anon_kb,
-			.shell_cpu = @as(f64, @floatFromInt(open.shell - before.shell)) / seconds,
-			.hypr_cpu = @as(f64, @floatFromInt(open.hypr - before.hypr)) / seconds,
-			.daemon_cpu = @as(f64, @floatFromInt(open.daemon - before.daemon)) / seconds,
-		});
+fn largest(before: ?Buckets, after: ?Buckets) ?Growth {
+	if (before == null or after == null) return null;
+	var best: Growth = .{ .kind = .heap, .kb = 0 };
+	for (std.enums.values(Kind), 0..) |kind, i| {
+		const change = after.?[i] - before.?[i];
+		if (change > best.kb) best = .{ .kind = kind, .kb = change };
 	}
+	return best;
+}
 
-	std.mem.sort(Blame, rows.items, {}, struct {
-		fn more(_: void, a: Blame, b: Blame) bool {
-			return a.open_kb > b.open_kb;
-		}
-	}.more);
+const Blame = struct {
+	surface: []const u8,
+	openKb: i64,
+	keptKb: i64,
+	rssKbWhileOpen: i64,
+	rssKbAfterClose: i64,
+	openRssKb: i64,
+	keptRssKb: i64,
+	keptSharedKb: i64,
+	openPssGrowth: ?Growth,
+	keptPssGrowth: ?Growth,
+	shellCpu: f64,
+	hyprCpu: f64,
+	daemonCpu: f64,
+	idleCpu: Cpu,
+	extraCpu: Cpu,
 
+	fn more(cpu: bool, a: Blame, b: Blame) bool {
+		if (cpu) return a.extraCpu.total() > b.extraCpu.total();
+		if (a.keptRssKb == b.keptRssKb) return a.openRssKb > b.openRssKb;
+		return a.keptRssKb > b.keptRssKb;
+	}
+};
+
+fn showGrowth(w: *Io.Writer, growth: ?Growth) !void {
+	const g = growth orelse return w.writeAll(" unavailable ");
+	if (g.kb == 0) return w.writeAll("        none ");
+	try w.print(" {s:>6} {d:>5.1}", .{ @tagName(g.kind), mb(g.kb) });
+}
+
+fn showCpu(w: *Io.Writer, value: ?f64) !void {
+	if (value) |v| try w.print(" {d:>8.1}", .{v}) else try w.writeAll("        -");
+}
+
+fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
+	if (rows.len == 0) return error.NoMatchingSurface;
+	std.mem.sort(Blame, rows, cpu, Blame.more);
 	if (as_json) {
-		try w.writeAll("[");
-		for (rows.items, 0..) |row, index| {
-			if (index > 0) try w.writeAll(",");
-			try w.print("{{\"surface\":\"{s}\",\"openKb\":{d},\"keptKb\":{d},\"shellCpu\":{d:.1},\"hyprCpu\":{d:.1},\"daemonCpu\":{d:.1}}}", .{ row.surface, row.open_kb, row.kept_kb, row.shell_cpu, row.hypr_cpu, row.daemon_cpu });
+		try json.write(w, rows);
+		return w.writeAll("\n");
+	}
+	if (cpu) {
+		const first = rows[0];
+		try w.writeAll("CPU by surface. Idle and open are totals. The last four columns show changes in percentage points.\n100% = one core. A dash means the process was unavailable.\n");
+		try w.writeAll("surface           idle%    open%    extra    shell     Hypr   daemon\n");
+		for (rows) |r| {
+			try w.print("{s:<14} {d:>8.1} {d:>8.1} {d:>8.1}", .{ r.surface, r.idleCpu.total(), r.shellCpu + r.hyprCpu + r.daemonCpu, r.extraCpu.total() });
+			try showCpu(w, r.extraCpu.shell);
+			try showCpu(w, r.extraCpu.hypr);
+			try showCpu(w, r.extraCpu.daemon);
+			try w.writeAll("\n");
 		}
-		try w.writeAll("]\n");
+		if (first.extraCpu.total() > 0) try w.print("Largest increase while open  {s}  +{d:.1} points\n", .{ first.surface, first.extraCpu.total() });
 		return;
 	}
-
-	try w.print("surface         open MB  kept MB | cpu% while open over {d:.1}s: quickshell Hyprland yudaemond\n", .{seconds});
-	for (rows.items) |row| {
-		try w.print("{s:<14} {d:>8.1} {d:>8.1} | {d:>39.1} {d:>8.1} {d:>9.1}\n", .{ row.surface, mb(row.open_kb), mb(row.kept_kb), row.shell_cpu, row.hypr_cpu, row.daemon_cpu });
+	try w.writeAll("Quickshell memory in MiB. PSS shows the largest growing category.\n");
+	try w.writeAll("After close     total RSS   RSS kept  anon kept  shm kept    PSS growth\n");
+	for (rows) |r| {
+		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1} {d:>9.1}", .{ r.surface, mb(r.rssKbAfterClose), mb(r.keptRssKb), mb(r.keptKb), mb(r.keptSharedKb) });
+		try showGrowth(w, r.keptPssGrowth);
+		try w.writeAll("\n");
+	}
+	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'xmake blame mem {s}' to check for cache warmup.\n", .{rows[0].surface});
+	std.mem.sort(Blame, rows, {}, struct {
+		fn more(_: void, a: Blame, b: Blame) bool {
+			return a.openRssKb > b.openRssKb;
+		}
+	}.more);
+	try w.writeAll("\nWhile open      total RSS  RSS delta  anon delta    PSS growth\n");
+	for (rows) |r| {
+		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1}", .{ r.surface, mb(r.rssKbWhileOpen), mb(r.openRssKb), mb(r.openKb) });
+		try showGrowth(w, r.openPssGrowth);
+		try w.writeAll("\n");
 	}
 }
 
-fn cycle(io: Io, allocator: Allocator, shell: []const u8, surfaces: []const json.Value, step: u64) void {
+fn blame(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value, options: Options) !void {
+	const cpu = std.mem.eql(u8, options.verb, "cpu");
+	if (options.names.items.len > 1) return error.Usage;
+	const surfaces = json.listAt(spec, "surfaces");
+	if (options.names.items.len == 1) {
+		for (surfaces) |entry| {
+			if (std.mem.eql(u8, json.text(entry), options.names.items[0])) break;
+		} else {
+			std.debug.print("Unknown surface '{s}'. Choose from", .{options.names.items[0]});
+			for (surfaces) |entry| std.debug.print(" {s}", .{json.text(entry)});
+			std.debug.print("\n", .{});
+			return error.NoMatchingSurface;
+		}
+	}
+	const pid = shellPid(io, allocator) orelse return error.NoQuickshell;
+	const shell = shellPath(io, allocator, pid) orelse return error.NoShellPath;
+	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
+	const hold: u64 = @intCast(@max(500, 3 * json.integer(json.field(spec, "stepMs"))));
+	var rows: std.ArrayList(Blame) = .empty;
+	for (surfaces) |entry| {
+		const surface = json.text(entry);
+		if (options.names.items.len == 1 and !std.mem.eql(u8, surface, options.names.items[0])) continue;
+		if (!options.as_json) std.debug.print("Sampling {s} ...\n", .{surface});
+		if (rows.items.len == 0) {
+			try call(io, allocator, shell, "killPopups");
+			sleep.ms(settle);
+		}
+		const start = try probe(io, pid, false);
+		sleep.ms(hold);
+		const before = try probe(io, pid, !cpu);
+		try call(io, allocator, shell, surface);
+		sleep.ms(hold);
+		const open = probe(io, pid, !cpu);
+		try call(io, allocator, shell, "killPopups");
+		const active = try open;
+		sleep.ms(settle);
+		const after = try probe(io, pid, !cpu);
+		const idle = try before.rate(start);
+		const busy = try active.rate(before);
+		try rows.append(allocator, .{
+			.surface = surface,
+			.openKb = active.memory.anon_kb - before.memory.anon_kb,
+			.keptKb = after.memory.anon_kb - before.memory.anon_kb,
+			.rssKbWhileOpen = active.memory.rss_kb,
+			.rssKbAfterClose = after.memory.rss_kb,
+			.openRssKb = active.memory.rss_kb - before.memory.rss_kb,
+			.keptRssKb = after.memory.rss_kb - before.memory.rss_kb,
+			.keptSharedKb = after.memory.shared_kb - before.memory.shared_kb,
+			.openPssGrowth = largest(before.kinds, active.kinds),
+			.keptPssGrowth = largest(before.kinds, after.kinds),
+			.shellCpu = busy.shell,
+			.hyprCpu = busy.hypr orelse 0,
+			.daemonCpu = busy.daemon orelse 0,
+			.idleCpu = idle,
+			.extraCpu = busy.delta(idle),
+		});
+	}
+	try report(w, rows.items, cpu, options.as_json);
+}
+
+fn cycle(io: Io, allocator: Allocator, shell: []const u8, surfaces: []const json.Value, step: u64) !void {
 	for (surfaces) |surface| {
-		call(io, allocator, shell, json.text(surface));
+		try call(io, allocator, shell, json.text(surface));
 		sleep.ms(step);
-		call(io, allocator, shell, "killPopups");
+		try call(io, allocator, shell, "killPopups");
 		sleep.ms(step);
 	}
 }
 
-fn call(io: Io, allocator: Allocator, shell: []const u8, function: []const u8) void {
-	const result = exec.run(io, allocator, &.{ "timeout", "10", "qs", "ipc", "-p", shell, "call", "shell", function }) catch return;
-	result.deinit(allocator);
+fn call(io: Io, allocator: Allocator, shell: []const u8, function: []const u8) !void {
+	const result = try exec.run(io, allocator, &.{ "timeout", "10", "qs", "ipc", "-p", shell, "call", "shell", function });
+	defer result.deinit(allocator);
+	if (result.code != 0) {
+		std.debug.print("mem: shell {s} failed ({d}): {s}\n", .{ function, result.code, result.err });
+		return error.ShellCallFailed;
+	}
 }
 
 fn shellPid(io: Io, allocator: Allocator) ?i32 {
@@ -443,14 +588,22 @@ fn shellPid(io: Io, allocator: Allocator) ?i32 {
 	return null;
 }
 
-fn shellAnon(io: Io, allocator: Allocator) i64 {
-	const pid = shellPid(io, allocator) orelse return 0;
-	const status = proc.readFile(io, allocator, std.fmt.allocPrint(allocator, "/proc/{d}/status", .{pid}) catch return 0) catch return 0;
-	return field(status, "RssAnon");
+const Memory = struct { rss_kb: i64, anon_kb: i64, shared_kb: i64 };
+
+fn parseMemory(status: []const u8) !Memory {
+	const rss = field(status, "VmRSS");
+	if (rss <= 0 or std.mem.indexOf(u8, status, "RssAnon:") == null or std.mem.indexOf(u8, status, "RssShmem:") == null) return error.MissingMemoryCounters;
+	return .{ .rss_kb = rss, .anon_kb = field(status, "RssAnon"), .shared_kb = field(status, "RssShmem") };
 }
 
-fn shellPath(io: Io, allocator: Allocator) ?[]const u8 {
-	const pid = shellPid(io, allocator) orelse return null;
+fn shellMemory(io: Io, allocator: Allocator, pid: i32) !Memory {
+	var buf: [64]u8 = undefined;
+	const status = try proc.readFile(io, allocator, try std.fmt.bufPrint(&buf, "/proc/{d}/status", .{pid}));
+	defer allocator.free(status);
+	return parseMemory(status);
+}
+
+fn shellPath(io: Io, allocator: Allocator, pid: i32) ?[]const u8 {
 	const cmdline = proc.readFile(io, allocator, std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return null) catch return null;
 	var parts = std.mem.splitScalar(u8, cmdline, 0);
 	while (parts.next()) |part| {
@@ -502,4 +655,34 @@ test "floorGrowth ignores a spike and catches a rising floor" {
 	try std.testing.expectEqual(@as(i64, 0), floorGrowth(&.{ 140, 160, 145, 140 }));
 	try std.testing.expectEqual(@as(i64, 30), floorGrowth(&.{ 100, 110, 130, 140 }));
 	try std.testing.expectEqual(@as(i64, 0), floorGrowth(&.{100}));
+}
+
+test "shell memory separates shared buffers from anonymous allocations" {
+	const memory = try parseMemory("VmRSS: 12000 kB\nRssAnon: 5000 kB\nRssShmem: 3000 kB\n");
+	try std.testing.expectEqual(@as(i64, 12000), memory.rss_kb);
+	try std.testing.expectEqual(@as(i64, 5000), memory.anon_kb);
+	try std.testing.expectEqual(@as(i64, 3000), memory.shared_kb);
+	try std.testing.expectError(error.MissingMemoryCounters, parseMemory("VmRSS: 1000 kB\n"));
+}
+
+test "memory growth reports only increases and distinguishes missing smaps" {
+	var start: Buckets = @splat(0);
+	start[@intFromEnum(Kind.heap)] = 3000;
+	var end: Buckets = @splat(0);
+	end[@intFromEnum(Kind.heap)] = 2000;
+	end[@intFromEnum(Kind.js)] = 400;
+	try std.testing.expectEqual(Kind.js, largest(start, end).?.kind);
+	try std.testing.expectEqual(@as(i64, 0), largest(start, start).?.kb);
+	try std.testing.expect(largest(null, end) == null);
+}
+
+test "cpu uses measured intervals and subtracts the idle rate" {
+	const start: Probe = .{ .ms = 100, .shell = 2, .daemon = 1 };
+	const idle: Probe = .{ .ms = 1100, .shell = 6, .daemon = 4 };
+	const open: Probe = .{ .ms = 3100, .shell = 30, .daemon = 6 };
+	const delta = (try open.rate(idle)).delta(try idle.rate(start));
+	try std.testing.expectEqual(@as(f64, 8), delta.shell);
+	try std.testing.expectEqual(@as(f64, 6), delta.total());
+	try std.testing.expect(delta.hypr == null);
+	try std.testing.expectError(error.InvalidCpuSample, idle.rate(idle));
 }

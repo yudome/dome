@@ -72,7 +72,6 @@ BarStat {
 
 	function setGovernor(next) {
 		Yudae.cmd("system", { governor: next });
-		root.governor = next;
 	}
 
 	function setKeepAwake(mode) {

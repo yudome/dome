@@ -1,0 +1,8 @@
+id = "lupa-hands"
+kind = "hypr"
+version = "1.0.0"
+build = "make"
+provides = ["lupa-hands.bin"]
+
+[requires]
+hyprland = ">=0.57"

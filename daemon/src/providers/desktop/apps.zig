@@ -9,7 +9,19 @@ const json = @import("../../lib/text/json.zig");
 const rank = @import("../../lib/text/rank.zig");
 const catalogue = @import("../launcher/catalogue.zig");
 
+const entrymod = @import("../../lib/desktop/entry.zig");
+const trashmod = @import("../../lib/fs/trash.zig");
+const launching = @import("../../services/launch.zig");
+const programs = @import("../../services/programs.zig");
+const hypr = @import("../../lib/desktop/hypr.zig");
+const windowsmod = @import("windows.zig");
+const filesmod = @import("../files/files.zig");
+
 const settle_ms = 400;
+
+extern "c" fn yudae_xdg_type(path: [*:0]const u8, out: [*]u8, len: usize) c_int;
+extern "c" fn yudae_xdg_handlers(mime: [*:0]const u8, out: [*]u8, len: usize) c_int;
+extern "c" fn yudae_xdg_set_default(mime: [*:0]const u8, id: [*:0]const u8) c_int;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -53,6 +65,8 @@ pub const Apps = struct {
 	changed_ctx: ?*anyopaque = null,
 	changed: ?*const fn (*anyopaque) void = null,
 	launch: ?Launch = null,
+	windows: ?*windowsmod.Windows = null,
+	files: ?*filesmod.Files = null,
 	@"error": []u8 = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Apps {
@@ -70,6 +84,170 @@ pub const Apps = struct {
 	pub const commands = [_]catalog.Command(Apps){
 		.{ .spec = .{ .name = "open", .summary = "Launch an app by exact name, id or best match", .args = &.{catalog.s("open")}, .safety = .safe }, .run = cmdOpen },
 	};
+
+	pub const calls = [_]catalog.Call(Apps){
+		.{ .spec = .{ .name = "launch", .summary = "Open a file, folder, address or app, and report whether a window appeared", .args = &.{ catalog.opt(catalog.s("target")), catalog.opt(catalog.s("app")), catalog.opt(catalog.s("action")), catalog.opt(catalog.b("exact")) }, .safety = .safe }, .run = callLaunch },
+		.{ .spec = .{ .name = "handlers", .summary = "List the apps that open a file, address or type, the default first", .args = &.{ catalog.opt(catalog.s("target")), catalog.opt(catalog.s("type")) }, .safety = .safe, .reads = true }, .run = callHandlers },
+		.{ .spec = .{ .name = "compose", .summary = "Open an email draft for the user to check and send", .args = &.{ catalog.opt(catalog.s("to")), catalog.opt(catalog.s("cc")), catalog.opt(catalog.s("subject")), catalog.opt(catalog.s("body")), catalog.opt(catalog.a("attach")) }, .safety = .safe }, .run = callCompose },
+		.{ .spec = .{ .name = "startup", .summary = "List the apps chosen to start with the session", .args = &.{}, .safety = .safe, .reads = true }, .run = callStartup },
+		.{ .spec = .{ .name = "autostart", .summary = "Start an app with the session, or stop doing so", .args = &.{ catalog.s("app"), catalog.b("on") }, .safety = .confirm }, .run = callAutostart },
+		.{ .spec = .{ .name = "default", .summary = "Make an app the default for a type", .args = &.{ catalog.s("type"), catalog.s("app") }, .safety = .confirm }, .run = callDefault },
+	};
+
+	const Target = struct { path: []const u8 = "", uri: []const u8 = "", mime: []const u8 = "" };
+
+	fn targetOf(self: *Apps, arena: Allocator, text: []const u8) !Target {
+		if (std.mem.indexOfScalar(u8, text, 0) != null) return error.BadPath;
+		if (schemeOf(text)) |scheme| if (!std.ascii.eqlIgnoreCase(scheme, "file")) {
+			return .{ .uri = text, .mime = try std.fmt.allocPrint(arena, "x-scheme-handler/{s}", .{try std.ascii.allocLowerString(arena, scheme)}) };
+		};
+		var wanted = text;
+		if (std.ascii.startsWithIgnoreCase(text, "file://")) {
+			const rest = text[7..];
+			wanted = try trashmod.unescape(arena, rest[std.mem.indexOfScalar(u8, rest, '/') orelse return error.BadPath ..]);
+		} else if (siteLike(text)) return self.targetOf(arena, try std.fmt.allocPrint(arena, "https://{s}", .{text}));
+		const files = &(self.files orelse return error.NoFiles).service;
+		const path = Io.Dir.cwd().realPathFileAlloc(self.io, try files.resolve(arena, wanted), arena) catch return error.NotFound;
+		if (files.hidden(path)) return error.Protected;
+		var buffer: [256]u8 = undefined;
+		const len = yudae_xdg_type(path.ptr, &buffer, buffer.len);
+		return .{ .path = path, .uri = try entrymod.fileUri(arena, path), .mime = if (len > 0) try arena.dupe(u8, buffer[0..@intCast(len)]) else "application/octet-stream" };
+	}
+
+	const Handler = struct { id: []const u8, name: []const u8 };
+
+	fn handlers(arena: Allocator, mime: []const u8) !struct { default: []const u8, apps: []const Handler } {
+		const buffer = try arena.alloc(u8, 16 * 1024);
+		const len = yudae_xdg_handlers(try arena.dupeSentinel(u8, mime, 0), buffer.ptr, buffer.len);
+		var out: std.ArrayList(Handler) = .empty;
+		var lines = std.mem.splitScalar(u8, buffer[0..@intCast(@max(0, len))], '\n');
+		const first = lines.first();
+		const default = first[0 .. std.mem.indexOfScalar(u8, first, '\t') orelse 0];
+		lines.reset();
+		while (lines.next()) |line| {
+			const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+			if (tab > 0) try out.append(arena, .{ .id = line[0..tab], .name = line[tab + 1 ..] });
+		}
+		return .{ .default = default, .apps = out.items };
+	}
+
+	fn idOf(self: *Apps, arena: Allocator, name: []const u8) ![]const u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const index = matchApp(arena, self.entries.items, name) orelse return error.NoApp;
+		return arena.dupe(u8, self.entries.items[index].id);
+	}
+
+	fn exactId(self: *Apps, arena: Allocator, name: []const u8) ![]const u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return arena.dupe(u8, try exactApp(self.entries.items, name));
+	}
+
+	fn callLaunch(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const windows = self.windows orelse return error.NoWindows;
+		const text = std.mem.trim(u8, json.textAt(args, "target"), " \t\r\n");
+		const name = std.mem.trim(u8, json.textAt(args, "app"), " \t\r\n");
+		if (text.len == 0 and name.len == 0) return error.NothingToOpen;
+		const target: Target = if (text.len > 0) try self.targetOf(a, text) else .{};
+		const id = if (name.len > 0) if (json.flag(args, "exact")) try self.exactId(a, name) else try self.idOf(a, name) else blk: {
+			const default = (try handlers(a, target.mime)).default;
+			if (default.len == 0) return error.NoHandler;
+			break :blk default;
+		};
+		const found = try launching.find(self.io, a, try launching.appDirs(self.io, a), id);
+		if (found.entry.try_exec.len > 0 and !execmod.runnable(found.entry.try_exec, proc.env(self.io, a, "PATH") orelse "/usr/bin")) return error.NotInstalled;
+		const argv = try launching.command(a, found, .{ .action = json.textAt(args, "action"), .path = target.path, .uri = target.uri }, programs.get(self.io, a, .terminal));
+		const opened = try windows.open(a, argv);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .app = found.id, .name = found.entry.name, .state = @tagName(opened.state), .window = opened.window, .title = opened.title }, .{})});
+	}
+
+	fn callCompose(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const attach = json.listAt(args, "attach");
+		if (attach.len == 0) {
+			var map: std.json.ObjectMap = .empty;
+			try map.put(a, "target", .{ .string = try mailto(a, args) });
+			return self.callLaunch(.{ .object = map }, allocator);
+		}
+		const mail = (try handlers(a, "x-scheme-handler/mailto")).default;
+		if (mail.len == 0) return error.NoHandler;
+		for ([_][]const u8{ "thunderbird", "icedove", "evolution", "kmail" }) |known| {
+			if (std.ascii.findIgnoreCase(mail, known) != null) break;
+		} else return error.CannotAttach;
+		var argv: std.ArrayList([]const u8) = .empty;
+		try argv.appendSlice(a, &.{ "xdg-email", "--utf8" });
+		for ([_][]const u8{ "cc", "subject", "body" }) |key| {
+			const text = json.textAt(args, key);
+			if (text.len > 0) try argv.appendSlice(a, &.{ try std.fmt.allocPrint(a, "--{s}", .{key}), text });
+		}
+		for (attach) |item| {
+			const target = try self.targetOf(a, json.text(item));
+			if (target.path.len == 0) return error.NotFound;
+			try argv.appendSlice(a, &.{ "--attach", target.path });
+		}
+		const to = json.textAt(args, "to");
+		if (std.mem.startsWith(u8, to, "-")) return error.BadAddress;
+		if (to.len > 0) try argv.append(a, to);
+		const opened = try (self.windows orelse return error.NoWindows).open(a, argv.items);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .app = "xdg-email", .name = "Email", .state = @tagName(opened.state), .window = opened.window, .title = opened.title }, .{})});
+	}
+
+	fn callStartup(self: *Apps, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		return std.fmt.allocPrint(allocator, "{{\"apps\":{f}}}", .{std.json.fmt(try programs.startup(self.io, arena.allocator()), .{})});
+	}
+
+	fn callAutostart(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const name = json.textAt(args, "app");
+		if (json.flag(args, "on")) {
+			const found = try launching.find(self.io, a, try launching.appDirs(self.io, a), try self.idOf(a, name));
+			try programs.setStartup(self.io, a, found.id, found.path);
+		} else {
+			const id = for (try programs.startup(self.io, a)) |known| {
+				if (std.ascii.eqlIgnoreCase(known, name)) break known;
+			} else try self.idOf(a, name);
+			try programs.setStartup(self.io, a, id, null);
+		}
+		return self.callStartup(.null, allocator);
+	}
+
+	fn callHandlers(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const given = json.textAt(args, "type");
+		const mime = if (given.len > 0) given else (try self.targetOf(a, json.textAt(args, "target"))).mime;
+		const found = try handlers(a, mime);
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .type = mime, .default = found.default, .apps = found.apps }, .{})});
+	}
+
+	fn callDefault(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena = std.heap.ArenaAllocator.init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const mime = json.textAt(args, "type");
+		if (std.mem.indexOfScalar(u8, mime, '/') == null) return error.BadType;
+		const id = try std.fmt.allocPrintSentinel(a, "{s}.desktop", .{try self.idOf(a, json.textAt(args, "app"))}, 0);
+		if (yudae_xdg_set_default(try a.dupeSentinel(u8, mime, 0), id) != 0) return error.NotSaved;
+		const now = (try handlers(a, mime)).default;
+		if (!std.mem.eql(u8, now, id)) return error.Overridden;
+		if (programs.roleOf(mime)) |role| {
+			const found = try launching.find(self.io, a, try launching.appDirs(self.io, a), id);
+			try programs.set(self.io, a, role, try execmod.line(a, found.entry.exec));
+			if (hypr.ctl(self.io, self.allocator, &.{"reload"})) |result| result.deinit(self.allocator) else |_| {}
+		}
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .type = mime, .default = now }, .{})});
+	}
 
 	pub fn provider(self: *Apps) hubmod.Provider {
 		return hubmod.Provider.of(Apps, "apps", self);
@@ -162,58 +340,40 @@ pub const Apps = struct {
 			}
 		};
 
-		self.watchDirs(&watcher);
+		var watched = self.watchDirs(&watcher);
 
 		while (true) {
-			if (!watcher.wait(60_000)) continue;
-
-			watcher.drain();
-
-			while (true) {
-				sleep.ms(settle_ms);
-				if (!watcher.wait(0)) break;
+			if (watcher.wait(60_000)) {
 				watcher.drain();
-			}
+
+				while (true) {
+					sleep.ms(settle_ms);
+					if (!watcher.wait(0)) break;
+					watcher.drain();
+				}
+			} else if (self.watchDirs(&watcher) == watched) continue;
 
 			self.scan();
-			self.watchDirs(&watcher);
+			watched = self.watchDirs(&watcher);
 
 			if (self.changed) |callback| callback(self.changed_ctx.?);
 		}
 	}
 
-	fn watchDirs(self: *Apps, watcher: *inotify.Watcher) void {
+	fn watchDirs(self: *Apps, watcher: *inotify.Watcher) usize {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const dirs = self.appDirs(arena.allocator()) catch return;
+		const dirs = launching.appDirs(self.io, arena.allocator()) catch return 0;
+		if (dirs.len > 0) Io.Dir.cwd().createDirPath(self.io, dirs[0]) catch {};
 
+		var count: usize = 0;
 		for (dirs) |dir| {
-			const z = arena.allocator().allocSentinel(u8, dir.len, 0) catch continue;
-			@memcpy(z, dir);
-			watcher.add(z) catch {};
+			const z = arena.allocator().dupeSentinel(u8, dir, 0) catch continue;
+			watcher.add(z) catch continue;
+			count += 1;
 		}
-	}
-
-	fn appDirs(self: *Apps, allocator: Allocator) ![]const []const u8 {
-		var out: std.ArrayListUnmanaged([]const u8) = .empty;
-
-		const home = proc.home(self.io, self.allocator);
-
-		try out.append(allocator, try std.fmt.allocPrint(allocator, "{s}/.local/share/applications", .{home}));
-		try out.append(allocator, "/var/lib/flatpak/exports/share/applications");
-		try out.append(allocator, try std.fmt.allocPrint(allocator, "{s}/.local/share/flatpak/exports/share/applications", .{home}));
-
-		const data_dirs = proc.env(self.io, self.allocator, "XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
-		var parts = std.mem.splitScalar(u8, data_dirs, ':');
-
-		while (parts.next()) |dir| {
-			if (dir.len == 0) continue;
-
-			try out.append(allocator, try std.fmt.allocPrint(allocator, "{s}/applications", .{dir}));
-		}
-
-		return out.items;
+		return count;
 	}
 
 	fn scan(self: *Apps) void {
@@ -222,9 +382,11 @@ pub const Apps = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const dirs = self.appDirs(arena.allocator()) catch return;
+		const dirs = launching.appDirs(self.io, arena.allocator()) catch return;
 
-		for (dirs) |dir| self.scanDir(dir, &found, 0);
+		var seen: Ids = .empty;
+		defer dropIds(self.allocator, &seen);
+		for (dirs) |dir| self.scanDir(dir, &found, &seen, 0);
 
 		self.mutex.lockUncancelable(self.io);
 		for (self.entries.items) |entry| self.freeEntry(entry);
@@ -245,7 +407,7 @@ pub const Apps = struct {
 		if (entry.comment.len > 0) self.allocator.free(entry.comment);
 	}
 
-	fn scanDir(self: *Apps, path: []const u8, out: *std.ArrayListUnmanaged(Entry), depth: usize) void {
+	fn scanDir(self: *Apps, path: []const u8, out: *std.ArrayListUnmanaged(Entry), seen: *Ids, depth: usize) void {
 		var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return;
 		defer dir.close(self.io);
 
@@ -256,21 +418,17 @@ pub const Apps = struct {
 			defer self.allocator.free(child);
 
 			if (item.kind == .directory) {
-				if (depth < 5) self.scanDir(child, out, depth + 1);
+				if (depth < 5) self.scanDir(child, out, seen, depth + 1);
 				continue;
 			}
 
 			if (item.kind != .file and item.kind != .sym_link) continue;
 			if (!std.mem.endsWith(u8, item.name, ".desktop")) continue;
 
-			if (self.parseEntry(child, item.name)) |entry| {
-				if (hasId(out.items, entry.id)) {
-					self.freeEntry(entry);
-					continue;
-				}
-
-				out.append(self.allocator, entry) catch continue;
-			}
+			const id = item.name[0 .. item.name.len - ".desktop".len];
+			if (seen.contains(id)) continue;
+			seen.put(self.allocator, self.allocator.dupe(u8, id) catch continue, {}) catch continue;
+			if (self.parseEntry(child, item.name)) |entry| out.append(self.allocator, entry) catch self.freeEntry(entry);
 		}
 	}
 
@@ -278,58 +436,24 @@ pub const Apps = struct {
 		const body = proc.readFile(self.io, self.allocator, path) catch return null;
 		defer self.allocator.free(body);
 
-		var name: []const u8 = "";
-		var icon: []const u8 = "";
-		var exec: []const u8 = "";
-		var comment: []const u8 = "";
-		var wmclass: []const u8 = "";
-		var terminal = false;
-		var hidden = false;
-		var in_entry = false;
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-
-		while (lines.next()) |raw| {
-			const line = std.mem.trim(u8, raw, " \t\r");
-
-			if (line.len == 0 or line[0] == '#' or line[0] == ';') continue;
-
-			if (line[0] == '[') {
-				in_entry = std.mem.eql(u8, line, "[Desktop Entry]");
-				continue;
-			}
-
-			if (!in_entry) continue;
-
-			const split = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-			const key = std.mem.trim(u8, line[0..split], " \t");
-			const value = std.mem.trim(u8, line[split + 1 ..], " \t");
-
-			if (std.mem.eql(u8, key, "Name")) name = value;
-			if (std.mem.eql(u8, key, "Icon")) icon = value;
-			if (std.mem.eql(u8, key, "Exec")) exec = value;
-			if (std.mem.eql(u8, key, "Comment")) comment = value;
-			if (std.mem.eql(u8, key, "StartupWMClass")) wmclass = value;
-			if (std.mem.eql(u8, key, "Terminal")) terminal = std.mem.eql(u8, value, "true");
-			if (std.mem.eql(u8, key, "NoDisplay") and std.mem.eql(u8, value, "true")) hidden = true;
-			if (std.mem.eql(u8, key, "Hidden") and std.mem.eql(u8, value, "true")) hidden = true;
-		}
-
-		if (hidden or name.len == 0 or exec.len == 0) return null;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const entry = entrymod.parse(arena.allocator(), body, launching.locale(self.io, arena.allocator())) catch return null;
+		if (!entry.shown()) return null;
 
 		const dot = std.mem.lastIndexOfScalar(u8, file_name, '.') orelse file_name.len;
 
-		const command = execmod.line(self.allocator, exec) catch return null;
+		const command = execmod.line(self.allocator, entry.exec) catch return null;
 
 		return .{
 			.id = self.allocator.dupe(u8, file_name[0..dot]) catch return null,
-			.name = self.allocator.dupe(u8, name) catch return null,
-			.icon = self.allocator.dupe(u8, icon) catch return null,
+			.name = self.allocator.dupe(u8, entry.name) catch return null,
+			.icon = self.allocator.dupe(u8, entry.icon) catch return null,
 			.exec = self.allocator.dupe(u8, command) catch return null,
 			.command = command,
-			.terminal = terminal,
-			.wmclass = self.allocator.dupe(u8, wmclass) catch &.{},
-			.comment = self.allocator.dupe(u8, comment) catch &.{},
+			.terminal = entry.terminal,
+			.wmclass = self.allocator.dupe(u8, entry.wmclass) catch &.{},
+			.comment = self.allocator.dupe(u8, entry.comment) catch &.{},
 		};
 	}
 
@@ -373,6 +497,17 @@ fn betterMatch(a: Match, b: Match) bool {
 	return std.mem.lessThan(u8, a.name, b.name);
 }
 
+fn exactApp(entries: []const Entry, name: []const u8) ![]const u8 {
+	var found: ?[]const u8 = null;
+	for (entries) |entry| {
+		if (catalogue.isIgnored(entry.id) or catalogue.isDropped(entry.id)) continue;
+		if (!eqlTrimmedIgnoreCase(entry.id, name) and !eqlTrimmedIgnoreCase(entry.name, name) and !eqlTrimmedIgnoreCase(entry.wmclass, name) and !eqlTrimmedIgnoreCase(catalogue.nameAlias(entry.id, entry.name), name)) continue;
+		if (found != null) return error.NoApp;
+		found = entry.id;
+	}
+	return found orelse error.NoApp;
+}
+
 fn matchApp(arena: Allocator, entries: []const Entry, query: []const u8) ?usize {
 	const needle = std.mem.trim(u8, query, " \t\r\n");
 	if (needle.len == 0) return null;
@@ -409,12 +544,55 @@ fn eqlTrimmedIgnoreCase(text: []const u8, needle: []const u8) bool {
 	return trimmed.len > 0 and std.ascii.eqlIgnoreCase(trimmed, needle);
 }
 
-fn hasId(entries: []const Entry, id: []const u8) bool {
-	for (entries) |entry| {
-		if (std.mem.eql(u8, entry.id, id)) return true;
-	}
+const Ids = std.StringHashMapUnmanaged(void);
 
-	return false;
+fn dropIds(allocator: Allocator, ids: *Ids) void {
+	var keys = ids.keyIterator();
+	while (keys.next()) |key| allocator.free(key.*);
+	ids.deinit(allocator);
+}
+
+fn schemeOf(target: []const u8) ?[]const u8 {
+	const colon = std.mem.indexOfScalar(u8, target, ':') orelse return null;
+	if (colon < 2 or !std.ascii.isAlphabetic(target[0])) return null;
+	for (target[0..colon]) |byte| if (!std.ascii.isAlphanumeric(byte) and std.mem.indexOfScalar(u8, "+-.", byte) == null) return null;
+	return target[0..colon];
+}
+
+fn mailto(arena: Allocator, args: json.Value) ![]const u8 {
+	var out: std.Io.Writer.Allocating = .init(arena);
+	try out.writer.writeAll("mailto:");
+	try entrymod.percent(&out.writer, json.textAt(args, "to"), "-_.~@,");
+	var mark: u8 = '?';
+	for ([_][]const u8{ "cc", "subject", "body" }) |key| {
+		const text = json.textAt(args, key);
+		if (text.len == 0) continue;
+		try out.writer.print("{c}{s}=", .{ mark, key });
+		try entrymod.percent(&out.writer, try std.mem.replaceOwned(u8, arena, text, "\n", "\r\n"), "-_.~");
+		mark = '&';
+	}
+	return out.written();
+}
+
+test "a draft keeps its text apart from its fields" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const args = try json.parse(arena.allocator(), "{\"to\":\"a@b.c?bcc=x@y.z\",\"subject\":\"1 & 2\",\"body\":\"a\\nb\"}");
+	try std.testing.expectEqualStrings("mailto:a@b.c%3Fbcc%3Dx@y.z?subject=1%20%26%202&body=a%0D%0Ab", try mailto(arena.allocator(), args.value));
+}
+
+fn siteLike(target: []const u8) bool {
+	const host = target[0 .. std.mem.indexOfAny(u8, target, "/?#") orelse target.len];
+	const dot = std.mem.lastIndexOfScalar(u8, host, '.') orelse return false;
+	if (dot == 0 or host.len - dot < 3) return false;
+	for (host[dot + 1 ..]) |byte| if (!std.ascii.isAlphabetic(byte)) return false;
+	return std.mem.indexOfAny(u8, target, " \t\\") == null;
+}
+
+test "targets split into schemes, sites and paths" {
+	try std.testing.expectEqualStrings("mailto", schemeOf("mailto:a@b.c").?);
+	try std.testing.expect(schemeOf("/a:b") == null and schemeOf("c:x") == null and schemeOf("a b:c") == null);
+	try std.testing.expect(siteLike("github.com/x?y") and !siteLike("notes") and !siteLike(".hidden") and !siteLike("a b.com"));
 }
 
 const LaunchRecorder = struct {
@@ -494,7 +672,9 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 		out.deinit(std.testing.allocator);
 	}
 
-	self.scanDir(buffer[0..len], &out, 0);
+	var seen: Ids = .empty;
+	defer dropIds(std.testing.allocator, &seen);
+	self.scanDir(buffer[0..len], &out, &seen, 0);
 
 	try std.testing.expectEqual(@as(usize, 2), out.items.len);
 
@@ -521,11 +701,7 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	const allocator = std.testing.allocator;
 
 	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
-	defer {
-		hub.providers.deinit(allocator);
-		if (hub.last_body) |body| allocator.free(body);
-		allocator.free(hub.last_spans);
-	}
+	defer hub.deinit();
 
 	const self = try Apps.create(allocator, io, &hub);
 	defer {
@@ -565,6 +741,9 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	try sendOpen(self, a, "fire");
 	try std.testing.expectEqual(@as(usize, 4), recorder.calls);
 	try std.testing.expectEqualStrings("firefox", recorder.last());
+
+	try std.testing.expectEqualStrings("firefox", try exactApp(self.entries.items, "mozilla firefox"));
+	for ([_][]const u8{ "fire", "vi", "" }) |name| try std.testing.expectError(error.NoApp, exactApp(self.entries.items, name));
 
 	try sendOpen(self, a, "vi");
 	try std.testing.expectEqual(@as(usize, 5), recorder.calls);

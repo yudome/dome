@@ -21,7 +21,7 @@ dotfiles/
     appkit/          app chrome: AppWindow, AppScaffold, AppHeader, AppSidebar, AppPage, Metrics, Motion
     surfacekit/      every non-app surface: Overlay window, popup chrome (PanelPage, PanelHeader, PanelRow, PanelFooter, ProcessPanel)
     app-<name>.qml   one entry per app (gallery); `yudae app open <name>` runs it
-    native/          Yudae.Native C++ QML module (WallVideo, GridSource) + yudae-pump
+    native/          Yudae.Native, on-demand Yudae.Video decoder and yudae-pump
     lockscreen ->    symlink to ../lockscreen so its QML resolves `qs`
     config/          one TOML per settings category; icons.toml holds every glyph
   lockscreen/        the lock screen and the greeter: one Surface, PAM or greetd auth, video backdrop, greeter Hyprland config
@@ -88,7 +88,7 @@ Run `xmake` normally. The daemon build hashes project sources, generated depende
 - After changing system headers, libraries or the compiler in place, force a rebuild with `xmake build -r yudaemond`. System files outside the project are not hashed.
 - `YUDA_FAST_BUILD=0` disables the daemon shortcut. `YUDA_ZIG_SERIAL=0` allows parallel Zig code generation. The daemon defaults to `-j1` for repeatable output.
 - `YUDA_BUILD_CACHE_MB` defaults to 300 MiB per local Zig cache. A successful compile over budget drops local compiler intermediates and keeps the validated build record.
-- When `agent/Cargo.toml` exists, desktop builds include `xmake build agent-dev`. For a separate Lupa checkout with the CLI and engine packages, use `xmake build lupa-dev`. This leaves the external release and install recipes intact.
+- When `agent/Cargo.toml` exists, desktop builds include `xmake build agent-dev`. This leaves the external release and install recipes intact.
 - The Rust dev targets run Cargo with incremental compilation and limited debug information by default. Cargo handles crate freshness. Override with `CARGO_INCREMENTAL` or `CARGO_PROFILE_DEV_DEBUG`. Use Cargo with build-dir support to keep intermediates in `build/cargo-cache/<name>` and binaries in `build/rust/<name>/debug`.
 - `YUDA_RUST_CACHE_MB` defaults to 4096 MiB per Rust workspace. After success, an over-budget build drops incremental state first, then the dedicated intermediate directory if still over budget. The next build may need to compile dependencies again. The limits exclude final outputs and global tool caches. Set either limit to 0 to disable its cleanup.
 

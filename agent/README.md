@@ -1,0 +1,108 @@
+# Lupa
+
+Lupa, dome's agent: a lean Rust daemon you talk to (or type to), which works your Hyprland desktop with
+keyboard and mouse, opens and organizes files through XDG, and learns from every task. Built from the
+"dome voice agent plan".
+
+## Layout
+
+| Part | What it is |
+|---|---|
+| `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`, and the agent loop |
+| `crates/llm` | `Model` over [genai]: a profile per provider (OpenAI, a ChatGPT plan, Anthropic, Gemini, OpenRouter, compatible, llama), retries, keys, the local `llama-server`, checked JSON for models without tool calls, and the choice between models; `agentd models` lists the models on your key and whether thinking can be off. `agentd login` signs in to ChatGPT so `provider = "chatgpt"` uses that plan instead of a key, `agentd logout` ends it; the sign-in is kept in `credentials/chatgpt.json` under the data folder |
+| `crates/client` | `yudae-client`, the one way to talk to yudaemond |
+| `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate choose show`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
+| `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
+| `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (PP-OCR on the GPU, or `tesseract` in a build without CUDA), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
+| `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
+| `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (faster-whisper on the GPU, Silero VAD, `pw-record`) |
+| `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
+| `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
+| `crates/bench` | `dome-bench jobs [rounds]` (real file jobs, some with planted instructions; nothing is approved), `dome-bench game 2048\|balloons\|typing\|clicks`, `dome-bench long [name]` |
+| `config/agent.toml` | example config: model, thinking level and eye models |
+
+A new tool is one file:
+
+```rust
+#[derive(Deserialize, JsonSchema)]
+pub struct Roll { sides: u64 }
+impl Tool for Roll {
+    const NAME: &'static str = "roll";
+    const DESC: &'static str = "Roll a die.";
+    async fn run(self, cx: Ctx) -> Result<Out> { /* … */ Ok("4".into()) }
+}
+register!(Roll);
+```
+
+## Build and set up
+
+```sh
+xmake build lupa-agent && xmake install lupa-agent
+xmake link && systemctl --user enable --now agentd.socket
+install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
+lupa                                          # the terminal UI
+lupa "open my newest screenshot"              # one request, then out; also reads a pipe
+lupa --private "what is in my notes folder"   # only a local model may see it
+lupa --model home                             # switch; --stop cancels, --sub prints events
+```
+
+The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
+
+`xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
+
+## Scripts, commands and restarts
+
+She has one way to act: the tool `execute`. She writes a script for the whole job, JavaScript run by PsychoScript without network, files or timers of its own. Every call in it takes the normal way (permission, undo, stop) and a no ends the script.
+
+`bash` looks in a read-only box without network; hidden files are covered in your home, the working folder and folders named in the command, up to 2000 folders and 400 files; a command that changes something is shown and asked first. `shell = false` under `[session]` in `agent.toml` turns it off.
+
+A job that is running when `agentd` is asked to stop goes to `parked.json` in the state directory (0600) and goes on at the next start, within 10 minutes. Private turns are not kept, and after a crash nothing is repeated: the cut off answer says what was done and what is unsure. A question that was open is asked again, on the screen even when the job came from a terminal.
+
+## Planned jobs
+
+"Every weekday at 9, sort my Downloads" makes a job (tool `jobs`, asked first); yudaemond keeps it and starts it (`docs/daemon.md`). It runs alone with only what needs no yes. At the first question it stops, keeps its place in `waiting/<job>.json` (0600) and says in the chat what it wants. A plain yes right after goes on from there and counts for that one question; a no forgets it. A job cannot plan jobs. Stop, and locking the screen, end one that runs. `/jobs` lists and removes them (`crates/agentd/src/jobs.rs`).
+
+## Socket
+
+`$XDG_RUNTIME_DIR/dome/agent.sock`, one JSON object per line. The shell never opens it: yudaemond's `lupa` provider
+does, connects on the first use and publishes the `lupa` snapshot key.
+
+| Line in | Does |
+|---|---|
+| `{"sub":true}` | answers `session` (id and recent turns), `models` and any question that still waits, then streams every event; `ask` on the same connection adds no second copy |
+| `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice`, `cli` or, from yudaemond with a `job` number, `job`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
+| `{"model":"name"}` | use this model from the next turn on; answers a `models` event |
+| `{"plan":true}` or `{"plan":false}` | sign in with a ChatGPT plan (an `open` event carries the page) or stop waiting, or sign out; `models` events tell `plan`: `off`, `out`, `waiting`, `in` |
+| `{"new":true}` | forget the open talk and start a new session; waits for the open turn and answers a `session` event |
+| `{"load":"name"}` or `{"load":null}` | load a local model now and use it, or unload it; waits for the open turn, and only one local model is loaded at a time |
+| `{"confirm":{"id","yes","text"?}}` | answer the pending question; `text` is the picked choice or the typed answer |
+| `{"stop":true}` | the one way to cancel: drops the recording, interrupts the model and tools, ends queued turns, refuses the confirmation |
+
+Every turn is an `ask` event and one `end` event: `completed`, `cancelled`, `timed_out` (the model went silent), `refused` (by the user, the model or the day's budget), `partial` (step, token or length limit) or `failed`. A turn that used a model also sends `usage` for the turn, the session and the day, retries included.
+
+A `confirm` event is a yes or no, a pick (`choices`, each with `label` and maybe `at`) or a text (`fill`). A `show` event points at an element and may carry a stroke (`to`). What has a place on the screen gets a `bubble` box beside it (`crates/agentd/src/ui.rs`), on the monitor of its target and never over another choice. Only a yes to `ask` lets an action through; a pick or a text never does.
+
+Models to download yourself:
+
+- Language models: any `.gguf` in `~/.local/share/dome/models/llm` (`models_dir`) can be picked, loaded and unloaded by its file name.
+- Speech: `xmake build lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
+- Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
+- Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
+
+## Tests
+
+`cargo test --workspace` (including an end-to-end session over the socket with the real CLI) and
+`node bench/games/games.test.js`. `bench/mock_model.py` is a fake OpenAI-compatible server for running the real
+binaries without a key.
+
+## yudaemond
+
+`crates/client` speaks yudaemond's own protocol: discovery through `daemon.commands`, typed calls, and `Watch` for
+snapshots and deltas. Its tests read `daemon/src/core/fixtures/catalog.json`, which a Zig test compares with what
+the daemon writes, so the two sides cannot drift apart. A change carries an operation ID (`docs/daemon.md`, Agent
+actions): when the answer is lost it is asked for again under the same ID, at most three times, and never runs twice. While yudaemond says it is still running the wait goes on, up to 30 minutes or until a stop.
+
+The model gets the actions listed in `KINDS`, as `desktop`, `system`, `settings` and `vm`, in `crates/tools/src/daemon.rs`. Safety, ranges and hidden flags
+come from the live catalogue on every use. A command with an unreadable rule is unavailable.
+
+`XDG_RUNTIME_DIR=... cargo test -p yudae-client -- --ignored` checks a running yudaemond in a VM or sandbox.

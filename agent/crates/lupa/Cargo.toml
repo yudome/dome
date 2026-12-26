@@ -1,0 +1,14 @@
+[package]
+name = "lupa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+dome-core.workspace = true
+yudae-client.workspace = true
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }

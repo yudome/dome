@@ -24,7 +24,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 | Speed, budgets, benches | | `docs/perf.md` |
 | Repo shape, xmake tasks | | `docs/architecture.md` |
 
-lupa lives in its own repo at `~/lupa` (`LUPA_DIR` overrides); read its `AGENTS.md` before touching it. This repo keeps the daemon provider, the shell UI, `lupa-cursors` and the `plugins/lupa*` manifests.
+Lupa is the Rust workspace in `agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `shell/features/lupa/`. Read `agent/README.md` before touching it.
 
 `PLANS.md` is the source of truth for the order of work. `xmake` is the single entry point: build install plugin link lint test bench vm doctor.
 
@@ -36,6 +36,7 @@ Never report done without running the checks for what you touched, and say what 
 |---|---|---|
 | Any QML (`shell/`, `lockscreen/`) | `xmake lint`, `xmake test shell-app/app` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
 | Zig daemon (`daemon/`) | `xmake build yudaemond`, `xmake test daemon-tests/zig` | `xmake install` + `yudae restart` to run it live |
+| Lupa agent (`agent/`) | `xmake build lupa-agent`, `xmake test lupa-agent/cargo` | |
 | Plugin (`plugins/`) | `xmake test plugin-check/plugins` | `xmake plugin` to rebuild |
 | Config symlinks, `hypr/`, units | `xmake link` | `xmake test hypr-check/hypr` for `hypr/` |
 | VM image (`vm/mkosi/`) | `xmake vm images` | |

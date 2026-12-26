@@ -1,4 +1,5 @@
 const std = @import("std");
+const folders = @import("../fs/places.zig");
 const proc = @import("../sys/proc.zig");
 
 const Allocator = std.mem.Allocator;
@@ -13,14 +14,14 @@ const sniff_bytes = 512;
 const max_sniffed = 8192;
 
 const user_dirs = [_]struct { key: []const u8, icon: []const u8 }{
-	.{ .key = "XDG_DESKTOP_DIR", .icon = "user-desktop" },
-	.{ .key = "XDG_DOCUMENTS_DIR", .icon = "folder-documents" },
-	.{ .key = "XDG_DOWNLOAD_DIR", .icon = "folder-download" },
-	.{ .key = "XDG_MUSIC_DIR", .icon = "folder-music" },
-	.{ .key = "XDG_PICTURES_DIR", .icon = "folder-pictures" },
-	.{ .key = "XDG_PUBLICSHARE_DIR", .icon = "folder-publicshare" },
-	.{ .key = "XDG_TEMPLATES_DIR", .icon = "folder-templates" },
-	.{ .key = "XDG_VIDEOS_DIR", .icon = "folder-videos" },
+	.{ .key = "DESKTOP", .icon = "user-desktop" },
+	.{ .key = "DOCUMENTS", .icon = "folder-documents" },
+	.{ .key = "DOWNLOAD", .icon = "folder-download" },
+	.{ .key = "MUSIC", .icon = "folder-music" },
+	.{ .key = "PICTURES", .icon = "folder-pictures" },
+	.{ .key = "PUBLICSHARE", .icon = "folder-publicshare" },
+	.{ .key = "TEMPLATES", .icon = "folder-templates" },
+	.{ .key = "VIDEOS", .icon = "folder-videos" },
 };
 
 pub const Mime = struct {
@@ -56,8 +57,7 @@ pub const Mime = struct {
 
 		const home = proc.home(self.io, a);
 		self.places.put(a, home, "user-home") catch {};
-		const dirs_path = std.fmt.allocPrint(a, "{s}/.config/user-dirs.dirs", .{home}) catch return;
-		parseUserDirs(a, proc.readFileOr(self.io, a, dirs_path), home, &self.places) catch {};
+		placeIcons(a, folders.load(self.io, a), home, &self.places) catch {};
 	}
 
 	pub fn icons(self: *Mime, arena: Allocator, path: []const u8, dir: bool) []const []const u8 {
@@ -191,20 +191,10 @@ fn parsePairs(a: Allocator, body: []const u8, map: *Map) !void {
 	}
 }
 
-fn parseUserDirs(a: Allocator, body: []const u8, home: []const u8, map: *Map) !void {
-	var lines = std.mem.splitScalar(u8, body, '\n');
-
-	while (lines.next()) |line| {
-		const split = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-		const key = std.mem.trim(u8, line[0..split], " \t");
-		const value = std.mem.trim(u8, line[split + 1 ..], " \t\"");
-
-		for (user_dirs) |dir| {
-			if (!std.mem.eql(u8, dir.key, key)) continue;
-			const full = if (std.mem.startsWith(u8, value, "$HOME")) try std.fmt.allocPrint(a, "{s}{s}", .{ home, value["$HOME".len..] }) else value;
-			const path = std.mem.trimEnd(u8, full, "/");
-			if (!std.mem.eql(u8, path, home)) try map.put(a, path, dir.icon);
-		}
+fn placeIcons(a: Allocator, body: []const u8, home: []const u8, map: *Map) !void {
+	for (user_dirs) |dir| {
+		const path = try folders.value(a, body, home, dir.key) orelse continue;
+		if (!std.mem.eql(u8, path, home)) try map.put(a, path, dir.icon);
 	}
 }
 
@@ -238,7 +228,7 @@ test "a file name finds its mime type and the icon names to try" {
 	try std.testing.expectEqualStrings("application/octet-stream", textOrBinary("\x7fELF\x00\x01"));
 	try std.testing.expectEqualStrings("application/x-zerosize", textOrBinary(""));
 
-	try parseUserDirs(a, "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n", "/home/u", &mime.places);
+	try placeIcons(a, "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\nXDG_DESKTOP_DIR=\"$HOME/\"\n", "/home/u", &mime.places);
 	try std.testing.expectEqualStrings("folder-download", mime.places.get("/home/u/Downloads").?);
 	try std.testing.expect(mime.places.get("/home/u") == null);
 }

@@ -1,8 +1,0 @@
-id = "lupa-select"
-kind = "hypr"
-version = "0.1.0"
-build = "make -C \"${LUPA_DIR:-$HOME/lupa}/hypr/select\" OUT=\"$OUT\""
-provides = ["lupa-select.so"]
-
-[requires]
-hyprland = ">=0.50"

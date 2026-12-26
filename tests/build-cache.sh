@@ -9,7 +9,6 @@ cp xmake.lua "$work/"
 cp daemon/xmake.lua "$work/daemon/"
 cp xmake/rust_dev.lua "$work/xmake/"
 cd "$work"
-export LUPA_DIR="$work/no-lupa"
 unset YUDA_FAST_BUILD YUDA_ZIG_SERIAL CARGO_INCREMENTAL
 touch {plugins,vm,shell}/xmake.lua
 printf 'pub fn main() void { @import("std").debug.print("one", .{}); }\n' >daemon/src/headless.zig

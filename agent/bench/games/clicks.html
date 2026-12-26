@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench clicks</title>
+<style>body{margin:0;height:100vh;overflow:hidden;background:#fff;color:#1c1c28;font:22px sans-serif}#s{position:fixed;top:8px;left:16px;margin:0;font-size:16px}#t{position:fixed;top:32px;left:16px;margin:0;font-size:28px}
+button{position:absolute;width:170px;height:60px;box-sizing:border-box;font:inherit;border:2px solid #555;border-radius:8px;background:#e8e8f0;color:inherit;cursor:pointer}</style>
+<p id="s"></p><p id="t"></p><div id="b"></div>
+<script>
+const WORDS = "Apple Bridge Candle Desert Engine Forest Garden Hammer Island Jacket Kettle Ladder Magnet Needle Orange Pencil Quartz Rocket Silver Tunnel Umbrella Violin Window Yellow Zebra Anchor Butter Copper Dragon Feather".split(" ");
+const W = 170, H = 60, TOP = 90, GAP = 12;
+function draw4(n, rnd) { const a = Array.from({ length: n }, (_, i) => i); for (let i = 0; i < 4; i++) { const j = i + Math.floor(rnd() * (n - i)); [a[i], a[j]] = [a[j], a[i]] } return a.slice(0, 4) }
+function round(w, h, last = "", rnd = Math.random) {
+  const pool = WORDS.filter(x => x !== last), words = draw4(pool.length, rnd).map(i => pool[i]);
+  const cols = Math.max(2, Math.floor(w / (W + GAP))), rows = Math.max(2, Math.floor((h - TOP) / (H + GAP))), cw = w / cols, ch = (h - TOP) / rows;
+  const buttons = draw4(cols * rows, rnd).map((c, i) => ({ word: words[i], x: Math.floor(c % cols * cw + rnd() * (cw - W - GAP)), y: Math.floor(TOP + Math.floor(c / cols) * ch + rnd() * (ch - H - GAP)) }));
+  return { word: words[0], buttons };
+}
+function median(a) { const v = [...a].sort((x, y) => x - y), m = v.length >> 1; return !v.length ? 0 : Math.round(v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2) }
+function stats(hits, times, secs) { return { cpm: Math.round(hits * 60 / Math.max(1, secs)), median: median(times) } }
+if (typeof module !== "undefined") module.exports = { round, stats, median, W, H, TOP };
+else {
+  let r, hits = 0, misses = 0, start = 0, since = 0; const times = [];
+  const show = () => { const secs = start ? Math.min(60, (Date.now() - start) / 1000) : 0, left = Math.ceil(60 - secs), st = stats(hits, times, secs);
+    s.textContent = `${hits} hits · ${misses} misses · ${left}s`; document.title = `dome-bench clicks hits=${hits} misses=${misses} cpm=${st.cpm} median=${st.median} left=${left}` };
+  const next = () => { r = round(innerWidth, innerHeight, r?.word); t.textContent = `Click: ${r.word}`;
+    b.innerHTML = r.buttons.map(p => `<button data-w="${p.word}" style="left:${p.x}px;top:${p.y}px">${p.word}</button>`).sort().join("") };
+  addEventListener("click", e => { const now = Date.now(), first = !start; if (first) start = since = now; if (now - start >= 60000) return;
+    if (e.target.dataset?.w === r.word) { hits++; if (!first) times.push(now - since); next(); since = now } else misses++;
+    show() });
+  addEventListener("resize", next);
+  setInterval(show, 250); next(); show();
+}
+</script>

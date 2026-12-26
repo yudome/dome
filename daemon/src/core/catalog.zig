@@ -24,6 +24,7 @@ pub const Spec = struct {
 	args: []const Arg,
 	safety: Safety,
 	hidden: bool = false,
+	reads: bool = false,
 };
 
 pub fn s(name: []const u8) Arg {
@@ -141,7 +142,7 @@ fn sameSpec(left: Spec, right: Spec) bool {
 	if (!std.mem.eql(u8, left.name, right.name)) return false;
 	if (!std.mem.eql(u8, left.summary, right.summary)) return false;
 	if (left.safety != right.safety) return false;
-	if (left.hidden != right.hidden) return false;
+	if (left.hidden != right.hidden or left.reads != right.reads) return false;
 	if (left.args.len != right.args.len) return false;
 	for (left.args, right.args) |left_arg, right_arg| {
 		if (!std.mem.eql(u8, left_arg.name, right_arg.name)) return false;
@@ -221,7 +222,19 @@ fn writeEntry(writer: *Writer, name: []const u8, spec: Spec) !void {
 	try json.encodeText(writer, @tagName(spec.safety));
 	try writer.writeAll(",\"hidden\":");
 	try writer.writeAll(if (spec.hidden) "true" else "false");
+	try writer.writeAll(if (spec.reads) ",\"reads\":true" else ",\"reads\":false");
 	try writer.writeByte('}');
+}
+
+pub fn needsConfirm(spec: Spec, args: json.Value) bool {
+	var marked = false;
+	for (spec.args) |arg| {
+		if (arg.confirm_values.len == 0) continue;
+		const value = json.textAt(args, arg.name);
+		for (arg.confirm_values) |item| if (std.mem.eql(u8, item, value)) return true;
+		for (arg.values) |item| marked = marked or std.mem.eql(u8, item, value);
+	}
+	return spec.safety == .confirm and !marked;
 }
 
 fn kindName(kind: Kind) []const u8 {

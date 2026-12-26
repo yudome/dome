@@ -1,0 +1,53 @@
+# ~/.config/dome/agent.toml — nothing in agentd is hard-coded; pick your model and thinking level here.
+# Screenshots stay on this machine; the model gets a text list.
+
+[model]
+# provider::name. Providers: openai, anthropic, gemini, openrouter. Example only:
+name = "openrouter::deepseek/deepseek-v4.1-flash-1214"
+# none | minimal | low | medium | high. Leave out for the provider default.
+reasoning = "low"
+# The key is looked up as "openai", "anthropic", "gemini" or "openrouter" in $CREDENTIALS_DIRECTORY (systemd),
+# then as a file in ~/.local/share/dome/credentials, then in the keyring (secret-tool store --label=Lupa service lupa key openrouter), then in OPENROUTER_API_KEY and so on.
+# key = "work"             # another name to look up
+# key_env = "WORK_KEY"
+# max_tokens = 4096        # longest answer
+# context = 128000         # how much the model can read; old turns are left out beyond it
+# calls = "json"           # for a model that cannot call tools: it answers in JSON, which is checked
+# price = [0.3, 1.2]      # per million tokens in and out, for the cost in the history
+# retries = 2
+# stall_secs = 60
+
+# More models to switch between. One with an address on this computer, or with [local], counts as local.
+# [models.work]
+# name = "anthropic::claude-sonnet-5-6"
+# [models.server]
+# name = "qwen"
+# endpoint = "http://127.0.0.1:8080/v1/"
+# [models.home]            # started when first used, and stopped with agentd
+# name = "qwen"
+# context = 8192
+# local = { gguf = "~/models/model.gguf", gpu_layers = 99, template = "chatml", args = ["-fa", "on"] }
+
+# Every other .gguf file in this folder can be picked too, with the server, args and context of the first [local] model.
+# models_dir belongs at the top of the file, above [model].
+# models_dir = "~/.local/share/dome/models/llm"
+
+[budget]
+request_tokens = 300000    # one request stops here, cached input counts a tenth; 0 is no limit
+day_tokens = 0             # remote models stop here for the day; 0 is no limit
+
+[session]
+idle_secs = 300      # close after 5 minutes with nothing to do
+max_steps = 8        # tool rounds per request
+confirm_secs = 60    # how long a question waits for an answer
+recall = 4           # memories put in front of each request
+only_local = false   # true never uses a remote model
+shell = true         # a terminal tool: looking is boxed in, anything that changes something asks
+
+[eyes]
+# On an NVIDIA machine text is read on the GPU with PP-OCR: det.onnx, rec.onnx and rec.yml in this folder.
+# ocr = "~/.local/share/dome/models/ocr"
+# Without NVIDIA the build uses tesseract, in these languages.
+# lang = "eng+spa"
+# OmniParser icon_detect_v3 exported to ONNX, also on the GPU; without it a simple flat-UI detector is used.
+# detector = "~/.local/share/dome/models/icon_detect_v3.onnx"

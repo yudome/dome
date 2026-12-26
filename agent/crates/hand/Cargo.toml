@@ -1,0 +1,20 @@
+[package]
+name = "dome-hand"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zbus.workspace = true
+dome-core.workspace = true
+dome-eyes.workspace = true
+yudae-client.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

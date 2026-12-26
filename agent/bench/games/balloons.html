@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench balloons</title>
+<style>body{margin:0;background:#bfe3ff;height:100vh;overflow:hidden;font:20px sans-serif}
+.b{position:absolute;width:70px;height:86px;border-radius:50%;cursor:pointer}#s{position:fixed;top:8px;left:12px}</style>
+<p id="s"></p>
+<script>
+function place(w, h, rnd = Math.random) { return { x: Math.floor(rnd() * (w - 70)), y: Math.floor(40 + rnd() * (h - 130)) } }
+if (typeof module !== "undefined") module.exports = { place };
+else {
+  let popped = 0, missed = 0, gone = 0; const end = Date.now() + 60000;
+  const show = () => { const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    s.textContent = `popped ${popped} · missed ${missed} · ${left}s`; document.title = `dome-bench balloons popped=${popped} missed=${missed} gone=${gone} left=${left}` };
+  addEventListener("mousedown", e => { if (Date.now() > end) return; if (e.target.classList.contains("b")) { e.target.remove(); popped++ } else missed++; show() });
+  const tick = setInterval(() => {
+    if (Date.now() > end) { clearInterval(tick); return show() }
+    const p = place(innerWidth, innerHeight), d = document.createElement("div");
+    d.className = "b"; d.style.left = p.x + "px"; d.style.top = p.y + "px"; d.style.background = `hsl(${Math.random() * 360},80%,60%)`;
+    document.body.append(d); setTimeout(() => { if (d.isConnected) { d.remove(); gone++; show() } }, 2500); show();
+  }, 700);
+  show();
+}
+</script>

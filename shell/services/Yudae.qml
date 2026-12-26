@@ -27,9 +27,11 @@ QtObject {
 		property var github
 		property var icons
 		property var ink
+		property var input
 		property var launcher
 		property var lockscreen
 		property var lupa
+		property var speech
 		property var media
 		property var network
 		property var notifications
@@ -57,7 +59,7 @@ QtObject {
 	readonly property var opencode: root.parts.opencode || ({})
 	readonly property var codex: root.parts.codex || ({})
 
-	readonly property string state: root.opencode.state || "idle"
+	readonly property string state: root.lupa.bar || root.opencode.state || "idle"
 	readonly property string detailText: root.opencode.detail || ""
 	readonly property string usageError: root.opencode.usageError || ""
 	readonly property string codexError: root.codex.failure || ""
@@ -107,6 +109,8 @@ QtObject {
 	readonly property var ink: root.parts.ink || ({})
 	readonly property var lockscreen: root.parts.lockscreen || ({})
 	readonly property var lupa: root.parts.lupa || ({})
+	readonly property var lupaPointer: root.parts.input ? root.parts.input.pointer || null : null
+	readonly property var speech: root.parts.speech || ({})
 	readonly property bool locked: root.lockscreen.locked === true
 	readonly property var windows: root.parts.windows ? (root.parts.windows.list || []) : []
 	readonly property string windowsEmpty: root.parts.windows ? (root.parts.windows.empty || "") : ""
@@ -170,6 +174,8 @@ QtObject {
 		if (message.t === "part") {
 			if (message.key === "launcher")
 				root.launcherPart = message.value;
+			else if (message.key in root.parts)
+				root.parts[message.key] = message.value;
 
 			return;
 		}

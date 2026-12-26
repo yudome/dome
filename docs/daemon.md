@@ -39,7 +39,7 @@ providers -> hub.snapshot() -> unix socket -> services/Yudae.qml -> QML
 
 ## Command routing
 
-A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot key, an optional `T.onCommand(value)` takes `{"cmd":{key: value}}` and an optional `T.call(method, args, alloc)` answers `{"call":{"target":key,...}}`. Adding one is `create` plus `hub.add` in `main.zig`. `yudae call <target> <method> [args...]` goes to the target's `call`, or without one is sent as `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. The daemon routes the target to the provider; the provider validates the method.
+A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot key, an optional `T.onCommand(value)` takes `{"cmd":{key: value}}` and an optional `T.call(method, args, alloc)` answers `{"call":{"target":key,...}}`. Adding one is `create` plus `hub.add` in `main.zig`. `yudae call <target> <method> [args...]` goes to the target's `call`; a method that only its command table lists is sent as `{"cmd":{"<target>":{"<method>":<value>}}}`. With no arg the value is `true`, one arg is a string (or JSON if it parses), several are an array. An args object that already holds the method's own name, like `apps.open {"open":"firefox"}`, is the provider's value as it stands, so the shape the catalogue publishes always works. The daemon routes the target to the provider; the provider validates the method.
 
 ## Launcher menus
 
@@ -136,6 +136,103 @@ Pausing a VM (idle tiers, `vm sleep`, `vm park`) tells a Conduit backend `keep` 
 Images come from `vm/mkosi/build` (see `docs/agent-tooling.md`). When the base of a disk's backing chain sits next to a `vmlinuz` and `cmdline`, the daemon boots that kernel directly (`-kernel`/`-append`); older images without them boot from their own disk.
 
 A governor loop every 5s steps idle VMs hot to warm (5 min), warm to parked (15 min), parked to off (60 min, disk kept). Past the idle destroy budget (default 24h, `YUDAE_VM_IDLE_DESTROY_MS`) it removes the VM and deletes its run dir. Scenario runs delete their VM on success and keep their screenshots.
+
+## Agent actions
+
+A call may carry an `op`: `{"call":{"target","method","args","op":{"id","task","target","generation","confirmedMs","waitMs"}}}`. The shell and CLI send none and never wait. With one, `services/actions.zig` runs it:
+
+- One at a time per target, in arrival order. A target is `host`, `vm:<name>` or `sandbox:<name>`, with `/<window>` when it names a window (`lib/target.zig`). The daemon works the target out from the call and answers `WrongTarget` when the `op` names another.
+- `actions.prepare {target, method, args}` returns the target, its `generation`, whether it needs a yes, whether it only reads, and what blocks it. The generation changes on lock, unlock, human takeover, VM restart and daemon restart, so an older approval ends as `TargetChanged`.
+- Checked again right before running: `TargetGone`, `HumanControl`, `Locked`, `TargetChanged`, `NeedsConfirm`, `ConfirmExpired` (60 s), `Cancelled`.
+- The same `id` returns the first outcome and never runs twice. The last 256 are kept.
+- `lupa.stop`, a lock and a lost agent cancel the open turn's task (`<session>/<turn>`). `actions.allow` lifts that again; agentd calls it when it goes on with a parked turn after a restart. It also connects the `lupa` bridge again, so a question that comes back is seen.
+- A running action asks `actions.stopped()` between its steps. `StillRunning` tells a client that asks again to keep waiting.
+
+A spec with `.reads = true` changes nothing and skips the queue.
+
+## YudStore
+
+`services/store.zig` keeps Lupa's sessions, actions and memories. One daemon writes; `LOCK` refuses a second.
+
+- `$XDG_DATA_HOME/yudae/store`: `MANIFEST` names a generation, `seg-<n>.yud` is its immutable snapshot, `log-<n>.yud` the journal written since. Folder 0700, files 0600.
+- `$XDG_CACHE_HOME/yudae/store/idx-<n>.yud`: time, session, source and word indexes. Safe to delete; it is rebuilt.
+- Integers are little-endian, lengths are bounded, and every header, batch and snapshot has a checksum (`lib/store/`).
+- `commit` writes a batch, syncs it, then shows it. After a crash only whole batches come back. A bad batch in the middle is dropped and the rest kept. A bad snapshot or a newer format is refused and left untouched.
+- `view()` never waits for a write. Compaction swaps in a new generation and the old one stays mapped until its last reader releases it.
+- `forget` hides a record at once and compacts, which removes its content from every file. IDs are never reused.
+- A record with a `source` replaces the earlier one with that source.
+
+The `memory` provider exposes it through hidden calls. Its snapshot says only whether it is ready.
+
+## File actions
+
+`services/files.zig` changes files; `providers/files/files.zig` exposes it as `files`.
+
+- `files.plan` returns a preview and a plan id, valid 5 minutes and at most 2,000 items. `files.apply {plan, risk}` runs it once. Plans outside home, that trash over 20 items, that `delete` or `edit`, or that write a file where an earlier action trashed or moved one need `risk`, which asks the user. `delete` is final: it also takes items out of the trash and `files.undo` skips it.
+- Every step is checked again before it runs. A file is known by device, inode, creation time, size and modification time; inodes alone are reused. Nothing is overwritten (`renameat2 NOREPLACE`).
+- A cancelled task ends `files.apply` and `files.undo` between two steps; `left` counts the rest and what was done can be undone. `files.undo` reverses the last action, also after a restart. Asked with an `op`, it reverses every change of the last task that has any, newest first, and leaves changes made without an `op` alone (`NotFromLupa`). The journal is an `action` record in YudStore with that task, so without the store nothing is changed.
+- `edit` swaps every `find` for `text` in text files up to 8 MB, keeping their mode. The new file replaces the old in one exchange (`renameat2 EXCHANGE`) and the old one goes to the trash. Hidden files are skipped, as in `files.read`. `files.read` with `find` returns only the lines that have it and counts them.
+- Trash follows the freedesktop spec per mount (`lib/fs/trash.zig`), and `disk.trash` uses it. A failed trash never becomes a delete.
+- `organize` sorts by `kind`, `extension`, `month` or `project`, after any name rules; it takes one folder, or files of one folder. A rule matches by glob or by a word in the name, and its folder is made in `to`, else beside the files. With rules and no `by`, the rest is left alone. `project` moves a file into the folder whose whole name it mentions; the longest match wins and the rest are skipped.
+- `files.watch {path, seconds}` waits up to 60 s for a change. `files.thumbnail` makes or reuses the shared freedesktop thumbnail (256 px) of an image or video (`lib/media/thumbnail.zig`).
+- Folder names (`$DOWNLOAD/…`) come from `user-dirs.dirs` (`lib/fs/places.zig`). A folder set to `$HOME` is disabled and refused.
+- Not supported: moving a folder to another filesystem (`CrossDevice`).
+
+## Planned jobs
+
+`services/schedule.zig` keeps requests for later in `lupa/jobs.json` in the state directory and calls `fire` when one is due: at a clock time on chosen days, once on a date, once in so many minutes, or every so many minutes (from 5). At most 50. It looks at the clock at least every 30 s, so sleep and clock changes do no harm. A job that came due while the computer was off runs once, late. A start that fails is tried again.
+
+`lupa.jobAdd` (with `dry` it only says when), `lupa.jobDrop` and `lupa.shelf {tab: jobs}` use it, all hidden. A due job goes to the agent as an `ask` from `job`.
+
+## Input
+
+One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses it, `services/input.zig` runs it on Wayland through `c/vinput.c`, and `vms.zig` runs it over QMP. Do not add another way to press a key.
+
+`input.send {window?, steps}`, `input.paste {window, text}` and `vms.input {name, steps}` take steps such as `{"do":"click","x":10,"y":20,"count":2}`. `do` is `move`, `by` (dx, dy), `click`, `down`, `up`, `drag` (toX, toY, steps), `scroll` (dx, dy), `key` (`"keys":"ctrl+Shift+t"`, hold in ms), `text` or `wait` (ms). A list may wait 60 s in total. `input.stop` ends the running list and releases its keys and buttons; the agent sends it when an input call is dropped, whoever asked to stop.
+
+- With `window`, points are logical pixels inside that window. `OutsideWindow` and `TargetGone` say what stopped the run.
+- `input.send` and `input.paste` with a `window` go through the `lupa-hands` Hyprland plugin when it is loaded: its own pointer and keys, sent to that window only. The window needs no focus, may be covered or on another workspace, and the user's pointer, focus and keys stay theirs. `hyprctl lupa <verb> <address> ...` is the wire. Snapshot `input.pointer` is `{x, y, shape}` while that window is on screen, and the shell draws it.
+- When that window already has the user's keyboard focus the plugin sends its keys without a leave or enter, so rename boxes and popups stay open.
+- X11 windows, `by` steps, dictation and a session without the plugin use the user's own pointer. That window gets focus first and must keep it: `NotFocused`, `FocusLost`, `Covered`.
+- `windows.focus` gives a window focus on purpose. `windows.close {window}` asks one window to close, as its close button does, and says whether it is gone after 3 s.
+- `lib/desktop/windowname.zig` is the one place that names a window (its title, else its app, as Super+Tab shows it) and finds one by address, whole name or part of it. `windows.find {name}` is the call; two matches are `SeveralWindows`, never a guess.
+- On the user's own pointer the user comes first. If it is not where the last step left it, the run ends with `UserActive`. Stop and lock end it with `Cancelled` and `Locked`. Everything held is released however the run ends.
+- Text uses the current layout. Characters it lacks go on its unused keys in a temporary keymap, as many times as needed.
+- `input.paste` keeps the clipboard, marks its own text as sensitive so it stays out of the history, and puts the old content back only if nobody copied since.
+- `screenshot.frame {window?, since?, wait?}` captures one window natively, also when covered, and leaves raw RGBA in `$XDG_RUNTIME_DIR/yudae-frames` (0700, eight files at most). The reader deletes it. `pid` is the window's process. `mark` names the picture; with `since` (a mark) and `wait` (ms, 2000 at most) the answer comes when the compositor has drawn another picture and 50 ms pass without a new one, or when the wait is over.
+
+## Apps and default programs
+
+- `lib/desktop/entry.zig` reads desktop entries: language, actions, quoting, field codes. `services/launch.zig` finds one by id and starts it in its own systemd scope, so it outlives the daemon.
+- `apps.launch {target?, app?, action?}` answers `window` with its address, `handed_over` when the process ended without a new window, or `waiting` after 6 s. The app gets environment variables that make Qt, Firefox and Chromium offer their accessibility tree, for that start only; `windows.launch` does not set them. Errors: `NoHandler`, `NotInstalled`, `LaunchFailed`, `NoApp`, `NoAppAction`, `NoTerminal`.
+- `apps.compose` opens a draft and never sends it. Attachments work only when the default mail app is Thunderbird, Evolution or KMail; others answer `CannotAttach`, because there is no standard way to pass them.
+- `apps.autostart {app, on}` and `apps.startup` keep `$XDG_STATE_HOME/yudae/hypr/autostart.lua`, which `hypr/session/autostart.lua` adds to its own list. Entries in `~/.config/autostart` are not run: this session does not start `xdg-desktop-autostart.target`.
+- `apps.handlers` and `apps.default` use GIO (`c/xdg.c`), so other programs see the same defaults. The repo's list is linked into `~/.local/share/applications`, below the user's own `~/.config/mimeapps.list`.
+- A default for folders, web links or `x-scheme-handler/terminal` is also written to `$XDG_STATE_HOME/yudae/hypr/programs.lua`, which `hypr/session/programs.lua` lays over its own values. Key binds, `$BROWSER` and the launcher follow it (`services/programs.zig`).
+
+## Lupa
+
+`providers/lupa/lupa.zig` is a bridge to `agentd` (`agent/README.md`) and holds no model, speech or tool logic. Nothing connects at start: the first `open`, `send` or `listen` dials `$XDG_RUNTIME_DIR/dome/agent.sock`, which starts `agentd` through its systemd socket. When the agent exits after its idle time the bridge stays closed until the next use.
+
+- `lupa.shelf {tab, query?}` answers `rows` for `memory` or `history` (`shelf.zig` words them), and `lupa.usage {days}` the `total`, `bars` (one per day, or per hour for a single day) and `models` with the most tokens first. Only the terminal UI (`lupa`, `agent/crates/lupa`) shows them. `memory.pin`, `memory.correct` and `memory.forget` act on a row; forgetting a request also removes the actions, usage and learned steps that came only from it. `memoryKeepDays` in `shell/config/lupa.toml` drops old history, never pinned records or preferences.
+- `lupa.open`, `lupa.send {text, source?, private?}` (`shell` or `voice`; while a question waits, a short yes or no, the name of a choice or the text it asks for answers it, and anything else declines it and is sent; a private message is answered by a local model or not at all), `lupa.plan {do}` (`in` opens the ChatGPT sign-in page, `out` stops waiting or signs out, `usage` opens the usage page; the state is `plan` in the snapshot), `lupa.listen {mode}` (`start` ends on silence, `hold` ends on `stop`, `toggle`, `keep` drops the recording and leaves the text to the user), `lupa.confirm {id, yes, text?}` (`text` is the picked label or the typed answer), `lupa.retry` (sends the last failed message again), `lupa.place {x, y}` (keeps where the user moved it), `lupa.over {on}` (the mouse is on Lupa, so Hyprland lets go of Super and drag), `lupa.stop`. All hidden from the visible catalogue, so the agent cannot drive itself.
+- `lupa.look {scheme?, bubble?}` is visible: it changes the colours of the face (16 schemes) and of the bubbles (`white` unless asked). `look.zig` holds every colour; the choice is kept as `lupaScheme` and `lupaBubble` in `shell/config/lupa.toml`.
+- Snapshot `lupa`: `running`, `state`, `busy`, `level`, `paused`, `heard` (what was understood so far), `session`, `status`, `failure`, `draft`, `last` (the last message, Up in the empty field brings it back), `confirm` (`id`, `text`, `want`: `yes`, `pick` or `fill`, `box` beside its `target`, and the choices split in `placed` and `loose`; null for a question asked from the terminal, which answers it itself), `plan`, `steps` (what the open turn is doing), `control` (Lupa is moving the mouse or typing), `microphone`, `bubble` (a reply or, with `guide`, a teaching step: `text`, `box`, `target` and a stroke `to`), `marks` (what to outline on the screen), `face` (`idle`, `listening`, `thinking`, `working`, `controlling`, `blocked`, `done` for 2.6 s, `error` for 9 s), `bar` (the same, or the harness state while Lupa is idle), `line` (the words of the pill), `retry`, `look` (the colours), `place` (where the user moved it, or null) and the last 20 `turns` (`id`, `from`, `text`, `reply`, `end`). `end` is empty while the turn runs, then `completed`, `cancelled`, `timed_out`, `refused`, `partial` or `failed`.
+- `launcher.clipboard` reads the clipboard as text. It always asks, and refuses what a password manager marked. `apps.launch {exact}` opens an app only when the name fits exactly one.
+- `launcher.copied` says when something was last copied and how many characters it has, never what it is. `files.contains {path, text}` says whether a text file holds a text, ignoring quote marks, and nothing else about it. `files.changed {path, keep?}` keeps a copy of a text file in memory (8 files, 512 KiB each) and later says which lines differ from it, 10 a side. `files.read {path}` gives the first 8 KB of a text file, whole lines, and how many lines are left (`more`); it only reads ordinary files under the home folder, `/mnt`, `/media`, `/run/media` and `/tmp`, nothing with a dot name in its path. None of them asks, and private paths are refused.
+- A message the agent never acknowledged comes back as `draft`; a turn open when the agent dies ends as `failed`. Nothing is resent.
+
+## Speech
+
+`services/speech.zig` owns the microphone and `dome-speech` (`agent/crates/voice`), the only process that runs Whisper. It has nothing to do with the chat model: dictation and transcription work without `agentd`. The worker starts on first use and is dropped after 300 s without a recording, a file, a voice turn or a question.
+
+- One recording at a time. A question (`confirm`) takes the microphone from anything; chat, dictation, launcher and `take` take it from captions and the stop word; anything else is `MicrophoneBusy`. Files wait for the microphone.
+- `speech.listen {for, mode, hold?, language?}` for `dictation`, `launcher` and `captions` (what the speakers play), `speech.pause`, `resume`, `stop`, `cancel`, `speech.take` (returns the words to the caller only), `speech.transcribe {path, language?}`, `speech.devices`, `speech.status`. The snapshot `speech` is the subscription.
+- Dictation types into the window that had focus at the start, never a line break, never into the chat. If the focus moved nothing is typed; the text stays in `kept` until `speech.insert` or `speech.cancel`.
+- A spoken turn listens for "stop" while it runs. A question asked by a spoken turn takes "yes" or "no"; when it deletes, erases, wipes, destroys, empties, kills or powers off, "yes" must come with that word. English and Spanish, `lib/text/spoken.zig`.
+- Worker protocol, JSON lines: in `start`, `pause`, `resume`, `stop`, `cancel`, `file`; out `listening`, `paused`, `reading`, `level`, `partial`, `final`, `ended`, `error`. Exactly one of `final`, `ended` or `error` closes an id.
+- `pw-record` delivers 16 kHz mono, so PipeWire resamples; it is reopened when a device goes away. Long speech is read in parts cut at pauses, so memory stays bounded. WAV at 16 kHz mono needs nothing else; other files need `ffmpeg`.
+- Settings: `shell/config/speech.toml`.
 
 ## File search
 

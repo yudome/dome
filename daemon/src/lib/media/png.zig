@@ -5,7 +5,13 @@ const flate = std.compress.flate;
 
 const signature = [_]u8{ 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
 
+pub const Tag = struct { []const u8, []const u8 };
+
 pub fn encodeRgba(allocator: Allocator, width: usize, height: usize, stride: usize, channels: usize, data: []const u8) ![]u8 {
+	return encodeTagged(allocator, width, height, stride, channels, data, &.{});
+}
+
+pub fn encodeTagged(allocator: Allocator, width: usize, height: usize, stride: usize, channels: usize, data: []const u8, tags: []const Tag) ![]u8 {
 	if (width == 0 or height == 0 or channels < 3 or channels > 4) return error.BadImage;
 	if (stride < width * channels or data.len < stride * (height - 1) + width * channels) return error.BadImage;
 
@@ -53,6 +59,11 @@ pub fn encodeRgba(allocator: Allocator, width: usize, height: usize, stride: usi
 	header[11] = 0;
 	header[12] = 0;
 	try chunk(allocator, &out, "IHDR", &header);
+	for (tags) |tag| {
+		const body = try std.mem.concat(allocator, u8, &.{ tag[0], "\x00", tag[1] });
+		defer allocator.free(body);
+		try chunk(allocator, &out, "tEXt", body);
+	}
 	try chunk(allocator, &out, "IDAT", compressed.written());
 	try chunk(allocator, &out, "IEND", &.{});
 
@@ -74,6 +85,19 @@ fn chunk(allocator: Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, body
 	var sum: [4]u8 = undefined;
 	std.mem.writeInt(u32, &sum, crc.final(), .big);
 	try out.appendSlice(allocator, &sum);
+}
+
+pub fn text(png: []const u8, key: []const u8) ?[]const u8 {
+	if (!std.mem.startsWith(u8, png, &signature)) return null;
+	var at: usize = signature.len;
+	while (at + 12 <= png.len) {
+		const length = std.mem.readInt(u32, png[at..][0..4], .big);
+		if (length > png.len - at - 12) return null;
+		const body = png[at + 8 ..][0..length];
+		if (std.mem.eql(u8, png[at + 4 ..][0..4], "tEXt") and body.len > key.len and std.mem.startsWith(u8, body, key) and body[key.len] == 0) return body[key.len + 1 ..];
+		at += 12 + length;
+	}
+	return null;
 }
 
 fn idat(png: []const u8) ![]const u8 {

@@ -19,6 +19,7 @@ local includes = {
 	"-I" .. gen,
 	"-I/usr/include/polkit-1",
 	"-I/usr/include/glib-2.0",
+	"-I/usr/include/gio-unix-2.0",
 	"-I/usr/lib/glib-2.0/include",
 	"-I/usr/include/pipewire-0.3",
 	"-I/usr/include/spa-0.2",
@@ -37,11 +38,13 @@ local fetched = {
 	{ "wuffs-v0.4.c", "https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.12/release/c/wuffs-v0.4.c", "458066457347bd6d9bc3c906aa8292bea4488577727569ddd9436fdd89d5f04d" },
 	{ "wlr-layer-shell-unstable-v1.xml", "https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-layer-shell-unstable-v1.xml", "87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8" },
 	{ "wlr-virtual-pointer-unstable-v1.xml", "https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-virtual-pointer-unstable-v1.xml", "3ff6d540be0bc5228195bf072bde42117ea17945a5c2061add5d3cf97d6bb524" },
+	{ "virtual-keyboard-unstable-v1.xml", "https://gitlab.freedesktop.org/wlroots/wlroots/-/raw/0.18.2/protocol/virtual-keyboard-unstable-v1.xml", "7ad7870003ecd592cae47dc19d277a609b7f18fd7b7be012623cf3225a7294f5" },
 }
 
 local protocols = {
 	{ "wlr-layer-shell-unstable-v1", path.join(deps, "wlr-layer-shell-unstable-v1.xml") },
 	{ "wlr-virtual-pointer-unstable-v1", path.join(deps, "wlr-virtual-pointer-unstable-v1.xml") },
+	{ "virtual-keyboard-unstable-v1", path.join(deps, "virtual-keyboard-unstable-v1.xml") },
 	{ "xdg-shell", "/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml" },
 	{ "viewporter", "/usr/share/wayland-protocols/stable/viewporter/viewporter.xml" },
 	{ "fractional-scale-v1", "/usr/share/wayland-protocols/staging/fractional-scale/fractional-scale-v1.xml" },
@@ -61,6 +64,7 @@ local c_sources = {
 	c("notifybus.c"),
 	c("traybus.c"),
 	c("polkit.c"),
+	c("xdg.c"),
 	c("wuffs.c", "-std=c11 -fno-sanitize=undefined"),
 	c("imgdecode.c"),
 	c("wl.c"),
@@ -73,7 +77,7 @@ local c_sources = {
 	c("settle.c"),
 	c("stillpick.c"),
 	c("audio.c", "-std=gnu11"),
-	c("vpointer.c"),
+	c("vinput.c"),
 	c("term.c", "-std=gnu11"),
 }
 for _, protocol in ipairs(protocols) do
@@ -290,7 +294,8 @@ local function daemon_target(name, source, with_c, link_yudae, deps)
 				os.rm(link)
 				os.ln(path.join(bindir, name), link)
 				print("installed " .. path.join(bindir, name) .. " and linked " .. link)
-				if os.execv(link, { "restart" }, { try = true }) ~= 0 then
+				local live = path.join(os.getenv("HOME"), ".local", "bin")
+				if path.absolute(bindir) == live and os.execv(link, { "restart" }, { try = true }) ~= 0 then
 					print("yudae restart failed; run it by hand")
 				end
 			end
@@ -323,19 +328,37 @@ target("daemon-tests")
 		return true
 	end)
 
+task("blame")
+	set_category("action")
+	set_menu {
+		usage = "xmake blame [mem|cpu] [surface]",
+		description = "rank shell surfaces by memory (default) or CPU above idle",
+		options = {
+			{ nil, "args", "vs", nil, "metric and optional surface name" },
+		}
+	}
+	on_run(function ()
+		import("core.base.option")
+		local args = table.wrap(option.get("args") or {})
+		local metric = args[1] or "mem"
+		if (metric ~= "mem" and metric ~= "cpu") or #args > 2 then raise("usage: xmake blame [mem|cpu] [surface]") end
+		local cmd = { "mem", metric == "cpu" and "cpu" or "blame", "--budget", path.join(root, "bench", "mem.json") }
+		if args[2] then cmd[#cmd + 1] = args[2] end
+		os.execv("xmake", { "build", "yudaemond" }, { curdir = root })
+		os.execv(path.join(out, "yudaemond"), cmd, { curdir = root })
+	end)
+
 task("bench")
 	set_category("action")
 	set_menu {
-		usage = "xmake bench [disk|files|wallpaper|mem [host]|lupa] [--seconds N] [--filter TEXT] [--update]",
-		description = "build, measure and gate the daemon and lupa",
+		usage = "xmake bench [disk|files|wallpaper|mem [host]] [--seconds N]",
+		description = "build, measure and gate the daemon",
 		options = {
 			{ nil, "args", "vs", nil, "bench arguments" },
 			{ 's', "seconds", "kv", nil, "seconds to measure" },
 			{ nil, "cold", "k", nil, "drop the page cache for disk" },
 			{ nil, "real", "k", nil, "add $HOME for disk" },
 			{ nil, "files", "kv", nil, "tiny file count for disk" },
-			{ nil, "filter", "kv", nil, "lupa metric filter" },
-			{ nil, "update", "k", nil, "ratchet the lupa baseline" },
 		}
 	}
 	on_run(function ()

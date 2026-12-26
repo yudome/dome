@@ -76,10 +76,10 @@ hl.on("window.active", function ()
     hl.dispatch(hl.dsp.window.bring_to_top())
 end)
 
-local windowDrag = hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true })
+local dragBind = hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true })
 
-local function launcherDrag(open)
-    windowDrag:set_enabled(not open)
+local function windowDrag(on)
+    dragBind:set_enabled(on)
 end
 
 local function focusFirst()
@@ -96,5 +96,5 @@ end
 return {
     floatToggle = floatToggle,
     focusFirst = focusFirst,
-    launcherDrag = launcherDrag,
+    windowDrag = windowDrag,
 }

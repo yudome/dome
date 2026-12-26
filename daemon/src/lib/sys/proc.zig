@@ -94,6 +94,12 @@ pub fn home(io: Io, allocator: Allocator) []const u8 {
 	return envOr(io, allocator, "HOME", "/home");
 }
 
+pub fn expand(allocator: Allocator, base: []const u8, dir: []const u8) ![]u8 {
+	if (std.mem.startsWith(u8, dir, "~/")) return std.fmt.allocPrint(allocator, "{s}/{s}", .{ base, dir[2..] });
+
+	return allocator.dupe(u8, dir);
+}
+
 pub fn repo(io: Io, allocator: Allocator) []const u8 {
 	if (env(io, allocator, "DOTFILES_REPO")) |dir| {
 		if (dir.len > 0) return dir;
@@ -146,6 +152,16 @@ pub fn socketPath(io: Io, allocator: Allocator) ![]u8 {
 pub fn stateHome(io: Io, allocator: Allocator) []const u8 {
 	if (env(io, allocator, "XDG_STATE_HOME")) |dir| return dir;
 	return std.fmt.allocPrint(allocator, "{s}/.local/state", .{home(io, allocator)}) catch "/tmp";
+}
+
+pub fn configHome(io: Io, allocator: Allocator) []const u8 {
+	if (env(io, allocator, "XDG_CONFIG_HOME")) |dir| return dir;
+	return std.fmt.allocPrint(allocator, "{s}/.config", .{home(io, allocator)}) catch "/tmp";
+}
+
+pub fn dataHome(io: Io, allocator: Allocator) []const u8 {
+	if (env(io, allocator, "XDG_DATA_HOME")) |dir| return dir;
+	return std.fmt.allocPrint(allocator, "{s}/.local/share", .{home(io, allocator)}) catch "/tmp";
 }
 
 pub fn cacheHome(io: Io, allocator: Allocator) []const u8 {
@@ -253,6 +269,29 @@ pub fn readProcess(io: Io, allocator: Allocator, pid: i32) ?ProcessInfo {
 	};
 }
 
+fn parentPid(io: Io, allocator: Allocator, pid: i32) i32 {
+	var buffer: [64]u8 = undefined;
+	const path = std.fmt.bufPrint(&buffer, "/proc/{d}/stat", .{pid}) catch return 0;
+	const body = readFile(io, allocator, path) catch return 0;
+	defer allocator.free(body);
+
+	const close = std.mem.lastIndexOfScalar(u8, body, ')') orelse return 0;
+	var fields = std.mem.tokenizeScalar(u8, body[close + 1 ..], ' ');
+	_ = fields.next();
+	return std.fmt.parseInt(i32, fields.next() orelse return 0, 10) catch 0;
+}
+
+pub fn descends(io: Io, allocator: Allocator, ancestor: i32, pid: i32) bool {
+	if (ancestor <= 0) return false;
+	var current = pid;
+	var depth: usize = 0;
+	while (current > 1 and depth < 64) : (depth += 1) {
+		if (current == ancestor) return true;
+		current = parentPid(io, allocator, current);
+	}
+	return false;
+}
+
 pub fn listProcesses(io: Io, allocator: Allocator) ![]ProcessInfo {
 	var dir = std.Io.Dir.cwd().openDir(io, "/proc", .{ .iterate = true }) catch return &.{};
 	defer dir.close(io);
@@ -331,4 +370,14 @@ test "process info reads this process" {
 	var info = (readProcess(io, std.testing.allocator, @intCast(std.os.linux.getpid())) orelse return error.NoProcess);
 	try std.testing.expect(info.rss_kb > 0);
 	try std.testing.expect(info.name().len > 0);
+}
+
+test "a process descends from itself and its parent, not from a stranger" {
+	const io = std.testing.io;
+	const a = std.testing.allocator;
+	const me: i32 = std.os.linux.getpid();
+	const parent = parentPid(io, a, me);
+	try std.testing.expect(descends(io, a, me, me));
+	try std.testing.expect(parent <= 1 or descends(io, a, parent, me));
+	try std.testing.expect(!descends(io, a, me, parent) and !descends(io, a, 0, me));
 }

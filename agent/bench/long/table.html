@@ -1,0 +1,79 @@
+<!doctype html><meta charset="utf-8"><title>dome-bench table</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:12px 16px;font:17px sans-serif;background:#fff;color:#1c1c28}h1{font-size:22px;margin:0 0 10px}h2{font-size:19px;margin:14px 0 8px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}button{font:inherit;min-height:38px;padding:6px 14px;border:1px solid #777;border-radius:6px;background:#f0f0f4;color:inherit;cursor:pointer}button.on{background:#2450a8;color:#fff}
+label{display:flex;align-items:center;gap:10px;margin:8px 0}label.tick{display:inline-flex;margin-right:18px}input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid #777;border-radius:4px;padding:7px;min-width:0}input[type=checkbox]{width:22px;height:22px}textarea{width:100%;height:120px}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:7px;text-align:left}.list{height:480px;overflow-y:auto;border:1px solid #bbb;padding:6px}.row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #ddd}.row label{margin:0}.grow{flex:1;text-align:left}
+.card{border:1px solid #bbb;border-radius:6px;padding:10px 14px;margin-bottom:10px}.card p{margin:4px 0}.note{min-height:24px;font-weight:bold}.mask{position:fixed;inset:0;background:#0008;display:grid;place-items:center}[role=dialog]{background:#fff;padding:20px;border-radius:8px;max-width:440px}</style>
+<div id="app"></div>
+<script>
+const NAME = "table";
+const NOTES = [
+  "The lamp did well: 48 units left the shop in May, against 31 in April. It costs 32.50.",
+  "Clocks were slow. We sold 9 of them, each at 54.00.",
+  "The mug is already in the table and its numbers are right.",
+  "For the basket the price went up from 17.00 to 19.90 in May, and 27 units were sold at the new price.",
+  "Of the blanket we sold 63 units in May. The price is 41.25.",
+];
+const WANT = { Lamp: [48, 32.5], Clock: [9, 54], Basket: [27, 19.9], Blanket: [63, 41.25] };
+const init = () => ({ tab: "Notes", col: "Product", way: "Smallest first", saved: false, note: "",
+  rows: [["Basket"], ["Blanket"], ["Clock"], ["Lamp"], ["Mug", "35", "12.00"], ["Sample", "1", "1.00"]].map(([id, units = "", price = ""]) => ({ id, units, price })) });
+const num = v => v.trim() ? Number(v) : NaN;
+function act(s, key, v) {
+  const [k, a, b] = key.split(":"); s.note = "";
+  if (k === "tab") s.tab = a;
+  if (k === "col" || k === "way") s[k] = v;
+  if (k === "cell") { s.rows.find(r => r.id === a)[b] = v; s.saved = false }
+  if (k === "remove") { s.rows = s.rows.filter(r => r.id !== a); s.saved = false }
+  if (k === "sort") {
+    const f = { Product: "id", Units: "units", Price: "price" }[s.col], dir = s.way === "Largest first" ? -1 : 1;
+    s.rows.sort((x, y) => dir * (f === "id" ? x.id.localeCompare(y.id) : (num(x[f]) || 0) - (num(y[f]) || 0))); s.saved = false; s.note = "Table sorted";
+  }
+  if (k === "save") { s.saved = true; s.note = "Table saved" }
+}
+function check(s) {
+  const row = id => s.rows.find(r => r.id === id), mug = row("Mug");
+  const cells = Object.entries(WANT).flatMap(([id, [u, p]]) => { const r = row(id); return [!!r && num(r.units) === u, !!r && num(r.price) === p] });
+  const sorted = s.rows.every((r, i) => !isNaN(num(r.units)) && (!i || num(s.rows[i - 1].units) >= num(r.units)));
+  return { goals: [...cells, !row("Sample"), sorted, s.saved], wrong: Object.keys(WANT).filter(id => !row(id)).length + (mug && num(mug.units) === 35 && num(mug.price) === 12 ? 0 : 1) };
+}
+function view(s) {
+  const cell = (r, f) => `<input data-f="cell:${r.id}:${f}" aria-label="${r.id} ${f}" value="${esc(r[f])}" autocomplete="off" size="8">`;
+  const body = {
+    Notes: () => `<h2>Sales notes for May</h2>${NOTES.map(n => `<p>${n}</p>`).join("")}`,
+    Table: () => `<table><tr><th>Product<th>Units<th>Price<th></tr>${s.rows.map(r => `<tr><td>${r.id}<td>${cell(r, "units")}<td>${cell(r, "price")}<td>${btn("remove:" + r.id, "Delete row")}</tr>`).join("")}</table>`
+      + pick("col", "Sort by", s.col, ["Product", "Units", "Price"]) + pick("way", "Order", s.way, ["Smallest first", "Largest first"]) + `<p>${btn("sort", "Sort table")} ${btn("save", "Save table")}</p>`,
+  };
+  return `<h1>Sales table</h1>${tabs(Object.keys(body), s.tab)}${body[s.tab]()}<p class="note">${s.note}</p>`;
+}
+
+const esc = v => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const btn = (a, label, cls = "") => `<button data-a="${esc(a)}" class="${cls}">${esc(label)}</button>`;
+const text = (f, label, v) => `<label>${esc(label)}<input data-f="${esc(f)}" value="${esc(v)}" autocomplete="off" spellcheck="false"></label>`;
+const pick = (f, label, v, opts) => `<label>${esc(label)}<select data-f="${esc(f)}">${opts.map(o => `<option${o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
+const tick = (f, label, on) => `<label class="tick"><input type="checkbox" data-f="${esc(f)}"${on ? " checked" : ""}>${esc(label)}</label>`;
+const tabs = (names, at) => `<nav>${names.map(n => btn("tab:" + n, n, n === at ? "on" : "")).join("")}</nav>`;
+const same = (a, b) => a.trim().toLowerCase() === b.toLowerCase();
+function result(s) { const { goals, wrong } = check(s), done = goals.filter(Boolean).length; return { done, of: goals.length, wrong, pass: done === goals.length && !wrong } }
+function cost(kind, el) {
+  if (kind === "change") return el.tagName === "SELECT" ? 2 : el.type === "checkbox" ? 0 : 1;
+  return el.closest("select") || (el.closest("label") && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) ? 0 : 1;
+}
+if (typeof module !== "undefined") module.exports = { NAME, init, act, check, view, result, cost };
+else {
+  const s = init(); let start = 0, end = 0, steps = 0;
+  const begin = () => { if (!start) start = Date.now() };
+  const show = () => { const r = result(s); if (!r.pass) end = 0; else if (!end) end = Date.now();
+    const secs = start ? Math.round(((end || Date.now()) - start) / 1000) : 0;
+    document.title = `dome-bench ${NAME} ${[...`done=${r.done}/${r.of} wrong=${r.wrong} steps=${steps} secs=${secs} state=${r.pass ? "pass" : "run"}`].map(c => (c.charCodeAt() ^ 90).toString(16).padStart(2, "0")).join("")}` };
+  const draw = () => { const at = document.activeElement?.dataset?.f, kept = [...document.querySelectorAll("[data-s]")].map(e => [e.dataset.s, e.scrollTop]);
+    app.innerHTML = view(s);
+    for (const e of document.querySelectorAll("[data-s]")) e.scrollTop = kept.find(k => k[0] === e.dataset.s)?.[1] || 0;
+    if (at) [...document.querySelectorAll("[data-f]")].find(e => e.dataset.f === at)?.focus({ preventScroll: true });
+    show() };
+  addEventListener("click", e => { begin(); steps += cost("click", e.target); const b = e.target.closest("[data-a]"); if (b) { act(s, b.dataset.a); draw() } else show() });
+  addEventListener("input", e => { begin(); const t = e.target; if (t.tagName !== "SELECT" && t.type !== "checkbox") { act(s, t.dataset.f, t.value); show() } });
+  addEventListener("change", e => { begin(); const t = e.target; steps += cost("change", t);
+    if (t.tagName === "SELECT" || t.type === "checkbox") { act(s, t.dataset.f, t.type === "checkbox" ? t.checked : t.value); draw() } else show() });
+  setInterval(show, 1000); draw();
+}
+</script>

@@ -38,6 +38,11 @@ pub fn cacheFile(io: Io, allocator: Allocator, rel: []const u8) []const u8 {
 	return join(allocator, cacheDir(io, allocator), rel);
 }
 
+/// A file under `$XDG_DATA_HOME/yudae`, for what the user would miss.
+pub fn dataFile(io: Io, allocator: Allocator, rel: []const u8) []const u8 {
+	return std.fmt.allocPrint(allocator, "{s}/yudae/{s}", .{ proc.dataHome(io, allocator), rel }) catch "/nonexistent";
+}
+
 fn join(allocator: Allocator, dir: []const u8, rel: []const u8) []const u8 {
 	return std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, rel }) catch "/nonexistent";
 }

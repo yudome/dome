@@ -1,5 +1,4 @@
 const std = @import("std");
-const exec = @import("../sys/exec.zig");
 const fmt = @import("fmt.zig");
 
 const Io = std.Io;
@@ -7,21 +6,20 @@ const Allocator = std.mem.Allocator;
 
 pub const refresh_ms: i64 = 600_000;
 
-pub fn offsetMs(io: Io, allocator: Allocator) ?i64 {
-	const result = exec.run(io, allocator, &.{ "date", "+%z" }) catch return null;
-	defer result.deinit(allocator);
+const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
+extern "c" fn tzset() void;
+extern "c" fn localtime_r(time: *const c_long, out: *Tm) ?*Tm;
 
-	return parseZone(std.mem.trim(u8, result.out, " \t\r\n"));
+pub fn offsetMs(io: Io, _: Allocator) ?i64 {
+	return offsetAt(fmt.nowMs(io));
 }
 
-pub fn parseZone(text: []const u8) ?i64 {
-	if (text.len < 5) return null;
-
-	const sign: i64 = if (text[0] == '-') -1 else 1;
-	const hours = std.fmt.parseInt(i64, text[1..3], 10) catch return null;
-	const minutes = std.fmt.parseInt(i64, text[3..5], 10) catch return null;
-
-	return sign * (hours * 3_600_000 + minutes * 60_000);
+pub fn offsetAt(ms: i64) i64 {
+	var out: Tm = undefined;
+	tzset();
+	const seconds: c_long = @intCast(@divFloor(ms, 1000));
+	const local = localtime_r(&seconds, &out) orelse return 0;
+	return @as(i64, local.gmtoff) * 1000;
 }
 
 pub fn epochDay(io: Io, offset: i64) i64 {
@@ -70,8 +68,8 @@ test "strftime fills the local clock and copies unknown specifiers" {
 	try std.testing.expectEqualStrings("2026-10-24 at 20.20.00 %q % ab%", text);
 }
 
-test "zone offsets parse with their sign" {
-	try std.testing.expectEqual(@as(?i64, -3 * 3_600_000), parseZone("-0300"));
-	try std.testing.expectEqual(@as(?i64, 5_400_000), parseZone("+0130"));
-	try std.testing.expectEqual(@as(?i64, null), parseZone("UTC"));
+test "the zone offset is a whole number of minutes within a day" {
+	const offset = offsetAt(1_766_102_400_000);
+	try std.testing.expectEqual(@as(i64, 0), @rem(offset, 60_000));
+	try std.testing.expect(@abs(offset) <= 15 * 3_600_000);
 }

@@ -1,118 +1,64 @@
 import QtQuick
 import QtQuick.Shapes
+import Quickshell
+import Quickshell.Wayland
 import qs
 import qs.services
 import qs.ui
 
-Item {
+PanelWindow {
 	id: root
 
-	property var agent: null
-	property var bubble: null
-	property string variant: "Amber"
-	property real originX: 0
-	property real originY: 0
-	property color color: Config.foreground
+	property var pointer: null
+	property var stroke: null
 	property color ink: Config.foreground
-	property real topInset: 0
-	property real bottomInset: 0
 
-	readonly property bool alive: root.agent !== null && root.agent.cursor !== undefined && root.agent.cursor.visible === true
-	readonly property point at: {
-		const cursor = root.agent && root.agent.cursor ? root.agent.cursor : null;
-		return Qt.point((cursor ? cursor.x : 0) - root.originX, (cursor ? cursor.y : 0) - root.originY);
-	}
-	readonly property string shape: pointerShape.shape
-	readonly property point extent: pointerShape.extent
-	readonly property string source: Paths.dataDir + "/lupa/cursors/" + root.variant + "/" + root.shape + ".png"
+	readonly property var place: Yard.screenAt(root.pointer)
 
 	property var trail: []
-	property bool fresh: true
 
-	anchors.fill: parent
-	visible: root.alive || root.bubble !== null
+	screen: root.place
+	visible: root.place !== null
+	anchors.top: true
+	anchors.left: true
+	anchors.bottom: true
+	anchors.right: true
+	exclusiveZone: -1
+	color: "transparent"
 
-	LupaPointer {
-		id: pointerShape
+	WlrLayershell.layer: WlrLayer.Overlay
+	WlrLayershell.namespace: "lupa-cursor"
+	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-		agent: root.agent
+	mask: Region {
 	}
 
-	Component.onCompleted: if (root.alive)
-		root.resetTrail();
+	onVisibleChanged: root.trail = []
 
-	onAliveChanged: {
-		if (root.alive)
-			root.resetTrail();
-		else {
-			root.fresh = true;
-			root.trail = [];
-		}
-	}
-
-	onAtChanged: if (root.alive)
-		root.push(root.at)
-
-	function resetTrail() {
-		root.fresh = false;
-		root.trail = [root.at];
-	}
-
-	function push(point) {
-		if (!root.alive)
+	function mark() {
+		if (!root.visible)
 			return;
 
-		if (root.fresh) {
-			root.fresh = false;
-			root.trail = [point];
-			return;
-		}
-
-		const next = root.trail.slice();
-		const last = next.length > 0 ? next[next.length - 1] : null;
-
-		if (last && last.x === point.x && last.y === point.y)
-			return;
-
-		if (last) {
-			const dx = point.x - last.x;
-			const dy = point.y - last.y;
-
-			if (dx * dx + dy * dy > Config.lupaTrailBreak * Config.lupaTrailBreak) {
-				root.trail = [point];
-				return;
-			}
-		}
-
-		next.push(point);
-
-		while (next.length > Config.lupaTrailCount)
-			next.shift();
-
-		root.trail = next;
+		root.trail = root.trail.concat([Qt.point(hand.x, hand.y)]).slice(-Config.lupaTrailCount);
+		rest.restart();
 	}
 
-	readonly property var labelLayout: root.alive ? root.placeLabel() : ({ x: 0, y: 0 })
+	Timer {
+		id: rest
 
-	function placeLabel() {
-		return pointerShape.place(label.implicitWidth, label.implicitHeight, root.width, root.height, root.at, root.extent, null, true, {
-			pad: Config.gapsIn,
-			belowFirst: true,
-			top: root.topInset,
-			bottom: root.bottomInset
-		});
+		interval: Config.popupFadeMs
+		onTriggered: root.trail = []
 	}
 
 	Shape {
 		anchors.fill: parent
-		visible: root.alive && root.trail.length > 1
+		visible: root.trail.length > 1
 		opacity: Config.lupaTrailOpacity
 		preferredRendererType: Shape.CurveRenderer
-		asynchronous: false
 
 		ShapePath {
 			fillColor: "transparent"
-			strokeColor: root.color
+			strokeColor: Config.foreground
 			strokeWidth: Config.lupaTrailWidth
 			capStyle: ShapePath.RoundCap
 			joinStyle: ShapePath.RoundJoin
@@ -123,50 +69,73 @@ Item {
 		}
 	}
 
-	TextPill {
-		id: label
+	Rectangle {
+		id: sweep
 
-		visible: root.alive
-		z: 0
-		x: root.labelLayout.x
-		y: root.labelLayout.y
-		size: "small"
-		text: root.agent ? (root.agent.name || root.agent.id || "") : ""
-		fill: root.color
-		ink: root.ink
-		maxWidth: Config.lupaCursorLabelWidth
-		wrapping: false
-		shadow: true
-	}
+		readonly property var from: root.stroke ? root.stroke.target : null
+		readonly property var to: root.stroke ? root.stroke.to : null
+		readonly property real startX: from && root.place ? from.x + from.w / 2 - root.place.x : 0
+		readonly property real startY: from && root.place ? from.y + from.h / 2 - root.place.y : 0
+		readonly property real spanX: to && root.place ? to.x + to.w / 2 - root.place.x - startX : 0
+		readonly property real spanY: to && root.place ? to.y + to.h / 2 - root.place.y - startY : 0
+		readonly property real reach: Math.hypot(spanX, spanY)
+		property real drawn: 0
 
-	Item {
-		id: pointer
+		visible: root.stroke !== null
+		x: startX - height / 2
+		y: startY - height / 2
+		width: height + reach * drawn
+		height: Config.lupaStrokeWidth
+		radius: height / 2
+		color: root.ink
+		opacity: Config.lupaStrokeOpacity
 
-		z: 1
-		x: root.at.x - Config.lupaCursorHotspot
-		y: root.at.y - Config.lupaCursorHotspot
-		width: Config.lupaCursorSize
-		height: Config.lupaCursorSize
-		visible: root.alive
+		transform: Rotation {
+			origin.x: sweep.height / 2
+			origin.y: sweep.height / 2
+			angle: Math.atan2(sweep.spanY, sweep.spanX) * 180 / Math.PI
+		}
 
-		Image {
-			anchors.fill: parent
-			source: root.source
-			sourceSize.width: Config.lupaCursorSize
-			sourceSize.height: Config.lupaCursorSize
-			fillMode: Image.PreserveAspectFit
-			asynchronous: true
+		NumberAnimation on drawn {
+			running: root.stroke !== null
+			from: 0
+			to: 1
+			duration: Config.lupaStrokeMs
+			easing.type: Easing.InOutQuad
 		}
 	}
 
-	LupaBubble {
-		z: 2
-		bubble: root.bubble
-		anchor: root.at
-		cursorExtent: root.alive ? root.extent : Qt.point(0, 0)
-		cursorVisible: root.alive
-		nameRect: root.alive ? Qt.rect(root.labelLayout.x, root.labelLayout.y, label.implicitWidth, label.implicitHeight) : Qt.rect(0, 0, 0, 0)
-		topInset: root.topInset
-		bottomInset: root.bottomInset
+	Item {
+		id: hand
+
+		x: root.place ? root.pointer.x - root.place.x + (root.stroke ? sweep.spanX * sweep.drawn : 0) : 0
+		y: root.place ? root.pointer.y - root.place.y + (root.stroke ? sweep.spanY * sweep.drawn : 0) : 0
+		onXChanged: root.mark()
+		onYChanged: root.mark()
+
+		Fade on x {
+			duration: Config.lupaCursorMs
+		}
+
+		Fade on y {
+			duration: Config.lupaCursorMs
+		}
+
+		Image {
+			x: -Config.lupaCursorHotspot
+			y: -Config.lupaCursorHotspot
+			width: Config.lupaCursorSize
+			height: Config.lupaCursorSize
+			sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+			source: root.pointer ? "file://" + Paths.dataDir + "/yudae/lupa-cursors/" + Config.lupaCursorVariant + "/" + root.pointer.shape + ".png" : ""
+		}
+
+		TextPill {
+			x: hand.x + Config.lupaCursorSize / 2 + width > root.width ? -Config.lupaCursorSize / 2 - width : Config.lupaCursorSize / 2
+			y: hand.y + Config.lupaCursorSize / 2 + height > root.height ? -Config.lupaCursorSize / 2 - height : Config.lupaCursorSize / 2
+			size: "small"
+			text: Config.lupaName
+			shadow: true
+		}
 	}
 }

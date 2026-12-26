@@ -90,7 +90,7 @@ pub const Hook = struct {
 };
 
 const control_specs = struct {
-	const apply = catalog.Spec{ .name = "apply", .summary = "Apply a wallpaper file or plugin", .args = &.{ catalog.s("path"), catalog.s("transition"), catalog.s("output"), catalog.b("fade"), catalog.i("band") }, .safety = .safe };
+	const apply = catalog.Spec{ .name = "apply", .summary = "Apply a wallpaper file or plugin", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("transition")), catalog.opt(catalog.s("output")), catalog.opt(catalog.b("fade")), catalog.opt(catalog.i("band")) }, .safety = .safe };
 	const scan = catalog.Spec{ .name = "scan", .summary = "Rescan the wallpaper folder", .args = &.{catalog.b("scan")}, .safety = .safe };
 	const still = catalog.Spec{ .name = "still", .summary = "Show the saved still for a wallpaper plugin", .args = &.{catalog.s("still")}, .safety = .safe };
 	const play = catalog.Spec{ .name = "play", .summary = "Resume wallpaper playback", .args = &.{catalog.any("play")}, .safety = .safe };
@@ -332,7 +332,7 @@ pub const Wallpaper = struct {
 		self.mutex.unlock(self.io);
 		defer self.allocator.free(dir);
 
-		const expanded = expand(self.allocator, proc.home(self.io, self.allocator), dir) catch return;
+		const expanded = proc.expand(self.allocator, proc.home(self.io, self.allocator), dir) catch return;
 		defer self.allocator.free(expanded);
 
 		self.watchDir(watcher, expanded, 0);
@@ -385,7 +385,7 @@ pub const Wallpaper = struct {
 		var next: std.ArrayListUnmanaged(Entry) = .empty;
 
 		const home = proc.home(self.io, self.allocator);
-		const expanded = expand(self.allocator, home, dir) catch self.allocator.dupe(u8, dir) catch return;
+		const expanded = proc.expand(self.allocator, home, dir) catch self.allocator.dupe(u8, dir) catch return;
 		defer self.allocator.free(expanded);
 
 		const cache = pathmod.cacheFile(self.io, self.allocator, "wallpaper");
@@ -763,12 +763,6 @@ pub const Wallpaper = struct {
 
 fn settingsPath(io: Io, allocator: Allocator) ![]u8 {
 	return @constCast(pathmod.stateFile(io, allocator, "settings.lua"));
-}
-
-fn expand(allocator: Allocator, home: []const u8, dir: []const u8) ![]u8 {
-	if (std.mem.startsWith(u8, dir, "~/")) return std.fmt.allocPrint(allocator, "{s}/{s}", .{ home, dir[2..] });
-
-	return allocator.dupe(u8, dir);
 }
 
 fn freeEntry(allocator: Allocator, entry: Entry) void {

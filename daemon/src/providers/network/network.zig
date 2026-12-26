@@ -92,7 +92,7 @@ pub const Network = struct {
 		.{ .spec = .{ .name = "connect", .summary = "Connect to a Wi-Fi network", .args = &.{ catalog.s("ssid"), catalog.s("password") }, .safety = .safe }, .run = cmdConnect },
 		.{ .spec = .{ .name = "radio", .summary = "Turn the network radio on or off", .args = &.{catalog.b("on")}, .safety = .safe }, .run = cmdRadio },
 		.{ .spec = .{ .name = "use", .summary = "Switch to a network adapter kind", .args = &.{catalog.s("kind")}, .safety = .safe }, .run = cmdUse },
-		.{ .spec = .{ .name = "dns", .summary = "Show, set or reset DNS servers", .args = &.{ catalog.ev("action", &.{ "show", "set", "reset" }, &.{ "set", "reset" }), catalog.s("server") }, .safety = .confirm }, .run = cmdDns },
+		.{ .spec = .{ .name = "dns", .summary = "Show, set or reset DNS servers", .args = &.{ catalog.ev("action", &.{ "show", "set", "reset" }, &.{ "set", "reset" }), catalog.opt(catalog.s("server")) }, .safety = .confirm }, .run = cmdDns },
 		.{ .spec = .{ .name = "inject", .summary = "Inject a synthetic network view for testing", .args = &.{ catalog.s("kind"), catalog.s("ssid"), catalog.s("ip"), catalog.i("signal"), catalog.b("connected"), catalog.b("hold") }, .safety = .safe, .hidden = true }, .run = cmdInject },
 		.{ .spec = .{ .name = "speed", .summary = "Start a connection speed test", .args = &.{catalog.b("speed")}, .safety = .safe }, .run = cmdSpeed },
 		.{ .spec = .{ .name = "speedCancel", .summary = "Cancel the running speed test", .args = &.{catalog.b("speedCancel")}, .safety = .safe }, .run = cmdSpeedCancel },

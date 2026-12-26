@@ -186,7 +186,7 @@ pub const Search = struct {
 		};
 	}
 
-	fn findFiles(self: *Search, arena: Allocator, search: []const u8, limit: usize) ![]Hit {
+	pub fn findFiles(self: *Search, arena: Allocator, search: []const u8, limit: usize) ![]Hit {
 		var needle_buf: [256]u8 = undefined;
 		const needle = filesmod.fold(&needle_buf, search);
 		const ascii = filesmod.isAscii(needle);

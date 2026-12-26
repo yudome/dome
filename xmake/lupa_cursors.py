@@ -1,4 +1,3 @@
-import os
 import struct
 import sys
 import zlib
@@ -82,9 +81,8 @@ def write_png(path, pixels):
 
 
 def main():
-    data = Path(os.environ.get("LUPA_DATA") or Path(os.environ.get("HOME") or "") / "lupa-data")
-    destination = Path(sys.argv[1]) if len(sys.argv) > 1 else data / "cursors"
-    source = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/usr/share/icons")
+    destination = Path(sys.argv[1])
+    source = Path("/usr/share/icons")
     missing = []
     for variant, folder in VARIANTS:
         for shape in SHAPES:

@@ -104,7 +104,7 @@ pub const Server = struct {
 	}
 };
 
-fn tune(fd: i32) void {
+pub fn tune(fd: i32) void {
 	const timeout: linux.timeval = .{ .sec = 0, .usec = 100_000 };
 	const size: i32 = 1 << 20;
 
@@ -168,6 +168,7 @@ pub const Connection = struct {
 		if (failed(result)) return error.SocketFailed;
 
 		const fd: i32 = @intCast(result);
+		errdefer _ = linux.close(fd);
 
 		var address: linux.sockaddr.un = .{ .path = undefined };
 		@memset(&address.path, 0);
@@ -190,9 +191,10 @@ pub const Connection = struct {
 	}
 
 	pub fn readLine(self: *Connection) !?[]const u8 {
+		var scan = self.start;
 		while (true) {
-			if (std.mem.indexOfScalar(u8, self.buffer[self.start..self.length], '\n')) |offset| {
-				const cut = self.start + offset;
+			if (std.mem.indexOfScalar(u8, self.buffer[scan..self.length], '\n')) |offset| {
+				const cut = scan + offset;
 				const line = self.buffer[self.start..cut];
 				self.start = cut + 1;
 
@@ -204,11 +206,11 @@ pub const Connection = struct {
 				std.mem.copyForwards(u8, self.buffer[0..remaining], self.buffer[self.start..self.length]);
 				self.length = remaining;
 				self.start = 0;
-				continue;
 			}
 
 			if (self.length == self.buffer.len) return error.LineTooLong;
 
+			scan = self.length;
 			const count = linux.read(self.fd, self.buffer[self.length..].ptr, self.buffer.len - self.length);
 			if (failed(count)) return error.ReadFailed;
 			if (count == 0) return null;
@@ -256,4 +258,18 @@ test "the guard lets the first daemon in and turns the second one away" {
 
 	const third = (try Lock.take(path)).?;
 	third.release();
+}
+
+test "line framing joins a compacted prefix to the next read" {
+	var pair: [2]i32 = undefined;
+	if (failed(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair))) return error.SocketFailed;
+	defer _ = linux.close(pair[0]);
+	defer _ = linux.close(pair[1]);
+
+	var buffer = "old\npre".*;
+	var connection: Connection = .{ .fd = pair[0], .buffer = &buffer, .length = buffer.len };
+	try writeAll(pair[1], "fix\nx\n");
+	try std.testing.expectEqualStrings("old", (try connection.readLine()).?);
+	try std.testing.expectEqualStrings("prefix", (try connection.readLine()).?);
+	try std.testing.expectEqualStrings("x", (try connection.readLine()).?);
 }

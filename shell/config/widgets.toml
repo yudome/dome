@@ -214,11 +214,6 @@ contribEmpty = "#1f1f1f"
 
 [agent]
 agentFaceSize = 44
-agentMorphMs = 420
-agentBlinkOpenMs = 260
-agentBlinkCloseMs = 70
-agentOpenMs = 240
-agentSpinMs = 2100
 agentPanelWidth = 300
 agentRingSize = 32
 agentRingWidth = 3

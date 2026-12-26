@@ -250,7 +250,7 @@ pub const System = struct {
 		.{ .spec = .{ .name = "logout", .summary = "End the current session", .args = &.{catalog.b("logout")}, .safety = .confirm }, .run = cmdLogout },
 		.{ .spec = .{ .name = "keepAwake", .summary = "Set the awake inhibition mode", .args = &.{catalog.e("keepAwake", &.{ "off", "auto", "on" })}, .safety = .safe }, .run = cmdKeepAwake },
 		.{ .spec = .{ .name = "caffeine", .summary = "Toggle or extend caffeine", .args = &.{catalog.s("caffeine")}, .safety = .safe }, .run = cmdCaffeine },
-		.{ .spec = .{ .name = "governor", .summary = "Set the CPU frequency governor", .args = &.{catalog.s("governor")}, .safety = .safe }, .run = cmdGovernor },
+		.{ .spec = .{ .name = "governor", .summary = "Set the CPU frequency governor", .args = &.{catalog.s("governor")}, .safety = .confirm }, .run = cmdGovernor },
 	};
 
 	pub fn provider(self: *System) hubmod.Provider {
@@ -686,16 +686,27 @@ pub const System = struct {
 	pub fn setGovernor(self: *System, name: []const u8) void {
 		const clean = sanitize(name);
 		if (clean.len == 0) return;
+		const copy = self.allocator.dupe(u8, clean) catch return;
+		const thread = std.Thread.spawn(.{}, governorThread, .{ self, copy }) catch {
+			self.allocator.free(copy);
+			return;
+		};
+		thread.detach();
+	}
 
-		const script = std.fmt.allocPrint(self.allocator, "echo '{s}' | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null", .{clean}) catch return;
-		defer self.allocator.free(script);
-
+	fn governorThread(self: *System, name: []u8) void {
+		defer self.allocator.free(name);
 		const exec = @import("../../lib/sys/exec.zig");
-		const result = exec.run(self.io, self.allocator, &.{ "sh", "-c", script }) catch return;
-		result.deinit(self.allocator);
-
+		const result = exec.run(self.io, self.allocator, &governorCommand(name)) catch return;
+		defer result.deinit(self.allocator);
+		const cancelled = 126;
+		if (result.code != 0 and result.code != cancelled) if (self.notifications) |notes| notes.run(notes.ctx, "Power", "Power mode not changed", "Permission was not given.", 6000);
 		self.sampleGovernors();
 		self.hub.publish();
+	}
+
+	fn governorCommand(name: []const u8) [6][]const u8 {
+		return .{ "pkexec", "sh", "-c", "for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo \"$1\" > \"$f\" || exit 1; done", "sh", name };
 	}
 
 	pub fn attachNotifications(self: *System, notes: Notify) void {

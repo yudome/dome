@@ -59,7 +59,7 @@ Shared: `spacing` 12, `gapsIn` 4, `gapsOut` 8, `rowHeight`, `rowInset`, `panelPa
 
 ### Motion
 
-Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 160, `windowStepMs`, `scrollbarFadeMs` 200, `scrollbarIdleMs` 900, `confirmMs` 5000, `barFadeMs`, `barSlideMs`, `workspaceMorphMs`, `agentMorphMs`, `stepBarMs`. No local durations; the `shell-checks` test rejects radius and duration literals.
+Every duration ends in `Ms`: `popupFadeMs` 140, `popupSlideMs` 400, `toggleMs` 160, `windowStepMs`, `scrollbarFadeMs` 200, `scrollbarIdleMs` 900, `confirmMs` 5000, `barFadeMs`, `barSlideMs`, `workspaceMorphMs`, `stepBarMs`. No local durations; the `shell-checks` test rejects radius and duration literals.
 
 ### Icons
 
@@ -110,9 +110,21 @@ Everything that is not an app window: bar popups, full-screen overlays (launcher
 
 `PanelPage` (padding, content width, `closeRequested`), `PanelHeader` (title, value, trailing slot), `PanelBand` (section title on a raised surface, bleeds to the panel edges), `PanelRow`, `PanelFooter`, `ProcessPanel` (header, detail, viz).
 
-### Lupa cursors
+`ui/Movable` is any item the user moves with Super and a drag: `defaultX`, `defaultY`, `place(x, y)`, `dragging`, `moved(x, y)`, kept inside its parent. `ui/MovableBox` is the same with the panel frame (launcher). Hyprland drags windows with the same keys, so the surface asks the daemon to release them first (`hypr.windowDrag`).
 
-Agent pointers use Bibata Modern cursor images, not drawn shapes. Bibata is GPL-3.0 and this repo is MIT, so no Bibata asset is committed: `xmake lupa-cursors` (also run by `xmake install`) converts the installed `bibata-cursor-theme` package's 28px Xcursor files with `xmake/lupa_cursors.py` into `~/lupa-data/cursors/<Amber|Classic|Ice>/<shape>.png` (or `$LUPA_DATA/cursors/...`) at runtime. Shapes: `left_ptr`, `hand2`, `xterm`, `left_ptr_watch`, `grabbing`, `not-allowed`; all sit on a 48px canvas with the hotspot at `(16, 16)` and visible bounds of 24–28px (`lupaCursorSize`/`lupaCursorHotspot` in `lupa.toml`). `lupaCursorExtents` holds each shape's right/bottom visible extent from the hotspot so the name `TextPill` sits below-right of the cursor. Agent `color` picks the variant (Amber, Classic, Ice, cycling); the name pill uses the variant fill and contrasting ink through `TextPill.fill`/`ink` (dark ink on Amber/Ice, light ink on Classic black). `lupaCursorLabelWidth`, `lupaTrail*` (`lupaTrailBreak` cuts the trail on a cursor teleport) and `lupaInk*` size the name pill, trail and stroke; the name pill uses the same `LupaPointer.place()` edge placement as bubbles and confirm prompts, respecting the bar reserve and staying clear of the cursor and bubble. Snapshot `tools` plus the shell-local Type button render as square side surfaces the same height as the box that appear within the proximity margin and hide after the delay unless a tool is active; Type opens an editable `TextPill` at the reply anchor. Listening turning true opens the popout and closing it sends `listen` false. Confirm prompts render as a shadowed `TextPill` speech bubble beside the requesting agent's cursor using its shape extent to stay clear of the pointer and name pill (flipping left/above/below near edges, fixed when shown, falling back beside the box), with clickable yes/no buttons, Enter/Esc shortcuts and a draining circle countdown from `deadlineMs`. Idle shows all five pills settled low and reacting to mic `levels`; listening gives full-height response, and thinking swaps them for a ShaderEffect 3D projection of tilted great-circle rings spinning around a tilted axis with depth-shaded back halves. Active Draw turns the overlay into full-screen stroke input and sends one `ink` stroke on release. Strokes are Qt Quick Shapes: user strokes use the theme foreground, lupa strokes the agent's Bibata variant, and `fading` dims them through `lupaInkFadeMs`. Speech bubbles and the name pill use the same `LupaPointer` cursor-extent placement as confirm prompts, staying fully on screen, below the bar reserve and clear of the cursor and each other. The shell-local Memory side button opens a HyprBorder panel inside the lupa-box surface: header count with Paused badge and Learning switch, a scrolling list of `memory.items` as-is (kind `Badge`, wrapped text, QML relative age from `created`) with a per-row forget `IconButton`, Export with an inline note, Forget all with an inline confirm that is view state, and an empty state.
+### Lupa
+
+`features/lupa/Lupa.qml` is the face at the top of the screen with one pill under it. The pill is the input when Lupa is ready and one line of what it is doing otherwise. Lupa moves to a free corner when a target, a bubble or its own pointer would be under it. Super and a drag move it, and `lupaMove` keeps the spot (`remember`) or starts at the top each time (`forget`).
+
+- `LupaTalk` is every message and question: a pill, or a rounded card when the text and its buttons do not fit one line. `LupaBubble` puts one beside its target, on the side `agentd` chose; without a target it hangs under the pill of Lupa. No tails.
+- `LupaMark` outlines a target: flat, no glow, nothing on top of it, click-through.
+- There is no panel. The chat, memory, history, usage and models are in the terminal UI (`lupa`), which the pill opens through `apps.launch`.
+- A question takes the keyboard but focuses no button: Escape is no, and Enter never says yes by accident.
+- Colours come from `lupa.look`, never from the theme: `say` and `ink` for bubbles, `pill` and `dark` for the pill, `mark` for outlines and strokes.
+
+### Lupa cursor
+
+`features/lupa/LupaCursor.qml` draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: `xmake install` converts the installed `bibata-cursor-theme` with `xmake/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
 
 ## Sizes
 

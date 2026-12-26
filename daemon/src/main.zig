@@ -54,7 +54,19 @@ const memmod = @import("tools/mem.zig");
 const tiles = @import("providers/wallpaper/tiles.zig");
 const terminal = @import("engines/terminal/engine.zig");
 const lupa = @import("providers/lupa/lupa.zig");
+const schedule = @import("services/schedule.zig");
+const pathsmod = @import("lib/sys/paths.zig");
+const actions = @import("providers/system/actions.zig");
+const host_input = @import("providers/system/input.zig");
+const speech = @import("providers/speech/speech.zig");
+const speech_service = @import("services/speech.zig");
+const hypr = @import("lib/desktop/hypr.zig");
+const memory = @import("providers/system/memory.zig");
+const file_ops = @import("providers/files/files.zig");
+const action_queue = @import("services/actions.zig");
+const Target = @import("lib/target.zig").Target;
 const json = @import("lib/text/json.zig");
+const fmt = @import("lib/text/fmt.zig");
 const sleep = @import("lib/sys/sleep.zig");
 const vsock = @import("providers/vms/vsock.zig");
 const environ = @import("lib/sys/environ.zig");
@@ -76,6 +88,11 @@ const Context = struct {
 	terminal: *terminal.Terminal,
 	subscriptions: *subscriptions.Subscriptions,
 	control: wallpaper.Control,
+	vms: *vms.Vms,
+	lockscreen: *lockscreen.Lockscreen,
+	windows: *windows.Windows,
+	actions: *actions.Actions = undefined,
+	boot: u64,
 	socket_path: []const u8,
 };
 
@@ -106,13 +123,48 @@ fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json
 	if (std.mem.eql(u8, target, "wallpaper") and catalog.hasCall(wallpaper.Control.calls, method)) return catalog.dispatchCall(wallpaper.Control, &context.control, wallpaper.Control.calls, method, args, alloc);
 	if (try context.hub.call(target, method, args, alloc)) |reply| return reply;
 
-	var inner: std.json.ObjectMap = .empty;
-	try inner.put(alloc, method, args);
-	var outer: std.json.ObjectMap = .empty;
-	try outer.put(alloc, target, .{ .object = inner });
-	commandThunk(ctx, .{ .object = outer });
+	commandThunk(ctx, try hubmod.Hub.asCommand(target, method, args, alloc));
 
 	return alloc.dupe(u8, "{}");
+}
+
+fn targetOf(ctx: *anyopaque, provider: []const u8, method: []const u8, args: json.Value) Target {
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	const name = json.textAt(args, "name");
+	if (std.mem.eql(u8, provider, "input")) return .{ .window = json.textAt(args, "window") };
+	if (!std.mem.eql(u8, provider, "vms") or name.len == 0) return .{ .window = if (std.mem.eql(u8, provider, "windows") and std.mem.eql(u8, method, "focus")) json.textAt(args, "focus") else "" };
+	if (std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork")) return .{};
+	const sandboxed = if (context.vms.identity(name)) |known| known.sandbox else false;
+	return .{ .kind = if (sandboxed) .sandbox else .vm, .name = name };
+}
+
+fn targetState(ctx: *anyopaque, target: Target) action_queue.State {
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	var hash = std.hash.Wyhash.init(context.boot);
+	if (target.kind == .host) {
+		hash.update(std.mem.asBytes(&context.lockscreen.switches.load(.monotonic)));
+		return .{
+			.generation = hash.final() >> 16,
+			.locked = context.lockscreen.locked.load(.monotonic) or hypr.locked(context.lockscreen.io, allocator),
+			.present = target.window.len == 0 or context.windows.has(target.window),
+		};
+	}
+	const known = context.vms.identity(target.name) orelse return .{ .present = false };
+	hash.update(std.mem.asBytes(&known.epoch));
+	return .{ .generation = hash.final() >> 16, .human = known.human };
+}
+
+const Acting = struct { ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value };
+
+fn actRun(ctx: *anyopaque, alloc: std.mem.Allocator) anyerror![]u8 {
+	const acting: *Acting = @ptrCast(@alignCast(ctx));
+	return callThunk(acting.ctx, acting.target, acting.method, acting.args, alloc);
+}
+
+fn actThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, op: json.Value, alloc: std.mem.Allocator) anyerror![]u8 {
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	var acting: Acting = .{ .ctx = ctx, .target = target, .method = method, .args = args };
+	return context.actions.act(target, method, args, op, alloc, .{ .ctx = &acting, .run = actRun });
 }
 
 fn wallpaperActive(ctx: *anyopaque, alloc: std.mem.Allocator) ?[]u8 {
@@ -154,6 +206,11 @@ fn pluginTransition(io: std.Io, alloc: std.mem.Allocator, id: []const u8) ?ink.P
 fn opencodeWorking(ctx: *anyopaque) bool {
 	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
 	return std.mem.eql(u8, source.faceState(), "working");
+}
+
+fn harnessFace(ctx: *anyopaque) []const u8 {
+	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
+	return source.faceState();
 }
 
 fn opencodeTitle(ctx: *anyopaque, alloc: std.mem.Allocator, session: []const u8) anyerror![]u8 {
@@ -275,7 +332,7 @@ const verbs = [_]Verb{
 	.{ .name = "state", .run = cli.state },
 	.{ .name = "doctor", .run = cli.doctor },
 	.{ .name = "bench", .run = cli.bench, .hint = " [widgets|disk|files|wallpaper]" },
-	.{ .name = "mem", .run = memVerb, .hint = " [check|leak]" },
+	.{ .name = "mem", .run = memVerb, .hint = " [check|leak|blame|cpu]" },
 	.{ .name = "parity", .run = @import("tools/parity.zig").run },
 	.{ .name = "call", .run = cli.call },
 	.{ .name = "plugin", .run = cli.plugin },
@@ -295,7 +352,7 @@ const verbs = [_]Verb{
 	.{ .name = "files", .run = cli.files, .hint = " rebuild" },
 	.{ .name = "transition", .run = cli.transition, .hint = " check <file>" },
 	.{ .name = "wallpaper", .run = cli.wallpaper, .hint = " grid [frames]" },
-	.{ .name = "pointer", .run = pointerVerb },
+	.{ .name = "input", .run = inputVerb },
 	.{ .name = "fsd", .run = fsdVerb },
 	.{ .name = "yudae-fsd", .run = fsdVerb },
 	.{ .name = "files-index", .run = files.command },
@@ -315,8 +372,8 @@ fn memVerb(io: std.Io, args: []const []const u8) !void {
 	return memmod.run(io, args, cli.json_out);
 }
 
-fn pointerVerb(_: std.Io, args: []const []const u8) !void {
-	return @import("providers/vms/sandbox.zig").pointerMain(allocator, args[2..]);
+fn inputVerb(io: std.Io, args: []const []const u8) !void {
+	return @import("services/input.zig").main(io, allocator, args[2..]);
 }
 
 fn fsdVerb(io: std.Io, _: []const []const u8) !void {
@@ -564,8 +621,49 @@ fn run(io: std.Io) !void {
 			.ink = ink_provider,
 			.terminal = terminal_engine,
 		},
+		.vms = vms_provider,
+		.lockscreen = lockscreen_provider,
+		.windows = windows_provider,
+		.boot = @intCast(fmt.nowMs(io)),
 		.socket_path = socket_path,
 	};
+	context.actions = try actions.Actions.create(allocator, io, hub, .{ .ctx = context, .state = targetState }, .{ .ctx = context, .of = targetOf });
+	try hub.add(context.actions.provider());
+
+	const input_provider = try host_input.Input.create(allocator, io, hub, windows_provider, &lockscreen_provider.locked);
+	try hub.add(input_provider.provider());
+	context.actions.halt = .{ .ctx = input_provider, .run = host_input.Input.halt };
+	lupa_provider.hands = input_provider;
+	input_provider.held = .{ .ctx = lupa_provider, .run = lupa.Lupa.repaint };
+	lupa_provider.harness = .{ .ctx = opencode_provider, .run = harnessFace };
+	lupa_provider.save = .{ .ctx = config_settings, .run = config_provider.Config.save };
+	settings_service.onChange(.{ .ctx = lupa_provider, .run = lupa.Lupa.relook });
+	const ears = try allocator.create(speech_service.Speech);
+	ears.* = .{ .allocator = allocator, .io = io };
+	try ears.start();
+	const speech_provider = try speech.Speech.create(allocator, io, hub, ears, audio_provider, input_provider, launcher_provider);
+	try hub.add(speech_provider.provider());
+	lupa_provider.speech = ears;
+	lupa_provider.locked = &lockscreen_provider.locked;
+	const memory_provider = try memory.Memory.create(allocator, io);
+	try hub.add(memory_provider.provider());
+	try memory_provider.start();
+	lupa_provider.store = memory_provider.store;
+	const files_provider = try file_ops.Files.create(allocator, io, memory_provider.store);
+	try hub.add(files_provider.provider());
+	disk_provider.files = files_provider;
+	files_provider.launcher = launcher_provider;
+	apps_provider.files = files_provider;
+	apps_provider.windows = windows_provider;
+	context.actions.allowed = .{ .ctx = lupa_provider, .run = lupa.Lupa.rejoin };
+	lupa_provider.cancel = .{ .ctx = context.actions, .run = actions.Actions.cancel };
+	const jobs = try allocator.create(schedule.Schedule);
+	jobs.* = .{ .allocator = allocator, .io = io, .path = pathsmod.stateFile(io, allocator, "lupa/jobs.json"), .fire = .{ .ctx = lupa_provider, .run = lupa.Lupa.begin } };
+	if (jobs.load()) {
+		lupa_provider.jobs = jobs;
+		try jobs.start();
+	} else |err| std.debug.print("lupa: the planned jobs could not be read: {s}\n", .{@errorName(err)});
+	lockscreen_provider.on_lock = .{ .ctx = lupa_provider, .run = lupa.Lupa.interrupt };
 
 	std.debug.print("yudaemond listening on {s}\n", .{context.socket_path});
 
@@ -576,6 +674,7 @@ fn run(io: std.Io) !void {
 		.refresh = refreshThunk,
 		.command = commandThunk,
 		.call = callThunk,
+		.act = actThunk,
 	});
 
 	try hub.ipc.?.start();
@@ -588,7 +687,6 @@ fn run(io: std.Io) !void {
 	const activity_provider = try activity.Activity.create(allocator, io, opencode_provider);
 	try activity_provider.start();
 	try cursor_provider.start();
-	lupa_provider.start();
 	try github_provider.start();
 	try tailscale_provider.start();
 	try tray_provider.start();

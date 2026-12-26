@@ -1,5 +1,6 @@
 const std = @import("std");
 const jobs = @import("../../services/jobs.zig");
+const filesmod = @import("../files/files.zig");
 const linux = std.os.linux;
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
@@ -43,6 +44,7 @@ pub const Disk = struct {
 	allocator: Allocator,
 	io: Io,
 	hub: *Hub,
+	files: ?*filesmod.Files = null,
 	mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	state: Status = .idle,
@@ -85,8 +87,8 @@ pub const Disk = struct {
 	pub const calls = [_]catalog.Call(Disk){
 		.{ .spec = .{ .name = "scan", .summary = "Start a full disk scan through the root helper", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("scan").run },
 		.{ .spec = .{ .name = "view", .summary = "Focus a folder in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("view").run },
-		.{ .spec = .{ .name = "search", .summary = "Search the loaded disk cache", .args = &.{catalog.s("query")}, .safety = .safe }, .run = CallHandler("search").run },
-		.{ .spec = .{ .name = "stat", .summary = "Stat a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("stat").run },
+		.{ .spec = .{ .name = "search", .summary = "Search the loaded disk cache", .args = &.{catalog.s("query")}, .safety = .safe, .reads = true }, .run = CallHandler("search").run },
+		.{ .spec = .{ .name = "stat", .summary = "Stat a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = CallHandler("stat").run },
 		.{ .spec = .{ .name = "mark", .summary = "Mark a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("mark").run },
 		.{ .spec = .{ .name = "unmark", .summary = "Remove a disk view mark", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("unmark").run },
 		.{ .spec = .{ .name = "trash", .summary = "Move a path to the trash", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("trash").run },
@@ -95,12 +97,12 @@ pub const Disk = struct {
 		.{ .spec = .{ .name = "move", .summary = "Move a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("move").run },
 		.{ .spec = .{ .name = "rename", .summary = "Rename a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("rename").run },
 		.{ .spec = .{ .name = "copy", .summary = "Copy a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("copy").run },
-		.{ .spec = .{ .name = "packages", .summary = "List installed packages", .args = &.{}, .safety = .safe }, .run = CallHandler("packages").run },
+		.{ .spec = .{ .name = "packages", .summary = "List installed packages", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("packages").run },
 		.{ .spec = .{ .name = "uninstall", .summary = "Uninstall packages after confirmation", .args = &.{ catalog.a("names"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("uninstall").run },
 		.{ .spec = .{ .name = "clean-packages", .summary = "Uninstall orphan packages after confirmation", .args = &.{catalog.b("confirm")}, .safety = .confirm }, .run = CallHandler("clean-packages").run },
-		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe }, .run = CallHandler("caches").run },
+		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("caches").run },
 		.{ .spec = .{ .name = "rows", .summary = "Filter and sort the last loaded package or cache list", .args = &.{ catalog.e("tab", &.{ "packages", "caches" }), catalog.s("query"), catalog.e("sortKey", &.{ "name", "size" }), catalog.b("desc") }, .safety = .safe }, .run = CallHandler("rows").run },
-		.{ .spec = .{ .name = "clean", .summary = "Clean a cache after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
+		.{ .spec = .{ .name = "clean", .summary = "Clean a cache for good, after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
 		.{ .spec = .{ .name = "cleanSelection", .summary = "Delete, clean and uninstall selected items", .args = &.{ catalog.a("paths"), catalog.a("caches"), catalog.a("packages") }, .safety = .confirm }, .run = CallHandler("cleanSelection").run },
 		.{ .spec = .{ .name = "watch", .summary = "Watch a folder for changes", .args = &.{ catalog.s("path"), catalog.ir("seconds", 1, 60) }, .safety = .safe }, .run = CallHandler("watch").run },
 		.{ .spec = .{ .name = "app", .summary = "Open the disk usage app", .args = &.{}, .safety = .safe }, .run = CallHandler("app").run },
@@ -408,31 +410,8 @@ pub const Disk = struct {
 		const path = json.textAt(args, "path");
 		if (path.len == 0) return error.NoPath;
 
-		const home = proc.home(self.io, self.allocator);
-		const trash_dir = try std.fmt.allocPrint(alloc, "{s}/.local/share/Trash", .{home});
-		const files = try std.fmt.allocPrint(alloc, "{s}/files", .{trash_dir});
-		const info = try std.fmt.allocPrint(alloc, "{s}/info", .{trash_dir});
-
-		try std.Io.Dir.cwd().createDirPath(self.io, files);
-		try std.Io.Dir.cwd().createDirPath(self.io, info);
-
-		const base = std.fs.path.basename(path);
-		var stamp: usize = 0;
-		var destination: []const u8 = undefined;
-		var info_path: []const u8 = undefined;
-
-		while (stamp < 1000) : (stamp += 1) {
-			const name = if (stamp == 0) base else try std.fmt.allocPrint(alloc, "{s}.{d}", .{ base, stamp });
-			destination = try std.fmt.allocPrint(alloc, "{s}/{s}", .{ files, name });
-			info_path = try std.fmt.allocPrint(alloc, "{s}/{s}.trashinfo", .{ info, name });
-			if (!proc.exists(self.io, destination)) break;
-		}
-
-		try std.Io.Dir.cwd().rename(path, std.Io.Dir.cwd(), destination, self.io);
-
-		var out: std.Io.Writer.Allocating = .init(alloc);
-		try out.writer.print("[Trash Info]\nPath={s}\nDeletionDate={d}\n", .{ path, @divTrunc(fmt.nowMs(self.io), 1000) });
-		try proc.writeFileAtomic(self.io, alloc, info_path, out.written());
+		const files = self.files orelse return error.NoTrash;
+		const destination = try files.trash(path, alloc);
 		self.markRemoved(path);
 		self.hub.publish();
 
