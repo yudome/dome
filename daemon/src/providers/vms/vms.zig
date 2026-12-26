@@ -557,7 +557,9 @@ pub const Vms = struct {
 	fn audioRefresh(self: *Vms) void {
 		self.mutex.lockUncancelable(self.io);
 		const viewing = self.selected.len > 0;
+		const idle = !viewing and self.usedCoresLocked() == 0;
 		self.mutex.unlock(self.io);
+		if (idle) return;
 		_ = audio.passthrough(self.io, self.allocator, viewing);
 	}
 
