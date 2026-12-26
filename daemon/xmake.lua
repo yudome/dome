@@ -315,7 +315,7 @@ target("daemon-tests")
 	set_rundir(build)
 	add_tests("zig")
 	on_test(function ()
-		local argv = { "test", optimize(), "--cache-dir", cache }
+		local argv = { "test", optimize(), "-fno-llvm", "--cache-dir", cache }
 		for _, list in ipairs({ includes, links }) do
 			for _, flag in ipairs(list) do table.insert(argv, flag) end
 		end
