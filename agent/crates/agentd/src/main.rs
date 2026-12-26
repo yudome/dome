@@ -40,10 +40,7 @@ fn eyes(c: &agentd::config::Eyes) -> anyhow::Result<dome_eyes::Engine> {
         None => Box::new(dome_eyes::Blobs),
     };
     #[cfg(feature = "onnx")]
-    let ocr = {
-        let dir = c.ocr.as_deref().map(expand).unwrap_or_else(|| data_dir().join("models/ocr"));
-        dome_eyes::paddle::Paddle::load(&dir).map_err(|e| eprintln!("eyes: no text reading, {}: {e:#}", dir.display())).ok().map(|p| Box::new(p) as Box<dyn dome_eyes::Ocr>)
-    };
+    let ocr = Some(Box::new(dome_eyes::paddle::Late::new(c.ocr.as_deref().map(expand).unwrap_or_else(|| data_dir().join("models/ocr")))) as Box<dyn dome_eyes::Ocr>);
     #[cfg(not(feature = "onnx"))]
     let ocr = dome_eyes::tesseract::Tesseract::find(c.lang.as_deref().unwrap_or("eng+spa")).map(|t| Box::new(t) as Box<dyn dome_eyes::Ocr>);
     Ok(dome_eyes::Engine::new(det, ocr))
@@ -84,7 +81,6 @@ async fn run() -> anyhow::Result<()> {
     let desk = Arc::new(dome_hand::Desk::new(eyes(&cfg.eyes)?, dome_tools::daemon::socket()));
     let l = listener()?;
     let screens = monitors().await;
-    desk.warm(screens[0].w as u32, screens[0].h as u32);
     let d = Daemon::new(cfg.session.clone(), Parts { budget: cfg.budget, model, tools, mem, screen: Some(desk), input: Some(Arc::new(dome_tools::daemon::Hands::new(dome_tools::daemon::socket()))), screens });
 
     {

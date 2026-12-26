@@ -13,7 +13,6 @@ pub struct Text { pub at: Rect, pub text: String, pub sure: f32 }
 pub trait Detector: Send + Sync { fn detect(&self, img: &RgbImage) -> Result<Vec<(Rect, f32)>>; }
 pub trait Ocr: Send + Sync {
     fn read(&self, img: &RgbImage) -> Result<Vec<Text>>;
-    fn warm(&self, _w: u32, _h: u32) -> Result<()> { Ok(()) }
 }
 
 pub fn iou(a: &Rect, b: &Rect) -> f32 {
@@ -414,8 +413,6 @@ impl Engine {
         }
         (area.w * area.h * 5 < w * h * 2).then_some(area)
     }
-
-    pub fn warm(&self, w: u32, h: u32) -> Result<()> { self.ocr.as_ref().map_or(Ok(()), |o| o.warm(w, h)) }
 
     pub fn moving(&self, win: &str, last: Option<&RgbImage>, img: &RgbImage) -> bool {
         let now = tiles(img);

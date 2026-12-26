@@ -2,7 +2,7 @@ use crate::{Ocr, Text, onnx};
 use dome_core::{Rect, Result};
 use image::{Rgb, RgbImage, imageops};
 use ort::{session::Session, value::Tensor};
-use std::{collections::HashMap, path::Path, sync::Mutex};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, OnceLock}};
 
 const TALL: u32 = 48;
 const WIDTHS: [u32; 5] = [128, 256, 512, 1024, 1920];
@@ -29,6 +29,18 @@ impl Known {
 }
 
 pub struct Paddle { det: Mutex<Session>, rec: Mutex<Session>, chars: Vec<String>, known: Mutex<Known> }
+
+pub struct Late { dir: PathBuf, ocr: OnceLock<Option<Paddle>> }
+
+impl Late {
+    pub fn new(dir: PathBuf) -> Self { Late { dir, ocr: OnceLock::new() } }
+}
+
+impl Ocr for Late {
+    fn read(&self, img: &RgbImage) -> Result<Vec<Text>> {
+        self.ocr.get_or_init(|| Paddle::load(&self.dir).map_err(|e| eprintln!("eyes: no text reading, {}: {e:#}", self.dir.display())).ok()).as_ref().map_or(Ok(vec![]), |o| o.read(img))
+    }
+}
 
 impl Paddle {
     pub fn load(dir: &Path) -> Result<Self> {
@@ -157,13 +169,6 @@ fn uncaret(img: &mut RgbImage) {
 }
 
 impl Ocr for Paddle {
-    fn warm(&self, w: u32, h: u32) -> Result<()> {
-        self.lines(&RgbImage::new(w, h))?;
-        let mut rec = self.rec.lock().unwrap();
-        for wide in WIDTHS { rec.run(ort::inputs![Tensor::from_array(([BATCH, 3, TALL as usize, wide as usize], vec![0f32; BATCH * (3 * TALL * wide) as usize]))?])?; }
-        Ok(())
-    }
-
     fn read(&self, img: &RgbImage) -> Result<Vec<Text>> {
         let mut out = vec![];
         let mut known = self.known.lock().unwrap();
@@ -200,6 +205,15 @@ impl Ocr for Paddle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_models_load_on_the_first_read_and_only_once() {
+        let late = Late::new("/nonexistent/ocr".into());
+        assert!(late.ocr.get().is_none());
+        assert!(late.read(&RgbImage::new(8, 8)).unwrap().is_empty());
+        assert!(late.ocr.get().is_some_and(|o| o.is_none()));
+        assert!(late.read(&RgbImage::new(8, 8)).unwrap().is_empty());
+    }
 
     #[test]
     fn a_picture_becomes_blue_green_red_planes_with_a_border() {
