@@ -2,10 +2,11 @@ const std = @import("std");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
-const exec = @import("../../lib/sys/exec.zig");
+const busmod = @import("../../lib/desktop/bus.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
+const exec = @import("../../lib/sys/exec.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -39,6 +40,8 @@ pub const Media = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
+	bus: busmod.Bus = .{},
+	bus_mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
 	name: []u8 = &.{},
 	playing: bool = false,
@@ -185,24 +188,28 @@ pub const Media = struct {
 		self.hub.publish();
 	}
 
-	fn names(self: *Media, arena: Allocator) []const []const u8 {
-		const result = exec.run(self.io, self.allocator, &.{ "busctl", "--user", "list", "--no-legend", "--no-pager" }) catch return &.{};
-		defer result.deinit(self.allocator);
+	fn names(self: *Media, arena: Allocator) []const [:0]const u8 {
+		self.bus_mutex.lockUncancelable(self.io);
+		defer self.bus_mutex.unlock(self.io);
 
-		var out: std.ArrayList([]const u8) = .empty;
-		var lines = std.mem.splitScalar(u8, result.out, '\n');
+		const got = self.bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames", null) catch return &.{};
+		defer got.deinit();
 
-		while (lines.next()) |line| {
-			const end = std.mem.indexOfScalar(u8, line, ' ') orelse line.len;
-			const token = std.mem.trim(u8, line[0..end], " \t");
+		var out: std.ArrayList([:0]const u8) = .empty;
+		if (!got.enter('a', "s")) return &.{};
 
-			if (!std.mem.startsWith(u8, token, prefix)) continue;
-			if (out.items.len >= max_players) break;
-
-			out.append(arena, arena.dupe(u8, token) catch break) catch continue;
+		while (got.text()) |name| {
+			if (!std.mem.startsWith(u8, name, prefix)) continue;
+			out.append(arena, arena.dupeSentinel(u8, name, 0) catch break) catch break;
 		}
 
-		return out.items;
+		std.mem.sort([:0]const u8, out.items, {}, struct {
+			fn before(_: void, a: [:0]const u8, b: [:0]const u8) bool {
+				return std.mem.lessThan(u8, a, b);
+			}
+		}.before);
+
+		return out.items[0..@min(out.items.len, max_players)];
 	}
 
 	const Snapshot = struct {
@@ -216,39 +223,66 @@ pub const Media = struct {
 		position_us: i64 = 0,
 	};
 
-	fn properties(self: *Media, arena: Allocator, name: []const u8) ?Snapshot {
-		const result = exec.run(self.io, self.allocator, &.{ "busctl", "--user", "--json=short", "call", name, bus_path, props_interface, "GetAll", "s", player_interface }) catch return null;
-		defer result.deinit(self.allocator);
+	fn properties(self: *Media, arena: Allocator, name: [:0]const u8) ?Snapshot {
+		self.bus_mutex.lockUncancelable(self.io);
+		defer self.bus_mutex.unlock(self.io);
 
-		const parsed = json.parse(arena, result.out) catch return null;
-		const props = json.listAt(parsed.value, "data");
-		if (props.len == 0) return null;
+		const got = self.bus.call(name, bus_path, props_interface, "GetAll", player_interface) catch return null;
+		defer got.deinit();
 
-		const values = props[0];
-		const metadata = json.deep(values, &.{ "Metadata", "data" });
-
-		var out = Snapshot{
-			.playing = std.mem.eql(u8, json.textDeep(values, &.{ "PlaybackStatus", "data" }), "Playing"),
-			.position_us = json.integer(json.deep(values, &.{ "Position", "data" })),
-		};
-
-		if (metadata) |rows| {
-			out.title = json.textDeep(rows, &.{ "xesam:title", "data" });
-			out.album = json.textDeep(rows, &.{ "xesam:album", "data" });
-			out.art = json.textDeep(rows, &.{ "mpris:artUrl", "data" });
-			out.length_us = json.integer(json.deep(rows, &.{ "mpris:length", "data" }));
-
-			if (json.deep(rows, &.{"xesam:artist"})) |artists| out.artist = join(arena, artists) catch "";
-		}
-
+		var out = Snapshot{};
+		read(got, arena, &out) catch return null;
 		return out;
+	}
+
+	fn read(got: busmod.Reply, arena: Allocator, out: *Snapshot) !void {
+		if (!got.enter('a', "{sv}")) return;
+		defer got.exit();
+
+		while (got.enter('e', "sv")) {
+			defer got.exit();
+			const key = got.text() orelse return;
+
+			if (std.mem.eql(u8, key, "Metadata")) {
+				if (!got.variant("a{sv}")) continue;
+				defer got.exit();
+				try read(got, arena, out);
+			} else if (std.mem.eql(u8, key, "PlaybackStatus")) {
+				out.playing = std.mem.eql(u8, got.variantText(), "Playing");
+			} else if (std.mem.eql(u8, key, "Position")) {
+				out.position_us = got.variantInteger();
+			} else if (std.mem.eql(u8, key, "mpris:length")) {
+				out.length_us = got.variantInteger();
+			} else if (std.mem.eql(u8, key, "mpris:artUrl")) {
+				out.art = try arena.dupe(u8, got.variantText());
+			} else if (std.mem.eql(u8, key, "xesam:title")) {
+				out.title = try arena.dupe(u8, got.variantText());
+			} else if (std.mem.eql(u8, key, "xesam:album")) {
+				out.album = try arena.dupe(u8, got.variantText());
+			} else if (std.mem.eql(u8, key, "xesam:artist")) {
+				if (!got.variant("as")) continue;
+				defer got.exit();
+				if (!got.enter('a', "s")) continue;
+				defer got.exit();
+				out.artist = try join(arena, got);
+			} else got.skip();
+		}
+	}
+
+	fn press(self: *Media, name: [:0]const u8, method: [*:0]const u8) bool {
+		self.bus_mutex.lockUncancelable(self.io);
+		defer self.bus_mutex.unlock(self.io);
+
+		const got = self.bus.call(name, bus_path, player_interface, method, null) catch return false;
+		got.deinit();
+		return true;
 	}
 
 	pub fn action(self: *Media, what: []const u8) void {
 		const method = actionMethod(what) orelse return;
 
 		self.mutex.lockUncancelable(self.io);
-		const name = self.allocator.dupe(u8, self.name) catch {
+		const name = self.allocator.dupeSentinel(u8, self.name, 0) catch {
 			self.mutex.unlock(self.io);
 			return;
 		};
@@ -257,8 +291,7 @@ pub const Media = struct {
 
 		if (name.len == 0) return;
 
-		const result = exec.run(self.io, self.allocator, &.{ "busctl", "--user", "call", name, bus_path, player_interface, method }) catch return;
-		result.deinit(self.allocator);
+		if (!self.press(name, method)) return;
 
 		self.poll();
 	}
@@ -292,18 +325,17 @@ pub const Media = struct {
 	}
 };
 
-fn actionMethod(what: []const u8) ?[]const u8 {
+fn actionMethod(what: []const u8) ?[*:0]const u8 {
 	if (std.mem.eql(u8, what, "playPause")) return "PlayPause";
 	if (std.mem.eql(u8, what, "next")) return "Next";
 	if (std.mem.eql(u8, what, "previous")) return "Previous";
 	return null;
 }
 
-fn join(arena: Allocator, value: json.Value) ![]const u8 {
+fn join(arena: Allocator, reply: busmod.Reply) ![]const u8 {
 	var out: std.ArrayList(u8) = .empty;
 
-	for (json.listAt(value, "data")) |entry| {
-		const text = json.text(entry);
+	while (reply.text()) |text| {
 		if (text.len == 0) continue;
 
 		if (out.items.len > 0) try out.appendSlice(arena, ", ");
@@ -358,13 +390,93 @@ test "call routes media actions and rejects unknown methods" {
 	try std.testing.expectError(error.UnknownMethod, media.call("stop", .{ .object = .empty }, allocator));
 }
 
-test "artists join into one line" {
-	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-	defer arena.deinit();
+const Fake = struct {
+	extern fn sd_bus_request_name(bus: *anyopaque, name: [*:0]const u8, flags: u64) c_int;
+	extern fn sd_bus_process(bus: *anyopaque, out: *?*anyopaque) c_int;
+	extern fn sd_bus_wait(bus: *anyopaque, usec: u64) c_int;
+	extern fn sd_bus_send(bus: *anyopaque, message: *anyopaque, cookie: ?*u64) c_int;
+	extern fn sd_bus_message_unref(message: *anyopaque) ?*anyopaque;
+	extern fn sd_bus_message_get_member(message: *anyopaque) ?[*:0]const u8;
+	extern fn sd_bus_message_new_method_return(call: *anyopaque, out: *?*anyopaque) c_int;
+	extern fn sd_bus_message_append(message: *anyopaque, types: [*:0]const u8, ...) c_int;
 
-	const parsed = try json.parse(arena.allocator(), "{\"type\":\"a{sv}\",\"data\":[{\"Metadata\":{\"type\":\"a{sv}\",\"data\":{\"xesam:artist\":{\"type\":\"as\",\"data\":[\"Anderson .Paak\",\"Kendrick Lamar\"]}}}}]}");
-	const values = json.listAt(parsed.value, "data")[0];
-	const artists = json.deep(values, &.{ "Metadata", "data", "xesam:artist" }).?;
+	bus: busmod.Bus,
+	stop: std.atomic.Value(bool) = .init(false),
+	nexts: std.atomic.Value(u32) = .init(0),
 
-	try std.testing.expectEqualStrings("Anderson .Paak, Kendrick Lamar", try join(arena.allocator(), artists));
+	fn run(self: *Fake) void {
+		const raw = self.bus.raw.?;
+		while (!self.stop.load(.monotonic)) {
+			var message: ?*anyopaque = null;
+			if (sd_bus_process(raw, &message) == 0) _ = sd_bus_wait(raw, 20_000);
+			const call = message orelse continue;
+			defer _ = sd_bus_message_unref(call);
+			const member = std.mem.span(sd_bus_message_get_member(call) orelse continue);
+
+			var reply: ?*anyopaque = null;
+			if (sd_bus_message_new_method_return(call, &reply) < 0) continue;
+			defer _ = sd_bus_message_unref(reply.?);
+
+			if (std.mem.eql(u8, member, "Next")) _ = self.nexts.fetchAdd(1, .monotonic);
+			if (std.mem.eql(u8, member, "GetAll")) _ = sd_bus_message_append(reply.?, "a{sv}", @as(c_int, 4), "Rate", "d", @as(f64, 1), "Metadata", "a{sv}", @as(c_int, 5), "xesam:title", "s", "Come Down", "xesam:artist", "as", @as(c_int, 2), "Anderson .Paak", "Kendrick Lamar", "xesam:album", "i", @as(c_int, 7), "mpris:length", "t", @as(u64, 187_000_000), "mpris:artUrl", "s", "file:///a.png", "Position", "x", @as(i64, 61_000_000), "PlaybackStatus", "s", "Playing");
+			_ = sd_bus_send(raw, reply.?, null);
+		}
+	}
+};
+
+test "a player on the bus is read and controlled over one connection" {
+	const allocator = std.testing.allocator;
+	const io = std.testing.io;
+	const socket = "/tmp/yudae-media-test-bus";
+	std.Io.Dir.cwd().deleteFile(io, socket) catch {};
+	defer std.Io.Dir.cwd().deleteFile(io, socket) catch {};
+
+	var daemon = exec.spawn(io, .{ .argv = &.{ "dbus-daemon", "--session", "--nofork", "--address=unix:path=" ++ socket }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return error.SkipZigTest;
+	defer daemon.kill(io);
+
+	var fake = Fake{ .bus = .{ .address = "unix:path=" ++ socket } };
+	defer fake.bus.close();
+	for (0..100) |_| {
+		const reply = fake.bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", null) catch {
+			sleep.ms(20);
+			continue;
+		};
+		reply.deinit();
+		break;
+	} else return error.NoBus;
+	try std.testing.expect(Fake.sd_bus_request_name(fake.bus.raw.?, prefix ++ "fake", 0) >= 0);
+
+	const thread = try std.Thread.spawn(.{}, Fake.run, .{&fake});
+	defer thread.join();
+	defer fake.stop.store(true, .monotonic);
+
+	var hub: Hub = .{ .allocator = allocator, .io = io };
+	const media = try Media.create(allocator, io, &hub);
+	media.bus.address = "unix:path=" ++ socket;
+	defer {
+		media.bus.close();
+		if (hub.last_body) |body| allocator.free(body);
+		allocator.free(hub.last_spans);
+		media.scratch.deinit();
+		for ([_][]u8{ media.name, media.title, media.artist, media.album, media.art, media.signature }) |text| allocator.free(text);
+		allocator.destroy(media);
+	}
+
+	media.action("next");
+	try std.testing.expectEqual(@as(u32, 0), fake.nexts.load(.monotonic));
+
+	media.poll();
+	try std.testing.expectEqualStrings(prefix ++ "fake", media.name);
+	try std.testing.expectEqualStrings("Come Down", media.title);
+	try std.testing.expectEqualStrings("Anderson .Paak, Kendrick Lamar", media.artist);
+	try std.testing.expectEqualStrings("", media.album);
+	try std.testing.expectEqualStrings("file:///a.png", media.art);
+	try std.testing.expectEqual(@as(i64, 187_000_000), media.length_us);
+	try std.testing.expectEqual(@as(i64, 61_000_000), media.position_us);
+	try std.testing.expect(media.playing);
+
+	const raw = media.bus.raw;
+	media.action("next");
+	try std.testing.expectEqual(@as(u32, 1), fake.nexts.load(.monotonic));
+	try std.testing.expectEqual(raw, media.bus.raw);
 }
