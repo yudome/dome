@@ -195,10 +195,7 @@ target("sim")
 	set_default(false)
 	on_run(function ()
 		import("core.base.option")
-		os.execv("bash", table.join({ path.join(os.scriptdir(), "xmake", "sim.sh") }, option.get("arguments") or {}), {
-			curdir = os.projectdir(),
-			envs = { DOME_SIM_HOST = os.getenv("DOME_SIM_HOST") or get_config("sim-host") },
-		})
+		import("sim").main(table.unpack(option.get("arguments") or {}))
 	end)
 
 target("desktop")
