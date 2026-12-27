@@ -17,3 +17,7 @@ kit-macro = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rune = { workspace = true, features = ["metal-backend", "metal-wgsl-compiler"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer = "0.25.4"
+gstreamer-app = "0.25.2"

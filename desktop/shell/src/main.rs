@@ -5,7 +5,6 @@ mod clips;
 mod clock;
 mod corner;
 mod data;
-mod film;
 mod github;
 mod greetd;
 mod launcher;

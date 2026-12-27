@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
-      - run: pacman -Syu --noconfirm base-devel git xmake ${{ matrix.area == 'daemon' && 'zig pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh' || matrix.area == 'agent' && 'rust' || 'rust mesa vulkan-swrast ffmpeg' }}
+      - run: pacman -Syu --noconfirm base-devel git xmake ${{ matrix.area == 'daemon' && 'zig pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh' || matrix.area == 'agent' && 'rust' || 'rust mesa vulkan-swrast gstreamer gst-plugins-base gst-plugins-good' }}
       - if: matrix.area != 'daemon'
         run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
       - if: matrix.area == 'daemon'
