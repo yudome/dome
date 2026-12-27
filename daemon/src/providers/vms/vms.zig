@@ -57,8 +57,6 @@ const Vm = struct {
 	last_call_ms: i64 = 0,
 	thumb: bool = false,
 	thumb_ms: i64 = 0,
-	screen_w: u32 = 0,
-	screen_h: u32 = 0,
 	cid: u32,
 	cores: u32,
 	mem_mb: u32,
@@ -1476,29 +1474,6 @@ pub const Vms = struct {
 		return guest.screenshot(self.io, allocator, self.targetOf(vm.cid), guest.env(vm.sandbox), path);
 	}
 
-	fn screenOf(self: *Vms, name: []const u8) [2]u32 {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		const vm = self.findLocked(name) orelse return .{ 0, 0 };
-		return .{ vm.screen_w, vm.screen_h };
-	}
-
-	fn rememberScreen(self: *Vms, name: []const u8, path: []const u8, allocator: Allocator) void {
-		const bytes = proc.readFile(self.io, allocator, path) catch return;
-		if (bytes.len < 24 or !std.mem.eql(u8, bytes[1..4], "PNG")) return;
-
-		const width = std.mem.readInt(u32, bytes[16..20], .big);
-		const height = std.mem.readInt(u32, bytes[20..24], .big);
-
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		const vm = self.findLocked(name) orelse return;
-		vm.screen_w = width;
-		vm.screen_h = height;
-	}
-
 	fn guestThumb(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
 		const command =
 			guest.environment ++
@@ -1559,7 +1534,6 @@ pub const Vms = struct {
 
 		if (vm.gl or vm.nvidia or vm.sandbox) {
 			if (self.guestScreenshot(vm, path, allocator)) |_| {
-				self.rememberScreen(name, path, allocator);
 				return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\"}}", .{path});
 			} else |_| {}
 		}
@@ -2008,7 +1982,13 @@ pub const Vms = struct {
 		for (steps) |step| if (step == .text) for (step.text) |char| if (keys.keyOf(char) == null) {
 			return self.guestSteps(self.cidOf(name) orelse return error.NotFound, steps, allocator);
 		};
-		var machine: Machine = .{ .vms = self, .client = client, .allocator = allocator, .screen = self.screenOf(name) };
+		var screen = [2]u32{ 2560, 1440 };
+		for (steps) |step| if (step == .move) {
+			const cid = self.cidOf(name) orelse return error.NotFound;
+			screen = guest.screenSize(self.io, allocator, self.targetOf(cid), guest.env(false)) catch screen;
+			break;
+		};
+		var machine: Machine = .{ .vms = self, .client = client, .allocator = allocator, .screen = screen };
 		defer machine.letGo();
 		for (steps) |step| try machine.run(step, if (humanRequest(args)) "" else name);
 	}
@@ -2688,8 +2668,8 @@ fn destroyIdleOf(args: json.Value) i64 {
 }
 
 fn pointer(client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, screen: [2]u32) !void {
-	const width: f64 = @floatFromInt(if (screen[0] > 0) screen[0] else 2560);
-	const height: f64 = @floatFromInt(if (screen[1] > 0) screen[1] else 1440);
+	const width: f64 = @floatFromInt(screen[0]);
+	const height: f64 = @floatFromInt(screen[1]);
 	const px: i64 = @intFromFloat(@max(0, @min(32767, x / width * 32767.0)));
 	const py: i64 = @intFromFloat(@max(0, @min(32767, y / height * 32767.0)));
 
