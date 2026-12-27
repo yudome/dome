@@ -25,8 +25,9 @@ struct Askew { part: String, what: String }
 
 pub fn level(name: &str, program: &Path) -> Result<Vec<Problem>, String> {
     let mut out: Vec<Problem> = vec![];
-    for scale in SCALES {
-        for line in asked(program, &["level", "--scale", scale])?.lines() {
+    let said: Vec<_> = std::thread::scope(|s| SCALES.map(|scale| s.spawn(move || asked(program, &["level", "--scale", scale]))).into_iter().map(|t| t.join().unwrap()).collect());
+    for text in said {
+        for line in text?.lines() {
             let a: Askew = serde_json::from_str(line).map_err(|e| e.to_string())?;
             let at = format!("{name}#{}", a.part);
             if out.iter().all(|p| p.at != at) { out.push(Problem { rule: Rule::Askew, at, line: 0, what: a.what, instead: "`Box::center` with equal padding, or `Button`, and no `shift_x`, `shift_y` or `shift_up` to push it into place".into() }) }
