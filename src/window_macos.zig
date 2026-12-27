@@ -127,3 +127,85 @@ pub fn inLiveResize(window: *c.SDL_Window) bool {
     const win = nsWindow(window) orelse return false;
     return objc.send(bool, win, "inLiveResize", .{});
 }
+
+extern fn IOSurfaceCreate(props: Id) ?*anyopaque;
+extern fn IOSurfaceIsInUse(surface: ?*anyopaque) bool;
+extern fn CGLGetCurrentContext() ?*anyopaque;
+extern fn CGLTexImageIOSurface2D(ctx: ?*anyopaque, target: c.GLenum, internal: c.GLenum, w: c.GLsizei, h: c.GLsizei, format: c.GLenum, ty: c.GLenum, surface: ?*anyopaque, plane: c.GLuint) c_int;
+extern var kIOSurfaceWidth: Id;
+extern var kIOSurfaceHeight: Id;
+extern var kIOSurfaceBytesPerElement: Id;
+extern var kIOSurfacePixelFormat: Id;
+
+const Affine = extern struct { a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64 };
+
+const Surface = struct {
+    io: ?*anyopaque = null,
+    tex: c.GLuint = 0,
+    fbo: c.GLuint = 0,
+    w: c_int = 0,
+    h: c_int = 0,
+
+    fn ensure(self: *Surface, w: c_int, h: c_int) void {
+        if (self.io != null and self.w == w and self.h == h) return;
+        if (self.io != null) {
+            c.glDeleteFramebuffers(1, &self.fbo);
+            c.glDeleteTextures(1, &self.tex);
+            CFRelease(self.io);
+        }
+        const pool = objc.pushPool();
+        defer objc.popPool(pool);
+        const props = objc.send(Id, objc.class("NSMutableDictionary"), "dictionary", .{});
+        const pairs = [_]struct { Id, f64 }{ .{ kIOSurfaceWidth, @floatFromInt(w) }, .{ kIOSurfaceHeight, @floatFromInt(h) }, .{ kIOSurfaceBytesPerElement, 4 }, .{ kIOSurfacePixelFormat, 0x42475241 } };
+        for (pairs) |p| objc.send(void, props, "setObject:forKey:", .{ objc.send(Id, objc.class("NSNumber"), "numberWithInt:", .{@as(c_int, @intFromFloat(p[1]))}), p[0] });
+        self.io = IOSurfaceCreate(props);
+        self.w = w;
+        self.h = h;
+        c.glGenTextures(1, &self.tex);
+        c.glBindTexture(c.GL_TEXTURE_RECTANGLE, self.tex);
+        _ = CGLTexImageIOSurface2D(CGLGetCurrentContext(), c.GL_TEXTURE_RECTANGLE, c.GL_RGBA8, w, h, c.GL_BGRA, c.GL_UNSIGNED_INT_8_8_8_8_REV, self.io, 0);
+        c.glGenFramebuffers(1, &self.fbo);
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.fbo);
+        c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_RECTANGLE, self.tex, 0);
+    }
+};
+
+var surfaces: [3]Surface = .{ .{}, .{}, .{} };
+var current: usize = 0;
+var on_screen: usize = 3;
+var layer: Id = null;
+
+pub fn presentInit(window: *c.SDL_Window) void {
+    const win = nsWindow(window) orelse return;
+    const view = objc.send(Id, win, "contentView", .{}) orelse return;
+    objc.send(void, view, "setWantsLayer:", .{true});
+    layer = objc.send(Id, objc.send(Id, objc.class("CALayer"), "alloc", .{}), "init", .{});
+    objc.send(void, layer, "setOpaque:", .{true});
+    objc.send(void, layer, "setAutoresizingMask:", .{@as(u32, 2 | 16)});
+    objc.send(void, layer, "setContentsGravity:", .{objc.string("resize")});
+    objc.send(void, layer, "setAffineTransform:", .{Affine{ .a = 1, .b = 0, .c = 0, .d = -1, .tx = 0, .ty = 0 }});
+    objc.send(void, layer, "setFrame:", .{objc.rect(view, "bounds")});
+    objc.send(void, objc.send(Id, view, "layer", .{}), "addSublayer:", .{layer});
+}
+
+pub fn target(w: c_int, h: c_int) c.GLuint {
+    current = for (surfaces, 0..) |s, i| {
+        if (i != on_screen and s.io != null and !IOSurfaceIsInUse(s.io)) break i;
+    } else for (surfaces, 0..) |s, i| {
+        if (s.io == null) break i;
+    } else (on_screen + 1) % surfaces.len;
+    const s = &surfaces[current];
+    s.ensure(w, h);
+    return s.fbo;
+}
+
+pub fn present() void {
+    if (layer == null) return;
+    c.glFinish();
+    const ca = objc.class("CATransaction");
+    objc.send(void, ca, "begin", .{});
+    objc.send(void, ca, "setDisableActions:", .{true});
+    objc.send(void, layer, "setContents:", .{surfaces[current].io});
+    objc.send(void, ca, "commit", .{});
+    on_screen = current;
+}
