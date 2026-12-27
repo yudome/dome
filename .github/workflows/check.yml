@@ -1,6 +1,7 @@
 name: check
 on:
   push:
+    branches: [main]
     paths-ignore: ["**.md", "docs/**", ".agents/**"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", ".agents/**"]
@@ -37,11 +38,15 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      YUDA_ZIG_SERIAL: "0"
     steps:
       - uses: actions/checkout@v7
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
-      - run: pacman -Syu --noconfirm base-devel zig xmake git pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh rust cmake clang vulkan-swrast qt6-base
-      - run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
+      - run: pacman -Syu --noconfirm base-devel git xmake ${{ matrix.area == 'daemon' && 'zig pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh' || matrix.area == 'agent' && 'rust' || 'rust mesa vulkan-swrast ffmpeg' }}
+      - if: matrix.area != 'daemon'
+        run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
+      - if: matrix.area == 'daemon'
+        run: echo "ZIG_VERSION=$(zig version)" >> "$GITHUB_ENV"
       - if: matrix.area != 'daemon'
         uses: actions/cache@v6
         with:
@@ -49,7 +54,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             build/${{ matrix.area }}
-          key: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-${{ hashFiles('.github/workflows/check.yml', format('{0}/**/Cargo.toml', matrix.area), format('{0}/**/Cargo.lock', matrix.area), 'desktop/Cargo.toml', 'desktop/Cargo.lock') }}
+          key: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-${{ hashFiles('.github/workflows/check.yml', format('{0}/**/Cargo.toml', matrix.area), format('{0}/**/Cargo.lock', matrix.area), 'desktop/**/Cargo.toml', 'desktop/**/Cargo.lock') }}
           restore-keys: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-
       - if: matrix.area == 'daemon'
         uses: actions/cache@v6
@@ -57,12 +62,13 @@ jobs:
           path: |
             ~/.cache/yudae/launcher-index-src
             build/deps
-          key: sources-${{ hashFiles('daemon/src/build_index.zig', 'daemon/xmake.lua') }}
+            build/assets/launcher-index.bin.gz
+          key: sources-${{ env.ZIG_VERSION }}-${{ hashFiles('daemon/src/build_index.zig', 'daemon/src/lib/**', 'daemon/xmake.lua') }}
       - if: matrix.area == 'daemon'
-        run: xmake build yudaemond && xmake build yudae-pump && xmake test 'daemon-tests/*' 'plugin-check/*' 'hypr-check/*'
+        run: xmake build yudaemond && xmake test 'daemon-tests/*' 'plugin-check/*' 'hypr-check/*'
       - if: matrix.area == 'agent'
         run: xmake test 'lupa-agent/*'
       - if: matrix.area == 'app'
         run: xmake test 'lupa-app/*'
       - if: matrix.area == 'desktop'
-        run: xmake test 'desktop/*'
+        run: DESKTOP_DRAWN=0 xmake test 'desktop/*'

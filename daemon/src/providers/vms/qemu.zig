@@ -31,7 +31,6 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	var list: std.ArrayList([]const u8) = .empty;
 
 	const qmp = try std.fs.path.join(allocator, &.{ config.dir, "qmp.sock" });
-	const display_qmp = try std.fs.path.join(allocator, &.{ config.dir, "display.qmp" });
 	const serial = try std.fs.path.join(allocator, &.{ config.dir, "serial.log" });
 	const vfs = try std.fs.path.join(allocator, &.{ config.dir, "virtiofsd.sock" });
 	const wall = try std.fs.path.join(allocator, &.{ config.dir, "wallpaper.sock" });
@@ -85,10 +84,9 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	try addPair(allocator, &list, "-netdev", try std.fmt.allocPrint(allocator, "stream,id=net0,server=off,addr.type=unix,addr.path={s}/passt.sock", .{config.dir}));
 	try addPair(allocator, &list, "-device", "virtio-net-pci,netdev=net0");
 	try addPair(allocator, &list, "-qmp", try std.fmt.allocPrint(allocator, "unix:{s},server=on,wait=off", .{qmp}));
-	try addPair(allocator, &list, "-qmp", try std.fmt.allocPrint(allocator, "unix:{s},server=on,wait=off", .{display_qmp}));
 	try addPair(allocator, &list, "-serial", try std.fmt.allocPrint(allocator, "file:{s}", .{serial}));
 	try addPair(allocator, &list, "-monitor", "none");
-	try addPair(allocator, &list, "-display", if (config.gl) "dbus,p2p=yes,gl=on" else "dbus,p2p=yes");
+	try addPair(allocator, &list, "-display", if (config.gl) "egl-headless" else "none");
 	if (config.kernel.len > 0) {
 		try addPair(allocator, &list, "-kernel", config.kernel);
 		try addPair(allocator, &list, "-append", config.cmdline);

@@ -75,7 +75,6 @@ const Vm = struct {
 	vfs: Sidecar = .{},
 	wall: Sidecar = .{},
 	state: Sidecar = .{},
-	pump: Sidecar = .{},
 	audio: Sidecar = .{ .group = true },
 	cgroup: ?cgroup.Cgroup = null,
 	created_ms: i64,
@@ -961,7 +960,6 @@ pub const Vms = struct {
 		vm.used_ms = fmt.nowMs(self.io);
 		self.writeMeta(vm);
 
-		self.startPump(vm);
 
 		const boot_name = self.allocator.dupe(u8, vm.name) catch null;
 		const agent = if (boot_name) |name|
@@ -1139,7 +1137,6 @@ pub const Vms = struct {
 		if (vm.pid > 0) kill(vm.pid);
 		vm.wall.stop(self.io);
 		vm.state.stop(self.io);
-		vm.pump.stop(self.io);
 		vm.net.stop(self.io);
 		vm.pkg.stop(self.io);
 
@@ -1189,20 +1186,6 @@ pub const Vms = struct {
 
 		if (human) self.setGuestMode(cid, 2560, 1440, "1.6667") else self.setGuestMode(cid, 1536, 864, "1");
 		self.applyDesktop(cid);
-	}
-
-
-	fn startPump(self: *Vms, vm: *Vm) void {
-		if (vm.pump.pid > 0) return;
-
-		const repo = proc.repo(self.io, self.allocator);
-		const display_qmp = std.fs.path.join(self.allocator, &.{ vm.dir, "display.qmp" }) catch return;
-		const pump_path = std.fmt.allocPrint(self.allocator, "{s}/build/bin/yudae-pump", .{repo}) catch return;
-		const pump_args = [_][]const u8{ "setsid", pump_path, "--qmp", display_qmp, "--width", "1536", "--height", "864" };
-
-		if (exec.spawn(self.io, .{ .argv = &pump_args, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore })) |pump| {
-			vm.pump.adopt(pump);
-		} else |_| {}
 	}
 
 
@@ -1719,7 +1702,6 @@ pub const Vms = struct {
 
 		_ = audio.passthrough(self.io, self.allocator, true);
 		self.audio_since_ms = fmt.nowMs(self.io);
-		vm.pump.stop(self.io);
 		self.setGuestMode(cid, 2560, 1440, "1.6667");
 
 		self.hub.publish();
@@ -1832,7 +1814,6 @@ pub const Vms = struct {
 
 		self.captureThumb(vm);
 		self.setGuestMode(cid, 1536, 864, "1");
-		self.startPump(vm);
 		self.hub.publish();
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"controller\":\"agent\"}}", .{vm.name});
