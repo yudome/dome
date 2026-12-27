@@ -214,11 +214,12 @@ target("desktop")
 		end
 		local opts = { try = true, curdir = desktop_dir, envs = { CARGO_TARGET_DIR = desktop_out } }
 		local starter = { try = true, curdir = path.join(desktop_dir, "starter"), envs = opts.envs }
-		local part = os.getenv("DESKTOP_PART")
-		local tested = part == "gate" or (os.execv("cargo", { "test", "--locked", "--workspace", "--exclude", "lupa-app" }, opts) == 0
-			and os.execv("cargo", { "test", "--locked" }, starter) == 0)
-		return tested and (part == "tests" or (os.execv("cargo", { "gate", "surfaces", "live", "edges", "gallery", "panel", "dock", "night", "dome-shell" }, opts) == 0
-			and os.execv("cargo", { "gate", "my-shell" }, starter) == 0))
+		local drawn = os.getenv("DESKTOP_DRAWN") ~= "0"
+		local gate = drawn and { "gate", "surfaces", "live", "edges", "gallery", "panel", "dock", "night", "dome-shell" } or { "gate" }
+		return os.execv("cargo", { "test", "--locked", "--workspace", "--exclude", "lupa-app" }, opts) == 0
+			and os.execv("cargo", gate, opts) == 0
+			and os.execv("cargo", { "test", "--locked" }, starter) == 0
+			and os.execv("cargo", drawn and { "gate", "my-shell" } or { "gate" }, starter) == 0
 	end)
 
 target("greeter")
