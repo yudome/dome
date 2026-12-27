@@ -215,6 +215,7 @@ pub const App = struct {
         } else |_| {}
         if (macos) {
             macwin.setup(window);
+            if (!driving) macwin.presentInit(window);
             self.titlebar = macwin.titlebarHeight(window);
             if (!driving) macwin.trackMouse(window);
             _ = c.SDL_AddEventWatch(watch, self);
@@ -794,6 +795,8 @@ pub const App = struct {
         if (self.driving) {
             self.offscreen.ensure(pw, ph);
             self.r.target = self.offscreen.fbo;
+        } else if (macos) {
+            self.r.target = macwin.target(pw, ph);
         }
         c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.r.target);
         c.glViewport(0, 0, pw, ph);
@@ -833,7 +836,7 @@ pub const App = struct {
             }
         }
         self.r.flush();
-        if (!self.driving) _ = c.SDL_GL_SwapWindow(self.window);
+        if (self.driving) {} else if (macos) macwin.present() else _ = c.SDL_GL_SwapWindow(self.window);
         self.mp.swapped();
     }
 

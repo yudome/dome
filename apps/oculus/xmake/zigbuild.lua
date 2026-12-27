@@ -63,7 +63,7 @@ local function pkg_flags()
 		table.insert(libs, "-l" .. mod[2])
 	end
 	if os.host() == "macosx" then
-		table.join2(libs, { "-lobjc", "-framework", "Cocoa", "-framework", "MediaPlayer", "-framework", "OpenGL", "-framework", "CoreText", "-framework", "CoreFoundation" })
+		table.join2(libs, { "-lobjc", "-framework", "Cocoa", "-framework", "MediaPlayer", "-framework", "OpenGL", "-framework", "CoreText", "-framework", "CoreFoundation", "-framework", "IOSurface", "-framework", "QuartzCore" })
 	end
 	return libs, incs
 end

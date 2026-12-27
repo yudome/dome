@@ -81,6 +81,13 @@ pub const Player = struct {
         const opts = [_][2][*:0]const u8{
             .{ "vo", "libmpv" },
             .{ "profile", "fast" },
+            .{ "demuxer-max-back-bytes", "8MiB" },
+            .{ "load-stats-overlay", "no" },
+            .{ "load-console", "no" },
+            .{ "load-select", "no" },
+            .{ "load-positioning", "no" },
+            .{ "load-commands", "no" },
+            .{ "load-context-menu", "no" },
             .{ "hwdec", "auto-safe" },
             .{ "keep-open", "yes" },
             .{ "idle", "yes" },
