@@ -17,7 +17,7 @@ config/zsh/.zsh_history
 /config/kconf_updaterc
 /config/kconf_updaterc
 *[Pp][Ll][Aa][Nn]*
-.claude/
+/.claude/
 /HANDOFF-*.md
 __pycache__/
 *.pyc

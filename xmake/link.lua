@@ -35,6 +35,9 @@ function run(root)
 	end
 	link_one(mimeapps, path.join(home, ".local", "share", "applications", "hyprland-mimeapps.list"))
 	link_one(path.join(root, "hypr"), path.join(home, ".config", "hypr"))
+	if os.isdir(path.join(root, ".git")) then
+		os.execv("git", { "-C", root, "config", "core.hooksPath", ".githooks" })
+	end
 	for _, unit in ipairs({ "yudaemond.service", "yudae-plugins.service", "yudae-plugins.path", "agentd.service", "agentd.socket", "lupa-server.service" }) do
 		link_one(path.join(root, "systemd", "user", unit), path.join(home, ".config", "systemd", "user", unit))
 	end
