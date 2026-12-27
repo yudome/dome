@@ -17,13 +17,13 @@
     },
     {
       "do": "exec",
-      "cmd": "echo user:vmpass | sudo chpasswd && ~/dotfiles/build/bin/yudaemond plugin load ascii-torus >/dev/null && ~/dotfiles/build/bin/yudaemond call wallpaper apply '{\"path\":\"plugin:ascii-torus\"}'",
+      "cmd": "echo user:vmpass | sudo chpasswd && ~/dotfiles/target/bin/daemon/yudaemond plugin load ascii-torus >/dev/null && ~/dotfiles/target/bin/daemon/yudaemond call wallpaper apply '{\"path\":\"plugin:ascii-torus\"}'",
       "code": 0,
       "timeout": 120000
     },
     {
       "do": "wait",
-      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"clients\":[1-9]'",
+      "until": "exec:~/dotfiles/target/bin/daemon/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"clients\":[1-9]'",
       "timeout": 20000
     },
     {
@@ -35,12 +35,12 @@
     },
     {
       "do": "wait",
-      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"settled\"'",
+      "until": "exec:~/dotfiles/target/bin/daemon/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"settled\"'",
       "timeout": 20000
     },
     {
       "do": "exec",
-      "cmd": "ps -o stat= -C luajit | grep -q T && ~/dotfiles/build/bin/yudaemond --json call wallpaper stats | grep -q '\"paused\":true'",
+      "cmd": "ps -o stat= -C luajit | grep -q T && ~/dotfiles/target/bin/daemon/yudaemond --json call wallpaper stats | grep -q '\"paused\":true'",
       "code": 0
     },
     {
@@ -48,7 +48,7 @@
     },
     {
       "do": "exec",
-      "cmd": "~/dotfiles/build/bin/yudaemond lock",
+      "cmd": "~/dotfiles/target/bin/daemon/yudaemond lock",
       "code": 0
     },
     {
@@ -58,7 +58,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"locked\",.*\"clients\":[2-9]'",
+      "until": "exec:~/dotfiles/target/bin/daemon/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"locked\",.*\"clients\":[2-9]'",
       "timeout": 20000
     },
     {
@@ -88,7 +88,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:~/dotfiles/build/bin/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"settled\"'",
+      "until": "exec:~/dotfiles/target/bin/daemon/yudaemond --json state | grep -q '\"id\":\"ascii-torus\",.*\"state\":\"settled\"'",
       "timeout": 10000
     },
     {

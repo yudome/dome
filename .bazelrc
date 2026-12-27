@@ -1,0 +1,7 @@
+common --enable_platform_specific_config
+common --symlink_prefix=target/
+build --strip=never
+build:linux --extra_toolchains=//platforms:gnu244_toolchain
+build:release --compilation_mode=opt
+build:release --@rules_zig//zig/settings:mode=release_safe
+build:release --strip=always

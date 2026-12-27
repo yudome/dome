@@ -1,0 +1,92 @@
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "templates",
+    srcs = glob(["templates/**"]),
+)
+
+filegroup(
+    name = "plugins",
+    srcs = glob(["plugins/**"]),
+)
+
+filegroup(
+    name = "settings",
+    srcs = glob(["settings/**"]),
+)
+
+filegroup(
+    name = "hypr",
+    srcs = glob(["hypr/**"]),
+)
+
+filegroup(
+    name = "tests_hypr",
+    srcs = glob(["tests/hypr/**"]),
+)
+
+alias(
+    name = "dome",
+    actual = "//desktop/shell:shell",
+)
+
+alias(
+    name = "daemon",
+    actual = "//daemon:yudaemond",
+)
+
+filegroup(
+    name = "lupa",
+    srcs = [
+        "//agent/crates/agentd:agentd",
+        "//agent/crates/lupa:lupa-bin",
+        "//agent/crates/voice:dome-speech",
+        "//agent/crates/gate:lupa-server",
+    ],
+)
+
+alias(
+    name = "lupa-app",
+    actual = "//app:app",
+)
+
+alias(
+    name = "malta",
+    actual = "//apps/malta:mt",
+)
+
+alias(
+    name = "oculus",
+    actual = "//apps/oculus:oculus",
+)
+
+[
+    alias(
+        name = name,
+        actual = "//tools:" + name,
+    )
+    for name in [
+        "link",
+        "lint",
+        "desktop-gate",
+        "plugin",
+        "bench",
+        "wallpaper-check",
+        "doctor",
+        "dead-code",
+        "blame",
+        "vm",
+        "sim-dome",
+        "install-all",
+        "install-daemon",
+        "install-dome",
+        "install-lupa",
+        "install-lupa-app",
+        "install-lupa-cursors",
+        "install-lupa-speech",
+        "install-malta",
+        "install-oculus",
+        "install-fsd",
+        "install-greeter",
+    ]
+]

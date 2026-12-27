@@ -1,0 +1,62 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@crates//kit:data.bzl", "aliases", "all_crate_deps")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["theme.toml"])
+
+filegroup(
+    name = "theme_files",
+    srcs = glob([
+        "theme.toml",
+        "icons/**",
+        "effects/**",
+    ]),
+)
+
+rust_library(
+    name = "kit",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = ["default"],
+    deps = all_crate_deps(normal = True),
+    compile_data = [":theme_files"] + glob(["tests/**"]),
+)
+
+rust_library(
+    name = "kit_blame",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "kit",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = ["default", "blame"],
+    deps = all_crate_deps(normal = True),
+    compile_data = [":theme_files"] + glob(["tests/**"]),
+)
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = ["default"],
+    deps = all_crate_deps(normal = True, normal_dev = True),
+    compile_data = [":theme_files"] + glob(["tests/**"]),
+)
+
+[
+    rust_test(
+        name = name + "_test",
+        srcs = ["tests/" + name + ".rs"],
+        crate_root = "tests/" + name + ".rs",
+        edition = "2024",
+        aliases = aliases(),
+        deps = [":kit"] + all_crate_deps(normal = True, normal_dev = True),
+        compile_data = [":theme_files"] + glob(["tests/**"]),
+        data = glob(["tests/**"]),
+    )
+    for name in ["free", "launch", "lock", "moves", "primitives", "shell", "turned", "widgets"]
+]

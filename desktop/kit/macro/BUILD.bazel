@@ -1,0 +1,14 @@
+load("@rules_rs//rs:rust_proc_macro.bzl", "rust_proc_macro")
+load("@crates//kit-macro:data.bzl", "aliases", "all_crate_deps", "crate_data")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_proc_macro(
+    name = "macro",
+    crate_name = "kit_macro",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True),
+)

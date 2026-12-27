@@ -1,0 +1,39 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+load("@agent_crates//dome-voice:data.bzl", "aliases", "all_crate_deps", "crate_data")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "voice",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_name = "dome_voice",
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True),
+    compile_data = ["src/whisper.py"],
+)
+
+rust_binary(
+    name = "dome-speech",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/lib.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = [":voice"] + all_crate_deps(normal = True),
+    compile_data = ["src/whisper.py"],
+)
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True, normal_dev = True),
+    compile_data = ["src/whisper.py"],
+)

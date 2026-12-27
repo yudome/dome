@@ -34,3 +34,6 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 opt-level = "s"
+
+[patch.crates-io]
+dome-memory = { path = "../agent/crates/memory" }

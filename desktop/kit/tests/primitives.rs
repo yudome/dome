@@ -3,8 +3,17 @@ use std::path::PathBuf;
 
 const SCALES: [f32; 4] = [1.0, 1.25, 1.6, 2.0];
 
+
+fn scratch() -> std::path::PathBuf { std::env::var_os("TEST_TMPDIR").or_else(|| std::env::var_os("CARGO_TARGET_TMPDIR")).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir) }
+
 mod brand {
+
     kit::theme!("tests/brand.toml", "tests/brand-blue.toml");
+}
+
+fn asset(name: &str) -> PathBuf {
+    let local = PathBuf::from(name);
+    if local.exists() { local } else { PathBuf::from("desktop/kit").join(name) }
 }
 
 fn at_every_scale<S: 'static>(name: &str, state: impl Fn() -> S, size: (f32, f32), view: fn(&S, &mut Ui<S>) -> Node<S>, check: impl Fn(&mut Stage<S>, &Shot)) {
@@ -12,7 +21,7 @@ fn at_every_scale<S: 'static>(name: &str, state: impl Fn() -> S, size: (f32, f32
         let mut stage = Stage::new(state(), size, scale, view);
         assert_eq!(stage.overflow(), Vec::<String>::new(), "{name} at {scale}");
         let shot = stage.shot().expect("a graphics driver is needed for screenshots");
-        shot.save(&PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{scale}.png"))).unwrap();
+        shot.save(&scratch().join(format!("{name}-{scale}.png"))).unwrap();
         check(&mut stage, &shot);
     }
 }
@@ -267,7 +276,7 @@ fn input_takes_text_and_keeps_secrets() {
         let typed = stage.shot().unwrap();
         let [l, t, _, b] = area(&typed, stage.rect("frame").unwrap());
         ink(&typed, [l + 8, t + 4, l + (28.0 * shot.scale) as u32, b - 4], [0x1f; 3]);
-        typed.save(&PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("input-typed-{}.png", shot.scale))).unwrap();
+        typed.save(&scratch().join(format!("input-typed-{}.png", shot.scale))).unwrap();
         stage.key(Key::Enter);
         assert_eq!(stage.state().sent, Some(("Ann".into(), "open sesame".into())));
         assert!(stage.state().pass.is_empty());
@@ -288,12 +297,12 @@ fn a_new_theme_shows_without_a_restart() {
     assert!(near(stage.shot().unwrap().at(5, 5), [0x22, 0x88, 0xff]));
     assert_eq!(stage.rect("b").unwrap()[3], 40.0);
 
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("reload");
+    let dir = scratch().join("reload");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy("tests/bolt.svg", dir.join("bolt.svg")).unwrap();
-    std::fs::copy("tests/print.wgsl", dir.join("print.wgsl")).unwrap();
+    std::fs::copy(asset("tests/bolt.svg"), dir.join("bolt.svg")).unwrap();
+    std::fs::copy(asset("tests/print.wgsl"), dir.join("print.wgsl")).unwrap();
     let file = dir.join("theme.toml");
-    std::fs::write(&file, std::fs::read_to_string("tests/brand.toml").unwrap().replace("#ff8800", "#00ff00")).unwrap();
+    std::fs::write(&file, std::fs::read_to_string(asset("tests/brand.toml")).unwrap().replace("#ff8800", "#00ff00")).unwrap();
     kit::theme::reload(&file).unwrap();
     stage.redraw();
     assert!(near(stage.shot().unwrap().at(5, 5), [0, 0xff, 0]));
@@ -391,7 +400,7 @@ fn a_new_field_leaves_the_keys_where_they_are() {
 
 #[test]
 fn plain_words_and_icons_follow_the_theme() {
-    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("light.toml");
+    let file = scratch().join("light.toml");
     std::fs::write(&file, "name = \"light\"\n[color]\nbackground = \"#ffffff\"\ntext = \"#0000ff\"").unwrap();
     kit::theme::reload(&file).unwrap();
     let mut s = Stage::new((), (80.0, 40.0), 2.0, |_: &(), _: &mut Ui<()>| page(Box::row().child(Text::new("HH").key("text")).child(Icon::new(kit::icon::CHECK).key("icon"))));

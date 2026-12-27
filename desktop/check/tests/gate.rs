@@ -3,17 +3,35 @@ use std::{path::{Path, PathBuf}, process::Command, sync::{Mutex, OnceLock}};
 
 const LIMITS: Limits = Limits { idle_draws: 0, frame_ms: 30.0, ram_mb: 300.0 };
 
-fn seeded(name: &str) -> Vec<Problem> { code(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seeded").join(name)).unwrap() }
+fn check_root() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap();
+    if cwd.join("tests/seeded").is_dir() { return cwd }
+    if cwd.join("desktop/check/tests/seeded").is_dir() { return cwd.join("desktop/check") }
+    cwd
+}
+
+fn seeded(name: &str) -> Vec<Problem> { code(&check_root().join("tests/seeded").join(name)).unwrap() }
 
 fn seen(name: &str) -> Vec<(Rule, String, usize)> { seeded(name).into_iter().map(|p| (p.rule, p.at, p.line)).collect() }
 
 fn at(rule: Rule, at: &str, line: usize) -> (Rule, String, usize) { (rule, at.into(), line) }
 
 fn example(name: &str) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap();
+    for base in [cwd.clone(), cwd.join("desktop/check"), cwd.join("_main/desktop/check")] {
+        let candidate = base.join(name);
+        if candidate.is_file() { return candidate }
+    }
+    if let Ok(base) = std::env::var("DOME_EXAMPLES") {
+        let candidate = PathBuf::from(base).join(name);
+        if candidate.is_file() { return candidate }
+    }
     static BUILT: OnceLock<bool> = OnceLock::new();
-    let build = || Command::new(env!("CARGO")).current_dir(env!("CARGO_MANIFEST_DIR")).env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap().canonicalize().unwrap()).args(["build", "--quiet", "--locked", "--examples"]).args((!cfg!(debug_assertions)).then_some("--release")).status().is_ok_and(|s| s.success());
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").map(PathBuf::from).unwrap_or_else(|_| check_root());
+    let target = manifest.parent().unwrap().join("target");
+    let build = || Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())).current_dir(&manifest).env("CARGO_TARGET_DIR", &target).args(["build", "--quiet", "--locked", "--examples"]).args((!cfg!(debug_assertions)).then_some("--release")).status().is_ok_and(|s| s.success());
     assert!(BUILT.get_or_init(build));
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name(if cfg!(debug_assertions) { "debug" } else { "release" }).join("examples");
+    let folder = target.join(if cfg!(debug_assertions) { "debug" } else { "release" }).join("examples");
     folder.join(name)
 }
 

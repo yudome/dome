@@ -10,7 +10,7 @@ case "${1:-}" in
 	restart)
 		pkill -x dome-shell 2>/dev/null || true
 		sleep 0.4
-		setsid "$ROOT/build/bin/dome-shell" >>/tmp/dome-shell.log 2>&1 &
+		setsid "$ROOT/target/bin/desktop/shell/dome-shell" >>/tmp/dome-shell.log 2>&1 &
 		;;
 	wait)
 		for _ in $(seq 1 80); do

@@ -1,0 +1,45 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+load("@agent_crates//lupa-server:data.bzl", "aliases", "all_crate_deps", "crate_data")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "gate",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_name = "lupa_server",
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True),
+)
+
+rust_binary(
+    name = "lupa-server",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/lib.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = [":gate"] + all_crate_deps(normal = True),
+)
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "gate_test",
+    srcs = ["tests/gate.rs"],
+    crate_root = "tests/gate.rs",
+    edition = "2024",
+    aliases = aliases(),
+    deps = [":gate"] + all_crate_deps(normal = True, normal_dev = True),
+)

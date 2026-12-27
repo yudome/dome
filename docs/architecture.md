@@ -1,6 +1,6 @@
 # Architecture
 
-TLDR: one repo, split by what a thing is. xmake is the single entry point. `vm` runs disposable KVM machines for real-session tests. One IPC door for commands.
+TLDR: one repo, split by what a thing is. Bazel is the single entry point. `vm` runs disposable KVM machines for real-session tests. One IPC door for commands.
 
 ## Layout
 
@@ -25,11 +25,11 @@ dotfiles/
   lockscreen/        the session wrapper and the Hyprland config of the greeter
   daemon/            yudaemond (Zig); src/providers/<feature>/
   systemd/           user units and the root fsd helper units
-  vm/                mkosi/ guest image, images (overlays), net (per-VM netns), scenarios; xmake vm, bench and doctor
+  vm/                mkosi/ guest image, images (overlays), net (per-VM netns), scenarios; bazel run vm, bench and doctor
   docs/              reference: how the system is shaped
   .agents/skills/    task guides: how to do X
-  xmake.lua + one xmake.lua per dir
-  xmake/             xmake Lua modules: checks, tasks, util
+  BUILD.bazel MODULE.bazel .bazelrc .bazelversion
+  tools/             Bazel rules, task scripts and the bazel launcher
   PLANS.md AGENTS.md README.md
 ```
 
@@ -39,11 +39,11 @@ dotfiles/
 - Settings, caches and persisted state live in `$XDG_STATE_HOME/yudae` and `$XDG_CACHE_HOME/yudae`, never in the repo, which VMs mount read-only. `daemon/src/lib/sys/paths.zig` is the way to reach them.
 - `config/` has no code. Anything with logic leaves it.
 - `AGENTS.md` is an index. Procedure goes in `.agents/skills/`, reference in `docs/`.
-- Only `xmake link` writes into `~/.config`. It refuses to overwrite a real file and prints what it would replace.
+- Only `bazel run link` writes into `~/.config`. It refuses to overwrite a real file and prints what it would replace.
 - The shell and greeter are one program, `dome-shell`, never started from `~/.config`.
 - The lock lives in the shell process (`desktop/shell/src/lock.rs`) and uses Hyprland's session lock, so a crash leaves the screen locked and the next start locks again. It checks the password itself through PAM (`pam.rs`) and works with the daemon down, from the profile and settings it last saw. The daemon's `lockscreen` provider watches idle time (`lib/desktop/idle.zig`, `lockAfterMinutes`, `lockSleepAfterMinutes`, held off by caffeine), logind `Lock` and sleep, publishes `locked` and the profile, keeps the `yudae-locked-<instance>` flag in `$XDG_RUNTIME_DIR`, and takes `lock`, `unlock` and `power` (`suspend`, `reboot`, `poweroff` only) commands. There is no lock script and no lock shortcut.
 - Boot logs straight in: greetd's `initial_session` starts Hyprland as the user with `YUDAE_LOCK_AT_START=1`, and the shell locks once on its first start in that Hyprland, before it even reaches the daemon (a `yudae-started-<instance>` marker in `$XDG_RUNTIME_DIR` keeps reloads from locking again). Unlocking is the login, so there is no second compositor and no black screen. The greeter only shows after a logout.
-- The greeter is `dome-shell greeter`, run by greetd inside a minimal Hyprland (`lockscreen/hypr/greeter.lua`, which takes `hypr/config/{monitors,envs,input}.lua` from the repo) and installed with `sudo xmake install greeter` from the repo it should run from. It runs `build/bin/dome-shell` (`DOME_SHELL` overrides the path). It draws the same card as the lock plus a user cell next to the power cells; it swaps the card for a menu with a back arrow, the user row and the session row. Tab steps the session, Up and Down the user, Escape closes the menu. Users (`/etc/passwd`) and sessions (`/usr/share/wayland-sessions`) come from the profile the daemon writes; the chosen one starts through `lockscreen/session`, which sends its output to `~/.local/state/session.log`.
+- The greeter is `dome-shell greeter`, run by greetd inside a minimal Hyprland (`lockscreen/hypr/greeter.lua`, which takes `hypr/config/{monitors,envs,input}.lua` from the repo) and installed with `bazel install greeter` from the repo it should run from. It runs `target/bin/desktop/shell/dome-shell` (`DOME_SHELL` overrides the path). It draws the same card as the lock plus a user cell next to the power cells; it swaps the card for a menu with a back arrow, the user row and the session row. Tab steps the session, Up and Down the user, Escape closes the menu. Users (`/etc/passwd`) and sessions (`/usr/share/wayland-sessions`) come from the profile the daemon writes; the chosen one starts through `lockscreen/session`, which sends its output to `~/.local/state/session.log`.
 - Lock and greeter play their wallpaper on every show: a video plays and settles on its still frame through `film.rs`, which shares the daemon's decoder and settle curve (`daemon/src/c/video.c`, `settle.c`). `lockWallpaper` and `greeterWallpaper` pick `desktop`, `lock` or a path. The daemon writes the choice, the still pick, preview frames and a greeter-readable copy of the media to `/var/tmp/yudae-lockscreen/<machine-id>/profile.json`, one folder per machine.
 - Terminal wallpapers (`wallpaper` plugins) split differently: yudaemond runs the program and owns the grid, the shell draws it. `desktop/shell/src/wall.rs` draws the grid with bloom on a surface per screen above wallrender's background surface, and the lock uses the same code with the live stream; the greeter shows the grid snapshot from the profile. wallrender is paused while a terminal wallpaper is active. Image and video wallpapers do not touch any of it.
 - After `lockIdleSeconds` without input only the wallpaper shows; moving the mouse or a key brings the controls back. An idle lock starts that way.
@@ -54,41 +54,43 @@ dotfiles/
 - Only `desktop/kit` uses Rune. The shell is built from kit parts; a missing part goes into the kit.
 - `kit`, `source` and `run` know nothing of `yudaemond`; `desktop/shell` does.
 - Colors, sizes, spaces and times are tokens from `desktop/shell/theme.toml`, filled from the settings by `look.rs`.
-- `cargo gate` (`xmake lint`, `xmake test desktop/cargo`) enforces this; the look is described in `docs/design-system.md`.
+- `bazel run lint` (the `desktop/check` rules) enforces this; the look is described in `docs/design-system.md`.
 
-## xmake
+## Bazel
 
-xmake orchestrates, it does not replace the real builders.
+Bazel orchestrates, it does not replace the real builders.
 
 | task | does |
 | --- | --- |
-| `xmake` | daemon, launcher index, `dome-shell` |
-| `xmake install` | daemon into `~/.local/bin`, the `yudae` link, and the native pieces, then `yudae restart`; `xmake install fsd` and `xmake install greeter` ask for root first |
-| `xmake plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
-| `xmake link` | symlink `config/*`, `hypr/`, the user units, the kded6 dbus service and the icons into `$HOME` |
-| `xmake lint` | the static rules of `cargo gate` on `desktop/` |
-| `xmake test` | daemon parsers/protocol tests, plugin conformance, and every test and pixel check of the desktop |
-| `xmake test hypr-check/hypr` | load every module `hypr/hyprland.lua` requires under a stub `hl`, then check the workspace versions |
-| `xmake run sim` | quick builds of the shell and the daemon, then the shell in a window fed by a private daemon (Linux only: elsewhere `xmake f --sim-host=USER@HOST` names the machine that runs it over ssh, without one the data is made up). The daemon sees a throwaway copy of `$HOME` and none of the session's sockets. `xmake run sim shot FILE` saves a picture |
-| `xmake build oculus` / `xmake build malta` | build one standalone app in `apps/` (plain `xmake` skips both) |
-| `xmake bench` | headless daemon cold build, size, start, idle RSS and spawns, then `yudaemond bench` against `bench/baseline.json` |
-| `xmake dead-code` | list Zig declarations in `daemon/src` that nothing references; `--strict` fails on findings |
-| `xmake vm ...` | VM images and the image build bench; running VMs are `yudae vm` |
-| `xmake doctor` | host and VM checks, `--json` for machines |
+| `bazel build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece |
+| `bazel install` | daemon into `~/.local/bin`, the `yudae` link, shell, agent binaries, Lupa app and cursors, then `yudae restart`; `bazel install fsd` and `bazel install greeter` build as the user, then ask for root themselves |
+| `bazel run plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
+| `bazel run link` | symlink `config/*`, `hypr/`, the user units, the kded6 dbus service and the icons into `$HOME` |
+| `bazel run lint` | the static rules of `desktop/check` on `desktop/` |
+| `bazel run desktop-gate` | the static rules plus the measured frame, idle and RAM budgets of `desktop/examples`, `dome-shell` and the starter when `DESKTOP_DRAWN` is not `0` |
+| `bazel test //...` | every test: daemon parsers/protocol, plugin conformance, desktop, agent, app and the standalone apps |
+| `bazel test //tools:hypr_check` | load every module `hypr/hyprland.lua` requires under a stub `hl`, then check the workspace versions |
+| `bazel sim dome` | quick builds of the shell and the daemon, then the shell in a window fed by a private daemon (Linux only: elsewhere `DOME_SIM_HOST=USER@HOST` names the machine that runs it over ssh, without one the data is made up). The daemon sees a throwaway copy of `$HOME` and none of the session's sockets. `bazel sim dome shot FILE` saves a picture |
+| `bazel run bench` | headless daemon cold build, size, start, idle RSS and spawns, then `yudaemond bench` against `bench/baseline.json` |
+| `bazel run dead-code` | list Zig declarations in `daemon/src` that nothing references; `bazel run dead-code -- --strict` fails on findings |
+| `bazel run vm -- ...` | VM images and the image build bench; running VMs are `yudae vm` |
+| `bazel run doctor` | host and VM checks, `bazel run doctor -- --json` for machines |
+| `bazel run blame -- [mem\|cpu] [surface]` | rank shell surfaces by memory or CPU above idle |
+| `bazel run wallpaper-check -- [all\|daemon\|images\|video\|controls\|fullscreen\|still\|outputs]` | check the wallpaper renderer on the live session |
 
-`xmake` drives Zig directly for the daemon, the launcher index and the cover tool, and the system `make` for hypr plugins. The build time, binary size and cache size go to `.bench/build.jsonl` in `after_build`, and the daemon cache is pruned over `YUDA_BUILD_CACHE_MB` (300). `xmake f --headless=y` builds `yudaemond-headless`, the minimal control-plane daemon that carries the performance gates.
+`tools/bazel` is the wrapper: it turns `bazel sim X args` and `bazel install X args` into `bazel run //:sim-X -- args` and `bazel run //:install-X -- args`, keeps the shared `cache/` linked to `~/.cache/dome` with a 40 GB disk cache cap, and runs the Bazel server in `bazel.slice` (CPU weight 20, memory 60%, swap 4 GB). `sim` and VM processes leave the slice through `systemd-run --scope --slice=app.slice`.
 
-There is no wrapper: `/usr/bin/xmake` runs the real thing. The daemon runs `qemu-system-x86_64` from `PATH`. `YUDAE_QEMU` overrides it.
+Bazel 9.4.0 runs through bazelisk, with `rules_zig` 0.18 and Zig 0.17.1 for the Zig pieces, `rules_rs` for the Rust pieces and Python 3 for the task scripts. `target/` is per worktree; `cache/` is shared by every worktree and capped at 40 GB. `@sys` copies the system headers needed by Bazel's C/C++ rules and passes includes and libraries to Zig and Rust; `@deps` pins the downloaded Zig C sources and Wayland protocols, and `@index_src` seeds the hermetic launcher index. `bazel build --config=release` builds the optimized binaries used by `bazel install`.
+
+The daemon runs `qemu-system-x86_64` from `PATH`. `YUDAE_QEMU` overrides it.
 
 ## Build caches
 
-Run `xmake` normally. The daemon build hashes project sources, generated dependencies, build recipes, Zig version, command arguments and output files. A match skips Zig. A miss refreshes Zig's local parsed sources so that an edit with the same timestamp and size is still compiled. The desktop and headless builds have separate caches. The launcher and pump targets keep their existing build rules.
+Run `bazel` normally. Outputs live in `target/` (gitignored) and the disk/repository cache lives in `cache/`, shared by all worktrees and capped at 40 GB by `cache/bazelrc`. Rules are hermetic: inputs, command lines and tool versions are action keys, so an edited source with the same timestamp and size is still rebuilt.
 
-- After changing system headers, libraries or the compiler in place, force a rebuild with `xmake build -r yudaemond`. System files outside the project are not hashed.
-- `YUDA_FAST_BUILD=0` disables the daemon shortcut. `YUDA_ZIG_SERIAL=0` allows parallel Zig code generation. The daemon defaults to `-j1` for repeatable output.
-- `YUDA_BUILD_CACHE_MB` defaults to 300 MiB per local Zig cache. A successful compile over budget drops local compiler intermediates and keeps the validated build record.
-- `xmake build agent-dev` is an opt-in debug build of `agent/`; plain `xmake` builds only the release. `xmake test` runs the agent tests without the release build first.
-- The Rust dev targets run Cargo with incremental compilation and limited debug information by default. Cargo handles crate freshness. Override with `CARGO_INCREMENTAL` or `CARGO_PROFILE_DEV_DEBUG`. Use Cargo with build-dir support to keep intermediates in `build/cargo-cache/<name>` and binaries in `build/rust/<name>/debug`.
-- `YUDA_RUST_CACHE_MB` defaults to 4096 MiB per Rust workspace. After success, an over-budget build drops incremental state first, then the dedicated intermediate directory if still over budget. The next build may need to compile dependencies again. The limits exclude final outputs and global tool caches. Set either limit to 0 to disable its cleanup.
-
-Run `bash tests/build-cache.sh` for isolated cache checks. It requires Xmake, Zig, Cargo and the daemon link libraries.
+- `target/bin/...` is the symlink prefix for built binaries used by scripts, VM scenarios and tests; `bazel run` and the launcher rewrite `target/bin` after configuration changes.
+- After changing system headers, libraries or the compiler in place, clear the copied system repository with `bazel clean --expunge` and rebuild.
+- `bazel build --config=release` selects the optimized Rust profile, Zig `ReleaseSafe` and stripped Zig binaries; debug builds (including `bazel sim dome`) use the default fastbuild profile and keep symbols.
+- `tools/bazel` gives Zig a persistent `cache/zig-cache` writable inside the Linux sandbox, and the daemon test target uses Zig's faster self-hosted backend (`-fno-llvm`).
+- `bazel test //...` runs every test target. Single pieces: `bazel test //daemon:daemon-tests`, `bazel test //tools:plugin_check`, `bazel test //tools:hypr_check`, `bazel test //agent/...`, `bazel test //desktop/...`, `bazel test //app/...`, `bazel test //apps/...`.
+- `cache/` and `target/` are ignored by git. The launcher cache is capped at 40 GB with `--experimental_disk_cache_gc_max_size=40G`; the per-worktree `target/` is removed with `bazel clean`.

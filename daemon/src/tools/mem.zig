@@ -487,7 +487,7 @@ fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 		try showGrowth(w, r.keptPssGrowth);
 		try w.writeAll("\n");
 	}
-	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'xmake blame mem {s}' to check for cache warmup.\n", .{rows[0].surface});
+	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'bazel run blame -- mem {s}' to check for cache warmup.\n", .{rows[0].surface});
 	std.mem.sort(Blame, rows, {}, struct {
 		fn more(_: void, a: Blame, b: Blame) bool {
 			return a.openRssKb > b.openRssKb;

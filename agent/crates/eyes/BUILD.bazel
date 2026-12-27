@@ -1,0 +1,36 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+load("@agent_crates//dome-eyes:data.bzl", "aliases", "all_crate_deps", "crate_data")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "eyes",
+    crate_name = "dome_eyes",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []) + ["onnx"],
+    deps = all_crate_deps(normal = True) + ["@agent_crates//ort", "@agent_crates//ndarray"],
+)
+
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "onnx_test",
+    srcs = ["tests/onnx.rs"],
+    crate_root = "tests/onnx.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = ["onnx"],
+    deps = [":eyes"] + all_crate_deps(normal = True, normal_dev = True),
+)
