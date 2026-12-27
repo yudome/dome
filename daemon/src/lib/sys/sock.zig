@@ -150,6 +150,7 @@ pub fn connectVsock(cid: u32, port: u32, buffer: []u8) !Connection {
 	if (failed(result)) return error.SocketFailed;
 
 	const fd: i32 = @intCast(result);
+	errdefer _ = linux.close(fd);
 	var address: linux.sockaddr.vm = .{ .port = port, .cid = cid, .flags = 0 };
 
 	if (failed(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.vm)))) return error.ConnectFailed;
@@ -272,4 +273,15 @@ test "line framing joins a compacted prefix to the next read" {
 	try std.testing.expectEqualStrings("old", (try connection.readLine()).?);
 	try std.testing.expectEqualStrings("prefix", (try connection.readLine()).?);
 	try std.testing.expectEqualStrings("x", (try connection.readLine()).?);
+}
+
+test "a refused vsock connection gives its descriptor back" {
+	const probe = linux.socket(linux.AF.VSOCK, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+	if (failed(probe)) return error.SkipZigTest;
+	_ = linux.close(@intCast(probe));
+	var buffer: [16]u8 = undefined;
+	if (connectVsock(1, 4294967290, &buffer)) |connection| connection.close() else |_| {}
+	const after = linux.socket(linux.AF.VSOCK, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+	defer _ = linux.close(@intCast(after));
+	try std.testing.expectEqual(probe, after);
 }

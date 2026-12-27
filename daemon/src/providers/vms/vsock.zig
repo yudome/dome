@@ -40,8 +40,8 @@ fn replyLines(target: Target) usize {
 
 pub fn state(io: Io, allocator: Allocator, target: Target) ![]u8 {
 	_ = io;
-	const buffer = try allocator.alloc(u8, 4 * 1024 * 1024);
-	defer allocator.free(buffer);
+	const buffer = try std.heap.smp_allocator.alloc(u8, 4 * 1024 * 1024);
+	defer std.heap.smp_allocator.free(buffer);
 
 	var connection = try connect(target, buffer);
 	defer connection.close();
@@ -59,8 +59,8 @@ pub fn state(io: Io, allocator: Allocator, target: Target) ![]u8 {
 
 pub fn exec(io: Io, allocator: Allocator, target: Target, argv: []const []const u8) !Result {
 	_ = io;
-	const buffer = try allocator.alloc(u8, 32 * 1024 * 1024);
-	defer allocator.free(buffer);
+	const buffer = try std.heap.smp_allocator.alloc(u8, 32 * 1024 * 1024);
+	defer std.heap.smp_allocator.free(buffer);
 
 	var connection = try connect(target, buffer);
 	defer connection.close();
@@ -98,4 +98,13 @@ pub fn exec(io: Io, allocator: Allocator, target: Target, argv: []const []const 
 	}
 
 	return error.NoReply;
+}
+
+test "a poll leaves no transfer buffer in the caller's arena" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const target: Target = .{ .path = "/nonexistent/yudaemond.sock" };
+	if (exec(std.testing.io, arena.allocator(), target, &.{"true"})) |_| return error.TestUnexpectedResult else |_| {}
+	if (state(std.testing.io, arena.allocator(), target)) |_| return error.TestUnexpectedResult else |_| {}
+	try std.testing.expect(arena.queryCapacity() < 1024 * 1024);
 }
