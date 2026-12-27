@@ -36,9 +36,10 @@ const help_text =
     \\  mt install --local <file>   same, spelled out
     \\  mt uninstall <name...>      remove it, wherever it came from (or: remove, rm)
     \\  mt search <words...>        search the repos, the AUR and Flathub at once
-    \\  mt update                   update repos and Flatpak, then ask about the AUR
-    \\  mt update --check           what has updates (--aur checks the AUR too)
-    \\  mt update --aur             also update the AUR, without asking
+    \\  mt update [pkg...]          update repos and Flatpak, then ask about the AUR
+    \\  mt update --check           what has updates (--with-aur includes the AUR)
+    \\  mt update --aur             update only the AUR
+    \\  mt update --with-aur        include the AUR without asking
     \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb|rpm)
     \\  mt info <name>              details about a package
     \\  mt tui                      tabs: updates, installed, search
@@ -48,9 +49,9 @@ const help_text =
     \\  -y, --yes        don't ask, assume yes
     \\  --dry-run        show what would run, change nothing
     \\  -v, --verbose    print every command mt runs
-    \\  --repo, --flatpak  update only that source
-    \\  --aur              AUR only; update: add it without asking
-    \\  --skip-review    don't offer to show AUR PKGBUILDs
+    \\  --repo, --flatpak, --aur    update only those sources
+    \\  --with-aur                  include the AUR in a regular update
+    \\  --skip-review               don't offer to show AUR PKGBUILDs
     \\
 ;
 
@@ -111,7 +112,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     result catch |e| switch (e) {
         error.BadArgs => return 2,
-        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType, error.FlatpakFailed, error.BadSignature, error.BadChecksum, error.ExpiredRelease, error.EmptyRepo, error.BadPackage => return 1,
+        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType, error.FlatpakFailed, error.BadSignature, error.BadChecksum, error.ExpiredRelease, error.EmptyRepo, error.BadPackage, error.IncompatibleLibrary => return 1,
         error.CommandFailed => {
             ui.err("a command failed (see its output above)", .{});
             return 1;

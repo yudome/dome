@@ -44,7 +44,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (eql(u8, name, "testapp") or std.mem.endsWith(u8, name, ".AppImage")) return appimage(args[1..]);
     if (eql(u8, name, "m")) {
         var argv: std.ArrayList([]const u8) = .empty;
-        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), fmt("MALTA_AUR_MIRROR={s}/mirror/", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "NO_COLOR=1", "/usr/local/bin/mt" });
+        try argv.appendSlice(gpa, &.{ "runuser", "-u", user, "--", "env", fmt("TERM={s}", .{env.get("TERM") orelse "dumb"}), "HOME=" ++ home, "PATH=" ++ home ++ "/.local/bin:/opt/stubs:/usr/local/bin:/usr/bin", fmt("MALTA_AUR_URL={s}", .{env.get("MALTA_AUR_URL") orelse ""}), fmt("MALTA_AUR_MIRROR={s}/mirror/", .{env.get("MALTA_AUR_URL") orelse ""}), "MALTA_SUDO=rootrun", "FLATPAK_STUB_STATE=" ++ home ++ "/.flatpak-stub", "FLATPAK_SYSTEM_DIR=" ++ home ++ "/.flatpak-stub/system", "NO_COLOR=1", "/usr/local/bin/mt" });
         try argv.appendSlice(gpa, args[1..]);
         return exec(argv.items);
     }
@@ -194,6 +194,7 @@ fn flatpak(args: []const []const u8) !u8 {
             if (!startsWith(u8, l, id)) return say0(fmt("error: {s} not found\n", .{id})) + 1;
             apps = fmt("{s}{s}\n", .{ apps, l[0..std.mem.lastIndexOfScalar(u8, l, '\t').?] });
             try write(apps_path, apps);
+            try flatpakDeploy(id, true);
             _ = say0(fmt("Installing {s}... done\n", .{id}));
         }
         return 0;
@@ -205,6 +206,7 @@ fn flatpak(args: []const []const u8) !u8 {
             while (it.next()) |l| if (!startsWith(u8, l, fmt("{s}\t", .{id}))) try kept.print(gpa, "{s}\n", .{l});
             apps = kept.items;
             try write(apps_path, apps);
+            try flatpakDeploy(id, false);
         }
         return 0;
     }
@@ -212,6 +214,15 @@ fn flatpak(args: []const []const u8) !u8 {
     if (eql(u8, cmd, "remote-ls")) return say0("");
     if (eql(u8, cmd, "info") or eql(u8, cmd, "remote-info")) return say0(fmt("Ref: app/{s}/x86_64/stable\n", .{p[p.len - 1]}));
     return say0(fmt("stub: unsupported {s}\n", .{cmd})) + 1;
+}
+
+fn flatpakDeploy(id: []const u8, on: bool) !void {
+    const base = env.get("FLATPAK_SYSTEM_DIR") orelse "/var/lib/flatpak";
+    const dir = fmt("{s}/app/{s}", .{ base, id });
+    if (!on) return Io.Dir.cwd().deleteTree(io, dir);
+    try Io.Dir.cwd().createDirPath(io, fmt("{s}/x86_64/stable", .{dir}));
+    Io.Dir.cwd().deleteFile(io, fmt("{s}/current", .{dir})) catch {};
+    try Io.Dir.cwd().symLink(io, "x86_64/stable", fmt("{s}/current", .{dir}), .{});
 }
 
 fn appimage(args: []const []const u8) !u8 {
@@ -510,7 +521,7 @@ fn e2e() !void {
 
     say("dry run changes nothing");
     const dry = out(&.{ "m", "-y", "--dry-run", "install", "hello-malta" });
-    check("dry run shows the pacman command", has(dry, "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/libdep-malta-1.0-1-any.pkg.tar.zst " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"));
+    checkLog("dry run shows the pacman command", has(dry, "rootrun pacman -U --needed --noconfirm " ++ home ++ "/.cache/malta/pkg/libdep-malta-1.0-1-any.pkg.tar.zst " ++ home ++ "/.cache/malta/pkg/hello-malta-1.0-1-any.pkg.tar.zst"), dry);
     check("dry run installed nothing", code(&.{ "pacman", "-Q", "hello-malta" }) != 0);
 
     say("install from the repo");
@@ -586,18 +597,42 @@ fn e2e() !void {
     check("nothing to update at first", has(out(&.{ "m", "update", "--check" }), "up to date"));
     try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.1"), "/srv/repo") });
     try must(null, &.{ "pacman", "-Sy" });
+    check("a package command refreshes the sync cache", code(&.{ "m", "list", "--names" }) == 0);
     try must(null, &.{ "curl", "-fsS", fmt("{s}/_set?name=malta-aur-lib&version=1.1-1", .{env.get("MALTA_AUR_URL").?}) });
     o = out(&.{ "m", "update", "--check" });
     check("check sees the repo update", has(o, "  hello-malta") and has(o, "1.0-1  →  1.1-1"));
     check("check leaves the AUR out unless asked", !has(o, "  malta-aur-lib"));
+    o = out(&.{ "m", "update", "--check", "--with-aur" });
+    check("check refreshes the AUR index and sees the AUR update", has(o, "  aur 1\n  malta-aur-lib") and has(o, "1.0-1  →  1.1-1"));
     o = out(&.{ "m", "update", "--check", "--aur" });
-    check("check sees the AUR update with --aur", has(o, "  aur 1\n  malta-aur-lib"));
-    _ = out(&.{ "m", "-y", "update" });
+    check("check --aur selects only the AUR", has(o, "  malta-aur-lib") and !has(o, "  hello-malta"));
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("libdep-malta", setVar(recipe("libdep-malta"), "pkgver", "1.1"), "/srv/repo") });
+    o = out(&.{ "m", "-y", "update" });
+    const list_at = std.mem.indexOf(u8, o, "  hello-malta") orelse o.len;
+    const sync_at = std.mem.indexOf(u8, o, "syncing repos") orelse 0;
+    checkLog("the update list is shown after the sync", list_at > sync_at, o);
+    checkLog("updates found after sync are in the same list", has(o, "  libdep-malta") and !has(o, "more after sync") and !has(o, "1 more after sync"), o);
+    checkLog("the summary names each source", has(o, "updated 2 pacman, 1 aur"), o);
     check("repo package updated", has(out(&.{ "pacman", "-Q", "hello-malta" }), "1.1-1"));
+    check("the update found only after sync was installed", has(out(&.{ "pacman", "-Q", "libdep-malta" }), "1.1-1"));
     check("AUR package rebuilt and updated", has(out(&.{ "pacman", "-Q", "malta-aur-lib" }), "1.1-1"));
     check("update kept it a dependency", has(out(&.{ "pacman", "-Qi", "malta-aur-lib" }), "Installed as a dependency"));
     check("flatpak update ran", has(read(home ++ "/.flatpak-stub/log"), "flatpak update -y"));
-    check("all up to date afterwards", has(out(&.{ "m", "update", "--check", "--aur" }), "up to date"));
+    check("all up to date afterwards", has(out(&.{ "m", "update", "--check", "--with-aur" }), "up to date"));
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.2"), "/srv/repo") });
+    try must(null, &.{ "pacman", "-Sy" });
+    check("a package command refreshes the sync cache after the bump", code(&.{ "m", "list", "--names" }) == 0);
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("hello-malta", setVar(recipe("hello-malta"), "pkgver", "1.3"), "/srv/repo") });
+    try must(null, &.{ "repo-add", "-q", "/srv/repo/maltatest.db.tar.gz", try buildPkg("libdep-malta", setVar(recipe("libdep-malta"), "pkgver", "1.2"), "/srv/repo") });
+    o = out(&.{ "m", "-y", "update", "hello-malta" });
+    checkLog("a post-sync version bump is shown", has(o, "1.1-1  →  1.3-1") and !has(o, "more after sync") and !has(o, "1 more after sync"), o);
+    checkLog("a named update leaves other packages alone", has(o, "updated 1 pacman; skipped 1 pacman"), o);
+    check("the bumped version was installed", has(out(&.{ "pacman", "-Q", "hello-malta" }), "1.3-1"));
+    check("the unnamed package stayed put", has(out(&.{ "pacman", "-Q", "libdep-malta" }), "1.1-1"));
+    o = out(&.{ "m", "-y", "update", "--repo" });
+    checkLog("update --repo only updates repo packages", has(o, "updated 1 pacman") and !has(o, "  aur"), o);
+    check("the remaining repo package updated", has(out(&.{ "pacman", "-Q", "libdep-malta" }), "1.2-1"));
+    check("all up to date after the bump", has(out(&.{ "m", "update", "--check", "--with-aur" }), "up to date"));
 
     say("remove from every source");
     check("removing something absent explains", has(out(&.{ "m", "-y", "remove", "not-installed-thing" }), "isn't installed"));
@@ -794,7 +829,7 @@ fn fileRepos() !void {
     o = out(&.{ "m", "repo", "sync", "filed" });
     check("an unchanged signed index skips the rebuild", has(o, "synced filed (3 packages)") and std.mem.eql(u8, before, out(&.{ "stat", "-c", "%Y %i", st })));
     o = out(&.{ "m", "repo", "remove", "filed" });
-    check("remove points to the repos file instead", has(o, "edit or delete its line there") and added("filed"));
+    check("remove points to the repos file instead", has(o, "filed comes from " ++ home ++ "/.config/malta/repos") and added("filed"));
     check("add refuses a name the repos file uses", has(out(&.{ "m", "-y", "repo", "add", "filed", "file:///srv/apt", "stable", "main", "--key", "/srv/a.asc" }), "comes from"));
     try write(list, "filed  apt  file:///srv/apt  stable main  key=b.asc\n");
     try must(null, &.{ "cp", "/srv/b.asc", home ++ "/.config/malta/b.asc" });
@@ -812,7 +847,7 @@ fn builtIn() !void {
     check("built-in repos are off with default_repos = no", !has(out(&.{ "m", "repo", "list" }), "built in"));
     try settings("# malta\ndefault_repos = yes\n");
     const o = out(&.{ "m", "repo", "list" });
-    check("default_repos = yes lists debian, ubuntu and fedora", has(o, "debian  deb  https://deb.debian.org/debian stable main") and has(o, "ubuntu  deb  http://archive.ubuntu.com/ubuntu noble main universe") and has(o, "fedora  rpm") and has(o, "built in"));
+    check("default_repos = yes lists debian, ubuntu and fedora", has(o, "debian  deb  https://deb.debian.org/debian stable main") and has(o, "ubuntu  deb  http://archive.ubuntu.com/ubuntu stonking main universe") and has(o, "fedora  rpm") and has(o, "built in"));
     check("they say they need a sync first", has(o, "not synced yet: debian, ubuntu, fedora"));
     check("remove explains how to turn them off", has(out(&.{ "m", "repo", "remove", "debian" }), "default_repos = no"));
     check("add refuses a built-in name", has(out(&.{ "m", "-y", "repo", "add", "ubuntu", "http://x.invalid", "noble", "main", "--key", "/srv/a.asc" }), "comes built in"));
@@ -1000,11 +1035,24 @@ fn distro(name: []const u8, games: []const u8, data: []const u8) void {
     check(fmt("{s}'s fortune runs and prints a fortune", .{name}), f.code == 0 and std.mem.trim(u8, f.out, " \n").len > 0);
     check(fmt("{s}'s fortune misses no shared library", .{name}), !has(out(&.{ "ldd", fortune }), "not found"));
     o = out(&.{ "m", "-y", "install", fmt("{s}/sl", .{name}) });
-    checkLog(fmt("{s} sl installed", .{name}), code(&.{ "pacman", "-Q", "sl" }) == 0, o);
-    var mixed = false;
-    for ([_][]const u8{ "debian", "ubuntu", "fedora" }) |other| mixed = mixed or (!std.mem.eql(u8, other, name) and (has(o, fmt("{s} (deb repo)", .{other})) or has(o, fmt("{s} (rpm repo)", .{other}))));
-    check(fmt("{s}'s chain takes nothing from the other distros", .{name}), !mixed);
-    check(fmt("{s}'s sl misses no shared library", .{name}), !has(out(&.{ "ldd", fmt("{s}sl", .{games}) }), "not found"));
-    _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
-    check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
+    const sl_installed = code(&.{ "pacman", "-Q", "sl" }) == 0;
+    if (eql(u8, name, "ubuntu")) {
+        checkLog("ubuntu's sl is refused because Arch's libtinfo lacks NCURSES6_TINFO_6.6.current", !sl_installed and has(o, "can't install sl") and has(o, "libtinfo.so.6") and has(o, "NCURSES6_TINFO_6.6.current") and has(o, "ncurses") and has(o, "newer than Arch") and code(&.{ "pacman", "-Q", "libncurses6" }) != 0, o);
+    } else {
+        checkLog(fmt("{s} sl installed", .{name}), sl_installed, o);
+        var mixed = false;
+        for ([_][]const u8{ "debian", "ubuntu", "fedora" }) |other| mixed = mixed or (!std.mem.eql(u8, other, name) and (has(o, fmt("{s} (deb repo)", .{other})) or has(o, fmt("{s} (rpm repo)", .{other}))));
+        check(fmt("{s}'s chain takes nothing from the other distros", .{name}), !mixed);
+        const missed = out(&.{ "ldd", fmt("{s}sl", .{games}) });
+        checkLog(fmt("{s}'s sl misses no shared library", .{name}), !has(missed, "not found"), missed);
+        const started = run(null, &.{ "env", "TERM=xterm-256color", "script", "-qec", fmt("timeout 1 {s}sl", .{games}), "/dev/null" });
+        checkLog(fmt("{s}'s sl starts (exit {d})", .{ name, started.code }), started.code == 124, started.out);
+    }
+    if (eql(u8, name, "ubuntu")) {
+        _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data });
+        check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data }));
+    } else {
+        _ = out(&.{ "m", "-y", "uninstall", "fortune-mod", data, "sl" });
+        check(fmt("{s} packages removed", .{name}), none(&.{ "fortune-mod", data, "sl" }));
+    }
 }

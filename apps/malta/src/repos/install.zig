@@ -8,10 +8,12 @@ const deb = @import("../core/deb.zig");
 const rpm = @import("../core/rpm.zig");
 const translate = @import("../translate/arch.zig");
 const pkg = @import("../translate/pkg.zig");
+const needs = @import("../translate/needs.zig");
 const tui = @import("../tui/mod.zig");
 const repo = @import("repo.zig");
 
 pub const Item = struct { rec: repo.Rec, arch_name: []const u8, dep: bool, path: []const u8 = "", result: ?pkg.Result = null };
+const Defs = struct { list: ?[]const []const u8 = null };
 
 pub const Chain = struct {
     gpa: mem.Allocator,
@@ -20,6 +22,7 @@ pub const Chain = struct {
     items: std.ArrayList(Item) = .empty,
     unmatched: std.ArrayList([]const u8) = .empty,
     from_arch: std.ArrayList([]const u8) = .empty,
+    defs: std.StringHashMapUnmanaged(Defs) = .empty,
     scope: []const u8 = "",
 
     pub fn add(self: *Chain, r: repo.Rec, dep: bool) ![]const u8 {
@@ -52,6 +55,49 @@ pub const Chain = struct {
 
     pub fn layout(self: *Chain) pkg.Layout {
         return self.arch.layout();
+    }
+
+    fn inChain(self: *const Chain, key: []const u8) bool {
+        for (self.opened) |o| {
+            const name = o.db.get(key) orelse continue;
+            for (self.items.items) |it| if (mem.eql(u8, it.rec.repo, o.repo.name) and mem.eql(u8, it.rec.name, name)) return true;
+        }
+        return false;
+    }
+
+    fn archDefs(self: *Chain, library: []const u8) !?[]const []const u8 {
+        if (self.defs.get(library)) |d| return d.list;
+        var list: ?[]const []const u8 = null;
+        const io = self.arch.src.io;
+        const path = try std.fmt.allocPrint(self.gpa, "/usr/lib/{s}", .{library});
+        if (Io.Dir.cwd().statFile(io, path, .{})) |st| {
+            if (st.size > 0 and st.size <= 64 << 20) {
+                if (Io.Dir.cwd().openFile(io, path, .{})) |f| {
+                    defer f.close(io);
+                    list = needs.definitions(io, self.gpa, f, 0, st.size) catch null;
+                } else |_| {}
+            }
+        } else |_| {}
+        try self.defs.put(self.gpa, try self.gpa.dupe(u8, library), .{ .list = list });
+        return list;
+    }
+
+    pub fn versionMismatch(self: *Chain, library: []const u8, versions: []const []const u8) !?pkg.VersionMismatch {
+        if (versions.len == 0 or library.len == 0 or mem.findScalar(u8, library, '/') != null) return null;
+        const so = try needs.soKey(self.gpa, library);
+        const norm = try needs.normLib(self.gpa, library);
+        if (self.inChain(so) or self.inChain(norm)) return null;
+        const provider = self.arch.lookup(so) orelse self.arch.lookup(norm) orelse return null;
+        const defs = (try self.archDefs(library)) orelse return null;
+        for (versions) |v| {
+            var found = false;
+            for (defs) |d| if (mem.eql(u8, d, v)) {
+                found = true;
+                break;
+            };
+            if (!found) return .{ .library = library, .version = v, .arch_package = provider };
+        }
+        return null;
     }
 
     fn note(list: *std.ArrayList([]const u8), gpa: mem.Allocator, s: []const u8) !void {
@@ -166,6 +212,11 @@ pub fn run(ctx: *const Ctx, origins: *Origins, arch: *translate.Arch, opened: []
         };
         chain.items.items[i].path = res.path;
         chain.items.items[i].result = res;
+        if (res.mismatch) |m| {
+            ui.err("can't install {s}: {s} needs {s} version {s}, which Arch's {s} doesn't provide", .{ try mem.join(ctx.arena, ", ", names.items), res.name, m.library, m.version, m.arch_package });
+            ui.dim("    the distro's build is newer than Arch's; try another repo", .{});
+            return error.IncompatibleLibrary;
+        }
         if (res.unmatched.len > 0) ui.warn("{s}: no match for {s}", .{ res.name, try mem.join(ctx.arena, ", ", res.unmatched) });
         if (res.present > 0) ui.dim("{s}: left out {d} file{s} your system already has", .{ res.name, res.present, if (res.present == 1) "" else "s" });
         if (res.skipped_scripts.len > 0) ui.warn("{s}: skipped scripts that need an interpreter Arch can't run: {s}", .{ res.name, try mem.join(ctx.arena, ", ", res.skipped_scripts) });

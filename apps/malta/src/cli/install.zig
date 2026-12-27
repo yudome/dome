@@ -317,6 +317,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         try w.reloadLocal();
         try installAdded(ctx, &w, opened, added.items);
     }
+    if (!ctx.dry_run) try w.reloadLocal();
 }
 
 fn installAdded(ctx: *const Ctx, w: *World, opened: []const repos.Opened, targets: []const repos.Rec) !void {
@@ -534,74 +535,121 @@ fn markDeps(ctx: *const Ctx, plan: []const Planned, upto: usize) void {
 
 const chunk_min = 8;
 
+const Kept = struct { path: []const u8, dir: []const u8, mark: usize, sig: bool };
+
+pub const Download = struct {
+    dir: []const u8,
+    paths: [][]const u8,
+    marks: []std.atomic.Value(bool),
+    groups: std.ArrayList(Group) = .empty,
+    dls: std.ArrayList(tui.Dl) = .empty,
+    fetched: std.ArrayList([]const u8) = .empty,
+    kept: std.ArrayList(Kept) = .empty,
+    job_total: usize = 0,
+    track: mirrors.Tracker = .{},
+    group: Io.Group = .init,
+    running: bool = false,
+
+    pub fn plan(ctx: *const Ctx, rows: []const Planned) !?Download {
+        if (rows.len == 0) return null;
+        var d: Download = .{
+            .dir = try ctx.path("{s}/pkg", .{ctx.cache_dir}),
+            .paths = try ctx.arena.alloc([]const u8, rows.len),
+            .marks = try ctx.arena.alloc(std.atomic.Value(bool), rows.len),
+        };
+        for (d.marks) |*m| m.* = .init(false);
+        d.track = .{ .marks = d.marks };
+        for (rows, 0..) |pkg, i| {
+            if (pkg.file.len == 0 or std.mem.findScalar(u8, pkg.file, '/') != null) return null;
+            const m = pacmanconf.mirror(ctx.io, ctx.arena, ctx.pacman_conf, pkg.repo) orelse return null;
+            const cached = try ctx.path("{s}/{s}", .{ m.cache_dir, pkg.file });
+            if (Io.Dir.cwd().access(ctx.io, try ctx.path("{s}{s}", .{ cached, if (m.sig_required) ".sig" else "" }), .{})) {
+                d.marks[i].store(true, .release);
+                d.paths[i] = cached;
+                try d.dls.append(ctx.arena, .{ .name = pkg.name, .path = cached, .size = pkg.size });
+                continue;
+            } else |_| {}
+            const g = for (d.groups.items) |*g| {
+                if (std.mem.eql(u8, g.repo, pkg.repo)) break g;
+            } else blk: {
+                try d.groups.append(ctx.arena, .{
+                    .repo = pkg.repo,
+                    .scores = try ctx.path("{s}/mirrors-{s}", .{ ctx.state_dir, pkg.repo }),
+                    .servers = m.servers,
+                });
+                break :blk &d.groups.items[d.groups.items.len - 1];
+            };
+            const out = try ctx.path("{s}/{s}", .{ d.dir, pkg.file });
+            try g.jobs.append(ctx.arena, .{ .path = pkg.file, .out = out, .sig = m.sig_required, .size = pkg.size, .mark = i });
+            try d.dls.append(ctx.arena, .{ .name = pkg.name, .path = out, .size = pkg.size });
+            try d.fetched.append(ctx.arena, out);
+            try d.kept.append(ctx.arena, .{ .path = out, .dir = m.cache_dir, .mark = i, .sig = m.sig_required });
+            d.paths[i] = out;
+            if (m.sig_required) {
+                const sig = try ctx.path("{s}.sig", .{out});
+                try d.fetched.append(ctx.arena, sig);
+                try d.kept.append(ctx.arena, .{ .path = sig, .dir = m.cache_dir, .mark = i, .sig = true });
+            }
+        }
+        return d;
+    }
+
+    pub fn start(self: *Download, ctx: *const Ctx) !void {
+        for (self.groups.items) |g| self.job_total += g.jobs.items.len;
+        if (self.job_total == 0) return;
+        try Io.Dir.cwd().createDirPath(ctx.io, self.dir);
+        if (ctx.dry_run) {
+            for (self.groups.items) |g| try ctx.run(try mirrors.argv(ctx.arena, g.servers[0], g.jobs.items));
+            return;
+        }
+        for (self.groups.items) |*g| self.group.async(ctx.io, fetchGroup, .{ ctx, g, &self.track });
+        self.running = true;
+    }
+
+    pub fn finished(self: *const Download) bool {
+        return !self.running or self.track.finished.load(.acquire) == self.groups.items.len;
+    }
+
+    pub fn wait(self: *Download, ctx: *const Ctx) bool {
+        if (self.running) self.group.await(ctx.io) catch {};
+        var ok = true;
+        for (self.groups.items) |g| ok = ok and g.ok;
+        return ok;
+    }
+
+    pub fn copyToCache(self: *const Download, ctx: *const Ctx, which: Which) void {
+        var cp: std.ArrayList([]const u8) = .empty;
+        var dir: []const u8 = "";
+        cp.appendSlice(ctx.arena, &.{ "cp", "-f", "--" }) catch return;
+        for (self.kept.items) |k| {
+            if (which == .signed and !k.sig) continue;
+            if (!ctx.dry_run and !self.marks[k.mark].load(.acquire)) continue;
+            cp.append(ctx.arena, k.path) catch return;
+            dir = k.dir;
+        }
+        if (dir.len == 0) return;
+        cp.append(ctx.arena, dir) catch return;
+        ctx.runRoot(cp.items) catch {};
+    }
+};
+
+pub const Which = enum { signed, all };
+
 fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8, plan: []const Planned, p: *tui.Progress) !bool {
     if (plan.len == 0) return false;
     for (names) |n| _ = w.sync.get(n) orelse return false;
-    const dir = try ctx.path("{s}/pkg", .{ctx.cache_dir});
-    var targets: std.ArrayList([]const u8) = .empty;
-    var fetched: std.ArrayList([]const u8) = .empty;
-    var keep: std.ArrayList([]const u8) = .empty;
-    var groups: std.ArrayList(Group) = .empty;
-    var dls: std.ArrayList(tui.Dl) = .empty;
+    var d = try Download.plan(ctx, plan) orelse return false;
+    defer for (d.fetched.items) |file| Io.Dir.cwd().deleteFile(ctx.io, file) catch {};
     var deps: std.ArrayList([]const u8) = .empty;
-    var cache_dir: []const u8 = "";
-    const marks = try ctx.arena.alloc(std.atomic.Value(bool), plan.len);
-    for (marks) |*m| m.* = .init(false);
-    for (plan, 0..) |pkg, pi| {
-        if (pkg.file.len == 0 or std.mem.findScalar(u8, pkg.file, '/') != null) return false;
-        if (pkg.dep) try deps.append(ctx.arena, pkg.name);
-        const m = pacmanconf.mirror(ctx.io, ctx.arena, ctx.pacman_conf, pkg.repo) orelse return false;
-        const cached = try ctx.path("{s}/{s}", .{ m.cache_dir, pkg.file });
-        if (Io.Dir.cwd().access(ctx.io, try ctx.path("{s}{s}", .{ cached, if (m.sig_required) ".sig" else "" }), .{})) {
-            marks[pi].store(true, .release);
-            try targets.append(ctx.arena, cached);
-            try dls.append(ctx.arena, .{ .name = pkg.name, .path = cached, .size = pkg.size });
-            continue;
-        } else |_| {}
-        const g = for (groups.items) |*g| {
-            if (std.mem.eql(u8, g.repo, pkg.repo)) break g;
-        } else blk: {
-            try groups.append(ctx.arena, .{
-                .repo = pkg.repo,
-                .scores = try ctx.path("{s}/mirrors-{s}", .{ ctx.state_dir, pkg.repo }),
-                .servers = m.servers,
-            });
-            break :blk &groups.items[groups.items.len - 1];
-        };
-        const f = try ctx.path("{s}/{s}", .{ dir, pkg.file });
-        try g.jobs.append(ctx.arena, .{ .path = pkg.file, .out = f, .sig = m.sig_required, .size = pkg.size, .mark = pi });
-        try dls.append(ctx.arena, .{ .name = pkg.name, .path = f, .size = pkg.size });
-        try fetched.append(ctx.arena, f);
-        try targets.append(ctx.arena, f);
-        if (m.sig_required) {
-            const sig = try ctx.path("{s}.sig", .{f});
-            try fetched.append(ctx.arena, sig);
-            try keep.appendSlice(ctx.arena, &.{ f, sig });
-            cache_dir = m.cache_dir;
-        }
-    }
-    defer for (fetched.items) |f| Io.Dir.cwd().deleteFile(ctx.io, f) catch {};
-    var job_total: usize = 0;
-    for (groups.items) |g| job_total += g.jobs.items.len;
-    var track: mirrors.Tracker = .{ .marks = marks };
-    var group: Io.Group = .init;
-    var downloading = false;
-    if (job_total > 0) {
-        try Io.Dir.cwd().createDirPath(ctx.io, dir);
-        if (ctx.dry_run) {
-            for (groups.items) |g| try ctx.run(try mirrors.argv(ctx.arena, g.servers[0], g.jobs.items));
-        } else {
-            for (groups.items) |*g| group.async(ctx.io, fetchGroup, .{ ctx, g, &track });
-            downloading = true;
-        }
-    }
+    for (plan) |pkg| if (pkg.dep) try deps.append(ctx.arena, pkg.name);
+    try d.start(ctx);
     if (ctx.dry_run) {
-        try installChunk(ctx, p, targets.items);
+        try installChunk(ctx, p, d.paths);
     } else {
-        if (job_total > 0) {
-            p.downloading(dls.items, job_total);
-        } else if (dls.items.len > 0) {
-            p.downloading(dls.items, 0);
+        if (d.job_total > 0) {
+            p.downloading(d.dls.items, d.job_total);
+        } else if (d.dls.items.len > 0) {
+            p.downloading(d.dls.items, 0);
             p.downloaded(true);
         }
         var installed: usize = 0;
@@ -610,13 +658,13 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
             first_target = i;
             break;
         };
-        var announced = job_total == 0;
+        var announced = d.job_total == 0;
         var attempted: usize = 0;
         var failed = false;
         while (installed < plan.len) {
             var end = installed;
-            while (end < plan.len and marks[end].load(.acquire)) end += 1;
-            const finished = !downloading or track.finished.load(.acquire) == groups.items.len;
+            while (end < plan.len and d.marks[end].load(.acquire)) end += 1;
+            const finished = d.finished();
             if (!finished) end = @min(end, first_target);
             if (end > installed and (end == plan.len or end - installed >= chunk_min or finished)) {
                 if (!announced and end == plan.len) {
@@ -624,10 +672,10 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
                     announced = true;
                 }
                 attempted = end;
-                installChunk(ctx, p, targets.items[installed..end]) catch |e| {
+                installChunk(ctx, p, d.paths[installed..end]) catch |e| {
                     failed = true;
                     if (e != error.CommandFailed) {
-                        if (downloading) group.await(ctx.io) catch {};
+                        _ = d.wait(ctx);
                         markDeps(ctx, plan, attempted);
                         return e;
                     }
@@ -640,33 +688,64 @@ fn installFromFiles(ctx: *const Ctx, w: *const World, names: []const []const u8,
             p.tick();
             Io.sleep(ctx.io, .fromMilliseconds(50), .awake) catch {};
         }
-        if (downloading) group.await(ctx.io) catch {};
-        var ok = true;
-        for (groups.items) |g| ok = ok and g.ok;
-        if (job_total > 0 and !announced) {
-            p.downloaded(ok and installed == plan.len);
-            announced = true;
-        }
+        const ok = d.wait(ctx);
+        if (d.job_total > 0 and !announced) p.downloaded(ok and installed == plan.len);
         if (failed or !ok or installed < plan.len) {
             markDeps(ctx, plan, attempted);
             return false;
         }
     }
     if (deps.items.len > 0) {
-        var d: std.ArrayList([]const u8) = .empty;
-        try d.appendSlice(ctx.arena, &.{ ctx.pacman, "-D", "--asdeps" });
-        try d.appendSlice(ctx.arena, deps.items);
+        var d2: std.ArrayList([]const u8) = .empty;
+        try d2.appendSlice(ctx.arena, &.{ ctx.pacman, "-D", "--asdeps" });
+        try d2.appendSlice(ctx.arena, deps.items);
         p.label = "";
-        p.run(try ctx.rootArgv(d.items), null) catch {};
+        p.run(try ctx.rootArgv(d2.items), null) catch {};
     }
-    if (keep.items.len > 0) {
-        var cp: std.ArrayList([]const u8) = .empty;
-        try cp.appendSlice(ctx.arena, &.{ "cp", "-f", "--" });
-        try cp.appendSlice(ctx.arena, keep.items);
-        try cp.append(ctx.arena, cache_dir);
-        ctx.runRoot(cp.items) catch {};
-    }
+    d.copyToCache(ctx, .signed);
     return true;
+}
+
+test "download fills the pacman cache from a file mirror" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ try std.process.currentPathAlloc(io, a), tmp.sub_path });
+    const repo = try std.fmt.allocPrint(a, "{s}/repo", .{base});
+    const pkgcache = try std.fmt.allocPrint(a, "{s}/pkgcache", .{base});
+    try Io.Dir.cwd().createDirPath(io, repo);
+    try Io.Dir.cwd().createDirPath(io, pkgcache);
+    const file = "foo-1.0-1-any.pkg.tar.zst";
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/{s}", .{ repo, file }), .data = "payload" });
+    const conf = try std.fmt.allocPrint(a, "{s}/pacman.conf", .{base});
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = conf, .data = try std.fmt.allocPrint(a, "[options]\nCacheDir = {s}\n[extra]\nSigLevel = PackageNever\nServer = file://{s}\n", .{ pkgcache, repo }) });
+    var ctx: Ctx = undefined;
+    ctx.io = io;
+    ctx.arena = a;
+    ctx.gpa = std.testing.allocator;
+    ctx.dry_run = false;
+    ctx.verbose = false;
+    ctx.sudo = null;
+    ctx.pacman_conf = conf;
+    ctx.cache_dir = try std.fmt.allocPrint(a, "{s}/cache", .{base});
+    ctx.state_dir = base;
+    const plan = [_]Planned{.{ .name = "foo", .version = "1.0-1", .size = 7, .repo = "extra", .file = file, .dep = false }};
+    var d = (try Download.plan(&ctx, &plan)).?;
+    try std.testing.expectEqual(@as(usize, 1), d.dls.items.len);
+    try d.start(&ctx);
+    try std.testing.expectEqual(@as(usize, 1), d.job_total);
+    while (!d.finished()) Io.sleep(io, .fromMilliseconds(10), .awake) catch {};
+    try std.testing.expect(d.wait(&ctx));
+    d.copyToCache(&ctx, .all);
+    const copied = try std.fmt.allocPrint(a, "{s}/{s}", .{ pkgcache, file });
+    try std.testing.expectEqualStrings("payload", try Io.Dir.cwd().readFileAlloc(io, copied, a, .limited(64)));
+    var again = (try Download.plan(&ctx, &plan)).?;
+    try again.start(&ctx);
+    try std.testing.expectEqual(@as(usize, 0), again.job_total);
+    try std.testing.expectEqualStrings(copied, again.paths[0]);
 }
 
 fn looksLikeFile(ctx: *const Ctx, a: []const u8) bool {

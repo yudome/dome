@@ -32,15 +32,21 @@ pub fn stdoutIsInteractive() bool {
 }
 
 pub fn termWidth() usize {
-    if (winsize(std.posix.STDOUT_FILENO)) |w| return w;
-    if (winsize(std.posix.STDERR_FILENO)) |w| return w;
+    if (winsize(std.posix.STDOUT_FILENO)) |w| return w.col;
+    if (winsize(std.posix.STDERR_FILENO)) |w| return w.col;
     return 80;
 }
 
-fn winsize(fd: std.posix.fd_t) ?usize {
+pub fn termHeight() usize {
+    if (winsize(std.posix.STDOUT_FILENO)) |w| return w.row;
+    if (winsize(std.posix.STDERR_FILENO)) |w| return w.row;
+    return 24;
+}
+
+fn winsize(fd: std.posix.fd_t) ?std.posix.winsize {
     var ws: std.posix.winsize = undefined;
-    if (std.posix.system.ioctl(fd, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0) return null;
-    return ws.col;
+    if (std.posix.system.ioctl(fd, std.posix.T.IOCGWINSZ, @intFromPtr(&ws)) != 0 or ws.col == 0 or ws.row == 0) return null;
+    return ws;
 }
 
 pub fn wrapInto(out: *std.ArrayList(u8), gpa: std.mem.Allocator, text: []const u8, width: usize) void {
@@ -211,7 +217,7 @@ fn isMainThread() bool {
 
 const Kind = enum { info, warn, success, err, notice, dim, skip, plain, top, branch, end };
 
-fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: bool) void {
+fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: bool, wrap: bool) void {
     if (quiet and kind != .err and kind != .warn) return;
     const prefix: []const u8, const style: ?Style = switch (kind) {
         .info => .{ "  ▸ ", .blue },
@@ -234,6 +240,7 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
     w.print(fmt, args) catch {};
     if (color_err and style != null) w.writeAll(Style.reset.code()) catch {};
     if (newline) w.writeAll("\n") catch {};
+    if (!wrap) return emitWrite(w.buffered());
     var wrapped_buf: [8192]u8 = undefined;
     var fba: std.heap.FixedBufferAllocator = .init(&wrapped_buf);
     var wrapped: std.ArrayList(u8) = .empty;
@@ -242,28 +249,31 @@ fn emit(comptime kind: Kind, comptime fmt: []const u8, args: anytype, newline: b
 }
 
 pub fn info(comptime fmt: []const u8, args: anytype) void {
-    emit(.info, fmt, args, true);
+    emit(.info, fmt, args, true, true);
 }
 pub fn warn(comptime fmt: []const u8, args: anytype) void {
-    emit(.warn, fmt, args, true);
+    emit(.warn, fmt, args, true, true);
 }
 pub fn success(comptime fmt: []const u8, args: anytype) void {
-    emit(.success, fmt, args, true);
+    emit(.success, fmt, args, true, true);
 }
 pub fn err(comptime fmt: []const u8, args: anytype) void {
-    emit(.err, fmt, args, true);
+    emit(.err, fmt, args, true, true);
 }
 pub fn notice(comptime fmt: []const u8, args: anytype) void {
-    emit(.notice, fmt, args, true);
+    emit(.notice, fmt, args, true, true);
 }
 pub fn dim(comptime fmt: []const u8, args: anytype) void {
-    emit(.dim, fmt, args, true);
+    emit(.dim, fmt, args, true, true);
 }
 pub fn skip(comptime fmt: []const u8, args: anytype) void {
-    emit(.skip, fmt, args, true);
+    emit(.skip, fmt, args, true, true);
 }
 pub fn plain(comptime fmt: []const u8, args: anytype) void {
-    emit(.plain, fmt, args, true);
+    emit(.plain, fmt, args, true, true);
+}
+pub fn command(comptime fmt: []const u8, args: anytype) void {
+    emit(.dim, fmt, args, true, false);
 }
 pub const Row = enum { top, mid, end };
 
@@ -277,9 +287,9 @@ fn rowPrefix(pos: Row) []const u8 {
 
 pub fn row(pos: Row, comptime fmt: []const u8, args: anytype) void {
     switch (pos) {
-        .top => emit(.top, fmt, args, true),
-        .mid => emit(.branch, fmt, args, true),
-        .end => emit(.end, fmt, args, true),
+        .top => emit(.top, fmt, args, true, true),
+        .mid => emit(.branch, fmt, args, true, true),
+        .end => emit(.end, fmt, args, true, true),
     }
 }
 
@@ -301,7 +311,7 @@ pub fn question(comptime fmt: []const u8, args: anytype) void {
     const q = quiet;
     quiet = false;
     defer quiet = q;
-    emit(.plain, "  ? " ++ fmt, args, false);
+    emit(.plain, "  ? " ++ fmt, args, false, true);
 }
 
 pub fn size(buf: []u8, bytes: u64) []const u8 {

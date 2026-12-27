@@ -34,6 +34,14 @@ pub const World = struct {
     origins: origins_mod.Origins,
 
     pub fn load(ctx: *const Ctx) !World {
+        return loadMode(ctx, false);
+    }
+
+    pub fn loadInstant(ctx: *const Ctx) !World {
+        return loadMode(ctx, true);
+    }
+
+    fn loadMode(ctx: *const Ctx, instant: bool) !World {
         var w: World = .{
             .ctx = ctx,
             .repos = try pacmanconf.repos(ctx.io, ctx.arena, ctx.pacman_conf, ctx.dbpath),
@@ -42,8 +50,13 @@ pub const World = struct {
             .aur = aur.loadIndex(ctx),
             .origins = try origins_mod.Origins.load(ctx.io, ctx.arena, ctx.state_dir),
         };
-        var local = ctx.io.async(alpmdb.loadLocalIndex, .{ ctx.io, ctx.arena, ctx.dbpath, try ctx.localIndexPath() });
-        w.reloadSync() catch |e| {
+        var local = ctx.io.async(loadLocalNow, .{ instant, ctx.io, ctx.arena, ctx.dbpath, try ctx.localIndexPath() });
+        if (instant) {
+            w.sync = alpmdb.loadSyncIndexInstant(ctx.io, ctx.arena, ctx.dbpath, w.repos, try ctx.syncIndexPath()) catch |e| {
+                _ = local.cancel(ctx.io) catch {};
+                return e;
+            };
+        } else w.reloadSync() catch |e| {
             _ = local.cancel(ctx.io) catch {};
             return e;
         };
@@ -121,6 +134,10 @@ pub const World = struct {
         return path[0..i];
     }
 };
+
+fn loadLocalNow(instant: bool, io: std.Io, gpa: std.mem.Allocator, dbpath: []const u8, cache_path: []const u8) !alpmdb.Index {
+    return if (instant) alpmdb.loadLocalIndexInstant(io, gpa, dbpath, cache_path) else alpmdb.loadLocalIndex(io, gpa, dbpath, cache_path);
+}
 
 test "repoOfPath" {
     try std.testing.expectEqualStrings("fedora", World.repoOfPath("fedora/fastfetch").?);

@@ -708,11 +708,12 @@ test "default repos and the repos file" {
     const a = arena.allocator();
     const defs = try parseList(a, default_list, .default, "");
     try std.testing.expectEqual(@as(usize, 3), defs.len);
-    const fprs = [_][]const u8{ "04B54C3CDCA79751B16BC6B5225629DF75B188BD", "F6ECB3762474EDA9D21B7022871920D1991BC93C", "36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6" };
+    const fprs = [_][]const u8{ "04B54C3CDCA79751B16BC6B5225629DF75B188BD", "F6ECB3762474EDA9D21B7022871920D1991BC93C", "C6E7F081CF80E13146676E88829B606631645531" };
     for (defs, fprs) |d, f| {
         const sum = try pgp.summary(try keyring(a, d.keydata));
         try std.testing.expectEqualStrings(f, &std.fmt.bytesToHex(sum.fpr, .upper));
     }
+    try std.testing.expectEqual(@as(usize, 4), (try pgp.summary(try keyring(a, defs[2].keydata))).keys);
     try std.testing.expectEqualStrings("main universe", defs[1].components);
     try std.testing.expectEqual(Kind.rpm, defs[2].kind);
     const mine = try parseList(a, "# mine\nms apt https://packages.microsoft.com/ubuntu/24.04/prod/ noble main key=ms.asc\nrpmfusion dnf https://x.invalid/os key=/etc/k.asc\n", .file, "/home/u/.config/malta");

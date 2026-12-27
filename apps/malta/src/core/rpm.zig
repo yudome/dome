@@ -419,6 +419,9 @@ const TestResolver = struct {
         for (w.keys) |k| if (mem.eql(u8, k, "bin:python3")) return "python";
         return null;
     }
+    pub fn versionMismatch(_: TestResolver, _: []const u8, _: []const []const u8) !?pkg.VersionMismatch {
+        return null;
+    }
 };
 
 test "a whole rpm converts, keeps links and scripts, and rejects a tampered payload" {
