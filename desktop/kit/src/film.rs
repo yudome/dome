@@ -30,6 +30,12 @@ mod reel {
         Some(((w.try_into().ok()?, h.try_into().ok()?), rate))
     }
 
+    pub fn when(sample: &gst::Sample) -> Option<f64> {
+        let at = sample.buffer()?.pts()?;
+        let from = sample.segment()?.downcast_ref::<gst::ClockTime>()?;
+        from.to_stream_time(at).map(|at| at.nseconds() as f64 / 1e9)
+    }
+
     impl Reader {
         pub fn open(path: &Path) -> Option<Self> {
             gst::init().ok()?;
@@ -54,7 +60,7 @@ mod reel {
         }
         pub fn next(&self) -> Read {
             match self.sink.try_pull_sample(WAIT) {
-                Some(sample) => match sample.buffer().and_then(|b| b.pts()) { Some(at) => Read::Frame(Frame(sample), at.nseconds() as f64 / 1e9), None => Read::Broken },
+                Some(sample) => match when(&sample) { Some(at) => Read::Frame(Frame(sample), at), None => Read::Broken },
                 None if self.sink.is_eos() => Read::End,
                 None => Read::Broken,
             }
@@ -119,7 +125,7 @@ struct Shared { picture: Picture, stop: AtomicBool, wide: AtomicU32, high: Atomi
 
 pub struct Film(Arc<Shared>);
 
-pub struct Still { pub source: PathBuf, pub at: f64, pub settle_ms: f64, pub curve: f64, pub rest: PathBuf }
+pub struct Still { pub source: PathBuf, pub again: bool, pub at: f64, pub settle_ms: f64, pub curve: f64, pub rest: PathBuf }
 
 impl Film {
     pub fn play(first: Picture, what: Still) -> Self {
@@ -143,6 +149,7 @@ fn run(to: &Shared, what: &Still) -> bool {
     let Some(film) = Reader::open(&what.source) else { return false };
     let (long, fps) = (film.long(), film.fps());
     let course = Course::new(what.at, long, what.settle_ms.clamp(100.0, 10_000.0) / 1000.0, what.curve.clamp(1.0, 8.0));
+    let (end, due) = if what.again { (f64::INFINITY, None) } else { (course.end, Some(course)) };
     let (mut began, mut rounds, mut rewinds) = (None::<Instant>, 0.0, 0);
     while !to.stop.load(Relaxed) {
         film.fit((to.wide.load(Relaxed), to.high.load(Relaxed)));
@@ -152,9 +159,9 @@ fn run(to: &Shared, what: &Still) -> bool {
             _ => break,
         };
         rewinds = 0;
-        if at > course.end + NEAR { break }
-        let due = course.due(at);
-        if let Some(from) = began && from.elapsed().as_secs_f64() > due + 1.0 / fps && at < course.end - LATE { continue }
+        if at > end + NEAR { break }
+        let due = due.map_or(at, |c| c.due(at));
+        if let Some(from) = began && from.elapsed().as_secs_f64() > due + 1.0 / fps && at < end - LATE { continue }
         let Some((w, h, rgba)) = film.paint(&frame) else { break };
         let from = *began.get_or_insert_with(Instant::now);
         while !to.stop.load(Relaxed) && let Some(left) = Duration::from_secs_f64(due.max(0.0)).checked_sub(from.elapsed()) && !left.is_zero() { std::thread::sleep(left.min(LONGEST)) }
@@ -166,7 +173,6 @@ fn run(to: &Shared, what: &Still) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn a_film_slows_down_and_stops_on_its_still() {
@@ -185,21 +191,60 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_clip_takes_the_slowed_time_to_reach_its_still() {
+    fn a_frame_is_timed_from_where_the_clip_starts() {
+        use gstreamer as gst;
+        gst::init().unwrap();
+        let mut from = gst::FormattedSegment::<gst::ClockTime>::new();
+        from.set_start(gst::ClockTime::from_mseconds(1000));
+        from.set_time(gst::ClockTime::ZERO);
+        let mut frame = gst::Buffer::new();
+        frame.get_mut().unwrap().set_pts(gst::ClockTime::from_mseconds(1500));
+        assert_eq!(reel::when(&gst::Sample::builder().buffer(&frame).segment(&from).build()), Some(0.5));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn clip(name: &str) -> PathBuf {
         use gstreamer::{self as gst, prelude::*};
         gst::init().unwrap();
-        let clip = std::env::temp_dir().join(format!("kit-film-{}.avi", std::process::id()));
+        let clip = std::env::temp_dir().join(format!("kit-film-{name}-{}.avi", std::process::id()));
         let make = gst::parse::launch(&format!("videotestsrc num-buffers=60 ! video/x-raw,width=320,height=180,framerate=30/1 ! jpegenc ! avimux ! filesink location={}", clip.display())).unwrap();
         make.set_state(gst::State::Playing).unwrap();
         make.bus().unwrap().timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos]).unwrap();
         make.set_state(gst::State::Null).unwrap();
-        let what = Still { source: clip.clone(), at: 1.0, settle_ms: 1500.0, curve: 3.0, rest: PathBuf::new() };
-        let to = Shared { picture: Picture::from_rgba(1, 1, vec![0; 4]).unwrap(), stop: AtomicBool::new(false), wide: AtomicU32::new(160), high: AtomicU32::new(90) };
+        clip
+    }
+
+    #[cfg(target_os = "linux")]
+    fn shared() -> Shared { Shared { picture: Picture::from_rgba(1, 1, vec![0; 4]).unwrap(), stop: AtomicBool::new(false), wide: AtomicU32::new(160), high: AtomicU32::new(90) } }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clip_takes_the_slowed_time_to_reach_its_still() {
+        let clip = clip("still");
+        let what = Still { source: clip.clone(), again: false, at: 1.0, settle_ms: 1500.0, curve: 3.0, rest: PathBuf::new() };
+        let to = shared();
         let from = Instant::now();
         assert!(run(&to, &what));
         let took = from.elapsed().as_secs_f64();
         std::fs::remove_file(clip).unwrap();
         assert!((1.9..2.4).contains(&took), "{took}");
         assert_eq!(to.picture.size(), (160, 90));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_looping_clip_plays_until_it_is_dropped() {
+        let clip = clip("loop");
+        let what = Still { source: clip.clone(), again: true, at: 0.0, settle_ms: 1500.0, curve: 3.0, rest: PathBuf::new() };
+        let to = Arc::new(shared());
+        let theirs = to.clone();
+        let playing = std::thread::spawn(move || run(&theirs, &what));
+        std::thread::sleep(Duration::from_secs(8));
+        assert!(!playing.is_finished(), "it stopped playing by itself");
+        let from = Instant::now();
+        to.stop.store(true, Relaxed);
+        assert!(playing.join().unwrap());
+        assert!(from.elapsed() < Duration::from_secs(1));
+        std::fs::remove_file(clip).unwrap();
     }
 }

@@ -1,5 +1,5 @@
 use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, size, space, text, wall};
-use kit::{Act, Box, Clip, Film, Still, Remote, Video, Layer, Overlay, Cells, Dots, Frame, Icon, Image, Key, Lock, LockNews, Node, Part, Picture, Place, Press, Stroke, Text, Ui};
+use kit::{Act, Box, Film, Still, Layer, Overlay, Cells, Dots, Frame, Icon, Image, Key, Lock, LockNews, Node, Part, Picture, Place, Press, Stroke, Text, Ui};
 use source::json;
 use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
 use zeroize::{Zeroize, Zeroizing};
@@ -18,7 +18,7 @@ const LOOK: Duration = Duration::from_millis(4);
 pub enum Mode { #[default] Idle, Checking, Open, Wrong }
 
 #[derive(Default)]
-enum Back { #[default] Plain, Picture(Picture), Film(Film), Loop(Picture, Clip), Letters(Cells), Live }
+enum Back { #[default] Plain, Picture(Picture), Film(Film), Letters(Cells), Live }
 
 #[derive(Default)]
 pub struct Greets { pub users: Vec<Person>, pub sessions: Vec<Session>, user: usize, session: usize, door: Option<Door> }
@@ -236,25 +236,17 @@ fn behind(s: &mut Dome, _: &mut Act) {
     if s.guard.behind == *now && !matches!(s.guard.back, Back::Plain) { return }
     s.guard.behind.clone_from(now);
     let tint = rgb(&s.live.data.settings.wallpaper_scene_tint);
+    let read = |path: &str| Picture::file(Path::new(path), WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") });
     let back = if !now.grid.is_empty() {
         if now.live && s.wall.cells().is_some() { Ok(Back::Live) } else { wall::still(Path::new(&now.grid), tint).map(Back::Letters) }
-    } else if now.source.is_empty() { Ok(Back::Plain) } else if now.video && !source::pretends() { Ok(if now.again { Back::Loop(read(&now.first), looped(now, s.far.clone())) } else { Back::Film(settling(read(&now.first), now)) }) } else { Ok(Back::Picture(read(if now.video { &now.first } else { &now.source }))) };
+    } else if now.source.is_empty() { Ok(Back::Plain) } else if now.video && !source::pretends() { Ok(Back::Film(playing(read(&now.first), now))) } else { Ok(Back::Picture(read(if now.video { &now.first } else { &now.source }))) };
     s.guard.back = back.unwrap_or_else(|why| { eprintln!("lock: {why}"); Back::Plain });
 }
 
 const WIDEST: u32 = 3840;
 
-fn looped(of: &Backdrop, far: Remote<Dome>) -> Clip {
-    let rest = of.rest.clone();
-    Clip::play(Path::new(&of.source), move || far.change(move |s, _| if s.guard.behind.rest == rest { s.guard.back = Back::Picture(read(&rest)) }))
-}
-
-fn settling(first: Picture, of: &Backdrop) -> Film {
-    Film::play(first, Still { source: of.source.clone().into(), at: of.still, settle_ms: of.settle_ms, curve: of.curve, rest: of.rest.clone().into() })
-}
-
-fn read(path: &str) -> Picture {
-    Picture::file(Path::new(path), WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") })
+fn playing(first: Picture, of: &Backdrop) -> Film {
+    Film::play(first, Still { source: of.source.clone().into(), again: of.again, at: of.still, settle_ms: of.settle_ms, curve: of.curve, rest: of.rest.clone().into() })
 }
 
 pub fn news(s: &mut Dome, news: LockNews, act: &mut Act) {
@@ -375,7 +367,6 @@ pub fn view(s: &Dome, ui: &mut Ui<Dome>) -> Node<Dome> {
         Back::Plain => None,
         Back::Picture(p) => Some(Image::new(p).cover().fill().into()),
         Back::Film(f) => { f.fit(ui.screen()); Some(Image::new(f.picture()).cover().fill().into()) }
-        Back::Loop(first, clip) => Some(Box::layers().fill().child(Image::new(first).cover().fill()).child(Video::new(clip).fill()).into()),
         Back::Letters(c) => Some(wall::scene(c).into()),
         Back::Live => s.wall.cells().map(|c| wall::scene(c).into()),
     };
