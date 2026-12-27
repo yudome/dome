@@ -42,9 +42,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
-      - run: pacman -Syu --noconfirm base-devel zig xmake git pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh rust cmake clang vulkan-swrast qt6-base
-      - run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
-      - run: echo "ZIG_VERSION=$(zig version)" >> "$GITHUB_ENV"
+      - run: pacman -Syu --noconfirm base-devel git xmake ${{ matrix.area == 'daemon' && 'zig pkgconf libsystemd polkit glib2 mesa wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 libxkbcommon luajit zsh qt6-base' || matrix.area == 'agent' && 'rust cmake clang ffmpeg' || 'rust cmake clang mesa wayland libxkbcommon freetype2 vulkan-swrast' }}
+      - if: matrix.area != 'daemon'
+        run: echo "RUSTC_VERSION=$(rustc -V | tr ' ()' '---')" >> "$GITHUB_ENV"
+      - if: matrix.area == 'daemon'
+        run: echo "ZIG_VERSION=$(zig version)" >> "$GITHUB_ENV"
       - if: matrix.area != 'daemon'
         uses: actions/cache@v6
         with:
