@@ -15,7 +15,7 @@ Each failing check prints a fix. The checks live in `daemon/src/lib/sys/nvidia.z
 ## Backends
 
 - `nvidia`: Conduit backend + `conduit-guest` + patched QEMU, real host GPU.
-- `gl`: current virtio-gpu/virgl path.
+- `gl`: virtio-gpu. OpenGL goes through virgl and Vulkan through Venus (`venus=on`, needs `/usr/lib/virgl_render_server` on the host), so `dome-shell` draws on the host GPU.
 - `auto`: NVIDIA if the capability probe passes, else GL. `--gl` forces GL.
 
 The NVIDIA guest has no virtio-gpu. Its compositor uses `/dev/dri/card*` from the

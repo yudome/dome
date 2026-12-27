@@ -1057,6 +1057,7 @@ pub const Vms = struct {
 		} else if (boot_name) |name| {
 			self.allocator.free(name);
 		}
+			.vulkan = proc.exists(self.io, "/usr/lib/virgl_render_server"),
 	}
 
 	fn recover(self: *Vms) void {

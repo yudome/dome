@@ -144,6 +144,16 @@ The native viewer does receive 150 `UpdateDMABUF` frames/s on the animation, so 
 
 Venus was tried as the virgl alpha fix. QEMU ran with `virtio-gpu-gl-pci,blob=on,hostmem=2G,venus=on`; the guest installed `vulkan-virtio`. `vulkaninfo` sees `Virtio-GPU Venus (NVIDIA GeForce RTX 3070)` and `VK_KHR_wayland_surface`, but windowed use is broken on this host: `vkcube` selects the Wayland WSI and dumps core, and zink fails with `ZINK: failed to choose pdev` on every window surface, falling back to llvmpipe. `eglinfo -p wayland` sees zink only through the EGL device path, not a window. QEMU was reverted to plain `virtio-gpu-gl-pci`. Proof: `vm/runs/demo/proof/venus-vkcube.log`, `venus-gl-zink.txt`, `venus-gl-virgl.txt`.
 
+Works since 2026-12-27 (QEMU 11.1.4, virglrenderer 1.3.0, NVIDIA 620.85.02, guest Mesa 26.3.2) and is on for every GL VM. Same image, 3 GB guest, after opening all 15 panels:
+
+| | software Vulkan | Venus |
+| --- | --- | --- |
+| dome-shell RSS | 280MB | 94MB |
+| dome-shell idle CPU | 6.4% | 0.6% |
+| guest memory used | 743MB | 585MB |
+
+Venus costs one `virgl_render_server` per VM on the host, 139MB PSS.
+
 ### Mesa fork attempt (2026-11-03)
 
 Superseded by a one-line Hyprland quirk. The guest compositor filtered ARGB out of its dmabuf feedback because the virtio-gpu primary plane is XR24-only. `quirks:skip_non_kms_dmabuf_formats = false` makes Hyprland advertise non-KMS formats too; the system Mesa then exposes 25 ARGB8888 configs with alpha 8, and the guest launcher shows the wallpaper behind it. No Mesa or Hyprland fork is needed. Proof: `vm/runs/demo/proof/launcher-alpha-hyprland-quirk.png`. The local Mesa fork was deleted.

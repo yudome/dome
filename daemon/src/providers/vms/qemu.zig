@@ -15,6 +15,7 @@ pub const Config = struct {
 	mem_mb: u32,
 	cid: u32,
 	gl: bool,
+	vulkan: bool = false,
 	audio: Audio = .none,
 	audio_index: u8 = 0,
 	pkg: bool = false,
@@ -55,12 +56,12 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	try addPair(allocator, &list, "-device", "hda-output,audiodev=snd0");
 
 	if (config.gl) {
-		try addPair(allocator, &list, "-device", "virtio-gpu-gl-pci,xres=2560,yres=1440,max_outputs=1");
+		try addPair(allocator, &list, "-device", if (config.vulkan) "virtio-gpu-gl-pci,xres=2560,yres=1440,max_outputs=1,blob=on,hostmem=4G,venus=on" else "virtio-gpu-gl-pci,xres=2560,yres=1440,max_outputs=1");
 	} else {
 		try addPair(allocator, &list, "-device", "virtio-gpu-pci,xres=2560,yres=1440,max_outputs=1");
 	}
 
-	try addPair(allocator, &list, "-device", "virtio-balloon-pci,free-page-reporting=on");
+	try addPair(allocator, &list, "-device", "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on");
 	try addPair(allocator, &list, "-device", try std.fmt.allocPrint(allocator, "vhost-vsock-pci,guest-cid={d}", .{config.cid}));
 	try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=vfs0,path={s}", .{vfs}));
 	try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=vfs0,tag=dotfiles");
@@ -100,4 +101,16 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 fn addPair(allocator: Allocator, list: *std.ArrayList([]const u8), flag: []const u8, value: []const u8) !void {
 	try list.append(allocator, flag);
 	try list.append(allocator, value);
+}
+
+test "vulkan reaches the guest only on the gl card" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var config: Config = .{ .name = "t", .dir = "/r", .disk = "/r/d", .dotfiles = "/d", .cores = 2, .mem_mb = 2048, .cid = 3, .gl = true, .vulkan = true };
+	const on = try std.mem.join(a, " ", try args(a, config));
+	try std.testing.expect(std.mem.indexOf(u8, on, "virtio-gpu-gl-pci,xres=2560,yres=1440,max_outputs=1,blob=on,hostmem=4G,venus=on") != null);
+	config.gl = false;
+	const off = try std.mem.join(a, " ", try args(a, config));
+	try std.testing.expect(std.mem.indexOf(u8, off, "venus") == null);
 }
