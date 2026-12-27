@@ -576,7 +576,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 			try fields.text("scenario", name);
 		}
 	} else if (std.mem.eql(u8, method, "screenshot")) {
-		if (positional.items.len >= 1) try fields.text("path", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("path", try hostPath(io, allocator, positional.items[0]));
 	} else if (std.mem.eql(u8, method, "record")) {
 		if (positional.items.len >= 1) try fields.text("action", positional.items[0]);
 		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
@@ -585,7 +585,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	} else if (std.mem.eql(u8, method, "fork")) {
 		if (positional.items.len >= 1) try fields.text("from", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "push") or std.mem.eql(u8, method, "pull")) {
-		if (positional.items.len >= 1) try fields.text("path", positional.items[0]);
+		if (positional.items.len >= 1) try fields.text("path", if (std.mem.eql(u8, method, "push")) try hostPath(io, allocator, positional.items[0]) else positional.items[0]);
 		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
 	}
 
@@ -601,6 +601,10 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	show(io, result);
 
 	if (std.mem.eql(u8, method, "run_scenario") and std.mem.indexOf(u8, result, "\"ok\":false") != null) std.process.exit(1);
+}
+
+fn hostPath(io: Io, allocator: Allocator, path: []const u8) ![]const u8 {
+	return std.fs.path.resolve(allocator, &.{ try std.process.currentPathAlloc(io, allocator), path });
 }
 
 fn execOutput(io: Io, body: []const u8) void {
