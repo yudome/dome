@@ -31,5 +31,3 @@ task("doctor")
 	on_run(function ()
 		import("vm_tasks").doctor(dir, root)
 	end)
-
-if not is_host("macosx") then includes("pump") end
