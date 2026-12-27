@@ -23,6 +23,7 @@ hl.monitor({
 
 hl.config({
     xwayland = {
+        enabled            = not env.guest,
         force_zero_scaling = true,
     },
 })
