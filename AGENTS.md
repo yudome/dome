@@ -1,6 +1,6 @@
 # Hard rules
 
-1. Prefer `jj` over `git`, use `git` only when `jj` is not installed. NEVER run a write command (`jj commit`, `jj squash`, `jj git push`, `jj bookmark set`; `git commit`, `git reset`, `git push`...) unless the user explicitly asks. One request authorizes one commit; after it, back to no-commits mode. Never push, move `main` or other bookmarks, or rewrite commits you did not create.
+1. Prefer `jj` over `git` when `jj` is installed and the checkout has `.jj`; use `git` in a plain git checkout or when `jj` is not installed. NEVER run a write command (`jj commit`, `jj squash`, `jj git push`, `jj bookmark set`; `git commit`, `git reset`, `git push`...) unless the user explicitly asks. One request authorizes one commit; after it, back to no-commits mode. Never push, move `main` or other bookmarks, or rewrite commits you did not create.
 2. When asked to commit: small coherent blocks, one-line messages in the style of existing commits, only files you changed yourself (leave and mention the rest). With `jj`, commit only your paths (`jj commit <paths>`); the rest stays in the working copy.
 3. NEVER install anything (packages, skills, MCP servers, plugins) without asking. Say what and why, then offer: (1) I give root, install now, (2) don't install, try another way, (3) don't install, I'll do it myself. Install only on 1.
 4. No comments in code. Replies in TLDR: fewest words.
