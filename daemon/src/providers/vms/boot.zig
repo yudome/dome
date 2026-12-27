@@ -79,7 +79,6 @@ pub fn waitFile(io: Io, path: []const u8, timeout_ms: i64) !bool {
 
 pub const Launch = struct {
 	argv: []const []const u8,
-	stderr: std.process.SpawnOptions.StdIo = .ignore,
 	socket: []const u8,
 	timeout_ms: i64,
 	spawn_error: anyerror,
@@ -87,7 +86,7 @@ pub const Launch = struct {
 };
 
 pub fn launch(io: Io, slot: *Sidecar, options: Launch) anyerror!void {
-	const child = exec.spawn(io, .{ .argv = options.argv, .stdin = .ignore, .stdout = .ignore, .stderr = options.stderr }) catch return options.spawn_error;
+	const child = exec.spawn(io, .{ .argv = options.argv, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return options.spawn_error;
 	slot.adopt(child);
 	errdefer slot.stop(io);
 	if (!try waitFile(io, options.socket, options.timeout_ms)) return options.socket_error;

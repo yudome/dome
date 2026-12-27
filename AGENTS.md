@@ -28,7 +28,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 |---|---|---|
 | Shell UI, widgets, icons, colors, hints, `desktop/` | `shell` | `docs/design-system.md`, `desktop/README.md` |
 | Zig daemon, providers, IPC, snapshots | `daemon` | `docs/daemon.md` |
-| VM, guest scenarios, `yudae vm` verbs | `vm` | `docs/agent-tooling.md`, `docs/vm-nvidia.md` |
+| VM, guest scenarios, `yudae vm` verbs | `vm` | `docs/agent-tooling.md`, `docs/vm.md` |
 | Plugins, manifest, themes, `hypr.lua` | `plugin` | `docs/plugins.md` |
 | Zig 0.17 APIs, `std.Io`, build, quality, speed | `zig-craft` | |
 | Speed, budgets, benches | | `docs/perf.md` |

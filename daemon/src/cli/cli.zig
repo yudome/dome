@@ -12,7 +12,7 @@ const human = @import("human.zig");
 const wayland = @import("../lib/desktop/wayland.zig");
 const span = @import("../lib/text/span.zig");
 const grid = @import("../engines/terminal/grid.zig");
-const nvidia = @import("../lib/sys/nvidia.zig");
+const vmhost = @import("../lib/sys/vmhost.zig");
 const manifest = @import("../lib/text/manifest.zig");
 
 const Allocator = std.mem.Allocator;
@@ -447,7 +447,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const body = try nvidia.report(io, a);
+		const body = try vmhost.report(io, a);
 		if (json_out) return printResult(io, body);
 		const parsed = try json.parse(a, body);
 		var out: std.Io.Writer.Allocating = .init(a);

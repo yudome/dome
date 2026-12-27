@@ -16,7 +16,7 @@ const hypr = @import("../../lib/desktop/hypr.zig");
 const qmp = @import("qmp.zig");
 const vsock = @import("vsock.zig");
 const qemu = @import("qemu.zig");
-const nvidia = @import("../../lib/sys/nvidia.zig");
+const vmhost = @import("../../lib/sys/vmhost.zig");
 const audio = @import("audio.zig");
 const inotify = @import("../../lib/sys/watch.zig");
 const images = @import("images.zig");
@@ -62,7 +62,6 @@ const Vm = struct {
 	cores: u32,
 	mem_mb: u32,
 	gl: bool,
-	nvidia: bool = false,
 	shrunk: bool = false,
 	sandbox: bool = false,
 	socket: []u8 = &.{},
@@ -77,8 +76,6 @@ const Vm = struct {
 	wall: Sidecar = .{},
 	state: Sidecar = .{},
 	pump: Sidecar = .{},
-	backend: Sidecar = .{},
-	nvfs: Sidecar = .{},
 	audio: Sidecar = .{ .group = true },
 	cgroup: ?cgroup.Cgroup = null,
 	created_ms: i64,
@@ -101,7 +98,6 @@ const Vm = struct {
 		cores: u32,
 		mem_mb: u32,
 		gl: bool = false,
-		nvidia: bool = false,
 		sandbox: bool = false,
 		socket: []u8 = &.{},
 		destroy_ms: i64,
@@ -127,7 +123,6 @@ const Vm = struct {
 			.cores = spec.cores,
 			.mem_mb = spec.mem_mb,
 			.gl = spec.gl,
-			.nvidia = spec.nvidia,
 			.sandbox = spec.sandbox,
 			.socket = spec.socket,
 			.created_ms = fmt.nowMs(io),
@@ -139,8 +134,7 @@ const Vm = struct {
 
 
 fn backendOf(vm: *const Vm) []const u8 {
-	if (vm.sandbox) return "sandbox";
-	return if (vm.nvidia) "nvidia" else "gl";
+	return if (vm.sandbox) "sandbox" else "gl";
 }
 
 fn writeVm(writer: *Writer, vm: *const Vm, now: i64) !void {
@@ -324,7 +318,7 @@ pub const Vms = struct {
 	};
 
 	const verbs = [_]Verb{
-		.{ .spec = .{ .name = "create", .summary = "Create and start a VM", .args = &.{ catalog.s("name"), catalog.s("from"), catalog.s("session"), catalog.s("backend"), catalog.s("agent"), catalog.s("harness"), catalog.i("mem"), catalog.i("cores"), catalog.b("gl"), catalog.b("nvidia") }, .safety = .safe }, .method = "createVm", .wake = false },
+		.{ .spec = .{ .name = "create", .summary = "Create and start a VM", .args = &.{ catalog.s("name"), catalog.s("from"), catalog.s("session"), catalog.s("backend"), catalog.s("agent"), catalog.s("harness"), catalog.i("mem"), catalog.i("cores"), catalog.b("gl") }, .safety = .safe }, .method = "createVm", .wake = false },
 		.{ .spec = .{ .name = "start", .summary = "Boot a stopped VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "startVm", .wake = false },
 		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe, .reads = true }, .method = "listCall", .wake = false },
 		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe, .reads = true }, .method = "doctorCall", .wake = false },
@@ -439,19 +433,12 @@ pub const Vms = struct {
 		self.writeMeta(vm);
 	}
 
-	/// Conduit restarts its device on the next QMP cont and drops the guest's
-	/// GPU objects unless the backend was told to keep them (docs/SUSPEND.md).
-	fn pauseGuest(vm: *Vm, client: *qmp.Qmp) void {
-		if (vm.nvidia) _ = nvidia.power(vm.dir, "keep");
-		_ = client.execute(null, "stop", null) catch {};
-	}
-
 	fn shrinkGuest(self: *Vms, name: []const u8) void {
 		var spins: usize = 0;
 		while (spins < 240) : (spins += 1) {
 			const vm = self.lockVm(name) catch return;
 			const client = vm.qmp;
-			if (vm.tier != .hot or vm.nvidia or client == null) {
+			if (vm.tier != .hot or client == null) {
 				self.mutex.unlock(self.io);
 				return;
 			}
@@ -464,11 +451,8 @@ pub const Vms = struct {
 		}
 	}
 
-	/// Before the host sleeps: pause every running guest, and have each Conduit
-	/// backend drain its GPU work, so nothing runs across the host's suspend.
+	/// Before the host sleeps: pause every running guest, so nothing runs across the host's suspend.
 	fn hostSleep(self: *Vms) void {
-		var held: std.ArrayList([]const u8) = .empty;
-		defer held.deinit(self.allocator);
 		self.mutex.lockUncancelable(self.io);
 		for (self.list.items) |vm| {
 			if (vm.tier != .hot) continue;
@@ -478,15 +462,13 @@ pub const Vms = struct {
 				self.allocator.free(name);
 				continue;
 			};
-			pauseGuest(vm, client);
-			if (vm.nvidia) held.append(self.allocator, vm.dir) catch {};
+			client.execute(null, "stop", null) catch {};
 		}
 		self.mutex.unlock(self.io);
-		for (held.items) |dir| _ = nvidia.power(dir, "hold 2000");
 		std.debug.print("vms: host sleep, paused {d}\n", .{self.slept.items.len});
 	}
 
-	/// After the host wakes: let the backends serve again, continue exactly
+	/// After the host wakes: continue exactly
 	/// the guests paused for the sleep and set their clocks.
 	fn hostWake(self: *Vms) void {
 		var cids: std.ArrayList(u32) = .empty;
@@ -497,7 +479,6 @@ pub const Vms = struct {
 			const vm = self.findLocked(name) orelse continue;
 			if (vm.tier != .hot) continue;
 			const client = vm.qmp orelse continue;
-			if (vm.nvidia) _ = nvidia.power(vm.dir, "release");
 			_ = client.execute(null, "cont", null) catch {};
 			cids.append(self.allocator, vm.cid) catch {};
 		}
@@ -627,7 +608,7 @@ pub const Vms = struct {
 			}
 
 			const target = tiers.next(vm.tier, vm.used_ms, if (vm.shrunk) 0 else vm.cpu_pct, now);
-			if (vm.qmp) |client| if (!vm.nvidia and vm.tier == .hot and vm.shrunk != (target == .warm)) {
+			if (vm.qmp) |client| if (vm.tier == .hot and vm.shrunk != (target == .warm)) {
 				vm.shrunk = target == .warm;
 				client.balloon(if (vm.shrunk) tiers.sleepBytes(vm.mem_mb) else tiers.fullBytes(vm.mem_mb)) catch {};
 				if (vm.shrunk) continue;
@@ -645,7 +626,7 @@ pub const Vms = struct {
 					.warm => {
 						if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
 						if (vm.qmp) |client| {
-							pauseGuest(vm, client);
+							client.execute(null, "stop", null) catch {};
 						}
 					},
 					.parked => if (vm.cgroup) |group| group.park(self.io, self.allocator),
@@ -686,7 +667,7 @@ pub const Vms = struct {
 	fn doctorVm(self: *Vms, allocator: Allocator) ![]u8 {
 		var arena = std.heap.ArenaAllocator.init(allocator);
 		defer arena.deinit();
-		return allocator.dupe(u8, try nvidia.report(self.io, arena.allocator()));
+		return allocator.dupe(u8, try vmhost.report(self.io, arena.allocator()));
 	}
 
 	fn createVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -738,11 +719,7 @@ pub const Vms = struct {
 		const used = self.usedLocked();
 		const mem = self.memOf(args);
 		const cores = self.coresOf(args);
-		const force_gl = std.mem.eql(u8, backend, "gl") or json.field(args, "gl") != null;
-		const force_nvidia = std.mem.eql(u8, backend, "nvidia") or json.flag(args, "nvidia");
-		const use_nvidia = force_nvidia or (!force_gl and nvidia.available(self.io, self.allocator));
-		if (force_nvidia and !use_nvidia) return error.NvidiaUnavailable;
-		const gl = if (use_nvidia) false else if (json.field(args, "gl")) |value| switch (value) {
+		const gl = if (json.field(args, "gl")) |value| switch (value) {
 			.bool => |flag| flag,
 			else => true,
 		} else true;
@@ -773,7 +750,6 @@ pub const Vms = struct {
 			.cores = cores,
 			.mem_mb = mem,
 			.gl = gl,
-			.nvidia = use_nvidia,
 			.destroy_ms = destroyIdleOf(args),
 		});
 
@@ -849,86 +825,6 @@ pub const Vms = struct {
 		} else |_| {}
 
 		self.syncGuestClock(cid);
-	}
-
-	fn bootNvidia(self: *Vms, vm: *Vm) !void {
-		self.syncDesktop();
-		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
-
-		const repo = proc.repo(self.io, self.allocator);
-		const paths = nvidia.paths(self.io, self.allocator) catch return error.NvidiaUnavailable;
-		const share = nvidia.ensureShare(self.io, self.allocator) catch return error.ShareFailed;
-
-		const vfs_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "virtiofsd.sock" });
-		const vfs_args = [_][]const u8{
-			"/usr/lib/virtiofsd",
-			try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{vfs_socket}),
-			try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{repo}),
-			"--readonly",
-			"--cache=never",
-		};
-		try bootmod.launch(self.io, &vm.vfs, .{ .argv = &vfs_args, .socket = vfs_socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
-
-		const nvfs_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "nvidiafsd.sock" });
-		const nvfs_args = [_][]const u8{
-			"/usr/lib/virtiofsd",
-			try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{nvfs_socket}),
-			try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{share}),
-			"--readonly",
-			"--cache=never",
-		};
-		try bootmod.launch(self.io, &vm.nvfs, .{ .argv = &nvfs_args, .socket = nvfs_socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
-
-		const nvgpu_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "nvgpu.sock" });
-		const backend_args = try nvidia.backendArgs(self.allocator, vm.dir, paths.backend);
-		const log_path = try std.fs.path.join(self.allocator, &.{ vm.dir, "backend.log" });
-		var log_file = std.Io.Dir.cwd().createFile(self.io, log_path, .{ .truncate = true }) catch null;
-		defer if (log_file) |*file| file.close(self.io);
-		const backend_err: std.process.SpawnOptions.StdIo = if (log_file) |file| .{ .file = file } else .ignore;
-		try bootmod.launch(self.io, &vm.backend, .{ .argv = backend_args, .stderr = backend_err, .socket = nvgpu_socket, .timeout_ms = 10000, .spawn_error = error.NvidiaBackendFailed, .socket_error = error.NvidiaBackendSocket });
-
-		const wall_dir = self.wallpaperDir();
-		defer if (wall_dir.len > 0) self.allocator.free(wall_dir);
-		const share_wall = try self.startWall(vm, wall_dir);
-		const share_state = self.startState(vm);
-		const share_pkg = self.startPkg(vm);
-		try self.startNet(vm);
-
-		var mode = bootmod.audioMode(nvidia.Audio, self.io, self.allocator, paths.qemu);
-		const audio_index: u8 = @intCast(vm.cid % 8);
-		if (mode == .alsa) self.startBridge(vm, audio_index) catch {
-			mode = bootmod.audioFallback(nvidia.Audio, self.io, self.allocator, paths.qemu);
-		};
-		const boot = images.boot(self.io, self.allocator, vm.disk);
-		const argv = try nvidia.args(self.allocator, .{
-			.kernel = if (boot) |value| value.kernel else "",
-			.cmdline = if (boot) |value| value.cmdline else "",
-			.wallpaper = share_wall,
-			.state = share_state,
-			.pkg = share_pkg,
-			.audio = mode,
-			.audio_index = audio_index,
-			.name = vm.name,
-			.dir = vm.dir,
-			.disk = vm.disk,
-			.dotfiles = repo,
-			.share = share,
-			.cid = vm.cid,
-			.cores = vm.cores,
-			.mem_mb = vm.mem_mb,
-			.qemu = paths.qemu,
-		});
-		const alsa_config = if (mode == .alsa) try std.fs.path.join(self.allocator, &.{ repo, "vm", "asound.conf" }) else "";
-		const attach = [_]i32{ vm.vfs.pid, vm.nvfs.pid, vm.backend.pid, vm.wall.pid, vm.state.pid, vm.pkg.pid };
-		try self.runQemu(vm, .{ .argv = try bootmod.qemuEnv(self.allocator, argv, mode == .pa, alsa_config), .attach = &attach });
-		vm.used_ms = fmt.nowMs(self.io);
-		self.writeMeta(vm);
-
-		const boot_name = self.allocator.dupe(u8, vm.name) catch null;
-		if (boot_name) |name| {
-			const thread = std.Thread.spawn(.{}, agentBoot, .{ self, vm.cid, name }) catch null;
-			if (thread) |value| value.detach() else self.allocator.free(name);
-		}
 	}
 
 	fn runQemu(self: *Vms, vm: *Vm, spec: struct { argv: []const []const u8, attach: []const i32 }) !void {
@@ -1012,7 +908,6 @@ pub const Vms = struct {
 
 	fn bootVm(self: *Vms, vm: *Vm) !void {
 		if (vm.sandbox) return self.bootSandbox(vm);
-		if (vm.nvidia) return self.bootNvidia(vm);
 		self.syncDesktop();
 		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
 
@@ -1159,7 +1054,6 @@ pub const Vms = struct {
 				.socket = if (is_sandbox) self.sandboxSocket(name) catch &.{} else &.{},
 				.init_pid = if (is_sandbox and alive) init_pid else 0,
 				.gl = record.gl,
-				.nvidia = record.nvidia,
 				.tier = if (alive) .hot else .off,
 				.pid = if (alive) pid else 0,
 				.audio = .{ .group = true, .pid = blk: {
@@ -1242,8 +1136,6 @@ pub const Vms = struct {
 			vm.qmp = null;
 		}
 
-		vm.backend.stop(self.io);
-		vm.nvfs.stop(self.io);
 		if (vm.pid > 0) kill(vm.pid);
 		vm.wall.stop(self.io);
 		vm.state.stop(self.io);
@@ -1273,7 +1165,6 @@ pub const Vms = struct {
 		const command = std.fmt.allocPrint(allocator, "sudo -n timedatectl set-ntp false >/dev/null 2>&1; " ++
 			guest.environment ++
 			"out=$(hyprctl monitors | sed -n 's/^Monitor \\([^ ]*\\) .*/\\1/p' | head -1); mode={d}x{d}@279.96; scale={s}; " ++
-			"if [ -d /mnt/nvidia/lib ]; then mode=2560x1440@240; scale=1.6667; fi; " ++
 			"hyprctl dispatch \"function() hl.monitor({{output=\\\"$out\\\",mode=\\\"$mode\\\",position=\\\"auto\\\",scale=\\\"$scale\\\"}}) end\"", .{ width, height, scale }) catch return;
 
 		_ = self.guestExec(cid, &.{ "sh", "-lc", command }, allocator) catch return;
@@ -1302,7 +1193,7 @@ pub const Vms = struct {
 
 
 	fn startPump(self: *Vms, vm: *Vm) void {
-		if (vm.nvidia or vm.pump.pid > 0) return;
+		if (vm.pump.pid > 0) return;
 
 		const repo = proc.repo(self.io, self.allocator);
 		const display_qmp = std.fs.path.join(self.allocator, &.{ vm.dir, "display.qmp" }) catch return;
@@ -1370,7 +1261,7 @@ pub const Vms = struct {
 		const vm = try self.lockVm(name);
 
 		if (vm.qmp) |client| {
-			pauseGuest(vm, client);
+			client.execute(null, "stop", null) catch {};
 		}
 
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
@@ -1394,7 +1285,7 @@ pub const Vms = struct {
 		const vm = try self.lockVm(name);
 
 		if (vm.qmp) |client| {
-			pauseGuest(vm, client);
+			client.execute(null, "stop", null) catch {};
 		}
 
 		if (vm.cgroup) |group| {
@@ -1568,7 +1459,7 @@ pub const Vms = struct {
 		else
 			try std.fmt.allocPrint(allocator, "{s}/shot-{d}.png", .{ vm.dir, fmt.nowMs(self.io) });
 
-		if (vm.gl or vm.nvidia or vm.sandbox) {
+		if (vm.gl or vm.sandbox) {
 			if (self.guestScreenshot(vm, path, allocator)) |_| {
 				self.rememberScreen(name, path, allocator);
 				return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\"}}", .{path});
@@ -1826,13 +1717,6 @@ pub const Vms = struct {
 
 		if (off) _ = try self.startVm(args, allocator);
 
-		if (vm.nvidia) {
-			_ = audio.passthrough(self.io, self.allocator, true);
-			self.audio_since_ms = fmt.nowMs(self.io);
-			self.hub.publish();
-			return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"controller\":\"human\",\"backend\":\"nvidia\"}}", .{vm.name});
-		}
-
 		_ = audio.passthrough(self.io, self.allocator, true);
 		self.audio_since_ms = fmt.nowMs(self.io);
 		vm.pump.stop(self.io);
@@ -1932,15 +1816,6 @@ pub const Vms = struct {
 		const vm = try self.lockVm(name);
 		vm.controller = "agent";
 		const cid = vm.cid;
-
-		if (vm.nvidia) {
-			self.allocator.free(self.selected);
-			self.selected = try self.allocator.dupe(u8, "");
-			_ = audio.passthrough(self.io, self.allocator, false);
-				self.mutex.unlock(self.io);
-			self.hub.publish();
-			return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"controller\":\"agent\",\"backend\":\"nvidia\"}}", .{vm.name});
-		}
 
 		if (vm.tier == .warm or vm.tier == .parked) {
 			if (vm.qmp) |client| {
@@ -2086,7 +1961,6 @@ pub const Vms = struct {
 		const cores = source.cores;
 		const mem = source.mem_mb;
 		const gl = source.gl;
-		const nvidia_backend = source.nvidia;
 		const source_disk = try self.allocator.dupe(u8, source.disk);
 		const cid = self.nextCidLocked();
 		self.mutex.unlock(self.io);
@@ -2110,7 +1984,6 @@ pub const Vms = struct {
 			.cores = cores,
 			.mem_mb = mem,
 			.gl = gl,
-			.nvidia = nvidia_backend,
 			.destroy_ms = idleDestroyDefault(),
 		});
 
@@ -2909,7 +2782,7 @@ test "Vm.init copies the names and takes the rest as given" {
 	try std.testing.expectEqualStrings("demo", vm.name);
 	try std.testing.expectEqualStrings("s1", vm.session);
 	try std.testing.expectEqual(@as(u32, 7), vm.cid);
-	try std.testing.expect(vm.sandbox and !vm.gl and !vm.nvidia);
+	try std.testing.expect(vm.sandbox and !vm.gl);
 	try std.testing.expectEqual(@as(i64, 5), vm.destroy_ms);
 	try std.testing.expect(vm.created_ms == vm.used_ms or vm.used_ms >= vm.created_ms);
 }

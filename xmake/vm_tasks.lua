@@ -8,12 +8,8 @@ function vm(dir, root)
 	import("core.base.option")
 	local args = table.wrap(option.get("args") or {})
 	if #args == 0 then
-		print("usage: xmake vm images|conduit|ensure|overlay|snapshot|restore|backup|list|bench [tag] (running VMs: yudae vm)")
+		print("usage: xmake vm images|ensure|overlay|snapshot|restore|backup|list|bench [tag] (running VMs: yudae vm)")
 		raise("missing vm verb")
-	end
-	if args[1] == "conduit" then
-		os.execv(path.join(dir, "conduit"), {}, { curdir = root })
-		return
 	end
 	if option.get("force") then
 		args[#args + 1] = "--force"
@@ -47,7 +43,7 @@ function doctor(dir, root)
 	end
 	local daemon = path.join(root, "build", "bin", "yudaemond")
 	if not os.isfile(daemon) then
-		raise("build yudaemond first: it runs the NVIDIA checks")
+		raise("build yudaemond first: it runs the VM checks")
 	end
 	os.execv(daemon, json and { "--json", "vm", "doctor" } or { "vm", "doctor" })
 	if missing ~= 0 then

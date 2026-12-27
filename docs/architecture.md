@@ -78,7 +78,7 @@ xmake orchestrates, it does not replace the real builders.
 
 `xmake` drives Zig directly for the daemon, the launcher index and the cover tool, and the system `make` for hypr plugins. The build time, binary size and cache size go to `.bench/build.jsonl` in `after_build`, and the daemon cache is pruned over `YUDA_BUILD_CACHE_MB` (300). `xmake f --headless=y` builds `yudaemond-headless`, the minimal control-plane daemon that carries the performance gates.
 
-There is no wrapper: `/usr/bin/xmake` runs the real thing. `vm/pump` builds the VM pump; the daemon runs `qemu-system-x86_64` from `PATH`, or the NVIDIA path (`~/qemu-linux/install`, Conduit) when `backend=auto` selects it. `YUDAE_QEMU` and `YUDAE_NVIDIA_QEMU` override both.
+There is no wrapper: `/usr/bin/xmake` runs the real thing. `vm/pump` builds the VM pump; the daemon runs `qemu-system-x86_64` from `PATH`. `YUDAE_QEMU` overrides it.
 
 ## Build caches
 

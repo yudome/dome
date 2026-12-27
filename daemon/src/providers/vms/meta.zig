@@ -91,7 +91,6 @@ pub const Parsed = struct {
 	pid: i32,
 	audio_pid: i32,
 	sandbox: bool,
-	nvidia: bool,
 	gl: bool,
 	agent: []const u8,
 	harness: []const u8,
@@ -115,7 +114,6 @@ pub fn parse(value: json.Value) ?Parsed {
 		.pid = @intCast(json.integer(json.field(value, "pid"))),
 		.audio_pid = @intCast(json.integer(json.field(value, "audioPid"))),
 		.sandbox = sandbox,
-		.nvidia = std.mem.eql(u8, backend, "nvidia"),
 		.gl = json.flag(value, "gl"),
 		.agent = json.textAt(value, "agent"),
 		.harness = json.textAt(value, "harness"),
@@ -139,7 +137,7 @@ test "a written record reads back the same" {
 		.cores = 2,
 		.mem_mb = 2048,
 		.gl = true,
-		.backend = "nvidia",
+		.backend = "gl",
 		.pid = 42,
 		.audio_pid = 9,
 		.agent = "a",
@@ -160,7 +158,7 @@ test "a written record reads back the same" {
 	try std.testing.expectEqual(@as(u32, 2048), got.mem_mb);
 	try std.testing.expectEqual(@as(i32, 42), got.pid);
 	try std.testing.expectEqual(@as(i32, 9), got.audio_pid);
-	try std.testing.expect(got.nvidia and got.gl and !got.sandbox);
+	try std.testing.expect(got.gl and !got.sandbox);
 	try std.testing.expectEqual(@as(?i64, 500), got.destroy_ms);
 	try std.testing.expectEqual(@as(?i64, 1234), got.used_ms);
 }

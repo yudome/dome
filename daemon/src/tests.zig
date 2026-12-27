@@ -104,7 +104,7 @@ test {
 	_ = @import("services/schedule.zig");
 	_ = @import("services/settings.zig");
 	_ = @import("providers/desktop/tray.zig");
-	_ = @import("lib/sys/nvidia.zig");
+	_ = @import("lib/sys/vmhost.zig");
 	_ = @import("providers/desktop/windows.zig");
 	_ = @import("tools/mem.zig");
 	_ = @import("providers/wallpaper/tiles.zig");

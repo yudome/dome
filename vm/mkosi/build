@@ -11,7 +11,6 @@ SNAPSHOT=""
 TAG=""
 FORCE=0
 WATCH=(hyprland aquamarine ffmpeg mesa)
-CONDUIT=https://github.com/olealgoritme/conduit/releases/download/v0.1.21/conduit-guest-0.1.21-1-any.pkg.tar.zst
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -58,24 +57,8 @@ sed -i '/^\[options\]/a CacheDir = /mnt/hostpkg/\nCacheDir = /var/cache/pacman/p
 mkdir -p "$GEN/extra/etc/pacman.d/gnupg"
 find /etc/pacman.d/gnupg -maxdepth 1 -type f -readable -exec cp {} "$GEN/extra/etc/pacman.d/gnupg/" \;
 
-profiles=()
-extra_packages=$pkgbase
 skeleton=$GEN/skeleton
 masked=(60-depmod.hook texinfo-install.hook 10-glibc-locale-gen.hook)
-if [ -e /dev/nvidiactl ]; then
-	profiles=(--profile nvidia)
-	extra_packages="$pkgbase $pkgbase-headers"
-	mkdir -p "$MKOSI/conduit"
-	conduit=$MKOSI/conduit/$(basename "$CONDUIT")
-	[ -s "$conduit" ] || { curl -fsSL -o "$conduit.part" "$CONDUIT" && mv "$conduit.part" "$conduit"; }
-	modules=$MKOSI/modules/$pkgbase-$(pacman -Q "$pkgbase" | cut -d' ' -f2)-$(basename "$CONDUIT" .pkg.tar.zst).tar
-	if [ -s "$modules" ]; then
-		extra_packages=$pkgbase
-		masked+=(70-dkms-install.hook)
-		mkdir -p "$skeleton"
-		tar -xf "$modules" -C "$skeleton"
-	fi
-fi
 mkdir -p "$skeleton/etc/pacman.d/hooks"
 for hook in "${masked[@]}"; do ln -sfn /dev/null "$skeleton/etc/pacman.d/hooks/$hook"; done
 
@@ -83,7 +66,7 @@ pinned_dir=$WORK/hostpkgs
 rm -rf "$pinned_dir"
 mkdir -p "$pinned_dir"
 if [ -z "$SNAPSHOT" ]; then
-	for pkg in $extra_packages "${WATCH[@]}"; do
+	for pkg in $pkgbase "${WATCH[@]}"; do
 		ver=$(pacman -Q "$pkg" 2>/dev/null | cut -d' ' -f2) || continue
 		file=$(compgen -G "/var/cache/pacman/pkg/$pkg-$ver-*.pkg.tar.zst" | head -1 || true)
 		if [ -n "$file" ]; then
@@ -96,8 +79,8 @@ fi
 
 key=guest
 digest=$({
-	cat "$DIR"/mkosi.conf "$DIR"/mkosi.conf.d/*.conf "$DIR"/mkosi.profiles/*.conf
-	printf '%s\n' "$pkgbase" "$SNAPSHOT" "${profiles[*]}"
+	cat "$DIR"/mkosi.conf "$DIR"/mkosi.conf.d/*.conf
+	printf '%s\n' "$pkgbase" "$SNAPSHOT"
 	ls "$pinned_dir"
 	cat "$GEN/sandbox/etc/pacman.conf"
 	[ -n "$SNAPSHOT" ] || cat /var/lib/pacman/sync/*.db
@@ -125,11 +108,10 @@ OutputDirectory=$WORK/out
 ManifestFormat=json
 
 [Content]
-Packages=$extra_packages
+Packages=$pkgbase
 ExtraTrees=$GEN/extra
 SkeletonTrees=$skeleton
 PackageDirectories=$pinned_dir
-$([ ${#profiles[@]} -eq 0 ] || echo "PackageDirectories=$MKOSI/conduit")
 
 [Build]
 CacheDirectory=$WORK/cache
@@ -152,10 +134,10 @@ if [ "$FORCE" -ne 0 ]; then
 	done
 fi
 force=(-f)
-if ! mkosi -C "$DIR" --include "$GEN/host.conf" "${profiles[@]}" "${force[@]}" build; then
+if ! mkosi -C "$DIR" --include "$GEN/host.conf" "${force[@]}" build; then
 	[ "$cacheonly" = metadata ] || exit 1
 	echo "host package state is not on the mirrors any more, retrying with fresh repo metadata" >&2
-	mkosi -C "$DIR" --include "$GEN/host.conf" "${profiles[@]}" --cache-only=auto -ff build
+	mkosi -C "$DIR" --include "$GEN/host.conf" --cache-only=auto -ff build
 fi
 printf '%s\n' "$digest" > "$WORK/base.sha"
 echo "mkosi $(($(date +%s) - started))s"
@@ -186,10 +168,6 @@ id=$(date +%Y%m%d-%H%M%S)
 dst=$IMAGES/$id
 mkdir -p "$dst.tmp"
 tree=$WORK/out/guest
-if [ -n "${modules:-}" ] && [ ! -s "$modules" ]; then
-	mkdir -p "$(dirname "$modules")"
-	tar -C "$tree" -cf "$modules.part" $(cd "$tree" && echo usr/lib/modules/*/updates) && mv "$modules.part" "$modules"
-fi
 truncate -s 32G "$dst.tmp/root.btrfs"
 unshare --map-root-user mkfs.btrfs -q --reflink --rootdir "$tree" -L root -m single --nodesize 4096 -O ^free-space-tree,^block-group-tree "$dst.tmp/root.btrfs"
 cp --reflink=auto "$tree"/usr/lib/modules/*/vmlinuz "$dst.tmp/vmlinuz"
