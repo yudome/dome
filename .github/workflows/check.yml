@@ -65,7 +65,7 @@ jobs:
             build/assets/launcher-index.bin.gz
           key: sources-${{ env.ZIG_VERSION }}-${{ hashFiles('daemon/src/build_index.zig', 'daemon/src/lib/**', 'daemon/xmake.lua') }}
       - if: matrix.area == 'daemon'
-        run: xmake build yudaemond && xmake build yudae-pump && xmake test 'daemon-tests/*' 'plugin-check/*' 'hypr-check/*'
+        run: xmake build yudaemond && xmake test 'daemon-tests/*' 'plugin-check/*' 'hypr-check/*'
       - if: matrix.area == 'agent'
         run: xmake test 'lupa-agent/*'
       - if: matrix.area == 'app'

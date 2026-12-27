@@ -24,7 +24,7 @@ dotfiles/
   lockscreen/        the session wrapper and the Hyprland config of the greeter
   daemon/            yudaemond (Zig); src/providers/<feature>/
   systemd/           user units and the root fsd helper units
-  vm/                mkosi/ guest image, pump/ (keeps a VM drawing with no viewer), images (overlays), net (per-VM netns), scenarios; xmake vm, bench and doctor
+  vm/                mkosi/ guest image, images (overlays), net (per-VM netns), scenarios; xmake vm, bench and doctor
   docs/              reference: how the system is shaped
   .agents/skills/    task guides: how to do X
   xmake.lua + one xmake.lua per dir
@@ -61,7 +61,7 @@ xmake orchestrates, it does not replace the real builders.
 
 | task | does |
 | --- | --- |
-| `xmake` | daemon, launcher index, `dome-shell`, `yudae-pump` |
+| `xmake` | daemon, launcher index, `dome-shell` |
 | `xmake install` | daemon into `~/.local/bin`, the `yudae` link, and the native pieces, then `yudae restart`; `xmake install fsd` and `xmake install greeter` ask for root first |
 | `xmake plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
 | `xmake link` | symlink `config/*`, `hypr/`, the user units, the kded6 dbus service and the icons into `$HOME` |
@@ -76,7 +76,7 @@ xmake orchestrates, it does not replace the real builders.
 
 `xmake` drives Zig directly for the daemon, the launcher index and the cover tool, and the system `make` for hypr plugins. The build time, binary size and cache size go to `.bench/build.jsonl` in `after_build`, and the daemon cache is pruned over `YUDA_BUILD_CACHE_MB` (300). `xmake f --headless=y` builds `yudaemond-headless`, the minimal control-plane daemon that carries the performance gates.
 
-There is no wrapper: `/usr/bin/xmake` runs the real thing. `vm/pump` builds the VM pump; the daemon runs `qemu-system-x86_64` from `PATH`, or the NVIDIA path (`~/qemu-linux/install`, Conduit) when `backend=auto` selects it. `YUDAE_QEMU` and `YUDAE_NVIDIA_QEMU` override both.
+There is no wrapper: `/usr/bin/xmake` runs the real thing. The daemon runs `qemu-system-x86_64` from `PATH`, or the NVIDIA path (`~/qemu-linux/install`, Conduit) when `backend=auto` selects it. `YUDAE_QEMU` and `YUDAE_NVIDIA_QEMU` override both.
 
 ## Build caches
 

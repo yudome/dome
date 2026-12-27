@@ -98,4 +98,4 @@ Agents install software with `yudae vm exec <vm> 'sudo pacman -S --noconfirm <pk
 
 For a shell change, `cargo run -p dome-shell -- sim` in `desktop/` opens it in a window with made-up data and `-- shot FILE --open NAME` draws one surface to a picture. `xmake test desktop/cargo` runs every test and the gate. Then look at it in your own VM.
 
-`vm view <name>` marks the VM human-controlled, so agent input fails with "human has control", and sets the guest to 2560x1440 at scale 1.6667. `vm release <name>` returns the guest to 1536x864 at scale 1 for agents and restarts the pump. There is no host viewer app: inspect a guest with `vm screenshot`, `vm record` or `ui_tree`.
+`vm view <name>` marks the VM human-controlled, so agent input fails with "human has control", and sets the guest to 2560x1440 at scale 1.6667. `vm release <name>` returns the guest to 1536x864 at scale 1 for agents. There is no host viewer app: inspect a guest with `vm screenshot`, `vm record` or `ui_tree`.

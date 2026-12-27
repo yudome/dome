@@ -124,7 +124,7 @@ Host: RTX 3070, 615.78.08, Hyprland 0.57.0, QEMU 11.1.3, guest 2560x1440 at scal
 | C4 ScanoutMap/pixmap | 2560x1440 | - | - | - | works, not timed |
 | C6 egl-headless S2 | 1536x864 1.0 | 201.7% | - | 29.1% | 1.92GB | measured |
 
-The C5 pump is the agent baseline: no human window, 1536x864 at scale 1, guest still presenting. The C6 `egl-headless` baseline at the same size is slightly cheaper: 201.7% CPU and 29.1% GPU against 207.8% total CPU (194.4% qemu + 13.4% pump) and 38.7% GPU. The dbus display therefore costs about 3% more CPU and 9.6 GPU points for agents, and it is kept because viewing then needs no VM restart. The earlier frozen-guest C5 numbers were invalid and are gone.
+Agent VMs run `-display egl-headless` (C6), or `none` without GL.
 
 C2/C3 do **not** pass the C1 GTK bar: qemu CPU is 61.9-441.3% windowed and 73.6-439.3% fullscreen against GTK 20.8-363.6%, and the viewer adds 14.1-44.5% CPU and ~262MB RSS. The viewer is a real Quickshell process, not a thin GTK child; the honest result is that the native path is heavier. GPU is 11.9-37.8% against GTK 6.8-29.8%. Fan-out and frame count were not re-instrumented in this run.
 
@@ -136,9 +136,7 @@ The native viewer does receive 150 `UpdateDMABUF` frames/s on the animation, so 
 
 1. The guest cycles dmabuf scanouts. QEMU exports them with `ScanoutDMABUF2`, fourcc ``A B G R 8 8 8 8``/``X B G R``, modifier `0x0300000000e08014`. The viewer imports with `EGL_LINUX_DMA_BUF_EXT` and draws a `QSGSimpleTextureNode`.
 2. QEMU caches the export by texture id; repeat scanouts become `UpdateDMABUF`.
-3. `/home/user/dotfiles/build/bin/yudae-pump` keeps an agent VM presenting with no viewer, at 1536x864 scale 1.
-4. `yudae vm view` stops the pump, sets 2560x1440 scale 1.6667 in the guest and connects to the display; `vm release` restores 1536x864 and restarts the pump. No VM restart.
-5. The guest overlay alpha is fixed: `quirks:skip_non_kms_dmabuf_formats = false` makes Hyprland advertise non-KMS ARGB formats and system Mesa exposes 25 ARGB8888 configs.
+3. The guest overlay alpha is fixed: `quirks:skip_non_kms_dmabuf_formats = false` makes Hyprland advertise non-KMS ARGB formats and system Mesa exposes 25 ARGB8888 configs.
 
 ### Venus + zink attempt (2026-11-03)
 
