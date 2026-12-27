@@ -207,18 +207,18 @@ pub const Control = struct {
 
 	fn cmdPlay(self: *Control, value: json.Value) void {
 		if (json.field(value, "play") == null) return;
-		if (self.terminal.active()) self.terminal.play() else wayland.play();
+		if (self.terminal.active()) self.terminal.play() else if (self.ink.running) wayland.play();
 	}
 
 	fn cmdSettle(self: *Control, value: json.Value) void {
 		if (json.field(value, "settle") == null) return;
-		if (self.terminal.active()) self.terminal.settle() else wayland.settle();
+		if (self.terminal.active()) self.terminal.settle() else if (self.ink.running) wayland.settle();
 	}
 
 	fn cmdPause(self: *Control, value: json.Value) void {
 		if (json.field(value, "pause")) |paused| {
 			const flag = paused == .bool and paused.bool;
-			if (self.terminal.active()) self.terminal.pause(flag) else wayland.pause(flag);
+			if (self.terminal.active()) self.terminal.pause(flag) else if (self.ink.running) wayland.pause(flag);
 		}
 	}
 

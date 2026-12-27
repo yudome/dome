@@ -66,6 +66,17 @@ pub const Rests = struct {
 
 pub const Finder = *const fn (io: Io, allocator: Allocator, id: []const u8) ?Plan;
 
+/// The wallpaper the shell draws itself, when `wallpaperShell` is on.
+const Paper = struct {
+	path: []const u8,
+	video: bool,
+	loop: bool,
+	still: f64,
+	settleMs: i64,
+	curve: f64,
+	paused: bool = false,
+};
+
 pub const Ink = struct {
 	allocator: Allocator,
 	io: Io,
@@ -81,6 +92,8 @@ pub const Ink = struct {
 	running: bool = false,
 	paused: bool = false,
 	scene_on: bool = false,
+	by_shell: bool = false,
+	paper: ?Paper = null,
 	engine: ?*termmod.Terminal = null,
 	guest: bool = false,
 	shared: std.atomic.Value(u64) = .init(0),
@@ -155,10 +168,15 @@ pub const Ink = struct {
 	pub fn start(self: *Ink) !void {
 		self.load();
 
-		self.running = wayland.start(self, onEvent);
-		if (!self.running) {
-			std.debug.print("yudaemond: wallpaper renderer did not start\n", .{});
-			return;
+		var settings_arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer settings_arena.deinit();
+		if (Settings.load(self.io, settings_arena.allocator())) |cfg| self.by_shell = cfg.flag("wallpaperShell", false);
+		if (!self.by_shell) {
+			self.running = wayland.start(self, onEvent);
+			if (!self.running) {
+				std.debug.print("yudaemond: wallpaper renderer did not start\n", .{});
+				return;
+			}
 		}
 
 		const watcher = try std.Thread.spawn(.{}, pauseLoop, .{self});
@@ -215,6 +233,7 @@ pub const Ink = struct {
 	}
 
 	fn showOn(self: *Ink, allocator: Allocator, path: []const u8, plan: Plan, output: []const u8) void {
+		if (self.by_shell) return self.hang(allocator, path);
 		if (!self.running) return;
 
 		self.mutex.lockUncancelable(self.io);
@@ -250,6 +269,22 @@ pub const Ink = struct {
 		req.n_opts = @intCast(count);
 
 		wayland.apply(&req);
+	}
+
+	fn hang(self: *Ink, allocator: Allocator, path: []const u8) void {
+		if (self.stills) |store| store.set_active(store.ctx, path);
+		const video = imagemod.isVideo(path);
+		const plan: Video = if (video) videoPlan(self.io, allocator, path, self.stills) else .{};
+		const owned = self.allocator.dupe(u8, path) catch return;
+
+		self.mutex.lockUncancelable(self.io);
+		if (self.paper) |old| self.allocator.free(old.path);
+		self.paper = .{ .path = owned, .video = video, .loop = plan.loop, .still = plan.still, .settleMs = plan.settle_ms, .curve = plan.curve };
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+		self.share();
+		if (self.changed) |hook| hook.run(hook.ctx);
 	}
 
 	/// The wallpaper list changed: analyse any video that has no still frame pick yet.
@@ -342,7 +377,8 @@ pub const Ink = struct {
 
 		const active = if (self.wallpaper) |source| source.active(source.ctx, arena.allocator()) else null;
 		if (active) |shown| {
-			if (std.mem.eql(u8, shown, target)) wayland.still(t);
+			if (!std.mem.eql(u8, shown, target)) return;
+			if (self.by_shell) self.hang(arena.allocator(), shown) else wayland.still(t);
 		}
 	}
 
@@ -392,12 +428,14 @@ pub const Ink = struct {
 		if (self.engine) |engine| engine.hide(paused);
 		if (paused == self.paused) return;
 		self.paused = paused;
+		if (self.by_shell) self.hub.publish();
 		if (self.running) wayland.pause(paused or self.scene_on);
 	}
 
 	/// A terminal wallpaper is active: videos stop under it, and its saved still is drawn there.
 	pub fn scene(self: *Ink, on: bool) void {
 		self.scene_on = on;
+		if (self.by_shell) self.hub.publish();
 		if (self.running) wayland.pause(on or self.paused);
 		if (!on) return;
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -663,9 +701,16 @@ pub const Ink = struct {
 		});
 
 		try writeInks(writer, self.allocator, &self.inks);
+		var paper = if (self.scene_on) null else self.paper;
+		if (paper) |*shown| shown.paused = self.paused;
+		try writePaper(writer, paper);
 		try writer.writeAll("}");
 	}
 };
+
+fn writePaper(writer: *Writer, paper: ?Paper) !void {
+	try writer.print(",\"paper\":{f}", .{std.json.fmt(paper, .{})});
+}
 
 fn inGuest(io: Io, allocator: Allocator) bool {
 	const vendor = proc.readFile(io, allocator, "/sys/class/dmi/id/sys_vendor") catch return false;
@@ -983,4 +1028,13 @@ test "the guest takes the host's first output ink" {
 	try std.testing.expectEqualStrings(black_ink, hostInk(parsed.value).?);
 	const none = try json.parse(arena.allocator(), "{\"image\":\"a.png\"}");
 	try std.testing.expect(hostInk(none.value) == null);
+}
+
+test "the shell is told what to draw, and nothing under a terminal wallpaper" {
+	var buffer: Writer.Allocating = .init(std.testing.allocator);
+	defer buffer.deinit();
+
+	try writePaper(&buffer.writer, null);
+	try writePaper(&buffer.writer, .{ .path = "/a.mp4", .video = true, .loop = false, .still = 2, .settleMs = 600, .curve = 2 });
+	try std.testing.expectEqualStrings(",\"paper\":null,\"paper\":{\"path\":\"/a.mp4\",\"video\":true,\"loop\":false,\"still\":2,\"settleMs\":600,\"curve\":2,\"paused\":false}", buffer.written());
 }

@@ -54,7 +54,8 @@ source::data! {
     pub struct Scene { id: String, state: String }
     pub struct BarLayout { position: String, center_anchor: String, left: Vec<Entry>, center: Vec<Entry>, right: Vec<Entry>, clock: String }
     pub struct Entry { id: String, size: f32 }
-    pub struct Ink { bare: bool, verdicts: BTreeMap<String, String> }
+    pub struct Ink { bare: bool, verdicts: BTreeMap<String, String>, paper: Option<Paper> }
+    pub struct Paper { path: String, video: bool, #[serde(rename = "loop")] again: bool, still: f64, settle_ms: f64, curve: f64, paused: bool }
     pub struct Workspaces { ids: Vec<usize>, focused_slot: i64, versions: Vec<usize>, fullscreen: Vec<String> }
     pub struct TrayItem { key: String, id: String, title: String, picture: String, has_menu: bool, item_is_menu: bool, menu: Vec<Pick> }
     pub struct Named { name: String, glyph: String }

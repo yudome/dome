@@ -1,6 +1,6 @@
 use crate::{Node, part::{Slot, el, part}};
 use rune::{Player, PlayerState, SurfaceFit};
-use std::{path::Path, sync::{Arc, Weak}, time::{Duration, Instant}};
+use std::{path::Path, sync::{Arc, Weak, atomic::{AtomicBool, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 const LOOK: Duration = Duration::from_millis(15);
 const FRAME: f64 = 1.0 / 30.0;
@@ -23,7 +23,7 @@ impl Course {
     fn rate(self, since: f64) -> f64 { (1.0 - (since / self.settle).clamp(0.0, 1.0)).powf(self.curve - 1.0) }
 }
 
-pub struct Clip(Arc<Player>);
+pub struct Clip(Arc<Player>, Arc<AtomicBool>);
 
 impl Clip {
     pub fn play(path: &Path, still: Option<Still>, failed: impl FnOnce() + Send + 'static) -> Self {
@@ -31,13 +31,17 @@ impl Clip {
         player.set_looping(true);
         player.set_muted(true);
         player.play();
-        let watched = Arc::downgrade(&player);
-        std::thread::spawn(move || watch(&watched, still, failed));
-        Self(player)
+        let (watched, landed) = (Arc::downgrade(&player), Arc::new(AtomicBool::new(false)));
+        let lands = landed.clone();
+        std::thread::spawn(move || watch(&watched, &lands, still, failed));
+        Self(player, landed)
+    }
+    pub fn hold(&self, on: bool) {
+        if on { self.0.pause() } else if !self.1.load(Relaxed) { self.0.play() }
     }
 }
 
-fn watch(player: &Weak<Player>, still: Option<Still>, failed: impl FnOnce()) {
+fn watch(player: &Weak<Player>, landed: &AtomicBool, still: Option<Still>, failed: impl FnOnce()) {
     let (mut began, mut rounds, mut last) = (None::<Instant>, 0.0, 0.0);
     while let Some(p) = player.upgrade() {
         match (p.state(), still) {
@@ -53,6 +57,7 @@ fn watch(player: &Weak<Player>, still: Option<Still>, failed: impl FnOnce()) {
                 if shown >= course.slow { began.get_or_insert_with(Instant::now); }
                 let since = began.map_or(0.0, |from| from.elapsed().as_secs_f64());
                 if since >= course.settle || shown >= course.end + p.frame_duration().unwrap_or(FRAME) / 2.0 {
+                    landed.store(true, Relaxed);
                     p.pause();
                     return p.seek(still.at + INTO_THE_FRAME);
                 }
