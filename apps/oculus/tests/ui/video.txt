@@ -1,0 +1,90 @@
+open $MEDIA/video/ep1.mkv
+waitfor shape=video paused=0 5000
+waitfor aspect~1.78 subs=2 sid=1 2000
+move @center
+wait 200
+expect pill=1
+wait 3400
+expect pill=0 cursor_hidden=1
+move @play
+wait 300
+expect pill=1 hover=play cursor_hidden=0
+click @play
+waitfor paused=1 1000
+move @center
+wait 3400
+expect pill=0 cursor_hidden=1
+move @center
+wait 200
+expect pill=1
+key space
+waitfor paused=0 1000
+key up
+key down
+key down
+waitfor volume=95 1000
+click @volume_icon
+waitfor muted=1 1000
+click @volume_icon
+waitfor muted=0 1000
+drag @volume_bar:0.5 @volume_bar:0.2
+waitfor volume<25 1000
+key right
+waitfor time>9 2000
+key left
+waitfor time<9 2000
+click @scrub:0.25
+waitfor time>9 time<12 2000
+click @forward
+waitfor time>19 time<23 2000
+click @rewind
+waitfor time>9 time<13 2000
+down @forward
+wait 1600
+up @forward
+waitfor time>15 time<30 eof=0 2000
+click @scrub:0.1
+waitfor time<6 2000
+click @subs
+expect pop=subs
+shot $SHOTS/video_subs.png
+click @item:0
+waitfor sid=0 pop=none 1000
+click @subs
+click @item:2
+waitfor sid=2 1000
+click @more
+expect pop=menu
+shot $SHOTS/video_menu.png
+click @item:4
+waitfor speed=1.5 1000
+click @item:6
+waitfor loop=1 1000
+click @item:6
+waitfor loop=0 1000
+click @item:7
+expect pop=none
+click @more
+expect pop=menu
+key esc
+expect pop=none
+move @scrub:0.6
+waitfor hover=scrub thumb=1 3000
+shot $SHOTS/video_scrub.png
+drag @scrub:0.2 @scrub:0.5
+waitfor time>19 time<23 2000
+click @scrub:0.995
+waitfor eof=1 paused=1 5000
+leave
+wait 3400
+expect pill=0
+move @play
+wait 300
+click @play
+waitfor eof=0 time<3 3000
+resize 600 400
+wait 100
+shot $SHOTS/video_small.png
+state
+key cmd+w
+quit

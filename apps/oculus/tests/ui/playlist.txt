@@ -1,0 +1,21 @@
+cache $SHOTS/resume-test
+open $MEDIA/video/ep1.mkv
+waitfor shape=video 5000
+key ]
+waitfor file=ep2.mp4 shape=video 5000
+key ]
+wait 300
+expect file=ep2.mp4
+key [
+waitfor file=ep1.mkv 5000
+move @scrub:0.5
+wait 200
+click @scrub:0.5
+waitfor time>18 2000
+key [
+wait 300
+expect file=ep1.mkv
+key ]
+waitfor file=ep2.mp4 5000
+key [
+waitfor file=ep1.mkv time>18 time<24 5000

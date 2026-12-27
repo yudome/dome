@@ -1,0 +1,9 @@
+open $MEDIA/images/still.png
+wait 1500
+expect has_file=0 shape=drop
+open $MEDIA/video/ep2.mp4
+shot $SHOTS/loading.png
+waitfor shape=video 5000
+drop $MEDIA/images/still.png
+wait 1500
+expect has_file=0 shape=drop

@@ -1,0 +1,24 @@
+open $MEDIA/music/cover_song.mp3
+waitfor shape=cover kind=cover 5000
+expect aspect=1 w>239
+move @center
+waitfor pill=1 1000
+shot $SHOTS/music_cover.png
+wait 3400
+expect pill=0
+open $MEDIA/plain/song.mp3
+waitfor shape=pill kind=audio file=song.mp3 5000
+move @center
+waitfor pill=1 1000
+shot $SHOTS/music_pill.png
+click @more
+expect pop=menu
+shot $SHOTS/music_menu.png
+click @item:5
+waitfor speed=2 1000
+key esc
+expect pop=none
+leave
+wait 3400
+expect pill=0
+shot $SHOTS/music_faded.png

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Oculus
+GenericName=Media Player
+Comment=Play video and music
+Exec=oculus %f
+TryExec=oculus
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;
+MimeType=video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/mp2t;video/3gpp;video/ogg;video/x-ms-wmv;video/x-flv;audio/mpeg;audio/mp4;audio/aac;audio/flac;audio/x-flac;audio/ogg;audio/opus;audio/wav;audio/x-wav;audio/x-aiff;audio/x-ms-wma;audio/x-matroska;audio/x-ape;audio/x-wavpack;

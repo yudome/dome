@@ -1,0 +1,12 @@
+open $MEDIA/video/ep2.mp4
+waitfor shape=video paused=0 5000
+mark
+wait 500
+expect draws>5 events>5
+key space
+waitfor paused=1 1000
+leave
+wait 800
+mark
+wait 2000
+expect draws=0 events=0

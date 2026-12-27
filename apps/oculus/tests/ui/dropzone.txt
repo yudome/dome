@@ -1,0 +1,7 @@
+waitfor shape=drop has_file=0 2000
+shot $SHOTS/dropzone.png
+click @center
+drop $MEDIA/video/ep2.mp4
+waitfor shape=video file=ep2.mp4 5000
+drop $MEDIA/video/ep1.mkv
+waitfor file=ep1.mkv 5000
