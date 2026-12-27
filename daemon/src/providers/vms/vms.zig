@@ -39,7 +39,6 @@ const Sidecar = bootmod.Sidecar;
 const kill = bootmod.kill;
 const waitFile = bootmod.waitFile;
 const Tier = tiers.Tier;
-const balloonBytes = tiers.balloonBytes;
 const idleDestroy = tiers.idleDestroy;
 
 const Vm = struct {
@@ -64,6 +63,7 @@ const Vm = struct {
 	mem_mb: u32,
 	gl: bool,
 	nvidia: bool = false,
+	shrunk: bool = false,
 	sandbox: bool = false,
 	socket: []u8 = &.{},
 	init_pid: i32 = 0,
@@ -421,10 +421,11 @@ pub const Vms = struct {
 		self.touchUsed(vm, fmt.nowMs(self.io));
 		const client = vm.qmp;
 		const cid = vm.cid;
+		const full = tiers.fullBytes(vm.mem_mb);
 		self.mutex.unlock(self.io);
 
 		if (client) |qmp_client| {
-			_ = qmp_client.execute(null, "balloon", "{\"value\":0}") catch {};
+			qmp_client.balloon(full) catch {};
 			_ = qmp_client.execute(null, "cont", null) catch {};
 		}
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
@@ -443,6 +444,24 @@ pub const Vms = struct {
 	fn pauseGuest(vm: *Vm, client: *qmp.Qmp) void {
 		if (vm.nvidia) _ = nvidia.power(vm.dir, "keep");
 		_ = client.execute(null, "stop", null) catch {};
+	}
+
+	fn shrinkGuest(self: *Vms, name: []const u8) void {
+		var spins: usize = 0;
+		while (spins < 240) : (spins += 1) {
+			const vm = self.lockVm(name) catch return;
+			const client = vm.qmp;
+			if (vm.tier != .hot or vm.nvidia or client == null) {
+				self.mutex.unlock(self.io);
+				return;
+			}
+			const target = tiers.sleepBytes(vm.mem_mb);
+			if (spins == 0) client.?.balloon(target) catch {};
+			const actual = client.?.balloonActual() catch 0;
+			self.mutex.unlock(self.io);
+			if (actual <= target) return;
+			sleep.ms(25);
+		}
 	}
 
 	/// Before the host sleeps: pause every running guest, and have each Conduit
@@ -607,7 +626,12 @@ pub const Vms = struct {
 				changed = true;
 			}
 
-			const target = tiers.next(vm.tier, vm.used_ms, vm.cpu_pct, now);
+			const target = tiers.next(vm.tier, vm.used_ms, if (vm.shrunk) 0 else vm.cpu_pct, now);
+			if (vm.qmp) |client| if (!vm.nvidia and vm.tier == .hot and vm.shrunk != (target == .warm)) {
+				vm.shrunk = target == .warm;
+				client.balloon(if (vm.shrunk) tiers.sleepBytes(vm.mem_mb) else tiers.fullBytes(vm.mem_mb)) catch {};
+				if (vm.shrunk) continue;
+			};
 			if (target != vm.tier) {
 				if (target == .off) {
 					const copy = self.allocator.dupe(u8, vm.name) catch continue;
@@ -622,10 +646,6 @@ pub const Vms = struct {
 						if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
 						if (vm.qmp) |client| {
 							pauseGuest(vm, client);
-							var buffer: [128]u8 = undefined;
-							if (std.fmt.bufPrint(&buffer, "{{\"value\":{d}}}", .{balloonBytes(vm.mem_mb)})) |body| {
-								_ = client.execute(null, "balloon", body) catch {};
-							} else |_| {}
 						}
 					},
 					.parked => if (vm.cgroup) |group| group.park(self.io, self.allocator),
@@ -1037,6 +1057,7 @@ pub const Vms = struct {
 			.mem_mb = vm.mem_mb,
 			.cid = vm.cid,
 			.gl = vm.gl,
+			.vulkan = proc.exists(self.io, "/usr/lib/virgl_render_server"),
 		});
 
 		const alsa_config = if (mode == .alsa) try std.fs.path.join(self.allocator, &.{ repo, "vm", "asound.conf" }) else "";
@@ -1057,7 +1078,6 @@ pub const Vms = struct {
 		} else if (boot_name) |name| {
 			self.allocator.free(name);
 		}
-			.vulkan = proc.exists(self.io, "/usr/lib/virgl_render_server"),
 	}
 
 	fn recover(self: *Vms) void {
@@ -1263,13 +1283,13 @@ pub const Vms = struct {
 		defer self.allocator.free(name);
 
 		var attempt: usize = 0;
-		while (attempt < 45) : (attempt += 1) {
+		while (attempt < 360) : (attempt += 1) {
 			var arena = std.heap.ArenaAllocator.init(self.allocator);
 			defer arena.deinit();
-			if (self.guestExec(cid, &.{ "sh", "-lc", "pgrep -x Hyprland >/dev/null" }, arena.allocator())) |result| {
+			if (self.guestExec(cid, &.{ "sh", "-lc", guest.environment ++ "hyprctl monitors | grep -q ^Monitor" }, arena.allocator())) |result| {
 				if (result.code == 0) break;
 			} else |_| {}
-			sleep.ms(2000);
+			sleep.ms(250);
 		}
 		var human = false;
 		self.mutex.lockUncancelable(self.io);
@@ -1345,17 +1365,12 @@ pub const Vms = struct {
 
 	fn sleepVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
+		self.shrinkGuest(name);
 
 		const vm = try self.lockVm(name);
 
 		if (vm.qmp) |client| {
 			pauseGuest(vm, client);
-			var buffer: [128]u8 = undefined;
-			const body = std.fmt.bufPrint(&buffer, "{{\"value\":{d}}}", .{balloonBytes(vm.mem_mb)}) catch {
-				self.mutex.unlock(self.io);
-				return error.OutOfMemory;
-			};
-			_ = client.execute(null, "balloon", body) catch {};
 		}
 
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
@@ -1374,17 +1389,12 @@ pub const Vms = struct {
 
 	fn parkVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
+		self.shrinkGuest(name);
 
 		const vm = try self.lockVm(name);
 
 		if (vm.qmp) |client| {
 			pauseGuest(vm, client);
-			var buffer: [128]u8 = undefined;
-			const body = std.fmt.bufPrint(&buffer, "{{\"value\":{d}}}", .{balloonBytes(vm.mem_mb)}) catch {
-				self.mutex.unlock(self.io);
-				return error.OutOfMemory;
-			};
-			_ = client.execute(null, "balloon", body) catch {};
 		}
 
 		if (vm.cgroup) |group| {
@@ -1416,7 +1426,7 @@ pub const Vms = struct {
 
 		const slept = vm.tier != .hot;
 		if (vm.qmp) |client| {
-			_ = client.execute(null, "balloon", "{\"value\":0}") catch {};
+			client.balloon(tiers.fullBytes(vm.mem_mb)) catch {};
 			_ = client.execute(null, "cont", null) catch {};
 		}
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
@@ -1934,7 +1944,7 @@ pub const Vms = struct {
 
 		if (vm.tier == .warm or vm.tier == .parked) {
 			if (vm.qmp) |client| {
-				_ = client.execute(null, "balloon", "{\"value\":0}") catch {};
+				client.balloon(tiers.fullBytes(vm.mem_mb)) catch {};
 				_ = client.execute(null, "cont", null) catch {};
 			}
 			vm.tier = .hot;
@@ -2514,7 +2524,7 @@ pub const Vms = struct {
 
 	fn memOf(self: *Vms, args: json.Value) u32 {
 		const value = json.integer(json.field(args, "mem"));
-		if (value <= 0) return @min(4096, self.limit.mem_mb);
+		if (value <= 0) return @min(2048, self.limit.mem_mb);
 		return @intCast(@min(@as(i64, self.limit.mem_mb), value));
 	}
 

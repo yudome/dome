@@ -16,16 +16,22 @@ pub fn next(tier: Tier, used_ms: i64, cpu_pct: f64, now: i64) Tier {
 	};
 }
 
-pub fn balloonBytes(mem_mb: u32) u64 {
-	return @as(u64, mem_mb) * 1024 * 1024 * 3 / 4;
+pub fn fullBytes(mem_mb: u32) u64 {
+	return @as(u64, mem_mb) * 1024 * 1024;
+}
+
+pub fn sleepBytes(mem_mb: u32) u64 {
+	return fullBytes(@min(mem_mb, @max(mem_mb / 4, 768)));
 }
 
 pub fn idleDestroy(destroy_ms: i64, used_ms: i64, now: i64) bool {
 	return destroy_ms > 0 and now - used_ms > destroy_ms;
 }
 
-test "the balloon target fits a four gigabyte guest" {
-	try std.testing.expectEqual(@as(u64, 3221225472), balloonBytes(4096));
+test "a sleeping guest keeps 768 MB or a quarter, and never more than it has" {
+	try std.testing.expectEqual(fullBytes(768), sleepBytes(2048));
+	try std.testing.expectEqual(fullBytes(2048), sleepBytes(8192));
+	try std.testing.expectEqual(fullBytes(512), sleepBytes(512));
 }
 
 test "the idle destroy ignores the off switch and fires past the deadline" {

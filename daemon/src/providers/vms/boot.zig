@@ -93,6 +93,8 @@ pub fn launch(io: Io, slot: *Sidecar, options: Launch) anyerror!void {
 	if (!try waitFile(io, options.socket, options.timeout_ms)) return options.socket_error;
 }
 
+const host_overhead_mb = 512;
+
 pub const Qemu = struct {
 	argv: []const []const u8,
 	dir: []const u8,
@@ -122,7 +124,7 @@ pub fn runQemu(io: Io, allocator: Allocator, spec: Qemu) !Running {
 		_ = child.wait(io) catch {};
 	}
 
-	const group: ?cgroup.Cgroup = if (spec.group) cgroup.Cgroup.create(io, allocator, spec.name, spec.mem_mb, spec.cores) catch |err| blk: {
+	const group: ?cgroup.Cgroup = if (spec.group) cgroup.Cgroup.create(io, allocator, spec.name, spec.mem_mb + host_overhead_mb, spec.cores) catch |err| blk: {
 		std.debug.print("cgroup {s}: {s}\n", .{ spec.name, @errorName(err) });
 		break :blk null;
 	} else null;

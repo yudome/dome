@@ -27,6 +27,19 @@ pub const Qmp = struct {
     }
 
     pub fn execute(self: *Qmp, allocator: ?Allocator, command: []const u8, arguments: ?[]const u8) !void {
+        _ = try self.ask(allocator, command, arguments, "");
+    }
+
+    pub fn balloon(self: *Qmp, bytes: u64) !void {
+        var buffer: [64]u8 = undefined;
+        try self.execute(null, "balloon", try std.fmt.bufPrint(&buffer, "{{\"value\":{d}}}", .{bytes}));
+    }
+
+    pub fn balloonActual(self: *Qmp) !u64 {
+        return self.ask(null, "query-balloon", null, "\"actual\":");
+    }
+
+    fn ask(self: *Qmp, allocator: ?Allocator, command: []const u8, arguments: ?[]const u8, field: []const u8) !u64 {
         var out: std.Io.Writer.Allocating = .init(allocator orelse std.heap.smp_allocator);
         defer out.deinit();
         try writeRequest(&out.writer, command, arguments);
@@ -39,11 +52,24 @@ pub const Qmp = struct {
 
         while (true) {
             const line = try self.connection.readLine() orelse return error.Closed;
-            if (std.mem.indexOf(u8, line, "\"return\"")) |_| return;
+            if (std.mem.indexOf(u8, line, "\"return\"")) |_| return if (field.len == 0) 0 else numberAfter(line, field) orelse error.NoField;
             if (std.mem.indexOf(u8, line, "\"error\"")) |_| return error.QmpRejected;
         }
     }
 };
+
+fn numberAfter(line: []const u8, field: []const u8) ?u64 {
+    const at = std.mem.indexOf(u8, line, field) orelse return null;
+    const rest = std.mem.trimStart(u8, line[at + field.len ..], " ");
+    var end: usize = 0;
+    while (end < rest.len and std.ascii.isDigit(rest[end])) end += 1;
+    return std.fmt.parseInt(u64, rest[0..end], 10) catch null;
+}
+
+test "the balloon size is read from the reply" {
+    try std.testing.expectEqual(@as(?u64, 1073741824), numberAfter("{\"return\": {\"actual\": 1073741824}}", "\"actual\":"));
+    try std.testing.expectEqual(@as(?u64, null), numberAfter("{\"return\": {}}", "\"actual\":"));
+}
 
 fn writeRequest(writer: *std.Io.Writer, command: []const u8, arguments: ?[]const u8) !void {
     try writer.writeAll("{\"execute\":");
