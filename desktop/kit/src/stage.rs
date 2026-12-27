@@ -1,5 +1,5 @@
 use crate::{Act, blame::{self, Cost}, level::{self, Askew, Leaf}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot}, surface::Body};
-use std::{rc::Rc, sync::Arc, time::{Duration, Instant}};
+use std::{rc::Rc, sync::{Arc, OnceLock}, time::{Duration, Instant}};
 use rune::{Env, KeyEvent, Mods, PointerButton, Runtime, render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer}};
 
 pub struct Shot { pub width: u32, pub height: u32, pub scale: f32, pub rgba: Vec<u8> }
@@ -34,7 +34,12 @@ impl Shot {
 
 pub struct Stage<S: 'static> { run: Runtime<Held<S>>, size: (f32, f32), scale: f32, gear: Option<Gear>, post: Option<Arc<Post<S>>> }
 
-struct Gear { gpu: Gpu, renderer: Renderer, target: Offscreen }
+struct Gear { gpu: &'static Gpu, renderer: Renderer, target: Offscreen }
+
+fn shared_gpu() -> Option<&'static Gpu> {
+    static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
+    GPU.get_or_init(Gpu::test_headless).as_ref()
+}
 
 impl<S: 'static> Stage<S> {
     pub fn new(state: S, size: (f32, f32), scale: f32, view: impl Fn(&S, &mut Ui<S>) -> Node<S> + 'static) -> Self {
@@ -232,7 +237,7 @@ impl<S: 'static> Stage<S> {
     pub fn shot(&mut self) -> Option<Shot> {
         let (width, height) = ((self.size.0 * self.scale).round() as u32, (self.size.1 * self.scale).round() as u32);
         if self.gear.is_none() {
-            let gpu = Gpu::test_headless()?;
+            let gpu = shared_gpu()?;
             self.gear = Some(Gear { renderer: Renderer::new(&gpu.device, OFFSCREEN_FORMAT), target: Offscreen::new(&gpu.device, width, height), gpu });
         }
         let Gear { gpu, renderer, target } = self.gear.as_mut()?;
