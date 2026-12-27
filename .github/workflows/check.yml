@@ -1,6 +1,7 @@
 name: check
 on:
   push:
+    branches: [main]
     paths-ignore: ["**.md", "docs/**", ".agents/**"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", ".agents/**"]
@@ -50,7 +51,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            build/${{ matrix.area == 'gate' && 'desktop' || matrix.area }}
+            build/${{ matrix.area }}
           key: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-${{ hashFiles('.github/workflows/check.yml', format('{0}/**/Cargo.toml', matrix.area), format('{0}/**/Cargo.lock', matrix.area), 'desktop/**/Cargo.toml', 'desktop/**/Cargo.lock') }}
           restore-keys: ${{ matrix.area }}-tests-${{ env.RUSTC_VERSION }}-
       - if: matrix.area == 'daemon'
@@ -68,6 +69,4 @@ jobs:
       - if: matrix.area == 'app'
         run: xmake test 'lupa-app/*'
       - if: matrix.area == 'desktop'
-        run: DESKTOP_PART=tests xmake test 'desktop/*'
-      - if: matrix.area == 'gate'
-        run: DESKTOP_PART=gate xmake test 'desktop/*'
+        run: DESKTOP_DRAWN=0 xmake test 'desktop/*'
