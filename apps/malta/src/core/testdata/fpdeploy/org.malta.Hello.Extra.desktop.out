@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Hello Extra
+Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=hello org.malta.Hello --extra
+Icon=org.malta.Hello
+X-Flatpak=org.malta.Hello

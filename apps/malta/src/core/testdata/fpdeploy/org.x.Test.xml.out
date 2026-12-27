@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- top comment -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- inner comment -->
+  <mime-type type="application/x-test">
+    <comment>Test &amp; file "q" 'a' &lt;x&gt;</comment>
+    <comment xml:lang="de">Testdatei</comment>
+    <acronym>TF</acronym>
+    <expanded-acronym>Test File</expanded-acronym>
+    <icon name="foo"/>
+    <generic-icon name="text-x-generic"/>
+    <glob pattern="*.tst" case-sensitive="true" weight="5"/>
+    <glob pattern="*.TST" weight="5" foo="bar"/>
+    <glob-deleteall/>
+    <magic-deleteall/>
+    <sub-class-of type="text/plain"/>
+    <alias type="application/x-test-alias"/>
+    <root-XML namespaceURI="http://x" localName="x"/>
+    <treemagic><treematch path="x" type="file"/></treemagic>
+    
+    <unknown attr="1">text<b>bold</b></unknown>
+  </mime-type>
+  <mime-type type="text/x-test2"><glob pattern="*.t2" weight="5"/><![CDATA[cdata <x>]]></mime-type>
+</mime-info>

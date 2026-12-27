@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig fmt --check build.zig src tests
+      - run: zig build
+      - run: zig build test
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/malta-real-debs
+          key: real-debs-${{ hashFiles('tests/arch/harness.zig') }}
+      - run: zig build e2e
+      - run: zig build e2e-debs
+      - run: MALTA_FLATPAK_IMAGE=ubuntu:26.04 zig build e2e-flatpak
+
+  repos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig build e2e-repos

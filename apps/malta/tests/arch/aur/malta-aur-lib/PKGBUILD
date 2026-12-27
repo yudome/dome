@@ -1,0 +1,9 @@
+pkgname=malta-aur-lib
+pkgver=1.0
+pkgrel=1
+pkgdesc="Test AUR library"
+arch=(any)
+license=(MIT)
+package() {
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/malta-aur-lib/version" <<<"$pkgver"
+}

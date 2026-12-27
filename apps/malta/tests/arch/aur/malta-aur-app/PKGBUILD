@@ -1,0 +1,11 @@
+pkgname=malta-aur-app
+pkgver=1.0
+pkgrel=1
+pkgdesc="Test AUR app that needs an AUR lib, a provided AUR virtual and a repo package"
+arch=(any)
+license=(MIT)
+depends=(malta-aur-lib libthing hello-malta)
+package() {
+  install -Dm755 /dev/stdin "$pkgdir/usr/bin/malta-aur-app" <<<'#!/bin/sh
+echo "aur app '"$pkgver"'"'
+}

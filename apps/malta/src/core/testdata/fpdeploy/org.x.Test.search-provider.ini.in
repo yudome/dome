@@ -1,0 +1,5 @@
+[Shell Search Provider]
+DesktopId=org.x.Test.desktop
+BusName=org.x.Test.SearchProvider
+ObjectPath=/org/x/Test/SearchProvider
+Version=2

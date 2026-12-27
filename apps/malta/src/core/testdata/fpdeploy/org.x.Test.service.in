@@ -1,0 +1,7 @@
+# c
+[D-BUS Service]
+Name=org.x.Test
+Exec="/app/bin/hello" --dbus 'x y'
+User=root
+SystemdService=foo.service
+AssumedAppArmorLabel=unconfined
