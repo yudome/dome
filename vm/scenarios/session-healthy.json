@@ -3,7 +3,7 @@
   "steps": [
     { "do": "wait", "until": "guest", "timeout": 60000 },
     { "do": "exec", "cmd": "systemctl is-active yudae-agent", "code": 0 },
-    { "do": "wait", "until": "exec:pgrep -x Hyprland", "timeout": 60000 },
+    { "do": "wait", "until": "exec:ls /run/user/1000/hypr/*/.socket.sock && pgrep -x Hyprland", "timeout": 60000 },
     { "do": "exec", "cmd": "pgrep -x Hyprland", "code": 0 },
     { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
     { "do": "exec", "cmd": "pgrep -x dome-shell", "code": 0 },
