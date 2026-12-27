@@ -20,6 +20,7 @@ dotfiles/
     kit/ source/ run/ parts and theme, live data, the program modes
     check/           `cargo gate`: static rules, pixel checks, budgets
     starter/         a small shell to copy
+  apps/              standalone apps: oculus (player) and malta (package manager, Linux)
   settings/          one TOML per settings category; icons.toml holds every glyph; topbarlayout.json is the bar
   lockscreen/        the session wrapper and the Hyprland config of the greeter
   daemon/            yudaemond (Zig); src/providers/<feature>/
@@ -69,6 +70,7 @@ xmake orchestrates, it does not replace the real builders.
 | `xmake test` | daemon parsers/protocol tests, plugin conformance, and every test and pixel check of the desktop |
 | `xmake test hypr-check/hypr` | load every module `hypr/hyprland.lua` requires under a stub `hl`, then check the workspace versions |
 | `xmake run sim` | quick builds of the shell and the daemon, then the shell in a window fed by a private daemon (Linux only: elsewhere `xmake f --sim-host=USER@HOST` names the machine that runs it over ssh, without one the data is made up). The daemon sees a throwaway copy of `$HOME` and none of the session's sockets. `xmake run sim shot FILE` saves a picture |
+| `xmake build oculus` / `xmake build malta` | build one standalone app in `apps/` (plain `xmake` skips both) |
 | `xmake bench` | headless daemon cold build, size, start, idle RSS and spawns, then `yudaemond bench` against `bench/baseline.json` |
 | `xmake dead-code` | list Zig declarations in `daemon/src` that nothing references; `--strict` fails on findings |
 | `xmake vm ...` | VM images and the image build bench; running VMs are `yudae vm` |

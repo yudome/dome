@@ -46,25 +46,24 @@ end
 
 rust_dev("agent", path.join(os.scriptdir(), "agent"), {})
 
-target("oculus")
-	set_kind("phony")
-	set_installdir(yudae_prefix())
-	on_build(function ()
-		if not os.isfile(path.join(os.scriptdir(), "apps", "oculus", "xmake.lua")) then
-			print("skipped oculus: apps/oculus is not checked out")
-			return
-		end
-		os.execv("xmake", { "build", "-P", ".", "-y", "oculus" }, { curdir = path.join(os.scriptdir(), "apps", "oculus") })
-	end)
-	on_install(function (target_)
-		if not os.isfile(path.join(os.scriptdir(), "apps", "oculus", "xmake.lua")) then
-			return
-		end
-		os.execv("xmake", { "install", "-P", ".", "-y", "oculus" }, {
-			curdir = path.join(os.scriptdir(), "apps", "oculus"),
-			envs = { PREFIX = target_:installdir() },
-		})
-	end)
+local function app(name)
+	target(name)
+		set_kind("phony")
+		set_default(false)
+		set_installdir(yudae_prefix())
+		on_build(function ()
+			os.execv("xmake", { "build", "-P", ".", "-y", name }, { curdir = path.join(os.scriptdir(), "apps", name) })
+		end)
+		on_install(function (target_)
+			os.execv("xmake", { "install", "-P", ".", "-y", name }, {
+				curdir = path.join(os.scriptdir(), "apps", name),
+				envs = { PREFIX = target_:installdir() },
+			})
+		end)
+end
+
+app("oculus")
+app("malta")
 
 local agent_dir = path.join(os.scriptdir(), "agent")
 local agent_out = path.join(os.scriptdir(), "build", "agent")
