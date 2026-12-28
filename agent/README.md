@@ -18,7 +18,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/voice` | `dome-speech`: the one microphone and Whisper worker, driven by the daemon over stdin/stdout (faster-whisper on the GPU, Silero VAD, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
-| `crates/gate` | `lupa-server`: lets paired computers talk to the agent from outside, see Server |
+| `crates/remote` | `dome-remote`: lets paired computers reach this one, each with its own rights, see Remote |
 | `crates/bench` | `dome-bench jobs [rounds]` (real file jobs, some with planted instructions; nothing is approved), `dome-bench game 2048\|balloons\|typing\|clicks`, `dome-bench long [name]` |
 | `config/agent.toml` | example config: model, thinking level and eye models |
 
@@ -96,30 +96,42 @@ Models to download yourself:
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
 - Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
 
-## Server
+## Remote
 
-`lupa-server` listens on `127.0.0.1:4719` only. For other computers it opens a tunnel itself with OpenTunnel (`away.rs`), which ends TLS on this computer; the relay sees no text. The address can be found by strangers: the tunnel is not the lock, pairing is.
+`yudaemond` starts, watches and stops `dome-remote`; Lupa does not have to run. It uses `iroh`: encrypted end to end, direct when the networks allow it, over a relay when not. No port is opened on the router. The free iroh servers see which computers connect to each other, never what is sent, and their makers do not recommend them for production; `remoteRelay` in `settings/remote.toml` sets an own relay.
 
 ```sh
-xmake build lupa-agent lupa-app && xmake install lupa-agent lupa-app && xmake link
-lupa pair               # start the server, open the address, print it with a code as one line to paste (one use, 5 minutes, 5 tries); the first time it answers after about 20 seconds, the app waits for it
-lupa pair list          # paired computers
-lupa pair remove <id>   # cut one off at once
-lupa pair off           # close the address
+bazel install lupa && bazel install dome-app && bazel run link
+yudae remote on                      # off by default, stays as set after a restart
+yudae remote link                    # a dome:// link (one use, 5 minutes, 5 tries)
+yudae remote devices                 # paired computers
+yudae remote rights <id> <preset>    # stats, view (a new computer), terminal, full; or +right and -right
+yudae remote remove <id>             # cut one off at once
+yudae remote off                     # end every session
+dome-remote stop                     # end every session, nobody back in until an unlock in person
 ```
 
-Only hashes of keys are kept, in the state directory (0600). The tunnel is open from the first `lupa pair` until `lupa pair off`. The app on this computer pairs itself with `lupa-server code` and uses no tunnel.
+This computer's key and the paired computers' rights are in `server/` in the state directory (0600). Rights are checked here for every call. The app on this computer runs `dome-remote here` and uses no network.
 
-The chat app is in `../app`: `cargo test` and `cargo run` there, `xmake build lupa-app` for the app itself (`build/app/Lupa.app` on a Mac, which `xmake install lupa-app` puts in `~/Applications`). `target/debug/lupa-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window. `cargo test -- --ignored` goes through a real tunnel and removes it. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
+The app is in `../app`: `cargo test` and `cargo run` there, `bazel build --config=release dome-app` for the app itself: `target/bin/app/Dome.app` on a Mac, `target/bin/app/dome-app` on Linux. `bazel install dome-app` puts it in `~/Applications` or `~/.local/lib/dome`, and `bazel test //app:test` runs its tests. The Mac icon, `app/icons/dome-mac.png`, is the scene `icon-mac` of a debug build. `target/debug/dome-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
 
-One JSON object per line. The first line is `{"pair":{"code","name"}}` or `{"key"}`; the answer is `{"hello":{"id","computer","key"?}}` (the key only when pairing) or `{"error"}` and the end. After that:
+One JSON object per line. The first line is `{"v":1}`, or `{"v":1,"pair":{"code","name"}}` from a new computer; the answer is `{"hello":{"v","id","computer","rights"}}` or `{"error"}` and the end. `{"rights"}` follows whenever they change. After that:
 
 | Line in | Does |
 |---|---|
 | `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"load"}`, `{"logins"}`, `{"key"}`, `{"chats"}`, `{"resume"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
 | `{"call":{"n","name","args"}}` | `shelf`, `jobDrop`, `usage`, `plan` (`in`, `out`) of yudaemond's `lupa`, or `pin`, `correct`, `forget` of its `memory`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
 | `{"mic":"start"}`, `{"mic":{"pcm"}}`, `{"mic":"stop"}`, `{"mic":"cancel"}` | sound of the other computer, base64 of 16 kHz mono i16, goes to `speech.remote` and is not kept; answers `{"mic":{"state":"on\|done\|failed\|off","text"}}` |
+| `{"screen":{"run","output","width","height","fps","window"}}`, `{"screen":null}` | pictures of one monitor as streams, `output` is the one on show and `names` lists them all; when every monitor is off or there is none, a virtual one of the size `window`; `{"pointer":[x,y]}` tells where its pointer is, as parts of the picture, when the pictures do not show it; needs `screen` |
+| `{"sound":<run>}`, `{"sound":null}` | what the speakers play, as datagrams; needs `sound` |
+| `{"clip":true}`, `{"clip":false}` | the clipboard both ways, as streams; needs `clipboard` |
+| `{"input":{"take":"<output>"}}`, `{"input":{"key"\|"button"\|"move"\|"wheel"\|"release"}}`, `{"input":null}` | mouse and keyboard; needs `input` |
+| `{"term":{"new"\|"open"\|"do"\|"leave"\|"list"\|"end"}}` | shells that outlive the connection; needs `terminal` |
+| `{"call":{"name":"hide","args":{"on","width","height"}}}` | hides the PC's screen and answers with the monitor to watch; needs `hide`, and a ping twice a second. `{"hidden":false}` says that it ended |
+| a stream with `{"get"}`, `{"put"}`, `{"list"}` or `{"make"}` | files, each on its own stream: one file down or up, what a folder holds, a new folder; reading needs `files`, writing the right to change them. A whole folder is `list` and `make` plus one copy per file; what is already there stays |
 | `{"ping":true}` | answers `{"pong":true}`; a computer silent for 90 seconds is let go |
+
+Pictures never queue. `Pace` in `src/screen.rs` compares how long each one takes with the shortest round trip of the path, lowers the bitrate when that grows, climbs in small steps when it is calm, and drops a picture that is later than 150 ms; the next is then a key picture. The app asks for H.264 when it cannot read HEVC.
 
 Agent events arrive as `{"agent":<event>}`, starting with the session. The agent may close when idle (`state` is `closed`); the computer stays connected and its next message starts the agent again. Anything else is `{"refused"}`.
 

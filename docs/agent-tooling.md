@@ -16,6 +16,8 @@ yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packa
 yudae settings get [key]
 yudae settings set <key> <value>           # value is JSON when it parses, else a string
 yudae bar layout <file.json>
+yudae remote on | off | status | link | devices | log   # paired computers (docs/daemon.md, Remote)
+yudae remote rights <id> <preset|+right|-right>... | remove <id>
 yudae caff [on|off|<N>s|m|h]               # keep awake; no argument toggles it
 ```
 

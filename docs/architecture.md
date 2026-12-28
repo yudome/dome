@@ -20,11 +20,13 @@ dotfiles/
     kit/ source/ run/ parts and theme, live data, the program modes
     check/           `cargo gate`: static rules, pixel checks, budgets
     starter/         a small shell to copy
+  agent/             Lupa (`agentd`) and `dome-remote`, the helper that paired computers connect to (Rust); see agent/README.md
+  app/               Dome, the app for Mac and Linux that watches and controls computers (Rust)
   apps/              standalone apps: oculus (player) and malta (package manager, Linux)
   settings/          one TOML per settings category; icons.toml holds every glyph; topbarlayout.json is the bar
   lockscreen/        the session wrapper and the Hyprland config of the greeter
   daemon/            yudaemond (Zig); src/providers/<feature>/
-  systemd/           user units and the root fsd helper units
+  systemd/           user units and the root helper units (fsd, dome-seat)
   vm/                mkosi/ guest image, images (overlays), net (per-VM netns), scenarios; xmake vm, bench and doctor
   docs/              reference: how the system is shaped
   .agents/skills/    task guides: how to do X
@@ -70,6 +72,7 @@ xmake orchestrates, it does not replace the real builders.
 | `xmake test` | daemon parsers/protocol tests, plugin conformance, and every test and pixel check of the desktop |
 | `xmake test hypr-check/hypr` | load every module `hypr/hyprland.lua` requires under a stub `hl`, then check the workspace versions |
 | `xmake run sim` | quick builds of the shell and the daemon, then the shell in a window fed by a private daemon (Linux only: elsewhere `xmake f --sim-host=USER@HOST` names the machine that runs it over ssh, without one the data is made up). The daemon sees a throwaway copy of `$HOME` and none of the session's sockets. `xmake run sim shot FILE` saves a picture |
+| `bazel build --config=release dome-app` | the Dome app: `target/bin/app/Dome.app` on a Mac, `target/bin/app/dome-app` on Linux; `bazel install dome-app` installs it, `bazel test //app:test` tests it |
 | `xmake build oculus` / `xmake build malta` | build one standalone app in `apps/` (plain `xmake` skips both) |
 | `xmake bench` | headless daemon cold build, size, start, idle RSS and spawns, then `yudaemond bench` against `bench/baseline.json` |
 | `xmake dead-code` | list Zig declarations in `daemon/src` that nothing references; `--strict` fails on findings |
