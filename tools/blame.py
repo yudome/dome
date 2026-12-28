@@ -3,7 +3,7 @@ import sys
 
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, root, run, target_bin
+from common import bazel, root, run, release_bin
 
 
 def main():
@@ -13,7 +13,7 @@ def main():
         raise SystemExit("usage: bazel run blame -- [mem|cpu] [surface]")
     repo = root()
     bazel(["build", "--config=release", "//daemon:yudaemond"])
-    daemon = target_bin("daemon", "yudaemond")
+    daemon = release_bin("daemon", "yudaemond")
     verb = "cpu" if metric == "cpu" else "blame"
     cmd = [daemon, "mem", verb, "--budget", repo / "bench" / "mem.json"]
     if len(args) > 1:

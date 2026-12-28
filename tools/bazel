@@ -44,13 +44,15 @@ else
 	fi
 	systemd-run --user --scope --quiet --collect --slice=bazel.slice -p OOMPolicy=continue -- "$@" || status=$?
 fi
-for link in "$root"/target/*; do
+for link in "$root"/target/* "$root"/target/release/*; do
 	[ -L "$link" ] || continue
 	dest=$(readlink "$link")
+	up=
+	case "$link" in "$root"/target/release/*) up=../ ;; esac
 	case "$dest" in
-	"$root"/target/*) ln -sfn "${dest#"$root"/target/}" "$link" ;;
-	target/*) ln -sfn "${dest#target/}" "$link" ;;
-	"$root"/*) ln -sfn "../${dest#"$root"/}" "$link" ;;
+	"$root"/target/*) ln -sfn "$up${dest#"$root"/target/}" "$link" ;;
+	target/*) ln -sfn "$up${dest#target/}" "$link" ;;
+	"$root"/*) ln -sfn "$up../${dest#"$root"/}" "$link" ;;
 	esac
 done
 exit "$status"

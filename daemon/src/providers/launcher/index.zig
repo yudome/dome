@@ -34,12 +34,11 @@ fn indexPath(io: Io, allocator: Allocator) ![]u8 {
 	if (proc.env(io, allocator, "YUDAE_LAUNCHER_INDEX")) |set| {
 		if (set.len > 0) return allocator.dupe(u8, set);
 	}
-	const path = try std.fmt.allocPrint(allocator, "{s}/target/bin/assets/launcher-index.bin.gz", .{proc.repo(io, allocator)});
+	const built = try proc.beside(io, allocator, "../assets/launcher-index.bin.gz");
+	if (std.fs.path.isAbsolute(built)) return built;
 
-	if (proc.exists(io, path)) return path;
-
-	allocator.free(path);
-	return allocator.dupe(u8, "target/bin/assets/launcher-index.bin.gz");
+	allocator.free(built);
+	return proc.beside(io, allocator, "../lib/yudae/launcher-index.bin.gz");
 }
 
 fn readU32(bytes: []const u8, at: usize) u32 {

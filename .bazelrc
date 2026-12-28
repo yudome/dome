@@ -6,6 +6,7 @@ build:linux --extra_toolchains=//platforms:gnu244_toolchain
 build:linux --@rules_zig//zig/settings:incremental=true
 build:linux --@rules_zig//zig/settings:use_cc_common_link=true
 build:linux --@rules_zig//zig/settings:zigopt=-fno-unwind-tables
+build:release --symlink_prefix=target/release/
 build:release --compilation_mode=opt
 build:release --@rules_zig//zig/settings:mode=release_safe
 build:release --strip=always

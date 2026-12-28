@@ -30,8 +30,8 @@ powerActions = [
 	{ name = "Shut down", command = "systemctl poweroff", glyph = "\uF011" },
 	{ name = "Reboot", command = "systemctl reboot", glyph = "\uEAD2" },
 	{ name = "Suspend", command = "systemctl suspend", glyph = "\U000F04B2" },
-	{ name = "Lock", command = "\"$HOME/dotfiles/target/bin/daemon/yudaemond\" lock", glyph = "\uF023" },
-	{ name = "Log out", command = "\"$HOME/dotfiles/target/bin/daemon/yudaemond\" logout", glyph = "\uEA6E" }
+	{ name = "Lock", command = "yudaemond lock", glyph = "\uF023" },
+	{ name = "Log out", command = "yudaemond logout", glyph = "\uEA6E" }
 ]
 powerCellSize = 96
 powerIconSize = 48

@@ -42,7 +42,7 @@ grep -q -- '--experimental_disk_cache_gc_max_size=40G' "$tmp/store/dome/bazelrc"
 ok "the shared disk cache is capped at 40G"
 group=$(systemctl --user show "$slice" -p ControlGroup --value)
 cg=/sys/fs/cgroup$group
-grep -q "$group/" "/proc/$(cat target/server/server.pid.txt)/cgroup" || fail "server is outside the slice"
+grep -q "$group/" "/proc/$(cat target/.bazel/server/server.pid.txt)/cgroup" || fail "server is outside the slice"
 case $group in */user@*.service/"$slice") ok "server runs in the slice, next to app.slice" ;; *) fail "slice is nested: $group" ;; esac
 [ "$(cat "$cg/memory.max")" != max ] && [ "$(cat "$cg/cpu.weight")" = 20 ] || fail "limits are not live"
 ok "limits are live"

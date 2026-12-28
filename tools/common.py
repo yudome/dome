@@ -17,6 +17,10 @@ def target_bin(package, name=None):
     return base / name if name else base
 
 
+def release_bin(package, name):
+    return root() / "target" / "release" / "bin" / package / name
+
+
 def run(argv, cwd=None, check=True, env=None):
     result = subprocess.run([str(a) for a in argv], cwd=cwd, env=env)
     if check and result.returncode != 0:

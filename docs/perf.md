@@ -13,7 +13,7 @@ Measured, not guessed.
 | idle RSS | under 8MB |
 | subprocess spawns at steady state | zero |
 
-The gates are measured on the headless daemon, `bazel build --config=release //daemon:yudaemond-headless`, binary `target/bin/daemon/yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `bazel run bench` as information, because it carries the launcher index, icon cache and every UI provider.
+The gates are measured on the headless daemon, `bazel build --config=release //daemon:yudaemond-headless`, binary `target/release/bin/daemon/yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `bazel run bench` as information, because it carries the launcher index, icon cache and every UI provider.
 
 ## Tools
 

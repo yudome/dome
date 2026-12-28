@@ -30,7 +30,15 @@ hl.config({
 })
 
 local log = (os.getenv("HOME") or "/tmp") .. "/greeter.log"
-local greeter = (os.getenv("DOME_SHELL") or repo .. "/target/bin/desktop/shell/dome-shell") .. " greeter"
+local shell = os.getenv("DOME_SHELL")
+for _, dir in ipairs({ "/target/bin", "/target/release/bin" }) do
+  local file = not shell and io.open(repo .. dir .. "/desktop/shell/dome-shell")
+  if file then
+    file:close()
+    shell = repo .. dir .. "/desktop/shell/dome-shell"
+  end
+end
+local greeter = (shell or "dome-shell") .. " greeter"
 
 hl.on("hyprland.start", function ()
   hl.exec_cmd("sh -c '" .. greeter .. " >" .. log .. " 2>&1; hyprctl dispatch \"hl.dsp.exit()\"'")

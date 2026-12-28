@@ -73,7 +73,9 @@ pub fn power(io: Io, allocator: Allocator, index: usize) void {
 
 	const command = cfg.cell("powerActions", index, "command", allocator) orelse return;
 	defer allocator.free(command);
-	exec.detach(io, &.{ "sh", "-c", command }) catch {};
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const own = std.fs.path.dirname(proc.selfExe(io, &buffer)) orelse ".";
+	exec.detach(io, &.{ "sh", "-c", "PATH=\"$0:$PATH\"; eval \"$1\"", own, command }) catch {};
 }
 
 pub fn openUrl(io: Io, url: []const u8) void {

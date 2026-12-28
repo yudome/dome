@@ -9,7 +9,7 @@ from common import bazel, root, run, target_bin
 
 def main():
     repo = root()
-    bazel(["build", "--config=release", "//daemon:yudaemond"])
+    bazel(["build", "//daemon:yudaemond"])
     daemon = target_bin("daemon", "yudaemond")
     for manifest in sorted((repo / "plugins").glob("*/plugin.toml")):
         plugin_id = manifest.parent.name
