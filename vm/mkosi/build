@@ -62,6 +62,12 @@ masked=(60-depmod.hook texinfo-install.hook 10-glibc-locale-gen.hook)
 mkdir -p "$skeleton/etc/pacman.d/hooks"
 for hook in "${masked[@]}"; do ln -sfn /dev/null "$skeleton/etc/pacman.d/hooks/$hook"; done
 
+(cd "$ROOT" && bazel build --config=release //apps/malta:mt >/dev/null)
+mt_bin=$ROOT/target/bin/apps/malta/mt
+mkdir -p "$GEN/extra/usr/local/bin"
+install -m 0755 "$mt_bin" "$GEN/extra/usr/local/bin/mt"
+ln -sfn mt "$GEN/extra/usr/local/bin/malta"
+
 pinned_dir=$WORK/hostpkgs
 rm -rf "$pinned_dir"
 mkdir -p "$pinned_dir"
@@ -81,6 +87,7 @@ key=guest
 digest=$({
 	cat "$DIR"/mkosi.conf "$DIR"/mkosi.conf.d/*.conf
 	printf '%s\n' "$pkgbase" "$SNAPSHOT"
+	sha256sum "$mt_bin"
 	ls "$pinned_dir"
 	cat "$GEN/sandbox/etc/pacman.conf"
 	[ -n "$SNAPSHOT" ] || cat /var/lib/pacman/sync/*.db

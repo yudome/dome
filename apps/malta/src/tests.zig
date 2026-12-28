@@ -29,4 +29,7 @@ test {
     _ = @import("repos/dnf.zig");
     _ = @import("repos/repo.zig");
     _ = @import("ctx.zig");
+    _ = @import("core/container.zig");
+    _ = @import("core/temp.zig");
+    _ = @import("cli/temp.zig");
 }

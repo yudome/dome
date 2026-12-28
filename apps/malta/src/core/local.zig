@@ -125,11 +125,15 @@ pub fn report(ctx: *const Ctx, r: anytype, from: []const u8) void {
     if (r.had_scripts) ui.notice("the .{s}'s install scripts will run as pacman install scripts", .{from});
 }
 
-const DesktopInfo = struct {
+pub const DesktopInfo = struct {
     name: ?[]const u8 = null,
     comment: ?[]const u8 = null,
     icon: ?[]const u8 = null,
     categories: ?[]const u8 = null,
+    exec: ?[]const u8 = null,
+    terminal: bool = false,
+    no_display: bool = false,
+    hidden: bool = false,
 };
 
 pub fn parseDesktop(text: []const u8) DesktopInfo {
@@ -150,6 +154,10 @@ pub fn parseDesktop(text: []const u8) DesktopInfo {
         if (std.mem.eql(u8, k, "Comment")) d.comment = v;
         if (std.mem.eql(u8, k, "Icon")) d.icon = v;
         if (std.mem.eql(u8, k, "Categories")) d.categories = v;
+        if (std.mem.eql(u8, k, "Exec")) d.exec = v;
+        if (std.mem.eql(u8, k, "Terminal")) d.terminal = std.mem.eql(u8, v, "true");
+        if (std.mem.eql(u8, k, "NoDisplay")) d.no_display = std.mem.eql(u8, v, "true");
+        if (std.mem.eql(u8, k, "Hidden")) d.hidden = std.mem.eql(u8, v, "true");
     }
     return d;
 }

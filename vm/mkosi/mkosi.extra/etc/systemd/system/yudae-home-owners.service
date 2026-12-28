@@ -1,0 +1,13 @@
+[Unit]
+Description=Own the user home files for rootless containers
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-user-sessions.service greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/chown -h user:user /home/user /home/user/.config /home/user/.bash_logout /home/user/dotfiles /home/user/.config/hypr
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

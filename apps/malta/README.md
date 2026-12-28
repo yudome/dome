@@ -30,7 +30,78 @@ mt install fedora/fortune-mod   # pick the repo when Arch has the same name
 mt repo add ms https://packages.microsoft.com/ubuntu/24.04/prod noble main --key https://packages.microsoft.com/keys/microsoft.asc
 mt install moby-engine      # from the added repo, with its whole dependency chain
 mt repo list | sync | remove ms
+
+mt temp install dev firefox    # temporary package env, created on first use
+mt temp run dev firefox        # run with the caller's cwd, exact exit code
+mt temp shell dev              # interactive shell in the env
+mt temp run dev -- mt list     # what is installed inside the env
+mt temp list                   # malta-managed temp environments and state
+mt temp env dev                # paths, image and state of one environment
+mt temp base                   # cached base image, source and recipe hash
+mt temp base --refresh         # pull the source and rebuild the base for new envs
+mt temp base --prune           # remove cached bases no environment uses
+mt temp rm dev                 # remove container, home and metadata
 ```
+
+### Temporary environments
+
+`mt temp install NAME <pkg...>` creates a named rootless Podman container
+when needed and runs malta inside it with private state, cache and config
+directories. `mt temp run NAME <cmd...>` starts the container if stopped, runs
+the command with the caller's working directory and exit code, and passes the
+desktop session environment so Wayland and X11 apps, audio and D-Bus work
+without a GUI flag. `mt temp shell NAME` is for interactive use only. `mt temp
+list` shows malta-managed containers and their Podman state, `mt temp env NAME`
+shows paths and image metadata, and `mt temp rm NAME` removes the container,
+home and metadata. `mt temp base` shows the cached base image and its recipe
+hash; `mt temp base --refresh` pulls the source image again and rebuilds the
+base for new environments, leaving existing environments unchanged; `mt temp
+base --prune` removes cached base images no environment uses. Idle
+environments expire after 24 hours (`temp_ttl_hours` in settings or
+`MALTA_TEMP_TTL_HOURS`; 0 disables expiry) and environments record the boot ID
+so leftovers from a previous boot are cleared.
+
+These containers are **not a sandbox**. Rootless Podman maps container root
+to your user, so package installs cannot change host `/usr`, `/etc`, pacman
+databases or systemd state. The container still sees your home at its original
+path, host root at `/run/host`, `/sys`, `/tmp`, GPU/audio/FUSE device nodes, the host
+network/PID/IPC namespaces and the shared host kernel, and runs privileged
+inside the rootless user namespace. A custom container home does not hide the
+original home. Package scripts can read and modify any file your user can
+access. Temporary package isolation means package files and package-manager
+state are isolated, not that running a package is safe from user-level
+actions. Temp packages are not added to host `mt list` or host `origins.tsv`;
+use `mt temp run NAME -- mt list` to inspect them. Host pacman cache files are
+reused read-only where possible and new downloads stay in the environment's
+private cache. Flatpak stays container-local: install the `flatpak` package
+with `mt temp install NAME flatpak`, then install or run Flatpak apps inside
+the same environment.
+
+One-time host prerequisites, installed as root:
+`podman`, `crun`, `shadow`, `fuse-overlayfs`, and a 65536-ID
+`subuid`/`subgid` range for your user. `mt temp` never runs `sudo` on the host
+and reports the exact missing prerequisite instead. The first use prepares and
+caches a malta base image tagged `localhost/malta-temp-base:<recipe-hash>` from
+`quay.io/toolbx/arch-toolbox:latest` (override the source with
+`MALTA_TEMP_IMAGE`); the tag is the content hash of the base recipe (source,
+packages, host user and IDs), so changing any of those builds a fresh cached
+image automatically instead of reusing a stale one. The recipe adds the
+container user, passwordless sudo, base-devel, git, Mesa, Vulkan and FUSE
+drivers once, then every environment starts directly with `podman create`/`start`
+without an init system or per-environment bootstrap. The resolved base image ID,
+source and recipe hash are recorded in the environment metadata. Hosts with an
+NVIDIA driver get host NVIDIA libraries, tools and configs linked into the
+container automatically when `/dev/nvidiactl` exists. The container mounts the
+running `mt` binary read-only and is not a nested-container host. Installed
+desktop entries (including private env, AppImage and Flatpak exports) are
+exported to `$XDG_DATA_HOME/applications/malta-temp-NAME-*.desktop` with `Exec=`
+pointing at `mt temp run`, and their icons are extracted under
+`$XDG_DATA_HOME/malta/icons`; both are removed with the environment. Containers
+are not removed by logout; use `mt temp rm` or let the TTL clear them.
+
+Container plumbing — Podman create/exec, session environment discovery, device
+and NVIDIA mounts, and content-hashed prepared images — lives in
+`src/core/container.zig` for reuse by other malta features.
 
 In a terminal, `search` and `uninstall` open a full-screen menu: arrow keys or
 j/k to move, space to tick, `a` for all, enter to go, q to cancel. `mt update`

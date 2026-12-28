@@ -13,8 +13,9 @@ const list = @import("cli/list.zig");
 const info = @import("cli/info.zig");
 const tui = @import("cli/tui.zig");
 const repo = @import("cli/repo.zig");
+const temp = @import("cli/temp.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, tui, repo, help, version, refresh_aur_index };
+const Command = enum { install, uninstall, search, update, list, info, tui, repo, temp, help, version, refresh_aur_index };
 
 const command_map = std.StaticStringMap(Command).initComptime(.{
     .{ "install", .install },     .{ "i", .install },                           .{ "add", .install },
@@ -23,9 +24,9 @@ const command_map = std.StaticStringMap(Command).initComptime(.{
     .{ "update", .update },       .{ "up", .update },                           .{ "upgrade", .update },
     .{ "list", .list },           .{ "ls", .list },                             .{ "info", .info },
     .{ "show", .info },           .{ "tui", .tui },                             .{ "menu", .tui },
-    .{ "repo", .repo },           .{ "repos", .repo },                          .{ "help", .help },
-    .{ "--help", .help },         .{ "-h", .help },                             .{ "version", .version },
-    .{ "--version", .version },   .{ "refresh-aur-index", .refresh_aur_index },
+    .{ "repo", .repo },           .{ "repos", .repo },                          .{ "temp", .temp },
+    .{ "help", .help },           .{ "--help", .help },                          .{ "-h", .help },
+    .{ "version", .version },     .{ "--version", .version },                    .{ "refresh-aur-index", .refresh_aur_index },
 });
 
 const help_text =
@@ -44,6 +45,7 @@ const help_text =
     \\  mt info <name>              details about a package
     \\  mt tui                      tabs: updates, installed, search
     \\  mt repo add <name> <url> ...  add an apt or dnf repo (mt repo for details)
+    \\  mt temp install NAME <pkg...>  temporary package environment (mt temp for details)
     \\
     \\Options:
     \\  -y, --yes        don't ask, assume yes
@@ -67,7 +69,13 @@ pub fn main(init: std.process.Init) !u8 {
     var rest: std.ArrayList([]const u8) = .empty;
     var cmd: ?Command = null;
     var unknown_cmd: ?[]const u8 = null;
-    for (argv[1..]) |a| {
+    var arg_i: usize = 1;
+    while (arg_i < argv.len) : (arg_i += 1) {
+        const a = argv[arg_i];
+        if (std.mem.eql(u8, a, "--") and cmd != null) {
+            if (arg_i + 1 < argv.len) try rest.appendSlice(arena, argv[arg_i + 1 ..]);
+            break;
+        }
         if (std.mem.eql(u8, a, "-y") or std.mem.eql(u8, a, "--yes") or std.mem.eql(u8, a, "--noconfirm")) {
             ctx.yes = true;
         } else if (std.mem.eql(u8, a, "--dry-run")) {
@@ -89,6 +97,16 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     const c = cmd orelse .help;
+    if (c == .temp) {
+        return temp.run(&ctx, rest.items) catch |e| switch (e) {
+            error.BadArgs => return 2,
+            error.TempFailed, error.MissingDependency, error.RunningAsRoot, error.ImageBuildFailed, error.ImagePullFailed, error.CreateFailed, error.StartFailed, error.PodmanFailed => return 1,
+            else => {
+                ui.err("{s}", .{@errorName(e)});
+                return 1;
+            },
+        };
+    }
     const result = switch (c) {
         .help => {
             var out = Out.init(arena);
@@ -108,6 +126,7 @@ pub fn main(init: std.process.Init) !u8 {
         .info => info.run(&ctx, rest.items),
         .tui => tui.run(&ctx, rest.items),
         .repo => repo.run(&ctx, rest.items),
+        .temp => unreachable,
         .refresh_aur_index => @import("core/aur.zig").refreshIndex(&ctx),
     };
     result catch |e| switch (e) {

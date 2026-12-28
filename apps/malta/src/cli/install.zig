@@ -629,7 +629,12 @@ pub const Download = struct {
         }
         if (dir.len == 0) return;
         cp.append(ctx.arena, dir) catch return;
-        ctx.runRoot(cp.items) catch {};
+        if (ctx.dry_run) {
+            ctx.runRoot(cp.items) catch {};
+            return;
+        }
+        const full = ctx.rootArgv(cp.items) catch return;
+        _ = ctx.capture(full, null) catch {};
     }
 };
 
