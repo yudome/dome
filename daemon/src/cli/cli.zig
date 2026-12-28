@@ -9,7 +9,6 @@ const environ = @import("../lib/sys/environ.zig");
 const exec = @import("../lib/sys/exec.zig");
 const hypr = @import("../lib/desktop/hypr.zig");
 const human = @import("human.zig");
-const wayland = @import("../lib/desktop/wayland.zig");
 const span = @import("../lib/text/span.zig");
 const grid = @import("../engines/terminal/grid.zig");
 const vmhost = @import("../lib/sys/vmhost.zig");
@@ -76,27 +75,6 @@ pub fn wallpaper(io: Io, args: []const []const u8) !void {
 	try writer.interface.print("# seq {d} {d}x{d} atlas {s} cell {d}x{d} frames {d}\n", .{ header.seq, header.cols, header.rows, if (header.atlas < 2) ([_][]const u8{ "ascii8", "mono" })[header.atlas] else "?", header.cell_w, header.cell_h, count });
 	try writer.interface.writeAll(text);
 	try writer.interface.flush();
-}
-
-pub fn transition(io: Io, args: []const []const u8) !void {
-	if (args.len < 4 or !std.mem.eql(u8, args[2], "check")) {
-		std.debug.print("usage: yudae transition check <transition.frag>\n", .{});
-		std.process.exit(2);
-	}
-
-	const source = proc.readFileLimit(io, std.heap.smp_allocator, args[3], 256 * 1024) catch |err| {
-		std.debug.print("{s}: {s}\n", .{ args[3], @errorName(err) });
-		std.process.exit(1);
-	};
-	const shader = try std.heap.smp_allocator.dupeSentinel(u8, source, 0);
-
-	var err: [4096]u8 = undefined;
-	if (!wayland.checkShader(shader, &err)) {
-		std.debug.print("{s}: {s}\n", .{ args[3], std.mem.sliceTo(&err, 0) });
-		std.process.exit(1);
-	}
-
-	std.debug.print("ok {s}\n", .{args[3]});
 }
 
 pub fn files(io: Io, args: []const []const u8) !void {

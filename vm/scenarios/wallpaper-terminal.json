@@ -40,7 +40,7 @@
     },
     {
       "do": "exec",
-      "cmd": "ps -o stat= -C luajit | grep -q T && ~/dotfiles/target/bin/daemon/yudaemond --json call wallpaper stats | grep -q '\"paused\":true'",
+      "cmd": "ps -o stat= -C luajit | grep -q T",
       "code": 0
     },
     {

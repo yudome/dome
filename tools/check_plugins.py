@@ -220,23 +220,6 @@ def check_zsh(data, out):
     return None
 
 
-def check_transition(repo, daemon, plugin_dir):
-    shader = plugin_dir / "transition.frag"
-    if not shader.is_file():
-        return "transition plugin needs transition.frag"
-    if not daemon.is_file():
-        return "build yudaemond first: it compiles the shader"
-    result = subprocess.run(
-        ["sh", "-c", f"'{daemon}' transition check '{shader}' 2>&1; echo EXIT:$?"],
-        capture_output=True, text=True,
-    )
-    output = result.stdout or ""
-    match = re.search(r"EXIT:(\d+)\s*$", output)
-    if not match or int(match.group(1)) != 0:
-        return "shader does not compile:\n" + trim(re.sub(r"EXIT:\d+\s*$", "", output))
-    return None
-
-
 def check_wallpaper(plugin_dir, data):
     for arg in data.get("command", []):
         if not arg.startswith("/") and not arg.startswith("-") and ("." in arg or "/" in arg):
@@ -277,11 +260,6 @@ def check(repo, root_dir, daemon):
             if bad:
                 return f"{name}: {bad}"
             print(f"ok {name} ({kind}, terminal)")
-        elif kind == "transition":
-            bad = check_transition(repo, daemon, plugin_dir)
-            if bad:
-                return f"{name}: {bad}"
-            print(f"ok {name} ({kind})")
         elif kind == "hypr" and have == "":
             print(f"skip {name} (hyprland missing)")
             print(f"ok {name} ({kind})")

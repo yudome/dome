@@ -104,7 +104,6 @@ alias(
         "desktop-gate",
         "plugin",
         "bench",
-        "wallpaper-check",
         "doctor",
         "dead-code",
         "blame",

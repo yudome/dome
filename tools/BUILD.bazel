@@ -44,13 +44,6 @@ py_binary(
 )
 
 py_binary(
-    name = "wallpaper-check",
-    srcs = ["wallpaper_check.py"] + _COMMON,
-    main = "wallpaper_check.py",
-    imports = ["tools"],
-)
-
-py_binary(
     name = "doctor",
     srcs = ["doctor.py"] + _COMMON,
     main = "doctor.py",

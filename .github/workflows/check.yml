@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
-      - run: pacman -Syu --noconfirm base-devel git curl pkgconf libsystemd polkit glib2 mesa vulkan-swrast wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 fontconfig libpng libxkbcommon luajit zsh sdl3 mpv
+      - run: pacman -Syu --noconfirm base-devel git curl pkgconf libsystemd polkit glib2 mesa vulkan-swrast wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 fontconfig libpng libxkbcommon luajit zsh sdl3 mpv gstreamer gst-plugins-base
       - run: |
           curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 -o /usr/local/bin/bazel
           chmod +x /usr/local/bin/bazel

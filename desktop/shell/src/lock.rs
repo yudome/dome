@@ -1,5 +1,5 @@
-use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, film::Film, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, size, space, text, wall};
-use kit::{Act, Box, Layer, Overlay, Cells, Dots, Frame, Icon, Image, Key, Lock, LockNews, Node, Part, Picture, Place, Press, Stroke, Text, Ui};
+use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, size, space, text, wall};
+use kit::{Act, Box, Clip, Still, Remote, Video, Layer, Overlay, Cells, Dots, Frame, Icon, Image, Key, Lock, LockNews, Node, Part, Picture, Place, Press, Stroke, Text, Ui};
 use source::json;
 use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
 use zeroize::{Zeroize, Zeroizing};
@@ -18,7 +18,7 @@ const LOOK: Duration = Duration::from_millis(4);
 pub enum Mode { #[default] Idle, Checking, Open, Wrong }
 
 #[derive(Default)]
-enum Back { #[default] Plain, Picture(Picture), Film(Film), Letters(Cells), Live }
+enum Back { #[default] Plain, Picture(Picture), Video(Picture, Clip), Letters(Cells), Live }
 
 #[derive(Default)]
 pub struct Greets { pub users: Vec<Person>, pub sessions: Vec<Session>, user: usize, session: usize, door: Option<Door> }
@@ -236,14 +236,23 @@ fn behind(s: &mut Dome, _: &mut Act) {
     if s.guard.behind == *now && !matches!(s.guard.back, Back::Plain) { return }
     s.guard.behind.clone_from(now);
     let tint = rgb(&s.live.data.settings.wallpaper_scene_tint);
-    let read = |path: &str| Picture::file(Path::new(path), WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") });
     let back = if !now.grid.is_empty() {
         if now.live && s.wall.cells().is_some() { Ok(Back::Live) } else { wall::still(Path::new(&now.grid), tint).map(Back::Letters) }
-    } else if now.source.is_empty() { Ok(Back::Plain) } else if now.video && !source::pretends() { Ok(Back::Film(Film::play(read(&now.first), now))) } else { Ok(Back::Picture(read(if now.video { &now.first } else { &now.source }))) };
+    } else if now.source.is_empty() { Ok(Back::Plain) } else if now.video && !source::pretends() { Ok(Back::Video(read(&now.first), video(now, s.far.clone()))) } else { Ok(Back::Picture(read(if now.video { &now.first } else { &now.source }))) };
     s.guard.back = back.unwrap_or_else(|why| { eprintln!("lock: {why}"); Back::Plain });
 }
 
 const WIDEST: u32 = 3840;
+
+fn read(path: &str) -> Picture {
+    Picture::file(Path::new(path), WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") })
+}
+
+fn video(of: &Backdrop, far: Remote<Dome>) -> Clip {
+    let rest = of.rest.clone();
+    let still = (!of.again).then(|| Still { at: of.still, settle_ms: of.settle_ms, curve: of.curve });
+    Clip::play(Path::new(&of.source), still, 0.0, move || far.change(move |s, _| if s.guard.behind.rest == rest { s.guard.back = Back::Picture(read(&rest)) }))
+}
 
 pub fn news(s: &mut Dome, news: LockNews, act: &mut Act) {
     match news {
@@ -354,7 +363,7 @@ pub fn key(s: &mut Dome, k: &Stroke, act: &mut Act) -> bool {
     true
 }
 
-pub fn view(s: &Dome, ui: &mut Ui<Dome>) -> Node<Dome> {
+pub fn view(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let g = &s.guard;
     let shown = g.awake && g.mode != Mode::Open;
     let seen = if shown { alpha::LIT } else { alpha::UNLIT };
@@ -362,7 +371,7 @@ pub fn view(s: &Dome, ui: &mut Ui<Dome>) -> Node<Dome> {
     let back: Option<Node<Dome>> = match &g.back {
         Back::Plain => None,
         Back::Picture(p) => Some(Image::new(p).cover().fill().into()),
-        Back::Film(f) => { f.fit(ui.screen()); Some(Image::new(f.picture()).cover().fill().into()) }
+        Back::Video(first, clip) => Some(Box::layers().fill().child(Image::new(first).cover().fill()).child(Video::new(clip).fill()).into()),
         Back::Letters(c) => Some(wall::scene(c).into()),
         Back::Live => s.wall.cells().map(|c| wall::scene(c).into()),
     };

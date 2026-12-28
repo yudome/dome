@@ -9,7 +9,7 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-exports_files(["src/c/clockshim.c", "src/c/video.c", "src/c/video.h"])
+exports_files(["src/c/clockshim.c"])
 
 filegroup(
     name = "catalog_fixture",
@@ -23,7 +23,6 @@ _WAYLAND = {
     "xdg-shell": "@sys//:wayland/xdg-shell.xml",
     "viewporter": "@sys//:wayland/viewporter.xml",
     "fractional-scale-v1": "@sys//:wayland/fractional-scale-v1.xml",
-    "alpha-modifier-v1": "@sys//:wayland/alpha-modifier-v1.xml",
     "ext-image-capture-source-v1": "@sys//:wayland/ext-image-capture-source-v1.xml",
     "ext-image-copy-capture-v1": "@sys//:wayland/ext-image-copy-capture-v1.xml",
     "ext-foreign-toplevel-list-v1": "@sys//:wayland/ext-foreign-toplevel-list-v1.xml",
@@ -66,16 +65,13 @@ _C_SRCS = [
     "src/c/wuffs.c",
     "src/c/imgdecode.c",
     "src/c/wl.c",
-    "src/c/wallrender.c",
     "src/c/capture.c",
     "src/c/encode.c",
     "src/c/shotlayer.c",
     "src/c/glyphs.c",
     "src/c/glwin.c",
     "src/c/video.c",
-    "src/c/settle.c",
     "src/c/stillpick.c",
-    "src/c/audio.c",
     "src/c/loud.c",
     "src/c/vinput.c",
     "src/c/idle.c",

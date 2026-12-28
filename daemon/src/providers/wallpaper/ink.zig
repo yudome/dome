@@ -14,7 +14,7 @@ const Hook = @import("../../services/settings.zig").Hook;
 const colormod = @import("../../lib/text/color.zig");
 const imagemod = @import("../../lib/media/image.zig");
 const strmod = @import("../../lib/text/str.zig");
-const wayland = @import("../../lib/desktop/wayland.zig");
+const wallmod = @import("../../lib/media/wallpaper.zig");
 const termmod = @import("../../engines/terminal/engine.zig");
 
 const Allocator = std.mem.Allocator;
@@ -25,22 +25,9 @@ const Hub = hubmod.Hub;
 const guest_state = "/run/yudae-state";
 const black_ink = "#000000";
 const white_ink = "#ffffff";
-const fade_shader = "void main() { color = vec4(mix(texture(old, uv).rgb, texture(new, uv).rgb, progress), 1.0); }\n";
-const default_fade_ms = 400;
-
 const State = struct {
 	bare: bool,
 	band: i64,
-};
-
-/// How a wallpaper change is drawn: `none`, the built-in `fade`, or a `transition` plugin.
-pub const Plan = struct {
-	shader: ?[:0]const u8 = null,
-	duration_ms: i64 = 0,
-	easing: [4]f32 = .{ 0.25, 0.1, 0.25, 1.0 },
-	ink_at: f32 = 0.5,
-	names: []const [:0]const u8 = &.{},
-	values: []const f32 = &.{},
 };
 
 pub const Rest = struct {
@@ -64,7 +51,20 @@ pub const Rests = struct {
 	scan: *const fn (ctx: *anyopaque, paths: []const []const u8) void,
 };
 
-pub const Finder = *const fn (io: Io, allocator: Allocator, id: []const u8) ?Plan;
+const Paper = struct {
+	output: []const u8 = "",
+	path: []const u8,
+	video: bool = false,
+	loop: bool = false,
+	still: f64 = 0,
+	settleMs: i64 = 0,
+	curve: f64 = 0,
+	volume: f64 = 0,
+	fade: bool = false,
+	paused: bool = false,
+	rev: u64 = 0,
+	away: bool = false,
+};
 
 pub const Ink = struct {
 	allocator: Allocator,
@@ -76,11 +76,14 @@ pub const Ink = struct {
 	inks: std.StringHashMapUnmanaged([]u8) = .empty,
 	wallpaper: ?Library = null,
 	stills: ?Rests = null,
-	transitions: ?Finder = null,
 	changed: ?Hook = null,
-	running: bool = false,
 	paused: bool = false,
 	scene_on: bool = false,
+	papers: std.ArrayListUnmanaged(Paper) = .empty,
+	measured: std.atomic.Value(u64) = .init(0),
+	wanted: u64 = 0,
+	measuring: bool = false,
+	revision: u64 = 0,
 	engine: ?*termmod.Terminal = null,
 	guest: bool = false,
 	shared: std.atomic.Value(u64) = .init(0),
@@ -97,7 +100,6 @@ pub const Ink = struct {
 	}
 
 	const specs = struct {
-		const stats = catalog.Spec{ .name = "stats", .summary = "Read wallpaper renderer counters", .args = &.{}, .safety = .safe, .hidden = true };
 		const filmstrip = catalog.Spec{ .name = "filmstrip", .summary = "Extract filmstrip frames from a video wallpaper", .args = &.{catalog.s("path")}, .safety = .safe };
 		const preview = catalog.Spec{ .name = "preview", .summary = "Render a preview frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
 		const frame = catalog.Spec{ .name = "frame", .summary = "Save a still frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
@@ -109,7 +111,6 @@ pub const Ink = struct {
 	};
 
 	pub const calls = [_]catalog.Call(Ink){
-		.{ .spec = specs.stats, .run = callStats },
 		.{ .spec = specs.filmstrip, .run = callFilmstrip },
 		.{ .spec = specs.preview, .run = callPreview },
 		.{ .spec = specs.frame, .run = callFrame },
@@ -129,10 +130,6 @@ pub const Ink = struct {
 		const band = json.integer(json.field(value, "band"));
 		const bare = if (json.field(value, "bare") != null) json.flag(value, "bare") else null;
 		self.set(band, bare);
-	}
-
-	fn callStats(self: *Ink, args: json.Value, alloc: Allocator) ![]u8 {
-		return self.verb("stats", args, alloc);
 	}
 
 	fn callFilmstrip(self: *Ink, args: json.Value, alloc: Allocator) ![]u8 {
@@ -155,12 +152,6 @@ pub const Ink = struct {
 	pub fn start(self: *Ink) !void {
 		self.load();
 
-		self.running = wayland.start(self, onEvent);
-		if (!self.running) {
-			std.debug.print("yudaemond: wallpaper renderer did not start\n", .{});
-			return;
-		}
-
 		const watcher = try std.Thread.spawn(.{}, pauseLoop, .{self});
 		watcher.detach();
 
@@ -177,7 +168,23 @@ pub const Ink = struct {
 		defer arena.deinit();
 
 		const path = source.active(source.ctx, arena.allocator()) orelse return;
-		self.show(arena.allocator(), path, .{});
+		self.show(arena.allocator(), path, "", false);
+	}
+
+	pub fn restill(ctx: *anyopaque) void {
+		const self: *Ink = @ptrCast(@alignCast(ctx));
+		const store = self.stills orelse return;
+
+		var changed = false;
+		self.mutex.lockUncancelable(self.io);
+		for (self.papers.items) |*paper| {
+			if (paper.video and retime(paper, store.get(store.ctx, paper.path))) changed = true;
+		}
+		self.mutex.unlock(self.io);
+		if (!changed) return;
+
+		self.hub.publish();
+		self.measureSoon();
 	}
 
 	pub fn set(self: *Ink, band: i64, bare: ?bool) void {
@@ -191,10 +198,9 @@ pub const Ink = struct {
 		self.hub.publish();
 
 		if (band > 0) if (self.engine) |engine| engine.band_px.store(band, .monotonic);
-		if (changed and self.running) wayland.band(band);
+		if (changed) self.measureSoon();
 	}
 
-	/// Shows `path` on every output with the named transition; an empty name takes the configured one.
 	pub fn apply(self: *Ink, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
 		if (path.len == 0) return;
 
@@ -206,50 +212,100 @@ pub const Ink = struct {
 		defer arena.deinit();
 		const allocator = arena.allocator();
 
-		const id = if (!fade) "none" else if (transition.len > 0) transition else configured(self.io, allocator);
-		self.showOn(allocator, path, planFor(self.io, allocator, id, self.transitions), output);
+		const id = if (transition.len > 0) transition else configured(self.io, allocator);
+		self.show(allocator, path, output, fade and !std.mem.eql(u8, id, "none"));
 	}
 
-	fn show(self: *Ink, allocator: Allocator, path: []const u8, plan: Plan) void {
-		self.showOn(allocator, path, plan, "");
-	}
-
-	fn showOn(self: *Ink, allocator: Allocator, path: []const u8, plan: Plan, output: []const u8) void {
-		if (!self.running) return;
+	fn show(self: *Ink, allocator: Allocator, path: []const u8, output: []const u8, fade: bool) void {
+		if (self.stills) |store| store.set_active(store.ctx, path);
+		const video = imagemod.isVideo(path);
+		const plan: Video = if (video) videoPlan(self.io, allocator, path, self.stills) else .{};
+		const owned = self.allocator.dupe(u8, path) catch return;
+		const screen = self.allocator.dupe(u8, output) catch return self.allocator.free(owned);
+		const next: Paper = .{ .output = screen, .path = owned, .video = video, .loop = plan.loop, .still = plan.still, .settleMs = plan.settle_ms, .curve = plan.curve, .volume = if (video and plan.audio) plan.volume else 0, .fade = fade };
 
 		self.mutex.lockUncancelable(self.io);
-		const band = self.band;
+		var index: usize = 0;
+		while (index < self.papers.items.len) {
+			const old = self.papers.items[index];
+			if (output.len == 0 or std.mem.eql(u8, old.output, output)) {
+				self.drop(self.papers.orderedRemove(index));
+			} else index += 1;
+		}
+		self.revision += 1;
+		var hung = next;
+		hung.rev = self.revision;
+		self.papers.append(self.allocator, hung) catch self.drop(hung);
 		self.mutex.unlock(self.io);
 
-		var req: wayland.Request = .{
-			.path = allocator.dupeSentinel(u8, path, 0) catch return,
-			.output = if (output.len > 0) (allocator.dupeSentinel(u8, output, 0) catch return).ptr else null,
-			.shader = if (plan.shader) |s| s.ptr else null,
-			.duration_ms = @intCast(std.math.clamp(plan.duration_ms, 0, 10000)),
-			.bezier = plan.easing,
-			.ink_at = plan.ink_at,
-			.band = @intCast(std.math.clamp(band, 0, 4096)),
-		};
+		self.hub.publish();
+		self.measureSoon();
+		self.share();
+		if (self.changed) |hook| hook.run(hook.ctx);
+	}
 
-		if (self.stills) |store| store.set_active(store.ctx, path);
-		if (wayland.isVideo(req.path)) {
-			const video = videoPlan(self.io, allocator, path, self.stills);
-			req.loop = @intFromBool(video.loop);
-			req.still = video.still;
-			req.settle_ms = video.settle_ms;
-			req.curve = video.curve;
-			req.audio = @intFromBool(video.audio);
-			req.volume = video.volume;
+	fn drop(self: *Ink, paper: Paper) void {
+		self.allocator.free(paper.output);
+		self.allocator.free(paper.path);
+	}
+
+	fn takeDown(self: *Ink) void {
+		self.mutex.lockUncancelable(self.io);
+		for (self.papers.items) |paper| self.drop(paper);
+		self.papers.clearRetainingCapacity();
+		self.mutex.unlock(self.io);
+		self.hub.publish();
+	}
+
+	fn measureSoon(self: *Ink) void {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		self.wanted = self.measured.fetchAdd(1, .monotonic) + 1;
+		if (self.measuring) return;
+		const thread = std.Thread.spawn(.{}, measureLoop, .{self}) catch return;
+		thread.detach();
+		self.measuring = true;
+	}
+
+	fn measureLoop(self: *Ink) void {
+		var done: u64 = 0;
+		while (true) {
+			self.mutex.lockUncancelable(self.io);
+			const generation = self.wanted;
+			if (generation == done) self.measuring = false;
+			self.mutex.unlock(self.io);
+			if (generation == done) return;
+			self.measure(generation);
+			done = generation;
 		}
+	}
 
-		const count = @min(plan.names.len, wayland.max_opts);
-		for (0..count) |index| {
-			req.opt_names[index] = plan.names[index].ptr;
-			req.opt_vals[index] = plan.values[index];
+	fn measure(self: *Ink, generation: u64) void {
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const raw = hypr.request(self.io, a, "j/monitors") catch return;
+		const monitors = json.parse(a, raw) catch return;
+
+		for (json.list(monitors.value)) |monitor| {
+			const name = json.textAt(monitor, "name");
+			if (name.len == 0) continue;
+
+			self.mutex.lockUncancelable(self.io);
+			const found = paperFor(self.papers.items, name);
+			const path = if (found) |paper| a.dupeSentinel(u8, paper.path, 0) catch null else null;
+			const at = if (found) |paper| paper.still else 0;
+			const band = self.band;
+			self.mutex.unlock(self.io);
+
+			const turned = @mod(json.integer(json.field(monitor, "transform")), 2) == 1;
+			const wide = json.integer(json.field(monitor, "width"));
+			const high = json.integer(json.field(monitor, "height"));
+			const luma = wallmod.barLuma(self.allocator, path orelse continue, at, @intCast(std.math.clamp(if (turned) high else wide, 0, 16384)), @intCast(std.math.clamp(if (turned) wide else high, 0, 16384)), @intCast(std.math.clamp(band, 0, 4096)), @intFromFloat(std.math.clamp(@round(json.numberAt(monitor, "scale") * 120), 0, 4096))) orelse continue;
+			if (self.measured.load(.monotonic) != generation) return;
+			self.paint(name, if (wallmod.isBlack(luma)) black_ink else white_ink);
+			self.share();
 		}
-		req.n_opts = @intCast(count);
-
-		wayland.apply(&req);
 	}
 
 	/// The wallpaper list changed: analyse any video that has no still frame pick yet.
@@ -275,15 +331,6 @@ pub const Ink = struct {
 		defer arena.deinit();
 		const a = arena.allocator();
 
-		if (std.mem.eql(u8, method, "stats")) {
-			const st = wayland.stats();
-			const modes = [_][]const u8{ "off", "pending", "playing", "still" };
-			const mode = modes[@intCast(std.math.clamp(st.mode, 0, 3))];
-			return std.fmt.allocPrint(alloc, "{{\"commits\":{d},\"decoded\":{d},\"presented\":{d},\"dropped\":{d},\"settles\":{d},\"landedErrorMs\":{d},\"video\":\"{s}\",\"paused\":{},\"gl\":{},\"position\":{d},\"running\":{},\"guest\":{}}}", .{
-				st.commits, st.decoded, st.presented, st.dropped, st.settles, st.landed_error * 1000, mode, st.paused != 0, st.gl != 0, st.position, self.running, self.guest,
-			});
-		}
-
 		const path = json.textAt(args, "path");
 		if (path.len == 0 or !imagemod.isVideo(path)) return error.NotAVideo;
 		const stat = std.Io.Dir.cwd().statFile(self.io, path, .{}) catch return error.Missing;
@@ -296,7 +343,7 @@ pub const Ink = struct {
 		if (std.mem.eql(u8, method, "filmstrip")) {
 			const prefix = try std.fmt.allocPrintSentinel(a, "{s}/{x}-k", .{ dir, key }, 0);
 			var times: [32]f64 = undefined;
-			const strip = wayland.filmstrip(source, 240, prefix, &times) orelse return error.DecodeFailed;
+			const strip = wallmod.filmstrip(source, 240, prefix, &times) orelse return error.DecodeFailed;
 			const still = if (self.stills) |store| store.get(store.ctx, path).still else 0;
 			try out.writer.print("{{\"fps\":{d},\"duration\":{d},\"still\":{d},\"frames\":[", .{ strip.fps, strip.duration, still });
 			for (times[0..strip.count], 0..) |t, index| {
@@ -313,7 +360,7 @@ pub const Ink = struct {
 			const t = @max(0, json.numberAt(args, "t"));
 			const ms: u64 = @intFromFloat(t * 1000);
 			const dest = try std.fmt.allocPrintSentinel(a, "{s}/{x}-p{d}.jpg", .{ dir, key, ms }, 0);
-			if (!proc.exists(self.io, dest) and !wayland.thumb(source, t, 1280, 85, dest)) return error.DecodeFailed;
+			if (!proc.exists(self.io, dest) and !wallmod.thumb(source, t, 1280, 85, dest)) return error.DecodeFailed;
 			try out.writer.writeAll("{\"thumb\":");
 			try json.write(&out.writer, dest);
 			try out.writer.print(",\"t\":{d}}}", .{t});
@@ -340,10 +387,7 @@ pub const Ink = struct {
 		if (self.stills) |store| store.set_rest(store.ctx, target, t);
 		if (self.changed) |hook| hook.run(hook.ctx);
 
-		const active = if (self.wallpaper) |source| source.active(source.ctx, arena.allocator()) else null;
-		if (active) |shown| {
-			if (std.mem.eql(u8, shown, target)) wayland.still(t);
-		}
+		restill(self);
 	}
 
 	fn pauseLoop(self: *Ink) void {
@@ -368,6 +412,8 @@ pub const Ink = struct {
 		defer connection.close();
 
 		while (connection.readLine() catch return) |line| {
+			if (std.mem.startsWith(u8, line, "monitorremoved>>")) self.unplugged(line["monitorremoved>>".len..], true);
+			if (std.mem.startsWith(u8, line, "monitoradded>>")) self.unplugged(line["monitoradded>>".len..], false);
 			if (!pauseEvent(line)) continue;
 			self.checkPause();
 		}
@@ -392,13 +438,13 @@ pub const Ink = struct {
 		if (self.engine) |engine| engine.hide(paused);
 		if (paused == self.paused) return;
 		self.paused = paused;
-		if (self.running) wayland.pause(paused or self.scene_on);
+		self.hub.publish();
 	}
 
 	/// A terminal wallpaper is active: videos stop under it, and its saved still is drawn there.
 	pub fn scene(self: *Ink, on: bool) void {
 		self.scene_on = on;
-		if (self.running) wayland.pause(on or self.paused);
+		if (on) self.takeDown();
 		if (!on) return;
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
@@ -409,14 +455,14 @@ pub const Ink = struct {
 
 	/// Draws plugin `id`'s saved still under the live grid; nothing when there is none yet.
 	pub fn sceneStill(self: *Ink, id: []const u8) void {
-		if (!self.scene_on or !self.running) return;
+		if (!self.scene_on) return;
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
 		const lib = self.wallpaper orelse return;
 		const path = lib.still_path(self.io, a, id) catch return;
 		if (!proc.exists(self.io, path)) return;
-		self.show(a, path, .{});
+		self.show(a, path, "", false);
 	}
 
 	/// A terminal wallpaper's rows under the bar crossed the ink line.
@@ -426,7 +472,7 @@ pub const Ink = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const names = outputs(self.io, arena.allocator()) orelse return;
-		const pick = if (wayland.isBlack(luma)) black_ink else white_ink;
+		const pick = if (wallmod.isBlack(luma)) black_ink else white_ink;
 		for (names) |name| self.paint(name, pick);
 	}
 
@@ -440,26 +486,6 @@ pub const Ink = struct {
 		defer arena.deinit();
 		const names = outputs(self.io, arena.allocator()) orelse return;
 		for (names) |name| self.paint(name, pick);
-	}
-
-	fn onEvent(ctx: ?*anyopaque, kind: c_int, output: [*:0]const u8, path: [*:0]const u8, luma: f64) callconv(.c) void {
-		_ = path;
-		const self: *Ink = @ptrCast(@alignCast(ctx orelse return));
-		const name = std.mem.span(output);
-		if (name.len == 0) return;
-
-		switch (@as(wayland.Event, @enumFromInt(kind))) {
-			.ink => {
-				self.paint(name, if (wayland.isBlack(luma)) black_ink else white_ink);
-				self.share();
-			},
-			.gone => self.forget(name),
-			.shown => {
-				self.share();
-				if (self.changed) |hook| hook.run(hook.ctx);
-			},
-			else => {},
-		}
 	}
 
 	/// Host only: writes the shown wallpaper, its still image and the per-output ink for VMs to
@@ -489,7 +515,7 @@ pub const Ink = struct {
 			const still = if (self.stills) |store| store.get(store.ctx, path).still else 0;
 			const src = a.dupeSentinel(u8, path, 0) catch return;
 			const dest = std.fmt.allocPrintSentinel(a, "{s}/still.jpg", .{dir}, 0) catch return;
-			if (!wayland.thumb(src, still, 3840, 92, dest)) return;
+			if (!wallmod.thumb(src, still, 3840, 92, dest)) return;
 			image = "still.jpg";
 		}
 
@@ -543,7 +569,7 @@ pub const Ink = struct {
 			var arena = std.heap.ArenaAllocator.init(self.allocator);
 			defer arena.deinit();
 			if (self.wallpaper) |source| {
-				if (source.active(source.ctx, arena.allocator())) |path| self.show(arena.allocator(), path, .{});
+				if (source.active(source.ctx, arena.allocator())) |path| self.show(arena.allocator(), path, "", false);
 			}
 		}
 
@@ -575,10 +601,8 @@ pub const Ink = struct {
 		if (image.len == 0) return;
 		const shown = if (std.fs.path.isAbsolute(image)) image else std.fmt.allocPrint(a, "{s}/{s}", .{ guest_state, image }) catch return;
 
-		self.mutex.lockUncancelable(self.io);
-		self.band = 0;
-		self.mutex.unlock(self.io);
-		self.show(a, shown, .{});
+		self.show(a, shown, "", false);
+		_ = self.measured.fetchAdd(1, .monotonic);
 
 		const host = hostInk(parsed.value) orelse return;
 		const live = outputs(self.io, a) orelse return;
@@ -594,6 +618,17 @@ pub const Ink = struct {
 
 		std.debug.print("yudaemond: ink {s} {s}\n", .{ output, colour });
 		self.persist();
+		self.hub.publish();
+	}
+
+	fn unplugged(self: *Ink, output: []const u8, gone: bool) void {
+		self.mutex.lockUncancelable(self.io);
+		for (self.papers.items) |*paper| {
+			if (std.mem.eql(u8, paper.output, output)) paper.away = gone;
+		}
+		self.mutex.unlock(self.io);
+
+		if (gone) self.forget(output) else self.measureSoon();
 		self.hub.publish();
 	}
 
@@ -663,9 +698,33 @@ pub const Ink = struct {
 		});
 
 		try writeInks(writer, self.allocator, &self.inks);
+		try writePapers(writer, self.papers.items, self.paused);
 		try writer.writeAll("}");
 	}
 };
+
+fn paperFor(papers: []const Paper, output: []const u8) ?Paper {
+	var fallback: ?Paper = null;
+	for (papers) |paper| {
+		if (std.mem.eql(u8, paper.output, output)) return paper;
+		if (paper.output.len == 0) fallback = paper;
+	}
+	return fallback;
+}
+
+fn writePapers(writer: *Writer, papers: []const Paper, paused: bool) !void {
+	try writer.writeAll(",\"papers\":[");
+	var first = true;
+	for (papers) |paper| {
+		if (paper.away) continue;
+		var shown = paper;
+		shown.paused = paused;
+		if (!first) try writer.writeAll(",");
+		first = false;
+		try writer.print("{f}", .{std.json.fmt(shown, .{})});
+	}
+	try writer.writeAll("]");
+}
 
 fn inGuest(io: Io, allocator: Allocator) bool {
 	const vendor = proc.readFile(io, allocator, "/sys/class/dmi/id/sys_vendor") catch return false;
@@ -760,22 +819,13 @@ fn videoPlan(io: Io, allocator: Allocator, path: []const u8, store: ?Rests) Vide
 	};
 }
 
-fn fadeMs(io: Io, allocator: Allocator) i64 {
-	const cfg = Settings.load(io, allocator) orelse return default_fade_ms;
-	return cfg.int("wallpaperTransitionMs", default_fade_ms);
-}
-
-/// `none` draws the new wallpaper on the next frame; `fade` is built in; any other id is a plugin.
-pub fn planFor(io: Io, allocator: Allocator, id: []const u8, finder: ?Finder) Plan {
-	if (std.mem.eql(u8, id, "none")) return .{};
-	if (!std.mem.eql(u8, id, "fade")) {
-		if (finder) |find| {
-			if (find(io, allocator, id)) |found| return found;
-		}
-		std.debug.print("yudaemond: transition {s} not found, using fade\n", .{id});
-	}
-
-	return .{ .shader = fade_shader, .duration_ms = fadeMs(io, allocator) };
+fn retime(paper: *Paper, rest: Rest) bool {
+	const curve: f64 = rest.curve;
+	if (paper.loop or (paper.still == rest.still and paper.settleMs == rest.settle_ms and paper.curve == curve)) return false;
+	paper.still = rest.still;
+	paper.settleMs = rest.settle_ms;
+	paper.curve = curve;
+	return true;
 }
 
 fn put(allocator: Allocator, inks: *std.StringHashMapUnmanaged([]u8), output: []const u8, colour: []const u8) bool {
@@ -947,10 +997,9 @@ test "a stale output is pruned and a live one kept" {
 	try std.testing.expectEqualStrings(white_ink, inks.get("DP-2").?);
 }
 
-test "the transition comes from settings first and none skips the shader" {
+test "the transition is read from the settings state" {
 	try std.testing.expectEqualStrings("wipe", strmod.luaString("wallpaperTransition = \"wipe\",", "wallpaperTransition").?);
 	try std.testing.expect(strmod.luaString("other = 1", "wallpaperTransition") == null);
-	try std.testing.expect(planFor(std.testing.io, std.testing.allocator, "none", null).shader == null);
 }
 
 test "a fullscreen window on a shown workspace pauses the video, a hidden one does not" {
@@ -983,4 +1032,34 @@ test "the guest takes the host's first output ink" {
 	try std.testing.expectEqualStrings(black_ink, hostInk(parsed.value).?);
 	const none = try json.parse(arena.allocator(), "{\"image\":\"a.png\"}");
 	try std.testing.expect(hostInk(none.value) == null);
+}
+
+test "the shell is told what to draw on each output" {
+	var buffer: Writer.Allocating = .init(std.testing.allocator);
+	defer buffer.deinit();
+
+	try writePapers(&buffer.writer, &.{}, false);
+	try writePapers(&buffer.writer, &.{.{ .path = "/a.png" }}, true);
+	try std.testing.expectEqualStrings(",\"papers\":[],\"papers\":[{\"output\":\"\",\"path\":\"/a.png\",\"video\":false,\"loop\":false,\"still\":0,\"settleMs\":0,\"curve\":0,\"volume\":0,\"fade\":false,\"paused\":true,\"rev\":0,\"away\":false}]", buffer.written());
+
+	const two = [_]Paper{ .{ .path = "/all" }, .{ .output = "DP-1", .path = "/one" } };
+	try std.testing.expectEqualStrings("/one", paperFor(&two, "DP-1").?.path);
+	try std.testing.expectEqualStrings("/all", paperFor(&two, "DP-2").?.path);
+	try std.testing.expect(paperFor(two[1..], "DP-2") == null);
+}
+
+test "a new still pick moves only a video that settles" {
+	var paper: Paper = .{ .output = "", .path = "a.mp4", .video = true };
+	try std.testing.expect(retime(&paper, .{ .still = 2, .settle_ms = 900, .curve = 3 }));
+	try std.testing.expect(!retime(&paper, .{ .still = 2, .settle_ms = 900, .curve = 3 }));
+	paper.loop = true;
+	try std.testing.expect(!retime(&paper, .{ .still = 4, .settle_ms = 900, .curve = 3 }));
+}
+
+test "an unplugged output's wallpaper is kept but not published" {
+	var buffer: Writer.Allocating = .init(std.testing.allocator);
+	defer buffer.deinit();
+	try writePapers(&buffer.writer, &.{ .{ .output = "DP-1", .path = "/gone.mp4", .away = true }, .{ .path = "/a.png" } }, false);
+	try std.testing.expect(std.mem.indexOf(u8, buffer.written(), "gone") == null);
+	try std.testing.expect(std.mem.indexOf(u8, buffer.written(), "[{") != null);
 }

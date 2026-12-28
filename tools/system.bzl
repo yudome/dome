@@ -2,7 +2,6 @@ _WAYLAND_PROTOCOLS = {
     "xdg-shell": "/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml",
     "viewporter": "/usr/share/wayland-protocols/stable/viewporter/viewporter.xml",
     "fractional-scale-v1": "/usr/share/wayland-protocols/staging/fractional-scale/fractional-scale-v1.xml",
-    "alpha-modifier-v1": "/usr/share/wayland-protocols/staging/alpha-modifier/alpha-modifier-v1.xml",
     "ext-image-capture-source-v1": "/usr/share/wayland-protocols/staging/ext-image-capture-source/ext-image-capture-source-v1.xml",
     "ext-image-copy-capture-v1": "/usr/share/wayland-protocols/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml",
     "ext-foreign-toplevel-list-v1": "/usr/share/wayland-protocols/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml",

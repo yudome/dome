@@ -152,7 +152,6 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"actions.cancel",
 		"actions.prepare",
 		"files.place",
-		"ink.stats",
 		"input.stop",
 		"lockscreen.turn",
 		"lockscreen.unlock",
@@ -203,7 +202,6 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"system.end",
 		"vms.record",
 		"vms.run_scenario",
-		"wallpaper.stats",
 	};
 	try std.testing.expectEqual(excluded.len, expected.count() - expected_visible.count());
 	for (excluded) |name| {

@@ -51,14 +51,10 @@ The home build is `2.94M` entries/s. Reuse rewrites the index from unchanged fol
 
 ## Wallpaper, measured 2026-11-25
 
-`yudae bench wallpaper <files>` (offscreen, nothing is drawn) and `yudae bench wallpaper --live <file> [s]` (draws its own background surface; run it in a VM). Budgets:
+`yudae bench wallpaper <files>` times decoding; nothing is drawn. Budget:
 
 | gate | budget |
 | --- | --- |
-| idle after a change | 0 commits, 0 decodes, no GL context, no GPU fds |
-| paused video | 0 commits, 0 decodes, audio corked |
-| playing video | commits = video fps, 0 dropped |
-| settle | lands on the still frame within one frame |
 | image decode, 1440p jpg/png/webp | under 100ms |
 
 Host, RTX 3070, ReleaseSafe, 2560x1440 sources (best of 5):

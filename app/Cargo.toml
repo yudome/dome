@@ -7,8 +7,8 @@ workspace = "../desktop"
 
 [dependencies]
 rune = { workspace = true, features = ["default"] }
-rune-audio = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-audio = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
+rune-notify = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
 kit = { path = "../desktop/kit" }
 dome-core = { path = "../agent/crates/core" }
 dome-remote = { path = "../agent/crates/remote" }

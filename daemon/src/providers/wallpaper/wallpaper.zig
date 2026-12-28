@@ -1,6 +1,6 @@
 const std = @import("std");
 const image = @import("../../lib/media/image.zig");
-const wayland = @import("../../lib/desktop/wayland.zig");
+const wallmod = @import("../../lib/media/wallpaper.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
@@ -22,7 +22,6 @@ const grid = @import("../../engines/terminal/grid.zig");
 pub const plugin_prefix = "plugin:";
 
 /// The picture of a terminal wallpaper's last stop, saved by the shell's presenter and drawn by
-/// wallrender under the live grid, so a new session shows it before the shell is up.
 pub fn stillPath(io: Io, allocator: Allocator, id: []const u8) ![]u8 {
 	return std.fmt.allocPrint(allocator, "{s}/scene-{s}.png", .{ pathmod.cacheDir(io, allocator), id });
 }
@@ -93,13 +92,12 @@ const control_specs = struct {
 	const apply = catalog.Spec{ .name = "apply", .summary = "Apply a wallpaper file or plugin", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("transition")), catalog.opt(catalog.s("output")), catalog.opt(catalog.b("fade")), catalog.opt(catalog.i("band")) }, .safety = .safe };
 	const scan = catalog.Spec{ .name = "scan", .summary = "Rescan the wallpaper folder", .args = &.{catalog.b("scan")}, .safety = .safe };
 	const still = catalog.Spec{ .name = "still", .summary = "Show the saved still for a wallpaper plugin", .args = &.{catalog.s("still")}, .safety = .safe };
-	const play = catalog.Spec{ .name = "play", .summary = "Resume wallpaper playback", .args = &.{catalog.any("play")}, .safety = .safe };
-	const settle = catalog.Spec{ .name = "settle", .summary = "Settle animated wallpaper to its still", .args = &.{catalog.any("settle")}, .safety = .safe };
-	const pause = catalog.Spec{ .name = "pause", .summary = "Pause or resume wallpaper playback", .args = &.{catalog.b("pause")}, .safety = .safe };
+	const play = catalog.Spec{ .name = "play", .summary = "Resume a terminal wallpaper", .args = &.{catalog.any("play")}, .safety = .safe };
+	const settle = catalog.Spec{ .name = "settle", .summary = "Settle a terminal wallpaper to its still", .args = &.{catalog.any("settle")}, .safety = .safe };
+	const pause = catalog.Spec{ .name = "pause", .summary = "Pause or resume a terminal wallpaper", .args = &.{catalog.b("pause")}, .safety = .safe };
 	const frame = catalog.Spec{ .name = "frame", .summary = "Save a still frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
 	const filmstrip = catalog.Spec{ .name = "filmstrip", .summary = "Extract filmstrip frames from a video wallpaper", .args = &.{catalog.s("path")}, .safety = .safe };
 	const preview = catalog.Spec{ .name = "preview", .summary = "Render a preview frame from a video wallpaper", .args = &.{ catalog.s("path"), catalog.n("t") }, .safety = .safe };
-	const stats = catalog.Spec{ .name = "stats", .summary = "Read wallpaper renderer counters", .args = &.{}, .safety = .safe, .hidden = true };
 };
 
 pub const Control = struct {
@@ -125,7 +123,6 @@ pub const Control = struct {
 		.{ .spec = control_specs.filmstrip, .run = callFilmstrip },
 		.{ .spec = control_specs.preview, .run = callPreview },
 		.{ .spec = control_specs.frame, .run = callFrame },
-		.{ .spec = control_specs.stats, .run = callStats },
 	};
 
 	fn applyWallpaper(self: *Control, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
@@ -207,18 +204,18 @@ pub const Control = struct {
 
 	fn cmdPlay(self: *Control, value: json.Value) void {
 		if (json.field(value, "play") == null) return;
-		if (self.terminal.active()) self.terminal.play() else wayland.play();
+		if (self.terminal.active()) self.terminal.play();
 	}
 
 	fn cmdSettle(self: *Control, value: json.Value) void {
 		if (json.field(value, "settle") == null) return;
-		if (self.terminal.active()) self.terminal.settle() else wayland.settle();
+		if (self.terminal.active()) self.terminal.settle();
 	}
 
 	fn cmdPause(self: *Control, value: json.Value) void {
 		if (json.field(value, "pause")) |paused| {
 			const flag = paused == .bool and paused.bool;
-			if (self.terminal.active()) self.terminal.pause(flag) else wayland.pause(flag);
+			if (self.terminal.active()) self.terminal.pause(flag);
 		}
 	}
 
@@ -236,10 +233,6 @@ pub const Control = struct {
 
 	fn callFrame(self: *Control, args: json.Value, alloc: Allocator) anyerror![]u8 {
 		return self.ink.call("frame", args, alloc);
-	}
-
-	fn callStats(self: *Control, args: json.Value, alloc: Allocator) anyerror![]u8 {
-		return self.ink.call("stats", args, alloc);
 	}
 };
 
@@ -591,7 +584,7 @@ pub const Wallpaper = struct {
 			const a = arena.allocator();
 			const src_z = a.dupeSentinel(u8, src, 0) catch return false;
 			const dest_z = a.dupeSentinel(u8, dest, 0) catch return false;
-			return wayland.thumb(src_z, 0, @intCast(px), jpeg_quality, dest_z);
+			return wallmod.thumb(src_z, 0, @intCast(px), jpeg_quality, dest_z);
 		}
 
 		const size = std.fmt.allocPrint(self.allocator, "{d}x{d}", .{ px, px }) catch return false;

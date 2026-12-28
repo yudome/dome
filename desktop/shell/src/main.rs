@@ -5,7 +5,6 @@ mod clips;
 mod clock;
 mod corner;
 mod data;
-mod film;
 mod github;
 mod greetd;
 mod launcher;
@@ -16,6 +15,7 @@ mod lupa;
 mod media;
 mod net;
 mod notes;
+mod paper;
 mod pages;
 mod pam;
 mod panel;
@@ -43,7 +43,7 @@ kit::theme!("theme.toml");
 
 struct Seen { gaze: Option<data::Gaze>, bare: bool, verdicts: BTreeMap<String, String>, changed: Option<Instant> }
 
-pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray: tray::Tray, leave: usize, guard: lock::Guard, launch: launcher::Launch, switch: switcher::Switch, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, notes: notes::Notes, net: net::Net, tail: tail::Tail, agent: agent::Agent, wall: wall::Wall, thumb: thumb::Thumb, lupa: lupa::Lupa, vm: vmnotice::Drop, slot: Option<(&'static str, usize)>, waves: Option<Picture>, pictures: RefCell<HashMap<(String, u32), Option<Picture>>> }
+pub struct Dome { live: Live<Data>, link: Link, face: FaceMotion, seen: Seen, tray: tray::Tray, leave: usize, guard: lock::Guard, launch: launcher::Launch, switch: switcher::Switch, graph: Option<Picture>, far: Remote<Dome>, born: Instant, place: (i64, bool, String), mixer: sound::Mixer, cover: media::Cover, scale: power::Scale, page: calendar::Page, card: weather::Card, notes: notes::Notes, net: net::Net, tail: tail::Tail, agent: agent::Agent, wall: wall::Wall, paper: paper::Hung, thumb: thumb::Thumb, lupa: lupa::Lupa, vm: vmnotice::Drop, slot: Option<(&'static str, usize)>, waves: Option<Picture>, pictures: RefCell<HashMap<(String, u32), Option<Picture>>> }
 
 const ICON_PIXELS: u32 = 64;
 const PHOTO_PIXELS: u32 = 192;
@@ -66,7 +66,7 @@ impl Dome {
     }
 
     fn with(remote: Remote<Self>, link: Link) -> Self {
-        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { gaze: None, bare: false, verdicts: BTreeMap::new(), changed: None }, tray: tray::Tray::default(), leave: 0, guard: lock::Guard::default(), launch: launcher::Launch::new(), switch: switcher::Switch::default(), graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), notes: notes::Notes::default(), net: net::Net::default(), tail: tail::Tail::default(), agent: agent::Agent::default(), wall: wall::Wall::default(), thumb: thumb::Thumb::default(), lupa: lupa::Lupa::default(), vm: vmnotice::Drop::default(), slot: None, waves: None, pictures: RefCell::default() }
+        Self { live: Live::default(), link, face: FaceMotion::default(), seen: Seen { gaze: None, bare: false, verdicts: BTreeMap::new(), changed: None }, tray: tray::Tray::default(), leave: 0, guard: lock::Guard::default(), launch: launcher::Launch::new(), switch: switcher::Switch::default(), graph: None, far: remote, born: Instant::now(), place: Default::default(), mixer: sound::Mixer::default(), cover: media::Cover::default(), scale: power::Scale::default(), page: calendar::Page::default(), card: weather::Card::default(), notes: notes::Notes::default(), net: net::Net::default(), tail: tail::Tail::default(), agent: agent::Agent::default(), wall: wall::Wall::default(), paper: paper::Hung::default(), thumb: thumb::Thumb::default(), lupa: lupa::Lupa::default(), vm: vmnotice::Drop::default(), slot: None, waves: None, pictures: RefCell::default() }
     }
 
     fn changed(&mut self, act: &mut Act) {
@@ -89,6 +89,7 @@ impl Dome {
         agent::changed(self);
         launcher::changed(self, act);
         wall::changed(self, act);
+        paper::changed(self, act);
         lock::changed(self, act);
         speech::changed(self, act);
         sign::changed(self, act);
@@ -135,7 +136,7 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).overlay(&speech::SPEECH).overlay(&sign::SIGN).overlay(&sign::COVER).overlay(&vmnotice::VM).overlay(&thumb::THUMB).overlay(&lupa::LUPA).overlay(&lupa::GUIDE).overlay(&corner::CORNERS).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&paper::PAPER).overlay(&wall::WALL).overlay(&speech::SPEECH).overlay(&sign::SIGN).overlay(&sign::COVER).overlay(&vmnotice::VM).overlay(&thumb::THUMB).overlay(&lupa::LUPA).overlay(&lupa::GUIDE).overlay(&corner::CORNERS).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
         "lock" => { lock::lock(s, false, act); Ok(()) }
         "bareBar" => { s.bare(); Ok(()) }
         "killPopups" => { act.close_all(); Ok(()) }

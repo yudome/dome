@@ -1,6 +1,6 @@
 # Wallpaper picker
 [wallpaper]
-wallpaperTransition = "fade"  # none, fade or a transition plugin id
+wallpaperTransition = "fade"  # none or fade
 wallpaperTransitionMs = 400  # 0..2000
 wallpaperVideoLoop = false  # loop video wallpapers instead of settling on the still frame
 wallpaperPause = "fullscreen"  # fullscreen, any-window or never

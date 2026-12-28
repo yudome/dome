@@ -3,7 +3,7 @@ const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const cachepaths = @import("../../lib/sys/paths.zig");
 const image = @import("../../lib/media/image.zig");
-const wayland = @import("../../lib/desktop/wayland.zig");
+const wallmod = @import("../../lib/media/wallpaper.zig");
 const loop = @import("../../services/loop.zig");
 
 const Allocator = std.mem.Allocator;
@@ -42,6 +42,7 @@ pub const Stills = struct {
 	started: bool = false,
 	active: ?[]u8 = null,
 	analysed: ?Hook = null,
+	followed: ?Hook = null,
 
 	pub fn create(allocator: Allocator, io: Io) !*Stills {
 		const self = try allocator.create(Stills);
@@ -136,7 +137,7 @@ pub const Stills = struct {
 		const z = self.allocator.dupeSentinel(u8, path, 0) catch return;
 		defer self.allocator.free(z);
 
-		const pick = wayland.analyse(z) orelse {
+		const pick = wallmod.analyse(z) orelse {
 			std.debug.print("yudaemond: still pick failed for {s}\n", .{path});
 			return;
 		};
@@ -162,7 +163,7 @@ pub const Stills = struct {
 		self.mutex.unlock(self.io);
 
 		self.save();
-		if (follow) wayland.still(pick.frame);
+		if (follow) if (self.followed) |hook| hook.run(hook.ctx);
 		if (self.analysed) |hook| hook.run(hook.ctx);
 	}
 
