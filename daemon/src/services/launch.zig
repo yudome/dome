@@ -9,7 +9,19 @@ const Io = std.Io;
 pub const Found = struct { id: []const u8, path: []const u8, entry: entrymod.Entry };
 pub const Request = struct { action: []const u8 = "", path: []const u8 = "", uri: []const u8 = "" };
 
-const scope = [_][]const u8{ "systemd-run", "--user", "--scope", "--collect", "--quiet", "--" };
+pub const scope = [_][]const u8{ "systemd-run", "--user", "--scope", "--collect", "--quiet", "--" };
+
+pub fn scopedArgv(arena: Allocator, argv: []const []const u8) ![]const []const u8 {
+	return std.mem.concat(arena, []const u8, &.{ &scope, argv });
+}
+
+pub fn scoped(io: Io, arena: Allocator, argv: []const []const u8) ![]const []const u8 {
+	const search = proc.env(io, arena, "PATH") orelse "/usr/bin:/bin";
+	if (!exec.runnable("systemd-run", search)) return argv;
+	const socket = try std.fmt.allocPrint(arena, "{s}/systemd/private", .{proc.runtimeDir(io, arena)});
+	if (!proc.exists(io, socket)) return argv;
+	return scopedArgv(arena, argv);
+}
 
 pub fn appDirs(io: Io, arena: Allocator) ![]const []const u8 {
 	var out: std.ArrayList([]const u8) = .empty;
@@ -122,6 +134,15 @@ pub const Running = struct {
 		if (self.refs.fetchSub(1, .acq_rel) == 1) self.allocator.destroy(self);
 	}
 };
+
+test "a scoped command carries the shared systemd prefix" {
+	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena_state.deinit();
+	const argv = try scopedArgv(arena_state.allocator(), &.{ "/bin/echo", "hi" });
+	for (&scope, argv[0..scope.len]) |want, got| try std.testing.expectEqualStrings(want, got);
+	try std.testing.expectEqualStrings("/bin/echo", argv[scope.len]);
+	try std.testing.expectEqualStrings("hi", argv[scope.len + 1]);
+}
 
 test "an app id finds the nearest entry, and a deleted one hides the rest" {
 	const io = std.testing.io;
