@@ -680,7 +680,7 @@ test "content hash changes with recipe and is stable" {
 test "user subids and mount propagation helpers" {
     try std.testing.expect(subidHas("user:100000:65536\nother:1:2\n", "user"));
     try std.testing.expect(!subidHas("user:100000:0\n", "user"));
-    try std.testing.expectEqualStrings("gabriel", userFromPasswd("root:x:0:0::/root:/bin/sh\ngabriel:x:1000:1000::/home/gabriel:/bin/zsh\n", 1000).?);
+    try std.testing.expectEqualStrings("user", userFromPasswd("root:x:0:0::/root:/bin/sh\nuser:x:1000:1000::/home/user:/bin/zsh\n", 1000).?);
     try std.testing.expect(userFromPasswd("root:x:0:0::/root:/bin/sh\n", 1000) == null);
     try std.testing.expect(rootIsShared("36 35 98:0 / / rw shared:1 - ext4 /dev/root rw\n"));
     try std.testing.expect(!rootIsShared("36 35 98:0 / / rw private:1 - ext4 /dev/root rw\n"));

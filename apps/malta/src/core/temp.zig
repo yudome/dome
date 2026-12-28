@@ -675,10 +675,10 @@ test "host cache config replaces or inserts cachedir" {
 }
 
 test "base containerfile includes user sudo drivers and fuse" {
-    const cf = try baseContainerfile(std.testing.allocator, image, "gabriel", 1000, 1000);
+    const cf = try baseContainerfile(std.testing.allocator, image, "user", 1000, 1000);
     defer std.testing.allocator.free(cf);
     try std.testing.expect(std.mem.indexOf(u8, cf, "FROM quay.io/toolbx/arch-toolbox:latest") != null);
-    try std.testing.expect(std.mem.indexOf(u8, cf, "useradd -m -u 1000 -g 1000 -s /bin/bash gabriel") != null);
+    try std.testing.expect(std.mem.indexOf(u8, cf, "useradd -m -u 1000 -g 1000 -s /bin/bash user") != null);
     try std.testing.expect(std.mem.indexOf(u8, cf, "getent group 1000") != null);
     try std.testing.expect(std.mem.indexOf(u8, cf, "getent passwd 1000") != null);
     try std.testing.expect(std.mem.indexOf(u8, cf, "NOPASSWD: ALL") != null);
