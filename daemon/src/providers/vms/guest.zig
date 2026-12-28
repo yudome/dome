@@ -125,26 +125,50 @@ pub fn pull(io: Io, allocator: Allocator, target: vsock.Target, path: []const u8
 	return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, size });
 }
 
+const Layout = struct { factor: f64, size: [2]u32 };
+
+fn layoutOf(allocator: Allocator, monitors: []const u8) !Layout {
+	const parsed = try json.parse(allocator, monitors);
+	var factor: f64 = 0;
+	var low = [2]f64{ 0, 0 };
+	var high = [2]f64{ 0, 0 };
+	for (json.list(parsed.value)) |monitor| {
+		const scale = json.numberAt(monitor, "scale");
+		if (scale <= 0) continue;
+		var size = [2]f64{ @round(json.numberAt(monitor, "width") / scale), @round(json.numberAt(monitor, "height") / scale) };
+		if (@mod(json.integer(json.field(monitor, "transform")), 2) == 1) std.mem.swap(f64, &size[0], &size[1]);
+		const at = [2]f64{ json.numberAt(monitor, "x"), json.numberAt(monitor, "y") };
+		const first = factor == 0;
+		if (first) factor = json.numberAt(monitor, "width") / @round(json.numberAt(monitor, "width") / scale);
+		for (0..2) |axis| {
+			low[axis] = if (first) at[axis] else @min(low[axis], at[axis]);
+			high[axis] = if (first) at[axis] + size[axis] else @max(high[axis], at[axis] + size[axis]);
+		}
+	}
+	if (factor == 0) return error.NoMonitor;
+	return .{ .factor = factor, .size = .{
+		@intFromFloat(@round((high[0] - low[0]) * factor)),
+		@intFromFloat(@round((high[1] - low[1]) * factor)),
+	} };
+}
+
+fn layout(io: Io, allocator: Allocator, target: vsock.Target, prefix: []const u8) !Layout {
+	const result = try exec(io, allocator, target, &.{ "sh", "-lc", try std.fmt.allocPrint(allocator, "{s}hyprctl monitors -j", .{prefix}) });
+	if (result.code != 0) return error.NoMonitor;
+	return layoutOf(allocator, result.out);
+}
+
+pub fn screenSize(io: Io, allocator: Allocator, target: vsock.Target, prefix: []const u8) ![2]u32 {
+	return (try layout(io, allocator, target, prefix)).size;
+}
+
 pub fn screenshot(io: Io, allocator: Allocator, target: vsock.Target, prefix: []const u8, path: []const u8) !void {
 	var attempts: usize = 0;
 	var stalls: usize = 0;
 	var text: []const u8 = "";
 
 	while (attempts < 40) : (attempts += 1) {
-		const monitors = exec(io, allocator, target, &.{ "sh", "-lc", try std.fmt.allocPrint(allocator, "{s}hyprctl monitors -j", .{prefix}) }) catch null;
-		var factor: ?f64 = null;
-		if (monitors) |value| {
-			if (value.code == 0) {
-				if (json.parse(allocator, value.out)) |parsed| {
-					const first = json.list(parsed.value);
-					if (first.len > 0) {
-						const screen_width = json.numberAt(first[0], "width");
-						const scale = json.numberAt(first[0], "scale");
-						if (scale > 0) factor = screen_width / @round(screen_width / scale);
-					}
-				} else |_| {}
-			}
-		}
+		const factor: ?f64 = if (layout(io, allocator, target, prefix)) |found| found.factor else |_| null;
 
 		if (factor) |value| {
 			const command = try std.fmt.allocPrint(allocator, "set -o pipefail; {s}timeout 3 grim -s {d} - 2>/dev/null | base64 -w0", .{ prefix, value });
@@ -283,4 +307,18 @@ test "a push keeps nothing from one piece to the next" {
 test "push refuses a relative destination before reading anything" {
 	try std.testing.expectError(error.BadPath, push(std.testing.io, std.testing.allocator, .{ .cid = 0 }, "/nonexistent", "rel"));
 	try std.testing.expectError(error.BadPath, pull(std.testing.io, std.testing.allocator, .{ .cid = 0 }, "/a", "rel"));
+}
+
+test "screen size covers every monitor in screenshot pixels" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	const one = try layoutOf(a, "[{\"x\":0,\"y\":0,\"width\":2560,\"height\":1440,\"scale\":1.00,\"transform\":0}]");
+	try std.testing.expectEqual([2]u32{ 2560, 1440 }, one.size);
+
+	const two = try layoutOf(a, "[{\"x\":0,\"y\":0,\"width\":2560,\"height\":1440,\"scale\":1.6,\"transform\":0},{\"x\":1600,\"y\":0,\"width\":1200,\"height\":896,\"scale\":1.0,\"transform\":1}]");
+	try std.testing.expectEqual([2]u32{ 3994, 1920 }, two.size);
+
+	try std.testing.expectError(error.NoMonitor, layoutOf(a, "[]"));
 }
