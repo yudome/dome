@@ -433,3 +433,18 @@ fn a_rich_text_keeps_its_words_and_marks_some_of_them() {
     assert_eq!(before[3], stage.rect("words").unwrap()[3]);
     assert!((0..600).any(|x| (0..80).any(|y| plain.at(x, y) != marked.at(x, y))));
 }
+
+#[test]
+fn a_layer_stays_put_when_the_one_under_it_goes() {
+    fn view(under: &bool, _: &mut Ui<bool>) -> Node<bool> {
+        let below = under.then(|| Box::row().key("below").square(size::ROW).color(color::DANGER));
+        let above = Box::row().key("above").square(size::ROW).color(color::ACCENT).enter(Enter::Fade, motion::SMOOTH);
+        page(Box::layers().children(below).child(above))
+    }
+    let mut stage = Stage::new(true, (80.0, 80.0), 1.0, view);
+    let middle = |shot: &Shot| shot.at(shot.width / 2, shot.height / 2);
+    let before = middle(&stage.shot().expect("a graphics driver is needed for screenshots"));
+    stage.change_now(|under| *under = false);
+    stage.step(1.0 / 60.0);
+    assert_eq!(middle(&stage.shot().unwrap()), before, "it faded in again");
+}
