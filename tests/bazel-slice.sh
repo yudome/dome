@@ -50,7 +50,7 @@ ok "limits are live"
 other=$(cd ../other && bazel build shared 2>&1)
 grep -q '1 disk cache hit' <<<"$other" || fail "second worktree missed the shared cache"
 ok "second worktree hits the shared cache"
-[ "$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS bazel info output_base 2>/dev/null)" = "$PWD/target" ] || fail "a bare shell skips the launcher"
+[ "$(env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS bazel info output_base 2>/dev/null)" = "$PWD/target/.bazel" ] || fail "a bare shell skips the launcher"
 ok "a bare shell still goes through the launcher"
 
 mkdir -p sub

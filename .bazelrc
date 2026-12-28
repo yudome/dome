@@ -1,6 +1,7 @@
 common --enable_platform_specific_config
 common --symlink_prefix=target/
 build --strip=never
+build --host_compilation_mode=fastbuild
 build:linux --extra_toolchains=//platforms:gnu244_toolchain
 build:linux --@rules_zig//zig/settings:incremental=true
 build:linux --@rules_zig//zig/settings:use_cc_common_link=true

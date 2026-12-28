@@ -33,7 +33,7 @@ sim | install)
 	set -- run "//:$name" -- "$@"
 	;;
 esac
-set -- "$BAZEL_REAL" --output_user_root="$cache" --output_base="$root/target" --bazelrc="$rc" "$@"
+set -- "$BAZEL_REAL" --output_user_root="$cache" --output_base="$root/target/.bazel" --bazelrc="$rc" "$@"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 status=0
 if [ ! -S "$XDG_RUNTIME_DIR/systemd/private" ]; then

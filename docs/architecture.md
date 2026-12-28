@@ -90,8 +90,10 @@ The daemon runs `qemu-system-x86_64` from `PATH`. `YUDAE_QEMU` overrides it.
 
 Run `bazel` normally. Outputs live in `target/` (gitignored) and the disk/repository cache lives in `cache/`, shared by all worktrees and capped at 40 GB by `cache/bazelrc`. Rules are hermetic: inputs, command lines and tool versions are action keys, so an edited source with the same timestamp and size is still rebuilt.
 
+- `target/` shows only `bin`, `out` and `testlogs`; Bazel's own files are in `target/.bazel`.
 - `target/bin/...` is the symlink prefix for built binaries used by scripts, VM scenarios and tests; `bazel run` and the launcher rewrite `target/bin` after configuration changes.
-- After changing system headers, libraries or the compiler in place, clear the copied system repository with `bazel clean --expunge` and rebuild.
+- System libraries come from `/usr`. `@sys` watches every library in `tools/system.bzl`: an update copies the headers again and links again, so no `bazel clean` is needed.
+- Build tools and macros compile in fastbuild (`--host_compilation_mode=fastbuild`), also for release: they run for seconds and took longer to optimize. Rust pipelining was measured slower and is off.
 - `bazel build --config=release` selects the optimized Rust profile, Zig `ReleaseSafe` and stripped Zig binaries; debug builds (including `bazel sim dome`) use the default fastbuild profile and keep symbols.
 - `tools/bazel` gives Zig a persistent `cache/zig-cache` writable inside the Linux sandbox, including the `malta` builds. Linux Zig builds use `rules_zig` incremental compilation and a split C link (`-fno-unwind-tables`); the daemon test, simulator, helper tools and non-release daemon use Zig's faster self-hosted backend (`-fno-llvm`), while release daemon builds stay on LLVM.
 - `bazel test //...` runs every test target. Single pieces: `bazel test //daemon:daemon-tests`, `bazel test //tools:plugin_check`, `bazel test //tools:hypr_check`, `bazel test //agent/...`, `bazel test //desktop/...`, `bazel test //app/...`, `bazel test //apps/...`.
