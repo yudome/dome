@@ -89,3 +89,33 @@ async fn shells_end_with_the_computer_that_opened_them() {
     shells.keep(|id| id == "a");
     assert_eq!(shells.tabs(), [1, 3]);
 }
+
+fn alive(pid: i32) -> bool {
+    std::process::Command::new("kill").args(["-0", &pid.to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[tokio::test]
+async fn closing_a_terminal_ends_its_process() {
+    let b = Bench::new().await;
+    let at = b.dir.path().join("screen");
+    let pidfile = b.dir.path().join("pid");
+    let script = format!("#!/bin/sh\necho $$ > '{}'\nwhile read -r l; do :; done\n", pidfile.display());
+    std::fs::write(&at, script).unwrap();
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (shells, (say, _said)) = (dome_remote::shells::Shells::default(), tokio::sync::mpsc::unbounded_channel());
+    let seat = shells.start(&at, &json!([90, 30]), say.clone(), "a").unwrap();
+    drop(seat);
+    let pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&pidfile) {
+            if let Ok(pid) = text.trim().parse::<i32>() { break pid }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert!(alive(pid));
+    shells.end(1);
+    for _ in 0..100 {
+        if !alive(pid) { return }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the terminal process {pid} is still running");
+}
