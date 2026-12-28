@@ -16,8 +16,8 @@ pub fn scopedArgv(arena: Allocator, argv: []const []const u8) ![]const []const u
 }
 
 pub fn scoped(io: Io, arena: Allocator, argv: []const []const u8) ![]const []const u8 {
-	const search = proc.env(io, arena, "PATH") orelse "/usr/bin:/bin";
-	if (!exec.runnable("systemd-run", search)) return argv;
+	const path_env = proc.env(io, arena, "PATH") orelse "/usr/bin:/bin";
+	if (!exec.runnable("systemd-run", path_env)) return argv;
 	const socket = try std.fmt.allocPrint(arena, "{s}/systemd/private", .{proc.runtimeDir(io, arena)});
 	if (!proc.exists(io, socket)) return argv;
 	return scopedArgv(arena, argv);

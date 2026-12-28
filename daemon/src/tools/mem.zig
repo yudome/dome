@@ -52,8 +52,8 @@ const Sample = struct {
 	wakeups: f64 = 0,
 	spawns: i64 = 0,
 	cgroup: []const u8 = "",
-	events: []Entry = &.{},
-	stat: []Entry = &.{},
+	events: []const Entry = &.{},
+	stat: []const Entry = &.{},
 	smaps: bool = false,
 	maps: []Mapping = &.{},
 };
@@ -143,7 +143,7 @@ fn spawns(io: Io, allocator: Allocator) ?Spawns {
 	return .{ .pid = @intCast(pid), .value = json.integer(json.field(daemon, "spawns")) };
 }
 
-fn readEntries(io: Io, allocator: Allocator, path: []const u8) ![]Entry {
+fn readEntries(io: Io, allocator: Allocator, path: []const u8) ![]const Entry {
 	const body = try proc.readFileLimit(io, allocator, path, 16 * 1024 * 1024);
 	var list: std.ArrayList(Entry) = .empty;
 	var lines = std.mem.splitScalar(u8, body, '\n');
