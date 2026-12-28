@@ -258,11 +258,9 @@ pub const Ink = struct {
 	}
 
 	fn measureSoon(self: *Ink) void {
-		const generation = self.measured.fetchAdd(1, .monotonic) + 1;
-
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
-		self.wanted = generation;
+		self.wanted = self.measured.fetchAdd(1, .monotonic) + 1;
 		if (self.measuring) return;
 		const thread = std.Thread.spawn(.{}, measureLoop, .{self}) catch return;
 		thread.detach();
