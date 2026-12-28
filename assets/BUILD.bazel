@@ -17,3 +17,8 @@ XDG_CACHE_HOME="$$c" $(location //daemon:build-index) $@
 """,
     tools = ["//daemon:build-index"],
 )
+
+filegroup(
+    name = "icons",
+    srcs = glob(["icons/*.svg"]),
+)

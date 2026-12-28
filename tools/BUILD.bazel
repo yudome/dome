@@ -65,6 +65,13 @@ py_binary(
 )
 
 py_binary(
+    name = "icons",
+    srcs = ["icons.py"] + _COMMON,
+    main = "icons.py",
+    imports = ["tools"],
+)
+
+py_binary(
     name = "vm",
     srcs = ["vm.py"] + _COMMON,
     main = "vm.py",
@@ -119,6 +126,14 @@ py_test(
         "//:settings",
         "//:templates",
     ],
+)
+
+py_test(
+    name = "icons_test",
+    srcs = ["icons_test.py", "icons.py"] + _COMMON,
+    main = "icons_test.py",
+    imports = ["tools"],
+    data = ["//assets:icons"],
 )
 
 py_test(
