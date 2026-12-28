@@ -62,7 +62,7 @@ Bazel orchestrates, it does not replace the real builders.
 
 | task | does |
 | --- | --- |
-| `bazel build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece |
+| `bazel build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`; `bazel test` suites cover `daemon-tests`, `malta-tests`, `oculus-tests`, `oculus-ui-test`, `plugin-check`, `hypr-check`, `desktop-gate-test` |
 | `bazel install` | daemon into `~/.local/bin`, the `yudae` link, shell, agent binaries, Lupa app and cursors, then `yudae restart`; `bazel install fsd` and `bazel install greeter` build as the user, then ask for root themselves |
 | `bazel run plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
 | `bazel run link` | symlink `config/*`, `hypr/`, the user units, the kded6 dbus service and the icons into `$HOME` |
@@ -91,6 +91,6 @@ Run `bazel` normally. Outputs live in `target/` (gitignored) and the disk/reposi
 - `target/bin/...` is the symlink prefix for built binaries used by scripts, VM scenarios and tests; `bazel run` and the launcher rewrite `target/bin` after configuration changes.
 - After changing system headers, libraries or the compiler in place, clear the copied system repository with `bazel clean --expunge` and rebuild.
 - `bazel build --config=release` selects the optimized Rust profile, Zig `ReleaseSafe` and stripped Zig binaries; debug builds (including `bazel sim dome`) use the default fastbuild profile and keep symbols.
-- `tools/bazel` gives Zig a persistent `cache/zig-cache` writable inside the Linux sandbox, and the daemon test target uses Zig's faster self-hosted backend (`-fno-llvm`).
+- `tools/bazel` gives Zig a persistent `cache/zig-cache` writable inside the Linux sandbox, including the `malta` builds. Linux Zig builds use `rules_zig` incremental compilation and a split C link (`-fno-unwind-tables`); the daemon test, simulator, helper tools and non-release daemon use Zig's faster self-hosted backend (`-fno-llvm`), while release daemon builds stay on LLVM.
 - `bazel test //...` runs every test target. Single pieces: `bazel test //daemon:daemon-tests`, `bazel test //tools:plugin_check`, `bazel test //tools:hypr_check`, `bazel test //agent/...`, `bazel test //desktop/...`, `bazel test //app/...`, `bazel test //apps/...`.
 - `cache/` and `target/` are ignored by git. The launcher cache is capped at 40 GB with `--experimental_disk_cache_gc_max_size=40G`; the per-worktree `target/` is removed with `bazel clean`.

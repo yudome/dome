@@ -44,21 +44,23 @@ def _malta_binary_impl(ctx):
     args = []
     if ctx.var.get("COMPILATION_MODE", "") == "opt":
         args.append("-Drelease=true")
+    zigcache = ctx.var.get("RULES_ZIG_CACHE_PREFIX", "/tmp/zig-cache")
     cmd = """
 set -e
 root=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/src" "$tmp/home" "$tmp/cache/p"
+zigcache="%s"
+mkdir -p "$tmp/src" "$tmp/home" "$tmp/cache/p" "$zigcache"
 cp -RL "%s/." "$tmp/src/"
 %s
 copy_packages "$tmp/cache" "$root/%s"
 cd "$tmp/src"
-ZIG_GLOBAL_CACHE_DIR="$tmp/cache" ZIG_LOCAL_CACHE_DIR="$tmp/cache" HOME="$tmp/home" \
+ZIG_GLOBAL_CACHE_DIR="$zigcache" ZIG_LOCAL_CACHE_DIR="$zigcache" HOME="$tmp/home" \
   "$root/%s" build %s --prefix "$tmp/out"
 cp "$tmp/out/bin/mt" "$root/%s"
 chmod +x "$root/%s"
-""" % (ctx.label.package, _copy_packages_script(), manifest.path, zig.path, " ".join(args), out.path, out.path)
+""" % (zigcache, ctx.label.package, _copy_packages_script(), manifest.path, zig.path, " ".join(args), out.path, out.path)
     ctx.actions.run_shell(
         command=cmd,
         inputs=inputs,
@@ -88,20 +90,22 @@ def _malta_test_impl(ctx):
     inputs = depset(ctx.files.srcs + pkg_files + [zig, lib, tc.validation, manifest])
     out = ctx.actions.declare_file(ctx.label.name + ".sh")
     marker = ctx.actions.declare_file(ctx.label.name + ".marker")
+    zigcache = ctx.var.get("RULES_ZIG_CACHE_PREFIX", "/tmp/zig-cache")
     cmd = """
 set -e
 root=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/src" "$tmp/home" "$tmp/cache/p"
+zigcache="%s"
+mkdir -p "$tmp/src" "$tmp/home" "$tmp/cache/p" "$zigcache"
 cp -RL "%s/." "$tmp/src/"
 %s
 copy_packages "$tmp/cache" "$root/%s"
 cd "$tmp/src"
-ZIG_GLOBAL_CACHE_DIR="$tmp/cache" ZIG_LOCAL_CACHE_DIR="$tmp/cache" HOME="$tmp/home" \
+ZIG_GLOBAL_CACHE_DIR="$zigcache" ZIG_LOCAL_CACHE_DIR="$zigcache" HOME="$tmp/home" \
   "$root/%s" build test --summary all
 touch "%s"
-""" % (ctx.label.package, _copy_packages_script(), manifest.path, zig.path, marker.path)
+""" % (zigcache, ctx.label.package, _copy_packages_script(), manifest.path, zig.path, marker.path)
     ctx.actions.run_shell(
         command=cmd,
         inputs=inputs,

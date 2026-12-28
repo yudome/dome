@@ -1,7 +1,13 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_zig//zig:defs.bzl", "zig_binary", "zig_test")
-load("@sys//:defs.bzl", "DAEMON_INCLUDES", "DAEMON_LIBDIR", "DAEMON_LIBS")
+load("@sys//:defs.bzl", "DAEMON_LIBDIR", "DAEMON_LIBS")
 
 package(default_visibility = ["//visibility:public"])
+
+config_setting(
+    name = "opt",
+    values = {"compilation_mode": "opt"},
+)
 
 exports_files(["src/c/clockshim.c", "src/c/video.c", "src/c/video.h"])
 
@@ -47,7 +53,7 @@ genrule(
     cmd = "cp $(location @deps//:wuffs-v0.4.c) $@",
 )
 
-_COPTS = ["-std=gnu11", "-Idaemon/src/c", "-I$(GENDIR)/daemon"] + ["-I" + path for path in DAEMON_INCLUDES]
+_COPTS = ["-std=gnu11", "-Idaemon/src/c", "-I$(GENDIR)/daemon"]
 _LINKOPTS = ["-L" + DAEMON_LIBDIR] + ["-l" + lib for lib in DAEMON_LIBS]
 _PROTO_CSRCS = [":" + name + "-protocol.c" for name in _WAYLAND]
 _PROTO_HEADERS = [":" + name + "-client-protocol.h" for name in _WAYLAND]
@@ -75,16 +81,30 @@ _C_SRCS = [
 ]
 _ZIG_SRCS = glob(["src/**/*.zig"])
 _ZIG_LIB = glob(["src/lib/**/*.zig"])
-_EXTRA = [":wuffs-v0.4.c", "src/core/fixtures/catalog.json"] + _PROTO_HEADERS + _HEADERS
+_EXTRA = ["src/core/fixtures/catalog.json"]
+_ZIGOPTS = select({
+    ":opt": [],
+    "//conditions:default": ["-fno-llvm"],
+})
+
+cc_library(
+    name = "daemon_c",
+    srcs = _C_SRCS + _PROTO_CSRCS,
+    hdrs = _HEADERS + _PROTO_HEADERS,
+    textual_hdrs = [":wuffs-v0.4.c"],
+    copts = _COPTS,
+    deps = ["@sys//:headers"],
+    alwayslink = True,
+)
 
 zig_binary(
     name = "yudaemond",
     main = "src/main.zig",
     srcs = _ZIG_SRCS,
     extra_srcs = _EXTRA,
-    csrcs = _C_SRCS + _PROTO_CSRCS,
-    copts = _COPTS,
+    deps = [":daemon_c"],
     linkopts = _LINKOPTS,
+    zigopts = _ZIGOPTS,
     data = ["//assets:launcher-index"],
 )
 
@@ -93,18 +113,19 @@ zig_binary(
     main = "src/main.zig",
     srcs = _ZIG_SRCS,
     extra_srcs = _EXTRA,
-    csrcs = _C_SRCS + _PROTO_CSRCS,
-    copts = _COPTS,
+    deps = [":daemon_c"],
     linkopts = _LINKOPTS,
+    zigopts = ["-fno-llvm"],
 )
 
 zig_binary(
     name = "yudaemond-headless",
     main = "src/headless.zig",
     srcs = _ZIG_SRCS,
-    extra_srcs = ["src/core/fixtures/catalog.json"],
-    copts = _COPTS,
+    extra_srcs = _EXTRA,
+    deps = [":daemon_c"],
     linkopts = _LINKOPTS,
+    zigopts = _ZIGOPTS,
 )
 
 zig_test(
@@ -112,8 +133,7 @@ zig_test(
     main = "src/tests.zig",
     srcs = _ZIG_SRCS,
     extra_srcs = _EXTRA,
-    csrcs = _C_SRCS + _PROTO_CSRCS,
-    copts = _COPTS,
+    deps = [":daemon_c"],
     linkopts = _LINKOPTS,
     zigopts = ["-fno-llvm"],
     data = [
@@ -131,10 +151,12 @@ zig_binary(
     name = "build-index",
     main = "src/build_index.zig",
     srcs = _ZIG_LIB,
+    zigopts = ["-fno-llvm"],
 )
 
 zig_binary(
     name = "theme-cover",
     main = "src/theme_cover.zig",
     srcs = _ZIG_LIB,
+    zigopts = ["-fno-llvm"],
 )

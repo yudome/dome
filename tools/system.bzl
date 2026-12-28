@@ -22,7 +22,7 @@ def _system_repo_impl(rctx):
         "fontconfig", "libpng16", "xkbcommon", "polkit-1", "glib-2.0", "gio-unix-2.0",
         "pipewire-0.3", "spa-0.2", "webp", "freetype2/ft2build.h", "turbojpeg.h",
     ]
-    result = rctx.execute(["sh", "-c", "cp -RL " + " ".join(["/usr/include/" + p for p in paths]) + " ."])
+    result = rctx.execute(["sh", "-c", "cp -RL " + " ".join(["/usr/include/" + p for p in paths]) + " . && cp -RL /usr/lib/glib-2.0/include/glibconfig.h ."])
     if result.return_code != 0:
         fail("copying system headers failed: " + result.stderr)
     rctx.file("BUILD.bazel", """load("@rules_cc//cc:defs.bzl", "cc_library")
@@ -39,8 +39,8 @@ cc_library(
         "SDL3/**", "mpv/**", "freetype/**", "systemd/**", "fontconfig/**",
         "libpng16/**", "xkbcommon/**", "polkit-1/**", "glib-2.0/**",
         "gio-unix-2.0/**", "pipewire-0.3/**", "spa-0.2/**", "webp/**",
-    ]) + ["ft2build.h", "turbojpeg.h"],
-    includes = ["."],
+    ]) + ["ft2build.h", "turbojpeg.h", "glibconfig.h"],
+    includes = [".", "polkit-1", "glib-2.0", "gio-unix-2.0", "pipewire-0.3", "spa-0.2"],
     visibility = ["//visibility:public"],
 )
 """)

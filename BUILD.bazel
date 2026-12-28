@@ -63,6 +63,36 @@ alias(
 [
     alias(
         name = name,
+        actual = actual,
+    )
+    for name, actual in {
+        "daemon-c": "//daemon:daemon_c",
+        "daemon-headless": "//daemon:yudaemond-headless",
+        "daemon-sim": "//daemon:yudaemond-sim",
+        "build-index": "//daemon:build-index",
+        "theme-cover": "//daemon:theme-cover",
+    }.items()
+]
+
+[
+    test_suite(
+        name = name,
+        tests = [test],
+    )
+    for name, test in {
+        "daemon-tests": "//daemon:daemon-tests",
+        "malta-tests": "//apps/malta:tests",
+        "oculus-tests": "//apps/oculus:tests",
+        "oculus-ui-test": "//tools:oculus_ui_test",
+        "plugin-check": "//tools:plugin_check",
+        "hypr-check": "//tools:hypr_check",
+        "desktop-gate-test": "//tools:desktop_gate_test",
+    }.items()
+]
+
+[
+    alias(
+        name = name,
         actual = "//tools:" + name,
     )
     for name in [

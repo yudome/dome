@@ -17,6 +17,7 @@ Linux)
 	mkdir -p "$zigcache"
 	want="$want
 common --repo_env=RULES_ZIG_CACHE_PREFIX=$zigcache
+build --define=RULES_ZIG_CACHE_PREFIX=$zigcache
 build --sandbox_writable_path=$zigcache"
 	;;
 esac
