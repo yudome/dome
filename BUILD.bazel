@@ -1,0 +1,122 @@
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "templates",
+    srcs = glob(["templates/**"]),
+)
+
+filegroup(
+    name = "plugins",
+    srcs = glob(["plugins/**"]),
+)
+
+filegroup(
+    name = "settings",
+    srcs = glob(["settings/**"]),
+)
+
+filegroup(
+    name = "hypr",
+    srcs = glob(["hypr/**"]),
+)
+
+filegroup(
+    name = "tests_hypr",
+    srcs = glob(["tests/hypr/**"]),
+)
+
+alias(
+    name = "dome",
+    actual = "//desktop/shell:shell",
+)
+
+alias(
+    name = "daemon",
+    actual = "//daemon:yudaemond",
+)
+
+filegroup(
+    name = "lupa",
+    srcs = [
+        "//agent/crates/agentd:agentd",
+        "//agent/crates/lupa:lupa-bin",
+        "//agent/crates/voice:dome-speech",
+        "//agent/crates/gate:lupa-server",
+    ],
+)
+
+alias(
+    name = "lupa-app",
+    actual = "//app:app",
+)
+
+alias(
+    name = "malta",
+    actual = "//apps/malta:mt",
+)
+
+alias(
+    name = "oculus",
+    actual = "//apps/oculus:oculus",
+)
+
+[
+    alias(
+        name = name,
+        actual = actual,
+    )
+    for name, actual in {
+        "daemon-c": "//daemon:daemon_c",
+        "daemon-headless": "//daemon:yudaemond-headless",
+        "daemon-sim": "//daemon:yudaemond-sim",
+        "build-index": "//daemon:build-index",
+        "theme-cover": "//daemon:theme-cover",
+    }.items()
+]
+
+[
+    test_suite(
+        name = name,
+        tests = [test],
+    )
+    for name, test in {
+        "daemon-tests": "//daemon:daemon-tests",
+        "malta-tests": "//apps/malta:tests",
+        "oculus-tests": "//apps/oculus:tests",
+        "oculus-ui-test": "//tools:oculus_ui_test",
+        "plugin-check": "//tools:plugin_check",
+        "hypr-check": "//tools:hypr_check",
+        "desktop-gate-test": "//tools:desktop_gate_test",
+    }.items()
+]
+
+[
+    alias(
+        name = name,
+        actual = "//tools:" + name,
+    )
+    for name in [
+        "link",
+        "lint",
+        "desktop-gate",
+        "plugin",
+        "bench",
+        "wallpaper-check",
+        "doctor",
+        "dead-code",
+        "blame",
+        "vm",
+        "sim-dome",
+        "install-all",
+        "install-daemon",
+        "install-dome",
+        "install-lupa",
+        "install-lupa-app",
+        "install-lupa-cursors",
+        "install-lupa-speech",
+        "install-malta",
+        "install-oculus",
+        "install-fsd",
+        "install-greeter",
+    ]
+]

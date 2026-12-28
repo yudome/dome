@@ -77,7 +77,7 @@ cmd_list() {
 		tag=$(basename "$golden" .qcow2)
 		echo "golden ${tag#golden-}"
 	done
-	find "$RUNS" -maxdepth 2 -name disk.qcow2 -printf '%h\n' 2>/dev/null | xargs -r -n1 basename
+	[ -d "$RUNS" ] && find "$RUNS" -maxdepth 2 -name disk.qcow2 -printf '%h\n' | xargs -r -n1 basename || true
 }
 
 cmd_bench() {

@@ -12,7 +12,7 @@
 
 # The machine you are on
 
-- `xmake`, `yudae`, VMs and sandboxes work only on the Linux PC. On a Mac, only `cargo test --workspace` in `agent/` does.
+- `bazel`, `yudae`, VMs and sandboxes work only on the Linux PC. On a Mac, only `cargo test --workspace` in `agent/` does.
 - Write commands for bash, the default shell. If yours is zsh (`echo $0`), quote every glob (`--include='*.zig'`: one without a match stops the command) and do not keep a command in a variable (`$cmd` is not split into words; use a function).
 - A Mac has BSD tools: no `grep -P`, `date -d`, `stat -c`, `find -printf`, `nproc` or `tac`, and `sed -i` needs `''`. Use `python3` there, which is also the name to use everywhere, not `python`.
 - A tool is missing: in your own VM install it with `sudo pacman -S --noconfirm <pkg>`; on the host ask first (rule 3). Never skip the step in silence.
@@ -32,11 +32,11 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 | Plugins, manifest, themes, `hypr.lua` | `plugin` | `docs/plugins.md` |
 | Zig 0.17 APIs, `std.Io`, build, quality, speed | `zig-craft` | |
 | Speed, budgets, benches | | `docs/perf.md` |
-| Repo shape, xmake tasks | | `docs/architecture.md` |
+| Repo shape, Bazel tasks | | `docs/architecture.md` |
 
 Lupa is the Rust workspace in `agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `desktop/shell/src/lupa.rs`. Read `agent/README.md` before touching it.
 
-`PLANS.md` is the source of truth for the order of work. `xmake` is the single entry point: build install plugin link lint test bench vm doctor.
+`PLANS.md` is the source of truth for the order of work. `bazel` is the single entry point: build, install, test, and `bazel run` for plugin link lint bench vm doctor; `bazel sim dome` runs the simulator.
 
 # Done means verified
 
@@ -44,16 +44,16 @@ Never report done without running the checks for what you touched, and say what 
 
 | You changed | Run | Also |
 |---|---|---|
-| The shell or its kit (`desktop/`) | `xmake lint`, `xmake test desktop/cargo` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
-| Zig daemon (`daemon/`) | `xmake build yudaemond`, `xmake test daemon-tests/zig` | `xmake install` + `yudae restart` to run it live |
-| Lupa agent (`agent/`) | `xmake build lupa-agent`, `xmake test lupa-agent/cargo` | |
-| Plugin (`plugins/`) | `xmake test plugin-check/plugins` | `xmake plugin` to rebuild |
-| Config symlinks, `hypr/`, units | `xmake link` | `xmake test hypr-check/hypr` for `hypr/` |
-| VM image (`vm/mkosi/`) | `xmake vm images` | |
-| Perf-sensitive code | `xmake bench` | |
-| Anything else or unsure | `xmake test` | |
+| The shell or its kit (`desktop/`) | `bazel run lint`, `bazel test //desktop/...` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
+| Zig daemon (`daemon/`) | `bazel build daemon`, `bazel test //daemon:daemon-tests` | `bazel install daemon` + `yudae restart` to run it live |
+| Lupa agent (`agent/`) | `bazel build lupa`, `bazel test //agent/...` | |
+| Plugin (`plugins/`) | `bazel test //tools:plugin_check` | `bazel run plugin` to rebuild |
+| Config symlinks, `hypr/`, units | `bazel run link` | `bazel test //tools:hypr_check` for `hypr/` |
+| VM image (`vm/mkosi/`) | `bazel run vm -- images` | |
+| Perf-sensitive code | `bazel run bench` | |
+| Anything else or unsure | `bazel test //...` | |
 
-`xmake doctor` when the host or a VM misbehaves. Real-session behavior (lock, greeter, compositor, input) is tested in the VM or with `yudae vm scenario`, never assumed. Never test on the user's live desktop.
+`bazel run doctor` when the host or a VM misbehaves. Real-session behavior (lock, greeter, compositor, input) is tested in the VM or with `yudae vm scenario`, never assumed. Never test on the user's live desktop.
 
 # Ponytail, lazy senior dev mode
 You are a lazy senior developer. Lazy means efficient, not careless. The best code is the code never written.

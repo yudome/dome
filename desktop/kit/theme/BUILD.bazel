@@ -1,0 +1,26 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@crates//kit-theme:data.bzl", "aliases", "all_crate_deps", "crate_data")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "theme",
+    crate_name = "kit_theme",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True),
+    compile_data = ["//desktop/kit:theme.toml"],
+)
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    aliases = aliases(),
+    deps = all_crate_deps(normal = True, normal_dev = True),
+    compile_data = ["//desktop/kit:theme.toml"],
+)

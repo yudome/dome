@@ -283,7 +283,7 @@ test "the no-fid fallback reports the folder of a closed write" {
 }
 
 test "access follows the permission bits of every folder on the path" {
-	const access: Access = .{ .uid = 65534, .groups = @splat(65534), .count = 1 };
+	const access: Access = .{ .uid = 4242, .groups = @splat(4242), .count = 1 };
 	try std.testing.expect(access.canList("/"));
 	try std.testing.expect(!access.canList("/root"));
 	const root: Access = .{ .uid = 0 };

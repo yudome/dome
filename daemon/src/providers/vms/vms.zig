@@ -2128,10 +2128,10 @@ pub const Vms = struct {
 		self.writeMeta(vm);
 	}
 
-	/// `--dev`: `<run dir>/bin/yudaemond` and `yudae` point at the repo's `build/bin/yudaemond`, first
-	/// on the sandbox's PATH, so the sandbox runs the daemon as built, with its `build/lib` shim.
+	/// `--dev`: `<run dir>/bin/yudaemond` and `yudae` point at the repo's `target/bin/daemon/yudaemond`, first
+	/// on the sandbox's PATH, so the sandbox runs the daemon as built, with its `target/bin/lib` shim.
 	fn devBin(self: *Vms, allocator: Allocator, run_dir: []const u8, repo: []const u8) ![]const u8 {
-		const built = try std.fs.path.join(allocator, &.{ repo, "build", "bin", "yudaemond" });
+		const built = try std.fs.path.join(allocator, &.{ repo, "target", "bin", "daemon", "yudaemond" });
 		if (!proc.exists(self.io, built)) return error.NoDaemonBuild;
 		const bin = try std.fs.path.join(allocator, &.{ run_dir, "bin" });
 		try std.Io.Dir.cwd().createDirPath(self.io, bin);

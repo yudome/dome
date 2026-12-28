@@ -8,7 +8,7 @@ local programs = {
     fileManager    = "nautilus",
     browser        = "helium-browser",
     session        = "command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'",
-    shell          = (env.guest and env.repo .. "/build/bin/" or "") .. "dome-shell",
+    shell          = (env.guest and env.repo .. "/target/bin/desktop/shell/" or "") .. "dome-shell",
 }
 
 for _, role in ipairs({ "terminal", "fileManager", "browser" }) do

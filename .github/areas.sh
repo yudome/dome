@@ -12,7 +12,7 @@ areas() {
 			app/*) picked="$picked app desktop" ;;
 			desktop/*) picked="$picked desktop app" ;;
 			docs/*|.agents/*|AGENTS.md|README.md|LICENSE) ;;
-			daemon/xmake.lua) picked=$all ;;
+			MODULE.bazel|.bazelrc|.bazelversion|BUILD.bazel|platforms/*|tools/*) picked=$all ;;
 			daemon/*|plugins/*|hypr/*|settings/*|templates/*|tests/*|vm/*|systemd/*|lockscreen/*|config/*|bench/*) picked="$picked daemon" ;;
 			*) picked=$all ;;
 		esac
@@ -32,7 +32,7 @@ if [ "${1:-}" = test ]; then
 	check 'daemon/src/core/fixtures/catalog.json' '["daemon","agent","app"]'
 	check 'agent/Cargo.lock' '["agent","app"]'
 	check 'desktop/README.md' '["app","desktop"]'
-	check 'docs/perf.md xmake.lua' '["daemon","agent","app","desktop"]'
+	check 'docs/perf.md MODULE.bazel' '["daemon","agent","app","desktop"]'
 	check 'something/new' '["daemon","agent","app","desktop"]'
 	exit
 fi

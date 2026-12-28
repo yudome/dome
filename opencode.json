@@ -1,0 +1,8 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "shell", "resource": "cargo build*", "effect": "deny" },
+    { "action": "shell", "resource": "zig build-exe*", "effect": "deny" },
+    { "action": "shell", "resource": "xmake*", "effect": "deny" }
+  ]
+}

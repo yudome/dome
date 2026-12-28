@@ -4,7 +4,6 @@ plugins/**/*.bin
 plugins/**/*.o
 .DS_Store
 trashrc
-.xmake/
 /vm/runs/
 vm/hostbin
 vm/hostwall
@@ -22,3 +21,5 @@ __pycache__/
 *.pyc
 /app/target/
 /agent/target/
+/target/
+/cache

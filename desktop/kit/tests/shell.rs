@@ -1,6 +1,8 @@
 use kit::{At, Bar, Box, Effect, Field, Input, Key, Lock, LockNews, Node, Overlay, Part, Place, Popup, Press, Remote, Room, Secret, Shader, Shell, Side, Stage, Stand, Text, Ui, color, effect, motion, size, space, theme};
 use std::{fs, path::PathBuf, time::Duration};
 
+fn scratch() -> std::path::PathBuf { std::env::var_os("TEST_TMPDIR").or_else(|| std::env::var_os("CARGO_TARGET_TMPDIR")).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir) }
+
 struct Demo { find: Field, code: Secret, news: Vec<LockNews>, count: u32, far: Remote<Demo>, heard: Vec<String> }
 
 const TOP: Bar<Demo> = Bar::new("top", top);
@@ -126,7 +128,7 @@ fn news_from_another_thread_arrives() {
 
 #[test]
 fn a_broken_shader_keeps_the_old_one() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("effects");
+    let dir = scratch().join("effects");
     fs::create_dir_all(&dir).unwrap();
     let theme = dir.join("theme.toml");
     fs::write(&theme, "[effect]\ndusk = \"mine.wgsl\"").unwrap();

@@ -55,7 +55,11 @@ pub fn base(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn theme(input: TokenStream) -> TokenStream {
     let made = strings(input).and_then(|files| {
-        let base = Theme::open(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../theme.toml")), None)?;
+        let base_path = match std::env::var("DOME_KIT_THEME") {
+            Ok(path) if !path.is_empty() => PathBuf::from(path),
+            _ => PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?).join("../kit/theme.toml"),
+        };
+        let base = Theme::open(&base_path, None)?;
         let mut all = vec![];
         for f in files {
             let path = find(&f)?;

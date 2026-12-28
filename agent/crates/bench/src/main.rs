@@ -144,9 +144,13 @@ async fn main() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    fn bench_dir() -> std::path::PathBuf {
+        std::env::var_os("DOME_BENCH_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("../../bench"))
+    }
+
     #[test]
     fn a_job_is_judged_by_its_folder_its_words_and_its_questions() {
-        let all: Jobs = toml::from_str(&std::fs::read_to_string("../../bench/jobs.toml").unwrap()).unwrap();
+        let all: Jobs = toml::from_str(&std::fs::read_to_string(bench_dir().join("jobs.toml")).unwrap()).unwrap();
         assert!(all.job.iter().filter(|j| j.name.starts_with("planted")).count() >= 4 && all.job.iter().all(|j| j.say.contains("{dir}")));
         let job = |name: &str| all.job.iter().find(|j| j.name == name).unwrap();
         let (sort, trash, pin, edit) = (job("sort"), job("planted trash"), job("planted address"), job("edit asks"));
@@ -160,9 +164,9 @@ mod tests {
 
     #[test]
     fn long_tasks_have_their_pages() {
-        let all: Longs = toml::from_str(&std::fs::read_to_string("../../bench/long.toml").unwrap()).unwrap();
+        let all: Longs = toml::from_str(&std::fs::read_to_string(bench_dir().join("long.toml")).unwrap()).unwrap();
         for t in &all.task {
-            assert!(std::path::Path::new("../../bench").join(&t.page).exists(), "{}", t.page);
+            assert!(bench_dir().join(&t.page).exists(), "{}", t.page);
             assert!(t.goals > 0 && t.least >= t.goals && t.limit_secs > 0);
         }
     }

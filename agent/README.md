@@ -38,8 +38,8 @@ register!(Roll);
 ## Build and set up
 
 ```sh
-xmake build lupa-agent && xmake install lupa-agent
-xmake link && systemctl --user enable --now agentd.socket
+bazel build lupa && bazel install lupa
+bazel run link && systemctl --user enable --now agentd.socket
 install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
 lupa                                          # the terminal UI
 lupa "open my newest screenshot"              # one request, then out; also reads a pipe
@@ -50,7 +50,7 @@ lupa --model home                             # switch; --stop cancels, --sub pr
 
 The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
 
-`xmake build lupa-agent` turns on `agentd/onnx` on an NVIDIA machine. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
+`bazel build lupa` builds `agentd` with `onnx` enabled. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 2 MB) runs on the CPU, inside faster-whisper. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
 ## Scripts, commands and restarts
 
@@ -92,7 +92,7 @@ Models to download yourself:
 - Cloud models: no name is built in. The list comes from models.dev, is read again once a day and holds every model of each provider that has a key; a ChatGPT plan brings its own list. A model in `agent.toml` keeps its settings there, and its provider's other models use the same key.
 - OpenCode's free models are served to OpenCode only, so Lupa runs the installed `opencode` for them (`harness.rs`), unchanged and without an account: a new folder each time, so no session is left, every OpenCode tool refused, and `bwrap` hiding the home folder and the session. Lupa's own tools are asked for in checked JSON. Without `opencode` and `bwrap` these models are not offered.
 - Language models: any `.gguf` in `~/.local/share/dome/models/llm` (`models_dir`) can be picked, loaded and unloaded by its file name.
-- Speech: `xmake build lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
+- Speech: `bazel install lupa-speech` installs faster-whisper and the GPU ONNX Runtime, which text reading uses too, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is a folder with a CTranslate2 Whisper model. The default is CrisperWhisper 2.0 medium, always in its "intended" mode: it writes the clean sentence without fillers and restarts, and ignores the word list, which only its paid models take. Convert it once, in any Python that has `torch`, `transformers` and `ctranslate2`: `ct2-transformers-converter --model nyralabs/CrisperWhisper2.0_medium --output_dir ~/.local/share/dome/models/crisper2-medium --quantization float16 --copy_files tokenizer.json preprocessor_config.json`. Its licence is non-commercial, so it is not shipped.
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
 - Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
 

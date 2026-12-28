@@ -8,7 +8,7 @@ User=user
 Group=user
 Environment=HOME=/home/user
 Environment=XDG_RUNTIME_DIR=/run/user/1000
-ExecStart=/home/user/dotfiles/build/bin/yudaemond agent
+ExecStart=/home/user/dotfiles/target/bin/daemon/yudaemond agent
 StandardOutput=journal+console
 StandardError=journal+console
 Restart=on-failure

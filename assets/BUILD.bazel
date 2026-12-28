@@ -1,0 +1,19 @@
+package(default_visibility = ["//visibility:public"])
+
+genrule(
+    name = "launcher-index",
+    srcs = ["@index_src//:all"],
+    outs = ["launcher-index.bin.gz"],
+    cmd = """
+set -e
+c=$$PWD/cachehome
+mkdir -p "$$c/yudae/launcher-index-src"
+for f in $(locations @index_src//:all); do
+  rel=$${f#*launcher-index-src/}
+  mkdir -p "$$c/yudae/launcher-index-src/$$(dirname "$$rel")"
+  cp "$$f" "$$c/yudae/launcher-index-src/$$rel"
+done
+XDG_CACHE_HOME="$$c" $(location //daemon:build-index) $@
+""",
+    tools = ["//daemon:build-index"],
+)

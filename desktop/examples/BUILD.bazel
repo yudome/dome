@@ -1,0 +1,31 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@crates//examples:data.bzl", "aliases", "all_crate_deps", "crate_data")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "examples",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/bin/**"]),
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True),
+    compile_data = glob(["themes/**"]) + [
+        "//desktop:README.md",
+        "//desktop/kit:theme_files",
+    ],
+)
+
+[
+    rust_binary(
+        name = name,
+        srcs = ["src/bin/" + name + ".rs"],
+        crate_root = "src/bin/" + name + ".rs",
+        edition = "2024",
+        aliases = aliases(),
+        deps = all_crate_deps(normal = True, normal_dev = True),
+        compile_data = glob(["themes/**"]) + ["//desktop/kit:theme_files"],
+    )
+    for name in ['dock', 'edges', 'gallery', 'live', 'night', 'panel', 'surfaces', 'tiny-daemon']
+]

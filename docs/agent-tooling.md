@@ -52,7 +52,7 @@ Results are bounded and typed: capped output, exit codes, durations. `--json` gi
 
 `vm record <vm> start` starts `wf-recorder` at 60 fps in the guest or sandbox; `vm record <vm> stop [to]` stops it, pulls the video (default `vm/runs/shots/<vm>/rec-<ms>.mp4`) and writes `<video>.trace`, one line per frame: time, mean luma, and mean difference to the previous frame. The result summarises frames, fps, luma range, `flashes` (frames whose luma jumps by more than a quarter of the median) and `stalls` (runs of 3 or more identical frames between moving ones). Use it for anything a screenshot is too slow for: flashes, stutters, fades. Scenario steps: `{"do": "record", "action": "start"}` and `{"do": "record", "action": "stop"}`.
 
-`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `build/bin` (and its `build/lib/yudae` clock shim) instead of the installed one, so a daemon change is tested without `xmake install`. The choice is kept across stop and start.
+`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `target/bin/daemon` (and its `target/bin/lib/yudae` clock shim) instead of the installed one, so a daemon change is tested without `bazel install daemon`. The choice is kept across stop and start.
 
 A scenario stops at its first failing step and reports it under `failed` (step number, action, error, and the step's fields); the VM is kept for inspection and the screenshots so far are in `proof`.
 
@@ -85,7 +85,7 @@ Structured state first, pixels last:
 
 ## Guest image
 
-`xmake vm images` (`vm/mkosi/build`) builds the guest with mkosi from `vm/mkosi/`, on the host, with no provisioning VM:
+`bazel run vm -- images` (`vm/mkosi/build`) builds the guest with mkosi from `vm/mkosi/`, on the host, with no provisioning VM:
 
 - `mkosi.conf.d/packages.conf` is the package list; `pins.conf` takes `name=version` pins; `mkosi.extra/` holds the units, scripts, fstab, presets and sudoers; `mkosi.postinst.chroot` creates the `user` account.
 - Repos, mirrors, the public keyring and the kernel package are read from the host at build time (`/etc/pacman.conf` and its includes, `/etc/pacman.d/gnupg`, the `pkgbase` of the running kernel). The host's sync databases fix the versions, so the guest gets the exact builds the host has; packages the host has cached are reflinked, not downloaded.
@@ -98,6 +98,6 @@ Structured state first, pixels last:
 
 Agents install software with `yudae vm exec <vm> 'sudo pacman -S --noconfirm <pkg>'`; it lands in that VM's overlay only. A package every agent needs goes into `packages.conf`.
 
-For a shell change, `cargo run -p dome-shell -- sim` in `desktop/` opens it in a window with made-up data and `-- shot FILE --open NAME` draws one surface to a picture. `xmake test desktop/cargo` runs every test and the gate. Then look at it in your own VM.
+For a shell change, `bazel sim dome` opens it in a window and `bazel sim dome shot FILE --open NAME` draws one surface to a picture. `bazel test //desktop/...` runs every test and `bazel run lint` the gate. Then look at it in your own VM.
 
 `vm view <name>` marks the VM human-controlled, so agent input fails with "human has control", and sets the guest to 2560x1440 at scale 1.6667. `vm release <name>` returns the guest to 1536x864 at scale 1 for agents. There is no host viewer app: inspect a guest with `vm screenshot`, `vm record` or `ui_tree`.

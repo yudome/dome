@@ -41,5 +41,12 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(cargo build:*)",
+      "Bash(zig build-exe:*)",
+      "Bash(xmake:*)"
+    ]
   }
 }

@@ -4,6 +4,10 @@ use std::{env, path::{Path, PathBuf}, process::{Command, ExitCode, exit}};
 const USE: &str = "use: check [--root FOLDER] [PROGRAM]... [run PROGRAM [ARGUMENTS]...] | check blame PROGRAM";
 
 fn built(root: &Path, names: &[String], extra: &[&str]) -> Result<Vec<PathBuf>, String> {
+    if let Some(dir) = env::var_os("DOME_GATE_BIN_DIR") {
+        let folder = PathBuf::from(dir);
+        return Ok(names.iter().map(|n| folder.join(n)).collect());
+    }
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(&cargo);
     build.current_dir(root).args(["build", "--release", "--quiet"]).args(extra);

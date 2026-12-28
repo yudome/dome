@@ -1,4 +1,3 @@
-.xmake/
 .zig-cache/
 zig-out/
 zig-pkg/

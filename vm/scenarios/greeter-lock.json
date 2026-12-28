@@ -32,7 +32,7 @@
     },
     {
       "do": "exec",
-      "cmd": "~/dotfiles/build/bin/yudaemond lock",
+      "cmd": "~/dotfiles/target/bin/daemon/yudaemond lock",
       "code": 0
     },
     {
@@ -104,6 +104,13 @@
       "ms": 2500
     },
     {
+      "do": "key",
+      "keys": [
+        "ctrl",
+        "a"
+      ]
+    },
+    {
       "do": "type",
       "text": "vmpass"
     },
@@ -127,13 +134,23 @@
     },
     {
       "do": "exec",
-      "cmd": "sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd",
+      "cmd": "ls -t /run/user/1000/hypr | head -1 > /tmp/old-hypr-inst && sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd",
       "code": 0,
       "timeout": 300000
     },
     {
       "do": "wait",
       "until": "exec:pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
+      "timeout": 60000
+    },
+    {
+      "do": "wait",
+      "until": "exec:test \"$(ls -t /run/user/1000/hypr | head -1)\" != \"$(cat /tmp/old-hypr-inst)\" && pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
+      "timeout": 60000
+    },
+    {
+      "do": "wait",
+      "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'",
       "timeout": 60000
     },
     {
@@ -177,7 +194,7 @@
     },
     {
       "do": "exec",
-      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x dome-shell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"$HOME/dotfiles/build/bin/dome-shell\\\")\" >/dev/null",
+      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x dome-shell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"$HOME/dotfiles/target/bin/desktop/shell/dome-shell\\\")\" >/dev/null",
       "code": 0
     },
     {
@@ -208,8 +225,13 @@
       "timeout": 60000
     },
     {
+      "do": "wait",
+      "until": "exec:g=$(id -u greeter); i=$(sudo ls /run/user/$g/hypr | head -1); d=$(sudo ls /run/user/$g | grep -m1 '^wayland-[0-9]$'); sudo -u greeter env XDG_RUNTIME_DIR=/run/user/$g WAYLAND_DISPLAY=$d HYPRLAND_INSTANCE_SIGNATURE=$i hyprctl layers | grep -q 'namespace: yudae-greeter,'",
+      "timeout": 60000
+    },
+    {
       "do": "sleep",
-      "ms": 1500
+      "ms": 2500
     },
     {
       "do": "exec",
@@ -250,6 +272,13 @@
       "ms": 2000
     },
     {
+      "do": "key",
+      "keys": [
+        "ctrl",
+        "a"
+      ]
+    },
+    {
       "do": "type",
       "text": "vmpass"
     },
@@ -267,6 +296,20 @@
     {
       "do": "sleep",
       "ms": 8000
+    },
+    {
+      "do": "wait",
+      "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'",
+      "timeout": 60000
+    },
+    {
+      "do": "exec",
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); out=$(hyprctl monitors | sed -n 's/^Monitor \\([^ ]*\\) .*/\\1/p' | head -1); hyprctl dispatch \"function() hl.monitor({output=\\\"$out\\\",mode=\\\"1536x864@279.96\\\",position=\\\"auto\\\",scale=\\\"1\\\"}) end\" >/dev/null",
+      "code": 0
+    },
+    {
+      "do": "sleep",
+      "ms": 700
     },
     {
       "do": "screenshot"
@@ -345,13 +388,18 @@
     },
     {
       "do": "exec",
-      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x dome-shell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"$HOME/dotfiles/build/bin/dome-shell\\\")\" >/dev/null",
+      "cmd": "export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); pkill -x dome-shell; sleep 1; hyprctl dispatch \"hl.dsp.exec_cmd(\\\"$HOME/dotfiles/target/bin/desktop/shell/dome-shell\\\")\" >/dev/null",
       "code": 0
     },
     {
       "do": "wait",
       "until": "exec:pgrep -x dome-shell >/dev/null",
       "timeout": 20000
+    },
+    {
+      "do": "wait",
+      "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'",
+      "timeout": 60000
     },
     {
       "do": "sleep",

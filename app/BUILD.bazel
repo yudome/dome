@@ -1,0 +1,30 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@crates//lupa-app:data.bzl", "aliases", "all_crate_deps", "crate_data")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Cargo.toml", "Info.plist"])
+
+rust_binary(
+    name = "app",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/main.rs",
+    binary_name = "lupa-app",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True),
+    compile_data = glob(["icons/**"]),
+)
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True, normal_dev = True),
+    compile_data = glob(["icons/**"]),
+)
