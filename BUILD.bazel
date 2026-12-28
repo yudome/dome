@@ -41,13 +41,16 @@ filegroup(
         "//agent/crates/agentd:agentd",
         "//agent/crates/lupa:lupa-bin",
         "//agent/crates/voice:dome-speech",
-        "//agent/crates/gate:lupa-server",
+        "//agent/crates/remote:dome-remote",
     ],
 )
 
 alias(
-    name = "lupa-app",
-    actual = "//app:app",
+    name = "dome-app",
+    actual = select({
+        "@platforms//os:macos": "//app:bundle",
+        "//conditions:default": "//app:dome-app",
+    }),
 )
 
 alias(
@@ -111,12 +114,13 @@ alias(
         "install-daemon",
         "install-dome",
         "install-lupa",
-        "install-lupa-app",
+        "install-dome-app",
         "install-lupa-cursors",
         "install-lupa-speech",
         "install-malta",
         "install-oculus",
         "install-fsd",
         "install-greeter",
+        "install-seat",
     ]
 ]

@@ -12,7 +12,7 @@
 
 # The machine you are on
 
-- `bazel`, `yudae`, VMs and sandboxes work only on the Linux PC. On a Mac, only `cargo test --workspace` in `agent/` does.
+- `bazel`, `yudae`, VMs and sandboxes work only on the Linux PC. On a Mac, `cargo test --workspace` in `agent/` does, and `bazel` for the Dome app only: `bazel build dome-app`, `bazel test //app:test`, `bazel install dome-app`.
 - Write commands for bash, the default shell. If yours is zsh (`echo $0`), quote every glob (`--include='*.zig'`: one without a match stops the command) and do not keep a command in a variable (`$cmd` is not split into words; use a function).
 - A Mac has BSD tools: no `grep -P`, `date -d`, `stat -c`, `find -printf`, `nproc` or `tac`, and `sed -i` needs `''`. Use `python3` there, which is also the name to use everywhere, not `python`.
 - A tool is missing: in your own VM install it with `sudo pacman -S --noconfirm <pkg>`; on the host ask first (rule 3). Never skip the step in silence.

@@ -55,57 +55,32 @@ def install_lupa():
         "//agent/crates/agentd:agentd",
         "//agent/crates/lupa:lupa-bin",
         "//agent/crates/voice:dome-speech",
-        "//agent/crates/gate:lupa-server",
+        "//agent/crates/remote:dome-remote",
     ])
     bindir = prefix() / "bin"
     for src, name in [
         (target_bin("agent/crates/agentd", "agentd"), "agentd"),
         (target_bin("agent/crates/lupa", "lupa"), "lupa"),
         (target_bin("agent/crates/voice", "dome-speech"), "dome-speech"),
-        (target_bin("agent/crates/gate", "lupa-server"), "lupa-server"),
+        (target_bin("agent/crates/remote", "dome-remote"), "dome-remote"),
     ]:
         if src.is_file():
             install_file(src, bindir / name)
 
 
-def install_lupa_app():
-    binary = target_bin("app", "lupa-app")
+def install_dome_app():
+    bazel(["build", *RELEASE, "//:dome-app"])
     if sys.platform == "darwin":
-        repo = root()
-        bazel(["build", "//app:app"])
-        debug = target_bin("app", "lupa-app")
-        bundle = repo / "target" / "app" / "Lupa.app"
-        icons = repo / "target" / "app" / "lupa.iconset"
-        contents = bundle / "Contents"
-        if bundle.exists():
-            shutil.rmtree(bundle)
-        if icons.exists():
-            shutil.rmtree(icons)
-        icons.mkdir(parents=True, exist_ok=True)
-        (contents / "Resources").mkdir(parents=True, exist_ok=True)
-        (contents / "MacOS").mkdir(parents=True, exist_ok=True)
-        for size in (16, 32, 128, 256, 512):
-            for scale in (1, 2):
-                suffix = "@2x" if scale == 2 else ""
-                png = icons / f"icon_{size}x{size}{suffix}.png"
-                run([
-                    debug, "--scene", "icon-mac", "--settle", "--size", f"{size}x{size}",
-                    "--scale", str(scale), "--snap", png,
-                ])
-        run(["iconutil", "-c", "icns", "-o", contents / "Resources" / "lupa.icns", icons])
-        shutil.copyfile(repo / "app" / "Info.plist", contents / "Info.plist")
-        bazel(["build", *RELEASE, "//app:app"])
-        shutil.copyfile(binary, contents / "MacOS" / "lupa-app")
-        os.chmod(contents / "MacOS" / "lupa-app", 0o755)
-        run(["codesign", "--force", "--sign", "-", bundle])
-        place = Path.home() / "Applications" / "Lupa.app"
+        place = Path.home() / "Applications" / "Dome.app"
         if place.exists():
             shutil.rmtree(place)
         place.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(bundle, place, symlinks=True)
+        shutil.copytree(target_bin("app", "Dome.app"), place)
+        run(["chmod", "-R", "u+w", place])
     else:
-        bazel(["build", *RELEASE, "//app:app"])
-        install_file(binary, prefix() / "lib" / "lupa" / "lupa-app")
+        place = prefix() / "lib" / "dome" / "dome-app"
+        install_file(target_bin("app", "dome-app"), place)
+    print(f"installed {place}")
 
 
 def install_lupa_speech():
@@ -206,6 +181,30 @@ def install_fsd():
     print("installed yudae-fsd")
 
 
+def install_seat():
+    repo = root()
+    if os.geteuid() != 0:
+        bazel(["build", *RELEASE, "//daemon:yudaemond"])
+        answer = input("Install dome-seat, a root helper that holds this PC's keyboards and mice while its screen is hidden? [y/N] ")
+        if not answer.lower().startswith("y"):
+            print("nothing installed")
+            raise SystemExit(1)
+        reexec_root("seat")
+        return
+    user = os.environ.get("SUDO_USER", "")
+    if not user or user == "root":
+        die("run this as the user who may use dome-seat")
+    install_file(repo / "target" / "bin" / "daemon" / "yudaemond", "/usr/local/lib/yudae/dome-seat")
+    for unit in ("dome-seat.socket", "dome-seat.service"):
+        install_file(repo / "systemd" / "system" / unit, f"/usr/lib/systemd/system/{unit}", 0o644)
+    own = Path("/etc/systemd/system/dome-seat.socket.d/user.conf")
+    own.parent.mkdir(parents=True, exist_ok=True)
+    own.write_text(f"[Socket]\nSocketUser={user}\n")
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "enable", "--now", "dome-seat.socket"])
+    print(f"installed dome-seat for {user}")
+
+
 def install_greeter():
     repo = root()
     if os.geteuid() != 0:
@@ -293,8 +292,8 @@ def main():
         install_dome()
     elif piece in ("lupa", "lupa-agent"):
         install_lupa()
-    elif piece == "lupa-app":
-        install_lupa_app()
+    elif piece == "dome-app":
+        install_dome_app()
     elif piece == "lupa-cursors":
         install_lupa_cursors()
     elif piece == "lupa-speech":
@@ -305,13 +304,15 @@ def main():
         install_oculus()
     elif piece == "fsd":
         install_fsd()
+    elif piece == "seat":
+        install_seat()
     elif piece == "greeter":
         install_greeter()
     elif piece in ("", "all"):
         install_daemon()
         install_dome()
         install_lupa()
-        install_lupa_app()
+        install_dome_app()
         install_lupa_cursors()
     else:
         die(f"unknown install piece {piece}")

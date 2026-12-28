@@ -104,13 +104,14 @@ py_binary(
         "daemon",
         "dome",
         "lupa",
-        "lupa-app",
+        "dome-app",
         "lupa-cursors",
         "lupa-speech",
         "malta",
         "oculus",
         "fsd",
         "greeter",
+        "seat",
     ]
 ]
 

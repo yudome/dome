@@ -54,12 +54,11 @@ def main():
         "yudae-plugins.path",
         "agentd.service",
         "agentd.socket",
-        "lupa-server.service",
     ]:
         link_one(repo / "systemd" / "user" / unit, home / ".config" / "systemd" / "user" / unit)
     files = [
-        ("config/applications/lupa.desktop", ".local/share/applications/lupa.desktop"),
-        ("app/icons/lupa.png", ".local/share/icons/hicolor/512x512/apps/lupa.png"),
+        ("config/applications/dome.desktop", ".local/share/applications/dome.desktop"),
+        ("app/icons/dome.png", ".local/share/icons/hicolor/512x512/apps/dome.png"),
         ("systemd/user/org.kde.kded6.service", ".local/share/dbus-1/services/org.kde.kded6.service"),
         ("desktop/shell/assets/providers/opencode.svg", ".local/share/icons/hicolor/scalable/apps/opencode.svg"),
         ("desktop/shell/assets/providers/claude.svg", ".local/share/icons/hicolor/scalable/apps/claude.svg"),
