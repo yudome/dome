@@ -1,128 +1,61 @@
-def _toolchain(ctx):
-    return ctx.toolchains["@rules_zig//zig:toolchain_type"].zigtoolchaininfo
+"""Runs a project's own build.zig and takes one program out of it."""
 
-def _copy_packages_script():
-    return """
-copy_packages() {
-  cache="$1"
-  manifest="$2"
-  src="$cache/src"
-  mkdir -p "$src" "$cache/p"
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    pkg=${f#*zig_packages+}
-    pkg=${pkg%%/*}
-    rest=${f#*zig_packages+$pkg/}
-    if [ "$rest" = "$f" ]; then continue; fi
-    case "$rest" in
-      BUILD.bazel|REPO.bazel|module_manifest.json) continue ;;
-    esac
-    mkdir -p "$src/$pkg/$(dirname "$rest")"
-    cp "$f" "$src/$pkg/$rest"
-  done < "$manifest"
-  for d in "$src"/*; do
-    [ -d "$d" ] || continue
-    pkg=$(basename "$d")
-    tar czf "$cache/p/$pkg.tar.gz" -C "$src" "$pkg"
-  done
-}
-"""
-
-def _package_manifest(ctx):
-    files = ctx.files.vaxis + ctx.files.uucode
-    manifest = ctx.actions.declare_file(ctx.label.name + "_packages.txt")
-    ctx.actions.write(manifest, "\n".join([f.path for f in files]) + "\n")
-    return files, manifest
-
-def _malta_binary_impl(ctx):
-    tc = _toolchain(ctx)
-    zig = tc.zig_exe.file
-    lib = tc.zig_lib.file
-    out = ctx.actions.declare_file(ctx.attr.out_name)
-    pkg_files, manifest = _package_manifest(ctx)
-    inputs = depset(ctx.files.srcs + pkg_files + [zig, lib, tc.validation, manifest])
-    args = []
-    if ctx.var.get("COMPILATION_MODE", "") == "opt":
-        args.append("-Drelease=true")
-    zigcache = ctx.var.get("RULES_ZIG_CACHE_PREFIX", "/tmp/zig-cache")
-    cmd = """
+def _zig_build_impl(ctx):
+    toolchain = ctx.toolchains["@rules_zig//zig:toolchain_type"].zigtoolchaininfo
+    zig = toolchain.zig_exe.file
+    out = ctx.actions.declare_file(ctx.attr.out or ctx.label.name)
+    packages = ctx.actions.declare_file(ctx.label.name + "_packages.txt")
+    ctx.actions.write(packages, "\n".join([f.path for f in ctx.files.packages]) + "\n")
+    ctx.actions.run_shell(
+        command = """
 set -e
-root=$PWD
+root=$PWD zig=$PWD/$1 packages=$PWD/$2 out=$PWD/$3 project=$4 zigcache=$5 bin=$6
+shift 6
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-zigcache="%s"
-mkdir -p "$tmp/src" "$tmp/home" "$tmp/cache/p" "$zigcache"
-cp -RL "%s/." "$tmp/src/"
-%s
-copy_packages "$tmp/cache" "$root/%s"
+mkdir -p "$tmp/src" "$tmp/home" "$tmp/packages" "$zigcache/p"
+cp -RL "$project/." "$tmp/src/"
+while IFS= read -r f; do
+  rest=${f#*zig_packages+}
+  case "${rest#*/}" in BUILD.bazel|REPO.bazel|module_manifest.json) continue ;; esac
+  mkdir -p "$tmp/packages/$(dirname "$rest")"
+  cp "$f" "$tmp/packages/$rest"
+done < "$packages"
+for d in "$tmp/packages"/*; do
+  name=$(basename "$d")
+  [ -e "$zigcache/p/$name.tar.gz" ] && continue
+  tar czf "$tmp/$name.tar.gz" -C "$tmp/packages" "$name"
+  mv "$tmp/$name.tar.gz" "$zigcache/p/$name.tar.gz"
+done
 cd "$tmp/src"
-ZIG_GLOBAL_CACHE_DIR="$zigcache" ZIG_LOCAL_CACHE_DIR="$zigcache" HOME="$tmp/home" \
-  "$root/%s" build %s --prefix "$tmp/out"
-cp "$tmp/out/bin/mt" "$root/%s"
-chmod +x "$root/%s"
-""" % (zigcache, ctx.label.package, _copy_packages_script(), manifest.path, zig.path, " ".join(args), out.path, out.path)
-    ctx.actions.run_shell(
-        command=cmd,
-        inputs=inputs,
-        outputs=[out],
-        mnemonic="ZigBuild",
-        progress_message="zig build %s" % ctx.label,
+ZIG_GLOBAL_CACHE_DIR=$zigcache ZIG_LOCAL_CACHE_DIR=$zigcache HOME=$tmp/home "$zig" build "$@" --prefix "$tmp/out"
+cp "$tmp/out/bin/$bin" "$out"
+chmod +x "$out"
+""",
+        arguments = [
+            zig.path,
+            packages.path,
+            out.path,
+            ctx.label.package,
+            ctx.var.get("RULES_ZIG_CACHE_PREFIX", "/tmp/zig-cache"),
+            ctx.attr.bin,
+        ] + ctx.attr.steps + (["-Drelease=true"] if ctx.var["COMPILATION_MODE"] == "opt" else []),
+        inputs = depset(ctx.files.srcs + ctx.files.packages + [zig, toolchain.zig_lib.file, toolchain.validation, packages]),
+        outputs = [out],
+        mnemonic = "ZigBuild",
+        progress_message = "zig build %{label}",
     )
-    return [DefaultInfo(executable=out, files=depset([out]))]
+    return [DefaultInfo(executable = out, files = depset([out]))]
 
-malta_binary = rule(
-    implementation=_malta_binary_impl,
-    attrs={
-        "srcs": attr.label_list(allow_files=True),
-        "vaxis": attr.label_list(allow_files=True),
-        "uucode": attr.label_list(allow_files=True),
-        "out_name": attr.string(default="mt"),
+zig_build = rule(
+    implementation = _zig_build_impl,
+    attrs = {
+        "srcs": attr.label_list(allow_files = True),
+        "packages": attr.label_list(allow_files = True),
+        "steps": attr.string_list(),
+        "bin": attr.string(mandatory = True),
+        "out": attr.string(),
     },
-    executable=True,
-    toolchains=["@rules_zig//zig:toolchain_type"],
-)
-
-def _malta_test_impl(ctx):
-    tc = _toolchain(ctx)
-    zig = tc.zig_exe.file
-    lib = tc.zig_lib.file
-    pkg_files, manifest = _package_manifest(ctx)
-    inputs = depset(ctx.files.srcs + pkg_files + [zig, lib, tc.validation, manifest])
-    out = ctx.actions.declare_file(ctx.label.name + ".sh")
-    marker = ctx.actions.declare_file(ctx.label.name + ".marker")
-    zigcache = ctx.var.get("RULES_ZIG_CACHE_PREFIX", "/tmp/zig-cache")
-    cmd = """
-set -e
-root=$PWD
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-zigcache="%s"
-mkdir -p "$tmp/src" "$tmp/home" "$tmp/cache/p" "$zigcache"
-cp -RL "%s/." "$tmp/src/"
-%s
-copy_packages "$tmp/cache" "$root/%s"
-cd "$tmp/src"
-ZIG_GLOBAL_CACHE_DIR="$zigcache" ZIG_LOCAL_CACHE_DIR="$zigcache" HOME="$tmp/home" \
-  "$root/%s" build test --summary all
-touch "%s"
-""" % (zigcache, ctx.label.package, _copy_packages_script(), manifest.path, zig.path, marker.path)
-    ctx.actions.run_shell(
-        command=cmd,
-        inputs=inputs,
-        outputs=[marker],
-        mnemonic="ZigTest",
-        progress_message="zig build test %s" % ctx.label,
-    )
-    ctx.actions.write(out, "#!/bin/sh\nexit 0\n", is_executable=True)
-    return [DefaultInfo(executable=out)]
-
-malta_test = rule(
-    implementation=_malta_test_impl,
-    attrs={
-        "srcs": attr.label_list(allow_files=True),
-        "vaxis": attr.label_list(allow_files=True),
-        "uucode": attr.label_list(allow_files=True),
-    },
-    test=True,
-    toolchains=["@rules_zig//zig:toolchain_type"],
+    executable = True,
+    toolchains = ["@rules_zig//zig:toolchain_type"],
 )
