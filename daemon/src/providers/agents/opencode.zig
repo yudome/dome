@@ -10,6 +10,7 @@ const limitmod = @import("../../lib/sys/limits.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const looper = @import("../../services/loop.zig");
 const exec = @import("../../lib/sys/exec.zig");
+const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const setStr = @import("../../lib/text/str.zig").setStr;
 
@@ -995,7 +996,7 @@ fn workingRows(arena: Allocator, sessions: []const SessionOut, running: []const 
 		if (!child) try Push.add(&rows, arena, sessions, asking, id, true, false, false);
 	}
 
-	std.mem.sort(WorkOut, rows.items, {}, workFirst);
+	sort.stable(WorkOut, rows.items, {}, workFirst);
 	var kept: std.ArrayListUnmanaged(WorkOut) = .empty;
 	var failures: usize = 0;
 	for (rows.items) |row| {

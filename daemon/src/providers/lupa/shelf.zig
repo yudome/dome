@@ -2,6 +2,7 @@ const std = @import("std");
 const json = @import("../../lib/text/json.zig");
 const localtime = @import("../../lib/text/localtime.zig");
 const storemod = @import("../../services/store.zig");
+const sort = @import("../../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Record = storemod.Record;
@@ -36,7 +37,7 @@ fn list(arena: Allocator, view: storemod.View, query: []const u8, kinds: []const
 	if (std.mem.trim(u8, query, " ").len == 0) {
 		for (try view.timeline(arena, filter)) |record| try out.append(arena, try rowOf(arena, record));
 	} else for (try view.search(arena, query, filter)) |hit| try out.append(arena, try rowOf(arena, hit.record));
-	std.mem.sort(Row, out.items, {}, struct {
+	sort.stable(Row, out.items, {}, struct {
 		fn first(_: void, a: Row, b: Row) bool {
 			return a.pinned and !b.pinned;
 		}
@@ -145,7 +146,7 @@ pub fn usage(arena: Allocator, view: storemod.View, days: i64, now: i64) !Usage 
 		bars[@intCast(at)].tokens += json.integer(json.field(body, "input")) + json.integer(json.field(body, "output"));
 	}
 	const all = models.values();
-	std.mem.sort(Sum, all, {}, Sum.more);
+	sort.stable(Sum, all, {}, Sum.more);
 	var used = all.len;
 	while (used > 0 and all[used - 1].input + all[used - 1].output + all[used - 1].cached == 0) used -= 1;
 	return .{ .days = days, .total = total, .bars = bars, .models = all[0..used] };

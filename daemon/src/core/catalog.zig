@@ -1,5 +1,6 @@
 const std = @import("std");
 const json = @import("../lib/text/json.zig");
+const sort = @import("../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
@@ -188,7 +189,7 @@ fn build(providers: anytype, allocator: Allocator, include_hidden: bool) ![]u8 {
 		}
 	}
 
-	std.mem.sort(Flat, list.items, {}, byName);
+	sort.stable(Flat, list.items, {}, byName);
 
 	var out: Writer.Allocating = .init(allocator);
 	errdefer out.deinit();

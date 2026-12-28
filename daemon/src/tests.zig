@@ -1,4 +1,5 @@
 test {
+	_ = @import("lib/sort.zig");
 	_ = @import("lib/text/json.zig");
 	_ = @import("lib/text/fmt.zig");
 	_ = @import("lib/media/png.zig");

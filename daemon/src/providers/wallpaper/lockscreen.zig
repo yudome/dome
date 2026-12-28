@@ -7,6 +7,7 @@ const paths = @import("../../lib/sys/paths.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const image = @import("../../lib/media/image.zig");
 const sleep_watch = @import("../../lib/sys/sleep_watch.zig");
+const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const idle = @import("../../lib/desktop/idle.zig");
 const wallmod = @import("../../lib/media/wallpaper.zig");
@@ -421,7 +422,7 @@ pub const Lockscreen = struct {
 		while (it.next(self.io) catch null) |item| {
 			if (std.mem.endsWith(u8, item.name, ".desktop")) try names.append(a, try a.dupe(u8, item.name));
 		}
-		std.mem.sort([]const u8, names.items, {}, lessText);
+		sort.stable([]const u8, names.items, {}, lessText);
 		var first = true;
 		for (names.items) |name| {
 			const body = proc.readFile(self.io, a, try std.fmt.allocPrint(a, "{s}/{s}", .{ sessions_dir, name })) catch continue;

@@ -8,6 +8,7 @@ const planmod = @import("quota.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
+const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -188,7 +189,7 @@ fn shapePlans(arena: Allocator, items: []const ItemOut, shape: Shape) !struct { 
 		try rings.append(arena, .{ .title = title, .icon = icon, .percent = limit.percent, .resetsAt = limit.resetsAt });
 	}
 
-	std.mem.sort(RingOut, rings.items, {}, ringFirst);
+	sort.stable(RingOut, rings.items, {}, ringFirst);
 	return .{ .plans = plans.items, .rings = rings.items, .failure = failure };
 }
 

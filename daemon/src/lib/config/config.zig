@@ -1,6 +1,7 @@
 const std = @import("std");
 const proc = @import("../sys/proc.zig");
 const json = @import("../text/json.zig");
+const sort = @import("../sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -63,7 +64,7 @@ pub const Config = struct {
 			try names.append(allocator, try allocator.dupe(u8, entry.name));
 		}
 
-		std.mem.sort([]u8, names.items, {}, struct {
+		sort.stable([]u8, names.items, {}, struct {
 			fn less(_: void, a: []u8, b: []u8) bool {
 				return std.mem.lessThan(u8, a, b);
 			}

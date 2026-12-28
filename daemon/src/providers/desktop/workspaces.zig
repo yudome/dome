@@ -8,6 +8,7 @@ const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const looper = @import("../../services/loop.zig");
 const sock = @import("../../lib/sys/sock.zig");
+const sort = @import("../../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -276,7 +277,7 @@ pub const Workspaces = struct {
 			ids.append(allocator, @intCast(index)) catch {};
 		}
 
-		std.mem.sort(i64, ids.items, {}, std.sort.asc(i64));
+		sort.stable(i64, ids.items, {}, std.sort.asc(i64));
 
 		var unique: usize = 0;
 		for (ids.items) |id| {

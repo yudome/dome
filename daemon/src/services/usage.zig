@@ -1,4 +1,5 @@
 const std = @import("std");
+const sort = @import("../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -50,7 +51,7 @@ pub fn keep(list: []Entry, max: usize) []Entry {
 	var items = list;
 
 	if (items.len > max) {
-		std.mem.sort(Entry, items, {}, struct {
+		sort.stable(Entry, items, {}, struct {
 			fn newer(_: void, a: Entry, b: Entry) bool {
 				if (a.usage.last != b.usage.last) return a.usage.last > b.usage.last;
 				return a.usage.count > b.usage.count;
@@ -60,7 +61,7 @@ pub fn keep(list: []Entry, max: usize) []Entry {
 		items = items[0..max];
 	}
 
-	std.mem.sort(Entry, items, {}, struct {
+	sort.stable(Entry, items, {}, struct {
 		fn older(_: void, a: Entry, b: Entry) bool {
 			return std.mem.lessThan(u8, a.id, b.id);
 		}

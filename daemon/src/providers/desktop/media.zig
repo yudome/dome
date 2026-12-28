@@ -9,6 +9,7 @@ const paths = @import("../../lib/sys/paths.zig");
 const net = @import("../../services/fetch.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
+const sort = @import("../../lib/sort.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
@@ -250,7 +251,7 @@ pub const Media = struct {
 			out.append(arena, arena.dupeSentinel(u8, name, 0) catch break) catch break;
 		}
 
-		std.mem.sort([:0]const u8, out.items, {}, struct {
+		sort.stable([:0]const u8, out.items, {}, struct {
 			fn before(_: void, a: [:0]const u8, b: [:0]const u8) bool {
 				return std.mem.lessThan(u8, a, b);
 			}

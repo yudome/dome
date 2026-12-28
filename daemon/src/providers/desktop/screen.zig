@@ -4,6 +4,7 @@ const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
+const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 
 const Allocator = std.mem.Allocator;
@@ -423,7 +424,7 @@ pub const Screen = struct {
 					.refresh = mode.refresh,
 					.label = try std.fmt.allocPrint(arena, "{d} Hz", .{@as(i64, @intFromFloat(@round(mode.refresh)))}),
 				});
-				std.mem.sort(ModeOut, refreshes.items, {}, byRefreshDesc);
+				sort.stable(ModeOut, refreshes.items, {}, byRefreshDesc);
 				found.?.refreshes = refreshes.items;
 			}
 

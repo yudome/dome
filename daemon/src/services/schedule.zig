@@ -4,6 +4,7 @@ const fmt = @import("../lib/text/fmt.zig");
 const localtime = @import("../lib/text/localtime.zig");
 const persist = @import("persist.zig");
 const looper = @import("loop.zig");
+const sort = @import("../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -348,7 +349,7 @@ test "a late job runs once, a failed start is tried again, and the list survives
 	heard.deaf = false;
 	_ = book.tick(now + 60 * minute_ms);
 	_ = book.tick(now + 60 * minute_ms);
-	std.mem.sort(u64, heard.ids[0..heard.len], {}, std.sort.asc(u64));
+	sort.stable(u64, heard.ids[0..heard.len], {}, std.sort.asc(u64));
 	try std.testing.expectEqualSlices(u64, &.{ 1, 2 }, heard.ids[0..heard.len]);
 
 	var later: Schedule = .{ .allocator = std.testing.allocator, .io = io, .path = path, .fire = book.fire };

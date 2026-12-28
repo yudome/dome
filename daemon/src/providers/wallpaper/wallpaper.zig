@@ -13,6 +13,7 @@ const persist = @import("../../services/persist.zig");
 const pathmod = @import("../../lib/sys/paths.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const inotify = @import("../../lib/sys/watch.zig");
+const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const strmod = @import("../../lib/text/str.zig");
 const manifest = @import("../../lib/text/manifest.zig");
@@ -391,7 +392,7 @@ pub const Wallpaper = struct {
 		var found_arena = std.heap.ArenaAllocator.init(self.allocator);
 		const found = if (self.finder) |find| find(self.io, found_arena.allocator()) else &.{};
 
-		std.mem.sort(Entry, next.items, {}, struct {
+		sort.stable(Entry, next.items, {}, struct {
 			fn less(_: void, a: Entry, b: Entry) bool {
 				return std.mem.lessThan(u8, a.path, b.path);
 			}
@@ -894,7 +895,7 @@ test "the scan lists the wallpapers under the directory" {
 	var names: [3][]const u8 = undefined;
 	for (out.items, 0..) |entry, index| names[index] = entry.name;
 
-	std.mem.sort([]const u8, &names, {}, struct {
+	sort.stable([]const u8, &names, {}, struct {
 		fn less(_: void, a: []const u8, b: []const u8) bool {
 			return std.mem.lessThan(u8, a, b);
 		}

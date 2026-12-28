@@ -12,6 +12,7 @@ const strmod = @import("../../lib/text/str.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const clipboard = @import("../../lib/sys/clipboard.zig");
 const http = @import("../../lib/net/http.zig");
+const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const environ = @import("../../lib/sys/environ.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -1331,7 +1332,7 @@ pub const Launcher = struct {
 			});
 		}
 
-		std.mem.sort(Row, rows.items, {}, struct {
+		sort.stable(Row, rows.items, {}, struct {
 			fn less(_: void, a: Row, b: Row) bool {
 				if (a.memory != b.memory) return a.memory > b.memory;
 
@@ -1555,7 +1556,7 @@ pub const Launcher = struct {
 		}
 
 		if (search.len == 0 and home and self.all) {
-			std.mem.sort(Row, kept.items, {}, struct {
+			sort.stable(Row, kept.items, {}, struct {
 				fn less(_: void, a: Row, b: Row) bool {
 					return std.ascii.lessThanIgnoreCase(a.name, b.name);
 				}
@@ -1725,7 +1726,7 @@ fn fontFamilies(allocator: Allocator, text: []const u8) ![]const []const u8 {
 		try out.append(allocator, try allocator.dupe(u8, family));
 	}
 
-	std.mem.sort([]const u8, out.items, {}, struct {
+	sort.stable([]const u8, out.items, {}, struct {
 		fn less(_: void, a: []const u8, b: []const u8) bool {
 			return std.ascii.lessThanIgnoreCase(a, b);
 		}
@@ -1745,7 +1746,7 @@ fn pageFilter(arena: Allocator, rows: []Row, search: []const u8) []Row {
 		kept.append(arena, next) catch continue;
 	}
 
-	std.mem.sort(Row, kept.items, {}, struct {
+	sort.stable(Row, kept.items, {}, struct {
 		fn less(_: void, a: Row, b: Row) bool {
 			return a.score > b.score;
 		}

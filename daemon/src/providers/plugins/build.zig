@@ -2,6 +2,7 @@ const std = @import("std");
 const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const manifest_mod = @import("../../lib/text/manifest.zig");
+const sort = @import("../../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -129,7 +130,7 @@ fn hashSource(io: Io, allocator: Allocator, arena: Allocator, dir: []const u8) !
 		try files.append(arena, .{ .path = try arena.dupe(u8, entry.path), .digest = digest });
 	}
 
-	std.mem.sort(SourceFile, files.items, {}, struct {
+	sort.stable(SourceFile, files.items, {}, struct {
 		fn less(_: void, a: SourceFile, b: SourceFile) bool {
 			return std.mem.order(u8, a.path, b.path) == .lt;
 		}
