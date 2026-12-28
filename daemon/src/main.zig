@@ -33,7 +33,6 @@ const wallpaper = @import("providers/wallpaper/wallpaper.zig");
 const ink = @import("providers/wallpaper/ink.zig");
 const stills = @import("providers/wallpaper/stills.zig");
 const lockscreen = @import("providers/wallpaper/lockscreen.zig");
-const wayland = @import("lib/desktop/wayland.zig");
 const bar = @import("providers/desktop/bar.zig");
 const launcher = @import("providers/launcher/launcher.zig");
 const icons = @import("providers/desktop/icons.zig");
@@ -197,11 +196,6 @@ fn stillsScan(ctx: *anyopaque, paths: []const []const u8) void {
 	store.scan(paths);
 }
 
-fn pluginTransition(io: std.Io, alloc: std.mem.Allocator, id: []const u8) ?ink.Plan {
-	const found = plugins.transition(io, alloc, id) orelse return null;
-	return .{ .shader = found.shader, .duration_ms = found.duration_ms, .easing = found.easing, .ink_at = found.ink_at, .names = found.names, .values = found.values };
-}
-
 fn opencodeWorking(ctx: *anyopaque) bool {
 	const source: *opencode.Opencode = @ptrCast(@alignCast(ctx));
 	return std.mem.eql(u8, source.faceState(), "working");
@@ -353,7 +347,6 @@ const verbs = [_]Verb{
 	.{ .name = "shot", .run = cli.shot, .hint = " full|region|ocr" },
 	.{ .name = "still", .run = cli.still, .hint = " [path]" },
 	.{ .name = "files", .run = cli.files, .hint = " rebuild" },
-	.{ .name = "transition", .run = cli.transition, .hint = " check <file>" },
 	.{ .name = "wallpaper", .run = cli.wallpaper, .hint = " grid [frames]" },
 	.{ .name = "input", .run = inputVerb },
 	.{ .name = "fsd", .run = fsdVerb },
@@ -551,7 +544,6 @@ fn run(io: std.Io) !void {
 	terminal_engine.onInk(.{ .ctx = ink_provider, .run = ink.Ink.sceneInk });
 	const stills_store = try stills.Stills.create(allocator, io);
 	ink_provider.stills = .{ .ctx = stills_store, .get = stillsGet, .set_active = stillsActive, .set_rest = stillsRest, .scan = stillsScan };
-	ink_provider.transitions = pluginTransition;
 	wallpaper_provider.onRescan(.{ .ctx = ink_provider, .run = ink.Ink.rescanned });
 	try hub.add(ink_provider.provider());
 
@@ -564,6 +556,7 @@ fn run(io: std.Io) !void {
 	const refresh_lock: stills.Hook = .{ .ctx = lockscreen_provider, .run = lockscreen.Lockscreen.refreshThunk };
 	ink_provider.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
 	stills_store.analysed = refresh_lock;
+	stills_store.followed = .{ .ctx = ink_provider, .run = ink.Ink.restill };
 	config_settings.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
 	try hub.add(lockscreen_provider.provider());
 

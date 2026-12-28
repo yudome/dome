@@ -7,7 +7,7 @@ const Settings = @import("../../services/settings.zig").Settings;
 const hubmod = @import("../../core/hub.zig");
 const grid = @import("grid.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
-const wayland = @import("../../lib/desktop/wayland.zig");
+const wallmod = @import("../../lib/media/wallpaper.zig");
 
 const linux = std.os.linux;
 const Allocator = std.mem.Allocator;
@@ -215,7 +215,7 @@ pub const InkHook = struct {
 	run: *const fn (ctx: *anyopaque, luma: f64) void,
 };
 
-/// Linear-light luminance of the top `rows` of a grid (3 words per cell), the rule wallrender uses
+/// Linear-light luminance of the top `rows` of a grid (3 words per cell), the rule wallpaper ink uses
 /// for the bar band. A glyph covers about a third of its cell.
 pub fn topLuma(cells: []const u32, cols: usize, rows: usize, bg: u32) f64 {
 	if (cols == 0 or rows == 0) return -1;
@@ -797,7 +797,7 @@ pub const Terminal = struct {
 		const band = self.band_px.load(.monotonic);
 		const rows: usize = if (band <= 0) 2 else @intCast(std.math.clamp(@divTrunc(band + cell_h - 1, cell_h), 1, self.rows));
 		const luma = topLuma(self.cells, self.cols, @min(rows, self.rows), self.bg);
-		const verdict = wayland.isBlack(luma);
+		const verdict = wallmod.isBlack(luma);
 		const now = nowMs();
 		self.ink_luma = luma;
 		if (self.ink_candidate != verdict) {
@@ -1144,8 +1144,8 @@ test "the bar band reads the grid rows under the bar in linear light" {
 	try std.testing.expectApproxEqAbs(@as(f64, 1), topLuma(&white, 2, 1, 0x000000), 1e-9);
 	const glyphs = [_]u32{ '@', 0xffffff, default_bg, '@', 0xffffff, default_bg };
 	try std.testing.expectApproxEqAbs(@as(f64, glyph_cover), topLuma(&glyphs, 2, 1, 0x000000), 1e-9);
-	try std.testing.expect(!wayland.isBlack(topLuma(&dark, 2, 1, 0x000000)));
-	try std.testing.expect(wayland.isBlack(topLuma(&white, 2, 1, 0x000000)));
+	try std.testing.expect(!wallmod.isBlack(topLuma(&dark, 2, 1, 0x000000)));
+	try std.testing.expect(wallmod.isBlack(topLuma(&white, 2, 1, 0x000000)));
 }
 
 test "the grid fills the logical output with whole cells" {

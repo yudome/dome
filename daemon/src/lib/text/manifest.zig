@@ -8,11 +8,10 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 pub const manifest_keys = [_][]const u8{ "id", "kind", "version", "requires", "build", "provides" };
-const transition_keys = [_][]const u8{ "duration", "easing", "ink_at" };
 const shell_keys = [_][]const u8{ "at", "text" };
 const wallpaper_keys = [_][]const u8{ "engine", "command", "atlas", "title", "ink", "settle", "ease", "curve" };
 
-pub const Kind = enum { hypr, theme, shell, app, zsh, daemon, transition, wallpaper };
+pub const Kind = enum { hypr, theme, shell, app, zsh, daemon, wallpaper };
 pub const atlases = [_][]const u8{ "ascii8", "mono" };
 
 pub const Corner = enum { @"top-left", @"top-right", @"bottom-left", @"bottom-right" };
@@ -37,9 +36,6 @@ pub const Manifest = struct {
 	build: []const u8,
 	provides: []const []const u8,
 	hyprland: []const u8,
-	duration_ms: i64 = 0,
-	easing: [4]f32 = default_easing,
-	ink_at: f32 = 0.5,
 	command: []const []const u8 = &.{},
 	atlas: []const u8 = "",
 	title: []const u8 = "",
@@ -51,7 +47,6 @@ pub const Manifest = struct {
 	text: []const u8 = "",
 };
 
-pub const default_easing: [4]f32 = .{ 0.25, 0.1, 0.25, 1.0 };
 
 pub fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !?i64 {
 	const value = cfg.direct(key) orelse return null;
@@ -109,7 +104,6 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 			if (std.mem.eql(u8, entry.key, key)) known = true;
 		}
 		const extra: []const []const u8 = switch (kind) {
-			.transition => &transition_keys,
 			.wallpaper => &wallpaper_keys,
 			.shell => &shell_keys,
 			else => &.{},
@@ -191,34 +185,6 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 		};
 	}
 
-	if (kind == .transition) {
-		if (cfg.direct("build") != null or cfg.direct("provides") != null or cfg.direct("requires") != null) return reject(error.BadManifest, "transition plugins take no build, provides or requires");
-
-		const duration = cfg.integer("duration", 0);
-		if (duration <= 0 or duration > 10000) return reject(error.BadManifest, "duration must be 1..10000 ms");
-
-		const ink_at = cfg.number("ink_at", 0.5);
-		if (ink_at < 0 or ink_at > 1) return reject(error.BadManifest, "ink_at must be in 0..1");
-
-		var easing = default_easing;
-		if (cfg.direct("easing") != null) {
-			const raw = cfg.floats("easing", arena) catch return reject(error.BadManifest, "easing must be four cubic-bezier numbers");
-			if (raw.len != 4 or raw[0] < 0 or raw[0] > 1 or raw[2] < 0 or raw[2] > 1) return reject(error.BadManifest, "easing x1 and x2 must be in 0..1");
-			for (raw, 0..) |value, index| easing[index] = @floatCast(value);
-		}
-
-		return .{
-			.id = id,
-			.kind = kind,
-			.version = version,
-			.build = "",
-			.provides = &.{},
-			.hyprland = "",
-			.duration_ms = duration,
-			.easing = easing,
-			.ink_at = @floatCast(ink_at),
-		};
-	}
 
 	const build = cfg.string("build", arena) orelse "";
 	if (cfg.direct("build") != null and build.len == 0) return reject(error.BadManifest, "build must be a non-empty command string when set");

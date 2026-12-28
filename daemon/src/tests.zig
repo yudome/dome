@@ -8,7 +8,7 @@ test {
 	_ = @import("lib/sys/proc.zig");
 	_ = @import("lib/sys/watch.zig");
 	_ = @import("lib/sys/sock.zig");
-	_ = @import("lib/desktop/wayland.zig");
+	_ = @import("lib/media/wallpaper.zig");
 	_ = @import("lib/desktop/windowname.zig");
 	_ = @import("core/ipc.zig");
 	_ = @import("core/catalog_test.zig");

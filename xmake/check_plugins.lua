@@ -208,20 +208,6 @@ function run(root)
 		end
 		return nil
 	end
-	local function check_transition(plugin_dir)
-		local shader = path.join(plugin_dir, "transition.frag")
-		if not os.isfile(shader) then
-			return "transition plugin needs transition.frag"
-		end
-		if not os.isfile(daemon) then
-			return "build yudaemond first: it compiles the shader"
-		end
-		local output = os.iorunv("sh", { "-c", string.format("'%s' transition check '%s' 2>&1; echo EXIT:$?", daemon, shader) })
-		if tonumber((output or ""):match("EXIT:(%d+)%s*$")) ~= 0 then
-			return "shader does not compile:\n" .. trim((output or ""):gsub("EXIT:%d+%s*$", ""))
-		end
-		return nil
-	end
 	local function check_wallpaper(plugin_dir, data)
 		for _, arg in ipairs(data.command) do
 			if not arg:find("^/") and not arg:find("^%-") and arg:find("[./]") then
@@ -272,11 +258,6 @@ function run(root)
 						return nil, name .. ": " .. why_wallpaper
 					end
 					print(string.format("ok %s (%s, terminal)", name, data.kind))
-				elseif data.kind == "transition" then
-					local why_transition = check_transition(plugin_dir)
-					if why_transition then
-						return nil, name .. ": " .. why_transition
-					end
 					print(string.format("ok %s (%s)", name, data.kind))
 				elseif data.kind == "hypr" and have == "" then
 					print(string.format("skip %s (hyprland missing)", name))

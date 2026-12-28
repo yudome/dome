@@ -1444,63 +1444,6 @@ test "a real hypr template builds and writes plugins.lua" {
 	try std.testing.expect(std.mem.indexOf(u8, body, "options = { [\"enabled\"] = false }") != null);
 }
 
-
-pub const Transition = struct {
-	shader: [:0]const u8,
-	duration_ms: i64,
-	easing: [4]f32,
-	ink_at: f32,
-	names: []const [:0]const u8,
-	values: []const f32,
-};
-
-/// The shader and timing of a `transition` plugin, plus its numeric `[id]` options from the load list.
-pub fn transition(io: Io, arena: Allocator, id: []const u8) ?Transition {
-	if (!validId(id)) return null;
-
-	const paths = defaultPaths(io, arena);
-	const dir = registry.findDir(io, arena, paths.repo, paths.data, id) orelse return null;
-
-	const body = proc.readFile(io, arena, std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dir}) catch return null) catch return null;
-	const manifest = parseManifest(arena, id, body) catch return null;
-	if (manifest.kind != .transition) return null;
-
-	const source = proc.readFileLimit(io, arena, std.fmt.allocPrint(arena, "{s}/transition.frag", .{dir}) catch return null, 256 * 1024) catch return null;
-	const shader = arena.dupeSentinel(u8, source, 0) catch return null;
-
-	var names: std.ArrayListUnmanaged([:0]const u8) = .empty;
-	var values: std.ArrayListUnmanaged(f32) = .empty;
-
-	if (proc.readFile(io, arena, paths.load)) |load_body| {
-		if (configmod.Config.parse(arena, load_body)) |load| {
-			if (load.direct(id)) |value| switch (value) {
-				.table => |table| for (table.entries.items) |entry| {
-					const number: f64 = switch (entry.value) {
-						.integer => |n| @floatFromInt(n),
-						.float => |n| n,
-						.boolean => |b| if (b) 1 else 0,
-						else => continue,
-					};
-					if (names.items.len >= 16) break;
-					const name = arena.dupeSentinel(u8, entry.key, 0) catch continue;
-					names.append(arena, name) catch continue;
-					values.append(arena, @floatCast(number)) catch continue;
-				},
-				else => {},
-			};
-		} else |_| {}
-	} else |_| {}
-
-	return .{
-		.shader = shader,
-		.duration_ms = manifest.duration_ms,
-		.easing = manifest.easing,
-		.ink_at = manifest.ink_at,
-		.names = names.items,
-		.values = values.items,
-	};
-}
-
 pub const Wallpaper = manifest_mod.Wallpaper;
 
 /// A `wallpaper` plugin by id, whether or not the load list enables it.
@@ -1638,21 +1581,4 @@ test "a shell manifest is one line of text in a corner" {
 	const corners = try shellCorners(a, &.{ row, failed });
 	try std.testing.expectEqual(@as(usize, 1), corners.len);
 	try std.testing.expectEqualStrings("top-right", corners[0].at);
-}
-
-test "a transition manifest needs a duration and keeps its easing and ink moment" {
-	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-	defer arena.deinit();
-	const a = arena.allocator();
-
-	const manifest = try parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"transition\"\nversion = \"1\"\nduration = 600\neasing = [0.4, 0, 0.2, 1]\nink_at = 0.3\n");
-	try std.testing.expectEqual(Kind.transition, manifest.kind);
-	try std.testing.expectEqual(@as(i64, 600), manifest.duration_ms);
-	try std.testing.expectEqual(@as(f32, 0.4), manifest.easing[0]);
-	try std.testing.expectEqual(@as(f32, 0.3), manifest.ink_at);
-
-	try std.testing.expectError(error.BadManifest, parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"transition\"\nversion = \"1\"\n"));
-	try std.testing.expectError(error.BadManifest, parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"transition\"\nversion = \"1\"\nduration = 600\nbuild = \"make\"\n"));
-	try std.testing.expectError(error.BadManifest, parseManifest(a, "wipe", "id = \"wipe\"\nkind = \"theme\"\nversion = \"1\"\nduration = 600\nbuild = \"make\"\nprovides = [\"a\"]\n"));
-	try std.testing.expectEqualStrings("unknown manifest key", manifest_mod.manifest_reason);
 }

@@ -21,15 +21,13 @@ local includes = {
 	"-I/usr/include/glib-2.0",
 	"-I/usr/include/gio-unix-2.0",
 	"-I/usr/lib/glib-2.0/include",
-	"-I/usr/include/pipewire-0.3",
-	"-I/usr/include/spa-0.2",
 	"-I/usr/include/freetype2",
 }
 
 local links = {
 	"-lc", "-lm", "-lsystemd", "-lpolkit-gobject-1", "-lgio-2.0", "-lgobject-2.0", "-lglib-2.0",
 	"-lwayland-client", "-lwayland-egl", "-lEGL", "-lGLESv2", "-lturbojpeg", "-lwebp",
-	"-lavformat", "-lavcodec", "-lavutil", "-lswscale", "-lswresample", "-lpipewire-0.3", "-lghostty-vt",
+	"-lavformat", "-lavcodec", "-lavutil", "-lswscale", "-lghostty-vt",
 	"-lfreetype", "-lxkbcommon",
 }
 
@@ -48,7 +46,6 @@ local protocols = {
 	{ "xdg-shell", "/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml" },
 	{ "viewporter", "/usr/share/wayland-protocols/stable/viewporter/viewporter.xml" },
 	{ "fractional-scale-v1", "/usr/share/wayland-protocols/staging/fractional-scale/fractional-scale-v1.xml" },
-	{ "alpha-modifier-v1", "/usr/share/wayland-protocols/staging/alpha-modifier/alpha-modifier-v1.xml" },
 	{ "ext-image-capture-source-v1", "/usr/share/wayland-protocols/staging/ext-image-capture-source/ext-image-capture-source-v1.xml" },
 	{ "ext-image-copy-capture-v1", "/usr/share/wayland-protocols/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml" },
 	{ "ext-foreign-toplevel-list-v1", "/usr/share/wayland-protocols/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml" },
@@ -69,15 +66,12 @@ local c_sources = {
 	c("wuffs.c", "-std=c11 -fno-sanitize=undefined"),
 	c("imgdecode.c"),
 	c("wl.c"),
-	c("wallrender.c"),
 	c("capture.c"),
 	c("shotlayer.c"),
 	c("glyphs.c"),
 	c("glwin.c"),
 	c("video.c"),
-	c("settle.c"),
 	c("stillpick.c"),
-	c("audio.c", "-std=gnu11"),
 	c("vinput.c"),
 	c("idle.c"),
 	c("term.c", "-std=gnu11"),
@@ -388,18 +382,4 @@ target("fsd")
 	set_default(false)
 	after_install(function ()
 		import("install").fsd(dir, out)
-	end)
-
-task("wallpaper-check")
-	set_category("action")
-	set_menu {
-		usage = "xmake wallpaper-check [all|daemon|images|video|controls|fullscreen|still|outputs]",
-		description = "check the wallpaper renderer on the live session; puts the wallpaper back after",
-		options = {
-			{ nil, "section", "v", "all", "which checks to run" },
-		}
-	}
-	on_run(function ()
-		import("core.base.option")
-		import("wallpaper_check").run(path.directory(dir), option.get("section"))
 	end)

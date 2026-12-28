@@ -9,7 +9,7 @@ const image = @import("../../lib/media/image.zig");
 const sleep_watch = @import("../../lib/sys/sleep_watch.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const idle = @import("../../lib/desktop/idle.zig");
-const wayland = @import("../../lib/desktop/wayland.zig");
+const wallmod = @import("../../lib/media/wallpaper.zig");
 const wallpaper = @import("wallpaper.zig");
 const stills = @import("stills.zig");
 const exec = @import("../../lib/sys/exec.zig");
@@ -364,7 +364,7 @@ pub const Lockscreen = struct {
 		const dest = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ dir, name }, 0);
 		if (proc.exists(self.io, dest)) return dest;
 		const source = try a.dupeSentinel(u8, src, 0);
-		if (!wayland.thumb(source, t, preview_px, preview_quality, dest)) return "";
+		if (!wallmod.thumb(source, t, preview_px, preview_quality, dest)) return "";
 		return dest;
 	}
 
