@@ -1,0 +1,10 @@
+name: guard
+on: [push, pull_request]
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          bad=$(git ls-files | grep -Ei 'plan|^\.claude/|(^|/)HANDOFF-' || true)
+          [ -z "$bad" ] || { echo "$bad"; exit 1; }

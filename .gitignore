@@ -15,8 +15,9 @@ config/zsh/.zsh_history
 /bench/images.jsonl
 /config/kconf_updaterc
 /config/kconf_updaterc
-/PLANS.md
-/plans.md
+*[Pp][Ll][Aa][Nn]*
+/.claude/
+/HANDOFF-*.md
 __pycache__/
 *.pyc
 /app/target/
