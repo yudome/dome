@@ -251,7 +251,7 @@ fn read(path: &str) -> Picture {
 fn video(of: &Backdrop, far: Remote<Dome>) -> Clip {
     let rest = of.rest.clone();
     let still = (!of.again).then(|| Still { at: of.still, settle_ms: of.settle_ms, curve: of.curve });
-    Clip::play(Path::new(&of.source), still, move || far.change(move |s, _| if s.guard.behind.rest == rest { s.guard.back = Back::Picture(read(&rest)) }))
+    Clip::play(Path::new(&of.source), still, 0.0, move || far.change(move |s, _| if s.guard.behind.rest == rest { s.guard.back = Back::Picture(read(&rest)) }))
 }
 
 pub fn news(s: &mut Dome, news: LockNews, act: &mut Act) {

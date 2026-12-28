@@ -26,14 +26,15 @@ impl Course {
 pub struct Clip(Arc<Player>, Arc<AtomicBool>);
 
 impl Clip {
-    pub fn play(path: &Path, still: Option<Still>, failed: impl FnOnce() + Send + 'static) -> Self {
+    pub fn play(path: &Path, still: Option<Still>, volume: f32, failed: impl FnOnce() + Send + 'static) -> Self {
         let player = Arc::new(Player::file(path));
         player.set_looping(true);
-        player.set_muted(true);
+        player.set_muted(volume <= 0.0);
+        player.set_volume(volume);
         player.play();
         let (watched, landed) = (Arc::downgrade(&player), Arc::new(AtomicBool::new(false)));
         let lands = landed.clone();
-        std::thread::spawn(move || watch(&watched, &lands, still, failed));
+        std::thread::spawn(move || watch(&watched, &lands, still, volume, failed));
         Self(player, landed)
     }
     pub fn hold(&self, on: bool) {
@@ -41,7 +42,9 @@ impl Clip {
     }
 }
 
-fn watch(player: &Weak<Player>, landed: &AtomicBool, still: Option<Still>, failed: impl FnOnce()) {
+fn faded(volume: f32, through: f64) -> f32 { volume * (1.0 - through.clamp(0.0, 1.0)).powi(2) as f32 }
+
+fn watch(player: &Weak<Player>, landed: &AtomicBool, still: Option<Still>, volume: f32, failed: impl FnOnce()) {
     let (mut began, mut rounds, mut last) = (None::<Instant>, 0.0, 0.0);
     while let Some(p) = player.upgrade() {
         match (p.state(), still) {
@@ -62,6 +65,7 @@ fn watch(player: &Weak<Player>, landed: &AtomicBool, still: Option<Still>, faile
                     return p.seek(still.at + INTO_THE_FRAME);
                 }
                 p.set_rate(course.rate(since) as f32);
+                if began.is_some() { p.set_volume(faded(volume, since / course.settle)) }
             }
             _ => {}
         }
@@ -94,5 +98,6 @@ mod tests {
         let played: f64 = (0..1500).map(|ms| c.rate((f64::from(ms) + 0.5) / 1000.0) / 1000.0).sum();
         assert!((c.slow + played - c.end).abs() < 1e-3, "{played}");
         assert_eq!(Course::new(Still { at: 0.2, ..still }, 6.0).end, 6.2, "too near the start, so one round more");
+        assert_eq!((faded(0.8, 0.0), faded(0.8, 0.5), faded(0.8, 2.0)), (0.8, 0.2, 0.0));
     }
 }

@@ -206,6 +206,28 @@ test "a lock video plays at real speed, then eases and lands on its still frame"
 	try std.testing.expectEqual(end, wr_settle_time(at + 5, end, 1.2, 3));
 }
 
+const Picture = extern struct { px: ?[*]u8, w: c_int, h: c_int };
+
+extern fn wr_decode(path: [*:0]const u8, want_w: c_int, want_h: c_int, out: *Picture) c_int;
+extern fn wr_decode_at(path: [*:0]const u8, seconds: f64, out: *Picture) c_int;
+extern fn wr_cover_scale(img: *const Picture, w: c_int, h: c_int, dst: [*]u8) c_int;
+extern fn wr_image_free(img: *Picture) void;
+
+/// Brightness under the bar of `path` as it covers a `w`x`h` output; a video is read at `seconds`.
+pub fn barLuma(allocator: std.mem.Allocator, path: [*:0]const u8, seconds: f64, w: c_int, h: c_int, band_px: c_int, scale120: c_int) ?f64 {
+	const rows = wr_band_rows(band_px, scale120, h);
+	if (rows <= 0 or w <= 0 or h <= 0) return null;
+	var picture: Picture = .{ .px = null, .w = 0, .h = 0 };
+	const read = if (isVideo(path)) wr_decode_at(path, seconds, &picture) else wr_decode(path, w, h, &picture);
+	defer wr_image_free(&picture);
+	if (read != 0) return null;
+	const covered = allocator.alloc(u8, @as(usize, @intCast(w)) * @as(usize, @intCast(h)) * 4) catch return null;
+	defer allocator.free(covered);
+	if (wr_cover_scale(&picture, w, h, covered.ptr) != 0) return null;
+	const luma = wr_band_luma(covered.ptr, w, rows);
+	return if (luma < 0) null else luma;
+}
+
 extern fn wr_thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) c_int;
 
 /// Writes a JPEG of `path` (a video frame at `seconds`) that fits in `px` x `px`.
