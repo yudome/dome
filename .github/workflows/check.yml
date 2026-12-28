@@ -42,18 +42,32 @@ jobs:
           curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 -o /usr/local/bin/bazel
           chmod +x /usr/local/bin/bazel
           bazel version
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/dome
             ~/.cache/bazelisk
-          key: ${{ matrix.area }}-bazel-${{ hashFiles('MODULE.bazel', '.bazelrc', '.bazelversion', 'desktop/Cargo.lock', 'agent/Cargo.lock', 'apps/malta/build.zig.zon', 'tools/rules_rs.patch', 'tools/repos.bzl', 'tools/system.bzl') }}
-          restore-keys: ${{ matrix.area }}-bazel-
+          key: ${{ matrix.area }}-bazel-${{ hashFiles('MODULE.bazel', '.bazelrc', '.bazelversion', 'desktop/Cargo.lock', 'agent/Cargo.lock', 'apps/malta/build.zig.zon', 'tools/rules_rs.patch', 'tools/repos.bzl', 'tools/system.bzl') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ matrix.area }}-bazel-${{ hashFiles('MODULE.bazel', '.bazelrc', '.bazelversion', 'desktop/Cargo.lock', 'agent/Cargo.lock', 'apps/malta/build.zig.zon', 'tools/rules_rs.patch', 'tools/repos.bzl', 'tools/system.bzl') }}-
+            ${{ matrix.area }}-bazel-
+      - run: touch "$RUNNER_TEMP/started"
       - if: matrix.area == 'daemon'
         run: bazel build //:daemon && bazel test //daemon:daemon-tests //tools:plugin_check //tools:hypr_check
       - if: matrix.area == 'agent'
         run: bazel test //agent/...
       - if: matrix.area == 'app'
         run: bazel test //app/...
+      - if: matrix.area == 'apps'
+        run: bazel test //apps/... //tools:oculus_ui_test
       - if: matrix.area == 'desktop'
         run: bazel run lint && bazel test --test_env=DESKTOP_DRAWN //desktop/... //tools:desktop_gate_test
+      - if: github.ref_name == 'main'
+        run: bazel shutdown && find ~/.cache/dome/disk -type f ! -newer "$RUNNER_TEMP/started" -delete
+      - if: github.ref_name == 'main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/dome
+            ~/.cache/bazelisk
+          key: ${{ matrix.area }}-bazel-${{ hashFiles('MODULE.bazel', '.bazelrc', '.bazelversion', 'desktop/Cargo.lock', 'agent/Cargo.lock', 'apps/malta/build.zig.zon', 'tools/rules_rs.patch', 'tools/repos.bzl', 'tools/system.bzl') }}-${{ github.sha }}
