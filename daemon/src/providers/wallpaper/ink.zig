@@ -51,7 +51,6 @@ pub const Rests = struct {
 	scan: *const fn (ctx: *anyopaque, paths: []const []const u8) void,
 };
 
-/// A wallpaper the shell draws. An empty `output` is every monitor without its own.
 const Paper = struct {
 	output: []const u8 = "",
 	path: []const u8,
@@ -63,6 +62,8 @@ const Paper = struct {
 	volume: f64 = 0,
 	fade: bool = false,
 	paused: bool = false,
+	rev: u64 = 0,
+	away: bool = false,
 };
 
 pub const Ink = struct {
@@ -80,6 +81,9 @@ pub const Ink = struct {
 	scene_on: bool = false,
 	papers: std.ArrayListUnmanaged(Paper) = .empty,
 	measured: std.atomic.Value(u64) = .init(0),
+	wanted: u64 = 0,
+	measuring: bool = false,
+	revision: u64 = 0,
 	engine: ?*termmod.Terminal = null,
 	guest: bool = false,
 	shared: std.atomic.Value(u64) = .init(0),
@@ -167,7 +171,6 @@ pub const Ink = struct {
 		self.show(arena.allocator(), path, "", false);
 	}
 
-	/// Moves every video that settles to its current still pick, keeping what each output shows.
 	pub fn restill(ctx: *anyopaque) void {
 		const self: *Ink = @ptrCast(@alignCast(ctx));
 		const store = self.stills orelse return;
@@ -198,8 +201,6 @@ pub const Ink = struct {
 		if (changed) self.measureSoon();
 	}
 
-	/// Shows `path` on every output, or on `output`; `none` cuts, anything else cross-fades. An
-	/// empty name takes the configured one.
 	pub fn apply(self: *Ink, path: []const u8, band: i64, transition: []const u8, fade: bool, output: []const u8) void {
 		if (path.len == 0) return;
 
@@ -231,7 +232,10 @@ pub const Ink = struct {
 				self.drop(self.papers.orderedRemove(index));
 			} else index += 1;
 		}
-		self.papers.append(self.allocator, next) catch self.drop(next);
+		self.revision += 1;
+		var hung = next;
+		hung.rev = self.revision;
+		self.papers.append(self.allocator, hung) catch self.drop(hung);
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
@@ -255,11 +259,29 @@ pub const Ink = struct {
 
 	fn measureSoon(self: *Ink) void {
 		const generation = self.measured.fetchAdd(1, .monotonic) + 1;
-		const thread = std.Thread.spawn(.{}, measure, .{ self, generation }) catch return;
+
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		self.wanted = generation;
+		if (self.measuring) return;
+		const thread = std.Thread.spawn(.{}, measureLoop, .{self}) catch return;
 		thread.detach();
+		self.measuring = true;
 	}
 
-	/// The bar ink of every output, from the picture the shell covers it with.
+	fn measureLoop(self: *Ink) void {
+		var done: u64 = 0;
+		while (true) {
+			self.mutex.lockUncancelable(self.io);
+			const generation = self.wanted;
+			if (generation == done) self.measuring = false;
+			self.mutex.unlock(self.io);
+			if (generation == done) return;
+			self.measure(generation);
+			done = generation;
+		}
+	}
+
 	fn measure(self: *Ink, generation: u64) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
@@ -392,8 +414,8 @@ pub const Ink = struct {
 		defer connection.close();
 
 		while (connection.readLine() catch return) |line| {
-			if (std.mem.startsWith(u8, line, "monitorremoved>>")) self.forget(line["monitorremoved>>".len..]);
-			if (std.mem.startsWith(u8, line, "monitoradded>>")) self.measureSoon();
+			if (std.mem.startsWith(u8, line, "monitorremoved>>")) self.unplugged(line["monitorremoved>>".len..], true);
+			if (std.mem.startsWith(u8, line, "monitoradded>>")) self.unplugged(line["monitoradded>>".len..], false);
 			if (!pauseEvent(line)) continue;
 			self.checkPause();
 		}
@@ -601,6 +623,17 @@ pub const Ink = struct {
 		self.hub.publish();
 	}
 
+	fn unplugged(self: *Ink, output: []const u8, gone: bool) void {
+		self.mutex.lockUncancelable(self.io);
+		for (self.papers.items) |*paper| {
+			if (std.mem.eql(u8, paper.output, output)) paper.away = gone;
+		}
+		self.mutex.unlock(self.io);
+
+		if (gone) self.forget(output) else self.measureSoon();
+		self.hub.publish();
+	}
+
 	fn forget(self: *Ink, output: []const u8) void {
 		self.mutex.lockUncancelable(self.io);
 		const removed = self.inks.fetchRemove(output);
@@ -683,10 +716,13 @@ fn paperFor(papers: []const Paper, output: []const u8) ?Paper {
 
 fn writePapers(writer: *Writer, papers: []const Paper, paused: bool) !void {
 	try writer.writeAll(",\"papers\":[");
-	for (papers, 0..) |paper, index| {
+	var first = true;
+	for (papers) |paper| {
+		if (paper.away) continue;
 		var shown = paper;
 		shown.paused = paused;
-		if (index > 0) try writer.writeAll(",");
+		if (!first) try writer.writeAll(",");
+		first = false;
 		try writer.print("{f}", .{std.json.fmt(shown, .{})});
 	}
 	try writer.writeAll("]");
@@ -1006,7 +1042,7 @@ test "the shell is told what to draw on each output" {
 
 	try writePapers(&buffer.writer, &.{}, false);
 	try writePapers(&buffer.writer, &.{.{ .path = "/a.png" }}, true);
-	try std.testing.expectEqualStrings(",\"papers\":[],\"papers\":[{\"output\":\"\",\"path\":\"/a.png\",\"video\":false,\"loop\":false,\"still\":0,\"settleMs\":0,\"curve\":0,\"volume\":0,\"fade\":false,\"paused\":true}]", buffer.written());
+	try std.testing.expectEqualStrings(",\"papers\":[],\"papers\":[{\"output\":\"\",\"path\":\"/a.png\",\"video\":false,\"loop\":false,\"still\":0,\"settleMs\":0,\"curve\":0,\"volume\":0,\"fade\":false,\"paused\":true,\"rev\":0,\"away\":false}]", buffer.written());
 
 	const two = [_]Paper{ .{ .path = "/all" }, .{ .output = "DP-1", .path = "/one" } };
 	try std.testing.expectEqualStrings("/one", paperFor(&two, "DP-1").?.path);
@@ -1020,4 +1056,12 @@ test "a new still pick moves only a video that settles" {
 	try std.testing.expect(!retime(&paper, .{ .still = 2, .settle_ms = 900, .curve = 3 }));
 	paper.loop = true;
 	try std.testing.expect(!retime(&paper, .{ .still = 4, .settle_ms = 900, .curve = 3 }));
+}
+
+test "an unplugged output's wallpaper is kept but not published" {
+	var buffer: Writer.Allocating = .init(std.testing.allocator);
+	defer buffer.deinit();
+	try writePapers(&buffer.writer, &.{ .{ .output = "DP-1", .path = "/gone.mp4", .away = true }, .{ .path = "/a.png" } }, false);
+	try std.testing.expect(std.mem.indexOf(u8, buffer.written(), "gone") == null);
+	try std.testing.expect(std.mem.indexOf(u8, buffer.written(), "[{") != null);
 }

@@ -12,6 +12,7 @@ pub struct Hung { walls: BTreeMap<String, Panel>, held: bool, serial: u64, turn:
 #[derive(Default)]
 struct Panel { shown: data::Paper, layers: Vec<(u64, Back)> }
 
+#[derive(Clone)]
 enum Back { Picture(Picture), Video(Clip) }
 
 pub fn changed(s: &mut Dome, act: &mut Act) {
@@ -22,12 +23,15 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
     if s.paper.walls.len() != gone { s.paper.turn += 1 }
     for paper in papers {
         let next = data::Paper { paused: false, ..paper.clone() };
+        let under = s.paper.walls.get("").and_then(|p| p.layers.last()).cloned().filter(|_| next.fade && !s.paper.walls.contains_key(&next.output));
         let panel = s.paper.walls.entry(next.output.clone()).or_default();
         if panel.shown == next { continue }
         panel.shown = next.clone();
         s.paper.serial += 1;
         s.paper.turn += 1;
         if !next.fade { panel.layers.clear() }
+        panel.layers.extend(under);
+        panel.layers.drain(..panel.layers.len().saturating_sub(2));
         panel.layers.extend(hang(&next, held).map(|back| (s.paper.serial, back)));
         if next.fade {
             let (output, serial) = (next.output.clone(), s.paper.serial);
@@ -112,6 +116,16 @@ mod tests {
             changed(s, act);
             assert_eq!(s.paper.walls[""].layers.len(), 2);
             assert_eq!(s.paper.walls["DP-1"].layers.len(), 1);
+            for rev in 2..6 {
+                s.live.data.ink.papers = vec![data::Paper { rev, ..picture("", true) }, picture("DP-1", false), picture("DP-2", true)];
+                changed(s, act);
+            }
+            assert_eq!((s.paper.walls[""].layers.len(), s.paper.walls["DP-2"].layers.len()), (3, 2), "old layers do not pile up, and a new screen fades over the shared one");
+            s.live.data.ink.papers = vec![picture("", true), picture("DP-1", false)];
+            s.paper.walls.clear();
+            changed(s, act);
+            s.live.data.ink.papers[0].rev = 1;
+            changed(s, act);
             let last = s.paper.walls[""].layers[1].0;
             settled(&mut s.paper, "", last - 1);
             assert_eq!(s.paper.walls[""].layers.len(), 2, "a stale timer drops nothing");

@@ -23,6 +23,7 @@ impl Course {
     fn rate(self, since: f64) -> f64 { (1.0 - (since / self.settle).clamp(0.0, 1.0)).powf(self.curve - 1.0) }
 }
 
+#[derive(Clone)]
 pub struct Clip(Arc<Player>, Arc<AtomicBool>);
 
 impl Clip {
@@ -44,9 +45,14 @@ impl Clip {
 
 fn faded(volume: f32, through: f64) -> f32 { volume * (1.0 - through.clamp(0.0, 1.0)).powi(2) as f32 }
 
+fn slowed(since: Option<f64>, passed: f64, shown: f64, slow: f64) -> Option<f64> {
+    since.map(|s| s + passed).or((shown >= slow).then_some(0.0))
+}
+
 fn watch(player: &Weak<Player>, landed: &AtomicBool, still: Option<Still>, volume: f32, failed: impl FnOnce()) {
-    let (mut began, mut rounds, mut last) = (None::<Instant>, 0.0, 0.0);
+    let (mut slowing, mut tick, mut rounds, mut last) = (None, Instant::now(), 0.0, 0.0);
     while let Some(p) = player.upgrade() {
+        let passed = std::mem::replace(&mut tick, Instant::now()).elapsed().as_secs_f64();
         match (p.state(), still) {
             (PlayerState::Failed(_), _) => return failed(),
             (PlayerState::Playing, None) => return,
@@ -57,15 +63,15 @@ fn watch(player: &Weak<Player>, landed: &AtomicBool, still: Option<Still>, volum
                 if now + long / 2.0 < last { rounds += 1.0 }
                 last = now;
                 let shown = now + rounds * long;
-                if shown >= course.slow { began.get_or_insert_with(Instant::now); }
-                let since = began.map_or(0.0, |from| from.elapsed().as_secs_f64());
+                slowing = slowed(slowing, passed, shown, course.slow);
+                let since = slowing.unwrap_or(0.0);
                 if since >= course.settle || shown >= course.end + p.frame_duration().unwrap_or(FRAME) / 2.0 {
                     landed.store(true, Relaxed);
                     p.pause();
                     return p.seek(still.at + INTO_THE_FRAME);
                 }
                 p.set_rate(course.rate(since) as f32);
-                if began.is_some() { p.set_volume(faded(volume, since / course.settle)) }
+                if slowing.is_some() { p.set_volume(faded(volume, since / course.settle)) }
             }
             _ => {}
         }
@@ -89,6 +95,13 @@ impl<S> From<Video> for Node<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_spent_paused_is_not_part_of_the_slow_down() {
+        assert_eq!(slowed(None, 0.5, 1.0, 2.0), None);
+        assert_eq!(slowed(None, 0.5, 2.0, 2.0), Some(0.0));
+        assert_eq!(slowed(Some(0.3), 0.25, 2.1, 2.0), Some(0.55));
+    }
 
     #[test]
     fn a_video_slows_down_onto_its_still() {

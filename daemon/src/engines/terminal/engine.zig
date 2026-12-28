@@ -215,7 +215,6 @@ pub const InkHook = struct {
 	run: *const fn (ctx: *anyopaque, luma: f64) void,
 };
 
-/// Linear-light luminance of the top `rows` of a grid (3 words per cell), the rule wallpaper ink uses
 /// for the bar band. A glyph covers about a third of its cell.
 pub fn topLuma(cells: []const u32, cols: usize, rows: usize, bg: u32) f64 {
 	if (cols == 0 or rows == 0) return -1;

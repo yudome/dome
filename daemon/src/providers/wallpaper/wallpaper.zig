@@ -22,7 +22,6 @@ const grid = @import("../../engines/terminal/grid.zig");
 pub const plugin_prefix = "plugin:";
 
 /// The picture of a terminal wallpaper's last stop, saved by the shell's presenter and drawn by
-/// the shell under the live grid, so a new session shows it before the shell is up.
 pub fn stillPath(io: Io, allocator: Allocator, id: []const u8) ![]u8 {
 	return std.fmt.allocPrint(allocator, "{s}/scene-{s}.png", .{ pathmod.cacheDir(io, allocator), id });
 }

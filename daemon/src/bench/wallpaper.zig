@@ -5,8 +5,6 @@ const Io = std.Io;
 
 const sizes = [_][2]c_int{ .{ 1920, 1080 }, .{ 2560, 1440 }, .{ 3840, 2160 } };
 
-/// `yudae bench wallpaper <file>...`: image decode time per output size, and how long the still
-/// pick of a video takes.
 pub fn run(io: Io, args: []const []const u8) !void {
 	if (args.len < 2) {
 		std.debug.print("usage: yudae bench wallpaper <image|video>...\n", .{});

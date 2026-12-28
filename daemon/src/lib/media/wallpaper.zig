@@ -8,7 +8,6 @@ pub fn isVideo(path: [*:0]const u8) bool {
 	return wr_is_video(path) != 0;
 }
 
-/// Decodes once the way a wallpaper is read for an output of `w`x`h`; returns the decoded size.
 pub fn decodeOnce(path: [*:0]const u8, w: c_int, h: c_int) ?[2]c_int {
 	const decoded = image.decodeSized(std.heap.smp_allocator, std.mem.span(path), @intCast(@max(w, 0)), @intCast(@max(h, 0))) catch return null;
 	defer decoded.deinit(std.heap.smp_allocator);
@@ -20,7 +19,6 @@ fn linear(channel: u8) f64 {
 	return if (c <= 0.04045) c / 12.92 else std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
 }
 
-/// Mean brightness of the top `rows` of an RGBA picture `width` dots wide.
 fn lumaOf(rgba: []const u8, width: usize, rows: usize) ?f64 {
 	const count = width * rows;
 	if (count == 0 or rgba.len < count * 4) return null;
@@ -32,12 +30,10 @@ fn lumaOf(rgba: []const u8, width: usize, rows: usize) ?f64 {
 	return sum / @as(f64, @floatFromInt(count));
 }
 
-/// Whether black ink reads better than white on a band this bright.
 pub fn isBlack(luma: f64) bool {
 	return (luma + 0.05) / 0.05 >= 1.05 / (luma + 0.05);
 }
 
-/// Rows of an output `height` dots high that lie under a bar of `band` logical pixels.
 fn bandRows(band: u32, scale120: u32, height: u32) u32 {
 	return @intCast(@min((@as(u64, band) * scale120 + 119) / 120, height));
 }
@@ -49,7 +45,6 @@ extern fn wr_decode_at(path: [*:0]const u8, seconds: f64, out: *Picture) c_int;
 extern fn wr_cover_scale(img: *const Picture, w: c_int, h: c_int, dst: [*]u8) c_int;
 extern fn wr_image_free(img: *Picture) void;
 
-/// Brightness under the bar of `path` as it covers a `w`x`h` output; a video is read at `seconds`.
 pub fn barLuma(allocator: std.mem.Allocator, path: [*:0]const u8, seconds: f64, w: u32, h: u32, band: u32, scale120: u32) ?f64 {
 	const rows = bandRows(band, scale120, h);
 	if (rows == 0 or w == 0) return null;
@@ -65,7 +60,6 @@ pub fn barLuma(allocator: std.mem.Allocator, path: [*:0]const u8, seconds: f64, 
 
 extern fn wr_thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) c_int;
 
-/// Writes a JPEG of `path` (a video frame at `seconds`) that fits in `px` x `px`.
 pub fn thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) bool {
 	return wr_thumb(path, seconds, px, quality, dest) == 0;
 }
@@ -76,7 +70,6 @@ pub const Pick = extern struct { frame: f64, settle_ms: c_int, curve: f32, frame
 extern fn wr_pick_index(stats: [*]const FrameStats, n: c_int, fps: f64, settle_ms: *c_int, curve: *f32) c_int;
 extern fn wr_analyze(path: [*:0]const u8, out: *Pick) c_int;
 
-/// Decodes the whole video at 160x90 and picks the frame it should settle on.
 pub fn analyse(path: [*:0]const u8) ?Pick {
 	var out: Pick = undefined;
 	if (wr_analyze(path, &out) != 0) return null;
@@ -107,7 +100,6 @@ extern fn wr_filmstrip(path: [*:0]const u8, n: c_int, px: c_int, prefix: [*:0]co
 
 pub const Strip = struct { count: usize, fps: f64, duration: f64 };
 
-/// Writes up to `times.len` keyframe thumbnails as `<prefix>NN.jpg`, seeking only to keyframes.
 pub fn filmstrip(path: [*:0]const u8, px: c_int, prefix: [*:0]const u8, times: []f64) ?Strip {
 	var fps: f64 = 0;
 	var duration: f64 = 0;
