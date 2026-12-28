@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import root, target_bin
@@ -233,51 +234,57 @@ def check_wallpaper(plugin_dir, data):
     return None
 
 
+def check_plugin(repo, plugin_dir, daemon):
+    name = plugin_dir.name
+    data, why = manifest(repo, daemon, plugin_dir)
+    if not data:
+        return None, f"{name}: {why}"
+    have = hyprland_version()
+    req = data.get("requires", {}).get("hyprland") if isinstance(data.get("requires"), dict) else None
+    if req:
+        operator, want = constraint(req)
+        if operator is None:
+            return None, f"{name}: {want}"
+        if have != "" and not satisfies(parse_version(have), operator, want):
+            return None, f"{name}: hyprland {have} does not satisfy {req}"
+    bad = source_only(plugin_dir)
+    if bad:
+        return None, f"{name}: {bad}"
+    kind = data.get("kind")
+    if kind == "wallpaper":
+        bad = check_wallpaper(plugin_dir, data)
+        if bad:
+            return None, f"{name}: {bad}"
+        return f"ok {name} ({kind}, terminal)", None
+    elif kind == "hypr" and have == "":
+        return f"skip {name} (hyprland missing)", None
+    else:
+        out, build_why = run_build(plugin_dir, data)
+        if not out:
+            return None, f"{name}: {build_why}"
+        if kind == "theme":
+            bad = check_theme(repo, plugin_dir, data, out)
+        elif kind == "hypr":
+            bad = check_hypr(plugin_dir, data)
+        elif kind == "zsh":
+            bad = check_zsh(data, out)
+        shutil.rmtree(out, ignore_errors=True)
+        if bad:
+            return None, f"{name}: {bad}"
+        return f"ok {name} ({kind})", None
+
+
 def check(repo, root_dir, daemon):
     if not root_dir.is_dir():
         return "missing " + str(root_dir)
-    count = 0
-    for plugin_dir in sorted([p for p in root_dir.iterdir() if p.is_dir() and not p.name.startswith(".")]):
-        count += 1
-        name = plugin_dir.name
-        data, why = manifest(repo, daemon, plugin_dir)
-        if not data:
-            return f"{name}: {why}"
-        have = hyprland_version()
-        req = data.get("requires", {}).get("hyprland") if isinstance(data.get("requires"), dict) else None
-        if req:
-            operator, want = constraint(req)
-            if operator is None:
-                return f"{name}: {want}"
-            if have != "" and not satisfies(parse_version(have), operator, want):
-                return f"{name}: hyprland {have} does not satisfy {req}"
-        bad = source_only(plugin_dir)
-        if bad:
-            return f"{name}: {bad}"
-        kind = data.get("kind")
-        if kind == "wallpaper":
-            bad = check_wallpaper(plugin_dir, data)
-            if bad:
-                return f"{name}: {bad}"
-            print(f"ok {name} ({kind}, terminal)")
-        elif kind == "hypr" and have == "":
-            print(f"skip {name} (hyprland missing)")
-            print(f"ok {name} ({kind})")
-        else:
-            out, build_why = run_build(plugin_dir, data)
-            if not out:
-                return f"{name}: {build_why}"
-            if kind == "theme":
-                bad = check_theme(repo, plugin_dir, data, out)
-            elif kind == "hypr":
-                bad = check_hypr(plugin_dir, data)
-            elif kind == "zsh":
-                bad = check_zsh(data, out)
-            shutil.rmtree(out, ignore_errors=True)
-            if bad:
-                return f"{name}: {bad}"
-            print(f"ok {name} ({kind})")
-    print(f"{root_dir.name}: {count} checked")
+    hyprland_version()
+    plugins = sorted(p for p in root_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
+    with ThreadPoolExecutor(3) as pool:
+        for line, why in pool.map(lambda p: check_plugin(repo, p, daemon), plugins):
+            if why:
+                return why
+            print(line)
+    print(f"{root_dir.name}: {len(plugins)} checked")
     return None
 
 
