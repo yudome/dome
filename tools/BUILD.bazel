@@ -126,7 +126,10 @@ py_test(
     srcs = ["desktop_gate_test.py"] + _COMMON,
     main = "desktop_gate_test.py",
     imports = ["tools"],
-    data = ["//desktop/check:gate"],
+    data = [
+        "//desktop:gate_files",
+        "//desktop/check:gate",
+    ],
 )
 
 py_test(

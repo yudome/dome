@@ -57,3 +57,8 @@ rust_test(
     data = [":" + name for name in ["seeded-askew", "seeded-blame", "seeded-busy", "seeded-calm", "seeded-heavy", "seeded-slow"]] + glob(["tests/**"]),
     compile_data = glob(["tests/**"]),
 )
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

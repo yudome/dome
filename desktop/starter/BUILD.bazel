@@ -30,3 +30,8 @@ rust_test(
     ],
     compile_data = _COMPILE,
 )
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

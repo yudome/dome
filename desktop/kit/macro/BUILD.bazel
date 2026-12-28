@@ -12,3 +12,8 @@ rust_proc_macro(
     crate_features = crate_data().get("crate_features", []),
     deps = all_crate_deps(normal = True),
 )
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

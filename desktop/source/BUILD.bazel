@@ -30,3 +30,8 @@ rust_test(
     aliases = aliases(),
     deps = [":source"] + all_crate_deps(normal = True, normal_dev = True),
 )
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

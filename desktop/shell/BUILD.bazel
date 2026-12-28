@@ -50,3 +50,8 @@ rust_test(
     data = glob(["assets/**"]),
     rustc_env = {"CARGO_MANIFEST_DIR": package_name()},
 )
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

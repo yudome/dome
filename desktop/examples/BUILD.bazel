@@ -29,3 +29,8 @@ rust_library(
     )
     for name in ['dock', 'edges', 'gallery', 'live', 'night', 'panel', 'surfaces', 'tiny-daemon']
 ]
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

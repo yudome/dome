@@ -60,3 +60,8 @@ rust_test(
     )
     for name in ["free", "launch", "lock", "moves", "primitives", "shell", "turned", "widgets"]
 ]
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)

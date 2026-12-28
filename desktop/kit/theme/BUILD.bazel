@@ -24,3 +24,8 @@ rust_test(
     deps = all_crate_deps(normal = True, normal_dev = True),
     compile_data = ["//desktop/kit:theme.toml"],
 )
+
+filegroup(
+    name = "gate_files",
+    srcs = glob(["**"]),
+)
