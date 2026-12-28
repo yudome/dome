@@ -8,6 +8,9 @@ const catalog = @import("catalog.zig");
 /// Snapshots are full renders, so a burst of provider events only needs one of them: the last
 /// one wins. Everything queued behind a render collapses into the next pass.
 const publish_gap_ms: i64 = 16;
+const trim_after_ms: i64 = 30_000;
+
+extern fn malloc_trim(padding: usize) c_int;
 
 pub const Io = std.Io;
 pub const Allocator = std.mem.Allocator;
@@ -80,6 +83,8 @@ pub const Hub = struct {
 	gap_mutex: std.Io.Mutex = .init,
 	dirty: std.atomic.Value(bool) = .init(false),
 	last_publish_ms: std.atomic.Value(i64) = .init(0),
+	work_ms: std.atomic.Value(i64) = .init(0),
+	trimmed: std.atomic.Value(bool) = .init(true),
 	last_body: std.ArrayList(u8) = .empty,
 	scratch: std.ArrayList(u8) = .empty,
 	last_spans: []Span = &.{},
@@ -115,8 +120,30 @@ pub const Hub = struct {
 		return null;
 	}
 
+	pub fn noteWork(self: *Hub) void {
+		self.noteWorkAt(fmt.nowMs(self.io));
+	}
+
+	fn noteWorkAt(self: *Hub, now: i64) void {
+		self.work_ms.store(now, .monotonic);
+		self.trimmed.store(false, .release);
+	}
+
+	fn trimDue(self: *Hub, now: i64) bool {
+		if (self.trimmed.load(.acquire)) return false;
+		if (now - self.work_ms.load(.monotonic) < trim_after_ms) return false;
+		return !self.trimmed.swap(true, .acq_rel);
+	}
+
+	pub fn trimIfIdle(self: *Hub) bool {
+		if (!self.trimDue(fmt.nowMs(self.io))) return false;
+		_ = malloc_trim(0);
+		return true;
+	}
+
 	/// Hands each `{key: body}` field of a command to the provider with that key.
 	pub fn command(self: *Hub, value: json.Value) void {
+		self.noteWork();
 		if (value != .object) return;
 		var it = value.object.iterator();
 		while (it.next()) |entry| {
@@ -127,6 +154,7 @@ pub const Hub = struct {
 
 	/// Null when `target` answers `method` as a command; the caller then sends `asCommand`.
 	pub fn call(self: *Hub, target: []const u8, method: []const u8, args: json.Value, allocator: Allocator) !?[]u8 {
+		self.noteWork();
 		const provider = self.find(target) orelse return null;
 		const run = provider.call orelse return null;
 		if (!listed(provider.catalog_calls, method) and listed(provider.catalog_commands, method)) return null;
@@ -190,6 +218,7 @@ pub const Hub = struct {
 	}
 
 	pub fn base(self: *Hub, allocator: Allocator) ![]u8 {
+		self.noteWork();
 		self.publish_mutex.lockUncancelable(self.io);
 		defer self.publish_mutex.unlock(self.io);
 
@@ -198,6 +227,7 @@ pub const Hub = struct {
 	}
 
 	pub fn syncSnapshot(self: *Hub, allocator: Allocator) ![]u8 {
+		self.noteWork();
 		self.publish_mutex.lockUncancelable(self.io);
 		defer self.publish_mutex.unlock(self.io);
 
@@ -338,6 +368,17 @@ fn providerBody(body: []const u8) []const u8 {
 	while (i < body.len and std.ascii.isDigit(body[i])) i += 1;
 
 	return body[i..];
+}
+
+test "trim waits for idle and runs once until new work" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	hub.noteWorkAt(1000);
+	try std.testing.expect(!hub.trimDue(30_999));
+	try std.testing.expect(hub.trimDue(31_000));
+	try std.testing.expect(!hub.trimDue(100_000));
+	hub.noteWorkAt(120_000);
+	try std.testing.expect(!hub.trimDue(149_999));
+	try std.testing.expect(hub.trimDue(150_000));
 }
 
 test "providerBody drops the header and keeps the providers" {
