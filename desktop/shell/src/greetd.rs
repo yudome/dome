@@ -4,6 +4,22 @@ use zeroize::Zeroizing;
 
 const WAIT: Duration = Duration::from_secs(8);
 const LONGEST: usize = 1 << 20;
+const LOOK: Duration = Duration::from_millis(500);
+const SIGN: &str = "/run/dome/sign";
+const OUT: &str = "/run/dome/greet.sock";
+
+pub fn watched(say: impl Fn(String) + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        loop {
+            let now = std::fs::read_to_string(SIGN).unwrap_or_default();
+            if !now.is_empty() || now != last { say(now.clone()); last = now }
+            std::thread::sleep(LOOK);
+        }
+    });
+}
+
+pub fn disconnect() { if let Err(why) = UnixStream::connect(OUT) { eprintln!("disconnect: {why}") } }
 
 pub enum Said { Wrong, Trouble(String) }
 

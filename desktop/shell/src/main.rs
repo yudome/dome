@@ -22,6 +22,7 @@ mod panel;
 mod power;
 mod rows;
 mod sound;
+mod sign;
 mod speech;
 mod switcher;
 mod tail;
@@ -58,6 +59,8 @@ impl Dome {
 
     fn greeter(remote: Remote<Self>) -> Self {
         remote.change(lock::greet);
+        let far = remote.clone();
+        greetd::watched(move |who| far.change(move |s: &mut Self, act: &mut Act| { s.live.data.remote.sign = who; sign::changed(s, act) }));
         let link = Source::Fake(Fake::new(Data::default())).open(|_| {});
         Self::with(remote, link)
     }
@@ -88,6 +91,7 @@ impl Dome {
         wall::changed(self, act);
         lock::changed(self, act);
         speech::changed(self, act);
+        sign::changed(self, act);
         thumb::changed(self, act);
         lupa::changed(self, act);
         corner::changed(self, act);
@@ -131,7 +135,7 @@ fn mood(name: &str) -> Mood {
 }
 
 fn shell() -> Shell<Dome> {
-    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).overlay(&speech::SPEECH).overlay(&vmnotice::VM).overlay(&thumb::THUMB).overlay(&lupa::LUPA).overlay(&lupa::GUIDE).overlay(&corner::CORNERS).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
+    Shell::new("dome-shell", Dome::new).theme(&THEMES[0]).text_edges(Edges::Colored).bar(&bar::BAR).popup(&system::CPU).popup(&system::MEMORY).popup(&sound::VOLUME).popup(&sound::LEVEL).popup(&media::MEDIA).popup(&power::POWER).popup(&calendar::CALENDAR).popup(&weather::WEATHER).popup(&notes::NOTES).popup(&notes::TOAST).popup(&github::GITHUB).popup(&net::NETWORK).popup(&tail::TAILSCALE).popup(&agent::AGENT).popup(&tray::MENU).overlay(&leave::LEAVE).overlay(&launcher::LAUNCH).overlay(&switcher::SWITCH).overlay(&wall::WALL).overlay(&speech::SPEECH).overlay(&sign::SIGN).overlay(&sign::COVER).overlay(&vmnotice::VM).overlay(&thumb::THUMB).overlay(&lupa::LUPA).overlay(&lupa::GUIDE).overlay(&corner::CORNERS).lock(&lock::LOCK).on_lock(lock::news).on_call(|s, name, act| match name {
         "lock" => { lock::lock(s, false, act); Ok(()) }
         "bareBar" => { s.bare(); Ok(()) }
         "killPopups" => { act.close_all(); Ok(()) }
@@ -156,7 +160,7 @@ fn shell() -> Shell<Dome> {
 
 fn running(s: &Dome) -> bool { !s.live.data.network.speed.stage.is_empty() }
 
-fn greeter() -> Shell<Dome> { Shell::new("dome-greeter", Dome::greeter).theme(&THEMES[0]).text_edges(Edges::Colored).overlay(&lock::GREETER) }
+fn greeter() -> Shell<Dome> { Shell::new("dome-greeter", Dome::greeter).theme(&THEMES[0]).text_edges(Edges::Colored).overlay(&lock::GREETER).overlay(&sign::SIGN) }
 
 fn main() {
     let mut words = std::env::args().skip(1).peekable();

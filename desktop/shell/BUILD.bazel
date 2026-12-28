@@ -1,0 +1,61 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@crates//dome-shell:data.bzl", "aliases", "all_crate_deps", "crate_data")
+load("@rules_rs//rs:rust_test.bzl", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+cc_library(
+    name = "film",
+    srcs = select({
+        "@platforms//os:linux": [
+            "src/film.c",
+            "//daemon:src/c/video.c",
+        ],
+        "//conditions:default": ["src/still.c"],
+    }),
+    hdrs = ["//daemon:src/c/video.h"],
+    copts = ["-Idaemon/src/c", "-std=gnu11"],
+    deps = ["@sys//:headers"],
+    linkopts = select({
+        "@platforms//os:linux": [
+            "-lavformat",
+            "-lavcodec",
+            "-lavutil",
+            "-lswscale",
+            "-lEGL",
+            "-lGLESv2",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+rust_binary(
+    name = "shell",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/main.rs",
+    binary_name = "dome-shell",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True) + [":film"],
+    compile_data = glob([
+        "assets/**",
+        "effects/**",
+        "src/fake.json",
+        "theme.toml",
+    ]) + ["//desktop/kit:theme_files"],
+    rustc_flags = ["-Lnative=/usr/lib"],
+)
+
+rust_test(
+    name = "test",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/main.rs",
+    edition = "2024",
+    aliases = aliases(),
+    crate_features = crate_data().get("crate_features", []),
+    deps = all_crate_deps(normal = True, normal_dev = True) + [":film"],
+    compile_data = glob(["assets/**", "effects/**", "src/fake.json", "theme.toml"]) + ["//desktop/kit:theme_files"],
+    rustc_flags = ["-Lnative=/usr/lib"],
+)

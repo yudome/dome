@@ -2,7 +2,7 @@ use source::{Fake, Parts};
 use std::collections::BTreeMap;
 
 source::data! {
-    pub parts Data { settings: Settings => complete, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, lockscreen: Lockscreen, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze>, speech: Speech, screenshot: Screenshot, input: Pointing, plugins: Plugins }
+    pub parts Data { settings: Settings => complete, screen: Edges, bar: BarLayout, ink: Ink, workspaces: Workspaces, tray: Vec<TrayItem>, calendar: Calendar, github: Github, notifications: Notifications, tailscale: Tailscale, weather: Weather, system: System, network: Network, audio: Audio, media: Media, windows: Windows, wallpaper: Wallpaper, lockscreen: Lockscreen, remote: Afar, launcher: Launcher, lupa: Lupa, opencode: Harness, codex: Codex, subscriptions: Plans, agent_name = "agentName": String, gaze: Option<Gaze>, speech: Speech, screenshot: Screenshot, input: Pointing, plugins: Plugins }
     pub struct Settings {
         font_family: String, font_size: f32, icon_size: f32, surface: String, foreground: String, dim: String,
         spacing: f32, gaps_out: f32, bar_inset: f32, bar_padding: f32, bar_stat_spacing: f32, bar_hit_padding: f32, bar_floating: bool, bar_fullscreen_slide: bool, bar_fade_ms: f32, bar_slide_ms: f32,
@@ -47,6 +47,7 @@ source::data! {
         icon_output: String, icon_play: String, icon_pause: String, icon_prev: String, icon_next: String, icon_awake_off: String, icon_awake_auto: String, icon_awake_on: String,
     }
     pub struct Wallpaper { plugin: Option<Scene> }
+    pub struct Afar { sign: String, cover: String }
     pub struct Lockscreen { locked: bool, idle: bool, profile: Option<Profile> }
     pub struct Profile { lock: Backdrop, greeter: Backdrop, users: Vec<Person>, sessions: Vec<Session> }
     pub struct Backdrop { source: String, video: bool, #[serde(rename = "loop")] again: bool, still: f64, settle_ms: f64, curve: f64, first: String, rest: String, grid: String, live: bool }
@@ -203,7 +204,7 @@ fn answers(data: Data) -> Fake<Data> {
                 if let Some(id) = body["dismiss"].as_i64() { d.notifications.list.retain(|n| n.id != id) }
             }
             "tailscale" => if body["down"] == true { d.tailscale.state = "stopped".into() } else if body["up"] == true { d.tailscale.state = "running".into() },
-            "" | "speech" | "tray" | "lockscreen" | "screenshot" | "lupa" | "apps" | "opencode" | "windows" => {}
+            "" | "speech" | "tray" | "lockscreen" | "remote" | "screenshot" | "lupa" | "apps" | "opencode" | "windows" => {}
             _ => return Err(format!("nothing answers {what}")),
         }
         Ok(source::json!(null))

@@ -12,6 +12,13 @@ hl.layer_rule({
     no_anim = true,
 })
 
+hl.layer_rule({
+    name  = "remote-sign-over-the-lock",
+    match = { namespace = "^remote-(sign|cover)$" },
+
+    above_lock = 2,
+})
+
 hl.window_rule({
     name  = "fix-xwayland-drags",
     match = {
