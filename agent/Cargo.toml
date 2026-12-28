@@ -9,6 +9,7 @@ license = "MIT"
 
 [workspace.dependencies]
 yudae-client = { path = "crates/client" }
+dome-agent = { path = "crates/agent" }
 dome-core = { path = "crates/core" }
 dome-llm = { path = "crates/llm" }
 dome-memory = { path = "crates/memory" }
@@ -17,7 +18,6 @@ dome-eyes = { path = "crates/eyes" }
 dome-hand = { path = "crates/hand" }
 anyhow = "1"
 futures = "0.3"
-inventory = "0.3"
 libc = "0.2"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

@@ -1,4 +1,5 @@
-use dome_core::{Ctx, Front, Out, Result, Tool, agent::DENIED, register, serde_json::{Value, json}};
+use dome_agent::DENIED;
+use dome_core::{Ctx, Front, Out, Result, Tool, register, serde_json::{Value, json}};
 use schemars::JsonSchema;
 use serde::Deserialize;
 

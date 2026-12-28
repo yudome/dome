@@ -1,5 +1,6 @@
 use crate::ids;
-use dome_core::{agent::DENIED, Ctx, DynTool, Input, Out, Result, Run, Spec, Tier};
+use dome_agent::DENIED;
+use dome_core::{Ctx, DynTool, Input, Out, Result, Run, Spec, Tier};
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};

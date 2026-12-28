@@ -8,7 +8,8 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 
 | Part | What it is |
 |---|---|
-| `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`, and the agent loop |
+| `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`. The app and `dome-remote` link it, so it stays small |
+| `crates/agent` | the agent loop, the `more` tool and the script tool with its JavaScript engine |
 | `crates/llm` | `Model` over [genai]: a profile per provider (OpenAI, a ChatGPT plan, Anthropic, Gemini, OpenRouter, compatible, llama), retries, keys, the local `llama-server`, checked JSON for models without tool calls, and the choice between models; `agentd models` lists the models on your key and whether thinking can be off. `agentd login` signs in to ChatGPT so `provider = "chatgpt"` uses that plan instead of a key, `agentd logout` ends it; the sign-in is kept in `credentials/chatgpt.json` under the data folder |
 | `crates/client` | `yudae-client`, the one way to talk to yudaemond |
 | `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate choose show`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |

@@ -1,4 +1,5 @@
-use crate::{Call, Ctx, DynTool, Each, Out, Result, Run, Spec, Tier, agent::{DENIED, FINISH, SAY}};
+use crate::{DENIED, FINISH, SAY};
+use dome_core::{Call, Ctx, DynTool, Each, Out, Result, Run, Spec, Tier};
 use futures::future::BoxFuture;
 use psychoscript::{Clock, HostError, HostFunction, HostValue, Limits, Outcome, ProgramOptions, RunOutcome, Runtime, Translate, TranslatePromises, to_bytes};
 use serde_json::{Value, json};

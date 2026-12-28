@@ -1,5 +1,6 @@
 use crate::{daemon::{Done, perform}, files::full, risk::{Said, said as asked, words}};
-use dome_core::{Act, agent::DENIED, Ctx, DynTool, Result, Run, Spec, Tier};
+use dome_agent::DENIED;
+use dome_core::{Act, Ctx, DynTool, Result, Run, Spec, Tier};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};

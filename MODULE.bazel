@@ -81,11 +81,5 @@ use_repo(crate, "agent_crates")
 crate.annotation(
     crate = "ort",
     repositories = ["agent_crates"],
-    crate_features = ["load-dynamic", "ndarray", "cuda", "std"],
-)
-
-crate.annotation(
-    crate = "ndarray",
-    repositories = ["agent_crates"],
-    crate_features = ["default"],
+    crate_features = ["load-dynamic", "cuda", "std"],
 )

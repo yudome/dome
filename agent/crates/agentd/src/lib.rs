@@ -6,6 +6,7 @@ pub mod recall;
 pub mod spend;
 pub mod ui;
 
+use dome_agent::{Agent, Done};
 use dome_core::*;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
@@ -227,7 +228,7 @@ impl Daemon {
         let (focus, quiet) = (d.args["action"] == direct::FOCUS, !d.reply.is_empty());
         let (text, end) = match self.agent.call(cx, d.tool, d.args).await {
             _ if cx.stopped() => (String::new(), End::Cancelled),
-            Ok(o) if o.text == agent::DENIED => (agent::REFUSED.into(), End::Refused),
+            Ok(o) if o.text == dome_agent::DENIED => (dome_agent::REFUSED.into(), End::Refused),
             Ok(o) if focus && !o.verified => return None,
             Err(_) if focus => return None,
             Ok(o) => (if d.reply.is_empty() { o.text } else { d.reply }, End::Completed),

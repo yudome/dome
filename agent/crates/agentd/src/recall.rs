@@ -1,5 +1,6 @@
 use crate::{Daemon, Hist};
-use dome_core::{agent::{DENIED, REFUSED}, *};
+use dome_agent::{DENIED, Done, REFUSED, code};
+use dome_core::*;
 use dome_memory::{Find, Record, learn::{Known, Step, clear, told, words}, now_ms};
 use serde_json::json;
 
@@ -184,7 +185,7 @@ impl Daemon {
             v.push(Msg::User(asked.into()));
             v.push(Msg::Assistant(Turn { text: if note.is_empty() { "(cancelled by the user)".into() } else { note.into() }, ..Default::default() }));
         }
-        let text = agent::shown(&text).to_string();
+        let text = dome_agent::shown(&text).to_string();
         cx.emit(Event::Reply { text: text.clone(), done: true, at: None });
         Done { text, end, usage: Usage::default() }
     }

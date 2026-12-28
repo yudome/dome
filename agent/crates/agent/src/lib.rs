@@ -1,4 +1,9 @@
-use crate::{code::{self, Code}, more::{More, real}, Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
+pub mod code;
+pub mod more;
+
+use code::Code;
+use more::{More, real};
+use dome_core::{Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
 use futures::future::join_all;
 use std::sync::Arc;
 
@@ -104,14 +109,14 @@ impl Agent {
         let ask_for = async |lead: &str| -> Option<(String, f64)> { tokio::select! { biased; _ = cx.cancelled() => None, g = model.guess(q.sys, &text, lead) => g.ok()? } };
         if (q.typing)(cx) && let Some((words, sure)) = ask_for(q.text).await {
             let call = (q.write)(cx, ask, &words, sure);
-            crate::trace("quick", clock, || serde_json::json!({"label": format!("type {words}"), "sure": sure, "used": call.is_some()}));
+            dome_core::trace("quick", clock, || serde_json::json!({"label": format!("type {words}"), "sure": sure, "used": call.is_some()}));
             if let Some(c) = call { return Some(Turn { calls: vec![Call { id: format!("quick{}", hist.len()), ..c }], ..Default::default() }) }
         }
         let clock = std::time::Instant::now();
         let (label, sure) = ask_for(q.lead).await?;
         let next = (q.pick)(cx, ask, &label, sure);
         if let Some(Next::End) = next {
-            crate::trace("quick", clock, || serde_json::json!({"label": label, "sure": sure, "used": true}));
+            dome_core::trace("quick", clock, || serde_json::json!({"label": label, "sure": sure, "used": true}));
             return Some(Turn { text: DONE.into(), ..Default::default() })
         }
         let call = match next {
@@ -124,7 +129,7 @@ impl Agent {
         };
         let before = hist.iter().rev().find_map(|m| match m { Msg::Assistant(t) => t.calls.last(), _ => None });
         let call = call.filter(|c| before.is_none_or(|b| b.name != c.name || b.args != c.args));
-        crate::trace("quick", clock, || serde_json::json!({"label": label, "sure": sure, "used": call.is_some(), "text": text}));
+        dome_core::trace("quick", clock, || serde_json::json!({"label": label, "sure": sure, "used": call.is_some(), "text": text}));
         let c = call?;
         Some(Turn { calls: vec![Call { id: format!("quick{}", hist.len()), ..c }], ..Default::default() })
     }
@@ -137,7 +142,7 @@ impl Agent {
     }
 
     pub fn coded(mut self, rare: &[(&str, &str)]) -> Self {
-        let code = Code::new(self.tools.iter().map(|t| t.spec()).filter(|s| s.name != crate::more::NAME).collect(), rare);
+        let code = Code::new(self.tools.iter().map(|t| t.spec()).filter(|s| s.name != more::NAME).collect(), rare);
         self.code = Some(vec![code.spec()]);
         self.tools.push(Arc::new(code));
         self
@@ -206,20 +211,20 @@ impl Agent {
                     cx.emit(Event::State { s: State::Idle });
                     return Ok(Done { text: String::new(), end: End::Cancelled, usage });
                 }
-                Some(Err(e)) if Fault::of(&e).is_some_and(|f| f.kind == crate::Kind::TooLong) && room > 2000 => {
+                Some(Err(e)) if Fault::of(&e).is_some_and(|f| f.kind == dome_core::Kind::TooLong) && room > 2000 => {
                     room = room.min(hist.iter().map(size).sum()) / 2;
                     continue;
                 }
                 Some(Err(e)) => {
                     note(hist, "(no answer)");
-                    let mut f = Fault::of(&e).cloned().unwrap_or_else(|| Fault::new(crate::Kind::Outage, e.to_string()));
+                    let mut f = Fault::of(&e).cloned().unwrap_or_else(|| Fault::new(dome_core::Kind::Outage, e.to_string()));
                     f.usage += usage;
                     return Err(f.into());
                 }
                 Some(Ok(t)) => t,
             };
             usage += turn.usage;
-            if thought { crate::trace("model", clock, || serde_json::json!({"in": turn.usage.input, "out": turn.usage.output, "cached": turn.usage.cached, "thought": turn.reasoning.as_deref().map_or(0, str::len), "calls": turn.calls.iter().map(|c| &c.name).collect::<Vec<_>>()})); }
+            if thought { dome_core::trace("model", clock, || serde_json::json!({"in": turn.usage.input, "out": turn.usage.output, "cached": turn.usage.cached, "thought": turn.reasoning.as_deref().map_or(0, str::len), "calls": turn.calls.iter().map(|c| &c.name).collect::<Vec<_>>()})); }
             let (held, most) = (hist.iter().map(size).sum::<usize>(), model.context() as u64);
             let used = turn.usage.input + turn.usage.output;
             if turn.stop == Halt::Cut && used * 10 >= most * 9 && room > 2000 { room = room.min(held) / 2; continue }
@@ -299,7 +304,7 @@ impl Agent {
                 let many = self.tools.iter().find(|t| t.name() == group[0].name).and_then(|t| t.each(&group[0].args, cx, &one));
                 let clock = std::time::Instant::now();
                 let r = match many { Some(run) => run.await, None => one(group[0].clone()).await };
-                if group[0].name == code::NAME { crate::trace("script", clock, || serde_json::json!({"code": group[0].args["code"], "ok": r.is_ok(), "out": r.as_ref().map_or_else(|e| e.to_string(), |o| o.text.clone()).chars().take(1200).collect::<String>()})) }
+                if group[0].name == code::NAME { dome_core::trace("script", clock, || serde_json::json!({"code": group[0].args["code"], "ok": r.is_ok(), "out": r.as_ref().map_or_else(|e| e.to_string(), |o| o.text.clone()).chars().take(1200).collect::<String>()})) }
                 broken = !r.as_ref().is_ok_and(|o| o.text != DENIED);
                 outs.push(r);
             }
@@ -330,7 +335,7 @@ impl Agent {
             if o.doubt { log.doubt = Some(format!("{name}: {}", o.text.lines().next().unwrap_or("").chars().take(300).collect::<String>())) } else if o.verified && ["verify", "wait"].contains(&name) { log.doubt = None }
         }
         let (denied, ms) = (out == DENIED, clock.elapsed().as_millis() as u64);
-        crate::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(1200).collect::<String>()}));
+        dome_core::trace("tool", clock, || serde_json::json!({"name": name, "args": args, "ok": ok, "chars": out.len(), "out": out.chars().take(1200).collect::<String>()}));
         if keep { cx.remember(name, &args, n, at, if denied { "denied" } else if verified { "verified" } else if ok { "sent" } else { "failed" }, &out, ms).await }
         cx.log.lock().unwrap().acts.push(Act { tool: name.into(), args, out, ok, verified, denied, reads, at, ms });
         r
@@ -402,7 +407,8 @@ impl Model for Scripted {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::*;
+    use dome_core::*;
+    use futures::future::BoxFuture;
     use schemars::JsonSchema;
     use serde::Deserialize;
     use std::sync::Mutex;
@@ -425,7 +431,7 @@ mod tests {
         fn say(&self) -> String { "Delete 3 files".into() }
         async fn run(self, _: Ctx) -> Result<Out> { Ok("deleted".into()) }
     }
-    crate::register!(Echo, Danger);
+    dome_core::register!(Echo, Danger);
 
     struct Answer(bool, Mutex<Vec<String>>);
     impl Confirm for Answer {
@@ -457,7 +463,7 @@ mod tests {
     async fn loop_runs_parallel_calls_then_answers() {
         let (cx, _, _d) = ctx(true);
         let mut rx = cx.s.events.subscribe();
-        let model = Arc::new(agent::Scripted(Mutex::new(vec![
+        let model = Arc::new(Scripted(Mutex::new(vec![
             Turn { calls: vec![call("1", "echo", serde_json::json!({"text":"a"})), call("2", "echo", serde_json::json!({"text":"b"}))], ..Default::default() },
             Turn { text: "both said".into(), ..Default::default() },
         ])));
@@ -479,12 +485,12 @@ mod tests {
             let mut tools = registry();
             struct Say;
             impl DynTool for Say {
-                fn spec(&self) -> Spec { Spec { name: agent::SAY.into(), desc: String::new(), schema: serde_json::json!({}) } }
+                fn spec(&self) -> Spec { Spec { name: SAY.into(), desc: String::new(), schema: serde_json::json!({}) } }
                 fn reads(&self, _: &serde_json::Value) -> bool { true }
                 fn prepare(&self, _: serde_json::Value, _: &Ctx) -> Result<(Tier, String, tool::Run)> { Ok((Tier::Auto, String::new(), Box::pin(async { Ok(Out::from("said")) }))) }
             }
             tools.push(Arc::new(Say));
-            let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), tools, "");
+            let a = Agent::new(Arc::new(Scripted(Mutex::new(turns))), tools, "");
             let d = a.run(&cx, &mut vec![], "go".into()).await.unwrap();
             let mut heard = String::new();
             while let Ok(e) = rx.try_recv() { if let Event::Reply { text, .. } = e { heard += &text } }
@@ -492,8 +498,8 @@ mod tests {
         }
         let act = || Turn { calls: vec![call("1", "echo", serde_json::json!({"text":"a"}))], ..Default::default() };
         let text = |t: &str| Turn { text: t.into(), ..Default::default() };
-        let say = Turn { calls: vec![call("2", agent::SAY, serde_json::json!({"text":"One is missing."}))], ..Default::default() };
-        let answer = Turn { calls: vec![call("3", agent::SAY, serde_json::json!({"text":"It is 4 pm."}))], ..Default::default() };
+        let say = Turn { calls: vec![call("2", SAY, serde_json::json!({"text":"One is missing."}))], ..Default::default() };
+        let answer = Turn { calls: vec![call("3", SAY, serde_json::json!({"text":"It is 4 pm."}))], ..Default::default() };
         let bad = || Turn { calls: vec![call("4", "absent", serde_json::json!({}))], ..Default::default() };
         let none = (String::new(), String::new());
         let both = |t: &str| (t.to_string(), t.to_string());
@@ -503,12 +509,12 @@ mod tests {
         assert_eq!(run(vec![text("It is 4 pm."), text("It is 4 pm.")]).await, both("I have no answer for that."), "text is never shown");
         assert_eq!(run(vec![act(), bad(), text("Done."), text("Done.")]).await, both("The last step did not work, so this may not be finished."));
         assert_eq!(run(vec![act(), say]).await, ("One is missing.".into(), "One is missing.".into()));
-        let report = Turn { calls: vec![call("5", agent::SAY, serde_json::json!({"text":"Done: I did it.", "about":"done_report"}))], ..Default::default() };
+        let report = Turn { calls: vec![call("5", SAY, serde_json::json!({"text":"Done: I did it.", "about":"done_report"}))], ..Default::default() };
         assert_eq!(run(vec![act(), report]).await, (String::new(), String::new()), "success is silent");
-        let bare = |t: &str| Turn { calls: vec![call("6", agent::SAY, serde_json::json!({"text":t}))], ..Default::default() };
+        let bare = |t: &str| Turn { calls: vec![call("6", SAY, serde_json::json!({"text":t}))], ..Default::default() };
         assert_eq!(run(vec![act(), bare("Done, but one could not be moved.")]).await, both("Done, but one could not be moved."), "a miss is never swallowed");
         assert_eq!(run(vec![act(), bare("It costs 4.")]).await, both("It costs 4."));
-        let asked = Turn { calls: vec![call("7", agent::SAY, serde_json::json!({"text":"Done, it costs 4.", "about":"asked_for"}))], ..Default::default() };
+        let asked = Turn { calls: vec![call("7", SAY, serde_json::json!({"text":"Done, it costs 4.", "about":"asked_for"}))], ..Default::default() };
         assert_eq!(run(vec![act(), asked]).await, both("Done, it costs 4."));
     }
 
@@ -519,7 +525,7 @@ mod tests {
             fn turn<'a>(&'a self, _: &'a str, _: &'a [Msg], specs: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
                 Box::pin(async move {
                     let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
-                    let c = if names == [agent::SAY] { call("2", agent::SAY, serde_json::json!({"text":"391"})) } else { call("1", agent::FINISH, serde_json::json!({})) };
+                    let c = if names == [SAY] { call("2", SAY, serde_json::json!({"text":"391"})) } else { call("1", FINISH, serde_json::json!({})) };
                     self.0.lock().unwrap().push(names);
                     Ok(Turn { calls: vec![c], ..Default::default() })
                 })
@@ -533,7 +539,7 @@ mod tests {
         }
         let (cx, _, _d) = ctx(true);
         let mut tools = registry();
-        tools.extend([Arc::new(Fake(agent::SAY, true)) as Arc<dyn DynTool>, Arc::new(Fake(agent::FINISH, false))]);
+        tools.extend([Arc::new(Fake(SAY, true)) as Arc<dyn DynTool>, Arc::new(Fake(FINISH, false))]);
         let model = Arc::new(Sly(Mutex::new(vec![])));
         let d = Agent::new(model.clone(), tools, "").run(&cx, &mut vec![], "What is 17 times 23?".into()).await.unwrap();
         assert_eq!((d.text.as_str(), model.0.lock().unwrap().len()), ("391", 2));
@@ -542,7 +548,7 @@ mod tests {
     #[tokio::test]
     async fn a_first_call_is_made_before_the_model_is_asked() {
         let (cx, _, _d) = ctx(true);
-        let model: Arc<dyn Model> = Arc::new(agent::Scripted(Mutex::new((0..2).map(|_| Turn { text: "done".into(), ..Default::default() }).collect())));
+        let model: Arc<dyn Model> = Arc::new(Scripted(Mutex::new((0..2).map(|_| Turn { text: "done".into(), ..Default::default() }).collect())));
         let (a, mut h) = (Agent::new(model.clone(), registry(), ""), vec![]);
         a.run_after(&model, &cx, &mut h, "go".into(), Some(call("first", "echo", serde_json::json!({"text":"seen"})))).await.unwrap();
         assert!(matches!(&h[..3], [Msg::User(_), Msg::Assistant(t), Msg::Tool { id, .. }] if t.calls[0].id == *id), "{h:?}");
@@ -570,7 +576,7 @@ mod tests {
         let (cx, _, _d) = ctx(true);
         let more = |args| Turn { calls: vec![call("1", "more", args)], ..Default::default() };
         let turns = vec![more(serde_json::json!({"tool":"echo"})), more(serde_json::json!({"tool":"echo","args":{"text":"hey"}})), Turn { text: "done".into(), ..Default::default() }];
-        let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), registry(), "").rare(&[("echo", "says it back"), ("absent", "x")]);
+        let a = Agent::new(Arc::new(Scripted(Mutex::new(turns))), registry(), "").rare(&[("echo", "says it back"), ("absent", "x")]);
         let shown: Vec<&str> = a.specs.iter().map(|s| s.name.as_str()).collect();
         assert!(!shown.contains(&"echo") && shown.contains(&"more") && a.has("echo"), "{shown:?}");
         assert!(!a.specs.last().unwrap().desc.contains("absent"));
@@ -592,7 +598,7 @@ mod tests {
     async fn the_same_failing_call_is_not_repeated_until_the_steps_run_out() {
         let (cx, _, _d) = ctx(true);
         let turns: Vec<Turn> = (0..8).map(|i| Turn { calls: vec![call(&i.to_string(), "nothing", serde_json::json!({"a":1}))], ..Default::default() }).collect();
-        let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), registry(), "");
+        let a = Agent::new(Arc::new(Scripted(Mutex::new(turns))), registry(), "");
         let mut h = vec![];
         let d = a.run(&cx, &mut h, "go".into()).await.unwrap();
         assert_eq!(d.end, End::Partial);
@@ -622,7 +628,7 @@ mod tests {
                     let n = hist.iter().map(size).sum();
                     self.0.lock().unwrap().push(n);
                     if n > 3000 && self.1 { return Ok(Turn { stop: Halt::Cut, usage: Usage { input: self.context() as u64, ..Default::default() }, ..Default::default() }) }
-                    if n > 3000 { return Err(Fault::new(crate::Kind::TooLong, "").into()) }
+                    if n > 3000 { return Err(Fault::new(dome_core::Kind::TooLong, "").into()) }
                     Ok(Turn { text: "fine".into(), ..Default::default() })
                 })
             }
@@ -724,7 +730,7 @@ mod tests {
     #[tokio::test]
     async fn confirm_tier_asks_and_respects_no() {
         let (cx, ans, _d) = ctx(false);
-        let a = Agent::new(Arc::new(agent::Scripted(Mutex::new(vec![]))), registry(), "");
+        let a = Agent::new(Arc::new(Scripted(Mutex::new(vec![]))), registry(), "");
         let o = a.call(&cx, "danger", serde_json::json!({})).await.unwrap();
         assert_eq!(o.text, "cancelled by user");
         assert_eq!(ans.1.lock().unwrap()[0], "Delete 3 files?");
@@ -782,14 +788,14 @@ mod tests {
     async fn step_limit_is_partial() {
         let (cx, _, _d) = ctx(true);
         let looping = (0..2).map(|_| Turn { calls: vec![call("1", "echo", serde_json::json!({"text":"a"}))], ..Default::default() }).collect();
-        let mut a = Agent::new(Arc::new(agent::Scripted(Mutex::new(looping))), registry(), "");
+        let mut a = Agent::new(Arc::new(Scripted(Mutex::new(looping))), registry(), "");
         a.max_steps = 2;
         assert_eq!(a.run(&cx, &mut vec![], "go".into()).await.unwrap().end, End::Partial);
     }
 
     async fn play(yes: bool, turns: Vec<Turn>, max_tokens: u64) -> (Done, Vec<Msg>) {
         let ((cx, _, _d), mut h) = (ctx(yes), vec![]);
-        let mut a = Agent::new(Arc::new(agent::Scripted(Mutex::new(turns))), registry(), "");
+        let mut a = Agent::new(Arc::new(Scripted(Mutex::new(turns))), registry(), "");
         a.max_tokens = max_tokens;
         (a.run(&cx, &mut h, "go".into()).await.unwrap(), h)
     }
@@ -822,16 +828,16 @@ mod tests {
         let e = Agent::new(Arc::new(Down), registry(), "").run(&cx, &mut h, "go".into()).await.unwrap_err();
         assert_eq!(Fault::of(&e).unwrap().kind, Kind::Outage);
         assert!(matches!(h.last(), Some(Msg::Assistant(_))));
-        let bad = Agent::new(Arc::new(Down), registry(), "").call(&cx, "danger", serde_json::json!({agent::BROKEN: "{"})).await;
+        let bad = Agent::new(Arc::new(Down), registry(), "").call(&cx, "danger", serde_json::json!({BROKEN: "{"})).await;
         assert!(bad.unwrap_err().to_string().contains("not a JSON object"));
     }
 
     #[test]
     fn old_turns_leave_first_and_whole() {
         let mut h: Vec<Msg> = (0..4).flat_map(|i| [Msg::User(format!("{i}{}", "x".repeat(99))), Msg::Assistant(Turn { text: "y".repeat(100), ..Default::default() })]).collect();
-        agent::fit(&mut h, 450);
+        fit(&mut h, 450);
         assert!(h.len() == 4 && matches!(&h[0], Msg::User(t) if t.starts_with('2')));
-        agent::fit(&mut h, 1);
+        fit(&mut h, 1);
         assert_eq!(h.len(), 2, "the current turn always stays");
     }
 

@@ -11,7 +11,7 @@ rust_library(
     edition = "2024",
     aliases = aliases(),
     crate_features = crate_data().get("crate_features", []) + ["onnx"],
-    deps = all_crate_deps(normal = True) + ["@agent_crates//ort", "@agent_crates//ndarray"],
+    deps = all_crate_deps(normal = True) + ["@agent_crates//ort"],
 )
 
 

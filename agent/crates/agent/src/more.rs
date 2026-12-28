@@ -1,4 +1,4 @@
-use crate::{Call, Ctx, DynTool, Result, Run, Spec, Tier};
+use dome_core::{Call, Ctx, DynTool, Result, Run, Spec, Tier};
 use serde_json::{Value, json};
 
 pub const NAME: &str = "more";

@@ -48,6 +48,7 @@ name = "agentd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dome-agent",
  "dome-core",
  "dome-eyes",
  "dome-hand",
@@ -812,6 +813,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "dome-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dome-core",
+ "dome-memory",
+ "futures",
+ "psychoscript",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "dome-bench"
 version = "0.1.0"
 dependencies = [
@@ -832,7 +848,6 @@ dependencies = [
  "dome-memory",
  "futures",
  "inventory",
- "psychoscript",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -846,7 +861,6 @@ dependencies = [
  "anyhow",
  "dome-core",
  "image",
- "ndarray",
  "ort",
 ]
 
@@ -874,6 +888,7 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "base64 0.23.1",
+ "dome-agent",
  "dome-core",
  "futures",
  "genai",
@@ -917,6 +932,7 @@ name = "dome-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dome-agent",
  "dome-core",
  "dome-memory",
  "futures",
