@@ -10,8 +10,28 @@ _WAYLAND_PROTOCOLS = {
     "tablet-unstable-v2": "/usr/share/wayland-protocols/unstable/tablet/tablet-unstable-v2.xml",
 }
 
+_DAEMON_LIBS = [
+    "c", "m", "systemd", "polkit-gobject-1", "gio-2.0", "gobject-2.0", "glib-2.0",
+    "wayland-client", "wayland-egl", "EGL", "GLESv2", "turbojpeg", "webp",
+    "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
+    "ghostty-vt", "freetype", "xkbcommon",
+]
+_OCULUS_LIBS = [
+    "mpv", "SDL3", "freetype", "avformat", "avcodec", "avutil", "swscale",
+    "systemd", "fontconfig", "OpenGL", "pthread",
+]
+
+def _library_versions(rctx):
+    paths = ["/usr/lib/libc.so.6"] + ["/usr/lib/lib%s.so" % lib for lib in depset(_DAEMON_LIBS + _OCULUS_LIBS).to_list()]
+    for path in paths:
+        rctx.watch(path)
+    result = rctx.execute(["sh", "-c", 'for f; do [ ! -e "$f" ] || sha256sum "$(readlink -f "$f")"; done', "sh"] + paths)
+    if result.return_code != 0:
+        fail("reading the system libraries failed: " + result.stderr)
+    return result.stdout
+
 def _system_repo_impl(rctx):
-    # headers are copied from /usr/include into the repo
+    rctx.file("libraries.txt", _library_versions(rctx))
     for name, path in _WAYLAND_PROTOCOLS.items():
         rctx.file("wayland/" + name + ".xml", rctx.read(path))
     rctx.symlink("/usr/bin/wayland-scanner", "wayland-scanner")
@@ -27,7 +47,7 @@ def _system_repo_impl(rctx):
     rctx.file("BUILD.bazel", """load("@rules_cc//cc:defs.bzl", "cc_library")
 
 exports_files(
-    ["defs.bzl", "wayland-scanner", "ft2build.h", "turbojpeg.h"] + glob(["wayland/*.xml"]),
+    ["defs.bzl", "libraries.txt", "wayland-scanner", "ft2build.h", "turbojpeg.h"] + glob(["wayland/*.xml"]),
 )
 
 cc_library(
@@ -40,38 +60,16 @@ cc_library(
         "gio-unix-2.0/**", "pipewire-0.3/**", "spa-0.2/**", "webp/**",
     ]) + ["ft2build.h", "turbojpeg.h", "glibconfig.h"],
     includes = [".", "polkit-1", "glib-2.0", "gio-unix-2.0", "pipewire-0.3", "spa-0.2"],
+    additional_linker_inputs = ["libraries.txt"],
     visibility = ["//visibility:public"],
 )
 """)
     rctx.file("defs.bzl", """\
-DAEMON_INCLUDES = [
-    "/usr/include",
-    "/usr/include/polkit-1",
-    "/usr/include/glib-2.0",
-    "/usr/include/gio-unix-2.0",
-    "/usr/lib/glib-2.0/include",
-    "/usr/include/pipewire-0.3",
-    "/usr/include/spa-0.2",
-    "/usr/include/freetype2",
-]
-DAEMON_LIBS = [
-    "c", "m", "systemd", "polkit-gobject-1", "gio-2.0", "gobject-2.0", "glib-2.0",
-    "wayland-client", "wayland-egl", "EGL", "GLESv2", "turbojpeg", "webp",
-    "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
-    "ghostty-vt", "freetype", "xkbcommon",
-]
+DAEMON_LIBS = %s
 DAEMON_LIBDIR = "/usr/lib"
-OCULUS_INCLUDES = [
-    "/usr/include",
-    "/usr/include/freetype2",
-    "/usr/include/libpng16",
-]
-OCULUS_LIBS = [
-    "mpv", "SDL3", "freetype", "avformat", "avcodec", "avutil", "swscale",
-    "systemd", "fontconfig", "OpenGL", "pthread",
-]
+OCULUS_LIBS = %s
 OCULUS_LIBDIR = "/usr/lib"
 WAYLAND_PROTOCOLS = %s
-""" % repr(sorted(_WAYLAND_PROTOCOLS.keys())))
+""" % (repr(_DAEMON_LIBS), repr(_OCULUS_LIBS), repr(sorted(_WAYLAND_PROTOCOLS.keys()))))
 
 system_repo = repository_rule(_system_repo_impl)

@@ -1,6 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_zig//zig:defs.bzl", "zig_binary", "zig_c_library", "zig_library", "zig_test")
-load("@sys//:defs.bzl", "OCULUS_INCLUDES", "OCULUS_LIBDIR", "OCULUS_LIBS")
+load("@sys//:defs.bzl", "OCULUS_LIBDIR", "OCULUS_LIBS")
 
 package(default_visibility = ["//visibility:public"])
 
