@@ -1,5 +1,7 @@
 # Oculus
 
+The Mac icon, `assets/oculus.icns`, is `oculus-dark.icns` of `bazel run icons -- oculus`, drawn from `assets/icons/oculus.svg` at the root of the repo. Linux installs that SVG.
+
 `bazel build oculus` builds a Debug binary into `target/bin/apps/oculus/oculus`, `bazel build --config=release oculus` builds ReleaseSafe, `bazel install oculus` always uses the ReleaseSafe build and installs it, and `bazel test //apps/oculus:tests` runs the Zig tests. Run it with `target/bin/apps/oculus/oculus <file>`. The system packages it needs are in `vm/mkosi/mkosi.conf.d/packages.conf` and `tools/system.bzl`.
 
 Zig code targets 0.17; follow `.agents/skills/zig-craft/SKILL.md`. C headers are translated by the Bazel `zig_c_library` rule from `src/c.h` and imported as `@import("c")`.

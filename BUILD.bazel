@@ -89,6 +89,7 @@ alias(
         "oculus-ui-test": "//tools:oculus_ui_test",
         "plugin-check": "//tools:plugin_check",
         "hypr-check": "//tools:hypr_check",
+        "icons-test": "//tools:icons_test",
         "desktop-gate-test": "//tools:desktop_gate_test",
     }.items()
 ]
@@ -107,6 +108,7 @@ alias(
         "doctor",
         "dead-code",
         "blame",
+        "icons",
         "vm",
         "sim-dome",
         "install-all",

@@ -23,6 +23,7 @@ dotfiles/
   agent/             Lupa (`agentd`) and `dome-remote`, the helper that paired computers connect to (Rust); see agent/README.md
   app/               Dome, the app for Mac and Linux that watches and controls computers (Rust)
   apps/              standalone apps: oculus (player) and malta (package manager, Linux)
+  assets/            icons/ has one SVG per tool, the source of every exported icon
   settings/          one TOML per settings category; icons.toml holds every glyph; topbarlayout.json is the bar
   lockscreen/        the session wrapper and the Hyprland config of the greeter
   daemon/            yudaemond (Zig); src/providers/<feature>/
@@ -64,10 +65,11 @@ Bazel orchestrates, it does not replace the real builders.
 
 | task | does |
 | --- | --- |
-| `bazel build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`; `bazel test` suites cover `daemon-tests`, `malta-tests`, `oculus-tests`, `oculus-ui-test`, `plugin-check`, `hypr-check`, `desktop-gate-test` |
+| `bazel build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`; `bazel test` suites cover `daemon-tests`, `malta-tests`, `oculus-tests`, `oculus-ui-test`, `plugin-check`, `hypr-check`, `icons-test`, `desktop-gate-test` |
 | `bazel install` | daemon into `~/.local/bin`, the `yudae` link, shell, agent binaries, Dome app and cursors, then `yudae restart`; `bazel install fsd`, `bazel install greeter` and `bazel install seat` build as the user, then ask for root themselves |
 | `bazel run plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
 | `bazel run link` | symlink `config/*`, `hypr/`, the user units, the kded6 dbus service and the icons into `$HOME` |
+| `bazel run icons` | export `assets/icons/*.svg`, dark and light, as svg, png, pdf, ico and icns into `build/icons`; `bazel run icons -- malta --format png --size 64 512 --tone dark --out DIR` picks. All but svg need `rsvg-convert` |
 | `bazel run lint` | the static rules of `desktop/check` on `desktop/` |
 | `bazel run desktop-gate` | the static rules plus the measured frame, idle and RAM budgets of `desktop/examples`, `dome-shell` and the starter when `DESKTOP_DRAWN` is not `0` |
 | `bazel test //...` | every test: daemon parsers/protocol, plugin conformance, desktop, agent, app and the standalone apps |

@@ -40,7 +40,7 @@ rust_binary(
 mac_bundle(
     name = "bundle",
     binary = ":dome-app",
-    icon = "icons/dome-mac.png",
+    icon = "icons/dome.icns",
     plist = "Info.plist",
     target_compatible_with = ["@platforms//os:macos"],
 )

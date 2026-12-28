@@ -10,6 +10,8 @@
 	<string>app.oculus</string>
 	<key>CFBundleExecutable</key>
 	<string>oculus</string>
+	<key>CFBundleIconFile</key>
+	<string>oculus</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

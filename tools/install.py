@@ -119,6 +119,7 @@ def install_oculus():
         (contents / "Resources").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / "apps/oculus/assets/Info.plist", contents / "Info.plist")
         shutil.copyfile(repo / "apps/oculus/assets/OFL-GoogleSansCode.txt", contents / "Resources" / "OFL-GoogleSansCode.txt")
+        shutil.copyfile(repo / "apps/oculus/assets/oculus.icns", contents / "Resources" / "oculus.icns")
         exe = contents / "MacOS" / "oculus"
         shutil.copyfile(binary, exe)
         os.chmod(exe, 0o755)
@@ -141,6 +142,7 @@ def install_oculus():
         apps = prefix_dir / "share" / "applications"
         apps.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / "apps/oculus/assets/oculus.desktop", apps / "oculus.desktop")
+        install_file(repo / "assets/icons/oculus.svg", prefix_dir / "share/icons/hicolor/scalable/apps/oculus.svg", 0o644)
         subprocess.run(["update-desktop-database", str(apps)], check=False)
         print(f"installed {bin_path}")
         print(f"installed {apps / 'oculus.desktop'}")
