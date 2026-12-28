@@ -1,11 +1,12 @@
-use crate::{Hearing, Lupa, Row, Step, Tab, chat::{Chat, Question}, look::*};
+use crate::{home, screen, Dome, Hearing, Lupa, Page, pages, Row, Step, Tab, chat::{Chat, Question}, look::*};
 use dome_core::{Plan, front::{PERIODS, percent, plural, price, short, since}};
 use rune::{Color, Cx, El, PointerEvent, ScrollSpec, TextStyle, Transition, Tx, col, el, row, secret_input, text_input};
 use kit::{Face, Skin};
 
 pub const MOST: usize = 60;
 const REACH: f32 = 417.0;
-const BAR: f32 = 44.0;
+pub const BAR: f32 = 44.0;
+pub const PART: f32 = 84.0;
 const RED: u32 = 0xffe1e1;
 const BLOOD: u32 = 0x4d0d0d;
 
@@ -14,22 +15,23 @@ pub const FONT: &str = "SF Pro Rounded, .SF NS Rounded, Nunito, system-ui";
 fn pill(s: &Lupa, k: &Look) -> Option<El> {
     let (fill, ink, say, act): (Color, Color, &str, Option<(&str, fn(&mut Lupa))>) =
         if s.seeking { (k.field, k.on, "Looking for your PC", None) }
-        else if matches!(s.step, Step::Joining(_)) { (k.field, k.on, "Pairing", Some(("Cancel", Lupa::leave))) }
+        else if matches!(s.step, Step::Joining) { (k.field, k.on, "Pairing", Some(("Cancel", Lupa::leave))) }
         else if s.hearing != Hearing::Off { (k.field, k.on, if s.hearing == Hearing::On { "Listening" } else { "Writing it down" }, Some(("Cancel", Lupa::hush))) }
-        else if s.chat.lost { (Color::srgb(RED), Color::srgb(BLOOD), "Can't reach your PC", Some(("Try again", Lupa::retry))) }
+        else if s.down { (Color::srgb(RED), Color::srgb(BLOOD), "Can't reach your PC", Some(("Try again", Lupa::retry))) }
+        else if s.slow { (k.field, k.on, "Slow connection", None) }
         else if s.chat.question.is_some() { (Color::WHITE, k.on, "Waiting for you", None) }
         else if s.chat.busy() { (k.field, k.on, s.chat.doing(), Some(("Stop", Lupa::stop))) }
         else { return None };
     let p = row().key("pill").role("status").min_h(40.0).py(4.0).pl(PAD).pr(if act.is_some() { 4.0 } else { PAD }).gap(PAD).center_y().max_w_full().radius(20.0).fill(fill).shadow(8.0, 24.0, k.shade).child(words(say, BODY, ink).truncate());
-    Some(match act { Some((label, f)) => p.child(full("act", label, ink, fill, k).on_press(f)), None => p })
+    Some(match act { Some((label, f)) => p.child(full("act", label, ink, fill, k).on_press(move |s: &mut Dome| f(s))), None => p })
 }
 
-fn she(face: Face, side: f32) -> El { El::from(kit::Node::<Lupa>::from(face)).size(side, side) }
+fn she(face: Face, side: f32) -> El { El::from(kit::Node::<Dome>::from(face)).size(side, side) }
 
 fn stage(s: &Lupa, k: &Look, home: bool, room: f32) -> El {
     let f = if home { room.min(440.0) } else { 200.0 };
-    let why = if !s.why.is_empty() { s.why.as_str() } else if !s.chat.error.is_empty() { &s.chat.error } else if s.chat.lost && !s.seeking { "It may be off, asleep or not online. Your chat is still here." } else {
-        match s.step { Step::Address => "On your PC, run \"lupa pair\" and paste here what it shows.", Step::Code(_) => "On your PC, run \"lupa pair\" and type the code here.", _ => "" }
+    let why = if !s.why.is_empty() { s.why.as_str() } else if !s.chat.error.is_empty() { &s.chat.error } else if s.down && !s.seeking { "It may be off, asleep or not online. Your chat is still here." } else {
+        match s.step { Step::Link => "On your PC, open Dome and make a link in Settings.", _ => "" }
     };
     let mut c = col().key("stage").w_full().items_center().gap(GAP).pt(PAD).px(PAD)
         .child(she(Face::new(&s.face, &Skin::default()).shadow(), f).key("face").inert().mt(-f * 0.26).mb(-f * 0.24));
@@ -42,14 +44,14 @@ fn card(q: &Question, k: &Look) -> El {
     let mut keys = row().gap(GAP).flex_wrap();
     if q.fill { keys = keys.child(words("Type your answer below.", SMALL, k.on.alpha(0.74))) }
     else if q.choices.is_empty() {
-        keys = keys.child(full("yes", "Yes", k.on, Color::WHITE, k).on_press(|s: &mut Lupa| s.answer(Some(String::new()))));
+        keys = keys.child(full("yes", "Yes", k.on, Color::WHITE, k).on_press(|s: &mut Dome| s.answer(Some(String::new()))));
     } else {
         for (i, label) in q.choices.iter().enumerate() {
             let said = label.clone();
-            keys = keys.child(full(&format!("choice-{i}"), label, k.on, Color::WHITE, k).on_press(move |s: &mut Lupa| s.answer(Some(said.clone()))));
+            keys = keys.child(full(&format!("choice-{i}"), label, k.on, Color::WHITE, k).on_press(move |s: &mut Dome| s.answer(Some(said.clone()))));
         }
     }
-    keys = keys.child(quiet("no", "No", k.on, k).on_press(|s: &mut Lupa| s.answer(None)));
+    keys = keys.child(quiet("no", "No", k.on, k).on_press(|s: &mut Dome| s.answer(None)));
     col().key("question").w(480.0).max_w_full().mt(SPACE).padding(PAD).gap(PAD).radius(20.0).fill(Color::WHITE).shadow(8.0, 24.0, k.shade).child(words(q.q.as_str(), BODY, k.on).wrap()).child(keys)
 }
 
@@ -106,14 +108,16 @@ fn chip(key: &str, k: &Look, art: El, label: &str, open: bool, bad: bool) -> El 
 
 fn tab(s: &Lupa, k: &Look, t: Tab, art: El, label: &str, bad: bool) -> El {
     let open = s.shown() == Some(t);
-    chip(&format!("{t:?}"), k, art, label, open, bad).expanded(open).on_press(move |s: &mut Lupa| s.toggle(t))
+    chip(&format!("{t:?}"), k, art, label, open, bad).expanded(open).on_press(move |s: &mut Dome| s.toggle(t))
 }
 
-fn segments(key: &'static str, label: &str, names: Vec<&'static str>, on: usize, k: &Look, go: fn(&mut Lupa, usize)) -> El {
-    let thumb = el().key("thumb").matched(key).matched_in_place().size(72.0, 32.0).radius(16.0).fill(k.on).inert().absolute(on as f32 * 72.0, 0.0);
-    let all = row().key(key).role("radiogroup").label(label).w(names.len() as f32 * 72.0).h(32.0).radius(16.0).fill(k.on.alpha(0.10)).child(thumb);
-    names.into_iter().enumerate().fold(all, |r, (i, name)| r.child(row().key(name).role("radio").a11y_selected(on == i).w(72.0).h(32.0).center().radius(16.0).focusable(true).focus_ring(2.0, 2.0, k.spot)
-        .child(words(name, SMALL, if on == i { k.field } else { k.on })).on_press(move |s: &mut Lupa| go(s, i))))
+pub fn segments(key: &'static str, label: &str, names: Vec<&'static str>, on: usize, k: &Look, go: fn(&mut Dome, usize)) -> El { parts(key, label, names, on, PART, k, go) }
+
+pub fn parts(key: &'static str, label: &str, names: Vec<&'static str>, on: usize, part: f32, k: &Look, go: fn(&mut Dome, usize)) -> El {
+    let thumb = el().key("thumb").matched(key).matched_in_place().size(part, 32.0).radius(16.0).fill(k.on).inert().absolute(on as f32 * part, 0.0);
+    let all = row().key(key).role("radiogroup").label(label).w(names.len() as f32 * part).h(32.0).radius(16.0).fill(k.on.alpha(0.10)).child(thumb);
+    names.into_iter().enumerate().fold(all, |r, (i, name)| r.child(row().key(name).role("radio").a11y_selected(on == i).w(part).h(32.0).center().radius(16.0).focusable(true).focus_ring(2.0, 2.0, k.spot)
+        .child(words(name, SMALL, if on == i { k.field } else { k.on })).on_press(move |s: &mut Dome| go(s, i))))
 }
 
 fn slider(s: &Lupa, k: &Look) -> El { segments("side", "Where the model runs", vec!["Cloud", "Local"], usize::from(s.local()), k, |s, i| s.slide(i == 1)) }
@@ -128,14 +132,14 @@ fn login(id: &str, name: &str, note: &str, k: &Look, end: Option<El>) -> El { ro
 fn sure_key(s: &Lupa, k: &Look, id: &str) -> El {
     let sure = s.sure_key.as_deref() == Some(id);
     let who = id.to_string();
-    if sure { button(&format!("drop-{id}"), "Remove it?", Color::srgb(0xb3261e), Color::WHITE, k) } else { quiet(&format!("drop-{id}"), "Remove", k.on, k) }.on_press(move |s: &mut Lupa| if s.sure_key.as_ref() == Some(&who) { s.sure_key = None; s.drop_key(&who) } else { s.sure_key = Some(who.clone()) })
+    if sure { button(&format!("drop-{id}"), "Remove it?", Color::srgb(0xb3261e), Color::WHITE, k) } else { quiet(&format!("drop-{id}"), "Remove", k.on, k) }.on_press(move |s: &mut Dome| if s.sure_key.as_ref() == Some(&who) { s.sure_key = None; s.drop_key(&who) } else { s.sure_key = Some(who.clone()) })
 }
 
-fn faint(s: impl Into<String>, k: &Look) -> El { words(s, SMALL, k.on.alpha(0.74)).wrap() }
+pub fn faint(s: impl Into<String>, k: &Look) -> El { words(s, SMALL, k.on.alpha(0.74)).wrap() }
 
 fn sure(s: &Lupa, k: &Look, id: u64, name: &'static str, verb: &str, key: &str) -> El {
     let b = if s.sure == Some(id) { button(&format!("{key}-{id}"), &format!("{verb} it?"), Color::srgb(0xb3261e), Color::WHITE, k) } else { quiet(&format!("{key}-{id}"), verb, k.on, k) };
-    b.on_press(move |s: &mut Lupa| s.surely(id, name))
+    b.on_press(move |s: &mut Dome| s.surely(id, name))
 }
 
 fn record(s: &Lupa, k: &Look, r: &Row, history: bool) -> El {
@@ -144,9 +148,9 @@ fn record(s: &Lupa, k: &Look, r: &Row, history: bool) -> El {
     if !r.text.is_empty() && r.text != r.title { c = c.child(words(r.text.as_str(), SMALL, k.on).wrap().max_lines(4)) }
     if !r.note.is_empty() { c = c.child(faint(if pinned { format!("Kept. {}", r.note) } else { r.note.clone() }, k)) }
     let mut keys = row().gap(GAP).mt(GAP).flex_wrap();
-    if history { let text = r.title.clone(); keys = keys.child(quiet(&format!("again-{id}"), "Ask again", k.on, k).on_press(move |s: &mut Lupa| s.again(&text))) }
-    keys = keys.child(quiet(&format!("keep-{id}"), if pinned { "Don't keep" } else { "Keep" }, k.on, k).on_press(move |s: &mut Lupa| s.act("pin", serde_json::json!({"id": id, "pinned": !pinned}))));
-    if r.editable { keys = keys.child(quiet(&format!("correct-{id}"), "Correct", k.on, k).on_press(move |s: &mut Lupa| s.correct(&one))) }
+    if history { let text = r.title.clone(); keys = keys.child(quiet(&format!("again-{id}"), "Ask again", k.on, k).on_press(move |s: &mut Dome| s.again(&text))) }
+    keys = keys.child(quiet(&format!("keep-{id}"), if pinned { "Don't keep" } else { "Keep" }, k.on, k).on_press(move |s: &mut Dome| s.act("pin", serde_json::json!({"id": id, "pinned": !pinned}))));
+    if r.editable { keys = keys.child(quiet(&format!("correct-{id}"), "Correct", k.on, k).on_press(move |s: &mut Dome| s.correct(&one))) }
     c.child(keys.child(sure(s, k, id, "forget", "Forget", "forget")))
 }
 
@@ -187,7 +191,7 @@ fn usage(s: &Lupa, k: &Look) -> Vec<El> {
     out
 }
 
-fn line(title: &str, note: &str, k: &Look, end: Option<El>) -> El {
+pub fn line(title: &str, note: &str, k: &Look, end: Option<El>) -> El {
     let mut w = col().grow(1.0).min_w(0.0).child(words(title, TITLE, k.on).truncate());
     if !note.is_empty() { w = w.child(words(note, SMALL, k.on.alpha(0.74)).wrap()) }
     let r = row().w_full().gap(GAP).center_y().child(w);
@@ -195,7 +199,7 @@ fn line(title: &str, note: &str, k: &Look, end: Option<El>) -> El {
 }
 
 fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
-    let offline = s.chat.lost;
+    let offline = s.down;
     let (title, tip) = match tab {
         Tab::Model => ("Model", if s.local() { "Local models run on your PC. Nothing is sent away, and Lupa doesn't remember what was said." } else { "Used from your next message on." }),
         Tab::Logins => ("Logins", "Your keys are kept on the PC that runs Lupa, for your account only."), Tab::Chats => ("Earlier chats", ""), Tab::Jobs => ("Planned jobs", "To add one, tell Lupa what to do and when."), Tab::Computer => ("Computer", ""),
@@ -206,10 +210,10 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
     let title = adding.as_deref().unwrap_or(title);
     let mut top = row().w_full().h(32.0).center_y().child(words(title, TITLE, k.on).grow(1.0));
     if tab == Tab::Model && s.chat.plan != Some(Plan::Off) {
-        top = top.gap(GAP).child(slider(s, k)).child(quiet("logins", "Logins", k.on, k).on_press(|s: &mut Lupa| s.toggle(Tab::Logins)));
+        top = top.gap(GAP).child(slider(s, k)).child(quiet("logins", "Logins", k.on, k).on_press(|s: &mut Dome| s.toggle(Tab::Logins)));
     }
     if tab == Tab::Usage { top = top.gap(GAP).child(periods(s, k)) }
-    if matches!(tab, Tab::Memory | Tab::History | Tab::Usage | Tab::Logins | Tab::Chats) { top = top.child(quiet("close", "Close", k.on, k).on_press(Lupa::close)) }
+    if matches!(tab, Tab::Memory | Tab::History | Tab::Usage | Tab::Logins | Tab::Chats) { top = top.child(quiet("close", "Close", k.on, k).on_press(|s: &mut Dome| s.close())) }
     let mut c = col().key("sheet").role("dialog").label(title).w_full().max_h(tall).gap(PAD).px(GAP).pt(if home { PAD } else { GAP }).pb(if home { GAP } else { PAD }).scroll(ScrollSpec { stick_bottom: false }).scroll_edge_fade(SPACE).child(top);
     match tab {
         Tab::Model => {
@@ -220,7 +224,7 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
                 from = &m.from;
                 let (id, now) = (m.id.clone(), m.id == s.chat.model.id);
                 let r = pick(i, s.pick, k).child(mark(&m.name, k.on)).child(words(m.name.as_str(), BODY, k.on).truncate().grow(1.0).min_w(0.0));
-                list = list.child(if now { r.child(words("In use", SMALL, k.on.alpha(0.74))) } else { r }.on_press(move |s: &mut Lupa| s.choose(&id)));
+                list = list.child(if now { r.child(words("In use", SMALL, k.on.alpha(0.74))) } else { r }.on_press(move |s: &mut Dome| s.choose(&id)));
             }
             if found.is_empty() { list = list.child(faint(if !s.shelf.query.is_empty() { "Nothing found." } else if s.local() { "No local model on your PC." } else { "No cloud model yet. Log in to a provider first." }, k)) }
             if found.len() > MOST { list = list.child(faint(format!("{} more. Type to find them.", found.len() - MOST), k).mt(GAP)) }
@@ -230,12 +234,12 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
         Tab::Logins => {
             let plan = match s.chat.plan { Some(Plan::In) => Some(("Signed in", "Log out", "out")), Some(Plan::Waiting) => Some(("Finish signing in on your PC", "Cancel", "out")), Some(Plan::Out) => Some(("Use your ChatGPT plan. The browser opens on your PC", "Log in", "in")), _ => None };
             let q = s.shelf.query.to_lowercase();
-            if let Some((note, label, go)) = plan.filter(|_| "chatgpt".contains(&q)) { c = c.child(login("chatgpt", "ChatGPT plan", note, k, Some(quiet("plan", label, k.on, k).on_press(move |s: &mut Lupa| s.act("plan", serde_json::json!({"do": go})))))) }
+            if let Some((note, label, go)) = plan.filter(|_| "chatgpt".contains(&q)) { c = c.child(login("chatgpt", "ChatGPT plan", note, k, Some(quiet("plan", label, k.on, k).on_press(move |s: &mut Dome| s.act("plan", serde_json::json!({"do": go})))))) }
             let mut all: Vec<_> = s.chat.logins.iter().filter(|l| format!("{} {}", l.name, l.id).to_lowercase().contains(&q)).collect();
             all.sort_by_key(|l| (!l.set && !l.mine, !known(&l.id)));
             for l in all.iter().take(MOST) {
                 let (id, name) = (l.id.clone(), l.name.clone());
-                let end = if l.mine { sure_key(s, k, &l.id) } else if l.set { row().h(32.0).center_y().child(words("On", SMALL, k.on.alpha(0.74))) } else { quiet(&format!("add-{id}"), "Add key", k.on, k).on_press(move |s: &mut Lupa| s.add(&id, &name)) };
+                let end = if l.mine { sure_key(s, k, &l.id) } else if l.set { row().h(32.0).center_y().child(words("On", SMALL, k.on.alpha(0.74))) } else { quiet(&format!("add-{id}"), "Add key", k.on, k).on_press(move |s: &mut Dome| s.add(&id, &name)) };
                 c = c.child(login(&l.id, &l.name, if l.mine { "Your key is on your PC" } else if l.set { "Set up on your PC" } else { "" }, k, Some(end)));
             }
             if all.len() > MOST { c = c.child(faint(format!("{} more. Type to find them.", all.len() - MOST), k)) }
@@ -245,7 +249,7 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
             let mut list = col().w_full();
             for (i, t) in found.iter().take(MOST).enumerate() {
                 let session = t.session.clone();
-                list = list.child(pick(i, s.pick, k).child(words(t.title.as_str(), BODY, k.on).truncate().grow(1.0).min_w(0.0)).child(words(since(t.at), SMALL, k.on.alpha(0.74))).on_press(move |s: &mut Lupa| s.resume(&session)));
+                list = list.child(pick(i, s.pick, k).child(words(t.title.as_str(), BODY, k.on).truncate().grow(1.0).min_w(0.0)).child(words(since(t.at), SMALL, k.on.alpha(0.74))).on_press(move |s: &mut Dome| s.resume(&session)));
             }
             c = c.child(if found.is_empty() { faint(if s.chat.chats.is_none() { "Looking" } else { "Nothing here yet." }, k) } else { list });
         }
@@ -255,7 +259,7 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
             if !s.jobs.iter().any(|j| hit(&j)) { c = c.child(faint("Nothing here yet.", k)) }
         }
         Tab::Computer => if let Some(pc) = &s.pc {
-            c = c.child(line(&pc.name, if offline { "Can't be reached" } else { "Connected" }, k, Some(quiet("leave", "Disconnect", k.on, k).on_press(Lupa::leave))));
+            c = c.child(line(&pc.name, if offline { "Can't be reached" } else { "Connected" }, k, Some(quiet("leave", "Disconnect", k.on, k).on_press(|s: &mut Dome| s.leave()))));
         },
         Tab::Commands => {
             let found = s.matches();
@@ -263,7 +267,7 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
             let mut list = col().w_full();
             for (i, (name, what)) in found.into_iter().enumerate() {
                 let r = row().key(format!("command-{name}")).role("button").mx(-GAP).px(GAP).py(6.0).gap(GAP).radius(16.0).hover(k.on.alpha(0.10)).press(k.on.alpha(0.16))
-                    .child(words(format!("/{name}"), SMALL, k.on).w(80.0)).child(faint(what, k).grow(1.0).min_w(0.0)).on_press(move |s: &mut Lupa| { s.command(&format!("/{name}")); });
+                    .child(words(format!("/{name}"), SMALL, k.on).w(80.0)).child(faint(what, k).grow(1.0).min_w(0.0)).on_press(move |s: &mut Dome| { s.command(&format!("/{name}")); });
                 list = list.child(if i == pick { r.fill(k.on.alpha(0.10)) } else { r });
             }
             c = c.child(list);
@@ -282,20 +286,20 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
 }
 
 fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
-    let off = matches!(s.step, Step::Joining(_)) || s.step == Step::Ready && (s.chat.lost || s.seeking);
-    let (hint, go) = match &s.step { Step::Address => ("Paste it here", "Pair"), Step::Code(_) | Step::Joining(_) => ("Code from your PC", "Pair"), Step::Ready if s.chat.question.as_ref().is_some_and(|q| q.fill) => ("Your answer", "Send"), Step::Ready if s.shelf.edit.is_some() => ("Correct it", "Save"), _ if s.adding.is_some() => ("", "Save"), Step::Ready if s.browsing() => ("Type to search", ""), Step::Ready => ("Ask Lupa, or type / for commands", "Send") };
-    let field = text_input(&s.text, BODY).key("text").label(hint).placeholder(hint, k.on.alpha(0.72)).color(k.on).autofocus().py(12.0).max_h(168.0).grow(1.0).min_w(0.0).disabled(off).on_edit(|s: &mut Lupa| &mut s.text).on_submit(|s: &mut Lupa, _: &mut Tx| s.post());
+    let off = matches!(s.step, Step::Joining) || s.step == Step::Ready && (s.down || s.seeking);
+    let (hint, go) = match &s.step { Step::Link | Step::Joining => ("dome://", "Pair"), Step::Ready if s.chat.question.as_ref().is_some_and(|q| q.fill) => ("Your answer", "Send"), Step::Ready if s.shelf.edit.is_some() => ("Correct it", "Save"), _ if s.adding.is_some() => ("", "Save"), Step::Ready if s.browsing() => ("Type to search", ""), Step::Ready => ("Ask Lupa, or type / for commands", "Send") };
+    let field = text_input(&s.text, BODY).key("text").label(hint).placeholder(hint, k.on.alpha(0.72)).color(k.on).autofocus().py(12.0).max_h(168.0).grow(1.0).min_w(0.0).disabled(off).on_edit(|s: &mut Dome| &mut s.text).on_submit(|s: &mut Dome, _: &mut Tx| s.post());
     let field = match &s.adding {
-        Some((_, name)) => secret_input(&s.secret, BODY).key("secret").label(format!("API key for {name}")).placeholder(format!("Paste your {name} API key"), k.on.alpha(0.72)).color(k.on).py(12.0).grow(1.0).min_w(0.0).on_secret_edit(|s: &mut Lupa| &mut s.secret).on_submit(|s: &mut Lupa, _: &mut Tx| s.save_key()),
+        Some((_, name)) => secret_input(&s.secret, BODY).key("secret").label(format!("API key for {name}")).placeholder(format!("Paste your {name} API key"), k.on.alpha(0.72)).color(k.on).py(12.0).grow(1.0).min_w(0.0).on_secret_edit(|s: &mut Dome| &mut s.secret).on_submit(|s: &mut Dome, _: &mut Tx| s.save_key()),
         None => field,
     };
-    let send = full("send", go, k.on, k.field, k).disabled(off).on_press(|s: &mut Lupa| if s.adding.is_some() { s.save_key() } else { s.post() });
+    let send = full("send", go, k.on, k.field, k).disabled(off).on_press(|s: &mut Dome| if s.adding.is_some() { s.save_key() } else { s.post() });
     let mut bx = row().key("box").w_full().min_h(48.0).pl(PAD).pr(GAP).gap(GAP).items_end().radius(24.0).fill(k.field).child(field);
     if s.step == Step::Ready && !s.browsing() {
         let on = s.hearing == Hearing::On;
         let (fill, ink) = if on { (Color::srgb(0xb3261e), Color::WHITE) } else { (k.on.alpha(0.10), k.on) };
         let label = if on { "Stop and send" } else { "Talk to Lupa" };
-        bx = bx.child(row().key("mic").role("button").label(label).size(32.0, 32.0).radius(16.0).center().focusable(true).focus_ring(2.0, 2.0, k.spot).fill(fill).hover(ink.alpha(0.10)).press(ink.alpha(0.16)).mb(GAP).disabled(off).child(icon(MIC, ink)).on_press(Lupa::talk));
+        bx = bx.child(row().key("mic").role("button").label(label).size(32.0, 32.0).radius(16.0).center().focusable(true).focus_ring(2.0, 2.0, k.spot).fill(fill).hover(ink.alpha(0.10)).press(ink.alpha(0.16)).mb(GAP).disabled(off).child(icon(MIC, ink)).on_press(|s: &mut Dome| s.talk()));
     }
     if !go.is_empty() { bx = bx.child(if off { send.opacity(0.6) } else { send }.mb(GAP)) }
     let d = col().key("dock").w((if home { NARROW } else { COLUMN }).min(room)).drop_shadow(0.0, 6.0, 10.0, k.shade);
@@ -305,7 +309,7 @@ fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
     left = left.child(if m.id.is_empty() { tab(s, k, Tab::Logins, brand("", "+", k.on), "Log in to a provider", false) } else { tab(s, k, Tab::Model, mark(&m.name, k.on), &m.name, false) });
     if !s.jobs.is_empty() { left = left.child(tab(s, k, Tab::Jobs, icon(JOBS, k.on), "Planned jobs", false)) }
     let mut bar = row().key("status").role("toolbar").label("Status").w_full().gap(GAP).child(left);
-    if let Some(pc) = &s.pc { bar = bar.child(tab(s, k, Tab::Computer, icon(COMPUTER, k.on), &if s.chat.lost { format!("{} offline", pc.name) } else { pc.name.clone() }, s.chat.lost)) }
+    if let Some(pc) = &s.pc { bar = bar.child(tab(s, k, Tab::Computer, icon(COMPUTER, k.on), &if s.down { format!("{} offline", pc.name) } else { pc.name.clone() }, s.down)) }
     let list = s.shown().map(|t| sheet(s, k, t, tall, home));
     let r = 20.0;
     let tray = col().key("tray").mx(SPACE).padding(GAP).fill(k.tray).corners(if home { [0.0, 0.0, r, r] } else { [r, r, 0.0, 0.0] });
@@ -314,7 +318,7 @@ fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
     if home { d.child(bx).child(tray) } else { d.child(tray).child(bx) }
 }
 
-pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
+pub fn view(s: &Dome, cx: &mut Cx<Dome>) -> El {
     if let Some(plate) = s.icon {
         let (w, _) = cx.window_size();
         let side = if plate { w * 0.8047 } else { w };
@@ -324,18 +328,27 @@ pub fn view(s: &Lupa, cx: &mut Cx<Lupa>) -> El {
     }
     let k = Look::new(&VIOLET, cx.system_dark());
     let (w, h) = cx.window_size();
+    if cx.is_full_screen() && s.step == Step::Ready && let Some(all) = screen::whole(s, &k) { return all }
+    let side = pages::side(s, w);
+    let page = if s.step != Step::Ready || s.page() == Page::Lupa { chat(s, &k, cx, w - side, h) } else if s.page() == Page::Home { home::home(s, &k) } else if s.page() == Page::Files { crate::files::files(s, &k) } else if s.page() == Page::Screen { screen::screen(s, &k) } else if s.page() == Page::Terminal { crate::term::term(s, &k) } else { pages::settings(s, &k) };
+    let main = col().key("main").grow(1.0).min_w(0.0).h_full().child(page).child(pages::bar(s, &k, side > 0.0, w - side));
+    let root = row().w_full().h_full().fill(k.bg);
+    if side > 0.0 { root.child(pages::sidebar(s, &k, side)).child(main) } else { root.child(main) }
+}
+
+fn chat(s: &Lupa, k: &Look, cx: &mut Cx<Dome>, w: f32, h: f32) -> El {
     let room = w - PAD * 2.0;
     let home = s.step != Step::Ready || s.chat.empty() && !s.chat.busy();
-    let mut root = col().w_full().h_full().fill(k.bg).items_center().on_pointer_move_local(move |s: &mut Lupa, e: PointerEvent, tx: &mut Tx| {
+    let mut root = col().w_full().h_full().items_center().on_pointer_move_local(move |s: &mut Dome, e: PointerEvent, tx: &mut Tx| {
         tx.live_only();
         s.face.look((e.x - w / 2.0) / REACH, (if home { h * 0.4 } else { 100.0 } - e.y) / REACH);
     });
     let tall = |key: &str, first: f32| cx.layout_size(key).map_or(first, |s| s[1]);
-    if !home { root = root.child(thread(s, &k, room, (BAR + tall("stage", 120.0), tall("dock", 96.0) + SPACE * 2.0))) }
-    root = root.child(el().key("bar").w_full().h(BAR).window_drag());
+    if !home { root = root.child(thread(s, k, room, (BAR + tall("stage", 120.0), tall("dock", 96.0) + SPACE * 2.0))) }
+    root = root.child(el().w_full().h(BAR));
     if home { root = root.child(el().grow(1.0)) }
-    root = root.child(stage(s, &k, home, room));
+    root = root.child(stage(s, k, home, room));
     if !home { root = root.child(el().grow(1.0)) }
-    root = root.child(dock(s, &k, home, room, (h * 0.4).min(320.0)).mt(if home { SPACE } else { 0.0 }).mb(SPACE));
+    root = root.child(dock(s, k, home, room, (h * 0.4).min(320.0)).mt(if home { SPACE } else { 0.0 }).mb(SPACE));
     if home { root.child(el().grow(1.0)) } else { root }
 }

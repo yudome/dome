@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Dome
+GenericName=Remote computers
+Comment=Watch and control your computers, and talk to Lupa
+Exec=lupa app %u
+Icon=dome
+Terminal=false
+Categories=Utility;
+MimeType=x-scheme-handler/dome;
+StartupNotify=true
+StartupWMClass=dome

@@ -54,6 +54,12 @@ pub fn icon(d: &[&str], ink: Color) -> El {
     el().size(16.0, 16.0).shape(d.iter().fold(Shape::new(), |s, d| s.stroke_svg_styled(d, 1.6, &style, ink)))
 }
 
+pub fn pointer() -> El {
+    let d = "M2 1.4v11.2l2.9-2.5 1.9 4.1 2-.9-1.9-4h3.9Z";
+    let style = StrokeStyle::new().with_join(LineJoin::Round);
+    el().size(16.0, 16.0).shape(Shape::new().fill_svg_with(d, FillRule::NonZero, Color::srgb(0)).stroke_svg_styled(d, 1.0, &style, Color::srgb(0xffffff)))
+}
+
 pub const JOBS: &[&str] = &["M1.8 8a6.2 6.2 0 1 0 12.4 0a6.2 6.2 0 1 0 -12.4 0Z", "M8 4.6V8l2.3 1.5"];
 pub const COMPUTER: &[&str] = &["M3.6 2.6h8.8a1.8 1.8 0 0 1 1.8 1.8v4.6a1.8 1.8 0 0 1 -1.8 1.8h-8.8a1.8 1.8 0 0 1 -1.8 -1.8v-4.6a1.8 1.8 0 0 1 1.8 -1.8Z", "M8 10.8v2.8M5.2 13.6h5.6"];
 pub const MIC: &[&str] = &["M8 1.8a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1 -4.4 0V4A2.2 2.2 0 0 1 8 1.8Z", "M3.4 7.4a4.6 4.6 0 0 0 9.2 0M8 12v2.2"];

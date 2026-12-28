@@ -1,19 +1,35 @@
 mod chat;
+mod clip;
+#[cfg(target_os = "macos")]
+mod decode;
+mod files;
+mod hands;
+mod term;
+mod home;
 mod link;
 mod look;
 mod mic;
+#[cfg(any(target_os = "linux", test))]
+mod one;
+mod pages;
+mod screen;
+#[cfg(not(target_os = "macos"))]
+mod see;
+mod sound;
 mod view;
 
 use chat::Chat;
 use kit::{Face, FaceMotion, Mood};
 use link::{First, Line, News, Pc};
 use dome_core::front::{COMMANDS, Usage};
+use dome_remote::rights::{Right, Rights};
 use rune::{App, AppSpec, Key, KeyEvent, SecretInput, TextEdit, Titlebar, Tx, Waker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::mpsc::{Receiver, Sender, channel}};
 
 const CHEER: f64 = 2.6;
+const UNSENT: usize = 20;
 const WARM: f64 = 240.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,19 +46,182 @@ pub enum Hearing { #[default] Off, On, Reading }
 pub struct Shelf { pub rows: Vec<Row>, pub ready: bool, pub said: String, pub edit: Option<u64>, pub usage: Usage, pub days: u32, pub query: String, want: u64 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Step { Address, Code(String), Joining(String), Ready }
+pub enum Step { Link, Joining, Ready }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Note { pub at: u64, pub who: String, pub what: String }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Device { pub id: String, pub name: String, pub seen: u64, pub preset: String, pub may: Rights }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Pass { pub link: String }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Remote { pub on: bool, pub state: String, pub trouble: String, pub relay: String, pub devices: Vec<Device>, pub sessions: Vec<Device>, pub link: Option<Pass> }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Problem { pub at: u64, pub text: String }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page { Home, Screen, Terminal, Files, Lupa, Settings }
+
+impl Page {
+    pub const ALL: [(Page, &'static str, Option<Right>); 6] = [(Page::Home, "Home", Some(Right::Resources)), (Page::Screen, "Screen", Some(Right::Screen)), (Page::Terminal, "Terminal", Some(Right::Terminal)), (Page::Files, "Files", Some(Right::ReadFiles)), (Page::Lupa, "Lupa", Some(Right::Lupa)), (Page::Settings, "Settings", None)];
+}
+
+pub struct Dome { pub pcs: Vec<Lupa>, pub at: usize, pub page: Page, pub looked: f64, pub time: f64 }
+
+impl std::ops::Deref for Dome { type Target = Lupa; fn deref(&self) -> &Lupa { &self.pcs[self.at] } }
+impl std::ops::DerefMut for Dome { fn deref_mut(&mut self) -> &mut Lupa { &mut self.pcs[self.at] } }
+impl Default for Dome { fn default() -> Self { Dome { pcs: vec![Lupa::default()], at: 0, page: Page::Home, looked: 0.0, time: 0.0 } } }
+
+impl Dome {
+    pub fn pages(&self) -> Vec<(Page, &'static str)> {
+        if self.step != Step::Ready { return vec![] }
+        Page::ALL.into_iter().filter(|p| p.2.is_none_or(|r| self.rights.has(r)) && !(self.own && matches!(p.0, Page::Screen | Page::Files | Page::Terminal))).map(|p| (p.0, p.1)).collect()
+    }
+
+    pub fn page(&self) -> Page { let all = self.pages(); all.iter().find(|p| p.0 == self.page).or(all.first()).map_or(Page::Lupa, |p| p.0) }
+
+    pub fn hurry(&mut self) { self.looked = 0.0 }
+
+    fn in_view(&mut self, awake: bool) { for (i, p) in self.pcs.iter_mut().enumerate() { p.awake = awake && i == self.at } }
+
+    pub fn choose_pc(&mut self, i: usize) {
+        let awake = self.awake;
+        self.at = i.min(self.pcs.len() - 1);
+        let mut n = 0;
+        let at = self.at;
+        let before = self.pcs[..at].iter().filter(|p| p.step == Step::Link).count();
+        self.pcs.retain(|p| { n += 1; n - 1 == at || p.step != Step::Link });
+        self.at = at - before;
+        self.in_view(awake);
+        self.focus = Some("text");
+    }
+
+    pub fn add_pc(&mut self) {
+        let new = Lupa { wake: self.wake.clone(), dir: self.dir.clone(), live: self.live, ..Default::default() };
+        self.pcs.push(new);
+        self.spread();
+        self.choose_pc(self.pcs.len() - 1);
+    }
+
+    pub fn take(&mut self, link: &str) {
+        match self.pcs.iter().position(|p| p.step == Step::Link) { Some(i) => self.choose_pc(i), None => self.add_pc() }
+        (self.text, self.focus) = (TextEdit::new(link), None);
+        self.why = "Something opened this link. Press Pair only if you made it yourself, on a PC you trust.".into();
+    }
+
+    fn wake_up(&mut self) {
+        rune_notify::permission(|_| {});
+        link::warm();
+        let new = || Lupa { wake: self.wake.clone(), dir: self.dir.clone(), ..Default::default() };
+        let mut all: Vec<Lupa> = vec![];
+        if link::here() { let mut l = new(); (l.step, l.seeking) = (Step::Ready, true); l.begin(First::Here); all.push(l) }
+        for pc in link::load(&self.dir) { let mut l = new(); (l.step, l.seeking, l.pc) = (Step::Ready, true, Some(pc.clone())); l.begin(First::Known(pc)); all.push(l) }
+        if !all.is_empty() { all.extend(self.pcs.drain(..).filter(|p| p.step != Step::Link)); self.at = all.iter().position(|p| p.step == Step::Joining).unwrap_or(0); self.pcs = all }
+        self.recall();
+        self.in_view(true);
+    }
+
+    fn spread(&mut self) {
+        let (command, mute, mode) = (self.screen.hands.command, self.screen.mute, self.screen.mode);
+        for p in &mut self.pcs { (p.screen.hands.command, p.screen.mute, p.screen.mode) = (command, mute, mode) }
+    }
+
+    fn recall(&mut self) {
+        let kept: Value = std::fs::read(self.dir.join("app.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        self.screen.hands.command = serde_json::from_value(kept["command"].clone()).unwrap_or_default();
+        self.screen.mute = kept["mute"] == true;
+        self.screen.mode = kept["mode"].as_u64().map(|m| m as usize).filter(|m| *m < screen::MODES.len());
+        self.spread();
+    }
+
+    pub fn keep_choices(&mut self) {
+        self.spread();
+        if self.live { let _ = dome_remote::keys::keep(&self.dir.join("app.json"), json!({"command": self.screen.hands.command, "mute": self.screen.mute, "mode": self.screen.mode}).to_string().as_bytes()); }
+    }
+
+    pub fn choose_mode(&mut self, i: usize) {
+        self.screen.mode = Some(i);
+        self.keep_choices();
+        if self.screen.on || self.page() == Page::Screen { self.show_screen() }
+    }
+
+    pub fn choose_command(&mut self, i: usize) {
+        self.let_go();
+        self.screen.hands.command = if i == 0 { hands::Command::Ctrl } else { hands::Command::Super };
+        self.keep_choices();
+    }
+
+    pub fn choose_sound(&mut self, on: bool) {
+        self.screen.mute = !on;
+        self.screen.sound_trouble.clear();
+        self.keep_choices();
+    }
+
+    pub fn choose_clip(&mut self, on: bool) {
+        self.screen.clip = on;
+        self.screen.sound_trouble.clear();
+    }
+
+    fn send_alerts(&mut self, mut send: impl FnMut(String, &(String, String)) -> bool) {
+        let time = self.time;
+        for (n, p) in self.pcs.iter_mut().enumerate() {
+            let mut i = 0;
+            p.alerts.retain(|a| { i += 1; !send(format!("dome-{time}-{n}-{i}"), a) });
+            p.alerts.drain(..p.alerts.len().saturating_sub(UNSENT));
+        }
+    }
+
+    fn poll(&mut self, time: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        for (i, p) in self.pcs.iter_mut().enumerate() { if i != self.at { changed |= p.drain() } }
+        changed |= self.pcs[self.at].poll(time, tx);
+        let twin = (0..self.pcs.len()).find(|i| self.pcs[*i].id().is_some_and(|id| self.pcs[i + 1..].iter().any(|p| p.id() == Some(id))));
+        if let Some(i) = twin { self.pcs.remove(i); if self.at > i { self.at -= 1 } changed = true }
+        self.time = time;
+        let live = self.live;
+        self.send_alerts(|id, (name, text)| !live || rune_notify::post(&rune_notify::Notification::new(id, name).body(text)));
+        let page = self.page();
+        if self.live && page == Page::Files && self.step == Step::Ready && !self.own && self.files.fresh() { self.look_files() }
+        let at = self.at;
+        for (i, pc) in self.pcs.iter_mut().enumerate() {
+            let want = i == at && page == Page::Screen && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking && !pc.slow;
+            let shell = i == at && page == Page::Terminal && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking;
+            if shell && !pc.term.on { pc.show_term() } else if !shell && pc.live { pc.hide_term() }
+            if want && !pc.screen.on { pc.show_screen() } else if !want { pc.hide_screen() }
+            pc.want_sound(want);
+            pc.want_clip(i == at && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking);
+            pc.take_clip(tx);
+            if let Some(text) = pc.term.copied.take() { tx.copy(text) }
+            if want { changed |= pc.look_screen(time); tx.wake_after(std::time::Duration::from_secs(1)) }
+        }
+        if self.live && self.step == Step::Ready && !self.down && !self.seeking && (page == Page::Home || page == Page::Settings && self.own) {
+            if self.looked == 0.0 || time - self.looked >= 0.98 { self.looked = time.max(0.001); if page == Page::Home { self.look_home(time) } else { self.look_remote() } }
+            tx.wake_after(std::time::Duration::from_secs(1));
+        }
+        changed
+    }
+}
 
 pub struct Lupa {
-    pub chat: Chat, pub face: FaceMotion, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub sliding: Option<bool>, pub adding: Option<(String, String)>, pub secret: SecretInput, draft: Option<String>, focus: Option<&'static str>, warmed: Option<f64>, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub sure_key: Option<String>, pub why: String,
-    line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, jobs_want: u64, act: Option<u64>, back: Option<usize>, open: Option<&'static str>, quit: bool, awake: bool, cheered: Option<f64>, live: bool, icon: Option<bool>, file: PathBuf,
+    pub chat: Chat, pub face: FaceMotion, pub text: TextEdit, pub step: Step, pub pc: Option<Pc>, pub seeking: bool, pub down: bool, pub jobs: Vec<Row>, pub shelf: Shelf, pub hearing: Hearing, mic: Option<mic::Mic>, pub sliding: Option<bool>, pub adding: Option<(String, String)>, pub secret: SecretInput, draft: Option<String>, focus: Option<&'static str>, warmed: Option<f64>, pub pick: usize, pub sheet: Option<Tab>, pub sure: Option<u64>, pub sure_key: Option<String>, pub why: String, pub slow: bool, pub rights: Rights, pub own: bool, pub remote: Remote, pub power: Option<&'static str>, pub alerts: Vec<(String, String)>, told_alerts: std::collections::HashSet<String>, pub files: files::Files, pub home: home::Home, pub screen: screen::Screen, pub term: term::Term, pub log: Option<Vec<Note>>, log_want: u64, pub relay: Option<TextEdit>, remote_want: u64, pub sure_pc: Option<String>, pub opened: Option<String>,
+    line: Option<Line>, news: Receiver<News>, tell: Sender<News>, wake: Option<Waker>, calls: u64, jobs_want: u64, problems_want: u64, pub problems: Vec<Problem>, act: Option<u64>, back: Option<usize>, open: Option<&'static str>, quit: bool, awake: bool, cheered: Option<f64>, live: bool, icon: Option<bool>, dir: PathBuf,
 }
 
 impl Default for Lupa {
     fn default() -> Self {
         let (tell, news) = channel();
         Lupa {
-            chat: Chat::default(), face: FaceMotion::default(), text: TextEdit::new(""), step: Step::Address, pc: None, seeking: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, sliding: None, adding: None, secret: SecretInput::empty(), draft: None, focus: None, warmed: None, pick: 0, sheet: None, sure: None, sure_key: None, why: String::new(),
-            line: None, news, tell, wake: None, calls: 0, jobs_want: 0, act: None, back: None, open: None, quit: false, awake: true, cheered: None, live: true, icon: None, file: link::file(),
+            chat: Chat::default(), face: FaceMotion::default(), text: TextEdit::new(""), step: Step::Link, pc: None, seeking: false, down: false, jobs: vec![], shelf: Shelf::default(), hearing: Hearing::Off, mic: None, sliding: None, adding: None, secret: SecretInput::empty(), draft: None, focus: None, warmed: None, pick: 0, sheet: None, sure: None, sure_key: None, why: String::new(), slow: false, rights: Rights::none(), own: false, log: None, log_want: 0, relay: None, remote: Remote::default(), power: None, alerts: vec![], told_alerts: Default::default(), files: Default::default(), home: home::Home::default(), term: Default::default(), screen: Default::default(), remote_want: 0, sure_pc: None, opened: None,
+            line: None, news, tell, wake: None, calls: 0, jobs_want: 0, problems_want: 0, problems: vec![], act: None, back: None, open: None, quit: false, awake: true, cheered: None, live: true, icon: None, dir: link::dir(),
         }
     }
 }
@@ -53,36 +232,39 @@ fn computer() -> String { std::process::Command::new("uname").arg("-n").output()
 
 impl Lupa {
     fn begin(&mut self, first: First) {
-        if let Some(wake) = &self.wake { self.line = Some(link::start(first, self.tell.clone(), wake.clone())) }
+        if let Some(wake) = &self.wake { self.line = Some(link::start(first, self.screen.eye.clone(), self.tell.clone(), wake.clone())) }
     }
 
     fn say(&self, v: Value) { if let Some(l) = &self.line { let _ = l.send(Some(v)); } }
 
-    fn call(&mut self, name: &str, args: Value) {
+    fn call(&mut self, name: &str, args: Value) -> u64 {
         self.calls += 1;
         self.say(json!({"call": {"n": self.calls, "name": name, "args": args}}));
+        self.calls
     }
 
-    fn wake_up(&mut self) {
-        if let Some(pc) = link::load(&self.file) {
-            (self.step, self.seeking, self.pc) = (Step::Ready, true, Some(pc.clone()));
-            self.begin(First::Known(pc));
-        } else if let Some(code) = link::here() {
-            self.step = Step::Joining(link::HERE.into());
-            self.begin(First::Pair { address: link::HERE.into(), code, name: "This PC".into() });
-        }
-    }
+    fn id(&self) -> Option<iroh::EndpointId> { self.pc.as_ref()?.at.as_ref().map(|a| a.id) }
+
+    fn drain(&mut self) -> bool { let mut any = false; while self.live && let Ok(n) = self.news.try_recv() { self.hear(n); any = true } any }
+
+    fn look_remote(&mut self) { self.problems_want = self.call("remote.alerts", json!({})); self.remote_want = self.call("remote.status", json!({})) }
+
+    pub fn change(&mut self, name: &str, args: Value) { self.sure_pc = None; self.act(name, args); self.look_remote() }
+
+    pub fn keep_relay(&mut self) { if let Some(t) = self.relay.take() { self.change("remote.set", json!({"relay": t.text.trim()})) } }
+
+    pub fn show_log(&mut self) { self.log_want = if self.log.take().is_some() { 0 } else { self.call("remote.log", json!({})) } }
 
     pub fn list_jobs(&mut self) { self.call("shelf", json!({"tab": "jobs"})); self.jobs_want = self.calls }
 
-    pub fn act(&mut self, name: &str, args: Value) { self.sure = None; self.call(name, args); self.act = Some(self.calls) }
+    pub fn act(&mut self, name: &str, args: Value) { self.sure = None; self.chat.error.clear(); self.call(name, args); self.act = Some(self.calls) }
 
     pub fn surely(&mut self, id: u64, name: &str) { if self.sure.replace(id) == Some(id) { self.act(name, json!({"id": id})) } }
 
     pub fn talk(&mut self) {
         match self.hearing {
             Hearing::Off => {
-                let Some(line) = self.line.clone().filter(|_| self.step == Step::Ready && !self.chat.lost) else { return };
+                let Some(line) = self.line.clone().filter(|_| self.step == Step::Ready && !self.down) else { return };
                 self.close();
                 self.chat.error.clear();
                 self.say(json!({"mic": "start"}));
@@ -116,10 +298,10 @@ impl Lupa {
     fn look(&mut self) {
         self.shelf.query = self.text.text.trim().to_string();
         match self.sheet {
-            Some(Tab::Memory) => self.call("shelf", json!({"tab": "memory", "query": self.shelf.query})),
-            Some(Tab::History) => self.call("shelf", json!({"tab": "history", "query": self.shelf.query})),
+            Some(Tab::Memory) => { self.call("shelf", json!({"tab": "memory", "query": self.shelf.query})); }
+            Some(Tab::History) => { self.call("shelf", json!({"tab": "history", "query": self.shelf.query})); }
             Some(Tab::Model | Tab::Logins | Tab::Chats) => { self.pick = 0; return }
-            Some(Tab::Usage) => self.call("usage", json!({"days": self.shelf.days})),
+            Some(Tab::Usage) => { self.call("usage", json!({"days": self.shelf.days})); }
             _ => return,
         }
         self.shelf.want = self.calls;
@@ -200,9 +382,12 @@ impl Lupa {
 
     pub fn drop_key(&mut self, id: &str) { self.say(json!({"key": {"id": id, "key": null}})) }
 
-    pub fn paste(&mut self) { if let Some(at) = self.pasted() { self.why.clear(); self.step = Step::Joining(at.0.clone()); self.begin(First::Pair { address: at.0, code: at.1, name: computer() }) } }
-
-    fn pasted(&self) -> Option<(String, String)> { link::pasted(&self.text.text) }
+    pub fn paste(&mut self) {
+        let Some(link) = link::pasted(&self.text.text) else { self.why = "That is not a Dome link. It starts with dome://".into(); return };
+        self.why.clear();
+        (self.step, self.text) = (Step::Joining, TextEdit::new(""));
+        self.begin(First::Pair { link, name: computer() });
+    }
 
     pub fn shown(&self) -> Option<Tab> { if self.matches().is_empty() { self.sheet } else { Some(Tab::Commands) } }
 
@@ -245,11 +430,9 @@ impl Lupa {
         let text = self.text.text.trim().to_string();
         if text.is_empty() { return }
         match &self.step {
-            Step::Address if self.pasted().is_some() => self.paste(),
-            Step::Address => match link::place(&text) { Ok(_) => { self.step = Step::Code(text); self.why.clear() } Err(e) => { self.why = e.to_string(); return } },
-            Step::Code(address) => { let address = address.clone(); self.why.clear(); self.step = Step::Joining(address.clone()); self.begin(First::Pair { address, code: text, name: computer() }) }
-            Step::Joining(_) => return,
-            Step::Ready if self.chat.lost => return,
+            Step::Link => return self.paste(),
+            Step::Joining => return,
+            Step::Ready if self.down => return,
             Step::Ready if self.chat.question.as_ref().is_some_and(|q| q.fill) => self.answer(Some(text)),
             Step::Ready if self.browsing() => {
                 let Some(id) = self.shelf.edit.take() else { return };
@@ -292,43 +475,80 @@ impl Lupa {
 
     pub fn leave(&mut self) {
         self.line = None;
-        let _ = std::fs::remove_file(&self.file);
-        *self = Lupa { wake: self.wake.take(), file: std::mem::take(&mut self.file), ..Default::default() };
+        if let Some(pc) = &self.pc { link::forget(&self.dir, pc) }
+        *self = Lupa { wake: self.wake.take(), dir: std::mem::take(&mut self.dir), ..Default::default() };
     }
 
     fn hear(&mut self, n: News) {
         match n {
             News::Up(pc) => {
-                if let Err(e) = link::save(&self.file, &pc) { self.chat.error = format!("This computer will have to be paired again next time: {e}") }
-                (self.pc, self.step, self.seeking) = (Some(pc), Step::Ready, false);
+                if pc.at.is_some() && let Err(e) = link::save(&self.dir, &pc) { self.chat.error = format!("This computer will have to be paired again next time: {e}") }
+                self.own = pc.at.is_none();
+                (self.pc, self.step, self.seeking, self.down) = (Some(pc), Step::Ready, false, false);
                 self.why.clear();
-                self.list_jobs();
+                self.go_on();
             }
             News::Heard(v) => {
                 if let Some(e) = v.get("agent") {
                     let Ok(e) = serde_json::from_value::<dome_core::Event>(e.clone()) else { return };
                     let ended = matches!(e, dome_core::Event::End { .. });
+                    match &e {
+                        dome_core::Event::Confirm { id, q, .. } => self.alert(&format!("ask {id}"), 0, &format!("Lupa asks: {q}")),
+                        dome_core::Event::End { end, .. } if !self.awake => match end {
+                            dome_core::End::Completed | dome_core::End::Partial => self.notify("Lupa is done."),
+                            dome_core::End::Cancelled => {}
+                            _ => self.notify("Lupa could not finish."),
+                        },
+                        _ => {}
+                    }
                     if matches!(e, dome_core::Event::Models { .. }) { self.sliding = None }
                     self.chat.apply(e);
                     if ended { self.list_jobs() }
                     self.go();
+                } else if let Some(r) = v.get("rights") {
+                    let had = self.rights.has(Right::Lupa);
+                    self.rights = serde_json::from_value(r["may"].clone()).unwrap_or(Rights::none());
+                    if self.rights.has(Right::Lupa) { self.list_jobs() } else if had { self.quiet(); self.close(); self.chat.clear() }
+                } else if let Some(a) = v.get("alert") { self.alert(a["id"].as_str().unwrap_or(""), a["at"].as_i64().unwrap_or(0), a["text"].as_str().unwrap_or(""))
+                } else if let Some(c) = v.get("copied") { self.told_copy(c)
+                } else if let Some(i) = v.get("input") { self.told_input(i)
+                } else if let Some(m) = v.get("screen") { self.told_screen(m)
+                } else if let Some(p) = v.get("pointer") { self.screen.pointer = serde_json::from_value(p.clone()).unwrap_or_default()
+                } else if v["hidden"] == false { if self.screen.hidden { self.uncovered() }
+                } else if let Some(m) = v.get("sound") { self.told_sound(m)
+                } else if let Some(m) = v.get("clip") { self.told_clip(m)
+                } else if let Some(t) = v.get("term") { self.told_term(t)
                 } else if let Some(m) = v.get("mic") { self.heard(m)
                 } else if let Some(a) = v.get("answer") { self.told(a) }
             }
-            News::Down => { self.quiet(); self.seeking = false; if let Some(text) = self.chat.drop_line() && self.text.text.is_empty() { self.text = TextEdit::new(text) } }
+            News::Drag(c) => self.copy_file(c),
+            News::Path(direct) => self.slow = !direct,
+            News::Down => { (self.slow, self.down) = (false, true); self.lose_term(); self.screen.on = false; if std::mem::take(&mut self.screen.hidden) { self.screen.output.clear() } self.screen.speaker = None; self.screen.clip_on = false; self.screen.hands.let_go(); self.screen.hands.on = false; self.quiet(); self.seeking = false; if let Some(text) = self.chat.drop_line() && self.text.text.is_empty() { self.text = TextEdit::new(text) } }
             News::Unpaired(why) => {
                 if self.step == Step::Ready { self.leave(); self.why = "This computer was removed. Pair it again to go on.".into(); return }
-                if let Step::Joining(address) = &self.step {
-                    self.why = match why.as_str() { "wrong code" => "That code is not right.".into(), "no code is open" => "That code is no longer valid. Make a new one.".into(), _ => format!("Can't reach your PC: {why}") };
-                    self.step = if address == link::HERE { Step::Address } else { Step::Code(address.clone()) };
-                }
+                self.why = match why.as_str() { "wrong code" | "no code is open" => "That link is no longer valid. Make a new one.".into(), _ => format!("Can't reach your PC: {why}") };
+                self.step = Step::Link;
             }
         }
     }
 
+    fn alert(&mut self, id: &str, at: i64, text: &str) {
+        if !text.is_empty() && self.told_alerts.insert(format!("{id} {at}")) { self.notify(text) }
+    }
+
+    fn notify(&mut self, text: &str) {
+        if self.own { return }
+        let name = self.pc.as_ref().map_or("Dome", |p| &p.name).to_string();
+        self.alerts.push((name, text.to_string()));
+    }
+
     fn told(&mut self, a: &Value) {
         let (n, why) = (a["n"].as_u64().unwrap_or(0), a["error"].as_str());
-        if n == self.jobs_want {
+        if self.told_cover(n, a) || self.told_home(n, a) || self.told_files(n, a) { return }
+        if n == self.problems_want { if let Ok(p) = serde_json::from_value(a["ok"].clone()) { self.problems = p } return }
+        if n == self.log_want { self.log = Some(serde_json::from_value(a["ok"].clone()).unwrap_or_default()); return }
+        if n == self.remote_want { if let Ok(r) = serde_json::from_value(a["ok"].clone()) { self.remote = r }
+        } else if n == self.jobs_want {
             if let Some(why) = why { self.chat.error = why.into(); return }
             self.jobs = serde_json::from_value(a["ok"]["rows"].clone()).unwrap_or_default();
             if self.jobs.is_empty() && self.sheet == Some(Tab::Jobs) && self.shelf.query.is_empty() { self.sheet = None }
@@ -340,7 +560,7 @@ impl Lupa {
             else { self.shelf.rows = serde_json::from_value(a["ok"]["rows"].clone()).unwrap_or_default() }
         } else if self.act == Some(n) {
             self.act = None;
-            if let Some(why) = why { self.chat.error = why.into() }
+            if let Some(why) = why { self.chat.error = if why.contains("PowerRefused") { "That computer only does this while someone is logged in there.".into() } else { why.into() } }
             self.list_jobs();
             self.look();
         }
@@ -351,8 +571,8 @@ impl Lupa {
         if let Some(url) = self.open.take() && tx.open_url(url).is_err() { self.chat.error = format!("Open {url} in your browser.") }
         if let Some(key) = self.focus.take() { tx.focus_when_shown(key, false) }
         if std::mem::take(&mut self.quit) { tx.close_window() }
-        if self.live { while let Ok(n) = self.news.try_recv() { self.hear(n); changed = true } }
-        if self.live && self.step == Step::Ready && !self.chat.lost && !self.seeking && self.awake && self.warmed.is_none_or(|t| time - t > WARM) { self.warmed = Some(time); self.say(json!({"mic": "warm"})) }
+        changed |= self.drain();
+        if self.live && self.step == Step::Ready && self.rights.has(Right::Lupa) && !self.down && !self.seeking && self.awake && self.warmed.is_none_or(|t| time - t > WARM) { self.warmed = Some(time); self.say(json!({"mic": "warm"})) }
         if !self.chat.cheer { self.cheered = None }
         else if time - *self.cheered.get_or_insert(time) > CHEER && self.live { (self.chat.cheer, self.cheered) = (false, None); changed = true }
         let mood = self.mood();
@@ -362,10 +582,15 @@ impl Lupa {
         changed
     }
 
-    pub fn mood(&self) -> Mood { if self.seeking || matches!(self.step, Step::Joining(_)) { Mood::Thinking } else if self.hearing != Hearing::Off { Mood::Listening } else { self.chat.mood() } }
+    pub fn mood(&self) -> Mood { if self.seeking || matches!(self.step, Step::Joining) { Mood::Thinking } else if self.hearing != Hearing::Off { Mood::Listening } else { self.chat.mood() } }
 }
 
-fn keys(s: &mut Lupa, k: &KeyEvent, tx: &mut Tx) -> bool {
+fn keys(s: &mut Dome, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(i) = ('1'..='9').position(|c| k.is_command(c)).filter(|i| *i < s.pcs.len()) { s.choose_pc(i); return true }
+    s.page() == Page::Lupa && chat_keys(s, k, tx)
+}
+
+fn chat_keys(s: &mut Lupa, k: &KeyEvent, tx: &mut Tx) -> bool {
     let found = s.matches().len();
     if k.is_command('p') && s.step == Step::Ready { s.slide(!s.local()); return true }
     if k.is_command('o') && s.step == Step::Ready { s.toggle(Tab::Model); return true }
@@ -408,8 +633,8 @@ mod demo {
 
     pub fn home(s: &mut Lupa) {
         s.live = false;
-        s.step = Step::Ready;
-        s.pc = Some(Pc { address: String::new(), key: String::new(), name: "Home PC".into() });
+        (s.step, s.rights) = (Step::Ready, Rights::all());
+        s.pc = Some(Pc { at: None, name: "Home PC".into() });
         let offer = |id: &str, name: &str, by: &str, from: &str, local: bool| json!({"id": id, "name": name, "by": by, "from": from, "local": local});
         let first = offer("opencode-go/a", "DeepSeek V4.1 Flash", "opencode-go", "OpenCode Go", false);
         hear(s, json!({"ev": "models", "now": first, "loaded": true, "plan": "in"}));
@@ -458,8 +683,61 @@ mod demo {
         hear(s, json!({"ev": "chats", "list": [{"session": "s3", "title": "Sort my screenshots by month", "at": 0, "turns": 6}, {"session": "s2", "title": "When was my last backup?", "at": 0, "turns": 1}]}));
     }
     pub fn well(s: &mut Lupa) { ask(s, "Sort my screenshots by month"); hear(s, json!({"ev": "end", "id": 4, "end": "completed", "text": ""})); s.face.settle(Mood::Done) }
-    pub fn lost(s: &mut Lupa) { talk(s); s.chat.drop_line(); s.face.settle(Mood::Error) }
-    pub fn code(s: &mut Lupa) { s.live = false; s.step = Step::Code("pc.example.com".into()) }
+    pub fn lost(s: &mut Lupa) { talk(s); s.down = true; s.chat.drop_line(); s.face.settle(Mood::Error) }
+    pub fn slow(s: &mut Lupa) { talk(s); s.slow = true }
+    pub fn load(s: &mut Dome) {
+        settings(s);
+        s.page = Page::Home;
+        let wave = |i: usize, a: f64, b: f64| a + b * ((i as f64 / 7.0).sin() + (i as f64 / 3.0).cos());
+        let history: Vec<Value> = (0..60).map(|i| json!({"cpu": wave(i, 40.0, 14.0), "memory": wave(i, 61.0, 1.0), "gpu": wave(i, 30.0, 12.0), "disk": 4e6, "down": wave(i, 3e6, 1e6), "up": 2e5})).collect();
+        let app = |pid: u64, name: &str, cpu: f64, memory: f64, count: u32| json!({"pid": pid, "started": 1, "name": name, "cpu": cpu, "memory": memory as u64, "gpu": 0, "disk": 0, "count": count});
+        s.home.open = 10;
+        s.home.load = serde_json::from_value(json!({
+            "top": "47% of the processor is in use, most of it by firefox.", "now": {"cpu": 47.2, "memory": 61.0, "gpu": 32.0, "disk": 4.2e6, "down": 3.1e6, "up": 2.2e5}, "celsius": 58.0, "used": 10_200_000_000u64, "total": 16_700_000_000u64,
+            "card": {"name": "NVIDIA GeForce RTX 3070", "pct": 32.0, "used": 2_100_000_000u64, "total": 8_589_934_592u64, "celsius": 51.0, "watts": 84.0},
+            "disks": [{"path": "/", "used": 807_419_465_728u64, "total": 1_016_497_274_880u64}, {"path": "/mnt/photos", "used": 1_900_000_000_000u64, "total": 2_000_000_000_000u64}],
+            "history": history, "count": 212, "apps": [app(10, "firefox", 31.4, 2.4e9, 14), app(20, "cargo", 9.8, 8.1e8, 3), app(30, "Hyprland", 2.1, 2.2e8, 1), app(40, "dome-shell", 0.6, 1.4e8, 1)],
+            "inside": [app(11, "Isolated Web Co", 24.0, 9.1e8, 1), app(10, "firefox", 7.4, 6.2e8, 1)]})).ok();
+        s.home.ending = Some((20, 1, home::Ending::Sure));
+        (s.own, s.power) = (false, Some("sleep"));
+    }
+    pub fn screen(s: &mut Dome) {
+        settings(s);
+        (s.page, s.own) = (Page::Screen, false);
+        (s.screen.hands.on, s.screen.size) = (true, [1920, 1080]);
+    }
+    pub fn terminal(s: &mut Dome) {
+        settings(s);
+        (s.page, s.own, s.term.on, s.term.size) = (Page::Terminal, false, true, [100, 30]);
+        s.told_term(&json!({"tabs": [1, 2], "open": 1}));
+        s.told_term(&json!({"id": 1, "frame": {"n": 1, "all": true, "rows": 30, "cursor": [2, 4, true], "title": "~/Projects", "lines": [[0, [[0, 11, "~/Projects ", 0x8abeb7, -1, 1], [11, 8, "git diff", -1, -1, 0]]], [1, [[0, 14, "- old_line = 1", 0xcc6666, -1, 0]]], [2, [[0, 14, "+ new_line = 2", 0xb5bd68, -1, 0], [16, 2, "你", -1, -1, 0], [18, 1, "|", -1, -1, 0]]], [3, [[0, 11, " main.rs 1 ", -1, -1, 16], [12, 9, "unchanged", -1, -1, 4]]], [4, [[0, 1, "$", -1, -1, 0]]]]}}));
+    }
+    pub fn files(s: &mut Dome) {
+        settings(s);
+        (s.page, s.own) = (Page::Files, false);
+        s.files.demo();
+    }
+    pub fn settings(s: &mut Dome) {
+        home(s);
+        (s.page, s.own) = (Page::Settings, true);
+        s.pc = Some(Pc { at: None, name: "Home PC".into() });
+        s.remote = Remote { on: true, state: "on".into(), ..serde_json::from_value(json!({"on": true, "state": "on", "sessions": [{"id": "a1", "name": "Work laptop"}], "devices": [{"id": "a1", "name": "Work laptop", "preset": "full", "may": Rights::all()}, {"id": "b2", "name": "Old Mac", "preset": "view", "may": Rights::default()}]})).unwrap() };
+        let past = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+        s.remote.devices[1].seen = past - 9000;
+        s.log = Some([("Work laptop", "connected", 120), ("Work laptop", "ended firefox", 400), ("Old Mac", "left", 9000), ("Old Mac", "got the rights view", 90000)].map(|(who, what, t)| Note { at: past - t, who: who.into(), what: what.into() }).into_iter().rev().collect());
+        s.problems = vec![Problem { at: (past - 400) * 1000, text: "The disk / is 96% full.".into() }];
+        s.relay = Some(TextEdit::default());
+        s.add_pc();
+        s.pcs[1].step = Step::Ready;
+        s.pcs[1].pc = Some(Pc { at: None, name: "Office".into() });
+        s.pcs[1].down = true;
+        s.at = 0;
+    }
+    pub fn link(s: &mut Dome) {
+        settings(s);
+        s.remote.link = Some(Pass { link: "dome://made-up/ABCDEFGH".into() });
+    }
+    pub fn device(s: &mut Dome) { settings(s); s.opened = Some("b2".into()) }
     pub fn commands(s: &mut Lupa) { home(s); s.text = TextEdit::new("/") }
     pub fn memory(s: &mut Lupa) {
         talk(s);
@@ -495,18 +773,27 @@ mod demo {
 }
 
 fn main() {
-    let spec = AppSpec::<Lupa> {
+    let spec = AppSpec::<Dome> {
         min_size: Some((420.0, 480.0)),
         fonts: &[],
         families: (view::FONT, "ui-monospace"),
-        scenes: &[("new", demo::home), ("chat", demo::talk), ("working", demo::work), ("question", demo::question), ("jobs", demo::jobs), ("models", demo::models), ("local", demo::local), ("joined", demo::joined), ("failed", demo::failed), ("logins", demo::logins), ("key", demo::key), ("chats", demo::chats), ("commands", demo::commands), ("memory", demo::memory), ("usage", demo::usage), ("listening", demo::listening), ("well", demo::well), ("lost", demo::lost), ("address", |s| s.live = false), ("code", demo::code), ("icon", demo::icon), ("icon-mac", demo::plate)],
+        scenes: &[("new", |s| { s.page = Page::Lupa; demo::home(s) }), ("chat", |s| { s.page = Page::Lupa; demo::talk(s) }), ("working", |s| { s.page = Page::Lupa; demo::work(s) }), ("question", |s| { s.page = Page::Lupa; demo::question(s) }), ("jobs", |s| { s.page = Page::Lupa; demo::jobs(s) }), ("models", |s| { s.page = Page::Lupa; demo::models(s) }), ("local", |s| { s.page = Page::Lupa; demo::local(s) }), ("joined", |s| { s.page = Page::Lupa; demo::joined(s) }), ("failed", |s| { s.page = Page::Lupa; demo::failed(s) }), ("logins", |s| { s.page = Page::Lupa; demo::logins(s) }), ("key", |s| { s.page = Page::Lupa; demo::key(s) }), ("chats", |s| { s.page = Page::Lupa; demo::chats(s) }), ("commands", |s| { s.page = Page::Lupa; demo::commands(s) }), ("memory", |s| { s.page = Page::Lupa; demo::memory(s) }), ("usage", |s| { s.page = Page::Lupa; demo::usage(s) }), ("listening", |s| { s.page = Page::Lupa; demo::listening(s) }), ("well", |s| { s.page = Page::Lupa; demo::well(s) }), ("lost", |s| { s.page = Page::Lupa; demo::lost(s) }), ("link", |s| s.live = false), ("slow", |s| { s.page = Page::Lupa; demo::slow(s) }), ("icon", |s| demo::icon(s)), ("icon-mac", |s| demo::plate(s)), ("load", demo::load), ("files", demo::files), ("terminal", demo::terminal), ("screen", demo::screen), ("settings", demo::settings), ("pairing", demo::link), ("device", demo::device)],
         setup: Some(|s, wake| s.wake = Some(wake)),
-        poll: Some(Lupa::poll),
-        ..AppSpec::new("Lupa", (960.0, 720.0), Lupa::default, view::view)
+        poll: Some(Dome::poll),
+        ..AppSpec::new("Dome", (1120.0, 760.0), Dome::default, view::view)
     };
-    let app = App::new(spec).app_id("lupa").titlebar(Titlebar::new(44.0)).on_key_capture(keys).on_focus(|s: &mut Lupa, on, tx| { s.awake = on; if on && tx.focused().is_none() { tx.focus_when_shown("text", false) } }).prewarm_shaders([Face::shader()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
+    let app = App::new(spec).app_id("dome").titlebar(Titlebar::new(44.0)).on_open_url(|s: &mut Dome, url, _| s.take(url)).on_key_capture(keys).on_ime(term::composed).on_focus(|s: &mut Dome, on, tx| { s.in_view(on); if on { s.look_clip(tx) } if on && tx.focused().is_none() { tx.focus_when_shown("text", false) } }).prewarm_shaders([Face::shader()]).transparent(std::env::args().any(|a| a.starts_with("icon")));
     let handle = app.handle();
-    app.on_ready(move |_| handle.update(|s: &mut Lupa, _| if s.live && s.line.is_none() { s.wake_up() })).run();
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let (at, link) = (std::path::Path::new(&dir).join("dome-app.sock"), std::env::args().nth(1).unwrap_or_default());
+        if link.is_empty() || link.starts_with("dome://") {
+            if one::pass_on(&at, &link, &std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default()) { return }
+            let own = handle.clone();
+            one::listen(&at, move |link, token| { if !link.is_empty() { own.update(move |s: &mut Dome, _| s.take(&link)) } own.activate(token) });
+        }
+    }
+    app.on_ready(move |_| handle.update(|s: &mut Dome, _| if s.live { s.wake_up() })).run();
 }
 
 #[cfg(test)]
@@ -515,7 +802,19 @@ mod tests {
     use rune::{Env, Runtime};
     use std::{sync::Arc, time::{Duration, Instant}};
 
-    fn until(rt: &mut Runtime<Lupa>, what: &str, ok: impl Fn(&Lupa) -> bool) {
+    #[test]
+    fn a_link_fills_the_empty_computer_before_it_adds_one() {
+        let mut s = Dome::default();
+        s.add_pc();
+        s.pcs[0].step = Step::Ready;
+        s.take("dome://nothing");
+        assert_eq!((s.pcs.len(), s.at), (2, 1));
+        s.pcs[1].step = Step::Ready;
+        s.take("dome://nothing");
+        assert_eq!((s.pcs.len(), s.at), (3, 2));
+    }
+
+    fn until(rt: &mut Runtime<Dome>, what: &str, ok: impl Fn(&Lupa) -> bool) {
         let end = Instant::now() + Duration::from_secs(5);
         while !ok(&rt.state) {
             assert!(Instant::now() < end, "never: {what}");
@@ -526,19 +825,20 @@ mod tests {
         for _ in 0..90 { rt.frame(1.0 / 60.0); }
     }
 
-    fn tap(rt: &mut Runtime<Lupa>, key: &str) {
+    fn tap(rt: &mut Runtime<Dome>, key: &str) {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         for _ in 0..90 { rt.frame(1.0 / 60.0); }
     }
 
-    fn write(rt: &mut Runtime<Lupa>, text: &str) { rt.state.text = TextEdit::new(text); rt.invalidate(); rt.frame(1.0 / 60.0); tap(rt, "send") }
+    fn write(rt: &mut Runtime<Dome>, text: &str) { rt.state.text = TextEdit::new(text); rt.invalidate(); rt.frame(1.0 / 60.0); tap(rt, "send") }
 
     #[test]
     fn the_chat_scrolls_under_the_face_and_the_status_bar() {
         for over in ["face", "status"] {
-            let mut rt = Runtime::new(Lupa::default(), view::view, (700.0, 500.0), Env { system_dark: true, scale: 1.0 });
+            let mut rt = Runtime::new(Dome::default(), view::view, (700.0, 500.0), Env { system_dark: true, scale: 1.0 });
+            rt.state.page = Page::Lupa;
             demo::talk(&mut rt.state);
             demo::joined(&mut rt.state);
             for _ in 0..90 { rt.invalidate(); rt.frame(1.0 / 60.0); }
@@ -563,18 +863,15 @@ mod tests {
     #[test]
     fn pairs_asks_and_answers_with_the_real_server() {
         let dir = tempfile::tempdir().unwrap();
-        let (_rt, port, keys) = link::tests::server(dir.path());
-        let state = Lupa { wake: Some(Arc::new(|| {})), file: dir.path().join("pc.json"), ..Default::default() };
+        let server = link::tests::server(dir.path());
+        let state = Dome { pcs: vec![Lupa { wake: Some(Arc::new(|| {})), dir: dir.path().into(), ..Default::default() }], page: Page::Lupa, ..Default::default() };
         let mut rt = Runtime::new(state, view::view, (960.0, 720.0), Env { system_dark: true, scale: 1.0 });
         rt.frame(0.0);
-        write(&mut rt, "not an address");
-        assert!(rt.state.step == Step::Address && !rt.state.why.is_empty());
-        write(&mut rt, &format!("127.0.0.1:{port}"));
-        write(&mut rt, "wrong");
-        until(&mut rt, "a wrong code is told", |s| !s.why.is_empty() && matches!(s.step, Step::Code(_)));
-        write(&mut rt, &keys.code().unwrap());
-        until(&mut rt, "paired", |s| s.step == Step::Ready && !s.chat.lost);
-        assert!(rt.state.file.exists());
+        write(&mut rt, "not a link");
+        assert!(rt.state.step == Step::Link && !rt.state.why.is_empty());
+        rt.state.begin(First::Known(server.paired()));
+        until(&mut rt, "paired", |s| s.step == Step::Ready && s.rights.has(Right::Lupa) && !s.down);
+        assert!(link::load(dir.path()).len() == 1);
         write(&mut rt, "delete it");
         until(&mut rt, "the question", |s| s.chat.question.is_some());
         tap(&mut rt, "no");
@@ -615,6 +912,112 @@ mod tests {
         until(&mut rt, "its end", |s| !s.chat.busy() && s.chat.question.is_none());
         tap(&mut rt, "Computer");
         tap(&mut rt, "leave");
-        assert!(rt.state.step == Step::Address && !rt.state.file.exists());
+        assert!(rt.state.step == Step::Link && link::load(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_computer_without_lupa_is_shown_as_back() {
+        let own = tempfile::tempdir().unwrap();
+        let mut s = Lupa { dir: own.path().into(), ..Default::default() };
+        let pc = Pc { at: None, name: "Home".into() };
+        s.hear(News::Up(pc.clone()));
+        s.hear(News::Down);
+        assert!(s.down);
+        s.hear(News::Up(pc));
+        assert!(!s.down);
+    }
+
+    #[test]
+    fn an_alert_is_told_once_and_a_new_one_again() {
+        let mut s = Lupa::default();
+        for at in [5, 5, 9] { s.hear(News::Heard(json!({"alert": {"id": "disk /", "at": at, "text": "The disk / is 96% full."}}))) }
+        assert_eq!(s.alerts.len(), 2);
+    }
+
+    #[test]
+    fn an_alert_the_system_did_not_take_is_tried_again() {
+        let mut d = Dome::default();
+        for i in 0..UNSENT + 5 { d.notify(&i.to_string()) }
+        d.send_alerts(|_, _| false);
+        assert_eq!((d.alerts.len(), d.alerts[0].1.as_str()), (UNSENT, "5"));
+        let mut sent = vec![];
+        d.send_alerts(|id, _| { sent.push(id); true });
+        assert!(d.alerts.is_empty() && sent.len() == UNSENT);
+        sent.dedup();
+        assert_eq!(sent.len(), UNSENT);
+    }
+
+    #[test]
+    fn this_computer_has_no_pages_that_only_work_from_afar() {
+        let mut d = Dome { pcs: vec![Lupa { step: Step::Ready, rights: Rights::all(), own: true, ..Default::default() }], ..Default::default() };
+        assert_eq!(d.pages().iter().map(|p| p.0).collect::<Vec<_>>(), [Page::Home, Page::Lupa, Page::Settings]);
+        d.own = false;
+        assert_eq!(d.pages().len(), 6);
+    }
+
+    #[test]
+    fn a_finished_job_is_told_only_when_nobody_looks_at_it() {
+        let end = |n: u64, how: &str| News::Heard(json!({"agent": {"ev": "end", "id": n, "end": how, "text": "private"}}));
+        let mut d = Dome { pcs: (0..2).map(|_| Lupa { step: Step::Ready, rights: Rights::all(), awake: true, ..Default::default() }).collect(), ..Default::default() };
+        d.choose_pc(1);
+        d.choose_pc(0);
+        for p in &mut d.pcs { p.hear(end(1, "completed")) }
+        assert_eq!(d.pcs.iter().map(|p| p.alerts.len()).collect::<Vec<_>>(), [0, 1], "the computer in view stays quiet");
+        d.awake = false;
+        for how in ["completed", "failed", "cancelled"] { d.hear(end(1, how)) }
+        assert_eq!(d.alerts.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), ["Lupa is done.", "Lupa could not finish."]);
+    }
+
+    #[test]
+    fn choices_hold_for_every_computer_and_after_a_restart_but_not_the_clipboard() {
+        let own = tempfile::tempdir().unwrap();
+        let place = || Dome { pcs: (0..2).map(|_| Lupa { dir: own.path().into(), step: Step::Ready, rights: Rights::all(), live: true, ..Default::default() }).collect(), page: Page::Settings, ..Default::default() };
+        let mut rt = Runtime::new(place(), view::view, (1100.0, 900.0), Env { system_dark: true, scale: 1.0 });
+        rt.frame(1.0 / 60.0);
+        tap(&mut rt, "sound-on");
+        tap(&mut rt, "clipboard-on");
+        rt.state.choose_mode(2);
+        for p in &rt.state.pcs { assert!(p.screen.mute && p.screen.mode == Some(2)) }
+        assert_eq!(rt.state.pcs.iter().map(|p| p.screen.clip).collect::<Vec<_>>(), [true, false]);
+        let mut again = place();
+        again.recall();
+        for p in &again.pcs { assert!(p.screen.mute && p.screen.mode == Some(2) && !p.screen.clip) }
+        std::fs::write(own.path().join("app.json"), r#"{"mode": 99}"#).unwrap();
+        again.recall();
+        assert_eq!(again.screen.mode, None, "a mode that is not there");
+    }
+
+    #[test]
+    fn two_computers_stay_connected_and_show_only_what_they_allow() {
+        let (one, two, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (a, b) = (link::tests::server(one.path()), link::tests::server(two.path()));
+        let state = Dome { pcs: vec![Lupa { wake: Some(Arc::new(|| {})), dir: own.path().into(), ..Default::default() }], page: Page::Lupa, ..Default::default() };
+        let mut rt = Runtime::new(state, view::view, (1100.0, 720.0), Env { system_dark: true, scale: 1.0 });
+        rt.state.begin(First::Known(a.paired()));
+        until(&mut rt, "the first", |s| s.rights.has(Right::Lupa));
+        assert_eq!(rt.state.page(), Page::Lupa);
+        tap(&mut rt, "add");
+        assert!(rt.state.at == 1 && rt.state.step == Step::Link && rt.state.pages().is_empty());
+        rt.state.begin(First::Known(b.paired()));
+        until(&mut rt, "the second", |s| s.rights.has(Right::Lupa));
+        assert_eq!(link::load(own.path()).len(), 2);
+        let guest = b.keys.devices().unwrap().remove(0);
+        b.keys.allow(&guest.id, Rights::default()).unwrap();
+        until(&mut rt, "fewer rights", |s| !s.rights.has(Right::Lupa));
+        assert_eq!(rt.state.pages().iter().map(|p| p.0).collect::<Vec<_>>(), [Page::Home, Page::Screen, Page::Settings], "a page without its right is not shown");
+        tap(&mut rt, "pc-0");
+        assert_eq!((rt.state.at, rt.state.page()), (0, Page::Lupa));
+        write(&mut rt, "delete it");
+        until(&mut rt, "the first still answers", |s| s.chat.question.is_some());
+        tap(&mut rt, "add");
+        tap(&mut rt, "pc-1");
+        assert_eq!((rt.state.at, rt.state.pcs.len()), (1, 2), "an unused new computer goes away");
+        rt.state.leave();
+        assert_eq!(link::load(own.path()).len(), 1);
+        rt.state.choose_pc(0);
+        rt.state.take(&dome_remote::net::link(&b.dir).unwrap());
+        assert_eq!((rt.state.at, rt.state.step.clone()), (1, Step::Link), "a clicked link waits for a yes");
+        rt.state.paste();
+        assert_eq!((rt.state.at, rt.state.step.clone()), (1, Step::Joining), "a clicked link opens its own place");
     }
 }
