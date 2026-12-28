@@ -4,3 +4,4 @@ disable tailscaled.service
 enable yudae-agent.service
 enable greetd.service
 enable yudae-shares.service
+enable yudae-home-owners.service

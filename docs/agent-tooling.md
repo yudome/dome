@@ -94,7 +94,7 @@ Structured state first, pixels last:
 - During the package install the build masks the pacman hooks whose work comes again later or is thrown away (`60-depmod`, `texinfo-install`, `10-glibc-locale-gen`); the postinst removes the masks, so pacman in the guest runs every hook.
 - File owners other than root are applied at guest boot by `systemd-tmpfiles` from the pacman mtree data. `ldconfig`, the journal catalog and the `.updated` stamps are done at build time, and host-only units (nsresourced, mountfsd, homed, sysext, wait-online and the like) are masked, so a first boot runs none of them.
 
-Agents install software with `yudae vm exec <vm> 'sudo pacman -S --noconfirm <pkg>'`; it lands in that VM's overlay only. A package every agent needs goes into `packages.conf`.
+Agents install extra packages in their own VM with `yudae vm exec <vm> 'mt temp install dev <pkg...>'` and run them with `yudae vm exec <vm> 'mt temp run dev <cmd...>'`; packages live in the temporary environment, not the host or guest system, and need no root password. A package every agent needs goes into `packages.conf` and is rebuilt with `bazel run vm -- images`; the guest image includes `mt`, `podman`, `crun`, `shadow`, `fuse-overlayfs` and the user's `subuid`/`subgid` range.
 
 For a shell change, `bazel sim dome` opens it in a window and `bazel sim dome shot FILE --open NAME` draws one surface to a picture. `bazel test //desktop/...` runs every test and `bazel run lint` the gate. Then look at it in your own VM.
 

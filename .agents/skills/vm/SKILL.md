@@ -11,4 +11,4 @@ description: Use when working with the QEMU VM control plane, guest scenarios, y
 - If the daemon lacks an action, never write a throwaway script: ask whether to add it to yudaemond; if yes, implement, test and document the verb, then use it.
 - Test guest UI with `yudae vm start/exec/screenshot` or a scenario; start a guest app with `yudae open <vm> <app>`.
 - Read `docs/agent-tooling.md` and `docs/daemon.md` before changing VM behavior.
-- Guest image changes go in `vm/mkosi/` (packages, pins, `mkosi.extra/`, postinst), then `xmake vm images`. Agents install extra packages per VM with `sudo pacman -S`; the host pacman cache is shared read-only.
+- Guest image changes go in `vm/mkosi/` (packages, pins, `mkosi.extra/`, postinst), then `bazel run vm -- images`; the image includes `mt`, `podman`, `crun`, `shadow` and `fuse-overlayfs`, and the user has `subuid`/`subgid` ranges. Agents install extra packages per VM with `mt temp install <name> <pkg...>` and run them with `mt temp run <name> <cmd...>` (use `mt temp list`, `mt temp env NAME`, `mt temp rm NAME`); the host pacman cache is reused read-only and temp packages never touch the guest or host package databases.

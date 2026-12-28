@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 id -u user >/dev/null 2>&1 || useradd -m -u 1000 -G wheel,video,render,input -s /bin/bash user
+touch /etc/subuid /etc/subgid
+grep -q '^user:' /etc/subuid || echo 'user:100000:65536' >> /etc/subuid
+grep -q '^user:' /etc/subgid || echo 'user:100000:65536' >> /etc/subgid
 chmod 440 /etc/sudoers.d/user
 mkdir -p /home/user/dotfiles /home/user/.config /mnt/hostpkg
 ln -sfn /home/user/dotfiles/hypr /home/user/.config/hypr
@@ -15,7 +18,6 @@ usermod -aG video,render,input greeter
 			for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "uid") u = kv[2]; if (kv[1] == "gid") g = kv[2]; if ($i == "type=link") link = 1 }
 			if (!link && (u != 0 || g != 0)) { p = substr($1, 2); gsub(/\\040/, " ", p); print "z " p " - " u " " g " -" }
 		}'
-	find /home/user -path /home/user/dotfiles -prune -o ! -type l -printf 'z %p - user user -\n'
 } > /usr/lib/tmpfiles.d/yudae-owners.conf
 systemctl set-default graphical.target
 systemctl mask systemd-firstboot.service
