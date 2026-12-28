@@ -15,6 +15,47 @@ extern fn cap_output(name: [*:0]const u8, paint_cursors: c_int, timeout_ms: c_in
 extern fn cap_toplevel(identifier: [*:0]const u8, title: [*:0]const u8, app_id: [*:0]const u8, since: u64, wait_ms: c_int, timeout_ms: c_int, out: *Raw, err: [*]u8, err_len: c_int) c_int;
 extern fn cap_free(img: *Raw) void;
 
+const RawLive = opaque {};
+extern fn cap_live_open(name: [*:0]const u8, err: [*]u8, err_len: c_int) ?*RawLive;
+extern fn cap_live_name(live: *const RawLive) [*:0]const u8;
+extern fn cap_live_next(live: *RawLive, timeout_ms: c_int, out: *Raw) c_int;
+extern fn cap_live_close(live: *RawLive) void;
+
+pub const Live = struct {
+	raw: *RawLive,
+
+	pub const Shot = struct { px: [*]const u8, w: c_int, h: c_int };
+	pub const Next = union(enum) { nothing, resized, picture: Shot };
+
+	pub fn open(allocator: Allocator, name: []const u8) !Live {
+		const zname = try allocator.dupeSentinel(u8, name, 0);
+		defer allocator.free(zname);
+		var err: [256]u8 = @splat(0);
+		return .{ .raw = cap_live_open(zname.ptr, &err, err.len) orelse {
+			logFailure(&err);
+			return error.CaptureFailed;
+		} };
+	}
+
+	pub fn shown(self: Live) []const u8 {
+		return std.mem.span(cap_live_name(self.raw));
+	}
+
+	pub fn next(self: Live, timeout_ms: u31) !Next {
+		var raw: Raw = .{};
+		return switch (cap_live_next(self.raw, timeout_ms, &raw)) {
+			0 => .nothing,
+			1 => if (raw.transform != 0) error.UnsupportedTransform else .{ .picture = .{ .px = raw.px.?, .w = raw.w, .h = raw.h } },
+			2 => .resized,
+			else => error.CaptureEnded,
+		};
+	}
+
+	pub fn close(self: Live) void {
+		cap_live_close(self.raw);
+	}
+};
+
 pub const Image = struct {
 	width: usize,
 	height: usize,

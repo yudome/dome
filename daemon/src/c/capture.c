@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -563,4 +564,145 @@ void cap_free(cap_image *img) {
 	img->w = 0;
 	img->h = 0;
 	img->transform = 0;
+}
+
+struct slot {
+	struct wl_buffer *buffer;
+	uint8_t *px;
+};
+
+struct cap_live {
+	struct cap c;
+	const struct output *out;
+	struct ext_image_capture_source_v1 *source;
+	struct ext_image_copy_capture_session_v1 *session;
+	struct ext_image_copy_capture_frame_v1 *frame;
+	struct frame state;
+	struct slot slots[2];
+	size_t len;
+	int w, h;
+	int filling;
+};
+
+static void live_drop(cap_live *live) {
+	if (live->frame) ext_image_copy_capture_frame_v1_destroy(live->frame);
+	live->frame = NULL;
+	for (int i = 0; i < 2; i++) {
+		if (live->slots[i].buffer) wl_buffer_destroy(live->slots[i].buffer);
+		if (live->slots[i].px) munmap(live->slots[i].px, live->len);
+		live->slots[i] = (struct slot){ 0 };
+	}
+}
+
+static int live_fit(cap_live *live) {
+	struct cap *c = &live->c;
+	live_drop(live);
+	live->w = c->width;
+	live->h = c->height;
+	live->len = (size_t)c->width * (size_t)c->height * 4;
+	if (live->len == 0 || live->len > INT32_MAX) return -1;
+	for (int i = 0; i < 2; i++) {
+		int fd = memfd_create("dome-screen", MFD_CLOEXEC);
+		if (fd < 0) return -1;
+		void *px = ftruncate(fd, (off_t)live->len) < 0 ? MAP_FAILED : mmap(NULL, live->len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (px == MAP_FAILED) {
+			close(fd);
+			return -1;
+		}
+		live->slots[i].px = px;
+		struct wl_shm_pool *pool = wl_shm_create_pool(c->shm, fd, (int)live->len);
+		live->slots[i].buffer = wl_shm_pool_create_buffer(pool, 0, c->width, c->height, c->width * 4, c->format);
+		wl_shm_pool_destroy(pool);
+		close(fd);
+		if (!live->slots[i].buffer) return -1;
+	}
+	return 0;
+}
+
+static void live_ask(cap_live *live) {
+	if (live->frame) ext_image_copy_capture_frame_v1_destroy(live->frame);
+	live->frame = ask_frame(live->session, live->slots[live->filling].buffer, &live->state);
+	ext_image_copy_capture_frame_v1_damage_buffer(live->frame, 0, 0, live->w, live->h);
+	ext_image_copy_capture_frame_v1_capture(live->frame);
+	wl_display_flush(live->c.dpy);
+}
+
+const char *cap_live_name(const cap_live *live) {
+	return live->out->name;
+}
+
+cap_live *cap_live_open(const char *name, char *err, int errlen) {
+	const int patience = 5000;
+	cap_live *live = calloc(1, sizeof *live);
+	if (!live) return NULL;
+	struct cap *c = &live->c;
+	struct output *found = NULL;
+
+	if (cap_open(c, 0, patience, err, errlen) != 0) goto failed;
+	if (!c->shm || !c->sources || !c->copier) {
+		fail(err, errlen, "compositor lacks ext-image-copy-capture");
+		goto failed;
+	}
+	for (int i = 0; i < c->n_outs && !found; i++)
+		if (!name[0] || !strcmp(c->outs[i].name, name)) found = &c->outs[i];
+	if (!found) {
+		fail(err, errlen, "output not found");
+		goto failed;
+	}
+	live->out = found;
+	live->source = ext_output_image_capture_source_manager_v1_create_source(c->sources, found->wl);
+	live->session = ext_image_copy_capture_manager_v1_create_session(c->copier, live->source, 0);
+	ext_image_copy_capture_session_v1_add_listener(live->session, &sess_listener, c);
+	if (wl_wait(c->dpy, &c->done, patience) < 0 || c->stopped || !c->have_size || !c->have_format) {
+		fail(err, errlen, "capture session did not start");
+		goto failed;
+	}
+	if (live_fit(live) < 0) {
+		fail(err, errlen, "no shm memory");
+		goto failed;
+	}
+	live_ask(live);
+	return live;
+
+failed:
+	cap_live_close(live);
+	return NULL;
+}
+
+int cap_live_next(cap_live *live, int timeout_ms, cap_image *out) {
+	struct cap *c = &live->c;
+	int64_t end = now_ms() + timeout_ms;
+	while (!live->state.ready && !live->state.failed && !c->stopped) {
+		int left = (int)(end - now_ms());
+		if (left <= 0) return CAP_NOTHING;
+		if (wl_pump(c->dpy, left) < 0) {
+			if (wl_display_get_error(c->dpy)) return CAP_ENDED;
+			return CAP_NOTHING;
+		}
+	}
+	if (c->stopped) return CAP_ENDED;
+	if (live->state.failed) {
+		if (c->width == live->w && c->height == live->h) {
+			if (wl_roundtrip(c->dpy, 1000) < 0) return CAP_ENDED;
+			if (c->stopped) return CAP_ENDED;
+		}
+		if (c->width == live->w && c->height == live->h) return CAP_ENDED;
+		if (live_fit(live) < 0) return CAP_ENDED;
+		live->filling = 0;
+		live_ask(live);
+		return CAP_RESIZED;
+	}
+	*out = (cap_image){ .px = live->slots[live->filling].px, .len = live->len, .w = live->w, .h = live->h, .transform = (int)live->state.transform };
+	live->filling = !live->filling;
+	live_ask(live);
+	return CAP_PICTURE;
+}
+
+void cap_live_close(cap_live *live) {
+	if (!live) return;
+	live_drop(live);
+	if (live->session) ext_image_copy_capture_session_v1_destroy(live->session);
+	if (live->source) ext_image_capture_source_v1_destroy(live->source);
+	cap_close(&live->c);
+	free(live);
 }

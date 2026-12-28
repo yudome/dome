@@ -883,25 +883,17 @@ pub const Terminal = struct {
 		const argv = try arena.allocSentinel(?[*:0]const u8, plugin.command.len, null);
 		for (plugin.command, 0..) |arg, index| argv[index] = (try arena.dupeSentinel(u8, arg, 0)).ptr;
 
-		var env: std.ArrayListUnmanaged(?[*:0]const u8) = .empty;
-		if (proc.environ(self.io, arena)) |block| {
-			var it = std.mem.splitScalar(u8, block, 0);
-			while (it.next()) |entry| {
-				if (entry.len == 0 or overridden(entry)) continue;
-				try env.append(arena, (try arena.dupeSentinel(u8, entry, 0)).ptr);
-			}
-		}
-		for ([_][]const u8{ "TERM=xterm-256color", "COLORTERM=truecolor" }) |entry| try env.append(arena, (try arena.dupeSentinel(u8, entry, 0)).ptr);
-		try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "COLUMNS={d}", .{self.cols}, 0)).ptr);
-		try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "LINES={d}", .{self.rows}, 0)).ptr);
-		try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "YUDAE_WALLPAPER={s}", .{plugin.id}, 0)).ptr);
+		var added: std.ArrayListUnmanaged([]const u8) = .empty;
+		try added.appendSlice(arena, &.{ "TERM=xterm-256color", "COLORTERM=truecolor" });
+		try added.append(arena, try std.fmt.allocPrint(arena, "COLUMNS={d}", .{self.cols}));
+		try added.append(arena, try std.fmt.allocPrint(arena, "LINES={d}", .{self.rows}));
+		try added.append(arena, try std.fmt.allocPrint(arena, "YUDAE_WALLPAPER={s}", .{plugin.id}));
 		if (self.clock.page != null and self.shim.len > 0) {
-			try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "YUDAE_CLOCK={s}", .{self.clock_path}, 0)).ptr);
+			try added.append(arena, try std.fmt.allocPrint(arena, "YUDAE_CLOCK={s}", .{self.clock_path}));
 			const preload = proc.env(self.io, arena, "LD_PRELOAD") orelse "";
-			try env.append(arena, (try std.fmt.allocPrintSentinel(arena, "LD_PRELOAD={s}{s}{s}", .{ self.shim, if (preload.len > 0) ":" else "", preload }, 0)).ptr);
+			try added.append(arena, try std.fmt.allocPrint(arena, "LD_PRELOAD={s}{s}{s}", .{ self.shim, if (preload.len > 0) ":" else "", preload }));
 		}
-		try env.append(arena, null);
-		const envp: [*:null]const ?[*:0]const u8 = @ptrCast(env.items.ptr);
+		const envp = try proc.childEnviron(self.io, arena, &.{ "TERM", "COLORTERM", "COLUMNS", "LINES", "YUDAE_WALLPAPER", "YUDAE_CLOCK", "LD_PRELOAD" }, added.items);
 
 		const cwd = try arena.dupeSentinel(u8, plugin.dir, 0);
 
@@ -1007,13 +999,6 @@ fn shimPath(allocator: Allocator) ![]u8 {
 		return error.Missing;
 	}
 	return path;
-}
-
-fn overridden(entry: []const u8) bool {
-	for ([_][]const u8{ "TERM=", "COLORTERM=", "COLUMNS=", "LINES=", "YUDAE_WALLPAPER=", "YUDAE_CLOCK=", "LD_PRELOAD=" }) |prefix| {
-		if (std.mem.startsWith(u8, entry, prefix)) return true;
-	}
-	return false;
 }
 
 /// True for a clean `exit(0)`: the program froze itself and waits for play.
@@ -1187,6 +1172,24 @@ fn testFrame(io: Io, terminal: *Terminal, want: []const u8, running: ?*bool) ![]
 var test_root: []const u8 = "";
 var test_command: []const []const u8 = &.{ "sh", "run.sh" };
 
+const TestDir = struct {
+	path: []u8,
+
+	fn init(allocator: Allocator, io: Io) !TestDir {
+		var raw: [8]u8 = undefined;
+		io.random(&raw);
+		const path = try std.fmt.allocPrint(allocator, "/tmp/yd-{d}-{x}", .{ std.os.linux.getpid(), std.mem.readInt(u64, &raw, .little) });
+		errdefer allocator.free(path);
+		try std.Io.Dir.cwd().createDirPath(io, path);
+		return .{ .path = path };
+	}
+
+	fn cleanup(self: TestDir, io: Io, allocator: Allocator) void {
+		std.Io.Dir.cwd().deleteTree(io, self.path) catch {};
+		allocator.free(self.path);
+	}
+};
+
 fn findTest(io: Io, arena: Allocator, id: []const u8) ?Wallpaper {
 	_ = io;
 	return .{
@@ -1261,14 +1264,15 @@ const Harness = struct {
 test "a program printing ANSI ends up as the grid a terminal shows" {
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	try tmp.dir.createDirPath(io, "scene");
-	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.sh", .data = "printf '\\033[?1049h\\033[2J\\033[H\\033[38;2;255;0;0mhello\\033[0m\\033[1;10Hworld\\033[2;3H%sx%s|' \"$COLUMNS\" \"$LINES\"\nexec sleep 30\n" });
-
-	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	const len = try tmp.dir.realPath(io, &buffer);
-	test_root = buffer[0..len];
+	const tmp = try TestDir.init(allocator, io);
+	defer tmp.cleanup(io, allocator);
+	const scene = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
+	defer allocator.free(scene);
+	try std.Io.Dir.cwd().createDirPath(io, scene);
+	const script = try std.fmt.allocPrint(allocator, "{s}/run.sh", .{scene});
+	defer allocator.free(script);
+	try @import("../../lib/sys/proc.zig").writeFile(io, script, "printf '\\033[?1049h\\033[2J\\033[H\\033[38;2;255;0;0mhello\\033[0m\\033[1;10Hworld\\033[2;3H%sx%s|' \"$COLUMNS\" \"$LINES\"\nexec sleep 30\n");
+	test_root = tmp.path;
 	test_command = &.{ "sh", "run.sh" };
 
 	var harness: Harness = undefined;
@@ -1300,12 +1304,15 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 test "reverse video, wide characters and graphemes land in the right cells" {
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	try tmp.dir.createDirPath(io, "scene");
-	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.sh", .data = "printf '\\033[2J\\033[H\\033[7mR\\033[0m\\347\\225\\214x\\360\\237\\221\\215\\360\\237\\217\\275y|'\nexec sleep 30\n" });
-	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	test_root = buffer[0..try tmp.dir.realPath(io, &buffer)];
+	const tmp = try TestDir.init(allocator, io);
+	defer tmp.cleanup(io, allocator);
+	const scene = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
+	defer allocator.free(scene);
+	try std.Io.Dir.cwd().createDirPath(io, scene);
+	const script = try std.fmt.allocPrint(allocator, "{s}/run.sh", .{scene});
+	defer allocator.free(script);
+	try @import("../../lib/sys/proc.zig").writeFile(io, script, "printf '\\033[2J\\033[H\\033[7mR\\033[0m\\347\\225\\214x\\360\\237\\221\\215\\360\\237\\217\\275y|'\nexec sleep 30\n");
+	test_root = tmp.path;
 	test_command = &.{ "sh", "run.sh" };
 
 	var harness: Harness = undefined;
@@ -1377,12 +1384,15 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 	const shim = try allocator.dupe(u8, buffer[0..shim_len]);
 	defer allocator.free(shim);
 
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	try tmp.dir.createDirPath(io, "scene");
-	try tmp.dir.writeFile(io, .{ .sub_path = "scene/run.lua", .data = "local ffi = require('ffi')\nffi.cdef('typedef struct { long s, n; } ts; int clock_gettime(int, ts *); int usleep(unsigned);')\nlocal t = ffi.new('ts')\nwhile true do\n\tffi.C.clock_gettime(1, t)\n\tio.write(string.format('\\27[H%.3f|', tonumber(t.s) + tonumber(t.n) * 1e-9))\n\tio.flush()\n\tffi.C.usleep(20000)\nend\n" });
-	var root: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	test_root = root[0..try tmp.dir.realPath(io, &root)];
+	const tmp = try TestDir.init(allocator, io);
+	defer tmp.cleanup(io, allocator);
+	const scene = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
+	defer allocator.free(scene);
+	try std.Io.Dir.cwd().createDirPath(io, scene);
+	const script = try std.fmt.allocPrint(allocator, "{s}/run.lua", .{scene});
+	defer allocator.free(script);
+	try @import("../../lib/sys/proc.zig").writeFile(io, script, "local ffi = require('ffi')\nffi.cdef('typedef struct { long s, n; } ts; int clock_gettime(int, ts *); int usleep(unsigned);')\nlocal t = ffi.new('ts')\nwhile true do\n\tffi.C.clock_gettime(1, t)\n\tio.write(string.format('\\27[H%.3f|', tonumber(t.s) + tonumber(t.n) * 1e-9))\n\tio.flush()\n\tffi.C.usleep(20000)\nend\n");
+	test_root = tmp.path;
 	test_command = &.{ "luajit", "run.lua" };
 
 	var harness: Harness = undefined;

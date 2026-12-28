@@ -191,6 +191,11 @@ pub const Connection = struct {
 		try writeAll(self.fd, "\n");
 	}
 
+	/// A whole line is here already, so polling the descriptor would miss it.
+	pub fn waiting(self: *const Connection) bool {
+		return std.mem.findScalar(u8, self.buffer[self.start..self.length], '\n') != null;
+	}
+
 	pub fn readLine(self: *Connection) !?[]const u8 {
 		var scan = self.start;
 		while (true) {

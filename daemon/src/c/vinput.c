@@ -320,21 +320,35 @@ static int step(struct state *s, const struct vinput_op *op, struct vinput_area 
 	return -1;
 }
 
+static int join(struct state *s) {
+	s->display = wl_display_connect(NULL);
+	if (!s->display) return -1;
+	s->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct wl_registry *registry = wl_display_get_registry(s->display);
+	wl_registry_add_listener(registry, &registry_listener, s);
+	for (int i = 0; i < 3; i++) wl_display_roundtrip(s->display);
+	if (!s->xkb || !s->seat || !s->pointers || !s->keyboards) return -2;
+	if (!s->layout) s->layout = xkb_keymap_new_from_names(s->xkb, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	return s->layout ? 0 : -1;
+}
+
+static void leave_seat(struct state *s) {
+	if (!s->display) return;
+	while (s->held_count > 0) drop(s, s->held_count - 1);
+	wl_display_roundtrip(s->display);
+	if (s->keys) zwp_virtual_keyboard_v1_destroy(s->keys);
+	if (s->pointer) zwlr_virtual_pointer_v1_destroy(s->pointer);
+	wl_display_roundtrip(s->display);
+	xkb_keymap_unref(s->map);
+	xkb_keymap_unref(s->layout);
+	xkb_context_unref(s->xkb);
+	wl_display_disconnect(s->display);
+}
+
 int vinput_run(const struct vinput_op *ops, int count, struct vinput_area area, vinput_guard guard, void *ctx) {
 	struct state s = { 0 };
-	int rc = -1;
-	s.display = wl_display_connect(NULL);
-	if (!s.display) return -1;
-	s.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	struct wl_registry *registry = wl_display_get_registry(s.display);
-	wl_registry_add_listener(registry, &registry_listener, &s);
-	for (int i = 0; i < 3; i++) wl_display_roundtrip(s.display);
-	if (!s.xkb || !s.seat || !s.pointers || !s.keyboards) {
-		rc = -2;
-		goto done;
-	}
-	if (!s.layout) s.layout = xkb_keymap_new_from_names(s.xkb, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
-	if (!s.layout) goto done;
+	int rc = join(&s);
+	if (rc != 0) goto done;
 	rc = known(&s, ops, count);
 	if (rc != 0) goto done;
 	rc = -1;
@@ -350,14 +364,76 @@ int vinput_run(const struct vinput_op *ops, int count, struct vinput_area area, 
 		if (wl_display_roundtrip(s.display) < 0 && rc == 0) rc = -3;
 	}
 done:
-	while (s.held_count > 0) drop(&s, s.held_count - 1);
-	wl_display_roundtrip(s.display);
-	if (s.keys) zwp_virtual_keyboard_v1_destroy(s.keys);
-	if (s.pointer) zwlr_virtual_pointer_v1_destroy(s.pointer);
-	wl_display_roundtrip(s.display);
-	xkb_keymap_unref(s.map);
-	xkb_keymap_unref(s.layout);
-	xkb_context_unref(s.xkb);
-	wl_display_disconnect(s.display);
+	leave_seat(&s);
 	return rc;
+}
+
+struct vinput {
+	struct state s;
+	struct xkb_state *mods;
+	uint8_t down[256];
+};
+
+static void tell_mods(struct vinput *v) {
+	zwp_virtual_keyboard_v1_modifiers(v->s.keys, xkb_state_serialize_mods(v->mods, XKB_STATE_MODS_DEPRESSED), xkb_state_serialize_mods(v->mods, XKB_STATE_MODS_LATCHED), xkb_state_serialize_mods(v->mods, XKB_STATE_MODS_LOCKED), xkb_state_serialize_layout(v->mods, XKB_STATE_LAYOUT_EFFECTIVE));
+}
+
+static int sent(struct vinput *v) {
+	return wl_display_roundtrip(v->s.display) < 0 ? -3 : 0;
+}
+
+struct vinput *vinput_open(int *why) {
+	struct vinput *v = calloc(1, sizeof(*v));
+	if (!v) return NULL;
+	*why = join(&v->s);
+	if (*why == 0) {
+		v->s.pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(v->s.pointers, v->s.seat);
+		if (use_map(&v->s, v->s.layout) != 0) *why = -1;
+		v->mods = xkb_state_new(v->s.layout);
+		if (!v->mods) *why = -1;
+	}
+	if (*why == 0) return v;
+	vinput_close(v);
+	return NULL;
+}
+
+int vinput_key(struct vinput *v, uint32_t code, int down) {
+	if (code >= sizeof(v->down) || v->down[code] == !!down) return 0;
+	v->down[code] = !!down;
+	zwp_virtual_keyboard_v1_key(v->s.keys, now_ms(), code, down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+	if (xkb_state_update_key(v->mods, code + 8, down ? XKB_KEY_DOWN : XKB_KEY_UP)) tell_mods(v);
+	return sent(v);
+}
+
+int vinput_button(struct vinput *v, uint32_t button, int down) {
+	struct vinput_op op = { .kind = down ? VINPUT_DOWN : VINPUT_UP, .value = (int32_t)button };
+	int rc = step(&v->s, &op, (struct vinput_area){ 0 }, NULL, NULL, 0);
+	return rc ? rc : sent(v);
+}
+
+int vinput_point(struct vinput *v, double x, double y, struct vinput_area area) {
+	struct vinput_op op = { .kind = VINPUT_MOVE, .x = x, .y = y };
+	int rc = step(&v->s, &op, area, NULL, NULL, 0);
+	return rc ? rc : sent(v);
+}
+
+int vinput_wheel(struct vinput *v, double x, double y) {
+	zwlr_virtual_pointer_v1_axis_source(v->s.pointer, WL_POINTER_AXIS_SOURCE_CONTINUOUS);
+	if (y != 0) zwlr_virtual_pointer_v1_axis(v->s.pointer, now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(y));
+	if (x != 0) zwlr_virtual_pointer_v1_axis(v->s.pointer, now_ms(), WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(x));
+	zwlr_virtual_pointer_v1_frame(v->s.pointer);
+	return sent(v);
+}
+
+int vinput_release(struct vinput *v) {
+	for (uint32_t code = 0; code < sizeof(v->down); code++) vinput_key(v, code, 0);
+	while (v->s.held_count > 0) drop(&v->s, v->s.held_count - 1);
+	return sent(v);
+}
+
+void vinput_close(struct vinput *v) {
+	if (v->mods) vinput_release(v);
+	leave_seat(&v->s);
+	xkb_state_unref(v->mods);
+	free(v);
 }

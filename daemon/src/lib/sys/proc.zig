@@ -77,6 +77,20 @@ pub fn envOr(io: Io, allocator: Allocator, key: []const u8, fallback: []const u8
 	return env(io, allocator, key) orelse fallback;
 }
 
+pub fn childEnviron(io: Io, arena: Allocator, dropped: []const []const u8, added: []const []const u8) ![*:null]const ?[*:0]const u8 {
+	var all: std.ArrayListUnmanaged(?[*:0]const u8) = .empty;
+	var entries = std.mem.splitScalar(u8, environ(io, arena) orelse "", 0);
+	while (entries.next()) |entry| {
+		const name = entry[0 .. std.mem.indexOfScalar(u8, entry, '=') orelse continue];
+		for (dropped) |drop| {
+			if (std.mem.eql(u8, name, drop)) break;
+		} else try all.append(arena, (try arena.dupeSentinel(u8, entry, 0)).ptr);
+	}
+	for (added) |entry| try all.append(arena, (try arena.dupeSentinel(u8, entry, 0)).ptr);
+	try all.append(arena, null);
+	return @ptrCast(all.items.ptr);
+}
+
 pub fn args(io: Io, allocator: Allocator) ![][]const u8 {
 	const block = try readFile(io, allocator, "/proc/self/cmdline");
 	var out: std.ArrayList([]const u8) = .empty;
@@ -130,6 +144,20 @@ test "repo prefers a non-empty DOTFILES_REPO and falls back to home dotfiles" {
 pub fn selfExe(io: Io, buffer: *[std.Io.Dir.max_path_bytes]u8) []const u8 {
 	const len = std.Io.Dir.readLinkAbsolute(io, "/proc/self/exe", buffer) catch return "yudae";
 	return buffer[0..len];
+}
+
+pub fn beside(io: Io, allocator: Allocator, name: []const u8) ![]u8 {
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ std.fs.path.dirname(selfExe(io, &buffer)) orelse ".", name });
+	if (exists(io, path)) return path;
+	allocator.free(path);
+	return allocator.dupe(u8, name);
+}
+
+test "a program that is not beside this one is left to the search path" {
+	const name = try beside(std.testing.io, std.testing.allocator, "yudae-no-such-binary");
+	defer std.testing.allocator.free(name);
+	try std.testing.expectEqualStrings("yudae-no-such-binary", name);
 }
 
 test "the running binary path is resolved, not left as /proc/self/exe" {
@@ -225,7 +253,10 @@ pub const ProcessInfo = struct {
 	comm: [16]u8 = undefined,
 	comm_len: usize = 0,
 	rss_kb: i64,
+	shared_kb: i64 = 0,
 	ticks: i64,
+	parent: i32 = 0,
+	started: i64 = 0,
 
 	pub fn name(self: *const ProcessInfo) []const u8 {
 		return self.comm[0..self.comm_len];
@@ -259,13 +290,17 @@ pub fn readProcess(io: Io, allocator: Allocator, pid: i32) ?ProcessInfo {
 	var sizes = std.mem.tokenizeAny(u8, statm, " \n");
 	_ = sizes.next();
 	const resident = std.fmt.parseInt(i64, sizes.next() orelse "0", 10) catch 0;
+	const shared = std.fmt.parseInt(i64, sizes.next() orelse "0", 10) catch 0;
 
 	return .{
 		.pid = pid,
 		.comm = name_out,
 		.comm_len = name_len,
 		.rss_kb = resident * 4,
+		.shared_kb = shared * 4,
 		.ticks = ticks,
+		.parent = @intCast(statField(stat, 1)),
+		.started = statField(stat, 19),
 	};
 }
 
@@ -344,6 +379,37 @@ pub fn parseTicks(stat: []const u8) i64 {
 	}
 
 	return ticks;
+}
+
+pub fn statField(stat: []const u8, wanted: usize) i64 {
+	const close = std.mem.findScalarLast(u8, stat, ')') orelse return 0;
+	var fields = std.mem.tokenizeScalar(u8, stat[close + 1 ..], ' ');
+	for (0..wanted) |_| _ = fields.next() orelse return 0;
+	return std.fmt.parseInt(i64, std.mem.trim(u8, fields.next() orelse return 0, "\n"), 10) catch 0;
+}
+
+pub fn devBytes(body: []const u8, iface: []const u8, download: bool) u64 {
+	var total: u64 = 0;
+	var lines = std.mem.splitScalar(u8, body, '\n');
+
+	while (lines.next()) |raw| {
+		const line = std.mem.trim(u8, raw, " \t\r");
+		const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+		const name = std.mem.trim(u8, line[0..colon], " \t");
+
+		if (iface.len > 0 and !std.mem.eql(u8, name, iface)) continue;
+		if (iface.len == 0 and (std.mem.eql(u8, name, "lo") or std.mem.startsWith(u8, name, "veth"))) continue;
+
+		var fields = std.mem.tokenizeAny(u8, line[colon + 1 ..], " \t");
+		var index: usize = 0;
+		const wanted: usize = if (download) 0 else 8;
+
+		while (fields.next()) |field| : (index += 1) {
+			if (index == wanted) total += std.fmt.parseInt(u64, field, 10) catch 0;
+		}
+	}
+
+	return total;
 }
 
 pub fn running(io: Io, allocator: Allocator, pid: i32) bool {

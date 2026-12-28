@@ -5,7 +5,7 @@ const proc = @import("proc.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const decode_limit = 5 * 1024 * 1024;
+pub const decode_limit = 5 * 1024 * 1024;
 
 const copy_argv = &.{"wl-copy"};
 const image_argv = &.{ "wl-copy", "--type", "image/png" };
@@ -45,6 +45,35 @@ fn readable(types: []const u8) ![]const u8 {
 	const kind = best(types);
 	if (std.mem.eql(u8, kind, "UTF8_STRING") or std.mem.startsWith(u8, kind, "text/")) return kind;
 	return error.ClipboardNotText;
+}
+
+/// Text or a picture that may leave this computer. Null for anything else, an error for what a password manager marked.
+pub fn share(io: Io, arena: Allocator) !?Kept {
+	const listed = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
+	if (listed.code != 0) return null;
+	const kind = try shareable(listed.out) orelse return null;
+	const image = std.mem.eql(u8, kind, "image/png");
+	const got = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
+	const after = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
+	if (got.code != 0 or got.out.len == 0 or !std.mem.eql(u8, listed.out, after.out)) return null;
+	if (!image and !std.unicode.utf8ValidateSlice(got.out)) return null;
+	return .{ .kind = if (image) "image" else "text", .data = got.out };
+}
+
+fn shareable(types: []const u8) !?[]const u8 {
+	if (std.mem.indexOf(u8, types, "x-kde-passwordManagerHint") != null) return error.ClipboardIsSecret;
+	const kind = best(types);
+	if (std.mem.eql(u8, kind, "image/png")) return kind;
+	if (std.mem.eql(u8, kind, "text/uri-list")) return null;
+	return readable(types) catch null;
+}
+
+test "text and pictures may leave, files and passwords may not" {
+	try std.testing.expectEqualStrings("image/png", (try shareable("text/html\nimage/png\n")).?);
+	try std.testing.expectEqualStrings("text/plain", (try shareable("text/plain\nSTRING\n")).?);
+	try std.testing.expectEqual(@as(?[]const u8, null), try shareable("text/uri-list\n"));
+	try std.testing.expectEqual(@as(?[]const u8, null), try shareable("application/x-odd\n"));
+	try std.testing.expectError(error.ClipboardIsSecret, shareable("image/png\nx-kde-passwordManagerHint\n"));
 }
 
 test "only plain text that no password manager marked can be read" {

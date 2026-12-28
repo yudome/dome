@@ -23,6 +23,28 @@ pub fn layout(monitors: []const json.Value) !Area {
 	return .{ .x = found[0], .y = found[1], .w = found[2] - found[0], .h = found[3] - found[1] };
 }
 
+/// The place of one monitor, or of the first one when no name is given.
+pub fn chosen(monitors: []const json.Value, output: []const u8) !Area {
+	for (monitors, 0..) |monitor, index| {
+		if (output.len > 0 and !std.mem.eql(u8, json.textAt(monitor, "name"), output)) continue;
+		return layout(monitors[index..][0..1]) catch continue;
+	}
+	return error.NoMonitor;
+}
+
+/// Where a point is on a monitor, as parts of its sides. Null when it is on another one.
+pub fn within(area: Area, x: f64, y: f64) ?[2]f64 {
+	const at = [2]f64{ (x - area.x) / area.w, (y - area.y) / area.h };
+	return if (at[0] < 0 or at[1] < 0 or at[0] >= 1 or at[1] >= 1) null else at;
+}
+
+test "a point is on one monitor only" {
+	const area: Area = .{ .x = 100, .y = 0, .w = 200, .h = 100 };
+	try std.testing.expectEqual([2]f64{ 0.5, 0.25 }, within(area, 200, 25).?);
+	try std.testing.expectEqual(@as(?[2]f64, null), within(area, 99, 25));
+	try std.testing.expectEqual(@as(?[2]f64, null), within(area, 300, 25));
+}
+
 test "mixed scales, a turned screen and one to the left share one space" {
 	var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
 	defer arena.deinit();
