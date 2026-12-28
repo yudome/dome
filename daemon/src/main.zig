@@ -57,6 +57,7 @@ const schedule = @import("services/schedule.zig");
 const pathsmod = @import("lib/sys/paths.zig");
 const actions = @import("providers/system/actions.zig");
 const host_input = @import("providers/system/input.zig");
+const remote = @import("providers/remote/remote.zig");
 const speech = @import("providers/speech/speech.zig");
 const speech_service = @import("services/speech.zig");
 const hypr = @import("lib/desktop/hypr.zig");
@@ -303,7 +304,39 @@ fn notifyPostKind(ctx: *anyopaque, kind: []const u8, app: []const u8, summary: [
 
 fn shotNote(ctx: *anyopaque, image: []const u8, body: []const u8, ms: i32, click: hook.Hook) void {
 	const notes: *notifications.Notifications = @ptrCast(@alignCast(ctx));
-	notes.postAction("Screenshot", "Screenshot taken", body, image, ms, click);
+	notes.postAction("Screenshot", "Screenshot taken", body, image, ms, "Open", click);
+}
+
+fn remoteNote(ctx: *anyopaque, summary: []const u8, body: []const u8, label: []const u8, click: hook.Hook) void {
+	const notes: *notifications.Notifications = @ptrCast(@alignCast(ctx));
+	notes.postAction("Dome", summary, body, "", 0, label, click);
+}
+
+fn remoteProbe(ctx: *anyopaque, a: std.mem.Allocator) anyerror!@import("providers/remote/alerts.zig").Reading {
+	const source: *system.System = @ptrCast(@alignCast(ctx));
+	return source.resources.glance(source.io, a);
+}
+
+const RemoteGuard = struct { lockscreen: *lockscreen.Lockscreen, system: *system.System };
+
+fn remoteLock(ctx: *anyopaque) void {
+	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
+	source.lockscreen.lock();
+}
+
+fn remoteLeave(ctx: *anyopaque) void {
+	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
+	source.system.logout();
+}
+
+fn remoteBrace(ctx: *anyopaque, on: bool) void {
+	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
+	source.lockscreen.brace(on);
+}
+
+fn remoteWanted(ctx: *anyopaque) bool {
+	const source: *remote.Remote = @ptrCast(@alignCast(ctx));
+	return source.wanted();
 }
 
 fn networkOnline(ctx: *anyopaque) bool {
@@ -349,6 +382,7 @@ const verbs = [_]Verb{
 	.{ .name = "spawn-check", .run = cli.spawnCheck },
 	.{ .name = "logout", .run = cli.logout },
 	.{ .name = "caff", .run = cli.caffeine },
+	.{ .name = "remote", .run = cli.remote, .hint = " on|off|status|link|devices|rights|remove" },
 	.{ .name = "lock", .run = cli.lock },
 	.{ .name = "shot", .run = cli.shot, .hint = " full|region|ocr" },
 	.{ .name = "still", .run = cli.still, .hint = " [path]" },
@@ -356,8 +390,15 @@ const verbs = [_]Verb{
 	.{ .name = "transition", .run = cli.transition, .hint = " check <file>" },
 	.{ .name = "wallpaper", .run = cli.wallpaper, .hint = " grid [frames]" },
 	.{ .name = "input", .run = inputVerb },
+	.{ .name = "screen", .run = screenVerb },
+	.{ .name = "spare", .run = spareVerb },
+	.{ .name = "hands", .run = handsVerb },
+	.{ .name = "shell", .run = shellVerb },
+	.{ .name = "sound", .run = soundVerb },
+	.{ .name = "clip", .run = clipVerb },
 	.{ .name = "fsd", .run = fsdVerb },
 	.{ .name = "yudae-fsd", .run = fsdVerb },
+	.{ .name = "seat", .run = seatVerb },
 	.{ .name = "files-index", .run = files.command },
 };
 
@@ -379,8 +420,41 @@ fn inputVerb(io: std.Io, args: []const []const u8) !void {
 	return @import("services/input.zig").main(io, allocator, args[2..]);
 }
 
+fn soundVerb(io: std.Io, args: []const []const u8) !void {
+	_ = io;
+	_ = args;
+	return @import("engines/screen/sound.zig").main();
+}
+
+fn clipVerb(io: std.Io, args: []const []const u8) !void {
+	_ = args;
+	return @import("engines/screen/clip.zig").main(io, allocator);
+}
+
+fn shellVerb(io: std.Io, args: []const []const u8) !void {
+	return @import("engines/terminal/shell.zig").main(io, allocator, args[2..]);
+}
+
+fn handsVerb(io: std.Io, args: []const []const u8) !void {
+	if (try @import("providers/remote/greeter.zig").stands(io, allocator, "hands", args[2..])) return;
+	return @import("engines/screen/hands.zig").main(io, allocator, args[2..]);
+}
+
+fn screenVerb(io: std.Io, args: []const []const u8) !void {
+	if (try @import("providers/remote/greeter.zig").stands(io, allocator, "screen", args[2..])) return;
+	return @import("engines/screen/screen.zig").main(io, allocator, args[2..]);
+}
+
+fn spareVerb(io: std.Io, _: []const []const u8) !void {
+	return @import("services/stage.zig").command(io, allocator);
+}
+
 fn fsdVerb(io: std.Io, _: []const []const u8) !void {
 	return fsd.run(io);
+}
+
+fn seatVerb(io: std.Io, _: []const []const u8) !void {
+	return @import("providers/remote/seat.zig").run(io);
 }
 
 fn wallpaperLookup(io: std.Io, arena: std.mem.Allocator, id: []const u8) ?terminal.Wallpaper {
@@ -644,6 +718,18 @@ fn run(io: std.Io) !void {
 	lupa_provider.harness = .{ .ctx = opencode_provider, .run = harnessFace };
 	lupa_provider.save = .{ .ctx = config_settings, .run = config_provider.Config.save };
 	settings_service.onChange(.{ .ctx = lupa_provider, .run = lupa.Lupa.relook });
+	const remote_provider = try remote.Remote.create(allocator, io, hub);
+	remote_provider.save = lupa_provider.save;
+	remote_provider.notes = .{ .ctx = notify_provider, .show = remoteNote };
+	remote_provider.probe = .{ .ctx = system_provider, .read = remoteProbe };
+	lockscreen_provider.reachable = .{ .ctx = remote_provider, .wanted = remoteWanted };
+	const remote_guard = try allocator.create(RemoteGuard);
+	remote_guard.* = .{ .lockscreen = lockscreen_provider, .system = system_provider };
+	remote_provider.guard = .{ .ctx = remote_guard, .lock = remoteLock, .brace = remoteBrace, .leave = remoteLeave };
+	remote_provider.stands = true;
+	lockscreen_provider.on_unlock = .{ .ctx = remote_provider, .run = remote.Remote.unlocked };
+	settings_service.onChange(.{ .ctx = remote_provider, .run = remote.Remote.changed });
+	try hub.add(remote_provider.provider());
 	const ears = try allocator.create(speech_service.Speech);
 	ears.* = .{ .allocator = allocator, .io = io };
 	try ears.start();
@@ -734,6 +820,7 @@ fn run(io: std.Io) !void {
 	try media_provider.start();
 	try subscriptions_provider.start();
 	try windows_provider.start();
+	try remote_provider.start();
 
 	hub.publish();
 

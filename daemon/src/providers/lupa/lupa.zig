@@ -10,6 +10,7 @@ const hypr = @import("../../lib/desktop/hypr.zig");
 const Place = @import("../../lib/store/place.zig").Place;
 const spoken = @import("../../lib/text/spoken.zig");
 const Settings = @import("../../services/settings.zig").Settings;
+const Save = @import("../../services/settings.zig").Save;
 const inputmod = @import("../system/input.zig");
 const shelf = @import("shelf.zig");
 const lookmod = @import("look.zig");
@@ -119,8 +120,6 @@ const Confirm = struct {
 const Answer = union(enum) { yes: []const u8, no };
 
 pub const Harness = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque) []const u8 };
-pub const Save = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque, allocator: Allocator, key: []const u8, value: []const u8) anyerror!void };
-
 pub const Cancel = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque, task: []const u8) void };
 
 pub const Lupa = struct {
@@ -238,8 +237,8 @@ pub const Lupa = struct {
 		if (scheme.len == 0 and bubble.len == 0) return error.NoColour;
 		const inside = if (scheme.len == 0) null else lookmod.known(scheme, &lookmod.scheme_names) orelse return error.NoSuchColour;
 		const outside = if (bubble.len == 0) null else lookmod.known(bubble, &lookmod.bubble_names) orelse return error.NoSuchColour;
-		if (inside) |name| try save.run(save.ctx, allocator, "lupaScheme", name);
-		if (outside) |name| try save.run(save.ctx, allocator, "lupaBubble", name);
+		if (inside) |name| try save.run(save.ctx, allocator, "lupaScheme", .{ .string = name });
+		if (outside) |name| try save.run(save.ctx, allocator, "lupaBubble", .{ .string = name });
 		return allocator.dupe(u8, "{}");
 	}
 

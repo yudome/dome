@@ -1,0 +1,7 @@
+# Remote access
+[remote]
+remoteOn = false  # paired computers can connect
+remoteRelay = ""  # own iroh relay address, empty for the free ones
+alertDiskPercent = 95  # alert when a disk is this full
+alertHeatCelsius = 90  # alert when the processor or graphics card is this hot
+alertMemoryPercent = 95  # alert when this much memory is in use

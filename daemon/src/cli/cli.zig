@@ -841,6 +841,61 @@ pub fn settings(io: Io, args: []const []const u8) !void {
 	if (result.len > 0 and !std.mem.eql(u8, result, "{}")) show(io, result);
 }
 
+pub fn remote(io: Io, args: []const []const u8) !void {
+	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+	defer arena.deinit();
+	const allocator = arena.allocator();
+
+	const message = remoteMessage(allocator, args) catch {
+		std.debug.print("usage: yudae remote on | off | status | link | devices | log | rights <id> <stats|view|terminal|full|+right|-right>... | remove <id>\n", .{});
+		std.process.exit(2);
+	};
+
+	const result = roundTrip(io, allocator, message, false) catch std.process.exit(1);
+	if (json_out or !std.mem.eql(u8, args[2], "link")) {
+		if (!std.mem.eql(u8, result, "{}")) show(io, result);
+		return;
+	}
+	var out: std.Io.Writer.Allocating = .init(allocator);
+	try writeLink(&out.writer, (try json.parse(allocator, result)).value);
+	printResult(io, out.written());
+}
+
+fn remoteMessage(allocator: Allocator, args: []const []const u8) ![]u8 {
+	if (args.len < 3) return error.Usage;
+	const verb = std.meta.stringToEnum(enum { on, off, status, link, devices, log, rights, remove }, args[2]) orelse return error.Usage;
+	const rest = args[3..];
+	switch (verb) {
+		.rights => if (rest.len < 2) return error.Usage,
+		.remove => if (rest.len != 1) return error.Usage,
+		else => if (rest.len != 0) return error.Usage,
+	}
+	return switch (verb) {
+		.on, .off => callMessage(allocator, "remote", "set", .{ .on = verb == .on }),
+		.rights => callMessage(allocator, "remote", "rights", .{ .id = rest[0], .rights = rest[1..] }),
+		.remove => callMessage(allocator, "remote", "remove", .{ .id = rest[0] }),
+		else => callMessage(allocator, "remote", args[2], .{}),
+	};
+}
+
+fn writeLink(writer: *std.Io.Writer, value: json.Value) !void {
+	try writer.print("{s}\n\nOpen it in the Dome app on the other computer. It works once, for {d} minutes.", .{ json.textAt(value, "link"), @divTrunc(json.integer(json.field(value, "seconds")), 60) });
+}
+
+test "remote verbs build their calls and the link is shown" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+
+	try std.testing.expectEqualStrings("{\"call\":{\"target\":\"remote\",\"method\":\"set\",\"args\":{\"on\":true}}}", try remoteMessage(a, &.{ "yudae", "remote", "on" }));
+	try std.testing.expectEqualStrings("{\"call\":{\"target\":\"remote\",\"method\":\"rights\",\"args\":{\"id\":\"ab\",\"rights\":[\"view\",\"+input\"]}}}", try remoteMessage(a, &.{ "yudae", "remote", "rights", "ab", "view", "+input" }));
+	for ([_][]const []const u8{ &.{ "yudae", "remote" }, &.{ "yudae", "remote", "maybe" }, &.{ "yudae", "remote", "remove" }, &.{ "yudae", "remote", "rights", "ab" }, &.{ "yudae", "remote", "on", "now" } }) |bad| try std.testing.expectError(error.Usage, remoteMessage(a, bad));
+
+	var out: std.Io.Writer.Allocating = .init(a);
+	try writeLink(&out.writer, (try json.parse(a, "{\"link\":\"dome://x/y\",\"seconds\":300}")).value);
+	try std.testing.expect(std.mem.find(u8, out.written(), "dome://x/y") != null);
+}
+
 fn settingsMessage(io: Io, allocator: Allocator, args: []const []const u8) ![]u8 {
 	if (args.len < 3) return error.Usage;
 	const target = args[1];

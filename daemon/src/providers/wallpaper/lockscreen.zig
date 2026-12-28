@@ -26,6 +26,8 @@ const preview_quality = 90;
 
 /// Locks the shell on logind `Lock` and before sleep, and writes the wallpaper profile the lock
 /// screen and the greeter both read from `/var/tmp/yudae-lockscreen/<machine-id>/profile.json`.
+const verbs = [_][]const u8{ "suspend", "reboot", "poweroff" };
+
 pub const Lockscreen = struct {
 	pub const Awake = struct { ctx: *anyopaque, wanted: *const fn (*anyopaque) bool };
 	const SleepWatch = sleep_watch.Watch(Lockscreen);
@@ -38,14 +40,17 @@ pub const Lockscreen = struct {
 	terminal: ?*terminal.Terminal = null,
 	locked: std.atomic.Value(bool) = .init(false),
 	by_idle: std.atomic.Value(bool) = .init(false),
+	braced: std.atomic.Value(bool) = .init(false),
 	lock_after: std.atomic.Value(u32) = .init(0),
 	sleep_after: std.atomic.Value(u32) = .init(0),
 	awake: ?Awake = null,
+	reachable: ?Awake = null,
 	mutex: std.Io.Mutex = .init,
 	profile: []u8 = &.{},
 	generation: std.atomic.Value(u64) = .init(0),
 	switches: std.atomic.Value(u64) = .init(0),
 	on_lock: ?stills.Hook = null,
+	on_unlock: ?stills.Hook = null,
 	sleep_watch: SleepWatch = undefined,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Lockscreen {
@@ -57,7 +62,11 @@ pub const Lockscreen = struct {
 	pub const commands = [_]catalog.Command(Lockscreen){
 		.{ .spec = .{ .name = "lock", .summary = "Lock the session", .args = &.{catalog.b("lock")}, .safety = .safe }, .run = cmdLock },
 		.{ .spec = .{ .name = "unlock", .summary = "Unlock the session", .args = &.{catalog.b("unlock")}, .safety = .safe, .hidden = true }, .run = cmdUnlock },
-		.{ .spec = .{ .name = "power", .summary = "Suspend, reboot or power off", .args = &.{catalog.e("power", &.{ "suspend", "reboot", "poweroff" })}, .safety = .confirm }, .run = cmdPower },
+		.{ .spec = .{ .name = "power", .summary = "Suspend, reboot or power off", .args = &.{catalog.e("power", &verbs)}, .safety = .confirm }, .run = cmdPower },
+	};
+
+	pub const calls = [_]catalog.Call(Lockscreen){
+		.{ .spec = .{ .name = "turn", .summary = "Suspend, reboot or power off, and say when the system refuses", .args = &.{catalog.e("power", &verbs)}, .safety = .confirm, .hidden = true }, .run = callTurn },
 	};
 
 	pub fn provider(self: *Lockscreen) hubmod.Provider {
@@ -75,6 +84,21 @@ pub const Lockscreen = struct {
 	fn cmdPower(self: *Lockscreen, value: json.Value) void {
 		const verb = json.textAt(value, "power");
 		if (verb.len > 0) self.power(verb);
+	}
+
+	fn callTurn(self: *Lockscreen, value: json.Value, allocator: Allocator) anyerror![]u8 {
+		const verb = json.textAt(value, "power");
+		for (verbs) |name| if (std.mem.eql(u8, name, verb)) {
+			try order(self.io, allocator, &.{ "systemctl", name });
+			return allocator.dupe(u8, "{}");
+		};
+		return error.InvalidArguments;
+	}
+
+	fn order(io: Io, allocator: Allocator, argv: []const []const u8) !void {
+		const result = try exec.run(io, allocator, argv);
+		defer result.deinit(allocator);
+		if (result.code != 0) return error.PowerRefused;
 	}
 
 	pub fn render(self: *Lockscreen, writer: *Writer) !void {
@@ -114,8 +138,19 @@ pub const Lockscreen = struct {
 				self.by_idle.store(true, .monotonic);
 				self.setLocked(true);
 			},
-			.sleep => self.power("suspend"),
+			.sleep => if (self.isReachable()) self.dark() else self.power("suspend"),
 		}
+	}
+
+	fn isReachable(self: *Lockscreen) bool {
+		const remote = self.reachable orelse return false;
+		return remote.wanted(remote.ctx);
+	}
+
+	/// The computer stays up for others, its monitors do not. Hyprland lights them again on a key or a mouse move.
+	fn dark(self: *Lockscreen) void {
+		const done = hypr.ctl(self.io, self.allocator, &.{ "dispatch", "hl.dsp.dpms({ action = \"off\" })" }) catch return;
+		done.deinit(self.allocator);
 	}
 
 	pub fn lock(self: *Lockscreen) void {
@@ -131,13 +166,21 @@ pub const Lockscreen = struct {
 	fn setLocked(self: *Lockscreen, on: bool) void {
 		var buffer: [512]u8 = undefined;
 		if (self.marker(&buffer, "locked")) |flag| {
-			if (on) proc.writeFile(self.io, flag, "locked\n") catch {} else std.Io.Dir.cwd().deleteFile(self.io, flag) catch {};
+			if (on or self.braced.load(.acquire)) proc.writeFile(self.io, flag, "locked\n") catch {} else std.Io.Dir.cwd().deleteFile(self.io, flag) catch {};
 		}
 		if (self.terminal) |engine| engine.lock(on);
 		if (self.locked.swap(on, .monotonic) == on) return;
 		_ = self.switches.fetchAdd(1, .monotonic);
-		if (on) if (self.on_lock) |hook| hook.run(hook.ctx);
+		if (if (on) self.on_lock else self.on_unlock) |hook| hook.run(hook.ctx);
 		self.hub.publish();
+	}
+
+	/// Leaves the flag as if locked, so that a crash ends locked, without locking now.
+	pub fn brace(self: *Lockscreen, on: bool) void {
+		self.braced.store(on, .release);
+		var buffer: [512]u8 = undefined;
+		const flag = self.marker(&buffer, "locked") orelse return;
+		if (on or self.locked.load(.monotonic)) proc.writeFile(self.io, flag, "locked\n") catch {} else std.Io.Dir.cwd().deleteFile(self.io, flag) catch {};
 	}
 
 	/// A terminal wallpaper settled or the lock changed: the greeter's grid snapshot follows.
@@ -154,8 +197,7 @@ pub const Lockscreen = struct {
 
 	/// Only these verbs run, so a client cannot pass systemctl anything else.
 	pub fn power(self: *Lockscreen, verb: []const u8) void {
-		const allowed = [_][]const u8{ "suspend", "reboot", "poweroff" };
-		for (allowed) |name| {
+		for (verbs) |name| {
 			if (!std.mem.eql(u8, name, verb)) continue;
 			const thread = std.Thread.spawn(.{}, powerThread, .{ self, name }) catch return;
 			thread.detach();
@@ -584,4 +626,10 @@ test "a wayland session entry gives its name and argv without field codes" {
 	try writeExec(&out.writer, session.exec);
 	try std.testing.expectEqualStrings("[\"sway\",\"--unsupported-gpu\"]", out.written());
 	try std.testing.expect(desktopSession("Name=x\n") == null);
+}
+
+test "a refused power action is an error" {
+	const a = std.testing.allocator;
+	try Lockscreen.order(std.testing.io, a, &.{"true"});
+	try std.testing.expectError(error.PowerRefused, Lockscreen.order(std.testing.io, a, &.{"false"}));
 }

@@ -9,6 +9,7 @@ const Settings = @import("../../services/settings.zig").Settings;
 const proc = @import("../../lib/sys/proc.zig");
 const inhibit = @import("../../lib/sys/inhibit.zig");
 const looper = @import("../../services/loop.zig");
+const resources = @import("resources.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const span = @import("../../lib/text/span.zig");
 const kbText = @import("../../lib/text/fmt.zig").kbText;
@@ -245,6 +246,7 @@ pub const System = struct {
 	awake_fd: c_int = -1,
 	awake_retry_at: i64 = 0,
 	awake_until: i64 = 0,
+	resources: resources.Resources = .{},
 
 	/// The picture of the app a process belongs to, looked up once per process.
 	fn pictureOf(self: *System, pid: i32) []const u8 {
@@ -267,6 +269,25 @@ pub const System = struct {
 		};
 
 		return self;
+	}
+
+	pub const calls = [_]catalog.Call(System){
+		.{ .spec = .{ .name = "resources", .summary = "Why the computer is slow or hot: processor, memory, graphics card, disk and network now, and the apps that use the most. An app's cpu is a percentage of all cores together: on 4 cores, 25 is one core completely busy", .args = &.{ catalog.opt(catalog.e("sort", std.meta.fieldNames(resources.Sort))), catalog.opt(catalog.s("query")), catalog.opt(catalog.i("open")), catalog.opt(catalog.b("graphs")) }, .safety = .safe, .reads = true }, .run = callResources },
+		.{ .spec = .{ .name = "end", .summary = "End one process, politely or by force", .args = &.{ catalog.i("pid"), catalog.i("started"), catalog.opt(catalog.b("force")) }, .safety = .confirm, .hidden = true }, .run = callEnd },
+	};
+
+	fn callResources(self: *System, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		return self.resources.look(self.io, allocator, .{
+			.sort = std.meta.stringToEnum(resources.Sort, json.textAt(args, "sort")) orelse .cpu,
+			.query = json.textAt(args, "query"),
+			.graphs = json.flag(args, "graphs"),
+			.open = @intCast(std.math.clamp(json.integer(json.field(args, "open")), 0, std.math.maxInt(i32))),
+		});
+	}
+
+	fn callEnd(_: *System, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const pid = std.math.cast(i32, json.integer(json.field(args, "pid"))) orelse return error.NoSuchProcess;
+		return resources.end(allocator, pid, json.integer(json.field(args, "started")), json.flag(args, "force"));
 	}
 
 	pub const commands = [_]catalog.Command(System){
@@ -505,7 +526,7 @@ pub const System = struct {
 		};
 	}
 
-	fn percentOf(before: [4]i64, after: [4]i64) f64 {
+	pub fn percentOf(before: [4]i64, after: [4]i64) f64 {
 		const idle_before = before[3];
 		const idle_after = after[3];
 		const total_before = before[0] + before[1] + before[2] + before[3];

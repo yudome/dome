@@ -39,6 +39,7 @@ const disk = @import("../providers/disk/disk.zig");
 const actions = @import("../providers/system/actions.zig");
 const host_input = @import("../providers/system/input.zig");
 const speech = @import("../providers/speech/speech.zig");
+const remote = @import("../providers/remote/remote.zig");
 const memory = @import("../providers/system/memory.zig");
 const files = @import("../providers/files/files.zig");
 
@@ -92,6 +93,7 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 	try appendProvider(&list, a, actions.Actions);
 	try appendProvider(&list, a, host_input.Input);
 	try appendProvider(&list, a, speech.Speech);
+	try appendProvider(&list, a, remote.Remote);
 	try appendProvider(&list, a, memory.Memory);
 	try appendProvider(&list, a, files.Files);
 
@@ -149,19 +151,21 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"actions.allow",
 		"actions.cancel",
 		"actions.prepare",
+		"files.place",
 		"ink.stats",
 		"input.stop",
+		"lockscreen.turn",
 		"lockscreen.unlock",
 		"lupa.confirm",
+		"lupa.jobAdd",
+		"lupa.jobDrop",
 		"lupa.listen",
-		"lupa.plan",
 		"lupa.open",
 		"lupa.over",
 		"lupa.place",
+		"lupa.plan",
 		"lupa.retry",
 		"lupa.send",
-		"lupa.jobAdd",
-		"lupa.jobDrop",
 		"lupa.shelf",
 		"lupa.stop",
 		"lupa.usage",
@@ -176,6 +180,17 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"memory.search",
 		"memory.stats",
 		"network.inject",
+		"remote.alerts",
+		"remote.beat",
+		"remote.devices",
+		"remote.disconnect",
+		"remote.hide",
+		"remote.link",
+		"remote.log",
+		"remote.remove",
+		"remote.rights",
+		"remote.set",
+		"remote.status",
 		"settings.set",
 		"speech.cancel",
 		"speech.insert",
@@ -185,6 +200,7 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"speech.resume",
 		"speech.stop",
 		"speech.take",
+		"system.end",
 		"vms.record",
 		"vms.run_scenario",
 		"wallpaper.stats",

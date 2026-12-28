@@ -612,6 +612,10 @@ const Builder = struct {
 			try self.skip(path, "Protected");
 			return null;
 		}
+		for (self.files.private) |entry| if (guardmod.hasPrefix(entry, path)) {
+			try self.skip(path, "Protected");
+			return null;
+		};
 		for (self.mounts.mounts) |mount| if (guardmod.hasPrefix(mount, path)) {
 			try self.skip(path, "MountPoint");
 			return null;

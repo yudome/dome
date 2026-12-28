@@ -154,12 +154,12 @@ pub const Config = struct {
 		return self.set(args, alloc);
 	}
 
-	pub fn save(ctx: *anyopaque, alloc: Allocator, key: []const u8, value: []const u8) anyerror!void {
+	pub fn save(ctx: *anyopaque, alloc: Allocator, key: []const u8, value: json.Value) anyerror!void {
 		const self: *Config = @ptrCast(@alignCast(ctx));
 		var map: std.json.ObjectMap = .empty;
 		defer map.deinit(alloc);
 		try map.put(alloc, "key", .{ .string = key });
-		try map.put(alloc, "value", .{ .string = value });
+		try map.put(alloc, "value", value);
 		alloc.free(try self.set(.{ .object = map }, alloc));
 	}
 

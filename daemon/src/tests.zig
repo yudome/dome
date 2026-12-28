@@ -34,6 +34,15 @@ test {
 	_ = @import("services/speech.zig");
 	_ = @import("lib/text/spoken.zig");
 	_ = @import("providers/speech/speech.zig");
+	_ = @import("engines/screen/screen.zig");
+	_ = @import("lib/sys/gpu.zig");
+	_ = @import("providers/system/resources.zig");
+	_ = @import("providers/remote/remote.zig");
+	_ = @import("providers/remote/alerts.zig");
+	_ = @import("providers/remote/seat.zig");
+	_ = @import("providers/remote/greeter.zig");
+	_ = @import("providers/remote/cover.zig");
+	_ = @import("services/stage.zig");
 	_ = @import("services/launch.zig");
 	_ = @import("lib/media/thumbnail.zig");
 	_ = @import("services/programs.zig");
@@ -108,6 +117,10 @@ test {
 	_ = @import("providers/desktop/windows.zig");
 	_ = @import("tools/mem.zig");
 	_ = @import("providers/wallpaper/tiles.zig");
+	_ = @import("engines/screen/hands.zig");
+	_ = @import("engines/screen/sound.zig");
+	_ = @import("engines/screen/clip.zig");
+	_ = @import("engines/terminal/shell.zig");
 	_ = @import("engines/terminal/engine.zig");
 	_ = @import("engines/terminal/grid.zig");
 	_ = @import("providers/vms/recording.zig");

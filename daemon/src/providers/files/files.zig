@@ -47,6 +47,7 @@ pub const Files = struct {
 		.{ .spec = .{ .name = "recent", .summary = "List files that appeared or changed lately, newest first", .args = &.{catalog.opt(catalog.ir("limit", 1, max_rows))}, .safety = .safe, .reads = true }, .run = callRecent },
 		.{ .spec = .{ .name = "list", .summary = "List a folder", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("hidden")) }, .safety = .safe, .reads = true }, .run = callList },
 		.{ .spec = .{ .name = "info", .summary = "Describe a file or folder", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = callInfo },
+		.{ .spec = .{ .name = "place", .summary = "Where a file or folder really is, refused when it is private", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("name")) }, .safety = .safe, .reads = true, .hidden = true }, .run = callPlace },
 		.{ .spec = .{ .name = "contains", .summary = "Whether a text file contains a text, never what else is in it", .args = &.{ catalog.s("path"), catalog.s("text") }, .safety = .safe, .reads = true }, .run = callContains },
 		.{ .spec = .{ .name = "read", .summary = "The first 8 KB of a text file and how many lines were left out; with find, only the lines that have it and how many there are", .args = &.{ catalog.s("path"), catalog.opt(catalog.s("find")) }, .safety = .safe, .reads = true }, .run = callRead },
 		.{ .spec = .{ .name = "changed", .summary = "Which lines of a text file differ since it was last called with keep", .args = &.{ catalog.s("path"), catalog.opt(catalog.b("keep")) }, .safety = .safe, .reads = true }, .run = callChanged },
@@ -57,9 +58,11 @@ pub const Files = struct {
 
 	pub fn create(allocator: Allocator, io: Io, store: ?*storemod.Store) !*Files {
 		const self = try allocator.create(Files);
-		const private = try allocator.alloc([]const u8, 2);
+		const private = try allocator.alloc([]const u8, 4);
 		private[0] = paths.dataFile(io, allocator, "store");
 		private[1] = try std.fmt.allocPrint(allocator, "{s}/dome", .{proc.dataHome(io, allocator)});
+		private[2] = try std.fmt.allocPrint(allocator, "{s}/dome", .{proc.stateHome(io, allocator)});
+		private[3] = try std.fmt.allocPrint(allocator, "{s}/dome/identity", .{proc.configHome(io, allocator)});
 		for (private) |*path| path.* = Io.Dir.cwd().realPathFileAlloc(io, path.*, allocator) catch path.*;
 		const home = proc.home(io, allocator);
 		self.* = .{ .io = io, .service = .init(allocator, io, Io.Dir.cwd().realPathFileAlloc(io, home, allocator) catch home, store, private, try trashmod.homeRoot(io, allocator)) };
@@ -220,6 +223,17 @@ pub const Files = struct {
 		self.service.mime.warm();
 		const mime = if (seen.kind == .dir) "inode/directory" else self.service.mime.typeOf(a, spot.name) orelse "application/octet-stream";
 		return std.fmt.allocPrint(allocator, "{{\"path\":{f},\"kind\":\"{s}\",\"size\":{d},\"changed\":{d},\"mime\":{f}}}", .{ std.json.fmt(spot.path, .{}), @tagName(seen.kind), seen.size, @divFloor(seen.mtime_ns, std.time.ns_per_ms), std.json.fmt(mime, .{}) });
+	}
+
+	fn callPlace(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const real = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		const name = json.textAt(args, "name");
+		const whole = if (name.len == 0) real else try std.fs.path.join(a, &.{ real, name });
+		if (self.service.hidden(real) or self.service.hidden(whole)) return error.Protected;
+		return std.fmt.allocPrint(allocator, "{{\"path\":{f}}}", .{std.json.fmt(real, .{})});
 	}
 
 	fn callContains(self: *Files, args: json.Value, allocator: Allocator) anyerror![]u8 {

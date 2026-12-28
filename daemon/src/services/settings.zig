@@ -2,6 +2,7 @@ const std = @import("std");
 const configmod = @import("../lib/config/config.zig");
 const color = @import("../lib/text/color.zig");
 const hookmod = @import("../lib/sys/hook.zig");
+const json = @import("../lib/text/json.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -9,6 +10,11 @@ const Io = std.Io;
 pub const Loader = *const fn (Io, Allocator) anyerror!configmod.Config;
 
 pub const Hook = hookmod.Hook;
+
+pub const Save = struct {
+	ctx: *anyopaque,
+	run: *const fn (ctx: *anyopaque, allocator: Allocator, key: []const u8, value: json.Value) anyerror!void,
+};
 
 var loader: Loader = configmod.Config.load;
 var hooks: [8]Hook = undefined;

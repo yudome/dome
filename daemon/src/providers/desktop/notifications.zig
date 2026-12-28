@@ -334,15 +334,15 @@ pub const Notifications = struct {
 	}
 
 	pub fn postKind(self: *Notifications, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
-		self.insert(app, summary, body, "", kind, timeout, null);
+		self.insert(app, summary, body, "", kind, timeout, "", null);
 	}
 
-	pub fn postAction(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, timeout: i32, action: hook.Hook) void {
-		self.insert(app, summary, body, image, "", timeout, action);
+	pub fn postAction(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, timeout: i32, label: []const u8, action: hook.Hook) void {
+		self.insert(app, summary, body, image, "", timeout, label, action);
 		self.hub.publish();
 	}
 
-	fn insert(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, kind: []const u8, timeout: i32, action: ?hook.Hook) void {
+	fn insert(self: *Notifications, app: []const u8, summary: []const u8, body: []const u8, image: []const u8, kind: []const u8, timeout: i32, label: []const u8, action: ?hook.Hook) void {
 		const a = self.allocator;
 
 		self.mutex.lockUncancelable(self.io);
@@ -355,7 +355,7 @@ pub const Notifications = struct {
 			actions = a.alloc(ActionOut, 1) catch return;
 			actions[0] = .{
 				.key = a.dupe(u8, "default") catch return,
-				.label = a.dupe(u8, "Open") catch return,
+				.label = a.dupe(u8, label) catch return,
 			};
 		}
 
@@ -539,7 +539,7 @@ test "an internal default action runs on invoke and leaves the borrowed image al
 	};
 
 	var hits: usize = 0;
-	self.postAction("Screenshot", "Screenshot taken", "Click to edit", image, 6000, .{ .ctx = &hits, .run = Hit.run });
+	self.postAction("Screenshot", "Screenshot taken", "Click to edit", image, 6000, "Open", .{ .ctx = &hits, .run = Hit.run });
 
 	try std.testing.expectEqual(@as(usize, 1), self.rows.items.len);
 	try std.testing.expectEqualStrings(image, self.rows.items[0].image);

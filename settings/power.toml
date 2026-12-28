@@ -1,7 +1,7 @@
 # Lock screen
 [lock]
 lockAfterMinutes = 10  # idle before the shell locks, 0 disables
-lockSleepAfterMinutes = 30  # idle while locked before suspend, 0 disables
+lockSleepAfterMinutes = 30  # idle while locked before suspend, 0 disables; with remote on only the monitors go off
 lockWallpaper = "desktop"  # desktop, or a path to an image or video
 greeterWallpaper = "lock"  # lock, desktop, or a path to an image or video
 lockIdleSeconds = 15  # no input this long hides all but the wallpaper, 0 never
