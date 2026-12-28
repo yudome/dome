@@ -4,4 +4,3 @@ build
 .claude
 agent/target
 vm/runs
-config/nvim
