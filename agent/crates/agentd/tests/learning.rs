@@ -36,7 +36,7 @@ fn world(mem: Store, turns: Vec<Turn>, sure: bool) -> World {
     World { d, model, files, mem, asked, yes }
 }
 impl World {
-    async fn ask(&self, t: &str) -> String { self.d.ask(Ask { text: t.into(), from: Front::Shell, cwd: Some("/h".into()), local: false }).await.unwrap() }
+    async fn ask(&self, t: &str) -> String { self.d.ask(Ask { text: t.into(), from: Front::Shell, cwd: Some("/h".into()), local: false, answers: true }).await.unwrap() }
     fn calls(&self) -> usize { self.model.1.lock().unwrap().len() }
 }
 fn mv(to: &str) -> Turn { Turn { calls: vec![Call { id: "1".into(), name: "files".into(), args: json!({"do":"move","paths":["$DOWNLOAD/*.pdf"],"to":to}) }], ..Default::default() } }
@@ -124,7 +124,7 @@ async fn her_notes_are_told_apart_from_what_the_user_prefers() {
 #[tokio::test]
 async fn private_turns_and_secrets_are_not_kept() {
     let w = world(Store::ram(), vec![say("ok")], true);
-    let _ = w.d.ask(Ask { text: "my private matter".into(), from: Front::Shell, cwd: None, local: true }).await;
+    let _ = w.d.ask(Ask { text: "my private matter".into(), from: Front::Shell, cwd: None, local: true, answers: true }).await;
     w.ask("the password is hunter2!").await;
     let all = format!("{:?}", w.mem.list(Find { limit: 99, ..Default::default() }).await.unwrap());
     assert!(!all.contains("private matter") && !all.contains("hunter2") && all.contains("[hidden]"), "{all}");
@@ -157,7 +157,7 @@ async fn trusted() -> Store {
     w.ask("tidy the pdfs").await;
     mem
 }
-fn ask() -> Ask { Ask { text: "tidy the pdfs".into(), from: Front::Shell, cwd: Some("/h".into()), local: false } }
+fn ask() -> Ask { Ask { text: "tidy the pdfs".into(), from: Front::Shell, cwd: Some("/h".into()), local: false, answers: true } }
 
 #[tokio::test]
 async fn trust_never_skips_a_permission_that_is_needed_now() {

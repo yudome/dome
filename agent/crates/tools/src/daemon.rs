@@ -13,12 +13,12 @@ pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'sta
 
 pub const KINDS: &[Kind] = &[
     Kind { name: "desktop", desc: "Windows, workspaces, notifications, screenshots for the user, lock.", actions: &["apps.compose", "lockscreen.lock", "notifications.dismiss", "notifications.dismissAll", "screenshot.open", "screenshot.shot", "windows.close", "windows.focus", "windows.list", "workspaces.focus", "workspaces.show"] },
-    Kind { name: "system", desc: "Sound, media, network, power, disk space, transcribing.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
-        "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "tailscale.down", "tailscale.up"] },
+    Kind { name: "system", desc: "Sound, media, network, power, disk space, why the PC is slow, transcribing.", actions: &["audio.default", "audio.list", "audio.mute", "audio.profile", "audio.step", "audio.volume", "disk.caches", "disk.clean", "disk.packages", "disk.search", "disk.stat",
+        "lockscreen.power", "media.next", "media.playPause", "media.previous", "network.dns", "network.radio", "network.scan", "speech.transcribe", "system.caffeine", "system.governor", "system.keepAwake", "system.resources", "tailscale.down", "tailscale.up"] },
     Kind { name: "settings", desc: "Default apps, startup apps, themes, wallpaper, your own colours and reading settings.", actions: &["apps.autostart", "apps.default", "apps.handlers", "apps.startup", "calendar.weekStart", "plugins.list", "lupa.look", "plugins.theme", "settings.get", "wallpaper.apply"] },
     Kind { name: "vm", desc: "Virtual machines, not windows.", actions: &["vms.click", "vms.drag", "vms.exec", "vms.gui", "vms.key", "vms.list", "vms.scroll", "vms.sleep", "vms.start", "vms.state", "vms.stop", "vms.type", "vms.view", "vms.wait", "vms.wake"] },
 ];
-const READS: &[&str] = &["apps.handlers", "apps.startup", "audio.list", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "vms.list", "vms.state", "windows.list"];
+const READS: &[&str] = &["apps.handlers", "apps.startup", "audio.list", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "system.resources", "vms.list", "vms.state", "windows.list"];
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().parent().unwrap().join("yudaemond.sock") }
 

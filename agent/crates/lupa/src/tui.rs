@@ -437,7 +437,7 @@ impl App {
                 if let Some(done) = self.command(&text) { return done }
                 self.write(String::new());
                 self.back = None;
-                return Some(Act::Send(json!({"ask": Ask { text, from: Front::Cli, cwd: cwd.map(Path::to_path_buf), local: self.private || self.model.local }})));
+                return Some(Act::Send(json!({"ask": Ask { text, from: Front::Cli, cwd: cwd.map(Path::to_path_buf), local: self.private || self.model.local, answers: true }})));
             }
             KeyCode::Esc if self.busy() => return Some(Act::Send(json!({"stop": true}))),
             KeyCode::Esc => { self.back = None; self.write(String::new()) }
@@ -747,10 +747,7 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
                 app.error = e.to_string();
                 if let Some(text) = v["ask"]["text"].as_str() { app.write(text.into()) }
             },
-            Some(Act::Pair(args)) => {
-                let found = found.clone();
-                tokio::spawn(async move { let _ = found.send((0, Ok(Found::Paired(crate::pair(&args).await.unwrap_or_else(|e| e.to_string()))))); });
-            }
+            Some(Act::Pair(args)) => { let _ = found.send((0, Ok(Found::Paired(crate::pair(&args))))); }
             Some(Act::Plan(what)) => {
                 if let Err(e) = desk.internal("lupa", "plan", &json!({"do": what})).await { app.error = e.to_string() }
                 if link.is_none() && what != "usage" { link = Link::open(sock).await.ok() }

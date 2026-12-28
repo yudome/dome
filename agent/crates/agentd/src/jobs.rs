@@ -64,7 +64,7 @@ impl Daemon {
         let yes = said(&a.text)?;
         let job = self.asking.lock().unwrap().filter(|(turn, _)| self.turns.lock().unwrap().last().is_some_and(|t| t.id == *turn))?.1;
         let w: Waiting = serde_json::from_slice(&std::fs::read(file(job)).ok()?).ok()?;
-        if a.local || !self.jobs.lock().unwrap().insert(job) { return None }
+        if a.local || !a.answers || !self.jobs.lock().unwrap().insert(job) { return None }
         *self.asking.lock().unwrap() = None;
         let _ = std::fs::remove_file(file(job));
         let r = if yes { self.apart(job, a.clone(), Some(w)).await } else {

@@ -42,7 +42,9 @@ impl<S: Into<String>> From<S> for Out { fn from(s: S) -> Self { Out { text: s.in
 pub enum Front { Cli, Voice, Shell, Job }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Ask { pub text: String, pub from: Front, #[serde(default)] pub cwd: Option<PathBuf>, #[serde(default)] pub local: bool }
+pub struct Ask { pub text: String, pub from: Front, #[serde(default)] pub cwd: Option<PathBuf>, #[serde(default)] pub local: bool, #[serde(default = "yes")] pub answers: bool }
+
+fn yes() -> bool { true }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

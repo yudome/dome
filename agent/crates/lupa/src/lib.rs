@@ -9,23 +9,20 @@ mod usage;
 
 pub fn socket() -> PathBuf { dome_core::runtime_dir().join("agent.sock") }
 
-pub fn app() -> std::io::Error {
+pub fn app(link: Option<&String>) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    let at = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default().with_file_name("../lib/lupa/lupa-app");
-    if !at.is_file() { return std::io::Error::other("the Lupa app is not installed: xmake build lupa-app && xmake install lupa-app") }
-    std::process::Command::new(at).exec()
+    let at = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default().with_file_name("../lib/dome/dome-app");
+    if !at.is_file() { return std::io::Error::other("the Dome app is not installed: bazel build dome-app && bazel install dome-app") }
+    std::process::Command::new(at).args(link).exec()
 }
 
 pub fn pairing(args: &[String]) -> bool {
     matches!(args.iter().map(String::as_str).collect::<Vec<_>>()[..], ["pair"] | ["pair", "list" | "off"] | ["pair", "remove", _])
 }
 
-pub async fn pair(args: &[String]) -> anyhow::Result<String> {
-    let beside = std::env::current_exe()?.with_file_name("lupa-server");
-    let out = tokio::process::Command::new(if beside.is_file() { beside } else { "lupa-server".into() }).arg("pair").args(args).stdin(std::process::Stdio::null()).output().await?;
-    let said = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
-    anyhow::ensure!(out.status.success(), "{}", said(&out.stderr));
-    Ok(said(&out.stdout))
+pub fn pair(args: &[String]) -> String {
+    let now = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] { ["list"] => "devices".into(), ["off"] => "off".into(), ["remove", id] => format!("remove {id}"), _ => "link".into() };
+    format!("Pairing moved to Dome. Run: yudae remote {now}")
 }
 
 pub async fn connect(sock: &Path) -> anyhow::Result<UnixStream> {
@@ -40,7 +37,7 @@ pub async fn connect(sock: &Path) -> anyhow::Result<UnixStream> {
 
 pub async fn ask(sock: &Path, text: &str, cwd: Option<PathBuf>, out: &mut dyn Write, err: &mut dyn Write,
     yes: &mut dyn FnMut(&str) -> bool) -> anyhow::Result<String> {
-    turn(sock, Ask { text: text.into(), from: Front::Cli, cwd, local: false }, out, err, yes).await
+    turn(sock, Ask { text: text.into(), from: Front::Cli, cwd, local: false, answers: true }, out, err, yes).await
 }
 
 pub async fn turn(sock: &Path, a: Ask, out: &mut dyn Write, err: &mut dyn Write, yes: &mut dyn FnMut(&str) -> bool) -> anyhow::Result<String> {
@@ -79,5 +76,11 @@ mod tests {
         let is = |t: &str| super::pairing(&t.split(' ').map(String::from).collect::<Vec<_>>());
         assert!(["pair", "pair list", "pair off", "pair remove 1f"].into_iter().all(is));
         assert!(!["pair my headphones", "pair remove", "list"].into_iter().any(is));
+    }
+
+    #[test]
+    fn the_old_pair_command_names_the_new_one() {
+        let said = |t: &str| super::pair(&t.split_whitespace().map(String::from).collect::<Vec<_>>());
+        for (old, new) in [("", "link"), ("list", "devices"), ("off", "off"), ("remove 1f", "remove 1f")] { assert!(said(old).ends_with(&format!("yudae remote {new}")), "{old}") }
     }
 }

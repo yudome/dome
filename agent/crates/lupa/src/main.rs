@@ -12,8 +12,8 @@ fn yes(q: &str) -> bool {
 async fn main() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let sock = lupa::socket();
-    if lupa::pairing(&args) { println!("{}", lupa::pair(&args[1..]).await?); return Ok(()) }
-    if args == ["app"] { return Err(lupa::app().into()) }
+    if lupa::pairing(&args) { println!("{}", lupa::pair(&args[1..])); return Ok(()) }
+    if args == ["app"] || args.len() == 2 && args[0] == "app" && args[1].starts_with("dome://") { return Err(lupa::app(args.get(1)).into()) }
     match args.first().map(String::as_str) {
         Some("--stop") => return lupa::send(&sock, serde_json::json!({"stop": true})).await,
         Some("--model") => return lupa::send(&sock, serde_json::json!({"model": args.get(1)})).await,
@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
     if local { args.remove(0); }
     let cwd = std::env::current_dir().ok();
     let one = |t: String| { let (sock, cwd) = (sock.clone(), cwd.clone());
-        async move { lupa::turn(&sock, dome_core::Ask { text: t, from: dome_core::Front::Cli, cwd, local }, &mut std::io::stdout(), &mut std::io::stderr(), &mut yes).await } };
+        async move { lupa::turn(&sock, dome_core::Ask { text: t, from: dome_core::Front::Cli, cwd, local, answers: true }, &mut std::io::stdout(), &mut std::io::stderr(), &mut yes).await } };
     if !args.is_empty() { one(args.join(" ")).await?; return Ok(()) }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         let mut t = String::new();

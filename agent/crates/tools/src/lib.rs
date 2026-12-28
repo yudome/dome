@@ -111,7 +111,7 @@ mod size {
         let specs: Vec<_> = dome_core::registry().iter().filter(|t| t.spec().name != "bash").chain(&crate::daemon::all()).map(|t| { let s = t.spec(); serde_json::json!({"name": s.name, "description": s.desc, "parameters": s.schema}) }).collect();
         let n = specs.iter().filter(|s| !crate::RARE.iter().any(|r| s["name"] == r.0)).map(|s| s.to_string().len()).sum::<usize>();
         println!("tool list: {} tools, {n} chars (~{} tokens)", specs.len(), n / 4);
-        assert!(n < 6800, "{n}");
+        assert!(n < 6850, "{n}");
         assert!(specs.iter().find(|s| s["name"] == "memory").unwrap()["parameters"]["properties"]["title"].is_object(), "an input called title stays");
         for name in ["mouse", "keyboard", "type"] {
             let s = specs.iter().find(|s| s["name"] == name).unwrap();

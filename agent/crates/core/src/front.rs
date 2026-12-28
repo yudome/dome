@@ -5,7 +5,7 @@ pub const COMMANDS: [(&str, &str); 16] = [
     ("history", "what you asked before; add words to search"), ("jobs", "what is planned for later; add words to search"), ("usage", "tokens and cost, by day and by model"), ("model", "switch model"),
     ("load", "load the local model now"), ("unload", "free the local model's memory"),
     ("login", "log in for more models"), ("logout", "leave ChatGPT, or stop waiting for it"),
-    ("pair", "let another computer talk to Lupa; list, remove or off after it"),
+    ("pair", "how to connect another computer to this one"),
     ("stop", "stop everything Lupa is doing"), ("clear", "empty the screen, keep the talk"), ("quit", "leave; Lupa keeps running"),
 ];
 
