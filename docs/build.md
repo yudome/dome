@@ -68,7 +68,7 @@ slice_cpu_weight = 20
 slice_io_weight = 20
 ~~~
 
-Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
+Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `prelude`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The bundled prelude is expanded there once per user, patched with `build/prelude.patch`, and cloned into each worktree as the ignored `prelude/` folder. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
 
 ## Releases
 
