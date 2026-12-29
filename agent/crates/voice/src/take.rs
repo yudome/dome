@@ -2,15 +2,17 @@ use crate::{Hint, RATE, Spans};
 use serde::Deserialize;
 
 const CHECK: usize = RATE / 5;
+const HELD: usize = RATE * 2;
 const PARTIAL: usize = RATE * 2 / 5;
 const ROLL: usize = RATE;
 const LAP: usize = RATE * 3 / 2;
+const PAUSE: f32 = 0.3;
 const LONG: usize = RATE * 24;
 pub const FULL: usize = RATE * 28;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct Opts { pub id: u64, pub hold: bool, pub silence: f32, pub wait: f32, pub max: f32, pub device: String, pub output: bool, #[serde(flatten)] pub hint: Hint }
+pub struct Opts { pub id: u64, pub hold: bool, pub live: bool, pub silence: f32, pub wait: f32, pub max: f32, pub device: String, pub output: bool, #[serde(flatten)] pub hint: Hint }
 
 #[derive(Debug, PartialEq)]
 pub enum Job { Spans(Vec<f32>), Text { pcm: Vec<f32>, last: bool, cut: usize } }
@@ -20,7 +22,7 @@ pub enum Say { Partial(String), Final(String) }
 
 pub struct Take {
     pub o: Opts, buf: Vec<f32>, done: String, total: usize, checked: usize, read: usize,
-    spans: Spans, seen: usize, ready: bool, heard: bool, quiet: usize, ending: bool, working: bool, pub paused: bool, pub lang: String, partials: bool, last: (usize, String),
+    spans: Spans, seen: usize, ready: bool, heard: bool, quiet: usize, ending: bool, working: bool, pub paused: bool, pub lang: String, last: (usize, String),
 }
 
 pub fn cut(spans: &Spans, len: usize) -> usize {
@@ -32,8 +34,8 @@ pub fn cut(spans: &Spans, len: usize) -> usize {
 fn glue(a: &str, b: &str) -> String { if a.is_empty() || b.is_empty() { format!("{a}{b}") } else { format!("{a} {b}") } }
 
 impl Take {
-    pub fn new(o: Opts, partials: bool) -> Self {
-        Take { o, buf: vec![], done: String::new(), total: 0, checked: 0, read: 0, spans: vec![], seen: 0, ready: false, heard: false, quiet: 0, ending: false, working: false, paused: false, lang: String::new(), partials, last: Default::default() }
+    pub fn new(o: Opts) -> Self {
+        Take { o, buf: vec![], done: String::new(), total: 0, checked: 0, read: 0, spans: vec![], seen: 0, ready: false, heard: false, quiet: 0, ending: false, working: false, paused: false, lang: String::new(), last: Default::default() }
     }
 
     pub fn push(&mut self, pcm: &[f32]) {
@@ -66,7 +68,7 @@ impl Take {
         if self.o.max > 0.0 && self.total as f32 / RATE as f32 >= self.o.max { self.ending = true }
         let n = self.buf.len();
         let job = if !self.ready {
-            if !self.ending && self.total - self.checked < CHECK { return None }
+            if !self.ending && self.total - self.checked < (if self.o.hold && !self.o.live { HELD } else { CHECK }) { return None }
             self.checked = self.total;
             Job::Spans(self.buf[self.from()..n].to_vec())
         } else if n >= LONG { let c = cut(&self.spans, n.min(FULL)); Job::Text { pcm: self.buf[..c].to_vec(), last: false, cut: c } }
@@ -99,7 +101,8 @@ impl Take {
         self.quiet = known - len.saturating_sub((last.1 * RATE as f32) as usize).min(known);
         if !self.o.hold && self.o.silence > 0.0 && secs(known - self.quiet) >= self.o.silence { self.ending = true }
         if self.ending && !self.last.1.is_empty() && last.1 <= secs(self.last.0) { return Some(Say::Final(glue(&self.done, &self.last.1))) }
-        if self.ending || self.buf.len() >= LONG || (self.partials && self.total - self.read >= PARTIAL.max(self.buf.len() / 8)) { self.read = self.total; self.ready = true; }
+        let early = !self.o.hold && !self.o.live && secs(known - self.quiet) >= PAUSE && last.1 > secs(self.last.0);
+        if self.ending || early || self.buf.len() >= LONG || (self.o.live && self.total - self.read >= PARTIAL.max(self.buf.len() / 8)) { self.read = self.total; self.ready = true; }
         None
     }
 
@@ -110,7 +113,7 @@ impl Take {
         if !last && cut == 0 { self.last.1 = text }
         if cut > 0 { self.drop_front(cut); self.done = all.clone(); }
         if last && self.buf.is_empty() { return Some(Say::Final(std::mem::take(&mut self.done))) }
-        (self.partials && !all.is_empty()).then_some(Say::Partial(all))
+        (self.o.live && !all.is_empty()).then_some(Say::Partial(all))
     }
 }
 
@@ -119,7 +122,7 @@ mod tests {
     use super::*;
 
     fn run(o: Opts, secs: &[(f32, bool)], stop: bool) -> (Vec<String>, Option<String>, usize) {
-        let (mut t, mut parts, mut most, mut chunks, mut longest) = (Take::new(o, true), vec![], 0, vec![], 0);
+        let (mut t, mut parts, mut most, mut chunks, mut longest) = (Take::new(o), vec![], 0, vec![], 0);
         for (s, loud) in secs { for _ in 0..(s * 50.0) as usize { chunks.push(vec![if *loud { 0.5 } else { 0.0 }; RATE / 50]) } }
         let mut feed = chunks.into_iter();
         loop {
@@ -145,7 +148,7 @@ mod tests {
         out
     }
 
-    fn o(hold: bool) -> Opts { Opts { hold, silence: 0.8, wait: 5.0, max: 600.0, ..Default::default() } }
+    fn o(hold: bool) -> Opts { Opts { hold, live: true, silence: 0.8, wait: 5.0, max: 600.0, ..Default::default() } }
 
     #[test]
     fn speech_ends_after_a_pause_and_silence_sends_nothing() {
@@ -163,6 +166,33 @@ mod tests {
     }
 
     #[test]
+    fn without_live_text_speech_is_read_in_the_pause_that_ends_it() {
+        let reads = |hold, secs: &[(f32, bool)], stop| {
+            let (mut t, mut spans, mut texts) = (Take::new(Opts { live: false, ..o(hold) }), 0, 0);
+            let sound = secs.iter().flat_map(|(s, loud)| std::iter::repeat_n(Some(if *loud { 0.5 } else { 0.0 }), (s * 50.0) as usize));
+            for v in sound.chain([None]) {
+                match v { Some(v) => t.push(&[v; RATE / 50]), None if stop => t.finish(), None => {} }
+                while let Some(j) = t.next() {
+                    let say = match j {
+                        Job::Spans(p) => { spans += 1; t.spans(fake(&p), p.len()) }
+                        Job::Text { last, cut, .. } => { texts += 1; t.text("all".into(), "en".into(), last, cut) }
+                    };
+                    if say.is_some() { return (spans, texts, say) }
+                }
+            }
+            (spans, texts, None)
+        };
+        assert_eq!(reads(false, &[(10.0, true), (2.0, false)], false).1, 1, "the read in the pause is the one that is used");
+        let (_, texts, end) = reads(false, &[(10.0, true), (0.2, false), (5.0, true), (0.6, false), (3.0, true), (2.0, false)], false);
+        assert_eq!((texts, end), (2, Some(Say::Final("all".into()))), "a breath reads nothing, a pause reads once, silence ends it");
+        let (_, texts, end) = reads(false, &[(3.0, true), (0.6, false)], false);
+        assert_eq!((texts, end), (1, None), "the text is ready before the silence is over");
+        let (spans, texts, end) = reads(true, &[(20.0, true)], true);
+        assert_eq!((texts, end), (1, Some(Say::Final("all".into()))));
+        assert!(spans <= 11, "voice detection rests while the key is held: {spans}");
+    }
+
+    #[test]
     fn holding_waits_for_release() {
         assert_eq!(run(o(true), &[(2.0, true), (6.0, false)], false).1, None);
         assert_eq!(run(o(true), &[(2.0, true), (6.0, false), (2.0, true)], true).1.as_deref(), Some("4"));
@@ -172,14 +202,14 @@ mod tests {
 
     #[test]
     fn what_was_already_read_is_not_read_again() {
-        let mut t = Take::new(o(true), true);
+        let mut t = Take::new(o(true));
         t.push(&vec![0.5; RATE]);
         let read = |t: &mut Take| match t.next() { Some(Job::Spans(p)) => { let s = fake(&p); (0, t.spans(s, p.len())) } Some(Job::Text { last, cut, .. }) => (1, t.text("one".into(), "en".into(), last, cut)), None => (2, None) };
         assert_eq!((read(&mut t).0, read(&mut t).0), (0, 1));
         t.push(&vec![0.0; RATE]);
         t.finish();
         assert_eq!(read(&mut t), (0, Some(Say::Final("one".into()))));
-        let mut t = Take::new(o(true), true);
+        let mut t = Take::new(o(true));
         t.push(&vec![0.5; RATE]);
         assert_eq!((read(&mut t).0, read(&mut t).0), (0, 1));
         t.push(&vec![0.5; RATE]);

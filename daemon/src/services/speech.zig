@@ -116,7 +116,7 @@ pub const Speech = struct {
 		if (old) |live| live.sink.run(live.sink.ctx, live.id, .ended);
 		const silence = if (options.silence_ms > 0) options.silence_ms else hint.silence_ms;
 		self.send(a, .{ .start = .{
-			.id = id, .hold = options.hold, .silence = seconds(silence), .wait = seconds(options.wait_ms), .max = @as(f64, 600),
+			.id = id, .hold = options.hold, .live = options.use == .captions, .silence = seconds(silence), .wait = seconds(options.wait_ms), .max = @as(f64, 600),
 			.device = if (options.output) "" else if (options.device.len > 0) options.device else hint.device, .output = options.output, .lang = hint.language, .langs = hint.languages, .words = hint.words,
 		} }) catch |err| {
 			_ = self.take(id);

@@ -45,7 +45,7 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
                 turn += 1;
                 let now = Instant::now();
                 match open(&o, turn, tx.clone()) {
-                    Ok(m) => { say(json!({"ev":"listening","id":o.id})); live = Some(Live { take: Take::new(o, true), mic: Some(m), turn, last: now, lost: None, told: now }) }
+                    Ok(m) => { say(json!({"ev":"listening","id":o.id})); live = Some(Live { take: Take::new(o), mic: Some(m), turn, last: now, lost: None, told: now }) }
                     Err(e) => { eprintln!("mic: {e}"); say(json!({"ev":"error","id":o.id,"text":"NoMicrophone"})) }
                 }
             }
@@ -56,7 +56,7 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
                 if files.len() != n { say(json!({"ev":"ended","id":id})) }
             }
             Ok(Input::Order(Order::File { id, path, hint })) => match File::open(&path) {
-                Ok(file) => files.push_back(Reading { take: Take::new(Opts { id, hold: true, hint, ..Default::default() }, false), file, ended: false }),
+                Ok(file) => files.push_back(Reading { take: Take::new(Opts { id, hold: true, hint, ..Default::default() }), file, ended: false }),
                 Err(e) => say(json!({"ev":"error","id":id,"text":e.to_string()})),
             },
             Ok(Input::Order(o)) => if let Some(l) = &mut live {

@@ -224,13 +224,13 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 
 ## Speech
 
-`services/speech.zig` owns the microphone and `dome-speech` (`agent/crates/voice`), the only process that runs Whisper. It has nothing to do with the chat model: dictation and transcription work without `agentd`. The worker starts on first use and is dropped after 300 s without a recording, a file, a voice turn or a question.
+`services/speech.zig` owns the microphone and `dome-speech` (`agent/crates/voice`), the only process that runs the speech model. It has nothing to do with the chat model: dictation and transcription work without `agentd`. The worker starts on first use and is dropped after 300 s without a recording, a file, a voice turn or a question.
 
 - One recording at a time. A question (`confirm`) takes the microphone from anything; chat, dictation, launcher and `take` take it from captions and the stop word; anything else is `MicrophoneBusy`. Files wait for the microphone.
 - `speech.listen {for, mode, hold?, language?}` for `dictation`, `launcher` and `captions` (what the speakers play), `speech.pause`, `resume`, `stop`, `cancel`, `speech.take` (returns the words to the caller only), `speech.transcribe {path, language?}`, `speech.devices`, `speech.status`. `speech.remote {mode, from?}` listens to a paired computer: `from` is a socket that delivers 16 kHz mono f32, the words are in `remote` of the snapshot. The snapshot `speech` is the subscription.
 - Dictation types into the window that had focus at the start, never a line break, never into the chat. If the focus moved nothing is typed; the text stays in `kept` until `speech.insert` or `speech.cancel`.
 - A spoken turn listens for "stop" while it runs. A question asked by a spoken turn takes "yes" or "no"; when it deletes, erases, wipes, destroys, empties, kills or powers off, "yes" must come with that word. English and Spanish, `lib/text/spoken.zig`.
-- Worker protocol, JSON lines: in `start`, `pause`, `resume`, `stop`, `cancel`, `file`; out `listening`, `paused`, `reading`, `level`, `partial`, `final`, `ended`, `error`. Exactly one of `final`, `ended` or `error` closes an id.
+- Worker protocol, JSON lines: in `start`, `pause`, `resume`, `stop`, `cancel`, `file`; out `listening`, `paused`, `reading`, `level`, `partial`, `final`, `ended`, `error`. Exactly one of `final`, `ended` or `error` closes an id. Only captions send `partial` (`live` in `start`); everything else is read when the key is released or after `speechSilenceMs` of silence. Without a held key it is already read 0.3 s into a pause, and that text is used if nothing more is said. Speech over 24 s is read in parts on the way.
 - `pw-record` delivers 16 kHz mono, so PipeWire resamples; it is reopened when a device goes away. Long speech is read in parts cut at pauses, so memory stays bounded. WAV at 16 kHz mono needs nothing else; other files need `ffmpeg`.
 - Settings: `settings/speech.toml`.
 
