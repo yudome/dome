@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../sort.zig");
 const index = @import("index.zig");
 
 const Allocator = std.mem.Allocator;
@@ -303,8 +304,8 @@ pub fn topUnless(allocator: Allocator, pool: *Pool, idx: *const index.Index, dir
 		try all.appendSlice(allocator, worker.all.items[0..worker.all.len]);
 		try distinct.appendSlice(allocator, worker.distinct.items[0..worker.distinct.len]);
 	}
-	std.mem.sort(Hit, all.items, {}, Hit.less);
-	std.mem.sort(Hit, distinct.items, {}, Hit.less);
+	sortmod.stable(Hit, all.items, {}, Hit.less);
+	sortmod.stable(Hit, distinct.items, {}, Hit.less);
 
 	var names: std.AutoHashMapUnmanaged(u64, void) = .empty;
 	var kept: usize = 0;
@@ -401,7 +402,7 @@ test "distinct keeps the best hit of each name" {
 		if (distinct.full() and hit.key >= distinct.items[distinct.worst].key) continue;
 		distinct.push(hit);
 	}
-	std.mem.sort(Hit, &items, {}, Hit.less);
+	sortmod.stable(Hit, &items, {}, Hit.less);
 	try std.testing.expectEqual(@as(u64, 3), items[0].key);
 	try std.testing.expectEqual(@as(u64, 4), items[1].key);
 }
@@ -413,7 +414,7 @@ test "the heap keeps the smallest keys" {
 		if (heap.full() and key >= heap.items[0].key) continue;
 		heap.push(.{ .key = key, .hash = 0 });
 	}
-	std.mem.sort(Hit, &items, {}, Hit.less);
+	sortmod.stable(Hit, &items, {}, Hit.less);
 	try std.testing.expectEqual(@as(u64, 1), items[0].key);
 	try std.testing.expectEqual(@as(u64, 2), items[1].key);
 	try std.testing.expectEqual(@as(u64, 4), items[2].key);

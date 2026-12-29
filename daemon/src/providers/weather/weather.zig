@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
@@ -629,7 +630,7 @@ pub const Weather = struct {
 			}) catch continue;
 		}
 
-		std.mem.sort(Suggest, next.items, {}, struct {
+		sortmod.stable(Suggest, next.items, {}, struct {
 			fn bigger(_: void, a: Suggest, b: Suggest) bool {
 				return a.population > b.population;
 			}
@@ -1097,7 +1098,7 @@ fn nearestStations(allocator: Allocator, stations: json.Value, lat: f64, lon: f6
 		try rows.append(allocator, .{ .id = id, .distance = dx * dx + dy * dy });
 	}
 
-	std.mem.sort(Row, rows.items, {}, struct {
+	sortmod.stable(Row, rows.items, {}, struct {
 		fn less(_: void, a: Row, b: Row) bool {
 			return a.distance < b.distance;
 		}

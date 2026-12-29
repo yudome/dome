@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 
 const proc = @import("../lib/sys/proc.zig");
 const json = @import("../lib/text/json.zig");
@@ -174,7 +175,7 @@ test "ranking puts measured rows first by open time" {
 		.{ .widget = "fast", .status = .ok, .openMs = 8, .shellCpuPct = 30 },
 	};
 
-	std.mem.sort(Row, &rows, {}, byRank);
+	sortmod.stable(Row, &rows, {}, byRank);
 
 	try std.testing.expectEqualStrings("fast", rows[0].widget);
 	try std.testing.expectEqualStrings("slow", rows[1].widget);

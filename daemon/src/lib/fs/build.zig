@@ -15,7 +15,7 @@ const batch_dirs = 64;
 const buckets = 256 + 65536 + (1 << 18);
 
 const skipped_paths = [_][]const u8{ "/tmp", "/var", "/opt", "/nix", "/snap", "/lost+found" };
-const skipped_names = [_][]const u8{ "node_modules", "__pycache__", "zig-out" };
+const skipped_names = [_][]const u8{ "node_modules", "__pycache__", "zig-out", "target", "buck-out" };
 
 pub fn skipName(name: []const u8) bool {
 	for (skipped_names) |junk| if (std.mem.eql(u8, name, junk)) return true;
@@ -24,6 +24,28 @@ pub fn skipName(name: []const u8) bool {
 
 fn skipPath(full: []const u8) bool {
 	for (guard.protected_paths ++ skipped_paths) |prefix| if (std.mem.eql(u8, full, prefix)) return true;
+	return false;
+}
+
+pub fn skipped(path: []const u8, root: []const u8, home: []const u8) bool {
+	if (path.len == 0 or path[0] != '/') return false;
+	var base = std.mem.trimEnd(u8, root, "/");
+	if (base.len == 0) base = "/";
+	if (!std.mem.eql(u8, base, "/") and !guard.hasPrefix(path, base)) return false;
+	var at: usize = if (std.mem.eql(u8, base, "/")) 1 else base.len;
+	var prefix: []const u8 = base;
+	while (at < path.len) {
+		while (at < path.len and path[at] == '/') at += 1;
+		if (at >= path.len) break;
+		const end = std.mem.indexOfScalarPos(u8, path, at, '/') orelse path.len;
+		const part = path[at..end];
+		if (skipName(part)) return true;
+		if (part[0] == '.' and !(std.mem.eql(u8, part, ".config") and std.mem.eql(u8, prefix, home))) return true;
+		const full = path[0..end];
+		if (skipPath(full)) return true;
+		prefix = full;
+		at = end;
+	}
 	return false;
 }
 
@@ -731,14 +753,8 @@ pub fn apply(allocator: Allocator, old: *const index.Index, path: []const u8, ho
 	var buffer: [std.fs.max_path_bytes]u8 = undefined;
 	const root = old.dirPath(0, &buffer);
 	if (!within(path, root)) return;
+	if (skipped(path, root, home)) return;
 	const rel = if (std.mem.eql(u8, root, "/")) path else path[root.len..];
-	var parts = std.mem.tokenizeScalar(u8, rel, '/');
-	var depth: usize = 0;
-	while (parts.next()) |part| : (depth += 1) {
-		const end = @intFromPtr(part.ptr) - @intFromPtr(path.ptr) + part.len;
-		if (skipName(part) or (depth <= 3 and skipPath(path[0..end]))) return;
-		if (part[0] == '.' and !(std.mem.eql(u8, part, ".config") and std.mem.eql(u8, path[0 .. end - part.len - 1], home))) return;
-	}
 	var z: [std.fs.max_path_bytes + 1]u8 = undefined;
 	const zpath = std.fmt.bufPrintSentinel(&z, "{s}", .{path}, 0) catch return;
 	const id = old.find(rel);
@@ -920,6 +936,22 @@ fn touch(io: Io, root: []const u8, sub: []const u8, dir: bool) !void {
 	if (dir) return std.Io.Dir.cwd().createDirPath(io, path);
 	var file = try std.Io.Dir.cwd().createFile(io, path, .{});
 	file.close(io);
+}
+
+test "skip rules cover build and cache folders below the root" {
+	const home = "/home/user";
+	for ([_][]const u8{
+		"/home/user/.cache/dome/out",
+		"/home/user/foo/node_modules/a",
+		"/home/user/foo/target/debug/x",
+		"/home/user/foo/buck-out/v2/x",
+		"/home/user/foo/zig-out/bin/x",
+		"/home/user/foo/__pycache__/x",
+		"/tmp/x",
+		"/var/cache/x",
+	}) |path| try std.testing.expect(skipped(path, "/", home));
+	for ([_][]const u8{ "/", "/home", "/home/user", "/home/user/notes.txt", "/home/user/.config/hypr/hyprland.lua", "/home/user/Photos/new.jpg" }) |path| try std.testing.expect(!skipped(path, "/", home));
+	try std.testing.expect(!skipped("/home/user/.zig-cache/tmp/root/new.txt", "/home/user/.zig-cache/tmp/root", home));
 }
 
 test "file index finds names by substring, ranks shallow first, skips hidden, keeps dirs and paths" {

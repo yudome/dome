@@ -4,10 +4,10 @@ const catalog = @import("../../core/catalog.zig");
 const appsmod = @import("apps.zig");
 const iconsmod = @import("../../lib/desktop/icons.zig");
 const json = @import("../../lib/text/json.zig");
-const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const watch = @import("../../lib/sys/watch.zig");
+const fmt = @import("../../lib/text/fmt.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -79,7 +79,6 @@ pub const Icons = struct {
 
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
-		if (std.Thread.spawn(.{}, watchTheme, .{self})) |watcher| watcher.detach() else |_| {}
 	}
 
 	fn configDir(self: *Icons, buf: []u8) ![]const u8 {
@@ -104,19 +103,17 @@ pub const Icons = struct {
 		return true;
 	}
 
-	fn watchTheme(self: *Icons) void {
+	fn watchConfig(self: *Icons) ?watch.Watcher {
 		var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-		var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-		const dir = self.configDir(&dir_buf) catch return;
-		const path = std.fmt.bufPrint(&path_buf, "{s}/kdeglobals", .{dir}) catch return;
-		watch.watchFile(self.io, self.allocator, path, self, themeChanged) catch {};
-	}
-
-	fn themeChanged(ctx: *anyopaque) void {
-		const self: *Icons = @ptrCast(@alignCast(ctx));
-		// ponytail: a fixed settle delay so KDE's own icon reload lands before the shell asks again; an explicit KIconLoader dbus hook would be exact
-		sleep.ms(theme_settle_ms);
-		if (self.readTheme()) self.hub.publish();
+		const dir = self.configDir(&dir_buf) catch return null;
+		var z_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const z = std.fmt.bufPrintSentinel(&z_buf, "{s}", .{dir}, 0) catch return null;
+		var watcher = watch.Watcher.init() catch return null;
+		watcher.add(z) catch {
+			watcher.close();
+			return null;
+		};
+		return watcher;
 	}
 
 	fn appsChanged(ctx: *anyopaque) void {
@@ -132,14 +129,30 @@ pub const Icons = struct {
 	}
 
 	fn loop(self: *Icons) void {
-		var runner = looper.Loop{ .interval_ms = rescan_ms, .first_ms = rescan_ms };
-		runner.run(Icons, self, tick);
-	}
-
-	fn tick(self: *Icons) looper.Next {
-		self.resolver.scan();
-		self.warm(true);
-		return .ok;
+		var watcher = self.watchConfig();
+		defer if (watcher) |*w| w.close();
+		var next_scan = fmt.nowMs(self.io) + rescan_ms;
+		while (true) {
+			const remaining = @max(0, next_scan - fmt.nowMs(self.io));
+			var fired = false;
+			if (watcher) |*w| {
+				if (w.wait(@intCast(@min(remaining, std.math.maxInt(i32))))) {
+					while (w.pending()) {
+						const name = w.next() catch break;
+						if (name.len == 0 or std.mem.eql(u8, name, "kdeglobals")) fired = true;
+					}
+				}
+			} else sleep.ms(@intCast(@min(remaining, 60_000)));
+			if (fired) {
+				sleep.ms(theme_settle_ms);
+				if (self.readTheme()) self.hub.publish();
+			}
+			if (fmt.nowMs(self.io) >= next_scan) {
+				self.resolver.scan();
+				self.warm(true);
+				next_scan = fmt.nowMs(self.io) + rescan_ms;
+			}
+		}
 	}
 
 	fn holds(self: *Icons, key: []const u8, value: []const u8) bool {

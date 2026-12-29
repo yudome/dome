@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const gpu = @import("../../lib/sys/gpu.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -206,7 +207,7 @@ pub const Resources = struct {
 		var inside: std.ArrayList(Row) = .empty;
 		if (wish.open > 0) {
 			for (s.tasks) |task| if (s.tasks[task.root].row.pid == wish.open) try inside.append(a, task.row);
-			std.mem.sort(Row, inside.items, wish.sort, Row.before);
+			sortmod.stable(Row, inside.items, wish.sort, Row.before);
 		}
 		var out: Io.Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
@@ -381,7 +382,7 @@ fn chosen(a: Allocator, apps: []const Row, tasks: []const Task, wish: Wish) ![]R
 		} else false;
 		if (hit) try out.append(a, app);
 	}
-	std.mem.sort(Row, out.items, wish.sort, Row.before);
+	sortmod.stable(Row, out.items, wish.sort, Row.before);
 	return out.items;
 }
 

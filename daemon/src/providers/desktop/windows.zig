@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
@@ -479,7 +480,7 @@ fn parseClients(allocator: Allocator, body: []const u8, versions: std.json.Value
 		});
 	}
 
-	std.mem.sort(Window, found.items, {}, struct {
+	sortmod.stable(Window, found.items, {}, struct {
 		fn older(_: void, a: Window, b: Window) bool {
 			return a.focus < b.focus;
 		}

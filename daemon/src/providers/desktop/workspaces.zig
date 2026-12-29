@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
@@ -6,8 +7,9 @@ const json = @import("../../lib/text/json.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
-const looper = @import("../../services/loop.zig");
 const sock = @import("../../lib/sys/sock.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
+const fmt = @import("../../lib/text/fmt.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -29,7 +31,6 @@ pub const Workspaces = struct {
 	allocator: Allocator,
 	io: Io,
 	hub: *Hub,
-	listened: bool = false,
 	alone: bool = false,
 	mutex: std.Io.Mutex = .init,
 	ids: std.ArrayListUnmanaged(i64) = .empty,
@@ -93,9 +94,6 @@ pub const Workspaces = struct {
 
 		const listener = try std.Thread.spawn(.{}, loop, .{self});
 		listener.detach();
-
-		const poller = try std.Thread.spawn(.{}, poll, .{self});
-		poller.detach();
 	}
 
 	/// Without a compositor the slots live here, so the simulator can switch between them.
@@ -113,29 +111,17 @@ pub const Workspaces = struct {
 		self.hub.publish();
 	}
 
-	fn poll(self: *Workspaces) void {
-		var runner = looper.Loop{ .interval_ms = 30_000, .first_ms = 1000 };
-		runner.run(Workspaces, self, pulse);
-	}
-
-	fn pulse(self: *Workspaces) looper.Next {
-		self.refresh();
-		return .ok;
-	}
-
 	fn loop(self: *Workspaces) void {
-		var runner = looper.Loop{ .interval_ms = 1000 };
-		runner.run(Workspaces, self, relisten);
+		var first = true;
+		while (true) {
+			if (!first) self.refresh();
+			first = false;
+			self.watch();
+			sleep.ms(1000);
+		}
 	}
 
-	fn relisten(self: *Workspaces) looper.Next {
-		if (self.listened) self.refresh();
-		self.listened = true;
-		self.listen();
-		return .ok;
-	}
-
-	fn listen(self: *Workspaces) void {
+	fn watch(self: *Workspaces) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
@@ -145,10 +131,20 @@ pub const Workspaces = struct {
 		var connection = sock.Connection.connect(path, &buffer) catch return;
 		defer connection.close();
 
-		while (connection.readLine() catch return) |line| {
-			if (!moves(line)) continue;
-
-			self.refresh();
+		var poll_at = fmt.nowMs(self.io) + 1000;
+		while (true) {
+			if (!connection.waiting()) {
+				const timeout = @max(0, poll_at - fmt.nowMs(self.io));
+				var fds = [_]std.posix.pollfd{.{ .fd = connection.fd, .events = std.posix.POLL.IN, .revents = 0 }};
+				const ready = std.posix.poll(&fds, @intCast(@min(timeout, std.math.maxInt(i32)))) catch return;
+				if (ready == 0) {
+					self.refresh();
+					poll_at = fmt.nowMs(self.io) + 30_000;
+					continue;
+				}
+			}
+			const line = connection.readLine() catch return orelse return;
+			if (moves(line)) self.refresh();
 		}
 	}
 
@@ -276,7 +272,7 @@ pub const Workspaces = struct {
 			ids.append(allocator, @intCast(index)) catch {};
 		}
 
-		std.mem.sort(i64, ids.items, {}, std.sort.asc(i64));
+		sortmod.stable(i64, ids.items, {}, std.sort.asc(i64));
 
 		var unique: usize = 0;
 		for (ids.items) |id| {

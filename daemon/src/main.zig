@@ -1,5 +1,7 @@
 const std = @import("std");
 const hubmod = @import("core/hub.zig");
+
+pub const std_options: std.Options = .{ .signal_stack_size = null };
 const catalog = @import("core/catalog.zig");
 const ipc = @import("core/ipc.zig");
 const proc = @import("lib/sys/proc.zig");

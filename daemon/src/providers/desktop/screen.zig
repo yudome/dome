@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
@@ -423,7 +424,7 @@ pub const Screen = struct {
 					.refresh = mode.refresh,
 					.label = try std.fmt.allocPrint(arena, "{d} Hz", .{@as(i64, @intFromFloat(@round(mode.refresh)))}),
 				});
-				std.mem.sort(ModeOut, refreshes.items, {}, byRefreshDesc);
+				sortmod.stable(ModeOut, refreshes.items, {}, byRefreshDesc);
 				found.?.refreshes = refreshes.items;
 			}
 

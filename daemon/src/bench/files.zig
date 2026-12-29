@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 const report = @import("report.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
@@ -163,7 +164,7 @@ fn queryTimes(allocator: Allocator, loaded: *const index.Index) !struct { p50: f
 	}
 
 	if (samples.items.len == 0) return .{ .p50 = 0, .p99 = 0, .hit = hit };
-	std.mem.sort(f64, samples.items, {}, struct {
+	sortmod.stable(f64, samples.items, {}, struct {
 		fn less(_: void, a: f64, b: f64) bool {
 			return a < b;
 		}
@@ -206,7 +207,7 @@ fn live(io: Io, allocator: Allocator) !void {
 			sample.* = @as(f64, @floatFromInt(report.nowNs() - started)) / 1000.0;
 			matched = result.matched;
 		}
-		std.mem.sort(f64, &samples, {}, std.sort.asc(f64));
+		sortmod.stable(f64, &samples, {}, std.sort.asc(f64));
 		try w.print("  {s:<10} {d:>8} matches  p50 {d:>8.0}us  max {d:>8.0}us\n", .{ query, matched, samples[live_runs / 2], samples[live_runs - 1] });
 	}
 	try w.flush();

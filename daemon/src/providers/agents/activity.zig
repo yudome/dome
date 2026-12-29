@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const looper = @import("../../services/loop.zig");
 const Opencode = @import("opencode.zig").Opencode;
@@ -199,7 +200,7 @@ pub const Activity = struct {
 		}
 
 		self.collectDays(root, 0, &days);
-		std.mem.sort([]u8, days.items, {}, newerFirst);
+		sortmod.stable([]u8, days.items, {}, newerFirst);
 
 		for (days.items[0..@min(days.items.len, codex_days)]) |day| {
 			var dir = std.Io.Dir.cwd().openDir(self.io, day, .{ .iterate = true }) catch continue;

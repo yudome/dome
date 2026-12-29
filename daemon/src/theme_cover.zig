@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("lib/sort.zig");
 const proc = @import("lib/sys/proc.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -167,7 +168,7 @@ pub fn main() !void {
 			if (!proc.exists(io, try std.fmt.allocPrint(allocator, "{s}/{s}/theme.toml", .{ plugins, entry.name }))) continue;
 			try ids.append(allocator, try allocator.dupe(u8, entry.name));
 		}
-		std.mem.sort([]const u8, ids.items, {}, struct {
+		sortmod.stable([]const u8, ids.items, {}, struct {
 			fn lessThan(_: void, a: []const u8, b: []const u8) bool {
 				return std.mem.order(u8, a, b) == .lt;
 			}

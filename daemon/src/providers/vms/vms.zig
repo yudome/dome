@@ -34,7 +34,6 @@ const Io = std.Io;
 const Writer = std.Io.Writer;
 
 const tiers = @import("tier.zig");
-const loopmod = @import("../../services/loop.zig");
 const Sidecar = bootmod.Sidecar;
 const kill = bootmod.kill;
 const waitFile = bootmod.waitFile;
@@ -175,7 +174,6 @@ pub const Vms = struct {
 	limit: budget.Budget,
 	slept: std.ArrayList([]u8) = .empty,
 	sleep_watch: SleepWatch = undefined,
-	governor: loopmod.Loop = .{ .interval_ms = 5000, .first_ms = 5000 },
 
 	const SleepWatch = sleep_watch.Watch(Vms);
 
@@ -191,10 +189,8 @@ pub const Vms = struct {
 		self.recover();
 		_ = audio.passthrough(io, allocator, false);
 
-		const thread = try std.Thread.spawn(.{}, loopmod.Loop.run, .{ &self.governor, Vms, self, governStep });
+		const thread = try std.Thread.spawn(.{}, background, .{self});
 		thread.detach();
-		const watch = try std.Thread.spawn(.{}, audioWatch, .{self});
-		watch.detach();
 		self.sleep_watch = .{ .context = self, .before = hostSleep, .after = hostWake };
 		const sleeper = try std.Thread.spawn(.{}, SleepWatch.run, .{&self.sleep_watch});
 		sleeper.detach();
@@ -496,59 +492,40 @@ pub const Vms = struct {
 		_ = self.guestExec(cid, &.{ "sh", "-lc", command }, allocator) catch return;
 	}
 
-	fn governStep(self: *Vms) loopmod.Next {
-		self.govern();
-		return .ok;
-	}
-
-	const AudioWatch = struct {
-		vms: *Vms,
-		watcher: ?inotify.Watcher,
-		dir: ?[:0]u8,
-		watching: bool = false,
-		loop: loopmod.Loop = .{ .interval_ms = 0 },
-
-		fn step(self: *AudioWatch) loopmod.Next {
-			const vms = self.vms;
-			const dir = self.dir orelse {
-				sleep.ms(30000);
-				return .ok;
-			};
-
-			if (!self.watching) {
-				if (self.watcher) |*w| {
-					w.add(dir) catch {};
-					self.watching = true;
+	fn background(self: *Vms) void {
+		var watcher = inotify.Watcher.init() catch null;
+		defer if (watcher) |*w| w.close();
+		const dir = std.fmt.allocPrintSentinel(self.allocator, "{s}/pulse", .{proc.runtimeDir(self.io, self.allocator)}, 0) catch null;
+		defer if (dir) |value| self.allocator.free(value);
+		var watching = false;
+		var govern_at = fmt.nowMs(self.io) + 5000;
+		var audio_at = fmt.nowMs(self.io) + 30000;
+		while (true) {
+			const timeout = @max(0, @min(govern_at, audio_at) - fmt.nowMs(self.io));
+			var fired = false;
+			if (watcher) |*w| {
+				if (!watching) if (dir) |path| {
+					w.add(path) catch {};
+					watching = true;
+				};
+				fired = w.wait(@intCast(@min(timeout, std.math.maxInt(i32))));
+				if (fired) {
+					w.drain();
+					watching = false;
+					sleep.ms(500);
 				}
+			} else sleep.ms(@intCast(@min(timeout, std.math.maxInt(i32))));
+			const now = fmt.nowMs(self.io);
+			if (fired or now >= audio_at) {
+				self.audioWindowCheck();
+				self.audioRefresh();
+				audio_at = fmt.nowMs(self.io) + 30000;
 			}
-
-			const fired = if (self.watcher) |*w| w.wait(30000) else blk: {
-				sleep.ms(30000);
-				break :blk false;
-			};
-
-			if (fired) {
-				self.watcher.?.drain();
-				self.watching = false;
-				sleep.ms(500);
+			if (now >= govern_at) {
+				self.govern();
+				govern_at = fmt.nowMs(self.io) + 5000;
 			}
-
-			vms.audioWindowCheck();
-			vms.audioRefresh();
-			return .ok;
 		}
-	};
-
-	fn audioWatch(self: *Vms) void {
-		var state: AudioWatch = .{
-			.vms = self,
-			.watcher = inotify.Watcher.init() catch null,
-			.dir = std.fmt.allocPrintSentinel(self.allocator, "{s}/pulse", .{proc.runtimeDir(self.io, self.allocator)}, 0) catch null,
-		};
-		defer if (state.watcher) |*w| w.close();
-		defer if (state.dir) |dir| self.allocator.free(dir);
-
-		state.loop.run(AudioWatch, &state, AudioWatch.step);
 	}
 
 	fn audioRefresh(self: *Vms) void {

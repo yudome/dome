@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const jobs = @import("../../services/jobs.zig");
 const filesmod = @import("../files/files.zig");
 const linux = std.os.linux;
@@ -343,7 +344,7 @@ pub const Disk = struct {
 			try matches.append(alloc, index);
 		}
 
-		std.mem.sort(usize, matches.items, loaded, bySize);
+		sortmod.stable(usize, matches.items, loaded, bySize);
 
 		var out: std.Io.Writer.Allocating = .init(alloc);
 		try out.writer.writeAll("{\"ok\":true,\"results\":[");
@@ -851,7 +852,7 @@ fn viewRows(alloc: Allocator, rows: []const ListRow, query: []const u8, by_name:
 			return if (order.desc) after else before;
 		}
 	};
-	std.mem.sort(ListRow, out.items, Order{ .by_name = by_name, .desc = desc }, Order.less);
+	sortmod.stable(ListRow, out.items, Order{ .by_name = by_name, .desc = desc }, Order.less);
 	return out.items;
 }
 
@@ -989,7 +990,7 @@ fn renderView(writer: *Writer, allocator: Allocator, loaded: cache.Cache, index:
 		try children.append(allocator, .{ .index = child, .size = loaded.nodes[child].size });
 	}
 
-	std.mem.sort(Child, children.items, {}, byChildSize);
+	sortmod.stable(Child, children.items, {}, byChildSize);
 
 	try writer.print("{{\"path\":{f},\"size\":{d},\"kind\":\"{s}\",\"children\":[", .{
 		std.json.fmt(path, .{}),
