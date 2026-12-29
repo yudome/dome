@@ -288,6 +288,29 @@ test "the no-fid fallback reports the folder of a closed write" {
 	try std.testing.expectEqualStrings(root, pending.keys()[0]);
 }
 
+test "follow drops build and cache folders but keeps new files elsewhere" {
+	const allocator = std.testing.allocator;
+	var pending: std.StringArrayHashMapUnmanaged(void) = .empty;
+	defer {
+		for (pending.keys()) |key| allocator.free(key);
+		pending.deinit(allocator);
+	}
+	const roots = [_][]const u8{ "/", "/home/user" };
+	const home = "/home/user";
+	const access: Access = .{ .uid = 0 };
+	for ([_][]const u8{
+		"/home/user/.cache/dome/out",
+		"/home/user/foo/node_modules/a",
+		"/home/user/foo/target/debug/x",
+		"/home/user/foo/zig-out/bin/x",
+		"/tmp/x",
+	}) |path| try keep(allocator, path, access, &roots, home, &pending);
+	try std.testing.expectEqual(@as(usize, 0), pending.count());
+	try keep(allocator, "/home/user/Documents/new.txt", access, &roots, home, &pending);
+	try std.testing.expectEqual(@as(usize, 1), pending.count());
+	try std.testing.expectEqualStrings("/home/user/Documents/new.txt", pending.keys()[0]);
+}
+
 test "access follows the permission bits of every folder on the path" {
 	const access: Access = .{ .uid = 4242, .groups = @splat(4242), .count = 1 };
 	try std.testing.expect(access.canList("/"));
