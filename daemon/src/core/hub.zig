@@ -388,6 +388,25 @@ test "trim waits for idle and runs once until new work" {
 	try std.testing.expect(hub.trimDue(150_000));
 }
 
+test "trimIfIdle runs the idle hook once per idle period" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	var count: u32 = 0;
+	const IdleProbe = struct {
+		fn run(ctx: *anyopaque) void {
+			const n: *u32 = @ptrCast(@alignCast(ctx));
+			n.* += 1;
+		}
+	};
+	hub.idle = .{ .ctx = &count, .run = IdleProbe.run };
+	hub.noteWorkAt(1000);
+	try std.testing.expect(hub.trimIfIdle());
+	try std.testing.expectEqual(@as(u32, 1), count);
+	try std.testing.expect(!hub.trimIfIdle());
+	hub.noteWorkAt(1000);
+	try std.testing.expect(hub.trimIfIdle());
+	try std.testing.expectEqual(@as(u32, 2), count);
+}
+
 test "providerBody drops the header and keeps the providers" {
 	const a = "{\"rev\":7,\"ts\":1700000000000,\"system\":{\"cpu\":1}}";
 	const b = "{\"rev\":8,\"ts\":1700000000999,\"system\":{\"cpu\":1}}";
