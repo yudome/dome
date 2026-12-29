@@ -135,6 +135,10 @@ The raw rows are in `~/dome-bench/raw/final-2026-12-29.jsonl` on that computer.
 
 On a Mac the Dome app takes about as long from cold with either (97 to 101 s and 94 to 99 s, two or three runs), a new worktree 2.2 to 2.5 s against 6.8 s, and an app edit 1.6 s against 2.9 s. The first edit in a new worktree takes 11 to 12 s, because that is when the compiled libraries are fetched.
 
+### Tried and dropped
+
+Cranelift, the faster code generator of nightly Rust, was tried for debug builds on 2026-12-29 with the nightly of 2026-11-20. It builds everything, but gains nothing: 192 to 207 s for a full cold build against 198 s, about 1,085 s of CPU against 1,050 s, and edits of the shell and the kit are no faster. Nightly without Cranelift needs about 1,195 s of CPU, which eats what Cranelift saves.
+
 ### Known limits
 
 - 4, 6 and 8 agents at once were never measured against Bazel.
