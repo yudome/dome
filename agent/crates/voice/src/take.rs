@@ -23,6 +23,7 @@ pub enum Say { Partial(String), Final(String) }
 pub struct Take {
     pub o: Opts, buf: Vec<f32>, done: String, total: usize, checked: usize, read: usize,
     spans: Spans, seen: usize, ready: bool, heard: bool, quiet: usize, ending: bool, working: bool, pub paused: bool, pub lang: String, last: (usize, String),
+    started_ms: i64, onset_ms: i64,
 }
 
 pub fn cut(spans: &Spans, len: usize) -> usize {
@@ -35,8 +36,10 @@ fn glue(a: &str, b: &str) -> String { if a.is_empty() || b.is_empty() { format!(
 
 impl Take {
     pub fn new(o: Opts) -> Self {
-        Take { o, buf: vec![], done: String::new(), total: 0, checked: 0, read: 0, spans: vec![], seen: 0, ready: false, heard: false, quiet: 0, ending: false, working: false, paused: false, lang: String::new(), last: Default::default() }
+        Take { o, buf: vec![], done: String::new(), total: 0, checked: 0, read: 0, spans: vec![], seen: 0, ready: false, heard: false, quiet: 0, ending: false, working: false, paused: false, lang: String::new(), last: Default::default(), started_ms: now_ms(), onset_ms: 0 }
     }
+
+    pub fn onset(&self) -> i64 { if self.onset_ms > 0 { self.onset_ms } else { now_ms() } }
 
     pub fn push(&mut self, pcm: &[f32]) {
         if self.paused || self.ending { return }
@@ -86,6 +89,10 @@ impl Take {
         for (a, b) in fresh.into_iter().map(|(a, b)| (a + cut, b + cut)) {
             match self.spans.last_mut() { Some(l) if a - l.1 < 0.1 => l.1 = b, _ => self.spans.push((a, b)) }
         }
+        if self.onset_ms == 0 && let Some(first) = self.spans.first() {
+            let abs = self.total.saturating_sub(self.buf.len()) as f32 / RATE as f32 + first.0;
+            self.onset_ms = self.started_ms + (abs * 1000.0).round() as i64;
+        }
         self.seen = len;
         let known = self.total - self.buf.len().saturating_sub(len);
         let Some(last) = self.spans.last().copied() else {
@@ -115,6 +122,10 @@ impl Take {
         if last && self.buf.is_empty() { return Some(Say::Final(std::mem::take(&mut self.done))) }
         (self.o.live && !all.is_empty()).then_some(Say::Partial(all))
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 #[cfg(test)]

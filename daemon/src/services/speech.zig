@@ -11,12 +11,17 @@ const Settings = @import("settings.zig").Settings;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-pub const Use = enum { chat, confirm, watch, dictation, launcher, captions, notes, file, remote };
+pub const Use = enum { chat, confirm, watch, dictation, launcher, captions, hear, notes, file, remote };
+
+fn isOutput(use: Use) bool {
+	return use == .captions or use == .hear;
+}
 pub const Phase = enum { idle, starting, listening, paused, reading };
 
 pub const Event = union(enum) {
 	partial: []const u8,
 	final: []const u8,
+	heard: struct { text: []const u8, at: i64 },
 	failed: []const u8,
 	ended,
 	changed,
@@ -42,6 +47,7 @@ pub const Status = struct {
 	phase: Phase = .idle,
 	level: f64 = 0,
 	loaded: bool = false,
+	hearing: bool = false,
 };
 
 const Live = struct { id: u64, use: Use, sink: Sink, phase: Phase = .starting, level: f64 = 0 };
@@ -60,6 +66,7 @@ pub const Speech = struct {
 	generation: u64 = 0,
 	next: u64 = 0,
 	live: ?Live = null,
+	out: ?Live = null,
 	files: std.ArrayList(File) = .empty,
 	used_ms: i64 = 0,
 	loop: looper.Loop = .{ .interval_ms = 5000, .first_ms = 5000 },
@@ -87,8 +94,9 @@ pub const Speech = struct {
 	pub fn status(self: *Speech) Status {
 		self.lock();
 		defer self.unlock();
-		const live = self.live orelse return .{ .loaded = self.input != null };
-		return .{ .use = live.use, .phase = live.phase, .level = live.level, .loaded = self.input != null };
+		const hearing = if (self.out) |out| out.use == .hear else false;
+		const live = self.live orelse self.out orelse return .{ .loaded = self.input != null };
+		return .{ .use = live.use, .phase = live.phase, .level = live.level, .loaded = self.input != null, .hearing = hearing };
 	}
 
 	pub fn listen(self: *Speech, options: Options, sink: Sink) !u64 {
@@ -100,24 +108,29 @@ pub const Speech = struct {
 		self.write_mutex.lockUncancelable(self.io);
 		defer self.write_mutex.unlock(self.io);
 		self.lock();
-		const old = self.live;
-		if (old) |live| if (rank(options.use) <= rank(live.use)) {
-			self.unlock();
-			return error.MicrophoneBusy;
-		};
+		const output = options.output or isOutput(options.use);
+		const old = if (output) self.out else self.live;
+		if (old) |live| {
+			const higher = if (output) rankOut(options.use) > rankOut(live.use) else rank(options.use) > rank(live.use);
+			if (!higher) {
+				self.unlock();
+				return error.MicrophoneBusy;
+			}
+		}
 		self.unlock();
 		try self.ensure(a);
 		self.lock();
 		self.next += 1;
 		const id = self.next;
-		self.live = .{ .id = id, .use = options.use, .sink = sink };
+		const fresh = Live{ .id = id, .use = options.use, .sink = sink };
+		if (output) self.out = fresh else self.live = fresh;
 		self.used_ms = fmt.nowMs(self.io);
 		self.unlock();
 		if (old) |live| live.sink.run(live.sink.ctx, live.id, .ended);
 		const silence = if (options.silence_ms > 0) options.silence_ms else hint.silence_ms;
 		self.send(a, .{ .start = .{
 			.id = id, .hold = options.hold, .live = options.use == .captions, .silence = seconds(silence), .wait = seconds(options.wait_ms), .max = @as(f64, 600),
-			.device = if (options.output) "" else if (options.device.len > 0) options.device else hint.device, .output = options.output, .lang = hint.language, .langs = hint.languages, .words = hint.words,
+			.device = if (output) "" else if (options.device.len > 0) options.device else hint.device, .output = output, .lang = hint.language, .langs = hint.languages, .words = hint.words,
 		} }) catch |err| {
 			_ = self.take(id);
 			return err;
@@ -177,14 +190,32 @@ pub const Speech = struct {
 	pub fn current(self: *Speech, use: ?Use) ?u64 {
 		self.lock();
 		defer self.unlock();
-		const live = self.live orelse return null;
-		return if (use == null or live.use == use.?) live.id else null;
+		if (self.live) |live| if (use == null or live.use == use.?) return live.id;
+		if (self.out) |live| if (use == null or live.use == use.?) return live.id;
+		return null;
 	}
 
 	pub fn halt(self: *Speech) void {
-		const id = self.current(null) orelse return;
-		self.tell(id, "cancel");
-		if (self.take(id)) |live| live.sink.run(live.sink.ctx, id, .ended);
+		self.haltWith(false);
+	}
+
+	pub fn haltLupa(self: *Speech) void {
+		self.haltWith(true);
+	}
+
+	fn haltWith(self: *Speech, keep_captions: bool) void {
+		var ids: [2]?u64 = .{ null, null };
+		self.lock();
+		if (self.live) |live| ids[0] = live.id;
+		if (self.out) |live| if (!keep_captions or live.use != .captions) {
+			ids[1] = live.id;
+		};
+		self.unlock();
+		for (ids) |maybe| {
+			const id = maybe orelse continue;
+			self.tell(id, "cancel");
+			if (self.take(id)) |live| live.sink.run(live.sink.ctx, id, .ended);
+		}
 	}
 
 	fn tell(self: *Speech, id: u64, comptime verb: []const u8) void {
@@ -243,12 +274,15 @@ pub const Speech = struct {
 	fn failAll(self: *Speech, why: []const u8) void {
 		self.lock();
 		const live = self.live;
+		const out = self.out;
 		self.live = null;
+		self.out = null;
 		var files = self.files;
 		self.files = .empty;
 		self.unlock();
 		defer files.deinit(self.allocator);
 		if (live) |one| one.sink.run(one.sink.ctx, one.id, .{ .failed = why });
+		if (out) |one| one.sink.run(one.sink.ctx, one.id, .{ .failed = why });
 		for (files.items) |file| file.sink.run(file.sink.ctx, file.id, .{ .failed = why });
 	}
 
@@ -270,25 +304,39 @@ pub const Speech = struct {
 					if (live.id != id) break :blk null;
 					live.level = json.numberAt(value, "v");
 					break :blk live.sink;
+				} else if (self.out) |*live| blk: {
+					if (live.id != id) break :blk null;
+					live.level = json.numberAt(value, "v");
+					break :blk live.sink;
 				} else null;
 				self.unlock();
 				if (sink) |s| s.run(s.ctx, id, .changed);
 			},
 			.partial => if (self.sinkOf(id)) |sink| sink.run(sink.ctx, id, .{ .partial = text }),
-			.final => if (self.close(id)) |sink| sink.run(sink.ctx, id, .{ .final = text }),
-			.ended => if (self.close(id)) |sink| sink.run(sink.ctx, id, .ended),
-			.@"error" => if (id == 0) self.failAll(explain(text)) else if (self.close(id)) |sink| sink.run(sink.ctx, id, .{ .failed = explain(text) }),
+			.final => if (self.close(id)) |live| {
+				if (live.use == .hear) {
+					const at = json.integer(json.field(value, "at"));
+					live.sink.run(live.sink.ctx, id, .{ .heard = .{ .text = text, .at = at } });
+				} else live.sink.run(live.sink.ctx, id, .{ .final = text });
+			},
+			.ended => if (self.close(id)) |live| live.sink.run(live.sink.ctx, id, .ended),
+			.@"error" => if (id == 0) self.failAll(explain(text)) else if (self.close(id)) |live| live.sink.run(live.sink.ctx, id, .{ .failed = explain(text) }),
 		}
 	}
 
 	fn phase(self: *Speech, id: u64, next: Phase) void {
 		self.lock();
-		const sink = if (self.live) |*live| blk: {
-			if (live.id != id) break :blk null;
+		var sink: ?Sink = null;
+		if (self.live) |*live| if (live.id == id) {
 			live.phase = next;
 			live.level = 0;
-			break :blk live.sink;
-		} else null;
+			sink = live.sink;
+		};
+		if (self.out) |*live| if (live.id == id) {
+			live.phase = next;
+			live.level = 0;
+			sink = live.sink;
+		};
 		self.unlock();
 		if (sink) |s| s.run(s.ctx, id, .changed);
 	}
@@ -297,23 +345,31 @@ pub const Speech = struct {
 		self.lock();
 		defer self.unlock();
 		if (self.live) |live| if (live.id == id) return live.sink;
+		if (self.out) |live| if (live.id == id) return live.sink;
 		for (self.files.items) |file| if (file.id == id) return file.sink;
 		return null;
 	}
 
-	fn close(self: *Speech, id: u64) ?Sink {
-		if (self.take(id)) |live| return live.sink;
-		return self.takeFile(id);
+	fn close(self: *Speech, id: u64) ?Live {
+		if (self.take(id)) |live| return live;
+		if (self.takeFile(id)) |sink| return .{ .id = id, .use = .file, .sink = sink };
+		return null;
 	}
 
 	fn take(self: *Speech, id: u64) ?Live {
 		self.lock();
 		defer self.unlock();
-		const live = self.live orelse return null;
-		if (live.id != id) return null;
-		self.live = null;
-		self.used_ms = fmt.nowMs(self.io);
-		return live;
+		if (self.live) |live| if (live.id == id) {
+			self.live = null;
+			self.used_ms = fmt.nowMs(self.io);
+			return live;
+		};
+		if (self.out) |live| if (live.id == id) {
+			self.out = null;
+			self.used_ms = fmt.nowMs(self.io);
+			return live;
+		};
+		return null;
 	}
 
 	fn takeFile(self: *Speech, id: u64) ?Sink {
@@ -331,7 +387,7 @@ pub const Speech = struct {
 		self.write_mutex.lockUncancelable(self.io);
 		defer self.write_mutex.unlock(self.io);
 		self.lock();
-		const idle = self.input != null and self.live == null and self.files.items.len == 0 and now - self.used_ms >= self.idle_ms;
+		const idle = self.input != null and self.live == null and self.out == null and self.files.items.len == 0 and now - self.used_ms >= self.idle_ms;
 		self.unlock();
 		if (idle) self.drop();
 	}
@@ -350,6 +406,13 @@ fn rank(use: Use) u8 {
 		.watch => 0,
 		.captions => 1,
 		.confirm => 3,
+		else => 2,
+	};
+}
+
+fn rankOut(use: Use) u8 {
+	return switch (use) {
+		.hear => 1,
 		else => 2,
 	};
 }
@@ -416,6 +479,7 @@ const Log = struct {
 		const text = switch (event) {
 			.changed => return,
 			.ended => "",
+			.heard => |h| h.text,
 			inline else => |t| t,
 		};
 		const out = std.fmt.bufPrint(self.text[self.len..], "{d}{s}:{s} ", .{ id, @tagName(event), text }) catch return;
@@ -438,6 +502,17 @@ const Log = struct {
 		return .{ .ctx = self, .run = run };
 	}
 };
+
+fn timedWorker(io: Io, _: Allocator) !std.process.Child {
+	const script =
+		\\echo '{"ev":"ready"}'
+		\\while read -r line; do case "$line" in
+		\\*'"start"'*) id=$(echo "$line" | sed 's/.*"id":\([0-9]*\).*/\1/'); echo "{\"ev\":\"listening\",\"id\":$id}"; case "$line" in *'"output":true'*) ;; *) echo "{\"ev\":\"partial\",\"id\":$id,\"text\":\"ho\"}";; esac;;
+		\\*'"stop"'*) id=$(echo "$line" | tr -dc 0-9); echo "{\"ev\":\"final\",\"id\":$id,\"text\":\"pc words\",\"at\":1700000000123}";;
+		\\esac; done
+	;
+	return exec.spawn(io, .{ .argv = &.{ "sh", "-c", script }, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+}
 
 fn fakeWorker(io: Io, _: Allocator) !std.process.Child {
 	const script =
@@ -489,6 +564,39 @@ test "a worker that dies fails its take and the next one starts a new worker" {
 	try log.wait("1partial:ho 1failed:Speech stopped 2partial:ho ");
 	speech.halt();
 	try log.wait("1partial:ho 1failed:Speech stopped 2partial:ho 2ended: ");
+	speech.unloadIdle(fmt.nowMs(std.testing.io) + 300_001);
+	try std.testing.io.sleep(.fromMilliseconds(100), .awake);
+}
+
+test "the microphone and the computer's sound run together on one worker" {
+	var speech: Speech = .{ .allocator = std.testing.allocator, .io = std.testing.io, .spawn = timedWorker };
+	defer speech.files.deinit(std.testing.allocator);
+	var mic: Log = .{};
+	var cap: Log = .{};
+	var hear: Log = .{};
+	const a = try speech.listen(.{ .use = .chat }, mic.sink());
+	try mic.wait("1partial:ho ");
+	const b = try speech.listen(.{ .use = .captions, .output = true }, cap.sink());
+	try std.testing.expectEqual(b, speech.current(.captions).?);
+	try std.testing.expectEqual(a, speech.current(.chat).?);
+	try std.testing.expectError(error.MicrophoneBusy, speech.listen(.{ .use = .hear, .output = true }, hear.sink()));
+	try std.testing.expectError(error.MicrophoneBusy, speech.listen(.{ .use = .launcher }, mic.sink()));
+	speech.cancel(b);
+	const h = try speech.listen(.{ .use = .hear, .output = true }, hear.sink());
+	try std.testing.expectEqual(h, speech.current(.hear).?);
+	const status = speech.status();
+	try std.testing.expectEqual(Use.chat, status.use.?);
+	try std.testing.expect(status.hearing);
+	speech.finish(h);
+	try hear.wait("3heard:pc words ");
+	try std.testing.expectEqual(@as(?u64, null), speech.current(.hear));
+	try std.testing.expect(!speech.status().hearing);
+	try std.testing.expectEqual(a, speech.current(.chat).?);
+	const h2 = try speech.listen(.{ .use = .hear, .output = true }, hear.sink());
+	try std.testing.expectEqual(h2, speech.current(.hear).?);
+	speech.halt();
+	try std.testing.expectEqual(@as(?u64, null), speech.current(.chat));
+	try std.testing.expectEqual(@as(?u64, null), speech.current(.hear));
 	speech.unloadIdle(fmt.nowMs(std.testing.io) + 300_001);
 	try std.testing.io.sleep(.fromMilliseconds(100), .awake);
 }

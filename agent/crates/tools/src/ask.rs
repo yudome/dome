@@ -118,7 +118,7 @@ mod tests {
             let mut c = cx("asks");
             let says = Arc::new(Says(said, Default::default()));
             let s = &c.s;
-            c.s = Arc::new(dome_core::Shared { mem: s.mem.clone(), events: s.events.clone(), confirm: says.clone(), screen: None, input: None, state_dir: s.state_dir.clone(), stop: Default::default(), park: Default::default() });
+            c.s = Arc::new(dome_core::Shared { mem: s.mem.clone(), events: s.events.clone(), confirm: says.clone(), screen: None, input: None, state_dir: s.state_dir.clone(), stop: Default::default(), park: Default::default(), steer: Default::default() });
             (c, says)
         };
         let two = json!({"question": "Which report?", "choices": [{"label": "Final"}, {"label": "Draft"}]});
@@ -141,7 +141,7 @@ mod tests {
     async fn a_question_cut_off_by_a_restart_is_neither_a_no_nor_an_answer() {
         let mut c = cx("cut");
         let s = &c.s;
-        c.s = Arc::new(dome_core::Shared { mem: s.mem.clone(), events: s.events.clone(), confirm: Arc::new(Silent), screen: None, input: None, state_dir: s.state_dir.clone(), stop: Default::default(), park: Default::default() });
+        c.s = Arc::new(dome_core::Shared { mem: s.mem.clone(), events: s.events.clone(), confirm: Arc::new(Silent), screen: None, input: None, state_dir: s.state_dir.clone(), stop: Default::default(), park: Default::default(), steer: Default::default() });
         let a = dome_core::Agent::new(Arc::new(dome_core::agent::Scripted(Mutex::new(vec![]))), dome_core::registry(), "");
         let shared = c.s.clone();
         tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(30)).await; shared.park.now() });

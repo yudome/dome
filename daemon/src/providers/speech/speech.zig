@@ -62,7 +62,7 @@ pub const Speech = struct {
 		defer self.mutex.unlock(self.io);
 		const now = self.service.status();
 		try writer.print("{f}", .{std.json.fmt(.{
-			.phase = now.phase, .@"for" = if (now.use) |use| @tagName(use) else "", .level = now.level, .loaded = now.loaded,
+			.phase = now.phase, .@"for" = if (now.use) |use| @tagName(use) else "", .level = now.level, .loaded = now.loaded, .hearing = now.hearing,
 			.captions = self.captions, .kept = self.kept, .failure = self.failure,
 			.remote = .{ .id = self.far_id, .state = self.far_state, .text = self.far },
 		}, .{})});
@@ -193,6 +193,7 @@ pub const Speech = struct {
 			.final => |text| self.tellRemote(id, .done, text),
 			.failed => |why| self.tellRemote(id, .failed, why),
 			.ended => self.tellRemote(id, .off, ""),
+			.heard => {},
 			.changed => {},
 		}
 	}
@@ -220,7 +221,7 @@ pub const Speech = struct {
 
 	fn callStatus(self: *Speech, _: json.Value, allocator: Allocator) anyerror![]u8 {
 		const now = self.service.status();
-		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .phase = now.phase, .@"for" = if (now.use) |use| @tagName(use) else "", .loaded = now.loaded }, .{})});
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .phase = now.phase, .@"for" = if (now.use) |use| @tagName(use) else "", .loaded = now.loaded, .hearing = now.hearing }, .{})});
 	}
 
 	fn set(self: *Speech, slot: *[]u8, text: []const u8) void {
@@ -280,6 +281,7 @@ pub const Speech = struct {
 				self.set(&self.captions, "");
 				self.set(&self.failure, why);
 			},
+			.heard => {},
 			.changed => {},
 		}
 		self.hub.publishOne("speech");
@@ -311,6 +313,7 @@ const Wait = struct {
 			.final => |words| self.words = self.allocator.dupe(u8, words) catch "",
 			.ended => self.failure = error.Cancelled,
 			.failed => |why| self.failure = if (std.mem.indexOf(u8, why, "exist") != null) error.NoFile else if (std.mem.indexOf(u8, why, "ffmpeg") != null) error.NoDecoder else if (std.mem.indexOf(u8, why, "microphone") != null) error.NoMicrophone else error.SpeechFailed,
+			.heard => {},
 		}
 		self.done.store(true, .release);
 	}

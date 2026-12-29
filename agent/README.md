@@ -15,7 +15,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
 | `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (PP-OCR on the GPU, or `tesseract` in a build without CUDA), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
 | `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
-| `crates/voice` | `dome-speech`: the one microphone and speech worker, driven by the daemon over stdin/stdout (Parakeet on transcribe.cpp on the GPU, Silero VAD on the CPU, `pw-record`) |
+| `crates/voice` | `dome-speech`: the one speech worker for the microphone and the computer's sound, driven by the daemon over stdin/stdout (Parakeet on transcribe.cpp on the GPU, Silero VAD on the CPU, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
 | `crates/remote` | `dome-remote`: lets paired computers reach this one, each with its own rights, see Remote |

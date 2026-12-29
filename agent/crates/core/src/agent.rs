@@ -86,6 +86,16 @@ fn report(args: &serde_json::Value) -> bool {
 
 fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
 
+fn take_steer(cx: &Ctx, hist: &mut Vec<Msg>) -> bool {
+    let said = cx.s.steer.take();
+    if said.is_empty() { return false }
+    for text in &said {
+        cx.log.lock().unwrap().asks.push(text.clone());
+        hist.push(Msg::User(format!("The user said while you were working, as a new instruction for this task: {text}\nFollow it and change what you do next.")));
+    }
+    true
+}
+
 impl Agent {
     pub fn new(model: Arc<dyn Model>, tools: Vec<Arc<dyn DynTool>>, sys: impl Into<String>) -> Self {
         let specs = tools.iter().map(|t| t.spec()).collect();
@@ -177,6 +187,7 @@ impl Agent {
         let parked = |left: Option<Turn>, usage| { *park.left.lock().unwrap() = Some(left); Ok(Done { text: String::new(), end: End::Partial, usage }) };
         while steps < self.max_steps && all < self.max_steps * FAR {
             if park.is_on() { return parked(None, usage) }
+            if take_steer(cx, hist) { fast = 0 }
             if self.max_tokens > 0 && !model.local() && usage.charged() >= self.max_tokens { return stop(hist, "I stopped at the token limit for one request, so this is not finished. Say continue to go on.".into(), usage) }
             let nudged = unheard(hist);
             if !nudged {
@@ -235,6 +246,7 @@ impl Agent {
             if turn.calls.is_empty() {
                 let went = acted(cx, begun);
                 hist.push(Msg::Assistant(turn.clone()));
+                if take_steer(cx, hist) { continue }
                 if says && !nudged && !(went && shown(&turn.text).is_empty()) { hist.push(Msg::User(UNHEARD.into())); continue }
                 compact(hist, 0);
                 if says && !went {
@@ -269,6 +281,7 @@ impl Agent {
                 hist.push(Msg::Tool { id: c.id.clone(), name: c.name.clone(), out: o.text });
             }
             if !denied && ends {
+                if take_steer(cx, hist) { continue }
                 let text = new.iter().filter(|a| a.ok && over(&a.tool) && !report(&a.args)).filter_map(|a| a.args["text"].as_str()).collect::<Vec<_>>().join("\n");
                 note(hist, &text);
                 cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
@@ -439,7 +452,7 @@ mod tests {
         let d = tempfile_dir::Dir::new();
         let ans = Arc::new(Answer(yes, Mutex::new(vec![])));
         let s = Shared { mem: dome_memory::Store::ram(), events: broadcast::channel(64).0,
-            confirm: ans.clone(), screen: None, input: None, state_dir: d.0.clone(), stop: Default::default(), park: Default::default() };
+            confirm: ans.clone(), screen: None, input: None, state_dir: d.0.clone(), stop: Default::default(), park: Default::default(), steer: Default::default() };
         (Ctx { s: Arc::new(s), cwd: d.0.clone(), from: Front::Cli, since: 0, task: "t/1".into(), private: false, log: Default::default() }, ans, d)
     }
 
@@ -842,5 +855,37 @@ mod tests {
         assert!(registry().iter().all(|t| t.name() == t.spec().name));
         let s = tool::schema::<Echo>();
         assert_eq!(s, serde_json::json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}));
+    }
+
+    #[tokio::test]
+    async fn a_word_while_working_changes_the_next_step() {
+        struct Hush;
+        impl DynTool for Hush {
+            fn spec(&self) -> Spec { Spec { name: "hush".into(), desc: "t".into(), schema: serde_json::json!({"type":"object"}) } }
+            fn reads(&self, _: &serde_json::Value) -> bool { true }
+            fn prepare(&self, _: serde_json::Value, cx: &Ctx) -> Result<(Tier, String, tool::Run)> {
+                cx.s.steer.say("no, the blue one");
+                Ok((Tier::Auto, String::new(), Box::pin(async { Ok(Out::from("heard")) })))
+            }
+        }
+        struct Odd { turns: std::sync::atomic::AtomicUsize, saw: std::sync::Mutex<String> }
+        impl Model for Odd {
+            fn turn<'a>(&'a self, _: &'a str, h: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> futures::future::BoxFuture<'a, Result<Turn>> {
+                Box::pin(async move {
+                    let n = self.turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if n == 0 { return Ok(Turn { calls: vec![call("1", "hush", serde_json::json!({}))], ..Default::default() }) }
+                    let seen = h.iter().rev().find_map(|m| match m { Msg::User(t) if t.contains("no, the blue one") => Some(t.clone()), _ => None }).unwrap_or_default();
+                    *self.saw.lock().unwrap() = seen;
+                    Ok(Turn { text: if self.saw.lock().unwrap().is_empty() { "unchanged".into() } else { "changed".into() }, ..Default::default() })
+                })
+            }
+        }
+        let (cx, _, _d) = ctx(true);
+        let mut tools = registry();
+        tools.push(Arc::new(Hush));
+        let model = Arc::new(Odd { turns: Default::default(), saw: Default::default() });
+        let a = Agent::new(model.clone(), tools, "");
+        let d = a.run(&cx, &mut vec![], "paint the blue one".into()).await.unwrap();
+        assert_eq!((d.text.as_str(), model.saw.lock().unwrap().as_str()), ("changed", "The user said while you were working, as a new instruction for this task: no, the blue one\nFollow it and change what you do next."));
     }
 }
