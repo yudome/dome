@@ -21,6 +21,11 @@ pub const Notify = struct {
 	run: *const fn (ctx: *anyopaque, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void,
 };
 
+pub const Idle = struct {
+	ctx: *anyopaque,
+	run: *const fn (ctx: *anyopaque) void,
+};
+
 pub const Provider = struct {
 	key: []const u8,
 	ctx: *anyopaque,
@@ -85,6 +90,7 @@ pub const Hub = struct {
 	last_publish_ms: std.atomic.Value(i64) = .init(0),
 	work_ms: std.atomic.Value(i64) = .init(0),
 	trimmed: std.atomic.Value(bool) = .init(true),
+	idle: ?Idle = null,
 	last_body: std.ArrayList(u8) = .empty,
 	scratch: std.ArrayList(u8) = .empty,
 	last_spans: []Span = &.{},
@@ -138,6 +144,7 @@ pub const Hub = struct {
 	pub fn trimIfIdle(self: *Hub) bool {
 		if (!self.trimDue(fmt.nowMs(self.io))) return false;
 		_ = malloc_trim(0);
+		if (self.idle) |hook| hook.run(hook.ctx);
 		return true;
 	}
 

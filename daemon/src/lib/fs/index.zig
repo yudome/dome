@@ -107,6 +107,11 @@ pub const Index = struct {
 		std.posix.munmap(self.mapped);
 	}
 
+	pub fn dropCache(self: *Index) void {
+		if (self.mapped.len == 0) return;
+		std.posix.madvise(@constCast(self.mapped.ptr), self.mapped.len, std.posix.MADV.DONTNEED) catch {};
+	}
+
 	fn cursor(self: *const Index, block: usize) Cursor {
 		if (block + 1 >= self.starts.len) return .{ .bytes = &.{} };
 		return .{ .bytes = self.names[self.starts[block]..self.starts[block + 1]] };
