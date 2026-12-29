@@ -38,11 +38,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.cache/dome/buck2/service
-            ~/.cache/dome/buck2/downloads
-          key: ${{ matrix.area }}-buck2-${{ hashFiles('tools/launcher/pins.py', 'build/**', 'third-party/**', '**/Cargo.lock') }}
-          restore-keys: ${{ matrix.area }}-buck2-
+          path: ~/.cache/dome/buck2/downloads
+          key: ${{ matrix.area }}-downloads-${{ hashFiles('tools/launcher/pins.py', 'build/**', 'third-party/**', '**/Cargo.lock') }}
+          restore-keys: ${{ matrix.area }}-downloads-
       - if: matrix.area == 'daemon'
         run: ./dome build daemon && ./dome test //daemon:daemon-tests //tools:plugin_check //tools:hypr_check //tools:launcher_test
       - if: matrix.area == 'agent'
