@@ -21,6 +21,7 @@ def began(state, here):
     found = [time.time()]
     for record in (Path(state).parent / "builds").iterdir():
         try:
+            os.kill(int(record.name), 0)
             build = json.loads(record.read_text())
         except (OSError, ValueError):
             continue
