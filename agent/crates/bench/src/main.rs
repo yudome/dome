@@ -79,8 +79,16 @@ fn log(kind: &str, v: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn unhex(s: &str) -> Option<String> {
+    if s.len() < 2 || s.len() % 2 != 0 || !s.chars().all(|c| c.is_ascii_hexdigit()) { return None }
+    let raw: Option<Vec<u8>> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect();
+    String::from_utf8(raw?.into_iter().map(|b| b ^ 90).collect()).ok()
+}
+
 fn score(title: &str) -> Value {
-    Value::Object(title.split_whitespace().filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.into(), v.parse::<f64>().map(Value::from).unwrap_or(v.into()))).collect())
+    let decoded = unhex(title.split_whitespace().nth(2).unwrap_or(""));
+    let plain = decoded.as_deref().unwrap_or(title);
+    Value::Object(plain.split_whitespace().filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.into(), v.parse::<f64>().map(Value::from).unwrap_or(v.into()))).collect())
 }
 
 #[derive(Deserialize)]
@@ -224,5 +232,15 @@ mod tests {
     #[test]
     fn a_title_holds_the_score() {
         assert_eq!(score("dome-bench 2048 score=1234 tile=128"), json!({"score": 1234.0, "tile": 128.0}));
+    }
+
+    #[test]
+    fn the_long_titles_are_read_after_their_hex_obfuscation() {
+        let title = format!("dome-bench expenses {}", "done=4/11 wrong=0 steps=12 secs=37 state=run".bytes().map(|b| format!("{:02x}", b ^ 90)).collect::<String>());
+        let s = score(&title);
+        assert_eq!(s["done"], "4/11");
+        assert_eq!(s["state"], "run");
+        assert!(score("dome-bench expenses").get("state").is_none());
+        assert_eq!(score("dome-bench cups state=done score=12.5")["score"], 12.5);
     }
 }
