@@ -102,7 +102,10 @@ pub const Bar = struct {
 				const name = watcher.next() catch break;
 				if (self.watch_name.len == 0 or std.mem.eql(u8, name, self.watch_name)) changed = true;
 			}
-			if (changed) self.watch();
+			if (changed) {
+				sleep.ms(120);
+				self.watch();
+			}
 		} else self.watch();
 
 		self.hub.publish();
