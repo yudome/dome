@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
+const refresh_ms = 300_000;
 
 const Out = struct {
 	signedIn: bool,
@@ -99,18 +100,22 @@ pub const Codex = struct {
 		self.refresh();
 		var watcher = self.watchAuth();
 		defer if (watcher) |*w| w.close();
+		var due = fmt.nowMs(self.io) + refresh_ms;
 		while (true) {
 			var fired = false;
+			const left: i32 = @intCast(std.math.clamp(due - fmt.nowMs(self.io), 0, refresh_ms));
 			if (watcher) |*w| {
-				if (w.wait(300_000)) {
+				if (w.wait(left)) {
 					while (w.pending()) {
 						const name = w.next() catch break;
 						if (name.len == 0 or std.mem.eql(u8, name, "auth.json")) fired = true;
 					}
 				}
-			} else sleep.ms(300_000);
+			} else sleep.ms(refresh_ms);
+			if (!fired and fmt.nowMs(self.io) < due) continue;
 			if (fired) sleep.ms(120);
 			self.refresh();
+			due = fmt.nowMs(self.io) + refresh_ms;
 		}
 	}
 

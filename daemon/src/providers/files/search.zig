@@ -422,8 +422,7 @@ pub const Search = struct {
 		const mode = if (self.files_fresh.swap(false, .acq_rel)) "fresh" else "reuse";
 		var scratch = std.heap.ArenaAllocator.init(self.allocator);
 		defer scratch.deinit();
-		var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
-		const exe = proc.selfExe(self.io, &exe_buf);
+		const exe = std.fmt.allocPrint(scratch.allocator(), "/proc/{d}/exe", .{std.os.linux.getpid()}) catch return;
 		const argv = launch.scoped(self.io, scratch.allocator(), &.{ exe, "files-index", "/", proc.home(self.io, scratch.allocator()), path, mode }) catch return;
 		const result = exec.run(self.io, self.allocator, argv) catch return;
 		result.deinit(self.allocator);

@@ -46,7 +46,6 @@ pub fn skipped(path: []const u8, root: []const u8, home: []const u8) bool {
 		prefix = full;
 		at = end;
 	}
-	if (guard.hasPrefix(home, path) and path.len < home.len) return true;
 	return false;
 }
 
@@ -951,7 +950,7 @@ test "skip rules cover build and cache folders below the root" {
 		"/tmp/x",
 		"/var/cache/x",
 	}) |path| try std.testing.expect(skipped(path, "/", home));
-	for ([_][]const u8{ "/home/user/notes.txt", "/home/user/.config/hypr/hyprland.lua", "/home/user/Photos/new.jpg" }) |path| try std.testing.expect(!skipped(path, "/", home));
+	for ([_][]const u8{ "/", "/home", "/home/user", "/home/user/notes.txt", "/home/user/.config/hypr/hyprland.lua", "/home/user/Photos/new.jpg" }) |path| try std.testing.expect(!skipped(path, "/", home));
 	try std.testing.expect(!skipped("/home/user/.zig-cache/tmp/root/new.txt", "/home/user/.zig-cache/tmp/root", home));
 }
 

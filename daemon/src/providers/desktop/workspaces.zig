@@ -133,13 +133,15 @@ pub const Workspaces = struct {
 
 		var poll_at = fmt.nowMs(self.io) + 1000;
 		while (true) {
-			const timeout = @max(0, poll_at - fmt.nowMs(self.io));
-			var fds = [_]std.posix.pollfd{.{ .fd = connection.fd, .events = std.posix.POLL.IN, .revents = 0 }};
-			const ready = std.posix.poll(&fds, @intCast(@min(timeout, std.math.maxInt(i32)))) catch return;
-			if (ready == 0) {
-				self.refresh();
-				poll_at = fmt.nowMs(self.io) + 30_000;
-				continue;
+			if (!connection.waiting()) {
+				const timeout = @max(0, poll_at - fmt.nowMs(self.io));
+				var fds = [_]std.posix.pollfd{.{ .fd = connection.fd, .events = std.posix.POLL.IN, .revents = 0 }};
+				const ready = std.posix.poll(&fds, @intCast(@min(timeout, std.math.maxInt(i32)))) catch return;
+				if (ready == 0) {
+					self.refresh();
+					poll_at = fmt.nowMs(self.io) + 30_000;
+					continue;
+				}
 			}
 			const line = connection.readLine() catch return orelse return;
 			if (moves(line)) self.refresh();

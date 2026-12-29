@@ -27,26 +27,44 @@ fn Less(comptime T: type, comptime C: type, comptime less: fn (C, T, T) bool) ty
 }
 
 pub fn stable(comptime T: type, items: []T, context: anytype, comptime less: fn (@TypeOf(context), T, T) bool) void {
+	stableWith(std.heap.page_allocator, T, items, context, less);
+}
+
+fn stableWith(allocator: std.mem.Allocator, comptime T: type, items: []T, context: anytype, comptime less: fn (@TypeOf(context), T, T) bool) void {
 	if (items.len < 2) return;
 	var held = context;
 	const Adapter = Less(T, @TypeOf(context), less);
-	raw(@ptrCast(items.ptr), items.len, @sizeOf(T), .{ .ctx = @ptrCast(&held), .less = Adapter.compare });
+	raw(allocator, @ptrCast(items.ptr), items.len, @sizeOf(T), .{ .ctx = @ptrCast(&held), .less = Adapter.compare });
 }
 
-fn raw(items: [*]u8, count: usize, size: usize, call: Call) void {
-	const index_bytes = std.math.mul(usize, count, @sizeOf(usize)) catch return;
-	const data_bytes = std.math.mul(usize, count, size) catch return;
-	const need = std.math.add(usize, index_bytes, data_bytes) catch return;
+const InPlace = struct {
+	items: Index,
+
+	pub fn lessThan(self: InPlace, a: usize, b: usize) bool {
+		return self.items.less(a, b);
+	}
+
+	pub fn swap(self: InPlace, a: usize, b: usize) void {
+		const base = @constCast(self.items.base);
+		for (base[a * self.items.size ..][0..self.items.size], base[b * self.items.size ..][0..self.items.size]) |*x, *y| std.mem.swap(u8, x, y);
+	}
+};
+
+fn raw(allocator: std.mem.Allocator, items: [*]u8, count: usize, size: usize, call: Call) void {
+	const source: Index = .{ .base = items, .size = size, .call = call };
+	const index_bytes = count * @sizeOf(usize);
+	const data_bytes = count * size;
+	const need = index_bytes + data_bytes;
 	var stack: [4096]u8 align(@alignOf(usize)) = undefined;
-	var heap: ?[]u8 = null;
-	defer if (heap) |bytes| std.heap.page_allocator.free(bytes);
+	var heap: ?[]align(@alignOf(usize)) u8 = null;
+	defer if (heap) |bytes| allocator.free(bytes);
 	const buffer = if (need <= stack.len) stack[0..need] else blk: {
-		heap = std.heap.page_allocator.alloc(u8, need) catch return;
+		heap = allocator.alignedAlloc(u8, .of(usize), need) catch return std.sort.insertionContext(0, count, InPlace{ .items = source });
 		break :blk heap.?;
 	};
 	const indices: []usize = @as([*]usize, @ptrCast(@alignCast(buffer.ptr)))[0..count];
 	for (indices, 0..) |*index, at| index.* = at;
-	std.sort.block(usize, indices, Index{ .base = items, .size = size, .call = call }, Index.less);
+	std.sort.block(usize, indices, source, Index.less);
 	const temp = buffer[index_bytes..];
 	for (indices, 0..) |original, at| @memcpy(temp[at * size ..][0..size], items[original * size ..][0..size]);
 	@memcpy(items[0..data_bytes], temp[0..data_bytes]);
@@ -67,8 +85,11 @@ test "stable sort matches std.mem.sort on random keys with ties" {
 	for (&items, 0..) |*item, at| item.* = .{ .key = rnd.uintLessThan(u32, 7), .order = @intCast(at) };
 	var expected = items;
 	std.mem.sort(Item, &expected, {}, less);
+	var starved = items;
 	stable(Item, &items, {}, less);
 	try std.testing.expectEqualDeep(expected, items);
+	stableWith(std.testing.failing_allocator, Item, &starved, {}, less);
+	try std.testing.expectEqualDeep(expected, starved);
 	for (items[1..], 1..) |item, at| {
 		if (items[at - 1].key == item.key) try std.testing.expect(items[at - 1].order < item.order);
 	}

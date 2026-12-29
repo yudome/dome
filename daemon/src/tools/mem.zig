@@ -216,7 +216,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 		if (seconds > 0) {
 			for (wakes.items) |wake| {
 				if (wake.pid != info.pid) continue;
-				sample.wakeups = @as(f64, @floatFromInt(proc.wakeups(io, allocator, info.pid) - wake.count)) / @as(f64, @floatFromInt(seconds));
+				sample.wakeups = @as(f64, @floatFromInt(@max(0, proc.wakeups(io, allocator, info.pid) - wake.count))) / @as(f64, @floatFromInt(seconds));
 				break;
 			}
 			if (spawns_before) |b| if (spawns_after) |a| {
