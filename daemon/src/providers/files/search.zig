@@ -364,7 +364,6 @@ pub const Search = struct {
 			return;
 		};
 		var hits = findmod.Cache.init(self.allocator);
-		if (self.file_pool) |pool| hits.fill(pool, &loaded, &dirs, file_page);
 
 		self.files_mutex.lockUncancelable(self.io);
 		const old = self.files;
