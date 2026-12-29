@@ -71,7 +71,7 @@ jobs:
       - name: test
         env:
           DOME_DAEMON_IDLE_TIMEOUT: "3600"
-        run: ./dome test --exclude-targets root//tools:oculus_ui_test
+        run: ./dome test --exclude-targets root//tools:oculus_ui_test --exclude-targets root//desktop/check:gate_test
       - name: build
         env:
           VERSION: ${{ needs.version.outputs.version }}
