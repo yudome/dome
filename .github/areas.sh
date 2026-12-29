@@ -12,6 +12,7 @@ areas() {
 			app/*) picked="$picked app desktop" ;;
 			desktop/*) picked="$picked desktop app" ;;
 			docs/*|.agents/*|AGENTS.md|README.md|LICENSE) ;;
+			flake.nix|flake.lock|nix/*) picked=$all ;;
 			tools/*) picked=$all ;;
 			daemon/*|plugins/*|hypr/*|settings/*|templates/*|tests/*|vm/*|systemd/*|lockscreen/*|config/*|bench/*) picked="$picked daemon" ;;
 			*) picked=$all ;;

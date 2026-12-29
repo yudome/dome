@@ -1,0 +1,3184 @@
+{
+ "files": [
+  {
+   "sha256": "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433",
+   "hash": "sha256-AH1ua5EJcJR5EwLMxs0FiOBwDdrFxoKQNbzXHv9NxDM=",
+   "urls": [
+    "https://static.crates.io/crates/ipnet/2.12.3/download"
+   ]
+  },
+  {
+   "sha256": "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a",
+   "hash": "sha256-AJ27dwDxHFXvg6675MDpzx8awIRL2NbwDcOPMCAm4To=",
+   "urls": [
+    "https://static.crates.io/crates/toml_writer/1.2.0+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "00c806bed591dc97e36678eeaaccb6e85ecc21766eaf6f8a77e7a261a4457a2c",
+   "hash": "sha256-AMgGvtWR3JfjZnjuqsy26F7MIXZur2+Kd+eiYaRFeiw=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_estree/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826",
+   "hash": "sha256-ANF01UAOXo/Wh60QSeL1eChfqRQgGxr36LESpFRr2CY=",
+   "urls": [
+    "https://static.crates.io/crates/equivalent/1.0.3/download"
+   ]
+  },
+  {
+   "sha256": "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6",
+   "hash": "sha256-AQN4eAMJiAsImX+uE754NNupR9Njk703LysVVt6yovY=",
+   "urls": [
+    "https://static.crates.io/crates/phf/0.14.0/download"
+   ]
+  },
+  {
+   "sha256": "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd",
+   "hash": "sha256-AXNxYbqAKEnP1Ia1vSCdOLpJQ0lMJJqBJgBRcMdiHt0=",
+   "urls": [
+    "https://static.crates.io/crates/kem/0.3.0/download"
+   ]
+  },
+  {
+   "sha256": "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3",
+   "hash": "sha256-AjohHLMTjbxDhoCzJWCtifaZl3YkyfjbuVpH1bTAfdM=",
+   "urls": [
+    "https://static.crates.io/crates/spin/0.10.1/download"
+   ]
+  },
+  {
+   "sha256": "0260cb3610c3c3a0aea24093f679f18e8e8f4bb42c8093aac7608ebbde70a6d5",
+   "hash": "sha256-AmDLNhDDw6CuokCT9nnxjo6PS7QsgJOqx2COu95wptU=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/fr.xml"
+   ]
+  },
+  {
+   "sha256": "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175",
+   "hash": "sha256-ArYUl45HzlKfruZlefKy/hnJSqltkQpqmoBDsrAtgXU=",
+   "urls": [
+    "https://static.crates.io/crates/litrs/1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "031b47cf1a3c6cc8bc2fc76cd437f521619387907d469316e7c0bc278f1f5432",
+   "hash": "sha256-AxtHzxo8bMi8L8ds1Df1IWGTh5B9RpMW58C8J48fVDI=",
+   "urls": [
+    "https://static.crates.io/crates/futures-executor/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "05aca0ed4d49fbdf231e658d9d3956a7896527cad6444fcd912f0dc2346d6f64",
+   "hash": "sha256-Bayg7U1J+98jHmWNnTlWp4llJ8rWRE/NkS8NwjRtb2Q=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/id.xml"
+   ]
+  },
+  {
+   "sha256": "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85",
+   "hash": "sha256-Bci2Po2WCds4fwMkkY+B1o/id0jwhO8JL7NZVNBTmoU=",
+   "urls": [
+    "https://static.crates.io/crates/portable-atomic/1.15.0/download"
+   ]
+  },
+  {
+   "sha256": "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841",
+   "hash": "sha256-Bx38BiaQ6QtzTAsic85yrQ/6lfDHRZa8JQ3P2WAmKEE=",
+   "urls": [
+    "https://static.crates.io/crates/num-traits/0.2.19/download"
+   ]
+  },
+  {
+   "sha256": "0825d2e09dcae814a4273c1e1435979d414ede25b2ee235b1545da6682483765",
+   "hash": "sha256-CCXS4J3K6BSkJzweFDWXnUFO3iWy7iNbFUXaZoJIN2U=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-id-start/1.5.0/download"
+   ]
+  },
+  {
+   "sha256": "08849bbd4767dfae9457696856ae1c84fe4e0281bbe4a7abff2d0e06fb7981f8",
+   "hash": "sha256-CISbvUdn366UV2loVq4chP5OAoG75Ker/y0OBvt5gfg=",
+   "urls": [
+    "https://static.crates.io/crates/objc2/0.6.5/download"
+   ]
+  },
+  {
+   "sha256": "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a",
+   "hash": "sha256-CQV8shSa1MvS2h4ms1H5pMNUIZQhIpxpwwY+b2GUfEo=",
+   "urls": [
+    "https://static.crates.io/crates/shake/0.1.0/download"
+   ]
+  },
+  {
+   "sha256": "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e",
+   "hash": "sha256-CeUsuGo2zt5csQG/iQiDez5Mbl5Z/n/YXCP7ViANGJ4=",
+   "urls": [
+    "https://static.crates.io/crates/thiserror/2.0.21/download"
+   ]
+  },
+  {
+   "sha256": "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c",
+   "hash": "sha256-C0ED4kAjWYFvcSyNlOIljWoa82Aw5nvewnRIsiUm6ww=",
+   "urls": [
+    "https://static.crates.io/crates/hyper/1.13.1/download"
+   ]
+  },
+  {
+   "sha256": "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a",
+   "hash": "sha256-C5KPM9l1/GrZ+GyPKDhTrSa91bELfxVCqi+hXiKJEFo=",
+   "urls": [
+    "https://static.crates.io/crates/version_check/0.9.5/download"
+   ]
+  },
+  {
+   "sha256": "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a",
+   "hash": "sha256-C7KNbgSal2bDvZGoMm5hefWxMt7IeQa7lwGO96LzQxo=",
+   "urls": [
+    "https://static.crates.io/crates/toml_parser/1.1.7+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "0c31224bd2c09447484a1143f2fc1d871eb405789859c8e5470a3e7f95f40a18",
+   "hash": "sha256-DDEiS9LAlEdIShFD8vwdhx60BXiYWcjlRwo+f5X0Chg=",
+   "urls": [
+    "https://static.crates.io/crates/async-compression/0.4.54/download"
+   ]
+  },
+  {
+   "sha256": "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5",
+   "hash": "sha256-DHkN4jEk+atEVE16wF1gRArcWGR5zlAcHW19o82MnPU=",
+   "urls": [
+    "https://static.crates.io/crates/slab/0.4.12/download"
+   ]
+  },
+  {
+   "sha256": "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a",
+   "hash": "sha256-DJ6grCS8OXqzyYWDo8m6dPpWsJpESbvhcrmx3bAWAno=",
+   "urls": [
+    "https://static.crates.io/crates/cmov/0.5.4/download"
+   ]
+  },
+  {
+   "sha256": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc",
+   "hash": "sha256-DVCpJGf4ul3W4+5dS9BNc6suThxER0oGdIId/OFLebw=",
+   "urls": [
+    "https://static.crates.io/crates/futures-util/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be",
+   "hash": "sha256-DpxxwhZ8oyPIgrmZGJKUA0JuI3PqFyQv9WU+DV4QWL4=",
+   "urls": [
+    "https://static.crates.io/crates/either/1.19.0/download"
+   ]
+  },
+  {
+   "sha256": "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272",
+   "hash": "sha256-DsBaEYE+qAH/bXURCtCc0IJN26F9/hcSjqDV9o5sUnI=",
+   "urls": [
+    "https://static.crates.io/crates/zerofrom/0.1.8/download"
+   ]
+  },
+  {
+   "sha256": "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1",
+   "hash": "sha256-D6lhtRnwtGLjo7SjS2TRGe6sodWa9yb+RQu7oHqfwKE=",
+   "urls": [
+    "https://static.crates.io/crates/cobs/0.3.0/download"
+   ]
+  },
+  {
+   "sha256": "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef",
+   "hash": "sha256-ECf3aAyFPgVuvOxoNhX7b7vAfbqhO01dlEKxRt7U7O8=",
+   "urls": [
+    "https://static.crates.io/crates/enumflags2/0.7.12/download"
+   ]
+  },
+  {
+   "sha256": "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb",
+   "hash": "sha256-EC819957BtjGHxz/ZZL1JT4N6kMcdIZ6rV39cPRGY/s=",
+   "urls": [
+    "https://static.crates.io/crates/rustls-pki-types/1.16.0/download"
+   ]
+  },
+  {
+   "sha256": "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c",
+   "hash": "sha256-EH12eufyEP8PxU1cOluC1BmvQLrF0DjMCoqFwclyDQw=",
+   "urls": [
+    "https://static.crates.io/crates/autocfg/1.5.2/download"
+   ]
+  },
+  {
+   "sha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
+   "hash": "sha256-ENG49Nmw2DjR2ZZpaV5PFiTu5mPIZLgIK/Genul9nSg=",
+   "urls": [
+    "https://static.crates.io/crates/serde_core/1.0.230/download"
+   ]
+  },
+  {
+   "sha256": "1167586491e2b18b8bfbb293e8180ec17c201c4f076d7cb3070ca964e7598f98",
+   "hash": "sha256-EWdYZJHisYuL+7KT6BgOwXwgHE8HbXyzBwypZOdZj5g=",
+   "urls": [
+    "https://static.crates.io/crates/rustls-platform-verifier/0.7.1/download"
+   ]
+  },
+  {
+   "sha256": "121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e",
+   "hash": "sha256-EhwqbNpGmAuw/NFkf/r2zT/HmgE94oh4KDb235xIeA4=",
+   "urls": [
+    "https://static.crates.io/crates/tower-layer/0.3.3/download"
+   ]
+  },
+  {
+   "sha256": "1247fc11f058a65a7c63c1766d611b58e5f22d3ec6e47d8656e195b1c1ac70cc",
+   "hash": "sha256-Ekf8EfBYplp8Y8F2bWEbWOXyLT7G5H2GVuGVscGscMw=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/uk.xml"
+   ]
+  },
+  {
+   "sha256": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292",
+   "hash": "sha256-E8K93sxXs4Te4YZSNY+yMXL6y4osUczBDXTBV73qMpI=",
+   "urls": [
+    "https://static.crates.io/crates/subtle/2.6.1/download"
+   ]
+  },
+  {
+   "sha256": "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7",
+   "hash": "sha256-FE5/HeCHmEJAt4FtR/aYtBSXn6pvQIOcW4bWvUfbV7c=",
+   "urls": [
+    "https://static.crates.io/crates/constant_time_eq/0.6.2/download"
+   ]
+  },
+  {
+   "sha256": "14d0e9bb5003c085250df4ac7bd7ba1e26d92e74174d7a3a2f42dc16e07fb155",
+   "hash": "sha256-FNDpu1ADwIUlDfSse9e6HibZLnQXTXo6L0LcFuB/sVU=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/en.xml"
+   ]
+  },
+  {
+   "sha256": "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0",
+   "hash": "sha256-FQW9XT0RaHLnJxptThbYHQyFcIdsjeaAk6CawmnYqsA=",
+   "urls": [
+    "https://static.crates.io/crates/atomic-waker/1.1.2/download"
+   ]
+  },
+  {
+   "sha256": "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae",
+   "hash": "sha256-FbhfnDkTfDqJFomFk5KxvUmBISHQ1hycrwDUbtXOBq4=",
+   "urls": [
+    "https://static.crates.io/crates/cpubits/0.1.1/download"
+   ]
+  },
+  {
+   "sha256": "1659d8230cca099eab268c83c681249f7c7d982574c4c8dbc8745ef02c9f858a",
+   "hash": "sha256-FlnYIwzKCZ6rJoyDxoEkn3x9mCV0xMjbyHRe8CyfhYo=",
+   "urls": [
+    "https://static.crates.io/crates/iroh-dns/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029",
+   "hash": "sha256-FqHPp1zBht1z1YGOUQ4ELkCSe8zJwjawYc6pfh6wgCk=",
+   "urls": [
+    "https://static.crates.io/crates/reqwest/0.13.5/download"
+   ]
+  },
+  {
+   "sha256": "16b380a1238663e5f8a691f9039c73e1cdae598a30e9855f541d29b08b53e9a5",
+   "hash": "sha256-FrOAoSOGY+X4ppH5A5xz4c2uWYow6YVfVB0psItT6aU=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-truncate/2.0.1/download"
+   ]
+  },
+  {
+   "sha256": "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49",
+   "hash": "sha256-Fz8lyIPNIXai2CEhVWOMCmDUhKnYRUbScIZvQPVrbkk=",
+   "urls": [
+    "https://static.crates.io/crates/toml_datetime/1.1.3+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e",
+   "hash": "sha256-F1gS4L4rzLar5Qu41WYSYZg0T3B+ME9Fxkj9jyzANl4=",
+   "urls": [
+    "https://static.crates.io/crates/bytecount/0.6.9/download"
+   ]
+  },
+  {
+   "sha256": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
+   "hash": "sha256-GURCa/fQPx0U9wh4Xksz79dQs21IoVe4NrPvwV7ejh0=",
+   "urls": [
+    "https://static.crates.io/crates/futures-sink/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99",
+   "hash": "sha256-GXPPvBotr5z1UOdOHwiMKOf32MHhQY+2ydxRhLfoTJk=",
+   "urls": [
+    "https://static.crates.io/crates/aead/0.6.1/download"
+   ]
+  },
+  {
+   "sha256": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
+   "hash": "sha256-Gncmih7ujMCNQ3n17B+xQe2AHo07ACzS6qM5UF3LA1k=",
+   "urls": [
+    "https://static.crates.io/crates/iroh/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "1ae5f0c4405d1fbc9fb16ff422ca40620e93dc36c30ecaba0c2aee3992b7bd48",
+   "hash": "sha256-GuXwxEBdH7yfsW/0IspAYg6T3DbDDsq6DCruOZK3vUg=",
+   "urls": [
+    "https://static.crates.io/crates/iroh-metrics-derive/1.0.1/download"
+   ]
+  },
+  {
+   "sha256": "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc",
+   "hash": "sha256-G8cRQQ++c5nzkMocO2CtD1P4DpXF65NeUiaKDizUmsw=",
+   "urls": [
+    "https://static.crates.io/crates/seq-macro/0.3.6/download"
+   ]
+  },
+  {
+   "sha256": "1bf9d35e4228d3bef48dfd0ceb615166ee3eb869a5bfc1923d7d47340a1e5684",
+   "hash": "sha256-G/nTXkIo0770jf0M62FRZu4+uGmlv8GSPX1HNAoeVoQ=",
+   "urls": [
+    "https://static.crates.io/crates/futures-buffered/0.2.14/download"
+   ]
+  },
+  {
+   "sha256": "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38",
+   "hash": "sha256-Hg42fk59qEUg3tysGQHk2pZzCUBtHlEBeuGr+5etvTg=",
+   "urls": [
+    "https://static.crates.io/crates/dispatch2/0.3.1/download"
+   ]
+  },
+  {
+   "sha256": "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c",
+   "hash": "sha256-HmhTtSZJ1KxcC9AjIM3cW6lWvbQHxLdaLGt1v1FQD4w=",
+   "urls": [
+    "https://static.crates.io/crates/fdeflate/0.3.7/download"
+   ]
+  },
+  {
+   "sha256": "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316",
+   "hash": "sha256-H6dqLIb3BL2yItZpZfs9Yyac44UYuDywV1/KhV67YxY=",
+   "urls": [
+    "https://static.crates.io/crates/miniz_oxide/0.8.9/download"
+   ]
+  },
+  {
+   "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+   "hash": "sha256-H79NsUKkc6jYDCa78YRU7UWL+NJsghnDMdrs/b0HkAE=",
+   "urls": [
+    "https://static.crates.io/crates/quote/1.0.47/download"
+   ]
+  },
+  {
+   "sha256": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539",
+   "hash": "sha256-IGdVcvbyTp5272ObxVUndO1F8cMOKVHh6ZxZiIhhxTk=",
+   "urls": [
+    "https://static.crates.io/crates/raw-window-handle/0.6.2/download"
+   ]
+  },
+  {
+   "sha256": "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc",
+   "hash": "sha256-IPAIi/t0Qfejf6DJ4gyx6cuhysa5zozSptxEKU+OjLw=",
+   "urls": [
+    "https://static.crates.io/crates/icu_normalizer_data/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "217490b4db8acdc0f27589874d6c3379d3c877c6dda00a25b782f6dd995f7015",
+   "hash": "sha256-IXSQtNuKzcDydYmHTWwzedPId8bdoAolt4L23ZlfcBU=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/th.xml"
+   ]
+  },
+  {
+   "sha256": "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965",
+   "hash": "sha256-IkOZ50uHtfNVdRHZjf+LFAibPa2vyra7k+q2fTqs6WU=",
+   "urls": [
+    "https://static.crates.io/crates/lock_api/0.4.14/download"
+   ]
+  },
+  {
+   "sha256": "22ed50a148a024a1a11b0e3162ac9ddb5fd540fa43f6cc67ec21fb698dbb154a",
+   "hash": "sha256-Iu1QoUigJKGhGw4xYqyd21/VQPpD9sxn7CH7aY27FUo=",
+   "urls": [
+    "https://static.crates.io/crates/portmapper/0.20.3/download"
+   ]
+  },
+  {
+   "sha256": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+   "hash": "sha256-IwTgCYP4f/s4tVtES147YKiEtdMMD8p9gv4zRJu+Veo=",
+   "urls": [
+    "https://static.crates.io/crates/heck/0.5.0/download"
+   ]
+  },
+  {
+   "sha256": "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c",
+   "hash": "sha256-Ixaf40pfvN0/OGLnj7m2/M1fAqbcb3MlRwBdRWMc5xw=",
+   "urls": [
+    "https://static.crates.io/crates/http-body-util/0.1.5/download"
+   ]
+  },
+  {
+   "sha256": "24b7d8d5181a0c291c2d97c98490da4bc3bd8968c4826523d80f6f5b04e60a0e",
+   "hash": "sha256-JLfY1RgaDCkcLZfJhJDaS8O9iWjEgmUj2A9vWwTmCg4=",
+   "urls": [
+    "https://static.crates.io/crates/plist/1.11.0/download"
+   ]
+  },
+  {
+   "sha256": "24f0c534e86cf142e2496953e8f0e46a3e702392911eddcd29c6cced85139697",
+   "hash": "sha256-JPDFNOhs8ULiSWlT6PDkaj5wI5KRHt3NKcbM7YUTlpc=",
+   "urls": [
+    "https://unicode.org/Public/emoji/16.0/emoji-test.txt"
+   ]
+  },
+  {
+   "sha256": "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0",
+   "hash": "sha256-JdKbV8F8ZSjQ3EwhQc+i0IIARlrLU3o5Cci5uKSphMA=",
+   "urls": [
+    "https://static.crates.io/crates/icu_locale_core/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1",
+   "hash": "sha256-JiFoWYWi6/HFFogcAmAyrH3q/NoaLJt4UNyB49/LZME=",
+   "urls": [
+    "https://static.crates.io/crates/parking_lot_core/0.9.12/download"
+   ]
+  },
+  {
+   "sha256": "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073",
+   "hash": "sha256-JrHybpSFwfpD7on+dunz+54uUrsif4WUtNaHSWuD0HM=",
+   "urls": [
+    "https://static.crates.io/crates/toml/1.2.3+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "28996985e93b439ec41d932c04b414f8cdfacc0d6b7e98814eee1fe68f1eceb8",
+   "hash": "sha256-KJlphek7Q57EHZMsBLQU+M36zA1rfpiBTu4f5o8ezrg=",
+   "urls": [
+    "https://static.crates.io/crates/keccak/0.2.4/download"
+   ]
+  },
+  {
+   "sha256": "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730",
+   "hash": "sha256-KKrdRL9gokPdT0m0Z6X/MP7p5Nuu0yZ5XUM/+opWFzA=",
+   "urls": [
+    "https://static.crates.io/crates/futures-lite/2.7.0/download"
+   ]
+  },
+  {
+   "sha256": "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5",
+   "hash": "sha256-KNVn3LrwBJy4rCYIp2zZX/nkQS4YmdOJ7kAJGMp1N/U=",
+   "urls": [
+    "https://static.crates.io/crates/signature/3.0.0/download"
+   ]
+  },
+  {
+   "sha256": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
+   "hash": "sha256-KWZtCrv60ePcTc9hRHMN06OrIlu72sgzGTRbG0TM/Bs=",
+   "urls": [
+    "https://static.crates.io/crates/zmij/1.0.23/download"
+   ]
+  },
+  {
+   "sha256": "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40",
+   "hash": "sha256-KZBjXQmt5t8YaPcvjKxpqHapCYHovTxAsb5BP43Ij0A=",
+   "urls": [
+    "https://static.crates.io/crates/zbus_macros/5.19.0/download"
+   ]
+  },
+  {
+   "sha256": "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a",
+   "hash": "sha256-KfzzLmxz0Qefg6tNeC3i2BYgNGpfOMYjeoaiL4NomAo=",
+   "urls": [
+    "https://static.crates.io/crates/ed25519/3.0.0/download"
+   ]
+  },
+  {
+   "sha256": "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536",
+   "hash": "sha256-KhgN2GQvpFzbfdchzUwRscrdSSnOES69i59YA8x51TY=",
+   "urls": [
+    "https://static.crates.io/crates/objc2-core-foundation/0.3.2/download"
+   ]
+  },
+  {
+   "sha256": "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813",
+   "hash": "sha256-KrQsoCdJ4SAJfjKNkdQVMlvfQ7HHLEyLrfNzdf5AqBM=",
+   "urls": [
+    "https://static.crates.io/crates/self_cell/1.3.0/download"
+   ]
+  },
+  {
+   "sha256": "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785",
+   "hash": "sha256-KscTXD7wKy94M7vrG+W6f5ZtzeiofGuH9lp3jXGgJ4U=",
+   "urls": [
+    "https://static.crates.io/crates/darling_macro/0.24.1/download"
+   ]
+  },
+  {
+   "sha256": "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf",
+   "hash": "sha256-KvNL/2S1gwwNjiILTmNJK8MQtqvHqXzX3U4oiZuY/78=",
+   "urls": [
+    "https://static.crates.io/crates/rustc-hash/2.1.5/download"
+   ]
+  },
+  {
+   "sha256": "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06",
+   "hash": "sha256-KvUBd+GQ4Homq3T4se+/4u+H2iEWIhMYyxwugrr33gY=",
+   "urls": [
+    "https://static.crates.io/crates/base64ct/1.8.3/download"
+   ]
+  },
+  {
+   "sha256": "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285",
+   "hash": "sha256-KxkseCA3+t2c+nVUgxBIiqvb89Lac4hbMb0KvQM1EoU=",
+   "urls": [
+    "https://static.crates.io/crates/itertools/0.14.0/download"
+   ]
+  },
+  {
+   "sha256": "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902",
+   "hash": "sha256-LLkxwYm4VoPWmlz61B1NQYZx4axBPdIJ8/L8MePP2QI=",
+   "urls": [
+    "https://static.crates.io/crates/anyhow/1.0.105/download"
+   ]
+  },
+  {
+   "sha256": "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b",
+   "hash": "sha256-LNwoLgBHaBa0wGctJOPL8Jyvn+9JFtiRD9n/zvrr3As=",
+   "urls": [
+    "https://static.crates.io/crates/mio/1.2.6/download"
+   ]
+  },
+  {
+   "sha256": "2d6e2daf9a8c2e21302714706860a0e6be02e03d17294ecc66b354ea7d4059dd",
+   "hash": "sha256-LW4tr5qMLiEwJxRwaGCg5r4C4D0XKU7MZrNU6n1AWd0=",
+   "urls": [
+    "https://static.crates.io/crates/netlink-packet-core/0.9.0/download"
+   ]
+  },
+  {
+   "sha256": "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907",
+   "hash": "sha256-LaNOcWS3XYA8MZe4bmz2G4dBBvvUcsUIJXWovF+9CQc=",
+   "urls": [
+    "https://static.crates.io/crates/zcheapstr/1.4.0/download"
+   ]
+  },
+  {
+   "sha256": "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8",
+   "hash": "sha256-LbvchyLdx/bacYWKmBcVpBQZrsM8l/7jg1Z87OG2e6g=",
+   "urls": [
+    "https://static.crates.io/crates/aws-lc-rs/1.20.0/download"
+   ]
+  },
+  {
+   "sha256": "2ea83d991c56158f7cf898bf86436c1dfe7c07ee82fe88951f2695c9f37a379f",
+   "hash": "sha256-Lqg9mRxWFY98+Ji/hkNsHf58B+6C/oiVHyaVyfN6N58=",
+   "urls": [
+    "https://static.crates.io/crates/icu_properties/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "2ebdda89edc534bf8d5dd2857562633b6495557e5846552ade994b99ed13c36a",
+   "hash": "sha256-Lr3aie3FNL+NXdKFdWJjO2SVVX5YRlUq3plLme0Tw2o=",
+   "urls": [
+    "https://static.crates.io/crates/compression-core/0.4.34/download"
+   ]
+  },
+  {
+   "sha256": "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4",
+   "hash": "sha256-LuZ/EAixuiMhg0MmWXuOGGKTsEmgI83vJYUnVQuZNbQ=",
+   "urls": [
+    "https://static.crates.io/crates/pastey/0.2.3/download"
+   ]
+  },
+  {
+   "sha256": "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5",
+   "hash": "sha256-Luzy1dybZrcyuXcHoCEJBrHTBSPrdzGTq3d8DISz6NU=",
+   "urls": [
+    "https://static.crates.io/crates/ghash/0.6.0/download"
+   ]
+  },
+  {
+   "sha256": "31601db71f1f5fb6f831a18aa3052d13a62528ee4f2cba7e8c9a5e258d953725",
+   "hash": "sha256-MWAdtx8fX7b4MaGKowUtE6YlKO5PLLp+jJpeJY2VNyU=",
+   "urls": [
+    "https://static.crates.io/crates/manyhow-macros/0.14.1/download"
+   ]
+  },
+  {
+   "sha256": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa",
+   "hash": "sha256-MgEZV5/K2cIYhPXEhh0WF00OBiUGJSZvUP5omDQKvvo=",
+   "urls": [
+    "https://static.crates.io/crates/adler2/2.0.1/download"
+   ]
+  },
+  {
+   "sha256": "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd",
+   "hash": "sha256-Mkl+mkx7OFMu/N6+74eXB6qfeUKWpPAkT29p6byFdL0=",
+   "urls": [
+    "https://static.crates.io/crates/tempfile/3.27.0/download"
+   ]
+  },
+  {
+   "sha256": "3274ba0a2c5e1bcad2a2005d20f4dc59dad26b2eb0940fb094500dba4099d57d",
+   "hash": "sha256-MnS6CixeG8rSogBdIPTcWdrSay6wlA+wlFANukCZ1X0=",
+   "urls": [
+    "https://static.crates.io/crates/ratatui/0.30.2/download"
+   ]
+  },
+  {
+   "sha256": "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53",
+   "hash": "sha256-MqZpSeAw2gDox9RDSyUWcKkVVvQUSUHTdFJ2nCXVilM=",
+   "urls": [
+    "https://static.crates.io/crates/linux-raw-sys/0.12.1/download"
+   ]
+  },
+  {
+   "sha256": "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1",
+   "hash": "sha256-Mu74sgnDwcFdutAsHzD5U58A3HJT4MvNquRCpQoJ18E=",
+   "urls": [
+    "https://static.crates.io/crates/regress/0.12.0/download"
+   ]
+  },
+  {
+   "sha256": "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f",
+   "hash": "sha256-NXzDrMagNgCf1slz7QCQN8cy1g0LT2xnPpBBSXSCoo8=",
+   "urls": [
+    "https://static.crates.io/crates/unicase/2.10.0/download"
+   ]
+  },
+  {
+   "sha256": "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756",
+   "hash": "sha256-NYk4/W35RMHkS7Motg+ydfE8gEqsR7omoRZdRaP4d1Y=",
+   "urls": [
+    "https://static.crates.io/crates/pin-project-internal/1.2.0/download"
+   ]
+  },
+  {
+   "sha256": "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f",
+   "hash": "sha256-Nc5orUQpJNDstbNXRen2xKz/KCXrt2z8yvrO+e7VMV8=",
+   "urls": [
+    "https://static.crates.io/crates/tracing-core/0.1.37/download"
+   ]
+  },
+  {
+   "sha256": "3632ebbd0c5c3637ba1a40bdf8288f2cb9d2268e73441a69d5fc73d7cfbaa87c",
+   "hash": "sha256-NjLrvQxcNje6GkC9+CiPLLnSJo5zRBpp1fxz18+6qHw=",
+   "urls": [
+    "https://static.crates.io/crates/icu_locale_fallback_data/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "36c6094088fb626a7019c419a4fff6ee53d99aeab06146d3df173ec2c5e962aa",
+   "hash": "sha256-NsYJQIj7YmpwGcQZpP/27lPZmuqwYUbT3xc+wsXpYqo=",
+   "urls": [
+    "https://static.crates.io/crates/iroh-relay/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c",
+   "hash": "sha256-N8h6p6kLf/Pg/jbMzUdd+NZ/FfB/TWw3DEs4RkIygTw=",
+   "urls": [
+    "https://static.crates.io/crates/ort/2.0.0-rc.15/download"
+   ]
+  },
+  {
+   "sha256": "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb",
+   "hash": "sha256-OOLln5iZMZuDktFitJ5cGqkr6jEPRjeN5D66bkf1rrs=",
+   "urls": [
+    "https://static.crates.io/crates/sync_wrapper/1.0.3/download"
+   ]
+  },
+  {
+   "sha256": "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620",
+   "hash": "sha256-OgIZvX2XnVgkWk9B9pXhrJ+L79/63X9h8brp45q8ZiA=",
+   "urls": [
+    "https://static.crates.io/crates/sponge-cursor/0.1.0/download"
+   ]
+  },
+  {
+   "sha256": "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea",
+   "hash": "sha256-OiGSmKwRpW6pptISAESCTW8BrrA0lV5697wWhYUn3uo=",
+   "urls": [
+    "https://static.crates.io/crates/simd-adler32/0.3.10/download"
+   ]
+  },
+  {
+   "sha256": "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6",
+   "hash": "sha256-OjtCUoaYCjZyeEU/O20ozcsTS1dOWjWCSm/17rrVC7Y=",
+   "urls": [
+    "https://static.crates.io/crates/utf_types/1.0.0/download"
+   ]
+  },
+  {
+   "sha256": "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9",
+   "hash": "sha256-OlgME/D/wzXvQt0/axpBtyYFHF4WVtmjqm/ds8Xfu/k=",
+   "urls": [
+    "https://static.crates.io/crates/inout/0.2.6/download"
+   ]
+  },
+  {
+   "sha256": "3a5cb016c557a2175855c392d753eb7d28a2b11f817d6c0e151a0bba50cfa162",
+   "hash": "sha256-OlywFsVXohdYVcOS11PrfSiisR+BfWwOFRoLulDPoWI=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/nl.xml"
+   ]
+  },
+  {
+   "sha256": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc",
+   "hash": "sha256-OtgtKjPNyWdNx0ZWcvJx4JYWj82+D3mdnm24xYkmedw=",
+   "urls": [
+    "https://static.crates.io/crates/writeable/0.6.4/download"
+   ]
+  },
+  {
+   "sha256": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de",
+   "hash": "sha256-Owh18jyqA4mJlPbdxQGIakXH09YtBNLZB4jUe+Gx5N4=",
+   "urls": [
+    "https://static.crates.io/crates/idna/1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "3b51303dd938569998ad07110fff48d76da59cfe47748a39833c4652424babb4",
+   "hash": "sha256-O1EwPdk4VpmYrQcRD/9I122lnP5HdIo5gzxGUkJLq7Q=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_str/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+   "hash": "sha256-O9FXTmF6mmwfj4GBvX6EHh8g5Cd2B+8olFdlGI1ihNQ=",
+   "urls": [
+    "https://static.crates.io/crates/itoa/1.0.19/download"
+   ]
+  },
+  {
+   "sha256": "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64",
+   "hash": "sha256-PBSxXf+i9L1xIQPoVxQKoEpPL/bpVcd9frjlPuAqO2Q=",
+   "urls": [
+    "https://static.crates.io/crates/uuid/1.29.3/download"
+   ]
+  },
+  {
+   "sha256": "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328",
+   "hash": "sha256-PFBlXLsP4/xDFwBZ5wLxzl4ZuEzsWNyHsDegmTXC8yg=",
+   "urls": [
+    "https://static.crates.io/crates/zeroize_derive/1.5.0/download"
+   ]
+  },
+  {
+   "sha256": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
+   "hash": "sha256-Pe1AV8JYuhmeLSY4bTrzeAlX7K7mxO9AQca0uLl8CwY=",
+   "urls": [
+    "https://static.crates.io/crates/bitflags/2.13.2/download"
+   ]
+  },
+  {
+   "sha256": "3f607c237553f086e7043417a51df26b2eb899d3caff94e6a67592ff992fedc7",
+   "hash": "sha256-P2B8I3VT8IbnBDQXpR3yay64mdPK/5TmpnWS/5kv7cc=",
+   "urls": [
+    "https://static.crates.io/crates/matrixmultiply/0.3.11/download"
+   ]
+  },
+  {
+   "sha256": "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1",
+   "hash": "sha256-P57skY0/JAad7LmvFVTK18iA4tokqa/YisoABTGrgsE=",
+   "urls": [
+    "https://static.crates.io/crates/fnv/1.0.7/download"
+   ]
+  },
+  {
+   "sha256": "3ff6d540be0bc5228195bf072bde42117ea17945a5c2061add5d3cf97d6bb524",
+   "hash": "sha256-P/bVQL4LxSKBlb8HK95CEX6heUWlwgYa3V08+X1rtSQ=",
+   "urls": [
+    "https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-virtual-pointer-unstable-v1.xml"
+   ]
+  },
+  {
+   "sha256": "3fffc2f2e662330cb965e5be13b8224e417822ad0b20ae0b8f205f098a212cb0",
+   "hash": "sha256-P//C8uZiMwy5ZeW+E7giTkF4Iq0LIK4LjyBfCYohLLA=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/vi.xml"
+   ]
+  },
+  {
+   "sha256": "404a3b8c486f205c87fe7f23ab6894d84a4ad76d6e4671ae1981ba7def87c599",
+   "hash": "sha256-QEo7jEhvIFyH/n8jq2iU2EpK121uRnGuGYG6fe+HxZk=",
+   "urls": [
+    "https://static.crates.io/crates/icu_normalizer/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f",
+   "hash": "sha256-QFBGmDem/zAc0UwfjyT4hUnm1UjyT2TiFI6w9yzrxR8=",
+   "urls": [
+    "https://static.crates.io/crates/lru-slab/0.1.3/download"
+   ]
+  },
+  {
+   "sha256": "406e9ae5b95d8aa37db6293405931b766a6172d1848daee22d70eb44aa78a43c",
+   "hash": "sha256-QG6a5bldiqN9tik0BZMbdmphctGEja7iLXDrRKp4pDw=",
+   "urls": [
+    "https://static.crates.io/crates/icu_locale_fallback/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "4127c1685ec3e85c34bcbe9b4055b1ce34bc0e2614c4bf5cf56c52a5424c7fc5",
+   "hash": "sha256-QSfBaF7D6Fw0vL6bQFWxzjS8DiYUxL9c9WxSpUJMf8U=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_ecmascript/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514",
+   "hash": "sha256-QTCZMVY2xYjujwERkLMpuXGgmo+unRV+Adyug3lGhRQ=",
+   "urls": [
+    "https://static.crates.io/crates/icu_provider/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "417bef24afe1460300965a25ff4a24b8b45ad011948302ec221e8a0a81eb2c79",
+   "hash": "sha256-QXvvJK/hRgMAllol/0okuLRa0BGUgwLsIh6KCoHrLHk=",
+   "urls": [
+    "https://static.crates.io/crates/cow-utils/0.1.3/download"
+   ]
+  },
+  {
+   "sha256": "417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3",
+   "hash": "sha256-QX7z/PbDALfb0lyFUxp0aTHAKtU2889Hhu0eiCIzQLM=",
+   "urls": [
+    "https://static.crates.io/crates/yoke/0.8.4/download"
+   ]
+  },
+  {
+   "sha256": "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b",
+   "hash": "sha256-QbEXf9+ZnSMh0/tG/0cVnZwfua1mpIefjFCgtQRhXps=",
+   "urls": [
+    "https://static.crates.io/crates/quick-xml/0.42.0/download"
+   ]
+  },
+  {
+   "sha256": "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158",
+   "hash": "sha256-QdYO8H30V1BqChogcxEutKrlcz29KBPD2nfRsP1EEVg=",
+   "urls": [
+    "https://static.crates.io/crates/regex-automata/0.4.19/download"
+   ]
+  },
+  {
+   "sha256": "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532",
+   "hash": "sha256-Q1qHpSdVuPJ/zzIaxPBLKALjN8jEhykjE3Rx7DnDdTI=",
+   "urls": [
+    "https://static.crates.io/crates/async-broadcast/0.7.2/download"
+   ]
+  },
+  {
+   "sha256": "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88",
+   "hash": "sha256-Q+fqvXvE2hjGIf+bezxnCfNzvEiUYWzcN6ctTPmLXog=",
+   "urls": [
+    "https://static.crates.io/crates/block-buffer/0.12.3/download"
+   ]
+  },
+  {
+   "sha256": "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7",
+   "hash": "sha256-RRkT2mnHdaVgNOqNkAPSfuiUjhJEPq58A4uhAKTyHLc=",
+   "urls": [
+    "https://static.crates.io/crates/pkcs8/0.11.0/download"
+   ]
+  },
+  {
+   "sha256": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36",
+   "hash": "sha256-RWbXmx+hfLFSC17AD42IZbISG44uJ6brusUE9F2G6zY=",
+   "urls": [
+    "https://static.crates.io/crates/memchr/2.8.4/download"
+   ]
+  },
+  {
+   "sha256": "4567afe74b0b65a1f07ce259867cd9b4b30901d56b8464be5d748873f97e792c",
+   "hash": "sha256-RWev50sLZaHwfOJZhnzZtLMJAdVrhGS+XXSIc/l+eSw=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/ru.xml"
+   ]
+  },
+  {
+   "sha256": "458066457347bd6d9bc3c906aa8292bea4488577727569ddd9436fdd89d5f04d",
+   "hash": "sha256-RYBmRXNHvW2bw8kGqoKSvqRIhXdydWnd2UNv3YnV8E0=",
+   "urls": [
+    "https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.12/release/c/wuffs-v0.4.c"
+   ]
+  },
+  {
+   "sha256": "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06",
+   "hash": "sha256-RYOkVR30bieS+CzurEXoUNLi1d67oLkfECOFzaWxHwY=",
+   "urls": [
+    "https://static.crates.io/crates/data-encoding/2.11.1/download"
+   ]
+  },
+  {
+   "sha256": "458b3e7a977f14499066b6bdb63d69da30ce337d6c160f077e6c575c82a44db9",
+   "hash": "sha256-RYs+epd/FEmQZra9tj1p2jDOM31sFg8HfmxXXIKkTbk=",
+   "urls": [
+    "https://static.crates.io/crates/zmij_ecma/1.0.23/download"
+   ]
+  },
+  {
+   "sha256": "45b4c992923b8e9b6bbf40cbc26a6e531c07c128d8baf2ec9ff67fddbfaf88b5",
+   "hash": "sha256-RbTJkpI7jptrv0DLwmpuUxwHwSjYuvLsn/Z/3b+viLU=",
+   "urls": [
+    "https://static.crates.io/crates/cipher/0.5.3/download"
+   ]
+  },
+  {
+   "sha256": "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13",
+   "hash": "sha256-RuUwi47+BoK2Gs+aSSJuZKrfrVLf6dbiFWZVCwvDrhM=",
+   "urls": [
+    "https://static.crates.io/crates/ctutils/0.4.9/download"
+   ]
+  },
+  {
+   "sha256": "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d",
+   "hash": "sha256-R6ZKD9BuEj6ePPOtAUMq8X3KuBhegCPtzxhP5pb5Z10=",
+   "urls": [
+    "https://static.crates.io/crates/arrayvec/0.7.9/download"
+   ]
+  },
+  {
+   "sha256": "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae",
+   "hash": "sha256-R9nRnR1u+gEJ0vZf9Mhc3dUL1XLloAEnqxCYcpC8764=",
+   "urls": [
+    "https://static.crates.io/crates/litemap/0.8.3/download"
+   ]
+  },
+  {
+   "sha256": "4a073f5dc7469f984c52ad2752b63b0807745133b6de880b7b64c1ac4c48aec4",
+   "hash": "sha256-Sgc/XcdGn5hMUq0nUrY7CAd0UTO23ogLe2TBrExIrsQ=",
+   "urls": [
+    "https://static.crates.io/crates/rustls-native-certs/0.8.5/download"
+   ]
+  },
+  {
+   "sha256": "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958",
+   "hash": "sha256-SmOUuell5z0KKJ7lT1iQh+LGdq7fYIhbr1LHa3ceSVg=",
+   "urls": [
+    "https://static.crates.io/crates/powerfmt/0.2.1/download"
+   ]
+  },
+  {
+   "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+   "hash": "sha256-SunMvqOnsLCUQwNkkMjzSosbdg/TReXA2uCqxxj66nk=",
+   "urls": [
+    "https://static.crates.io/crates/syn/3.0.10/download"
+   ]
+  },
+  {
+   "sha256": "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1",
+   "hash": "sha256-S9+FpbyLSaehBGJs2g12h6Zaz2MFKbVIa4j5Kg0RYME=",
+   "urls": [
+    "https://static.crates.io/crates/find-msvc-tools/0.1.18/download"
+   ]
+  },
+  {
+   "sha256": "4c3b5acc1e2fd9375041a388da33d1eb8aed5f7a8c0dd3543e3ea2805adfbe20",
+   "hash": "sha256-TDtazB4v2TdQQaOI2jPR64rtX3qMDdNUPj6igFrfviA=",
+   "urls": [
+    "https://static.crates.io/crates/instability/0.3.14/download"
+   ]
+  },
+  {
+   "sha256": "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840",
+   "hash": "sha256-TPz34nQOb8bU1oi07wBlBAa7lK30cx5DwJbDoZ/kCEA=",
+   "urls": [
+    "https://static.crates.io/crates/tower-http/0.6.11/download"
+   ]
+  },
+  {
+   "sha256": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+   "hash": "sha256-TnZIF1tFqaSFNtZ29o2RgnBpkQKqjatUlt8GkEyRRgA=",
+   "urls": [
+    "https://static.crates.io/crates/cfg-if/1.0.5/download"
+   ]
+  },
+  {
+   "sha256": "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f",
+   "hash": "sha256-TqJpw70y8KMsMhkHoq6RK6b0ZJuw/HZKFWJ+macJWj8=",
+   "urls": [
+    "https://static.crates.io/crates/zerotrie/0.2.5/download"
+   ]
+  },
+  {
+   "sha256": "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f",
+   "hash": "sha256-T1BWnkJMcqW0nJ8yHKPs3mX46zYtTkyX1lFXXra+wR8=",
+   "urls": [
+    "https://static.crates.io/crates/rustls/0.23.49/download"
+   ]
+  },
+  {
+   "sha256": "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451",
+   "hash": "sha256-T4q8ErqtJmscjOwUaFTBlbWGS0Ih1LLKcpanroLZ5FE=",
+   "urls": [
+    "https://static.crates.io/crates/async-recursion/1.2.0/download"
+   ]
+  },
+  {
+   "sha256": "4fc6c929ffa10fb34f4a3c7e9a73620a83ef2e85e47f9ec3381b8289e6762f42",
+   "hash": "sha256-T8bJKf+hD7NPSjx+mnNiCoPvLoXkf57DOBuCieZ2L0I=",
+   "urls": [
+    "https://static.crates.io/crates/tz-rs/0.7.3/download"
+   ]
+  },
+  {
+   "sha256": "4fd93cb9811da8634acfd28a864889d1bf68bce2c546a52372205afabd4a63e7",
+   "hash": "sha256-T9k8uYEdqGNKz9KKhkiJ0b9ovOLFRqUjciBa+r1KY+c=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_parser/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa",
+   "hash": "sha256-UBM263up5BcwCmoPqYVyEGVGeqg6bc8EIqjkPkwDKPo=",
+   "urls": [
+    "https://static.crates.io/crates/system-configuration/0.8.0/download"
+   ]
+  },
+  {
+   "sha256": "520080814a7a6b4a6e9070823bb24b4531daac8c4627e08ba5de8c5ef2f2752d",
+   "hash": "sha256-UgCAgUp6a0pukHCCO7JLRTHarIxGJ+CLpd6MXvLydS0=",
+   "urls": [
+    "https://static.crates.io/crates/ndarray/0.17.2/download"
+   ]
+  },
+  {
+   "sha256": "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441",
+   "hash": "sha256-Uhc5xtK6xKolGSIyr+aEEjE3aysm1Nn65ez4yldy5EE=",
+   "urls": [
+    "https://static.crates.io/crates/num-conv/0.2.2/download"
+   ]
+  },
+  {
+   "sha256": "52c6ee4845339f9e0485d1634de7c009a89b38ad3aafa87cdba74d93259fdd97",
+   "hash": "sha256-UsbuSEUzn54EhdFjTefACaibOK06r6h826dNkyWf3Zc=",
+   "urls": [
+    "https://static.crates.io/crates/enum-assoc/1.5.0/download"
+   ]
+  },
+  {
+   "sha256": "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed",
+   "hash": "sha256-U8D6gVfeEwO//9qhzCpnO//7YBAvdrDvREFlkSQ3P+0=",
+   "urls": [
+    "https://static.crates.io/crates/futures-io/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca",
+   "hash": "sha256-VDGz3P320Zhch9EfJnoXHA3sCozVRMZye3R9NjZfH8o=",
+   "urls": [
+    "https://static.crates.io/crates/postcard/1.2.0/download"
+   ]
+  },
+  {
+   "sha256": "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e",
+   "hash": "sha256-VLlooF2ytuR3UIPazmZlWMXrtfzmAjhQBsSN/o1oRU4=",
+   "urls": [
+    "https://static.crates.io/crates/siphasher/1.0.5/download"
+   ]
+  },
+  {
+   "sha256": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
+   "hash": "sha256-VU+pSn3Z72PXstv32FFGaUXU7moPdvUS26HzpAbSqHI=",
+   "urls": [
+    "https://static.crates.io/crates/noq-proto/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "567584a3b0e6a8203c23de40b4861497266725eb5363dbfd18a1edd603cca9f0",
+   "hash": "sha256-VnWEo7DmqCA8I95AtIYUlyZnJetTY9v9GKHt1gPMqfA=",
+   "urls": [
+    "https://static.crates.io/crates/ratatui-crossterm/0.1.2/download"
+   ]
+  },
+  {
+   "sha256": "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204",
+   "hash": "sha256-Vsscp8k65j1kObUlD2trBA9+Eh8y5d0vXVI91BSbMgQ=",
+   "urls": [
+    "https://static.crates.io/crates/serde_with/3.25.0/download"
+   ]
+  },
+  {
+   "sha256": "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175",
+   "hash": "sha256-WQXsdVzIOG15KDU+TTVtK+PonoHlygH+YwocpNCNwXU=",
+   "urls": [
+    "https://static.crates.io/crates/fixedbitset/0.5.9/download"
+   ]
+  },
+  {
+   "sha256": "59d48ffc8b73a506e1ff0878528c72668f2bfbc3d875b6be890a96be5d0d5576",
+   "hash": "sha256-WdSP/ItzpQbh/wh4UoxyZo8r+8PYdba+iQqWvl0NVXY=",
+   "urls": [
+    "https://static.crates.io/crates/netlink-packet-route/0.33.0/download"
+   ]
+  },
+  {
+   "sha256": "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2",
+   "hash": "sha256-WiOt1B3xViEhqTk8sGXqtRRqEkJBDyOmRIUekM/WadI=",
+   "urls": [
+    "https://static.crates.io/crates/event-listener/5.4.2/download"
+   ]
+  },
+  {
+   "sha256": "5a59f784d02c8907d986c49bbcf47638692a6b5315e7a343ca733063cd4bbe59",
+   "hash": "sha256-Wln3hNAsiQfZhsSbvPR2OGkqa1MV56NDynMwY81Lvlk=",
+   "urls": [
+    "https://registry.npmjs.org/kaomoji-dataset/-/kaomoji-dataset-1.0.6.tgz"
+   ]
+  },
+  {
+   "sha256": "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521",
+   "hash": "sha256-W1X7ht/TovX3bqeDEKiPlsTqIaMDH40hJEPVYSP9BSE=",
+   "urls": [
+    "https://static.crates.io/crates/seize/0.5.1/download"
+   ]
+  },
+  {
+   "sha256": "5b9ab7e0ca1d179628fa0172b2b97203c7fa0cd81be2448bd446fb9559ca9261",
+   "hash": "sha256-W5q34ModF5Yo+gFysrlyA8f6DNgb4kSL1Eb7lVnKkmE=",
+   "urls": [
+    "https://static.crates.io/crates/cordyceps/0.3.5/download"
+   ]
+  },
+  {
+   "sha256": "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26",
+   "hash": "sha256-XQvKg4RC7CEfoR3jqLDg6POkUiV1tcTAbtci4AUDbyY=",
+   "urls": [
+    "https://static.crates.io/crates/num_enum/0.7.6/download"
+   ]
+  },
+  {
+   "sha256": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+   "hash": "sha256-XRX4bRLaRM2NTsPHOYRTfrf0yty5d2pXWgqKBcoRAFw=",
+   "urls": [
+    "https://static.crates.io/crates/log/0.4.35/download"
+   ]
+  },
+  {
+   "sha256": "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907",
+   "hash": "sha256-XbS+fAdctCHkt+5kVUFgQjm9JDunw1dRH0/zp0tVWQc=",
+   "urls": [
+    "https://static.crates.io/crates/zbus/5.19.0/download"
+   ]
+  },
+  {
+   "sha256": "5e1441be27a32db5bbd5cc938e6f105fb6b3b89a00b89640c85faed43d1287fe",
+   "hash": "sha256-XhRBviejLbW71cyTjm8QX7azuJoAuJZAyF+u1D0Sh/4=",
+   "urls": [
+    "https://static.crates.io/crates/inventory/0.3.27/download"
+   ]
+  },
+  {
+   "sha256": "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f",
+   "hash": "sha256-X3U3bN0EineXVhItMD+8WRiDtybVFoOw1vaBmQ0Yjz8=",
+   "urls": [
+    "https://static.crates.io/crates/getrandom/0.4.4/download"
+   ]
+  },
+  {
+   "sha256": "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085",
+   "hash": "sha256-X6jQyibUJNJ2MNpgDGYkaW597Iv3s7SSs4PF3Enl4IU=",
+   "urls": [
+    "https://static.crates.io/crates/phf_macros/0.14.0/download"
+   ]
+  },
+  {
+   "sha256": "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61",
+   "hash": "sha256-YHabizGyqfJj2uJ3bDexsoriRpQ89xnraUah2wUSimE=",
+   "urls": [
+    "https://static.crates.io/crates/png/0.18.1/download"
+   ]
+  },
+  {
+   "sha256": "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3",
+   "hash": "sha256-YKNXeTlQZRxO0PP1Izj1Oy+AnzLYOgf3KQn6E+TGweM=",
+   "urls": [
+    "https://static.crates.io/crates/rawpointer/0.2.1/download"
+   ]
+  },
+  {
+   "sha256": "610a5acd306ec67f907abe5567859a3c693fb9886eb1f012ab8f2a47bef3db51",
+   "hash": "sha256-YQpazTBuxn+Qer5VZ4WaPGk/uYhusfASq48qR77z21E=",
+   "urls": [
+    "https://static.crates.io/crates/nonmax/0.5.5/download"
+   ]
+  },
+  {
+   "sha256": "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710",
+   "hash": "sha256-YbGV3GBfgaoYG+ybO9FOJsxxuQPkZE9q9XjKl3LHpxA=",
+   "urls": [
+    "https://static.crates.io/crates/icu_segmenter/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "6217fd5f567ce1e53f324744c14fab04899861e397539c5f3cc08bd7c1dcd2de",
+   "hash": "sha256-Yhf9X1Z84eU/MkdEwU+rBImYYeOXU5xfPMCL18Hc0t4=",
+   "urls": [
+    "https://static.crates.io/crates/n0-error-macros/1.0.3/download"
+   ]
+  },
+  {
+   "sha256": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4",
+   "hash": "sha256-Ym1JKDJrZG5w9l7Tb8fPnyBr22igAZ7nxrRwnaTghMQ=",
+   "urls": [
+    "https://static.crates.io/crates/flate2/1.1.11/download"
+   ]
+  },
+  {
+   "sha256": "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3",
+   "hash": "sha256-YtdcbEss6Dhb2+K9I1Wz32pQ911CsY1GDQXG4JTAJbM=",
+   "urls": [
+    "https://static.crates.io/crates/httpdate/1.0.4/download"
+   ]
+  },
+  {
+   "sha256": "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9",
+   "hash": "sha256-YzRY1O+MeLckVN4tVP1qsuYPngK+IvPGEEzcik4Pzrk=",
+   "urls": [
+    "https://static.crates.io/crates/convert_case/0.10.0/download"
+   ]
+  },
+  {
+   "sha256": "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69",
+   "hash": "sha256-Y7gXYQPhmiZDl4Vlyhi1BUn2EBiBxENZBCDk3JmKPGk=",
+   "urls": [
+    "https://static.crates.io/crates/rand_core/0.10.1/download"
+   ]
+  },
+  {
+   "sha256": "644078bb3d5ba45fcc5319a86bef2edcfbfd513affa0ac0a4d81a0d7a9079684",
+   "hash": "sha256-ZEB4uz1bpF/MUxmoa+8u3Pv9UTr/oKwKTYGg16kHloQ=",
+   "urls": [
+    "https://static.crates.io/crates/noq-udp/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "64bf1ecb076a87e0e3f5edcf726e7d29e788c273bb0161ba30666b53f085906c",
+   "hash": "sha256-ZL8eywdqh+Dj9e3Pcm59KeeIwnO7AWG6MGZrU/CFkGw=",
+   "urls": [
+    "https://static.crates.io/crates/n0-watcher/1.0.1/download"
+   ]
+  },
+  {
+   "sha256": "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06",
+   "hash": "sha256-ZcNeS2mcfhXMvn7jXABeT8CieNIiOKKFfmzi2t7aGwY=",
+   "urls": [
+    "https://static.crates.io/crates/chacha20/0.10.2/download"
+   ]
+  },
+  {
+   "sha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+   "hash": "sha256-Zc2HyabWBTZYCzFq2YVyYQRzClFRyZhF8kkEKO+RJAo=",
+   "urls": [
+    "https://static.crates.io/crates/libc/0.2.191/download"
+   ]
+  },
+  {
+   "sha256": "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099",
+   "hash": "sha256-ZrfiQwxt/2qVVFHiz8Q48JzqGWWp1vh/fjuQ3swBQJk=",
+   "urls": [
+    "https://static.crates.io/crates/endi/1.1.1/download"
+   ]
+  },
+  {
+   "sha256": "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e",
+   "hash": "sha256-Zs+P7c7S/PEkBryzQiPf+5Lq80kI7eEv7UFMgrfwCz4=",
+   "urls": [
+    "https://static.crates.io/crates/serdect/0.4.3/download"
+   ]
+  },
+  {
+   "sha256": "66e3d19bcc9130ca376277d93b60767ff121ace3be06f5f95f81dd68956407d1",
+   "hash": "sha256-ZuPRm8yRMMo3YnfZO2B2f/EhrOO+BvX5X4HdaJVkB9E=",
+   "urls": [
+    "https://static.crates.io/crates/ratatui-widgets/0.3.2/download"
+   ]
+  },
+  {
+   "sha256": "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827",
+   "hash": "sha256-Z8eKTY/fmVOlydRY+e/pQP2XoMqwlBwHWoE6xZRzOCc=",
+   "urls": [
+    "https://static.crates.io/crates/enumflags2_derive/0.7.12/download"
+   ]
+  },
+  {
+   "sha256": "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8",
+   "hash": "sha256-aAmYA1JZ3Pyv5lNoi/KqbT4twF6Yvmq0avsInchPHfg=",
+   "urls": [
+    "https://static.crates.io/crates/num_enum_derive/0.7.6/download"
+   ]
+  },
+  {
+   "sha256": "6837e2cf7485aaae18f86181d2f0e9a7ed297a025e220aeabf63fdebd3a2ddff",
+   "hash": "sha256-aDfiz3SFqq4Y+GGB0vDpp+0pegJeIgrqv2P969Oi3f8=",
+   "urls": [
+    "https://static.crates.io/crates/darling_core/0.24.1/download"
+   ]
+  },
+  {
+   "sha256": "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923",
+   "hash": "sha256-aD15EOdDUYsONPEYb5JJS+yssEfHtr9hbJZ3IYD++SM=",
+   "urls": [
+    "https://static.crates.io/crates/allocator-api2/0.2.21/download"
+   ]
+  },
+  {
+   "sha256": "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6",
+   "hash": "sha256-aP556Ifdmz0A/7KZc/853z2ZuB5v773kljaYm9ViZNY=",
+   "urls": [
+    "https://static.crates.io/crates/blake3/1.8.9/download"
+   ]
+  },
+  {
+   "sha256": "6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004",
+   "hash": "sha256-aplqEI/ri0J6bhL89q9KqDQJt51ywVM313QTaBMe4AQ=",
+   "urls": [
+    "https://static.crates.io/crates/der/0.8.3/download"
+   ]
+  },
+  {
+   "sha256": "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79",
+   "hash": "sha256-a54vF0IwqeIhgzM1WZ1JT0K1iI1XugW61Ooe6lJwink=",
+   "urls": [
+    "https://static.crates.io/crates/toml_edit/0.25.22+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915",
+   "hash": "sha256-a8xB1upqWoF5CEjdC4aWN6g4yoOjlHEF2dnkFcsl+RU=",
+   "urls": [
+    "https://static.crates.io/crates/cc/1.15.0/download"
+   ]
+  },
+  {
+   "sha256": "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b",
+   "hash": "sha256-bILsttPsD9y5X3iIMUrpYQdwMcBftpd+0PJ9q1Qz8Xs=",
+   "urls": [
+    "https://static.crates.io/crates/socket2/0.6.7/download"
+   ]
+  },
+  {
+   "sha256": "6c9d0676e79dd3ef3a892be92b0f85c903a7a26b8ddd51f6af3eee884bfcdb57",
+   "hash": "sha256-bJ0Gdued0+86iSvpKw+FyQOnomuN3VH2rz7uiEv821c=",
+   "urls": [
+    "https://static.crates.io/crates/curve25519-dalek/5.1.1/download"
+   ]
+  },
+  {
+   "sha256": "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3",
+   "hash": "sha256-bOJpHfhD7MXSMcCxTs4qzD77YsCjmMfh2HXzmDzgIOM=",
+   "urls": [
+    "https://static.crates.io/crates/security-framework-sys/2.17.0/download"
+   ]
+  },
+  {
+   "sha256": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596",
+   "hash": "sha256-bOK+jcJUVeH5Hfcb+hKtN9evEJKuc286bNDje8eBBZY=",
+   "urls": [
+    "https://static.crates.io/crates/stable_deref_trait/1.2.1/download"
+   ]
+  },
+  {
+   "sha256": "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87",
+   "hash": "sha256-bb89555R89WGq0y51cPiwUqijtI9GAz4m03wRUppzIc=",
+   "urls": [
+    "https://static.crates.io/crates/httparse/1.10.1/download"
+   ]
+  },
+  {
+   "sha256": "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de",
+   "hash": "sha256-brqhor8SkKs7/lp7dx0FDr/6snEcGagWkcaDpRRKJd4=",
+   "urls": [
+    "https://static.crates.io/crates/ed25519-dalek/3.0.0/download"
+   ]
+  },
+  {
+   "sha256": "6ecfad6c3abc80a577f2b91c1e412ee57e7a060d430b553c1b0c940974ebcd49",
+   "hash": "sha256-bs+tbDq8gKV38rkcHkEu5X56Bg1DC1U8GwyUCXTrzUk=",
+   "urls": [
+    "https://static.crates.io/crates/textwrap/0.16.4/download"
+   ]
+  },
+  {
+   "sha256": "6f832591474dac1e451b6619d9e9d6187f08445d9d73c47b331dedc34439eb81",
+   "hash": "sha256-b4MlkUdNrB5FG2YZ2enWGH8IRF2dc8R7Mx3tw0Q564E=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_syntax/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396",
+   "hash": "sha256-cha9EcvaVMyryrhNUj3JO4WOx17Ps6fYlRP6IkZNo5Y=",
+   "urls": [
+    "https://static.crates.io/crates/objc2-system-configuration/0.3.2/download"
+   ]
+  },
+  {
+   "sha256": "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297",
+   "hash": "sha256-cmXJMBwWqHEcmSwtjakO5371Sx7VFILW3+sA3HVrEpc=",
+   "urls": [
+    "https://static.crates.io/crates/webpki-roots/1.0.12/download"
+   ]
+  },
+  {
+   "sha256": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+   "hash": "sha256-crMlTxYlGoOBqhLkDjxNLwGZ+MZQj77LnZH1deD7uMY=",
+   "urls": [
+    "https://static.crates.io/crates/base64/0.22.1/download"
+   ]
+  },
+  {
+   "sha256": "72f14c90e40a6133f4805b83542a7ed7364f56070b447f56e7f4e90297122209",
+   "hash": "sha256-cvFMkOQKYTP0gFuDVCp+1zZPVgcLRH9W5/TpApcSIgk=",
+   "urls": [
+    "https://static.crates.io/crates/kasuari/0.4.13/download"
+   ]
+  },
+  {
+   "sha256": "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc",
+   "hash": "sha256-c16qIaal/7LoQ2L6rrkMBbqOGXl8owQoR4y26jpJIbw=",
+   "urls": [
+    "https://static.crates.io/crates/hashbrown/0.17.2/download"
+   ]
+  },
+  {
+   "sha256": "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495",
+   "hash": "sha256-c/iKEwdjgVZoK62p12BBNVUpV7eBgFfc7yJwW01QlJU=",
+   "urls": [
+    "https://static.crates.io/crates/num-complex/0.4.6/download"
+   ]
+  },
+  {
+   "sha256": "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d",
+   "hash": "sha256-dD+1W6MbGPsezva9yaonQzFJeKwIQEQwGn7uM/uZog0=",
+   "urls": [
+    "https://static.crates.io/crates/multiversion_no_op/1.0.0/download"
+   ]
+  },
+  {
+   "sha256": "74b6889ca7ad882b547e388a1e36a576ab4bdf00d12f59381eea286be44b15d3",
+   "hash": "sha256-dLaInKetiCtUfjiKHjaldqtL3wDRL1k4Huooa+RLFdM=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/ja.xml"
+   ]
+  },
+  {
+   "sha256": "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d",
+   "hash": "sha256-dc0/sD1SiLO6mh7hA6x+nLtZ8LA9ZPjd/MBN1CdYqF0=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-normalization/0.1.26/download"
+   ]
+  },
+  {
+   "sha256": "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d",
+   "hash": "sha256-duchfRBjDM0OL1mftAkyZDNIOcYgZIoQOsYLhjQ4sF0=",
+   "urls": [
+    "https://static.crates.io/crates/indoc/2.0.9/download"
+   ]
+  },
+  {
+   "sha256": "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b",
+   "hash": "sha256-dzZIuU0OXWIPZPKAd3RFdA5h/nAQJQh+yLV/RceRiIs=",
+   "urls": [
+    "https://static.crates.io/crates/core-foundation-sys/0.8.7/download"
+   ]
+  },
+  {
+   "sha256": "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c",
+   "hash": "sha256-d23+vQFeLYcyxoSixxADZ0zLSUV7U5ueghUbo46W3Xw=",
+   "urls": [
+    "https://static.crates.io/crates/bytes/1.12.2/download"
+   ]
+  },
+  {
+   "sha256": "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb",
+   "hash": "sha256-d84ky1gij7uKoEFCW7EFCFCsGRd2hupuD0GnBBb1b9s=",
+   "urls": [
+    "https://static.crates.io/crates/foldhash/0.2.0/download"
+   ]
+  },
+  {
+   "sha256": "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e",
+   "hash": "sha256-eHc6Kjl/RRWCzgaAFZhcMxk89t6ot00qY5/kV7Lwew4=",
+   "urls": [
+    "https://static.crates.io/crates/tokio-macros/2.7.2/download"
+   ]
+  },
+  {
+   "sha256": "788ca6fc4011e5807409aa60950a718845b4e834e6d6aa65163a23a576bc6a41",
+   "hash": "sha256-eIym/EAR5YB0CapglQpxiEW06DTm1qplFjojpXa8akE=",
+   "urls": [
+    "https://static.crates.io/crates/inventory/0.3.29/download"
+   ]
+  },
+  {
+   "sha256": "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51",
+   "hash": "sha256-ePwoYZyJidWlG16dKqUN69+7Dt4GWbEX8xob+AAHL1E=",
+   "urls": [
+    "https://static.crates.io/crates/rustix/1.1.7/download"
+   ]
+  },
+  {
+   "sha256": "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f",
+   "hash": "sha256-eSh19Tv8qR7/9Wca+I/cTiUiyfIlIALyMEUxbDqquk8=",
+   "urls": [
+    "https://static.crates.io/crates/cpufeatures/0.3.2/download"
+   ]
+  },
+  {
+   "sha256": "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb",
+   "hash": "sha256-eZqXJkkh2GI6lX9sO5AR87VJL1V7u3paGbf6bQa6jcs=",
+   "urls": [
+    "https://static.crates.io/crates/derive_more-impl/2.1.1/download"
+   ]
+  },
+  {
+   "sha256": "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78",
+   "hash": "sha256-effZ88WtsysgyRp15JumQtZ8+KDD33Qy5oXyv++hS3g=",
+   "urls": [
+    "https://static.crates.io/crates/indexmap/2.15.0/download"
+   ]
+  },
+  {
+   "sha256": "79fcda08c33bb58b97008b2cdada6622500e949e060f5913361763121abd2416",
+   "hash": "sha256-efzaCMM7tYuXAIss2tpmIlAOlJ4GD1kTNhdjEhq9JBY=",
+   "urls": [
+    "https://static.crates.io/crates/compact_str/0.10.0/download"
+   ]
+  },
+  {
+   "sha256": "7ad7870003ecd592cae47dc19d277a609b7f18fd7b7be012623cf3225a7294f5",
+   "hash": "sha256-eteHAAPs1ZLK5H3BnSd6YJt/GP17e+ASYjzzIlpylPU=",
+   "urls": [
+    "https://gitlab.freedesktop.org/wlroots/wlroots/-/raw/0.18.2/protocol/virtual-keyboard-unstable-v1.xml"
+   ]
+  },
+  {
+   "sha256": "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b",
+   "hash": "sha256-fOLZXUs3NNw1qi9F4aoizUFoFFkqT52SBeEa/9W44Qs=",
+   "urls": [
+    "https://static.crates.io/crates/num-integer/0.1.47/download"
+   ]
+  },
+  {
+   "sha256": "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f",
+   "hash": "sha256-fai1c2hF2fL8uDfqXZ4mKFZLOwQ6cJSKPwt3iDjF+08=",
+   "urls": [
+    "https://static.crates.io/crates/strsim/0.11.1/download"
+   ]
+  },
+  {
+   "sha256": "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1",
+   "hash": "sha256-fgNrQRdUEy/Wt06Ut06aE8XPYG+pPRiFw1hg0wYIILE=",
+   "urls": [
+    "https://static.crates.io/crates/openssl-probe/0.2.2/download"
+   ]
+  },
+  {
+   "sha256": "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f",
+   "hash": "sha256-fic0S6tr03BWPJQdO8M4wa+Ma5MkWrvkqadffAOoxB8=",
+   "urls": [
+    "https://static.crates.io/crates/ordered-stream/0.2.1/download"
+   ]
+  },
+  {
+   "sha256": "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3",
+   "hash": "sha256-fkQPtOS0FHKVM477dgAaueTvwOWDnfLEf8WsI4HTZcM=",
+   "urls": [
+    "https://static.crates.io/crates/ref-cast/1.0.27/download"
+   ]
+  },
+  {
+   "sha256": "7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9",
+   "hash": "sha256-fvlYqYudXaKQz8eJRunz5h4eYqGNsNksrAuDzBYUkak=",
+   "urls": [
+    "https://static.crates.io/crates/spki/0.8.1/download"
+   ]
+  },
+  {
+   "sha256": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70",
+   "hash": "sha256-fyQlSqmlS1yFjq7i9bzNtGqvDkhqWV7V/Y+GulUjKnA=",
+   "urls": [
+    "https://static.crates.io/crates/hex/0.4.3/download"
+   ]
+  },
+  {
+   "sha256": "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f",
+   "hash": "sha256-fyuABqDIP1K2K6RKl7WL92/i9woynliPZ/iWkdk9SY8=",
+   "urls": [
+    "https://static.crates.io/crates/aes-gcm/0.11.1/download"
+   ]
+  },
+  {
+   "sha256": "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48",
+   "hash": "sha256-f4+ACZqYBBo9FiKEXCcUWKLXPmiDUb88uZkmZ2S4HUg=",
+   "urls": [
+    "https://static.crates.io/crates/core_detect/1.0.0/download"
+   ]
+  },
+  {
+   "sha256": "80488694c4a6428d725de005a875fb8dd199f1c5d290522648a988a724aaf1ff",
+   "hash": "sha256-gEiGlMSmQo1yXeAFqHX7jdGZ8cXSkFImSKmIpySq8f8=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/it.xml"
+   ]
+  },
+  {
+   "sha256": "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7",
+   "hash": "sha256-gL9tbNaktgGstkz7goTNxkP8+nXvJq48RuyKpOih+7c=",
+   "urls": [
+    "https://static.crates.io/crates/zvariant/5.15.1/download"
+   ]
+  },
+  {
+   "sha256": "812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd",
+   "hash": "sha256-gSoSvk6telnhjqjwR9CK3QBmtzvGL8FGcGaiRyrgiN0=",
+   "urls": [
+    "https://static.crates.io/crates/zbus_names/4.3.5/download"
+   ]
+  },
+  {
+   "sha256": "818b10e50a5e81a05603f088aba6746584f88a03bb290b1fcf78b792b916de43",
+   "hash": "sha256-gYsQ5QpegaBWA/CIq6Z0ZYT4igO7KQsfz3i3krkW3kM=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/ar.xml"
+   ]
+  },
+  {
+   "sha256": "81eb7aa11a5014b132321e6abc20e2e39fb32ee149890042019f08ecfb0e17ef",
+   "hash": "sha256-get6oRpQFLEyMh5qvCDi45+zLuFJiQBCAZ8I7PsOF+8=",
+   "urls": [
+    "https://static.crates.io/crates/postcard-derive/0.2.3/download"
+   ]
+  },
+  {
+   "sha256": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+   "hash": "sha256-ggCD1DDFKGS/g0Qj/JiMvPYWhdb50ip2WmTj9s/jUhw=",
+   "urls": [
+    "https://static.crates.io/crates/sha2/0.11.3/download"
+   ]
+  },
+  {
+   "sha256": "820de5034133077d2baa31464de0c91e748ae3c659880c2918bf6a55e560a282",
+   "hash": "sha256-gg3lA0EzB30rqjFGTeDJHnSK48ZZiAwpGL9qVeVgooI=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/zh.xml"
+   ]
+  },
+  {
+   "sha256": "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563",
+   "hash": "sha256-guyVXhPuyAbNA45mT9Z7iR7V35DZc7UlzmthRk8OJWM=",
+   "urls": [
+    "https://static.crates.io/crates/aws-lc-sys/0.48.0/download"
+   ]
+  },
+  {
+   "sha256": "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667",
+   "hash": "sha256-gvau6ihrjrTdNDGhvhtZ0pCs4A9b/Y4qFZvCoF4sFmc=",
+   "urls": [
+    "https://static.crates.io/crates/async-trait/0.1.92/download"
+   ]
+  },
+  {
+   "sha256": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
+   "hash": "sha256-hDeotGAe53DODHc0gNIcdg7mL4/WSs+mYsSrcKmE96k=",
+   "urls": [
+    "https://static.crates.io/crates/serde/1.0.230/download"
+   ]
+  },
+  {
+   "sha256": "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5",
+   "hash": "sha256-hKIrXVEgn23oPTegsz0yCsuNqIgj5CqUwHUUBwjwMqU=",
+   "urls": [
+    "https://static.crates.io/crates/arc-swap/1.9.5/download"
+   ]
+  },
+  {
+   "sha256": "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104",
+   "hash": "sha256-hauAOUMzwC/mier5AKtQD70MIhPaQUaH6/mVpl1aYQQ=",
+   "urls": [
+    "https://static.crates.io/crates/image/0.25.10/download"
+   ]
+  },
+  {
+   "sha256": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",
+   "hash": "sha256-hcz/ikgFq6HqpM1K/NSfdVfdLPX9ef/Df4lZRm7/xao=",
+   "urls": [
+    "https://static.crates.io/crates/zeroize/1.9.2/download"
+   ]
+  },
+  {
+   "sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+   "hash": "sha256-hygxtkLRoHmZqWKjUe01uVXqLPyPOGIJHiokCoTxcpc=",
+   "urls": [
+    "https://static.crates.io/crates/syn/2.0.119/download"
+   ]
+  },
+  {
+   "sha256": "87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8",
+   "hash": "sha256-h+C5yDeuzWl39288R9cwiLcVmHH12XncGED2ytteLtg=",
+   "urls": [
+    "https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-layer-shell-unstable-v1.xml"
+   ]
+  },
+  {
+   "sha256": "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5",
+   "hash": "sha256-iSUxdecEq4abBPnbIk04Yw4CEaU4QaeRgd6uCInhafU=",
+   "urls": [
+    "https://static.crates.io/crates/encoding_rs/0.8.44/download"
+   ]
+  },
+  {
+   "sha256": "8932e4c5ad3c6973548bf2f7750b778315012ecd7086617721d23f17b43e5a55",
+   "hash": "sha256-iTLkxa08aXNUi/L3dQt3gxUBLs1whmF3IdI/F7Q+WlU=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_data_structures/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "89e91d0e85b20fd0d66cada5764e57c072812060005b731d4aa9513a11027753",
+   "hash": "sha256-iekdDoWyD9DWbK2ldk5XwHKBIGAAW3MdSqlROhECd1M=",
+   "urls": [
+    "https://static.crates.io/crates/noq/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd",
+   "hash": "sha256-inhS0C/ISJguDBZ+8WOq/5zZHcZAuoXiY8sc5G+uUc0=",
+   "urls": [
+    "https://static.crates.io/crates/semver/1.0.28/download"
+   ]
+  },
+  {
+   "sha256": "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7",
+   "hash": "sha256-iuoreN9rvjj7mNLIFAraZftjoxQkagw4YmFA3SHGn/c=",
+   "urls": [
+    "https://static.crates.io/crates/simple-dns/0.13.1/download"
+   ]
+  },
+  {
+   "sha256": "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc",
+   "hash": "sha256-i0uvk/WNRCV0nKSaUcUOurByxd9plNCP7ZNUHDMUgdw=",
+   "urls": [
+    "https://static.crates.io/crates/itertools/0.15.0/download"
+   ]
+  },
+  {
+   "sha256": "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93",
+   "hash": "sha256-i+nz36r/2uKXKIAHmkkaGou3y+0LjdejR/ZotBUKO5M=",
+   "urls": [
+    "https://static.crates.io/crates/event-listener-strategy/0.5.4/download"
+   ]
+  },
+  {
+   "sha256": "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef",
+   "hash": "sha256-jDuTGZ3wq4dM3wxqlPCg3DQj/kHxyvtiuL17Hesneu8=",
+   "urls": [
+    "https://static.crates.io/crates/winnow/1.0.5/download"
+   ]
+  },
+  {
+   "sha256": "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308",
+   "hash": "sha256-jMy+UFN34J7dY0zAcb5IKHnyosboUDpxaT2jTbqSQwg=",
+   "urls": [
+    "https://static.crates.io/crates/libc/0.2.192/download"
+   ]
+  },
+  {
+   "sha256": "8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b",
+   "hash": "sha256-jSKwQX8YONtaOsCz+Y3+Ofb7c2JKoKJ8a7tQQLnH2ys=",
+   "urls": [
+    "https://static.crates.io/crates/ort-sys/2.0.0-rc.15/download"
+   ]
+  },
+  {
+   "sha256": "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc",
+   "hash": "sha256-jTCby/eoyMmzIHKL/puMScDxd+Jv1b/0dSjbTLffjdw=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-segmentation/1.14.0/download"
+   ]
+  },
+  {
+   "sha256": "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906",
+   "hash": "sha256-jTsWKd4lPHCgUIw4mVctp5yjWf2rJ8eSD/AEBt9BiQY=",
+   "urls": [
+    "https://static.crates.io/crates/serde_repr/0.1.21/download"
+   ]
+  },
+  {
+   "sha256": "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3",
+   "hash": "sha256-jfm24T8tMskbm9cZwA0ZWIN7x97EdNlJUnmMyOae7sM=",
+   "urls": [
+    "https://static.crates.io/crates/tower-service/0.3.3/download"
+   ]
+  },
+  {
+   "sha256": "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4",
+   "hash": "sha256-jh0bEM7VypI6H8uNA+lrjTJoBl1yRUjAIRQV/2rGusQ=",
+   "urls": [
+    "https://static.crates.io/crates/system-configuration-sys/0.6.0/download"
+   ]
+  },
+  {
+   "sha256": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1",
+   "hash": "sha256-jsttoouKNR13O2jVglrDkBfmgHUPmA86GoXNjdKKR8E=",
+   "urls": [
+    "https://static.crates.io/crates/untrusted/0.9.0/download"
+   ]
+  },
+  {
+   "sha256": "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495",
+   "hash": "sha256-jx/pSP8H9L0GwwmE5p9bSJnFFqPvdPNN+Sot8qtTVJU=",
+   "urls": [
+    "https://static.crates.io/crates/byteorder-lite/0.1.0/download"
+   ]
+  },
+  {
+   "sha256": "901588f26a8f1e7a0a8f7ebab60bf311bc9a1d22935e740a1b545c33b020f29f",
+   "hash": "sha256-kBWI8mqPHnoKj366tgvzEbyaHSKTXnQKG1RcM7Ag8p8=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_diagnostics/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02",
+   "hash": "sha256-kBcE7dDf4TfxmHg47k8lnk4GPDE3G9tCP3rjjsb3fwI=",
+   "urls": [
+    "https://static.crates.io/crates/synstructure/0.14.0/download"
+   ]
+  },
+  {
+   "sha256": "903d227cefd905301157fe2f3fac20db905b173ce254586d727d5efee4570909",
+   "hash": "sha256-kD0ifO/ZBTARV/4vP6wg25BbFzziVFhtcn1e/uRXCQk=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/tr.xml"
+   ]
+  },
+  {
+   "sha256": "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3",
+   "hash": "sha256-kTp9KUrQVkdHSRUhBzCf3uPsF9JILRq3D9xhqBxkuaM=",
+   "urls": [
+    "https://static.crates.io/crates/icu_segmenter_data/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77",
+   "hash": "sha256-kmHEwzgysastRGfv77y0i2FkYdsLyF27s5jvgFjXHnc=",
+   "urls": [
+    "https://static.crates.io/crates/tracing/0.1.45/download"
+   ]
+  },
+  {
+   "sha256": "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813",
+   "hash": "sha256-knc1BNWMCT9t4kWa9K8z+qUYwTRR648rVpjtPTbnyBM=",
+   "urls": [
+    "https://static.crates.io/crates/dunce/1.0.5/download"
+   ]
+  },
+  {
+   "sha256": "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e",
+   "hash": "sha256-ktaZ5SIkLmnjADuU7MH5YPOl4BWqfF10huZa0B3ZT14=",
+   "urls": [
+    "https://static.crates.io/crates/futures-core/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347",
+   "hash": "sha256-kuHP7UowOLxaEn41otNg8UXh9LlxtVGiul/Xrt9+E0c=",
+   "urls": [
+    "https://static.crates.io/crates/toml_datetime/0.7.5+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a",
+   "hash": "sha256-kuzYlk+EU3IWmaHtcgN7DbSc4vWlE4SG7om+1vZ83zo=",
+   "urls": [
+    "https://static.crates.io/crates/ref-cast-impl/1.0.27/download"
+   ]
+  },
+  {
+   "sha256": "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a",
+   "hash": "sha256-k4V0UyUOMHe9cf+YtqZepmIaGbsPVZqFJIlVrBLEWho=",
+   "urls": [
+    "https://static.crates.io/crates/parking_lot/0.12.5/download"
+   ]
+  },
+  {
+   "sha256": "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0",
+   "hash": "sha256-k+eCC8CoCgI45lAycxb5KboY1b4FS2R0kKOmoznz58A=",
+   "urls": [
+    "https://static.crates.io/crates/num-bigint/0.5.1/download"
+   ]
+  },
+  {
+   "sha256": "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49",
+   "hash": "sha256-lBQ/N3JRCfksJi7Sz15ZvOdJjAG8wVAte5r+Q5pOn0k=",
+   "urls": [
+    "https://static.crates.io/crates/scopeguard/1.2.0/download"
+   ]
+  },
+  {
+   "sha256": "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a",
+   "hash": "sha256-lK9k8EmGAPtoqsMevpoUhInz8SuYn8Igcr4rgjaOJoo=",
+   "urls": [
+    "https://static.crates.io/crates/hyper-util/0.1.22/download"
+   ]
+  },
+  {
+   "sha256": "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797",
+   "hash": "sha256-lYMuhJrfshGAzLaCapnaFOXSZq5cLmaOFgLPI08VN5c=",
+   "urls": [
+    "https://static.crates.io/crates/bytemuck/1.25.2/download"
+   ]
+  },
+  {
+   "sha256": "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd",
+   "hash": "sha256-lijem4eR2znO2isRm74TE0dwtWwTjsHTr4ENBFwE+b0=",
+   "urls": [
+    "https://static.crates.io/crates/strum/0.28.0/download"
+   ]
+  },
+  {
+   "sha256": "96c2215d16de3a55894583a539e6b151fb45236c3a6da45a18a40af73dc00636",
+   "hash": "sha256-lsIhXRbeOlWJRYOlOeaxUftFI2w6baRaGKQK9z3ABjY=",
+   "urls": [
+    "https://static.crates.io/crates/n0-error/1.0.3/download"
+   ]
+  },
+  {
+   "sha256": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
+   "hash": "sha256-l3S6SnTeX3scFFHtbNUoWjLt21zMuMxlWk5QAJ4GR38=",
+   "urls": [
+    "https://static.crates.io/crates/ryu/1.0.23/download"
+   ]
+  },
+  {
+   "sha256": "97e03ae6247c6cdb499e8f14e98c72b83954d85822b687056e3a21150b438f2b",
+   "hash": "sha256-l+A65iR8bNtJno8U6YxyuDlU2FgitocFbjohFQtDjys=",
+   "urls": [
+    "https://static.crates.io/crates/netlink-proto/0.13.0/download"
+   ]
+  },
+  {
+   "sha256": "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857",
+   "hash": "sha256-mAevDmOMEudTqhtOYBeRvyqPcSdAI8i77sEvwUmVCFc=",
+   "urls": [
+    "https://static.crates.io/crates/regex/1.13.2/download"
+   ]
+  },
+  {
+   "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+   "hash": "sha256-mF5+ybt0XmzmU1tUTYTWzW962L1xHDmJOK6YO5GnZtk=",
+   "urls": [
+    "https://static.crates.io/crates/proc-macro2/1.0.107/download"
+   ]
+  },
+  {
+   "sha256": "9925a4d0a6f32ee14147ecbc92a268e7caf4d763225c7c71241d2bae0ac61d4c",
+   "hash": "sha256-mSWk0KbzLuFBR+y8kqJo58r012MiXHxxJB0rrgrGHUw=",
+   "urls": [
+    "https://static.crates.io/crates/ml-kem/0.3.8/download"
+   ]
+  },
+  {
+   "sha256": "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3",
+   "hash": "sha256-mjHSo/uq6yryNou92QSqjoEtPASh7hDTFx9S1Vbl0KM=",
+   "urls": [
+    "https://static.crates.io/crates/futures/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+   "hash": "sha256-m09ifLGyWRcZOiWeSb2tCPZx+Nlwis/V/gqMFFXYciA=",
+   "urls": [
+    "https://static.crates.io/crates/percent-encoding/2.3.2/download"
+   ]
+  },
+  {
+   "sha256": "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1",
+   "hash": "sha256-nAU06s6y77rNkM/B6SY9a1ipQ0DK+k8MPwkxgf9YJqE=",
+   "urls": [
+    "https://static.crates.io/crates/hyper-rustls/0.27.11/download"
+   ]
+  },
+  {
+   "sha256": "9c0b2bf81da5942ea4a3754b29770ad29a37c37b87de363977814d1c8773cee8",
+   "hash": "sha256-nAsr+B2llC6ko3VLKXcK0po3w3uH3jY5d4FNHIdzzug=",
+   "urls": [
+    "https://static.crates.io/crates/tokio-websockets/0.13.4/download"
+   ]
+  },
+  {
+   "sha256": "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782",
+   "hash": "sha256-nBh+CjaUccVQrwKMulbU9PoqSJrSgVGulaTTQKKot4I=",
+   "urls": [
+    "https://static.crates.io/crates/serde_spanned/1.1.3/download"
+   ]
+  },
+  {
+   "sha256": "9d5207175643fe365c695fd1305b42d6092df342c55a9e9468fed7f65b6ad54f",
+   "hash": "sha256-nVIHF1ZD/jZcaV/RMFtC1gkt80LFWp6UaP7X9ltq1U8=",
+   "urls": [
+    "https://static.crates.io/crates/pxfm/0.2.2/download"
+   ]
+  },
+  {
+   "sha256": "9dfdd1c2274d9aa354115b09dc9a901d6c5576818cdf70d14cae2bdb47df00ab",
+   "hash": "sha256-nf3RwidNmqNUEVsJ3JqQHWxVdoGM33DRTK4r20ffAKs=",
+   "urls": [
+    "https://static.crates.io/crates/compact_str/0.9.1/download"
+   ]
+  },
+  {
+   "sha256": "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109",
+   "hash": "sha256-nhyQZ2mtmciOqlTnKAYO3vCC+ONY/zIDDLfH0xXoEQk=",
+   "urls": [
+    "https://static.crates.io/crates/time-core/0.1.9/download"
+   ]
+  },
+  {
+   "sha256": "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e",
+   "hash": "sha256-np3nLOKtH5DcYvol8PQw74XrSw2PoL5PMDc7xAoh0o4=",
+   "urls": [
+    "https://static.crates.io/crates/deranged/0.5.9/download"
+   ]
+  },
+  {
+   "sha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+   "hash": "sha256-n3w+S+sz+F1Frj46F5IYVwbI4W0EMjjFkzMcx80xO1A=",
+   "urls": [
+    "https://static.crates.io/crates/once_cell/1.21.4/download"
+   ]
+  },
+  {
+   "sha256": "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44",
+   "hash": "sha256-n7llS6g1U4ir643LT8YvURMAhnACr8hYhgRjvdn+DEQ=",
+   "urls": [
+    "https://static.crates.io/crates/futures-macro/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "a019293646229f79954cf7c5d022a13324c84e1b874e8ce030c8e7c0a56e5b0f",
+   "hash": "sha256-oBkpNkYin3mVTPfF0CKhMyTIThuHTozgMMjnwKVuWw8=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_ast_visit/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05",
+   "hash": "sha256-oH3C0IKALReC+qWzyKwlLzpPyJ9R52w/N9wtGluFfAU=",
+   "urls": [
+    "https://static.crates.io/crates/http/1.6.0/download"
+   ]
+  },
+  {
+   "sha256": "a0bb9aed024358d262b9daab20b7aa7ae89b42946e549b52ff92ddfef033d0e1",
+   "hash": "sha256-oLua7QJDWNJiudqrILeqeuibQpRuVJtS/5Ld/vAz0OE=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_span/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10",
+   "hash": "sha256-oYMqzNWkyieVrOTQXRXEA5vhW2LTuVDv+ZdGqZDjzBA=",
+   "urls": [
+    "https://static.crates.io/crates/libloading/0.9.1/download"
+   ]
+  },
+  {
+   "sha256": "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64",
+   "hash": "sha256-ob8Y7bPDFJrHdYSuKwStSQ/5OPms81phKWzxBVCf72Q=",
+   "urls": [
+    "https://static.crates.io/crates/tracing-attributes/0.1.32/download"
+   ]
+  },
+  {
+   "sha256": "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2",
+   "hash": "sha256-oc0rPH1Vne6pJcIcnsdQtw/MsSTXfZ1mvarVR5amG+I=",
+   "urls": [
+    "https://static.crates.io/crates/jobserver/0.1.36/download"
+   ]
+  },
+  {
+   "sha256": "a218aeb90eb919826ed8bddc174941ba45713e03be87ae11f8d0529363c3a2e6",
+   "hash": "sha256-ohiuuQ65GYJu2L3cF0lBukVxPgO+h64R+NBSk2PDouY=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/ko.xml"
+   ]
+  },
+  {
+   "sha256": "a278b77727f4f0e586fc25b04ef6d91a8867b9b190711a82435a07f305f3a090",
+   "hash": "sha256-oni3dyf08OWG/CWwTvbZGohnubGQcRqCQ1oH8wXzoJA=",
+   "urls": [
+    "https://static.crates.io/crates/psychoscript/0.10.3/download"
+   ]
+  },
+  {
+   "sha256": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+   "hash": "sha256-osdU1sM3laHDJHJ0KOWn3ttbBhlfmJC9vLp2DT4kZWM=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-ident/1.0.27/download"
+   ]
+  },
+  {
+   "sha256": "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f",
+   "hash": "sha256-ouuTSbZESzJocuFA6xz158UiFU1p56D/sPuBwGs3VD8=",
+   "urls": [
+    "https://static.crates.io/crates/static_assertions/1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1",
+   "hash": "sha256-o07u3nq0emjaLIaCkyxTL5XwXUgECFRhWxq+oL6z8qE=",
+   "urls": [
+    "https://static.crates.io/crates/thiserror-impl/2.0.24/download"
+   ]
+  },
+  {
+   "sha256": "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b",
+   "hash": "sha256-o9BvCwgrpXwmt5QHNy5XzyoeKBJPeOlHn+gDIs9TQgs=",
+   "urls": [
+    "https://static.crates.io/crates/tokio-stream/0.1.19/download"
+   ]
+  },
+  {
+   "sha256": "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b",
+   "hash": "sha256-pFybN/NT4q99bRm+6a+R+wxG3sDN+S+gFOiC7pFstWs=",
+   "urls": [
+    "https://static.crates.io/crates/smallvec/1.16.7/download"
+   ]
+  },
+  {
+   "sha256": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+   "hash": "sha256-pGiebCKU2B6I3GJhx2i2O8T824Ur5tE1JJixFPYTg7c=",
+   "urls": [
+    "https://static.crates.io/crates/ring/0.17.14/download"
+   ]
+  },
+  {
+   "sha256": "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8",
+   "hash": "sha256-pdRAcJ552I5RrAHEty/Gy3MUAXu32p7v9niqlMEOPqg=",
+   "urls": [
+    "https://static.crates.io/crates/serde_bytes/0.11.19/download"
+   ]
+  },
+  {
+   "sha256": "a6305423e0e7738146434843d1694d621cce767262b2a86910beab705e4493d9",
+   "hash": "sha256-pjBUI+Dnc4FGQ0hD0WlNYhzOdnJisqhpEL6rcF5Ek9k=",
+   "urls": [
+    "https://static.crates.io/crates/pem-rfc7468/1.0.0/download"
+   ]
+  },
+  {
+   "sha256": "a6c2123f4708bbd422630a6dae7c03f678b1ce1f1c99e4c4b3beac69c8174cc9",
+   "hash": "sha256-psISP0cIu9QiYwptrnwD9nixzh8cmeTEs76sacgXTMk=",
+   "urls": [
+    "https://static.crates.io/crates/pin-project/1.2.0/download"
+   ]
+  },
+  {
+   "sha256": "aa680b9ef75ac15843cb39cada6b7fd7f0bb1a8084bd237252bbc79fe1a8a336",
+   "hash": "sha256-qmgLnvdawVhDyznK2mt/1/C7GoCEvSNyUrvHn+GoozY=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/pt.xml"
+   ]
+  },
+  {
+   "sha256": "aaf8c5fa53291fec5f52e179974cc58cd002e45eab0defdbdfb6b36a1809c9ef",
+   "hash": "sha256-qvjF+lMpH+xfUuF5l0zFjNAC5F6rDe/b37azahgJye8=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_allocator/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "ab03c107fafeb3ee9f5925686dbb7a73bc76e3932abb0d2b365cb64b169cf04c",
+   "hash": "sha256-qwPBB/r+s+6fWSVobbt6c7x245Mquw0rNly2Sxac8Ew=",
+   "urls": [
+    "https://static.crates.io/crates/diatomic-waker/0.2.3/download"
+   ]
+  },
+  {
+   "sha256": "ab0fb09314c5b9f360363d7442fd8c0369e77f47bd47e8db9351e2cfd81a079e",
+   "hash": "sha256-qw+wkxTFufNgNj10Qv2MA2nnf0e9R+jbk1Hiz9gaB54=",
+   "urls": [
+    "https://static.crates.io/crates/iroh-base/1.7.0/download"
+   ]
+  },
+  {
+   "sha256": "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e",
+   "hash": "sha256-q1CIJvdKd8qdWrpv8ZtSJYPuPq8ooZOE/z0OWDX6324=",
+   "urls": [
+    "https://static.crates.io/crates/schemars/1.2.3/download"
+   ]
+  },
+  {
+   "sha256": "ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664",
+   "hash": "sha256-q4XuoCcO4XWH7UFWCJ4QueaIDuaIeR1FqQX1sco29mQ=",
+   "urls": [
+    "https://static.crates.io/crates/strum_macros/0.28.0/download"
+   ]
+  },
+  {
+   "sha256": "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a",
+   "hash": "sha256-q8hAwjgVTVj56GsnkiYe395WWhdpbhzaGkSd4nl5gBo=",
+   "urls": [
+    "https://static.crates.io/crates/tinystr/0.8.5/download"
+   ]
+  },
+  {
+   "sha256": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5",
+   "hash": "sha256-rAfN7PmQUdmlI4uA81rzLN66WzNuVdlXsxi1ATfhjaU=",
+   "urls": [
+    "https://static.crates.io/crates/base64/0.23.1/download"
+   ]
+  },
+  {
+   "sha256": "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100",
+   "hash": "sha256-rrYuCVnVob68ll9NFdnit86gAraw9bqM3mzCZzhGcQA=",
+   "urls": [
+    "https://static.crates.io/crates/phf_generator/0.14.0/download"
+   ]
+  },
+  {
+   "sha256": "af090fb0b18517b5692a710e74ff52dcbffe1c18ff5de54e35d8e5f3ba97edd7",
+   "hash": "sha256-rwkPsLGFF7VpKnEOdP9S3L/+HBj/XeVONdjl87qX7dc=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/es.xml"
+   ]
+  },
+  {
+   "sha256": "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0",
+   "hash": "sha256-rzvZ0+Vxwm/M6dAzuH6lqwYbjS/+m3pWddgQ1o8D7fA=",
+   "urls": [
+    "https://static.crates.io/crates/utf8_iter/1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "af724a245fc334274db3f6c0b15189d54d1fb339bc60599407baab6079925b88",
+   "hash": "sha256-r3JKJF/DNCdNs/bAsVGJ1U0fszm8YFmUB7qrYHmSW4g=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/de.xml"
+   ]
+  },
+  {
+   "sha256": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+   "hash": "sha256-r6SJGZ6v+xIReV3xxiNs4a0NQab6RSUK3XPjsCQg8G4=",
+   "urls": [
+    "https://static.crates.io/crates/form_urlencoded/1.2.3/download"
+   ]
+  },
+  {
+   "sha256": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
+   "hash": "sha256-sK58p0o9Hxmx8FBd1Tyb6W2PS1QXVRZ2QSTadCLPuF4=",
+   "urls": [
+    "https://static.crates.io/crates/serde_derive/1.0.230/download"
+   ]
+  },
+  {
+   "sha256": "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4",
+   "hash": "sha256-sfnj1p055IYv/tA+0HGnb5oTuh2RCdNVsPCqaxXjk8Q=",
+   "urls": [
+    "https://static.crates.io/crates/futures-channel/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6",
+   "hash": "sha256-sqbNmuIz5/YrpOk1PoGojff8ilmHuNRFtNkMh5vRVvY=",
+   "urls": [
+    "https://static.crates.io/crates/core-foundation/0.10.1/download"
+   ]
+  },
+  {
+   "sha256": "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8",
+   "hash": "sha256-tjQyLEkkCT/mpuBey+VxfNPGAUk0RV9K6OXPFLoyZKg=",
+   "urls": [
+    "https://static.crates.io/crates/h2/0.4.21/download"
+   ]
+  },
+  {
+   "sha256": "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c",
+   "hash": "sha256-tj+8SlCGDpjnsqp4BN7R21y8Ov+Rk62v9XppMb98S0w=",
+   "urls": [
+    "https://static.crates.io/crates/miniz_oxide/0.9.1/download"
+   ]
+  },
+  {
+   "sha256": "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20",
+   "hash": "sha256-tvXocL5sOzcbd/4O4Lr7hZ+klktEBMJ94dOABDxN2iA=",
+   "urls": [
+    "https://static.crates.io/crates/typenum/1.20.1/download"
+   ]
+  },
+  {
+   "sha256": "b75a19a7a740b25bc7944bdee6172368f988763b744e3d4dfe753f6b4ece40cc",
+   "hash": "sha256-t1oZp6dAslvHlEve5hcjaPmIdjt0Tj1N/nU/a07OQMw=",
+   "urls": [
+    "https://static.crates.io/crates/signal-hook-mio/0.2.5/download"
+   ]
+  },
+  {
+   "sha256": "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d",
+   "hash": "sha256-t/S8d1xz2aAs3ov3suxMnRJ0Pt9gkAbH+swjmYQEzR0=",
+   "urls": [
+    "https://static.crates.io/crates/security-framework/3.7.0/download"
+   ]
+  },
+  {
+   "sha256": "b98f29af82d02b163fe50161388350e743bb3107cc8e8c2f7314cb505faddfcf",
+   "hash": "sha256-uY8pr4LQKxY/5QFhOINQ50O7MQfMjowvcxTLUF+t388=",
+   "urls": [
+    "https://static.crates.io/crates/icu_properties_data/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39",
+   "hash": "sha256-ueA4S2GVhWbpJtxQZgMh0SFZAl52fBjgQ9rya3AQTDk=",
+   "urls": [
+    "https://static.crates.io/crates/ident_case/1.0.1/download"
+   ]
+  },
+  {
+   "sha256": "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21",
+   "hash": "sha256-uqyhxLI3CSWW9k1XHp22zkEJxO+XQuJ1kPFwlZRGHyE=",
+   "urls": [
+    "https://static.crates.io/crates/ctr/0.10.1/download"
+   ]
+  },
+  {
+   "sha256": "bab01a5201f728edcdbd7cd33120f0e71367d34025074396b836f8a76080c33a",
+   "hash": "sha256-urAaUgH3KO3NvXzTMSDw5xNn00AlB0OWuDb4p2CAwzo=",
+   "urls": [
+    "https://static.crates.io/crates/n0-dns-resolver/0.1.2/download"
+   ]
+  },
+  {
+   "sha256": "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3",
+   "hash": "sha256-utApQ2GjILaUoyhGDcc63VbDBhUPXLa/r8RERhIACKM=",
+   "urls": [
+    "https://static.crates.io/crates/zvariant_utils/4.2.0/download"
+   ]
+  },
+  {
+   "sha256": "bb749c29d5eec277b9d87fa91883d43b3c11057adf8c4c6e1a257943ecbcdf9b",
+   "hash": "sha256-u3ScKdXuwne52H+pGIPUOzwRBXrfjExuGiV5Q+y835s=",
+   "urls": [
+    "https://static.crates.io/crates/backon/1.7.1/download"
+   ]
+  },
+  {
+   "sha256": "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d",
+   "hash": "sha256-u/oVs93f7lCg//E2l0s+G95VVgS6Rjg0p+t962QXcF0=",
+   "urls": [
+    "https://static.crates.io/crates/sha1_smol/1.0.1/download"
+   ]
+  },
+  {
+   "sha256": "bc5ac049e885e553878688ca583184cc2b8de02177914328f59616e59ffc224f",
+   "hash": "sha256-vFrASeiF5VOHhojKWDGEzCuN4CF3kUMo9ZYW5Z/8Ik8=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_ast/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759",
+   "hash": "sha256-vJutAsJjgnJLLSaSxvF5KF5LVO7s15aPUqUAWcPBF1k=",
+   "urls": [
+    "https://static.crates.io/crates/sha3/0.12.0/download"
+   ]
+  },
+  {
+   "sha256": "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038",
+   "hash": "sha256-vdWMPJPD0njKg1UZKSRFy0sNTcWcz9986tqrP4rrQDg=",
+   "urls": [
+    "https://static.crates.io/crates/slotmap/1.1.1/download"
+   ]
+  },
+  {
+   "sha256": "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89",
+   "hash": "sha256-vdq1Syi4osLItcl2paMls/FmkQz1sPZPCkFekxcHKok=",
+   "urls": [
+    "https://static.crates.io/crates/hybrid-array/0.4.16/download"
+   ]
+  },
+  {
+   "sha256": "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a",
+   "hash": "sha256-vpXUqIQ1iiGhmWiTI8Kekla0obMV4i8YPRVUIgQdOpo=",
+   "urls": [
+    "https://static.crates.io/crates/const-oid/0.10.3/download"
+   ]
+  },
+  {
+   "sha256": "c0a2a54dbcfb826da78eaf41d7d741108bac31a685755cc1d849b6d89cc40c70",
+   "hash": "sha256-wKKlTbz7gm2njq9B19dBEIusMaaFdVzB2Em22JzEDHA=",
+   "urls": [
+    "https://static.crates.io/crates/genai/0.7.7/download"
+   ]
+  },
+  {
+   "sha256": "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678",
+   "hash": "sha256-wPeKAikqdKiKxzYBmrli7OC8OA4/l3v3LjdsXXj/Bng=",
+   "urls": [
+    "https://static.crates.io/crates/cmake/0.1.58/download"
+   ]
+  },
+  {
+   "sha256": "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6",
+   "hash": "sha256-whMAyyqDcEUSjC1Mc5VenoUSitCNeJwbQcJO4bEW2NY=",
+   "urls": [
+    "https://static.crates.io/crates/thiserror/2.0.24/download"
+   ]
+  },
+  {
+   "sha256": "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a",
+   "hash": "sha256-w3Q92/R3ONkpzRri4ZnUDQFil53+Ma74rmRtK/AL+Xo=",
+   "urls": [
+    "https://static.crates.io/crates/zerovec-derive/0.11.7/download"
+   ]
+  },
+  {
+   "sha256": "c396ab437b035a3a853cb605424c527a62400ce0388cdd6391c2167b3e1e54b4",
+   "hash": "sha256-w5arQ3sDWjqFPLYFQkxSemJADOA4jN1jkcIWez4eVLQ=",
+   "urls": [
+    "https://static.crates.io/crates/module-lattice/0.2.7/download"
+   ]
+  },
+  {
+   "sha256": "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7",
+   "hash": "sha256-w8OeSVqJVi83FkehZiZqxeLl4XNKmWHtv0EiLqsml9c=",
+   "urls": [
+    "https://static.crates.io/crates/rand/0.10.5/download"
+   ]
+  },
+  {
+   "sha256": "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191",
+   "hash": "sha256-xDvHLeKvTM+QVFI/KfkKXVNYx/pVsQy+2S3iIIunEZE=",
+   "urls": [
+    "https://static.crates.io/crates/moxcms/0.8.2/download"
+   ]
+  },
+  {
+   "sha256": "c448ca664753487e107221c172cb54ac55b500d6a8d7d126507a837f626c1f26",
+   "hash": "sha256-xEjKZkdTSH4QciHBcstUrFW1ANao19EmUHqDf2JsHyY=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_index/5.0.1/download"
+   ]
+  },
+  {
+   "sha256": "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead",
+   "hash": "sha256-xU4DqVF4PosydRXbPyov0OO+02KpawZvNBzmbtSbTq0=",
+   "urls": [
+    "https://static.crates.io/crates/data-encoding-macro-internal/0.1.19/download"
+   ]
+  },
+  {
+   "sha256": "c61b34d4fb57e1f91ed099708e09b7450960d34d3a706ee84be55f821da27021",
+   "hash": "sha256-xhs01PtX4fke0Jlwjgm3RQlg0006cG7oS+Vfgh2icCE=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_semantic/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8",
+   "hash": "sha256-xiMt03fcxkeZlUy9Opu4gunNwTCMzYexwJjx+y6vgqg=",
+   "urls": [
+    "https://static.crates.io/crates/displaydoc/0.2.7/download"
+   ]
+  },
+  {
+   "sha256": "c6a127ecbb3c4632e1525380e04c0c3fcf8dcb44d32a79ea290d8a36906edcd8",
+   "hash": "sha256-xqEn7Ls8RjLhUlOA4EwMP8+Ny0TTKnnqKQ2KNpBu3Ng=",
+   "urls": [
+    "https://static.crates.io/crates/data-encoding-macro/0.1.21/download"
+   ]
+  },
+  {
+   "sha256": "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89",
+   "hash": "sha256-xv2QJ+LZMZvmNJ/r0dtOjQKqVEkhIAybd3cgrDSjqok=",
+   "urls": [
+    "https://static.crates.io/crates/phf_shared/0.14.0/download"
+   ]
+  },
+  {
+   "sha256": "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99",
+   "hash": "sha256-xxMSJV/cU2S/9+7ArfaBRrxOcquoUHUmGvQNI0wRvpk=",
+   "urls": [
+    "https://static.crates.io/crates/igd-next/0.18.0/download"
+   ]
+  },
+  {
+   "sha256": "c85fe16e0f852ba1b1085f08efec7b9d611ecaba1851ca6fecb7f91b09631714",
+   "hash": "sha256-yF/hbg+FK6GxCF8I7+x7nWEeyroYUcpv7Lf5GwljFxQ=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_regular_expression/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "c86d28c1ad8aadc2e087d230ac3dab36bd974798782d24d8583dfb6ad9ff99a0",
+   "hash": "sha256-yG0owa2KrcLgh9IwrD2rNr2XR5h4LSTYWD37atn/maA=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/hi.xml"
+   ]
+  },
+  {
+   "sha256": "c87e960f4dca2788eeb86bbdde8dd246be8948790b7618d656e68f9b720a86e8",
+   "hash": "sha256-yH6WD03KJ4juuGu93o3SRr6JSHkLdhjWVuaPm3IKhug=",
+   "urls": [
+    "https://static.crates.io/crates/spez/0.1.2/download"
+   ]
+  },
+  {
+   "sha256": "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba",
+   "hash": "sha256-yYJkL6noYGBWgo7pqFBXNyMBELsQmRU8ee/oZcWdEro=",
+   "urls": [
+    "https://static.crates.io/crates/aho-corasick/1.1.5/download"
+   ]
+  },
+  {
+   "sha256": "c99d38e00b420df49e940fe0826e667c3dad82ac68eb4c2bbf754c1c14a83a10",
+   "hash": "sha256-yZ044AtCDfSelA/ggm5mfD2tgqxo60wrv3VMHBSoOhA=",
+   "urls": [
+    "https://static.crates.io/crates/netlink-sys/0.9.0/download"
+   ]
+  },
+  {
+   "sha256": "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db",
+   "hash": "sha256-ycwmeMLN1WnvghXir9eVStoq4gtP3Sxf5hOaOwLRBds=",
+   "urls": [
+    "https://static.crates.io/crates/tokio-rustls/0.26.6/download"
+   ]
+  },
+  {
+   "sha256": "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c",
+   "hash": "sha256-yiqPKRPuZfYPrNalkFYTr6pEhJegIwzEHOAi2TKQvCw=",
+   "urls": [
+    "https://static.crates.io/crates/http-body/1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557",
+   "hash": "sha256-ynGEcYdpkgWfJR4zqvwzQ0atoIBCt2Yd0f4xOpvO1Vc=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-width/0.2.3/download"
+   ]
+  },
+  {
+   "sha256": "ca945a9c7463ad3085da59b5dc4f8faf4dff6f3e7d835fa7ef08a3b36926512d",
+   "hash": "sha256-ypRanHRjrTCF2lm13E+Pr03/bz59g1+n7wijs2kmUS0=",
+   "urls": [
+    "https://static.crates.io/crates/value-ext/0.1.5/download"
+   ]
+  },
+  {
+   "sha256": "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4",
+   "hash": "sha256-yrzGVAhoYfnhvFEVJY3mLvksebIPRhWhsMxXxOggJ9Q=",
+   "urls": [
+    "https://static.crates.io/crates/num_threads/0.1.8/download"
+   ]
+  },
+  {
+   "sha256": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714",
+   "hash": "sha256-y2g3PA1mIO+BBehV53ReGLDQDTvbB/tTLkNCRM25pxQ=",
+   "urls": [
+    "https://static.crates.io/crates/idna_adapter/1.2.2/download"
+   ]
+  },
+  {
+   "sha256": "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a",
+   "hash": "sha256-y6ioau4U/IzGwgivYIVLPUq3GFqaNpoSxkj6onFv9Co=",
+   "urls": [
+    "https://static.crates.io/crates/zerocopy/0.8.66/download"
+   ]
+  },
+  {
+   "sha256": "cbb175c433c8e28a809d1f5773a2ae96e68c0ce40db865cbab1020bf33ae479c",
+   "hash": "sha256-y7F1xDPI4oqAnR9Xc6KuluaMDOQNuGXLqxAgvzOuR5w=",
+   "urls": [
+    "https://static.crates.io/crates/ratatui-core/0.1.2/download"
+   ]
+  },
+  {
+   "sha256": "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd",
+   "hash": "sha256-zUF949HQFfw7/SsepG38e6ty74bxzHzJx45yizSm0f0=",
+   "urls": [
+    "https://static.crates.io/crates/futures-task/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134",
+   "hash": "sha256-zbh7lexQ3fpECBbSJ6F7LMvdqWOjFqcn/aD8QzT30TQ=",
+   "urls": [
+    "https://static.crates.io/crates/time/0.3.55/download"
+   ]
+  },
+  {
+   "sha256": "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5",
+   "hash": "sha256-zeudhwUWABRC42TFIg01dNLajcdlVUtKYXIw0z+ljvU=",
+   "urls": [
+    "https://static.crates.io/crates/block2/0.6.2/download"
+   ]
+  },
+  {
+   "sha256": "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453",
+   "hash": "sha256-zm5Mlh1s1smobbQYOHQl6L3q8Fs8i8FBHm3KTCUvFFM=",
+   "urls": [
+    "https://static.crates.io/crates/crypto-common/0.2.2/download"
+   ]
+  },
+  {
+   "sha256": "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5",
+   "hash": "sha256-zsRvcRYRzMNPLnOyyKGueF3Jk8hEZ6N0x/n3DMMKz7U=",
+   "urls": [
+    "https://static.crates.io/crates/siphasher/1.0.6/download"
+   ]
+  },
+  {
+   "sha256": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f",
+   "hash": "sha256-z1RxWlc7mayA3wvCBtoCK81ELJdJUse5cgBpNwhS4h8=",
+   "urls": [
+    "https://static.crates.io/crates/rustversion/1.0.23/download"
+   ]
+  },
+  {
+   "sha256": "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863",
+   "hash": "sha256-z5KEXnn8Li3val2CjwgB4poviswDe+zFqwhZXH1emGM=",
+   "urls": [
+    "https://static.crates.io/crates/toml/0.9.12+spec-1.1.0/download"
+   ]
+  },
+  {
+   "sha256": "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92",
+   "hash": "sha256-z8s6Iu9G6FtF3m7n550GMxnrtllPqvzxwiXqkqtum5I=",
+   "urls": [
+    "https://static.crates.io/crates/rustc_version/0.4.1/download"
+   ]
+  },
+  {
+   "sha256": "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f",
+   "hash": "sha256-z/FafIZLvsd9lYbKaCK8fDab3xnpJDE0pisLUc4msx8=",
+   "urls": [
+    "https://static.crates.io/crates/serde_with_macros/3.25.0/download"
+   ]
+  },
+  {
+   "sha256": "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555",
+   "hash": "sha256-0IgeoYGx33P/d/+q+cdUTswR6C+6m18nsmKjxzozJVU=",
+   "urls": [
+    "https://static.crates.io/crates/dyn-clone/1.0.20/download"
+   ]
+  },
+  {
+   "sha256": "d3d25b0e0b648a86960ac23b7ad4abb9717601dec6f66c165f5b037f3f03065f",
+   "hash": "sha256-09JbDgtkioaWCsI7etSruXF2Ad7G9mwWX1sDfz8DBl8=",
+   "urls": [
+    "https://static.crates.io/crates/mac-addr/0.3.0/download"
+   ]
+  },
+  {
+   "sha256": "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61",
+   "hash": "sha256-1LiohoVFXtKaIVQqM6vZy2UQtrEpq62r3O8PTFW8j2E=",
+   "urls": [
+    "https://static.crates.io/crates/document-features/0.2.12/download"
+   ]
+  },
+  {
+   "sha256": "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba",
+   "hash": "sha256-1OKhuXe0Lui1OipK29EYNDHEk/HRlgt8zYk+LwuUB7o=",
+   "urls": [
+    "https://static.crates.io/crates/lru/0.19.2/download"
+   ]
+  },
+  {
+   "sha256": "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1",
+   "hash": "sha256-1YSPWp6BF8+U8vkPqsJKh/+BYA/4YowePeqrVy52v6E=",
+   "urls": [
+    "https://static.crates.io/crates/mime/0.3.18/download"
+   ]
+  },
+  {
+   "sha256": "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134",
+   "hash": "sha256-11Hp5JFWsCtE+cGBW8uUuYTNzEOW7MMlIcc5RSgIsTQ=",
+   "urls": [
+    "https://static.crates.io/crates/derive_more/2.1.1/download"
+   ]
+  },
+  {
+   "sha256": "d7d8a75eaf6557bb84a65ace8609883db44a29951042ada9b393151532e41fcb",
+   "hash": "sha256-19inXq9lV7uEplrOhgmIPbRKKZUQQq2ps5MVFTLkH8s=",
+   "urls": [
+    "https://static.crates.io/crates/xmltree/0.10.3/download"
+   ]
+  },
+  {
+   "sha256": "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661",
+   "hash": "sha256-2D65vG2OXPVo56EQHWDuBege1Q6hBgJvPRje6wRtdmE=",
+   "urls": [
+    "https://static.crates.io/crates/potential_utf/0.1.6/download"
+   ]
+  },
+  {
+   "sha256": "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2",
+   "hash": "sha256-2IGhbPRCaqWEl50wvYLLM0KQJ+QhIrFpdT1u8Qhe1uI=",
+   "urls": [
+    "https://static.crates.io/crates/signal-hook/0.3.18/download"
+   ]
+  },
+  {
+   "sha256": "d8b9f2e4c67f833b660cdb0a3523065869fb35570177239812ed4c905aeff87b",
+   "hash": "sha256-2Lny5MZ/gztmDNsKNSMGWGn7NVcBdyOYEu1MkFrv+Hs=",
+   "urls": [
+    "https://static.crates.io/crates/crossterm/0.29.0/download"
+   ]
+  },
+  {
+   "sha256": "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6",
+   "hash": "sha256-2QIEbmoooeTDyrlyWKDOEemUkD8Bwtl6lEegs9+F9PY=",
+   "urls": [
+    "https://static.crates.io/crates/regex-syntax/0.8.12/download"
+   ]
+  },
+  {
+   "sha256": "da2442474a9404698c42509b8967f437249dbc7b50493e83020333d3943ec0ae",
+   "hash": "sha256-2iRCR0qUBGmMQlCbiWf0NySdvHtQST6DAgMz05Q+wK4=",
+   "urls": [
+    "https://static.crates.io/crates/papaya/0.2.5/download"
+   ]
+  },
+  {
+   "sha256": "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223",
+   "hash": "sha256-2nxizq4gfdN+pbhF2moGlseZ+F6X2hq1t5EL48HIAiM=",
+   "urls": [
+    "https://static.crates.io/crates/fastrand/2.5.0/download"
+   ]
+  },
+  {
+   "sha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+   "hash": "sha256-3rwH14VLWN/J6bdcHtgz28j6floUWPwMfjPSF1Z+ucw=",
+   "urls": [
+    "https://static.crates.io/crates/serde_json/1.0.157/download"
+   ]
+  },
+  {
+   "sha256": "dec551ab6e7578819132c713a93c022a05d60159dc86e7a7050223577484c55a",
+   "hash": "sha256-3sVRq251eIGRMscTqTwCKgXWAVnchuenBQIjV3SExVo=",
+   "urls": [
+    "https://static.crates.io/crates/castaway/0.2.4/download"
+   ]
+  },
+  {
+   "sha256": "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945",
+   "hash": "sha256-33nZeSdoLS/YrbKWgtEUCzQ75KwPCP1ot3ZdnAWdOUU=",
+   "urls": [
+    "https://static.crates.io/crates/winnow/0.7.15/download"
+   ]
+  },
+  {
+   "sha256": "dfdd7caa900436d8f13b2346fe10257e0c05c1f1f9e351f4f5d57c03bd5f45da",
+   "hash": "sha256-3918qpAENtjxOyNG/hAlfgwFwfH541H09dV8A71fRdo=",
+   "urls": [
+    "https://static.crates.io/crates/identity-hash/0.1.0/download"
+   ]
+  },
+  {
+   "sha256": "e136dab0f56d67ae1e8e4de75f84e271b6b2ccf0cdbed1be79936783247c1590",
+   "hash": "sha256-4TbasPVtZ64ejk3nX4TicbayzPDNvtG+eZNngyR8FZA=",
+   "urls": [
+    "https://static.crates.io/crates/iroh-metrics/1.0.3/download"
+   ]
+  },
+  {
+   "sha256": "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69",
+   "hash": "sha256-4cOpIJT6fWGqEkZFhE+strVU38eXE20PX9H4kOK//Gk=",
+   "urls": [
+    "https://static.crates.io/crates/schemars_derive/1.2.3/download"
+   ]
+  },
+  {
+   "sha256": "e2ab99dfb861450e68853d34ae665243a88b8c493d01ba957321a1e9b2312bbe",
+   "hash": "sha256-4quZ37hhRQ5ohT00rmZSQ6iLjEk9AbqVcyGh6bIxK74=",
+   "urls": [
+    "https://static.crates.io/crates/n0-future/0.3.2/download"
+   ]
+  },
+  {
+   "sha256": "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776",
+   "hash": "sha256-411uePTOu5DlHVQ9uP5BUohR1t7u9u8h69S/3B54R3Y=",
+   "urls": [
+    "https://static.crates.io/crates/errno/0.3.15/download"
+   ]
+  },
+  {
+   "sha256": "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5",
+   "hash": "sha256-46B2Coh8FII/yloclwsB1HwyjGlsDGSCnR31Do+FP9U=",
+   "urls": [
+    "https://static.crates.io/crates/rustls-webpki/0.103.17/download"
+   ]
+  },
+  {
+   "sha256": "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e",
+   "hash": "sha256-46n+NOPnpQMWBgNR83GHo/VGvOlUlhVnVLYBpfpxt24=",
+   "urls": [
+    "https://static.crates.io/crates/simdutf8/0.1.5/download"
+   ]
+  },
+  {
+   "sha256": "e3e277344dc7e07c1e91ed254bf5cbc944feb2ab523caa9a7067de21ac6a0c18",
+   "hash": "sha256-4+J3NE3H4Hweke0lS/XLyUT+sqtSPKqacGfeIaxqDBg=",
+   "urls": [
+    "https://static.crates.io/crates/netwatch/0.20.3/download"
+   ]
+  },
+  {
+   "sha256": "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b",
+   "hash": "sha256-5CGrrdQaQiUnVQTqTWVmkjQYt/BVBvvJwP6GunOWEUs=",
+   "urls": [
+    "https://static.crates.io/crates/try-lock/0.2.5/download"
+   ]
+  },
+  {
+   "sha256": "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7",
+   "hash": "sha256-5FD5su0d/zPJTBJYmoczholGe5xPXYpXEL0JqEfSyKc=",
+   "urls": [
+    "https://static.crates.io/crates/xml-rs/0.8.29/download"
+   ]
+  },
+  {
+   "sha256": "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b",
+   "hash": "sha256-5GTPRRupbr/G+bZULxfui4lW4z8eQNlpBiTlnXp/iks=",
+   "urls": [
+    "https://static.crates.io/crates/tokio-util/0.7.20/download"
+   ]
+  },
+  {
+   "sha256": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
+   "hash": "sha256-5ednQuUpQVPU3eEgfb7Fvdge72+r3A0hGLq62r/YWKo=",
+   "urls": [
+    "https://static.crates.io/crates/rustix/1.1.6/download"
+   ]
+  },
+  {
+   "sha256": "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f",
+   "hash": "sha256-5nun6bK1ZEbx1Bmx2AeQYnj/oaZYqKXYo53LH1p4YU8=",
+   "urls": [
+    "https://static.crates.io/crates/proc-macro-crate/3.5.0/download"
+   ]
+  },
+  {
+   "sha256": "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34",
+   "hash": "sha256-6GiJg6XSkc0iIODygjqnsposIhrnBmtYFUCOo6OAijQ=",
+   "urls": [
+    "https://static.crates.io/crates/signal-hook-registry/1.4.9/download"
+   ]
+  },
+  {
+   "sha256": "e8e2fb0f499abb4d162f2bedad68f5ef91a1682b5a03596ddb67efd37768d100",
+   "hash": "sha256-6OL7D0mau00WLyvtrWj175GhaCtaA1lt22fv03do0QA=",
+   "urls": [
+    "https://static.crates.io/crates/smawk/0.3.3/download"
+   ]
+  },
+  {
+   "sha256": "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df",
+   "hash": "sha256-65WIKh4URixprqmYS7JhKTzP5gIu+N4O2hi9WvsAUt8=",
+   "urls": [
+    "https://static.crates.io/crates/rand_pcg/0.10.3/download"
+   ]
+  },
+  {
+   "sha256": "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853",
+   "hash": "sha256-68HATHFRDH9wK1K3w1BzTJ/xKVxGSgMzWwC7hPxU+FM=",
+   "urls": [
+    "https://static.crates.io/crates/unicode-xid/0.2.6/download"
+   ]
+  },
+  {
+   "sha256": "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4",
+   "hash": "sha256-6+XvY1EVlfE0Ti1c+mNtlzKSrcDuwfCtRfrp8IUasdQ=",
+   "urls": [
+    "https://static.crates.io/crates/tower/0.5.3/download"
+   ]
+  },
+  {
+   "sha256": "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b",
+   "hash": "sha256-7EzdDdkQr+hot+9HcifY1Ti0azB1Axr+6KnyrLCi7Qs=",
+   "urls": [
+    "https://static.crates.io/crates/want/0.3.2/download"
+   ]
+  },
+  {
+   "sha256": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71",
+   "hash": "sha256-7I694ts2gejJmAzCeCIDDmh1JpDd+pRz5zmutNvebXE=",
+   "urls": [
+    "https://static.crates.io/crates/yoke-derive/0.8.4/download"
+   ]
+  },
+  {
+   "sha256": "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e",
+   "hash": "sha256-7LIahY572+d90bxKczdDRYqhJk0m8SfufeKXxX3irx4=",
+   "urls": [
+    "https://static.crates.io/crates/tokio/1.55.0/download"
+   ]
+  },
+  {
+   "sha256": "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec",
+   "hash": "sha256-7Rf1kBtmMLmTygA970Py+O9AFPwTsEe1eq1hf/Mrwuw=",
+   "urls": [
+    "https://static.crates.io/crates/darling/0.24.1/download"
+   ]
+  },
+  {
+   "sha256": "eeaf08a13de400bc215877b5bdc088f241b12eb42f0a548d3390dc1c56bb7071",
+   "hash": "sha256-7q8IoT3kALwhWHe1vcCI8kGxLrQvClSNM5DcHFa7cHE=",
+   "urls": [
+    "https://static.crates.io/crates/proc-macro-utils/0.10.0/download"
+   ]
+  },
+  {
+   "sha256": "eeec2511a6552995f294ed113fe977f8fdc66df34410ed0463380d14ad0376a6",
+   "hash": "sha256-7uwlEaZVKZXylO0RP+l3+P3GbfNEEO0EYzgNFK0DdqY=",
+   "urls": [
+    "https://raw.githubusercontent.com/unicode-org/cldr/release-49/common/annotations/pl.xml"
+   ]
+  },
+  {
+   "sha256": "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33",
+   "hash": "sha256-7yWrvNdPsmCUU+tpW9L4YNOJ5Ff2fcF8r8i4y8idDDM=",
+   "urls": [
+    "https://static.crates.io/crates/objc2-encode/4.1.0/download"
+   ]
+  },
+  {
+   "sha256": "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d",
+   "hash": "sha256-7yZyRWuhy1S16uwTbmMTWzx0lfuTjlOyimLmM0ltSG0=",
+   "urls": [
+    "https://static.crates.io/crates/zvariant_derive/5.15.1/download"
+   ]
+  },
+  {
+   "sha256": "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5",
+   "hash": "sha256-75rBiEdHTmOONwK3bGXU65NChHGnR3jvDxvnEXF/ibU=",
+   "urls": [
+    "https://static.crates.io/crates/lru/0.18.5/download"
+   ]
+  },
+  {
+   "sha256": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+   "hash": "sha256-8AzSQHu0LA7xe+iNTPAg9czv/RIWZbrJuLlJOjabOxo=",
+   "urls": [
+    "https://static.crates.io/crates/url/2.5.9/download"
+   ]
+  },
+  {
+   "sha256": "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527",
+   "hash": "sha256-8HnoOiiHh7zRSmrqhM7lyHpnxaPmYMMPVXo9JHYbNSc=",
+   "urls": [
+    "https://static.crates.io/crates/cfg_aliases/0.2.2/download"
+   ]
+  },
+  {
+   "sha256": "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd",
+   "hash": "sha256-8Pox1jHysssqVE0KoyHOhHqUdk1wHKK+zEEROLk9Sc0=",
+   "urls": [
+    "https://static.crates.io/crates/polyval/0.7.3/download"
+   ]
+  },
+  {
+   "sha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+   "hash": "sha256-8SDI1QIbNKvS8v/X7pZofLzWxUo+aNhrYWn0pc1ID/4=",
+   "urls": [
+    "https://static.crates.io/crates/pin-project-lite/0.2.19/download"
+   ]
+  },
+  {
+   "sha256": "f1704b073316272a6785b70599f91f73b49022c2e290b065591ee6b9109ed8c7",
+   "hash": "sha256-8XBLBzMWJypnhbcFmfkfc7SQIsLikLBlWR7muRCe2Mc=",
+   "urls": [
+    "https://static.crates.io/crates/manyhow/0.14.1/download"
+   ]
+  },
+  {
+   "sha256": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2",
+   "hash": "sha256-8d1tu1hBk3lAeBhm+hKBof9707+CcJFECHn5mUmD1cI=",
+   "urls": [
+    "https://static.crates.io/crates/digest/0.11.3/download"
+   ]
+  },
+  {
+   "sha256": "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba",
+   "hash": "sha256-841WUsFv3lFbsezvRQqw9qIZ1hmnJ0l2Mk1eN399zro=",
+   "urls": [
+    "https://static.crates.io/crates/parking/2.2.1/download"
+   ]
+  },
+  {
+   "sha256": "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3",
+   "hash": "sha256-9GiC4XmZxsxZCvWSKQQyvjvOBCjLDV+LZxXk3Hs4PrM=",
+   "urls": [
+    "https://static.crates.io/crates/curve25519-dalek-derive/0.1.1/download"
+   ]
+  },
+  {
+   "sha256": "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96",
+   "hash": "sha256-9Jh73BJ1M4LgvsSmXFBzj/qryZi5zdH5UvtfObAEipY=",
+   "urls": [
+    "https://static.crates.io/crates/universal-hash/0.6.1/download"
+   ]
+  },
+  {
+   "sha256": "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40",
+   "hash": "sha256-9Yonmc/poWcMfqjtvVLvjtuTyzen+DvzG6njXZ2uakA=",
+   "urls": [
+    "https://static.crates.io/crates/zerovec/0.11.9/download"
+   ]
+  },
+  {
+   "sha256": "f5d2d03a8549713c9017d647eeb25c7e472c3fdb5ee35da3c2060c1b604b8ae8",
+   "hash": "sha256-9dLQOoVJcTyQF9ZH7rJcfkcsP9te412jwgYMG2BLiug=",
+   "urls": [
+    "https://static.crates.io/crates/netdev/0.48.1/download"
+   ]
+  },
+  {
+   "sha256": "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548",
+   "hash": "sha256-9rRk+8dOFJo5JDaxfVI/dp4FfLaHf2pcRhi8bxGABUg=",
+   "urls": [
+    "https://static.crates.io/crates/pkg-config/0.3.34/download"
+   ]
+  },
+  {
+   "sha256": "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a",
+   "hash": "sha256-91tGg/bH9FJI1NZAVqJCmMYoHgmTNW19G0oali7xDUo=",
+   "urls": [
+    "https://static.crates.io/crates/zerofrom-derive/0.1.8/download"
+   ]
+  },
+  {
+   "sha256": "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312",
+   "hash": "sha256-93AtPU6Gwl2F2VEWX0bDyoiNYDpj7XMCaL7GL2DWcxI=",
+   "urls": [
+    "https://static.crates.io/crates/tokio/1.54.2/download"
+   ]
+  },
+  {
+   "sha256": "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e",
+   "hash": "sha256-98RPjmcsAP5TCPojX4IctBmEFOHHeTXBq2lI0/14VQ4=",
+   "urls": [
+    "https://static.crates.io/crates/mime_guess/2.0.5/download"
+   ]
+  },
+  {
+   "sha256": "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd",
+   "hash": "sha256-+FITfM4DXWpN9nzM5QX/az6f06EOPlKyTcceZQuxqb0=",
+   "urls": [
+    "https://static.crates.io/crates/serde_derive_internals/0.30.0/download"
+   ]
+  },
+  {
+   "sha256": "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94",
+   "hash": "sha256-+JvKO5bOs8/LRXJ5BAL5d0QicNJSuahQTrwlh2DFX5Q=",
+   "urls": [
+    "https://static.crates.io/crates/zerocopy-derive/0.8.66/download"
+   ]
+  },
+  {
+   "sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+   "hash": "sha256-+PrdWchV7yCA3s3vj/Fh62ZhuGkzydguW6KdxgKlWro=",
+   "urls": [
+    "https://static.crates.io/crates/shlex/2.0.1/download"
+   ]
+  },
+  {
+   "sha256": "f938fc0d88fbe2c8d6f0e1ba96ba1165d89ff698e98468cd019d92cff2ecd367",
+   "hash": "sha256-+Tj8DYj74sjW8OG6lroRZdif9pjphGjNAZ2Sz/Ls02c=",
+   "urls": [
+    "https://static.crates.io/crates/compression-codecs/0.4.49/download"
+   ]
+  },
+  {
+   "sha256": "fb36e1df5e540ebd898865ed79ffd8d8f9e06310521dc0d8e5b9cc4567fc6739",
+   "hash": "sha256-+zbh315UDr2JiGXtef/Y2PngYxBSHcDY5bnMRWf8Zzk=",
+   "urls": [
+    "https://static.crates.io/crates/oxc_ast_macros/0.159.0/download"
+   ]
+  },
+  {
+   "sha256": "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1",
+   "hash": "sha256-/A/DbXRA0BW0VGi6CKIegOBW670BTGEcYpi7dQPgS9E=",
+   "urls": [
+    "https://static.crates.io/crates/aes/0.9.4/download"
+   ]
+  },
+  {
+   "sha256": "fc96128f24bfc91dd8b688b86038d5d1807b8105cce0a7291ca16e0d755885a5",
+   "hash": "sha256-/JYSjyS/yR3Ytoi4YDjV0YB7gQXM4KcpHKFuDXVYhaU=",
+   "urls": [
+    "https://static.crates.io/crates/line-clipping/0.3.9/download"
+   ]
+  },
+  {
+   "sha256": "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6",
+   "hash": "sha256-/TB0kNYkRnqm90sOq7d2M9H3WKeyXxK86wsi4I2XJvY=",
+   "urls": [
+    "https://static.crates.io/crates/base16ct/1.0.0/download"
+   ]
+  },
+  {
+   "sha256": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee",
+   "hash": "sha256-/TyjFPaS79bIaPhAj1P+REY0qEX5bAKLl9Nfah958O4=",
+   "urls": [
+    "https://static.crates.io/crates/tinyvec/1.13.3/download"
+   ]
+  },
+  {
+   "sha256": "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945",
+   "hash": "sha256-/Zro/LPqcbCyYzi0/7EwBrsXXej9B5IQiakGzn5eaUU=",
+   "urls": [
+    "https://static.crates.io/crates/crc32fast/1.5.6/download"
+   ]
+  },
+  {
+   "sha256": "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd",
+   "hash": "sha256-/gkKQqDTFA/tjGMmPtH+zAJCLLL0v+Vc2N4t4bjhBd0=",
+   "urls": [
+    "https://static.crates.io/crates/icu_collections/2.4.0/download"
+   ]
+  },
+  {
+   "sha256": "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524",
+   "hash": "sha256-/lGXkjKH2yClgSXwvIXAYvfyyJLel7GMNW+e+xSyhSQ=",
+   "urls": [
+    "https://static.crates.io/crates/thiserror-impl/2.0.21/download"
+   ]
+  },
+  {
+   "sha256": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+   "hash": "sha256-/yq8AL5/ym68R0UkaXridq2EetCms/qkvLAn6aRhStA=",
+   "urls": [
+    "https://static.crates.io/crates/getrandom/0.2.17/download"
+   ]
+  }
+ ],
+ "git": [
+  {
+   "name": "rune-7fa2d4ae877264c2.git",
+   "repo": "https://github.com/yudome/rune",
+   "rev": "d2539dd6f08b4a934e83493ae3f476f2b1373bf7",
+   "archive": "https://github.com/yudome/rune/archive/d2539dd6f08b4a934e83493ae3f476f2b1373bf7.tar.gz",
+   "hash": "sha256-4NHE3/5hslYZk6jHu1rZ4pRRSI2ES6U+jJPoLdyAOYo="
+  }
+ ]
+}

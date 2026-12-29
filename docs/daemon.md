@@ -299,8 +299,8 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 | `org.yudae.fs.bench` | `auth_admin` |
 | `org.yudae.packages.manage` | `auth_admin` |
 
-Repo files are `systemd/system/yudae-fsd.socket`, `systemd/system/yudae-fsd.service` and `systemd/system/org.yudae.policy`. `./dome install fsd` writes them only after a root confirmation; nothing writes as root on its own.
+Repo files are `systemd/system/yudae-fsd.socket`, `systemd/system/yudae-fsd.service` and `systemd/system/org.yudae.policy`. `nix run .#install -- fsd` writes them only after a root confirmation; nothing writes as root on its own.
 
 ### Bench
 
-`./dome bench -- disk` runs the synthetic fixture (deep, wide, 1M-capable tiny files, hardlinks, sparse file, symlink loop), benchmarks V0 sequential, V1 threaded and V2 io_uring at 1/2/4/8/16/nproc plus V3 btrfs `TREE_SEARCH_V2`, keeps the fastest exact scanner, records every variant in `bench/disk.jsonl` and checks `bench/baseline.json`. `--cold` drops the page cache through `yudae-fsd` (or directly when root), `--real` adds `$HOME`. Accuracy is always exact; reference scanners are reported when present, never installed automatically. V2 is the only shipped scanner; without io_uring the scan fails instead of silently walking the tree. V3 is measured but not shipped because btrfs inline extents fail the exact block-accounting gate on tiny files.
+`nix run .#bench -- disk` runs the synthetic fixture (deep, wide, 1M-capable tiny files, hardlinks, sparse file, symlink loop), benchmarks V0 sequential, V1 threaded and V2 io_uring at 1/2/4/8/16/nproc plus V3 btrfs `TREE_SEARCH_V2`, keeps the fastest exact scanner, records every variant in `bench/disk.jsonl` and checks `bench/baseline.json`. `--cold` drops the page cache through `yudae-fsd` (or directly when root), `--real` adds `$HOME`. Accuracy is always exact; reference scanners are reported when present, never installed automatically. V2 is the only shipped scanner; without io_uring the scan fails instead of silently walking the tree. V3 is measured but not shipped because btrfs inline extents fail the exact block-accounting gate on tiny files.

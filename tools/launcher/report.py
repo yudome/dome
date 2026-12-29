@@ -4,7 +4,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import service
+from . import service, setup
 from .settings import CACHE, GB, ROOT, memory_total
 
 GROUP = service.GROUP
@@ -29,7 +29,7 @@ def active():
 
 
 def _snapshot(workspace):
-    done = subprocess.run(["buck2", "status", "--snapshot"], cwd=workspace, capture_output=True, text=True)
+    done = subprocess.run([setup.buck2_bin(), "status", "--snapshot"], cwd=workspace, capture_output=True, text=True)
     try:
         return json.loads(done.stdout).get("snapshot") or {}
     except ValueError:
@@ -108,7 +108,7 @@ def status(_=None):
 
 
 def daemon():
-    done = subprocess.run(["buck2", "status"], cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run([setup.buck2_bin(), "status"], cwd=ROOT, capture_output=True, text=True)
     print(done.stdout.strip() or done.stderr.strip())
     return done.returncode
 
@@ -122,7 +122,7 @@ def recent(count=20):
 
 
 def ran(workspace):
-    done = subprocess.run(["buck2", "log", "what-ran", "--format", "json"], cwd=workspace, capture_output=True, text=True)
+    done = subprocess.run([setup.buck2_bin(), "log", "what-ran", "--format", "json"], cwd=workspace, capture_output=True, text=True)
     return [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
 
 
@@ -149,7 +149,7 @@ def profile():
     trace = ROOT / "buck-out" / "profile.json"
     for verb in (["summary"], ["slowest-path"], ["critical-path"]):
         print(f"\n{verb[0]}", flush=True)
-        subprocess.run(["buck2", "log", *verb], cwd=ROOT)
-    done = subprocess.run(["buck2", "log", "chrome-trace", "--trace-path", str(trace)], cwd=ROOT)
+        subprocess.run([setup.buck2_bin(), "log", *verb], cwd=ROOT)
+    done = subprocess.run([setup.buck2_bin(), "log", "chrome-trace", "--trace-path", str(trace)], cwd=ROOT)
     print(f"\ntrace: {trace}")
     return done.returncode

@@ -131,9 +131,9 @@ def notes(args):
         elif version is None:
             version = arg
         else:
-            setup.die("usage: ./dome notes VERSION [--auto]")
+            setup.die("usage: nix run .#notes -- VERSION [--auto]")
     if not version:
-        setup.die("usage: ./dome notes VERSION [--auto]")
+        setup.die("usage: nix run .#notes -- VERSION [--auto]")
     tag = version if version.startswith("v") else f"v{version}"
     if auto:
         done = subprocess.run(

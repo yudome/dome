@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -118,12 +119,13 @@ def gc():
 def _forget():
     for workspace, _ in list(_daemon_folders()):
         if workspace == CACHE / "anchor" or (workspace / "tools" / "launcher").is_dir():
-            subprocess.run(["buck2", "kill"], cwd=workspace, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run([setup.buck2_bin(), "kill"], cwd=workspace, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def verify():
     service.start()
-    code = subprocess.run([ROOT / "dome", "build", "--release", "//tools:cache-verify"]).returncode
+    env = {**os.environ, "DOME_WORKSPACE": str(ROOT), "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
+    code = subprocess.run([sys.executable, str(Path(__file__).resolve().with_name("main.py")), "build", "--release", "//tools:cache-verify"], cwd=ROOT, env=env).returncode
     if code:
         return code
     code = subprocess.run([ROOT / "target/bin/tools/cache-verify", str(service.HOME / "cas")]).returncode
@@ -150,5 +152,5 @@ def main(args):
     verbs = {"stats": stats, "verify": verify, "gc": gc, "clean": clean}
     quiet = args[1:] == ["--quiet"]
     if not args or args[0] not in verbs or args[1:] and not quiet:
-        setup.die("usage: ./dome cache stats|verify|gc|clean")
+        setup.die("usage: nix run .#cache -- stats|verify|gc|clean")
     return verbs[args[0]]()

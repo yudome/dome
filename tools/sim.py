@@ -175,7 +175,7 @@ def simulate(repo, args):
 
     host = os.environ.get("DOME_SIM_HOST")
     if not host:
-        print("made-up data: the daemon needs Linux, name one with: DOME_SIM_HOST=USER@HOST ./dome sim dome")
+        print("made-up data: the daemon needs Linux, name one with: DOME_SIM_HOST=USER@HOST nix run .#sim -- dome")
         dome(["build", "//desktop/shell:shell"])
         run_shell(repo / "target/bin/desktop/shell/dome-shell", args, os.environ.copy(), sim, None)
         return
@@ -194,7 +194,7 @@ def simulate(repo, args):
     prep = (
         f"cd {remote_dir} && (git rev-parse --git-dir >/dev/null 2>&1 || git init -q) && "
         f"mkdir -p {ROOM} {PLUGINS} && chmod 700 {ROOM} && rm -f {ROOM}/yudaemond*.sock && "
-        f"./dome build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
+        f"nix run . -- build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
     )
     subprocess.run(["ssh", host, prep], check=True)
     link = Path(tempfile.mkdtemp(prefix="dome-sim.", dir="/tmp"))

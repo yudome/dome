@@ -31,7 +31,6 @@ jobs:
       matrix:
         area: ${{ fromJSON(needs.areas.outputs.list) }}
     runs-on: ubuntu-latest
-    container: ghcr.io/yudome/dome-build@sha256:b2a2a5c352158a3cdb88d5d6d2fedef5476dc719e2691053963c7f9b46c8ccb6
     env:
       DOME_DAEMON_IDLE_TIMEOUT: "3600"
     steps:
@@ -39,13 +38,17 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/dome/buck2/downloads
-          key: ${{ matrix.area }}-downloads-${{ hashFiles('tools/launcher/pins.py', 'build/**', 'third-party/**', '**/Cargo.lock') }}
+          key: ${{ matrix.area }}-downloads-${{ hashFiles('flake.lock', 'build/**', 'third-party/**', '**/Cargo.lock') }}
           restore-keys: ${{ matrix.area }}-downloads-
+      - name: Install Nix
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
       - if: matrix.area == 'daemon'
-        run: ./dome build daemon && ./dome test //daemon:daemon-tests //tools:plugin_check //tools:hypr_check //tools:launcher_test
+        run: nix run .#build -- daemon && nix run .#test -- //daemon:daemon-tests //tools:plugin_check //tools:hypr_check //tools:launcher_test
       - if: matrix.area == 'agent'
-        run: ./dome test //agent/...
+        run: nix run .#test -- //agent/...
       - if: matrix.area == 'app'
-        run: ./dome test //app/...
+        run: nix run .#test -- //app/...
       - if: matrix.area == 'desktop'
-        run: ./dome lint && ./dome test --exclude-targets root//desktop/check:gate_test //desktop/... //tools:desktop_gate_test
+        run: nix run .#lint && nix run .#test -- --exclude-targets root//desktop/check:gate_test //desktop/... //tools:desktop_gate_test

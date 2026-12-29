@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,13 @@ def capture(command):
     return result.stdout.strip()
 
 
+def which_or_env(name, env):
+    value = os.environ.get(env)
+    if value:
+        return Path(value).exists()
+    return shutil.which(name) is not None
+
+
 def main():
     repo = root()
     as_json = "--json" in sys.argv[1:]
@@ -23,13 +31,22 @@ def main():
             if not ok:
                 missing = 1
 
-        for tool in ["buck2", "nativelink", "zig", "make", "qemu-system-x86_64", "qemu-img", "mkosi", "pasta", "nft", "unshare"]:
+        mark(which_or_env("buck2", "DOME_BUCK2"), "buck2")
+        mark(which_or_env("nativelink", "DOME_NATIVELINK"), "nativelink")
+        zig = os.environ.get("DOME_NIX_ZIG")
+        mark(Path(zig, "zig").is_file() if zig else shutil.which("zig") is not None, "zig")
+        for tool in ["make", "qemu-system-x86_64", "qemu-img", "mkosi", "pasta", "nft", "unshare"]:
             mark(shutil.which(tool) is not None, tool)
         for path in ["/usr/lib/virtiofsd", "/usr/bin/passt", "/dev/kvm", "/dev/vhost-vsock", "/dev/dri/renderD128"]:
             mark(Path(path).exists(), path)
         mark(target_bin("daemon", "yudaemond").is_file(), "daemon binary")
-        mark(Path("/usr/include/ghostty/vt.h").is_file() and Path("/usr/lib/libghostty-vt.so").is_file(), "libghostty-vt (terminal wallpapers)")
-        mark(shutil.which("luajit") is not None, "luajit (terminal wallpapers)")
+        if os.environ.get("DOME_NIX") == "1":
+            includes = [Path(path) for path in os.environ.get("DOME_NIX_INCLUDES", "").split(":") if path]
+            mark(any((path / "ghostty" / "vt.h").is_file() for path in includes), "libghostty-vt (terminal wallpapers)")
+            mark(shutil.which("luajit") is not None, "luajit (terminal wallpapers)")
+        else:
+            mark(Path("/usr/include/ghostty/vt.h").is_file() and Path("/usr/lib/libghostty-vt.so").is_file(), "libghostty-vt (terminal wallpapers)")
+            mark(shutil.which("luajit") is not None, "luajit (terminal wallpapers)")
         enabled = subprocess.run(
             ["systemctl", "--user", "is-enabled", "yudaemond"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -38,7 +55,7 @@ def main():
         print("")
     daemon = target_bin("daemon", "yudaemond")
     if not daemon.is_file():
-        raise SystemExit("build yudaemond first: ./dome build daemon")
+        raise SystemExit("build yudaemond first: nix run .#build -- daemon")
     argv = [daemon, "--json", "vm", "doctor"] if as_json else [daemon, "vm", "doctor"]
     result = subprocess.run(argv, cwd=repo)
     if result.returncode != 0:

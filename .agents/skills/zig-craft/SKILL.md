@@ -168,7 +168,7 @@ Porting order: version check → `zig fmt` (parser cascades first) → `build.zi
 - `@memcpy` / `@memset` / `@memmove` (overlap) instead of byte loops or deprecated `mem.copyForwards`.
 - Wrapping/saturating ops (`+%`, `+|`) only where wrap is intended; they document intent and remove a safety check.
 - Build mode per binary: `ReleaseSafe` for anything parsing untrusted input (IPC, files, network); `ReleaseFast` is acceptable for pure offline tools after their tests pass in `ReleaseSafe`. In ReleaseSafe hot loops, `@setRuntimeSafety(false)` scoped to the loop only after a bench and with bounds proven above it.
-- Measure: `./dome bench`, `perf record`, `valgrind --tool=massif` for allocations. No optimization lands without a number.
+- Measure: `nix run .#bench`, `perf record`, `valgrind --tool=massif` for allocations. No optimization lands without a number.
 
 ## 8. C boundary
 
@@ -207,4 +207,4 @@ Porting order: version check → `zig fmt` (parser cascades first) → `build.zi
 1. `scripts/audit.sh` and note counts.
 2. Read the hot path end to end before touching it (perf.md budgets).
 3. Fix in this priority: correctness (errors swallowed, races) → concurrency config → allocations in hot paths → comptime dispatch → deprecated APIs.
-4. `./dome build daemon`, `./dome test //daemon:daemon-tests`, `./dome bench` for perf changes. Rerun the audit; counts only go down.
+4. `nix run .#build -- daemon`, `nix run .#test -- //daemon:daemon-tests`, `nix run .#bench` for perf changes. Rerun the audit; counts only go down.

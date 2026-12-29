@@ -230,7 +230,7 @@ def install_greeter():
         die(f"greeter cannot read {config}")
     shell = repo / "target" / "bin" / "desktop" / "shell" / "dome-shell"
     if subprocess.run(["runuser", "-u", "greeter", "--", "test", "-x", str(shell)]).returncode != 0:
-        die(f"the greeter cannot run {shell}: run ./dome build dome first")
+        die(f"the greeter cannot run {shell}: run nix run .#build -- dome first")
     subprocess.run(["rm", "-rf", "/etc/greetd/quickshell", "/var/lib/quickshell/greeter"])
     subprocess.run(["rmdir", "/var/lib/quickshell"], check=False)
     subprocess.run([

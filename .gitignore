@@ -29,3 +29,5 @@ __pycache__/
 /.buckconfig.local
 /prelude/
 /.prelude.*/
+/result
+/result-*

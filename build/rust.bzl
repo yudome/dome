@@ -2,6 +2,8 @@ load("//third-party/agent:members.bzl", AGENT = "MEMBERS")
 load("//third-party/desktop:members.bzl", DESKTOP = "MEMBERS")
 
 _VERSION = read_config("dome", "version", "dev")
+_NATIVE = ["-Lnative=" + path for path in read_root_config("dome", "lib_paths", "").split(":") if path]
+_HOST_LIBRARY_PATH = read_root_config("dome", "ld_library_path", "")
 
 _RULES = {
     "binary": native.rust_binary,
@@ -41,10 +43,14 @@ def dome_rust(
     if kind == "library":
         kwargs.setdefault("crate", members[package]["crate"])
     kwargs.setdefault("edition", "2024")
+    kwargs.setdefault("rustc_flags", [])
+    kwargs["rustc_flags"] = _NATIVE + kwargs["rustc_flags"]
     kwargs.setdefault("visibility", ["PUBLIC"])
     environment = {"CARGO_MANIFEST_DIR": package, "DOME_DIR": package, "DOME_SHARED_BUILD": "1"}
     if kind == "binary":
         environment["DOME_VERSION"] = _VERSION
+    if kind == "test" and _HOST_LIBRARY_PATH:
+        environment["LD_LIBRARY_PATH"] = _HOST_LIBRARY_PATH
     _RULES[kind](
         name = name,
         crate_root = package + "/" + root,

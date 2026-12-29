@@ -1,3 +1,7 @@
+_SHELL = read_root_config("dome", "sh", "/bin/sh")
+_PYTHON = read_root_config("dome", "python", "python3")
+_HOST_LIBRARY_PATH = read_root_config("dome", "ld_library_path", "")
+
 _STAGED = """set -eu
 bin=$1; stage=$PWD/$2; shift 2
 case "$bin" in /*) ;; *) bin=$PWD/$bin ;; esac
@@ -14,20 +18,21 @@ def _impl(ctx):
         files[path] = dep if isinstance(dep, Artifact) else dep[DefaultInfo].default_outputs[0]
     stage = ctx.actions.symlinked_dir("stage", files)
     command = [
-        "/bin/sh",
+        _SHELL,
         "-c",
         _STAGED,
         "test",
         ctx.attrs.test[RunInfo],
         stage,
     ] + ctx.attrs.args
+    env = ({"LD_LIBRARY_PATH": _HOST_LIBRARY_PATH} if _HOST_LIBRARY_PATH else {}) | ctx.attrs.env
     return [
         DefaultInfo(default_output = stage, other_outputs = [ctx.attrs.test[RunInfo]]),
         RunInfo(args = cmd_args(command)),
         ExternalRunnerTestInfo(
             type = "custom",
             command = command,
-            env = ctx.attrs.env,
+            env = env,
             labels = ctx.attrs.labels,
             run_from_project_root = True,
             use_project_relative_paths = True,
@@ -49,11 +54,12 @@ def _script_impl(ctx):
     files = {path: dep[DefaultInfo].default_outputs[0] for path, dep in ctx.attrs.files.items()}
     stage = ctx.actions.symlinked_dir("stage", files)
     command = cmd_args(
-        "/bin/sh",
+        _SHELL,
         "-c",
-        'export TEST_SRCDIR="$PWD/$1" TEST_WORKSPACE=.; exec python3 "$2"',
+        'export TEST_SRCDIR="$PWD/$1" TEST_WORKSPACE=.; exec "$2" "$3"',
         "test",
         stage,
+        _PYTHON,
         ctx.attrs.script,
         hidden = ctx.attrs.srcs,
     )
@@ -63,6 +69,7 @@ def _script_impl(ctx):
         ExternalRunnerTestInfo(
             type = "custom",
             command = [command],
+            env = {"LD_LIBRARY_PATH": _HOST_LIBRARY_PATH} if _HOST_LIBRARY_PATH else {},
             run_from_project_root = True,
             use_project_relative_paths = True,
         ),

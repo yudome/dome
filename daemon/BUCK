@@ -1,9 +1,23 @@
 load("//build:fetch.bzl", "dome_file")
+load("//build:rules.bzl", "wayland_protocol")
 load("//build:zig.bzl", "zig_binary", "zig_test", "zig_version")
 
 _SYSTEM = "DOME_SYSTEM=" + read_config("dome", "system", "unknown")
 _RAW = "https://gitlab.freedesktop.org/wlroots/"
-_SHARE = "/usr/share/wayland-protocols/"
+_SHARE_CONFIG = read_root_config("dome", "wayland_protocols", "/usr/share/wayland-protocols")
+_SHARE = _SHARE_CONFIG + ("" if _SHARE_CONFIG[-1:] == "/" else "/")
+_SCANNER = read_root_config("dome", "wayland_scanner", "/usr/bin/wayland-scanner")
+_INCLUDE_CONFIG = [path for path in read_root_config("dome", "include_paths", "").split(":") if path]
+_INCLUDES = _INCLUDE_CONFIG or [
+    "/usr/include/polkit-1",
+    "/usr/include/glib-2.0",
+    "/usr/include/gio-unix-2.0",
+    "/usr/lib/glib-2.0/include",
+    "/usr/include/pipewire-0.3",
+    "/usr/include/spa-0.2",
+    "/usr/include/freetype2",
+]
+_LIBDIRS = [path for path in read_root_config("dome", "lib_paths", "").split(":") if path] or ["/usr/lib"]
 
 _FETCHED = {
     "virtual-keyboard-unstable-v1": (_RAW + "wlroots/-/raw/0.18.2/protocol/virtual-keyboard-unstable-v1.xml", "7ad7870003ecd592cae47dc19d277a609b7f18fd7b7be012623cf3225a7294f5"),
@@ -39,10 +53,13 @@ dome_file(
 )
 
 [
-    genrule(
+    wayland_protocol(
         name = name + suffix,
+        scanner = _SCANNER,
+        mode = mode,
+        xml = ":" + name + ".xml" if name in _FETCHED else None,
+        path = "" if name in _FETCHED else xml,
         out = name + suffix,
-        cmd = "{} /usr/bin/wayland-scanner {} {} $OUT".format(_SYSTEM, mode, xml),
     )
     for name, xml in _WAYLAND.items()
     for suffix, mode in {
@@ -68,7 +85,7 @@ _LIBS = [
     "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
     "ghostty-vt", "freetype", "xkbcommon",
 ]
-_LINK = ["-Wl,-no-as-needed", "-L/usr/lib"] + ["-l" + lib for lib in _LIBS]
+_LINK = ["-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
 _ZIG = glob(["src/**/*.zig"]) + ["src/core/fixtures/catalog.json"]
 _ZIG_LIB = glob(["src/lib/**/*.zig"])
 _MODE = select({
@@ -79,15 +96,7 @@ _MODE = select({
 cxx_library(
     name = "daemon_c",
     srcs = glob(["src/c/*.c"], exclude = ["src/c/clockshim.c"]) + [":{}-protocol.c".format(name) for name in _WAYLAND],
-    compiler_flags = ["-std=gnu11"] + ["-isystem" + path for path in [
-        "/usr/include/polkit-1",
-        "/usr/include/glib-2.0",
-        "/usr/include/gio-unix-2.0",
-        "/usr/lib/glib-2.0/include",
-        "/usr/include/pipewire-0.3",
-        "/usr/include/spa-0.2",
-        "/usr/include/freetype2",
-    ]],
+    compiler_flags = ["-std=gnu11"] + ["-isystem" + path for path in _INCLUDES],
     header_namespace = "",
     headers = {file.removeprefix("src/c/"): file for file in glob(["src/c/*.h"])} |
               {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND} |

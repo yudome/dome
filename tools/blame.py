@@ -10,7 +10,7 @@ def main():
     args = sys.argv[1:]
     metric = args[0] if args else "mem"
     if metric not in ("mem", "cpu") or len(args) > 2:
-        raise SystemExit("usage: ./dome run blame -- [mem|cpu] [surface]")
+        raise SystemExit("usage: nix run .#blame -- [mem|cpu] [surface]")
     repo = root()
     dome(["build", "--release", "//daemon:yudaemond"])
     daemon = target_bin("daemon", "yudaemond")
