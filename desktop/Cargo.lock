@@ -3018,6 +3018,7 @@ dependencies = [
  "rune-json",
  "rune-media-av",
  "rune-motion",
+ "rune-preview",
  "rune-runtime",
  "rune-runtime-a11y",
  "rune-runtime-paint",
@@ -3257,6 +3258,15 @@ source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729
 dependencies = [
  "rune-core",
  "rune-motion",
+]
+
+[[package]]
+name = "rune-preview"
+version = "0.0.1"
+source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
+dependencies = [
+ "libc",
+ "rune-json",
 ]
 
 [[package]]
