@@ -1,33 +1,21 @@
 import fcntl
 import hashlib
 import os
-import platform
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
 from pathlib import Path
 
-from . import pins
 from .settings import CACHE, MAC, ROOT
-
-INCLUDES = [
-    "EGL", "GLES2", "GLES3", "KHR", "libavcodec", "libavformat", "libavutil", "libswscale", "libswresample", "SDL3", "mpv",
-    "freetype2", "systemd", "fontconfig", "libpng16", "xkbcommon", "polkit-1", "glib-2.0", "gio-unix-2.0", "pipewire-0.3",
-    "spa-0.2", "webp", "turbojpeg.h", "ghostty", "wayland-client.h", "wayland-egl.h",
-]
-LIBRARIES = [
-    "c.so.6", "m.so.6", "systemd.so", "polkit-gobject-1.so", "gio-2.0.so", "gobject-2.0.so", "glib-2.0.so", "wayland-client.so",
-    "wayland-egl.so", "EGL.so", "GLESv2.so", "turbojpeg.so", "webp.so", "avformat.so", "avcodec.so", "avutil.so", "swscale.so",
-    "swresample.so", "pipewire-0.3.so", "ghostty-vt.so", "freetype.so", "xkbcommon.so", "mpv.so", "SDL3.so", "fontconfig.so",
-    "OpenGL.so", "luajit-5.1.so", "pam.so", "vulkan.so", "gstreamer-1.0.so",
-]
 
 
 def die(message):
     print(f"dome: {message}", file=sys.stderr)
     raise SystemExit(2)
+
+
+def buck2_bin():
+    return os.environ.get("DOME_BUCK2") or "buck2"
 
 
 class Lock:
@@ -53,86 +41,15 @@ def replace(path, text):
     return True
 
 
-def _download(url, sha, folder):
-    target = folder / url.rsplit("/", 1)[1]
-    print(f"dome: downloading {url}", file=sys.stderr)
-    subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", target, url], check=True)
-    seen = hashlib.sha256()
-    with open(target, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            seen.update(block)
-    found = seen.hexdigest()
-    if found != sha:
-        die(f"{url} has checksum {found}, expected {sha}")
-    return target
-
-
-def toolchain(kind):
-    installed = Path("/opt/dome", kind)
-    if installed.is_dir():
-        return installed
-    key = (platform.system(), platform.machine())
-    parts = pins.TOOLCHAINS.get(key, {}).get(kind)
-    if not parts:
-        die(f"no {kind} toolchain for {' '.join(key)}")
-    name = hashlib.sha256("".join(sha for _, sha in parts).encode()).hexdigest()[:16]
-    version = pins.RUST if kind == "rust" else pins.ZIG
-    home = CACHE / "toolchains" / f"{kind}-{version}-{name}"
-    if home.is_dir():
-        return home
-    with Lock(f"toolchain-{kind}"):
-        if home.is_dir():
-            return home
-        home.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=home.parent) as tmp:
-            tmp = Path(tmp)
-            ready = tmp / "ready"
-            ready.mkdir()
-            for i, (url, sha) in enumerate(parts):
-                opened = tmp / f"part{i}"
-                opened.mkdir()
-                subprocess.run(["tar", "-xf", _download(url, sha, tmp), "-C", opened, "--strip-components=1"], check=True)
-                if kind == "rust":
-                    for piece in (opened / "components").read_text().split():
-                        shutil.copytree(opened / piece, ready, dirs_exist_ok=True, symlinks=True, ignore=shutil.ignore_patterns("manifest.in", "share"))
-                else:
-                    ready.rmdir()
-                    opened.rename(ready)
-            ready.rename(home)
-    return home
-
-
-def _stamp(path):
-    try:
-        info = os.stat(path)
-    except OSError:
-        return ""
-    return f"{os.path.realpath(path)} {info.st_size} {info.st_mtime_ns}\n"
-
-
 def system_fingerprint():
     if MAC:
         text = subprocess.run(["/usr/bin/clang", "--version"], capture_output=True, text=True).stdout
         text += subprocess.run(["xcrun", "--show-sdk-version"], capture_output=True, text=True).stdout
         return hashlib.sha256(text.encode()).hexdigest()[:16]
-    marker = _stamp("/var/lib/pacman/local") + "3"
-    saved = CACHE / "system"
-    try:
-        old_marker, old = saved.read_text().rsplit("\n", 1)
-        if old_marker == marker:
-            return old
-    except (OSError, ValueError):
-        pass
-    parts = [_stamp(f"/usr/bin/{tool}") for tool in ("gcc", "g++", "ld.lld", "ar", "as", "wayland-scanner")]
-    parts += [_stamp(f"/usr/lib/lib{name}") for name in LIBRARIES]
-    for top in [f"/usr/include/{name}" for name in INCLUDES] + ["/usr/share/wayland-protocols"]:
-        parts.append(_stamp(top))
-        for folder, folders, files in os.walk(top):
-            folders.sort()
-            parts += [_stamp(f"{folder}/{f}") for f in sorted(files)]
-    found = hashlib.sha256("".join(parts).encode()).hexdigest()[:16]
-    replace(saved, f"{marker}\n{found}")
-    return found
+    value = os.environ.get("DOME_NIX_SYSTEM")
+    if not value:
+        die("not running through nix run or nix develop")
+    return value
 
 
 def unshare():
@@ -145,16 +62,150 @@ def unshare():
         return False
 
 
-def configure(service):
+PRELUDE_PATCH = ROOT / "build" / "prelude.patch"
+
+
+def _prelude_key():
+    text = "\n".join((
+        os.environ.get("DOME_NIX_PRELUDE", ""),
+        os.environ.get("DOME_BUCK2") or shutil.which("buck2") or "",
+        PRELUDE_PATCH.read_text(),
+    ))
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _expand_prelude(target, key):
+    work = target.parent / f".{key}.{os.getpid()}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    nix_prelude = os.environ.get("DOME_NIX_PRELUDE")
+    try:
+        expanded = work / "prelude"
+        if nix_prelude:
+            shutil.copytree(nix_prelude, expanded, symlinks=True)
+            for folder, _, files in os.walk(expanded):
+                os.chmod(folder, 0o755)
+                for name in files:
+                    path = Path(folder) / name
+                    if not path.is_symlink():
+                        os.chmod(path, 0o644)
+        else:
+            (work / ".buckconfig").write_text("[cells]\nroot = .\nprelude = prelude\n[external_cells]\nprelude = bundled\n")
+            done = subprocess.run(["buck2", "expand-external-cell", "prelude"], cwd=work, capture_output=True, text=True)
+            if done.returncode:
+                die(f"could not expand the bundled prelude: {(done.stdout + done.stderr).strip()}")
+        patched = subprocess.run(["patch", "-p1", "-N", "-F0", "-i", str(PRELUDE_PATCH)], cwd=expanded, capture_output=True, text=True)
+        if patched.returncode:
+            die(f"the prelude patch does not apply to buck2 {nix_prelude or os.environ.get('DOME_BUCK2') or 'buck2'}: {(patched.stdout + patched.stderr).strip()}")
+        (expanded / ".dome-prelude").write_text(key + "\n")
+        shutil.rmtree(target, ignore_errors=True)
+        expanded.rename(target)
+    finally:
+        if not nix_prelude:
+            subprocess.run(["buck2", "kill"], cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _ready(path, key):
+    try:
+        return (path / ".dome-prelude").read_text().strip() == key
+    except OSError:
+        return False
+
+
+def prelude():
+    key = _prelude_key()
+    dest = ROOT / "prelude"
+    if _ready(dest, key):
+        return
+    target = CACHE / "prelude" / key
+    with Lock("prelude"):
+        if _ready(dest, key):
+            return
+        if not _ready(target, key):
+            _expand_prelude(target, key)
+        scratch = ROOT / f".prelude.{os.getpid()}"
+        shutil.rmtree(scratch, ignore_errors=True)
+        if MAC:
+            command = ["/bin/cp", "-c", "-R", str(target), str(scratch)]
+        else:
+            command = [shutil.which("cp") or "cp", "-a", "--reflink=auto", str(target), str(scratch)]
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode:
+            shutil.rmtree(scratch, ignore_errors=True)
+            die(f"could not copy the prelude: {(done.stdout + done.stderr).strip()}")
+        shutil.rmtree(dest, ignore_errors=True)
+        scratch.rename(dest)
+
+
+def nix_config():
+    env = os.environ
     lines = [
         "[dome]",
-        f"rust = {toolchain('rust')}",
-        f"zig = {toolchain('zig')}",
-        f"downloads = {CACHE / 'downloads'}",
-        *([f"rust_state = {CACHE / 'rustc'}"] if MAC or unshare() else []),
+        "nix = 1",
+        f"rust = {env['DOME_NIX_RUST']}",
+        f"zig = {env['DOME_NIX_ZIG']}",
+        f"downloads = {env.get('DOME_NIX_DOWNLOADS') or (CACHE / 'downloads')}",
+        *(
+            [f"rust_state = {CACHE / 'rustc'}"]
+            if not env.get("DOME_NO_RUST_STATE") and (MAC or unshare())
+            else []
+        ),
         f"zig_cache = {CACHE / 'zig'}",
         f"system = {system_fingerprint()}",
+        f"cc = {env['DOME_NIX_CC']}",
+        f"cxx = {env['DOME_NIX_CXX']}",
+        f"ar = {env['DOME_NIX_AR']}",
+        f"as = {env['DOME_NIX_AS']}",
+        f"ld = {env['DOME_NIX_LD']}",
+        f"nm = {env['DOME_NIX_NM']}",
+        f"objcopy = {env['DOME_NIX_OBJCOPY']}",
+        f"objdump = {env['DOME_NIX_OBJDUMP']}",
+        f"ranlib = {env['DOME_NIX_RANLIB']}",
+        f"readelf = {env['DOME_NIX_READELF']}",
+        f"strip = {env['DOME_NIX_STRIP']}",
+        f"env = {env['DOME_NIX_ENV']}",
+        f"wayland_scanner = {env['DOME_NIX_WAYLAND_SCANNER']}",
+        f"wayland_protocols = {env['DOME_NIX_WAYLAND_PROTOCOLS']}",
+        f"include_paths = {env.get('DOME_NIX_INCLUDES', '')}",
+        f"lib_paths = {env.get('DOME_NIX_LIBDIRS', '')}",
+        f"sh = {env['DOME_NIX_SH']}",
+        f"python = {env['DOME_NIX_PYTHON']}",
+        f"tar = {env['DOME_NIX_TAR']}",
+        f"zig_target = {env.get('DOME_NIX_ZIG_TARGET', '')}",
+        f"zig_build_target = {env.get('DOME_NIX_ZIG_BUILD_TARGET', '')}",
+        f"ld_library_path = {env.get('LD_LIBRARY_PATH', '')}",
     ]
+    return lines
+
+
+def gc_root():
+    target = os.environ.get("DOME_NIX_GC_ROOT")
+    if not target:
+        return
+    root = CACHE / "gcroots" / "environment"
+    root.parent.mkdir(parents=True, exist_ok=True)
+    if root.is_symlink() and os.readlink(root) == target:
+        return
+    nix_store = shutil.which("nix-store")
+    if not nix_store:
+        return
+    if root.is_symlink() or root.is_file():
+        root.unlink()
+    elif root.exists():
+        shutil.rmtree(root)
+    subprocess.run(
+        [nix_store, "--add-root", str(root), "--realise", target],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+
+
+def configure(service):
+    if os.environ.get("DOME_NIX") != "1":
+        die("run through nix run or nix develop")
+    prelude()
+    gc_root()
+    lines = nix_config()
     if service:
         lines.append(f"service = {'cache' if MAC else 'on'}")
     idle = os.environ.get("DOME_DAEMON_IDLE_TIMEOUT")

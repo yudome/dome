@@ -29,7 +29,7 @@ INFRA = ("buck2d", "(buck2-forkserver)", "/usr/bin/nativelink", "/bin/sh")
 
 
 class Checkout:
-    kept = [".git", "buck-out", ".buckconfig.local"]
+    kept = [".git", "buck-out", ".buckconfig.local", ".dome-prelude"]
     group = USER / "dome.slice" / "dome-build.slice"
 
     def __init__(self, name, source, port):
@@ -50,10 +50,13 @@ class Checkout:
             subprocess.run(["buck2", "kill"], cwd=place, env=self.env, capture_output=True)
             shutil.rmtree(place / "buck-out")
         subprocess.run(["rsync", "-a", "--delete", *(f"--exclude=/{x}" for x in self.kept), f"{self.source}/", f"{place}/"], check=True)
+        subprocess.run(["git", "init", "-q"], cwd=place, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=place, check=True)
+        subprocess.run(["git", "-c", "user.name=dome", "-c", "user.email=dome@localhost", "commit", "-qm", "bench"], cwd=place, check=True)
 
     def build(self, i, targets):
         started = time.monotonic()
-        done = subprocess.run(["./dome", "build", *targets], cwd=self.place(i), env=self.env, capture_output=True, text=True)
+        done = subprocess.run(["nix", "run", ".", "--", "build", *targets], cwd=self.place(i), env=self.env, capture_output=True, text=True)
         text = done.stdout + done.stderr
         return time.monotonic() - started, done.returncode, self.count(text), text
 

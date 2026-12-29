@@ -52,7 +52,7 @@ def main():
     verb = rest[0] if rest and rest[0] in ("disk", "files", "wallpaper") else None
     if rest and rest[0] == "mem":
         if len(rest) > 2 or (len(rest) > 1 and rest[1] != "host"):
-            raise SystemExit("usage: ./dome bench -- mem [host]")
+            raise SystemExit("usage: nix run .#bench -- mem [host]")
     elif rest and not verb:
         raise SystemExit(f"unknown benchmark: {rest[0]}")
     repo = root()

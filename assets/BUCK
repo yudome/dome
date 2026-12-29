@@ -1,4 +1,7 @@
 load("//build:fetch.bzl", "dome_file")
+load("//build:rules.bzl", "launcher_index")
+
+_SHELL = read_root_config("dome", "sh", "/bin/sh")
 
 _WORDS = {
     "ar": "818b10e50a5e81a05603f088aba6746584f88a03bb290b1fcf78b792b916de43",
@@ -43,8 +46,10 @@ dome_file(
     urls = ["https://registry.npmjs.org/kaomoji-dataset/-/kaomoji-dataset-1.0.6.tgz"],
 )
 
-filegroup(
-    name = "index-src",
+launcher_index(
+    name = "launcher-index",
+    out = "launcher-index.bin.gz",
+    shell = _SHELL,
     srcs = {
         "yudae/launcher-index-src/cldr/release-49/{}.xml".format(lang): ":{}.xml".format(lang)
         for lang in _WORDS
@@ -52,12 +57,7 @@ filegroup(
         "yudae/launcher-index-src/" + name: ":" + name
         for name in ["emoji-test-16.0.txt", "kaomoji-dataset-1.0.6.tgz"]
     },
-)
-
-genrule(
-    name = "launcher-index",
-    out = "launcher-index.bin.gz",
-    cmd = 'mkdir "$TMP/cache" && cp -RL $(location :index-src)/. "$TMP/cache/" && XDG_CACHE_HOME="$TMP/cache" $(exe //daemon:build-index) "$OUT"',
+    tool = "//daemon:build-index",
     visibility = ["PUBLIC"],
 )
 

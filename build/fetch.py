@@ -68,6 +68,21 @@ def unpack(archive, prefix, out):
 
 
 def checkout(store, repo, rev, folders, out):
+    prefetched = store / f"{rev}.src"
+    if prefetched.is_dir():
+        out.mkdir(parents=True, exist_ok=True)
+        for folder in folders:
+            source = prefetched / folder
+            if not source.exists():
+                continue
+            target = out / folder
+            if source.is_dir():
+                shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        return
+
     def make(fresh):
         git = ["git", "-c", "init.defaultBranch=main", "-C", fresh]
         fresh.mkdir()

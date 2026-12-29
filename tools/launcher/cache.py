@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -66,10 +67,11 @@ def _drop(path):
 
 def _daemon_folders():
     top = Path.home() / ".buck" / "buckd"
-    for info in top.rglob("buckd.info") if top.is_dir() else []:
-        if ".unidaemons" in info.parts:
-            continue
-        yield Path("/") / info.parent.parent.relative_to(top), info.parent
+    for place, folders, names in os.walk(top):
+        if ".unidaemons" in folders:
+            folders.remove(".unidaemons")
+        if "buckd.info" in names:
+            yield Path("/") / Path(place).parent.relative_to(top), Path(place)
 
 
 def gc():
@@ -93,6 +95,11 @@ def gc():
             if now - age > 14 * DAY:
                 freed += _size(entry)
                 _drop(entry)
+    with setup.Lock("prelude"):
+        for age, entry in _oldest_first(CACHE / "prelude"):
+            if now - age > 14 * DAY:
+                freed += _size(entry)
+                _drop(entry)
     for folder, pattern in ((CACHE, "keys.*"), (CACHE / "downloads", "tmp*"), (CACHE / "toolchains", "tmp*")):
         for entry in folder.glob(pattern):
             if now - entry.stat().st_mtime > DAY:
@@ -112,12 +119,13 @@ def gc():
 def _forget():
     for workspace, _ in list(_daemon_folders()):
         if workspace == CACHE / "anchor" or (workspace / "tools" / "launcher").is_dir():
-            subprocess.run(["buck2", "kill"], cwd=workspace, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run([setup.buck2_bin(), "kill"], cwd=workspace, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def verify():
     service.start()
-    code = subprocess.run([ROOT / "dome", "build", "--release", "//tools:cache-verify"]).returncode
+    env = {**os.environ, "DOME_WORKSPACE": str(ROOT), "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
+    code = subprocess.run([sys.executable, str(Path(__file__).resolve().with_name("main.py")), "build", "--release", "//tools:cache-verify"], cwd=ROOT, env=env).returncode
     if code:
         return code
     code = subprocess.run([ROOT / "target/bin/tools/cache-verify", str(service.HOME / "cas")]).returncode
@@ -144,5 +152,5 @@ def main(args):
     verbs = {"stats": stats, "verify": verify, "gc": gc, "clean": clean}
     quiet = args[1:] == ["--quiet"]
     if not args or args[0] not in verbs or args[1:] and not quiet:
-        setup.die("usage: ./dome cache stats|verify|gc|clean")
+        setup.die("usage: nix run .#cache -- stats|verify|gc|clean")
     return verbs[args[0]]()

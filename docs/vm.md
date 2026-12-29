@@ -6,8 +6,8 @@ TLDR: guests draw on the host GPU through virtio-gpu; `yudae vm doctor` says wha
 
 ```bash
 yudae vm doctor          # the checks, one per line
-./dome doctor             # host + vm checks
-./dome doctor -- --json   # machine readable vm checks
+nix run .#doctor          # host + vm checks
+nix run .#doctor -- --json  # machine readable vm checks
 ```
 
 Each failing check prints a fix. The checks live in `daemon/src/lib/sys/vmhost.zig`. The verdict is `gl`, or `broken` when a check fails. Agents run `yudae vm doctor`, not install commands.

@@ -21,7 +21,6 @@ dome_rust(
     crate = "shell",
     data = _DATA,
     deps = _STILL,
-    rustc_flags = ["-Lnative=/usr/lib"],
 )
 
 filegroup(
@@ -44,5 +43,4 @@ dome_rust(
     deps = _STILL,
     run_env = {"DOME_SHELL_DATA": "$(location :assets_data)"},
     dev = True,
-    rustc_flags = ["-Lnative=/usr/lib"],
 )

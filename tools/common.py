@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def root():
-    env = os.environ.get("BUILD_WORKSPACE_DIRECTORY")
+    env = os.environ.get("DOME_WORKSPACE") or os.environ.get("BUILD_WORKSPACE_DIRECTORY")
     if env:
         return Path(env).resolve()
     return Path(__file__).resolve().parent.parent
@@ -25,7 +25,9 @@ def run(argv, cwd=None, check=True, env=None):
 
 
 def dome(args):
-    return run([root() / "dome", *args])
+    entry = os.environ.get("DOME_LAUNCHER") or str(root() / "tools" / "launcher" / "main.py")
+    env = {**os.environ, "DOME_WORKSPACE": str(root()), "BUILD_WORKSPACE_DIRECTORY": str(root())}
+    return run([sys.executable, entry, *args], env=env)
 
 
 def die(message):
