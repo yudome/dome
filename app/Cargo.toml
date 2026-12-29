@@ -5,8 +5,11 @@ edition = "2024"
 license = "MIT"
 workspace = "../desktop"
 
+[features]
+devtools = ["rune/devtools"]
+
 [dependencies]
-rune = { workspace = true, features = ["default"] }
+rune = { workspace = true, features = ["animated", "hunspell", "kde-blur", "macos-media", "macos-standard-menus", "pdf-preview", "spellcheck", "wayland-csd-frame", "wayland-csd-title", "x11"] }
 rune-audio = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
 rune-notify = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
 kit = { path = "../desktop/kit" }

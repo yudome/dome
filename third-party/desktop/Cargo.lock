@@ -2888,7 +2888,6 @@ dependencies = [
  "rune-json",
  "rune-media-av",
  "rune-motion",
- "rune-preview",
  "rune-runtime",
  "rune-runtime-a11y",
  "rune-runtime-paint",
@@ -3020,7 +3019,6 @@ name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
 dependencies = [
- "js-sys",
  "procwatch",
  "rune-codecs",
  "rune-core",
@@ -3031,7 +3029,6 @@ dependencies = [
  "rune-vector",
  "rune-webp",
  "rune-win32",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -3060,7 +3057,6 @@ version = "0.0.1"
 source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
 dependencies = [
  "bytemuck",
- "js-sys",
  "libc",
  "rune-core",
  "rune-dbus",
@@ -3070,8 +3066,6 @@ dependencies = [
  "rune-objc",
  "rune-staging",
  "rune-win32",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -3080,7 +3074,6 @@ version = "0.0.1"
 source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
 dependencies = [
  "bytemuck",
- "js-sys",
  "libc",
  "rune-core",
  "rune-gpu",
@@ -3089,8 +3082,6 @@ dependencies = [
  "rune-staging",
  "rune-wgsl-gpu",
  "rune-win32",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -3136,15 +3127,6 @@ source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729
 dependencies = [
  "rune-core",
  "rune-motion",
-]
-
-[[package]]
-name = "rune-preview"
-version = "0.0.1"
-source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
-dependencies = [
- "libc",
- "rune-json",
 ]
 
 [[package]]
@@ -3348,7 +3330,6 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -3365,7 +3346,6 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -3374,7 +3354,6 @@ version = "0.0.1"
 source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
 dependencies = [
  "bytemuck",
- "js-sys",
  "libc",
  "procwatch",
  "rune-core",
@@ -3388,8 +3367,6 @@ dependencies = [
  "rune-text-fonts",
  "rune-text-types",
  "rune-win32",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -3397,12 +3374,10 @@ name = "rune-text-types"
 version = "0.0.1"
 source = "git+https://github.com/yudome/rune?rev=b07bffc63e73c67a10219728e594729b6386e668#b07bffc63e73c67a10219728e594729b6386e668"
 dependencies = [
- "js-sys",
  "rune-core",
  "rune-motion",
  "rune-objc",
  "rune-unicode",
- "wasm-bindgen",
 ]
 
 [[package]]
