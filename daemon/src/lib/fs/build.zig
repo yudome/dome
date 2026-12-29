@@ -43,10 +43,10 @@ pub fn skipped(path: []const u8, root: []const u8, home: []const u8) bool {
 		if (part[0] == '.' and !(std.mem.eql(u8, part, ".config") and std.mem.eql(u8, prefix, home))) return true;
 		const full = path[0..end];
 		if (skipPath(full)) return true;
-		if (guard.hasPrefix(home, full) and full.len < home.len) return true;
 		prefix = full;
 		at = end;
 	}
+	if (guard.hasPrefix(home, path) and path.len < home.len) return true;
 	return false;
 }
 
