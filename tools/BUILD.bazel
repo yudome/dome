@@ -2,7 +2,7 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["rules_rs.patch"])
+exports_files(["rules_rs.patch", "rules_zig.patch"])
 
 _COMMON = [
     "common.py",
