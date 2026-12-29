@@ -13,15 +13,15 @@ Measured, not guessed.
 | idle RSS | under 8MB |
 | subprocess spawns at steady state | zero |
 
-The gates are measured on the headless daemon, `bazel build --config=release //daemon:yudaemond-headless`, binary `target/bin/daemon/yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `bazel run bench` as information, because it carries the launcher index, icon cache and every UI provider.
+The gates are measured on the headless daemon, `./dome build --release //daemon:yudaemond-headless`, binary `target/bin/daemon/yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `./dome bench` as information, because it carries the launcher index, icon cache and every UI provider.
 
 ## Tools
 
-- `bazel build` produces refreshable outputs under `target/` and keeps the shared action/repository cache in `cache/`, capped at 40GB by `cache/bazelrc`.
-- `bazel run bench -- files` runs `yudaemond bench files`: it builds the synthetic file index, rebuilds it with the unchanged-folder reuse path, runs the folder stat scan, mmaps the index, and times name queries. `home` adds the real disk index build. It appends `bench/files.jsonl` and gates the synthetic throughput against `bench/baseline.json` (`files`).
+- `./dome build` produces refreshable outputs under `target/` and keeps the shared results in `~/.cache/dome/buck2`, capped at 40 GB; see `docs/build.md`.
+- `./dome bench -- files` runs `yudaemond bench files`: it builds the synthetic file index, rebuilds it with the unchanged-folder reuse path, runs the folder stat scan, mmaps the index, and times name queries. `home` adds the real disk index build. It appends `bench/files.jsonl` and gates the synthetic throughput against `bench/baseline.json` (`files`).
 - `yudaemond bench` records binary size, start time, idle RSS, idle CPU over 60s, shell total RSS, and the top RAM/CPU hoggers with deltas against `bench/baseline.json`.
-- `bazel build` and `bazel run bench` call the same tools and report the same numbers. Compilation is Bazel's `rules_zig`/`rules_rs`, not a script.
-- `bazel run bench` builds the headless daemon in release, starts it on a temporary runtime dir, measures it, and exits nonzero if a gate fails.
+- `./dome build` and `./dome bench` call the same tools and report the same numbers. Compilation is Buck2's, not a script.
+- `./dome bench` builds the headless daemon in release, starts it on a temporary runtime dir, measures it, and exits nonzero if a gate fails.
 
 ## Measured 2026-11-02
 
@@ -36,7 +36,7 @@ Host: CachyOS, kernel 7.3.1, Zig 0.17.0.
 | idle RSS | 3.6MB | 41.6MB |
 | steady-state spawns | 0 | 0 |
 
-The full desktop daemon over the 8MB RSS and 20s cold gates is not a regression hidden by the headless pass: `bazel run bench` prints both numbers. The headless build is the profile that meets the budgets.
+The full desktop daemon over the 8MB RSS and 20s cold gates is not a regression hidden by the headless pass: `./dome bench` prints both numbers. The headless build is the profile that meets the budgets.
 
 ## File index, measured 2026-11-16
 
@@ -161,7 +161,7 @@ Superseded by a one-line Hyprland quirk. The guest compositor filtered ARGB out 
 
 ### VM image build
 
-`bazel run vm -- bench [tag]` runs `vm/images build --force` in `~/.cache/yudae-vm-bench` (`DOTFILES_VM_BENCH` moves it, `DOTFILES_VM_BENCH_CACHE` the cache) and appends one JSON line to `bench/images.jsonl` (gitignored).
+`./dome run vm -- bench [tag]` runs `vm/images build --force` in `~/.cache/yudae-vm-bench` (`DOTFILES_VM_BENCH` moves it, `DOTFILES_VM_BENCH_CACHE` the cache) and appends one JSON line to `bench/images.jsonl` (gitignored).
 
 Old `vm/images` script (cloud image plus a provisioning VM) against the mkosi pipeline, with the NVIDIA bits (`conduit-guest`, headers, dkms), on this host:
 
@@ -202,7 +202,7 @@ The headless daemon still passes 3.6MB idle RSS and 9.1s cold build against 8MB/
 
 ## Disk scanner, measured 2026-11-11
 
-`bazel run bench -- disk` builds a seeded synthetic tree, runs V0 sequential, V1 threaded and V2 io_uring batched statx at 1/2/4/8/16/nproc, plus V3 btrfs `TREE_SEARCH_V2`, keeps only exact versions, and writes every measured variant to `.bench/disk.jsonl`. The first accurate run seeds the `disk` block in `daemon/bench/baseline.json`; later runs fail when the winner drops under 80% of that baseline or the cache grows past twice its baseline. `--files=N` changes the tiny-file count, `--real` adds `$HOME`, and `--cold` drops the page cache through `yudae-fsd` (`org.yudae.fs.bench`) or directly when the benchmark itself runs as root.
+`./dome bench -- disk` builds a seeded synthetic tree, runs V0 sequential, V1 threaded and V2 io_uring batched statx at 1/2/4/8/16/nproc, plus V3 btrfs `TREE_SEARCH_V2`, keeps only exact versions, and writes every measured variant to `.bench/disk.jsonl`. The first accurate run seeds the `disk` block in `daemon/bench/baseline.json`; later runs fail when the winner drops under 80% of that baseline or the cache grows past twice its baseline. `--files=N` changes the tiny-file count, `--real` adds `$HOME`, and `--cold` drops the page cache through `yudae-fsd` (`org.yudae.fs.bench`) or directly when the benchmark itself runs as root.
 
 Measured in the VM, kernel 7.2.11, Zig 0.17.1, 20k tiny files:
 
@@ -226,7 +226,7 @@ Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Insta
 
 - `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `bench/mem.json`; exit 1 over budget or when one of the three is not running.
 - `yudae mem leak [--profile vm]` cycles the surfaces in `bench/mem.json` through `dome-shell call`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
-- `bazel run bench -- mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `bazel run bench -- mem host` only the host check.
+- `./dome bench -- mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `./dome bench -- mem host` only the host check.
 - The vm profile allows yudaemond 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
 
 ### Find expensive surfaces
@@ -235,10 +235,10 @@ Run these in a test session with the Dome shell running. They close popups and o
 
 | Command | What to inspect |
 | --- | --- |
-| `bazel run blame` | First table ranks RSS kept after close. Second table ranks RSS growth while open. Each total RSS column shows the whole shell process at that sample. |
-| `bazel run blame -- mem launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
-| `bazel run blame -- cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
-| `bazel run blame -- cpu powerMenu` | Isolate the power menu and compare the shell, Hyprland and daemon CPU changes. |
+| `./dome run blame` | First table ranks RSS kept after close. Second table ranks RSS growth while open. Each total RSS column shows the whole shell process at that sample. |
+| `./dome run blame -- mem launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
+| `./dome run blame -- cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
+| `./dome run blame -- cpu powerMenu` | Isolate the power menu and compare the shell, Hyprland and daemon CPU changes. |
 | `yudae mem --maps 10 dome-shell` | Inspect the largest current mappings by proportional memory size. |
 
 

@@ -17,6 +17,7 @@ load(
     "ShlibInterfacesMode",
 )
 load("@prelude//linking:types.bzl", "LinkStyle", "LtoMode")
+load("@prelude//python_bootstrap:toolchain.bzl", "PythonBootstrapToolchainInfo")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
 
 ZigInfo = provider(fields = {"cache": str, "flags": list[str], "zig": RunInfo})
@@ -133,6 +134,32 @@ dome_cxx_toolchain = rule(
         "link_flags": attrs.list(attrs.string(), default = []),
         "mac": attrs.bool(),
         "system": attrs.string(),
+    },
+    is_toolchain_rule = True,
+)
+
+
+def _python_bootstrap_impl(ctx):
+    return [
+        DefaultInfo(),
+        PythonBootstrapToolchainInfo(
+            interpreter = cmd_args(
+                "/bin/sh",
+                ctx.attrs.wrapper,
+                ctx.attrs.shim,
+                ctx.attrs.deps,
+                ctx.attrs.filter,
+            ),
+        ),
+    ]
+
+dome_python_bootstrap_toolchain = rule(
+    impl = _python_bootstrap_impl,
+    attrs = {
+        "deps": attrs.default_only(attrs.source(default = "root//build:fast_deps.py")),
+        "filter": attrs.default_only(attrs.source(default = "root//build:fast_filter.py")),
+        "shim": attrs.default_only(attrs.source(default = "root//build/shims:asyncio.py")),
+        "wrapper": attrs.default_only(attrs.source(default = "root//build:python.sh")),
     },
     is_toolchain_rule = True,
 )

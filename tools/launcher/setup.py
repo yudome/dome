@@ -151,7 +151,7 @@ def configure(service):
         f"rust = {toolchain('rust')}",
         f"zig = {toolchain('zig')}",
         f"downloads = {CACHE / 'downloads'}",
-        *([f"rust_state = {CACHE / 'rustc'}"] if not MAC and unshare() else []),
+        *([f"rust_state = {CACHE / 'rustc'}"] if MAC or unshare() else []),
         f"zig_cache = {CACHE / 'zig'}",
         f"system = {system_fingerprint()}",
     ]

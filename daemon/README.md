@@ -2,7 +2,7 @@
 
 The shell backend. One Zig process, no dependencies.
 
-- `bazel build daemon` builds `target/bin/daemon/yudaemond`
+- `./dome build daemon` builds `target/bin/daemon/yudaemond`
 - the build prints its time and binary size, records `.bench/build.jsonl`, and prunes the cache over 300MB
 - `yudaemond restart`, `state`, `doctor`, `bench`, `parity`
 - Every command prints plain text; `--json` prints the raw JSON

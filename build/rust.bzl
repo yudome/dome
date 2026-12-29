@@ -41,8 +41,6 @@ def dome_rust(
     if kind == "library":
         kwargs.setdefault("crate", members[package]["crate"])
     kwargs.setdefault("edition", "2024")
-    if host_info().os.is_macos:
-        kwargs.setdefault("incremental_enabled", True)
     kwargs.setdefault("visibility", ["PUBLIC"])
     environment = {"CARGO_MANIFEST_DIR": package, "DOME_DIR": package, "DOME_SHARED_BUILD": "1"}
     if kind == "binary":

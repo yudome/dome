@@ -12,7 +12,7 @@ pub fn socket() -> PathBuf { dome_core::runtime_dir().join("agent.sock") }
 pub fn app(link: Option<&String>) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     let at = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default().with_file_name("../lib/dome/dome-app");
-    if !at.is_file() { return std::io::Error::other("the Dome app is not installed: bazel build dome-app && bazel install dome-app") }
+    if !at.is_file() { return std::io::Error::other("the Dome app is not installed: ./dome build dome-app && ./dome install dome-app") }
     std::process::Command::new(at).args(link).exec()
 }
 

@@ -12,10 +12,6 @@ def root():
     return Path(__file__).resolve().parent.parent
 
 
-def buck2():
-    return os.environ.get("DOME_BUILDER") == "buck2"
-
-
 def target_bin(package, name=None):
     base = root() / "target" / "bin" / package
     return base / name if name else base
@@ -28,10 +24,8 @@ def run(argv, cwd=None, check=True, env=None):
     return result.returncode
 
 
-def bazel(args):
-    if buck2():
-        return run([root() / "dome", *("--release" if a == "--config=release" else a for a in args)])
-    return run(["bazel", *args], cwd=root())
+def dome(args):
+    return run([root() / "dome", *args])
 
 
 def die(message):

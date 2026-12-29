@@ -89,7 +89,7 @@ pub const Speech = struct {
 			self.set(&self.failure, switch (err) {
 				error.NoWindow => "No window to type into",
 				error.MicrophoneBusy => "The microphone is in use",
-				error.NoSpeechModel => "Voice needs a speech model: run bazel install lupa-speech and set speechModel",
+				error.NoSpeechModel => "Voice needs a speech model: run ./dome install lupa-speech and set speechModel",
 				else => "Voice could not start",
 			});
 			self.hub.publishOne("speech");

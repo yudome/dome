@@ -76,7 +76,7 @@ def export(svg, stem, formats, sizes):
 
 def main():
     sources = {p.stem: p for p in sorted((root() / "assets/icons").glob("*.svg"))}
-    parser = argparse.ArgumentParser(prog="bazel run icons --", description="Export assets/icons.")
+    parser = argparse.ArgumentParser(prog="./dome run icons --", description="Export assets/icons.")
     parser.add_argument("names", nargs="*", metavar="icon", help=f"{', '.join(sources)}; all by default")
     parser.add_argument("--format", nargs="+", choices=FORMATS, default=FORMATS)
     parser.add_argument("--tone", nargs="+", choices=TONES, default=TONES)

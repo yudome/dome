@@ -2,6 +2,7 @@ load("//build:test.bzl", "script_test")
 load("//build:zig.bzl", "zig_binary", "zig_test")
 
 _TESTS = {
+    "build_helpers_test": {"build/" + name: "//build:" + name for name in ["fast_deps.py", "fast_filter.py", "rustc.py"]},
     "desktop_gate_test": {
         "desktop/check/gate": "//desktop/check:gate",
         "pkg/check": "//desktop/check:files",

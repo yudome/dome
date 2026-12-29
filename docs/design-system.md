@@ -1,6 +1,6 @@
 # Design system
 
-TLDR: theme-driven, dense, glyph-driven. Every value is a token, filled from `settings/*.toml`. Every visual is composed from the parts of `desktop/kit`. No literals, no hand-built chrome. `bazel run lint` enforces it.
+TLDR: theme-driven, dense, glyph-driven. Every value is a token, filled from `settings/*.toml`. Every visual is composed from the parts of `desktop/kit`. No literals, no hand-built chrome. `./dome lint` enforces it.
 
 ## Principles
 
@@ -42,7 +42,7 @@ The daemon publishes the settings live; a change retints the running shell. A se
 | `red` / `yellow` | `#e05252` / `#e0b24f` | destructive, pending |
 | `surfaceTranslucent` | `#ff101010` | bar background, alpha first |
 
-Chrome colors exist once: every search box, card and calendar box is `surfaceRaised`, every hover and highlight `surfaceHover`, input selection uses `selection` with `selectionText`, every separator `rule`, every track `dim`. Feature colors are data only (`cpuBase`, `memoryFree`, `contribEmpty`, ...) and stay in their feature. Every theme in `plugins/*/theme.toml` sets `surfaceRaised`, `surfaceHover` and `rule`, so apps follow the theme. `bazel run lint` rejects a color, size, space or time written as a number in the shell.
+Chrome colors exist once: every search box, card and calendar box is `surfaceRaised`, every hover and highlight `surfaceHover`, input selection uses `selection` with `selectionText`, every separator `rule`, every track `dim`. Feature colors are data only (`cpuBase`, `memoryFree`, `contribEmpty`, ...) and stay in their feature. Every theme in `plugins/*/theme.toml` sets `surfaceRaised`, `surfaceHover` and `rule`, so apps follow the theme. `./dome lint` rejects a color, size, space or time written as a number in the shell.
 
 ### Type
 
@@ -74,7 +74,7 @@ Every glyph is `iconX` in `settings/icons.toml`. Look up before adding; never a 
 
 ### Its cursor
 
-The shell draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: `bazel install lupa-cursors` converts the installed `bibata-cursor-theme` with `tools/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
+The shell draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: `./dome install lupa-cursors` converts the installed `bibata-cursor-theme` with `tools/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
 
 ## Someone else's hands
 
@@ -90,4 +90,4 @@ While another computer is connected, `sign.rs` names it at the top of every moni
 2. One-off visuals stay in the feature. Second real use: move it to the kit and delete the feature copy in the same change.
 3. Tokens only. A new one goes in `theme.toml` and the template in `look.rs`; a value the user may change gets a setting.
 4. Logic leaves one test next to it.
-5. Add it to the gallery. `bazel run lint` and `bazel test //desktop/...` clean.
+5. Add it to the gallery. `./dome lint` and `./dome test //desktop/...` clean.

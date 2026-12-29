@@ -24,7 +24,7 @@ pub fn report(io: Io, a: Allocator) ![]u8 {
 		.{ "vulkan", "/usr/lib/virgl_render_server", .warn, "install virglrenderer; without it guests draw Vulkan on the CPU" },
 		.{ "virtiofsd", "/usr/lib/virtiofsd", .fail, "install virtiofsd" },
 		.{ "passt", "/usr/bin/passt", .fail, "install passt" },
-		.{ "golden", golden, .fail, "run bazel run vm -- images" },
+		.{ "golden", golden, .fail, "run ./dome run vm -- images" },
 	};
 	var list: [needs.len]Check = undefined;
 	for (needs, &list) |need, *item| item.* = try expect(io, a, need[0], need[1], need[2], need[3]);

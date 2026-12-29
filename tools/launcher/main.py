@@ -110,7 +110,7 @@ class Options:
 
 def prepare(standalone=False):
     if (ROOT / "target" / "execroot").exists() or (ROOT / "cache").is_symlink():
-        setup.die("bazel keeps its output in this checkout and buck2 cannot watch it safely; build from another worktree, or run 'bazel clean --expunge' and remove the 'cache' link")
+        setup.die("this checkout still holds Bazel's output, which buck2 cannot watch; run: chmod -R u+w target; rm -rf target cache")
     problem = None if standalone else service.start()
     if problem:
         print(f"dome: {problem}; building alone, {LOST}", file=sys.stderr)
@@ -173,14 +173,28 @@ def threads():
     return max(1, min(number("cpus"), memory_total() * number("memory_percent") // 100 // (1500 * 1000**2)))
 
 
+def edited():
+    if not (ROOT / "buck-out" / "bin").exists() or not (ROOT / ".git").exists():
+        return False
+    return subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=ROOT).returncode == 1
+
+
 def attempt(options, command, capture=False, tail=()):
     shared = prepare(options.standalone)
+    changed = ROOT / "buck-out" / "changed"
+    private = ["--setting", "action_cache.default_allow_upload=false"] if MAC and edited() else []
 
     def call(alone):
         extra = ["-j", str(threads())] if alone and not options.jobs else []
-        return buck2([command[0], *options.buck(), *extra, *command[1:], *tail], capture, not alone)
+        return buck2([command[0], *options.buck(), *private, *extra, *command[1:], *tail], capture, not alone)
 
-    code, out = call(not shared)
+    for _ in range(3):
+        if changed.exists():
+            changed.unlink()
+        code, out = call(not shared)
+        if not changed.exists():
+            break
+        print("dome: a source file changed during the build; building again", file=sys.stderr)
     if code and shared and not service.alive():
         print(f"dome: the build service stopped; building alone, {LOST}", file=sys.stderr)
         setup.configure(None)
@@ -248,7 +262,7 @@ def test(args):
 
 
 def script(name, args):
-    env = {**os.environ, "DOME_BUILDER": "buck2", "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
+    env = {**os.environ, "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
     return subprocess.run([sys.executable, ROOT / "tools" / f"{name}.py", *args], env=env).returncode
 
 
@@ -342,7 +356,7 @@ def main(args):
         return 0
     name, rest = args[0], args[1:]
     if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which("buck2"):
-        setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")
+        setup.die(f"buck2 {pins.BUCK2} is not installed, see docs/build.md")
     if name == "profile":
         return profile(rest)
     if name in COMMANDS:

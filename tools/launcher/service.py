@@ -100,6 +100,7 @@ def config():
                 "name": "MAIN",
                 "simple": {
                     "supported_platform_properties": {"cpu_count": "minimum", "memory_kb": "minimum"},
+                    "live_memory_veto": "memory_kb",
                     "reservation_hold": {"hold_after_s": 20},
                     "max_job_retries": 2,
                     "max_worker_loss_retries": 2,
