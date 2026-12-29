@@ -228,7 +228,7 @@ fn send(client: i32, pending: *std.StringArrayHashMapUnmanaged(void), overflow: 
 }
 
 pub fn listen(roots: []const []const u8, ctx: anytype) !void {
-	var buffer: [64 * 1024]u8 = undefined;
+	var buffer: [8 * 1024]u8 = undefined;
 	var connection = try sock.Connection.connect(guard.fsdSocket(), &buffer);
 	defer connection.close();
 	var request: [8192]u8 = undefined;
