@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import bazel, die, prefix, root, run, target_bin, xdg_data_home
 
 RELEASE = ["--config=release"]
+SPEECH_MODELS = {
+    "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
+    "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+}
 
 
 def install_file(src, dst, mode=0o755):
@@ -83,13 +89,33 @@ def install_dome_app():
     print(f"installed {place}")
 
 
+def download(url, folder, sha256):
+    dst = folder / url.rsplit("/", 1)[1]
+    if dst.exists():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".new")
+    seen = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=60) as src, open(tmp, "wb") as out:
+        while part := src.read(1 << 20):
+            seen.update(part)
+            out.write(part)
+    if seen.hexdigest() != sha256:
+        tmp.unlink()
+        die(f"refused {url}: the download does not match its checksum")
+    os.replace(tmp, dst)
+
+
 def install_lupa_speech():
     venv = xdg_data_home() / "dome" / "speech"
     run(["python3", "-m", "venv", venv])
     pip = venv / "bin" / "pip"
-    run([pip, "install", "faster-whisper==1.2.1", "nvidia-cublas-cu12"])
+    run([pip, "install", "transcribe-cpp==0.6.0"])
     run([pip, "install", "--force-reinstall", "--no-deps", "onnxruntime-gpu"])
-    print(f"installed speech environment at {venv}")
+    models = xdg_data_home() / "dome" / "models"
+    for url, sha256 in SPEECH_MODELS.items():
+        download(url, models, sha256)
+    print(f"installed speech environment at {venv} and its models in {models}")
 
 
 def install_lupa_cursors():

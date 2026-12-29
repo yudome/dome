@@ -13,7 +13,7 @@ rust_library(
     crate_name = "dome_voice",
     crate_features = crate_data().get("crate_features", []),
     deps = all_crate_deps(normal = True),
-    compile_data = ["src/whisper.py"],
+    compile_data = ["src/ears.py"],
 )
 
 rust_binary(
@@ -24,7 +24,7 @@ rust_binary(
     aliases = aliases(),
     crate_features = crate_data().get("crate_features", []),
     deps = [":voice"] + all_crate_deps(normal = True),
-    compile_data = ["src/whisper.py"],
+    compile_data = ["src/ears.py"],
 )
 
 rust_test(
@@ -35,5 +35,5 @@ rust_test(
     aliases = aliases(),
     crate_features = crate_data().get("crate_features", []),
     deps = all_crate_deps(normal = True, normal_dev = True),
-    compile_data = ["src/whisper.py"],
+    compile_data = ["src/ears.py"],
 )

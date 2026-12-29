@@ -4,7 +4,7 @@ use std::{io::{BufRead, Write}, sync::mpsc::channel};
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let say = |v: serde_json::Value| { let mut o = std::io::stdout().lock(); if writeln!(o, "{v}").and_then(|_| o.flush()).is_err() { std::process::exit(0) } };
-    let [model] = &a[..] else { eprintln!("usage: dome-speech <faster-whisper model>"); std::process::exit(2) };
+    let [model] = &a[..] else { eprintln!("usage: dome-speech <speech model>"); std::process::exit(2) };
     let (tx, rx) = channel();
     let orders = tx.clone();
     std::thread::spawn(move || {
