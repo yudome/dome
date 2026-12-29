@@ -35,7 +35,7 @@ NativeLink is under the Functional Source License 1.1: free to use here, not fre
 
 Built programs are linked under `target/bin/<package>/<name>`, where services, VM scenarios and scripts look for them.
 
-`--jobs` and `--low-memory` run this build's actions outside the shared service: finished results are still reused, but identical work running elsewhere is not joined. Without them the shared budget already limits everything.
+`--jobs` and `--low-memory` run this build's actions outside the shared service: finished results are still reused, except most Rust compiles, which have other inputs there, and identical work running elsewhere is not joined. Without them the shared budget already limits everything.
 
 ## How it works
 
@@ -68,7 +68,7 @@ slice_cpu_weight = 20
 slice_io_weight = 20
 ~~~
 
-Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
+Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `prelude`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The bundled prelude is expanded there once per user, patched with `build/prelude.patch`, and copied into each worktree as the ignored `prelude/` folder. The patch stops a Rust compile on the Linux service from taking the sources of its dependencies as inputs. rustc writes other bytes when it finds those sources on disk, so builds outside the service (a Mac, the checks, `--jobs`, `--low-memory`) still declare them. After a Buck2 update that changes that line, `./dome` stops and says that the patch does not apply; make the patch again from `buck2 expand-external-cell prelude`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
 
 ## Releases
 
@@ -134,6 +134,18 @@ The memory veto of the scheduler was off by mistake during these runs; it is on 
 The raw rows are in `~/dome-bench/raw/final-2026-12-29.jsonl` on that computer.
 
 On a Mac the Dome app takes about as long from cold with either (97 to 101 s and 94 to 99 s, two or three runs), a new worktree 2.2 to 2.5 s against 6.8 s, and an app edit 1.6 s against 2.9 s. The first edit in a new worktree takes 11 to 12 s, because that is when the compiled libraries are fetched.
+
+### Later gains
+
+Two changes came after that table: the prelude patch, and `build/rustc_action.py`, a smaller version of the prelude's Python wrapper around rustc that hands anything unusual to the original. Measured against the commit before them on the same computer, three alternating cold builds each, medians: full 189.5 s to 175.4 s, CPU time 1,020 s to 942 s, small 14.3 s to 12.1 s. Peak RAM did not change measurably.
+
+### Tried and dropped
+
+Cranelift, the faster code generator of nightly Rust, was tried for debug builds on 2026-12-29 with the nightly of 2026-11-20. It builds everything, but gains nothing: 192 to 207 s for a full cold build against 198 s, about 1,085 s of CPU against 1,050 s, and edits of the shell and the kit are no faster. Nightly without Cranelift needs about 1,195 s of CPU, which eats what Cranelift saves.
+
+Starting dependents before a crate is finished (pipelining) made the cold build slower, 184 s to 234 s, and took 6.0 GB instead of 3.3 GB. Bundling the build files did too, 167 s to 202 s.
+
+`-Zthreads=4` on the five largest Rune crates, debug only, saves about 16 s for 0.7 GB more RAM. It is not used, because it needs `RUSTC_BOOTSTRAP=1`, an unstable switch, on the stable compiler.
 
 ### Known limits
 

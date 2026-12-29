@@ -104,7 +104,7 @@ class Options:
         if self.changed:
             found.append("--skip-incompatible-targets")
         if self.jobs:
-            found += ["--local-only", "-j", str(self.jobs)]
+            found += ["--local-only", "-c", "dome.local=on", "-j", str(self.jobs)]
         return found
 
 

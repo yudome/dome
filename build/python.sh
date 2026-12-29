@@ -1,12 +1,12 @@
-shim=$1 deps=$2 filter=$3
-shift 3
+shim=$1 deps=$2 filter=$3 action=$4
+shift 4
 script=$1
 shift
 case "$script" in
     */rustc_action.py)
         PYTHONPATH=${shim%/*}
         export PYTHONPATH
-        exec python3 -S "$script" "$@"
+        exec python3 -S "$action" "$script" "$@"
         ;;
     */transitive_dependency_symlinks.py)
         out=

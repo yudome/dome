@@ -66,10 +66,11 @@ def _drop(path):
 
 def _daemon_folders():
     top = Path.home() / ".buck" / "buckd"
-    for info in top.rglob("buckd.info") if top.is_dir() else []:
-        if ".unidaemons" in info.parts:
-            continue
-        yield Path("/") / info.parent.parent.relative_to(top), info.parent
+    for place, folders, names in os.walk(top):
+        if ".unidaemons" in folders:
+            folders.remove(".unidaemons")
+        if "buckd.info" in names:
+            yield Path("/") / Path(place).parent.relative_to(top), Path(place)
 
 
 def gc():
@@ -90,6 +91,11 @@ def gc():
                 kept -= found
                 freed += found
         for age, entry in _oldest_first(CACHE / "rustc"):
+            if now - age > 14 * DAY:
+                freed += _size(entry)
+                _drop(entry)
+    with setup.Lock("prelude"):
+        for age, entry in _oldest_first(CACHE / "prelude"):
             if now - age > 14 * DAY:
                 freed += _size(entry)
                 _drop(entry)

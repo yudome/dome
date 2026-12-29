@@ -145,7 +145,66 @@ def unshare():
         return False
 
 
+PRELUDE_PATCH = ROOT / "build" / "prelude.patch"
+
+
+def _prelude_key():
+    text = "\n".join((pins.BUCK2_VERSION, _stamp(shutil.which("buck2") or ""), PRELUDE_PATCH.read_text()))
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _expand_prelude(target, key):
+    work = target.parent / f".{key}.{os.getpid()}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    (work / ".buckconfig").write_text("[cells]\nroot = .\nprelude = prelude\n[external_cells]\nprelude = bundled\n")
+    try:
+        done = subprocess.run(["buck2", "expand-external-cell", "prelude"], cwd=work, capture_output=True, text=True)
+        if done.returncode:
+            die(f"could not expand the bundled prelude: {(done.stdout + done.stderr).strip()}")
+        expanded = work / "prelude"
+        patched = subprocess.run(["patch", "-p1", "-N", "-F0", "-i", str(PRELUDE_PATCH)], cwd=expanded, capture_output=True, text=True)
+        if patched.returncode:
+            die(f"the prelude patch does not apply to buck2 {pins.BUCK2}: {(patched.stdout + patched.stderr).strip()}")
+        (expanded / ".dome-prelude").write_text(key + "\n")
+        shutil.rmtree(target, ignore_errors=True)
+        expanded.rename(target)
+    finally:
+        subprocess.run(["buck2", "kill"], cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _ready(path, key):
+    try:
+        return (path / ".dome-prelude").read_text().strip() == key
+    except OSError:
+        return False
+
+
+def prelude():
+    key = _prelude_key()
+    dest = ROOT / "prelude"
+    if _ready(dest, key):
+        return
+    target = CACHE / "prelude" / key
+    with Lock("prelude"):
+        if _ready(dest, key):
+            return
+        if not _ready(target, key):
+            _expand_prelude(target, key)
+        scratch = ROOT / f".prelude.{os.getpid()}"
+        shutil.rmtree(scratch, ignore_errors=True)
+        command = ["cp", "-c", "-R", str(target), str(scratch)] if MAC else ["cp", "-a", "--reflink=auto", str(target), str(scratch)]
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode:
+            shutil.rmtree(scratch, ignore_errors=True)
+            die(f"could not copy the prelude: {(done.stdout + done.stderr).strip()}")
+        shutil.rmtree(dest, ignore_errors=True)
+        scratch.rename(dest)
+
+
 def configure(service):
+    prelude()
     lines = [
         "[dome]",
         f"rust = {toolchain('rust')}",

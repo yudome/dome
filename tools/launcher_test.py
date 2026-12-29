@@ -1,4 +1,6 @@
+import contextlib
 import importlib
+import io
 import os
 import sys
 import tempfile
@@ -78,6 +80,41 @@ class LauncherTest(unittest.TestCase):
         self.assertIn(f"notes={text}", command)
         self.assertFalse(any("shell" in str(call) for call in run.call_args_list))
         self.assertNotIn(text, " ".join(command[:-2]))
+
+    def test_prelude_patch_applies_and_fails_loudly(self):
+        source = Path(__file__).resolve().parent.parent / "build" / "prelude.patch"
+        patch = self.repo / "build" / "prelude.patch"
+        patch.parent.mkdir()
+        patch.write_text(source.read_text())
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "buck2"
+        snippet = """    # Whether the dependencies' sources are inputs along with their artifacts. Compiles need
+    # that (https://github.com/rust-lang/rust/issues/153898). Without it, every artifact is
+    # an input of its own, which only suits a small graph.
+    sources: bool = True,
+) -> (cmd_args, list[(CrateName, Label)]):
+    projection = crate_artifacts_projection(toolchain_info, dep_link_strategy, dep_metadata_kind)
+    if sources:
+"""
+        fake.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = expand-external-cell ]; then\n"
+            "  mkdir -p prelude/rust\n"
+            "  cat > prelude/rust/build.bzl <<'EOF'\n" + snippet + "EOF\n"
+            "fi\nexit 0\n"
+        )
+        fake.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+            setup.prelude()
+            self.assertIn("sources: bool = read_root_config(\"dome\", \"service\", \"\") != \"on\" or read_root_config(\"dome\", \"local\", \"\") == \"on\",", (self.repo / "prelude/rust/build.bzl").read_text())
+            fake.write_text("#!/bin/sh\nif [ \"$1\" = expand-external-cell ]; then\n  mkdir -p prelude/rust\n  echo changed > prelude/rust/build.bzl\nfi\nexit 0\n")
+            fake.chmod(0o755)
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as stop:
+                setup._expand_prelude(self.cache / "dome" / "buck2" / "prelude" / "changed", "changed")
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("prelude patch does not apply", errors.getvalue())
 
 
 if __name__ == "__main__":
