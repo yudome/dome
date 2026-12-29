@@ -8,6 +8,7 @@ dome_git(
     name = "rune-210f89c033ee1423.git",
     repo = "https://github.com/yudome/rune",
     rev = "b07bffc63e73c67a10219728e594729b6386e668",
+    visibility = [],
     sub_targets = [
         "crates/procwatch",
         "crates/rune",
@@ -39,7 +40,6 @@ dome_git(
         "crates/rune-objc",
         "crates/rune-paint",
         "crates/rune-present",
-        "crates/rune-preview",
         "crates/rune-rand",
         "crates/rune-render-core",
         "crates/rune-render-fx",
@@ -68,7 +68,6 @@ dome_git(
         "crates/rune-x11",
         "crates/rune-xkb",
     ],
-    visibility = [],
 )
 
 dome_archive(
@@ -11033,9 +11032,7 @@ cargo.rust_library(
         "cpu-boot",
         "css-grid",
         "dbus",
-        "default",
         "desktop-shell",
-        "devtools",
         "embedded-fonts",
         "embedded-mono",
         "embedded-sans",
@@ -11048,15 +11045,12 @@ cargo.rust_library(
         "icons",
         "jpeg",
         "json",
-        "jspi",
         "kde-blur",
         "layer-effects",
         "macos-media",
         "macos-standard-menus",
         "media",
         "memory-inspect",
-        "metal-backend",
-        "metal-wgsl-compiler",
         "native-surface",
         "partial-damage",
         "pdf-preview",
@@ -11075,13 +11069,8 @@ cargo.rust_library(
         "virtual-list",
         "wayland-csd-frame",
         "wayland-csd-title",
-        "web-audio",
-        "web-browser",
-        "web-surface",
-        "web-video",
         "webp",
         "wgsl-compiler",
-        "windows-media",
         "x11",
     ],
     platform = {
@@ -11100,9 +11089,17 @@ cargo.rust_library(
             ],
         ),
         "macos-arm64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -11312,11 +11309,7 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PATCH": "1",
         "CARGO_PKG_VERSION_PRE": "",
     },
-    features = [
-        "default",
-        "json",
-        "jspi",
-    ],
+    features = ["json"],
     visibility = [],
     deps = [
         ":libc-0.2",
@@ -11446,7 +11439,6 @@ cargo.rust_library(
     },
     features = [
         "cpu-boot",
-        "devtools",
         "headless",
         "json",
         "media",
@@ -11475,7 +11467,6 @@ cargo.rust_library(
         ":rune-json-0.1",
         ":rune-media-av-0.0.1",
         ":rune-motion-0.1",
-        ":rune-preview-0.0.1",
         ":rune-runtime-0.0.1",
         ":rune-runtime-a11y-0.0.1",
         ":rune-runtime-paint-0.0.1",
@@ -11509,10 +11500,7 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PATCH": "1",
         "CARGO_PKG_VERSION_PRE": "",
     },
-    features = [
-        "default",
-        "json",
-    ],
+    features = ["json"],
     visibility = [],
     deps = [
         ":rune-core-0.0.1",
@@ -11550,7 +11538,6 @@ cargo.rust_library(
         "accessibility",
         "dbus",
         "desktop-shell",
-        "devtools",
         "headless",
         "json",
         "media",
@@ -11673,10 +11660,7 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
-        "default",
         "effects-shaders",
-        "metal-backend",
-        "metal-wgsl-compiler",
         "uber-shaders",
         "wgsl-compiler",
     ],
@@ -11694,9 +11678,17 @@ cargo.rust_library(
             ],
         ),
         "macos-arm64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -11741,14 +11733,12 @@ cargo.rust_library(
         "cpu-boot",
         "dbus",
         "desktop-shell",
-        "devtools",
         "headless",
         "json",
         "kde-blur",
         "layer-effects",
         "macos-standard-menus",
         "media",
-        "metal-backend",
         "native-surface",
         "partial-damage",
         "png",
@@ -11757,8 +11747,6 @@ cargo.rust_library(
         "text-full",
         "text-selection",
         "virtual-list",
-        "web-surface",
-        "web-video",
         "x11",
     ],
     platform = {
@@ -11779,9 +11767,11 @@ cargo.rust_library(
             ],
         ),
         "macos-arm64": dict(
+            features = ["metal-backend"],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = ["metal-backend"],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -11868,19 +11858,16 @@ cargo.rust_library(
     features = [
         "animated",
         "bmp",
-        "default",
         "gif",
         "icc",
         "ico",
         "jpeg",
         "json",
-        "lottie",
         "pdf-preview",
         "png",
         "runtime",
         "svg",
         "svg-raster",
-        "web-browser",
         "webp",
     ],
     platform = {
@@ -12041,15 +12028,8 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
-        "default",
-        "ios-media",
         "macos-media",
-        "metal-backend",
-        "metal-wgsl-compiler",
-        "web-audio",
-        "web-video",
         "wgsl-compiler",
-        "windows-media",
     ],
     platform = {
         "linux-arm64": dict(
@@ -12065,9 +12045,17 @@ cargo.rust_library(
             ],
         ),
         "macos-arm64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -12106,14 +12094,7 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PATCH": "1",
         "CARGO_PKG_VERSION_PRE": "",
     },
-    features = [
-        "default",
-        "metal-backend",
-        "metal-wgsl-compiler",
-        "web-surface",
-        "web-video",
-        "wgsl-compiler",
-    ],
+    features = ["wgsl-compiler"],
     platform = {
         "linux-arm64": dict(
             deps = [":libc-0.2"],
@@ -12122,9 +12103,17 @@ cargo.rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-arm64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -12312,94 +12301,11 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PATCH": "1",
         "CARGO_PKG_VERSION_PRE": "",
     },
-    features = ["default"],
     visibility = [],
     deps = [
         ":rune-core-0.0.1",
         ":rune-motion-0.1",
     ],
-)
-
-cargo.rust_library(
-    name = "rune-preview-0.0.1",
-    srcs = [],
-    crate = "rune_preview",
-    crate_root = "rune-210f89c033ee1423/crates/rune-preview/src/lib.rs",
-    mapped_srcs = {":rune-210f89c033ee1423.git[crates/rune-preview]": "rune-210f89c033ee1423/crates/rune-preview"},
-    edition = "2024",
-    env = {
-        "CARGO_BIN_NAME": "rune_preview",
-        "CARGO_CRATE_NAME": "rune_preview",
-        "CARGO_MANIFEST_DIR": "rune-210f89c033ee1423/crates/rune-preview",
-        "CARGO_PKG_AUTHORS": "",
-        "CARGO_PKG_DESCRIPTION": "Fixture-backed, static-first story preview bundle manifest, sanitizer, renderer, diff engine, and content-addressed disk format for Rune.",
-        "CARGO_PKG_HOMEPAGE": "",
-        "CARGO_PKG_NAME": "rune-preview",
-        "CARGO_PKG_README": "",
-        "CARGO_PKG_REPOSITORY": "",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.0.1",
-        "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "1",
-        "CARGO_PKG_VERSION_PRE": "",
-        "OUT_DIR": "$(location :rune-preview-0.0.1-build-script-run[out_dir])",
-    },
-    rustc_flags = ["@$(location :rune-preview-0.0.1-build-script-run[rustc_flags])"],
-    visibility = [],
-    deps = [
-        ":libc-0.2",
-        ":rune-json-0.1",
-    ],
-)
-
-cargo.rust_binary(
-    name = "rune-preview-0.0.1-build-script-build",
-    srcs = [],
-    crate = "build_script_build",
-    crate_root = "rune-210f89c033ee1423/crates/rune-preview/build.rs",
-    mapped_srcs = {":rune-210f89c033ee1423.git[crates/rune-preview]": "rune-210f89c033ee1423/crates/rune-preview"},
-    edition = "2024",
-    env = {
-        "CARGO_BIN_NAME": "build-script-build",
-        "CARGO_CRATE_NAME": "build_script_build",
-        "CARGO_MANIFEST_DIR": "rune-210f89c033ee1423/crates/rune-preview",
-        "CARGO_PKG_AUTHORS": "",
-        "CARGO_PKG_DESCRIPTION": "Fixture-backed, static-first story preview bundle manifest, sanitizer, renderer, diff engine, and content-addressed disk format for Rune.",
-        "CARGO_PKG_HOMEPAGE": "",
-        "CARGO_PKG_NAME": "rune-preview",
-        "CARGO_PKG_README": "",
-        "CARGO_PKG_REPOSITORY": "",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION": "0.0.1",
-        "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "1",
-        "CARGO_PKG_VERSION_PRE": "",
-    },
-    visibility = [],
-)
-
-buildscript_run(
-    name = "rune-preview-0.0.1-build-script-run",
-    package_name = "rune-preview",
-    buildscript_rule = ":rune-preview-0.0.1-build-script-build",
-    env = {
-        "CARGO_PKG_AUTHORS": "",
-        "CARGO_PKG_DESCRIPTION": "Fixture-backed, static-first story preview bundle manifest, sanitizer, renderer, diff engine, and content-addressed disk format for Rune.",
-        "CARGO_PKG_HOMEPAGE": "",
-        "CARGO_PKG_README": "",
-        "CARGO_PKG_REPOSITORY": "",
-        "CARGO_PKG_RUST_VERSION": "",
-        "CARGO_PKG_VERSION_MAJOR": "0",
-        "CARGO_PKG_VERSION_MINOR": "0",
-        "CARGO_PKG_VERSION_PATCH": "1",
-        "CARGO_PKG_VERSION_PRE": "",
-    },
-    manifest_dir = ":rune-210f89c033ee1423.git[crates/rune-preview]",
-    rustc_link_lib = True,
-    rustc_link_search = True,
-    version = "0.0.1",
 )
 
 cargo.rust_library(
@@ -12455,19 +12361,24 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
-        "default",
         "media",
-        "metal-backend",
-        "metal-wgsl-compiler",
         "partial-damage",
         "uber-shaders",
         "wgsl-compiler",
     ],
     platform = {
         "macos-arm64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -12511,18 +12422,23 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
-        "default",
         "media",
-        "metal-backend",
-        "metal-wgsl-compiler",
         "uber-shaders",
         "wgsl-compiler",
     ],
     platform = {
         "macos-arm64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
         "macos-x86_64": dict(
+            features = [
+                "metal-backend",
+                "metal-wgsl-compiler",
+            ],
             deps = [":rune-objc-0.1"],
         ),
     },
@@ -12571,7 +12487,6 @@ cargo.rust_library(
         "accessibility",
         "dbus",
         "desktop-shell",
-        "devtools",
         "headless",
         "hunspell",
         "json",
@@ -12583,7 +12498,6 @@ cargo.rust_library(
         "text-full",
         "text-selection",
         "virtual-list",
-        "web-video",
     ],
     visibility = [],
     deps = [
@@ -12634,7 +12548,6 @@ cargo.rust_library(
     features = [
         "a11y-tree",
         "accessibility",
-        "devtools",
         "headless",
         "json",
         "static-html-snapshot",
@@ -12683,7 +12596,6 @@ cargo.rust_library(
         "animated-icons",
         "app-drag",
         "desktop-shell",
-        "devtools",
         "headless",
         "hunspell",
         "icons",
@@ -12694,7 +12606,6 @@ cargo.rust_library(
         "terminal-grid",
         "text-edit",
         "text-selection",
-        "web-video",
     ],
     visibility = [],
     deps = [
@@ -12771,7 +12682,6 @@ cargo.rust_library(
     features = [
         "dbus",
         "desktop-shell",
-        "devtools",
         "json",
         "png",
         "text-edit",
@@ -12960,7 +12870,6 @@ cargo.rust_library(
     features = [
         "aat",
         "autohint",
-        "default",
         "embedded-fonts",
         "embedded-mono",
         "embedded-sans",
@@ -12970,7 +12879,6 @@ cargo.rust_library(
         "svg",
         "text-full",
         "tt-hinting",
-        "web-browser",
     ],
     platform = {
         "macos-arm64": dict(
@@ -13026,7 +12934,6 @@ cargo.rust_library(
     features = [
         "embedded-mono",
         "embedded-sans",
-        "web-browser",
     ],
     platform = {
         "macos-arm64": dict(
@@ -13076,7 +12983,6 @@ cargo.rust_library(
         "icons",
         "png",
         "svg",
-        "web-browser",
     ],
     platform = {
         "macos-arm64": dict(
@@ -13130,7 +13036,6 @@ cargo.rust_library(
     features = [
         "default",
         "full-raster",
-        "web-browser",
     ],
     platform = {
         "macos-arm64": dict(
@@ -13173,7 +13078,6 @@ cargo.rust_library(
         "CARGO_PKG_VERSION_PRE": "",
     },
     features = [
-        "default",
         "png",
         "x11",
     ],
