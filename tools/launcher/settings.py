@@ -37,6 +37,41 @@ def load():
 
 
 SETTINGS = load()
+REMOTE = {"use": "buildbuddy", "ssh": "", "server": ""}
+TEMPLATE = """[remote]
+# buildbuddy, ssh or server
+# use = buildbuddy
+# ssh = user@host
+# server = grpcs://build.example.com
+"""
+
+
+def create():
+    if FILE.exists():
+        return
+    try:
+        FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(FILE, "x") as handle:
+            handle.write(TEMPLATE)
+    except OSError:
+        return
+    print(f"dome: created {FILE}", file=sys.stderr)
+
+
+def remote():
+    parser = configparser.ConfigParser()
+    parser.read(FILE)
+    found = dict(REMOTE)
+    if parser.has_section("remote"):
+        unknown = set(parser["remote"]) - set(REMOTE)
+        if unknown:
+            raise SystemExit(f"dome: {FILE} has unknown settings: {', '.join(sorted(unknown))}")
+        found.update(parser["remote"])
+    for name, env in (("use", "DOME_REMOTE"), ("ssh", "DOME_REMOTE_SSH"), ("server", "DOME_REMOTE_SERVER")):
+        found[name] = (os.environ.get(env) or found[name]).strip()
+    if not found["use"]:
+        found["use"] = REMOTE["use"]
+    return found
 
 
 def number(name):

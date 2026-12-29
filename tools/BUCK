@@ -5,6 +5,7 @@ _TESTS = {
     "desktop_gate_test": {"desktop/check/gate": "//desktop/check:gate"},
     "hypr_check": {"hypr": "//:hypr"},
     "icons_test": {"assets/icons": "//assets:icons"},
+    "launcher_test": {},
     "oculus_ui_test": {
         "apps/oculus/oculus": "//apps/oculus:oculus",
         "apps/oculus/tests/ui": "//apps/oculus:ui_tests",
@@ -19,7 +20,7 @@ _TESTS = {
 [
     script_test(
         name = name,
-        srcs = glob(["*.py"]),
+        srcs = glob(["*.py", "launcher/*.py"]),
         files = files,
         script = "check_plugins.py" if name == "plugin_check" else name + ".py",
         visibility = ["PUBLIC"],

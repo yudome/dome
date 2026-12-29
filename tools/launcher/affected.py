@@ -39,13 +39,17 @@ def files(since=None):
     return _git(since)
 
 
-def fingerprint():
+def names():
     if (ROOT / ".git").exists():
-        names = _run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0")
+        found = _run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0")
     else:
-        names = _run(["jj", "file", "list", "-T", 'path ++ "\\0"']).split("\0")
+        found = _run(["jj", "file", "list", "-T", 'path ++ "\\0"']).split("\0")
+    return [name for name in found if name]
+
+
+def fingerprint():
     found = []
-    for name in names:
+    for name in names():
         try:
             info = os.stat(ROOT / name)
             found.append((name, info.st_mtime_ns, info.st_size))

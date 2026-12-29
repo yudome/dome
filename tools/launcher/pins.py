@@ -5,7 +5,7 @@ NATIVELINK = "1.10.3"
 RUST = "1.101.0"
 ZIG = "0.17.1"
 REPO = "yudome/dome"
-IMAGE = "ghcr.io/yudome/dome-build@sha256:" + "0" * 64
+IMAGE = "ghcr.io/yudome/dome-build@sha256:b2a2a5c352158a3cdb88d5d6d2fedef5476dc719e2691053963c7f9b46c8ccb6"
 
 _RUST_DIST = "https://static.rust-lang.org/dist/2026-12-24/"
 

@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import affected, cache, pins, report, service, setup
+from . import affected, cache, pins, report, service, settings, setup
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -336,6 +336,7 @@ def main(args):
     if not args or args[0] in ("help", "-h", "--help"):
         print(USAGE)
         return 0
+    settings.create()
     name, rest = args[0], args[1:]
     if name not in ("status", "workers", "resources") and not shutil.which("buck2"):
         setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")
