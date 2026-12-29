@@ -4,6 +4,7 @@ use std::{path::{Path, PathBuf}, process::Command, sync::{Mutex, OnceLock}};
 const LIMITS: Limits = Limits { idle_draws: 0, frame_ms: 30.0, ram_mb: 300.0 };
 
 fn check_root() -> PathBuf {
+    if let Ok(path) = std::env::var("DOME_SEEDED") { return PathBuf::from(path); }
     let cwd = std::env::current_dir().unwrap();
     if cwd.join("tests/seeded").is_dir() { return cwd }
     if cwd.join("desktop/check/tests/seeded").is_dir() { return cwd.join("desktop/check") }

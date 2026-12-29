@@ -40,6 +40,18 @@ filegroup(
     srcs = {name: ":" + name for name in _SEEDED},
 )
 
+filegroup(
+    name = "seeded_data",
+    srcs = glob(["tests/seeded/**"]),
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
 dome_rust(
     name = "gate_test",
     kind = "test",
@@ -47,5 +59,8 @@ dome_rust(
     srcs = glob(["tests/**"]),
     deps = [":check"],
     dev = True,
-    run_env = {"DOME_EXAMPLES": "$(location :seeded)"},
+    run_env = {
+        "DOME_EXAMPLES": "$(location :seeded)",
+        "DOME_SEEDED": "$(location :seeded_data)",
+    },
 )

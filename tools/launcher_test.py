@@ -1,16 +1,19 @@
 import contextlib
 import importlib
 import io
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import launcher.affected as affected_mod
+import launcher.main as main_mod
 import launcher.remote as remote_mod
 import launcher.settings as settings_mod
 import launcher.setup as setup_mod
@@ -47,12 +50,13 @@ class LauncherTest(unittest.TestCase):
                 os.environ[name] = value
 
     def reload(self):
-        global settings, setup, affected, remote
+        global settings, setup, affected, remote, main
         settings = importlib.reload(settings_mod)
         settings.ROOT = self.repo
         setup = importlib.reload(setup_mod)
         affected = importlib.reload(affected_mod)
         remote = importlib.reload(remote_mod)
+        main = importlib.reload(main_mod)
 
     def _git(self, *args):
         return subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True, check=True)
@@ -230,6 +234,87 @@ class LauncherTest(unittest.TestCase):
         self.assertTrue((copy / "buck-out" / "bin" / "x").is_file())
         self.assertTrue((copy / ".buckconfig.local").is_file())
         self.assertTrue((copy / "target" / "bin" / "y").is_file())
+
+    def test_plain_build_ignores_configured_place(self):
+        self.write_config("[remote]\nuse = ssh\nssh = host\n")
+        with mock.patch.object(main.remote, "choose", side_effect=AssertionError("remote chosen")):
+            with mock.patch.object(main, "attempt", return_value=(0, "{}")) as attempt:
+                with mock.patch.object(main, "publish") as publish:
+                    code = main.build(["//agent/crates/client:client"])
+        self.assertEqual(code, 0)
+        attempt.assert_called_once()
+        publish.assert_called_once_with("{}")
+
+    def test_remote_refuses_jobs_low_memory_and_standalone(self):
+        for flags in (["--remote", "--jobs", "2"], ["--remote", "--low-memory"], ["--remote", "--standalone"]):
+            with self.subTest(flags=flags):
+                with self.assertRaises(SystemExit):
+                    main.Options(flags)
+
+    def test_install_run_sim_refuse_remote(self):
+        with mock.patch.object(main, "script", side_effect=AssertionError("ran script")):
+            for call in (
+                lambda: main.install(["--remote"]),
+                lambda: main.run(["--remote", "x"]),
+                lambda: main.sim(["dome", "--remote"]),
+            ):
+                with self.assertRaises(SystemExit):
+                    call()
+
+    def test_no_login_on_linux_prints_one_line_and_builds_locally(self):
+        place = remote.Place("buildbuddy", "grpc://remote.buildbuddy.io:443", None)
+        err = io.StringIO()
+        with mock.patch.object(main, "MAC", False):
+            with mock.patch.object(main.remote, "choose", return_value=place):
+                with mock.patch.object(main.remote, "reachable", side_effect=AssertionError("checked network")) as reachable:
+                    with mock.patch.object(main.remote, "run", side_effect=AssertionError("ran remote")):
+                        with mock.patch.object(main, "attempt", return_value=(0, "{}")) as attempt:
+                            with mock.patch.object(main, "publish"):
+                                with contextlib.redirect_stderr(err):
+                                    code = main.build(["--remote", "//agent/crates/client:client"])
+        self.assertEqual(code, 0)
+        reachable.assert_not_called()
+        attempt.assert_called_once()
+        lines = [line for line in err.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("building locally", lines[0])
+
+    def test_no_login_on_mac_stops_and_names_bb_login_and_build_conf(self):
+        place = remote.Place("buildbuddy", "grpc://remote.buildbuddy.io:443", None)
+        err = io.StringIO()
+        with mock.patch.object(main, "MAC", True):
+            with mock.patch.object(main.remote, "choose", return_value=place):
+                with mock.patch.object(main, "attempt", side_effect=AssertionError("built locally")):
+                    with contextlib.redirect_stderr(err):
+                        with self.assertRaises(SystemExit):
+                            main.build(["--remote", "//agent/crates/client:client"])
+        self.assertIn("bb login", err.getvalue())
+        self.assertIn("build.conf", err.getvalue())
+
+    def test_compile_error_is_not_retried_locally(self):
+        place = remote.Place("buildbuddy", "grpc://remote.buildbuddy.io:443", "key")
+        with mock.patch.object(main.remote, "choose", return_value=place):
+            with mock.patch.object(main.remote, "reachable", return_value=True):
+                with mock.patch.object(main.remote, "run", return_value=(1, "")) as run:
+                    with mock.patch.object(main, "attempt", side_effect=AssertionError("built locally")):
+                        code = main.build(["--remote", "//agent/crates/client:client"])
+        self.assertEqual(code, 1)
+        run.assert_called_once()
+
+    def test_publish_copies_programs_from_the_copy_to_target_bin(self):
+        copy = self.cache / "remote" / "somewhere"
+        relative = Path("buck-out/v2/art/root/deadbeef/daemon/__daemon__/out/yudaemond")
+        source = copy / relative
+        source.parent.mkdir(parents=True)
+        source.write_text("binary")
+        source.chmod(0o755)
+        text = json.dumps({"root//daemon:yudaemond": str(relative)})
+        main.publish(text, home=copy)
+        target = self.repo / "target" / "bin" / "daemon" / "yudaemond"
+        self.assertTrue(target.is_file())
+        self.assertFalse(target.is_symlink())
+        self.assertEqual(target.read_text(), "binary")
+        self.assertTrue(os.stat(target).st_mode & 0o111)
 
 
 if __name__ == "__main__":

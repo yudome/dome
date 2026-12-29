@@ -1,5 +1,11 @@
 load("//build:rust.bzl", "dome_rust")
 
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
 _THEME = {"//desktop/kit:theme.toml": "desktop/kit/theme.toml"}
 
 dome_rust(

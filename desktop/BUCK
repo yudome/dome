@@ -2,3 +2,8 @@ export_file(
     name = "README.md",
     visibility = ["PUBLIC"],
 )
+
+export_file(
+    name = "allowed.toml",
+    visibility = ["PUBLIC"],
+)

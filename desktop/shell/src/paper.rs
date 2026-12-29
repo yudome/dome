@@ -85,7 +85,8 @@ mod tests {
     use super::*;
 
     fn picture(output: &str, fade: bool) -> data::Paper {
-        data::Paper { output: output.into(), path: format!("{}/assets/glyphs/mono.png", option_env!("DOME_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"))), fade, ..Default::default() }
+        let dir = std::env::var("DOME_SHELL_DATA").unwrap_or_else(|_| option_env!("DOME_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR")).to_string());
+        data::Paper { output: output.into(), path: format!("{dir}/assets/glyphs/mono.png"), fade, ..Default::default() }
     }
 
     #[test]

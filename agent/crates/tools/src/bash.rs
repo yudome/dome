@@ -150,7 +150,7 @@ mod tests {
         std::fs::write(cx.cwd.join("a.txt"), "one\ntwo\n").unwrap();
         let (tier, out) = run(&cx, "bash", json!({"command": "rm a.txt", "change": true})).await.unwrap();
         assert_eq!((tier, out.text.as_str(), cx.cwd.join("a.txt").exists()), (Tier::Confirm, "no output", false));
-        if std::process::Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-all", "true"]).status().map_or(true, |s| !s.success()) { return }
+        if std::process::Command::new("bwrap").args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--unshare-all", "true"]).status().map_or(true, |s| !s.success()) { return }
         let go = async |s: &str| run(&cx, "bash", json!({"command": s})).await.map(|r| { assert_eq!(r.0, Tier::Auto); r.1.text });
         assert_eq!(go("n=$(echo x | wc -l); echo $n; false || echo b >&2").await.unwrap().trim(), "1\nb");
         assert!(go("exit 3").await.unwrap().starts_with("exit 3"));

@@ -24,12 +24,25 @@ dome_rust(
     rustc_flags = ["-Lnative=/usr/lib"],
 )
 
+filegroup(
+    name = "assets_data",
+    srcs = glob(["assets/**"]),
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
 dome_rust(
     name = "test",
     kind = "test",
     root = "src/main.rs",
     data = _DATA,
     deps = _STILL,
+    run_env = {"DOME_SHELL_DATA": "$(location :assets_data)"},
     dev = True,
     rustc_flags = ["-Lnative=/usr/lib"],
 )

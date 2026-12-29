@@ -1,10 +1,12 @@
 import hashlib
 import os
 import shutil
+import socket
 import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import affected, pins, settings, setup
 from .settings import CACHE, ROOT
@@ -160,3 +162,40 @@ def sync():
             _copy(source, dest)
         _prune(target, set(wanted))
     return target
+
+
+def _host_port(place):
+    parsed = urlparse(place.address if "://" in place.address else "//" + place.address)
+    if not parsed.hostname:
+        return None
+    if parsed.port:
+        return parsed.hostname, parsed.port
+    if place.kind == "ssh":
+        return parsed.hostname, 22
+    if place.kind == "buildbuddy" or parsed.scheme == "grpcs":
+        return parsed.hostname, 443
+    return parsed.hostname, 80
+
+
+def reachable(place):
+    target = _host_port(place)
+    if not target:
+        return False
+    try:
+        with socket.create_connection(target, 3):
+            return True
+    except OSError:
+        return False
+
+
+def run(place, command, capture):
+    copy = sync()
+    setup.replace(copy / ".buckconfig.local", config(place))
+    env = os.environ.copy()
+    if place.key:
+        env["DOME_RE_KEY"] = place.key
+    else:
+        env.pop("DOME_RE_KEY", None)
+    argv = ["buck2", command[0], "--fake-host", "linux", "--fake-arch", "x8664", *command[1:]]
+    done = subprocess.run(argv, cwd=copy, env=env, stdout=subprocess.PIPE if capture else None, text=True)
+    return done.returncode, done.stdout or ""

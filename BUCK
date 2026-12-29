@@ -40,3 +40,21 @@ filegroup(
     )
     for name in ["hypr", "plugins", "settings", "templates"]
 ]
+
+filegroup(
+    name = "bench",
+    srcs = {file.removeprefix("agent/bench/"): file for file in glob(["agent/bench/**"])},
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "desktop_src",
+    srcs = {file.removeprefix("desktop/"): file for file in glob(["desktop/**"])},
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "versions.lua",
+    src = "tests/hypr/versions.lua",
+    visibility = ["PUBLIC"],
+)
