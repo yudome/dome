@@ -156,17 +156,31 @@ fn readEntries(io: Io, allocator: Allocator, path: []const u8) ![]const Entry {
 	return list.toOwnedSlice(allocator);
 }
 
-fn readService(io: Io, allocator: Allocator, pid: i32) !?Sample {
-	if (pid <= 0) return null;
-	const path = try std.fmt.allocPrint(allocator, "/proc/{d}/cgroup", .{pid});
-	const body = proc.readFile(io, allocator, path) catch return null;
-	var group: []const u8 = "";
+fn serviceGroup(io: Io, allocator: Allocator, pid: i32) []const u8 {
+	if (pid <= 0) return "";
+	const path = std.fmt.allocPrint(allocator, "/proc/{d}/cgroup", .{pid}) catch return "";
+	const body = proc.readFile(io, allocator, path) catch return "";
 	var lines = std.mem.splitScalar(u8, body, '\n');
 	while (lines.next()) |line| {
 		if (!std.mem.startsWith(u8, line, "0::")) continue;
-		group = std.mem.trim(u8, line[3..], " \t");
-		break;
+		return std.mem.trim(u8, line[3..], " \t");
 	}
+	return "";
+}
+
+fn mainDaemon(io: Io, allocator: Allocator, pid: i32) bool {
+	const group = serviceGroup(io, allocator, pid);
+	if (!std.mem.endsWith(u8, group, "/yudaemond.service")) return false;
+	const path = std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return false;
+	const body = proc.readFileLimit(io, allocator, path, 4096) catch return false;
+	var args = std.mem.splitScalar(u8, body, 0);
+	_ = args.next();
+	while (args.next()) |arg| if (std.mem.eql(u8, arg, "run")) return true;
+	return false;
+}
+
+fn readService(io: Io, allocator: Allocator, pid: i32) !?Sample {
+	const group = serviceGroup(io, allocator, pid);
 	if (group.len == 0) return null;
 	const base = try std.fmt.allocPrint(allocator, "/sys/fs/cgroup{s}", .{group});
 	const events = readEntries(io, allocator, try std.fmt.allocPrint(allocator, "{s}/memory.events", .{base})) catch &.{};
@@ -181,6 +195,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 	var wakes: std.ArrayList(Wake) = .empty;
 	for (before) |old| {
 		if (old.pid == self_pid or !wanted(old.name(), names)) continue;
+		if (std.mem.eql(u8, old.name(), "yudaemond") and !mainDaemon(io, allocator, old.pid)) continue;
 		try wakes.append(allocator, .{ .pid = old.pid, .count = proc.wakeups(io, allocator, old.pid) });
 	}
 	if (seconds > 0) sleep.ms(seconds * 1000);
@@ -190,6 +205,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 	var out: std.ArrayList(Sample) = .empty;
 	for (after) |info| {
 		if (info.pid == self_pid or !wanted(info.name(), names)) continue;
+		if (std.mem.eql(u8, info.name(), "yudaemond") and !mainDaemon(io, allocator, info.pid)) continue;
 
 		var sample = measure(io, allocator, info);
 		for (before) |old| {
@@ -778,6 +794,14 @@ test "shell memory separates shared buffers from anonymous allocations" {
 	try std.testing.expectEqual(@as(i64, 5000), memory.anon_kb);
 	try std.testing.expectEqual(@as(i64, 3000), memory.shared_kb);
 	try std.testing.expectError(error.MissingMemoryCounters, parseMemory("VmRSS: 1000 kB\n"));
+}
+
+test "only the service daemon is reported as yudaemond" {
+	const io = std.testing.io;
+	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena_state.deinit();
+	const pid: i32 = std.os.linux.getpid();
+	try std.testing.expect(!mainDaemon(io, arena_state.allocator(), pid));
 }
 
 test "cgroup memory entries keep key value pairs" {
