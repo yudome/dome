@@ -134,6 +134,7 @@ register!(Type);
 #[cfg(test)]
 mod tests {
     use super::*;
+    static ONE: Mutex<()> = Mutex::new(());
     #[test]
     fn what_follows_the_typed_words_is_said_only_for_text_on_screen() {
         let el = |kind: &str, label: &str, h: i32| Element { id: 1, kind: kind.into(), label: label.into(), at: dome_core::Rect { x: 0, y: 0, w: 100, h }, sure: 1.0, changed: false };
@@ -145,6 +146,7 @@ mod tests {
     }
     #[test]
     fn copying_from_the_screen_gets_its_space_and_no_word_is_skipped() {
+        let _one = ONE.lock();
         let w = "copying";
         let el = |label: &str| Element { id: 1, kind: "text".into(), label: label.into(), at: dome_core::Rect { x: 0, y: 0, w: 100, h: 30 }, sure: 1.0, changed: false };
         let page = [el("have word water had all these"), el("said down go there")];
@@ -162,6 +164,7 @@ mod tests {
     }
     #[test]
     fn a_first_space_is_questioned_once() {
+        let _one = ONE.lock();
         let w = "first-space";
         assert!(slip(w, " two").unwrap().contains("starts with a space"));
         assert_eq!(slip(w, " two"), None, "unchanged means it");
