@@ -21,7 +21,7 @@ permissions:
   contents: read
 jobs:
   app:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,22 +49,15 @@ jobs:
           chmod +x "$HOME/.local/bin/buck2"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: test
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          if [ -n "$VERSION" ]; then
-            ./dome test --release -c "dome.version=$VERSION" //app/... //agent/...
-          else
-            ./dome test --release //app/... //agent/...
-          fi
+        run: ./dome test -c buck2.daemon_idle_timeout_s=3600 //app/... //agent/...
       - name: build
         env:
           VERSION: ${{ inputs.version }}
         run: |
           if [ -n "$VERSION" ]; then
-            ./dome build --release -c "dome.version=$VERSION" dome-app
+            ./dome build --release -c buck2.daemon_idle_timeout_s=3600 -c "dome.version=$VERSION" dome-app
           else
-            ./dome build --release dome-app
+            ./dome build --release -c buck2.daemon_idle_timeout_s=3600 dome-app
           fi
           ditto -c -k --keepParent target/bin/app/Dome.app Dome.app.zip
       - uses: actions/upload-artifact@v7

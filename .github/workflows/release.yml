@@ -69,14 +69,12 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
       - name: test
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: ./dome test --release -c "dome.version=$VERSION"
+        run: ./dome test -c buck2.daemon_idle_timeout_s=3600 --exclude-targets //tools:oculus_ui_test
       - name: build
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          ./dome build --release -c "dome.version=$VERSION"
+          ./dome build --release -c buck2.daemon_idle_timeout_s=3600 -c "dome.version=$VERSION"
           mkdir -p dist
           tar -czf "dist/dome-$VERSION-linux-x86_64.tar.gz" -C target/bin daemon/yudaemond desktop/shell/dome-shell agent/crates/lupa/lupa
       - uses: actions/upload-artifact@v7

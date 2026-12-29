@@ -96,7 +96,7 @@ class Options:
                     self.settings += ["-c", f"dome.priority={value}"]
             elif arg.startswith("-"):
                 self.flags.append(arg)
-                if arg in ("-c", "--config", "--target-platforms", "-v", "--verbose", "--console", "--event-log", "--build-report"):
+                if arg in ("-c", "--config", "--target-platforms", "-v", "--verbose", "--console", "--event-log", "--build-report", "--exclude-targets"):
                     self.flags.append(take())
             else:
                 self.names.append(arg)
