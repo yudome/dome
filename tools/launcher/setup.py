@@ -146,10 +146,17 @@ def configure(service):
         f"system = {system_fingerprint()}",
     ]
     if service:
+        lines.append(f"service = {'cache' if MAC else 'on'}")
+    idle = os.environ.get("DOME_DAEMON_IDLE_TIMEOUT")
+    if idle or (service and MAC):
+        lines += ["", "[buck2]"]
+        if idle:
+            lines.append(f"daemon_idle_timeout_s = {idle}")
+        if service and MAC:
+            lines.append("default_allow_cache_upload = true")
+    if service:
         lines += [
-            f"service = {'cache' if MAC else 'on'}",
             "",
-            *(["[buck2]", "default_allow_cache_upload = true", ""] if MAC else []),
             "[buck2_re_client]",
             f"engine_address = {service}",
             f"action_cache_address = {service}",
