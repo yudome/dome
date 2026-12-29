@@ -836,6 +836,7 @@ fn run(io: std.Io) !void {
 	try remote_provider.start();
 
 	hub.publish();
+	hub.noteWork();
 
 	const heartbeat = try std.Thread.spawn(.{}, beat, .{hub});
 	heartbeat.detach();
