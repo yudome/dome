@@ -62,7 +62,11 @@ masked=(60-depmod.hook texinfo-install.hook 10-glibc-locale-gen.hook)
 mkdir -p "$skeleton/etc/pacman.d/hooks"
 for hook in "${masked[@]}"; do ln -sfn /dev/null "$skeleton/etc/pacman.d/hooks/$hook"; done
 
-(cd "$ROOT" && bazel build --config=release //apps/malta:mt >/dev/null)
+if [ "${DOME_BUILDER:-}" = buck2 ]; then
+	"$ROOT/dome" build --release //apps/malta:mt >/dev/null
+else
+	(cd "$ROOT" && bazel build --config=release //apps/malta:mt >/dev/null)
+fi
 mt_bin=$ROOT/target/bin/apps/malta/mt
 mkdir -p "$GEN/extra/usr/local/bin"
 install -m 0755 "$mt_bin" "$GEN/extra/usr/local/bin/mt"

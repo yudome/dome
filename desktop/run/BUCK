@@ -1,0 +1,16 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(name = "run")
+
+dome_rust(
+    name = "run_blame",
+    features = ["blame"],
+    deps = ["//desktop/kit:kit_blame"],
+    without = ["//desktop/kit:kit"],
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)

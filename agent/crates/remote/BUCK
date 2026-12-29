@@ -1,0 +1,32 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(
+    name = "remote",
+    exclude = ["src/main.rs"],
+)
+
+dome_rust(
+    name = "dome-remote",
+    kind = "binary",
+    deps = [":remote"],
+    exclude = ["src/lib.rs"],
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+    exclude = ["src/main.rs"],
+)
+
+[
+    dome_rust(
+        name = name + "_test",
+        kind = "test",
+        root = "tests/" + name + ".rs",
+        srcs = ["tests/" + name + ".rs"] + glob(["tests/bench/**/*.rs"]),
+        deps = [":remote"],
+        dev = True,
+    )
+    for name in ["files", "guard", "remote", "rights", "shells", "sound"]
+]

@@ -27,10 +27,16 @@ fn find(name: &str) -> Result<PathBuf, String> {
     found.canonicalize().map_err(|e| format!("{}: {e}", found.display()))
 }
 
+fn shown(path: &Path) -> &Path {
+    let shared = std::env::var_os("DOME_SHARED_BUILD").and_then(|_| std::env::current_dir().ok()?.canonicalize().ok());
+    shared.and_then(|here| path.strip_prefix(here).ok()).unwrap_or(path)
+}
+
 fn source(path: &Path, theme: &Theme, root: &str) -> String {
     let dir = path.parent().unwrap();
+    let name = shown(path);
     let files: String = theme.files().into_iter().filter(|f| dir.join(f).is_file()).map(|f| format!("({f:?}, ::core::include_str!({:?})),", dir.join(f))).collect();
-    format!("{root}::Source::new({path:?}, ::core::include_str!({path:?}), &[{files}])")
+    format!("{root}::Source::new({name:?}, ::core::include_str!({path:?}), &[{files}])")
 }
 
 fn names(theme: &Theme, skip: Option<&Theme>, root: &str) -> String {

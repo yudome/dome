@@ -1,0 +1,57 @@
+load("@prelude//platforms:defs.bzl", "host_configuration")
+load("@prelude//rust:cargo_package.bzl", "get_reindeer_platform_names")
+load(":defs.bzl", "dome_exec_platforms", "dome_platform")
+
+constraint_setting(name = "mode")
+
+constraint_value(
+    name = "is-release",
+    constraint_setting = ":mode",
+    visibility = ["PUBLIC"],
+)
+
+constraint_value(
+    name = "is-debug",
+    constraint_setting = ":mode",
+    visibility = ["PUBLIC"],
+)
+
+constraint_setting(name = "size")
+
+[
+    constraint_value(
+        name = size,
+        constraint_setting = ":size",
+        visibility = ["PUBLIC"],
+    )
+    for size in ["small", "large", "whole"]
+]
+
+_HOST = [host_configuration.cpu, host_configuration.os]
+
+_PLATFORM = ("macos" if host_info().os.is_macos else "linux") + ("-arm64" if host_info().arch.is_aarch64 else "-x86_64")
+_SCRIPT = "prelude//rust/buildscript:buildscript_for_platform[{}]".format(list(get_reindeer_platform_names()).index(_PLATFORM))
+
+dome_platform(
+    name = "release",
+    values = _HOST + [":is-release"],
+    visibility = ["PUBLIC"],
+)
+
+dome_exec_platforms(
+    name = "debug",
+    priority = {"high": 1, "low": -1}.get(read_config("dome", "priority", ""), 0),
+    service = read_config("dome", "service", ""),
+    size_values = {
+        "large": ":large",
+        "small": ":small",
+        "whole": ":whole",
+    },
+    sizes = {
+        "small": (1, 700),
+        "large": (2, 2500),
+        "whole": (4, 5000),
+    },
+    values = _HOST + [":is-debug", _SCRIPT],
+    visibility = ["PUBLIC"],
+)

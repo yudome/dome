@@ -85,7 +85,7 @@ mod tests {
     use super::*;
 
     fn picture(output: &str, fade: bool) -> data::Paper {
-        data::Paper { output: output.into(), path: concat!(env!("CARGO_MANIFEST_DIR"), "/assets/glyphs/mono.png").into(), fade, ..Default::default() }
+        data::Paper { output: output.into(), path: format!("{}/assets/glyphs/mono.png", option_env!("DOME_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"))), fade, ..Default::default() }
     }
 
     #[test]

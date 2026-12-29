@@ -1,0 +1,25 @@
+load("//build:zig.bzl", "zig_build")
+
+_SRCS = glob(["src/**", "tests/**/*.zig", "build.zig", "build.zig.zon"])
+
+zig_build(
+    name = "mt",
+    srcs = _SRCS,
+    args = select({
+        "DEFAULT": [],
+        "//build/platforms:is-release": ["-Drelease=true"],
+    }),
+    exec_compatible_with = ["//build/platforms:large"],
+    out = "mt",
+    visibility = ["PUBLIC"],
+)
+
+zig_build(
+    name = "tests",
+    srcs = _SRCS,
+    args = ["test", "--summary", "all"],
+    exec_compatible_with = ["//build/platforms:large"],
+    out = "passed",
+    test = True,
+    visibility = ["PUBLIC"],
+)

@@ -1,0 +1,40 @@
+load("//build:test.bzl", "script_test")
+load("//build:zig.bzl", "zig_binary", "zig_test")
+
+_TESTS = {
+    "desktop_gate_test": {"desktop/check/gate": "//desktop/check:gate"},
+    "hypr_check": {"hypr": "//:hypr"},
+    "icons_test": {"assets/icons": "//assets:icons"},
+    "oculus_ui_test": {
+        "apps/oculus/oculus": "//apps/oculus:oculus",
+        "apps/oculus/tests/ui": "//apps/oculus:ui_tests",
+    },
+    "plugin_check": {
+        "daemon/yudaemond": "//daemon:yudaemond",
+        "settings": "//:settings",
+        "templates": "//:templates",
+    },
+}
+
+[
+    script_test(
+        name = name,
+        srcs = glob(["*.py"]),
+        files = files,
+        script = "check_plugins.py" if name == "plugin_check" else name + ".py",
+        visibility = ["PUBLIC"],
+    )
+    for name, files in _TESTS.items()
+]
+
+zig_binary(
+    name = "cache-verify",
+    srcs = ["cache_verify.zig"],
+    main = "cache_verify.zig",
+)
+
+zig_test(
+    name = "cache-verify-test",
+    srcs = ["cache_verify.zig"],
+    main = "cache_verify.zig",
+)

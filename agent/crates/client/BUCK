@@ -1,0 +1,19 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(name = "client")
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)
+
+dome_rust(
+    name = "contract",
+    kind = "test",
+    root = "tests/contract.rs",
+    srcs = ["tests/contract.rs"],
+    data = {"//daemon:catalog_fixture": "daemon/src/core/fixtures/catalog.json"},
+    deps = [":client"],
+    dev = True,
+)

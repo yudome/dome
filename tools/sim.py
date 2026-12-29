@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, outside_slice, root, target_bin
+from common import bazel, buck2, outside_slice, root, target_bin
 
 ROOM = "target/sim/run"
 LOG = "target/sim/daemon.log"
@@ -184,7 +184,7 @@ def simulate(repo, args):
     subprocess.run(["ssh", host, "mkdir -p .cache/dome-sim"], check=True)
     subprocess.run([
         "rsync", "-az",
-        "--exclude", "/.git", "--exclude", "/build", "--exclude", "/target",
+        "--exclude", "/.git", "--exclude", "/buck-out", "--exclude", "/target", "--exclude", "/.buckconfig.local",
         "--exclude", "/cache", "--exclude", "/.claude",
         "--exclude", "/agent/target",
         str(repo) + "/", f"{host}:.cache/dome-sim/",
@@ -194,7 +194,7 @@ def simulate(repo, args):
     prep = (
         f"cd {remote_dir} && (git rev-parse --git-dir >/dev/null 2>&1 || git init -q) && "
         f"mkdir -p {ROOM} {PLUGINS} && chmod 700 {ROOM} && rm -f {ROOM}/yudaemond*.sock && "
-        f"bazel build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
+        f"{'./dome' if buck2() else 'bazel'} build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
     )
     subprocess.run(["ssh", host, prep], check=True)
     link = Path(tempfile.mkdtemp(prefix="dome-sim.", dir="/tmp"))
