@@ -168,9 +168,9 @@ def main():
         final_args.append(f"--remap-path-prefix={os.path.realpath(cwd)}={remap_prefix}")
     json_file = open(diag_json, "wb") if diag_json else None
     txt_file = open(diag_txt, "wb") if diag_txt else None
-    scratch = env.get("BUCK_SCRATCH_PATH") or os.environ.get("TMPDIR") or "/tmp"
-    args_file = os.path.join(scratch, f"rustc-args-{os.getpid()}-{os.getppid()}.txt")
-    with open(args_file, "wb") as file:
+    scratch = os.environ.get("BUCK_SCRATCH_PATH") or os.environ.get("TMPDIR") or "/tmp"
+    args_file = os.path.join(scratch, f"rustc-args-{os.urandom(16).hex()}.txt")
+    with open(args_file, "xb") as file:
         file.write(("\n".join(final_args) + "\n").encode())
     try:
         proc = subprocess.Popen(

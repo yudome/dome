@@ -107,7 +107,7 @@ class LauncherTest(unittest.TestCase):
         fake.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
             setup.prelude()
-            self.assertIn("sources: bool = read_root_config(\"dome\", \"service\", \"\") != \"on\",", (self.repo / "prelude/rust/build.bzl").read_text())
+            self.assertIn("sources: bool = read_root_config(\"dome\", \"service\", \"\") != \"on\" or read_root_config(\"dome\", \"local\", \"\") == \"on\",", (self.repo / "prelude/rust/build.bzl").read_text())
             fake.write_text("#!/bin/sh\nif [ \"$1\" = expand-external-cell ]; then\n  mkdir -p prelude/rust\n  echo changed > prelude/rust/build.bzl\nfi\nexit 0\n")
             fake.chmod(0o755)
             errors = io.StringIO()

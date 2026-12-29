@@ -35,7 +35,7 @@ NativeLink is under the Functional Source License 1.1: free to use here, not fre
 
 Built programs are linked under `target/bin/<package>/<name>`, where services, VM scenarios and scripts look for them.
 
-`--jobs` and `--low-memory` run this build's actions outside the shared service: finished results are still reused, but identical work running elsewhere is not joined. Without them the shared budget already limits everything.
+`--jobs` and `--low-memory` run this build's actions outside the shared service: finished results are still reused, except most Rust compiles, which have other inputs there, and identical work running elsewhere is not joined. Without them the shared budget already limits everything.
 
 ## How it works
 
@@ -68,7 +68,7 @@ slice_cpu_weight = 20
 slice_io_weight = 20
 ~~~
 
-Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `prelude`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The bundled prelude is expanded there once per user, patched with `build/prelude.patch`, and copied into each worktree as the ignored `prelude/` folder. The patch stops a Rust compile on the Linux service from taking the sources of its dependencies as inputs. rustc writes other bytes when it finds those sources on disk, so builds outside the service (a Mac, the checks, a computer without the service) still declare them. After a Buck2 update that changes that line, `./dome` stops and says that the patch does not apply; make the patch again from `buck2 expand-external-cell prelude`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
+Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `prelude`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The bundled prelude is expanded there once per user, patched with `build/prelude.patch`, and copied into each worktree as the ignored `prelude/` folder. The patch stops a Rust compile on the Linux service from taking the sources of its dependencies as inputs. rustc writes other bytes when it finds those sources on disk, so builds outside the service (a Mac, the checks, `--jobs`, `--low-memory`) still declare them. After a Buck2 update that changes that line, `./dome` stops and says that the patch does not apply; make the patch again from `buck2 expand-external-cell prelude`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
 
 ## Releases
 
