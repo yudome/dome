@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 STAGE = os.environ.get("TEST_SRCDIR")
-sys.path.insert(0, str((Path(STAGE) if STAGE else Path(__file__).resolve().parent.parent) / "build"))
+ROOT = Path(STAGE) if STAGE else Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "build"))
 
 import fast_deps
 import fast_filter
@@ -62,6 +63,77 @@ class HelpersTest(unittest.TestCase):
                     rustc.compile_here("cache/rustc", "srcs", "fixed/srcs", ["true"], dict(os.environ))
                 self.assertEqual(stop.exception.code, code)
                 self.assertEqual(Path("buck-out/changed").exists(), code != 0)
+
+
+    def test_rustc_action_matches_the_prelude_script(self):
+        fake = self.here / "fake-rustc"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "text = open(sys.argv[1][1:]).read()\n"
+            "mode = os.environ.get('MODE', 'ok')\n"
+            "env = {k: os.environ.get(k) for k in ('FOO', 'SETVAR', 'INVALID', 'RUSTC_ENV', 'BASE')}\n"
+            "print(json.dumps({'args': text.splitlines(), 'env': env}, sort_keys=True))\n"
+            "if mode == 'warn':\n"
+            "    print(json.dumps({'level': 'warning', 'rendered': 'warning: hi\\n', 'message': 'hi'}), file=sys.stderr)\n"
+            "elif mode == 'error':\n"
+            "    print(json.dumps({'level': 'error', 'rendered': 'error: bad\\n', 'message': 'bad'}), file=sys.stderr)\n"
+            "elif mode == 'unused':\n"
+            "    print(json.dumps({'unused_extern_names': ['a', 'b'], 'lint_level': 'deny'}), file=sys.stderr)\n"
+            "elif mode == 'unused_empty':\n"
+            "    print(json.dumps({'unused_extern_names': []}), file=sys.stderr)\n"
+            "elif mode == 'plain':\n"
+            "    print('not json', file=sys.stderr)\n"
+            "if mode == 'fail':\n"
+            "    sys.exit(5)\n"
+        )
+        fake.chmod(0o755)
+        cfg = self.here / "cfg.txt"
+        cfg.write_text("C:\\dir\\regex\\\\value\n")
+        flags = self.here / "flags.txt"
+        flags.write_text("-Copt-level=0\n")
+        original = ROOT / ("prelude/rustc_action.py" if STAGE else "prelude/rust/tools/rustc_action.py")
+        new = ROOT / "build" / "rustc_action.py"
+        if not original.exists():
+            self.skipTest("the prelude has not been expanded")
+        def run(script, mode, label):
+            folder = self.here / f"run-{label}-{mode}"
+            folder.mkdir()
+            args = self.here / f"args-{label}-{mode}.txt"
+            args.write_text("\n".join([
+                f"--diag-json={folder / 'diag.json'}",
+                f"--diag-txt={folder / 'diag.txt'}",
+                "--remap-cwd-prefix=.",
+                "--buck-target=root//pkg:t",
+                f"--env=MODE={mode}",
+                f"--env=FOO=$(cat {cfg})",
+                "--env=SETVAR=one\\ntwo",
+                "--env=INVALID=\\xZZ\\uZZZZ",
+                "--path-env=BASE=.",
+                "--crate-map=a=//x:a",
+                "--crate-map=b=//x:b",
+                str(fake),
+                "--rustc-action-separator",
+                f"--extern=a=$(cat {cfg})",
+                "--env-set=RUSTC_ENV=val",
+                "--remap-path-prefix=/x/y=./pkg/",
+                "--out-dir=${__BUILDSCRIPT_OUT_DIR__}",
+                f"@{flags}",
+            ]) + "\n")
+            command = [sys.executable, "-S", str(script)]
+            if script == new:
+                command.append(str(original))
+            command.append("@" + str(args))
+            env = {"PATH": os.environ["PATH"], "HOME": str(self.here), "OUT_DIR": str(self.here / "out")}
+            done = subprocess.run(command, cwd=self.here, env=env, capture_output=True)
+            files = {}
+            for name in ("diag.json", "diag.txt"):
+                path = folder / name
+                files[name] = path.read_bytes() if path.exists() else None
+            return done.returncode, done.stdout, done.stderr, files
+        for mode in ("ok", "warn", "error", "unused", "unused_empty", "plain", "fail"):
+            with self.subTest(mode=mode):
+                self.assertEqual(run(original, mode, "orig"), run(new, mode, "new"))
 
 
 if __name__ == "__main__":
