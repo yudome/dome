@@ -25,8 +25,10 @@ USAGE = """usage: ./dome COMMAND
   build [NAME...]    daemon, shell and lupa when no name is given
   test [NAME...]     every test when no name is given
       --release  --changed  --affected  --since REV  --jobs N  --low-memory
-      --priority low|high  --standalone
+      --priority low|high  --standalone  --remote[=PLACE]
   install [PIECE]    run NAME [ARGS]    sim dome    lint    bench    doctor
+  release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
+  notes VERSION [--auto]
   watch [NAME...]    profile [NAME...]
   status    workers    resources
   cache stats|verify|gc|clean
@@ -391,6 +393,11 @@ def watch(args):
 def clean(args):
     if args not in ([], ["--workspace"]):
         setup.die("usage: ./dome clean [--workspace]; the shared cache is ./dome cache clean")
+    copy = remote.target()
+    if copy.is_dir():
+        subprocess.run(["buck2", "kill"], cwd=copy, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        shutil.rmtree(copy, ignore_errors=True)
+    copy.with_suffix(".root").unlink(missing_ok=True)
     return subprocess.run(["buck2", "clean"], cwd=ROOT).returncode
 
 

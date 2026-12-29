@@ -6,6 +6,8 @@
 
 `buck2` 2026-12-15 and `nativelink` 1.10.3 on `PATH`. Rust, Zig, crates and archives are downloaded once per user and checked against the hashes in `tools/launcher/pins.py`, `third-party/` and the `BUCK` files. Nothing else is set up by hand: a new Git worktree or jj workspace builds at once, offline too after the first build.
 
+Remote builds need no setup beyond a BuildBuddy login (`bb login`, or `git config buildbuddy.api-key`) or `[remote]` settings in `~/.config/dome/build.conf`.
+
 NativeLink is under the Functional Source License 1.1: free to use here, not free to sell as a competing service.
 
 ## Commands
@@ -18,7 +20,9 @@ NativeLink is under the Functional Source License 1.1: free to use here, not fre
 ./dome build --low-memory     one local job
 ./dome build --priority low   behind (or, with high, before) the other workspaces
 ./dome build --standalone     without the shared service
-./dome test [NAME...]         every test; --affected works like --changed
+./dome build --remote         build on BuildBuddy, over SSH or another server
+./dome build --remote=ssh     pick the place for one build
+./dome test [NAME...]         every test; --affected works like --changed; --remote works too
 ./dome install [PIECE]        daemon, shell, lupa, dome-app, malta, oculus, fsd, seat, greeter, lupa-speech, lupa-cursors
 ./dome run NAME [ARGS]        a tool (vm, link, plugin, icons, blame, dead-code, desktop-gate) or a built program
 ./dome sim dome    ./dome lint    ./dome bench    ./dome doctor
@@ -26,8 +30,10 @@ NativeLink is under the Functional Source License 1.1: free to use here, not fre
 ./dome profile [NAME...]      build, then the slowest path and a trace in buck-out/profile.json
 ./dome status    ./dome workers    ./dome resources
 ./dome cache stats | verify | gc | clean
-./dome clean                  this workspace only
+./dome clean                  this workspace only, plus its remote copy
 ./dome daemon status | stop | restart
+./dome release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
+./dome notes VERSION [--auto]
 ./dome buck2 ARGS             plain Buck2; so does any other word: ./dome uquery ...
 ~~~
 
@@ -64,9 +70,37 @@ slice_memory_max = 60%
 slice_swap_max = 4G
 slice_cpu_weight = 20
 slice_io_weight = 20
+
+[remote]
+# buildbuddy, ssh or server
+# use = buildbuddy
+# ssh = user@host
+# server = grpcs://build.example.com
 ~~~
 
-Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
+The file is created with every setting commented out on the first `./dome` run. `DOME_REMOTE`, `DOME_REMOTE_SSH` and `DOME_REMOTE_SERVER` override it, and `--remote=PLACE` overrides both for one build. Setting a place does not turn remote on; only `--remote` does.
+
+Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`, and `remote` (one synced copy per worktree). The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
+
+## Remote builds
+
+`./dome build --remote` runs the same build elsewhere; commands and `target/bin/...` paths stay the same. There are three places:
+
+- `buildbuddy` (the default): this machine runs Buck2 and every step runs in the pinned Arch image on BuildBuddy. Only each action's inputs are sent.
+- `server`: the same, with another Buck2 remote execution server and `DOME_REMOTE_KEY`.
+- `ssh`: another computer runs `./dome` there. Tracked and untracked files are sent over SSH; ignored files, deletions and edits go with them, and finished programs come back. The other computer uses its own `buck2`, or `podman`/`docker` with the same image, and each worktree keeps its own folder in `~/.cache/dome/remote`.
+
+The image is published by `.github/workflows/image.yml` to `ghcr.io/yudome/dome-build` and pinned in `tools/launcher/pins.py`. BuildBuddy's free plan gives up to 80 Linux cores and 100 GB of cache transfer with no hard cutoff; the Mac app builds on GitHub's macOS runners, and `--remote dome-app` needs a clean pushed commit.
+
+Keys never go in `build.conf`: BuildBuddy uses `BUILDBUDDY_API_KEY` or `git config buildbuddy.api-key`, and a server uses `DOME_REMOTE_KEY`. They reach Buck2 only through its environment. With no login or no connection, Linux builds locally after one line; a Mac stops and says how to set up a place. A compile error is reported as it is.
+
+Remote `install`, `run` and `sim` are not supported, and `--remote` cannot be combined with `--jobs`, `--low-memory` or `--standalone`.
+
+## Releases
+
+`./dome release` starts `.github/workflows/release.yml` on `main` and prints the run link. The workflow takes `main` as it is on GitHub, works out the next patch version from the latest tag (the first is `0.1.0`; `--minor`, `--major` or `--version X.Y.Z` choose another), builds and tests Linux and macOS with that version stamped into the programs and `Info.plist`, and only then creates the tag and release. Contents are a Linux archive of the daemon, shell and Lupa, `Dome.app` zipped, and `SHA256SUMS`. The app is signed ad hoc, so other computers warn before opening it.
+
+`./dome notes VERSION` edits the description in `$EDITOR` and saves it with `gh`; `./dome notes VERSION --auto` writes GitHub's generated notes again.
 
 ## Changing the build
 

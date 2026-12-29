@@ -102,6 +102,18 @@ def gc():
         if not workspace.exists():
             shutil.rmtree(folder, ignore_errors=True)
             print(f"dome: forgot {workspace}")
+    remote = CACHE / "remote"
+    if remote.is_dir():
+        for entry in remote.iterdir():
+            if entry.is_dir() and entry.suffix != ".root":
+                marker = entry.with_suffix(".root")
+                root = marker.read_text().strip() if marker.is_file() else ""
+                if not root or not Path(root).exists():
+                    shutil.rmtree(entry, ignore_errors=True)
+                    marker.unlink(missing_ok=True)
+                    print(f"dome: forgot remote copy {entry.name}")
+            elif entry.is_file() and entry.suffix == ".root" and not entry.with_suffix("").is_dir():
+                entry.unlink(missing_ok=True)
     history = CACHE / "history"
     if history.exists() and history.stat().st_size > 1000**2:
         setup.replace(history, "\n".join(history.read_text().splitlines()[-500:]) + "\n")

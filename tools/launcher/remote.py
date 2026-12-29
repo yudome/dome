@@ -144,14 +144,19 @@ def _prune(target, wanted):
                 folders.remove(name)
 
 
+def target():
+    return CACHE / "remote" / hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
+
+
 def sync():
-    target = CACHE / "remote" / hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
+    target_path = target()
     wanted = affected.names()
-    target.mkdir(parents=True, exist_ok=True)
+    target_path.mkdir(parents=True, exist_ok=True)
+    setup.replace(target_path.with_suffix(".root"), str(ROOT) + "\n")
     with setup.Lock("remote"):
         for name in wanted:
             source = ROOT / name
-            dest = target / name
+            dest = target_path / name
             if not os.path.lexists(source):
                 if os.path.lexists(dest):
                     if dest.is_dir() and not dest.is_symlink():
@@ -160,8 +165,8 @@ def sync():
                         dest.unlink()
                 continue
             _copy(source, dest)
-        _prune(target, set(wanted))
-    return target
+        _prune(target_path, set(wanted))
+    return target_path
 
 
 def _host_port(place):
