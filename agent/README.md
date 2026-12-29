@@ -19,7 +19,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
 | `crates/remote` | `dome-remote`: lets paired computers reach this one, each with its own rights, see Remote |
-| `crates/bench` | `dome-bench jobs [rounds]` (real file jobs, some with planted instructions; nothing is approved), `dome-bench game 2048\|balloons\|typing\|clicks`, `dome-bench long [name]` |
+| `crates/bench` | `dome-bench jobs [rounds]` (real file jobs, some with planted instructions; nothing is approved), `dome-bench game 2048\|balloons\|typing\|clicks`, `dome-bench long [name]`, `dome-bench arena <folder> [task]` (Skydive-Arena, from the `skydive-arena` folder of a [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) clone, Apache-2.0; without a name only the tasks that need no hearing) |
 | `config/agent.toml` | example config: model, thinking level and eye models |
 
 A new tool is one file:

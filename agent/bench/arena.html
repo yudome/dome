@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dome-bench arena</title>
+<style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style>
+<iframe id="game" allow="autoplay"></iframe>
+<script>
+const task = location.hash.slice(1), cups = task === "cups";
+const kept = k => JSON.parse(localStorage.getItem(k) || "[]");
+const last = () => cups ? kept("livecua.arena.A1.runs.v1.1")[0] : kept("lca.2.history").find(r => r.id === task);
+localStorage.clear();
+document.getElementById("game").src = cups ? "arena/cups.html?lang=en" : `arena/index.html?lang=en#${task}`;
+setInterval(() => { const r = last(); document.title = `dome-bench ${task} ` + (r ? `state=done score=${r.score}` : "state=playing") }, 300);
+</script>
