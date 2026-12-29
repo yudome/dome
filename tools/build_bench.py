@@ -25,107 +25,37 @@ EDITS = {
     "c-header": ("daemon/src/c/loud.h", "struct probe_{};", "//:daemon"),
     "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//lib/yudae:yudae-clock.so"),
 }
-INFRA = ("bazel(", "buck2d", "(buck2-forkserver)", "/usr/bin/nativelink", "/bin/sh")
+INFRA = ("buck2d", "(buck2-forkserver)", "/usr/bin/nativelink", "/bin/sh")
 
 
-class Tool:
-    def __init__(self, name, source):
+class Checkout:
+    kept = [".git", "buck-out", ".buckconfig.local"]
+    group = USER / "dome.slice" / "dome-build.slice"
+
+    def __init__(self, name, source, port):
         self.name = name
         self.home = HOME / name
         self.source = Path(source).resolve()
-        self.env = {**os.environ, "XDG_CACHE_HOME": str(self.home / "cache")}
+        self.service = f"dome-build-service-{port}"
+        self.env = {**os.environ, "XDG_CACHE_HOME": str(self.home / "cache"), "DOME_BUILD_PORT": str(port), "DOME_BUILD_LOG": "info"}
+        self.state = self.home / "cache" / "dome" / "buck2"
+        self.state.mkdir(parents=True, exist_ok=True)
 
     def place(self, i):
         return self.home / f"ws{i}"
 
     def fresh(self, i):
-        self.leave(i)
-        place = self.place(i)
-        subprocess.run(["rsync", "-a", "--delete", *(f"--exclude=/{x}" for x in self.kept), f"{self.source}/", f"{place}/"], check=True)
-
-    def build(self, i, targets):
-        started = time.monotonic()
-        done = subprocess.run([*self.command, "build", *targets], cwd=self.place(i), env=self.env, capture_output=True, text=True)
-        text = done.stdout + done.stderr
-        return time.monotonic() - started, done.returncode, self.count(text), text
-
-
-class Bazel(Tool):
-    command = ["bazel"]
-    kept = [".git", "target", "cache"]
-    group = USER / "domebench.slice"
-
-    def __init__(self, source):
-        super().__init__("bazel", source)
-        self.others = self.leftovers()
-        shims = self.home / "shims"
-        shims.mkdir(parents=True, exist_ok=True)
-        shim = shims / "systemd-run"
-        shim.write_text('#!/bin/sh\nfor a; do shift; [ "$a" = --slice=bazel.slice ] && a=--slice=domebench.slice; set -- "$@" "$a"; done\nexec /usr/bin/systemd-run "$@"\n')
-        shim.chmod(0o755)
-        self.env["PATH"] = f"{shims}:{os.environ['PATH']}"
-        subprocess.run(["systemctl", "--user", "set-property", "--runtime", "domebench.slice", "MemoryMax=60%", "MemorySwapMax=4G", "CPUWeight=20", "IOWeight=20", "TasksMax=4096"], check=True)
-        (self.home / "cache" / "dome").mkdir(parents=True, exist_ok=True)
-
-    def fresh(self, i):
-        super().fresh(i)
-        place = self.place(i)
-        if not (place / ".git").exists():
-            subprocess.run(["git", "init", "-q"], cwd=place, check=True)
-        if not (place / "cache").is_symlink():
-            (place / "cache").symlink_to(self.home / "cache" / "dome")
-
-    def leave(self, i):
-        place = self.place(i)
-        if (place / "target").exists():
-            self.stop(i)
-            subprocess.run(["chmod", "-R", "u+w", place / "target"])
-            shutil.rmtree(place / "target")
-
-    def stop(self, i):
-        if (self.place(i) / "target" / "server").exists():
-            subprocess.run(["bazel", "shutdown"], cwd=self.place(i), env=self.env, capture_output=True)
-        if subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "^bazel\\("], stdout=subprocess.DEVNULL).returncode:
-            for left in self.leftovers() - self.others:
-                shutil.rmtree(left)
-
-    def leftovers(self):
-        return set(Path("/tmp").glob("rules-zig-worker-*"))
-
-    def stop_service(self):
-        pass
-
-    def empty(self):
-        for name in ("disk", "zig-cache"):
-            subprocess.run(["rm", "-rf", self.home / "cache" / "dome" / name])
-
-    def count(self, text):
-        found = re.findall(r"(\d+) processes?: (.*?)\.\n", text)
-        if not found:
-            return {"run": 0, "reused": 0}
-        kinds = {kind: int(n) for n, kind in re.findall(r"(\d+) ([a-z -]+)", found[-1][1])}
-        reused = kinds.pop("disk cache hit", 0)
-        kinds.pop("internal", 0)
-        kinds.pop("action cache hit", 0)
-        return {"run": sum(kinds.values()), "reused": reused}
-
-
-class Buck2(Tool):
-    command = ["./dome"]
-    kept = [".git", "buck-out", ".buckconfig.local"]
-    group = USER / "dome.slice" / "dome-build.slice"
-
-    def __init__(self, source):
-        super().__init__("buck2", source)
-        self.env.update(DOME_BUILD_PORT="48200", DOME_BUILD_LOG="info")
-        self.state = self.home / "cache" / "dome" / "buck2"
-        self.state.mkdir(parents=True, exist_ok=True)
-
-    def leave(self, i):
         place = self.place(i)
         if (place / "buck-out").exists():
             subprocess.run(["buck2", "kill"], cwd=place, env=self.env, capture_output=True)
             shutil.rmtree(place / "buck-out")
+        subprocess.run(["rsync", "-a", "--delete", *(f"--exclude=/{x}" for x in self.kept), f"{self.source}/", f"{place}/"], check=True)
+
+    def build(self, i, targets):
+        started = time.monotonic()
+        done = subprocess.run(["./dome", "build", *targets], cwd=self.place(i), env=self.env, capture_output=True, text=True)
+        text = done.stdout + done.stderr
+        return time.monotonic() - started, done.returncode, self.count(text), text
 
     def stop(self, i):
         subprocess.run(["buck2", "kill"], cwd=self.place(i), env=self.env, capture_output=True)
@@ -133,7 +63,7 @@ class Buck2(Tool):
             subprocess.run(["buck2", "kill"], cwd=self.state / "anchor", env=self.env, capture_output=True)
 
     def stop_service(self):
-        subprocess.run(["systemctl", "--user", "stop", "dome-build-service-48200"], capture_output=True)
+        subprocess.run(["systemctl", "--user", "stop", self.service], capture_output=True)
 
     def empty(self):
         self.stop_service()
@@ -227,7 +157,7 @@ class Bench:
 
     def measure(self, tool, scenario, rep, jobs):
         load = os.getloadavg()[0]
-        before = tool.executed() if tool.name == "buck2" else 0
+        before = tool.executed()
         results = [None] * len(jobs)
         gate = threading.Barrier(len(jobs) + 1)
 
@@ -248,7 +178,7 @@ class Bench:
         row = {
             "tool": tool.name, "scenario": scenario, "agents": len(jobs), "rep": rep, "total": round(total, 3),
             "builds": [round(r[0], 3) for r in results], "codes": [r[1] for r in results],
-            "asked": ran + sum(r[2]["reused"] for r in results), "run": max(0, tool.executed() - before) if tool.name == "buck2" else ran,
+            "asked": ran + sum(r[2]["reused"] for r in results), "run": max(0, tool.executed() - before),
             "peak": meter.peak["memory"], "peak_all": meter.peak["all"], "infra": meter.peak["infra"], **meter.spent, "load": round(load, 2),
         }
         if any(row["codes"]):
@@ -346,12 +276,12 @@ def table(path):
         ("written MB", lambda r: r.get("write", 0) / 1e6, 0),
         ("actions run", lambda r: r.get("run", 0), 0),
     ]
-    print("| workload | agents | measure | Bazel | Buck2 | change | samples |\n|---|---:|---|---:|---:|---:|---:|")
+    print("| workload | agents | measure | old | new | change | samples |\n|---|---:|---|---:|---:|---:|---:|")
     for key in keys:
         for name, field, digits in measures:
             if key[0] == "idle" and "RAM" not in name:
                 continue
-            old, new = values("bazel", key, field), values("buck2", key, field)
+            old, new = values("old", key, field), values("new", key, field)
             change = "–"
             if old and new and statistics.median(old):
                 change = f"{100 * (statistics.median(new) / statistics.median(old) - 1):+.0f} %"
@@ -363,8 +293,8 @@ def table(path):
 
 def main():
     parser = argparse.ArgumentParser(prog="build_bench.py")
-    parser.add_argument("--bazel", help="a checkout of the last revision that builds with Bazel")
-    parser.add_argument("--buck2", help="a checkout that builds with Buck2")
+    parser.add_argument("--old", help="a checkout to compare with")
+    parser.add_argument("--new", help="the checkout to measure")
     parser.add_argument("--agents", default="1,2,4,6,8")
     parser.add_argument("--reps", type=int, default=5)
     parser.add_argument("--only", choices=["single", "many", "cold"])
@@ -373,9 +303,9 @@ def main():
     args = parser.parse_args()
     if args.table:
         return table(args.out)
-    tools = [cls(source) for cls, source in ((Bazel, args.bazel), (Buck2, args.buck2)) if source]
+    tools = [Checkout(name, source, port) for name, source, port in (("old", args.old, 48200), ("new", args.new, 48202)) if source]
     if not tools:
-        sys.exit("name a checkout with --bazel, --buck2 or both")
+        sys.exit("name a checkout with --new, --old or both")
     bench = Bench(tools, args.out)
     try:
         if args.only == "cold":
@@ -383,6 +313,7 @@ def main():
                 for tool in bench.order(rep):
                     bench.cold(tool, "cold", rep, 1, FULL)
                     bench.cold(tool, "small cold", rep, 1, DEV)
+                    bench.finish(tool)
             return
         if args.only != "many":
             bench.single(args.reps)

@@ -82,7 +82,7 @@ def targets(since, everything):
         for name in owned:
             if owners.get(name):
                 seeds.update(owners[name])
-            elif not name.endswith((".md", "BUILD.bazel", ".bazel", ".gitignore")):
+            elif not name.endswith((".md", ".gitignore")):
                 print(f"dome: no target owns {name}; checking every target")
                 return everything
     if not seeds:

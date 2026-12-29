@@ -1,7 +1,0 @@
-exports_files(["Cargo.toml", "Cargo.lock"])
-
-filegroup(
-    name = "bench_files",
-    srcs = glob(["bench/**"]),
-    visibility = ["//visibility:public"],
-)

@@ -9,5 +9,5 @@ Read `docs/plugins.md` from the repo root first.
 - Copy `templates/_template-hypr/`, `_template-theme/`, `_template-shell/`, `_template-app/`, `_template-zsh/` or `_template-daemon/` into `plugins/<id>`; rename every `_template-*` name.
 - Never put a `.so`, `.bin`, `.o` or ELF file in `plugins/`; the suite rejects it.
 - Config for a plugin lives in its folder, not in `hypr/config/*.lua`.
-- Run `bazel test //tools:plugin_check` after every change.
+- Run `./dome test //tools:plugin_check` after every change.
 - Prove real loading in a VM scenario, not on the host.

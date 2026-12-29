@@ -9,7 +9,7 @@ from common import outside_slice, root, run
 def main():
     args = sys.argv[1:]
     if not args:
-        print("usage: bazel run vm -- images|ensure|overlay|snapshot|restore|backup|list|bench [tag] (running VMs: yudae vm)")
+        print("usage: ./dome run vm -- images|ensure|overlay|snapshot|restore|backup|list|bench [tag] (running VMs: yudae vm)")
         raise SystemExit("missing vm verb")
     run(outside_slice([root() / "vm" / "images", *args]), cwd=root())
 

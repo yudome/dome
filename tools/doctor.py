@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import buck2, root, target_bin
+from common import root, target_bin
 
 
 def capture(command):
@@ -23,7 +23,7 @@ def main():
             if not ok:
                 missing = 1
 
-        for tool in [*(["buck2", "nativelink"] if buck2() else ["bazel"]), "zig", "make", "qemu-system-x86_64", "qemu-img", "mkosi", "pasta", "nft", "unshare"]:
+        for tool in ["buck2", "nativelink", "zig", "make", "qemu-system-x86_64", "qemu-img", "mkosi", "pasta", "nft", "unshare"]:
             mark(shutil.which(tool) is not None, tool)
         for path in ["/usr/lib/virtiofsd", "/usr/bin/passt", "/dev/kvm", "/dev/vhost-vsock", "/dev/dri/renderD128"]:
             mark(Path(path).exists(), path)
@@ -38,7 +38,7 @@ def main():
         print("")
     daemon = target_bin("daemon", "yudaemond")
     if not daemon.is_file():
-        raise SystemExit(f"build yudaemond first: {'./dome' if buck2() else 'bazel'} build daemon")
+        raise SystemExit("build yudaemond first: ./dome build daemon")
     argv = [daemon, "--json", "vm", "doctor"] if as_json else [daemon, "vm", "doctor"]
     result = subprocess.run(argv, cwd=repo)
     if result.returncode != 0:

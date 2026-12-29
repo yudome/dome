@@ -110,7 +110,7 @@ class Options:
 
 def prepare(standalone=False):
     if (ROOT / "target" / "execroot").exists() or (ROOT / "cache").is_symlink():
-        setup.die("bazel keeps its output in this checkout and buck2 cannot watch it safely; build from another worktree, or run 'bazel clean --expunge' and remove the 'cache' link")
+        setup.die("this checkout still holds Bazel's output, which buck2 cannot watch; run: chmod -R u+w target; rm -rf target cache")
     problem = None if standalone else service.start()
     if problem:
         print(f"dome: {problem}; building alone, {LOST}", file=sys.stderr)
@@ -262,7 +262,7 @@ def test(args):
 
 
 def script(name, args):
-    env = {**os.environ, "DOME_BUILDER": "buck2", "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
+    env = {**os.environ, "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
     return subprocess.run([sys.executable, ROOT / "tools" / f"{name}.py", *args], env=env).returncode
 
 
@@ -356,7 +356,7 @@ def main(args):
         return 0
     name, rest = args[0], args[1:]
     if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which("buck2"):
-        setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")
+        setup.die(f"buck2 {pins.BUCK2} is not installed, see docs/build.md")
     if name == "profile":
         return profile(rest)
     if name in COMMANDS:

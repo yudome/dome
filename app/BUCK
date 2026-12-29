@@ -1,5 +1,5 @@
 load("//build:rust.bzl", "dome_rust")
-load(":bundle_buck.bzl", "mac_bundle")
+load(":bundle.bzl", "mac_bundle")
 
 _SEE = select({
     "DEFAULT": [],

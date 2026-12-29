@@ -1,6 +1,6 @@
 # Building with Buck2
 
-`./dome` builds with Buck2. `bazel` still works and stays the default for now, see [Results](#results). Both read the same sources and lock files. Use one worktree per builder: Bazel keeps its output in `target/`, which Buck2 cannot watch, so `./dome` stops in a checkout Bazel has used.
+`./dome` builds with Buck2, the only builder. It replaced Bazel on 2026-12-29, see [Results](#results). A checkout Bazel has used still holds its output in `target/`, which Buck2 cannot watch: `./dome` stops there and prints the command that removes it.
 
 ## What it needs
 
@@ -33,7 +33,7 @@ NativeLink is under the Functional Source License 1.1: free to use here, not fre
 ./dome buck2 ARGS             plain Buck2; so does any other word: ./dome uquery ...
 ~~~
 
-Built programs are linked under `target/bin/<package>/<name>`, the same paths Bazel uses, so services, VM scenarios and scripts need no change.
+Built programs are linked under `target/bin/<package>/<name>`, where services, VM scenarios and scripts look for them.
 
 `--jobs` and `--low-memory` run this build's actions outside the shared service: finished results are still reused, but identical work running elsewhere is not joined. Without them the shared budget already limits everything.
 
@@ -85,7 +85,7 @@ Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `to
 
 ## Measuring cold builds
 
-On Linux, run `python3 tools/build_bench.py --buck2 . --only cold --reps 5 --out cold.jsonl` from a dedicated Buck2 checkout. The benchmark copies the sources into `~/dome-bench/compare/buck2` and clears that benchmark’s results and incremental state before each build. It keeps downloaded sources and toolchains. Prefetch them with one trial before comparing results. The full build covers the daemon, shell and Lupa. The small build covers the daemon and agent client. Use `--table --out cold.jsonl` to summarize the samples.
+On Linux, run `python3 tools/build_bench.py --old BASELINE_CHECKOUT --new . --only cold --reps 5 --out cold.jsonl`. The two alternate; `--old` can be left out. The benchmark copies the sources into `~/dome-bench/compare/old` and `new` and clears that benchmark’s results and incremental state before each build. It keeps downloaded sources and toolchains. Prefetch them with one trial before comparing results. The full build covers the daemon, shell and Lupa. The small build covers the daemon and agent client. Use `--table --out cold.jsonl` to summarize the samples.
 
 ## When something is wrong
 
@@ -96,39 +96,17 @@ On Linux, run `python3 tools/build_bench.py --buck2 . --only cold --reps 5 --out
 | slow builds | `./dome status`, `./dome profile` |
 | the disk is full | `./dome cache gc`, lower `disk_gb`, or `./dome cache clean` when nothing builds |
 
-## Bazel and Buck2 side by side
+## What was checked
 
-Checked on Linux unless a row says otherwise.
+All 52 tests pass on Linux and all 26 app and agent tests on a Mac, where the app's signature is valid. Every named program builds, two clean release builds are identical, and the release daemon runs and answers. `lint`, `dead-code`, `icons`, `doctor` and `sim dome` work. The installs of the daemon, shell, Lupa, the app, malta and oculus were run into a private `PREFIX`.
 
-| Bazel | Buck2 | Checked by |
-|---|---|---|
-| `bazel build daemon\|dome\|lupa\|malta\|oculus\|dome-app` | `./dome build` with the same name; `shell` is `dome` | all built; `bazel build daemon` itself fails today, `//:daemon` works |
-| `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`, `daemon-tests`, `malta-tests`, `oculus-tests` | same names | all built |
-| `--config=release` | `--release` | the release daemon runs and answers; two clean builds are identical |
-| `bazel test //...`, single tests | `./dome test`, `./dome test //daemon:daemon-tests` | all 52 pass |
-| `bazel install PIECE` | `./dome install PIECE` | daemon, shell, lupa, dome-app, malta and oculus into a private `PREFIX`; fsd, seat, greeter need root and were not run |
-| `bazel run lint`, `dead-code`, `icons`, `doctor` | `./dome lint`, `./dome run ...` | exit code 0 |
-| `bazel run plugin`, `link`, `blame`, `bench`, `desktop-gate`, `vm` | `./dome run ...` | same scripts; only their build call differs; not run, they change the live session or need it |
-| `bazel sim dome` | `./dome sim dome` | drew the calendar to a picture |
-| `target/bin/...` | same paths | services, VM scenarios, `vm/shell` and the daemon read them unchanged |
-| macOS app and agent | `./dome build dome-app`, `./dome test //app/... //agent/...` | on a Mac: the signature is valid, all 26 tests pass; the window itself was not opened |
+Not run through `./dome` yet: `link`, `blame`, `bench`, `plugin`, `desktop-gate`, `vm`, and the installs that need root (`fsd`, `seat`, `greeter`). They are the same scripts as before; only their build call changed.
 
-What differs: with Buck2, a debug shell started outside the repo root does not reload `theme.toml` while running, because results shared between worktrees cannot hold a worktree's path.
-
-### Scripts
-
-| Script | Decision |
-|---|---|
-| `install`, `sim`, `bench`, `blame`, `plugin`, `lint`, `desktop_check` | kept; side effects stay explicit, they ask `common.py` for a build |
-| `doctor` | kept; looks for the builder in use |
-| `check_plugins`, `hypr_check`, `icons_test`, `oculus_ui_test`, `desktop_gate_test` | kept; run as cached-input tests |
-| `dead_code`, `icons`, `link`, `lupa_cursors`, `vm` | kept; under a second each or wrappers around system tools |
-| `tools/bazel`, `repos.bzl`, `system.bzl`, `zig_build.bzl`, `rules_rs.patch` | only for Bazel; removed with it |
-| cache check | new, in Zig (`cache_verify.zig`): 49,174 files in 9.5 s |
+A debug shell started outside the repo root does not reload `theme.toml` while running, because results shared between worktrees cannot hold a worktree's path.
 
 ## Results
 
-Measured on Linux on 2026-12-29: 4 cores, 8 threads, 16 GB RAM, five alternating runs each, medians. Result caches were empty for a cold build; downloads were kept. "Full" is the daemon, the shell and Lupa. "Small" is the daemon and the agent client.
+Measured on Linux on 2026-12-29: 4 cores, 8 threads, 16 GB RAM, five alternating runs each, medians of Bazel and Buck2. Result caches were empty for a cold build; downloads were kept. "Full" is the daemon, the shell and Lupa. "Small" is the daemon and the agent client.
 
 | Work | Agents | Bazel | Buck2 | Change |
 |---|---:|---:|---:|---:|
@@ -153,22 +131,17 @@ Measured on Linux on 2026-12-29: 4 cores, 8 threads, 16 GB RAM, five alternating
 
 The memory veto of the scheduler was off by mistake during these runs; it is on now.
 
-Repeat them with `python3 tools/build_bench.py --bazel BAZEL_CHECKOUT --buck2 BUCK2_CHECKOUT`, then `--table`. The raw rows are in `~/dome-bench/raw/final-2026-12-29.jsonl` on that computer.
+The raw rows are in `~/dome-bench/raw/final-2026-12-29.jsonl` on that computer.
 
 On a Mac the Dome app takes about as long from cold with either (97 to 101 s and 94 to 99 s, two or three runs), a new worktree 2.2 to 2.5 s against 6.8 s, and an app edit 1.6 s against 2.9 s. The first edit in a new worktree takes 11 to 12 s, because that is when the compiled libraries are fetched.
 
-### Still open
+### Known limits
 
-- 4, 6 and 8 agents at once are not measured against Bazel yet.
-- An edit of `main.zig` is slower, because Bazel keeps a Zig compiler with its state in memory.
+- 4, 6 and 8 agents at once were never measured against Bazel.
+- An edit of `main.zig` is slower, because Bazel kept a Zig compiler with its state in memory.
 - `oculus_ui_test` plays video in real time and can fail while the computer is overloaded; run it alone then.
-- `link`, `blame`, `bench`, `plugin`, `desktop-gate`, `vm` and the installs that need root were not run through `./dome`.
-- The checks of pull requests still run with Bazel.
-
-### Decision
-
-Keep both. Bazel stays the default until the open runs with several agents are done, then the checks move to `./dome` and the Bazel files go in a commit of their own.
+- The checks of pull requests skip `//desktop/check:gate_test`, whose frame times need a real computer.
 
 ### Going back
 
-Nothing needs undoing to use Bazel: build with `bazel` in a worktree Buck2 has not used. To stop everything of Buck2 run `./dome daemon stop`; `./dome cache clean` removes its results and `~/.cache/dome/buck2` holds the rest. When the Bazel files are removed later, revert that one commit to get them back.
+Revert the commit "build: make Buck2 the only builder" and add the `version` module to `daemon/BUILD.bazel`: the Bazel build of the daemon was already broken without it.
