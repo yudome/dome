@@ -780,6 +780,22 @@ test "shell memory separates shared buffers from anonymous allocations" {
 	try std.testing.expectError(error.MissingMemoryCounters, parseMemory("VmRSS: 1000 kB\n"));
 }
 
+test "cgroup memory entries keep key value pairs" {
+	const io = std.testing.io;
+	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena_state.deinit();
+	const a = arena_state.allocator();
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	try tmp.dir.writeFile(io, .{ .sub_path = "events", .data = "low 0\nmax 12\noom_kill 3\n" });
+	const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/events", .{tmp.sub_path});
+	const entries = try readEntries(io, a, path);
+	try std.testing.expectEqual(@as(usize, 3), entries.len);
+	try std.testing.expectEqualStrings("max", entries[1].key);
+	try std.testing.expectEqual(@as(i64, 12), entryValue(entries, "max").?);
+	try std.testing.expect(entryValue(entries, "missing") == null);
+}
+
 test "memory growth reports only increases and distinguishes missing smaps" {
 	var start: Buckets = @splat(0);
 	start[@intFromEnum(Kind.heap)] = 3000;
