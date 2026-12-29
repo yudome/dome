@@ -66,7 +66,7 @@ dotfiles/
 
 | task | does |
 | --- | --- |
-| `./dome build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`; `./dome test` suites cover `daemon-tests`, `malta-tests`, `oculus-tests`, `oculus-ui-test`, `plugin-check`, `hypr-check`, `icons-test`, `desktop-gate-test` |
+| `./dome build dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`; `./dome test` takes `daemon-tests`, `malta-tests`, `oculus-tests` and `//tools:` with `oculus_ui_test`, `plugin_check`, `hypr_check`, `icons_test`, `desktop_gate_test` |
 | `./dome install` | daemon into `~/.local/bin`, the `yudae` link, shell, agent binaries, Dome app and cursors, then `yudae restart`; `./dome install fsd`, `./dome install greeter` and `./dome install seat` build as the user, then ask for root themselves |
 | `./dome run plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
 | `./dome run link` | symlink `config/*`, `hypr/`, the user units, the kded6 dbus service and the icons into `$HOME` |
