@@ -7,7 +7,6 @@ const proc = @import("../../lib/sys/proc.zig");
 const watch = @import("../../lib/sys/watch.zig");
 const limitmod = @import("../../lib/sys/limits.zig");
 const fmt = @import("../../lib/text/fmt.zig");
-const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
 
@@ -55,11 +54,8 @@ pub const Codex = struct {
 
 
 	pub fn start(self: *Codex) !void {
-		const watcher = try std.Thread.spawn(.{}, watchLoop, .{self});
-		watcher.detach();
-
-		const poll = try std.Thread.spawn(.{}, pollLoop, .{self});
-		poll.detach();
+		const thread = try std.Thread.spawn(.{}, loop, .{self});
+		thread.detach();
 	}
 
 	pub fn refreshPlan(self: *Codex) void {
@@ -85,14 +81,37 @@ pub const Codex = struct {
 		return std.fmt.allocPrint(self.allocator, "{s}/auth.json", .{home}) catch "/nonexistent";
 	}
 
-	fn watchLoop(self: *Codex) void {
-		self.refresh();
-		watch.watchFile(self.io, self.allocator, self.authPath(), self, reloadThunk) catch {};
+	fn watchAuth(self: *Codex) ?watch.Watcher {
+		const path = self.authPath();
+		defer self.allocator.free(path);
+		const dir_path = std.fs.path.dirname(path) orelse return null;
+		var z_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const z = std.fmt.bufPrintSentinel(&z_buf, "{s}", .{dir_path}, 0) catch return null;
+		var watcher = watch.Watcher.init() catch return null;
+		watcher.add(z) catch {
+			watcher.close();
+			return null;
+		};
+		return watcher;
 	}
 
-	fn reloadThunk(ctx: *anyopaque) void {
-		const self: *Codex = @ptrCast(@alignCast(ctx));
+	fn loop(self: *Codex) void {
 		self.refresh();
+		var watcher = self.watchAuth();
+		defer if (watcher) |*w| w.close();
+		while (true) {
+			var fired = false;
+			if (watcher) |*w| {
+				if (w.wait(300_000)) {
+					while (w.pending()) {
+						const name = w.next() catch break;
+						if (name.len == 0 or std.mem.eql(u8, name, "auth.json")) fired = true;
+					}
+				}
+			} else sleep.ms(300_000);
+			if (fired) sleep.ms(120);
+			self.refresh();
+		}
 	}
 
 	fn readAuth(self: *Codex) void {
@@ -233,15 +252,6 @@ pub const Codex = struct {
 		self.hub.publish();
 	}
 
-	fn pollLoop(self: *Codex) void {
-		var runner = looper.Loop{ .interval_ms = 300_000, .first_ms = 300_000 };
-		runner.run(Codex, self, tick);
-	}
-
-	fn tick(self: *Codex) looper.Next {
-		self.refresh();
-		return .ok;
-	}
 
 	pub fn render(self: *Codex, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
