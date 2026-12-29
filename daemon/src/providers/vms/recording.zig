@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -53,7 +54,7 @@ pub fn trace(allocator: Allocator, luma: []const Sample, diff: []const Sample) !
 	}
 
 	const sorted = try allocator.dupe(f64, try values(allocator, luma));
-	std.mem.sort(f64, sorted, {}, std.sort.asc(f64));
+	sortmod.stable(f64, sorted, {}, std.sort.asc(f64));
 	const median = sorted[sorted.len / 2];
 	const seconds = luma[luma.len - 1].t - luma[0].t;
 	const fps = if (seconds > 0) @as(f64, @floatFromInt(luma.len - 1)) / seconds else 0;
@@ -72,7 +73,7 @@ pub fn trace(allocator: Allocator, luma: []const Sample, diff: []const Sample) !
 	const runs = try stillRuns(allocator, diff);
 	const lengths = try allocator.alloc(usize, runs.len);
 	for (runs, 0..) |entry, index| lengths[index] = entry.frames;
-	std.mem.sort(usize, lengths, {}, std.sort.asc(usize));
+	sortmod.stable(usize, lengths, {}, std.sort.asc(usize));
 	const usual = if (lengths.len > 0) lengths[lengths.len / 2] else 0;
 	const limit = @max(min_stall, usual * 2 + 1);
 

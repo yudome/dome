@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
@@ -250,7 +251,7 @@ pub const Media = struct {
 			out.append(arena, arena.dupeSentinel(u8, name, 0) catch break) catch break;
 		}
 
-		std.mem.sort([:0]const u8, out.items, {}, struct {
+		sortmod.stable([:0]const u8, out.items, {}, struct {
 			fn before(_: void, a: [:0]const u8, b: [:0]const u8) bool {
 				return std.mem.lessThan(u8, a, b);
 			}

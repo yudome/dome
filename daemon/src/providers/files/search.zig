@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const filesmod = @import("../../lib/fs/index.zig");
 const findmod = @import("../../lib/fs/find.zig");
 const recentmod = @import("recent.zig");
@@ -226,8 +227,8 @@ pub const Search = struct {
 				}
 			}
 		};
-		std.mem.sort(FileHit, first.items, {}, FileHit.less);
-		std.mem.sort(FileHit, second.items, {}, FileHit.less);
+		sortmod.stable(FileHit, first.items, {}, FileHit.less);
+		sortmod.stable(FileHit, second.items, {}, FileHit.less);
 
 		var rows: std.ArrayList(Hit) = .empty;
 		var names: std.StringHashMapUnmanaged(void) = .empty;

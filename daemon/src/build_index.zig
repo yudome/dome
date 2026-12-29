@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("lib/sort.zig");
 const http = @import("lib/net/http.zig");
 const json = @import("lib/text/json.zig");
 const proc = @import("lib/sys/proc.zig");
@@ -304,7 +305,7 @@ pub fn main() !void {
 	var keyword_list: std.ArrayList([]const u8) = .empty;
 	var keyword_it = keyword_set.keyIterator();
 	while (keyword_it.next()) |word| try keyword_list.append(allocator, word.*);
-	std.mem.sort([]const u8, keyword_list.items, {}, struct {
+	sortmod.stable([]const u8, keyword_list.items, {}, struct {
 		fn lessThan(_: void, a: []const u8, b: []const u8) bool {
 			return std.mem.order(u8, a, b) == .lt;
 		}
@@ -342,7 +343,7 @@ pub fn main() !void {
 			}
 			if (!duplicate) try entry_ids.append(allocator, id);
 		}
-		std.mem.sort(u32, entry_ids.items, {}, std.sort.asc(u32));
+		sortmod.stable(u32, entry_ids.items, {}, std.sort.asc(u32));
 		const start: u32 = @intCast(ids.items.len);
 		try ids.appendSlice(allocator, entry_ids.items);
 		try records.append(allocator, .{

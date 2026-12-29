@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
 const sock = @import("../lib/sys/sock.zig");
@@ -98,7 +99,7 @@ pub fn foldSmaps(allocator: Allocator, body: []const u8, sample: *Sample) !void 
 	var entries = named.iterator();
 	var index: usize = 0;
 	while (entries.next()) |entry| : (index += 1) maps[index] = .{ .name = entry.key_ptr.*, .pss_kb = entry.value_ptr.* };
-	std.mem.sort(Mapping, maps, {}, struct {
+	sortmod.stable(Mapping, maps, {}, struct {
 		fn more(_: void, a: Mapping, b: Mapping) bool {
 			return a.pss_kb > b.pss_kb;
 		}
@@ -604,7 +605,7 @@ fn showCpu(w: *Io.Writer, value: ?f64) !void {
 
 fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 	if (rows.len == 0) return error.NoMatchingSurface;
-	std.mem.sort(Blame, rows, cpu, Blame.more);
+	sortmod.stable(Blame, rows, cpu, Blame.more);
 	if (as_json) {
 		try json.write(w, rows);
 		return w.writeAll("\n");
@@ -631,7 +632,7 @@ fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 		try w.writeAll("\n");
 	}
 	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'bazel run blame -- mem {s}' to check for cache warmup.\n", .{rows[0].surface});
-	std.mem.sort(Blame, rows, {}, struct {
+	sortmod.stable(Blame, rows, {}, struct {
 		fn more(_: void, a: Blame, b: Blame) bool {
 			return a.openRssKb > b.openRssKb;
 		}

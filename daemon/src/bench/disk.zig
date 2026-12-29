@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 const report = @import("report.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
@@ -498,7 +499,7 @@ fn queryTimes(allocator: Allocator, loaded: cache.Cache) !struct { p50: f64, p99
 	}
 
 	if (samples.items.len == 0) return .{ .p50 = 0, .p99 = 0 };
-	std.mem.sort(f64, samples.items, {}, struct {
+	sortmod.stable(f64, samples.items, {}, struct {
 		fn less(_: void, a: f64, b: f64) bool {
 			return a < b;
 		}

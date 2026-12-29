@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
@@ -1017,7 +1018,7 @@ fn workingRows(arena: Allocator, sessions: []const SessionOut, running: []const 
 		if (!child) try Push.add(&rows, arena, sessions, asking, id, true, false, false);
 	}
 
-	std.mem.sort(WorkOut, rows.items, {}, workFirst);
+	sortmod.stable(WorkOut, rows.items, {}, workFirst);
 	var kept: std.ArrayListUnmanaged(WorkOut) = .empty;
 	var failures: usize = 0;
 	for (rows.items) |row| {

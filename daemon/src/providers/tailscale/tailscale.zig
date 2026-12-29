@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
@@ -162,7 +163,7 @@ fn parse(allocator: Allocator, body: []const u8) !Status {
 	}
 
 	try appendPeers(allocator, &out.peers, root);
-	std.mem.sort(Peer, out.peers.items, {}, peerLess);
+	sortmod.stable(Peer, out.peers.items, {}, peerLess);
 
 	return out;
 }

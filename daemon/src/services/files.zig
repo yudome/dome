@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 const actions = @import("actions.zig");
 const exec = @import("../lib/sys/exec.zig");
 const fmt = @import("../lib/text/fmt.zig");
@@ -593,7 +594,7 @@ const Builder = struct {
 			if (out.items.len > max_items * 4) return error.TooManyItems;
 			try out.append(self.arena, try self.arena.dupe(u8, entry.name));
 		}
-		std.mem.sort([]const u8, out.items, {}, struct {
+		sortmod.stable([]const u8, out.items, {}, struct {
 			fn less(_: void, a: []const u8, b: []const u8) bool {
 				return std.mem.lessThan(u8, a, b);
 			}

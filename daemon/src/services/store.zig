@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 const linux = std.os.linux;
 const codec = @import("../lib/store/record.zig");
 const segments = @import("../lib/store/segment.zig");
@@ -212,7 +213,7 @@ pub const View = struct {
 			try out.append(arena, record);
 			taken += 1;
 		}
-		std.mem.sort(Record, out.items, {}, struct {
+		sortmod.stable(Record, out.items, {}, struct {
 			fn later(_: void, a: Record, b: Record) bool {
 				return if (a.at_ms == b.at_ms) a.id > b.id else a.at_ms > b.at_ms;
 			}

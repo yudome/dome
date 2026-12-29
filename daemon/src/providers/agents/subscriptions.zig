@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const limits = @import("../../lib/sys/limits.zig");
 const opencodemod = @import("opencode.zig");
@@ -188,7 +189,7 @@ fn shapePlans(arena: Allocator, items: []const ItemOut, shape: Shape) !struct { 
 		try rings.append(arena, .{ .title = title, .icon = icon, .percent = limit.percent, .resetsAt = limit.resetsAt });
 	}
 
-	std.mem.sort(RingOut, rings.items, {}, ringFirst);
+	sortmod.stable(RingOut, rings.items, {}, ringFirst);
 	return .{ .plans = plans.items, .rings = rings.items, .failure = failure };
 }
 

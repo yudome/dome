@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
@@ -269,7 +270,7 @@ pub const Workspaces = struct {
 			ids.append(allocator, @intCast(index)) catch {};
 		}
 
-		std.mem.sort(i64, ids.items, {}, std.sort.asc(i64));
+		sortmod.stable(i64, ids.items, {}, std.sort.asc(i64));
 
 		var unique: usize = 0;
 		for (ids.items) |id| {
