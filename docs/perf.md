@@ -220,7 +220,7 @@ Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Insta
 
 ## Desktop memory, measured 2026-11-27
 
-`yudae mem` reads `/proc/<pid>/status` and `smaps` of dome-shell, Hyprland and yudaemond and splits PSS into heap, gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. It also reports swap (`VmSwap`), wakeups per second (voluntary context switches across the process tasks), child processes started from the daemon snapshot, and for yudaemond the service cgroup's `memory.events` and `memory.stat`. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
+`yudae mem` reads `/proc/<pid>/status` and `smaps` of dome-shell, Hyprland and yudaemond and splits private memory (PSS plus SwapPss) into heap, gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. It also reports swap (`VmSwap`), wakeups per second (voluntary context switches across the process tasks), child processes started from the daemon snapshot, and for yudaemond the service cgroup's `memory.events` and `memory.stat`. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
 
 - `yudae mem measure [--seconds 45] [--json] [name...]` samples the default names over 45 s unless asked otherwise and prints the same rows with the service memory counters. `yudae mem --seconds 45 --json yudaemond` is the scriptable form.
 

@@ -81,9 +81,9 @@ pub fn foldSmaps(allocator: Allocator, body: []const u8, sample: *Sample) !void 
 			current = std.mem.trim(u8, words.rest(), " ");
 			continue;
 		}
-		if (!std.mem.startsWith(u8, line, "Pss:")) continue;
+		const marker = if (std.mem.startsWith(u8, line, "Pss:")) "Pss:" else if (std.mem.startsWith(u8, line, "SwapPss:")) "SwapPss:" else continue;
 
-		var words = std.mem.tokenizeAny(u8, line[4..], " \t");
+		var words = std.mem.tokenizeAny(u8, line[marker.len..], " \t");
 		const kb = std.fmt.parseInt(i64, words.next() orelse "0", 10) catch 0;
 		sample.pss_kb += kb;
 		sample.kinds[@intFromEnum(kindOf(current))] += kb;
@@ -239,6 +239,10 @@ fn mb(kb: i64) f64 {
 	return @as(f64, @floatFromInt(kb)) / 1024.0;
 }
 
+fn mbBytes(bytes: i64) f64 {
+	return @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0);
+}
+
 fn writeEntries(w: *Io.Writer, entries: []const Entry) !void {
 	try w.writeAll("{");
 	for (entries, 0..) |entry, at| {
@@ -310,7 +314,7 @@ fn writeTable(w: *Io.Writer, samples: []const Sample, maps: usize) !void {
 			const slab = entryValue(s.stat, "slab") orelse 0;
 			const anon = entryValue(s.stat, "anon") orelse 0;
 			const max = entryValue(s.events, "max") orelse 0;
-			try w.print("service memory: max={d} anon={d:.1}MB file={d:.1}MB slab={d:.1}MB\n", .{ max, mb(anon), mb(file), mb(slab) });
+			try w.print("service memory: max={d} anon={d:.1}MB file={d:.1}MB slab={d:.1}MB\n", .{ max, mbBytes(anon), mbBytes(file), mbBytes(slab) });
 		}
 	}
 
@@ -768,16 +772,16 @@ test "foldSmaps sums pss per bucket and per mapping" {
 		\\Pss:                 300 kB
 		\\7f0000200000-7f0000300000 rw-s 00000000 00:01 9     /memfd:JSGCHeap:QtQml (deleted)
 		\\Pss:                 700 kB
-		\\SwapPss:               0 kB
+		\\SwapPss:             400 kB
 	;
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 	var sample: Sample = .{ .name = "dome-shell", .pid = 1 };
 	try foldSmaps(arena.allocator(), body, &sample);
 
-	try std.testing.expectEqual(@as(i64, 6100), sample.pss_kb);
+	try std.testing.expectEqual(@as(i64, 6500), sample.pss_kb);
 	try std.testing.expectEqual(@as(i64, 5300), sample.kinds[@intFromEnum(Kind.heap)]);
-	try std.testing.expectEqual(@as(i64, 700), sample.kinds[@intFromEnum(Kind.js)]);
+	try std.testing.expectEqual(@as(i64, 1100), sample.kinds[@intFromEnum(Kind.js)]);
 	try std.testing.expectEqual(@as(i64, 100), sample.kinds[@intFromEnum(Kind.code)]);
 	try std.testing.expectEqualStrings("[heap]", sample.maps[0].name);
 }
