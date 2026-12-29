@@ -2,6 +2,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const sock = @import("../sys/sock.zig");
 const guard = @import("guard.zig");
+const build = @import("build.zig");
 const fanotify = @import("fanotify.zig");
 
 const Allocator = std.mem.Allocator;
@@ -94,6 +95,7 @@ pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const [
 		for (pending.keys()) |key| allocator.free(key);
 		pending.deinit(allocator);
 	}
+	const home = roots[roots.len - 1];
 	var overflow = false;
 	var since: i64 = 0;
 	var buffer: [64 * 1024]u8 align(8) = undefined;
@@ -109,7 +111,7 @@ pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const [
 			const read = linux.read(fan, &buffer, buffer.len);
 			if (linux.errno(read) == .SUCCESS) {
 				const bytes = buffer[0..read];
-				overflow = (if (partial) try collectFd(allocator, bytes, access, roots, &pending) else try collect(allocator, bytes, mount_fds[0..marked], access, roots, &pending)) or overflow;
+				overflow = (if (partial) try collectFd(allocator, bytes, access, roots, home, &pending) else try collect(allocator, bytes, mount_fds[0..marked], access, roots, home, &pending)) or overflow;
 			}
 		}
 		if (!waiting and (pending.count() > 0 or overflow)) since = nowMs();
@@ -136,12 +138,16 @@ fn markMounts(fan: i32, mask: linux.fanotify.MarkMask, mounts: []const []const u
 	return marked;
 }
 
-fn keep(allocator: Allocator, path: []const u8, access: Access, roots: []const []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !void {
+fn keep(allocator: Allocator, path: []const u8, access: Access, roots: []const []const u8, home: []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !void {
 	if (pending.contains(path) or !inside(path, roots) or !access.canList(path)) return;
+	for (roots) |root| {
+		if (root.len == 0 or (std.mem.eql(u8, root, "/") and path[0] != '/') or (!std.mem.eql(u8, root, "/") and !guard.hasPrefix(path, root))) continue;
+		if (build.skipped(path, root, home)) return;
+	}
 	try pending.put(allocator, try allocator.dupe(u8, path), {});
 }
 
-fn collect(allocator: Allocator, bytes: []const u8, mount_fds: []const i32, access: Access, roots: []const []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !bool {
+fn collect(allocator: Allocator, bytes: []const u8, mount_fds: []const i32, access: Access, roots: []const []const u8, home: []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !bool {
 	var overflow = false;
 	var events: fanotify.Events = .{ .bytes = bytes };
 	while (events.next()) |item| {
@@ -154,13 +160,13 @@ fn collect(allocator: Allocator, bytes: []const u8, mount_fds: []const i32, acce
 			if (info.header.info_type != .DFID_NAME and info.header.info_type != .DFID) continue;
 			var path_buf: [std.fs.max_path_bytes]u8 = undefined;
 			const path = resolve(mount_fds, &item.record[info.at + fanotify.handle_offset], &path_buf) orelse continue;
-			try keep(allocator, path, access, roots, pending);
+			try keep(allocator, path, access, roots, home, pending);
 		}
 	}
 	return overflow;
 }
 
-fn collectFd(allocator: Allocator, bytes: []const u8, access: Access, roots: []const []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !bool {
+fn collectFd(allocator: Allocator, bytes: []const u8, access: Access, roots: []const []const u8, home: []const u8, pending: *std.StringArrayHashMapUnmanaged(void)) !bool {
 	var overflow = false;
 	var events: fanotify.Events = .{ .bytes = bytes };
 	while (events.next()) |item| {
@@ -178,7 +184,7 @@ fn collectFd(allocator: Allocator, bytes: []const u8, access: Access, roots: []c
 		if (linux.errno(len) != .SUCCESS) continue;
 		const raw = path_buf[0..len];
 		const full = if (std.mem.endsWith(u8, raw, " (deleted)")) raw[0 .. raw.len - " (deleted)".len] else raw;
-		try keep(allocator, if (meta.mask.ONDIR) full else std.fs.path.dirname(full) orelse continue, access, roots, pending);
+		try keep(allocator, if (meta.mask.ONDIR) full else std.fs.path.dirname(full) orelse continue, access, roots, home, pending);
 	}
 	return overflow;
 }
@@ -277,7 +283,7 @@ test "the no-fid fallback reports the folder of a closed write" {
 		for (pending.keys()) |key| allocator.free(key);
 		pending.deinit(allocator);
 	}
-	try std.testing.expect(!try collectFd(allocator, std.mem.asBytes(&meta), .{ .uid = @intCast(linux.geteuid()) }, &.{root}, &pending));
+	try std.testing.expect(!try collectFd(allocator, std.mem.asBytes(&meta), .{ .uid = @intCast(linux.geteuid()) }, &.{root}, root, &pending));
 	try std.testing.expectEqual(@as(usize, 1), pending.count());
 	try std.testing.expectEqualStrings(root, pending.keys()[0]);
 }
