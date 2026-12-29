@@ -5,7 +5,7 @@
      # that (https://github.com/rust-lang/rust/issues/153898). Without it, every artifact is
      # an input of its own, which only suits a small graph.
 -    sources: bool = True,
-+    sources: bool = False,
++    sources: bool = read_root_config("dome", "service", "") != "on",
  ) -> (cmd_args, list[(CrateName, Label)]):
      projection = crate_artifacts_projection(toolchain_info, dep_link_strategy, dep_metadata_kind)
      if sources:

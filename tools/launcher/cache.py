@@ -89,7 +89,7 @@ def gc():
                 _drop(entry)
                 kept -= found
                 freed += found
-        for age, entry in _oldest_first(CACHE / "rustc"):
+        for age, entry in _oldest_first(CACHE / "rustc") + _oldest_first(CACHE / "prelude"):
             if now - age > 14 * DAY:
                 freed += _size(entry)
                 _drop(entry)

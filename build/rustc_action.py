@@ -76,6 +76,7 @@ def unescape(value):
         return escapes[escape]
     return pattern.sub(decode, value)
 
+
 def inherited():
     env = {}
     for pattern in INHERITED_ENV:

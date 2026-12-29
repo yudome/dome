@@ -28,3 +28,4 @@ __pycache__/
 /buck-out/
 /.buckconfig.local
 /prelude/
+/.prelude.*/

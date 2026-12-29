@@ -183,22 +183,25 @@ def _ready(path, key):
 
 def prelude():
     key = _prelude_key()
-    target = CACHE / "prelude" / key
-    if not _ready(target, key):
-        with Lock("prelude"):
-            if not _ready(target, key):
-                _expand_prelude(target, key)
     dest = ROOT / "prelude"
     if _ready(dest, key):
         return
-    scratch = ROOT / f".prelude.{os.getpid()}"
-    shutil.rmtree(scratch, ignore_errors=True)
-    command = ["cp", "-c", "-R", str(target), str(scratch)] if MAC else ["cp", "-a", "--reflink=auto", str(target), str(scratch)]
-    done = subprocess.run(command, capture_output=True, text=True)
-    if done.returncode:
-        die(f"could not copy the prelude: {(done.stdout + done.stderr).strip()}")
-    shutil.rmtree(dest, ignore_errors=True)
-    scratch.rename(dest)
+    target = CACHE / "prelude" / key
+    with Lock("prelude"):
+        if _ready(dest, key):
+            return
+        if not _ready(target, key):
+            _expand_prelude(target, key)
+        scratch = ROOT / f".prelude.{os.getpid()}"
+        shutil.rmtree(scratch, ignore_errors=True)
+        command = ["cp", "-c", "-R", str(target), str(scratch)] if MAC else ["cp", "-a", "--reflink=auto", str(target), str(scratch)]
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode:
+            shutil.rmtree(scratch, ignore_errors=True)
+            die(f"could not copy the prelude: {(done.stdout + done.stderr).strip()}")
+        shutil.rmtree(dest, ignore_errors=True)
+        scratch.rename(dest)
+
 
 def configure(service):
     prelude()
