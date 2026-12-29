@@ -47,12 +47,6 @@ filegroup(
     visibility = ["PUBLIC"],
 )
 
-filegroup(
-    name = "desktop_src",
-    srcs = {file.removeprefix("desktop/"): file for file in glob(["desktop/**"])},
-    visibility = ["PUBLIC"],
-)
-
 export_file(
     name = "versions.lua",
     src = "tests/hypr/versions.lua",

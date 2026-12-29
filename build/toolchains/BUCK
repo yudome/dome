@@ -7,33 +7,10 @@ load(":defs.bzl", "dome_cxx_toolchain", "dome_rust_toolchain", "dome_zig_toolcha
 _MAC = host_info().os.is_macos
 _ARCH = "aarch64" if host_info().arch.is_aarch64 else "x86_64"
 
-_REMOTE = read_root_config("dome", "remote", "") == "on"
-_IMAGE = read_root_config("dome", "image", "")
-_TEST_PROFILES = {
-    "dome": {
-        "capabilities": {
-            "OSFamily": "linux",
-            "Arch": "amd64",
-            "container-image": "docker://" + _IMAGE,
-            "EstimatedCPU": "2",
-            "EstimatedMemory": "2500M",
-        },
-        "use_case": "dome",
-        "local_enabled": False,
-        "remote_enabled": True,
-        "remote_cache_enabled": True,
-    },
-}
-
 system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])
 system_python_toolchain(name = "python", visibility = ["PUBLIC"])
 system_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
-remote_test_execution_toolchain(
-    name = "remote_test_execution",
-    default_profile = "dome" if _REMOTE else None,
-    profiles = _TEST_PROFILES if _REMOTE else {},
-    visibility = ["PUBLIC"],
-)
+remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
 noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
 
 dome_cxx_toolchain(

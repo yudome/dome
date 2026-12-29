@@ -39,17 +39,13 @@ def files(since=None):
     return _git(since)
 
 
-def names():
-    if (ROOT / ".git").exists():
-        found = _run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0")
-    else:
-        found = _run(["jj", "file", "list", "-T", 'path ++ "\\0"']).split("\0")
-    return [name for name in found if name]
-
-
 def fingerprint():
+    if (ROOT / ".git").exists():
+        names = _run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]).split("\0")
+    else:
+        names = _run(["jj", "file", "list", "-T", 'path ++ "\\0"']).split("\0")
     found = []
-    for name in names():
+    for name in names:
         try:
             info = os.stat(ROOT / name)
             found.append((name, info.st_mtime_ns, info.st_size))
@@ -65,12 +61,7 @@ def _package(name):
     return "" if folder == Path(".") else str(folder)
 
 
-def targets(since, everything, query=None):
-    def find(args):
-        if query:
-            return query(args)
-        return _run(["buck2", "uquery", *args])
-
+def targets(since, everything):
     seeds, owned = set(), []
     for name in sorted(files(since)):
         if name.startswith(tuple(b for b in BROAD if b.endswith("/"))) or name in BROAD or name.endswith((".bzl", "Cargo.lock")):
@@ -87,7 +78,7 @@ def targets(since, everything, query=None):
         else:
             owned.append(name)
     if owned:
-        owners = json.loads(find(["--json", "owner('%s')", *owned]))
+        owners = json.loads(_run(["buck2", "uquery", "--json", "owner('%s')", *owned]))
         for name in owned:
             if owners.get(name):
                 seeds.update(owners[name])
@@ -98,4 +89,4 @@ def targets(since, everything, query=None):
         return []
     scope = "set(" + " ".join(everything) + ")"
     wanted = "set(" + " ".join(f"'{s}'" for s in sorted(seeds)) + ")"
-    return sorted(json.loads(find(["--json", f"rdeps({scope}, {wanted})"])))
+    return sorted(json.loads(_run(["buck2", "uquery", "--json", f"rdeps({scope}, {wanted})"])))

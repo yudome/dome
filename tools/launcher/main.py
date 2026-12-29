@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import affected, cache, pins, release, remote, report, service, settings, setup, ssh
+from . import affected, cache, pins, release, report, service, setup
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -25,7 +25,7 @@ USAGE = """usage: ./dome COMMAND
   build [NAME...]    daemon, shell and lupa when no name is given
   test [NAME...]     every test when no name is given
       --release  --changed  --affected  --since REV  --jobs N  --low-memory
-      --priority low|high  --standalone  --remote[=PLACE]
+      --priority low|high  --standalone
   install [PIECE]    run NAME [ARGS]    sim dome    lint    bench    doctor
   release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
   notes VERSION [--auto]
@@ -53,7 +53,7 @@ class Options:
     def __init__(self, args):
         self.names, self.flags, self.settings, self.after = [], [], [], []
         self.standalone = self.changed = self.release = False
-        self.jobs = self.since = self.remote = None
+        self.jobs = self.since = None
         args = list(args)
         while args:
             arg = args.pop(0)
@@ -71,10 +71,6 @@ class Options:
                 break
             if arg == "--release":
                 self.release = True
-            elif arg == "--remote":
-                self.remote = ""
-            elif name == "--remote":
-                self.remote = value
             elif arg in ("--changed", "--affected"):
                 self.changed = True
             elif name == "--since":
@@ -100,8 +96,6 @@ class Options:
                     self.flags.append(take())
             else:
                 self.names.append(arg)
-        if self.remote is not None and (self.jobs or self.standalone):
-            setup.die("--remote cannot be combined with --jobs, --low-memory or --standalone")
 
     def buck(self):
         found = [*self.settings, *self.flags]
@@ -210,103 +204,33 @@ def swap(link, goal):
     os.replace(fresh, link)
 
 
-def publish(text, home=ROOT):
+def publish(text):
     swap(ROOT / "target" / "bin", "../buck-out/bin")
     for paths in json.loads(text or "{}").values():
         for path in filter(None, paths.split("\n")):
             match = re.search(r"/root/[0-9a-f]+/(?:(.+)/)?__([^/]+)__/", path)
             if not match:
                 continue
-            source = home / path
+            source = ROOT / path
             package, target = match.group(1) or "", match.group(2)
             name = target if source.name == target.replace("-", "_") else source.name
             link = ROOT / "buck-out" / "bin" / package / FILES.get(f"{package}:{target}", name)
-            if home == ROOT:
-                swap(link, os.path.relpath(source, link.parent))
-            else:
-                link.parent.mkdir(parents=True, exist_ok=True)
-                fresh = link.with_name(f".{link.name}.{os.getpid()}")
-                if fresh.exists() or fresh.is_symlink():
-                    fresh.unlink()
-                shutil.copy2(source, fresh)
-                os.replace(fresh, link)
+            swap(link, os.path.relpath(source, link.parent))
 
 
-def selected(options, default, query=None):
+def selected(options, default):
     if not options.changed:
         return targets(options.names) or default
-    if query is None:
-        prepare(options.standalone)
-    found = affected.targets(options.since, default if default != ["//:daemon", "//:dome", *LUPA] else FIRST_PARTY, query)
+    prepare(options.standalone)
+    found = affected.targets(options.since, default if default != ["//:daemon", "//:dome", *LUPA] else FIRST_PARTY)
     if not found:
         print("dome: nothing affected")
     return found
 
 
-def remote_ready(place):
-    if place.kind == "buildbuddy" and not place.key:
-        why = "no BuildBuddy login"
-    elif not remote.reachable(place):
-        why = f"{place.kind} remote is not reachable"
-    else:
-        return True
-    if MAC:
-        setup.die(f"{why}: run bb login and set [remote] in {settings.FILE} (build.conf)")
-    print(f"dome: {why}; building locally", file=sys.stderr)
-    return False
-
-
-def remote_query(place):
-    def query(args):
-        code, out = remote.run(place, ["uquery", *args], True)
-        if code:
-            setup.die(f"buck2 uquery failed: {out.strip()[-600:]}")
-        return out
-
-    return query
-
-
-def local_query(args):
-    done = subprocess.run(["buck2", "uquery", *args], cwd=ROOT, capture_output=True, text=True)
-    if done.returncode:
-        setup.die(f"buck2 uquery failed: {done.stderr.strip()[-600:]}")
-    return done.stdout
-
-
-def remote_flags(options):
-    found = [*options.settings, *options.flags]
-    if options.release:
-        found.append("--release")
-    if options.after:
-        found += ["--", *options.after]
-    return found
-
-
-def app_named(options):
-    return any(name == "dome-app" or "dome-app" in name or "app:bundle" in name for name in options.names)
-
-
 def build(args):
     options = Options(args)
-    default = ["//:daemon", "//:dome", *LUPA]
-    if options.remote is not None:
-        place = remote.choose(options.remote)
-        if app_named(options) and not (place.kind == "ssh" and ssh.is_mac(place)):
-            return release.app()
-        if place.kind == "ssh":
-            chosen = selected(options, default, local_query) if options.changed else (targets(options.names) or default)
-            if not chosen:
-                return 0
-            return ssh.build(place, "build", remote_flags(options), chosen)
-        if remote_ready(place):
-            chosen = selected(options, default, remote_query(place))
-            if not chosen:
-                return 0
-            code, out = remote.run(place, ["build", *options.buck(), "--show-json-output", *chosen], True)
-            if code == 0:
-                publish(out, remote.sync())
-            return code
-    chosen = selected(options, default)
+    chosen = selected(options, ["//:daemon", "//:dome", *LUPA])
     if not chosen:
         return 0
     code, out = attempt(options, ["build", "--show-json-output"], True, chosen)
@@ -317,23 +241,10 @@ def build(args):
 
 def test(args):
     options = Options(args)
-    tail = [*(["--", *options.after] if options.after else [])]
-    if options.remote is not None:
-        place = remote.choose(options.remote)
-        if place.kind == "ssh":
-            chosen = selected(options, FIRST_PARTY, local_query) if options.changed else (targets(options.names) or FIRST_PARTY)
-            if not chosen:
-                return 0
-            return ssh.build(place, "test", remote_flags(options), chosen)
-        if remote_ready(place):
-            chosen = selected(options, FIRST_PARTY, remote_query(place))
-            if not chosen:
-                return 0
-            return remote.run(place, ["test", "--unstable-allow-compatible-tests-on-re", *options.buck(), *chosen, *tail], False)[0]
     chosen = selected(options, FIRST_PARTY)
     if not chosen:
         return 0
-    return attempt(options, ["test"], tail=[*chosen, *tail])[0]
+    return attempt(options, ["test"], tail=[*chosen, *(["--", *options.after] if options.after else [])])[0]
 
 
 def script(name, args):
@@ -341,13 +252,7 @@ def script(name, args):
     return subprocess.run([sys.executable, ROOT / "tools" / f"{name}.py", *args], env=env).returncode
 
 
-def no_remote(args, name):
-    if any(arg == "--remote" or arg.startswith("--remote=") for arg in args):
-        setup.die(f"--remote is not supported for {name}")
-
-
 def run(args):
-    no_remote(args, "run")
     if not args:
         setup.die("run what?")
     name, rest = args[0], args[1:]
@@ -363,12 +268,10 @@ def run(args):
 
 
 def install(args):
-    no_remote(args, "install")
     return script("install", ["dome" if a == "shell" else a for a in args])
 
 
 def sim(args):
-    no_remote(args, "sim")
     if args[:1] != ["dome"]:
         setup.die("usage: ./dome sim dome [ARGS]")
     rest = args[1:]
@@ -393,11 +296,6 @@ def watch(args):
 def clean(args):
     if args not in ([], ["--workspace"]):
         setup.die("usage: ./dome clean [--workspace]; the shared cache is ./dome cache clean")
-    copy = remote.target()
-    if copy.is_dir():
-        subprocess.run(["buck2", "kill"], cwd=copy, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        shutil.rmtree(copy, ignore_errors=True)
-    copy.with_suffix(".root").unlink(missing_ok=True)
     return subprocess.run(["buck2", "clean"], cwd=ROOT).returncode
 
 
@@ -442,7 +340,6 @@ def main(args):
     if not args or args[0] in ("help", "-h", "--help"):
         print(USAGE)
         return 0
-    settings.create()
     name, rest = args[0], args[1:]
     if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which("buck2"):
         setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")

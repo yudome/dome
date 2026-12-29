@@ -10,29 +10,7 @@ dome_platform = rule(
     attrs = {"values": attrs.list(attrs.dep(providers = [ConfigurationInfo]))},
 )
 
-def _executor(service, remote, image, salt, priority, cpu, memory_mb):
-    if remote:
-        properties = {
-            "OSFamily": "linux",
-            "Arch": "amd64",
-            "container-image": "docker://" + image,
-            "EstimatedCPU": str(cpu),
-            "EstimatedMemory": str(memory_mb) + "M",
-        }
-        if salt:
-            properties["salt"] = salt
-        return CommandExecutorConfig(
-            local_enabled = False,
-            remote_enabled = True,
-            remote_cache_enabled = True,
-            use_limited_hybrid = False,
-            allow_cache_uploads = True,
-            max_cache_upload_mebibytes = 2048,
-            remote_execution_properties = properties,
-            priority = priority,
-            remote_execution_use_case = "dome",
-            remote_output_paths = "output_paths",
-        )
+def _executor(service, priority, cpu, memory_mb):
     if not service:
         return CommandExecutorConfig(local_enabled = True, remote_enabled = False)
     return CommandExecutorConfig(
@@ -62,7 +40,7 @@ def _exec_impl(ctx):
         platforms.append(ExecutionPlatformInfo(
             label = ctx.label.raw_target() if size == "small" else ctx.attrs.size_values[size].label.raw_target(),
             configuration = ConfigurationInfo(constraints = own, values = {}),
-            executor_config = _executor(ctx.attrs.service, ctx.attrs.remote, ctx.attrs.image, ctx.attrs.salt, ctx.attrs.priority, cpu, memory_mb),
+            executor_config = _executor(ctx.attrs.service, ctx.attrs.priority, cpu, memory_mb),
         ))
     return [
         DefaultInfo(),
@@ -75,9 +53,6 @@ dome_exec_platforms = rule(
     attrs = {
         "priority": attrs.int(),
         "service": attrs.string(),
-        "remote": attrs.bool(),
-        "image": attrs.string(),
-        "salt": attrs.string(),
         "size_values": attrs.dict(attrs.string(), attrs.dep(providers = [ConfigurationInfo])),
         "sizes": attrs.dict(attrs.string(), attrs.tuple(attrs.int(), attrs.int())),
         "values": attrs.list(attrs.dep(providers = [ConfigurationInfo])),

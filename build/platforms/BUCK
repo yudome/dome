@@ -42,9 +42,6 @@ dome_exec_platforms(
     name = "debug",
     priority = {"high": 1, "low": -1}.get(read_config("dome", "priority", ""), 0),
     service = read_config("dome", "service", ""),
-    remote = read_config("dome", "remote", "") == "on",
-    image = read_config("dome", "image", ""),
-    salt = read_config("dome", "salt", ""),
     size_values = {
         "large": ":large",
         "small": ":small",

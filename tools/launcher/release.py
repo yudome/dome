@@ -1,12 +1,9 @@
-import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 from . import setup
@@ -40,13 +37,6 @@ def check(version, tags):
     if version in tags or f"v{version}" in tags:
         setup.die(f"version {version} already has a tag")
     return version
-
-
-def _git(*args):
-    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
-    if done.returncode:
-        setup.die(f"git {' '.join(args)} failed: {done.stderr.strip()[-600:]}")
-    return done.stdout.strip()
 
 
 def _tags():
@@ -183,66 +173,3 @@ def notes(args):
             return 0
         done = subprocess.run(["gh", "release", "edit", tag, "--notes-file", str(file)], cwd=ROOT)
         return done.returncode
-
-
-def app():
-    status = _git("status", "--porcelain")
-    if status:
-        setup.die("local changes: commit and push before --remote dome-app")
-    branch = _git("branch", "--show-current")
-    if not branch:
-        setup.die("not on a branch; push a branch before --remote dome-app")
-    commit = _git("rev-parse", "HEAD")
-    done = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"], cwd=ROOT, capture_output=True, text=True)
-    if done.returncode or not done.stdout.startswith(commit):
-        setup.die("this commit is not on a GitHub branch; push it first")
-    ident = f"{commit[:12]}-{time.time_ns()}"
-    done = subprocess.run(["gh", "workflow", "run", "app.yml", "--ref", branch, "-f", f"id={ident}"], cwd=ROOT, capture_output=True, text=True)
-    if done.returncode:
-        if done.stderr:
-            print(done.stderr.strip(), file=sys.stderr)
-        return done.returncode
-    run_id = None
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        done = subprocess.run(
-            ["gh", "run", "list", "--workflow", "app.yml", "--branch", branch, "--event", "workflow_dispatch", "--limit", "30", "--json", "databaseId,displayTitle"],
-            cwd=ROOT, capture_output=True, text=True,
-        )
-        if done.returncode == 0:
-            for row in json.loads(done.stdout or "[]"):
-                if ident in (row.get("displayTitle") or ""):
-                    run_id = row["databaseId"]
-                    break
-        if run_id:
-            break
-        time.sleep(2)
-    if not run_id:
-        setup.die("could not find the app workflow run")
-    done = subprocess.run(["gh", "run", "watch", str(run_id), "--exit-status"], cwd=ROOT)
-    if done.returncode:
-        return done.returncode
-    with tempfile.TemporaryDirectory() as folder:
-        folder = Path(folder)
-        done = subprocess.run(["gh", "run", "download", str(run_id), "--name", "dome-app", "--dir", str(folder)], cwd=ROOT)
-        if done.returncode:
-            return done.returncode
-        archive = next(folder.rglob("Dome.app.zip"), None)
-        if not archive:
-            setup.die("the app workflow produced no Dome.app.zip")
-        unpacked = folder / "unpacked"
-        unpacked.mkdir()
-        if shutil.which("ditto"):
-            subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
-        else:
-            shutil.unpack_archive(str(archive), str(unpacked))
-        found = next(unpacked.rglob("Dome.app"), None)
-        if not found:
-            setup.die("Dome.app was not in the downloaded artifact")
-        target = ROOT / "target" / "bin" / "app" / "Dome.app"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.move(str(found), str(target))
-        print(target)
-        return 0
