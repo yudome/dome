@@ -367,6 +367,32 @@ pub fn threadTicks(io: Io, allocator: Allocator, pid: i32) i64 {
 	return total;
 }
 
+pub fn wakeups(io: Io, allocator: Allocator, pid: i32) i64 {
+	const path = std.fmt.allocPrint(allocator, "/proc/{d}/task", .{pid}) catch return 0;
+	defer allocator.free(path);
+
+	var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return 0;
+	defer dir.close(io);
+
+	var total: i64 = 0;
+	var it = dir.iterate();
+	while (it.next(io) catch null) |entry| {
+		_ = std.fmt.parseInt(u32, entry.name, 10) catch continue;
+		const status_path = std.fmt.allocPrint(allocator, "{s}/{s}/status", .{ path, entry.name }) catch continue;
+		defer allocator.free(status_path);
+		const body = readFile(io, allocator, status_path) catch continue;
+		defer allocator.free(body);
+		var lines = std.mem.splitScalar(u8, body, '\n');
+		while (lines.next()) |line| {
+			if (!std.mem.startsWith(u8, line, "voluntary_ctxt_switches:")) continue;
+			const value = std.mem.trim(u8, line["voluntary_ctxt_switches:".len..], " \t");
+			total += std.fmt.parseInt(i64, value, 10) catch 0;
+			break;
+		}
+	}
+	return total;
+}
+
 pub fn parseTicks(stat: []const u8) i64 {
 	const close = std.mem.lastIndexOfScalar(u8, stat, ')') orelse return 0;
 

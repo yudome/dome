@@ -1,6 +1,7 @@
 const std = @import("std");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
+const sock = @import("../lib/sys/sock.zig");
 const exec = @import("../lib/sys/exec.zig");
 const sleep = @import("../lib/sys/sleep.zig");
 
@@ -9,6 +10,7 @@ const Allocator = std.mem.Allocator;
 
 const usage =
 	\\usage: yudae mem [--json] [--seconds N] [--maps N] [name...]
+	\\       yudae mem measure [--seconds 45] [--json] [name...]
 	\\       yudae mem check [--profile host|vm] [--budget file] [--seconds N]
 	\\       yudae mem leak [--profile host|vm] [--budget file]
 	\\       yudae mem (blame|cpu) [surface] [--json] [--budget file]
@@ -32,6 +34,7 @@ pub fn kindOf(name: []const u8) Kind {
 }
 
 const Mapping = struct { name: []const u8, pss_kb: i64 };
+const Entry = struct { key: []const u8, value: i64 };
 
 const Sample = struct {
 	name: []const u8,
@@ -40,11 +43,17 @@ const Sample = struct {
 	anon_kb: i64 = 0,
 	file_kb: i64 = 0,
 	shmem_kb: i64 = 0,
+	swap_kb: i64 = 0,
 	pss_kb: i64 = 0,
 	kinds: [std.enums.values(Kind).len]i64 = @splat(0),
 	threads: i64 = 0,
 	ticks: i64 = 0,
 	cpu: f64 = 0,
+	wakeups: f64 = 0,
+	spawns: i64 = 0,
+	cgroup: []const u8 = "",
+	events: []const Entry = &.{},
+	stat: []const Entry = &.{},
 	smaps: bool = false,
 	maps: []Mapping = &.{},
 };
@@ -72,9 +81,9 @@ pub fn foldSmaps(allocator: Allocator, body: []const u8, sample: *Sample) !void 
 			current = std.mem.trim(u8, words.rest(), " ");
 			continue;
 		}
-		if (!std.mem.startsWith(u8, line, "Pss:")) continue;
+		const marker = if (std.mem.startsWith(u8, line, "Pss:")) "Pss:" else if (std.mem.startsWith(u8, line, "SwapPss:")) "SwapPss:" else continue;
 
-		var words = std.mem.tokenizeAny(u8, line[4..], " \t");
+		var words = std.mem.tokenizeAny(u8, line[marker.len..], " \t");
 		const kb = std.fmt.parseInt(i64, words.next() orelse "0", 10) catch 0;
 		sample.pss_kb += kb;
 		sample.kinds[@intFromEnum(kindOf(current))] += kb;
@@ -106,6 +115,7 @@ fn measure(io: Io, allocator: Allocator, info: proc.ProcessInfo) Sample {
 	sample.anon_kb = field(status, "RssAnon");
 	sample.file_kb = field(status, "RssFile");
 	sample.shmem_kb = field(status, "RssShmem");
+	sample.swap_kb = field(status, "VmSwap");
 	sample.threads = field(status, "Threads");
 
 	const path = std.fmt.allocPrint(allocator, "/proc/{d}/smaps", .{info.pid}) catch return sample;
@@ -121,20 +131,103 @@ fn wanted(name: []const u8, names: []const []const u8) bool {
 	return false;
 }
 
+const Wake = struct { pid: i32, count: i64 };
+const Spawns = struct { pid: i32, value: i64 };
+
+fn spawns(io: Io, allocator: Allocator) ?Spawns {
+	const body = sock.state(io, allocator) catch return null;
+	const parsed = json.parse(allocator, body) catch return null;
+	const daemon = json.field(parsed.value, "daemon") orelse return null;
+	const pid = json.integer(json.field(daemon, "pid"));
+	if (pid <= 0) return null;
+	return .{ .pid = @intCast(pid), .value = json.integer(json.field(daemon, "spawns")) };
+}
+
+fn readEntries(io: Io, allocator: Allocator, path: []const u8) ![]const Entry {
+	const body = try proc.readFileLimit(io, allocator, path, 16 * 1024 * 1024);
+	var list: std.ArrayList(Entry) = .empty;
+	var lines = std.mem.splitScalar(u8, body, '\n');
+	while (lines.next()) |line| {
+		var words = std.mem.tokenizeAny(u8, line, " \t");
+		const key = words.next() orelse continue;
+		const value = std.fmt.parseInt(i64, words.next() orelse continue, 10) catch continue;
+		try list.append(allocator, .{ .key = key, .value = value });
+	}
+	return list.toOwnedSlice(allocator);
+}
+
+fn serviceGroup(io: Io, allocator: Allocator, pid: i32) []const u8 {
+	if (pid <= 0) return "";
+	const path = std.fmt.allocPrint(allocator, "/proc/{d}/cgroup", .{pid}) catch return "";
+	const body = proc.readFile(io, allocator, path) catch return "";
+	var lines = std.mem.splitScalar(u8, body, '\n');
+	while (lines.next()) |line| {
+		if (!std.mem.startsWith(u8, line, "0::")) continue;
+		return std.mem.trim(u8, line[3..], " \t");
+	}
+	return "";
+}
+
+fn mainDaemon(io: Io, allocator: Allocator, pid: i32) bool {
+	const group = serviceGroup(io, allocator, pid);
+	if (!std.mem.endsWith(u8, group, "/yudaemond.service")) return false;
+	const path = std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return false;
+	const body = proc.readFileLimit(io, allocator, path, 4096) catch return false;
+	var args = std.mem.splitScalar(u8, body, 0);
+	_ = args.next();
+	while (args.next()) |arg| if (std.mem.eql(u8, arg, "run")) return true;
+	return false;
+}
+
+fn readService(io: Io, allocator: Allocator, pid: i32) !?Sample {
+	const group = serviceGroup(io, allocator, pid);
+	if (group.len == 0) return null;
+	const base = try std.fmt.allocPrint(allocator, "/sys/fs/cgroup{s}", .{group});
+	const events = readEntries(io, allocator, try std.fmt.allocPrint(allocator, "{s}/memory.events", .{base})) catch &.{};
+	const stat = readEntries(io, allocator, try std.fmt.allocPrint(allocator, "{s}/memory.stat", .{base})) catch &.{};
+	return .{ .name = "", .pid = pid, .cgroup = base, .events = events, .stat = stat };
+}
+
 fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64) ![]Sample {
 	const before = try proc.listProcesses(io, allocator);
+	const self_pid = std.os.linux.getpid();
+	const spawns_before = spawns(io, allocator);
+	var wakes: std.ArrayList(Wake) = .empty;
+	for (before) |old| {
+		if (old.pid == self_pid or !wanted(old.name(), names)) continue;
+		if (std.mem.eql(u8, old.name(), "yudaemond") and !mainDaemon(io, allocator, old.pid)) continue;
+		try wakes.append(allocator, .{ .pid = old.pid, .count = proc.wakeups(io, allocator, old.pid) });
+	}
 	if (seconds > 0) sleep.ms(seconds * 1000);
 	const after = try proc.listProcesses(io, allocator);
+	const spawns_after = spawns(io, allocator);
 
-	const self_pid = std.os.linux.getpid();
 	var out: std.ArrayList(Sample) = .empty;
 	for (after) |info| {
 		if (info.pid == self_pid or !wanted(info.name(), names)) continue;
+		if (std.mem.eql(u8, info.name(), "yudaemond") and !mainDaemon(io, allocator, info.pid)) continue;
 
 		var sample = measure(io, allocator, info);
 		for (before) |old| {
 			if (old.pid != info.pid or seconds == 0) continue;
 			sample.cpu = @as(f64, @floatFromInt(info.ticks - old.ticks)) / @as(f64, @floatFromInt(seconds));
+		}
+		if (seconds > 0) {
+			for (wakes.items) |wake| {
+				if (wake.pid != info.pid) continue;
+				sample.wakeups = @as(f64, @floatFromInt(proc.wakeups(io, allocator, info.pid) - wake.count)) / @as(f64, @floatFromInt(seconds));
+				break;
+			}
+			if (spawns_before) |b| if (spawns_after) |a| {
+				if (b.pid == info.pid and a.pid == info.pid) sample.spawns = @max(0, a.value - b.value);
+			};
+		}
+		if (std.mem.eql(u8, info.name(), "yudaemond")) {
+			if (try readService(io, allocator, info.pid)) |service| {
+				sample.cgroup = service.cgroup;
+				sample.events = service.events;
+				sample.stat = service.stat;
+			}
 		}
 		try out.append(allocator, sample);
 	}
@@ -146,17 +239,39 @@ fn mb(kb: i64) f64 {
 	return @as(f64, @floatFromInt(kb)) / 1024.0;
 }
 
+fn mbBytes(bytes: i64) f64 {
+	return @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0);
+}
+
+fn writeEntries(w: *Io.Writer, entries: []const Entry) !void {
+	try w.writeAll("{");
+	for (entries, 0..) |entry, at| {
+		if (at > 0) try w.writeAll(",");
+		try json.encodeText(w, entry.key);
+		try w.print(":{d}", .{entry.value});
+	}
+	try w.writeAll("}");
+}
+
 fn writeJson(w: *Io.Writer, samples: []const Sample, maps: usize) !void {
 	try w.writeAll("[");
 	for (samples, 0..) |sample, index| {
 		if (index > 0) try w.writeAll(",");
-		try w.print("{{\"name\":\"{s}\",\"pid\":{d},\"rssKb\":{d},\"anonKb\":{d},\"fileKb\":{d},\"shmemKb\":{d},\"pssKb\":{d},\"threads\":{d},\"cpu\":{d:.2},\"smaps\":{s}", .{ sample.name, sample.pid, sample.rss_kb, sample.anon_kb, sample.file_kb, sample.shmem_kb, sample.pss_kb, sample.threads, sample.cpu, if (sample.smaps) "true" else "false" });
+		try w.print("{{\"name\":\"{s}\",\"pid\":{d},\"rssKb\":{d},\"anonKb\":{d},\"fileKb\":{d},\"shmemKb\":{d},\"swapKb\":{d},\"pssKb\":{d},\"threads\":{d},\"cpu\":{d:.2},\"wakeups\":{d:.2},\"spawns\":{d},\"smaps\":{s}", .{ sample.name, sample.pid, sample.rss_kb, sample.anon_kb, sample.file_kb, sample.shmem_kb, sample.swap_kb, sample.pss_kb, sample.threads, sample.cpu, sample.wakeups, sample.spawns, if (sample.smaps) "true" else "false" });
 		try w.writeAll(",\"pssKbBy\":{");
 		for (std.enums.values(Kind), 0..) |kind, at| {
 			if (at > 0) try w.writeAll(",");
 			try w.print("\"{s}\":{d}", .{ @tagName(kind), sample.kinds[@intFromEnum(kind)] });
 		}
-		try w.writeAll("},\"maps\":[");
+		if (sample.cgroup.len > 0) {
+			try w.writeAll("},\"cgroup\":");
+			try json.encodeText(w, sample.cgroup);
+			try w.writeAll(",\"events\":");
+			try writeEntries(w, sample.events);
+			try w.writeAll(",\"stat\":");
+			try writeEntries(w, sample.stat);
+		} else try w.writeAll("}");
+		try w.writeAll(",\"maps\":[");
 		for (sample.maps[0..@min(maps, sample.maps.len)], 0..) |map, at| {
 			if (at > 0) try w.writeAll(",");
 			try w.writeAll("{\"name\":");
@@ -168,18 +283,40 @@ fn writeJson(w: *Io.Writer, samples: []const Sample, maps: usize) !void {
 	try w.writeAll("]\n");
 }
 
+fn entryValue(entries: []const Entry, key: []const u8) ?i64 {
+	for (entries) |entry| if (std.mem.eql(u8, entry.key, key)) return entry.value;
+	return null;
+}
+
 fn writeTable(w: *Io.Writer, samples: []const Sample, maps: usize) !void {
-	try w.writeAll("process        pid      rss    anon     pss |   heap     js    gpu driver    shm  files   code | thr   cpu%\n");
+	try w.writeAll("process        pid      rss    anon     pss    swap |   heap     js    gpu driver    shm  files   code | thr  wake/s spawn  cpu%\n");
 	var total_rss: i64 = 0;
 	var total_pss: i64 = 0;
 	for (samples) |s| {
 		total_rss += s.rss_kb;
 		total_pss += s.pss_kb;
-		try w.print("{s:<12} {d:>6} {d:>7.1} {d:>7.1} {d:>7.1} |", .{ s.name, @as(u32, @intCast(s.pid)), mb(s.rss_kb), mb(s.anon_kb), mb(s.pss_kb) });
+		try w.print("{s:<12} {d:>6} {d:>7.1} {d:>7.1} {d:>7.1} {d:>7.1} |", .{ s.name, @as(u32, @intCast(s.pid)), mb(s.rss_kb), mb(s.anon_kb), mb(s.pss_kb), mb(s.swap_kb) });
 		for (s.kinds) |kb| try w.print(" {d:>6.1}", .{mb(kb)});
-		try w.print(" | {d:>3} {d:>6.1}{s}\n", .{ @as(u64, @intCast(s.threads)), s.cpu, if (s.smaps) "" else "  (smaps denied: rss only)" });
+		try w.print(" | {d:>3} {d:>7.1} {d:>5} {d:>6.1}{s}\n", .{ @as(u64, @intCast(s.threads)), s.wakeups, s.spawns, s.cpu, if (s.smaps) "" else "  (smaps denied: rss only)" });
 	}
 	try w.print("{s:<12} {s:>6} {d:>7.1} {s:>7} {d:>7.1}   MB\n", .{ "total", "", mb(total_rss), "", mb(total_pss) });
+
+	for (samples) |s| {
+		if (s.cgroup.len == 0) continue;
+		try w.print("service {s}\n", .{s.cgroup});
+		try w.print("  events", .{});
+		for (s.events) |entry| try w.print(" {s}={d}", .{ entry.key, entry.value });
+		try w.writeAll("\n  stat");
+		for (s.stat) |entry| try w.print(" {s}={d}", .{ entry.key, entry.value });
+		try w.writeAll("\n");
+		if (s.stat.len > 0) {
+			const file = entryValue(s.stat, "file") orelse 0;
+			const slab = entryValue(s.stat, "slab") orelse 0;
+			const anon = entryValue(s.stat, "anon") orelse 0;
+			const max = entryValue(s.events, "max") orelse 0;
+			try w.print("service memory: max={d} anon={d:.1}MB file={d:.1}MB slab={d:.1}MB\n", .{ max, mbBytes(anon), mbBytes(file), mbBytes(slab) });
+		}
+	}
 
 	if (maps == 0) return;
 	for (samples) |s| {
@@ -193,6 +330,7 @@ const Options = struct {
 	verb: []const u8 = "",
 	as_json: bool = false,
 	seconds: u64 = 2,
+	seconds_set: bool = false,
 	maps: usize = 0,
 	profile: []const u8 = "host",
 	budget: []const u8 = "",
@@ -209,6 +347,7 @@ fn parseArgs(allocator: Allocator, args: []const []const u8) !Options {
 			options.as_json = true;
 		} else if (std.mem.eql(u8, arg, "--seconds")) {
 			options.seconds = std.fmt.parseInt(u64, next, 10) catch return error.Usage;
+			options.seconds_set = true;
 			index += 1;
 		} else if (std.mem.eql(u8, arg, "--maps")) {
 			options.maps = std.fmt.parseInt(usize, next, 10) catch return error.Usage;
@@ -219,7 +358,7 @@ fn parseArgs(allocator: Allocator, args: []const []const u8) !Options {
 		} else if (std.mem.eql(u8, arg, "--budget")) {
 			options.budget = next;
 			index += 1;
-		} else if (options.verb.len == 0 and options.names.items.len == 0 and (std.mem.eql(u8, arg, "check") or std.mem.eql(u8, arg, "leak") or std.mem.eql(u8, arg, "blame") or std.mem.eql(u8, arg, "cpu"))) {
+		} else if (options.verb.len == 0 and options.names.items.len == 0 and (std.mem.eql(u8, arg, "measure") or std.mem.eql(u8, arg, "check") or std.mem.eql(u8, arg, "leak") or std.mem.eql(u8, arg, "blame") or std.mem.eql(u8, arg, "cpu"))) {
 			options.verb = arg;
 		} else if (std.mem.startsWith(u8, arg, "-")) {
 			return error.Usage;
@@ -240,6 +379,10 @@ pub fn run(io: Io, args: []const []const u8, json_out: bool) !void {
 		std.process.exit(2);
 	};
 	if (json_out) options.as_json = true;
+	if (std.mem.eql(u8, options.verb, "measure")) {
+		if (!options.seconds_set) options.seconds = 45;
+		options.verb = "";
+	}
 
 	var buffer: [16384]u8 = undefined;
 	var writer = Io.File.stdout().writer(io, &buffer);
@@ -629,16 +772,16 @@ test "foldSmaps sums pss per bucket and per mapping" {
 		\\Pss:                 300 kB
 		\\7f0000200000-7f0000300000 rw-s 00000000 00:01 9     /memfd:JSGCHeap:QtQml (deleted)
 		\\Pss:                 700 kB
-		\\SwapPss:               0 kB
+		\\SwapPss:             400 kB
 	;
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 	var sample: Sample = .{ .name = "dome-shell", .pid = 1 };
 	try foldSmaps(arena.allocator(), body, &sample);
 
-	try std.testing.expectEqual(@as(i64, 6100), sample.pss_kb);
+	try std.testing.expectEqual(@as(i64, 6500), sample.pss_kb);
 	try std.testing.expectEqual(@as(i64, 5300), sample.kinds[@intFromEnum(Kind.heap)]);
-	try std.testing.expectEqual(@as(i64, 700), sample.kinds[@intFromEnum(Kind.js)]);
+	try std.testing.expectEqual(@as(i64, 1100), sample.kinds[@intFromEnum(Kind.js)]);
 	try std.testing.expectEqual(@as(i64, 100), sample.kinds[@intFromEnum(Kind.code)]);
 	try std.testing.expectEqualStrings("[heap]", sample.maps[0].name);
 }
@@ -655,6 +798,30 @@ test "shell memory separates shared buffers from anonymous allocations" {
 	try std.testing.expectEqual(@as(i64, 5000), memory.anon_kb);
 	try std.testing.expectEqual(@as(i64, 3000), memory.shared_kb);
 	try std.testing.expectError(error.MissingMemoryCounters, parseMemory("VmRSS: 1000 kB\n"));
+}
+
+test "only the service daemon is reported as yudaemond" {
+	const io = std.testing.io;
+	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena_state.deinit();
+	const pid: i32 = std.os.linux.getpid();
+	try std.testing.expect(!mainDaemon(io, arena_state.allocator(), pid));
+}
+
+test "cgroup memory entries keep key value pairs" {
+	const io = std.testing.io;
+	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena_state.deinit();
+	const a = arena_state.allocator();
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	try tmp.dir.writeFile(io, .{ .sub_path = "events", .data = "low 0\nmax 12\noom_kill 3\n" });
+	const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/events", .{tmp.sub_path});
+	const entries = try readEntries(io, a, path);
+	try std.testing.expectEqual(@as(usize, 3), entries.len);
+	try std.testing.expectEqualStrings("max", entries[1].key);
+	try std.testing.expectEqual(@as(i64, 12), entryValue(entries, "max").?);
+	try std.testing.expect(entryValue(entries, "missing") == null);
 }
 
 test "memory growth reports only increases and distinguishes missing smaps" {

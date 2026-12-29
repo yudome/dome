@@ -10,6 +10,7 @@ const exec = @import("../../lib/sys/exec.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const looper = @import("../../services/loop.zig");
+const launch = @import("../../services/launch.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -419,7 +420,12 @@ pub const Search = struct {
 		const path = self.index_path;
 		const started = fmt.nowMs(self.io);
 		const mode = if (self.files_fresh.swap(false, .acq_rel)) "fresh" else "reuse";
-		const result = exec.run(self.io, self.allocator, &.{ "/proc/self/exe", "files-index", "/", proc.home(self.io, self.allocator), path, mode }) catch return;
+		var scratch = std.heap.ArenaAllocator.init(self.allocator);
+		defer scratch.deinit();
+		var exe_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const exe = proc.selfExe(self.io, &exe_buf);
+		const argv = launch.scoped(self.io, scratch.allocator(), &.{ exe, "files-index", "/", proc.home(self.io, scratch.allocator()), path, mode }) catch return;
+		const result = exec.run(self.io, self.allocator, argv) catch return;
 		result.deinit(self.allocator);
 
 		self.loadFiles();
