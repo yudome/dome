@@ -1,5 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_zig//zig:defs.bzl", "zig_binary", "zig_test")
+load("@rules_zig//zig:defs.bzl", "zig_binary", "zig_library", "zig_test")
 load("@sys//:defs.bzl", "DAEMON_LIBDIR", "DAEMON_LIBS")
 
 package(default_visibility = ["//visibility:public"])
@@ -95,12 +95,27 @@ cc_library(
     alwayslink = True,
 )
 
+genrule(
+    name = "version-src",
+    outs = ["version.zig"],
+    cmd = "echo 'pub const value = \"dev\";' > $@",
+)
+
+zig_library(
+    name = "version",
+    import_name = "version",
+    main = "version.zig",
+)
+
 zig_binary(
     name = "yudaemond",
     main = "src/main.zig",
     srcs = _ZIG_SRCS,
     extra_srcs = _EXTRA,
-    deps = [":daemon_c"],
+    deps = [
+        ":daemon_c",
+        ":version",
+    ],
     linkopts = _LINKOPTS,
     zigopts = _ZIGOPTS,
     data = ["//assets:launcher-index"],
@@ -111,7 +126,10 @@ zig_binary(
     main = "src/main.zig",
     srcs = _ZIG_SRCS,
     extra_srcs = _EXTRA,
-    deps = [":daemon_c"],
+    deps = [
+        ":daemon_c",
+        ":version",
+    ],
     linkopts = _LINKOPTS,
     zigopts = ["-fno-llvm"],
 )
