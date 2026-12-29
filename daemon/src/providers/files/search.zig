@@ -132,6 +132,12 @@ pub const Search = struct {
 		_ = self.files_gen.fetchAdd(1, .release);
 	}
 
+	pub fn dropCaches(self: *Search) void {
+		self.files_mutex.lockUncancelable(self.io);
+		defer self.files_mutex.unlock(self.io);
+		if (self.files) |*index| index.dropCache();
+	}
+
 	pub fn opened(self: *Search) void {
 		self.mime.warm();
 		self.refreshFiles();

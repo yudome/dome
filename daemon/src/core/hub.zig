@@ -21,6 +21,11 @@ pub const Notify = struct {
 	run: *const fn (ctx: *anyopaque, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void,
 };
 
+pub const Idle = struct {
+	ctx: *anyopaque,
+	run: *const fn (ctx: *anyopaque) void,
+};
+
 pub const Provider = struct {
 	key: []const u8,
 	ctx: *anyopaque,
@@ -85,6 +90,7 @@ pub const Hub = struct {
 	last_publish_ms: std.atomic.Value(i64) = .init(0),
 	work_ms: std.atomic.Value(i64) = .init(0),
 	trimmed: std.atomic.Value(bool) = .init(true),
+	idle: ?Idle = null,
 	last_body: std.ArrayList(u8) = .empty,
 	scratch: std.ArrayList(u8) = .empty,
 	last_spans: []Span = &.{},
@@ -138,6 +144,7 @@ pub const Hub = struct {
 	pub fn trimIfIdle(self: *Hub) bool {
 		if (!self.trimDue(fmt.nowMs(self.io))) return false;
 		_ = malloc_trim(0);
+		if (self.idle) |hook| hook.run(hook.ctx);
 		return true;
 	}
 
@@ -379,6 +386,25 @@ test "trim waits for idle and runs once until new work" {
 	hub.noteWorkAt(120_000);
 	try std.testing.expect(!hub.trimDue(149_999));
 	try std.testing.expect(hub.trimDue(150_000));
+}
+
+test "trimIfIdle runs the idle hook once per idle period" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	var count: u32 = 0;
+	const IdleProbe = struct {
+		fn run(ctx: *anyopaque) void {
+			const n: *u32 = @ptrCast(@alignCast(ctx));
+			n.* += 1;
+		}
+	};
+	hub.idle = .{ .ctx = &count, .run = IdleProbe.run };
+	hub.noteWorkAt(1000);
+	try std.testing.expect(hub.trimIfIdle());
+	try std.testing.expectEqual(@as(u32, 1), count);
+	try std.testing.expect(!hub.trimIfIdle());
+	hub.noteWorkAt(1000);
+	try std.testing.expect(hub.trimIfIdle());
+	try std.testing.expectEqual(@as(u32, 2), count);
 }
 
 test "providerBody drops the header and keeps the providers" {

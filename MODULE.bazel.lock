@@ -220,8 +220,6 @@
     "https://bcr.bazel.build/modules/rules_swift/2.4.0/MODULE.bazel": "1639617eb1ede28d774d967a738b4a68b0accb40650beadb57c21846beab5efd",
     "https://bcr.bazel.build/modules/rules_swift/3.1.2/MODULE.bazel": "72c8f5cf9d26427cee6c76c8e3853eb46ce6b0412a081b2b6db6e8ad56267400",
     "https://bcr.bazel.build/modules/rules_swift/3.1.2/source.json": "e85761f3098a6faf40b8187695e3de6d97944e98abd0d8ce579cb2daf6319a66",
-    "https://bcr.bazel.build/modules/rules_zig/0.18.0/MODULE.bazel": "44871fe0636981b8b12ac6275461b4d2535278d2e977b013cbe918ac4c04b20a",
-    "https://bcr.bazel.build/modules/rules_zig/0.18.0/source.json": "5f6c855d7d5bbf0342c70c65bbcfee9de9310845f1d7a7b1f8ec3a2f90ecfd3f",
     "https://bcr.bazel.build/modules/stardoc/0.5.1/MODULE.bazel": "1a05d92974d0c122f5ccf09291442580317cdd859f07a8655f1db9a60374f9f8",
     "https://bcr.bazel.build/modules/stardoc/0.5.3/MODULE.bazel": "c7f6948dae6999bf0db32c1858ae345f112cacf98f174c7a8bb707e41b974f1c",
     "https://bcr.bazel.build/modules/stardoc/0.7.0/MODULE.bazel": "05e3d6d30c099b6770e97da986c53bd31844d7f13d41412480ea265ac9e8079c",
@@ -532,7 +530,7 @@
     "@@rules_zig+//zig:extensions.bzl%zig": {
       "general": {
         "bzlTransitiveDigest": "jUFoPYz0MJ1MfsbjAit7sY6GEn9GbpwKjdnDCXN61QI=",
-        "usagesDigest": "4mZxCPUnJWlJ6OSWEUX4AoHqxa9LV05peVWn2tPJzEM=",
+        "usagesDigest": "qb2XjPLEWyYHEkK79G7f6o4zIgb0c1GtG2TYrL6lTbE=",
         "recordedInputs": [
           "REPO_MAPPING:rules_zig+,bazel_skylib bazel_skylib+",
           "REPO_MAPPING:rules_zig+,bazel_tools bazel_tools",
@@ -818,7 +816,7 @@
     "@@rules_zig+//zig/zls:extensions.bzl%zls": {
       "general": {
         "bzlTransitiveDigest": "DYqd0XnCD3+Pk9qY95prwBE2Em4NkpZQLOjd72W2Lh0=",
-        "usagesDigest": "SsWVbgSJd7NtEjPRv9hqEEDjyAkiaPsPwj6PzhoOL6U=",
+        "usagesDigest": "z/gfCQsu4KG0tfSt5TP3uwPW8zk9PVlWm1wYdWl8NGw=",
         "recordedInputs": [
           "REPO_MAPPING:rules_zig+,bazel_skylib bazel_skylib+",
           "REPO_MAPPING:rules_zig+,bazel_tools bazel_tools",

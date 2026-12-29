@@ -305,6 +305,10 @@ pub const Launcher = struct {
 		themes: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Theme) = null,
 	};
 
+	pub fn dropFileCaches(self: *Launcher) void {
+		self.file_search.dropCaches();
+	}
+
 	pub fn findFiles(self: *Launcher, arena: Allocator, query: []const u8, limit: usize) ![]const filesearch.Hit {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
