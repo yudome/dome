@@ -95,6 +95,29 @@ fn alive(pid: i32) -> bool {
 }
 
 #[tokio::test]
+async fn terminals_run_in_their_own_scope() {
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
+    if !std::path::Path::new("/proc/self/cgroup").exists() || !std::path::Path::new(&runtime).join("systemd/private").exists() { return }
+    let b = Bench::new().await;
+    let at = b.dir.path().join("screen");
+    let cgroup_file = b.dir.path().join("cgroup");
+    let script = format!("#!/bin/sh\ncat /proc/self/cgroup > '{}'\nwhile read -r l; do :; done\n", cgroup_file.display());
+    std::fs::write(&at, script).unwrap();
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (shells, (say, _said)) = (dome_remote::shells::Shells::default(), tokio::sync::mpsc::unbounded_channel());
+    let _seat = shells.start(&at, &json!([90, 30]), say.clone(), "a").unwrap();
+    let child = loop {
+        if let Ok(text) = std::fs::read_to_string(&cgroup_file) {
+            if !text.trim().is_empty() { break text.trim().to_string() }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+    assert_ne!(child, own.trim());
+    shells.end(1);
+}
+
+#[tokio::test]
 async fn closing_a_terminal_ends_its_process() {
     let b = Bench::new().await;
     let at = b.dir.path().join("screen");
