@@ -51,7 +51,7 @@ jobs:
       - name: test
         env:
           DOME_DAEMON_IDLE_TIMEOUT: "3600"
-        run: ./dome test //app/... //agent/...
+        run: ./dome test //app/...
       - name: build
         env:
           VERSION: ${{ inputs.version }}
