@@ -1,5 +1,6 @@
 const std = @import("std");
 const hubmod = @import("core/hub.zig");
+const version = @import("version");
 
 pub const std_options: std.Options = .{ .signal_stack_size = null };
 const catalog = @import("core/catalog.zig");
@@ -484,6 +485,14 @@ pub fn main() !void {
 	const args = if (kept.items.len > 1 and std.mem.eql(u8, kept.items[1], "bench")) raw else kept.items;
 
 	const command = if (args.len > 1) args[1] else if (cli.json_out) "state" else "run";
+
+	if (std.mem.eql(u8, command, "--version")) {
+		var out: [128]u8 = undefined;
+		var writer = std.Io.File.stdout().writer(io, &out);
+		try writer.interface.print("yudaemond {s}\n", .{version.value});
+		try writer.interface.flush();
+		return;
+	}
 
 	for (verbs) |verb| {
 		if (std.mem.eql(u8, command, verb.name)) return verb.run(io, args);

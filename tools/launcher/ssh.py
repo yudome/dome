@@ -26,6 +26,10 @@ def _probe(place):
     return system, tools
 
 
+def is_mac(place):
+    return _probe(place)[0] == "Darwin"
+
+
 def _wants_app(names):
     return any("dome-app" in name or "app:bundle" in name for name in names)
 

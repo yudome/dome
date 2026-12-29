@@ -11,6 +11,10 @@ fn yes(q: &str) -> bool {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("lupa {}", option_env!("DOME_VERSION").unwrap_or("dev"));
+        return Ok(());
+    }
     let sock = lupa::socket();
     if lupa::pairing(&args) { println!("{}", lupa::pair(&args[1..])); return Ok(()) }
     if args == ["app"] || args.len() == 2 && args[0] == "app" && args[1].starts_with("dome://") { return Err(lupa::app(args.get(1)).into()) }

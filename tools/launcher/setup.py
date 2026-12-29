@@ -68,6 +68,9 @@ def _download(url, sha, folder):
 
 
 def toolchain(kind):
+    installed = Path("/opt/dome", kind)
+    if installed.is_dir():
+        return installed
     key = (platform.system(), platform.machine())
     parts = pins.TOOLCHAINS.get(key, {}).get(kind)
     if not parts:

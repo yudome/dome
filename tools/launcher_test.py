@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import launcher.affected as affected_mod
 import launcher.main as main_mod
+import launcher.release as release_mod
 import launcher.remote as remote_mod
 import launcher.settings as settings_mod
 import launcher.setup as setup_mod
@@ -52,13 +53,14 @@ class LauncherTest(unittest.TestCase):
                 os.environ[name] = value
 
     def reload(self):
-        global settings, setup, affected, remote, ssh, main
+        global settings, setup, affected, remote, ssh, release, main
         settings = importlib.reload(settings_mod)
         settings.ROOT = self.repo
         setup = importlib.reload(setup_mod)
         affected = importlib.reload(affected_mod)
         remote = importlib.reload(remote_mod)
         ssh = importlib.reload(ssh_mod)
+        release = importlib.reload(release_mod)
         main = importlib.reload(main_mod)
 
     def fake(self, probe="OS:Linux\nHAVE:rsync\nHAVE:buck2\n", ssh_code=0, rsync_code=0):
@@ -460,6 +462,49 @@ class LauncherTest(unittest.TestCase):
         calls = [row for row in self.recorded() if row[0] == "rsync"]
         self.assertEqual(len(calls), 1)
         self.assertFalse(any("-aL" in row for row in calls))
+
+    def test_bump_and_check_versions(self):
+        self.assertEqual(release.bump([], "patch"), "0.1.0")
+        self.assertEqual(release.bump(["v0.1.9", "v0.1.10"], "patch"), "0.1.11")
+        self.assertEqual(release.bump(["v0.1.10"], "minor"), "0.2.0")
+        self.assertEqual(release.bump(["v0.2.3"], "major"), "1.0.0")
+        self.assertEqual(release.bump(["nightly", "v0.1.0"], "patch"), "0.1.1")
+        self.assertEqual(release.check("1.2.3", ["v1.2.2"]), "1.2.3")
+        for bad in ("1.0", "v1.0.0", "01.0.0", "1.0.0-rc1", "1.0.0\n"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit):
+                    release.check(bad, [])
+        with self.assertRaises(SystemExit):
+            release.check("1.0.0", ["v1.0.0"])
+        with self.assertRaises(SystemExit):
+            release.check("1.0.0", ["1.0.0"])
+
+    def test_version_flag_with_minor_or_major_refused(self):
+        for flags in (["--version", "1.0.0", "--minor"], ["--version", "1.0.0", "--major"]):
+            with self.subTest(flags=flags):
+                with self.assertRaises(SystemExit):
+                    release.main(flags)
+
+    def test_notes_text_reaches_gh_unchanged(self):
+        text = '"; $(touch x)\n`id`'
+        done = mock.Mock(returncode=0, stdout="https://github.com/yudome/dome/actions/runs/1\n", stderr="")
+        with mock.patch.object(release.subprocess, "run", return_value=done) as run:
+            code = release.main(["--notes", text])
+        self.assertEqual(code, 0)
+        command = run.call_args.args[0]
+        self.assertIn(f"notes={text}", command)
+        self.assertFalse(any("shell" in str(call) for call in run.call_args_list))
+        self.assertNotIn(text, " ".join(command[:-2]))
+
+    def test_app_stops_with_local_changes_and_without_github_branch(self):
+        (self.repo / "untracked.txt").write_text("x")
+        with self.assertRaises(SystemExit):
+            release.app()
+        (self.repo / "untracked.txt").unlink()
+        self.commit({"tracked.txt": "x"})
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                release.app()
 
 
 if __name__ == "__main__":

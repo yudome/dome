@@ -1,6 +1,8 @@
 load("//third-party/agent:members.bzl", AGENT = "MEMBERS")
 load("//third-party/desktop:members.bzl", DESKTOP = "MEMBERS")
 
+_VERSION = read_config("dome", "version", "dev")
+
 _RULES = {
     "binary": native.rust_binary,
     "library": native.rust_library,
@@ -42,11 +44,14 @@ def dome_rust(
     if host_info().os.is_macos:
         kwargs.setdefault("incremental_enabled", True)
     kwargs.setdefault("visibility", ["PUBLIC"])
+    environment = {"CARGO_MANIFEST_DIR": package, "DOME_DIR": package, "DOME_SHARED_BUILD": "1"}
+    if kind == "binary":
+        environment["DOME_VERSION"] = _VERSION
     _RULES[kind](
         name = name,
         crate_root = package + "/" + root,
         mapped_srcs = _place(srcs if srcs != None else glob(["src/**/*.rs"], exclude = exclude)) | _place(data),
         deps = (member_deps(dev, without, members) if member else []) + deps,
-        env = {"CARGO_MANIFEST_DIR": package, "DOME_DIR": package, "DOME_SHARED_BUILD": "1"} | env,
+        env = environment | env,
         **kwargs
     )

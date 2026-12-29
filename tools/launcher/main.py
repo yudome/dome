@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import affected, cache, pins, remote, report, service, settings, setup, ssh
+from . import affected, cache, pins, release, remote, report, service, settings, setup, ssh
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -280,11 +280,17 @@ def remote_flags(options):
     return found
 
 
+def app_named(options):
+    return any(name == "dome-app" or "dome-app" in name or "app:bundle" in name for name in options.names)
+
+
 def build(args):
     options = Options(args)
     default = ["//:daemon", "//:dome", *LUPA]
     if options.remote is not None:
         place = remote.choose(options.remote)
+        if app_named(options) and not (place.kind == "ssh" and ssh.is_mac(place)):
+            return release.app()
         if place.kind == "ssh":
             chosen = selected(options, default, local_query) if options.changed else (targets(options.names) or default)
             if not chosen:
@@ -407,6 +413,8 @@ COMMANDS = {
     "run": run,
     "install": install,
     "sim": sim,
+    "release": release.main,
+    "notes": release.notes,
     "watch": watch,
     "clean": clean,
     "daemon": daemon,
@@ -429,7 +437,7 @@ def main(args):
         return 0
     settings.create()
     name, rest = args[0], args[1:]
-    if name not in ("status", "workers", "resources") and not shutil.which("buck2"):
+    if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which("buck2"):
         setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")
     if name == "profile":
         return profile(rest)

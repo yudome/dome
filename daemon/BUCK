@@ -1,5 +1,5 @@
 load("//build:fetch.bzl", "dome_file")
-load("//build:zig.bzl", "zig_binary", "zig_test")
+load("//build:zig.bzl", "zig_binary", "zig_test", "zig_version")
 
 _SYSTEM = "DOME_SYSTEM=" + read_config("dome", "system", "unknown")
 _RAW = "https://gitlab.freedesktop.org/wlroots/"
@@ -97,10 +97,16 @@ cxx_library(
     visibility = ["PUBLIC"],
 )
 
+zig_version(
+    name = "version",
+    version = read_config("dome", "version", "dev"),
+)
+
 [
     zig_binary(
         name = name,
         srcs = _ZIG,
+        modules = [":version"],
         deps = [":daemon_c"],
         flags = flags,
         linker_flags = _LINK,
