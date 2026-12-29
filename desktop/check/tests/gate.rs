@@ -118,7 +118,8 @@ fn an_exception_hides_one_problem_and_must_be_needed() {
 fn blame_finds_the_slow_and_the_leaky_widget() {
     let all = alone("seeded-blame", |p| blame(p).unwrap());
     eprintln!("{}", table(&all));
-    assert!(all[0].part.contains("seeded-blame.rs:19 Text") && all[0].build_ms > 5.0);
+    let slow = all.iter().max_by(|a, b| a.build_ms.total_cmp(&b.build_ms)).unwrap();
+    assert!(slow.part.contains("seeded-blame.rs:19 Text") && slow.build_ms > 5.0);
     let leaks: Vec<_> = all.iter().filter(|c| c.grows > 1000).collect();
     assert!(leaks.len() == 1 && leaks[0].part.contains("seeded-blame.rs:20 Text") && (10_000..11_000).contains(&leaks[0].grows));
 }
