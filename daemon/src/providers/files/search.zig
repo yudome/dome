@@ -359,11 +359,11 @@ pub const Search = struct {
 
 	fn loadFiles(self: *Search) void {
 		var loaded = filesmod.load(self.io, self.index_path) catch return;
-		var dirs = findmod.Dirs.init(self.allocator, &loaded, proc.home(self.io, self.allocator)) catch {
+		const dirs = findmod.Dirs.init(self.allocator, &loaded, proc.home(self.io, self.allocator)) catch {
 			loaded.deinit();
 			return;
 		};
-		var hits = findmod.Cache.init(self.allocator);
+		const hits = findmod.Cache.init(self.allocator);
 
 		self.files_mutex.lockUncancelable(self.io);
 		const old = self.files;
