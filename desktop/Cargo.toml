@@ -9,13 +9,13 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", default-features = false, features = [
+rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", default-features = false, features = [
     "aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus",
     "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico",
     "jpeg", "json", "layer-effects", "partial-damage", "png", "retained-paint",
     "svg-raster", "text-edit", "tt-hinting", "webp", "virtual-list", "wgsl-compiler", "media"] }
-rune-wgsl = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
-rune-fs-watch = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
+rune-wgsl = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
+rune-fs-watch = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
 kit = { path = "kit" }
 kit-theme = { path = "kit/theme" }
 run = { path = "run" }
