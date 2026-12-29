@@ -1,0 +1,34 @@
+vendor = false
+precise_srcs = false
+include_top_level = false
+rustc_link_lib = true
+rustc_link_search = true
+cargo_env = true
+
+[buck]
+file_name = "BUCK"
+http_archive = "dome_archive"
+git_fetch = "dome_git"
+rust_library = "cargo.rust_library"
+rust_binary = "cargo.rust_binary"
+buckfile_imports = """
+load("@prelude//rust:cargo_buildscript.bzl", "buildscript_run")
+load("@prelude//rust:cargo_package.bzl", "cargo")
+load("//build:fetch.bzl", "dome_archive", "dome_git")
+"""
+
+[platform.linux-x86_64]
+target = "x86_64-unknown-linux-gnu"
+execution-platform = true
+
+[platform.linux-arm64]
+target = "aarch64-unknown-linux-gnu"
+execution-platform = true
+
+[platform.macos-arm64]
+target = "aarch64-apple-darwin"
+execution-platform = true
+
+[platform.macos-x86_64]
+target = "x86_64-apple-darwin"
+execution-platform = true

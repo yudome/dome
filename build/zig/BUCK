@@ -1,0 +1,18 @@
+load("//build:zig.bzl", "zig_object")
+
+zig_object(
+    name = "compiler-rt-object",
+    flags = ["-fPIC", "-fno-lto", "-fcompiler-rt", "-fno-stack-protector"] + select({
+        "DEFAULT": ["-OReleaseSmall"] + (["-fno-llvm"] if host_info().os.is_linux and host_info().arch.is_x86_64 else []),
+        "//build/platforms:is-release": ["-OReleaseFast"],
+    }),
+    main = "compiler_rt.zig",
+)
+
+prebuilt_cxx_library(
+    name = "compiler-rt",
+    preferred_linkage = "static",
+    static_lib = ":compiler-rt-object",
+    static_pic_lib = ":compiler-rt-object",
+    visibility = ["PUBLIC"],
+)

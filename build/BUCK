@@ -1,0 +1,7 @@
+[
+    export_file(
+        name = name,
+        visibility = ["PUBLIC"],
+    )
+    for name in ["fetch.py", "rustc.py", "rustc.sh"]
+]

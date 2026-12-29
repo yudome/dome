@@ -1,0 +1,14 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(
+    name = "bench",
+    kind = "binary",
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    root = "src/main.rs",
+    dev = True,
+    run_env = {"DOME_BENCH_DIR": "agent/bench"},
+)

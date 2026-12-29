@@ -8,7 +8,7 @@ trashrc
 vm/hostbin
 vm/hostwall
 vm/hoststate
-/build/
+/build/icons/
 .bench/
 config/zsh/.zcompdump-*
 config/zsh/.zsh_history
@@ -25,3 +25,5 @@ __pycache__/
 /agent/target/
 /target/
 /cache
+/buck-out/
+/.buckconfig.local

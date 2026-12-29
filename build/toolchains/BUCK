@@ -1,0 +1,57 @@
+load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain", "system_python_toolchain")
+load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":defs.bzl", "dome_cxx_toolchain", "dome_rust_toolchain", "dome_zig_toolchain")
+
+_MAC = host_info().os.is_macos
+_ARCH = "aarch64" if host_info().arch.is_aarch64 else "x86_64"
+
+system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])
+system_python_toolchain(name = "python", visibility = ["PUBLIC"])
+system_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
+remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
+noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
+
+dome_cxx_toolchain(
+    name = "cxx",
+    cc = "/usr/bin/clang" if _MAC else "/usr/bin/gcc",
+    cxx = "/usr/bin/clang++" if _MAC else "/usr/bin/g++",
+    flags = select({
+        "DEFAULT": ["-g0"],
+        "root//build/platforms:is-release": ["-g0", "-O2", "-DNDEBUG"],
+    }),
+    link_flags = [] if _MAC else ["-fuse-ld=lld", "-B/usr/bin", "-Wl,-z,relro,-z,now"] + select({
+        "DEFAULT": [],
+        "root//build/platforms:is-release": ["-s"],
+    }),
+    mac = _MAC,
+    system = read_root_config("dome", "system", "unknown"),
+    visibility = ["PUBLIC"],
+)
+
+dome_rust_toolchain(
+    name = "rust",
+    home = read_root_config("dome", "rust", "/usr"),
+    rustc_flags = select({
+        "DEFAULT": ["-Copt-level=0", "-Cdebuginfo=0", "-Cembed-bitcode=no"],
+        "root//build/platforms:is-release": ["-Copt-level=3", "-Cdebuginfo=0", "-Cstrip=symbols", "-Cembed-bitcode=no"],
+    }),
+    state = select({
+        "DEFAULT": read_root_config("dome", "rust_state", ""),
+        "root//build/platforms:is-release": "",
+    }),
+    triple = _ARCH + ("-apple-darwin" if _MAC else "-unknown-linux-gnu"),
+    visibility = ["PUBLIC"],
+)
+
+dome_zig_toolchain(
+    name = "zig",
+    cache = read_root_config("dome", "zig_cache", "/tmp/dome-zig-cache"),
+    flags = ["-fno-single-threaded"] + ([] if _MAC else ["-lc", "-fno-unwind-tables", "-target", _ARCH + "-linux-gnu.2.44"]) + select({
+        "DEFAULT": ["-ODebug"],
+        "root//build/platforms:is-release": ["-OReleaseSafe", "-fstrip"],
+    }),
+    home = read_root_config("dome", "zig", "/usr/bin"),
+    visibility = ["PUBLIC"],
+)

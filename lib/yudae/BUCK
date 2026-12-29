@@ -1,0 +1,8 @@
+cxx_binary(
+    name = "yudae-clock.so",
+    srcs = ["//daemon:src/c/clockshim.c"],
+    compiler_flags = ["-std=gnu11", "-fPIC"],
+    link_style = "static_pic",
+    linker_flags = ["-shared", "-lm", "-lpthread"],
+    visibility = ["PUBLIC"],
+)

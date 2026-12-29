@@ -61,7 +61,7 @@ dotfiles/
 
 ## Bazel
 
-Bazel orchestrates, it does not replace the real builders.
+Bazel orchestrates, it does not replace the real builders. The same targets also build with Buck2 through `./dome`: `docs/build.md`.
 
 | task | does |
 | --- | --- |

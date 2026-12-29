@@ -1,0 +1,6 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(
+    name = "macro",
+    proc_macro = True,
+)

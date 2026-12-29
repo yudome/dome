@@ -1,0 +1,23 @@
+load("//build:rust.bzl", "dome_rust")
+
+_DATA = glob(["themes/**"]) + glob(["src/bin/**"])
+_KIT = {"//desktop/kit:theme_files": "desktop/kit"}
+_PLACED = {file: "desktop/examples/" + file for file in _DATA} | _KIT
+
+dome_rust(
+    name = "examples",
+    data = _PLACED | {"//desktop:README.md": "desktop/README.md"},
+    exclude = ["src/bin/**"],
+)
+
+[
+    dome_rust(
+        name = name,
+        kind = "binary",
+        root = "src/bin/" + name + ".rs",
+        srcs = [],
+        data = _PLACED,
+        dev = True,
+    )
+    for name in ["dock", "edges", "gallery", "live", "night", "panel", "surfaces", "tiny-daemon"]
+]

@@ -1,0 +1,18 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(name = "source")
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)
+
+dome_rust(
+    name = "link_test",
+    kind = "test",
+    root = "tests/link.rs",
+    srcs = ["tests/link.rs"],
+    deps = [":source"],
+    dev = True,
+)

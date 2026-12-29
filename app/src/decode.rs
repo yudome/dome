@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_real_stream_is_decoded() {
         for (file, h264) in [("small.h265", false), ("small.h264", true)] {
-            let all = std::fs::read(format!("{}/tests/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let all = std::fs::read(format!("{}/tests/{file}", option_env!("DOME_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR")))).unwrap();
             let s = NativeSurface::new();
             let mut d = Decoder::new(s.clone());
             assert!(Decoder::new(NativeSurface::new()).show(&[0, 0, 1, 2, 9], h264).is_err());

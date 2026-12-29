@@ -1,0 +1,15 @@
+load("//build:rust.bzl", "dome_rust")
+
+_THEME = {"//desktop/kit:theme.toml": "desktop/kit/theme.toml"}
+
+dome_rust(
+    name = "theme",
+    data = _THEME,
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    data = _THEME,
+    dev = True,
+)

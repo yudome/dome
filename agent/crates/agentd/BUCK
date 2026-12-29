@@ -1,0 +1,41 @@
+load("//build:rust.bzl", "dome_rust")
+
+_DATA = {"//agent/config:agent.toml": "agent/config/agent.toml"}
+
+dome_rust(
+    name = "agentd_lib",
+    data = _DATA,
+    exclude = ["src/main.rs"],
+    features = ["onnx"],
+)
+
+dome_rust(
+    name = "agentd",
+    kind = "binary",
+    data = _DATA,
+    deps = [":agentd_lib"],
+    exclude = ["src/lib.rs"],
+    features = ["onnx"],
+)
+
+dome_rust(
+    name = "agentd_lib_test",
+    kind = "test",
+    data = _DATA,
+    dev = True,
+    exclude = ["src/main.rs"],
+    features = ["onnx"],
+)
+
+[
+    dome_rust(
+        name = "test_" + name,
+        kind = "test",
+        root = "tests/" + name + ".rs",
+        srcs = ["tests/" + name + ".rs"],
+        data = _DATA,
+        deps = [":agentd_lib"],
+        dev = True,
+    )
+    for name in ["chat", "harness", "learning", "session"]
+]

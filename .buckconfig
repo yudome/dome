@@ -1,0 +1,37 @@
+[cells]
+root = .
+prelude = prelude
+toolchains = build/toolchains
+none = none
+
+[cell_aliases]
+config = prelude
+ovr_config = prelude
+fbcode = none
+fbsource = none
+fbcode_macros = none
+buck = none
+
+[external_cells]
+prelude = bundled
+
+[parser]
+target_platform_detector_spec = target:root//...->root//build/platforms:debug target:toolchains//...->root//build/platforms:debug target:prelude//...->root//build/platforms:debug
+
+[build]
+execution_platforms = root//build/platforms:debug
+
+[project]
+ignore = .git, .jj, cache, target, buck-out, .claude, vm/runs, vm/images, agent/target, app/target, desktop/target
+
+[buck2]
+digest_algorithms = BLAKE3
+share_daemon = true
+file_watcher = notify
+defer_write_actions = true
+daemon_idle_timeout_s = 600
+restarter = true
+
+[buck2_re_client]
+cas_ttl_secs = 60
+
