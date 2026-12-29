@@ -39,7 +39,9 @@ Built programs are linked under `target/bin/<package>/<name>`, the same paths Ba
 
 One NativeLink process per user holds the results of every action and runs the missing ones. All workspaces send their actions to it, so a finished action is reused, an action already running is joined, and there is one budget of CPUs and memory for all of them. It starts with the first build, listens on `127.0.0.1` with a certificate only this user can read, and stops after ten idle minutes. One Buck2 daemon serves all workspaces and stops after ten idle minutes too. It lives in `~/.cache/dome/buck2/anchor`, so removing a worktree does not hurt the others.
 
-On Linux with systemd all of it, compilers included, runs in `dome-build.slice`: 60 % of the RAM, 4 GB of swap, low CPU and disk weight. Without systemd and on macOS there is no hard limit, only the action budget and `nice`.
+On Linux with systemd all of it, compilers included, runs in `dome-build.slice`: 60 % of the RAM, 4 GB of swap, low CPU and disk weight. Without systemd there is no hard limit, only the action budget and `nice`.
+
+On macOS actions run in Buck2 itself, because NativeLink spends too much CPU on small files there, and the service only keeps results. Third-party crates are shared between worktrees. Our own crates are built incrementally in each worktree and never shared. Identical work running at the same time is not joined, and there is no common budget or hard memory limit.
 
 An action declares what it needs: 1 CPU and 700 MB, `large` 2 CPUs and 2.5 GB (Zig, the big links), `whole` 4 CPUs and 5 GB. The sum is kept under 45 % of the RAM, so at most three Zig objects compile at once.
 
@@ -101,7 +103,7 @@ Checked on Linux unless a row says otherwise.
 | `bazel run plugin`, `link`, `blame`, `bench`, `desktop-gate`, `vm` | `./dome run ...` | same scripts; only their build call differs; not run, they change the live session or need it |
 | `bazel sim dome` | `./dome sim dome` | drew the calendar to a picture |
 | `target/bin/...` | same paths | services, VM scenarios, `vm/shell` and the daemon read them unchanged |
-| macOS app and agent | written, never run | needs `buck2` on a Mac |
+| macOS app and agent | `./dome build dome-app`, `./dome test //app/... //agent/...` | on a Mac: the signature is valid, all 26 tests pass; the window itself was not opened |
 
 What differs: with Buck2, a debug shell started outside the repo root does not reload `theme.toml` while running, because results shared between worktrees cannot hold a worktree's path.
 
