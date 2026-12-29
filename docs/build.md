@@ -41,7 +41,7 @@ One NativeLink process per user holds the results of every action and runs the m
 
 On Linux with systemd all of it, compilers included, runs in `dome-build.slice`: 60 % of the RAM, 4 GB of swap, low CPU and disk weight. Without systemd there is no hard limit, only the action budget and `nice`.
 
-On macOS actions run in Buck2 itself, because NativeLink spends too much CPU on small files there, and the service only keeps results. Third-party crates are shared between worktrees. Our own crates are built incrementally in each worktree and never shared. Identical work running at the same time is not joined, and there is no common budget or hard memory limit.
+On macOS actions run in Buck2 itself, because NativeLink spends too much CPU on small files there, and the service only keeps results. Results are shared between worktrees, except those of a worktree that was built before and has uncommitted changes: saving them would slow every edit by 0.7 s. Because the compiler reads our sources in place there, `build/rustc.py` refuses a result when a source changed after the build started, and `./dome` builds again. Identical work running at the same time is not joined, and there is no common budget or hard memory limit.
 
 An action declares what it needs: 1 CPU and 700 MB, `large` 2 CPUs and 2.5 GB (Zig, the big links), `whole` 4 CPUs and 5 GB. The sum is kept under 45 % of the RAM, so at most three Zig objects compile at once.
 

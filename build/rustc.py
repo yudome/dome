@@ -1,7 +1,9 @@
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 MOUNT = 'mount --bind "$1" "$2" && mount --bind "$3" "$2/$4" && cd "$2" && shift 4 && exec "$@"'
@@ -15,6 +17,34 @@ def spread(args):
             yield arg
 
 
+def began(state, here):
+    found = [time.time()]
+    for record in (Path(state).parent / "builds").iterdir():
+        try:
+            build = json.loads(record.read_text())
+        except (OSError, ValueError):
+            continue
+        if build["workspace"] == here:
+            found.append(build["started"])
+    return min(found)
+
+
+def compile_here(state, sources, fixed, command, env):
+    start = began(state, os.getcwd())
+    os.makedirs(os.path.dirname(fixed), exist_ok=True)
+    fresh = f"{fixed}.{os.getpid()}"
+    os.symlink(os.path.abspath(sources), fresh)
+    os.replace(fresh, fixed)
+    status = subprocess.run(command, env=env).returncode
+    for folder, _, files in os.walk(sources):
+        for file in files:
+            real = os.path.realpath(os.path.join(folder, file))
+            if os.path.join(os.getcwd(), "buck-out") + os.sep not in real and os.stat(real).st_ctime >= start:
+                Path("buck-out/changed").touch()
+                raise SystemExit(f"{file} changed during the build")
+    raise SystemExit(status)
+
+
 def main(rustc, state, *args):
     here = os.getcwd()
     args = list(spread(args))
@@ -25,6 +55,10 @@ def main(rustc, state, *args):
     place = re.search(r"-Cmetadata=(\S+)", " ".join(args))[1].replace("/", "_").replace(":", "-")
     root = Path(state) / "root"
     fixed = os.path.join(os.path.dirname(os.path.dirname(sources)), "0", "__srcs")
+    if sys.platform == "darwin":
+        env = {name: value.replace(sources, fixed) for name, value in os.environ.items()}
+        kept = [] if "-Copt-level=3" in args else [f"-Cincremental={Path(state) / place}"]
+        compile_here(state, sources, fixed, [rustc, *(arg.replace(sources, fixed) for arg in args), *kept], env)
     root.mkdir(parents=True, exist_ok=True)
     Path(here, fixed).mkdir(parents=True)
 

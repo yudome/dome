@@ -57,6 +57,7 @@ class Bazel(Tool):
 
     def __init__(self, source):
         super().__init__("bazel", source)
+        self.others = self.leftovers()
         shims = self.home / "shims"
         shims.mkdir(parents=True, exist_ok=True)
         shim = shims / "systemd-run"
@@ -84,6 +85,12 @@ class Bazel(Tool):
     def stop(self, i):
         if (self.place(i) / "target" / "server").exists():
             subprocess.run(["bazel", "shutdown"], cwd=self.place(i), env=self.env, capture_output=True)
+        if subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "^bazel\\("], stdout=subprocess.DEVNULL).returncode:
+            for left in self.leftovers() - self.others:
+                shutil.rmtree(left)
+
+    def leftovers(self):
+        return set(Path("/tmp").glob("rules-zig-worker-*"))
 
     def stop_service(self):
         pass

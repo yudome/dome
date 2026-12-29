@@ -1,15 +1,15 @@
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
-load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain", "system_python_toolchain")
+load("@prelude//toolchains:python.bzl", "system_python_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
-load(":defs.bzl", "dome_cxx_toolchain", "dome_rust_toolchain", "dome_zig_toolchain")
+load(":defs.bzl", "dome_cxx_toolchain", "dome_python_bootstrap_toolchain", "dome_rust_toolchain", "dome_zig_toolchain")
 
 _MAC = host_info().os.is_macos
 _ARCH = "aarch64" if host_info().arch.is_aarch64 else "x86_64"
 
 system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])
 system_python_toolchain(name = "python", visibility = ["PUBLIC"])
-system_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
+dome_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
 remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
 noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
 
@@ -39,7 +39,7 @@ dome_rust_toolchain(
     }),
     state = select({
         "DEFAULT": read_root_config("dome", "rust_state", ""),
-        "root//build/platforms:is-release": "",
+        "root//build/platforms:is-release": read_root_config("dome", "rust_state", "") if _MAC else "",
     }),
     triple = _ARCH + ("-apple-darwin" if _MAC else "-unknown-linux-gnu"),
     visibility = ["PUBLIC"],

@@ -138,7 +138,7 @@ def configure(service):
         f"rust = {toolchain('rust')}",
         f"zig = {toolchain('zig')}",
         f"downloads = {CACHE / 'downloads'}",
-        *([] if MAC else [f"rust_state = {CACHE / 'rustc'}"]),
+        f"rust_state = {CACHE / 'rustc'}",
         f"zig_cache = {CACHE / 'zig'}",
         f"system = {system_fingerprint()}",
     ]

@@ -171,14 +171,28 @@ def threads():
     return max(1, min(number("cpus"), memory_total() * number("memory_percent") // 100 // (1500 * 1000**2)))
 
 
+def edited():
+    if not (ROOT / "buck-out" / "bin").exists() or not (ROOT / ".git").exists():
+        return False
+    return subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=ROOT).returncode == 1
+
+
 def attempt(options, command, capture=False, tail=()):
     shared = prepare(options.standalone)
+    changed = ROOT / "buck-out" / "changed"
+    private = ["--setting", "action_cache.default_allow_upload=false"] if MAC and edited() else []
 
     def call(alone):
         extra = ["-j", str(threads())] if alone and not options.jobs else []
-        return buck2([command[0], *options.buck(), *extra, *command[1:], *tail], capture, not alone)
+        return buck2([command[0], *options.buck(), *private, *extra, *command[1:], *tail], capture, not alone)
 
-    code, out = call(not shared)
+    for _ in range(3):
+        if changed.exists():
+            changed.unlink()
+        code, out = call(not shared)
+        if not changed.exists():
+            break
+        print("dome: a source file changed during the build; building again", file=sys.stderr)
     if code and shared and not service.alive():
         print(f"dome: the build service stopped; building alone, {LOST}", file=sys.stderr)
         setup.configure(None)

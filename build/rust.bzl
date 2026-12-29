@@ -39,8 +39,6 @@ def dome_rust(
     if kind == "library":
         kwargs.setdefault("crate", members[package]["crate"])
     kwargs.setdefault("edition", "2024")
-    if host_info().os.is_macos:
-        kwargs.setdefault("incremental_enabled", True)
     kwargs.setdefault("visibility", ["PUBLIC"])
     _RULES[kind](
         name = name,
