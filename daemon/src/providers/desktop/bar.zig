@@ -27,6 +27,8 @@ pub const Bar = struct {
 	body: []u8 = &.{},
 	seen_at: std.Io.Timestamp = .zero,
 	clock_format: []u8 = &.{},
+	watcher: ?watchmod.Watcher = null,
+	watch_name: []u8 = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Bar {
 		const self = try allocator.create(Bar);
@@ -51,13 +53,12 @@ pub const Bar = struct {
 
 	pub fn start(self: *Bar) !void {
 		self.reload();
+		self.watchFile();
 
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
 
 		settings.onChange(.{ .ctx = self, .run = settingsChanged });
-		const clock = try std.Thread.spawn(.{}, clockLoop, .{self});
-		clock.detach();
 	}
 
 	fn settingsChanged(ctx: *anyopaque) void {
@@ -65,34 +66,52 @@ pub const Bar = struct {
 		self.reload();
 	}
 
-	fn clockLoop(self: *Bar) void {
-		var runner = looper.Loop{ .interval_ms = 1000 };
-		runner.run(Bar, self, clockTick);
+	fn watchFile(self: *Bar) void {
+		const target = pathOf(self.io, self.allocator) catch return;
+		defer self.allocator.free(target);
+		const dir_path = std.fs.path.dirname(target) orelse return;
+		const name = std.fs.path.basename(target);
+		self.watch_name = self.allocator.dupe(u8, name) catch return;
+
+		var dir_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{dir_path}, 0) catch return;
+		var watcher = watchmod.Watcher.init() catch return;
+		watcher.add(dir) catch {
+			watcher.close();
+			return;
+		};
+		self.watcher = watcher;
 	}
 
-	fn clockTick(self: *Bar) looper.Next {
+	fn wait(ctx: *anyopaque, ms: u64) void {
+		const self: *Bar = @ptrCast(@alignCast(ctx));
+		if (self.watcher) |*watcher| {
+			_ = watcher.wait(@intCast(@min(ms, std.math.maxInt(i32))));
+		} else sleep.ms(ms);
+	}
+
+	fn loop(self: *Bar) void {
+		var runner = looper.Loop{ .interval_ms = 1000, .waiter = .{ .ctx = self, .wait = wait } };
+		runner.run(Bar, self, step);
+	}
+
+	fn step(self: *Bar) looper.Next {
+		if (self.watcher) |*watcher| {
+			var changed = false;
+			while (watcher.pending()) {
+				const name = watcher.next() catch break;
+				if (self.watch_name.len == 0 or std.mem.eql(u8, name, self.watch_name)) changed = true;
+			}
+			if (changed) self.watch();
+		} else self.watch();
+
 		self.hub.publish();
 
 		self.mutex.lockUncancelable(self.io);
 		const every: i64 = if (localtime.showsSeconds(self.clock_format)) 1000 else 60_000;
 		self.mutex.unlock(self.io);
 
-		return .{ .after = @intCast(every - @mod(fmt.nowMs(self.io), every) + 5) };
-	}
-
-	fn loop(self: *Bar) void {
-		if (pathOf(self.io, self.allocator)) |target| {
-			watchmod.watchFile(self.io, self.allocator, target, self, changed) catch {};
-		} else |_| {}
-		while (true) {
-			sleep.ms(2000);
-			self.watch();
-		}
-	}
-
-	fn changed(ctx: *anyopaque) void {
-		const self: *Bar = @ptrCast(@alignCast(ctx));
-		self.watch();
+		return .{ .after = @intCast(@max(1, every - @mod(fmt.nowMs(self.io), every) + 5)) };
 	}
 
 	fn watch(self: *Bar) void {
