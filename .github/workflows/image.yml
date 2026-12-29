@@ -1,0 +1,43 @@
+name: image
+on:
+  push:
+    paths:
+      - build/image/**
+      - tools/launcher/pins.py
+      - tools/launcher/setup.py
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: login
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: build
+        run: docker build -f build/image/Dockerfile -t "ghcr.io/yudome/dome-build:${GITHUB_SHA}" .
+      - name: check
+        run: |
+          docker run --rm -i -v "$PWD:/repo:ro" "ghcr.io/yudome/dome-build:${GITHUB_SHA}" python3 - <<'PY'
+          import subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "/repo/tools")
+          from launcher import pins, setup
+          assert pins.RUST in subprocess.check_output(["rustc", "--version"], text=True)
+          assert pins.ZIG in subprocess.check_output(["zig", "version"], text=True)
+          assert pins.BUCK2_VERSION in subprocess.check_output(["buck2", "--version"], text=True)
+          for name in setup.LIBRARIES:
+              assert Path("/usr/lib", "lib" + name).exists(), name
+          for name in setup.INCLUDES:
+              assert Path("/usr/include", name).exists(), name
+          PY
+      - name: push
+        run: |
+          tag="ghcr.io/yudome/dome-build:${GITHUB_SHA}"
+          docker push "$tag"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$tag")
+          echo "image=$digest" >> "$GITHUB_STEP_SUMMARY"

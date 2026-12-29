@@ -1,8 +1,15 @@
 BUCK2 = "2026-12-15"
 BUCK2_VERSION = "5dfdf1e344924cf034eeb3ef0352ad3ae6659022"
+BUCK2_SHA256 = "1b30ef9c93a93c8df3db43c24f80a4f92e1f2caa2bbb5a7476d940e4c9465370"
+BUCK2_DARWIN_SHA256 = {
+    "arm64": "84378678f0745db798e765652390fe7b6bcf32867d03bd05cafdb520c448c564",
+    "x86_64": "7089413196aa1740221f11baee7ca3631ae7cd00aef340eb72ff94fb0a6c518b",
+}
 NATIVELINK = "1.10.3"
 RUST = "1.101.0"
 ZIG = "0.17.1"
+REPO = "yudome/dome"
+IMAGE = "ghcr.io/yudome/dome-build@sha256:b2a2a5c352158a3cdb88d5d6d2fedef5476dc719e2691053963c7f9b46c8ccb6"
 
 _RUST_DIST = "https://static.rust-lang.org/dist/2026-12-24/"
 

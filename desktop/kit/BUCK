@@ -3,6 +3,19 @@ load("//build:rust.bzl", "dome_rust")
 _THEME = glob(["theme.toml", "icons/**", "effects/**"])
 _DATA = _THEME + glob(["tests/**"])
 _TESTS = ["free", "launch", "lock", "moves", "primitives", "shell", "turned", "widgets"]
+_RUN = {"primitives": {"DOME_KIT_DATA": "$(location :tests_data)"}}
+
+filegroup(
+    name = "tests_data",
+    srcs = glob(["tests/**"]),
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
 
 export_file(
     name = "theme.toml",
@@ -40,6 +53,7 @@ dome_rust(
         root = "tests/" + name + ".rs",
         srcs = _DATA,
         deps = [":kit"],
+        run_env = _RUN.get(name, {}),
         dev = True,
     )
     for name in _TESTS

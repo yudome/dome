@@ -1,0 +1,69 @@
+name: app
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Run label
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: false
+        type: string
+        default: ""
+      commit:
+        required: false
+        type: string
+        default: ""
+run-name: Dome.app ${{ inputs.id || inputs.version || github.run_number }}
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - name: buck2
+        run: |
+          set -euo pipefail
+          eval "$(python3 - <<'PY'
+          import platform, sys
+          sys.path.insert(0, "tools")
+          from launcher import pins
+          arch = platform.machine()
+          key = "arm64" if arch == "arm64" else "x86_64"
+          target = "aarch64-apple-darwin" if key == "arm64" else "x86_64-apple-darwin"
+          print(f"TARGET={target}")
+          print(f"SHA={pins.BUCK2_DARWIN_SHA256[key]}")
+          print(f"URL=https://github.com/meta/buck2/releases/download/{pins.BUCK2}/buck2-{target}.zst")
+          PY
+          )"
+          curl -fsSL --retry 3 -o /tmp/buck2.zst "$URL"
+          echo "$SHA  /tmp/buck2.zst" | shasum -a 256 -c - >/dev/null
+          if ! command -v zstd >/dev/null 2>&1; then brew install zstd; fi
+          mkdir -p "$HOME/.local/bin"
+          zstd -d -f /tmp/buck2.zst -o "$HOME/.local/bin/buck2"
+          chmod +x "$HOME/.local/bin/buck2"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: test
+        env:
+          DOME_DAEMON_IDLE_TIMEOUT: "3600"
+        run: ./dome test //app/...
+      - name: build
+        env:
+          VERSION: ${{ inputs.version }}
+          DOME_DAEMON_IDLE_TIMEOUT: "3600"
+        run: |
+          if [ -n "$VERSION" ]; then
+            ./dome build --release -c "dome.version=$VERSION" dome-app
+          else
+            ./dome build --release dome-app
+          fi
+          ditto -c -k --keepParent target/bin/app/Dome.app Dome.app.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dome-app
+          path: Dome.app.zip

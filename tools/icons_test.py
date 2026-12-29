@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import re
 import struct
 import sys
@@ -7,7 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from icons import LIGHT, VIEW, pack_icns, pack_ico, recolor
 
-sources = sorted((Path(__file__).resolve().parent.parent / "assets/icons").glob("*.svg"))
+root = Path(os.environ["TEST_SRCDIR"]) if os.environ.get("TEST_SRCDIR") else Path(__file__).resolve().parent.parent
+sources = sorted((root / "assets/icons").glob("*.svg"))
 assert sources
 for source in sources:
     svg = source.read_text()

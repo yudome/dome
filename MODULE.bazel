@@ -4,6 +4,14 @@ module(
 )
 
 bazel_dep(name = "rules_zig", version = "0.18.0")
+archive_override(
+    module_name = "rules_zig",
+    integrity = "sha256-8BEzk4A5pnORu5G6waXByFevulvgBEeLNSriEOOf244=",
+    patches = ["//tools:rules_zig.patch"],
+    patch_strip = 1,
+    strip_prefix = "rules_zig-0.18.0",
+    urls = ["https://github.com/hermeticbuild/rules_zig/releases/download/v0.18.0/rules_zig-0.18.0.tar.gz"],
+)
 bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "rules_shell", version = "0.8.0")
 bazel_dep(name = "rules_python", version = "1.8.0")

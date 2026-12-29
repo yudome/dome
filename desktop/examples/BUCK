@@ -1,5 +1,11 @@
 load("//build:rust.bzl", "dome_rust")
 
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
 _DATA = glob(["themes/**"]) + glob(["src/bin/**"])
 _KIT = {"//desktop/kit:theme_files": "desktop/kit"}
 _PLACED = {file: "desktop/examples/" + file for file in _DATA} | _KIT

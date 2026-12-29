@@ -296,7 +296,9 @@ def hyprland_version():
 
 
 def main():
-    repo = root()
+    srcdir = os.environ.get("TEST_SRCDIR")
+    ws = os.environ.get("TEST_WORKSPACE")
+    repo = Path(srcdir) / ws if srcdir and ws else root()
     daemon = daemon_path()
     for root_dir in [repo / "plugins", repo / "templates"]:
         why = check(repo, root_dir, daemon)

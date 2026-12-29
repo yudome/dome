@@ -55,6 +55,18 @@ zig_module = rule(
     },
 )
 
+def _version_impl(ctx):
+    out = ctx.actions.write("version.zig", 'pub const value = "{}";\n'.format(ctx.attrs.version))
+    return [DefaultInfo(default_output = out), ZigModuleInfo(files = [], import_name = ctx.attrs.import_name, main = out)]
+
+zig_version = rule(
+    impl = _version_impl,
+    attrs = {
+        "import_name": attrs.string(default = "version"),
+        "version": attrs.string(),
+    },
+)
+
 def _translate_impl(ctx):
     zig = ctx.attrs._zig[ZigInfo]
     out = ctx.actions.declare_output("c.zig")

@@ -1,6 +1,6 @@
 # Building with Buck2
 
-`./dome` builds with Buck2. `bazel` still works and stays the default until the switch at the end of this page. Both read the same sources and lock files. Use one worktree per builder: Bazel keeps its output in `target/`, which Buck2 cannot watch, so `./dome` stops in a checkout Bazel has used.
+`./dome` builds with Buck2. `bazel` still works and stays the default for now, see [Results](#results). Both read the same sources and lock files. Use one worktree per builder: Bazel keeps its output in `target/`, which Buck2 cannot watch, so `./dome` stops in a checkout Bazel has used.
 
 ## What it needs
 
@@ -28,6 +28,8 @@ NativeLink is under the Functional Source License 1.1: free to use here, not fre
 ./dome cache stats | verify | gc | clean
 ./dome clean                  this workspace only
 ./dome daemon status | stop | restart
+./dome release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
+./dome notes VERSION [--auto]
 ./dome buck2 ARGS             plain Buck2; so does any other word: ./dome uquery ...
 ~~~
 
@@ -67,6 +69,12 @@ slice_io_weight = 20
 ~~~
 
 Everything lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `toolchains`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `./dome cache gc`.
+
+## Releases
+
+`./dome release` starts `.github/workflows/release.yml` on `main` and prints the run link. The workflow takes `main` as it is on GitHub, works out the next patch version from the latest tag (the first is `0.1.0`; `--minor`, `--major` or `--version X.Y.Z` choose another), builds and tests Linux and macOS with that version stamped into the programs and `Info.plist`, and only then creates the tag and release. Contents are a Linux archive of the daemon, shell and Lupa, `Dome.app` zipped, and `SHA256SUMS`. The app is signed ad hoc, so other computers warn before opening it.
+
+`./dome notes VERSION` edits the description in `$EDITOR` and saves it with `gh`; `./dome notes VERSION --auto` writes GitHub's generated notes again.
 
 ## Changing the build
 
@@ -117,3 +125,50 @@ What differs: with Buck2, a debug shell started outside the repo root does not r
 | `dead_code`, `icons`, `link`, `lupa_cursors`, `vm` | kept; under a second each or wrappers around system tools |
 | `tools/bazel`, `repos.bzl`, `system.bzl`, `zig_build.bzl`, `rules_rs.patch` | only for Bazel; removed with it |
 | cache check | new, in Zig (`cache_verify.zig`): 49,174 files in 9.5 s |
+
+## Results
+
+Measured on Linux on 2026-12-29: 4 cores, 8 threads, 16 GB RAM, five alternating runs each, medians. Result caches were empty for a cold build; downloads were kept. "Full" is the daemon, the shell and Lupa. "Small" is the daemon and the agent client.
+
+| Work | Agents | Bazel | Buck2 | Change |
+|---|---:|---:|---:|---:|
+| full cold build | 1 | 258.8 s | 186.9 s | -28 % |
+| small cold build | 1 | 81.6 s | 13.9 s | -83 % |
+| same small cold build at once | 2 | 113.8 s | 14.5 s | -87 % |
+| new worktree, warm cache | 1 | 19.6 s | 3.1 s | -84 % |
+| nothing changed | 1 | 0.55 s | 0.10 s | -82 % |
+| edit a shared Zig file | 1 | 14.5 s | 4.2 s | -71 % |
+| edit the daemon's `main.zig` | 1 | 1.7 s | 4.0 s | +140 % |
+| edit the shell | 1 | 6.4 s | 2.5 s | -61 % |
+| edit the kit | 1 | 7.2 s | 4.5 s | -38 % |
+| edit the agent client | 1 | 0.62 s | 0.65 s | +4 % |
+| edit a C file | 1 | 0.91 s | 1.07 s | +18 % |
+| edit a C header | 1 | 1.8 s | 0.41 s | -77 % |
+| edit a generated file's source | 1 | 0.40 s | 0.51 s | +28 % |
+| first build after a restart | 1 | 20.0 s | 10.0 s | -50 % |
+| peak RAM, full cold build | 1 | 7.2 GB | 3.5 GB | -51 % |
+| peak RAM, small cold build | 2 | 9.7 GB | 2.5 GB | -74 % |
+| RAM while idle | 1 | 2.2 GB | 1.0 GB | -55 % |
+| CPU time, full cold build | 1 | 1,711 s | 1,032 s | -40 % |
+
+The memory veto of the scheduler was off by mistake during these runs; it is on now.
+
+Repeat them with `python3 tools/build_bench.py --bazel BAZEL_CHECKOUT --buck2 BUCK2_CHECKOUT`, then `--table`. The raw rows are in `~/dome-bench/raw/final-2026-12-29.jsonl` on that computer.
+
+On a Mac the Dome app takes about as long from cold with either (97 to 101 s and 94 to 99 s, two or three runs), a new worktree 2.2 to 2.5 s against 6.8 s, and an app edit 1.6 s against 2.9 s. The first edit in a new worktree takes 11 to 12 s, because that is when the compiled libraries are fetched.
+
+### Still open
+
+- 4, 6 and 8 agents at once are not measured against Bazel yet.
+- An edit of `main.zig` is slower, because Bazel keeps a Zig compiler with its state in memory.
+- `oculus_ui_test` plays video in real time and can fail while the computer is overloaded; run it alone then.
+- `link`, `blame`, `bench`, `plugin`, `desktop-gate`, `vm` and the installs that need root were not run through `./dome`.
+- The checks of pull requests still run with Bazel.
+
+### Decision
+
+Keep both. Bazel stays the default until the open runs with several agents are done, then the checks move to `./dome` and the Bazel files go in a commit of their own.
+
+### Going back
+
+Nothing needs undoing to use Bazel: build with `bazel` in a worktree Buck2 has not used. To stop everything of Buck2 run `./dome daemon stop`; `./dome cache clean` removes its results and `~/.cache/dome/buck2` holds the rest. When the Bazel files are removed later, revert that one commit to get them back.

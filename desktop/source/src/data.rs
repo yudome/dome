@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 pub type Set<D> = Box<dyn FnOnce(&mut D) + Send>;
 
-pub trait Parts: Clone + Default + Sample + Send + 'static {
+pub trait Parts: Clone + Default + PartialEq + Sample + Send + 'static {
     const NAMES: &'static [&'static str];
     fn read(&mut self, name: &str, value: Value) -> Option<Result<Option<Set<Self>>, String>>;
     fn copy(&mut self, name: &str, from: &Self);

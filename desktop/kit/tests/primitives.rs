@@ -12,6 +12,7 @@ mod brand {
 }
 
 fn asset(name: &str) -> PathBuf {
+    if let Some(root) = std::env::var_os("DOME_KIT_DATA") { return PathBuf::from(root).join(name); }
     let local = PathBuf::from(name);
     if local.exists() { local } else { PathBuf::from("desktop/kit").join(name) }
 }

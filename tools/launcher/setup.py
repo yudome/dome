@@ -68,6 +68,9 @@ def _download(url, sha, folder):
 
 
 def toolchain(kind):
+    installed = Path("/opt/dome", kind)
+    if installed.is_dir():
+        return installed
     key = (platform.system(), platform.machine())
     parts = pins.TOOLCHAINS.get(key, {}).get(kind)
     if not parts:
@@ -132,21 +135,38 @@ def system_fingerprint():
     return found
 
 
+def unshare():
+    try:
+        return subprocess.run(
+            ["unshare", "--user", "--map-root-user", "--mount", "true"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode == 0
+    except OSError:
+        return False
+
+
 def configure(service):
     lines = [
         "[dome]",
         f"rust = {toolchain('rust')}",
         f"zig = {toolchain('zig')}",
         f"downloads = {CACHE / 'downloads'}",
-        f"rust_state = {CACHE / 'rustc'}",
+        *([f"rust_state = {CACHE / 'rustc'}"] if MAC or unshare() else []),
         f"zig_cache = {CACHE / 'zig'}",
         f"system = {system_fingerprint()}",
     ]
     if service:
+        lines.append(f"service = {'cache' if MAC else 'on'}")
+    idle = os.environ.get("DOME_DAEMON_IDLE_TIMEOUT")
+    if idle or (service and MAC):
+        lines += ["", "[buck2]"]
+        if idle:
+            lines.append(f"daemon_idle_timeout_s = {idle}")
+        if service and MAC:
+            lines.append("default_allow_cache_upload = true")
+    if service:
         lines += [
-            f"service = {'cache' if MAC else 'on'}",
             "",
-            *(["[buck2]", "default_allow_cache_upload = true", ""] if MAC else []),
             "[buck2_re_client]",
             f"engine_address = {service}",
             f"action_cache_address = {service}",

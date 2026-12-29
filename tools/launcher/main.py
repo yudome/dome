@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import affected, cache, pins, report, service, setup
+from . import affected, cache, pins, release, report, service, setup
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -27,6 +27,8 @@ USAGE = """usage: ./dome COMMAND
       --release  --changed  --affected  --since REV  --jobs N  --low-memory
       --priority low|high  --standalone
   install [PIECE]    run NAME [ARGS]    sim dome    lint    bench    doctor
+  release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
+  notes VERSION [--auto]
   watch [NAME...]    profile [NAME...]
   status    workers    resources
   cache stats|verify|gc|clean
@@ -90,7 +92,7 @@ class Options:
                     self.settings += ["-c", f"dome.priority={value}"]
             elif arg.startswith("-"):
                 self.flags.append(arg)
-                if arg in ("-c", "--config", "--target-platforms", "-v", "--verbose", "--console", "--event-log", "--build-report"):
+                if arg in ("-c", "--config", "--target-platforms", "-v", "--verbose", "--console", "--event-log", "--build-report", "--exclude-targets"):
                     self.flags.append(take())
             else:
                 self.names.append(arg)
@@ -330,6 +332,8 @@ COMMANDS = {
     "run": run,
     "install": install,
     "sim": sim,
+    "release": release.main,
+    "notes": release.notes,
     "watch": watch,
     "clean": clean,
     "daemon": daemon,
@@ -351,7 +355,7 @@ def main(args):
         print(USAGE)
         return 0
     name, rest = args[0], args[1:]
-    if name not in ("status", "workers", "resources") and not shutil.which("buck2"):
+    if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which("buck2"):
         setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")
     if name == "profile":
         return profile(rest)
