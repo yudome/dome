@@ -17,9 +17,10 @@ import launcher.main as main_mod
 import launcher.remote as remote_mod
 import launcher.settings as settings_mod
 import launcher.setup as setup_mod
+import launcher.ssh as ssh_mod
 
-KEYS = ("DOME_REMOTE", "DOME_REMOTE_SSH", "DOME_REMOTE_SERVER", "DOME_REMOTE_KEY", "DOME_REMOTE_SALT", "BUILDBUDDY_API_KEY")
-ENV = ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
+KEYS = ("DOME_REMOTE", "DOME_REMOTE_SSH", "DOME_REMOTE_SERVER", "DOME_REMOTE_KEY", "DOME_REMOTE_SALT", "BUILDBUDDY_API_KEY", "FAKE_LOG", "FAKE_PROBE", "FAKE_SSH_CODE", "FAKE_RSYNC_CODE")
+ENV = ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "PATH")
 
 
 class LauncherTest(unittest.TestCase):
@@ -40,6 +41,7 @@ class LauncherTest(unittest.TestCase):
         os.environ["XDG_CONFIG_HOME"] = str(self.config)
         os.environ["XDG_CACHE_HOME"] = str(self.cache)
         self._git("init", "-q")
+        self._path = os.environ["PATH"]
         self.reload()
 
     def tearDown(self):
@@ -50,13 +52,54 @@ class LauncherTest(unittest.TestCase):
                 os.environ[name] = value
 
     def reload(self):
-        global settings, setup, affected, remote, main
+        global settings, setup, affected, remote, ssh, main
         settings = importlib.reload(settings_mod)
         settings.ROOT = self.repo
         setup = importlib.reload(setup_mod)
         affected = importlib.reload(affected_mod)
         remote = importlib.reload(remote_mod)
+        ssh = importlib.reload(ssh_mod)
         main = importlib.reload(main_mod)
+
+    def fake(self, probe="OS:Linux\nHAVE:rsync\nHAVE:buck2\n", ssh_code=0, rsync_code=0):
+        folder = self.repo.parent / "bin"
+        folder.mkdir(exist_ok=True)
+        log = self.repo.parent / "fake.log"
+        log.write_text("")
+        self.fake_log = log
+        ssh_path = folder / "ssh"
+        ssh_path.write_text(
+            "#!/bin/sh\n"
+            "python3 - \"$@\" <<'PY'\n"
+            "import json, os, sys\n"
+            "with open(os.environ['FAKE_LOG'], 'a') as f: f.write(json.dumps(['ssh', *sys.argv[1:]]) + '\\n')\n"
+            "cmd = ' '.join(sys.argv[1:])\n"
+            "if 'uname' in cmd:\n"
+            "    sys.stdout.write(os.environ.get('FAKE_PROBE', ''))\n"
+            "    sys.exit(0)\n"
+            "sys.exit(int(os.environ.get('FAKE_SSH_CODE', '0')))\n"
+            "PY\n"
+        )
+        ssh_path.chmod(0o755)
+        rsync_path = folder / "rsync"
+        rsync_path.write_text(
+            "#!/bin/sh\n"
+            "python3 - \"$@\" <<'PY'\n"
+            "import json, os, sys\n"
+            "with open(os.environ['FAKE_LOG'], 'a') as f: f.write(json.dumps(['rsync', *sys.argv[1:]]) + '\\n')\n"
+            "sys.exit(int(os.environ.get('FAKE_RSYNC_CODE', '0')))\n"
+            "PY\n"
+        )
+        rsync_path.chmod(0o755)
+        os.environ["PATH"] = f"{folder}:{self._path}"
+        os.environ["FAKE_LOG"] = str(log)
+        os.environ["FAKE_PROBE"] = probe
+        os.environ["FAKE_SSH_CODE"] = str(ssh_code)
+        os.environ["FAKE_RSYNC_CODE"] = str(rsync_code)
+        return log
+
+    def recorded(self):
+        return [json.loads(line) for line in Path(self.fake_log).read_text().splitlines()]
 
     def _git(self, *args):
         return subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True, check=True)
@@ -315,6 +358,108 @@ class LauncherTest(unittest.TestCase):
         self.assertFalse(target.is_symlink())
         self.assertEqual(target.read_text(), "binary")
         self.assertTrue(os.stat(target).st_mode & 0o111)
+
+    def test_arguments_are_quoted_for_the_other_shell(self):
+        self.fake()
+        place = remote.Place("ssh", "user@host", None)
+        code = ssh.build(place, "build", ["--release", "a b; touch x"], ["//target"])
+        self.assertEqual(code, 0)
+        calls = [row for row in self.recorded() if row[0] == "ssh"]
+        self.assertEqual(len(calls), 2)
+        command = calls[1][2]
+        self.assertIn("'a b; touch x'", command)
+        self.assertIn("--release", command)
+        self.assertIn("//target", command)
+
+    def test_deletes_there_but_keeps_its_results(self):
+        self.fake()
+        place = remote.Place("ssh", "user@host", None)
+        self.assertEqual(ssh.build(place, "build", [], ["//target"]), 0)
+        records = self.recorded()
+        upload = next(row for row in records if row[0] == "rsync" and "-aL" not in row)
+        self.assertIn("--delete", upload)
+        self.assertIn("--exclude=/buck-out", upload)
+        self.assertIn("--exclude=/target", upload)
+        self.assertIn("--exclude=/.buckconfig.local", upload)
+        command = [row for row in records if row[0] == "ssh"][1][2]
+        self.assertIn("rm -rf buck-out/bin", command)
+        pull = next(row for row in records if row[0] == "rsync" and "-aL" in row)
+        self.assertIn("-aL", pull)
+        self.assertTrue(any(arg.startswith("user@host:~/.cache/dome/remote/") for arg in pull))
+
+    def test_two_worktrees_use_two_folders(self):
+        self.fake()
+        place = remote.Place("ssh", "user@host", None)
+        self.assertEqual(ssh.build(place, "build", [], ["//target"]), 0)
+        second = self.repo.parent / "repo2"
+        second.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=second, check=True)
+        (second / "keep.txt").write_text("x")
+        self.repo = second
+        self.reload()
+        self.assertEqual(ssh.build(place, "build", [], ["//target"]), 0)
+        records = self.recorded()
+        uploads = [row for row in records if row[0] == "rsync" and "-aL" not in row]
+        self.assertEqual(len(uploads), 2)
+        destinations = [next(arg for arg in row if arg.startswith("user@host:")) for row in uploads]
+        self.assertNotEqual(destinations[0], destinations[1])
+
+    def test_uses_buck2_then_podman_then_docker_then_stops(self):
+        place = remote.Place("ssh", "user@host", None)
+        for probe, needle, runtime in (
+            ("OS:Linux\nHAVE:rsync\nHAVE:buck2\nHAVE:podman\nHAVE:docker\n", "./dome", False),
+            ("OS:Linux\nHAVE:rsync\nHAVE:podman\nHAVE:docker\n", "podman run", True),
+            ("OS:Linux\nHAVE:rsync\nHAVE:docker\n", "docker run", True),
+        ):
+            with self.subTest(needle=needle):
+                log = self.fake(probe=probe)
+                self.assertEqual(ssh.build(place, "build", [], ["//target"]), 0)
+                self.fake_log = log
+                command = [row for row in self.recorded() if row[0] == "ssh"][1][2]
+                self.assertIn(needle, command)
+                if runtime:
+                    self.assertIn(ssh.pins.IMAGE, command)
+                    self.assertIn("--standalone", command)
+                    self.assertIn("-v ", command)
+                else:
+                    self.assertNotIn("--standalone", command)
+        err = io.StringIO()
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(err):
+                self.fake(probe="OS:Linux\nHAVE:rsync\n")
+                ssh.build(place, "build", [], ["//target"])
+        self.assertIn("buck2", err.getvalue())
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.fake(probe="OS:Linux\nHAVE:buck2\n")
+                ssh.build(place, "build", [], ["//target"])
+
+    def test_linux_programs_need_linux_and_dome_app_needs_a_mac(self):
+        place = remote.Place("ssh", "user@host", None)
+        err = io.StringIO()
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(err):
+                self.fake(probe="OS:Linux\nHAVE:rsync\nHAVE:buck2\n")
+                ssh.build(place, "build", [], ["//:dome-app"])
+        self.assertIn("Mac", err.getvalue())
+        err = io.StringIO()
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(err):
+                self.fake(probe="OS:Darwin\nHAVE:rsync\nHAVE:buck2\n")
+                ssh.build(place, "build", [], ["//:daemon"])
+        self.assertIn("Linux", err.getvalue())
+        self.fake(probe="OS:Darwin\nHAVE:rsync\nHAVE:buck2\n")
+        self.assertEqual(ssh.build(place, "build", [], ["//:dome-app"]), 0)
+        calls = [row for row in self.recorded() if row[0] == "ssh"]
+        self.assertEqual(len(calls), 2)
+
+    def test_failed_build_copies_nothing_back(self):
+        self.fake(ssh_code=1)
+        place = remote.Place("ssh", "user@host", None)
+        self.assertEqual(ssh.build(place, "build", [], ["//target"]), 1)
+        calls = [row for row in self.recorded() if row[0] == "rsync"]
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(any("-aL" in row for row in calls))
 
 
 if __name__ == "__main__":

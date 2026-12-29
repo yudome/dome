@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import affected, cache, pins, remote, report, service, settings, setup
+from . import affected, cache, pins, remote, report, service, settings, setup, ssh
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -242,8 +242,6 @@ def selected(options, default, query=None):
 
 
 def remote_ready(place):
-    if place.kind == "ssh":
-        setup.die("ssh remote builds are not available yet")
     if place.kind == "buildbuddy" and not place.key:
         why = "no BuildBuddy login"
     elif not remote.reachable(place):
@@ -266,11 +264,32 @@ def remote_query(place):
     return query
 
 
+def local_query(args):
+    done = subprocess.run(["buck2", "uquery", *args], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        setup.die(f"buck2 uquery failed: {done.stderr.strip()[-600:]}")
+    return done.stdout
+
+
+def remote_flags(options):
+    found = [*options.settings, *options.flags]
+    if options.release:
+        found.append("--release")
+    if options.after:
+        found += ["--", *options.after]
+    return found
+
+
 def build(args):
     options = Options(args)
     default = ["//:daemon", "//:dome", *LUPA]
     if options.remote is not None:
         place = remote.choose(options.remote)
+        if place.kind == "ssh":
+            chosen = selected(options, default, local_query) if options.changed else (targets(options.names) or default)
+            if not chosen:
+                return 0
+            return ssh.build(place, "build", remote_flags(options), chosen)
         if remote_ready(place):
             chosen = selected(options, default, remote_query(place))
             if not chosen:
@@ -293,6 +312,11 @@ def test(args):
     tail = [*(["--", *options.after] if options.after else [])]
     if options.remote is not None:
         place = remote.choose(options.remote)
+        if place.kind == "ssh":
+            chosen = selected(options, FIRST_PARTY, local_query) if options.changed else (targets(options.names) or FIRST_PARTY)
+            if not chosen:
+                return 0
+            return ssh.build(place, "test", remote_flags(options), chosen)
         if remote_ready(place):
             chosen = selected(options, FIRST_PARTY, remote_query(place))
             if not chosen:
