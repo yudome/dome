@@ -149,6 +149,7 @@ def _python_bootstrap_impl(ctx):
                 ctx.attrs.shim,
                 ctx.attrs.deps,
                 ctx.attrs.filter,
+                ctx.attrs.action,
             ),
         ),
     ]
@@ -159,6 +160,7 @@ dome_python_bootstrap_toolchain = rule(
         "deps": attrs.default_only(attrs.source(default = "root//build:fast_deps.py")),
         "filter": attrs.default_only(attrs.source(default = "root//build:fast_filter.py")),
         "shim": attrs.default_only(attrs.source(default = "root//build/shims:asyncio.py")),
+        "action": attrs.default_only(attrs.source(default = "root//build:rustc_action.py")),
         "wrapper": attrs.default_only(attrs.source(default = "root//build:python.sh")),
     },
     is_toolchain_rule = True,

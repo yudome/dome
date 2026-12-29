@@ -12,9 +12,6 @@ fbsource = none
 fbcode_macros = none
 buck = none
 
-[external_cells]
-prelude = bundled
-
 [parser]
 target_platform_detector_spec = target:root//...->root//build/platforms:debug target:toolchains//...->root//build/platforms:debug target:prelude//...->root//build/platforms:debug
 
