@@ -62,12 +62,17 @@ class LauncherTest(unittest.TestCase):
         patchelf.chmod(0o755)
         source, target = self.repo / "source", self.repo / "bin" / "shell"
         source.write_bytes(b"\x7fELF")
-        with mock.patch.dict(os.environ, {"DOME_NIX_PATCHELF": str(patchelf)}):
+        with mock.patch.dict(os.environ, {"DOME_NIX_PATCHELF": str(patchelf)}), mock.patch.object(host, "FOLDERS", (str(own),)):
+            self.assertFalse(host.fit(other, target))
             self.assertTrue(host.fit(source, target))
             self.assertIn(f"--set-interpreter {host.LOADER} --set-rpath {other} ", calls.read_text())
             before = calls.read_text()
             self.assertTrue(host.fit(source, target))
             self.assertEqual(calls.read_text(), before)
+            target.unlink()
+            with mock.patch.object(host, "FOLDERS", ()):
+                self.assertTrue(host.fit(source, target))
+            self.assertIn(f"--set-rpath {own}:{other} ", calls.read_text())
             source.write_text("#!/bin/sh")
             os.utime(source, (1, 1))
             self.assertFalse(host.fit(source, target))
