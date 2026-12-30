@@ -38,7 +38,7 @@ hyprland = ">=0.50"
 | `build` | optional command run in the folder with `OUT` in the environment; `make` sees `OUT=<dir>`. Without it each `provides` file is copied from the folder as it is |
 | `provides` | relative paths the build must write under `OUT` (or that exist in the folder when there is no `build`); no `..`, no absolute paths |
 
-Unknown keys are rejected so a typo never turns into a silently ignored field. `yudae plugin manifest <dir>` prints a manifest as the loader reads it, or the reason it is rejected; `bazel test //tools:plugin_check` uses it, so the loader and the checker never disagree.
+Unknown keys are rejected so a typo never turns into a silently ignored field. `yudae plugin manifest <dir>` prints a manifest as the loader reads it, or the reason it is rejected; `nix run .#test -- //tools:plugin_check` uses it, so the loader and the checker never disagree.
 
 ### Source only
 
@@ -80,7 +80,7 @@ One adapter per kind in yudaemond. Plugins never touch the loader.
 ### theme
 
 - `provides` has `theme.toml`. It may use the same sections as the files under `settings/` (`[colors]`, `[weather]`, `[calendar]`, ...), so a key replaces the base value in its own section. Color keys must be color settings from `settings/*.toml`; values are `#rrggbb` or `#aarrggbb`. Boolean switches are allowed too. Set `surfaceRaised`, `surfaceHover` and `rule` in `[colors]`: every app, card, row and menu draws from them.
-- A theme may carry `wallpaper.jpg|png` (the full-res image applied with the look) and `cover.jpg` (that wallpaper cropped to 16:9 with the top bar drawn in the theme's palette). The picker's look row shows the cover, and the strip previews the wallpaper full screen before applying. `bazel build //daemon:theme-cover` then `target/bin/daemon/theme-cover [id...] [--force]` generates `cover.png` from the theme palette when a theme has no cover yet.
+- A theme may carry `wallpaper.jpg|png` (the full-res image applied with the look) and `cover.jpg` (that wallpaper cropped to 16:9 with the top bar drawn in the theme's palette). The picker's look row shows the cover, and the strip previews the wallpaper full screen before applying. `nix run .#build -- //daemon:theme-cover` then `target/bin/daemon/theme-cover [id...] [--force]` generates `cover.png` from the theme palette when a theme has no cover yet.
 - yudaemond merges themes in load order into `$XDG_STATE_HOME/yudae/theme.toml`.
 - `providers/settings/config.zig` reads that file after the base files in `settings/`, so the shell retints live without a shell restart.
 
@@ -165,18 +165,18 @@ yudae plugin reload
 - `add` clones into `$XDG_DATA_HOME/yudae/plugins/<manifest id>`, records the commit in `$XDG_STATE_HOME/yudae/commits/<id>`, adds it to `load` and reloads. It prints kind, version, commit and path.
 - `update` pulls an installed plugin, records the commit and reloads. Repository plugins are not pulled.
 - `reload` re-reads the list, rebuilds stale plugins, rewrites `hypr/plugins.lua`, `plugins.zsh`, merges themes and applies shell/app plugins.
-- `bazel run plugin` rebuilds every repository plugin through `yudaemond plugin build <id>` (make, or a copy of `provides`) into `$XDG_STATE_HOME/yudae/build/<id>`; it does not touch the load list.
+- `nix run .#run -- plugin` rebuilds every repository plugin through `yudaemond plugin build <id>` (make, or a copy of `provides`) into `$XDG_STATE_HOME/yudae/build/<id>`; it does not touch the load list.
 
 ## Tests
 
-- The `plugin-check` test (`bazel test //tools:plugin_check`) discovers every folder under `plugins/` and `templates/`, validates the manifest, rejects binaries, runs `make`, checks `provides`, checks a wallpaper's command array, atlas, referenced files and preview without running it, parses theme colors, syntax-checks zsh entries and builds app templates. Hypr plugins are skipped when `pkg-config hyprland` is missing.
+- The `plugin-check` test (`nix run .#test -- //tools:plugin_check`) discovers every folder under `plugins/` and `templates/`, validates the manifest, rejects binaries, runs `make`, checks `provides`, checks a wallpaper's command array, atlas, referenced files and preview without running it, parses theme colors, syntax-checks zsh entries and builds app templates. Hypr plugins are skipped when `pkg-config hyprland` is missing.
 - Zig unit tests cover the load list, missing folder, broken TOML, unknown kind, duplicate id, requires mismatch, order, options, unload, source hash, theme layering, the zsh aggregate file and a real Hyprland template build.
 - VM scenarios `vm/scenarios/plugin-*.json` cover no list, load, unload, stale source, broken source, binary in folder, missing compiler, themes, theme layering, Lua themes, shell, app, zsh and Hyprland.
 
 Golden images can pin the Arch repos (`core`, `extra`, `multilib`) to an Arch Linux Archive date; CachyOS repos have no archive and stay current:
 
 ```
-bazel run vm -- images --snapshot 2026/10/28
+nix run .#run -- vm -- images --snapshot 2026/10/28
 yudae vm create old --from 2026-10-28
 ```
 

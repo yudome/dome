@@ -1,6 +1,6 @@
 #!/bin/sh
-home=$1 minutes=$2 entry=$3
-shift 3
+home=$1 minutes=$2 python=$3 entry=$4
+shift 4
 "$@" &
 child=$!
 finish() {
@@ -22,7 +22,7 @@ while kill -0 "$child" 2>/dev/null; do
 	sleep 1
 	if [ -z "$(find "$home/used" -mmin "-$minutes" 2>/dev/null)" ]; then
 		finish
-		python3 "$entry" cache gc --quiet
+		"$python" "$entry" cache gc --quiet
 		rm -rf "$home/closing"
 		exit 0
 	fi

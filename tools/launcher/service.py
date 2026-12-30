@@ -3,6 +3,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -85,6 +86,15 @@ def listener(port):
     return {"http": {"socket_address": f"127.0.0.1:{port}", "tls": tls}}
 
 
+def action_environment():
+    value = os.environ.get("DOME_ACTION_PATH", "/usr/local/bin:/usr/bin:/bin")
+    found = {"PATH": {"value": value}}
+    for name in ("SSL_CERT_FILE", "GIT_SSL_CAINFO", "NIX_SSL_CERT_FILE", "LD_LIBRARY_PATH"):
+        if os.environ.get(name):
+            found[name] = {"value": os.environ[name]}
+    return found
+
+
 def config():
     limit = limits()
     client = {"ca_file": str(KEYS / "ca.crt"), "cert_file": str(KEYS / "client.crt"), "key_file": str(KEYS / "client.key")}
@@ -100,6 +110,7 @@ def config():
                 "name": "MAIN",
                 "simple": {
                     "supported_platform_properties": {"cpu_count": "minimum", "memory_kb": "minimum"},
+                    "live_memory_veto": "memory_kb",
                     "reservation_hold": {"hold_after_s": 20},
                     "max_job_retries": 2,
                     "max_worker_loss_retries": 2,
@@ -118,7 +129,7 @@ def config():
                         "memory_kb": {"values": [str(limit["memory_kb"])]},
                     },
                     "experimental_active_input_leases": True,
-                    "additional_environment": {"PATH": {"value": "/usr/local/bin:/usr/bin:/bin"}},
+                    "additional_environment": action_environment(),
                 }
             }
         ],
@@ -157,14 +168,16 @@ def limit_slice():
 
 
 def start():
-    program = shutil.which("nativelink")
+    program = os.environ.get("DOME_NATIVELINK") or shutil.which("nativelink")
     if not program:
         return "nativelink is not installed"
     HOME.mkdir(parents=True, exist_ok=True)
     used, closing = HOME / "used", HOME / "closing"
     used.touch()
     if alive() and not closing.exists():
-        return None
+        if (KEYS / "client.pem").exists():
+            return None
+        return f"port {PORT} is already in use by another service"
     with Lock("service"):
         for _ in range(200):
             if not closing.exists() or not alive():
@@ -181,12 +194,19 @@ def start():
         replace(file, json.dumps(config(), indent=1))
         used.touch()
         keeper = shutil.copyfile(Path(__file__).with_name("keeper.sh"), HOME / "keeper.sh")
-        command = ["/bin/sh", str(keeper), str(HOME), str(number("idle_minutes")), str(ROOT / "dome"), program, str(file)]
+        shell = os.environ.get("DOME_NIX_SH") or shutil.which("sh") or "/bin/sh"
+        entry = os.environ.get("DOME_LAUNCHER") or str(ROOT / "tools" / "launcher" / "main.py")
+        command = [shell, str(keeper), str(HOME), str(number("idle_minutes")), sys.executable, entry, program, str(file)]
         if systemd():
             limit_slice()
             subprocess.run(["systemctl", "--user", "reset-failed", UNIT], stderr=subprocess.DEVNULL)
             output = [f"--property=Standard{stream}=append:{HOME / 'log'}" for stream in ("Output", "Error")]
-            kept = [f"--setenv={name}={os.environ[name]}" for name in ("XDG_CACHE_HOME", "DOME_BUILD_PORT") if name in os.environ]
+            kept_names = (
+                "XDG_CACHE_HOME", "DOME_BUILD_PORT", "PATH", "DOME_ACTION_PATH", "DOME_NIX_SH",
+                "DOME_WORKSPACE", "BUILD_WORKSPACE_DIRECTORY", "DOME_LAUNCHER",
+                "SSL_CERT_FILE", "GIT_SSL_CAINFO", "NIX_SSL_CERT_FILE", "HOME",
+            )
+            kept = [f"--setenv={name}={os.environ[name]}" for name in kept_names if name in os.environ]
             (HOME / "log").write_bytes(b"")
             subprocess.run(
                 ["systemd-run", "--user", "--quiet", "--collect", f"--unit={UNIT}", f"--slice={SLICE}", "--property=OOMPolicy=continue", "--property=LimitNOFILE=65536", *output, *kept, f"--setenv=RUST_LOG={LOG}", "--setenv=MIMALLOC_PURGE_DELAY=0", *command],

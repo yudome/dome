@@ -61,7 +61,7 @@ The files under `settings/` stay the only store. Edits are one line each, keepin
 
 yudaemond picks the wallpaper and the shell draws it (`desktop/shell/src/paper.rs`), one background surface per output; there is no awww.
 
-- Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through wuffs (the `@deps` repository fetches the pinned C file and the Wayland XMLs and Bazel runs wayland-scanner as genrules), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav.
+- Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through wuffs (`daemon/BUCK` fetches the pinned C file and the Wayland XMLs and runs wayland-scanner), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav.
 - Draw: the daemon draws nothing. It publishes one entry per output in `ink.papers` (path, video, loop, still pick, sound, fade, paused) and the shell draws them with Rune, video through GStreamer.
 - Transitions: `none` or a cross-fade of `wallpaperTransitionMs`. `wallpaper.apply {path, transition?, output?, fade?}`; `wallpaperTransition` picks the default.
 - Ink: measured from the top band of the picture as it covers each output, a video at its still pick. Same luminance rule as awww's `ink.rs`. Each output keeps its own verdict; the `ink` snapshot and `bar-ink.json` keep their shape.
@@ -299,8 +299,8 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 | `org.yudae.fs.bench` | `auth_admin` |
 | `org.yudae.packages.manage` | `auth_admin` |
 
-Repo files are `systemd/system/yudae-fsd.socket`, `systemd/system/yudae-fsd.service` and `systemd/system/org.yudae.policy`. `bazel install fsd` writes them only after a root confirmation; nothing writes as root on its own.
+Repo files are `systemd/system/yudae-fsd.socket`, `systemd/system/yudae-fsd.service` and `systemd/system/org.yudae.policy`. `nix run .#install -- fsd` writes them only after a root confirmation; nothing writes as root on its own.
 
 ### Bench
 
-`bazel run bench -- disk` runs the synthetic fixture (deep, wide, 1M-capable tiny files, hardlinks, sparse file, symlink loop), benchmarks V0 sequential, V1 threaded and V2 io_uring at 1/2/4/8/16/nproc plus V3 btrfs `TREE_SEARCH_V2`, keeps the fastest exact scanner, records every variant in `bench/disk.jsonl` and checks `bench/baseline.json`. `--cold` drops the page cache through `yudae-fsd` (or directly when root), `--real` adds `$HOME`. Accuracy is always exact; reference scanners are reported when present, never installed automatically. V2 is the only shipped scanner; without io_uring the scan fails instead of silently walking the tree. V3 is measured but not shipped because btrfs inline extents fail the exact block-accounting gate on tiny files.
+`nix run .#bench -- disk` runs the synthetic fixture (deep, wide, 1M-capable tiny files, hardlinks, sparse file, symlink loop), benchmarks V0 sequential, V1 threaded and V2 io_uring at 1/2/4/8/16/nproc plus V3 btrfs `TREE_SEARCH_V2`, keeps the fastest exact scanner, records every variant in `bench/disk.jsonl` and checks `bench/baseline.json`. `--cold` drops the page cache through `yudae-fsd` (or directly when root), `--real` adds `$HOME`. Accuracy is always exact; reference scanners are reported when present, never installed automatically. V2 is the only shipped scanner; without io_uring the scan fails instead of silently walking the tree. V3 is measured but not shipped because btrfs inline extents fail the exact block-accounting gate on tiny files.

@@ -12,7 +12,8 @@ areas() {
 			app/*) picked="$picked app desktop" ;;
 			desktop/*) picked="$picked desktop app" ;;
 			docs/*|.agents/*|AGENTS.md|README.md|LICENSE) ;;
-			MODULE.bazel|.bazelrc|.bazelversion|BUILD.bazel|platforms/*|tools/*) picked=$all ;;
+			flake.nix|flake.lock|nix/*) picked=$all ;;
+			tools/*) picked=$all ;;
 			daemon/*|plugins/*|hypr/*|settings/*|templates/*|tests/*|vm/*|systemd/*|lockscreen/*|config/*|bench/*) picked="$picked daemon" ;;
 			*) picked=$all ;;
 		esac
@@ -32,7 +33,7 @@ if [ "${1:-}" = test ]; then
 	check 'daemon/src/core/fixtures/catalog.json' '["daemon","agent","app"]'
 	check 'agent/Cargo.lock' '["agent","app"]'
 	check 'desktop/README.md' '["app","desktop"]'
-	check 'docs/perf.md MODULE.bazel' '["daemon","agent","app","desktop"]'
+	check 'docs/perf.md build/rust.bzl' '["daemon","agent","app","desktop"]'
 	check 'something/new' '["daemon","agent","app","desktop"]'
 	exit
 fi

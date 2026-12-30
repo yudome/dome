@@ -1,9 +1,0 @@
-[Unit]
-Description=Every Bazel server and its compilers
-
-[Slice]
-MemoryMax=60%
-MemorySwapMax=4G
-CPUWeight=20
-IOWeight=20
-TasksMax=4096

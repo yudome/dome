@@ -8,7 +8,13 @@ import sys
 import time
 from pathlib import Path
 
-from . import affected, cache, pins, release, report, service, setup
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from launcher.main import main as _main
+
+    raise SystemExit(_main(sys.argv[1:]))
+
+from . import affected, cache, release, report, service, setup
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -20,7 +26,7 @@ SCRIPTS = {name: name.replace("-", "_") for name in ("bench", "blame", "dead-cod
 SCRIPTS["desktop-gate"] = "desktop_check"
 FILES = {"desktop/shell:shell": "dome-shell", "agent/crates/lupa:lupa-bin": "lupa"}
 LOST = "without shared results, without joining identical work, and without the common memory budget"
-USAGE = """usage: ./dome COMMAND
+USAGE = """usage: nix run . -- COMMAND
 
   build [NAME...]    daemon, shell and lupa when no name is given
   test [NAME...]     every test when no name is given
@@ -104,13 +110,13 @@ class Options:
         if self.changed:
             found.append("--skip-incompatible-targets")
         if self.jobs:
-            found += ["--local-only", "-j", str(self.jobs)]
+            found += ["--local-only", "-c", "dome.local=on", "-j", str(self.jobs)]
         return found
 
 
 def prepare(standalone=False):
     if (ROOT / "target" / "execroot").exists() or (ROOT / "cache").is_symlink():
-        setup.die("bazel keeps its output in this checkout and buck2 cannot watch it safely; build from another worktree, or run 'bazel clean --expunge' and remove the 'cache' link")
+        setup.die("this checkout still holds Bazel's output, which buck2 cannot watch; run: chmod -R u+w target; rm -rf target cache")
     problem = None if standalone else service.start()
     if problem:
         print(f"dome: {problem}; building alone, {LOST}", file=sys.stderr)
@@ -140,7 +146,7 @@ def anchor():
     with setup.Lock("anchor"):
         for name in (".buckconfig", ".buckconfig.local"):
             setup.replace(place / name, (ROOT / name).read_text())
-        subprocess.run(in_slice(["buck2", "server"]), cwd=place, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(in_slice([setup.buck2_bin(), "server"]), cwd=place, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def buck2(args, capture=False, shared=True):
@@ -149,7 +155,7 @@ def buck2(args, capture=False, shared=True):
     BUILDS.mkdir(parents=True, exist_ok=True)
     record = BUILDS / str(os.getpid())
     setup.replace(record, json.dumps({"workspace": str(ROOT), "command": args, "started": time.time()}))
-    child = subprocess.Popen(in_slice(["buck2", *args]), cwd=ROOT, stdout=subprocess.PIPE if capture else None, text=True)
+    child = subprocess.Popen(in_slice([setup.buck2_bin(), *args]), cwd=ROOT, stdout=subprocess.PIPE if capture else None, text=True)
     before = signal.signal(signal.SIGINT, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, lambda *_: child.terminate())
     try:
@@ -173,21 +179,35 @@ def threads():
     return max(1, min(number("cpus"), memory_total() * number("memory_percent") // 100 // (1500 * 1000**2)))
 
 
+def edited():
+    if not (ROOT / "buck-out" / "bin").exists() or not (ROOT / ".git").exists():
+        return False
+    return subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=ROOT).returncode == 1
+
+
 def attempt(options, command, capture=False, tail=()):
     shared = prepare(options.standalone)
+    changed = ROOT / "buck-out" / "changed"
+    private = ["--setting", "action_cache.default_allow_upload=false"] if MAC and edited() else []
 
     def call(alone):
         extra = ["-j", str(threads())] if alone and not options.jobs else []
-        return buck2([command[0], *options.buck(), *extra, *command[1:], *tail], capture, not alone)
+        return buck2([command[0], *options.buck(), *private, *extra, *command[1:], *tail], capture, not alone)
 
-    code, out = call(not shared)
+    for _ in range(3):
+        if changed.exists():
+            changed.unlink()
+        code, out = call(not shared)
+        if not changed.exists():
+            break
+        print("dome: a source file changed during the build; building again", file=sys.stderr)
     if code and shared and not service.alive():
         print(f"dome: the build service stopped; building alone, {LOST}", file=sys.stderr)
         setup.configure(None)
         code, out = call(True)
     elif code == 2 and shared:
         print("dome: a build tool failed, not the code; trying once more from a fresh state", file=sys.stderr)
-        subprocess.run(["buck2", "kill"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([setup.buck2_bin(), "kill"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         code, out = call(False)
     if command[0] in ("build", "test"):
         with open(HISTORY, "a") as history:
@@ -248,7 +268,8 @@ def test(args):
 
 
 def script(name, args):
-    env = {**os.environ, "DOME_BUILDER": "buck2", "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
+    env = {**os.environ, "DOME_WORKSPACE": str(ROOT), "BUILD_WORKSPACE_DIRECTORY": str(ROOT)}
+    env.setdefault("DOME_LAUNCHER", str(Path(__file__).resolve()))
     return subprocess.run([sys.executable, ROOT / "tools" / f"{name}.py", *args], env=env).returncode
 
 
@@ -273,7 +294,7 @@ def install(args):
 
 def sim(args):
     if args[:1] != ["dome"]:
-        setup.die("usage: ./dome sim dome [ARGS]")
+        setup.die("usage: nix run .#sim -- dome [ARGS]")
     rest = args[1:]
     return script("sim", rest[1:] if rest[:1] == ["--"] else rest)
 
@@ -295,8 +316,8 @@ def watch(args):
 
 def clean(args):
     if args not in ([], ["--workspace"]):
-        setup.die("usage: ./dome clean [--workspace]; the shared cache is ./dome cache clean")
-    return subprocess.run(["buck2", "clean"], cwd=ROOT).returncode
+        setup.die("usage: nix run .#clean -- [--workspace]; the shared cache is nix run .#cache -- clean")
+    return subprocess.run([setup.buck2_bin(), "clean"], cwd=ROOT).returncode
 
 
 def daemon(args):
@@ -304,8 +325,8 @@ def daemon(args):
     if verb == "status":
         return report.daemon()
     if verb not in ("stop", "restart"):
-        setup.die("usage: ./dome daemon status|stop|restart")
-    code = subprocess.run(["buck2", "kill"], cwd=ROOT).returncode
+        setup.die("usage: nix run .#daemon -- status|stop|restart")
+    code = subprocess.run([setup.buck2_bin(), "kill"], cwd=ROOT).returncode
     if code or verb == "stop":
         return code
     prepare()
@@ -341,8 +362,8 @@ def main(args):
         print(USAGE)
         return 0
     name, rest = args[0], args[1:]
-    if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which("buck2"):
-        setup.die(f"buck2 {pins.BUCK2} is not installed; bazel still builds everything")
+    if name not in ("status", "workers", "resources", "release", "notes") and not shutil.which(setup.buck2_bin()):
+        setup.die("buck2 is not on PATH; run through nix run .#build or nix develop")
     if name == "profile":
         return profile(rest)
     if name in COMMANDS:

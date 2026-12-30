@@ -6,14 +6,10 @@ from pathlib import Path
 
 
 def root():
-    env = os.environ.get("BUILD_WORKSPACE_DIRECTORY")
+    env = os.environ.get("DOME_WORKSPACE") or os.environ.get("BUILD_WORKSPACE_DIRECTORY")
     if env:
         return Path(env).resolve()
     return Path(__file__).resolve().parent.parent
-
-
-def buck2():
-    return os.environ.get("DOME_BUILDER") == "buck2"
 
 
 def target_bin(package, name=None):
@@ -28,10 +24,10 @@ def run(argv, cwd=None, check=True, env=None):
     return result.returncode
 
 
-def bazel(args):
-    if buck2():
-        return run([root() / "dome", *("--release" if a == "--config=release" else a for a in args)])
-    return run(["bazel", *args], cwd=root())
+def dome(args):
+    entry = os.environ.get("DOME_LAUNCHER") or str(root() / "tools" / "launcher" / "main.py")
+    env = {**os.environ, "DOME_WORKSPACE": str(root()), "BUILD_WORKSPACE_DIRECTORY": str(root())}
+    return run([sys.executable, entry, *args], env=env)
 
 
 def die(message):

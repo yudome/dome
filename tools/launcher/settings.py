@@ -4,7 +4,16 @@ import sys
 from pathlib import Path
 
 MAC = sys.platform == "darwin"
-ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _root():
+    env = os.environ.get("DOME_WORKSPACE") or os.environ.get("BUILD_WORKSPACE_DIRECTORY")
+    if env:
+        return Path(env).resolve()
+    return Path(__file__).resolve().parent.parent.parent
+
+
+ROOT = _root()
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "dome" / "buck2"
 FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dome" / "build.conf"
 GB = 1000**3

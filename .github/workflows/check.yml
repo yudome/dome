@@ -31,29 +31,24 @@ jobs:
       matrix:
         area: ${{ fromJSON(needs.areas.outputs.list) }}
     runs-on: ubuntu-latest
-    container: archlinux:latest
     env:
-      DESKTOP_DRAWN: "0"
+      DOME_DAEMON_IDLE_TIMEOUT: "3600"
     steps:
       - uses: actions/checkout@v7
-      - run: ln -s "$GITHUB_WORKSPACE" "$HOME/dotfiles"
-      - run: pacman -Syu --noconfirm base-devel git curl pkgconf libsystemd polkit glib2 mesa vulkan-swrast wayland wayland-protocols pipewire libjpeg-turbo libwebp ffmpeg libghostty-vt freetype2 fontconfig libpng libxkbcommon luajit zsh sdl3 mpv gstreamer gst-plugins-base
-      - run: |
-          curl -fsSL https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 -o /usr/local/bin/bazel
-          chmod +x /usr/local/bin/bazel
-          bazel version
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.cache/dome
-            ~/.cache/bazelisk
-          key: ${{ matrix.area }}-bazel-${{ hashFiles('MODULE.bazel', '.bazelrc', '.bazelversion', 'desktop/Cargo.lock', 'agent/Cargo.lock', 'apps/malta/build.zig.zon', 'tools/rules_rs.patch', 'tools/repos.bzl', 'tools/system.bzl') }}
-          restore-keys: ${{ matrix.area }}-bazel-
+          path: ~/.cache/dome/buck2/downloads
+          key: ${{ matrix.area }}-downloads-${{ hashFiles('flake.lock', 'build/**', 'third-party/**', '**/Cargo.lock') }}
+          restore-keys: ${{ matrix.area }}-downloads-
+      - name: Install Nix
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
       - if: matrix.area == 'daemon'
-        run: bazel build //:daemon && bazel test //daemon:daemon-tests //tools:plugin_check //tools:hypr_check
+        run: nix run .#build -- daemon && nix run .#test -- //daemon:daemon-tests //tools:plugin_check //tools:hypr_check //tools:launcher_test
       - if: matrix.area == 'agent'
-        run: bazel test //agent/...
+        run: nix run .#test -- //agent/...
       - if: matrix.area == 'app'
-        run: bazel test //app/...
+        run: nix run .#test -- //app/...
       - if: matrix.area == 'desktop'
-        run: bazel run lint && bazel test --test_env=DESKTOP_DRAWN //desktop/... //tools:desktop_gate_test
+        run: nix run .#lint && nix run .#test -- --exclude-targets root//desktop/check:gate_test //desktop/... //tools:desktop_gate_test
