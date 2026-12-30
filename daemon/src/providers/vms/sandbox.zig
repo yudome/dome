@@ -92,7 +92,7 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	var list: std.ArrayList([]const u8) = .empty;
 	const headless = paths.wayland.len == 0;
 
-	try list.appendSlice(allocator, &.{ "setsid", "bwrap", "--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--tmpfs", "/tmp" });
+	try list.appendSlice(allocator, &.{ "setsid", "bwrap", "--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp" });
 
 	const overlays = [_][]const u8{
 		try std.fs.path.join(allocator, &.{ paths.home, ".local", "state" }),
@@ -173,7 +173,7 @@ test "sandbox argv binds a private runtime dir over the host one" {
 	const joined = try std.mem.join(arena.allocator(), " ", args);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--bind /run/user/1000/yudae-sb/t /run/user/1000 ") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--ro-bind /run/user/1000/wayland-1 /run/user/1000/host-wayland") != null);
-	try std.testing.expect(std.mem.indexOf(u8, joined, "--unshare-pid --tmpfs /tmp") != null);
+	try std.testing.expect(std.mem.indexOf(u8, joined, "--unshare-pid --tmpfs /tmp --tmpfs /var/tmp ") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--overlay-src /home/user/.config --overlay /home/user/dotfiles/vm/runs/t/upper/config /home/user/dotfiles/vm/runs/t/work/config /home/user/.config") != null);
 	try std.testing.expect(std.mem.endsWith(u8, joined, "Hyprland -c /home/user/dotfiles/config/hypr/hyprland.lua"));
 }

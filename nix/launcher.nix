@@ -197,6 +197,7 @@ let
     pkgs.util-linux
     waylandScanner
     pkgs.ffmpeg
+    pkgs.zsh
   ];
 
   pathDirs =
