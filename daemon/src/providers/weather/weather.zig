@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
@@ -9,7 +10,6 @@ const sleep = @import("../../lib/sys/sleep.zig");
 const looper = @import("../../services/loop.zig");
 const fetch = @import("../../services/fetch.zig");
 const config = @import("../../lib/config/config.zig");
-const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const setStr = @import("../../lib/text/str.zig").setStr;
 const fmt = @import("../../lib/text/fmt.zig");
@@ -630,7 +630,7 @@ pub const Weather = struct {
 			}) catch continue;
 		}
 
-		sort.stable(Suggest, next.items, {}, struct {
+		sortmod.stable(Suggest, next.items, {}, struct {
 			fn bigger(_: void, a: Suggest, b: Suggest) bool {
 				return a.population > b.population;
 			}
@@ -1098,7 +1098,7 @@ fn nearestStations(allocator: Allocator, stations: json.Value, lat: f64, lon: f6
 		try rows.append(allocator, .{ .id = id, .distance = dx * dx + dy * dy });
 	}
 
-	sort.stable(Row, rows.items, {}, struct {
+	sortmod.stable(Row, rows.items, {}, struct {
 		fn less(_: void, a: Row, b: Row) bool {
 			return a.distance < b.distance;
 		}

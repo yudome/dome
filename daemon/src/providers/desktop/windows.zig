@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
@@ -12,7 +13,6 @@ const exec = @import("../../lib/sys/exec.zig");
 const launching = @import("../../services/launch.zig");
 const programs = @import("../../services/programs.zig");
 const iconsmod = @import("../../lib/desktop/icons.zig");
-const sort = @import("../../lib/sort.zig");
 
 const open_step_ms = 125;
 const open_checks = 48;
@@ -480,7 +480,7 @@ fn parseClients(allocator: Allocator, body: []const u8, versions: std.json.Value
 		});
 	}
 
-	sort.stable(Window, found.items, {}, struct {
+	sortmod.stable(Window, found.items, {}, struct {
 		fn older(_: void, a: Window, b: Window) bool {
 			return a.focus < b.focus;
 		}

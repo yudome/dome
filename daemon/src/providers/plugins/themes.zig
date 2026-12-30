@@ -1,9 +1,9 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const configmod = @import("../../lib/config/config.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const manifest_mod = @import("../../lib/text/manifest.zig");
 const registry = @import("registry.zig");
-const sort = @import("../../lib/sort.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -109,7 +109,7 @@ pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, da
 		}
 	}
 
-	sort.stable(ThemeRow, found.items, {}, themeBefore);
+	sortmod.stable(ThemeRow, found.items, {}, themeBefore);
 
 	var any = false;
 	for (found.items) |row| {

@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../lib/sort.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
 const sock = @import("../lib/sys/sock.zig");
@@ -83,7 +84,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		});
 	}
 
-	std.mem.sort(Hog, hogs.items, {}, byRss);
+	sortmod.stable(Hog, hogs.items, {}, byRss);
 
 	const report = Report{
 		.binaryBytes = binarySize(io),

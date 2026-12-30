@@ -1,0 +1,18 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(name = "llm")
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)
+
+dome_rust(
+    name = "provider_test",
+    kind = "test",
+    root = "tests/provider.rs",
+    srcs = ["tests/provider.rs"],
+    deps = [":llm"],
+    dev = True,
+)

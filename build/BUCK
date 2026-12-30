@@ -1,0 +1,7 @@
+[
+    export_file(
+        name = name,
+        visibility = ["PUBLIC"],
+    )
+    for name in ["fast_deps.py", "fast_filter.py", "fetch.py", "python.sh", "rustc.py", "rustc.sh", "rustc_action.py"]
+]

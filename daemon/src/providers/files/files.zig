@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const guardmod = @import("../../lib/fs/guard.zig");
@@ -205,7 +206,7 @@ pub const Files = struct {
 				else => "other",
 			} });
 		}
-		std.mem.sort(Row, rows.items, {}, struct {
+		sortmod.stable(Row, rows.items, {}, struct {
 			fn less(_: void, x: Row, y: Row) bool {
 				return std.ascii.lessThanIgnoreCase(x.name, y.name);
 			}
@@ -456,7 +457,7 @@ pub const Files = struct {
 		var mounts = try guardmod.Guard.init(a, self.io, &.{});
 		var items: std.ArrayList(trashmod.Item) = .empty;
 		try service.allTrash(self.io, a, &mounts, self.service.trash, &items);
-		std.mem.sort(trashmod.Item, items.items, {}, struct {
+		sortmod.stable(trashmod.Item, items.items, {}, struct {
 			fn later(_: void, x: trashmod.Item, y: trashmod.Item) bool {
 				return std.mem.lessThan(u8, y.deleted, x.deleted);
 			}

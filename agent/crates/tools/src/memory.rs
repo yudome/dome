@@ -42,7 +42,7 @@ impl Tool for Memory {
                 let m = cx.s.mem.get(self.id.ok_or_else(|| anyhow::anyhow!("give the id"))?).await?;
                 anyhow::ensure!(KINDS.contains(&m.kind.as_str()), "that is not one of your memories");
                 if what == Do::Use { if m.kind == "experience" { return Ok(m.body["steps"].to_string().into()) } cx.log.lock().unwrap().used.push(m.id); return Ok(m.text.into()) }
-                if !cx.confirm(&format!("Forget {} {:?}?", if m.kind == "experience" { "how to" } else { &m.kind }, m.title)).await { return Ok(dome_agent::DENIED.into()) }
+                if !cx.confirm(&format!("Forget {} {:?}?", if m.kind == "experience" { "how to" } else { &m.kind }, m.title)).await { return Ok(dome_core::agent::DENIED.into()) }
                 cx.s.mem.forget(&[m.id]).await?;
                 return Ok("forgotten".into())
             }

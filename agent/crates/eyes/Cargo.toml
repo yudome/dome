@@ -6,10 +6,11 @@ license.workspace = true
 
 [features]
 # PP-OCR and OmniParser icon_detect_v3 on the NVIDIA GPU through ONNX Runtime (loaded at run time).
-onnx = ["dep:ort"]
+onnx = ["dep:ort", "dep:ndarray"]
 
 [dependencies]
 anyhow.workspace = true
 image.workspace = true
 dome-core.workspace = true
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "cuda", "std"], optional = true }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "cuda", "std"], optional = true }
+ndarray = { version = "0.17", optional = true }

@@ -41,8 +41,9 @@ impl<D: Parts> Fake<D> {
             match next {
                 Ok(order) => {
                     let (name, body, then) = match order { Order::Say(body) => (String::new(), body, None), Order::Command { target, body } => (target, body, None), Order::Call { target, method, args, then } => (format!("{target}.{method}"), args, Some(then)) };
+                    let before = self.data.clone();
                     let reply = self.answer.as_mut().map_or(Ok(Value::Null), |f| f(&mut self.data, &name, &body));
-                    send(&self.data);
+                    if self.data != before { send(&self.data); }
                     if let Some(then) = then { then(reply) }
                 }
                 Err(RecvTimeoutError::Timeout) => if let Some((time, f)) = &mut self.beat { f(&mut self.data); send(&self.data); due = Some(Instant::now() + *time) },

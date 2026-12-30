@@ -5,9 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, die, prefix, root, run, release_bin, xdg_data_home
+from common import dome, die, prefix, root, run, target_bin, xdg_data_home
 
-RELEASE = ["--config=release"]
+RELEASE = ["--release"]
 
 
 def install_file(src, dst, mode=0o755):
@@ -21,15 +21,14 @@ def install_file(src, dst, mode=0o755):
 
 
 def install_daemon():
-    bazel(["build", *RELEASE, "//daemon:yudaemond", "//lib/yudae:yudae-clock.so", "//assets:launcher-index"])
+    dome(["build", *RELEASE, "//daemon:yudaemond", "//lib/yudae:yudae-clock.so", "//assets:launcher-index"])
     prefix_dir = prefix()
     bindir = prefix_dir / "bin"
-    yudaemond = release_bin("daemon", "yudaemond")
-    shim = release_bin("lib/yudae", "yudae-clock.so")
+    yudaemond = target_bin("daemon", "yudaemond")
+    shim = target_bin("lib/yudae", "yudae-clock.so")
     install_file(yudaemond, bindir / "yudaemond")
     if shim.is_file():
         install_file(shim, prefix_dir / "lib" / "yudae" / "yudae-clock.so")
-    install_file(release_bin("assets", "launcher-index.bin.gz"), prefix_dir / "lib" / "yudae" / "launcher-index.bin.gz", 0o644)
     link = bindir / "yudae"
     if link.exists() and not link.is_symlink():
         die(f"refused {link}: a real file is there")
@@ -45,12 +44,12 @@ def install_daemon():
 
 
 def install_dome():
-    bazel(["build", *RELEASE, "//desktop/shell:shell"])
-    install_file(release_bin("desktop/shell", "dome-shell"), prefix() / "bin" / "dome-shell")
+    dome(["build", *RELEASE, "//desktop/shell:shell"])
+    install_file(target_bin("desktop/shell", "dome-shell"), prefix() / "bin" / "dome-shell")
 
 
 def install_lupa():
-    bazel([
+    dome([
         "build",
         *RELEASE,
         "//agent/crates/agentd:agentd",
@@ -60,27 +59,27 @@ def install_lupa():
     ])
     bindir = prefix() / "bin"
     for src, name in [
-        (release_bin("agent/crates/agentd", "agentd"), "agentd"),
-        (release_bin("agent/crates/lupa", "lupa"), "lupa"),
-        (release_bin("agent/crates/voice", "dome-speech"), "dome-speech"),
-        (release_bin("agent/crates/remote", "dome-remote"), "dome-remote"),
+        (target_bin("agent/crates/agentd", "agentd"), "agentd"),
+        (target_bin("agent/crates/lupa", "lupa"), "lupa"),
+        (target_bin("agent/crates/voice", "dome-speech"), "dome-speech"),
+        (target_bin("agent/crates/remote", "dome-remote"), "dome-remote"),
     ]:
         if src.is_file():
             install_file(src, bindir / name)
 
 
 def install_dome_app():
-    bazel(["build", *RELEASE, "//:dome-app"])
+    dome(["build", *RELEASE, "//:dome-app"])
     if sys.platform == "darwin":
         place = Path.home() / "Applications" / "Dome.app"
         if place.exists():
             shutil.rmtree(place)
         place.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(release_bin("app", "Dome.app"), place)
+        shutil.copytree(target_bin("app", "Dome.app"), place)
         run(["chmod", "-R", "u+w", place])
     else:
         place = prefix() / "lib" / "dome" / "dome-app"
-        install_file(release_bin("app", "dome-app"), place)
+        install_file(target_bin("app", "dome-app"), place)
     print(f"installed {place}")
 
 
@@ -99,16 +98,16 @@ def install_lupa_cursors():
 
 
 def install_malta():
-    bazel(["build", *RELEASE, "//apps/malta:mt"])
-    binary = release_bin("apps/malta", "mt")
+    dome(["build", *RELEASE, "//apps/malta:mt"])
+    binary = target_bin("apps/malta", "mt")
     bindir = prefix() / "bin"
     install_file(binary, bindir / "mt")
     install_file(binary, bindir / "malta")
 
 
 def install_oculus():
-    bazel(["build", *RELEASE, "//apps/oculus:oculus"])
-    binary = release_bin("apps/oculus", "oculus")
+    dome(["build", *RELEASE, "//apps/oculus:oculus"])
+    binary = target_bin("apps/oculus", "oculus")
     repo = root()
     if sys.platform == "darwin":
         home = Path.home()
@@ -165,14 +164,14 @@ def install_fsd():
     repo = root()
     bindir = Path(os.environ.get("PREFIX") or "/usr/local") / "lib" / "yudae"
     if os.geteuid() != 0:
-        bazel(["build", *RELEASE, "//daemon:yudaemond"])
+        dome(["build", *RELEASE, "//daemon:yudaemond"])
         answer = input("Install yudae-fsd and its polkit action? [y/N] ")
         if not answer.lower().startswith("y"):
             print("nothing installed")
             raise SystemExit(1)
         reexec_root("fsd")
         return
-    source = release_bin("daemon", "yudaemond")
+    source = repo / "target" / "bin" / "daemon" / "yudaemond"
     for d in (bindir, Path("/usr/share/polkit-1/actions"), Path("/usr/lib/systemd/system")):
         d.mkdir(parents=True, exist_ok=True)
     install_file(source, bindir / "yudaemond")
@@ -187,7 +186,7 @@ def install_fsd():
 def install_seat():
     repo = root()
     if os.geteuid() != 0:
-        bazel(["build", *RELEASE, "//daemon:yudaemond"])
+        dome(["build", *RELEASE, "//daemon:yudaemond"])
         answer = input("Install dome-seat, a root helper that holds this PC's keyboards and mice while its screen is hidden? [y/N] ")
         if not answer.lower().startswith("y"):
             print("nothing installed")
@@ -197,7 +196,7 @@ def install_seat():
     user = os.environ.get("SUDO_USER", "")
     if not user or user == "root":
         die("run this as the user who may use dome-seat")
-    install_file(release_bin("daemon", "yudaemond"), "/usr/local/lib/yudae/dome-seat")
+    install_file(repo / "target" / "bin" / "daemon" / "yudaemond", "/usr/local/lib/yudae/dome-seat")
     for unit in ("dome-seat.socket", "dome-seat.service"):
         install_file(repo / "systemd" / "system" / unit, f"/usr/lib/systemd/system/{unit}", 0o644)
     own = Path("/etc/systemd/system/dome-seat.socket.d/user.conf")
@@ -211,7 +210,7 @@ def install_seat():
 def install_greeter():
     repo = root()
     if os.geteuid() != 0:
-        bazel(["build", *RELEASE, "//desktop/shell:shell"])
+        dome(["build", *RELEASE, "//desktop/shell:shell"])
         reexec_root("greeter")
         return
     target = subprocess.check_output(
@@ -229,9 +228,9 @@ def install_greeter():
     os.chmod(home, os.stat(home).st_mode | 0o001)
     if subprocess.run(["runuser", "-u", "greeter", "--", "test", "-r", str(config)]).returncode != 0:
         die(f"greeter cannot read {config}")
-    shell = release_bin("desktop/shell", "dome-shell")
+    shell = repo / "target" / "bin" / "desktop" / "shell" / "dome-shell"
     if subprocess.run(["runuser", "-u", "greeter", "--", "test", "-x", str(shell)]).returncode != 0:
-        die(f"the greeter cannot run {shell}: run bazel install greeter as your user")
+        die(f"the greeter cannot run {shell}: run nix run .#build -- dome first")
     subprocess.run(["rm", "-rf", "/etc/greetd/quickshell", "/var/lib/quickshell/greeter"])
     subprocess.run(["rmdir", "/var/lib/quickshell"], check=False)
     subprocess.run([
@@ -272,7 +271,7 @@ def install_greeter():
 vt = 1
 switch = false
 [default_session]
-command = "sh -c 'printf \\"\\\\033[2J\\\\033[H\\\\033[?25l\\"; exec env HOME=/var/lib/greetd DOTFILES_REPO={repo} DOME_SHELL={shell} QS_GREETER_USER={target} start-hyprland -- --config {config} >/var/lib/greetd/hyprland.log 2>&1'"
+command = "sh -c 'printf \\"\\\\033[2J\\\\033[H\\\\033[?25l\\"; exec env HOME=/var/lib/greetd DOTFILES_REPO={repo} QS_GREETER_USER={target} start-hyprland -- --config {config} >/var/lib/greetd/hyprland.log 2>&1'"
 user = "greeter"
 [initial_session]
 command = "env YUDAE_LOCK_AT_START=1 {repo}/lockscreen/session {home}/.local/state/session.log /usr/bin/start-hyprland"

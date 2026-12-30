@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const filesmod = @import("../../lib/fs/index.zig");
 const findmod = @import("../../lib/fs/find.zig");
 const recentmod = @import("recent.zig");
@@ -10,6 +11,7 @@ const exec = @import("../../lib/sys/exec.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const looper = @import("../../services/loop.zig");
+const launch = @import("../../services/launch.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -130,6 +132,12 @@ pub const Search = struct {
 		_ = self.files_gen.fetchAdd(1, .release);
 	}
 
+	pub fn dropCaches(self: *Search) void {
+		self.files_mutex.lockUncancelable(self.io);
+		defer self.files_mutex.unlock(self.io);
+		if (self.files) |*index| index.dropCache();
+	}
+
 	pub fn opened(self: *Search) void {
 		self.mime.warm();
 		self.refreshFiles();
@@ -225,8 +233,8 @@ pub const Search = struct {
 				}
 			}
 		};
-		std.mem.sort(FileHit, first.items, {}, FileHit.less);
-		std.mem.sort(FileHit, second.items, {}, FileHit.less);
+		sortmod.stable(FileHit, first.items, {}, FileHit.less);
+		sortmod.stable(FileHit, second.items, {}, FileHit.less);
 
 		var rows: std.ArrayList(Hit) = .empty;
 		var names: std.StringHashMapUnmanaged(void) = .empty;
@@ -357,12 +365,11 @@ pub const Search = struct {
 
 	fn loadFiles(self: *Search) void {
 		var loaded = filesmod.load(self.io, self.index_path) catch return;
-		var dirs = findmod.Dirs.init(self.allocator, &loaded, proc.home(self.io, self.allocator)) catch {
+		const dirs = findmod.Dirs.init(self.allocator, &loaded, proc.home(self.io, self.allocator)) catch {
 			loaded.deinit();
 			return;
 		};
-		var hits = findmod.Cache.init(self.allocator);
-		if (self.file_pool) |pool| hits.fill(pool, &loaded, &dirs, file_page);
+		const hits = findmod.Cache.init(self.allocator);
 
 		self.files_mutex.lockUncancelable(self.io);
 		const old = self.files;
@@ -419,7 +426,11 @@ pub const Search = struct {
 		const path = self.index_path;
 		const started = fmt.nowMs(self.io);
 		const mode = if (self.files_fresh.swap(false, .acq_rel)) "fresh" else "reuse";
-		const result = exec.run(self.io, self.allocator, &.{ "/proc/self/exe", "files-index", "/", proc.home(self.io, self.allocator), path, mode }) catch return;
+		var scratch = std.heap.ArenaAllocator.init(self.allocator);
+		defer scratch.deinit();
+		const exe = std.fmt.allocPrint(scratch.allocator(), "/proc/{d}/exe", .{std.os.linux.getpid()}) catch return;
+		const argv = launch.scoped(self.io, scratch.allocator(), &.{ exe, "files-index", "/", proc.home(self.io, scratch.allocator()), path, mode }) catch return;
+		const result = exec.run(self.io, self.allocator, argv) catch return;
 		result.deinit(self.allocator);
 
 		self.loadFiles();

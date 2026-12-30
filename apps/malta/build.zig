@@ -45,10 +45,9 @@ pub fn build(b: *std.Build) void {
     });
     test_mod.addOptions("build_options", opts);
     test_mod.addImport("vaxis", vaxis.module("vaxis"));
-    const tests = b.addTest(.{ .name = "malta-tests", .root_module = test_mod, .use_llvm = false });
+    const tests = b.addTest(.{ .root_module = test_mod, .use_llvm = false });
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
-    b.step("test-bin", "Build the unit tests without running them").dependOn(&b.addInstallArtifact(tests, .{}).step);
 
     const musl = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl });
 

@@ -1,6 +1,5 @@
 use agentd::{Daemon, Parts, config::Session};
-use dome_agent::Scripted;
-use dome_core::*;
+use dome_core::{agent::Scripted, *};
 use serde_json::json;
 use std::{sync::{Arc, Mutex}, time::Duration};
 

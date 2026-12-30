@@ -1,5 +1,4 @@
-use dome_agent::{SAY, code};
-use dome_core::{Call, Msg, Spec, Turn, serde_json::{self, Value, json}};
+use dome_core::{agent::SAY, code, Call, Msg, Spec, Turn, serde_json::{self, Value, json}};
 
 fn aloud(tools: &[Spec], text: &str) -> Option<(&'static str, Value)> {
     let (has, said) = (|n: &str| tools.iter().any(|t| t.name == n), json!({"text": text, "about": "asked_for"}));

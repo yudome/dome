@@ -1,0 +1,140 @@
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        description: Version part
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Exact version X.Y.Z
+        type: string
+        default: ""
+      name:
+        description: Release title
+        type: string
+        default: ""
+      notes:
+        description: Release description
+        type: string
+        default: ""
+      draft:
+        description: Keep as draft
+        type: boolean
+        default: false
+concurrency:
+  group: release
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      commit: ${{ steps.pick.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: pick
+        env:
+          PART: ${{ inputs.part }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          version=$(python3 - <<'PY'
+          import os, subprocess, sys
+          sys.path.insert(0, "tools")
+          from launcher import release
+          tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
+          version = os.environ.get("VERSION", "")
+          if version:
+              release.check(version, tags)
+          else:
+              version = release.bump(tags, os.environ.get("PART", "patch") or "patch")
+              release.check(version, tags)
+          print(version)
+          PY
+          )
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+      - name: Install Nix
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: test
+        env:
+          DOME_DAEMON_IDLE_TIMEOUT: "3600"
+        run: nix run .#test -- --exclude-targets root//tools:oculus_ui_test --exclude-targets root//desktop/check:gate_test
+      - name: build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          DOME_DAEMON_IDLE_TIMEOUT: "3600"
+        run: |
+          nix run .#build -- --release -c "dome.version=$VERSION"
+          mkdir -p dist
+          tar -czhf "dist/dome-$VERSION-linux-x86_64.tar.gz" -C target/bin daemon/yudaemond desktop/shell/dome-shell agent/crates/lupa/lupa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/
+  mac:
+    needs: version
+    uses: ./.github/workflows/app.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      commit: ${{ needs.version.outputs.commit }}
+  publish:
+    needs: [version, linux, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: release
+      - uses: actions/download-artifact@v8
+        with:
+          name: dome-app
+          path: release
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+          NAME: ${{ inputs.name }}
+          NOTES: ${{ inputs.notes }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          git fetch --tags --force
+          python3 - <<'PY'
+          import os, subprocess, sys
+          sys.path.insert(0, "tools")
+          from launcher import release
+          tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
+          release.check(os.environ["VERSION"], tags)
+          PY
+          if gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -Fx "v$VERSION" >/dev/null; then
+            echo "release v$VERSION already exists" >&2
+            exit 1
+          fi
+          (cd release && sha256sum * > SHA256SUMS)
+          args=(--target "$COMMIT")
+          if [ -n "$NAME" ]; then args+=(--title "$NAME"); fi
+          if [ -n "$NOTES" ]; then args+=(--notes "$NOTES"); else args+=(--generate-notes); fi
+          if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
+          (cd release && gh release create "v$VERSION" * "${args[@]}")

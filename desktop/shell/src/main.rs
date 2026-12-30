@@ -165,6 +165,10 @@ fn greeter() -> Shell<Dome> { Shell::new("dome-greeter", Dome::greeter).theme(&T
 
 fn main() {
     let mut words = std::env::args().skip(1).peekable();
+    if words.next_if_eq("--version").is_some() {
+        println!("dome-shell {}", option_env!("DOME_VERSION").unwrap_or("dev"));
+        return;
+    }
     let login = words.next_if_eq("greeter").is_some();
     run::start_with(if login { greeter() } else { shell() }, words)
 }

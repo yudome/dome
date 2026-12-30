@@ -1,6 +1,5 @@
 use crate::observe;
-use dome_agent::DENIED;
-use dome_core::{Ctx, Result};
+use dome_core::{Ctx, Result, agent::DENIED};
 
 const RISKY: &[&str] = &["delete", "remove", "erase", "discard", "empty trash", "format", "uninstall", "reset", "overwrite", "replace", "send", "submit", "publish", "post", "share", "pay", "buy", "purchase", "order", "checkout", "subscribe", "deactivate", "close account", "transfer", "sign out", "log out", "shut down", "power off", "restart", "don t save", "without saving", "leave anyway", "close anyway", "quit anyway", "leave page", "leave site",
     "eliminar", "borrar", "quitar", "vaciar", "descartar", "desinstalar", "restablecer", "sobrescribir", "reemplazar", "enviar", "publicar", "compartir", "pagar", "comprar", "pedir", "transferir", "cerrar sesión", "apagar", "reiniciar", "no guardar", "sin guardar", "salir de todos modos", "cerrar de todos modos"];

@@ -8,9 +8,9 @@ import tempfile
 import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, root, release_bin
+from common import dome, root, target_bin
 
-RELEASE = ["--config=release"]
+RELEASE = ["--release"]
 
 
 def field(text, name):
@@ -52,18 +52,15 @@ def main():
     verb = rest[0] if rest and rest[0] in ("disk", "files", "wallpaper") else None
     if rest and rest[0] == "mem":
         if len(rest) > 2 or (len(rest) > 1 and rest[1] != "host"):
-            raise SystemExit("usage: bazel run bench -- mem [host]")
+            raise SystemExit("usage: nix run .#bench -- mem [host]")
     elif rest and not verb:
         raise SystemExit(f"unknown benchmark: {rest[0]}")
     repo = root()
-    bazel(["build", *RELEASE, "//daemon:yudaemond"])
-    full = release_bin("daemon", "yudaemond")
+    dome(["build", *RELEASE, "//daemon:yudaemond"])
+    full = target_bin("daemon", "yudaemond")
     if rest and rest[0] == "mem":
         host = subprocess.run([full, "mem", "check", "--profile", "host"], cwd=repo).returncode
-        guest = len(rest) == 1
-        if guest:
-            bazel(["build", *RELEASE, "--symlink_prefix=target/", "//daemon:yudaemond"])
-        vm = 0 if not guest else subprocess.run([full, "vm", "scenario", "mem-budget"], cwd=repo).returncode
+        vm = 0 if (len(rest) > 1 and rest[1] == "host") else subprocess.run([full, "vm", "scenario", "mem-budget"], cwd=repo).returncode
         if host != 0 or vm != 0:
             raise SystemExit("mem over budget")
         return
@@ -83,9 +80,9 @@ def main():
     full_out = result.stdout
     full_idle = field(full_out, "idleRssKb")
     started = time.monotonic()
-    bazel(["build", *RELEASE, "//daemon:yudaemond-headless"])
+    dome(["build", *RELEASE, "//daemon:yudaemond-headless"])
     cold_ms = int((time.monotonic() - started) * 1000)
-    headless = release_bin("daemon", "yudaemond-headless")
+    headless = target_bin("daemon", "yudaemond-headless")
     runtime = Path(tempfile.mkdtemp(prefix="ydheadless-", dir="/tmp"))
     env = os.environ.copy()
     env["XDG_RUNTIME_DIR"] = str(runtime)

@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
@@ -8,9 +9,9 @@ const proc = @import("../../lib/sys/proc.zig");
 const watch = @import("../../lib/sys/watch.zig");
 const limitmod = @import("../../lib/sys/limits.zig");
 const fmt = @import("../../lib/text/fmt.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
 const looper = @import("../../services/loop.zig");
 const exec = @import("../../lib/sys/exec.zig");
-const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const setStr = @import("../../lib/text/str.zig").setStr;
 
@@ -151,9 +152,6 @@ pub const Opencode = struct {
 
 		const stream = try std.Thread.spawn(.{}, streamLoop, .{self});
 		stream.detach();
-
-		const poll = try std.Thread.spawn(.{}, pollLoop, .{self});
-		poll.detach();
 	}
 
 	pub fn refreshAll(self: *Opencode) void {
@@ -194,14 +192,45 @@ pub const Opencode = struct {
 		self.hub.publish();
 	}
 
-	fn watchLoop(self: *Opencode) void {
-		self.reloadService();
-		watch.watchFile(self.io, self.allocator, self.servicePath(), self, reloadThunk) catch {};
+	fn watchService(self: *Opencode) ?watch.Watcher {
+		const path = self.servicePath();
+		defer self.allocator.free(path);
+		const dir_path = std.fs.path.dirname(path) orelse return null;
+		var z_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const z = std.fmt.bufPrintSentinel(&z_buf, "{s}", .{dir_path}, 0) catch return null;
+		var watcher = watch.Watcher.init() catch return null;
+		watcher.add(z) catch {
+			watcher.close();
+			return null;
+		};
+		return watcher;
 	}
 
-	fn reloadThunk(ctx: *anyopaque) void {
-		const self: *Opencode = @ptrCast(@alignCast(ctx));
+	fn watchLoop(self: *Opencode) void {
 		self.reloadService();
+		var watcher = self.watchService();
+		defer if (watcher) |*w| w.close();
+		var next_poll = fmt.nowMs(self.io) + 1000;
+		while (true) {
+			const timeout = @max(0, next_poll - fmt.nowMs(self.io));
+			var fired = false;
+			if (watcher) |*w| {
+				if (w.wait(@intCast(@min(timeout, std.math.maxInt(i32))))) {
+					while (w.pending()) {
+						const name = w.next() catch break;
+						if (name.len == 0 or std.mem.eql(u8, name, "service.json")) fired = true;
+					}
+				}
+			} else sleep.ms(@intCast(@min(timeout, 60_000)));
+			if (fired) {
+				sleep.ms(120);
+				self.reloadService();
+			}
+			if (fmt.nowMs(self.io) >= next_poll) {
+				self.poll();
+				next_poll = fmt.nowMs(self.io) + 1000;
+			}
+		}
 	}
 
 	fn servicePath(self: *Opencode) []const u8 {
@@ -512,12 +541,7 @@ pub const Opencode = struct {
 		return "";
 	}
 
-	fn pollLoop(self: *Opencode) void {
-		var runner = looper.Loop{ .interval_ms = 1000, .first_ms = 1000 };
-		runner.run(Opencode, self, pollStep);
-	}
-
-	fn pollStep(self: *Opencode) looper.Next {
+	fn poll(self: *Opencode) void {
 		self.ticks += 1;
 		const tick = self.ticks;
 
@@ -532,8 +556,6 @@ pub const Opencode = struct {
 
 		if (tick % 30 == 0) self.refreshSessions();
 		if (tick % 300 == 0) self.refreshUsage();
-
-		return .ok;
 	}
 
 	fn refreshSessions(self: *Opencode) void {
@@ -996,7 +1018,7 @@ fn workingRows(arena: Allocator, sessions: []const SessionOut, running: []const 
 		if (!child) try Push.add(&rows, arena, sessions, asking, id, true, false, false);
 	}
 
-	sort.stable(WorkOut, rows.items, {}, workFirst);
+	sortmod.stable(WorkOut, rows.items, {}, workFirst);
 	var kept: std.ArrayListUnmanaged(WorkOut) = .empty;
 	var failures: usize = 0;
 	for (rows.items) |row| {

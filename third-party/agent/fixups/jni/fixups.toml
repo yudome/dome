@@ -1,0 +1,2 @@
+['cfg(version = "=0.22.5")']
+buildscript.run = true

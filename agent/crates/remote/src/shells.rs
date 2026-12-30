@@ -1,13 +1,36 @@
 use crate::net::Inbox;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, process::Stdio, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, path::Path, process::Stdio, sync::{Arc, Mutex, MutexGuard}, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command, sync::mpsc::{UnboundedSender, unbounded_channel}, time::timeout};
 
 const MOST: usize = 16;
 const FRAME: usize = 16 << 20;
 const BYE: Duration = Duration::from_secs(2);
 const ORDERS: [&str; 10] = ["mouse", "copy", "text", "press", "as", "mods", "paste", "scroll", "size", "done"];
+const SCOPE: [&str; 5] = ["--user", "--scope", "--collect", "--quiet", "--"];
+
+fn runnable(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else { return false };
+    std::env::split_paths(&path).any(|dir| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+fn scoped_command(program: &Path, size: &Value, systemd: bool) -> Command {
+    let args = ["shell".to_string(), json!({"size": size}).to_string()];
+    if systemd {
+        let mut cmd = Command::new("systemd-run");
+        cmd.args(SCOPE).arg(program).args(&args);
+        return cmd;
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(&args);
+    cmd
+}
+
+fn has_systemd() -> bool {
+    let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") else { return false };
+    runnable("systemd-run") && Path::new(&runtime).join("systemd/private").exists()
+}
 
 struct Shell { tell: UnboundedSender<Value>, seat: u64, viewer: Option<UnboundedSender<Value>>, by: String }
 
@@ -55,7 +78,7 @@ impl Shells {
 
     pub fn start(&self, program: &Path, size: &Value, viewer: UnboundedSender<Value>, by: &str) -> Result<Seat> {
         ensure!(self.all().shells.len() < MOST, "too many terminals are open");
-        let mut child = Command::new(program).args(["shell", &json!({"size": size}).to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().context("a terminal can't be opened here")?;
+        let mut child = scoped_command(program, size, has_systemd()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().context("a terminal can't be opened here")?;
         let (mut to, out) = (child.stdin.take().context("no stdin")?, child.stdout.take().context("no stdout")?);
         let (tell, mut told) = unbounded_channel::<Value>();
         let (id, seat) = {

@@ -1,0 +1,25 @@
+load("//build:rust.bzl", "dome_rust")
+
+_ONNX = ["//third-party/agent:ndarray", "//third-party/agent:ort"]
+
+dome_rust(
+    name = "eyes",
+    features = ["onnx"],
+    deps = _ONNX,
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)
+
+dome_rust(
+    name = "onnx_test",
+    kind = "test",
+    root = "tests/onnx.rs",
+    srcs = ["tests/onnx.rs"],
+    features = ["onnx"],
+    deps = [":eyes"],
+    dev = True,
+)

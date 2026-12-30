@@ -4,12 +4,12 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, root, run, target_bin
+from common import dome, root, run, target_bin
 
 
 def main():
     repo = root()
-    bazel(["build", "//daemon:yudaemond"])
+    dome(["build", "--release", "//daemon:yudaemond"])
     daemon = target_bin("daemon", "yudaemond")
     for manifest in sorted((repo / "plugins").glob("*/plugin.toml")):
         plugin_id = manifest.parent.name

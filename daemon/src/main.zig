@@ -1,5 +1,8 @@
 const std = @import("std");
 const hubmod = @import("core/hub.zig");
+const version = @import("version");
+
+pub const std_options: std.Options = .{ .signal_stack_size = null };
 const catalog = @import("core/catalog.zig");
 const ipc = @import("core/ipc.zig");
 const proc = @import("lib/sys/proc.zig");
@@ -53,6 +56,7 @@ const tiles = @import("providers/wallpaper/tiles.zig");
 const terminal = @import("engines/terminal/engine.zig");
 const lupa = @import("providers/lupa/lupa.zig");
 const schedule = @import("services/schedule.zig");
+const loopmod = @import("services/loop.zig");
 const pathsmod = @import("lib/sys/paths.zig");
 const actions = @import("providers/system/actions.zig");
 const host_input = @import("providers/system/input.zig");
@@ -71,7 +75,7 @@ const vsock = @import("providers/vms/vsock.zig");
 const environ = @import("lib/sys/environ.zig");
 const exec = @import("lib/sys/exec.zig");
 
-pub const allocator = std.heap.smp_allocator;
+pub const allocator = std.heap.c_allocator;
 
 const Context = struct {
 	allocator: std.mem.Allocator,
@@ -97,11 +101,13 @@ const Context = struct {
 
 fn dismissThunk(ctx: *anyopaque, id: []const u8) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.hub.noteWork();
 	context.opencode.dismiss(id);
 }
 
 fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.hub.noteWork();
 
 	if (json.field(value, "wallpaper")) |wp_cmd| {
 		catalog.dispatchCommand(wallpaper.Control, &context.control, wallpaper.Control.commands, wp_cmd);
@@ -117,6 +123,7 @@ fn commandThunk(ctx: *anyopaque, value: json.Value) void {
 
 fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, alloc: std.mem.Allocator) anyerror![]u8 {
 	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.hub.noteWork();
 
 	if (std.mem.eql(u8, target, "state") or std.mem.eql(u8, target, "ui")) return context.hub.syncSnapshot(alloc);
 	if (std.mem.eql(u8, target, "wallpaper") and catalog.hasCall(wallpaper.Control.calls, method)) return catalog.dispatchCall(wallpaper.Control, &context.control, wallpaper.Control.calls, method, args, alloc);
@@ -338,7 +345,14 @@ fn networkOnline(ctx: *anyopaque) bool {
 	return net.online();
 }
 
+fn idleThunk(ctx: *anyopaque) void {
+	const source: *launcher.Launcher = @ptrCast(@alignCast(ctx));
+	source.dropFileCaches();
+}
+
 fn refreshThunk(ctx: *anyopaque) void {
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.hub.noteWork();
 	const thread = std.Thread.spawn(.{}, refreshAll, .{ctx}) catch return;
 	thread.detach();
 }
@@ -477,6 +491,14 @@ pub fn main() !void {
 
 	const command = if (args.len > 1) args[1] else if (cli.json_out) "state" else "run";
 
+	if (std.mem.eql(u8, command, "--version")) {
+		var out: [128]u8 = undefined;
+		var writer = std.Io.File.stdout().writer(io, &out);
+		try writer.interface.print("yudaemond {s}\n", .{version.value});
+		try writer.interface.flush();
+		return;
+	}
+
 	for (verbs) |verb| {
 		if (std.mem.eql(u8, command, verb.name)) return verb.run(io, args);
 	}
@@ -508,11 +530,20 @@ fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
 	sleep.forever();
 }
 
-fn beat(hub: *hubmod.Hub) void {
-	while (true) {
-		sleep.ms(15_000);
-		hub.publish();
+const Beat = struct {
+	hub: *hubmod.Hub,
+
+	fn step(self: *Beat) loopmod.Next {
+		self.hub.publish();
+		_ = self.hub.trimIfIdle();
+		return .ok;
 	}
+};
+
+fn beat(hub: *hubmod.Hub) void {
+	var loop: loopmod.Loop = .{ .interval_ms = 15_000 };
+	var runner: Beat = .{ .hub = hub };
+	loop.run(Beat, &runner, Beat.step);
 }
 
 fn run(io: std.Io) !void {
@@ -637,12 +668,10 @@ fn run(io: std.Io) !void {
 	const bar_provider = try bar.Bar.create(allocator, io, hub);
 	try hub.add(bar_provider.provider());
 
-
 	const windows_provider = try windows.Windows.create(allocator, io, hub);
 	windows_provider.icons = icon_resolver;
 	apps_provider.onLaunch(.{ .ctx = windows_provider, .run = launcherLaunch });
 	try hub.add(windows_provider.provider());
-
 
 	const claude_provider = try claude.Claude.create(allocator, io, client);
 	const subscriptions_provider = try subscriptions.Subscriptions.create(allocator, io, hub, opencode_provider, codex_provider, claude_provider);
@@ -654,6 +683,7 @@ fn run(io: std.Io) !void {
 
 	const launcher_provider = try launcher.Launcher.create(allocator, io, hub);
 	try hub.add(launcher_provider.provider());
+	hub.idle = .{ .ctx = launcher_provider, .run = idleThunk };
 
 	const media_provider = try media.Media.create(allocator, io, hub);
 	media_provider.http = client;
@@ -669,7 +699,6 @@ fn run(io: std.Io) !void {
 
 	const disk_provider = try disk.Disk.create(allocator, io, hub);
 	try hub.add(disk_provider.provider());
-
 
 	const context = try allocator.create(Context);
 	context.* = .{
@@ -816,6 +845,7 @@ fn run(io: std.Io) !void {
 	try remote_provider.start();
 
 	hub.publish();
+	hub.noteWork();
 
 	const heartbeat = try std.Thread.spawn(.{}, beat, .{hub});
 	heartbeat.detach();

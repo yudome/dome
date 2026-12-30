@@ -39,7 +39,7 @@ fn finished(cx: &Ctx) -> Result<()> {
 fn listing(text: &str) -> bool { let t = text.trim_start_matches(['"', ' ']); t.starts_with("win w") && t.contains(" frame ") }
 
 impl Tool for Say {
-    const NAME: &'static str = dome_agent::SAY;
+    const NAME: &'static str = dome_core::agent::SAY;
     const DESC: &'static str = "Answer, or tell what was not done; about says which. Ends it.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {
@@ -58,7 +58,7 @@ register!(Say);
 pub struct Finish {}
 
 impl Tool for Finish {
-    const NAME: &'static str = dome_agent::FINISH;
+    const NAME: &'static str = dome_core::agent::FINISH;
     const DESC: &'static str = "All is done.";
     fn reads(&self) -> bool { true }
     async fn run(self, cx: Ctx) -> Result<Out> {

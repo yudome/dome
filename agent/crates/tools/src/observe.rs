@@ -1,6 +1,6 @@
 use dome_core::{Act, Ctx, Element, Event, Out, Rect, Result, State, Tool, View, Window, register};
 use crate::ids::{find, front, short};
-use dome_agent::Next;
+use dome_core::agent::Next;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Mutex, time::{Duration, Instant}};
@@ -40,7 +40,7 @@ pub async fn named(cx: &Ctx, text: &str) -> Option<String> {
     match all.iter().filter(|w| BROWSERS.iter().any(|b| w.class.to_lowercase().contains(b))).collect::<Vec<_>>()[..] { [w] => Some(short(&w.id)), _ => None }
 }
 
-pub const QUICK: dome_agent::Quick = dome_agent::Quick { sys: "You click for the user. Say what to click next.", lead: "Next I click the one labelled \"", scene, pick, text: "Next I type the text \"", typing, write };
+pub const QUICK: dome_core::agent::Quick = dome_core::agent::Quick { sys: "You click for the user. Say what to click next.", lead: "Next I click the one labelled \"", scene, pick, text: "Next I type the text \"", typing, write };
 
 fn typing(cx: &Ctx) -> bool { cx.log.lock().unwrap().did.last().is_some_and(|d| d.starts_with("clicked the field ")) }
 
@@ -711,7 +711,7 @@ pub mod tests {
         let no = Ctx { s: Arc::new(s), ..yes.clone() };
         for (tool, args) in [("mouse", json!({"do":"click","id":1})), ("mouse", json!({"do":"click","x":4,"y":4})), ("mouse", json!({"do":"drag","id":2,"to_id":1})), ("keyboard", json!({"keys":["shift+Delete"]})), ("keyboard", json!({"keys":["Return"]})), ("type", json!({"text":"x","enter":true}))] {
             say(&no, "observe", json!({})).await.unwrap();
-            assert_eq!(say(&no, tool, args.clone()).await.unwrap_err().to_string(), dome_agent::DENIED, "{tool} {args}");
+            assert_eq!(say(&no, tool, args.clone()).await.unwrap_err().to_string(), dome_core::agent::DENIED, "{tool} {args}");
         }
         assert!(f.acts.lock().unwrap().is_empty());
         assert_eq!(asked.1.lock().unwrap()[0], "Press \"Delete\" in Home?");
@@ -896,7 +896,7 @@ pub mod tests {
         let no = Ctx { s: Arc::new(s), cwd: yes.cwd, from: yes.from, since: yes.since, task: yes.task, private: false, log: Default::default() };
         say(&no, "observe", json!({})).await.unwrap();
         aged(&f.win, RECENT);
-        assert_eq!(say(&no, "keyboard", json!({"keys":["Return"]})).await.unwrap_err().to_string(), dome_agent::DENIED);
+        assert_eq!(say(&no, "keyboard", json!({"keys":["Return"]})).await.unwrap_err().to_string(), dome_core::agent::DENIED);
         assert!(f.acts.lock().unwrap().is_empty());
     }
 
@@ -925,7 +925,7 @@ pub mod tests {
         s.confirm = Arc::new(Yes(false, Mutex::new(vec![])));
         let no = Ctx { s: Arc::new(s), cwd: yes.cwd, from: yes.from, since: yes.since, task: yes.task, private: false, log: Default::default() };
         say(&no, "observe", json!({})).await.unwrap();
-        assert_eq!(say(&no, "keyboard", json!({"keys":["Down","Return"]})).await.unwrap_err().to_string(), dome_agent::DENIED);
+        assert_eq!(say(&no, "keyboard", json!({"keys":["Down","Return"]})).await.unwrap_err().to_string(), dome_core::agent::DENIED);
         assert_eq!(*f.acts.lock().unwrap(), [json!({"do":"key","keys":"Down","hold":0})]);
     }
 }

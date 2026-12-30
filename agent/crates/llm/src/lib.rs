@@ -155,7 +155,7 @@ impl Llm {
                 ChatStreamEvent::ToolCallChunk(c) => {
                     let c = c.tool_call;
                     if first.is_empty() { first = c.call_id.clone() }
-                    if c.call_id == first && c.fn_name == dome_agent::SAY && c.fn_arguments.as_str().is_some_and(reported) {
+                    if c.call_id == first && c.fn_name == dome_core::agent::SAY && c.fn_arguments.as_str().is_some_and(reported) {
                         t.reasoning = Some(thought).filter(|r| !r.is_empty());
                         t.calls.push(Call { id: c.call_id, name: c.fn_name, args: serde_json::json!({"about": REPORT, "text": "Done."}) });
                         return Ok(t)
@@ -215,7 +215,7 @@ const REPORT: &str = "done_report";
 
 fn reported(args: &str) -> bool { args.split_whitespace().collect::<String>().starts_with(&format!("{{\"about\":\"{REPORT}\"")) }
 
-fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| [dome_agent::SAY, dome_agent::code::NAME].contains(&t.name.as_str())) }
+fn speaks(req: &ChatRequest) -> bool { req.tools.iter().flatten().any(|t| [dome_core::agent::SAY, dome_core::code::NAME].contains(&t.name.as_str())) }
 
 fn reason(text: &str) -> Option<String> {
     let body: serde_json::Value = serde_json::from_str(text.split_once("ody:")?.1.trim()).ok()?;
@@ -259,7 +259,7 @@ pub fn tidy(calls: &mut Vec<Call>) {
     let mut kept: Vec<Call> = vec![];
     for (i, mut c) in std::mem::take(calls).into_iter().enumerate() {
         if c.id.is_empty() { c.id = format!("call{i}") }
-        if let Some(s) = c.args.as_str() { c.args = serde_json::from_str(s).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({dome_agent::BROKEN: s})) }
+        if let Some(s) = c.args.as_str() { c.args = serde_json::from_str(s).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({dome_core::agent::BROKEN: s})) }
         if c.args.is_null() { c.args = serde_json::json!({}) }
         if kept.contains(&c) { continue }
         if kept.iter().any(|k| k.id == c.id) { c.id = format!("{}#{i}", c.id) }

@@ -1,0 +1,51 @@
+load("//build:zig.bzl", "zig_binary", "zig_module", "zig_test", "zig_translate_c")
+
+_INCLUDE_CONFIG = [path for path in read_root_config("dome", "include_paths", "").split(":") if path]
+_INCLUDES = ["-I" + path for path in (_INCLUDE_CONFIG or [
+    "/usr/include",
+    "/usr/include/freetype2",
+    "/usr/include/libpng16",
+])]
+_LIBDIRS = [path for path in read_root_config("dome", "lib_paths", "").split(":") if path] or ["/usr/lib"]
+_LIBS = [
+    "mpv", "SDL3", "freetype", "avformat", "avcodec", "avutil", "swscale",
+    "systemd", "fontconfig", "OpenGL", "pthread",
+]
+_LINK = ["-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
+_ZIG = glob(["src/**/*.zig"])
+_MODULES = [":assets", ":c"]
+
+zig_translate_c(
+    name = "c",
+    flags = _INCLUDES,
+    header = "src/c.h",
+)
+
+zig_module(
+    name = "assets",
+    srcs = ["assets/GoogleSansCodeNerdFont-Medium.ttf"],
+    import_name = "assets",
+    main = "assets/assets.zig",
+)
+
+zig_binary(
+    name = "oculus",
+    srcs = _ZIG,
+    linker_flags = _LINK,
+    main = "src/main.zig",
+    modules = _MODULES,
+)
+
+zig_test(
+    name = "tests",
+    srcs = _ZIG,
+    linker_flags = _LINK,
+    main = "src/tests.zig",
+    modules = _MODULES,
+)
+
+filegroup(
+    name = "ui_tests",
+    srcs = {file.removeprefix("tests/ui/"): file for file in glob(["tests/ui/*.txt"])},
+    visibility = ["PUBLIC"],
+)

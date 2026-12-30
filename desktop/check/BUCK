@@ -1,0 +1,66 @@
+load("//build:rust.bzl", "dome_rust")
+
+_SEEDED = ["seeded-askew", "seeded-blame", "seeded-busy", "seeded-calm", "seeded-heavy", "seeded-slow"]
+_KIT = ["//desktop/kit:kit", "//desktop/run:run"]
+
+dome_rust(
+    name = "check",
+    exclude = ["src/main.rs"],
+)
+
+dome_rust(
+    name = "gate",
+    kind = "binary",
+    exclude = ["src/lib.rs"],
+    deps = [":check"],
+)
+
+[
+    dome_rust(
+        name = name,
+        kind = "binary",
+        root = "examples/" + name + ".rs",
+        srcs = ["examples/" + name + ".rs"],
+        deps = [":check", "//desktop/kit:kit_blame", "//desktop/run:run_blame"],
+        dev = True,
+        without = _KIT,
+    )
+    for name in _SEEDED
+]
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+    exclude = ["src/main.rs"],
+)
+
+filegroup(
+    name = "seeded",
+    srcs = {name: ":" + name for name in _SEEDED},
+)
+
+filegroup(
+    name = "seeded_data",
+    srcs = glob(["tests/seeded/**"]),
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
+dome_rust(
+    name = "gate_test",
+    kind = "test",
+    root = "tests/gate.rs",
+    srcs = glob(["tests/**"]),
+    deps = [":check"],
+    dev = True,
+    run_env = {
+        "DOME_EXAMPLES": "$(location :seeded)",
+        "DOME_SEEDED": "$(location :seeded_data)",
+    },
+)

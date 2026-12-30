@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
@@ -9,7 +10,6 @@ const sock = @import("../../lib/sys/sock.zig");
 const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const watch = @import("../../lib/sys/watch.zig");
-const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const Hook = @import("../../services/settings.zig").Hook;
 const colormod = @import("../../lib/text/color.zig");
@@ -743,7 +743,7 @@ fn hostInk(root: json.Value) ?[]const u8 {
 	var it = inks.object.iterator();
 	while (it.next()) |entry| names.appendBounded(entry.key_ptr.*) catch break;
 	if (names.items.len == 0) return null;
-	sort.stable([]const u8, names.items, {}, lessThan);
+	sortmod.stable([]const u8, names.items, {}, lessThan);
 	const colour = json.text(inks.object.get(names.items[0]).?);
 	if (std.mem.eql(u8, colour, black_ink)) return black_ink;
 	if (std.mem.eql(u8, colour, white_ink)) return white_ink;
@@ -858,7 +858,7 @@ fn writeInks(writer: *Writer, allocator: Allocator, inks: *const std.StringHashM
 	var it = inks.iterator();
 	while (it.next()) |entry| try keys.append(allocator, entry.key_ptr.*);
 
-	sort.stable([]const u8, keys.items, {}, lessThan);
+	sortmod.stable([]const u8, keys.items, {}, lessThan);
 
 	try writer.writeAll("\"inks\":{");
 	for (keys.items, 0..) |key, index| {

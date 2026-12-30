@@ -1,7 +1,11 @@
+pub mod agent;
+pub mod code;
+pub mod more;
 pub mod fault;
 pub mod front;
 pub mod tool;
 
+pub use agent::{Agent, DENIED, Done, compact};
 pub use fault::{Fault, Kind};
 pub use tool::{DynTool, Each, Reg, Run, Spec, Tool, registry, stat};
 pub use {inventory, schemars, serde_json};
@@ -184,7 +188,7 @@ impl Park {
     pub fn now(&self) { self.on.all() }
     pub fn is_on(&self) -> bool { self.on.now() > 0 }
     pub async fn asked(&self) { self.on.after(0).await }
-    pub fn unasked(&self) -> bool { self.cut.swap(false, std::sync::atomic::Ordering::SeqCst) }
+    pub(crate) fn unasked(&self) -> bool { self.cut.swap(false, std::sync::atomic::Ordering::SeqCst) }
 }
 
 pub struct Shared {

@@ -121,7 +121,7 @@ async fn repeated_and_broken_calls_do_not_reach_a_tool() {
     let t = go(cfg(&url)).await.unwrap();
     assert_eq!(t.calls.len(), 2, "{:?}", t.calls);
     assert_eq!(t.calls[0].args, json!({"target":"a"}));
-    assert!(t.calls[1].args.get(dome_agent::BROKEN).is_some());
+    assert!(t.calls[1].args.get(agent::BROKEN).is_some());
 }
 
 #[tokio::test]
@@ -288,7 +288,7 @@ async fn with_say_every_answer_is_a_tool_call() {
     let (url, seen) = mock(vec![said("a"), said("b")]).await;
     let spec = |name: &str| Spec { name: name.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
     let m = Llm::new(cfg(&url)).unwrap();
-    m.turn("s", &hist(), &[spec("open"), spec(dome_agent::SAY)], &|_| {}).await.unwrap();
+    m.turn("s", &hist(), &[spec("open"), spec(agent::SAY)], &|_| {}).await.unwrap();
     m.turn("s", &hist(), &[spec("open")], &|_| {}).await.unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!((&seen[0]["tool_choice"], seen[1].get("tool_choice")), (&json!("required"), None));
@@ -312,7 +312,7 @@ async fn a_success_report_is_not_waited_for_unless_something_else_was_called() {
 #[tokio::test]
 async fn a_provider_that_refuses_a_forced_call_is_asked_without_it_from_then_on() {
     let (url, seen) = mock(vec![Say::Http(400, ""), said("a"), said("b")]).await;
-    let say = [Spec { name: dome_agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) }];
+    let say = [Spec { name: agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) }];
     let m = Llm::new(Config { reasoning: Some("low".into()), ..cfg(&url) }).unwrap();
     for _ in 0..2 { m.turn("s", &hist(), &say, &|_| {}).await.unwrap(); }
     let seen = seen.lock().unwrap();
@@ -322,7 +322,7 @@ async fn a_provider_that_refuses_a_forced_call_is_asked_without_it_from_then_on(
 #[tokio::test]
 async fn thinking_can_be_off_and_tools_still_forced() {
     let (url, seen) = mock(vec![said("a")]).await;
-    let say = Spec { name: dome_agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
+    let say = Spec { name: agent::SAY.into(), desc: String::new(), schema: json!({"type":"object","properties":{}}) };
     Llm::new(Config { reasoning: Some("none".into()), ..cfg(&url) }).unwrap().turn("s", &hist(), &[say], &|_| {}).await.unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!((&seen[0]["tool_choice"], &seen[0]["reasoning_effort"]), (&json!("required"), &json!("none")));

@@ -1,6 +1,5 @@
 use crate::daemon::{Done, perform};
-use dome_agent::DENIED;
-use dome_core::{Ctx, DynTool, Out, Result, Run, Spec, Tier, clip};
+use dome_core::{agent::DENIED, Ctx, DynTool, Out, Result, Run, Spec, Tier, clip};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::Arc};

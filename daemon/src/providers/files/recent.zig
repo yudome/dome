@@ -145,7 +145,7 @@ pub const Recent = struct {
 	}
 
 	fn loop(self: *Recent) void {
-		var buffer: [16 * 1024]u8 align(@alignOf(linux.inotify_event)) = undefined;
+		var buffer: [4 * 1024]u8 align(@alignOf(linux.inotify_event)) = undefined;
 		while (true) {
 			const read = linux.read(self.fd, &buffer, buffer.len);
 			if (linux.errno(read) == .INTR) continue;

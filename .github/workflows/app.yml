@@ -1,0 +1,51 @@
+name: app
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Run label
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: false
+        type: string
+        default: ""
+      commit:
+        required: false
+        type: string
+        default: ""
+run-name: Dome.app ${{ inputs.id || inputs.version || github.run_number }}
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - name: Install Nix
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - name: test
+        env:
+          DOME_DAEMON_IDLE_TIMEOUT: "3600"
+        run: nix run .#test -- //app/...
+      - name: build
+        env:
+          VERSION: ${{ inputs.version }}
+          DOME_DAEMON_IDLE_TIMEOUT: "3600"
+        run: |
+          if [ -n "$VERSION" ]; then
+            nix run .#build -- --release -c "dome.version=$VERSION" dome-app
+          else
+            nix run .#build -- --release dome-app
+          fi
+          ditto -c -k --keepParent target/bin/app/Dome.app Dome.app.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dome-app
+          path: Dome.app.zip

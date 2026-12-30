@@ -1,0 +1,85 @@
+load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+load("@prelude//toolchains:python.bzl", "system_python_toolchain")
+load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":defs.bzl", "dome_cxx_toolchain", "dome_python_bootstrap_toolchain", "dome_rust_toolchain", "dome_zig_toolchain")
+
+_MAC = host_info().os.is_macos
+_ARCH = "aarch64" if host_info().arch.is_aarch64 else "x86_64"
+_NIX = read_root_config("dome", "nix", "") == "1"
+
+_CC = read_root_config("dome", "cc", "/usr/bin/clang" if _MAC else "/usr/bin/gcc")
+_CXX = read_root_config("dome", "cxx", "/usr/bin/clang++" if _MAC else "/usr/bin/g++")
+_AR = read_root_config("dome", "ar", "/usr/bin/ar")
+_NM = read_root_config("dome", "nm", "/usr/bin/nm")
+_OBJCOPY = read_root_config("dome", "objcopy", "/usr/bin/objcopy")
+_OBJDUMP = read_root_config("dome", "objdump", "/usr/bin/objdump")
+_RANLIB = read_root_config("dome", "ranlib", "/usr/bin/ranlib")
+_STRIP = read_root_config("dome", "strip", "/usr/bin/strip")
+_ENV = read_root_config("dome", "env", "/usr/bin/env")
+_SHELL = read_root_config("dome", "sh", "/bin/sh")
+_PYTHON = read_root_config("dome", "python", "python3")
+_ZIG_TARGET = read_root_config("dome", "zig_target", _ARCH + "-linux-gnu.2.44")
+_LINK_FLAGS = [] if _MAC else (["-Wl,-z,relro,-z,now"] if _NIX else ["-fuse-ld=lld", "-B/usr/bin", "-Wl,-z,relro,-z,now"])
+
+system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])
+system_python_toolchain(name = "python", visibility = ["PUBLIC"])
+dome_python_bootstrap_toolchain(
+    name = "python_bootstrap",
+    shell = _SHELL,
+    python = _PYTHON,
+    visibility = ["PUBLIC"],
+)
+remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
+noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
+
+dome_cxx_toolchain(
+    name = "cxx",
+    cc = _CC,
+    cxx = _CXX,
+    ar = _AR,
+    nm = _NM,
+    objcopy = _OBJCOPY,
+    objdump = _OBJDUMP,
+    ranlib = _RANLIB,
+    strip = _STRIP,
+    env = _ENV,
+    flags = select({
+        "DEFAULT": ["-g0"],
+        "root//build/platforms:is-release": ["-g0", "-O2", "-DNDEBUG"],
+    }),
+    link_flags = _LINK_FLAGS + select({
+        "DEFAULT": [],
+        "root//build/platforms:is-release": ["-s"],
+    }),
+    mac = _MAC,
+    system = read_root_config("dome", "system", "unknown"),
+    visibility = ["PUBLIC"],
+)
+
+dome_rust_toolchain(
+    name = "rust",
+    home = read_root_config("dome", "rust", "/usr"),
+    shell = _SHELL,
+    rustc_flags = select({
+        "DEFAULT": ["-Copt-level=0", "-Cdebuginfo=0", "-Cembed-bitcode=no"],
+        "root//build/platforms:is-release": ["-Copt-level=3", "-Cdebuginfo=0", "-Cstrip=symbols", "-Cembed-bitcode=no"],
+    }),
+    state = select({
+        "DEFAULT": read_root_config("dome", "rust_state", ""),
+        "root//build/platforms:is-release": read_root_config("dome", "rust_state", "") if _MAC else "",
+    }),
+    triple = _ARCH + ("-apple-darwin" if _MAC else "-unknown-linux-gnu"),
+    visibility = ["PUBLIC"],
+)
+
+dome_zig_toolchain(
+    name = "zig",
+    cache = read_root_config("dome", "zig_cache", "/tmp/dome-zig-cache"),
+    flags = ["-fno-single-threaded"] + ([] if _MAC else ["-lc", "-fno-unwind-tables", "-target", _ZIG_TARGET]) + select({
+        "DEFAULT": ["-ODebug"],
+        "root//build/platforms:is-release": ["-OReleaseSafe", "-fstrip"],
+    }),
+    home = read_root_config("dome", "zig", "/usr/bin"),
+    visibility = ["PUBLIC"],
+)

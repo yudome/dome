@@ -5,14 +5,13 @@ edition = "2024"
 license = "MIT"
 workspace = "../desktop"
 
+[features]
+devtools = ["rune/devtools"]
+
 [dependencies]
-rune = { workspace = true, features = [
-    "a11y-tree", "animated", "app-drag", "css-grid", "devtools", "hunspell", "icons", "kde-blur",
-    "macos-media", "macos-standard-menus", "metal-backend", "metal-wgsl-compiler", "spellcheck",
-    "svg", "terminal-grid", "text-full", "text-selection", "uber-shaders",
-    "wayland-csd-frame", "wayland-csd-title", "x11"] }
-rune-audio = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
-rune-notify = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668" }
+rune = { workspace = true, features = ["animated", "hunspell", "kde-blur", "macos-media", "macos-standard-menus", "pdf-preview", "spellcheck", "wayland-csd-frame", "wayland-csd-title", "x11"] }
+rune-audio = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
+rune-notify = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
 kit = { path = "../desktop/kit" }
 dome-core = { path = "../agent/crates/core" }
 dome-remote = { path = "../agent/crates/remote" }

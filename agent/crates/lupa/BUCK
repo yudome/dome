@@ -1,0 +1,20 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(
+    name = "lupa",
+    exclude = ["src/main.rs"],
+)
+
+dome_rust(
+    name = "lupa-bin",
+    kind = "binary",
+    deps = [":lupa"],
+    exclude = ["src/lib.rs"],
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+    exclude = ["src/main.rs"],
+)

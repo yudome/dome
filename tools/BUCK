@@ -1,0 +1,61 @@
+load("//build:test.bzl", "script_test")
+load("//build:zig.bzl", "zig_binary", "zig_test")
+
+_TESTS = {
+    "build_helpers_test": {
+        "build/" + name: "//build:" + name
+        for name in ["fast_deps.py", "fast_filter.py", "rustc.py", "rustc_action.py"]
+    } | {"prelude/rustc_action.py": "prelude//rust/tools:rustc_action"},
+    "desktop_gate_test": {
+        "desktop/check/gate": "//desktop/check:gate",
+        "pkg/check": "//desktop/check:files",
+        "pkg/examples": "//desktop/examples:files",
+        "pkg/kit": "//desktop/kit:files",
+        "pkg/kit-macro": "//desktop/kit/macro:files",
+        "pkg/kit-theme": "//desktop/kit/theme:files",
+        "pkg/run": "//desktop/run:files",
+        "pkg/shell": "//desktop/shell:files",
+        "pkg/source": "//desktop/source:files",
+        "pkg/starter": "//desktop/starter:files",
+        "pkg-allowed.toml": "//desktop:allowed.toml",
+    },
+    "hypr_check": {
+        "hypr": "//:hypr",
+        "tests/hypr/versions.lua": "//:versions.lua",
+    },
+    "icons_test": {"assets": "//assets:icons"},
+    "launcher_test": {},
+    "oculus_ui_test": {
+        "apps/oculus/oculus": "//apps/oculus:oculus",
+        "apps/oculus/tests/ui": "//apps/oculus:ui_tests",
+    },
+    "plugin_check": {
+        "daemon/yudaemond": "//daemon:yudaemond",
+        "settings": "//:settings",
+        "templates": "//:templates",
+        "plugins": "//:plugins",
+    },
+}
+
+[
+    script_test(
+        name = name,
+        srcs = glob(["*.py", "launcher/*.py"]),
+        files = files,
+        script = "check_plugins.py" if name == "plugin_check" else name + ".py",
+        visibility = ["PUBLIC"],
+    )
+    for name, files in _TESTS.items()
+]
+
+zig_binary(
+    name = "cache-verify",
+    srcs = ["cache_verify.zig"],
+    main = "cache_verify.zig",
+)
+
+zig_test(
+    name = "cache-verify-test",
+    srcs = ["cache_verify.zig"],
+    main = "cache_verify.zig",
+)

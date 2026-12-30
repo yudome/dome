@@ -1,6 +1,5 @@
 use crate::observe;
-use dome_agent::DENIED;
-use dome_core::{Choice, Ctx, Out, Query, Rect, Result, Tool, register};
+use dome_core::{Choice, Ctx, Out, Query, Rect, Result, Tool, agent::DENIED, register};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -143,7 +142,7 @@ mod tests {
         let mut c = cx("cut");
         let s = &c.s;
         c.s = Arc::new(dome_core::Shared { mem: s.mem.clone(), events: s.events.clone(), confirm: Arc::new(Silent), screen: None, input: None, state_dir: s.state_dir.clone(), stop: Default::default(), park: Default::default() });
-        let a = dome_agent::Agent::new(Arc::new(dome_agent::Scripted(Mutex::new(vec![]))), dome_core::registry(), "");
+        let a = dome_core::Agent::new(Arc::new(dome_core::agent::Scripted(Mutex::new(vec![]))), dome_core::registry(), "");
         let shared = c.s.clone();
         tokio::spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(30)).await; shared.park.now() });
         for tool in ["choose", "ask"] {

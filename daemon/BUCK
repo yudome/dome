@@ -1,0 +1,160 @@
+load("//build:fetch.bzl", "dome_file")
+load("//build:rules.bzl", "wayland_protocol")
+load("//build:zig.bzl", "zig_binary", "zig_test", "zig_version")
+
+_SYSTEM = "DOME_SYSTEM=" + read_config("dome", "system", "unknown")
+_RAW = "https://gitlab.freedesktop.org/wlroots/"
+_SHARE_CONFIG = read_root_config("dome", "wayland_protocols", "/usr/share/wayland-protocols")
+_SHARE = _SHARE_CONFIG + ("" if _SHARE_CONFIG[-1:] == "/" else "/")
+_SCANNER = read_root_config("dome", "wayland_scanner", "/usr/bin/wayland-scanner")
+_INCLUDE_CONFIG = [path for path in read_root_config("dome", "include_paths", "").split(":") if path]
+_INCLUDES = _INCLUDE_CONFIG or [
+    "/usr/include/polkit-1",
+    "/usr/include/glib-2.0",
+    "/usr/include/gio-unix-2.0",
+    "/usr/lib/glib-2.0/include",
+    "/usr/include/pipewire-0.3",
+    "/usr/include/spa-0.2",
+    "/usr/include/freetype2",
+]
+_LIBDIRS = [path for path in read_root_config("dome", "lib_paths", "").split(":") if path] or ["/usr/lib"]
+
+_FETCHED = {
+    "virtual-keyboard-unstable-v1": (_RAW + "wlroots/-/raw/0.18.2/protocol/virtual-keyboard-unstable-v1.xml", "7ad7870003ecd592cae47dc19d277a609b7f18fd7b7be012623cf3225a7294f5"),
+    "wlr-layer-shell-unstable-v1": (_RAW + "wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-layer-shell-unstable-v1.xml", "87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8"),
+    "wlr-virtual-pointer-unstable-v1": (_RAW + "wlr-protocols/-/raw/a741f0ac5d655338a5100fc34bc8cec87d237346/unstable/wlr-virtual-pointer-unstable-v1.xml", "3ff6d540be0bc5228195bf072bde42117ea17945a5c2061add5d3cf97d6bb524"),
+}
+
+_WAYLAND = {name: "$(location :{}.xml)".format(name) for name in _FETCHED} | {
+    "cursor-shape-v1": _SHARE + "staging/cursor-shape/cursor-shape-v1.xml",
+    "ext-foreign-toplevel-list-v1": _SHARE + "staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml",
+    "ext-idle-notify-v1": _SHARE + "staging/ext-idle-notify/ext-idle-notify-v1.xml",
+    "ext-image-capture-source-v1": _SHARE + "staging/ext-image-capture-source/ext-image-capture-source-v1.xml",
+    "ext-image-copy-capture-v1": _SHARE + "staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml",
+    "fractional-scale-v1": _SHARE + "staging/fractional-scale/fractional-scale-v1.xml",
+    "tablet-unstable-v2": _SHARE + "unstable/tablet/tablet-unstable-v2.xml",
+    "viewporter": _SHARE + "stable/viewporter/viewporter.xml",
+    "xdg-shell": _SHARE + "stable/xdg-shell/xdg-shell.xml",
+}
+
+[
+    dome_file(
+        name = name + ".xml",
+        sha256 = sha256,
+        urls = [url],
+    )
+    for name, (url, sha256) in _FETCHED.items()
+]
+
+dome_file(
+    name = "wuffs-v0.4.c",
+    sha256 = "458066457347bd6d9bc3c906aa8292bea4488577727569ddd9436fdd89d5f04d",
+    urls = ["https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.12/release/c/wuffs-v0.4.c"],
+)
+
+[
+    wayland_protocol(
+        name = name + suffix,
+        scanner = _SCANNER,
+        mode = mode,
+        xml = ":" + name + ".xml" if name in _FETCHED else None,
+        path = "" if name in _FETCHED else xml,
+        out = name + suffix,
+    )
+    for name, xml in _WAYLAND.items()
+    for suffix, mode in {
+        "-client-protocol.h": "client-header",
+        "-protocol.c": "private-code",
+    }.items()
+]
+
+export_file(
+    name = "catalog_fixture",
+    src = "src/core/fixtures/catalog.json",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "src/c/clockshim.c",
+    visibility = ["PUBLIC"],
+)
+
+_LIBS = [
+    "c", "m", "systemd", "polkit-gobject-1", "gio-2.0", "gobject-2.0", "glib-2.0",
+    "wayland-client", "wayland-egl", "EGL", "GLESv2", "turbojpeg", "webp",
+    "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
+    "ghostty-vt", "freetype", "xkbcommon",
+]
+_LINK = ["-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
+_ZIG = glob(["src/**/*.zig"]) + ["src/core/fixtures/catalog.json"]
+_ZIG_LIB = glob(["src/lib/**/*.zig"])
+_MODE = select({
+    "DEFAULT": ["-fno-llvm"],
+    "//build/platforms:is-release": [],
+})
+
+cxx_library(
+    name = "daemon_c",
+    srcs = glob(["src/c/*.c"], exclude = ["src/c/clockshim.c"]) + [":{}-protocol.c".format(name) for name in _WAYLAND],
+    compiler_flags = ["-std=gnu11"] + ["-isystem" + path for path in _INCLUDES],
+    header_namespace = "",
+    headers = {file.removeprefix("src/c/"): file for file in glob(["src/c/*.h"])} |
+              {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND} |
+              {"wuffs-v0.4.c": ":wuffs-v0.4.c"},
+    link_whole = True,
+    preferred_linkage = "static",
+    visibility = ["PUBLIC"],
+)
+
+zig_version(
+    name = "version",
+    version = read_config("dome", "version", "dev"),
+)
+
+[
+    zig_binary(
+        name = name,
+        srcs = _ZIG,
+        modules = [":version"],
+        deps = [":daemon_c"],
+        flags = flags,
+        linker_flags = _LINK,
+        main = main,
+    )
+    for name, main, flags in [
+        ("yudaemond", "src/main.zig", _MODE),
+        ("yudaemond-sim", "src/main.zig", ["-fno-llvm"]),
+        ("yudaemond-headless", "src/headless.zig", _MODE),
+    ]
+]
+
+[
+    zig_binary(
+        name = name,
+        srcs = _ZIG_LIB + [main],
+        flags = ["-fno-llvm"],
+        main = main,
+    )
+    for name, main in {
+        "build-index": "src/build_index.zig",
+        "theme-cover": "src/theme_cover.zig",
+    }.items()
+]
+
+zig_test(
+    name = "daemon-tests",
+    srcs = _ZIG,
+    deps = [":daemon_c"],
+    env = {
+        "DOTFILES_REPO": ".",
+        "YUDAE_LAUNCHER_INDEX": "assets/launcher-index.bin.gz",
+    },
+    files = {
+        "assets/launcher-index.bin.gz": "//assets:launcher-index",
+        "lib/yudae/yudae-clock.so": "//lib/yudae:yudae-clock.so",
+        "templates": "//:templates",
+    },
+    flags = ["-fno-llvm"],
+    linker_flags = _LINK,
+    main = "src/tests.zig",
+)

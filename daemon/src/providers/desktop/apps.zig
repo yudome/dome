@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const proc = @import("../../lib/sys/proc.zig");
@@ -8,7 +9,6 @@ const execmod = @import("../../lib/sys/exec.zig");
 const json = @import("../../lib/text/json.zig");
 const rank = @import("../../lib/text/rank.zig");
 const catalogue = @import("../launcher/catalogue.zig");
-const sort = @import("../../lib/sort.zig");
 
 const entrymod = @import("../../lib/desktop/entry.zig");
 const trashmod = @import("../../lib/fs/trash.zig");
@@ -682,7 +682,7 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 	var ids: [2][]const u8 = undefined;
 	for (out.items, 0..) |entry, index| ids[index] = entry.id;
 
-	sort.stable([]const u8, &ids, {}, struct {
+	sortmod.stable([]const u8, &ids, {}, struct {
 		fn less(_: void, a: []const u8, b: []const u8) bool {
 			return std.mem.lessThan(u8, a, b);
 		}

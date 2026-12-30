@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def root():
-    env = os.environ.get("BUILD_WORKSPACE_DIRECTORY")
+    env = os.environ.get("DOME_WORKSPACE") or os.environ.get("BUILD_WORKSPACE_DIRECTORY")
     if env:
         return Path(env).resolve()
     return Path(__file__).resolve().parent.parent
@@ -17,10 +17,6 @@ def target_bin(package, name=None):
     return base / name if name else base
 
 
-def release_bin(package, name):
-    return root() / "target" / "release" / "bin" / package / name
-
-
 def run(argv, cwd=None, check=True, env=None):
     result = subprocess.run([str(a) for a in argv], cwd=cwd, env=env)
     if check and result.returncode != 0:
@@ -28,8 +24,10 @@ def run(argv, cwd=None, check=True, env=None):
     return result.returncode
 
 
-def bazel(args):
-    return run(["bazel", *args], cwd=root())
+def dome(args):
+    entry = os.environ.get("DOME_LAUNCHER") or str(root() / "tools" / "launcher" / "main.py")
+    env = {**os.environ, "DOME_WORKSPACE": str(root()), "BUILD_WORKSPACE_DIRECTORY": str(root())}
+    return run([sys.executable, entry, *args], env=env)
 
 
 def die(message):

@@ -1,0 +1,9 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(name = "hand")
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)

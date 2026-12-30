@@ -142,7 +142,7 @@ async fn all(cx: &Ctx, mut calls: Vec<Call>, window: Option<String>, proofs: Vec
     last.text = format!("All done: {}. {}{}{}", told(&calls), last.text, part("Changed nothing: ", told(&idle)), part("Changed by the steps before:\n", new.join("\n")));
     if !proofs.is_empty() {
         let why = if !idle.is_empty() { Some("a step changed nothing".to_string()) } else if last.text.contains(crate::daemon::ASIS) { Some("the saved file is unchanged".into()) } else if !whole(&last.text, &proofs) { Some("lines of the file were changed, lost or left empty, see above; check that only what was asked is different, then call done".into()) } else if let Some(p) = proofs.iter().find(|p| !shows(&w, &heard, p)) { Some(format!("{p:?} is not shown")) } else {
-            call(Call { id: String::new(), name: dome_agent::FINISH.into(), args: json!({}) }).await.err().map(|e| e.to_string())
+            call(Call { id: String::new(), name: dome_core::agent::FINISH.into(), args: json!({}) }).await.err().map(|e| e.to_string())
         };
         if let Some(why) = why { last.text += &format!("\nNot ended: {why}.") }
     }
@@ -171,7 +171,6 @@ dome_core::inventory::submit! { Reg(|| Arc::new(Steps)) }
 #[cfg(test)]
 mod tests {
     use crate::testing::*;
-    use dome_agent::{Agent, Done};
     use dome_core::*;
     use futures::future::BoxFuture;
     use serde_json::{Value, json};
@@ -220,7 +219,7 @@ mod tests {
         s.screen = Some(page.clone()); s.input = Some(page.clone());
         let cx = Ctx { s: Arc::new(s), ..c };
         let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
-        let model = Arc::new(dome_agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": steps})), turn("done", json!({})), turn("say", json!({"text": "Not all of it.", "about": "not_done"}))])));
+        let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": steps})), turn("done", json!({})), turn("say", json!({"text": "Not all of it.", "about": "not_done"}))])));
         let mut hist = vec![];
         let done = Agent::new(model, registry(), "").run(&cx, &mut hist, "Fill it in".into()).await.unwrap();
         let out = hist.iter().find_map(|m| match m { Msg::Tool { name, out, .. } if name == "steps" => Some(out.clone()), _ => None }).unwrap();
@@ -280,7 +279,7 @@ mod tests {
             s.screen = Some(page.clone()); s.input = Some(page);
             let cx = Ctx { s: Arc::new(s), ..c };
             let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
-            let model = Arc::new(dome_agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": [{"id": 1, "text": "Ana"}], "done": p.split('+').collect::<Vec<_>>()})), turn("say", json!({"text": "asked again", "about": "not_done"}))])));
+            let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": [{"id": 1, "text": "Ana"}], "done": p.split('+').collect::<Vec<_>>()})), turn("say", json!({"text": "asked again", "about": "not_done"}))])));
             Agent::new(model, registry(), "").run(&cx, &mut vec![], "Fill in Ana".into()).await.unwrap().text
         } };
         assert_eq!(end("ana").await, "", "no second round");

@@ -1,0 +1,46 @@
+load("//build:rust.bzl", "dome_rust")
+
+_DATA = {file: "desktop/shell/" + file for file in glob(["assets/**", "effects/**", "src/fake.json", "theme.toml"])} | {
+    "//desktop/kit:theme_files": "desktop/kit",
+}
+_STILL = select({
+    "DEFAULT": [],
+    "config//os:macos": [":still"],
+})
+
+cxx_library(
+    name = "still",
+    srcs = ["src/still.c"],
+    preferred_linkage = "static",
+    target_compatible_with = ["config//os:macos"],
+)
+
+dome_rust(
+    name = "shell",
+    kind = "binary",
+    crate = "shell",
+    data = _DATA,
+    deps = _STILL,
+)
+
+filegroup(
+    name = "assets_data",
+    srcs = glob(["assets/**"]),
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    root = "src/main.rs",
+    data = _DATA,
+    deps = _STILL,
+    run_env = {"DOME_SHELL_DATA": "$(location :assets_data)"},
+    dev = True,
+)

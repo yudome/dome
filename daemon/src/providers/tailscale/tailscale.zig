@@ -1,4 +1,5 @@
 const std = @import("std");
+const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const http = @import("../../lib/net/http.zig");
@@ -9,7 +10,6 @@ const paths = @import("../../lib/sys/paths.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const looper = @import("../../services/loop.zig");
 const net = @import("../../services/fetch.zig");
-const sort = @import("../../lib/sort.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const setStr = @import("../../lib/text/str.zig").setStr;
 
@@ -163,7 +163,7 @@ fn parse(allocator: Allocator, body: []const u8) !Status {
 	}
 
 	try appendPeers(allocator, &out.peers, root);
-	sort.stable(Peer, out.peers.items, {}, peerLess);
+	sortmod.stable(Peer, out.peers.items, {}, peerLess);
 
 	return out;
 }

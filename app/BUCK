@@ -1,0 +1,41 @@
+load("//build:rust.bzl", "dome_rust")
+load(":bundle.bzl", "mac_bundle")
+
+_SEE = select({
+    "DEFAULT": [],
+    "config//os:linux": [":see"],
+})
+
+cxx_library(
+    name = "see",
+    srcs = ["src/see.c"],
+    compiler_flags = ["-std=gnu11"],
+    exported_linker_flags = ["-lavcodec", "-lavutil", "-lswscale"],
+    preferred_linkage = "static",
+    target_compatible_with = ["config//os:linux"],
+)
+
+dome_rust(
+    name = "dome-app",
+    kind = "binary",
+    data = glob(["icons/**"]),
+    deps = _SEE,
+)
+
+mac_bundle(
+    name = "bundle",
+    binary = ":dome-app",
+    icon = "icons/dome.icns",
+    plist = "Info.plist",
+    target_compatible_with = ["config//os:macos"],
+    visibility = ["PUBLIC"],
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    root = "src/main.rs",
+    data = glob(["icons/**", "tests/**"]),
+    deps = _SEE,
+    dev = True,
+)

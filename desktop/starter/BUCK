@@ -1,0 +1,25 @@
+load("//build:rust.bzl", "dome_rust")
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"]),
+    visibility = ["PUBLIC"],
+)
+
+_DATA = {
+    "//desktop/kit:theme_files": "desktop/kit",
+    "theme.toml": "desktop/starter/theme.toml",
+}
+_DEPS = ["//desktop/kit:kit", "//desktop/run:run", "//desktop/source:source"]
+
+[
+    dome_rust(
+        name = name,
+        kind = kind,
+        root = "src/main.rs",
+        data = _DATA,
+        deps = _DEPS,
+        member = False,
+    )
+    for name, kind in {"my-shell": "binary", "test": "test"}.items()
+]

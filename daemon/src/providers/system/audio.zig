@@ -94,6 +94,8 @@ const Out = struct {
 	tick: u64,
 };
 
+const safety_beats = 60;
+
 pub const Audio = struct {
 	allocator: Allocator,
 	io: Io,
@@ -377,6 +379,8 @@ pub const Audio = struct {
 
 		defer child.kill(self.io);
 
+		self.dirty.store(true, .monotonic);
+
 		const fd = child.stdout.?.handle;
 
 		var chunk: [1024]u8 = undefined;
@@ -416,7 +420,7 @@ pub const Audio = struct {
 
 	fn beat(self: *Audio) looper.Next {
 		if (self.dirty.swap(false, .monotonic)) self.sampleSerial();
-		if (self.beats % 5 == 0) self.sampleSerial();
+		if (self.beats % safety_beats == 0) self.sampleSerial();
 		if (self.expireHolds()) self.hub.publish();
 
 		self.beats +%= 1;
@@ -1090,7 +1094,7 @@ fn sameNodes(a: []const Node, b: []const Node, sink_a: i64, sink_b: i64) bool {
 }
 
 fn streamObject(line: []const u8) bool {
-	const kinds = [_][]const u8{ "on sink #", "on sink-input #", "on source #", "on source-output #" };
+	const kinds = [_][]const u8{ "on sink #", "on sink-input #", "on source #", "on source-output #", "on server", "on card #" };
 
 	for (kinds) |kind| {
 		if (std.mem.indexOf(u8, line, kind) != null) return true;
@@ -1228,6 +1232,8 @@ test "only audio objects wake the mixer" {
 	try std.testing.expect(streamObject("Event 'new' on sink-input #118"));
 	try std.testing.expect(!streamObject("Event 'change' on client #90"));
 	try std.testing.expect(!streamObject("Event 'remove' on module #12"));
+	try std.testing.expect(streamObject("Event 'change' on server"));
+	try std.testing.expect(streamObject("Event 'change' on card #41"));
 }
 
 test "volume text is the percent the mixer draws" {
