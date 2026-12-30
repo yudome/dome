@@ -1,5 +1,5 @@
 local repo = os.getenv("DOTFILES_REPO") or ((os.getenv("HOME") or "") .. "/dotfiles")
-package.path = repo .. "/hypr/?.lua;" .. package.path
+package.path = repo .. "/config/hypr/?.lua;" .. package.path
 
 require("config.monitors")
 require("config.envs")

@@ -14,5 +14,5 @@ description: Use when editing the desktop shell or its kit in desktop/, bar widg
 - Hints go through the `hints` setting. No counters on screen, no "·" separators, use spacing.
 - Icons: look up `iconX` in `settings/icons.toml` first and reuse it everywhere; add one only if none exists. One glyph per thing.
 - Text never overlaps: bounded width, cut with an ellipsis.
-- A key sends `shell("NAME")` from `hypr/lib/shell.lua`; `main.rs` answers the name. Tools use `dome-shell call NAME`.
+- A key sends `shell("NAME")` from `config/hypr/lib/shell.lua`; `main.rs` answers the name. Tools use `dome-shell call NAME`.
 - Nothing may draw while nothing changes: a new surface gets an `idle_draws` test like the one in `wall.rs`.

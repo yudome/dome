@@ -1,5 +1,5 @@
 MEMBERS = {
-    "agent/crates/client": {
+    "daemon/agent/crates/client": {
         "crate": "yudae_client",
         "dev": [
             "//third-party/desktop:tempfile",
@@ -10,13 +10,13 @@ MEMBERS = {
             "//third-party/desktop:tokio",
         ],
     },
-    "agent/crates/core": {
+    "daemon/agent/crates/core": {
         "crate": "dome_core",
         "dev": [
             "//third-party/desktop:tokio",
         ],
         "normal": [
-            "//agent/crates/memory:memory-app",
+            "//daemon/agent/crates/memory:memory-app",
             "//third-party/desktop:anyhow",
             "//third-party/desktop:futures",
             "//third-party/desktop:inventory",
@@ -27,27 +27,27 @@ MEMBERS = {
             "//third-party/desktop:tokio",
         ],
     },
-    "agent/crates/memory": {
+    "daemon/agent/crates/memory": {
         "crate": "dome_memory",
         "dev": [
             "//third-party/desktop:tokio",
         ],
         "normal": [
-            "//agent/crates/client:client-app",
+            "//daemon/agent/crates/client:client-app",
             "//third-party/desktop:anyhow",
             "//third-party/desktop:futures",
             "//third-party/desktop:serde",
             "//third-party/desktop:serde_json",
         ],
     },
-    "agent/crates/remote": {
+    "daemon/agent/crates/remote": {
         "crate": "dome_remote",
         "dev": [
             "//third-party/desktop:tempfile",
         ],
         "normal": [
-            "//agent/crates/client:client-app",
-            "//agent/crates/core:core-app",
+            "//daemon/agent/crates/client:client-app",
+            "//daemon/agent/crates/core:core-app",
             "//third-party/desktop:anyhow",
             "//third-party/desktop:base64",
             "//third-party/desktop:iroh",
@@ -57,15 +57,15 @@ MEMBERS = {
             "//third-party/desktop:tokio",
         ],
     },
-    "app": {
+    "apps/dome": {
         "crate": "dome_app",
         "dev": [
-            "//agent/crates/client:client-app",
+            "//daemon/agent/crates/client:client-app",
             "//third-party/desktop:tempfile",
         ],
         "normal": [
-            "//agent/crates/core:core-app",
-            "//agent/crates/remote:remote-app",
+            "//daemon/agent/crates/core:core-app",
+            "//daemon/agent/crates/remote:remote-app",
             "//desktop/kit:kit",
             "//third-party/desktop:anyhow",
             "//third-party/desktop:base64",

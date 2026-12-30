@@ -94,17 +94,17 @@ let
   lupa = mkPackage {
     name = "lupa";
     targets = [
-      "//agent/crates/agentd:agentd"
-      "//agent/crates/lupa:lupa-bin"
-      "//agent/crates/voice:dome-speech"
-      "//agent/crates/remote:dome-remote"
+      "//daemon/agent/crates/agentd:agentd"
+      "//daemon/agent/crates/lupa:lupa-bin"
+      "//daemon/agent/crates/voice:dome-speech"
+      "//daemon/agent/crates/remote:dome-remote"
     ];
     install = ''
       mkdir -p $out/bin
-      install -m 755 target/bin/agent/crates/agentd/agentd $out/bin/agentd
-      install -m 755 target/bin/agent/crates/lupa/lupa $out/bin/lupa
-      install -m 755 target/bin/agent/crates/voice/dome-speech $out/bin/dome-speech
-      install -m 755 target/bin/agent/crates/remote/dome-remote $out/bin/dome-remote
+      install -m 755 target/bin/daemon/agent/crates/agentd/agentd $out/bin/agentd
+      install -m 755 target/bin/daemon/agent/crates/lupa/lupa $out/bin/lupa
+      install -m 755 target/bin/daemon/agent/crates/voice/dome-speech $out/bin/dome-speech
+      install -m 755 target/bin/daemon/agent/crates/remote/dome-remote $out/bin/dome-remote
     '';
   };
 
@@ -132,21 +132,21 @@ let
     targets = [
       "//daemon:yudaemond"
       "//desktop/shell:shell"
-      "//agent/crates/agentd:agentd"
-      "//agent/crates/lupa:lupa-bin"
-      "//agent/crates/voice:dome-speech"
-      "//agent/crates/remote:dome-remote"
-      "//lib/yudae:yudae-clock.so"
+      "//daemon/agent/crates/agentd:agentd"
+      "//daemon/agent/crates/lupa:lupa-bin"
+      "//daemon/agent/crates/voice:dome-speech"
+      "//daemon/agent/crates/remote:dome-remote"
+      "//tools:yudae-clock.so"
     ];
     install = ''
       mkdir -p $out/bin $out/lib/yudae
       install -m 755 target/bin/daemon/yudaemond $out/bin/yudaemond
       install -m 755 target/bin/desktop/shell/dome-shell $out/bin/dome-shell
-      install -m 755 target/bin/agent/crates/agentd/agentd $out/bin/agentd
-      install -m 755 target/bin/agent/crates/lupa/lupa $out/bin/lupa
-      install -m 755 target/bin/agent/crates/voice/dome-speech $out/bin/dome-speech
-      install -m 755 target/bin/agent/crates/remote/dome-remote $out/bin/dome-remote
-      install -m 755 target/bin/lib/yudae/yudae-clock.so $out/lib/yudae/yudae-clock.so
+      install -m 755 target/bin/daemon/agent/crates/agentd/agentd $out/bin/agentd
+      install -m 755 target/bin/daemon/agent/crates/lupa/lupa $out/bin/lupa
+      install -m 755 target/bin/daemon/agent/crates/voice/dome-speech $out/bin/dome-speech
+      install -m 755 target/bin/daemon/agent/crates/remote/dome-remote $out/bin/dome-remote
+      install -m 755 target/bin/tools/yudae-clock.so $out/lib/yudae/yudae-clock.so
     '';
   };
 
@@ -157,12 +157,12 @@ let
       if isLinux then
         ''
           mkdir -p $out/bin
-          install -m 755 target/bin/app/dome-app $out/bin/dome-app
+          install -m 755 target/bin/apps/dome/dome-app $out/bin/dome-app
         ''
       else
         ''
           mkdir -p $out/Applications
-          cp -RL target/bin/app/Dome.app $out/Applications/Dome.app
+          cp -RL target/bin/apps/dome/Dome.app $out/Applications/Dome.app
         '';
   };
 

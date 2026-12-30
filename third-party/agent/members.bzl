@@ -1,17 +1,17 @@
 MEMBERS = {
-    "agent/crates/agentd": {
+    "daemon/agent/crates/agentd": {
         "crate": "agentd",
         "dev": [
-            "//agent/crates/lupa:lupa",
+            "//daemon/agent/crates/lupa:lupa",
             "//third-party/agent:tempfile",
         ],
         "normal": [
-            "//agent/crates/core:core",
-            "//agent/crates/eyes:eyes",
-            "//agent/crates/hand:hand",
-            "//agent/crates/llm:llm",
-            "//agent/crates/memory:memory",
-            "//agent/crates/tools:tools",
+            "//daemon/agent/crates/core:core",
+            "//daemon/agent/crates/eyes:eyes",
+            "//daemon/agent/crates/hand:hand",
+            "//daemon/agent/crates/llm:llm",
+            "//daemon/agent/crates/memory:memory",
+            "//daemon/agent/crates/tools:tools",
             "//third-party/agent:anyhow",
             "//third-party/agent:futures",
             "//third-party/agent:serde",
@@ -20,13 +20,13 @@ MEMBERS = {
             "//third-party/agent:toml",
         ],
     },
-    "agent/crates/bench": {
+    "daemon/agent/crates/bench": {
         "crate": "dome_bench",
         "dev": [
         ],
         "normal": [
-            "//agent/crates/core:core",
-            "//agent/crates/lupa:lupa",
+            "//daemon/agent/crates/core:core",
+            "//daemon/agent/crates/lupa:lupa",
             "//third-party/agent:anyhow",
             "//third-party/agent:serde",
             "//third-party/agent:serde_json",
@@ -34,7 +34,7 @@ MEMBERS = {
             "//third-party/agent:toml",
         ],
     },
-    "agent/crates/client": {
+    "daemon/agent/crates/client": {
         "crate": "yudae_client",
         "dev": [
             "//third-party/agent:tempfile",
@@ -45,13 +45,13 @@ MEMBERS = {
             "//third-party/agent:tokio",
         ],
     },
-    "agent/crates/core": {
+    "daemon/agent/crates/core": {
         "crate": "dome_core",
         "dev": [
             "//third-party/agent:tokio",
         ],
         "normal": [
-            "//agent/crates/memory:memory",
+            "//daemon/agent/crates/memory:memory",
             "//third-party/agent:anyhow",
             "//third-party/agent:futures",
             "//third-party/agent:inventory",
@@ -62,25 +62,25 @@ MEMBERS = {
             "//third-party/agent:tokio",
         ],
     },
-    "agent/crates/eyes": {
+    "daemon/agent/crates/eyes": {
         "crate": "dome_eyes",
         "dev": [
         ],
         "normal": [
-            "//agent/crates/core:core",
+            "//daemon/agent/crates/core:core",
             "//third-party/agent:anyhow",
             "//third-party/agent:image",
         ],
     },
-    "agent/crates/hand": {
+    "daemon/agent/crates/hand": {
         "crate": "dome_hand",
         "dev": [
             "//third-party/agent:tempfile",
         ],
         "normal": [
-            "//agent/crates/client:client",
-            "//agent/crates/core:core",
-            "//agent/crates/eyes:eyes",
+            "//daemon/agent/crates/client:client",
+            "//daemon/agent/crates/core:core",
+            "//daemon/agent/crates/eyes:eyes",
             "//third-party/agent:anyhow",
             "//third-party/agent:futures",
             "//third-party/agent:image",
@@ -90,12 +90,12 @@ MEMBERS = {
             "//third-party/agent:zbus",
         ],
     },
-    "agent/crates/llm": {
+    "daemon/agent/crates/llm": {
         "crate": "dome_llm",
         "dev": [
         ],
         "normal": [
-            "//agent/crates/core:core",
+            "//daemon/agent/crates/core:core",
             "//third-party/agent:anyhow",
             "//third-party/agent:aws-lc-rs",
             "//third-party/agent:base64",
@@ -108,13 +108,13 @@ MEMBERS = {
             "//third-party/agent:tokio",
         ],
     },
-    "agent/crates/lupa": {
+    "daemon/agent/crates/lupa": {
         "crate": "lupa",
         "dev": [
         ],
         "normal": [
-            "//agent/crates/client:client",
-            "//agent/crates/core:core",
+            "//daemon/agent/crates/client:client",
+            "//daemon/agent/crates/core:core",
             "//third-party/agent:anyhow",
             "//third-party/agent:ratatui",
             "//third-party/agent:serde",
@@ -122,27 +122,27 @@ MEMBERS = {
             "//third-party/agent:tokio",
         ],
     },
-    "agent/crates/memory": {
+    "daemon/agent/crates/memory": {
         "crate": "dome_memory",
         "dev": [
             "//third-party/agent:tokio",
         ],
         "normal": [
-            "//agent/crates/client:client",
+            "//daemon/agent/crates/client:client",
             "//third-party/agent:anyhow",
             "//third-party/agent:futures",
             "//third-party/agent:serde",
             "//third-party/agent:serde_json",
         ],
     },
-    "agent/crates/remote": {
+    "daemon/agent/crates/remote": {
         "crate": "dome_remote",
         "dev": [
             "//third-party/agent:tempfile",
         ],
         "normal": [
-            "//agent/crates/client:client",
-            "//agent/crates/core:core",
+            "//daemon/agent/crates/client:client",
+            "//daemon/agent/crates/core:core",
             "//third-party/agent:anyhow",
             "//third-party/agent:base64",
             "//third-party/agent:iroh",
@@ -152,15 +152,15 @@ MEMBERS = {
             "//third-party/agent:tokio",
         ],
     },
-    "agent/crates/tools": {
+    "daemon/agent/crates/tools": {
         "crate": "dome_tools",
         "dev": [
             "//third-party/agent:tempfile",
         ],
         "normal": [
-            "//agent/crates/client:client",
-            "//agent/crates/core:core",
-            "//agent/crates/memory:memory",
+            "//daemon/agent/crates/client:client",
+            "//daemon/agent/crates/core:core",
+            "//daemon/agent/crates/memory:memory",
             "//third-party/agent:anyhow",
             "//third-party/agent:futures",
             "//third-party/agent:libc",
@@ -170,7 +170,7 @@ MEMBERS = {
             "//third-party/agent:tokio",
         ],
     },
-    "agent/crates/voice": {
+    "daemon/agent/crates/voice": {
         "crate": "dome_voice",
         "dev": [
             "//third-party/agent:tempfile",

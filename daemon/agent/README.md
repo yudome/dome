@@ -40,7 +40,7 @@ register!(Roll);
 ```sh
 nix run .#build -- lupa && nix run .#install -- lupa
 nix run .#run -- link && systemctl --user enable --now agentd.socket
-install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
+install -Dm644 daemon/agent/config/agent.toml ~/.config/dome/agent.toml
 lupa                                          # the terminal UI
 lupa "open my newest screenshot"              # one request, then out; also reads a pipe
 lupa app                                      # the chat app in its own window
@@ -113,7 +113,7 @@ dome-remote stop                     # end every session, nobody back in until a
 
 This computer's key and the paired computers' rights are in `server/` in the state directory (0600). Rights are checked here for every call. The app on this computer runs `dome-remote here` and uses no network.
 
-The app is in `../app`: `cargo test` and `cargo run` there, `nix run .#build -- --release dome-app` for the app itself: `target/bin/app/Dome.app` on a Mac, `target/bin/app/dome-app` on Linux. `nix run .#install -- dome-app` puts it in `~/Applications` or `~/.local/lib/dome`, and `nix run .#test -- //app:test` runs its tests. The app icons, `app/icons/dome.icns` and `app/icons/dome.png`, are `dome-dark.icns` and `dome-dark-512.png` of `nix run .#run -- icons -- dome`, drawn from `assets/icons/dome.svg`. `cargo run --features devtools -- --list-scenes` there names its made-up screens; `--scene chat --settle --snap out.png` instead draws one without a window. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
+The app is in `../../apps/dome`: `cargo test` and `cargo run` there, `nix run .#build -- --release dome-app` for the app itself: `target/bin/apps/dome/Dome.app` on a Mac, `target/bin/apps/dome/dome-app` on Linux. `nix run .#install -- dome-app` puts it in `~/Applications` or `~/.local/lib/dome`, and `nix run .#test -- //apps/dome:test` runs its tests. The app icons, `apps/dome/icons/dome.icns` and `apps/dome/icons/dome.png`, are `dome-dark.icns` and `dome-dark-512.png` of `nix run .#run -- icons -- dome`, drawn from `assets/icons/dome.svg`. `cargo run --features devtools -- --list-scenes` there names its made-up screens; `--scene chat --settle --snap out.png` instead draws one without a window. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
 
 One JSON object per line. The first line is `{"v":1}`, or `{"v":1,"pair":{"code","name"}}` from a new computer; the answer is `{"hello":{"v","id","computer","rights"}}` or `{"error"}` and the end. `{"rights"}` follows whenever they change. After that:
 
@@ -153,4 +153,4 @@ come from the live catalogue on every use. A command with an unreadable rule is 
 
 `XDG_RUNTIME_DIR=... cargo test -p yudae-client -- --ignored` checks a running yudaemond in a VM or sandbox.
 
-The app's icons are data: `app/icons/logos.json` has a logo per provider or maker (from models.dev and Lobe Icons, both MIT, and Simple Icons), and `app/icons/makers.json` lists each maker's model families. A new family is one word in that file; a name nobody claims gets its first letter.
+The app's icons are data: `apps/dome/icons/logos.json` has a logo per provider or maker (from models.dev and Lobe Icons, both MIT, and Simple Icons), and `apps/dome/icons/makers.json` lists each maker's model families. A new family is one word in that file; a name nobody claims gets its first letter.

@@ -85,7 +85,7 @@ cmd_bench() {
 	tag=${tag//\"/}
 	local bench=${DOTFILES_VM_BENCH:-$HOME/.cache/yudae-vm-bench}
 	local cache=${DOTFILES_VM_BENCH_CACHE:-$bench/cache}
-	mkdir -p "$bench/logs" "$ROOT/bench"
+	mkdir -p "$bench/logs" "$ROOT/.bench"
 	local log=$bench/logs/build.log started ended image_mb
 	started=$(date +%s%3N)
 	if ! XDG_CACHE_HOME=$cache DOTFILES_VM_RUNS=${DOTFILES_VM_RUNS:-$bench/runs} "$ROOT/vm/mkosi/build" --force >"$log" 2>&1; then
@@ -97,7 +97,7 @@ cmd_bench() {
 	local ms=$((ended - started))
 	local line
 	line=$(printf '{"at":%d,"tag":"%s","buildMs":%d,"imageMb":%s}' "$(date +%s)" "$tag" "$ms" "${image_mb:-0}")
-	echo "$line" >>"$ROOT/bench/images.jsonl"
+	echo "$line" >>"$ROOT/.bench/images.jsonl"
 	echo "$line"
 	printf 'build %dm%02ds  image %sMB\n' $((ms / 60000)) $((ms / 1000 % 60)) "$image_mb"
 }

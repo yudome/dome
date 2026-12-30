@@ -3,7 +3,7 @@ name = "dome-app"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-workspace = "../desktop"
+workspace = "../../desktop"
 
 [features]
 devtools = ["rune/devtools"]
@@ -12,9 +12,9 @@ devtools = ["rune/devtools"]
 rune = { workspace = true, features = ["animated", "hunspell", "kde-blur", "macos-media", "macos-standard-menus", "pdf-preview", "spellcheck", "wayland-csd-frame", "wayland-csd-title", "x11"] }
 rune-audio = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
 rune-notify = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
-kit = { path = "../desktop/kit" }
-dome-core = { path = "../agent/crates/core" }
-dome-remote = { path = "../agent/crates/remote" }
+kit = { path = "../../desktop/kit" }
+dome-core = { path = "../../daemon/agent/crates/core" }
+dome-remote = { path = "../../daemon/agent/crates/remote" }
 iroh = "1.7"
 anyhow = "1"
 base64 = "0.23"
@@ -26,5 +26,5 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "proce
 cc = "1"
 
 [dev-dependencies]
-yudae-client = { path = "../agent/crates/client" }
+yudae-client = { path = "../../daemon/agent/crates/client" }
 tempfile = "3"

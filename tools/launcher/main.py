@@ -19,12 +19,12 @@ from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
 HISTORY = CACHE / "history"
-FIRST_PARTY = ["//agent/...", "//app/...", "//apps/...", "//assets/...", "//daemon/...", "//desktop/...", "//lib/...", "//tools/..."]
-LUPA = ["//agent/crates/agentd:agentd", "//agent/crates/lupa:lupa-bin", "//agent/crates/voice:dome-speech", "//agent/crates/remote:dome-remote"]
+FIRST_PARTY = ["//daemon/agent/...", "//apps/...", "//assets/...", "//daemon/...", "//desktop/...", "//tools/..."]
+LUPA = ["//daemon/agent/crates/agentd:agentd", "//daemon/agent/crates/lupa:lupa-bin", "//daemon/agent/crates/voice:dome-speech", "//daemon/agent/crates/remote:dome-remote"]
 NAMES = {"shell": ["//:dome"], "lupa": LUPA}
 SCRIPTS = {name: name.replace("-", "_") for name in ("bench", "blame", "dead-code", "doctor", "icons", "link", "lint", "plugin", "vm")}
 SCRIPTS["desktop-gate"] = "desktop_check"
-FILES = {"desktop/shell:shell": "dome-shell", "agent/crates/lupa:lupa-bin": "lupa"}
+FILES = {"desktop/shell:shell": "dome-shell", "daemon/agent/crates/lupa:lupa-bin": "lupa"}
 LOST = "without shared results, without joining identical work, and without the common memory budget"
 USAGE = """usage: nix run . -- COMMAND
 

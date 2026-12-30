@@ -3,7 +3,7 @@ use std::{path::Path, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Durati
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::{UnixListener, unix::OwnedWriteHalf}};
 use yudae_client::{Catalog, Client, Error, Op, Prepared, Reply};
 
-const WIRE: &str = include_str!("../../../../daemon/src/core/fixtures/catalog.json");
+const WIRE: &str = include_str!("../../../../../daemon/src/core/fixtures/catalog.json");
 
 fn catalog() -> Catalog { Catalog::parse(&serde_json::from_str(WIRE).unwrap()).unwrap() }
 
