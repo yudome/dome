@@ -14,7 +14,7 @@ if __package__ in (None, ""):
 
     raise SystemExit(_main(sys.argv[1:]))
 
-from . import affected, cache, release, report, service, setup
+from . import affected, cache, host, release, report, service, setup
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -226,6 +226,8 @@ def swap(link, goal):
 
 def publish(text):
     swap(ROOT / "target" / "bin", "../buck-out/bin")
+    ready = host.ready()
+    programs = {}
     for paths in json.loads(text or "{}").values():
         for path in filter(None, paths.split("\n")):
             match = re.search(r"/root/[0-9a-f]+/(?:(.+)/)?__([^/]+)__/", path)
@@ -235,7 +237,10 @@ def publish(text):
             package, target = match.group(1) or "", match.group(2)
             name = target if source.name == target.replace("-", "_") else source.name
             link = ROOT / "buck-out" / "bin" / package / FILES.get(f"{package}:{target}", name)
-            swap(link, os.path.relpath(source, link.parent))
+            fitted = ROOT / "buck-out" / "fit" / path
+            programs[path] = fitted if ready and host.fit(source, fitted) else source
+            swap(link, os.path.relpath(programs[path], link.parent))
+    return programs
 
 
 def selected(options, default):
@@ -283,9 +288,10 @@ def run(args):
     code, out = attempt(options, ["build", "--show-json-output"], True, targets(options.names[:1]))
     if code:
         return code
-    publish(out)
+    programs = publish(out)
     (path,) = json.loads(out).values()
-    os.execv(ROOT / path, [str(ROOT / path), *options.names[1:], *options.after])
+    program = programs.get(path, ROOT / path)
+    os.execv(program, [str(program), *options.names[1:], *options.after])
 
 
 def install(args):
