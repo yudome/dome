@@ -397,7 +397,7 @@ pub fn run(io: Io, args: []const []const u8, json_out: bool) !void {
 		return writeTable(w, samples, options.maps);
 	}
 
-	const path = if (options.budget.len > 0) options.budget else try std.fmt.allocPrint(allocator, "{s}/bench/mem.json", .{proc.repo(io, allocator)});
+	const path = if (options.budget.len > 0) options.budget else try std.fmt.allocPrint(allocator, "{s}/daemon/mem.json", .{proc.repo(io, allocator)});
 	const body = proc.readFile(io, allocator, path) catch {
 		std.debug.print("mem: no budget at {s}\n", .{path});
 		std.process.exit(2);

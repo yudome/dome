@@ -15,7 +15,7 @@ def main():
     dome(["build", "--release", "//daemon:yudaemond"])
     daemon = target_bin("daemon", "yudaemond")
     verb = "cpu" if metric == "cpu" else "blame"
-    cmd = [daemon, "mem", verb, "--budget", repo / "bench" / "mem.json"]
+    cmd = [daemon, "mem", verb, "--budget", repo / "daemon" / "mem.json"]
     if len(args) > 1:
         cmd.append(args[1])
     run(cmd, cwd=repo)

@@ -6,7 +6,7 @@ grep -q '^user:' /etc/subuid || echo 'user:100000:65536' >> /etc/subuid
 grep -q '^user:' /etc/subgid || echo 'user:100000:65536' >> /etc/subgid
 chmod 440 /etc/sudoers.d/user
 mkdir -p /home/user/dotfiles /home/user/.config /mnt/hostpkg
-ln -sfn /home/user/dotfiles/hypr /home/user/.config/hypr
+ln -sfn /home/user/dotfiles/config/hypr /home/user/.config/hypr
 chmod o+x /home/user
 usermod -aG video,render,input greeter
 {

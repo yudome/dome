@@ -20,10 +20,14 @@ _TESTS = {
         "pkg-allowed.toml": "//desktop:allowed.toml",
     },
     "hypr_check": {
-        "hypr": "//:hypr",
+        "config/hypr": "//:hypr",
         "tests/hypr/versions.lua": "//:versions.lua",
     },
-    "icons_test": {"assets": "//assets:icons"},
+    "icons_test": {
+        "assets": "//assets:icons",
+        "icon.png": "//:icon.png",
+        "favicon.png": "//:favicon.png",
+    },
     "launcher_test": {},
     "oculus_ui_test": {
         "apps/oculus/oculus": "//apps/oculus:oculus",
@@ -58,4 +62,13 @@ zig_test(
     name = "cache-verify-test",
     srcs = ["cache_verify.zig"],
     main = "cache_verify.zig",
+)
+
+cxx_binary(
+    name = "yudae-clock.so",
+    srcs = ["//daemon:src/c/clockshim.c"],
+    compiler_flags = ["-std=gnu11", "-fPIC"],
+    link_style = "static_pic",
+    linker_flags = ["-shared", "-lm", "-lpthread"],
+    visibility = ["PUBLIC"],
 )

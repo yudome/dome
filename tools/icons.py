@@ -95,6 +95,10 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         for tone in args.tone:
             export(recolor(sources[name].read_text(), tone), folder / f"{name}-{tone}", args.format, args.size)
+    if "png" in args.format and "dome" in (args.names or sources):
+        png = render(recolor(sources["dome"].read_text(), "dark"), "png", 512)
+        (root() / "icon.png").write_bytes(png)
+        (root() / "favicon.png").write_bytes(png)
     print(f"exported to {out}")
 
 

@@ -7,7 +7,7 @@
 5. The maintainer's name appears only in attribution metadata (plugin `author`, copyright/licence). Never in code, config, paths, docs, tests, fixtures, mock data or the VM guest. Use `user`, `$USER`, `HOME` or `~`.
 6. Test visible and session-level changes in a VM, never on the user's desktop. `yudae vm create` with no name gives your own VM; pass that name to every `yudae vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`yudae vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
 7. Logic lives in the daemon. The shell (`desktop/shell`) only draws the snapshot and sends one command per user action. It may: lay out, animate, format a value it was given, keep view state (focus, cursor, hover, open/closed, drag position). Everything else goes to `yudaemond`, add it there first: building, filtering, splitting, sorting or ranking lists; deciding what is active, shown or valid; parsing; anything persisted across restarts; reading files, env or system state; running programs; multi-step actions. If the shell needs a list shaped differently, the daemon publishes it in that shape. Only the lock and greeter (`lock.rs`, `pam.rs`, `greetd.rs`) do their own work, because they must run with the daemon down. Never add an exception to `desktop/allowed.toml` to pass the gate; only the user approves those.
-8. NEVER commit a file whose path contains `plan` (case-insensitive), starts with `.claude/` (except `.claude/settings.json`), or matches `HANDOFF-`. `.gitignore` ignores them; `.githooks/pre-commit` and the CI guard reject tracked ones; never force-add (`git add -f`, `jj file track`).
+8. NEVER commit a file whose path contains `plan` (case-insensitive), starts with `.claude/`, or matches `HANDOFF-`. `.gitignore` ignores them; `.githooks/pre-commit` and the CI guard reject tracked ones; never force-add (`git add -f`, `jj file track`).
 9. Before writing new daemon code, find where it belongs. If an existing module already does it or almost does (polling, fetch, loop, clipboard, exec, json, persist...), use or extend that module. If it is new and a second feature could use it, make it a daemon module (`lib/` for primitives, `services/` for shared machinery) with its own tests. Only code specific to one feature lives in that feature's provider. Never copy a helper out of another provider; move it into `lib/` or `services/` and call it from both.
 
 # Multi-agent work
@@ -23,7 +23,7 @@ When more than one agent or session works at once, each edits its own checkout. 
 
 # The machine you are on
 
-- `yudae`, VMs, sandboxes, the daemon and the shell work only on the Linux PC. On a Mac, Nix builds the Dome app and the agent: `nix run .#build -- dome-app`, `nix run .#test -- //app/... //agent/...`, `nix run .#install -- dome-app`.
+- `yudae`, VMs, sandboxes, the daemon and the shell work only on the Linux PC. On a Mac, Nix builds the Dome app and the agent: `nix run .#build -- dome-app`, `nix run .#test -- //apps/dome/... //daemon/agent/...`, `nix run .#install -- dome-app`.
 - Write commands for bash, the default shell. If yours is zsh (`echo $0`), quote every glob (`--include='*.zig'`: one without a match stops the command) and do not keep a command in a variable (`$cmd` is not split into words; use a function).
 - A Mac has BSD tools: no `grep -P`, `date -d`, `stat -c`, `find -printf`, `nproc` or `tac`, and `sed -i` needs `''`. Use `python3` there, which is also the name to use everywhere, not `python`.
 - A tool is missing: in your own VM use `mt temp install <name> <pkg...>` and `mt temp run <name> <cmd...>` (temporary, no root password; `mt temp list`, `mt temp env NAME`, `mt temp rm NAME`); package a tool every guest needs in `vm/mkosi/mkosi.conf.d/packages.conf` and rebuild with `nix run .#run -- vm -- images`. Never use host root; on the host ask first (rule 3). Never skip the step in silence.
@@ -46,7 +46,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 | Repo shape, tasks | | `docs/architecture.md` |
 | Build rules, crates, caches, `nix run .` | | `docs/build.md` |
 
-Lupa is the Rust workspace in `agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `desktop/shell/src/lupa.rs`. Read `agent/README.md` before touching it.
+Lupa is the Rust workspace in `daemon/agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `desktop/shell/src/lupa.rs`. Read `daemon/agent/README.md` before touching it.
 
 `PLANS.md` is the source of truth for the order of work. `nix run .` is the single entry point: build, install, test, lint, bench, doctor, and `nix run .#run --` for plugin, link, vm; `nix run .#sim -- dome` runs the simulator.
 
@@ -58,9 +58,9 @@ Never report done without running the checks for what you touched, and say what 
 |---|---|---|
 | The shell or its kit (`desktop/`) | `nix run .#lint`, `nix run .#test -- //desktop/...` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
 | Zig daemon (`daemon/`) | `nix run .#build -- daemon`, `nix run .#test -- //daemon:daemon-tests` | `nix run .#install -- daemon` + `yudae restart` to run it live |
-| Lupa agent (`agent/`) | `nix run .#build -- lupa`, `nix run .#test -- //agent/...` | |
+| Lupa agent (`daemon/agent/`) | `nix run .#build -- lupa`, `nix run .#test -- //daemon/agent/...` | |
 | Plugin (`plugins/`) | `nix run .#test -- //tools:plugin_check` | `nix run .#run -- plugin` to rebuild |
-| Config symlinks, `hypr/`, units | `nix run .#run -- link` | `nix run .#test -- //tools:hypr_check` for `hypr/` |
+| Config symlinks, `config/hypr/`, units | `nix run .#run -- link` | `nix run .#test -- //tools:hypr_check` for `config/hypr/` |
 | VM image (`vm/mkosi/`) | `nix run .#run -- vm -- images` | |
 | Perf-sensitive code | `nix run .#bench` | |
 | Anything else or unsure | `nix run .#test` | |

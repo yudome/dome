@@ -153,7 +153,7 @@ def simulate(repo, args):
     sim = Sim(repo)
     sim.log_path.write_text("")
     if sys.platform.startswith("linux"):
-        dome(["build", "//daemon:yudaemond-sim", "//lib/yudae:yudae-clock.so", "//desktop/shell:shell"])
+        dome(["build", "//daemon:yudaemond-sim", "//tools:yudae-clock.so", "//desktop/shell:shell"])
         prepare_jail(repo)
         log = open(sim.log_path, "w")
         daemon = subprocess.Popen(outside_slice(jail_command(repo)), stdout=log, stderr=log, stdin=subprocess.DEVNULL)
@@ -186,7 +186,7 @@ def simulate(repo, args):
         "rsync", "-az",
         "--exclude", "/.git", "--exclude", "/buck-out", "--exclude", "/target", "--exclude", "/.buckconfig.local",
         "--exclude", "/cache", "--exclude", "/.claude",
-        "--exclude", "/agent/target",
+        "--exclude", "/daemon/agent/target",
         str(repo) + "/", f"{host}:.cache/dome-sim/",
     ], check=True)
     home = remote_home(host)
@@ -194,7 +194,7 @@ def simulate(repo, args):
     prep = (
         f"cd {remote_dir} && (git rev-parse --git-dir >/dev/null 2>&1 || git init -q) && "
         f"mkdir -p {ROOM} {PLUGINS} && chmod 700 {ROOM} && rm -f {ROOM}/yudaemond*.sock && "
-        f"nix run . -- build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
+        f"nix run . -- build //daemon:yudaemond-sim //tools:yudae-clock.so"
     )
     subprocess.run(["ssh", host, prep], check=True)
     link = Path(tempfile.mkdtemp(prefix="dome-sim.", dir="/tmp"))

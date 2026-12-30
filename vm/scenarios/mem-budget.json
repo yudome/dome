@@ -11,5 +11,5 @@
     { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); layers=$(hyprctl layers) || exit 1; echo \"$layers\" | grep -q 'namespace: bar,' && ! echo \"$layers\" | grep -Eq 'namespace: (launcher|powermenu)(,| |$)'", "code": 0 },
     { "do": "screenshot" }
   ],
-  "proof": "after cycling every shell surface, dome-shell stops growing and dome-shell, Hyprland and yudaemond stay inside the vm profile of bench/mem.json"
+  "proof": "after cycling every shell surface, dome-shell stops growing and dome-shell, Hyprland and yudaemond stay inside the vm profile of daemon/mem.json"
 }

@@ -8,7 +8,7 @@ from .settings import ROOT
 from .setup import buck2_bin, die
 
 BROAD = (".buckconfig", "BUCK", "build/", "third-party/", "tools/buckify.py", "tools/launcher/", "flake.nix", "flake.lock", "nix/")
-SILENT = ("docs/", ".github/", ".agents/", ".githooks/", ".claude/", "vm/", "systemd/", "lockscreen/")
+SILENT = ("docs/", ".github/", ".agents/", ".githooks/", ".claude/", "vm/", "system/")
 
 
 def _run(argv, check=True):
@@ -67,7 +67,7 @@ def targets(since, everything):
         if name.startswith(tuple(b for b in BROAD if b.endswith("/"))) or name in BROAD or name.endswith((".bzl", "Cargo.lock")):
             print(f"dome: {name} can change every target")
             return everything
-        if name.startswith(SILENT) or name.endswith(".md") and not name.startswith("agent/"):
+        if name.startswith(SILENT) or name.endswith(".md") and not name.startswith("daemon/agent/"):
             continue
         package = _package(name)
         if name.endswith("/BUCK") or not (ROOT / name).exists():
