@@ -11,7 +11,7 @@
         "daemon-headless": "//daemon:yudaemond-headless",
         "daemon-sim": "//daemon:yudaemond-sim",
         "daemon-tests": "//daemon:daemon-tests",
-        "dome-app": "//app:bundle" if host_info().os.is_macos else "//app:dome-app",
+        "dome-app": "//apps/dome:bundle" if host_info().os.is_macos else "//apps/dome:dome-app",
         "dome": "//desktop/shell:shell",
         "malta": "//apps/malta:mt",
         "malta-tests": "//apps/malta:tests",
@@ -24,11 +24,17 @@
 filegroup(
     name = "lupa",
     srcs = {
-        "agentd": "//agent/crates/agentd:agentd",
-        "dome-remote": "//agent/crates/remote:dome-remote",
-        "dome-speech": "//agent/crates/voice:dome-speech",
-        "lupa": "//agent/crates/lupa:lupa-bin",
+        "agentd": "//daemon/agent/crates/agentd:agentd",
+        "dome-remote": "//daemon/agent/crates/remote:dome-remote",
+        "dome-speech": "//daemon/agent/crates/voice:dome-speech",
+        "lupa": "//daemon/agent/crates/lupa:lupa-bin",
     },
+    visibility = ["PUBLIC"],
+)
+
+filegroup(
+    name = "hypr",
+    srcs = {file.removeprefix("config/hypr/"): file for file in glob(["config/hypr/**"])},
     visibility = ["PUBLIC"],
 )
 
@@ -38,12 +44,18 @@ filegroup(
         srcs = {file.removeprefix(name + "/"): file for file in glob([name + "/**"])},
         visibility = ["PUBLIC"],
     )
-    for name in ["hypr", "plugins", "settings", "templates"]
+    for name in ["plugins", "settings", "templates"]
 ]
 
-filegroup(
-    name = "bench",
-    srcs = {file.removeprefix("agent/bench/"): file for file in glob(["agent/bench/**"])},
+export_file(
+    name = "icon.png",
+    src = "icon.png",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "favicon.png",
+    src = "favicon.png",
     visibility = ["PUBLIC"],
 )
 

@@ -29,4 +29,8 @@ for index, (side, data) in enumerate([(16, b"abc"), (0, b"defgh")]):
 
 icns = pack_icns([("ic07", b"abc")])
 assert icns == b"icns" + struct.pack(">I", 19) + b"ic07" + struct.pack(">I", 11) + b"abc"
+png = (root / "icon.png").read_bytes()
+assert png[:8] == b"\x89PNG\r\n\x1a\n"
+assert struct.unpack_from(">II", png, 16) == (512, 512)
+assert (root / "favicon.png").read_bytes() == png
 print("icons ok")

@@ -984,20 +984,21 @@ pub const Terminal = struct {
 	}
 };
 
-/// `yudae-clock.so` lives in `../lib/yudae/` from the daemon binary, in the build and installed.
+/// `yudae-clock.so` lives in `../lib/yudae/` when installed and `../tools/` in the build.
 fn shimPath(allocator: Allocator) ![]u8 {
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
 	const got = linux.readlink("/proc/self/exe", &buffer, buffer.len);
 	if (sock.failed(got)) return error.NoExe;
 	const bin = std.fs.path.dirname(buffer[0..got]) orelse return error.NoExe;
-	const path = try std.fmt.allocPrint(allocator, "{s}/../lib/yudae/yudae-clock.so", .{bin});
-	const z = try allocator.dupeSentinel(u8, path, 0);
-	defer allocator.free(z);
-	if (sock.failed(linux.access(z, linux.R_OK))) {
+	for ([_][]const u8{ "../lib/yudae/yudae-clock.so", "../tools/yudae-clock.so" }) |relative| {
+		const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ bin, relative });
+		const z = try allocator.dupeSentinel(u8, path, 0);
+		const missing = sock.failed(linux.access(z, linux.R_OK));
+		allocator.free(z);
+		if (!missing) return path;
 		allocator.free(path);
-		return error.Missing;
 	}
-	return path;
+	return error.Missing;
 }
 
 /// True for a clean `exit(0)`: the program froze itself and waits for play.
@@ -1379,7 +1380,7 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	const shim_len = std.Io.Dir.cwd().realPathFile(io, "lib/yudae/yudae-clock.so", &buffer) catch return error.SkipZigTest;
+	const shim_len = std.Io.Dir.cwd().realPathFile(io, "tools/yudae-clock.so", &buffer) catch return error.SkipZigTest;
 	const shim = try allocator.dupe(u8, buffer[0..shim_len]);
 	defer allocator.free(shim);
 

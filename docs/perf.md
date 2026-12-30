@@ -161,7 +161,7 @@ Superseded by a one-line Hyprland quirk. The guest compositor filtered ARGB out 
 
 ### VM image build
 
-`nix run .#run -- vm -- bench [tag]` runs `vm/images build --force` in `~/.cache/yudae-vm-bench` (`DOTFILES_VM_BENCH` moves it, `DOTFILES_VM_BENCH_CACHE` the cache) and appends one JSON line to `bench/images.jsonl` (gitignored).
+`nix run .#run -- vm -- bench [tag]` runs `vm/images build --force` in `~/.cache/yudae-vm-bench` (`DOTFILES_VM_BENCH` moves it, `DOTFILES_VM_BENCH_CACHE` the cache) and appends one JSON line to `.bench/images.jsonl` (gitignored).
 
 Old `vm/images` script (cloud image plus a provisioning VM) against the mkosi pipeline, with the NVIDIA bits (`conduit-guest`, headers, dkms), on this host:
 
@@ -224,14 +224,14 @@ Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Insta
 
 - `yudae mem measure [--seconds 45] [--json] [name...]` samples the default names over 45 s unless asked otherwise and prints the same rows with the service memory counters. `yudae mem --seconds 45 --json yudaemond` is the scriptable form.
 
-- `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `bench/mem.json`; exit 1 over budget or when one of the three is not running.
-- `yudae mem leak [--profile vm]` cycles the surfaces in `bench/mem.json` through `dome-shell call`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
+- `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `daemon/mem.json`; exit 1 over budget or when one of the three is not running.
+- `yudae mem leak [--profile vm]` cycles the surfaces in `daemon/mem.json` through `dome-shell call`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
 - `nix run .#bench -- mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `nix run .#bench -- mem host` only the host check.
 - The vm profile allows yudaemond 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
 
 ### Find expensive surfaces
 
-Run these in a test session with the Dome shell running. They close popups and open each surface in `bench/mem.json`. The session should stay idle while sampling. Use one surface name to repeat a measurement quickly.
+Run these in a test session with the Dome shell running. They close popups and open each surface in `daemon/mem.json`. The session should stay idle while sampling. Use one surface name to repeat a measurement quickly.
 
 | Command | What to inspect |
 | --- | --- |
@@ -256,7 +256,7 @@ Found and fixed:
 | picker covers and previews at 1024/1280 sourceSize times the display scale | +110MB while open | +11MB, freed on close |
 | clipboard image preview at full size | unbounded | sized to the preview box |
 | every client parsed the full ~150KB snapshot per publish (vms, network, system tick each second) | 47 full snapshots in 15s, 7.4MB | delta lines, 1-10KB |
-| Hyprland, quickshell and yudaemond loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `lockscreen/session` (Hyprland) and `hypr/config/envs.lua` (its children) |
+| Hyprland, quickshell and yudaemond loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `system/lockscreen/session` (Hyprland) and `config/hypr/config/envs.lua` (its children) |
 | yudaemond ran EGL for every wallpaper apply, and the driver (NVIDIA shader compiler, Mesa LLVM, `/dev/nvidiactl`) stayed mapped after `eglTerminate` | 196-227MB, 222MB after one fade (guest) | 75MB at login, 106MB after three fades (guest); 97MB host. Stills and `fade` on the CPU and the compositor, login apply 126ms instead of 309-977ms |
 
 Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (15 surfaces, 5 rounds, no growth), Hyprland 145MB, yudaemond 213MB. The same leak run with the old picker: quickshell 1011MB, `FAIL`.

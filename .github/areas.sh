@@ -8,13 +8,13 @@ areas() {
 		case $file in
 			daemon/src/core/fixtures/*) picked="$picked daemon agent app" ;;
 			daemon/src/c/*) picked="$picked daemon desktop app" ;;
-			agent/*) picked="$picked agent app" ;;
-			app/*) picked="$picked app desktop" ;;
+			daemon/agent/*) picked="$picked agent app" ;;
+			apps/dome/*) picked="$picked app desktop" ;;
 			desktop/*) picked="$picked desktop app" ;;
 			docs/*|.agents/*|AGENTS.md|README.md|LICENSE) ;;
 			flake.nix|flake.lock|nix/*) picked=$all ;;
 			tools/*) picked=$all ;;
-			daemon/*|plugins/*|hypr/*|settings/*|templates/*|tests/*|vm/*|systemd/*|lockscreen/*|config/*|bench/*) picked="$picked daemon" ;;
+			daemon/*|plugins/*|settings/*|templates/*|tests/*|vm/*|system/*|config/*) picked="$picked daemon" ;;
 			*) picked=$all ;;
 		esac
 	done
@@ -28,11 +28,12 @@ areas() {
 if [ "${1:-}" = test ]; then
 	check() { got=$(printf '%s\n' $1 | areas); [ "$got" = "$2" ] || { echo "$1: $got, not $2"; exit 1; }; }
 	check 'docs/perf.md README.md' '[]'
-	check 'daemon/src/main.zig hypr/hyprland.lua' '["daemon"]'
+	check 'daemon/src/main.zig config/hypr/hyprland.lua' '["daemon"]'
 	check 'daemon/src/c/video.c' '["daemon","app","desktop"]'
 	check 'daemon/src/core/fixtures/catalog.json' '["daemon","agent","app"]'
-	check 'agent/Cargo.lock' '["agent","app"]'
+	check 'daemon/agent/Cargo.lock' '["agent","app"]'
 	check 'desktop/README.md' '["app","desktop"]'
+	check 'apps/dome/src/main.rs' '["app","desktop"]'
 	check 'docs/perf.md build/rust.bzl' '["daemon","agent","app","desktop"]'
 	check 'something/new' '["daemon","agent","app","desktop"]'
 	exit

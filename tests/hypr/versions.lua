@@ -2,7 +2,7 @@ local script = arg and arg[0] or "tests/hypr/versions.lua"
 local root = string.match(script, "^(.*)/tests/hypr/[^/]*$") or "."
 local tmp = os.tmpname()
 
-package.path = root .. "/hypr/?.lua;" .. package.path
+package.path = root .. "/config/hypr/?.lua;" .. package.path
 
 os.remove(tmp)
 os.execute("mkdir -p '" .. tmp .. "/yudae/hypr'")
@@ -11,7 +11,7 @@ package.preload["lib.env"] = function ()
     return { repo = root, guest = false, sandbox = false, state = tmp .. "/yudae" }
 end
 
-local env = dofile(root .. "/hypr/lib/env.lua")
+local env = dofile(root .. "/config/hypr/lib/env.lua")
 assert(type(env.repo) == "string", "lib.env exposes the repo")
 assert(type(env.state) == "string", "lib.env exposes the state dir")
 assert(type(env.guest) == "boolean" and type(env.sandbox) == "boolean", "lib.env exposes guest and sandbox")
@@ -38,7 +38,7 @@ hl.get_active_workspace = function () return { name = state.name } end
 hl.dispatch = function (dispatcher) dispatched[#dispatched + 1] = dispatcher and dispatcher.workspace end
 hl.on = function (event, callback) events[event] = callback end
 
-local entry = assert(io.open(root .. "/hypr/hyprland.lua", "r"))
+local entry = assert(io.open(root .. "/config/hypr/hyprland.lua", "r"))
 local modules = 0
 
 for line in entry:lines() do
@@ -51,7 +51,7 @@ for line in entry:lines() do
 end
 
 entry:close()
-assert(loadfile(root .. "/hypr/hyprland.lua"), "hyprland.lua parses")
+assert(loadfile(root .. "/config/hypr/hyprland.lua"), "hyprland.lua parses")
 assert(modules > 0, "hyprland.lua requires modules")
 
 local function persisted()

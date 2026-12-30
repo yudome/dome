@@ -28,7 +28,7 @@ pub fn checkout(io: Io, allocator: Allocator, cwd: []const u8) !?[]const u8 {
 	if (!std.fs.path.isAbsolute(cwd)) return null;
 	var at: ?[]const u8 = cwd;
 	while (at) |root| : (at = std.fs.path.dirname(root)) {
-		const hypr = try std.fs.path.join(allocator, &.{ root, "hypr", "hyprland.lua" });
+		const hypr = try std.fs.path.join(allocator, &.{ root, "config", "hypr", "hyprland.lua" });
 		defer allocator.free(hypr);
 		const shell = try std.fs.path.join(allocator, &.{ root, "desktop", "shell", "Cargo.toml" });
 		defer allocator.free(shell);
@@ -45,9 +45,9 @@ test "the checkout is the closest folder with the shell and the Hyprland config"
 	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
 	defer a.free(root);
 
-	try tmp.dir.createDirPath(io, "tree/hypr");
+	try tmp.dir.createDirPath(io, "tree/config/hypr");
 	try tmp.dir.createDirPath(io, "tree/desktop/shell/src");
-	try tmp.dir.writeFile(io, .{ .sub_path = "tree/hypr/hyprland.lua", .data = "" });
+	try tmp.dir.writeFile(io, .{ .sub_path = "tree/config/hypr/hyprland.lua", .data = "" });
 	const inside = try std.fs.path.join(a, &.{ root, "tree", "desktop", "shell", "src" });
 	defer a.free(inside);
 	const tree = try std.fs.path.join(a, &.{ root, "tree" });
@@ -124,9 +124,9 @@ pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	for ([_][]const u8{ "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY" }) |key| try list.appendSlice(allocator, &.{ "--unsetenv", key });
 
 	if (headless) {
-		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "sh", "-c", headless_script, "sh", try std.fs.path.join(allocator, &.{ paths.repo, "hypr", "hyprland.lua" }) });
+		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "sh", "-c", headless_script, "sh", try std.fs.path.join(allocator, &.{ paths.repo, "config", "hypr", "hyprland.lua" }) });
 	} else {
-		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "Hyprland", "-c", try std.fs.path.join(allocator, &.{ paths.repo, "hypr", "hyprland.lua" }) });
+		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "Hyprland", "-c", try std.fs.path.join(allocator, &.{ paths.repo, "config", "hypr", "hyprland.lua" }) });
 	}
 
 	return list.toOwnedSlice(allocator);
@@ -175,7 +175,7 @@ test "sandbox argv binds a private runtime dir over the host one" {
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--ro-bind /run/user/1000/wayland-1 /run/user/1000/host-wayland") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--unshare-pid --tmpfs /tmp") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--overlay-src /home/user/.config --overlay /home/user/dotfiles/vm/runs/t/upper/config /home/user/dotfiles/vm/runs/t/work/config /home/user/.config") != null);
-	try std.testing.expect(std.mem.endsWith(u8, joined, "Hyprland -c /home/user/dotfiles/hypr/hyprland.lua"));
+	try std.testing.expect(std.mem.endsWith(u8, joined, "Hyprland -c /home/user/dotfiles/config/hypr/hyprland.lua"));
 }
 
 test "sandbox argv starts a headless host when no host wayland is reachable" {
@@ -196,6 +196,6 @@ test "sandbox argv starts a headless host when no host wayland is reachable" {
 	try std.testing.expect(std.mem.indexOf(u8, joined, "host-wayland") == null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "kwin_wayland --virtual --socket headless-host") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "WAYLAND_DISPLAY=headless-host Hyprland -c \"$1\"") != null);
-	try std.testing.expect(std.mem.endsWith(u8, joined, " /home/user/dotfiles/hypr/hyprland.lua"));
+	try std.testing.expect(std.mem.endsWith(u8, joined, " /home/user/dotfiles/config/hypr/hyprland.lua"));
 	try std.testing.expect(!waylandLive(std.testing.io, arena.allocator(), "/run/user/1000", "missing-wayland"));
 }

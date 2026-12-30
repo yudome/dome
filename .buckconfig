@@ -19,7 +19,7 @@ target_platform_detector_spec = target:root//...->root//build/platforms:debug ta
 execution_platforms = root//build/platforms:debug
 
 [project]
-ignore = .git, .jj, cache, target, buck-out, .claude, vm/runs, vm/images, agent/target, app/target, desktop/target
+ignore = .git, .jj, cache, target, buck-out, .claude, vm/runs, vm/images, daemon/agent/target, apps/dome/target, desktop/target
 
 [buck2]
 digest_algorithms = BLAKE3

@@ -21,11 +21,11 @@ def install_file(src, dst, mode=0o755):
 
 
 def install_daemon():
-    dome(["build", *RELEASE, "//daemon:yudaemond", "//lib/yudae:yudae-clock.so", "//assets:launcher-index"])
+    dome(["build", *RELEASE, "//daemon:yudaemond", "//tools:yudae-clock.so", "//assets:launcher-index"])
     prefix_dir = prefix()
     bindir = prefix_dir / "bin"
     yudaemond = target_bin("daemon", "yudaemond")
-    shim = target_bin("lib/yudae", "yudae-clock.so")
+    shim = target_bin("tools", "yudae-clock.so")
     install_file(yudaemond, bindir / "yudaemond")
     if shim.is_file():
         install_file(shim, prefix_dir / "lib" / "yudae" / "yudae-clock.so")
@@ -52,17 +52,17 @@ def install_lupa():
     dome([
         "build",
         *RELEASE,
-        "//agent/crates/agentd:agentd",
-        "//agent/crates/lupa:lupa-bin",
-        "//agent/crates/voice:dome-speech",
-        "//agent/crates/remote:dome-remote",
+        "//daemon/agent/crates/agentd:agentd",
+        "//daemon/agent/crates/lupa:lupa-bin",
+        "//daemon/agent/crates/voice:dome-speech",
+        "//daemon/agent/crates/remote:dome-remote",
     ])
     bindir = prefix() / "bin"
     for src, name in [
-        (target_bin("agent/crates/agentd", "agentd"), "agentd"),
-        (target_bin("agent/crates/lupa", "lupa"), "lupa"),
-        (target_bin("agent/crates/voice", "dome-speech"), "dome-speech"),
-        (target_bin("agent/crates/remote", "dome-remote"), "dome-remote"),
+        (target_bin("daemon/agent/crates/agentd", "agentd"), "agentd"),
+        (target_bin("daemon/agent/crates/lupa", "lupa"), "lupa"),
+        (target_bin("daemon/agent/crates/voice", "dome-speech"), "dome-speech"),
+        (target_bin("daemon/agent/crates/remote", "dome-remote"), "dome-remote"),
     ]:
         if src.is_file():
             install_file(src, bindir / name)
@@ -75,11 +75,11 @@ def install_dome_app():
         if place.exists():
             shutil.rmtree(place)
         place.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(target_bin("app", "Dome.app"), place)
+        shutil.copytree(target_bin("apps/dome", "Dome.app"), place)
         run(["chmod", "-R", "u+w", place])
     else:
         place = prefix() / "lib" / "dome" / "dome-app"
-        install_file(target_bin("app", "dome-app"), place)
+        install_file(target_bin("apps/dome", "dome-app"), place)
     print(f"installed {place}")
 
 
@@ -175,9 +175,9 @@ def install_fsd():
     for d in (bindir, Path("/usr/share/polkit-1/actions"), Path("/usr/lib/systemd/system")):
         d.mkdir(parents=True, exist_ok=True)
     install_file(source, bindir / "yudaemond")
-    install_file(repo / "systemd/system/yudae-fsd.socket", "/usr/lib/systemd/system/yudae-fsd.socket", 0o644)
-    install_file(repo / "systemd/system/yudae-fsd.service", "/usr/lib/systemd/system/yudae-fsd.service", 0o644)
-    install_file(repo / "systemd/system/org.yudae.policy", "/usr/share/polkit-1/actions/org.yudae.policy", 0o644)
+    install_file(repo / "system/systemd/system/yudae-fsd.socket", "/usr/lib/systemd/system/yudae-fsd.socket", 0o644)
+    install_file(repo / "system/systemd/system/yudae-fsd.service", "/usr/lib/systemd/system/yudae-fsd.service", 0o644)
+    install_file(repo / "system/systemd/system/org.yudae.policy", "/usr/share/polkit-1/actions/org.yudae.policy", 0o644)
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "--now", "yudae-fsd.socket"])
     print("installed yudae-fsd")
@@ -198,7 +198,7 @@ def install_seat():
         die("run this as the user who may use dome-seat")
     install_file(repo / "target" / "bin" / "daemon" / "yudaemond", "/usr/local/lib/yudae/dome-seat")
     for unit in ("dome-seat.socket", "dome-seat.service"):
-        install_file(repo / "systemd" / "system" / unit, f"/usr/lib/systemd/system/{unit}", 0o644)
+        install_file(repo / "system" / "systemd" / "system" / unit, f"/usr/lib/systemd/system/{unit}", 0o644)
     own = Path("/etc/systemd/system/dome-seat.socket.d/user.conf")
     own.parent.mkdir(parents=True, exist_ok=True)
     own.write_text(f"[Socket]\nSocketUser={user}\n")
@@ -222,7 +222,7 @@ def install_greeter():
     home = subprocess.check_output(
         ["sh", "-c", f"getent passwd '{target}' | cut -d: -f6"], text=True
     ).strip()
-    config = repo / "lockscreen" / "hypr" / "greeter.lua"
+    config = repo / "system" / "lockscreen" / "hypr" / "greeter.lua"
     if subprocess.run(["sh", "-c", "command -v start-hyprland"], stdout=subprocess.DEVNULL).returncode != 0:
         die("missing start-hyprland")
     os.chmod(home, os.stat(home).st_mode | 0o001)
@@ -274,7 +274,7 @@ switch = false
 command = "sh -c 'printf \\"\\\\033[2J\\\\033[H\\\\033[?25l\\"; exec env HOME=/var/lib/greetd DOTFILES_REPO={repo} QS_GREETER_USER={target} start-hyprland -- --config {config} >/var/lib/greetd/hyprland.log 2>&1'"
 user = "greeter"
 [initial_session]
-command = "env YUDAE_LOCK_AT_START=1 {repo}/lockscreen/session {home}/.local/state/session.log /usr/bin/start-hyprland"
+command = "env YUDAE_LOCK_AT_START=1 {repo}/system/lockscreen/session {home}/.local/state/session.log /usr/bin/start-hyprland"
 user = "{target}"
 """)
     subprocess.run(["faillock", "--user", target, "--reset"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

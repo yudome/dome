@@ -13,17 +13,17 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("DOME_BENCH") or Path.home() / "dome-bench") / "compare"
 USER = Path(f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service")
-DEV = ["//:daemon", "//agent/crates/client:client"]
+DEV = ["//:daemon", "//daemon/agent/crates/client:client"]
 FULL = ["//:daemon", "//:dome", "//:lupa"]
 EDITS = {
     "zig-leaf": ("daemon/src/lib/text/calc.zig", "const probe_{} = 1;", "//:daemon"),
     "zig-main": ("daemon/src/main.zig", "const probe_{} = 1;", "//:daemon"),
     "rust-shell": ("desktop/shell/src/wall.rs", "const _PROBE_{}: u8 = 1;", "//:dome"),
     "rust-kit": ("desktop/kit/src/theme.rs", "const _PROBE_{}: u8 = 1;", "//:dome"),
-    "rust-agent": ("agent/crates/client/src/lib.rs", "const _PROBE_{}: u8 = 1;", "//agent/crates/client:client"),
+    "rust-agent": ("daemon/agent/crates/client/src/lib.rs", "const _PROBE_{}: u8 = 1;", "//daemon/agent/crates/client:client"),
     "c-file": ("daemon/src/c/loud.c", "static int probe_{} __attribute__((unused));", "//:daemon"),
     "c-header": ("daemon/src/c/loud.h", "struct probe_{};", "//:daemon"),
-    "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//lib/yudae:yudae-clock.so"),
+    "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//tools:yudae-clock.so"),
 }
 INFRA = ("buck2d", "(buck2-forkserver)", "/usr/bin/nativelink", "/bin/sh")
 

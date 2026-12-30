@@ -45,7 +45,6 @@ def main():
     for entry in entries:
         link_one(entry, home / ".config" / entry.name)
     link_one(mimeapps, home / ".local" / "share" / "applications" / "hyprland-mimeapps.list")
-    link_one(repo / "hypr", home / ".config" / "hypr")
     if (repo / ".git").is_dir():
         subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", ".githooks"], check=False)
     for unit in [
@@ -55,11 +54,11 @@ def main():
         "agentd.service",
         "agentd.socket",
     ]:
-        link_one(repo / "systemd" / "user" / unit, home / ".config" / "systemd" / "user" / unit)
+        link_one(repo / "system" / "systemd" / "user" / unit, home / ".config" / "systemd" / "user" / unit)
     files = [
         ("config/applications/dome.desktop", ".local/share/applications/dome.desktop"),
-        ("app/icons/dome.png", ".local/share/icons/hicolor/512x512/apps/dome.png"),
-        ("systemd/user/org.kde.kded6.service", ".local/share/dbus-1/services/org.kde.kded6.service"),
+        ("apps/dome/icons/dome.png", ".local/share/icons/hicolor/512x512/apps/dome.png"),
+        ("system/systemd/user/org.kde.kded6.service", ".local/share/dbus-1/services/org.kde.kded6.service"),
         ("desktop/shell/assets/providers/opencode.svg", ".local/share/icons/hicolor/scalable/apps/opencode.svg"),
         ("desktop/shell/assets/providers/claude.svg", ".local/share/icons/hicolor/scalable/apps/claude.svg"),
         ("desktop/shell/assets/providers/codex.svg", ".local/share/icons/hicolor/scalable/apps/codex.svg"),

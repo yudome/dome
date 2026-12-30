@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kit", "kit/theme", "kit/macro", "source", "run", "check", "examples", "shell", "../app"]
+members = ["kit", "kit/theme", "kit/macro", "source", "run", "check", "examples", "shell", "../apps/dome"]
 exclude = ["starter"]
 
 [workspace.package]
@@ -35,4 +35,4 @@ codegen-units = 1
 opt-level = "s"
 
 [patch.crates-io]
-dome-memory = { path = "../agent/crates/memory" }
+dome-memory = { path = "../daemon/agent/crates/memory" }

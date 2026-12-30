@@ -41,7 +41,7 @@ yudae caff [on|off|<N>s|m|h]               # keep awake; no argument toggles it
 - `wait <vm> --until <guest|exec:<cmd>|text> [--timeout ms]`
 - `snapshot`, `restore`, `fork`, `view`, `release`
 
-A VM guest boots the way the host does: greetd logs `user` in, `systemd/user/yudaemond.service` runs the shell daemon for that login only, and the repo greeter takes over after logout. The control plane talks to `yudaemond agent`, a system service that answers vsock `exec` and `state` across logins (`state` is `{"rev":0,"session":false}` with nobody logged in). The guest boots unlocked; `sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd` replays the host's locked start. Screenshots run through `vm/guest/yudae-wl`, which picks the live compositor: the user's session, else the greeter's.
+A VM guest boots the way the host does: greetd logs `user` in, `system/systemd/user/yudaemond.service` runs the shell daemon for that login only, and the repo greeter takes over after logout. The control plane talks to `yudaemond agent`, a system service that answers vsock `exec` and `state` across logins (`state` is `{"rev":0,"session":false}` with nobody logged in). The guest boots unlocked; `sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd` replays the host's locked start. Screenshots run through `vm/guest/yudae-wl`, which picks the live compositor: the user's session, else the greeter's.
 - `scenario <vm> <scenario> [--sandbox] [--from <tag>]`, `doctor`
 
 Results are bounded and typed: capped output, exit codes, durations. `--json` gives the raw result.
@@ -52,7 +52,7 @@ Results are bounded and typed: capped output, exit codes, durations. `--json` gi
 
 `vm record <vm> start` starts `wf-recorder` at 60 fps in the guest or sandbox; `vm record <vm> stop [to]` stops it, pulls the video (default `vm/runs/shots/<vm>/rec-<ms>.mp4`) and writes `<video>.trace`, one line per frame: time, mean luma, and mean difference to the previous frame. The result summarises frames, fps, luma range, `flashes` (frames whose luma jumps by more than a quarter of the median) and `stalls` (runs of 3 or more identical frames between moving ones). Use it for anything a screenshot is too slow for: flashes, stutters, fades. Scenario steps: `{"do": "record", "action": "start"}` and `{"do": "record", "action": "stop"}`.
 
-`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `target/bin/daemon` (and its `target/bin/lib/yudae` clock shim) instead of the installed one, so a daemon change is tested without `nix run .#install -- daemon`. The choice is kept across stop and start.
+`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `target/bin/daemon` (and its `target/bin/tools/yudae-clock.so` clock shim) instead of the installed one, so a daemon change is tested without `nix run .#install -- daemon`. The choice is kept across stop and start.
 
 A scenario stops at its first failing step and reports it under `failed` (step number, action, error, and the step's fields); the VM is kept for inspection and the screenshots so far are in `proof`.
 
@@ -71,7 +71,7 @@ Structured state first, pixels last:
 
 ## Sandbox
 
-`yudae vm create <name> --sandbox` (or `yudae vm scenario <name> <scenario> --sandbox`, or `"backend": "sandbox"` in a scenario context) runs a nested Hyprland on the host instead of a guest: the repo's `hypr/hyprland.lua`, its own yudaemond and the shell, in `bwrap` with a pid namespace, a private `/tmp`, its own dbus and `$XDG_RUNTIME_DIR/yudae-sb/<name>` bound as its runtime dir. The repo stays live; writes to `~/.local/state`, `~/.cache` and `~/.config` land in overlays kept in `vm/runs/<name>/upper/{state,home-cache,config}`, so they survive stop and start and never reach the host. It starts in about 2s.
+`yudae vm create <name> --sandbox` (or `yudae vm scenario <name> <scenario> --sandbox`, or `"backend": "sandbox"` in a scenario context) runs a nested Hyprland on the host instead of a guest: the repo's `config/hypr/hyprland.lua`, its own yudaemond and the shell, in `bwrap` with a pid namespace, a private `/tmp`, its own dbus and `$XDG_RUNTIME_DIR/yudae-sb/<name>` bound as its runtime dir. The repo stays live; writes to `~/.local/state`, `~/.cache` and `~/.config` land in overlays kept in `vm/runs/<name>/upper/{state,home-cache,config}`, so they survive stop and start and never reach the host. It starts in about 2s.
 
 - It runs the checkout you call it from: `create` and `scenario` find the closest folder above the current one with the shell and the Hyprland config, so an agent in a worktree tests its own code. Outside a checkout it runs the daemon's. A sandbox that is up keeps its checkout, and `create` from another one answers `OtherCheckout`: stop it first, or give another name. The scenario file, and a full VM, still come from the daemon's checkout.
 - It is for shell and Hyprland behavior. The lockscreen, greeter, session start, real input devices, systemd units and anything needing DRM or a seat stay on the VM.
@@ -79,7 +79,7 @@ Structured state first, pixels last:
 - The verbs are the VM ones. exec, state, ui_tree, screenshot, wait, gui and scenarios go to the sandbox's own daemon socket. key, type, move, click, scroll, drag and input run `yudaemond input <steps>` inside it (see "Input" in `docs/daemon.md`). push and pull copy through the sandbox init's `/proc/<pid>/root`.
 - It runs in the cgroup `yudae-vm-<name>`: `cores` and `mem` on create or `vm config` set `cpu.max` and `memory.max` live (0 or unset is unlimited). sleep and park freeze the cgroup, wake thaws it, and the idle tiers apply as for a VM.
 - snapshot copies `upper/` to `snapshots/<tag>/` (the sandbox is frozen for the copy), restore needs it stopped, fork makes a stopped copy, and create with `from` starts from another sandbox's overlays.
-- In the sandbox `hypr/lib/env.lua` sets `sandbox`: `hypr/session/start.lua` starts `yudaemond run` instead of restarting the host unit and skips the polkit agent; `hypr/config/monitors.lua` sets one 1536x864@60 output, `input.resolve_binds_by_sym` (a virtual keyboard sends its own keymap; without it keybinds never fire) and hides the watchdog warning.
+- In the sandbox `config/hypr/lib/env.lua` sets `sandbox`: `config/hypr/session/start.lua` starts `yudaemond run` instead of restarting the host unit and skips the polkit agent; `config/hypr/config/monitors.lua` sets one 1536x864@60 output, `input.resolve_binds_by_sym` (a virtual keyboard sends its own keymap; without it keybinds never fire) and hides the watchdog warning.
 - Stopping kills the namespace init, which ends every process in it.
 - Hyprland plugins load from the host's `~/.local/state/yudae/build` through the overlay, so the sandbox runs the plugins the host built. The nested Hyprland is the installed `/usr/bin/Hyprland`, which after a package upgrade can be newer than the running host session; plugins are built for the installed one.
 

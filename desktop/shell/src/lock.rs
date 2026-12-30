@@ -52,7 +52,7 @@ const HYPRLAND: &str = "/usr/bin/start-hyprland";
 
 fn wrapper() -> String {
     let repo = std::env::var("DOTFILES_REPO").unwrap_or_else(|_| format!("{}/dotfiles", std::env::var("HOME").unwrap_or_default()));
-    format!("{repo}/lockscreen/session")
+    format!("{repo}/system/lockscreen/session")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

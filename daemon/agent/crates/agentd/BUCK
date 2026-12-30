@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "dome_rust")
 
-_DATA = {"//agent/config:agent.toml": "agent/config/agent.toml"}
+_DATA = {"//daemon/agent/config:agent.toml": "daemon/agent/config/agent.toml"}
 
 dome_rust(
     name = "agentd_lib",

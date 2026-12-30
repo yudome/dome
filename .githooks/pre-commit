@@ -1,5 +1,5 @@
 #!/bin/sh
-bad=$(git diff --cached --name-only --diff-filter=ACMR -z | tr '\0' '\n' | grep -Ei 'plan|^\.claude/|(^|/)HANDOFF-' | grep -vx '\.claude/settings\.json')
+bad=$(git diff --cached --name-only --diff-filter=ACMR -z | tr '\0' '\n' | grep -Ei 'plan|^\.claude/|(^|/)HANDOFF-')
 [ -z "$bad" ] && exit 0
 echo "refusing to commit private working files:" >&2
 echo "$bad" >&2
