@@ -10,5 +10,5 @@ dome_rust(
     kind = "test",
     root = "src/main.rs",
     dev = True,
-    run_env = {"DOME_BENCH_DIR": "$(location //:bench)"},
+    run_env = {"DOME_BENCH_DIR": "$(location //daemon:bench)"},
 )

@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKSPACES = ["desktop", "agent"]
+WORKSPACES = {"desktop": "desktop", "agent": "daemon/agent"}
 PLAIN_FIXUP = "buildscript.run = true\n"
 TABLES = ["dependencies", "build-dependencies", "dev-dependencies"]
 
@@ -33,9 +33,10 @@ def merge(into, name, new, where):
 
 
 def collect(workspace):
-    manifest = tomllib.loads((ROOT / workspace / "Cargo.toml").read_text())
+    source_dir = WORKSPACES[workspace]
+    manifest = tomllib.loads((ROOT / source_dir / "Cargo.toml").read_text())
     shared = manifest["workspace"].get("dependencies", {})
-    folders = [Path(p) for m in manifest["workspace"]["members"] for p in glob.glob(str(ROOT / workspace / m))]
+    folders = [Path(p) for m in manifest["workspace"]["members"] for p in glob.glob(str(ROOT / source_dir / m))]
     seen, plain, targets, members = set(), {}, {}, {}
     while folders:
         folder = folders.pop().resolve()
@@ -55,13 +56,13 @@ def collect(workspace):
                         base = spec(shared[name])
                         value["features"] = base.get("features", []) + value.get("features", [])
                         value = {**base, **value}
-                        home = ROOT / workspace
+                        home = ROOT / source_dir
                     label = f"//third-party/{workspace}:{name}"
                     if "path" in value:
                         other = (home / value["path"]).resolve()
                         folders.append(other)
                         place = other.relative_to(ROOT).as_posix()
-                        label = f"//{place}:{other.name}" + ("-app" if workspace == "desktop" and place.startswith("agent/") else "")
+                        label = f"//{place}:{other.name}" + ("-app" if workspace == "desktop" and place.startswith("daemon/agent/") else "")
                     else:
                         merge(into, name, value, folder)
                     kind = {"dependencies": "normal", "dev-dependencies": "dev"}.get(table)
@@ -143,7 +144,7 @@ def buckify(workspace):
     write_manifest(folder, plain, targets)
     write_members(folder, workspace, members)
     lock = folder / "Cargo.lock"
-    source = ROOT / workspace / "Cargo.lock"
+    source = ROOT / WORKSPACES[workspace] / "Cargo.lock"
     shutil.copyfile(source, lock)
     run = subprocess.run(["cargo", "metadata", "--format-version=1", f"--manifest-path={folder / 'Cargo.toml'}"], check=True, stdout=subprocess.PIPE)
     write_fixups(folder / "fixups", json.loads(run.stdout)["packages"])

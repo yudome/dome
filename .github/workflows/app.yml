@@ -33,7 +33,7 @@ jobs:
       - name: test
         env:
           DOME_DAEMON_IDLE_TIMEOUT: "3600"
-        run: nix run .#test -- //app/...
+        run: nix run .#test -- //apps/dome/...
       - name: build
         env:
           VERSION: ${{ inputs.version }}
@@ -44,7 +44,7 @@ jobs:
           else
             nix run .#build -- --release dome-app
           fi
-          ditto -c -k --keepParent target/bin/app/Dome.app Dome.app.zip
+          ditto -c -k --keepParent target/bin/apps/dome/Dome.app Dome.app.zip
       - uses: actions/upload-artifact@v7
         with:
           name: dome-app
