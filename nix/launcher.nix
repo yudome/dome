@@ -197,6 +197,7 @@ let
     pkgs.util-linux
     waylandScanner
     pkgs.ffmpeg
+    pkgs.zsh
   ];
 
   pathDirs =
@@ -260,6 +261,8 @@ let
       if isLinux then "${builtins.head (lib.splitString "-" system)}-linux-musl" else "";
     DOME_NIX_SYSTEM = systemId;
     DOME_NIX_PRELUDE = "${tc.prelude}";
+    DOME_NIX_VK_DRIVER_FILES =
+      if isLinux then "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json" else "";
     DOME_ACTION_PATH = actionPath;
   };
 
@@ -342,6 +345,7 @@ let
     ${
       lib.optionalString isLinux ''
         export LD_LIBRARY_PATH="/usr/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        if ls /dev/dri/renderD* >/dev/null 2>&1; then unset DOME_NIX_VK_DRIVER_FILES; fi
       ''
     }
     export PATH=${pathPrefix}:"''${PATH:-/usr/bin:/bin}"
