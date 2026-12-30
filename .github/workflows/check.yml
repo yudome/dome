@@ -50,5 +50,8 @@ jobs:
         run: nix run .#test -- //agent/...
       - if: matrix.area == 'app'
         run: nix run .#test -- //app/...
+      - name: Software graphics driver
+        if: matrix.area == 'desktop'
+        run: sudo ln -sfn "$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)" /run/opengl-driver
       - if: matrix.area == 'desktop'
         run: nix run .#lint && nix run .#test -- --exclude-targets root//desktop/check:gate_test //desktop/... //tools:desktop_gate_test
