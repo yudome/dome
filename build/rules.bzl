@@ -52,3 +52,30 @@ launcher_index = rule(
         "tool": attrs.dep(),
     },
 )
+
+_RUSTC = read_root_config("dome", "rust", "/usr") + "/bin/rustc"
+_CC = read_root_config("dome", "cc", "/usr/bin/cc")
+
+def _bootstrap_rust_impl(ctx):
+    out = ctx.actions.declare_output(ctx.label.name)
+    ctx.actions.run(
+        cmd_args(
+            _RUSTC,
+            "--edition=2024",
+            "-Copt-level=2",
+            "-Cpanic=abort",
+            "-Cstrip=symbols",
+            "-Clinker=" + _CC,
+            ctx.attrs.src,
+            "-o",
+            out.as_output(),
+        ),
+        category = "bootstrap_rust",
+        allow_cache_upload = True,
+    )
+    return [DefaultInfo(default_output = out), RunInfo(args = cmd_args(out))]
+
+bootstrap_rust = rule(
+    impl = _bootstrap_rust_impl,
+    attrs = {"src": attrs.source()},
+)

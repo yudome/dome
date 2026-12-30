@@ -28,7 +28,7 @@ def _rust_impl(ctx):
         DefaultInfo(),
         RustToolchainInfo(
             clippy_driver = RunInfo(args = [home + "/bin/clippy-driver"]),
-            compiler = RunInfo(args = [home + "/bin/rustc"] if not ctx.attrs.state else [ctx.attrs.shell, ctx.attrs._wrapper, home + "/bin/rustc", ctx.attrs.state, ctx.attrs._tool]),
+            compiler = RunInfo(args = [home + "/bin/rustc"] if not ctx.attrs.state else [ctx.attrs._action[RunInfo], "rustc", home + "/bin/rustc", ctx.attrs.state, ctx.attrs._tool]),
             default_edition = "2024",
             nightly_features = False,
             panic_runtime = PanicRuntime("unwind"),
@@ -43,11 +43,10 @@ dome_rust_toolchain = rule(
     attrs = {
         "home": attrs.string(),
         "rustc_flags": attrs.list(attrs.string(), default = []),
-        "shell": attrs.string(default = "/bin/sh"),
         "state": attrs.string(default = ""),
         "triple": attrs.string(),
+        "_action": attrs.default_only(attrs.exec_dep(default = "root//build:action", providers = [RunInfo])),
         "_tool": attrs.default_only(attrs.source(default = "root//build:rustc.py")),
-        "_wrapper": attrs.default_only(attrs.source(default = "root//build:rustc.sh")),
     },
     is_toolchain_rule = True,
 )
@@ -152,13 +151,10 @@ def _python_bootstrap_impl(ctx):
         DefaultInfo(),
         PythonBootstrapToolchainInfo(
             interpreter = cmd_args(
-                ctx.attrs.shell,
-                ctx.attrs.wrapper,
+                ctx.attrs.action[RunInfo],
                 ctx.attrs.python,
                 ctx.attrs.shim,
-                ctx.attrs.deps,
                 ctx.attrs.filter,
-                ctx.attrs.action,
             ),
         ),
     ]
@@ -166,13 +162,10 @@ def _python_bootstrap_impl(ctx):
 dome_python_bootstrap_toolchain = rule(
     impl = _python_bootstrap_impl,
     attrs = {
-        "deps": attrs.default_only(attrs.source(default = "root//build:fast_deps.py")),
+        "action": attrs.default_only(attrs.exec_dep(default = "root//build:action", providers = [RunInfo])),
         "filter": attrs.default_only(attrs.source(default = "root//build:fast_filter.py")),
         "python": attrs.string(default = "python3"),
-        "shell": attrs.string(default = "/bin/sh"),
         "shim": attrs.default_only(attrs.source(default = "root//build/shims:asyncio.py")),
-        "action": attrs.default_only(attrs.source(default = "root//build:rustc_action.py")),
-        "wrapper": attrs.default_only(attrs.source(default = "root//build:python.sh")),
     },
     is_toolchain_rule = True,
 )

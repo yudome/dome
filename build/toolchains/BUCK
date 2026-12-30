@@ -17,7 +17,6 @@ _OBJDUMP = read_root_config("dome", "objdump", "/usr/bin/objdump")
 _RANLIB = read_root_config("dome", "ranlib", "/usr/bin/ranlib")
 _STRIP = read_root_config("dome", "strip", "/usr/bin/strip")
 _ENV = read_root_config("dome", "env", "/usr/bin/env")
-_SHELL = read_root_config("dome", "sh", "/bin/sh")
 _PYTHON = read_root_config("dome", "python", "python3")
 _ZIG_TARGET = read_root_config("dome", "zig_target", _ARCH + "-linux-gnu.2.44")
 _LINK_FLAGS = [] if _MAC else (["-Wl,-z,relro,-z,now"] if _NIX else ["-fuse-ld=lld", "-B/usr/bin", "-Wl,-z,relro,-z,now"])
@@ -26,7 +25,6 @@ system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])
 system_python_toolchain(name = "python", visibility = ["PUBLIC"])
 dome_python_bootstrap_toolchain(
     name = "python_bootstrap",
-    shell = _SHELL,
     python = _PYTHON,
     visibility = ["PUBLIC"],
 )
@@ -60,7 +58,6 @@ dome_cxx_toolchain(
 dome_rust_toolchain(
     name = "rust",
     home = read_root_config("dome", "rust", "/usr"),
-    shell = _SHELL,
     rustc_flags = select({
         "DEFAULT": ["-Copt-level=0", "-Cdebuginfo=0", "-Cembed-bitcode=no"],
         "root//build/platforms:is-release": ["-Copt-level=3", "-Cdebuginfo=0", "-Cstrip=symbols", "-Cembed-bitcode=no"],

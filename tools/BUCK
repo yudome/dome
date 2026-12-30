@@ -4,8 +4,11 @@ load("//build:zig.bzl", "zig_binary", "zig_test")
 _TESTS = {
     "build_helpers_test": {
         "build/" + name: "//build:" + name
-        for name in ["fast_deps.py", "fast_filter.py", "rustc.py", "rustc_action.py"]
-    } | {"prelude/rustc_action.py": "prelude//rust/tools:rustc_action"},
+        for name in ["action", "fast_filter.py", "fetch.py", "fetch.sh", "rustc.py"]
+    } | {"build/shims/asyncio.py": "//build/shims:asyncio.py"} | {
+        "prelude/{}.py".format(name): "prelude//rust/tools:" + name
+        for name in ["buildscript_run", "rustc_action", "transitive_dependency_symlinks"]
+    },
     "desktop_gate_test": {
         "desktop/check/gate": "//desktop/check:gate",
         "pkg/check": "//desktop/check:files",

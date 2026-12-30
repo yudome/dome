@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -57,16 +56,6 @@ def download(store, sha256, urls):
     return ready
 
 
-def unpack(archive, prefix, out):
-    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        with tarfile.open(archive) as tar:
-            if hasattr(tarfile, "data_filter"):
-                tar.extractall(tmp, filter="data")
-            else:
-                tar.extractall(tmp)
-        os.replace(Path(tmp) / prefix, out)
-
-
 def checkout(store, repo, rev, folders, out):
     prefetched = store / f"{rev}.src"
     if prefetched.is_dir():
@@ -102,20 +91,13 @@ def checkout(store, repo, rev, folders, out):
 
 
 def main(kind, store, out, *rest):
-    store, out = Path(store), Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    store = Path(store)
     if kind == "git":
         repo, rev, *folders = rest
-        checkout(store, repo, rev, folders, out)
+        checkout(store, repo, rev, folders, Path(out))
         return
-    sha256, prefix, *urls = rest
-    ready = download(store, sha256, urls)
-    if kind == "download":
-        return
-    if kind == "file":
-        shutil.copyfile(ready, out)
-    else:
-        unpack(ready, prefix, out)
+    sha256, _, *urls = rest
+    download(store, sha256, urls)
 
 
 if __name__ == "__main__":
