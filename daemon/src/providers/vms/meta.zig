@@ -17,6 +17,7 @@ pub const Record = struct {
 	session: []const u8,
 	session_title: []const u8,
 	repo: []const u8 = "",
+	net: []const u8 = "open",
 	base: []const u8 = "",
 	dirty: bool = false,
 	packages: []const u8 = "",
@@ -35,7 +36,7 @@ pub const Stamp = struct {
 	}
 };
 
-pub fn stamp(io: std.Io, allocator: std.mem.Allocator, repo: []const u8) Stamp {
+pub fn stamp(io: std.Io, allocator: std.mem.Allocator, repo: []const u8, dir: []const u8) Stamp {
 	var out: Stamp = .{};
 
 	if (exec.run(io, allocator, &.{ "git", "-C", repo, "rev-parse", "HEAD" })) |result| {
@@ -48,12 +49,33 @@ pub fn stamp(io: std.Io, allocator: std.mem.Allocator, repo: []const u8) Stamp {
 		result.deinit(allocator);
 	} else |_| {}
 
-	if (exec.run(io, allocator, &.{ "sh", "-c", "pacman -Qqen | sha256sum | cut -d' ' -f1" })) |result| {
-		out.packages = allocator.dupe(u8, std.mem.trim(u8, result.out, " \r\n")) catch null;
-		result.deinit(allocator);
-	} else |_| {}
-
+	out.packages = systemOf(io, allocator, dir);
 	return out;
+}
+
+fn systemOf(io: std.Io, allocator: std.mem.Allocator, dir: []const u8) ?[]u8 {
+	const path = std.fs.path.join(allocator, &.{ dir, "base", "manifest.json" }) catch return null;
+	defer allocator.free(path);
+	const body = proc.readFile(io, allocator, path) catch return null;
+	defer allocator.free(body);
+	var parsed = json.parse(allocator, body) catch return null;
+	defer parsed.deinit();
+	return allocator.dupe(u8, json.textAt(parsed.value, "system")) catch null;
+}
+
+test "the package stamp is the system in the image's manifest" {
+	const io = std.testing.io;
+	const a = std.testing.allocator;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+	defer a.free(root);
+	try std.testing.expect(systemOf(io, a, root) == null);
+	try tmp.dir.createDirPath(io, "base");
+	try tmp.dir.writeFile(io, .{ .sub_path = "base/manifest.json", .data = "{\"version\":1,\"system\":\"/nix/store/x-nixos\"}" });
+	const system = systemOf(io, a, root).?;
+	defer a.free(system);
+	try std.testing.expectEqualStrings("/nix/store/x-nixos", system);
 }
 
 pub fn encode(w: *std.Io.Writer, record: Record) !void {
@@ -66,6 +88,7 @@ pub fn encode(w: *std.Io.Writer, record: Record) !void {
 		.{ "session", record.session },
 		.{ "sessionTitle", record.session_title },
 		.{ "repo", record.repo },
+		.{ "net", record.net },
 		.{ "base", record.base },
 	};
 	for (fields) |f| {
@@ -97,6 +120,7 @@ pub const Parsed = struct {
 	session: []const u8,
 	session_title: []const u8,
 	repo: []const u8,
+	net: []const u8,
 	cid: u32,
 	cores: u32,
 	mem_mb: u32,
@@ -120,6 +144,7 @@ pub fn parse(value: json.Value) ?Parsed {
 		.session = json.textAt(value, "session"),
 		.session_title = json.textAt(value, "sessionTitle"),
 		.repo = json.textAt(value, "repo"),
+		.net = if (json.textAt(value, "net").len > 0) json.textAt(value, "net") else "open",
 		.cid = @intCast(@max(json.integer(json.field(value, "cid")), 3)),
 		.cores = @intCast(@max(json.integer(json.field(value, "cores")), @as(i64, if (sandbox) 0 else 1))),
 		.mem_mb = @intCast(@max(json.integer(json.field(value, "memMb")), @as(i64, if (sandbox) 0 else 512))),
@@ -145,6 +170,7 @@ test "a written record reads back the same" {
 		.session = "s",
 		.session_title = "t",
 		.repo = "/w/tree",
+		.net = "github,nixos.org",
 		.used_ms = 1234,
 		.destroy_ms = 500,
 	});
@@ -154,6 +180,7 @@ test "a written record reads back the same" {
 	const got = parse(parsed.value).?;
 	try std.testing.expectEqualStrings("we\"ird", got.name);
 	try std.testing.expectEqualStrings("/w/tree", got.repo);
+	try std.testing.expectEqualStrings("github,nixos.org", got.net);
 	try std.testing.expectEqual(@as(u32, 7), got.cid);
 	try std.testing.expectEqual(@as(u32, 2048), got.mem_mb);
 	try std.testing.expectEqual(@as(i32, 42), got.pid);

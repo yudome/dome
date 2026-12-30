@@ -1,149 +1,158 @@
 const std = @import("std");
 const build_options = @import("build_options");
-const Ctx = @import("ctx.zig").Ctx;
-const Out = @import("ctx.zig").Out;
+const ctxmod = @import("ctx.zig");
+const Ctx = ctxmod.Ctx;
 const ui = @import("ui/mod.zig");
 const sudo = @import("sudo.zig");
-
-const install = @import("cli/install.zig");
-const remove = @import("cli/remove.zig");
-const search = @import("cli/search.zig");
+const system = @import("core/system.zig");
+const packages = @import("cli/packages.zig");
+const show = @import("cli/show.zig");
 const update = @import("cli/update.zig");
-const list = @import("cli/list.zig");
-const info = @import("cli/info.zig");
-const tui = @import("cli/tui.zig");
-const repo = @import("cli/repo.zig");
 const temp = @import("cli/temp.zig");
+const tui = @import("cli/tui.zig");
+const features = @import("cli/features.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, tui, repo, temp, help, version, refresh_aur_index };
+const Command = enum { install, uninstall, search, update, list, info, tui, temp, config, apply, diff, rollback, generations, addon, feature, doctor, repo, help, version, system_apply };
 
-const command_map = std.StaticStringMap(Command).initComptime(.{
-    .{ "install", .install },     .{ "i", .install },                           .{ "add", .install },
-    .{ "uninstall", .uninstall }, .{ "remove", .uninstall },                    .{ "rm", .uninstall },
-    .{ "search", .search },       .{ "s", .search },                            .{ "find", .search },
-    .{ "update", .update },       .{ "up", .update },                           .{ "upgrade", .update },
-    .{ "list", .list },           .{ "ls", .list },                             .{ "info", .info },
-    .{ "show", .info },           .{ "tui", .tui },                             .{ "menu", .tui },
-    .{ "repo", .repo },           .{ "repos", .repo },                          .{ "temp", .temp },
-    .{ "help", .help },           .{ "--help", .help },                          .{ "-h", .help },
-    .{ "version", .version },     .{ "--version", .version },                    .{ "refresh-aur-index", .refresh_aur_index },
+const commands = std.StaticStringMap(Command).initComptime(.{
+    .{ "install", .install },     .{ "i", .install },               .{ "add", .install },
+    .{ "uninstall", .uninstall }, .{ "remove", .uninstall },        .{ "rm", .uninstall },
+    .{ "search", .search },       .{ "s", .search },                .{ "find", .search },
+    .{ "update", .update },       .{ "up", .update },               .{ "upgrade", .update },
+    .{ "list", .list },           .{ "ls", .list },                 .{ "info", .info },
+    .{ "show", .info },           .{ "tui", .tui },                 .{ "menu", .tui },
+    .{ "temp", .temp },           .{ "config", .config },           .{ "apply", .apply },
+    .{ "diff", .diff },           .{ "rollback", .rollback },       .{ "generations", .generations },
+    .{ "addon", .addon },         .{ "addons", .addon },            .{ "feature", .feature },
+    .{ "features", .feature },    .{ "doctor", .doctor },           .{ "repo", .repo },
+    .{ "repos", .repo },
+    .{ "help", .help },           .{ "--help", .help },             .{ "-h", .help },
+    .{ "version", .version },     .{ "--version", .version },       .{ "system-apply", .system_apply },
 });
 
 const help_text =
-    \\mt - install anything on Arch with one command (malta works too)
+    \\mt - packages, apps and addons for Dome, kept in one small manifest (malta works too)
     \\
-    \\  mt install <name...>        install from the repos, the AUR or Flathub
-    \\  mt install <file>           install a .deb, .rpm, AppImage or .pkg.tar.zst file
-    \\  mt install --local <file>   same, spelled out
-    \\  mt uninstall <name...>      remove it, wherever it came from (or: remove, rm)
-    \\  mt search <words...>        search the repos, the AUR and Flathub at once
-    \\  mt update [pkg...]          update repos and Flatpak, then ask about the AUR
-    \\  mt update --check           what has updates (--with-aur includes the AUR)
-    \\  mt update --aur             update only the AUR
-    \\  mt update --with-aur        include the AUR without asking
-    \\  mt list                     what you installed (--all, --source aur|flatpak|appimage|deb|rpm)
-    \\  mt info <name>              details about a package
-    \\  mt tui                      tabs: updates, installed, search
-    \\  mt repo add <name> <url> ...  add an apt or dnf repo (mt repo for details)
-    \\  mt temp install NAME <pkg...>  temporary package environment (mt temp for details)
+    \\  mt search <words>           search nixpkgs and Flathub; tick to install
+    \\  mt info <name>              details about a package or app
+    \\  mt install <name...>        a nixpkgs package for you, or a Flathub id (org.gimp.GIMP) for the system
+    \\  mt uninstall [name...]      remove; without a name, pick from a list
+    \\  mt list                     what malta installed, where, and what is still pending
+    \\  mt update                   rebuild your packages on the current nixpkgs
+    \\  mt update --system          move the machine to the newest nixpkgs (--check only looks)
+    \\  mt feature list|on|off|set  system features from the Dome catalog; mt addon is an alias for gaming
+    \\  mt doctor                   check the manifests, catalog, flake and pending changes
+    \\  mt tui                      tabs: installed, search
+    \\
+    \\  mt config                   the manifests and where they are
+    \\  mt diff                     pending changes between desired and active
+    \\  mt apply                    apply a manifest you edited by hand
+    \\  mt generations              earlier versions of your packages
+    \\  mt rollback                 go back one generation
+    \\  mt temp install NAME <pkg...>  packages for a while (mt temp for details); not a sandbox
     \\
     \\Options:
-    \\  -y, --yes        don't ask, assume yes
-    \\  --dry-run        show what would run, change nothing
+    \\  --system         the whole machine instead of your user (asks for sudo)
+    \\  --dry-run        show what would change, change nothing
+    \\  --stage          write the desired manifest only; build later with mt apply
+    \\  --json           machine-readable output for lists, search, info and config
+    \\  -y, --yes        don't ask
     \\  -v, --verbose    print every command mt runs
-    \\  --repo, --flatpak, --aur    update only those sources
-    \\  --with-aur                  include the AUR in a regular update
-    \\  --skip-review               don't offer to show AUR PKGBUILDs
+    \\  -q, --quiet      only warnings and errors
     \\
 ;
 
-pub fn main(init: std.process.Init) !u8 {
-    const io = init.io;
-    const arena = init.arena.allocator();
-    ui.init(io, init.environ_map);
+const Flag = enum { yes, dry_run, stage, verbose, quiet, json, system };
 
+const flags = std.StaticStringMap(Flag).initComptime(.{
+    .{ "-y", .yes },            .{ "--yes", .yes }, .{ "--dry-run", .dry_run }, .{ "--stage", .stage }, .{ "-v", .verbose },
+    .{ "--verbose", .verbose }, .{ "-q", .quiet },  .{ "--quiet", .quiet },     .{ "--json", .json },
+    .{ "--system", .system },
+});
+
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    ui.init(init.io, init.environ_map);
     const argv = try init.minimal.args.toSlice(arena);
-    if (try sudo.drop(io, arena, init.environ_map)) _ = std.Thread.spawn(.{}, sudo.keepAlive, .{io}) catch null;
-    var ctx = try Ctx.init(io, arena, init.gpa, init.environ_map);
+
+    if (argv.len == 2 and std.mem.eql(u8, argv[1], "system-apply")) {
+        var ctx: Ctx = try .init(init.io, arena, init.gpa, init.environ_map);
+        return system.serve(&ctx) catch |e| fail(e);
+    }
+    _ = try sudo.drop(init.io, arena, init.environ_map);
+    var ctx: Ctx = try .init(init.io, arena, init.gpa, init.environ_map);
 
     var rest: std.ArrayList([]const u8) = .empty;
     var cmd: ?Command = null;
-    var unknown_cmd: ?[]const u8 = null;
-    var arg_i: usize = 1;
-    while (arg_i < argv.len) : (arg_i += 1) {
-        const a = argv[arg_i];
-        if (std.mem.eql(u8, a, "--") and cmd != null) {
-            if (arg_i + 1 < argv.len) try rest.appendSlice(arena, argv[arg_i + 1 ..]);
+    for (argv[1..], 1..) |a, i| {
+        if (cmd != null and std.mem.eql(u8, a, "--") or cmd == .temp and rest.items.len == 2 and isRun(rest.items[0])) {
+            try rest.appendSlice(arena, argv[i + @intFromBool(std.mem.eql(u8, a, "--")) ..]);
             break;
         }
-        if (std.mem.eql(u8, a, "-y") or std.mem.eql(u8, a, "--yes") or std.mem.eql(u8, a, "--noconfirm")) {
-            ctx.yes = true;
-        } else if (std.mem.eql(u8, a, "--dry-run")) {
-            ctx.dry_run = true;
-        } else if (std.mem.eql(u8, a, "-v") or std.mem.eql(u8, a, "--verbose")) {
-            ctx.verbose = true;
-        } else if (std.mem.eql(u8, a, "-q") or std.mem.eql(u8, a, "--quiet")) {
-            ui.setQuiet(true);
-        } else if (cmd == null and unknown_cmd == null) {
-            if (command_map.get(a)) |c| cmd = c else unknown_cmd = a;
-        } else try rest.append(arena, a);
-    }
-
-    if (unknown_cmd) |u| {
-        ui.err("'{s}' isn't an mt command", .{u});
-        if (u.len > 0 and u[0] != '-') ui.plain("    to install it:  mt install {s}\n    to search:      mt search {s}", .{ u, u });
-        ui.plain("    all commands:   mt help", .{});
-        return 2;
-    }
-
-    const c = cmd orelse .help;
-    if (c == .temp) {
-        return temp.run(&ctx, rest.items) catch |e| switch (e) {
-            error.BadArgs => return 2,
-            error.TempFailed, error.MissingDependency, error.RunningAsRoot, error.ImageBuildFailed, error.ImagePullFailed, error.CreateFailed, error.StartFailed, error.PodmanFailed => return 1,
-            else => {
-                ui.err("{s}", .{@errorName(e)});
-                return 1;
-            },
+        if (flags.get(a)) |f| switch (f) {
+            .yes => ctx.yes = true,
+            .dry_run => ctx.dry_run = true,
+            .stage => ctx.stage = true,
+            .verbose => ctx.verbose = true,
+            .quiet => ui.setQuiet(true),
+            .json => ctx.json = true,
+            .system => ctx.system = true,
+        } else if (cmd != null) {
+            try rest.append(arena, a);
+        } else cmd = commands.get(a) orelse {
+            ui.err("'{s}' isn't an mt command", .{a});
+            if (a.len > 0 and a[0] != '-') ui.plain("    to install it:  mt install {s}\n    to search:      mt search {s}", .{ a, a });
+            ui.plain("    all commands:   mt help", .{});
+            return 2;
         };
     }
-    const result = switch (c) {
-        .help => {
-            var out = Out.init(arena);
-            out.print("{s}", .{help_text});
-            out.flush();
-            return 0;
-        },
-        .version => {
-            ui.writeStdoutAll("mt " ++ build_options.version ++ "\n");
-            return 0;
-        },
-        .install => install.run(&ctx, rest.items),
-        .uninstall => remove.run(&ctx, rest.items),
-        .search => search.run(&ctx, rest.items),
-        .update => update.run(&ctx, rest.items),
-        .list => list.run(&ctx, rest.items),
-        .info => info.run(&ctx, rest.items),
-        .tui => tui.run(&ctx, rest.items),
-        .repo => repo.run(&ctx, rest.items),
-        .temp => unreachable,
-        .refresh_aur_index => @import("core/aur.zig").refreshIndex(&ctx),
-    };
-    result catch |e| switch (e) {
-        error.BadArgs => return 2,
-        error.NotFound, error.NotInstalled, error.MissingDependency, error.MissingFlatpak, error.RunningAsRoot, error.DependencySkipped, error.UnknownFileType, error.FlatpakFailed, error.BadSignature, error.BadChecksum, error.ExpiredRelease, error.EmptyRepo, error.BadPackage, error.IncompatibleLibrary => return 1,
-        error.CommandFailed => {
-            ui.err("a command failed (see its output above)", .{});
-            return 1;
-        },
-        error.NetworkFailed => {
-            ui.err("network request failed", .{});
-            return 1;
-        },
-        else => {
-            ui.err("{s}", .{@errorName(e)});
-            return 1;
-        },
-    };
+    dispatch(&ctx, cmd orelse .help, rest.items) catch |e| return fail(e);
     return 0;
+}
+
+fn isRun(verb: []const u8) bool {
+    return std.mem.eql(u8, verb, "run") or std.mem.eql(u8, verb, "exec");
+}
+
+fn dispatch(ctx: *Ctx, cmd: Command, args: []const []const u8) !void {
+    switch (cmd) {
+        .help => try ui.writeStdout(help_text),
+        .version => try ui.writeStdout("mt " ++ build_options.version ++ "\n"),
+        .install => try packages.install(ctx, args),
+        .uninstall => try packages.uninstall(ctx, args),
+        .addon => try features.addon(ctx, args),
+        .feature => try features.run(ctx, args),
+        .doctor => try packages.doctor(ctx, args),
+        .diff => try packages.diff(ctx, args),
+        .apply => try packages.applyAll(ctx, args),
+        .search => try show.search(ctx, args),
+        .info => try show.info(ctx, args),
+        .list => try show.list(ctx, args),
+        .config => try show.config(ctx, args),
+        .generations => try show.generations(ctx, args),
+        .rollback => try show.rollback(ctx, args),
+        .update => try update.run(ctx, args),
+        .temp => try temp.run(ctx, args),
+        .tui => try tui.run(ctx, args),
+        .repo => return packages.bad("mt repo is gone: every package comes from the pinned nixpkgs, and apps come from Flathub", .{}),
+        .system_apply => return packages.bad("system-apply takes no arguments", .{}),
+    }
+}
+
+fn fail(e: anyerror) u8 {
+    if (e == error.BadArgs) return 2;
+    if (e != error.Failed) ui.err("{t}", .{e});
+    return 1;
+}
+
+test {
+    _ = @import("core/manifest.zig");
+    _ = @import("core/apply.zig");
+    _ = @import("core/index.zig");
+    _ = system;
+    _ = packages;
+    _ = features;
+    _ = temp;
+    _ = ui;
+    _ = sudo;
 }

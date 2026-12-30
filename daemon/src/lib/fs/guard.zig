@@ -9,7 +9,7 @@ pub const protected_paths = [_][]const u8{
 	"/proc",     "/sys",              "/dev",              "/run",
 	"/usr",      "/etc",              "/boot",             "/efi",
 	"/bin",      "/sbin",             "/lib",              "/lib32",
-	"/lib64",    "/var/lib/pacman",   "/var/lib/systemd",
+	"/lib64",    "/nix",              "/var/lib/systemd",
 };
 
 pub const resolve_no_symlinks: u64 = 0x04;

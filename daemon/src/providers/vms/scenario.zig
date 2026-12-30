@@ -15,7 +15,7 @@ pub const Caller = struct {
 	}
 };
 
-pub fn run(io: Io, allocator: Allocator, caller: Caller, repo: []const u8, scenario: []const u8, args: json.Value, body: []const u8) ![]u8 {
+pub fn run(io: Io, allocator: Allocator, caller: Caller, runs: []const u8, scenario: []const u8, args: json.Value, body: []const u8) ![]u8 {
 	var arena = std.heap.ArenaAllocator.init(allocator);
 	defer arena.deinit();
 	const parsed = json.parse(arena.allocator(), body) catch return error.ScenarioBad;
@@ -57,7 +57,7 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, repo: []const u8, scena
 	const results_writer = &results.writer;
 	try results_writer.writeAll("[");
 
-	const shots = try std.fs.path.join(allocator, &.{ repo, "vm", "runs", "shots", name });
+	const shots = try std.fs.path.join(allocator, &.{ runs, "shots", name });
 	var ok = true;
 	var index: usize = 0;
 	var failed: []const u8 = "null";

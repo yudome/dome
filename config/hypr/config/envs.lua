@@ -27,13 +27,12 @@ if nvidia then
     end
   end
 
-  local egl = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
   if only and seen and not os.getenv("__EGL_VENDOR_LIBRARY_FILENAMES") then
-    local libraries = io.open(egl)
-    if libraries then
-      libraries:close()
-      hl.env("__EGL_VENDOR_LIBRARY_FILENAMES", egl)
-    end
+    local egl = require("lib.find").file({
+      "/run/opengl-driver/share/glvnd/egl_vendor.d/10_nvidia.json",
+      "/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
+    })
+    if egl then hl.env("__EGL_VENDOR_LIBRARY_FILENAMES", egl) end
   end
 end
 

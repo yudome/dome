@@ -1,0 +1,166 @@
+{
+  pkgs,
+  lib,
+  self,
+  platform,
+  system',
+  editions,
+  guests,
+  templates,
+  installed,
+  pc,
+}:
+let
+  evaluates =
+    name: machine:
+    pkgs.writeText "evaluates-${name}" (
+      builtins.unsafeDiscardStringContext machine.config.system.build.toplevel.drvPath
+    );
+  bare = {
+    fileSystems."/" = {
+      device = "/dev/vda";
+      fsType = "ext4";
+    };
+    boot.loader.grub.enable = false;
+  };
+  gaming = system' [
+    editions.dome
+    bare
+    {
+      dome.features.gaming.enable = true;
+    }
+  ];
+  refuses =
+    name: machine:
+    let
+      accepted = m: (builtins.tryEval m.config.system.build.toplevel.drvPath).success;
+    in
+    if !(accepted (withManifest plain)) then
+      throw "the plain manifest does not evaluate, so ${name} proves nothing"
+    else if accepted machine then throw "${name} was accepted" else pkgs.writeText "refuses-${name}" "refused";
+  withManifest =
+    manifest:
+    system' [
+      editions.agent
+      bare
+      {
+        dome.malta.manifest = pkgs.writeText "malta.json" (builtins.toJSON manifest);
+      }
+    ];
+  plain = {
+    version = 1;
+    packages = [ ];
+    flatpaks = [ ];
+    features = { };
+  };
+  rich = plain // {
+    features = {
+      desktop = true;
+      "features.gaming" = true;
+      "features.gaming.steam" = true;
+      "features.flatpak" = true;
+      "features.containers" = true;
+      "performance.scheduler" = "scx_lavd";
+      "performance.kernel" = "stock";
+      development = false;
+    };
+  };
+in
+lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest" v)) (guests // templates)
+// lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}" (evaluates n v)) installed
+// {
+  eval-pc = evaluates "pc" pc;
+  eval-gaming = evaluates "gaming" gaming;
+  eval-manifest = evaluates "manifest" (withManifest (plain // { packages = [ "hello" ]; }));
+  eval-rich = evaluates "rich" (withManifest rich);
+  eval-no-malta = evaluates "no-malta" (system' [
+    editions.dome
+    bare
+    { dome.malta.enable = false; }
+  ]);
+  refuse-manifest-version = refuses "a newer manifest" (withManifest (plain // { version = 2; }));
+  refuse-manifest-code = refuses "code in a package name" (
+    withManifest (plain // { packages = [ "hello; rm" ]; })
+  );
+  refuse-manifest-unknown = refuses "a missing package" (
+    withManifest (plain // { packages = [ "no-such-package-here" ]; })
+  );
+  refuse-manifest-feature = refuses "an unknown feature" (
+    withManifest (plain // { features.nonsense = true; })
+  );
+  refuse-manifest-value = refuses "a feature that is not true or false" (
+    withManifest (plain // { features."features.containers" = "yes"; })
+  );
+  refuse-feature-without-desktop = refuses "gaming without a desktop" (
+    withManifest (plain // { features."features.gaming" = true; })
+  );
+  refuse-steam-without-gaming = refuses "steam without gaming" (
+    withManifest (plain // { features."features.gaming.steam" = true; })
+  );
+  refuse-flatpak-without-feature = refuses "a Flathub app without the Flatpak feature" (
+    withManifest (plain // { flatpaks = [ "org.gimp.GIMP" ]; })
+  );
+
+  editions =
+    let
+      switches =
+        machine:
+        map (path: lib.concatStringsSep "." ([ "features" ] ++ lib.init path)) (
+          lib.collect lib.isList (
+            lib.mapAttrsRecursiveCond (tree: !(lib.isOption tree)) (path: _: path) machine.options.dome.features
+          )
+        );
+      needs = key: lib.concatMap (need: needs need ++ [ need ]) installed.dome.config.dome.catalog.${key}.requires;
+      alone =
+        key:
+        system' [
+          editions.dome
+          bare
+          {
+            dome.malta.manifest = pkgs.writeText "malta.json" (
+              builtins.toJSON (plain // { features = lib.genAttrs ([ key ] ++ needs key) (_: true); })
+            );
+          }
+        ];
+      has = machine: unit: machine.config.systemd.services ? ${unit};
+      facts = {
+        agent-has-no-greeter = !(has installed.agent "greetd");
+        agent-has-no-desktop = !installed.agent.config.programs.hyprland.enable;
+        there-are-two-editions = lib.attrNames editions == [ "agent" "dome" ];
+        both-share-one-kernel = installed.agent.config.boot.kernelPackages.kernel == installed.dome.config.boot.kernelPackages.kernel;
+        every-feature-is-in-the-catalog =
+          lib.subtractLists (lib.attrNames installed.dome.config.dome.catalog) (switches installed.dome) == [ ];
+        a-manifest-turns-a-feature-on = (withManifest (plain // { features."features.containers" = true; })).config.virtualisation.podman.enable;
+        a-manifest-beats-the-edition = !(withManifest (plain // { features.development = false; })).config.programs.direnv.enable;
+        off-leaves-nothing-behind = !(withManifest plain).config.virtualisation.podman.enable;
+        off-removes-flatpak-service = !(withManifest plain).config.services.flatpak.enable;
+        gaming-off-removes-steam =
+          !(lib.any (p: lib.getName p == "steam") installed.dome.config.environment.systemPackages)
+          && !installed.dome.config.programs.steam.enable;
+        disabled-development-removes-direnv = !(withManifest (plain // { features.development = false; })).config.programs.direnv.enable;
+        every-feature-turns-on-alone = lib.all (key: lib.isString (alone key).config.system.build.toplevel.drvPath) (switches installed.dome);
+        gaming-is-off-by-default = !installed.dome.config.programs.gamemode.enable;
+        gaming-turns-on = gaming.config.programs.gamemode.enable;
+        steam-needs-consent = !gaming.config.programs.steam.enable;
+        the-pc-kernel-is-v3 = lib.hasInfix "x86_64-v3" (lib.getName pc.config.boot.kernelPackages.kernel) || pc.config.dome.performance.level == "v3";
+        general-images-stay-on-the-baseline = installed.dome.config.dome.performance.level == "v1";
+        a-stock-kernel-stays-bootable = installed.dome.config.specialisation ? stock-kernel;
+        maintenance-is-on-in-both = installed.dome.config.programs.nh.clean.enable && installed.agent.config.programs.nh.clean.enable;
+        maintenance-has-one-gc = !installed.dome.config.nix.gc.automatic;
+        maintenance-balanced-default = installed.dome.config.dome.maintenance.keepGenerations == 5 && installed.dome.config.dome.maintenance.keepDays == 14;
+        maintenance-turns-off = !(withManifest (plain // { features.maintenance = false; })).config.programs.nh.clean.enable;
+        no-malta-still-builds = !(lib.any (p: lib.getName p == "malta") (system' [ editions.dome bare { dome.malta.enable = false; } ]).config.environment.systemPackages);
+        every-edition-has-maintenance = lib.all (e: e.config.systemd.services ? nh-clean) (lib.attrValues installed);
+      };
+      broken = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);
+    in
+    if broken == [ ] then
+      pkgs.writeText "editions" (lib.concatLines (lib.attrNames facts))
+    else
+      throw "editions: ${toString broken}";
+
+  boot-agent = import ./boot.nix {
+    inherit pkgs platform;
+    edition = editions.agent;
+  };
+}

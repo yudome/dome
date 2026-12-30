@@ -24,7 +24,7 @@ const Hub = hubmod.Hub;
 
 const Status = enum { idle, scanning, ready, failed };
 
-/// The last package or cache list the shell loaded, kept so search and sort never re-run pacman or du.
+/// The last package or cache list the shell loaded, kept so search and sort never re-run nix or du.
 const List = struct {
 	arena: ?std.heap.ArenaAllocator = null,
 	rows: []const ListRow = &.{},
@@ -181,7 +181,7 @@ pub const Disk = struct {
 		if (std.mem.eql(u8, method, "copy")) return self.copy(args, alloc);
 		if (std.mem.eql(u8, method, "packages")) return self.listPackages(args, alloc);
 		if (std.mem.eql(u8, method, "uninstall")) return self.uninstall(args, alloc);
-		if (std.mem.eql(u8, method, "clean-packages")) return packages.clean(self.io, alloc, args, helperAvailable(self.io));
+		if (std.mem.eql(u8, method, "clean-packages")) return packages.clean(alloc, args);
 		if (std.mem.eql(u8, method, "caches")) return self.listCaches(args, alloc);
 		if (std.mem.eql(u8, method, "rows")) return self.listView(args, alloc);
 		if (std.mem.eql(u8, method, "clean")) return self.clean(args, alloc);
@@ -820,7 +820,7 @@ fn listRows(arena: Allocator, tab: Tab, body: []const u8) ![]const ListRow {
 		try rows.append(arena, if (tab == .packages) .{
 			.key = json.textAt(entry, "name"),
 			.name = json.textAt(entry, "name"),
-			.detail = try std.fmt.allocPrint(arena, "{s}  {s}{s}", .{ json.textAt(entry, "version"), if (repo.len > 0) repo else json.textAt(entry, "origin"), if (json.flag(entry, "orphan")) "  orphan" else "" }),
+			.detail = std.mem.trimStart(u8, try std.fmt.allocPrint(arena, "{s}  {s}{s}", .{ json.textAt(entry, "version"), if (repo.len > 0) repo else json.textAt(entry, "origin"), if (json.flag(entry, "orphan")) "  orphan" else "" }), " "),
 			.size = size,
 			.sizeText = size_text,
 			.raw = .{ .object = raw },

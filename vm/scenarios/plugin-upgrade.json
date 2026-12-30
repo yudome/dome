@@ -12,7 +12,7 @@
     },
     {
       "do": "wait",
-      "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null",
+      "until": "exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null",
       "timeout": 60000
     },
     {
@@ -21,9 +21,15 @@
       "timeout": 60000
     },
     {
+      "do": "wait",
+      "until": "exec:sleep 3 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null",
+      "timeout": 60000
+    },
+    {
       "do": "exec",
-      "cmd": "sudo cp -n /etc/pacman.conf /etc/pacman.conf.host && printf \"[options]\\nArchitecture = auto\\nSigLevel = Required DatabaseOptional\\nDisableDownloadTimeout\\nCacheDir = /mnt/hostpkg/\\nCacheDir = /var/cache/pacman/pkg/\\n[extra]\\nServer = https://archive.archlinux.org/repos/2026/10/28/\\$repo/os/\\$arch\\n\" | sudo tee /etc/pacman.conf >/dev/null && sudo pacman -Syy --noconfirm >/dev/null && sudo pacman -Sdd --noconfirm --overwrite \"*\" hyprland 2>&1 | tail -5",
-      "timeout": 900000
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; mkdir -p /tmp/older /run/user/1000/systemd/user/yudaemond.service.d && tr '\\0' '\\n' < /proc/$(systemctl --user show -p MainPID --value yudaemond)/environ | sed -n 's/^PKG_CONFIG_PATH=//p' > /tmp/pkg-path && export PKG_CONFIG_PATH=$(cat /tmp/pkg-path) && sed 's/^Version:.*/Version: 0.56.2/' \"$(pkg-config --variable=pcfiledir hyprland)/hyprland.pc\" > /tmp/older/hyprland.pc && printf '[Service]\\nEnvironment=\"PKG_CONFIG_PATH=/tmp/older:%s\"\\n' \"$PKG_CONFIG_PATH\" > /run/user/1000/systemd/user/yudaemond.service.d/older.conf && systemctl --user daemon-reload && systemctl --user restart yudaemond && timeout 30 sh -c 'until /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null 2>&1; do sleep 0.2; done'",
+      "code": 0,
+      "timeout": 60000
     },
     {
       "do": "exec",
@@ -47,8 +53,9 @@
     },
     {
       "do": "exec",
-      "cmd": "sudo cp /etc/pacman.conf.host /etc/pacman.conf && sudo pacman -Syy --noconfirm >/dev/null && sudo pacman -S --noconfirm hyprland 2>&1 | tail -5",
-      "timeout": 900000
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; rm /run/user/1000/systemd/user/yudaemond.service.d/older.conf && systemctl --user daemon-reload && systemctl --user restart yudaemond && timeout 30 sh -c 'until /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null 2>&1; do sleep 0.2; done'",
+      "code": 0,
+      "timeout": 60000
     },
     {
       "do": "exec",
@@ -57,12 +64,12 @@
     },
     {
       "do": "wait",
-      "until": "exec:head -1 /home/user/.local/state/yudae/build/_template-hypr/stamp | grep -qx \"$(pkg-config --modversion hyprland)\" && ! grep -qx \"$(cat /tmp/version-old)\" /home/user/.local/state/yudae/build/_template-hypr/stamp",
+      "until": "exec:head -1 /home/user/.local/state/yudae/build/_template-hypr/stamp | grep -qx \"$(PKG_CONFIG_PATH=$(cat /tmp/pkg-path) pkg-config --modversion hyprland)\" && ! grep -qx \"$(cat /tmp/version-old)\" /home/user/.local/state/yudae/build/_template-hypr/stamp",
       "timeout": 30000
     },
     {
       "do": "exec",
-      "cmd": "grep -q \"$(pkg-config --modversion hyprland)\" /home/user/.local/state/yudae/build/_template-hypr/stamp",
+      "cmd": "grep -q \"$(PKG_CONFIG_PATH=$(cat /tmp/pkg-path) pkg-config --modversion hyprland)\" /home/user/.local/state/yudae/build/_template-hypr/stamp",
       "code": 0
     }
   ],

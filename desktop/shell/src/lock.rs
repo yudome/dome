@@ -41,14 +41,16 @@ impl Greets {
         let home = users.iter().find(|u| u.name == first).map(|u| u.home.clone()).unwrap_or_default();
         let me = (!first.is_empty()).then(|| Person { name: first.into(), home, ..Person::default() });
         self.users = me.into_iter().chain(users.iter().filter(|u| u.name != first).cloned()).collect();
-        self.sessions = [own].into_iter().chain(sessions.iter().filter(|s| !s.exec.is_empty() && s.exec != [HYPRLAND]).cloned()).collect();
+        self.sessions = [own].into_iter().chain(sessions.iter().filter(|s| !s.exec.is_empty() && !hyprland(&s.exec)).cloned()).collect();
         self.user = self.users.iter().position(|u| u.name == was.0).unwrap_or(0);
         self.session = self.sessions.iter().position(|s| s.name == was.1).unwrap_or(0);
     }
 }
 
 
-const HYPRLAND: &str = "/usr/bin/start-hyprland";
+const HYPRLAND: &str = "start-hyprland";
+
+fn hyprland(exec: &[String]) -> bool { matches!(exec, [only] if only.rsplit('/').next() == Some(HYPRLAND)) }
 
 fn wrapper() -> String {
     let repo = std::env::var("DOTFILES_REPO").unwrap_or_else(|_| format!("{}/dotfiles", std::env::var("HOME").unwrap_or_default()));
@@ -546,6 +548,9 @@ mod tests {
         let mut g = Greets::default();
         g.know("ana", &[Person { name: "ana".into(), home: "/srv/ana".into(), ..Person::default() }], &[]);
         assert_eq!(g.command()[1..], ["/srv/ana/.local/state/session.log", HYPRLAND]);
+        let session = |name: &str, exec: &str| Session { name: name.into(), exec: vec![exec.into()] };
+        g.know("ana", &[], &[session("Hyprland", "/usr/bin/start-hyprland"), session("Plasma", "/usr/bin/startplasma-wayland")]);
+        assert_eq!(g.sessions.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Hyprland", "Plasma"], "Hyprland is offered once, wherever it is installed");
         g.know("bo", &[], &[]);
         assert_eq!(g.command()[1], "/home/bo/.local/state/session.log");
     }

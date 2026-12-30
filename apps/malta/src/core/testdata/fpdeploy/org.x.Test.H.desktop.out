@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=H
-Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=hello org.x.Test x --ab 'c d' ef '$x' '`y`' ';z' '|w' '&v' '*u' '?t' '[s]' '~r'
-Exec[de]=localized
-X-Flatpak-Tags=foo;bar;
-X-Flatpak=org.x.Test

@@ -6,9 +6,13 @@ shift
 
 printf '\033[2J\033[H\033[?25l' || true
 
-egl=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
-if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ -f "$egl" ] && [ "$(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u)" = "0x10de" ]; then
-	export __EGL_VENDOR_LIBRARY_FILENAMES="$egl"
+if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] && [ "$(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u)" = "0x10de" ]; then
+	for egl in /run/opengl-driver/share /usr/share; do
+		egl=$egl/glvnd/egl_vendor.d/10_nvidia.json
+		[ -f "$egl" ] || continue
+		export __EGL_VENDOR_LIBRARY_FILENAMES="$egl"
+		break
+	done
 fi
 
 cd "${HOME:-/}"

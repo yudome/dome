@@ -514,8 +514,7 @@ fn queryTimes(allocator: Allocator, loaded: cache.Cache) !struct { p50: f64, p99
 fn referenceScanners(io: Io, allocator: Allocator) []const u8 {
 	var found: std.ArrayList(u8) = .empty;
 	for ([_][]const u8{ "ncdu", "gdu", "dua", "hyperfine" }) |name| {
-		const path = std.fmt.allocPrint(allocator, "/usr/bin/{s}", .{name}) catch continue;
-		if (proc.exists(io, path)) {
+		if (exec.runnable(name, proc.env(io, allocator, "PATH") orelse "/usr/bin")) {
 			if (found.items.len > 0) found.appendSlice(allocator, ", ") catch {};
 			found.appendSlice(allocator, name) catch {};
 		}

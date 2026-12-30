@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Link
-URL=https://example.com
-Name=Link
-X-Flatpak-Tags=foo;bar;
-X-Flatpak=org.x.Test
-Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 org.x.Test

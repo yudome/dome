@@ -1,4 +1,4 @@
-command = /usr/bin/bash
+command = bash
 
 font-family = GoogleSansCode Nerd Font
 font-size = 14

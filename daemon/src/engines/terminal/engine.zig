@@ -1369,7 +1369,7 @@ test "the torus example draws the same grid its own text mode prints" {
 	try map.put("COLUMNS", try std.fmt.allocPrint(a, "{d}", .{terminal.cols}));
 	try map.put("LINES", try std.fmt.allocPrint(a, "{d}", .{terminal.rows}));
 	try map.put("SCENE_T", "1.2");
-	try map.put("PATH", "/usr/local/bin:/usr/bin:/bin");
+	try map.put("PATH", proc.envOr(io, a, "PATH", "/usr/local/bin:/usr/bin:/bin"));
 	const result = exec.runWith(io, allocator, &.{ "luajit", "scene.lua", "--text" }, .{ .cwd = try std.fmt.allocPrint(a, "{s}/ascii-torus", .{plugins_dir}), .env = &map }) catch return error.SkipZigTest;
 	defer result.deinit(allocator);
 	try std.testing.expectEqual(@as(u8, 0), result.code);

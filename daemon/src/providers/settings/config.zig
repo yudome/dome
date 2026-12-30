@@ -51,7 +51,7 @@ pub const Config = struct {
 	}
 
 	fn dir(self: *Config, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/settings", .{proc.repo(self.io, allocator)}) catch "/nonexistent";
+		return paths.settingsDir(self.io, allocator);
 	}
 
 	fn themePath(self: *Config, allocator: Allocator) []const u8 {

@@ -1,5 +1,6 @@
 const std = @import("std");
 const proc = @import("../sys/proc.zig");
+const paths = @import("../sys/paths.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -40,41 +41,14 @@ pub const Icons = struct {
 
 		const home = proc.env(self.io, self.allocator, "HOME") orelse "/";
 
-		const icon_roots = [_][]const u8{
-			"/usr/share/icons",
-			"/usr/local/share/icons",
-			"/var/lib/flatpak/exports/share/icons",
-			"/usr/share/pixmaps",
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const roots = dataRoots(arena.allocator(), paths.dataDirs(self.io, arena.allocator()), home) catch return;
+
+		for (roots) |root| for ([_][]const u8{ "icons", "pixmaps" }) |kind| {
+			self.walkIcons(&files, &ranks, std.fs.path.join(arena.allocator(), &.{ root, kind }) catch continue, 0);
 		};
-
-		for (icon_roots) |root| self.walkIcons(&files, &ranks, root, 0);
-
-		const user_icons = std.fmt.allocPrint(self.allocator, "{s}/.local/share/icons", .{home}) catch "";
-		if (user_icons.len > 0) {
-			defer self.allocator.free(user_icons);
-			self.walkIcons(&files, &ranks, user_icons, 0);
-		}
-
-		const user_flatpak = std.fmt.allocPrint(self.allocator, "{s}/.local/share/flatpak/exports/share/icons", .{home}) catch "";
-		if (user_flatpak.len > 0) {
-			defer self.allocator.free(user_flatpak);
-			self.walkIcons(&files, &ranks, user_flatpak, 0);
-		}
-
-		const user_pixmaps = std.fmt.allocPrint(self.allocator, "{s}/.local/share/pixmaps", .{home}) catch "";
-		if (user_pixmaps.len > 0) {
-			defer self.allocator.free(user_pixmaps);
-			self.walkIcons(&files, &ranks, user_pixmaps, 0);
-		}
-
-		for ([_][]const u8{ "/usr/share/applications", "/usr/local/share/applications", "/var/lib/flatpak/exports/share/applications" }) |dir|
-			self.walkDesktop(&desktop, &files, dir, 0);
-
-		const user_apps = std.fmt.allocPrint(self.allocator, "{s}/.local/share/applications", .{home}) catch "";
-		if (user_apps.len > 0) {
-			defer self.allocator.free(user_apps);
-			self.walkDesktop(&desktop, &files, user_apps, 0);
-		}
+		for (roots) |root| self.walkDesktop(&desktop, &files, std.fs.path.join(arena.allocator(), &.{ root, "applications" }) catch continue, 0);
 
 		self.mutex.lockUncancelable(self.io);
 
@@ -91,6 +65,14 @@ pub const Icons = struct {
 
 		self.scanned_at = std.Io.Clock.real.now(self.io).toMilliseconds();
 		self.mutex.unlock(self.io);
+	}
+
+	fn isFolder(self: *Icons, item: std.Io.Dir.Entry, path: []const u8) bool {
+		if (item.kind != .sym_link) return item.kind == .directory;
+		var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const len = std.Io.Dir.readLinkAbsolute(self.io, path, &buffer) catch return false;
+		if (!std.mem.startsWith(u8, buffer[0..len], "/nix/store/")) return false;
+		return (std.Io.Dir.cwd().statFile(self.io, path, .{}) catch return false).kind == .directory;
 	}
 
 	fn clearMap(self: *Icons, map: *std.StringHashMapUnmanaged([]u8)) void {
@@ -114,7 +96,7 @@ pub const Icons = struct {
 			const child = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ path, item.name }) catch continue;
 			defer self.allocator.free(child);
 
-			if (item.kind == .directory) {
+			if (self.isFolder(item, child)) {
 				if (depth < 3) self.walkIcons(files, ranks, child, depth + 1);
 				continue;
 			}
@@ -173,7 +155,7 @@ pub const Icons = struct {
 			const child = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ path, item.name }) catch continue;
 			defer self.allocator.free(child);
 
-			if (item.kind == .directory) {
+			if (self.isFolder(item, child)) {
 				if (depth < 4) self.walkDesktop(desktop, files, child, depth + 1);
 				continue;
 			}
@@ -528,6 +510,29 @@ fn parentOf(stat: []const u8) ?i64 {
 	const ppid = fields.next() orelse return null;
 
 	return std.fmt.parseInt(i64, ppid, 10) catch null;
+}
+
+fn dataRoots(arena: Allocator, dirs: []const u8, home: []const u8) ![]const []const u8 {
+	var out: std.ArrayList([]const u8) = .empty;
+	var parts = std.mem.tokenizeScalar(u8, dirs, ':');
+	while (parts.next()) |dir| try addRoot(arena, &out, dir);
+	try addRoot(arena, &out, "/var/lib/flatpak/exports/share");
+	for ([_][]const u8{ ".local/share/flatpak/exports/share", ".local/share" }) |dir| try addRoot(arena, &out, try std.fs.path.join(arena, &.{ home, dir }));
+	return out.items;
+}
+
+fn addRoot(arena: Allocator, out: *std.ArrayList([]const u8), dir: []const u8) !void {
+	for (out.items) |known| if (std.mem.eql(u8, known, dir)) return;
+	try out.append(arena, dir);
+}
+
+test "each data folder is read once" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const roots = try dataRoots(arena.allocator(), "/usr/share:/var/lib/flatpak/exports/share:/usr/share", "/home/user");
+	try std.testing.expectEqual(@as(usize, 4), roots.len);
+	try std.testing.expectEqualStrings("/usr/share", roots[0]);
+	try std.testing.expectEqualStrings("/home/user/.local/share", roots[3]);
 }
 
 test "an icon name finds the file under a theme dir" {
