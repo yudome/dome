@@ -2061,14 +2061,10 @@ pub const Vms = struct {
 		if (host_view) hostRule(self.io, allocator, true);
 		defer if (host_view) hostRule(self.io, allocator, false);
 
-		var attempt: usize = 0;
-		while (!try self.spawnSandbox(vm, spawn_argv)) : (attempt += 1) {
-			if (attempt == 40) return error.SandboxSpawnFailed;
-			sleep.ms(50);
-		}
+		try self.startSandbox(vm, spawn_argv);
 
 		if (host_view) {
-			attempt = 0;
+			var attempt: usize = 0;
 			while (attempt < 200) : (attempt += 1) {
 				if (sandboxWindow(self.io, allocator, vm.init_pid) != 0) break;
 				sleep.ms(50);
@@ -2190,6 +2186,14 @@ pub const Vms = struct {
 		self.hub.publish();
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"from\":\"{s}\",\"cid\":{d}}}", .{ name, from, cid });
+	}
+
+	fn startSandbox(self: *Vms, vm: *Vm, argv: []const []const u8) !void {
+		var attempt: usize = 0;
+		while (!try self.spawnSandbox(vm, argv)) : (attempt += 1) {
+			if (attempt == 40) return error.SandboxSpawnFailed;
+			sleep.ms(50);
+		}
 	}
 
 	fn spawnSandbox(self: *Vms, vm: *Vm, argv: []const []const u8) !bool {
@@ -2582,7 +2586,7 @@ test "stopping a frozen sandbox thaws and reaps its child" {
 	try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, @enumFromInt(0)));
 }
 
-test "a sandbox counts as started only once something runs in it" {
+test "a sandbox start retries until something runs in it" {
 	const a = std.testing.allocator;
 	const io = std.testing.io;
 	var vms: Vms = .{ .allocator = a, .io = io, .hub = undefined, .limit = .{ .mem_mb = 1, .cores = 1 } };
@@ -2593,7 +2597,11 @@ test "a sandbox counts as started only once something runs in it" {
 	try std.testing.expect(!try vms.spawnSandbox(&vm, &.{ "sh", "-c", "exit 1" }));
 	try std.testing.expectEqual(@as(i32, 0), vm.pid);
 
-	try std.testing.expect(try vms.spawnSandbox(&vm, &.{ "sh", "-c", "sh -c 'sleep 1; :'; :" }));
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const marker = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/tried", .{tmp.sub_path});
+	defer a.free(marker);
+	try vms.startSandbox(&vm, &.{ "sh", "-c", "mkdir \"$0\" && exit 1; sh -c 'sleep 1; :'; :", marker });
 	try std.testing.expect(vm.init_pid > 0 and vm.init_pid != vm.pid);
 	_ = try vm.qemu_child.?.wait(io);
 }
