@@ -14,7 +14,7 @@ if __package__ in (None, ""):
 
     raise SystemExit(_main(sys.argv[1:]))
 
-from . import affected, cache, release, report, service, setup
+from . import affected, cache, host, release, report, service, setup
 from .settings import CACHE, MAC, ROOT, memory_total, number
 
 BUILDS = CACHE / "builds"
@@ -226,6 +226,7 @@ def swap(link, goal):
 
 def publish(text):
     swap(ROOT / "target" / "bin", "../buck-out/bin")
+    ready = host.ready()
     for paths in json.loads(text or "{}").values():
         for path in filter(None, paths.split("\n")):
             match = re.search(r"/root/[0-9a-f]+/(?:(.+)/)?__([^/]+)__/", path)
@@ -235,7 +236,8 @@ def publish(text):
             package, target = match.group(1) or "", match.group(2)
             name = target if source.name == target.replace("-", "_") else source.name
             link = ROOT / "buck-out" / "bin" / package / FILES.get(f"{package}:{target}", name)
-            swap(link, os.path.relpath(source, link.parent))
+            if not (ready and host.fit(source, link)):
+                swap(link, os.path.relpath(source, link.parent))
 
 
 def selected(options, default):

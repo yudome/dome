@@ -257,6 +257,8 @@ let
     DOME_NIX_TAR = "${pkgs.gnutar}/bin/tar";
     DOME_NIX_ZIG_TARGET =
       if isLinux then "x86_64-linux-gnu.${lib.versions.majorMinor pkgs.glibc.version}" else "";
+    DOME_NIX_GLIBC = if isLinux then pkgs.glibc.version else "";
+    DOME_NIX_PATCHELF = if isLinux then "${pkgs.patchelf}/bin/patchelf" else "";
     DOME_NIX_ZIG_BUILD_TARGET =
       if isLinux then "${builtins.head (lib.splitString "-" system)}-linux-musl" else "";
     DOME_NIX_SYSTEM = systemId;

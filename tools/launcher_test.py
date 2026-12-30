@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import launcher.host as host
 import launcher.release as release_mod
 import launcher.settings as settings_mod
 import launcher.setup as setup_mod
@@ -47,6 +48,29 @@ class LauncherTest(unittest.TestCase):
         settings.ROOT = self.repo
         setup = importlib.reload(setup_mod)
         release = importlib.reload(release_mod)
+
+    def test_published_programs_use_the_system_loader(self):
+        self.assertGreaterEqual(host.version("ld.so (GNU libc) stable release version 2.44."), host.version("2.44-94"))
+        self.assertLess(host.version("ld.so (Ubuntu GLIBC 2.39-0ubuntu8) stable release version 2.39."), host.version("2.44-94"))
+        own, other = self.repo / "own", self.repo / "other"
+        own.mkdir()
+        other.mkdir()
+        (own / "libpam.so.0").touch()
+        calls = self.repo / "calls"
+        patchelf = self.repo / "patchelf"
+        patchelf.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n[ "$1" = --set-interpreter ] || printf "/nix/ld\\n{own}:{other}\\n"\n')
+        patchelf.chmod(0o755)
+        source, target = self.repo / "source", self.repo / "bin" / "shell"
+        source.write_bytes(b"\x7fELF")
+        with mock.patch.dict(os.environ, {"DOME_NIX_PATCHELF": str(patchelf)}):
+            self.assertTrue(host.fit(source, target))
+            self.assertIn(f"--set-interpreter {host.LOADER} --set-rpath {other} ", calls.read_text())
+            before = calls.read_text()
+            self.assertTrue(host.fit(source, target))
+            self.assertEqual(calls.read_text(), before)
+            source.write_text("#!/bin/sh")
+            os.utime(source, (1, 1))
+            self.assertFalse(host.fit(source, target))
 
     def test_bump_and_check_versions(self):
         self.assertEqual(release.bump([], "patch"), "0.1.0")
