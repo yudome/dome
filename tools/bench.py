@@ -8,9 +8,9 @@ import tempfile
 import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, root, target_bin
+from common import dome, root, target_bin
 
-RELEASE = ["--config=release"]
+RELEASE = ["--release"]
 
 
 def field(text, name):
@@ -52,11 +52,11 @@ def main():
     verb = rest[0] if rest and rest[0] in ("disk", "files", "wallpaper") else None
     if rest and rest[0] == "mem":
         if len(rest) > 2 or (len(rest) > 1 and rest[1] != "host"):
-            raise SystemExit("usage: bazel run bench -- mem [host]")
+            raise SystemExit("usage: nix run .#bench -- mem [host]")
     elif rest and not verb:
         raise SystemExit(f"unknown benchmark: {rest[0]}")
     repo = root()
-    bazel(["build", *RELEASE, "//daemon:yudaemond"])
+    dome(["build", *RELEASE, "//daemon:yudaemond"])
     full = target_bin("daemon", "yudaemond")
     if rest and rest[0] == "mem":
         host = subprocess.run([full, "mem", "check", "--profile", "host"], cwd=repo).returncode
@@ -80,7 +80,7 @@ def main():
     full_out = result.stdout
     full_idle = field(full_out, "idleRssKb")
     started = time.monotonic()
-    bazel(["build", *RELEASE, "//daemon:yudaemond-headless"])
+    dome(["build", *RELEASE, "//daemon:yudaemond-headless"])
     cold_ms = int((time.monotonic() - started) * 1000)
     headless = target_bin("daemon", "yudaemond-headless")
     runtime = Path(tempfile.mkdtemp(prefix="ydheadless-", dir="/tmp"))

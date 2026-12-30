@@ -7,9 +7,9 @@ import sys
 import urllib.request
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, die, prefix, root, run, target_bin, xdg_data_home
+from common import dome, die, prefix, root, run, target_bin, xdg_data_home
 
-RELEASE = ["--config=release"]
+RELEASE = ["--release"]
 SPEECH_MODELS = {
     "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
     "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
@@ -27,7 +27,7 @@ def install_file(src, dst, mode=0o755):
 
 
 def install_daemon():
-    bazel(["build", *RELEASE, "//daemon:yudaemond", "//lib/yudae:yudae-clock.so", "//assets:launcher-index"])
+    dome(["build", *RELEASE, "//daemon:yudaemond", "//lib/yudae:yudae-clock.so", "//assets:launcher-index"])
     prefix_dir = prefix()
     bindir = prefix_dir / "bin"
     yudaemond = target_bin("daemon", "yudaemond")
@@ -50,12 +50,12 @@ def install_daemon():
 
 
 def install_dome():
-    bazel(["build", *RELEASE, "//desktop/shell:shell"])
+    dome(["build", *RELEASE, "//desktop/shell:shell"])
     install_file(target_bin("desktop/shell", "dome-shell"), prefix() / "bin" / "dome-shell")
 
 
 def install_lupa():
-    bazel([
+    dome([
         "build",
         *RELEASE,
         "//agent/crates/agentd:agentd",
@@ -75,7 +75,7 @@ def install_lupa():
 
 
 def install_dome_app():
-    bazel(["build", *RELEASE, "//:dome-app"])
+    dome(["build", *RELEASE, "//:dome-app"])
     if sys.platform == "darwin":
         place = Path.home() / "Applications" / "Dome.app"
         if place.exists():
@@ -124,7 +124,7 @@ def install_lupa_cursors():
 
 
 def install_malta():
-    bazel(["build", *RELEASE, "//apps/malta:mt"])
+    dome(["build", *RELEASE, "//apps/malta:mt"])
     binary = target_bin("apps/malta", "mt")
     bindir = prefix() / "bin"
     install_file(binary, bindir / "mt")
@@ -132,7 +132,7 @@ def install_malta():
 
 
 def install_oculus():
-    bazel(["build", *RELEASE, "//apps/oculus:oculus"])
+    dome(["build", *RELEASE, "//apps/oculus:oculus"])
     binary = target_bin("apps/oculus", "oculus")
     repo = root()
     if sys.platform == "darwin":
@@ -190,7 +190,7 @@ def install_fsd():
     repo = root()
     bindir = Path(os.environ.get("PREFIX") or "/usr/local") / "lib" / "yudae"
     if os.geteuid() != 0:
-        bazel(["build", *RELEASE, "//daemon:yudaemond"])
+        dome(["build", *RELEASE, "//daemon:yudaemond"])
         answer = input("Install yudae-fsd and its polkit action? [y/N] ")
         if not answer.lower().startswith("y"):
             print("nothing installed")
@@ -212,7 +212,7 @@ def install_fsd():
 def install_seat():
     repo = root()
     if os.geteuid() != 0:
-        bazel(["build", *RELEASE, "//daemon:yudaemond"])
+        dome(["build", *RELEASE, "//daemon:yudaemond"])
         answer = input("Install dome-seat, a root helper that holds this PC's keyboards and mice while its screen is hidden? [y/N] ")
         if not answer.lower().startswith("y"):
             print("nothing installed")
@@ -236,7 +236,7 @@ def install_seat():
 def install_greeter():
     repo = root()
     if os.geteuid() != 0:
-        bazel(["build", *RELEASE, "//desktop/shell:shell"])
+        dome(["build", *RELEASE, "//desktop/shell:shell"])
         reexec_root("greeter")
         return
     target = subprocess.check_output(
@@ -256,7 +256,7 @@ def install_greeter():
         die(f"greeter cannot read {config}")
     shell = repo / "target" / "bin" / "desktop" / "shell" / "dome-shell"
     if subprocess.run(["runuser", "-u", "greeter", "--", "test", "-x", str(shell)]).returncode != 0:
-        die(f"the greeter cannot run {shell}: run bazel build dome first")
+        die(f"the greeter cannot run {shell}: run nix run .#build -- dome first")
     subprocess.run(["rm", "-rf", "/etc/greetd/quickshell", "/var/lib/quickshell/greeter"])
     subprocess.run(["rmdir", "/var/lib/quickshell"], check=False)
     subprocess.run([

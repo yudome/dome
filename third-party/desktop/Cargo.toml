@@ -21,11 +21,11 @@ proc-macro2 = { version = "1", features = ["span-locations"], default-features =
 psychoscript = { version = "=0.10.3", features = ["compiler"], default-features = false }
 quote = { version = "1", features = [], default-features = true }
 ring = { version = "0.17", features = [], default-features = true }
-rune = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", features = ["aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus", "default", "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico", "jpeg", "json", "layer-effects", "media", "partial-damage", "png", "retained-paint", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "webp", "wgsl-compiler"], default-features = false }
-rune-audio = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", features = [], default-features = true }
-rune-fs-watch = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", features = [], default-features = true }
-rune-notify = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", features = [], default-features = true }
-rune-wgsl = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", features = [], default-features = true }
+rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = ["aat", "accessibility", "animated", "autohint", "bmp", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "gif", "headless", "hunspell", "icc", "ico", "jpeg", "json", "kde-blur", "layer-effects", "macos-media", "macos-standard-menus", "media", "partial-damage", "pdf-preview", "png", "retained-paint", "spellcheck", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wayland-csd-frame", "wayland-csd-title", "webp", "wgsl-compiler", "x11"], default-features = false }
+rune-audio = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+rune-fs-watch = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+rune-notify = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+rune-wgsl = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
 schemars = { version = "1", features = [], default-features = true }
 serde = { version = "1", features = ["derive"], default-features = true }
 serde_json = { version = "1", features = [], default-features = true }
@@ -36,4 +36,4 @@ toml = { version = "1", features = [], default-features = true }
 zeroize = { version = "1", features = [], default-features = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rune = { git = "https://github.com/yudome/rune", rev = "b07bffc63e73c67a10219728e594729b6386e668", features = ["aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico", "jpeg", "json", "layer-effects", "media", "metal-backend", "metal-wgsl-compiler", "partial-damage", "png", "retained-paint", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "webp", "wgsl-compiler"], default-features = false }
+rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = ["aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico", "jpeg", "json", "layer-effects", "media", "metal-backend", "metal-wgsl-compiler", "partial-damage", "png", "retained-paint", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "webp", "wgsl-compiler"], default-features = false }

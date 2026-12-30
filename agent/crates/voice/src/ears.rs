@@ -14,8 +14,8 @@ impl Ears {
     pub fn load(model: &str) -> Result<Self> { Self::start(&python(), include_str!("ears.py"), model) }
 
     fn start(python: &PathBuf, script: &str, model: &str) -> Result<Self> {
-        let mut child = Command::new(python).args(["-I", "-c", script, model]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
-            .with_context(|| format!("{}: run `bazel install lupa-speech`", python.display()))?;
+        let mut child = Command::new(python).args(["-I", "-c", script, model]).env("ORT_DISABLE_TELEMETRY", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
+            .with_context(|| format!("{}: run `nix run .#install -- lupa-speech`", python.display()))?;
         let mut ears = Ears { to: child.stdin.take(), from: BufReader::new(child.stdout.take().unwrap()), child };
         ears.reply()?;
         Ok(ears)

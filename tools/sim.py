@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, buck2, outside_slice, root, target_bin
+from common import dome, outside_slice, root, target_bin
 
 ROOM = "target/sim/run"
 LOG = "target/sim/daemon.log"
@@ -153,7 +153,7 @@ def simulate(repo, args):
     sim = Sim(repo)
     sim.log_path.write_text("")
     if sys.platform.startswith("linux"):
-        bazel(["build", "//daemon:yudaemond-sim", "//lib/yudae:yudae-clock.so", "//desktop/shell:shell"])
+        dome(["build", "//daemon:yudaemond-sim", "//lib/yudae:yudae-clock.so", "//desktop/shell:shell"])
         prepare_jail(repo)
         log = open(sim.log_path, "w")
         daemon = subprocess.Popen(outside_slice(jail_command(repo)), stdout=log, stderr=log, stdin=subprocess.DEVNULL)
@@ -175,12 +175,12 @@ def simulate(repo, args):
 
     host = os.environ.get("DOME_SIM_HOST")
     if not host:
-        print("made-up data: the daemon needs Linux, name one with: DOME_SIM_HOST=USER@HOST bazel sim dome")
-        bazel(["build", "//desktop/shell:shell"])
+        print("made-up data: the daemon needs Linux, name one with: DOME_SIM_HOST=USER@HOST nix run .#sim -- dome")
+        dome(["build", "//desktop/shell:shell"])
         run_shell(repo / "target/bin/desktop/shell/dome-shell", args, os.environ.copy(), sim, None)
         return
 
-    bazel(["build", "//desktop/shell:shell"])
+    dome(["build", "//desktop/shell:shell"])
     subprocess.run(["ssh", host, "mkdir -p .cache/dome-sim"], check=True)
     subprocess.run([
         "rsync", "-az",
@@ -194,7 +194,7 @@ def simulate(repo, args):
     prep = (
         f"cd {remote_dir} && (git rev-parse --git-dir >/dev/null 2>&1 || git init -q) && "
         f"mkdir -p {ROOM} {PLUGINS} && chmod 700 {ROOM} && rm -f {ROOM}/yudaemond*.sock && "
-        f"{'./dome' if buck2() else 'bazel'} build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
+        f"nix run . -- build //daemon:yudaemond-sim //lib/yudae:yudae-clock.so"
     )
     subprocess.run(["ssh", host, prep], check=True)
     link = Path(tempfile.mkdtemp(prefix="dome-sim.", dir="/tmp"))

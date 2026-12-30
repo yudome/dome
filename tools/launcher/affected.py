@@ -5,9 +5,9 @@ import subprocess
 from pathlib import Path
 
 from .settings import ROOT
-from .setup import die
+from .setup import buck2_bin, die
 
-BROAD = (".buckconfig", "BUCK", "build/", "third-party/", "tools/buckify.py", "tools/launcher/", "dome")
+BROAD = (".buckconfig", "BUCK", "build/", "third-party/", "tools/buckify.py", "tools/launcher/", "flake.nix", "flake.lock", "nix/")
 SILENT = ("docs/", ".github/", ".agents/", ".githooks/", ".claude/", "vm/", "systemd/", "lockscreen/")
 
 
@@ -78,15 +78,15 @@ def targets(since, everything):
         else:
             owned.append(name)
     if owned:
-        owners = json.loads(_run(["buck2", "uquery", "--json", "owner('%s')", *owned]))
+        owners = json.loads(_run([buck2_bin(), "uquery", "--json", "owner('%s')", *owned]))
         for name in owned:
             if owners.get(name):
                 seeds.update(owners[name])
-            elif not name.endswith((".md", "BUILD.bazel", ".bazel", ".gitignore")):
+            elif not name.endswith((".md", ".gitignore")):
                 print(f"dome: no target owns {name}; checking every target")
                 return everything
     if not seeds:
         return []
     scope = "set(" + " ".join(everything) + ")"
     wanted = "set(" + " ".join(f"'{s}'" for s in sorted(seeds)) + ")"
-    return sorted(json.loads(_run(["buck2", "uquery", "--json", f"rdeps({scope}, {wanted})"])))
+    return sorted(json.loads(_run([buck2_bin(), "uquery", "--json", f"rdeps({scope}, {wanted})"])))

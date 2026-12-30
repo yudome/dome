@@ -4,8 +4,11 @@ load("@toolchains//:defs.bzl", "ZigInfo")
 
 ZigModuleInfo = provider(fields = {"files": list[Artifact], "import_name": str, "main": Artifact})
 
+_SHELL = read_root_config("dome", "sh", "/bin/sh")
+_ZIG_BUILD_TARGET = read_root_config("dome", "zig_build_target", "")
+
 _CACHED = [
-    "sh",
+    _SHELL,
     "-c",
     'export ZIG_GLOBAL_CACHE_DIR="$1" ZIG_LOCAL_CACHE_DIR="$1"; shift; exec "$@"',
     "zig",
@@ -72,7 +75,7 @@ def _translate_impl(ctx):
     out = ctx.actions.declare_output("c.zig")
     ctx.actions.run(
         cmd_args(
-            "sh",
+            _SHELL,
             "-c",
             'out="$1"; export DOME_SYSTEM="$2" ZIG_GLOBAL_CACHE_DIR="$3" ZIG_LOCAL_CACHE_DIR="$3"; shift 3; exec "$@" >"$out"',
             "zig",
@@ -175,13 +178,14 @@ def _build_impl(ctx):
     manifest = {file.short_path: file for file in ctx.attrs.srcs if file.short_path.startswith("build.zig")}
     packages = ctx.actions.declare_output("packages", dir = True)
     ctx.actions.run(
-        cmd_args("sh", "-c", _FETCH, "zig", zig.zig, zig.cache, ctx.actions.copied_dir("manifest", manifest), packages.as_output(), STORE),
+        cmd_args(_SHELL, "-c", _FETCH, "zig", zig.zig, zig.cache, ctx.actions.copied_dir("manifest", manifest), packages.as_output(), STORE),
         category = "zig_packages",
         allow_cache_upload = True,
     )
     out = ctx.actions.declare_output(ctx.attrs.out)
+    target = ["-Dtarget=" + _ZIG_BUILD_TARGET] if _ZIG_BUILD_TARGET else []
     ctx.actions.run(
-        cmd_args("sh", "-c", _BUILD, "zig", zig.zig, zig.cache, ctx.actions.symlinked_dir("source", {file.short_path: file for file in ctx.attrs.srcs}), out.as_output(), packages, ctx.attrs.args),
+        cmd_args(_SHELL, "-c", _BUILD, "zig", zig.zig, zig.cache, ctx.actions.symlinked_dir("source", {file.short_path: file for file in ctx.attrs.srcs}), out.as_output(), packages, target + ctx.attrs.args),
         category = "zig_build",
     )
     if not ctx.attrs.test:

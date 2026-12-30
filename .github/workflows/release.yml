@@ -63,21 +63,24 @@ jobs:
   linux:
     needs: version
     runs-on: ubuntu-latest
-    container: ghcr.io/yudome/dome-build@sha256:b2a2a5c352158a3cdb88d5d6d2fedef5476dc719e2691053963c7f9b46c8ccb6
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.commit }}
+      - name: Install Nix
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
       - name: test
         env:
           DOME_DAEMON_IDLE_TIMEOUT: "3600"
-        run: ./dome test --exclude-targets root//tools:oculus_ui_test --exclude-targets root//desktop/check:gate_test
+        run: nix run .#test -- --exclude-targets root//tools:oculus_ui_test --exclude-targets root//desktop/check:gate_test
       - name: build
         env:
           VERSION: ${{ needs.version.outputs.version }}
           DOME_DAEMON_IDLE_TIMEOUT: "3600"
         run: |
-          ./dome build --release -c "dome.version=$VERSION"
+          nix run .#build -- --release -c "dome.version=$VERSION"
           mkdir -p dist
           tar -czhf "dist/dome-$VERSION-linux-x86_64.tar.gz" -C target/bin daemon/yudaemond desktop/shell/dome-shell agent/crates/lupa/lupa
       - uses: actions/upload-artifact@v7

@@ -3,5 +3,5 @@
         name = name,
         visibility = ["PUBLIC"],
     )
-    for name in ["fetch.py", "rustc.py", "rustc.sh"]
+    for name in ["fast_deps.py", "fast_filter.py", "fetch.py", "python.sh", "rustc.py", "rustc.sh", "rustc_action.py"]
 ]

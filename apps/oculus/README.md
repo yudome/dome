@@ -1,16 +1,16 @@
 # Oculus
 
-The Mac icon, `assets/oculus.icns`, is `oculus-dark.icns` of `bazel run icons -- oculus`, drawn from `assets/icons/oculus.svg` at the root of the repo. Linux installs that SVG.
+The Mac icon, `assets/oculus.icns`, is `oculus-dark.icns` of `nix run .#run -- icons -- oculus`, drawn from `assets/icons/oculus.svg` at the root of the repo. Linux installs that SVG.
 
-`bazel build oculus` builds a Debug binary into `target/bin/apps/oculus/oculus`, `bazel build --config=release oculus` builds ReleaseSafe, `bazel install oculus` always uses the ReleaseSafe build and installs it, and `bazel test //apps/oculus:tests` runs the Zig tests. Run it with `target/bin/apps/oculus/oculus <file>`. The system packages it needs are in `vm/mkosi/mkosi.conf.d/packages.conf` and `tools/system.bzl`.
+`nix run .#build -- oculus` builds a Debug binary into `target/bin/apps/oculus/oculus`, `nix run .#build -- --release oculus` builds ReleaseSafe, `nix run .#install -- oculus` always uses the ReleaseSafe build and installs it, and `nix run .#test -- //apps/oculus:tests` runs the Zig tests. Run it with `target/bin/apps/oculus/oculus <file>`. The system packages it needs are in `vm/mkosi/mkosi.conf.d/packages.conf` and the Nix flake.
 
-Zig code targets 0.17; follow `.agents/skills/zig-craft/SKILL.md`. C headers are translated by the Bazel `zig_c_library` rule from `src/c.h` and imported as `@import("c")`.
+Zig code targets 0.17; follow `.agents/skills/zig-craft/SKILL.md`. C headers are translated by the `BUCK` file's `zig translate-c` step from `src/c.h` and imported as `@import("c")`.
 
 ## Testing without the desktop
 
 `oculus --drive <script|->` runs headless: the window stays hidden, frames render to an offscreen FBO, nothing touches the real cursor, Now Playing, the resume cache, Finder or the file dialog. Use it to check UI work before asking for a hand test.
 
-`bazel test //tools:oculus_ui_test` builds, generates test media with ffmpeg and runs every `tests/ui/*.txt` scenario in offscreen SDL. For one scenario, set `MEDIA` and `SHOTS` and run `target/bin/apps/oculus/oculus --drive tests/ui/video.txt`.
+`nix run .#test -- //tools:oculus_ui_test` builds, generates test media with ffmpeg and runs every `tests/ui/*.txt` scenario in offscreen SDL. For one scenario, set `MEDIA` and `SHOTS` and run `target/bin/apps/oculus/oculus --drive tests/ui/video.txt`.
 
 Script commands, one per line, `$VAR` expands from the environment, `#` starts a comment line:
 

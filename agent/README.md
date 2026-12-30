@@ -38,8 +38,8 @@ register!(Roll);
 ## Build and set up
 
 ```sh
-bazel build lupa && bazel install lupa
-bazel run link && systemctl --user enable --now agentd.socket
+nix run .#build -- lupa && nix run .#install -- lupa
+nix run .#run -- link && systemctl --user enable --now agentd.socket
 install -Dm644 agent/config/agent.toml ~/.config/dome/agent.toml
 lupa                                          # the terminal UI
 lupa "open my newest screenshot"              # one request, then out; also reads a pipe
@@ -50,7 +50,7 @@ lupa --model home                             # switch; --stop cancels, --sub pr
 
 The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
 
-`bazel build lupa` builds `agentd` with `onnx` enabled. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 1 MB) runs on the CPU. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
+`nix run .#build -- lupa` builds `agentd` with `onnx` enabled. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 1 MB) runs on the CPU. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
 ## Scripts, commands and restarts
 
@@ -92,7 +92,7 @@ Models to download yourself:
 - Cloud models: no name is built in. The list comes from models.dev, is read again once a day and holds every model of each provider that has a key; a ChatGPT plan brings its own list. A model in `agent.toml` keeps its settings there, and its provider's other models use the same key.
 - OpenCode's free models are served to OpenCode only, so Lupa runs the installed `opencode` for them (`harness.rs`), unchanged and without an account: a new folder each time, so no session is left, every OpenCode tool refused, and `bwrap` hiding the home folder and the session. Lupa's own tools are asked for in checked JSON. Without `opencode` and `bwrap` these models are not offered.
 - Language models: any `.gguf` in `~/.local/share/dome/models/llm` (`models_dir`) can be picked, loaded and unloaded by its file name.
-- Speech: `bazel install lupa-speech` installs transcribe.cpp (Vulkan) and the GPU ONNX Runtime, which text reading uses, in `~/.local/share/dome/speech`, and downloads Parakeet Ultra (740 MB, CC-BY-4.0, 25 European languages) and Silero VAD (1 MB, MIT) to `~/.local/share/dome/models`. `speechModel` in the shell settings is a `.gguf` file transcribe.cpp can run, with `silero-vad-v6.2-F32.gguf` beside it. Parakeet hears the language by itself and takes the word list.
+- Speech: `nix run .#install -- lupa-speech` installs transcribe.cpp (Vulkan) and the GPU ONNX Runtime, which text reading uses, in `~/.local/share/dome/speech`, and downloads Parakeet Ultra (740 MB, CC-BY-4.0, 25 European languages) and Silero VAD (1 MB, MIT) to `~/.local/share/dome/models`. `speechModel` in the shell settings is a `.gguf` file transcribe.cpp can run, with `silero-vad-v6.2-F32.gguf` beside it. Parakeet hears the language by itself and takes the word list.
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
 - Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
 
@@ -101,7 +101,7 @@ Models to download yourself:
 `yudaemond` starts, watches and stops `dome-remote`; Lupa does not have to run. It uses `iroh`: encrypted end to end, direct when the networks allow it, over a relay when not. No port is opened on the router. The free iroh servers see which computers connect to each other, never what is sent, and their makers do not recommend them for production; `remoteRelay` in `settings/remote.toml` sets an own relay.
 
 ```sh
-bazel install lupa && bazel install dome-app && bazel run link
+nix run .#install -- lupa && nix run .#install -- dome-app && nix run .#run -- link
 yudae remote on                      # off by default, stays as set after a restart
 yudae remote link                    # a dome:// link (one use, 5 minutes, 5 tries)
 yudae remote devices                 # paired computers
@@ -113,7 +113,7 @@ dome-remote stop                     # end every session, nobody back in until a
 
 This computer's key and the paired computers' rights are in `server/` in the state directory (0600). Rights are checked here for every call. The app on this computer runs `dome-remote here` and uses no network.
 
-The app is in `../app`: `cargo test` and `cargo run` there, `bazel build --config=release dome-app` for the app itself: `target/bin/app/Dome.app` on a Mac, `target/bin/app/dome-app` on Linux. `bazel install dome-app` puts it in `~/Applications` or `~/.local/lib/dome`, and `bazel test //app:test` runs its tests. The app icons, `app/icons/dome.icns` and `app/icons/dome.png`, are `dome-dark.icns` and `dome-dark-512.png` of `bazel run icons -- dome`, drawn from `assets/icons/dome.svg`. `target/debug/dome-app --list-scenes` names its made-up screens; `--scene chat --settle --snap out.png` draws one without a window. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
+The app is in `../app`: `cargo test` and `cargo run` there, `nix run .#build -- --release dome-app` for the app itself: `target/bin/app/Dome.app` on a Mac, `target/bin/app/dome-app` on Linux. `nix run .#install -- dome-app` puts it in `~/Applications` or `~/.local/lib/dome`, and `nix run .#test -- //app:test` runs its tests. The app icons, `app/icons/dome.icns` and `app/icons/dome.png`, are `dome-dark.icns` and `dome-dark-512.png` of `nix run .#run -- icons -- dome`, drawn from `assets/icons/dome.svg`. `cargo run --features devtools -- --list-scenes` there names its made-up screens; `--scene chat --settle --snap out.png` instead draws one without a window. Commands live in `crates/core/src/front.rs`; the app's test fails when it lacks one the terminal has.
 
 One JSON object per line. The first line is `{"v":1}`, or `{"v":1,"pair":{"code","name"}}` from a new computer; the answer is `{"hello":{"v","id","computer","rights"}}` or `{"error"}` and the end. `{"rights"}` follows whenever they change. After that:
 

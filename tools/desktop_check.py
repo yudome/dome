@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import bazel, die, root, run, target_bin
+from common import dome, die, root, run, target_bin
 
 
 EXAMPLES = ["surfaces", "live", "edges", "gallery", "panel", "dock", "night"]
@@ -18,7 +18,7 @@ def main():
     if drawn:
         targets += ["//desktop/examples:" + name for name in EXAMPLES]
         targets += ["//desktop/shell:shell", "//desktop/starter:my-shell"]
-    bazel(["build", "--config=release", *targets])
+    dome(["build", "--release", *targets])
     gate = target_bin("desktop/check", "gate")
     if not drawn:
         run([gate, "--root", repo / "desktop"])
