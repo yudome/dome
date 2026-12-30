@@ -86,7 +86,7 @@ pub fn waylandLive(io: Io, allocator: Allocator, runtime: []const u8, display: [
 }
 
 /// A nested Hyprland, its own dbus and the shell it starts, in a pid namespace
-/// with a private runtime dir, /tmp and /var/tmp (the live lock profile). The repo stays live; state, cache and
+/// with a private runtime dir and /tmp. The repo stays live; state, cache and
 /// config writes land in the sandbox's own overlays.
 pub fn argv(allocator: Allocator, paths: Paths) ![]const []const u8 {
 	var list: std.ArrayList([]const u8) = .empty;
