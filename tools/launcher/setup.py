@@ -175,6 +175,7 @@ def nix_config():
         f"zig_target = {env.get('DOME_NIX_ZIG_TARGET', '')}",
         f"zig_build_target = {env.get('DOME_NIX_ZIG_BUILD_TARGET', '')}",
         f"ld_library_path = {env.get('LD_LIBRARY_PATH', '')}",
+        f"vk_driver_files = {env.get('DOME_NIX_VK_DRIVER_FILES', '')}",
     ]
     return lines
 

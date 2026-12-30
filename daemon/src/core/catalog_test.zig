@@ -157,6 +157,8 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"lockscreen.unlock",
 		"lupa.confirm",
 		"lupa.jobAdd",
+		"lupa.hear",
+		"lupa.heard",
 		"lupa.jobDrop",
 		"lupa.listen",
 		"lupa.open",

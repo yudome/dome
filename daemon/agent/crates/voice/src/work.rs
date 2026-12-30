@@ -34,46 +34,53 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
         if back.send(Input::Done(id, r.unwrap_or_else(|e| Answer::Failed(e.to_string())))).is_err() { return }
         }
     });
-    let (mut live, mut files, mut busy, mut turn): (Option<Live>, VecDeque<Reading>, bool, u64) = (None, VecDeque::new(), false, 0);
+    let (mut lives, mut files, mut busy, mut turn): ([Option<Live>; 2], VecDeque<Reading>, bool, u64) = ([None, None], VecDeque::new(), false, 0);
     loop {
         let got = rx.recv_timeout(Duration::from_millis(100));
         match got {
             Ok(Input::NoModel) => { say(json!({"ev":"error","id":0,"text":"NoSpeechModel"})); return }
             Ok(Input::Closed) | Err(RecvTimeoutError::Disconnected) => return,
             Ok(Input::Order(Order::Start(o))) => {
-                if let Some(l) = live.take() { say(json!({"ev":"ended","id":l.take.o.id})); }
+                let slot = usize::from(o.output);
+                if let Some(l) = lives[slot].take() { say(json!({"ev":"ended","id":l.take.o.id})); }
                 turn += 1;
                 let now = Instant::now();
                 match open(&o, turn, tx.clone()) {
-                    Ok(m) => { say(json!({"ev":"listening","id":o.id})); live = Some(Live { take: Take::new(o, true), mic: Some(m), turn, last: now, lost: None, told: now }) }
+                    Ok(m) => { say(json!({"ev":"listening","id":o.id})); lives[slot] = Some(Live { take: Take::new(o), mic: Some(m), turn, last: now, lost: None, told: now }) }
                     Err(e) => { eprintln!("mic: {e}"); say(json!({"ev":"error","id":o.id,"text":"NoMicrophone"})) }
                 }
             }
             Ok(Input::Order(Order::Cancel(id))) => {
-                if live.as_ref().is_some_and(|l| l.take.o.id == id) { live = None; say(json!({"ev":"ended","id":id})) }
+                let mut hit = false;
+                for slot in &mut lives {
+                    if slot.as_ref().is_some_and(|l| l.take.o.id == id) { *slot = None; hit = true }
+                }
                 let n = files.len();
                 files.retain(|f| f.take.o.id != id);
-                if files.len() != n { say(json!({"ev":"ended","id":id})) }
+                if hit || files.len() != n { say(json!({"ev":"ended","id":id})) }
             }
             Ok(Input::Order(Order::File { id, path, hint })) => match File::open(&path) {
-                Ok(file) => files.push_back(Reading { take: Take::new(Opts { id, hold: true, hint, ..Default::default() }, false), file, ended: false }),
+                Ok(file) => files.push_back(Reading { take: Take::new(Opts { id, hold: true, hint, ..Default::default() }), file, ended: false }),
                 Err(e) => say(json!({"ev":"error","id":id,"text":e.to_string()})),
             },
-            Ok(Input::Order(o)) => if let Some(l) = &mut live {
-                match o {
-                    Order::Stop(id) if l.take.o.id == id => { l.take.finish(); l.mic = None; say(json!({"ev":"reading","id":id})) }
-                    Order::Pause(id) if l.take.o.id == id => { l.take.paused = true; l.mic = None; say(json!({"ev":"paused","id":id})) }
-                    Order::Resume(id) if l.take.o.id == id && l.take.paused => {
-                        turn += 1;
-                        match open(&l.take.o, turn, tx.clone()) {
-                            Ok(m) => { l.take.paused = false; l.mic = Some(m); l.turn = turn; l.last = Instant::now(); say(json!({"ev":"listening","id":id})) }
-                            Err(_) => say(json!({"ev":"error","id":id,"text":"NoMicrophone"})),
+            Ok(Input::Order(o)) => {
+                for l in lives.iter_mut().flatten() {
+                    let id = l.take.o.id;
+                    match &o {
+                        Order::Stop(want) if *want == id => { l.take.finish(); l.mic = None; say(json!({"ev":"reading","id":id})) }
+                        Order::Pause(want) if *want == id => { l.take.paused = true; l.mic = None; say(json!({"ev":"paused","id":id})) }
+                        Order::Resume(want) if *want == id && l.take.paused => {
+                            turn += 1;
+                            match open(&l.take.o, turn, tx.clone()) {
+                                Ok(m) => { l.take.paused = false; l.mic = Some(m); l.turn = turn; l.last = Instant::now(); say(json!({"ev":"listening","id":id})) }
+                                Err(_) => say(json!({"ev":"error","id":id,"text":"NoMicrophone"})),
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            },
-            Ok(Input::Pcm(t, pcm)) => if let Some(l) = live.as_mut().filter(|l| l.turn == t && l.mic.is_some()) {
+            }
+            Ok(Input::Pcm(t, pcm)) => if let Some(l) = lives.iter_mut().flatten().find(|l| l.turn == t && l.mic.is_some()) {
                 match pcm {
                     Some(p) => {
                         (l.last, l.lost) = (Instant::now(), None);
@@ -85,13 +92,15 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
             },
             Ok(Input::Done(id, a)) => {
                 busy = false;
-                if let Some(l) = live.as_mut().filter(|l| l.take.o.id == id) {
-                    if apply(&mut l.take, id, a, &say) { live = None }
+                if let Some(slot) = lives.iter_mut().find(|l| l.as_ref().is_some_and(|l| l.take.o.id == id)) {
+                    if apply(&mut slot.as_mut().unwrap().take, id, a, &say) { *slot = None }
                 } else if let Some(i) = files.iter().position(|f| f.take.o.id == id) && apply(&mut files[i].take, id, a, &say) { files.remove(i); }
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if let Some(l) = &mut live && !l.take.paused {
+        for slot in lives.iter_mut() {
+            let Some(l) = slot else { continue };
+            if l.take.paused { continue }
             let since = *l.lost.get_or_insert(l.last);
             if l.mic.is_some() && l.last.elapsed() < Duration::from_secs(2) { l.lost = None }
             else if l.mic.is_none() && l.lost.is_some() && !l.take.ending() && l.last.elapsed() >= RETRY {
@@ -101,12 +110,16 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
             }
             if since.elapsed() >= LOST && l.lost.is_some() && !l.take.ending() {
                 l.mic = None;
-                if l.take.heard() { l.take.finish(); say(json!({"ev":"reading","id":l.take.o.id})) } else { say(json!({"ev":"error","id":l.take.o.id,"text":"NoMicrophone"})); live = None }
+                if l.take.heard() { l.take.finish(); say(json!({"ev":"reading","id":l.take.o.id})) } else { say(json!({"ev":"error","id":l.take.o.id,"text":"NoMicrophone"})); *slot = None }
             }
         }
         if busy { continue }
-        if let Some(l) = &mut live && let Some(j) = l.take.next() { busy = jobs.send((l.take.o.id, j, l.take.hint())).is_ok(); continue }
-        if live.as_ref().is_some_and(|l| l.take.ending()) { continue }
+        let mut started = false;
+        for l in lives.iter_mut().flatten() {
+            if let Some(j) = l.take.next() { busy = jobs.send((l.take.o.id, j, l.take.hint())).is_ok(); started = true; break }
+        }
+        if started { continue }
+        if lives.iter().flatten().any(|l| l.take.ending()) { continue }
         if let Some(f) = files.front_mut() {
             while !f.ended && f.take.room() { match f.file.read() {
                 Ok(Some(p)) => f.take.push(&p),
@@ -120,6 +133,7 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
 
 fn apply(t: &mut Take, id: u64, a: Answer, say: &impl Fn(Value)) -> bool {
     let was = t.ending();
+    let at = t.onset();
     let out = match a {
         Answer::Spans(s, n) => t.spans(s, n),
         Answer::Text { text, lang, last, cut } => t.text(text, lang, last, cut),
@@ -128,7 +142,12 @@ fn apply(t: &mut Take, id: u64, a: Answer, say: &impl Fn(Value)) -> bool {
     if !was && t.ending() { say(json!({"ev":"reading","id":id})) }
     match out {
         Some(Say::Partial(p)) => say(json!({"ev":"partial","id":id,"text":p})),
-        Some(Say::Final(f)) => { say(json!({"ev":"final","id":id,"text":f,"lang":t.lang})); return true }
+        Some(Say::Final(f)) => {
+            let mut v = json!({"ev":"final","id":id,"text":f,"lang":t.lang});
+            if t.o.output { v["at"] = at.into() }
+            say(v);
+            return true
+        }
         None => {}
     }
     false
@@ -152,13 +171,16 @@ mod tests {
     struct Bench { tx: Sender<Input>, said: Arc<Mutex<Vec<Value>>>, opened: Arc<AtomicUsize> }
 
     impl Bench {
-        fn new(tape: &'static [f32], fails: usize) -> Bench {
+        fn new(tape: &'static [f32], fails: usize) -> Bench { Bench::both(tape, tape, fails, 0) }
+        fn both(tape_in: &'static [f32], tape_out: &'static [f32], fails_in: usize, fails_out: usize) -> Bench {
             let (tx, rx) = channel();
             let said: Arc<Mutex<Vec<Value>>> = Default::default();
             let opened = Arc::new(AtomicUsize::new(0));
             let (s, o, t) = (said.clone(), opened.clone(), tx.clone());
-            std::thread::spawn(move || run(Box::new(|| Ok(Box::new(Fake))), Box::new(move |_, turn, tx| {
+            std::thread::spawn(move || run(Box::new(|| Ok(Box::new(Fake))), Box::new(move |opts, turn, tx| {
+                let is_out = opts.output;
                 let n = o.fetch_add(1, Ordering::SeqCst);
+                let (tape, fails) = if is_out { (tape_out, fails_out) } else { (tape_in, fails_in) };
                 std::thread::spawn(move || {
                     for v in tape { if tx.send(Input::Pcm(turn, Some(vec![*v; RATE / 10]))).is_err() { return } std::thread::sleep(Duration::from_millis(2)); }
                     if n < fails { let _ = tx.send(Input::Pcm(turn, None)); }
@@ -172,10 +194,15 @@ mod tests {
             for _ in 0..800 { if let Some(v) = self.said.lock().unwrap().iter().find(|v| v["ev"] == ev) { return v.clone() } std::thread::sleep(Duration::from_millis(10)); }
             panic!("no {ev}: {:?}", self.said.lock().unwrap())
         }
+        fn wait_for(&self, f: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+            for _ in 0..800 { let all = self.said.lock().unwrap().clone(); if f(&all) { return all } std::thread::sleep(Duration::from_millis(10)); }
+            panic!("not seen: {:?}", self.said.lock().unwrap())
+        }
         fn count(&self, ev: &str) -> usize { self.said.lock().unwrap().iter().filter(|v| v["ev"] == ev).count() }
     }
 
     const TALK: &[f32] = &[0.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    const SPEAK: &[f32] = &[0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
     #[test]
     fn one_final_per_take_and_a_cancelled_one_stays_silent() {
@@ -226,5 +253,21 @@ mod tests {
         assert_eq!(f.iter().find(|v| v["id"] == 7).unwrap()["text"], "hola hola hola");
         b.order(json!({"file":{"id":9,"path":"/nope"}}));
         assert_eq!(b.wait("error")["text"], "NoFile");
+    }
+
+    #[test]
+    fn the_microphone_and_the_computer_play_in_one_worker() {
+        let b = Bench::both(TALK, SPEAK, 0, 0);
+        b.order(json!({"start":{"id":1,"hold":true}}));
+        b.order(json!({"start":{"id":2,"output":true,"silence":0.4,"wait":0.0}}));
+        let all = b.wait_for(|v| v.iter().any(|e| e["ev"] == "final" && e["id"] == 2));
+        assert!(all.iter().all(|e| !(e["ev"] == "ended" && e["id"] == 1)), "the microphone stays live: {all:?}");
+        let out = all.iter().find(|e| e["ev"] == "final" && e["id"] == 2).unwrap();
+        assert_eq!(out["text"], "hola");
+        assert!(out["at"].as_i64().unwrap_or(0) > 1_600_000_000_000, "timed: {out}");
+        assert_eq!(b.opened.load(Ordering::SeqCst), 2, "one model, two recorders");
+        b.order(json!({"stop":1}));
+        let done = b.wait_for(|v| v.iter().any(|e| e["ev"] == "final" && e["id"] == 1));
+        assert!(done.iter().any(|e| e["ev"] == "final" && e["id"] == 1) && done.iter().all(|e| !(e["ev"] == "ended" && e["id"] == 1)), "ending the PC take only ends it");
     }
 }

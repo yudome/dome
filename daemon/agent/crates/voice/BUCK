@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "dome_rust")
 
-_DATA = ["src/whisper.py"]
+_DATA = ["src/ears.py"]
 
 dome_rust(
     name = "voice",

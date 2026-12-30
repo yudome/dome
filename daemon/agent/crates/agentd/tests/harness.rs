@@ -141,3 +141,32 @@ async fn stop_ends_thinking_and_tools_at_once() {
         assert!(at.elapsed() < Duration::from_millis(250), "{name}");
     }
 }
+
+#[tokio::test]
+async fn a_spoken_correction_while_busy_reaches_the_next_step_without_restarting() {
+    struct AskLater { calls: std::sync::atomic::AtomicUsize, gate: tokio::sync::Notify, seen: Mutex<Vec<String>> }
+    impl Model for AskLater {
+        fn turn<'a>(&'a self, _: &'a str, h: &'a [Msg], _: &'a [Spec], _: &'a (dyn Fn(&str) + Sync)) -> BoxFuture<'a, Result<Turn>> {
+            self.seen.lock().unwrap().push(format!("{h:?}"));
+            Box::pin(async move {
+                let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 0 {
+                    self.gate.notified().await;
+                    return Ok(Turn::default())
+                }
+                let heard = h.iter().rev().find_map(|m| match m { Msg::User(t) if t.contains("no, the blue one") => Some(()), _ => None }).is_some();
+                Ok(Turn { text: if heard { "changed to blue".into() } else { "stayed".into() }, ..Default::default() })
+            })
+        }
+    }
+    let model = Arc::new(AskLater { calls: Default::default(), gate: Default::default(), seen: Default::default() });
+    let (d, _t) = daemon("steer", model.clone(), vec![], Budget::default());
+    let first = { let d = d.clone(); tokio::spawn(async move { d.ask(Ask { text: "paint the blue one".into(), from: Front::Voice, cwd: None, local: false, answers: true }).await }) };
+    for _ in 0..200 { if model.calls.load(std::sync::atomic::Ordering::SeqCst) == 1 { break } tokio::time::sleep(Duration::from_millis(10)).await; }
+    assert_eq!(model.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let steer = tokio::time::timeout(Duration::from_secs(1), d.ask(Ask { text: "no, the blue one".into(), from: Front::Voice, cwd: None, local: false, answers: true })).await.expect("the correction is taken at once");
+    assert_eq!(steer.unwrap(), "");
+    model.gate.notify_one();
+    assert_eq!(first.await.unwrap().unwrap(), "changed to blue");
+    assert!(model.seen.lock().unwrap().len() >= 2 && model.seen.lock().unwrap()[1].contains("no, the blue one"));
+}

@@ -183,6 +183,14 @@ impl Stop {
 }
 
 #[derive(Default)]
+pub struct Steer(std::sync::Mutex<Vec<String>>);
+impl Steer {
+    pub fn say(&self, text: impl Into<String>) { self.0.lock().unwrap().push(text.into()) }
+    pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.lock().unwrap()) }
+    pub fn empty(&self) -> bool { self.0.lock().unwrap().is_empty() }
+}
+
+#[derive(Default)]
 pub struct Park { pub on: Stop, cut: std::sync::atomic::AtomicBool, pub state: std::sync::Mutex<Option<serde_json::Value>>, pub left: std::sync::Mutex<Option<Option<Turn>>> }
 impl Park {
     pub fn now(&self) { self.on.all() }
@@ -200,11 +208,12 @@ pub struct Shared {
     pub state_dir: PathBuf,
     pub stop: Stop,
     pub park: Park,
+    pub steer: Steer,
 }
 
 impl Shared {
     pub fn apart(&self, confirm: Arc<dyn Confirm>, park: Park) -> Shared {
-        Shared { mem: self.mem.clone(), events: self.events.clone(), confirm, screen: self.screen.clone(), input: self.input.clone(), state_dir: self.state_dir.clone(), stop: self.stop.clone(), park }
+        Shared { mem: self.mem.clone(), events: self.events.clone(), confirm, screen: self.screen.clone(), input: self.input.clone(), state_dir: self.state_dir.clone(), stop: self.stop.clone(), park, steer: Default::default() }
     }
 }
 

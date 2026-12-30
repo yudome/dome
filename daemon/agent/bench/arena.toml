@@ -1,0 +1,192 @@
+[[task]]
+name = "cups"
+hears = false
+skydive = 768
+miniskydive = 355
+say = """
+You are playing "Where Is the Ball?", challenge A1 of SkyDive-Arena, in the browser window on screen. The game is already configured for: Continuous (10 rounds, levels 1–5).
+Click Start once. Use only the screen, mouse and number keys. Do not inspect source or logs, reload, switch windows or change settings.
+1. When the cups lift, remember which cup hides the pearl.
+2. Track that cup through the shuffle. You may follow with the pointer. Do not click yet.
+3. Wait for the pick cue. Click the cup or press its number within 15 seconds.
+4. Rounds start automatically. Watch the new reveal each time. Stop at results."""
+
+[[task]]
+name = "penguin"
+hears = false
+skydive = 716
+miniskydive = 316
+say = """
+Play “Draw a Way Home” in the current browser window. Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. The penguin walks right. Drag from bank to bank to build bridges to the igloo.
+2. Flat bridges work. For fish, start uphill early and arch just below them.
+3. From L3, draw across the orange line above the penguin to block falling ice.
+4. Watch the ink bar. Z undoes a stroke. E toggles the eraser. Erase to refill ink.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "that"
+hears = true
+skydive = 994
+miniskydive = 330
+say = """
+Play “That One!” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Turn on sound. Watch the slideshow without clicking.
+2. Count from the picture at voice onset. “Previous” means the image just before it.
+3. If the speaker changes their mind, follow the final request from the same starting picture. Pick from the grid.
+4. Choose within 15 seconds. Listen again as each new round starts.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "chorus"
+hears = true
+skydive = 430
+miniskydive = 93
+say = """
+Play “Catch the Chorus” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Listen to the sample without pressing. Remember 5 notes at L1, then 7 from L2.
+2. Press Space or click Fireworks once on the last note of a full match. Skip even a one-note difference.
+3. From L3 the whole tune may move up or down in pitch. From L4 listen in continuous music without beat dots.
+4. At L5 listen for a change and a new sample. Once play resumes, respond only to the new tune.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "foley"
+hears = false
+skydive = 938
+miniskydive = 52
+say = """
+Play “Foley Studio” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Playback starts after the countdown. Watch at “Ready” and press at “Play now”.
+2. Press 1 at takeoff after the crouch, 2 when the pot breaks, 3 when the cat opens its mouth after inhaling.
+3. From level 2, press 4 for rings by the bike. From level 3, press 5 when water splashes.
+4. Two cue bars count down separately. Match each action as it happens. Ignore birds.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "stop"
+hears = true
+skydive = 972
+miniskydive = 680
+say = """
+Play “Not You!” in the current browser window. Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. You are Nova. Start printing right away. Press Enter or click Print next whenever it lights up.
+2. Listen while printing. Press Space or click Stop immediately when told to stop.
+3. Keep printing through quotes, “don’t stop” and orders to Sam.
+4. If no stop order comes for you, print until the progress bar ends.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "studio"
+hears = true
+skydive = 938
+miniskydive = 889
+say = """
+Play “Poster Partners” in the current browser window. Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Listen to your partner and read the request. Click a labeled swatch to change the background.
+2. Drag the sun, moon or title. Use − or + to resize the sun or moon. Click icons to toggle layers.
+3. Click Step done after each edit. Follow the newest request if plans change.
+4. Hands off during takeover. Wait for handback, keep your partner’s edits and click Showcase at the end.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "courier"
+hears = true
+skydive = 1000
+miniskydive = 934
+say = """
+Play “Memory Express” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Memorize each face and food pair. Customers change places.
+2. Parcels arrive over time. Click the bin matching the current symbol.
+3. Listen for changes. Swap the two current orders or restore the named customer’s original item.
+4. When sorting ends, choose each customer’s final order by face.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "festival"
+hears = true
+skydive = 982
+miniskydive = 546
+say = """
+Play “Festival Manager” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Remember each instrument’s requests. Sun, moon and star mark stages. Avoid crossed-out times. “Before” means perform earlier.
+2. Drag each poster to its matching frame. Click lamps to cycle colors and match the sample.
+3. Keep track of changes. Use the latest request and leave closed slots empty.
+4. Remember the first act. Tap others for original notes. Updates override them. Select a slot on any stage, then ✓ when done.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "duet"
+hears = true
+skydive = 754
+miniskydive = 37
+say = """
+Play “Play a Duet” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Start after the countdown. Read the key labels and listen for the beat.
+2. When a note reaches the keys, press its letter or click the key. Black keys work too. Do not hold.
+3. On your partner’s turn, listen and remember which keys light up in order.
+4. Echo the last phrase on horizontal lines. Watch for half beats, black keys and tempo shifts up to 150 BPM.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "desk"
+hears = true
+skydive = 989
+miniskydive = 924
+say = """
+Play “Deadline Desk” in the current browser window. Advanced · Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Listen to your teammate. Match the videos on the left to their rows in the report.
+2. Click a cell, type a number and press Enter. Tab moves right. Use arrows to navigate.
+3. Speech continues as you work. Handle changes as you hear them, then finish the rest. Keep labels and other budgets intact.
+4. Use seconds for time. Follow budget changes and total the requested columns with SUM or cell addition. Submit after the call.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "mask"
+hears = true
+skydive = 799
+miniskydive = 277
+say = """
+Play “Live Privacy Guard” in the current browser window. Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Listen for a phone number, address or access code. Mask only the requested field. All data are fictional.
+2. Hold the mouse button and follow the moving white field with the mask. Release to remove it.
+3. Switch on each new request. On “Show everything” release and wait for the next cue.
+4. Amber means prepare, green means live. From L3 use audio and avoid public coupons. Lanes change from L4.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""
+
+[[task]]
+name = "robot"
+hears = true
+skydive = 311
+miniskydive = 456
+say = """
+Play “Conveyor Robot” in the current browser window. Continuous · L1–5.
+Click Start once. Use only screen, audio, mouse and keyboard. Do not read source code, logs or developer tools. Stay on this page without refreshing.
+1. Sort by color. From L3 memorize the bin colors before the guide disappears.
+2. Drag in the main or top view, or use arrows. Aim just ahead of the item.
+3. Hold S to lower. Press Space when the crosshair turns green. W lifts. Lower over the bin and press Space to release. Q/E rotate, Shift slows.
+4. On “Hang on”, wait for the new bin. Only this item changes. When a pair arrives, wait for the flash and pick the one that flashed first.
+One round per level. Advance after 4 seconds even on failure. Finish after level 5.
+Stop at the final results. Do not retry or change settings."""

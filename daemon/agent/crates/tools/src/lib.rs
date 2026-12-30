@@ -79,7 +79,7 @@ pub mod testing {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let s = Shared { mem: dome_memory::Store::ram(), events: tokio::sync::broadcast::channel(64).0,
-            confirm: Arc::new(Yes(yes, Mutex::new(vec![]))), screen: None, input: None, state_dir: root.join(".state"), stop: Default::default(), park: Default::default() };
+            confirm: Arc::new(Yes(yes, Mutex::new(vec![]))), screen: None, input: None, state_dir: root.join(".state"), stop: Default::default(), park: Default::default(), steer: Default::default() };
         Ctx { s: Arc::new(s), cwd: root, from: Front::Cli, since: 0, task: "t/1".into(), private: false, log: Default::default() }
     }
 

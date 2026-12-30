@@ -18,6 +18,7 @@ const storemod = @import("../../services/store.zig");
 const schedule = @import("../../services/schedule.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const speechmod = @import("../../services/speech.zig");
+const localtime = @import("../../lib/text/localtime.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
 
@@ -119,6 +120,8 @@ const Confirm = struct {
 
 const Answer = union(enum) { yes: []const u8, no };
 
+const Heard = struct { at: i64, text: []u8 };
+
 pub const Harness = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque) []const u8 };
 pub const Cancel = struct { ctx: *anyopaque, run: *const fn (ctx: *anyopaque, task: []const u8) void };
 
@@ -128,6 +131,7 @@ pub const Lupa = struct {
 	hub: *Hub,
 	path: []const u8,
 	mutex: Io.Mutex = .init,
+	ear_mutex: Io.Mutex = .init,
 	write_mutex: Io.Mutex = .init,
 	fd: ?i32 = null,
 	state: State = .closed,
@@ -158,6 +162,7 @@ pub const Lupa = struct {
 	cancel: ?Cancel = null,
 	locked: ?*const std.atomic.Value(bool) = null,
 	jobs: ?*schedule.Schedule = null,
+	pc_heard: std.ArrayList(Heard) = .empty,
 
 	pub const calls = [_]catalog.Call(Lupa){
 		.{ .spec = .{ .name = "open", .summary = "Connect to the Lupa agent", .args = &.{}, .safety = .safe, .hidden = true }, .run = callOpen },
@@ -174,6 +179,8 @@ pub const Lupa = struct {
 		.{ .spec = .{ .name = "place", .summary = "Keep where the user moved Lupa to", .args = &.{ catalog.i("x"), catalog.i("y") }, .safety = .safe, .hidden = true }, .run = callPlace },
 		.{ .spec = .{ .name = "over", .summary = "The mouse is on Lupa, so Super and a drag move Lupa and not a window", .args = &.{catalog.b("on")}, .safety = .safe, .hidden = true }, .run = callOver },
 		.{ .spec = .{ .name = "stop", .summary = "Stop everything Lupa is doing", .args = &.{}, .safety = .safe, .hidden = true }, .run = callStop },
+		.{ .spec = .{ .name = "hear", .summary = "Hear what this computer plays while a task runs", .args = &.{catalog.b("on")}, .safety = .safe, .hidden = true }, .run = callHear },
+		.{ .spec = .{ .name = "heard", .summary = "Take the words the computer played since the last call", .args = &.{}, .safety = .safe, .hidden = true, .reads = true }, .run = callHeard },
 	};
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Lupa {
@@ -372,6 +379,109 @@ pub const Lupa = struct {
 		try self.write(self.allocator, .{ .ask = .{ .text = text, .from = @tagName(source), .local = private } });
 	}
 
+	fn callHear(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
+		const on = json.flag(args, "on");
+		const speech = self.speech orelse return error.NoSpeech;
+		if (!on) {
+			if (speech.current(.hear)) |id| speech.cancel(id);
+			return allocator.dupe(u8, "{}");
+		}
+		{
+			self.mutex.lockUncancelable(self.io);
+			const working = self.active() != null;
+			self.mutex.unlock(self.io);
+			if (!working) return error.NotWorking;
+		}
+		if (self.lockedNow()) return error.Locked;
+		if (speech.current(.hear) == null) {
+			self.clearHeard();
+			self.startHear();
+		}
+		return allocator.dupe(u8, "{}");
+	}
+
+	fn clearHeard(self: *Lupa) void {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		for (self.pc_heard.items) |item| self.allocator.free(item.text);
+		self.pc_heard.clearRetainingCapacity();
+	}
+
+	fn startHear(self: *Lupa) void {
+		const speech = self.speech orelse return;
+		if (speech.current(.hear) != null) return;
+		if (self.lockedNow()) return;
+		_ = speech.listen(.{ .use = .hear, .output = true, .wait_ms = 0, .silence_ms = 500 }, .{ .ctx = self, .run = onHear }) catch {};
+	}
+
+	fn onHear(ctx: *anyopaque, _: u64, event: speechmod.Event) void {
+		const self: *Lupa = @ptrCast(@alignCast(ctx));
+		switch (event) {
+			.heard => |h| {
+				self.addHeard(h.text, h.at);
+				const thread = std.Thread.spawn(.{}, hearAgain, .{self}) catch return;
+				thread.detach();
+			},
+			.failed => |why| self.fail(why),
+			.ended => {},
+			else => {},
+		}
+		self.hub.publishOne("lupa");
+	}
+
+	fn hearAgain(ctx: *anyopaque) void {
+		const self: *Lupa = @ptrCast(@alignCast(ctx));
+		{
+			self.mutex.lockUncancelable(self.io);
+			const working = self.active() != null;
+			self.mutex.unlock(self.io);
+			if (!working) return;
+		}
+		self.startHear();
+	}
+
+	fn addHeard(self: *Lupa, text: []const u8, at: i64) void {
+		const trimmed = std.mem.trim(u8, text, " \t\r\n");
+		if (trimmed.len == 0) return;
+		const when = if (at > 0) at else fmt.nowMs(self.io);
+		const copy = self.allocator.dupe(u8, trimmed) catch return;
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		if (self.pc_heard.items.len >= 400) {
+			const old = self.pc_heard.orderedRemove(0);
+			self.allocator.free(old.text);
+		}
+		self.pc_heard.append(self.allocator, .{ .at = when, .text = copy }) catch self.allocator.free(copy);
+	}
+
+	fn callHeard(self: *Lupa, _: json.Value, allocator: Allocator) anyerror![]u8 {
+		var items: std.ArrayList(Heard) = .empty;
+		defer {
+			for (items.items) |item| self.allocator.free(item.text);
+			items.deinit(self.allocator);
+		}
+		self.mutex.lockUncancelable(self.io);
+		std.mem.swap(std.ArrayList(Heard), &items, &self.pc_heard);
+		self.mutex.unlock(self.io);
+		var out: std.Io.Writer.Allocating = .init(allocator);
+		errdefer out.deinit();
+		try out.writer.writeAll("{\"lines\":[");
+		var arena: std.heap.ArenaAllocator = .init(allocator);
+		defer arena.deinit();
+		for (items.items, 0..) |item, index| {
+			if (index > 0) try out.writer.writeByte(',');
+			const offset = localtime.offsetAt(item.at);
+			const clock = try localtime.strftime(arena.allocator(), item.at, offset, "%H:%M:%S");
+			try out.writer.print("{{\"at\":{d},\"time\":", .{item.at});
+			try json.encodeText(&out.writer, clock);
+			try out.writer.writeAll(",\"text\":");
+			try json.encodeText(&out.writer, item.text);
+			try out.writer.writeByte('}');
+		}
+		try out.writer.writeAll("]}");
+		return out.toOwnedSlice();
+	}
+
 	fn callListen(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const named = if (args == .string) args.string else json.textAt(args, "mode");
 		const mode = std.meta.stringToEnum(enum { start, hold, stop, toggle, keep }, named) orelse return error.BadMode;
@@ -426,6 +536,7 @@ pub const Lupa = struct {
 				self.hear("");
 				self.fail(why);
 			},
+			.heard => {},
 			.changed => {},
 		}
 		self.hub.publishOne("lupa");
@@ -445,13 +556,25 @@ pub const Lupa = struct {
 
 	fn earFor(self: *Lupa) void {
 		const speech = self.speech orelse return;
+		self.ear_mutex.lockUncancelable(self.io);
+		defer self.ear_mutex.unlock(self.io);
 		speech.touch();
 		self.mutex.lockUncancelable(self.io);
 		const busy = if (self.active()) |turn| turn.from == .voice else false;
 		const asking = if (self.confirm) |pending| pending.spoken and pending.tries < 2 else false;
 		self.mutex.unlock(self.io);
+		const working = blk: {
+			self.mutex.lockUncancelable(self.io);
+			const at_work = self.active() != null;
+			self.mutex.unlock(self.io);
+			break :blk at_work;
+		};
 		if (!asking) if (speech.current(.confirm)) |id| speech.cancel(id);
 		if (!busy) if (speech.current(.watch)) |id| speech.cancel(id);
+		if (!working or self.lockedNow()) {
+			if (speech.current(.hear)) |id| speech.cancel(id);
+			if (!working) self.clearHeard();
+		}
 		if (asking and speech.current(.confirm) == null) {
 			_ = speech.listen(.{ .use = .confirm, .silence_ms = 600, .wait_ms = 10_000 }, .{ .ctx = self, .run = onConfirm }) catch {};
 		} else if (busy and !asking and speech.current(null) == null) {
@@ -468,7 +591,12 @@ pub const Lupa = struct {
 	fn onWatch(ctx: *anyopaque, _: u64, event: speechmod.Event) void {
 		const self: *Lupa = @ptrCast(@alignCast(ctx));
 		if (event != .final) return;
-		if (spoken.isStop(event.final)) interrupt(self) else self.earLater();
+		if (spoken.isStop(event.final)) {
+			interrupt(self);
+		} else {
+			if (event.final.len > 0) self.deliver(event.final, .voice, false) catch {};
+			self.earLater();
+		}
 	}
 
 	fn onConfirm(ctx: *anyopaque, _: u64, event: speechmod.Event) void {
@@ -512,7 +640,7 @@ pub const Lupa = struct {
 
 	pub fn interrupt(ctx: *anyopaque) void {
 		const self: *Lupa = @ptrCast(@alignCast(ctx));
-		if (self.speech) |speech| speech.halt();
+		if (self.speech) |speech| speech.haltLupa();
 		self.dropActions();
 		self.write(self.allocator, .{ .stop = true }) catch {};
 	}
@@ -529,7 +657,7 @@ pub const Lupa = struct {
 	}
 
 	fn callStop(self: *Lupa, _: json.Value, allocator: Allocator) anyerror![]u8 {
-		if (self.speech) |speech| speech.halt();
+		if (self.speech) |speech| speech.haltLupa();
 		self.dropActions();
 		self.write(allocator, .{ .stop = true }) catch |err| switch (err) {
 			error.NotConnected => {},
@@ -698,8 +826,11 @@ pub const Lupa = struct {
 	}
 
 	fn closed(self: *Lupa) void {
+		if (self.speech) |speech| speech.haltLupa();
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
+		for (self.pc_heard.items) |item| self.allocator.free(item.text);
+		self.pc_heard.clearRetainingCapacity();
 		const finished = self.state == .closed;
 		self.fd = null;
 		self.state = .closed;
@@ -958,8 +1089,13 @@ pub const Lupa = struct {
 		} else try writer.writeAll("null");
 		try writer.print(",\"marks\":{f}", .{std.json.fmt(try self.marks(arena), .{})});
 		const shown = self.face(listening);
-		try writer.print(",\"face\":\"{s}\",\"bar\":\"{s}\",\"retry\":{},\"line\":", .{ @tagName(shown), if (shown != .idle) @tagName(shown) else if (self.harness) |harness| harness.run(harness.ctx) else "idle", self.broken() != null });
-		try json.encodeText(writer, self.caption(shown));
+		try writer.print(",\"face\":\"{s}\",\"bar\":\"{s}\",\"retry\":{},\"hearing\":{},\"line\":", .{ @tagName(shown), if (shown != .idle) @tagName(shown) else if (self.harness) |harness| harness.run(harness.ctx) else "idle", self.broken() != null, ear.hearing });
+		const plain = self.caption(shown);
+		if (ear.hearing and plain.len > 0) {
+			try json.encodeText(writer, try std.fmt.allocPrint(arena, "{s} · listening to the PC", .{plain}));
+		} else if (ear.hearing) {
+			try json.encodeText(writer, "Listening to the PC");
+		} else try json.encodeText(writer, plain);
 		try writer.writeAll(",\"look\":");
 		try self.look.render(writer);
 		try writer.print(",\"place\":{f}", .{std.json.fmt(self.place, .{})});
@@ -982,6 +1118,8 @@ pub const Lupa = struct {
 		self.turns.deinit(self.allocator);
 		self.dropSteps();
 		self.steps.deinit(self.allocator);
+		for (self.pc_heard.items) |item| self.allocator.free(item.text);
+		self.pc_heard.deinit(self.allocator);
 		for ([_][]u8{ self.session, self.status, self.failure, self.draft, self.unsent, self.heard }) |text| self.allocator.free(text);
 	}
 };
@@ -1011,7 +1149,7 @@ test "typed and spoken turns land in one transcript" {
 		"{\"ev\":\"ask\",\"id\":2,\"from\":\"voice\",\"text\":\"except ISOs\"}",
 		"{\"ev\":\"reply\",\"text\":\"Kept\",\"done\":false}",
 	}) |line| try std.testing.expect(try lupa.apply(line));
-	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"last\":\"except ISOs\",\"confirm\":null,\"plan\":\"in\",\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":{\"text\":\"Kept\",\"guide\":false,\"box\":null,\"target\":null,\"to\":null},\"marks\":[],\"face\":\"thinking\",\"bar\":\"thinking\",\"retry\":false,\"line\":\"\",\"look\":{\"scheme\":\"violet\",\"top\":\"#f2b4ff\",\"low\":\"#9168ff\",\"spot\":\"#6242fa\",\"dark\":\"#1a0349\",\"pill\":\"#f3e6ff\",\"bubble\":\"white\",\"say\":\"#ffffff\",\"ink\":\"#101010\",\"mark\":\"#9168ff\",\"tinted\":false},\"place\":null,\"turns\":[" ++
+	try expectRender(&lupa, "{\"running\":false,\"state\":\"idle\",\"busy\":true,\"level\":0.000,\"paused\":false,\"heard\":\"\",\"session\":\"s1\",\"status\":\"\",\"failure\":\"\",\"draft\":\"\",\"last\":\"except ISOs\",\"confirm\":null,\"plan\":\"in\",\"steps\":[],\"control\":false,\"microphone\":false,\"bubble\":{\"text\":\"Kept\",\"guide\":false,\"box\":null,\"target\":null,\"to\":null},\"marks\":[],\"face\":\"thinking\",\"bar\":\"thinking\",\"retry\":false,\"hearing\":false,\"line\":\"\",\"look\":{\"scheme\":\"violet\",\"top\":\"#f2b4ff\",\"low\":\"#9168ff\",\"spot\":\"#6242fa\",\"dark\":\"#1a0349\",\"pill\":\"#f3e6ff\",\"bubble\":\"white\",\"say\":\"#ffffff\",\"ink\":\"#101010\",\"mark\":\"#9168ff\",\"tinted\":false},\"place\":null,\"turns\":[" ++
 		"{\"id\":1,\"from\":\"shell\",\"end\":\"timed_out\",\"text\":\"organize Downloads\",\"asked\":[],\"reply\":\"Sorted.\"}," ++
 		"{\"id\":2,\"from\":\"voice\",\"end\":\"\",\"text\":\"except ISOs\",\"asked\":[],\"reply\":\"Kept\"}]}");
 	try std.testing.expect(!try lupa.apply("{\"ev\":\"window\",\"kind\":\"openwindow\",\"id\":\"0x1\"}"));
@@ -1234,4 +1372,22 @@ test "the bridge reports a missing agent, then talks to one over its socket" {
 	try std.testing.expectEqualStrings("{\"sub\":true}", (try again.readLine()).?);
 	again.close();
 	try waitClosed(&lupa);
+}
+
+test "what the computer played is kept with its times until taken" {
+	var hub: Hub = .{ .allocator = std.testing.allocator, .io = std.testing.io };
+	var lupa = testLupa(&hub, "");
+	defer lupa.deinit();
+	lupa.addHeard(" open the wallet ", 1_700_000_000_000);
+	const lines = try lupa.call("heard", .null, std.testing.allocator);
+	defer std.testing.allocator.free(lines);
+	var parsed = try json.parse(std.testing.allocator, lines);
+	defer parsed.deinit();
+	const first = json.listAt(parsed.value, "lines")[0];
+	try std.testing.expectEqualStrings("open the wallet", json.textAt(first, "text"));
+	try std.testing.expectEqual(@as(i64, 1_700_000_000_000), json.integer(json.field(first, "at")));
+	try std.testing.expect(json.textAt(first, "time").len == 8);
+	const empty = try lupa.call("heard", .null, std.testing.allocator);
+	defer std.testing.allocator.free(empty);
+	try std.testing.expectEqualStrings("{\"lines\":[]}", empty);
 }

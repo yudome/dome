@@ -4,6 +4,7 @@ load("//third-party/desktop:members.bzl", DESKTOP = "MEMBERS")
 _VERSION = read_config("dome", "version", "dev")
 _NATIVE = ["-Lnative=" + path for path in read_root_config("dome", "lib_paths", "").split(":") if path]
 _HOST_LIBRARY_PATH = read_root_config("dome", "ld_library_path", "")
+_VK_DRIVER_FILES = read_root_config("dome", "vk_driver_files", "")
 
 _RULES = {
     "binary": native.rust_binary,
@@ -51,6 +52,8 @@ def dome_rust(
         environment["DOME_VERSION"] = _VERSION
     if kind == "test" and _HOST_LIBRARY_PATH:
         environment["LD_LIBRARY_PATH"] = _HOST_LIBRARY_PATH
+    if kind == "test" and _VK_DRIVER_FILES:
+        environment["VK_DRIVER_FILES"] = _VK_DRIVER_FILES
     _RULES[kind](
         name = name,
         crate_root = package + "/" + root,

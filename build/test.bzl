@@ -1,6 +1,8 @@
 _SHELL = read_root_config("dome", "sh", "/bin/sh")
 _PYTHON = read_root_config("dome", "python", "python3")
 _HOST_LIBRARY_PATH = read_root_config("dome", "ld_library_path", "")
+_VK_DRIVER_FILES = read_root_config("dome", "vk_driver_files", "")
+_TEST_ENV = ({"LD_LIBRARY_PATH": _HOST_LIBRARY_PATH} if _HOST_LIBRARY_PATH else {}) | ({"VK_DRIVER_FILES": _VK_DRIVER_FILES} if _VK_DRIVER_FILES else {})
 
 _STAGED = """set -eu
 bin=$1; stage=$PWD/$2; shift 2
@@ -25,7 +27,7 @@ def _impl(ctx):
         ctx.attrs.test[RunInfo],
         stage,
     ] + ctx.attrs.args
-    env = ({"LD_LIBRARY_PATH": _HOST_LIBRARY_PATH} if _HOST_LIBRARY_PATH else {}) | ctx.attrs.env
+    env = _TEST_ENV | ctx.attrs.env
     return [
         DefaultInfo(default_output = stage, other_outputs = [ctx.attrs.test[RunInfo]]),
         RunInfo(args = cmd_args(command)),
@@ -69,7 +71,7 @@ def _script_impl(ctx):
         ExternalRunnerTestInfo(
             type = "custom",
             command = [command],
-            env = {"LD_LIBRARY_PATH": _HOST_LIBRARY_PATH} if _HOST_LIBRARY_PATH else {},
+            env = _TEST_ENV,
             run_from_project_root = True,
             use_project_relative_paths = True,
         ),

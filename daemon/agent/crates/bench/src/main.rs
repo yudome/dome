@@ -1,7 +1,7 @@
 use dome_core::state_dir;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Write, path::Path, time::{Duration, Instant}};
+use std::{collections::BTreeMap, io::Write, path::Path, process::Stdio, time::{Duration, Instant}};
 
 #[derive(Deserialize)]
 struct Jobs { job: Vec<Job> }
@@ -79,8 +79,16 @@ fn log(kind: &str, v: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn unhex(s: &str) -> Option<String> {
+    if s.len() < 2 || s.len() % 2 != 0 || !s.chars().all(|c| c.is_ascii_hexdigit()) { return None }
+    let raw: Option<Vec<u8>> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect();
+    String::from_utf8(raw?.into_iter().map(|b| b ^ 90).collect()).ok()
+}
+
 fn score(title: &str) -> Value {
-    Value::Object(title.split_whitespace().filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.into(), v.parse::<f64>().map(Value::from).unwrap_or(v.into()))).collect())
+    let decoded = unhex(title.split_whitespace().nth(2).unwrap_or(""));
+    let plain = decoded.as_deref().unwrap_or(title);
+    Value::Object(plain.split_whitespace().filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.into(), v.parse::<f64>().map(Value::from).unwrap_or(v.into()))).collect())
 }
 
 #[derive(Deserialize)]
@@ -100,6 +108,34 @@ async fn long(only: Option<&str>) -> anyhow::Result<Value> {
     Ok(json!({"pass": rows.iter().filter(|r| r["score"]["state"] == "pass").count(), "of": rows.len(), "tasks": rows}))
 }
 
+#[derive(Deserialize)]
+struct Round { name: String, say: String, hears: bool, skydive: u32, miniskydive: u32 }
+#[derive(Deserialize)]
+struct Arena { task: Vec<Round> }
+
+async fn arena(folder: &str, only: Option<&str>) -> anyhow::Result<Value> {
+    let folder = std::fs::canonicalize(folder)?;
+    anyhow::ensure!(folder.join("arena.js").is_file(), "{} is not skydive-arena", folder.display());
+    let all: Arena = toml::from_str(&std::fs::read_to_string("bench/arena.toml")?)?;
+    let site = std::env::temp_dir().join(format!("dome-bench-arena-{}", std::process::id()));
+    std::fs::create_dir(&site)?;
+    std::os::unix::fs::symlink(&folder, site.join("arena"))?;
+    std::fs::copy("bench/arena.html", site.join("arena.html"))?;
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let server = tokio::process::Command::new("python3").args(["-m", "http.server", &port.to_string(), "--bind", "127.0.0.1", "-d"]).arg(&site).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).spawn();
+    let mut rows = vec![];
+    if server.is_ok() {
+        for t in all.task.iter().filter(|t| only.map_or(!t.hears, |o| o == t.name)) {
+            let s = watch(&format!("http://127.0.0.1:{port}/arena.html#{}", t.name), &t.name, &t.say, 420).await;
+            rows.push(json!({"task": t.name, "score": s.as_ref().ok().cloned(), "error": s.err().map(|e| e.to_string()), "skydive": t.skydive, "miniskydive": t.miniskydive}));
+        }
+    }
+    drop(server?);
+    std::fs::remove_dir_all(&site)?;
+    anyhow::ensure!(!rows.is_empty(), "no such task");
+    Ok(json!({"tasks": rows}))
+}
+
 async fn game(name: &str) -> anyhow::Result<Value> {
     let ask = match name {
         "2048" => "Play the 2048 game in the dome-bench window for one minute with the arrow keys. Aim for the highest tile.",
@@ -113,17 +149,30 @@ async fn game(name: &str) -> anyhow::Result<Value> {
 async fn play(page: &str, name: &str, ask: &str, secs: u64) -> anyhow::Result<Value> {
     let page = std::env::current_dir()?.join("bench").join(page);
     anyhow::ensure!(page.exists(), "no {}", page.display());
-    std::process::Command::new("xdg-open").arg(&page).spawn()?;
+    watch(&page.to_string_lossy(), name, ask, secs).await
+}
+
+async fn watch(page: &str, name: &str, ask: &str, secs: u64) -> anyhow::Result<Value> {
+    std::process::Command::new("xdg-open").arg(page).spawn()?;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let sock = lupa::socket();
     let (mut out, mut err, mut no) = (std::io::sink(), std::io::stderr(), |_: &str| false);
     let run = lupa::ask(&sock, ask, None, &mut out, &mut err, &mut no);
-    let _ = tokio::time::timeout(Duration::from_secs(secs), run).await;
+    let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+    let _ = tokio::time::timeout_at(end, run).await;
     let _ = lupa::send(&sock, json!({"stop": true})).await;
+    let mut now = score(&title(name).await?);
+    while now["state"] == "playing" && tokio::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        now = score(&title(name).await?);
+    }
+    Ok(now)
+}
+
+async fn title(name: &str) -> anyhow::Result<String> {
     let out = tokio::process::Command::new("hyprctl").args(["clients", "-j"]).output().await?;
     let cs: Vec<Value> = serde_json::from_slice(&out.stdout)?;
-    let title = cs.iter().filter_map(|c| c["title"].as_str()).find(|t| t.starts_with(&format!("dome-bench {name}"))).unwrap_or("").to_string();
-    Ok(score(&title))
+    Ok(cs.iter().filter_map(|c| c["title"].as_str()).find(|t| t.starts_with(&format!("dome-bench {name}"))).unwrap_or("").to_string())
 }
 
 #[tokio::main]
@@ -133,7 +182,8 @@ async fn main() -> anyhow::Result<()> {
         Some("jobs") => jobs(a.get(1).and_then(|n| n.parse().ok()).unwrap_or(1)).await?,
         Some("game") => game(a.get(1).map(String::as_str).unwrap_or("2048")).await?,
         Some("long") => long(a.get(1).map(String::as_str)).await?,
-        _ => anyhow::bail!("usage: dome-bench jobs [rounds] | game 2048|balloons|typing|clicks | long [name]"),
+        Some("arena") if a.len() > 1 => arena(&a[1], a.get(2).map(String::as_str)).await?,
+        _ => anyhow::bail!("usage: dome-bench jobs [rounds] | game 2048|balloons|typing|clicks | long [name] | arena <skydive-arena folder> [task]"),
     };
     log(a[0].as_str(), &r)?;
     println!("{}", serde_json::to_string_pretty(&r)?);
@@ -172,7 +222,25 @@ mod tests {
     }
 
     #[test]
+    fn the_arena_has_its_thirteen_tasks() {
+        let all: Arena = toml::from_str(&std::fs::read_to_string(bench_dir().join("arena.toml")).unwrap()).unwrap();
+        assert_eq!(all.task.len(), 13);
+        assert_eq!(all.task.iter().filter(|t| !t.hears).map(|t| t.name.as_str()).collect::<Vec<_>>(), ["cups", "penguin", "foley"]);
+        assert!(all.task.iter().all(|t| t.say.contains("Click Start once")));
+    }
+
+    #[test]
     fn a_title_holds_the_score() {
         assert_eq!(score("dome-bench 2048 score=1234 tile=128"), json!({"score": 1234.0, "tile": 128.0}));
+    }
+
+    #[test]
+    fn the_long_titles_are_read_after_their_hex_obfuscation() {
+        let title = format!("dome-bench expenses {}", "done=4/11 wrong=0 steps=12 secs=37 state=run".bytes().map(|b| format!("{:02x}", b ^ 90)).collect::<String>());
+        let s = score(&title);
+        assert_eq!(s["done"], "4/11");
+        assert_eq!(s["state"], "run");
+        assert!(score("dome-bench expenses").get("state").is_none());
+        assert_eq!(score("dome-bench cups state=done score=12.5")["score"], 12.5);
     }
 }
