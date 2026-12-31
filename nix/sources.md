@@ -10,7 +10,7 @@ Nix modules stay pinned inputs in `flake.nix` (`hjem`, `disko`,
 | Input | Used for |
 |---|---|
 | `nixpkgs` (`08188e72276848880a783b2a36619fe3766f3173`) | Packages, options, NixOS modules, image builders |
-| `hjem` | User config links and seeded settings (`nix/modules/home.nix`) |
+| `hjem` (`04b767d09f57e95ecda5f7d789286d321f0f353c`, MPL-2.0, unmodified) | User config links (`nix/modules/home.nix`). Nothing is taken from Hjem Rum, which is GPL-3.0 |
 | `disko` | Installer disk layout (`nix/images/disk.nix`) |
 | `nix-flatpak` | Declarative Flathub apps from the manifest (`nix/modules/malta.nix`) |
 | `nix-index-database` | `comma` command-not-found |

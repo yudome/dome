@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/08188e72276848880a783b2a36619fe3766f3173";
     hjem = {
-      url = "github:feel-co/hjem";
+      url = "github:feel-co/hjem/04b767d09f57e95ecda5f7d789286d321f0f353c";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     disko = {
