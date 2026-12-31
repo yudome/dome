@@ -1,6 +1,5 @@
 { lib, ... }:
 {
-  dome.performance.level = "v3";
   dome.hardware.nvidia.enable = true;
   hardware.enableRedistributableFirmware = true;
   hardware.cpu.intel.updateMicrocode = true;

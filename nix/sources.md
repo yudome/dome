@@ -3,15 +3,13 @@
 What the NixOS migration borrows, from where, and under which licence. Nothing
 here is a flake input of someone else's configuration; purpose-built upstream
 Nix modules stay pinned inputs in `flake.nix` (`home-manager`, `disko`,
-`nix-flatpak`, `nix-index-database`, `nix-gaming`, `nixos-hardware`,
-`nix-cachyos-kernel`).
+`nix-flatpak`, `nix-index-database`, `nix-gaming`, `nixos-hardware`).
 
 ## Pinned upstream inputs
 
 | Input | Used for |
 |---|---|
 | `nixpkgs` (`08188e72276848880a783b2a36619fe3766f3173`) | Packages, options, NixOS modules, image builders |
-| `nix-cachyos-kernel` | CachyOS LTO kernels and their signed cache key |
 | `home-manager` | User config links and seeded settings (`nix/modules/home.nix`) |
 | `disko` | Installer disk layout (`nix/images/disk.nix`) |
 | `nix-flatpak` | Declarative Flathub apps from the manifest (`nix/modules/malta.nix`) |
@@ -32,7 +30,7 @@ Nix modules stay pinned inputs in `flake.nix` (`home-manager`, `disko`,
 | same | same | MIT | `guests/common.nix` network filter, mount masking | `vm/net`, `daemon/src/providers/vms/access.zig` | Per-VM `--net open|off|domains` enforced in the pasta namespace outside the guest; `--share host[:ro|:rw][=/guest]` mounts with per-share virtiofsd sidecars and `--no-repo` leaves out the live checkout share | `access.zig`/`qemu.zig` tests, guest boot checks |
 | https://github.com/illustris/cogbox | `6f1ed42439129f5874a1730785def92df9b13028` | MIT | `docs/network-filtering.md`, `docs/authproxy.md`, `cogbox-enforce.sh`, `cogbox-launch.sh` | `vm/net`, `daemon/src/providers/vms/access.zig`, `daemon/src/providers/vms/qemu.zig` | Small per-guest network policy: offline (no NIC), open (internet, no host/LAN/private ranges), or domain allowlist with dnsmasq and an nftables set; no MITM proxy or credential interception | `access.zig` tests, guest boot |
 | https://github.com/numtide/llm-agents.nix | `b59b2c202e20c5a00e6f9a742882567349491fec` | MIT | `packages/{codex,opencode,claude-code}/package.nix`, `overlays/shared-nixpkgs.nix` | `nix/features/default.nix` | Packages come from the pinned nixpkgs; no copied derivations and no separate download/update scripts; independent opt-in switches | `eval-agent`, catalog checks |
-| https://github.com/OmerFarukOruc/nixos-config | `9e566ae9860e7b6a70c136e4cf631a9bb4d110dc` | MIT | `nixosModules/kernel.nix`, `machines/selectors.nix`, `nixosModules/lavd-scheduler.nix`, `nixosModules/gaming.nix` | `nix/modules/performance.nix`, `nix/hardware/kaby-lake-rtx3070.nix`, `nix/features/gaming.nix` | CachyOS kernel overlay selected per hardware level with stock fallback; scheduler choice is measured and no FIFO/realtime policy copied; gaming parts are independent switches off by default | `eval-pc`, `eval-gaming`, `editions` |
+| https://github.com/OmerFarukOruc/nixos-config | `9e566ae9860e7b6a70c136e4cf631a9bb4d110dc` | MIT | `nixosModules/kernel.nix`, `machines/selectors.nix`, `nixosModules/lavd-scheduler.nix`, `nixosModules/gaming.nix` | `nix/modules/performance.nix`, `nix/hardware/kaby-lake-rtx3070.nix`, `nix/features/gaming.nix` | Zen kernel from nixpkgs with stock fallback; scheduler choice is measured and no FIFO/realtime policy copied; gaming parts are independent switches off by default | `eval-pc`, `eval-gaming`, `editions` |
 | https://github.com/keenanweaver/nix-config | `34b778bc86daf87eecdcc06e23ccb4d4a4c0cbd4` | MIT | `modules/profiles/gaming/{scx,ntsync,controllers,cachyos,proton}.nix`, `modules/system/disko.nix` | `nix/modules/performance.nix`, `nix/features/gaming.nix`, `nix/images/disk.nix` | Reviewed settings only; split-lock mitigation, TCP timeout and zram choices not copied; declarative Proton packages, NTSYNC module, udev controller rules; generic GPT/btrfs layout without any host identifiers | `eval-gaming`, `editions` |
 
 ## Studied, not copied

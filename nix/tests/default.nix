@@ -152,8 +152,8 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
         gaming-is-off-by-default = !installed.dome.config.programs.gamemode.enable;
         gaming-turns-on = gaming.config.programs.gamemode.enable;
         steam-needs-consent = !gaming.config.programs.steam.enable;
-        the-pc-kernel-is-v3 = lib.hasInfix "x86_64-v3" (lib.getName pc.config.boot.kernelPackages.kernel) || pc.config.dome.performance.level == "v3";
-        general-images-stay-on-the-baseline = installed.dome.config.dome.performance.level == "v1";
+        the-pc-kernel-is-zen = lib.hasInfix "zen" (lib.getName pc.config.boot.kernelPackages.kernel);
+        general-images-use-zen = lib.hasInfix "zen" (lib.getName installed.dome.config.boot.kernelPackages.kernel);
         a-stock-kernel-stays-bootable = installed.dome.config.specialisation ? stock-kernel;
         maintenance-is-on-in-both = installed.dome.config.programs.nh.clean.enable && installed.agent.config.programs.nh.clean.enable;
         maintenance-has-one-gc = !installed.dome.config.nix.gc.automatic;

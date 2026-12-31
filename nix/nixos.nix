@@ -12,7 +12,6 @@ let
       inputs.nix-gaming.nixosModules.pipewireLowLatency
       ./modules
     ];
-    nixpkgs.overlays = [ inputs.nix-cachyos-kernel.overlays.pinned ];
     dome.packages = lib.mapAttrs (_: lib.mkDefault) {
       inherit (self.packages.${system})
         dome
