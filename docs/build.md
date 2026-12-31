@@ -35,7 +35,7 @@ nix run .#help
 
 The run-script names also have named apps: `vm`, `link`, `plugin`, `icons`, `blame`, `dead-code`, `desktop-gate`, `lint`, `bench`, `doctor`. Passing `--` forwards the remaining arguments unchanged, for example `nix run .#build -- --release daemon` or `nix run .#test -- //daemon:daemon-tests -- --nocapture`.
 
-Built programs are linked under `target/bin/<package>/<name>`, where services, VM scenarios and scripts look for them.
+Built programs are linked under `target/bin/<package>/<name>`, where services, VM scenarios and scripts look for them. When the machine has its own glibc, at least as new as the one Nix builds with, the programs there are copies that start through the system loader and take glibc, PAM, EGL and Vulkan from the system: Nix's PAM cannot check a password outside NixOS, and its loader does not find the graphics driver.
 
 `--jobs` and `--low-memory` run this build's actions outside the shared service: finished results are still reused, except most Rust compiles, which have other inputs there, and identical work running elsewhere is not joined. Without them the shared budget already limits everything.
 

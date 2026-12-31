@@ -202,7 +202,9 @@ swap() {
 }
 
 publish() {
-	local path package target name link up
+	local path package target name link up ready=''
+	declare -gA PROGRAMS=()
+	! host_ready || ready=1
 	mkdir -p "$ROOT/buck-out/bin"
 	swap "$ROOT/target/bin" ../buck-out/bin "$ROOT/buck-out/bin"
 	while IFS='|' read -r path package target; do
@@ -215,7 +217,9 @@ publish() {
 		link=$ROOT/buck-out/bin/${package:+$package/}$name
 		up=${package:+$package/}
 		up=../${up//+([!\/])\//../}
-		swap "$link" "$up${path#buck-out/}" "$ROOT/$path"
+		PROGRAMS[$path]=$path
+		[ -z "$ready" ] || ! fit "$ROOT/$path" "$ROOT/buck-out/fit/$path" || PROGRAMS[$path]=buck-out/fit/$path
+		swap "$link" "$up${PROGRAMS[$path]#buck-out/}" "$ROOT/${PROGRAMS[$path]}"
 	done < <(jq -r '.[] | split("\n")[] | . as $path
 		| capture("/root/[0-9a-f]+/(?:(?<package>.+)/)?__(?<target>[^/]+)__/")
 		| "\($path)|\(.package // "")|\(.target)"' "$SCRATCH/built")
@@ -266,7 +270,7 @@ script() {
 }
 
 run() {
-	local name=${1:-}
+	local name=${1:-} program
 	[ "$name" ] || die 'run what?'
 	shift
 	case $name in
@@ -288,7 +292,8 @@ run() {
 	attempt build --show-json-output "${CHOSEN[@]}"
 	[ "$CODE" = 0 ] || return "$CODE"
 	publish
-	leave "$ROOT/$(jq -r '.[]' "$SCRATCH/built")" "${NAMES[@]:1}" "${AFTER[@]}"
+	program=$(jq -r '.[]' "$SCRATCH/built")
+	leave "$ROOT/${PROGRAMS[$program]:-$program}" "${NAMES[@]:1}" "${AFTER[@]}"
 }
 
 watch() {

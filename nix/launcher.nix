@@ -334,6 +334,8 @@ let
     NATIVELINK_CONFIG=${pkgs.writeText "nativelink.json" (builtins.toJSON nativelink.config)}
     PRELUDE=${tc.prelude}
     SYSTEM=${systemId}
+    GLIBC=${lib.optionalString isLinux pkgs.glibc.version}
+    PATCHELF=${lib.optionalString isLinux "${pkgs.patchelf}/bin/patchelf"}
     BUCKCONFIG=${lib.escapeShellArg buckconfig}
     SLICE=${nativelink.slice.name}
     SLICE_TASKS=${nativelink.slice.sliceConfig.TasksMax}
@@ -365,6 +367,7 @@ let
         "cache"
         "affected"
         "release"
+        "host"
         "main"
       ]
       ++ [ "main \"$@\"" ]
