@@ -39,6 +39,18 @@ sudo nixos-rebuild boot --flake .#host
 sudo nixos-rebuild switch --rollback
 ```
 
+## Files in your home folder
+
+[Hjem](https://hjem.feel-co.org/) links Dome's config into the home folder during
+the normal NixOS switch, with short oneshot units and no daemon
+(`nix/modules/home.nix`).
+
+- `linked` paths (`hypr`, `ghostty`, `foot`, `zsh`...) are links to
+  `dome.checkout`. A file or folder already there moves to `NAME.before-dome`.
+- `seeded` paths (Dome settings, `kdeglobals`, GTK) are copied once if absent,
+  then yours.
+- To keep your own file: `hjem.users.<user>.xdg.config.files."foot".enable = false;`
+
 ## Malta and manual edits
 
 Malta is an optional frontend (`dome.malta.enable = false` removes it; the
@@ -78,6 +90,20 @@ installer ISO is `.#installer-image`. `vm/images overlay <vm> <folder>` and
 `yudae vm create <vm> --from <folder>` boot a candidate image folder. See
 `docs/vm.md` for VM and sandbox boundaries, and `docs/maintenance.md` for
 retention, cleanup and storage.
+
+Agents change the machine in the same four steps as you do:
+
+```sh
+mt --stage --system install ripgrep   # or edit the machine's flake
+mt plan                               # build it, show the changes, activate nothing
+mt try PLAN                           # start it in a throwaway guest
+mt apply PLAN                         # activate exactly that plan; asks for sudo
+```
+
+`mt apply PLAN` rebuilds as root and refuses if the system, its flake or the lock
+changed since the plan. `mt --system rollback` goes back. `mt try` passes when the
+guest starts with no failed unit; it says nothing about this machine's hardware or
+a graphical login. Let the agent do the first three and run `mt apply` yourself.
 
 `mt preview` builds the desired system into a qcow2 guest image (stock kernel,
 software graphics, candidate `malta.json`) and starts it with

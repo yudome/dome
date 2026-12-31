@@ -11,6 +11,7 @@ const catalog = @import("../core/catalog.zig");
 const ui = @import("../ui/mod.zig");
 const screen = @import("../tui/screen.zig");
 const show = @import("show.zig");
+const plan = @import("propose.zig");
 
 const Names = std.ArrayList([]const u8);
 
@@ -67,7 +68,8 @@ pub fn uninstall(ctx: *const Ctx, args: []const []const u8) !void {
 }
 
 pub fn applyAll(ctx: *const Ctx, args: []const []const u8) !void {
-    if (args.len > 0) return bad("mt apply takes no names; it applies the whole manifest", .{});
+    if (args.len == 1) return plan.activate(ctx, args[0]);
+    if (args.len > 0) return bad("use: mt apply [plan]; without a plan it applies the whole manifest", .{});
     try ctx.needEtc();
     var e: mf.Edit = .{};
     if (ctx.system) {

@@ -48,7 +48,7 @@ pub fn main(init: std.process.Init) !u8 {
     try env.put("MALTA_REVISIONS", path("revisions"));
     for ([_][]const u8{ "CONFIG", "STATE", "CACHE" }) |k| try env.put(fmt("XDG_{s}_HOME", .{k}), path(k));
 
-    const checks = .{ install, uninstall, failedBuild, failedSwitch, interrupted, concurrent, rollback, dryRun, badNames, newerManifest, systemScope, systemFailures, systemInterrupted, systemConcurrent, boundary, updates, searching, featuresAndStage, temp, misc };
+    const checks = .{ install, uninstall, failedBuild, failedSwitch, interrupted, concurrent, rollback, dryRun, badNames, newerManifest, systemScope, systemFailures, systemInterrupted, systemConcurrent, boundary, updates, searching, featuresAndStage, planning, temp, misc };
     inline for (checks) |c| {
         try reset();
         c() catch |e| check(false, "stopped with {t}", .{e});
@@ -308,6 +308,44 @@ fn featuresAndStage() !void {
     check(ap.code == 0 and has(sys, "features.gaming") and has("etc/active.json", "features.gaming") and !exists("STATE/malta/stage.json"), "polkit apply lands the staged manifest and clears stage: {s}{s}", .{ ap.out, ap.err });
 }
 
+fn planId() []const u8 {
+    const r = m(&.{ "plan", "--json" });
+    const Plan = struct { id: []const u8 };
+    const p = std.json.parseFromSliceLeaky(Plan, gpa, r.out, .{ .ignore_unknown_fields = true }) catch {
+        check(false, "plan --json: {d} {s}{s}", .{ r.code, r.out, r.err });
+        return "";
+    };
+    return p.id;
+}
+
+fn planning() !void {
+    _ = m(&.{ "-y", "--system", "install", "hello" });
+    _ = m(&.{ "--stage", "--system", "install", "tree" });
+    const before = get(sys);
+    const link = readLink("sys/system");
+    const id = planId();
+    check(id.len == 64 and eql(u8, before, get(sys)) and eql(u8, link, readLink("sys/system")) and !exists("STATE/malta/plan/flake"), "a plan activates nothing", .{});
+    check(m(&.{ "-y", "apply", "0123456789ab" }).code == 1 and m(&.{ "-y", "apply", id[0..5] }).code == 2 and eql(u8, before, get(sys)), "another id and a short id are refused", .{});
+    try write("machine/hosts/pc.nix", "{ x = 1; }");
+    check(m(&.{ "-y", "apply", id }).code == 1 and eql(u8, before, get(sys)), "a changed flake makes the plan stale", .{});
+    try write("machine/hosts/pc.nix", "{}");
+    const saved = get("STATE/malta/plan/plan.json");
+    try write("STATE/malta/plan/plan.json", try std.mem.replaceOwned(u8, gpa, saved, "tree", "evil"));
+    check(m(&.{ "-y", "apply", id }).code == 1 and eql(u8, before, get(sys)), "an edited plan is refused", .{});
+    try write("STATE/malta/plan/plan.json", saved);
+    check(with("FAIL_TRY", "1", &.{ "try", id }).code == 1, "a failed try says so", .{});
+    check(m(&.{"try"}).code == 2, "try needs a plan", .{});
+    const tried = m(&.{ "try", id });
+    check(tried.code == 0 and eql(u8, before, get(sys)), "a try activates nothing: {s}", .{tried.err});
+    const r = m(&.{ "-y", "apply", id[0..12] });
+    check(r.code == 0 and has(sys, "tree") and has("etc/active.json", "tree") and !exists("STATE/malta/plan") and !exists("STATE/malta/stage.json"), "the exact plan lands: {s}", .{r.err});
+    _ = m(&.{ "--stage", "--system", "install", "figlet" });
+    const old = planId();
+    _ = m(&.{ "-y", "--system", "install", "ripgrep" });
+    const landed = readLink("sys/system");
+    check(m(&.{ "-y", "apply", old }).code == 1 and eql(u8, landed, readLink("sys/system")), "another switch in between makes the plan stale", .{});
+}
+
 fn hasJson(text: []const u8, needle: []const u8) bool {
     return find(u8, text, needle) != null;
 }
@@ -483,8 +521,22 @@ fn nix(args: []const []const u8) !u8 {
             try Io.Dir.cwd().createDirPath(io, path("store"));
             try write("store/options.tsv", "programs.grep.enable\tboolean\t\t\tEnable grep integration\n");
             return say(path("store/options.tsv"));
+        } else if (std.mem.cutSuffix(u8, a, "#nixosConfigurations.default.config.system.build.toplevel")) |ref| {
+            try cwd.symLink(io, try systemOut(ref["path:".len..]), option(args, "--out-link").?, .{});
+            return 0;
         };
+        if (option(args, "--expr")) |e| {
+            if (env.get("FAIL_TRY") != null) return 1;
+            const flake = flakeOf(e);
+            const out = receiptOf(flake);
+            try cwd.createDirPath(io, path("store"));
+            try write(out, try systemOut(flake));
+            cwd.deleteFile(io, option(args, "--out-link").?) catch {};
+            try cwd.symLink(io, out, option(args, "--out-link").?, .{});
+            return 0;
+        }
     }
+    if (eql(u8, verb, "store")) return 0;
     if (eql(u8, verb, "flake")) {
         if (option(args, "--flake")) |target| {
             try write(fmt("{s}/flake.lock", .{target["path:".len..]}), "new");
@@ -518,6 +570,15 @@ fn nix(args: []const []const u8) !u8 {
     cwd.deleteFile(io, option(args, "--out-link").?) catch {};
     try cwd.symLink(io, out, option(args, "--out-link").?, .{});
     return 0;
+}
+
+fn flakeOf(expr: []const u8) []const u8 {
+    const from = std.mem.findLast(u8, expr, "\"path:").? + "\"path:".len;
+    return expr[from .. from + find(u8, expr[from..], "\"").?];
+}
+
+fn receiptOf(flake: []const u8) []const u8 {
+    return fmt("{s}-receipt", .{systemOut(flake) catch unreachable});
 }
 
 fn number(p: []const u8) !u32 {
@@ -561,17 +622,28 @@ fn rebuild(args: []const []const u8) !u8 {
         var walker = try dir.walk(gpa);
         while (try walker.next(io)) |e| try seen.print(gpa, "{s}\n", .{e.path});
         try write("sys/seen", seen.items);
-        return @intFromBool(!try building(text));
+        if (!try building(text)) return 1;
+        Io.Dir.cwd().deleteFile(io, "result") catch {};
+        try Io.Dir.cwd().symLink(io, try systemOut(flake), "result", .{});
+        return 0;
     }
-    const out = path(fmt("store/{x}-system", .{std.hash.Wyhash.hash(1, text)}));
-    try Io.Dir.cwd().createDirPath(io, fmt("{s}/etc/dome/malta", .{out}));
+    const out = try systemOut(flake);
     const now = if (text.len > 0) text else "{\"version\":1}";
-    try write(fmt("{s}/etc/dome/malta/active.json", .{out}), now);
-    try write(fmt("{s}/etc/dome/malta/flake.lock", .{out}), get(fmt("{s}/flake.lock", .{flake})));
     _ = try generation(p, out);
     if (env.get("FAIL_SWITCH") != null) return 4;
     try write("etc/active.json", now);
     return 0;
+}
+
+fn systemOut(flake: []const u8) ![]const u8 {
+    const cwd = Io.Dir.cwd();
+    const text = get(fmt("{s}/malta.json", .{flake}));
+    const all = fmt("{s}{s}{s}", .{ text, get(fmt("{s}/flake.lock", .{flake})), get(fmt("{s}/hosts/pc.nix", .{flake})) });
+    const out = path(fmt("store/{x}-system", .{std.hash.Wyhash.hash(1, all)}));
+    try cwd.createDirPath(io, fmt("{s}/etc/dome/malta", .{out}));
+    try write(fmt("{s}/etc/dome/malta/active.json", .{out}), if (text.len > 0) text else "{\"version\":1}");
+    try write(fmt("{s}/etc/dome/malta/flake.lock", .{out}), get(fmt("{s}/flake.lock", .{flake})));
+    return out;
 }
 
 fn flatpak() !u8 {

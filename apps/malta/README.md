@@ -23,6 +23,9 @@ mt addon list               # optional parts of Dome
 mt addon add gaming
 
 mt config                   # the manifests and where they are
+mt plan                     # build the system, show every change, activate nothing
+mt try PLAN                 # start it in a throwaway guest
+mt apply PLAN               # activate exactly that plan, or refuse if anything changed
 mt apply                    # apply a manifest you edited by hand (--system for the machine)
 mt generations              # earlier versions, --system for the machine
 mt rollback                 # go back one generation, --system for the machine
@@ -69,6 +72,11 @@ and accepts no command, path or flag. It builds a copy of the flake without
 `.git`, so an untracked `malta.json` works, and so do changes you haven't
 committed. A flake with inputs relative to its own folder (`path:../x`) doesn't.
 Track `malta.json` if you also run `nixos-rebuild` yourself.
+
+A plan is one saved request in `~/.local/state/malta/plan`, named by its SHA-256;
+the built system is kept from garbage collection until you apply it or make
+another plan. The root step rebuilds and compares store paths, so any change to
+the flake, its lock or the active system makes the plan stale.
 
 Rollback takes the manifest back with the profile, and on the system scope
 `flake.lock` too, when that generation carries one. Flathub apps aren't in Nix generations: rolling back

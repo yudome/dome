@@ -13,11 +13,27 @@ pub const active_in_generation = in_generation ++ "/active.json";
 
 const Action = enum { apply, update, rollback };
 
-const Request = struct {
+pub const Plan = struct {
+    base: []const u8,
+    system: []const u8,
+};
+
+pub const Request = struct {
     action: Action,
     base: mf.Manifest = .{},
     candidate: mf.Manifest = .{},
+    plan: ?Plan = null,
 };
+
+pub fn identity(ctx: *const Ctx, req: Request) ![64]u8 {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(try ctx.path("{f}", .{std.json.fmt(req, .{})}), &digest, .{});
+    return std.fmt.bytesToHex(digest, .lower);
+}
+
+pub fn trial(ctx: *const Ctx, copy: []const u8) ![]const u8 {
+    return ctx.path("(({s}) (builtins.getFlake {f}).nixosConfigurations.default)", .{ @embedFile("try.nix"), std.json.fmt(try ctx.path("path:{s}", .{copy}), .{}) });
+}
 
 pub fn manifestPath(ctx: *const Ctx) ![]const u8 {
     return ctx.path("{s}/malta.json", .{try ctx.flakeDir()});
@@ -65,7 +81,7 @@ pub fn ask(ctx: *const Ctx, action: Action) !void {
     }
 }
 
-fn send(ctx: *const Ctx, req: Request) !u8 {
+pub fn send(ctx: *const Ctx, req: Request) !u8 {
     const self = files.link(ctx, "/proc/self/exe") orelse return error.FileNotFound;
     const argv: []const []const u8 = if (ctx.is_root) &.{ self, "system-apply" } else if (ctx.polkit) &.{ "pkexec", self, "system-apply" } else &.{ "sudo", self, "system-apply" };
     return ctx.run(argv, .{ .input = try ctx.path("{f}", .{std.json.fmt(req, .{})}) });
@@ -106,13 +122,13 @@ pub fn serve(ctx: *Ctx) !u8 {
             const now = if (pair.manifest) |body| apply.parse(ctx, try manifestPath(ctx), body) catch return error.Failed else mf.Manifest{};
             if (!now.eql(req.base)) return stale;
             try catalog.validate(ctx, req.candidate);
-            break :blk switchTo(ctx, dir, pair, try mf.format(ctx.arena, req.candidate));
+            break :blk switchTo(ctx, dir, pair, try mf.format(ctx.arena, req.candidate), req.plan);
         },
-        .update => switchTo(ctx, dir, pair, null),
+        .update => switchTo(ctx, dir, pair, null, null),
     };
 }
 
-fn parseRequest(arena: std.mem.Allocator, text: []const u8) !Request {
+pub fn parseRequest(arena: std.mem.Allocator, text: []const u8) !Request {
     const root = try std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{ .allocate = .alloc_always });
     const obj = switch (root) {
         .object => |o| o,
@@ -135,9 +151,11 @@ fn parseRequest(arena: std.mem.Allocator, text: []const u8) !Request {
             req.base = mf.fromValue(arena, value) catch return error.BadRequest;
         } else if (std.mem.eql(u8, key, "candidate")) {
             req.candidate = mf.fromValue(arena, value) catch return error.BadRequest;
+        } else if (std.mem.eql(u8, key, "plan")) {
+            req.plan = std.json.parseFromValueLeaky(?Plan, arena, value, .{}) catch return error.BadRequest;
         } else return error.BadRequest;
     }
-    if (got != 1) return error.BadRequest;
+    if (got != 1 or req.plan != null and req.action != .apply) return error.BadRequest;
     return req;
 }
 
@@ -168,7 +186,8 @@ fn same(a: ?[]const u8, b: ?[]const u8) bool {
     return std.mem.eql(u8, a.?, b.?);
 }
 
-fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8) !u8 {
+fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8, plan: ?Plan) !u8 {
+    if (plan) |p| if (!same(p.base, files.real(ctx, ctx.system_profile) orelse "")) return stale;
     const cwd = Io.Dir.cwd();
     const work = try ctx.path("{s}/{s}", .{ dir, files.build_dir });
     const copy = try ctx.path("{s}/flake", .{work});
@@ -186,6 +205,7 @@ fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8) 
         ui.err("the system build failed; nothing changed", .{});
         return error.Failed;
     }
+    if (plan) |p| if (!same(p.system, files.real(ctx, try ctx.path("{s}/result", .{out})))) return stale;
 
     files.ignoreSignals();
     const new: Pair = try .read(ctx, copy);
@@ -198,7 +218,7 @@ fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8) 
     const after = files.link(ctx, ctx.system_profile);
     if (profile != null and after != null and !std.mem.eql(u8, profile.?, after.?)) {
         ui.warn("the switch failed halfway, going back to the generation before it", .{});
-        _ = try ctx.run(&.{ "nixos-rebuild", "switch", "--rollback" }, opt);
+        if (try ctx.run(&.{ "nixos-rebuild", "switch", "--no-reexec", "--rollback" }, opt) != 0) ui.err("the generation before it is selected but didn't start cleanly; see the output above", .{});
     }
     ui.err("the switch failed; malta.json and flake.lock in {s} are back to what they were", .{dir});
     return error.Failed;
@@ -208,7 +228,7 @@ pub fn updateLock(ctx: *const Ctx, copy: []const u8) !void {
     try ctx.must(try ctx.nix(&.{ "flake", "update", "--flake", try ctx.path("path:{s}", .{copy}) }), .{});
 }
 
-fn needLock(ctx: *const Ctx, copy: []const u8) !void {
+pub fn needLock(ctx: *const Ctx, copy: []const u8) !void {
     if (files.exists(ctx, try ctx.path("{s}/flake.lock", .{copy}))) return;
     try ctx.must(try ctx.nix(&.{ "flake", "lock", try ctx.path("path:{s}", .{copy}) }), .{});
 }
@@ -230,7 +250,7 @@ fn rollback(ctx: *const Ctx, dir: []const u8, old: Pair) !u8 {
 
     files.ignoreSignals();
     try Pair.replace(ctx, dir, old, new);
-    if (try ctx.run(&.{ "nixos-rebuild", "switch", "--rollback" }, .{ .cwd = .{ .path = "/" } }) == 0) return 0;
+    if (try ctx.run(&.{ "nixos-rebuild", "switch", "--no-reexec", "--rollback" }, .{ .cwd = .{ .path = "/" } }) == 0) return 0;
     const now = files.link(ctx, ctx.system_profile) orelse "";
     if (std.mem.endsWith(u8, now, try ctx.path("-{d}-link", .{to}))) {
         ui.err("generation {d} is selected with its malta.json and flake.lock, but it didn't start cleanly; see the output above", .{to});
@@ -254,5 +274,7 @@ test parseRequest {
         "{\"action\":\"apply\",\"candidate\":{\"version\":2}}",
         "{\"action\":\"apply\",\"candidate\":{\"version\":1,\"packages\":[\"a;b\"]}}",
         "{\"action\":\"apply\",\"candidate\":{\"version\":1,\"path\":\"/x\"}}",
+        "{\"action\":\"apply\",\"plan\":{\"base\":\"\"}}",
+        "{\"action\":\"rollback\",\"plan\":{\"base\":\"\",\"system\":\"\"}}",
     }) |bad| if (parseRequest(a, bad)) |_| return error.TestUnexpectedResult else |_| {};
 }

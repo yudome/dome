@@ -13,8 +13,9 @@ const tui = @import("cli/tui.zig");
 const features = @import("cli/features.zig");
 const preview = @import("cli/preview.zig");
 const storage = @import("cli/storage.zig");
+const plan = @import("cli/propose.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, tui, temp, config, apply, diff, preview, rollback, generations, addon, feature, doctor, storage, clean, optimize, repo, help, version, system_apply };
+const Command = enum { install, uninstall, search, update, list, info, tui, temp, config, apply, diff, preview, rollback, generations, addon, feature, doctor, storage, clean, optimize, repo, plan, @"try", help, version, system_apply };
 
 const commands = std.StaticStringMap(Command).initComptime(.{
     .{ "install", .install },         .{ "i", .install },                 .{ "add", .install },
@@ -30,7 +31,8 @@ const commands = std.StaticStringMap(Command).initComptime(.{
     .{ "storage", .storage },         .{ "clean", .clean },               .{ "optimize", .optimize },
     .{ "repo", .repo },               .{ "repos", .repo },                .{ "help", .help },
     .{ "--help", .help },             .{ "-h", .help },                   .{ "version", .version },
-    .{ "--version", .version },       .{ "system-apply", .system_apply },
+    .{ "--version", .version },       .{ "system-apply", .system_apply }, .{ "plan", .plan },
+    .{ "try", .@"try" },
 });
 
 const help_text =
@@ -52,6 +54,9 @@ const help_text =
     \\
     \\  mt config                   the manifests and where they are
     \\  mt diff                     pending changes between desired and active
+    \\  mt plan                     build the system, show every change and name it; nothing is activated
+    \\  mt try <plan>               start it in a throwaway guest and say if it comes up clean
+    \\  mt apply <plan>             activate exactly that plan, or refuse if anything changed since
     \\  mt preview                  build the desired system and boot it in a guest
     \\  mt apply                    apply a manifest you edited by hand
     \\  mt generations              earlier versions of your packages
@@ -135,6 +140,8 @@ fn dispatch(ctx: *Ctx, cmd: Command, args: []const []const u8) !void {
         .optimize => try storage.optimize(ctx, args),
         .diff => try packages.diff(ctx, args),
         .preview => try preview.run(ctx, args),
+        .plan => try plan.create(ctx, args),
+        .@"try" => try plan.attempt(ctx, args),
         .apply => try packages.applyAll(ctx, args),
         .search => try show.search(ctx, args),
         .info => try show.info(ctx, args),
@@ -161,6 +168,7 @@ test {
     _ = @import("core/apply.zig");
     _ = @import("core/catalog.zig");
     _ = @import("core/index.zig");
+    _ = plan;
     _ = system;
     _ = packages;
     _ = features;
