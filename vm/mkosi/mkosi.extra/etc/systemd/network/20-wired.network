@@ -1,4 +1,0 @@
-[Match]
-Name=en* eth0
-[Network]
-DHCP=yes

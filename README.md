@@ -11,6 +11,8 @@ No Pacman, APT, or Homebrew build dependencies are needed. Nix supplies Buck2, N
 
 ## Nix
 
+Native NixOS editions and modules live in `nix/`. The launcher has a Features page that reads the catalog through the daemon, lets you toggle switches, and applies them with polkit authorization. Configuration paths, maintenance and rollback commands are in [docs/nixos.md](docs/nixos.md) and [docs/maintenance.md](docs/maintenance.md).
+
 Install Nix with flakes and `nix-command` enabled, for example with Determinate Nix:
 
 ```sh

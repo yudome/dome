@@ -1,5 +1,5 @@
 [terminal.shell]
-program = "/usr/bin/bash"
+program = "bash"
 
 [font]
 size = 10

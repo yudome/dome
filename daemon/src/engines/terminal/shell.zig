@@ -305,7 +305,7 @@ pub fn main(io: Io, allocator: Allocator, args: []const []const u8) !void {
 	const arena = arena_state.allocator();
 	const wish = try json.parse(arena, if (args.len > 0) args[0] else "{}");
 	const size = sized(wish.value, "size") orelse .{ 80, 24 };
-	const program = try arena.dupeSentinel(u8, proc.envOr(io, arena, "SHELL", "/bin/bash"), 0);
+	const program = try arena.dupeSentinel(u8, proc.envOr(io, arena, "SHELL", "bash"), 0);
 	const argv: [:null]const ?[*:0]const u8 = &.{ program.ptr, "-l" };
 	const envp = try proc.childEnviron(io, arena, &.{ "TERM", "COLORTERM", "COLUMNS", "LINES" }, &.{ "TERM=xterm-256color", "COLORTERM=truecolor" });
 	var pid: i32 = 0;

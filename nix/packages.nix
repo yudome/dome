@@ -1,4 +1,4 @@
-{ pkgs, lib, self, system, launcher, sources, ... }:
+{ pkgs, lib, self, system, launcher, sources, toolchains, ... }:
 let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   inherit (launcher) launcherPkg;
@@ -137,9 +137,12 @@ let
       "//daemon/agent/crates/voice:dome-speech"
       "//daemon/agent/crates/remote:dome-remote"
       "//tools:yudae-clock.so"
+      "//assets:launcher-index"
     ];
     install = ''
-      mkdir -p $out/bin $out/lib/yudae
+      mkdir -p $out/bin $out/lib/yudae $out/share/yudae
+      install -m 644 target/bin/assets/launcher-index.bin.gz $out/share/yudae/launcher-index.bin.gz
+      ln -s yudaemond $out/bin/yudae
       install -m 755 target/bin/daemon/yudaemond $out/bin/yudaemond
       install -m 755 target/bin/desktop/shell/dome-shell $out/bin/dome-shell
       install -m 755 target/bin/daemon/agent/crates/agentd/agentd $out/bin/agentd
@@ -166,10 +169,42 @@ let
         '';
   };
 
+  tree = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../apps/dome/icons/dome.png
+      ../assets/icons
+      ../config
+      ../desktop/shell/Cargo.toml
+      ../desktop/shell/assets
+      ../plugins
+      ../settings
+      ../system
+      ../templates
+      ../vm
+    ];
+  };
+
+  source = pkgs.runCommand "dome-source" { passthru.runtime = launcher.nativeLibs; } ''
+    mkdir -p $out/share/dome
+    cp -r ${tree}/. $out/share/dome/
+    chmod -R u+w $out/share/dome
+    link() {
+      mkdir -p "$(dirname "$out/share/dome/target/bin/$2")"
+      ln -s "${dome}/$1" "$out/share/dome/target/bin/$2"
+    }
+    link bin/yudaemond daemon/yudaemond
+    link bin/dome-shell desktop/shell/dome-shell
+    link lib/yudae/yudae-clock.so tools/yudae-clock.so
+    link share/yudae/launcher-index.bin.gz assets/launcher-index.bin.gz
+    patchShebangs $out/share/dome/vm $out/share/dome/system
+  '';
+
   packages =
     (if isLinux then
       {
-        inherit daemon shell lupa oculus malta dome dome-app;
+        inherit daemon shell lupa oculus malta dome dome-app source;
+        nativelink = toolchains.nativelink;
         default = dome;
       }
     else

@@ -1,4 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=NoNL
-Exec=env FOO=bar hello %U %F

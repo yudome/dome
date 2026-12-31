@@ -51,7 +51,7 @@ Menus are the `groups` table in `providers/launcher/launcher.zig`: an id is a pa
 
 Every settings category is one file under `settings/`. Adding a setting means adding a line to that category's file; a key needs no registration, its type comes from its value. A trailing comment documents it: `# 4..30` is the range, `# icon | text` the choices. All font glyphs live in `icons.toml`.
 
-The files under `settings/` stay the only store. Edits are one line each, keeping indent, trailing comment and file order; the result is parsed before the atomic write, so a bad edit never lands.
+The files under `settings/` stay the only store; `DOME_SETTINGS` moves them when the repo is read-only, as on NixOS. Edits are one line each, keeping indent, trailing comment and file order; the result is parsed before the atomic write, so a bad edit never lands.
 
 - `settings.get {key?}` returns one value, or the whole flattened map without a key.
 - `settings.set {key, value}` finds the category file that owns the key, writes one line there and then the keys that copy or derive from it, in that file or another: `# same as <key>`, and arithmetic or `a ? b : c` comments that name the changed key (`notifyWidth` follows `notifyScale`, `barBorderWidth` follows `barFloating`). The value must have the key's current type: string, bool, integer (a whole float is accepted) or float (an integer is written as `N.0`). Non-ASCII text is written as `\uXXXX` / `\UXXXXXXXX`. Errors: `UnknownKey`, `WrongType`, `Unsupported` (arrays and tables), `NoKey`, `NoValue`.
@@ -128,11 +128,11 @@ Provider code lives in `src/providers/vms/`: `qmp.zig`, `vsock.zig`, `budget.zig
 
 Guest networking is `vm/net`: one unprivileged network namespace per VM made by `pasta --config-net --no-map-gw`, nft rules inside it, and `passt --one-off` behind QEMU. The rules are built from the host's live addresses at VM start and drop the host's own addresses and prefixes, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `100.64/10`, `fc00::/7` and `fe80::/10`. The guest gets the internet but not the host, its LAN or its loopback services; DNS sent to `10.0.2.3` goes through pasta to the host resolver. The host's nft ruleset is never touched. The daemon kills the namespace with the VM, also when a start fails.
 
-Shares (repo, wallpaper, state, nvidia, host pacman cache) are `virtiofsd --readonly`. The pacman cache share is the first `CacheDir` of the host (`pacman-conf CacheDir`), mounted at `/mnt/hostpkg` and listed first in the guest's `CacheDir`, so guest installs take the host's exact builds and download the rest into the guest's own cache. The wallpaper share is the folder of the host's current wallpaper: `vm/desktop-sync` publishes it to `vm/hoststate/wallpaper`, and the guest mounts that folder as `wallpaper`.
+Shares (repo, wallpaper, state) are `virtiofsd --readonly`. The state share is `$XDG_RUNTIME_DIR/yudae-state`: the wallpaper state, plus `timezone` and `wallpaper` (the path), which the daemon writes before a boot. The wallpaper share is the folder of that wallpaper, mounted at the same path in the guest.
 
 A logind delay inhibitor watches `PrepareForSleep`: before the host sleeps the daemon pauses every hot VM, after it wakes it continues exactly those VMs and sets their clocks.
 
-Images come from `vm/mkosi/build` (see `docs/agent-tooling.md`). When the base of a disk's backing chain sits next to a `vmlinuz` and `cmdline`, the daemon boots that kernel directly (`-kernel`/`-append`); older images without them boot from their own disk.
+Images come from `vm/images` (see `docs/vm.md`). When an image in a disk's backing chain sits next to a `vmlinuz` and `cmdline`, the daemon boots that kernel directly (`-kernel`/`-append`, and `-initrd` when there is one); others boot through their firmware. The folder is the one the chain names, never the target of a symlinked disk.
 
 A governor loop every 5s steps idle VMs hot to warm (5 min), warm to parked (15 min), parked to off (60 min, disk kept). Past the idle destroy budget (default 24h, `YUDAE_VM_IDLE_DESTROY_MS`) it removes the VM and deletes its run dir. Scenario runs delete their VM on success and keep their screenshots.
 
@@ -283,8 +283,9 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 `providers/disk/` owns `disk`. A scan runs only when `disk.scan` is called; nothing scans on open, on a timer or in the background.
 
 - `scan {path}` starts a scan and returns `scanning`. Every scan goes through `/run/yudae/fsd.sock`; without the root helper the scan does not run. There is no unprivileged or partial scan path.
-- `view {path, depth}`, `search {query}`, `stat {path}`, `mark/unmark {path}`, `trash/delete {path}`, `move/copy/rename {from,to}`, `packages`, `uninstall {names,confirm}`, `clean-packages {confirm}`, `caches`, `clean {id,confirm}`, `cleanSelection {paths,caches:[{id,label}],packages}` (runs them in turn and publishes `job` progress), `watch {path,seconds}`.
+- `view {path, depth}`, `search {query}`, `stat {path}`, `mark/unmark {path}`, `trash/delete {path}`, `move/copy/rename {from,to}`, `packages`, `uninstall {names,confirm}`, `caches`, `clean {id,confirm}`, `cleanSelection {paths,caches:[{id,label}],packages}` (runs them in turn and publishes `job` progress), `watch {path,seconds}`.
 - `watch` starts a background fanotify session and places the changed names and sizes in `disk.live` in the snapshot; it does not scan on open or on a timer.
+- `packages` lists what Malta installed (`~/.config/malta/manifest.json`, then `/etc/dome/malta/active.json`) and the flatpaks; `uninstall` runs `mt uninstall -y`. The `nix` cache row is what `nix-store --gc --print-dead` lists; cleaning it runs `nix-collect-garbage --delete-older-than 30d` for the user, then the same fixed command through the helper.
 - Snapshot key `disk` carries status, error, root, focus, real disk used/free, totals and the focused view only.
 - Cache `~/.cache/yudae/disk.bin` is mode `0600`, written to a temp file and renamed. It is a `mmap` layout: fixed header, flat 32-byte nodes, one name buffer, totals already summed.
 - A root scan walks `/usr`, `/etc`, `/home`, `/var/cache` and other mounts, so the map covers the real data. Only pseudo filesystems `/proc /sys /dev /run` and shared btrfs snapshot stores (`/.snapshots`) are skipped. Write and delete protection is separate: those static paths and mount roots are still refused. The used/free bar reads the real filesystem.
@@ -306,3 +307,5 @@ Repo files are `system/systemd/system/yudae-fsd.socket`, `system/systemd/system/
 ### Bench
 
 `nix run .#bench -- disk` runs the synthetic fixture (deep, wide, 1M-capable tiny files, hardlinks, sparse file, symlink loop), benchmarks V0 sequential, V1 threaded and V2 io_uring at 1/2/4/8/16/nproc plus V3 btrfs `TREE_SEARCH_V2`, keeps the fastest exact scanner, records every variant in `bench/disk.jsonl` and checks `bench/baseline.json`. `--cold` drops the page cache through `yudae-fsd` (or directly when root), `--real` adds `$HOME`. Accuracy is always exact; reference scanners are reported when present, never installed automatically. V2 is the only shipped scanner; without io_uring the scan fails instead of silently walking the tree. V3 is measured but not shipped because btrfs inline extents fail the exact block-accounting gate on tiny files.
+
+The launcher's Features page reads `/etc/dome/catalog.json` through `mt feature list --json`; choosing a row stages the next value with `mt --stage feature set key=value`, Apply runs `mt -y --polkit --system apply`, and the page is hidden when there is no catalog.

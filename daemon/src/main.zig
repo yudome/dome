@@ -38,6 +38,7 @@ const stills = @import("providers/wallpaper/stills.zig");
 const lockscreen = @import("providers/wallpaper/lockscreen.zig");
 const bar = @import("providers/desktop/bar.zig");
 const launcher = @import("providers/launcher/launcher.zig");
+const features = @import("providers/features/features.zig");
 const icons = @import("providers/desktop/icons.zig");
 const subscriptions = @import("providers/agents/subscriptions.zig");
 const windows = @import("providers/desktop/windows.zig");
@@ -291,6 +292,24 @@ fn launcherThemes(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const la
 	const out = try arena.alloc(launcher.Launcher.Theme, list.len);
 	for (list, out) |theme, *row| row.* = .{ .id = theme.id, .active = theme.active, .surface = theme.surface, .foreground = theme.foreground, .accents = theme.accents, .cover = theme.cover };
 	return out;
+}
+
+fn launcherFeatures(ctx: *anyopaque, arena: std.mem.Allocator) anyerror![]const launcher.Launcher.Feature {
+	const source: *features.Features = @ptrCast(@alignCast(ctx));
+	const list = try source.rows(arena);
+	const out = try arena.alloc(launcher.Launcher.Feature, list.len);
+	for (list, out) |entry, *row| row.* = .{ .key = entry.key, .title = entry.title, .detail = entry.detail, .on = entry.on };
+	return out;
+}
+
+fn launcherFeature(ctx: *anyopaque, key: []const u8) void {
+	const source: *features.Features = @ptrCast(@alignCast(ctx));
+	if (key.len > 0) source.pick(key) else source.apply();
+}
+
+fn launcherLookAgain(ctx: *anyopaque) void {
+	const source: *features.Features = @ptrCast(@alignCast(ctx));
+	source.refresh();
 }
 
 fn notifyPost(ctx: *anyopaque, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
@@ -683,6 +702,9 @@ fn run(io: std.Io) !void {
 
 	const launcher_provider = try launcher.Launcher.create(allocator, io, hub);
 	try hub.add(launcher_provider.provider());
+	const features_provider = try features.Features.create(allocator, io, hub);
+	try hub.add(features_provider.provider());
+	features_provider.notify = .{ .ctx = notify_provider, .post = notifyPost };
 	hub.idle = .{ .ctx = launcher_provider, .run = idleThunk };
 
 	const media_provider = try media.Media.create(allocator, io, hub);
@@ -837,7 +859,11 @@ fn run(io: std.Io) !void {
 		.keep = .{ .ctx = system_provider, .run = launcherKeep },
 		.pictures = .{ .ctx = wallpaper_provider, .run = launcherPictures },
 		.themes = .{ .ctx = plugins_provider, .run = launcherThemes },
+		.features = .{ .ctx = features_provider, .run = launcherFeatures },
+		.feature = .{ .ctx = features_provider, .run = launcherFeature },
+		.look_again = .{ .ctx = features_provider, .run = launcherLookAgain },
 	});
+	try features_provider.start();
 	try icons_provider.start();
 	try media_provider.start();
 	try subscriptions_provider.start();

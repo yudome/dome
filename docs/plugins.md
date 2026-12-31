@@ -173,11 +173,4 @@ yudae plugin reload
 - Zig unit tests cover the load list, missing folder, broken TOML, unknown kind, duplicate id, requires mismatch, order, options, unload, source hash, theme layering, the zsh aggregate file and a real Hyprland template build.
 - VM scenarios `vm/scenarios/plugin-*.json` cover no list, load, unload, stale source, broken source, binary in folder, missing compiler, themes, theme layering, Lua themes, shell, app, zsh and Hyprland.
 
-Golden images can pin the Arch repos (`core`, `extra`, `multilib`) to an Arch Linux Archive date; CachyOS repos have no archive and stay current:
-
-```
-nix run .#run -- vm -- images --snapshot 2026/10/28
-yudae vm create old --from 2026-10-28
-```
-
-`--from` accepts a VM name (clone its disk) or a golden tag built by `vm/images`. `plugin-upgrade` and `plugin-downgrade` swap only `hyprland` for the 2026-10-28 archive build with `pacman -Sdd`, because a wider downgrade pulls libraries the guest daemon (built on the host) no longer links.
+Guest images are NixOS systems built from the flake (`vm/images build [dome|agent]`). `--from` accepts an edition or tag; the plugin scenarios run against the current image.

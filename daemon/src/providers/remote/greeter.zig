@@ -153,7 +153,9 @@ pub fn show(io: Io, watched: *Watched, ask: Ask, fd: i32) !void {
 	var name: [32]u8 = undefined;
 	const at = try std.fmt.bufPrint(&texts[1], "WAYLAND_DISPLAY={s}", .{display(io, runtime["XDG_RUNTIME_DIR=".len..], &name) orelse return error.NoGreeter});
 	var own: [Io.Dir.max_path_bytes]u8 = undefined;
-	const argv = [_][]const u8{ "/usr/bin/setpriv", "--reuid=" ++ user, "--regid=" ++ user, "--init-groups", "--no-new-privs", "/usr/bin/env", "-i", "PATH=/usr/bin", "HOME=/tmp", runtime, at, proc.selfExe(io, &own), ask.what, ask.with };
+	const search = try std.fmt.allocPrint(std.heap.smp_allocator, "PATH={s}", .{proc.envOr(io, std.heap.smp_allocator, "PATH", "/usr/bin")});
+	defer std.heap.smp_allocator.free(search);
+	const argv = [_][]const u8{ "setpriv", "--reuid=" ++ user, "--regid=" ++ user, "--init-groups", "--no-new-privs", "env", "-i", search, "HOME=/tmp", runtime, at, proc.selfExe(io, &own), ask.what, ask.with };
 	const place = try watched.enter(fd, ask.sign);
 	defer watched.leave(place);
 	try sock.writeAll(fd, "{\"shown\":true}\n");

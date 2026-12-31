@@ -20,7 +20,7 @@ dotfiles/
     kit/ source/ run/ parts and theme, live data, the program modes
     check/           `cargo gate`: static rules, pixel checks, budgets
     starter/         a small shell to copy
-  apps/              Dome (the app for Mac and Linux that watches and controls computers, Rust), oculus (player) and malta (package manager, Linux)
+  apps/              Dome (the app for Mac and Linux that watches and controls computers, Rust), oculus (player) and malta (Nix package frontend, Linux)
   icon.png           Dome's icon as PNG, for tools that want a raster icon
   favicon.png        Same icon at the standard root path T3 Code auto-detects
   assets/            icons/ has one SVG per tool, the source of every exported icon
@@ -30,7 +30,7 @@ dotfiles/
   system/            session and system integration
     lockscreen/      the session wrapper and the Hyprland config of the greeter
     systemd/         user units and the root helper units (fsd, dome-seat)
-  vm/                mkosi/ guest image, images (overlays), net (per-VM netns), scenarios; `nix run .#run -- vm`, `nix run .#bench` and `nix run .#doctor`
+  vm/                image overlays, guest scripts, net (per-VM netns), scenarios; NixOS guests live in `nix/`; `nix run .#run -- vm`, `nix run .#bench` and `nix run .#doctor`
   docs/              reference: how the system is shaped
   .agents/skills/    task guides: how to do X
   dome BUCK .buckconfig

@@ -1,5 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=H
-Exec=hello\sx --a\\b "c d" 'e'"f" $x `y` ;z |w &v *u ?t [s] ~r #q
-Exec[de]=localized

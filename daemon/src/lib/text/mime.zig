@@ -1,6 +1,7 @@
 const std = @import("std");
 const folders = @import("../fs/places.zig");
 const proc = @import("../sys/proc.zig");
+const paths = @import("../sys/paths.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -52,8 +53,8 @@ pub const Mime = struct {
 		self.loaded = true;
 		const a = self.arena.allocator();
 
-		self.parseGlobs(a, proc.readFileOr(self.io, a, "/usr/share/mime/globs2")) catch {};
-		parsePairs(a, proc.readFileOr(self.io, a, "/usr/share/mime/generic-icons"), &self.generic) catch {};
+		self.parseGlobs(a, proc.readFileOr(self.io, a, paths.shared(self.io, a, "mime/globs2") orelse "")) catch {};
+		parsePairs(a, proc.readFileOr(self.io, a, paths.shared(self.io, a, "mime/generic-icons") orelse ""), &self.generic) catch {};
 
 		const home = proc.home(self.io, a);
 		self.places.put(a, home, "user-home") catch {};

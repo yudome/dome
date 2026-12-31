@@ -4,111 +4,121 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/vm
 IMAGES=$CACHE/images
-GOLDEN=$IMAGES/current/golden.qcow2
-DURABLE=${DOTFILES_VM_BASE:-${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/vm-image}
-RUNS=${DOTFILES_VM_RUNS:-$ROOT/vm/runs}
-QEMU_IMG=$(command -v qemu-img)
+EDITION=dome
+EDITIONS="dome agent shell coding project testdesk"
+
+if [ -n "${DOTFILES_VM_RUNS:-}" ]; then
+	RUNS=$DOTFILES_VM_RUNS
+elif [ -w "$ROOT" ]; then
+	RUNS=$ROOT/vm/runs
+else
+	RUNS=${XDG_STATE_HOME:-$HOME/.local/state}/yudae/vms
+fi
 
 usage() {
-	echo "usage: vm/images build [--snapshot YYYY/MM/DD] [--tag name] [--force]|ensure|overlay <name> [golden-tag]|snapshot <name> <tag>|restore <name> <tag>|backup|list|bench [tag]" >&2
+	echo "usage: vm/images build [dome|agent|shell|coding|project|testdesk]|ensure [edition]|overlay <name> [edition|tag|folder]|snapshot <name> <tag>|restore <name> <tag>|list|bench [tag] [edition]" >&2
 	exit 2
 }
 
-cmd_ensure() {
-	[ -f "$GOLDEN" ] && return
-	local saved
-	saved=$(find "$DURABLE" -mindepth 2 -maxdepth 2 -name golden.qcow2 -printf '%h\n' 2>/dev/null | sort | tail -1)
-	if [ -n "$saved" ]; then
-		mkdir -p "$IMAGES"
-		cp -a --reflink=auto "$saved" "$IMAGES/"
-		ln -sfn "$(basename "$saved")" "$IMAGES/current"
-		echo "image restored $IMAGES/current"
-		return
-	fi
-	"$ROOT/vm/mkosi/build"
+valid_edition() {
+	case " $EDITIONS " in *" $1 "*) return 0 ;; esac
+	echo "unknown edition '$1': use one of: $EDITIONS" >&2
+	exit 2
 }
 
-cmd_backup() {
-	local src
-	src=$(readlink -f "$IMAGES/current") || { echo "no image built" >&2; exit 1; }
-	[ -f "$src/golden.qcow2" ] || { echo "no image built" >&2; exit 1; }
-	rm -rf "$DURABLE.tmp"
-	mkdir -p "$DURABLE.tmp"
-	cp -a --reflink=auto "$src" "$DURABLE.tmp/"
-	rm -rf "$DURABLE"
-	mv "$DURABLE.tmp" "$DURABLE"
-	echo "image backup $DURABLE/$(basename "$src")"
+cmd_build() {
+	local edition=${1:-$EDITION}
+	valid_edition "$edition"
+	mkdir -p "$IMAGES"
+	nix build "$ROOT#$edition-image" --out-link "$IMAGES/$edition"
+	[ "$edition" != "$EDITION" ] || ln -sfn "$edition" "$IMAGES/current"
+	echo "image $(readlink -f "$IMAGES/$edition")"
+}
+
+cmd_ensure() {
+	local edition=${1:-current}
+	[ -f "$IMAGES/$edition/golden.qcow2" ] && return
+	[ "$edition" != current ] || edition=$EDITION
+	cmd_build "$edition"
+}
+
+folder_of() {
+	local base=${1:-current}
+	if [ -d "$base" ] && [ -f "$base/golden.qcow2" ]; then
+		readlink -f "$base"
+		return
+	fi
+	if [ -f "$CACHE/golden-$base.qcow2" ]; then
+		dirname "$(readlink -f "$CACHE/golden-$base.qcow2")"
+		return
+	fi
+	case "$base" in
+		current|dome|agent|shell|coding|project|testdesk) cmd_ensure "$base" >&2 ;;
+		*) valid_edition "$base" ;;
+	esac
+	[ -f "$IMAGES/$base/golden.qcow2" ] || { echo "image $base not built" >&2; exit 1; }
+	readlink -f "$IMAGES/$base"
 }
 
 cmd_overlay() {
 	[ $# -ge 1 ] || usage
-	local name=$1 base=${2:-} golden
-	if [ -n "$base" ] && [ "$base" != current ]; then
-		golden=$CACHE/golden-$base.qcow2
-		[ -f "$golden" ] || { echo "golden $base not built" >&2; exit 1; }
-	else
-		cmd_ensure >&2
-		golden=$GOLDEN
-	fi
-	golden=$(readlink -f "$golden")
-	mkdir -p "$RUNS/$name"
-	rm -f "$RUNS/$name/disk.qcow2"
-	"$QEMU_IMG" create -q -f qcow2 -F qcow2 -b "$golden" "$RUNS/$name/disk.qcow2" 32G
-	echo "$RUNS/$name/disk.qcow2"
+	local run=$RUNS/$1 image
+	image=$(folder_of "${2:-}")
+	mkdir -p "$run"
+	rm -f "$run/disk.qcow2" "$run/base"
+	case "$image" in
+		/nix/store/*) nix-store --add-root "$run/base" --realise "$image" >/dev/null ;;
+		*) ln -sfn "$image" "$run/base" ;;
+	esac
+	qemu-img create -q -f qcow2 -F qcow2 -b "$image/golden.qcow2" "$run/disk.qcow2"
+	echo "$run/disk.qcow2"
 }
 
 cmd_snapshot() {
 	[ $# -ge 2 ] || usage
-	"$QEMU_IMG" snapshot -c "$2" "$RUNS/$1/disk.qcow2"
-	"$QEMU_IMG" snapshot -l "$RUNS/$1/disk.qcow2"
+	qemu-img snapshot -c "$2" "$RUNS/$1/disk.qcow2"
+	qemu-img snapshot -l "$RUNS/$1/disk.qcow2"
 }
 
 cmd_restore() {
 	[ $# -ge 2 ] || usage
-	"$QEMU_IMG" snapshot -a "$2" "$RUNS/$1/disk.qcow2"
+	qemu-img snapshot -a "$2" "$RUNS/$1/disk.qcow2"
 	echo "restored $2"
 }
 
 cmd_list() {
-	local golden tag
-	[ -f "$GOLDEN" ] && echo "golden current"
-	for golden in "$CACHE"/golden-*.qcow2; do
-		[ -f "$golden" ] || continue
-		tag=$(basename "$golden" .qcow2)
-		echo "golden ${tag#golden-}"
+	local path
+	for path in "$IMAGES"/*/golden.qcow2; do
+		[ -f "$path" ] && echo "image $(basename "$(dirname "$path")") $(readlink -f "$(dirname "$path")")"
 	done
-	[ -d "$RUNS" ] && find "$RUNS" -maxdepth 2 -name disk.qcow2 -printf '%h\n' | xargs -r -n1 basename || true
+	for path in "$CACHE"/golden-*.qcow2; do
+		[ -f "$path" ] && echo "image $(basename "$path" .qcow2 | cut -c8-) $(dirname "$(readlink -f "$path")")"
+	done
+	for path in "$RUNS"/*/disk.qcow2; do
+		[ -f "$path" ] && basename "$(dirname "$path")"
+	done
+	return 0
 }
 
 cmd_bench() {
-	local tag=${1:-local}
-	tag=${tag//\"/}
-	local bench=${DOTFILES_VM_BENCH:-$HOME/.cache/yudae-vm-bench}
-	local cache=${DOTFILES_VM_BENCH_CACHE:-$bench/cache}
-	mkdir -p "$bench/logs" "$ROOT/.bench"
-	local log=$bench/logs/build.log started ended image_mb
+	local tag=${1:-local} edition=${2:-$EDITION} started ms image bytes line
+	tag=${tag//[\"\\]/}
 	started=$(date +%s%3N)
-	if ! XDG_CACHE_HOME=$cache DOTFILES_VM_RUNS=${DOTFILES_VM_RUNS:-$bench/runs} "$ROOT/vm/mkosi/build" --force >"$log" 2>&1; then
-		echo "bench failed, see $log" >&2
-		exit 1
-	fi
-	ended=$(date +%s%3N)
-	image_mb=$(du -sm "$(readlink -f "$cache/dotfiles/vm/images/current")" | cut -f1)
-	local ms=$((ended - started))
-	local line
-	line=$(printf '{"at":%d,"tag":"%s","buildMs":%d,"imageMb":%s}' "$(date +%s)" "$tag" "$ms" "${image_mb:-0}")
+	image=$(nix build "$ROOT#$edition-image" --no-link --print-out-paths)
+	ms=$(($(date +%s%3N) - started))
+	bytes=$(nix-store --query --size $(nix-store --query --requisites "$image") | awk '{ sum += $1 } END { printf "%d", sum / 1048576 }')
+	line=$(printf '{"at":%d,"tag":"%s","edition":"%s","buildMs":%d,"imageMb":%s}' "$(date +%s)" "$tag" "$edition" "$ms" "$bytes")
+	mkdir -p "$ROOT/.bench"
 	echo "$line" >>"$ROOT/.bench/images.jsonl"
 	echo "$line"
-	printf 'build %dm%02ds  image %sMB\n' $((ms / 60000)) $((ms / 1000 % 60)) "$image_mb"
 }
 
 command=${1:-}
 shift || true
 
 case "$command" in
-	build|images|packages|golden) exec "$ROOT/vm/mkosi/build" "$@" ;;
-	ensure) cmd_ensure ;;
-	backup) cmd_backup ;;
+	build|images) cmd_build "$@" ;;
+	ensure) cmd_ensure "$@" ;;
 	overlay) cmd_overlay "$@" ;;
 	snapshot) cmd_snapshot "$@" ;;
 	restore) cmd_restore "$@" ;;

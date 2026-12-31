@@ -17,10 +17,9 @@ const Entry = struct {
 };
 
 const fixed = [_]Entry{
-	.{ .id = "pacman", .label = "pacman package cache", .path = "/var/cache/pacman/pkg", .tool = "paccache", .root = true },
+	.{ .id = "nix", .label = "unused Nix packages", .path = "/nix/store", .tool = "nix", .root = true },
 	.{ .id = "journal", .label = "system journal", .path = "/var/log/journal", .tool = "journalctl", .root = true },
 	.{ .id = "coredump", .label = "core dumps", .path = "/var/lib/systemd/coredump", .tool = "coredump", .root = true },
-	.{ .id = "paru", .label = "paru clones", .path = "{home}/.cache/paru/clone", .tool = "paru" },
 	.{ .id = "npm", .label = "npm cache", .path = "{home}/.npm", .tool = "npm" },
 	.{ .id = "bun", .label = "bun cache", .path = "{home}/.bun/install/cache", .tool = "bun" },
 	.{ .id = "cargo", .label = "cargo registry", .path = "{home}/.cargo/registry", .tool = "" },
@@ -78,7 +77,7 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 	try w.writeAll("{\"ok\":true,\"list\":[");
 
 	for (entries.items, 0..) |entry, index| {
-		const size = dirSize(io, inner, entry.path, 0);
+		const size = sizeOf(io, inner, entry);
 		total += size;
 		if (index > 0) try w.writeAll(",");
 		try w.writeAll("{\"id\":");
@@ -150,7 +149,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 		var space: u64 = 0;
 		try w.writeAll("{\"ok\":false,\"error\":\"confirm\",\"items\":[");
 		for (matched.items, 0..) |entry, index| {
-			const size = dirSize(io, inner, entry.path, 0);
+			const size = sizeOf(io, inner, entry);
 			space += size;
 			if (index > 0) try w.writeAll(",");
 			try w.writeAll("{\"id\":");
@@ -165,8 +164,15 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 
 	var output: std.ArrayList(u8) = .empty;
 	for (matched.items) |entry| {
-		const before = dirSize(io, inner, entry.path, 0);
-		if (entry.root and (std.mem.eql(u8, entry.tool, "paccache") or std.mem.eql(u8, entry.tool, "journalctl") or std.mem.eql(u8, entry.tool, "coredump"))) {
+		if (std.mem.eql(u8, entry.tool, "nix")) {
+			const result = exec.run(io, inner, &.{ "nix-collect-garbage", "--delete-older-than", "30d" }) catch return error.CleanFailed;
+			if (result.code != 0) return error.CleanFailed;
+			try output.appendSlice(inner, result.out);
+			if (helper) try helperCache(inner, "nix");
+			continue;
+		}
+		const before = sizeOf(io, inner, entry);
+		if (entry.root and (std.mem.eql(u8, entry.tool, "journalctl") or std.mem.eql(u8, entry.tool, "coredump"))) {
 			if (!helper) return error.HelperUnavailable;
 			const tool = if (std.mem.eql(u8, entry.tool, "journalctl")) "journal" else entry.tool;
 			try helperCache(inner, tool);
@@ -181,7 +187,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 			try removePath(io, inner, entry.path);
 		}
 
-		const after = dirSize(io, inner, entry.path, 0);
+		const after = sizeOf(io, inner, entry);
 		const freed = if (before > after) before - after else 0;
 		try output.appendSlice(inner, try std.fmt.allocPrint(inner, "{s}: freed {d} bytes\n", .{ entry.label, freed }));
 	}
@@ -197,6 +203,28 @@ fn expand(allocator: Allocator, template: []const u8, home: []const u8) ![]const
 		return std.fmt.allocPrint(allocator, "{s}{s}", .{ home, template["{home}".len..] });
 	}
 	return allocator.dupe(u8, template);
+}
+
+fn sizeOf(io: Io, allocator: Allocator, entry: Entry) u64 {
+	return if (std.mem.eql(u8, entry.tool, "nix")) deadSize(io, allocator) else dirSize(io, allocator, entry.path, 0);
+}
+
+fn deadSize(io: Io, allocator: Allocator) u64 {
+	const result = exec.run(io, allocator, &.{ "sh", "-c", "nix-store --gc --print-dead 2>/dev/null | xargs -r nix-store --query --size 2>/dev/null" }) catch return 0;
+	defer result.deinit(allocator);
+	return sum(result.out);
+}
+
+fn sum(text: []const u8) u64 {
+	var total: u64 = 0;
+	var lines = std.mem.tokenizeScalar(u8, text, '\n');
+	while (lines.next()) |line| total += std.fmt.parseInt(u64, line, 10) catch 0;
+	return total;
+}
+
+test "dead store sizes add up and stray lines count for nothing" {
+	try std.testing.expectEqual(@as(u64, 42), sum("40\n\nwarning\n2\n"));
+	try std.testing.expectEqual(@as(u64, 0), sum(""));
 }
 
 fn dirSize(io: Io, allocator: Allocator, path: []const u8, depth: usize) u64 {

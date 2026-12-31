@@ -2,6 +2,7 @@ const std = @import("std");
 const sortmod = @import("../sort.zig");
 const proc = @import("../sys/proc.zig");
 const json = @import("../text/json.zig");
+const paths = @import("../sys/paths.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -37,7 +38,7 @@ pub const Config = struct {
 	root: *Table,
 
 	pub fn load(io: Io, allocator: Allocator) !Config {
-		const dir = try std.fmt.allocPrint(allocator, "{s}/settings", .{proc.repo(io, allocator)});
+		const dir = paths.settingsDir(io, allocator);
 		defer allocator.free(dir);
 
 		const body = Config.readDir(io, allocator, dir) catch "";

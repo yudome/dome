@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BIN=$ROOT/vm/hostbin
-WALL=$ROOT/vm/hostwall
+STATE=/run/yudae-state
 
 systemd-detect-virt -q --vm || exit 0
-[ -d "$BIN" ] || exit 0
 
-export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/1000}
-export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-1}
+sudo -n mkdir -p "$STATE"
+mountpoint -q "$STATE" || sudo -n mount -t virtiofs -o ro yudae-state "$STATE" 2>/dev/null || true
 
-timezone=$(cat "$ROOT/vm/hoststate/timezone" 2>/dev/null || true)
-if [ -n "$timezone" ] && [ "$(cat /etc/timezone 2>/dev/null)" != "$timezone" ]; then
-	sudo timedatectl set-timezone "$timezone" >/dev/null 2>&1 || true
+timezone=$(cat "$STATE/timezone" 2>/dev/null || true)
+if [ -n "$timezone" ] && [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$timezone" ]; then
+	sudo -n timedatectl set-timezone "$timezone" >/dev/null 2>&1 || true
 fi
 
 sudo -n hwclock -s >/dev/null 2>&1 || true
@@ -21,14 +18,9 @@ sudo -n timedatectl set-ntp false >/dev/null 2>&1 || true
 
 mkdir -p "$HOME/.local/bin" "$HOME/Documents/Wallpaper"
 
-wall=$(cat "$ROOT/vm/hoststate/wallpaper" 2>/dev/null || true)
-wall_dir=$(dirname "$wall")
-
+wall=$(cat "$STATE/wallpaper" 2>/dev/null || true)
 if [ -n "$wall" ]; then
-	sudo mkdir -p "$wall_dir"
-	grep -q "wallpaper $wall_dir virtiofs" /etc/fstab || echo "wallpaper $wall_dir virtiofs ro,nofail,defaults 0 0" | sudo tee -a /etc/fstab >/dev/null
-	mountpoint -q "$wall_dir" || sudo mount -t virtiofs -o ro wallpaper "$wall_dir" 2>/dev/null || true
+	wall_dir=$(dirname "$wall")
+	sudo -n mkdir -p "$wall_dir"
+	mountpoint -q "$wall_dir" || sudo -n mount -t virtiofs -o ro wallpaper "$wall_dir" 2>/dev/null || true
 fi
-
-sudo mkdir -p /run/yudae-state
-mountpoint -q /run/yudae-state || sudo mount -t virtiofs -o ro yudae-state /run/yudae-state 2>/dev/null || true

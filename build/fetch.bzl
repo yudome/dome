@@ -1,29 +1,9 @@
 STORE = read_root_config("dome", "downloads", "/tmp/dome-downloads")
 _SHELL = read_root_config("dome", "sh", "/bin/sh")
-_PYTHON = read_root_config("dome", "python", "python3")
-
-_FETCH = """set -eu
-tool=$1 kind=$2 store=$3 out=$4 sha=$5 prefix=$6 python=$7
-shift 7
-if [ ! -f "$store/$sha" ] || [ "$(sha256sum < "$store/$sha")" != "$sha  -" ]; then
-    "$python" "$tool" download "$store" "$out" "$sha" "$prefix" "$@"
-fi
-if [ "$kind" = file ]; then
-    mkdir -p "${out%/*}"
-    exec cp "$store/$sha" "$out"
-fi
-mkdir -p "$out"
-exec tar -xzf "$store/$sha" -C "$out" --strip-components=1 -- "$prefix"
-"""
 
 def _run(ctx, out, kind, args, category):
-    crate = kind == "archive" and ctx.label.name.endswith(".crate") and args[1] and "/" not in args[1]
-    if host_info().os.is_linux and (kind == "file" or crate):
-        command = [_SHELL, "-c", _FETCH, "fetch", ctx.attrs._tool, kind, STORE, out.as_output(), args[0], args[1], _PYTHON] + args[2:]
-    else:
-        command = [_PYTHON, ctx.attrs._tool, kind, STORE, out.as_output()] + args
     ctx.actions.run(
-        cmd_args(command),
+        cmd_args(_SHELL, ctx.attrs._tool, kind, STORE, out.as_output(), args),
         category = category,
         allow_cache_upload = True,
     )
@@ -47,7 +27,7 @@ def _git_impl(ctx):
 
 _SHARED = {
     "sub_targets": attrs.list(attrs.string(), default = []),
-    "_tool": attrs.default_only(attrs.source(default = "//build:fetch.py")),
+    "_tool": attrs.default_only(attrs.source(default = "//build:fetch.sh")),
 }
 
 _http = rule(

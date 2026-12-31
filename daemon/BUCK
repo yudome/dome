@@ -130,9 +130,17 @@ zig_version(
     for name, main, flags in [
         ("yudaemond", "src/main.zig", _MODE),
         ("yudaemond-sim", "src/main.zig", ["-fno-llvm"]),
-        ("yudaemond-headless", "src/headless.zig", _MODE),
     ]
 ]
+
+zig_binary(
+    name = "yudaemond-headless",
+    srcs = _ZIG,
+    modules = [":version"],
+    flags = _MODE,
+    linker_flags = ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-Wl,-no-as-needed", "-lc", "-lm"],
+    main = "src/headless.zig",
+)
 
 [
     zig_binary(

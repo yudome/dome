@@ -4,6 +4,7 @@ const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
+const paths = @import("../../lib/sys/paths.zig");
 const persist = @import("../../services/persist.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const fmt = @import("../../lib/text/fmt.zig");
@@ -263,7 +264,7 @@ fn indent(w: *Writer, level: usize) !void {
 }
 
 fn pathOf(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/settings/topbarlayout.json", .{proc.repo(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/topbarlayout.json", .{paths.settingsDir(io, allocator)});
 }
 
 fn normalize(allocator: Allocator, body: []const u8) ![]u8 {

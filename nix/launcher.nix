@@ -1,4 +1,4 @@
-{ pkgs, lib, self, system, toolchains }:
+{ pkgs, lib, system, toolchains }:
 let
   inherit (pkgs) stdenv;
   isLinux = stdenv.hostPlatform.isLinux;
@@ -178,7 +178,7 @@ let
     pkgs.gnugrep
     pkgs.gnused
     pkgs.gawk
-    pkgs.patch
+    pkgs.jq
     pkgs.git
     pkgs.ncurses
     pkgs.gnutar
@@ -198,7 +198,9 @@ let
     waylandScanner
     pkgs.ffmpeg
     pkgs.zsh
-  ];
+    pkgs.procps
+  ]
+  ++ lib.optional (!isLinux) pkgs.flock;
 
   pathDirs =
     [ "${tools}/bin" "${tc.rust}/bin" "${tc.zig}" ]
@@ -228,53 +230,45 @@ let
       )
     else "";
 
-  env = {
-    DOME_NIX = "1";
-    DOME_BUCK2 = "${tc.buck2}/bin/buck2";
-    DOME_NATIVELINK = "${tc.nativelink}/bin/nativelink";
-    DOME_NIX_RUST = "${tc.rust}";
-    DOME_NIX_ZIG = "${tc.zig}";
-    DOME_NIX_CC = "${tools}/bin/cc";
-    DOME_NIX_CXX = "${tools}/bin/c++";
-    DOME_NIX_AR = "${tools}/bin/ar";
-    DOME_NIX_AS = "${tools}/bin/as";
-    DOME_NIX_LD = "${tools}/bin/ld";
-    DOME_NIX_NM = "${tools}/bin/nm";
-    DOME_NIX_OBJCOPY = "${tools}/bin/objcopy";
-    DOME_NIX_OBJDUMP = "${tools}/bin/objdump";
-    DOME_NIX_RANLIB = "${tools}/bin/ranlib";
-    DOME_NIX_READELF = "${tools}/bin/readelf";
-    DOME_NIX_STRIP = "${tools}/bin/strip";
-    DOME_NIX_ENV = "${pkgs.coreutils}/bin/env";
-    DOME_NIX_WAYLAND_SCANNER =
-      if isLinux then "${waylandScanner}/bin/wayland-scanner" else "";
-    DOME_NIX_WAYLAND_PROTOCOLS =
-      if isLinux then "${waylandProtocols}/share/wayland-protocols" else "";
-    DOME_NIX_INCLUDES = lib.concatStringsSep ":" includeDirs;
-    DOME_NIX_LIBDIRS = lib.concatStringsSep ":" libDirs;
-    DOME_NIX_SH = "${tools}/bin/sh";
-    DOME_NIX_PYTHON = "${python}/bin/python3";
-    DOME_NIX_TAR = "${pkgs.gnutar}/bin/tar";
-    DOME_NIX_ZIG_TARGET =
-      if isLinux then "x86_64-linux-gnu.${lib.versions.majorMinor pkgs.glibc.version}" else "";
-    DOME_NIX_GLIBC = if isLinux then pkgs.glibc.version else "";
-    DOME_NIX_PATCHELF = if isLinux then "${pkgs.patchelf}/bin/patchelf" else "";
-    DOME_NIX_ZIG_BUILD_TARGET =
-      if isLinux then "${builtins.head (lib.splitString "-" system)}-linux-musl" else "";
-    DOME_NIX_SYSTEM = systemId;
-    DOME_NIX_PRELUDE = "${tc.prelude}";
-    DOME_NIX_VK_DRIVER_FILES =
-      if isLinux then "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json" else "";
-    DOME_ACTION_PATH = actionPath;
+  buckconfig = lib.generators.toINI { } {
+    dome = {
+      nix = "1";
+      rust = "${tc.rust}";
+      zig = "${tc.zig}";
+      cc = "${tools}/bin/cc";
+      cxx = "${tools}/bin/c++";
+      ar = "${tools}/bin/ar";
+      as = "${tools}/bin/as";
+      ld = "${tools}/bin/ld";
+      nm = "${tools}/bin/nm";
+      objcopy = "${tools}/bin/objcopy";
+      objdump = "${tools}/bin/objdump";
+      ranlib = "${tools}/bin/ranlib";
+      readelf = "${tools}/bin/readelf";
+      strip = "${tools}/bin/strip";
+      env = "${pkgs.coreutils}/bin/env";
+      wayland_scanner = lib.optionalString isLinux "${waylandScanner}/bin/wayland-scanner";
+      wayland_protocols = lib.optionalString isLinux "${waylandProtocols}/share/wayland-protocols";
+      include_paths = lib.concatStringsSep ":" includeDirs;
+      lib_paths = lib.concatStringsSep ":" libDirs;
+      sh = "${tools}/bin/sh";
+      python = "${python}/bin/python3";
+      tar = "${pkgs.gnutar}/bin/tar";
+      zig_target = lib.optionalString isLinux "x86_64-linux-gnu.${lib.versions.majorMinor pkgs.glibc.version}";
+      zig_build_target = lib.optionalString isLinux "${builtins.head (lib.splitString "-" system)}-linux-musl";
+    };
   };
 
-  launcherCode = pkgs.runCommand "dome-launcher-code" {
-    nativeBuildInputs = [ pkgs.coreutils ];
-  } ''
-    mkdir -p $out/launcher
-    cp -a ${self}/tools/launcher/. $out/launcher/
-  '';
-  launcherMain = "${launcherCode}/launcher/main.py";
+  certificates = "${cacert}/etc/ssl/certs/ca-bundle.crt";
+  nativelink = import ./nativelink.nix { inherit lib actionPath certificates isLinux; };
+
+  nativelinkService = {
+    inherit (nativelink) slice;
+    serviceConfig = nativelink.serviceConfig // {
+      ExecStart = "${dome}/bin/dome daemon serve";
+      Slice = nativelink.slice.name;
+    };
+  };
 
   commands = {
     build = [ "build" ];
@@ -306,82 +300,95 @@ let
     desktop-gate = [ "run" "desktop-gate" ];
   };
 
-  envLines = lib.concatStringsSep "\n" (
-    lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}") env
-  );
-
   caseLines = lib.concatStringsSep "\n" (
-    lib.mapAttrsToList (
-      name: args: "${name}) set -- ${lib.concatStringsSep " " (args ++ [ "\"$@\"" ])} ;;"
-    ) commands
+    lib.mapAttrsToList (name: args: "${name}) set -- ${toString args} \"$@\" ;;") commands
   );
 
-  wrapperText = ''
-    #!${bash}/bin/bash
-    set -eu
-    name="''${0##*/}"
-    root="''${DOME_WORKSPACE:-''${BUILD_WORKSPACE_DIRECTORY:-}}"
-    if [ -z "$root" ]; then
-      dir="$PWD"
-      while [ "$dir" != "/" ]; do
-        if [ -f "$dir/BUCK" ] && [ -f "$dir/.buckconfig" ]; then
-          root="$dir"
-          break
-        fi
-        parent="''${dir%/*}"
-        [ "$parent" = "$dir" ] && break
-        [ -z "$parent" ] && dir="/" || dir="$parent"
-      done
-    fi
-    if [ -z "$root" ]; then
-      echo "dome: not in a Dome checkout; set DOME_WORKSPACE" >&2
+  assignments = lib.mapAttrsToList (name: value: "[${name}]=${lib.escapeShellArg value}") nativelink.settings;
+
+  header = ''
+    shopt -s extglob inherit_errexit
+    case ":$PATH:" in *":${tools}/bin:"*) ;; *) export PATH=${pathPrefix}:''${PATH:-/usr/bin:/bin} ;; esac
+    ROOT=''${DOME_WORKSPACE:-''${BUILD_WORKSPACE_DIRECTORY:-}}
+    place=$PWD
+    while [ -z "$ROOT" ] && [ "$place" ]; do
+      if [ -f "$place/BUCK" ] && [ -f "$place/.buckconfig" ]; then ROOT=$place; fi
+      place=''${place%/*}
+    done
+    if [ -z "$ROOT" ] && [ "$*" != 'daemon serve' ]; then
+      echo 'dome: not in a Dome checkout; set DOME_WORKSPACE' >&2
       exit 2
     fi
-    export DOME_WORKSPACE="$root"
-    export BUILD_WORKSPACE_DIRECTORY="$root"
-    export DOME_LAUNCHER=${launcherMain}
-    case "$0" in
-      /nix/store/*/*/*) export DOME_NIX_GC_ROOT="''${0%/*/*}" ;;
-    esac
-    ${envLines}
-    ${
-      lib.optionalString isLinux ''
-        export LD_LIBRARY_PATH="/usr/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-        if ls /dev/dri/renderD* >/dev/null 2>&1; then unset DOME_NIX_VK_DRIVER_FILES; fi
-      ''
-    }
-    export PATH=${pathPrefix}:"''${PATH:-/usr/bin:/bin}"
-    export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
-    export GIT_SSL_CAINFO="$SSL_CERT_FILE"
-    export NIX_SSL_CERT_FILE="$SSL_CERT_FILE"
-    case "$name" in
-      dome) ;;
+    if [ "$ROOT" ]; then
+      ROOT=$(realpath "$ROOT")
+      export DOME_WORKSPACE=$ROOT
+    fi
+    export DOME_LAUNCHER=${placeholder "out"}/bin/dome
+    export DOME_NIX=1
+    export SSL_CERT_FILE=${certificates} GIT_SSL_CAINFO=${certificates} NIX_SSL_CERT_FILE=${certificates}
+    GC_ROOT=
+    case $0 in /nix/store/*/*/*) GC_ROOT=''${0%/*/*} ;; esac
+    MAC=${lib.optionalString (!isLinux) "1"}
+    BUCK2=${tc.buck2}/bin/buck2
+    NATIVELINK=${tc.nativelink}/bin/nativelink
+    NATIVELINK_CONFIG=${pkgs.writeText "nativelink.json" (builtins.toJSON nativelink.config)}
+    PRELUDE=${tc.prelude}
+    SYSTEM=${systemId}
+    GLIBC=${lib.optionalString isLinux pkgs.glibc.version}
+    PATCHELF=${lib.optionalString isLinux "${pkgs.patchelf}/bin/patchelf"}
+    BUCKCONFIG=${lib.escapeShellArg buckconfig}
+    SLICE=${nativelink.slice.name}
+    SLICE_TASKS=${nativelink.slice.sliceConfig.TasksMax}
+    UNIT_PROPERTIES=(${toString (lib.mapAttrsToList (name: value: "--property=${name}=${value}") nativelink.serviceConfig)})
+    declare -A SETTINGS=(${toString assignments})
+    VK_DRIVERS=
+    ${lib.optionalString isLinux ''
+      if [ -e /etc/NIXOS ]; then
+        export LD_LIBRARY_PATH=/run/opengl-driver/lib
+      else
+        export LD_LIBRARY_PATH=/usr/lib
+      fi
+      for place in /dev/dri/renderD*; do [ -e "$place" ] || VK_DRIVERS=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json; done
+    ''}
+    case ''${0##*/} in
       ${caseLines}
     esac
-    exec ${python}/bin/python3 ${launcherMain} "$@"
   '';
 
-  wrapper = pkgs.writeText "dome-run" wrapperText;
+  dome = pkgs.writeShellApplication {
+    name = "dome";
+    text = lib.concatStringsSep "\n" (
+      [ header ]
+      ++ map (name: builtins.readFile (../tools/launcher + "/${name}.sh")) [
+        "common"
+        "setup"
+        "service"
+        "report"
+        "cache"
+        "affected"
+        "release"
+        "host"
+        "main"
+      ]
+      ++ [ "main \"$@\"" ]
+    );
+  };
 
-  launcherPkg = pkgs.runCommand "dome-apps" {
-    nativeBuildInputs = [ pkgs.coreutils ];
-  } ''
+  launcherPkg = pkgs.runCommand "dome-apps" { } ''
+    ${pkgs.shellcheck-minimal}/bin/shellcheck -s bash -S warning -e SC1090,SC2034,SC2164 ${../tools}/*.sh ${../build/fetch.sh}
     mkdir -p $out/bin
-    install -m 755 ${wrapper} $out/bin/dome
-    ${lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (name: _: "ln -s dome $out/bin/${name}") commands
-    )}
+    for name in dome ${toString (lib.attrNames commands)}; do
+      ln -s ${dome}/bin/dome $out/bin/$name
+    done
   '';
 in
 {
   inherit
-    env
+    dome
     tools
     pathDirs
     pathPrefix
     actionPath
-    launcherCode
-    launcherMain
     launcherPkg
     commands
     nativeLibs
@@ -390,5 +397,6 @@ in
     libDirs
     pkgConfigDirs
     systemId
+    nativelinkService
     ;
 }

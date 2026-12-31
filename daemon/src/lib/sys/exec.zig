@@ -31,16 +31,19 @@ fn start(io: Io, options: std.process.SpawnOptions) std.process.SpawnError!std.p
 
 pub fn runnable(name: []const u8, search: []const u8) bool {
 	var buffer: [std.fs.max_path_bytes]u8 = undefined;
+	return which(&buffer, name, search) != null;
+}
 
-	if (std.mem.indexOfScalar(u8, name, '/') != null) return executable(&buffer, name);
+pub fn which(buffer: *[std.fs.max_path_bytes]u8, name: []const u8, search: []const u8) ?[]const u8 {
+	if (std.mem.indexOfScalar(u8, name, '/') != null) return if (executable(buffer, name)) buffer[0..name.len] else null;
 
 	var dirs = std.mem.tokenizeScalar(u8, search, ':');
 	while (dirs.next()) |dir| {
-		const full = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ dir, name }) catch continue;
-		if (executable(&buffer, full)) return true;
+		const full = std.fmt.bufPrint(buffer, "{s}/{s}", .{ dir, name }) catch continue;
+		if (executable(buffer, full)) return full;
 	}
 
-	return false;
+	return null;
 }
 
 fn executable(buffer: *[std.fs.max_path_bytes]u8, path: []const u8) bool {

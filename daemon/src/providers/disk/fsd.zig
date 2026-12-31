@@ -219,35 +219,17 @@ fn bench(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Val
 }
 
 fn packages(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
-	const flatpak_mode = json.flag(request, "flatpak");
-	try authorize(pidfd, peer.uid, peer.gid, packages_action, if (flatpak_mode) "flatpak" else "pacman");
+	try authorize(pidfd, peer.uid, peer.gid, packages_action, "flatpak");
 
 	const list = json.listAt(request, "names");
 	if (list.len == 0) return error.Empty;
 
 	var argv: std.ArrayList([]const u8) = .empty;
-	if (flatpak_mode) {
-		try argv.append(allocator, "flatpak");
-		try argv.append(allocator, "uninstall");
-		try argv.append(allocator, "--system");
-		try argv.append(allocator, "--noninteractive");
-		try argv.append(allocator, "--assume-yes");
-		for (list) |item| {
-			const name = json.text(item);
-			if (!safePackage(name)) return error.BadName;
-			try argv.append(allocator, name);
-		}
-	} else {
-		try argv.append(allocator, "pacman");
-		try argv.append(allocator, "-Rns");
-		try argv.append(allocator, "--noconfirm");
-		try argv.append(allocator, "--");
-
-		for (list) |item| {
-			const name = json.text(item);
-			if (!safePackage(name)) return error.BadName;
-			try argv.append(allocator, name);
-		}
+	try argv.appendSlice(allocator, &.{ "flatpak", "uninstall", "--system", "--noninteractive", "--assume-yes" });
+	for (list) |item| {
+		const name = json.text(item);
+		if (!safePackage(name)) return error.BadName;
+		try argv.append(allocator, name);
 	}
 
 	const result = try exec.run(io, allocator, argv.items);
@@ -266,9 +248,8 @@ fn cleanCache(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: jso
 	try authorize(pidfd, peer.uid, peer.gid, packages_action, tool);
 
 	var argv: std.ArrayList([]const u8) = .empty;
-	if (std.mem.eql(u8, tool, "paccache")) {
-		try argv.append(allocator, "paccache");
-		try argv.append(allocator, "-rk0");
+	if (std.mem.eql(u8, tool, "nix")) {
+		try argv.appendSlice(allocator, &.{ "nix-collect-garbage", "--delete-older-than", "30d" });
 	} else if (std.mem.eql(u8, tool, "journal")) {
 		try argv.append(allocator, "journalctl");
 		try argv.append(allocator, "--vacuum-size=100M");
@@ -456,9 +437,9 @@ fn reply(io: Io, fd: i32, body: []const u8) void {
 	sock.writeAll(fd, "\n") catch return;
 }
 
-test "package names cannot turn into pacman options" {
+test "package names cannot turn into flatpak options" {
 	try std.testing.expect(safePackage("linux"));
-	try std.testing.expect(safePackage("lib32-glibc"));
+	try std.testing.expect(safePackage("org.mozilla.firefox"));
 	try std.testing.expect(safePackage("python-foo_bar"));
 	try std.testing.expect(!safePackage("-Syu"));
 	try std.testing.expect(!safePackage("a b"));

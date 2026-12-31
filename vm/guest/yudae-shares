@@ -1,8 +1,26 @@
-#!/bin/bash
-repo=/home/user/dotfiles
-mkdir -p /run/yudae-state
-mountpoint -q /run/yudae-state || mount -t virtiofs -o ro yudae-state /run/yudae-state || true
-wall=$(cat "$repo/vm/hoststate/wallpaper" 2>/dev/null || true)
+#!/usr/bin/env bash
+state=/run/yudae-state
+mkdir -p "$state"
+mountpoint -q "$state" || mount -t virtiofs -o ro yudae-state "$state" 2>/dev/null || true
+for word in $(< /proc/cmdline); do
+	case "$word" in yudae.shares=*)
+		IFS=, read -ra entries <<< "${word#yudae.shares=}"
+		i=0
+		for entry in "${entries[@]}"; do
+			mode=${entry%%:*}
+			target=${entry#*:}
+			if [ "$(realpath -m "$target")" = "$target" ]; then
+				mkdir -p "$target"
+				mountpoint -q "$target" || mount -t virtiofs -o "$mode,nosuid,nodev" "share$i" "$target" || echo "$target was not mounted" >&2
+			else
+				echo "$target leads elsewhere, not mounted" >&2
+			fi
+			i=$((i + 1))
+		done
+		;;
+	esac
+done
+wall=$(cat "$state/wallpaper" 2>/dev/null || true)
 [ -n "$wall" ] || exit 0
 dir=$(dirname "$wall")
 mkdir -p "$dir"

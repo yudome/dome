@@ -41,7 +41,7 @@ const Hub = hubmod.Hub;
 const default_dir = "~/Documents/Wallpaper";
 const max_depth = 2;
 
-const thumb_bin = "/usr/bin/vipsthumbnail";
+const thumb_bin = "vipsthumbnail";
 const thumb_px = 480;
 const preview_px = 1280;
 const jpeg_quality = 80;

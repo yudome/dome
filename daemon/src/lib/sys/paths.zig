@@ -43,6 +43,74 @@ pub fn dataFile(io: Io, allocator: Allocator, rel: []const u8) []const u8 {
 	return std.fmt.allocPrint(allocator, "{s}/yudae/{s}", .{ proc.dataHome(io, allocator), rel }) catch "/nonexistent";
 }
 
+pub fn settingsDir(io: Io, allocator: Allocator) []const u8 {
+	return pickSettings(allocator, proc.env(io, allocator, "DOME_SETTINGS") orelse "", proc.repo(io, allocator));
+}
+
+fn pickSettings(allocator: Allocator, set: []const u8, repo: []const u8) []const u8 {
+	return if (set.len > 0) allocator.dupe(u8, set) catch "/nonexistent" else join(allocator, repo, "settings");
+}
+
+pub fn runsDir(io: Io, allocator: Allocator) []const u8 {
+	return pickRuns(allocator, proc.env(io, allocator, "DOTFILES_VM_RUNS") orelse "", proc.repo(io, allocator), stateDir(io, allocator));
+}
+
+fn pickRuns(allocator: Allocator, set: []const u8, repo: []const u8, state: []const u8) []const u8 {
+	if (set.len > 0) return allocator.dupe(u8, set) catch "/nonexistent";
+	const repo_z = allocator.dupeSentinel(u8, repo, 0) catch return "/nonexistent";
+	defer allocator.free(repo_z);
+	return if (std.c.access(repo_z.ptr, std.c.W_OK) == 0) join(allocator, repo, "vm/runs") else join(allocator, state, "vms");
+}
+
+pub fn dataDirs(io: Io, allocator: Allocator) []const u8 {
+	const set = proc.env(io, allocator, "XDG_DATA_DIRS") orelse "";
+	return if (set.len > 0) set else "/usr/local/share:/usr/share:/run/current-system/sw/share";
+}
+
+pub fn shared(io: Io, allocator: Allocator, rel: []const u8) ?[]const u8 {
+	return sharedIn(io, allocator, dataDirs(io, allocator), rel);
+}
+
+fn sharedIn(io: Io, allocator: Allocator, dirs: []const u8, rel: []const u8) ?[]const u8 {
+	var parts = std.mem.tokenizeScalar(u8, dirs, ':');
+	while (parts.next()) |dir| {
+		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, rel }) catch return null;
+		if (proc.exists(io, path)) return path;
+		allocator.free(path);
+	}
+	return null;
+}
+
+test "settings and runs leave the repo when they are told to or the repo is read-only" {
+	const io = std.testing.io;
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const repo = try tmp.dir.realPathFileAlloc(io, ".", a);
+
+	try std.testing.expectEqualStrings("/s", pickSettings(a, "/s", repo));
+	try std.testing.expectEqualStrings(join(a, repo, "settings"), pickSettings(a, "", repo));
+	try std.testing.expectEqualStrings("/r", pickRuns(a, "/r", repo, "/state"));
+	try std.testing.expectEqualStrings(join(a, repo, "vm/runs"), pickRuns(a, "", repo, "/state"));
+	try std.testing.expectEqualStrings("/state/vms", pickRuns(a, "", "/nonexistent", "/state"));
+}
+
+test "a shared file comes from the first data folder that has it" {
+	const io = std.testing.io;
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+	try tmp.dir.createDirPath(io, "two/mime");
+	const dirs = try std.fmt.allocPrint(a, "{s}/one:{s}/two", .{ root, root });
+	try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/two/mime", .{root}), sharedIn(io, a, dirs, "mime").?);
+	try std.testing.expect(sharedIn(io, a, dirs, "sounds") == null);
+}
+
 fn join(allocator: Allocator, dir: []const u8, rel: []const u8) []const u8 {
 	return std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, rel }) catch "/nonexistent";
 }
