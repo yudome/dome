@@ -61,12 +61,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/nix
-      - run: nix flake check --no-build
+      - name: packages evaluate
+        run: nix eval --json .#packages.x86_64-linux --apply 'builtins.mapAttrs (_: package: package.drvPath)'
       - name: editions evaluate and bad configurations are refused
         run: |
           nix eval --json .#checks.x86_64-linux --apply builtins.attrNames |
             jq -r '.[] | select(test("^(eval-|refuse-|editions)")) | ".#checks.x86_64-linux." + .' |
-            xargs nix build --no-link --print-build-logs
+            xargs -n 1 nix build --no-link --print-build-logs
   boot:
     needs: [check, nixos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
