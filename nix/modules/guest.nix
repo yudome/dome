@@ -143,6 +143,7 @@ in
     };
     systemd.user.services.yudaemond.environment.DOME_SETTINGS = lib.mkForce "";
 
+    environment.sessionVariables.MESA_GL_VERSION_OVERRIDE = "4.3";
     environment.systemPackages = [
       pkgs.foot
       pkgs.tmux
