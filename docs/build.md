@@ -67,7 +67,7 @@ One NativeLink process per user holds the results of every action and runs the m
 
 On Linux with systemd all of it, compilers included, runs in `dome-build.slice`: 60 % of the RAM, 4 GB of swap, low CPU and disk weight. Without systemd there is no hard limit, only the action budget and `nice`.
 
-On macOS actions run in Buck2 itself, because NativeLink spends too much CPU on small files there, and the service only keeps results. Results are shared between worktrees, except those of a worktree that was built before and has uncommitted changes: saving them would slow every edit by 0.7 s. Because the compiler reads our sources in place there, `build/rustc.py` refuses a result when a source changed after the build started, and the launcher builds again. Identical work running at the same time is not joined, and there is no common budget or hard memory limit.
+On macOS actions run in Buck2 itself, because NativeLink spends too much CPU on small files there, and the service only keeps results. Results are shared between worktrees, except those of a worktree that was built before and has uncommitted changes: saving them would slow every edit by 0.7 s. Because the compiler reads our sources in place there, `build/action.rs` refuses a result when a source changed after the build started, and the launcher builds again. Identical work running at the same time is not joined, and there is no common budget or hard memory limit.
 
 An action declares what it needs: 1 CPU and 700 MB, `large` 2 CPUs and 2.5 GB (Zig, the big links), `whole` 4 CPUs and 5 GB. The sum is kept under 45 % of the RAM, so at most three Zig objects compile at once.
 
@@ -76,6 +76,8 @@ Native debug builds use the same Buck2 configuration for normal dependencies, pr
 Cached crates and files are checked with `sha256sum` before use. A missing or damaged one is downloaded again by `build/fetch.sh`, which also unpacks it and checks out git sources.
 
 The dispatcher starts the service as the transient unit `dome-build-service-PORT`. A NixOS module can declare the same service from `nativelinkService` in `nix/launcher.nix` (`serviceConfig` and `slice`); the dispatcher then finds it running and uses it. It belongs to one user and is never shared with a guest: a guest starts its own.
+
+`build/action.rs` runs every Rust compile and Cargo build script and links each crate's dependencies into one folder, in place of the prelude's Python scripts. Anything unusual goes to the original script. It is one file without dependencies, compiled by plain `rustc` before the first crate.
 
 If the service cannot start or dies, the launcher says so and builds alone: no shared results, no joining, no common budget. Actions that failed because a tool broke, not the code, are tried once more.
 
@@ -153,7 +155,7 @@ First-party Python that is left in `tools/` and `build/`:
 
 | File | Why it stays | How it can go |
 |---|---|---|
-| `build/rustc_action.py`, `fast_deps.py`, `fast_filter.py`, `shims/asyncio.py` | They stand in for scripts of the prelude, run once per Rust action and hand unusual calls to the original. They are inputs of every Rust action, so a port throws away every stored result. | One Zig program built by Nix, once the prelude lets a toolchain name these tools without a longer patch |
+| `build/fast_filter.py`, `shims/asyncio.py` | They stand in for scripts of the prelude, run once per Rust action and hand unusual calls to the original. They are inputs of every Rust action, so a port throws away every stored result. | One Zig program built by Nix, once the prelude lets a toolchain name these tools without a longer patch |
 | `build/rustc.py` | Keeps incremental state for our own crates, on both systems. It is an input of the same actions. | Together with the three above |
 | `tools/build_helpers_test.py` | Compares those helpers with the prelude's own scripts | With them |
 | `tools/buckify.py` | Merges Cargo manifests, which are TOML, when a Rust dependency changes. Nobody needs it to build. | `builtins.fromTOML` in Nix, or a `reindeer` that reads workspaces |
@@ -214,6 +216,8 @@ On a Mac the no-op is slower: 0.093 s (0.092 to 0.103) with Python, 0.107 s (0.1
 
 Two changes came after that table: the prelude patch, and `build/rustc_action.py`, a smaller version of the prelude's Python wrapper around rustc that hands anything unusual to the original. Measured against the commit before them on the same computer, three alternating cold builds each, medians: full 189.5 s to 175.4 s, CPU time 1,020 s to 942 s, small 14.3 s to 12.1 s. Peak RAM did not change measurably.
 
+`build/action.rs` then replaced that Python wrapper, and the Mac unpacks crates with `tar` like Linux. Measured on a Mac (M3 Pro) on 2026-12-30, cold and without the shared service, alternating, medians: Lupa 71.1 s to 61.0 s (three each), the Dome app 86.0 s to 78.1 s (two each). A helper process needs 2 MB instead of 17 MB. Running build scripts through it as well took their steps from 19.1 s to 13.0 s in one build of the app. Linux was not measured.
+
 ### Tried and dropped
 
 Cranelift, the faster code generator of nightly Rust, was tried for debug builds on 2026-12-29 with the nightly of 2026-11-20. It builds everything, but gains nothing: 192 to 207 s for a full cold build against 198 s, about 1,085 s of CPU against 1,050 s, and edits of the shell and the kit are no faster. Nightly without Cranelift needs about 1,195 s of CPU, which eats what Cranelift saves.
@@ -221,6 +225,8 @@ Cranelift, the faster code generator of nightly Rust, was tried for debug builds
 Starting dependents before a crate is finished (pipelining) made the cold build slower, 184 s to 234 s, and took 6.0 GB instead of 3.3 GB. Bundling the build files did too, 167 s to 202 s.
 
 `-Zthreads=4` on the five largest Rune crates, debug only, saves about 16 s for 0.7 GB more RAM. It is not used, because it needs `RUSTC_BOOTSTRAP=1`, an unstable switch, on the stable compiler.
+
+Replacing `aws-lc-rs` with `ring` in Lupa would save its slowest build step, 12.6 s of about 220 s, but `ring` has no post-quantum key exchange, which the connections to the model providers use now. Leaving out Rune's PDF preview and KDE blur changed neither the build time nor the size of the app. Its spelling crate builds in 0.3 s and also provides the text replacements of macOS.
 
 ### Known limits
 

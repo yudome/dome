@@ -43,7 +43,7 @@ repository() {
 	return 1
 }
 
-mkdir -p "${out%/*}"
+mkdir -p "$(dirname "$out")"
 if [ "$kind" = git ]; then
 	repo=$1 rev=$2
 	shift 2
