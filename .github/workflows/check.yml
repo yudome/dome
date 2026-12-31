@@ -62,7 +62,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/nix
       - name: packages evaluate
-        run: nix eval --json .#packages.x86_64-linux --apply 'builtins.mapAttrs (_: package: package.drvPath)'
+        run: |
+          nix eval --json .#packages.x86_64-linux --apply 'builtins.mapAttrs (_: package: package.drvPath)'
       - name: editions evaluate and bad configurations are refused
         run: |
           nix eval --json .#checks.x86_64-linux --apply builtins.attrNames |
