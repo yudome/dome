@@ -13,7 +13,11 @@ pkgs.testers.runNixOSTest {
     ];
     dome.performance.kernel = "stock";
     dome.virtualization.enable = true;
-    dome.agent.accounts = [ "helper" ];
+    dome.agent = {
+      accounts = [ "helper" ];
+      memory = "512M";
+      disk = "256M";
+    };
     environment.etc."test/flake.nix".text = "{ outputs = _: { }; }";
     virtualisation.memorySize = 2048;
   };
@@ -48,5 +52,20 @@ pkgs.testers.runNixOSTest {
             print(machine.fail(f"su - helper -c '{refused}' 2>&1 < /dev/null"))
         assert before == machine.succeed("readlink -f /run/current-system /nix/var/nix/profiles/system; cat /etc/nixos/flake.nix")
         machine.succeed("systemctl is-active sshd.service")
+
+    with subtest("an agent account cannot use up the machine or reach the local network"):
+        uid = machine.succeed("id -u helper").strip()
+        machine.fail("su - helper -c 'head -c 300M /dev/zero > ~/big'")
+        machine.succeed("rm /home/helper/big && test $(stat -c %a:%U /home/helper) = 700:helper")
+        assert machine.succeed(f"cat /sys/fs/cgroup/user.slice/user-{uid}.slice/memory.max").strip() == str(512 * 1024 * 1024)
+        address = machine.succeed("ip -4 -j addr show eth1 | jq -r '.[0].addr_info[0].local'").strip()
+        machine.succeed(f"su - user -c 'echo > /dev/tcp/{address}/22' && su - helper -c 'echo > /dev/tcp/127.0.0.1/22'")
+        machine.fail(f"su - helper -c 'echo > /dev/tcp/{address}/22'")
+
+    with subtest("the main account enters it without a password, not the other way round"):
+        machine.succeed("systemd-run --wait --uid=user -p PAMName=login as-agent helper touch /home/helper/entered")
+        machine.wait_until_succeeds("test $(stat -c %U /home/helper/entered) = helper")
+        machine.execute("systemd-run --wait --uid=helper -p PAMName=login machinectl --no-ask-password -q shell user@ /run/current-system/sw/bin/touch /home/user/entered")
+        machine.fail("test -e /home/user/entered")
   '';
 }

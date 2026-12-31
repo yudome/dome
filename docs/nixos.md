@@ -117,13 +117,28 @@ dome.agent.accounts = [ "helper" ];
 | Start its own sandboxes and VMs (with `dome.virtualization.enable`) | Run commands in your VMs |
 | `mt --stage --system`, `mt plan`, `mt try` | `mt apply` to the system, `sudo`, edit `/etc/nixos`, reboot |
 
-Open a shell in it with `sudo machinectl shell helper@`, then start the agent
-there. An account that is an administrator or trusted by Nix is refused. To
-accept what it proposes, look at the change and run your own `mt plan` and
-`mt apply`.
+Run an agent in it from your own terminal, without a password:
 
-It still shares the machine's network, disk space and memory with you. An agent
-started in your own account isn't limited by any of this.
+```sh
+as-agent helper            # a shell
+as-agent helper claude     # one command
+```
+
+The other way round is refused. An account that is an administrator or trusted
+by Nix is refused too. To accept what it proposes, look at the change and run
+your own `mt plan` and `mt apply`.
+
+What each account gets, VMs included:
+
+| | |
+|---|---|
+| Memory | `dome.agent.memory`, half by default; your programs go first for the processor |
+| Disk | `dome.agent.disk`, 40G reserved in `/var/lib/dome/agents` for its home |
+| Network | The internet and this machine's own `localhost`; not your local network |
+
+Nix builds it starts run in the system's build service, outside these limits.
+Removing an account leaves its disk file for you to delete. Only agents started
+through `as-agent` are limited; one started in your own account is you.
 
 `mt preview` builds the desired system into a qcow2 guest image (stock kernel,
 software graphics, candidate `malta.json`) and starts it with
