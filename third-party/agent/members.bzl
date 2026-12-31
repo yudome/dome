@@ -179,6 +179,14 @@ MEMBERS = {
             "//third-party/agent:anyhow",
             "//third-party/agent:serde",
             "//third-party/agent:serde_json",
+            "//third-party/tinyasr:tinyasr",
+        ],
+    },
+    "third-party/tinyasr": {
+        "crate": "tinyasr",
+        "dev": [
+        ],
+        "normal": [
         ],
     },
 }

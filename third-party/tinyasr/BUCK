@@ -1,0 +1,7 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(
+    name = "tinyasr",
+    features = ["std"],
+    rustc_flags = ["-Copt-level=3", "--cap-lints=allow"],
+)

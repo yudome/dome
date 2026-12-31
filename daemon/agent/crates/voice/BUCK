@@ -1,17 +1,13 @@
 load("//build:rust.bzl", "dome_rust")
 
-_DATA = ["src/ears.py"]
-
 dome_rust(
     name = "voice",
-    data = _DATA,
     exclude = ["src/main.rs"],
 )
 
 dome_rust(
     name = "dome-speech",
     kind = "binary",
-    data = _DATA,
     deps = [":voice"],
     exclude = ["src/lib.rs"],
 )
@@ -19,7 +15,6 @@ dome_rust(
 dome_rust(
     name = "test",
     kind = "test",
-    data = _DATA,
     dev = True,
     exclude = ["src/main.rs"],
 )

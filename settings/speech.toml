@@ -1,6 +1,6 @@
 # Speech
 [speech]
-speechModel = "~/.local/share/dome/models/parakeet-ultra-Q8_0.gguf"
+speechModel = "~/.local/share/dome/models/en-es-it-pt.tzf"
 speechLanguage = "auto"  # auto | en | es
 speechLanguages = ["en", "es"]
 speechVocabulary = ["Lupa", "Yudae", "Hyprland", "Ghostty", "Nautilus"]

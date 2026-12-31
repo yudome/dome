@@ -1,59 +1,60 @@
 use crate::{Hint, RATE, Spans, Stt};
-use anyhow::{Context, Result};
-use serde_json::{Value, json};
-use std::{io::{BufRead, BufReader, Write}, path::PathBuf, process::{Child, ChildStdin, ChildStdout, Command, Stdio}};
+use anyhow::{Context, Result, anyhow};
+use std::path::Path;
+use tinyasr::{DEFAULT_BEAM, DEFAULT_CONTEXT_SCORE, Models, Transcription, lid};
 
-pub struct Ears { child: Child, to: Option<ChildStdin>, from: BufReader<ChildStdout> }
+const THREADS: usize = 4;
+const PADDED: usize = RATE / 5;
 
-fn python() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")).join("dome/speech/bin/python")
-}
+pub struct Ears { models: Models, tongue: lid::Model }
 
 impl Ears {
-    pub fn load(model: &str) -> Result<Self> { Self::start(&python(), include_str!("ears.py"), model) }
-
-    fn start(python: &PathBuf, script: &str, model: &str) -> Result<Self> {
-        let mut child = Command::new(python).args(["-I", "-c", script, model]).env("ORT_DISABLE_TELEMETRY", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
-            .with_context(|| format!("{}: run `nix run .#install -- lupa-speech`", python.display()))?;
-        let mut ears = Ears { to: child.stdin.take(), from: BufReader::new(child.stdout.take().unwrap()), child };
-        ears.reply()?;
-        Ok(ears)
+    pub fn load(model: &str) -> Result<Self> {
+        let beside = |name| Path::new(model).with_file_name(name);
+        let vad = beside("silero_vad.onnx");
+        let mut models = Models::load_file(model, &vad).map_err(|e| anyhow!("{model}: {e}"))?;
+        models.set_threads(THREADS);
+        let mut tongue = lid::Model::from_file(beside("tinylid.bin")).map_err(|e| anyhow!("tinylid.bin: {e}"))?;
+        tongue.set_vad(&std::fs::read(vad)?).map_err(|e| anyhow!("silero_vad.onnx: {e}"))?;
+        tongue.set_threads(THREADS);
+        Ok(Ears { models, tongue })
     }
 
-    fn reply(&mut self) -> Result<Value> {
-        let mut line = String::new();
-        anyhow::ensure!(self.from.read_line(&mut line)? > 0, "the speech engine stopped");
-        let v: Value = serde_json::from_str(&line)?;
-        match v["error"].as_str() { Some(e) => anyhow::bail!("{e}"), None => Ok(v) }
-    }
-
-    fn ask(&mut self, mut order: Value, pcm: &[f32]) -> Result<Value> {
-        order["n"] = pcm.len().into();
-        let to = self.to.as_mut().unwrap();
-        writeln!(to, "{order}")?;
-        to.write_all(&pcm.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>())?;
-        to.flush()?;
-        self.reply()
+    fn lang(&self, pcm: &[f32], h: &Hint) -> String {
+        if !matches!(h.lang.as_str(), "" | "auto") { return h.lang.clone() }
+        let may = allowed(self.models.langs(), &h.langs);
+        if let [one] = may[..] { return one.into() }
+        self.tongue.detect(pcm, &may).map_or(may[0].into(), |d| d.0)
     }
 }
 
-impl Drop for Ears {
-    fn drop(&mut self) {
-        self.to = None;
-        let _ = self.child.wait();
-    }
+fn allowed<'a>(known: Vec<&'a str>, want: &'a [String]) -> Vec<&'a str> {
+    let may: Vec<&str> = want.iter().map(String::as_str).filter(|l| known.contains(l)).collect();
+    if may.is_empty() { known } else { may }
+}
+
+fn tight(padded: Vec<(usize, usize)>, len: usize) -> Spans {
+    let secs = |n: usize| n as f32 / RATE as f32;
+    padded.into_iter().map(|(a, b)| (secs(if a > 0 { a + PADDED } else { 0 }), secs(if b < len { b - PADDED } else { len }))).collect()
 }
 
 impl Stt for Ears {
     fn spans(&mut self, pcm: &[f32]) -> Result<Spans> {
-        if pcm.len() < RATE / 20 { return Ok(vec![]) }
-        Ok(serde_json::from_value(self.ask(json!({"do":"spans"}), pcm)?["spans"].take())?)
+        Ok(tight(self.tongue.speech_ranges(pcm).context("no voice detection")?, pcm.len()))
     }
 
     fn text(&mut self, pcm: &[f32], h: &Hint) -> Result<(String, String)> {
-        let v = self.ask(json!({"do":"text","lang":h.lang,"langs":h.langs,"words":h.words}), pcm)?;
-        Ok((v["text"].as_str().unwrap_or("").into(), v["lang"].as_str().unwrap_or("en").into()))
+        let lang = self.lang(pcm, h);
+        let mut t = Transcription::new(&self.models, &lang, DEFAULT_BEAM).map_err(|e| anyhow!(e))?;
+        t.set_context_phrases(&h.words.split(", ").filter(|w| !w.is_empty()).collect::<Vec<_>>(), DEFAULT_CONTEXT_SCORE);
+        t.push(pcm);
+        t.finish();
+        let mut text = String::new();
+        for w in t.flatten() {
+            if !w.join && !text.is_empty() { text.push(' ') }
+            text.push_str(&w.text);
+        }
+        Ok((text, lang))
     }
 }
 
@@ -62,14 +63,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sound_goes_over_whole_and_errors_come_back() {
-        let script = "import sys,json,struct\nprint('{}',flush=True)\nwhile l:=sys.stdin.buffer.readline():\n o=json.loads(l); d=struct.unpack('<%df'%o['n'],sys.stdin.buffer.read(o['n']*4))\n print(json.dumps({'error':'bad'} if sys.argv[1]=='x' else {'spans':[[0,sum(d)]]} if o['do']=='spans' else {'text':o['words'],'lang':o['langs'][0]}),flush=True)";
-        let python = PathBuf::from("python3");
-        let mut e = Ears::start(&python, script, "m").unwrap();
-        assert_eq!(e.spans(&vec![0.5; 1600]).unwrap(), [(0.0, 800.0)]);
-        let hint = Hint { langs: vec!["es".into()], words: "año".into(), ..Default::default() };
-        assert_eq!(e.text(&[0.0; 20000], &hint).unwrap(), ("año".into(), "es".into()));
-        assert_eq!(Ears::start(&python, script, "x").unwrap().text(&[0.0], &hint).unwrap_err().to_string(), "bad");
-        assert!(Ears::start(&python, "print('{\"error\":\"no GPU\"}')", "m").is_err_and(|e| e.to_string() == "no GPU"));
+    fn it_picks_among_the_wanted_languages_the_model_has() {
+        let known = || vec!["en", "es", "it"];
+        assert_eq!(allowed(known(), &["es".into(), "ja".into()]), ["es"]);
+        assert_eq!(allowed(known(), &["ja".into()]), known());
+    }
+
+    #[test]
+    fn speech_ends_where_the_voice_does_not_where_its_padding_does() {
+        assert_eq!(tight(vec![(0, RATE), (RATE * 2, RATE * 3)], RATE * 4), [(0.0, 0.8), (2.2, 2.8)]);
+        assert_eq!(tight(vec![(0, RATE)], RATE), [(0.0, 1.0)]);
+    }
+
+    #[test]
+    fn a_missing_model_is_an_error() {
+        assert!(Ears::load("/nope/model.tzf").is_err());
     }
 }

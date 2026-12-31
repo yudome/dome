@@ -15,7 +15,7 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
 | `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (PP-OCR on the GPU, or `tesseract` in a build without CUDA), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
 | `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
-| `crates/voice` | `dome-speech`: the one speech worker for the microphone and the computer's sound, driven by the daemon over stdin/stdout (Parakeet on transcribe.cpp on the GPU, Silero VAD on the CPU, `pw-record`) |
+| `crates/voice` | `dome-speech`: the one speech worker for the microphone and the computer's sound, driven by the daemon over stdin/stdout (TinyASR and Silero VAD on the CPU, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
 | `crates/remote` | `dome-remote`: lets paired computers reach this one, each with its own rights, see Remote |
@@ -50,7 +50,7 @@ lupa --model home                             # switch; --stop cancels, --sub pr
 
 The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
 
-`nix run .#build -- lupa` builds `agentd` with `onnx` enabled. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 1 MB) runs on the CPU. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
+`nix run .#build -- lupa` builds `agentd` with `onnx` enabled. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the CPU, on four threads. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
 ## Scripts, commands and restarts
 
@@ -92,7 +92,7 @@ Models to download yourself:
 - Cloud models: no name is built in. The list comes from models.dev, is read again once a day and holds every model of each provider that has a key; a ChatGPT plan brings its own list. A model in `agent.toml` keeps its settings there, and its provider's other models use the same key.
 - OpenCode's free models are served to OpenCode only, so Lupa runs the installed `opencode` for them (`harness.rs`), unchanged and without an account: a new folder each time, so no session is left, every OpenCode tool refused, and `bwrap` hiding the home folder and the session. Lupa's own tools are asked for in checked JSON. Without `opencode` and `bwrap` these models are not offered.
 - Language models: any `.gguf` in `~/.local/share/dome/models/llm` (`models_dir`) can be picked, loaded and unloaded by its file name.
-- Speech: `nix run .#install -- lupa-speech` installs transcribe.cpp (Vulkan) and the GPU ONNX Runtime, which text reading uses, in `~/.local/share/dome/speech`, and downloads Parakeet Ultra (740 MB, CC-BY-4.0, 25 European languages) and Silero VAD (1 MB, MIT) to `~/.local/share/dome/models`. `speechModel` in the shell settings is a `.gguf` file transcribe.cpp can run, with `silero-vad-v6.2-F32.gguf` beside it. Parakeet hears the language by itself and takes the word list.
+- Speech: `nix run .#install -- lupa-speech` downloads [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Apache-2.0: 32 MB for English, Spanish, Italian and Portuguese, 4 MB to tell languages apart, 2 MB of Silero VAD) to `~/.local/share/dome/models`, and installs the GPU ONNX Runtime, which text reading uses, in `~/.local/share/dome/speech`. `speechModel` in the shell settings is an unpacked `.tzf` file with `silero_vad.onnx` and `tinylid.bin` beside it; other languages have their own file there. It chooses between `speechLanguages` and favours the words in `speechVocabulary`. The engine is `third-party/tinyasr`.
 - Text reading: `PP-OCRv6_small_det_onnx` and `PP-OCRv6_small_rec_onnx` from PaddlePaddle (Apache-2.0) as `det.onnx`, `rec.onnx` and `rec.yml` in `~/.local/share/dome/models/ocr`.
 - Optional: OmniParser `icon_detect` exported to ONNX (`yolo export model=icon_detect/model.pt format=onnx`).
 

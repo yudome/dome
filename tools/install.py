@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import gzip
 import hashlib
 import os
 import shutil
@@ -10,9 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import dome, die, prefix, root, run, target_bin, xdg_data_home
 
 RELEASE = ["--release"]
+SPEECH_SOURCE = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models"
 SPEECH_MODELS = {
-    "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",
-    "https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf": "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+    "en-es-it-pt.tzf.gz": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+    "silero_vad.onnx.gz": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    "tinylid.bin.gz": "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
 }
 
 
@@ -89,33 +92,28 @@ def install_dome_app():
     print(f"installed {place}")
 
 
-def download(url, folder, sha256):
-    dst = folder / url.rsplit("/", 1)[1]
+def download(name, folder, sha256):
+    dst = folder / name.removesuffix(".gz")
     if dst.exists():
         return
     folder.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(f"{SPEECH_SOURCE}/{name}", timeout=60) as src:
+        packed = src.read()
+    if hashlib.sha256(packed).hexdigest() != sha256:
+        die(f"refused {name}: the download does not match its checksum")
     tmp = dst.with_name(dst.name + ".new")
-    seen = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=60) as src, open(tmp, "wb") as out:
-        while part := src.read(1 << 20):
-            seen.update(part)
-            out.write(part)
-    if seen.hexdigest() != sha256:
-        tmp.unlink()
-        die(f"refused {url}: the download does not match its checksum")
+    tmp.write_bytes(gzip.decompress(packed))
     os.replace(tmp, dst)
 
 
 def install_lupa_speech():
+    models = xdg_data_home() / "dome" / "models"
+    for name, sha256 in SPEECH_MODELS.items():
+        download(name, models, sha256)
     venv = xdg_data_home() / "dome" / "speech"
     run(["python3", "-m", "venv", venv])
-    pip = venv / "bin" / "pip"
-    run([pip, "install", "transcribe-cpp==0.6.0"])
-    run([pip, "install", "--force-reinstall", "--no-deps", "onnxruntime-gpu"])
-    models = xdg_data_home() / "dome" / "models"
-    for url, sha256 in SPEECH_MODELS.items():
-        download(url, models, sha256)
-    print(f"installed speech environment at {venv} and its models in {models}")
+    run([venv / "bin" / "pip", "install", "--force-reinstall", "--no-deps", "onnxruntime-gpu"])
+    print(f"installed the speech models in {models} and the text reading runtime at {venv}")
 
 
 def install_lupa_cursors():
