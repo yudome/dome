@@ -116,7 +116,7 @@ in
           RemainAfterExit = true;
         };
         script = ''
-          mountpoint -q ${repo} || mount --bind ${cfg.packages.source}/share/dome ${repo}
+          [ -x ${repo}/target/bin/daemon/yudaemond ] || mount --bind ${cfg.packages.source}/share/dome ${repo}
           ${builtins.readFile ../../vm/guest/yudae-shares}
         '';
       };

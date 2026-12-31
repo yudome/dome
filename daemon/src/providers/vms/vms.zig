@@ -141,6 +141,28 @@ const Vm = struct {
 };
 
 
+fn sharedDir(io: Io, allocator: Allocator, dir: []const u8) ![]u8 {
+	const real = std.Io.Dir.cwd().realPathFileAlloc(io, dir, allocator) catch return allocator.dupe(u8, dir);
+	defer allocator.free(real);
+	return allocator.dupe(u8, real);
+}
+
+test "a shared folder behind a symlink resolves" {
+	const io = std.testing.io;
+	const a = std.testing.allocator;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	try tmp.dir.createDirPath(io, "real");
+	try tmp.dir.symLink(io, "real", "link", .{});
+	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+	defer a.free(root);
+	const link = try std.fs.path.join(a, &.{ root, "link" });
+	defer a.free(link);
+	const real = try sharedDir(io, a, link);
+	defer a.free(real);
+	try std.testing.expect(std.mem.endsWith(u8, real, "/real"));
+}
+
 fn firstCid(uid: u32) u32 {
 	return (uid % 4000) * 1_000_000 + 3;
 }
@@ -950,7 +972,9 @@ pub const Vms = struct {
 		std.Io.Dir.cwd().deleteFile(self.io, socket) catch {};
 		const socket_arg = std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{socket}) catch return false;
 		defer self.allocator.free(socket_arg);
-		const dir_arg = std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{dir}) catch return false;
+		const real = sharedDir(self.io, self.allocator, dir) catch return false;
+		defer self.allocator.free(real);
+		const dir_arg = std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{real}) catch return false;
 		defer self.allocator.free(dir_arg);
 		const virtiofsd = vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return false;
 		defer self.allocator.free(virtiofsd);
@@ -1018,7 +1042,7 @@ pub const Vms = struct {
 			const vfs_args = [_][]const u8{
 				vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return error.VirtiofsSpawnFailed,
 				try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{vfs_socket}),
-				try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{repo}),
+				try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{try sharedDir(self.io, self.allocator, repo)}),
 				"--readonly",
 				"--cache=never",
 			};
