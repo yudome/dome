@@ -20,7 +20,7 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	const w = &out.writer;
-	try w.print("{{\"ok\":true,\"total\":0,\"explicit\":{d},\"orphans\":0,\"list\":[", .{list.len});
+	try w.writeAll("{\"ok\":true,\"list\":[");
 
 	for (list, 0..) |pkg, index| {
 		if (index > 0) try w.writeAll(",");
@@ -28,7 +28,7 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 		try json.encodeText(w, pkg.name);
 		try w.writeAll(",\"version\":\"\",\"size\":0,\"repo\":");
 		try json.encodeText(w, pkg.repo);
-		try w.writeAll(",\"explicit\":true,\"orphan\":false,\"aur\":false}");
+		try w.writeAll("}");
 	}
 
 	try w.writeAll("],\"flatpak\":[");
@@ -218,10 +218,6 @@ pub fn uninstall(io: Io, allocator: Allocator, args: json.Value, helper: bool) !
 	try json.encodeText(w, results.items);
 	try w.writeAll("}");
 	return out.written();
-}
-
-pub fn clean(allocator: Allocator, args: json.Value) ![]u8 {
-	return allocator.dupe(u8, if (json.flag(args, "confirm")) "{\"ok\":true,\"out\":\"no orphan packages\"}" else "{\"ok\":false,\"error\":\"confirm\",\"items\":[],\"space\":0}");
 }
 
 fn maltaArgv(allocator: Allocator, names: []const []const u8) ![]const []const u8 {

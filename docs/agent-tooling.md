@@ -12,7 +12,7 @@ yudae mem [--maps N] | mem check | mem leak | mem blame   # where RAM and CPU go
 yudae plugin list | build <id> | load <id> | unload <id> | theme <id> | add <url> | update <id> | reload
 yudae vm <verb> ...                        # the VM control plane, below
 yudae open <vm> <app>                      # open an app inside the guest
-yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|clean-packages|caches|clean|watch [args...]
+yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|caches|clean|watch [args...]
 yudae settings get [key]
 yudae settings set <key> <value>           # value is JSON when it parses, else a string
 yudae bar layout <file.json>

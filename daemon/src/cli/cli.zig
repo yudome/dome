@@ -705,7 +705,7 @@ fn argValue(allocator: Allocator, arg: []const u8) json.Value {
 
 pub fn disk(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|clean-packages|caches|clean [args...]\n", .{});
+		std.debug.print("usage: yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|caches|clean [args...]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -760,8 +760,6 @@ fn diskMessage(allocator: Allocator, method: []const u8, rest: []const []const u
 		try fields.map.put(allocator, "to", .{ .string = second });
 	} else if (std.mem.eql(u8, method, "uninstall")) {
 		try fields.texts("names", words.items);
-		try fields.map.put(allocator, "confirm", .{ .bool = confirm });
-	} else if (std.mem.eql(u8, method, "clean-packages")) {
 		try fields.map.put(allocator, "confirm", .{ .bool = confirm });
 	} else if (std.mem.eql(u8, method, "clean")) {
 		try fields.map.put(allocator, "id", .{ .string = if (words.items.len > 0) words.items[words.items.len - 1] else "all" });

@@ -8,7 +8,6 @@ pub const max_shares = 8;
 
 pub const Share = struct { host: []const u8, guest: []const u8, rw: bool };
 
-/// What a guest may reach: kept in its `vm.json`, enforced on the host.
 pub const Access = struct {
 	net: []const u8 = "open",
 	shares: []const Share = &.{},
@@ -64,12 +63,10 @@ pub fn canonical(a: Allocator, text: []const u8) ![]const u8 {
 	};
 }
 
-/// The host folders one user's shares may never touch.
 pub const Guard = struct { home: []const u8, dirs: []const []const u8 };
 
 const system_dirs = [_][]const u8{ "/nix", "/etc", "/run", "/var", "/proc", "/sys", "/dev", "/boot", "/root", "/usr", "/bin", "/sbin", "/lib", "/lib64" };
 
-/// Reads `<host folder>[:ro|:rw][=<guest path>]`; the host folder comes back with its links resolved.
 pub fn share(io: Io, a: Allocator, guard: Guard, spec: []const u8) !Share {
 	const at = std.mem.findLast(u8, spec, "=/");
 	const left = if (at) |index| spec[0..index] else spec;
@@ -89,7 +86,6 @@ fn folder(io: Io, a: Allocator, guard: Guard, path: []const u8) ![]const u8 {
 	return real;
 }
 
-/// Run before every boot: a share must still be the folder it was when it was given.
 pub fn check(io: Io, a: Allocator, guard: Guard, shares: []const Share) !void {
 	if (shares.len > max_shares) return error.TooManyShares;
 	for (shares, 0..) |item, index| {
@@ -125,7 +121,6 @@ fn touches(left: []const u8, right: []const u8) bool {
 	return inside(left, right) or inside(right, left);
 }
 
-/// The image's kernel command line plus what `vm/guest/yudae-shares` mounts: share N is virtiofs tag `shareN`.
 pub fn cmdline(a: Allocator, image: []const u8, shares: []const Share) ![]const u8 {
 	if (shares.len == 0) return image;
 	if (image.len == 0) return error.ShareNeedsKernel;
@@ -136,7 +131,6 @@ pub fn cmdline(a: Allocator, image: []const u8, shares: []const Share) ![]const 
 	return out.toOwnedSlice();
 }
 
-/// Reads what `vm.json` holds; a record from before these fields keeps the open network and the repo.
 pub fn parse(a: Allocator, value: json.Value) !Access {
 	var shares: std.ArrayList(Share) = .empty;
 	for (json.listAt(value, "shares")) |item| try shares.append(a, .{
