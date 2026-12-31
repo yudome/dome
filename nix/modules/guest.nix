@@ -132,6 +132,7 @@ in
         };
         serviceConfig = {
           User = cfg.user;
+          ImportCredential = "dome-vm-key";
           ExecStart = "${pkgs.runtimeShell} -c 'exec ${repo}/target/bin/daemon/yudaemond agent'";
           StandardOutput = "journal+console";
           StandardError = "journal+console";

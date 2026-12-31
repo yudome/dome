@@ -540,10 +540,17 @@ const Agent = struct {
 	}
 };
 
+fn vmKey(io: std.Io, gpa: std.mem.Allocator) ![]const u8 {
+	const dir = std.c.getenv("CREDENTIALS_DIRECTORY") orelse return "";
+	const path = try std.fs.path.join(gpa, &.{ std.mem.span(dir), vsock.key_name });
+	if (!proc.exists(io, path)) return "";
+	return proc.readFile(io, gpa, path);
+}
+
 fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
 	const self = try gpa.create(Agent);
 	self.* = .{ .io = io, .session = try proc.socketPath(io, gpa) };
-	const server = try ipc.Ipc.initAgent(gpa, io, .{ .ctx = self, .snapshot = Agent.snapshot });
+	const server = try ipc.Ipc.initAgent(gpa, io, .{ .ctx = self, .snapshot = Agent.snapshot }, try vmKey(io, gpa));
 	try server.startVsock(vsock.port);
 	std.debug.print("yudaemond agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
 	sleep.forever();

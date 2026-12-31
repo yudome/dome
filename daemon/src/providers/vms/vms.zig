@@ -57,6 +57,7 @@ const Vm = struct {
 	thumb: bool = false,
 	thumb_ms: i64 = 0,
 	cid: u32,
+	key: ?vsock.Key = null,
 	cores: u32,
 	mem_mb: u32,
 	gl: bool,
@@ -139,6 +140,48 @@ const Vm = struct {
 	}
 };
 
+
+fn firstCid(uid: u32) u32 {
+	return (uid % 4000) * 1_000_000 + 3;
+}
+
+fn keyPath(allocator: Allocator, dir: []const u8) ![]u8 {
+	return std.fs.path.join(allocator, &.{ dir, "key" });
+}
+
+fn newKey(io: Io, path: []const u8) !vsock.Key {
+	var raw: [16]u8 = undefined;
+	io.random(&raw);
+	const key = std.fmt.bytesToHex(raw, .lower);
+	std.Io.Dir.cwd().deleteFile(io, path) catch {};
+	var file = try std.Io.Dir.cwd().createFile(io, path, .{ .exclusive = true, .permissions = @enumFromInt(0o600) });
+	defer file.close(io);
+	try file.writeStreamingAll(io, &key);
+	return key;
+}
+
+fn readKey(io: Io, allocator: Allocator, dir: []const u8) ?vsock.Key {
+	const path = keyPath(allocator, dir) catch return null;
+	defer allocator.free(path);
+	const body = proc.readFile(io, allocator, path) catch return null;
+	defer allocator.free(body);
+	return if (body.len == 32) body[0..32].* else null;
+}
+
+test "a VM key is private and survives a daemon restart" {
+	const io = std.testing.io;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const dir = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+	defer std.testing.allocator.free(dir);
+	const path = try keyPath(std.testing.allocator, dir);
+	defer std.testing.allocator.free(path);
+	try std.testing.expect(readKey(io, std.testing.allocator, dir) == null);
+	const key = try newKey(io, path);
+	try std.testing.expectEqual(key, readKey(io, std.testing.allocator, dir).?);
+	try std.testing.expectEqual(@as(u32, 0o600), @intFromEnum((try tmp.dir.statFile(io, "key", .{})).permissions) & 0o777);
+	try std.testing.expect(firstCid(1000) != firstCid(1001));
+}
 
 fn copyShares(a: Allocator, list: []const access.Share) ![]access.Share {
 	const out = try a.alloc(access.Share, list.len);
@@ -1009,7 +1052,11 @@ pub const Vms = struct {
 			if (boot == null) return error.ShareNeedsKernel;
 			cmdline = try access.cmdline(self.allocator, cmdline, vm.shares);
 		}
+		const key_file = try keyPath(self.allocator, vm.dir);
+		defer self.allocator.free(key_file);
+		if (vm.key == null) vm.key = try newKey(self.io, key_file);
 		const argv = try qemu.args(self.allocator, .{
+			.key_file = key_file,
 			.kernel = if (boot) |value| value.kernel else "",
 			.initrd = if (boot) |value| value.initrd else "",
 			.cmdline = cmdline,
@@ -1122,6 +1169,7 @@ pub const Vms = struct {
 				.session_title = self.allocator.dupe(u8, record.session_title) catch "",
 				.repo = self.allocator.dupe(u8, record.repo) catch &.{},
 				.cid = record.cid,
+				.key = readKey(self.io, self.allocator, dir_path),
 				.cores = record.cores,
 				.mem_mb = record.mem_mb,
 				.sandbox = is_sandbox,
@@ -2063,7 +2111,9 @@ pub const Vms = struct {
 		defer self.mutex.unlock(self.io);
 
 		for (self.list.items) |vm| {
-			if (vm.cid == cid and vm.sandbox) return .{ .path = vm.socket };
+			if (vm.cid != cid) continue;
+			if (vm.sandbox) return .{ .path = vm.socket };
+			if (vm.key) |key| return .{ .keyed = .{ .cid = cid, .key = key } };
 		}
 		return .{ .cid = cid };
 	}
@@ -2507,7 +2557,7 @@ pub const Vms = struct {
 	}
 
 	fn nextCidLocked(self: *Vms) u32 {
-		var cid: u32 = 3;
+		var cid = firstCid(std.os.linux.getuid());
 		for (self.list.items) |vm| {
 			if (vm.cid >= cid) cid = vm.cid + 1;
 		}
