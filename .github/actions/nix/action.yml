@@ -1,0 +1,24 @@
+name: nix
+description: Installs Nix and reads the Dome Cachix cache when nix/cachix.nix names one
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+        echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+    - id: cachix
+      shell: bash
+      run: |
+        nix eval --json --file nix/cachix.nix | jq -r '"name=\(.name // "")", "key=\(.publicKey // "")"' >> "$GITHUB_OUTPUT"
+    - if: steps.cachix.outputs.name != ''
+      uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d
+      with:
+        name: ${{ steps.cachix.outputs.name }}
+        skipPush: true
+    - if: steps.cachix.outputs.name != ''
+      shell: bash
+      env:
+        KEY: ${{ steps.cachix.outputs.key }}
+      run: |
+        [ -n "$KEY" ] && nix config show trusted-public-keys | tr ' ' '\n' | grep -qxF "$KEY" || { echo "nix/cachix.nix and Cachix disagree on the public key" >&2; exit 1; }

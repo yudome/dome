@@ -24,7 +24,6 @@ const Hub = hubmod.Hub;
 
 const Status = enum { idle, scanning, ready, failed };
 
-/// The last package or cache list the shell loaded, kept so search and sort never re-run pacman or du.
 const List = struct {
 	arena: ?std.heap.ArenaAllocator = null,
 	rows: []const ListRow = &.{},
@@ -100,7 +99,6 @@ pub const Disk = struct {
 		.{ .spec = .{ .name = "copy", .summary = "Copy a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("copy").run },
 		.{ .spec = .{ .name = "packages", .summary = "List installed packages", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("packages").run },
 		.{ .spec = .{ .name = "uninstall", .summary = "Uninstall packages after confirmation", .args = &.{ catalog.a("names"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("uninstall").run },
-		.{ .spec = .{ .name = "clean-packages", .summary = "Uninstall orphan packages after confirmation", .args = &.{catalog.b("confirm")}, .safety = .confirm }, .run = CallHandler("clean-packages").run },
 		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("caches").run },
 		.{ .spec = .{ .name = "rows", .summary = "Filter and sort the last loaded package or cache list", .args = &.{ catalog.e("tab", &.{ "packages", "caches" }), catalog.s("query"), catalog.e("sortKey", &.{ "name", "size" }), catalog.b("desc") }, .safety = .safe }, .run = CallHandler("rows").run },
 		.{ .spec = .{ .name = "clean", .summary = "Clean a cache for good, after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
@@ -181,7 +179,6 @@ pub const Disk = struct {
 		if (std.mem.eql(u8, method, "copy")) return self.copy(args, alloc);
 		if (std.mem.eql(u8, method, "packages")) return self.listPackages(args, alloc);
 		if (std.mem.eql(u8, method, "uninstall")) return self.uninstall(args, alloc);
-		if (std.mem.eql(u8, method, "clean-packages")) return packages.clean(self.io, alloc, args, helperAvailable(self.io));
 		if (std.mem.eql(u8, method, "caches")) return self.listCaches(args, alloc);
 		if (std.mem.eql(u8, method, "rows")) return self.listView(args, alloc);
 		if (std.mem.eql(u8, method, "clean")) return self.clean(args, alloc);
@@ -802,7 +799,7 @@ test "crumbs open every folder on the way down" {
 	try std.testing.expectEqualStrings("[{\"label\":\"/\",\"value\":\"/\"},{\"label\":\"usr\",\"value\":\"/usr\"},{\"label\":\"share\",\"value\":\"/usr/share\"}]", writer.buffered());
 }
 
-/// Package rows are `name`, `version  repo[  orphan]`; cache rows are `label`, `path`. Each keeps its source as `raw`.
+/// Package rows are `name`, `version  repo`; cache rows are `label`, `path`. Each keeps its source as `raw`.
 fn listRows(arena: Allocator, tab: Tab, body: []const u8) ![]const ListRow {
 	const parsed = try json.parse(arena, body);
 	var rows: std.ArrayList(ListRow) = .empty;
@@ -820,7 +817,7 @@ fn listRows(arena: Allocator, tab: Tab, body: []const u8) ![]const ListRow {
 		try rows.append(arena, if (tab == .packages) .{
 			.key = json.textAt(entry, "name"),
 			.name = json.textAt(entry, "name"),
-			.detail = try std.fmt.allocPrint(arena, "{s}  {s}{s}", .{ json.textAt(entry, "version"), if (repo.len > 0) repo else json.textAt(entry, "origin"), if (json.flag(entry, "orphan")) "  orphan" else "" }),
+			.detail = std.mem.trimStart(u8, try std.fmt.allocPrint(arena, "{s}  {s}", .{ json.textAt(entry, "version"), if (repo.len > 0) repo else json.textAt(entry, "origin") }), " "),
 			.size = size,
 			.sizeText = size_text,
 			.raw = .{ .object = raw },
@@ -860,9 +857,9 @@ test "list views filter by name or detail and sort either way" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 	const a = arena.allocator();
-	const rows = try listRows(a, .packages, "{\"list\":[{\"name\":\"zlib\",\"version\":\"1\",\"repo\":\"core\",\"size\":10},{\"name\":\"Alpha\",\"version\":\"2\",\"repo\":\"extra\",\"size\":3000,\"orphan\":true}],\"flatpak\":[{\"name\":\"org.app\",\"version\":\"3\",\"origin\":\"flathub\",\"size\":5}]}");
+	const rows = try listRows(a, .packages, "{\"list\":[{\"name\":\"zlib\",\"version\":\"1\",\"repo\":\"core\",\"size\":10},{\"name\":\"Alpha\",\"version\":\"2\",\"repo\":\"extra\",\"size\":3000}],\"flatpak\":[{\"name\":\"org.app\",\"version\":\"3\",\"origin\":\"flathub\",\"size\":5}]}");
 	try std.testing.expectEqual(@as(usize, 3), rows.len);
-	try std.testing.expectEqualStrings("2  extra  orphan", rows[1].detail);
+	try std.testing.expectEqualStrings("2  extra", rows[1].detail);
 	try std.testing.expectEqualStrings("3  flathub", rows[2].detail);
 
 	const by_size = try viewRows(a, rows, "", false, true);

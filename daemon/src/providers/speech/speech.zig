@@ -89,7 +89,7 @@ pub const Speech = struct {
 			self.set(&self.failure, switch (err) {
 				error.NoWindow => "No window to type into",
 				error.MicrophoneBusy => "The microphone is in use",
-				error.NoSpeechModel => "Voice needs a speech model: run nix run .#install -- lupa-speech and set speechModel",
+				error.NoSpeechModel => "Enable dome.features.speech.enable in NixOS or set speechModel to an available model",
 				else => "Voice could not start",
 			});
 			self.hub.publishOne("speech");

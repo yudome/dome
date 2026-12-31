@@ -1,17 +1,19 @@
 # Dome
 
-Dome builds with Buck2 through Nix. Install Nix with flakes enabled, clone the repository, then run:
+The Linux system targets NixOS only. macOS supports the companion app and agent. For development, clone the repository and run these commands with Nix flakes enabled.
 
 ```sh
 nix run .#build
 nix run .#test
 ```
 
-No Pacman, APT, or Homebrew build dependencies are needed. Nix supplies Buck2, NativeLink, Rust, Zig, Python and the native headers and libraries from `flake.lock`. The host only provides declared integration points such as the kernel, GPU drivers, systemd/PAM, KVM and the Apple SDK.
+Nix supplies Buck2, NativeLink, Rust, Zig, Python and the native headers and libraries from `flake.lock`. The host only provides declared integration points such as the kernel, GPU drivers, systemd/PAM, KVM and the Apple SDK.
 
 ## Nix
 
-Install Nix with flakes and `nix-command` enabled, for example with Determinate Nix:
+Native NixOS editions and modules live in `nix/`. The launcher has a Features page that reads the catalog through the daemon, lets you toggle switches, and applies them with polkit authorization. Configuration paths, maintenance and rollback commands are in [docs/nixos.md](docs/nixos.md) and [docs/maintenance.md](docs/maintenance.md).
+
+On a Mac without Nix, one option is Determinate Nix.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install

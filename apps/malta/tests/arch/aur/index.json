@@ -1,5 +1,0 @@
-[
-  {"Name":"malta-aur-app","PackageBase":"malta-aur-app","Version":"1.0-1","Description":"Test AUR app that needs an AUR lib, a provided AUR virtual and a repo package","NumVotes":12,"Popularity":1.5,"Maintainer":"tester","Depends":["malta-aur-lib","libthing","hello-malta"],"MakeDepends":[],"Provides":[]},
-  {"Name":"malta-aur-lib","PackageBase":"malta-aur-lib","Version":"1.0-1","Description":"Test AUR library","NumVotes":40,"Popularity":3.2,"Maintainer":"tester","Depends":[],"MakeDepends":[],"Provides":[]},
-  {"Name":"malta-aur-prov","PackageBase":"malta-aur-prov","Version":"2.0-1","Description":"Test AUR package that provides libthing","NumVotes":5,"Popularity":0.4,"Maintainer":null,"Depends":[],"MakeDepends":[],"Provides":["libthing"]}
-]

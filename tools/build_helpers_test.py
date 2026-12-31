@@ -6,6 +6,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,7 +22,7 @@ SHIM, FILTER = ROOT / "build/shims/asyncio.py", ROOT / "build/fast_filter.py"
 HELPER = [ROOT / "build/action", sys.executable, SHIM, FILTER]
 WRAPPER = [ROOT / "build/action", "rustc"]
 RUSTC_TOOL = ROOT / "build/rustc.py"
-FETCH = ["/bin/sh", ROOT / "build/fetch.sh", sys.executable, ROOT / "build/fetch.py"]
+FETCH = ["/bin/sh", ROOT / "build/fetch.sh"]
 FAKE_RUSTC = """import json, os, signal, sys
 text = open(sys.argv[1][1:]).read()
 print(json.dumps({"args": text.splitlines(), "env": dict(os.environ), "stdin": sys.stdin.read()}, sort_keys=True))
@@ -278,7 +279,7 @@ class HelpersTest(unittest.TestCase):
         data, sha256, url = self.crate()
         self.assertEqual(self.fetch("archive", "out/a", sha256, "pkg-1.0", (self.here / "absent").as_uri(), url), 0)
         self.assertEqual(Path("store", sha256).read_bytes(), data)
-        found = {str(p.relative_to("out/a")): os.readlink(p) if p.is_symlink() else p.is_file() and (p.read_text(), os.access(p, os.X_OK)) for p in Path("out/a").rglob("*")}
+        found = {unicodedata.normalize("NFC", str(p.relative_to("out/a"))): os.readlink(p) if p.is_symlink() else p.is_file() and (p.read_text(), os.access(p, os.X_OK)) for p in Path("out/a").rglob("*")}
         self.assertEqual(found, {"src": False, "src/deep": False, "src/lib.rs": ("code", False), "src/deep/\u00e9 space.rs": ("", False), "configure": ("#!/bin/sh\n", True), "link": "src/lib.rs"})
         Path("pkg.crate").unlink()
         self.assertEqual(self.fetch("archive", "out/b", sha256, "pkg-1.0", url), 0)

@@ -18,6 +18,7 @@ pub const glyph_live = "\u{f04b}";
 pub const glyph_prompt = "\u{ea6d}";
 pub const glyph_emoji = "\u{f118}";
 pub const glyph_caffeine = "\u{f0f4}";
+pub const glyph_features = "\u{f013}";
 
 pub const Mode = struct {
 	mode: []const u8,
@@ -39,7 +40,7 @@ pub const Group = struct {
 	page: Page = .none,
 };
 
-pub const Page = enum { none, images, live, themes, colors, fonts };
+pub const Page = enum { none, images, live, themes, colors, fonts, features };
 
 pub const groups = [_]Group{
 	.{ .id = "apps", .name = "Apps", .glyph = glyph_apps },
@@ -50,6 +51,7 @@ pub const groups = [_]Group{
 	.{ .id = "appearance/theme", .name = "Theme", .glyph = glyph_theme, .page = .themes },
 	.{ .id = "appearance/colors", .name = "Colors", .glyph = glyph_colors, .page = .colors },
 	.{ .id = "appearance/fonts", .name = "Fonts", .glyph = glyph_fonts, .page = .fonts },
+	.{ .id = "features", .name = "Features", .glyph = glyph_features, .page = .features },
 	.{ .id = "power", .name = "Power", .glyph = glyph_power },
 };
 
@@ -117,7 +119,7 @@ pub fn rememberable(id: []const u8) bool {
 
 /// Whether the launcher stays open after a row of this kind is chosen.
 pub fn stays(kind: []const u8) bool {
-	for ([_][]const u8{ "mode", "group", "wallpaper", "theme", "color", "font" }) |entry| {
+	for ([_][]const u8{ "mode", "group", "wallpaper", "theme", "color", "font", "feature" }) |entry| {
 		if (std.mem.eql(u8, entry, kind)) return true;
 	}
 	return false;

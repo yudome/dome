@@ -502,7 +502,7 @@ pub const Lupa = struct {
 		self.hear("");
 		_ = speech.listen(.{ .use = .chat, .hold = mode == .hold }, .{ .ctx = self, .run = onChat }) catch |err| {
 			self.fail(switch (err) {
-				error.NoSpeechModel => "Voice needs a speech model: run nix run .#install -- lupa-speech and set speechModel",
+				error.NoSpeechModel => "Enable dome.features.speech.enable in NixOS or set speechModel to an available model",
 				error.MicrophoneBusy => "The microphone is in use",
 				else => "Voice could not start",
 			});

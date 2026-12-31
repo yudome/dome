@@ -159,7 +159,7 @@ pub const Remote = struct {
 		if (!self.wanted()) return .{ .after = rest_ms };
 		const began = fmt.nowMs(self.io);
 		self.attend() catch |err| self.fail(switch (err) {
-			error.FileNotFound => "dome-remote is not installed: run nix run .#install -- lupa",
+			error.FileNotFound => "dome-remote is missing from the Dome system package",
 			else => "dome-remote stopped",
 		});
 		if (!self.wanted()) return .{ .after = rest_ms };

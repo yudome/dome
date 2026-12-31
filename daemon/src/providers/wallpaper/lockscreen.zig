@@ -415,17 +415,25 @@ pub const Lockscreen = struct {
 	fn writeSessions(self: *Lockscreen, a: Allocator, w: *Writer) !void {
 		try w.writeAll("[");
 		defer w.writeAll("]") catch {};
-		var folder = std.Io.Dir.cwd().openDir(self.io, sessions_dir, .{ .iterate = true }) catch return;
-		defer folder.close(self.io);
+		var dirs = std.mem.tokenizeScalar(u8, paths.dataDirs(self.io, a), ':');
+		var seen: std.StringHashMapUnmanaged([]const u8) = .empty;
 		var names: std.ArrayListUnmanaged([]const u8) = .empty;
-		var it = folder.iterate();
-		while (it.next(self.io) catch null) |item| {
-			if (std.mem.endsWith(u8, item.name, ".desktop")) try names.append(a, try a.dupe(u8, item.name));
+		while (dirs.next()) |data| {
+			const dir = try std.fs.path.join(a, &.{ data, "wayland-sessions" });
+			var folder = std.Io.Dir.cwd().openDir(self.io, dir, .{ .iterate = true }) catch continue;
+			defer folder.close(self.io);
+			var it = folder.iterate();
+			while (it.next(self.io) catch null) |item| {
+				if (!std.mem.endsWith(u8, item.name, ".desktop") or seen.contains(item.name)) continue;
+				const name = try a.dupe(u8, item.name);
+				try seen.put(a, name, dir);
+				try names.append(a, name);
+			}
 		}
 		sortmod.stable([]const u8, names.items, {}, lessText);
 		var first = true;
 		for (names.items) |name| {
-			const body = proc.readFile(self.io, a, try std.fmt.allocPrint(a, "{s}/{s}", .{ sessions_dir, name })) catch continue;
+			const body = proc.readFile(self.io, a, try std.fs.path.join(a, &.{ seen.get(name).?, name })) catch continue;
 			const session = desktopSession(body) orelse continue;
 			if (!first) try w.writeAll(",");
 			first = false;
@@ -450,7 +458,6 @@ pub const Lockscreen = struct {
 	}
 };
 
-const sessions_dir = "/usr/share/wayland-sessions";
 const grid_source = "grid:";
 
 const Session = struct { name: []const u8, exec: []const u8 };

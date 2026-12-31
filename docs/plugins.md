@@ -42,7 +42,7 @@ Unknown keys are rejected so a typo never turns into a silently ignored field. `
 
 ### Source only
 
-No `.so`, `.bin`, `.o`, `.a`, `.dylib`, `.dll`, `.exe` and no ELF file may exist inside a plugin folder. The conformance suite and the loader reject them, so every Hyprland update can rebuild from source. Built files live in `$XDG_STATE_HOME/yudae/build/<id>/`.
+No `.so`, `.bin`, `.o`, `.a`, `.dylib`, `.dll`, `.exe` and no ELF file may exist inside a plugin folder. The conformance suite and the loader reject them, so every Hyprland update can rebuild from source. Local builds live in `$XDG_STATE_HOME/yudae/build/<id>/`. NixOS keeps bundled Hyprland binaries in the Nix store.
 
 Lua, scripts and assets are allowed. Security is the user's call. A `wallpaper` plugin is a program that runs continuously as the user while it is the wallpaper (never at the greeter), the same trust as a build step.
 
@@ -59,7 +59,7 @@ accent = "#7aa2f7"
 
 - Order matters; later plugins override earlier ones (theme colors in particular).
 - A `[id]` table becomes `YUDAE_PLUGIN.options` in `hypr.lua`.
-- A plugin not in `load` is never touched.
+- Only plugins in `load` are activated. NixOS prebuilds the bundled Hyprland plugins regardless of the load list.
 
 Source folders are found in the repo `plugins/` first, then `$XDG_DATA_HOME/yudae/plugins/` for `plugin add`.
 
@@ -71,9 +71,10 @@ One adapter per kind in yudaemond. Plugins never touch the loader.
 
 - `provides` has the `.so` or `.bin`. `hypr.lua` is optional and contains config only.
 - yudaemond writes `$XDG_STATE_HOME/yudae/hypr/plugins.lua`; `config/hypr/hyprland.lua` requires `generated.lua` last, which `dofile`s it. The generated file loads each current binary, sets `YUDAE_PLUGIN` (`id`, `dir`, `out`, `options`) and inlines the plugin's `hypr.lua`.
-- At daemon start the loader reads `pkg-config --modversion hyprland`. The stamp holds that version, the versions of aquamarine, hyprutils, hyprgraphics, hyprcursor and hyprlang (Hyprland's plugin API hash carries them, so a distro rebuild of the same Hyprland against newer ones needs a rebuild) and a hash of every source file. A change to any of them rebuilds; `hypr/plugins.lua` never compiles.
-- The file opens with `if hl.version() ~= "<built for>" then return end`, so a list built for another Hyprland loads nothing instead of popping a failed-load notification.
-- `yudae-plugins.path` watches `/usr/share/pkgconfig/hyprland.pc`. A package update rebuilds the plugins during the running session, so the next login loads them directly; the daemon only live-loads when `hyprctl version` matches the headers it built against.
+- The NixOS desktop builds `agent-cursor`, `borders-plus-plus`, `drop-preview`, `lupa-hands` and `shadow` with the compiler and headers from `config.programs.hyprland.package`. The daemon receives their store directory in `DOME_HYPR_PLUGINS`. Each output includes a link to the exact source used for the build.
+- On reload, a current local build wins, including one forced by `yudae plugin build <id>`. Otherwise the daemon uses the bundled output only for a repository plugin whose source hash matches and whose declared files exist. Edited sources and plugins installed with `plugin add` build locally. The generated Lua and the live loader use the same output path.
+- The local stamp records the source hash, the version from `pkg-config --modversion hyprland` and the configured Hyprland store path (`DOME_HYPRLAND`). A new package invalidates local builds even when its version stays the same. Outside the service, the stamp falls back to the versions of aquamarine, hyprutils, hyprgraphics, hyprcursor and hyprlang.
+- The generated file opens with `if hl.version() ~= "<built for>" then return end`. The daemon only live-loads when `hyprctl version` matches the headers. The NixOS user unit tracks changes to Hyprland and the bundled outputs.
 - After a live load the daemon reloads the Hyprland config once so the plugin's `hypr.lua` options apply.
 - A failed build skips only that plugin, posts a notification with the compiler output, and keeps the desktop running.
 
@@ -173,11 +174,4 @@ yudae plugin reload
 - Zig unit tests cover the load list, missing folder, broken TOML, unknown kind, duplicate id, requires mismatch, order, options, unload, source hash, theme layering, the zsh aggregate file and a real Hyprland template build.
 - VM scenarios `vm/scenarios/plugin-*.json` cover no list, load, unload, stale source, broken source, binary in folder, missing compiler, themes, theme layering, Lua themes, shell, app, zsh and Hyprland.
 
-Golden images can pin the Arch repos (`core`, `extra`, `multilib`) to an Arch Linux Archive date; CachyOS repos have no archive and stay current:
-
-```
-nix run .#run -- vm -- images --snapshot 2026/10/28
-yudae vm create old --from 2026-10-28
-```
-
-`--from` accepts a VM name (clone its disk) or a golden tag built by `vm/images`. `plugin-upgrade` and `plugin-downgrade` swap only `hyprland` for the 2026-10-28 archive build with `pacman -Sdd`, because a wider downgrade pulls libraries the guest daemon (built on the host) no longer links.
+Guest images are NixOS systems built from the flake (`vm/images build [dome|agent]`). `--from` accepts an edition or tag; the plugin scenarios run against the current image.

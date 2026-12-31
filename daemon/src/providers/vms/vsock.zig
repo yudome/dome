@@ -6,6 +6,8 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
 pub const port: u32 = 1024;
+pub const key_name = "dome-vm-key";
+pub const Key = [32]u8;
 
 pub const Result = struct {
 	code: u8 = 0,
@@ -20,12 +22,18 @@ pub const Result = struct {
 
 pub const Target = union(enum) {
 	cid: u32,
+	keyed: struct { cid: u32, key: Key },
 	path: []const u8,
 };
+
+fn keyOf(target: *const Target) []const u8 {
+	return if (target.* == .keyed) &target.keyed.key else "";
+}
 
 fn connect(target: Target, buffer: []u8) !sock.Connection {
 	return switch (target) {
 		.cid => |cid| sock.connectVsock(cid, port, buffer),
+		.keyed => |vm| sock.connectVsock(vm.cid, port, buffer),
 		.path => |path| sock.Connection.connect(path, buffer),
 	};
 }
@@ -33,7 +41,7 @@ fn connect(target: Target, buffer: []u8) !sock.Connection {
 /// A unix-socket guest also streams state pushes, so a reply can trail many lines.
 fn replyLines(target: Target) usize {
 	return switch (target) {
-		.cid => 20,
+		.cid, .keyed => 20,
 		.path => 100000,
 	};
 }
@@ -46,7 +54,8 @@ pub fn state(io: Io, allocator: Allocator, target: Target) ![]u8 {
 	var connection = try connect(target, buffer);
 	defer connection.close();
 
-	try connection.writeLine(sock.sync);
+	var line_buffer: [80]u8 = undefined;
+	try connection.writeLine(try std.fmt.bufPrint(&line_buffer, "{{\"sync\":true,\"key\":\"{s}\"}}", .{keyOf(&target)}));
 
 	var attempts: usize = 0;
 	while (attempts < replyLines(target)) : (attempts += 1) {
@@ -76,7 +85,7 @@ pub fn exec(io: Io, allocator: Allocator, target: Target, argv: []const []const 
 		try std.json.Stringify.encodeJsonString(arg, .{}, writer);
 	}
 
-	try writer.writeAll("]}}");
+	try writer.print("]}},\"key\":\"{s}\"}}", .{keyOf(&target)});
 	try connection.writeLine(out.written());
 
 	var attempts: usize = 0;

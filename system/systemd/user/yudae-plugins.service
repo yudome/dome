@@ -1,7 +1,0 @@
-[Unit]
-Description=Rebuild plugins for new Hyprland headers
-After=yudaemond.service
-
-[Service]
-Type=oneshot
-ExecStart=%h/.local/bin/yudae plugin reload

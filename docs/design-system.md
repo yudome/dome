@@ -74,7 +74,7 @@ Every glyph is `iconX` in `settings/icons.toml`. Look up before adding; never a 
 
 ### Its cursor
 
-The shell draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: `nix run .#install -- lupa-cursors` converts the installed `bibata-cursor-theme` with `tools/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
+The shell draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: Hjem links the images that Nix builds from `bibata-cursors` with `tools/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
 
 ## Someone else's hands
 

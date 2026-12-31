@@ -5,7 +5,7 @@ load(":rules.bzl", "bootstrap_rust")
         name = name,
         visibility = ["PUBLIC"],
     )
-    for name in ["fast_filter.py", "fetch.py", "fetch.sh", "rustc.py"]
+    for name in ["fast_filter.py", "fetch.sh", "rustc.py"]
 ]
 
 bootstrap_rust(

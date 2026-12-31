@@ -31,7 +31,7 @@ const Screen = struct {
         self.gpa = ctx.gpa;
         self.tty = try vaxis.Tty.init(ctx.io, &self.buf);
         errdefer self.tty.deinit();
-        self.vx = try vaxis.init(ctx.io, ctx.gpa, @constCast(ctx.env), .{});
+        self.vx = try vaxis.init(ctx.io, ctx.gpa, ctx.env, .{});
         self.loop = .init(ctx.io, &self.tty, &self.vx);
         try self.loop.installResizeHandler();
         errdefer self.loop.uninstallResizeHandler();
@@ -88,10 +88,6 @@ pub const Session = struct {
         if (!self.live) return;
         self.live = false;
         self.s.close();
-    }
-
-    pub fn pick(self: *Session, title: []const u8, action: []const u8, items: []Item) !Answer {
-        return if (try select(&self.s, title, action, items, true) != null) .confirmed else .cancelled;
     }
 
     pub fn paint(self: *Session, b: *Browser) !void {
@@ -359,10 +355,17 @@ pub const Browser = struct {
         };
         const what = if (t.remote) "search" else "filter";
         inline for (opts) |o| {
-            const s = std.fmt.bufPrint(buf, o, .{ t.action, what }) catch "";
+            const full = std.fmt.bufPrint(buf, o, .{ t.action, what }) catch "";
+            const s = if (b.tabs.len > 1) full else without(buf, full, " · tab switch");
             if (std.unicode.utf8CountCodepoints(s) catch s.len <= room) return s;
         }
         return std.fmt.bufPrint(buf, "enter {s} · q quit", .{t.action}) catch "";
+    }
+
+    fn without(buf: []u8, s: []const u8, part: []const u8) []const u8 {
+        const at = std.mem.find(u8, s, part) orelse return s;
+        @memmove(buf[at..][0 .. s.len - at - part.len], s[at + part.len ..]);
+        return buf[0 .. s.len - part.len];
     }
 
     fn tabLabel(buf: []u8, t: Tab, level: u8) []const u8 {
@@ -383,100 +386,9 @@ pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Ite
     var s: Session = undefined;
     try s.open(ctx);
     defer s.close();
-    return s.pick(title, action, items);
-}
-
-fn select(s: *Screen, title: []const u8, action: []const u8, items: []Item, multi: bool) !?usize {
-    var cursor: usize = 0;
-    var top: usize = 0;
-    while (true) {
-        const win = s.vx.window();
-        win.clear();
-        win.hideCursor();
-        if (win.height < 4 or win.width < 20) {
-            try s.render();
-            const ev = try s.loop.nextEvent();
-            try s.handle(ev);
-            if (ev == .key_press and (ev.key_press.matches('c', .{ .ctrl = true }) or ev.key_press.matches('q', .{}))) return null;
-            continue;
-        }
-        const h: usize = win.height;
-        const list_h = if (h > 4) h - 4 else 1;
-        if (cursor < top) top = cursor;
-        if (cursor >= top + list_h) top = cursor + 1 - list_h;
-
-        const c = text(win, 0, 1, title, accent);
-        if (multi) {
-            var chosen: usize = 0;
-            for (items) |it| chosen += @intFromBool(it.on);
-            var head_buf: [128]u8 = undefined;
-            const head = std.fmt.bufPrint(&head_buf, "  {d} of {d} selected", .{ chosen, items.len }) catch "";
-            _ = text(win, 0, c, head, faint);
-        }
-
-        var row: u16 = 2;
-        var i = top;
-        while (i < items.len and row < h - 2) : ({
-            i += 1;
-            row += 1;
-        }) {
-            const it = items[i];
-            const sel = i == cursor;
-            const base: vaxis.Style = if (sel) .{ .reverse = true } else .{};
-            if (sel) win.child(.{ .y_off = row, .height = 1 }).fill(.{ .style = base });
-            var col = text(win, row, 1, if (multi) (if (it.on) "[x] " else "[ ] ") else "", base);
-            if (it.tag.len > 0) {
-                var st = base;
-                st.fg = .{ .index = ui.sourceStyle(it.tag).ansi() };
-                col = text(win, row, col, it.tag, st);
-                col = text(win, row, col, " ", base);
-            }
-            var lb = base;
-            lb.bold = true;
-            col = text(win, row, col, it.label, lb);
-            if (it.detail.len > 0) {
-                var dt = base;
-                dt.dim = !sel;
-                col = text(win, row, col, "  ", base);
-                _ = text(win, row, col, it.detail, dt);
-            }
-        }
-        var help_buf: [160]u8 = undefined;
-        const help = if (multi)
-            std.fmt.bufPrint(&help_buf, "space select · a all · enter {s} · q cancel", .{action}) catch ""
-        else
-            "j/k move · enter open · q quit";
-        _ = text(win, @intCast(h - 1), 1, help, faint);
-        try s.render();
-
-        const ev = try s.loop.nextEvent();
-        try s.handle(ev);
-        if (ev != .key_press) continue;
-        const k = ev.key_press;
-        const page = @max(list_h, 1);
-        if (k.matches('c', .{ .ctrl = true }) or k.matches('q', .{}) or k.matches(vaxis.Key.escape, .{})) {
-            return null;
-        } else if (k.matches(vaxis.Key.enter, .{})) {
-            return cursor;
-        } else if (k.matches(vaxis.Key.down, .{}) or k.matches('j', .{})) {
-            if (cursor + 1 < items.len) cursor += 1;
-        } else if (k.matches(vaxis.Key.up, .{}) or k.matches('k', .{})) {
-            cursor -|= 1;
-        } else if (k.matches(vaxis.Key.page_down, .{})) {
-            cursor = @min(cursor + page, items.len -| 1);
-        } else if (k.matches(vaxis.Key.page_up, .{})) {
-            cursor -|= page;
-        } else if (k.matches(vaxis.Key.home, .{}) or k.matches('g', .{})) {
-            cursor = 0;
-        } else if (k.matches(vaxis.Key.end, .{}) or k.matches('G', .{})) {
-            cursor = items.len -| 1;
-        } else if (multi and k.matches(vaxis.Key.space, .{})) {
-            if (items.len > 0) items[cursor].on = !items[cursor].on;
-            if (cursor + 1 < items.len) cursor += 1;
-        } else if (multi and k.matches('a', .{})) {
-            var all = true;
-            for (items) |it| all = all and it.on;
-            for (items) |*it| it.on = !all;
-        }
-    }
+    var tabs = [_]Tab{.{ .name = title, .action = action, .empty = "nothing here", .items = items }};
+    var b: Browser = .{ .tabs = &tabs };
+    defer b.query.deinit(ctx.gpa);
+    defer b.view.deinit(ctx.gpa);
+    return if (try s.browse(&b) == .quit) .cancelled else .confirmed;
 }

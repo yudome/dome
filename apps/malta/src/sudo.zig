@@ -32,15 +32,7 @@ fn homeOf(passwd: []const u8, uid: u32) ?[]const u8 {
 }
 
 test homeOf {
-    const p = "root:x:0:0::/root:/bin/bash\ngabe:x:1000:1000:Gabe:/home/gabe:/bin/zsh\n";
-    try std.testing.expectEqualStrings("/home/gabe", homeOf(p, 1000).?);
+    const p = "root:x:0:0::/root:/bin/bash\nuser:x:1000:1000:User:/home/user:/bin/zsh\n";
+    try std.testing.expectEqualStrings("/home/user", homeOf(p, 1000).?);
     try std.testing.expect(homeOf(p, 7) == null);
-}
-
-pub fn keepAlive(io: std.Io) void {
-    while (true) {
-        std.Io.sleep(io, .fromSeconds(60), .awake) catch return;
-        var c = std.process.spawn(io, .{ .argv = &.{ "sudo", "-n", "-v" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch continue;
-        _ = c.wait(io) catch {};
-    }
 }

@@ -1,6 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=NoNL
-Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=env --file-forwarding org.x.Test FOO=bar hello @@u %U @@ @@ %F @@
-X-Flatpak-Tags=foo;bar;
-X-Flatpak=org.x.Test

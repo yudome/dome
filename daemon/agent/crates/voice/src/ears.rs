@@ -6,6 +6,8 @@ use std::{io::{BufRead, BufReader, Write}, path::PathBuf, process::{Child, Child
 pub struct Ears { child: Child, to: Option<ChildStdin>, from: BufReader<ChildStdout> }
 
 fn python() -> PathBuf {
+    let system = PathBuf::from("/etc/dome/speech/bin/python");
+    if cfg!(target_os = "linux") && system.is_file() { return system }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")).join("dome/speech/bin/python")
 }
@@ -15,7 +17,7 @@ impl Ears {
 
     fn start(python: &PathBuf, script: &str, model: &str) -> Result<Self> {
         let mut child = Command::new(python).args(["-I", "-c", script, model]).env("ORT_DISABLE_TELEMETRY", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
-            .with_context(|| format!("{}: run `nix run .#install -- lupa-speech`", python.display()))?;
+            .with_context(|| format!("{}: enable dome.features.speech on NixOS or provide a speech environment", python.display()))?;
         let mut ears = Ears { to: child.stdin.take(), from: BufReader::new(child.stdout.take().unwrap()), child };
         ears.reply()?;
         Ok(ears)

@@ -2,6 +2,7 @@ const std = @import("std");
 const entrymod = @import("../lib/desktop/entry.zig");
 const exec = @import("../lib/sys/exec.zig");
 const proc = @import("../lib/sys/proc.zig");
+const paths = @import("../lib/sys/paths.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -29,7 +30,7 @@ pub fn appDirs(io: Io, arena: Allocator) ![]const []const u8 {
 	try out.append(arena, try std.fmt.allocPrint(arena, "{s}/applications", .{data}));
 	try out.append(arena, "/var/lib/flatpak/exports/share/applications");
 	try out.append(arena, try std.fmt.allocPrint(arena, "{s}/flatpak/exports/share/applications", .{data}));
-	var parts = std.mem.tokenizeScalar(u8, proc.env(io, arena, "XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share", ':');
+	var parts = std.mem.tokenizeScalar(u8, paths.dataDirs(io, arena), ':');
 	while (parts.next()) |dir| try out.append(arena, try std.fmt.allocPrint(arena, "{s}/applications", .{dir}));
 	return out.items;
 }

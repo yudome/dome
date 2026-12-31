@@ -44,6 +44,7 @@ pub const Paths = struct {
 	repo: []const u8,
 	data: []const u8,
 	state: []const u8,
+	bundled: ?[]const u8 = null,
 
 	pub fn loaded(self: Paths, allocator: Allocator) ![]u8 {
 		return std.fmt.allocPrint(allocator, "{s}/hypr/plugins.lua", .{self.state});
@@ -506,6 +507,7 @@ pub const Plugins = struct {
 
 				var row = candidate.row;
 				row.state = "loaded";
+				row.out = built.out;
 				rows.append(arena, row) catch {};
 				loaded.append(arena, built) catch {};
 				continue;
@@ -672,11 +674,14 @@ pub const Plugins = struct {
 			return error.HyprlandVersion;
 		}
 
-		const expected = try build.stamp(self.io, self.allocator, self.hyprland, arena, candidate.row.dir, candidate.row.out);
+		const expected = try build.stamp(self.io, self.allocator, self.hyprland, arena, candidate.row.dir);
 		const current = proc.readFile(self.io, self.allocator, try std.fmt.allocPrint(arena, "{s}/stamp", .{candidate.row.out})) catch "";
 		defer if (current.len > 0) self.allocator.free(current);
 
 		if (!std.mem.eql(u8, current, expected)) {
+			if (try self.bundledHypr(arena, candidate, expected)) |out| {
+				return .{ .manifest = manifest, .dir = candidate.row.dir, .out = out, .options = candidate.options };
+			}
 			build.runStamped(self.io, self.allocator, self.hyprland, &self.error_text, arena, manifest, candidate.row.dir, candidate.row.out) catch |err| {
 				self.note(arena, candidate.row.id, "build failed", if (self.error_text.len > 0) self.error_text else @errorName(err));
 				return err;
@@ -684,6 +689,21 @@ pub const Plugins = struct {
 		}
 
 		return .{ .manifest = manifest, .dir = candidate.row.dir, .out = candidate.row.out, .options = candidate.options };
+	}
+
+	fn bundledHypr(self: *Plugins, arena: Allocator, candidate: Candidate, expected: []const u8) !?[]const u8 {
+		const root = self.paths.bundled orelse return null;
+		if (!std.mem.eql(u8, candidate.row.source, "repo")) return null;
+		const out = try std.fs.path.join(arena, &.{ root, candidate.row.id });
+		for (candidate.manifest.provides) |item| {
+			if (!proc.exists(self.io, try std.fs.path.join(arena, &.{ out, item }))) return null;
+		}
+		const source = try std.fs.path.join(arena, &.{ out, "source" });
+		const packaged = build.stamp(self.io, self.allocator, self.hyprland, arena, source) catch |err| switch (err) {
+			error.FileNotFound => return null,
+			else => return err,
+		};
+		return if (std.mem.eql(u8, expected, packaged)) out else null;
 	}
 
 	fn prepareTheme(self: *Plugins, arena: Allocator, candidate: Candidate) !Theme {
@@ -1022,7 +1042,7 @@ fn defaultPaths(io: Io, allocator: Allocator) Paths {
 	const repo = std.fmt.allocPrint(allocator, "{s}/plugins", .{proc.repo(io, allocator)}) catch "plugins";
 	const load = proc.env(io, allocator, "YUDAE_PLUGINS") orelse std.fmt.allocPrint(allocator, "{s}/plugins.toml", .{state}) catch "/tmp/yudae/plugins.toml";
 
-	return .{ .load = load, .repo = repo, .data = data, .state = state };
+	return .{ .load = load, .repo = repo, .data = data, .state = state, .bundled = proc.env(io, allocator, "DOME_HYPR_PLUGINS") };
 }
 
 
@@ -1404,6 +1424,38 @@ fn testTheme(arena: Allocator, paths: Paths, id: []const u8, key_a: []const u8, 
 	const theme = try std.fmt.allocPrint(arena, "[colors]\n{s} = \"{s}\"\n{s} = \"{s}\"\n", .{ key_a, value_a, key_b, value_b });
 	try proc.writeFile(std.testing.io, try std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dir}), manifest);
 	try proc.writeFile(std.testing.io, try std.fmt.allocPrint(arena, "{s}/theme.toml", .{dir}), theme);
+}
+
+test "bundled Hyprland output requires matching repository source and yields to a forced build" {
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const loader = try testLoader(&tmp, a);
+	defer loader.deinit();
+	loader.hyprland = "0.57.2";
+	loader.paths.bundled = try tmp.dir.realPathFileAlloc(std.testing.io, ".", a);
+	const manifest = "id = \"sample\"\nkind = \"hypr\"\nversion = \"1\"\nbuild = \"false\"\nprovides = [\"sample.so\"]\n";
+	const out = try std.fs.path.join(a, &.{ loader.paths.bundled.?, "sample" });
+	const source = try std.fs.path.join(a, &.{ out, "source" });
+	const dir = try std.fs.path.join(a, &.{ loader.paths.repo, "sample" });
+	for ([_][]const u8{ source, dir }) |root| {
+		try proc.writeFile(loader.io, try std.fs.path.join(a, &.{ root, "plugin.toml" }), manifest);
+	}
+	try proc.writeFile(loader.io, try std.fs.path.join(a, &.{ out, "sample.so" }), "prebuilt");
+	var seen: std.StringHashMapUnmanaged(void) = .empty;
+	var candidate = try loader.rowFor(a, "sample", try configmod.Config.parse(a, ""), &seen);
+	try std.testing.expectEqualStrings(out, (try loader.prepareHypr(a, candidate)).out);
+	const expected = try build.stamp(loader.io, loader.allocator, loader.hyprland, a, dir);
+	candidate.row.source = "data";
+	try std.testing.expect(try loader.bundledHypr(a, candidate, expected) == null);
+	candidate.row.source = "repo";
+	try proc.writeFile(loader.io, try std.fs.path.join(a, &.{ candidate.row.out, "stamp" }), expected);
+	try std.testing.expectEqualStrings(candidate.row.out, (try loader.prepareHypr(a, candidate)).out);
+	try proc.writeFile(loader.io, try std.fs.path.join(a, &.{ dir, "main.cpp" }), "changed");
+	const changed = try build.stamp(loader.io, loader.allocator, loader.hyprland, a, dir);
+	try std.testing.expect(try loader.bundledHypr(a, candidate, changed) == null);
 }
 
 test "a real hypr template builds and writes plugins.lua" {

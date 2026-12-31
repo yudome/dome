@@ -40,6 +40,7 @@ pub const Ipc = struct {
 	io: Io,
 	server: ?sock.Server,
 	vsock: ?sock.VsockServer = null,
+	key: []const u8 = "",
 	hooks: Hooks,
 	mutex: std.Io.Mutex = .init,
 	clients: std.ArrayList(*Client) = .empty,
@@ -57,9 +58,9 @@ pub const Ipc = struct {
 		return self;
 	}
 
-	pub fn initAgent(allocator: Allocator, io: Io, hooks: Hooks) !*Ipc {
+	pub fn initAgent(allocator: Allocator, io: Io, hooks: Hooks, key: []const u8) !*Ipc {
 		const self = try allocator.create(Ipc);
-		self.* = .{ .allocator = allocator, .io = io, .server = null, .hooks = hooks };
+		self.* = .{ .allocator = allocator, .io = io, .server = null, .hooks = hooks, .key = key };
 		return self;
 	}
 
@@ -124,6 +125,7 @@ pub const Ipc = struct {
 
 		const parsed = json.parse(arena.allocator(), message) catch return;
 		const root = parsed.value;
+		if (self.key.len > 0 and !std.mem.eql(u8, self.key, json.textAt(root, "key"))) return;
 
 		if (json.field(root, "gaze")) |value| {
 			const wanted = switch (value) {
@@ -399,6 +401,24 @@ test "a fresh connection is answered after the commands it sent" {
 
 	const line = (try connection.readLine()) orelse return error.NoReply;
 	try std.testing.expectEqualStrings("{\"rev\":1,\"bumped\":7}", line);
+}
+
+test "a keyed server answers only who holds the key" {
+	const allocator = std.heap.smp_allocator;
+	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-key-{d}.sock", .{std.os.linux.getpid()});
+	defer allocator.free(path);
+	const server = try Ipc.init(allocator, std.testing.io, path, .{ .ctx = @ptrFromInt(1), .snapshot = probeSnapshot });
+	server.key = "right";
+	try server.start();
+
+	var buffer: [4096]u8 = undefined;
+	var connection = try sock.Connection.connect(path, &buffer);
+	defer connection.close();
+	try connection.writeLine("{\"exec\":{\"argv\":[\"false\"]}}");
+	try connection.writeLine("{\"exec\":{\"argv\":[\"false\"]},\"key\":\"wrong\"}");
+	try connection.writeLine("{\"exec\":{\"argv\":[\"true\"]},\"key\":\"right\"}");
+	const line = (try connection.readLine()) orelse return error.NoReply;
+	try std.testing.expect(std.mem.indexOf(u8, line, "\"code\":0") != null);
 }
 
 test "a client that leaves during a broadcast outlives it" {

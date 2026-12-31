@@ -1,10 +1,9 @@
 STORE = read_root_config("dome", "downloads", "/tmp/dome-downloads")
 _SHELL = read_root_config("dome", "sh", "/bin/sh")
-_PYTHON = read_root_config("dome", "python", "python3")
 
 def _run(ctx, out, kind, args, category):
     ctx.actions.run(
-        cmd_args(_SHELL, ctx.attrs._script, _PYTHON, ctx.attrs._tool, kind, STORE, out.as_output(), args),
+        cmd_args(_SHELL, ctx.attrs._tool, kind, STORE, out.as_output(), args),
         category = category,
         allow_cache_upload = True,
     )
@@ -28,8 +27,7 @@ def _git_impl(ctx):
 
 _SHARED = {
     "sub_targets": attrs.list(attrs.string(), default = []),
-    "_script": attrs.default_only(attrs.source(default = "//build:fetch.sh")),
-    "_tool": attrs.default_only(attrs.source(default = "//build:fetch.py")),
+    "_tool": attrs.default_only(attrs.source(default = "//build:fetch.sh")),
 }
 
 _http = rule(

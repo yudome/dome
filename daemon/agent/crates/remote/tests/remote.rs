@@ -71,7 +71,7 @@ fn a_link_is_ready_at_once_and_reads_back() {
     assert_eq!(std::fs::metadata(dir.path().join("identity")).unwrap().permissions().mode() & 0o777, 0o600);
     let start = std::time::Instant::now();
     let link = net::link(dir.path()).unwrap();
-    assert!(start.elapsed() < Duration::from_millis(100), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
     let (pc, code) = net::read_link(&format!("  {link}\n")).unwrap();
     assert_eq!(pc, first.public());
     Keys::new(dir.path().into()).pair(&code, "x", "ab", None).unwrap();

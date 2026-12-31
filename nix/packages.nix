@@ -1,4 +1,4 @@
-{ pkgs, lib, self, system, launcher, sources, ... }:
+{ pkgs, lib, self, system, launcher, sources, toolchains, ... }:
 let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   inherit (launcher) launcherPkg;
@@ -75,9 +75,12 @@ let
 
   daemon = mkPackage {
     name = "daemon";
-    targets = [ "//daemon:yudaemond" ];
+    targets = [ "//daemon:yudaemond" "//tools:yudae-clock.so" "//assets:launcher-index" ];
     install = ''
-      mkdir -p $out/bin
+      mkdir -p $out/bin $out/lib/yudae $out/share/yudae
+      ln -s yudaemond $out/bin/yudae
+      install -m 755 target/bin/tools/yudae-clock.so $out/lib/yudae/yudae-clock.so
+      install -m 644 target/bin/assets/launcher-index.bin.gz $out/share/yudae/launcher-index.bin.gz
       install -m 755 target/bin/daemon/yudaemond $out/bin/yudaemond
     '';
   };
@@ -114,6 +117,8 @@ let
     install = ''
       mkdir -p $out/bin
       install -m 755 target/bin/apps/oculus/oculus $out/bin/oculus
+      install -Dm644 apps/oculus/assets/oculus.desktop $out/share/applications/oculus.desktop
+      install -Dm644 assets/icons/oculus.svg $out/share/icons/hicolor/scalable/apps/oculus.svg
     '';
   };
 
@@ -127,27 +132,14 @@ let
     '';
   };
 
-  dome = mkPackage {
-    name = "dome";
-    targets = [
-      "//daemon:yudaemond"
-      "//desktop/shell:shell"
-      "//daemon/agent/crates/agentd:agentd"
-      "//daemon/agent/crates/lupa:lupa-bin"
-      "//daemon/agent/crates/voice:dome-speech"
-      "//daemon/agent/crates/remote:dome-remote"
-      "//tools:yudae-clock.so"
-    ];
-    install = ''
-      mkdir -p $out/bin $out/lib/yudae
-      install -m 755 target/bin/daemon/yudaemond $out/bin/yudaemond
-      install -m 755 target/bin/desktop/shell/dome-shell $out/bin/dome-shell
-      install -m 755 target/bin/daemon/agent/crates/agentd/agentd $out/bin/agentd
-      install -m 755 target/bin/daemon/agent/crates/lupa/lupa $out/bin/lupa
-      install -m 755 target/bin/daemon/agent/crates/voice/dome-speech $out/bin/dome-speech
-      install -m 755 target/bin/daemon/agent/crates/remote/dome-remote $out/bin/dome-remote
-      install -m 755 target/bin/tools/yudae-clock.so $out/lib/yudae/yudae-clock.so
-    '';
+  headless = pkgs.symlinkJoin {
+    name = "dome-headless";
+    paths = [ daemon lupa ];
+  };
+
+  dome = pkgs.symlinkJoin {
+    name = "dome-desktop";
+    paths = [ headless shell dome-app ];
   };
 
   dome-app = mkPackage {
@@ -158,6 +150,12 @@ let
         ''
           mkdir -p $out/bin
           install -m 755 target/bin/apps/dome/dome-app $out/bin/dome-app
+          install -Dm644 config/applications/dome.desktop $out/share/applications/dome.desktop
+          install -Dm644 apps/dome/icons/dome.png $out/share/icons/hicolor/512x512/apps/dome.png
+          for icon in opencode claude codex; do
+            install -Dm644 desktop/shell/assets/providers/$icon.svg $out/share/icons/hicolor/scalable/apps/$icon.svg
+          done
+          install -Dm644 desktop/shell/assets/providers/opencode-logo.png $out/share/icons/hicolor/256x256/apps/opencode.png
         ''
       else
         ''
@@ -166,10 +164,34 @@ let
         '';
   };
 
+  tree = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../apps/dome/icons/dome.png
+      ../assets/icons
+      ../config
+      ../desktop/shell/Cargo.toml
+      ../desktop/shell/assets
+      ../plugins
+      ../settings
+      ../system
+      ../templates
+      ../vm
+    ];
+  };
+
+  source = pkgs.runCommand "dome-source" { passthru.runtime = launcher.nativeLibs; } ''
+    mkdir -p $out/share/dome
+    cp -r ${tree}/. $out/share/dome/
+    chmod -R u+w $out/share/dome
+    patchShebangs $out/share/dome/vm $out/share/dome/system
+  '';
+
   packages =
     (if isLinux then
       {
-        inherit daemon shell lupa oculus malta dome dome-app;
+        inherit daemon shell lupa oculus malta dome headless dome-app source;
+        nativelink = toolchains.nativelink;
         default = dome;
       }
     else

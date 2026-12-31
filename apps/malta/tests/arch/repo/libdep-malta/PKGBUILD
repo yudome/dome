@@ -1,9 +1,0 @@
-pkgname=libdep-malta
-pkgver=1.0
-pkgrel=1
-pkgdesc="Test repo dependency for malta integration tests"
-arch=(any)
-license=(MIT)
-package() {
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/libdep-malta/marker" <<<"libdep $pkgver"
-}

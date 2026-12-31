@@ -288,6 +288,7 @@ pub const Launcher = struct {
 	pub const Picture = struct { id: []const u8, name: []const u8, thumb: []const u8 };
 	pub const Pictures = struct { active: []const u8, images: []const Picture, live: []const Picture };
 	pub const Theme = struct { id: []const u8, active: bool, surface: []const u8, foreground: []const u8, accents: []const []const u8, cover: []const u8 };
+	pub const Feature = struct { key: []const u8, title: []const u8, detail: []const u8, on: bool };
 	pub const Keep = actions.Keep;
 
 	const Look = struct { spotlight: bool = true, grid: bool = false };
@@ -303,6 +304,9 @@ pub const Launcher = struct {
 		keep: ?Hook(fn (*anyopaque, Keep) void) = null,
 		pictures: ?Hook(fn (*anyopaque, Allocator) anyerror!Pictures) = null,
 		themes: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Theme) = null,
+		features: ?Hook(fn (*anyopaque, Allocator) anyerror![]const Feature) = null,
+		feature: ?Hook(fn (*anyopaque, []const u8) void) = null,
+		look_again: ?Hook(fn (*anyopaque) void) = null,
 	};
 
 	pub fn dropFileCaches(self: *Launcher) void {
@@ -357,6 +361,16 @@ pub const Launcher = struct {
 					.foreground = theme.foreground,
 					.accents = theme.accents,
 					.active = theme.active,
+				});
+			},
+			.features => if (self.deps.features) |source| {
+				for (try source.run(source.ctx, arena)) |entry| try rows.append(arena, .{
+					.id = try std.fmt.allocPrint(arena, "feature:{s}", .{entry.key}),
+					.kind = "feature",
+					.name = entry.title,
+					.glyph = catalogue.glyph_features,
+					.detail = entry.detail,
+					.active = entry.on,
 				});
 			},
 			.fonts => {
@@ -751,6 +765,7 @@ pub const Launcher = struct {
 
 		self.seek(turn, "", null);
 		if (std.mem.eql(u8, forced, "clipboard")) self.refreshClips();
+		if (std.mem.eql(u8, group, "features")) if (self.deps.look_again) |hook| hook.run(hook.ctx);
 	}
 
 	fn seek(self: *Launcher, turn: i64, query: []const u8, history_at: ?usize) void {
@@ -1083,6 +1098,7 @@ pub const Launcher = struct {
 			.open => actions.openUrl(self.io, target.arg),
 			.emoji => self.copyText(target.arg),
 			.caff => self.caffeine(target.arg),
+			.feature => if (self.deps.feature) |hook| hook.run(hook.ctx, target.arg),
 			.calc => self.copyCalc(),
 		}
 	}
@@ -1165,6 +1181,12 @@ pub const Launcher = struct {
 		if (self.caffeineRows(arena, search) catch null) |caff| return caff;
 
 		modeRows(arena, search, &rows) catch {};
+		const switches: []const Row = self.pageRows(arena, "features", "") catch &.{};
+		if (switches.len == 0) for (rows.items, 0..) |row, at| {
+			if (!std.mem.eql(u8, row.group, "features")) continue;
+			_ = rows.orderedRemove(at);
+			break;
+		};
 		if (search.len == 0 and !self.all) return rows.items;
 		self.savedRows(arena, &rows) catch {};
 		self.appsView(arena, search, &rows) catch {};

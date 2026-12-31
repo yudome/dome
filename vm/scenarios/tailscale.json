@@ -5,7 +5,7 @@
     { "do": "wait", "until": "exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null", "timeout": 180000 },
     { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
     { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'", "timeout": 30000 },
-    { "do": "exec", "cmd": "rm -rf /tmp/yudae-ts /tmp/cfg && cp -r /home/user/dotfiles/vm/scenarios/fixtures/tailscale /tmp/yudae-ts && cp -r /home/user/dotfiles/settings /tmp/cfg && sed -i 's|^tailscaleSocket = .*|tailscaleSocket = \"/tmp/yudae-ts/tailscaled.sock\"|; s|^tailscaleRefreshMs = .*|tailscaleRefreshMs = 1000|' /tmp/cfg/widgets.toml && mkdir -p /tmp/yudae-ts/bin && echo '#!/bin/sh' > /tmp/yudae-ts/bin/xdg-open && echo 'printf \"%s\\n\" \"$1\" >> /tmp/yudae-ts/opened' >> /tmp/yudae-ts/bin/xdg-open && chmod +x /tmp/yudae-ts/bin/xdg-open && systemctl --user set-environment PATH=/tmp/yudae-ts/bin:/usr/local/bin:/usr/bin && sudo mount --bind /tmp/cfg /home/user/dotfiles/settings && systemctl --user restart yudaemond", "code": 0, "timeout": 60000 },
+    { "do": "exec", "cmd": "rm -rf /tmp/yudae-ts /tmp/cfg && cp -r /home/user/dotfiles/vm/scenarios/fixtures/tailscale /tmp/yudae-ts && cp -r /home/user/dotfiles/settings /tmp/cfg && sed -i 's|^tailscaleSocket = .*|tailscaleSocket = \"/tmp/yudae-ts/tailscaled.sock\"|; s|^tailscaleRefreshMs = .*|tailscaleRefreshMs = 1000|' /tmp/cfg/widgets.toml && mkdir -p /tmp/yudae-ts/bin && echo '#!/bin/sh' > /tmp/yudae-ts/bin/xdg-open && echo 'printf \"%s\\n\" \"$1\" >> /tmp/yudae-ts/opened' >> /tmp/yudae-ts/bin/xdg-open && chmod +x /tmp/yudae-ts/bin/xdg-open && systemctl --user set-environment PATH=/tmp/yudae-ts/bin:$PATH && sudo mount --bind /tmp/cfg /home/user/dotfiles/settings && systemctl --user restart yudaemond", "code": 0, "timeout": 60000 },
     { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; systemctl --user start hyprpolkitagent && systemctl --user is-active hyprpolkitagent", "code": 0 },
     { "do": "wait", "until": "exec:/home/user/dotfiles/target/bin/daemon/yudaemond state --json 2>/dev/null | grep -q '\"tailscale\":{\"state\":\"off\",\"service\":\"stopped\"'", "timeout": 60000 },
     { "do": "sleep", "ms": 800 },
@@ -115,15 +115,15 @@
     { "do": "sleep", "ms": 800 },
     { "do": "move", "x": 768, "y": 500 },
     { "do": "screenshot" },
-    { "do": "exec", "cmd": "sudo /usr/bin/tailscale down || true; timeout 20 sudo /usr/bin/tailscale set --accept-dns=true", "code": 0, "timeout": 30000 },
-    { "do": "exec", "cmd": "timeout 12 sudo /usr/bin/tailscale up --accept-dns=false --timeout=6s || true", "code": 0, "timeout": 20000 },
-    { "do": "exec", "cmd": "sudo /usr/bin/tailscale debug prefs > /tmp/yudae-ts/prefs-up.json && grep -q '\"CorpDNS\": false' /tmp/yudae-ts/prefs-up.json", "code": 0 },
+    { "do": "exec", "cmd": "sudo tailscale down || true; timeout 20 sudo tailscale set --accept-dns=true", "code": 0, "timeout": 30000 },
+    { "do": "exec", "cmd": "timeout 12 sudo tailscale up --accept-dns=false --timeout=6s || true", "code": 0, "timeout": 20000 },
+    { "do": "exec", "cmd": "sudo tailscale debug prefs > /tmp/yudae-ts/prefs-up.json && grep -q '\"CorpDNS\": false' /tmp/yudae-ts/prefs-up.json", "code": 0 },
     { "do": "exec", "cmd": "resolvectl dns tailscale0 > /tmp/yudae-ts/resolved-dns.txt 2>&1; test -z \"$(sed 's/^[^:]*: *//' /tmp/yudae-ts/resolved-dns.txt | tr -d '[:space:]')\"", "code": 0 },
     { "do": "exec", "cmd": "getent hosts example.com > /tmp/yudae-ts/getent.txt", "code": 0 },
     { "do": "pull", "path": "/tmp/yudae-ts/prefs-up.json", "to": "vm/runs/shots/tailscale/prefs-up.json" },
     { "do": "pull", "path": "/tmp/yudae-ts/resolved-dns.txt", "to": "vm/runs/shots/tailscale/resolved-dns.txt" },
     { "do": "pull", "path": "/tmp/yudae-ts/getent.txt", "to": "vm/runs/shots/tailscale/getent.txt" },
-    { "do": "exec", "cmd": "sudo /usr/bin/tailscale down || true", "code": 0, "timeout": 30000 }
+    { "do": "exec", "cmd": "sudo tailscale down || true", "code": 0, "timeout": 30000 }
   ],
   "proof": "the tailscale widget draws off, starting, running with a long peer name and the switch on the profile row, needsLogin, and the stopped service view without its header at the running panel's size; hidden IPs are a fixed mask and revealed ones share a right-aligned column; this device's IP reaches the guest clipboard; the switch opens a real pkexec prompt and keeps its state when cancelled; Start opens a real pkexec prompt and changes nothing when cancelled; Log in with an AuthURL opens it twice without pkexec, then a login without one runs the fixed login --accept-dns=false argv and adds no third open; the fake commands record the same up --accept-dns=false argv for the switch, the daemon publishes busy true and false around both jobs, and the bar icon waves while busy; the real tailscaled socket answers as needsLogin with no prompt chained after Start; and after the up --accept-dns=false flag, CorpDNS is false, resolvectl lists no DNS for tailscale0 and getent still resolves example.com"
 }

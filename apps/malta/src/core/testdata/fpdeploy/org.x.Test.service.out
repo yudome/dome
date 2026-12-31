@@ -1,6 +1,0 @@
-[D-BUS Service]
-Name=org.x.Test
-Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/hello org.x.Test --dbus 'x y'
-User=root
-SystemdService=foo.service
-AssumedAppArmorLabel=unconfined

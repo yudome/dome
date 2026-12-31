@@ -1,4 +1,5 @@
 const std = @import("std");
+const vsock = @import("vsock.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -14,12 +15,15 @@ pub const Config = struct {
 	cores: u32,
 	mem_mb: u32,
 	cid: u32,
+	key_file: []const u8 = "",
 	gl: bool,
 	vulkan: bool = false,
 	audio: Audio = .none,
 	audio_index: u8 = 0,
-	pkg: bool = false,
+	net: bool = true,
+	share_count: usize = 0,
 	kernel: []const u8 = "",
+	initrd: []const u8 = "",
 	cmdline: []const u8 = "",
 };
 
@@ -62,8 +66,15 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 
 	try addPair(allocator, &list, "-device", "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on");
 	try addPair(allocator, &list, "-device", try std.fmt.allocPrint(allocator, "vhost-vsock-pci,guest-cid={d}", .{config.cid}));
-	try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=vfs0,path={s}", .{vfs}));
-	try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=vfs0,tag=dotfiles");
+	if (config.key_file.len > 0) try addPair(allocator, &list, "-fw_cfg", try std.fmt.allocPrint(allocator, "name=opt/io.systemd.credentials/{s},file={s}", .{ vsock.key_name, config.key_file }));
+	if (config.dotfiles.len > 0) {
+		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=vfs0,path={s}", .{vfs}));
+		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=vfs0,tag=dotfiles");
+	}
+	for (0..config.share_count) |i| {
+		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=share{d},path={s}/share{d}.sock", .{ i, config.dir, i }));
+		try addPair(allocator, &list, "-device", try std.fmt.allocPrint(allocator, "vhost-user-fs-pci,chardev=share{d},tag=share{d}", .{ i, i }));
+	}
 
 	if (config.wallpaper_dir.len > 0) {
 		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=wall0,path={s}", .{wall}));
@@ -73,16 +84,14 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=state0,path={s}/state.sock", .{config.dir}));
 		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=state0,tag=yudae-state");
 	}
-	if (config.pkg) {
-		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=pkg0,path={s}/hostpkg.sock", .{config.dir}));
-		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=pkg0,tag=hostpkg");
-	}
 	try addPair(allocator, &list, "-vga", "none");
 	try addPair(allocator, &list, "-device", "virtio-rng-pci");
 	try addPair(allocator, &list, "-device", "virtio-tablet-pci");
 	try addPair(allocator, &list, "-device", "virtio-keyboard-pci");
-	try addPair(allocator, &list, "-netdev", try std.fmt.allocPrint(allocator, "stream,id=net0,server=off,addr.type=unix,addr.path={s}/passt.sock", .{config.dir}));
-	try addPair(allocator, &list, "-device", "virtio-net-pci,netdev=net0");
+	if (config.net) {
+		try addPair(allocator, &list, "-netdev", try std.fmt.allocPrint(allocator, "stream,id=net0,server=off,addr.type=unix,addr.path={s}/passt.sock", .{config.dir}));
+		try addPair(allocator, &list, "-device", "virtio-net-pci,netdev=net0");
+	}
 	try addPair(allocator, &list, "-qmp", try std.fmt.allocPrint(allocator, "unix:{s},server=on,wait=off", .{qmp}));
 	try addPair(allocator, &list, "-serial", try std.fmt.allocPrint(allocator, "file:{s}", .{serial}));
 	try addPair(allocator, &list, "-monitor", "none");
@@ -90,6 +99,7 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	if (config.kernel.len > 0) {
 		try addPair(allocator, &list, "-kernel", config.kernel);
 		try addPair(allocator, &list, "-append", config.cmdline);
+		if (config.initrd.len > 0) try addPair(allocator, &list, "-initrd", config.initrd);
 	}
 	try list.append(allocator, "-no-reboot");
 
@@ -111,4 +121,26 @@ test "vulkan reaches the guest only on the gl card" {
 	config.gl = false;
 	const off = try std.mem.join(a, " ", try args(a, config));
 	try std.testing.expect(std.mem.indexOf(u8, off, "venus") == null);
+	config.net = false;
+	try std.testing.expect(std.mem.indexOf(u8, try std.mem.join(a, " ", try args(a, config)), "virtio-net-pci") == null);
+	config.share_count = 1;
+	const with_share = try std.mem.join(a, " ", try args(a, config));
+	try std.testing.expect(std.mem.indexOf(u8, with_share, "socket,id=share0,path=/r/share0.sock") != null);
+	try std.testing.expect(std.mem.indexOf(u8, with_share, "vhost-user-fs-pci,chardev=share0,tag=share0") != null);
+	config.dotfiles = "";
+	try std.testing.expect(std.mem.indexOf(u8, try std.mem.join(a, " ", try args(a, config)), "tag=dotfiles") == null);
+}
+
+test "an initrd rides along with a kernel and a disk without one boots from firmware" {
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	var config: Config = .{ .name = "t", .dir = "/r", .disk = "/r/d", .dotfiles = "/d", .cores = 2, .mem_mb = 2048, .cid = 3, .gl = false, .kernel = "/i/vmlinuz", .initrd = "/i/initrd", .cmdline = "root=/dev/vda" };
+	const direct = try std.mem.join(a, " ", try args(a, config));
+	try std.testing.expect(std.mem.indexOf(u8, direct, "-kernel /i/vmlinuz -append root=/dev/vda -initrd /i/initrd") != null);
+	config.initrd = "";
+	try std.testing.expect(std.mem.indexOf(u8, try std.mem.join(a, " ", try args(a, config)), "-initrd") == null);
+	config.kernel = "";
+	const disk = try std.mem.join(a, " ", try args(a, config));
+	try std.testing.expect(std.mem.indexOf(u8, disk, "-kernel") == null and std.mem.indexOf(u8, disk, "-append") == null);
 }

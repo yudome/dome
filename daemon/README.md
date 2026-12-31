@@ -6,7 +6,7 @@ The shell backend. One Zig process, no dependencies.
 - the build prints its time and binary size, records `.bench/build.jsonl`, and prunes the cache over 300MB
 - `yudaemond restart`, `state`, `doctor`, `bench`, `parity`
 - Every command prints plain text; `--json` prints the raw JSON
-- The systemd unit lives at `~/.config/systemd/user/yudaemond.service`
+- `nix/modules/desktop.nix` defines the `yudaemond.service` user unit
 - The shell talks to it through `desktop/source`
 
 Everything not on screen belongs here. The folders under `src/providers/` each

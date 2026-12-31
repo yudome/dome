@@ -20,18 +20,24 @@ pub fn audioFallback(comptime Mode: type, io: Io, allocator: Allocator, binary: 
 	return if (audio.qemuHas(io, allocator, binary, "pa")) .pa else .none;
 }
 
-pub fn qemuEnv(allocator: Allocator, argv: []const []const u8, pulse_sink: bool, alsa_config: []const u8) ![]const []const u8 {
-	if (!pulse_sink and alsa_config.len == 0) return argv;
-	const out = try allocator.alloc([]const u8, argv.len + 3);
+pub const Env = struct { pulse_sink: bool = false, alsa_config: []const u8 = "", virgl: []const u8 = "" };
+
+pub fn qemuEnv(allocator: Allocator, argv: []const []const u8, env: Env) ![]const []const u8 {
+	if (!env.pulse_sink and env.alsa_config.len == 0 and env.virgl.len == 0) return argv;
+	const out = try allocator.alloc([]const u8, argv.len + 4);
 	var at: usize = 0;
-	out[at] = "/usr/bin/env";
+	out[at] = "env";
 	at += 1;
-	if (pulse_sink) {
+	if (env.pulse_sink) {
 		out[at] = "PULSE_SINK=yudae-vm";
 		at += 1;
 	}
-	if (alsa_config.len > 0) {
-		out[at] = try std.fmt.allocPrint(allocator, "ALSA_CONFIG_PATH={s}", .{alsa_config});
+	if (env.virgl.len > 0) {
+		out[at] = try std.fmt.allocPrint(allocator, "RENDER_SERVER_EXEC_PATH={s}", .{env.virgl});
+		at += 1;
+	}
+	if (env.alsa_config.len > 0) {
+		out[at] = try std.fmt.allocPrint(allocator, "ALSA_CONFIG_PATH={s}", .{env.alsa_config});
 		at += 1;
 	}
 	@memcpy(out[at .. at + argv.len], argv);
@@ -147,24 +153,28 @@ pub fn runQemu(io: Io, allocator: Allocator, spec: Qemu) !Running {
 	return .{ .pid = pid, .child = child, .group = group, .qmp = client };
 }
 
-test "qemu runs bare without audio and behind env with a sink or alsa config" {
+test "qemu runs bare without audio and behind env with a sink, alsa config or render server" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 	const a = arena.allocator();
 	const argv: []const []const u8 = &.{ "qemu", "-m", "1G" };
 
-	try std.testing.expectEqual(argv.ptr, (try qemuEnv(a, argv, false, "")).ptr);
+	try std.testing.expectEqual(argv.ptr, (try qemuEnv(a, argv, .{})).ptr);
 
-	const pulse = try qemuEnv(a, argv, true, "");
+	const pulse = try qemuEnv(a, argv, .{ .pulse_sink = true });
 	try std.testing.expectEqual(@as(usize, 5), pulse.len);
-	try std.testing.expectEqualStrings("/usr/bin/env", pulse[0]);
+	try std.testing.expectEqualStrings("env", pulse[0]);
 	try std.testing.expectEqualStrings("PULSE_SINK=yudae-vm", pulse[1]);
 	try std.testing.expectEqualStrings("qemu", pulse[2]);
 
-	const alsa = try qemuEnv(a, argv, false, "/r/vm/asound.conf");
+	const alsa = try qemuEnv(a, argv, .{ .alsa_config = "/r/vm/asound.conf" });
 	try std.testing.expectEqual(@as(usize, 5), alsa.len);
 	try std.testing.expectEqualStrings("ALSA_CONFIG_PATH=/r/vm/asound.conf", alsa[1]);
 	try std.testing.expectEqualStrings("1G", alsa[4]);
+
+	const virgl = try qemuEnv(a, argv, .{ .virgl = "/v/virgl_render_server" });
+	try std.testing.expectEqualStrings("RENDER_SERVER_EXEC_PATH=/v/virgl_render_server", virgl[1]);
+	try std.testing.expectEqualStrings("qemu", virgl[2]);
 }
 
 test "a launch that never makes its socket leaves no child behind" {

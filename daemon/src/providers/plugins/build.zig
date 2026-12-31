@@ -29,7 +29,7 @@ fn tail(arena: Allocator, text: []const u8) ![]const u8 {
 pub fn runStamped(io: Io, allocator: Allocator, hyprland: []const u8, failure: *[]const u8, arena: Allocator, manifest: Manifest, dir: []const u8, out: []const u8) !void {
 	try run(io, allocator, failure, arena, manifest, dir, out);
 
-	const expected = try stamp(io, allocator, hyprland, arena, dir, out);
+	const expected = try stamp(io, allocator, hyprland, arena, dir);
 	try proc.writeFileAtomic(io, allocator, try std.fmt.allocPrint(arena, "{s}/stamp", .{out}), expected);
 }
 
@@ -91,14 +91,14 @@ fn putEnviron(io: Io, allocator: Allocator, map: *std.process.Environ.Map) !void
 /// A plugin only loads into the Hyprland whose API hash it was built
 /// against, and that hash carries these libraries' versions too: a distro
 /// rebuild of the same Hyprland version against newer ones needs a rebuild.
-pub fn stamp(io: Io, allocator: Allocator, hyprland: []const u8, arena: Allocator, dir: []const u8, out: []const u8) ![]u8 {
-	_ = out;
+pub fn stamp(io: Io, allocator: Allocator, hyprland: []const u8, arena: Allocator, dir: []const u8) ![]u8 {
 	const digest = try hashSource(io, allocator, arena, dir);
 	const hex = std.fmt.bytesToHex(digest, .lower);
 	return std.fmt.allocPrint(arena, "{s}\n{s}\n{s}\n", .{ hyprland, abiVersions(io, allocator, arena), hex });
 }
 
 fn abiVersions(io: Io, allocator: Allocator, arena: Allocator) []const u8 {
+	if (proc.env(io, allocator, "DOME_HYPRLAND")) |package| return package;
 	const result = exec.run(io, allocator, &.{ "pkg-config", "--modversion", "aquamarine", "hyprutils", "hyprgraphics", "hyprcursor", "hyprlang" }) catch return "";
 	defer result.deinit(allocator);
 	if (result.code != 0) return "";
