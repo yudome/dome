@@ -290,6 +290,9 @@ fn featuresAndStage() !void {
     check(find(u8, m(&.{ "list" }).out, "pending") != null, "list marks it pending", .{});
     check(m(&.{ "-y", "apply" }).code == 0 and has(active, "tree"), "apply builds the staged manifest", .{});
     check(m(&.{ "doctor" }).code == 0 or m(&.{ "doctor" }).code == 1, "doctor answers", .{});
+    const pv = m(&.{ "preview", "--dry-run" });
+    check(pv.code == 0 and find(u8, pv.err, "would build") != null, "preview dry run plans without building: {s}{s}", .{ pv.out, pv.err });
+    check(m(&.{ "preview", "extra" }).code == 2, "preview takes no arguments besides --keep", .{});
 }
 
 fn hasJson(text: []const u8, needle: []const u8) bool {
@@ -333,6 +336,9 @@ fn misc() !void {
     const repo = m(&.{ "repo", "add", "x" });
     check(repo.code == 2 and find(u8, repo.err, "is gone") != null, "mt repo explains itself", .{});
     check(m(&.{"nonsense"}).code == 2 and m(&.{"help"}).code == 0, "unknown commands and help", .{});
+    const st = m(&.{"storage", "--json"});
+    check(st.code == 0 and find(u8, st.out, "generations") != null, "storage reports the breakdown: {s}{s}", .{ st.out, st.err });
+    check(m(&.{"optimize", "--dry-run"}).code == 0 and m(&.{"clean", "--vms", "--dry-run"}).code == 0, "optimize and vms cleanup have a dry run", .{});
     try Io.Dir.cwd().deleteTree(io, path("etc"));
     check(m(&.{ "-y", "install", "hello" }).code == 1, "without the Dome module it says so", .{});
 }
@@ -460,7 +466,14 @@ fn nix(args: []const []const u8) !u8 {
         \\"legacyPackages.x86_64-linux.nodePackages.pgrep":{"pname":"pgrep","version":"1","description":"Other tool"}}
     );
     if (eql(u8, verb, "flake")) {
-        try write(fmt("{s}/flake.lock", .{option(args, "--flake").?["path:".len..]}), "new");
+        if (option(args, "--flake")) |target| {
+            try write(fmt("{s}/flake.lock", .{target["path:".len..]}), "new");
+        } else {
+            for (args) |a| if (std.mem.startsWith(u8, a, "path:")) {
+                try write(fmt("{s}/flake.lock", .{a["path:".len..]}), "new");
+                break;
+            };
+        }
         return 0;
     }
     if (eql(u8, verb, "eval") and option(args, "manifest") == null)
@@ -534,6 +547,7 @@ fn rebuild(args: []const []const u8) !u8 {
     try Io.Dir.cwd().createDirPath(io, fmt("{s}/etc/dome/malta", .{out}));
     const now = if (text.len > 0) text else "{\"version\":1}";
     try write(fmt("{s}/etc/dome/malta/active.json", .{out}), now);
+    try write(fmt("{s}/etc/dome/malta/flake.lock", .{out}), get(fmt("{s}/flake.lock", .{flake})));
     _ = try generation(p, out);
     if (env.get("FAIL_SWITCH") != null) return 4;
     try write("etc/active.json", now);

@@ -73,6 +73,16 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
   eval-gaming = evaluates "gaming" gaming;
   eval-manifest = evaluates "manifest" (withManifest (plain // { packages = [ "hello" ]; }));
   eval-rich = evaluates "rich" (withManifest rich);
+  eval-maintenance = evaluates "maintenance" (system' [
+    editions.agent
+    bare
+    {
+      dome.maintenance.preset = "development";
+      dome.maintenance.installTools = false;
+      dome.maintenance.minFree = 1024 * 1024 * 1024;
+      dome.maintenance.maxFree = 8 * 1024 * 1024 * 1024;
+    }
+  ]);
   eval-no-malta = evaluates "no-malta" (system' [
     editions.dome
     bare

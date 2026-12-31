@@ -19,6 +19,7 @@ pub const Config = struct {
 	audio: Audio = .none,
 	audio_index: u8 = 0,
 	net: bool = true,
+	share_count: usize = 0,
 	kernel: []const u8 = "",
 	initrd: []const u8 = "",
 	cmdline: []const u8 = "",
@@ -63,8 +64,14 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 
 	try addPair(allocator, &list, "-device", "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on");
 	try addPair(allocator, &list, "-device", try std.fmt.allocPrint(allocator, "vhost-vsock-pci,guest-cid={d}", .{config.cid}));
-	try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=vfs0,path={s}", .{vfs}));
-	try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=vfs0,tag=dotfiles");
+	if (config.dotfiles.len > 0) {
+		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=vfs0,path={s}", .{vfs}));
+		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=vfs0,tag=dotfiles");
+	}
+	for (0..config.share_count) |i| {
+		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=share{d},path={s}/share{d}.sock", .{ i, config.dir, i }));
+		try addPair(allocator, &list, "-device", try std.fmt.allocPrint(allocator, "vhost-user-fs-pci,chardev=share{d},tag=share{d}", .{ i, i }));
+	}
 
 	if (config.wallpaper_dir.len > 0) {
 		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=wall0,path={s}", .{wall}));
@@ -113,6 +120,12 @@ test "vulkan reaches the guest only on the gl card" {
 	try std.testing.expect(std.mem.indexOf(u8, off, "venus") == null);
 	config.net = false;
 	try std.testing.expect(std.mem.indexOf(u8, try std.mem.join(a, " ", try args(a, config)), "virtio-net-pci") == null);
+	config.share_count = 1;
+	const with_share = try std.mem.join(a, " ", try args(a, config));
+	try std.testing.expect(std.mem.indexOf(u8, with_share, "socket,id=share0,path=/r/share0.sock") != null);
+	try std.testing.expect(std.mem.indexOf(u8, with_share, "vhost-user-fs-pci,chardev=share0,tag=share0") != null);
+	config.dotfiles = "";
+	try std.testing.expect(std.mem.indexOf(u8, try std.mem.join(a, " ", try args(a, config)), "tag=dotfiles") == null);
 }
 
 test "an initrd rides along with a kernel and a disk without one boots from firmware" {

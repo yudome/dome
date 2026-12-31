@@ -78,9 +78,13 @@ installer ISO is `.#installer-image`. `vm/images overlay <vm> <folder>` and
 `docs/vm.md` for VM and sandbox boundaries, and `docs/maintenance.md` for
 retention, cleanup and storage.
 
+`mt preview` builds the desired system into a qcow2 guest image (stock kernel,
+software graphics, candidate `malta.json`) and starts it with
+`yudae vm create <name> --from <folder>`. It does not prove hardware support;
+user-manifest packages are left out of the system image.
+
 ## Limits
 
-`mt preview` (booting a staged candidate system through Dome's VM manager) is
-not implemented yet; build the image or use `nixos-rebuild build-vm` manually.
-Explicit `--share` mounts are not exposed by the CLI yet; VM network policy is
-`--net open|off|domain,...`.
+VM network policy is `--net open|off|domain,...` and explicit `--share host[:ro|:rw][=/guest]`
+mounts are documented in `docs/vm.md`. `mt preview` builds and boots a candidate
+system, but does not prove bare-metal graphics or performance.

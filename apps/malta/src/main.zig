@@ -11,8 +11,10 @@ const update = @import("cli/update.zig");
 const temp = @import("cli/temp.zig");
 const tui = @import("cli/tui.zig");
 const features = @import("cli/features.zig");
+const preview = @import("cli/preview.zig");
+const storage = @import("cli/storage.zig");
 
-const Command = enum { install, uninstall, search, update, list, info, tui, temp, config, apply, diff, rollback, generations, addon, feature, doctor, repo, help, version, system_apply };
+const Command = enum { install, uninstall, search, update, list, info, tui, temp, config, apply, diff, preview, rollback, generations, addon, feature, doctor, storage, clean, optimize, repo, help, version, system_apply };
 
 const commands = std.StaticStringMap(Command).initComptime(.{
     .{ "install", .install },     .{ "i", .install },               .{ "add", .install },
@@ -22,9 +24,11 @@ const commands = std.StaticStringMap(Command).initComptime(.{
     .{ "list", .list },           .{ "ls", .list },                 .{ "info", .info },
     .{ "show", .info },           .{ "tui", .tui },                 .{ "menu", .tui },
     .{ "temp", .temp },           .{ "config", .config },           .{ "apply", .apply },
-    .{ "diff", .diff },           .{ "rollback", .rollback },       .{ "generations", .generations },
+    .{ "diff", .diff },           .{ "preview", .preview },         .{ "rollback", .rollback },
+    .{ "generations", .generations },
     .{ "addon", .addon },         .{ "addons", .addon },            .{ "feature", .feature },
-    .{ "features", .feature },    .{ "doctor", .doctor },           .{ "repo", .repo },
+    .{ "features", .feature },    .{ "doctor", .doctor },           .{ "storage", .storage },
+    .{ "clean", .clean },         .{ "optimize", .optimize },       .{ "repo", .repo },
     .{ "repos", .repo },
     .{ "help", .help },           .{ "--help", .help },             .{ "-h", .help },
     .{ "version", .version },     .{ "--version", .version },       .{ "system-apply", .system_apply },
@@ -42,10 +46,14 @@ const help_text =
     \\  mt update --system          move the machine to the newest nixpkgs (--check only looks)
     \\  mt feature list|on|off|set  system features from the Dome catalog; mt addon is an alias for gaming
     \\  mt doctor                   check the manifests, catalog, flake and pending changes
+    \\  mt storage                  disk, generations, caches, journals and maintenance policy
+    \\  mt clean [--dry-run]        generation cleanup within policy; --cache/--vms show owners
+    \\  mt optimize                 deduplicate the Nix store
     \\  mt tui                      tabs: installed, search
     \\
     \\  mt config                   the manifests and where they are
     \\  mt diff                     pending changes between desired and active
+    \\  mt preview                  build the desired system and boot it in a guest
     \\  mt apply                    apply a manifest you edited by hand
     \\  mt generations              earlier versions of your packages
     \\  mt rollback                 go back one generation
@@ -123,7 +131,11 @@ fn dispatch(ctx: *Ctx, cmd: Command, args: []const []const u8) !void {
         .addon => try features.addon(ctx, args),
         .feature => try features.run(ctx, args),
         .doctor => try packages.doctor(ctx, args),
+        .storage => try storage.storage(ctx, args),
+        .clean => try storage.clean(ctx, args),
+        .optimize => try storage.optimize(ctx, args),
         .diff => try packages.diff(ctx, args),
+        .preview => try preview.run(ctx, args),
         .apply => try packages.applyAll(ctx, args),
         .search => try show.search(ctx, args),
         .info => try show.info(ctx, args),
@@ -152,6 +164,8 @@ test {
     _ = system;
     _ = packages;
     _ = features;
+    _ = preview;
+    _ = storage;
     _ = temp;
     _ = ui;
     _ = sudo;

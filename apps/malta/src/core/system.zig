@@ -4,9 +4,11 @@ const Ctx = @import("../ctx.zig").Ctx;
 const files = @import("files.zig");
 const mf = @import("manifest.zig");
 const apply = @import("apply.zig");
+const catalog = @import("catalog.zig");
 const ui = @import("../ui/mod.zig");
 
 pub const stale: u8 = 75;
+pub const in_generation = "etc/dome/malta";
 
 const Action = enum { apply, update, rollback };
 
@@ -31,12 +33,17 @@ pub fn edit(ctx: *const Ctx, e: mf.Edit) !void {
         const code = try send(ctx, .{ .action = .apply, .base = base, .candidate = try e.apply(ctx.arena, base) });
         if (code == 0) return;
         if (code != stale) return error.Failed;
-        ui.info("the system manifest changed meanwhile, trying again", .{});
+        ui.info("the machine's flake changed meanwhile, trying again", .{});
     }
 }
 
 pub fn ask(ctx: *const Ctx, action: Action) !void {
-    if (try send(ctx, .{ .action = action }) != 0) return error.Failed;
+    while (true) {
+        const code = try send(ctx, .{ .action = action });
+        if (code == 0) return;
+        if (code != stale) return error.Failed;
+        ui.info("the machine's flake changed meanwhile, trying again", .{});
+    }
 }
 
 fn send(ctx: *const Ctx, req: Request) !u8 {
@@ -73,14 +80,21 @@ pub fn serve(ctx: *Ctx) !u8 {
     }
     const lock = try files.lockDir(ctx, dir, .exclusive);
     defer lock.release(ctx);
+    const pair: Pair = try .read(ctx, dir);
     return switch (req.action) {
-        .rollback => rollback(ctx, dir),
+        .rollback => rollback(ctx, dir, pair),
         .apply => blk: {
-            const now = try apply.load(ctx, try ctx.path("{s}/malta.json", .{dir}));
-            if (!now.eql(req.base)) break :blk stale;
-            break :blk switchTo(ctx, dir, "malta.json", try mf.format(ctx.arena, req.candidate));
+            const now = if (pair.manifest) |body| apply.parse(ctx, try manifestPath(ctx), body) catch return error.Failed else mf.Manifest{};
+            if (!now.eql(req.base)) return stale;
+            if (try catalog.load(ctx)) |cat| {
+                if (try catalog.problem(ctx.arena, cat, req.candidate)) |why| {
+                    ui.err("{s}; nothing changed", .{why});
+                    return error.Failed;
+                }
+            }
+            break :blk switchTo(ctx, dir, pair, try mf.format(ctx.arena, req.candidate));
         },
-        .update => switchTo(ctx, dir, "flake.lock", null),
+        .update => switchTo(ctx, dir, pair, null),
     };
 }
 
@@ -115,7 +129,34 @@ fn parseRequest(arena: std.mem.Allocator, text: []const u8) !Request {
     return req;
 }
 
-fn switchTo(ctx: *const Ctx, dir: []const u8, file: []const u8, text: ?[]const u8) !u8 {
+const Pair = struct {
+    manifest: ?[]const u8,
+    lock: ?[]const u8,
+
+    fn read(ctx: *const Ctx, dir: []const u8) !Pair {
+        return .{
+            .manifest = try files.read(ctx, try ctx.path("{s}/malta.json", .{dir})),
+            .lock = try files.read(ctx, try ctx.path("{s}/flake.lock", .{dir})),
+        };
+    }
+
+    fn eql(a: Pair, b: Pair) bool {
+        return same(a.manifest, b.manifest) and same(a.lock, b.lock);
+    }
+
+    fn replace(ctx: *const Ctx, dir: []const u8, from: Pair, to: Pair) !void {
+        const now: Pair = try .read(ctx, dir);
+        if (!same(from.manifest, to.manifest) and same(now.manifest, from.manifest)) try files.restore(ctx, try ctx.path("{s}/malta.json", .{dir}), to.manifest);
+        if (!same(from.lock, to.lock) and same(now.lock, from.lock)) try files.restore(ctx, try ctx.path("{s}/flake.lock", .{dir}), to.lock);
+    }
+};
+
+fn same(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null or b == null) return a == null and b == null;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
+fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8) !u8 {
     const cwd = Io.Dir.cwd();
     const work = try ctx.path("{s}/{s}", .{ dir, files.build_dir });
     const copy = try ctx.path("{s}/flake", .{work});
@@ -124,8 +165,8 @@ fn switchTo(ctx: *const Ctx, dir: []const u8, file: []const u8, text: ?[]const u
     defer cwd.deleteTree(ctx.io, work) catch {};
     try files.copyFlake(ctx, dir, copy);
     try cwd.createDirPath(ctx.io, out);
-    const staged = try ctx.path("{s}/{s}", .{ copy, file });
-    if (text) |new| try files.write(ctx, staged, new) else try updateLock(ctx, copy);
+    if (manifest) |new| try files.write(ctx, try ctx.path("{s}/malta.json", .{copy}), new) else try updateLock(ctx, copy);
+    try needLock(ctx, copy);
 
     const ref = try ctx.path("path:{s}#default", .{copy});
     const opt: Ctx.Spawn = .{ .cwd = .{ .path = out } };
@@ -135,23 +176,19 @@ fn switchTo(ctx: *const Ctx, dir: []const u8, file: []const u8, text: ?[]const u
     }
 
     files.ignoreSignals();
-    const path = try ctx.path("{s}/{s}", .{ dir, file });
-    const old = try files.read(ctx, path);
+    const new: Pair = try .read(ctx, copy);
+    if (!old.eql(try .read(ctx, dir))) return stale;
     const profile = files.link(ctx, ctx.system_profile);
-    const new = try files.read(ctx, staged) orelse return error.FileNotFound;
-    try files.write(ctx, path, new);
-    if (try ctx.run(&.{ "nixos-rebuild", "switch", "--flake", ref }, opt) == 0) {
-        try saveRevision(ctx, dir);
-        return 0;
-    }
+    try Pair.replace(ctx, dir, old, new);
+    if (try ctx.run(&.{ "nixos-rebuild", "switch", "--flake", ref }, opt) == 0) return 0;
 
-    try files.restore(ctx, path, old);
+    try Pair.replace(ctx, dir, new, old);
     const after = files.link(ctx, ctx.system_profile);
     if (profile != null and after != null and !std.mem.eql(u8, profile.?, after.?)) {
         ui.warn("the switch failed halfway, going back to the generation before it", .{});
         _ = try ctx.run(&.{ "nixos-rebuild", "switch", "--rollback" }, opt);
     }
-    ui.err("the switch failed; {s} is back to what it was", .{path});
+    ui.err("the switch failed; malta.json and flake.lock in {s} are back to what they were", .{dir});
     return error.Failed;
 }
 
@@ -159,49 +196,51 @@ pub fn updateLock(ctx: *const Ctx, copy: []const u8) !void {
     try ctx.must(try ctx.nix(&.{ "flake", "update", "--flake", try ctx.path("path:{s}", .{copy}) }), .{});
 }
 
-fn revisionOf(ctx: *const Ctx, gen: []const u8) ![]const u8 {
-    const base = ctx.env.get("MALTA_REVISIONS") orelse (if (ctx.is_root) "/var/lib/dome/malta/revisions" else try ctx.path("{s}/revisions", .{ctx.state_dir}));
-    return ctx.path("{s}/{s}", .{ base, gen });
+fn needLock(ctx: *const Ctx, copy: []const u8) !void {
+    if (files.exists(ctx, try ctx.path("{s}/flake.lock", .{copy}))) return;
+    try ctx.must(try ctx.nix(&.{ "flake", "lock", try ctx.path("path:{s}", .{copy}) }), .{});
 }
 
-fn generationOf(ctx: *const Ctx) []const u8 {
-    const link = files.link(ctx, ctx.system_profile) orelse return "";
-    const base = std.fs.path.basename(link);
-    if (!std.mem.startsWith(u8, base, "system-") or !std.mem.endsWith(u8, base, "-link")) return base;
-    return base["system-".len .. base.len - "-link".len];
-}
-
-fn saveRevision(ctx: *const Ctx, dir: []const u8) !void {
-    const gen = generationOf(ctx);
-    if (gen.len == 0) return;
-    const to = try revisionOf(ctx, gen);
-    try Io.Dir.cwd().createDirPath(ctx.io, to);
-    for ([_][]const u8{ "malta.json", "flake.lock" }) |name| {
-        const text = try files.read(ctx, try ctx.path("{s}/{s}", .{ dir, name })) orelse continue;
-        try files.write(ctx, try ctx.path("{s}/{s}", .{ to, name }), text);
-    }
-}
-
-fn rollback(ctx: *const Ctx, dir: []const u8) !u8 {
-    files.ignoreSignals();
-    try ctx.must(&.{ "nixos-rebuild", "switch", "--rollback" }, .{ .cwd = .{ .path = "/" } });
-    const gen = generationOf(ctx);
-    if (gen.len > 0) {
-        const from = try revisionOf(ctx, gen);
-        const manifest = try files.read(ctx, try ctx.path("{s}/malta.json", .{from}));
-        if (manifest) |text| {
-            const lock = try files.read(ctx, try ctx.path("{s}/flake.lock", .{from}));
-            if (lock) |body| try files.write(ctx, try ctx.path("{s}/flake.lock", .{dir}), body);
-            try files.write(ctx, try ctx.path("{s}/malta.json", .{dir}), try mf.format(ctx.arena, try mf.parse(ctx.arena, text)));
-            return 0;
+fn previous(gens: []const apply.Generation) ?apply.Generation {
+    var from: ?apply.Generation = null;
+    var to: ?apply.Generation = null;
+    for (gens) |g| {
+        if (g.current) {
+            from = g;
+            break;
         }
+        to = g;
     }
-    if (!files.exists(ctx, try ctx.path("{s}/active.json", .{ctx.etc}))) {
-        ui.warn("that generation has no malta revision; {s}/malta.json stays as it is", .{dir});
-        return 0;
+    if (from == null or to == null) return null;
+    return to;
+}
+
+fn rollback(ctx: *const Ctx, dir: []const u8, old: Pair) !u8 {
+    const gens = try apply.generations(ctx, ctx.system_profile, in_generation ++ "/active.json");
+    const move = previous(gens) orelse {
+        ui.err("there is no older system generation to go back to", .{});
+        return error.Failed;
+    };
+    const from = try ctx.path("{s}-{d}-link/{s}", .{ ctx.system_profile, move.generation, in_generation });
+    var new = old;
+    const active_path = try ctx.path("{s}/active.json", .{from});
+    if (files.exists(ctx, active_path)) {
+        const then = apply.load(ctx, active_path) catch mf.Manifest{};
+        new.manifest = try mf.format(ctx.arena, then);
+    } else ui.warn("that generation has no malta manifest; {s}/malta.json stays as it is", .{dir});
+    if (try files.read(ctx, try ctx.path("{s}/flake.lock", .{from}))) |text| new.lock = text else ui.warn("that generation doesn't carry flake.lock; {s}/flake.lock stays as it is", .{dir});
+
+    files.ignoreSignals();
+    try Pair.replace(ctx, dir, old, new);
+    if (try ctx.run(&.{ "nixos-rebuild", "switch", "--rollback" }, .{ .cwd = .{ .path = "/" } }) == 0) return 0;
+    const now = files.link(ctx, ctx.system_profile) orelse "";
+    if (std.mem.endsWith(u8, now, try ctx.path("-{d}-link", .{move.generation}))) {
+        ui.err("generation {d} is selected with its malta.json and flake.lock, but it didn't start cleanly; see the output above", .{move.generation});
+        return error.Failed;
     }
-    try files.write(ctx, try ctx.path("{s}/malta.json", .{dir}), try mf.format(ctx.arena, try active(ctx)));
-    return 0;
+    try Pair.replace(ctx, dir, new, old);
+    ui.err("the rollback failed; nothing changed", .{});
+    return error.Failed;
 }
 
 test parseRequest {

@@ -65,5 +65,6 @@ mkdir -p /mnt/etc/nixos /mnt/etc/dome
 cp -rL "$flake" /mnt/etc/nixos/dome
 sed -i 's#path:/etc/dome/flake#path:./dome#' "$work/flake.nix"
 cp "$work"/{flake.nix,machine.nix,malta.json} /mnt/etc/nixos/
+nix --extra-experimental-features "nix-command flakes" flake lock path:/mnt/etc/nixos
 nixos-install --root /mnt --flake "path:/mnt/etc/nixos#default" --no-root-passwd --no-channel-copy
 echo "installed. Set the password: nixos-enter --root /mnt -c 'passwd $user'"

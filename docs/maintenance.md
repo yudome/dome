@@ -66,6 +66,17 @@ Btrfs compression and weekly `fstrim` are configured in
 `nix/modules/performance.nix` and `nix/images/disk.nix`, separately from this
 module.
 
+## Malta view (optional)
+
+`mt storage [--json]` reads `/etc/dome/maintenance.json`, `df`, the generation
+links, `journalctl --disk-usage`, Flatpak and the `nh-clean` timer state; it
+never changes files. `mt clean --dry-run` runs `nh clean all --dry` with the
+policy values; `mt clean` asks once then runs the same `nh clean all` with
+sudo when needed. `mt clean --cache` and `--vms` only explain the cache budget
+and VM ownership instead of deleting shared or live state. `mt optimize`
+confirms and runs `sudo nix-store --optimise`. None of these is required for
+automatic maintenance.
+
 ## Other storage owners
 
 - NativeLink/Buck2 cache: the existing build cache under

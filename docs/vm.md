@@ -71,6 +71,21 @@ mode. Presets `github` and `nix` expand to their domains. The policy is kept in
 forwarding is done; it is a network boundary, not a guest-integrity boundary.
 `YUDAE_DNSMASQ` or `dnsmasq` on `PATH` is needed for restricted mode.
 
+## Shares
+
+`yudae vm create x --share /host/folder[:ro|:rw][=/guest/path]` can be repeated
+up to eight times, read-only by default. The host folder is resolved through
+symlinks and refused if it is the home folder, a dot-directory under it
+(`~/.ssh`, `~/.config`, `~/.claude`, ...), `/tmp`, `/nix`, `/etc`, `/run`,
+`/var`, `/proc`, `/sys`, `/dev`, a VM run folder or anything containing those.
+Guest targets must be under `/mnt/` or `/srv/` (at least two levels), `/workspace`,
+or another user's `/home/NAME/...`; they may not overlap each other, `/home/user/dotfiles`,
+or system paths. Mounts use `nosuid,nodev`. Each share is a virtiofsd sidecar (`share0`, `share1`, ...)
+and is re-checked on every start; shares persist across stop/start and fork.
+`--no-repo` leaves out the live checkout share (guests still see their own
+immutable packaged source at `/home/user/dotfiles`). Shares are explicit host
+access, not a sandbox; keep secrets out of shared folders.
+
 ## Lifecycle
 
 - Memory budget: `budget.zig` allows three quarters of the host's current

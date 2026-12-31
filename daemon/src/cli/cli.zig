@@ -472,6 +472,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	var index: usize = 0;
 	var name: []const u8 = "";
 	var positional: std.ArrayList([]const u8) = .empty;
+	var shares: std.ArrayList([]const u8) = .empty;
 
 	while (index < rest.len) : (index += 1) {
 		const arg = rest[index];
@@ -497,6 +498,14 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 		} else if (std.mem.eql(u8, arg, "--timeout") and index + 1 < rest.len) {
 			index += 1;
 			try fields.text("timeout", rest[index]);
+		} else if (std.mem.eql(u8, arg, "--net") and index + 1 < rest.len) {
+			index += 1;
+			try fields.text("net", rest[index]);
+		} else if (std.mem.eql(u8, arg, "--share") and index + 1 < rest.len) {
+			index += 1;
+			try shares.append(allocator, rest[index]);
+		} else if (std.mem.eql(u8, arg, "--no-repo")) {
+			try fields.raw("repoShare", "false");
 		} else if (std.mem.eql(u8, arg, "--gl")) {
 			try fields.raw("gl", "true");
 		} else if (std.mem.eql(u8, arg, "--sandbox")) {
@@ -516,6 +525,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	}
 
 	if (name.len > 0) try fields.text("name", name);
+	if (shares.items.len > 0) try fields.texts("shares", shares.items);
 
 	const creates = std.mem.eql(u8, method, "run_scenario") or std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork");
 	if (name.len > 0 and !creates) stampVm(io, allocator, name);

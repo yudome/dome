@@ -24,8 +24,7 @@ pub const Target = struct {
     }
 };
 
-pub fn load(ctx: *const Ctx, path: []const u8) !mf.Manifest {
-    const text = try files.read(ctx, path) orelse return .{};
+pub fn parse(ctx: *const Ctx, path: []const u8, text: []const u8) !mf.Manifest {
     const m = mf.parse(ctx.arena, text) catch |e| switch (e) {
         error.NewerManifest => {
             ui.err("{s} was written by a newer malta (only version {d} is known here); update Dome first", .{ path, mf.version });
@@ -39,6 +38,11 @@ pub fn load(ctx: *const Ctx, path: []const u8) !mf.Manifest {
     };
     try catalog.validate(ctx, m);
     return m;
+}
+
+pub fn load(ctx: *const Ctx, path: []const u8) !mf.Manifest {
+    const text = try files.read(ctx, path) orelse return .{};
+    return parse(ctx, path, text);
 }
 
 pub fn stage(ctx: *const Ctx, t: Target, e: mf.Edit) !void {

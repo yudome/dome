@@ -77,7 +77,7 @@ in
     };
 
     networking = {
-      hostName = lib.mkOptionDefault "dome";
+      hostName = lib.mkOverride 1200 "dome";
       useNetworkd = lib.mkDefault (!config.networking.networkmanager.enable);
       nftables.enable = true;
       firewall.enable = true;

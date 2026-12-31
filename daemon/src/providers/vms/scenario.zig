@@ -48,6 +48,10 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, runs: []const u8, scena
 		try writer.writeAll(",\"cwd\":");
 		try std.json.Stringify.encodeJsonString(cwd, .{}, writer);
 	}
+	for ([_][]const u8{ "net", "shares", "repoShare" }) |key| {
+		const value = json.field(args, key) orelse json.field(context, key) orelse continue;
+		try writer.print(",\"{s}\":{f}", .{ key, std.json.fmt(value, .{}) });
+	}
 	if (json.flag(args, "dev") or json.flag(context, "dev")) try writer.writeAll(",\"dev\":true");
 	try writer.writeAll("}");
 

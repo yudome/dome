@@ -21,6 +21,7 @@ let
     path: _: chosen (lib.concatStringsSep "." ([ "features" ] ++ lib.init path))
   ) options.dome.features;
   resolve = import ../malta/resolve.nix { inherit lib; };
+  lock = dirOf malta.manifest + "/flake.lock";
 in
 {
   options.dome.malta = {
@@ -87,6 +88,9 @@ in
         "dome/malta/nixpkgs".source = cfg.nixpkgs;
         "dome/malta/flake".text = malta.flake;
         "dome/malta/active.json".text = builtins.toJSON manifest;
+      }
+      // lib.optionalAttrs (builtins.isPath malta.manifest && builtins.pathExists lock) {
+        "dome/malta/flake.lock".text = builtins.readFile lock;
       };
       extraInit = ''
         export PATH="$HOME/.local/state/malta/profile/bin:$PATH"

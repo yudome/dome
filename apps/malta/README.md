@@ -85,6 +85,12 @@ mt temp shell dev
 mt temp list | env dev | rm dev
 ```
 
+`mt preview` builds the desired system as a disposable guest image with software
+graphics and starts it with `yudae vm create <name> --from <image>`. It checks
+the candidate configuration, not real hardware, and leaves the guest running
+for inspection (`yudae vm screenshot/stop/destroy <name>`); `--dry-run` only
+prints the plan. User-manifest packages are not part of the system preview.
+
 `mt feature list --json` gives `key`, `title`, `description`, `type`, `values`,
 `default`, `value` (active), `wanted` (desired), `pending`, `requires`,
 `restart`, `blocked` and `overridden`. Features are system-wide: they edit the

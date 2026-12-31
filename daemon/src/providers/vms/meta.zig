@@ -2,6 +2,7 @@ const std = @import("std");
 const proc = @import("../../lib/sys/proc.zig");
 const json = @import("../../lib/text/json.zig");
 const exec = @import("../../lib/sys/exec.zig");
+const access = @import("access.zig");
 
 pub const Record = struct {
 	name: []const u8,
@@ -18,6 +19,8 @@ pub const Record = struct {
 	session_title: []const u8,
 	repo: []const u8 = "",
 	net: []const u8 = "open",
+	repo_share: bool = true,
+	shares: []const access.Share = &.{},
 	base: []const u8 = "",
 	dirty: bool = false,
 	packages: []const u8 = "",
@@ -88,13 +91,14 @@ pub fn encode(w: *std.Io.Writer, record: Record) !void {
 		.{ "session", record.session },
 		.{ "sessionTitle", record.session_title },
 		.{ "repo", record.repo },
-		.{ "net", record.net },
 		.{ "base", record.base },
 	};
 	for (fields) |f| {
 		try w.print(",\"{s}\":", .{f[0]});
 		try std.json.Stringify.encodeJsonString(f[1], .{}, w);
 	}
+	try w.writeByte(',');
+	try access.encode(w, .{ .net = record.net, .repo = record.repo_share, .shares = record.shares });
 	try w.print(",\"dirty\":{s},\"packages\":", .{if (record.dirty) "true" else "false"});
 	try std.json.Stringify.encodeJsonString(record.packages, .{}, w);
 	try w.print(",\"usedMs\":{d},\"destroyMs\":{d}}}", .{ record.used_ms, record.destroy_ms });
@@ -121,6 +125,8 @@ pub const Parsed = struct {
 	session_title: []const u8,
 	repo: []const u8,
 	net: []const u8,
+	repo_share: bool,
+	shares: []const access.Share,
 	cid: u32,
 	cores: u32,
 	mem_mb: u32,
@@ -128,11 +134,12 @@ pub const Parsed = struct {
 	destroy_ms: ?i64,
 };
 
-pub fn parse(value: json.Value) ?Parsed {
+pub fn parse(a: std.mem.Allocator, value: json.Value) ?Parsed {
 	const name = json.textAt(value, "name");
 	if (name.len == 0) return null;
 	const backend = json.textAt(value, "backend");
 	const sandbox = std.mem.eql(u8, backend, "sandbox");
+	const ac = access.parse(a, value) catch return null;
 	return .{
 		.name = name,
 		.pid = @intCast(json.integer(json.field(value, "pid"))),
@@ -144,7 +151,9 @@ pub fn parse(value: json.Value) ?Parsed {
 		.session = json.textAt(value, "session"),
 		.session_title = json.textAt(value, "sessionTitle"),
 		.repo = json.textAt(value, "repo"),
-		.net = if (json.textAt(value, "net").len > 0) json.textAt(value, "net") else "open",
+		.net = ac.net,
+		.repo_share = ac.repo,
+		.shares = ac.shares,
 		.cid = @intCast(@max(json.integer(json.field(value, "cid")), 3)),
 		.cores = @intCast(@max(json.integer(json.field(value, "cores")), @as(i64, if (sandbox) 0 else 1))),
 		.mem_mb = @intCast(@max(json.integer(json.field(value, "memMb")), @as(i64, if (sandbox) 0 else 512))),
@@ -171,16 +180,22 @@ test "a written record reads back the same" {
 		.session_title = "t",
 		.repo = "/w/tree",
 		.net = "github,nixos.org",
+		.repo_share = false,
+		.shares = &.{.{ .host = "/srv/work", .guest = "/workspace", .rw = true }},
 		.used_ms = 1234,
 		.destroy_ms = 500,
 	});
 
 	var parsed = try json.parse(std.testing.allocator, w.buffered());
 	defer parsed.deinit();
-	const got = parse(parsed.value).?;
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const got = parse(arena.allocator(), parsed.value).?;
 	try std.testing.expectEqualStrings("we\"ird", got.name);
 	try std.testing.expectEqualStrings("/w/tree", got.repo);
 	try std.testing.expectEqualStrings("github,nixos.org", got.net);
+	try std.testing.expect(!got.repo_share and got.shares.len == 1 and got.shares[0].rw);
+	try std.testing.expectEqualStrings("/workspace", got.shares[0].guest);
 	try std.testing.expectEqual(@as(u32, 7), got.cid);
 	try std.testing.expectEqual(@as(u32, 2048), got.mem_mb);
 	try std.testing.expectEqual(@as(i32, 42), got.pid);
@@ -193,11 +208,11 @@ test "a written record reads back the same" {
 test "a record without a name is rejected and sandbox sizes may be zero" {
 	var empty = try json.parse(std.testing.allocator, "{\"pid\":3}");
 	defer empty.deinit();
-	try std.testing.expect(parse(empty.value) == null);
+	try std.testing.expect(parse(std.testing.allocator, empty.value) == null);
 
 	var box = try json.parse(std.testing.allocator, "{\"name\":\"x\",\"backend\":\"sandbox\"}");
 	defer box.deinit();
-	const got = parse(box.value).?;
+	const got = parse(std.testing.allocator, box.value).?;
 	try std.testing.expectEqual(@as(u32, 0), got.cores);
 	try std.testing.expectEqual(@as(?i64, null), got.destroy_ms);
 	try std.testing.expectEqual(@as(?i64, null), got.used_ms);

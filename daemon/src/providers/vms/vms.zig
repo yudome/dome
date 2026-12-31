@@ -63,6 +63,9 @@ const Vm = struct {
 	shrunk: bool = false,
 	sandbox: bool = false,
 	net_policy: []const u8 = "open",
+	repo_share: bool = true,
+	shares: []access.Share = &.{},
+	share_procs: []Sidecar = &.{},
 	socket: []u8 = &.{},
 	init_pid: i32 = 0,
 	tier: Tier = .off,
@@ -97,6 +100,8 @@ const Vm = struct {
 		gl: bool = false,
 		sandbox: bool = false,
 		net_policy: []const u8 = "open",
+		repo_share: bool = true,
+		shares: []access.Share = &.{},
 		socket: []u8 = &.{},
 		destroy_ms: i64,
 	};
@@ -124,6 +129,8 @@ const Vm = struct {
 			.gl = spec.gl,
 			.sandbox = spec.sandbox,
 			.net_policy = net_policy,
+			.repo_share = spec.repo_share,
+			.shares = spec.shares,
 			.socket = spec.socket,
 			.created_ms = fmt.nowMs(io),
 			.used_ms = fmt.nowMs(io),
@@ -132,6 +139,16 @@ const Vm = struct {
 	}
 };
 
+
+fn copyShares(a: Allocator, list: []const access.Share) ![]access.Share {
+	const out = try a.alloc(access.Share, list.len);
+	for (out, list) |*dst, src| dst.* = .{
+		.host = try a.dupe(u8, src.host),
+		.guest = try a.dupe(u8, src.guest),
+		.rw = src.rw,
+	};
+	return out;
+}
 
 fn backendOf(vm: *const Vm) []const u8 {
 	return if (vm.sandbox) "sandbox" else "gl";
@@ -648,6 +665,19 @@ pub const Vms = struct {
 		return allocator.dupe(u8, try vmhost.report(self.io, arena.allocator()));
 	}
 
+	fn parseShares(self: *Vms, args: json.Value) ![]access.Share {
+		const specs = json.listAt(args, "shares");
+		if (specs.len == 0) return &.{};
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const runs = xdg.runsDir(self.io, a);
+		const guard: access.Guard = .{ .home = proc.home(self.io, a), .dirs = &.{runs} };
+		const out = try self.allocator.alloc(access.Share, specs.len);
+		for (specs, 0..) |item, i| out[i] = access.share(self.io, self.allocator, guard, json.text(item)) catch |err| return err;
+		return out;
+	}
+
 	fn createVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		self.op.lockUncancelable(self.io);
 		defer self.op.unlock(self.io);
@@ -711,6 +741,8 @@ pub const Vms = struct {
 		self.mutex.unlock(self.io);
 		const net_arg = json.textAt(args, "net");
 		const net = if (net_arg.len == 0) "open" else access.canonical(self.allocator, net_arg) catch return error.BadNet;
+		const shares = try self.parseShares(args);
+		const repo_share = json.field(args, "repoShare") == null or json.flag(args, "repoShare");
 
 		const vm = try self.allocator.create(Vm);
 		const dir = try self.runDir(name);
@@ -731,6 +763,8 @@ pub const Vms = struct {
 			.mem_mb = mem,
 			.gl = gl,
 			.net_policy = net,
+			.repo_share = repo_share,
+			.shares = shares,
 			.destroy_ms = destroyIdleOf(args),
 		});
 
@@ -847,6 +881,7 @@ pub const Vms = struct {
 		const script = try std.fs.path.join(self.allocator, &.{ proc.repo(self.io, self.allocator), "vm", "net" });
 		defer self.allocator.free(script);
 		if (std.mem.eql(u8, vm.net_policy, "off")) return;
+		if (!std.mem.eql(u8, vm.net_policy, "open") and vmhost.tool(self.io, self.allocator, .dnsmasq) == null) return error.DnsmasqMissing;
 		const argv: []const []const u8 = if (std.mem.eql(u8, vm.net_policy, "open")) &.{ "setsid", "bash", script, socket } else &.{ "setsid", "bash", script, socket, vm.net_policy };
 		try bootmod.launch(self.io, &vm.net, .{ .argv = argv, .socket = socket, .timeout_ms = 5000, .spawn_error = error.PasstFailed, .socket_error = error.PasstSocket });
 	}
@@ -854,7 +889,7 @@ pub const Vms = struct {
 
 	fn startWall(self: *Vms, vm: *Vm, wall_dir: []const u8) !bool {
 		if (wall_dir.len == 0) return false;
-		return self.startShare(vm, wall_dir, "wallpaper", &vm.wall);
+		return self.startShare(vm, wall_dir, "wallpaper", &vm.wall, true);
 	}
 
 	/// Shares the host's wallpaper state read-only, so the guest daemon shows the same still
@@ -863,10 +898,10 @@ pub const Vms = struct {
 		const dir = std.fmt.allocPrint(self.allocator, "{s}/yudae-state", .{proc.runtimeDir(self.io, self.allocator)}) catch return false;
 		defer self.allocator.free(dir);
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return false;
-		return self.startShare(vm, dir, "state", &vm.state);
+		return self.startShare(vm, dir, "state", &vm.state, true);
 	}
 
-	fn startShare(self: *Vms, vm: *Vm, dir: []const u8, name: []const u8, slot: *Sidecar) bool {
+	fn startShare(self: *Vms, vm: *Vm, dir: []const u8, name: []const u8, slot: *Sidecar, readonly: bool) bool {
 		const socket = std.fmt.allocPrint(self.allocator, "{s}/{s}.sock", .{ vm.dir, name }) catch return false;
 		defer self.allocator.free(socket);
 		std.Io.Dir.cwd().deleteFile(self.io, socket) catch {};
@@ -876,8 +911,30 @@ pub const Vms = struct {
 		defer self.allocator.free(dir_arg);
 		const virtiofsd = vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return false;
 		defer self.allocator.free(virtiofsd);
-		const argv = [_][]const u8{ virtiofsd, socket_arg, dir_arg, "--readonly", "--cache=never" };
-		bootmod.launch(self.io, slot, .{ .argv = &argv, .socket = socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket }) catch return false;
+		const uid_arg = if (readonly) "" else std.fmt.allocPrint(self.allocator, "--translate-uid=squash-guest:0:{d}:65536", .{std.os.linux.getuid()}) catch return false;
+		defer if (uid_arg.len > 0) self.allocator.free(uid_arg);
+		const gid_arg = if (readonly) "" else std.fmt.allocPrint(self.allocator, "--translate-gid=squash-guest:0:{d}:65536", .{std.os.linux.getgid()}) catch return false;
+		defer if (gid_arg.len > 0) self.allocator.free(gid_arg);
+		var argv: [8][]const u8 = undefined;
+		var n: usize = 0;
+		argv[n] = virtiofsd;
+		n += 1;
+		argv[n] = socket_arg;
+		n += 1;
+		argv[n] = dir_arg;
+		n += 1;
+		if (readonly) {
+			argv[n] = "--readonly";
+			n += 1;
+		} else {
+			argv[n] = uid_arg;
+			n += 1;
+			argv[n] = gid_arg;
+			n += 1;
+		}
+		argv[n] = "--cache=never";
+		n += 1;
+		bootmod.launch(self.io, slot, .{ .argv = argv[0..n], .socket = socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket }) catch return false;
 		return true;
 	}
 
@@ -903,23 +960,42 @@ pub const Vms = struct {
 		self.syncDesktop();
 		try std.Io.Dir.cwd().createDirPath(self.io, vm.dir);
 
-		const repo = proc.repo(self.io, self.allocator);
-		const vfs_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "virtiofsd.sock" });
-		const vfs_args = [_][]const u8{
-			vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return error.VirtiofsSpawnFailed,
-			try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{vfs_socket}),
-			try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{repo}),
-			"--readonly",
-			"--cache=never",
-		};
+		if (vm.shares.len > 0) {
+			var check_arena = std.heap.ArenaAllocator.init(self.allocator);
+			defer check_arena.deinit();
+			const ca = check_arena.allocator();
+			const runs = xdg.runsDir(self.io, ca);
+			const guard: access.Guard = .{ .home = proc.home(self.io, ca), .dirs = &.{runs} };
+			access.check(self.io, ca, guard, vm.shares) catch return error.ShareMoved;
+		}
 
-		try bootmod.launch(self.io, &vm.vfs, .{ .argv = &vfs_args, .socket = vfs_socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
+		const repo = proc.repo(self.io, self.allocator);
+		if (vm.repo_share) {
+			const vfs_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "virtiofsd.sock" });
+			const vfs_args = [_][]const u8{
+				vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return error.VirtiofsSpawnFailed,
+				try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{vfs_socket}),
+				try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{repo}),
+				"--readonly",
+				"--cache=never",
+			};
+			try bootmod.launch(self.io, &vm.vfs, .{ .argv = &vfs_args, .socket = vfs_socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
+		}
 
 		const wall_dir = self.wallpaperDir();
 		defer if (wall_dir.len > 0) self.allocator.free(wall_dir);
 		const share_wall = try self.startWall(vm, wall_dir);
 		const share_state = self.startState(vm);
 		try self.startNet(vm);
+		if (vm.shares.len > 0) {
+			const procs = try self.allocator.alloc(Sidecar, vm.shares.len);
+			vm.share_procs = procs;
+			for (vm.shares, procs, 0..) |share, *slot, i| {
+				const tag = try std.fmt.allocPrint(self.allocator, "share{d}", .{i});
+				defer self.allocator.free(tag);
+				if (!self.startShare(vm, share.host, tag, slot, !share.rw)) return error.ShareStartFailed;
+			}
+		}
 
 		var mode = bootmod.audioMode(qemu.Audio, self.io, self.allocator, qemu.binary());
 		const audio_index: u8 = @intCast(vm.cid % 8);
@@ -928,16 +1004,21 @@ pub const Vms = struct {
 		};
 		const boot = images.boot(self.io, self.allocator, vm.disk);
 		const virgl = vmhost.tool(self.io, self.allocator, .virgl) orelse "";
+		var cmdline = if (boot) |value| value.cmdline else "";
+		if (vm.shares.len > 0) {
+			if (boot == null) return error.ShareNeedsKernel;
+			cmdline = try access.cmdline(self.allocator, cmdline, vm.shares);
+		}
 		const argv = try qemu.args(self.allocator, .{
 			.kernel = if (boot) |value| value.kernel else "",
 			.initrd = if (boot) |value| value.initrd else "",
-			.cmdline = if (boot) |value| value.cmdline else "",
+			.cmdline = cmdline,
 			.audio = mode,
 			.audio_index = audio_index,
 			.name = vm.name,
 			.dir = vm.dir,
 			.disk = vm.disk,
-			.dotfiles = repo,
+			.dotfiles = if (vm.repo_share) repo else "",
 			.wallpaper_dir = if (share_wall) wall_dir else "",
 			.state = share_state,
 			.cores = vm.cores,
@@ -946,6 +1027,7 @@ pub const Vms = struct {
 			.gl = vm.gl,
 			.vulkan = virgl.len > 0,
 			.net = !std.mem.eql(u8, vm.net_policy, "off"),
+			.share_count = vm.shares.len,
 		});
 
 		const alsa_config = if (mode == .alsa) try std.fs.path.join(self.allocator, &.{ repo, "vm", "asound.conf" }) else "";
@@ -986,7 +1068,7 @@ pub const Vms = struct {
 				continue;
 			};
 
-			const record = meta.parse(parsed.value) orelse {
+			const record = meta.parse(arena.allocator(), parsed.value) orelse {
 				arena.deinit();
 				continue;
 			};
@@ -1047,6 +1129,8 @@ pub const Vms = struct {
 				.init_pid = if (is_sandbox and alive) init_pid else 0,
 				.gl = record.gl,
 				.net_policy = self.allocator.dupe(u8, record.net) catch "open",
+				.repo_share = record.repo_share,
+				.shares = copyShares(self.allocator, record.shares) catch &.{},
 				.tier = if (alive) .hot else .off,
 				.pid = if (alive) pid else 0,
 				.audio = .{ .group = true, .pid = blk: {
@@ -1111,6 +1195,8 @@ pub const Vms = struct {
 			.session_title = vm.session_title,
 			.repo = vm.repo,
 			.net = vm.net_policy,
+			.repo_share = vm.repo_share,
+			.shares = vm.shares,
 			.base = stamp.base orelse "",
 			.dirty = stamp.dirty,
 			.packages = stamp.packages orelse "",
@@ -1133,6 +1219,9 @@ pub const Vms = struct {
 		if (vm.pid > 0) kill(vm.pid);
 		vm.wall.stop(self.io);
 		vm.state.stop(self.io);
+		for (vm.share_procs) |*slot| slot.stop(self.io);
+		if (vm.share_procs.len > 0) self.allocator.free(vm.share_procs);
+		vm.share_procs = &.{};
 		vm.net.stop(self.io);
 
 		if (vm.qemu_child) |*child| {
@@ -1919,6 +2008,8 @@ pub const Vms = struct {
 		const mem = source.mem_mb;
 		const gl = source.gl;
 		const net = try self.allocator.dupe(u8, source.net_policy);
+		const repo_share = source.repo_share;
+		const shares = try copyShares(self.allocator, source.shares);
 		const source_disk = try self.allocator.dupe(u8, source.disk);
 		const cid = self.nextCidLocked();
 		self.mutex.unlock(self.io);
@@ -1940,6 +2031,8 @@ pub const Vms = struct {
 			.mem_mb = mem,
 			.gl = gl,
 			.net_policy = net,
+			.repo_share = repo_share,
+			.shares = shares,
 			.destroy_ms = idleDestroyDefault(),
 		});
 
