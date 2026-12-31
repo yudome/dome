@@ -73,10 +73,6 @@ pub fn applyAll(ctx: *const Ctx, args: []const []const u8) !void {
     if (ctx.system) {
         if (try system.staged(ctx)) |m| {
             const base = apply.load(ctx, try system.manifestPath(ctx)) catch mf.Manifest{};
-            if (try catalog.problemFor(ctx, m)) |why| {
-                ui.err("{s}", .{why});
-                return error.Failed;
-            }
             e = try mf.diff(ctx.arena, base, m);
         }
     }
@@ -128,24 +124,17 @@ fn preview(ctx: *const Ctx, scope: enum { user, system }, e: mf.Edit) !bool {
     const next = try e.apply(ctx.arena, wanted);
     const asked = try mf.diff(ctx.arena, wanted, next);
     const all = try mf.diff(ctx.arena, now, next);
-    inline for (.{ .{ "+", "add" }, .{ "-", "remove" } }) |side| {
-        for (std.enums.values(mf.Kind)) |k| {
-            for (@field(asked, side[1]).get(k)) |n| ui.plain("  {s} {s}  ({s}, {t})", .{ side[0], n, k: {
-                break :k switch (k) {
-                    .packages => "nixpkgs",
-                    .flatpaks => "flathub",
-                };
-            }, scope });
-            for (@field(all, side[1]).get(k)) |n| if (!mf.contains(@field(asked, side[1]).get(k), n)) ui.plain("  {s} {s}  (pending from before, {t})", .{ side[0], n, scope });
-        }
-    }
-    const Field = struct { set: []const mf.Feature, remove: []const mf.Feature };
-    const fields = [_]Field{ .{ .set = asked.add.features, .remove = asked.remove.features }, .{ .set = all.add.features, .remove = all.remove.features } };
-    for (fields, 0..) |f, idx| {
-        for (f.remove) |x| ui.plain("  - {s}  {s}  ({t})", .{ x.key, try mf.featureText(ctx.arena, x.value), scope });
-        for (f.set) |x| ui.plain("  + {s}  {s}  ({t}){s}", .{ x.key, try mf.featureText(ctx.arena, x.value), scope, if (idx == 1 and asked.add.features.len == 0) "  pending from before" else "" });
-    }
+    printEdit(asked, @tagName(scope), "");
+    printEdit(.{ .add = try mf.minus(ctx.arena, all.add, asked.add), .remove = try mf.minus(ctx.arena, all.remove, asked.remove) }, @tagName(scope), "pending from before, ");
     return !asked.isEmpty() or !all.isEmpty();
+}
+
+pub fn printEdit(e: mf.Edit, scope: []const u8, note: []const u8) void {
+    for ([_]struct { []const u8, mf.Manifest }{ .{ "-", e.remove }, .{ "+", e.add } }) |side| {
+        for (side[1].packages) |n| ui.plain("  {s} {s}  ({s}nixpkgs, {s})", .{ side[0], n, note, scope });
+        for (side[1].flatpaks) |n| ui.plain("  {s} {s}  ({s}flathub, {s})", .{ side[0], n, note, scope });
+        for (side[1].features) |f| ui.plain("  {s} {s}  {s}  ({s}{s})", .{ side[0], f.key, f.value.string(), note, scope });
+    }
 }
 
 pub fn userEdit(ctx: *const Ctx, e: mf.Edit) !void {
@@ -194,67 +183,48 @@ fn printDiff(ctx: *const Ctx, scope: []const u8, want: mf.Manifest, now: mf.Mani
     const d = try mf.diff(ctx.arena, now, want);
     if (d.isEmpty()) return false;
     if (ctx.json) {
-        writeJson(ctx, .{ .scope = scope, .add = d.add, .remove = d.remove }) catch {};
-        return true;
-    }
-    for (d.remove.packages) |n| ui.plain("  - {s}  (nixpkgs, {s})", .{ n, scope });
-    for (d.remove.flatpaks) |n| ui.plain("  - {s}  (flathub, {s})", .{ n, scope });
-    for (d.add.packages) |n| ui.plain("  + {s}  (nixpkgs, {s})", .{ n, scope });
-    for (d.add.flatpaks) |n| ui.plain("  + {s}  (flathub, {s})", .{ n, scope });
-    for (d.remove.features) |x| ui.plain("  - {s}  {s}  ({s})", .{ x.key, try mf.featureText(ctx.arena, x.value), scope });
-    for (d.add.features) |x| ui.plain("  + {s}  {s}  ({s})", .{ x.key, try mf.featureText(ctx.arena, x.value), scope });
+        try writeJson(ctx, .{ .scope = scope, .add = d.add, .remove = d.remove });
+    } else printEdit(d, scope, "");
     return true;
 }
 
 pub fn doctor(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len > 0) return bad("mt doctor takes no arguments", .{});
-    const CheckRow = struct { check: []const u8, ok: bool, detail: []const u8 };
-    var checks: std.ArrayList(CheckRow) = .empty;
     const cat = catalog.load(ctx) catch null;
-    try checks.append(ctx.arena, .{ .check = "catalog", .ok = cat != null, .detail = if (cat != null) "feature catalog present" else "no /etc/dome/malta/catalog.json; not a Dome NixOS system" });
-    var manifest_ok = true;
-    var manifest_detail: []const u8 = "manifests parse";
-    const sys_path = system.manifestPath(ctx) catch "";
-    if (sys_path.len > 0) {
-        _ = apply.load(ctx, sys_path) catch {
-            manifest_ok = false;
-            manifest_detail = "system manifest is invalid";
-        };
-    }
-    const user_target = apply.Target.user(ctx) catch null;
-    if (user_target) |t| _ = apply.load(ctx, t.manifest) catch {
-        manifest_ok = false;
-        manifest_detail = "user manifest is invalid";
+    const waiting: ?bool = isPending(ctx) catch null;
+    const flake = if (ctx.flakeDir()) |dir| files.exists(ctx, try ctx.path("{s}/flake.nix", .{dir})) else |_| false;
+    const checks = [_]Check{
+        .of("catalog", cat != null, "feature catalog present", "no /etc/dome/malta/catalog.json; not a Dome NixOS system"),
+        .of("manifest", waiting != null, "manifests parse", "a manifest is invalid"),
+        .of("flake", flake, "machine flake found", "machine flake is missing"),
+        .of("nixpkgs", files.exists(ctx, try ctx.path("{s}/nixpkgs", .{ctx.etc})), "pinned nixpkgs linked", "pinned nixpkgs is missing"),
+        .of("pending", waiting != true, "desired and active match", "desired manifest differs from active; run: mt diff"),
+        .of("nix", ctx.which("nix") != null, "nix is on PATH", "nix is not on PATH"),
     };
-    try checks.append(ctx.arena, .{ .check = "manifest", .ok = manifest_ok, .detail = manifest_detail });
-    const flake_ok = blk: {
-        const dir = ctx.flakeDir() catch break :blk false;
-        break :blk files.exists(ctx, try ctx.path("{s}/flake.nix", .{dir}));
-    };
-    try checks.append(ctx.arena, .{ .check = "flake", .ok = flake_ok, .detail = if (flake_ok) "machine flake found" else "machine flake is missing" });
-    const nix_ok = files.exists(ctx, try ctx.path("{s}/nixpkgs", .{ctx.etc}));
-    try checks.append(ctx.arena, .{ .check = "nixpkgs", .ok = nix_ok, .detail = if (nix_ok) "pinned nixpkgs linked" else "pinned nixpkgs is missing" });
-    var pending = false;
-    if (sys_path.len > 0) {
-        const want = apply.load(ctx, sys_path) catch mf.Manifest{};
-        const now = system.active(ctx) catch mf.Manifest{};
-        pending = !(try mf.diff(ctx.arena, now, want)).isEmpty();
-    }
-    if (user_target) |t| {
-        const want = apply.load(ctx, t.manifest) catch mf.Manifest{};
-        const now = t.active(ctx) catch mf.Manifest{};
-        pending = pending or !(try mf.diff(ctx.arena, now, want)).isEmpty();
-    }
-    try checks.append(ctx.arena, .{ .check = "pending", .ok = !pending, .detail = if (pending) "desired manifest differs from active; run: mt diff" else "desired and active match" });
-    const nix = ctx.which("nix") != null;
-    try checks.append(ctx.arena, .{ .check = "nix", .ok = nix, .detail = if (nix) "nix is on PATH" else "nix is not on PATH" });
-    if (ctx.json) return writeJson(ctx, checks.items);
+    if (ctx.json) return writeJson(ctx, checks);
     var all_ok = true;
-    for (checks.items) |item| {
-        if (!item.ok) all_ok = false;
-        ui.plain("  {s}  {s}: {s}", .{ if (item.ok) "ok" else "!!", item.check, item.detail });
+    for (checks) |c| {
+        all_ok = all_ok and c.ok;
+        ui.plain("  {s}  {s}: {s}", .{ if (c.ok) "ok" else "!!", c.check, c.detail });
     }
     if (!all_ok) return error.Failed;
+}
+
+const Check = struct {
+    check: []const u8,
+    ok: bool,
+    detail: []const u8,
+
+    fn of(name: []const u8, ok: bool, good: []const u8, wrong: []const u8) Check {
+        return .{ .check = name, .ok = ok, .detail = if (ok) good else wrong };
+    }
+};
+
+fn isPending(ctx: *const Ctx) !bool {
+    const t: apply.Target = try .user(ctx);
+    const user = try mf.diff(ctx.arena, try t.active(ctx), try apply.load(ctx, t.manifest));
+    const sys = try mf.diff(ctx.arena, try system.active(ctx), try apply.load(ctx, try system.manifestPath(ctx)));
+    return !user.isEmpty() or !sys.isEmpty();
 }
 
 pub fn classify(arg: []const u8) !struct { mf.Kind, []const u8 } {

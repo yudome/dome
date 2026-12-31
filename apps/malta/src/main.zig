@@ -17,21 +17,20 @@ const storage = @import("cli/storage.zig");
 const Command = enum { install, uninstall, search, update, list, info, tui, temp, config, apply, diff, preview, rollback, generations, addon, feature, doctor, storage, clean, optimize, repo, help, version, system_apply };
 
 const commands = std.StaticStringMap(Command).initComptime(.{
-    .{ "install", .install },     .{ "i", .install },               .{ "add", .install },
-    .{ "uninstall", .uninstall }, .{ "remove", .uninstall },        .{ "rm", .uninstall },
-    .{ "search", .search },       .{ "s", .search },                .{ "find", .search },
-    .{ "update", .update },       .{ "up", .update },               .{ "upgrade", .update },
-    .{ "list", .list },           .{ "ls", .list },                 .{ "info", .info },
-    .{ "show", .info },           .{ "tui", .tui },                 .{ "menu", .tui },
-    .{ "temp", .temp },           .{ "config", .config },           .{ "apply", .apply },
-    .{ "diff", .diff },           .{ "preview", .preview },         .{ "rollback", .rollback },
-    .{ "generations", .generations },
-    .{ "addon", .addon },         .{ "addons", .addon },            .{ "feature", .feature },
-    .{ "features", .feature },    .{ "doctor", .doctor },           .{ "storage", .storage },
-    .{ "clean", .clean },         .{ "optimize", .optimize },       .{ "repo", .repo },
-    .{ "repos", .repo },
-    .{ "help", .help },           .{ "--help", .help },             .{ "-h", .help },
-    .{ "version", .version },     .{ "--version", .version },       .{ "system-apply", .system_apply },
+    .{ "install", .install },         .{ "i", .install },                 .{ "add", .install },
+    .{ "uninstall", .uninstall },     .{ "remove", .uninstall },          .{ "rm", .uninstall },
+    .{ "search", .search },           .{ "s", .search },                  .{ "find", .search },
+    .{ "update", .update },           .{ "up", .update },                 .{ "upgrade", .update },
+    .{ "list", .list },               .{ "ls", .list },                   .{ "info", .info },
+    .{ "show", .info },               .{ "tui", .tui },                   .{ "menu", .tui },
+    .{ "temp", .temp },               .{ "config", .config },             .{ "apply", .apply },
+    .{ "diff", .diff },               .{ "preview", .preview },           .{ "rollback", .rollback },
+    .{ "generations", .generations }, .{ "addon", .addon },               .{ "addons", .addon },
+    .{ "feature", .feature },         .{ "features", .feature },          .{ "doctor", .doctor },
+    .{ "storage", .storage },         .{ "clean", .clean },               .{ "optimize", .optimize },
+    .{ "repo", .repo },               .{ "repos", .repo },                .{ "help", .help },
+    .{ "--help", .help },             .{ "-h", .help },                   .{ "version", .version },
+    .{ "--version", .version },       .{ "system-apply", .system_apply },
 });
 
 const help_text =
@@ -74,8 +73,7 @@ const Flag = enum { yes, dry_run, stage, polkit, verbose, quiet, json, system };
 
 const flags = std.StaticStringMap(Flag).initComptime(.{
     .{ "-y", .yes },            .{ "--yes", .yes }, .{ "--dry-run", .dry_run }, .{ "--stage", .stage }, .{ "--polkit", .polkit }, .{ "-v", .verbose },
-    .{ "--verbose", .verbose }, .{ "-q", .quiet },  .{ "--quiet", .quiet },     .{ "--json", .json },
-    .{ "--system", .system },
+    .{ "--verbose", .verbose }, .{ "-q", .quiet },  .{ "--quiet", .quiet },     .{ "--json", .json },   .{ "--system", .system },
 });
 
 pub fn main(init: std.process.Init) !u8 {
@@ -161,6 +159,7 @@ fn fail(e: anyerror) u8 {
 test {
     _ = @import("core/manifest.zig");
     _ = @import("core/apply.zig");
+    _ = @import("core/catalog.zig");
     _ = @import("core/index.zig");
     _ = system;
     _ = packages;

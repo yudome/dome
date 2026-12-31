@@ -70,11 +70,23 @@ and accepts no command, path or flag. It builds a copy of the flake without
 committed. A flake with inputs relative to its own folder (`path:../x`) doesn't.
 Track `malta.json` if you also run `nixos-rebuild` yourself.
 
-Rollback takes the manifest back with the profile. It doesn't touch
-`flake.lock`, so after rolling back an update the next system change uses the
-newer nixpkgs again. Flathub apps aren't in Nix generations: rolling back
+Rollback takes the manifest back with the profile, and on the system scope
+`flake.lock` too, when that generation carries one. Flathub apps aren't in Nix generations: rolling back
 changes which apps are wanted, not their version or their data. Unfree packages
 in the user scope need `NIXPKGS_ALLOW_UNFREE=1`.
+
+## Features and preview
+
+`mt preview` builds the desired system as a disposable guest image with software
+graphics and starts it with `yudae vm create <name> --from <image>`. It checks
+the candidate configuration, not real hardware or your user packages, and
+leaves the guest running until `yudae vm destroy <name>`.
+
+`mt feature list --json` gives `key`, `title`, `description`, `type`, `values`,
+`default`, `value` (active), `wanted` (desired), `pending`, `requires`,
+`restart`, `blocked` and `overridden`. Features are system-wide: they edit the
+machine manifest. A manual Nix setting in the machine configuration wins over
+the manifest and shows as `overridden` instead of being overwritten.
 
 ## Temporary environments
 
@@ -84,18 +96,6 @@ mt temp run dev node app.js  # same folder, exact exit code
 mt temp shell dev
 mt temp list | env dev | rm dev
 ```
-
-`mt preview` builds the desired system as a disposable guest image with software
-graphics and starts it with `yudae vm create <name> --from <image>`. It checks
-the candidate configuration, not real hardware, and leaves the guest running
-for inspection (`yudae vm screenshot/stop/destroy <name>`); `--dry-run` only
-prints the plan. User-manifest packages are not part of the system preview.
-
-`mt feature list --json` gives `key`, `title`, `description`, `type`, `values`,
-`default`, `value` (active), `wanted` (desired), `pending`, `requires`,
-`restart`, `blocked` and `overridden`. Features are system-wide: they edit the
-machine manifest. A manual Nix setting in the machine configuration wins over
-the manifest and shows as `overridden` instead of being overwritten.
 
 Each one is a manifest and a Nix profile under `~/.local/state/malta/temp/NAME`.
 It goes away after 24 hours without use (`MALTA_TEMP_TTL_HOURS`, 0 turns that

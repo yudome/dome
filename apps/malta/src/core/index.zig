@@ -144,11 +144,6 @@ fn pinFile(ctx: *const Ctx, kind: []const u8, pin: []const u8) ![]const u8 {
     return ctx.path("{s}/{s}-{s}.tsv", .{ ctx.cache_dir, kind, std.fs.path.basename(pin) });
 }
 
-pub fn accepted(ctx: *const Ctx) ![]const []const u8 {
-    const text = try files.read(ctx, try ctx.path("{s}/unfree.json", .{ctx.etc})) orelse return &.{};
-    return std.json.parseFromSliceLeaky([]const []const u8, ctx.arena, text, .{});
-}
-
 pub fn cached(ctx: *const Ctx) !Index {
     const pin = files.real(ctx, try ctx.path("{s}/nixpkgs", .{ctx.etc})) orelse return .{};
     return .{

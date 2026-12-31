@@ -64,13 +64,12 @@ fn reset() !void {
     try write("etc/env.nix", "");
     try write("etc/index.nix", "");
     try write("etc/options.nix", "");
-    try write("etc/unfree.json", "[]");
     try write("etc/catalog.json",
         \\{"version":1,"edition":"dome","features":[
         \\{"key":"desktop","title":"Desktop","description":"graphical session","type":"bool","values":[],"default":true,"value":true,"requires":[],"restart":"reboot","blocked":null,"chosen":false},
         \\{"key":"features.gaming","title":"Gaming","description":"games","type":"bool","values":[],"default":false,"value":false,"requires":["desktop"],"restart":"none","blocked":null,"chosen":false},
         \\{"key":"features.gaming.steam","title":"Steam","description":"store","type":"bool","values":[],"default":false,"value":false,"requires":["features.gaming"],"restart":"none","blocked":null,"chosen":false},
-        \\{"key":"performance.kernel","title":"Kernel","description":"kernel","type":"choice","values":["cachyos","stock"],"default":"cachyos","value":"cachyos","requires":[],"restart":"reboot","blocked":null,"chosen":false}
+        \\{"key":"performance.kernel","title":"Kernel","description":"kernel","type":"choice","values":["zen","stock"],"default":"zen","value":"zen","requires":[],"restart":"reboot","blocked":null,"chosen":false}
         \\]}
     );
     try write("etc/flake", path("machine"));
@@ -292,14 +291,14 @@ fn featuresAndStage() !void {
     try write("calls", "");
     check(m(&.{ "--stage", "install", "tree" }).code == 0 and has(user, "tree") and !exists(active), "stage writes the desired manifest only", .{});
     check(get("calls").len == 0, "staging builds nothing: {s}", .{get("calls")});
-    const d = m(&.{ "diff" });
+    const d = m(&.{"diff"});
     check(find(u8, d.err, "tree") != null, "diff shows the staged package: {s}{s}", .{ d.out, d.err });
-    check(find(u8, m(&.{ "list" }).out, "pending") != null, "list marks it pending", .{});
+    check(find(u8, m(&.{"list"}).out, "pending") != null, "list marks it pending", .{});
     check(m(&.{ "-y", "apply" }).code == 0 and has(active, "tree"), "apply builds the staged manifest", .{});
-    check(m(&.{ "doctor" }).code == 0 or m(&.{ "doctor" }).code == 1, "doctor answers", .{});
+    check(m(&.{"doctor"}).code == 0 or m(&.{"doctor"}).code == 1, "doctor answers", .{});
     const pv = m(&.{ "preview", "--dry-run" });
     check(pv.code == 0 and find(u8, pv.err, "would build") != null, "preview dry run plans without building: {s}{s}", .{ pv.out, pv.err });
-    check(m(&.{ "preview", "extra" }).code == 2, "preview takes no arguments besides --keep", .{});
+    check(m(&.{ "preview", "extra" }).code == 2, "preview takes no arguments", .{});
     const before_sys = get(sys);
     const stg = m(&.{ "--stage", "feature", "set", "features.gaming=true" });
     check(stg.code == 0 and eql(u8, before_sys, get(sys)) and has("STATE/malta/stage.json", "\"features.gaming\": true"), "staging a system feature writes no system file: {s}{s}", .{ stg.out, stg.err });
@@ -350,9 +349,9 @@ fn misc() !void {
     const repo = m(&.{ "repo", "add", "x" });
     check(repo.code == 2 and find(u8, repo.err, "is gone") != null, "mt repo explains itself", .{});
     check(m(&.{"nonsense"}).code == 2 and m(&.{"help"}).code == 0, "unknown commands and help", .{});
-    const st = m(&.{"storage", "--json"});
+    const st = m(&.{ "storage", "--json" });
     check(st.code == 0 and find(u8, st.out, "generations") != null, "storage reports the breakdown: {s}{s}", .{ st.out, st.err });
-    check(m(&.{"optimize", "--dry-run"}).code == 0 and m(&.{"clean", "--vms", "--dry-run"}).code == 0, "optimize and vms cleanup have a dry run", .{});
+    check(m(&.{ "optimize", "--dry-run" }).code == 0 and m(&.{ "clean", "--vms", "--dry-run" }).code == 0, "optimize and vms cleanup have a dry run", .{});
     try Io.Dir.cwd().deleteTree(io, path("etc"));
     check(m(&.{ "-y", "install", "hello" }).code == 1, "without the Dome module it says so", .{});
 }

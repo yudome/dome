@@ -98,15 +98,13 @@ pub fn rollback(ctx: *const Ctx, t: Target) !void {
     try files.write(ctx, t.manifest, try mf.format(ctx.arena, try t.active(ctx)));
 }
 
-pub const FeatureRow = struct { key: []const u8, value: []const u8 };
-
 pub const Generation = struct {
     generation: u32,
     date: []const u8,
     current: bool,
     packages: []const []const u8,
     flatpaks: []const []const u8,
-    features: []const FeatureRow,
+    features: []const mf.Feature,
 };
 
 pub fn generations(ctx: *const Ctx, profile: []const u8, manifest_in: []const u8) ![]Generation {
@@ -120,15 +118,13 @@ pub fn generations(ctx: *const Ctx, profile: []const u8, manifest_in: []const u8
         const n = number(std.fs.path.basename(profile), entry.name) orelse continue;
         const st = try dir.statFile(ctx.io, entry.name, .{ .follow_symlinks = false });
         const m = load(ctx, try ctx.path("{s}/{s}/{s}", .{ parent, entry.name, manifest_in })) catch mf.Manifest{};
-        var rows: std.ArrayList(FeatureRow) = .empty;
-        for (m.features) |f| try rows.append(ctx.arena, .{ .key = f.key, .value = try mf.featureText(ctx.arena, f.value) });
         try out.append(ctx.arena, .{
             .generation = n,
             .date = try day(ctx, st.mtime.toSeconds()),
             .current = std.mem.eql(u8, std.fs.path.basename(now), entry.name),
             .packages = m.packages,
             .flatpaks = m.flatpaks,
-            .features = rows.items,
+            .features = m.features,
         });
     }
     std.mem.sort(Generation, out.items, {}, struct {
@@ -137,6 +133,11 @@ pub fn generations(ctx: *const Ctx, profile: []const u8, manifest_in: []const u8
         }
     }.lt);
     return out.items;
+}
+
+pub fn step(gens: []const Generation) ?struct { from: Generation, to: Generation } {
+    for (gens, 0..) |g, i| if (g.current and i > 0) return .{ .from = g, .to = gens[i - 1] };
+    return null;
 }
 
 fn number(base: []const u8, name: []const u8) ?u32 {

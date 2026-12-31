@@ -8,7 +8,8 @@ const catalog = @import("catalog.zig");
 const ui = @import("../ui/mod.zig");
 
 pub const stale: u8 = 75;
-pub const in_generation = "etc/dome/malta";
+const in_generation = "etc/dome/malta";
+pub const active_in_generation = in_generation ++ "/active.json";
 
 const Action = enum { apply, update, rollback };
 
@@ -104,12 +105,7 @@ pub fn serve(ctx: *Ctx) !u8 {
         .apply => blk: {
             const now = if (pair.manifest) |body| apply.parse(ctx, try manifestPath(ctx), body) catch return error.Failed else mf.Manifest{};
             if (!now.eql(req.base)) return stale;
-            if (try catalog.load(ctx)) |cat| {
-                if (try catalog.problem(ctx.arena, cat, req.candidate)) |why| {
-                    ui.err("{s}; nothing changed", .{why});
-                    return error.Failed;
-                }
-            }
+            try catalog.validate(ctx, req.candidate);
             break :blk switchTo(ctx, dir, pair, try mf.format(ctx.arena, req.candidate));
         },
         .update => switchTo(ctx, dir, pair, null),
@@ -142,8 +138,6 @@ fn parseRequest(arena: std.mem.Allocator, text: []const u8) !Request {
         } else return error.BadRequest;
     }
     if (got != 1) return error.BadRequest;
-    try mf.check(req.base);
-    try mf.check(req.candidate);
     return req;
 }
 
@@ -219,27 +213,13 @@ fn needLock(ctx: *const Ctx, copy: []const u8) !void {
     try ctx.must(try ctx.nix(&.{ "flake", "lock", try ctx.path("path:{s}", .{copy}) }), .{});
 }
 
-fn previous(gens: []const apply.Generation) ?apply.Generation {
-    var from: ?apply.Generation = null;
-    var to: ?apply.Generation = null;
-    for (gens) |g| {
-        if (g.current) {
-            from = g;
-            break;
-        }
-        to = g;
-    }
-    if (from == null or to == null) return null;
-    return to;
-}
-
 fn rollback(ctx: *const Ctx, dir: []const u8, old: Pair) !u8 {
-    const gens = try apply.generations(ctx, ctx.system_profile, in_generation ++ "/active.json");
-    const move = previous(gens) orelse {
+    const gens = try apply.generations(ctx, ctx.system_profile, active_in_generation);
+    const to = (apply.step(gens) orelse {
         ui.err("there is no older system generation to go back to", .{});
         return error.Failed;
-    };
-    const from = try ctx.path("{s}-{d}-link/{s}", .{ ctx.system_profile, move.generation, in_generation });
+    }).to.generation;
+    const from = try ctx.path("{s}-{d}-link/{s}", .{ ctx.system_profile, to, in_generation });
     var new = old;
     const active_path = try ctx.path("{s}/active.json", .{from});
     if (files.exists(ctx, active_path)) {
@@ -252,8 +232,8 @@ fn rollback(ctx: *const Ctx, dir: []const u8, old: Pair) !u8 {
     try Pair.replace(ctx, dir, old, new);
     if (try ctx.run(&.{ "nixos-rebuild", "switch", "--rollback" }, .{ .cwd = .{ .path = "/" } }) == 0) return 0;
     const now = files.link(ctx, ctx.system_profile) orelse "";
-    if (std.mem.endsWith(u8, now, try ctx.path("-{d}-link", .{move.generation}))) {
-        ui.err("generation {d} is selected with its malta.json and flake.lock, but it didn't start cleanly; see the output above", .{move.generation});
+    if (std.mem.endsWith(u8, now, try ctx.path("-{d}-link", .{to}))) {
+        ui.err("generation {d} is selected with its malta.json and flake.lock, but it didn't start cleanly; see the output above", .{to});
         return error.Failed;
     }
     try Pair.replace(ctx, dir, new, old);

@@ -132,7 +132,7 @@ pub fn search(ctx: *const Ctx, args: []const []const u8) !void {
         for (list_items) |it| if (it.on) {
             if (std.mem.eql(u8, it.tag, "feature")) try switches.append(ctx.arena, it.label) else if (!std.mem.eql(u8, it.tag, "option")) try names.append(ctx.arena, try ctx.path("{s}/{s}", .{ it.tag, it.label }));
         };
-        if (switches.items.len > 0) try featurecli.change(ctx, switches.items, true);
+        if (switches.items.len > 0) try featurecli.change(ctx, switches.items, .on, "");
         if (names.items.len > 0) return packages.install(ctx, names.items);
         return;
     }
@@ -171,7 +171,7 @@ pub fn find(ctx: *const Ctx, idx: index.Index, terms: []const []const u8, only: 
         .installed = switch (h.source) {
             .flathub => mf.contains(ours.flatpaks, h.name),
             .nixpkgs => mf.contains(mine.packages, h.name) or mf.contains(ours.packages, h.name),
-            .feature => if (cat) |c| if (c.find(h.name)) |e| c.effective(e, ours).?.enabled() else false else false,
+            .feature => if (cat) |c| c.enabled(h.name, ours) else false,
             .option => false,
         },
     };
@@ -302,12 +302,14 @@ pub fn config(ctx: *const Ctx, args: []const []const u8) !void {
     try out.flush();
 }
 
+fn history(ctx: *const Ctx) ![]apply.Generation {
+    if (ctx.system) return apply.generations(ctx, ctx.system_profile, system.active_in_generation);
+    return apply.generations(ctx, (try apply.Target.user(ctx)).profile, "share/malta/manifest.json");
+}
+
 pub fn generations(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len > 0) return bad("use: mt generations [--system] [--json]", .{});
-    const all = if (ctx.system)
-        try apply.generations(ctx, ctx.system_profile, "etc/dome/malta/active.json")
-    else
-        try apply.generations(ctx, (try apply.Target.user(ctx)).profile, "share/malta/manifest.json");
+    const all = try history(ctx);
     if (ctx.json) return writeJson(ctx, all);
     if (all.len == 0) return ui.info("no generations yet", .{});
     var out: Out = .init(ctx);
@@ -316,7 +318,7 @@ pub fn generations(ctx: *const Ctx, args: []const []const u8) !void {
         try out.styled(.bold, try ctx.path("{d}", .{g.generation}), 5);
         try out.print("{s}", .{g.date});
         for ([_][]const []const u8{ g.packages, g.flatpaks }) |names| for (names) |n| try out.print("  {s}", .{n});
-        for (g.features) |f| try out.print("  {s}={s}", .{ f.key, f.value });
+        for (g.features) |f| try out.print("  {s}={s}", .{ f.key, f.value.string() });
         try out.print("\n", .{});
     }
     try out.flush();
@@ -324,45 +326,19 @@ pub fn generations(ctx: *const Ctx, args: []const []const u8) !void {
 
 pub fn rollback(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len > 0) return bad("use: mt rollback [--system]; it goes back one generation", .{});
-    const t: apply.Target = try .user(ctx);
-    const profile = if (ctx.system) ctx.system_profile else t.profile;
-    const all = try apply.generations(ctx, profile, if (ctx.system) "etc/dome/malta/active.json" else "share/malta/manifest.json");
-    var to: ?apply.Generation = null;
-    var from: ?apply.Generation = null;
-    for (all) |g| if (g.current) {
-        from = g;
-        break;
-    } else {
-        to = g;
-    };
-    if (from == null or to == null) {
-        ui.err("there is no older {s} generation to go back to", .{if (ctx.system) "system" else "user"});
+    const scope = if (ctx.system) "system" else "user";
+    const move = apply.step(try history(ctx)) orelse {
+        ui.err("there is no older {s} generation to go back to", .{scope});
         return error.Failed;
-    }
-    const d = try mf.diff(ctx.arena, asManifest(from.?), asManifest(to.?));
-    ui.info("going back from generation {d} to {d} ({s})", .{ from.?.generation, to.?.generation, to.?.date });
-    for (std.enums.values(mf.Kind)) |k| {
-        for (d.add.get(k)) |n| ui.plain("  + {s}", .{n});
-        for (d.remove.get(k)) |n| ui.plain("  - {s}", .{n});
-    }
-    for (d.remove.features) |f| ui.plain("  - {s}  {s}", .{ f.key, try mf.featureText(ctx.arena, f.value) });
-    for (d.add.features) |f| ui.plain("  + {s}  {s}", .{ f.key, try mf.featureText(ctx.arena, f.value) });
+    };
+    ui.info("going back from generation {d} to {d} ({s})", .{ move.from.generation, move.to.generation, move.to.date });
+    packages.printEdit(try mf.diff(ctx.arena, asManifest(move.from), asManifest(move.to)), scope, "");
     if (ctx.dry_run) return ui.info("dry run, nothing changed", .{});
     if (!ctx.confirm("Go back?", .{})) return;
-    if (ctx.system) try system.ask(ctx, .rollback) else try apply.rollback(ctx, t);
-    ui.success("back on generation {d}", .{to.?.generation});
+    if (ctx.system) try system.ask(ctx, .rollback) else try apply.rollback(ctx, try .user(ctx));
+    ui.success("back on generation {d}", .{move.to.generation});
 }
 
 fn asManifest(g: apply.Generation) mf.Manifest {
-    var features: std.ArrayList(mf.Feature) = .empty;
-    for (g.features) |row| {
-        const value: mf.FeatureValue = if (std.mem.eql(u8, row.value, "true"))
-            .{ .flag = true }
-        else if (std.mem.eql(u8, row.value, "false"))
-            .{ .flag = false }
-        else
-            .{ .text = row.value };
-        features.append(std.heap.page_allocator, .{ .key = row.key, .value = value }) catch {};
-    }
-    return .{ .packages = g.packages, .flatpaks = g.flatpaks, .features = features.items };
+    return .{ .packages = g.packages, .flatpaks = g.flatpaks, .features = g.features };
 }

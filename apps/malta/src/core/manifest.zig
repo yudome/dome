@@ -24,6 +24,31 @@ pub const FeatureValue = union(enum) {
             .text => |x| x.len > 0 and !std.mem.eql(u8, x, "off") and !std.mem.eql(u8, x, "none"),
         };
     }
+
+    pub fn string(self: FeatureValue) []const u8 {
+        return switch (self) {
+            .flag => |x| if (x) "true" else "false",
+            .text => |x| x,
+        };
+    }
+
+    pub fn jsonStringify(self: FeatureValue, jw: anytype) !void {
+        switch (self) {
+            inline else => |x| try jw.write(x),
+        }
+    }
+
+    pub fn jsonParse(arena: Allocator, source: anytype, options: std.json.ParseOptions) !FeatureValue {
+        return fromJson(try std.json.innerParse(std.json.Value, arena, source, options)) orelse error.UnexpectedToken;
+    }
+
+    fn fromJson(value: std.json.Value) ?FeatureValue {
+        return switch (value) {
+            .bool => |x| .{ .flag = x },
+            .string => |x| .{ .text = x },
+            else => null,
+        };
+    }
 };
 
 pub const Feature = struct {
@@ -60,10 +85,7 @@ pub const Manifest = struct {
         try jw.beginObject();
         for (self.features) |f| {
             try jw.objectField(f.key);
-            switch (f.value) {
-                .flag => |b| try jw.write(b),
-                .text => |text| try jw.write(text),
-            }
+            try jw.write(f.value);
         }
         try jw.endObject();
         try jw.endObject();
@@ -100,47 +122,32 @@ pub fn fromValue(arena: Allocator, root: std.json.Value) Error!Manifest {
         .object => |o| o,
         else => return error.BadManifest,
     };
-    var out: Manifest = .{};
-    const version_value = obj.get("version") orelse return error.BadManifest;
-    const version_number = switch (version_value) {
+    const number = switch (obj.get("version") orelse return error.BadManifest) {
         .integer => |n| n,
         else => return error.BadManifest,
     };
-    if (version_number < 0) return error.BadManifest;
-    out.version = @intCast(version_number);
-    if (out.version > version) return error.NewerManifest;
+    if (number > version) return error.NewerManifest;
+    if (number != version) return error.BadManifest;
+    var out: Manifest = .{};
     var it = obj.iterator();
     while (it.next()) |entry| {
         const key = entry.key_ptr.*;
         const value = entry.value_ptr.*;
-        if (std.mem.eql(u8, key, "version")) continue else if (std.mem.eql(u8, key, "packages")) {
-            out.packages = try strings(arena, value, null);
+        if (std.mem.eql(u8, key, "version")) continue;
+        if (std.mem.eql(u8, key, "packages")) {
+            out.packages = try strings(arena, value);
         } else if (std.mem.eql(u8, key, "flatpaks")) {
-            out.flatpaks = try strings(arena, value, null);
+            out.flatpaks = try strings(arena, value);
         } else if (std.mem.eql(u8, key, "features")) {
             out.features = try features(arena, value);
         } else return error.BadManifest;
     }
-    if (out.version != version) return error.BadManifest;
-    try check(out);
+    if (!sound(out)) return error.BadManifest;
     return out;
 }
 
-fn strings(arena: Allocator, value: std.json.Value, check_kind: ?Kind) Error![]const []const u8 {
-    const list = switch (value) {
-        .array => |a| a.items,
-        else => return error.BadManifest,
-    };
-    const out = try arena.alloc([]const u8, list.len);
-    for (list, out) |item, *dest| {
-        const s = switch (item) {
-            .string => |s| s,
-            else => return error.BadManifest,
-        };
-        if (check_kind) |k| if (!valid(k, s)) return error.BadManifest;
-        dest.* = s;
-    }
-    return out;
+fn strings(arena: Allocator, value: std.json.Value) Error![]const []const u8 {
+    return std.json.parseFromValueLeaky([]const []const u8, arena, value, .{}) catch |e| return only(e);
 }
 
 fn features(arena: Allocator, value: std.json.Value) Error![]const Feature {
@@ -148,23 +155,10 @@ fn features(arena: Allocator, value: std.json.Value) Error![]const Feature {
         .object => |o| o,
         else => return error.BadManifest,
     };
-    var list: std.ArrayList(Feature) = .empty;
-    var it = map.iterator();
-    while (it.next()) |entry| {
-        const key = entry.key_ptr.*;
-        if (!validFeatureKey(key)) return error.BadManifest;
-        const fv: FeatureValue = switch (entry.value_ptr.*) {
-            .bool => |b| .{ .flag = b },
-            .string => |s| blk: {
-                if (!validFeatureText(s)) return error.BadManifest;
-                break :blk .{ .text = s };
-            },
-            else => return error.BadManifest,
-        };
-        try list.append(arena, .{ .key = key, .value = fv });
-    }
-    sort(list.items);
-    return list.items;
+    const list = try arena.alloc(Feature, map.count());
+    for (map.keys(), map.values(), list) |key, v, *f| f.* = .{ .key = key, .value = FeatureValue.fromJson(v) orelse return error.BadManifest };
+    sort(list);
+    return list;
 }
 
 fn sort(list: []Feature) void {
@@ -179,17 +173,10 @@ fn only(e: anyerror) Error {
     return if (e == error.OutOfMemory) error.OutOfMemory else error.BadManifest;
 }
 
-pub fn check(m: Manifest) error{ NewerManifest, BadManifest }!void {
-    if (m.version > version) return error.NewerManifest;
-    if (m.version != version) return error.BadManifest;
-    for (std.enums.values(Kind)) |k| for (m.get(k)) |n| if (!valid(k, n)) return error.BadManifest;
-    for (m.features) |f| {
-        if (!validFeatureKey(f.key)) return error.BadManifest;
-        switch (f.value) {
-            .flag => {},
-            .text => |s| if (!validFeatureText(s)) return error.BadManifest,
-        }
-    }
+fn sound(m: Manifest) bool {
+    for (std.enums.values(Kind)) |k| for (m.get(k)) |n| if (!valid(k, n)) return false;
+    for (m.features) |f| if (!validFeatureKey(f.key) or f.value == .text and !validFeatureText(f.value.text)) return false;
+    return true;
 }
 
 pub fn valid(kind: Kind, name: []const u8) bool {
@@ -248,18 +235,11 @@ pub fn format(arena: Allocator, m: Manifest) ![]const u8 {
     try w.writeAll(",\n  \"flatpaks\": ");
     try writeList(w, m.flatpaks);
     try w.writeAll(",\n  \"features\": ");
-    if (m.features.len == 0) {
-        try w.writeAll("{}");
-    } else {
-        try w.writeAll("{\n");
+    if (m.features.len == 0) try w.writeAll("{}") else {
         for (m.features, 0..) |f, i| {
-            try w.writeAll("    ");
-            try std.json.Stringify.encodeJsonString(f.key, .{}, w);
-            try w.writeAll(": ");
-            try writeValue(w, f.value);
-            try w.print("{s}\n", .{if (i + 1 < m.features.len) "," else ""});
+            try w.print("{s}\n    {f}: {f}", .{ if (i == 0) "{" else ",", std.json.fmt(f.key, .{}), std.json.fmt(f.value, .{}) });
         }
-        try w.writeAll("  }");
+        try w.writeAll("\n  }");
     }
     try w.writeAll("\n}\n");
     return out.written();
@@ -274,20 +254,6 @@ fn writeList(w: *Io.Writer, list: []const []const u8) !void {
     try w.writeByte(']');
 }
 
-fn writeValue(w: *Io.Writer, value: FeatureValue) !void {
-    switch (value) {
-        .flag => |b| try w.writeAll(if (b) "true" else "false"),
-        .text => |s| try std.json.Stringify.encodeJsonString(s, .{}, w),
-    }
-}
-
-pub fn featureText(arena: Allocator, value: FeatureValue) ![]const u8 {
-    return switch (value) {
-        .flag => |b| if (b) "true" else "false",
-        .text => |s| try std.fmt.allocPrint(arena, "{s}", .{s}),
-    };
-}
-
 pub fn contains(list: []const []const u8, name: []const u8) bool {
     for (list) |n| if (std.mem.eql(u8, n, name)) return true;
     return false;
@@ -296,11 +262,9 @@ pub fn contains(list: []const []const u8, name: []const u8) bool {
 pub const Edit = struct {
     add: Manifest = .{},
     remove: Manifest = .{},
-    set: []const Feature = &.{},
-    unset: []const []const u8 = &.{},
 
     pub fn isEmpty(self: Edit) bool {
-        return self.add.isEmpty() and self.remove.isEmpty() and self.set.len == 0 and self.unset.len == 0;
+        return self.add.isEmpty() and self.remove.isEmpty();
     }
 
     pub fn apply(self: Edit, arena: Allocator, m: Manifest) !Manifest {
@@ -320,69 +284,29 @@ pub const Edit = struct {
 
     fn features(self: Edit, arena: Allocator, m: Manifest) ![]const Feature {
         var out: std.ArrayList(Feature) = .empty;
-        for (m.features) |f| {
-            if (self.find(f.key)) |next| {
-                try out.append(arena, next);
-                continue;
-            }
-            if (self.gone(f.key)) continue;
-            try out.append(arena, f);
-        }
-        for (self.set) |f| if (m.feature(f.key) == null) try out.append(arena, f);
-        for (self.add.features) |f| if (m.feature(f.key) == null) {
-            var known = false;
-            for (self.set) |x| if (std.mem.eql(u8, x.key, f.key)) {
-                known = true;
-            };
-            for (out.items) |x| if (std.mem.eql(u8, x.key, f.key)) {
-                known = true;
-            };
-            if (!known) try out.append(arena, f);
-        };
+        for (m.features) |f| if (self.add.feature(f.key) == null and self.remove.feature(f.key) == null) try out.append(arena, f);
+        try out.appendSlice(arena, self.add.features);
         sort(out.items);
         return out.items;
-    }
-
-    fn find(self: Edit, key: []const u8) ?Feature {
-        for (self.set) |f| if (std.mem.eql(u8, f.key, key)) return f;
-        for (self.add.features) |f| if (std.mem.eql(u8, f.key, key)) return f;
-        return null;
-    }
-
-    fn gone(self: Edit, key: []const u8) bool {
-        if (contains(self.unset, key)) return true;
-        for (self.remove.features) |f| if (std.mem.eql(u8, f.key, key)) return true;
-        return false;
     }
 };
 
 pub fn diff(arena: Allocator, from: Manifest, to: Manifest) !Edit {
-    var add = try minus(arena, to, from);
-    var remove = try minus(arena, from, to);
-    var added: std.ArrayList(Feature) = .empty;
-    var gone: std.ArrayList(Feature) = .empty;
-    for (to.features) |f| {
-        const old = from.feature(f.key);
-        if (old == null or !old.?.eql(f.value)) try added.append(arena, f);
-    }
-    for (from.features) |f| {
-        const now = to.feature(f.key);
-        if (now == null or !now.?.eql(f.value)) try gone.append(arena, f);
-    }
-    sort(added.items);
-    sort(gone.items);
-    add.features = added.items;
-    remove.features = gone.items;
-    return .{ .add = add, .remove = remove };
+    return .{ .add = try minus(arena, to, from), .remove = try minus(arena, from, to) };
 }
 
-fn minus(arena: Allocator, a: Manifest, b: Manifest) !Manifest {
+pub fn minus(arena: Allocator, a: Manifest, b: Manifest) !Manifest {
     var out: Manifest = .{};
     inline for (comptime std.enums.values(Kind)) |k| {
         var left: std.ArrayList([]const u8) = .empty;
         for (a.get(k)) |n| if (!contains(b.get(k), n)) try left.append(arena, n);
         @field(out, @tagName(k)) = left.items;
     }
+    var left: std.ArrayList(Feature) = .empty;
+    for (a.features) |f| if (b.feature(f.key)) |v| {
+        if (!v.eql(f.value)) try left.append(arena, f);
+    } else try left.append(arena, f);
+    out.features = left.items;
     return out;
 }
 
@@ -423,7 +347,7 @@ test Edit {
     defer arena.deinit();
     const a = arena.allocator();
     const from: Manifest = .{ .packages = &.{ "a", "b" }, .features = &.{.{ .key = "features.gaming", .value = .{ .flag = true } }} };
-    const e: Edit = .{ .add = .{ .packages = &.{ "c", "b" } }, .remove = .{ .packages = &.{"a"} }, .set = &.{.{ .key = "features.gaming.steam", .value = .{ .flag = true } }} };
+    const e: Edit = .{ .add = .{ .packages = &.{ "c", "b" }, .features = &.{.{ .key = "features.gaming.steam", .value = .{ .flag = true } }} }, .remove = .{ .packages = &.{"a"} } };
     const to = try e.apply(a, from);
     try t.expect(to.eql(.{ .packages = &.{ "b", "c" }, .features = &.{ .{ .key = "features.gaming", .value = .{ .flag = true } }, .{ .key = "features.gaming.steam", .value = .{ .flag = true } } } }));
     const d = try diff(a, from, to);
@@ -439,7 +363,7 @@ fn fuzzParse(_: void, smith: *t.Smith) anyerror!void {
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
     const m = parse(arena.allocator(), buf[0..len]) catch return;
-    try check(m);
+    try t.expect(sound(m));
 }
 
 test "parse never accepts an invalid manifest" {
