@@ -48,7 +48,7 @@ fn row(s: &Dome, r: &Row, i: usize, on: bool) -> Box<Dome> {
         .children((s.launch.now.mode == "emoji" && set.hints).then(|| Text::new(set.launcher_copy_hint.as_str()).style(text::LAUNCH_SMALL).color(color::MUTED)));
     let slot = i - s.launch.first + 1;
     let hint: Node<Dome> = if on { Icon::glyph(set.icon_return.as_str()).size(size::LAUNCH_ENTER).color(color::MUTED).into() } else if slot <= 9 { Text::new(format!("Alt{slot}")).style(text::LAUNCH_HINT).color(color::MUTED).across(Place::Middle).into() } else { Box::row().into() };
-    let share = (r.kind == "proc").then(|| Text::new(r.detail.as_str()).style(text::LAUNCH).color(if on { color::TEXT } else { color::MUTED }));
+    let share = matches!(r.kind.as_str(), "proc" | "feature").then(|| Text::new(r.detail.as_str()).style(text::LAUNCH).color(if on { color::TEXT } else { color::MUTED }));
     Box::row().pad_left(space::LAUNCH_PAD).pad_right(space::LAUNCH_FAR).gap(space::LAUNCH_TEXT).child(sign(s, r)).child(words).child(share.map_or_else(|| Box::row().into(), Node::from))
         .child(Box::row().center().width(size::LAUNCH_ALT).children(set.hints.then_some(hint)))
 }

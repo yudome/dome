@@ -26,11 +26,29 @@ pub fn active(ctx: *const Ctx) !mf.Manifest {
     return apply.load(ctx, try ctx.path("{s}/active.json", .{ctx.etc}));
 }
 
+pub fn stagePath(ctx: *const Ctx) ![]const u8 {
+    return ctx.path("{s}/stage.json", .{ctx.state_dir});
+}
+
+pub fn staged(ctx: *const Ctx) !?mf.Manifest {
+    const path = try stagePath(ctx);
+    if (!files.exists(ctx, path)) return null;
+    return try apply.load(ctx, path);
+}
+
+pub fn setStage(ctx: *const Ctx, m: ?mf.Manifest) !void {
+    const path = try stagePath(ctx);
+    const base = apply.load(ctx, try manifestPath(ctx)) catch mf.Manifest{};
+    if (m == null or m.?.eql(base)) return files.restore(ctx, path, null);
+    try files.write(ctx, path, try mf.format(ctx.arena, m.?));
+}
+
 pub fn edit(ctx: *const Ctx, e: mf.Edit) !void {
     const path = try manifestPath(ctx);
     while (true) {
         const base = try apply.load(ctx, path);
-        const code = try send(ctx, .{ .action = .apply, .base = base, .candidate = try e.apply(ctx.arena, base) });
+        const extra = try staged(ctx) orelse base;
+        const code = try send(ctx, .{ .action = .apply, .base = base, .candidate = try e.apply(ctx.arena, extra) });
         if (code == 0) return;
         if (code != stale) return error.Failed;
         ui.info("the machine's flake changed meanwhile, trying again", .{});
@@ -48,7 +66,7 @@ pub fn ask(ctx: *const Ctx, action: Action) !void {
 
 fn send(ctx: *const Ctx, req: Request) !u8 {
     const self = files.link(ctx, "/proc/self/exe") orelse return error.FileNotFound;
-    const argv: []const []const u8 = if (ctx.is_root) &.{ self, "system-apply" } else &.{ "sudo", self, "system-apply" };
+    const argv: []const []const u8 = if (ctx.is_root) &.{ self, "system-apply" } else if (ctx.polkit) &.{ "pkexec", self, "system-apply" } else &.{ "sudo", self, "system-apply" };
     return ctx.run(argv, .{ .input = try ctx.path("{f}", .{std.json.fmt(req, .{})}) });
 }
 

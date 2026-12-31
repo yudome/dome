@@ -25,6 +25,7 @@ pub const Ctx = struct {
     yes: bool = false,
     dry_run: bool = false,
     stage: bool = false,
+    polkit: bool = false,
     verbose: bool = false,
     json: bool = false,
     system: bool = false,

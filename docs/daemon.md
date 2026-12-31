@@ -307,3 +307,5 @@ Repo files are `system/systemd/system/yudae-fsd.socket`, `system/systemd/system/
 ### Bench
 
 `nix run .#bench -- disk` runs the synthetic fixture (deep, wide, 1M-capable tiny files, hardlinks, sparse file, symlink loop), benchmarks V0 sequential, V1 threaded and V2 io_uring at 1/2/4/8/16/nproc plus V3 btrfs `TREE_SEARCH_V2`, keeps the fastest exact scanner, records every variant in `bench/disk.jsonl` and checks `bench/baseline.json`. `--cold` drops the page cache through `yudae-fsd` (or directly when root), `--real` adds `$HOME`. Accuracy is always exact; reference scanners are reported when present, never installed automatically. V2 is the only shipped scanner; without io_uring the scan fails instead of silently walking the tree. V3 is measured but not shipped because btrfs inline extents fail the exact block-accounting gate on tiny files.
+
+The launcher's Features page reads `/etc/dome/catalog.json` through `mt feature list --json`; choosing a row stages the next value with `mt --stage feature set key=value`, Apply runs `mt -y --polkit --system apply`, and the page is hidden when there is no catalog.

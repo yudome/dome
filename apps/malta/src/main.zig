@@ -70,10 +70,10 @@ const help_text =
     \\
 ;
 
-const Flag = enum { yes, dry_run, stage, verbose, quiet, json, system };
+const Flag = enum { yes, dry_run, stage, polkit, verbose, quiet, json, system };
 
 const flags = std.StaticStringMap(Flag).initComptime(.{
-    .{ "-y", .yes },            .{ "--yes", .yes }, .{ "--dry-run", .dry_run }, .{ "--stage", .stage }, .{ "-v", .verbose },
+    .{ "-y", .yes },            .{ "--yes", .yes }, .{ "--dry-run", .dry_run }, .{ "--stage", .stage }, .{ "--polkit", .polkit }, .{ "-v", .verbose },
     .{ "--verbose", .verbose }, .{ "-q", .quiet },  .{ "--quiet", .quiet },     .{ "--json", .json },
     .{ "--system", .system },
 });
@@ -101,6 +101,7 @@ pub fn main(init: std.process.Init) !u8 {
             .yes => ctx.yes = true,
             .dry_run => ctx.dry_run = true,
             .stage => ctx.stage = true,
+            .polkit => ctx.polkit = true,
             .verbose => ctx.verbose = true,
             .quiet => ui.setQuiet(true),
             .json => ctx.json = true,

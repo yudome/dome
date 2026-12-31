@@ -28,8 +28,9 @@ const Row = struct {
 
 const Mode = enum { on, off, set };
 
-fn rows(ctx: *const Ctx, cat: catalog.Catalog, wanted: mf.Manifest) ![]Row {
+fn rows(ctx: *const Ctx, cat: catalog.Catalog, desired_in: mf.Manifest) ![]Row {
     const active = try system.active(ctx);
+    const wanted = (try system.staged(ctx)) orelse desired_in;
     var out: std.ArrayList(Row) = .empty;
     for (cat.features) |e| {
         const actual = try rawText(ctx.arena, e.value);
@@ -119,6 +120,12 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     else
         return bad("use: mt feature list | on KEY... | off KEY... | set KEY VALUE", .{});
     if (mode == .set) {
+        if (args.len == 2) {
+            if (std.mem.findScalar(u8, args[1], '=')) |at| {
+                if (at == 0 or at + 1 >= args[1].len) return bad("use: mt feature set KEY VALUE", .{});
+                return changeKeys(ctx, &.{args[1][0..at]}, mode, args[1][at + 1 ..]);
+            }
+        }
         if (args.len != 3) return bad("use: mt feature set KEY VALUE", .{});
         return changeKeys(ctx, &.{args[1]}, mode, args[2]);
     }
@@ -128,8 +135,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
 fn changeKeys(ctx: *const Ctx, keys: []const []const u8, mode: Mode, only_value: ?[]const u8) !void {
     const cat = try loadCatalog(ctx);
-    const path = try system.manifestPath(ctx);
-    const old = try desired(ctx);
+    const old = (try system.staged(ctx)) orelse try desired(ctx);
     var features: std.ArrayList(mf.Feature) = .empty;
     for (old.features) |f| try features.append(ctx.arena, f);
     for (keys) |input| {
@@ -180,8 +186,7 @@ fn changeKeys(ctx: *const Ctx, keys: []const []const u8, mode: Mode, only_value:
     printFeatureDiff(ctx, e);
     if (ctx.dry_run) return ui.info("dry run, nothing changed", .{});
     if (ctx.stage) {
-        const dir = try ctx.flakeDir();
-        try apply.stage(ctx, .{ .dir = dir, .manifest = path, .profile = ctx.system_profile }, e);
+        try system.setStage(ctx, next);
         ui.success("staged; apply with: mt apply", .{});
         return;
     }

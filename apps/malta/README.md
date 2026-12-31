@@ -28,7 +28,7 @@ mt generations              # earlier versions, --system for the machine
 mt rollback                 # go back one generation, --system for the machine
 ```
 
-Options: `-y` (don't ask), `--stage` (write the desired manifest without building; apply later with `mt apply`), `--dry-run` (show the change, do nothing), `--json`
+Options: `-y` (don't ask), `--polkit` (pkexec for the system step), `--stage` (write the desired manifest without building; apply later with `mt apply`), `--dry-run` (show the change, do nothing), `--json`
 (lists, search, info, config, generations), `-v`, `-q`. `search --nix` and
 `--flatpak` pick one source. `nixpkgs/NAME` and `flathub/ID` name it when a name
 could be both. A pipe, `--plain`, `-y` or `MALTA_NO_TUI=1` give plain text.

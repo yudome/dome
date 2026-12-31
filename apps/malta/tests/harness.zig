@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !u8 {
     gpa = init.arena.allocator();
     env = init.environ_map;
     const args = try init.minimal.args.toSlice(gpa);
-    const Fake = enum { nix, @"nixos-rebuild", flatpak, sudo };
+    const Fake = enum { nix, @"nixos-rebuild", flatpak, sudo, pkexec };
     if (std.meta.stringToEnum(Fake, std.fs.path.basename(args[0]))) |f| {
         root = env.get("FAKE").?;
         try append("calls", fmt("{s}\n", .{try std.mem.join(gpa, " ", args)}));
@@ -24,7 +24,7 @@ pub fn main(init: std.process.Init) !u8 {
             .nix => nix(args[3..]),
             .@"nixos-rebuild" => rebuild(args[1..]),
             .flatpak => flatpak(),
-            .sudo => sudo(args[1..]),
+            .sudo, .pkexec => sudo(args[1..]),
         };
     }
 
@@ -293,6 +293,13 @@ fn featuresAndStage() !void {
     const pv = m(&.{ "preview", "--dry-run" });
     check(pv.code == 0 and find(u8, pv.err, "would build") != null, "preview dry run plans without building: {s}{s}", .{ pv.out, pv.err });
     check(m(&.{ "preview", "extra" }).code == 2, "preview takes no arguments besides --keep", .{});
+    const before_sys = get(sys);
+    const stg = m(&.{ "--stage", "feature", "set", "features.gaming=true" });
+    check(stg.code == 0 and eql(u8, before_sys, get(sys)) and has("STATE/malta/stage.json", "\"features.gaming\": true"), "staging a system feature writes no system file: {s}{s}", .{ stg.out, stg.err });
+    const staged_list = m(&.{ "feature", "list", "--json" });
+    check(staged_list.code == 0 and has("STATE/malta/stage.json", "features.gaming") and find(u8, staged_list.out, "\"pending\": true") != null, "feature list shows staged state: {s}", .{staged_list.out});
+    const ap = m(&.{ "-y", "--polkit", "--system", "apply" });
+    check(ap.code == 0 and has(sys, "features.gaming") and has("etc/active.json", "features.gaming") and !exists("STATE/malta/stage.json"), "polkit apply lands the staged manifest and clears stage: {s}{s}", .{ ap.out, ap.err });
 }
 
 fn hasJson(text: []const u8, needle: []const u8) bool {

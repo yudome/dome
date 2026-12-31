@@ -7,6 +7,7 @@ const apply = @import("../core/apply.zig");
 const system = @import("../core/system.zig");
 const files = @import("../core/files.zig");
 const index = @import("../core/index.zig");
+const catalog = @import("../core/catalog.zig");
 const ui = @import("../ui/mod.zig");
 const screen = @import("../tui/screen.zig");
 const show = @import("show.zig");
@@ -68,11 +69,24 @@ pub fn uninstall(ctx: *const Ctx, args: []const []const u8) !void {
 pub fn applyAll(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len > 0) return bad("mt apply takes no names; it applies the whole manifest", .{});
     try ctx.needEtc();
-    const e: mf.Edit = .{};
+    var e: mf.Edit = .{};
+    if (ctx.system) {
+        if (try system.staged(ctx)) |m| {
+            const base = apply.load(ctx, try system.manifestPath(ctx)) catch mf.Manifest{};
+            if (try catalog.problemFor(ctx, m)) |why| {
+                ui.err("{s}", .{why});
+                return error.Failed;
+            }
+            e = try mf.diff(ctx.arena, base, m);
+        }
+    }
     _ = if (ctx.system) try preview(ctx, .system, e) else try preview(ctx, .user, e);
     if (ctx.dry_run) return dry();
     if (!ctx.confirm("Apply the {s} manifest?", .{if (ctx.system) "system" else "user"})) return;
-    if (ctx.system) try system.edit(ctx, e) else try userEdit(ctx, e);
+    if (ctx.system) {
+        try system.edit(ctx, e);
+        try system.setStage(ctx, null);
+    } else try userEdit(ctx, e);
     ui.success("applied", .{});
     if (!ctx.system) try hintPending(ctx);
 }
@@ -160,8 +174,8 @@ fn stageUser(ctx: *const Ctx, e: mf.Edit) !void {
 }
 
 fn stageSystem(ctx: *const Ctx, e: mf.Edit) !void {
-    const dir = try ctx.flakeDir();
-    try apply.stage(ctx, .{ .dir = dir, .manifest = try system.manifestPath(ctx), .profile = ctx.system_profile }, e);
+    const base = try system.staged(ctx) orelse try apply.load(ctx, try system.manifestPath(ctx));
+    try system.setStage(ctx, try e.apply(ctx.arena, base));
 }
 
 pub fn diff(ctx: *const Ctx, args: []const []const u8) !void {
@@ -196,7 +210,6 @@ pub fn doctor(ctx: *const Ctx, args: []const []const u8) !void {
     if (args.len > 0) return bad("mt doctor takes no arguments", .{});
     const CheckRow = struct { check: []const u8, ok: bool, detail: []const u8 };
     var checks: std.ArrayList(CheckRow) = .empty;
-    const catalog = @import("../core/catalog.zig");
     const cat = catalog.load(ctx) catch null;
     try checks.append(ctx.arena, .{ .check = "catalog", .ok = cat != null, .detail = if (cat != null) "feature catalog present" else "no /etc/dome/malta/catalog.json; not a Dome NixOS system" });
     var manifest_ok = true;

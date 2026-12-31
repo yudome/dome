@@ -172,6 +172,11 @@ pub fn problem(arena: std.mem.Allocator, cat: Catalog, m: mf.Manifest) !?[]const
     return null;
 }
 
+pub fn problemFor(ctx: *const Ctx, m: mf.Manifest) !?[]const u8 {
+    const cat = try load(ctx) orelse return null;
+    return problem(ctx.arena, cat, m);
+}
+
 pub fn validate(ctx: *const Ctx, m: mf.Manifest) !void {
     const cat = try load(ctx) orelse return;
     if (try problem(ctx.arena, cat, m)) |msg| {

@@ -7,7 +7,7 @@ const Settings = @import("../../services/settings.zig").Settings;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-pub const Kind = enum { none, app, win, clip, saved, open, emoji, caff, calc };
+pub const Kind = enum { none, app, win, clip, saved, open, emoji, caff, feature, calc };
 
 pub const Route = struct { kind: Kind, arg: []const u8 = "" };
 
@@ -20,6 +20,7 @@ const prefixes = [_]struct { prefix: []const u8, kind: Kind }{
 	.{ .prefix = "web:", .kind = .open },
 	.{ .prefix = "emoji:", .kind = .emoji },
 	.{ .prefix = "caff:", .kind = .caff },
+	.{ .prefix = "feature:", .kind = .feature },
 };
 
 pub fn route(id: []const u8) Route {
