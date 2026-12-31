@@ -105,6 +105,26 @@ changed since the plan. `mt --system rollback` goes back. `mt try` passes when t
 guest starts with no failed unit; it says nothing about this machine's hardware or
 a graphical login. Let the agent do the first three and run `mt apply` yourself.
 
+### An account for agents
+
+```nix
+dome.agent.accounts = [ "helper" ];
+```
+
+| It can | It can't |
+|---|---|
+| Use its own home, checkouts and `mt temp` tools | Read your home folder |
+| Start its own sandboxes and VMs (with `dome.virtualization.enable`) | Run commands in your VMs |
+| `mt --stage --system`, `mt plan`, `mt try` | `mt apply` to the system, `sudo`, edit `/etc/nixos`, reboot |
+
+Open a shell in it with `sudo machinectl shell helper@`, then start the agent
+there. An account that is an administrator or trusted by Nix is refused. To
+accept what it proposes, look at the change and run your own `mt plan` and
+`mt apply`.
+
+It still shares the machine's network, disk space and memory with you. An agent
+started in your own account isn't limited by any of this.
+
 `mt preview` builds the desired system into a qcow2 guest image (stock kernel,
 software graphics, candidate `malta.json`) and starts it with
 `yudae vm create <name> --from <folder>`. It does not prove hardware support or
