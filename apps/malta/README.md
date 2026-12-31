@@ -107,10 +107,14 @@ can read and change all your files. Run code you don't trust in a Dome VM
 
 ## Search
 
-The first search after an update runs `nix search` once (up to a minute) and
-keeps the result in `~/.cache/malta`, named after the nixpkgs it came from. The
-Flathub list comes from `flatpak search` once a day. After that a search reads
-only those files. The version in `mt list` is the one in the current nixpkgs.
+`mt search` covers nixpkgs packages, Flathub apps, Dome features and NixOS
+options (`--nix`, `--flatpak`, `--features`, `--options` pick one). Package rows
+carry license and `unfree`/`broken`/`insecure` flags; unfree packages explain
+`dome.unfree`. The package list is evaluated once per nixpkgs by
+`/etc/dome/malta/index.nix` and cached in `~/.cache/malta`; the NixOS option list
+is built once by `/etc/dome/malta/options.nix` and cached the same way; Flathub
+comes from `flatpak search` once a day. The version in `mt list` is the one in
+the current nixpkgs.
 
 ## Code
 

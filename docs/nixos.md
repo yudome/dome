@@ -66,8 +66,10 @@ manually edited files in the flake are never touched.
 The catalog at `/etc/dome/malta/catalog.json` is generated from the evaluated
 module options (title, description, type, values, default, active value,
 requirements, restart need, blocked reason and override state). `mt search`
-covers nixpkgs packages and Flathub; options and documentation are the local
-NixOS manual and `mt feature list`.
+covers nixpkgs packages (with license and unfree/broken/insecure flags),
+Flathub apps, Dome features and NixOS options from the pinned nixpkgs; the
+local `/etc/dome/malta/index.nix` and `options.nix` are generated from that
+same pin and cached per nixpkgs.
 
 ## Images
 
