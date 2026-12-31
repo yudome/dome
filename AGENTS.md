@@ -48,7 +48,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 
 Lupa is the Rust workspace in `daemon/agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `desktop/shell/src/lupa.rs`. Read `daemon/agent/README.md` before touching it.
 
-`PLANS.md` is the source of truth for the order of work. `nix run .` is the single entry point: build, install, test, lint, bench, doctor, and `nix run .#run --` for plugin, link, vm; `nix run .#sim -- dome` runs the simulator.
+`PLANS.md` is the source of truth for the order of work. `nix run .` is the single entry point: build, install, test, lint, bench, doctor, and `nix run .#run --` for plugin and vm; `nix run .#sim -- dome` runs the simulator.
 
 # Done means verified
 
@@ -57,10 +57,10 @@ Never report done without running the checks for what you touched, and say what 
 | You changed | Run | Also |
 |---|---|---|
 | The shell or its kit (`desktop/`) | `nix run .#lint`, `nix run .#test -- //desktop/...` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
-| Zig daemon (`daemon/`) | `nix run .#build -- daemon`, `nix run .#test -- //daemon:daemon-tests` | `nix run .#install -- daemon` + `yudae restart` to run it live |
+| Zig daemon (`daemon/`) | `nix run .#build -- daemon`, `nix run .#test -- //daemon:daemon-tests` | Test the checkout in your VM |
 | Lupa agent (`daemon/agent/`) | `nix run .#build -- lupa`, `nix run .#test -- //daemon/agent/...` | |
 | Plugin (`plugins/`) | `nix run .#test -- //tools:plugin_check` | `nix run .#run -- plugin` to rebuild |
-| Config symlinks, `config/hypr/`, units | `nix run .#run -- link` | `nix run .#test -- //tools:hypr_check` for `config/hypr/` |
+| Config symlinks, `config/hypr/`, units | `nix build --no-link .#checks.x86_64-linux.boot-home` | `nix run .#test -- //tools:hypr_check` for `config/hypr/` |
 | VM image (`nix/modules/guest.nix`, `nix/images/`) | `vm/images build` (or `nix run .#run -- vm -- build`) | boot in your VM |
 | Maintenance, Nix modules (`nix/modules/maintenance.nix`) | `nix eval .#checks.x86_64-linux.editions.drvPath` and build the guest | `docs/maintenance.md` |
 | Perf-sensitive code | `nix run .#bench` | |

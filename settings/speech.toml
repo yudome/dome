@@ -1,6 +1,6 @@
 # Speech
 [speech]
-speechModel = "~/.local/share/dome/models/parakeet-ultra-Q8_0.gguf"
+speechModel = "/etc/dome/speech/parakeet-ultra-Q8_0.gguf"
 speechLanguage = "auto"  # auto | en | es
 speechLanguages = ["en", "es"]
 speechVocabulary = ["Lupa", "Yudae", "Hyprland", "Ghostty", "Nautilus"]

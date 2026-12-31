@@ -41,7 +41,7 @@ yudae caff [on|off|<N>s|m|h]               # keep awake; no argument toggles it
 - `wait <vm> --until <guest|exec:<cmd>|text> [--timeout ms]`
 - `snapshot`, `restore`, `fork`, `view`, `release`
 
-A VM guest boots the way the host does: greetd logs `user` in, `system/systemd/user/yudaemond.service` runs the shell daemon for that login only, and the repo greeter takes over after logout. The control plane talks to `yudaemond agent`, a system service that answers vsock `exec` and `state` across logins (`state` is `{"rev":0,"session":false}` with nobody logged in). The guest boots unlocked; `sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd` replays the host's locked start. Screenshots run through `vm/guest/yudae-wl`, which picks the live compositor: the user's session, else the greeter's.
+A VM guest boots the way the host does: greetd logs `user` in, the `yudaemond.service` user unit from `nix/modules/desktop.nix` runs the shell daemon for that login only, and the repo greeter takes over after logout. The control plane talks to `yudaemond agent`, a system service that answers vsock `exec` and `state` across logins (`state` is `{"rev":0,"session":false}` with nobody logged in). The guest boots unlocked; `sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd` replays the host's locked start. Screenshots run through `vm/guest/yudae-wl`, which picks the live compositor: the user's session, else the greeter's.
 - `scenario <vm> <scenario> [--sandbox] [--from <tag>]`, `doctor`
 
 Results are bounded and typed: capped output, exit codes, durations. `--json` gives the raw result.
@@ -52,7 +52,7 @@ Results are bounded and typed: capped output, exit codes, durations. `--json` gi
 
 `vm record <vm> start` starts `wf-recorder` at 60 fps in the guest or sandbox; `vm record <vm> stop [to]` stops it, pulls the video (default `vm/runs/shots/<vm>/rec-<ms>.mp4`) and writes `<video>.trace`, one line per frame: time, mean luma, and mean difference to the previous frame. The result summarises frames, fps, luma range, `flashes` (frames whose luma jumps by more than a quarter of the median) and `stalls` (runs of 3 or more identical frames between moving ones). Use it for anything a screenshot is too slow for: flashes, stutters, fades. Scenario steps: `{"do": "record", "action": "start"}` and `{"do": "record", "action": "stop"}`.
 
-`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `target/bin/daemon` (and its `target/bin/tools/yudae-clock.so` clock shim) instead of the installed one, so a daemon change is tested without `nix run .#install -- daemon`. The choice is kept across stop and start.
+`vm create --sandbox --dev` runs the sandbox's daemon from the repo's `target/bin/daemon` (and its `target/bin/tools/yudae-clock.so` clock shim) so you can test daemon changes without rebuilding the NixOS system. The choice is kept across stop and start.
 
 A scenario stops at its first failing step and reports it under `failed` (step number, action, error, and the step's fields); the VM is kept for inspection and the screenshots so far are in `proof`.
 

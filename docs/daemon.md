@@ -292,7 +292,7 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 
 ### yudae-fsd
 
-`yudaemond fsd` (installed as `/usr/local/lib/yudae/yudaemond fsd`) is the root helper behind `system/systemd/system/yudae-fsd.socket`. It reads `SO_PEERCRED` and a pidfd from each connection, asks polkit `CheckAuthorization` for the action, then re-checks the protected list. Scans cross mounts read-only; removal paths are opened with `openat2(RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV)`.
+`yudaemond fsd` is the root helper behind `yudae-fsd.socket`. It reads `SO_PEERCRED` and a pidfd from each connection, asks polkit `CheckAuthorization` for the action, then re-checks the protected list. Scans cross mounts read-only; removal paths are opened with `openat2(RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV)`.
 
 | action | policy |
 | --- | --- |
@@ -302,7 +302,7 @@ One step list drives the host, sandboxes and VMs. `lib/input/steps.zig` parses i
 | `org.yudae.fs.bench` | `auth_admin` |
 | `org.yudae.packages.manage` | `auth_admin` |
 
-Repo files are `system/systemd/system/yudae-fsd.socket`, `system/systemd/system/yudae-fsd.service` and `system/systemd/system/org.yudae.policy`. `nix run .#install -- fsd` writes them only after a root confirmation; nothing writes as root on its own.
+The NixOS desktop module in `nix/modules/desktop.nix` defines the socket and service and installs the polkit actions from `system/systemd/system/org.yudae.policy`.
 
 ### Bench
 

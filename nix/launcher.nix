@@ -273,7 +273,6 @@ let
   commands = {
     build = [ "build" ];
     test = [ "test" ];
-    install = [ "install" ];
     run = [ "run" ];
     sim = [ "sim" ];
     lint = [ "lint" ];
@@ -292,12 +291,13 @@ let
     buck2 = [ "buck2" ];
     help = [ "help" ];
     vm = [ "run" "vm" ];
-    link = [ "run" "link" ];
     plugin = [ "run" "plugin" ];
     icons = [ "run" "icons" ];
     blame = [ "run" "blame" ];
     dead-code = [ "run" "dead-code" ];
     desktop-gate = [ "run" "desktop-gate" ];
+  } // lib.optionalAttrs (!isLinux) {
+    install = [ "install" ];
   };
 
   caseLines = lib.concatStringsSep "\n" (
@@ -334,8 +334,6 @@ let
     NATIVELINK_CONFIG=${pkgs.writeText "nativelink.json" (builtins.toJSON nativelink.config)}
     PRELUDE=${tc.prelude}
     SYSTEM=${systemId}
-    GLIBC=${lib.optionalString isLinux pkgs.glibc.version}
-    PATCHELF=${lib.optionalString isLinux "${pkgs.patchelf}/bin/patchelf"}
     BUCKCONFIG=${lib.escapeShellArg buckconfig}
     SLICE=${nativelink.slice.name}
     SLICE_TASKS=${nativelink.slice.sliceConfig.TasksMax}
@@ -343,11 +341,7 @@ let
     declare -A SETTINGS=(${toString assignments})
     VK_DRIVERS=
     ${lib.optionalString isLinux ''
-      if [ -e /etc/NIXOS ]; then
-        export LD_LIBRARY_PATH=/run/opengl-driver/lib
-      else
-        export LD_LIBRARY_PATH=/usr/lib
-      fi
+      export LD_LIBRARY_PATH=/run/opengl-driver/lib
       for place in /dev/dri/renderD*; do [ -e "$place" ] || VK_DRIVERS=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json; done
     ''}
     case ''${0##*/} in
@@ -367,7 +361,6 @@ let
         "cache"
         "affected"
         "release"
-        "host"
         "main"
       ]
       ++ [ "main \"$@\"" ]

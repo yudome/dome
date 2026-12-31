@@ -25,6 +25,9 @@ let
   };
   preset = presets.${cfg.preset};
   gib = 1024 * 1024 * 1024;
+  clean = config.programs.nh.clean;
+  settings = config.nix.settings;
+  loader = config.boot.loader;
   runtime = {
     YUDAE_VM_IDLE_DESTROY_MS = toString (cfg.vmIdleHours * 60 * 60 * 1000);
     DOME_BUILD_DISK_GB = toString cfg.buildCacheGb;
@@ -54,45 +57,6 @@ in
       defaultText = "from the preset";
       description = "Days of generations nh keeps regardless of count.";
     };
-    schedule = lib.mkOption {
-      type = lib.types.enum [
-        "daily"
-        "weekly"
-      ];
-      default = preset.schedule;
-      defaultText = "from the preset";
-      description = "How often the nh cleanup timer runs.";
-    };
-    deduplicate = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = "Deduplicate identical files in the Nix store with native auto-optimise-store.";
-    };
-    minFree = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = 5 * gib;
-      description = "Bytes Nix tries to free when a build sees less free space than this (5 GiB default).";
-    };
-    maxFree = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = 20 * gib;
-      description = "Bytes Nix stops freeing at when minFree triggers (20 GiB default). Keep it above minFree and within the filesystem.";
-    };
-    bootEntries = lib.mkOption {
-      type = lib.types.ints.positive;
-      default = 10;
-      description = "Boot entries kept by systemd-boot or GRUB. Generations themselves are cleaned by nh, not by this limit.";
-    };
-    journalMaxUse = lib.mkOption {
-      type = lib.types.str;
-      default = "1G";
-      description = "systemd-journald SystemMaxUse= value.";
-    };
-    coredumpMaxUse = lib.mkOption {
-      type = lib.types.str;
-      default = "1G";
-      description = "systemd-coredump MaxUse= value.";
-    };
     buildCacheGb = lib.mkOption {
       type = lib.types.ints.positive;
       default = 40;
@@ -115,12 +79,8 @@ in
     (lib.mkIf cfg.enable {
       assertions = [
         {
-          assertion = cfg.minFree < cfg.maxFree;
-          message = "dome.maintenance.maxFree must be larger than minFree";
-        }
-        {
-          assertion = cfg.maxFree <= 100 * gib;
-          message = "dome.maintenance.maxFree above 100 GiB is not a sensible build threshold";
+          assertion = settings.min-free < settings.max-free;
+          message = "nix.settings.max-free must be larger than min-free";
         }
       ];
 
@@ -128,41 +88,44 @@ in
         enable = lib.mkDefault true;
         clean = {
           enable = lib.mkDefault true;
-          dates = lib.mkDefault cfg.schedule;
+          dates = lib.mkDefault preset.schedule;
           extraArgs = lib.mkDefault "--keep ${toString cfg.keepGenerations} --keep-since ${toString cfg.keepDays}d";
         };
       };
       nix.settings = {
-        auto-optimise-store = lib.mkDefault cfg.deduplicate;
-        min-free = lib.mkDefault cfg.minFree;
-        max-free = lib.mkDefault cfg.maxFree;
+        auto-optimise-store = lib.mkDefault true;
+        min-free = lib.mkDefault (5 * gib);
+        max-free = lib.mkDefault (20 * gib);
       };
-      boot.loader.systemd-boot.configurationLimit = lib.mkDefault cfg.bootEntries;
-      boot.loader.grub.configurationLimit = lib.mkDefault cfg.bootEntries;
+      boot.loader.systemd-boot.configurationLimit = lib.mkDefault 10;
+      boot.loader.grub.configurationLimit = lib.mkDefault 10;
 
-      services.journald.settings.Journal.SystemMaxUse = lib.mkDefault cfg.journalMaxUse;
-      systemd.coredump.settings.Coredump.MaxUse = lib.mkDefault cfg.coredumpMaxUse;
+      services.journald.settings.Journal.SystemMaxUse = lib.mkDefault "1G";
+      systemd.coredump.settings.Coredump.MaxUse = lib.mkDefault "1G";
       environment.variables.DOME_BUILD_DISK_GB = lib.mkDefault runtime.DOME_BUILD_DISK_GB;
       environment.systemPackages = lib.optionals cfg.installTools [
         pkgs.nvd
         pkgs.ncdu
       ];
-      environment.etc."dome/maintenance.json".text = builtins.toJSON (
-        removeAttrs cfg [
-          "enable"
-          "preset"
-          "installTools"
-        ]
-      );
+      environment.etc."dome/maintenance.json".text = builtins.toJSON {
+        inherit (cfg) keepGenerations keepDays vmIdleHours;
+        buildCacheGb = lib.toInt config.environment.variables.DOME_BUILD_DISK_GB;
+        schedule = if clean.enable then clean.dates else "off";
+        minFree = settings.min-free;
+        maxFree = settings.max-free;
+        deduplicate = settings.auto-optimise-store;
+        bootEntries = if loader.systemd-boot.enable then loader.systemd-boot.configurationLimit else loader.grub.configurationLimit;
+        journalMaxUse = config.services.journald.settings.Journal.SystemMaxUse;
+        coredumpMaxUse = config.systemd.coredump.settings.Coredump.MaxUse;
+      };
 
-      systemd.timers.nh-clean.timerConfig.RandomizedDelaySec = "30m";
-
-      systemd.user.services.yudaemond.environment = lib.mkIf config.dome.desktop.enable runtime;
-      systemd.services.yudae-agent.environment = lib.mkIf config.dome.guest.enable runtime;
+      systemd.timers = lib.mkIf clean.enable { nh-clean.timerConfig.RandomizedDelaySec = lib.mkDefault "30m"; };
+      systemd.user.services = lib.mkIf config.dome.desktop.enable { yudaemond.environment = runtime; };
+      systemd.services.yudae-agent = lib.mkIf config.dome.guest.enable { environment = runtime; };
 
       systemd.services.dome-flatpak-unused = lib.mkIf config.services.flatpak.enable {
         description = "Remove unused Flatpak runtimes";
-        startAt = cfg.schedule;
+        startAt = clean.dates;
         path = [ pkgs.flatpak ];
         serviceConfig = {
           Type = "oneshot";

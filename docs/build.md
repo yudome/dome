@@ -2,11 +2,11 @@
 
 Nix is the public entry point. Install Nix with flakes enabled, clone the repository, and run `nix run .#build`. Nix supplies Buck2, NativeLink, Rust 1.101.0, Zig 0.17.1 and every native build dependency from `flake.lock`; nothing is installed from the host package manager for a build. Buck2 is the only build engine.
 
-Linux x86_64 is the full desktop, daemon, VM and image development target. macOS arm64 builds and tests the app, shell and agent targets. Host integration points stay on the host: the kernel and KVM, GPU drivers and Vulkan/EGL ICDs, the systemd user manager, PAM/session configuration, and the Apple SDK/Xcode tools. A checkout that still has Bazel output in `target/` is detected by the launcher, which prints the command that removes it.
+NixOS x86_64 is the full desktop, daemon, VM and image development target. macOS arm64 builds and tests the app, shell and agent targets. Host integration points stay on the host: the kernel and KVM, GPU drivers and Vulkan/EGL ICDs, the systemd user manager, PAM/session configuration, and the Apple SDK/Xcode tools. A checkout that still has Bazel output in `target/` is detected by the launcher, which prints the command that removes it.
 
 ## Commands
 
-Every command has a named app; the default app is the same dispatcher and forwards any other word to Buck2.
+The default app dispatches the named commands and forwards other words to Buck2. On Linux, use the [NixOS modules](nixos.md) for packages, services and Hjem configuration. The install command is available on macOS only.
 
 ```sh
 nix run .#build [NAME...]        daemon, shell and lupa when no name is given
@@ -17,8 +17,8 @@ nix run .#build -- --low-memory  one local job
 nix run .#build -- --priority low   behind (or, with high, before) the other workspaces
 nix run .#build -- --standalone     without the shared service
 nix run .#test [NAME...]         every test; --affected works like --changed
-nix run .#install [PIECE]        daemon, shell, lupa, dome-app, malta, oculus, fsd, seat, greeter, lupa-speech, lupa-cursors
-nix run .#run -- NAME [ARGS]     a tool (vm, link, plugin, icons, blame, dead-code, desktop-gate) or a built program
+nix run .#install -- [PIECE]     macOS only, dome-app and lupa by default, oculus separately
+nix run .#run -- NAME [ARGS]     a tool (vm, plugin, icons, blame, dead-code, desktop-gate) or a built program
 nix run .#sim -- dome            the simulator
 nix run .#lint    nix run .#bench    nix run .#doctor
 nix run .#watch [NAME...]        build again after every change
@@ -33,7 +33,7 @@ nix run .#buck2 -- ARGS          plain Buck2; so does nix run . -- uquery ...
 nix run .#help
 ```
 
-The run-script names also have named apps: `vm`, `link`, `plugin`, `icons`, `blame`, `dead-code`, `desktop-gate`, `lint`, `bench`, `doctor`. Passing `--` forwards the remaining arguments unchanged, for example `nix run .#build -- --release daemon` or `nix run .#test -- //daemon:daemon-tests -- --nocapture`.
+The run-script names also have named apps: `vm`, `plugin`, `icons`, `blame`, `dead-code`, `desktop-gate`, `lint`, `bench`, `doctor`. Passing `--` forwards the remaining arguments unchanged, for example `nix run .#build -- --release daemon` or `nix run .#test -- //daemon:daemon-tests -- --nocapture`.
 
 Built programs are linked under `target/bin/<package>/<name>`, where services, VM scenarios and scripts look for them. When the machine has its own glibc, at least as new as the one Nix builds with, the programs there are copies that start through the system loader and take glibc, PAM, EGL and Vulkan from the system: Nix's PAM cannot check a password outside NixOS, and its loader does not find the graphics driver.
 
@@ -46,6 +46,7 @@ Built programs are linked under `target/bin/<package>/<name>`, where services, V
 ```sh
 nix build                       # Linux: dome bundle; macOS: Dome.app
 nix build .#daemon              # Linux: bin/yudaemond
+nix build .#headless            # Linux daemon and Lupa without the GUI
 nix build .#shell               # bin/dome-shell
 nix build .#lupa                # bin/agentd, lupa, dome-speech, dome-remote
 nix build .#oculus              # Linux: bin/oculus
@@ -60,7 +61,7 @@ Interactive `nix run` builds against the live checkout and shares its Buck2/Nati
 
 Nix evaluates the flake once and produces the launcher environment: absolute store paths for compilers, binutils, Rust, Zig, Wayland scanner and protocols, headers and libraries, plus the tool PATH. The dispatcher (`nix/launcher.nix`) finds the active checkout from the current directory (or `DOME_WORKSPACE`/`BUILD_WORKSPACE_DIRECTORY`), never from a store path, and works on that checkout. The dispatcher is one shell program: `nix/launcher.nix` puts the parts in `tools/launcher/` together with `writeShellApplication`, which runs shellcheck over them, and writes every fixed value into it (tool paths, the `[dome]` buckconfig section, the NativeLink config, the command table). The rest of `tools/*.sh` runs from the checkout and calls the same dispatcher; nothing calls Nix recursively.
 
-Every invocation writes `.buckconfig.local` with explicit absolute paths for the C/C++ toolchain, Rust, Zig, Python, shell, Wayland, and native include/library directories, plus a cache identity derived from the resolved toolchain and native dependency store paths (on macOS, the host clang and SDK version). Buck2's bundled prelude hardcodes `/usr/bin/env` in generated wrapper scripts, which Nix's build sandbox does not have. The flake therefore pins the matching prelude source, rewrites those paths to the Nix store and applies `build/prelude.patch` in one derivation (`nix/prelude.nix`); the dispatcher copies the result into the gitignored `prelude/` cell once per checkout. The patch stops a Rust compile on the Linux service from taking dependency sources as inputs; builds outside the service (a Mac, the checks, `--jobs`, `--low-memory`) still declare them. After a Buck2 update that changes that line, `nix run` stops because the patch does not apply; make the patch again from the matching prelude and update `nix/prelude.nix`. Build actions do not rely on `/usr/include` or an inherited `PKG_CONFIG_PATH`; host GPU vendor libraries stay available through a fallback library path after the Nix runtime library path.
+Every invocation writes `.buckconfig.local` with explicit absolute paths for the C/C++ toolchain, Rust, Zig, Python, shell, Wayland, and native include/library directories, plus a cache identity derived from the resolved toolchain and native dependency store paths (on macOS, the host clang and SDK version). Buck2's bundled prelude hardcodes `/usr/bin/env` in generated wrapper scripts, which Nix's build sandbox does not have. The flake therefore pins the matching prelude source, rewrites those paths to the Nix store and applies `build/prelude.patch` in one derivation (`nix/prelude.nix`); the dispatcher copies the result into the gitignored `prelude/` cell once per checkout. The patch stops a Rust compile on the Linux service from taking dependency sources as inputs; builds outside the service (a Mac, the checks, `--jobs`, `--low-memory`) still declare them. After a Buck2 update that changes that line, `nix run` stops because the patch does not apply; make the patch again from the matching prelude and update `nix/prelude.nix`. Build actions do not rely on `/usr/include` or an inherited `PKG_CONFIG_PATH`; the launcher makes NixOS GPU drivers available through `/run/opengl-driver/lib`.
 
 One NativeLink process per user holds the results of every action and runs the missing ones. All workspaces send their actions to it, so a finished action is reused, an action already running is joined, and there is one budget of CPUs and memory for all of them. `nix/nativelink.nix` describes it: its config, unit properties, slice and default limits. It starts with the first build, listens on `127.0.0.1` with a certificate only this user can read, and stops after ten idle minutes. One Buck2 daemon serves all workspaces and stops after ten idle minutes too. It lives in `~/.cache/dome/buck2/anchor`, so removing a worktree does not hurt the others.
 
@@ -141,7 +142,7 @@ Nix, Buck rules and shell do the work of the build. Python stays in Nix's closur
 | `launcher/main.py` | `launcher/main.sh` |
 | `launcher/affected.py`, `report.py`, `cache.py`, `release.py` | the same names in shell, with `jq` |
 | `launcher_test.py` | `launcher_test.sh` |
-| `install.py`, `link.py`, `lint.py`, `doctor.py`, `plugin.py`, `blame.py`, `bench.py`, `sim.py`, `icons.py` | the same names in shell |
+| `install.py`, `lint.py`, `doctor.py`, `plugin.py`, `blame.py`, `bench.py`, `sim.py`, `icons.py` | the same names in shell |
 | `dead_code.py`, `desktop_check.py` | `dead-code.sh`, `desktop-gate.sh` |
 | `check_plugins.py`, `hypr_check.py`, `desktop_gate_test.py`, `icons_test.py`, `oculus_ui_test.py` | the same names in shell |
 | `vm.py` | the dispatcher runs `vm/images` |
@@ -172,7 +173,7 @@ First-party Python that is left in `tools/` and `build/`:
 
 ## What was checked
 
-Built and tested on Linux through Nix: daemon, shell, Lupa, Oculus, Malta, tests, lint, cache verify, `nix build` packages. App and agent targets are supported on macOS arm64 through the same flake. The host integration items above are not supplied by Nix and are tested on the target machine or VM. Timing-sensitive tests such as `oculus_ui_test` and the shell lock cooldown test can fail under heavy machine load; they pass when run alone.
+Built and tested on Linux through Nix: daemon, shell, Lupa, Oculus, Malta, tests, lint, cache verify, `nix build` packages. App and agent targets are supported on macOS arm64 through the same flake. Test host integration on the target machine or VM. Timing-sensitive tests such as `oculus_ui_test` and the shell lock cooldown test can fail under heavy machine load; they pass when run alone.
 
 ## Results
 

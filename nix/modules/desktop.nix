@@ -7,17 +7,47 @@
 let
   cfg = config.dome;
   desktop = cfg.desktop;
+  daemon = if cfg.guest.enable then "${cfg.checkout}/target/bin/daemon/yudaemond" else "${cfg.packages.dome}/bin/yudaemond";
   tools = "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
   hyprland = config.programs.hyprland.package;
   headers = lib.closePropagation ([ hyprland ] ++ hyprland.buildInputs);
   headerPath = lib.makeSearchPathOutput "dev" "lib/pkgconfig" headers + ":" + lib.makeSearchPathOutput "dev" "share/pkgconfig" headers;
+  bundledPlugin =
+    name:
+    let
+      src = ../../plugins + "/${name}";
+      file = src + "/plugin.toml";
+      manifest = lib.importTOML file;
+    in
+    lib.optional (builtins.pathExists file && manifest.kind == "hypr" && (manifest.build or "") == "make") {
+      inherit name;
+      path = hyprland.stdenv.mkDerivation {
+        pname = "dome-${name}";
+        inherit src;
+        version = manifest.version;
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = headers;
+        dontConfigure = true;
+        buildPhase = ''
+          make OUT="$out"
+        '';
+        installPhase = ''
+          ${lib.concatMapStringsSep "\n" (file: ''test -s "$out"/${lib.escapeShellArg file}'') manifest.provides}
+          ln -s "$src" "$out/source"
+        '';
+      };
+    };
+  bundledPlugins = pkgs.linkFarm "dome-hypr-plugins" (
+    lib.concatMap bundledPlugin (lib.attrNames (builtins.readDir ../../plugins))
+  );
   policy = pkgs.runCommand "dome-polkit-actions" { } ''
     install -Dm644 ${../../system/systemd/system/org.yudae.policy} $out/share/polkit-1/actions/org.yudae.policy
-    substituteInPlace $out/share/polkit-1/actions/org.yudae.policy --replace-fail /usr/local/lib/yudae/yudaemond ${cfg.packages.dome}/bin/yudaemond
+    substituteInPlace $out/share/polkit-1/actions/org.yudae.policy --replace-fail @daemon@ ${cfg.packages.dome}/bin/yudaemond
   '';
   greeter = pkgs.writeShellScript "dome-greeter" ''
     printf '\033[2J\033[H\033[?25l'
     export HOME=/var/lib/greetd DOTFILES_REPO=${cfg.checkout} QS_GREETER_USER=${cfg.user}
+    export DOME_SHELL=${cfg.packages.dome}/bin/dome-shell
     exec start-hyprland -- --config ${cfg.checkout}/system/lockscreen/hypr/greeter.lua >/var/lib/greetd/hyprland.log 2>&1
   '';
   session = pkgs.writeShellScript "dome-session" ''
@@ -142,10 +172,13 @@ in
           description = "yudaemond shell backend";
           after = [ "default.target" ];
           wantedBy = [ "default.target" ];
-          unitConfig.ConditionUser = "!@system";
+          unitConfig.ConditionUser = cfg.user;
           environment = {
             PATH = lib.mkForce "%h/.local/bin:${tools}";
             PKG_CONFIG_PATH = headerPath;
+            DOME_HYPRLAND = "${hyprland}";
+            DOME_HYPR_PLUGINS = "${bundledPlugins}";
+            YUDAE_LAUNCHER_INDEX = lib.mkIf (!cfg.guest.enable) "${cfg.packages.dome}/share/yudae/launcher-index.bin.gz";
             MALLOC_ARENA_MAX = "2";
             MALLOC_TRIM_THRESHOLD_ = "65536";
             XDG_SESSION_TYPE = "wayland";
@@ -153,7 +186,7 @@ in
             DOME_SETTINGS = "%h/.config/dome/settings";
           };
           serviceConfig = {
-            ExecStart = "${cfg.checkout}/target/bin/daemon/yudaemond run";
+            ExecStart = "${daemon} run";
             Restart = "always";
             RestartSec = 1;
             MemoryMax = "1G";
@@ -163,17 +196,17 @@ in
           };
         };
         yudae-plugins = {
-          description = "Rebuild plugins for new Hyprland headers";
+          description = "Reload plugins for the configured Hyprland";
           after = [
             "default.target"
             "yudaemond.service"
           ];
           wantedBy = [ "default.target" ];
-          unitConfig.ConditionUser = "!@system";
-          restartTriggers = [ hyprland ];
+          unitConfig.ConditionUser = cfg.user;
+          restartTriggers = [ hyprland bundledPlugins ];
           serviceConfig = {
             Type = "oneshot";
-            ExecStart = "-${cfg.checkout}/target/bin/daemon/yudaemond plugin reload";
+            ExecStart = "-${daemon} plugin reload";
           };
         };
       };

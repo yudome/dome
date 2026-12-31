@@ -1,8 +1,8 @@
 # Oculus
 
-The Mac icon, `assets/oculus.icns`, is `oculus-dark.icns` of `nix run .#run -- icons -- oculus`, drawn from `assets/icons/oculus.svg` at the root of the repo. Linux installs that SVG.
+The Mac icon, `assets/oculus.icns`, is `oculus-dark.icns` of `nix run .#run -- icons -- oculus`, drawn from `assets/icons/oculus.svg` at the root of the repo.
 
-`nix run .#build -- oculus` builds a Debug binary into `target/bin/apps/oculus/oculus`, `nix run .#build -- --release oculus` builds ReleaseSafe, `nix run .#install -- oculus` always uses the ReleaseSafe build and installs it, and `nix run .#test -- //apps/oculus:tests` runs the Zig tests. Run it with `target/bin/apps/oculus/oculus <file>`. The system packages it needs come from the Nix flake.
+`nix run .#build -- oculus` builds a Debug binary into `target/bin/apps/oculus/oculus`, `nix run .#build -- --release oculus` builds ReleaseSafe, and `nix run .#test -- //apps/oculus:tests` runs the Zig tests. Run it with `target/bin/apps/oculus/oculus <file>`. On NixOS, build the package with `nix build .#oculus`. On macOS, `nix run .#install -- oculus` installs the release build in `~/Applications`.
 
 Zig code targets 0.17; follow `.agents/skills/zig-craft/SKILL.md`. C headers are translated by the `BUCK` file's `zig translate-c` step from `src/c.h` and imported as `@import("c")`.
 

@@ -4,7 +4,7 @@ let
   inherit (inputs.nixpkgs) lib;
   pkgs = import inputs.nixpkgs { inherit system; };
 
-  platform = {
+  platform = { config, ... }: {
     imports = [
       inputs.hjem.nixosModules.default
       inputs.nix-flatpak.nixosModules.nix-flatpak
@@ -13,8 +13,8 @@ let
       ./modules
     ];
     dome.packages = lib.mapAttrs (_: lib.mkDefault) {
+      dome = if config.dome.desktop.enable then self.packages.${system}.dome else self.packages.${system}.headless;
       inherit (self.packages.${system})
-        dome
         malta
         oculus
         source

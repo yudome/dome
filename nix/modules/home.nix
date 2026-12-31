@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 let
   cfg = config.dome;
   source = "${cfg.packages.source}/share/dome";
@@ -7,7 +7,7 @@ let
     followSymlinks = false;
   };
   home = config.hjem.users.${cfg.user};
-  targets = lib.mapAttrsToList (_: file: file.target) (home.xdg.config.files // home.xdg.data.files);
+  targets = map (file: file.target) (lib.filter (file: file.enable) (lib.attrValues home.xdg.config.files ++ lib.attrValues home.xdg.data.files));
   linked = [
     "alacritty"
     "fontconfig/fonts.conf"
@@ -62,15 +62,12 @@ in
     (lib.mkIf cfg.desktop.enable {
       hjem.users.${cfg.user}.xdg = {
         config.files = lib.genAttrs linked (name: link "config/${name}");
-        data.files = lib.mapAttrs (_: link) {
-          "applications/dome.desktop" = "config/applications/dome.desktop";
-          "applications/hyprland-mimeapps.list" = "config/hyprland-mimeapps.list";
-          "dbus-1/services/org.kde.kded6.service" = "system/systemd/user/org.kde.kded6.service";
-          "icons/hicolor/512x512/apps/dome.png" = "apps/dome/icons/dome.png";
-          "icons/hicolor/scalable/apps/opencode.svg" = "desktop/shell/assets/providers/opencode.svg";
-          "icons/hicolor/scalable/apps/claude.svg" = "desktop/shell/assets/providers/claude.svg";
-          "icons/hicolor/scalable/apps/codex.svg" = "desktop/shell/assets/providers/codex.svg";
-          "icons/hicolor/256x256/apps/opencode.png" = "desktop/shell/assets/providers/opencode-logo.png";
+        data.files = {
+          "yudae/lupa-cursors".source = pkgs.runCommand "lupa-cursors" { } ''
+            ${pkgs.python3}/bin/python3 ${../../tools/lupa_cursors.py} $out ${pkgs.bibata-cursors}/share/icons
+          '';
+          "applications/hyprland-mimeapps.list" = link "config/hyprland-mimeapps.list";
+          "dbus-1/services/org.kde.kded6.service" = link "system/systemd/user/org.kde.kded6.service";
         };
       };
       systemd.services."hjem-activate@".preStart = ''

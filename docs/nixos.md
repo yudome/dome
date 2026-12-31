@@ -4,6 +4,16 @@ Two editions share one module set: **Dome** (human desktop) and **Dome Agent**
 (headless by default, desktop optional). Every
 feature appears in the generated catalog and can be switched on or off.
 
+## Linux deployment
+
+NixOS owns Linux packages, system and user units, polkit, PAM, greetd and home activation. The installer targets a fresh disk. Back up CachyOS and verify the guest before selecting a physical disk. A NixOS generation rollback cannot restore an erased disk.
+
+The desktop bundle adds the shell, Dome app, launcher and icons to the headless daemon and Lupa package. Installed services run from the Nix store. `dome.checkout` selects the configuration and plugin tree. Development guests use shared build outputs when available and a packaged fallback otherwise.
+
+Set `dome.features.speech.enable = true;` to provision speech and models. Existing editable settings stay intact. For a previously seeded installation, set `speechModel` to `/etc/dome/speech/parakeet-ultra-Q8_0.gguf` to select the packaged model.
+
+When reusing a home folder, inspect old links in `~/.config/systemd/user` and binaries in `~/.local/bin`. Move aside any old Dome overrides before login so the system units and packages take effect.
+
 ## Configuration paths
 
 - `nix/nixos.nix` exports `nixosModules.default`, `dome`, `agent`, `disk`,
@@ -19,7 +29,7 @@ feature appears in the generated catalog and can be switched on or off.
 
 ```nix
 {
-  imports = [ dome.nixosModules.dome dome.nixosModules.disk ];
+  imports = [ dome.nixosModules.default dome.nixosModules.dome dome.nixosModules.disk ];
 
   dome.user = "alex";
   dome.disk.device = "/dev/disk/by-id/nvme-...";

@@ -33,7 +33,7 @@ in
       ];
       boot.extraModprobeConfig = "options kvm_intel nested=1";
       users.users.${cfg.user}.extraGroups = [ "kvm" ];
-      systemd.user.services.yudaemond.environment = runtime;
+      systemd.user.services = lib.mkIf cfg.desktop.enable { yudaemond.environment = runtime; };
       environment.systemPackages = [
         pkgs.qemu_kvm
         pkgs.virtiofsd

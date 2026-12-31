@@ -7,11 +7,11 @@ code=$ROOT/tools/launcher
 export HOME=$work/home XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$work/config PATH=$work/bin:$PATH
 unset "${!DOME_@}" LD_LIBRARY_PATH
 ROOT=$work/repo SCRATCH=$work/scratch PRELUDE=$work/store/abc-prelude NATIVELINK_CONFIG=$work/nativelink.json
-export BUCK2=buck2 NATIVELINK=false SYSTEM=abc123 GC_ROOT='' GLIBC='' PATCHELF=$work/bin/patchelf VK_DRIVERS='' SLICE=x.slice SLICE_TASKS=1 BUCKCONFIG=$'[dome]\nrust = /nix/rust\n'
+export BUCK2=buck2 NATIVELINK=false SYSTEM=abc123 GC_ROOT='' VK_DRIVERS='' SLICE=x.slice SLICE_TASKS=1 BUCKCONFIG=$'[dome]\nrust = /nix/rust\n'
 MAC=$([ "$(uname)" = Linux ] || echo 1)
 declare -A SETTINGS=([cpus]=auto [memory_percent]=45 [disk_gb]=40 [idle_minutes]=10 [slice_memory_high]=58%)
 mkdir -p "$HOME" "$ROOT" "$SCRATCH" "$work/cache/dome/buck2/builds" "$PRELUDE" "$work"/{bin,config/dome}
-for part in setup service report cache affected release host main; do . "$code/$part.sh"; done
+for part in setup service report cache affected release main; do . "$code/$part.sh"; done
 
 is() {
 	[ "$2" = "$3" ] || die "$1: got '$2', not '$3'"
@@ -120,32 +120,13 @@ links() {
 	is 'top link' "$(cat "$ROOT/target/bin/top-name")" y
 }
 
-fitting() {
-	local own=$work/own other=$work/other source=$work/source target=$work/fit/shell calls=$HOME/calls
-	[ "$(glibc_version 'ld.so (GNU libc) stable release version 2.44.')" -ge "$(glibc_version 2.44-94)" ] || die 'the same glibc is refused'
-	[ "$(glibc_version 'ld.so (Ubuntu GLIBC 2.39-0ubuntu8) stable release version 2.39.')" -lt "$(glibc_version 2.44-94)" ] || die 'an older glibc is accepted'
-	! host_ready || die 'a build without a glibc version is fitted'
-	mkdir -p "$own" "$other"
-	touch "$own/libpam.so.0"
-	program patchelf <<END
-echo "\$@" >>"$calls"
-[ "\$1" = --set-interpreter ] || printf '/nix/ld\n$own:$other\n'
-END
-	printf '\x7fELF' >"$source"
-	HOST_FOLDERS=("$own")
-	! fit "$other" "$target" || die 'a folder was fitted'
-	fit "$source" "$target"
-	grep -qF -- "--set-interpreter $LOADER --set-rpath $other " "$calls" || die 'the system library was not preferred'
-	: >"$calls"
-	fit "$source" "$target"
-	is 'a second fit' "$(cat "$calls")" ''
-	rm "$target"
-	HOST_FOLDERS=()
-	fit "$source" "$target"
-	grep -qF -- "--set-rpath $own:$other " "$calls" || die 'a library the system lacks was dropped'
-	echo '#!/bin/sh' >"$source"
-	touch -d @1 "$source"
-	! fit "$source" "$target" || die 'a script was fitted'
+platform() {
+	refused Hjem run link
+	program uname <<<'echo Linux'
+	refused 'macOS only' bash "$code/../install.sh" daemon
+	program uname <<<'echo Darwin'
+	refused 'unknown install piece' bash "$code/../install.sh" daemon
+	rm "$work/bin/uname"
 }
 
 signals() {
@@ -176,7 +157,7 @@ END
 	is 'build records' "$(ls "$BUILDS")" ''
 }
 
-for name in versions release_text settings options configuration service links fitting signals; do
+for name in versions release_text settings options configuration service links platform signals; do
 	"$name"
 	echo "ok $name"
 done

@@ -1,7 +1,0 @@
-[Unit]
-Description=Lupa agent
-Requires=agentd.socket
-
-[Service]
-ExecStart=%h/.local/bin/agentd
-EnvironmentFile=-%h/.config/dome/keys.env

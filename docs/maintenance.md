@@ -10,11 +10,11 @@ options and the pinned `nh` 4.5.2 helper.
 |---|---|---|
 | `dome.maintenance.preset` | `balanced` | `minimal` (3 generations / 3 days / daily), `balanced` (5 / 14 / weekly), `development` (10 / 30 / weekly) |
 | `dome.maintenance.keepGenerations` / `keepDays` | 5 / 14 | passed to `nh clean all --keep N --keep-since Nd` |
-| `dome.maintenance.schedule` | `weekly` | `daily` or `weekly`; the timer has a 30 minute random delay |
-| `dome.maintenance.deduplicate` | `true` | native `nix.settings.auto-optimise-store`; no second optimiser timer |
-| `dome.maintenance.minFree` / `maxFree` | 5 GiB / 20 GiB | bytes for native `nix.settings.min-free/max-free`; must fit the filesystem and `maxFree > minFree` |
-| `dome.maintenance.bootEntries` | 10 | systemd-boot or GRUB boot menu limit when that loader is enabled; it only trims menu entries, it does not delete generations |
-| `dome.maintenance.journalMaxUse` / `coredumpMaxUse` | 1G / 1G | native journald `SystemMaxUse` and systemd-coredump `MaxUse` |
+| `programs.nh.clean.dates` | `weekly` | systemd calendar expression; the timer has a 30 minute random delay |
+| `nix.settings.auto-optimise-store` | `true` | native `nix.settings.auto-optimise-store`; no second optimiser timer |
+| `nix.settings.min-free` / `nix.settings.max-free` | 5 GiB / 20 GiB | bytes for native `nix.settings.min-free/max-free`; must fit the filesystem and `max-free > min-free` |
+| `boot.loader.{systemd-boot,grub}.configurationLimit` | 10 | systemd-boot or GRUB boot menu limit when that loader is enabled; it only trims menu entries, it does not delete generations |
+| `services.journald.settings.Journal.SystemMaxUse` / `systemd.coredump.settings.Coredump.MaxUse` | 1G / 1G | native journald `SystemMaxUse` and systemd-coredump `MaxUse` |
 | `dome.maintenance.buildCacheGb` | 40 | `DOME_BUILD_DISK_GB`, the existing Buck2/NativeLink local cache budget |
 | `dome.maintenance.vmIdleHours` | 24 | `YUDAE_VM_IDLE_DESTROY_MS`, fresh disposable VMs expire after this idle time; persistent VMs are not touched |
 | `dome.maintenance.installTools` | `true` | installs `nvd` (generation diffs) and `ncdu` (disk inspection) |
@@ -78,7 +78,7 @@ confirms and runs `sudo nix-store --optimise`.
 - VM images and snapshots: `yudae vm list` and the daemon's own lifecycle own
   disk overlays, GC roots (`base` beside each disk) and idle expiry; the
   maintenance module only sets the idle policy for disposable VMs.
-- Flatpak: when `dome.features.flatpak.enable` is on, a weekly native
+- Flatpak: when `dome.features.flatpak.enable` is on, a scheduled native
   `flatpak uninstall --unused -y` timer removes unused runtimes; declared apps
   and app data stay.
 - Journals and core dumps: native journald and systemd-coredump limits above.
