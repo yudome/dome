@@ -59,6 +59,7 @@ in
 
     users.users.${cfg.user} = {
       isNormalUser = true;
+      uid = lib.mkDefault 1000;
       extraGroups = [
         "wheel"
         "video"

@@ -1,4 +1,5 @@
 const std = @import("std");
+const vsock = @import("vsock.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -14,6 +15,7 @@ pub const Config = struct {
 	cores: u32,
 	mem_mb: u32,
 	cid: u32,
+	key_file: []const u8 = "",
 	gl: bool,
 	vulkan: bool = false,
 	audio: Audio = .none,
@@ -64,6 +66,7 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 
 	try addPair(allocator, &list, "-device", "virtio-balloon-pci,free-page-reporting=on,deflate-on-oom=on");
 	try addPair(allocator, &list, "-device", try std.fmt.allocPrint(allocator, "vhost-vsock-pci,guest-cid={d}", .{config.cid}));
+	if (config.key_file.len > 0) try addPair(allocator, &list, "-fw_cfg", try std.fmt.allocPrint(allocator, "name=opt/io.systemd.credentials/{s},file={s}", .{ vsock.key_name, config.key_file }));
 	if (config.dotfiles.len > 0) {
 		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=vfs0,path={s}", .{vfs}));
 		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=vfs0,tag=dotfiles");

@@ -116,7 +116,7 @@ in
           RemainAfterExit = true;
         };
         script = ''
-          mountpoint -q ${repo} || mount --bind ${cfg.packages.source}/share/dome ${repo}
+          [ -x ${repo}/target/bin/daemon/yudaemond ] || mount --bind ${cfg.packages.source}/share/dome ${repo}
           ${builtins.readFile ../../vm/guest/yudae-shares}
         '';
       };
@@ -132,6 +132,7 @@ in
         };
         serviceConfig = {
           User = cfg.user;
+          ImportCredential = "dome-vm-key";
           ExecStart = "${pkgs.runtimeShell} -c 'exec ${repo}/target/bin/daemon/yudaemond agent'";
           StandardOutput = "journal+console";
           StandardError = "journal+console";

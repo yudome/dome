@@ -110,6 +110,22 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
   refuse-flatpak-without-feature = refuses "a Flathub app without the Flatpak feature" (
     withManifest (plain // { flatpaks = [ "org.gimp.GIMP" ]; })
   );
+  refuse-agent-admin = refuses "an agent account that is an administrator" (system' [
+    editions.agent
+    bare
+    {
+      dome.agent.accounts = [ "helper" ];
+      users.users.helper.extraGroups = [ "wheel" ];
+    }
+  ]);
+  refuse-agent-trusted = refuses "an agent account that Nix trusts" (system' [
+    editions.agent
+    bare
+    {
+      dome.agent.accounts = [ "helper" ];
+      nix.settings.trusted-users = [ "helper" ];
+    }
+  ]);
 
   editions =
     let
