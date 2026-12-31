@@ -17,9 +17,27 @@ in
     disk = store;
   };
   netboot.squashfsCompression = "zstd -Xcompression-level 3";
-  fileSystems."/nix/.ro-store" = {
-    device = lib.mkForce "/dev/vda";
-    options = lib.mkForce [ "threads=multi" ];
+  boot.initrd.availableKernelModules = [
+    "squashfs"
+    "overlay"
+    "virtio_blk"
+    "virtio_pci"
+  ];
+  boot.initrd.kernelModules = [
+    "squashfs"
+    "virtio_blk"
+  ];
+  fileSystems."/nix/.ro-store" = lib.mkOverride 30 {
+    fsType = "squashfs";
+    device = "/dev/vda";
+    options = [ "threads=multi" ];
+    neededForBoot = true;
   };
-  fileSystems."/".options = [ "size=50%" ];
+  fileSystems."/" = lib.mkOverride 30 {
+    fsType = "tmpfs";
+    options = [
+      "mode=0755"
+      "size=50%"
+    ];
+  };
 }
