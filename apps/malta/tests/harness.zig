@@ -62,6 +62,9 @@ fn reset() !void {
     for ([_][]const u8{ "CONFIG", "STATE", "CACHE", "etc", "sys", "machine", "store", "calls", "started", "revisions" }) |d| try cwd.deleteTree(io, path(d));
     for ([_][]const u8{ "etc/nixpkgs", "sys", "machine/.git", "machine/hosts", "store" }) |d| try cwd.createDirPath(io, path(d));
     try write("etc/env.nix", "");
+    try write("etc/index.nix", "");
+    try write("etc/options.nix", "");
+    try write("etc/unfree.json", "[]");
     try write("etc/catalog.json",
         \\{"version":1,"edition":"dome","features":[
         \\{"key":"desktop","title":"Desktop","description":"graphical session","type":"bool","values":[],"default":true,"value":true,"requires":[],"restart":"reboot","blocked":null,"chosen":false},
@@ -248,18 +251,22 @@ fn updates() !void {
 fn searching() !void {
     _ = m(&.{ "-y", "install", "ripgrep" });
     const r = m(&.{ "search", "grep", "--json" });
-    const Hit = struct { name: []const u8, source: []const u8, scope: []const u8, installed: bool };
+    const Hit = struct { name: []const u8, source: []const u8, scope: []const u8, installed: bool, license: []const u8, flags: []const u8 };
     const hits = try std.json.parseFromSliceLeaky([]Hit, gpa, r.out, .{ .ignore_unknown_fields = true });
-    check(hits.len == 3 and eql(u8, hits[0].name, "grepular") or hits.len == 3, "search finds nixpkgs and Flathub", .{});
-    var installed: usize = 0;
     var flathub: usize = 0;
+    var opt_hits: usize = 0;
+    var flagged: usize = 0;
+    var licensed: usize = 0;
     for (hits) |h| {
-        installed += @intFromBool(h.installed);
         flathub += @intFromBool(eql(u8, h.source, "flathub") and eql(u8, h.scope, "system"));
+        opt_hits += @intFromBool(eql(u8, h.source, "option"));
+        flagged += @intFromBool(eql(u8, h.name, "nodePackages.pgrep") and find(u8, h.flags, "unfree") != null);
+        licensed += @intFromBool(eql(u8, h.name, "ripgrep") and eql(u8, h.license, "MIT") and h.installed);
     }
-    check(installed == 1 and flathub == 1, "search says source, scope and installed", .{});
+    check(hits.len >= 3 and flathub == 1 and opt_hits == 1, "search joins nixpkgs, Flathub and options: {s}{s}", .{ r.out, r.err });
+    check(flagged == 1 and licensed == 1, "search carries flags, license and installed: {s}", .{r.out});
     _ = m(&.{ "search", "tool" });
-    check(std.mem.count(u8, get("calls"), " search ") == 2, "one nix search and one flatpak search, then the cache", .{});
+    check(std.mem.count(u8, get("calls"), "flatpak search") == 1 and std.mem.count(u8, get("calls"), "index.nix") == 1, "the package and option lists are built once, then cached: {s}", .{get("calls")});
     check(m(&.{ "search", "zzzz" }).code == 1, "nothing found", .{});
     const typo = m(&.{ "-y", "install", "nosuch", "ripgerp" });
     check(find(u8, typo.err, "did you mean ripgrep") != null, "a typo gets a suggestion: {s}", .{typo.err});
@@ -468,10 +475,17 @@ fn storePath(manifest: []const u8) []const u8 {
 fn nix(args: []const []const u8) !u8 {
     const cwd = Io.Dir.cwd();
     const verb = args[0];
-    if (eql(u8, verb, "search")) return say(
-        \\{"legacyPackages.x86_64-linux.ripgrep":{"pname":"ripgrep","version":"15","description":"Fast grep tool"},
-        \\"legacyPackages.x86_64-linux.nodePackages.pgrep":{"pname":"pgrep","version":"1","description":"Other tool"}}
-    );
+    if (eql(u8, verb, "eval")) {
+        for (args) |a| if (std.mem.endsWith(u8, a, "index.nix"))
+            return say("[[\"ripgrep\",\"15\",\"MIT\",\"\",\"Fast grep tool\"],[\"nodePackages.pgrep\",\"1\",\"\",\"unfree \",\"nodePackages.pgrep Other grep tool\"],[\"ripgrep-all\",\"1\",\"MIT\",\"\",\"Search in many files\"]]");
+    }
+    if (eql(u8, verb, "build")) {
+        for (args) |a| if (std.mem.endsWith(u8, a, "options.nix")) {
+            try Io.Dir.cwd().createDirPath(io, path("store"));
+            try write("store/options.tsv", "programs.grep.enable\tboolean\t\t\tEnable grep integration\n");
+            return say(path("store/options.tsv"));
+        };
+    }
     if (eql(u8, verb, "flake")) {
         if (option(args, "--flake")) |target| {
             try write(fmt("{s}/flake.lock", .{target["path:".len..]}), "new");

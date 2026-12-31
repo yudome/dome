@@ -10,6 +10,8 @@ const index = @import("../core/index.zig");
 const ui = @import("../ui/mod.zig");
 const screen = @import("../tui/screen.zig");
 const packages = @import("packages.zig");
+const featurecli = @import("features.zig");
+const catalog = @import("../core/catalog.zig");
 const bad = packages.bad;
 
 const State = enum { active, pending, removing };
@@ -87,6 +89,8 @@ const Found = struct {
     name: []const u8,
     version: []const u8,
     description: []const u8,
+    license: []const u8 = "",
+    flags: []const u8 = "",
     source: index.Source,
     scope: []const u8,
     installed: bool,
@@ -99,13 +103,15 @@ pub fn search(ctx: *const Ctx, args: []const []const u8) !void {
     var only: ?index.Source = null;
     var menu = true;
     var all = false;
-    const Flag = enum { @"--plain", @"--all", @"--flatpak", @"--nix" };
+    const Flag = enum { @"--plain", @"--all", @"--flatpak", @"--nix", @"--features", @"--options" };
     for (args) |a| {
         if (std.meta.stringToEnum(Flag, a)) |f| switch (f) {
             .@"--plain" => menu = false,
             .@"--all" => all = true,
             .@"--flatpak" => only = .flathub,
             .@"--nix" => only = .nixpkgs,
+            .@"--features" => only = .feature,
+            .@"--options" => only = .option,
         } else if (a.len > 0 and a[0] == '-') {
             return bad("unknown option for search: {s}", .{a});
         } else if (a.len > 0) try terms.append(ctx.arena, a);
@@ -122,7 +128,11 @@ pub fn search(ctx: *const Ctx, args: []const []const u8) !void {
         const list_items = try toItems(ctx, hits);
         if (try screen.pick(ctx, try ctx.path("Search \"{s}\"", .{what}), "install", list_items) == .cancelled) return;
         var names: std.ArrayList([]const u8) = .empty;
-        for (list_items) |it| if (it.on) try names.append(ctx.arena, try ctx.path("{s}/{s}", .{ it.tag, it.label }));
+        var switches: std.ArrayList([]const u8) = .empty;
+        for (list_items) |it| if (it.on) {
+            if (std.mem.eql(u8, it.tag, "feature")) try switches.append(ctx.arena, it.label) else if (!std.mem.eql(u8, it.tag, "option")) try names.append(ctx.arena, try ctx.path("{s}/{s}", .{ it.tag, it.label }));
+        };
+        if (switches.items.len > 0) try featurecli.change(ctx, switches.items, true);
         if (names.items.len > 0) return packages.install(ctx, names.items);
         return;
     }
@@ -133,7 +143,9 @@ pub fn search(ctx: *const Ctx, args: []const []const u8) !void {
         try out.styled(.bold, h.name, 0);
         try out.print(" ", .{});
         try out.styled(.green, h.version, 0);
-        if (h.installed) try out.styled(.cyan, " [installed]", 0);
+        if (h.installed) try out.styled(.cyan, if (h.source == .feature) " [on]" else " [installed]", 0);
+        if (h.license.len > 0) try out.styled(.dim, try ctx.path("  {s}", .{h.license}), 0);
+        if (h.flags.len > 0) try out.styled(.yellow, try ctx.path("  {s}", .{h.flags}), 0);
         try out.print("\n", .{});
         if (h.description.len > 0) try out.print("    {s}\n", .{h.description});
     }
@@ -147,25 +159,37 @@ pub fn find(ctx: *const Ctx, idx: index.Index, terms: []const []const u8, only: 
     const ours = try apply.load(ctx, try system.manifestPath(ctx));
     const hits = try idx.search(ctx.arena, terms, only);
     const out = try ctx.arena.alloc(Found, hits.len);
+    const cat = try catalog.load(ctx);
     for (hits, out) |h, *o| o.* = .{
         .name = h.name,
         .version = h.version,
         .description = h.description,
+        .license = h.license,
+        .flags = h.flags,
         .source = h.source,
         .scope = h.source.scope(),
-        .installed = if (h.source == .flathub) mf.contains(ours.flatpaks, h.name) else mf.contains(mine.packages, h.name) or mf.contains(ours.packages, h.name),
+        .installed = switch (h.source) {
+            .flathub => mf.contains(ours.flatpaks, h.name),
+            .nixpkgs => mf.contains(mine.packages, h.name) or mf.contains(ours.packages, h.name),
+            .feature => if (cat) |c| if (c.find(h.name)) |e| c.effective(e, ours).?.enabled() else false else false,
+            .option => false,
+        },
     };
     return out;
 }
 
 pub fn toItems(ctx: *const Ctx, hits: []const Found) ![]screen.Item {
     const out = try ctx.arena.alloc(screen.Item, hits.len);
-    for (hits, out) |h, *it| it.* = .{
-        .label = h.name,
-        .tag = @tagName(h.source),
-        .detail = try ctx.path("{s}{s}  {s}", .{ h.version, if (h.installed) " [installed]" else "", h.description }),
+    var n: usize = 0;
+    for (hits) |h| if (h.source != .option) {
+        out[n] = .{
+            .label = h.name,
+            .tag = @tagName(h.source),
+            .detail = try ctx.path("{s}{s}  {s}{s}{s}", .{ h.version, if (h.installed) " [installed]" else "", h.license, if (h.flags.len > 0) " [" else "", if (h.flags.len > 0) try ctx.path("{s}] ", .{h.flags}) else h.description }),
+        };
+        n += 1;
     };
-    return out;
+    return out[0..n];
 }
 
 const Details = struct {

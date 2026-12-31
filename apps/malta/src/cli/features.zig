@@ -216,6 +216,10 @@ fn parseValue(ctx: *const Ctx, e: catalog.Entry, mode: Mode, only_value: ?[]cons
     return bad("dome.{s} takes one of: {s}", .{ e.key, try std.mem.join(ctx.arena, ", ", e.values) });
 }
 
+pub fn change(ctx: *const Ctx, keys: []const []const u8, on: bool) !void {
+    return changeKeys(ctx, keys, if (on) .on else .off, null);
+}
+
 pub fn assign(arena: std.mem.Allocator, items: *std.ArrayList(mf.Feature), key: []const u8, value: mf.FeatureValue) !void {
     for (items.items) |*f| if (std.mem.eql(u8, f.key, key)) {
         f.value = value;

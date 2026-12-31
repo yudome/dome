@@ -3,11 +3,14 @@ const Io = std.Io;
 const Ctx = @import("../ctx.zig").Ctx;
 const files = @import("files.zig");
 const mf = @import("manifest.zig");
+const catalog = @import("catalog.zig");
 const ui = @import("../ui/mod.zig");
 
 pub const Source = enum {
     nixpkgs,
     flathub,
+    feature,
+    option,
 
     pub fn scope(self: Source) []const u8 {
         return if (self == .nixpkgs) "user" else "system";
@@ -18,15 +21,34 @@ pub const Hit = struct {
     name: []const u8,
     version: []const u8,
     description: []const u8,
+    license: []const u8 = "",
+    flags: []const u8 = "",
     source: Source,
+
+    pub fn is(self: Hit, flag: enum { unfree, broken, insecure }) bool {
+        var it = std.mem.tokenizeScalar(u8, self.flags, ' ');
+        while (it.next()) |f| if (it.peek() != null and std.mem.eql(u8, f, @tagName(flag))) return true;
+        return false;
+    }
+
+    pub fn pname(self: Hit) []const u8 {
+        return self.flags[if (std.mem.findScalarLast(u8, self.flags, ' ')) |n| n + 1 else 0..];
+    }
 };
 
 pub const Index = struct {
     nix: []const u8 = "",
     flathub: []const u8 = "",
+    features: []const u8 = "",
+    options: []const u8 = "",
 
     fn text(self: Index, s: Source) []const u8 {
-        return if (s == .nixpkgs) self.nix else self.flathub;
+        return switch (s) {
+            .nixpkgs => self.nix,
+            .flathub => self.flathub,
+            .feature => self.features,
+            .option => self.options,
+        };
     }
 
     pub fn find(self: Index, s: Source, name: []const u8) ?Hit {
@@ -89,7 +111,10 @@ const Ranked = struct {
 };
 
 fn rank(hit: Hit, terms: []const []const u8) u8 {
-    const name = if (hit.source == .flathub) hit.name[if (std.mem.findScalarLast(u8, hit.name, '.')) |d| d + 1 else 0..] else hit.name;
+    if (hit.source == .option) return for (terms) |t| {
+        if (findFold(hit.name, 0, t) == null) break 5;
+    } else 4;
+    const name = if (hit.source != .nixpkgs) hit.name[if (std.mem.findScalarLast(u8, hit.name, '.')) |d| d + 1 else 0..] else hit.name;
     if (terms.len == 1 and std.ascii.eqlIgnoreCase(name, terms[0])) return 0;
     if (std.ascii.startsWithIgnoreCase(name, terms[0])) return 1;
     for (terms) |t| if (findFold(name, 0, t) == null) return 3;
@@ -98,7 +123,14 @@ fn rank(hit: Hit, terms: []const []const u8) u8 {
 
 fn parseLine(line: []const u8, source: Source) ?Hit {
     var f = std.mem.splitScalar(u8, line, '\t');
-    return .{ .name = f.next() orelse return null, .version = f.next() orelse return null, .description = f.rest(), .source = source };
+    return .{
+        .name = f.next() orelse return null,
+        .version = f.next() orelse return null,
+        .license = f.next() orelse return null,
+        .flags = f.next() orelse return null,
+        .description = f.rest(),
+        .source = source,
+    };
 }
 
 fn nixPath(ctx: *const Ctx) ![]const u8 {
@@ -108,73 +140,93 @@ fn nixPath(ctx: *const Ctx) ![]const u8 {
     };
 }
 
-fn nixFile(ctx: *const Ctx, pin: []const u8) ![]const u8 {
-    return ctx.path("{s}/nixpkgs-{s}.tsv", .{ ctx.cache_dir, std.fs.path.basename(pin) });
+fn pinFile(ctx: *const Ctx, kind: []const u8, pin: []const u8) ![]const u8 {
+    return ctx.path("{s}/{s}-{s}.tsv", .{ ctx.cache_dir, kind, std.fs.path.basename(pin) });
+}
+
+pub fn accepted(ctx: *const Ctx) ![]const []const u8 {
+    const text = try files.read(ctx, try ctx.path("{s}/unfree.json", .{ctx.etc})) orelse return &.{};
+    return std.json.parseFromSliceLeaky([]const []const u8, ctx.arena, text, .{});
 }
 
 pub fn cached(ctx: *const Ctx) !Index {
     const pin = files.real(ctx, try ctx.path("{s}/nixpkgs", .{ctx.etc})) orelse return .{};
     return .{
-        .nix = try files.read(ctx, try nixFile(ctx, pin)) orelse "",
+        .nix = try files.read(ctx, try pinFile(ctx, "nixpkgs", pin)) orelse "",
         .flathub = try files.read(ctx, try ctx.path("{s}/flathub.tsv", .{ctx.cache_dir})) orelse "",
     };
 }
 
 pub fn load(ctx: *const Ctx, only: ?Source) !Index {
     var idx: Index = .{};
-    if (only != .flathub) idx.nix = try loadNix(ctx);
-    if (only != .nixpkgs) idx.flathub = try loadFlathub(ctx);
+    if (only == null or only == .nixpkgs) idx.nix = try loadNix(ctx);
+    if (only == null or only == .flathub) idx.flathub = try loadFlathub(ctx);
+    if (only == null or only == .feature) idx.features = try loadFeatures(ctx);
+    if (only == null or only == .option) idx.options = try loadOptions(ctx);
     return idx;
 }
 
 fn loadNix(ctx: *const Ctx) ![]const u8 {
     const pin = try nixPath(ctx);
-    const path = try nixFile(ctx, pin);
+    const path = try pinFile(ctx, "nixpkgs", pin);
     if (try files.read(ctx, path)) |text| return text;
     ui.info("making the package list for this nixpkgs; this happens once per update and can take a minute", .{});
-    const r = try ctx.capture(try ctx.nix(&.{ "search", "--json", try ctx.path("path:{s}", .{pin}), "^" }));
+    const r = try ctx.capture(try ctx.nix(&.{ "eval", "--json", "--impure", "-f", try ctx.path("{s}/index.nix", .{ctx.etc}), "--argstr", "nixpkgs", pin, "rows" }));
     if (r.code != 0) {
-        ui.err("nix search failed: {s}", .{lastLine(r.stderr)});
+        ui.err("the package list failed: {s}", .{lastLine(r.stderr)});
         return error.Failed;
     }
     const text = try convert(ctx.arena, r.stdout);
-    try dropOld(ctx);
+    try dropOld(ctx, "nixpkgs-");
     try files.write(ctx, path, text);
     return text;
 }
 
-fn dropOld(ctx: *const Ctx) !void {
+fn loadOptions(ctx: *const Ctx) ![]const u8 {
+    const pin = try nixPath(ctx);
+    const path = try pinFile(ctx, "options", pin);
+    if (try files.read(ctx, path)) |text| return text;
+    const r = try ctx.capture(try ctx.nix(&.{ "build", "--no-link", "--print-out-paths", "--impure", "-f", try ctx.path("{s}/options.nix", .{ctx.etc}), "--argstr", "nixpkgs", pin }));
+    const text = if (r.code == 0) try files.read(ctx, std.mem.trim(u8, r.stdout, " \n")) else null;
+    if (text == null) {
+        ui.warn("the NixOS option list failed, so options are left out: {s}", .{lastLine(r.stderr)});
+        return "";
+    }
+    try dropOld(ctx, "options-");
+    try files.write(ctx, path, text.?);
+    return text.?;
+}
+
+fn loadFeatures(ctx: *const Ctx) ![]const u8 {
+    var out: Io.Writer.Allocating = .init(ctx.arena);
+    if (try catalog.load(ctx)) |cat| for (cat.features) |f| try row(&out.writer, f.key, "", "", "", try ctx.path("{s}: {s}", .{ f.title, f.description }));
+    return out.written();
+}
+
+fn dropOld(ctx: *const Ctx, prefix: []const u8) !void {
     try Io.Dir.cwd().createDirPath(ctx.io, ctx.cache_dir);
     var dir = try Io.Dir.cwd().openDir(ctx.io, ctx.cache_dir, .{ .iterate = true });
     defer dir.close(ctx.io);
     var it = dir.iterate();
     while (try it.next(ctx.io)) |e| {
-        if (!std.mem.startsWith(u8, e.name, "nixpkgs-") or !std.mem.endsWith(u8, e.name, ".tsv")) continue;
+        if (!std.mem.startsWith(u8, e.name, prefix) or !std.mem.endsWith(u8, e.name, ".tsv")) continue;
         dir.deleteFile(ctx.io, e.name) catch |err| if (err != error.FileNotFound) return err;
     }
 }
 
 fn convert(arena: std.mem.Allocator, json: []const u8) ![]const u8 {
-    const Entry = struct { version: []const u8 = "", description: []const u8 = "" };
-    const all = try std.json.parseFromSliceLeaky(std.json.ArrayHashMap(Entry), arena, json, .{ .ignore_unknown_fields = true });
-    var out: Io.Writer.Allocating = try .initCapacity(arena, json.len / 2);
-    var it = all.map.iterator();
-    while (it.next()) |e| {
-        var parts = std.mem.splitScalar(u8, e.key_ptr.*, '.');
-        _ = parts.next();
-        _ = parts.next();
-        const name = parts.rest();
-        if (!mf.validPackage(name)) continue;
-        try row(&out.writer, name, e.value_ptr.version, e.value_ptr.description);
-    }
+    const all = try std.json.parseFromSliceLeaky([]const [5][]const u8, arena, json, .{});
+    var out: Io.Writer.Allocating = try .initCapacity(arena, json.len);
+    for (all) |r| if (mf.validPackage(r[0])) try row(&out.writer, r[0], r[1], r[2], r[3], r[4]);
     return out.written();
 }
 
-fn row(w: *Io.Writer, name: []const u8, version: []const u8, description: []const u8) !void {
-    try w.print("{s}\t", .{name});
-    try plain(w, version);
-    try w.writeByte('\t');
-    try plain(w, description);
+fn row(w: *Io.Writer, name: []const u8, version: []const u8, license: []const u8, flags: []const u8, description: []const u8) !void {
+    try w.writeAll(name);
+    for ([_][]const u8{ version, license, flags, description }) |s| {
+        try w.writeByte('\t');
+        try plain(w, s);
+    }
     try w.writeByte('\n');
 }
 
@@ -204,7 +256,7 @@ fn loadFlathub(ctx: *const Ctx) ![]const u8 {
         const version = f.next() orelse continue;
         const name = f.next() orelse continue;
         if (!mf.validFlatpak(id)) continue;
-        try row(&out.writer, id, version, try ctx.path("{s}: {s}", .{ name, f.rest() }));
+        try row(&out.writer, id, version, "", "", try ctx.path("{s}: {s}", .{ name, f.rest() }));
     }
     try files.write(ctx, path, out.written());
     return out.written();
@@ -260,8 +312,9 @@ fn distance(a: []const u8, b: []const u8, limit: usize) ?usize {
 
 const testing = std.testing;
 const sample: Index = .{
-    .nix = "firefox\t133\tA web browser\nfirejail\t0.9\tSandbox\nlibreoffice\t24\tOffice suite with a browser\nGimp3\t3\timage\n",
-    .flathub = "org.gimp.GIMP\t3.2\tGIMP: Image editor\norg.mozilla.firefox\t133\tFirefox: Browser\n",
+    .nix = "firefox\t133\tMPL-2.0\t\tA web browser\nfirejail\t0.9\t\tunfree broken firejail\tSandbox\nlibreoffice\t24\t\t\tOffice suite with a browser\nGimp3\t3\t\t\timage\n",
+    .flathub = "org.gimp.GIMP\t3.2\t\t\tGIMP: Image editor\norg.mozilla.firefox\t133\t\t\tFirefox: Browser\n",
+    .options = "programs.firefox.enable\tboolean\t\t\tEnable it\n",
 };
 
 test "search joins sources and puts names first" {
@@ -273,12 +326,17 @@ test "search joins sources and puts names first" {
     const fox = try sample.search(a, &.{"FIREFOX"}, null);
     try testing.expectEqualStrings("firefox", fox[0].name);
     try testing.expectEqual(Source.flathub, fox[1].source);
+    try testing.expectEqual(Source.option, fox[2].source);
     try testing.expectEqual(1, (try sample.search(a, &.{ "office", "browser" }, null)).len);
     try testing.expectEqual(0, (try sample.search(a, &.{"fox"}, .flathub)).len -| 1);
 }
 
 test "find and closest" {
     try testing.expectEqualStrings("0.9", sample.find(.nixpkgs, "firejail").?.version);
+    const jail = sample.find(.nixpkgs, "firejail").?;
+    try testing.expect(jail.is(.unfree) and jail.is(.broken) and !jail.is(.insecure));
+    try testing.expectEqualStrings("firejail", jail.pname());
+    try testing.expect(!sample.find(.nixpkgs, "firefox").?.is(.unfree));
     try testing.expect(sample.find(.nixpkgs, "fire") == null);
     try testing.expectEqualStrings("firefox", sample.closest(.nixpkgs, "firefix").?);
     try testing.expectEqualStrings("firefox", sample.closest(.nixpkgs, "fierfox").?);
@@ -289,6 +347,6 @@ test "find and closest" {
 test convert {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const text = try convert(arena.allocator(), "{\"legacyPackages.x86_64-linux.nerd-fonts.meslo-lg\":{\"pname\":\"x\",\"version\":\"1\",\"description\":\"a\\tb\\n\\u001b[31m\"}}");
-    try testing.expectEqualStrings("nerd-fonts.meslo-lg\t1\ta b  [31m\n", text);
+    const text = try convert(arena.allocator(), "[[\"nerd-fonts.meslo-lg\",\"1\",\"MIT\",\"\",\"a\\tb\\n\\u001b[31m\"],[\"a b\",\"\",\"\",\"\",\"\"]]");
+    try testing.expectEqualStrings("nerd-fonts.meslo-lg\t1\tMIT\t\ta b  [31m\n", text);
 }
