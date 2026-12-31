@@ -124,13 +124,22 @@ in
           };
         };
       });
+      systemd.mounts = map (name: {
+        what = "/var/lib/dome/agents/${name}.img";
+        where = "/home/${name}";
+        type = "ext4";
+        options = "loop,nosuid,nodev";
+        requires = [ "dome-agent-disk-${name}.service" ];
+        after = [ "dome-agent-disk-${name}.service" ];
+        unitConfig.DefaultDependencies = false;
+        conflicts = [ "umount.target" ];
+        before = [ "umount.target" ];
+      }) agents;
       systemd.services =
         each (name: {
-          name = "dome-agent-home-${name}";
+          name = "dome-agent-disk-${name}";
           value = {
-            description = "Home of the agent account ${name}";
-            wantedBy = [ "multi-user.target" ];
-            before = [ "user@${toString (uidOf name)}.service" ];
+            description = "Prepare disk for agent ${name}";
             unitConfig.RequiresMountsFor = [
               "/home"
               "/var/lib/dome/agents"
@@ -161,8 +170,24 @@ in
                 mv "$disk.new" "$disk"
               fi
               fallocate -l ${cfg.agent.disk} "$disk"
-              mkdir -p "$home"
-              mount -o loop,nosuid,nodev "$disk" "$home"
+            '';
+          };
+        })
+        // each (name: {
+          name = "dome-agent-home-${name}";
+          value = {
+            description = "Home of the agent account ${name}";
+            wantedBy = [ "multi-user.target" ];
+            unitConfig.RequiresMountsFor = [ "/home/${name}" ];
+            restartIfChanged = false;
+            path = [ pkgs.e2fsprogs pkgs.util-linux ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = ''
+              home=/home/${name}
+              mountpoint -q "$home"
               resize2fs "$(findmnt -no SOURCE "$home")"
               chown ${toString (uidOf name)}:users "$home"
               chmod 0700 "$home"

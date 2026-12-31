@@ -10,7 +10,8 @@ usage: nix run . -- COMMAND
   test [NAME...]     every test when no name is given
       --release  --changed  --affected  --since REV  --jobs N  --low-memory
       --priority low|high  --standalone
-  install [PIECE]    run NAME [ARGS]    sim dome    lint    bench    doctor
+  run NAME [ARGS]    sim dome    lint    bench    doctor
+  install [PIECE]    macOS only (dome-app, lupa, oculus)
   release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
   notes VERSION [--auto]
   watch [NAME...]    profile [NAME...]
@@ -202,9 +203,7 @@ swap() {
 }
 
 publish() {
-	local path package target name link up ready=''
-	declare -gA PROGRAMS=()
-	! host_ready || ready=1
+	local path package target name link up
 	mkdir -p "$ROOT/buck-out/bin"
 	swap "$ROOT/target/bin" ../buck-out/bin "$ROOT/buck-out/bin"
 	while IFS='|' read -r path package target; do
@@ -217,9 +216,7 @@ publish() {
 		link=$ROOT/buck-out/bin/${package:+$package/}$name
 		up=${package:+$package/}
 		up=../${up//+([!\/])\//../}
-		PROGRAMS[$path]=$path
-		[ -z "$ready" ] || ! fit "$ROOT/$path" "$ROOT/buck-out/fit/$path" || PROGRAMS[$path]=buck-out/fit/$path
-		swap "$link" "$up${PROGRAMS[$path]#buck-out/}" "$ROOT/${PROGRAMS[$path]}"
+		swap "$link" "$up${path#buck-out/}" "$ROOT/$path"
 	done < <(jq -r '.[] | split("\n")[] | . as $path
 		| capture("/root/[0-9a-f]+/(?:(?<package>.+)/)?__(?<target>[^/]+)__/")
 		| "\($path)|\(.package // "")|\(.target)"' "$SCRATCH/built")
@@ -274,7 +271,8 @@ run() {
 	[ "$name" ] || die 'run what?'
 	shift
 	case $name in
-		bench | blame | dead-code | desktop-gate | doctor | icons | link | lint | plugin) script "$name" "$@" ;;
+		bench | blame | dead-code | desktop-gate | doctor | icons | lint | plugin) script "$name" "$@" ;;
+		link) die 'Hjem manages configuration through NixOS. See docs/nixos.md' ;;
 		vm)
 			[ "${1:-}" != -- ] || shift
 			if [ $# = 0 ]; then
@@ -293,7 +291,7 @@ run() {
 	[ "$CODE" = 0 ] || return "$CODE"
 	publish
 	program=$(jq -r '.[]' "$SCRATCH/built")
-	leave "$ROOT/${PROGRAMS[$program]:-$program}" "${NAMES[@]:1}" "${AFTER[@]}"
+	leave "$ROOT/$program" "${NAMES[@]:1}" "${AFTER[@]}"
 }
 
 watch() {

@@ -16,11 +16,8 @@ mark() {
 }
 
 if [ ${#json[@]} = 0 ]; then
-	for tool in buck2 nativelink zig make qemu-system-x86_64 qemu-img mkosi pasta nft unshare; do
+	for tool in buck2 nativelink zig make qemu-system-x86_64 qemu-img virtiofsd passt pasta dnsmasq nft unshare; do
 		mark $tool command -v $tool
-	done
-	for tool in virtiofsd passt; do
-		PATH=$PATH:/usr/lib:/usr/bin mark $tool command -v $tool
 	done
 	for path in /dev/kvm /dev/vhost-vsock /dev/dri/renderD128; do
 		mark $path test -e $path

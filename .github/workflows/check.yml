@@ -71,7 +71,6 @@ jobs:
             xargs -n 1 nix build --no-link --print-build-logs
   boot:
     needs: [check, nixos]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -81,7 +80,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: nix build --no-link --print-build-logs .#checks.x86_64-linux.boot-agent .#checks.x86_64-linux.boot-home .#checks.x86_64-linux.boot-try
+      - run: nix build --no-link --print-build-logs .#checks.x86_64-linux.desktop-package .#checks.x86_64-linux.boot-agent .#checks.x86_64-linux.boot-home .#checks.x86_64-linux.boot-try
+      - run: nix path-info --closure-size --human-readable .#headless .#dome
   publish:
     needs: [check, nixos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CACHIX_PUSH == 'true'

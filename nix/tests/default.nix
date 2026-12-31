@@ -44,7 +44,7 @@ let
       editions.agent
       bare
       {
-        dome.malta.manifest = pkgs.writeText "malta.json" (builtins.toJSON manifest);
+        dome.malta.manifest = builtins.toFile "malta.json" (builtins.toJSON manifest);
       }
     ];
   plain = {
@@ -65,9 +65,31 @@ let
       development = false;
     };
   };
+  switches =
+    machine:
+    map (path: lib.concatStringsSep "." ([ "features" ] ++ lib.init path)) (
+      lib.collect lib.isList (
+        lib.mapAttrsRecursiveCond (tree: !(lib.isOption tree)) (path: _: path) machine.options.dome.features
+      )
+    );
+  needs = key: lib.concatMap (need: needs need ++ [ need ]) installed.dome.config.dome.catalog.${key}.requires;
+  alone =
+    key:
+    system' [
+      editions.dome
+      bare
+      {
+        dome.malta.manifest = builtins.toFile "malta.json" (
+          builtins.toJSON (plain // { features = lib.genAttrs ([ key ] ++ needs key) (_: true); })
+        );
+      }
+    ];
 in
 lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest" v)) (guests // templates)
 // lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}" (evaluates n v)) installed
+// lib.listToAttrs (map (key:
+  lib.nameValuePair "eval-${lib.replaceStrings [ "." ] [ "-" ] key}" (evaluates key (alone key))
+) (switches installed.dome))
 // {
   eval-pc = evaluates "pc" pc;
   eval-gaming = evaluates "gaming" gaming;
@@ -79,8 +101,8 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
     {
       dome.maintenance.preset = "development";
       dome.maintenance.installTools = false;
-      dome.maintenance.minFree = 1024 * 1024 * 1024;
-      dome.maintenance.maxFree = 8 * 1024 * 1024 * 1024;
+      nix.settings.min-free = 1024 * 1024 * 1024;
+      nix.settings.max-free = 8 * 1024 * 1024 * 1024;
     }
   ]);
   eval-no-malta = evaluates "no-malta" (system' [
@@ -129,27 +151,20 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
 
   editions =
     let
-      switches =
-        machine:
-        map (path: lib.concatStringsSep "." ([ "features" ] ++ lib.init path)) (
-          lib.collect lib.isList (
-            lib.mapAttrsRecursiveCond (tree: !(lib.isOption tree)) (path: _: path) machine.options.dome.features
-          )
-        );
-      needs = key: lib.concatMap (need: needs need ++ [ need ]) installed.dome.config.dome.catalog.${key}.requires;
-      alone =
-        key:
-        system' [
-          editions.dome
-          bare
-          {
-            dome.malta.manifest = pkgs.writeText "malta.json" (
-              builtins.toJSON (plain // { features = lib.genAttrs ([ key ] ++ needs key) (_: true); })
-            );
-          }
-        ];
       has = machine: unit: machine.config.systemd.services ? ${unit};
+      overridden = (installed.dome.extendModules {
+        modules = [ {
+          nix.settings.min-free = 1073741824;
+          programs.nh.clean.dates = "daily";
+          boot.loader.systemd-boot.configurationLimit = 8;
+        } ];
+      }).config;
+      policy = builtins.fromJSON overridden.environment.etc."dome/maintenance.json".text;
       facts = {
+        native-maintenance-overrides = policy.minFree == 1073741824 && policy.schedule == "daily" && policy.bootEntries == 8;
+        agent-has-no-desktop-unit = lib.all (m: !(m.config.systemd.user.units ? "yudaemond.service")) [ installed.agent guests.agent ];
+        agent-package-is-headless = installed.agent.config.dome.packages.dome == self.packages.x86_64-linux.headless;
+        desktop-uses-packaged-daemon = installed.dome.config.systemd.user.services.yudaemond.serviceConfig.ExecStart == "${installed.dome.config.dome.packages.dome}/bin/yudaemond run";
         agent-has-no-greeter = !(has installed.agent "greetd");
         agent-has-no-desktop = !installed.agent.config.programs.hyprland.enable;
         agent-links-nothing = installed.agent.config.hjem.users.user.xdg.config.files == { };
@@ -163,7 +178,6 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
         gaming-off-removes-steam =
           !(lib.any (p: lib.getName p == "steam") installed.dome.config.environment.systemPackages)
           && !installed.dome.config.programs.steam.enable;
-        every-feature-turns-on-alone = lib.all (key: lib.isString (alone key).config.system.build.toplevel.drvPath) (switches installed.dome);
         gaming-is-off-by-default = !installed.dome.config.programs.gamemode.enable;
         gaming-turns-on = gaming.config.programs.gamemode.enable;
         steam-needs-consent = !gaming.config.programs.steam.enable;
@@ -181,6 +195,20 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
       pkgs.writeText "editions" (lib.concatLines (lib.attrNames facts))
     else
       throw "editions: ${toString broken}";
+
+  desktop-package = pkgs.runCommand "desktop-package" { } ''
+    cd ${installed.dome.config.dome.packages.dome}
+    test -x bin/dome-shell
+    test -x bin/lupa
+    test -x bin/dome-app
+    test -s share/icons/hicolor/512x512/apps/dome.png
+    grep -Fx 'Exec=dome-app %u' share/applications/dome.desktop
+    cd ${installed.dome.config.dome.packages.oculus}
+    test -x bin/oculus
+    test -s share/icons/hicolor/scalable/apps/oculus.svg
+    grep -Fx 'Exec=oculus %f' share/applications/oculus.desktop
+    touch "$out"
+  '';
 
   boot-agent = import ./boot.nix {
     inherit pkgs platform;

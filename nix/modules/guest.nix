@@ -10,6 +10,16 @@ let
   kernel = "${config.boot.kernelPackages.kernel}/${config.system.boot.loader.kernelFile}";
   initrd = "${config.system.build.initialRamdisk}/${config.system.boot.loader.initrdFile}";
   repo = "/home/${cfg.user}/dotfiles";
+  fallback = pkgs.runCommand "dome-guest-repo" { } ''
+    mkdir -p $out/target/bin/{daemon,assets}
+    ln -s ${cfg.packages.source}/share/dome/* $out/
+    ln -s ${cfg.packages.dome}/bin/yudaemond $out/target/bin/daemon/
+    ln -s ${cfg.packages.dome}/share/yudae/launcher-index.bin.gz $out/target/bin/assets/
+    ${lib.optionalString cfg.desktop.enable ''
+      mkdir -p $out/target/bin/desktop/shell
+      ln -s ${cfg.packages.dome}/bin/dome-shell $out/target/bin/desktop/shell/
+    ''}
+  '';
 in
 {
   options.dome.guest = {
@@ -116,7 +126,7 @@ in
           RemainAfterExit = true;
         };
         script = ''
-          [ -x ${repo}/target/bin/daemon/yudaemond ] || mount --bind ${cfg.packages.source}/share/dome ${repo}
+          [ -x ${repo}/target/bin/daemon/yudaemond ] || mount --bind ${fallback} ${repo}
           ${builtins.readFile ../../vm/guest/yudae-shares}
         '';
       };
@@ -142,7 +152,7 @@ in
       };
       greetd = lib.mkIf cfg.desktop.enable { after = [ "yudae-shares.service" ]; };
     };
-    systemd.user.services.yudaemond.environment.DOME_SETTINGS = lib.mkForce "";
+    systemd.user.services = lib.mkIf cfg.desktop.enable { yudaemond.environment.DOME_SETTINGS = lib.mkForce ""; };
 
     environment.sessionVariables.MESA_GL_VERSION_OVERRIDE = "4.3";
     environment.systemPackages = [

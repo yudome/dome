@@ -82,18 +82,11 @@ def write_png(path, pixels):
 
 def main():
     destination = Path(sys.argv[1])
-    source = Path("/usr/share/icons")
-    missing = []
+    source = Path(sys.argv[2])
     for variant, folder in VARIANTS:
         for shape in SHAPES:
             file = source / folder / "cursors" / shape
-            if not file.is_file():
-                missing.append(str(file))
-                continue
             write_png(destination / variant / (shape + ".png"), convert(file))
-    if missing:
-        print("bibata-cursor-theme not installed, skipping lupa cursors (pacman -S bibata-cursor-theme): " + missing[0], file=sys.stderr)
-        return 0
     print("installed Bibata Modern cursors into " + str(destination))
     return 0
 
