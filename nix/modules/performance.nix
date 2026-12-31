@@ -48,49 +48,49 @@ in
       };
     }
     (lib.mkIf cfg.enable {
-    boot.kernelPackages = lib.mkOverride 900 (
-      if cfg.kernel == "zen" then
-        pkgs.linuxPackages_zen
-      else
-        pkgs.linuxPackages_latest
-    );
+      boot.kernelPackages = lib.mkOverride 900 (
+        if cfg.kernel == "zen" then
+          pkgs.linuxPackages_zen
+        else
+          pkgs.linuxPackages_latest
+      );
 
-    specialisation = lib.mkIf (cfg.kernel == "zen" && !config.dome.guest.enable) {
-      stock-kernel.configuration.dome.performance.kernel = lib.mkForce "stock";
-    };
+      specialisation = lib.mkIf (cfg.kernel == "zen" && !config.dome.guest.enable) {
+        stock-kernel.configuration.dome.performance.kernel = lib.mkForce "stock";
+      };
 
-    services.scx-loader = lib.mkIf scx {
-      enable = true;
-      config.default_sched = cfg.scheduler;
-    };
-    systemd.services.scx_loader = lib.mkIf scx {
-      unitConfig.ConditionPathIsDirectory = "/sys/kernel/sched_ext";
-    };
+      services.scx-loader = lib.mkIf scx {
+        enable = true;
+        config.default_sched = cfg.scheduler;
+      };
+      systemd.services.scx_loader = lib.mkIf scx {
+        unitConfig.ConditionPathIsDirectory = "/sys/kernel/sched_ext";
+      };
 
-    zramSwap = {
-      enable = true;
-      algorithm = "zstd";
-      memoryPercent = lib.mkDefault 50;
-    };
-    boot.kernelParams = [ "zswap.enabled=0" ];
-    boot.kernel.sysctl = {
-      "vm.swappiness" = 100;
-      "vm.page-cluster" = 0;
-    };
-    systemd.tmpfiles.rules = [ "w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise" ];
+      zramSwap = {
+        enable = true;
+        algorithm = "zstd";
+        memoryPercent = lib.mkDefault 50;
+      };
+      boot.kernelParams = [ "zswap.enabled=0" ];
+      boot.kernel.sysctl = {
+        "vm.swappiness" = 100;
+        "vm.page-cluster" = 0;
+      };
+      systemd.tmpfiles.rules = [ "w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise" ];
 
-    services.fstrim.enable = true;
-    services.udev.extraRules = ''
-      ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ENV{DEVTYPE}=="disk", ATTR{queue/scheduler}="none"
-      ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
-      ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
-    '';
+      services.fstrim.enable = true;
+      services.udev.extraRules = ''
+        ACTION=="add|change", KERNEL=="nvme[0-9]*n[0-9]*", ENV{DEVTYPE}=="disk", ATTR{queue/scheduler}="none"
+        ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+        ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+      '';
 
-    systemd.slices."user".sliceConfig.CPUWeight = 200;
-    systemd.services.nix-daemon.serviceConfig = {
-      CPUWeight = 50;
-      IOWeight = 50;
-    };
-  })
+      systemd.slices."user".sliceConfig.CPUWeight = 200;
+      systemd.services.nix-daemon.serviceConfig = {
+        CPUWeight = 50;
+        IOWeight = 50;
+      };
+    })
   ];
 }

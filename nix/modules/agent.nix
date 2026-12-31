@@ -35,11 +35,6 @@ in
       };
     };
     systemd.tmpfiles.rules = [ "d ${cfg.agent.workspace} 0750 ${cfg.user} users -" ];
-    systemd.user.slices.dome-agents.sliceConfig = {
-      CPUWeight = 50;
-      IOWeight = 50;
-      MemoryHigh = "75%";
-    };
     environment.systemPackages = [
       pkgs.gh
       pkgs.tmux

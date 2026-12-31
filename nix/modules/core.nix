@@ -52,13 +52,6 @@ in
           "nix-command"
           "flakes"
         ];
-        auto-optimise-store = true;
-        trusted-users = [ "root" ];
-      };
-      gc = {
-        automatic = lib.mkDefault true;
-        dates = "weekly";
-        options = "--delete-older-than 30d";
       };
       daemonCPUSchedPolicy = "batch";
       daemonIOSchedClass = "idle";
@@ -78,7 +71,6 @@ in
       hostName = lib.mkOverride 1200 "dome";
       useNetworkd = lib.mkDefault (!config.networking.networkmanager.enable);
       nftables.enable = true;
-      firewall.enable = true;
     };
     systemd.network.wait-online.enable = false;
 

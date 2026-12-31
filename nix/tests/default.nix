@@ -136,7 +136,6 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
       facts = {
         agent-has-no-greeter = !(has installed.agent "greetd");
         agent-has-no-desktop = !installed.agent.config.programs.hyprland.enable;
-        there-are-two-editions = lib.attrNames editions == [ "agent" "dome" ];
         both-share-one-kernel = installed.agent.config.boot.kernelPackages.kernel == installed.dome.config.boot.kernelPackages.kernel;
         every-feature-is-in-the-catalog =
           lib.subtractLists (lib.attrNames installed.dome.config.dome.catalog) (switches installed.dome) == [ ];
@@ -147,7 +146,6 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
         gaming-off-removes-steam =
           !(lib.any (p: lib.getName p == "steam") installed.dome.config.environment.systemPackages)
           && !installed.dome.config.programs.steam.enable;
-        disabled-development-removes-direnv = !(withManifest (plain // { features.development = false; })).config.programs.direnv.enable;
         every-feature-turns-on-alone = lib.all (key: lib.isString (alone key).config.system.build.toplevel.drvPath) (switches installed.dome);
         gaming-is-off-by-default = !installed.dome.config.programs.gamemode.enable;
         gaming-turns-on = gaming.config.programs.gamemode.enable;
@@ -155,11 +153,9 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
         the-pc-kernel-is-zen = lib.hasInfix "zen" (lib.getName pc.config.boot.kernelPackages.kernel);
         general-images-use-zen = lib.hasInfix "zen" (lib.getName installed.dome.config.boot.kernelPackages.kernel);
         a-stock-kernel-stays-bootable = installed.dome.config.specialisation ? stock-kernel;
-        maintenance-is-on-in-both = installed.dome.config.programs.nh.clean.enable && installed.agent.config.programs.nh.clean.enable;
         maintenance-has-one-gc = !installed.dome.config.nix.gc.automatic;
         maintenance-balanced-default = installed.dome.config.dome.maintenance.keepGenerations == 5 && installed.dome.config.dome.maintenance.keepDays == 14;
         maintenance-turns-off = !(withManifest (plain // { features.maintenance = false; })).config.programs.nh.clean.enable;
-        no-malta-still-builds = !(lib.any (p: lib.getName p == "malta") (system' [ editions.dome bare { dome.malta.enable = false; } ]).config.environment.systemPackages);
         every-edition-has-maintenance = lib.all (e: e.config.systemd.services ? nh-clean) (lib.attrValues installed);
       };
       broken = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);

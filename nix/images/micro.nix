@@ -17,12 +17,6 @@ in
     disk = store;
   };
   netboot.squashfsCompression = "zstd -Xcompression-level 3";
-  boot.initrd.availableKernelModules = [
-    "squashfs"
-    "overlay"
-    "virtio_blk"
-    "virtio_pci"
-  ];
   boot.initrd.kernelModules = [
     "squashfs"
     "virtio_blk"

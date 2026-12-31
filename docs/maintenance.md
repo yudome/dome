@@ -2,9 +2,7 @@
 
 Automatic maintenance is a NixOS module (`nix/modules/maintenance.nix`) enabled
 by default in both editions and independent of Malta. It uses native NixOS
-options and the pinned `nh` 4.5.2 helper; turn it off with
-`dome.maintenance.enable = false` in the machine configuration. Nothing in it
-requires Malta.
+options and the pinned `nh` 4.5.2 helper.
 
 ## Options
 
@@ -21,11 +19,10 @@ requires Malta.
 | `dome.maintenance.vmIdleHours` | 24 | `YUDAE_VM_IDLE_DESTROY_MS`, fresh disposable VMs expire after this idle time; persistent VMs are not touched |
 | `dome.maintenance.installTools` | `true` | installs `nvd` (generation diffs) and `ncdu` (disk inspection) |
 
-Presets only set `mkDefault` values; editing any single option in the machine
-configuration overrides the preset. `dome.maintenance.enable = false` removes
-the nh timer, the Flatpak unused-runtime timer and the threshold settings, and
-leaves the native manual commands below. The module never deletes
-`/nix/store` paths, profiles, boot files or store database entries by hand.
+A preset only changes the defaults; any single option set in the machine
+configuration wins. `dome.maintenance.enable = false` removes the nh timer, the
+Flatpak unused-runtime timer and the thresholds, so nothing collects garbage
+until you run a command below.
 `nh` cleans generations (system and the profiles it finds, including user
 profiles under `/nix/var/nix/profiles/per-user`) and asks Nix to garbage
 collect; only the active generation and Nix GC roots such as VM image bases are
@@ -34,10 +31,7 @@ protected from deletion.
 `/etc/dome/maintenance.json` contains the effective policy for inspection.
 The `nh-clean` systemd timer, `nix-store --gc --print-dead`, and
 `systemctl list-timers` show status and results. A failed cleanup leaves the
-timer failed in `systemctl --failed`; no state outside Nix is modified.
-Guest images keep the same module; their disposable disks are removed with the
-VM by Dome's lifecycle, and the maintenance module never touches host files
-from inside a guest.
+timer failed in `systemctl --failed`.
 
 ## Native commands without Malta
 
@@ -68,14 +62,13 @@ module.
 
 ## Malta view (optional)
 
-`mt storage [--json]` reads `/etc/dome/maintenance.json`, `df`, the generation
-links, `journalctl --disk-usage`, Flatpak and the `nh-clean` timer state; it
-never changes files. `mt clean --dry-run` runs `nh clean all --dry` with the
+`mt storage [--json]` shows the policy, `df`, the system generations,
+`journalctl --disk-usage`, VM folders, the build cache limit, Flatpak apps and
+the last and next `nh-clean`; it never changes files. `mt clean --dry-run` runs `nh clean all --dry` with the
 policy values; `mt clean` asks once then runs the same `nh clean all` with
 sudo when needed. `mt clean --cache` and `--vms` only explain the cache budget
 and VM ownership instead of deleting shared or live state. `mt optimize`
-confirms and runs `sudo nix-store --optimise`. None of these is required for
-automatic maintenance.
+confirms and runs `sudo nix-store --optimise`.
 
 ## Other storage owners
 

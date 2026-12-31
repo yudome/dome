@@ -87,7 +87,6 @@ in
         "dome/malta/resolve.nix".source = ../malta/resolve.nix;
         "dome/malta/index.nix".source = ../malta/index.nix;
         "dome/malta/options.nix".source = ../malta/options.nix;
-        "dome/malta/unfree.json".text = builtins.toJSON cfg.unfree;
         "dome/malta/nixpkgs".source = cfg.nixpkgs;
         "dome/malta/flake".text = malta.flake;
         "dome/malta/active.json".text = builtins.toJSON manifest;
@@ -101,7 +100,7 @@ in
       '';
     };
 
-    services.flatpak = lib.mkIf (config.services.flatpak.enable) {
+    services.flatpak = lib.mkIf config.services.flatpak.enable {
       packages = map (appId: {
         inherit appId;
         origin = "flathub";

@@ -95,7 +95,6 @@ in
     services.tailscale.enable = true;
     systemd.services.tailscaled.wantedBy = lib.mkForce [ ];
     systemd.packages = [ pkgs.hyprpolkitagent ];
-    nix.gc.automatic = false;
     documentation.enable = false;
     dome.desktop.lockAtStart = false;
 

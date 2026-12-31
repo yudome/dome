@@ -25,26 +25,26 @@ in
   config = lib.mkMerge [
     { dome.catalog.virtualization.title = "Virtual machines"; }
     (lib.mkIf cfg.virtualization.enable {
-    boot.kernelModules = [
-      "kvm-intel"
-      "kvm-amd"
-      "vhost_vsock"
-      "snd-aloop"
-    ];
-    boot.extraModprobeConfig = "options kvm_intel nested=1";
-    users.users.${cfg.user}.extraGroups = [ "kvm" ];
-    systemd.user.services.yudaemond.environment = runtime;
-    environment.systemPackages = [
-      pkgs.qemu_kvm
-      pkgs.virtiofsd
-      pkgs.passt
-      pkgs.dnsmasq
-      pkgs.nftables
-      pkgs.iproute2
-      pkgs.bubblewrap
-      pkgs.alsa-utils
-    ];
-    environment.sessionVariables = runtime;
-  })
+      boot.kernelModules = [
+        "kvm-intel"
+        "kvm-amd"
+        "vhost_vsock"
+        "snd-aloop"
+      ];
+      boot.extraModprobeConfig = "options kvm_intel nested=1";
+      users.users.${cfg.user}.extraGroups = [ "kvm" ];
+      systemd.user.services.yudaemond.environment = runtime;
+      environment.systemPackages = [
+        pkgs.qemu_kvm
+        pkgs.virtiofsd
+        pkgs.passt
+        pkgs.dnsmasq
+        pkgs.nftables
+        pkgs.iproute2
+        pkgs.bubblewrap
+        pkgs.alsa-utils
+      ];
+      environment.sessionVariables = runtime;
+    })
   ];
 }

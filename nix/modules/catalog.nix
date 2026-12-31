@@ -64,10 +64,6 @@ in
             default = null;
             description = "Why this machine cannot use the switch.";
           };
-          overridden = lib.mkOption {
-            type = lib.types.bool;
-            default = false;
-          };
         };
       }
     );
