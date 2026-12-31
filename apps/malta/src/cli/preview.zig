@@ -2,6 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 const Ctx = @import("../ctx.zig").Ctx;
 const apply = @import("../core/apply.zig");
+const manifest = @import("../core/manifest.zig");
 const system = @import("../core/system.zig");
 const files = @import("../core/files.zig");
 const ui = @import("../ui/mod.zig");
@@ -19,6 +20,7 @@ const module_nix =
     \\  services.btrfs.autoScrub.enable = lib.mkForce false;
     \\  fileSystems = lib.mkForce {
     \\    "/" = { device = "/dev/disk/by-label/nixos"; autoResize = true; fsType = "ext4"; };
+    \\    "/home/${config.dome.user}/dotfiles" = { device = "dotfiles"; fsType = "virtiofs"; options = [ "ro" "nofail" ]; };
     \\  };
     \\  boot.loader.systemd-boot.enable = lib.mkForce false;
     \\  boot.loader.grub.enable = lib.mkForce true;
@@ -41,8 +43,9 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     }
     try ctx.needEtc();
     const flake = try ctx.flakeDir();
-    const manifest = try system.manifestPath(ctx);
-    _ = apply.load(ctx, manifest) catch return error.Failed;
+    const path = try system.manifestPath(ctx);
+    const saved = apply.load(ctx, path) catch return error.Failed;
+    const desired = (try system.staged(ctx)) orelse saved;
     const dir = try ctx.path("{s}/preview-{d}", .{ ctx.cache_dir, std.os.linux.getpid() });
     const copy = try ctx.path("{s}/flake", .{dir});
     const link = try ctx.path("{s}/image", .{dir});
@@ -69,7 +72,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     try cwd.createDirPath(ctx.io, dir);
     try files.copyFlake(ctx, flake, copy);
     const staged = try ctx.path("{s}/malta.json", .{copy});
-    const body = try files.read(ctx, manifest) orelse "";
+    const body = try manifest.format(ctx.arena, desired);
     try files.write(ctx, staged, body);
     try files.write(ctx, try ctx.path("{s}/preview.nix", .{copy}), module_nix);
     const flake_arg = try ctx.path("path:{s}", .{copy});
