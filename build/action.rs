@@ -475,7 +475,7 @@ fn run(c: &Compile, list: &Path) -> Result<i32> {
 
 fn compile(c: &Compile) -> Result<i32> {
     let scratch = ["BUCK_SCRATCH_PATH", "TMPDIR"].iter().find_map(|name| env::var_os(name).filter(|v| !v.is_empty())).unwrap_or("/tmp".into());
-    let list = Path::new(&scratch).join(format!("rustc-args-{}.txt", std::process::id()));
+    let list = Path::new(&scratch).join(format!("rustc-args-{}-{}.txt", std::process::id(), std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos())));
     let done = run(c, &list);
     let _ = fs::remove_file(&list);
     done
