@@ -136,6 +136,7 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
       facts = {
         agent-has-no-greeter = !(has installed.agent "greetd");
         agent-has-no-desktop = !installed.agent.config.programs.hyprland.enable;
+        agent-links-nothing = installed.agent.config.hjem.users.user.xdg.config.files == { };
         both-share-one-kernel = installed.agent.config.boot.kernelPackages.kernel == installed.dome.config.boot.kernelPackages.kernel;
         every-feature-is-in-the-catalog =
           lib.subtractLists (lib.attrNames installed.dome.config.dome.catalog) (switches installed.dome) == [ ];
@@ -168,5 +169,15 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
   boot-agent = import ./boot.nix {
     inherit pkgs platform;
     edition = editions.agent;
+  };
+
+  boot-try = import ./try.nix {
+    inherit pkgs lib system';
+    edition = editions.dome;
+  };
+
+  boot-home = import ./home.nix {
+    inherit pkgs lib platform;
+    edition = editions.dome;
   };
 }
