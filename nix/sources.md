@@ -2,7 +2,7 @@
 
 What the NixOS migration borrows, from where, and under which licence. Nothing
 here is a flake input of someone else's configuration; purpose-built upstream
-Nix modules stay pinned inputs in `flake.nix` (`home-manager`, `disko`,
+Nix modules stay pinned inputs in `flake.nix` (`hjem`, `disko`,
 `nix-flatpak`, `nix-index-database`, `nix-gaming`, `nixos-hardware`).
 
 ## Pinned upstream inputs
@@ -10,7 +10,7 @@ Nix modules stay pinned inputs in `flake.nix` (`home-manager`, `disko`,
 | Input | Used for |
 |---|---|
 | `nixpkgs` (`08188e72276848880a783b2a36619fe3766f3173`) | Packages, options, NixOS modules, image builders |
-| `home-manager` | User config links and seeded settings (`nix/modules/home.nix`) |
+| `hjem` | User config links and seeded settings (`nix/modules/home.nix`) |
 | `disko` | Installer disk layout (`nix/images/disk.nix`) |
 | `nix-flatpak` | Declarative Flathub apps from the manifest (`nix/modules/malta.nix`) |
 | `nix-index-database` | `comma` command-not-found |
@@ -21,9 +21,9 @@ Nix modules stay pinned inputs in `flake.nix` (`home-manager`, `disko`,
 
 | Reference | Revision | Licence | Original | Local | What changed | Tests |
 |---|---|---|---|---|---|---|
-| https://github.com/olafkfreund/nixarchy | `9a9405366c355fb8350705b4b4b9393c179dbf79` | MIT | `modules/pkg-index.nix` | `apps/malta/src/core/index.zig` | Index generated once per pinned nixpkgs with `nix search --json` and cached as TSV keyed by the nixpkgs store path; no Nix evaluation per keypress; rows carry name, version and description | `nix run .#test -- //apps/malta/...`, `apps/malta/tests/bench.sh` |
+| https://github.com/olafkfreund/nixarchy | `9a9405366c355fb8350705b4b4b9393c179dbf79` | MIT | `modules/pkg-index.nix` | `apps/malta/src/core/index.zig` | Index generated once per pinned nixpkgs with `nix/malta/index.nix` and cached as TSV keyed by the nixpkgs store path; no Nix evaluation per keypress; rows carry name, version and description | `nix run .#test -- //apps/malta/...`, `apps/malta/tests/bench.sh` |
 | same | same | MIT | `data/apps.nix`, `modules/apps.nix`, `tests/apply-staging.nix`, `tests/apply-imports.nix` | `apps/malta/src/core/{manifest,apply,system,files}.zig`, `nix/malta/{env,resolve}.nix` | Typed JSON manifest instead of repeated Nix text edits or Git staging; packages resolved by attribute path with validation; lock, build-first, atomic rename and restore on failure | `tests/harness.zig`, `eval-manifest`, `refuse-manifest-*` |
-| same | same | MIT | `modules/preview.nix`, `pkgs/omarchy/nix-bin/nixarchy-preview` | not copied; `nix/templates/`, `vm/images` | Idea only: template guests are NixOS modules and `vm/images` accepts an absolute image folder; a `mt preview` command that boots a candidate system is not implemented yet | `eval-*-guest` |
+| same | same | MIT | `modules/preview.nix`, `pkgs/omarchy/nix-bin/nixarchy-preview` | not copied; `apps/malta/src/cli/preview.zig` | Idea only: `mt preview` builds the candidate system as an image and boots it with `yudae vm create` | `tests/harness.zig` |
 | same | same | MIT | `installer/install.sh`, `installer/disk-config.nix`, `installer/vm-preflight.sh` | `tools/dome-install.sh`, `nix/images/{installer,disk}.nix` | Two editions only; explicit `/dev/disk/by-id|path` whole-disk check, mounted-disk refusal, typed name check, Disko GPT/ESP/btrfs layout, no Nixarchy service or branding | `eval-installer`, flake evaluation |
 | same | same | MIT | `modules/microvm/{guest,work-mounts,dev-twin}.nix`, `data/microvm-templates.nix` | `nix/templates/{shell,coding,project,testdesk}.nix`, `nix/images/micro.nix`, `nix/modules/guest.nix` | Real NixOS modules composed into bootable kexec/direct-kernel guests with shared store image; per-instance runtime state stays outside the store | `eval-*-guest`, guest boot |
 | https://github.com/braiins/llm-jail | `49e4c926f6c8e599541b2719abf5af2ade5e93f0` | MIT | `guests/common.nix`, `lib/mkRunner.nix`, `guests/{codex,claude,opencode,pi,shell}.nix` | `nix/templates/`, `nix/features/default.nix` | Harness packages selected from pinned nixpkgs; minimal tmpfs/read-only guest store; Dome daemon remains the single VM control plane; no host store or daemon socket shared | `eval-shell-guest`, `eval-coding-guest`, `eval-project-guest` |

@@ -74,7 +74,7 @@ Native debug builds use the same Buck2 configuration for normal dependencies, pr
 
 Cached crates and files are checked with `sha256sum` before use. A missing or damaged one is downloaded again by `build/fetch.sh`, which also unpacks it and checks out git sources.
 
-The dispatcher starts the service as the transient unit `dome-build-service-PORT`. A NixOS or Home Manager module can declare the same service from `nativelinkService` in `nix/launcher.nix` (`serviceConfig` and `slice`); the dispatcher then finds it running and uses it. It belongs to one user and is never shared with a guest: a guest starts its own.
+The dispatcher starts the service as the transient unit `dome-build-service-PORT`. A NixOS module can declare the same service from `nativelinkService` in `nix/launcher.nix` (`serviceConfig` and `slice`); the dispatcher then finds it running and uses it. It belongs to one user and is never shared with a guest: a guest starts its own.
 
 If the service cannot start or dies, the launcher says so and builds alone: no shared results, no joining, no common budget. Actions that failed because a tool broke, not the code, are tried once more.
 

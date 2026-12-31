@@ -1,9 +1,8 @@
 # Dome on NixOS
 
 Two editions share one module set: **Dome** (human desktop) and **Dome Agent**
-(headless by default, desktop optional). There is no hidden advanced mode or
-power-user-only feature list; every compatible feature appears in the generated
-catalog and can be switched on or off.
+(headless by default, desktop optional). Every
+feature appears in the generated catalog and can be switched on or off.
 
 ## Configuration paths
 
@@ -11,7 +10,7 @@ catalog and can be switched on or off.
   `kaby-lake-rtx3070`, the `nixosConfigurations` and image outputs.
 - `nix/editions/{human,agent}.nix` only set defaults.
 - `nix/modules/` are ordinary NixOS modules: core, desktop, performance,
-  maintenance, development, virtualization, agent, guest, home-manager, hardware,
+  maintenance, development, virtualization, agent, guest, home (hjem), hardware,
   catalog and Malta.
 - `nix/features/{default,gaming}.nix` hold the optional feature switches.
 - A machine configuration imports `nixosModules.default`, one edition, optional
@@ -31,7 +30,7 @@ catalog and can be switched on or off.
 }
 ```
 
-The machine configuration and Home Manager options remain readable and
+The machine configuration and hjem options remain readable and
 editable without Malta. Native rebuild and rollback:
 
 ```sh
@@ -45,7 +44,7 @@ sudo nixos-rebuild switch --rollback
 Malta is an optional frontend (`dome.malta.enable = false` removes it; the
 system still builds and maintains itself). It reads the same flake and writes
 one small JSON manifest, `malta.json`, beside `flake.nix` (the system manifest)
-and `~/.config/malta/manifest.json` (user packages). The NixOS/Home Manager
+and `~/.config/malta/manifest.json` (user packages). The NixOS/hjem
 configuration is authoritative; Malta never rewrites `.nix` files.
 
 Precedence, highest first:
@@ -82,11 +81,5 @@ retention, cleanup and storage.
 
 `mt preview` builds the desired system into a qcow2 guest image (stock kernel,
 software graphics, candidate `malta.json`) and starts it with
-`yudae vm create <name> --from <folder>`. It does not prove hardware support;
-user-manifest packages are left out of the system image.
-
-## Limits
-
-VM network policy is `--net open|off|domain,...` and explicit `--share host[:ro|:rw][=/guest]`
-mounts are documented in `docs/vm.md`. `mt preview` builds and boots a candidate
-system, but does not prove bare-metal graphics or performance.
+`yudae vm create <name> --from <folder>`. It does not prove hardware support or
+performance; user-manifest packages are left out.

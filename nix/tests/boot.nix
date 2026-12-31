@@ -21,5 +21,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("test -e /etc/dome/source/config/hypr/hyprland.lua")
     machine.wait_for_unit("sshd.service")
     machine.fail("su - user -c 'cat /etc/shadow'")
+    machine.wait_until_succeeds("test -S /run/user/$(id -u user)/dome/agent.sock")
+    machine.succeed("test $(stat -c %a:%U /run/user/$(id -u user)/dome/agent.sock) = 600:user")
   '';
 }

@@ -6,7 +6,7 @@ let
 
   platform = {
     imports = [
-      inputs.home-manager.nixosModules.home-manager
+      inputs.hjem.nixosModules.default
       inputs.nix-flatpak.nixosModules.nix-flatpak
       inputs.nix-index-database.nixosModules.nix-index
       inputs.nix-gaming.nixosModules.pipewireLowLatency
