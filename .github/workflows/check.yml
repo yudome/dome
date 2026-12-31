@@ -8,6 +8,8 @@ on:
 concurrency:
   group: check-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref_name != 'main' }}
+permissions:
+  contents: read
 jobs:
   areas:
     runs-on: ubuntu-latest
@@ -40,10 +42,7 @@ jobs:
           path: ~/.cache/dome/buck2/downloads
           key: ${{ matrix.area }}-downloads-${{ hashFiles('flake.lock', 'build/**', 'third-party/**', '**/Cargo.lock') }}
           restore-keys: ${{ matrix.area }}-downloads-
-      - name: Install Nix
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
-          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/nix
       - if: matrix.area == 'daemon'
         run: nix run .#build -- daemon && nix run .#test -- //daemon:daemon-tests //tools:plugin_check //tools:hypr_check //tools:launcher_test
       - if: matrix.area == 'agent'
@@ -55,3 +54,49 @@ jobs:
         run: sudo ln -sfn "$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)" /run/opengl-driver
       - if: matrix.area == 'desktop'
         run: nix run .#lint && nix run .#test -- --exclude-targets root//desktop/check:gate_test //desktop/... //tools:desktop_gate_test
+  nixos:
+    needs: areas
+    if: needs.areas.outputs.list != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/nix
+      - run: nix flake check --no-build
+      - name: editions evaluate and bad configurations are refused
+        run: |
+          nix eval --json .#checks.x86_64-linux --apply builtins.attrNames |
+            jq -r '.[] | select(test("^(eval-|refuse-|editions)")) | ".#checks.x86_64-linux." + .' |
+            xargs nix build --no-link --print-build-logs
+  boot:
+    needs: [check, nixos]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/nix
+      - name: allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: nix build --no-link --print-build-logs .#checks.x86_64-linux.boot-agent
+  publish:
+    needs: [check, nixos]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CACHIX_PUSH == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/nix
+      - id: cachix
+        env:
+          TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          name=$(nix eval --json --file nix/cachix.nix name | jq -r '. // ""')
+          if [ -n "$TOKEN" ] && [ -n "$name" ]; then echo "name=$name" >> "$GITHUB_OUTPUT"; else echo "no Cachix cache or token; nothing is published"; fi
+      - if: steps.cachix.outputs.name != ''
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d
+        with:
+          name: ${{ steps.cachix.outputs.name }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - if: steps.cachix.outputs.name != ''
+        run: nix build --no-link --print-build-logs .#launcher .#dome .#malta .#oculus .#dome-app .#devShells.x86_64-linux.default

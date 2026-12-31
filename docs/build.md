@@ -1,6 +1,6 @@
 # Building with Buck2 and Nix
 
-Nix is the public entry point. Install Nix with flakes enabled, clone the repository, and run `nix run .#build`. Nix supplies Buck2, NativeLink, Rust 1.101.0, Zig 0.17.1, Python and every native build dependency from `flake.lock`; nothing is installed from the host package manager for a build. Buck2 is the only build engine.
+Nix is the public entry point. Install Nix with flakes enabled, clone the repository, and run `nix run .#build`. Nix supplies Buck2, NativeLink, Rust 1.101.0, Zig 0.17.1 and every native build dependency from `flake.lock`; nothing is installed from the host package manager for a build. Buck2 is the only build engine.
 
 Linux x86_64 is the full desktop, daemon, VM and image development target. macOS arm64 builds and tests the app, shell and agent targets. Host integration points stay on the host: the kernel and KVM, GPU drivers and Vulkan/EGL ICDs, the systemd user manager, PAM/session configuration, and the Apple SDK/Xcode tools. A checkout that still has Bazel output in `target/` is detected by the launcher, which prints the command that removes it.
 
@@ -58,11 +58,11 @@ Interactive `nix run` builds against the live checkout and shares its Buck2/Nati
 
 ## How it works
 
-Nix evaluates the flake once and produces the launcher environment: absolute store paths for compilers, binutils, Rust, Zig, Wayland scanner and protocols, headers and libraries, plus the tool PATH. The dispatcher (`nix/launcher.nix`) finds the active checkout from the current directory (or `DOME_WORKSPACE`/`BUILD_WORKSPACE_DIRECTORY`), never from a store path, and runs the packaged Python launcher against that checkout. Internal tool and test calls reuse the same environment and go straight to the dispatcher; they never call Nix recursively.
+Nix evaluates the flake once and produces the launcher environment: absolute store paths for compilers, binutils, Rust, Zig, Wayland scanner and protocols, headers and libraries, plus the tool PATH. The dispatcher (`nix/launcher.nix`) finds the active checkout from the current directory (or `DOME_WORKSPACE`/`BUILD_WORKSPACE_DIRECTORY`), never from a store path, and works on that checkout. The dispatcher is one shell program: `nix/launcher.nix` puts the parts in `tools/launcher/` together with `writeShellApplication`, which runs shellcheck over them, and writes every fixed value into it (tool paths, the `[dome]` buckconfig section, the NativeLink config, the command table). The rest of `tools/*.sh` runs from the checkout and calls the same dispatcher; nothing calls Nix recursively.
 
-Every invocation writes `.buckconfig.local` with explicit absolute paths for the C/C++ toolchain, Rust, Zig, Python, shell, Wayland, and native include/library directories, plus a cache identity derived from the resolved toolchain and native dependency store paths (on macOS, the host clang and SDK version). Buck2's bundled prelude hardcodes `/usr/bin/env` in generated wrapper scripts, which Nix's build sandbox does not have. The flake therefore pins the matching prelude source, rewrites those paths to the Nix store, copies it into the cache, applies `build/prelude.patch` with `patch`, and copies the result into the gitignored `prelude/` cell once per checkout. The patch stops a Rust compile on the Linux service from taking dependency sources as inputs; builds outside the service (a Mac, the checks, `--jobs`, `--low-memory`) still declare them. After a Buck2 update that changes that line, the launcher stops and says the patch does not apply; make the patch again from the matching prelude and update `nix/prelude.nix`. Build actions do not rely on `/usr/include` or an inherited `PKG_CONFIG_PATH`; host GPU vendor libraries stay available through a fallback library path after the Nix runtime library path.
+Every invocation writes `.buckconfig.local` with explicit absolute paths for the C/C++ toolchain, Rust, Zig, Python, shell, Wayland, and native include/library directories, plus a cache identity derived from the resolved toolchain and native dependency store paths (on macOS, the host clang and SDK version). Buck2's bundled prelude hardcodes `/usr/bin/env` in generated wrapper scripts, which Nix's build sandbox does not have. The flake therefore pins the matching prelude source, rewrites those paths to the Nix store and applies `build/prelude.patch` in one derivation (`nix/prelude.nix`); the dispatcher copies the result into the gitignored `prelude/` cell once per checkout. The patch stops a Rust compile on the Linux service from taking dependency sources as inputs; builds outside the service (a Mac, the checks, `--jobs`, `--low-memory`) still declare them. After a Buck2 update that changes that line, `nix run` stops because the patch does not apply; make the patch again from the matching prelude and update `nix/prelude.nix`. Build actions do not rely on `/usr/include` or an inherited `PKG_CONFIG_PATH`; host GPU vendor libraries stay available through a fallback library path after the Nix runtime library path.
 
-One NativeLink process per user holds the results of every action and runs the missing ones. All workspaces send their actions to it, so a finished action is reused, an action already running is joined, and there is one budget of CPUs and memory for all of them. It starts with the first build, listens on `127.0.0.1` with a certificate only this user can read, and stops after ten idle minutes. One Buck2 daemon serves all workspaces and stops after ten idle minutes too. It lives in `~/.cache/dome/buck2/anchor`, so removing a worktree does not hurt the others.
+One NativeLink process per user holds the results of every action and runs the missing ones. All workspaces send their actions to it, so a finished action is reused, an action already running is joined, and there is one budget of CPUs and memory for all of them. `nix/nativelink.nix` describes it: its config, unit properties, slice and default limits. It starts with the first build, listens on `127.0.0.1` with a certificate only this user can read, and stops after ten idle minutes. One Buck2 daemon serves all workspaces and stops after ten idle minutes too. It lives in `~/.cache/dome/buck2/anchor`, so removing a worktree does not hurt the others.
 
 On Linux with systemd all of it, compilers included, runs in `dome-build.slice`: 60 % of the RAM, 4 GB of swap, low CPU and disk weight. Without systemd there is no hard limit, only the action budget and `nice`.
 
@@ -72,7 +72,9 @@ An action declares what it needs: 1 CPU and 700 MB, `large` 2 CPUs and 2.5 GB (Z
 
 Native debug builds use the same Buck2 configuration for normal dependencies, proc macros and Cargo build scripts. Each lock file still resolves its own crates and features. Release targets keep their optimized configuration. On Linux x86-64, debug builds use Zig’s native backend for the compiler runtime too.
 
-On Linux, cached crates and files are checked with `sha256sum` before use. A missing or damaged download goes through the same Python downloader as the first build. The Nix `tar` extracts crates.
+Cached crates and files are checked with `sha256sum` before use. A missing or damaged one is downloaded again by `build/fetch.sh`, which also unpacks it and checks out git sources.
+
+The dispatcher starts the service as the transient unit `dome-build-service-PORT`. A NixOS or Home Manager module can declare the same service from `nativelinkService` in `nix/launcher.nix` (`serviceConfig` and `slice`); the dispatcher then finds it running and uses it. It belongs to one user and is never shared with a guest: a guest starts its own.
 
 If the service cannot start or dies, the launcher says so and builds alone: no shared results, no joining, no common budget. Actions that failed because a tool broke, not the code, are tried once more.
 
@@ -91,7 +93,7 @@ slice_cpu_weight = 20
 slice_io_weight = 20
 ```
 
-Everything writable lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `prelude`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The Nix store holds toolchains and native dependencies, not writable caches. Sources are downloaded once into `downloads` and reused across worktrees; `nix build` uses a Nix-pinned copy instead. The cache holds the patched prelude as well, reused by worktrees and expired after 14 days. The service removes the least used results above its size; the rest is cleaned when the service stops, or by `nix run .#cache -- gc`. Cache commands never run Nix garbage collection or remove anything outside `~/.cache/dome/buck2`.
+Everything writable lives in `~/.cache/dome/buck2`: `service` (results), `downloads`, `zig`, `rustc` (incremental state of our own crates, debug only), `keys`. The Nix store holds toolchains and native dependencies, not writable caches. Sources are downloaded once into `downloads` and reused across worktrees; `nix build` uses a Nix-pinned copy instead.  The service removes the least used results above its size; the rest is cleaned when the service stops, or by `nix run .#cache -- gc`. Cache commands never run Nix garbage collection or remove anything outside `~/.cache/dome/buck2`.
 
 ## Development shell
 
@@ -99,7 +101,7 @@ Everything writable lives in `~/.cache/dome/buck2`: `service` (results), `downlo
 nix develop
 ```
 
-The shell exposes the same pinned toolchain, headers, libraries and environment variables (`DOME_NIX_*`) as `nix run`. Use it when an editor or debugger needs the full include/library search path, or to run `python3 tools/launcher/main.py ...` directly. `gh` and `reindeer` are in the development shell; `gh` is also in the launcher environment for releases.
+The shell has the same pinned toolchain, headers and libraries as `nix run`, and the dispatcher as `dome` (`dome build daemon`). Use it when an editor or debugger needs the tools. `gh` and `reindeer` are in the development shell; `gh` is also in the launcher environment for releases.
 
 ## Releases
 
@@ -110,14 +112,52 @@ The shell exposes the same pinned toolchain, headers, libraries and environment 
 ## Changing the build
 
 - Rust dependencies: change `Cargo.toml` and the lock file, then run `python3 tools/buckify.py` (needs `reindeer`) and keep `third-party/` with the change.
+- A tool: a shell script in `tools/` that starts with `. "${BASH_SOURCE[0]%/*}/lib.sh"`. `tools/launcher_test.sh` holds the tests of the dispatcher.
 - Third-party archives: regenerate `nix/sources.json` from the `BUCK` fetch rules so `nix build` stays offline-pinned.
 - A target: `BUCK` next to the code. The rules are in `build/`: `rust.bzl`, `zig.bzl`, `fetch.bzl`, `test.bzl`.
 - System libraries are set per Zig program: `deps` and `linker_flags` of `zig_binary`.
 - After changing Nix dependencies or system headers nothing is needed: the resolved store identity is part of every key.
 
+## Caches of Nix packages
+
+`nix/cachix.nix` holds the name and the public key of the Cachix cache of Dome. Both are null, because the cache does not exist yet. Nix packages come from `cache.nixos.org` until then. NativeLink results and Cachix packages are separate: neither fills the other.
+
+To turn it on, create the cache, put its name and public key in that file, and set the `CACHIX_AUTH_TOKEN` secret and the repository variable `CACHIX_PUSH` to `true`. Every CI job then reads from it, after checking that Cachix gives the same key. Only the `publish` job of `check.yml` writes to it, on `main`, after the tests. The build and test jobs always compile with Buck2, whatever the cache holds.
+
+The `nixos` job evaluates the flake and builds the checks named `eval-`, `refuse-` and `editions`. The `boot` job starts the agent edition in a VM, on `main` only, because it needs KVM and a whole build.
+
 ## Measuring cold builds
 
 On Linux, run `nix develop -c python3 tools/build_bench.py --old BASELINE_CHECKOUT --new . --only cold --reps 5 --out cold.jsonl`. The two alternate; `--old` can be left out. The benchmark copies the sources into `~/dome-bench/compare/old` and `new` and clears that benchmark’s results and incremental state before each build. It keeps downloaded sources and toolchains. Prefetch them with one trial before comparing results. The full build covers the daemon, shell and Lupa. The small build covers the daemon and agent client. Use `--table --out cold.jsonl` to summarize the samples.
+
+## Shell and Python
+
+Nix, Buck rules and shell do the work of the build. Python stays in Nix's closure because the prelude of Buck2 is written in it.
+
+| Was | Now |
+|---|---|
+| `launcher/settings.py`, `setup.py` | `nix/launcher.nix` for fixed values, `launcher/setup.sh` for settings, the prelude copy and `.buckconfig.local` |
+| `launcher/service.py`, `keeper.sh` | `nix/nativelink.nix` for config and limits, `launcher/service.sh` for keys, start, idle stop |
+| `launcher/main.py` | `launcher/main.sh` |
+| `launcher/affected.py`, `report.py`, `cache.py`, `release.py` | the same names in shell, with `jq` |
+| `launcher_test.py` | `launcher_test.sh` |
+| `install.py`, `link.py`, `lint.py`, `doctor.py`, `plugin.py`, `blame.py`, `bench.py`, `sim.py`, `icons.py` | the same names in shell |
+| `dead_code.py`, `desktop_check.py` | `dead-code.sh`, `desktop-gate.sh` |
+| `check_plugins.py`, `hypr_check.py`, `desktop_gate_test.py`, `icons_test.py`, `oculus_ui_test.py` | the same names in shell |
+| `vm.py` | the dispatcher runs `vm/images` |
+| `common.py` | `lib.sh`, `launcher/common.sh` |
+| `build/fetch.py` and the shell in `fetch.bzl` | `build/fetch.sh` |
+
+First-party Python that is left in `tools/` and `build/`:
+
+| File | Why it stays | How it can go |
+|---|---|---|
+| `build/rustc_action.py`, `fast_deps.py`, `fast_filter.py`, `shims/asyncio.py` | They stand in for scripts of the prelude, run once per Rust action and hand unusual calls to the original. They are inputs of every Rust action, so a port throws away every stored result. | One Zig program built by Nix, once the prelude lets a toolchain name these tools without a longer patch |
+| `build/rustc.py` | Keeps incremental state for our own crates, on both systems. It is an input of the same actions. | Together with the three above |
+| `tools/build_helpers_test.py` | Compares those helpers with the prelude's own scripts | With them |
+| `tools/buckify.py` | Merges Cargo manifests, which are TOML, when a Rust dependency changes. Nobody needs it to build. | `builtins.fromTOML` in Nix, or a `reindeer` that reads workspaces |
+| `tools/build_bench.py` | Benchmark with threads, cgroup sampling and medians. Nobody needs it to build. | Delete it when the comparisons are no longer wanted |
+| `tools/lupa_cursors.py` | Reads Xcursor files and writes PNG, which needs zlib | Nix package of the converted cursors, or the image code of the shell |
 
 ## When something is wrong
 
@@ -135,6 +175,8 @@ On Linux, run `nix develop -c python3 tools/build_bench.py --old BASELINE_CHECKO
 Built and tested on Linux through Nix: daemon, shell, Lupa, Oculus, Malta, tests, lint, cache verify, `nix build` packages. App and agent targets are supported on macOS arm64 through the same flake. The host integration items above are not supplied by Nix and are tested on the target machine or VM. Timing-sensitive tests such as `oculus_ui_test` and the shell lock cooldown test can fail under heavy machine load; they pass when run alone.
 
 ## Results
+
+The numbers of the shell dispatcher are under "Shell dispatcher".
 
 Measured on Linux on 2026-12-29 with the Buck2 migration: 4 cores, 8 threads, 16 GB RAM, five alternating runs each, medians of Bazel and Buck2. Result caches were empty for a cold build; downloads were kept. "Full" is the daemon, the shell and Lupa. "Small" is the daemon and the agent client.
 
@@ -154,6 +196,18 @@ Measured on Linux on 2026-12-29 with the Buck2 migration: 4 cores, 8 threads, 16
 The raw rows are in `~/dome-bench/raw/final-2026-12-29.jsonl` on that computer.
 
 On a Mac the Dome app takes about as long from cold with either (97 to 101 s and 94 to 99 s, two or three runs), a new worktree 2.2 to 2.5 s against 6.8 s, and an app edit 1.6 s against 2.9 s. The first edit in a new worktree takes 11 to 12 s, because that is when the compiled libraries are fetched.
+
+### Shell dispatcher
+
+The shell dispatcher against the Python one, on the same Linux computer on 2026-12-30 while other builds ran (load 14 to 24). Small build, three alternating rounds each, median and range. The gain is only in the no-op; cold and warm are within the noise.
+
+| Work | Python | Shell | Runs each |
+|---|---:|---:|---:|
+| small cold build | 19.4 s (19.1 to 20.2) | 19.1 s (16.8 to 19.2) | 3 |
+| cleaned checkout, warm cache | 1.00 s (0.79 to 1.56) | 0.84 s (0.77 to 1.28) | 3 |
+| nothing changed | 0.13 s (0.12 to 0.18) | 0.09 s (0.09 to 0.15) | 15 |
+
+On a Mac the no-op is slower: 0.093 s (0.092 to 0.103) with Python, 0.107 s (0.103 to 0.116) with the shell, 11 runs each. Both dispatchers get the same cache keys: a build made with one was 165 of 165 cache hits with the other.
 
 ### Later gains
 

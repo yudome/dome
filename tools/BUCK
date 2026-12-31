@@ -44,9 +44,9 @@ _TESTS = {
 [
     script_test(
         name = name,
-        srcs = glob(["*.py", "launcher/*.py"]),
+        srcs = glob(["*.py", "*.sh", "launcher/*.sh"]),
         files = files,
-        script = "check_plugins.py" if name == "plugin_check" else name + ".py",
+        script = {"build_helpers_test": "build_helpers_test.py", "plugin_check": "check_plugins.sh"}.get(name, name + ".sh"),
         visibility = ["PUBLIC"],
     )
     for name, files in _TESTS.items()

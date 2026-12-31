@@ -44,20 +44,9 @@ jobs:
           PART: ${{ inputs.part }}
           VERSION: ${{ inputs.version }}
         run: |
-          version=$(python3 - <<'PY'
-          import os, subprocess, sys
-          sys.path.insert(0, "tools")
-          from launcher import release
-          tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
-          version = os.environ.get("VERSION", "")
-          if version:
-              release.check(version, tags)
-          else:
-              version = release.bump(tags, os.environ.get("PART", "patch") or "patch")
-              release.check(version, tags)
-          print(version)
-          PY
-          )
+          . tools/launcher/common.sh
+          . tools/launcher/release.sh
+          version=$(pick_version "$PART" "$VERSION")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   linux:
@@ -67,10 +56,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.commit }}
-      - name: Install Nix
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
-          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/nix
       - name: test
         env:
           DOME_DAEMON_IDLE_TIMEOUT: "3600"
@@ -121,13 +107,9 @@ jobs:
           DRAFT: ${{ inputs.draft }}
         run: |
           git fetch --tags --force
-          python3 - <<'PY'
-          import os, subprocess, sys
-          sys.path.insert(0, "tools")
-          from launcher import release
-          tags = subprocess.check_output(["git", "tag", "--list"], text=True).splitlines()
-          release.check(os.environ["VERSION"], tags)
-          PY
+          . tools/launcher/common.sh
+          . tools/launcher/release.sh
+          pick_version patch "$VERSION"
           if gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -Fx "v$VERSION" >/dev/null; then
             echo "release v$VERSION already exists" >&2
             exit 1

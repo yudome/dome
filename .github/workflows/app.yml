@@ -26,10 +26,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.commit || github.sha }}
-      - name: Install Nix
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
-          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/nix
       - name: test
         env:
           DOME_DAEMON_IDLE_TIMEOUT: "3600"

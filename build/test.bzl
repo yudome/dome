@@ -61,7 +61,7 @@ def _script_impl(ctx):
         'export TEST_SRCDIR="$PWD/$1" TEST_WORKSPACE=.; exec "$2" "$3"',
         "test",
         stage,
-        _PYTHON,
+        _PYTHON if ctx.attrs.script.extension == ".py" else _SHELL,
         ctx.attrs.script,
         hidden = ctx.attrs.srcs,
     )
