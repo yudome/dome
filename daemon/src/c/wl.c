@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "wl.h"
+#include "util.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -8,20 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include <wayland-client.h>
-
-int64_t wl_now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-int wl_fail(char *err, int len, const char *msg) {
-	if (err && len > 0) snprintf(err, len, "%s", msg);
-	return -1;
-}
 
 struct wl_display *wl_connect_any(void) {
 	if (getenv("WAYLAND_DISPLAY")) return wl_display_connect(NULL);
@@ -44,7 +33,7 @@ struct wl_display *wl_connect_any(void) {
 int wl_pump(struct wl_display *dpy, int timeout_ms) {
 	int fd = wl_display_get_fd(dpy);
 	struct pollfd pfd = { .fd = fd, .events = POLLIN };
-	int64_t end = wl_now_ms() + timeout_ms;
+	int64_t end = now_ms() + timeout_ms;
 
 	for (;;) {
 		while (wl_display_prepare_read(dpy) != 0)
@@ -55,7 +44,7 @@ int wl_pump(struct wl_display *dpy, int timeout_ms) {
 			return -1;
 		}
 
-		int left = (int)(end - wl_now_ms());
+		int left = (int)(end - now_ms());
 		if (left <= 0) {
 			wl_display_cancel_read(dpy);
 			return -1;
@@ -82,10 +71,10 @@ int wl_pump(struct wl_display *dpy, int timeout_ms) {
 }
 
 int wl_wait(struct wl_display *dpy, const int *flag, int timeout_ms) {
-	int64_t end = wl_now_ms() + timeout_ms;
+	int64_t end = now_ms() + timeout_ms;
 
 	while (!*flag) {
-		int left = (int)(end - wl_now_ms());
+		int left = (int)(end - now_ms());
 		if (left <= 0) return -1;
 		if (wl_pump(dpy, left) < 0) return -1;
 	}

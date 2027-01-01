@@ -127,33 +127,30 @@ fn glyph_box(b: &Rect, t: &Text) -> bool {
     !(square && t.text.chars().count() <= 2)
 }
 
+fn el(kind: &str, label: impl Into<String>, at: Rect, sure: f32) -> Element { Element { id: 0, kind: kind.into(), label: label.into(), at, sure, changed: false } }
+fn check(at: Rect, on: bool) -> Element { el("checkbox", if on { "on" } else { "off" }, at, 1.0) }
+
 pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
     let mut used = vec![false; texts.len()];
-    let stacked = |b: &Rect| {
-        let rows: Vec<&Rect> = texts.iter().map(|t| &t.at).filter(|t| inside(t, b)).collect();
-        rows.iter().enumerate().any(|(i, a)| rows[i + 1..].iter().any(|o| (a.center().1 - o.center().1).abs() * 2 > a.h.min(o.h)))
-    };
-    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| {
-        if roomy(b) || texts.iter().any(|t| glyph_box(b, t)) || texts.iter().filter(|t| inside(&t.at, b)).count() >= 3 || stacked(b) { return false }
+    let stacked = |rows: &[&Rect]| rows.iter().enumerate().any(|(i, a)| rows[i + 1..].iter().any(|o| (a.center().1 - o.center().1).abs() * 2 > a.h.min(o.h)));
+    let mut els: Vec<Element> = icons.iter().filter_map(|(b, sure)| {
         let inner: Vec<&Rect> = texts.iter().map(|t| &t.at).filter(|t| inside(t, b)).collect();
+        if roomy(b) || texts.iter().any(|t| glyph_box(b, t)) || inner.len() >= 3 || stacked(&inner) { return None }
         if !inner.is_empty() && b.w > 300 {
             let left = inner.iter().map(|t| t.x).min().unwrap_or(b.x);
             let right = inner.iter().map(|t| t.x + t.w).max().unwrap_or(b.x);
-            if (right - left) * 6 < b.w { return false }
+            if (right - left) * 6 < b.w { return None }
         }
-        true
-    }).map(|(b, sure)| {
         let mut sure = *sure;
         let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
             .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
         let iconish = b.w >= 10 && b.h >= 10 && b.w <= 60 && b.h <= 60 && (b.w - b.h).abs() * 4 <= b.w.max(b.h);
         let short = label.iter().map(|l| l.chars().count()).sum::<usize>() <= 2;
         let (kind, label) = if !label.is_empty() && !(iconish && short) { ("btn", label.join(" ")) } else if iconish { ("icon", String::new()) } else if b.w >= b.h * 3 { ("field", label.join(" ")) } else { ("icon", label.join(" ")) };
-        Element { id: 0, kind: kind.into(), label, at: *b, sure, changed: false }
+        Some(el(kind, label, *b, sure))
     }).collect();
-    els.extend(icons.iter().filter(|(b, _)| roomy(b)).take(AREAS).map(|(b, sure)| Element { id: 0, kind: "area".into(), label: String::new(), at: *b, sure: *sure, changed: false }));
-    els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u)
-        .map(|(t, _)| Element { id: 0, kind: "text".into(), label: t.text.clone(), at: t.at, sure: t.sure, changed: false }));
+    els.extend(icons.iter().filter(|(b, _)| roomy(b)).take(AREAS).map(|(b, sure)| el("area", "", *b, *sure)));
+    els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u).map(|(t, _)| el("text", t.text.clone(), t.at, t.sure)));
     order(&mut els);
     els
 }
@@ -294,7 +291,7 @@ fn options(img: &RgbImage, els: &mut Vec<Element>) {
             (e.at.w, e.at.x) = (e.at.x + e.at.w - end, end);
         }
         e.kind = "text".into();
-        found.push(Element { id: 0, kind: "checkbox".into(), label: if on { "on" } else { "off" }.into(), at, sure: 1.0, changed: false });
+        found.push(check(at, on));
     }
     els.retain(|e| !["icon", "checkbox"].contains(&e.kind.as_str()) || !found.iter().any(|f| iou(&f.at, &e.at) > 0.4));
     els.extend(found);
@@ -478,7 +475,7 @@ impl Engine {
             let mut boxes = boxes?;
             let mut found_switches = vec![];
             boxes.retain(|(b, _)| match switch_state(img, b) {
-                Some(on) => { found_switches.push(Element { id: 0, kind: "checkbox".into(), label: if on { "on" } else { "off" }.into(), at: *b, sure: 1.0, changed: false }); false }
+                Some(on) => { found_switches.push(check(*b, on)); false }
                 None => true,
             });
             let texts = match (&self.ocr, lines) { (Some(o), Some(lines)) => apart(img, &boxes, lines?, &|i| o.read(i))?, _ => vec![] };
@@ -556,14 +553,12 @@ impl Engine {
         };
         let mut next = old.map_or(1, |m| m.next);
         track(old.map_or(&[], |m| &m.els), &mut els, &mut next);
-        let mut prints = HashMap::new();
+        let prints: HashMap<u32, u64> = els.iter().map(|e| (e.id, print(img, &e.at))).collect();
         for e in &mut els {
-            let p = print(img, &e.at);
             e.changed = old.is_some_and(|m| {
-                let (was, before) = (m.prints.get(&e.id), m.els.iter().find(|o| o.id == e.id));
-                was != Some(&p) && before.is_none_or(|b| was != Some(&print(img, &b.at)))
+                let was = m.prints.get(&e.id);
+                was != prints.get(&e.id) && m.els.iter().find(|o| o.id == e.id).is_none_or(|b| was != Some(&print(img, &b.at)))
             });
-            prints.insert(e.id, p);
         }
         let partial = if area.is_some() { old.map_or(0, |m| m.partial) + 1 } else { 0 };
         self.cache.insert(win.into(), Memory { size: img.dimensions(), tiles: now, els: els.clone(), prints, next, partial, used: self.clock });

@@ -193,8 +193,7 @@ pub const Speech = struct {
 			.final => |text| self.tellRemote(id, .done, text),
 			.failed => |why| self.tellRemote(id, .failed, why),
 			.ended => self.tellRemote(id, .off, ""),
-			.heard => {},
-			.changed => {},
+			.heard, .changed => {},
 		}
 	}
 
@@ -281,8 +280,7 @@ pub const Speech = struct {
 				self.set(&self.captions, "");
 				self.set(&self.failure, why);
 			},
-			.heard => {},
-			.changed => {},
+			.heard, .changed => {},
 		}
 		self.hub.publishOne("speech");
 	}
@@ -301,7 +299,6 @@ fn tail(text: []const u8, limit: usize) []const u8 {
 const Wait = struct {
 	allocator: Allocator,
 	io: Io,
-	mutex: Io.Mutex = .init,
 	done: std.atomic.Value(bool) = .init(false),
 	words: []const u8 = "",
 	failure: ?anyerror = null,

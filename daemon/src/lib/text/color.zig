@@ -8,11 +8,9 @@ pub fn parse(text: []const u8) ?Rgb {
 	if (value.len > 0 and value[0] == '#') value = value[1..];
 	if (value.len != 6) return null;
 
-	return .{
-		std.fmt.parseInt(u8, value[0..2], 16) catch return null,
-		std.fmt.parseInt(u8, value[2..4], 16) catch return null,
-		std.fmt.parseInt(u8, value[4..6], 16) catch return null,
-	};
+	var rgb: Rgb = undefined;
+	_ = std.fmt.hexToBytes(&rgb, value) catch return null;
+	return rgb;
 }
 
 pub fn mix(a: Rgb, b: Rgb, t: f64) Rgb {

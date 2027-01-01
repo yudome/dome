@@ -164,10 +164,6 @@ pub const Disk = struct {
 		proc.writeFileAtomic(self.io, self.allocator, self.marks_path, out.written()) catch {};
 	}
 
-	pub fn call(self: *Disk, method: []const u8, args: json.Value, alloc: Allocator) anyerror![]u8 {
-		return catalog.dispatchCall(Disk, self, Disk.calls, method, args, alloc);
-	}
-
 	fn scan(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		const requested = json.textAt(args, "path");
 		const root = if (requested.len > 0) requested else "/";
@@ -307,11 +303,10 @@ pub const Disk = struct {
 		var matches: std.ArrayList(usize) = .empty;
 		defer matches.deinit(alloc);
 
-		for (loaded.nodes, 0..) |_, index| {
-			const name = loaded.nameOf(@intCast(index));
-			if (index == 0) continue;
-			if (!rank.containsIgnoreCase(name, query)) continue;
-			if (self.isRemoved(try pathOf(alloc, loaded, @intCast(index)))) continue;
+		for (1..loaded.nodes.len) |index| {
+			const at: u32 = @intCast(index);
+			if (!rank.containsIgnoreCase(loaded.nameOf(at), query)) continue;
+			if (self.isRemoved(try pathOf(alloc, loaded, at))) continue;
 			if (matches.items.len >= 200) break;
 			try matches.append(alloc, index);
 		}
@@ -363,19 +358,17 @@ pub const Disk = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		var index: usize = 0;
-		while (index < self.marks.items.len) : (index += 1) {
-			if (!std.mem.eql(u8, self.marks.items[index], path)) continue;
-			if (!add) self.allocator.free(self.marks.swapRemove(index));
+		for (self.marks.items, 0..) |saved, index| {
+			if (!std.mem.eql(u8, saved, path)) continue;
+			if (add) return alloc.dupe(u8, "{\"ok\":true}");
+			self.allocator.free(self.marks.swapRemove(index));
 			self.saveMarks();
 			return alloc.dupe(u8, "{\"ok\":true}");
 		}
-
 		if (add) {
 			try self.marks.append(self.allocator, try self.allocator.dupe(u8, path));
 			self.saveMarks();
 		}
-
 		return alloc.dupe(u8, "{\"ok\":true}");
 	}
 
@@ -394,7 +387,10 @@ pub const Disk = struct {
 	fn delete(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		const path = json.textAt(args, "path");
 		if (path.len == 0) return error.NoPath;
+		return self.deletePath(path, alloc);
+	}
 
+	fn deletePath(self: *Disk, path: []const u8, alloc: Allocator) ![]u8 {
 		var guard = try guardmod.Guard.init(self.allocator, self.io, &.{});
 		defer guard.deinit(self.allocator);
 
@@ -406,7 +402,6 @@ pub const Disk = struct {
 			},
 			else => return err,
 		};
-
 		self.markRemoved(path);
 		self.hub.publish();
 		return std.fmt.allocPrint(alloc, "{{\"ok\":true,\"path\":{f}}}", .{std.json.fmt(path, .{})});
@@ -441,7 +436,7 @@ pub const Disk = struct {
 	}
 
 	fn uninstall(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
-		return packages.uninstall(self.io, alloc, args, helperAvailable(self.io));
+		return packages.uninstall(self.io, alloc, json.listAt(args, "names"), json.flag(args, "confirm"), helperAvailable(self.io));
 	}
 
 	fn listCaches(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
@@ -474,7 +469,7 @@ pub const Disk = struct {
 	}
 
 	fn clean(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
-		return caches.clean(self.io, alloc, args, helperAvailable(self.io));
+		return caches.clean(self.io, alloc, json.textAt(args, "id"), json.flag(args, "confirm"), helperAvailable(self.io));
 	}
 
 	/// `{paths: [..], caches: [{id, label}], packages: [..]}`: deletes, cleans and uninstalls in turn,
@@ -505,24 +500,15 @@ pub const Disk = struct {
 
 		for (json.listAt(args, "paths")) |item| {
 			const path = json.text(item);
-			var one: std.json.ObjectMap = .empty;
-			one.put(a, "path", .{ .string = path }) catch continue;
-			self.cleanStep(std.fs.path.basename(path), self.delete(.{ .object = one }, a));
+			self.cleanStep(std.fs.path.basename(path), self.deletePath(path, a));
 		}
 		for (json.listAt(args, "caches")) |item| {
-			var one: std.json.ObjectMap = .empty;
-			one.put(a, "id", .{ .string = json.textAt(item, "id") }) catch continue;
-			one.put(a, "confirm", .{ .bool = true }) catch continue;
+			const id = json.textAt(item, "id");
 			const label = json.textAt(item, "label");
-			self.cleanStep(if (label.len > 0) label else json.textAt(item, "id"), self.clean(.{ .object = one }, a));
+			self.cleanStep(if (label.len > 0) label else id, caches.clean(self.io, a, id, true, helperAvailable(self.io)));
 		}
-		const names = json.field(args, "packages");
-		if (names != null and json.list(names.?).len > 0) {
-			var one: std.json.ObjectMap = .empty;
-			one.put(a, "names", names.?) catch {};
-			one.put(a, "confirm", .{ .bool = true }) catch {};
-			self.cleanStep("Packages", self.uninstall(.{ .object = one }, a));
-		}
+		const names = json.listAt(args, "packages");
+		if (names.len > 0) self.cleanStep("Packages", packages.uninstall(self.io, a, names, true, helperAvailable(self.io)));
 		self.finishClean();
 	}
 
@@ -540,7 +526,8 @@ pub const Disk = struct {
 	fn startWatch(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		if (!helperAvailable(self.io)) return error.HelperUnavailable;
 
-		const path = if (json.textAt(args, "path").len > 0) json.textAt(args, "path") else self.focus;
+		const asked = json.textAt(args, "path");
+		const path = if (asked.len > 0) asked else self.focus;
 		const seconds: i64 = @min(@max(json.integer(json.field(args, "seconds")), 1), 60);
 
 		self.mutex.lockUncancelable(self.io);
@@ -578,8 +565,7 @@ pub const Disk = struct {
 		const allocator = arena.allocator();
 
 		var request: std.Io.Writer.Allocating = .init(allocator);
-		request.writer.writeAll("{\"action\":\"watch\",\"path\":") catch return;
-		json.encodeText(&request.writer, path) catch return;
+		fsd.field(&request.writer, "{\"action\":\"watch\",\"path\":", path) catch return;
 		request.writer.print(",\"seconds\":{d}}}", .{seconds}) catch return;
 
 		var reply = fsd.request(allocator, request.written()) catch return;
@@ -654,10 +640,8 @@ pub const Disk = struct {
 			if (loaded) |value| value.scanned_ms else 0,
 		});
 
-		try writer.writeAll(",\"usedText\":");
-		try json.encodeText(writer, try humanSize(allocator, usage.used));
-		try writer.writeAll(",\"freeText\":");
-		try json.encodeText(writer, try humanSize(allocator, usage.free));
+		try fsd.field(writer, ",\"usedText\":", try humanSize(allocator, usage.used));
+		try fsd.field(writer, ",\"freeText\":", try humanSize(allocator, usage.free));
 		try writer.writeAll(",\"crumbs\":");
 		try writeCrumbs(writer, focus_path);
 
@@ -666,13 +650,11 @@ pub const Disk = struct {
 			if (index > 0) try writer.writeAll(",");
 			try json.encodeText(writer, saved);
 		}
-		try writer.writeAll("],\"live\":{\"path\":");
-		try json.encodeText(writer, self.live_path);
+		try fsd.field(writer, "],\"live\":{\"path\":", self.live_path);
 		try writer.print(",\"at\":{d},\"entries\":[", .{self.live_at});
 		for (self.live_entries.items, 0..) |entry, index| {
 			if (index > 0) try writer.writeAll(",");
-			try writer.writeAll("{\"name\":");
-			try json.encodeText(writer, entry.name);
+			try fsd.field(writer, "{\"name\":", entry.name);
 			try writer.print(",\"size\":{d},\"kind\":\"{s}\",\"sizeText\":", .{ entry.size, kindName(entry.kind) });
 			const text = try humanSize(allocator, entry.size);
 			try json.encodeText(writer, text);
@@ -698,10 +680,8 @@ fn writeCrumbs(writer: *Writer, path: []const u8) !void {
 	try writer.writeAll("[{\"label\":\"/\",\"value\":\"/\"}");
 	var parts = std.mem.tokenizeScalar(u8, path, '/');
 	while (parts.next()) |part| {
-		try writer.writeAll(",{\"label\":");
-		try json.encodeText(writer, part);
-		try writer.writeAll(",\"value\":");
-		try json.encodeText(writer, path[0..parts.index]);
+		try fsd.field(writer, ",{\"label\":", part);
+		try fsd.field(writer, ",\"value\":", path[0..parts.index]);
 		try writer.writeAll("}");
 	}
 	try writer.writeAll("]");
@@ -800,14 +780,7 @@ fn liveEntry(allocator: Allocator, base: []const u8, name: []const u8) !LiveEntr
 	defer allocator.free(z);
 
 	var st: linux.Statx = undefined;
-	const result = linux.statx(linux.AT.FDCWD, z.ptr, linux.AT.SYMLINK_NOFOLLOW, .{
-		.TYPE = true,
-		.MODE = true,
-		.INO = true,
-		.SIZE = true,
-		.BLOCKS = true,
-		.MTIME = true,
-	}, &st);
+	const result = linux.statx(linux.AT.FDCWD, z.ptr, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .MODE = true, .BLOCKS = true }, &st);
 	if (linux.errno(result) != .SUCCESS) return error.StatFailed;
 
 	const kind: scanner.Kind = if (std.posix.S.ISDIR(st.mode)) .directory else if (std.posix.S.ISREG(st.mode)) .file else .other;
@@ -825,8 +798,7 @@ fn helperAvailable(io: Io) bool {
 fn helperAction(alloc: Allocator, action: []const u8, first_key: []const u8, first: []const u8, second_key: []const u8, second: []const u8) !void {
 	var out: std.Io.Writer.Allocating = .init(alloc);
 	defer out.deinit();
-	try out.writer.writeAll("{\"action\":");
-	try json.encodeText(&out.writer, action);
+	try fsd.field(&out.writer, "{\"action\":", action);
 	try out.writer.print(",\"{s}\":", .{first_key});
 	try json.encodeText(&out.writer, first);
 	try out.writer.print(",\"{s}\":", .{second_key});
@@ -890,49 +862,41 @@ fn diskUsage(path: []const u8) Usage {
 fn renderView(writer: *Writer, allocator: Allocator, loaded: cache.Cache, index: u32, depth: u32, top_n: u32, removed: []const []const u8) !void {
 	const node = loaded.nodes[index];
 	const path = try pathOf(allocator, loaded, index);
-
-	if (depth == 0) {
-		try writer.print("{{\"path\":{f},\"size\":{d},\"kind\":\"{s}\",\"children\":[]}}", .{
-			std.json.fmt(path, .{}),
-			node.size,
-			kindName(node.kind),
-		});
-		return;
-	}
-
-	var children: std.ArrayList(Child) = .empty;
-	defer children.deinit(allocator);
-
-	var child = node.first_child;
-	while (child != scanner.none) : (child = loaded.nodes[child].next_sibling) {
-		try children.append(allocator, .{ .index = child, .size = loaded.nodes[child].size });
-	}
-
-	sortmod.stable(Child, children.items, {}, byChildSize);
-
 	try writer.print("{{\"path\":{f},\"size\":{d},\"kind\":\"{s}\",\"children\":[", .{
 		std.json.fmt(path, .{}),
 		node.size,
 		kindName(node.kind),
 	});
 
-	var emitted: usize = 0;
-	for (children.items[0..@min(top_n, children.items.len)]) |entry| {
-		const child_node = loaded.nodes[entry.index];
-		const child_path = try pathOf(allocator, loaded, entry.index);
-		if (isRemovedPath(removed, child_path)) continue;
-		if (emitted > 0) try writer.writeAll(",");
-		emitted += 1;
-		const child_size = try humanSize(allocator, child_node.size);
-		try writer.print("{{\"name\":{f},\"path\":{f},\"size\":{d},\"sizeText\":{f},\"kind\":\"{s}\",\"children\":{d}",
-			.{ std.json.fmt(loaded.nameOf(entry.index), .{}), std.json.fmt(child_path, .{}), child_node.size, std.json.fmt(child_size, .{}), kindName(child_node.kind), childCount(loaded, entry.index) });
+	if (depth > 0) {
+		var children: std.ArrayList(Child) = .empty;
+		defer children.deinit(allocator);
 
-		if (depth > 1 and child_node.kind == .directory and child_node.first_child != scanner.none) {
-			try writer.writeAll(",\"nested\":");
-			try renderView(writer, allocator, loaded, entry.index, depth - 1, top_n, removed);
+		var child = node.first_child;
+		while (child != scanner.none) : (child = loaded.nodes[child].next_sibling) {
+			try children.append(allocator, .{ .index = child, .size = loaded.nodes[child].size });
 		}
 
-		try writer.writeAll("}");
+		sortmod.stable(Child, children.items, {}, byChildSize);
+
+		var emitted: usize = 0;
+		for (children.items[0..@min(top_n, children.items.len)]) |entry| {
+			const child_node = loaded.nodes[entry.index];
+			const child_path = try pathOf(allocator, loaded, entry.index);
+			if (isRemovedPath(removed, child_path)) continue;
+			if (emitted > 0) try writer.writeAll(",");
+			emitted += 1;
+			const child_size = try humanSize(allocator, child_node.size);
+			try writer.print("{{\"name\":{f},\"path\":{f},\"size\":{d},\"sizeText\":{f},\"kind\":\"{s}\",\"children\":{d}",
+				.{ std.json.fmt(loaded.nameOf(entry.index), .{}), std.json.fmt(child_path, .{}), child_node.size, std.json.fmt(child_size, .{}), kindName(child_node.kind), childCount(loaded, entry.index) });
+
+			if (depth > 1 and child_node.kind == .directory and child_node.first_child != scanner.none) {
+				try writer.writeAll(",\"nested\":");
+				try renderView(writer, allocator, loaded, entry.index, depth - 1, top_n, removed);
+			}
+
+			try writer.writeAll("}");
+		}
 	}
 
 	try writer.writeAll("]}");
@@ -993,12 +957,9 @@ fn pathOf(allocator: Allocator, loaded: cache.Cache, index: u32) ![]const u8 {
 	}
 
 	var out: std.Io.Writer.Allocating = .init(allocator);
-	const root = loaded.root();
-	if (root.len > 0 and root[root.len - 1] == '/') {
-		try out.writer.writeAll(root[0 .. root.len - 1]);
-	} else {
-		try out.writer.writeAll(root);
-	}
+	var root = loaded.root();
+	if (root.len > 0 and root[root.len - 1] == '/') root = root[0 .. root.len - 1];
+	try out.writer.writeAll(root);
 
 	var position = names.items.len;
 	while (position > 0) {

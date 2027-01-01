@@ -3,7 +3,6 @@ const configmod = @import("../../lib/config/config.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const emit = @import("emit.zig");
 const escape = @import("../../lib/text/escape.zig");
-const manifest_mod = @import("../../lib/text/manifest.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -74,8 +73,10 @@ pub fn edit(io: Io, allocator: Allocator, arena: Allocator, path: []const u8, id
 
 	var ids: std.ArrayListUnmanaged([]const u8) = .empty;
 	for (state.ids) |existing| {
-		if (add and std.mem.eql(u8, existing, id)) return;
-		if (!add and std.mem.eql(u8, existing, id)) continue;
+		if (std.mem.eql(u8, existing, id)) {
+			if (add) return;
+			continue;
+		}
 		ids.append(arena, existing) catch return error.OutOfMemory;
 	}
 

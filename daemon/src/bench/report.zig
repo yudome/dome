@@ -1,5 +1,5 @@
 const std = @import("std");
-
+const sortmod = @import("../lib/sort.zig");
 const proc = @import("../lib/sys/proc.zig");
 const json = @import("../lib/text/json.zig");
 
@@ -10,6 +10,16 @@ pub fn nowNs() i128 {
 	var ts: std.os.linux.timespec = undefined;
 	if (std.os.linux.errno(std.os.linux.clock_gettime(.MONOTONIC, &ts)) != .SUCCESS) return 0;
 	return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
+}
+
+pub const Spread = struct { p50: f64, p99: f64 };
+
+pub fn quantiles(samples: []f64) Spread {
+	sortmod.stable(f64, samples, {}, std.sort.asc(f64));
+	return .{
+		.p50 = samples[samples.len / 2],
+		.p99 = samples[@min(samples.len - 1, samples.len * 99 / 100)],
+	};
 }
 
 /// Appends `row` as one line to `~/dotfiles/.bench/<name>.jsonl`.

@@ -209,18 +209,16 @@ pub const Calendar = struct {
 
 fn today(io: Io, offset_ms: i64) Stamp {
 	const ms = fmt.nowMs(io) + offset_ms;
-	const secs: u64 = @intCast(@divFloor(ms, 1000));
-	const epoch = std.time.epoch.EpochSeconds{ .secs = secs };
-	const day = epoch.getEpochDay();
-	const year_day = day.calculateYearDay();
-	const month_day = year_day.calculateMonthDay();
+	const epoch = std.time.epoch.EpochSeconds{ .secs = @intCast(@divFloor(ms, 1000)) };
+	const day = epoch.getEpochDay().day;
+	const date = fmt.dateFromDay(day);
 
 	return .{
-		.year = year_day.year,
-		.month = month_day.month.numeric(),
-		.day = month_day.day_index + 1,
+		.year = date.year,
+		.month = date.month,
+		.day = date.day,
 		.seconds = epoch.getDaySeconds().secs,
-		.epoch = day.day,
+		.epoch = day,
 	};
 }
 

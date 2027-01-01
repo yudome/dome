@@ -2,12 +2,10 @@ const std = @import("std");
 const configmod = @import("../../lib/config/config.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
-const manifest_mod = @import("../../lib/text/manifest.zig");
 const build = @import("build.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const Writer = std.Io.Writer;
 const validId = @import("../../lib/text/ident.zig").validId;
 
 pub const Cloned = struct {
@@ -67,26 +65,20 @@ fn idFromUrl(allocator: Allocator, url: []const u8) ![]u8 {
 }
 
 
-pub fn writeFileList(writer: *Writer, io: Io, allocator: Allocator, dir: []const u8) !void {
+pub fn fileList(io: Io, allocator: Allocator, arena: Allocator, dir: []const u8) ![]const []const u8 {
 	var handle = try std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true });
 	defer handle.close(io);
 
 	var walker = try handle.walk(allocator);
 	defer walker.deinit();
 
-	try writer.writeByte('[');
-	var count: usize = 0;
-
+	var files: std.ArrayListUnmanaged([]const u8) = .empty;
 	while (try walker.next(io)) |entry| {
 		if (entry.kind != .file or build.ignoredPath(entry.path)) continue;
-		if (count == 200) break;
-
-		if (count > 0) try writer.writeByte(',');
-		try std.json.Stringify.encodeJsonString(entry.path, .{}, writer);
-		count += 1;
+		if (files.items.len == 200) break;
+		try files.append(arena, try arena.dupe(u8, entry.path));
 	}
-
-	try writer.writeByte(']');
+	return files.items;
 }
 
 

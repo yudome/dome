@@ -254,12 +254,10 @@ pub const Remote = struct {
 	fn signNow(self: *Remote) ?[]u8 {
 		self.lock();
 		defer self.unlock();
-		var out: Io.Writer.Allocating = .init(self.allocator);
-		defer out.deinit();
-		self.writeSign(&out.writer) catch return null;
-		const said = json.parse(self.allocator, out.written()) catch return null;
-		defer said.deinit();
-		return if (said.value != .string or said.value.string.len == 0) null else self.allocator.dupe(u8, said.value.string) catch null;
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const text = self.signText(arena.allocator()) catch return null;
+		return if (text.len == 0) null else self.allocator.dupe(u8, text) catch null;
 	}
 
 	fn stillSaid(ctx: *anyopaque, words: []const u8) bool {
@@ -269,25 +267,27 @@ pub const Remote = struct {
 		return std.mem.eql(u8, now, words);
 	}
 
-	fn writeSign(self: *Remote, writer: *Io.Writer) !void {
-		const parsed = json.parse(self.allocator, if (self.sessions.len > 0) self.sessions else "[]") catch return writer.writeAll("\"\"");
-		defer parsed.deinit();
-		var text: Io.Writer.Allocating = .init(self.allocator);
-		defer text.deinit();
-		const all = json.list(parsed.value);
+	fn signText(self: *Remote, a: Allocator) ![]const u8 {
+		const all = json.list((json.parse(a, if (self.sessions.len > 0) self.sessions else "[]") catch return "").value);
+		var text: Io.Writer.Allocating = .init(a);
 		var shown: usize = 0;
 		for (all, 0..) |one, i| {
 			const name = json.textAt(one, "name");
-			const twice = for (all[0..i]) |before| {
+			if (for (all[0..i]) |before| {
 				if (std.mem.eql(u8, json.textAt(before, "name"), name)) break true;
-			} else false;
-			if (twice) continue;
+			} else false) continue;
 			if (shown > 0) try text.writer.writeAll(" and ");
 			try text.writer.print("\"{s}\"", .{name});
 			shown += 1;
 		}
 		if (shown > 0) try text.writer.print(" {s} connected to this PC remotely", .{if (shown == 1) "is" else "are"});
-		try json.write(writer, text.written());
+		return text.written();
+	}
+
+	fn writeSign(self: *Remote, writer: *Io.Writer) !void {
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		try json.write(writer, try self.signText(arena.allocator()));
 	}
 
 	fn fail(self: *Remote, why: []const u8) void {
@@ -348,11 +348,11 @@ pub const Remote = struct {
 			self.lock();
 			self.set(&self.link, "");
 			self.unlock();
-			if (std.fmt.allocPrint(a, "{s} was paired with this computer.", .{json.textAt(device, "name")})) |text| {
+			if (std.fmt.allocPrint(a, "{s} was paired with this computer.", .{json.textAt(device, "name")}) catch null) |text| {
 				self.alerts_mutex.lockUncancelable(self.io);
 				defer self.alerts_mutex.unlock(self.io);
 				self.alerts.tell(fmt.nowMs(self.io), std.fmt.allocPrint(a, "paired {s}", .{id}) catch "paired", text) catch {};
-			} else |_| {}
+			}
 			const notes = self.notes orelse continue;
 			const guest = self.allocator.create(Guest) catch continue;
 			guest.* = .{ .remote = self, .id = self.allocator.dupe(u8, id) catch continue };

@@ -14,10 +14,7 @@ pub fn current(io: Io, allocator: Allocator) !std.process.Environ {
 
 	while (it.next()) |entry| {
 		if (entry.len == 0) break;
-
-		const terminated = try allocator.allocSentinel(u8, entry.len, 0);
-		@memcpy(terminated, entry);
-		try entries.append(allocator, terminated.ptr);
+		try entries.append(allocator, (try allocator.dupeSentinel(u8, entry, 0)).ptr);
 	}
 
 	try entries.append(allocator, null);

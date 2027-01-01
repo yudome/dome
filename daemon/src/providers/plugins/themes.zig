@@ -2,7 +2,6 @@ const std = @import("std");
 const sortmod = @import("../../lib/sort.zig");
 const configmod = @import("../../lib/config/config.zig");
 const proc = @import("../../lib/sys/proc.zig");
-const manifest_mod = @import("../../lib/text/manifest.zig");
 const registry = @import("registry.zig");
 
 const Allocator = std.mem.Allocator;
@@ -42,15 +41,6 @@ fn themeColor(cfg: configmod.Config, key: []const u8) []const u8 {
 }
 
 
-fn themeDir(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, data: []const u8, id: []const u8) ?[]const u8 {
-	const dir = registry.findDir(io, arena, repo, data, id) orelse return null;
-	const path = std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dir}) catch return null;
-	const body = proc.readFile(io, allocator, path) catch return null;
-	defer allocator.free(body);
-	const manifest = manifest_mod.parseManifest(arena, id, body) catch return null;
-	return if (manifest.kind == .theme) dir else null;
-}
-
 pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, data: []const u8, loaded: []const []const u8) []const ThemeRow {
 	var found: std.ArrayListUnmanaged(ThemeRow) = .empty;
 
@@ -66,7 +56,9 @@ pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, da
 			}
 
 			const id = arena.dupe(u8, entry.name) catch continue;
-			const dir = themeDir(io, allocator, arena, repo, data, id) orelse continue;
+			const plugin = registry.readManifest(io, allocator, arena, repo, data, id) catch continue;
+			if (plugin.manifest.kind != .theme) continue;
+			const dir = plugin.dir;
 			const path = std.fmt.allocPrint(arena, "{s}/theme.toml", .{dir}) catch continue;
 			const body = proc.readFile(io, allocator, path) catch continue;
 			defer allocator.free(body);

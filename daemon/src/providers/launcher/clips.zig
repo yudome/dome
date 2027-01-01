@@ -17,8 +17,7 @@ pub fn imageMagic(body: []const u8) ?[]const u8 {
 }
 
 pub fn imageFormat(preview: []const u8) []const u8 {
-	if (!std.mem.startsWith(u8, preview, "[[")) return "";
-	if (std.mem.indexOf(u8, preview, "binary data") == null) return "";
+	if (!std.mem.startsWith(u8, preview, "[[") or std.mem.indexOf(u8, preview, "binary data") == null) return "";
 
 	const formats = [_][]const u8{ "png", "jpeg", "jpg", "gif", "webp", "bmp", "ico", "tiff", "tif" };
 

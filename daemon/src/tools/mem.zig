@@ -188,14 +188,18 @@ fn readService(io: Io, allocator: Allocator, pid: i32) !?Sample {
 	return .{ .name = "", .pid = pid, .cgroup = base, .events = events, .stat = stat };
 }
 
+fn tracked(io: Io, allocator: Allocator, info: proc.ProcessInfo, names: []const []const u8, self_pid: i32) bool {
+	if (info.pid == self_pid or !wanted(info.name(), names)) return false;
+	return !std.mem.eql(u8, info.name(), "yudaemond") or mainDaemon(io, allocator, info.pid);
+}
+
 fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64) ![]Sample {
 	const before = try proc.listProcesses(io, allocator);
 	const self_pid = std.os.linux.getpid();
 	const spawns_before = spawns(io, allocator);
 	var wakes: std.ArrayList(Wake) = .empty;
 	for (before) |old| {
-		if (old.pid == self_pid or !wanted(old.name(), names)) continue;
-		if (std.mem.eql(u8, old.name(), "yudaemond") and !mainDaemon(io, allocator, old.pid)) continue;
+		if (!tracked(io, allocator, old, names, self_pid)) continue;
 		try wakes.append(allocator, .{ .pid = old.pid, .count = proc.wakeups(io, allocator, old.pid) });
 	}
 	if (seconds > 0) sleep.ms(seconds * 1000);
@@ -204,8 +208,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 
 	var out: std.ArrayList(Sample) = .empty;
 	for (after) |info| {
-		if (info.pid == self_pid or !wanted(info.name(), names)) continue;
-		if (std.mem.eql(u8, info.name(), "yudaemond") and !mainDaemon(io, allocator, info.pid)) continue;
+		if (!tracked(io, allocator, info, names, self_pid)) continue;
 
 		var sample = measure(io, allocator, info);
 		for (before) |old| {

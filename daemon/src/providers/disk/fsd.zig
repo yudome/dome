@@ -114,7 +114,7 @@ fn dispatch(
 ) ![]const u8 {
 	if (std.mem.eql(u8, action, "follow")) return followAction(io, allocator, fd, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "scan")) return scan(io, allocator, pidfd, peer, request, socket_dir);
-	if (std.mem.eql(u8, action, "remove")) return remove(allocator, pidfd, peer, request);
+	if (std.mem.eql(u8, action, "remove")) return remove(io, allocator, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "move")) return move(io, allocator, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "bench")) return bench(io, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "packages")) return packages(io, allocator, pidfd, peer, request);
@@ -125,10 +125,11 @@ fn dispatch(
 }
 
 fn scan(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value, socket_dir: []const u8) ![]const u8 {
-	try authorize(pidfd, peer.uid, peer.gid, scan_action, json.textAt(request, "root"));
+	const requested = json.textAt(request, "root");
+	try authorize(pidfd, peer.uid, peer.gid, scan_action, requested);
 	cleanupScans(io, socket_dir);
 
-	const root = if (json.textAt(request, "root").len > 0) json.textAt(request, "root") else "/";
+	const root = if (requested.len > 0) requested else "/";
 	var guard = try guardmod.Guard.init(allocator, io, &.{});
 	defer guard.deinit(allocator);
 
@@ -161,12 +162,12 @@ fn scan(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Valu
 	return out.written();
 }
 
-fn remove(allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
+fn remove(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
 	const path = json.textAt(request, "path");
 	const root = if (json.textAt(request, "root").len > 0) json.textAt(request, "root") else "/";
 	try authorize(pidfd, peer.uid, peer.gid, remove_action, path);
 
-	var guard = try guardmod.Guard.init(allocator, std.Io.Threaded.global_single_threaded.io(), &.{});
+	var guard = try guardmod.Guard.init(allocator, io, &.{});
 	defer guard.deinit(allocator);
 
 	try guardmod.removeTree(path, &guard, root);
@@ -235,19 +236,13 @@ fn cleanCache(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: jso
 	const tool = json.textAt(request, "tool");
 	try authorize(pidfd, peer.uid, peer.gid, packages_action, tool);
 
-	var argv: std.ArrayList([]const u8) = .empty;
-	if (std.mem.eql(u8, tool, "nix")) {
-		try argv.appendSlice(allocator, &.{ "nix-collect-garbage", "--delete-older-than", "30d" });
-	} else if (std.mem.eql(u8, tool, "journal")) {
-		try argv.appendSlice(allocator, &.{ "journalctl", "--vacuum-size=100M" });
-	} else if (std.mem.eql(u8, tool, "coredump")) {
+	if (std.mem.eql(u8, tool, "nix")) return runTool(io, allocator, &.{ "nix-collect-garbage", "--delete-older-than", "30d" });
+	if (std.mem.eql(u8, tool, "journal")) return runTool(io, allocator, &.{ "journalctl", "--vacuum-size=100M" });
+	if (std.mem.eql(u8, tool, "coredump")) {
 		try emptyDir(io, allocator, "/var/lib/systemd/coredump");
 		return allocator.dupe(u8, "{\"ok\":true}");
-	} else {
-		return error.UnknownTool;
 	}
-
-	return runTool(io, allocator, argv.items);
+	return error.UnknownTool;
 }
 
 fn runTool(io: Io, allocator: Allocator, argv: []const []const u8) ![]u8 {
@@ -279,8 +274,7 @@ fn cleanupScans(io: Io, socket_dir: []const u8) void {
 
 	var it = dir.iterate();
 	while (it.next(io) catch null) |entry| {
-		if (!std.mem.startsWith(u8, entry.name, "scan-")) continue;
-		if (!std.mem.endsWith(u8, entry.name, ".bin")) continue;
+		if (!std.mem.startsWith(u8, entry.name, "scan-") or !std.mem.endsWith(u8, entry.name, ".bin")) continue;
 
 		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ socket_dir, entry.name }) catch continue;
 		defer allocator.free(path);
@@ -378,11 +372,7 @@ fn hasName(names: []const []const u8, name: []const u8) bool {
 
 fn safePackage(name: []const u8) bool {
 	if (name.len == 0 or name[0] == '-') return false;
-	for (name) |c| {
-		if (std.ascii.isAlphanumeric(c)) continue;
-		if (c == '@' or c == '.' or c == '_' or c == '+' or c == '-') continue;
-		return false;
-	}
+	for (name) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "@._+-", c) == null) return false;
 	return true;
 }
 

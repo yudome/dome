@@ -15,7 +15,6 @@ pub const Icons = struct {
 	io: Io,
 	mutex: std.Io.Mutex = .init,
 	files: std.StringHashMapUnmanaged([]u8) = .empty,
-	ranks: std.StringHashMapUnmanaged(u32) = .empty,
 	desktop: std.StringHashMapUnmanaged([]u8) = .empty,
 	scanned_at: i64 = 0,
 
@@ -54,12 +53,6 @@ pub const Icons = struct {
 
 		self.clearMap(&self.files);
 		self.files = files;
-
-		var rank_it = self.ranks.iterator();
-		while (rank_it.next()) |entry| self.allocator.free(entry.key_ptr.*);
-		self.ranks.deinit(self.allocator);
-		self.ranks = ranks;
-
 		self.clearMap(&self.desktop);
 		self.desktop = desktop;
 
@@ -113,17 +106,15 @@ pub const Icons = struct {
 				if (rank <= known) continue;
 			}
 
-			const key = self.allocator.dupe(u8, name) catch continue;
-			const value = self.allocator.dupe(u8, child) catch {
-				self.allocator.free(key);
-				continue;
-			};
-
-			if (files.getEntry(key)) |entry| {
-				self.allocator.free(entry.value_ptr.*);
-				entry.value_ptr.* = value;
-				self.allocator.free(key);
+			const value = self.allocator.dupe(u8, child) catch continue;
+			if (files.getPtr(name)) |slot| {
+				self.allocator.free(slot.*);
+				slot.* = value;
 			} else {
+				const key = self.allocator.dupe(u8, name) catch {
+					self.allocator.free(value);
+					continue;
+				};
 				files.put(self.allocator, key, value) catch {
 					self.allocator.free(key);
 					self.allocator.free(value);
@@ -131,12 +122,10 @@ pub const Icons = struct {
 				};
 			}
 
-			const rank_key = self.allocator.dupe(u8, name) catch continue;
-
-			if (ranks.getEntry(rank_key)) |entry| {
-				entry.value_ptr.* = rank;
-				self.allocator.free(rank_key);
+			if (ranks.getPtr(name)) |slot| {
+				slot.* = rank;
 			} else {
+				const rank_key = self.allocator.dupe(u8, name) catch continue;
 				ranks.put(self.allocator, rank_key, rank) catch {
 					self.allocator.free(rank_key);
 					continue;
@@ -181,7 +170,7 @@ pub const Icons = struct {
 
 			if (!self.putMap(desktop, id, resolved)) continue;
 
-			if (std.mem.lastIndexOfScalar(u8, id, '.')) |dot| {
+			if (std.mem.findScalarLast(u8, id, '.')) |dot| {
 				const tail = id[dot + 1 ..];
 
 				if (tail.len > 0 and !desktop.contains(tail)) _ = self.putMap(desktop, tail, resolved);
@@ -227,7 +216,7 @@ pub const Icons = struct {
 
 		self.ensure();
 
-		if (std.mem.indexOfScalar(u8, name, '/') != null) {
+		if (std.mem.findScalar(u8, name, '/') != null) {
 			return if (proc.exists(self.io, name)) .{ .path = name } else .{};
 		}
 
@@ -274,7 +263,7 @@ pub const Icons = struct {
 		var attempts: usize = 0;
 
 		while (attempts < 4) : (attempts += 1) {
-			const dash = std.mem.lastIndexOfScalar(u8, current, '-') orelse return null;
+			const dash = std.mem.findScalarLast(u8, current, '-') orelse return null;
 			current = current[0..dash];
 
 			if (self.found(current)) |hit| return hit;
@@ -292,26 +281,15 @@ pub const Icons = struct {
 		while (current > 1 and hops < 8) : (hops += 1) {
 			if (self.prismIcon(current)) |hit| return hit;
 
-			const comm_path = std.fmt.allocPrint(self.allocator, "/proc/{d}/comm", .{current}) catch return .{};
-			defer self.allocator.free(comm_path);
-
-			const comm = proc.readFile(self.io, self.allocator, comm_path) catch "";
-			defer if (comm.len > 0) self.allocator.free(comm);
-
-			const name = std.mem.trim(u8, comm, " \n\r");
+			const info = proc.readProcess(self.io, self.allocator, @intCast(current)) orelse return .{};
+			const name = std.mem.trim(u8, info.name(), " \n\r");
 
 			if (name.len > 0) {
 				const hit = self.lookup(name);
 				if (hit.path.len > 0) return hit;
 			}
 
-			const stat_path = std.fmt.allocPrint(self.allocator, "/proc/{d}/stat", .{current}) catch return .{};
-			defer self.allocator.free(stat_path);
-
-			const stat = proc.readFile(self.io, self.allocator, stat_path) catch return .{};
-			defer self.allocator.free(stat);
-
-			current = proc.statField(stat, 1);
+			current = info.parent;
 		}
 
 		return .{};
@@ -344,7 +322,7 @@ pub const Icons = struct {
 		for (bases) |base| {
 			if (base.len == 0) continue;
 
-			if (std.mem.indexOfScalar(u8, key, '.') != null) {
+			if (std.mem.findScalar(u8, key, '.') != null) {
 				const path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ base, key }) catch continue;
 				if (proc.exists(self.io, path)) return .{ .path = self.intern(path) orelse return null };
 			}
@@ -383,7 +361,7 @@ fn extensionOf(name: []const u8) ?[]const u8 {
 }
 
 fn stemOf(name: []const u8) []const u8 {
-	const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return name;
+	const dot = std.mem.findScalarLast(u8, name, '.') orelse return name;
 	return name[0..dot];
 }
 
@@ -392,7 +370,7 @@ fn rankOf(path: []const u8) u32 {
 	var it = std.mem.splitScalar(u8, path, '/');
 
 	while (it.next()) |part| {
-		const x = std.mem.indexOfScalar(u8, part, 'x') orelse continue;
+		const x = std.mem.findScalar(u8, part, 'x') orelse continue;
 
 		const left = std.fmt.parseInt(u32, part[0..x], 10) catch continue;
 		if (left > rank) rank = left;
@@ -419,7 +397,7 @@ fn categoryIcon(files: *std.StringHashMapUnmanaged([]u8), body: []const u8) ?[]c
 	};
 
 	for (names) |entry| {
-		if (std.mem.indexOf(u8, categories, entry.match) == null) continue;
+		if (std.mem.find(u8, categories, entry.match) == null) continue;
 		if (files.get(entry.icon)) |_| return entry.icon;
 	}
 
@@ -452,7 +430,7 @@ fn sectionValue(body: []const u8, section: []const u8, wanted: []const u8) ?[]co
 
 		if (!in_entry) continue;
 
-		const split = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+		const split = std.mem.findScalar(u8, line, '=') orelse continue;
 		const key = std.mem.trim(u8, line[0..split], " \t");
 
 		if (std.mem.eql(u8, key, wanted)) return std.mem.trim(u8, line[split + 1 ..], " \t");

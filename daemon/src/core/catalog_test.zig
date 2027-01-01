@@ -46,57 +46,19 @@ const files = @import("../providers/files/files.zig");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 
-fn appendProvider(list: *std.ArrayListUnmanaged(hubmod.Provider), allocator: Allocator, comptime T: type) !void {
-	const ptr = try allocator.create(T);
-	try list.append(allocator, ptr.provider());
-}
-
 test "provider dispatch tables validate and match the built catalogue exactly" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 	const a = arena.allocator();
 
 	var list: std.ArrayListUnmanaged(hubmod.Provider) = .empty;
-	try appendProvider(&list, a, opencode.Opencode);
-	try appendProvider(&list, a, codex.Codex);
-	try appendProvider(&list, a, cursor.Cursor);
-	try appendProvider(&list, a, lupa.Lupa);
-	try appendProvider(&list, a, daemon.Daemon);
-	try appendProvider(&list, a, agentname.AgentName);
-	try appendProvider(&list, a, notifications.Notifications);
-	try appendProvider(&list, a, plugins.Plugins);
-	try appendProvider(&list, a, workspaces.Workspaces);
-	try appendProvider(&list, a, tray.Tray);
-	try appendProvider(&list, a, github.Github);
-	try appendProvider(&list, a, tailscale.Tailscale);
-	try appendProvider(&list, a, weather.Weather);
-	try appendProvider(&list, a, system.System);
-	try appendProvider(&list, a, apps.Apps);
-	try appendProvider(&list, a, screen.Screen);
-	try appendProvider(&list, a, screenshot.Screenshot);
-	try appendProvider(&list, a, display.Settings);
-	try appendProvider(&list, a, config.Config);
-	try appendProvider(&list, a, network.Network);
-	try appendProvider(&list, a, audio.Audio);
-	try appendProvider(&list, a, wallpaper.Wallpaper);
-	try appendProvider(&list, a, ink.Ink);
-	try appendProvider(&list, a, lockscreen.Lockscreen);
-	try appendProvider(&list, a, bar.Bar);
-	try appendProvider(&list, a, windows.Windows);
-	try appendProvider(&list, a, subscriptions.Subscriptions);
-	try appendProvider(&list, a, icons.Icons);
-	try appendProvider(&list, a, launcher.Launcher);
-	try appendProvider(&list, a, media.Media);
-	try appendProvider(&list, a, calendar.Calendar);
-	try appendProvider(&list, a, vms.Vms);
-	try appendProvider(&list, a, disk.Disk);
-	try appendProvider(&list, a, actions.Actions);
-	try appendProvider(&list, a, host_input.Input);
-	try appendProvider(&list, a, speech.Speech);
-	try appendProvider(&list, a, remote.Remote);
-	try appendProvider(&list, a, memory.Memory);
-	try appendProvider(&list, a, files.Files);
-
+	inline for (.{
+		opencode.Opencode, codex.Codex, cursor.Cursor, lupa.Lupa, daemon.Daemon, agentname.AgentName, notifications.Notifications, plugins.Plugins,
+		workspaces.Workspaces, tray.Tray, github.Github, tailscale.Tailscale, weather.Weather, system.System, apps.Apps, screen.Screen, screenshot.Screenshot,
+		display.Settings, config.Config, network.Network, audio.Audio, wallpaper.Wallpaper, ink.Ink, lockscreen.Lockscreen, bar.Bar, windows.Windows,
+		subscriptions.Subscriptions, icons.Icons, launcher.Launcher, media.Media, calendar.Calendar, vms.Vms, disk.Disk, actions.Actions, host_input.Input,
+		speech.Speech, remote.Remote, memory.Memory, files.Files,
+	}) |T| try list.append(a, (try a.create(T)).provider());
 	try catalog.validate(std.testing.allocator, list.items);
 	const body = try catalog.buildJson(list.items, std.testing.allocator);
 	defer std.testing.allocator.free(body);

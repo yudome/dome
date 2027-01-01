@@ -168,10 +168,6 @@ fn parse(allocator: Allocator, body: []const u8) !Status {
 	return out;
 }
 
-fn unixGet(client: *http.Client, allocator: Allocator, socket_path: []const u8, url: []const u8) !http.Reply {
-	return client.getUnix(allocator, socket_path, url, &.{});
-}
-
 fn shouldOpen(url: []const u8, opened: []const u8, explicit: bool) bool {
 	return url.len > 0 and (explicit or !std.mem.eql(u8, url, opened));
 }
@@ -197,15 +193,12 @@ pub const Tailscale = struct {
 		const self = try allocator.create(Tailscale);
 		errdefer allocator.destroy(self);
 
-		const socket = try allocator.dupe(u8, default_socket);
-		errdefer allocator.free(socket);
-
 		self.* = .{
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
 			.http = client,
-			.socket = socket,
+			.socket = try allocator.dupe(u8, default_socket),
 		};
 
 		return self;
@@ -336,16 +329,9 @@ pub const Tailscale = struct {
 	}
 
 	fn poll(self: *Tailscale) looper.Next {
-		const reply = net.within(self.io, self.allocator, timeout_ms, unixGet, .{ self.http, self.allocator, self.socket, status_url }) catch {
-			self.off(self.classify());
-			return .fail;
-		};
+		const reply = net.within(self.io, self.allocator, timeout_ms, http.Client.getUnix, .{ self.http, self.allocator, self.socket, status_url, &.{} }) catch return self.offline();
 		defer reply.deinit(self.allocator);
-
-		if (!reply.ok()) {
-			self.off(self.classify());
-			return .fail;
-		}
+		if (!reply.ok()) return self.offline();
 
 		var status = parse(self.allocator, reply.body) catch return .fail;
 		self.adopt(&status);
@@ -354,6 +340,11 @@ pub const Tailscale = struct {
 		self.hub.publish();
 
 		return .ok;
+	}
+
+	fn offline(self: *Tailscale) looper.Next {
+		self.off(self.classify());
+		return .fail;
 	}
 
 	fn classify(self: *Tailscale) []const u8 {
@@ -390,14 +381,11 @@ pub const Tailscale = struct {
 
 	fn syncAvatar(self: *Tailscale) void {
 		self.mutex.lockUncancelable(self.io);
-		const pic = self.allocator.dupe(u8, self.status.pic) catch null;
-		const attempted = std.mem.eql(u8, self.avatar_url, self.status.pic);
+		const url = self.status.pic;
+		const attempted = std.mem.eql(u8, self.avatar_url, url);
 		const have = self.avatar.len > 0;
 		const waited = Io.Clock.real.now(self.io).toMilliseconds() - self.avatar_tried_ms;
 		self.mutex.unlock(self.io);
-
-		const url = pic orelse return;
-		defer self.allocator.free(url);
 
 		if (url.len == 0) {
 			if (!attempted or have) self.setAvatar("", "");
@@ -474,16 +462,14 @@ fn actionRun(job: *Job) void {
 		.login => if (job.accept_dns) &.{ "pkexec", "tailscale", "login" } else &.{ "pkexec", "tailscale", "login", "--accept-dns=false" },
 	};
 
-	const result = exec.run(self.io, self.allocator, argv) catch {
-		if (job.kind == .login) self.clearPendingLogin();
-		self.runner.wake();
-		self.setBusy(false);
-		return;
-	};
+	const result = exec.run(self.io, self.allocator, argv) catch return actionDone(self, job.kind, false);
 	defer result.deinit(self.allocator);
 
-	if (job.kind == .login and result.code != 0) self.clearPendingLogin();
+	actionDone(self, job.kind, result.code == 0);
+}
 
+fn actionDone(self: *Tailscale, kind: Action, ok: bool) void {
+	if (kind == .login and !ok) self.clearPendingLogin();
 	self.runner.wake();
 	self.setBusy(false);
 }

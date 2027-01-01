@@ -4,6 +4,7 @@ const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const json = @import("../../lib/text/json.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const hyprx = @import("hyprx.zig");
 const windowname = @import("../../lib/desktop/windowname.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
@@ -56,7 +57,8 @@ pub const Windows = struct {
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
 	scratch: std.heap.ArenaAllocator,
-	list: []Window = &.{},
+	store: std.heap.ArenaAllocator,
+	list: []const Window = &.{},
 	query: []u8 = &.{},
 	icons: ?*iconsmod.Icons = null,
 
@@ -67,6 +69,7 @@ pub const Windows = struct {
 			.io = io,
 			.hub = hub,
 			.scratch = std.heap.ArenaAllocator.init(allocator),
+			.store = std.heap.ArenaAllocator.init(allocator),
 		};
 
 		return self;
@@ -109,10 +112,7 @@ pub const Windows = struct {
 		const a = arena.allocator();
 		const client = try windowname.find(try hypr.clients(self.io, a), json.textAt(args, "window"));
 		const address = json.textAt(client, "address");
-		if (hypr.usingLua(self.io, self.allocator)) {
-			const done = try hypr.ctl(self.io, a, &.{ "eval", try std.fmt.allocPrint(a, "hl.dispatch(hl.dsp.window.close({{window = \"address:{s}\"}}))", .{address}) });
-			done.deinit(a);
-		} else _ = try hypr.request(self.io, a, try std.fmt.allocPrint(a, "dispatch closewindow address:{s}", .{address}));
+		try hyprx.dispatch(self.io, a, "hl.dispatch(hl.dsp.window.close({{window = \"address:{s}\"}}))", .{address}, "dispatch closewindow address:{s}", .{address});
 		const closed = for (0..close_checks) |_| {
 			sleep.ms(open_step_ms);
 			_ = windowname.find(try hypr.clients(self.io, a), address) catch break true;
@@ -137,32 +137,31 @@ pub const Windows = struct {
 
 
 	pub fn refresh(self: *Windows) void {
-		const body = hypr.request(self.io, self.allocator, "j/clients") catch return;
-		defer self.allocator.free(body);
-
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
-		const allocator = arena.allocator();
-		const versions = proc.readFile(self.io, allocator, paths.stateFile(self.io, allocator, "hypr/versions.json")) catch "";
-		const next = parseClients(allocator, body, parseVersions(allocator, versions)) catch return;
-
-		self.mutex.lockUncancelable(self.io);
-
-		if (sameAs(self.list, next)) {
-			self.mutex.unlock(self.io);
-			return;
-		}
-
-		const owned = cloneList(self.allocator, next) catch {
-			self.mutex.unlock(self.io);
+		var next_store = std.heap.ArenaAllocator.init(self.allocator);
+		const allocator = next_store.allocator();
+		const next: ?[]const Window = blk: {
+			const body = hypr.request(self.io, allocator, "j/clients") catch break :blk null;
+			const versions = proc.readFile(self.io, allocator, paths.stateFile(self.io, allocator, "hypr/versions.json")) catch "";
+			const parsed = parseClients(allocator, body, parseVersions(allocator, versions)) catch break :blk null;
+			break :blk parsed;
+		};
+		const list = next orelse {
+			next_store.deinit();
 			return;
 		};
 
-		freeList(self.allocator, self.list);
-		self.list = owned;
+		self.mutex.lockUncancelable(self.io);
+		if (sameAs(self.list, list)) {
+			self.mutex.unlock(self.io);
+			next_store.deinit();
+			return;
+		}
 
+		const old = self.store;
+		self.store = next_store;
+		self.list = list;
 		self.mutex.unlock(self.io);
+		old.deinit();
 
 		self.hub.publish();
 	}
@@ -195,16 +194,17 @@ pub const Windows = struct {
 		return false;
 	}
 
-	pub fn focus(self: *Windows, address: []const u8) void {
-		if (address.len == 0) return;
-
-		const copy = self.allocator.dupe(u8, address) catch return;
-
-		const thread = std.Thread.spawn(.{}, focusThread, .{ self, copy }) catch {
+	fn spawn(self: *Windows, comptime run: fn (*Windows, []u8) void, value: []const u8) void {
+		const copy = self.allocator.dupe(u8, value) catch return;
+		const thread = std.Thread.spawn(.{}, run, .{ self, copy }) catch {
 			self.allocator.free(copy);
 			return;
 		};
 		thread.detach();
+	}
+
+	pub fn focus(self: *Windows, address: []const u8) void {
+		if (address.len > 0) self.spawn(focusThread, address);
 	}
 
 	fn focusThread(self: *Windows, raw: []u8) void {
@@ -231,7 +231,7 @@ pub const Windows = struct {
 		self.mutex.unlock(self.io);
 
 		for (0..3) |attempt| {
-			self.dispatch(allocator, address, slot, version);
+			self.dispatch(address, slot, version);
 
 			if (attempt == 2 or self.focused(address)) return;
 
@@ -239,41 +239,20 @@ pub const Windows = struct {
 		}
 	}
 
-	fn dispatch(self: *Windows, allocator: Allocator, address: []const u8, slot: i64, version: i64) void {
-		if (hypr.usingLua(self.io, self.allocator)) {
-			const script = std.fmt.allocPrint(allocator, "require(\"binds.versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }) catch return;
-			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-			result.deinit(self.allocator);
-			return;
-		}
-
-		const command = std.fmt.allocPrint(allocator, "dispatch focuswindow address:{s}", .{address}) catch return;
-		const answer = hypr.request(self.io, self.allocator, command) catch return;
-		self.allocator.free(answer);
+	fn dispatch(self: *Windows, address: []const u8, slot: i64, version: i64) void {
+		hyprx.dispatch(self.io, self.allocator, "require(\"binds.versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }, "dispatch focuswindow address:{s}", .{address}) catch return;
 	}
 
 	fn focused(self: *Windows, address: []const u8) bool {
-		const body = hypr.request(self.io, self.allocator, "j/activewindow") catch return true;
-		defer self.allocator.free(body);
-
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const parsed = json.parse(arena.allocator(), std.mem.trim(u8, body, " \t\r\n")) catch return true;
-
-		return std.mem.eql(u8, json.textAt(parsed.value, "address"), address);
+		const active = hyprx.query(self.io, arena.allocator(), "j/activewindow") catch return true;
+		return std.mem.eql(u8, json.textAt(active, "address"), address);
 	}
 
 	pub fn launch(self: *Windows, id: []const u8) void {
-		if (id.len == 0) return;
-
-		const copy = self.allocator.dupe(u8, id) catch return;
-
-		const thread = std.Thread.spawn(.{}, launchThread, .{ self, copy }) catch {
-			self.allocator.free(copy);
-			return;
-		};
-		thread.detach();
+		if (id.len > 0) self.spawn(launchThread, id);
 	}
 
 	fn launchThread(self: *Windows, id: []u8) void {
@@ -381,26 +360,6 @@ fn appIdOf(class: []const u8, title: []const u8) []const u8 {
 	return if (word.len > 0) word else class;
 }
 
-const Slot = struct { slot: i64, version: i64 };
-
-fn workspaceSlot(name: []const u8) ?Slot {
-	var text = name;
-
-	if (text.len > 0 and text[0] == 'v') text = text[1..];
-	if (text.len == 0) return null;
-
-	if (std.mem.indexOfScalar(u8, text, '.')) |dot| {
-		const slot = std.fmt.parseInt(i64, text[0..dot], 10) catch return null;
-		const version = std.fmt.parseInt(i64, text[dot + 1 ..], 10) catch return null;
-
-		return .{ .slot = slot, .version = version };
-	}
-
-	const slot = std.fmt.parseInt(i64, text, 10) catch return null;
-
-	return .{ .slot = slot, .version = 1 };
-}
-
 fn parseVersions(allocator: Allocator, body: []const u8) std.json.Value {
 	if (body.len == 0) return .null;
 
@@ -427,7 +386,7 @@ fn parseClients(allocator: Allocator, body: []const u8, versions: std.json.Value
 
 	for (json.list(parsed.value)) |client| {
 		const workspace = json.textDeep(client, &.{ "workspace", "name" });
-		const place = workspaceSlot(workspace) orelse continue;
+		const place = hyprx.workspaceSlot(workspace) orelse continue;
 		if (place.version != wantedVersion(versions, place.slot)) continue;
 
 		const class = json.textAt(client, "class");
@@ -471,39 +430,6 @@ fn sameAs(current: []const Window, next: []const Window) bool {
 	return true;
 }
 
-fn cloneList(allocator: Allocator, next: []const Window) ![]Window {
-	const out = try allocator.alloc(Window, next.len);
-	errdefer allocator.free(out);
-
-	var filled: usize = 0;
-	errdefer for (out[0..filled]) |window| freeWindow(allocator, window);
-
-	for (next, 0..) |window, index| {
-		out[index] = .{
-			.address = try allocator.dupe(u8, window.address),
-			.title = try allocator.dupe(u8, window.title),
-			.app_id = try allocator.dupe(u8, window.app_id),
-			.workspace = try allocator.dupe(u8, window.workspace),
-			.slot = window.slot,
-			.version = window.version,
-			.focus = window.focus,
-			.pid = window.pid,
-		};
-		filled = index + 1;
-	}
-
-	return out;
-}
-
-fn freeWindow(allocator: Allocator, window: Window) void {
-	for ([_][]const u8{ window.address, window.title, window.app_id, window.workspace }) |value| allocator.free(value);
-}
-
-fn freeList(allocator: Allocator, list: []Window) void {
-	for (list) |window| freeWindow(allocator, window);
-	if (list.len > 0) allocator.free(list);
-}
-
 test "the command word of a terminal title is the app" {
 	try std.testing.expectEqualStrings("nvim", commandWord("nvim: src/main.zig"));
 	try std.testing.expectEqualStrings("yazi", commandWord("yazi"));
@@ -520,17 +446,17 @@ test "terminal windows take the command word, everything else the class" {
 }
 
 test "a workspace name splits into slot and version" {
-	const plain = workspaceSlot("3").?;
+	const plain = hyprx.workspaceSlot("3").?;
 	try std.testing.expectEqual(@as(i64, 3), plain.slot);
 	try std.testing.expectEqual(@as(i64, 1), plain.version);
 
-	const named = workspaceSlot("v7.4").?;
+	const named = hyprx.workspaceSlot("v7.4").?;
 	try std.testing.expectEqual(@as(i64, 7), named.slot);
 	try std.testing.expectEqual(@as(i64, 4), named.version);
 
-	try std.testing.expect(workspaceSlot("special:magic") == null);
-	try std.testing.expect(workspaceSlot("") == null);
-	try std.testing.expect(workspaceSlot("v") == null);
+	try std.testing.expect(hyprx.workspaceSlot("special:magic") == null);
+	try std.testing.expect(hyprx.workspaceSlot("") == null);
+	try std.testing.expect(hyprx.workspaceSlot("v") == null);
 }
 
 test "windows on another version of a slot are dropped" {

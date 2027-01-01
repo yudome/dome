@@ -267,9 +267,13 @@ const Run = struct {
 	}
 };
 
+fn findClient(list: []const json.Value, window: []const u8) ?json.Value {
+	for (list) |client| if (std.mem.eql(u8, json.textAt(client, "address"), window)) return client;
+	return null;
+}
+
 fn classOf(list: []const json.Value, window: []const u8) ![]const u8 {
-	for (list) |client| if (std.mem.eql(u8, json.textAt(client, "address"), window)) return json.textAt(client, "class");
-	return error.TargetGone;
+	return json.textAt(findClient(list, window) orelse return error.TargetGone, "class");
 }
 
 fn isTerminal(class: []const u8) bool {
@@ -278,15 +282,12 @@ fn isTerminal(class: []const u8) bool {
 }
 
 fn geometry(list: []const json.Value, window: []const u8) ![4]f64 {
-	for (list) |client| {
-		if (!std.mem.eql(u8, json.textAt(client, "address"), window)) continue;
-		if (json.flag(client, "hidden")) return error.WindowHidden;
-		const at = json.listAt(client, "at");
-		const size = json.listAt(client, "size");
-		if (at.len != 2 or size.len != 2) return error.TargetGone;
-		return .{ json.number(at[0]), json.number(at[1]), json.number(size[0]), json.number(size[1]) };
-	}
-	return error.TargetGone;
+	const client = findClient(list, window) orelse return error.TargetGone;
+	if (json.flag(client, "hidden")) return error.WindowHidden;
+	const at = json.listAt(client, "at");
+	const size = json.listAt(client, "size");
+	if (at.len != 2 or size.len != 2) return error.TargetGone;
+	return .{ json.number(at[0]), json.number(at[1]), json.number(size[0]), json.number(size[1]) };
 }
 
 fn codepoints(arena: Allocator, body: []const u8) ![]const u8 {
@@ -302,12 +303,15 @@ fn onScreen(io: Io, arena: Allocator, list: []const json.Value, window: []const 
 	return shownOn(parsed.value.array.items, list, window);
 }
 
+fn workspaceOf(client: json.Value) i64 {
+	const workspace = json.field(client, "workspace") orelse return 0;
+	return json.integer(json.field(workspace, "id"));
+}
+
 fn shownOn(monitors: []const json.Value, list: []const json.Value, window: []const u8) bool {
-	const own = for (list) |client| {
-		if (std.mem.eql(u8, json.textAt(client, "address"), window)) break client;
-	} else return false;
+	const own = findClient(list, window) orelse return false;
 	if (json.flag(own, "pinned")) return true;
-	const home = json.integer(json.field(json.field(own, "workspace") orelse return false, "id"));
+	const home = workspaceOf(own);
 	for (monitors) |monitor| for ([_][]const u8{ "activeWorkspace", "specialWorkspace" }) |key| {
 		if (json.field(monitor, key)) |space| if (home != 0 and json.integer(json.field(space, "id")) == home) return true;
 	};
@@ -319,10 +323,10 @@ fn covered(list: []const json.Value, window: []const u8, at: [2]f64) bool {
 		if (std.mem.eql(u8, json.textAt(client, "address"), window)) break index;
 	} else return true;
 	const own = list[mine];
-	const workspace = if (json.field(own, "workspace")) |value| json.integer(json.field(value, "id")) else 0;
+	const workspace = workspaceOf(own);
 	for (list, 0..) |client, index| {
 		if (index == mine or json.flag(client, "hidden")) continue;
-		const other = if (json.field(client, "workspace")) |value| json.integer(json.field(value, "id")) else 0;
+		const other = workspaceOf(client);
 		if (other != workspace and !json.flag(client, "pinned") and other >= 0) continue;
 		const over = json.integer(json.field(client, "fullscreen")) > 0 or (json.flag(client, "floating") and (!json.flag(own, "floating") or index > mine));
 		const box = geometry(list, json.textAt(client, "address")) catch continue;

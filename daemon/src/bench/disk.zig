@@ -1,5 +1,4 @@
 const std = @import("std");
-const sortmod = @import("../lib/sort.zig");
 const report = @import("report.zig");
 const json = @import("../lib/text/json.zig");
 const proc = @import("../lib/sys/proc.zig");
@@ -453,7 +452,7 @@ fn mask() std.os.linux.STATX {
 	return .{ .TYPE = true, .MODE = true, .NLINK = true, .INO = true, .SIZE = true, .BLOCKS = true, .MTIME = true };
 }
 
-fn queryTimes(allocator: Allocator, loaded: cache.Cache) !struct { p50: f64, p99: f64 } {
+fn queryTimes(allocator: Allocator, loaded: cache.Cache) !report.Spread {
 	var samples: std.ArrayList(f64) = .empty;
 	defer samples.deinit(allocator);
 
@@ -466,12 +465,7 @@ fn queryTimes(allocator: Allocator, loaded: cache.Cache) !struct { p50: f64, p99
 	}
 
 	if (samples.items.len == 0) return .{ .p50 = 0, .p99 = 0 };
-	sortmod.stable(f64, samples.items, {}, std.sort.asc(f64));
-
-	return .{
-		.p50 = samples.items[samples.items.len / 2],
-		.p99 = samples.items[@min(samples.items.len - 1, samples.items.len * 99 / 100)],
-	};
+	return report.quantiles(samples.items);
 }
 
 fn referenceScanners(io: Io, allocator: Allocator) []const u8 {

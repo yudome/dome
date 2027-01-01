@@ -4,7 +4,6 @@ const http = @import("../../lib/net/http.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const color = @import("../../lib/text/color.zig");
 const Settings = @import("../../services/settings.zig").Settings;
-const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const looper = @import("../../services/loop.zig");
@@ -19,9 +18,15 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const Day = struct {
-	date: []u8,
-	level: i64,
-	count: i64,
+	date: []u8 = &.{},
+	level: i64 = 0,
+	count: i64 = 0,
+};
+
+const SavedCache = struct {
+	login: []const u8 = "",
+	total: i64 = 0,
+	days: []const Day = &.{},
 };
 
 const Out = struct {
@@ -75,7 +80,6 @@ pub const Github = struct {
 		return hubmod.Provider.of(Github, "github", self);
 	}
 
-
 	pub fn start(self: *Github) !void {
 		self.loadPalette();
 
@@ -126,30 +130,25 @@ pub const Github = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const parsed = json.parse(arena.allocator(), body) catch return;
-		self.adopt(parsed.value);
+		const parsed = std.json.parseFromSliceLeaky(SavedCache, arena.allocator(), body, .{ .ignore_unknown_fields = true, .duplicate_field_behavior = .use_last, .allocate = .alloc_always }) catch return;
+		self.adopt(parsed);
 	}
 
-	fn adopt(self: *Github, root: json.Value) void {
-		const login = json.textAt(root, "login");
-		const days = json.listAt(root, "days");
-
-		if (login.len == 0 or days.len == 0) return;
+	fn adopt(self: *Github, root: SavedCache) void {
+		if (root.login.len == 0 or root.days.len == 0) return;
 
 		self.mutex.lockUncancelable(self.io);
-		setStr(self.allocator, &self.login, login) catch {};
-		self.total = json.integer(json.field(root, "total"));
+		setStr(self.allocator, &self.login, root.login) catch {};
+		self.total = root.total;
 
-		for (self.days.items) |day| {
-			self.allocator.free(day.date);
-		}
+		for (self.days.items) |day| self.allocator.free(day.date);
 		self.days.clearRetainingCapacity();
 
-		for (days) |entry| {
+		for (root.days) |entry| {
 			self.days.append(self.allocator, .{
-				.date = self.allocator.dupe(u8, json.textAt(entry, "date")) catch continue,
-				.level = json.integer(json.field(entry, "level")),
-				.count = json.integer(json.field(entry, "count")),
+				.date = self.allocator.dupe(u8, entry.date) catch continue,
+				.level = entry.level,
+				.count = entry.count,
 			}) catch continue;
 		}
 		self.mutex.unlock(self.io);
@@ -237,37 +236,24 @@ pub const Github = struct {
 		const config_dir = std.fmt.allocPrint(self.allocator, "{s}/.config", .{proc.home(self.io, self.allocator)}) catch "";
 		defer if (config_dir.len > 0) self.allocator.free(config_dir);
 
-		const email = if (config_dir.len > 0) self.git(&.{ "-C", config_dir, "config", "--get", "user.email" }) else "";
+		const email = if (config_dir.len > 0) self.git(&.{ "git", "-C", config_dir, "config", "--get", "user.email" }) else "";
 		defer if (email.len > 0) self.allocator.free(email);
 
-		const name = self.git(&.{"config", "--global", "user.name"});
+		const name = self.git(&.{ "git", "config", "--global", "user.name" });
 		defer if (name.len > 0) self.allocator.free(name);
 
-		const remote = if (config_dir.len > 0) self.git(&.{ "-C", config_dir, "remote", "get-url", "origin" }) else "";
+		const remote = if (config_dir.len > 0) self.git(&.{ "git", "-C", config_dir, "remote", "get-url", "origin" }) else "";
 		defer if (remote.len > 0) self.allocator.free(remote);
 
 		return loginCandidates(self.allocator, email, name, remote) catch &.{};
 	}
 
-	fn git(self: *Github, args: []const []const u8) []const u8 {
-		var argv: std.ArrayList([]const u8) = .empty;
-		defer argv.deinit(self.allocator);
+	fn git(self: *Github, argv: []const []const u8) []const u8 {
+		const result = exec.run(self.io, self.allocator, argv) catch return "";
+		defer result.deinit(self.allocator);
+		if (result.code != 0) return "";
 
-		argv.append(self.allocator, "git") catch return "";
-		for (args) |arg| argv.append(self.allocator, arg) catch return "";
-
-		const result = exec.run(self.io, self.allocator, argv.items) catch return "";
-
-		if (result.code != 0) {
-			result.deinit(self.allocator);
-			return "";
-		}
-
-		const trimmed = std.mem.trim(u8, result.out, " \n\r");
-		const copy = self.allocator.dupe(u8, trimmed) catch "";
-		result.deinit(self.allocator);
-
-		return copy;
+		return self.allocator.dupe(u8, std.mem.trim(u8, result.out, " \n\r")) catch "";
 	}
 
 	fn save(self: *Github, login: []const u8) void {
@@ -449,16 +435,9 @@ fn parseContributions(allocator: Allocator, html: []const u8) !Contributions {
 	var total: i64 = 0;
 	if (std.mem.find(u8, html, "in the last year")) |year_at| {
 		const at = std.mem.findLast(u8, html[0..year_at], "contribution") orelse year_at;
-		var end = at;
-		while (end > 0 and std.ascii.isWhitespace(html[end - 1])) end -= 1;
-
-		var start = end;
-		while (start > 0) : (start -= 1) {
-			const byte = html[start - 1];
-			if (!std.ascii.isDigit(byte) and byte != ',') break;
-		}
-
-		total = numberValue(html[start..end]) orelse 0;
+		const before = std.mem.trimEnd(u8, html[0..at], " \t\n\r\x0b\x0c");
+		const start = if (std.mem.findLastNone(u8, before, "0123456789,")) |none| none + 1 else 0;
+		total = numberValue(before[start..]) orelse 0;
 	}
 
 	return .{ .days = days, .total = total };
@@ -487,27 +466,21 @@ fn firstNumber(text: []const u8) ?i64 {
 	return numberValue(text[start..index]);
 }
 
+fn addLogin(list: *std.ArrayList([]u8), allocator: Allocator, value: []const u8) void {
+	if (!usable(value)) return;
+	for (list.items) |existing| if (std.mem.eql(u8, existing, value)) return;
+
+	const copy = allocator.dupe(u8, value) catch return;
+	list.append(allocator, copy) catch allocator.free(copy);
+}
+
 fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, remote: []const u8) ![][]u8 {
 	var out: std.ArrayList([]u8) = .empty;
 	const suffix = "@users.noreply.github.com";
 
-	const add = struct {
-		fn one(list: *std.ArrayList([]u8), allocator_: Allocator, value: []const u8) void {
-			if (!usable(value)) return;
-
-			for (list.items) |existing| {
-				if (std.mem.eql(u8, existing, value)) return;
-			}
-
-			const copy = allocator_.dupe(u8, value) catch return;
-			list.append(allocator_, copy) catch allocator_.free(copy);
-		}
-	}.one;
-
 	if (std.mem.endsWith(u8, email, suffix)) {
 		const before = email[0 .. email.len - suffix.len];
-		const login = if (std.mem.findScalarLast(u8, before, '+')) |plus| before[plus + 1 ..] else before;
-		add(&out, allocator, login);
+		addLogin(&out, allocator, if (std.mem.findScalarLast(u8, before, '+')) |plus| before[plus + 1 ..] else before);
 	}
 
 	if (remote.len > 0) {
@@ -518,11 +491,11 @@ fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, re
 			const head = trimmed[0..repo];
 			const owner_at = std.mem.findScalarLast(u8, head, '/') orelse std.mem.findScalarLast(u8, head, ':') orelse head.len;
 			const owner = head[owner_at + 1 ..];
-			if (!std.mem.eql(u8, owner, "users")) add(&out, allocator, owner);
+			if (!std.mem.eql(u8, owner, "users")) addLogin(&out, allocator, owner);
 		}
 	}
 
-	add(&out, allocator, name);
+	addLogin(&out, allocator, name);
 
 	var lowered: [64]u8 = undefined;
 	var used: usize = 0;
@@ -532,7 +505,7 @@ fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, re
 		lowered[used] = std.ascii.toLower(byte);
 		used += 1;
 	}
-	add(&out, allocator, lowered[0..used]);
+	addLogin(&out, allocator, lowered[0..used]);
 
 	return out.toOwnedSlice(allocator);
 }
@@ -540,10 +513,7 @@ fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, re
 fn usable(login: []const u8) bool {
 	if (login.len == 0 or login.len > 39) return false;
 	if (!std.ascii.isAlphanumeric(login[0])) return false;
-
-	for (login) |byte| {
-		if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
-	}
+	for (login[1..]) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
 
 	return true;
 }

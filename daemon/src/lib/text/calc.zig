@@ -171,20 +171,16 @@ fn apply(word: []const u8, argument: f64) ?f64 {
 	return switch (name) {
 		.sqrt => std.math.sqrt(argument),
 		.abs => @abs(argument),
-		.round => roundHalfUp(argument),
+		.round => @round(argument),
 		.floor => @floor(argument),
 		.ceil => @ceil(argument),
 	};
 }
 
-fn roundHalfUp(value: f64) f64 {
-	return if (value >= 0) @floor(value + 0.5) else -@floor(-value + 0.5);
-}
-
 fn format(arena: Allocator, value: f64) ![]u8 {
 	if (!std.math.isFinite(value)) return error.NotFinite;
 
-	const rounded = roundHalfUp(value * 1_000_000.0) / 1_000_000.0;
+	const rounded = @round(value * 1_000_000.0) / 1_000_000.0;
 
 	return std.fmt.allocPrint(arena, "{d}", .{if (rounded == 0) @as(f64, 0) else rounded});
 }

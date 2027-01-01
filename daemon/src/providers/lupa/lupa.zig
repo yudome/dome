@@ -209,8 +209,7 @@ pub const Lupa = struct {
 	}
 
 	fn callSend(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
-		const raw = if (args == .string) args.string else json.textAt(args, "text");
-		const text = std.mem.trim(u8, raw, " \t\r\n");
+		const text = std.mem.trim(u8, arg(args, "text"), " \t\r\n");
 		if (text.len == 0) return error.NoText;
 		if (text.len > max_text) return error.TooLong;
 		const named = json.textAt(args, "source");
@@ -250,11 +249,9 @@ pub const Lupa = struct {
 
 	fn callPlace(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const at: Place = .of(args);
-		{
-			self.mutex.lockUncancelable(self.io);
-			defer self.mutex.unlock(self.io);
-			self.place = at;
-		}
+		self.mutex.lockUncancelable(self.io);
+		self.place = at;
+		self.mutex.unlock(self.io);
 		try at.save(self.io, allocator, place_file);
 		self.hub.publishOne("lupa");
 		return allocator.dupe(u8, "{}");
@@ -357,7 +354,7 @@ pub const Lupa = struct {
 	}
 
 	fn callPlan(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
-		const do = if (args == .string) args.string else json.textAt(args, "do");
+		const do = arg(args, "do");
 		if (std.mem.eql(u8, do, "usage")) {
 			try exec.detach(self.io, &.{ "xdg-open", usage_page });
 		} else {
@@ -397,6 +394,10 @@ pub const Lupa = struct {
 	fn clearHeard(self: *Lupa) void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
+		self.freeHeard();
+	}
+
+	fn freeHeard(self: *Lupa) void {
 		for (self.pc_heard.items) |item| self.allocator.free(item.text);
 		self.pc_heard.clearRetainingCapacity();
 	}
@@ -452,28 +453,21 @@ pub const Lupa = struct {
 		self.mutex.lockUncancelable(self.io);
 		std.mem.swap(std.ArrayList(Heard), &items, &self.pc_heard);
 		self.mutex.unlock(self.io);
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		errdefer out.deinit();
-		try out.writer.writeAll("{\"lines\":[");
+
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
-		for (items.items, 0..) |item, index| {
-			if (index > 0) try out.writer.writeByte(',');
-			const offset = localtime.offsetAt(item.at);
-			const clock = try localtime.strftime(arena.allocator(), item.at, offset, "%H:%M:%S");
-			try out.writer.print("{{\"at\":{d},\"time\":", .{item.at});
-			try json.encodeText(&out.writer, clock);
-			try out.writer.writeAll(",\"text\":");
-			try json.encodeText(&out.writer, item.text);
-			try out.writer.writeByte('}');
+		const a = arena.allocator();
+		const Line = struct { at: i64, time: []const u8, text: []const u8 };
+		var lines: std.ArrayListUnmanaged(Line) = .empty;
+		for (items.items) |item| {
+			const time = try localtime.strftime(a, item.at, localtime.offsetAt(item.at), "%H:%M:%S");
+			try lines.append(a, .{ .at = item.at, .time = time, .text = item.text });
 		}
-		try out.writer.writeAll("]}");
-		return out.toOwnedSlice();
+		return std.fmt.allocPrint(allocator, "{{\"lines\":{f}}}", .{std.json.fmt(lines.items, .{})});
 	}
 
 	fn callListen(self: *Lupa, args: json.Value, allocator: Allocator) anyerror![]u8 {
-		const named = if (args == .string) args.string else json.textAt(args, "mode");
-		const mode = std.meta.stringToEnum(enum { start, hold, stop, toggle, keep }, named) orelse return error.BadMode;
+		const mode = std.meta.stringToEnum(enum { start, hold, stop, toggle, keep }, arg(args, "mode")) orelse return error.BadMode;
 		const speech = self.speech orelse return error.NoSpeech;
 		const live = speech.current(.chat);
 		switch (mode) {
@@ -812,8 +806,7 @@ pub const Lupa = struct {
 		if (self.speech) |speech| speech.haltLupa();
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
-		for (self.pc_heard.items) |item| self.allocator.free(item.text);
-		self.pc_heard.clearRetainingCapacity();
+		self.freeHeard();
 		const finished = self.state == .closed;
 		self.fd = null;
 		self.state = .closed;
@@ -997,8 +990,8 @@ pub const Lupa = struct {
 					const text = if (said.len > 0) try std.fmt.allocPrint(self.allocator, "{s} {s}", .{ pending.text, said }) else try self.allocator.dupe(u8, pending.text);
 					errdefer self.allocator.free(text);
 					try turn.asked.append(self.allocator, .{ .text = text, .yes = json.flag(value, "yes") });
-					self.dropConfirm();
-				} else self.dropConfirm();
+				}
+				self.dropConfirm();
 			},
 			.open => {
 				const url = json.textAt(value, "url");
@@ -1039,18 +1032,13 @@ pub const Lupa = struct {
 
 		const ear: speechmod.Status = if (self.speech) |speech| speech.status() else .{};
 		const listening = ear.use == .chat;
-		try writer.print("{{\"running\":{},\"state\":\"{s}\",\"busy\":{},\"level\":{d:.3},\"paused\":{},\"heard\":", .{ self.fd != null, if (listening) "listening" else @tagName(self.state), self.active() != null or listening, if (listening or ear.use == .confirm) ear.level else 0, listening and ear.phase == .paused });
-		try json.encodeText(writer, self.heard);
-		try writer.writeAll(",\"session\":");
-		try json.encodeText(writer, self.session);
-		try writer.writeAll(",\"status\":");
-		try json.encodeText(writer, self.status);
-		try writer.writeAll(",\"failure\":");
-		try json.encodeText(writer, self.failure);
-		try writer.writeAll(",\"draft\":");
-		try json.encodeText(writer, self.draft);
-		try writer.writeAll(",\"last\":");
-		try json.encodeText(writer, if (self.turns.items.len > 0) self.turns.items[self.turns.items.len - 1].text else "");
+		try writer.print("{{\"running\":{},\"state\":\"{s}\",\"busy\":{},\"level\":{d:.3},\"paused\":{}", .{ self.fd != null, if (listening) "listening" else @tagName(self.state), self.active() != null or listening, if (listening or ear.use == .confirm) ear.level else 0, listening and ear.phase == .paused });
+		try textField(writer, "heard", self.heard);
+		try textField(writer, "session", self.session);
+		try textField(writer, "status", self.status);
+		try textField(writer, "failure", self.failure);
+		try textField(writer, "draft", self.draft);
+		try textField(writer, "last", if (self.turns.items.len > 0) self.turns.items[self.turns.items.len - 1].text else "");
 		try writer.writeAll(",\"confirm\":");
 		const asked: ?Confirm = if (self.confirm) |pending| if (pending.typed) null else pending else null;
 		if (asked) |pending| {
@@ -1091,11 +1079,10 @@ pub const Lupa = struct {
 		try writer.writeAll(",\"turns\":[");
 		for (self.turns.items, 0..) |turn, index| {
 			if (index > 0) try writer.writeByte(',');
-			try writer.print("{{\"id\":{d},\"from\":\"{s}\",\"end\":\"{s}\",\"text\":", .{ turn.id, @tagName(turn.from), if (turn.end) |end| @tagName(end) else "" });
-			try json.encodeText(writer, turn.text);
+			try writer.print("{{\"id\":{d},\"from\":\"{s}\",\"end\":\"{s}\"", .{ turn.id, @tagName(turn.from), if (turn.end) |end| @tagName(end) else "" });
+			try textField(writer, "text", turn.text);
 			try writer.print(",\"asked\":{f}", .{std.json.fmt(turn.asked.items, .{})});
-			try writer.writeAll(",\"reply\":");
-			try json.encodeText(writer, turn.reply.items);
+			try textField(writer, "reply", turn.reply.items);
 			try writer.writeByte('}');
 		}
 		try writer.writeAll("]}");
@@ -1107,11 +1094,20 @@ pub const Lupa = struct {
 		self.turns.deinit(self.allocator);
 		self.dropSteps();
 		self.steps.deinit(self.allocator);
-		for (self.pc_heard.items) |item| self.allocator.free(item.text);
+		self.freeHeard();
 		self.pc_heard.deinit(self.allocator);
 		for ([_][]u8{ self.session, self.status, self.failure, self.draft, self.unsent, self.heard }) |text| self.allocator.free(text);
 	}
 };
+
+fn arg(args: json.Value, key: []const u8) []const u8 {
+	return if (args == .string) args.string else json.textAt(args, key);
+}
+
+fn textField(writer: *Writer, key: []const u8, value: []const u8) !void {
+	try writer.print(",\"{s}\":", .{key});
+	try json.encodeText(writer, value);
+}
 
 fn testLupa(hub: *Hub, path: []const u8) Lupa {
 	return .{ .allocator = std.testing.allocator, .io = std.testing.io, .hub = hub, .path = path };

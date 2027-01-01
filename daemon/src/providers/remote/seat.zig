@@ -9,7 +9,6 @@ const json = @import("../../lib/text/json.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const greeter = @import("greeter.zig");
 
-const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 pub const default_socket = "/run/dome/seat.sock";

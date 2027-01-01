@@ -266,16 +266,10 @@ pub const Screenshot = struct {
 
 		if (config.delay_ms > 0) self.io.sleep(.fromMilliseconds(@intCast(@min(config.delay_ms, 60_000))), .awake) catch {};
 
-		const name = focusedOutput(self.io, self.allocator) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		const name = focusedOutput(self.io, self.allocator) catch |err| return report(err);
 		defer self.allocator.free(name);
 
-		const image = capture.output(self.allocator, name, config.cursor, capture_timeout_ms) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		const image = capture.output(self.allocator, name, config.cursor, capture_timeout_ms) catch |err| return report(err);
 		defer image.deinit(self.allocator);
 
 		self.finish(config, image.pixels, image.width, image.height, name);
@@ -299,11 +293,9 @@ pub const Screenshot = struct {
 		const frame = self.frames.fetchAdd(1, .monotonic) + 1;
 		const path = try std.fmt.allocPrint(a, "{s}/{d}.rgba", .{ folder, frame % kept_frames });
 		cwd.deleteFile(self.io, path) catch {};
-		{
-			const file = try cwd.createFile(self.io, path, .{ .exclusive = true, .permissions = @enumFromInt(0o600) });
-			defer file.close(self.io);
-			try file.writeStreamingAll(self.io, image.pixels);
-		}
+		const file = try cwd.createFile(self.io, path, .{ .exclusive = true, .permissions = @enumFromInt(0o600) });
+		defer file.close(self.io);
+		try file.writeStreamingAll(self.io, image.pixels);
 		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
 			.path = path, .width = image.width, .height = image.height, .frame = frame, .mark = try std.fmt.allocPrint(a, "{x}", .{image.mark}),
 			.pid = json.integer(json.field(client, "pid")),
@@ -321,19 +313,13 @@ pub const Screenshot = struct {
 		defer arena.deinit();
 		const allocator = arena.allocator();
 
-		const monitors = loadMonitors(self.io, allocator) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		const monitors = loadMonitors(self.io, allocator) catch |err| return report(err);
 		if (monitors.len == 0) {
 			std.debug.print("screenshot: no monitor\n", .{});
 			return;
 		}
 
-		const overlay = self.overlayParams(allocator) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		const overlay = self.overlayParams(allocator) catch |err| return report(err);
 
 		const outputs = allocator.alloc(shotlayer.Output, monitors.len) catch return;
 		for (monitors, 0..) |monitor, index| {
@@ -422,24 +408,15 @@ pub const Screenshot = struct {
 	}
 
 	fn finish(self: *Screenshot, config: Config, pixels: []const u8, width: usize, height: usize, monitor: []const u8) void {
-		const encoded = png.encodeRgba(self.allocator, width, height, width * 4, 4, pixels) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		const encoded = png.encodeRgba(self.allocator, width, height, width * 4, 4, pixels) catch |err| return report(err);
 		defer self.allocator.free(encoded);
 
 		if (config.copy) clipboard.copyImage(self.io, encoded);
 
-		const path = (if (config.save) savePath(self.io, self.allocator, config.dir, config.pattern) else tempPath(self.io, self.allocator)) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		const path = (if (config.save) savePath(self.io, self.allocator, config.dir, config.pattern) else tempPath(self.io, self.allocator)) catch |err| return report(err);
 		defer self.allocator.free(path);
 
-		proc.writeFileAtomic(self.io, self.allocator, path, encoded) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return;
-		};
+		proc.writeFileAtomic(self.io, self.allocator, path, encoded) catch |err| return report(err);
 
 		self.publish(path, width, height, config.save, monitor);
 
@@ -656,21 +633,15 @@ fn loadConfig(io: Io, allocator: Allocator) Config {
 
 fn homePath(io: Io, allocator: Allocator, path: []const u8) ![]u8 {
 	if (std.mem.eql(u8, path, "~")) return allocator.dupe(u8, proc.home(io, allocator));
-	if (std.mem.startsWith(u8, path, "~/")) return std.fmt.allocPrint(allocator, "{s}/{s}", .{ proc.home(io, allocator), path[2..] });
-
-	return allocator.dupe(u8, path);
-}
-
-fn shotName(io: Io, allocator: Allocator, pattern: []const u8) ![]u8 {
-	const offset = localtime.offsetMs(io, allocator) orelse 0;
-	return localtime.strftime(allocator, std.Io.Clock.real.now(io).toMilliseconds(), offset, pattern);
+	return proc.expand(allocator, proc.home(io, allocator), path);
 }
 
 fn savePath(io: Io, allocator: Allocator, dir: []const u8, pattern: []const u8) ![]u8 {
 	const home = try homePath(io, allocator, dir);
 	defer allocator.free(home);
 
-	const name = try shotName(io, allocator, pattern);
+	const offset = localtime.offsetMs(io, allocator) orelse 0;
+	const name = try localtime.strftime(allocator, std.Io.Clock.real.now(io).toMilliseconds(), offset, pattern);
 	defer allocator.free(name);
 
 	return std.fmt.allocPrint(allocator, "{s}/{s}.png", .{ home, name });
@@ -686,13 +657,19 @@ fn discardTemp(io: Io, latest: ?Latest) void {
 	std.Io.Dir.cwd().deleteFile(io, old.path) catch {};
 }
 
-fn loadMonitors(io: Io, allocator: Allocator) ![]Monitor {
-	const body = try hypr.request(io, allocator, "j/monitors");
-	const parsed = try json.parse(allocator, body);
+fn hyprList(io: Io, allocator: Allocator, command: []const u8) ![]const json.Value {
+	const parsed = try json.parse(allocator, try hypr.request(io, allocator, command));
+	return json.list(parsed.value);
+}
 
+fn report(err: anyerror) void {
+	std.debug.print("screenshot: {s}\n", .{@errorName(err)});
+}
+
+fn loadMonitors(io: Io, allocator: Allocator) ![]Monitor {
 	var found: std.ArrayList(Monitor) = .empty;
 
-	for (json.list(parsed.value)) |monitor| {
+	for (try hyprList(io, allocator, "j/monitors")) |monitor| {
 		if (json.flag(monitor, "disabled")) continue;
 
 		const name = json.textAt(monitor, "name");
@@ -722,12 +699,9 @@ fn loadMonitors(io: Io, allocator: Allocator) ![]Monitor {
 }
 
 fn loadWindows(io: Io, allocator: Allocator, monitors: []const Monitor) ![]shotlayer.Window {
-	const body = try hypr.request(io, allocator, "j/clients");
-	const parsed = try json.parse(allocator, body);
-
 	var found: std.ArrayList(shotlayer.Window) = .empty;
 
-	for (json.list(parsed.value)) |client| {
+	for (try hyprList(io, allocator, "j/clients")) |client| {
 		if (!json.flag(client, "mapped") or json.flag(client, "hidden")) continue;
 
 		const index = json.integer(json.field(client, "monitor"));
@@ -772,16 +746,10 @@ fn pickWindow(list: []const json.Value, wanted: []const u8) !json.Value {
 fn focusedOutput(io: Io, allocator: Allocator) ![]u8 {
 	var arena = std.heap.ArenaAllocator.init(allocator);
 	defer arena.deinit();
-
 	const monitors = try loadMonitors(io, arena.allocator());
-
-	var fallback: ?[]const u8 = null;
-	for (monitors) |monitor| {
-		if (monitor.focused) return allocator.dupe(u8, monitor.name);
-		if (fallback == null) fallback = monitor.name;
-	}
-
-	return allocator.dupe(u8, fallback orelse return error.NoMonitor);
+	for (monitors) |monitor| if (monitor.focused) return allocator.dupe(u8, monitor.name);
+	if (monitors.len == 0) return error.NoMonitor;
+	return allocator.dupe(u8, monitors[0].name);
 }
 
 test "the snapshot carries the documented screenshot keys" {

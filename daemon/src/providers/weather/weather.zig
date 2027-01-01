@@ -43,19 +43,19 @@ const Day = struct {
 };
 
 const DayOut = struct {
-	date: []const u8,
-	day: []const u8,
-	code: i64,
-	text: []const u8,
-	glyph: []const u8,
-	high: []const u8,
-	low: []const u8,
-	precip: []const u8,
-	tempMax: []const u8,
-	tempMin: []const u8,
-	feels: []const u8,
-	wind: []const u8,
-	humidity: []const u8,
+	date: []const u8 = "",
+	day: []const u8 = "",
+	code: i64 = 0,
+	text: []const u8 = "",
+	glyph: []const u8 = "",
+	high: []const u8 = "",
+	low: []const u8 = "",
+	precip: []const u8 = "",
+	tempMax: []const u8 = "",
+	tempMin: []const u8 = "",
+	feels: []const u8 = "",
+	wind: []const u8 = "",
+	humidity: []const u8 = "",
 };
 
 const Slot = struct {
@@ -73,19 +73,25 @@ const Slot = struct {
 };
 
 const SlotOut = struct {
-	place: []const u8,
-	temp: []const u8,
-	feels: []const u8,
-	wind: []const u8,
-	humidity: []const u8,
-	code: i64,
-	text: []const u8,
-	glyph: []const u8,
-	tempValue: []const u8,
-	tempUnit: []const u8,
-	stationCode: i64,
-	failed: bool,
-	days: []DayOut,
+	place: []const u8 = "",
+	temp: []const u8 = "",
+	feels: []const u8 = "",
+	wind: []const u8 = "",
+	humidity: []const u8 = "",
+	code: i64 = 0,
+	text: []const u8 = "",
+	glyph: []const u8 = "",
+	tempValue: []const u8 = "",
+	tempUnit: []const u8 = "",
+	stationCode: i64 = 0,
+	failed: bool = false,
+	days: []DayOut = &.{},
+};
+
+const SavedCache = struct {
+	unit: []const u8 = "",
+	fetched: i64 = 0,
+	slots: []const SlotOut = &.{},
 };
 
 const Suggest = struct {
@@ -142,7 +148,6 @@ pub const Weather = struct {
 	query: []u8 = &.{},
 	search_gen: std.atomic.Value(u64) = .init(0),
 	debounce_ms: u64 = 60,
-	status: []u8 = &.{},
 	fetched: i64 = 0,
 	temp_unit: []u8 = &.{},
 	wind_unit: []u8 = &.{},
@@ -231,10 +236,7 @@ pub const Weather = struct {
 
 		const unit = cfg.text("weatherTempUnit", self.allocator) orelse self.allocator.dupe(u8, "celsius") catch &.{};
 		self.temp_unit = @constCast(unit);
-		self.wind_unit = if (std.mem.eql(u8, unit, "celsius"))
-			self.allocator.dupe(u8, "kmh") catch &.{}
-		else
-			self.allocator.dupe(u8, "mph") catch &.{};
+		self.wind_unit = self.allocator.dupe(u8, if (std.mem.eql(u8, unit, "celsius")) "kmh" else "mph") catch &.{};
 
 		self.days_wanted = cfg.int("weatherDays", 7);
 		self.station_count = cfg.int("weatherStationCount", 0);
@@ -242,14 +244,6 @@ pub const Weather = struct {
 		self.debounce_ms = @intCast(@max(0, cfg.int("weatherCardSearchDebounce", 60)));
 		self.codes = cfg.codes("weatherCodes", self.allocator) catch &.{};
 		self.sun = cfg.text("iconSun", self.allocator) orelse self.allocator.dupe(u8, "\u{f522}") catch &.{};
-	}
-
-	fn placePath(self: *Weather, allocator: Allocator) []const u8 {
-		return paths.stateFile(self.io, allocator, "weather/place");
-	}
-
-	fn cachePath(self: *Weather, allocator: Allocator) []const u8 {
-		return paths.cacheFile(self.io, allocator, "weather/current.json");
 	}
 
 	fn loop(self: *Weather) void {
@@ -296,42 +290,26 @@ pub const Weather = struct {
 	}
 
 	fn loadPlaces(self: *Weather) void {
-		const path = self.placePath(self.allocator);
+		const path = paths.stateFile(self.io, self.allocator, "weather/place");
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch "";
 		defer if (body.len > 0) self.allocator.free(body);
 
-		var defaults: [max_places][]u8 = .{ &.{}, &.{}, &.{}, &.{} };
-		const cfg = Settings.load(self.io, self.allocator);
+		var rows: [max_places][]u8 = .{ &.{}, &.{}, &.{}, &.{} };
+		var it = std.mem.splitScalar(u8, body, '\n');
+		for (&rows) |*row| row.* = self.allocator.dupe(u8, std.mem.trim(u8, it.next() orelse "", " \r\t")) catch &.{};
 
-		if (cfg) |loaded| {
+		if (Settings.load(self.io, self.allocator)) |loaded| {
 			defer loaded.deinit();
 
 			const list = loaded.list("weatherPlaceDefaults", self.allocator) catch &.{};
-			for (list, 0..) |item, i| {
-				if (i + 1 >= max_places) break;
-				defaults[i + 1] = item;
+			for (list[0..@min(list.len, max_places - 1)], 1..) |item, i| {
+				if (rows[i].len == 0) rows[i] = self.allocator.dupe(u8, item) catch &.{};
 			}
+			for (list) |item| if (item.len > 0) self.allocator.free(item);
+			self.allocator.free(list);
 		}
-
-		var rows: [max_places][]u8 = .{ &.{}, &.{}, &.{}, &.{} };
-		var line: usize = 0;
-		var it = std.mem.splitScalar(u8, body, '\n');
-
-		while (line < max_places) : (line += 1) {
-			const raw = it.next() orelse "";
-			const trimmed = std.mem.trim(u8, raw, " \r\t");
-
-			rows[line] = self.allocator.dupe(u8, trimmed) catch &.{};
-
-			if (line > 0 and rows[line].len == 0) {
-				rows[line] = defaults[line];
-				defaults[line] = &.{};
-			}
-		}
-
-		for (defaults) |item| if (item.len > 0) self.allocator.free(item);
 
 		self.mutex.lockUncancelable(self.io);
 		for (self.places, 0..) |place, i| {
@@ -347,7 +325,7 @@ pub const Weather = struct {
 	}
 
 	fn loadCache(self: *Weather) void {
-		const path = self.cachePath(self.allocator);
+		const path = paths.cacheFile(self.io, self.allocator, "weather/current.json");
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch "";
@@ -358,64 +336,50 @@ pub const Weather = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const parsed = json.parse(arena.allocator(), body) catch return;
-		const root = parsed.value;
-
-		if (!std.mem.eql(u8, json.textAt(root, "unit"), self.temp_unit)) return;
-
-		const saved = json.listAt(root, "slots");
-		if (saved.len == 0) return;
+		const parsed = std.json.parseFromSliceLeaky(SavedCache, arena.allocator(), body, .{ .ignore_unknown_fields = true, .duplicate_field_behavior = .use_last, .allocate = .alloc_always }) catch return;
+		if (!std.mem.eql(u8, parsed.unit, self.temp_unit) or parsed.slots.len == 0) return;
 
 		self.mutex.lockUncancelable(self.io);
 
-		for (saved, 0..) |entry, i| {
+		for (parsed.slots, 0..) |entry, i| {
 			if (i >= max_places) break;
+			if (entry.place.len == 0) continue;
 
-			const place = json.textAt(entry, "place");
-			if (place.len == 0) continue;
+			const slot = &self.slots[i];
+			slot.lat = 0;
+			slot.lon = 0;
+			setStr(self.allocator, &slot.temp, entry.temp) catch {};
+			setStr(self.allocator, &slot.feels, entry.feels) catch {};
+			setStr(self.allocator, &slot.wind, entry.wind) catch {};
+			setStr(self.allocator, &slot.humidity, entry.humidity) catch {};
+			slot.model_code = 0;
+			slot.station_code = entry.stationCode;
 
-			self.slots[i].lat = json.numberAt(entry, "lat");
-			self.slots[i].lon = json.numberAt(entry, "lon");
-			setStr(self.allocator, &self.slots[i].temp, json.textAt(entry, "temp")) catch {};
-			setStr(self.allocator, &self.slots[i].feels, json.textAt(entry, "feels")) catch {};
-			setStr(self.allocator, &self.slots[i].wind, json.textAt(entry, "wind")) catch {};
-			setStr(self.allocator, &self.slots[i].humidity, json.textAt(entry, "humidity")) catch {};
-			self.slots[i].model_code = json.integer(json.field(entry, "modelCode"));
-			self.slots[i].station_code = json.integer(json.field(entry, "stationCode"));
+			for (slot.days.items) |day| self.freeDay(day);
+			slot.days.clearRetainingCapacity();
 
-			for (self.slots[i].days.items) |day| self.freeDay(day);
-			self.slots[i].days.clearRetainingCapacity();
-
-			for (json.listAt(entry, "days")) |row| {
-				self.slots[i].days.append(self.allocator, .{
-					.date = self.allocator.dupe(u8, json.textAt(row, "date")) catch continue,
-					.day = self.allocator.dupe(u8, json.textAt(row, "day")) catch continue,
-					.code = json.integer(json.field(row, "code")),
-					.temp_max = self.allocator.dupe(u8, json.textAt(row, "tempMax")) catch continue,
-					.temp_min = self.allocator.dupe(u8, json.textAt(row, "tempMin")) catch continue,
-					.feels = self.allocator.dupe(u8, json.textAt(row, "feels")) catch continue,
-					.wind = self.allocator.dupe(u8, json.textAt(row, "wind")) catch continue,
-					.humidity = self.allocator.dupe(u8, json.textAt(row, "humidity")) catch continue,
-					.precip = self.allocator.dupe(u8, json.textAt(row, "precip")) catch continue,
-				}) catch continue;
-			}
+			for (entry.days) |row| slot.days.append(self.allocator, .{
+				.date = self.allocator.dupe(u8, row.date) catch continue,
+				.day = self.allocator.dupe(u8, row.day) catch continue,
+				.code = row.code,
+				.temp_max = self.allocator.dupe(u8, row.tempMax) catch continue,
+				.temp_min = self.allocator.dupe(u8, row.tempMin) catch continue,
+				.feels = self.allocator.dupe(u8, row.feels) catch continue,
+				.wind = self.allocator.dupe(u8, row.wind) catch continue,
+				.humidity = self.allocator.dupe(u8, row.humidity) catch continue,
+				.precip = self.allocator.dupe(u8, row.precip) catch continue,
+			}) catch continue;
 		}
 
-		self.fetched = json.integer(json.field(root, "fetched"));
+		self.fetched = parsed.fetched;
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
 	}
 
 	fn freeDay(self: *Weather, day: Day) void {
-		self.allocator.free(day.date);
-		self.allocator.free(day.day);
-		self.allocator.free(day.temp_max);
-		self.allocator.free(day.temp_min);
-		self.allocator.free(day.feels);
-		self.allocator.free(day.wind);
-		self.allocator.free(day.humidity);
-		self.allocator.free(day.precip);
+		const info = @typeInfo(Day).@"struct";
+		inline for (info.field_names, info.field_types) |name, field_type| if (field_type == []u8) self.allocator.free(@field(day, name));
 	}
 
 	fn refreshAll(self: *Weather, focused: usize) void {
@@ -426,7 +390,7 @@ pub const Weather = struct {
 		if (self.station_count > 0) self.observe(focused);
 
 		self.mutex.lockUncancelable(self.io);
-		self.fetched = std.Io.Clock.real.now(self.io).toMilliseconds();
+		self.fetched = fmt.nowMs(self.io);
 		self.mutex.unlock(self.io);
 
 		self.save();
@@ -751,7 +715,7 @@ pub const Weather = struct {
 	}
 
 	fn storePlaces(self: *Weather) void {
-		const path = self.placePath(self.allocator);
+		const path = paths.stateFile(self.io, self.allocator, "weather/place");
 		defer self.allocator.free(path);
 
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
@@ -765,7 +729,7 @@ pub const Weather = struct {
 	}
 
 	fn save(self: *Weather) void {
-		const path = self.cachePath(self.allocator);
+		const path = paths.cacheFile(self.io, self.allocator, "weather/current.json");
 		defer self.allocator.free(path);
 
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
@@ -841,14 +805,10 @@ pub const Weather = struct {
 		self.mutex.lockUncancelable(self.io);
 		const lat = self.slots[at].lat;
 		const lon = self.slots[at].lon;
-		const place = self.allocator.dupe(u8, self.places[at]) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
+		const has_place = self.places[at].len > 0;
 		self.mutex.unlock(self.io);
-		defer self.allocator.free(place);
 
-		if (place.len == 0 or lat == 0 or lon == 0) return;
+		if (!has_place or lat == 0 or lon == 0) return;
 
 		const code = self.observationCode(lat, lon) orelse return;
 
@@ -897,18 +857,16 @@ pub const Weather = struct {
 		const slots = try self.describeSlots(arena);
 
 		var suggestions: std.ArrayListUnmanaged(SuggestOut) = .empty;
-		for (self.suggestions.items) |item| {
-			try suggestions.append(arena, .{ .label = item.label, .name = item.name, .region = regionOf(item.label, item.name), .lat = item.lat, .lon = item.lon });
-		}
+		for (self.suggestions.items) |item| try suggestions.append(arena, .{ .label = item.label, .name = item.name, .region = regionOf(item.label, item.name), .lat = item.lat, .lon = item.lon });
 
 		const out = Out{
 			.places = places.items,
-			.placeName = placeName(if (self.index < places.items.len) places.items[self.index] else ""),
+			.placeName = placeName(places.items[self.index]),
 			.index = self.index,
 			.slots = slots,
 			.suggestions = suggestions.items,
 			.rows = matchRows(arena, self.suggestions.items, self.query),
-			.status = self.status,
+			.status = "",
 			.fetched = self.fetched,
 			.unit = self.temp_unit,
 		};
@@ -933,16 +891,10 @@ const Split = struct {
 
 fn splitTemp(text: []const u8) Split {
 	const trimmed = std.mem.trim(u8, text, " ");
-
-	var end: usize = 0;
-	if (end < trimmed.len and (trimmed[end] == '+' or trimmed[end] == '-')) end += 1;
-
-	var digits: usize = 0;
-	while (end < trimmed.len and (std.ascii.isDigit(trimmed[end]) or trimmed[end] == '.')) : (end += 1) {
-		if (trimmed[end] != '.') digits += 1;
-	}
-
-	if (digits == 0) return .{ .value = trimmed };
+	var end: usize = @intFromBool(trimmed.len > 0 and (trimmed[0] == '+' or trimmed[0] == '-'));
+	const start = end;
+	while (end < trimmed.len and (std.ascii.isDigit(trimmed[end]) or trimmed[end] == '.')) end += 1;
+	if (std.mem.findAny(u8, trimmed[start..end], "0123456789") == null) return .{ .value = trimmed };
 
 	return .{ .value = trimmed[0..end], .unit = std.mem.trim(u8, trimmed[end..], " ") };
 }
@@ -961,17 +913,12 @@ fn describe(codes: []const config.CodeRow, code: i64, sun: []const u8) Info {
 
 fn matchRows(arena: Allocator, items: []const Suggest, query: []const u8) []SuggestOut {
 	const typed = std.mem.trim(u8, query, " \r\t");
-	const lowered = std.ascii.allocLowerString(arena, typed) catch return &.{};
 
 	var rows: std.ArrayListUnmanaged(SuggestOut) = .empty;
 
 	for (items) |item| {
 		if (rows.items.len >= 5) break;
-
-		if (lowered.len > 0) {
-			const label = std.ascii.allocLowerString(arena, item.label) catch continue;
-			if (!std.mem.startsWith(u8, label, lowered)) continue;
-		}
+		if (typed.len > 0 and !std.ascii.startsWithIgnoreCase(item.label, typed)) continue;
 
 		rows.append(arena, .{ .label = item.label, .name = item.name, .region = regionOf(item.label, item.name), .lat = item.lat, .lon = item.lon }) catch break;
 	}

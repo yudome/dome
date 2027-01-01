@@ -38,13 +38,6 @@ const RingOut = struct {
 	resetsAt: []const u8,
 };
 
-const Out = struct {
-	list: []ItemOut,
-	plans: []PlanOut,
-	rings: []RingOut,
-	failure: []const u8,
-};
-
 /// The opencode row's name and icon, and the use at which a plan earns a ring.
 const Shape = struct {
 	opencode_title: []const u8 = "OpenCode Go",
@@ -147,7 +140,7 @@ pub const Subscriptions = struct {
 		}
 
 		const shaped = try shapePlans(arena, list.items, self.shape);
-		try writer.print("{f}", .{std.json.fmt(Out{ .list = list.items, .plans = shaped.plans, .rings = shaped.rings, .failure = shaped.failure }, .{})});
+		try writer.print("{f}", .{std.json.fmt(.{ .list = list.items, .plans = shaped.plans, .rings = shaped.rings, .failure = shaped.failure }, .{})});
 	}
 };
 

@@ -1,11 +1,12 @@
 const std = @import("std");
 const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
+const manifest_mod = @import("../../lib/text/manifest.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-pub fn isDir(io: Io, path: []const u8) bool {
+fn isDir(io: Io, path: []const u8) bool {
 	var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
 	dir.close(io);
 	return true;
@@ -17,6 +18,18 @@ pub fn findDir(io: Io, arena: Allocator, repo: []const u8, data: []const u8, id:
 		if (isDir(io, candidate)) return candidate;
 	}
 	return null;
+}
+
+pub const Found = struct {
+	dir: []const u8,
+	manifest: manifest_mod.Manifest,
+};
+
+pub fn readManifest(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, data: []const u8, id: []const u8) !Found {
+	const dir = findDir(io, arena, repo, data, id) orelse return error.MissingFolder;
+	const body = try proc.readFile(io, allocator, try std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dir}));
+	defer allocator.free(body);
+	return .{ .dir = dir, .manifest = try manifest_mod.parseManifest(arena, id, body) };
 }
 
 pub fn gitHead(io: Io, allocator: Allocator, arena: Allocator, dir: []const u8) []const u8 {

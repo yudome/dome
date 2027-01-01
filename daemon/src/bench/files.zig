@@ -164,13 +164,8 @@ fn queryTimes(allocator: Allocator, loaded: *const index.Index) !struct { p50: f
 	}
 
 	if (samples.items.len == 0) return .{ .p50 = 0, .p99 = 0, .hit = hit };
-	sortmod.stable(f64, samples.items, {}, std.sort.asc(f64));
-
-	return .{
-		.p50 = samples.items[samples.items.len / 2],
-		.p99 = samples.items[@min(samples.items.len - 1, samples.items.len * 99 / 100)],
-		.hit = hit,
-	};
+	const spread = report.quantiles(samples.items);
+	return .{ .p50 = spread.p50, .p99 = spread.p99, .hit = hit };
 }
 
 const live_queries = [_][]const u8{ "a", "c", "re", "png", "conf", "config", "main", "readme", "dotfiles", "zzzq" };

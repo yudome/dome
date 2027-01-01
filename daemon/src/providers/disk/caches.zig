@@ -38,13 +38,11 @@ const fixed = [_]Entry{
 fn loadEntries(io: Io, allocator: Allocator, home: []const u8) !std.ArrayList(Entry) {
 	var entries: std.ArrayList(Entry) = .empty;
 	for (fixed) |entry| {
-		try entries.append(allocator, .{
-			.id = entry.id,
-			.label = entry.label,
-			.path = try expand(allocator, entry.path, home),
-			.tool = entry.tool,
-			.root = entry.root,
-		});
+		const path = if (std.mem.startsWith(u8, entry.path, "{home}"))
+			try std.fmt.allocPrint(allocator, "{s}{s}", .{ home, entry.path["{home}".len..] })
+		else
+			entry.path;
+		try entries.append(allocator, .{ .id = entry.id, .label = entry.label, .path = path, .tool = entry.tool, .root = entry.root });
 	}
 
 	const cache_root = try std.fmt.allocPrint(allocator, "{s}/.cache", .{home});
@@ -76,17 +74,13 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 	try w.writeAll("{\"ok\":true,\"list\":[");
 
 	for (entries.items, 0..) |entry, index| {
-		const size = sizeOf(io, inner, entry);
+		const size = sizeOf(io, entry);
 		total += size;
 		if (index > 0) try w.writeAll(",");
-		try w.writeAll("{\"id\":");
-		try json.encodeText(w, entry.id);
-		try w.writeAll(",\"label\":");
-		try json.encodeText(w, entry.label);
-		try w.writeAll(",\"path\":");
-		try json.encodeText(w, entry.path);
-		try w.writeAll(",\"tool\":");
-		try json.encodeText(w, entry.tool);
+		try fsd.field(w, "{\"id\":", entry.id);
+		try fsd.field(w, ",\"label\":", entry.label);
+		try fsd.field(w, ",\"path\":", entry.path);
+		try fsd.field(w, ",\"tool\":", entry.tool);
 		try w.print(",\"size\":{d},\"root\":{s},\"exists\":{s}}}", .{
 			size,
 			if (entry.root) "true" else "false",
@@ -98,9 +92,7 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 	return out.written();
 }
 
-pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8 {
-	const wanted = json.textAt(args, "id");
-
+pub fn clean(io: Io, allocator: Allocator, wanted: []const u8, confirm: bool, helper: bool) ![]u8 {
 	var arena = std.heap.ArenaAllocator.init(allocator);
 	defer arena.deinit();
 	const inner = arena.allocator();
@@ -118,17 +110,15 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	const w = &out.writer;
 
-	if (!json.flag(args, "confirm")) {
+	if (!confirm) {
 		var space: u64 = 0;
 		try w.writeAll("{\"ok\":false,\"error\":\"confirm\",\"items\":[");
 		for (matched.items, 0..) |entry, index| {
-			const size = sizeOf(io, inner, entry);
+			const size = sizeOf(io, entry);
 			space += size;
 			if (index > 0) try w.writeAll(",");
-			try w.writeAll("{\"id\":");
-			try json.encodeText(w, entry.id);
-			try w.writeAll(",\"label\":");
-			try json.encodeText(w, entry.label);
+			try fsd.field(w, "{\"id\":", entry.id);
+			try fsd.field(w, ",\"label\":", entry.label);
 			try w.print(",\"size\":{d}}}", .{size});
 		}
 		try w.print("],\"space\":{d}}}", .{space});
@@ -144,7 +134,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 			if (helper) try helperCache(inner, "nix");
 			continue;
 		}
-		const before = sizeOf(io, inner, entry);
+		const before = sizeOf(io, entry);
 		if (entry.root and (std.mem.eql(u8, entry.tool, "journalctl") or std.mem.eql(u8, entry.tool, "coredump"))) {
 			if (!helper) return error.HelperUnavailable;
 			const tool = if (std.mem.eql(u8, entry.tool, "journalctl")) "journal" else entry.tool;
@@ -160,7 +150,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 			try removePath(io, inner, entry.path);
 		}
 
-		const after = sizeOf(io, inner, entry);
+		const after = sizeOf(io, entry);
 		const freed = if (before > after) before - after else 0;
 		try output.appendSlice(inner, try std.fmt.allocPrint(inner, "{s}: freed {d} bytes\n", .{ entry.label, freed }));
 	}
@@ -171,20 +161,13 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 	return out.written();
 }
 
-fn expand(allocator: Allocator, template: []const u8, home: []const u8) ![]const u8 {
-	if (std.mem.startsWith(u8, template, "{home}")) {
-		return std.fmt.allocPrint(allocator, "{s}{s}", .{ home, template["{home}".len..] });
-	}
-	return allocator.dupe(u8, template);
+fn sizeOf(io: Io, entry: Entry) u64 {
+	return if (std.mem.eql(u8, entry.tool, "nix")) deadSize(io) else dirSize(io, entry.path, 0);
 }
 
-fn sizeOf(io: Io, allocator: Allocator, entry: Entry) u64 {
-	return if (std.mem.eql(u8, entry.tool, "nix")) deadSize(io, allocator) else dirSize(io, allocator, entry.path, 0);
-}
-
-fn deadSize(io: Io, allocator: Allocator) u64 {
-	const result = exec.run(io, allocator, &.{ "sh", "-c", "nix-store --gc --print-dead 2>/dev/null | xargs -r nix-store --query --size 2>/dev/null" }) catch return 0;
-	defer result.deinit(allocator);
+fn deadSize(io: Io) u64 {
+	const result = exec.run(io, std.heap.smp_allocator, &.{ "sh", "-c", "nix-store --gc --print-dead 2>/dev/null | xargs -r nix-store --query --size 2>/dev/null" }) catch return 0;
+	defer result.deinit(std.heap.smp_allocator);
 	return sum(result.out);
 }
 
@@ -200,7 +183,7 @@ test "dead store sizes add up and stray lines count for nothing" {
 	try std.testing.expectEqual(@as(u64, 0), sum(""));
 }
 
-fn dirSize(io: Io, allocator: Allocator, path: []const u8, depth: usize) u64 {
+fn dirSize(io: Io, path: []const u8, depth: usize) u64 {
 	if (depth > 64) return 0;
 
 	const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch return 0;
@@ -213,9 +196,9 @@ fn dirSize(io: Io, allocator: Allocator, path: []const u8, depth: usize) u64 {
 	var it = dir.iterate();
 	while (it.next(io) catch null) |entry| {
 		if (entry.kind == .sym_link) continue;
-		const child = std.fmt.allocPrint(allocator, "{s}/{s}", .{ path, entry.name }) catch continue;
-		defer allocator.free(child);
-		total += dirSize(io, allocator, child, depth + 1);
+		var buffer: [std.fs.max_path_bytes]u8 = undefined;
+		const child = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ path, entry.name }) catch continue;
+		total += dirSize(io, child, depth + 1);
 	}
 
 	return total;

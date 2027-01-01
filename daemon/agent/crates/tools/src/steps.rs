@@ -214,10 +214,7 @@ mod tests {
         let _one = crate::observe::tests::ONE.lock().await;
         let el = |id: u32, kind: &str, label: &str| Element { id, kind: kind.into(), label: label.into(), at: Rect { x: 0, y: id as i32 * 40, w: 100, h: 30 }, sure: 1.0, changed: false };
         let page = Arc::new(Page { win: format!("0xsteps{name}"), els: Mutex::new(vec![el(1, "field", ""), el(2, "field", ""), el(3, "text", "Notes"), el(4, "btn", save), el(5, "btn", "Next")]), on: Mutex::new(0), new: Mutex::new(false), sent: Mutex::new(vec![]), wipes });
-        let c = answering(&format!("steps{name}"), yes);
-        let mut s = Arc::try_unwrap(c.s).ok().unwrap();
-        s.screen = Some(page.clone()); s.input = Some(page.clone());
-        let cx = Ctx { s: Arc::new(s), ..c };
+        let cx = crate::observe::tests::fork(&answering(&format!("steps{name}"), yes), |s| { s.screen = Some(page.clone()); s.input = Some(page.clone()) });
         let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
         let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": steps})), turn("done", json!({})), turn("say", json!({"text": "Not all of it.", "about": "not_done"}))])));
         let mut hist = vec![];
@@ -274,10 +271,7 @@ mod tests {
             let _one = crate::observe::tests::ONE.lock().await;
             let el = |id: u32, kind: &str| Element { id, kind: kind.into(), label: String::new(), at: Rect { x: 0, y: id as i32 * 40, w: 100, h: 30 }, sure: 1.0, changed: false };
             let page = Arc::new(Page { win: format!("0xproof{p}"), els: Mutex::new(vec![el(1, "field")]), on: Mutex::new(0), new: Mutex::new(false), sent: Mutex::new(vec![]), wipes: false });
-            let c = cx(&format!("proof{p}"));
-            let mut s = Arc::try_unwrap(c.s).ok().unwrap();
-            s.screen = Some(page.clone()); s.input = Some(page);
-            let cx = Ctx { s: Arc::new(s), ..c };
+            let cx = crate::observe::tests::fork(&cx(&format!("proof{p}")), |s| { s.screen = Some(page.clone()); s.input = Some(page.clone()) });
             let turn = |name: &str, args| Turn { calls: vec![Call { id: name.into(), name: name.into(), args }], ..Default::default() };
             let model = Arc::new(agent::Scripted(Mutex::new(vec![turn("steps", json!({"window": "page", "steps": [{"id": 1, "text": "Ana"}], "done": p.split('+').collect::<Vec<_>>()})), turn("say", json!({"text": "asked again", "about": "not_done"}))])));
             Agent::new(model, registry(), "").run(&cx, &mut vec![], "Fill in Ana".into()).await.unwrap().text

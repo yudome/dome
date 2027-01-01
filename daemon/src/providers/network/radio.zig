@@ -125,10 +125,10 @@ pub const Radio = struct {
 
 			const saved = self.savedNames(arena.allocator());
 
-			if (exec.run(self.io, self.allocator, argv[0..argc])) |result| {
+			if (exec.run(self.io, self.allocator, argv[0..argc]) catch null) |result| {
 				defer result.deinit(self.allocator);
 				collect(self.allocator, &next, result.out, saved);
-			} else |_| {}
+			}
 		}
 
 		self.mutex.lockUncancelable(self.io);
@@ -290,11 +290,10 @@ pub const Radio = struct {
 
 	pub fn connect(self: *Radio, ssid: []const u8, password: []const u8) void {
 		const job = self.allocator.create(Job) catch return;
-		job.* = .{ .radio = self, .ssid = &.{}, .password = &.{} };
-		job.ssid = self.allocator.dupe(u8, ssid) catch {
+		job.* = .{ .radio = self, .ssid = self.allocator.dupe(u8, ssid) catch {
 			self.allocator.destroy(job);
 			return;
-		};
+		}, .password = &.{} };
 		job.password = self.allocator.dupe(u8, password) catch {
 			release(job);
 			return;
@@ -335,15 +334,6 @@ pub const Radio = struct {
 		freeNetworks(self.allocator, &self.networks);
 		self.networks = next;
 		self.mutex.unlock(self.io);
-	}
-
-	pub fn hasWifi(self: *Radio) bool {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-		for (self.adapters.items) |entry| {
-			if (std.mem.eql(u8, entry.kind, "wifi")) return true;
-		}
-		return false;
 	}
 
 	/// Copies the panel's view into `arena`; `iface` is the routed interface, marked active.

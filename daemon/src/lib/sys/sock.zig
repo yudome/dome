@@ -46,6 +46,24 @@ fn acceptFd(fd: i32) !i32 {
 	return client;
 }
 
+fn streamSocket(domain: u32) !i32 {
+	const result = linux.socket(domain, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+	if (failed(result)) return error.SocketFailed;
+	return @intCast(result);
+}
+
+fn bindListen(fd: i32, address: *const anyopaque, len: usize) !void {
+	if (failed(linux.bind(fd, @ptrCast(@alignCast(address)), @intCast(len)))) return error.BindFailed;
+	if (failed(linux.listen(fd, 128))) return error.ListenFailed;
+}
+
+fn connectSocket(domain: u32, address: *const anyopaque, len: usize, buffer: []u8) !Connection {
+	const fd = try streamSocket(domain);
+	errdefer _ = linux.close(fd);
+	if (failed(linux.connect(fd, address, @intCast(len)))) return error.ConnectFailed;
+	return .{ .fd = fd, .buffer = buffer };
+}
+
 /// One daemon per runtime dir. The kernel drops the lock when the process dies, so a crash
 /// leaves no file to clean up and a restart is never blocked by its own corpse.
 pub const Lock = struct {
@@ -80,10 +98,7 @@ pub const Server = struct {
 	path: []const u8,
 
 	pub fn init(path: []const u8) !Server {
-		const result = linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-		if (failed(result)) return error.SocketFailed;
-
-		const fd: i32 = @intCast(result);
+		const fd = try streamSocket(linux.AF.UNIX);
 		errdefer _ = linux.close(fd);
 
 		const address = try unixAddress(path);
@@ -91,9 +106,7 @@ pub const Server = struct {
 		defer std.heap.smp_allocator.free(terminated);
 		_ = linux.unlink(terminated);
 
-		if (failed(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.un)))) return error.BindFailed;
-		if (failed(linux.listen(fd, 128))) return error.ListenFailed;
-
+		try bindListen(fd, &address, @sizeOf(linux.sockaddr.un));
 		return .{ .fd = fd, .path = path };
 	}
 
@@ -120,15 +133,11 @@ pub const VsockServer = struct {
 	fd: i32,
 
 	pub fn init(port: u32) !VsockServer {
-		const result = linux.socket(linux.AF.VSOCK, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-		if (failed(result)) return error.SocketFailed;
-
-		const fd: i32 = @intCast(result);
+		const fd = try streamSocket(linux.AF.VSOCK);
+		errdefer _ = linux.close(fd);
 		var address: linux.sockaddr.vm = .{ .port = port, .cid = VMADDR_CID_ANY, .flags = 0 };
 
-		if (failed(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.vm)))) return error.BindFailed;
-		if (failed(linux.listen(fd, 128))) return error.ListenFailed;
-
+		try bindListen(fd, &address, @sizeOf(linux.sockaddr.vm));
 		return .{ .fd = fd };
 	}
 
@@ -142,16 +151,8 @@ pub const VsockServer = struct {
 };
 
 pub fn connectVsock(cid: u32, port: u32, buffer: []u8) !Connection {
-	const result = linux.socket(linux.AF.VSOCK, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-	if (failed(result)) return error.SocketFailed;
-
-	const fd: i32 = @intCast(result);
-	errdefer _ = linux.close(fd);
 	var address: linux.sockaddr.vm = .{ .port = port, .cid = cid, .flags = 0 };
-
-	if (failed(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.vm)))) return error.ConnectFailed;
-
-	return .{ .fd = fd, .buffer = buffer };
+	return connectSocket(linux.AF.VSOCK, &address, @sizeOf(linux.sockaddr.vm), buffer);
 }
 
 pub const Connection = struct {
@@ -161,16 +162,8 @@ pub const Connection = struct {
 	length: usize = 0,
 
 	pub fn connect(path: []const u8, buffer: []u8) !Connection {
-		const result = linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-		if (failed(result)) return error.SocketFailed;
-
-		const fd: i32 = @intCast(result);
-		errdefer _ = linux.close(fd);
-
 		const address = try unixAddress(path);
-		if (failed(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.un)))) return error.ConnectFailed;
-
-		return .{ .fd = fd, .buffer = buffer };
+		return connectSocket(linux.AF.UNIX, &address, @sizeOf(linux.sockaddr.un), buffer);
 	}
 
 	pub fn close(self: Connection) void {

@@ -52,6 +52,14 @@ fn inPool(pool: []const u8, off: u32, len: u32) bool {
 	return start <= pool.len and size <= pool.len - start;
 }
 
+fn poolSlice(pool: []const u8, bytes: []const u8, at: usize) ![]const u8 {
+	const off = readU32(bytes, at);
+	const len = readU32(bytes, at + 4);
+	if (!inPool(pool, off, len)) return error.BadIndex;
+
+	return pool[off..][0..len];
+}
+
 pub fn loadIndexFile(io: Io, allocator: Allocator) !*Index {
 	const path = try indexPath(io, allocator);
 	defer allocator.free(path);
@@ -132,27 +140,18 @@ pub fn parseIndex(allocator: Allocator, data: []u8) !*Index {
 
 	for (entries, 0..) |*entry, at| {
 		const pos = ids_end + at * index_entry;
+		const text = try poolSlice(index.pool, data, pos + 1);
+		const name = try poolSlice(index.pool, data, pos + 9);
+		const lower = try poolSlice(index.pool, data, pos + 17);
 		const id_start = readU32(data, pos + 25);
 		const id_len = std.mem.readInt(u16, data[pos + 29 ..][0..2], .little);
-		const id_end = @as(usize, id_start) + id_len;
-
-		const text_off = readU32(data, pos + 1);
-		const text_len = readU32(data, pos + 5);
-		const name_off = readU32(data, pos + 9);
-		const name_len = readU32(data, pos + 13);
-		const lower_off = readU32(data, pos + 17);
-		const lower_len = readU32(data, pos + 21);
-
-		if (!inPool(index.pool, text_off, text_len) or
-			!inPool(index.pool, name_off, name_len) or
-			!inPool(index.pool, lower_off, lower_len) or
-			id_end > ids.len) return error.BadIndex;
+		if (@as(usize, id_start) + id_len > ids.len) return error.BadIndex;
 
 		entry.* = .{
 			.kind = data[pos],
-			.text = index.pool[text_off..][0..text_len],
-			.name = index.pool[name_off..][0..name_len],
-			.name_lower = index.pool[lower_off..][0..lower_len],
+			.text = text,
+			.name = name,
+			.name_lower = lower,
 			.id_start = id_start,
 			.id_count = id_len,
 		};

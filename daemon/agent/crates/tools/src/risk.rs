@@ -89,15 +89,16 @@ fn presses(keys: &[String]) -> bool { keys.split_last().is_some_and(|(k, held)| 
 
 fn deletes(last: &str) -> bool { matches!(last, "delete" | "del") }
 
-pub fn guarded(combo: &str) -> bool {
-    let keys = parts(combo);
+fn guard(keys: &[String]) -> bool {
     let last = keys.last().map(String::as_str).unwrap_or("");
-    deletes(last) || enters(&keys) || presses(&keys) || last == "d" && ctrl(&keys)
+    deletes(last) || enters(keys) || presses(keys) || last == "d" && ctrl(keys)
 }
 
+pub fn guarded(combo: &str) -> bool { guard(&parts(combo)) }
+
 pub async fn key(cx: &Ctx, w: &str, combo: &str) -> Result<()> {
-    if !guarded(combo) { return Ok(()) }
     let keys = parts(combo);
+    if !guard(&keys) { return Ok(()) }
     let last = keys.last().map(String::as_str).unwrap_or("");
     let enter = enters(&keys);
     let v = observe::now(cx, w).await?;
@@ -142,10 +143,8 @@ mod tests {
     async fn every_line_run_in_a_terminal_asks_and_space_only_near_a_risky_button() {
         let _one = observe::tests::ONE.lock().await;
         for (class, label, free, asks) in [("foot", "Delete", ["space", "ctrl+c", "j"], ["Return", "ctrl+j", "Ctrl+m"]), ("app", "Delete", ["ctrl+space", "ctrl+d", "m"], ["space", "shift+space", "Return+shift"]), ("app", "Open", ["space", "Return", "ctrl+j"], ["Delete", "shift+Delete", "del"])] {
-            let cx = crate::testing::answering("shows", false);
-            let mut s = std::sync::Arc::try_unwrap(cx.s).ok().unwrap();
-            s.screen = Some(std::sync::Arc::new(Shows(class, label)));
-            let (cx, w) = (Ctx { s: std::sync::Arc::new(s), cwd: cx.cwd, from: cx.from, since: cx.since, task: cx.task, private: false, log: cx.log }, format!("0x{class}{label}"));
+            let cx = crate::observe::tests::fork(&crate::testing::answering("shows", false), |s| s.screen = Some(std::sync::Arc::new(Shows(class, label))));
+            let w = format!("0x{class}{label}");
             for k in free { assert!(key(&cx, &w, k).await.is_ok(), "{k} in {class} with {label}") }
             for k in asks { assert!(key(&cx, &w, k).await.is_err(), "{k} in {class} with {label}") }
             if class != "foot" { continue }

@@ -82,9 +82,6 @@ pub const Client = struct {
 	}
 
 	fn send(self: *Client, allocator: Allocator, uri: std.Uri, connection: ?*std.http.Client.Connection, auth: ?[]const u8, extra: []const std.http.Header) !Reply {
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		errdefer out.deinit();
-
 		var request = try self.http.request(.GET, uri, .{
 			.headers = requestHeaders(self.user_agent, auth),
 			.extra_headers = extra,
@@ -98,13 +95,12 @@ pub const Client = struct {
 		var redirect_buffer: [8192]u8 = undefined;
 		var response = try request.receiveHead(&redirect_buffer);
 
-		const reader = response.reader(&.{});
-		_ = reader.streamRemaining(&out.writer) catch |err| switch (err) {
+		const body = response.reader(&.{}).allocRemaining(allocator, .unlimited) catch |err| switch (err) {
 			error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
 			else => |e| return e,
 		};
 
-		return .{ .status = response.head.status, .body = try out.toOwnedSlice() };
+		return .{ .status = response.head.status, .body = body };
 	}
 
 	pub fn getJson(self: *Client, allocator: Allocator, url: []const u8, auth: ?[]const u8, extra: []const std.http.Header) !std.json.Parsed(std.json.Value) {

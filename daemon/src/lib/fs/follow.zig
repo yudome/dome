@@ -63,19 +63,13 @@ pub const Access = struct {
 	}
 };
 
-fn initFan(flags: linux.fanotify.InitFlags) !i32 {
-	const fd = linux.fanotify_init(flags, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
-	if (linux.errno(fd) != .SUCCESS) return error.FanotifyUnavailable;
-	return @intCast(fd);
-}
-
 fn fdPath(fd: i32, buf: *[32]u8) ?[:0]const u8 {
 	return std.fmt.bufPrintSentinel(buf, "/proc/self/fd/{d}", .{fd}, 0) catch null;
 }
 
 pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const []const u8, mounts: []const []const u8) !void {
 	const base_flags: linux.fanotify.InitFlags = .{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF };
-	var fan = try initFan(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF, .REPORT_DIR_FID = true, .REPORT_NAME = true });
+	var fan = try fanotify.initFan(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF, .REPORT_DIR_FID = true, .REPORT_NAME = true });
 	defer _ = linux.close(fan);
 
 	var mount_fds: [16]i32 = undefined;
@@ -86,7 +80,7 @@ pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const [
 	var partial = false;
 	if (marked == 0) {
 		_ = linux.close(fan);
-		fan = try initFan(base_flags);
+		fan = try fanotify.initFan(base_flags);
 		marked = markMounts(fan, .{ .CLOSE_WRITE = true }, mounts, &mount_fds);
 		if (marked == 0) return error.MarkFailed;
 		partial = true;
@@ -324,9 +318,8 @@ test "access follows the permission bits of every folder on the path" {
 
 test "serve reports the folder a new file appears in" {
 	if (linux.geteuid() != 0) return error.SkipZigTest;
-	const probe = linux.fanotify_init(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF }, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
-	if (linux.errno(probe) != .SUCCESS) return error.SkipZigTest;
-	_ = linux.close(@intCast(probe));
+	const probe = fanotify.initFan(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF }) catch return error.SkipZigTest;
+	_ = linux.close(probe);
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
 	var tmp = std.testing.tmpDir(.{});

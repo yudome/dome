@@ -3,6 +3,7 @@ const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const hyprx = @import("hyprx.zig");
 const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
@@ -179,18 +180,7 @@ pub const Workspaces = struct {
 	}
 
 	fn focusThread(self: *Workspaces, id: i64) void {
-		var buffer: [96]u8 = undefined;
-
-		if (hypr.usingLua(self.io, self.allocator)) {
-			const script = std.fmt.bufPrint(&buffer, "hl.dispatch(hl.dsp.focus({{ workspace = {d} }}))", .{id}) catch return;
-			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-			result.deinit(self.allocator);
-			return;
-		}
-
-		const command = std.fmt.bufPrint(&buffer, "dispatch workspace {d}", .{id}) catch return;
-		const answer = hypr.request(self.io, self.allocator, command) catch return;
-		self.allocator.free(answer);
+		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = {d} }}))", .{id}, "dispatch workspace {d}", .{id}) catch return;
 	}
 
 	/// Focuses a workspace by its name, which may carry a slot version; any name hidden from the bar works too.
@@ -208,19 +198,8 @@ pub const Workspaces = struct {
 
 	fn showThread(self: *Workspaces, name: []u8) void {
 		defer self.allocator.free(name);
-		var buffer: [128]u8 = undefined;
-
-		if (hypr.usingLua(self.io, self.allocator)) {
-			const script = std.fmt.bufPrint(&buffer, "hl.dispatch(hl.dsp.focus({{ workspace = \"{s}\" }}))", .{name}) catch return;
-			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-			result.deinit(self.allocator);
-			return;
-		}
-
-		const numeric = if (std.fmt.parseInt(i64, name, 10)) |_| true else |_| false;
-		const command = std.fmt.bufPrint(&buffer, "dispatch workspace {s}{s}", .{ if (numeric) "" else "name:", name }) catch return;
-		const answer = hypr.request(self.io, self.allocator, command) catch return;
-		self.allocator.free(answer);
+		const prefix: []const u8 = if (std.fmt.parseInt(i64, name, 10)) |_| "" else |_| "name:";
+		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = \"{s}\" }}))", .{name}, "dispatch workspace {s}{s}", .{ prefix, name }) catch return;
 	}
 
 	fn seed(self: *Workspaces) void {
@@ -239,9 +218,8 @@ pub const Workspaces = struct {
 			if (json.flag(entry, "hasfullscreen")) break;
 		} else return &.{};
 
-		const body = hypr.request(self.io, arena, "j/monitors") catch return &.{};
-		const monitors = json.parse(arena, body) catch return &.{};
-		return covered(arena, all, json.list(monitors.value)) catch &.{};
+		const monitors = hyprx.query(self.io, arena, "j/monitors") catch return &.{};
+		return covered(arena, all, json.list(monitors)) catch &.{};
 	}
 
 	pub fn refresh(self: *Workspaces) void {
@@ -250,20 +228,17 @@ pub const Workspaces = struct {
 
 		const allocator = arena.allocator();
 
-		const all = hypr.request(self.io, allocator, "j/workspaces") catch return;
-		const active = hypr.request(self.io, allocator, "j/activeworkspace") catch return;
+		const all = hyprx.query(self.io, allocator, "j/workspaces") catch return;
+		const active = hyprx.query(self.io, allocator, "j/activeworkspace") catch return;
 
-		const all_json = json.parse(allocator, all) catch return;
-		const active_json = json.parse(allocator, active) catch return;
-
-		const hidden = self.coveredMonitors(allocator, json.list(all_json.value));
+		const hidden = self.coveredMonitors(allocator, json.list(all));
 
 		var ids: std.ArrayListUnmanaged(i64) = .empty;
 		for (persistent) |id| ids.append(allocator, id) catch return;
 
 		self.mutex.lockUncancelable(self.io);
 
-		for (json.list(all_json.value)) |entry| {
+		for (json.list(all)) |entry| {
 			const id = json.integer(json.field(entry, "id"));
 			if (id > 0) ids.append(allocator, id) catch {};
 
@@ -274,8 +249,8 @@ pub const Workspaces = struct {
 			}
 		}
 
-		const name = json.textAt(active_json.value, "name");
-		const active_id = json.integer(json.field(active_json.value, "id"));
+		const name = json.textAt(active, "name");
+		const active_id = json.integer(json.field(active, "id"));
 		const place = slotOf(name);
 		const slot = if (place) |found| found.slot else active_id;
 		const version = if (place) |found| found.version else 1;
@@ -433,16 +408,9 @@ test "a monitor is covered while its shown workspace has a fullscreen window" {
 	try std.testing.expect(changes("fullscreen>>1").workspaces and changes("workspacev2>>1,1").workspaces and !changes("openwindow>>1").workspaces);
 }
 
-const Place = struct { slot: i64, version: i64 };
-
-fn slotOf(name: []const u8) ?Place {
-	if (name.len < 4 or name[0] != 'v') return null;
-
-	const dot = std.mem.indexOfScalar(u8, name, '.') orelse return null;
-	const slot = std.fmt.parseInt(i64, name[1..dot], 10) catch return null;
-	const version = std.fmt.parseInt(i64, name[dot + 1 ..], 10) catch return null;
-
-	return .{ .slot = slot, .version = version };
+fn slotOf(name: []const u8) ?hyprx.Slot {
+	if (name.len < 4 or name[0] != 'v' or std.mem.indexOfScalar(u8, name, '.') == null) return null;
+	return hyprx.workspaceSlot(name);
 }
 
 test "versioned workspace names carry a slot and a version" {

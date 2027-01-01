@@ -40,35 +40,14 @@ pub const Config = struct {
 		const dir = paths.settingsDir(io, allocator);
 		defer allocator.free(dir);
 
-		const body = Config.readDir(io, allocator, dir) catch "";
-		defer if (body.len > 0) allocator.free(body);
-
+		const body = Config.readDir(io, allocator, dir) catch return parse(allocator, "");
+		defer allocator.free(body);
 		return parse(allocator, body);
 	}
-
 
 	pub fn files(io: Io, allocator: Allocator, dir: []const u8) ![]File {
 		var opened = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return &.{};
 		defer opened.close(io);
-
-		var names: std.ArrayList([]u8) = .empty;
-		defer {
-			for (names.items) |name| allocator.free(name);
-			names.deinit(allocator);
-		}
-
-		var iterator = opened.iterate();
-		while (iterator.next(io) catch null) |entry| {
-			if (entry.kind != .file) continue;
-			if (!std.mem.endsWith(u8, entry.name, ".toml")) continue;
-			try names.append(allocator, try allocator.dupe(u8, entry.name));
-		}
-
-		std.mem.sort([]u8, names.items, {}, struct {
-			fn less(_: void, a: []u8, b: []u8) bool {
-				return std.mem.lessThan(u8, a, b);
-			}
-		}.less);
 
 		var out: std.ArrayList(File) = .empty;
 		errdefer {
@@ -79,13 +58,22 @@ pub const Config = struct {
 			out.deinit(allocator);
 		}
 
-		for (names.items) |name| {
-			const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, name });
-			defer allocator.free(path);
-			const body = proc.readFile(io, allocator, path) catch continue;
-			try out.append(allocator, .{ .name = try allocator.dupe(u8, name[0 .. name.len - ".toml".len]), .body = body });
+		var iterator = opened.iterate();
+		while (iterator.next(io) catch null) |entry| {
+			if (entry.kind != .file) continue;
+			if (!std.mem.endsWith(u8, entry.name, ".toml")) continue;
+			const body = opened.readFileAlloc(io, entry.name, allocator, .limited(proc.max_file)) catch continue;
+			errdefer allocator.free(body);
+			const name = try allocator.dupe(u8, entry.name[0 .. entry.name.len - ".toml".len]);
+			errdefer allocator.free(name);
+			try out.append(allocator, .{ .name = name, .body = body });
 		}
 
+		std.mem.sort(File, out.items, {}, struct {
+			fn less(_: void, a: File, b: File) bool {
+				return std.mem.lessThan(u8, a.name, b.name);
+			}
+		}.less);
 		return out.toOwnedSlice(allocator);
 	}
 
@@ -380,20 +368,14 @@ const Parser = struct {
 				continue;
 			}
 
-			const name = try self.key();
-			self.skipInline();
-
-			if (self.pos >= self.text.len or self.text[self.pos] != '=') return error.InvalidToml;
-			self.pos += 1;
-
-			const parsed = try self.value();
+			const parsed = try self.pair();
 
 			for (current.entries.items) |*entry| {
-				if (!std.mem.eql(u8, entry.key, name)) continue;
-				entry.value = parsed;
+				if (!std.mem.eql(u8, entry.key, parsed.key)) continue;
+				entry.value = parsed.value;
 				break;
 			} else {
-				try current.entries.append(self.arena, .{ .key = name, .value = parsed });
+				try current.entries.append(self.arena, parsed);
 			}
 		}
 
@@ -433,6 +415,16 @@ const Parser = struct {
 		try parent.entries.append(self.arena, .{ .key = name, .value = .{ .table = inner } });
 
 		return inner;
+	}
+
+	fn pair(self: *Parser) Error!Entry {
+		const name = try self.key();
+		self.skipInline();
+
+		if (self.pos >= self.text.len or self.text[self.pos] != '=') return error.InvalidToml;
+		self.pos += 1;
+
+		return .{ .key = name, .value = try self.value() };
 	}
 
 	fn key(self: *Parser) Error![]const u8 {
@@ -506,13 +498,7 @@ const Parser = struct {
 				break;
 			}
 
-			const name = try self.key();
-			self.skipInline();
-
-			if (self.pos >= self.text.len or self.text[self.pos] != '=') return error.InvalidToml;
-			self.pos += 1;
-
-			try inner.entries.append(self.arena, .{ .key = name, .value = try self.value() });
+			try inner.entries.append(self.arena, try self.pair());
 
 			self.skip();
 			if (self.pos < self.text.len and self.text[self.pos] == ',') {

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "glwin.h"
 #include "wl.h"
+#include "util.h"
 
 #include <math.h>
 #include <poll.h>
@@ -408,15 +409,15 @@ int glw_open(glw_display *g, const glw_listener *listener, char *err, int errlen
 	memset(g, 0, sizeof *g);
 	if (listener) g->listener = *listener;
 	g->dpy = wl_connect_any();
-	if (!g->dpy) return wl_fail(err, errlen, "no Wayland display");
+	if (!g->dpy) return fail(err, errlen, "no Wayland display");
 	g->reg = wl_display_get_registry(g->dpy);
-	if (!g->reg) return wl_fail(err, errlen, "no registry");
+	if (!g->reg) return fail(err, errlen, "no registry");
 	wl_registry_add_listener(g->reg, &registry_listener, g);
-	if (wl_roundtrip(g->dpy, 5000) < 0 || wl_roundtrip(g->dpy, 5000) < 0) return wl_fail(err, errlen, "compositor did not answer");
-	if (!g->comp) return wl_fail(err, errlen, "no compositor");
-	if (gl_up(g) != 0) return wl_fail(err, errlen, "no GLES context");
+	if (wl_roundtrip(g->dpy, 5000) < 0 || wl_roundtrip(g->dpy, 5000) < 0) return fail(err, errlen, "compositor did not answer");
+	if (!g->comp) return fail(err, errlen, "no compositor");
+	if (gl_up(g) != 0) return fail(err, errlen, "no GLES context");
 	g->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	if (!g->xkb) return wl_fail(err, errlen, "no xkb context");
+	if (!g->xkb) return fail(err, errlen, "no xkb context");
 	return 0;
 }
 

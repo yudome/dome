@@ -24,10 +24,8 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 
 	for (list, 0..) |pkg, index| {
 		if (index > 0) try w.writeAll(",");
-		try w.writeAll("{\"name\":");
-		try json.encodeText(w, pkg.name);
-		try w.writeAll(",\"version\":\"\",\"size\":0,\"repo\":");
-		try json.encodeText(w, pkg.repo);
+		try fsd.field(w, "{\"name\":", pkg.name);
+		try fsd.field(w, ",\"version\":\"\",\"size\":0,\"repo\":", pkg.repo);
 		try w.writeAll("}");
 	}
 
@@ -35,14 +33,11 @@ pub fn render(io: Io, allocator: Allocator) ![]u8 {
 	const flat = flatpak(io, inner) catch &.{};
 	for (flat, 0..) |app, index| {
 		if (index > 0) try w.writeAll(",");
-		try w.writeAll("{\"name\":");
-		try json.encodeText(w, app.name);
-		try w.writeAll(",\"version\":");
-		try json.encodeText(w, app.version);
+		try fsd.field(w, "{\"name\":", app.name);
+		try fsd.field(w, ",\"version\":", app.version);
 		try w.print(",\"size\":{d},\"origin\":", .{app.size});
 		try json.encodeText(w, app.origin);
-		try w.writeAll(",\"installation\":");
-		try json.encodeText(w, app.installation);
+		try fsd.field(w, ",\"installation\":", app.installation);
 		try w.writeAll("}");
 	}
 	try w.writeAll("]}");
@@ -132,14 +127,13 @@ fn parseSize(text: []const u8) u64 {
 	return @intFromFloat(@max(0, value * multiplier));
 }
 
-pub fn uninstall(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8 {
-	const names = json.listAt(args, "names");
+pub fn uninstall(io: Io, allocator: Allocator, names: []const json.Value, confirm: bool, helper: bool) ![]u8 {
 	if (names.len == 0) return error.Empty;
 
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	const w = &out.writer;
 
-	if (!json.flag(args, "confirm")) {
+	if (!confirm) {
 		const installed_flatpak = flatpak(io, allocator) catch &.{};
 
 		var space: u64 = 0;
@@ -186,10 +180,8 @@ pub fn uninstall(io: Io, allocator: Allocator, args: json.Value, helper: bool) !
 
 	var results: std.ArrayList(u8) = .empty;
 	if (user_flatpak.items.len > 0) {
-		var argv: std.ArrayList([]const u8) = .empty;
-		try argv.appendSlice(allocator, &.{ "flatpak", "uninstall", "--user", "--noninteractive", "--assume-yes" });
-		try argv.appendSlice(allocator, user_flatpak.items);
-		const result = exec.run(io, allocator, argv.items) catch null;
+		const argv = try std.mem.concat(allocator, []const u8, &.{ &.{ "flatpak", "uninstall", "--user", "--noninteractive", "--assume-yes" }, user_flatpak.items });
+		const result = exec.run(io, allocator, argv) catch null;
 		if (result) |value| {
 			defer value.deinit(allocator);
 			try results.appendSlice(allocator, value.out);

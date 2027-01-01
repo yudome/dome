@@ -38,23 +38,18 @@ fn bandRows(band: u32, scale120: u32, height: u32) u32 {
 	return @intCast(@min((@as(u64, band) * scale120 + 119) / 120, height));
 }
 
-const Picture = extern struct { px: ?[*]u8, w: c_int, h: c_int };
-
-extern fn wr_decode(path: [*:0]const u8, want_w: c_int, want_h: c_int, out: *Picture) c_int;
-extern fn wr_decode_at(path: [*:0]const u8, seconds: f64, out: *Picture) c_int;
-extern fn wr_cover_scale(img: *const Picture, w: c_int, h: c_int, dst: [*]u8) c_int;
-extern fn wr_image_free(img: *Picture) void;
+extern fn wr_decode_at(path: [*:0]const u8, seconds: f64, out: *image.Raw) c_int;
 
 pub fn barLuma(allocator: std.mem.Allocator, path: [*:0]const u8, seconds: f64, w: u32, h: u32, band: u32, scale120: u32) ?f64 {
 	const rows = bandRows(band, scale120, h);
 	if (rows == 0 or w == 0) return null;
-	var picture: Picture = .{ .px = null, .w = 0, .h = 0 };
-	const read = if (isVideo(path)) wr_decode_at(path, seconds, &picture) else wr_decode(path, @intCast(w), @intCast(h), &picture);
-	defer wr_image_free(&picture);
+	var picture: image.Raw = .{};
+	const read = if (isVideo(path)) wr_decode_at(path, seconds, &picture) else image.wr_decode(path, @intCast(w), @intCast(h), &picture);
+	defer image.wr_image_free(&picture);
 	if (read != 0) return null;
 	const covered = allocator.alloc(u8, @as(usize, w) * h * 4) catch return null;
 	defer allocator.free(covered);
-	if (wr_cover_scale(&picture, @intCast(w), @intCast(h), covered.ptr) != 0) return null;
+	if (image.wr_cover_scale(&picture, @intCast(w), @intCast(h), covered.ptr) != 0) return null;
 	return lumaOf(covered, w, rows);
 }
 

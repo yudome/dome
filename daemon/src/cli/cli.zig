@@ -155,35 +155,36 @@ pub fn doctor(io: Io, _: []const []const u8) !void {
 		std.process.exit(2);
 	};
 	const value = parsed.value;
+	const opencode = json.field(value, "opencode");
+	const checks = [_]struct { name: []const u8, up: ?bool }{
+		.{ .name = "codex", .up = if (json.field(value, "codex")) |p| json.flag(p, "signedIn") else null },
+		.{ .name = "weather", .up = if (json.field(value, "weather")) |p| json.integer(json.field(p, "fetched")) > 0 else null },
+		.{ .name = "github", .up = if (json.field(value, "github")) |p| json.textAt(p, "login").len > 0 else null },
+		.{ .name = "cursor", .up = if (json.field(value, "cursor")) |p| json.flag(p, "valid") else null },
+	};
 
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	const w = &out.writer;
-	try w.writeAll("{");
-	if (json.field(value, "opencode")) |provider| {
-		try w.print("\"opencode\":{{\"up\":{},\"state\":", .{json.flag(provider, "connected")});
-		try std.json.Stringify.encodeJsonString(json.textAt(provider, "state"), .{}, w);
+	try w.writeAll("{\"opencode\":");
+	if (opencode) |provider| {
+		try w.print("{{\"up\":{},\"state\":", .{json.flag(provider, "connected")});
+		try json.encodeText(w, json.textAt(provider, "state"));
 		try w.writeAll(",\"error\":");
-		try std.json.Stringify.encodeJsonString(json.textAt(provider, "usageError"), .{}, w);
+		try json.encodeText(w, json.textAt(provider, "usageError"));
 		try w.writeAll("}");
-	} else try w.writeAll("\"opencode\":null");
-	if (json.field(value, "codex")) |provider| try w.print(",\"codex\":{}", .{json.flag(provider, "signedIn")});
-	if (json.field(value, "weather")) |provider| try w.print(",\"weather\":{}", .{json.integer(json.field(provider, "fetched")) > 0});
-	if (json.field(value, "github")) |provider| try w.print(",\"github\":{}", .{json.textAt(provider, "login").len > 0});
-	if (json.field(value, "cursor")) |provider| try w.print(",\"cursor\":{}", .{json.flag(provider, "valid")});
+	} else try w.writeAll("null");
+	for (checks) |check| if (check.up) |up| try w.print(",\"{s}\":{}", .{ check.name, up });
 	try w.writeAll("}");
 
 	if (json_out) return printResult(io, out.written());
 
 	var text: std.Io.Writer.Allocating = .init(allocator);
 	const t = &text.writer;
-	if (json.field(value, "opencode")) |provider| {
+	if (opencode) |provider| {
 		const usage = json.textAt(provider, "usageError");
 		try t.print("opencode  {s}  {s}{s}{s}\n", .{ if (json.flag(provider, "connected")) "up  " else "down", json.textAt(provider, "state"), if (usage.len > 0) "  " else "", usage });
 	} else try t.writeAll("opencode  missing\n");
-	if (json.field(value, "codex")) |provider| try t.print("codex     {s}\n", .{if (json.flag(provider, "signedIn")) "up" else "down"});
-	if (json.field(value, "weather")) |provider| try t.print("weather   {s}\n", .{if (json.integer(json.field(provider, "fetched")) > 0) "up" else "down"});
-	if (json.field(value, "github")) |provider| try t.print("github    {s}\n", .{if (json.textAt(provider, "login").len > 0) "up" else "down"});
-	if (json.field(value, "cursor")) |provider| try t.print("cursor    {s}\n", .{if (json.flag(provider, "valid")) "up" else "down"});
+	for (checks) |check| if (check.up) |up| try t.print("{s:<10}{s}\n", .{ check.name, if (up) "up" else "down" });
 	printResult(io, std.mem.trimEnd(u8, text.written(), "\n"));
 }
 

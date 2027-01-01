@@ -48,7 +48,7 @@ pub fn clients(io: Io, arena: Allocator) ![]const json.Value {
 pub fn locked(io: Io, allocator: Allocator) bool {
 	const body = request(io, allocator, "j/locked") catch return false;
 	defer allocator.free(body);
-	return std.mem.indexOf(u8, body, "\"locked\": true") != null;
+	return std.mem.find(u8, body, "\"locked\": true") != null;
 }
 
 pub fn findSignature(io: Io, allocator: Allocator) ![]const u8 {

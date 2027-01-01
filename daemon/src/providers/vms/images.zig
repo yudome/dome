@@ -10,12 +10,8 @@ pub fn overlayFrom(io: Io, allocator: Allocator, name: []const u8, tag: []const 
 	const repo = proc.repo(io, allocator);
 	const script = try std.fs.path.join(allocator, &.{ repo, "vm", "images" });
 
-	var argv: std.ArrayListUnmanaged([]const u8) = .empty;
-	defer argv.deinit(allocator);
-	try argv.appendSlice(allocator, &.{ "bash", script, "overlay", name });
-	if (tag.len > 0) try argv.append(allocator, tag);
-
-	const result = try exec.runWith(io, allocator, argv.items, .{ .limit = 1024 * 1024 });
+	const argv: []const []const u8 = if (tag.len > 0) &.{ "bash", script, "overlay", name, tag } else &.{ "bash", script, "overlay", name };
+	const result = try exec.runWith(io, allocator, argv, .{ .limit = 1024 * 1024 });
 	defer result.deinit(allocator);
 
 	if (result.code != 0) return error.ImageFailed;

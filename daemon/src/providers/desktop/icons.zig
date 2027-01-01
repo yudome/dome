@@ -329,58 +329,17 @@ pub const Icons = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		if (self.names.getPtr(cleaned)) |value| {
-			if (std.mem.eql(u8, value.*, icon)) return;
-			setStr(self.allocator, value, icon) catch return;
-			self.cache.clear(self.allocator);
-			return;
-		}
-
-		const key_copy = self.allocator.dupe(u8, cleaned) catch return;
-		const value_copy = self.allocator.dupe(u8, icon) catch {
-			self.allocator.free(key_copy);
-			return;
-		};
-		self.cache.clear(self.allocator);
-		self.names.put(self.allocator, key_copy, value_copy) catch {
-			self.allocator.free(key_copy);
-			self.allocator.free(value_copy);
-		};
+		if (setMap(self.allocator, &self.names, cleaned, icon)) self.cache.clear(self.allocator);
 	}
 
 	fn store(self: *Icons, key: []const u8, value: []const u8) void {
-		self.mutex.lockUncancelable(self.io);
-
-		const entry = self.asked.getEntry(key);
 		var changed = false;
-
-		if (entry) |found| {
-			if (!std.mem.eql(u8, found.value_ptr.*, value)) {
-				self.allocator.free(found.value_ptr.*);
-				found.value_ptr.* = self.allocator.dupe(u8, value) catch "";
-				changed = true;
-			}
-		} else {
-			const key_copy = self.allocator.dupe(u8, key) catch {
-				self.mutex.unlock(self.io);
-				return;
-			};
-			const value_copy = self.allocator.dupe(u8, value) catch {
-				self.allocator.free(key_copy);
-				self.mutex.unlock(self.io);
-				return;
-			};
-
-			self.asked.put(self.allocator, key_copy, value_copy) catch {
-				self.allocator.free(key_copy);
-				self.allocator.free(value_copy);
-			};
-
-			changed = true;
+		{
+			self.mutex.lockUncancelable(self.io);
+			defer self.mutex.unlock(self.io);
+			changed = setMap(self.allocator, &self.asked, key, value);
+			if (changed) self.cache.clear(self.allocator);
 		}
-
-		if (changed) self.cache.clear(self.allocator);
-		self.mutex.unlock(self.io);
 
 		if (changed) self.hub.publish();
 	}
@@ -402,6 +361,26 @@ pub const Icons = struct {
 		try writer.writeAll("}}");
 	}
 };
+
+fn setMap(allocator: Allocator, map: *std.StringHashMapUnmanaged([]u8), key: []const u8, value: []const u8) bool {
+	if (map.getPtr(key)) |found| {
+		if (std.mem.eql(u8, found.*, value)) return false;
+		setStr(allocator, found, value) catch return false;
+		return true;
+	}
+
+	const key_copy = allocator.dupe(u8, key) catch return false;
+	const value_copy = allocator.dupe(u8, value) catch {
+		allocator.free(key_copy);
+		return false;
+	};
+	map.put(allocator, key_copy, value_copy) catch {
+		allocator.free(key_copy);
+		allocator.free(value_copy);
+		return false;
+	};
+	return true;
+}
 
 fn writeMap(writer: *Writer, map: *const std.StringHashMapUnmanaged([]u8)) !void {
 	var it = map.iterator();
@@ -455,6 +434,15 @@ test "names are trimmed and lose their desktop suffix" {
 	try std.testing.expectEqualStrings("", cleanName(" \n\t "));
 }
 
+fn freeTestMap(allocator: Allocator, map: *std.StringHashMapUnmanaged([]u8)) void {
+	var it = map.iterator();
+	while (it.next()) |entry| {
+		allocator.free(entry.key_ptr.*);
+		allocator.free(entry.value_ptr.*);
+	}
+	map.deinit(allocator);
+}
+
 test "every app entry is resolved before the map is ever asked" {
 	const io = std.Io.Threaded.global_single_threaded.io();
 	const allocator = std.testing.allocator;
@@ -465,29 +453,12 @@ test "every app entry is resolved before the map is ever asked" {
 
 	resolver.scanned_at = 1;
 	try resolver.files.put(allocator, try allocator.dupe(u8, "top"), try allocator.dupe(u8, "/icons/top.svg"));
-	defer {
-		var it = resolver.files.iterator();
-		while (it.next()) |entry| {
-			allocator.free(entry.key_ptr.*);
-			allocator.free(entry.value_ptr.*);
-		}
-		resolver.files.deinit(allocator);
-	}
+	defer freeTestMap(allocator, &resolver.files);
 
 	const self = try Icons.create(allocator, io, &hub, resolver);
 	defer {
-		var it = self.asked.iterator();
-		while (it.next()) |entry| {
-			allocator.free(entry.key_ptr.*);
-			allocator.free(entry.value_ptr.*);
-		}
-		self.asked.deinit(allocator);
-		var names = self.names.iterator();
-		while (names.next()) |entry| {
-			allocator.free(entry.key_ptr.*);
-			allocator.free(entry.value_ptr.*);
-		}
-		self.names.deinit(allocator);
+		freeTestMap(allocator, &self.asked);
+		freeTestMap(allocator, &self.names);
 		self.cache.clear(self.allocator);
 		allocator.destroy(self);
 	}

@@ -41,8 +41,7 @@ pub const Cache = struct {
 	}
 
 	pub fn nameOf(self: *const Cache, index: u32) []const u8 {
-		const node = self.nodes[index];
-		return self.names[node.name_off .. node.name_off + node.name_len];
+		return scanner.nodeName(self.nodes, self.names, index);
 	}
 
 	pub fn root(self: *const Cache) []const u8 {
@@ -52,24 +51,7 @@ pub const Cache = struct {
 
 	pub fn find(self: *const Cache, path: []const u8) ?u32 {
 		if (self.nodes.len == 0) return null;
-		if (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, self.nameOf(0))) return 0;
-
-		var index: u32 = 0;
-		var rest = path;
-		const base = self.nameOf(0);
-		if (std.mem.startsWith(u8, rest, base)) rest = rest[base.len..];
-
-		var parts = std.mem.tokenizeScalar(u8, rest, '/');
-		while (parts.next()) |part| {
-			var child = self.nodes[index].first_child;
-			while (child != scanner.none) : (child = self.nodes[child].next_sibling) {
-				if (std.mem.eql(u8, self.nameOf(child), part)) break;
-			}
-			if (child == scanner.none) return null;
-			index = child;
-		}
-
-		return index;
+		return scanner.findNode(self.nodes, self.names, self.root(), path);
 	}
 };
 

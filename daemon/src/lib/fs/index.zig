@@ -47,6 +47,10 @@ pub const Key = extern struct {
 	off: u32,
 };
 
+pub fn dirOrder(target: u32, record: DirRecord) std.math.Order {
+	return std.math.order(target, record.id);
+}
+
 pub const Item = struct {
 	name: []const u8,
 	parent: u32,
@@ -134,11 +138,7 @@ pub const Index = struct {
 	}
 
 	pub fn dirIndex(self: *const Index, id: u32) ?usize {
-		const at = std.sort.lowerBound(DirRecord, self.dirs, id, struct {
-			fn order(target: u32, record: DirRecord) std.math.Order {
-				return std.math.order(target, record.id);
-			}
-		}.order);
+		const at = std.sort.lowerBound(DirRecord, self.dirs, id, dirOrder);
 		return if (at < self.dirs.len and self.dirs[at].id == id) at else null;
 	}
 
@@ -228,7 +228,7 @@ pub const Index = struct {
 	}
 
 	pub fn groups(self: *const Index, query_len: usize) u32 {
-		const span: usize = if (query_len < 3) coarse else 1;
+		const span = spanFor(query_len);
 		return @intCast((self.starts.len - 1 + span - 1) / span);
 	}
 
@@ -238,8 +238,7 @@ pub const Index = struct {
 		const needle = fold(&needle_buf, query);
 		var lists: [max_lists]Postings = undefined;
 		if (self.gather(needle, &lists) == 0) return 0;
-		const span: usize = if (needle.len < 3) coarse else 1;
-		return lists[0].left * span * block_size;
+		return lists[0].left * spanFor(needle.len) * block_size;
 	}
 
 	pub fn scanner(self: *const Index, query: []const u8) Scanner {
@@ -249,7 +248,7 @@ pub const Index = struct {
 		out.needle_len = needle.len;
 		out.ascii = isAscii(needle);
 		out.used = self.gather(needle, &out.lists);
-		out.span = if (needle.len < 3) coarse else 1;
+		out.span = spanFor(needle.len);
 		return out;
 	}
 
@@ -469,6 +468,10 @@ fn foldCodepoint(cp: u16) u16 {
 		0x460...0x481, 0x48A...0x4BF => cp | 1,
 		else => cp,
 	};
+}
+
+fn spanFor(len: usize) usize {
+	return if (len < 3) coarse else 1;
 }
 
 const symbols = blk: {

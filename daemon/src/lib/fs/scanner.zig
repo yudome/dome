@@ -99,13 +99,8 @@ pub const Scan = struct {
 	pub fn run(self: *Scan, root: []const u8) !void {
 		const started = try self.startRoot(root);
 		defer _ = linux.close(started.fd);
-		const st = started.st;
-		self.root_dev = devOf(st);
 		try self.path.appendSlice(self.allocator, root);
-
-		const root_index = try self.addNode(none, root, st, .directory, blocksOf(st));
-		self.stats.directories += 1;
-		self.stats.entries += 1;
+		const root_index = try self.rootNode(root, started.st);
 
 		try self.scanDir(started.fd, root_index);
 		self.rollup(root_index);
@@ -341,11 +336,7 @@ pub const Scan = struct {
 	fn runWorkers(self: *Scan, root: []const u8, threads: usize, comptime worker: fn (*Scan, *Queue) void) !void {
 		const started = try self.startRoot(root);
 		_ = linux.close(started.fd);
-		const st = started.st;
-		self.root_dev = devOf(st);
-		const root_index = try self.addNode(none, root, st, .directory, blocksOf(st));
-		self.stats.directories += 1;
-		self.stats.entries += 1;
+		const root_index = try self.rootNode(root, started.st);
 
 		var queue: Queue = .{};
 		queue.push(self.allocator, .{ .parent = root_index, .path = try self.allocator.dupe(u8, root) });
@@ -375,6 +366,14 @@ pub const Scan = struct {
 		try self.runWorkers(root, threads, uringWorker);
 	}
 
+	fn rootNode(self: *Scan, root: []const u8, st: linux.Statx) !u32 {
+		self.root_dev = devOf(st);
+		const root_index = try self.addNode(none, root, st, .directory, blocksOf(st));
+		self.stats.directories += 1;
+		self.stats.entries += 1;
+		return root_index;
+	}
+
 	fn uringWorker(self: *Scan, queue: *Queue) void {
 		var ring = linux.IoUring.init(256, 0) catch {
 			queue.fail(error.RingInit);
@@ -395,45 +394,36 @@ pub const Scan = struct {
 		const fd = try guardmod.openRoot(job.path);
 		defer _ = linux.close(fd);
 
-		var buffer: [128 * 1024]u8 = undefined;
-		while (true) {
-			const count = linux.getdents64(fd, &buffer, buffer.len);
-			self.bump(&.{"syscalls"});
-			if (linux.errno(count) != .SUCCESS) return error.ReadFailed;
-			if (count == 0) break;
-
-			var stats: [uring_batch]linux.Statx = undefined;
-			var paths: [uring_batch][]u8 = undefined;
-			var batch: usize = 0;
-
-			var offset: usize = 0;
-			while (offset < count) {
-				const entry: *align(1) linux.dirent64 = @ptrCast(&buffer[offset]);
-				if (entry.reclen == 0) break;
-				offset += entry.reclen;
-
-				const name = std.mem.span(@as([*:0]const u8, @ptrCast(&entry.name)));
-				if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-				if (name.len == 0 or name.len > std.math.maxInt(u16)) continue;
-
-				const child_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ if (std.mem.eql(u8, job.path, "/")) "" else job.path, name });
-				if (self.skipPath(child_path)) {
-					self.allocator.free(child_path);
-					continue;
-				}
-
-				paths[batch] = child_path;
-				_ = ring.statx(batch, fd, name, linux.AT.SYMLINK_NOFOLLOW, statMask(), &stats[batch]) catch return error.SubmitFailed;
-				batch += 1;
-
-				if (batch == uring_batch) {
+		var stats: [uring_batch]linux.Statx = undefined;
+		var paths: [uring_batch][]u8 = undefined;
+		var batch: usize = 0;
+		var seen_reads: usize = 0;
+		var entries: DirReader = .{ .fd = fd };
+		while (try entries.next(self)) |entry| {
+			if (entries.reads != seen_reads) {
+				if (seen_reads != 0 and batch > 0) {
 					try self.flushUring(job.parent, queue, ring, &stats, paths[0..batch]);
 					batch = 0;
 				}
+				seen_reads = entries.reads;
+			}
+			const name = entryName(entry) orelse continue;
+			const child_path = try childPath(self.allocator, job.path, name);
+			if (self.skipPath(child_path)) {
+				self.allocator.free(child_path);
+				continue;
 			}
 
-			if (batch > 0) try self.flushUring(job.parent, queue, ring, &stats, paths[0..batch]);
+			paths[batch] = child_path;
+			_ = ring.statx(batch, fd, name, linux.AT.SYMLINK_NOFOLLOW, statMask(), &stats[batch]) catch return error.SubmitFailed;
+			batch += 1;
+
+			if (batch == uring_batch) {
+				try self.flushUring(job.parent, queue, ring, &stats, paths[0..batch]);
+				batch = 0;
+			}
 		}
+		if (batch > 0) try self.flushUring(job.parent, queue, ring, &stats, paths[0..batch]);
 	}
 
 	fn flushUring(
@@ -509,34 +499,19 @@ pub const Scan = struct {
 		const fd = try guardmod.openRoot(job.path);
 		defer _ = linux.close(fd);
 
-		var buffer: [128 * 1024]u8 = undefined;
-		while (true) {
-			const count = linux.getdents64(fd, &buffer, buffer.len);
+		var entries: DirReader = .{ .fd = fd };
+		while (try entries.next(self)) |entry| {
+			const name = entryName(entry) orelse continue;
+			const child_path = try childPath(self.allocator, job.path, name);
+			defer self.allocator.free(child_path);
+
+			if (self.skipPath(child_path)) continue;
+
+			var st: linux.Statx = undefined;
+			const result = linux.statx(fd, @ptrCast(&entry.name), linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
 			self.bump(&.{"syscalls"});
-			if (linux.errno(count) != .SUCCESS) return error.ReadFailed;
-			if (count == 0) break;
-
-			var offset: usize = 0;
-			while (offset < count) {
-				const entry: *align(1) linux.dirent64 = @ptrCast(&buffer[offset]);
-				if (entry.reclen == 0) break;
-				offset += entry.reclen;
-
-				const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
-				if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-				if (name.len == 0 or name.len > std.math.maxInt(u16)) continue;
-
-				const child_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ if (std.mem.eql(u8, job.path, "/")) "" else job.path, name });
-				defer self.allocator.free(child_path);
-
-				if (self.skipPath(child_path)) continue;
-
-				var st: linux.Statx = undefined;
-				const result = linux.statx(fd, @ptrCast(&entry.name), linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
-				self.bump(&.{"syscalls"});
-				if (linux.errno(result) != .SUCCESS) return error.StatFailed;
-				try self.addFound(queue, job.parent, name, child_path, st);
-			}
+			if (linux.errno(result) != .SUCCESS) return error.StatFailed;
+			try self.addFound(queue, job.parent, name, child_path, st);
 		}
 	}
 
@@ -547,74 +522,58 @@ pub const Scan = struct {
 	}
 
 	fn scanDir(self: *Scan, fd: i32, parent: u32) !void {
-		var buffer: [128 * 1024]u8 = undefined;
+		var entries: DirReader = .{ .fd = fd };
+		while (try entries.next(self)) |entry| {
+			const name = entryName(entry) orelse continue;
 
-		while (true) {
-			const count = linux.getdents64(fd, &buffer, buffer.len);
+			const mark = self.path.items.len;
+			if (self.path.items.len == 0 or self.path.items[self.path.items.len - 1] != '/') {
+				try self.path.append(self.allocator, '/');
+			}
+			try self.path.appendSlice(self.allocator, name);
+			defer self.path.shrinkRetainingCapacity(mark);
+
+			if (self.skipPath(self.path.items)) continue;
+
+			var st: linux.Statx = undefined;
+			const result = linux.statx(fd, @ptrCast(&entry.name), linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
 			self.stats.syscalls += 1;
+			if (linux.errno(result) != .SUCCESS) return error.StatFailed;
 
-			if (linux.errno(count) != .SUCCESS) return error.ReadFailed;
-			if (count == 0) break;
-
-			var offset: usize = 0;
-			while (offset < count) {
-				const entry: *align(1) linux.dirent64 = @ptrCast(&buffer[offset]);
-				if (entry.reclen == 0) break;
-				offset += entry.reclen;
-
-				const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&entry.name)), 0);
-				if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-				if (name.len == 0 or name.len > std.math.maxInt(u16)) continue;
-
-				const mark = self.path.items.len;
-				if (self.path.items.len == 0 or self.path.items[self.path.items.len - 1] != '/') {
-					try self.path.append(self.allocator, '/');
-				}
-				try self.path.appendSlice(self.allocator, name);
-				defer self.path.shrinkRetainingCapacity(mark);
-
-				if (self.skipPath(self.path.items)) continue;
-
-				var st: linux.Statx = undefined;
-				const result = linux.statx(fd, @ptrCast(&entry.name), linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
-				self.stats.syscalls += 1;
-				if (linux.errno(result) != .SUCCESS) return error.StatFailed;
-
-				if (!self.full_disk and devOf(st) != self.root_dev) continue;
-				if (st.nlink > 1 and !std.posix.S.ISDIR(st.mode)) {
-					const key = linkKey(st);
-					if (self.links.contains(key)) {
-						self.stats.hardlinks += 1;
-						continue;
-					}
-					try self.links.put(self.allocator, key, {});
-				}
-
-				if (std.posix.S.ISDIR(st.mode)) {
-					const child_fd = guardmod.openChild(fd, name, true) catch return error.OpenFailed;
-					defer _ = linux.close(child_fd);
-
-					const index = try self.addNode(parent, name, st, .directory, blocksOf(st));
-					self.stats.directories += 1;
-					self.stats.entries += 1;
-
-					try self.scanDir(child_fd, index);
+			if (!self.full_disk and devOf(st) != self.root_dev) continue;
+			if (st.nlink > 1 and !std.posix.S.ISDIR(st.mode)) {
+				const key = linkKey(st);
+				if (self.links.contains(key)) {
+					self.stats.hardlinks += 1;
 					continue;
 				}
+				try self.links.put(self.allocator, key, {});
+			}
 
-				const size = blocksOf(st);
-				self.stats.files += 1;
+			if (std.posix.S.ISDIR(st.mode)) {
+				const child_fd = guardmod.openChild(fd, name, true) catch return error.OpenFailed;
+				defer _ = linux.close(child_fd);
+
+				const index = try self.addNode(parent, name, st, .directory, blocksOf(st));
+				self.stats.directories += 1;
 				self.stats.entries += 1;
 
-				if (size < self.fold) {
-					self.nodes.items[parent].size += size;
-					self.stats.folded += 1;
-					continue;
-				}
-
-				const kind: Kind = if (std.posix.S.ISREG(st.mode)) .file else .other;
-				_ = try self.addNode(parent, name, st, kind, size);
+				try self.scanDir(child_fd, index);
+				continue;
 			}
+
+			const size = blocksOf(st);
+			self.stats.files += 1;
+			self.stats.entries += 1;
+
+			if (size < self.fold) {
+				self.nodes.items[parent].size += size;
+				self.stats.folded += 1;
+				continue;
+			}
+
+			const kind: Kind = if (std.posix.S.ISREG(st.mode)) .file else .other;
+			_ = try self.addNode(parent, name, st, kind, size);
 		}
 	}
 
@@ -673,8 +632,7 @@ pub const Scan = struct {
 	}
 
 	pub fn nameOf(self: *const Scan, index: u32) []const u8 {
-		const node = self.nodes.items[index];
-		return self.names.items[node.name_off .. node.name_off + node.name_len];
+		return nodeName(self.nodes.items, self.names.items, index);
 	}
 
 	pub fn childCount(self: *const Scan, index: u32) u32 {
@@ -685,25 +643,69 @@ pub const Scan = struct {
 	}
 
 	pub fn find(self: *const Scan, path: []const u8) ?u32 {
-		if (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, self.root)) return 0;
-
-		var index: u32 = 0;
-		var rest = path;
-		if (std.mem.startsWith(u8, rest, self.root)) rest = rest[self.root.len..];
-
-		var parts = std.mem.tokenizeScalar(u8, rest, '/');
-		while (parts.next()) |part| {
-			var child = self.nodes.items[index].first_child;
-			while (child != none) : (child = self.nodes.items[child].next_sibling) {
-				if (std.mem.eql(u8, self.nameOf(child), part)) break;
-			}
-			if (child == none) return null;
-			index = child;
-		}
-
-		return index;
+		return findNode(self.nodes.items, self.names.items, self.root, path);
 	}
 };
+
+pub fn nodeName(nodes: []const Node, names: []const u8, index: u32) []const u8 {
+	const node = nodes[index];
+	return names[node.name_off .. node.name_off + node.name_len];
+}
+
+pub fn findNode(nodes: []const Node, names: []const u8, root: []const u8, path: []const u8) ?u32 {
+	if (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, root)) return 0;
+
+	var index: u32 = 0;
+	var rest = path;
+	if (std.mem.startsWith(u8, rest, root)) rest = rest[root.len..];
+
+	var parts = std.mem.tokenizeScalar(u8, rest, '/');
+	while (parts.next()) |part| {
+		var child = nodes[index].first_child;
+		while (child != none) : (child = nodes[child].next_sibling) {
+			if (std.mem.eql(u8, nodeName(nodes, names, child), part)) break;
+		}
+		if (child == none) return null;
+		index = child;
+	}
+
+	return index;
+}
+
+const DirReader = struct {
+	fd: i32,
+	buffer: [128 * 1024]u8 = undefined,
+	len: usize = 0,
+	at: usize = 0,
+	reads: usize = 0,
+
+	fn next(self: *DirReader, scan: *Scan) error{ReadFailed}!?*align(1) linux.dirent64 {
+		while (self.at >= self.len) {
+			const count = linux.getdents64(self.fd, &self.buffer, self.buffer.len);
+			self.reads += 1;
+			scan.bump(&.{"syscalls"});
+			if (linux.errno(count) != .SUCCESS) return error.ReadFailed;
+			if (count == 0) return null;
+			self.len = count;
+			self.at = 0;
+		}
+		const entry: *align(1) linux.dirent64 = @ptrCast(&self.buffer[self.at]);
+		if (entry.reclen == 0) return null;
+		self.at += entry.reclen;
+		return entry;
+	}
+};
+
+fn entryName(entry: *align(1) linux.dirent64) ?[:0]const u8 {
+	const name = std.mem.span(@as([*:0]const u8, @ptrCast(&entry.name)));
+	if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+	if (name.len == 0 or name.len > std.math.maxInt(u16)) return null;
+	return name;
+}
+
+fn childPath(allocator: Allocator, parent: []const u8, name: []const u8) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{s}/{s}", .{ if (std.mem.eql(u8, parent, "/")) "" else parent, name });
+}
 
 fn mutexIo() std.Io {
 	return std.Io.Threaded.global_single_threaded.io();

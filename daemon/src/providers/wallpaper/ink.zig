@@ -67,6 +67,8 @@ const Paper = struct {
 	away: bool = false,
 };
 
+const Frame = struct { t: f64, thumb: []const u8 };
+
 pub const Ink = struct {
 	allocator: Allocator,
 	io: Io,
@@ -334,32 +336,25 @@ pub const Ink = struct {
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
 		const source = try a.dupeSentinel(u8, path, 0);
 
-		var out: Writer.Allocating = .init(alloc);
 		switch (std.meta.stringToEnum(enum { filmstrip, preview, frame }, method) orelse return error.UnknownMethod) {
 			.filmstrip => {
 				const prefix = try std.fmt.allocPrintSentinel(a, "{s}/{x}-k", .{ dir, key }, 0);
 				var times: [32]f64 = undefined;
 				const strip = wallmod.filmstrip(source, 240, prefix, &times) orelse return error.DecodeFailed;
 				const still = if (self.stills) |store| store.get(store.ctx, path).still else 0;
-				try out.writer.print("{{\"fps\":{d},\"duration\":{d},\"still\":{d},\"frames\":[", .{ strip.fps, strip.duration, still });
-				for (times[0..strip.count], 0..) |t, index| {
-					if (index > 0) try out.writer.writeAll(",");
-					try out.writer.print("{{\"t\":{d},\"thumb\":", .{t});
-					try json.write(&out.writer, try std.fmt.allocPrint(a, "{s}{d:0>2}.jpg", .{ prefix[0..prefix.len], index }));
-					try out.writer.writeAll("}");
-				}
-				try out.writer.writeAll("]}");
-				return out.toOwnedSlice();
+				var frames: std.ArrayListUnmanaged(Frame) = .empty;
+				for (times[0..strip.count], 0..) |t, index| try frames.append(a, .{
+					.t = t,
+					.thumb = try std.fmt.allocPrint(a, "{s}{d:0>2}.jpg", .{ prefix[0..prefix.len], index }),
+				});
+				return std.fmt.allocPrint(alloc, "{f}", .{std.json.fmt(.{ .fps = strip.fps, .duration = strip.duration, .still = still, .frames = frames.items }, .{})});
 			},
 			.preview => {
 				const t = @max(0, json.numberAt(args, "t"));
 				const ms: u64 = @intFromFloat(t * 1000);
 				const dest = try std.fmt.allocPrintSentinel(a, "{s}/{x}-p{d}.jpg", .{ dir, key, ms }, 0);
 				if (!proc.exists(self.io, dest) and !wallmod.thumb(source, t, 1280, 85, dest)) return error.DecodeFailed;
-				try out.writer.writeAll("{\"thumb\":");
-				try json.write(&out.writer, dest);
-				try out.writer.print(",\"t\":{d}}}", .{t});
-				return out.toOwnedSlice();
+				return std.fmt.allocPrint(alloc, "{{\"thumb\":{f},\"t\":{d}}}", .{ std.json.fmt(dest, .{}), t });
 			},
 			.frame => {
 				const t = json.numberAt(args, "t");
@@ -437,8 +432,8 @@ pub const Ink = struct {
 	/// A terminal wallpaper is active: videos stop under it, and its saved still is drawn there.
 	pub fn scene(self: *Ink, on: bool) void {
 		self.scene_on = on;
-		if (on) self.takeDown();
 		if (!on) return;
+		self.takeDown();
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		if (self.wallpaper == null) return;
@@ -496,38 +491,33 @@ pub const Ink = struct {
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
-		const a = arena.allocator();
+		self.shareState(arena.allocator(), generation) catch return;
+	}
 
+	fn shareState(self: *Ink, a: Allocator, generation: u64) !void {
 		const source = self.wallpaper orelse return;
 		const path = source.active(source.ctx, a) orelse return;
-		const dir = std.fmt.allocPrint(a, "{s}/yudae-state", .{proc.runtimeDir(self.io, a)}) catch return;
-		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return;
+		const dir = try std.fmt.allocPrint(a, "{s}/yudae-state", .{proc.runtimeDir(self.io, a)});
+		try std.Io.Dir.cwd().createDirPath(self.io, dir);
 
 		var image: []const u8 = path;
 		if (imagemod.isVideo(path)) {
 			const still = if (self.stills) |store| store.get(store.ctx, path).still else 0;
-			const src = a.dupeSentinel(u8, path, 0) catch return;
-			const dest = std.fmt.allocPrintSentinel(a, "{s}/still.jpg", .{dir}, 0) catch return;
+			const src = try a.dupeSentinel(u8, path, 0);
+			const dest = try std.fmt.allocPrintSentinel(a, "{s}/still.jpg", .{dir}, 0);
 			if (!wallmod.thumb(src, still, 3840, 92, dest)) return;
 			image = "still.jpg";
 		}
 
 		var buffer: Writer.Allocating = .init(a);
-		buffer.writer.writeAll("{\"image\":") catch return;
-		json.write(&buffer.writer, image) catch return;
-		buffer.writer.writeAll(",\"path\":") catch return;
-		json.write(&buffer.writer, path) catch return;
-		buffer.writer.print(",\"serial\":{d},", .{generation}) catch return;
+		try buffer.writer.print("{{\"image\":{f},\"path\":{f},\"serial\":{d},", .{ std.json.fmt(image, .{}), std.json.fmt(path, .{}), generation });
 		self.mutex.lockUncancelable(self.io);
-		writeInks(&buffer.writer, a, &self.inks) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
-		buffer.writer.writeAll("}") catch return;
+		defer self.mutex.unlock(self.io);
+		try writeInks(&buffer.writer, a, &self.inks);
+		try buffer.writer.writeAll("}");
 
-		const file = std.fmt.allocPrint(a, "{s}/state.json", .{dir}) catch return;
-		proc.writeFileAtomic(self.io, self.allocator, file, buffer.written()) catch return;
+		const file = try std.fmt.allocPrint(a, "{s}/state.json", .{dir});
+		try proc.writeFileAtomic(self.io, self.allocator, file, buffer.written());
 	}
 
 	const Follower = struct {
@@ -685,10 +675,7 @@ pub const Ink = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		try writer.print("{{\"bare\":{s},\"band\":{d},", .{
-			if (self.bare) "true" else "false",
-			self.band,
-		});
+		try writer.print("{{\"bare\":{},\"band\":{d},", .{ self.bare, self.band });
 
 		try writeInks(writer, self.allocator, &self.inks);
 		try writePapers(writer, self.papers.items, self.paused);
@@ -853,17 +840,13 @@ fn writeInks(writer: *Writer, allocator: Allocator, inks: *const std.StringHashM
 	try writer.writeAll("\"inks\":{");
 	for (keys.items, 0..) |key, index| {
 		if (index > 0) try writer.writeAll(",");
-		try json.write(writer, key);
-		try writer.writeAll(":");
-		try json.write(writer, inks.get(key).?);
+		try writer.print("{f}:{f}", .{ std.json.fmt(key, .{}), std.json.fmt(inks.get(key).?, .{}) });
 	}
 
 	try writer.writeAll("},\"verdicts\":{");
 	for (keys.items, 0..) |key, index| {
 		if (index > 0) try writer.writeAll(",");
-		try json.write(writer, key);
-		try writer.writeAll(":");
-		try json.write(writer, if (std.mem.eql(u8, inks.get(key).?, black_ink)) "black" else "white");
+		try writer.print("{f}:{f}", .{ std.json.fmt(key, .{}), std.json.fmt(if (std.mem.eql(u8, inks.get(key).?, black_ink)) "black" else "white", .{}) });
 	}
 	try writer.writeAll("}");
 }

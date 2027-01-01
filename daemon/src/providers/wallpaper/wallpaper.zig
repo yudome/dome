@@ -270,7 +270,6 @@ pub const Wallpaper = struct {
 		return result;
 	}
 
-
 	pub fn start(self: *Wallpaper) !void {
 		if (Settings.load(self.io, self.allocator)) |cfg| {
 			defer cfg.deinit();
@@ -313,12 +312,7 @@ pub const Wallpaper = struct {
 	}
 
 	fn watchTree(self: *Wallpaper, watcher: *inotify.Watcher) void {
-		self.mutex.lockUncancelable(self.io);
-		const dir = self.allocator.dupe(u8, self.dir) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const dir = self.dirCopy() orelse return;
 		defer self.allocator.free(dir);
 
 		const expanded = proc.expand(self.allocator, proc.home(self.io, self.allocator), dir) catch return;
@@ -653,7 +647,7 @@ pub const Wallpaper = struct {
 		const found = try arena.alloc(PluginOut, self.found.len);
 		for (self.found, found) |plugin, *out| out.* = .{
 			.id = try arena.dupe(u8, plugin.id),
-			.value = try std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{plugin.id}),
+			.value = try pluginValue(arena, plugin.id),
 			.title = try arena.dupe(u8, plugin.title),
 			.atlas = try arena.dupe(u8, plugin.atlas),
 			.preview = try arena.dupe(u8, plugin.preview),
@@ -684,12 +678,7 @@ pub const Wallpaper = struct {
 		const settings = settingsPath(self.io, self.allocator);
 		defer self.allocator.free(settings);
 
-		self.mutex.lockUncancelable(self.io);
-		const dir = self.allocator.dupe(u8, self.dir) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const dir = self.dirCopy() orelse return;
 		defer self.allocator.free(dir);
 
 		const body = std.fmt.allocPrint(self.allocator, "return {{\n    wallpaper = \"{s}\",\n    wallpaperDir = \"{s}\",\n}}\n", .{ path, dir }) catch return;
@@ -709,6 +698,12 @@ pub const Wallpaper = struct {
 		strmod.setStr(self.allocator, slot, text) catch {};
 	}
 
+	fn dirCopy(self: *Wallpaper) ?[]u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return self.allocator.dupe(u8, self.dir) catch null;
+	}
+
 	pub fn render(self: *Wallpaper, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -716,33 +711,28 @@ pub const Wallpaper = struct {
 		_ = self.scratch.reset(.retain_capacity);
 		const arena = self.scratch.allocator();
 
-		var list: std.ArrayListUnmanaged(EntryOut) = .empty;
+		const list = try arena.alloc(EntryOut, self.entries.items.len);
+		for (self.entries.items, list) |entry, *out| out.* = .{
+			.path = entry.path,
+			.name = entry.name,
+			.thumb = entry.thumb,
+			.preview = entry.preview,
+		};
 
-		for (self.entries.items) |entry| {
-			try list.append(arena, .{
-				.path = entry.path,
-				.name = entry.name,
-				.thumb = entry.thumb,
-				.preview = entry.preview,
-			});
-		}
-
-		var found: std.ArrayListUnmanaged(PluginOut) = .empty;
-		for (self.found) |plugin| {
-			try found.append(arena, .{
-				.id = plugin.id,
-				.value = try std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{plugin.id}),
-				.title = plugin.title,
-				.atlas = plugin.atlas,
-				.preview = plugin.preview,
-			});
-		}
+		const found = try arena.alloc(PluginOut, self.found.len);
+		for (self.found, found) |plugin, *out| out.* = .{
+			.id = plugin.id,
+			.value = try pluginValue(arena, plugin.id),
+			.title = plugin.title,
+			.atlas = plugin.atlas,
+			.preview = plugin.preview,
+		};
 
 		try writer.print("{f}", .{std.json.fmt(Out{
 			.dir = self.dir,
 			.active = self.active,
-			.list = list.items,
-			.plugins = found.items,
+			.list = list,
+			.plugins = found,
 			.plugin = if (self.terminal) |engine| engine.status(arena) else null,
 		}, .{})});
 	}
@@ -750,6 +740,10 @@ pub const Wallpaper = struct {
 
 fn settingsPath(io: Io, allocator: Allocator) []const u8 {
 	return pathmod.stateFile(io, allocator, "settings.lua");
+}
+
+fn pluginValue(arena: Allocator, id: []const u8) ![]const u8 {
+	return std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{id});
 }
 
 fn freeEntry(allocator: Allocator, entry: Entry) void {

@@ -24,24 +24,13 @@ pub const Env = struct { pulse_sink: bool = false, alsa_config: []const u8 = "",
 
 pub fn qemuEnv(allocator: Allocator, argv: []const []const u8, env: Env) ![]const []const u8 {
 	if (!env.pulse_sink and env.alsa_config.len == 0 and env.virgl.len == 0) return argv;
-	const out = try allocator.alloc([]const u8, argv.len + 4);
-	var at: usize = 0;
-	out[at] = "env";
-	at += 1;
-	if (env.pulse_sink) {
-		out[at] = "PULSE_SINK=yudae-vm";
-		at += 1;
-	}
-	if (env.virgl.len > 0) {
-		out[at] = try std.fmt.allocPrint(allocator, "RENDER_SERVER_EXEC_PATH={s}", .{env.virgl});
-		at += 1;
-	}
-	if (env.alsa_config.len > 0) {
-		out[at] = try std.fmt.allocPrint(allocator, "ALSA_CONFIG_PATH={s}", .{env.alsa_config});
-		at += 1;
-	}
-	@memcpy(out[at .. at + argv.len], argv);
-	return out[0 .. at + argv.len];
+	var out: std.ArrayList([]const u8) = .empty;
+	try out.append(allocator, "env");
+	if (env.pulse_sink) try out.append(allocator, "PULSE_SINK=yudae-vm");
+	if (env.virgl.len > 0) try out.append(allocator, try std.fmt.allocPrint(allocator, "RENDER_SERVER_EXEC_PATH={s}", .{env.virgl}));
+	if (env.alsa_config.len > 0) try out.append(allocator, try std.fmt.allocPrint(allocator, "ALSA_CONFIG_PATH={s}", .{env.alsa_config}));
+	try out.appendSlice(allocator, argv);
+	return out.toOwnedSlice(allocator);
 }
 
 pub const Sidecar = struct {

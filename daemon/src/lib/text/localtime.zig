@@ -27,12 +27,7 @@ pub fn epochDay(io: Io, offset: i64) i64 {
 }
 
 pub fn strftime(allocator: Allocator, ms: i64, offset: i64, pattern: []const u8) ![]u8 {
-	const seconds: u64 = @intCast(@max(0, @divFloor(ms + offset, 1000)));
-	const epoch = std.time.epoch.EpochSeconds{ .secs = seconds };
-	const day = epoch.getEpochDay();
-	const year_day = day.calculateYearDay();
-	const month_day = year_day.calculateMonthDay();
-	const clock = epoch.getDaySeconds();
+	const civil = fmt.Civil.of(ms, offset);
 
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	errdefer out.deinit();
@@ -46,12 +41,12 @@ pub fn strftime(allocator: Allocator, ms: i64, offset: i64, pattern: []const u8)
 		}
 
 		switch (pattern[at + 1]) {
-			'Y' => try out.writer.print("{d:0>4}", .{year_day.year}),
-			'm' => try out.writer.print("{d:0>2}", .{month_day.month.numeric()}),
-			'd' => try out.writer.print("{d:0>2}", .{month_day.day_index + 1}),
-			'H' => try out.writer.print("{d:0>2}", .{clock.getHoursIntoDay()}),
-			'M' => try out.writer.print("{d:0>2}", .{clock.getMinutesIntoHour()}),
-			'S' => try out.writer.print("{d:0>2}", .{clock.getSecondsIntoMinute()}),
+			'Y' => try out.writer.print("{d:0>4}", .{civil.year}),
+			'm' => try out.writer.print("{d:0>2}", .{civil.month}),
+			'd' => try out.writer.print("{d:0>2}", .{civil.day}),
+			'H' => try out.writer.print("{d:0>2}", .{civil.hour}),
+			'M' => try out.writer.print("{d:0>2}", .{civil.minute}),
+			'S' => try out.writer.print("{d:0>2}", .{civil.second}),
 			'%' => try out.writer.writeByte('%'),
 			else => try out.writer.writeAll(pattern[at .. at + 2]),
 		}
@@ -81,13 +76,7 @@ fn uses(pattern: []const u8, letters: []const u8) bool {
 /// Writes local time with the letters of Qt's date formats, as `clockFormat` uses them:
 /// `ddd MMM d h:mm AP`. Text between single quotes is copied.
 pub fn writeStamp(w: *std.Io.Writer, ms: i64, offset: i64, pattern: []const u8) std.Io.Writer.Error!void {
-	const seconds: u64 = @intCast(@max(0, @divFloor(ms + offset, 1000)));
-	const epoch = std.time.epoch.EpochSeconds{ .secs = seconds };
-	const day = epoch.getEpochDay();
-	const year_day = day.calculateYearDay();
-	const month_day = year_day.calculateMonthDay();
-	const clock = epoch.getDaySeconds();
-	const hour = clock.getHoursIntoDay();
+	const civil = fmt.Civil.of(ms, offset);
 	const twelve = uses(pattern, "aA");
 
 	var at: usize = 0;
@@ -104,23 +93,23 @@ pub fn writeStamp(w: *std.Io.Writer, ms: i64, offset: i64, pattern: []const u8) 
 		run = @min(run, most);
 
 		switch (c) {
-			'd' => try part(w, run, month_day.day_index + 1, day_names[day.day % 7]),
-			'M' => try part(w, run, month_day.month.numeric(), month_names[month_day.month.numeric() - 1]),
+			'd' => try part(w, run, civil.day, day_names[civil.weekday]),
+			'M' => try part(w, run, civil.month, month_names[civil.month - 1]),
 			'y' => switch (run) {
-				4 => try w.print("{d:0>4}", .{year_day.year}),
+				4 => try w.print("{d:0>4}", .{civil.year}),
 				2, 3 => {
 					run = 2;
-					try w.print("{d:0>2}", .{year_day.year % 100});
+					try w.print("{d:0>2}", .{civil.year % 100});
 				},
 				else => try w.writeByte(c),
 			},
-			'h' => try part(w, run, if (twelve) (@as(u16, hour) + 11) % 12 + 1 else hour, ""),
-			'H' => try part(w, run, hour, ""),
-			'm' => try part(w, run, clock.getMinutesIntoHour(), ""),
-			's' => try part(w, run, clock.getSecondsIntoMinute(), ""),
+			'h' => try part(w, run, if (twelve) (civil.hour + 11) % 12 + 1 else civil.hour, ""),
+			'H' => try part(w, run, civil.hour, ""),
+			'm' => try part(w, run, civil.minute, ""),
+			's' => try part(w, run, civil.second, ""),
 			'a', 'A' => {
 				if (at + 1 < pattern.len and std.ascii.toLower(pattern[at + 1]) == 'p') run = 2;
-				const late = hour >= 12;
+				const late = civil.hour >= 12;
 				try w.writeAll(if (c == 'a') (if (late) "pm" else "am") else (if (late) "PM" else "AM"));
 			},
 			'\'' => {
@@ -142,7 +131,7 @@ pub fn writeStamp(w: *std.Io.Writer, ms: i64, offset: i64, pattern: []const u8) 
 	}
 }
 
-fn part(w: *std.Io.Writer, run: usize, value: u16, name: []const u8) std.Io.Writer.Error!void {
+fn part(w: *std.Io.Writer, run: usize, value: usize, name: []const u8) std.Io.Writer.Error!void {
 	switch (run) {
 		1 => try w.print("{d}", .{value}),
 		2 => try w.print("{d:0>2}", .{value}),

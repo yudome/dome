@@ -17,13 +17,6 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 const refresh_ms = 300_000;
 
-const Out = struct {
-	signedIn: bool,
-	plan: []const u8,
-	failure: []const u8,
-	limits: []const limitmod.Limit,
-};
-
 pub const Codex = struct {
 	allocator: Allocator,
 	io: Io,
@@ -71,15 +64,15 @@ pub const Codex = struct {
 		self.fetchUsage();
 	}
 
-	fn authPath(self: *Codex) []const u8 {
-		const home = proc.env(self.io, self.allocator, "CODEX_HOME") orelse
-			std.fmt.allocPrint(self.allocator, "{s}/.codex", .{proc.home(self.io, self.allocator)}) catch return "/nonexistent";
+	fn authPath(self: *Codex) ![]u8 {
+		if (proc.env(self.io, self.allocator, "CODEX_HOME")) |dir|
+			return std.fmt.allocPrint(self.allocator, "{s}/auth.json", .{dir});
 
-		return std.fmt.allocPrint(self.allocator, "{s}/auth.json", .{home}) catch "/nonexistent";
+		return std.fmt.allocPrint(self.allocator, "{s}/.codex/auth.json", .{proc.home(self.io, self.allocator)});
 	}
 
 	fn watchAuth(self: *Codex) ?watch.Watcher {
-		const path = self.authPath();
+		const path = self.authPath() catch return null;
 		defer self.allocator.free(path);
 		const dir_path = std.fs.path.dirname(path) orelse return null;
 		var z_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
@@ -116,7 +109,7 @@ pub const Codex = struct {
 	}
 
 	fn readAuth(self: *Codex) void {
-		const path = self.authPath();
+		const path = self.authPath() catch return self.setSignedOut();
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch "";
@@ -243,7 +236,7 @@ pub const Codex = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		try json.write(writer, Out{
+		try json.write(writer, .{
 			.signedIn = self.token.len > 0,
 			.plan = self.plan,
 			.failure = self.failure,

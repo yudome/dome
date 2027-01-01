@@ -67,7 +67,7 @@ pub const Memory = struct {
 	}
 
 	pub fn render(self: *Memory, writer: *Io.Writer) !void {
-		try writer.print("{{\"ready\":{},\"failure\":\"{s}\"}}", .{ self.store != null, self.failure });
+		try writer.print("{f}", .{std.json.fmt(.{ .ready = self.store != null, .failure = self.failure }, .{})});
 	}
 
 	fn opened(self: *Memory) !*storemod.Store {
@@ -122,15 +122,8 @@ pub const Memory = struct {
 		defer view.release();
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
-		var out: Io.Writer.Allocating = .init(allocator);
-		errdefer out.deinit();
-		try out.writer.writeAll("{\"records\":[");
-		for (try view.search(arena.allocator(), json.textAt(args, "query"), try filterOf(args, fmt.nowMs(self.io))), 0..) |hit, index| {
-			if (index > 0) try out.writer.writeByte(',');
-			try writeRecord(&out.writer, hit.record, hit.score);
-		}
-		try out.writer.writeAll("]}");
-		return out.toOwnedSlice();
+		const hits = try view.search(arena.allocator(), json.textAt(args, "query"), try filterOf(args, fmt.nowMs(self.io)));
+		return replyRecords(allocator, hits);
 	}
 
 	fn callList(self: *Memory, args: json.Value, allocator: Allocator) anyerror![]u8 {
@@ -138,27 +131,20 @@ pub const Memory = struct {
 		defer view.release();
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
-		var out: Io.Writer.Allocating = .init(allocator);
-		errdefer out.deinit();
-		try out.writer.writeAll("{\"records\":[");
-		for (try view.timeline(arena.allocator(), try filterOf(args, fmt.nowMs(self.io))), 0..) |record, index| {
-			if (index > 0) try out.writer.writeByte(',');
-			try writeRecord(&out.writer, record, null);
-		}
-		try out.writer.writeAll("]}");
-		return out.toOwnedSlice();
+		const records = try view.timeline(arena.allocator(), try filterOf(args, fmt.nowMs(self.io)));
+		return replyRecords(allocator, records);
 	}
 
 	fn callForget(self: *Memory, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		const store = try self.opened();
 		const items = json.listAt(args, "ids");
 		if (items.len == 0) return error.NoRecords;
-		const ids = try allocator.alloc(u64, items.len);
-		defer allocator.free(ids);
-		for (items, ids) |item, *id| id.* = std.math.cast(u64, json.integer(item)) orelse return error.NoRecord;
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
-		const all = try self.derived(arena.allocator(), ids);
+		const temp = arena.allocator();
+		const ids = try temp.alloc(u64, items.len);
+		for (items, ids) |item, *id| id.* = std.math.cast(u64, json.integer(item)) orelse return error.NoRecord;
+		const all = try self.derived(temp, ids);
 		try store.forget(all);
 		try store.compact();
 		return std.fmt.allocPrint(allocator, "{{\"forgotten\":{d}}}", .{all.len});
@@ -319,7 +305,7 @@ pub const Memory = struct {
 				try out.writer.writeByte('\n');
 				try file.writeStreamingAll(self.io, out.written());
 			} else {
-				try writeNote(allocator, &out.writer, record);
+				try writeNote(arena.allocator(), &out.writer, record);
 				var name: [32]u8 = undefined;
 				var file = try dir.createFile(self.io, try std.fmt.bufPrint(&name, "{d}.md", .{record.id}), .{ .exclusive = true, .permissions = @enumFromInt(0o600) });
 				defer file.close(self.io);
@@ -437,6 +423,22 @@ fn filterOf(args: json.Value, now: i64) !storemod.Filter {
 	return filter;
 }
 
+fn replyRecords(allocator: Allocator, items: anytype) ![]u8 {
+	var out: Io.Writer.Allocating = .init(allocator);
+	errdefer out.deinit();
+	try out.writer.writeAll("{\"records\":[");
+	for (items, 0..) |item, index| {
+		if (index > 0) try out.writer.writeByte(',');
+		if (comptime @hasField(@TypeOf(item), "score")) {
+			try writeRecord(&out.writer, item.record, item.score);
+		} else {
+			try writeRecord(&out.writer, item, null);
+		}
+	}
+	try out.writer.writeAll("]}");
+	return out.toOwnedSlice();
+}
+
 fn writeRecord(writer: *Io.Writer, record: Record, score: ?f32) !void {
 	try writer.print("{{\"id\":{d},\"kind\":\"{s}\",\"at\":{d},\"zone\":{d},\"session\":{d}", .{ record.id, @tagName(record.kind), record.at_ms, record.zone_min, record.session });
 	inline for (.{ "app", "source", "title", "text" }) |name| {
@@ -471,11 +473,8 @@ fn parseNote(arena: Allocator, name: []const u8, text: []const u8) !Record {
 	return record;
 }
 
-fn writeNote(allocator: Allocator, writer: *Io.Writer, record: Record) !void {
-	var note: Note = .{};
-	var parsed: ?std.json.Parsed(Note) = std.json.parseFromSlice(Note, allocator, record.body, .{ .ignore_unknown_fields = true }) catch null;
-	defer if (parsed) |*value| value.deinit();
-	if (parsed) |value| note = value.value;
+fn writeNote(arena: Allocator, writer: *Io.Writer, record: Record) !void {
+	const note: Note = std.json.parseFromSliceLeaky(Note, arena, record.body, .{ .ignore_unknown_fields = true }) catch .{};
 	try writer.print("---\ntitle: {s}\nkind: {s}\napp: {s}\ntags: {s}\nuses: {d}\nwins: {d}\nupdated: {d}\n---\n{s}\n", .{ record.title, @tagName(record.kind), record.app, note.tags, note.uses, note.wins, @divTrunc(record.at_ms, 1000), record.text });
 }
 

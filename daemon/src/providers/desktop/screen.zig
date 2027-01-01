@@ -2,6 +2,7 @@ const std = @import("std");
 const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const hyprx = @import("hyprx.zig");
 const json = @import("../../lib/text/json.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 
@@ -119,7 +120,6 @@ pub const Screen = struct {
 	scratch: std.heap.ArenaAllocator,
 	monitors: std.ArrayListUnmanaged(Monitor) = .empty,
 	raw: []u8 = &.{},
-	available: bool = false,
 	scale_min: f64 = 1,
 	scale_max: f64 = 2,
 	border_text: []u8 = &.{},
@@ -218,7 +218,6 @@ pub const Screen = struct {
 		}
 
 		self.mutex.lockUncancelable(self.io);
-		self.available = true;
 		if (self.raw.len > 0) self.allocator.free(self.raw);
 		self.raw = self.allocator.dupe(u8, body) catch &.{};
 		for (self.monitors.items) |*monitor| self.freeMonitor(monitor);
@@ -236,14 +235,9 @@ pub const Screen = struct {
 		const border = self.optionValue(arena.allocator(), "general:col.active_border") orelse return;
 		const size = self.optionValue(arena.allocator(), "general:border_size") orelse return;
 
-		const strip_color = hypr.request(self.io, self.allocator, "j/getoption plugin:borders-plus-plus:col.border_1") catch null;
-		defer if (strip_color) |value| self.allocator.free(value);
-
-		const strip_size = hypr.request(self.io, self.allocator, "j/getoption plugin:borders-plus-plus:border_size_1") catch null;
-		defer if (strip_size) |value| self.allocator.free(value);
-
-		const strip_count = hypr.request(self.io, self.allocator, "j/getoption plugin:borders-plus-plus:add_borders") catch null;
-		defer if (strip_count) |value| self.allocator.free(value);
+		const strip_color = hypr.request(self.io, arena.allocator(), "j/getoption plugin:borders-plus-plus:col.border_1") catch null;
+		const strip_size = hypr.request(self.io, arena.allocator(), "j/getoption plugin:borders-plus-plus:border_size_1") catch null;
+		const strip_count = hypr.request(self.io, arena.allocator(), "j/getoption plugin:borders-plus-plus:add_borders") catch null;
 
 		const gradient = json.textAt(border, "gradient");
 		const width = json.integer(json.field(size, "int"));
@@ -271,12 +265,7 @@ pub const Screen = struct {
 
 	fn optionValue(self: *Screen, arena: Allocator, name: []const u8) ?json.Value {
 		const command = std.fmt.allocPrint(arena, "j/getoption {s}", .{name}) catch return null;
-		const body = hypr.request(self.io, self.allocator, command) catch return null;
-		defer self.allocator.free(body);
-
-		const parsed = json.parse(arena, body) catch return null;
-
-		return parsed.value;
+		return hyprx.query(self.io, arena, command) catch return null;
 	}
 
 	fn pluginShadow(self: *Screen, arena: Allocator) ?Shadow {
@@ -357,6 +346,8 @@ pub const Screen = struct {
 
 		for (self.monitors.items, monitors) |*monitor, *out| {
 			const modes = try arena.alloc(ModeOut, monitor.modes.items.len);
+			var resolutions: std.ArrayListUnmanaged(ResOut) = .empty;
+
 			for (monitor.modes.items, modes) |mode, *mode_out| {
 				mode_out.* = .{
 					.width = mode.width,
@@ -364,11 +355,7 @@ pub const Screen = struct {
 					.refresh = mode.refresh,
 					.label = try std.fmt.allocPrint(arena, "{d}x{d}@{d:.2}", .{ mode.width, mode.height, mode.refresh }),
 				};
-			}
 
-			var resolutions: std.ArrayListUnmanaged(ResOut) = .empty;
-
-			for (monitor.modes.items) |mode| {
 				var found: ?*ResOut = null;
 				for (resolutions.items) |*res| {
 					if (res.width == mode.width and res.height == mode.height) {
@@ -401,18 +388,11 @@ pub const Screen = struct {
 				try scales.append(arena, value);
 			}
 
-			var max_refresh: f64 = 0;
-			for (monitor.modes.items) |mode| {
-				if (mode.width == monitor.width and mode.height == monitor.height and mode.refresh > max_refresh) max_refresh = mode.refresh;
-			}
-
 			for (resolutions.items) |*res| {
 				sortmod.stable(ModeOut, res.refreshes, {}, byRefreshDesc);
 				res.label = try std.fmt.allocPrint(arena, "{d}x{d}", .{ res.width, res.height });
 				res.maxRefresh = @intFromFloat(@round(res.refreshes[0].refresh));
 			}
-
-			if (max_refresh == 0) max_refresh = monitor.refresh;
 
 			out.* = .{
 				.id = monitor.id,

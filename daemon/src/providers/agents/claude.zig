@@ -28,12 +28,6 @@ pub const Claude = struct {
 	fetching: bool = false,
 	next_refresh: i64 = 0,
 
-	const Cache = struct {
-		plan: []const u8,
-		savedAt: i64,
-		limits: []const limitmod.Limit,
-	};
-
 	pub fn create(allocator: Allocator, io: Io, client: *http.Client) !*Claude {
 		const self = try allocator.create(Claude);
 		self.* = .{ .allocator = allocator, .io = io, .http = client };
@@ -184,19 +178,19 @@ pub const Claude = struct {
 	}
 
 	fn setTransientFailure(self: *Claude, plan: []const u8, message: []const u8) void {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		setStr(self.allocator, &self.plan, plan) catch return;
-		setStr(self.allocator, &self.failure, if (self.limits.items.len == 0) message else "") catch return;
+		self.setPlan(plan, message, true);
 	}
 
 	fn setFailure(self: *Claude, plan: []const u8, message: []const u8) void {
+		self.setPlan(plan, message, false);
+	}
+
+	fn setPlan(self: *Claude, plan: []const u8, message: []const u8, transient: bool) void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
 		setStr(self.allocator, &self.plan, plan) catch return;
-		setStr(self.allocator, &self.failure, message) catch return;
+		setStr(self.allocator, &self.failure, if (transient and self.limits.items.len > 0) "" else message) catch return;
 	}
 
 	fn clear(self: *Claude) void {
@@ -267,13 +261,11 @@ pub const Claude = struct {
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);
 
-			const cache = Cache{
+			out.writer.print("{f}", .{std.json.fmt(.{
 				.plan = self.plan,
 				.savedAt = std.Io.Clock.real.now(self.io).toMilliseconds(),
 				.limits = self.limits.items,
-			};
-
-			out.writer.print("{f}", .{std.json.fmt(cache, .{})}) catch return;
+			}, .{})}) catch return;
 		}
 
 		proc.writeFileAtomic(self.io, self.allocator, path, out.written()) catch {};

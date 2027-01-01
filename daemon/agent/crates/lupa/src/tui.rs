@@ -8,7 +8,7 @@ use yudae_client::Client;
 use std::{io::Write, path::Path, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines}, net::unix::{OwnedReadHalf, OwnedWriteHalf}};
 
-const INK: Color = Color::Magenta;
+pub(crate) const INK: Color = Color::Magenta;
 const LONGEST: usize = 6;
 const FRAME: Duration = Duration::from_millis(33);
 const STILL: Duration = Duration::from_millis(100);
@@ -525,16 +525,20 @@ impl App {
         rows(&self.input, self.at, room.saturating_sub(1)).0.len().min(LONGEST) as u16 + 3 + if ask > 0 { ask + 2 } else { 0 }
     }
 
+    fn flowed(&self, inner: usize) -> Vec<(Vec<Line<'static>>, bool)> {
+        self.turns.iter().enumerate().skip(self.done).map(|(i, t)| {
+            let mut lines = if i > 0 { vec![Line::default()] } else { vec![] };
+            lines.extend(t.lines(inner));
+            (lines, t.settled())
+        }).collect()
+    }
+
     fn page(&mut self, wide: u16, high: u16, floor: usize) -> (Vec<paper::Row>, Buffer, Option<Position>) {
         let inner = wide.saturating_sub(2) as usize;
         let dock = self.tall(wide).min(high) as usize;
         let gap = usize::from(high as usize > dock + 1);
         let room = high as usize - dock - gap;
-        let turns: Vec<_> = self.turns.iter().enumerate().skip(self.done).map(|(i, t)| {
-            let mut lines = if i > 0 { vec![Line::default()] } else { vec![] };
-            lines.extend(t.lines(inner));
-            (lines, t.settled())
-        }).collect();
+        let turns = self.flowed(inner);
         if self.wide != inner {
             let mut sum = 0;
             if self.part > 0 { self.part = turns.first().map_or(0, |(lines, _)| lines.iter().take_while(|l| { sum += solid(l); sum <= self.mark }).count()) }
@@ -563,12 +567,8 @@ impl App {
 
     fn leave(&mut self, paper: &mut Paper, wide: u16) -> String {
         let inner = wide.saturating_sub(2) as usize;
-        let mut rest = vec![];
-        for (i, t) in self.turns.iter_mut().enumerate().skip(self.done) {
-            t.shown = usize::MAX;
-            if i > 0 { rest.push(Line::default()) }
-            rest.extend(t.lines(inner));
-        }
+        for t in self.turns.iter_mut().skip(self.done) { t.shown = usize::MAX }
+        let rest: Vec<Line> = self.flowed(inner).into_iter().flat_map(|(lines, _)| lines).collect();
         let past = paper::sheet(rest.into_iter().skip(self.part).collect(), wide);
         paper.write(past, vec![paper::Row::default()], Some((0, 0)))
     }
@@ -790,13 +790,13 @@ mod tests {
     fn caught(app: &mut App) { while app.behind() { app.step() } }
     fn notes(t: &Turn) -> Vec<&str> { t.parts.iter().filter_map(|p| if let Part::Note(n) = p { Some(n.as_str()) } else { None }).collect() }
 
-    struct Term { w: usize, h: usize, past: Vec<Vec<char>>, grid: Vec<Vec<char>>, x: usize, y: usize, shows: bool, sync: bool }
+    struct Term { w: usize, h: usize, past: Vec<Vec<char>>, grid: Vec<Vec<char>>, x: usize, y: usize, sync: bool }
 
     impl Term {
-        fn new(w: usize, h: usize) -> Self { Self { w, h, past: vec![], grid: vec![vec![]; h], x: 0, y: 0, shows: true, sync: false } }
+        fn new(w: usize, h: usize) -> Self { Self { w, h, past: vec![], grid: vec![vec![]; h], x: 0, y: 0, sync: false } }
         fn all(&self) -> Vec<String> { self.past.iter().chain(&self.grid).map(|r| r.iter().filter(|c| **c != '\0').collect::<String>().trim_end().to_string()).collect() }
         fn feed(&mut self, s: &str) {
-            let mut it = s.chars().peekable();
+            let mut it = s.chars();
             while let Some(c) = it.next() {
                 match c {
                     '\x1b' => {
@@ -813,8 +813,7 @@ mod tests {
                             ('J', "") => { assert_eq!(self.x, 0); for r in &mut self.grid[self.y..] { r.clear() } }
                             ('m', _) => {}
                             (c @ ('h' | 'l'), "?2026") => self.sync = c == 'h',
-                            (c @ ('h' | 'l'), "?25") => self.shows = c == 'h',
-                            ('h' | 'l', "?7") => {}
+                            ('h' | 'l', "?25" | "?7") => {}
                             other => panic!("{other:?}"),
                         }
                     }
@@ -835,9 +834,8 @@ mod tests {
         }
         fn resize(&mut self, w: usize, h: usize) {
             let (at, mut spot, mut rows) = (self.past.len() + self.y, 0, vec![]);
-            for (i, r) in self.past.drain(..).chain(self.grid.drain(..)).enumerate() {
+            for (i, mut r) in self.past.drain(..).chain(self.grid.drain(..)).enumerate() {
                 if i == at { spot = rows.len() + self.x / w }
-                let mut r = r;
                 while r.last() == Some(&' ') { r.pop(); }
                 if r.is_empty() { rows.push(r) } else { rows.extend(r.chunks(w).map(<[char]>::to_vec)) }
             }

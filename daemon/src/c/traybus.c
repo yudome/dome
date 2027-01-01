@@ -1,12 +1,10 @@
 #define _GNU_SOURCE
 #include "traybus.h"
+#include "busloop.h"
 
-#include <poll.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -41,6 +39,8 @@ typedef struct {
 	char key[KEY_SIZE];
 } action;
 
+BUS_QUEUE(queue, action, QUEUE_SIZE);
+
 typedef struct {
 	char *data;
 	size_t length;
@@ -50,13 +50,8 @@ typedef struct {
 static item items[MAX_ITEMS];
 static int item_count;
 static sd_bus *bus;
-static int wake_fd = -1;
 static void *callback_ctx;
 static tb_update_fn on_update;
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static action queue[QUEUE_SIZE];
-static int queue_head;
-static int queue_count;
 static int primary = 1;
 static char foreign_owner[64];
 static sd_bus_slot *foreign_added;
@@ -516,8 +511,6 @@ static void refresh(item *it, int with_menu)
 		fetch_menu(it);
 }
 
-static void push(const action *entry);
-
 static void add_item(const char *service, const char *path)
 {
 	char key[KEY_SIZE];
@@ -536,7 +529,7 @@ static void add_item(const char *service, const char *path)
 
 	action entry = { .kind = 12 };
 	snprintf(entry.key, KEY_SIZE, "%s", key);
-	push(&entry);
+	bus_push(&queue, &entry);
 }
 
 static void remove_service(const char *service)
@@ -878,43 +871,25 @@ static int on_item_signal(sd_bus_message *m, void *userdata, sd_bus_error *error
 	return 0;
 }
 
-static void push(const action *entry)
-{
-	pthread_mutex_lock(&lock);
-
-	if (queue_count < QUEUE_SIZE) {
-		queue[(queue_head + queue_count) % QUEUE_SIZE] = *entry;
-		queue_count++;
-	}
-
-	pthread_mutex_unlock(&lock);
-
-	if (wake_fd >= 0) {
-		uint64_t one = 1;
-		ssize_t ignored = write(wake_fd, &one, sizeof(one));
-		(void)ignored;
-	}
-}
-
 void tb_activate(const char *key, int32_t kind)
 {
 	action entry = { .kind = (int)kind };
 	snprintf(entry.key, KEY_SIZE, "%s", key);
-	push(&entry);
+	bus_push(&queue, &entry);
 }
 
 void tb_menu_event(const char *key, int32_t id)
 {
 	action entry = { .kind = 10, .id = id };
 	snprintf(entry.key, KEY_SIZE, "%s", key);
-	push(&entry);
+	bus_push(&queue, &entry);
 }
 
 void tb_menu_open(const char *key)
 {
 	action entry = { .kind = 11 };
 	snprintf(entry.key, KEY_SIZE, "%s", key);
-	push(&entry);
+	bus_push(&queue, &entry);
 }
 
 static void perform(const action *entry)
@@ -958,26 +933,14 @@ static void perform(const action *entry)
 	}
 }
 
-static void drain(void)
+static void drain(void *ctx)
 {
-	for (;;) {
-		action entry;
+	action entry;
 
-		pthread_mutex_lock(&lock);
+	(void)ctx;
 
-		if (queue_count == 0) {
-			pthread_mutex_unlock(&lock);
-			return;
-		}
-
-		entry = queue[queue_head];
-		queue_head = (queue_head + 1) % QUEUE_SIZE;
-		queue_count--;
-
-		pthread_mutex_unlock(&lock);
-
+	while (bus_pop(&queue, &entry))
 		perform(&entry);
-	}
 }
 
 int tb_run(void *ctx, tb_update_fn update)
@@ -987,10 +950,6 @@ int tb_run(void *ctx, tb_update_fn update)
 
 	callback_ctx = ctx;
 	on_update = update;
-
-	wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-	if (wake_fd < 0)
-		return -1;
 
 	r = sd_bus_open_user(&bus);
 	if (r < 0)
@@ -1032,37 +991,5 @@ int tb_run(void *ctx, tb_update_fn update)
 			watcher_owner_changed(owner);
 	}
 
-	for (;;) {
-		struct pollfd fds[2];
-		uint64_t usec = UINT64_MAX;
-		int timeout = -1;
-
-		drain();
-
-		while ((r = sd_bus_process(bus, NULL)) > 0)
-			;
-
-		if (r < 0)
-			return r;
-
-		sd_bus_get_timeout(bus, &usec);
-
-		if (usec != UINT64_MAX)
-			timeout = (int)((usec + 999) / 1000);
-
-		fds[0].fd = sd_bus_get_fd(bus);
-		fds[0].events = (short)sd_bus_get_events(bus);
-		fds[0].revents = 0;
-		fds[1].fd = wake_fd;
-		fds[1].events = POLLIN;
-		fds[1].revents = 0;
-
-		poll(fds, 2, timeout);
-
-		if (fds[1].revents & POLLIN) {
-			uint64_t sink;
-			ssize_t ignored = read(wake_fd, &sink, sizeof(sink));
-			(void)ignored;
-		}
-	}
+	return bus_loop(bus, &queue, drain, NULL);
 }

@@ -20,12 +20,12 @@ pub const Target = struct {
 	window: []const u8 = "",
 
 	pub fn parse(text: []const u8) !Target {
-		const slash = std.mem.indexOfScalar(u8, text, '/') orelse text.len;
+		const slash = std.mem.findScalar(u8, text, '/') orelse text.len;
 		const window = if (slash < text.len) text[slash + 1 ..] else "";
 		if (slash < text.len and window.len == 0) return error.BadTarget;
 		const head = text[0..slash];
 		if (std.mem.eql(u8, head, "host")) return .{ .window = window };
-		const colon = std.mem.indexOfScalar(u8, head, ':') orelse return error.BadTarget;
+		const colon = std.mem.findScalar(u8, head, ':') orelse return error.BadTarget;
 		const kind = std.meta.stringToEnum(Kind, head[0..colon]) orelse return error.BadTarget;
 		if (kind == .host or colon + 1 == head.len) return error.BadTarget;
 		return .{ .kind = kind, .name = head[colon + 1 ..], .window = window };

@@ -1,4 +1,5 @@
 const std = @import("std");
+const proc = @import("proc.zig");
 
 pub const Io = std.Io;
 pub const Allocator = std.mem.Allocator;
@@ -23,8 +24,8 @@ fn reap(io: Io, child: std.process.Child) void {
 }
 
 fn start(io: Io, options: std.process.SpawnOptions) std.process.SpawnError!std.process.Child {
-	const search = if (options.environ_map) |map| map.get("PATH") else null;
-	if (options.argv.len == 0 or !runnable(options.argv[0], search orelse std.mem.span(std.c.getenv("PATH") orelse "/usr/bin"))) return error.FileNotFound;
+	const search = if (options.environ_map) |map| map.get("PATH") else proc.envFrom(proc.environ(io, std.heap.smp_allocator) orelse "", "PATH");
+	if (options.argv.len == 0 or !runnable(options.argv[0], search orelse "/usr/bin")) return error.FileNotFound;
 
 	return std.process.spawn(io, options);
 }
@@ -35,7 +36,7 @@ pub fn runnable(name: []const u8, search: []const u8) bool {
 }
 
 pub fn which(buffer: *[std.fs.max_path_bytes]u8, name: []const u8, search: []const u8) ?[]const u8 {
-	if (std.mem.indexOfScalar(u8, name, '/') != null) return if (executable(buffer, name)) buffer[0..name.len] else null;
+	if (std.mem.findScalar(u8, name, '/') != null) return if (executable(buffer, name)) buffer[0..name.len] else null;
 
 	var dirs = std.mem.tokenizeScalar(u8, search, ':');
 	while (dirs.next()) |dir| {

@@ -383,19 +383,22 @@ pub const System = struct {
 	}
 
 	fn specLine(allocator: Allocator, info: CpuInfo) ![]u8 {
-		var out: std.Io.Writer.Allocating = .init(allocator);
+		var out: Io.Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
-
-		if (info.threads > 0) try out.writer.print("{d} threads", .{info.threads});
-		if (info.cores > 0 and info.cores != info.threads) try out.writer.print("{s}{d} cores", .{if (out.written().len > 0) "  " else "", info.cores});
-		if (info.mhz > 0) try out.writer.print("{s}{d:.1} GHz", .{if (out.written().len > 0) "  " else "", info.mhz / 1000});
-		if (info.cache > 0) {
-			if (info.cache >= 1024)
-				try out.writer.print("{s}{d} MB", .{if (out.written().len > 0) "  " else "", @as(i64, @intFromFloat(@round(info.cache / 1024)))})
-			else
-				try out.writer.print("{s}{d} KB", .{if (out.written().len > 0) "  " else "", @as(i64, @intFromFloat(info.cache))});
+		var sep: []const u8 = "";
+		if (info.threads > 0) {
+			try out.writer.print("{s}{d} threads", .{ sep, info.threads });
+			sep = "  ";
 		}
-
+		if (info.cores > 0 and info.cores != info.threads) {
+			try out.writer.print("{s}{d} cores", .{ sep, info.cores });
+			sep = "  ";
+		}
+		if (info.mhz > 0) {
+			try out.writer.print("{s}{d:.1} GHz", .{ sep, info.mhz / 1000 });
+			sep = "  ";
+		}
+		if (info.cache >= 1024) try out.writer.print("{s}{d} MB", .{ sep, @as(i64, @intFromFloat(@round(info.cache / 1024))) }) else if (info.cache > 0) try out.writer.print("{s}{d} KB", .{ sep, @as(i64, @intFromFloat(info.cache)) });
 		return out.toOwnedSlice();
 	}
 
@@ -446,26 +449,7 @@ pub const System = struct {
 		defer self.allocator.free(body);
 
 		var now: [max_cores + 1][4]i64 = undefined;
-		var count_cores: usize = 0;
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-		while (lines.next()) |line| {
-			if (!std.mem.startsWith(u8, line, "cpu")) continue;
-			if (count_cores >= max_cores + 1) break;
-
-			var fields = std.mem.tokenizeAny(u8, line, " \t");
-			_ = fields.next() orelse continue;
-
-			now[count_cores] = .{ 0, 0, 0, 0 };
-			var field: usize = 0;
-			while (fields.next()) |value| : (field += 1) {
-				if (field >= 4) break;
-				now[count_cores][field] = std.fmt.parseInt(i64, value, 10) catch 0;
-			}
-
-			count_cores += 1;
-		}
-
+		const count_cores = parseCpu(body, &now);
 		if (count_cores == 0) return;
 
 		self.mutex.lockUncancelable(self.io);
@@ -483,11 +467,7 @@ pub const System = struct {
 			self.cpu_graph_at = (self.cpu_graph_at + 1) % graph_len;
 			if (self.cpu_graph_count < graph_len) self.cpu_graph_count += 1;
 
-			var core: usize = 1;
-			while (core < count_cores) : (core += 1) {
-				self.cores[core - 1] = percentOf(self.last_cpu[core], now[core]) * 100;
-			}
-
+			for (1..count_cores) |core| self.cores[core - 1] = percentOf(self.last_cpu[core], now[core]) * 100;
 			self.core_count = count_cores - 1;
 		}
 
@@ -495,6 +475,20 @@ pub const System = struct {
 		self.last_cpu = now;
 		self.last_cpu_count = count_cores;
 		self.mutex.unlock(self.io);
+	}
+
+	fn parseCpu(body: []const u8, out: *[max_cores + 1][4]i64) usize {
+		var count: usize = 0;
+		var lines = std.mem.splitScalar(u8, body, '\n');
+		while (lines.next()) |line| {
+			if (!std.mem.startsWith(u8, line, "cpu")) continue;
+			if (count >= out.len) break;
+			var fields = std.mem.tokenizeAny(u8, line, " \t");
+			_ = fields.next() orelse continue;
+			for (&out[count]) |*slot| slot.* = std.fmt.parseInt(i64, fields.next() orelse "0", 10) catch 0;
+			count += 1;
+		}
+		return count;
 	}
 
 	const Split = struct { user: f64 = 0, system: f64 = 0, idle: f64 = 0 };
@@ -579,24 +573,12 @@ pub const System = struct {
 		const body = proc.readFile(self.io, self.allocator, "/sys/class/power_supply/BAT0/uevent") catch return;
 		defer self.allocator.free(body);
 
-		var present = false;
-		var pct: f64 = 0;
-		var state: []const u8 = "";
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-		while (lines.next()) |line| {
-			if (std.mem.startsWith(u8, line, "POWER_SUPPLY_CAPACITY=")) {
-				pct = std.fmt.parseFloat(f64, line["POWER_SUPPLY_CAPACITY=".len..]) catch 0;
-				present = true;
-			}
-
-			if (std.mem.startsWith(u8, line, "POWER_SUPPLY_STATUS=")) {
-				state = std.mem.trim(u8, line["POWER_SUPPLY_STATUS=".len..], " \r");
-			}
-		}
+		const capacity = ueventText(body, "POWER_SUPPLY_CAPACITY");
+		const pct = if (capacity) |text| std.fmt.parseFloat(f64, text) catch 0 else 0;
+		const state = ueventText(body, "POWER_SUPPLY_STATUS") orelse "";
 
 		self.mutex.lockUncancelable(self.io);
-		self.battery_present = present;
+		self.battery_present = capacity != null;
 		self.battery_pct = pct;
 		self.battery_charging = std.mem.eql(u8, state, "Charging");
 		setStr(self.allocator, &self.battery_state, state) catch {};
@@ -675,10 +657,12 @@ pub const System = struct {
 		if (count.* < max_top) count.* += 1;
 	}
 
+	fn runQuiet(self: *System, argv: []const []const u8) void {
+		if (exec.run(self.io, self.allocator, argv)) |result| result.deinit(self.allocator) else |_| {}
+	}
+
 	pub fn logout(self: *System) void {
-		if (exec.run(self.io, self.allocator, &.{ "systemctl", "start", "greetd" })) |result| {
-			result.deinit(self.allocator);
-		} else |_| {}
+		self.runQuiet(&.{ "systemctl", "start", "greetd" });
 
 		if (hypr.request(self.io, self.allocator, "dispatch hl.dsp.exit()")) |out| {
 			self.allocator.free(out);
@@ -689,9 +673,9 @@ pub const System = struct {
 		const user = proc.env(self.io, self.allocator, "USER") orelse "";
 
 		if (session.len > 0) {
-			if (exec.run(self.io, self.allocator, &.{ "loginctl", "terminate-session", session })) |result| result.deinit(self.allocator) else |_| {}
+			self.runQuiet(&.{ "loginctl", "terminate-session", session });
 		} else if (user.len > 0) {
-			if (exec.run(self.io, self.allocator, &.{ "loginctl", "terminate-user", user })) |result| result.deinit(self.allocator) else |_| {}
+			self.runQuiet(&.{ "loginctl", "terminate-user", user });
 		}
 	}
 
@@ -843,12 +827,27 @@ pub const System = struct {
 		self.mutex.unlock(self.io);
 	}
 
+	fn processList(self: *System, arena: Allocator, entries: []const Process, ink: []const u8, comptime by_memory: bool) ![]ProcessOut {
+		var out: std.ArrayListUnmanaged(ProcessOut) = .empty;
+		for (entries) |*entry| try out.append(arena, .{
+			.pid = entry.pid,
+			.name = entry.name(),
+			.cmd = entry.name(),
+			.value = if (by_memory) @floatFromInt(entry.rss_kb) else @round(entry.cpu * 10) / 10,
+			.valueText = if (by_memory) try kbText(arena, entry.rss_kb) else try std.fmt.allocPrint(arena, "{d:.1}%", .{entry.cpu}),
+			.picture = self.pictureOf(entry.pid),
+			.color = ink,
+		});
+		return out.items;
+	}
+
 	pub fn render(self: *System, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
 		_ = self.scratch.reset(.retain_capacity);
 		const arena = self.scratch.allocator();
+		const fg = try inkText(arena, self.palette.foreground);
 
 		var governor_list: std.ArrayListUnmanaged([]const u8) = .empty;
 		var governor_it = std.mem.tokenizeAny(u8, self.governors, " \t\n");
@@ -868,35 +867,8 @@ pub const System = struct {
 			try graph.append(arena, @round(self.cpu_graph[at] * 10) / 10);
 		}
 
-		const foreground = try inkText(arena, self.palette.foreground);
-
-		var processes: std.ArrayListUnmanaged(ProcessOut) = .empty;
-		for (self.top[0..self.top_count]) |*entry| {
-			const load = @round(entry.cpu * 10) / 10;
-
-			try processes.append(arena, .{
-				.pid = entry.pid,
-				.name = entry.name(),
-				.cmd = entry.name(),
-				.value = load,
-				.valueText = try std.fmt.allocPrint(arena, "{d:.1}%", .{entry.cpu}),
-				.picture = self.pictureOf(entry.pid),
-				.color = foreground,
-			});
-		}
-
-		var by_mem: std.ArrayListUnmanaged(ProcessOut) = .empty;
-		for (self.mem_top[0..self.mem_count]) |*entry| {
-			try by_mem.append(arena, .{
-				.pid = entry.pid,
-				.name = entry.name(),
-				.cmd = entry.name(),
-				.value = @floatFromInt(entry.rss_kb),
-				.valueText = try kbText(arena, entry.rss_kb),
-				.picture = self.pictureOf(entry.pid),
-				.color = foreground,
-			});
-		}
+		const processes = try self.processList(arena, self.top[0..self.top_count], fg, false);
+		const by_mem = try self.processList(arena, self.mem_top[0..self.mem_count], fg, true);
 
 		const cpu_pct = @round(self.cpu_pct * 10) / 10;
 		const memory_pct = @round(self.mem_pct * 10) / 10;
@@ -924,8 +896,8 @@ pub const System = struct {
 				.user = @round(self.cpu_user * 100) / 100,
 				.system = @round(self.cpu_system * 100) / 100,
 				.idle = @round(self.cpu_idle * 100) / 100,
-				.color = foreground,
-				.ink = foreground,
+				.color = fg,
+				.ink = fg,
 				.coreInk = core_ink.items,
 				.cores = cores.items,
 				.graph = graph.items,
@@ -938,8 +910,8 @@ pub const System = struct {
 				.lines = &cpu_lines,
 			},
 			.memory = .{
-				.color = foreground,
-				.ink = foreground,
+				.color = fg,
+				.ink = fg,
 				.total = self.mem_total,
 				.used = self.mem_used,
 				.available = self.mem_available,
@@ -970,7 +942,7 @@ pub const System = struct {
 				.parts = try memoryParts(arena, self.mem_pool, .{ self.mem_used, self.mem_cached, self.mem_buffers, ram_free }, self.swap_used, swap_free),
 			},
 			.battery = .{
-				.color = foreground,
+				.color = fg,
 				.present = self.battery_present,
 				.pct = self.battery_pct,
 				.charging = self.battery_charging,
@@ -983,9 +955,9 @@ pub const System = struct {
 				.agents = self.awake_agents,
 				.want = self.awake_want,
 			},
-			.processes = processes.items,
-			.byCpu = processes.items,
-			.byMem = by_mem.items,
+			.processes = processes,
+			.byCpu = processes,
+			.byMem = by_mem,
 		};
 
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
@@ -1038,14 +1010,18 @@ fn plural(seconds: i64, unit: i64) []const u8 {
 	return if (seconds == unit) "" else "s";
 }
 
-fn ueventNumber(body: []const u8, key: []const u8) ?f64 {
+fn ueventText(body: []const u8, key: []const u8) ?[]const u8 {
 	var lines = std.mem.splitScalar(u8, body, '\n');
 	while (lines.next()) |line| {
 		if (line.len > key.len and std.mem.startsWith(u8, line, key) and line[key.len] == '=')
-			return std.fmt.parseFloat(f64, std.mem.trim(u8, line[key.len + 1 ..], " \r")) catch null;
+			return std.mem.trim(u8, line[key.len + 1 ..], " \r");
 	}
 
 	return null;
+}
+
+fn ueventNumber(body: []const u8, key: []const u8) ?f64 {
+	return std.fmt.parseFloat(f64, ueventText(body, key) orelse return null) catch null;
 }
 
 fn batteryWatts(body: []const u8) f64 {
@@ -1073,6 +1049,21 @@ test "cpu percent uses the sample window" {
 	try std.testing.expectEqual(@as(f64, 0), cpuPercent(10, 0));
 }
 
+fn testSystem(allocator: Allocator, io: Io) !*System {
+	const hub = try allocator.create(hubmod.Hub);
+	hub.* = .{ .allocator = allocator, .io = io };
+	return System.create(allocator, io, hub, null);
+}
+
+test "cpu stat lines read the total and each core" {
+	var out: [max_cores + 1][4]i64 = undefined;
+	const count = System.parseCpu("cpu  10 2 3 100 0 0 0 0 0 0\ncpu0 5 1 2 50 0 0 0 0 0 0\ncpu1 5 1 1 50 0 0 0 0 0 0\nintr 1 2 3\n", &out);
+	try std.testing.expectEqual(@as(usize, 3), count);
+	try std.testing.expectEqual([4]i64{ 10, 2, 3, 100 }, out[0]);
+	try std.testing.expectEqual([4]i64{ 5, 1, 2, 50 }, out[1]);
+	try std.testing.expectEqual([4]i64{ 5, 1, 1, 50 }, out[2]);
+}
+
 test "the full list reports every sampled process" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
@@ -1080,8 +1071,7 @@ test "the full list reports every sampled process" {
 	const allocator = arena.allocator();
 	const io = std.testing.io;
 
-	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
-	const system = try System.create(allocator, io, &hub, null);
+	const system = try testSystem(allocator, io);
 
 	var idle = Process{ .pid = 42, .rss_kb = 8 };
 	@memcpy(idle.comm[0..7], "kthread");
@@ -1105,8 +1095,7 @@ test "one synchronous sample fills the list before the first snapshot" {
 	const allocator = arena.allocator();
 	const io = std.testing.io;
 
-	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
-	const system = try System.create(allocator, io, &hub, null);
+	const system = try testSystem(allocator, io);
 
 	try std.testing.expectEqual(@as(usize, 0), system.all.items.len);
 
@@ -1125,8 +1114,7 @@ test "one synchronous sample seeds the cpu and the rss lists" {
 	const allocator = arena.allocator();
 	const io = std.testing.io;
 
-	var hub: hubmod.Hub = .{ .allocator = allocator, .io = io };
-	const system = try System.create(allocator, io, &hub, null);
+	const system = try testSystem(allocator, io);
 
 	system.sampleProcesses();
 

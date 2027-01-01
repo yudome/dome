@@ -13,8 +13,7 @@ pub const Cgroup = struct {
 	path: []const u8,
 
 	pub fn create(io: Io, allocator: Allocator, name: []const u8, mem_mb: u32, cores: u32) !Cgroup {
-		const uid = std.os.linux.getuid();
-		const path = try std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/yudae-vm-{s}", .{ uid, uid, name });
+		const path = try pathOf(allocator, name);
 
 		std.Io.Dir.createDirAbsolute(io, path, .default_dir) catch |err| switch (err) {
 			error.PathAlreadyExists => {},
@@ -83,19 +82,16 @@ pub const Cgroup = struct {
 	}
 
 	pub fn open(allocator: Allocator, name: []const u8) Cgroup {
-		const uid = std.os.linux.getuid();
-		const path = std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/yudae-vm-{s}", .{ uid, uid, name }) catch "";
-		return .{ .path = path };
+		return .{ .path = pathOf(allocator, name) catch "" };
 	}
 
 	pub fn attach(self: Cgroup, io: Io, pid: i32) void {
 		if (pid <= 0) return;
 
-		const text = std.fmt.allocPrint(std.heap.smp_allocator, "{d}", .{pid}) catch return;
-		defer std.heap.smp_allocator.free(text);
-
-		const path = std.fs.path.join(std.heap.smp_allocator, &.{ self.path, "cgroup.procs" }) catch return;
-		defer std.heap.smp_allocator.free(path);
+		var text_buffer: [16]u8 = undefined;
+		const text = std.fmt.bufPrint(&text_buffer, "{d}", .{pid}) catch return;
+		var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const path = std.fmt.bufPrint(&path_buffer, "{s}/cgroup.procs", .{self.path}) catch return;
 
 		proc.writeFile(io, path, text) catch |err| {
 			std.debug.print("cgroup attach: {s}\n", .{@errorName(err)});
@@ -147,6 +143,11 @@ pub const Cgroup = struct {
 		std.Io.Dir.cwd().deleteDir(io, self.path) catch {};
 	}
 };
+
+fn pathOf(allocator: Allocator, name: []const u8) ![]u8 {
+	const uid = std.os.linux.getuid();
+	return std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/yudae-vm-{s}", .{ uid, uid, name });
+}
 
 fn reclaimBytes(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void {
 	const text = std.fmt.allocPrint(allocator, "{d}", .{bytes}) catch return;

@@ -3,7 +3,7 @@
 #include "capture.h"
 #include "glyphs.h"
 #include "glwin.h"
-#include "wl.h"
+#include "util.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -710,10 +710,10 @@ static int ov_open(struct ov *o, const shot_request *req, char *err, int errlen)
 		.global = reg_global,
 	};
 	if (glw_open(&o->gl, &listener, err, errlen) != 0) return -1;
-	if (!o->shell) return wl_fail(err, errlen, "compositor lacks layer-shell");
+	if (!o->shell) return fail(err, errlen, "compositor lacks layer-shell");
 
 	o->mode_allowed = req->window_mode;
-	if (gl_programs(o) != 0) return wl_fail(err, errlen, "no GLES context");
+	if (gl_programs(o) != 0) return fail(err, errlen, "no GLES context");
 	return 0;
 }
 
@@ -723,7 +723,7 @@ static int ov_freeze(struct ov *o, const shot_request *req, char *err, int errle
 		if (capture_view(o, i, &req->outputs[i], err, errlen) != 0) return -1;
 
 	for (int i = 0; i < req->n_outputs; i++)
-		if (map_view(o, i) != 0) return wl_fail(err, errlen, "cannot map an overlay");
+		if (map_view(o, i) != 0) return fail(err, errlen, "cannot map an overlay");
 
 	for (int i = 0; i < req->n_windows && o->n_wins < MAX_WINDOWS; i++) {
 		const shot_window *w = &req->windows[i];
@@ -747,7 +747,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 
 	memset(out, 0, sizeof *out);
 	if (err && errlen > 0) err[0] = 0;
-	if (!req || !req->outputs || req->n_outputs <= 0 || req->n_outputs > MAX_VIEWS) return wl_fail(err, errlen, "no outputs");
+	if (!req || !req->outputs || req->n_outputs <= 0 || req->n_outputs > MAX_VIEWS) return fail(err, errlen, "no outputs");
 
 	o.dim = req->dim;
 	o.edge = req->edge;
@@ -759,7 +759,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 	o.ptr_view = -1;
 	o.hover_view = -1;
 	o.finished_window = -1;
-	o.deadline = wl_now_ms() + (req->timeout_ms > 0 ? req->timeout_ms : 120000);
+	o.deadline = now_ms() + (req->timeout_ms > 0 ? req->timeout_ms : 120000);
 	if (req->font_path) snprintf(o.font_path, sizeof o.font_path, "%s", req->font_path);
 
 	if (ov_open(&o, req, err, errlen) != 0) goto done;
@@ -769,7 +769,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 		int all = 1;
 		for (int i = 0; i < o.n_views; i++) if (!o.views[i].configured) all = 0;
 		if (all) break;
-		int left = (int)(o.deadline - wl_now_ms());
+		int left = (int)(o.deadline - now_ms());
 		if (left <= 0 || glw_pump(&o.gl, left) < 0) {
 			o.cancelled = 1;
 			goto result;
@@ -780,7 +780,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 	redraw(&o);
 
 	while (!o.done) {
-		int left = (int)(o.deadline - wl_now_ms());
+		int left = (int)(o.deadline - now_ms());
 		if (left <= 0 || glw_pump(&o.gl, left) < 0) {
 			o.cancelled = 1;
 			break;
@@ -799,18 +799,18 @@ result:
 	shot_rect r = o.finish;
 	clamp_rect(&r, v->img.w, v->img.h);
 	if (r.w <= 0 || r.h <= 0) {
-		wl_fail(err, errlen, "empty selection");
+		fail(err, errlen, "empty selection");
 		goto done;
 	}
 	out->px = malloc((size_t)r.w * r.h * 4);
 	if (!out->px) {
-		wl_fail(err, errlen, "out of memory");
+		fail(err, errlen, "out of memory");
 		goto done;
 	}
 	if (shot_crop_rgba(v->img.px, v->img.w, v->img.h, r, out->px) != 0) {
 		free(out->px);
 		out->px = NULL;
-		wl_fail(err, errlen, "crop failed");
+		fail(err, errlen, "crop failed");
 		goto done;
 	}
 	out->len = (size_t)r.w * r.h * 4;

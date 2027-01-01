@@ -53,14 +53,6 @@ pub const Config = struct {
 		return paths.settingsDir(self.io, allocator);
 	}
 
-	fn themePath(self: *Config, allocator: Allocator) []const u8 {
-		return paths.stateFile(self.io, allocator, "theme.toml");
-	}
-
-	fn cachePath(self: *Config, allocator: Allocator) []const u8 {
-		return paths.cacheFile(self.io, allocator, "settings.json");
-	}
-
 	fn watchLoop(self: *Config) void {
 		self.reload();
 
@@ -91,18 +83,15 @@ pub const Config = struct {
 		const body = configmod.readDir(self.io, self.allocator, folder) catch return;
 		defer self.allocator.free(body);
 
-		const theme_file = self.themePath(self.allocator);
+		const theme_file = paths.stateFile(self.io, self.allocator, "theme.toml");
 		defer self.allocator.free(theme_file);
 		const theme = proc.readFile(self.io, self.allocator, theme_file) catch "";
 		defer if (theme.len > 0) self.allocator.free(theme);
 
-		var combined: std.ArrayList(u8) = .empty;
-		defer combined.deinit(self.allocator);
-		if (body.len > 0) combined.appendSlice(self.allocator, body) catch return;
-		combined.append(self.allocator, '\n') catch return;
-		if (theme.len > 0) combined.appendSlice(self.allocator, theme) catch return;
+		const combined = std.mem.concat(self.allocator, u8, &.{ body, "\n", theme }) catch return;
+		defer self.allocator.free(combined);
 
-		if (!(self.update(combined.items) catch return)) return;
+		if (!(self.update(combined) catch return)) return;
 		self.writeCache();
 		self.hub.publish();
 		if (self.changed) |hook| hook.run(hook.ctx);
@@ -129,12 +118,12 @@ pub const Config = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		const cache = self.cachePath(self.allocator);
-		defer self.allocator.free(cache);
-		_ = writeIfChanged(self.io, self.allocator, cache, self.body);
+		var arena: std.heap.ArenaAllocator = .init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		_ = writeIfChanged(self.io, self.allocator, paths.cacheFile(self.io, a, "settings.json"), self.body);
 
-		const profile = std.fmt.allocPrint(self.allocator, "{s}/settings.json", .{paths.profileDir(self.io, self.allocator)}) catch return;
-		defer self.allocator.free(profile);
+		const profile = std.fmt.allocPrint(a, "{s}/settings.json", .{paths.profileDir(self.io, a)}) catch return;
 		_ = writeIfChanged(self.io, self.allocator, profile, self.body);
 	}
 
@@ -230,8 +219,7 @@ pub fn rewrite(alloc: Allocator, body: []const u8, name: []const u8, value: json
 			const head = rest[name.len..eq];
 			if (std.mem.trim(u8, head, " \t").len != 0) return error.UnknownKey;
 
-			var at = eq + 1;
-			while (at < rest.len and (rest[at] == ' ' or rest[at] == '\t')) at += 1;
+			const at = rest.len - std.mem.trimStart(u8, rest[eq + 1 ..], " \t").len;
 			const span = try literalEnd(rest, at);
 
 			var out: Writer.Allocating = .init(alloc);
@@ -419,9 +407,9 @@ test "a broken edit keeps the config it already had" {
 }
 
 const Line = struct {
-	key: []const u8 = "",
-	comment: []const u8 = "",
-	kind: ?Literal = null,
+	key: []const u8,
+	comment: []const u8,
+	kind: Literal,
 };
 
 fn lines(alloc: Allocator, body: []const u8) ![]Line {
@@ -440,8 +428,7 @@ fn lines(alloc: Allocator, body: []const u8) ![]Line {
 
 		const eq = std.mem.findScalar(u8, line, '=') orelse continue;
 		const key = std.mem.trim(u8, line[0..eq], " \t");
-		var at = eq + 1;
-		while (at < line.len and (line[at] == ' ' or line[at] == '\t')) at += 1;
+		const at = line.len - std.mem.trimStart(u8, line[eq + 1 ..], " \t").len;
 
 		if (at < line.len and (line[at] == '[' or line[at] == '{')) {
 			depth = brackets(line[at..]);
@@ -516,15 +503,13 @@ fn follow(alloc: Allocator, comment: []const u8, key: []const u8, value: json.Va
 	while (at < comment.len) {
 		if (std.mem.startsWith(u8, comment[at..], "Math.")) {
 			at += "Math.".len;
-			continue;
-		}
-		if (std.mem.startsWith(u8, comment[at..], key) and (at == 0 or !std.ascii.isAlphanumeric(comment[at - 1]))) {
+		} else if (std.mem.startsWith(u8, comment[at..], key) and (at == 0 or !std.ascii.isAlphanumeric(comment[at - 1]))) {
 			try expr.print(alloc, "({d})", .{number});
 			at += key.len;
-			continue;
+		} else {
+			if (comment[at] != ' ') try expr.append(alloc, comment[at]);
+			at += 1;
 		}
-		if (comment[at] != ' ') try expr.append(alloc, comment[at]);
-		at += 1;
 	}
 	return .{ .float = calc.calculate(expr.items) orelse return null };
 }
@@ -537,7 +522,7 @@ pub fn propagate(alloc: Allocator, body: []const u8, key: []const u8, value: jso
 		if (line.comment.len == 0) continue;
 		const derived = (try follow(alloc, line.comment, key, value)) orelse continue;
 		const typed: json.Value = switch (derived) {
-			.float => |n| if (line.kind.? == .integer) .{ .integer = @intFromFloat(@round(n)) } else derived,
+			.float => |n| if (line.kind == .integer) .{ .integer = @intFromFloat(@round(n)) } else derived,
 			else => derived,
 		};
 		next = rewrite(alloc, next, line.key, typed) catch continue;

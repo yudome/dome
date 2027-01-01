@@ -6,21 +6,45 @@ pub fn nowMs(io: std.Io) i64 {
 	return std.Io.Clock.real.now(io).toMilliseconds();
 }
 
+pub const Civil = struct {
+	year: usize,
+	month: usize,
+	day: usize,
+	weekday: usize,
+	hour: usize,
+	minute: usize,
+	second: usize,
+
+	pub fn of(ms: i64, offset: i64) Civil {
+		const secs: u64 = @intCast(@max(0, @divFloor(ms + offset, 1000)));
+		const epoch = std.time.epoch.EpochSeconds{ .secs = secs };
+		const day = epoch.getEpochDay();
+		const year_day = day.calculateYearDay();
+		const month_day = year_day.calculateMonthDay();
+		const clock = epoch.getDaySeconds();
+
+		return .{
+			.year = year_day.year,
+			.month = month_day.month.numeric(),
+			.day = month_day.day_index + 1,
+			.weekday = @intCast(day.day % 7),
+			.hour = clock.getHoursIntoDay(),
+			.minute = clock.getMinutesIntoHour(),
+			.second = clock.getSecondsIntoMinute(),
+		};
+	}
+};
+
 pub fn isoFromMs(allocator: Allocator, ms: i64) ![]u8 {
-	const secs: u64 = if (ms <= 0) 0 else @intCast(@divTrunc(ms, 1000));
-	const epoch = std.time.epoch.EpochSeconds{ .secs = secs };
-	const day = epoch.getEpochDay();
-	const year_day = day.calculateYearDay();
-	const month_day = year_day.calculateMonthDay();
-	const day_seconds = epoch.getDaySeconds();
+	const civil = Civil.of(ms, 0);
 
 	return std.fmt.allocPrint(allocator, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
-		year_day.year,
-		month_day.month.numeric(),
-		month_day.day_index + 1,
-		day_seconds.getHoursIntoDay(),
-		day_seconds.getMinutesIntoHour(),
-		day_seconds.getSecondsIntoMinute(),
+		civil.year,
+		civil.month,
+		civil.day,
+		civil.hour,
+		civil.minute,
+		civil.second,
 	});
 }
 

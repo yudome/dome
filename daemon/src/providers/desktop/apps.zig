@@ -40,17 +40,6 @@ pub const Entry = struct {
 	comment: []u8 = &.{},
 };
 
-pub const EntryOut = struct {
-	id: []const u8,
-	name: []const u8,
-	icon: []const u8,
-	exec: []const u8,
-	command: []const u8,
-	terminal: bool,
-	wmclass: []const u8,
-	comment: []const u8,
-};
-
 pub const Launch = struct {
 	ctx: *anyopaque,
 	run: *const fn (*anyopaque, []const u8) void,
@@ -121,9 +110,8 @@ pub const Apps = struct {
 		const len = yudae_xdg_handlers(try arena.dupeSentinel(u8, mime, 0), buffer.ptr, buffer.len);
 		var out: std.ArrayList(Handler) = .empty;
 		var lines = std.mem.splitScalar(u8, buffer[0..@intCast(@max(0, len))], '\n');
-		const first = lines.first();
+		const first = lines.next() orelse "";
 		const default = first[0 .. std.mem.indexOfScalar(u8, first, '\t') orelse 0];
-		lines.reset();
 		while (lines.next()) |line| {
 			const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
 			if (tab > 0) try out.append(arena, .{ .id = line[0..tab], .name = line[tab + 1 ..] });
@@ -201,7 +189,7 @@ pub const Apps = struct {
 	fn callStartup(self: *Apps, _: json.Value, allocator: Allocator) anyerror![]u8 {
 		var arena = std.heap.ArenaAllocator.init(allocator);
 		defer arena.deinit();
-		return std.fmt.allocPrint(allocator, "{{\"apps\":{f}}}", .{std.json.fmt(try programs.startup(self.io, arena.allocator()), .{})});
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .apps = try programs.startup(self.io, arena.allocator()) }, .{})});
 	}
 
 	fn callAutostart(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
@@ -462,16 +450,7 @@ pub const Apps = struct {
 		for (self.entries.items, 0..) |entry, i| {
 			if (i > 0) try writer.writeAll(",");
 			try writer.print("\"{s}\":", .{entry.id});
-			try writer.print("{f}", .{std.json.fmt(EntryOut{
-				.id = entry.id,
-				.name = entry.name,
-				.icon = entry.icon,
-				.exec = entry.exec,
-				.command = entry.command,
-				.terminal = entry.terminal,
-				.wmclass = entry.wmclass,
-				.comment = entry.comment,
-			}, .{})});
+			try writer.print("{f}", .{std.json.fmt(entry, .{})});
 		}
 		try writer.writeAll("},\"error\":");
 		try json.encodeText(writer, self.@"error");
@@ -644,10 +623,7 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/Nested.desktop", .data = visible });
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/notes.txt", .data = "not a desktop file" });
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/Hidden.desktop", .data =
-		"[Desktop Entry]\n" ++
-		"Name=Hidden App\n" ++
-		"Exec=/bin/hidden\n" ++
-		"Hidden=true\n" });
+		"[Desktop Entry]\nName=Hidden App\nExec=/bin/hidden\nHidden=true\n" });
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/deeper/one/two/three/four/Missed.desktop", .data = visible });
 
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -714,28 +690,23 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	defer arena.deinit();
 	const a = arena.allocator();
 
-	try sendOpen(self, a, "  FOOT  ");
-	try std.testing.expectEqual(@as(usize, 1), recorder.calls);
-	try std.testing.expectEqualStrings("foot", recorder.last());
+	const expectOpen = struct {
+		fn run(apps: *Apps, rec: *LaunchRecorder, alloc: Allocator, query: []const u8, calls: usize, id: []const u8) !void {
+			try sendOpen(apps, alloc, query);
+			try std.testing.expectEqual(calls, rec.calls);
+			try std.testing.expectEqualStrings(id, rec.last());
+		}
+	}.run;
 
-	try sendOpen(self, a, "  mozilla firefox ");
-	try std.testing.expectEqual(@as(usize, 2), recorder.calls);
-	try std.testing.expectEqualStrings("firefox", recorder.last());
-
-	try sendOpen(self, a, " ORG.GNOME.EXAMPLE ");
-	try std.testing.expectEqual(@as(usize, 3), recorder.calls);
-	try std.testing.expectEqualStrings("gedit", recorder.last());
-
-	try sendOpen(self, a, "fire");
-	try std.testing.expectEqual(@as(usize, 4), recorder.calls);
-	try std.testing.expectEqualStrings("firefox", recorder.last());
+	try expectOpen(self, &recorder, a, "  FOOT  ", 1, "foot");
+	try expectOpen(self, &recorder, a, "  mozilla firefox ", 2, "firefox");
+	try expectOpen(self, &recorder, a, " ORG.GNOME.EXAMPLE ", 3, "gedit");
+	try expectOpen(self, &recorder, a, "fire", 4, "firefox");
 
 	try std.testing.expectEqualStrings("firefox", try exactApp(self.entries.items, "mozilla firefox"));
 	for ([_][]const u8{ "fire", "vi", "" }) |name| try std.testing.expectError(error.NoApp, exactApp(self.entries.items, name));
 
-	try sendOpen(self, a, "vi");
-	try std.testing.expectEqual(@as(usize, 5), recorder.calls);
-	try std.testing.expectEqualStrings("image-viewer", recorder.last());
+	try expectOpen(self, &recorder, a, "vi", 5, "image-viewer");
 
 	try sendOpen(self, a, " zzz ");
 	try std.testing.expectEqual(@as(usize, 5), recorder.calls);
@@ -743,9 +714,7 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	var section = json.field((try json.parse(a, body)).value, "apps").?;
 	try std.testing.expectEqualStrings("no app matching \"zzz\"", json.textAt(section, "error"));
 
-	try sendOpen(self, a, "foot");
-	try std.testing.expectEqual(@as(usize, 6), recorder.calls);
-	try std.testing.expectEqualStrings("foot", recorder.last());
+	try expectOpen(self, &recorder, a, "foot", 6, "foot");
 	body = try hub.syncSnapshot(a);
 	section = json.field((try json.parse(a, body)).value, "apps").?;
 	try std.testing.expectEqualStrings("", json.textAt(section, "error"));

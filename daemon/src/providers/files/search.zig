@@ -94,11 +94,15 @@ pub const Search = struct {
 		};
 	}
 
+	fn spawn(self: *Search, comptime func: anytype) void {
+		if (std.Thread.spawn(.{}, func, .{self})) |thread| thread.detach() else |_| {}
+	}
+
 	/// Starts the stat checker and the cache warmer.
 	pub fn start(self: *Search) void {
 		self.file_pool = findmod.Pool.create(self.allocator, self.io) catch null;
-		if (std.Thread.spawn(.{}, checkFiles, .{self})) |checker| checker.detach() else |_| {}
-		if (std.Thread.spawn(.{}, warmFiles, .{self})) |warmer| warmer.detach() else |_| {}
+		self.spawn(checkFiles);
+		self.spawn(warmFiles);
 	}
 
 	/// Loads the saved index, starts the recent-files log and follows changes; run off the main thread.
@@ -108,7 +112,7 @@ pub const Search = struct {
 			if (recent.start()) self.recent = recent else |_| {}
 		} else |_| {}
 		self.refreshFiles();
-		if (std.Thread.spawn(.{}, followFiles, .{self})) |thread| thread.detach() else |_| {}
+		self.spawn(followFiles);
 	}
 
 	/// One page more of hits for `search`, or the cached ones when nothing changed.
@@ -144,7 +148,7 @@ pub const Search = struct {
 	}
 
 	pub fn rebuild(self: *Search) void {
-		if (std.Thread.spawn(.{}, rebuildThread, .{self})) |thread| thread.detach() else |_| {}
+		self.spawn(rebuildThread);
 	}
 
 	fn rebuildThread(self: *Search) void {
@@ -181,17 +185,13 @@ pub const Search = struct {
 		return self.file_rows;
 	}
 
-	fn pathHit(self: *Search, arena: Allocator, path: []const u8, needle: []const u8, home: []const u8, fresh: bool) !FileHit {
+	fn fileHit(self: *Search, arena: Allocator, path: []const u8, quality: u8, home: bool, depth: usize, fresh: bool, dir: ?bool) !FileHit {
 		const id = try std.fmt.allocPrint(arena, "file:{s}", .{path});
-		return .{
-			.path = path,
-			.id = id,
-			.quality = findmod.quality(std.fs.path.basename(path), needle),
-			.home = std.mem.startsWith(u8, path, home) and path.len > home.len and path[home.len] == '/',
-			.used = self.owner.lastUsed(self.owner.ctx, id),
-			.depth = std.mem.count(u8, path, "/"),
-			.fresh = fresh,
-		};
+		return .{ .path = path, .id = id, .quality = quality, .home = home, .used = self.owner.lastUsed(self.owner.ctx, id), .depth = depth, .fresh = fresh, .dir = dir };
+	}
+
+	fn pathHit(self: *Search, arena: Allocator, path: []const u8, needle: []const u8, home: []const u8, fresh: bool) !FileHit {
+		return self.fileHit(arena, path, findmod.quality(std.fs.path.basename(path), needle), std.mem.startsWith(u8, path, home) and path.len > home.len and path[home.len] == '/', std.mem.count(u8, path, "/"), fresh, null);
 	}
 
 	pub fn findFiles(self: *Search, arena: Allocator, search: []const u8, limit: usize) ![]Hit {
@@ -228,8 +228,7 @@ pub const Search = struct {
 			for ([_][]const findmod.Hit{ found.distinct, found.all }, [_]*std.ArrayList(FileHit){ &first, &second }) |hits, list| {
 				for (hits) |hit| {
 					const path = try arena.dupe(u8, index.path(&buffer, hit.id()));
-					const id = try std.fmt.allocPrint(arena, "file:{s}", .{path});
-					try list.append(arena, .{ .path = path, .id = id, .quality = hit.quality(), .home = hit.home(), .used = self.owner.lastUsed(self.owner.ctx, id), .depth = hit.depth(), .fresh = false, .dir = hit.dir });
+					try list.append(arena, try self.fileHit(arena, path, hit.quality(), hit.home(), hit.depth(), false, hit.dir));
 				}
 			}
 		};

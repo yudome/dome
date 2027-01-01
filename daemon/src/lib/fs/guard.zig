@@ -22,9 +22,8 @@ pub const OpenHow = extern struct {
 };
 
 pub fn openat2(dirfd: i32, path: []const u8, flags: u32, mode: u32, resolve: u64) !i32 {
-	const z = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
+	const z = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 	defer std.heap.smp_allocator.free(z);
-	@memcpy(z, path);
 
 	var how: OpenHow = .{ .flags = flags, .mode = mode, .resolve = resolve };
 	const result = linux.syscall4(.openat2, @as(u32, @bitCast(dirfd)), @intFromPtr(z.ptr), @intFromPtr(&how), @sizeOf(OpenHow));
@@ -213,9 +212,8 @@ pub fn removeTree(path: []const u8, guard: *const Guard, root: []const u8) !void
 }
 
 fn removeEntry(parent_fd: i32, name: []const u8) !void {
-	const z = try std.heap.smp_allocator.allocSentinel(u8, name.len, 0);
+	const z = try std.heap.smp_allocator.dupeSentinel(u8, name, 0);
 	defer std.heap.smp_allocator.free(z);
-	@memcpy(z, name);
 
 	var st: linux.Statx = undefined;
 	const checked = linux.statx(parent_fd, z.ptr, linux.AT.SYMLINK_NOFOLLOW, linux.STATX.BASIC_STATS, &st);
@@ -329,14 +327,9 @@ test "protected paths and symlink escapes refuse removal" {
 
 	try std.testing.expectError(error.Protected, removeTree(secret, &guard, root));
 	try std.testing.expectError(error.Denied, removeTree(escape, &guard, root));
-	try std.testing.expect(testExists(io, secret_file));
-	try std.testing.expect(testExists(io, outside_file));
+	try std.testing.expect(proc.exists(io, secret_file));
+	try std.testing.expect(proc.exists(io, outside_file));
 
 	try removeTree(link, &guard, root);
-	try std.testing.expect(testExists(io, outside_file));
-}
-
-fn testExists(io: Io, path: []const u8) bool {
-	_ = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
-	return true;
+	try std.testing.expect(proc.exists(io, outside_file));
 }

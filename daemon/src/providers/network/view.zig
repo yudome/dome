@@ -165,71 +165,41 @@ pub fn signalText(allocator: Allocator, pct: i64) ![]const u8 {
 	return std.fmt.allocPrint(allocator, "{d}%", .{pct});
 }
 
+fn expectFormat(comptime f: anytype, value: anytype, want: []const u8) !void {
+	const got = try f(std.testing.allocator, value);
+	defer std.testing.allocator.free(got);
+	try std.testing.expectEqualStrings(want, got);
+}
+
 test "rates format" {
-	const allocator = std.testing.allocator;
-
-	const idle = try rateText(allocator, 0);
-	defer allocator.free(idle);
-	try std.testing.expectEqualStrings("0 B/s", idle);
-
-	const bytes = try rateText(allocator, 512);
-	defer allocator.free(bytes);
-	try std.testing.expectEqualStrings("512 B/s", bytes);
-
-	const kb = try rateText(allocator, 1600);
-	defer allocator.free(kb);
-	try std.testing.expectEqualStrings("2 KB/s", kb);
-
-	const mb = try rateText(allocator, 1.2 * 1024 * 1024);
-	defer allocator.free(mb);
-	try std.testing.expectEqualStrings("1.2 MB/s", mb);
+	try expectFormat(rateText, 0, "0 B/s");
+	try expectFormat(rateText, 512, "512 B/s");
+	try expectFormat(rateText, 1600, "2 KB/s");
+	try expectFormat(rateText, 1.2 * 1024 * 1024, "1.2 MB/s");
 }
 
 test "speed text is whole megabits" {
-	const allocator = std.testing.allocator;
-
-	const zero = try speedText(allocator, 0);
-	defer allocator.free(zero);
-	try std.testing.expectEqualStrings("0", zero);
-
-	const one = try speedText(allocator, 125000);
-	defer allocator.free(one);
-	try std.testing.expectEqualStrings("1", one);
-
-	const twenty = try speedText(allocator, 2_500_000);
-	defer allocator.free(twenty);
-	try std.testing.expectEqualStrings("20", twenty);
+	try expectFormat(speedText, 0, "0");
+	try expectFormat(speedText, 125000, "1");
+	try expectFormat(speedText, 2_500_000, "20");
 }
 
 test "speed ceiling climbs the ladder" {
-	try std.testing.expectEqual(@as(f64, 625000), speedCeiling(0));
-	try std.testing.expectEqual(@as(f64, 3125000), speedCeiling(1_000_000));
-	try std.testing.expectEqual(@as(f64, 125000000), speedCeiling(100_000_000));
+	for ([_][2]f64{ .{ 0, 625000 }, .{ 1_000_000, 3125000 }, .{ 100_000_000, 125000000 } }) |case|
+		try std.testing.expectEqual(case[1], speedCeiling(case[0]));
 }
 
 test "signal percent maps to bars" {
-	try std.testing.expectEqual(@as(i64, 4), signalBars(100));
-	try std.testing.expectEqual(@as(i64, 4), signalBars(81));
-	try std.testing.expectEqual(@as(i64, 3), signalBars(80));
-	try std.testing.expectEqual(@as(i64, 3), signalBars(56));
-	try std.testing.expectEqual(@as(i64, 2), signalBars(55));
-	try std.testing.expectEqual(@as(i64, 2), signalBars(31));
-	try std.testing.expectEqual(@as(i64, 1), signalBars(30));
-	try std.testing.expectEqual(@as(i64, 1), signalBars(6));
-	try std.testing.expectEqual(@as(i64, 0), signalBars(5));
-	try std.testing.expectEqual(@as(i64, 0), signalBars(-20));
-	try std.testing.expectEqual(@as(i64, 4), signalBars(200));
+	const cases = [_][2]i64{ .{ 100, 4 }, .{ 81, 4 }, .{ 80, 3 }, .{ 56, 3 }, .{ 55, 2 }, .{ 31, 2 }, .{ 30, 1 }, .{ 6, 1 }, .{ 5, 0 }, .{ -20, 0 }, .{ 200, 4 } };
+	for (cases) |case| try std.testing.expectEqual(case[1], signalBars(case[0]));
 }
 
 test "signal text is a percent or a dash" {
 	const allocator = std.testing.allocator;
-
 	const some = try signalText(allocator, 83);
 	defer allocator.free(some);
 	try std.testing.expectEqualStrings("83%", some);
-
-	const none = try signalText(allocator, -1);
-	try std.testing.expectEqualStrings("-", none);
+	try std.testing.expectEqualStrings("-", try signalText(allocator, -1));
 }
 
 test "a full sample column fills its half of the cell" {
@@ -410,10 +380,8 @@ fn art(allocator: Allocator, grid: []const bool, columns: usize) ![]const u8 {
 }
 
 test "wifi security decides whether a network is locked" {
-	try std.testing.expect(locked("WPA2"));
-	try std.testing.expect(locked("WPA1 WPA2 802.1X"));
-	try std.testing.expect(!locked(""));
-	try std.testing.expect(!locked("--"));
+	for ([_][]const u8{ "WPA2", "WPA1 WPA2 802.1X" }) |security| try std.testing.expect(locked(security));
+	for ([_][]const u8{ "", "--" }) |security| try std.testing.expect(!locked(security));
 }
 
 /// The first adapter of `kind`, for the panel's ethernet and Wi-Fi rows.

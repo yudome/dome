@@ -1,7 +1,6 @@
-use ratatui::{style::{Color, Stylize}, text::{Line, Span}};
+use crate::tui::{INK, wrap};
 use dome_core::front::{Bar, PERIODS, Usage, percent, plural, price, short};
-
-const INK: Color = Color::Magenta;
+use ratatui::{style::{Color, Stylize}, text::{Line, Span}};
 const TALL: usize = 8;
 const STEPS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
@@ -54,7 +53,7 @@ pub fn lines(u: &Usage, days: u32, room: usize) -> Vec<Line<'static>> {
         let mut more = vec![plural(m.requests, "request"), format!("{}% finished", percent(m.finished, m.requests)), format!("{}% cached", percent(m.cached, m.input))];
         if m.finished > 0 { more.push(format!("{} tokens per finished request", short(m.tokens() / m.finished))) }
         if m.cost > 0.0 { more.push(price(m.cost)) }
-        out.extend(crate::tui::wrap(&more.join(", "), room).into_iter().map(|row| Line::from(row).dark_gray()));
+        out.extend(wrap(&more.join(", "), room).into_iter().map(|row| Line::from(row).dark_gray()));
     }
     out
 }

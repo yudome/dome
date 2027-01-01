@@ -105,7 +105,7 @@ pub const Network = struct {
 	fn cmdScan(self: *Network, value: json.Value) void {
 		if (!json.flag(value, "scan")) return;
 		self.stale.store(true, .monotonic);
-		self.scan(true);
+		self.radio.scan(true);
 	}
 
 	fn cmdConnect(self: *Network, value: json.Value) void {
@@ -264,17 +264,12 @@ pub const Network = struct {
 		const wireless_path = std.fmt.bufPrint(&path_buf, "/sys/class/net/{s}/wireless", .{best_iface}) catch return;
 		const kind: []const u8 = if (proc.exists(self.io, wireless_path)) "wifi" else "ethernet";
 
+		var text: [64]u8 = undefined;
 		const state_path = std.fmt.bufPrint(&path_buf, "/sys/class/net/{s}/operstate", .{best_iface}) catch return;
-		const state_body = proc.readFile(self.io, self.allocator, state_path) catch "";
-		defer if (state_body.len > 0) self.allocator.free(state_body);
-
-		const up = std.mem.startsWith(u8, state_body, "up");
+		const up = std.mem.startsWith(u8, Io.Dir.cwd().readFile(self.io, state_path, &text) catch "", "up");
 
 		const speed_path = std.fmt.bufPrint(&path_buf, "/sys/class/net/{s}/speed", .{best_iface}) catch return;
-		const speed_body = proc.readFile(self.io, self.allocator, speed_path) catch "";
-		defer if (speed_body.len > 0) self.allocator.free(speed_body);
-
-		const speed = std.fmt.parseInt(i64, std.mem.trim(u8, speed_body, " \n\r"), 10) catch 0;
+		const speed = std.fmt.parseInt(i64, std.mem.trim(u8, Io.Dir.cwd().readFile(self.io, speed_path, &text) catch "", " \n\r"), 10) catch 0;
 
 		self.mutex.lockUncancelable(self.io);
 		if (!std.mem.eql(u8, self.iface, best_iface) or !std.mem.eql(u8, self.kind, kind)) self.stale.store(true, .monotonic);
@@ -333,10 +328,6 @@ pub const Network = struct {
 		defer self.mutex.unlock(self.io);
 
 		return self.connected;
-	}
-
-	pub fn scan(self: *Network, rescan: bool) void {
-		self.radio.scan(rescan);
 	}
 
 	fn sampleAddresses(self: *Network, iface: []const u8) void {
@@ -430,18 +421,10 @@ pub const Network = struct {
 	}
 
 	fn finishDns(self: *Network, err: []const u8) void {
-		const copy = self.allocator.dupe(u8, err);
-
 		self.mutex.lockUncancelable(self.io);
 		self.dns_pending = false;
-
-		if (copy) |text| {
-			self.allocator.free(self.dns_error);
-			self.dns_error = text;
-		} else |_| {}
-
+		self.setStr(&self.dns_error, err);
 		self.mutex.unlock(self.io);
-
 		self.hub.publish();
 	}
 
@@ -715,15 +698,15 @@ pub const Network = struct {
 };
 
 fn historyOut(arena: Allocator, self: *Network) ![]views.HistOut {
-	var out: std.ArrayListUnmanaged(views.HistOut) = .empty;
+	const out = try arena.alloc(views.HistOut, self.history_count);
 	const start = (self.history_start + history_len - self.history_count) % history_len;
 
-	for (0..self.history_count) |index| {
+	for (out, 0..) |*row, index| {
 		const entry = self.history[(start + index) % history_len];
-		try out.append(arena, .{ .down = @round(entry.down), .up = @round(entry.up) });
+		row.* = .{ .down = @round(entry.down), .up = @round(entry.up) };
 	}
 
-	return out.items;
+	return out;
 }
 
 fn detailsOut(arena: Allocator, self: *Network) ![]views.DetailOut {
@@ -762,24 +745,17 @@ fn afterColon(line: []const u8) []const u8 {
 	return std.mem.trim(u8, line[at + 1 ..], " \t\r");
 }
 
+fn expectDns(body: []const u8, want: []const u8) !void {
+	const got = try dnsList(std.testing.allocator, body);
+	defer std.testing.allocator.free(got);
+	try std.testing.expectEqualStrings(want, got);
+}
+
 test "dns list joins every server nmcli prints" {
-	const allocator = std.testing.allocator;
-
-	const one = try dnsList(allocator, "1.1.1.1\n");
-	defer allocator.free(one);
-	try std.testing.expectEqualStrings("1.1.1.1", one);
-
-	const many = try dnsList(allocator, "1.1.1.1\n1.0.0.1\n\n");
-	defer allocator.free(many);
-	try std.testing.expectEqualStrings("1.1.1.1 1.0.0.1", many);
-
-	const dhcp = try dnsList(allocator, "75.75.75.75 | 75.75.76.76\n");
-	defer allocator.free(dhcp);
-	try std.testing.expectEqualStrings("75.75.75.75 75.75.76.76", dhcp);
-
-	const none = try dnsList(allocator, "\n");
-	defer allocator.free(none);
-	try std.testing.expectEqualStrings("", none);
+	try expectDns("1.1.1.1\n", "1.1.1.1");
+	try expectDns("1.1.1.1\n1.0.0.1\n\n", "1.1.1.1 1.0.0.1");
+	try expectDns("75.75.75.75 | 75.75.76.76\n", "75.75.75.75 75.75.76.76");
+	try expectDns("\n", "");
 }
 
 test "dns reads the servers out of the terse device fields" {

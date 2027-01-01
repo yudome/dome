@@ -129,8 +129,7 @@ pub const Features = struct {
 
 	fn run(self: *Features, kind: Work, change: []u8) void {
 		defer self.allocator.free(change);
-		const finish = if (kind == .apply) self.restarts() catch "" else "";
-		defer self.allocator.free(finish);
+		const finish = if (kind == .apply) self.restarts() else "";
 		const argv: []const []const u8 = switch (kind) {
 			.refresh => &.{},
 			.stage => &.{ "mt", "--stage", "feature", "set", change },
@@ -161,7 +160,7 @@ pub const Features = struct {
 		arena.deinit();
 	}
 
-	fn restarts(self: *Features) ![]u8 {
+	fn restarts(self: *Features) []const u8 {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 		var level: enum { none, session, reboot } = .none;
@@ -169,11 +168,11 @@ pub const Features = struct {
 			if (std.mem.eql(u8, f.restart, "reboot")) level = .reboot;
 			if (std.mem.eql(u8, f.restart, "session") and level == .none) level = .session;
 		};
-		return self.allocator.dupe(u8, switch (level) {
+		return switch (level) {
 			.none => "",
 			.session => "Log out and in again to finish",
 			.reboot => "Restart to finish",
-		});
+		};
 	}
 
 	pub fn render(self: *Features, writer: *Writer) !void {
@@ -203,9 +202,9 @@ fn isOn(value: Value) bool {
 }
 
 fn wordOf(value: Value) []const u8 {
+	if (flagged(value)) |on| return if (on) "On" else "Off";
 	return switch (value) {
-		.bool => |on| if (on) "On" else "Off",
-		.string => |text| if (std.mem.eql(u8, text, "true")) "On" else if (std.mem.eql(u8, text, "false")) "Off" else text,
+		.string => |text| text,
 		else => "",
 	};
 }
@@ -258,9 +257,7 @@ test "the page shows what is wanted, and a pick is the next value" {
 	try std.testing.expectEqualStrings("features.gaming=off", try nextOf(arena.allocator(), self.list[0]));
 	try std.testing.expectEqualStrings("performance.scheduler=auto", try nextOf(arena.allocator(), self.list[1]));
 
-	const finish = try self.restarts();
-	defer allocator.free(finish);
-	try std.testing.expectEqualStrings("Restart to finish", finish);
+	try std.testing.expectEqualStrings("Restart to finish", self.restarts());
 }
 
 test "the reason is the last thing mt says" {

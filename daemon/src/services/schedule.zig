@@ -76,10 +76,8 @@ fn date(text: []const u8) !i64 {
 	const month = std.fmt.parseInt(u4, text[5..7], 10) catch return error.BadDate;
 	const day = std.fmt.parseInt(i64, text[8..10], 10) catch return error.BadDate;
 	if (year < 2000 or month < 1 or month > 12 or day < 1) return error.BadDate;
-	if (day > std.time.epoch.getDaysInMonth(@intCast(year), @enumFromInt(month))) return error.BadDate;
-	const y = if (month <= 2) year - 1 else year;
-	const m: i64 = @mod(@as(i64, month) + 9, 12);
-	return y * 365 + @divFloor(y, 4) - @divFloor(y, 100) + @divFloor(y, 400) + @divFloor(m * 153 + 2, 5) + day - 1 - 719468;
+	if (day > fmt.daysInMonth(year, month)) return error.BadDate;
+	return fmt.daysFromCivil(year, month, day);
 }
 
 fn week(text: []const u8) !u7 {
@@ -147,10 +145,7 @@ pub const Schedule = struct {
 		defer kept.deinit();
 		self.last = kept.value.last;
 		for (kept.value.jobs) |job| {
-			try self.jobs.ensureUnusedCapacity(self.allocator, 1);
-			var own = job;
-			own.text = try self.allocator.dupe(u8, job.text);
-			self.jobs.appendAssumeCapacity(own);
+			_ = try self.insert(job);
 			self.last = @max(self.last, job.id);
 		}
 	}
@@ -186,17 +181,22 @@ pub const Schedule = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 		if (self.jobs.items.len >= max_jobs) return error.TooManyJobs;
-		try self.jobs.ensureUnusedCapacity(self.allocator, 1);
-		var own = job;
-		own.id = self.last + 1;
-		own.text = try self.allocator.dupe(u8, job.text);
-		self.jobs.appendAssumeCapacity(own);
+		const own = try self.insert(.{ .id = self.last + 1, .text = job.text, .when = job.when, .next = job.next });
 		self.last += 1;
 		self.save() catch |err| {
 			self.allocator.free(self.jobs.pop().?.text);
 			return err;
 		};
 		self.loop.wake();
+		return own;
+	}
+
+	fn insert(self: *Schedule, job: Job) !Job {
+		var own = job;
+		own.text = try self.allocator.dupe(u8, job.text);
+		errdefer self.allocator.free(own.text);
+		try self.jobs.ensureUnusedCapacity(self.allocator, 1);
+		self.jobs.appendAssumeCapacity(own);
 		return own;
 	}
 
@@ -277,10 +277,7 @@ pub const Schedule = struct {
 		if (self.find(job.id)) |at| {
 			self.jobs.items[at].next = job.next;
 		} else {
-			self.jobs.ensureUnusedCapacity(self.allocator, 1) catch return;
-			var own = job;
-			own.text = self.allocator.dupe(u8, job.text) catch return;
-			self.jobs.appendAssumeCapacity(own);
+			_ = self.insert(job) catch return;
 		}
 		self.save() catch |err| std.debug.print("schedule: {s}\n", .{@errorName(err)});
 	}

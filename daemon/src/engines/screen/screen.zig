@@ -27,13 +27,18 @@ extern fn enc_picture(e: *Encoder, px: [*]const u8, at: i64, key: c_int, out: *[
 extern fn enc_bitrate(e: *Encoder, bitrate: i64) void;
 extern fn enc_close(e: *Encoder) void;
 
+const least_rate = 300_000;
+const most_rate = 200_000_000;
+const usual_rate = 10_000_000;
+const usual_most = 3;
+
 pub const Wish = struct {
 	output: []const u8 = "",
 	width: i64 = 0,
 	height: i64 = 0,
 	fps: i64 = 60,
-	rate: i64 = 10_000_000,
-	most: i64 = 3,
+	rate: i64 = usual_rate,
+	most: i64 = usual_most,
 	h264: bool = false,
 	sharp: bool = false,
 	window: stage.Size = .of(0, 0),
@@ -45,8 +50,8 @@ pub const Wish = struct {
 			.width = std.math.clamp(json.integer(json.field(value, "width")), 0, 7680),
 			.height = std.math.clamp(json.integer(json.field(value, "height")), 0, 4320),
 			.fps = within(value, "fps", 60, 1, 240),
-			.rate = within(value, "rate", 10_000_000, least_rate, most_rate),
-			.most = within(value, "most", 3, 1, 32),
+			.rate = within(value, "rate", usual_rate, least_rate, most_rate),
+			.most = within(value, "most", usual_most, 1, 32),
 			.h264 = json.flag(value, "h264"),
 			.sharp = json.flag(value, "sharp"),
 			.window = if (window.len == 2) .of(json.integer(window[0]), json.integer(window[1])) else .of(0, 0),
@@ -54,12 +59,12 @@ pub const Wish = struct {
 	}
 };
 
-const least_rate = 300_000;
-const most_rate = 200_000_000;
+fn bounded(found: i64, usual: i64, low: i64, high: i64) i64 {
+	return if (found == 0) usual else std.math.clamp(found, low, high);
+}
 
 fn within(value: json.Value, name: []const u8, usual: i64, low: i64, high: i64) i64 {
-	const found = json.integer(json.field(value, name));
-	return if (found == 0) usual else std.math.clamp(found, low, high);
+	return bounded(json.integer(json.field(value, name)), usual, low, high);
 }
 
 pub fn fit(in_w: i64, in_h: i64, w: i64, h: i64) [2]i64 {
@@ -84,13 +89,13 @@ const Control = struct {
 	}
 
 	fn hear(self: *Control, value: json.Value) void {
-		if (json.field(value, "done") != null) {
-			const last = json.integer(json.field(value, "done"));
+		if (json.field(value, "done")) |done| {
+			const last = json.integer(done);
 			if (last <= self.sent.load(.monotonic)) _ = self.done.fetchMax(last, .monotonic);
 		}
 		if (json.flag(value, "key")) self.key.store(true, .monotonic);
-		if (json.field(value, "rate") != null) self.rate.store(within(value, "rate", 10_000_000, least_rate, most_rate), .monotonic);
-		if (json.field(value, "most") != null) self.most.store(within(value, "most", 3, 1, 32), .monotonic);
+		if (json.field(value, "rate")) |rate| self.rate.store(bounded(json.integer(rate), usual_rate, least_rate, most_rate), .monotonic);
+		if (json.field(value, "most")) |most| self.most.store(bounded(json.integer(most), usual_most, 1, 32), .monotonic);
 	}
 
 	fn listen(self: *Control, allocator: Allocator) void {
@@ -125,17 +130,11 @@ pub fn main(io: Io, allocator: Allocator, args: []const []const u8) !void {
 }
 
 /// The monitors to choose from, as JSON. Empty when they can't be read, so the picture still comes.
-fn names(allocator: Allocator, monitors: []const u8) ![]u8 {
-	const parsed = try json.parse(allocator, monitors);
-	defer parsed.deinit();
+fn names(allocator: Allocator, monitors: []const json.Value) ![]u8 {
 	var out: Io.Writer.Allocating = .init(allocator);
 	defer out.deinit();
 	try out.writer.writeByte('[');
-	const all = switch (parsed.value) {
-		.array => |list| list.items,
-		else => return error.NoMonitor,
-	};
-	for (all) |monitor| {
+	for (monitors) |monitor| {
 		const name = json.textAt(monitor, "name");
 		if (std.mem.eql(u8, name, stage.spare)) continue;
 		if (out.written().len > 1) try out.writer.writeByte(',');
@@ -263,7 +262,7 @@ fn scene(io: Io, allocator: Allocator, wanted: []const u8, except: []const u8) !
 	defer parsed.deinit();
 	const output = try allocator.dupe(u8, stage.lit(json.list(parsed.value), wanted, except) orelse return null);
 	errdefer allocator.free(output);
-	return .{ .output = output, .names = names(allocator, text) catch try allocator.dupe(u8, "[]") };
+	return .{ .output = output, .names = try names(allocator, json.list(parsed.value)) };
 }
 
 fn run(io: Io, allocator: Allocator, wish: Wish) !void {
@@ -396,7 +395,9 @@ test "the virtual monitor is as big as the window that shows it" {
 }
 
 test "the monitors are named for the picker" {
-	const got = try names(std.testing.allocator, "[{\"name\":\"DP-1\",\"id\":0},{\"name\":\"DOME-2\"},{\"name\":\"HDMI-A-1\"}]");
+	const parsed = try json.parse(std.testing.allocator, "[{\"name\":\"DP-1\",\"id\":0},{\"name\":\"DOME-2\"},{\"name\":\"HDMI-A-1\"}]");
+	defer parsed.deinit();
+	const got = try names(std.testing.allocator, json.list(parsed.value));
 	defer std.testing.allocator.free(got);
 	try std.testing.expectEqualStrings("[\"DP-1\",\"HDMI-A-1\"]", got);
 }

@@ -11,16 +11,9 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const Output = struct {
-	name: []u8,
-	mode: []u8,
+	name: []const u8,
+	mode: []const u8,
 	scale: f64,
-};
-
-const Out = struct {
-	fallbackMode: []const u8,
-	fallbackScale: f64,
-	outputs: []const Output,
-	record: []const u8,
 };
 
 pub const Settings = struct {
@@ -80,17 +73,13 @@ pub const Settings = struct {
 
 		self.mutex.lockUncancelable(self.io);
 		setStr(self.allocator, &self.record, body) catch {};
-		self.parse(body);
+		self.parse(self.record);
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
 	}
 
 	fn parse(self: *Settings, body: []const u8) void {
-		for (self.outputs.items) |entry| {
-			self.allocator.free(entry.name);
-			self.allocator.free(entry.mode);
-		}
 		self.outputs.clearRetainingCapacity();
 
 		var lines = std.mem.splitScalar(u8, body, '\n');
@@ -100,11 +89,8 @@ pub const Settings = struct {
 
 			if (std.mem.startsWith(u8, line, "fallback")) {
 				const mode_at = std.mem.find(u8, line, "mode") orelse 0;
-				const mode = quoted(line[mode_at..]) orelse "";
-				const scale = scaleAfter(line);
-
-				setStr(self.allocator, &self.fallback_mode, mode) catch {};
-				self.fallback_scale = scale;
+				setStr(self.allocator, &self.fallback_mode, quoted(line[mode_at..]) orelse "") catch {};
+				self.fallback_scale = scaleAfter(line);
 				continue;
 			}
 
@@ -113,13 +99,7 @@ pub const Settings = struct {
 				const name = line[at + 2 .. close];
 				const mode_at = std.mem.find(u8, line[close..], "mode") orelse continue;
 				const mode = quoted(line[close + mode_at ..]) orelse "";
-				const scale = scaleAfter(line);
-
-				self.outputs.append(self.allocator, .{
-					.name = self.allocator.dupe(u8, name) catch continue,
-					.mode = self.allocator.dupe(u8, mode) catch continue,
-					.scale = scale,
-				}) catch continue;
+				self.outputs.append(self.allocator, .{ .name = name, .mode = mode, .scale = scaleAfter(line) }) catch continue;
 			}
 		}
 	}
@@ -128,14 +108,12 @@ pub const Settings = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		const out = Out{
+		try writer.print("{f}", .{std.json.fmt(.{
 			.fallbackMode = self.fallback_mode,
 			.fallbackScale = self.fallback_scale,
 			.outputs = self.outputs.items,
 			.record = self.record,
-		};
-
-		try writer.print("{f}", .{std.json.fmt(out, .{})});
+		}, .{})});
 	}
 };
 
@@ -164,10 +142,6 @@ test "lua display state parses" {
 	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = std.Io.Threaded.global_single_threaded.io() };
 	const self = try Settings.create(std.testing.allocator, hub.io, &hub);
 	defer {
-		for (self.outputs.items) |entry| {
-			std.testing.allocator.free(entry.name);
-			std.testing.allocator.free(entry.mode);
-		}
 		self.outputs.deinit(std.testing.allocator);
 		std.testing.allocator.free(self.fallback_mode);
 		std.testing.allocator.destroy(self);

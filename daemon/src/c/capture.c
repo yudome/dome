@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "capture.h"
 #include "wl.h"
+#include "util.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -290,41 +291,41 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 	ext_image_copy_capture_session_v1_add_listener(session, &sess_listener, c);
 
 	if (wl_wait(c->dpy, &c->done, timeout_ms) < 0) {
-		wl_fail(err, errlen, "capture session did not start");
+		fail(err, errlen, "capture session did not start");
 		goto done;
 	}
 	if (c->stopped) {
-		wl_fail(err, errlen, "capture session stopped");
+		fail(err, errlen, "capture session stopped");
 		goto done;
 	}
 	if (!c->have_size) {
-		wl_fail(err, errlen, "capture source has no size");
+		fail(err, errlen, "capture source has no size");
 		goto done;
 	}
 	if (!c->have_format) {
-		wl_fail(err, errlen, "capture source has no shm format");
+		fail(err, errlen, "capture source has no shm format");
 		goto done;
 	}
 
 	len = (size_t)c->width * (size_t)c->height * 4;
 	if (len > INT32_MAX) {
-		wl_fail(err, errlen, "capture source is too large");
+		fail(err, errlen, "capture source is too large");
 		goto done;
 	}
 
 	fd = memfd_create("yudae-shot", MFD_CLOEXEC);
 	if (fd < 0) {
-		wl_fail(err, errlen, "no shm memory");
+		fail(err, errlen, "no shm memory");
 		goto done;
 	}
 	if (ftruncate(fd, (off_t)len) < 0) {
-		wl_fail(err, errlen, "no shm memory");
+		fail(err, errlen, "no shm memory");
 		goto done;
 	}
 	data = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (data == MAP_FAILED) {
 		data = NULL;
-		wl_fail(err, errlen, "no shm mapping");
+		fail(err, errlen, "no shm mapping");
 		goto done;
 	}
 
@@ -332,7 +333,7 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 	buffer = wl_shm_pool_create_buffer(pool, 0, c->width, c->height, c->width * 4, c->format);
 	wl_shm_pool_destroy(pool);
 	if (!buffer) {
-		wl_fail(err, errlen, "no shm buffer");
+		fail(err, errlen, "no shm buffer");
 		goto done;
 	}
 
@@ -340,22 +341,22 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 	ext_image_copy_capture_frame_v1_damage_buffer(frame, 0, 0, c->width, c->height);
 	ext_image_copy_capture_frame_v1_capture(frame);
 
-	int64_t end = wl_now_ms() + timeout_ms;
+	int64_t end = now_ms() + timeout_ms;
 	while (!f.ready && !f.failed) {
-		int left = (int)(end - wl_now_ms());
+		int left = (int)(end - now_ms());
 		if (left <= 0 || wl_pump(c->dpy, left) < 0) {
-			wl_fail(err, errlen, "capture timed out");
+			fail(err, errlen, "capture timed out");
 			goto done;
 		}
 	}
 	if (!f.ready) {
-		wl_fail(err, errlen, "capture failed");
+		fail(err, errlen, "capture failed");
 		goto done;
 	}
 
 	uint32_t transform = f.transform;
 	uint64_t mark = mark_of(data, len);
-	int64_t start = wl_now_ms(), changed = mark != since ? start : 0, drawn = start;
+	int64_t start = now_ms(), changed = mark != since ? start : 0, drawn = start;
 	while (wait_ms > 0) {
 		int64_t quiet = drawn + CAP_QUIET_MS, drawing = changed + CAP_DRAWING_MS;
 		int64_t until = changed ? (quiet < drawing ? quiet : drawing) : start + wait_ms;
@@ -363,17 +364,17 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 		frame = ask_frame(session, buffer, &f);
 		ext_image_copy_capture_frame_v1_capture(frame);
 		while (!f.ready && !f.failed) {
-			int left = (int)(until - wl_now_ms());
+			int left = (int)(until - now_ms());
 			if (left <= 0 || wl_pump(c->dpy, left) < 0) break;
 		}
 		if (!f.ready) break;
 		uint64_t next = mark_of(data, len);
 		if (next != mark) {
 			mark = next;
-			drawn = wl_now_ms();
+			drawn = now_ms();
 			if (!changed && mark != since) changed = drawn;
 		}
-		if (wl_now_ms() >= until) break;
+		if (now_ms() >= until) break;
 	}
 
 	out->px = data;
@@ -414,13 +415,13 @@ static void cap_close(struct cap *c) {
 static int cap_open(struct cap *c, int want_toplevel, int timeout_ms, char *err, int errlen) {
 	c->want_toplevel = want_toplevel;
 	c->dpy = wl_connect_any();
-	if (!c->dpy) return wl_fail(err, errlen, "no Wayland display");
+	if (!c->dpy) return fail(err, errlen, "no Wayland display");
 
 	c->reg = wl_display_get_registry(c->dpy);
-	if (!c->reg) return wl_fail(err, errlen, "no registry");
+	if (!c->reg) return fail(err, errlen, "no registry");
 	wl_registry_add_listener(c->reg, &reg_listener, c);
 
-	if (wl_roundtrip(c->dpy, timeout_ms) < 0 || wl_roundtrip(c->dpy, timeout_ms) < 0) return wl_fail(err, errlen, "compositor did not answer");
+	if (wl_roundtrip(c->dpy, timeout_ms) < 0 || wl_roundtrip(c->dpy, timeout_ms) < 0) return fail(err, errlen, "compositor did not answer");
 
 	return 0;
 }
@@ -433,26 +434,26 @@ int cap_output(const char *name, int paint_cursors, int timeout_ms, cap_image *o
 
 	memset(out, 0, sizeof *out);
 	if (err && errlen > 0) err[0] = 0;
-	if (!name || !name[0]) return wl_fail(err, errlen, "no output name");
+	if (!name || !name[0]) return fail(err, errlen, "no output name");
 	if (timeout_ms <= 0) timeout_ms = 5000;
 
 	c.paint_cursors = paint_cursors != 0;
 	if (cap_open(&c, 0, timeout_ms, err, errlen) != 0) goto done;
 	if (!c.shm || !c.sources || !c.copier) {
-		wl_fail(err, errlen, "compositor lacks ext-image-copy-capture");
+		fail(err, errlen, "compositor lacks ext-image-copy-capture");
 		goto done;
 	}
 
 	for (int i = 0; i < c.n_outs && !found; i++)
 		if (!strcmp(c.outs[i].name, name)) found = &c.outs[i];
 	if (!found) {
-		wl_fail(err, errlen, "output not found");
+		fail(err, errlen, "output not found");
 		goto done;
 	}
 
 	source = ext_output_image_capture_source_manager_v1_create_source(c.sources, found->wl);
 	if (!source) {
-		wl_fail(err, errlen, "no capture source");
+		fail(err, errlen, "no capture source");
 		goto done;
 	}
 	if (capture_source(&c, source, 0, 0, out, err, errlen, timeout_ms) != 0) goto done;
@@ -500,36 +501,36 @@ int cap_toplevel(const char *identifier, const char *title, const char *app_id, 
 
 	if (cap_open(&c, 1, timeout_ms, err, errlen) != 0) goto done;
 	if (!c.shm || !c.copier) {
-		wl_fail(err, errlen, "compositor lacks ext-image-copy-capture");
+		fail(err, errlen, "compositor lacks ext-image-copy-capture");
 		goto done;
 	}
 	if (!c.toplevel_list || !c.toplevel_sources) {
-		wl_fail(err, errlen, "compositor lacks foreign-toplevel capture");
+		fail(err, errlen, "compositor lacks foreign-toplevel capture");
 		goto done;
 	}
 
-	int64_t end = wl_now_ms() + timeout_ms;
+	int64_t end = now_ms() + timeout_ms;
 	while (pending_handles(&c)) {
-		int left = (int)(end - wl_now_ms());
+		int left = (int)(end - now_ms());
 		if (left <= 0 || wl_pump(c.dpy, left) < 0) {
-			wl_fail(err, errlen, "toplevel list timed out");
+			fail(err, errlen, "toplevel list timed out");
 			goto done;
 		}
 	}
 
 	index = pick_toplevel(&c, identifier, title, app_id);
 	if (index == -2) {
-		wl_fail(err, errlen, "toplevel match is ambiguous");
+		fail(err, errlen, "toplevel match is ambiguous");
 		goto done;
 	}
 	if (index < 0) {
-		wl_fail(err, errlen, "toplevel not found");
+		fail(err, errlen, "toplevel not found");
 		goto done;
 	}
 
 	source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(c.toplevel_sources, c.handles[index].wl);
 	if (!source) {
-		wl_fail(err, errlen, "no capture source");
+		fail(err, errlen, "no capture source");
 		goto done;
 	}
 	if (capture_source(&c, source, since, wait_ms, out, err, errlen, timeout_ms) != 0) goto done;
@@ -625,13 +626,13 @@ cap_live *cap_live_open(const char *name, char *err, int errlen) {
 
 	if (cap_open(c, 0, patience, err, errlen) != 0) goto failed;
 	if (!c->shm || !c->sources || !c->copier) {
-		wl_fail(err, errlen, "compositor lacks ext-image-copy-capture");
+		fail(err, errlen, "compositor lacks ext-image-copy-capture");
 		goto failed;
 	}
 	for (int i = 0; i < c->n_outs && !found; i++)
 		if (!name[0] || !strcmp(c->outs[i].name, name)) found = &c->outs[i];
 	if (!found) {
-		wl_fail(err, errlen, "output not found");
+		fail(err, errlen, "output not found");
 		goto failed;
 	}
 	live->out = found;
@@ -639,11 +640,11 @@ cap_live *cap_live_open(const char *name, char *err, int errlen) {
 	live->session = ext_image_copy_capture_manager_v1_create_session(c->copier, live->source, 0);
 	ext_image_copy_capture_session_v1_add_listener(live->session, &sess_listener, c);
 	if (wl_wait(c->dpy, &c->done, patience) < 0 || c->stopped || !c->have_size || !c->have_format) {
-		wl_fail(err, errlen, "capture session did not start");
+		fail(err, errlen, "capture session did not start");
 		goto failed;
 	}
 	if (live_fit(live) < 0) {
-		wl_fail(err, errlen, "no shm memory");
+		fail(err, errlen, "no shm memory");
 		goto failed;
 	}
 	live_ask(live);
@@ -656,9 +657,9 @@ failed:
 
 int cap_live_next(cap_live *live, int timeout_ms, cap_image *out) {
 	struct cap *c = &live->c;
-	int64_t end = wl_now_ms() + timeout_ms;
+	int64_t end = now_ms() + timeout_ms;
 	while (!live->state.ready && !live->state.failed && !c->stopped) {
-		int left = (int)(end - wl_now_ms());
+		int left = (int)(end - now_ms());
 		if (left <= 0) return CAP_NOTHING;
 		if (wl_pump(c->dpy, left) < 0) {
 			if (wl_display_get_error(c->dpy)) return CAP_ENDED;

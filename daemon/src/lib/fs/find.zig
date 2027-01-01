@@ -159,7 +159,6 @@ const Worker = struct {
 	matched: usize = 0,
 	parent: u32 = index.none,
 	dir: ?usize = null,
-	tail: [64]u8 = undefined,
 
 	pub fn hit(self: *Worker, id: u32, entry: index.Item) bool {
 		self.matched += 1;

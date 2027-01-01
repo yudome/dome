@@ -6,12 +6,12 @@ const Io = std.Io;
 
 /// `$XDG_STATE_HOME/yudae`, for what survives a restart.
 pub fn stateDir(io: Io, allocator: Allocator) []const u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudae", .{proc.stateHome(io, allocator)}) catch "/nonexistent";
+	return join(allocator, proc.stateHome(io, allocator), "yudae");
 }
 
 /// `$XDG_CACHE_HOME/yudae`, for what can be rebuilt.
 pub fn cacheDir(io: Io, allocator: Allocator) []const u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudae", .{proc.cacheHome(io, allocator)}) catch "/nonexistent";
+	return join(allocator, proc.cacheHome(io, allocator), "yudae");
 }
 
 /// `/var/tmp/yudae-lockscreen/<machine-id>`, the folder the greeter user can read.
@@ -136,7 +136,7 @@ test "state and cache files sit under their XDG home" {
 	const cache = cacheFile(io, allocator, "launcher/usage.txt");
 
 	try std.testing.expect(std.fs.path.isAbsolute(state));
-	try std.testing.expect(std.mem.indexOf(u8, state, "/yudae/hypr/plugins.lua") != null);
+	try std.testing.expect(std.mem.find(u8, state, "/yudae/hypr/plugins.lua") != null);
 	try std.testing.expect(std.fs.path.isAbsolute(cache));
-	try std.testing.expect(std.mem.indexOf(u8, cache, "/yudae/launcher/usage.txt") != null);
+	try std.testing.expect(std.mem.find(u8, cache, "/yudae/launcher/usage.txt") != null);
 }

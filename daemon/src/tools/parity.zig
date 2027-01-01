@@ -35,7 +35,7 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 	};
 
 	const open = json.field(state, "opencode") orelse {
-		try fail(w, "opencode section missing", "");
+		try check(w, false, "opencode section missing", "");
 		return;
 	};
 
@@ -43,16 +43,10 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 	const allowed = std.mem.eql(u8, face, "idle") or std.mem.eql(u8, face, "working") or
 		std.mem.eql(u8, face, "blocked") or std.mem.eql(u8, face, "error");
 
-	if (allowed) {
-		try pass(w, "face state is known");
-	} else {
-		try fail(w, "face state is known", face);
-	}
+	try check(w, allowed, "face state is known", face);
 
 	const blocked = json.textAt(open, "detail");
-	if (std.mem.eql(u8, face, "blocked")) {
-		if (blocked.len > 0) try pass(w, "blocked has a reason") else try fail(w, "blocked has a reason", "");
-	}
+	if (std.mem.eql(u8, face, "blocked")) try check(w, blocked.len > 0, "blocked has a reason", "");
 
 	var seen = std.StringHashMap(void).init(gpa);
 	defer seen.deinit();
@@ -63,7 +57,7 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 		if ((try seen.getOrPut(id)).found_existing) duplicate = true;
 	}
 
-	if (duplicate) try fail(w, "session ids are unique", "") else try pass(w, "session ids are unique");
+	try check(w, !duplicate, "session ids are unique", "");
 
 	var bad_percent = false;
 	if (json.field(open, "plan")) |plan| {
@@ -73,7 +67,7 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 		}
 	}
 
-	if (bad_percent) try fail(w, "limit percentages in range", "") else try pass(w, "limit percentages in range");
+	try check(w, !bad_percent, "limit percentages in range", "");
 
 	var undescribed = false;
 	if (json.field(state, "weather")) |weather| {
@@ -87,7 +81,7 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 		}
 	}
 
-	if (undescribed) try fail(w, "weather rows carry text and glyph", "") else try pass(w, "weather rows carry text and glyph");
+	try check(w, !undescribed, "weather rows carry text and glyph", "");
 }
 
 fn fetch(io: Io) ?json.Value {
@@ -97,11 +91,8 @@ fn fetch(io: Io) ?json.Value {
 	return parsed.value;
 }
 
-fn pass(w: *std.Io.Writer, name: []const u8) !void {
-	try w.print("  ok    {s}\n", .{name});
-}
-
-fn fail(w: *std.Io.Writer, name: []const u8, got: []const u8) !void {
+fn check(w: *std.Io.Writer, ok: bool, name: []const u8, got: []const u8) !void {
+	if (ok) return w.print("  ok    {s}\n", .{name});
 	failures += 1;
 	try w.print("  FAIL  {s} (got {s})\n", .{ name, got });
 }
